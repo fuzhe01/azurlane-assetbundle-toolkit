@@ -1,7 +1,7 @@
 ---
 name: live2d-web-runtime-integration
 description: 在网页里集成 Live2D Cubism Web 运行时做模型渲染与动作播放（pixi 6.5.2 + live2dcubismcore 5.1.0 + pixi-live2d-display 0.4.0 组合），覆盖 model3.json 加载、动作触发（startMotion 传参陷阱）、按部位点击触发（HitAreas 命中判定）、模型尺寸与 fit 基准、交互层反模式、内存销毁与无头 CDP 验证判据，**以及"点模型说话 + 台词字幕"层（§9：语音被下一条动作 dispose、首播竞态、按皮肤序号取词、正文与音频同源、字幕要在全屏目标内、开关验收要反向证据、"这一格没声"要先分清是没接上还是上游没下发）**，**以及逐帧探针的仪器体检前置（§25：十三条仪器 bug，含「手动 `im.update` 步进不能代替自然播放」与「冻结后首帧 extract 仍会推进一次，必须先丢弃一帧」、出帧源解耦、采样点挂 `coreModel.update` 入口、保活必须周期重发、坐标只许用页面出口、`stringify` 丢 undefined 键、pins 对比须先让渡）**，**以及「模型少了一个部件」的定性流程（§27：不透明度绑定反查必须带阳性对照、几何镜像配对区分「有件但关着」与「真的缺件」、真实播放态不冻结审计回答观感、像素差分不能当缺件证据、canvas rect 只许问页面、`getParameterId` 不存在、`getParameterIndex` 越界返回 count）**。当需要让 .moc3/.model3 模型在浏览器里"真的动起来"、或反馈"模型不动/乱抖/点不出动作/显示不全/少一只鞋少一条腿/某个部位消失"、或要在国内网络下载 Live2D 运行时库时使用。触发词：Live2D 网页播放、Cubism 运行时、pixi-live2d-display、Live2DModel 动作、模型点不动、idle 不播、HitAreas 点击、播完动作就卡死、判定区全丢、参数残留复位、模型画面是碎片堆、部件乱叠在一起、贴图错绑、Textures 顺序、加载成功但画面错乱、话没说完就被掐、一点声音都没有、台词字幕、点立绘出声、全屏没字幕、有声没字幕、audio 播放器看不见、逐帧探针、出帧源、1Hz 节流、fps 假绿、探针仪器坏了、部位消失、少一只鞋、少一条腿、部件是不是丢了、参数反查、不透明度绑定、镜像配对、参数效果测量、冻眨眼、相对阈值、整模重建。不适用于 Live2D 模型文件的 AssetBundle 逆向还原（那是 unity-assetbundle-painting-restore）与纯截图导出（headless-chrome-cdp-batch-export）。
-version: 1.10.31
+version: 1.10.32
 ---
 
 # Live2D 网页运行时集成
@@ -1814,3 +1814,62 @@ moc3 里 `TouchHead` 与 `Touch_Head` 是**两个真实、位置不同的 drawab
 `__splitInfo` 导出）、`scripts/fix_model3.py`（下划线形态）、
 `scripts/diag/hitarea_audit.py`、`hitarea_missing_cause.py`、`hitarea_underscore_check.py`（新增）、
 `scripts/diag/gallery_ui_shots.py`（关缓存）。
+
+## 33. 判定区找不到真源时：先问「游戏用什么判命中」，别从字节里推（2026-11-02，version 1.10.32）
+
+**触发场景**：互动区「点了没反应 / 点了播错动作」反复修不好，且改法都是「补一条具体规则」
+（补下划线形态、补编号映射、加覆盖度闸门……），每修完一处又冒出新一处。
+
+**判死判据（本轮实测，262 模型全量对照）**：当你的判定区是**从 moc3 字节里正则截取
+`Touch*` 字符串**得来的，去跟真源比一次，若同时出现下面两条，就说明**整个方向错了，
+不该继续补规则**：
+
+- **少登**：真源有、你没登记。典型成因 `if cand in gexact` ——「没有同名动作组就丢弃」。
+  实测 **601 区**，几乎全是 `TouchDrag*`。
+- **多登**：你登记了、真源没有。典型成因 `known` 只按**原样 Id** 判重，
+  `TouchHead` 与 `Touch_Head` 被当成两个区。实测 **72 区**（`chaijun_6` 146 vs 真源 100）。
+
+**两个方向同时错且全程静默 = 猜法的结构性缺陷**，继续打补丁只会把错误的覆盖面向不同方向挪。
+
+**正确做法：去找游戏自己怎么判命中**
+
+Unity/Cubism 项目的交互区通常是**挂在 GameObject 上的组件**，不是 model3.json 里的字段：
+
+`python
+# 关键：先建 MonoScript 类名索引，再按类名筛 MonoBehaviour。
+# 不要去猜组件里有什么字段——字段名随插件版本变，类名稳定得多。
+scripts = {o.path_id: o.read().m_ClassName
+           for o in env.objects if o.type.name == 'MonoScript'}
+for o in env.objects:
+    if o.type.name != 'MonoBehaviour': continue
+    d = o.read()
+    if scripts.get(d.m_Script.path_id) != 'CubismRaycastable': continue
+    yield 宿主 GameObject 名      # TouchHead / TouchIdle6 / TouchDrag17 ...
+`
+
+**三条配套判据（缺一条都会翻车）**：
+
+1. **定序**：真源枚举顺序是按包里对象顺序来的、**是散的**（`aersasi_3` 第一个是 `TouchDrag10`）。
+   直接落盘会让 `HitAreas[0]` 每次含义不同，而前端与探针普遍假定「第一个是头部」。
+   ⇒ 必须把 `TouchHead/Body/Special` 固定在前三、其余按名排序。
+2. **真源只给「有哪些区」，不给「播什么」**。区名→动作组的匹配层仍要自己留
+   （`TouchIdle6 → touch_idle6 / idle6`），且**找不到组时回填区名本身**而不是丢弃——
+   `Id` 能过 `getDrawableIndex` 就保证可点，`Name` 查不到组时 play 走 try/catch → no-op。
+3. **真源缺失就硬失败**。不要留「猜法兜底」：缺真源时跑出来的产物是错的，
+   **让它"能跑完"比让它失败危险得多**。实测硬失败信息比静默降级有用一个数量级。
+
+**「区名与参数名同名」是个危险的假设**：实测 circle 类 252 条里 **67 条不同名**
+（`TouchDrag17 → touch_drag30`、`TouchIdle15 → ParamLegLAngle`、`TouchDrag5 → xsqhpz3`）。
+任何「`TouchDragN → touch_dragN`」式的编号映射，在这 67 条上都必然是错的。
+⇒ 编号轮转只配当**兜底**，正确来源是配置表（本项目 `ship_l2d.json` 的
+`draw_able_name → parameter` 字段）。
+
+**已排除的假设（别再重走）**：
+- ~~「交互逻辑在 libil2cpp.so，必须逆向」~~ → 业务逻辑多在 Lua 里（tolua 绑定），先查
+  `CN/view/**` 与 `CN/controller/**` 再谈逆向。
+- ~~「按归一化名去重能合并重复登记」~~ → 会**吞掉真实区域**（实测判定区 120→60）。
+  `TouchHead` 与 `Touch_Head` 是两个真实、位置不同的 drawable，共用动作组是设计。
+
+**涉及**：`scripts/extract_hitareas.py`（新）、`scripts/fix_model3.py`（两段猜法整段删除）、
+`scripts/build_ship_l2d_map.py`（新）。
+详见 TROUBLESHOOTING §182 / §183、WF-16。
