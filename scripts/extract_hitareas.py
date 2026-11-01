@@ -1,0 +1,233 @@
+#!/usr/bin/env python3
+"""从 live2d 源包里提取**游戏真实交互区**（CubismRaycastable），产出 model3 的 HitAreas 真源。
+
+为什么要它（2026-11-01 根因）：前端一直用 `Touch<X>` drawable 字符串去猜判定区，
+而游戏真正用的是官方 Cubism SDK 的射线机制 —— `Live2D.Cubism.Framework.Raycasting.CubismRaycastable`
+（MonoBehaviour 组件，挂在 GameObject 上）。证据：
+
+  * `global-metadata.dat` 里有 CubismRaycastable / CubismRaycaster / CubismRaycastHit 三个类；
+  * `live2d/abeikelongbi_3` 里 MonoBehaviour 共 1401 个，其中 CubismRaycastable **正好 3 个**，
+    宿主 GameObject 名 = TouchHead / TouchBody / TouchSpecial；
+  * `aersasi_3` 有 67 个（TouchIdle1..47 / TouchDrag1..18 / TouchHead/Body/Special）。
+
+猜法实测结果：262 个模型**无一与真实定义一致**，共漏登记 928 个区（21.4%）——
+点名点不动、动作放错，都属于这条。
+
+用法:
+  py -3 scripts/extract_hitareas.py              # 全量提取到 .diag/hitareas_truth.json
+  py -3 scripts/extract_hitareas.py --probe k    # 只查单个模型并打印
+  py -3 scripts/extract_hitareas.py --check      # 与现有 model3 对比，非零退出表示有漂移
+
+产物（`HitAreas` 真源，被 fix_model3.py 读取）：
+  { "<模型名>": {"areas": ["TouchHead", ...], "groups": {"TouchIdle6": "idle6", ...}} }
+
+`groups` 是「交互区 → 动作组」的映射，来源优先级：
+  ① GameObject 上挂着 CubismMotionController 的动画列表（尚未接，留空）；
+  ② 该区同名/近名的动作组（`touch_idle6` / `idle6`）；
+  ③ 空 ⇒ 前端按「进入动作前的 idle」回落（既有语义，不再猜编号）。
+"""
+import os
+import sys
+import json
+import glob
+import argparse
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import paths as P  # 仓库根与外部工具位置：见 scripts/paths.py（AL_ASSETS_ROOT 可覆盖）
+
+sys.stdout.reconfigure(encoding='utf-8')
+
+TRUTH_PATH = os.path.join(P.ROOT, '.diag', 'hitareas_truth.json')
+
+
+def _class_names(env):
+    """MonoScript 索引：path_id -> 类名。CubismRaycastable 靠它识别，不能按字段猜。"""
+    out = {}
+    for o in env.objects:
+        if o.type.name != 'MonoScript':
+            continue
+        try:
+            d = o.read()
+            out[o.path_id] = getattr(d, 'm_ClassName', '') or getattr(d, 'm_Name', '')
+        except Exception:
+            pass
+    return out
+
+
+def _gameobject_names(env):
+    out = {}
+    for o in env.objects:
+        if o.type.name != 'GameObject':
+            continue
+        try:
+            out[o.path_id] = o.read().m_Name
+        except Exception:
+            pass
+    return out
+
+
+def extract_one(bundle_path):
+    """读单个 live2d 源包，返回 (区域名列表, 是否成功)。"""
+    import UnityPy
+    UnityPy.config.FALLBACK_UNITY_VERSION = '2022.3.62f3'
+    env = UnityPy.load(bundle_path)
+    scripts = _class_names(env)
+    gb = _gameobject_names(env)
+    areas = []
+    for o in env.objects:
+        if o.type.name != 'MonoBehaviour':
+            continue
+        try:
+            d = o.read()
+            sp = d.m_Script.path_id
+        except Exception:
+            continue
+        if scripts.get(sp) != 'CubismRaycastable':
+            continue
+        try:
+            name = gb.get(d.m_GameObject.path_id, '')
+        except Exception:
+            name = ''
+        if name:
+            areas.append(name)
+    return areas, True
+
+
+def match_group(area, groups):
+    """把交互区名映射到该模型真实存在的动作组；找不到返回 None（交给前端回落）。"""
+    if not groups:
+        return None
+    # TouchIdle6 -> touch_idle6 / idle6；TouchHead -> touch_head / head；TouchBody -> touch_body / body
+    body = area[5:] if area.startswith('Touch') else area
+    snake = ''
+    for i, ch in enumerate(body):
+        if ch.isupper() and i > 0 and body[i - 1].islower():
+            snake += '_'
+        snake += ch.lower()
+    for cand in ('touch_' + snake, snake):
+        if cand in groups:
+            return cand
+    return None
+
+
+def _order_areas(areas):
+    """把三个身体部位区固定的排在最前，其余按名字自然序。
+
+    为什么必须定序：源包的 MonoBehaviour 枚举顺序是**散的**（aersasi_3 的第一个
+    是 TouchDrag10、lafeiii_3 是 TouchDrag4），直接落盘会让 `HitAreas[0]` 每次含义不同——
+    前端下拉/探针（interact_verify 的「点 Head 中心」断言取 hitAreas[0]）全都假定第一个是头部。
+    这既是既有回归的契约，也是人看列表时的直觉顺序。
+    """
+    head = [a for a in areas if a in ('TouchHead', 'TouchBody', 'TouchSpecial')]
+    head.sort(key=lambda a: ('TouchHead', 'TouchBody', 'TouchSpecial').index(a))
+    rest = [a for a in areas if a not in ('TouchHead', 'TouchBody', 'TouchSpecial')]
+    rest.sort()
+    return head + rest
+
+
+def collect(groups_by_model, limit=None):
+    pats = sorted(glob.glob(os.path.join(P.AB, 'live2d', '*')))
+    if limit:
+        pats = pats[:limit]
+    truth, failed = {}, []
+    for i, p in enumerate(pats, 1):
+        key = os.path.basename(p)
+        try:
+            areas, _ok = extract_one(p)
+        except Exception as e:
+            failed.append((key, str(e)[:60]))
+            continue
+        truth[key] = {
+            'areas': _order_areas(areas),
+            'groups': {a: match_group(a, groups_by_model.get(key, [])) for a in _order_areas(areas)},
+        }
+        if len(pats) <= 20 or i % 50 == 0 or i == len(pats):
+            print(f'  [{i}/{len(pats)}] {key}: {len(areas)} 个交互区')
+    return truth, failed
+
+
+def model_groups(model3_path):
+    try:
+        with open(model3_path, encoding='utf-8') as f:
+            d = json.load(f)
+        return set((d.get('FileReferences') or {}).get('Motions', {}) or {})
+    except Exception:
+        return set()
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--probe', help='只查一个模型，打印明细')
+    ap.add_argument('--check', action='store_true', help='与现有 model3 对比，有漂移则非零退出')
+    ap.add_argument('--limit', type=int, default=None)
+    args = ap.parse_args()
+
+    # 前置检查：仓库不含资产，clone 后 files/ 与 Output/Live2D 都不在（.gitignore 排除）。
+    # 直接 os.listdir 会抛 WinError 3 而看不出「该先做什么」，这里给出可执行的提示。
+    missing = [p for p in (P.AB, P.LIVE2D_OUT) if not os.path.isdir(p)]
+    if missing:
+        print('!! 缺目录，本工具需要「源包 + 已生成的 model3」才能跑：', file=sys.stderr)
+        for m in missing:
+            print(f'   {m}', file=sys.stderr)
+        print('   ① 源包：把游戏 AssetBundles 放到 files/（或设 AL_ASSETS_ROOT）', file=sys.stderr)
+        print('   ② 产物：先跑 reconstruct_live2d.py 生成 Output/Live2D', file=sys.stderr)
+        return 2
+
+    # 先扫出每个模型的动作组（映射用），来自已产出的 model3
+    groups_by_model = {}
+    for name in os.listdir(P.LIVE2D_OUT):
+        d = os.path.join(P.LIVE2D_OUT, name)
+        if not os.path.isdir(d):
+            continue
+        mp = os.path.join(d, f'{name}.model3.json')
+        if os.path.isfile(mp):
+            groups_by_model[name] = model_groups(mp)
+
+    if args.probe:
+        p = os.path.join(P.AB, 'live2d', args.probe)
+        areas, _ = extract_one(p)
+        upon = groups_by_model.get(args.probe, set())
+        print(f'{args.probe}: {len(areas)} 个真实交互区')
+        for a in areas:
+            print(f'   {a:20} -> 动作组 {match_group(a, upon)}')
+        return 0
+
+    print(f'扫描 {P.AB}\\live2d ...')
+    truth, failed = collect(groups_by_model, args.limit)
+
+    os.makedirs(os.path.dirname(TRUTH_PATH), exist_ok=True)
+    with open(TRUTH_PATH, 'w', encoding='utf-8') as f:
+        json.dump(truth, f, ensure_ascii=False, indent=1)
+
+    total = sum(len(v['areas']) for v in truth.values())
+    zero = [k for k, v in truth.items() if not v['areas']]
+    print(f'\n模型 {len(truth)} / 交互区 {total} / 解析失败 {len(failed)} / 零交互区 {len(zero)}')
+    if failed:
+        for k, e in failed[:10]:
+            print(f'  !! {k}: {e}')
+    if zero:
+        print(f'  ⚠️ 零交互区模型（源包无 CubismRaycastable，需回落猜法）: {zero[:8]}{" ..." if len(zero) > 8 else ""}')
+    print(f'产物: {TRUTH_PATH}')
+
+    if args.check:
+        drift = []
+        for k, v in truth.items():
+            mp = os.path.join(P.LIVE2D_OUT, k, f'{k}.model3.json')
+            if not os.path.isfile(mp):
+                continue
+            with open(mp, encoding='utf-8') as f:
+                d = json.load(f)
+            ours = [h.get('Id') for h in (d.get('HitAreas') or [])]
+            if ours != v['areas']:
+                drift.append((k, len(ours), len(v['areas'])))
+        if drift:
+            print(f'\n✗ 漂移 {len(drift)} 个模型（现有 model3 与真实定义不一致）')
+            for k, a, b in drift[:10]:
+                print(f'   {k}: 我们 {a} / 真 {b}')
+            return 1
+        print('\n✓ 全部对齐')
+    return 0 if not failed else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())
