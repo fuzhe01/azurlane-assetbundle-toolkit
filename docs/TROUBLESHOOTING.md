@@ -10209,3 +10209,86 @@ py -3 scripts/diag/sync_session_model.py --sync-from-copilot-model b05ca5fd
 - ~~“只在同步目标列表过滤就能缩小扫描范围”~~ → 远端递归和本地 walk 仍会遍历全树；过滤必须传入枚举入口。
 
 **涉及文件**：`scripts/bootstrap_rebuild.py`、`scripts/diag/check_toolchain.py`、`scripts/diag/l2d_segment_selfcheck.py`、`scripts/diag/pack_samples.py`、`scripts/diag/scan_build_deps.py`、`scripts/diag/shot_budget.py`、`scripts/diag/run_cg_export.py`、`scripts/mumu_sync.py`、`scripts/paths.py`、`scripts/update_pipeline.py`、`scripts/run_v2_full.py`、`scripts/extract_cv_voice.py`、`scripts/export_cue_audio.py`、`scripts/make_thumbs.py`、`一键重建画廊.bat`。相关：WF-64（入口与批处理真完成判定）、WF-35（MuMu 同步范围历史）。
+
+## §182. 判定区的真源不是 moc3 字符串，是源包里的 CubismRaycastable 组件（2026-11-02）
+
+**现象**：`fix_model3.py` 按 moc3 里出现的 `Touch<X>` 字符串猜判定区，长期存在「点了没反应」与「点了播错动作」。前序提交（`35a7f0b`/`b93a796`/`bfc45de`/`888d567`/`36504d8`/`ed7c4af`）逐条修现象，越修越多。
+
+**根因**：一直在解一道**没有真源的推断题**。
+
+游戏用官方 Cubism SDK 的射线机制：`CubismRaycastable` 是**挂在 GameObject 上的 MonoBehaviour 组件**
+（证据：`global-metadata.dat` 有该类；`live2d/abeikelongbi_3` 的 1401 个 MonoBehaviour 中恰有 3 个，
+宿主名 `TouchHead`/`TouchBody`/`TouchSpecial`；`aersasi_3` 有 67 个）。而猜法做的是：
+
+1. 从 moc3 字节里正则截出 `Touch*` 名字 → 猜「哪些 drawable 是人能点的」
+2. 拼 `touch_<x>` 去 Motions 里查 → 猜「每个该播哪个动作组」，查不到就**丢弃**
+
+**两次猜。第一次猜错没人知道，第二次猜错只剩静默丢弃。**
+
+**判据（全库 262 模型，逐条对照真源）**：
+
+| 口径 | 数值 |
+|---|---|
+| 源包真实交互区 | **4345 个** / 262 模型 / 0 解析失败 / 0 零区模型 |
+| 猜法登记 | **3744 个** |
+| 完全一致 | **139 / 262** |
+| **少登** | **601 区**（`if cand in gexact` 把无动作组的 `TouchDrag*` 整批丢弃） |
+| **多登** | **72 区**（`known` 只按原样 Id 判重，`TouchHead` 与 `Touch_Head` 被当成两个区） |
+
+两个方向同时错。多登最典型：`chaijun_6` 登记 **146** 而真源只有 **100**；
+少登最典型：`mojiaduoer_4` 登记 **60** 而真源 **92**、`nabulesi_2` 16 vs 46。
+
+**为什么 `TouchDrag*` 会被整批丢弃，以及它到底是什么**：
+
+源包 `Live2dChar` 组件的字段是 `DragRateX: 5.0 / DragRateY: 3.0 / ResponseClick: 1 /
+DampingTime: 0.3 / inDrag` —— **物理拖拽参数，与"播动作"无关**。
+全库 `drag 区 1470 个 vs drag 动作组 723 个`，比例 2:1 且分布极不均
+（`feiteliekaer_4` 50:26、`shengluyisi_5` **30:1**）⇒ 「TouchDragN → idleN」这类编号映射
+**不可能对**，`bfc45de` 加了又撤（`888d567`）那一轮就是在证伪它。
+
+**修法（2026-11-02 用户裁定：以后不走旧猜法）**：
+
+1. 新增 `scripts/extract_hitareas.py`：从源包读 `CubismRaycastable`（**先建 MonoScript 类名索引识别，
+   不按字段猜**），落盘 `.diag/hitareas_truth.json`；产物含 `areas` 与 `groups`（区名→动作组）。
+2. `fix_model3.py` **旧的两段猜法整段删除**（371→261 行），只认真源：
+   `_build_hitareas_from_truth()` 把区域列表转成 `HitAreas`，`_match_group()` 负责「区名→动作组」。
+3. **真源缺失即硬失败**（`_load_hitarea_truth()` → `_p_sys.exit`，exit=1）：
+   缺真源时跑出来的产物是错的，**让它"能跑完"比让它失败危险得多**。
+   ⚠️ 退出必须用 `_p_sys`（本文件 `import sys as _p_sys`），写成 `sys` 会 `NameError`。
+4. **交互区必须定序**：`TouchHead/Body/Special` 恒在前三，其余按名排序。
+   源包 MonoBehaviour 枚举顺序是散的（`aersasi_3` 第一个是 `TouchDrag10`），
+   不定序会让 `HitAreas[0]` 每次含义不同——前端与探针都假定第一个是头部
+   （`interact_verify` 的 headClick 断言取 `hitAreas[0]`，实测因此报 `want=touch_drag4`）。
+5. 未匹配到动作组的区，`Name` **回填区域名本身**（不编组名）：`Id` 过 `getDrawableIndex` 即保证可点，
+   `Name` 查不到组时 `play()` 走 try/catch → no-op，前端 `dragGroupOf` 负责轮转兜底。
+
+**保留 `36504d8` 的成果（这部分是对的，别推翻）**：
+
+那条提交发现 moc3 里同一标记有 `TouchIdle6` / `Touch_Idle6` 两种写法、`replace('__','_')` 的
+`known` 判重只按原样 Id ⇒ 59 条被丢弃，修后 217→277。**这是真的正则/判重缺陷。**
+但它仍在「猜法框架内」补齐，未触及「信号源错了」这层；且提交里「剩余 68 个未登记项该丢弃是对的」
+这句判据是**按"无动作组"**得出的，不是按"游戏里能不能点"——实测该丢弃是错的（正对应少登那 601 个）。
+⚠️ 该提交还记录了**试过并回退**的做法：「按归一化名去重会把 60 个真实区域整块丢掉（120→60）」
+—— 保持留档，下一个人别再重走。
+
+**已排除的假设**：
+
+- ~~「判定区在 `libil2cpp.so` 里，必须逆向」~~ → 错。业务逻辑全在 Lua（tolua 绑定），
+  `global-metadata.dat` 里搜 `Dorm3D` 是 0 也说明它不在 C# 元数据里。
+- ~~「`TouchDrag*` 只能轮转到现有 drag 组」~~ → 那只是猜法框架内的兜底，不是游戏真实行为。
+  真实行为分类见 §183（`ship_l2d.json`）。
+- ~~「`action_trigger: [3]` 是解析 bug」~~ → 651 条全是 `[3]`，是 Lua 侧的真实统一值，不是导出问题。
+
+**验收**：
+
+- 判据：`HitAreas` 与源包真源 **262/262 逐条一致**、总数 **4345/4345**、前三个区为
+  Head/Body/Special **262/262**；`extract_hitareas.py` 全量 0 失败 0 零区模型。
+- 样本：`aersasi_3` 67/67、`chaijun_6` 146→**100**、`mojiaduoer_4` 60→**92**。
+- 硬失败：真源路径不存在 → `exit=1` + 可执行提示，零 traceback。
+- `interact_verify` 四项模型 ALL PASS（含 `headClick: want=touch_head / played=touch_head / ok=true`）；
+  `l2d_coord_forensics lafeiii_3` 的 `flipHits` 由 4 条降到 1 条。
+
+**涉及文件**：`scripts/extract_hitareas.py`（新）、`scripts/fix_model3.py`、
+`scripts/diag/interact_verify.py`（`k is not defined`：`for` 块内 `const k` 被块外
+`key:k` 引用，模型加载超时抛错被误读成探针崩，改用块外可见的 `sk`）。
+相关 §18/§26/§130/§131、WF-16。

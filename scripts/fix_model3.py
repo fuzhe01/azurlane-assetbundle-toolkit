@@ -13,6 +13,87 @@ import paths as P  # 仓库根与外部工具位置：见 scripts/paths.py（AL_
 
 OUTPUT_DIR = os.environ.get("L2D_OUT_DIR") or P.LIVE2D_OUT
 
+# ===== 判定区真源（2026-11-01）=====
+# 游戏用官方 Cubism SDK 的射线机制定义交互区：`CubismRaycastable` 是挂在 GameObject
+# 上的 MonoBehaviour 组件（证据：global-metadata.dat 有该类；live2d/abeikelongbi_3
+# 里 1401 个 MonoBehaviour 中恰有 3 个 Raycastable，宿主名 TouchHead/TouchBody/TouchSpecial；
+# aersasi_3 有 67 个）。真源由 scripts/extract_hitareas.py 落盘。
+#
+# 为什么不能只靠下面那段扫 moc3 字节的规则（实测 262 个模型全量对照）：
+#   · 少登 601 区：`if cand in gexact` 把「没有 touch_<x> 动作组」的区整批丢弃，
+#     而 TouchDrag1..N 是**物理拖拽手柄**（源包 Live2dChar 带 DragRateX/inDrag），
+#     本来就不播动作，却仍是游戏里能点的区；
+#   · 多登 72 区：`known` 只按原样 Id 判重，`TouchHead` 与 `Touch_Head` 被当成两个区
+#     （实测 chaijun_6 登记 146 而真源只有 100）。
+# 两个方向的错误同时存在，且都静默。真源里这两件事本来就是区分好的，不需要再推断。
+#
+# 分工：**真源决定「有哪些区」，下面原有的动作组匹配决定「每个区播什么」**。
+# 保留原有的匹配层是必须的——真源只给区域名（TouchIdle6），不告诉你对应哪条 motion。
+TRUTH_PATH = os.environ.get("L2D_HITAREA_TRUTH") or os.path.join(P.ROOT, '.diag', 'hitareas_truth.json')
+_TRUTH = None
+
+
+def _load_hitarea_truth():
+    """读权威交互区清单；**缺失即硬失败**，不再降级为旧的 moc3 猜法。
+
+    2026-11-02 用户裁定：以后不走旧猜法。旧猜法实测双向出错——
+    少登 601 区（`if cand in gexact` 把无动作组的 TouchDrag* 整批丢弃）、
+    多登 72 区（`TouchHead` 与 `Touch_Head` 被当成两个区，chaijun_6 登记 146 而真源 100）。
+    更糟的是它**静默**：错了不报错，只有前端「点了没反应」时才暴露，
+    而「点不动」与「本来就没这个区」长得一模一样，无法区分。
+
+    所以这里宁可让整条命令非零退出：缺真源时跑出来的产物是错的，
+    让它「能跑完」比让它失败危险得多。
+    """
+    global _TRUTH
+    if _TRUTH is None:
+        try:
+            with open(TRUTH_PATH, encoding='utf-8') as f:
+                _TRUTH = json.load(f)
+        except FileNotFoundError:
+            _p_sys.exit(f"!! 缺权威交互区清单：{TRUTH_PATH}\n"
+                        f"   先跑：py -3 scripts/extract_hitareas.py\n"
+                        f"   （它从源包的 CubismRaycastable 组件提取真源，约 3 分钟）")
+        except Exception as e:
+            _p_sys.exit(f"!! 权威交互区清单读不出：{TRUTH_PATH}\n   {e}")
+        if not _TRUTH:
+            _p_sys.exit(f"!! 权威交互区清单是空的：{TRUTH_PATH}（重跑 extract_hitareas.py）")
+    return _TRUTH
+
+
+def _match_group(area, motions):
+    """交互区名 → 该模型真实存在的动作组；找不到返回 None（调用方保留区名）。
+
+    判定规则与前端 dragGroupOf 的命名口径一致：
+      TouchIdle6  → touch_idle6 / idle6
+      TouchHead   → touch_head / head
+      TouchDrag1  → touch_drag1 / drag1（多模型没有该组 ⇒ None，前端轮转兜底）
+    """
+    body = area[5:] if area.startswith('Touch') else area
+    snake = re.sub(r'(?<!^)(?=[A-Z])', '_', body).lower()
+    snake = re.sub(r'_+', '_', snake).strip('_')
+    for cand in ('touch_' + snake, snake):
+        if cand in motions:
+            return cand
+    return None
+
+
+def _build_hitareas_from_truth(areas, motions):
+    """真源区域列表 → model3 的 HitAreas。
+
+    顺序固定为「Head / Body / Special 在前，其余按名排序」：
+    源包的 MonoBehaviour 枚举顺序是散的（aersasi_3 第一个是 TouchDrag10），
+    直接落盘会让 HitAreas[0] 每次含义不同；前端与探针（interact_verify 的
+    headClick 断言取 hitAreas[0]）都假定第一个是头部，必须定序。
+    """
+    head = [a for a in areas if a in ('TouchHead', 'TouchBody', 'TouchSpecial')]
+    head.sort(key=('TouchHead', 'TouchBody', 'TouchSpecial').index)
+    rest = sorted(a for a in areas if a not in ('TouchHead', 'TouchBody', 'TouchSpecial'))
+    out = []
+    for area in head + rest:
+        out.append({"Id": area, "Name": _match_group(area, motions) or area})
+    return out
+
 
 def _tex_key(f):
     """贴图名里的编号即 moc3 索引；无编号者排在带编号之后按名称序。"""
@@ -134,51 +215,28 @@ for model_name in sorted(os.listdir(OUTPUT_DIR)):
         print(f"  {model_name}: 补登记 {added} 条未引用的动作")
         changed = True
 
-    # ===== 真实 HitAreas 生成（§6.11 根因修复）=====
-    # 规则（docs/TROUBLESHOOTING.md §18）：moc3 里存在的 `Touch<X>` drawable ↔ 该模型真实存在的动作组。
-    #   - Id 必须是可被前端 getDrawableIndex 解析的 **drawable**（碧蓝统一命名 TouchHead/TouchBody/TouchSpecial）；
-    #   - Name 必须落在该模型 Motions 里真实存在的动作组名（老模型常为 Head/Body/Special，新皮肤为 touch_*）。
-    # 保守起见：**只替换占位 HitAreas**（Id 全部 ∈ {HitArea, HitArea2} 或为空），
-    #   已带正确真实 HitAreas 的模型一律不动 → 256 个既有正确产物逐字段零变化。
-    PLACEHOLDER_IDS = {"HitArea", "HitArea2"}
-    TOUCH_AREAS = {
-        "Head":    ["Head", "tapHead", "tap_head", "touch_head", "head"],
-        "Body":    ["Body", "tapBody", "tap_body", "touch_body", "body"],
-        "Special": ["Special", "tapSpecial", "tap_special", "touch_special", "special"],
-    }
-    cur_hits = model.get("HitAreas") or []
-    cur_ids = {a.get("Id") for a in cur_hits}
-    is_placeholder = (not cur_hits) or (cur_ids and cur_ids <= PLACEHOLDER_IDS)
-    if is_placeholder:
-        moc3_path = os.path.join(model_dir, f"{model_name}.moc3")
-        try:
-            with open(moc3_path, "rb") as f:
-                moc3_bytes = f.read()
-        except OSError:
-            moc3_bytes = b""
-        groups = list(refs.get("Motions", {}).keys())
-        gset = set(groups)
-        glower = {g.lower(): g for g in groups}
-
-        def pick_group(cands):
-            for c in cands:
-                if c in gset:
-                    return c
-                if c.lower() in glower:
-                    return glower[c.lower()]
-            return None
-
-        real_hits = []
-        for area, cands in TOUCH_AREAS.items():
-            if ("Touch" + area).encode() not in moc3_bytes:
-                continue                      # moc3 无此触摸 drawable
-            nm = pick_group(cands)
-            if nm:
-                real_hits.append({"Id": "Touch" + area, "Name": nm})
-        if real_hits and real_hits != cur_hits:
-            model["HitAreas"] = real_hits
+    # ===== 判定区：只认真源（2026-11-02 用户裁定「以后不走旧猜法」）=====
+    # 真源 = 源包里挂在 GameObject 上的 `CubismRaycastable` 组件（见文件顶部说明）。
+    # 旧的两段 moc3 字符串猜法已**整段删除**，理由不是「新方法更好看」，而是它实测双向出错：
+    #   · 少登 601 区：`if cand in gexact` 把没有 touch_<x> 动作组的 TouchDrag* 整批丢弃，
+    #     而那是物理拖拽手柄（源包 Live2dChar 带 DragRateX/inDrag），游戏里照样能点；
+    #   · 多登 72 区：`known` 只按原样 Id 判重，`TouchHead` 与 `Touch_Head` 被当成两个区
+    #     （实测 chaijun_6 登记 146 而真源只有 100）。
+    # 两个方向同时错、且全程静默 ⇒ 留一条「稳健兜底」等于留一条会悄悄产出错数据的路径。
+    # 真源缺失时由 _load_hitarea_truth() 直接 sys.exit，不给猜法任何上场机会。
+    truth = _load_hitarea_truth()
+    t_areas = (truth.get(model_name) or {}).get('areas') or []
+    if t_areas:
+        new_hits = _build_hitareas_from_truth(t_areas, list(refs.get('Motions', {}).keys()))
+        if new_hits != (model.get("HitAreas") or []):
+            model["HitAreas"] = new_hits
             changed = True
-            print(f"  {model_name}: 生成真实 HitAreas {[h['Name'] for h in real_hits]}（原为占位）")
+            print(f"  {model_name}: 按源包真源写入 {len(new_hits)} 个判定区")
+    else:
+        # 真源里有这份清单、但该模型一条区都没有 ⇒ 源包本身没有 Raycastable（非降级场景）。
+        # 这种情况保留 model3 里已有的 HitAreas，不覆盖、也不报错，但**明确记一行**，
+        # 免得下次有人把它当成「真源漏了这个模型」。
+        print(f"  {model_name}: ⚠️ 真源无交互区（源包无 CubismRaycastable），保留原 HitAreas")
 
     # ===== 与权威参考实现对齐的三项补齐（2026-09-23，基准 l2d.su 的 antu_2 导出）=====
     # ① 淡入淡出：旧版给每条动作硬写 FadeInTime/FadeOutTime=0.5。运行时的默认是
@@ -222,49 +280,10 @@ for model_name in sorted(os.listdir(OUTPUT_DIR)):
             model['Groups'] = cur_groups + add
             changed = True
 
-    # ③ 判定区补全：moc3 里的 Touch* 标记远不止 Head/Body/Special（安土有 76 个：
-    #    TouchDrag1-24、TouchIdle1-47…）。参考版在运行期按 Touch 前缀生成全部判定区，
-    #    我们只登记了 3 个 → 点电梯按钮等区域没反应或触发错动作。
-    #    保守规则：只补「moc3 有该 Touch<X> 部件 且 存在同名 touch_<x> 动作组」的条目，
-    #    已有的条目一律保留不改（避免动到已验收的 806/807 基线）。
-    if moc3_bytes:
-        import re as _re
-        groups = list(refs.get('Motions', {}).keys())
-        gexact = set(groups)
-        cur_hits = model.get("HitAreas") or []
-        known = {h.get('Id') for h in cur_hits}
-        # ⚠️ 去重只能按**原样 Id**（2026-10-30 实测）：moc3 里 `TouchHead` 与 `Touch_Head`
-        # 是**两个真实存在、位置不同的 drawable 标记**，它们恰好指向同一个动作组。
-        # 曾试过按「去前缀去下划线」归一化去重，结果把 60 个真实区域整块丢掉
-        # （判定区从 120 退回 60）—— 那才是真遗漏。共用动作组不是缺陷，是设计。
-        extra = []
-        for mm in _re.finditer(rb'Touch[ -~]{1,20}?(?=[^\x20-\x7e])', moc3_bytes):
-            tid = mm.group(0).decode()
-            if tid in known:
-                continue
-            # 🔴 **下划线形态**（2026-10-30 审计出的真遗漏）：moc3 里同一个触摸标记有
-            # 两种写法 —— `TouchIdle6` 与 `Touch_Idle6`。旧规则用
-            # `'touch_' + re.sub(驼峰插下划线)(tid[5:])` 再 `replace('__','_')`：
-            #   TouchIdle6  → 'touch_' + 'idle6'  = touch_idle6   ✓
-            #   Touch_Idle6 → 'touch_' + '_idle6' = touch__idle6 → replace → touch_idle6 ✓
-            # 看着都对，但 `replace('__','_')` **只替换第一处**，名字里出现第二段下划线
-            # （如 `Touch_Drag_11`）就会漏；更要紧的是 `known` 只按**原样 Id** 判重，
-            # 于是 `TouchHead` 与 `Touch_Head` 被当成两个不同标记各登记一次。
-            # ⇒ 统一：① 压掉连续下划线并去首尾；② 按**归一化名**判重（见 known_norm）。
-            cand = 'touch_' + _re.sub(r'(?<!^)(?=[A-Z])', '_', tid[5:]).lower()
-            cand = _re.sub(r'_+', '_', cand).strip('_')
-            # 有些按钮的动作组不带 touch_ 前缀：TouchIdle6 对应的是 idle6（脱鞋/换装待机），
-            # 旧规则只认 touch_idle6 → 整块被判成“无动作”而丢弃。先查 touch_<x>，再退回 <x>。
-            if cand not in gexact:
-                alt = _re.sub(r'_+', '_', tid[5:]).strip('_').lower()
-                if alt in gexact:
-                    cand = alt
-            if cand in gexact:
-                extra.append({"Id": tid, "Name": cand})
-        if extra:
-            model["HitAreas"] = cur_hits + extra
-            changed = True
-            print(f"  {model_name}: 补登记 {len(extra)} 个 Touch* 判定区（如 {extra[0]['Id']}→{extra[0]['Name']}）")
+    # ③ 判定区补全：**已删除**（2026-11-02）。
+    #    这里原本扫 moc3 里的 `Touch*` 字符串补登记，属于旧猜法的第二段。
+    #    它有三个已知缺陷（少登 601 / 多登 72 / 静默失败），上方的真源块已完整取代它，
+    #    详见文件顶部说明与 docs/TROUBLESHOOTING.md §182。
 
     if changed:
         model['FileReferences'] = refs

@@ -1253,7 +1253,23 @@ function mountSkinVoice(barEl, clickEl, keyOf){
      观感「墨镜只变深浅」。ShoseOff 值域 0..1 时运行时解析结果与旧硬编码一致）。
      mode:'slider'（可选）：拖拽调节型状态——不是穿戴开关而是**拖动位移连续调参数值**
      （如某些 drag 调颜色深浅），按下后水平位移映射 [min,max]，松手保持当前值；
-     默认（无 mode / mode:'toggle'）为点击/拖一下切换两端。 */
+     默认（无 mode / mode:'toggle'）为点击/拖一下切换两端。
+
+    ===== 2026-11-02：改成「权威配置表打底 + 手写覆盖」 =====
+    原来的 STATE_TOGGLES 是**手工逐模型接线**，全库只接了 2 个模型 2 条。
+    而权威配置表 `ship_l2d.json` 有 2502 条、覆盖 111 个模型（产物由
+    scripts/build_ship_l2d_map.py 生成 Output/gallery_v2/ship_l2d_map.json）。
+    更关键的是：**区名与参数名并不总是同名** —— 实测 circle 类 252 条里 67 条不同名
+    （`TouchDrag17 → touch_drag30`、`TouchIdle15 → ParamLegLAngle`、`TouchDrag5 → xsqhpz3`），
+    靠 `TouchDragN → touch_dragN` 的编号轮转永远猜不到。
+
+    合并规则（顺序不能反）：
+      · 基础层 = ship_l2d_map.json 里 kind==='circle' 的条目（真值参数名，零猜测）；
+      · 覆盖层 = 下面手写的 STATE_TOGGLES（人工校准过 label、或用户按游戏画面指正过的），
+        按 trigger 去重后**整条替换**基础层同 trigger 的条目。
+    ⇒ 新增接线只需跑 build_ship_l2d_map.py，不必再逐个模型改这里；
+      而已经人工确认语义的那几条不会被自动数据冲掉。
+    ⚠️ 只取 kind==='circle'：kind==='action' 的条目该走「播动作」路径，不属于状态开关。 */
 const STATE_TOGGLES = {
   'ougen_8': [
     { trigger:'touchdrag17', id:'ShoseOff', dur:0.5, label:'脱鞋 / 穿鞋' }
@@ -1262,6 +1278,38 @@ const STATE_TOGGLES = {
     { trigger:'touchdrag1', id:'touch_drag1', dur:0.5, label:'墨镜' }
   ]
 };
+/* 权威配置表：异步加载后与上面的手写条目合并（合并规则见上方注释）。
+   加载失败不阻塞渲染（返回 {}），此时行为与改造前一致（只有手写那 2 条）。 */
+let _shipL2dP = null;
+function loadShipL2dMap(){
+  return _shipL2dP || (_shipL2dP = (async()=>{
+    try{ const r=await fetch('./ship_l2d_map.json'); if(!r.ok) return {};
+      return await r.json();
+    }catch(e){ return {}; }
+  })());
+}
+/* 把基础层并进 STATE_TOGGLES（幂等：trigger 作去重键、手写条目整条胜出）。
+   这样反复调用不会越并越多，且已人工确认语义的条目不会被自动数据冲掉。 */
+let _stogsMerged = false;
+async function ensureStateToggles(){
+  if(_stogsMerged) return STATE_TOGGLES;
+  _stogsMerged = true;
+  let map = {};
+  try{ map = await loadShipL2dMap(); }catch(e){ map = {}; }
+  for(const key of Object.keys(map)){
+    const base = [];
+    for(const r of (map[key]||[])){
+      /* 只取 circle：这是「拖拽驱动参数」的开关类。action 类该走播动作路径，不在此处。 */
+      if(r.kind!=='circle' || !r.param || !r.draw) continue;
+      base.push({ trigger:String(r.draw).toLowerCase(), id:r.param, dur:0.5,
+                  label:r.param, _auto:true });
+    }
+    const manual = STATE_TOGGLES[key] || [];
+    const seen = new Set(manual.map(m=>String(m.trigger).toLowerCase()));
+    STATE_TOGGLES[key] = base.filter(b=>!seen.has(b.trigger)).concat(manual);
+  }
+  return STATE_TOGGLES;
+}
 /* ---------- 装扮参数「产品层默认档」（2026-10-29，需求①：ougen_8 左脚/第二套鞋件消失）----------
    结构 {模型key: {参数id: 默认值}}。与 COSTUME 表里的 `def` **分工不同，不要合并**：
      · `def` = moc3 自带的默认值**事实**（导出侧读出来的），面板「↺ 复位默认」用它，热区两态
@@ -2886,7 +2934,11 @@ async function renderLive2D(s, sk){
         切换动画 = tween 期间逐帧写中间值，moc3 keyform 随参数渐变（=游戏里那段局部过渡）。
         多条目：每模型可配置多个状态（见 STATE_TOGGLES 头注释），运行态 _on/_tw 挂条目自身。
         ⚠️ STATE_TOGGLES 是模块级常量、_on/_tw 会跨 renderLive2D 残留——每次进模型必须重置，
-        否则重进皮肤带着上一场的状态（_on=1 直接写新模型，跳过 stateCurOn 初始化）。 */
+        否则重进皮肤带着上一场的状态（_on=1 直接写新模型，跳过 stateCurOn 初始化）。
+        ⚠️ 2026-11-02：基础层（ship_l2d_map.json 的 circle 条目）是**异步**并入 STATE_TOGGLES 的，
+        必须在取值前 await，否则首次进模型时只有手写那 2 条生效、权威配置全丢
+        （而且会静默——面板上少几个可点状态，用户只会觉得"这个模型没接"。 */
+    await ensureStateToggles();
     const STOGS=STATE_TOGGLES[sk.key]||[];
     /* ---------- 姿势基线钉值（2026-10-23 已停用，勿重新启用）----------
        曾试图把 ougen_8 的 Param211 每帧钉到 30（依据：=30 时腿 10/10 可见、=0 时全隐藏）。

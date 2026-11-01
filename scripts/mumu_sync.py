@@ -325,6 +325,48 @@ def stat_remote(rel):
     return 0
 
 
+def _remote_md5(rel):
+    """模拟器侧单文件 md5（adb md5sum）。失败返回 ''。"""
+    rc, out, _ = run(["shell", f"md5sum '{REMOTE_ROOT}/{rel}' 2>/dev/null"], timeout=30)
+    if rc == 0 and out.strip():
+        return out.strip().split()[0]
+    return ''
+
+
+def _local_md5(path):
+    """本地单文件 md5。读不到返回 ''。"""
+    import hashlib
+    try:
+        h = hashlib.md5()
+        with open(path, 'rb') as f:
+            for chunk in iter(lambda: f.read(1 << 20), b''):
+                h.update(chunk)
+        return h.hexdigest()
+    except OSError:
+        return ''
+
+
+def _same_size_content_diff(r_files, l_files):
+    """找出「大小相同但内容不同」的根目录小文件。
+
+    ⚠️ 纯按大小比对会静默漏掉版本号更新（2026-11-02 实测）：`version.txt`
+    本地 9.7.395 与设备 9.7.416 **都是 7 字节**，`version-*.txt` 都是 8 字节。
+    一次同步跑完，所有 AssetBundles 都更新了、唯独版本号还停在旧值，
+    下游据此判断「数据还是旧的」就是假台账。
+
+    只查根目录层（约 19 个文件、总量 3 MB，成本可忽略）：子目录由大小比对覆盖，
+    大文件不逐块算 md5，避免 4 万次 adb 调用的开销。
+    """
+    out = []
+    for rel in sorted(r_files.keys() & l_files.keys()):
+        if '/' in rel or r_files[rel] > (2 << 20) or r_files[rel] != l_files[rel]:
+            continue
+        rm = _remote_md5(rel)
+        if rm and rm != _local_md5(os.path.join(LOCAL_ROOT, rel)):
+            out.append(rel)
+    return out
+
+
 def cmd_diff(args):
     if not connect():
         print(f"✗ 连不上模拟器（已扫端口 {ADB_PORT_RANGE.start}-{ADB_PORT_RANGE.stop - 1}），"
@@ -345,6 +387,10 @@ def cmd_diff(args):
         x for x in r_files.keys() & l_files.keys()
         if wanted(x, ONLY_TOP) and r_files[x] != l_files[x]
     )
+    content_diff = [x for x in _same_size_content_diff(r_files, l_files) if wanted(x, ONLY_TOP)]
+    if content_diff:
+        print(f"  （大小相同但内容不同: {len(content_diff)} 个）")
+        size_diff = sorted(set(size_diff) | set(content_diff))
     missing = sorted(x for x in l_files.keys() - r_files.keys() if wanted(x, ONLY_TOP))
     # 台账里"有意归档"的包不算新增（设备上大小又变了的那些照旧算）
     added, archived = split_archived(added, r_files, load_pruned())
@@ -445,13 +491,17 @@ def cmd_sync(args):
     r_files = remote_files(REMOTE_ROOT, ONLY_TOP)
     l_files = local_files(LOCAL_ROOT, ONLY_TOP)
 
-    # 同步 = 新增 ∪ 大小不一致
+    # 同步 = 新增 ∪ 大小不一致 ∪ 大小相同但内容不同（后者见 _same_size_content_diff）
     added = sorted(x for x in r_files.keys() - l_files.keys() if wanted(x, ONLY_TOP))
     size_diff = sorted(
         x for x in r_files.keys() & l_files.keys()
         if wanted(x, ONLY_TOP) and r_files[x] != l_files[x]
     )
-    targets = sorted(set(split_archived(added, r_files, load_pruned())[0]) | set(size_diff))
+    content_diff = [x for x in _same_size_content_diff(r_files, l_files) if wanted(x, ONLY_TOP)]
+    if content_diff:
+        print(f"  （大小相同但内容不同: {len(content_diff)} 个，将一并下载）")
+    targets = sorted(set(split_archived(added, r_files, load_pruned())[0])
+                     | set(size_diff) | set(content_diff))
 
 
     if not targets:
