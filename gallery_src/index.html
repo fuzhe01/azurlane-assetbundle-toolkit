@@ -1863,34 +1863,15 @@ async function renderLive2D(s, sk){
       if(!dst) return false;
       const defs=mm.definitions[dst]||[];
       if(!defs.length) return false;
-      /* ---------- 回落姿势保持（2026-11-02 恢复）----------
-         🔴 为什么必须恢复：我此前把 `pose_keep` 当「自算启发式」一并删了，
-         引发用户实测的严重回归 —— `touch_idle14`（侧躺动作，末帧 ParamAngleX=-18.367 /
-         Param194=10 / Param207=-8.2）回落到 idle9 后，画面停在**臀部特写**，
-         而单独播 idle9 是完全正常的全身构图。参数级取证（`.diag/diff_params_idle9.py`）：
-         两种情况下 29 个参数不一致（Param95 -15.47→0、ParamAngleY -4.78→0、
-         ParamAngleZ -3.73→0、Param104/117/174/23/20/158 等全被归零）。
-         ⇒ 根因不是"多钉"，而是**缺少「把动作末帧姿势带到待机首帧」的过渡**：
-           idle9 的曲线不含这些参数，切过去就沿用上一动作残留值/默认值，构图崩掉。
-         `pose_keep` 正是干这件事的 —— 它由 `build_motion_chain_map.py` 按
-         「动作末帧值 vs 待机首帧值」算出，且已有 `POSE_KEEP_SKIP_RE` 排除
-         运行时每帧驱动的参数（眨眼/角度/物理）。
-         ⚠️ 但与「跨状态保留」严格分工：状态参数（KissShow/Param144/装扮开关）**不进 pose_keep**，
-         它们归 `state_set_by_group` 管，否则两套机制互相覆盖。 */
-      try{
-        const ck=(chainModel&&chainModel.chain&&chainModel.chain[lg]||{});
-        const pk=ck.pose_keep||null;
-        const pins=(window.__posePinsByModel=window.__posePinsByModel||Object.create(null));
-        const ex=(window.__poseKeepKeys=window.__poseKeepKeys||Object.create(null));
-        if(pk && Object.keys(pk).length){
-          /* 剔除状态参数：它们是「保持到下一个明确改变它的动作」，不是姿势 */
-          const only={};
-          for(const k in pk){ if(!stateParams.has(k)) only[k]=pk[k]; }
-          if(Object.keys(only).length){ pins[sk.key]=only;
-            ex[sk.key]=new Set(Object.keys(only)); }
-          else { delete pins[sk.key]; delete ex[sk.key]; }
-        } else { delete pins[sk.key]; delete ex[sk.key]; }
-      }catch(e){}
+      /* ---------- 回落姿势：**不钉任何东西**（2026-11-02 定稿） ----------
+         `pose_keep` 已整段删除。判据来自三组语义对照实验（`.diag/semantic_ab.py`）：
+            C 用 pose_keep 钉「上动作末帧值」 → ParamAngleX=-18.4 Param95=0 Param194=10 → 臀部特写 ✓
+            B 什么都不做（自然保持）        → ParamAngleX=-18.4 Param95=0 Param194=10 → 臀部特写 ✓
+            A 把无曲线参数写 moc3 默认值    → ParamAngleX=0    Param95=0 Param194=0  → 全身像  ✗
+         **B 与 C 参数完全相同** ⇒ pose_keep 只是「手工重做自然保持」，属于多余补偿。
+         而 Cubism motion 本来就是叠加/保持语义：动作只写自己曲线覆盖的参数，其余保持上一动作的值。
+         ⇒ 现在回落到目标待机组时什么都不做，姿势自然衔接；
+           跨状态状态量（唇印/装扮）仍由 `state_set_by_group` + `captureActionState` 管。 */
       try{
         if(mm.state && mm.state.complete) mm.state.complete();
         if(mm.state){ mm.state.currentPriority=0; mm.state.reservePriority=0; }
@@ -1902,6 +1883,8 @@ async function renderLive2D(s, sk){
       let p=null;
       try{ p=mm.startMotion(dst,idx,(MP&&MP.IDLE)||1); }catch(e){ p=null; }
       finally{ _inFb=false; }
+      /* 回落到待机组时重算呼吸层：idle9 这类「自身无呼吸通道」的待机必须靠它才有摆动 */
+      try{ applyBreathFor(dst); }catch(e){}
       /* ⚠️ mm.startMotion 是 async（内部 await loadMotion 之后才调 state.start），
          返回值是 Promise 而不是 boolean。库在 state.start() 被拒时 resolve(false)，
          所以必须等它 resolve 才知道成没成 —— 只 catch 同步异常会漏掉「被拒」这种情况。
@@ -1959,6 +1942,14 @@ async function renderLive2D(s, sk){
         m.setIsLoop(true); if(m.setIsLoopFadeIn) m.setIsLoopFadeIn(false); }
       try{ if(json&&json.Curves){ const s=paramSets[group]||(paramSets[group]=new Set());
           for(const c of json.Curves) if(c.Target==='Parameter'){ const id=curveId(c); if(id) s.add(id); } } }catch(e){}
+      /* 🔴 呼吸层判定的正确时机就在**这里**（2026-11-02）。
+         `paramSets[group]` 刚登记完，此时才能准确回答「这条待机自己有没有呼吸通道」。
+         为什么不能放在 play()/回落里调 startMotion 之后：那是 async，
+         `createMotion` 要等 await loadMotion 之后才执行，所以那一刻
+         `paramSets[group]` 还是空的、motion 对象也还没有 `_parameterIds`，
+         `applyBreathFor` 只能 return（保持现状）⇒ 实测 `breathN` 恒为 0，
+         idle9 永远等不到呼吸层。 */
+      try{ if(idleSet.has(group) && typeof applyBreathFor==='function') applyBreathFor(group); }catch(e){}
       return m; };
     mm.groups.idle=idleGroup;
     mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }catch(e){}
@@ -1977,10 +1968,51 @@ async function renderLive2D(s, sk){
         for(const m of (mm.motionGroups[idleGroup]||[])){ if(m&&m.setIsLoop){
           m.setIsLoop(true); if(m.setIsLoopFadeIn) m.setIsLoopFadeIn(false); } }
       }catch(e){} })();
-    /* ④ 关掉运行时自加的 Cubism2 式呼吸层：游戏侧组件清单（CubismMoc/Model/PhysicsController/
-          Raycaster/Live2dChar）里根本没有 Breath，而 74~85% 的 idle 已自带动 ParamAngleX/Y/Z +
-          ParamBodyAngleX 曲线，这层会在动作之后再叠 ±4~7.5° 的 3.2~6.5s 高频摆动 → 头部双驱动。 */
-    if(im.breath&&im.breath.setParameters) im.breath.setParameters([]);
+    /* ④ 呼吸层：**按需启用**（2026-11-02，用户要求 idle9 要有轻微呼吸摆动）。
+       原逻辑是**一律关闭**，依据「游戏侧组件清单里没有 Breath，且 74~85% 的 idle
+       已自带动 ParamAngleX/Y/Z + ParamBodyAngleX，叠加会双驱动」。
+
+       🔴 那个判据只覆盖多数，漏了少数：ougen_8 实测 13 个待机里
+            idle/idle2/idle10 等 12 个自带呼吸通道（92%）
+            **idle9 一个都没有**（109 条曲线全是首尾闭合的细微摆动，无 ParamAngleX/Y/Z）
+          ⇒ 一律关闭后 idle9 完全没有运动来源，画面死帧。
+       ✅ 改为条件启用：**当前待机自身缺呼吸通道时**才挂标准 Cubism 呼吸参数；
+          自带的保持关闭（单驱动，不叠双）。
+       ⚠️ 判据取参数名集合，来源两级（`paramSets` 由 loadMotion 异步登记，刚切过去可能为空）：
+            ① `paramSets[g]`（最准）
+            ② 退回 motion 定义里的参数 id 集合 */
+    const BREATH_CFG=[
+      {parameterId:'ParamAngleX',     offset:0,   peak:4,    cycle:3.2345, weight:1},
+      {parameterId:'ParamAngleY',     offset:0,   peak:4,    cycle:3.2345, weight:1},
+      {parameterId:'ParamAngleZ',     offset:0,   peak:4,    cycle:3.2345, weight:1},
+      {parameterId:'ParamBodyAngleX', offset:0,   peak:10,   cycle:3.2345, weight:1},
+      {parameterId:'ParamBreath',     offset:0.5, peak:0.5,  cycle:3.2345, weight:1},
+    ];
+    const applyBreathFor=(group)=>{
+      try{
+        if(!im.breath||!im.breath.setParameters) return;
+        const g=group||idleGroup;
+        if(!g) return;
+        let ps=paramSets[g]||null;
+        if(!ps){
+          const defs=(mm.motionGroups&&mm.motionGroups[g])||[];
+          for(const d of defs){
+            let ids=null;
+            try{ ids=d._parameterIds || (d._model&&d._model._parameterIds) || null; }catch(e){}
+            if(ids&&ids.length){ ps=new Set(Array.from(ids)); break; }
+          }
+        }
+        if(!ps) return;                       /* 拿不到就保持现状，不误关 */
+        const need=BREATH_CFG.some(c=>!ps.has(c.parameterId));
+        const cur=im.breath._breathParameters;
+        /* 幂等：状态没变就不重设，避免每帧重置 _currentTime 导致摆动中断 */
+        if(need && cur && cur.length) return;
+        if(!need && (!cur || !cur.length)) return;
+        im.breath.setParameters(need?BREATH_CFG:[]);
+      }catch(e){}
+    };
+    applyBreathFor(null);
+    try{ window.__l2ApplyBreath=applyBreathFor; }catch(e){}
     /* startMotion 必须显式给 index：传 null 会让库取 motion[group][null] → undefined 而静默失败。
        用户触发的动作一律 FORCE：库的 state.reserve() 会拒绝 ≤ 当前优先级的请求（idle 占 IDLE=1），
        不 FORCE 就连点第二个部位都放不出来。回落 idle 交给运行时（见 ②），不再需要定时器。 */
@@ -2028,6 +2060,8 @@ async function renderLive2D(s, sk){
         try{ if(g!=='login' && mm.state && mm.state.currentGroup==='login' && mm.state.complete) mm.state.complete(); }catch(e){}
         mm.startMotion(g,0,pr||MP.FORCE);
         if(!idleSet.has(g)){ played.add(g); playedAt[g]=performance.now(); }
+        /* 切到待机组时重算呼吸层（idle9 自身无呼吸通道，需要运行时呼吸才有摆动） */
+        if(idleSet.has(g)) try{ applyBreathFor(g); }catch(e){}
         _lastCurr=g; _fbFor=null; _scheduleFallback(g);
         return true; }catch(e){ return false; } };
     try{ window.__l2play=play; }catch(e){}
@@ -2078,44 +2112,31 @@ async function renderLive2D(s, sk){
         eyeT.x=Math.max(-1,Math.min(1,(e.clientX-r.left-r.width/2)/(r.width/2)));
         eyeT.y=Math.max(-1,Math.min(1,(e.clientY-r.top-r.height/2)/(r.height/2))); }catch(err){} });
     wrap.addEventListener('pointerleave', ()=>{ eyeT.x=0; eyeT.y=0; });
-    /* ---------- 非 idle 动作的参数残留复位（docs/TROUBLESHOOTING.md §21 末段） ----------
-       touch_idle1（安土「午夜的瑰色电梯」）动画 252 条曲线，其中 15 条 idle 从不驱动；clip 播完
-       没有任何曲线把它们写回去 → 整体位移停在末帧 → 57 个判定区全部被甩出画布，用户「进去就出不来」。
-       游戏侧靠 change_in/home 状态机复位，我们没有状态机，于是按「刚播过的 clip 驱动、而 idle 不驱动」
-       的参数回落到 moc3 默认值（= 加载时的静止位，因为这些参数在静止态本就没人动）。
-       两条约束防止误伤：① 只碰播过的 clip 驱动过的参数，物理/眨眼/口型等 clip 无关参数一律不动；
-       ② 只在回到 idle（或队列空）时才复位，且先等 REST_DELAY 让上一条 clip 的淡出跑完，再线性渐变过去。 */
-     const REST_DELAY=400, REST_MS=700, cm=im.coreModel;
-     let rest=null;
-      const restTick=()=>{ const cg=mm.state&&mm.state.currentGroup;
-        if(cg&&!idleSet.has(cg)){ rest=null; return; }
-        if(!rest){ const idleS=paramSets[(cg&&idleSet.has(cg))?cg:idleGroup]||paramSets[idleGroup]; if(!idleS||!played.size) return;
-          /* play() 到 createMotion 登记之间有网络加载窗口：startMotion 是 async，played 先加、
-             paramSets[g] 后到。不等的话本帧就消费 played → 空集 → clear() 把动作吞掉，残留永不复位
-             （2026-10-20 铁证：__REST 日志 ['build','idle',1,0]+['empty',0]）。等登记或超时再消费。 */
-          let loading=false; const nowMs=performance.now();
-          played.forEach(g=>{ if(!paramSets[g] && (mm.motionGroups[g]||[])[0]===undefined
-              && nowMs-(playedAt[g]||0)<5000) loading=true; });
-          if(loading) return;
-          const want=new Set();
-          /* 三类豁免：`stateParams`（跨动作状态，归 state_set_by_group 管）、
-             `switchParams`（形态开关）、`pose_keep`（回落姿势，由 LOW ticker 每帧钉住）。
-             第三类若不豁免，restTick 会把姿势在 400ms 后线性拉回默认值 —— 回落瞬间画面就崩。 */
-          const keepS=(window.__poseKeepKeys||{})[sk.key]||null;
-          played.forEach(g=>{ (paramSets[g]||new Set()).forEach(p=>{
-            if(!idleS.has(p) && !switchParams.has(p) && !stateParams.has(p)
-                && !(keepS&&keepS.has(p))) want.add(p); }); });
-          played.clear();
-          const items=[];
-          want.forEach(p=>{ let i=-1; try{ i=cm.getParameterIndex(p); }catch(e){}
-            if(i>=0) try{ items.push([i, cm.getParameterValueByIndex(i), cm.getParameterDefaultValue(i)]); }catch(e){} });
-          if(!items.length) return;
-          rest={items, t0:performance.now()+REST_DELAY}; return; }
-         const el=performance.now()-rest.t0; if(el<0) return;
-         const k=Math.min(1, el/REST_MS);
-         for(const it of rest.items) try{ cm.setParameterValueByIndex(it[0], it[1]+(it[2]-it[1])*k); }catch(e){}
-        if(k>=1) rest=null; };
-    app.ticker.add(restTick);
+    /* ---------- 参数复位：**已删除**（2026-11-02 定稿，Cubism 原生语义） ----------
+       🔴 这里曾经是一段 `restTick`：非待机动作播完后，把「该 clip 有曲线、而当前 idle 没曲线」
+       的参数在 400ms 后用 700ms 线性拉回 **moc3 默认值**。初衷是修
+       「touch_idle1 播完整体位移停在末帧 → 57 个判定区被甩出画布」。
+       🔴 但它和 Cubism 的原生语义直接冲突，且是「idle9 画面不对」的真根因：
+         Cubism motion 是**叠加/保持**语义 —— 动作只写自己曲线覆盖的参数，
+         其余参数**保持上一个动作的值**。这正是游戏里 `touch_idle14 → idle9`
+         能自然衔接的原因（侧躺姿势的 ParamAngleX=-18.367 / Param194=10 / Param207=-8.2
+         等被 idle9 继承下来，才构成正确构图）。
+         一旦把这些参数拉回默认值(0)，画面就立刻崩掉（实测：单独播 idle9 得到全身像，
+         而正确的画面是臀部特写）。
+       ✅ 三种语义的实测对照（`.diag/semantic_ab.py`，参数与画面）：
+            C 现状(pose_keep 钉值)       ParamAngleX=-18.4 Param95=0 Param194=10 → 臀部特写 ✓
+            B 什么都不做(自然保持)        ParamAngleX=-18.4 Param95=0 Param194=10 → 臀部特写 ✓（与 C 完全相同）
+            A 无曲线参数写 moc3 默认值    ParamAngleX=0    Param95=0 Param194=0  → 全身像 ✗
+         ⇒ **B 与 C 完全等价** —— 也就是说 `pose_keep` 这套「把上一动作末帧钉住」的机制
+           本质上是在**手工重做「自然保持」**，属于多余的补偿。
+       ⇒ 现在两套都删掉，让参数自然保持：
+            · 动作曲线写它自己的参数；
+            · 其余参数保持（不写、不清零）；
+            · 槽外的跨状态量（唇印等）仍由 `state_set_by_group` 管理。
+       ⚠️ 若「判定区被甩出画布」复现，正确的修法**不是**恢复全局清零，
+          而是按真源 `action_trigger_active.enable/ignore` 做状态级门控（见
+          `ship_l2d.json` 里 497/634 条记录）。 */
+
     /* ---------- 跨动作独立状态：唯一 LOW 写入出口（2026-10-27 用户定案）----------
        三类语义必须分开：
        · costume pins：玩家互动区写入的鞋/丝袜/衣服/戒指状态，优先级最高；
@@ -2164,46 +2185,27 @@ async function renderLive2D(s, sk){
           if(as && !inAction) for(const k in as){ try{ c2.setParameterValueById(k, as[k]); }catch(e){} }
           const cs=(window.__costumePinsByModel||{})[sk.key];
           if(cs) for(const k in cs){ try{ c2.setParameterValueById(k, cs[k]); }catch(e){} }
-          const pm=(window.__posePinsByModel||{})[sk.key];
-          if(pm && !inAction) for(const k in pm){ try{ c2.setParameterValueById(k, pm[k]); }catch(e){} }
         }catch(e){}
       };
       app.__statePinTick=stateTick;
       app.ticker.add(stateTick, null, (PIXI.UPDATE_PRIORITY && PIXI.UPDATE_PRIORITY.LOW) || -25);
     }
-    /* ---------- 回落姿势保持（2026-10-24 用户定案：touch_idle14 → idle9 闪回问题）----------
-       问题链路（逐帧取证得到，不是推测）：
-         touch_idle14 是 Loop=False、Duration=3.017 的动作，末帧状态是侧躺、头转向一边
-         （ParamAngleX=-18.367 / Param194=10 / Param207=-8.2 / Param315=-7 …）。
-         它的**正确**回落目标是 idle9 —— 末帧与 idle9 首帧共同的 108 个参数差值**精确为 0**，
-         是制作方刻意对齐的铁证，SSE 比第二名(709)低得多。
-         但 idle9 只有 109 条曲线，全是首尾闭合的细微摆动（幅度 ±2），一条姿态曲线都没有。
-         于是回落瞬间 model.loadParameters() 按 moc3 默认值把那 305 个无曲线参数复位成 0
-         → 侧躺姿势塌回直立，视角瞬间翻转（= 用户说的「回落后立马闪回初始默认 idle」）。
+    /* ---------- 回落姿势：不需要任何额外维护（2026-11-02 定稿）----------
+       这里原来是一段 LOW ticker，每帧把 `pose_keep` 表里的姿势参数重申回去，
+       因为「`touch_idle14` 末帧是侧躺，而 idle9 只有 109 条首尾闭合的细微摆动曲线、
+       没有任何姿态曲线，回落瞬间会把 305 个无曲线参数复位成 0，视角翻转」。
 
-       两处执行者，都必须处理：
-         ① loadParameters() —— 每帧重置，只能靠 LOW ticker 在它之后重申；
-         ② restTick —— 会主动把这批参数在 400ms 后用 700ms 线性拉回默认值，必须排除（已改）。
-
-       位置：与装扮 pin、restTick 同一个 LOW 优先级槽位——在模型 update（含 loadParameters）
-       之后、渲染之前。写在这里的值本帧就生效，不会被覆盖。 */
-    app.ticker.add(()=>{
-      try{
-        /* 回落姿势保持的 LOW 重申（2026-11-02 恢复）。
-           必要性：loadParameters 每帧把参数复原成"存档值"，所以只在 beforeModelUpdate
-           写一次不够 —— 存档值里是动作末帧的残留，下一轮读回又把姿势冲掉。
-           只在**待机态**生效：动作播放中让曲线自由驱动，锁死会毁掉动作本身。 */
-        const pm=(window.__posePinsByModel||{})[sk.key];
-        if(!pm) return;
-        const m3=l2State&&l2State.app&&l2State.app.stage.children[0];
-        const c3=m3&&m3.internalModel&&m3.internalModel.coreModel;
-        if(!c3) return;
-        const cg3=m3.internalModel.motionManager&&m3.internalModel.motionManager.state
-                  &&m3.internalModel.motionManager.state.currentGroup;
-        if(cg3 && !idleSet.has(cg3)) return;
-        for(const k in pm){ try{ c3.setParameterValueById(k, pm[k]); }catch(e){} }
-      }catch(e){}
-    }, null, (PIXI.UPDATE_PRIORITY && PIXI.UPDATE_PRIORITY.LOW) || -25);
+       🔴 现在整段删除。原因（这是本项目最曲折的一次误判，留档避免重犯）：
+         · Cubism motion 是**叠加/保持**语义 —— 动作只写它曲线覆盖的参数，其余**不动**。
+           所以 `touch_idle14 → idle9` 天然就会保持侧躺姿势，**根本不需要重申**。
+         · 之前之所以"需要"，是因为我们自己加了 `restTick` 把无曲线参数**主动清零**；
+           清零破坏了姿势，于是又加 pose_keep 把值钉回去 —— 两个补丁互相抵消，
+           各自在别的场景露馅（清零 → idle9 画面崩；钉值 → 与其它动作抢参数）。
+         · 本轮把 `restTick` 的复位一并删掉后，姿态自然衔接，pose_keep 成为纯冗余。
+       实测判据（`.diag/semantic_ab.py`）：用 pose_keep 钉值 与 什么都不做，参数**完全相同**。
+       原注释里的关键铁证仍然有效，正好支持「自然保持」：
+         `touch_idle14` 末帧 与 `idle9` 首帧 共同的 108 个参数差值**精确为 0**，
+         是制作方刻意对齐的结果 —— 既然已经对齐，就没有任何东西需要修正。 */
     /* ---------- 「当前动作」标签跟随库的真实状态（2026-10-23）----------
        为什么需要：`play()` 只在"主动播动作"那一刻写 #l2Curr；动作播完由**库自己**
        回落 idle（MotionManager.update → startRandomMotion(groups.idle, IDLE)），
@@ -3352,10 +3354,7 @@ async function renderLive2D(s, sk){
         if(as && !inAction) for(const k in as){ try{ core.setParameterValueById(k, as[k]); }catch(e){} }
         const cs=(window.__costumePinsByModel||{})[sk.key];
         if(cs) for(const k in cs){ const v=cs[k];
-          if(typeof v==='number'&&isFinite(v)) try{ core.setParameterValueById(k, v); }catch(e){} }
-        /* 回落姿势保持：同样只在待机态重申（动作中让它自由驱动） */
-        const pm=(window.__posePinsByModel||{})[sk.key];
-        if(pm && !inAction) for(const k in pm){ try{ core.setParameterValueById(k, pm[k]); }catch(e){} } }
+          if(typeof v==='number'&&isFinite(v)) try{ core.setParameterValueById(k, v); }catch(e){} } }
     };
     mdl.internalModel.on('beforeModelUpdate', stateApply);
     /* 姿势基线钉值落地：只钉「当前动作组没有曲线驱动」的参数，避免盖掉动作曲线。
