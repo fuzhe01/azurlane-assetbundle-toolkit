@@ -121,6 +121,40 @@ def classify(row):
             v = ata.get(k)
             if isinstance(v, list) and v:
                 extra[k] = v
+
+    # 🔴 2026-11-02：**`listener_data` 是「跨状态参数」的权威数据源**（此前整段丢弃）。
+    #
+    # 它显式写着「哪个动作播放时，把哪个参数设成什么值」：
+    #   ougen_8 实测（三行 type=7，parameter 分别是 ButtHeart1 / (空) / KissShow）：
+    #     ButtHeart1 → change=[[2,["touch_idle11"],12], [2,["touch_idle24"],0]]
+    #     ——         → change=[[2,["touch_idle11"], 1], [2,["touch_idle24"],0]]
+    #     KissShow   → change=[[2,["touch_idle12"], 7], [2,["touch_idle24"],0]]
+    #   格式 = `[mode, [动作名...], 值]`；mode 2 出现 71 次、mode 1 出现 35 次。
+    #
+    # 与推断表 `state_set_by_group`（按动作曲线末帧推断）的交叉核对（`.diag/crosscheck_listener.py`）：
+    #   **0 处不一致**（一致 4 / 不一致 0 / 推断表缺 50）—— 两者完全吻合，
+    #   但本字段是**游戏数据**、推断表是我们算的，故以本字段为准、推断表兜底。
+    # 覆盖 59 行 / 22 个模型。
+    #
+    # 导出成前端可直接用的形态：`state_sets: {动作名: 值}`
+    # ⚠️ `apply`（全库仅 1 条）与 `type` 暂不参与：语义未定，1 条不足以取证。
+    ld = row.get('listener_data')
+    pname = row.get('parameter')
+    if isinstance(ld, dict) and ld.get('change') and pname and pname != 'empty':
+        sets = {}
+        for entry in ld['change']:
+            if not (isinstance(entry, list) and len(entry) >= 3):
+                continue
+            acts, val = entry[1], entry[2]
+            if not isinstance(acts, list):
+                acts = [acts]
+            if not isinstance(val, (int, float)) or isinstance(val, bool):
+                continue
+            for a in acts:
+                if isinstance(a, str):
+                    sets[a] = val
+        if sets:
+            extra['state_sets'] = sets
     # 保留原始 action_trigger（前端按 type 取 action / action_list / num / time / rate）
     if at:
         extra['at'] = at

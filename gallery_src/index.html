@@ -1763,7 +1763,34 @@ async function renderLive2D(s, sk){
 
        现在的规则：`state_set_by_group[g]` 里有哪个参数、就钉它的**末值**（含 0）。
        表里没有该参数 ⇒ 本动作对它没表态 ⇒ 保留上一个 pin（这才是「跨状态保留」）。 */
+    /* ---------- 真源 `listener_data` → `state_sets`（2026-11-02 接入）----------
+       `ship_l2d.json` 的 `listener_data.change` 是**游戏显式写出的状态转移表**：
+         ougen_8 实测：KissShow → {touch_idle12: 7, touch_idle24: 0}
+                       ButtHeart1 → {touch_idle11: 12, touch_idle24: 0}
+       格式 `[mode, [动作名...], 值]`，导出为 `state_sets: {动作名: 值}`（全库 52 条）。
+       与推断表 `state_set_by_group` 交叉核对 **0 处不一致**（一致 4 / 不一致 0），
+       但这份是游戏数据、那份是我们按曲线末帧算的 ⇒ **真源优先，推断兜底**。
+       所以这里先查 `state_sets`，没命中再退回 `state_set_by_group`。 */
+    const _truthStateFor=(g)=>{
+      try{
+        const rows=((KEY2ROWS_CACHE[sk.key])||[]);
+        const out={};
+        for(const e of rows){
+          const ss=e.state_sets;
+          if(!ss || !e.param) continue;
+          const v=ss[g];
+          if(typeof v==='number') out[e.param]=v;
+        }
+        return Object.keys(out).length? out : null;
+      }catch(e){}
+      return null;
+    };
     const captureActionState=(g)=>{
+      const truth=_truthStateFor(g);
+      if(truth){
+        for(const k in truth){ actionStatePins[k]=truth[k]; }
+        return;                                  /* 真源已表态，不再拿推断值覆盖 */
+      }
       const defs=stateSetByGroup[g]; if(!defs) return;
       for(const k in defs){
         const v=+defs[k];
