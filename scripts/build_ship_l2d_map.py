@@ -122,6 +122,37 @@ def classify(row):
             if isinstance(v, list) and v:
                 extra[k] = v
 
+    # 🔴 2026-11-02：`react_condition` —— **第二层门控**（按待机变体号），此前整段丢弃。
+    #
+    # 全库 38 行 / 37 模型，只有 6 种形态：
+    #   {"idle_on": [0]}                                    x32（最常见）
+    #   {"idle_on": [0, 1]}                                  x1
+    #   {"idle_on": [0, 17]}                                 x1
+    #   {"idle_on": [0, 1, 2, 3]}                            x1
+    #   {"idle_off": [1..9], "idle_on": [0]}                 x1
+    #   {"idle_off": [2]} / {"idle_off": [5, 6]}             x2
+    #
+    # 语义：**当前处于第几号待机变体时，本区才可响应**。
+    #   `idle_on`  = 白名单（这些变体下可响应）
+    #   `idle_off` = 黑名单（这些变体下不可响应）
+    #
+    # ⚠️ 它与 `fallback_idle` 是**两个不同空间**，不能互相验证：
+    #   `fallback_idle` = 「播完后回落到第几号待机」
+    #   `idle_on`       = 「当前停在第几号待机时才可点」
+    #   实测：32 条 `idle_on:[0]` 的行里，`fallback_idle` 多为 1~8（只有 1 条落在 idle_on 里）
+    #   ⇒ 若把它当回落目标就全错；正确用法是**触发前的状态闸门**。
+    #
+    # ougen_8 有 1 条：`touch_idle1 → {"idle_on": [0]}`（即只在默认 idle 下可点）。
+    react = row.get('react_condition')
+    if isinstance(react, dict) and react:
+        rc = {}
+        for k in ('idle_on', 'idle_off'):
+            v = react.get(k)
+            if isinstance(v, list) and v:
+                rc[k] = v
+        if rc:
+            extra['react'] = rc
+
     # 🔴 2026-11-02：**`listener_data` 是「跨状态参数」的权威数据源**（此前整段丢弃）。
     #
     # 它显式写着「哪个动作播放时，把哪个参数设成什么值」：
@@ -158,6 +189,55 @@ def classify(row):
     # 保留原始 action_trigger（前端按 type 取 action / action_list / num / time / rate）
     if at:
         extra['at'] = at
+
+    # 🔴 2026-11-02：`relation_parameter` —— 参数联动的**权威表**（此前整段丢弃）。
+    #
+    # 全库 52 行 / 28 模型，`list` 里 4 种 type，语义已由数据穷举确定：
+    #
+    #   type 101 / 102 —— **X/Y 轴配对**，各 24 条，**24/24 严格成对**（只有101=0、只有102=0）
+    #                    name 是动作名（16/24）或参数名（ZhunxingX/Y、ShentiX/Y）
+    #                    ⇒ 语义：这一行同时驱动 X 轴动作/参数与 Y 轴动作/参数
+    #
+    #   type 103 —— **拖动位置 → 参数值 的映射曲线**（20 条）。字段：
+    #       range           拖动量的分段范围 [0,3] / [0,10] / [-1,1]
+    #       relation_value  对应的参数值序列，**长度 ≠ range 长度**，是逐段采样：
+    #           range=[0,3]  → [0,1,2,3,2,1]           （往返）
+    #           range=[0,10] → [0,2.5,5,7,10,7,5,2.5]  （往返）
+    #           range=[0,1]  → [0,1]                    （直通）
+    #       ⇒ 当前前端用**线性插值**（off/offset_x），丢掉了这张表的非线性手感。
+    #
+    #   type 104 —— 36 条，但**只出现在 1 个模型**（feiteliedadi_3），
+    #               字段 {idle, target, name, time, mode}，与同行 `fallback_idle`
+    #               **36/36 完全一致** ⇒ 它是回落表的另一种写法，已被
+    #               `fallback_idle` 覆盖，**不单独接**。
+    #
+    # 导出形态（前端直接可用）：
+    #   `relation.xy   = {x, y}`            type101/102 配对
+    #   `relation.map  = {range, values, drag_direct, mode}`  type103 映射曲线
+    #   type104 丢弃（与 fallback_idle 重复）
+    rp = row.get('relation_parameter')
+    if isinstance(rp, dict) and rp.get('list'):
+        rel = {}
+        xs = ys = None
+        for e in rp['list']:
+            tt = e.get('type')
+            if tt == 101:
+                xs = e.get('name')
+            elif tt == 102:
+                ys = e.get('name')
+            elif tt == 103:
+                rv = e.get('relation_value')
+                if isinstance(rv, list) and rv:
+                    rel['map'] = {
+                        'range': e.get('range'),
+                        'values': rv,
+                        'drag_direct': e.get('drag_direct'),
+                        'mode': e.get('mode'),
+                    }
+        if xs or ys:
+            rel['xy'] = {'x': xs, 'y': ys}
+        if rel:
+            extra['relation'] = rel
 
     if at.get('circle'):
         extra['circle'] = True

@@ -1341,8 +1341,9 @@ function loadActionMap(){
         // 同时保留 ignore / enable —— 这是 ship_l2d 的**触发门控**真源（见 fireTrigger 注释）
         const rec={ action:r.action, down:!!r.down, focus:!!r.focus,
                     type:r.type, action_list:r.action_list, trigger_rate:r.trigger_rate,
-                    ignore:r.ignore, enable:r.enable, fallback_idle:r.fallback_idle };
-        if(!rec.action && !rec.action_list) continue;
+                    ignore:r.ignore, enable:r.enable, fallback_idle:r.fallback_idle,
+                    param:r.param, relation:r.relation, smooth:r.smooth, react:r.react };
+        if(!rec.action && !rec.action_list && !(rec.relation&&rec.relation.map)) continue;
         idx[String(r.draw).toLowerCase()] = rec;
       }
       ACTION_MAP[key] = idx;
@@ -1479,8 +1480,11 @@ async function ensureStateToggles(){
     for(const r of (map[key]||[])){
       /* 只取 circle：这是「拖拽驱动参数」的开关类。action 类该走播动作路径，不在此处。 */
       if(r.kind!=='circle' || !r.param || !r.draw) continue;
-      base.push({ trigger:String(r.draw).toLowerCase(), id:r.param, dur:0.5,
-                  label:r.param, _auto:true });
+      /* `dur` 用真源 `smooth`（每行都有，默认 100ms；实测分布 100 占多数，
+         最大 750），不再硬编码 0.5s —— 那比游戏慢 5 倍，手感明显不对。 */
+      const durMs = (typeof r.smooth==='number'&&r.smooth>0) ? r.smooth : 100;
+      base.push({ trigger:String(r.draw).toLowerCase(), id:r.param, dur:durMs/1000,
+                  smoothMs:durMs, label:r.param, _auto:true });
     }
     const manual = STATE_TOGGLES[key] || [];
     const seen = new Set(manual.map(m=>String(m.trigger).toLowerCase()));
@@ -2053,6 +2057,49 @@ async function renderLive2D(s, sk){
        声明必须放在 `play()` 与 `_fallbackOnce()` **之前**：两处都要读/写它，
        放到 `fireTrigger()` 旁边会落在 TDZ 里（`let` 提升但不初始化）。 */
     let _gateIgnore=null;      /* 当前动作的 ignore 集合；待机态恒 null */
+    /* 当前停在哪个待机变体号（= `reason` 空间）。
+       `react_condition` 的 `idle_on/idle_off` 用的是**变体号**（0=idle, 1=idle1…），
+       而 `currentGroup` 是名字 ⇒ 需要把名字翻回号码。
+       号码来源：`anim_state.dispatch.actionid['1']` 里每一项都带 `{idle, state}`，
+       正好是「第几号待机 = 哪个状态名」的官方映射（见 §动画状态机真源）。 */
+    const _idleVariantNo=(group)=>{
+      try{
+        const as=ANIM_STATE&&ANIM_STATE[sk.key];
+        const arr=(as&&as.dispatch&&as.dispatch.actionid&&as.dispatch.actionid['1'])||null;
+        if(arr){
+          for(const e of arr){
+            if(e.state===group && typeof e.idle==='number') return e.idle;
+          }
+        }
+      }catch(e){}
+      /* 退化：按名字猜 `idleN` → N，`idle` → 0（仅真源缺失时用） */
+      if(!group) return null;
+      if(group==='idle') return 0;
+      const m=/^idle(\d+)$/.exec(group);
+      return m?+m[1]:null;
+    };
+    /* react_condition 门控：当前变体号是否允许本区响应 */
+    const _reactBlocked=(rec)=>{
+      const rc=rec&&rec.react;
+      if(!rc) return false;
+      const cg=mm.state&&mm.state.currentGroup;
+      if(!cg) return false;                       /* 状态未知时不拦 */
+      const vno=_idleVariantNo(cg);
+      if(vno===null) return false;                /* 翻不出发体号时不拦（不误伤） */
+      if(Array.isArray(rc.idle_off) && rc.idle_off.includes(vno)) return true;
+      if(Array.isArray(rc.idle_on) && rc.idle_on.length && !rc.idle_on.includes(vno)) return true;
+      return false;
+    };
+    /* 验收出口（只读）：报告当前变体号与该区是否被 react 拦下 */
+    try{
+      window.__l2ReactGate=(draw)=>{
+        const idx=ACTION_MAP&&ACTION_MAP[sk.key];
+        const rec=idx&&idx[String(draw).toLowerCase()];
+        const cg=mm.state&&mm.state.currentGroup;
+        return { cg, variant:_idleVariantNo(cg), react:(rec&&rec.react)||null,
+                 blocked: rec? _reactBlocked(rec) : 'NO_REC' };
+      };
+    }catch(e){}
     const _gateFor=(g)=>{
       try{
         const rows=((KEY2ROWS_CACHE[sk.key])||[]);
@@ -3334,6 +3381,94 @@ async function renderLive2D(s, sk){
          DRAG_GAME_XIAQI         = 15/16 小游戏
 
        未实现的 type 一律走「有 action 就播」的兜底 —— 宁可播一条，不要点了没反应。 */
+    /* ---------- type 6 = DRAG_CLICK_MANY：**多次点击推进参数**（2026-11-02 接入）----------
+       `ship_l2d.json` 实测：全库 19 条 `action_trigger.type==6`，
+       **19/19 都带 `relation_parameter`**，其中 16 条 `action_list` 全为空
+       （列表存在但没有动作名）—— 也就是说这一型**不播动作，只推参数**。
+
+       参数序列来源 `relation.map.values`（`relation_parameter.type 103`）：
+         ankeleiqi_4 TouchDrag9  range=[0,10] values=[0,3,6,10]
+         yuanchou_3  TouchDrag20 range=[0,2]  values=[0,1,2,1]     ← 往返
+         mojiaduoer_3 TouchDrag8 range=[0,1]  values=[0,0.3,0.7,1,0.7,0.3]
+       ⇒ 每点一次，索引 +1 走到下一个值；越界回到 0（往返表本身就是设计好的循环）。
+       这解释了大量「点了没反应」的区：它们既不播动作、参数也没被推。 */
+    const clickChainIndex=Object.create(null);   /* 每条区的当前步进索引，按 draw 名隔离 */
+    /* 参数平滑写入（真源 `smooth`，2026-11-02 接入）。
+       `ship_l2d.json` 每行都有 `smooth`（2496/2502 条非空），语义 = **参数从旧值过渡到
+       新值的时长(ms)**。实测分布：100 占 2221 条（默认）、150/200/250/300/400/500 各有若干，
+       最大 750（TouchDrag20 圆盘）。它与 `revert_smooth`（松手回弹时长）是**两段不同的动画**，
+       2286 条相同、219 条不同 —— 所以不能拿 revert_smooth 顶替。
+       现有 `stateApply` 已有一套 tween（`t._tw` + easeInOutQuad），这里复用同一形状，
+       只是不用 STOGS 条目对象，改为按参数名挂在 _smoothTw 上。 */
+    const _smoothTw=Object.create(null);          /* 参数名 → {from,to,t0,dur} */
+    const setParamSmooth=(pid,to,ms)=>{
+      const dur=(typeof ms==='number'&&ms>0)?ms/1000:0.1;   /* 默认 100ms */
+      let from=to;
+      try{ const i=core.getParameterIndex(pid); if(i>=0) from=core.getParameterValueByIndex(i); }catch(e){}
+      if(Math.abs(from-to)<1e-6){ try{ core.setParameterValueById(pid,to); core.update(); }catch(e){} return; }
+      _smoothTw[pid]={from,to,t0:performance.now(),dur};
+    };
+    /* tween 推进：挂在 app.ticker（与 stateApply 同一个 beforeModelUpdate 之前的位置不够，
+       这里用普通 ticker + core.update，与 dragDown.onMove 的行为一致） */
+    if(!app.__smoothTick){
+      app.__smoothTick=true;
+      app.ticker.add(()=>{
+        const now=performance.now();
+        let any=false;
+        for(const pid in _smoothTw){
+          const tw=_smoothTw[pid];
+          if(!tw) continue;
+          const k=Math.min(1,(now-tw.t0)/1000/tw.dur);
+          const e=k<.5?2*k*k:1-Math.pow(-2*k+2,2)/2;      /* easeInOutQuad，与 stateApply 一致 */
+          const v=tw.from+(tw.to-tw.from)*e;
+          try{ core.setParameterValueById(pid,v); any=true; }catch(err){}
+          if(k>=1) delete _smoothTw[pid];
+        }
+        if(any) try{ core.update(); }catch(e){}
+      });
+    }
+    const fireClickMany=(am, name)=>{
+      const mp=am.relation&&am.relation.map;
+      if(!mp || !Array.isArray(mp.values) || !mp.values.length) return false;
+      const pid=am.param||am.action||name||'?';
+      const key=pid;
+      let i=(clickChainIndex[key]||0);
+      const n=mp.values.length;
+      i=i%n;
+      const v=mp.values[i];
+      clickChainIndex[key]=(i+1)%n;               /* 下一次点走下一格 */
+      /* 用真源 smooth（默认 100ms）过渡，而不是瞬变 */
+      setParamSmooth(pid, v, am.smooth);
+      const pill=document.getElementById('l2Hit');
+      if(pill) pill.textContent=(name?('部位 '+name+' → '):'')+pid+' = '+v+'（第 '+(i+1)+'/'+n+' 档）';
+      return true;
+    };
+    /* 验收出口（只读语义，不绕过产品路径）：按参数名走同一条点击链 */
+    try{
+      window.__l2ClickMany=(pid)=>{
+        const am=(()=>{
+          const idx=ACTION_MAP&&ACTION_MAP[sk.key];
+          if(!idx) return null;
+          for(const k of Object.keys(idx)){
+            const r=idx[k];
+            if(r.type===6 && r.param===pid) return r;
+          }
+          return null;
+        })();
+        if(!am) return 'NO_AM';
+        return fireClickMany(am, pid) ? 'OK' : 'FAIL';
+      };
+      window.__l2RelInfo=()=>{
+        const idx=ACTION_MAP&&ACTION_MAP[sk.key];
+        const out=[];
+        for(const k of Object.keys(idx||{})){
+          const r=idx[k];
+          if(r.relation) out.push({draw:k, type:r.type, param:r.param,
+            map:r.relation.map||null, xy:r.relation.xy||null});
+        }
+        return out;
+      };
+    }catch(e){}
     /* ---------- 触发门控（ship_l2d 的 `action_trigger_active.enable/ignore`，2026-11-02）----------
        这是真源的最后一层，此前完全没接。语义已由数据交叉验证：
 
@@ -3368,16 +3503,22 @@ async function renderLive2D(s, sk){
         say(am.action+'（被 ignore 门控拦下）');
         return false;
       }
+      /* 第二层门控：`react_condition` 的 idle_on/idle_off（按待机变体号，见上方注释） */
+      if(_reactBlocked(am)){
+        say((am.action||'')+'（被 react_condition 拦下：当前待机不在允许集合）');
+        return false;
+      }
       // 3 = 按下播时间轴：按 action_list 的 time 依次播
       if(t===3 && Array.isArray(am.action_list) && am.action_list.length){
-        const list=am.action_list;
-        list.forEach((a,i)=>{
+        const list=am.action_list;        list.forEach((a,i)=>{
           const ms=(typeof a.time==='number'?a.time:i+1)*1000;
           setTimeout(()=>{ if(a.action && play(a.action)) sel.value=a.action; }, ms);
         });
         say(list.map(a=>a.action).join(' → ')+'（时间轴）');
         return true;
       }
+      /* 6 = DRAG_CLICK_MANY：多次点击推进参数（真源 relation.map，见上方注释） */
+      if(t===6){ if(fireClickMany(am,name)) return true; }
       // 10 = 概率播：trigger_rate 是概率阈值
       if(t===10){
         const rate=(typeof am.trigger_rate==='number')?am.trigger_rate:1;
@@ -3918,8 +4059,29 @@ async function renderLive2D(s, sk){
           const off0=(typeof c.offset_x==='number'&&c.offset_x>0)?c.offset_x
                     :(typeof c.offset_y==='number'&&c.offset_y>0?c.offset_y:200);
           const rg=(c.range&&c.range.length===2)?c.range:[-1,1];
-          let v=dragDown.base + off/off0;
-          v=Math.max(rg[0],Math.min(rg[1],v));
+          let raw=dragDown.base + off/off0;
+          raw=Math.max(rg[0],Math.min(rg[1],raw));
+          /* 🔴 2026-11-02：**用游戏真源 `relation_parameter.type 103` 的映射曲线**，
+             不再一律线性。`relation.map.values` 是「拖动量逐段对应的参数值」：
+               range=[0,3]  → [0,1,2,3,2,1]            （往返）
+               range=[0,10] → [0,2.5,5,7,10,7,5,2.5]  （往返，前段密后段疏）
+               range=[0,1]  → [0,1]                    （直通）
+             ⇒ 线性插值会丢掉这张表的手感（尤其「拖回来时数值也往回走」的往返曲线）。
+             映射方式：把 raw 归一化到 range 的 0..1，再按 values 长度分段取样，
+             段内线性插值（values 是采样点而非端点表，长度与 range 无关）。 */
+          let v=raw;
+          const mp=c.relation&&c.relation.map;
+          if(mp && Array.isArray(mp.values) && mp.values.length>=2 &&
+             Array.isArray(mp.range) && mp.range.length===2){
+            const [r0,r1]=mp.range;
+            const span=(r1-r0)||1;
+            const t=Math.max(0,Math.min(1,(raw-r0)/span));
+            const n=mp.values.length;
+            const pos=t*(n-1);
+            const i0=Math.floor(pos), i1=Math.min(n-1,i0+1);
+            const f=pos-i0;
+            v=mp.values[i0]*(1-f)+mp.values[i1]*f;
+          }
           try{ core.setParameterValueById(c.param,v); core.update(); }catch(err){}
         }
         moved+=Math.abs(e.clientX-px)+Math.abs(e.clientY-py);
