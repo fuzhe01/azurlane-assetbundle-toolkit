@@ -93,11 +93,71 @@ def extract_one(bundle_path):
     return areas, True
 
 
-def match_group(area, groups):
-    """把交互区名映射到该模型真实存在的动作组；找不到返回 None（交给前端回落）。"""
+def _load_l2d_action_map():
+    """读 `ship_l2d.json` 的 `draw_able_name → action_trigger.action` 权威映射。
+
+    🔴 2026-11-02 补上：真源此前只解决「**有哪些区**」，没解决「**每个区播什么**」——
+    后者一直是同名猜测（`TouchIdle3 → touch_idle3`）。而权威表明确写着
+    `TouchIdle3 → touch_idle4`、`TouchIdle9 → touch_idle3`（编号整体错位）。
+    实测症状：点 touch_idle7 / touch_idle3 播的动作不对，因为 model3 的 `Name`
+    是猜出来的同名组，而游戏用的是配置表里那条。
+
+    返回 {skin_id: {draw 小写: action}}；表缺失时返回 {}（退回同名猜测）。
+    """
+    p = os.path.join(P.ROOT, 'inputs', 'azdata', 'ship_l2d.json')
+    try:
+        with open(p, encoding='utf-8') as f:
+            rows = json.load(f)
+    except Exception:
+        return {}
+    out = {}
+    for v in rows.values():
+        if not isinstance(v, dict):
+            continue
+        at = v.get('action_trigger')
+        if not isinstance(at, dict) or not at.get('action'):
+            continue
+        draw = str(v.get('draw_able_name') or '').strip().lower()
+        if not draw:
+            continue
+        out.setdefault(v.get('ship_skin_id'), {})[draw] = at['action']
+    return out
+
+
+def _load_skin_to_model():
+    """skin_id → 模型 key（painting）。"""
+    p = os.path.join(P.ROOT, 'inputs', 'azdata', 'azdata_ship_skin_template.json')
+    out = {}
+    try:
+        with open(p, encoding='utf-8') as f:
+            skin = json.load(f)
+        for k, v in skin.items():
+            if isinstance(v, dict):
+                try:
+                    out[int(k)] = v.get('painting') or ''
+                except (TypeError, ValueError):
+                    pass
+    except Exception:
+        pass
+    return out
+
+
+def match_group(area, groups, authority=None):
+    """把交互区名映射到该模型真实存在的动作组。
+
+    优先级（2026-11-02 起）：
+      ① `authority`（ship_l2d 的 action）——**权威**，编号错位也正确；
+      ② 同名猜测 `touch_<x>` / `<x>` —— 真源缺该模型时的兜底；
+      ③ None（交给前端 dragGroupOf 轮转）。
+    拿到权威值后仍要确认该组真实存在（`groups`），否则退回猜测——
+    配置表可能引用了本模型没有的组（版本差异）。
+    """
+    if authority:
+        a = str(authority).strip()
+        if a and (not groups or a in groups):
+            return a
     if not groups:
         return None
-    # TouchIdle6 -> touch_idle6 / idle6；TouchHead -> touch_head / head；TouchBody -> touch_body / body
     body = area[5:] if area.startswith('Touch') else area
     snake = ''
     for i, ch in enumerate(body):
@@ -129,6 +189,15 @@ def collect(groups_by_model, limit=None):
     pats = sorted(glob.glob(os.path.join(P.AB, 'live2d', '*')))
     if limit:
         pats = pats[:limit]
+    # 权威「区名→动作」映射：skin_id → {draw 小写: action}，再按模型 key 归并
+    action_by_sid = _load_l2d_action_map()
+    sid2model = _load_skin_to_model()
+    authority = {}
+    for sid, m in action_by_sid.items():
+        key = (sid2model.get(sid) or '').lower()
+        if key:
+            authority.setdefault(key, {}).update(m)
+    auth_hits = 0
     truth, failed = {}, []
     for i, p in enumerate(pats, 1):
         key = os.path.basename(p)
@@ -137,12 +206,19 @@ def collect(groups_by_model, limit=None):
         except Exception as e:
             failed.append((key, str(e)[:60]))
             continue
-        truth[key] = {
-            'areas': _order_areas(areas),
-            'groups': {a: match_group(a, groups_by_model.get(key, [])) for a in _order_areas(areas)},
-        }
+        ordered = _order_areas(areas)
+        auth = authority.get(key.lower(), {})
+        groups_map = {}
+        for a in ordered:
+            g = match_group(a, groups_by_model.get(key, []), auth.get(a.lower()))
+            if g and auth.get(a.lower()):
+                auth_hits += 1
+            groups_map[a] = g
+        truth[key] = {'areas': ordered, 'groups': groups_map}
         if len(pats) <= 20 or i % 50 == 0 or i == len(pats):
             print(f'  [{i}/{len(pats)}] {key}: {len(areas)} 个交互区')
+    if auth_hits:
+        print(f'  （其中 {auth_hits} 个区的动作来自 ship_l2d 权威表）')
     return truth, failed
 
 

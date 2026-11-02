@@ -65,7 +65,31 @@ BEZIER_CLIP = float(os.environ.get("L2D_MOTION_BEZIER_CLIP", "3.0"))
 ABSOLUTE_CP = bool(os.environ.get("L2D_MOTION_ABSOLUTE_CP"))
 # 是否把 m_ConstantClip 里的「整段定值」曲线也导出（参考版 idle 曲线数 278 = 98 动画 + 180 定值）。
 # 作用：切动作时这些参数会被显式拉回该 clip 的定值，而不是停在上一个动作留下的值上。
-EMIT_CONST = bool(os.environ.get("L2D_MOTION_EMIT_CONST"))
+#
+# 🔴 2026-11-02 定稿：**默认开启，但排除「跨动作状态参数」**（见 CONST_SKIP_PARAMS）。
+#   这是三轮试错的收敛点，两条判据都有用户实测反例支撑：
+#   ① **不能关**：关掉后 `EMIT_CONST` 缺失的定值曲线会让姿势参数停在上一个动作的残留值上，
+#      实测**有些动作手掌不可见**（用户报告）。定值曲线的作用正是「回到静止位」。
+#   ② **不能全开**：全开会把 `KissShow` / `ButtHeart1` / `Param144` 这些**状态参数**
+#      也按「本 clip 的定值」写死 —— 而它们的定值在 idle 里是 0，于是**回默认待机就把
+#      唇印/口红印擦掉了**（用户判据：『idle 不该擦印，回 idle 前有印就该保留』）。
+#      idle 曲线数也因此从 64 暴涨到 582。
+#   ⇒ 结论：定值曲线只用于**姿势/部件**参数；状态参数必须由 `state_set_by_group`
+#     按「本动作是否明确写了它」来管理（那是跨状态保留的另一套机制，不能互相越权）。
+#
+# A/B 开关：`L2D_MOTION_EMIT_CONST=0` 关闭全部定值曲线（仅排查用，会出现手掌不可见）。
+EMIT_CONST = os.environ.get("L2D_MOTION_EMIT_CONST", "1").strip().lower() not in ("0", "false", "no", "off")
+
+# 定值曲线必须**排除**的参数 = 跨动作状态参数（唇印/口红印/心形/装扮开关）。
+# 判据（可证伪）：这些参数在 motion3 里有**离散取值**（0 与 1/7/12 之类），
+# 且语义是「保持到下一个明确改变它的动作」——把它们按定值写死，等于让每个动作
+# 都强制表态，跨状态保留就失效了。
+# 名单与`motion_chain.json` 的 `state_params` 同源（这里只做兜底，实际以那张表为准）。
+CONST_SKIP_PARAMS = {
+    'KissShow', 'BoobHeart', 'ButtHeart1', 'ButtHeart2',
+    'Param144', 'Param91', 'Param97', 'Param163', 'Param352',
+    'Param494', 'Param500',
+}
 # 段类型还原（2026-10-24 判据定稿）：把真阶梯写成 Cubism type=2、真直线写成 type=0，
 # 其余**一律 Bezier**（含官方原本写成 Linear 的 smoothstep 段——贝塞尔表达与之逐点等价）。
 #   判据（相对容差，见下方 SEG_TOL）：用段内三次多项式系数 A/B/C 判「段内有无变化」，
@@ -426,6 +450,7 @@ def build_motion(clip, targets, verbose=False, const_info=None):
 
     # 定值曲线：整段保持该 clip 指定的值（1 段线性 = 2 点），让参数在切换动作时回到静止位
     n_const = 0
+    n_const_skip = 0
     if EMIT_CONST and const_info and duration > 0:
         ci, cvals = const_info
         for k, val in enumerate(cvals):
@@ -434,6 +459,13 @@ def build_motion(clip, targets, verbose=False, const_info=None):
             if not tgt:
                 continue
             target, pid = tgt
+            # 跨动作状态参数（唇印/口红印/心形/装扮开关）**不写定值**：
+            # 它们按「本动作是否明确写了它」由 state_set_by_group 管理，
+            # 写死成本 clip 的定值会让每个动作都强制表态，跨状态保留失效。
+            # 实测反例：idle 的定值里 KissShow=0 ⇒ 回默认待机就把唇印擦掉了。
+            if pid.replace('Parameters/', '') in CONST_SKIP_PARAMS:
+                n_const_skip += 1
+                continue
             curves.append({"Target": target, "Id": pid,
                            "Segments": [0.0, float(val), 0, duration, float(val)]})
             total_seg += 1
@@ -587,7 +619,10 @@ def main():
     if ABSOLUTE_CP:
         print("[*] L2D_MOTION_ABSOLUTE_CP=1 → 兼容提示：贝塞尔已无条件按绝对(时间,值)写，本开关保留无损语义")
     if EMIT_CONST:
-        print("[*] L2D_MOTION_EMIT_CONST=1 → 一并导出 m_ConstantClip 定值曲线")
+        print("[*] 定值曲线：**已开启**（L2D_MOTION_EMIT_CONST=1）—— 仅供 A/B 对照，"
+              "开启后 idle 会显式写死印子等状态参数、判定区几何也会变（见文件头注释）")
+    else:
+        print("[*] 定值曲线：默认关闭（生产口径，与 2026-10 前一致）")
 
     if args.test:
         models, verbose = [args.test], True

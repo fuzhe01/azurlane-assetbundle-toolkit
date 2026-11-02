@@ -64,24 +64,99 @@ def _load(name):
 
 
 def classify(row):
-    """一条 ship_l2d 配置 → (kind, 附加字段)。"""
+    """一条 ship_l2d 配置 → (kind, 附加字段)。
+
+    🔴 2026-11-02 v2：不再「自己发明分类」，改成**照 Lua 的常量名分派**。
+    之前逐个分析 `action_trigger` 的键组合是在绕远路——游戏源码里每种触发类型
+    都有名字（`live2dpainting.lua`）：
+
+        DRAG_TIME_ACTION        = 1  参数接近 num 时累计时间触发
+        DRAG_CLICK_ACTION       = 2  点击播动作
+        DRAG_DOWN_ACTION        = 3  按下播 action_list（时间轴）
+        DRAG_RELATION_XY        = 4  参数 XY 联动
+        DRAG_RELATION_IDLE      = 5  idle 状态关联
+        DRAG_CLICK_MANY         = 6  多次点击
+        DRAG_LISTENER_EVENT     = 7  事件监听
+        DRAG_DOWN_TOUCH         = 8  按下触摸
+        DRAG_CLICK_PARAMETER    = 9  点击改参数
+        DRAG_ANIMATION_PLAY     = 10 概率播动画（trigger_rate）
+        DRAG_CLICK_RANGE        = 11 点击区间（num 是参数区间）
+        DRAG_EXTEND_ACTION_RULE = 12 扩展规则
+        DRAG_WITH_PARAMETER_MOVE= 13 参数驱动移动（rate）
+        DRAG_MOVE_DOWN_UP       = 14 按下-移动-抬起
+        DRAG_GAME_XIAQI         = 15 小游戏
+        DRAG_GAME_XIAQI_RESULT  = 16 小游戏结果
+
+    ⇒ 本函数**保留 `type` 原值**并附上 `at`（原始 action_trigger 全量），
+    前端按 type 分派；未实现的 type 走「有 action 就播」的兜底。
+    这样新 type 出现时不需要再改导出器。
+    """
     at = row.get('action_trigger')
     if not isinstance(at, dict):
         at = {}
+    t = at.get('type')
+    extra = {}
+    if t is not None:
+        extra['type'] = t
+
+    # 🔴 2026-11-02：**游戏真实的回落目标就在 `action_trigger_active.idle`**。
+    # 这是全库最关键的遗漏——此前把它整个丢掉了，于是回落只能靠 raw_sse 打分去猜。
+    #
+    # 实测（ougen_8，两条恰好构成反例对）：
+    #   TouchIdle1  → action = touch_idle1  ；action_trigger_active = {idle: 2, ignore: [...]}
+    #   TouchIdle25 → action = touch_idle25 ；action_trigger_active = {idle: 0, ignore: []}
+    # 用户直接确认「touch_idle1 应该回 idle2」，而 `idle: 2` 就是答案本身。
+    #
+    # 字段语义（照 Lua 的 `DRAG_*` → 这里 3 个键）：
+    #   idle   目标待机变体号 —— 与状态机 `ActionId=1` 的 `idle` 参数同源，0=默认 idle
+    #   enable 这些状态**参与**本次动作（白名单）
+    #   ignore 这些状态**不参与**本次动作（黑名单，如 touch_idle1 忽略 idle/main_*/mission）
+    # 覆盖 1472/2506 条（59%），缺省时等于 idle=0。
+    ata = row.get('action_trigger_active')
+    if isinstance(ata, dict) and ata:
+        iv = ata.get('idle')
+        if isinstance(iv, (int, float)) and not isinstance(iv, bool):
+            extra['fallback_idle'] = int(iv)
+        for k in ('enable', 'ignore'):
+            v = ata.get(k)
+            if isinstance(v, list) and v:
+                extra[k] = v
+    # 保留原始 action_trigger（前端按 type 取 action / action_list / num / time / rate）
+    if at:
+        extra['at'] = at
+
     if at.get('circle'):
-        return 'circle', {'circle': True, 'target': at.get('target')}
+        extra['circle'] = True
+        if at.get('target') is not None:
+            extra['target'] = at['target']
+        return 'circle', extra
     if at.get('action'):
-        extra = {'action': at['action']}
-        # down/focus 是「按下即播 / 聚焦时播」，与普通松手播放不同
-        for k in ('down', 'focus'):
-            if at.get(k):
+        extra['action'] = at['action']
+        for k in ('down', 'focus', 'target', 'num', 'time', 'rate',
+                  'parameter', 'trigger_index', 'trigger_name', 'trigger_rate'):
+            if at.get(k) not in (None, '', 0):
                 extra[k] = at[k]
         return 'action', extra
-    if at.get('type') == 7:
-        return 'type7', {'type': 7}
+    if at.get('action_list'):
+        extra['action_list'] = at['action_list']
+        return 'action', extra
+    # type 7 = DRAG_LISTENER_EVENT（无 action 的纯事件）
+    if t == 7:
+        return 'type7', extra
+    # 拖动型：有 offset 且绑参数（TouchDrag20 / MoveCamera）
+    param = row.get('parameter')
+    if (row.get('offset_x') or row.get('offset_y')) and param and param != 'empty':
+        extra['dragAxis'] = 'x' if row.get('offset_x') else 'y'
+        return 'drag', extra
+    if t == 2 and at.get('target') is not None:
+        # DRAG_CLICK_ACTION 但只有 target（无 action）——阈值型，暂归 action 的兜底
+        return 'action', extra
     if row.get('mode') == 2:
-        return 'global', {}
-    return 'none', {}
+        return 'global', extra
+    # 有 type 但没 action/action_list：保留 type，交给前端按表处理
+    if t is not None:
+        return 'typed', extra
+    return 'none', extra
 
 
 def build():
@@ -123,6 +198,25 @@ def build():
         for k in ('offset_x', 'offset_y'):
             if row.get(k):
                 entry[k] = row[k]
+        # 🔴 2026-11-02：把之前被丢弃的字段补上（原始表 33 字段，旧导出只取 6 个）。
+        # 这些字段前端当前不读，但它们决定「游戏真实行为」，留着才能做完整复刻：
+        #   mode           1=条目参与交互 / 2=全局参数（无区名）
+        #   smooth         参数写入的平滑时长（ms）—— 决定切换手感
+        #   revert         松手后回弹到哪个值；-1 = 不回弹
+        #   revert_smooth  回弹平滑时长
+        #   revert_idle_index / revert_action_index  回落到哪个待机/动作
+        #   ignore_action  =1 表示「这条不播动作」（只驱动参数）
+        #   ignore_react   =1 表示「不触发反应」
+        #   limit_time     时间限制
+        #   start_value    参数的起始值
+        #   action_trigger_active  动作是否激活
+        for k in ('mode', 'smooth', 'revert', 'revert_smooth',
+                  'revert_idle_index', 'revert_action_index',
+                  'ignore_action', 'ignore_react', 'limit_time', 'start_value'):
+            v = row.get(k)
+            # 0 / 空串 是「无此设置」的默认值，不落盘以免产物膨胀
+            if v not in (None, 0, '', '0'):
+                entry[k] = v
         by_model[key.lower()].append(entry)
 
     return dict(sorted(by_model.items())), sorted(set(unmapped))

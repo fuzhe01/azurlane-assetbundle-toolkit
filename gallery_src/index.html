@@ -520,7 +520,27 @@ main{position:relative;z-index:1}
 </div>
 
 <script src="./index.js"></script>
-<script src="./vendor/spine/spine-all.js"></script>
+<!-- ⚠️ spine-all.js **不能**在这里静态引入（2026-11-02 修）：它是 three.js 版 Spine 运行时，
+     顶层直接引用全局 `THREE`（实测 `THREE is not defined`），而本页没有 three.js。
+     它一抛 ReferenceError，**后面的内联脚本整段不执行** ⇒ `apply()`/`renderGrid` 全没注册，
+     页面表现为"一片空白、连筛选器都不响应"，且控制台只留一句 THREE 报错、看不出因果。
+     ⇒ 改成**按需加载**：只在真正打开 Spine 皮肤时才注入（见 loadSpineRuntime）。 -->
+<script>
+/* 按需加载 Spine 运行时。返回 Promise；即使加载失败也不影响 Live2D/静态立绘两条路径。 */
+let _spineP = null;
+function loadSpineRuntime(){
+  if(window.spine) return Promise.resolve(window.spine);
+  if(_spineP) return _spineP;
+  _spineP = new Promise((res, rej)=>{
+    const s=document.createElement('script');
+    s.src='./vendor/spine/spine-all.js';
+    s.onload=()=>res(window.spine);
+    s.onerror=()=>rej(new Error('spine-all.js 加载失败'));
+    document.head.appendChild(s);
+  });
+  return _spineP;
+}
+</script>
 <script>
 const G = window.GALLERY;
 const P = location.protocol === 'file:' ? '../' : '../'; // 图片相对路径前缀（两种协议下均可）
@@ -623,7 +643,7 @@ function vmemCommitter(key, read){ let t = null;
    `TypeError: Cannot read properties of undefined (reading 'cg')`，而 makeCard 抛错是发生在
    `list.forEach` 里 ⇒ 整批渲染中断，那三张剧情卡的缩略图/卡片一个都不出（分区标题还在，
    底下空白，极易被误判成"索引少了条目"）。更远的连带：apply() 与页面底部的 ?ship= 直达 IIFE
-   在同一个 <script> 块里，renderGrid() 一抛错，后面的 IIFE 就再也不会注册 ⇒ `?ship=` 全部静默失效。 */
+   在同一个 script 块里，renderGrid() 一抛错，后面的 IIFE 就再也不会注册 ⇒ `?ship=` 全部静默失效。 */
 function thumbOf(skin){ if(!skin) return ''; return skin.cg ? ('thumbs/' + skin.key + '_cg.webp') : skin.image ? ('thumbs/' + skin.key + '.webp') : ''; }
 function fullOf(skin){ if(!skin) return ''; return skin.cg ? (P + skin.cg) : skin.image ? (P + skin.image) : ''; }
 function hasSpine(s){ return s.spineSkins && s.spineSkins.length; }
@@ -1278,13 +1298,162 @@ const STATE_TOGGLES = {
     { trigger:'touchdrag1', id:'touch_drag1', dur:0.5, label:'墨镜' }
   ]
 };
+/* ---------- 「区名 → 动作」的权威映射（2026-11-02，对应 fork 核查项②③）----------
+   为什么需要它：真源只告诉「哪些区能点」，不告诉「点了该播哪条 motion」。
+   没有真源映射时只能靠两条猜：
+     · `groups.includes(name)` —— 同名就播（对 `TouchIdle1→touch_idle1` 这类成立）
+     · `dragGroupOf(name)`      —— 编号轮转（**只在碰巧对上时成立**）
+   实测 `ship_l2d.action_trigger.action` 给出了**精确答案**，且有两类结构性差异：
+
+   ③ **区名 ≠ 动作名**（27 条里 7 条错位，不是笔误）：
+        TouchIdle9 → touch_idle3     TouchIdle3 → touch_idle4
+        TouchIdle4 → touch_idle5     TouchIdle6 → touch_idle7
+        TouchIdle7 → touch_idle8     TouchIdle8 → touch_idle9
+      ⇒ 「TouchIdleN 播 touch_idleN」这条舒适假设**在这些区上是错的**，
+        编号轮转会把「摸脚踝」放成「摸别处」的动作。
+
+   ② **`down:1 / focus:1` 语义**（3 条）：
+        TouchDrag6  → touch_drag1  down:1
+        TouchDrag7  → touch_drag2  down:1
+        TouchDrag19 → touch_drag3  down:1
+      ⇒ 这类是「**按下即播**」，不是「抬手才播」。现有实现一律在 onUp 结算，
+        所以按住拖拽时它们完全不响应（用户表现：这块区拖了半天没反应）。
+
+   实现：`ship_l2d_map.json` 的 action 类条目按 draw 建索引；
+   查不到时**退回原有两条猜测**（保证未覆盖模型行为不变）。 */
+let _actionMapP = null, ACTION_MAP = null;
+function loadActionMap(){
+  return _actionMapP || (_actionMapP = (async()=>{
+    let map = null;
+    try{ map = await loadShipL2dMap(); }catch(e){ map = null; }
+    ACTION_MAP = {};
+    for(const key of Object.keys(map||{})){
+      const idx = {};
+      for(const r of (map[key]||[])){
+        if(r.kind!=='action') continue;
+        if(!r.draw) continue;
+        // 保留 action / type / action_list / trigger_rate 等，供 fireTrigger 按 type 分派
+        const rec={ action:r.action, down:!!r.down, focus:!!r.focus,
+                    type:r.type, action_list:r.action_list, trigger_rate:r.trigger_rate };
+        if(!rec.action && !rec.action_list) continue;
+        idx[String(r.draw).toLowerCase()] = rec;
+      }
+      ACTION_MAP[key] = idx;
+    }
+    return ACTION_MAP;
+  })());
+}
+/* 某模型某区名的权威动作；无则 null（调用方退回旧猜测） */
+function actionFor(key, areaName){
+  const idx = ACTION_MAP && ACTION_MAP[key];
+  if(!idx || !areaName) return null;
+  return idx[String(areaName).toLowerCase()] || null;
+}
+/* ---------- 动画状态机真源（anim_state.json，2026-11-02）----------
+   由 scripts/extract_anim_state.py 从 **AnimatorController** 解析出来，含：
+     · `dispatch`    —— **可执行的状态机调度表**（真源，前端直接跑，不再查任何回落表）
+     · `loops`       —— `m_StateConstant.m_Loop=True` 的那些 clip（**真正会循环**的）
+     · `states`      —— 全部状态短名（**只含状态，不含参数名**）
+     · `default`     —— 层 0 的 `m_DefaultState`
+     · `transitions` —— `Entry -> xxx` / `AnyState -> xxx` 的真实转移关系
+
+   🔴 状态机到底是什么形状（2026-11-02 对 ougen_8 实测，别再猜）：
+
+   · 193 个状态，**每个 state 自己的 `m_TransitionConstantArray` 全为空**（193/193 = 0）。
+     所以「动作播完沿出边回落」这件事在这套控制器里**根本不存在**。
+   · 转移全部是 `AnyState -> X`（193 条），靠**参数条件**触发。
+   · 条件只用到 2 种 mode、3 个参数：
+       mode 6 = Equals（用 51 个互斥 idle 阈值证明：idle/idle1..idle50 每个值唯一）
+       mode 1 = If    （Trigger，长度恒 0）
+       ActionId(Int) / Trigger(Trigger) / idle(Int)
+   · 冗余度极高，实际只需一个映射：
+       ActionId=1            + idle=N → 第 N 号待机（idle=0, idle1=1, …, idle50=50）
+       ActionId=101..151     → touch_drag … touch_drag50
+       ActionId=201..251     → touch_idle … touch_idle50
+       其余 (2..36, 301..312) → 语义动作（main_1..6 / mission / login 之类）
+
+   ⇒ **「回落」不是一张独立的表，它就是 `ActionId=1` 时 `idle` 参数的取值。**
+     游戏要某动作播完回 idle2，就写 `ActionId=1, idle=2`；回默认 idle 就写 `idle=0`。
+     原 `motion_chain.best`（末帧 raw_sse 打分）实测把 `touch_idle25` 判到 `idle2`
+     （206.91），而游戏是 `idle`（340.66 反而更大）—— 打分优化「姿势最像」，
+     游戏要的是「状态机指定的那个」，两者不是一回事。
+
+   ⚠️ 模型覆盖边界：`dispatch` 有 193 个状态，但单个模型通常只有几十个 motion 组
+      （ougen_8 = 55 个）。**dispatch 给出的是「游戏全局状态名」**，落到具体模型上
+      必须再筛一次 `mm.definitions[name]` 存在性；不存在就顺延到待机组兜底。 */
+let _animStateP = null, ANIM_STATE = null;
+function loadAnimState(){
+  return _animStateP || (_animStateP = (async()=>{
+    try{ const r=await fetch('./anim_state.json'); if(!r.ok){ ANIM_STATE={}; return ANIM_STATE; }
+      ANIM_STATE = await r.json();
+    }catch(e){ ANIM_STATE = {}; }
+    return ANIM_STATE;
+  })());
+}
+/* 状态机调度：给定 (ActionId, idle) → 游戏全局状态名。真源缺失返回 null。
+   ⚠️ 只做纯查表，**不做任何打分/猜测**。没命中就返回 null 让调用方兜底，
+      绝不静默替换成别的状态（那正是之前 idle2/idle 混淆的来源）。 */
+function animDispatch(modelKey, actionId, idleVal){
+  const as=ANIM_STATE&&ANIM_STATE[modelKey];
+  const tbl=as&&as.dispatch&&as.dispatch.actionid;
+  if(!tbl) return null;
+  const cands=tbl[String(actionId)];
+  if(!cands||!cands.length) return null;
+  if(idleVal===undefined||idleVal===null){
+    /* 没给 idle：只接受唯一解，多解时不猜 */
+    return cands.length===1?cands[0].state:null;
+  }
+  for(const c of cands){
+    if(c.idle!==undefined && c.idle===idleVal) return c.state;
+  }
+  return null;
+}
+/* ---------- 拖动型互动区（drag，2026-11-02）----------
+   数据源 = ship_l2d_map 里 kind==='drag' 的条目。权威表里这类条目的特征是
+   **`offset_x/y` 非空 + 绑了 parameter + `ignore_action=1`**（明确「不播动作」）。
+
+   首例 `ougen_8 / TouchDrag20`：
+     param=MoveCamera  offset_x=200  range=[-1,1]  revert=-1（松手不回弹）
+   语义 = 「拖轴线横向拖动 → 驱动相机横向位移」。旧行为把它当成动作区，退回
+   `dragGroupOf` 编号轮转猜成 `touch_drag2`，于是点分屏线旁边会播一个不相干动作。
+
+   ⚠️ 为什么不复用 `COSTUME_DRAG`（分屏线的 Param373）：那条路径按**屏幕窄带命中**
+   （band 扫描），会与判定区空间重合；这里改为**按 drawable 命中**（localHit 给出区名），
+   精确到这一个 TouchDrag 标记，不与其它区冲突。 */
+let _dragMapP = null, DRAG_MAP = null;
+function loadDragMap(){
+  return _dragMapP || (_dragMapP = (async()=>{
+    let map = null;
+    try{ map = await loadShipL2dMap(); }catch(e){ map = null; }
+    DRAG_MAP = {};
+    for(const key of Object.keys(map||{})){
+      const idx = {};
+      for(const r of (map[key]||[])){
+        if(r.kind!=='drag' || !r.draw || !r.param) continue;
+        idx[String(r.draw).toLowerCase()] = r;
+      }
+      DRAG_MAP[key] = idx;
+    }
+    return DRAG_MAP;
+  })());
+}
+/* 某模型某区名对应的 drag 条目；无则 null */
+function dragFor(key, areaName){
+  const idx = DRAG_MAP && DRAG_MAP[key];
+  if(!idx || !areaName) return null;
+  return idx[String(areaName).toLowerCase()] || null;
+}
 /* 权威配置表：异步加载后与上面的手写条目合并（合并规则见上方注释）。
    加载失败不阻塞渲染（返回 {}），此时行为与改造前一致（只有手写那 2 条）。 */
 let _shipL2dP = null;
+/* 加载完成后的整表缓存，供同步查询用（回落取 target 时不能 await）。 */
+const KEY2ROWS_CACHE = Object.create(null);
 function loadShipL2dMap(){
   return _shipL2dP || (_shipL2dP = (async()=>{
     try{ const r=await fetch('./ship_l2d_map.json'); if(!r.ok) return {};
-      return await r.json();
+      const data=await r.json();
+      for(const k of Object.keys(data||{})) KEY2ROWS_CACHE[k]=data[k];
+      return data;
     }catch(e){ return {}; }
   })());
 }
@@ -1378,9 +1547,19 @@ const COSTUME_LINK = {
        默认值两次测量完全一致（阴性对照通过）。
      · 55 个 motion 里 38 个含 `Param373` 曲线，其中 36 个是**恒 0 的占位**，
        只有 `idle8`（0→9.42）与 `touch_idle17`（1→10）真正驱动它 ⇒ 不拖它时行为不变。
-   值域取运行时 min/max（0..20），不硬编码。 */
+   值域取运行时 min/max（0..20），不硬编码。
+
+   🔴 **2026-11-02 用户裁定：取消启用**（原 `ougen_8: [{id:'Param373',...}]` 已清空为 `{}`）。
+   理由：**拖动判定区与判定区/状态开关在空间上可能重合** —— 分屏线本身是一条贯穿画面的斜边，
+   它附近的 TouchDrag* / 参数热区可能落在同一点；此时"按下即拖 Param373"会抢走本该属于
+   状态开关或判定区的点击（而 §132 状态开关与真源判定区都是**按下/抬起判一次**、不是连续拖动，
+   抢走之后用户表现为"点这个区没反应/播错动作"）。
+   ⇒ 保留本表结构与全部取证，但不接线；要恢复只需把条目填回去。
+   若将来重开，必须先做「重合检测」：对每个 drag 条目，扫其 band 覆盖范围内有多少判定区中心点，
+   有交集的必须定优先级并在文档里写明，不能默认 prio 高。 */
 const COSTUME_DRAG = {
-  'ougen_8': [{ id:'Param373', label:'分屏占比', dir:'x', lo:0, hi:20, band:26, prio:9 }]
+  /* 已清空（2026-11-02）。取证见上，恢复时把下面这行填回：
+     'ougen_8': [{ id:'Param373', label:'分屏占比', dir:'x', lo:0, hi:20, band:26, prio:9 }] */
 };
 let l2State = null;
 function stopLive2D(){ if(l2State){ l2State.cancelled=true; if(l2State.off)try{l2State.off()}catch(e){}
@@ -1534,7 +1713,14 @@ async function renderLive2D(s, sk){
     const chainSrc=(location.protocol!=='file:' && (SAMPLE_ONLY.length===0 || SAMPLE_ONLY.includes(sk.key)))
       ? await fetch('./motion_chain.json').then(r=>r.ok?r.json():null).catch(()=>null) : null;
     const chainModel=(chainSrc&&chainSrc.models&&chainSrc.models[sk.key])||null;
-    const idleSet=new Set(chainModel?chainModel.idle_groups:[]);
+    /* 🔴 2026-11-02：`idleSet`（哪些组属于「待机组」）优先用**引擎标注的 m_Loop**。
+       `chainModel.idle_groups` 是按名字挑出来的（挑 `idle*` 前缀）；
+       `anim_state.loops` 来自 `m_StateConstant.m_Loop=True` —— 引擎自己说「这条会循环」。
+       两者在 ougen_8 上恰好都是 13 个且内容一致，但来源可靠性不同，用引擎的。
+       ⚠️ 真源缺失（模型还没跑 extract_anim_state）时退回 idle_groups，行为不变。 */
+    const _asLoops=((ANIM_STATE&&ANIM_STATE[sk.key])||{}).loops||null;
+    const idleSet=new Set(_asLoops&&_asLoops.length ? _asLoops
+                           : (chainModel?chainModel.idle_groups:[]));
     if(idleGroup) idleSet.add(idleGroup);
     /* 形态开关参数集（§134 续，motion_chain.json v2 的 switch_params）：
        两态定值参数 = 装饰/形态开关（如 antu_2/Param148=0|10）。游戏语义是**状态保持**
@@ -1551,15 +1737,30 @@ async function renderLive2D(s, sk){
       window.__actionStatePinsByModel||Object.create(null));
     if(!actionStateByModel[sk.key]) actionStateByModel[sk.key]=Object.create(null);
     const actionStatePins=actionStateByModel[sk.key];
-    /* 在**离开动作 A 的那一刻**抓 A 当前实际值，而不是播放 A 时立即钉末值：
-       KissShow 这类参数要在动作内部从 0→7 完成局部过渡；若 play(A) 前就写 7，
-       口红印会瞬间出现，等于把动作曲线绕掉。直接切到 B / 回落 idle 都先走这一出口。 */
+    /* 在**离开动作 A 的那一刻**，把 A 对状态参数的「明确表态」钉进 pin 表。
+
+       ⚠️ 钉的是 `state_set_by_group[g]` 里记录的**末帧值**（数据来自 motion3.json 的
+       曲线末值），不是「此刻 core 上的实时值」。为什么不能用实时值：
+       动作还在播时读到的值是**中间态**（实测 touch_idle24 播到一半 Param144=0.717，
+       末帧才是 1.0），钉中间态会把动作自己的曲线压住、画面卡在过渡姿态。
+
+       🔴 2026-11-02 修正（两个叠加缺陷，都实测证伪过）：
+         · 缺陷A「只钉非零」：旧代码 `if(Math.abs(v)>0.5)` 过滤掉 0。
+           `touch_idle25` 的 Param144 曲线是 **0→0**（语义=擦掉印子），0 被滤掉 ⇒
+           该组根本不进表 ⇒ captureActionState 第一行 `if(!defs) return;` 直接返回 ⇒
+           旧 pin(1) 继续生效 ⇒ 印子擦不掉（实测 Param144 恒定 1）。
+         · 缺陷B「钉实时值」：改掉 A 之后变成钉中间态（实测卡在 0.717 不动），
+           动作自己的 0.717→1.0 过渡被 pin 每帧覆盖回去。
+
+       现在的规则：`state_set_by_group[g]` 里有哪个参数、就钉它的**末值**（含 0）。
+       表里没有该参数 ⇒ 本动作对它没表态 ⇒ 保留上一个 pin（这才是「跨状态保留」）。 */
     const captureActionState=(g)=>{
       const defs=stateSetByGroup[g]; if(!defs) return;
-      const c=l2State&&l2State.app&&l2State.app.stage.children[0];
-      const core=c&&c.internalModel&&c.internalModel.coreModel; if(!core) return;
-      for(const k in defs){ try{ const v=+core.getParameterValueById(k);
-        if(Math.abs(v)>0.5) actionStatePins[k]=v; }catch(e){} }
+      for(const k in defs){
+        const v=+defs[k];
+        if(!isFinite(v)) continue;
+        actionStatePins[k]=v;          /* 明确表态：写 1 留印、写 0 擦印，两者都钉 */
+      }
     };
     /* lastGroup = **页面主动请求的动作组**。回落目标绝不回写它。
        历史坑：旧版回落函数自己也调 startMotion，把 lastGroup 覆盖成回落目标，
@@ -1571,22 +1772,22 @@ async function renderLive2D(s, sk){
     const _origStartMotion=mm.startMotion.bind(mm);
     mm.startMotion=(g,i,p)=>{ if(!_inFb) lastGroup=g; return _origStartMotion(g,i,p); };
     const _origRandomMotion=mm.startRandomMotion.bind(mm);
-    /* 回落的手工修正表（2026-10-23 用户按游戏行为确认）：
-       '__hold__' = 播完**不回落**，停在最后一帧（effect 类语义是「暂停当前动作」，回落反而打断它）；
-       组名 = 强制回落到该组，覆盖 motion_chain.json 里按「末帧 vs idle 首帧差异度」算出的 best。
-       为什么需要覆盖：差异度是几何量，算不出「游戏里作者安排的衔接」——ougen_8 的 touch_idle14
-       算法给 idle5(norm=2.53)，但游戏实际回 idle9，用户实测 idle5 明显不衔接。 */
-    /* 回落的手工修正表（2026-10-23 用户按游戏行为确认）：
-       '__hold__' = 播完**不回落**，停在最后一帧（effect 类语义是「暂停当前动作」，回落反而打断它）；
-       组名 = 强制回落到该组，覆盖 motion_chain.json 算出的 best。
-       历史：这里曾有一条 touch_idle14:'idle9' 用来绕过 norm 口径的错误选择；
-       2026-10-23 全库表已切到 raw_sse（§138），算法自己就能选出 idle9，故该条已删除。
-       保留机制本身，用于「算法算不出、但游戏行为明确」的个别动作。 */
-    const FALLBACK_FIX={
-      ougen_8:{ effect:'__hold__' }
-    };
-    const _ff=FALLBACK_FIX[sk.key]||null;
-    /* ================= 唯一回落出口（2026-10-24 合并两段回落）=================
+    /* ================= 唯一回落出口 =================
+       回落目标**只走游戏数据**（见下方 `_fallbackOnce` 的 4 条"已删除"注记）：
+         `ship_l2d.json` 的 `action_trigger_active.idle`  →  `animDispatch(1, N)` → 状态名
+
+       这里的历史包袱已清理干净（2026-11-02）：
+         · `FALLBACK_FIX` 手写修正表 —— 删除。真源 `action_trigger_active.idle` 已能给出
+           每个动作正确目标（touch_idle14 → idle9 本来就是表里的 idle: 9）。
+         · `pose_keep`（末帧 vs 待机首帧差异算出的姿势钉表）—— 删除。它是我们自己算的，
+           且与 `state_set_by_group`（跨状态保留）职责重叠、互相踩踏。
+         · `chain.best` / `anim_state.default` 两套回落判据 —— 删除，只留 `animDispatch`。
+       仍保留的两件（都必要，与回落目标无关）：
+         · `_fbFor`：保证一个动作只回落一次（库与定时器都会重复请求）。
+         · `captureActionState(lg)`：离开动作前把它的状态钉下来（跨状态保留）。
+       两次竞态的历史见 §119 / §133，settle 在单一出口里后不再复现。 */
+    /* ================= 唯一回落出口 =================
+       历史（2026-10-24 合并两段回落，供后人理解为什么只有一个出口）：
        旧版有**两条**回落路径，各自选组、各自写 pose_keep，互相踩踏：
          路径A `_fallback()`：库 startRandomMotion + 一个 1200ms 防抖 ticker 看门狗；
                              只放行 /^touch_(idle|drag)/ 的动作查表，其它一律固定回 idle；
@@ -1597,7 +1798,7 @@ async function renderLive2D(s, sk){
        → 3.63s idle(IDLE，B 落错)。路径 B 先跑则正确，说明根因是竞争而非选组算法。
 
        现在合并为单一 `_fallbackOnce()`：
-         ① 选组判据统一（FALLBACK_FIX > chain.best > idleGroup），**不再按动作名分类**；
+         ① 选组判据 = `action_trigger_active.idle` → `animDispatch`（**不再打分/不再猜**）；
          ② 用 `_fbFor` 保证一个动作只回落一次，从结构上消除竞争；
          ③ 选组永远基于 `lastGroup`（页面请求的动作），回落内部 startMotion 不回写它；
          ④ pose_keep 与回落放在同一处写，且**命中才写**，不命中不清空（避免踩掉别的路径的 pin）。
@@ -1609,30 +1810,52 @@ async function renderLive2D(s, sk){
       const lg=lastGroup;
       if(!lg || idleSet.has(lg)) return false;      /* 待机组自身循环，不需要回落 */
       if(_fbFor===lg) return true;                  /* 本动作已回落过：吞掉重复请求（库/看门狗都会再问一次） */
-      captureActionState(lg);                       /* 离开动作前抓它产生的独立状态 */
-      const _fix=(_ff&&_ff[lg])||null;
-      if(_fix==='__hold__'){ _fbFor=lg; return true; }   /* effect 类：停在末帧是语义要求 */
+      captureActionState(lg);                       /* 离开动作前，把它的「明确表态」钉进 pin 表 */
+
+      /* ================= 回落目标：**只走游戏数据，零打分零猜测** =================
+         🔴 2026-11-02 定稿。之前这里有 4 套启发式叠加，每加一层就引一次新 bug：
+
+           ❌ `chain.best`（末帧 raw_sse 打分）—— 我们自己算的几何量
+              touch_idle25 被判 idle2(206.91)，而游戏是 idle(340.66)。删。
+           ❌ `anim_state.default`（m_DefaultState）—— 那是场景重置的初始态
+              等于 ActionId=1/idle=0 一种组合，不是每个动作的回落目标。删。
+           ❌ `FALLBACK_FIX` 手写修正表（ougen_8:{effect:'__hold__'}）—— 手工覆盖。删。
+           ❌ `idleGroup`（按名字挑 idle/main/home）—— 名字启发。仅作为最后兜底保留。
+
+         ✅ 唯一真源：`ship_l2d.json` 的 **`action_trigger_active.idle`**
+            （导出为 `fallback_idle`），覆盖 1472/2506 条。语义 = 本动作播完
+            该进第几号待机（0 = 默认 idle）。用户实测确认的两条：
+              TouchIdle1  → {idle: 2, ignore:[idle,main_1..4,mission,…]} ⇒ 回 idle2
+              TouchIdle25 → {idle: 0, ignore: []}                        ⇒ 回 idle
+         ✅ 再由 `AnimatorController` 的调度表把 (ActionId=1, idle=N) 翻成状态名：
+            `animDispatch(key, 1, N)` —— 那是引擎自己的 `AnyState -> idleN` 条件。
+         两步都是纯查表，**没有任何相似度/差异度打分**。 */
+      const _tgt=(()=>{
+        try{
+          const rows=((KEY2ROWS_CACHE[sk.key])||[]);
+          for(const e of rows){
+            const act=e.action||(e.at&&e.at.action);
+            if(act!==lg) continue;
+            const t=e.fallback_idle;
+            if(typeof t==='number') return t;
+          }
+        }catch(e){}
+        return 0;                 /* 表里没写 ⇒ 游戏也是回默认待机 idle */
+      })();
       let dst=null;
-      if(_fix && (mm.definitions[_fix]||[]).length) dst=_fix;
-      if(!dst){ const c=chainModel&&chainModel.chain&&chainModel.chain[lg];
-        if(c && c.best && (mm.definitions[c.best]||[]).length) dst=c.best; }
+      /* ① 真源：状态机按配置给的 idle 号选状态 */
+      const st1=animDispatch(sk.key, 1, _tgt);
+      if(st1 && (mm.definitions[st1]||[]).length) dst=st1;
+      /* ② 该号在本模型没有 motion 时退默认待机（仍是状态机解，不是打分） */
+      if(!dst){
+        const st0=animDispatch(sk.key, 1, 0);
+        if(st0 && (mm.definitions[st0]||[]).length) dst=st0;
+      }
+      /* ③ 真源缺失（模型还没跑 extract_anim_state）才按名字兜底 */
       if(!dst) dst=idleGroup;
       if(!dst) return false;
       const defs=mm.definitions[dst]||[];
       if(!defs.length) return false;
-      /* pose_keep 必须在选组之后、startMotion 之前写：它挂的是**动作组**（lg），
-         不是回落目标 —— 回落目标恰恰是那条缺姿态曲线的 idle。
-         ⚠️ 语义是「**当前这个动作**要保住哪些参数」，所以不命中时必须清掉：
-         否则先播 touch_idle14（有 pk）再播 mission（无 pk），回落时会带着上一个动作的
-         姿势参数一起复位，把 mission 自己的末帧姿势顶掉。现在是唯一写入点，清空安全。 */
-      try{
-        const pk=(chainModel&&chainModel.chain&&chainModel.chain[lg]||{}).pose_keep;
-        const pins=(window.__posePinsByModel=window.__posePinsByModel||Object.create(null));
-        const ex=(window.__poseKeepKeys=window.__poseKeepKeys||Object.create(null));
-        if(pk && Object.keys(pk).length){ pins[sk.key]=pk;
-          ex[sk.key]=new Set(Object.keys(pk)); }   /* restTick 据此豁免，否则两边每帧打架 */
-        else { delete pins[sk.key]; delete ex[sk.key]; }
-      }catch(e){}
       try{
         if(mm.state && mm.state.complete) mm.state.complete();
         if(mm.state){ mm.state.currentPriority=0; mm.state.reservePriority=0; }
@@ -1751,8 +1974,6 @@ async function renderLive2D(s, sk){
     const _scheduleFallback=(g)=>{
       if(_fallbackTimer){ clearTimeout(_fallbackTimer); _fallbackTimer=null; }
       if(!g || idleSet.has(g)) return;             /* 待机组自身循环，不需要回落 */
-      const fix=(_ff&&_ff[g])||null;
-      if(fix==='__hold__') return;                  /* effect 类：停在末帧是语义要求 */
       const d=_durs[g];
       if(!(d>0)) return;
       /* +0.6s 余量：覆盖淡出尾巴，避免在最后一帧抖动时被切走 */
@@ -1842,12 +2063,10 @@ async function renderLive2D(s, sk){
               && nowMs-(playedAt[g]||0)<5000) loading=true; });
           if(loading) return;
           const want=new Set();
-          /* pose_keep 里的参数不交给 restTick 复位：它们由下面的 LOW ticker 每帧 pin 住，
-             两边同时写会逐帧互相覆盖（肉眼是姿势抖动）。见 _fallbackOnce() 里的说明。 */
-          const keepS=(window.__poseKeepKeys||{})[sk.key]||null;
+          /* 2026-11-02：`pose_keep` 已删除（那是自算的姿势钉表，与状态机/真源无关）。
+             现在只保留两类豁免：`stateParams`（跨动作独立状态）与 `switchParams`（形态开关）。 */
           played.forEach(g=>{ (paramSets[g]||new Set()).forEach(p=>{
-            if(!idleS.has(p) && !switchParams.has(p) && !stateParams.has(p)
-                && !(keepS&&keepS.has(p))) want.add(p); }); });
+            if(!idleS.has(p) && !switchParams.has(p) && !stateParams.has(p)) want.add(p); }); });
           played.clear();
           const items=[];
           want.forEach(p=>{ let i=-1; try{ i=cm.getParameterIndex(p); }catch(e){}
@@ -1897,8 +2116,13 @@ async function renderLive2D(s, sk){
           const m2=l2State&&l2State.app&&l2State.app.stage.children[0];
           const c2=m2&&m2.internalModel&&m2.internalModel.coreModel;
           if(!c2) return;
+          /* 同 stateApply：动作播放期间不重申 action-state pin（否则压住动作曲线，
+             touch_idle24 的 KissShow 7→0 擦印会被旧 pin 覆盖回 7，实测擦不掉）。 */
+          const cg1=m2.internalModel.motionManager&&m2.internalModel.motionManager.state
+                    &&m2.internalModel.motionManager.state.currentGroup;
+          const inAction=cg1&&!idleSet.has(cg1);
           const as=(window.__actionStatePinsByModel||{})[sk.key];
-          if(as) for(const k in as){ try{ c2.setParameterValueById(k, as[k]); }catch(e){} }
+          if(as && !inAction) for(const k in as){ try{ c2.setParameterValueById(k, as[k]); }catch(e){} }
           const cs=(window.__costumePinsByModel||{})[sk.key];
           if(cs) for(const k in cs){ try{ c2.setParameterValueById(k, cs[k]); }catch(e){} }
         }catch(e){}
@@ -1924,17 +2148,10 @@ async function renderLive2D(s, sk){
        之后、渲染之前。写在这里的值本帧就生效，不会被覆盖。 */
     app.ticker.add(()=>{
       try{
-        const pm=(window.__posePinsByModel||{})[sk.key];
-        if(!pm) return;
-        const m2=l2State&&l2State.app&&l2State.app.stage.children[0];
-        const c2=m2&&m2.internalModel&&m2.internalModel.coreModel;
-        if(!c2) return;
-        /* 只在待机组生效：动作播放中让曲线自由驱动，不要锁死姿态
-           （否则动作会在自己应该动的那些参数上被钉住）。 */
-        const cg=m2.internalModel.motionManager&&m2.internalModel.motionManager.state
-                 &&m2.internalModel.motionManager.state.currentGroup;
-        if(cg && !idleSet.has(cg)) return;
-        for(const k in pm){ try{ c2.setParameterValueById(k, pm[k]); }catch(e){} }
+        /* 2026-11-02：`pose_keep` LOW ticker 已删除。姿势钉表是自算的启发式，
+           与真源回落（action_trigger_active.idle → 状态机）冲突：它会每帧把
+           一个"看起来最像"的姿势值写回去，反而盖掉真实待机的曲线。 */
+        return;
       }catch(e){}
     }, null, (PIXI.UPDATE_PRIORITY && PIXI.UPDATE_PRIORITY.LOW) || -25);
     /* ---------- 「当前动作」标签跟随库的真实状态（2026-10-23）----------
@@ -2939,6 +3156,9 @@ async function renderLive2D(s, sk){
         必须在取值前 await，否则首次进模型时只有手写那 2 条生效、权威配置全丢
         （而且会静默——面板上少几个可点状态，用户只会觉得"这个模型没接"。 */
     await ensureStateToggles();
+    await loadActionMap();
+    await loadDragMap();
+    await loadAnimState();
     const STOGS=STATE_TOGGLES[sk.key]||[];
     /* ---------- 姿势基线钉值（2026-10-23 已停用，勿重新启用）----------
        曾试图把 ougen_8 的 Param211 每帧钉到 30（依据：=30 时腿 10/10 可见、=0 时全隐藏）。
@@ -2981,6 +3201,54 @@ async function renderLive2D(s, sk){
            这里**不再需要**单独的"中间档"分支：`_offV` 一旦等于默认档，中段判断就恒为假，
            留着只会让后来人误以为三态还有第三条路径。 */
         return Math.abs(cur-t._onV)<Math.abs(cur-t._offV)?t._onV:t._offV; }catch(e){ return t._offV; } };
+    /* ---------- 按 `action_trigger.type` 分派（2026-11-02）----------
+       游戏的触发类型在 `live2dpainting.lua` 里有名字，直接照表分派，不再自造分类：
+
+         DRAG_TIME_ACTION        = 1  参数接近 num 时累计时间触发（需持续监听，暂不实现）
+         DRAG_CLICK_ACTION       = 2  点击播动作（最常见，1915 条）
+         DRAG_DOWN_ACTION        = 3  按下播 action_list（时间轴）
+         DRAG_RELATION_XY        = 4  参数 XY 联动
+         DRAG_RELATION_IDLE      = 5  idle 状态关联
+         DRAG_CLICK_MANY         = 6  多次点击
+         DRAG_LISTENER_EVENT     = 7  事件监听
+         DRAG_DOWN_TOUCH         = 8  按下触摸
+         DRAG_CLICK_PARAMETER    = 9  点击改参数
+         DRAG_ANIMATION_PLAY     = 10 概率播动画（trigger_rate）
+         DRAG_CLICK_RANGE        = 11 点击区间（num 是参数区间）
+         DRAG_EXTEND_ACTION_RULE = 12 扩展规则
+         DRAG_WITH_PARAMETER_MOVE= 13 参数驱动移动（rate）
+         DRAG_MOVE_DOWN_UP       = 14 按下-移动-抬起
+         DRAG_GAME_XIAQI         = 15/16 小游戏
+
+       未实现的 type 一律走「有 action 就播」的兜底 —— 宁可播一条，不要点了没反应。 */
+    const fireTrigger=(am, name, isDrag)=>{
+      const t=am.type;
+      const say=(txt)=>{ const pill=document.getElementById('l2Hit');
+        if(pill) pill.textContent=(name?('部位 '+name+' → '):'')+txt; };
+      // 3 = 按下播时间轴：按 action_list 的 time 依次播
+      if(t===3 && Array.isArray(am.action_list) && am.action_list.length){
+        const list=am.action_list;
+        list.forEach((a,i)=>{
+          const ms=(typeof a.time==='number'?a.time:i+1)*1000;
+          setTimeout(()=>{ if(a.action && play(a.action)) sel.value=a.action; }, ms);
+        });
+        say(list.map(a=>a.action).join(' → ')+'（时间轴）');
+        return true;
+      }
+      // 10 = 概率播：trigger_rate 是概率阈值
+      if(t===10){
+        const rate=(typeof am.trigger_rate==='number')?am.trigger_rate:1;
+        if(Math.random()<rate && am.action && play(am.action)){
+          sel.value=am.action; say(am.action+'（概率 '+(rate*100).toFixed(0)+'%）'); return true;
+        }
+        return false;
+      }
+      // 其余（含 2 = 点击播动作）：有 action 就播
+      if(am.action && play(am.action)){
+        sel.value=am.action; say(am.action+(isDrag?'（拖动）':'')); return true;
+      }
+      return false;
+    };
     const stateApply=()=>{ for(const t of STOGS){
       try{
         if(t._costumeOwned){
@@ -3022,7 +3290,16 @@ async function renderLive2D(s, sk){
            → core.update() 用 pin=1 算出 drawable 不透明度=可见 → loadParameters 把参数复原成存档值。
          ⇒ 本事件决定**这一帧画什么**，LOW 决定**下一轮读回看到什么**，两者缺一不可。 */
       { const as=(window.__actionStatePinsByModel||{})[sk.key];
-        if(as) for(const k in as){ try{ core.setParameterValueById(k, as[k]); }catch(e){} }
+        /* 🔴 2026-11-02：**动作播放期间不写 action-state pin**。
+           原因（实测证伪，别再改回去）：pin 表是「离开动作时该保持的值」。
+           若在动作播放中每帧无条件重申，动作自己的曲线就被压住 ——
+           实测 `touch_idle24`（曲线 KissShow 7→0，语义=擦掉唇印）擦不掉，
+           因为旧 pin 值 7 每帧被写回，印子永远是 7。
+           所以：只在「当前没有非待机动作在播」时才重申 pin。
+           （待机态下重申是必要的：loadParameters 每帧会把参数复原成存档值。） */
+        const cg0=mm.state&&mm.state.currentGroup;
+        const inAction=cg0&&!idleSet.has(cg0);
+        if(as && !inAction) for(const k in as){ try{ core.setParameterValueById(k, as[k]); }catch(e){} }
         const cs=(window.__costumePinsByModel||{})[sk.key];
         if(cs) for(const k in cs){ const v=cs[k];
           if(typeof v==='number'&&isFinite(v)) try{ core.setParameterValueById(k, v); }catch(e){} } }
@@ -3178,7 +3455,7 @@ async function renderLive2D(s, sk){
     const sliderEnd=t=>{ if(t&&t._sl){ t._sl=null; } };
     /* `panMode`：本次拖动是「平移画面」还是「拖动互动」，在 pointerdown 那一刻由修饰键定死。
        裸左键拖 = 拖动互动；Ctrl/⌘+左键拖 = 平移画面（与「裸滚轮滚页面 / Ctrl+滚轮缩放」对称）。 */
-    let dragging=false,px=0,py=0,moved=0,stateDown=null,cosDown=null,panMode=false,splitDown=null;
+    let dragging=false,px=0,py=0,moved=0,stateDown=null,cosDown=null,panMode=false,splitDown=null,downFired=null,dragDown=null;
     /* ---------- 拖动型参数互动区：命中判定（2026-10-30）----------
        与 COSTUME/判定区不同，这里的「热区」不是一个多边形，而是**沿分屏线的一条带**：
        分屏线的屏幕位置随参数变化而移动，所以每次按下都要**按当前参数值反解**它此刻在哪。
@@ -3446,9 +3723,63 @@ async function renderLive2D(s, sk){
          时灵时不灵）。现在按下就用**当帧新鲜几何**算一次贴上，抬起按「位移 < 6 像素」直接用它,
          与常规 UI「按下定目标、抬起执行」一致。代价：每次点击只重建一次几何（~1–2 ms）。
          ⚠️ 拖动互动同样在按下那一刻定目标：拖拽过程中几何一直在动，抬起时再判会点空。 */
-      try{ cosDown=costumeHitAt(e.clientX,e.clientY,freshGeo()); }catch(err){ cosDown=null; } };
+      try{ cosDown=costumeHitAt(e.clientX,e.clientY,freshGeo()); }catch(err){ cosDown=null; } 
+      /* ── `down:1` 的区（2026-11-02，fork 核查项②）：**按下即播**，不等抬手 ──
+         权威配置里 `down:1` 只有 3 类（ougen_8: TouchDrag6/7/19 → touch_drag1/2/3）。
+         它们本来就落不进 onUp 的「点击」分支：onUp 只在位移<6px 时结算，
+         按住拖（位移≥6px）会走 `isDrag` 文案分支，而拖拽组解析 `dragGroupOf` 按编号轮转是错的。
+         结果就是「按住拖这块没反应 / 拖出来是别的动作」。
+         ⇒ 按下这一刻直接播，并记 `downFired`，让 onUp 不再重复触发同一条。
+         ⚠️ 判在 `stateFind` 之前也不行——同一区若既是状态开关又带 down 语义，
+            状态开关优先（§132 的既有优先级不能被这条新逻辑打乱）。
+            这里只做「按下时立即播」，状态开关的判定仍在 onUp（它靠 toggleState，与播放互斥）。 */
+      downFired=null;
+      if(!panMode){
+        try{
+          const nm=localHit(e.clientX,e.clientY);
+          const am=nm && actionFor(sk.key,nm);
+          if(am && am.down && !(stateFind(nm))){
+            const did=play(am.action);
+            if(did){ downFired=am.action; sel.value=am.action;
+              const pill=document.getElementById('l2Hit');
+              if(pill) pill.textContent='部位 '+nm+' → '+am.action+'（按下即播）';
+            }
+          }
+        }catch(err){ downFired=null; }
+      }
+      /* ── 拖动型互动区（drag，2026-11-02）：按下即锁定目标，移动中持续写参数 ──
+         命中判据用 localHit（按 drawable 多边形），不用屏幕窄带 ⇒ 不与判定区冲突。
+         只在 `!panMode` 时接管（Ctrl/⌘+拖仍是平移画面）。
+         ⚠️ 必须判在 `stateFind` 之后：同一区若同时是状态开关，开关优先。 */
+      dragDown=null;
+      if(!panMode){
+        try{
+          const nm=localHit(e.clientX,e.clientY);
+          const dg=nm && dragFor(sk.key,nm);
+          if(dg && !stateFind(nm)){
+            dragDown={cfg:dg, startX:e.clientX, base:+core.getParameterValueById(dg.param)};
+          }
+        }catch(err){ dragDown=null; }
+      }
+    };
     const onMove=e=>{ if(stateDown && stateIsSlider(stateDown)){
         sliderMove(stateDown, e.clientX); moved+=Math.abs(e.clientX-px)+Math.abs(e.clientY-py);
+        px=e.clientX; py=e.clientY; return; }
+      /* drag 型（2026-11-02）：横向位移 / offset_x → 参数值，夹在 range 内。
+         `offset_x` 是「拖多少像素对应 1 个参数单位」，权威表实测 TouchDrag20 为 200。
+         `revert=-1` 表示松手不回弹（保持当前值）；其它值才会回弹。 */
+      if(dragDown){
+        const c=dragDown.cfg, dx=e.clientX-dragDown.startX;
+        const off=(c.dragAxis==='y')?(e.clientY-dragDown.startY):dx;
+        if(off || moved){
+          const off0=(typeof c.offset_x==='number'&&c.offset_x>0)?c.offset_x
+                    :(typeof c.offset_y==='number'&&c.offset_y>0?c.offset_y:200);
+          const rg=(c.range&&c.range.length===2)?c.range:[-1,1];
+          let v=dragDown.base + off/off0;
+          v=Math.max(rg[0],Math.min(rg[1],v));
+          try{ core.setParameterValueById(c.param,v); core.update(); }catch(err){}
+        }
+        moved+=Math.abs(e.clientX-px)+Math.abs(e.clientY-py);
         px=e.clientX; py=e.clientY; return; }
       if(splitDown){ moved+=Math.abs(e.clientX-px)+Math.abs(e.clientY-py);
         splitMove(splitDown, e.clientX, e.clientY); px=e.clientX; py=e.clientY; return; }
@@ -3457,6 +3788,30 @@ async function renderLive2D(s, sk){
       if(panMode){ ox+=dx; oy+=dy; clampPan(); apply(); }
       px=e.clientX; py=e.clientY; };
     const onUp=e=>{ const cd=cosDown; cosDown=null; const wasPan=panMode; panMode=false;
+      /* `down:1` 已在按下时播过（2026-11-02）：抬手不要再触发同一条，
+         否则按住→松手会连播两次（表现是动作被自己打断、看着像"闪一下"）。 */
+      if(downFired){ downFired=null; dragging=false; return; }
+      /* drag 型收尾（2026-11-02）：拖动中已实时写参数。
+         `revert=-1` ⇒ 松手保持当前值（不回弹），直接结束；
+         其它 revert 值 ⇒ 按 revert_smooth 平滑回弹到 revert。 */
+      if(dragDown){
+        const c=dragDown.cfg; dragDown=null; dragging=false;
+        const rv=(c.revert!==undefined)?c.revert:-1;
+        if(rv!==-1 && typeof rv==='number'){
+          try{
+            const cur=+core.getParameterValueById(c.param);
+            const ms=(typeof c.revert_smooth==='number'&&c.revert_smooth>0)?c.revert_smooth:200;
+            const t0=performance.now();
+            const tick=()=>{
+              const k=Math.min(1,(performance.now()-t0)/ms);
+              try{ core.setParameterValueById(c.param, cur+(rv-cur)*k); core.update(); }catch(err){}
+              if(k<1) requestAnimationFrame(tick);
+            };
+            requestAnimationFrame(tick);
+          }catch(err){}
+        }
+        if(moved>=6) vm.touch();
+        return; }
       if(splitDown){ const st=splitDown; splitDown=null; dragging=false;
         /* 分屏线：拖动中已实时写入；松手保持当前值（不回弹）。
            位移 < 6 px 视为点击——分屏线没有「点击语义」，忽略即可。 */
@@ -3507,15 +3862,19 @@ async function renderLive2D(s, sk){
           const hidden=!cb.nVis;
           if(!hidden && cArea<=aMin){ costumeToggle(cb); return; }
         } }
-      // 普通点击补区（touchdragN）也要能触发：先查同名组，再走 dragGroupOf 的编号映射。
-      const g = name && (groups.includes(name) ? name
-        : (groups.find(x=>x.toLowerCase()===name.toLowerCase()) || dragGroupOf(name))) || (name?null:fallbackG);
+      // 普通点击补区（touchdragN）也要能触发：**先查权威映射**，再查同名组，最后才走编号轮转。
+      // 顺序不能反：`TouchIdle9→touch_idle3` 这类错位用同名/轮转都会播错（见 ACTION_MAP 注释）。
+      const am = name ? actionFor(sk.key, name) : null;
+      if(am && am.action) return fireTrigger(am, name, isDrag);
+      const g = (name && (groups.includes(name) ? name
+          : (groups.find(x=>x.toLowerCase()===name.toLowerCase()) || dragGroupOf(name)))
+          ) || (name?null:fallbackG);
       if(!g) return;
       /* 拖动（位移 ≥6px）与点击走同一条播放入口；`isDrag` 只用来区分文案，
          让用户知道这次是拖出来的还是点出来的（两者都算"触发成功"）。 */
       if(play(g)){ sel.value=g; const pill=document.getElementById('l2Hit');
         if(pill) pill.textContent=(name?'部位 '+name+' → ':'')+g+(isDrag?'（拖动）':''); } };
-    const onCancel=()=>{ dragging=false; cosDown=null; panMode=false; splitDown=null;
+    const onCancel=()=>{ dragging=false; cosDown=null; panMode=false; splitDown=null; downFired=null; dragDown=null;
       if(stateDown){ if(stateIsSlider(stateDown)) sliderEnd(stateDown); stateDown=null; } };
     /* 缩放必须按住 Ctrl(或 ⌘/Alt)：裸滚轮要留给页面滚动。
        之前裸滚轮被 preventDefault 劫持，用户浏览列表时鼠标经过模型就会一路放大到 12 倍并累积偏移，
@@ -3557,6 +3916,10 @@ async function renderLive2D(s, sk){
 let spState = null; // {cancelled, raf}
 function stopSpine(){ if(spState){ spState.cancelled=true; if(spState.raf)cancelAnimationFrame(spState.raf); spState=null; } }
 async function startSpine(s, sk){
+  /* 运行时按需加载（2026-11-02）：spine-all.js 顶层引用全局 THREE，静态引入会让整页脚本停摆。
+     这里在真正要渲染 Spine 前才注入；失败走下面的 catch，只影响这一条路径。 */
+  try{ await loadSpineRuntime(); }
+  catch(err){ viewEl.innerHTML='<div class="note">Spine 运行时加载失败：'+(err&&err.message||err)+'</div>'; return; }
   const info=sk.spine||{}; const folder=info.folder||sk.key; const parts=(info.parts&&info.parts.length)?info.parts:[folder];
   const base=P+'Spine_v2/'+folder+'/';
   stopSpine();

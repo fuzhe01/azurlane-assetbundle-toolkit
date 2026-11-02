@@ -78,20 +78,33 @@ def _match_group(area, motions):
     return None
 
 
-def _build_hitareas_from_truth(areas, motions):
+def _build_hitareas_from_truth(areas, motions, truth_groups=None):
     """真源区域列表 → model3 的 HitAreas。
 
     顺序固定为「Head / Body / Special 在前，其余按名排序」：
     源包的 MonoBehaviour 枚举顺序是散的（aersasi_3 第一个是 TouchDrag10），
     直接落盘会让 HitAreas[0] 每次含义不同；前端与探针（interact_verify 的
     headClick 断言取 hitAreas[0]）都假定第一个是头部，必须定序。
+
+    🔴 2026-11-02 修：`Name` 必须优先取 `truth_groups`（= extract_hitareas 从
+    `ship_l2d` 权威表解出的 `区名→动作`）。
+    此前这里一律走 `_match_group` 同名猜测，于是 `TouchIdle3 → touch_idle3`、
+    而游戏实际是 `TouchIdle3 → touch_idle4`（编号整体错位）——用户报的
+    「点 touch_idle7 / touch_idle3 播的动作不对」就是这个。
+    `truth_groups` 里没给出（或给出的组本模型不存在）时才退回同名猜测。
     """
     head = [a for a in areas if a in ('TouchHead', 'TouchBody', 'TouchSpecial')]
     head.sort(key=('TouchHead', 'TouchBody', 'TouchSpecial').index)
     rest = sorted(a for a in areas if a not in ('TouchHead', 'TouchBody', 'TouchSpecial'))
+    tg = truth_groups or {}
     out = []
     for area in head + rest:
-        out.append({"Id": area, "Name": _match_group(area, motions) or area})
+        auth = tg.get(area)
+        if auth and (not motions or auth in motions):
+            name = auth
+        else:
+            name = _match_group(area, motions) or area
+        out.append({"Id": area, "Name": name})
     return out
 
 
@@ -225,9 +238,11 @@ for model_name in sorted(os.listdir(OUTPUT_DIR)):
     # 两个方向同时错、且全程静默 ⇒ 留一条「稳健兜底」等于留一条会悄悄产出错数据的路径。
     # 真源缺失时由 _load_hitarea_truth() 直接 sys.exit，不给猜法任何上场机会。
     truth = _load_hitarea_truth()
-    t_areas = (truth.get(model_name) or {}).get('areas') or []
+    t_entry = truth.get(model_name) or {}
+    t_areas = t_entry.get('areas') or []
+    t_groups = t_entry.get('groups') or {}
     if t_areas:
-        new_hits = _build_hitareas_from_truth(t_areas, list(refs.get('Motions', {}).keys()))
+        new_hits = _build_hitareas_from_truth(t_areas, list(refs.get('Motions', {}).keys()), t_groups)
         if new_hits != (model.get("HitAreas") or []):
             model["HitAreas"] = new_hits
             changed = True
