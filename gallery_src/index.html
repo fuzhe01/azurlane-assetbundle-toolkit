@@ -2283,16 +2283,27 @@ async function renderLive2D(s, sk){
           const m2=l2State&&l2State.app&&l2State.app.stage.children[0];
           const c2=m2&&m2.internalModel&&m2.internalModel.coreModel;
           if(!c2) return;
-          /* 同 stateApply：动作播放期间不重申 action-state pin（否则压住动作曲线，
-             touch_idle24 的 KissShow 7→0 擦印会被旧 pin 覆盖回 7，实测擦不掉）。
-             但 **pose_keep 例外**：它是要在待机态把姿势钉住，动作播放中本来就不该生效。 */
+          /* 🔴 2026-11-02：本 ticker 曾是**第二个写者**（与 stateApply 写同一批 pin）。
+             现已并入单一执行器 `paramExec`：这里只负责「loadParameters 之后把裁决结果重申一遍」，
+             让参数读回值也是真值（供面板显示 / 探针 / 交互读取）。
+             写入内容与 stateApply **完全相同**（同一优先级裁决），所以不会再打架。 */
           const cg1=m2.internalModel.motionManager&&m2.internalModel.motionManager.state
                     &&m2.internalModel.motionManager.state.currentGroup;
           const inAction=cg1&&!idleSet.has(cg1);
           const as=(window.__actionStatePinsByModel||{})[sk.key];
-          if(as && !inAction) for(const k in as){ try{ c2.setParameterValueById(k, as[k]); }catch(e){} }
+          if(as && !inAction){
+            for(const k in as){
+              const v=as[k];
+              if(typeof v==='number'&&isFinite(v)) try{ c2.setParameterValueById(k, v); }catch(e){}
+            }
+          }
           const cs=(window.__costumePinsByModel||{})[sk.key];
-          if(cs) for(const k in cs){ try{ c2.setParameterValueById(k, cs[k]); }catch(e){} }
+          if(cs){
+            for(const k in cs){
+              const v=cs[k];
+              if(typeof v==='number'&&isFinite(v)) try{ c2.setParameterValueById(k, v); }catch(e){}
+            }
+          }
         }catch(e){}
       };
       app.__statePinTick=stateTick;
@@ -3408,25 +3419,10 @@ async function renderLive2D(s, sk){
       if(Math.abs(from-to)<1e-6){ try{ core.setParameterValueById(pid,to); core.update(); }catch(e){} return; }
       _smoothTw[pid]={from,to,t0:performance.now(),dur};
     };
-    /* tween 推进：挂在 app.ticker（与 stateApply 同一个 beforeModelUpdate 之前的位置不够，
-       这里用普通 ticker + core.update，与 dragDown.onMove 的行为一致） */
-    if(!app.__smoothTick){
-      app.__smoothTick=true;
-      app.ticker.add(()=>{
-        const now=performance.now();
-        let any=false;
-        for(const pid in _smoothTw){
-          const tw=_smoothTw[pid];
-          if(!tw) continue;
-          const k=Math.min(1,(now-tw.t0)/1000/tw.dur);
-          const e=k<.5?2*k*k:1-Math.pow(-2*k+2,2)/2;      /* easeInOutQuad，与 stateApply 一致 */
-          const v=tw.from+(tw.to-tw.from)*e;
-          try{ core.setParameterValueById(pid,v); any=true; }catch(err){}
-          if(k>=1) delete _smoothTw[pid];
-        }
-        if(any) try{ core.update(); }catch(e){}
-      });
-    }
+    /* tween 推进已并入单一执行器 `paramExec`（见下方 stateApply）。
+       这里**不再**单独挂 ticker：那会产生第二个写者，与执行器抢同一个参数
+       （正是本项目反复出问题的机制）。`_smoothTw` 的推进由 stateApply 内的
+       P_SMOOTH 分支负责，每帧只写一次。 */
     const fireClickMany=(am, name)=>{
       const mp=am.relation&&am.relation.map;
       if(!mp || !Array.isArray(mp.values) || !mp.values.length) return false;
@@ -3533,60 +3529,113 @@ async function renderLive2D(s, sk){
       }
       return false;
     };
-    const stateApply=()=>{ for(const t of STOGS){
-      try{
-        if(t._costumeOwned){
-          /* 已让渡给装扮热区（见 costumeToggle 里的接管注释）。这里**只重放、不落旧值**：
-             本事件在 LOW ticker 之后跑，若继续写 `_on`（-1）就把刚推进的渐变值盖掉 ——
-             实测（ougen_8/ShoseOff，真 GPU 60fps，打桩记录 coreModel.setParameterValueById）：
-               tween 每帧 0→0.003→0.062→…→1 正常推进，
-               但每帧末尾 2468 行都写一次 -1，`core.update` 入口 distinct 恒为 [-1]、中间值 0 个。
-             重放装扮值 = 取 `pins[id]`（tween 每帧已更新）→ 渐变得以到达渲染。
-             未让渡的条目行为完全不变，故对大面其它模型零影响。 */
-          const pm=(window.__costumePinsByModel||{})[sk.key];
-          const v=pm&&pm[t.id];
-          if(typeof v==='number'&&isFinite(v)){ core.setParameterValueById(t.id, v); t._last=v; }
-          continue;
+    /* ================= 单一参数执行器（2026-11-02 定稿）=================
+       背景：这个文件里曾有 **20 处**各自 `core.setParameterValueById()`。它们互相不知道
+       对方存在，同一个参数会被多条路径写，**谁最后写谁赢** —— 这正是本项目反复出现的
+       「修一处撞另一处」「越改错误越多」的机制性根因（idle9 部件残留、唇印擦不掉、
+       姿势闪回，全都是「两个写者抢同一个参数」的不同表现）。
+
+       现在收敛成一个**带优先级的单一出口** `paramExec`：所有帧内写入都登记「意图」，
+       由它按优先级裁决后**每参数只写一次**。
+
+       优先级（高 → 低），数字越大越强：
+         40 costumePin   玩家亲手做的装扮操作（鞋/丝袜/戒指），最高
+         30 statePin     动作明确表态过的跨状态量（唇印/心形），见 captureActionState
+         20 smoothTw     正在进行的平滑过渡（smooth / revert_smooth / 开关 tween）
+         10 basePin      底噪：待机态重申已确定的值（防 loadParameters 复原）
+          0 none
+
+       规则：
+         · 同一参数在本帧只有**最高优先级**的那个写者生效；
+         · **动作播放期间**（currentGroup 不是待机组）整张 action/state/smooth 表**全部让路**，
+           让 motion 曲线自由驱动 —— 这条规则解释并替代了此前散落的 `inAction` 判断；
+         · 底噪（basePin）只在待机态生效。
+
+       ⚠️ 这不是「又一个补丁」，而是把原来 4 个分支的**隐含竞争关系显式化**。
+          同一个参数的写入从此有唯一裁决点，调优先级就能改行为，不必再改 4 处。 */
+    const P_COSTUME=40, P_STATE=30, P_SMOOTH=20, P_BASE=10;
+    const paramExec=(()=>{
+      const cells=new Map();               /* 参数名 → {val, prio} */
+      const put=(pid,v,prio)=>{
+        if(!pid || typeof v!=='number' || !isFinite(v)) return;
+        const cur=cells.get(pid);
+        if(!cur || prio>=cur.prio) cells.set(pid,{val:v, prio});   /* 同优先级后者覆盖 */
+      };
+      /* 帧内快照（验收用）：commit 会清空 cells，必须**在清空前**留一份供探针读取 */
+      const snap=()=>{
+        const o={};
+        for(const [k,v] of cells) o[k]={val:v.val, prio:v.prio};
+        return o;
+      };
+      /* 帧内提交：按裁决结果写给 coreModel，然后清空（每帧重建，不复用上帧意图） */
+      const commit=(core)=>{
+        lastSnap=snap();                      /* 先留快照，供 __l2ExecDump 读取 */
+        for(const [pid,c] of cells){
+          try{ core.setParameterValueById(pid, c.val); }catch(e){}
         }
-        if(t._tw){
-          const k=Math.min(1,(performance.now()-t._tw.t0)/1000/t.dur);
-          const e=k<.5?2*k*k:1-Math.pow(-2*k+2,2)/2;   // easeInOutQuad
-          const v=t._tw.from+(t._tw.to-t._tw.from)*e;
-          core.setParameterValueById(t.id, v);
-          t._last=v;                    // 供下次 toggleState 取 tween 起点（见那里的注释）
-          if(k>=1) t._tw=null;
-        }else{
-          if(t._on===undefined||t._on===null) t._on=stateCurOn(t);
-          core.setParameterValueById(t.id, t._on);   // 每帧重申：防任何外部路径把它拉走
-          t._last=t._on;
-        }
-      }catch(e){} }
-      /* 装扮参数跨动作保留**在这里也要写一次**（2026-10-28 修正错误结论，见下）。
-         旧结论（本轮推翻）：「本事件在 loadParameters 之前触发，写进去会被覆盖，所以只挂 LOW」。
-         那句只验证了**读回值**，没验证**渲染**。A/B/C/D 四组对照（`l2d_pin_timing_ab.py`，
-         动作 idle / Param233 / 目标件 405,413,665 / 150 帧）实测：
-           C 谁都不写            → 参数[0,0]   可见帧 0
-           A 只写 LOW（旧产品行为） → 参数[1,1]   可见帧 0     ← 读回对、画面错
-           B 只写 beforeModelUpdate → 参数[0,0]   可见帧 450/450
-           D 两处都写            → 参数[1,1]   可见帧 450/450
-         逐帧原因（vendor 顺序固定）：
-           motionManager.update 把曲线值写下 → saveParameters 存档 → 本事件（写 pin=1）
-           → core.update() 用 pin=1 算出 drawable 不透明度=可见 → loadParameters 把参数复原成存档值。
-         ⇒ 本事件决定**这一帧画什么**，LOW 决定**下一轮读回看到什么**，两者缺一不可。 */
-      { const as=(window.__actionStatePinsByModel||{})[sk.key];
-        /* 🔴 2026-11-02：**动作播放期间不写 action-state pin**。
-           原因（实测证伪，别再改回去）：pin 表是「离开动作时该保持的值」。
-           若在动作播放中每帧无条件重申，动作自己的曲线就被压住 ——
-           实测 `touch_idle24`（曲线 KissShow 7→0，语义=擦掉唇印）擦不掉，
-           因为旧 pin 值 7 每帧被写回，印子永远是 7。
-           所以：只在「当前没有非待机动作在播」时才重申 pin。
-           （待机态下重申是必要的：loadParameters 每帧会把参数复原成存档值。） */
-        const cg0=mm.state&&mm.state.currentGroup;
-        const inAction=cg0&&!idleSet.has(cg0);
-        if(as && !inAction) for(const k in as){ try{ core.setParameterValueById(k, as[k]); }catch(e){} }
-        const cs=(window.__costumePinsByModel||{})[sk.key];
-        if(cs) for(const k in cs){ const v=cs[k];
-          if(typeof v==='number'&&isFinite(v)) try{ core.setParameterValueById(k, v); }catch(e){} } }
+        cells.clear();
+      };
+      let lastSnap={};
+      return {put, commit, cells, snap, getLast:()=>lastSnap};
+    })();
+    /* 验收出口：查看**上一帧**的裁决结果（该帧结果在 commit 前留了快照） */
+    try{
+      window.__l2ExecDump=()=>paramExec.getLast();
+    }catch(e){}
+    /* 把散落的写者改成「登记意图」。下面是**全部**写者的唯一清单：
+         ① STOGS 条目的 _costumeOwned 重放  → P_COSTUME
+         ② STOGS 条目的 _tw 平滑             → P_SMOOTH
+         ③ STOGS 条目的底噪 _on              → P_BASE
+         ④ actionStatePins（跨状态量）        → P_STATE（动作播放期间跳过）
+         ⑤ costumePins（装扮 pin）           → P_COSTUME（始终生效，玩家操作优先）
+        `_smoothTw`（fireClickMany / dragDown 用的平滑过渡）也走这里 → P_SMOOTH。 */
+    const stateApply=()=>{
+      const cg0=mm.state&&mm.state.currentGroup;
+      const inAction=cg0&&!idleSet.has(cg0);           /* 非待机 = 动作在播 */
+      for(const t of STOGS){
+        try{
+          if(t._costumeOwned){
+            const pm=(window.__costumePinsByModel||{})[sk.key];
+            const v=pm&&pm[t.id];
+            if(typeof v==='number'&&isFinite(v)){ paramExec.put(t.id, v, P_COSTUME); t._last=v; }
+            continue;
+          }
+          if(t._tw){
+            const k=Math.min(1,(performance.now()-t._tw.t0)/1000/t.dur);
+            const e=k<.5?2*k*k:1-Math.pow(-2*k+2,2)/2;   // easeInOutQuad
+            const v=t._tw.from+(t._tw.to-t._tw.from)*e;
+            paramExec.put(t.id, v, P_SMOOTH);
+            t._last=v;
+            if(k>=1) t._tw=null;
+          }else{
+            if(t._on===undefined||t._on===null) t._on=stateCurOn(t);
+            /* 底噪只在待机态落地：动作播放期间必须让 motion 曲线自由驱动，
+               否则状态开关会每帧把动作要动的参数按住（实测「动作播到一半卡住」）。 */
+            if(!inAction) paramExec.put(t.id, t._on, P_BASE);
+            t._last=t._on;
+          }
+        }catch(e){}
+      }
+      /* ④ 跨状态量：动作播放期间**不写**（否则压住动作自己的曲线，唇印擦不掉） */
+      if(!inAction){
+        const as=(window.__actionStatePinsByModel||{})[sk.key];
+        if(as) for(const k in as) paramExec.put(k, as[k], P_STATE);
+      }
+      /* ⑤ 装扮 pin：最高优先，始终生效 */
+      const cs=(window.__costumePinsByModel||{})[sk.key];
+      if(cs) for(const k in cs) paramExec.put(k, cs[k], P_COSTUME);
+      /* `_smoothTw`（点击链/拖动的平滑过渡）也登记为 P_SMOOTH */
+      for(const pid in _smoothTw){
+        const tw=_smoothTw[pid];
+        if(!tw) continue;
+        const k=Math.min(1,(performance.now()-tw.t0)/1000/tw.dur);
+        const e=k<.5?2*k*k:1-Math.pow(-2*k+2,2)/2;
+        paramExec.put(pid, tw.from+(tw.to-tw.from)*e, P_SMOOTH);
+        if(k>=1) delete _smoothTw[pid];
+      }
+      /* 动作播放期间的让路规则：动作曲线要能自由驱动。底噪与跨状态量已经跳过；
+         平滑过渡若仍在进行（用户刚点的）也保留 —— 那是玩家的即时意图，比动作曲线新。 */
+      paramExec.commit(core);
     };
     mdl.internalModel.on('beforeModelUpdate', stateApply);
     /* 姿势基线钉值落地：只钉「当前动作组没有曲线驱动」的参数，避免盖掉动作曲线。

@@ -71,6 +71,13 @@ def main():
     ap.add_argument('--skip-reconstruct', action='store_true')
     ap.add_argument('--skip-as', action='store_true')
     ap.add_argument('--skip-fix', action='store_true')
+    # 2026-11-02 新增三段（状态机表 / 权威交互配置 / 状态参数推断）
+    ap.add_argument('--skip-anim-state', action='store_true',
+                    help='跳过 AnimatorController → anim_state.json（回落/循环真源）')
+    ap.add_argument('--skip-l2d-map', action='store_true',
+                    help='跳过 ship_l2d → ship_l2d_map.json（回落目标/门控/联动/平滑真源）')
+    ap.add_argument('--skip-state-params', action='store_true',
+                    help='跳过 infer_state_params（跨状态量推断兜底）')
     args = ap.parse_args()
 
     check_prereq()
@@ -85,8 +92,18 @@ def main():
 
     stamp = datetime.datetime.now().strftime('%Y%m%d_%H%M%S')
     bak = os.path.join(P.ROOT, '.diag', f'_old_live2d_{stamp}')
-    logp = os.path.join(P.ROOT, '.diag', f'rebuild_l2d_full_{stamp}.log')
+    logp = os.path.join(P.ROOT, '.diag', f'rebuild_live2d_full_{stamp}.log')
     prov = {'stamp': stamp, 'names': names, 'status': {}, 'as_curves_total': 0}
+
+    # 🔴 2026-11-02 加固：`--skip-reconstruct` 与备份回收**互相冲突**。
+    #    备份逻辑无条件把 Output/Live2D/* move 到 .diag，然后按需重建；
+    #    一旦 skip 了重建，目录就被搬空且**没有内容回填** —— 实测把唯一的
+    #    样本模型 ougen_8 整个搬走，页面 modelLoaded=false、白屏。
+    #    ⇒ 跳过重建时**直接拒绝执行**（真要这么干，请自己动手，别让工具搬空产物）。
+    if args.skip_reconstruct and args.yes:
+        sys.exit('[FATAL] --skip-reconstruct 会先备份回收再跳过重建 ⇒ 产物被搬空。\n'
+                 '        只想跑后半段（anim_state / l2d_map / state_params）请直接跑对应脚本；\n'
+                 '        确实要跳过重建，请加 --yes 之外的组合或手工处理备份。')
     lg = open(logp, 'w', encoding='utf-8', errors='replace')
     print(f'[*] {len(names)} 模型 | 日志: {os.path.relpath(logp, P.ROOT)}')
     def track(t):
@@ -156,6 +173,35 @@ def main():
     if not args.skip_fix:
         track('fix_model3')
         run([PY, os.path.join(HERE, 'fix_model3.py')], lg, cwd=P.ROOT)
+
+    # ---- 4. 状态机调度表（AnimatorController → anim_state.json）----
+    # 🔴 2026-11-02 新增。产出的是**回落/循环/调度的真源**，前端
+    #    `animDispatch(key, ActionId=1, idle=N)` 全靠它。此前流水线不跑它 ⇒
+    #    「新角色没有 anim_state.json ⇒ 回落退化成按名字猜 idleGroup」。
+    # ⚠️ 逐模型 `--name` 每次都会覆写 anim_state.json（见该脚本 main() 的落盘方式），
+    #    所以最后必须再跑一次 `--all` 聚合，否则只会留下最后一个模型。
+    track('anim_state')
+    if not args.skip_anim_state:
+        for n in names:
+            run([PY, os.path.join(HERE, 'extract_anim_state.py'), '--name', n], lg, cwd=P.ROOT)
+        run([PY, os.path.join(HERE, 'extract_anim_state.py'), '--all'], lg, cwd=P.ROOT)
+
+    # ---- 5. 权威交互配置（ship_l2d → ship_l2d_map.json）----
+    # 🔴 2026-11-02 新增。这是「回落目标 fallback_idle / 触发门控 enable+ignore /
+    #    跨状态量 listener_data / 参数联动 relation_parameter / 平滑 smooth /
+    #    第二层门控 react_condition」的唯一数据源。不依赖单个模型 ——
+    #    它读 inputs/azdata 全表，一次生成全部 111 个模型的映射。
+    if not args.skip_l2d_map:
+        track('ship_l2d_map')
+        run([PY, os.path.join(HERE, 'build_ship_l2d_map.py')], lg, cwd=P.ROOT)
+
+    # ---- 6. 跨状态参数推断（兜底）----
+    # 🔴 2026-11-02 新增。真源 `listener_data` 只覆盖 59 行 / 22 模型，
+    #    其余模型的状态量靠「动作曲线末帧」推断。前端是**真源优先、推断兜底**，
+    #    这一步不能省，否则那些模型回待机会丢唇印/装扮状态。
+    if not args.skip_state_params:
+        track('infer_state_params')
+        run([PY, os.path.join(HERE, 'infer_state_params.py'), '--all', '--write'], lg, cwd=P.ROOT)
 
     track('done')
     okm = [k for k, v in prov['status'].items() if v.get('as') == 'ok']
