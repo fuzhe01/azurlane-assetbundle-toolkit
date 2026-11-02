@@ -1807,6 +1807,12 @@ async function renderLive2D(s, sk){
        于是同一变量既当「刚播完的动作」又当「当前动作」，查表查到的是 idle 变体 →
        恒落空 → 落回默认 idle 第 0 帧（= 用户报的「回落成功后闪回初始待机」）。 */
     let lastGroup=null;
+    /* `lastIdleGroup` = **进入当前动作之前所在的待机组**（2026-11-02 新增）。
+       用途：`action_trigger_active` 为空的动作（全库 18%）没有回落目标，
+       游戏语义是「播完停在进入前的待机变体」。从 `idle9` 点 `touch_drag1` 播完
+       应当仍是 `idle9` —— 若从非待机状态（连点多个动作）进来，就回到这条记录的
+       那个待机组。只在**离开待机组去播动作**时更新，不参与其它判断。 */
+    let lastIdleGroup=null;
     let _inFb=false;   /* 回落内部发起的 startMotion 不回写 lastGroup */
     let _fbFor=null;   /* 已经为哪个动作组执行过回落（同一动作只回落一次） */
     const _origStartMotion=mm.startMotion.bind(mm);
@@ -1870,6 +1876,19 @@ async function renderLive2D(s, sk){
          ✅ 再由 `AnimatorController` 的调度表把 (ActionId=1, idle=N) 翻成状态名：
             `animDispatch(key, 1, N)` —— 那是引擎自己的 `AnyState -> idleN` 条件。
          两步都是纯查表，**没有任何相似度/差异度打分**。 */
+      /* 🔴 2026-11-02 修正（用户实测驱动，根因级）：
+         **`action_trigger_active` 为空 ≠ 回落目标=0**。
+         实测 ougen_8 有 6 个动作的 ata 是空字符串：`touch_drag1 / touch_drag2 /
+         touch_drag3 / touch_idle11 / touch_idle12 / touch_idle24`；全库 **318/1785（18%）**
+         的动作属于这一类。游戏没有给它们配置回落目标 ⇒ 语义是
+         **「播完停在进入前的那个待机变体」**，而不是「回默认 idle」。
+
+         用户实测（这就是本条的直接证据）：
+           从 `touch_idle14` 正常进入臀部特写的 `idle9` 后，点判定区触发
+           `touch_drag1/2/3`，游戏里播完**仍是 idle9**；而我们的旧逻辑强行回 `idle`，
+           于是画面被拉离臀部特写 —— 用户描述为「播完就卡在臀部特写／切其它动作也卡死」。
+         ⇒ 现在：表里**没有** `fallback_idle` 时返回 `null`（= 保持当前待机组），
+           只有真源明确写了 `idle: 0` 时才回默认待机。 */
       const _tgt=(()=>{
         try{
           const rows=((KEY2ROWS_CACHE[sk.key])||[]);
@@ -1877,21 +1896,37 @@ async function renderLive2D(s, sk){
             const act=e.action||(e.at&&e.at.action);
             if(act!==lg) continue;
             const t=e.fallback_idle;
-            if(typeof t==='number') return t;
+            if(typeof t==='number') return t;      /* 真源明确给了目标 */
+            return null;                            /* 该动作无 ata ⇒ 保持不回落 */
           }
         }catch(e){}
-        return 0;                 /* 表里没写 ⇒ 游戏也是回默认待机 idle */
+        return null;
       })();
       let dst=null;
-      /* ① 真源：状态机按配置给的 idle 号选状态 */
-      const st1=animDispatch(sk.key, 1, _tgt);
-      if(st1 && (mm.definitions[st1]||[]).length) dst=st1;
-      /* ② 该号在本模型没有 motion 时退默认待机（仍是状态机解，不是打分） */
+      /* ① 无回落目标 ⇒ **留在当前待机组不动**（游戏语义：不配置就不切换）。
+         但 motion 已播完，必须重新起播当前待机组，否则画面停在动作末帧。 */
+      if(_tgt===null){
+        const cur=mm.state&&mm.state.currentGroup;
+        if(cur && idleSet.has(cur) && (mm.definitions[cur]||[]).length){
+          dst=cur;
+        }else{
+          /* 当前不在待机组（例如从动作里连点），退回到「进入动作前的待机」——
+             由 lastIdleGroup 记录（见 play() 的注释）。 */
+          const back=lastIdleGroup;
+          if(back && (mm.definitions[back]||[]).length) dst=back;
+        }
+      }
+      /* ② 真源：状态机按配置给的 idle 号选状态 */
+      if(!dst && _tgt!==null){
+        const st1=animDispatch(sk.key, 1, _tgt);
+        if(st1 && (mm.definitions[st1]||[]).length) dst=st1;
+      }
+      /* ③ 该号在本模型没有 motion 时退默认待机（仍是状态机解，不是打分） */
       if(!dst){
         const st0=animDispatch(sk.key, 1, 0);
         if(st0 && (mm.definitions[st0]||[]).length) dst=st0;
       }
-      /* ③ 真源缺失（模型还没跑 extract_anim_state）才按名字兜底 */
+      /* ④ 真源缺失（模型还没跑 extract_anim_state）才按名字兜底 */
       if(!dst) dst=idleGroup;
       if(!dst) return false;
       const defs=mm.definitions[dst]||[];
@@ -2163,8 +2198,19 @@ async function renderLive2D(s, sk){
         /* 开场 login 用 FORCE 才压得过初始 idle；用户一动手先把它标 complete，否则同级 priority
            会让动作被 reserve 拒掉（实测 FORCE 才能在 currentGroup 里看到 login）。 */
         try{ if(g!=='login' && mm.state && mm.state.currentGroup==='login' && mm.state.complete) mm.state.complete(); }catch(e){}
+        /* ⚠️ 「进入前的待机组」必须在 startMotion **之前**采：startMotion 一调用
+           `mm.state.currentGroup` 就变成新动作名，之后读到的不是"进入前"。 */
+        const _prevIdle=(()=>{
+          const cg=mm.state&&mm.state.currentGroup;
+          return (cg && idleSet.has(cg)) ? cg : null;
+        })();
         mm.startMotion(g,0,pr||MP.FORCE);
         if(!idleSet.has(g)){ played.add(g); playedAt[g]=performance.now(); }
+        /* 记录「进入本动作前所在的待机组」：无 ata 的动作播完要回到这里
+           （见 lastIdleGroup 与 _fallbackOnce 的注释）。只在真正离开待机组时更新，
+           免得动作内连播把记录冲掉。 */
+        if(idleSet.has(g)) lastIdleGroup=g;
+        else if(_prevIdle) lastIdleGroup=_prevIdle;
         /* 切到待机组时重算呼吸层（idle9 自身无呼吸通道，需要运行时呼吸才有摆动） */
         if(idleSet.has(g)) try{ applyBreathFor(g); }catch(e){}
         /* 触发门控：切进动作时装载它的 ignore 黑名单；回到待机组时清空
