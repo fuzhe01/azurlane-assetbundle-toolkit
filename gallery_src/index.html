@@ -1789,18 +1789,37 @@ async function renderLive2D(s, sk){
       }catch(e){}
       return null;
     };
+    /* ---------- 哪些参数才能「跨动作保留」：**只认真源表态过的** ----------
+       🔴 2026-11-02 根因级修正（这是「从 idle9 切 idle5 卡在臀部特写」的答案）。
+
+       此前 `captureActionState` 的兜底分支会把 `state_set_by_group[g]` 里**所有**参数
+       都钉成 pin。而那张表是用「动作曲线末帧」**推断**出来的（source=inferred），
+       里面混了两类语义完全不同的参数（`.diag/classify_state_params.py` 实测）：
+
+         ★ 真状态量 —— `listener_data` **明确表态**过的，只有 2 个：
+             `KissShow`（唇印）、`ButtHeart1`（心形）
+             ⇒ 语义「保持到下一个明确改变它的动作」，**该跨动作保留**。
+
+         ✗ 部件形态开关 —— **没有任何真源表态**，全是推断出来的：
+             `Param144 / Param163 / Param352 / Param494 / Param500 / Param91 / Param97`
+             以及 `ButtHeart2 / BoobHeart`
+             ⇒ 它们是**动作自身的构图/镜头表现**（`Param91/97/352` 全库只有
+               `touch_idle14` 写 1，`Param494/500` 只有 touch_idle1/8/14/20 写 1），
+               **不该跨动作保留**。钉住它们就会把「臀部特写构图」粘到 `idle5` 上，
+               表现正是「从 idle9 切其它待机卡死在臀部特写」。
+
+       ⇒ 规则改为：
+         ① 真源 `listener_data`（`state_sets`）表态过 ⇒ 按它钉（唯一权威来源）；
+         ② 真源没表态 ⇒ **不钉**（宁可少保留，也不要把形态开关粘住）。
+            推断表 `state_set_by_group` 仅存作参考，不再用于 pin。
+       ⚠️ 这条修正让 `idle9`→其它待机的残留消失，同时 `touch_idle12→KissShow=7`、
+          `touch_idle24→KissShow=0` 的唇印留/擦行为**不受影响**（它们是真源表态过的）。 */
     const captureActionState=(g)=>{
       const truth=_truthStateFor(g);
       if(truth){
         for(const k in truth){ actionStatePins[k]=truth[k]; }
-        return;                                  /* 真源已表态，不再拿推断值覆盖 */
       }
-      const defs=stateSetByGroup[g]; if(!defs) return;
-      for(const k in defs){
-        const v=+defs[k];
-        if(!isFinite(v)) continue;
-        actionStatePins[k]=v;          /* 明确表态：写 1 留印、写 0 擦印，两者都钉 */
-      }
+      /* 真源没表态 ⇒ 什么都不钉（不再拿 inferred 的形态开关去 pin） */
     };
     /* lastGroup = **页面主动请求的动作组**。回落目标绝不回写它。
        历史坑：旧版回落函数自己也调 startMotion，把 lastGroup 覆盖成回落目标，
@@ -1813,6 +1832,42 @@ async function renderLive2D(s, sk){
        应当仍是 `idle9` —— 若从非待机状态（连点多个动作）进来，就回到这条记录的
        那个待机组。只在**离开待机组去播动作**时更新，不参与其它判断。 */
     let lastIdleGroup=null;
+    /* WriteDefaultValues 待办（见 `_writeDefaults` 注释）：手动切到某待机组后，
+       等 `paramSets` 登记完成再做一次。声明在外层，`play()` 与 `stateApply` 都要读写。 */
+    let _wdvPending=null;
+    let _wdvDbg='(未调用)';
+    const _writeDefaults=(targetGroup)=>{
+      try{
+        const ps=paramSets[targetGroup];
+        if(!ps){ _wdvDbg='NO_PARAMSETS:'+targetGroup; return -1; }
+        const core2=(l2State&&l2State.app&&l2State.app.stage.children[0]
+                     &&l2State.app.stage.children[0].internalModel.coreModel)||null;
+        if(!core2){ _wdvDbg='NO_CORE'; return -1; }
+        const ids=core2._parameterIds;
+        /* 🔴 2026-11-02 关键：**必须同时更新 `_savedParameters`**。
+           实测证伪（`.diag/catch_writer.py`，在 `setParameterValueById` 上打桩）：
+           对该参数 `nWrites = 0`，但值仍是 1 —— 没有任何代码写它，
+           是 vendor 的 `loadParameters()` 每帧从 `_savedParameters`（**存档值**）
+           把它复原回去（存档值 = 动作末帧的 1）。
+           ⇒ 只写当前值、不改存档，下一帧就被复原，等于白写。
+           这也是「`_writeDefaults` 报 OK 清了 23 个，但读回仍是 1」的原因。 */
+        let n=0, savedUpd=0;
+        for(let i=0;i<core2.getParameterCount();i++){
+          const pid=String(ids[i]).replace('Parameters/','');
+          if(ps.has(pid)) continue;          /* 有曲线 ⇒ 该待机自己负责，不动 */
+          const d=core2.getParameterDefaultValue(i);
+          let cur=0;
+          try{ cur=core2.getParameterValueByIndex(i); }catch(e){}
+          const sp=core2._savedParameters;
+          const savedVal=(sp&&i<sp.length)?sp[i]:null;
+          if(Math.abs(cur-d)<0.01 && (savedVal===null || Math.abs(savedVal-d)<0.01)) continue;
+          try{ core2.setParameterValueByIndex(i, d); n++; }catch(e){}
+          try{ if(sp&&i<sp.length){ sp[i]=d; savedUpd++; } }catch(e){}
+        }
+        _wdvDbg='OK:'+targetGroup+':'+n+'/saved'+savedUpd+':curset='+ps.size;
+        return n;
+      }catch(e){ _wdvDbg='ERR:'+String(e).slice(0,60); return -1; }
+    };
     let _inFb=false;   /* 回落内部发起的 startMotion 不回写 lastGroup */
     let _fbFor=null;   /* 已经为哪个动作组执行过回落（同一动作只回落一次） */
     const _origStartMotion=mm.startMotion.bind(mm);
@@ -1889,6 +1944,39 @@ async function renderLive2D(s, sk){
            于是画面被拉离臀部特写 —— 用户描述为「播完就卡在臀部特写／切其它动作也卡死」。
          ⇒ 现在：表里**没有** `fallback_idle` 时返回 `null`（= 保持当前待机组），
            只有真源明确写了 `idle: 0` 时才回默认待机。 */
+
+      /* ================= 清除残留：`change_in`/`change_out` 的 WriteDefaultValues =================
+         🔴 2026-11-02 根因级解读（这是「从 idle9 切 idle5 卡在臀部特写」的答案）。
+
+         现象判据（用户描述）：**从任何普通动作切到 `idle5` 都正常，只有从 `idle9` 切过去会卡**。
+         本地取证（`.diag/prove_switch_ownership.py`）：
+           写部件显隐开关为 1 的动作，全库只有这几个：
+             `Param91/97/352` → **只有 touch_idle14** 写 1
+             `Param494/500`   → touch_idle1/8/14/20 写 1
+             `Param163`       → touch_idle2/10/11/18/20 写 1
+           **全部 13 个 idle 待机：一个都不写这些开关** ⇒ 谁置 1 就一直留着。
+           ⇒ 从 `idle` 走：这些开关从没被置 1，所以切 idle5 正常；
+             从 `idle9` 走：`touch_idle14` 把它们置 1，idle5 不覆盖 ⇒ 卡在臀部特写。
+         这正是「为什么只有从 idle9 切才会卡」的机制。
+
+         ✅ 游戏靠什么清除：`AnimatorController` 里的 **`change_in`(ActionId=33) / `change_out`(ActionId=34)**
+            两个状态，实测 **clip=None（空状态，没有动画）**、**`m_WriteDefaultValues=True`**。
+            Unity 的 `WriteDefaultValues=True` 语义是：
+            **进入该状态时，把这个状态「没有曲线的参数」全部写回 moc3 默认值。**
+            空 clip ⇒ 它没有曲线 ⇒ 意味着**把全部参数写回默认值**。
+            这正是游戏里「切状态时把上一个动作留下的开关清掉」的机制，
+            社区模块也把它当作手动重置手段（Steam 创意工坊里选 `change_out:change_out`
+            来切换双形态，见 https://steamcommunity.com/sharedfiles/filedetails/?id=3729594848 ）。
+
+         ⇒ 落地：**切换待机变体时执行一次 WriteDefaultValues** ——
+            把「目标待机组自身没有曲线的参数」写回 moc3 默认值，
+            但有曲线的参数**完全不动**（那是这个待机自己的姿势/摆动）。
+          这与「Cubism 自然保持」不冲突：保持的是**有曲线**的参数，
+          清除的是**目标待机从未表态**的残留开关。
+         ⚠️ 只在**手动切换待机变体**（`play()` 直接播待机组）时做；
+            动作→待机的**回落**不做（回落要继承上一动作姿势，见 §参数语义）。 */
+      /* 待办：手动切到某待机组后，等曲线集登记完成再做一次 WriteDefaultValues
+         （声明已提升到外层，见 `lastIdleGroup` 旁边。） */
       const _tgt=(()=>{
         try{
           const rows=((KEY2ROWS_CACHE[sk.key])||[]);
@@ -2125,7 +2213,8 @@ async function renderLive2D(s, sk){
       if(Array.isArray(rc.idle_on) && rc.idle_on.length && !rc.idle_on.includes(vno)) return true;
       return false;
     };
-    /* 验收出口（只读）：报告当前变体号与该区是否被 react 拦下 */
+    /* 验收出口（只读）：报告 WriteDefaultValues 的执行结果 */
+    try{ window.__l2WdvDbg=()=>_wdvDbg; }catch(e){}
     try{
       window.__l2ReactGate=(draw)=>{
         const idx=ACTION_MAP&&ACTION_MAP[sk.key];
@@ -2213,6 +2302,20 @@ async function renderLive2D(s, sk){
         else if(_prevIdle) lastIdleGroup=_prevIdle;
         /* 切到待机组时重算呼吸层（idle9 自身无呼吸通道，需要运行时呼吸才有摆动） */
         if(idleSet.has(g)) try{ applyBreathFor(g); }catch(e){}
+        /* 🔴 手动切换待机变体 ⇒ 执行一次 WriteDefaultValues（见 `_writeDefaults` 的解读）。
+           这是「从 idle9 切 idle5 卡在臀部特写」的真源级修法：
+           idle5 自身不写 `Param494/500/91/97/352` 这些开关，
+           而 `touch_idle14` 把它们置 1 过 ⇒ 残留在 idle5 上就一直保持特写形态。
+           游戏里由 `change_in/change_out`（空 clip + WriteDefaultValues=True）清除。
+           ⚠️ `paramSets` 是异步登记的，这里立刻调可能拿不到 ⇒ 记进 `_wdvPending`，
+           由 `stateApply` 每帧重试直到成功。 */
+        if(idleSet.has(g)){
+          _wdvDbg='PENDING_SET:'+g;
+          _wdvPending=g;
+          try{ if(_writeDefaults(g)>=0) _wdvPending=null; }catch(e){ _wdvDbg='PLAY_CATCH:'+String(e).slice(0,50); }
+        }else{
+          _wdvDbg='NOT_IDLE_GROUP:'+g;
+        }
         /* 触发门控：切进动作时装载它的 ignore 黑名单；回到待机组时清空
            （待机态没有任何「正在播的动作」，不该继续拦点击） */
         try{ _gateIgnore = idleSet.has(g) ? null : _gateFor(g); }catch(e){ _gateIgnore=null; }
@@ -3638,6 +3741,15 @@ async function renderLive2D(s, sk){
     const stateApply=()=>{
       const cg0=mm.state&&mm.state.currentGroup;
       const inAction=cg0&&!idleSet.has(cg0);           /* 非待机 = 动作在播 */
+      /* WriteDefaultValues 待办（`paramSets` 异步登记，见 `_writeDefaults` 注释）：
+         每帧重试，成功一次就清空。**必须在 commit 之前做**，这样它清掉的默认值
+         会成为本帧的裁决结果，动作曲线不会被我们覆盖。 */
+      if(_wdvPending){
+        try{
+          if(cg0===_wdvPending && _writeDefaults(_wdvPending)>=0) _wdvPending=null;
+          else if(cg0!==_wdvPending) _wdvPending=null;   /* 已经切走了，作废 */
+        }catch(e){ _wdvPending=null; }
+      }
       for(const t of STOGS){
         try{
           if(t._costumeOwned){
