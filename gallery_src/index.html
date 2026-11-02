@@ -1338,8 +1338,10 @@ function loadActionMap(){
         if(r.kind!=='action') continue;
         if(!r.draw) continue;
         // 保留 action / type / action_list / trigger_rate 等，供 fireTrigger 按 type 分派
+        // 同时保留 ignore / enable —— 这是 ship_l2d 的**触发门控**真源（见 fireTrigger 注释）
         const rec={ action:r.action, down:!!r.down, focus:!!r.focus,
-                    type:r.type, action_list:r.action_list, trigger_rate:r.trigger_rate };
+                    type:r.type, action_list:r.action_list, trigger_rate:r.trigger_rate,
+                    ignore:r.ignore, enable:r.enable, fallback_idle:r.fallback_idle };
         if(!rec.action && !rec.action_list) continue;
         idx[String(r.draw).toLowerCase()] = rec;
       }
@@ -1885,6 +1887,8 @@ async function renderLive2D(s, sk){
       finally{ _inFb=false; }
       /* 回落到待机组时重算呼吸层：idle9 这类「自身无呼吸通道」的待机必须靠它才有摆动 */
       try{ applyBreathFor(dst); }catch(e){}
+      /* 回落即离开动作 ⇒ 清空触发门控，否则待机态还会继续拦点击 */
+      try{ _gateIgnore=null; }catch(e){}
       /* ⚠️ mm.startMotion 是 async（内部 await loadMotion 之后才调 state.start），
          返回值是 Promise 而不是 boolean。库在 state.start() 被拒时 resolve(false)，
          所以必须等它 resolve 才知道成没成 —— 只 catch 同步异常会漏掉「被拒」这种情况。
@@ -2018,6 +2022,33 @@ async function renderLive2D(s, sk){
        不 FORCE 就连点第二个部位都放不出来。回落 idle 交给运行时（见 ②），不再需要定时器。 */
     const played=new Set();
     const playedAt=Object.create(null);
+    /* ---------- 触发门控状态（`action_trigger_active.enable/ignore`）----------
+       声明必须放在 `play()` 与 `_fallbackOnce()` **之前**：两处都要读/写它，
+       放到 `fireTrigger()` 旁边会落在 TDZ 里（`let` 提升但不初始化）。 */
+    let _gateIgnore=null;      /* 当前动作的 ignore 集合；待机态恒 null */
+    const _gateFor=(g)=>{
+      try{
+        const rows=((KEY2ROWS_CACHE[sk.key])||[]);
+        for(const e of rows){
+          const act=e.action||(e.at&&e.at.action);
+          if(act!==g) continue;
+          const ig=e.ignore;
+          return Array.isArray(ig)&&ig.length ? new Set(ig) : null;
+        }
+      }catch(e){}
+      return null;
+    };
+    const _gateBlocked=(target)=>{
+      if(!_gateIgnore||!target) return false;
+      return _gateIgnore.has(target);      /* 目标在「当前动作的黑名单」里 ⇒ 阻止 */
+    };
+    /* 调试/验收出口（只读）：门控是闭包内 let，探针读不到，必须问页面本身 */
+    try{
+      window.__l2Gate=(target)=>({
+        active: _gateIgnore?Array.from(_gateIgnore):null,
+        blocked: _gateBlocked(target),
+      });
+    }catch(e){}
     /* ---------- 非循环动作播完 → 回落到 idle（2026-10-23 定案）----------
        为什么必须我们自己安排：本项目导出的 motion3.json 忠实写了 Unity 的 m_LoopTime
        （ougen_8 实测 55/55 与源数据一致），于是 login/touch_* 等动作 Loop=False、
@@ -2062,6 +2093,9 @@ async function renderLive2D(s, sk){
         if(!idleSet.has(g)){ played.add(g); playedAt[g]=performance.now(); }
         /* 切到待机组时重算呼吸层（idle9 自身无呼吸通道，需要运行时呼吸才有摆动） */
         if(idleSet.has(g)) try{ applyBreathFor(g); }catch(e){}
+        /* 触发门控：切进动作时装载它的 ignore 黑名单；回到待机组时清空
+           （待机态没有任何「正在播的动作」，不该继续拦点击） */
+        try{ _gateIgnore = idleSet.has(g) ? null : _gateFor(g); }catch(e){ _gateIgnore=null; }
         _lastCurr=g; _fbFor=null; _scheduleFallback(g);
         return true; }catch(e){ return false; } };
     try{ window.__l2play=play; }catch(e){}
@@ -3273,10 +3307,40 @@ async function renderLive2D(s, sk){
          DRAG_GAME_XIAQI         = 15/16 小游戏
 
        未实现的 type 一律走「有 action 就播」的兜底 —— 宁可播一条，不要点了没反应。 */
+    /* ---------- 触发门控（ship_l2d 的 `action_trigger_active.enable/ignore`，2026-11-02）----------
+       这是真源的最后一层，此前完全没接。语义已由数据交叉验证：
+
+       `ignore` / `enable` 里装的都是**动作组名**（不是参数名），表示
+       「本条互动动作播放期间，哪些动作允许 / 禁止被触发」。
+
+       证据（`jianye_4` 最直观，自己的动作就在自己黑名单里）：
+         TouchIdle1 → touch_idle1, enable=[touch_idle, idle],
+                       ignore=[touch_idle1, touch_idle2, … , touch_drag1]
+         TouchIdle2 → touch_idle2, enable=[touch_idle3, idle], ignore=[…]
+       ⇒ 意思是「播 touch_idle1 时，这一批动作不许被再触发」。
+
+       与 `fallback_idle` 的交叉验证（双向零违反，`.diag/crosscheck_enable_ignore.py`）：
+         ignore 含 'idle' 且 fallback_idle==0  : 0 / 418
+         fallback_idle==0 且 ignore 含 'idle'  : 0 / 362
+       ⇒ **`ignore` 含 `idle` ⟺ `fallback_idle != 0`**，两个字段是同一份真源的两面，
+         互相印证。这也是本层语义正确的独立证据。
+
+       落地方式（保守，只做黑名单）：
+         · 当前正在播的动作 A，若 A 的 `ignore` 含目标动作 B ⇒ 本次点击**不响应**；
+         · `enable` 白名单暂不强制（数据里 215 条 enable 含 'idle' 但 fallback_idle!=0，
+           语义尚有歧义，强推会让玩家「点了没反应」）。
+       可在 ougen_8 上验证：它的 `ignore` 含 `touch_body`/`touch_head`，
+       而这两个正好是判定区名 —— 播 touch_idle1 期间点 TouchBody 应当无效，
+       播 touch_idle3（ignore 为空）期间点 TouchBody 应当正常。 */
     const fireTrigger=(am, name, isDrag)=>{
       const t=am.type;
       const say=(txt)=>{ const pill=document.getElementById('l2Hit');
         if(pill) pill.textContent=(name?('部位 '+name+' → '):'')+txt; };
+      /* 触发门控：当前动作的 ignore 命中目标动作时直接忽略（真源，见上方注释） */
+      if(am.action && _gateBlocked(am.action)){
+        say(am.action+'（被 ignore 门控拦下）');
+        return false;
+      }
       // 3 = 按下播时间轴：按 action_list 的 time 依次播
       if(t===3 && Array.isArray(am.action_list) && am.action_list.length){
         const list=am.action_list;
