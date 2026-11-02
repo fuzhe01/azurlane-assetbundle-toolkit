@@ -92,6 +92,19 @@ def _build_hitareas_from_truth(areas, motions, truth_groups=None):
     而游戏实际是 `TouchIdle3 → touch_idle4`（编号整体错位）——用户报的
     「点 touch_idle7 / touch_idle3 播的动作不对」就是这个。
     `truth_groups` 里没给出（或给出的组本模型不存在）时才退回同名猜测。
+
+    🔴 2026-11-03 关键修正：**「参数驱动区」的 Name 必须是它自己，不能猜成动作组**。
+    真源里一个区有两种语义（见 extract_hitareas._load_l2d_action_map）：
+        `TouchDrag6  → 动作 touch_drag1`    （action 驱动）
+        `TouchDrag1  → 参数 BondEyes`       （param 驱动，`groups` 里是 None）
+    旧代码对 None 走 `_match_group` 同名猜测 ⇒ 参数区被填成 `touch_drag1`
+    ⇒ 与动作区的 Name **撞名**。实测 ougen_8 三个 Name 各出现 2 次，后果：
+        · 判定区标签**画两个**（同名条目被前端各画一次）——用户问题 3
+        · 动画到 idle9 点 `TouchDrag3`，本该播 `touch_drag3`，却拿到 `ChestMoney`
+          ——用户问题 4
+    ⇒ 现在：`truth_groups` 明确给出 `None`（真源说是参数区）时，`Name` 用 **`Id` 本身**
+      （如 `TouchDrag3`），既不撞名、也不会误报成某个动作。
+      只有真源**完全缺该区**（key 不存在，返回 not-in-dict）时才退回同名猜测。
     """
     head = [a for a in areas if a in ('TouchHead', 'TouchBody', 'TouchSpecial')]
     head.sort(key=('TouchHead', 'TouchBody', 'TouchSpecial').index)
@@ -99,11 +112,16 @@ def _build_hitareas_from_truth(areas, motions, truth_groups=None):
     tg = truth_groups or {}
     out = []
     for area in head + rest:
-        auth = tg.get(area)
-        if auth and (not motions or auth in motions):
-            name = auth
+        if area in tg:
+            auth = tg[area]
+            if auth and (not motions or auth in motions):
+                name = auth                     # 真源给了动作组
+            elif auth is None:
+                name = area                     # 真源明确说是参数区 ⇒ 用 Id 本身，不猜
+            else:
+                name = _match_group(area, motions) or area   # 给了但组不存在 ⇒ 兜底
         else:
-            name = _match_group(area, motions) or area
+            name = _match_group(area, motions) or area       # 真源完全没有这个区
         out.append({"Id": area, "Name": name})
     return out
 

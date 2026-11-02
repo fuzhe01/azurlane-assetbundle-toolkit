@@ -94,15 +94,28 @@ def extract_one(bundle_path):
 
 
 def _load_l2d_action_map():
-    """读 `ship_l2d.json` 的 `draw_able_name → action_trigger.action` 权威映射。
+    """读 `ship_l2d.json` 的 `draw_able_name → 该区驱动什么` 权威映射。
 
     🔴 2026-11-02 补上：真源此前只解决「**有哪些区**」，没解决「**每个区播什么**」——
     后者一直是同名猜测（`TouchIdle3 → touch_idle3`）。而权威表明确写着
     `TouchIdle3 → touch_idle4`、`TouchIdle9 → touch_idle3`（编号整体错位）。
-    实测症状：点 touch_idle7 / touch_idle3 播的动作不对，因为 model3 的 `Name`
-    是猜出来的同名组，而游戏用的是配置表里那条。
 
-    返回 {skin_id: {draw 小写: action}}；表缺失时返回 {}（退回同名猜测）。
+    🔴 2026-11-03 关键修正：**一个区可能驱动「动作」也可能驱动「参数」，语义完全不同**。
+    此前只收 `action_trigger.action`，于是「参数驱动区」被当作没有映射 ⇒ 退回同名猜测
+    ⇒ 与真正的动作区**撞名**。实测 ougen_8（`.diag/diag_name_collision.py`）：
+        TouchDrag1  → 参数 BondEyes     （circle 切档）
+        TouchDrag6  → 动作 touch_drag1  （action 播动作）   ← 两个都映射成 touch_drag1
+        TouchDrag2  → 参数 BondMouth  /  TouchDrag7  → 动作 touch_drag2
+        TouchDrag3  → 参数 ChestMoney /  TouchDrag19 → 动作 touch_drag3
+    后果（用户实测）：
+        · model3 里三个 `Name` 各出现 2 次 ⇒ 判定区标签**画两个**（问题 3）
+        · 动画到 idle9 时点 `TouchDrag3`，本该播 `touch_drag3`，却拿到 `ChestMoney`（问题 4）
+
+    ⇒ 现在同时导出两类，各带 `kind`：
+        kind='action' → 值为动作组名
+        kind='param'  → 值为参数名（前端按 circle/drag 处理）
+
+    返回 {skin_id: {draw 小写: {'kind':..., 'value':...}}}；表缺失时返回 {}。
     """
     p = os.path.join(P.ROOT, 'inputs', 'azdata', 'ship_l2d.json')
     try:
@@ -114,13 +127,18 @@ def _load_l2d_action_map():
     for v in rows.values():
         if not isinstance(v, dict):
             continue
-        at = v.get('action_trigger')
-        if not isinstance(at, dict) or not at.get('action'):
-            continue
         draw = str(v.get('draw_able_name') or '').strip().lower()
         if not draw:
             continue
-        out.setdefault(v.get('ship_skin_id'), {})[draw] = at['action']
+        at = v.get('action_trigger')
+        if isinstance(at, dict) and at.get('action'):
+            out.setdefault(v.get('ship_skin_id'), {})[draw] = {
+                'kind': 'action', 'value': at['action']}
+            continue
+        param = v.get('parameter')
+        if isinstance(param, str) and param and param != 'empty':
+            out.setdefault(v.get('ship_skin_id'), {})[draw] = {
+                'kind': 'param', 'value': param}
     return out
 
 
@@ -143,16 +161,27 @@ def _load_skin_to_model():
 
 
 def match_group(area, groups, authority=None):
-    """把交互区名映射到该模型真实存在的动作组。
+    """把交互区名映射到该模型真实存在的**动作组**（只处理「动作驱动区」）。
 
-    优先级（2026-11-02 起）：
-      ① `authority`（ship_l2d 的 action）——**权威**，编号错位也正确；
+    🔴 2026-11-03：`authority` 现在是 `{'kind','value'}` 结构。
+       · `kind='param'` ⇒ 这个区**驱动参数、不播动作**，返回 None（不参与动作组映射）。
+         ⚠️ 这一条是修「同名碰撞」的关键：若不返回 None，参数区会被同名猜测填成
+         `touch_drag1`，与真正的动作区 `TouchDrag6 → touch_drag1` 撞名，
+         导致 model3 里同一个 `Name` 出现两次（标签画两个 / 点到错目标）。
+       · `kind='action'` ⇒ 用 `value` 做权威动作组。
+
+    优先级：
+      ① `authority.kind=='action'` —— 权威，编号错位也正确；
       ② 同名猜测 `touch_<x>` / `<x>` —— 真源缺该模型时的兜底；
-      ③ None（交给前端 dragGroupOf 轮转）。
-    拿到权威值后仍要确认该组真实存在（`groups`），否则退回猜测——
-    配置表可能引用了本模型没有的组（版本差异）。
+      ③ None（交给前端轮转）。
     """
-    if authority:
+    if isinstance(authority, dict):
+        if authority.get('kind') != 'action':
+            return None                     # 参数驱动区：不是动作组，明确返回 None
+        a = str(authority.get('value') or '').strip()
+        if a and (not groups or a in groups):
+            return a
+    elif authority:                          # 兼容旧的纯字符串形态
         a = str(authority).strip()
         if a and (not groups or a in groups):
             return a
