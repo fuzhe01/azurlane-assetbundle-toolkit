@@ -1136,17 +1136,22 @@ let _costumeP=null, COSTUME=null;
    HitAreas 只登记了 3 个；未登记的 1299 个互动区前端原本完全点不到。
    ⚠️ 该清单只回答「有哪些互动区 / 登记没登记 / 有无同名动作组」，
       **不回答「点了什么效果」**：效果映射只存在于游戏代码，资产里推不出来。 */
+/* 🔴 数据文件一律带版本戳 + `cache:'no-store'`（2026-11-02）。
+   为什么必须：产物在磁盘上换新了，但浏览器（尤其 Edge 的磁盘缓存）会继续用旧 JSON ——
+   表现是「代码改了、数据也重算了，页面行为却停在上一版」。服务端 `Cache-Control: no-cache`
+   只约束**重新验证**，不阻止强缓存命中。带戳后每次都是全新 URL，无法命中。
+   必须在所有 fetch 之前定义（第一个使用点是 loadTouchAreaMap）。 */
+const ASSET_VER = String(Date.now());
 let _touchP=null, TOUCHAREAS=null;
-try{ Object.defineProperty(window,'TOUCHAREAS',{get:()=>TOUCHAREAS,configurable:true}); }catch(e){}
-function loadTouchAreaMap(){ return _touchP||(_touchP=(async()=>{
-    try{ const r=await fetch('./touchareas.json'); if(!r.ok) return {};
+try{ Object.defineProperty(window,'TOUCHAREAS',{get:()=>TOUCHAREAS,configurable:true}); }catch(e){}function loadTouchAreaMap(){ return _touchP||(_touchP=(async()=>{
+    try{ const r=await fetch('./touchareas.json?v='+ASSET_VER,{cache:'no-store'}); if(!r.ok) return {};
       const j=await r.json(); return (j&&typeof j==='object')?j:{}; }catch(e){ return {}; }
     })().then(j=>{ TOUCHAREAS=j; return j; })); }
 /* 暴露给探针/调试台：模块级 let 不会挂到 window，验证脚本读不到（2026-10-23 实测踩到）。
    只读引用，不提供改写入能力。 */
 try{ Object.defineProperty(window,'COSTUME',{get:()=>COSTUME,configurable:true}); }catch(e){}
 function loadCostumeMap(){ return _costumeP||(_costumeP=(async()=>{
-    try{ const r=await fetch('./costume_params.json'); if(!r.ok) return {};
+    try{ const r=await fetch('./costume_params.json?v='+ASSET_VER,{cache:'no-store'}); if(!r.ok) return {};
       const j=await r.json(); return (j&&typeof j==='object')?j:{}; }catch(e){ return {}; }
     })().then(j=>{ COSTUME=j; return j; })); }
 /* ---------- 参数 → 它驱动的 drawable 索引（param_drawables.json，由 scripts/diag/map_param_to_drawables.py 产出）----------
@@ -1158,7 +1163,7 @@ function loadCostumeMap(){ return _costumeP||(_costumeP=(async()=>{
 let _paramDrawP=null, PARAM_DRAWABLES=null;
 try{ Object.defineProperty(window,'PARAM_DRAWABLES',{get:()=>PARAM_DRAWABLES,configurable:true}); }catch(e){}
 function loadParamDrawables(){ return _paramDrawP||(_paramDrawP=(async()=>{
-    try{ const r=await fetch('./param_drawables.json'); if(!r.ok) return {};
+    try{ const r=await fetch('./param_drawables.json?v='+ASSET_VER,{cache:'no-store'}); if(!r.ok) return {};
       const j=await r.json(); return (j&&typeof j==='object')?j:{}; }catch(e){ return {}; }
     })().then(j=>{ PARAM_DRAWABLES=j; window.__paramDrawables=j; return j; })); }
 /* ---------- 皮肤语音（skin_voice.json，由 scripts/extract_cv_voice.py 从 cue/cv-*.b 导出）----------
@@ -1168,7 +1173,7 @@ function loadParamDrawables(){ return _paramDrawP||(_paramDrawP=(async()=>{
    ⚠️ `_N` 后缀是**皮肤序号**不是随机变体：取词在导出侧已按皮肤序号选档，前端一律直取、不得随机抽。 */
 let _voiceP=null, SV=null;
 function loadVoiceMap(){ return _voiceP||(_voiceP=(async()=>{
-    try{ const r=await fetch('./skin_voice.json'); if(!r.ok) return {};
+    try{ const r=await fetch('./skin_voice.json?v='+ASSET_VER,{cache:'no-store'}); if(!r.ok) return {};
       const j=await r.json(); return (j&&typeof j==='object')?j:{}; }catch(e){ return {}; }
     })().then(j=>{ SV=j; return j; })); }
 /* ---------- 台词正文（skin_words.json，由 scripts/build_skin_words.py 产出）----------
@@ -1178,7 +1183,7 @@ function loadVoiceMap(){ return _voiceP||(_voiceP=(async()=>{
    取不到就是**这一档游戏本来没写台词**（如部分船的摸头），不是链路坏了。 */
 let _wordP=null, SW={m:{},w:{},L:{}};
 function loadWords(){ return _wordP||(_wordP=(async()=>{
-    try{ const r=await fetch('./skin_words.json'); if(!r.ok) return null;
+    try{ const r=await fetch('./skin_words.json?v='+ASSET_VER,{cache:'no-store'}); if(!r.ok) return null;
       const j=await r.json(); return (j&&j.m&&j.w)?j:null; }catch(e){ return null; }
     })().then(j=>{ if(j) SW=j; return j; })); }
 function wordsOf(key){ const id=SW.m[key]; return (id&&SW.w[id])||null; }
@@ -1383,12 +1388,13 @@ function actionFor(key, areaName){
       必须再筛一次 `mm.definitions[name]` 存在性；不存在就顺延到待机组兜底。 */
 let _animStateP = null, ANIM_STATE = null;
 function loadAnimState(){
-  return _animStateP || (_animStateP = (async()=>{
-    try{ const r=await fetch('./anim_state.json'); if(!r.ok){ ANIM_STATE={}; return ANIM_STATE; }
+  return _animStateP ? _animStateP : _animStateP = (async()=>{
+    try{ const r=await fetch('./anim_state.json?v='+ASSET_VER,{cache:'no-store'});
+      if(!r.ok){ ANIM_STATE={}; return ANIM_STATE; }
       ANIM_STATE = await r.json();
     }catch(e){ ANIM_STATE = {}; }
     return ANIM_STATE;
-  })());
+  })();
 }
 /* 状态机调度：给定 (ActionId, idle) → 游戏全局状态名。真源缺失返回 null。
    ⚠️ 只做纯查表，**不做任何打分/猜测**。没命中就返回 null 让调用方兜底，
@@ -1450,7 +1456,8 @@ let _shipL2dP = null;
 const KEY2ROWS_CACHE = Object.create(null);
 function loadShipL2dMap(){
   return _shipL2dP || (_shipL2dP = (async()=>{
-    try{ const r=await fetch('./ship_l2d_map.json'); if(!r.ok) return {};
+    try{ const r=await fetch('./ship_l2d_map.json?v='+ASSET_VER,{cache:'no-store'});
+      if(!r.ok) return {};
       const data=await r.json();
       for(const k of Object.keys(data||{})) KEY2ROWS_CACHE[k]=data[k];
       return data;
@@ -1711,7 +1718,7 @@ async function renderLive2D(s, sk){
        ③ 样本闸：本阶段只对 aersasi_2/aersasi_3 生效；目视通过后把 SAMPLE_ONLY 改成 [] 即全量。 */
     const SAMPLE_ONLY=[];
     const chainSrc=(location.protocol!=='file:' && (SAMPLE_ONLY.length===0 || SAMPLE_ONLY.includes(sk.key)))
-      ? await fetch('./motion_chain.json').then(r=>r.ok?r.json():null).catch(()=>null) : null;
+      ? await fetch('./motion_chain.json?v='+ASSET_VER,{cache:'no-store'}).then(r=>r.ok?r.json():null).catch(()=>null) : null;
     const chainModel=(chainSrc&&chainSrc.models&&chainSrc.models[sk.key])||null;
     /* 🔴 2026-11-02：`idleSet`（哪些组属于「待机组」）优先用**引擎标注的 m_Loop**。
        `chainModel.idle_groups` 是按名字挑出来的（挑 `idle*` 前缀）；
@@ -1856,6 +1863,34 @@ async function renderLive2D(s, sk){
       if(!dst) return false;
       const defs=mm.definitions[dst]||[];
       if(!defs.length) return false;
+      /* ---------- 回落姿势保持（2026-11-02 恢复）----------
+         🔴 为什么必须恢复：我此前把 `pose_keep` 当「自算启发式」一并删了，
+         引发用户实测的严重回归 —— `touch_idle14`（侧躺动作，末帧 ParamAngleX=-18.367 /
+         Param194=10 / Param207=-8.2）回落到 idle9 后，画面停在**臀部特写**，
+         而单独播 idle9 是完全正常的全身构图。参数级取证（`.diag/diff_params_idle9.py`）：
+         两种情况下 29 个参数不一致（Param95 -15.47→0、ParamAngleY -4.78→0、
+         ParamAngleZ -3.73→0、Param104/117/174/23/20/158 等全被归零）。
+         ⇒ 根因不是"多钉"，而是**缺少「把动作末帧姿势带到待机首帧」的过渡**：
+           idle9 的曲线不含这些参数，切过去就沿用上一动作残留值/默认值，构图崩掉。
+         `pose_keep` 正是干这件事的 —— 它由 `build_motion_chain_map.py` 按
+         「动作末帧值 vs 待机首帧值」算出，且已有 `POSE_KEEP_SKIP_RE` 排除
+         运行时每帧驱动的参数（眨眼/角度/物理）。
+         ⚠️ 但与「跨状态保留」严格分工：状态参数（KissShow/Param144/装扮开关）**不进 pose_keep**，
+         它们归 `state_set_by_group` 管，否则两套机制互相覆盖。 */
+      try{
+        const ck=(chainModel&&chainModel.chain&&chainModel.chain[lg]||{});
+        const pk=ck.pose_keep||null;
+        const pins=(window.__posePinsByModel=window.__posePinsByModel||Object.create(null));
+        const ex=(window.__poseKeepKeys=window.__poseKeepKeys||Object.create(null));
+        if(pk && Object.keys(pk).length){
+          /* 剔除状态参数：它们是「保持到下一个明确改变它的动作」，不是姿势 */
+          const only={};
+          for(const k in pk){ if(!stateParams.has(k)) only[k]=pk[k]; }
+          if(Object.keys(only).length){ pins[sk.key]=only;
+            ex[sk.key]=new Set(Object.keys(only)); }
+          else { delete pins[sk.key]; delete ex[sk.key]; }
+        } else { delete pins[sk.key]; delete ex[sk.key]; }
+      }catch(e){}
       try{
         if(mm.state && mm.state.complete) mm.state.complete();
         if(mm.state){ mm.state.currentPriority=0; mm.state.reservePriority=0; }
@@ -2063,10 +2098,13 @@ async function renderLive2D(s, sk){
               && nowMs-(playedAt[g]||0)<5000) loading=true; });
           if(loading) return;
           const want=new Set();
-          /* 2026-11-02：`pose_keep` 已删除（那是自算的姿势钉表，与状态机/真源无关）。
-             现在只保留两类豁免：`stateParams`（跨动作独立状态）与 `switchParams`（形态开关）。 */
+          /* 三类豁免：`stateParams`（跨动作状态，归 state_set_by_group 管）、
+             `switchParams`（形态开关）、`pose_keep`（回落姿势，由 LOW ticker 每帧钉住）。
+             第三类若不豁免，restTick 会把姿势在 400ms 后线性拉回默认值 —— 回落瞬间画面就崩。 */
+          const keepS=(window.__poseKeepKeys||{})[sk.key]||null;
           played.forEach(g=>{ (paramSets[g]||new Set()).forEach(p=>{
-            if(!idleS.has(p) && !switchParams.has(p) && !stateParams.has(p)) want.add(p); }); });
+            if(!idleS.has(p) && !switchParams.has(p) && !stateParams.has(p)
+                && !(keepS&&keepS.has(p))) want.add(p); }); });
           played.clear();
           const items=[];
           want.forEach(p=>{ let i=-1; try{ i=cm.getParameterIndex(p); }catch(e){}
@@ -2117,7 +2155,8 @@ async function renderLive2D(s, sk){
           const c2=m2&&m2.internalModel&&m2.internalModel.coreModel;
           if(!c2) return;
           /* 同 stateApply：动作播放期间不重申 action-state pin（否则压住动作曲线，
-             touch_idle24 的 KissShow 7→0 擦印会被旧 pin 覆盖回 7，实测擦不掉）。 */
+             touch_idle24 的 KissShow 7→0 擦印会被旧 pin 覆盖回 7，实测擦不掉）。
+             但 **pose_keep 例外**：它是要在待机态把姿势钉住，动作播放中本来就不该生效。 */
           const cg1=m2.internalModel.motionManager&&m2.internalModel.motionManager.state
                     &&m2.internalModel.motionManager.state.currentGroup;
           const inAction=cg1&&!idleSet.has(cg1);
@@ -2125,6 +2164,8 @@ async function renderLive2D(s, sk){
           if(as && !inAction) for(const k in as){ try{ c2.setParameterValueById(k, as[k]); }catch(e){} }
           const cs=(window.__costumePinsByModel||{})[sk.key];
           if(cs) for(const k in cs){ try{ c2.setParameterValueById(k, cs[k]); }catch(e){} }
+          const pm=(window.__posePinsByModel||{})[sk.key];
+          if(pm && !inAction) for(const k in pm){ try{ c2.setParameterValueById(k, pm[k]); }catch(e){} }
         }catch(e){}
       };
       app.__statePinTick=stateTick;
@@ -2148,10 +2189,19 @@ async function renderLive2D(s, sk){
        之后、渲染之前。写在这里的值本帧就生效，不会被覆盖。 */
     app.ticker.add(()=>{
       try{
-        /* 2026-11-02：`pose_keep` LOW ticker 已删除。姿势钉表是自算的启发式，
-           与真源回落（action_trigger_active.idle → 状态机）冲突：它会每帧把
-           一个"看起来最像"的姿势值写回去，反而盖掉真实待机的曲线。 */
-        return;
+        /* 回落姿势保持的 LOW 重申（2026-11-02 恢复）。
+           必要性：loadParameters 每帧把参数复原成"存档值"，所以只在 beforeModelUpdate
+           写一次不够 —— 存档值里是动作末帧的残留，下一轮读回又把姿势冲掉。
+           只在**待机态**生效：动作播放中让曲线自由驱动，锁死会毁掉动作本身。 */
+        const pm=(window.__posePinsByModel||{})[sk.key];
+        if(!pm) return;
+        const m3=l2State&&l2State.app&&l2State.app.stage.children[0];
+        const c3=m3&&m3.internalModel&&m3.internalModel.coreModel;
+        if(!c3) return;
+        const cg3=m3.internalModel.motionManager&&m3.internalModel.motionManager.state
+                  &&m3.internalModel.motionManager.state.currentGroup;
+        if(cg3 && !idleSet.has(cg3)) return;
+        for(const k in pm){ try{ c3.setParameterValueById(k, pm[k]); }catch(e){} }
       }catch(e){}
     }, null, (PIXI.UPDATE_PRIORITY && PIXI.UPDATE_PRIORITY.LOW) || -25);
     /* ---------- 「当前动作」标签跟随库的真实状态（2026-10-23）----------
@@ -3302,7 +3352,10 @@ async function renderLive2D(s, sk){
         if(as && !inAction) for(const k in as){ try{ core.setParameterValueById(k, as[k]); }catch(e){} }
         const cs=(window.__costumePinsByModel||{})[sk.key];
         if(cs) for(const k in cs){ const v=cs[k];
-          if(typeof v==='number'&&isFinite(v)) try{ core.setParameterValueById(k, v); }catch(e){} } }
+          if(typeof v==='number'&&isFinite(v)) try{ core.setParameterValueById(k, v); }catch(e){} }
+        /* 回落姿势保持：同样只在待机态重申（动作中让它自由驱动） */
+        const pm=(window.__posePinsByModel||{})[sk.key];
+        if(pm && !inAction) for(const k in pm){ try{ core.setParameterValueById(k, pm[k]); }catch(e){} } }
     };
     mdl.internalModel.on('beforeModelUpdate', stateApply);
     /* 姿势基线钉值落地：只钉「当前动作组没有曲线驱动」的参数，避免盖掉动作曲线。
