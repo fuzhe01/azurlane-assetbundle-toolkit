@@ -1832,42 +1832,10 @@ async function renderLive2D(s, sk){
        应当仍是 `idle9` —— 若从非待机状态（连点多个动作）进来，就回到这条记录的
        那个待机组。只在**离开待机组去播动作**时更新，不参与其它判断。 */
     let lastIdleGroup=null;
-    /* WriteDefaultValues 待办（见 `_writeDefaults` 注释）：手动切到某待机组后，
-       等 `paramSets` 登记完成再做一次。声明在外层，`play()` 与 `stateApply` 都要读写。 */
-    let _wdvPending=null;
-    let _wdvDbg='(未调用)';
-    const _writeDefaults=(targetGroup)=>{
-      try{
-        const ps=paramSets[targetGroup];
-        if(!ps){ _wdvDbg='NO_PARAMSETS:'+targetGroup; return -1; }
-        const core2=(l2State&&l2State.app&&l2State.app.stage.children[0]
-                     &&l2State.app.stage.children[0].internalModel.coreModel)||null;
-        if(!core2){ _wdvDbg='NO_CORE'; return -1; }
-        const ids=core2._parameterIds;
-        /* 🔴 2026-11-02 关键：**必须同时更新 `_savedParameters`**。
-           实测证伪（`.diag/catch_writer.py`，在 `setParameterValueById` 上打桩）：
-           对该参数 `nWrites = 0`，但值仍是 1 —— 没有任何代码写它，
-           是 vendor 的 `loadParameters()` 每帧从 `_savedParameters`（**存档值**）
-           把它复原回去（存档值 = 动作末帧的 1）。
-           ⇒ 只写当前值、不改存档，下一帧就被复原，等于白写。
-           这也是「`_writeDefaults` 报 OK 清了 23 个，但读回仍是 1」的原因。 */
-        let n=0, savedUpd=0;
-        for(let i=0;i<core2.getParameterCount();i++){
-          const pid=String(ids[i]).replace('Parameters/','');
-          if(ps.has(pid)) continue;          /* 有曲线 ⇒ 该待机自己负责，不动 */
-          const d=core2.getParameterDefaultValue(i);
-          let cur=0;
-          try{ cur=core2.getParameterValueByIndex(i); }catch(e){}
-          const sp=core2._savedParameters;
-          const savedVal=(sp&&i<sp.length)?sp[i]:null;
-          if(Math.abs(cur-d)<0.01 && (savedVal===null || Math.abs(savedVal-d)<0.01)) continue;
-          try{ core2.setParameterValueByIndex(i, d); n++; }catch(e){}
-          try{ if(sp&&i<sp.length){ sp[i]=d; savedUpd++; } }catch(e){}
-        }
-        _wdvDbg='OK:'+targetGroup+':'+n+'/saved'+savedUpd+':curset='+ps.size;
-        return n;
-      }catch(e){ _wdvDbg='ERR:'+String(e).slice(0,60); return -1; }
-    };
+    /* WriteDefaultValues / self_pose：**已整段删除**（2026-11-02）
+       原因是它清掉的正是各待机变体**自己的构图参数**（见 extract_motions.py
+       里 CONST_SKIP_PARAMS 的注释）。idle9 的定值本来就是 Param494/500/91/97/352=1，
+       全量导出后它自己就能产出正确的臀部特写，不需要任何清除/继承。 */
     let _inFb=false;   /* 回落内部发起的 startMotion 不回写 lastGroup */
     let _fbFor=null;   /* 已经为哪个动作组执行过回落（同一动作只回落一次） */
     const _origStartMotion=mm.startMotion.bind(mm);
@@ -2213,8 +2181,7 @@ async function renderLive2D(s, sk){
       if(Array.isArray(rc.idle_on) && rc.idle_on.length && !rc.idle_on.includes(vno)) return true;
       return false;
     };
-    /* 验收出口（只读）：报告 WriteDefaultValues 的执行结果 */
-    try{ window.__l2WdvDbg=()=>_wdvDbg; }catch(e){}
+    /* 验收出口（只读）：报告状态机门控 */
     try{
       window.__l2ReactGate=(draw)=>{
         const idx=ACTION_MAP&&ACTION_MAP[sk.key];
@@ -2302,20 +2269,11 @@ async function renderLive2D(s, sk){
         else if(_prevIdle) lastIdleGroup=_prevIdle;
         /* 切到待机组时重算呼吸层（idle9 自身无呼吸通道，需要运行时呼吸才有摆动） */
         if(idleSet.has(g)) try{ applyBreathFor(g); }catch(e){}
-        /* 🔴 手动切换待机变体 ⇒ 执行一次 WriteDefaultValues（见 `_writeDefaults` 的解读）。
-           这是「从 idle9 切 idle5 卡在臀部特写」的真源级修法：
-           idle5 自身不写 `Param494/500/91/97/352` 这些开关，
-           而 `touch_idle14` 把它们置 1 过 ⇒ 残留在 idle5 上就一直保持特写形态。
-           游戏里由 `change_in/change_out`（空 clip + WriteDefaultValues=True）清除。
-           ⚠️ `paramSets` 是异步登记的，这里立刻调可能拿不到 ⇒ 记进 `_wdvPending`，
-           由 `stateApply` 每帧重试直到成功。 */
-        if(idleSet.has(g)){
-          _wdvDbg='PENDING_SET:'+g;
-          _wdvPending=g;
-          try{ if(_writeDefaults(g)>=0) _wdvPending=null; }catch(e){ _wdvDbg='PLAY_CATCH:'+String(e).slice(0,50); }
-        }else{
-          _wdvDbg='NOT_IDLE_GROUP:'+g;
-        }
+        /* ⚠️ 这里曾有「手动切换待机变体 ⇒ 执行 WriteDefaultValues」。**已删除**（2026-11-02）：
+           它清掉的正是各待机变体**自己的构图参数** —— idle9 的定值本来就是
+           `Param494/500/91/97/352 = 1`（幂等臀部特写的来源），清掉就只能得到全身像。
+           现在定值曲线全量导出（见 extract_motions.py 的 CONST_SKIP_PARAMS 注释），
+           每个变体靠自己的 109~580 条曲线就能产出正确画面，不需要任何清除。 */
         /* 触发门控：切进动作时装载它的 ignore 黑名单；回到待机组时清空
            （待机态没有任何「正在播的动作」，不该继续拦点击） */
         try{ _gateIgnore = idleSet.has(g) ? null : _gateFor(g); }catch(e){ _gateIgnore=null; }
@@ -3741,15 +3699,6 @@ async function renderLive2D(s, sk){
     const stateApply=()=>{
       const cg0=mm.state&&mm.state.currentGroup;
       const inAction=cg0&&!idleSet.has(cg0);           /* 非待机 = 动作在播 */
-      /* WriteDefaultValues 待办（`paramSets` 异步登记，见 `_writeDefaults` 注释）：
-         每帧重试，成功一次就清空。**必须在 commit 之前做**，这样它清掉的默认值
-         会成为本帧的裁决结果，动作曲线不会被我们覆盖。 */
-      if(_wdvPending){
-        try{
-          if(cg0===_wdvPending && _writeDefaults(_wdvPending)>=0) _wdvPending=null;
-          else if(cg0!==_wdvPending) _wdvPending=null;   /* 已经切走了，作废 */
-        }catch(e){ _wdvPending=null; }
-      }
       for(const t of STOGS){
         try{
           if(t._costumeOwned){

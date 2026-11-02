@@ -85,10 +85,28 @@ EMIT_CONST = os.environ.get("L2D_MOTION_EMIT_CONST", "1").strip().lower() not in
 # 且语义是「保持到下一个明确改变它的动作」——把它们按定值写死，等于让每个动作
 # 都强制表态，跨状态保留就失效了。
 # 名单与`motion_chain.json` 的 `state_params` 同源（这里只做兜底，实际以那张表为准）。
+# 定值曲线**必须排除**的参数 —— 🔴 2026-11-02 第四轮修正：**只排除真源明确表态的状态量**。
+#
+# 判据（来自实测的值表，`.diag/verify_const_values.py`）：
+#   各待机变体的 ConstantClip 定值本身就是**它自己的构图**，不是"残留"：
+#     idle    Param494/500/91/97/352/163 = **0**   → 全身像（该变体自己的构图）
+#     idle9   Param494/500/91/97/352     = **1**   → 臀部特写（该变体自己的构图）
+#     idle5   Param494/500/144           = **1**   → 它自己的构图
+#   ⇒ 把这些排除掉，等于**把 idle9 的构图数据删掉**（实测其 motion3 从 109 条掉到 104 条，
+#     恰好少这 5 条），再切过去就只能得到"全身像" —— 这是此前多轮"卡在全身像/臀部特写"
+#     问题的**真正根因**，不是残留、不需要清除。
+#
+# 真正需要排除的只有一类：**真源 `listener_data` 明确表态过**的状态量，
+# 因为它们的语义是「保持到下一个明确改变它的动作」，被定值写死就会破坏跨状态保留：
+#   实测 ougen_8 只有两个：`KissShow`（唇印）、`ButtHeart1`（心形）
+#   行为：touch_idle12 设 7（留印）、touch_idle24 设 0（擦印），而 idle 的定值是 0
+#   ⇒ 若 idle 也写这个定值，回默认待机就会把印子擦掉（用户判据：idle 不该擦印）。
+#
+# ⚠️ `Param144/Param163/Param352/Param494/Param500/Param91/Param97/ButtHeart2/BoobHeart`
+#    这些**不再排除**：它们在真源里没有任何表态，但实测是各变体的构图参数，
+#    必须全量导出，否则每个待机变体都会缺自己的形态。
 CONST_SKIP_PARAMS = {
-    'KissShow', 'BoobHeart', 'ButtHeart1', 'ButtHeart2',
-    'Param144', 'Param91', 'Param97', 'Param163', 'Param352',
-    'Param494', 'Param500',
+    'KissShow', 'ButtHeart1',
 }
 # 段类型还原（2026-10-24 判据定稿）：把真阶梯写成 Cubism type=2、真直线写成 type=0，
 # 其余**一律 Bezier**（含官方原本写成 Linear 的 smoothstep 段——贝塞尔表达与之逐点等价）。
