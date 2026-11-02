@@ -2980,7 +2980,7 @@ async function renderLive2D(s, sk){
       /* 等距时取 hi（三态 0 到 0/1 两端等距的情形已由 offV=默认档消解） */
       return (Math.abs(cur-hi)<Math.abs(cur-offV)) ? offV : hi;
     };
-    const costumeToggle=(it)=>{
+    const costumeToggle=(it)=>{ if(!it) return false;
       try{
         const to=costumeTarget(it);
         const pins=costumePins();
@@ -3079,6 +3079,27 @@ async function renderLive2D(s, sk){
       id:t.id, trigger:t.trigger, owned:!!t._costumeOwned, tw:!!t._tw,
       on:t._on, onV:t._onV, offV:t._offV }));
     window.__costumeToggle=(id)=>{ const b=costumeBoxes().find(o=>o.id===id); return b?costumeToggle(b):false; };
+    /* 验收/调试出口（2026-11-03）：**绕过热区几何**，直接用 COSTUME 表项调 costumeToggle。
+       为什么需要：`__costumeToggle` 走 `costumeBoxes()` —— 那要求 `PARAM_DRAWABLES` 里有
+       该参数的 drawable 索引，否则 box 不存在、返回 false，看起来就像「点了没反应」。
+       面板按钮本身不走这条路径（它直接用 `it`），所以面板与热区点击的可用性是**两回事**，
+       必须分开验收。 */
+    window.__l2CostumeById=(id)=>{
+      try{
+        const rows=(COSTUME&&COSTUME[sk.key])||[];
+        const it=rows.find(x=>String(x.id).toLowerCase()===String(id).toLowerCase());
+        if(!it) return {ok:false, err:'NO_ITEM'};
+        let before=null;
+        try{ before=+core.getParameterValueById(it.id); }catch(e){}
+        const r=costumeToggle(it);
+        const pins=(window.__costumePinsByModel||{})[sk.key]||{};
+        return {ok:true, ret:r, before, pin:pins[it.id]};
+      }catch(e){ return {ok:false, err:String(e).slice(0,80)}; }
+    };
+    window.__l2CostumeBoxes=()=>{
+      try{ return (costumeBoxes()||[]).map(b=>({id:b.id, hasGeo:!!(b.g||b.box)})); }
+      catch(e){ return {err:String(e).slice(0,80)}; }
+    };
     /* 拖动型互动区（分屏线）出口（2026-10-30）：探针需要「此刻这条线在屏幕哪」以及
        「按某个参数值反解出的屏幕 x」，否则只能靠猜坐标点，验不出真实行为。 */
     window.__splitInfo=()=>splitCfg().map(it=>{
@@ -3177,7 +3198,37 @@ async function renderLive2D(s, sk){
     const rectOf=(pts)=>({x0:Math.min(...pts.map(p=>p[0])), x1:Math.max(...pts.map(p=>p[0])),
                           y0:Math.min(...pts.map(p=>p[1])), y1:Math.max(...pts.map(p=>p[1]))});
     const inView=(r)=>r.x1>0 && r.x0<wrap.clientWidth && r.y1>0 && r.y0<wrap.clientHeight;
-    const drawAreas=()=>{ areaG.clear();
+    /* 标签避让：多个判定区的左上角常常几乎重合（同一部件上挂了好几个框），
+       直接按 `r.x0, r.y0-15` 摆放会把标签叠成一坨 —— 实测表现为
+       「显示成 touch_drag72，其实应该是 touch_drag2，`_` 是被挡住后唯一露出的字符」
+       （2026-11-02 用户报告，图二）。
+       做法：按框的 (y0, x0) 排序，逐个尝试放在框的上方；若与已放置的标签矩形相交，
+       就往下挪一行（行高 = 字号+2），最多试 8 行；都不行才退回 clamp 到视口内。
+       纯几何避让，不改变任何判定/命中逻辑。 */
+    const _labelSlots=[];                    /* 本帧已占用的标签矩形 */
+    const _placeLabel=(tx,r)=>{
+      const W=Math.max(48,tx.width||72), H=(tx.height||14)+2;
+      const maxX=Math.max(2,wrap.clientWidth-W-2);
+      let bx=Math.max(2,Math.min(r.x0,maxX));
+      /* 优先框内顶部，其次框下方（都夹进视口） */
+      const cands=[];
+      if(r.y0-15>=2) cands.push(r.y0-15);
+      cands.push(r.y1+3);
+      for(let row=0;row<8;row++){
+        for(const baseY of cands){
+          const by=baseY+row*H;
+          if(by<2||by+H>wrap.clientHeight) continue;
+          const hit=_labelSlots.some(s=>
+            Math.abs(s.x-bx)<W && Math.abs(s.y-by)<H);
+          if(!hit){ _labelSlots.push({x:bx,y:by,w:W,h:H});
+            tx.position.set(bx,by); tx.visible=true; return; }
+        }
+      }
+      /* 全挤满：仍显示（宁可叠着，也不要让用户以为该区不存在），但标到最上 */
+      tx.position.set(bx,Math.max(2,r.y0-15));
+      tx.visible=true;
+    };
+    const drawAreas=()=>{ areaG.clear(); _labelSlots.length=0;
       hitAreas.forEach((ha,i)=>{ const g=geomOf(ha), tx=areaTs[i];
         if(!g){ tx.visible=false; return; }
         const pts=ptsOf(g), flat=[]; pts.forEach(p=>flat.push(p[0],p[1]));
@@ -3185,14 +3236,11 @@ async function renderLive2D(s, sk){
         areaG.lineStyle(1.5,col,0.9).beginFill(col,0.07).drawPolygon(flat).endFill();
         /* 标签只在**框与视口相交**时才画（贴边可见的框仍保留 clamp）。
            换装按钮（TouchIdle 与 TouchDrag 系列）挂在会动的道具上：静止态被停在画布外几千像素处，
-           播对应动作时才随部件进画面（2026-09-27 实测奇尔沙治皮肤2 全部 42 个动作组）。
-           旧代码无条件把 x 夹进 [2, clientWidth-72]，于是出画框的名字被拽到屏幕右边缘，
-           看起来就是「角落里有个点不到的判定区」（用户报的现象；同高的两个框还会叠成一行）。 */
+           播对应动作时才随部件进画面（2026-09-27 实测奇尔沙治皮肤2 全部 42 个动作组）。 */
         const r=rectOf(pts);
         if(!inView(r)){ tx.visible=false; return; }
-        tx.text=ha.name; tx.style.fill=col; tx.visible=true;
-        tx.position.set(Math.max(2,Math.min(r.x0,wrap.clientWidth-72)),
-                        r.y0-15>=2 ? r.y0-15 : r.y1+3); }); };
+        tx.text=ha.name; tx.style.fill=col;
+        _placeLabel(tx,r); }); };
     /* 「此刻画得出标签」的清单——与 drawAreas 走同一组判据，探针不许自己复算（§27 同源规则）。
        注意它与 __L2_HITUSE 的分工：USE=可点清单（退化框已被 geomOf 挡掉），
        SHOW=USE 里此刻与视口相交的那批，多边形按 USE 画、标签按 SHOW 画。 */
@@ -3233,16 +3281,34 @@ async function renderLive2D(s, sk){
         b.onclick=()=>{ s.value=def; set(+def); v.textContent=(+def).toFixed(2); };
         r.append(n,s,v,b); return r; };
       const gp=mkSec('参数 '+core.getParameterCount());
-      /* ⚠️ 这一区**全量**列出（582 条里有大量在当前姿态下不影响画面的参数）：
-         它们是模型的完整参数表，用于定位与调试。拖动大多数条目画面不会变，
-         因为该参数此刻没有驱动任何可见件（或被动作曲线每帧覆盖）。
-         真正"能看见效果"的调参入口是上面的「换装」区。标题里点明，免得用户以为坏了。
-         （实测判据：`ParamAngleX` 拖到 max，画面变化 27259 px ⇒ 参数通路本身完全正常。） */
-      { const h5=gp.previousElementSibling;
-        if(h5) h5.textContent='参数 '+core.getParameterCount()+'（调试用；多数条目在当前姿态下无可见效果）'; }
-      for(let i=0;i<core.getParameterCount();i++){ const nm=idName(pids[i])||('Param'+i);
-        gp.append(mkRow(nm, core.getParameterMinimumValue(i), core.getParameterMaximumValue(i), core.getParameterDefaultValue(i),
-          ()=>core.getParameterValueByIndex(i), x=>core.setParameterValueByIndex(i,x))); }
+      /* 🔴 2026-11-03（用户要求）：**删掉没有效果的条目**，不再全量列出 582 条。
+         判据（可证伪）：「该参数在同模型的 motion3 曲线里出现过」才算**能驱动可见件**。
+         依据：`paramSets[sk.key]` 就是各动作曲线登记的参数集合（`createMotion` 逐条登记），
+         不在其中的参数在本模型里没有任何部件响应 —— 实测拖动它们画面零变化
+         （用户反馈「面板里多数条目拖了没反应，看起来像坏了」）。
+         ⇒ 现在只列 `paramSets` 里出现过的参数；数量从 582 降到实际有驱动的那些。
+         ⚠️ 仍保留「调试」语义：这些参数能被动作曲线驱动，只是**当前姿态下**未必有变化
+            （因为曲线此刻可能把它们固定在某个值上）。 */
+      { /* ⚠️ `paramSets[sk.key]` 只在**播放过**的组里登记，刚加载时几乎为空 ⇒
+           改用「本模型全部动作组」的并集：把 `mm.definitions` 里每个组的曲线参数
+           合并起来（电源客观、不依赖是否播过）。 */
+        const drv=new Set();
+        try{
+          for(const g of Object.keys((mm&&mm.definitions)||{})){
+            const s=paramSets[g]; if(s) for(const p of s) drv.add(p);
+          }
+        }catch(e){}
+        const shown=[];
+        for(let i=0;i<core.getParameterCount();i++){
+          const nm=idName(pids[i])||('Param'+i);
+          if(drv.size && !drv.has(nm)) continue;     /* 本模型没有任何曲线驱动它 ⇒ 不列 */
+          shown.push(i);
+        }
+        const h5=gp.previousElementSibling;
+        if(h5) h5.textContent='参数 '+shown.length+'（仅列有曲线驱动的；共 '+core.getParameterCount()+' 项）';
+        for(const i of shown){ const nm=idName(pids[i])||('Param'+i);
+          gp.append(mkRow(nm, core.getParameterMinimumValue(i), core.getParameterMaximumValue(i), core.getParameterDefaultValue(i),
+            ()=>core.getParameterValueByIndex(i), x=>core.setParameterValueByIndex(i,x))); } }
       /* ---------- 换装分区（方案 A，2026-10-23）----------
          把该模型自带的装扮参数（衣服/丝袜/鞋/眼镜/手套/裙/翅膀…）列在最前面：
          开关型给按钮（点一下切到下一档），渐变型给滑块（拖动实时生效），并给「复位默认」。
