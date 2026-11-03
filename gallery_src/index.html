@@ -3811,14 +3811,29 @@ async function renderLive2D(s, sk){
             const s=paramSets[g]; if(s) for(const p of s) drv.add(p);
           }
         }catch(e){}
+        /* 🔴 2026-11-03 改判据（用户要求）：**并集**而不是「仅曲线驱动」。
+           旧判据只保留「在 motion3 曲线里出现过」的参数，但：
+             · 真正的换装/状态量（Stock1/ShoseOff/Cloth*）靠 listener_data 改，
+               本就不在曲线里 ⇒ 被误删（与「丝袜消失」同源，见 §191）；
+             · 用户明确要求「没有效果的参数选项加回来」。
+           新判据 = 曲线驱动 ∪ 互动绑定（COSTUME 表里出现过的 id）∪ 有官方中文名的。
+           三者任一满足即列出；仍不列完全没有语义的空参数（Param123 之类）。 */
+        const inter=new Set();
+        try{
+          for(const it of ((COSTUME&&COSTUME[sk.key])||[])){ if(it&&it.id) inter.add(it.id); }
+        }catch(e){}
         const shown=[];
         for(let i=0;i<core.getParameterCount();i++){
           const nm=idName(pids[i])||('Param'+i);
-          if(drv.size && !drv.has(nm)) continue;     /* 本模型没有任何曲线驱动它 ⇒ 不列 */
+          const inCurve = drv.size ? drv.has(nm) : true;
+          const inInter = inter.has(nm);
+          const hasCn   = !!cnOf(nm);
+          if(!inCurve && !inInter && !hasCn) continue;   /* 三者皆无 ⇒ 不列 */
           shown.push(i);
         }
         const h5=gp.previousElementSibling;
-        if(h5) h5.textContent='参数 '+shown.length+'（仅列有曲线驱动的；共 '+core.getParameterCount()+' 项）';
+        if(h5) h5.textContent='参数 '+shown.length
+          +'（曲线驱动 ∪ 互动绑定 ∪ 有官方名；共 '+core.getParameterCount()+' 项）';
         for(const i of shown){ const nm=idName(pids[i])||('Param'+i);
           gp.append(mkRow(nm, core.getParameterMinimumValue(i), core.getParameterMaximumValue(i), core.getParameterDefaultValue(i),
             ()=>core.getParameterValueByIndex(i), x=>core.setParameterValueByIndex(i,x),
