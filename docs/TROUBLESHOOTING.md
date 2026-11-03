@@ -11801,3 +11801,30 @@ if "gallery_v2" not in t.get("url", ""): continue   # 必须
 **涉及**：`scripts/diag/serve_live2d.py`、`scripts/diag/ensure_server_l2d.py`、
 `scripts/diag/diag_server_correct.py`（新）、`gallery_src/index.html`、`docs/TROUBLESHOOTING.md`。
 相关 §205、WF-16。
+
+### 修复落地（2026-11-04 00:30）
+
+**已改**：
+- `scripts/diag/serve_live2d.py`：`os.chdir(r'D:\Azur Lane Assets\Output')` → `os.chdir(P.OUT)`（经 `scripts/paths.py` 推导），并打印实际 root/repo；
+- `scripts/diag/ensure_server_l2d.py`：`ROOT = r'D:\Azur Lane Assets'` → `P.ROOT`，**新增分叉判据**（逐文件比对服务器返回字节数 vs 本地字节数，7/7 才 PASS，否则非零退出）。
+
+**修好后的实测（8777 指向本仓库）**：
+
+```
+分叉判据 7/7 PASS：
+  index.json            server=2,136      local=2,136
+  index.html            server=456,775    local=456,775
+  costume_params.json   server=59,358     local=59,358
+  l2d_runtime_meta.json server=1,631,063  local=1,631,063
+  motion_curve_sets.json server=435,824   local=435,824
+  param_drawables.json  server=5,373      local=5,373
+  touchareas.json       server=3,309      local=3,309
+
+页面实测：
+  window.COSTUME        = object{90}
+  COSTUME['ougen_8']    = array[13]（含 Stock1/Stock2/ShoseOff）
+  costumeBoxes()        = 8 项，含 Stock1/Stock2/ShoseOff
+  ⇒ 此前「COSTUME undefined / 丝袜区点不动 / param_retain_verify nIds=0」的根因全部消失
+```
+
+**⚠️ 仍未迁移的存量**：`scripts/` 下另有 87 处硬编码绝对路径（`check_paths.py` 的「存量 89/89 已冻结」名单）。它们不会主动报错，但同样会把脚本送进旧副本。识别方法：任何声称"服务/读取 Output"的脚本，先看它是否 `import paths`。
