@@ -2950,6 +2950,20 @@ async function renderLive2D(s, sk){
           }catch(e){}
         }
       }catch(e){ if(window.__l2LookErr!==String(e)){ window.__l2LookErr=String(e); console.warn('[l2d look]',e); } }
+      /* 可见指示器（2026-11-03）：让用户能**直接看到**跟随在工作，
+         不必靠"看角色头有没有转"这种主观判断。
+         每 6 帧更新一次（避免每帧改 DOM）。 */
+      try{
+        if((window.__l2LookTick=(window.__l2LookTick||0)+1)%6===0){
+          const el=document.getElementById('l2Look');
+          if(el){
+            const t=window.__eyeT||{x:0,y:0};
+            el.textContent='跟随 头'+Math.round(t.x*30)+'/'+Math.round(-t.y*30)
+                          +' 身'+Math.round(t.x*10)+'/'+Math.round(-t.y*10)
+                          +' 眼'+t.x.toFixed(2)+'/'+(-t.y).toFixed(2);
+          }
+        }
+      }catch(e){}
     }, null, (PIXI.UPDATE_PRIORITY && PIXI.UPDATE_PRIORITY.UTILITY) || -50);
     /* 跟随的**第二写入点**：vendor 在 `model.update()` 之前 emit `beforeModelUpdate`，
        此时 loadParameters 还没跑。在这里再写一次，覆盖「存档值被别的代码改动」的情形。
@@ -2988,7 +3002,7 @@ async function renderLive2D(s, sk){
       if(!OPT.eye){ try{ stepReactPos(performance.now()); }catch(e){} }
     }, null, (PIXI.UPDATE_PRIORITY && PIXI.UPDATE_PRIORITY.LOW) || -25);
     const bar=document.getElementById('l2bar');
-    bar.innerHTML=`<label>动作</label><select id="l2Motion"></select><button id="l2Replay">重播</button><button id="l2SeqAll" title="从当前组开始逐个播完全部动作，每组约 6 秒（305 组约半小时一轮）；再点一次或手动选动作即停">▶ 全部</button><button id="l2Fit">复位</button><button id="l2Full">全屏</button><button id="l2AreasBtn" class="tg">判定区</button><button id="l2PanelBtn" class="tg">参数·部件</button><span class="progwrap" title="动作播放进度：拖动可定位，⏸ 暂停/继续"><input type="range" id="l2Prog" min="0" max="1000" value="0"><button id="l2Pause" title="暂停 / 继续">⏸</button></span><span class="pill" id="l2Hit">点击角色部位可触发对应动作</span><span class="pill">${groups.length} 组动作</span><span class="pill" id="l2Voice">语音加载中…</span><span class="pill" id="l2Curr">—</span><span class="hint">点头部/身体等部位=对应反应（同游戏） · 拖拽=拖动互动 · <b>Ctrl+拖拽</b>平移 · <b>Ctrl+滚轮</b>缩放 · 双击复位</span>`;
+    bar.innerHTML=`<label>动作</label><select id="l2Motion"></select><button id="l2Replay">重播</button><button id="l2SeqAll" title="从当前组开始逐个播完全部动作，每组约 6 秒（305 组约半小时一轮）；再点一次或手动选动作即停">▶ 全部</button><button id="l2Fit">复位</button><button id="l2Full">全屏</button><button id="l2AreasBtn" class="tg">判定区</button><button id="l2PanelBtn" class="tg">参数·部件</button><span class="progwrap" title="动作播放进度：拖动可定位，⏸ 暂停/继续"><input type="range" id="l2Prog" min="0" max="1000" value="0"><button id="l2Pause" title="暂停 / 继续">⏸</button></span><span class="pill" id="l2Hit">点击角色部位可触发对应动作</span><span class="pill">${groups.length} 组动作</span><span class="pill" id="l2Voice">语音加载中…</span><span class="pill" id="l2Curr">—</span><span class="pill" id="l2Look" title="三层鼠标跟随的实时值：头/身/眼。鼠标在画布内移动时这三个数字会变；全为 0 表示未触发（鼠标不在画布内或开关关闭）">跟随 —</span><span class="hint">点头部/身体等部位=对应反应（同游戏） · 拖拽=拖动互动 · <b>Ctrl+拖拽</b>平移 · <b>Ctrl+滚轮</b>缩放 · 双击复位</span>`;
     const sel=document.getElementById('l2Motion');
     /* 进度条控件刚由上面 innerHTML 建出 ⇒ 此刻才能绑定（见 initProgressBar 的注释） */
     try{ initProgressBar(); }catch(e){}
