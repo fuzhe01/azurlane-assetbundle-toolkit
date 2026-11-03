@@ -86,43 +86,32 @@ def _build_hitareas_from_truth(areas, motions, truth_groups=None):
     直接落盘会让 HitAreas[0] 每次含义不同；前端与探针（interact_verify 的
     headClick 断言取 hitAreas[0]）都假定第一个是头部，必须定序。
 
-    🔴 2026-11-02 修：`Name` 必须优先取 `truth_groups`（= extract_hitareas 从
-    `ship_l2d` 权威表解出的 `区名→动作`）。
-    此前这里一律走 `_match_group` 同名猜测，于是 `TouchIdle3 → touch_idle3`、
-    而游戏实际是 `TouchIdle3 → touch_idle4`（编号整体错位）——用户报的
-    「点 touch_idle7 / touch_idle3 播的动作不对」就是这个。
-    `truth_groups` 里没给出（或给出的组本模型不存在）时才退回同名猜测。
+    🔴 2026-11-03 关键修正（**前辈的两次尝试都错了，这次按前端消费链反过来定**）：
 
-    🔴 2026-11-03 关键修正：**「参数驱动区」的 Name 必须是它自己，不能猜成动作组**。
-    真源里一个区有两种语义（见 extract_hitareas._load_l2d_action_map）：
-        `TouchDrag6  → 动作 touch_drag1`    （action 驱动）
-        `TouchDrag1  → 参数 BondEyes`       （param 驱动，`groups` 里是 None）
-    旧代码对 None 走 `_match_group` 同名猜测 ⇒ 参数区被填成 `touch_drag1`
-    ⇒ 与动作区的 Name **撞名**。实测 ougen_8 三个 Name 各出现 2 次，后果：
-        · 判定区标签**画两个**（同名条目被前端各画一次）——用户问题 3
-        · 动画到 idle9 点 `TouchDrag3`，本该播 `touch_drag3`，却拿到 `ChestMoney`
-          ——用户问题 4
-    ⇒ 现在：`truth_groups` 明确给出 `None`（真源说是参数区）时，`Name` 用 **`Id` 本身**
-      （如 `TouchDrag3`），既不撞名、也不会误报成某个动作。
-      只有真源**完全缺该区**（key 不存在，返回 not-in-dict）时才退回同名猜测。
+    前端的派发链是：
+        `hitAt()` 返回 **hitArea 的 `Name`** → `ACTION_MAP[Name.toLowerCase()]` 查动作
+    而 `ACTION_MAP` 的键是 **真源 `draw_able_name` 的小写**（见 index.html loadActionMap）。
+    ⇒ **`Name` 必须等于 drawable 名**，否则点击查不到映射、动作/参数全错。
+
+    所以「真源里一个区驱动动作、另一个区驱动参数」**不需要改 Name**：
+      · `TouchDrag6`（drawable 名）→ `ACTION_MAP['touchdrag6']` = 动作 `touch_drag1` ✅
+      · `TouchDrag1`（drawable 名）→ `ACTION_MAP['touchdrag1']` = 无 action 记录 ⇒ 前端按参数区处理 ✅
+      两者**本来就是不同的 drawable、不同的键**，根本不会撞。
+
+    我上一版（把参数区的 `Name` 写成动作组名 / 改成 `Id`）反而破坏了这条链：
+      `TouchDrag1` 的 Name 被写成 `touch_drag1` ⇒ 点它查到了 `touch_drag1` 的动作记录
+      ⇒ 参数区被当成动作区、`touch_drag1/2/3` 三个区的效果全错（用户实测）。
+
+    ⇒ 现在 `Name` **一律填 drawable 名本身**（唯一例外是 Head/Body/Special 三个身体区，
+      它们的 drawable 名就是 `TouchHead`/`TouchBody`/`TouchSpecial`，动作组名与之一致，
+      无歧义）。`truth_groups` 只用于**校验/告警**，不再改 `Name`。
     """
     head = [a for a in areas if a in ('TouchHead', 'TouchBody', 'TouchSpecial')]
     head.sort(key=('TouchHead', 'TouchBody', 'TouchSpecial').index)
     rest = sorted(a for a in areas if a not in ('TouchHead', 'TouchBody', 'TouchSpecial'))
-    tg = truth_groups or {}
     out = []
     for area in head + rest:
-        if area in tg:
-            auth = tg[area]
-            if auth and (not motions or auth in motions):
-                name = auth                     # 真源给了动作组
-            elif auth is None:
-                name = area                     # 真源明确说是参数区 ⇒ 用 Id 本身，不猜
-            else:
-                name = _match_group(area, motions) or area   # 给了但组不存在 ⇒ 兜底
-        else:
-            name = _match_group(area, motions) or area       # 真源完全没有这个区
-        out.append({"Id": area, "Name": name})
+        out.append({"Id": area, "Name": area})     # Name = drawable 名，派发链靠它
     return out
 
 
