@@ -1,0 +1,211 @@
+{
+  "version": 1,
+  "generated": "2026-11-04",
+  "note": "机械可读的『游戏行为规格』。每个条目 = 一条可证伪的断言。闸门脚本逐条跑，全绿才算该机制与游戏一致。",
+  "rules": {
+    "R1": "改『哪些东西可用/生效』的判据，必须报 N_before / N_after / Δ；|Δ|>10% 必须停下论证",
+    "R2": "现象看着不对时，先问『这是不是源数据的正常形态』；其他模型/动作普遍存在 ⇒ 是设计",
+    "R3": "改动前回答影响面 5 问：交集？谁写？有真源表态？破坏保持语义？怎么证明没坏？",
+    "R4": "探针三件套：静置自检(~0) + 阴性对照(不该变的不变) + 阳性对照(该变的变)"
+  },
+  "mechanisms": [
+    {
+      "id": "M01_look_follow",
+      "name": "三层跟随（头/身/眼）",
+      "sot": "Unity CubismLookParameter（263 模型 / 1552 条）；标准 Factor: Angle=30 Body=10 EyeBall=1",
+      "sot_file": "Output/gallery_v2/l2d_runtime_meta.json",
+      "assertions": [
+        {"id": "M01.a", "text": "每个模型的 look 参数条数 == 源包 CubismLookParameter 的条数", "kind": "exact", "source": "sot"},
+        {"id": "M01.b", "text": "运行时 look 参数 = Factor * (输入轴归一值)", "kind": "functional", "probe": "l2d_look3_probe.py"},
+        {"id": "M01.c", "text": "鼠标移出画布后参数**保持**最后一个值（触屏语义）", "kind": "behavioral", "probe": "l2d_look_leave_probe.py"}
+      ],
+      "known_pitfalls": [
+        "必须在 UTILITY(-50) 优先级写，否则被 6 个 LOW(-25) 写者覆盖",
+        "无输入时 FocusController 的 target 不变 ⇒ 参数天然保持，不需要归零"
+      ]
+    },
+    {
+      "id": "M02_drag_feel",
+      "name": "拖拽手感（DampingTime）",
+      "sot": "Live2dChar.DampingTime（264 模型：258×0.3 / 6×0.15）",
+      "sot_file": "Output/gallery_v2/l2d_runtime_meta.json",
+      "assertions": [
+        {"id": "M02.a", "text": "每个模型的 tau == 源包 DampingTime（缺失时用 0.3）", "kind": "exact", "source": "sot"},
+        {"id": "M02.b", "text": "阶跃输入后，参数达到 63.2% 的耗时 ≈ tau", "kind": "functional"}
+      ]
+    },
+    {
+      "id": "M03_mouth",
+      "name": "口型（CubismCriSrcMouthInput）",
+      "sot": "CubismCriSrcMouthInput（264/264 全同：AtomSourceName=CRIWARE/cv, Gain=4.0, Smoothing=0）",
+      "sot_file": "Output/gallery_v2/l2d_runtime_meta.json",
+      "assertions": [
+        {"id": "M03.a", "text": "264/264 模型的 Gain 均为 4.0（全同常量）", "kind": "exact"},
+        {"id": "M03.b", "text": "播音频时 ParamMouthOpenY 跟随音量峰值", "kind": "functional", "probe": "人工/语音探针"}
+      ]
+    },
+    {
+      "id": "M04_gyro",
+      "name": "gyro 陀螺仪",
+      "sot": "ship_l2d.gyro / gyro_x / gyro_y（全库 14 条 / 6 模型）",
+      "sot_file": "inputs/azdata/ship_l2d.json",
+      "assertions": [
+        {"id": "M04.a", "text": "gyro=1 的条目数与真源一致", "kind": "exact", "source": "sot"},
+        {"id": "M04.b", "text": "gyro 驱动参数随鼠标位置线性变化（非真实陀螺仪，是映射伪造）", "kind": "behavioral"}
+      ]
+    },
+    {
+      "id": "M05_param_retain",
+      "name": "参数保留（paramExec 优先级）",
+      "sot": "★机制为自造（优先级 40/30/20/10），但『保留什么』必须来自真源",
+      "sot_file": "gallery_src/index.html + Inputs ship_l2d",
+      "assertions": [
+        {"id": "M05.a", "text": "动作播放期间，玩家开关参数（Stock1/Stock2/ShoseOff 等）的值不被动作曲线抹掉", "kind": "behavioral", "probe": "l2d_param_retain_verify.py"},
+        {"id": "M05.b", "text": "被 pin 的参数集合中，0 个是『自造 pin』（每个都有真源依据）", "kind": "audit"},
+        {"id": "M05.c", "text": "写者数量清单定稿（实测 5 个：paramExec.commit / 动作曲线 / stateTick / saveParams 2处）", "kind": "audit"}
+      ],
+      "known_pitfalls": [
+        "COSTUME_FOLLOW{Param500:Stock2} 已证伪删除（Param500 只压手掌印，不控丝袜）",
+        "验收判据必须落在**渲染有效值**（beforeModelUpdate 后注册），不能读参数回读值"
+      ]
+    },
+    {
+      "id": "M06_cross_state",
+      "name": "跨状态量（listener_data.change）",
+      "sot": "ship_l2d.listener_data.change（全库 60 条 / 22 模型），格式 [mode,[动作名],值]",
+      "sot_file": "inputs/azdata/ship_l2d.json",
+      "assertions": [
+        {"id": "M06.a", "text": "每个 (动作,参数,值) 三元组在动作末帧被写入", "kind": "exact"},
+        {"id": "M06.b", "text": "动作播放期间**不写**（否则压住动作自己的曲线）", "kind": "behavioral"}
+      ]
+    },
+    {
+      "id": "M07_gate",
+      "name": "触发门控（enable/ignore）",
+      "sot": "ship_l2d.action_trigger_active.enable/ignore（1479 条，值是**动作组名**）",
+      "sot_file": "inputs/azdata/ship_l2d.json",
+      "assertions": [
+        {"id": "M07.a", "text": "动作 X 播放中，ignore 列表里的动作不可被触发", "kind": "behavioral"},
+        {"id": "M07.b", "text": "回到待机组时门控清空", "kind": "behavioral"}
+      ]
+    },
+    {
+      "id": "M08_fallback",
+      "name": "回落（action_trigger_active.idle）",
+      "sot": "ship_l2d.action_trigger_active.idle（1479 条），经 anim_state.dispatch(1,N) → 状态名",
+      "sot_file": "inputs/azdata/ship_l2d.json + Output/gallery_v2/anim_state.json",
+      "assertions": [
+        {"id": "M08.a", "text": "动作 X 播完回落到 idle 表里的第 N 号变体", "kind": "exact", "probe": "l2d_loop_truth.py / 回落探针"},
+        {"id": "M08.b", "text": "回落**只有一个出口**（历史上两条路径竞争导致重复回落）", "kind": "audit"}
+      ]
+    },
+    {
+      "id": "M09_write_defaults",
+      "name": "WriteDefaultValues（变体切换清残留）",
+      "sot": "motion3.json Curves（离线预生成 motion_curve_sets.json）",
+      "sot_file": "Output/gallery_v2/motion_curve_sets.json",
+      "assertions": [
+        {"id": "M09.a", "text": "变体 A→B：只清『A 有曲线且末值非零、B 无曲线』的参数", "kind": "exact"},
+        {"id": "M09.b", "text": "B 自己有曲线的参数**绝不被清**", "kind": "exact"},
+        {"id": "M09.c", "text": "判据不含任何模型特判（全局适用）", "kind": "audit"}
+      ],
+      "known_pitfalls": [
+        "旧版 _writeDefaults 用 paramSets 异步登记 ⇒ NO_PARAMSETS:idle2 ⇒ 清理从未执行",
+        "现改用离线 motion_curve_sets.json"
+      ]
+    },
+    {
+      "id": "M10_link",
+      "name": "换装成组联动（COSTUME_LINK）",
+      "sot": "手工配置（自造），需逐条论证",
+      "sot_file": "gallery_src/index.html",
+      "assertions": [
+        {"id": "M10.a", "text": "每条联动都有实测证据（主参数改 → 子参数该跟着变）", "kind": "audit"},
+        {"id": "M10.b", "text": "0 个已证伪的联动（COSTUME_FOLLOW 已清空）", "kind": "audit"}
+      ]
+    },
+    {
+      "id": "M11_hitarea",
+      "name": "判定区（CubismRaycastable）",
+      "sot": "Unity CubismRaycastable（264 模型 / 4491 区）",
+      "sot_file": ".diag/hitareas_truth.json",
+      "assertions": [
+        {"id": "M11.a", "text": "model3.json 的 HitAreas 与真源**逐个一致**（Id 集合相等）", "kind": "exact", "probe": "l2d_hitarea_audit.py"},
+        {"id": "M11.b", "text": "前三个区恒为 TouchHead/Body/Special（定序）", "kind": "exact"},
+        {"id": "M11.c", "text": "每个区的派发目标可追溯：ACTION_MAP 命中 或 Cubism 命名约定 或 参数型", "kind": "audit"},
+        {"id": "M11.d", "text": "可参与命中的区数 == 登记区数（不含被幽灵判据误杀）", "kind": "exact", "probe": "l2d_hit_regression.py"}
+      ],
+      "known_pitfalls": [
+        "★ Touch* 标记件设计上就是 vis=false（不可见判定四边形）⇒ 不可用 vis 判『是否可点』",
+        "2026-11-04 加可见性判据导致 44→10，已回滚（反面教材）",
+        "Touch 标记件在隐藏状态下顶点会被收成 0.5×0.5"
+      ]
+    },
+    {
+      "id": "M12_hit_dispatch",
+      "name": "互动命中的派发规则",
+      "sot": "★规格待定（今天最大争议点）",
+      "sot_file": "gallery_src/index.html",
+      "assertions": [
+        {"id": "M12.a", "text": "同一位置多个区时，选中规则明确且与游戏一致", "kind": "TBD"},
+        {"id": "M12.b", "text": "『被移出画面后是否可点』有明确规格", "kind": "TBD"},
+        {"id": "M12.c", "text": "TouchHead/Body/Special 派发到同名动作组（Cubism 约定）", "kind": "exact", "probe": "l2d_head_click_real.py"}
+      ],
+      "known_pitfalls": [
+        "hitAt 随机抽选 + _lastHit 排除 = 连点换台词",
+        "坐标系：__L2_SCREENOF 返回屏幕，__L2_HIT 收 V 空间",
+        "wrap 元素是 #l2wrap，不是 canvas.parentElement"
+      ]
+    },
+    {
+      "id": "M13_smooth",
+      "name": "参数平滑 smooth/revert",
+      "sot": "ship_l2d.smooth（2499 条）/ revert（2454 条）/ revert_smooth（2428 条）",
+      "sot_file": "inputs/azdata/ship_l2d.json",
+      "assertions": [
+        {"id": "M13.a", "text": "点击后参数在 smooth 毫秒内完成过渡", "kind": "exact"},
+        {"id": "M13.b", "text": "松手后按 revert 回弹（-1 = 不回弹），时长 revert_smooth", "kind": "exact"}
+      ]
+    },
+    {
+      "id": "M14_relation",
+      "name": "relation_parameter（XY 轴配对 + 映射曲线）",
+      "sot": "ship_l2d.relation_parameter（52 条）：type101/102=XY 配对，type103=映射曲线，type104=回落",
+      "sot_file": "inputs/azdata/ship_l2d.json",
+      "assertions": [
+        {"id": "M14.a", "text": "type101/102 的 X/Y 严格成对（真源 24 条全成对）", "kind": "exact"},
+        {"id": "M14.b", "text": "type103 的映射曲线被用于非线性拖动", "kind": "functional"}
+      ]
+    },
+    {
+      "id": "M15_react_cond",
+      "name": "react_condition（待机门控）",
+      "sot": "ship_l2d.react_condition（38 条）：idle_on 白名单 / idle_off 黑名单",
+      "sot_file": "inputs/azdata/ship_l2d.json",
+      "assertions": [
+        {"id": "M15.a", "text": "只在 idle_on 列出的变体下可触发", "kind": "exact"}
+      ]
+    },
+    {
+      "id": "M16_costream_linkage",
+      "name": "换装区与动作区的边界",
+      "sot": "ship_l2d.ignore_action（2318 条）：=1 表示该区只改参数不播动作",
+      "sot_file": "inputs/azdata/ship_l2d.json",
+      "assertions": [
+        {"id": "M16.a", "text": "ignore_action=1 的区不播任何动作", "kind": "exact"},
+        {"id": "M16.b", "text": "ignore_action=0 且 action 非空的区播对应动作", "kind": "exact"}
+      ]
+    },
+    {
+      "id": "M17_progress",
+      "name": "动作进度条 / 暂停",
+      "sot": "★UI 功能，非游戏行为（不要求与游戏一致）",
+      "sot_file": "gallery_src/index.html",
+      "assertions": [
+        {"id": "M17.a", "text": "进度 = _currentTime / _duration", "kind": "functional"},
+        {"id": "M17.b", "text": "拖动进度条时自动暂停、松开续播", "kind": "behavioral"}
+      ],
+      "note": "本项不是『还原游戏』的一部分，属于浏览器的便利功能，闸门只检查不回归即可"
+    }
+  ]
+}
