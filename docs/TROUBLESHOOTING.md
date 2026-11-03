@@ -10489,3 +10489,63 @@ v1 得出「6 个模型全部无曲线驱动」时，如果直接采信，就会
 
 取证脚本：`scripts/diag/l2d_clip_binding_probe.py`（阳性对照）、
 `l2d_gyro_motion_check3.py`（正确实现）。
+
+## §186. 原问题收口：还有一类完全没提取的真源 —— CubismDisplayInfo 官方中文名（2026-11-03）
+
+### 发现
+
+`§183` 只查了 `ship_l2d.json` 字段和「类有没有被读」。本轮补查**类里的实际数据**时，
+发现一个此前完全没进入视野的真源：
+
+```
+CubismDisplayInfoParameterName  →  参数官方中文名
+CubismDisplayInfoPartName       →  部件官方中文名
+```
+
+实测（`scripts/diag/l2d_displayname_audit.py`，全库 264 个源包）：
+
+| 指标 | 数值 |
+|---|---|
+| 有中文名的模型 | **109 / 264** |
+| 参数中文名条目 | **42,167** |
+| 部件中文名条目 | **14,500** |
+
+样例（ougen_8）：
+```
+Param9   → 下臂旋转        Param302 → 吐舌           Param163 → 桌子上的手臂阴影off
+Param436 → 绘制4 on        Param232 → 头顶盘子Z       Param448 → 菜单 路径
+Part225  → 口红 留下吻痕    Part95   → 腰部蝴蝶结      Part83   → 边缘模糊黑屏
+```
+
+### 现状：产物和前端都没用
+
+- `Output/gallery_v2/costume_params.json` 的 `label` 字段 = **回填内部 ID**
+  （`"label": "touch_drag1"`），不是官方名
+- 前端参数面板因此显示 `Param436` / `Param9` 这类不可读标识符
+
+### 为什么这是「还原」的一部分
+
+游戏里玩家看到的互动按钮/换装项，用的是**这套官方中文名**，不是 `ParamXXX`。
+缺了它，画廊的参数面板虽然功能对，但**用词和游戏不一致**——正是用户说的「和游戏不一样」的一种。
+
+而且它**零推断**：名字直接写在源包组件里，不需要任何猜测。
+
+### 落地方式（未执行）
+
+1. `extract_display_names.py`：扫源包 → `{模型: {参数ID: 中文名, 部件ID: 中文名}}`
+2. `build_costume_params.py` 读它填 `label`（无中文名时回落内部 ID，不硬失败）
+3. 前端零改动（已经读 `label` 字段）
+
+⚠️ 注意 `=====` 这类占位名（实测存在），要过滤或保留原样，不能当缺失。
+
+### 顺带确认的两件事（都不必改）
+
+- **Pose / Expression**：源包里**没有** `CubismPose` / `CubismExpression` 相关类，
+  `model3.json` 的 `FileReferences` 也只有 `Moc/Textures/Motions/Physics`
+  ⇒ 这些模型本来就没有 pose3/exp3，不是我们漏提。
+- **口型参数**：`CubismMouthController` 与 `CubismCriSrcMouthInput` 在 **264/264 模型全同**
+  （`BlendMode=0` / `Gain=4.0` / `Smoothing=0.0` / `AtomSourceName='CRIWARE/cv'` / `SampleChannel=0`）
+  ⇒ 是全局常量，写死即可，不需要逐模型提取。
+- **idle 循环**：全库 `idle*` 组的 `Meta.Loop` 都是 `true`，前端 `index.html:2132` 已按
+  `Meta.Loop` 调 `setIsLoop(true)` ⇒ 文档 §2.5 那句「全 269 模型 idle 解析成 isLoop:false」
+  是**旧状态**，现已修好，别再当活缺陷修。
