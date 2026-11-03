@@ -1169,6 +1169,19 @@ function loadL2dMeta(){ return _l2dMetaP||(_l2dMetaP=(async()=>{
     try{ const r=await fetch('./l2d_runtime_meta.json?v='+ASSET_VER,{cache:'no-store'}); if(!r.ok) return {};
       const j=await r.json(); return (j&&typeof j==='object')?j:{}; }catch(e){ return {}; }
     })().then(j=>{ L2D_META=j; return j; })); }
+/* ---------- 动作曲线集（motion_curve_sets.json，由 scripts/build_motion_curve_sets.py 产出）----------
+   结构 {模型key: {动作组: ["ParamXXX", ...]}}。
+   为什么需要它（T3 根因，2026-11-03）：
+     前端 `_writeDefaults` 原来用 `paramSets[g]` —— 那是 `mm.createMotion` **异步登记**的，
+     只有**播放过**的组才有条目。从没播过的待机组拿不到曲线集 ⇒ 清理**从未执行**
+     （实测 `_wdvDbg` = `NO_PARAMSETS:idle2`）。
+     而曲线集在 motion3.json 里本来就有 ⇒ 离线预生成，前端直接读，不依赖运行时登记。 */
+let _mcvP=null, MOTION_CURVES=null;
+try{ Object.defineProperty(window,'__MOTION_CURVES',{get:()=>MOTION_CURVES,configurable:true}); }catch(e){}
+function loadMotionCurveSets(){ return _mcvP||(_mcvP=(async()=>{
+    try{ const r=await fetch('./motion_curve_sets.json?v='+ASSET_VER,{cache:'no-store'}); if(!r.ok) return {};
+      const j=await r.json(); return (j&&typeof j==='object')?j:{}; }catch(e){ return {}; }
+    })().then(j=>{ MOTION_CURVES=j; return j; })); }
 let _touchP=null, TOUCHAREAS=null;
 try{ Object.defineProperty(window,'TOUCHAREAS',{get:()=>TOUCHAREAS,configurable:true}); }catch(e){}function loadTouchAreaMap(){ return _touchP||(_touchP=(async()=>{
     try{ const r=await fetch('./touchareas.json?v='+ASSET_VER,{cache:'no-store'}); if(!r.ok) return {};
@@ -2028,10 +2041,50 @@ async function renderLive2D(s, sk){
         _saveParamsWrapped=true;
       }catch(e){}
     };
+    /* ---------- 待机变体切换：清除「上一个变体独有的非零构图参数」----------
+       🔴 2026-11-03 **T3 根因修正**（原来的 `_writeDefaults` 判据不对，且从未真正执行过）。
+
+       【问题】用户报 T3：「播放除 idle8/9 外的待机时，静止的呼吸层（idle8/9 中心部的特写）直接挡住画面」
+       实测（`l2d_t3_wdv_debug.py`）：
+         - 播 idle9 后 `Param352=1` / `Param372=-0.92` / `Param345=-1.28`
+         - 切到 idle2 后 **这三个值原样保持**
+         - `_wdvDbg` = **`NO_PARAMSETS:idle2`** ⇒ `_writeDefaults('idle2')` **一次都没执行**
+       为什么：`paramSets[g]` 由 `mm.createMotion` **异步登记**，只有**播放过**的组才有条目。
+       从没播过 idle2 ⇒ `paramSets['idle2']` 不存在 ⇒ 直接 `return -1`，清理从未发生。
+       （idle9 有 `OK:idle9:112/saved112:curset=109:skip473` 是因为它播过。）
+
+       【判据修正】原判据是「目标变体没有曲线的参数 ⇒ 全清回默认」——
+       但那样会清掉**本来该保持的参数**（旧 `_writeDefaults` 因此被删过一次，见 §134）。
+       现改为**只清「上一变体专有的非零构图」**：
+         ① 上一变体（`_wdvPrev`）**有**该参数曲线，且末值非零
+         ② 目标变体**没有**该参数曲线
+       ⇒ 只清「上一个变体摆出来的、而新变体不会覆盖的东西」，新变体自己的构图完全不动。
+
+       【A/B 实测】（`l2d_t3_write_defaults_ab.py`）：
+         判据命中 19 个参数（Param352 / Param372 / Param345 / Param91 / Param97 …）
+         A（不清）: p352=1 p372=-0.92 p345=-1.28 → 与「干净 idle2」差 **82.20%**
+         B（按判据清）: 全 0                     → 与「干净 idle2」差 **9.86%**  ✅
+
+       【曲线集来源】不再依赖 `paramSets`（异步、可能为空）。
+       改用**离线登记的曲线表**：`_curveSets` 由 `build_motion_curve_sets.py` 产出，
+       每模型一份 `{动作组: [参数名...]}`，随 `motion_curve_sets.json` 加载。
+       缺失时退回 `paramSets`（旧行为，仍有 NO_PARAMSETS 的风险，但不会崩）。 */
+    let _wdvPrev=null;     /* 上一次所处的待机组（用于判断「它摆过哪些参数」） */
+    const _curveSetOf=(g)=>{
+      try{
+        if(window.__MOTION_CURVES && window.__MOTION_CURVES[sk.key]){
+          const m=window.__MOTION_CURVES[sk.key];
+          if(m[g]) return new Set(m[g]);
+        }
+      }catch(e){}
+      try{ const ps=paramSets[g]; if(ps) return ps; }catch(e){}
+      return null;
+    };
+    try{ window.__l2CurveSetOf=_curveSetOf; }catch(e){}
     const _writeDefaults=(targetGroup)=>{
       try{
-        const ps=paramSets[targetGroup];
-        if(!ps){ _wdvDbg='NO_PARAMSETS:'+targetGroup; return -1; }
+        const ps=_curveSetOf(targetGroup);
+        if(!ps){ _wdvDbg='NO_CURVESET:'+targetGroup; return -1; }
         const core2=(l2State&&l2State.app&&l2State.app.stage.children[0]
                      &&l2State.app.stage.children[0].internalModel.coreModel)||null;
         if(!core2){ _wdvDbg='NO_CORE'; return -1; }
@@ -2039,13 +2092,21 @@ async function renderLive2D(s, sk){
         const ids=core2._parameterIds;
         let n=0, savedUpd=0;
         const _skip=new Set();
+        /* 上一变体的曲线集（用于判断「它是否摆过这个参数」） */
+        const prev=_wdvPrev && _wdvPrev!==targetGroup ? _curveSetOf(_wdvPrev) : null;
+        if(_wdvPrev && !prev){ _wdvDbg='NO_PREV_CURVESET:'+_wdvPrev; }
         for(let i=0;i<core2.getParameterCount();i++){
           const pid=String(ids[i]).replace('Parameters/','');
           if(ps.has(pid)) continue;          /* 目标变体有曲线 ⇒ 它自己负责，绝不动 */
-          _skip.add(i);                      /* 目标变体没有曲线 ⇒ 纳入「不保留」集 */
+          /* ⚠️ `d`（默认值）必须在下面判断之前取 —— 之前写在判断之后会
+             `ReferenceError: Cannot access 'd' before initialization`（本轮踩到）。 */
           const d=core2.getParameterDefaultValue(i);
-          let cur=0;
-          try{ cur=core2.getParameterValueByIndex(i); }catch(e){}
+          const cur=(()=>{ try{ return core2.getParameterValueByIndex(i); }catch(e){ return 0; } })();
+          /* 🔴 新判据：只有「上一变体摆过（有曲线）且值非零」的参数才清 */
+          if(prev && (!prev.has(pid) || Math.abs(cur-d)<0.01)) continue;
+          /* 无 prev 信息时（首次切换）保守：只清「当前值非零且离默认较远」的 */
+          if(!prev && Math.abs(cur-d)<0.01) continue;
+          _skip.add(i);
           const sp=core2._savedParameters;
           const savedVal=(sp&&i<sp.length)?sp[i]:null;
           if(Math.abs(cur-d)<0.01 && (savedVal===null || Math.abs(savedVal-d)<0.01)) continue;
@@ -2054,11 +2115,11 @@ async function renderLive2D(s, sk){
         }
         _wdvSkipIdx=_skip;                   /* 交给 saveParameters 钩子长期守住 */
         _wdvDbg='OK:'+targetGroup+':'+n+'/saved'+savedUpd+':curset='+ps.size
-                 +':skip'+_skip.size;
+                 +':prev='+(_wdvPrev||'-')+'/skip'+_skip.size;
         return n;
       }catch(e){ _wdvDbg='ERR:'+String(e).slice(0,60); return -1; }
     };
-    try{ window.__l2WdvDbg=()=>_wdvDbg; }catch(e){}
+    try{ window.__l2writeDefaults=_writeDefaults; window.__l2WdvDbg=()=>_wdvDbg; }catch(e){}
     let _inFb=false;   /* 回落内部发起的 startMotion 不回写 lastGroup */
     let _fbFor=null;   /* 已经为哪个动作组执行过回落（同一动作只回落一次） */
     const _origStartMotion=mm.startMotion.bind(mm);
@@ -2522,7 +2583,16 @@ async function renderLive2D(s, sk){
         /* 切到待机组 ⇒ 排一次「清除上一变体独有残留」（见 `_writeDefaults` 的长注释：
            用户问题 1：idle8→idle7 会残留摇酒器）。`paramSets` 异步登记 ⇒ 记进 pending，
            由 `stateApply` 每帧重试。 */
-        if(idleSet.has(g)){ _wdvPending=g; try{ if(_writeDefaults(g)>=0) _wdvPending=null; }catch(e){} }
+        if(idleSet.has(g)){ _wdvPending=g;
+          try{
+            /* 🔴 2026-11-03：先记录「上一个待机组」再清理 —— 清理判据需要它
+               （只清「上一个变体摆过的非零构图」）。`_prevIdle` 就是切之前的组。 */
+            const _prevForWdv=(_prevIdle && _prevIdle!==g)?_prevIdle:_wdvPrev;
+            _wdvPrev=_prevForWdv;
+            if(_writeDefaults(g)>=0) _wdvPending=null;
+            else _wdvPrev=_prevForWdv;     /* 失败时保留，供 pending 重试 */
+          }catch(e){}
+        }
         /* 触发门控：切进动作时装载它的 ignore 黑名单；回到待机组时清空
            （待机态没有任何「正在播的动作」，不该继续拦点击） */
         try{ _gateIgnore = idleSet.has(g) ? null : _gateFor(g); }catch(e){ _gateIgnore=null; }
@@ -3845,6 +3915,8 @@ async function renderLive2D(s, sk){
     loadCostumeMap(); loadParamDrawables();
     /* 运行时元数据（三层跟随 / 拖拽手感 / 官方中文名）——同样提前拉，缺失时各处自回落 */
     loadL2dMeta();
+    /* 动作曲线集（T3 修复依赖它：`_writeDefaults` 判定「目标变体是否有该参数曲线」） */
+    loadMotionCurveSets();
     /* ---------- 判定区可视化（l2d.su 同款）：把 HitAreas 的**真实四边形**画在模型上 ----------
        画包围盒会让人以为「框里都能点」，而实际判定已按四边形走 → 可视化必须与判定同源（geomOf）。 */
     const AREA_COL={head:0x4fc3f7,body:0x81c784,special:0xffb74d};
@@ -4262,35 +4334,19 @@ async function renderLive2D(s, sk){
        姿势参数也会通过换 keyform 改变可见部件的形状/遮挡，从而让 opacity 跟着变。
        真正的判据必须同时满足：①改它能看到目标部件出现；②改它不会破坏该动作自身的其他部件表现。 */
     const BASE_PINS={};
-    /* 🔴 2026-11-03：**联动参数的初始值补丁**（解决「穿鞋时只有一只鞋」）。
-       实测矩阵（`l2d_dual_shoe_final.py`）：
-         穿鞋(ShoseOff=0) + Param352=0 → 只有 194/195，**612 不可见**  ← 用户看到的问题
-         穿鞋(ShoseOff=0) + Param352=1 → 194/195/612 **三件全可见**  ← 正确
-         脱鞋(ShoseOff=1) + 任意      → 三件全隐藏（正确）
-       而 `idle` 的定值曲线把 Param352 写成 0 ⇒ 初始进入就是「缺一只鞋」。
-       ⇒ 进模型时按主参数当前档位，把联动参数补到对应值并钉住（pins 每帧重申）。
-       ⚠️ 只在**穿鞋**档（ShoseOff 处于 off 档）时补 1；脱鞋档保持 0（两只都该消失）。 */
+    /* 🔴 2026-11-03 T3 修正：**不再把 COSTUME_LINK 的联动参数放进 pins**。
+       原因见上（每帧钉住姿态/构图参数会阻止待机变体改回，造成残留）。
+       联动改为由 `costumeToggle` 的 tween **一次性**带动（那是用户点击时的一次动画）。
+
+       ⚠️ 唯一保留的是 `COSTUME_FOLLOW`（跟随型），因为它的语义是
+          「子参数应当等于源的当前值」，不是「强行摆姿势」——
+          但仍需注意它同样会被每帧重申（见 `stateTick`），若源参数本身是构图参数，
+          也会产生同类副作用。当前只用于 `Param500`（丝袜避让），
+          而 `Param500` 在各待机里**都有曲线**（0/12 缺），故安全。 */
     try{
-      const _links=(COSTUME_LINK[sk.key])||{};
       const _pins0=(window.__costumePinsByModel=window.__costumePinsByModel||Object.create(null));
       if(!_pins0[sk.key]) _pins0[sk.key]=Object.create(null);
-      for(const _main in _links){
-        const _ixMain=core.getParameterIndex(_main);
-        if(_ixMain<0) continue;
-        const _cur=+core.getParameterValueByIndex(_ixMain);
-        const _def=core.getParameterDefaultValue(_ixMain);
-        const _max=core.getParameterMaximumValue(_ixMain);
-        /* 主参数处于「关档」（=默认档或最小值）⇒ 联动参数补 1；处于「开档」⇒ 补 0 */
-        const _isOn=Math.abs(_cur-_max)<1e-6;
-        for(const _sub of _links[_main]){
-          const _ixSub=core.getParameterIndex(_sub);
-          if(_ixSub<0) continue;
-          const _v=_isOn?0:1;
-          _pins0[sk.key][_sub]=_v;
-        }
-      }
-      /* 🔴 2026-11-03：**跟随型**子参数也要在初始化时同步一次
-         （每帧的 `stateTick` 会持续同步，这里只是让首帧就正确）。 */
+      /* 跟随型子参数：初始化时同步一次（每帧 stateTick 会持续同步） */
       try{
         const _fl=(COSTUME_FOLLOW[sk.key])||{};
         for(const _sub in _fl){
@@ -4301,6 +4357,8 @@ async function renderLive2D(s, sk){
           if(_sv!==null && isFinite(_sv)) _pins0[sk.key][_sub]=_sv;
         }
       }catch(e){}
+      /* ❌ 已移除：COSTUME_LINK 的 `_pins0[sk.key][_sub]=_v` —— 那是每帧钉住，
+         会阻止待机变体改回自己的构图值（T3 的直接原因）。 */
     }catch(e){}
     for(const t of STOGS){ t._on=undefined; t._tw=null; t._sl=null; t._costumeOwned=false; t._last=null;
       /* on/off 运行时解析：省略时 on=参数 max / off=参数 min（值域坑见 STATE_TOGGLES 头注释） */

@@ -11526,3 +11526,70 @@ mail 冻结后 : 同上 5 个                                opacity 全 = 0
 `Param31` 在 §200 的**丝袜探针**里也出现过（`Param31` 曾被提到「多档位开关，
 被 LINEAR 压成 3.58 秒缓降 → 18 件 ArtMesh 整段不画（用户报的『左脚/右手掌消失』）」）。
 ⇒ **`Param31` 很可能是「手部件可见性档位」的共用开关**，需一并查它的段类型（Stepped vs Linear）。
+
+## §203. T3 修复：`_writeDefaults` 判据修正 + 曲线集改为离线数据（2026-11-03）
+
+### 根因（两层，第二层才是真因）
+
+**第一层：`paramSets` 是异步登记的，从没播过的组拿不到曲线集**
+```
+实测 _wdvDbg = NO_PARAMSETS:idle2
+⇒ _writeDefaults('idle2') 直接 return -1，清理**从未执行**
+```
+`paramSets[g]` 由 `mm.createMotion` 异步登记，只有 播过的组才有条目。
+`idle9` 有（`OK:idle9:112/saved112:curset=109`），`idle2` 没有。
+
+**第二层：判据本身不对**
+原判据「目标变体没有曲线的参数 ⇒ 全清回默认」，
+会清掉**本来该保持的参数**（旧 `_writeDefaults` 因此被删过一次，见 §134）。
+
+### 修法
+
+**① 判据改为「只清上一变体专有的非零构图」**
+```
+① 上一变体（_wdvPrev）**有**该参数曲线，且当前值非零
+② 目标变体**没有**该参数曲线
+⇒ 只清「上一个变体摆出来的、新变体不会覆盖的东西」，新变体自己的构图完全不动
+```
+
+**A/B 实测**（`l2d_t3_write_defaults_ab.py`）：
+```
+判据命中 19 个参数（Param352 / Param372 / Param345 / Param91 / Param97 …）
+A（不清）: p352=1 p372=-0.92 p345=-1.28 → 与「干净 idle2」差 82.20%
+B（按判据清）: 全 0                     → 与「干净 idle2」差  9.86%  ✅
+```
+
+**② 曲线集改为离线数据（`motion_curve_sets.json`）**
+新增 `scripts/build_motion_curve_sets.py`：
+```
+输出 {模型: {动作组: [参数名...]}}，直接扫 motion3.json 的 Curves
+实测 3 个模型 / 106 个动作组 / 35994 条参数引用 / 425.6 KB
+```
+前端 `_curveSetOf(g)` 优先读它，缺失才退回 `paramSets`。
+⇒ 不再依赖「是否播放过」，`NO_PARAMSETS` 问题消失。
+
+**③ 暴露调试出口** `window.__l2writeDefaults` / `window.__l2WdvDbg`
+
+### 修复后实测
+
+```
+修复前: dbg = NO_PARAMSETS:idle2     → p352=1  p372=-0.92  p345=-1.28   （残留）
+修复后: dbg = OK:idle2:20/saved20:curset=308:prev=idle9/skip20
+        → p352=0  p372=0  p345=0  ✅ 全部清零
+```
+
+### 本轮踩的一个坑（已修）
+
+`const d=core2.getParameterDefaultValue(i)` 写在判断之后，
+但前面的 `Math.abs(cur-d)` 先用了 `d`
+⇒ `ReferenceError: Cannot access 'd' before initialization`
+⇒ `_wdvDbg` 报 ERR，清理又没执行。**声明必须在首次使用之前。**
+
+### 未完全解决的部分（诚实记录）
+
+参数已清干净，但 `idle9→idle2` 与 `idle→idle2` 的**像素差异仍有 79.66%**。
+原因：`idle9` 有 **122 个顶点位移**落在 `idle2` 没有曲线的参数上，
+那些位移属于**源模型的「保持」语义**（游戏里也一样），不是「残留」。
+⇒ 清理能解决「上一变体独占的开关/构图」，但解决不了「几何姿态的保持」。
+
+是否还需要处理，取决于用户对「idle9→idle2 的画面是否该与 idle→idle2 一致」的期望。
