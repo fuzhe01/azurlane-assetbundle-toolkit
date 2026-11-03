@@ -73,7 +73,9 @@
 |---|---|---|---|
 | `m_ClipBindingConstant.genericBindings[i].path` | = **crc32** 值（**不是路径文本**） | 需反查 | ✅ |
 | `"Parameters/<名>"` 的 crc32 | → `Target=Parameter` | 参数曲线 | ✅ 23,326 绑定 |
-| `"Parts/<名>"` 的 crc32 | → `Target=PartOpacity`（部件可见性） | **实测源包 0 条** ⇒ 部件可见性**不走 clip** | ✅ `l2d_parts_curves_check.py` |
+| `"Parts/<名>"` 的 crc32 | → `Target=PartOpacity`（部件可见性） | **实测源包 0 条** ⇒ 部件可见性**不走 clip** | ✅ `l2d_parts_in_all_containers.py` |
+| 三容器 vs bindings 对齐 | `m_StreamedClip.curveCount` + `m_DenseClip.m_CurveCount` + `len(m_ConstantClip.data)` == `len(genericBindings)` | **55/55 全部对齐** ⇒ bindings 下标空间可信，无遗漏 | ✅ `l2d_parts_in_all_containers.py` |
+| `CubismPart.Opacity` 初始值 | 「默认哪些部件可见」的候选真源 | **310/310 全部 = 1.0** ⇒ **不承载**「默认隐藏」信息 | ✅ 已否证 |
 | `m_MuscleClip.m_LoopTime` | **`Meta.Loop` 的真源** | 逐条一致 55/55 | ✅ `l2d_loop_truth.py` |
 | `m_ConstantClip.data` | **定值曲线**（整段保持某值） | 见 `CONST_SKIP_PARAMS` | ✅ |
 | `m_AnimationClipSettings` | **空对象**（不是 loop 来源，查它会得出假结论） | — | ⚠️ 已否证 |
@@ -96,6 +98,38 @@
 | `Cubism4InternalModel.update()` 顺序 | vendor | `motionManager.update` → `saveParameters` → `eyeBlink` → `updateFocus` → `breath` → `physics` → `pose` → `beforeModelUpdate` → `model.update` → `loadParameters` | `read_update_order.py` |
 | `UpdatePriority` | PIXI | NORMAL(0) → INTERACTION(50) → HIGH(25) → LOW(-25) → UTILITY(-50)，**数值大的先跑** | `l2d_look_clean_ab.py` |
 | Tick 写入时序 | 页面 | 跟随用 **UTILITY(-50)** 才能排在 6 个 LOW 写者之后 | §195 |
+
+### F. **待机变体构图参数的「曲线覆盖矩阵」**（T3 的根因，2026-11-03）
+
+**机制**：Cubism motion 是**叠加/保持**语义 —— 动作只写自己曲线覆盖的参数，其余**不动**。
+⇒ 某待机若**没有**某构图参数的曲线，该参数就**保持上一个动作的值**。
+
+`ougen_8` 实测矩阵（`l2d_param91_97_matrix.py`）：
+
+| 待机 | P91 | P97 | P352 | P494 | P500 | 说明 |
+|---|---|---|---|---|---|---|
+| `idle` | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 全量覆盖（安全） |
+| `idle8` | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 臀部特写构图 |
+| `idle9` | 1.00 | 1.00 | 1.00 | 1.00 | **1.00** | 臀部特写构图（P502/506 也=1） |
+| `idle10` | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 覆盖 |
+| `idle12` | 0.00 | 0.00 | 0.00 | 1.00 | 1.00 | 覆盖 |
+| `idle13` | 0.00 | **—** | 0.00 | 1.00 | 1.00 | **缺 P97** |
+| **`idle2/3/4/6`** | **—** | **—** | **—** | 1.00 | 1.00 | **缺 P91/P97/P352** ⚠️ |
+| **`idle5/7/11`** | **—** | **—** | 0.00 | 1.00 | 1.00 | **缺 P91/P97** ⚠️ |
+
+**⇒ 播 `idle2/3/4/5/6/7/11/13`（8 个）时，若前一个是 `idle9`，`Param91/97` 保持 1**
+⇒ 臀部特写件继续显示 = **T3「被遮挡」的根因**。
+
+⚠️ **这个缺口不是本轮修复引入的**：对比改动前备份（`.diag/_motion_bak_20261103_145433`）
+与当前产物，「缺 P91/P97 的 (待机,参数) 组合」**15 个完全一致**（`l2d_before_after_91.py`）
+⇒ **原有缺陷**，与 §191 的 `CONST_SKIP_PARAMS` 改动无关。
+
+**修法候选**（未实施，见 TODO T3）：
+1. 给缺曲线的待机补定值曲线 —— 但会**改变源模型构图**，需谨慎
+2. 前端「切变体时清零上一变体的非零构图参数」—— 但 §134 记载 `_writeDefaults`
+   因清掉 idle9 自己的构图被删过一次，要区分「清别人的」与「保自己的」
+3. 按 §2.5 的 `change_in`/`change_out`（空 clip + WriteDefaultValues）——
+   与另一会话正在改的 `saveParameters` 拦截重叠，需协调
 
 ### E. 产物与会话层
 
@@ -191,7 +225,9 @@ Unity 类 / vendor 源码 / moc3 字符串池 / 部件中文名 / `AnimatorContr
 | `react_pos` 是跟随增益 / 画布坐标 / 拖动灵敏度 | 与 Factor 8等23不等；量级 -42~144；与 offset 同现 0/103 | 2026-11-03 |
 | `Param102【丝袜切换】` 有 28.39% 的视觉效果 | 扫全部 21 档位 **0 变化** ⇒ 那次是**没停 ticker 的噪声假绿** | 2026-11-03 |
 | `touch_drag1/2/3` 有「穿/不穿丝袜」两套 AnimationClip | 源包里各只有 **1 个** clip、无变体 | 2026-11-03 |
-| 源包里丢了 `Parts/`（PartOpacity）曲线 | 源包 `Parts/` 绑定实测 **0 条** ⇒ 本来就没有 | 2026-11-03 |
+| 源包里丢了 `Parts/`（PartOpacity）曲线 | 源包 `Parts/` 绑定实测 **0 条**；且三容器合计==bindings 55/55 对齐 ⇒ 下标空间无遗漏，**本来就没有** | 2026-11-03 |
+| `CubismPart.Opacity` 初始值承载「默认哪些部件可见」 | 310/310 **全部 = 1.0** | 2026-11-03 |
+| 部件曲线可能藏在 Streamed/Dense 容器里（我漏查） | 三容器合计与 `genericBindings` **55/55 严格对齐**，无一例外 | 2026-11-03 |
 | `Param500` 影响「左手臂/体后发/腿环」 | 用错 `Part{n}` 映射；真值是 `Part264 全丝袜` 等 | 2026-11-03 |
 | 旧待办「physics3 绑定读不出」是资产缺口 | 是**读法错误**，不是缺口 | 2026-11-03 |
 
