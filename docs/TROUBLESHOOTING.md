@@ -10783,22 +10783,22 @@ A 档      : react_pos 0→6.638→0 ✅ | parts 档位推进 ✅ | 阴性对照
 
 ### 问题 1：全库 idle* 的 Meta.Loop=true 与真源一致吗？
 
-**判据缺口**：`Meta.Loop` 由导出器决定，不是从源包读的。
-`AnimationClip.m_AnimationClipSettings` 在源包里是**空对象**（实测 `getattr(d,'m_AnimationClipSettings',None)` 无字段），
-所以 `Loop=true` 是**导出器按动作组名前缀 `idle*` 推断**的，不是真源。
+✅ **是的，来自真源**（本项曾被我误判，2026-11-03 复核更正）。
 
-实测分布（当前 3 个模型）：
+导出器代码：`"Loop": bool(getattr(muscle, "m_LoopTime", False))`
+  ⇒ 读的是 Unity AnimationClip 的 **`m_MuscleClip.m_LoopTime`** 字段，
+    **不是**按动作组名前缀推断。
+
+实测比对（`scripts/diag/l2d_loop_truth.py`，从源包直接读 `m_LoopTime` 与产物逐条比）：
 ```
-全库 Loop: {False: 41, True: 14}
-  idle*       {True: 13}
-  touch_drag* {False: 3}
-  touch_idle* {False: 25}
+ougen_8：一致 55 / 不一致 0 / 源包找不到同名 clip 0
+源包 m_LoopTime 分布: {True: 14, False: 41}
+idle* 的 m_LoopTime: {True: 13}   ← 13 个 idle 全部 True
 ```
-⇒ 结论：**循环本身没错（idle 就该循环），但这个值不来自真源**。
-若要做到「真源驱动」，需要从 `AnimatorController` 的 `m_AnimationClipSettings` 或
-`anim_state.json` 的 `dispatch` 表里取「是否 loop」，而不是按名字猜。
-⚠️ 当前 `extract_anim_state.py` 已导出 `anim_state.dispatch`（含 ActionId/idle 映射），
-但**没有 loop 字段** —— 这是可补的。
+⇒ **`Meta.Loop` 与源包 `m_LoopTime` 逐条一致，确属真源。**
+
+⚠️ 我曾误判的原因：查的是 `m_AnimationClipSettings`（那个确实是空的），
+但真正的 loop 标记在 `m_MuscleClip.m_LoopTime`。**查错字段就得出"不是真源"的错误结论**。
 
 ### 问题 2：删掉「没有效果的参数选项」有必要加回来吗？
 
