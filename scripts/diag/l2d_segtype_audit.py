@@ -23,13 +23,14 @@ import sys
 import json
 import argparse
 import collections
+import paths as P  # noqa: E402  可移植化（§206）
 
 sys.stdout.reconfigure(encoding='utf-8')
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
 sys.path.insert(0, os.path.join(ROOT, 'scripts'))
 
-OFFICIAL = r'D:\Azur Lane Assets\Output\Live2D'
+OFFICIAL = os.path.join(P.ARCHIVE_OUT, 'Live2D') if P.ARCHIVE_OUT else None
 OURS = os.path.join(ROOT, 'Output', 'Live2D')
 
 # 类型码之后的数据长度（Cubism motion3 规范：Stepped 也显式带终点值）

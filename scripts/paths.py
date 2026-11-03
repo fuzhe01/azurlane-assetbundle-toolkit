@@ -132,10 +132,46 @@ def rel(p):
         return p
 
 
+# ===== 旧存档（legacy archive）出口 =====
+# 2026-11-04（§206 仓库分叉事故）：本仓库曾与 `Azur Lane Assets` 是两个独立克隆，
+# 于是 40+ 个脚本把那个副本的绝对路径写死在源码里。后果极隐蔽：
+# `serve_live2d.py` 服务的其实是**旧副本的产物**，导致"改了但页面没变化"查了一整天。
+#
+# 现约定：**任何"另一个仓库/存档"的路径，一律经本函数取**，不要再写死盘符。
+#   · `AL_ARCHIVE_ROOT` 环境变量优先（换机器时只改一个环境变量）；
+#   · 其次按已知候选探测（存在才算命中）；
+#   · **都没有就返回 None** —— 不猜。调用方据此决定"降级"还是"硬失败"，
+#     绝不允许静默地用某个猜出来的路径继续跑（那正是本事故的形态）。
+_ARCHIVE_CANDIDATES = (
+    r'D:\Azur Lane Assets',
+    os.path.join(_USER, 'Azur Lane Assets'),
+)
+
+
+def archive_root():
+    """旧存档根；不存在返回 None（**不猜、不建目录**）。"""
+    v = (os.environ.get('AL_ARCHIVE_ROOT') or '').strip().strip('"')
+    if v:
+        p = os.path.abspath(os.path.expanduser(v))
+        if os.path.isdir(p):
+            return p
+        raise RuntimeError(f'AL_ARCHIVE_ROOT 指向的目录不存在：{p}')
+    for c in _ARCHIVE_CANDIDATES:
+        if os.path.isdir(c):
+            return c
+    return None
+
+
+ARCHIVE = archive_root()                 # 可能为 None，调用方必须判空
+ARCHIVE_OUT = os.path.join(ARCHIVE, 'Output') if ARCHIVE else None
+
+
 def report():
     return {'root': ROOT, 'ab_exists': os.path.isdir(AB), 'out_exists': os.path.isdir(OUT),
             'vgmstream': VGMSTREAM, 'ffmpeg': FFMPEG, 'chrome': CHROME,
-            'from_env': bool(os.environ.get('AL_ASSETS_ROOT'))}
+            'from_env': bool(os.environ.get('AL_ASSETS_ROOT')),
+            'archive': ARCHIVE, 'archive_out': ARCHIVE_OUT,
+            'archive_from_env': bool(os.environ.get('AL_ARCHIVE_ROOT'))}
 
 
 if __name__ == '__main__':

@@ -13,6 +13,7 @@ import subprocess
 import sys
 import time
 import urllib.request
+import paths as P  # noqa: E402  可移植化（§206）
 
 sys.stdout.reconfigure(encoding='utf-8')
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -28,8 +29,9 @@ SERVERS = {
     'old': {
         'port': 8777,
         'url': 'http://127.0.0.1:8777/gallery_v2/index.html',
-        'cwd': r'D:\Azur Lane Assets\Output\gallery_v2',
-        'script': os.path.join(r'D:\Azur Lane Assets\Output\gallery_v2', '_gallery_server.py'),
+        'cwd': os.path.join(P.ARCHIVE_OUT, 'gallery_v2') if P.ARCHIVE_OUT else None,
+        'script': (os.path.join(P.ARCHIVE_OUT, 'gallery_v2', '_gallery_server.py')
+                   if P.ARCHIVE_OUT else ''),
     },
 }
 

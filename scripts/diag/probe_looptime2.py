@@ -11,11 +11,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
 
 import UnityPy  # noqa: E402
+import paths as P  # noqa: E402  可移植化（§206）
 
 KEY = sys.argv[1] if len(sys.argv) > 1 else 'ougen_8'
 BUNDLE = os.path.join(ROOT, 'files', 'AssetBundles', 'live2d', KEY)
 MD = os.path.join(ROOT, 'Output', 'Live2D', KEY, 'motion')
-OLD = os.path.join(r'D:\Azur Lane Assets\Output\Live2D', KEY, 'motion')
+OLD = os.path.join(P.ARCHIVE_OUT, 'Live2D', KEY, 'motion') if P.ARCHIVE_OUT else None
 
 env = UnityPy.load(BUNDLE)
 truth = {}

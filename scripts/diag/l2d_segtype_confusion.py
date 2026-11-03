@@ -49,8 +49,9 @@ ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
 sys.path.insert(0, HERE)
 
 import l2d_motion_fidelity_audit as aud  # noqa: E402
+import paths as P  # noqa: E402  可移植化（§206）
 
-DEFAULT_GT = r'D:\Azur Lane Assets\Output\Live2D'
+DEFAULT_GT = os.path.join(P.ARCHIVE_OUT, 'Live2D') if P.ARCHIVE_OUT else None
 CHORD_ABS = 1.5e-3        # 「贴弦」绝对容差（覆盖官方 3 位小数量化：最大实测 3.33e-4）
 CHORD_REL = 1e-3          # 「贴弦」相对容差（相对 |dv|）
 SMOOTHSTEP_K = 0.3333333  # 零切线贝塞尔的控制点相对弦三等分点的偏离系数

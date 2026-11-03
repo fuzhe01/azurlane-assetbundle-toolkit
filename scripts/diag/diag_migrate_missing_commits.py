@@ -20,12 +20,14 @@
 """
 import json
 import os
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+import paths as P  # noqa: E402  可移植化（§206）
 import subprocess
 import sys
 
 sys.stdout.reconfigure(encoding="utf-8")
-OLD = r"D:\Azur Lane Assets"
-CUR = r"D:\azurlane-assetbundle-toolkit"
+OLD = P.ARCHIVE
+CUR = P.ROOT
 
 COMMITS = [
     ("ada2c82", "Live2D mask buffer 上限 8192->2048"),

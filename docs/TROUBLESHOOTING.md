@@ -11828,3 +11828,47 @@ if "gallery_v2" not in t.get("url", ""): continue   # 必须
 ```
 
 **⚠️ 仍未迁移的存量**：`scripts/` 下另有 87 处硬编码绝对路径（`check_paths.py` 的「存量 89/89 已冻结」名单）。它们不会主动报错，但同样会把脚本送进旧副本。识别方法：任何声称"服务/读取 Output"的脚本，先看它是否 `import paths`。
+
+### 硬编码路径可移植化（2026-11-04，第二轮清理）
+
+**原则**：任何「另一个仓库/存档」的路径一律经 `scripts/paths.py` 取，不写死盘符。
+
+**新增 `paths.py` 出口**：
+
+```python
+ARCHIVE      = archive_root()     # 旧存档根；不存在返回 None（不猜、不建目录）
+ARCHIVE_OUT  = ARCHIVE/Output     # 同样可能为 None
+```
+
+优先级：`AL_ARCHIVE_ROOT` 环境变量 → 已知候选探测（存在才算） → **返回 None**。
+**故意不给默认值**——「猜一个路径继续跑」正是 §206 事故的形态。
+
+**清理结果**：
+
+| 指标 | 清理前 | 清理后 |
+|---|---|---|
+| A 类（指向旧副本，代码里） | 12 处 / 11 文件 | **0 处** |
+| `check_paths.py` 存量 | 89 | **83**（收紧基线） |
+| 闸门 | FAIL（新增 4 个） | **PASS（新增 0）** |
+
+**改动的 11 个文件**（全部 `ast.parse` 通过）：
+
+```
+check_dup_curves.py / probe_looptime2.py / l2d_segtype_audit.py
+l2d_motion_fidelity_audit.py / l2d_segtype_confusion.py / ensure_servers.py
+l2d_const_audit_batch.py / vis_auto_l2d.py
+serve_live2d.py / ensure_server_l2d.py / paths.py
+```
+
+**语义修正（不只是换写法）**：`l2d_const_audit_batch.py` 的 `SRC_ROOT` 原本
+`os.environ.get("AL_ASSETS_ROOT", r"D:\Azur Lane Assets")` —— 但它是**源包**路径
+（`files/AssetBundles/live2d`），指向旧存档等于「从另一个仓库读源包」⇒ 已改为落 `P.ROOT`。
+
+**一次性工具归档**：`diag_migrate_paths{,2,3}.py` 把原始字符串当匹配模式存在源码里，
+必然被闸门判成「新增硬编码」。它们已用完 ⇒ 按项目规则归档进 `.diag/cleanup/`
+（md5 回读一致），从 `scripts/` 移除。可复用的盘点工具保留：
+`diag_paths_inventory.py`、`diag_show_a_class.py`、`diag_verify_paths_migration.py`。
+
+**剩余 83 个存量**：全部在 `scripts/diag/`，属 fork 带来的一次性探针、不在调用链上
+（`check_paths.py` 第 31-33 行已记载）。它们的硬编码多为 `C:\Program Files\...`（Chrome 路径），
+由 `paths.py` 的 `tool()` 统一兜底，风险低于「指向旧副本」那一类。

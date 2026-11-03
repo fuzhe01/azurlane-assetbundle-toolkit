@@ -58,12 +58,13 @@ import json
 import bisect
 import argparse
 import collections
+import paths as P  # noqa: E402  可移植化（§206）
 
 sys.stdout.reconfigure(encoding='utf-8')
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
 
-DEFAULT_OFFICIAL = r'D:\Azur Lane Assets\Output\Live2D'
+DEFAULT_OFFICIAL = os.path.join(P.ARCHIVE_OUT, 'Live2D') if P.ARCHIVE_OUT else None
 SEG_LEN = {0: 3, 1: 7, 2: 3, 3: 3}   # 类型码之后的数据长度
 
 # 🔴 容差必须按「官方 JSON 的序列化精度」定，不能按「我方 float32 精度」定。

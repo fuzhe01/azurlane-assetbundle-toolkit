@@ -18,6 +18,7 @@ import json
 import os
 import sys
 from collections import defaultdict
+import paths as P  # noqa: E402  可移植化（§206）
 
 sys.stdout.reconfigure(encoding='utf-8')
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -25,7 +26,7 @@ ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
 
 KEY = sys.argv[1] if len(sys.argv) > 1 else 'ougen_8'
 NEW = os.path.join(ROOT, 'Output', 'Live2D', KEY, 'motion')
-OLD = os.path.join(r'D:\Azur Lane Assets\Output\Live2D', KEY, 'motion')
+OLD = os.path.join(P.ARCHIVE_OUT, 'Live2D', KEY, 'motion') if P.ARCHIVE_OUT else None
 
 
 def is_const(segs):

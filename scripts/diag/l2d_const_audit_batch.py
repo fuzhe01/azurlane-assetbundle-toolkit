@@ -19,11 +19,17 @@ import os, sys, json, binascii
 import UnityPy
 from UnityPy import config
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+import paths as P  # noqa: E402  可移植化（§206）
+
 sys.stdout.reconfigure(encoding="utf-8")
 config.FALLBACK_UNITY_VERSION = "2022.3.62f3"
 
-SRC_ROOT = os.environ.get("AL_ASSETS_ROOT", r"D:\Azur Lane Assets") \
-    + r"\files\AssetBundles\live2d"
+# ⚠️ 2026-11-04：这里原为 `os.environ.get("AL_ASSETS_ROOT", r"D:\Azur Lane Assets")`，
+# 但 SRC_ROOT 指向的是**源包**（files/AssetBundles/live2d），应当落本仓库；
+# 指向旧存档只会让"从哪读源包"这条链悄悄接到另一个仓库（§206 事故同形）。
+SRC_ROOT = os.environ.get("AL_ASSETS_ROOT") or P.ROOT
+SRC_ROOT = os.path.join(SRC_ROOT, "files", "AssetBundles", "live2d")
 NEW_DIR = os.environ.get("NEW_DIR", os.path.join(".diag", "l2d_const_test"))
 OLD_DIR = os.environ.get("OLD_DIR", os.path.join("Output", "Live2D"))
 DEFAULT_MODELS = ["antu_2", "aersasi_2", "aersasi_3", "qiershazhi_2"]

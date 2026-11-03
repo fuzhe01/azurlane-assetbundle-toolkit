@@ -4,12 +4,13 @@
 import sys, os, json, time, base64, subprocess, urllib.request
 import websocket
 import chrome_tree        # 整树清理：atexit + profile 回读（见该模块 docstring）
+import paths as P  # noqa: E402  硬编码路径迁移（可移植化，§206）
 _HERE = os.path.dirname(os.path.abspath(__file__))
 for _p in (_HERE, os.path.join(_HERE, '..')):
     _p = os.path.abspath(_p)
     if _p not in sys.path: sys.path.insert(0, _p)
 
-root = r'D:\Azur Lane Assets'
+root = P.ARCHIVE
 OUT = os.path.join(root, '.diag', '_vis_auto_out.txt')
 CHROME = r'C:/Program Files/Google/Chrome/Application/chrome.exe'
 EDGE = r'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'

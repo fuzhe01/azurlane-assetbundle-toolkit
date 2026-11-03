@@ -2,8 +2,8 @@
 """diag_server_correct.py — 用**本仓库**的 Output 目录启动服务器并验证（只读）。
 
 事故（2026-11-03）：
-  `http://127.0.0.1:8777/` 实际 serving 的是 **`D:\Azur Lane Assets\Output\gallery_v2`**
-  （另一个副本），不是本仓库的 `D:\azurlane-assetbundle-toolkit\Output\gallery_v2`。
+  `http://127.0.0.1:8777/` 实际 serving 的是**旧存档**（`Azur Lane Assets`）的 `Output/gallery_v2`，
+  不是本仓库的 `Output/gallery_v2`。
   证据：`index.json` 服务器返回 925029 B，本地只有 2136 B；
         `costume_params.json` 服务器 404，本地 59358 B。
   ⇒ 本轮所有 CDP 取证都跑在错误产物上，结论需全部重测。
