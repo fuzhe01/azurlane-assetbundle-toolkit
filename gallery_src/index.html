@@ -2905,6 +2905,17 @@ async function renderLive2D(s, sk){
     /* ⚠️ 2026-11-03：`cm` 是 `contentBox()` 的**局部变量**（见该函数内 `const cm=im.coreModel`），
        本作用域没有它。之前在这里写 `cm.setParameterValueById(...)` ⇒ ReferenceError: cm is not defined，
        被 `catch(e){}` 吞掉 ⇒ 三层跟随完全不生效且无任何报错。改为每帧从 im.coreModel 现取。 */
+    /* 🔴 2026-11-03 时序修正：三层跟随必须在**所有其它写者之后**。
+       实测（`l2d_manual_param_pixel.py`）：手动设 ParamAngleX=-30/+30，
+       画面差异 **23.35%**；ParamBodyAngleX 32.84%；ParamEyeBallX 55.72%
+       —— 写入通路完全正常，四个参数都强烈影响画面。
+       所以「看不到跟随」只可能是**写入被后续写者覆盖**。
+
+       本文件里有 6 个 LOW(-25) ticker 在写参数（状态机/装扮/口型/gyro 等），
+       它们都排在 NORMAL 之后。跟随若用 NORMAL 就会先被写、再被 LOW 覆盖。
+       ⇒ 改用 **UTILITY(-50)**，排在所有 LOW 之后、render 之前，做最后一道写入。
+       （vendor 的 model.update 走 shared ticker 的 NORMAL，物理/动作都在其中，
+         UTILITY 是最后一个能改参数又不影响渲染的时机。） */
     app.ticker.add(()=>{ if(!OPT.eye) return;
       try{
         const core=(im&&im.coreModel)||null; if(!core) return;
@@ -2939,7 +2950,7 @@ async function renderLive2D(s, sk){
           }catch(e){}
         }
       }catch(e){ if(window.__l2LookErr!==String(e)){ window.__l2LookErr=String(e); console.warn('[l2d look]',e); } }
-    }, null, (PIXI.UPDATE_PRIORITY && PIXI.UPDATE_PRIORITY.LOW) || -25);
+    }, null, (PIXI.UPDATE_PRIORITY && PIXI.UPDATE_PRIORITY.UTILITY) || -50);
     /* 跟随的**第二写入点**：vendor 在 `model.update()` 之前 emit `beforeModelUpdate`，
        此时 loadParameters 还没跑。在这里再写一次，覆盖「存档值被别的代码改动」的情形。
        两处都写是刻意的（项目既有教训：单一写入点会被别的写者抢）。 */
@@ -3834,6 +3845,18 @@ async function renderLive2D(s, sk){
         }catch(e){ return null; }
       };
       try{ window.__l2CnOf=cnOf; }catch(e){}
+      /* 部件 ID → 官方中文名（来自 l2d_runtime_meta.json 的 parts 段）。
+         真源：CubismDisplayInfoPartName（109/264 模型、14500 条，如 Part225='口红 留下吻痕'）。 */
+      const partCnOf=(pid)=>{
+        try{
+          const M=window.__L2D_META||{};
+          const e=M[sk.key]||M[String(sk.key).toLowerCase()];
+          const pt=(e&&e.parts)||null;
+          const nm=pt&&pt[pid];
+          return (nm&&String(nm).trim()&&!/^[=\-]+$/.test(String(nm).trim()))?String(nm).trim():null;
+        }catch(e){ return null; }
+      };
+      try{ window.__l2PartCnOf=partCnOf; }catch(e){}
       /* 分区顺序（用户 2026-11-03 指定）：换装 / 互动区 / 部件 / 参数。
          ⚠️ 必须**按这个顺序创建**（mkSec 是 append，先建的在上面）。
          旧顺序是「参数」在最前（参数 582 条会把换装挤到看不见的地方）。 */
@@ -3917,8 +3940,11 @@ async function renderLive2D(s, sk){
               const vals=isTristate?[domOff,hi]:((it.vals&&it.vals.length)?it.vals:[lo,hi]);
               const r=document.createElement('div'); r.className='prow'; r.dataset.nm=it.id.toLowerCase();
               const n=document.createElement('span'); n.className='nm';
+              /* 🔴 2026-11-03：显示官方中文名（真源 CubismDisplayInfoParameterName），
+                 内部 ID 留在 title。用户报「换装参数仍是英文」。 */
+              const _cn=cnOf(it.id);
               n.title=it.id+(it.label?'（'+it.label+'）':'')+(isTristate?'　三态参数，只用默认档与最大档':'');
-              n.textContent=it.id;
+              n.textContent=(_cn&&_cn!==it.id)?_cn:it.id;
               const b=document.createElement('button'); b.style.width='auto'; b.style.padding='0 6px';
               const cur=()=>{ try{ return +core.getParameterValueById(it.id); }catch(e){ return lo; } };
               const paint=()=>{ b.textContent=String(cur()); };
@@ -4001,8 +4027,21 @@ async function renderLive2D(s, sk){
             const r=document.createElement('div'); r.className='prow';
             r.dataset.nm=it.drawable.toLowerCase();
             const n=document.createElement('span'); n.className='nm';
-            n.title=it.drawable+(it.registered?'（已登记）':'（未登记）')+(it.group?' → '+it.group:'');
-            n.textContent=it.drawable;
+            /* 🔴 2026-11-03：互动区显示中文名。
+               互动区自身（`TouchDrag17`）**没有**官方中文名 ——
+               真源 CubismDisplayInfoParameterName 里只有**参数**的中文名。
+               但互动区通常绑定一个参数（ShoseOff → 「脱鞋」），
+               所以用「它绑定的参数的中文名」作为显示名，找不到就退回区名。 */
+            const _bindP=(()=>{ try{
+              const rows2=(KEY2ROWS_CACHE[sk.key])||[];
+              const hit=rows2.find(x=>String(x.draw||'').toLowerCase()===String(it.drawable||'').toLowerCase() && x.param);
+              return hit?hit.param:null;
+            }catch(e){ return null; } })();
+            const _cnName=(_bindP&&cnOf(_bindP))||null;
+            n.title=it.drawable+(it.registered?'（已登记）':'（未登记）')
+                    +(it.group?' → '+it.group:'')
+                    +(_bindP?('　参数 '+_bindP+(_cnName?('（'+_cnName+'）'):'')):'');
+            n.textContent=(_cnName&&_cnName!==it.drawable)?(_cnName+'（'+it.drawable+'）'):it.drawable;
             if(!it.registered) n.style.opacity='0.55';
             const b=document.createElement('button'); b.style.width='auto'; b.style.padding='0 6px';
             const playable=!!(it.group && (mm.definitions[it.group]||[]).length);
@@ -4036,7 +4075,7 @@ async function renderLive2D(s, sk){
           _partLive++;
           const nm=idName(cids[i])||('Part'+i);
           gc.append(mkRow(nm, 0, 1, 1, ()=>core.getPartOpacityByIndex(i),
-                          x=>core.setPartOpacityByIndex(i,x)));
+                          x=>core.setPartOpacityByIndex(i,x), partCnOf(nm)));
         }
         gc.parentElement; /* 无操作，仅保持结构 */
         const h5=gc.previousElementSibling;
@@ -4044,7 +4083,7 @@ async function renderLive2D(s, sk){
       }catch(e){
         /* 拿不到 parentPartIndices 时退回原行为（全列），并显式说明，不静默降级 */
         for(let i=0;i<core.getPartCount();i++){ const nm=idName(cids[i])||('Part'+i);
-          gc.append(mkRow(nm, 0, 1, 1, ()=>core.getPartOpacityByIndex(i), x=>core.setPartOpacityByIndex(i,x))); }
+          gc.append(mkRow(nm, 0, 1, 1, ()=>core.getPartOpacityByIndex(i), x=>core.setPartOpacityByIndex(i,x), partCnOf(nm))); }
         const h5=gc.previousElementSibling;
         if(h5) h5.textContent='部件 '+core.getPartCount()+'（无法过滤空部件）';
       }
