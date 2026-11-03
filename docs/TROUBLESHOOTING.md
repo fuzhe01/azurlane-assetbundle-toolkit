@@ -10878,3 +10878,79 @@ ougen_8 实测（l2d_motion_dress_curves.py）：
 
 **5d 面板顺序**：用户要求改成「换装 / 互动区 / 部件 / 参数」。
 当前是「参数」在最前（第 3772 行 `mkSec('参数 N')` 先建）。
+
+## §191. 修复「动作播放时丝袜消失」：CONST_SKIP_PARAMS 改为动态判据（2026-11-03）
+
+### 根因（用户报告「动作前穿丝袜，动作播放时变光腿」）
+
+`extract_motions.py` 的 `CONST_SKIP_PARAMS` 只硬编码排除了 `KissShow` / `ButtHeart1`，
+于是**全部装扮参数都被定值曲线强制写成 0**：
+
+```
+ougen_8 实测（改动前）：
+  Stock1   45 个动作恒 0      Stock2   45      ShoseOff 46
+  Cloth1   45                 Cloth2   45      Cloth3   45
+  BondEyes 46                 BondMouth 46     ShowStar 20
+  ChestMoney 33               NeckMoney 33     MoveCamera 20
+一条曲线的实际内容：Segments=[0.0, 0.0, 0, 8.0, 0.0]   ← 0→8 秒恒为 0
+```
+
+### 判据（可证伪，见 `scripts/diag/l2d_dress_is_state.py`）
+
+**「玩家能点的互动参数」= 状态量**，其开/关由游戏代码决定，不能被动作的定值曲线写死。
+识别方式：`ship_l2d.json` 里 **`draw_able_name` 非空**（该参数绑定了互动区）。
+
+⚠️ **不能用 `parameter` 字段当判据** —— 姿势参数（`ParamAngleX`）也在里面，
+第一版用它把 `ParamAngleX` 误判成状态量（本轮实测踩到，已修正）。
+
+姿势参数（`ParamAngle*` / `ParamBodyAngle*` / `ParamEyeBall*` / `ParamNeck*` /
+`ParamMouth*` / `ParamBrow*` / `ParamCheek*`）**永不排除** —— 它们的定值就是
+各变体自己的构图，排除掉会让 idle9 的臀部特写退回全身像（§134 的教训）。
+
+### 实现
+
+```python
+CONST_SKIP_PARAMS = {'KissShow', 'ButtHeart1'}          # 静态名单
+POSTURE_PREFIXES = ('paramangle', 'parambodyangle', ...)  # 永不排除
+def load_interactive_params():   # 模型 → 互动绑定参数（draw_able_name 非空）
+...
+# build_motion(..., model_name=...) 里：
+_skip_dynamic = interactive_params_for(model_name)
+if _pid in CONST_SKIP_PARAMS or _pid in _skip_dynamic: skip
+```
+
+### 验证（ougen_8 单模型）
+
+**数据层零回退**（`l2d_motion_diff_verify.py`）：
+```
+删除曲线总数: 489
+  定值曲线（预期删除）: 489
+  姿势参数被删（不允许）: 0
+  真动画曲线被删（不允许）: 0
+  Meta 变化: 0
+被删的状态量参数（13 种）: BondEyes BondMouth ChestMoney Cloth1/2/3
+                           L2dPlusShowStar MoveCamera NeckMoney ShoseOff
+                           ShowStar Stock1 Stock2
+```
+idle 曲线数 582 → 567（少 15 = 13 装扮 + 2 原有状态量）。
+
+**产物复核**（`l2d_motion_recheck.py`）：状态量定值曲线 0 条，姿势量全部保留。
+
+### ⚠️ 一个必须记下的判据教训
+
+**打桩 `setParameterValueById` 抓不到 motion 的写入。**
+motion 直写 `_parameterValues` 数组，不走 setter ⇒ 打桩恒为 0 次，
+**两种产物（新旧）都报「保持住了」，判据没有区分力**。
+
+这不是第一次踩「判据选错」的坑。项目文档已反复强调：
+**验动效一律看内容（像素哈希），不看参数回读、不看状态标签。**
+若要严格 A/B，需用 `l2d_dress_pixel_ab.py`（像素哈希对照），它需要手动换产物。
+
+本轮**只做到数据层零回退 + 产物内容复核**，运行时像素级 A/B 尚未完成 ——
+换入全量产物后应补这一步。
+
+### 待办
+
+1. 其余 2 个模型（`yilishabai_6` / `qiershazhi_2`）也需重导（本轮只做了 `ougen_8`）
+2. 全量 264 模型重导需用户确认后执行
+3. 运行时像素级 A/B 未做

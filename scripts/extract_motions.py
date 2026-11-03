@@ -105,9 +105,89 @@ EMIT_CONST = os.environ.get("L2D_MOTION_EMIT_CONST", "1").strip().lower() not in
 # ⚠️ `Param144/Param163/Param352/Param494/Param500/Param91/Param97/ButtHeart2/BoobHeart`
 #    这些**不再排除**：它们在真源里没有任何表态，但实测是各变体的构图参数，
 #    必须全量导出，否则每个待机变体都会缺自己的形态。
+#
+# 🔴 2026-11-03 扩展（用户报告「动作前穿丝袜 → 动作播放时变光腿」）：
+#   静态名单只排除了 2 个参数，导致**全部装扮/状态参数**都被定值曲线强制写 0。
+#   实测 ougen_8：Stock1/2、ShoseOff、Cloth1/2/3、BondEyes、ShowStar 在
+#   46 个动作里**全部**是 `Segments=[0,0,0,8,0]`（0→8 秒恒为 0）。
+#
+#   判据（可证伪，见 scripts/diag/l2d_dress_is_state.py）：
+#     **「玩家能点的互动参数」= 状态量**，其开/关由游戏代码（listener_data / 点击）
+#     决定，绝不能由每个动作的定值曲线强制表态。
+#     识别方式：`ship_l2d.json` 里 `draw_able_name` 非空（该参数绑定了互动区）。
+#     ⚠️ 不能用 `parameter` 字段当判据 —— 姿势参数（ParamAngleX）也在里面，
+#        用它会把姿势量误判成状态量（本轮实测踩到）。
+#   ⇒ 排除集 = 静态名单 ∪ (本模型的互动绑定参数 − 姿势参数)。
+#     姿势参数（ParamAngle*/ParamBodyAngle*/ParamEyeBall* 等）的定值就是各变体的构图，
+#     必须保留，否则 idle9 的臀部特写会退回全身像（§134 的教训）。
 CONST_SKIP_PARAMS = {
     'KissShow', 'ButtHeart1',
 }
+
+# 姿势参数前缀：这些**永远不排除**（定值 = 该变体自己的构图）
+POSTURE_PREFIXES = (
+    'paramangle', 'parambodyangle', 'parameyeball', 'paramneck',
+    'parammouth', 'parambrow', 'paramcheek', 'paramhit',
+)
+
+
+def is_posture_param(pid):
+    low = (pid or '').lower()
+    return any(low.startswith(p) for p in POSTURE_PREFIXES)
+
+
+def load_interactive_params():
+    """模型 → 玩家可点的互动参数集合（ship_l2d.json 的 draw_able_name 非空）。
+
+    这些是**状态量**：开/关由游戏代码决定，不能被动作的定值曲线写死。
+    缺 ship_l2d.json 时返回空 dict（不阻断导出，只是退回旧的静态名单）。
+    """
+    import json as _json
+    p = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..',
+                     'inputs', 'azdata', 'ship_l2d.json')
+    skinp = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..',
+                         'inputs', 'azdata', 'ship_skin_template.json')
+    if not (os.path.isfile(p) and os.path.isfile(skinp)):
+        return {}
+    try:
+        with open(p, encoding='utf-8') as f:
+            l2d = _json.load(f)
+        with open(skinp, encoding='utf-8') as f:
+            skin = _json.load(f)
+    except Exception:
+        return {}
+
+    def paint(sid):
+        v = skin.get(str(sid)) or {}
+        return v.get('painting') or ''
+
+    out = {}
+    for row in l2d.values():
+        if not isinstance(row, dict):
+            continue
+        prm = row.get('parameter')
+        if not prm or prm in ('empty', ''):
+            continue
+        if not (row.get('draw_able_name') or ''):
+            continue
+        m = paint(row.get('ship_skin_id'))
+        if not m:
+            continue
+        if is_posture_param(prm):
+            continue
+        out.setdefault(m.lower(), set()).add(prm)
+    return out
+
+
+_INTERACTIVE = None
+
+
+def interactive_params_for(model_name):
+    """取某模型的互动参数集合（惰性加载一次）。"""
+    global _INTERACTIVE
+    if _INTERACTIVE is None:
+        _INTERACTIVE = load_interactive_params()
+    return _INTERACTIVE.get((model_name or '').lower(), set())
 # 段类型还原（2026-10-24 判据定稿）：把真阶梯写成 Cubism type=2、真直线写成 type=0，
 # 其余**一律 Bezier**（含官方原本写成 Linear 的 smoothstep 段——贝塞尔表达与之逐点等价）。
 #   判据（相对容差，见下方 SEG_TOL）：用段内三次多项式系数 A/B/C 判「段内有无变化」，
@@ -275,7 +355,7 @@ def parse_streamed_clip(streamed_clip):
     return frames
 
 
-def build_motion(clip, targets, verbose=False, const_info=None):
+def build_motion(clip, targets, verbose=False, const_info=None, model_name=None):
     """AnimationClip → motion3.json dict；解不出任何曲线返回 None（调用方必须报错）。
 
     const_info = (起始下标, 定值列表)：m_ConstantClip 里的「整段保持定值」曲线。
@@ -469,6 +549,8 @@ def build_motion(clip, targets, verbose=False, const_info=None):
     # 定值曲线：整段保持该 clip 指定的值（1 段线性 = 2 点），让参数在切换动作时回到静止位
     n_const = 0
     n_const_skip = 0
+    # 本模型的「玩家可点互动参数」= 状态量，定值曲线一律跳过（2026-11-03，见 CONST_SKIP_PARAMS 注释）
+    _skip_dynamic = interactive_params_for(model_name) if model_name else set()
     if EMIT_CONST and const_info and duration > 0:
         ci, cvals = const_info
         for k, val in enumerate(cvals):
@@ -481,7 +563,10 @@ def build_motion(clip, targets, verbose=False, const_info=None):
             # 它们按「本动作是否明确写了它」由 state_set_by_group 管理，
             # 写死成本 clip 的定值会让每个动作都强制表态，跨状态保留失效。
             # 实测反例：idle 的定值里 KissShow=0 ⇒ 回默认待机就把唇印擦掉了。
-            if pid.replace('Parameters/', '') in CONST_SKIP_PARAMS:
+            # 🔴 2026-11-03：除静态名单外，**本模型的互动绑定参数**（玩家能点的）
+            # 也一律不写定值 —— 否则「动作前穿丝袜 → 播动作变光腿」。
+            _pid = pid.replace('Parameters/', '')
+            if _pid in CONST_SKIP_PARAMS or _pid in _skip_dynamic:
                 n_const_skip += 1
                 continue
             curves.append({"Target": target, "Id": pid,
@@ -571,7 +656,8 @@ def process_model(model_name, verbose=False):
             except Exception:
                 pass
         try:
-            motion = build_motion(clip, targets, verbose=verbose, const_info=const_info)
+            motion = build_motion(clip, targets, verbose=verbose, const_info=const_info,
+                                  model_name=model_name)
         except Exception as e:
             motion = None
             detail = f"{type(e).__name__}: {e}"
