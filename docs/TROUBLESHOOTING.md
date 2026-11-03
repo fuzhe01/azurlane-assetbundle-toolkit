@@ -11329,3 +11329,85 @@ op194=1 op195=1 op612=1     ← 三件全可见
 pins={Param352: 1}
 ```
 ✅ 穿鞋时第二只鞋自动出现。
+
+## §200. 丝袜真相定稿：部件索引映射错了两轮 + 真因是 Param500 隐藏全丝袜（2026-11-03 第 6 轮）
+
+### 一、先纠正一个**贯穿两轮的错误**：部件索引映射
+
+`l2d_param_step_scan.py` / `l2d_find_part_driver.py` 用 `Part{parent[i]}` 去查部件中文名，
+这假定 `core._partIds[n] === 'Part'+n`。**实测是错的**：
+```
+core._partIds[0] = 'Part406'    ← 不是 'Part0'！
+前 12 个: Part406, Part168, Part182, Part134, Part151, Part156, Part176, Part167, ...
+```
+⇒ §198 里「Param500 影响左手臂/体后发/腿环」的结论**全部作废** —— 那是错误映射的产物。
+**正确做法**：`core._partIds[parent[i]]` 取真实名字（`l2d_stock_drives.py` 已修正）。
+
+### 二、丝袜真相（用正确映射实测）
+
+```
+Stock1【屁股丝袜on】=1:
+  Part42  左腿     drawable196  op 0→1
+  Part96  新的腿    drawable561  op 0→1
+  Part136 丝袜大腿   drawable562  op 0→1   ← 丝袜大腿出现
+  Part164 裸足     drawable604  op 1→0
+
+Stock2【全丝袜off】=1  ← 注意名字：这是「**脱掉**全丝袜」！
+  Part42  左腿     drawable361  op 1→0
+  Part40  右腿     drawable461  op 1→0
+  Part96  新的腿    drawable566  op 1→0
+  Part137 全光腿    drawable569  op 0→1   ← 光腿出现（脱掉后的正确表现）
+
+Param500【丝袜避让】=1:
+  Part264 全丝袜   drawable733  op 1→0   ← **隐藏全丝袜**
+  Part268 脱鞋     drawable737  op 1→0
+```
+
+### 三、用户报告的「touch_drag1/2/3 播不穿丝袜的动画」= 真因
+
+`touch_drag1/2/3` 的定值曲线把 `Param500` 写成 **1**
+⇒ 它隐藏了 `Part264 全丝袜`（drawable733）
+⇒ **玩家穿着的全丝袜被动作隐藏** = 用户看到「播不穿丝袜的动画」。
+
+**这确实是 bug**（用户判断正确），不是「源模型设计」——§198 那句结论作废。
+
+### 四、修法：`COSTUME_FOLLOW`（跟随式联动）
+
+**为什么不能用 `COSTUME_LINK`**：它的语义是「主参数开档 ⇒ 子参数补 0」，
+而 `Stock2`【全丝袜**off**】开档=1 是「脱掉」，方向正好相反
+（实测配上去之后 `pins.Param500=1`，照样隐藏丝袜 —— 我第一次就是这么配错的）。
+
+**新增机制**（语义无歧义）：
+```js
+const COSTUME_FOLLOW = { 'ougen_8': { Param500: 'Stock2' } };   // 子参数 = 源参数的当前值
+```
+- `Stock2=0`（没脱）⇒ `Param500=0` ⇒ 全丝袜可见 ✅
+- `Stock2=1`（已脱）⇒ `Param500=1` ⇒ 避让（此时丝袜本就该不可见）
+
+每帧在 `stateTick` 里先同步 follow，再重申 pins（并写 `_savedParameters`），
+初始进模型时也同步一次。
+
+### 五、实测验证（`l2d_silk_keep_probe.py`）
+
+```
+阶段        Stock2  Param500  d733(全丝袜)  d569(全光腿)  d562(丝袜大腿)  动作
+初始           0        0          1            0            1        login
+播drag1 t0..t4 0        0          1            0            1        touch_drag1
+播drag1 t5..t7 0        0          1            0            0        idle
+播完后         0        0          1            0            0        idle
+pins = {Param352: 1, Param500: 0}
+```
+✅ **播放期间全丝袜始终可见（min=1）**。
+阴性对照：手动设 `Param500=1` → d733 由 1 变 0（判据有区分力）。
+
+⚠️ 探针第一版「先点 Stock2 再验证」是错的 ——
+点 Stock2 = 脱掉丝袜，d733 隐藏是**正确行为**，被我误判成失败。已改。
+
+### 六、另：`Param102【丝袜切换】` 实测**完全无效**
+
+`l2d_param_step_scan.py` 扫它全部 21 个档位（-10..10），
+**每个档位都是 0 件变化**（opacity 与顶点都不动）。
+⇒ §198 里「单独改它画面差异 28.39%」是**噪声假绿**（那次没停 ticker，
+   两次截图之间的呼吸/物理造成了差异）。
+
+**方法论教训**：验证单参数效果**必须停 ticker**，否则动画噪声会伪装成参数效果。
