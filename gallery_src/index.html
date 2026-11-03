@@ -2749,7 +2749,25 @@ async function renderLive2D(s, sk){
       try{ const r=app.view.getBoundingClientRect();
         eyeT.x=Math.max(-1,Math.min(1,(e.clientX-r.left-r.width/2)/(r.width/2)));
         eyeT.y=Math.max(-1,Math.min(1,(e.clientY-r.top-r.height/2)/(r.height/2))); }catch(err){} });
-    wrap.addEventListener('pointerleave', ()=>{ eyeT.x=0; eyeT.y=0; });
+    wrap.addEventListener('pointermove', e=>{ if(!OPT.eye) return;
+      try{ const r=app.view.getBoundingClientRect();
+        eyeT.x=Math.max(-1,Math.min(1,(e.clientX-r.left-r.width/2)/(r.width/2)));
+        eyeT.y=Math.max(-1,Math.min(1,(e.clientY-r.top-r.height/2)/(r.height/2))); }catch(err){} });
+    /* 🔴 2026-11-03：**指针离开画布时保持最后位置，不归零**（用户报告修正）。
+       原实现这里是 `eyeT.x=0; eyeT.y=0;` —— 于是鼠标一移出画布，角色头/身/眼
+       就**瞬间弹回正位**（用户看到的「直接闪回初始位置」）。
+
+       真源依据（vendor `FocusController`，`pixi-live2d-display-cubism4-patched.js`）：
+         `focus(x,y)` 只改 `targetX/targetY`；`update(dt)` 让 `x/y` **平滑逼近** target。
+         **没有输入时 target 不变** ⇒ 参数**保持最后值**，不会自发归零。
+       这与触屏语义一致：游戏里手指离开屏幕，角色不会突然回正
+       （用户判据：「原游戏中当手指离开屏幕时的状态应该和鼠标移动到画面外的状态一致」）。
+
+       ⇒ 所以「鼠标移出画布」应当**等价于「手指离开屏幕」= 保持**。
+       想回正的用户可以关掉「鼠标跟随」开关（那里仍会归零，见 OPT 切换逻辑）。
+       ⚠️ 不要在这里加"缓慢回正"：那会与 vendor 的保持语义不符，
+          且会让「移到边缘看细节」变得不稳定。 */
+    try{ window.__l2LookLeaveBehavior='hold'; }catch(e){}
     /* 该模型的三层跟随表：来自 l2d_runtime_meta.json 的 look 段，缺失则用默认表。
        look 段在模型加载时异步到达 ⇒ 每次写之前现取（便宜，6 条），不做缓存。 */
     const lookTable=()=>{
@@ -5969,10 +5987,20 @@ paintTheme();
       OPT[k]=!OPT[k]; saveOpt(); paintOpt();
       if(k==='voice' && !OPT.voice) stopSkinVoice();   // 关掉就把手上正在播的那条停掉，别"关了还有声"
       if(k==='lines' && !OPT.lines) hideSub();
-      if(k==='eye' && !OPT.eye){                       // 关跟随 → 视线回正（不留在最后一次鼠标位置）
+      if(k==='eye' && !OPT.eye){                       // 关跟随 → 三层全部回正
+        /* 🔴 2026-11-03：既然「指针离开画布」改为**保持**（对齐触屏语义），
+           这里就是用户**唯一**的回正手段，必须把**三层**都归零，
+           不能只归零眼球（旧实现漏了头/身，会出现"关了开关头还是歪的"）。 */
         try{ const m=l2State&&l2State.app&&l2State.app.stage.children[0];
           if(m){ const c=m.internalModel.coreModel;
-            c.setParameterValueById('ParamEyeBallX', 0); c.setParameterValueById('ParamEyeBallY', 0); } }catch(e){}
+            for(const p of ['ParamEyeBallX','ParamEyeBallY','ParamAngleX','ParamAngleY',
+                            'ParamBodyAngleX','ParamBodyAngleY']){
+              try{ c.setParameterValueById(p, 0);
+                   const ix=c.getParameterIndex(p);
+                   if(ix>=0&&c._savedParameters&&ix<c._savedParameters.length) c._savedParameters[ix]=0;
+              }catch(e){}
+            } } }catch(e){}
+        try{ if(window.__eyeT){ window.__eyeT.x=0; window.__eyeT.y=0; } }catch(e){}
       }
       if(tab==='voice') renderVoice();                 // 台词列要随开关显隐，重画一次
     };

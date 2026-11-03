@@ -11411,3 +11411,54 @@ pins = {Param352: 1, Param500: 0}
    两次截图之间的呼吸/物理造成了差异）。
 
 **方法论教训**：验证单参数效果**必须停 ticker**，否则动画噪声会伪装成参数效果。
+
+## §201. 鼠标移出画布「闪回」修正：对齐触屏语义（保持）（2026-11-03 第 6 轮）
+
+### 用户报告
+
+「当鼠标移动到画面外时，三层跟随直接消失，角色的三层跟随部位直接闪回初始位置。
+游戏（手机游戏）里应该有对应设置，原游戏中当手指离开屏幕时的状态
+应该和鼠标移动到画面外的状态一致。」
+
+### 真源依据（vendor 源码）
+
+`pixi-live2d-display-cubism4-patched.js` 的 `FocusController`：
+```js
+focus(x, y, instant=false) { this.targetX=clamp(x,-1,1); this.targetY=...; }
+update(dt) { const dx=this.targetX-this.x; ... 平滑逼近 ... }
+```
+- `focus()` 只改 `targetX/targetY`
+- `update()` 让 `x/y` **平滑逼近** target
+- **没有输入时 target 不变** ⇒ 参数**保持最后值**，不会自发归零
+
+⇒ 官方的语义就是「**保持**」。这与触屏一致：手指离开屏幕，角色不会突然回正。
+
+### 修法
+
+**① 移除 `pointerleave` 的归零**
+```js
+// 修正前（鼠标思维）
+wrap.addEventListener('pointerleave', ()=>{ eyeT.x=0; eyeT.y=0; });
+// 修正后：什么都不做（保持最后位置），并留一个行为标记供探针读取
+try{ window.__l2LookLeaveBehavior='hold'; }catch(e){}
+```
+
+**② 关闭「鼠标跟随」开关时必须归零三层**
+既然「移出画布」改为保持，关开关就是用户**唯一**的回正手段。
+旧实现只归零了 `ParamEyeBallX/Y`，漏了头/身 ⇒ 会出现「关了开关头还是歪的」。
+现在六参数一起归零（并同步 `_savedParameters`），同时 `eyeT` 也置 0。
+
+### 实测（`l2d_look_leave_probe.py`）
+
+```
+① 鼠标在画布右上:  ParamAngleX=24 AngleY=24 BodyX=8 BodyY=8 EyeX=0.8 EyeY=0.8
+② 鼠标移出画布:    完全相同（**保持，不闪回**）          ← 用户要的行为
+③ 关闭跟随开关:    EyeX=0 EyeY=0（跟随贡献消失）
+                  ParamAngleX=8.39 AngleY=-7.4 来自**动作/呼吸曲线**，属原有行为
+```
+
+### 方法论意义（用户问「怎么保证细节正确」的一例）
+
+这是**输入语义不一致**的典型：鼠标有 `pointerleave` 事件、触屏没有。
+把鼠标映射成触摸时，**必须按触摸的语义重写**，不能把鼠标的习惯（离开就归零）带进来。
+⇒ 凡是「用鼠标模拟触摸」的地方，都要问一句：游戏里触摸结束/取消时是什么状态？
