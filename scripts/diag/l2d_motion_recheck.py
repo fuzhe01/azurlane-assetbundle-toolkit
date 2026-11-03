@@ -61,7 +61,13 @@ def main():
             print(f"{pid:<18}{'—':>10}{'—':>10}   无曲线")
             continue
         exp = "应为 0（状态量已排除）" if pid in STATE else "应保留（姿势量）"
-        ok = (s["const"] == 0) if pid in STATE else (s["const"] > 0)
+        # ⚠️ 姿势参数的判据是「**有曲线**」，不是「有定值曲线」。
+        #    有的模型用动画曲线驱动角度（如 yilishabai_6 有 14 条非定值曲线、0 条定值），
+        #    这完全正常。第一版要求「定值>0」会把它误判成缺陷。
+        if pid in STATE:
+            ok = (s["const"] == 0)
+        else:
+            ok = (s["const"] + s["nonconst"]) > 0
         flag = "✅" if ok else "❌"
         if not ok:
             bad.append(pid)
