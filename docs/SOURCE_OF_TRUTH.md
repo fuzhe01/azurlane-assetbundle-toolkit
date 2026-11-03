@@ -89,11 +89,57 @@
 
 ### D. 运行时（vendor + 页面）
 
+#### D-0. ★**索引空间审计结论**（2026-11-03，`l2d_index_audit.py` / `l2d_savedparams_order.py`）
+
+**所有索引空间都「不满足 `ids[i] == 'Prefix'+i`」**：
+```
+partSeq   2/310 一致（0.7%）  ← _partIds[0]='Part406'
+paramSeq  4/582 一致（0.7%）  ← _parameterIds[0]='Param494'
+```
+
+**但反函数是完全一致的**（抽查 200 个，0 处不一致）：
+```
+getParameterIndex(_parameterIds[i]) === i   ✅
+getPartIndex(_partIds[i]) === i             ✅
+```
+⇒ **结论：`ids[]` 的顺序是「任意」的，但「名字 ↔ 下标」双向映射可靠。**
+  **正确写法永远是「名字 → 反查下标」，绝不能用下标猜名字。**
+
+**`_savedParameters` 同序性（最关键）**：
+```
+6/6 通过：设唯一值后，saved[getParameterIndex(name)] 才是变的那个槽位
+```
+⇒ **`_savedParameters[getParameterIndex(p)] = v` 是正确的**。
+⚠️ **探针陷阱**：`coreModel.update()` **不触发** `saveParameters()`
+   （后者在 vendor `internalModel.update()` 里）⇒ 验证存档必须**显式调** `core.saveParameters()`，
+   否则存档永远不变，会得出「不同序」的**假阴性**（我踩过一次）。
+
+**`parentPartIndices` 值域**：`[6, 309]`，**无负数、无 0**
+（历史注释说「-1 表示无父部件」，本模型未出现；但代码仍应判 `>=0` 保底）。
+
+#### D-1. `Groups`（分组信息）**在游戏数据里不存在**
+
+| 检查 | 结果 |
+|---|---|
+| 源包 TextAsset | **只有 `physics3` 一个**，**没有 model3.json** |
+| `CubismModel` 组件字段 | 只有 `_moc`，**无 Group 字段** |
+| moc3 里的参数组/部件组 section（23–26） | **不存在** |
+| moc3 字符串池 `EyeBlink` / `LipSync` / `Group` | **0 次** |
+| moc3 字符串池 `AngleX` | 2 次，但都是 **`ParamAngleX` 的子串**（`l2d_moc3_group_context.py` 已定位） |
+
+⇒ **游戏数据不含分组**。当前产物的 5 个 Groups 是：
+- `AngleX/Y/Z`：`reconstruct_live2d.py` **硬编码**
+- `EyeBlink` / `LipSync`：`fix_model3.py` **硬编码**
+
+这 5 组是 **Cubism 通用约定**（不依赖模型），所以硬编码**是正确的做法**，不是缺陷。
+⚠️ 若要「真源驱动」，唯一可能来源是**游戏代码**（il2cpp），不在资产里。
+
 | 数据 | 位置 | 语义 | 验证 |
 |---|---|---|---|
-| `core._partIds[n]` | 运行时 | **`_partIds[0]='Part406'`，≠ `Part0`** | `l2d_stock_drives.py` |
-| 部件名取法 | — | **必须 `core._partIds[parentPartIndices[i]]`** | 同上 |
-| `core._savedParameters[ix]` | 运行时 | `loadParameters()` 每帧从此**复原** ⇒ 只写当前值等于白写 | `l2d_look_savedparams.py` |
+| `core._partIds[n]` | 运行时 | **`_partIds[0]='Part406'`，≠ `Part0`**（0.7% 顺序率） | `l2d_index_audit.py` |
+| 部件名取法 | — | **必须 `core._partIds[parentPartIndices[i]]`**（空值无 0/负数，但仍判 `>=0`） | 同上 |
+| `core._savedParameters[ix]` | 运行时 | `loadParameters()` 每帧从此**复原** ⇒ 只写当前值等于白写；**同序 6/6 成立** | `l2d_savedparams_order.py` |
+| `saveParameters()` 触发点 | vendor | **`coreModel.update()` 不触发**，只有 `internalModel.update()` 会调 | 同上 |
 | `FocusController.focus/update` | vendor | **无输入时 target 不变 ⇒ 参数保持**（触屏语义） | `l2d_look_leave_probe.py` |
 | `Cubism4InternalModel.update()` 顺序 | vendor | `motionManager.update` → `saveParameters` → `eyeBlink` → `updateFocus` → `breath` → `physics` → `pose` → `beforeModelUpdate` → `model.update` → `loadParameters` | `read_update_order.py` |
 | `UpdatePriority` | PIXI | NORMAL(0) → INTERACTION(50) → HIGH(25) → LOW(-25) → UTILITY(-50)，**数值大的先跑** | `l2d_look_clean_ab.py` |
