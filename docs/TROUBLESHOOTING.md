@@ -10292,3 +10292,93 @@ DampingTime: 0.3 / inDrag` —— **物理拖拽参数，与"播动作"无关**�
 `scripts/diag/interact_verify.py`（`k is not defined`：`for` 块内 `const k` 被块外
 `key:k` 引用，模型加载超时抛错被误读成探针崩，改用块外可见的 `sk`）。
 相关 §18/§26/§130/§131、WF-16。
+
+## §183. Live2D「完美还原」还缺什么 —— 三层字段审计 + Unity 类盘点（2026-11-03）
+
+**问题**：有真源配置表 + 状态机单一执行器，画面仍与游戏有差异。用户问「是否还有其它还原所需数据没被提取」。
+
+**方法**：分三层独立取证，不靠猜。
+1. **真源层**：`ship_l2d.json` 35 个字段逐字段统计非默认行数（`scripts/diag/l2d_field_gap_audit.py`）。
+2. **产物层**：`Output/gallery_v2/ship_l2d_map.json` 条目键是否承载。
+3. **Unity 类层**：枚举源包全部 MonoBehaviour 类名（MonoScript 的 `m_ClassName` 是权威），
+   对照项目已读类（`scripts/diag/l2d_unity_class_audit.py`）。
+
+### 一、已被否证的三个「怀疑」（别再重查）
+
+| 怀疑 | 实测结论 | 判据 |
+|---|---|---|
+| physics3 的 Inputs/Outputs 读出来是空（旧待办 §6.33③ 头号嫌疑） | **假**。ougen_8 的 physics3 完整：34 组 / 63 Input / 79 Output，`PhysicsDictionary` 34 个具名组 | `l2d_physics_probe.py` |
+| 物理没在运行时生效（花瓣不动的原因） | **假**。运行时存在 `im.physics`（ctor=`CubismPhysics`），注入 `ParamAngleZ=30` 后 **20 个 Output 参数变化**（Param57 Δ=0.0072 等） | 同上，三层判据全绿 |
+| `CubismPartColorsEditor`（310 个/模型）携带逐部件颜色 | **假**。310/310 全部 `_isOverwritten*=0`，multiply=(1,1,1,1)、screen=(0,0,0,0)，无额外数据 | `l2d_unread_class_dump.py` |
+
+⚠️ 旧待办 §6.33③ 那句「physics3 绑定读不出」应改为「读法错误」，不是资产缺口。
+
+### 二、真源字段缺口（19 个字段有数据、未完整落地）
+
+`build_ship_l2d_map.py` 已补 10 个字段（mode/smooth/revert/revert_smooth/revert_idle_index/
+revert_action_index/ignore_action/ignore_react/limit_time/start_value），但下列仍缺：
+
+| 字段 | 真源行数 | 缺口 | 语义（已实测） |
+|---|---|---|---|
+| `parts_data` | 98 | L2+L3 全无 | `{"parts":[0,1],"type":2}` —— **部件组**，一个交互同时驱动多个 part |
+| `react_pos_x/y` | 66/37 | L2+L3 全无 | 反应位置偏移（如 `ParamDragX1` rx=5），决定点击后角色往哪边反应 |
+| `drag_direct` | 273 | L2+L3 全无 | 0=双向 / 1=仅X / 2=仅Y，拖拽方向约束 |
+| `range_abs` | 2200 | L2+L3 全无 | 1=绝对值域 / 0=相对，影响拖动映射 |
+| `gyro` / `gyro_x/y` | 14 / 6+6 | L2+L3 全无 | 陀螺仪参数（`BGX`/`BGY`/`touchX`/`touchY`），移动端重力感应；**网页端无对应输入源，可判定为不可还原项** |
+| `shop_action` | 91 | L2+L3 全无 | 商店/展示台专用动作，非看板场景 |
+| `offset_circle` | 1 | L2+L3 全无 | 单条，`{"pos":[4.95,3.4,0],"start":0}` |
+| `save_parameter` | 5 | L2+L3 全无 | 5 条 `-1`，持久化开关 |
+| `ignore_react` | 2371 | L3 未消费 | 产物有、前端不读 |
+| `limit_time` | 1974 | L3 未消费 | 产物有、前端不读（点击冷却） |
+| `revert_idle_index` / `revert_action_index` | 89 / 31 | L3 未消费 | 产物有、前端不读 |
+
+### 三、Unity 类层：20 个 Cubism 类，15 个未读
+
+```
+❌ Live2dChar          1 个/模型  ← DragRateX=5.0 DragRateY=3.0 DampingTime=0.3 ResponseClick=1
+❌ CubismLookParameter 6 个/模型  ← Axis + Factor（头30/身10/眼1）
+❌ CubismMouthController + CubismCriSrcMouthInput  ← 口型：AtomSourceName='CRIWARE/cv' Gain=4.0
+❌ CubismPartColorsEditor / CubismParameter / CubismPart / CubismDrawable / CubismRenderer
+   ← 经实测均为空壳或默认值，不含额外还原数据（见上表「已否证」）
+```
+
+**`Live2dChar` 全库扫描（264 模型）**：
+- `DragRateX=5.0`、`DragRateY=3.0`、`ResponseClick=1`、`reactPos=(0,0,0)` —— **264/264 全同**，是全局常量
+- `DampingTime` —— **258 个 =0.3，6 个 =0.15** ⇒ 唯一的逐模型差异
+
+**`CubismLookParameter` 全库同构（3 个样本一致）**：
+```
+ParamAngleX     Axis=X  Factor=30   ← 头部左右
+ParamAngleY     Axis=Y  Factor=30   ← 头部上下
+ParamBodyAngleX Axis=X  Factor=10   ← 身体左右
+ParamBodyAngleY Axis=Y  Factor=10   ← 身体上下
+ParamEyeBallX   Axis=X  Factor=1    ← 眼球左右
+ParamEyeBallY   Axis=Y  Factor=1    ← 眼球上下
+```
+
+### 四、最可能造成「和游戏不一样」的三处（按影响排序）
+
+**① 鼠标跟随只做了眼球，缺头和身体（影响最大、最容易察觉）**
+前端 `gallery_src/index.html:2596` 只写 `ParamEyeBallX/Y`。
+游戏真源是三层联动，幅度比 30:10:1 —— 只写眼球 = 转头动作完全缺失。
+落地：按 `CubismLookParameter` 的 Axis/Factor 驱动三个参数组（值域需乘各自的 min/max）。
+
+**② 拖拽手感用默认值，没用 `Live2dChar` 的真源**
+`DragRateX=5.0 / DragRateY=3.0 / DampingTime=0.3`（6 个模型是 0.15）。
+这是「拖动画面跟手程度」和「松手回弹速度」，前端目前没有对应实现。
+
+**③ 口型没有接 CRIWARE 音频**
+`CubismCriSrcMouthInput` 写明 `AtomSourceName='CRIWARE/cv'`、`Gain=4.0`、`SampleChannel=0`。
+即游戏用语音音量实时驱动 `MouthOpening`。项目已有 CV 语音文件，但没做音量→口型。
+
+### 五、方法论教训
+
+1. **「文件在盘上」≠「运行时在算」≠「数据是对的」**——三者要分别验证：
+   文件大小/字段数（静态）→ 运行时对象存在（探针）→ 阶跃输入有响应（因果）。
+   本轮 physics 三项全绿，才敢排除它。
+2. **旧待办里的「头号嫌疑」也可能是错的**。§6.33③ 说 physics3 读不出，
+   实测是读法问题。接手时先复核嫌疑，别顺着错误前提往下修。
+3. **字段审计要分三层**（真源 → 产物 → 消费）。只看真源会漏「产物有但前端不读」，
+   只看前端会漏「真源有但根本没导出」。
+4. **全局常量 vs 逐模型数据要分清**：`DragRateX` 264/264 相同 ⇒ 写死即可；
+   `DampingTime` 6/264 不同 ⇒ 必须逐模型读。用「取值种数」判，不要看单样本。
