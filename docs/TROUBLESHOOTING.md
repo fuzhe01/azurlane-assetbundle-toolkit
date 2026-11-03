@@ -10699,3 +10699,82 @@ yilishabai_6（4 条 gyro 参数）：
 ⇒ 六项功能在**这 2 个模型上逐项实测通过**，但**未在全库 264 模型上跑回归**。
 换入全量产物后需要重跑：
 `extract_l2d_runtime_meta.py` → `build_ship_l2d_map.py` → `build_costume_params.py` → `build_gallery_index.py`
+
+## §189. A 档字段真正接入 + parts_data 语义翻盘（2026-11-03 第 2 轮）
+
+### 一、上一轮的缺口
+
+§188 把 A 档字段**导出到了产物**，但前端**一行都没读**（`grep parts_data|react_pos` 在
+`index.html` 里 0 命中）。「导出」≠「接入」，本轮补齐。
+
+### 二、`react_pos` 语义判定（103 行）
+
+四条候选逐条证伪（`scripts/diag/l2d_reactpos_semantics.py`）：
+
+| 假设 | 判据 | 结果 |
+|---|---|---|
+| H1 跟随增益（同 look.Factor） | 与 Factor 逐值比对 | ❌ 8 等 / **23 不等** ⇒ 排除 |
+| H2 点击反应目标值 | 是否落在 range 内 | ✅ **77/103 在 range 内**，`val/span` 中位 0.4、众数 **0.5** |
+| H3 画布坐标 | 值量级 | ❌ 范围 -42~144，远小于画布数百 ⇒ 排除 |
+| H4 拖动灵敏度 | 与 offset 同现 | ❌ **0/103** ⇒ 排除 |
+
+**结论：`react_pos` = 点击后该参数要移动到的目标值**（一次反应的幅度）。
+26 个超出 range 的值由 coreModel 自行夹紧，反证它是「目标值」而非「增量」。
+
+**落地**：`fireReactPos()` —— 点击时把参数 tween 到 react_pos 值，
+停留 180ms 后回弹到点击前的值。**只在点击后短暂占用**，不常驻
+（常驻会和三层跟随抢 ParamAngleX/Y）。
+
+实测（ougen_8 / ParamAngleX，目标 10）：
+```
+before=0 → midPeak=6.638 → after=0，activeLeft=0（已清理）
+```
+
+### 三、`parts_data` 语义翻盘（重要，避免下轮重犯）
+
+**第一版判错了**：按「parts 长度 >1」判成「多部件联动」。
+真判据（`scripts/diag/l2d_partsdata_verify.py`）三条硬证据推翻它：
+
+| 判据 | 数据 | 含义 |
+|---|---|---|
+| 值是否落在 range 内 | **320/320 = 100% 在内** | 部件索引不该受参数 range 约束 |
+| 首尾是否等于 range 端点 | **88/98 = 89.8%** | 档位序列的典型特征 |
+| 是否存在非整数 | **26/320 = 8.1%**（2.4 / 6.6 / 7.5） | **部件序号不可能是小数** |
+
+**结论：`parts_data.parts` = 参数档位序列**（点一次前进一格，越界回 0）。
+与 `relation.map.values` 同族但**从不同时出现**（实测同现 0 行），是两条独立推进路径。
+
+**落地**：`firePartStep()` —— 与 `fireClickMany` 共用 `setParamSmooth`，
+档位序列来自 `parts_data.parts`。
+
+实测（qiershazhi_2 / touch_drag1，序列 `[0,1]`）：
+```
+写入 [0, 0.0009, 0.022, ..., 0.9924, 1]  ← 平滑推进，终点精确命中档位 1
+阴性对照 TouchDrag11（无序列）：0 条，未误伤
+```
+
+### 四、批量改路径时踩的坑（`fix_diag_probe_imports.py`）
+
+把硬编码 chrome 路径换成 `paths.CHROME` 时，在文件顶部插了 `import paths as _paths`，
+**但那时 `sys.path` 还没加 `scripts/`** ⇒ 运行时 `ModuleNotFoundError`。
+`py_compile` / `ast.parse` **都看不出来**（语法合法）。
+
+连踩三版才对，正确结构必须是：
+```
+import 标准库
+_HERE = os.path.dirname(os.path.abspath(__file__))
+for _p in (_HERE, os.path.join(_HERE, '..')): sys.path.insert(0, _p)
+import websocket, chrome_tree, paths      ← 所有本地模块都在 sys.path 之后
+```
+⚠️ 第二版只修了 `paths` 却漏了 `chrome_tree` —— 同一个错误犯两次。
+现提供 `scripts/diag/fix_diag_probe_imports.py`（幂等，修完自己 import 校验 `BROWSER` 非空）。
+
+### 五、验收
+
+四项探针全绿：
+```
+三层跟随  : 元数据✅ 表6条 头✅ 身✅ 眼✅
+运行时特性: gyro 4/4 ✅ | 口型 0.9→0.9 ✅ | 拖拽 tau=0.3s ✅
+双模式    : 中文名 13/13 ✅ | {galleryBlocked:false, gameBlocked:true} ✅
+A 档      : react_pos 0→6.638→0 ✅ | parts 档位推进 ✅ | 阴性对照 ✅
+```

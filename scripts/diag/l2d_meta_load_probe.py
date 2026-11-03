@@ -15,10 +15,16 @@ import sys
 import time
 import urllib.request
 
-sys.stdout.reconfigure(encoding="utf-8")
+_HERE = os.path.dirname(os.path.abspath(__file__))
+for _p in (_HERE, os.path.join(_HERE, '..')):
+    _p = os.path.abspath(_p)
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 import websocket  # noqa: E402
 import chrome_tree  # noqa: E402
 import paths as _paths  # noqa: E402
+
+sys.stdout.reconfigure(encoding="utf-8")
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 BROWSER = _paths.CHROME
