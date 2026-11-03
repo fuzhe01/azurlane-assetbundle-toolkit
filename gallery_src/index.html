@@ -2499,7 +2499,7 @@ async function renderLive2D(s, sk){
          每帧自己按 `dt` 推进 `_currentTime`，没有暂停开关；而 `_currentTime` 是
          公开字段（实测可读写），所以每帧把它的增量抵消即可，效果等同暂停。
        ⚠️ 暂停时**仍然要 core.update()**（否则画面不刷新、看起来像卡死）。 */
-    let _paused=false, _lastT=null, _pauseAt=null, _pauseUserT=null;
+    let _paused=false, _lastT=null, _pauseAt=null, _pauseUserT=null, _pauseNeedsResync=false;
     /* ⚠️ 实测（`.diag/diag_queue_struct.py`）：
          `queueManager._motions[i]` 的字段是
            `{_autoDelete,_available,_finished,_started,_startTimeSeconds,
@@ -2540,73 +2540,99 @@ async function renderLive2D(s, sk){
        ⇒ 定义成 `initProgressBar()`，由建 bar 的代码在末尾调用一次。 */
     const initProgressBar=()=>{
       const p=_prog(), b=_pauseBtn(); if(!p||!b) return;
-      /* 🔴 2026-11-03 修「拖进度条会弹回」（用户问题4）：
-         旧代码用 `!p.matches(':active')` 判断「用户是否正在拖」，但 `:active` 在
-         range 拖动过程中**并不可靠**（多数浏览器只在按下瞬间成立，拖动中会失去），
-         ⇒ ticker 每帧仍把 `p.value` 写回「当前播放时间」，用户刚拖到哪就被弹回。
-         ⇒ 改为**显式拖动状态**：`pointerdown/pointerup` 维护 `_dragging`，
-           拖动期间 ticker 完全不碰 `p.value`；松手后下一次 input 才会再驱动定位。
-         另加 `input` 事件里短暂锁定 200ms（有些环境 pointerup 丢失时也有兜底）。 */
-      let _dragging=false, _lockUntil=0;
-      p.addEventListener('pointerdown', ()=>{ _dragging=true; });
-      p.addEventListener('pointerup', ()=>{ _dragging=false; _lockUntil=performance.now()+200; });
-      p.addEventListener('pointercancel', ()=>{ _dragging=false; _lockUntil=performance.now()+200; });
-      p.addEventListener('change', ()=>{ _dragging=false; _lockUntil=performance.now()+200; });
+      /* ============================================================
+         进度条 / 暂停 / 定位（2026-11-03 第五版，按用户明确方案重写）
+
+         🔴 用户方案：**拖动自动进暂停态**，拖到想要的位置松手就继续播放，
+            并且「进度条和动作画面都不回跳」。
+
+         前四版都失败，逐个记录（避免以后再走一遍）：
+           ① `!p.matches(':active')` 判断拖动 → range 拖动时 `:active` 会丢 ⇒ 每帧被写回。
+           ② 写 `e._stateTimeSeconds = start + target` 定位 → 实测 400ms 后
+              `elapsed` 被打回到 1.88（vendor 每帧重算 `_stateTimeSeconds`）。
+           ③ 写 `e._startTimeSeconds` 定位 → 实测 400ms 后 `elapsed` 保持 12.4 继续推进 ✅
+              **这才是可用的定位手段**：vendor 的 `timeOffsetSeconds = userTimeSeconds
+              - entry.getStartTime()`，而 `_startTimeSeconds` 不会被 vendor 改写。
+           ④ 暂停：包装 `motion.doUpdateParameters`，把 `userTimeSeconds` 钉成快照
+              （唯一能让曲线真正冻结的做法，`_paused` 为真时生效）。
+
+         本版把三者串起来：
+           · pointerdown  ⇒ 记 `_wasPausedBeforeDrag`，强制进入暂停（画面立刻冻结）
+           · input        ⇒ 按 `_startTimeSeconds` 定位，并同步更新暂停快照 `_pauseUserT`
+                            （否则暂停包装会用旧快照把画面按住，看不到新位置）
+           · pointerup    ⇒ 若拖动前不是暂停态，自动**继续播放**（从新位置接着走）
+           · ticker       ⇒ 拖动期间完全不写 `p.value`（用户手指在控制它）
+         ⚠️ 松手后不要立刻让 ticker 接管 `p.value`：先等一帧让定位生效，
+            否则会把旧值写回去（表现为「弹回」）。用 `_lockUntil` 兜住 250ms。 */
+      let _dragging=false, _lockUntil=0, _wasPausedBeforeDrag=false;
+      const setPaused=(on)=>{
+        if(_paused===on) return;
+        _paused=on;
+        b.textContent=_paused?'▶':'⏸';
+        b.classList.toggle('on',_paused);
+      };
+      p.addEventListener('pointerdown', ()=>{
+        _dragging=true;
+        _wasPausedBeforeDrag=_paused;
+        setPaused(true);                      /* 拖动即暂停（用户方案） */
+      });
+      const endDrag=()=>{
+        if(!_dragging) return;
+        _dragging=false;
+        _lockUntil=performance.now()+250;
+        if(!_wasPausedBeforeDrag) setPaused(false);   /* 松手继续播放 */
+      };
+      p.addEventListener('pointerup', endDrag);
+      p.addEventListener('pointercancel', endDrag);
+      p.addEventListener('change', endDrag);
       p.addEventListener('input', ()=>{
         try{
-          _lockUntil=performance.now()+200;          /* 拖动期间禁止 ticker 写回 */
           const e=_curEntry(); if(!e) return;
           const tm=_timingOf(e); if(!tm||!(tm.dur>0)) return;
           const target=tm.dur*(+p.value/1000);
-          /* 定位 = 把 entry 的 _stateTimeSeconds 设成 startTime+target；
-             同时把 motion 的推进基准（userTime）一起对齐，
-             否则下一帧 queueManager 用旧 userTime 重算，位置会跳回去。 */
-          e._stateTimeSeconds=e._startTimeSeconds+target;
-          if(typeof e._motion==='object' && e._motion){
-            /* 暂停包装过的 motion 也要把快照一起更新，否则定位后画面不变 */
-            if(e._motion.__l2PausedWrap) _pauseUserT=e._startTimeSeconds+target;
-          }
+          /* 🔴 定位靠 `_startTimeSeconds`（唯一不被 vendor 改写的字段） */
+          e._startTimeSeconds=e._stateTimeSeconds-target;
+          /* 暂停快照必须跟着全部重置：`_pauseAt` = 新位置，
+             `_pauseUserT` 交给 ticker 下一帧按新 elapsed 重新取
+             （直接在这里写 `_stateTimeSeconds` 会被 vendor 覆盖，
+               所以只打脏标记，由 ticker 用当帧真实 userTime 取值） */
+          _pauseAt=target;
+          _pauseNeedsResync=true;
           _lastT=target;
         }catch(err){}
       });
-      b.addEventListener('click', ()=>{
-        _paused=!_paused;
-        b.textContent=_paused?'▶':'⏸';
-        b.classList.toggle('on',_paused);
-      });
+      b.addEventListener('click', ()=>setPaused(!_paused));
       app.ticker.add(()=>{
         try{
           const e=_curEntry(); if(!e) return;
           const tm=_timingOf(e); if(!tm) return;
-          /* 🔴 暂停实现（2026-11-03 定稿版）：**包装 motion 的 `doUpdateParameters`**。
-             前三版都试过（改 `_stateTimeSeconds`、改 `_startTimeSeconds`、每帧推 startTime），
-             实测仍有 20~100 的残余推进 —— 因为 vendor 的推进链路里
-             `userTimeSeconds` 由 `queueManager.update()` 自己累加，改字段只能影响
-             **下一帧算出来的 offset**，无法彻底冻结。
-             ⇒ 现在直接在 `doUpdateParameters(model, userTimeSeconds, ..., entry)` 入口
-                把 `userTimeSeconds` 换成「暂停时刻的快照」，这样库自己怎么累加都没用。
-             ⚠️ 每个 motion 只包装一次（用 `__l2PausedWrap` 标记），避免每帧重复包。 */
           if(_paused){
-            if(_pauseAt===null){
-              _pauseAt=tm.elapsed;
-              _pauseUserT=e._stateTimeSeconds;      /* 记录此刻的 userTime */
+            if(_pauseAt===null || _pauseNeedsResync){
+              if(_pauseAt===null) _pauseAt=tm.elapsed;
+              /* 用**当帧真实** userTime 作快照：定位后 elapsed 已是目标值，
+                 vendor 的 userTime 与 entry.startTime 之差正好等于它。
+                 这样 `doUpdateParameters` 拿到的 timeOffset 恒定 = 目标位置。 */
+              _pauseUserT=e._startTimeSeconds+_pauseAt;
+              _pauseNeedsResync=false;
             }
             try{
               const mo=e._motion;
-              if(mo && typeof mo.doUpdateParameters==='function' && !mo.__l2PausedWrap){
-                const orig=mo.doUpdateParameters.bind(mo);
-                mo.__l2PausedWrap=true;
-                mo.doUpdateParameters=function(model, uts, fw, entry){
-                  return orig(model, _pauseUserT!==null?_pauseUserT:uts, fw, entry);
-                };
+              if(mo && typeof mo.doUpdateParameters==='function'){
+                if(!mo.__l2PausedWrap){
+                  const orig=mo.doUpdateParameters.bind(mo);
+                  mo.__l2PausedWrap=orig;
+                  mo.doUpdateParameters=function(model, uts, fw, entry){
+                    return orig(model, _pauseUserT!==null?_pauseUserT:uts, fw, entry);
+                  };
+                }
               }
             }catch(err){}
           }else{
-            if(_pauseAt!==null){
-              _pauseAt=null; _pauseUserT=null;
-            }
+            if(_pauseAt!==null){ _pauseAt=null; _pauseUserT=null; _pauseNeedsResync=false; }
             _lastT=tm.elapsed;
           }
+          /* 拖动期间（以及松手后的 250ms 锁内）**不写** p.value：
+             这是「弹回」的直接来源 —— 用户刚拖到哪，ticker 又按当前时间写回去。 */
           if(tm.dur>0 && !_dragging && performance.now()>_lockUntil){
             const k=Math.max(0,Math.min(1,(_paused&&_pauseAt!==null?_pauseAt:tm.elapsed)/tm.dur));
             p.value=String(Math.round(k*1000));
@@ -4055,7 +4081,12 @@ async function renderLive2D(s, sk){
             n.title=it.drawable+(it.registered?'（已登记）':'（未登记）')
                     +(it.group?' → '+it.group:'')
                     +(_bindP?('　参数 '+_bindP+(_cnName?('（'+_cnName+'）'):'')):'');
-            n.textContent=(_cnName&&_cnName!==it.drawable)?(_cnName+'（'+it.drawable+'）'):it.drawable;
+            /* 🔴 2026-11-03（用户要求）：互动区**改回英文区名**。
+               互动区自身（`TouchDrag17`）没有官方中文名 ——
+               真源 CubismDisplayInfoParameterName 只给**参数**中文名。
+               上一版用「参数中文名（区名）」拼接，用户觉得不如直接看区名。
+               ⇒ 显示区名原文；绑定的参数中文名保留在 title 里供查阅。 */
+            n.textContent=it.drawable;
             if(!it.registered) n.style.opacity='0.55';
             const b=document.createElement('button'); b.style.width='auto'; b.style.padding='0 6px';
             const playable=!!(it.group && (mm.definitions[it.group]||[]).length);
@@ -4314,12 +4345,22 @@ async function renderLive2D(s, sk){
         say((am.action||name||'')+'（ignore_react，游戏模式）');
         return false;
       }
-      /* react_pos 点击反应（A 档，真源 103 行）：先让角色朝点击方向动一下 */
+      /* react_pos 点击反应（A 档，真源 103 行）
+         🔴 2026-11-03 真源证据（`scripts/diag/l2d_reactpos_truth_hunt.py`）：
+            **103 行 react_pos 全部没有 `action_trigger`**（0/103 有 action，
+            0/103 有 circle，0/103 有 type）。
+         ⇒ 语义 = 「**这个区不播动作，只让参数动一下**」。
+         ⇒ 对**有 action 的区**，react_pos 是多余的（动作本身就有反应），
+            而且会与动作曲线抢同一批参数（ParamAngleX 等）。
+         ⇒ 因此只在「该区没有 action」时才用它 —— 与游戏数据的分工一致。 */
       try{
-        const rows=(KEY2ROWS_CACHE[sk.key])||[];
-        const hits=rows.filter(r=>String(r.draw||'').toLowerCase()===String(name||'').toLowerCase()
-                                 && (typeof r.react_pos_x==='number'||typeof r.react_pos_y==='number'));
-        if(hits.length) fireReactPos(hits);
+        if(!(am && am.action)){
+          const rows=(KEY2ROWS_CACHE[sk.key])||[];
+          const hits=rows.filter(r=>String(r.draw||'').toLowerCase()===String(name||'').toLowerCase()
+                                   && !(r.at&&r.at.action)
+                                   && (typeof r.react_pos_x==='number'||typeof r.react_pos_y==='number'));
+          if(hits.length) fireReactPos(hits);
+        }
       }catch(e){}
       /* parts_data 档位推进（A 档，真源 98 行）：点一次沿档位序列前进一格。
          ⚠️ 不是「多参数联动」（那是第一版的误判，判据见 firePartStep 注释）。 */
