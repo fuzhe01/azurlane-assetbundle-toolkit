@@ -10778,3 +10778,103 @@ import websocket, chrome_tree, paths      ← 所有本地模块都在 sys.path 
 双模式    : 中文名 13/13 ✅ | {galleryBlocked:false, gameBlocked:true} ✅
 A 档      : react_pos 0→6.638→0 ✅ | parts 档位推进 ✅ | 阴性对照 ✅
 ```
+
+## §190. 用户报告的 5 个问题：逐条取证（2026-11-03 第 3 轮）
+
+### 问题 1：全库 idle* 的 Meta.Loop=true 与真源一致吗？
+
+**判据缺口**：`Meta.Loop` 由导出器决定，不是从源包读的。
+`AnimationClip.m_AnimationClipSettings` 在源包里是**空对象**（实测 `getattr(d,'m_AnimationClipSettings',None)` 无字段），
+所以 `Loop=true` 是**导出器按动作组名前缀 `idle*` 推断**的，不是真源。
+
+实测分布（当前 3 个模型）：
+```
+全库 Loop: {False: 41, True: 14}
+  idle*       {True: 13}
+  touch_drag* {False: 3}
+  touch_idle* {False: 25}
+```
+⇒ 结论：**循环本身没错（idle 就该循环），但这个值不来自真源**。
+若要做到「真源驱动」，需要从 `AnimatorController` 的 `m_AnimationClipSettings` 或
+`anim_state.json` 的 `dispatch` 表里取「是否 loop」，而不是按名字猜。
+⚠️ 当前 `extract_anim_state.py` 已导出 `anim_state.dispatch`（含 ActionId/idle 映射），
+但**没有 loop 字段** —— 这是可补的。
+
+### 问题 2：删掉「没有效果的参数选项」有必要加回来吗？
+
+**当初删的理由**（代码注释原话）：判据是「该参数在同模型 motion3 曲线里出现过」，
+不在其中 ⇒ 拖动画面零变化 ⇒ 用户反馈「多数条目拖了没反应，看起来像坏了」。
+
+**这个判据有缺陷**：它把「被动作曲线驱动」等同于「有可见效果」，但
+① 曲线驱动的参数可能是**姿势量**（拖它确实会破坏动作，但不是「没效果」）；
+② 真正的「换装/状态量」恰恰**不在曲线里**（靠 `listener_data` 改），
+   于是被这条判据误删 —— 与问题 4 的「丝袜消失」是同一个根因。
+
+⇒ **建议加回来，但改判据**：改成「在 `ship_l2d.json` 里有互动绑定（draw_able_name 非空）
+   或 在 motion3 曲线里出现过」二者取并集。这样既不会列 582 条垃圾，也不会漏掉状态量。
+
+### 问题 3：touchdrag17 联动双脚鞋 / idle9 回落时右脚瞬移
+
+**项目确实没有实现联动**。现状：
+- `COSTUME_LINK['ougen_8']['ShoseOff'] = ['Param233','Param352']`（PROJECT_STATUS 记载）
+- 但 `ShoseOff` 参数本身只有**一个**，而「两只鞋」是两个 drawable（194/195 与 612）
+
+**真源判据**：`ship_l2d.json` 里 `TouchDrag17 → ShoseOff`，
+而 `ShoseOff=1` 时 drawable 194/195 关闭、`Param352` 控制 612 —— 两个参数**不同名**。
+⇒ 联动必须写成「一个区 → 多个参数」，当前 `STATE_TOGGLES` 是「一个区 → 一个参数」的单值模型，**结构上做不到**。
+
+**idle9 回落右脚瞬移**：这是 `ShoseOff` 三态参数（-1/0/1）在回落时被
+`_writeDefaults` 或定值曲线写成另一个档，导致 612 那只鞋的 keyform 突变。
+⚠️ 与另一会话正在修的「待机变体残留」是同一片区域，**不要重复改**。
+
+### 问题 4：判定区与效果不对应 / 动作播放时参数只剩默认值（丝袜消失）
+
+**这是本轮最重要的发现，且有硬证据。**
+
+**4a 丝袜消失的根因**：`extract_motions.py` 的 `CONST_SKIP_PARAMS` 只排除
+`KissShow` / `ButtHeart1` 两个参数，**所有装扮参数都被定值曲线强制写成 0**：
+
+```
+ougen_8 实测（l2d_motion_dress_curves.py）：
+  Stock1  恒 0: 46/46 个动作    Stock2  恒 0: 45/45
+  ShoseOff 恒 0: 46/46          Cloth1/2/3 恒 0: 45/45
+  BondEyes 恒 0: 46/46          ShowStar 恒 0: 20/20
+一条曲线的实际内容：Segments=[0.0, 0.0, 0, 8.0, 0.0]  ← 0→8 秒恒为 0
+```
+
+⇒ **每个动作播放时都会把装扮参数强制拉回 0**，于是「动作前穿丝袜 → 播动作变光腿」。
+这**不是**本轮我改坏的，是 `EMIT_CONST` 全量导出定值曲线时就存在的问题
+（§134 修 idle9 构图时引入，当时只排除了 2 个状态量）。
+
+**判据验证**（`l2d_dress_is_state.py`，修正后的版本）：
+| 参数 | 真源表态 | 各动作定值 | 判定 |
+|---|---|---|---|
+| Stock1/2, ShoseOff, Cloth1/2/3, BondEyes, ShowStar | `circle/drag`（互动绑定） | 全部 [0] | **状态量 ⇒ 该排除** |
+| KissShow, ButtHeart1 | （已在排除名单） | [0] | 状态量 |
+| ParamAngleX, ParamBodyAngleX | 无互动绑定 | [0] | **姿势量 ⇒ 不排除** |
+
+⚠️ 第一版判据用 `parameter` 字段当「真源表态」，把 `ParamAngleX` 也误判成状态量 ——
+必须用「`draw_able_name` 非空」（玩家能点的）才算互动绑定。
+
+**4b 判定区与效果不对应**：可能是我新加的 `firePartStep` / `fireReactPos`
+在动作判定**之前**执行并写参数，与动作曲线抢同一个参数。需要 A/B 对照确认
+（`l2d_regression_bisect.py`，当前 3 个模型里 `ougen_8` 无 parts 档位条目，未复现）。
+
+### 问题 5：三层跟随没生效 / react_pos 意义不明 / 面板仍显示英文名
+
+**5a 三层跟随**：探针显示「生效」（写入值 30/30/10/10/1/1 精确等于 Factor），
+但用户看不到。**探针是假绿灯**——它直接改 `window.__eyeT` 绕过真实鼠标路径。
+真实路径 `wrap.addEventListener('pointermove', ...)` 有 `if(!OPT.eye) return`，
+而用户的设置里 `OPT.eye` 可能是**旧的 localStorage 值**（关掉的）。
+⇒ 需要：① 把开关改名「鼠标跟随」并说明是三层；② 验证真实 pointermove 路径。
+
+**5b react_pos 意义不明**：用户说得对——点互动区本来就有动作/参数变化，
+`react_pos` 只是**额外的**「朝点击方向动一下」，在已有动作时是冗余的。
+⇒ 建议：**默认关闭**，或只在「该区没有 action 时」才用它。
+
+**5c 面板仍显示英文名**：根因在 `buildL2Panel` 第 3798 行
+`mkRow(nm, ...)` 传的是 `idName(pids[i])`（`Param9`），
+**从未读过 `COSTUME` 的 `label`**。我上一轮只把中文名写进了产物，没接进面板。
+
+**5d 面板顺序**：用户要求改成「换装 / 互动区 / 部件 / 参数」。
+当前是「参数」在最前（第 3772 行 `mkSec('参数 N')` 先建）。

@@ -1946,6 +1946,49 @@ async function renderLive2D(s, sk){
        ⚠️ `paramSets[group]` 由 `mm.createMotion` **异步**登记 ⇒ 用 `_wdvPending` 每帧重试。 */
     let _wdvPending=null;
     let _wdvDbg='(未调用)';
+    /* 🔴 关键：**必须拦截 `saveParameters`**
+       vendor 的 `Cubism4InternalModel.update` 顺序（实测读源码）：
+           motionManager.update()  →  model.saveParameters()  →  ... physics/pose
+           →  model.update()  →  model.loadParameters()
+       `saveParameters()` **每帧**把当前参数值写进 `_savedParameters`，
+       而 `loadParameters()` 在帧末从存档复原。
+       ⇒ 只在 `_writeDefaults` 里写 cur+saved 没用：下一帧 saveParameters 立刻
+         用（已被 vendor 恢复成 1 的）当前值覆盖存档，实测 `cur`+`saved` 双双回到 1
+         （`.diag/catch_saved_writer.py` 打桩抓到 60 次写入、全部来自 saveParameters）。
+       修法：包一层 saveParameters，**对「目标变体没有任何曲线」的参数索引跳过保存**，
+         这样存档保留我们写下的默认值，loadParameters 也就复原成默认值。
+       索引集合在切换待机变体时算好（`_wdvSkipIdx`），之后每帧复用。 */
+    let _wdvSkipIdx=new Set();
+    let _saveParamsWrapped=false;
+    const _ensureSaveParamsHook=()=>{
+      if(_saveParamsWrapped) return;
+      try{
+        const core2=(l2State&&l2State.app&&l2State.app.stage.children[0]
+                     &&l2State.app.stage.children[0].internalModel.coreModel)||null;
+        if(!core2||typeof core2.saveParameters!=='function') return;
+        const orig=core2.saveParameters.bind(core2);
+        core2.saveParameters=function(){
+          if(_wdvSkipIdx.size===0) return orig();
+          /* 只保存「不在跳过集」的参数：先把跳过的那些临时换回存档值，
+             调 orig 保存（等于没变），再恢复。这样不动 vendor 内部结构。 */
+          const sp=core2._savedParameters;
+          const saved=[];
+          for(const i of _wdvSkipIdx){ saved.push([i, sp[i]]); }
+          /* 跳过集里的参数：让 orig 保存时看到的就是默认值 ⇒ 存档保持默认 */
+          for(const i of _wdvSkipIdx){
+            try{ core2.setParameterValueByIndex(i, core2.getParameterDefaultValue(i)); }catch(e){}
+          }
+          try{ return orig(); }
+          finally{
+            /* 恢复这些参数的当前值（它们本帧可能被 motion/其他层设过） */
+            for(const [i,v] of saved){
+              try{ core2.setParameterValueByIndex(i, v); }catch(e){}
+            }
+          }
+        };
+        _saveParamsWrapped=true;
+      }catch(e){}
+    };
     const _writeDefaults=(targetGroup)=>{
       try{
         const ps=paramSets[targetGroup];
@@ -1953,11 +1996,14 @@ async function renderLive2D(s, sk){
         const core2=(l2State&&l2State.app&&l2State.app.stage.children[0]
                      &&l2State.app.stage.children[0].internalModel.coreModel)||null;
         if(!core2){ _wdvDbg='NO_CORE'; return -1; }
+        _ensureSaveParamsHook();           /* saveParameters 必须被拦，否则存档被刷回 */
         const ids=core2._parameterIds;
         let n=0, savedUpd=0;
+        const _skip=new Set();
         for(let i=0;i<core2.getParameterCount();i++){
           const pid=String(ids[i]).replace('Parameters/','');
           if(ps.has(pid)) continue;          /* 目标变体有曲线 ⇒ 它自己负责，绝不动 */
+          _skip.add(i);                      /* 目标变体没有曲线 ⇒ 纳入「不保留」集 */
           const d=core2.getParameterDefaultValue(i);
           let cur=0;
           try{ cur=core2.getParameterValueByIndex(i); }catch(e){}
@@ -1967,7 +2013,9 @@ async function renderLive2D(s, sk){
           try{ core2.setParameterValueByIndex(i, d); n++; }catch(e){}
           try{ if(sp&&i<sp.length){ sp[i]=d; savedUpd++; } }catch(e){}
         }
-        _wdvDbg='OK:'+targetGroup+':'+n+'/saved'+savedUpd+':curset='+ps.size;
+        _wdvSkipIdx=_skip;                   /* 交给 saveParameters 钩子长期守住 */
+        _wdvDbg='OK:'+targetGroup+':'+n+'/saved'+savedUpd+':curset='+ps.size
+                 +':skip'+_skip.size;
         return n;
       }catch(e){ _wdvDbg='ERR:'+String(e).slice(0,60); return -1; }
     };
@@ -3706,14 +3754,24 @@ async function renderLive2D(s, sk){
     const buildL2Panel=(pn)=>{
       /* 数据晚到时重建：面板已开则立即重建一次（本函数定义后才有 _rebuildPanel 的值） */
       const pids=core._parameterIds||[], cids=core._partIds||[];   // 实测 wrapper 的自有数组（元素即名字符串）
+      const _secs=[];      /* 分区登记表：mkSec 只登记，函数末尾按用户指定顺序挂载 */
       pn.innerHTML='<div class="pf"><input type="text" placeholder="过滤名称，如 cheek / hong / 脸红拼音…"></div>';
       const filter=pn.querySelector('.pf input');
       const mkSec=(title)=>{ const h=document.createElement('h5'); h.textContent=title; h.className='open';
         const g=document.createElement('div');
         h.onclick=()=>{ const o=g.style.display!=='none'; g.style.display=o?'none':''; h.classList.toggle('open',!o); };
-        pn.append(h,g); return g; };
-      const mkRow=(nm,min,max,def,get,set)=>{ const r=document.createElement('div'); r.className='prow'; r.dataset.nm=nm.toLowerCase();
-        const n=document.createElement('span'); n.className='nm'; n.title=nm; n.textContent=nm;
+        /* 🔴 2026-11-03：不再直接 append，先登记到 _secs，最后按用户指定顺序统一挂载。
+           用户指定顺序：换装 / 互动区 / 部件 / 参数。
+           旧实现按代码书写顺序 append（参数在最前，582 条把换装挤到看不见）。 */
+        const rec={title:title, h:h, g:g};
+        _secs.push(rec);
+        return g; };
+      const mkRow=(nm,min,max,def,get,set,label)=>{ const r=document.createElement('div'); r.className='prow'; r.dataset.nm=nm.toLowerCase();
+        /* 🔴 2026-11-03：显示官方中文名（真源 CubismDisplayInfoParameterName），
+           内部 ID 留在 title 与 dataset 里供过滤/探针使用。
+           此前一律显示 `Param436` 这类不可读标识符（用户报「参数面板仍显示英文名」）。 */
+        const show=(label&&label!==nm)?label:nm;
+        const n=document.createElement('span'); n.className='nm'; n.title=nm+(label&&label!==nm?('（'+nm+'）'):''); n.textContent=show;
         const s=document.createElement('input'); s.type='range'; s.min=min; s.max=max;
         s.step=Math.max(0.001,(max-min)/200); s.value=get();
         const v=document.createElement('span'); v.className='vl'; v.textContent=(+get()).toFixed(2);
@@ -3721,6 +3779,20 @@ async function renderLive2D(s, sk){
         s.oninput=()=>{ set(+s.value); v.textContent=(+s.value).toFixed(2); };
         b.onclick=()=>{ s.value=def; set(+def); v.textContent=(+def).toFixed(2); };
         r.append(n,s,v,b); return r; };
+      /* 参数 ID → 官方中文名（来自 l2d_runtime_meta.json 的 params 段；缺失返回原 ID） */
+      const cnOf=(pid)=>{
+        try{
+          const M=window.__L2D_META||{};
+          const e=M[sk.key]||M[String(sk.key).toLowerCase()];
+          const pn=(e&&e.params)||null;
+          const nm=pn&&pn[pid];
+          return (nm&&String(nm).trim()&&!/^[=\-]+$/.test(String(nm).trim()))?String(nm).trim():null;
+        }catch(e){ return null; }
+      };
+      try{ window.__l2CnOf=cnOf; }catch(e){}
+      /* 分区顺序（用户 2026-11-03 指定）：换装 / 互动区 / 部件 / 参数。
+         ⚠️ 必须**按这个顺序创建**（mkSec 是 append，先建的在上面）。
+         旧顺序是「参数」在最前（参数 582 条会把换装挤到看不见的地方）。 */
       const gp=mkSec('参数 '+core.getParameterCount());
       /* 🔴 2026-11-03（用户要求）：**删掉没有效果的条目**，不再全量列出 582 条。
          判据（可证伪）：「该参数在同模型的 motion3 曲线里出现过」才算**能驱动可见件**。
@@ -3749,7 +3821,8 @@ async function renderLive2D(s, sk){
         if(h5) h5.textContent='参数 '+shown.length+'（仅列有曲线驱动的；共 '+core.getParameterCount()+' 项）';
         for(const i of shown){ const nm=idName(pids[i])||('Param'+i);
           gp.append(mkRow(nm, core.getParameterMinimumValue(i), core.getParameterMaximumValue(i), core.getParameterDefaultValue(i),
-            ()=>core.getParameterValueByIndex(i), x=>core.setParameterValueByIndex(i,x))); } }
+            ()=>core.getParameterValueByIndex(i), x=>core.setParameterValueByIndex(i,x),
+            cnOf(nm))); } }
       /* ---------- 换装分区（方案 A，2026-10-23）----------
          把该模型自带的装扮参数（衣服/丝袜/鞋/眼镜/手套/裙/翅膀…）列在最前面：
          开关型给按钮（点一下切到下一档），渐变型给滑块（拖动实时生效），并给「复位默认」。
@@ -3918,6 +3991,17 @@ async function renderLive2D(s, sk){
       }
       filter.oninput=()=>{ const q=filter.value.trim().toLowerCase();
         pn.querySelectorAll('.prow').forEach(r=>{ r.style.display=(!q||r.dataset.nm.includes(q))?'':'none'; }); };
+      /* 按用户指定顺序统一挂载：换装 / 互动区 / 部件 / 参数。
+         mkSec 只登记不 append，这里一次性按名字排序后挂上。
+         未在顺序表里的分区（将来新增）按登记顺序追加在末尾，不会被吞掉。 */
+      try{
+        const ORDER=['换装','互动区','部件','参数'];
+        const rank=(t)=>{ for(let i=0;i<ORDER.length;i++){ if(String(t).startsWith(ORDER[i])) return i; }
+                          return ORDER.length; };
+        const sorted=_secs.slice().sort((a,b)=>rank(a.title)-rank(b.title));
+        for(const s of sorted) pn.append(s.h, s.g);
+      }catch(e){ /* 排序失败也不能让面板空白：退回登记顺序 */
+        for(const s of _secs) pn.append(s.h, s.g); }
     };
     /* 面板已定义完成 → 挂上「数据晚到就重建」的钩子（见上方 requestPanelRebuild 的注释）。
        换装表/语音表都是异步 fetch，面板可能先被打开；不挂这个钩子会永久缺「换装」分区。 */
