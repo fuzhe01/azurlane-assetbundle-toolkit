@@ -11872,3 +11872,53 @@ serve_live2d.py / ensure_server_l2d.py / paths.py
 **剩余 83 个存量**：全部在 `scripts/diag/`，属 fork 带来的一次性探针、不在调用链上
 （`check_paths.py` 第 31-33 行已记载）。它们的硬编码多为 `C:\Program Files\...`（Chrome 路径），
 由 `paths.py` 的 `tool()` 统一兜底，风险低于「指向旧副本」那一类。
+
+### C1 判定区分类（2026-11-04）
+
+对 264 模型 / 4491 个判定区按真源分类：
+
+| 类别 | 数量 | 占比 | 真源依据 |
+|---|---|---|---|
+| `no-entry` | 1649 | 36.7% | `ship_l2d` 无该 `draw_able_name` 条目 |
+| `action` | 1570 | 35.0% | `action_trigger.action` 非空 |
+| `std-convention` | 792 | 17.6% | `TouchHead→touch_head`（Cubism SDK 命名约定） |
+| `parameter` | 417 | 9.3% | 顶层 `parameter` 非空 |
+| `relation` | 31 | 0.7% | `relation_parameter` 非空 |
+| `event` | 20 | 0.4% | `listener_data.change` 非空 |
+| `none` | 12 | 0.3% | 全部行为字段为空 |
+
+产物 `Output/gallery_v2/hitarea_class.json`，判据脚本 `scripts/diag/c1_hitarea_classify.py`。
+
+**❌ 已否证的假设（不要重走）**：`ignore_action=1` **不是**「该区不播动作」。
+
+实测：
+```
+ignore_action=1: 2318 条，其中 1735 条**有 action_trigger.action**
+ignore_action=0:  187 条，其中   50 条有 action
+```
+⇒ 我按「ignore_action=1 ⇒ 不播动作」写判据，误报 1559 条「真源矛盾」。
+**`ignore_action` 的真实语义待查**（`scripts/diag/c1_semantics_check.py` 留了交叉表）。
+
+**🔴 关键发现：`no-entry` 的 1649 个区在源包里是真实存在的交互区**
+
+抽样验证（`c1_check_no_entry.py`，回源包读 `CubismRaycastable`）：
+```
+aersasi_2: 源包 Raycastable 15 个；其中 7 个是 no-entry
+           TouchIdle1~6 在源包 Raycastable 中 ✅ 全部是真区
+```
+
+名字模式：
+```
+TouchIdle*  1023 个（62%）
+TouchDrag*   626 个（38%）
+```
+
+⇒ **这 1649 个区（36.7%）在游戏里可点，但 `ship_l2d` 没配置行为** ——
+这正是用户长期反馈的「点了没反应」的主体。
+
+**但产物里没有它们**：抽样 `aersasi_2 TouchIdle1` 在 `model3.json` 的 HitAreas 里 **❌ 不存在**
+⇒ `fix_model3.py` 登记时漏掉了「真源有区但表里无配置」的那批。
+
+下一步（C2/C3）要解决：这些区该派发什么？
+- 命名约定能覆盖 `TouchIdleN → touch_idleN`（若该组存在）
+- 覆盖不到的应回填区名本身（前端走 try/catch → no-op），而不是不登记

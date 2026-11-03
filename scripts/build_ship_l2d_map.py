@@ -65,7 +65,6 @@ def _load(name):
 
 def classify(row):
     """一条 ship_l2d 配置 → (kind, 附加字段)。
-
     🔴 2026-11-02 v2：不再「自己发明分类」，改成**照 Lua 的常量名分派**。
     之前逐个分析 `action_trigger` 的键组合是在绕远路——游戏源码里每种触发类型
     都有名字（`live2dpainting.lua`）：
@@ -98,6 +97,30 @@ def classify(row):
     extra = {}
     if t is not None:
         extra['type'] = t
+
+    # 🔴 2026-11-04：**`parameter` 字段有时装的是「动作组名」，不是参数名**。
+    #
+    # 实测（`qiershazhi_2`，26 区里 19 个缺动作组，其中 16 个是这个形态）：
+    #   TouchDrag1  → parameter = "touch_drag1"   ← 这是**动作组名**
+    #   TouchDrag10 → parameter = "touch_drag2"
+    #   TouchIdle3  → parameter = "touch_drag6"
+    #   TouchIdle10 → parameter = "touch_drag2Y"
+    #
+    # 后果：导出器把它当「参数型区」(kind=circle)，前端于是去按参数名找 drawable
+    # ⇒ 找不到 ⇒ 该区**点了不播动作**（用户报的「点了没反应」之一）。
+    #
+    # 判据（严格，可证伪，不靠猜）：parameter 值能**匹配到该模型真实存在的一条动作组**
+    # ⇒ 它是动作名不是参数名。动作组清单由调用方传入（来自 motion3.json 文件名）。
+    # ⚠️ 不能用「含下划线/像动作名」这种字面规则：`BondEyes`、`Stock1` 也不含下划线；
+    #    只有「真实存在这条动作」才是硬证据。
+    pname0 = row.get('parameter')
+    if isinstance(pname0, str) and pname0 and pname0 != 'empty':
+        grp = (globals().get('_MOTION_GROUPS') or set())
+        if pname0 in grp:
+            extra['action'] = pname0
+            extra['param_was_action'] = True   # 留痕：原来误当成参数
+            # 该区不驱动参数，改用 action 语义
+            extra['_kind_override'] = 'action'
 
     # 🔴 2026-11-02：**游戏真实的回落目标就在 `action_trigger_active.idle`**。
     # 这是全库最关键的遗漏——此前把它整个丢掉了，于是回落只能靠 raw_sse 打分去猜。
@@ -239,6 +262,13 @@ def classify(row):
         if rel:
             extra['relation'] = rel
 
+    # 🔴 2026-11-04：`parameter` 实为动作组名 ⇒ 直接按 action 语义返回（见上方长注释）。
+    # 必须放在 `circle` 分支**之前**：这类行的 action_trigger 通常也是
+    # `{"circle":true,"target":1}`，先走 circle 就会被当成参数型吞掉。
+    if extra.get('_kind_override') == 'action':
+        extra.pop('_kind_override')
+        return 'action', extra
+
     if at.get('circle'):
         extra['circle'] = True
         if at.get('target') is not None:
@@ -273,6 +303,21 @@ def classify(row):
     return 'none', extra
 
 
+def _motion_groups_for(model_key):
+    """读该模型产物的动作组清单（motion3.json 的文件名）。
+
+    用途：`classify` 需要判断「`parameter` 值是不是一条真实动作组名」。
+    产物目录缺失时返回空集（此时不做 override，行为退回旧逻辑，不静默改错）。
+    """
+    if not model_key:
+        return set()
+    d = os.path.join(P.LIVE2D_OUT, model_key, 'motion')
+    if not os.path.isdir(d):
+        return set()
+    return {fn[:-len('.motion3.json')] for fn in os.listdir(d)
+            if fn.endswith('.motion3.json')}
+
+
 def build():
     l2d = _load('ship_l2d.json')
     skin = _load('ship_skin_template.json')
@@ -297,11 +342,17 @@ def build():
         if not key:
             unmapped.append(sid)
             continue
+        # 注入该模型的动作组清单，供 classify 判断「parameter 是不是动作名」
+        globals()['_MOTION_GROUPS'] = _motion_groups_for(key)
         kind, extra = classify(row)
         param = row.get('parameter')
         if param == 'empty':
             param = None
         entry = {'draw': row.get('draw_able_name') or '', 'kind': kind}
+        # ⚠️ override 成 action 时，原 parameter（是真动作名）不能再当 param 导出，
+        # 否则前端还会照参数名去找 drawable（就是那个「点了没反应」的成因）。
+        if kind == 'action' and extra.get('param_was_action'):
+            param = None
         if param:
             entry['param'] = param
         entry.update(extra)

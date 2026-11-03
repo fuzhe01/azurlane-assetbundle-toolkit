@@ -1,0 +1,224 @@
+# -*- coding: utf-8 -*-
+"""c1_hitarea_classify.py — C1：把全部判定区按真源分类成「动作/参数/联动/无」。
+
+## 目标
+
+4491 个判定区（264 模型）逐一归类，每类都要有**真源依据**，不靠猜。
+
+## 真源（`inputs/azdata/ship_l2d.json`）里的分类依据
+
+| 字段 | 语义 | 判据 |
+|---|---|---|
+| `action_trigger.action` | 播哪个动作组 | 非空 ⇒ **动作型** |
+| `action_trigger.parameter` | 驱动哪个参数 | 非空 ⇒ **参数型**（可能是联动子） |
+| `parameter`（顶层） | 该区驱动的参数 | 非空 ⇒ **参数型** |
+| `relation_parameter` | XY 配对 / 映射曲线 | 非空 ⇒ **联动型** |
+| `action_trigger.type` | Lua 常量（1~16） | 决定具体行为 |
+| `ignore_action` | 1=不播动作 | 与上面交叉校验 |
+| `listener_data.change` | 跨状态量 | 非空 ⇒ **事件型** |
+| 以上全空 | — | **无行为**（纯命中占位 / 真缺口） |
+
+## 额外交叉校验（能抓出真源的内部矛盾）
+
+- `ignore_action=1` 但 `action_trigger.action` 非空 ⇒ **矛盾**（真源自相矛盾，需人工确认）
+- `parameter` 值是动作组名但它不是该模型的参数 ⇒ **参数名错误**
+- 区名匹配不到任何真源条目 ⇒ **无真源条目**（如 `TouchHead`，靠 Cubism 命名约定）
+
+## 输出
+
+`Output/gallery_v2/hitarea_class.json`
+```
+{
+  "模型": {
+    "区名": {
+      "kind": "action|parameter|relation|event|none|std-convention|no-entry",
+      "action": "动作组名" | null,
+      "param": "参数名" | null,
+      "type": 2,
+      "ignore_action": 0|1,
+      "evidence": "字段名",          ← 判据来源，必须写
+      "warnings": [...]              ← 矛盾/可疑点
+    }
+  }
+}
+```
+"""
+import json
+import os
+import sys
+from collections import Counter, defaultdict
+
+sys.stdout.reconfigure(encoding="utf-8")
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+AZ = os.path.join(ROOT, "inputs", "azdata")
+G = os.path.join(ROOT, "Output", "gallery_v2")
+L2D = os.path.join(ROOT, "Output", "Live2D")
+TRUTH = os.path.join(ROOT, ".diag", "hitareas_truth.json")
+
+# Cubism 标准身体分区（不靠配置表，靠 SDK 命名约定）
+STD_AREAS = {"touchhead": "touch_head", "touchbody": "touch_body",
+             "touchspecial": "touch_special"}
+
+
+def load(p):
+    try:
+        with open(p, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return None
+
+
+def main():
+    l2d = load(os.path.join(AZ, "ship_l2d.json")) or {}
+    skin = load(os.path.join(AZ, "ship_skin_template.json")) or {}
+    truth = load(TRUTH) or {}
+
+    def paint(sid):
+        return (skin.get(str(sid)) or {}).get("painting") or ""
+
+    # 建「模型 → draw_able_name(小写) → 条目」索引（可能一个区多条：取信息最全的）
+    by_model = defaultdict(lambda: defaultdict(list))
+    for k, v in l2d.items():
+        if not isinstance(v, dict):
+            continue
+        m = paint(v.get("ship_skin_id"))
+        d = (v.get("draw_able_name") or "").strip().lower()
+        if not m or not d:
+            continue
+        v["_key"] = k
+        by_model[m][d].append(v)
+
+    # 模型动作组清单（用于校验 action 名真实性）
+    def groups_of(model):
+        d = os.path.join(L2D, model, "motion")
+        if not os.path.isdir(d):
+            return set()
+        return {f[:-len(".motion3.json")] for f in os.listdir(d)
+                if f.endswith(".motion3.json")}
+
+    result = {}
+    stat = Counter()
+    warns = []
+
+    for model, t in sorted(truth.items()):
+        areas = t.get("areas") or []
+        grps = groups_of(model)
+        mout = {}
+        for area in areas:
+            low = area.lower()
+            ents = by_model.get(model, {}).get(low, [])
+            rec = {"kind": None, "action": None, "param": None,
+                   "type": None, "ignore_action": None,
+                   "evidence": None, "warnings": []}
+
+            if not ents:
+                # 无真源条目 —— 用 Cubism 命名约定兜底
+                want = STD_AREAS.get(low)
+                if want and (not grps or want in grps):
+                    rec.update(kind="std-convention", action=want,
+                               evidence="Cubism 标准命名（TouchHead→touch_head）")
+                    if grps and want not in grps:
+                        rec["warnings"].append("约定组不存在于该模型动作组")
+                else:
+                    rec.update(kind="no-entry", evidence="ship_l2d 无该 draw_able_name 条目")
+                    rec["warnings"].append("真源无条目，且无约定可套")
+                mout[area] = rec
+                stat[rec["kind"]] += 1
+                continue
+
+            # 取优先级：action > relation > listener > parameter > none
+            e = max(ents, key=lambda x: sum([
+                bool((x.get("action_trigger") or {}).get("action")),
+                bool(x.get("relation_parameter")),
+                bool((x.get("listener_data") or {}).get("change")),
+                bool(x.get("parameter")),
+            ]))
+            at = e.get("action_trigger") if isinstance(e.get("action_trigger"), dict) else {}
+            rec["type"] = at.get("type")
+            rec["ignore_action"] = e.get("ignore_action")
+
+            act = at.get("action")
+            # ⚠️ `action` 可能是 list（真源里一份条目可配多个动作）
+            act_list = act if isinstance(act, list) else ([act] if act else [])
+            act = None if isinstance(act, list) else act
+            rel = e.get("relation_parameter")
+            ld = e.get("listener_data")
+            prm = e.get("parameter")
+
+            if act_list:
+                rec.update(kind="action", action=act_list[0], evidence="action_trigger.action")
+                if len(act_list) > 1:
+                    rec["action_list"] = act_list
+                for a in act_list:
+                    if isinstance(a, str) and a not in grps and grps:
+                        rec["warnings"].append(f"动作组 {a} 不存在于该模型")
+                if e.get("ignore_action") == 1:
+                    rec["warnings"].append("本身 ignore_action=1 却配了 action（真源矛盾）")
+            elif isinstance(rel, (dict, list)) and rel:
+                rec.update(kind="relation", evidence="relation_parameter")
+                if prm:
+                    rec["param"] = prm
+            elif isinstance(ld, dict) and ld.get("change"):
+                rec.update(kind="event", evidence="listener_data.change")
+                if prm:
+                    rec["param"] = prm
+            elif prm and prm != "empty":
+                # parameter 值可能是动作组名（qiershazhi_2 那类）
+                if prm in grps:
+                    rec.update(kind="action", action=prm,
+                               evidence="parameter 实为动作组名")
+                    rec["warnings"].append(
+                        "parameter 字段装的是动作组名（已在导出器 override）")
+                else:
+                    rec.update(kind="parameter", param=prm,
+                               evidence="顶层 parameter")
+                    if e.get("ignore_action") == 0:
+                        rec["warnings"].append(
+                            "ignore_action=0（该播动作）但只有 parameter")
+            else:
+                rec.update(kind="none", evidence="全部行为字段为空")
+
+            if rec["warnings"]:
+                for w in rec["warnings"]:
+                    warns.append((model, area, w))
+            mout[area] = rec
+            stat[rec["kind"]] += 1
+        result[model] = mout
+
+    # 输出
+    out = os.path.join(G, "hitarea_class.json")
+    with open(out, "w", encoding="utf-8") as f:
+        json.dump(result, f, ensure_ascii=False, indent=1)
+
+    print("=" * 96)
+    print(f"C1 判定区分类完成：{len(result)} 模型 / {sum(stat.values())} 个区")
+    print("=" * 96)
+    print(f"\n  {'类别':<18}{'数量':>8}{'占比':>9}")
+    print("  " + "-" * 40)
+    total = sum(stat.values()) or 1
+    for k, n in stat.most_common():
+        print(f"  {k:<18}{n:>8}{n/total*100:>8.1f}%")
+
+    print(f"\n  ⚠️ 可疑/矛盾 {len(warns)} 条")
+    for model, area, w in warns[:20]:
+        print(f"     {model:<18} {area:<16} {w}")
+
+    # 每模型抽样
+    print("\n" + "=" * 96)
+    print("抽样（前 3 个模型的分类）")
+    print("=" * 96)
+    for model in list(result)[:3]:
+        m = result[model]
+        print(f"\n  {model}: {len(m)} 区")
+        cc = Counter(v["kind"] for v in m.values())
+        print(f"    类别分布: {dict(cc)}")
+        for area, rec in list(m.items())[:8]:
+            print(f"      {area:<16} kind={rec['kind']:<14} "
+                  f"action={str(rec['action']):<16} param={str(rec['param'])}")
+
+    print(f"\n  产物: {out} ({os.path.getsize(out)/1024:.1f} KB)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
