@@ -11964,3 +11964,86 @@ C4 规格（近似）：所有登记区恒可点；不做任何可见性过滤�
 依据：官方判据 MeshRenderer.enabled 不可读；其他属性两态无差异。
 风险：若游戏确实会禁用被移出的区，我们会在那几处多响应。
 ```
+
+## §209. `index.js` 缓存导致 261 个 Live2D 模型在页面上不可见（2026-11-04）
+
+### 现象
+
+B0 全量重导 264 个模型后，页面上**只有 3 个能打开**：
+```
+?ship=ougen_8 / qiershazhi_2 / yilishabai_6   ✅
+?ship=aersasi_2 等**其余 261 个**             ❌  l2State 恒为 null
+```
+
+症状：`document.readyState=complete`、资源 fetch 全 200、
+`l2State` 的 `typeof` 是 `"object"` 但**值恒为 `null`**（42 秒都不变）。
+
+### 根因链（三层，逐层实测定位）
+
+**① `index.json` 是 B0 之前跑的**
+```
+counts: {ships: 6, skins: 3, live2d: 3}     ← 只有 3 个 Live2D 时期的数据
+```
+重跑 `build_gallery_index.py` 后 → `{ships: 170, skins: 264, live2d: 264}` ✅
+
+**② 只复制了 `index.json`，漏了 `index.js`**
+`build_gallery_index.py` 同时产出两者：
+```python
+json.dump(index, open(..., 'index.json'))          # 778 行
+open(..., 'index.js').write('window.GALLERY=...')  # 782 行
+```
+页面读的是 `index.js`（`<script src="./index.js">`，L534），不是 `index.json`。
+
+**③ `index.js` 无版本戳 ⇒ 浏览器长期缓存**
+```html
+<script src="./index.js"></script>          ← 没有 ?v=
+```
+而所有 JSON 都带版本戳：
+```js
+const ASSET_VER = String(Date.now());
+fetch('./l2d_runtime_meta.json?v='+ASSET_VER, {cache:'no-store'})
+```
+
+**决定性判据（先证伪，不靠猜）**：
+```
+fetch('./index.json', {cache:'no-store'})  → ships: 170   ✅ 服务器是对的
+window.GALLERY.ships                       → ships:   6   ❌ 页面读的是旧文件
+```
+
+### 修法
+
+`gallery_src/index.html` 加运行时校验（HTML 里无法插时间戳，只能运行时补）：
+```js
+/* 加载后比对 GALLERY.ships 与 fetch(index.json) 的条数；
+   旧则用 ./index.js?_t=<时间戳> 强制重载，成功后调 apply() 重建网格 */
+```
+
+### 验证
+
+```
+aersasi_2: 1s l2isNull=false → 2s hasApp=true  ✅ 模型已就绪
+```
+
+### 附带修好的两个探针问题（同样是「机制理解错」）
+
+**① `sessionId` 绑定原连接**
+`run_param_probe.py` 的 `rpc_sess()` 每次新建 websocket 却复用 `Target.attachToTarget`
+返回的 `sessionId` —— 那个 id **只在原连接有效** ⇒ 新连接发带 sessionId 的请求拿不到响应
+⇒ 全部返回 `null`（表现为「未就绪」）。
+**修法**：不用 attach，直接连 `Target.createTarget` 后 `/json` 里那个 page 的
+`webSocketDebuggerUrl`（page 级连接无需 sessionId）。
+
+**② `chrome_tree.launch` 的 Job Object 会杀浏览器**
+「先用 A 脚本起浏览器、再用 B 脚本跑探针」**必然失败**：
+`launch()` 用 `KILL_ON_JOB_CLOSE`，A 脚本一退出内核就杀光 job 内进程。
+**修法**：必须在**同一进程**内 launch + 使用。
+
+### 教训
+
+> **数据文件被当成代码文件引入（`<script src>`）时，缓存策略会失效。**
+> 凡是以 `<script src>` 引入的「数据」（`window.XXX=...` 形式），都必须
+> ① 加版本戳，或 ② 运行时校验内容并强制重载。
+
+本条与 §206（服务器指向旧副本）属**同一类失效模式**：
+**你以为页面在用 A，其实它在用 B**。两次都靠「双读数对拍」定位
+（服务器返回 vs 页面持有、fetch 拿到 vs GALLERY 持有）。

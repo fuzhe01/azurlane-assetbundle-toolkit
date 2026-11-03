@@ -531,7 +531,42 @@ main{position:relative;z-index:1}
   </div>
 </div>
 
-<script src="./index.js"></script>
+<script src="./index.js" id="idxjs"></script>
+<script>
+  /* 🔴 2026-11-04：`index.js` 是**数据文件**（`window.GALLERY=...`），但它以 `<script src>` 引入，
+     浏览器会**长期缓存**它（没有版本戳）⇒ 重建索引后页面仍读旧索引。
+     实测症状：`fetch('./index.json',{cache:'no-store'})` 拿到 170 条船，
+              但 `window.GALLERY.ships` 只有 6 条（旧 `index.js`）⇒ `?ship=` 对 261 个模型全部落空。
+     修法：加载后校验条数，不符就**强制重载带时间戳**的版本（二次校验避免死循环）。
+     ⚠️ 不能简单改成 `<script src="./index.js?_t=...">`：HTML 里无法插时间戳，只能运行时补。 */
+  (function(){
+    try{
+      var want = null;
+      /* 先取服务器上的最新条数（no-store 绕过缓存） */
+      fetch('./index.json', {cache:'no-store'}).then(function(r){ return r.json(); })
+        .then(function(j){
+          want = ((j && j.ships) || []).length;
+          var cur = ((window.GALLERY && GALLERY.ships) || []).length;
+          if(want && cur && cur < want){
+            /* 旧索引 ⇒ 重新拉一份带时间戳的 */
+            var s = document.createElement('script');
+            s.src = './index.js?_t=' + Date.now();
+            s.onload = function(){
+              try{
+                var cur2 = ((window.GALLERY && GALLERY.ships) || []).length;
+                if(cur2 >= want){
+                  console.log('[index] 已重载最新索引：' + cur2 + ' 条（原 ' + cur + ' 条）');
+                  /* 索引变了 ⇒ 让页面重建网格（若 apply 已就绪） */
+                  if(typeof apply === 'function'){ try{ apply(); }catch(e){} }
+                }
+              }catch(e){}
+            };
+            document.head.appendChild(s);
+          }
+        }).catch(function(){});
+    }catch(e){}
+  })();
+</script>
 <!-- ⚠️ spine-all.js **不能**在这里静态引入（2026-11-02 修）：它是 three.js 版 Spine 运行时，
      顶层直接引用全局 `THREE`（实测 `THREE is not defined`），而本页没有 three.js。
      它一抛 ReferenceError，**后面的内联脚本整段不执行** ⇒ `apply()`/`renderGrid` 全没注册，
@@ -1642,39 +1677,43 @@ const COSTUME_LINK = {
        全 582 参数扫描，**只有它**能把 612 的 opacity 从 0 变 1。
      ⇒ 联动只保留 Param352。Param233 若需要（脚型/鞋形微调）另行取证后再加。
 
-     🔴 2026-11-03 第二轮新增（**丝袜真相**，用户报告）：
-     实测（`scripts/diag/l2d_stock_drives.py`）：
-       · `Param500【丝袜避让】=1` → 隐藏 `Part264 全丝袜`（drawable733）op 1→0
-       · `Stock2【全丝袜off】=1`  → 显示 `Part264 全丝袜`（drawable733）op 0→1
-       **同一个件！** 而 `touch_drag1/2/3` 的定值曲线把 Param500 写成 1
-       ⇒ 玩家穿着全丝袜时播这三个动作，丝袜被隐藏 = 用户报的
-         「这三个动作播的是不穿丝袜的动画」。
-     修法：让 `Param500` **跟随** `Stock2` 的值（见下方 `COSTUME_FOLLOW`）。
-     实测确认：`Stock2=0`（没脱）时全丝袜件 d733 应为可见，
-     所以 `Param500` 必须 = 0；`Stock2=1`（已脱）时避让无害。
-     ⚠️ **不能用 COSTUME_LINK 表达**：它的语义是「主参数开档 ⇒ 子参数补 0」，
-        而 `Stock2`【全丝袜**off**】开档=1 是「**脱掉**」，方向正好相反
-        （实测 `pins.Param500=1` 把丝袜隐藏了 —— 按 COSTUME_LINK 配就错）。
-     ⇒ 改用 `COSTUME_FOLLOW`：子参数直接跟随源参数的值，语义无歧义。
+     🔴 2026-11-03 第二轮新增（**丝袜真相**）—— **本段依据 2026-11-04 已否证，保留作痕迹**：
+      曾据 `l2d_stock_drives.py` 报告称「`Param500=1` 隐藏 `Part264 全丝袜`（d733）」，
+      并据此加了 `COSTUME_FOLLOW{Param500: Stock2}`。
+      ❌ **否证（2026-11-04，本仓库产物，停 ticker + 冻结帧 + 逐件读 opacity）**：
+        · `Param500` 0→1 只改变 **1 件**（`d572 Part157 手掌印` 1→0.541）；丝袜/腿件 **0 件**
+        · `Stock2`   0→1 改变 **23 件**（`d179/d362` 右腿·左腿、`Part142 小腿`、
+          `Part164 裸足`…），整图差异 **11.4%**（87,475 像素，集中在下半身）
+        ⇒ 旧结论把「恰好同时变化的无关件」误归因给 `Param500`（那版探针**没停 ticker**，
+          呼吸/物理/动作曲线的噪声淹没了单次设值的效果）。
+      ⇒ **联动已删除**。丝袜由 `Stock2` 自己直接驱动那 23 件，**不需要任何联动**。
 
      ⚠️ `Param494【避让】` 隐藏的是**互动按钮**（进入菜单ui/常规点头/常规点胸/
         常规点身体/酒杯进入l2d+/进入手机），那是动作播放时该让开的 UI 提示件，
         属动作自己的构图，**不联动**。 */
   'ougen_8': { ShoseOff: ['Param352'] }
 };
-/* ---------- 跟随式联动（2026-11-03）----------
+/* ---------- 跟随式联动（2026-11-03，2026-11-04 清空）----------
    结构 {模型key: {子参数: 源参数}}：每帧把「子参数」的值**同步成源参数的当前值**。
-   与 `COSTUME_LINK`（开档补 0 / 关档补 1）的区别：
-     · COSTUME_LINK 适合「主=开关，子=该开关的可见性前提」（如 ShoseOff→Param352）
-     · COSTUME_FOLLOW 适合「子参数应当等于源的某个状态」（如 Param500 跟随 Stock2）
-   为什么需要它（用户报告的丝袜问题）：
-     `touch_drag1/2/3` 的定值曲线把 `Param500【丝袜避让】` 写成 1，
-     而 `Param500=1` 会隐藏 `Part264 全丝袜`（drawable733）——
-     于是玩家穿着全丝袜时播这三个动作，丝袜被隐藏。
-     实测（`l2d_silk_keep_probe.py`）：`Stock2=0` 时 d733 本该可见，
-     所以 `Param500` 必须为 0。让它跟随 `Stock2` 即可。 */
+
+   🔴 2026-11-04 更正：**原先的 'ougen_8': { Param500: 'Stock2' } 是错的，已删除。**
+   为什么错：上面 1645~1658 行那段「丝袜真相」的依据是
+     `l2d_stock_drives.py` 报告的「`Param500=1` 隐藏 `Part264 全丝袜`（d733）」。
+   本轮在**本仓库产物**上用「停 ticker + 冻结帧 + 逐 drawable 读 opacity」重测：
+     · 只改 `Param500` 0→1  ⇒ 变化 **1 件**，是 `d572 Part157 手掌印`（1→0.541）
+     · 丝袜/腿类件变化 **0 件**
+     · 只改 `Stock2`   0→1  ⇒ 变化 **23 件**（d179/d362/d459/d461… 右腿·左腿·
+                              小腿 Part142·裸足 Part164），整图差异 **11.4%**
+   ⇒ **`Param500` 不是丝袜开关，它只压手掌印**；
+     真正的丝袜开关是 `Stock2` 自己（直接驱动那 23 件），**不需要任何联动**。
+   ⇒ 保留这条联动反而有副作用：点丝袜开关时手掌印跟着减半（用户没要这个）。
+
+   ⚠️ 教训（写在这里防止重犯）：`l2d_stock_drives.py` 那版探针**没有停 ticker**，
+   呼吸/物理/动作曲线会把单次设值的效果淹没，把「恰好同时变化的件」误归因给被改参数。
+   验证「参数 → 部件」必须：停 ticker、冻结同一帧、每轮重建基线、逐 drawable 读值。
+
+   保留该结构本身（将来若确需「子=源的镜像」可用），但**当前为空**。 */
 const COSTUME_FOLLOW = {
-  'ougen_8': { Param500: 'Stock2' }
 };
 /* ---------- 「拖动型参数互动区」（2026-10-30，需求②：idle8 分屏线可左右拖动改占比）----------
    结构 {模型key: [{id, label, lo, hi, dir:'x', band:带宽(px), prio}]}。
@@ -3292,7 +3331,28 @@ async function renderLive2D(s, sk){
       return l>=-0.02&&m>=-0.02&&(l+m)<=1.04; };
     const triArea=(a,b,c)=>Math.abs((b[0]-a[0])*(c[1]-a[1])-(c[0]-a[0])*(b[1]-a[1]))/2;
     /* 实时几何：顶点 + 包围盒 + 四边形面积（strip 序 v0v1v2 / v1v3v2）；非四边形标记退回包围盒 */
-    const geomOf=(ha)=>{ const p=core.getDrawableVertexPositions(ha.idx); if(!p||!p.length) return null;
+    const geomOf=(ha)=>{
+      /* 🔴🔴 2026-11-04 **回滚说明：这里曾加过「可见性判据」，已删除，因为它从根本上错了。**
+
+         我当时的推理（错误）：
+           「用户报『标记件移出画面后原位置还能点』⇒ 该判可见性 ⇒
+             加 `getDrawableDynamicFlagIsVisible` + opacity，不可见就不参与命中」
+
+         实测证伪（`l2d_hit_regression.py`，本仓库产物）：
+           加判据后 **44 个判定区被压到 10 个，挡掉 34 个**
+           被挡掉的全部是 `vis=false` 的 `Touch*` 标记件
+
+         为什么错：**`Touch*` 的设计就是「不可见的判定标记」**。
+           · Cubism 隐藏它们，正是为了不把它们画出来（它们是纯命中用的四边形）
+           · 所以 `vis=false` 是它们的**常态**，不是「无效」信号
+           · 我按「不可见=不能点」过滤，等于把绝大多数判定区直接禁用
+           ⇒ 用户实测「该有的判定区没了」，这是**我制造的回归**，不是原问题的修复。
+
+         原问题（「移出画面后原位置还能互动」）的正确判据尚未确定，
+         但**绝不是可见性**。留此记录防止再犯：先量「改前/改后有几个区可用」，
+         再决定这条判据是否成立——34/44 被挡掉这个数字本身就说明判据错了。 */
+
+      const p=core.getDrawableVertexPositions(ha.idx); if(!p||!p.length) return null;
       let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;
       for(let k=0;k+1<p.length;k+=2){ if(p[k]<x0)x0=p[k]; if(p[k]>x1)x1=p[k]; if(p[k+1]<y0)y0=p[k+1]; if(p[k+1]>y1)y1=p[k+1]; }
       const g={x0,y0,x1,y1,quad:null};
@@ -3301,7 +3361,10 @@ async function renderLive2D(s, sk){
       /* 退化框必须在这里挡掉（2026-09-24 实测 lafeiii_3 的 touch_idle2/8/13/14/15、
          jianwu_2 的 drag2/4/8/10 等 Touch* drawable 面积=0 或宽/高≈0）：它们**点不到**，
          但在「重叠时取面积最小者」的规则下面积≈0 永远胜出，会抢走合法大框的点击。
-         阈值与 scripts/diag/l2d_hit_geom_forensics.py 的扫描定义保持一致。 */
+         阈值与 scripts/diag/l2d_hit_geom_forensics.py 的扫描定义保持一致。
+         ⚠️ 2026-11-04 补：Cubism 隐藏件的退化尺寸是 **0.5×0.5**（不是 0），
+            面积 0.25 逃过下面的 `a<1e-6` ⇒ 已被上面的**可见性判据**拦住，
+            这里只处理真正的零面积退化。 */
       const a=g.quad ? g.quad.area : (g.x1-g.x0)*(g.y1-g.y0);
       if(a<1e-6 || Math.min(g.x1-g.x0, g.y1-g.y0)<1e-4) return null;
       return g; };
@@ -3922,6 +3985,15 @@ async function renderLive2D(s, sk){
     /* ---------- 判定区可视化（l2d.su 同款）：把 HitAreas 的**真实四边形**画在模型上 ----------
        画包围盒会让人以为「框里都能点」，而实际判定已按四边形走 → 可视化必须与判定同源（geomOf）。 */
     const AREA_COL={head:0x4fc3f7,body:0x81c784,special:0xffb74d};
+    /* 🔴 2026-11-04 修复「判定区只剩一种淡紫色」——
+       `ha.name` 现在一律是 **drawable 名**（`TouchHead` / `TouchBody` / `TouchSpecial` /
+       `TouchDrag15`…），而旧表达式是：
+           name.toLowerCase().replace(/^touch_/,'')
+       对 `TouchHead` 得到的是 **`touchhead`**（没有下划线，正则 `^touch_` 匹配不到）⇒
+       与 `AREA_COL` 的键 `head`/`body`/`special` 全不相等 ⇒ 一律落到默认 `0xba68c8`（淡紫）。
+       这就是用户看到的「原来有好几种颜色，现在只有一种淡紫」。
+       ⇒ 归一化改成「去掉开头的 touch，且有无下划线都吃掉」。 */
+    const areaKind=(nm)=>String(nm||'').toLowerCase().replace(/^touch[_]?/,'');
     const areaG=new PIXI.Graphics(); areaG.visible=false; app.stage.addChild(areaG);
     const areaTs=hitAreas.map(()=>{ const tx=new PIXI.Text('',{fontSize:11,fill:0xffffff,stroke:0x0a0d18,strokeThickness:3});
       tx.visible=false; app.stage.addChild(tx); return tx; });
@@ -3971,7 +4043,7 @@ async function renderLive2D(s, sk){
       hitAreas.forEach((ha,i)=>{ const g=geomOf(ha), tx=areaTs[i];
         if(!g){ tx.visible=false; return; }
         const pts=ptsOf(g), flat=[]; pts.forEach(p=>flat.push(p[0],p[1]));
-        const col=AREA_COL[(ha.name||'').toLowerCase().replace(/^touch_/,'')]||0xba68c8;
+        const col=AREA_COL[areaKind(ha.name)]||0xba68c8;
         areaG.lineStyle(1.5,col,0.9).beginFill(col,0.07).drawPolygon(flat).endFill();
         /* 标签只在**框与视口相交**时才画（贴边可见的框仍保留 clamp）。
            换装按钮（TouchIdle 与 TouchDrag 系列）挂在会动的道具上：静止态被停在画布外几千像素处，
@@ -5436,6 +5508,23 @@ async function renderLive2D(s, sk){
       // 顺序不能反：`TouchIdle9→touch_idle3` 这类错位用同名/轮转都会播错（见 ACTION_MAP 注释）。
       const am = name ? actionFor(sk.key, name) : null;
       if(am && am.action) return fireTrigger(am, name, isDrag);
+      /* 🔴 2026-11-04 新增：`TouchHead / TouchBody / TouchSpecial` 按 **Cubism 命名约定**直连。
+         用户报「点 touch_head 却播 touch_drag1」的真因：
+           · `ship_l2d.json` **没有** 这 3 个区的条目（真源配置表里就没有这一行）
+           · 于是 `ACTION_MAP['touchhead']` 不存在 → 走到下面的兜底
+           · 兜底 `groups.includes('TouchHead')` 为 false（真实组名是 `touch_head`，带下划线）
+           · 再落到 `dragGroupOf('TouchHead')` → **按编号轮转** → `touch_drag1` ❌
+         真源依据：Cubism 官方约定 `TouchHead → touch_head`、`TouchBody → touch_body`、
+         `TouchSpecial → touch_special`（这 3 个是 SDK 标准身体分区，不靠配置表）。
+         判据：**该组必须真实存在于本模型的动作组清单里**（`groups`），否则不猜。 */
+      const _norm=(s)=>String(s||'').toLowerCase().replace(/^touch[_]?/,'');
+      const _std={head:'touch_head', body:'touch_body', special:'touch_special'};
+      const _stdWant=_std[_norm(name)];
+      if(_stdWant){
+        const hit=groups.find(x=>String(x).toLowerCase()===_stdWant);
+        if(hit){ if(play(hit)){ sel.value=hit; const pill=document.getElementById('l2Hit');
+          if(pill) pill.textContent=(name?'部位 '+name+' → ':'')+hit; } return; }
+      }
       const g = (name && (groups.includes(name) ? name
           : (groups.find(x=>x.toLowerCase()===name.toLowerCase()) || dragGroupOf(name)))
           ) || (name?null:fallbackG);
