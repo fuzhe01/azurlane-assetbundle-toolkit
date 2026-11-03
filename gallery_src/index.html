@@ -1622,7 +1622,13 @@ const COSTUME_DEFAULT_ON = {};
    ⚠️ `ShoseOff` 是三态（min=-1 / def=0 / max=1），目标档必须走 `costumeTarget` 的
      「默认档 ↔ 最大档」逻辑（见该函数注释），不能直接取 min。 */
 const COSTUME_LINK = {
-  'ougen_8': { ShoseOff: ['Param233', 'Param352'] }
+  /* 🔴 2026-11-03 修正（§193 实测）：`Param233` 对**可见性**无影响
+     （从 min 扫到 max，612 的 opacity 不变、顶点移动 0 件），
+     它历史记载的「驱动右脚侧 16 件」是**顶点位移**不是显隐。
+     真正让第二只鞋（drawable 612）可见的是 `Param352`：
+       全 582 参数扫描，**只有它**能把 612 的 opacity 从 0 变 1。
+     ⇒ 联动只保留 Param352。Param233 若需要（脚型/鞋形微调）另行取证后再加。 */
+  'ougen_8': { ShoseOff: ['Param352'] }
 };
 /* ---------- 「拖动型参数互动区」（2026-10-30，需求②：idle8 分屏线可左右拖动改占比）----------
    结构 {模型key: [{id, label, lo, hi, dir:'x', band:带宽(px), prio}]}。
@@ -2812,7 +2818,17 @@ async function renderLive2D(s, sk){
           if(cs){
             for(const k in cs){
               const v=cs[k];
-              if(typeof v==='number'&&isFinite(v)) try{ c2.setParameterValueById(k, v); }catch(e){}
+              if(typeof v==='number'&&isFinite(v)) try{
+                c2.setParameterValueById(k, v);
+                /* 🔴 2026-11-03：**必须同时写存档值**，否则 loadParameters 每帧从
+                   `_savedParameters` 复原，pins 等于白写（§195 的三层跟随踩过同一个坑）。
+                   实测证据：点 ShoseOff 后 Param352 被联动设为 1，但 612 的 opacity
+                   仍为 0 —— 因为动作曲线的定值把存档写回了 0。 */
+                const ix2=c2.getParameterIndex(k);
+                if(ix2>=0 && c2._savedParameters && ix2<c2._savedParameters.length){
+                  c2._savedParameters[ix2]=v;
+                }
+              }catch(e){}
             }
           }
         }catch(e){}
@@ -4181,6 +4197,34 @@ async function renderLive2D(s, sk){
        姿势参数也会通过换 keyform 改变可见部件的形状/遮挡，从而让 opacity 跟着变。
        真正的判据必须同时满足：①改它能看到目标部件出现；②改它不会破坏该动作自身的其他部件表现。 */
     const BASE_PINS={};
+    /* 🔴 2026-11-03：**联动参数的初始值补丁**（解决「穿鞋时只有一只鞋」）。
+       实测矩阵（`l2d_dual_shoe_final.py`）：
+         穿鞋(ShoseOff=0) + Param352=0 → 只有 194/195，**612 不可见**  ← 用户看到的问题
+         穿鞋(ShoseOff=0) + Param352=1 → 194/195/612 **三件全可见**  ← 正确
+         脱鞋(ShoseOff=1) + 任意      → 三件全隐藏（正确）
+       而 `idle` 的定值曲线把 Param352 写成 0 ⇒ 初始进入就是「缺一只鞋」。
+       ⇒ 进模型时按主参数当前档位，把联动参数补到对应值并钉住（pins 每帧重申）。
+       ⚠️ 只在**穿鞋**档（ShoseOff 处于 off 档）时补 1；脱鞋档保持 0（两只都该消失）。 */
+    try{
+      const _links=(COSTUME_LINK[sk.key])||{};
+      const _pins0=(window.__costumePinsByModel=window.__costumePinsByModel||Object.create(null));
+      if(!_pins0[sk.key]) _pins0[sk.key]=Object.create(null);
+      for(const _main in _links){
+        const _ixMain=core.getParameterIndex(_main);
+        if(_ixMain<0) continue;
+        const _cur=+core.getParameterValueByIndex(_ixMain);
+        const _def=core.getParameterDefaultValue(_ixMain);
+        const _max=core.getParameterMaximumValue(_ixMain);
+        /* 主参数处于「关档」（=默认档或最小值）⇒ 联动参数补 1；处于「开档」⇒ 补 0 */
+        const _isOn=Math.abs(_cur-_max)<1e-6;
+        for(const _sub of _links[_main]){
+          const _ixSub=core.getParameterIndex(_sub);
+          if(_ixSub<0) continue;
+          const _v=_isOn?0:1;
+          _pins0[sk.key][_sub]=_v;
+        }
+      }
+    }catch(e){}
     for(const t of STOGS){ t._on=undefined; t._tw=null; t._sl=null; t._costumeOwned=false; t._last=null;
       /* on/off 运行时解析：省略时 on=参数 max / off=参数 min（值域坑见 STATE_TOGGLES 头注释） */
       try{ const ix=core.getParameterIndex(t.id);
