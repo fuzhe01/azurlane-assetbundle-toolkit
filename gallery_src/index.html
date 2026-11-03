@@ -253,6 +253,17 @@ main{flex:1;overflow:auto;padding:16px 16px 22px}
 .srcbar button.on,.spine-bar button.on{background:var(--on-bg);border-color:var(--on-ring);color:var(--on-txt);box-shadow:var(--sh1)}
 .vbox button.on{background:var(--on-bg);border-color:var(--on-ring);color:var(--on-txt);box-shadow:var(--sh1)}
 .srcbar .pill,.vbox .pill{color:var(--dim)}
+/* 动作进度条（2026-11-03）：窄条 + 暂停键，与动作下拉同一行 */
+.progwrap{display:inline-flex;align-items:center;gap:4px;margin-left:2px}
+.progwrap input[type=range]{width:110px;height:4px;-webkit-appearance:none;appearance:none;
+  background:var(--chip-line);border-radius:2px;outline:none;cursor:pointer}
+.progwrap input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;
+  width:10px;height:10px;border-radius:50%;background:var(--txt);cursor:pointer}
+.progwrap input[type=range]::-moz-range-thumb{width:10px;height:10px;border:0;border-radius:50%;
+  background:var(--txt);cursor:pointer}
+.progwrap button{font-size:11px;line-height:1;padding:2px 5px;border-radius:var(--r-chip);
+  border:1.5px solid var(--chip-line);background:var(--chip);color:var(--txt);cursor:pointer}
+.progwrap button.on{background:var(--txt);color:var(--chip)}
 .vbox{display:flex;gap:6px;align-items:center}
 .spine-bar select{font-size:12px;padding:5px 10px;border-radius:var(--r-chip);border:1.5px solid var(--chip-line);
   background:var(--chip);color:var(--txt);font-weight:700}
@@ -2280,6 +2291,112 @@ async function renderLive2D(s, sk){
         _lastCurr=g; _fbFor=null; _scheduleFallback(g);
         return true; }catch(e){ return false; } };
     try{ window.__l2play=play; }catch(e){}
+    /* ---------- 动作进度条 + 暂停/继续（2026-11-03，用户需求）----------
+       语义：进度 = 当前 motion 的 `_currentTime / _duration`。
+       拖动进度条 ⇒ 直接把 `_currentTime` 设到目标位置（定位）。
+       ⏸ ⇒ 冻结推进（把 motion 的时间按帧扣回去，因为库没有官方 pause API）。
+
+       ⚠️ 为什么用「扣时间」实现暂停：vendor 的 `CubismMotion.doUpdateParameters`
+         每帧自己按 `dt` 推进 `_currentTime`，没有暂停开关；而 `_currentTime` 是
+         公开字段（实测可读写），所以每帧把它的增量抵消即可，效果等同暂停。
+       ⚠️ 暂停时**仍然要 core.update()**（否则画面不刷新、看起来像卡死）。 */
+    let _paused=false, _lastT=null, _pauseAt=null, _pauseUserT=null;
+    /* ⚠️ 实测（`.diag/diag_queue_struct.py`）：
+         `queueManager._motions[i]` 的字段是
+           `{_autoDelete,_available,_finished,_started,_startTimeSeconds,
+            _fadeInStartTimeSeconds,_endTimeSeconds,_stateTimeSeconds,…,_motion}`
+         —— **时间在 entry 的 `_stateTimeSeconds` 上**，不是 `_motion._currentTime`
+         （后者实测恒为 null，读它会得到 undefined ⇒ 进度条永远 0）。
+       ⇒ 因此进度 = `entry._stateTimeSeconds - entry._startTimeSeconds`，
+         总时长 = `entry._endTimeSeconds - entry._startTimeSeconds`
+         （`_endTimeSeconds` 实测为 -1 时退回 `motion._loopDurationSeconds` / `_duration`）。 */
+    const _curEntry=()=>{
+      try{
+        const q=(mm.queueManager&&mm.queueManager._motions)||[];
+        for(const e of q){ if(e && e._motion && !e._finished) return e; }
+        return q.length? q[q.length-1] : null;
+      }catch(e){ return null; }
+    };
+    const _timingOf=(e)=>{
+      try{
+        if(!e) return null;
+        const st=e._startTimeSeconds, ct=e._stateTimeSeconds;
+        if(typeof st!=='number'||typeof ct!=='number') return null;
+        const elapsed=Math.max(0, ct-st);
+        let dur=0;
+        if(typeof e._endTimeSeconds==='number' && e._endTimeSeconds>st){
+          dur=e._endTimeSeconds-st;
+        }else{
+          const mo=e._motion||{};
+          dur=mo._loopDurationSeconds||mo._duration||0;
+        }
+        return {elapsed, dur};
+      }catch(x){ return null; }
+    };
+    const _prog=()=>document.getElementById('l2Prog');
+    const _pauseBtn=()=>document.getElementById('l2Pause');
+    /* ⚠️ 必须延后到 bar 建好之后调用：`bar.innerHTML` 在下方（约 2550 行）才执行，
+       此处刚定义函数时 DOM 里**还没有** `l2Prog` —— 若在这里直接 IIFE，
+       `if(!p||!b) return` 会立刻退出，进度条永远不更新（实测就是这样）。
+       ⇒ 定义成 `initProgressBar()`，由建 bar 的代码在末尾调用一次。 */
+    const initProgressBar=()=>{
+      const p=_prog(), b=_pauseBtn(); if(!p||!b) return;
+      p.addEventListener('input', ()=>{
+        try{
+          const e=_curEntry(); if(!e) return;
+          const tm=_timingOf(e); if(!tm||!(tm.dur>0)) return;
+          const target=tm.dur*(+p.value/1000);
+          /* 定位 = 把 entry 的 _stateTimeSeconds 设成 startTime+target */
+          e._stateTimeSeconds=e._startTimeSeconds+target;
+          _lastT=target;
+        }catch(err){}
+      });
+      b.addEventListener('click', ()=>{
+        _paused=!_paused;
+        b.textContent=_paused?'▶':'⏸';
+        b.classList.toggle('on',_paused);
+      });
+      app.ticker.add(()=>{
+        try{
+          const e=_curEntry(); if(!e) return;
+          const tm=_timingOf(e); if(!tm) return;
+          /* 🔴 暂停实现（2026-11-03 定稿版）：**包装 motion 的 `doUpdateParameters`**。
+             前三版都试过（改 `_stateTimeSeconds`、改 `_startTimeSeconds`、每帧推 startTime），
+             实测仍有 20~100 的残余推进 —— 因为 vendor 的推进链路里
+             `userTimeSeconds` 由 `queueManager.update()` 自己累加，改字段只能影响
+             **下一帧算出来的 offset**，无法彻底冻结。
+             ⇒ 现在直接在 `doUpdateParameters(model, userTimeSeconds, ..., entry)` 入口
+                把 `userTimeSeconds` 换成「暂停时刻的快照」，这样库自己怎么累加都没用。
+             ⚠️ 每个 motion 只包装一次（用 `__l2PausedWrap` 标记），避免每帧重复包。 */
+          if(_paused){
+            if(_pauseAt===null){
+              _pauseAt=tm.elapsed;
+              _pauseUserT=e._stateTimeSeconds;      /* 记录此刻的 userTime */
+            }
+            try{
+              const mo=e._motion;
+              if(mo && typeof mo.doUpdateParameters==='function' && !mo.__l2PausedWrap){
+                const orig=mo.doUpdateParameters.bind(mo);
+                mo.__l2PausedWrap=true;
+                mo.doUpdateParameters=function(model, uts, fw, entry){
+                  return orig(model, _pauseUserT!==null?_pauseUserT:uts, fw, entry);
+                };
+              }
+            }catch(err){}
+          }else{
+            if(_pauseAt!==null){
+              _pauseAt=null; _pauseUserT=null;
+            }
+            _lastT=tm.elapsed;
+          }
+          if(tm.dur>0 && !p.matches(':active')){
+            const k=Math.max(0,Math.min(1,(_paused&&_pauseAt!==null?_pauseAt:tm.elapsed)/tm.dur));
+            p.value=String(Math.round(k*1000));
+          }
+        }catch(err){}
+      });
+    };
+    try{ window.__l2InitProgress=initProgressBar; }catch(e){}
     /* 待机组集合（只读出口）：验收要判断「点击是否**新起了非待机动作**」。
        动作组名不固定（idle / idle2 / touch_idle7 …），探针无法靠字符串猜，必须问页面。
        ⚠️ 不能改成「currentGroup 前后相等」：探针会先 stopAllMotions() 把 currentGroup 清成 null，
@@ -2461,8 +2578,10 @@ async function renderLive2D(s, sk){
            cm.setParameterValueById('ParamEyeBallY', -eyeT.y); }catch(e){} },
       null, (PIXI.UPDATE_PRIORITY && PIXI.UPDATE_PRIORITY.LOW) || -25);
     const bar=document.getElementById('l2bar');
-    bar.innerHTML=`<label>动作</label><select id="l2Motion"></select><button id="l2Replay">重播</button><button id="l2SeqAll" title="从当前组开始逐个播完全部动作，每组约 6 秒（305 组约半小时一轮）；再点一次或手动选动作即停">▶ 全部</button><button id="l2Fit">复位</button><button id="l2Full">全屏</button><button id="l2AreasBtn" class="tg">判定区</button><button id="l2PanelBtn" class="tg">参数·部件</button><span class="pill" id="l2Hit">点击角色部位可触发对应动作</span><span class="pill">${groups.length} 组动作</span><span class="pill" id="l2Voice">语音加载中…</span><span class="pill" id="l2Curr">—</span><span class="hint">点头部/身体等部位=对应反应（同游戏） · 拖拽=拖动互动 · <b>Ctrl+拖拽</b>平移 · <b>Ctrl+滚轮</b>缩放 · 双击复位</span>`;
+    bar.innerHTML=`<label>动作</label><select id="l2Motion"></select><button id="l2Replay">重播</button><button id="l2SeqAll" title="从当前组开始逐个播完全部动作，每组约 6 秒（305 组约半小时一轮）；再点一次或手动选动作即停">▶ 全部</button><button id="l2Fit">复位</button><button id="l2Full">全屏</button><button id="l2AreasBtn" class="tg">判定区</button><button id="l2PanelBtn" class="tg">参数·部件</button><span class="progwrap" title="动作播放进度：拖动可定位，⏸ 暂停/继续"><input type="range" id="l2Prog" min="0" max="1000" value="0"><button id="l2Pause" title="暂停 / 继续">⏸</button></span><span class="pill" id="l2Hit">点击角色部位可触发对应动作</span><span class="pill">${groups.length} 组动作</span><span class="pill" id="l2Voice">语音加载中…</span><span class="pill" id="l2Curr">—</span><span class="hint">点头部/身体等部位=对应反应（同游戏） · 拖拽=拖动互动 · <b>Ctrl+拖拽</b>平移 · <b>Ctrl+滚轮</b>缩放 · 双击复位</span>`;
     const sel=document.getElementById('l2Motion');
+    /* 进度条控件刚由上面 innerHTML 建出 ⇒ 此刻才能绑定（见 initProgressBar 的注释） */
+    try{ initProgressBar(); }catch(e){}
     const fillSel=()=>{ const cur=sel.value;
       sel.innerHTML=groups.map(g=>`<option value="${g}">${g}${voice[g]?'（语音）':''}</option>`).join('');
       if(cur) sel.value=cur; };
