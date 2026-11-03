@@ -1843,10 +1843,64 @@ async function renderLive2D(s, sk){
        应当仍是 `idle9` —— 若从非待机状态（连点多个动作）进来，就回到这条记录的
        那个待机组。只在**离开待机组去播动作**时更新，不参与其它判断。 */
     let lastIdleGroup=null;
-    /* WriteDefaultValues / self_pose：**已整段删除**（2026-11-02）
-       原因是它清掉的正是各待机变体**自己的构图参数**（见 extract_motions.py
-       里 CONST_SKIP_PARAMS 的注释）。idle9 的定值本来就是 Param494/500/91/97/352=1，
-       全量导出后它自己就能产出正确的臀部特写，不需要任何清除/继承。 */
+    /* ============ 待机变体切换：清除「上一个变体独有的残留」 ============
+       🔴 2026-11-03 重新启用（**判据与上一版完全不同**，上一版是错的，已删过一次）：
+
+       用户实测现象（问题 1）：`idle8 → idle7`，画面里残留 idle8 的**摇酒器与双手**；
+       而「直接播 idle7」画面正确（手里是口红、没有酒瓶）。对比截图已存
+       `.diag/shots/RESID/` 与 `.diag/shots/CLEAR/`。
+
+       数据层判据（`.diag/find_bottle_param.py`）：
+         `idle8` 曲线 177 条 / `idle7` 曲线 398 条
+         idle8 有、idle7 **没有**的参数 27 个，其中末值为 1 的开关：
+           `Param375 / Param456 / Param513 / Param91 / Param97`
+       ⇒ idle7 自身**从未表态**这些参数 ⇒ 按 Cubism 保持语义，它们停在 idle8 的 1
+         ⇒ 酒瓶继续显示。**这不是「保持」的错，是「切换变体」缺了一次复位。**
+
+       实验验证（`.diag/verify_clear_test.py`）：手动把这 18 个开关清 0 **并写存档**，
+       画面立刻从「手持摇酒器」变回「口红」——与直接播 idle7 完全一致。
+
+       🔴 与上一版（2026-11-02 删掉的那次）的**关键差别**：
+         上一版在 `CONST_SKIP_PARAMS` 把 `Param494/500/91/97/352` 排除出导出，
+         于是 `idle9` 的 motion3 里**没有**这些曲线（109→104 条），
+         再执行清除就把 idle9 自己的构图清掉 ⇒ 只能得到全身像。
+         现在定值曲线**全量导出**（55/55 对账通过），`idle9` 的 109 条里含这些参数
+         ⇒ `paramSets['idle9']` 有它们 ⇒ 清除逻辑看到「目标变体有曲线」就**跳过**
+         ⇒ idle9 的构图不受影响。
+       ⇒ 判据由此变成：**只清「目标变体没有任何曲线」的参数**，
+         目标变体自己的曲线参数一个都不碰。这正好是 Unity 的 WriteDefaultValues 语义。
+
+       ⚠️ 必须同时写 `_savedParameters`：vendor 的 `loadParameters()` 每帧从存档恢复，
+          只写当前值会在下一帧被复原（`.diag/catch_writer.py` 打桩实测 nWrites=0）。
+       ⚠️ `paramSets[group]` 由 `mm.createMotion` **异步**登记 ⇒ 用 `_wdvPending` 每帧重试。 */
+    let _wdvPending=null;
+    let _wdvDbg='(未调用)';
+    const _writeDefaults=(targetGroup)=>{
+      try{
+        const ps=paramSets[targetGroup];
+        if(!ps){ _wdvDbg='NO_PARAMSETS:'+targetGroup; return -1; }
+        const core2=(l2State&&l2State.app&&l2State.app.stage.children[0]
+                     &&l2State.app.stage.children[0].internalModel.coreModel)||null;
+        if(!core2){ _wdvDbg='NO_CORE'; return -1; }
+        const ids=core2._parameterIds;
+        let n=0, savedUpd=0;
+        for(let i=0;i<core2.getParameterCount();i++){
+          const pid=String(ids[i]).replace('Parameters/','');
+          if(ps.has(pid)) continue;          /* 目标变体有曲线 ⇒ 它自己负责，绝不动 */
+          const d=core2.getParameterDefaultValue(i);
+          let cur=0;
+          try{ cur=core2.getParameterValueByIndex(i); }catch(e){}
+          const sp=core2._savedParameters;
+          const savedVal=(sp&&i<sp.length)?sp[i]:null;
+          if(Math.abs(cur-d)<0.01 && (savedVal===null || Math.abs(savedVal-d)<0.01)) continue;
+          try{ core2.setParameterValueByIndex(i, d); n++; }catch(e){}
+          try{ if(sp&&i<sp.length){ sp[i]=d; savedUpd++; } }catch(e){}
+        }
+        _wdvDbg='OK:'+targetGroup+':'+n+'/saved'+savedUpd+':curset='+ps.size;
+        return n;
+      }catch(e){ _wdvDbg='ERR:'+String(e).slice(0,60); return -1; }
+    };
+    try{ window.__l2WdvDbg=()=>_wdvDbg; }catch(e){}
     let _inFb=false;   /* 回落内部发起的 startMotion 不回写 lastGroup */
     let _fbFor=null;   /* 已经为哪个动作组执行过回落（同一动作只回落一次） */
     const _origStartMotion=mm.startMotion.bind(mm);
@@ -2280,11 +2334,10 @@ async function renderLive2D(s, sk){
         else if(_prevIdle) lastIdleGroup=_prevIdle;
         /* 切到待机组时重算呼吸层（idle9 自身无呼吸通道，需要运行时呼吸才有摆动） */
         if(idleSet.has(g)) try{ applyBreathFor(g); }catch(e){}
-        /* ⚠️ 这里曾有「手动切换待机变体 ⇒ 执行 WriteDefaultValues」。**已删除**（2026-11-02）：
-           它清掉的正是各待机变体**自己的构图参数** —— idle9 的定值本来就是
-           `Param494/500/91/97/352 = 1`（幂等臀部特写的来源），清掉就只能得到全身像。
-           现在定值曲线全量导出（见 extract_motions.py 的 CONST_SKIP_PARAMS 注释），
-           每个变体靠自己的 109~580 条曲线就能产出正确画面，不需要任何清除。 */
+        /* 切到待机组 ⇒ 排一次「清除上一变体独有残留」（见 `_writeDefaults` 的长注释：
+           用户问题 1：idle8→idle7 会残留摇酒器）。`paramSets` 异步登记 ⇒ 记进 pending，
+           由 `stateApply` 每帧重试。 */
+        if(idleSet.has(g)){ _wdvPending=g; try{ if(_writeDefaults(g)>=0) _wdvPending=null; }catch(e){} }
         /* 触发门控：切进动作时装载它的 ignore 黑名单；回到待机组时清空
            （待机态没有任何「正在播的动作」，不该继续拦点击） */
         try{ _gateIgnore = idleSet.has(g) ? null : _gateFor(g); }catch(e){ _gateIgnore=null; }
@@ -2341,13 +2394,32 @@ async function renderLive2D(s, sk){
        ⇒ 定义成 `initProgressBar()`，由建 bar 的代码在末尾调用一次。 */
     const initProgressBar=()=>{
       const p=_prog(), b=_pauseBtn(); if(!p||!b) return;
+      /* 🔴 2026-11-03 修「拖进度条会弹回」（用户问题4）：
+         旧代码用 `!p.matches(':active')` 判断「用户是否正在拖」，但 `:active` 在
+         range 拖动过程中**并不可靠**（多数浏览器只在按下瞬间成立，拖动中会失去），
+         ⇒ ticker 每帧仍把 `p.value` 写回「当前播放时间」，用户刚拖到哪就被弹回。
+         ⇒ 改为**显式拖动状态**：`pointerdown/pointerup` 维护 `_dragging`，
+           拖动期间 ticker 完全不碰 `p.value`；松手后下一次 input 才会再驱动定位。
+         另加 `input` 事件里短暂锁定 200ms（有些环境 pointerup 丢失时也有兜底）。 */
+      let _dragging=false, _lockUntil=0;
+      p.addEventListener('pointerdown', ()=>{ _dragging=true; });
+      p.addEventListener('pointerup', ()=>{ _dragging=false; _lockUntil=performance.now()+200; });
+      p.addEventListener('pointercancel', ()=>{ _dragging=false; _lockUntil=performance.now()+200; });
+      p.addEventListener('change', ()=>{ _dragging=false; _lockUntil=performance.now()+200; });
       p.addEventListener('input', ()=>{
         try{
+          _lockUntil=performance.now()+200;          /* 拖动期间禁止 ticker 写回 */
           const e=_curEntry(); if(!e) return;
           const tm=_timingOf(e); if(!tm||!(tm.dur>0)) return;
           const target=tm.dur*(+p.value/1000);
-          /* 定位 = 把 entry 的 _stateTimeSeconds 设成 startTime+target */
+          /* 定位 = 把 entry 的 _stateTimeSeconds 设成 startTime+target；
+             同时把 motion 的推进基准（userTime）一起对齐，
+             否则下一帧 queueManager 用旧 userTime 重算，位置会跳回去。 */
           e._stateTimeSeconds=e._startTimeSeconds+target;
+          if(typeof e._motion==='object' && e._motion){
+            /* 暂停包装过的 motion 也要把快照一起更新，否则定位后画面不变 */
+            if(e._motion.__l2PausedWrap) _pauseUserT=e._startTimeSeconds+target;
+          }
           _lastT=target;
         }catch(err){}
       });
@@ -2389,7 +2461,7 @@ async function renderLive2D(s, sk){
             }
             _lastT=tm.elapsed;
           }
-          if(tm.dur>0 && !p.matches(':active')){
+          if(tm.dur>0 && !_dragging && performance.now()>_lockUntil){
             const k=Math.max(0,Math.min(1,(_paused&&_pauseAt!==null?_pauseAt:tm.elapsed)/tm.dur));
             p.value=String(Math.round(k*1000));
           }
@@ -2656,18 +2728,31 @@ async function renderLive2D(s, sk){
        ougen_8 补全后 30 + 14 = 44 个互动区。点击/拖拽都走同一套 hitAt。 */
     try{
       const _ids=core.getDrawableIds?core.getDrawableIds():(core._model&&core._model.drawables&&core._model.drawables.ids)||[];
-      const _known=new Set(hitAreas.map(h=>String(h.name).toLowerCase()));
+      /* 🔴 2026-11-03 修「一个判定区两个标签」（**真正的根因在这里，不在 drawAreas**）：
+         这段「补全 moc3 里未登记的 TouchDrag*」用的是
+             `_known = new Set(已登记 hitArea 的 name 小写)`
+         然后拿 **drawable id 的小写** 去去重。当 model3 的 `Name` ≠ drawable `Id` 时
+         （现在 `Name` 对参数驱动区故意用 `Id`、对动作区用动作组名），两边的键**对不上**：
+             · 已登记的 `TouchDrag3` → Name = `TouchDrag3` ⇒ _known 里有 `touchdrag3`
+             · 但补全循环里 `nm = 'touchdrag3'` 正好命中 ⇒ 不补（这一步没问题）
+             · 而已登记的 `TouchDrag19` → Name = `touch_drag3` ⇒ _known 里是 `touch_drag3`
+             · 循环到 id `TouchDrag19` 时 `nm='touchdrag19'` **不在** _known ⇒ 补进来
+               ⇒ 同一个 drawable 被登记两次（Name=`touch_drag3` + Name=`touchdrag19`）⇒ **两个标签**。
+         且这正是用户报的现象：`TouchDrag19` 那条「根本不在任何画面中」，因为它是重复条目。
+         ⇒ 去重键改为 **drawable 索引 idx**（同一个 drawable 只能有一个互动区，与 Name 无关）。
+         另外 `_dn===19/20` 的跳过条件保留（用户判据：19/20 是场景外拖拽标记，不计入）。 */
+      const _knownIdx=new Set(hitAreas.map(h=>h.idx));
       for(let i=0;i<_ids.length;i++){
         const id=String(_ids[i]);
         if(!/^TouchDrag(\d+)$/i.test(id)) continue;
         const _dn=parseInt(id.match(/(\d+)$/)[1],10);
-        if(_dn===19 || _dn===20) continue;   // 19/20 是场景外拖拽标记，不计入 44 个可见互动区
-        const nm=id.toLowerCase();
-        if(_known.has(nm)) continue;
+        if(_dn===19 || _dn===20) continue;   // 19/20 是场景外拖拽标记，不计入可见互动区
         let ix=-1; try{ ix=core.getDrawableIndex(id); }catch(e){}
         if(ix<0) continue;
+        if(_knownIdx.has(ix)) continue;      /* 同一个 drawable 已登记过 ⇒ 不重复补 */
+        const nm=id.toLowerCase();
         hitAreas.push({name:nm, idx:ix});
-        _known.add(nm);
+        _knownIdx.add(ix);
       }
     }catch(e){}
     const triIn=(x,y,a,b,c)=>{ const d=(b[1]-c[1])*(a[0]-c[0])+(c[0]-b[0])*(a[1]-c[1]);
@@ -3884,6 +3969,16 @@ async function renderLive2D(s, sk){
     const stateApply=()=>{
       const cg0=mm.state&&mm.state.currentGroup;
       const inAction=cg0&&!idleSet.has(cg0);           /* 非待机 = 动作在播 */
+      /* WriteDefaultValues 待办：`paramSets` 异步登记，每帧重试直到成功一次
+         （见 `_writeDefaults` 的长注释）。必须在 commit 之前做，
+         这样清掉的默认值才成为本帧裁决结果，动作曲线不会被它覆盖。 */
+      if(_wdvPending){
+        try{
+          if(cg0===_wdvPending){
+            if(_writeDefaults(_wdvPending)>=0) _wdvPending=null;
+          }else{ _wdvPending=null; }                /* 已经切走了，作废 */
+        }catch(e){ _wdvPending=null; }
+      }
       for(const t of STOGS){
         try{
           if(t._costumeOwned){
