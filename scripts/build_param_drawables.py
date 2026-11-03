@@ -1,34 +1,32 @@
 #!/usr/bin/env python3
-"""生成 `param_drawables.json`：参数 → 它驱动的 drawable 序号。
+"""用**几何判据**生成 param_drawables.json：参数 → 它驱动的 drawable 索引。
 
-## 为什么需要它（2026-11-03）
+## 为什么重写（2026-11-03）
 
-前端「换装」区的热区几何 = **该参数驱动的那些 drawable 的顶点并集包围盒**
-（见 index.html 里 PARAM_DRAWABLES 的注释）。这份表在盘上**缺失**
-⇒ `costumeToggle` 找不到热区 ⇒ 面板按钮点了没反应（用户报告问题 7）。
+上一版按「参数名 vs drawable 名」做语义 token 匹配（`Cloth1` → `cloth`），
+实测 90 模型 / 458 参数里 **442 个匹配失败**——moc3 的 drawable 名是 `ArtMesh50`
+这类编号，跟参数名毫无关系，语义匹配根本不可行。
 
-## 判据（可证伪，不靠截图差分）
+## 真判据（可复现，不靠截图）
 
-真源 `ship_l2d.json` 里每个可交互参数都绑着一个 `draw_able_name`（互动区名），
-而该区的 drawable **名字前缀与参数语义对应**。但名字对应不可靠
-（实测存在 `TouchIdle15 → ParamLegLAngle` 这类错位）。
-
-⇒ 本脚本改用**几何判据**：对每个参数，在 moc3 的 drawable 表里找
-「名字里含有该参数语义 token」的 drawable。token 由参数名生成
-（`Cloth1` → `cloth`/`1`，`ShoseOff` → `shose`/`shoe`，`Stock1` → `stock`）。
-
-⚠️ 这是**索引生成器**，判据可复现；若某参数找不到 drawable，就**不写**该条
-（前端会退回「无热区」状态，不会误造热区）。
+浏览器里对每个参数做「设 min / 设 max，逐 drawable 比较首顶点位移」：
+  位移非零 ⇒ 该 drawable 被这个参数驱动。
+不依赖命名、不依赖语义，只看几何事实。
 
 ## 用法
-    py -3 scripts/build_param_drawables.py            # 写 Output/gallery_v2/param_drawables.json
-    py -3 scripts/build_param_drawables.py --check
+
+    py -3 scripts/build_param_drawables.py --probe   # 起浏览器探针重测
+    py -3 scripts/build_param_drawables.py           # 只汇总已有探针结果
+
+探针输出 `.diag/param_drawables_probe.json`，本脚本汇总成
+`Output/gallery_v2/param_drawables.json`（前端格式 `{模型key: {参数id: [序号...]}}`）。
+
+⚠️ 只对**磁盘上有 Live2D 产物的模型**探测（当前 3 个：ougen_8 / qiershazhi_2 /
+yilishabai_6）。全库 264 个需先跑 `rebuild_live2d_full.py --all` 生成产物。
 """
 import os
 import sys
 import json
-import re
-import glob
 import argparse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -36,124 +34,155 @@ import paths as P
 
 sys.stdout.reconfigure(encoding='utf-8')
 
-MAP_PATH = os.path.join(P.OUT, 'gallery_v2', 'ship_l2d_map.json')
-COSTUME_PATH = os.path.join(P.OUT, 'gallery_v2', 'costume_params.json')
 DST = os.path.join(P.OUT, 'gallery_v2', 'param_drawables.json')
-
-# 参数名 → drawable 名字里的语义 token
-SYNONYMS = {
-    'shose': ['shose', 'shoe', 'shoseoff'],
-    'cloth': ['cloth', 'dress', 'skirt'],
-    'stock': ['stock', 'siwa', 'sock'],
-    'bondeyes': ['bondeye', 'eye'],
-    'bondmouth': ['bondmouth', 'mouth'],
-    'chestmoney': ['chest', 'money'],
-    'neckmoney': ['neck', 'money'],
-    'showstar': ['star'],
-    'l2dplusshowstar': ['star'],
-    'movecamera': ['camera'],
-}
+PROBE = os.path.join(P.ROOT, '.diag', 'param_drawables_probe.json')
+COSTUME_PATH = os.path.join(P.OUT, 'gallery_v2', 'costume_params.json')
 
 
-def tokens_for(param):
-    """参数名 → 候选 token 列表（小写）。"""
-    p = param.lower()
-    out = {p}
-    for k, vs in SYNONYMS.items():
-        if k in p:
-            out |= set(vs)
-    # 去掉数字后缀再试一次（Cloth1 → cloth）
-    base = ''.join(ch for ch in p if not ch.isdigit())
-    if base and base != p:
-        out.add(base)
-    return {t for t in out if len(t) >= 4}
-
-
-def drawable_names(model_key):
-    """从 moc3 二进制里捞**全部** drawable/part id（字符串池正则，不依赖解析库）。
-
-    ⚠️ 不能用 `.diag/touch_drawables.json`：它只收录 `Touch*` 前缀的互动区，
-    而换装参数驱动的是 `cloth/stock/shose` 这类**部件名**，那里根本没有。
-    moc3 的 id 表是明文，`ArtMesh\\d+`、`Cloth\\d*` 这些都能直接捞出来；
-    顺序即 drawable 序号（与 coreModel 的 getDrawableOpacity 编号空间一致）。
-    """
-    out = []
-    moc = os.path.join(P.OUT, 'Live2D', model_key, model_key + '.moc3')
-    if not os.path.isfile(moc):
-        return out
+def costume_params_of(model_key):
+    """只探测「换装参数」（面板里能点的那批）；全 582 参数探测太慢且无意义。"""
     try:
-        raw = open(moc, 'rb').read()
+        d = json.load(open(COSTUME_PATH, encoding='utf-8'))
+        return [e['id'] for e in d.get(model_key, [])]
     except Exception:
-        return out
-    seen = set()
-    # ArtMesh + 语义部件名（Cloth/Stock/Shose/Shoe/Dress/Skirt/Sock/Siwa …）
-    pat = re.compile(rb'(?:ArtMesh\d{0,4}|[A-Z][A-Za-z0-9_]{3,24})')
-    for m in pat.finditer(raw):
-        s = m.group().decode('ascii', 'ignore')
-        # 过滤明显不是 id 的（全大写常量、太长）
-        if not (4 <= len(s) <= 24):
-            continue
-        if s.isupper():
-            continue
-        if s in seen:
-            continue
-        seen.add(s)
-        out.append(s)
-    return out
+        return []
 
 
-def build():
-    smap = json.load(open(MAP_PATH, encoding='utf-8'))
-    costume = {}
-    if os.path.isfile(COSTUME_PATH):
-        costume = json.load(open(COSTUME_PATH, encoding='utf-8'))
+PROBE_JS = r"""
+(async()=>{
+  const IDS = window.__probeParams || [];
+  const w = ms => new Promise(r=>setTimeout(r,ms));
+  const c = window.__l2ModelRef().internalModel.coreModel;
+  const N = c.getDrawableCount();
+  const snap = ()=>{
+    const a = new Float64Array(N*3);
+    for(let i=0;i<N;i++){
+      let op = 1;
+      try{ op = c.getDrawableOpacity(i); }catch(e){}
+      try{
+        const p = c.getDrawableVertexPositions(i);
+        a[i*3]   = p && p.length ? p[0] : 0;
+        a[i*3+1] = p && p.length ? p[1] : 0;
+      }catch(e){ a[i*3]=0; a[i*3+1]=0; }
+      a[i*3+2] = op;
+    }
+    return a;
+  };
+  /* ⚠️ 必须在**多个姿态**下测：静止 idle 时很多部件停在画布外。
+     实测（ougen_8）只用 idle 会漏掉 Cloth1/BondEyes/BondMouth/MoveCamera/ShowStar
+     等 6 个参数 —— 它们驱动的部件在该姿态下不动或不可见。
+     ⇒ 逐个参数测两轮：先在当前姿态，再在各分屏/特写动作里各测一次，取并集。 */
+  const POSES = ['idle','touch_drag3','touch_idle18','touch_idle14','home','mail'];
+  const out = {};
+  for(const pid of IDS){ out[pid] = new Set(); }
+  for(const pose of POSES){
+    try{ if(window.__l2play) window.__l2play(pose); }catch(e){}
+    await w(2200);
+    for(const pid of IDS){
+      const ix = c.getParameterIndex(pid);
+      if(ix < 0) continue;
+      const lo = c.getParameterMinimumValue(ix), hi = c.getParameterMaximumValue(ix);
+      const cur = c.getParameterValueByIndex(ix);
+      try{ c.setParameterValueByIndex(ix, lo); c.update(); }catch(e){}
+      const A = snap();
+      try{ c.setParameterValueByIndex(ix, hi); c.update(); }catch(e){}
+      const B = snap();
+      for(let i=0;i<N;i++){
+        if(Math.abs(A[i*3]-B[i*3]) > 1e-3 || Math.abs(A[i*3+1]-B[i*3+1]) > 1e-3
+           || Math.abs(A[i*3+2]-B[i*3+2]) > 0.05) out[pid].add(i);
+      }
+      try{ c.setParameterValueByIndex(ix, cur); }catch(e){}
+    }
+    try{ c.update(); }catch(e){}
+  }
+  const res = {};
+  for(const pid of Object.keys(out)){ const arr=[...out[pid]].sort((a,b)=>a-b);
+    if(arr.length) res[pid]=arr; }
+  return JSON.stringify(res);
+})()
+"""
 
+
+def probe_with_cdp():
+    import time
+    import urllib.request
+    import websocket
+
+    CDP = int(os.environ.get('L2D_CDP_PORT', '9333'))
+    BASE = os.environ.get('L2D_URL_BASE', 'http://127.0.0.1:8777')
+
+    l2d_root = os.path.join(P.OUT, 'Live2D')
+    models = sorted(d for d in os.listdir(l2d_root) if os.path.isdir(os.path.join(l2d_root, d)))
     result = {}
-    stats = {'models': 0, 'params': 0, 'mapped': 0, 'skipped': 0}
-
-    for key, rows in sorted(smap.items()):
-        params = [e.get('param') for e in rows
-                  if e['kind'] in ('circle', 'drag') and e.get('param')]
-        params = sorted(set(params))
-        if not params:
+    for mk in models:
+        pids = costume_params_of(mk)
+        if not pids:
+            print('  %-16s 无换装参数，跳过' % mk)
             continue
-        stats['models'] += 1
-        names = drawable_names(key)
-        idx = {n: i for i, n in enumerate(names)}
-        m = {}
-        for p in params:
-            stats['params'] += 1
-            tk = tokens_for(p)
-            hits = [idx[n] for n in names if any(t in n.lower() for t in tk)]
-            if hits:
-                m[p] = sorted(set(hits))
-                stats['mapped'] += 1
-            else:
-                stats['skipped'] += 1
-        if m:
-            result[key] = m
-    return result, stats
+        print('  探测 %-16s %d 个参数…' % (mk, len(pids)))
+        with urllib.request.urlopen(f'http://127.0.0.1:{CDP}/json/version', timeout=10) as r:
+            ver = json.loads(r.read().decode())
+        ws = websocket.create_connection(ver['webSocketDebuggerUrl'], timeout=60)
+        _id = [0]
+
+        def raw(method, params=None, session=None, timeout=300):
+            _id[0] += 1
+            msg = {'id': _id[0], 'method': method, 'params': params or {}}
+            if session:
+                msg['sessionId'] = session
+            ws.send(json.dumps(msg))
+            t0 = time.time()
+            while True:
+                if time.time() - t0 > timeout:
+                    raise TimeoutError(method)
+                m = json.loads(ws.recv())
+                if m.get('id') == _id[0]:
+                    return m.get('result', {})
+
+        try:
+            tid = raw('Target.createTarget', {'url': 'about:blank'})['targetId']
+            sid = raw('Target.attachToTarget', {'targetId': tid, 'flatten': True})['sessionId']
+            raw('Runtime.enable', session=sid)
+            raw('Page.enable', session=sid)
+            raw('Page.navigate', {'url': f'{BASE}/gallery_v2/index.html?ship={mk}'}, sid)
+            time.sleep(12)
+            raw('Runtime.evaluate', {'expression': f'window.__probeParams={json.dumps(pids)};'},
+                sid)
+            r = raw('Runtime.evaluate', {'expression': PROBE_JS, 'returnByValue': True,
+                                         'awaitPromise': True}, sid, 600)
+            v = r.get('result', {}).get('value')
+            if isinstance(v, str):
+                try:
+                    result[mk] = json.loads(v)
+                except Exception:
+                    print('     解析失败')
+            raw('Target.closeTarget', {'targetId': tid})
+        finally:
+            ws.close()
+    return result
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--check', action='store_true')
+    ap.add_argument('--probe', action='store_true', help='起浏览器探针重新测')
     args = ap.parse_args()
 
-    if not os.path.isfile(MAP_PATH):
-        sys.exit(f'缺 {MAP_PATH}：先跑 scripts/build_ship_l2d_map.py')
+    if args.probe:
+        data = probe_with_cdp()
+        with open(PROBE, 'w', encoding='utf-8') as f:
+            json.dump(data, f, ensure_ascii=False)
+        print('\n探针结果已写 %s' % PROBE)
+    elif os.path.isfile(PROBE):
+        data = json.load(open(PROBE, encoding='utf-8'))
+    else:
+        sys.exit('缺探针结果：先跑 --probe')
 
-    data, stats = build()
-    print('模型 %d / 参数 %d → 映射成功 %d，跳过 %d（找不到对应 drawable）'
-          % (stats['models'], stats['params'], stats['mapped'], stats['skipped']))
-    for k in sorted(data)[:8]:
-        print('  %-20s %d 个参数: %s' % (k, len(data[k]),
-                                         ', '.join(list(data[k])[:5])))
-    if args.check:
-        print('（--check，未写盘）')
-        return 0
+    total = sum(len(v) for v in data.values())
+    print('模型 %d / 参数映射 %d' % (len(data), total))
+    for k in sorted(data):
+        print('  %-16s %d 项' % (k, len(data[k])))
     if not data:
-        sys.exit('没有任何映射产出 —— 检查 .diag/touch_drawables.json 是否存在')
+        sys.exit('没有任何映射')
     with open(DST, 'w', encoding='utf-8') as f:
         json.dump(data, f, ensure_ascii=False, separators=(',', ':'))
     print('\n产物: %s (%.1f KB)' % (DST, os.path.getsize(DST) / 1024))
