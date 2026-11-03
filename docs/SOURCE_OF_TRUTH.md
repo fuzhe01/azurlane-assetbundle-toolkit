@@ -1,0 +1,210 @@
+# Live2D 真源清单（Source of Truth Registry）
+
+> **用途**：把所有「游戏真实数据在哪里 / 怎么读 / 语义是什么 / 用什么脚本验证」集中登记。
+> 新特性、新 bug、新怀疑，**先查这张表**，不要从零摸索。
+>
+> **维护规则**
+> 1. 每发现一个**新的真源**（或纠正一条已有的），必须在本表增改；
+> 2. 每条必须有**可执行的验证脚本**（没有脚本=未证实，标 `⚠️ 未证实`）；
+> 3. 被**否证**的字段/假设不要删，移入文末「已否证的假设」，否则下轮会重走；
+> 4. 语义有歧义时写**判据**，不写结论。
+>
+> 创建 2026-11-03（本次会话累计 7 轮取证后整理）。
+
+---
+
+## 一、真源总表（按载体分类）
+
+### A. 游戏配置表 `inputs/azdata/*.json`
+
+| 字段 | 语义 | 规模 | 验证脚本 | 状态 |
+|---|---|---|---|---|
+| `ship_l2d.json` 35 字段 | 互动区/参数配置主表 | 2505 行 | `l2d_field_gap_audit.py` | ✅ |
+| ├ `action_trigger.type` | 触发类型（1=DRAG_TIME / 2=DRAG_CLICK / 6=DRAG_CLICK_MANY / 7=DRAG_LISTENER） | 2147 行非空 | `build_ship_l2d_map.py` | ✅ |
+| ├ `action_trigger.action` | 该区**播哪个动作** | 1786 行 | 同上 | ✅ |
+| ├ `action_trigger.parameter` | 该区**驱动哪个参数**（与 action 互斥） | 58 行 | `extract_hitareas.py` | ✅ |
+| ├ `action_trigger_active.idle` | **播完回落到第几号待机** | 1467 行 | `build_ship_l2d_map.py` → `fallback_idle` | ✅ |
+| ├ `action_trigger_active.enable/ignore` | 播放期间哪些动作**可/不可**触发（值是**动作组名**） | 1477 行 | 前端 `_gateBlocked` | ✅ |
+| ├ `action_trigger_active.idle_focus` | **未使用** | 164 行 | — | ⚠️ 未接线 |
+| ├ `listener_data.change` | **跨状态参数权威表** `[mode, [动作名], 值]` | 60 行 / 22 模型 | 前端 `state_set_by_group` | ✅ |
+| ├ `relation_parameter` type101/102 | **X/Y 轴配对**（24/24 严格成对） | 24 条 | `build_ship_l2d_map.py` → `relation.xy` | ✅ |
+| ├ `relation_parameter` type103 | **拖动位置→参数值映射曲线**（非线性手感） | 19 条 | → `relation.map {range,values}` | ✅ |
+| ├ `relation_parameter` type104 | 回落表的另一种写法（与 `fallback_idle` 36/36 一致） | 36 条 | 不单独接 | ✅ |
+| ├ `react_condition` | **当前在第几号待机才可响应**（`idle_on`白/`idle_off`黑） | 38 行 / 6 形态 | 前端 `_reactBlocked`（**仅游戏模式**生效） | ✅ |
+| ├ `smooth` | 参数从旧值→新值的**时长(ms)**（100 为默认） | 2496 行 | 前端 `setParamSmooth` | ✅ |
+| ├ `revert` / `revert_smooth` | 松手回弹目标值 / 回弹时长（与 smooth 是**两段独立动画**） | 2454 / 2428 行 | 同上 | ✅ |
+| ├ `parts_data.parts` | **参数档位序列**（100% 落在 range 内、8.1% 非整数） | 98 行 | `l2d_partsdata_verify.py` | ✅ |
+| ├ `react_pos_x/y` | **点击反应目标值**（103 行**全部无 action** ⇒ 只用于「不播动作的区」） | 103 行 | `l2d_reactpos_truth_hunt.py` | ✅ |
+| ├ `drag_direct` | 拖拽方向约束 0双向/1仅X/2仅Y（**0 是有效值，不能按非零过滤**） | 273 行 | `build_ship_l2d_map.py` | ✅ |
+| ├ `range_abs` | 1=绝对值域 / 0=相对（影响拖动夹紧） | 2200 行 | 同上 | ✅ |
+| ├ `ignore_action` / `ignore_react` | 1=不播动作 / 不触发反应 | 2318 / 2371 行 | 前端 `_ignoreReact` | ✅ |
+| ├ `limit_time` | 点击冷却（秒） | 1974 行 | 前端 `_coolBlocked`（**仅游戏模式**） | ✅ |
+| ├ `gyro` / `gyro_x/y` | 陀螺仪驱动（`gyro=1`）+轴 | 14 行 / 6 模型 | 前端 `gyroTable`（**鼠标映射伪造**） | ✅ |
+| └ `offset_x/offset_y` | 拖动灵敏度（拖多少像素=1 参数单位） | 144 / 217 行 | 前端 `onMove` | ✅ |
+| `ship_skin_template.json` | `skin_id → painting`（模型 key）唯一权威映射 | 2871 行 | `build_ship_l2d_map.py` | ✅ |
+| `azdata_ship_data_*.json` | 舰船属性/统计（`build_ship_meta.py` 的唯一输入） | 3.7M / 6.5M | `check_inputs.py` | ✅ |
+
+⚠️ **`inputs/azdata/` 是承重资产**：社区快照会滞后、游戏配置包 `sharecfgdata/*` 为自定义加密
+**无法本机重取** ⇒ 误删不可复原。台账 `MANIFEST.json`，校验 `check_inputs.py`。
+
+### B. Unity 源包 `files/AssetBundles/live2d/<模型>`（**MonoBehaviour 类**）
+
+**铁律：类名必须从 `MonoScript.m_ClassName` 取，不能按组件字段猜。**
+读取入口：`scripts/extract_l2d_runtime_meta.py`（一次性提取到 `l2d_runtime_meta.json`）。
+
+| 类 | 携带的真源 | 规模 | 状态 |
+|---|---|---|---|
+| `Live2dChar` | 拖拽手感 `DragRateX/Y`、`DampingTime`、`ResponseClick` | 264 模型 | ✅ 已提取 |
+| ├ `DragRateX=5.0` / `DragRateY=3.0` / `ResponseClick=1` | **264/264 全同** ⇒ 全局常量，可写死 | — | ✅ |
+| └ `DampingTime` | **258 个=0.3 / 6 个=0.15** ⇒ **唯一逐模型差异** | 264 | ✅ 前端 `tau` |
+| `CubismLookParameter` | **头/身/眼三层跟随的 Axis+Factor** | 263 模型 / 1552 条 | ✅ |
+| └ 标准形态 | `ParamAngleX/Y`=30、`ParamBodyAngleX/Y`=10、`ParamEyeBallX/Y`=1 | 同上 | ✅ |
+| `CubismDisplayInfoParameterName` | **参数官方中文名**（如 `Param9='下臂旋转'`） | 109 模型 / 42167 条 | ✅ 面板已用 |
+| `CubismDisplayInfoPartName` | **部件官方中文名**（如 `Part225='口红 留下吻痕'`） | 109 模型 / 14500 条 | ✅ 面板已用 |
+| `CubismCriSrcMouthInput` | 口型：`AtomSourceName='CRIWARE/cv'`、`Gain=4.0`、`Smoothing=0` | 264/264 全同 ⇒ 常量 | ✅ 前端 WebAudio |
+| `CubismMouthController` | `BlendMode=0` | 264/264 全同 ⇒ 常量 | ✅ |
+| `CubismRaycastable` | **游戏真实交互区**（射线机制） | 4345 区 / 262 模型 | ✅ `extract_hitareas.py` |
+| `CubismPartColorsEditor` | 逐部件颜色 | 310/模型 | ⚠️ **实测全为默认值，无数据** |
+| `CubismParameter` / `CubismPart` / `CubismDrawable` / `CubismRenderer` | 容器类，**真名挂在 GameObject 上**（组件自身 `m_Name` 为空） | — | ✅ |
+
+### C. Unity `AnimationClip`（动作曲线）
+
+| 数据 | 位置 | 语义 | 状态 |
+|---|---|---|---|
+| `m_ClipBindingConstant.genericBindings[i].path` | = **crc32** 值（**不是路径文本**） | 需反查 | ✅ |
+| `"Parameters/<名>"` 的 crc32 | → `Target=Parameter` | 参数曲线 | ✅ 23,326 绑定 |
+| `"Parts/<名>"` 的 crc32 | → `Target=PartOpacity`（部件可见性） | **实测源包 0 条** ⇒ 部件可见性**不走 clip** | ✅ `l2d_parts_curves_check.py` |
+| `m_MuscleClip.m_LoopTime` | **`Meta.Loop` 的真源** | 逐条一致 55/55 | ✅ `l2d_loop_truth.py` |
+| `m_ConstantClip.data` | **定值曲线**（整段保持某值） | 见 `CONST_SKIP_PARAMS` | ✅ |
+| `m_AnimationClipSettings` | **空对象**（不是 loop 来源，查它会得出假结论） | — | ⚠️ 已否证 |
+
+⚠️ **定值曲线的排除集是承重的**（`scripts/extract_motions.py` 的 `CONST_SKIP_PARAMS` +
+动态 `interactive_params_for(model)`）：
+- **排除**「玩家能点的互动参数」（`ship_l2d` 里 `draw_able_name` 非空）→ 否则「动作前穿丝袜、播动作变光腿」
+- **排除** `KissShow` / `ButtHeart1`（`listener_data` 明确表态的状态量）
+- **绝不排除**姿势参数（`ParamAngle*`/`ParamBodyAngle*`/`ParamEyeBall*`/`ParamNeck*`/`ParamMouth*`…）
+  —— 它们的定值就是各待机变体自己的构图
+
+### D. 运行时（vendor + 页面）
+
+| 数据 | 位置 | 语义 | 验证 |
+|---|---|---|---|
+| `core._partIds[n]` | 运行时 | **`_partIds[0]='Part406'`，≠ `Part0`** | `l2d_stock_drives.py` |
+| 部件名取法 | — | **必须 `core._partIds[parentPartIndices[i]]`** | 同上 |
+| `core._savedParameters[ix]` | 运行时 | `loadParameters()` 每帧从此**复原** ⇒ 只写当前值等于白写 | `l2d_look_savedparams.py` |
+| `FocusController.focus/update` | vendor | **无输入时 target 不变 ⇒ 参数保持**（触屏语义） | `l2d_look_leave_probe.py` |
+| `Cubism4InternalModel.update()` 顺序 | vendor | `motionManager.update` → `saveParameters` → `eyeBlink` → `updateFocus` → `breath` → `physics` → `pose` → `beforeModelUpdate` → `model.update` → `loadParameters` | `read_update_order.py` |
+| `UpdatePriority` | PIXI | NORMAL(0) → INTERACTION(50) → HIGH(25) → LOW(-25) → UTILITY(-50)，**数值大的先跑** | `l2d_look_clean_ab.py` |
+| Tick 写入时序 | 页面 | 跟随用 **UTILITY(-50)** 才能排在 6 个 LOW 写者之后 | §195 |
+
+### E. 产物与会话层
+
+| 文件 | 内容 | 生成脚本 |
+|---|---|---|
+| `Output/gallery_v2/l2d_runtime_meta.json` | 上表 B 类全部（`char`/`look`/`params`/`parts`/`gyro`） | `extract_l2d_runtime_meta.py` |
+| `Output/gallery_v2/ship_l2d_map.json` | 上表 A 类映射后的互动条目 | `build_ship_l2d_map.py` |
+| `Output/gallery_v2/costume_params.json` | 换装面板条目（**`label` 已填官方中文名**） | `build_costume_params.py` |
+| `Output/gallery_v2/anim_state.json` | `AnimatorController` 的 `dispatch`（ActionId/idle→状态名） | `extract_anim_state.py` |
+| `Output/Live2D/<模型>/motion/*.motion3.json` | 动作曲线（含定值段） | `extract_motions.py` |
+
+---
+
+## 二、四条「保证细节正确」的方法（落地版）
+
+### 方法 1｜输入语义对齐（鼠标 ≠ 触摸）
+
+**问题**：鼠标有 `pointerleave`，触屏没有。
+**实例**：三层跟随原本在 `pointerleave` 归零 → 鼠标移出画布角色闪回。
+真源（`FocusController`）语义是**保持**。
+**做法**：
+- 凡是「用鼠标模拟触摸」的映射点，都问：**游戏里触摸结束/取消时是什么状态？**
+- 已建行为标记 `window.__l2LookLeaveBehavior='hold'` 供探针读取
+- 回正手段必须显式保留（此处=关闭「鼠标跟随」开关，且要归零**三层**）
+
+### 方法 2｜判据必须落在渲染效果，且必须排除噪声
+
+**三个已踩的假绿灯**（全部记在 §195）：
+| 错误做法 | 症状 | 正解 |
+|---|---|---|
+| `canvas.toDataURL()` 截图 | 5 帧全同 | WebGL 无 `preserveDrawingBuffer` ⇒ 用 CDP `Page.captureScreenshot` |
+| 截整页 | 实验/对照都在变 | `clip` 只截画布 |
+| 只比哈希 | 抗锯齿抖动让哈希变 | 算**像素差异率** |
+| **没停 ticker** | 呼吸/物理噪声伪装成参数效果（Param102 假 28.39%） | **`ticker.stop()` + `core.update()` + `renderer.render()`** |
+
+**标准探针骨架**（可直接复制 `l2d_manual_param_pixel.py`）：
+```
+① ticker.stop()
+② setParameterValueById(P, v) + 改 _savedParameters[ix]
+③ core.update() + renderer.render(stage)
+④ CDP Page.captureScreenshot(clip=画布)
+⑤ 算像素差异率；阈值 0.2%
+⑥ 必须有阴性对照（已知会变的参数 / 关掉开关）
+```
+
+### 方法 3｜索引空间必须验证，不能假定
+
+**已踩两次**：`_partIds[0] ≠ 'Part0'`（部件名连错两轮）、`m_ClipBindingConstant.path` 是 crc32 不是路径。
+**做法**：任何「用下标当名字」的地方，**先打印前 10 个**验证。
+已建检查：`l2d_stock_drives.py` 的第 ① 段就是「部件索引映射验证」。
+
+### 方法 4｜真源优先，但要找对表
+
+**三次「查错地方⇒假结论」**：
+| 我查的 | 真相 | 教训 |
+|---|---|---|
+| `m_AnimationClipSettings`（空） | `m_MuscleClip.m_LoopTime` | 查错字段 |
+| `ship_l2d` 字段里的 react_pos | 103 行**共现关系**（全部无 action） | 查错表 |
+| `Part{n}` | `_partIds[parent[i]]` | 查错空间 |
+
+**`ship_l2d.json` 不是唯一真源**。已出过关键证据的还有：
+Unity 类 / vendor 源码 / moc3 字符串池 / 部件中文名 / `AnimatorController` / 产物 JSON。
+
+---
+
+## 三、改动前的「影响面检查清单」
+
+改任何参数/机制前，先回答这 5 问（**这是「修一个坏一个」的解药**）：
+
+1. **谁和它有交集？** —— 它的驱动 drawable 集，与哪些**其它参数**的驱动集重叠？
+   （有交集 ⇒ 可能该联动，或可能互相覆盖）
+2. **它被谁写？** —— 动作曲线 / `stateTick` / `costumePins` / `COSTUME_FOLLOW` / 存档
+   （多写者 ⇒ 需要单一写入点）
+3. **它有对应的「真源表态」吗？** —— `listener_data` / `action_trigger` / `draw_able_name`
+   （没有 ⇒ 多半是内部派生参数，不该当互动参数）
+4. **改动会不会影响「保持语义」？** —— Cubism motion 是**叠加/保持**语义：
+   动作只写自己曲线覆盖的参数，其余**不动**。删一条定值曲线 = 让该参数开始「保持上值」，
+   可能显示上一个待机的构图件（T3 就是这么来的）。
+5. **怎么证明没坏？** —— 零回退脚本优先（`l2d_motion_diff_verify.py`），
+   其次像素差异率对照，最后才看参数回读。
+
+---
+
+## 四、已否证的假设（**不要重走**）
+
+| 假设 | 否证依据 | 日期 |
+|---|---|---|
+| `physics3` 的 Inputs/Outputs 读不出（空） | 实测 34 组/63 入/79 出，**读法错** | 2026-11-03 |
+| 物理没在运行时生效 | `im.physics` 存在，阶跃驱动 20 个输出 | 2026-11-03 |
+| `CubismPartColorsEditor` 携带额外颜色 | 310/310 全默认值 | 2026-11-03 |
+| `Meta.Loop` 是按名字推断（非真源） | 读的是 `m_MuscleClip.m_LoopTime`，55/55 一致 | 2026-11-03 |
+| `parts_data.parts` 是「部件索引/多部件联动」 | 100% 落在 range 内、8.1% 非整数 ⇒ **参数档位序列** | 2026-11-03 |
+| `react_pos` 是跟随增益 / 画布坐标 / 拖动灵敏度 | 与 Factor 8等23不等；量级 -42~144；与 offset 同现 0/103 | 2026-11-03 |
+| `Param102【丝袜切换】` 有 28.39% 的视觉效果 | 扫全部 21 档位 **0 变化** ⇒ 那次是**没停 ticker 的噪声假绿** | 2026-11-03 |
+| `touch_drag1/2/3` 有「穿/不穿丝袜」两套 AnimationClip | 源包里各只有 **1 个** clip、无变体 | 2026-11-03 |
+| 源包里丢了 `Parts/`（PartOpacity）曲线 | 源包 `Parts/` 绑定实测 **0 条** ⇒ 本来就没有 | 2026-11-03 |
+| `Param500` 影响「左手臂/体后发/腿环」 | 用错 `Part{n}` 映射；真值是 `Part264 全丝袜` 等 | 2026-11-03 |
+| 旧待办「physics3 绑定读不出」是资产缺口 | 是**读法错误**，不是缺口 | 2026-11-03 |
+
+---
+
+## 五、维护检查（每次收尾跑）
+
+```powershell
+# 1) 真源输入完整性（承重资产）
+py -3 scripts/diag/check_inputs.py
+
+# 2) 本表里每条「验证脚本」是否还能跑（至少 import 成功）
+#    （新增真源时必须补这一条）
+
+# 3) 已否证表是否需要追加本轮新否证的假设
+```
