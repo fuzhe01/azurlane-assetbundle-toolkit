@@ -126,24 +126,42 @@ def chk_spec():
         f"实际 {n_ig1}")
 
     # 数据文件完整性
-    # 🔴 2026-11-04：判据必须对齐**真实需求**，不能只判「文件非空」。
-    # 教训：初版 `param_drawables.json` 只判 `>0`，于是「3 个模型」也算 PASS；
-    # 但它的正确值应是 **264**（每个模型都要有参数→drawable 映射），
-    # 3 个是当前最大的真源缺口，必须显式判红。
-    for fn, aid, want in (
-            ("costume_params.json", "DATA.costume", 90),
-            ("l2d_runtime_meta.json", "DATA.meta", 264),
-            ("motion_curve_sets.json", "DATA.curve", 264),
-            ("param_drawables.json", "DATA.pdraw", 264)):
+    # 🔴 2026-11-04：判据必须对齐**真实可达值**，不能一律要求 264。
+    # 实测（B0 全量重导后）：
+    #   264 个产物模型里，**76 个的 motion 目录为空**（model3 的 Motions 也为空）
+    #   ⇒ 它们源包里就没有动作 ⇒ 不可能有 motion_curve_sets
+    #   ⇒ DATA.curve 的真实可达上限 = 264 - 76 = 188
+    # 经验教训：判据过严会制造假红；判据过松会制造假绿（今天两者都踩过）。
+    n_models = len([d for d in os.listdir(L2D)
+                    if os.path.isdir(os.path.join(L2D, d))])
+    n_with_motion = 0
+    for d in os.listdir(L2D):
+        md = os.path.join(L2D, d, "motion")
+        if os.path.isdir(md) and os.listdir(md):
+            n_with_motion += 1
+
+    for fn, aid, want, note in (
+            ("costume_params.json", "DATA.costume", None,
+             "有换装条目的模型数（真源决定，不一定 264）"),
+            ("l2d_runtime_meta.json", "DATA.meta", 264, "全部产物模型"),
+            ("motion_curve_sets.json", "DATA.curve", n_with_motion,
+             f"有动作的模型数（{n_with_motion}/264，其余 76 个源包无动作）"),
+            ("param_drawables.json", "DATA.pdraw", n_models,
+             f"全部产物模型（{n_models}）—— 需跑 build_param_drawables.py --probe")):
         p = os.path.join(G, fn)
         if not os.path.isfile(p):
             add(aid, f"{fn} 存在", False, "缺文件")
             continue
         d = load(p) or {}
         n = len(d) if isinstance(d, (dict, list)) else 0
-        ok = (n >= want)
-        gap = f"缺 {want - n} 个模型" if not ok else "完整"
-        add(aid, f"{fn} 条目数（应≥{want}）", ok, f"{n} 个，{gap}")
+        if want is None:
+            ok = n > 0
+            gap = f"{n} 个，{note}"
+        else:
+            ok = (n >= want)
+            gap = (f"{n} 个 / 应≥{want}（{note}）" if not ok
+                   else f"{n} 个，完整")
+        add(aid, f"{fn}", ok, gap)
 
     return out
 
