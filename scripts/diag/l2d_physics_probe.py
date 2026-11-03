@@ -27,6 +27,7 @@ import urllib.request
 sys.stdout.reconfigure(encoding="utf-8")
 import websocket  # noqa: E402
 import chrome_tree  # noqa: E402
+import paths as _paths  # noqa: E402
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 for _p in (_HERE, os.path.join(_HERE, '..')):
@@ -35,10 +36,7 @@ for _p in (_HERE, os.path.join(_HERE, '..')):
         sys.path.insert(0, _p)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-CAND = [r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
-        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
-        r"C:\Program Files\Google\Chrome\Application\chrome.exe"]
-BROWSER = next((c for c in CAND if os.path.isfile(c)), None)
+BROWSER = _paths.CHROME
 
 
 def arg(n, d=None):

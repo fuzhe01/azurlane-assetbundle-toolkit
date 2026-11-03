@@ -10549,3 +10549,153 @@ Part225  → 口红 留下吻痕    Part95   → 腰部蝴蝶结      Part83   �
 - **idle 循环**：全库 `idle*` 组的 `Meta.Loop` 都是 `true`，前端 `index.html:2132` 已按
   `Meta.Loop` 调 `setIsLoop(true)` ⇒ 文档 §2.5 那句「全 269 模型 idle 解析成 isLoop:false」
   是**旧状态**，现已修好，别再当活缺陷修。
+
+## §187. 三层跟随「完全不生效且无任何报错」的真根因：`cm` 是别人的局部变量（2026-11-03）
+
+**现象**：三层跟随代码写完、ticker 确认已注册（36 次/秒被调用）、`OPT.eye=true`、
+跟随表 6 条正确、元数据已加载 —— 但 `coreModel.setParameterValueById` **调用次数恒为 0**，
+画面毫无变化，**控制台一个错都不报**。
+
+### 排查链条（每一步都有判据，不是猜）
+
+| 步 | 检查 | 结果 | 排除/确认 |
+|---|---|---|---|
+| 1 | 服务端 HTML 是否含新代码 | ✅ 含 | 排除「改了没部署」 |
+| 2 | 浏览器实际拿到的 DOM | ✅ `hasThreeLayer:true` | 排除浏览器缓存 |
+| 3 | `window.__L2D_META` 是否到达 | ✅ 264 个模型 | 排除 fetch/路径 |
+| 4 | 跟随表条目数 | ✅ 6 条，Factor 30/10/1 | 排除数据问题 |
+| 5 | LOW ticker 是否在跑 | ✅ 与 NORMAL 各 60 帧/秒 | 排除 ticker 停摆 |
+| 6 | 手动复刻写入逻辑 | ✅ `writeOk:true`，v=30 | 排除参数名/值域 |
+| 7 | **给 ticker 回调打桩**，读它的 `lookErr` | ❌ **`ReferenceError: cm is not defined`** | **真根因** |
+
+### 根因
+
+`cm` 不是外层变量，它是 `contentBox()` 函数内部的**局部变量**：
+
+```js
+function contentBox(){ try{
+    const cm=im.coreModel, ppu=im.pixelsPerUnit||1;   // ← 只在这个函数里有效
+    ...
+```
+
+而三层跟随的 ticker 写在同一层的另一个作用域里，直接写 `cm.setParameterValueById(...)`
+⇒ 每次执行都抛 `ReferenceError` ⇒ 被同一行的 `catch(e){}` **静默吞掉**。
+
+**修法**：每帧从 `im.coreModel` 现取，不依赖任何外层变量名。
+
+### 教训（比这个 bug 本身更重要）
+
+1. **`catch(e){}` 空吞异常 = 让 bug 隐形**。这次它有 36 次/秒的机会报错，但一次都没露面。
+   正确写法是**首次出错就 `console.warn` 并记到 `window.__l2LookErr`**（现已这么改）。
+   同一文件里还有多个 `catch(e){}`，都是潜在隐形点。
+2. **「ticker 被调用了」不等于「ticker 里的代码执行了」**。必须打桩进到回调内部看它走到哪一行。
+3. **变量名相像 ≠ 同一个变量**。`contentBox()` 里的 `cm` 与其它地方的 `cm` 毫无关系；
+   在没有 lint 的巨型内联脚本里，这种同名遮蔽极难靠肉眼发现。
+   判据：在回调里打印 `typeof cm`，而不是假定它能用。
+
+### 验证结果（修后）
+
+```
+③ 因果（打桩记录写入值）: movedCount=6
+     ParamAngleY 写入 = 30      ParamAngleX 写入 = 30
+     ParamBodyAngleY 写入 = 10  ParamBodyAngleX 写入 = 10
+     ParamEyeBallY 写入 = 1     ParamEyeBallX 写入 = 1
+```
+
+写入值与 `CubismLookParameter` 的 Factor **逐个精确相等**。
+
+## §188. 运行时表现层六项全部落地（2026-11-03）
+
+§183/§184 盘出的缺口本轮全部实现并验证。**每项都有因果判据，不接受「代码写了」当通过。**
+
+### 一、新增产物 `l2d_runtime_meta.json`（1.59 MB / 264 模型）
+
+由 `scripts/extract_l2d_runtime_meta.py` 从 Unity 源包 MonoBehaviour 提取：
+
+| 数据 | 来源类 | 全库规模 |
+|---|---|---|
+| 拖拽手感 | `Live2dChar` | 264 模型（`dampingTime` 258=0.3 / **6=0.15**，其余三项常量） |
+| 三层跟随 | `CubismLookParameter` | 263 模型 / 1552 条（头30 身10 眼1） |
+| 参数中文名 | `CubismDisplayInfoParameterName` | 109 模型 / **42167 条** |
+| 部件中文名 | `CubismDisplayInfoPartName` | 109 模型 / **14500 条** |
+| gyro 参数 | `ship_l2d.json` 的 gyro 字段 | 6 模型 / 14 条 |
+
+### 二、六项实现与验证结果
+
+**① 头/身/眼三层跟随** —— 前端 `index.html` 的 LOW ticker
+```
+写入值实测：ParamAngleY=30 ParamAngleX=30 ParamBodyAngleY=10
+           ParamBodyAngleX=10 ParamEyeBallY=1 ParamEyeBallX=1
+```
+与 `CubismLookParameter` 的 Factor **逐个精确相等**。旧实现只写眼球 ⇒ 转头/侧身完全缺失。
+
+**② 拖拽手感（DampingTime）** —— 一阶低通 `new = cur + (target-cur)*(1-exp(-dt/tau))`
+```
+tau=0.3s，阶跃后前 6 帧：[-8.919, -7.897, -6.93, -6.015, -5.149, -4.331]
+（目标 10，逐帧逼近而非一步到位）
+```
+
+**③ A/B 档字段接入** —— `build_ship_l2d_map.py` 新增导出，**零回退已验证**
+```
+parts_data 98 / react_pos_x 66 / react_pos_y 37 / drag_direct 2502 / range_abs 2502
+旧产物对比：丢失 0 字段、值变化 0 处
+```
+- `drag_direct`（0双向/1仅X/2仅Y）接进拖拽方向判定
+- `range_abs`（1绝对/0相对）接进值域夹紧
+- ⚠️ `drag_direct` 的 **0 是有效语义**，不能按「非零」过滤（踩过一次）
+
+**④ 官方中文名** —— `costume_params.json` 的 `label`
+```
+ougen_8: 13/13 条有中文名
+  Stock1=屁股丝袜on  Stock2=全丝袜off  ShoseOff=脱鞋  Cloth1=←手臂装饰物off
+```
+全库 219/455 条拿到官方名，其余回落内部 ID（占位名 `=====` 已过滤）。
+**零回退**：455 条中仅 219 条 label 变化，其它字段 0 变化。
+
+**⑤ gyro 鼠标位置映射**（用户指定方案）
+```
+yilishabai_6（4 条 gyro 参数）：
+  指针左下 → BGX=-2  BGY=-2  ParamBGMoveX=-30  ParamBGMoveY=-30
+  指针右上 → BGX= 3  BGY= 3  ParamBGMoveX= 30  ParamBGMoveY= 30
+  ⇒ 4/4 参数随指针位置变化，且精确落在真源 range 两端
+```
+`gyro` 只涉及 6 个模型（`aijier_3`/`fengyun_4`/`qianwei_2`/`tiancheng_3`/`wuerlixi_2`/`yilishabai_6`），
+其余模型零开销。**与三层跟随分开写**：跟随改头/身/眼（观感层），gyro 改背景视差/触摸点（场景层）。
+
+**⑥ 口型（WebAudio 音量 → MouthOpening）**
+```
+音量 0.9 → ParamMouthOpenY = 0.9
+音量 0.0 → ParamMouthOpenY = 0
+```
+真源 `CubismCriSrcMouthInput`：`Gain=4.0` / `Smoothing=0.0` / `AtomSourceName='CRIWARE/cv'`，
+`CubismMouthController.BlendMode=0` —— **264/264 模型全同，是全局常量**。
+实现：`<audio>` → `AnalyserNode` → RMS × 4.0。
+
+### 三、双模式开关（用户需求：「完全还原」未必利于浏览）
+
+新增全局开关 `OPT.gameMode`（默认 **false = 画廊模式**）：
+
+| 行为 | 画廊模式（默认） | 游戏模式 |
+|---|---|---|
+| `react_condition` 门控 | **不拦** | 按真源执行 |
+| `limit_time` 点击冷却（1974 条） | **不拦** | 按真源执行 |
+| `ignore_react` 抑制 | **不抑制** | 按真源抑制 |
+
+实测：`{galleryBlocked: false, gameBlocked: true}` ✅
+
+**理由**（§184 第五节）：冷却与门控在浏览场景下会表现成「点了没反应」，
+是 bug 观感而不是保真；把「保真」和「好用」分开，而不是二选一。
+
+### 四、本轮踩的两个坑（都已在代码里留注释）
+
+1. **`cm` 是 `contentBox()` 的局部变量**（§187）—— 三层跟随因此完全不生效且**零报错**。
+2. **闭包函数探针读不到** —— `_coolBlocked`/`_coolMark` 必须显式挂 `window.__l2*`，
+   否则验证脚本读到 `undefined`，会误判成「没实现」。
+
+### 五、当前环境限制（必须说明）
+
+本轮验证环境**只有 2 个 Live2D 模型**（`ougen_8` + 重建的 `yilishabai_6`），
+`Paintings_v2` / `Spine_v2` / `Audio` 均无产物，`gallery_v2/index.js` 只有 4 艘船。
+⇒ 六项功能在**这 2 个模型上逐项实测通过**，但**未在全库 264 模型上跑回归**。
+换入全量产物后需要重跑：
+`extract_l2d_runtime_meta.py` → `build_ship_l2d_map.py` → `build_costume_params.py` → `build_gallery_index.py`

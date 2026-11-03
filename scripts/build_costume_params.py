@@ -40,6 +40,7 @@ import paths as P
 sys.stdout.reconfigure(encoding='utf-8')
 
 MAP_PATH = os.path.join(P.OUT, 'gallery_v2', 'ship_l2d_map.json')
+META_PATH = os.path.join(P.OUT, 'gallery_v2', 'l2d_runtime_meta.json')
 DST = os.path.join(P.OUT, 'gallery_v2', 'costume_params.json')
 
 # 逐帧驱动参数：不进换装面板（钉住会破坏眨眼/呼吸/视线跟随）
@@ -47,6 +48,33 @@ EXCLUDE_RE = (
     'eyeball', 'eyeopen', 'eyelopen', 'eyeropen', 'breath', 'angle',
     'bodyangle', 'cheek', 'brow', 'mouthform', 'eyeform', 'paramangle',
 )
+
+# 官方中文名里的占位串（实测存在），不当缺失、也不当可读标签
+PLACEHOLDER_NAMES = {'=====', '====', '----', '---', '===', '=', '-', ''}
+
+
+def load_display_names():
+    """模型 → {参数ID: 官方中文名}。缺文件时返回空 dict（不硬失败）。"""
+    if not os.path.isfile(META_PATH):
+        return {}
+    try:
+        meta = json.load(open(META_PATH, encoding='utf-8'))
+    except Exception:
+        return {}
+    out = {}
+    for k, v in meta.items():
+        pn = v.get('params') or {}
+        if pn:
+            out[k.lower()] = pn
+    return out
+
+
+def pick_label(param, cnmap):
+    """优先官方中文名，其次内部 ID。占位名回落 ID。"""
+    nm = (cnmap or {}).get(param)
+    if nm and nm.strip() not in PLACEHOLDER_NAMES:
+        return nm.strip()
+    return param
 
 
 def curve_params(model_key):
@@ -71,11 +99,14 @@ def curve_params(model_key):
 
 def build():
     smap = json.load(open(MAP_PATH, encoding='utf-8'))
+    disp = load_display_names()
     result = {}
-    stats = {'total': 0, 'kept': 0, 'no_curve': 0, 'excluded': 0}
+    stats = {'total': 0, 'kept': 0, 'no_curve': 0, 'excluded': 0,
+             'cn': 0, 'no_cn': 0}
 
     for key, rows in sorted(smap.items()):
         have = curve_params(key)
+        cnmap = disp.get(key.lower()) or {}
         out = []
         seen = set()
         for e in rows:
@@ -95,9 +126,14 @@ def build():
             rng = e.get('range')
             if not (isinstance(rng, list) and len(rng) == 2):
                 rng = [0, 1]
+            label = pick_label(p, cnmap)
+            if label != p:
+                stats['cn'] += 1
+            else:
+                stats['no_cn'] += 1
             out.append({
                 'id': p,
-                'label': p,
+                'label': label,
                 'kind': 'switch' if e['kind'] == 'circle' else 'slider',
                 'lo': rng[0],
                 'hi': rng[1],
@@ -126,8 +162,14 @@ def main():
     print('模型 %d 个 / 条目 %d' % (len(data), stats['kept']))
     print('  候选 %d → 保留 %d（排除逐帧 %d / 无曲线 %d）'
           % (stats['total'], stats['kept'], stats['excluded'], stats['no_curve']))
+    print('  官方中文名 %d 条 / 回落内部ID %d 条' % (stats['cn'], stats['no_cn']))
+    # 展示带中文名的样例（用户可直接核对用词是否与游戏一致）
+    shown = 0
     for k in sorted(data):
-        print('  %-20s %d 项: %s' % (k, len(data[k]), ', '.join(x['id'] for x in data[k])[:70]))
+        cn = [x for x in data[k] if x['label'] != x['id']]
+        if cn and shown < 6:
+            print('  %-20s %s' % (k, ', '.join('%s=%s' % (x['id'], x['label']) for x in cn[:3])[:90]))
+            shown += 1
 
     if args.check:
         print('（--check，未写盘）')

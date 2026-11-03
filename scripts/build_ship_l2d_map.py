@@ -331,6 +331,35 @@ def build():
             # 0 / 空串 是「无此设置」的默认值，不落盘以免产物膨胀
             if v not in (None, 0, '', '0'):
                 entry[k] = v
+        # 🔴 2026-11-03：A/B 档字段补齐（§183/§184 分档结论）。
+        # 此前整段丢弃，导致「点击后往哪边反应」「拖拽方向约束」「绝对值域」全缺失。
+        #   parts_data   {"parts":[0,1],"type":2} → 一个交互驱动多个 part（A 档）
+        #   react_pos_x/y 反应位置偏移，决定点击后角色往哪边动（A 档）
+        #   drag_direct  0=双向 / 1=仅X / 2=仅Y，拖拽方向约束（B 档）
+        #   range_abs    1=绝对值域 / 0=相对值域，影响拖动映射（B 档）
+        _pd = row.get('parts_data')
+        if _pd and _pd not in ('', '0', '{}', '[]'):
+            try:
+                _o = json.loads(_pd) if isinstance(_pd, str) else _pd
+                if isinstance(_o, dict) and _o.get('parts'):
+                    entry['parts_data'] = {'parts': _o['parts']}
+                    if _o.get('type') is not None:
+                        entry['parts_data']['type'] = _o['type']
+            except Exception:
+                pass
+        for k in ('react_pos_x', 'react_pos_y'):
+            v = row.get(k)
+            if v not in (None, 0, '', '0'):
+                entry[k] = v
+        for k in ('drag_direct', 'range_abs'):
+            v = row.get(k)
+            # ⚠️ drag_direct 的 0 是有效语义（0=双向），不能按「非零」过滤；
+            #    只有 None / 空串才代表「无此设置」。
+            if v not in (None, ''):
+                try:
+                    entry[k] = int(v)
+                except (TypeError, ValueError):
+                    pass
         by_model[key.lower()].append(entry)
 
     return dict(sorted(by_model.items())), sorted(set(unmapped))

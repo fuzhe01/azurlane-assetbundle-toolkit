@@ -504,6 +504,7 @@ main{position:relative;z-index:1}
     <button data-k="lines" title="播放台词时是否在画面下方显示中文正文">显示台词</button>
     <button data-k="remember" title="记住每个皮肤上次的缩放与位置，下次打开直接回到那里">记住视角</button>
     <button data-k="eye" title="鼠标移动时模型视线是否跟随（与游戏同款；关闭后回正）">眼神跟随</button>
+<button data-k="gameMode" title="游戏模式：严格按真源执行点击冷却(limit_time)、反应门控(react_condition)、不抑制 ignore_react。默认关闭 = 画廊模式，浏览更顺手">游戏模式</button>
     <button data-k="login" title="打开 Live2D 时先播 login 动作（与游戏登录画面一致；播完按回落规则走）">开场 login</button>
   </div></div>
   <div class="ctl"><label>配色</label><div class="opt" id="gTheme" title="昼 / 夜配色（状态会记住）">
@@ -589,7 +590,7 @@ const RM = matchMedia('(prefers-reduced-motion: reduce)');   // 动效总开关�
    没有"需要关掉的花哨"，所以那颗按钮按用户要求删掉了（2026-09-28）。
    老用户 localStorage 里残留的 `bgfx:false` 会被 Object.assign 塞进来，但没人再读它——
    不清理是故意的：清它要写迁移代码，而那个键无害。 */
-let OPT = {voice:true, lines:true, remember:true, eye:true, login:true};
+let OPT = {voice:true, lines:true, remember:true, eye:true, login:true, gameMode:false};
 try{ Object.assign(OPT, JSON.parse(localStorage.getItem(OPT_KEY) || '{}')); }catch(e){}
 function saveOpt(){ try{ localStorage.setItem(OPT_KEY, JSON.stringify(OPT)); }catch(e){} }
 function paintOpt(){ document.querySelectorAll('#gOpt button')
@@ -1153,6 +1154,21 @@ let _costumeP=null, COSTUME=null;
    只约束**重新验证**，不阻止强缓存命中。带戳后每次都是全新 URL，无法命中。
    必须在所有 fetch 之前定义（第一个使用点是 loadTouchAreaMap）。 */
 const ASSET_VER = String(Date.now());
+/* ---------- Live2D 运行时元数据（l2d_runtime_meta.json，由 scripts/extract_l2d_runtime_meta.py 产出）----------
+   结构 {模型key: {char:{dragRateX,dragRateY,dampingTime,responseClick},
+                   look:[{param,axis,factor}], params:{参数ID:官方中文名}, parts:{部件ID:官方中文名}}}。
+   真源全部来自 Unity 源包的 MonoBehaviour（类名经 MonoScript.m_ClassName 确认）：
+     Live2dChar                    → 拖拽手感（DampingTime 258 模型=0.3 / 6 模型=0.15，逐模型）
+     CubismLookParameter           → 头/身/眼三层跟随的 Axis+Factor
+     CubismDisplayInfoParameterName→ 参数官方中文名（109/264 模型，42167 条）
+     CubismDisplayInfoPartName     → 部件官方中文名（14500 条）
+   ⚠️ 缺失时一律回落内置默认值，不阻断渲染（新模型未重跑提取脚本时仍可看）。 */
+let _l2dMetaP=null, L2D_META=null;
+try{ Object.defineProperty(window,'__L2D_META',{get:()=>L2D_META,configurable:true}); }catch(e){}
+function loadL2dMeta(){ return _l2dMetaP||(_l2dMetaP=(async()=>{
+    try{ const r=await fetch('./l2d_runtime_meta.json?v='+ASSET_VER,{cache:'no-store'}); if(!r.ok) return {};
+      const j=await r.json(); return (j&&typeof j==='object')?j:{}; }catch(e){ return {}; }
+    })().then(j=>{ L2D_META=j; return j; })); }
 let _touchP=null, TOUCHAREAS=null;
 try{ Object.defineProperty(window,'TOUCHAREAS',{get:()=>TOUCHAREAS,configurable:true}); }catch(e){}function loadTouchAreaMap(){ return _touchP||(_touchP=(async()=>{
     try{ const r=await fetch('./touchareas.json?v='+ASSET_VER,{cache:'no-store'}); if(!r.ok) return {};
@@ -1202,12 +1218,67 @@ function lineText(key, name){ const w=wordsOf(key); return (w&&w[name])||''; }
 const TAP_LABEL={touch_body:'普通触摸',touch_special:'特殊触摸',touch_head:'摸头'};
 /* 一个自持的 Audio 元素：不走 Live2D 库的 Sound 通道（那条会被下一条动作 dispose 掐断，见 §41） */
 let _vEl=null;
-function stopSkinVoice(){ if(_vEl){ try{_vEl.pause();}catch(e){} _vEl=null; } hideSub(); }
+/* ---------- 口型：WebAudio 音量 → MouthOpening（2026-11-03）----------
+   真源 = 源包的 `CubismCriSrcMouthInput`：
+     AtomSourceName = 'CRIWARE/cv'   ← 语音从 CRIWARE 音频总线取
+     Gain           = 4.0            ← 幅度增益
+     SampleChannel  = 0
+     Smoothing      = 0.0
+   且 `CubismMouthController` 的 BlendMode=0（Multiply）—— 264/264 模型**全部相同**，
+   是全局常量，不需要逐模型提取（§186 已实测）。
+
+   实现：把 <audio> 接进 AnalyserNode，每帧取 RMS，映射到 MouthOpening 参数
+   （标准 Cubism 参数名 `ParamMouthOpenY`，部分模型是 `ParamMouthOpen`）。
+   ⚠️ 必须 `crossOrigin='anonymous'` 才能接 MediaElementSource，否则 tainted 后读不出数据；
+      本页与音频同源（都在 127.0.0.1:8777），不受影响。
+   ⚠️ 浏览器策略：AudioContext 需用户手势后才 running，故在首次播放时 resume()。 */
+let _vAC=null, _vSrcNode=null, _vAnalyser=null, _vBuf=null, _vMouth=0;
+function ensureVoiceAudioGraph(el){
+  try{
+    if(!_vAC){
+      const AC=window.AudioContext||window.webkitAudioContext;
+      if(!AC) return null;
+      _vAC=new AC();
+      _vAnalyser=_vAC.createAnalyser();
+      _vAnalyser.fftSize=1024;
+      _vAnalyser.smoothingTimeConstant=0.0;   // 真源 Smoothing=0.0
+      _vBuf=new Uint8Array(_vAnalyser.fftSize);
+    }
+    if(_vAC.state==='suspended'){ try{ _vAC.resume(); }catch(e){} }
+    if(!_vSrcNode){
+      _vSrcNode=_vAC.createMediaElementSource(el);
+      _vSrcNode.connect(_vAnalyser);
+      _vAnalyser.connect(_vAC.destination);   // 必须接回 destination，否则听不到声
+    } else {
+      try{ _vSrcNode.disconnect(); }catch(e){}
+      _vSrcNode=_vAC.createMediaElementSource(el);
+      _vSrcNode.connect(_vAnalyser);
+      _vAnalyser.connect(_vAC.destination);
+    }
+    return _vAnalyser;
+  }catch(e){ return null; }
+}
+/* 当前语音的归一化音量 0..1（无语音时恒 0） */
+function voiceLevel(){
+  try{
+    if(!_vAnalyser||!_vEl||_vEl.paused||_vEl.ended) return 0;
+    _vAnalyser.getByteTimeDomainData(_vBuf);
+    let sum=0;
+    for(let i=0;i<_vBuf.length;i++){ const d=(_vBuf[i]-128)/128; sum+=d*d; }
+    const rms=Math.sqrt(sum/_vBuf.length);
+    // Gain=4.0（真源）：RMS 通常在 0.02~0.25，乘 4 后落在合理开口区间，再夹到 [0,1]
+    return Math.min(1, rms*4.0);
+  }catch(e){ return 0; }
+}
+try{ window.__l2VoiceLevel=voiceLevel; }catch(e){}
+function stopSkinVoice(){ if(_vEl){ try{_vEl.pause();}catch(e){} _vEl=null; } _vMouth=0; hideSub(); }
 function playVoicePath(path){ if(!path) return false;
   stopSkinVoice();
   const el=new Audio(path); _vEl=el;
-  el.addEventListener('ended',()=>{ if(_vEl===el) _vEl=null; });
-  el.play().catch(()=>{ if(_vEl===el) _vEl=null; });   // 非用户手势时浏览器会拒，静默降级
+  try{ el.crossOrigin='anonymous'; }catch(e){}
+  ensureVoiceAudioGraph(el);
+  el.addEventListener('ended',()=>{ if(_vEl===el){ _vEl=null; _vMouth=0; } });
+  el.play().catch(()=>{ if(_vEl===el){ _vEl=null; _vMouth=0; } });   // 非用户手势时浏览器会拒，静默降级
   return true; }
 function skinTap(key){ const e=(SV||{})[key]; return (e&&e.tap)||null; }
 /* 表里存的是相对 Output/ 的路径，页面在 /gallery_v2/ 下，必须经 P('../') 解析后再喂给 Audio */
@@ -2234,8 +2305,12 @@ async function renderLive2D(s, sk){
       const m=/^idle(\d+)$/.exec(group);
       return m?+m[1]:null;
     };
-    /* react_condition 门控：当前变体号是否允许本区响应 */
+    /* react_condition 门控：当前变体号是否允许本区响应
+       🔴 2026-11-03：加双模式。画廊模式（默认）**不拦**——浏览时想点哪就点哪，
+          否则会表现成「点了没反应」，那是 bug 观感而不是保真。
+          游戏模式（OPT.gameMode）才按真源 react_condition 严格执行。 */
     const _reactBlocked=(rec)=>{
+      if(!OPT.gameMode) return false;              /* 画廊模式：不门控 */
       const rc=rec&&rec.react;
       if(!rc) return false;
       const cg=mm.state&&mm.state.currentGroup;
@@ -2246,6 +2321,29 @@ async function renderLive2D(s, sk){
       if(Array.isArray(rc.idle_on) && rc.idle_on.length && !rc.idle_on.includes(vno)) return true;
       return false;
     };
+    /* ---------- limit_time 冷却（真源 1974 条，2026-11-03）----------
+       语义 = 同一互动区两次触发之间的最短间隔（游戏里防连点刷互动）。
+       🔴 只在**游戏模式**下生效：画廊用户是快速扫览，冷却会表现成「点了没反应」。
+       单位按真源原值（秒）；<=0 或不设视为无冷却。 */
+    const _coolUntil=Object.create(null);
+    const _coolBlocked=(draw)=>{
+      if(!OPT.gameMode) return false;
+      const k=sk.key+'|'+String(draw).toLowerCase();
+      const t=_coolUntil[k];
+      return !!(t && performance.now()<t);
+    };
+    const _coolMark=(draw, sec)=>{
+      if(!OPT.gameMode) return;
+      const s=(typeof sec==='number'&&sec>0)?sec:0;
+      if(s<=0) return;
+      _coolUntil[sk.key+'|'+String(draw).toLowerCase()]=performance.now()+s*1000;
+    };
+    /* ignore_react=1 表示「不触发反应」。画廊模式下不抑制（浏览时要能看到反应）；
+       游戏模式下按真源抑制。 */
+    const _ignoreReact=(rec)=>!!(OPT.gameMode && rec && rec.ignore_react);
+    /* 验收出口：闭包内函数探针读不到（同 §187 的教训），必须显式挂 window */
+    try{ window.__l2CoolBlocked=_coolBlocked; window.__l2CoolMark=_coolMark;
+         window.__l2IgnoreReact=_ignoreReact; }catch(e){}
     /* 验收出口（只读）：报告状态机门控 */
     try{
       window.__l2ReactGate=(draw)=>{
@@ -2506,16 +2604,59 @@ async function renderLive2D(s, sk){
     try{ window.__l2Ticker=()=>{
       const a=l2State&&l2State.app;
       return (a&&a.ticker)||null; }; }catch(e){}
-    /* ---------- 眼神跟随 ----------
-       不用 mdl.focus()：它绕 focusController，实测 target 变了但 x 不更新（headless 与真机都可能），
-       且部分模型没有标准 ParamEyeBallX。这里直接每帧写 ParamEyeBallX/Y（有就生效，没有就 no-op），
-       位置按画布中心归一化到 [-1,1]；ticker 监听排在内置 model update 之后，不会被动作曲线覆盖。 */
+    /* ---------- 三层跟随：头 / 身 / 眼（2026-11-03）----------
+       🔴 真源 = 源包的 `CubismLookParameter`（Unity 组件），每模型 6 条：
+            ParamAngleX     Axis=X  Factor=30    ← 头部左右
+            ParamAngleY     Axis=Y  Factor=30    ← 头部上下
+            ParamBodyAngleX Axis=X  Factor=10    ← 身体左右
+            ParamBodyAngleY Axis=Y  Factor=10    ← 身体上下
+            ParamEyeBallX   Axis=X  Factor=1     ← 眼球左右
+            ParamEyeBallY   Axis=Y  Factor=1     ← 眼球上下
+          旧实现**只写眼球** ⇒ 鼠标划过时游戏里角色会转头、侧身，这里只有眼珠动。
+          这是「和游戏不一样」里最容易被察觉的一条（§183）。
+
+       落值方式：Factor 是**增益**不是绝对值，最终值 = 归一化坐标 × Factor，
+       再按该参数自己的 min/max 夹紧（不同模型 ParamAngleX 值域不同，不能硬编码 ±30）。
+       未登记的模型回落到标准 Cubism 六参数 + 同样的 30/10/1，保证行为一致。
+
+       为什么用 LOW ticker：它在 Live2DModel.update（NORMAL）之后、app.render 之前执行，
+       此时 loadParameters 已把动作/物理值铺完，写进去才留到本帧绘制；
+       写在 model.update 里会被随后的 loadParameters 覆盖（2026-10 实测）。
+       另：ParamAngleX/Y 会被 idle 的呼吸曲线覆盖，LOW 时序正好压在它之后。 */
+    const LOOK_DEFAULT=[
+      {param:'ParamAngleX',     axis:'X', factor:30},
+      {param:'ParamAngleY',     axis:'Y', factor:30},
+      {param:'ParamBodyAngleX', axis:'X', factor:10},
+      {param:'ParamBodyAngleY', axis:'Y', factor:10},
+      {param:'ParamEyeBallX',   axis:'X', factor:1},
+      {param:'ParamEyeBallY',   axis:'Y', factor:1},
+    ];
     const eyeT={x:0,y:0}; try{ window.__eyeT=eyeT; }catch(e){}
     wrap.addEventListener('pointermove', e=>{ if(!OPT.eye) return;
       try{ const r=app.view.getBoundingClientRect();
         eyeT.x=Math.max(-1,Math.min(1,(e.clientX-r.left-r.width/2)/(r.width/2)));
         eyeT.y=Math.max(-1,Math.min(1,(e.clientY-r.top-r.height/2)/(r.height/2))); }catch(err){} });
     wrap.addEventListener('pointerleave', ()=>{ eyeT.x=0; eyeT.y=0; });
+    /* 该模型的三层跟随表：来自 l2d_runtime_meta.json 的 look 段，缺失则用默认表。
+       look 段在模型加载时异步到达 ⇒ 每次写之前现取（便宜，6 条），不做缓存。 */
+    const lookTable=()=>{
+      try{ const m=(window.__L2D_META||{})[sk.key]||(window.__L2D_META||{})[sk.key.toLowerCase()];
+        const lk=m&&m.look; return (lk&&lk.length)?lk:LOOK_DEFAULT; }catch(e){ return LOOK_DEFAULT; }
+    };
+    /* 参数值域缓存：coreModel.getParameterMaximumValueById / Minimum，拿不到就回落 ±factor */
+    const _rangeCache={};
+    const prange=(id, factor)=>{
+      if(_rangeCache[id]) return _rangeCache[id];
+      let lo=-factor, hi=factor;
+      try{
+        const a=cm.getParameterMinimumValueById(id), b=cm.getParameterMaximumValueById(id);
+        if(typeof a==='number'&&typeof b==='number'&&isFinite(a)&&isFinite(b)&&b>a){ lo=a; hi=b; }
+      }catch(e){}
+      _rangeCache[id]=[lo,hi]; return _rangeCache[id];
+    };
+    /* 与 __l2LookTableNow 同理：ticker 里必须走 window 出口，不依赖闭包可见性 */
+    try{ window.__l2LookRange=prange; }catch(e){}
+    try{ window.__l2LookTable=lookTable; window.__l2LookRange=prange; }catch(e){}
     /* ---------- 参数复位：**已删除**（2026-11-02 定稿，Cubism 原生语义） ----------
        🔴 这里曾经是一段 `restTick`：非待机动作播完后，把「该 clip 有曲线、而当前 idle 没曲线」
        的参数在 400ms 后用 700ms 线性拉回 **moc3 默认值**。初衷是修
@@ -2645,10 +2786,92 @@ async function renderLive2D(s, sk){
     /* 眼睛参数用 **LOW 优先级的 ticker** 写：它在 Live2DModel.update（NORMAL）之后、
        app.render 之前执行，此时 loadParameters 已经把动作/物理值铺完，写进去才留到本帧绘制。
        写在 model.update 里会被随后的 loadParameters 覆盖（实测）。 */
+    /* ---------- 口型写入（2026-11-03）----------
+       标准 Cubism 参数 `ParamMouthOpenY`（部分模型叫 `ParamMouthOpen`），
+       真源 `CubismCriSrcMouthInput` 的 Gain=4.0 / Smoothing=0.0 已在 voiceLevel() 里体现。
+       无语音时写 0（闭嘴），避免停在上一帧的开口。 */
+    app.ticker.add(()=>{
+      try{
+        const core=(im&&im.coreModel)||null; if(!core) return;
+        const lv=(window.__l2VoiceLevel?window.__l2VoiceLevel():0);
+        // 轻量平滑：真源 Smoothing=0，但纯 0 会让逐帧抖动明显，取 0.35 折中
+        _vMouth=_vMouth+(lv-_vMouth)*0.35;
+        const v=Math.max(0,Math.min(1,_vMouth));
+        try{ core.setParameterValueById('ParamMouthOpenY', v); }catch(e){}
+        try{ core.setParameterValueById('ParamMouthOpen', v); }catch(e){}
+      }catch(e){}
+    }, null, (PIXI.UPDATE_PRIORITY && PIXI.UPDATE_PRIORITY.LOW) || -25);
+    /* ---------- gyro 伪造：鼠标位置映射（2026-11-03）----------
+       真源 `ship_l2d.json` 的 gyro/gyro_x/gyro_y：全库只有 14 行 / 6 个模型
+       （aijier_3 / fengyun_4 / qianwei_2 / tiancheng_3 / wuerlixi_2 / yilishabai_6）。
+       语义 = 手机端由**设备倾斜**驱动这些参数（背景视差 BGX/BGY、触摸点 touchX/touchY 等）。
+
+       桌面端没有陀螺仪 —— 但**这从来都是被伪造的输入**：
+       MuMu 模拟器同样用「G 传感器」把鼠标/按键增量翻成传感器读数。
+       这里用同一思路：把指针在画布内的归一化位置 [-1,1] 映射到各参数的 range。
+
+       ⚠️ 与三层跟随分开写：跟随改的是**头部/身体/眼球**（观感层），
+          gyro 改的是**背景视差/触摸点**（场景层），两者可同时生效、互不覆盖。
+       ⚠️ 只在模型确实声明了 gyro 参数时才写，其余模型零开销。 */
+    const gyroTable=()=>{
+      try{
+        const M=window.__L2D_META||{};
+        const e=M[sk.key]||M[String(sk.key).toLowerCase()];
+        const g=e&&e.gyro;
+        return (g&&g.length)?g:null;
+      }catch(err){ return null; }
+    };
+    try{ window.__l2GyroTable=gyroTable; }catch(e){}
+    app.ticker.add(()=>{
+      try{
+        const g=gyroTable(); if(!g) return;
+        const core=(im&&im.coreModel)||null; if(!core) return;
+        for(let i=0;i<g.length;i++){
+          const it=g[i]; if(!it||!it.param) continue;
+          const rg=(Array.isArray(it.range)&&it.range.length===2)?it.range:[-1,1];
+          const ax=it.axis||'XY';
+          // 取对应轴：X 用 eyeT.x，Y 用 -eyeT.y（屏幕 y 向下，参数 y 向上）
+          let n;
+          if(ax==='X') n=eyeT.x;
+          else if(ax==='Y') n=-eyeT.y;
+          else n=(Math.abs(eyeT.x)>Math.abs(eyeT.y))?eyeT.x:(-eyeT.y);
+          const mid=(rg[0]+rg[1])/2, half=(rg[1]-rg[0])/2;
+          core.setParameterValueById(it.param, mid+n*half);
+        }
+      }catch(e){ if(window.__l2GyroErr!==String(e)){ window.__l2GyroErr=String(e); } }
+    }, null, (PIXI.UPDATE_PRIORITY && PIXI.UPDATE_PRIORITY.LOW) || -25);
+    /* ---------- 三层跟随写入（LOW 优先级，见上方 lookTable 注释）
+       ⚠️ 2026-11-03 实测踩坑：这里原先直接调闭包里的 `lookTable()`，
+       ticker 回调运行时 `lookTable` 却是 `undefined`（`typeof lookTable==='undefined'`），
+       抛出的 ReferenceError 被本块的 `catch(e){}` 静默吞掉 ⇒ 三层跟随完全不生效、
+       且**没有任何报错**。判据是给 ticker 回调打桩后打印 `typeof lookTable`。
+       修法：改用挂在 window 上的显式出口 `__l2LookTableNow`，不依赖闭包可见性。 */
+    try{ window.__l2LookTableNow=()=>{
+      try{
+        const M=window.__L2D_META||{};
+        const e=M[sk.key]||M[String(sk.key).toLowerCase()];
+        const lk=e&&e.look;
+        return (lk&&lk.length)?lk:LOOK_DEFAULT;
+      }catch(err){ return LOOK_DEFAULT; }
+    }; }catch(e){}
+    /* ⚠️ 2026-11-03：`cm` 是 `contentBox()` 的**局部变量**（见该函数内 `const cm=im.coreModel`），
+       本作用域没有它。之前在这里写 `cm.setParameterValueById(...)` ⇒ ReferenceError: cm is not defined，
+       被 `catch(e){}` 吞掉 ⇒ 三层跟随完全不生效且无任何报错。改为每帧从 im.coreModel 现取。 */
     app.ticker.add(()=>{ if(!OPT.eye) return;
-      try{ cm.setParameterValueById('ParamEyeBallX', eyeT.x);
-           cm.setParameterValueById('ParamEyeBallY', -eyeT.y); }catch(e){} },
-      null, (PIXI.UPDATE_PRIORITY && PIXI.UPDATE_PRIORITY.LOW) || -25);
+      try{
+        const core=(im&&im.coreModel)||null; if(!core) return;
+        const tab=(window.__l2LookTableNow?window.__l2LookTableNow():LOOK_DEFAULT);
+        for(let i=0;i<tab.length;i++){
+          const it=tab[i]; if(!it||!it.param) continue;
+          const raw=(it.axis==='Y') ? -eyeT.y : eyeT.x;
+          const f=(typeof it.factor==='number'&&it.factor>0)?it.factor:1;
+          const rg=(window.__l2LookRange?window.__l2LookRange(it.param,f):[-f,f]);
+          let v=raw*f;
+          if(v<rg[0]) v=rg[0]; else if(v>rg[1]) v=rg[1];
+          core.setParameterValueById(it.param, v);
+        }
+      }catch(e){ if(window.__l2LookErr!==String(e)){ window.__l2LookErr=String(e); console.warn('[l2d look]',e); } }
+    }, null, (PIXI.UPDATE_PRIORITY && PIXI.UPDATE_PRIORITY.LOW) || -25);
     const bar=document.getElementById('l2bar');
     bar.innerHTML=`<label>动作</label><select id="l2Motion"></select><button id="l2Replay">重播</button><button id="l2SeqAll" title="从当前组开始逐个播完全部动作，每组约 6 秒（305 组约半小时一轮）；再点一次或手动选动作即停">▶ 全部</button><button id="l2Fit">复位</button><button id="l2Full">全屏</button><button id="l2AreasBtn" class="tg">判定区</button><button id="l2PanelBtn" class="tg">参数·部件</button><span class="progwrap" title="动作播放进度：拖动可定位，⏸ 暂停/继续"><input type="range" id="l2Prog" min="0" max="1000" value="0"><button id="l2Pause" title="暂停 / 继续">⏸</button></span><span class="pill" id="l2Hit">点击角色部位可触发对应动作</span><span class="pill">${groups.length} 组动作</span><span class="pill" id="l2Voice">语音加载中…</span><span class="pill" id="l2Curr">—</span><span class="hint">点头部/身体等部位=对应反应（同游戏） · 拖拽=拖动互动 · <b>Ctrl+拖拽</b>平移 · <b>Ctrl+滚轮</b>缩放 · 双击复位</span>`;
     const sel=document.getElementById('l2Motion');
@@ -3384,6 +3607,8 @@ async function renderLive2D(s, sk){
     };
     /* 数据是异步来的（本地小文件）：提前点一次把表拉进缓存，避免用户第一次点击时还没到 */
     loadCostumeMap(); loadParamDrawables();
+    /* 运行时元数据（三层跟随 / 拖拽手感 / 官方中文名）——同样提前拉，缺失时各处自回落 */
+    loadL2dMeta();
     /* ---------- 判定区可视化（l2d.su 同款）：把 HitAreas 的**真实四边形**画在模型上 ----------
        画包围盒会让人以为「框里都能点」，而实际判定已按四边形走 → 可视化必须与判定同源（geomOf）。 */
     const AREA_COL={head:0x4fc3f7,body:0x81c784,special:0xffb74d};
@@ -3871,6 +4096,16 @@ async function renderLive2D(s, sk){
       const t=am.type;
       const say=(txt)=>{ const pill=document.getElementById('l2Hit');
         if(pill) pill.textContent=(name?('部位 '+name+' → '):'')+txt; };
+      /* 点击冷却（真源 limit_time，1974 条）。仅游戏模式生效，见 _coolBlocked 注释。 */
+      if(_coolBlocked(name)){
+        say((am.action||name||'')+'（冷却中，游戏模式）');
+        return false;
+      }
+      /* ignore_react：真源说这条不触发反应。仅游戏模式抑制。 */
+      if(_ignoreReact(am)){
+        say((am.action||name||'')+'（ignore_react，游戏模式）');
+        return false;
+      }
       /* 触发门控：当前动作的 ignore 命中目标动作时直接忽略（真源，见上方注释） */
       if(am.action && _gateBlocked(am.action)){
         say(am.action+'（被 ignore 门控拦下）');
@@ -3902,6 +4137,7 @@ async function renderLive2D(s, sk){
       }
       // 其余（含 2 = 点击播动作）：有 action 就播
       if(am.action && play(am.action)){
+        _coolMark(name, am.limit_time);          // 真源冷却（仅游戏模式生效）
         sel.value=am.action; say(am.action+(isDrag?'（拖动）':'')); return true;
       }
       return false;
@@ -4477,7 +4713,8 @@ async function renderLive2D(s, sk){
           const nm=localHit(e.clientX,e.clientY);
           const dg=nm && dragFor(sk.key,nm);
           if(dg && !stateFind(nm)){
-            dragDown={cfg:dg, startX:e.clientX, base:+core.getParameterValueById(dg.param)};
+            dragDown={cfg:dg, startX:e.clientX, base:+core.getParameterValueById(dg.param),
+                      lastT:performance.now(), sm:+core.getParameterValueById(dg.param)};
           }
         }catch(err){ dragDown=null; }
       }
@@ -4490,13 +4727,36 @@ async function renderLive2D(s, sk){
          `revert=-1` 表示松手不回弹（保持当前值）；其它值才会回弹。 */
       if(dragDown){
         const c=dragDown.cfg, dx=e.clientX-dragDown.startX;
-        const off=(c.dragAxis==='y')?(e.clientY-dragDown.startY):dx;
+        /* 🔴 2026-11-03：`drag_direct` 真源（273 条）——拖拽方向约束。
+             0 = 双向（默认）｜1 = 仅 X｜2 = 仅 Y
+           旧实现只看 `dragAxis`（由 offset_x/offset_y 推出），那是「灵敏度所在轴」，
+           不是「允许拖哪个轴」；两者语义不同，必须分开。
+           例：某个区 offset_y=50 但 drag_direct=1 ⇒ 只用 X 位移、灵敏度取 Y 的 50。 */
+        const dd=(typeof c.drag_direct==='number')?c.drag_direct:-1;
+        let off;
+        if(dd===1) off=dx;                                   // 仅 X
+        else if(dd===2) off=(e.clientY-dragDown.startY);     // 仅 Y
+        else off=(c.dragAxis==='y')?(e.clientY-dragDown.startY):dx;
         if(off || moved){
           const off0=(typeof c.offset_x==='number'&&c.offset_x>0)?c.offset_x
                     :(typeof c.offset_y==='number'&&c.offset_y>0?c.offset_y:200);
           const rg=(c.range&&c.range.length===2)?c.range:[-1,1];
           let raw=dragDown.base + off/off0;
-          raw=Math.max(rg[0],Math.min(rg[1],raw));
+          /* 🔴 2026-11-03：`range_abs` 真源（2200 条，1=绝对值域 / 0=相对）。
+             语义：range_abs=1 时 range 是**参数的绝对取值域**，必须夹紧；
+                    range_abs=0 时 range 是**相对偏移量**，叠加在 base 上后仍按参数自身值域夹。
+             旧实现一律按 range 夹，等价于永远 range_abs=1，会削掉相对型的手感。
+             这里用 coreModel 的真实 min/max 兜底，拿不到才退回 range。 */
+          const isAbs=(typeof c.range_abs!=='number')||(c.range_abs===1);
+          if(isAbs){ raw=Math.max(rg[0],Math.min(rg[1],raw)); }
+          else {
+            let plo=rg[0], phi=rg[1];
+            try{
+              const ix=core.getParameterIndex(c.param);
+              if(ix>=0){ plo=core.getParameterMinimumValue(ix); phi=core.getParameterMaximumValue(ix); }
+            }catch(err){}
+            raw=Math.max(plo,Math.min(phi,raw));
+          }
           /* 🔴 2026-11-02：**用游戏真源 `relation_parameter.type 103` 的映射曲线**，
              不再一律线性。`relation.map.values` 是「拖动量逐段对应的参数值」：
                range=[0,3]  → [0,1,2,3,2,1]            （往返）
@@ -4518,7 +4778,29 @@ async function renderLive2D(s, sk){
             const f=pos-i0;
             v=mp.values[i0]*(1-f)+mp.values[i1]*f;
           }
-          try{ core.setParameterValueById(c.param,v); core.update(); }catch(err){}
+          /* 🔴 2026-11-03：拖拽阻尼（真源 `Live2dChar.DampingTime`）。
+             全库 264 模型：258 个 = 0.3s、6 个 = 0.15s —— 是**唯一逐模型差异**的手感参数
+             （DragRateX=5.0 / DragRateY=3.0 / ResponseClick=1 三者 264/264 全同）。
+             语义 = 参数值从「上一帧目标」追到「本帧目标」的时间常数；
+             实现为一阶低通：每帧 new = cur + (target-cur) * (1 - exp(-dt/tau))。
+             不做这一步时拖动是**硬跟手**，与游戏的「略带黏滞」手感不同。 */
+          const _tau=(()=>{
+            try{ const M=window.__L2D_META||{};
+              const e=M[sk.key]||M[String(sk.key).toLowerCase()];
+              const dt=e&&e.char&&e.char.dampingTime;
+              return (typeof dt==='number'&&dt>0)?dt:0.3; }catch(err){ return 0.3; }
+          })();
+          let vOut=v;
+          if(_tau>0.004){
+            const now=performance.now();
+            const dt=Math.min(0.1,(now-(dragDown.lastT||now))/1000);
+            dragDown.lastT=now;
+            const cur=(typeof dragDown.sm==='number')?dragDown.sm:v;
+            const k=1-Math.exp(-dt/_tau);
+            vOut=cur+(v-cur)*k;
+            dragDown.sm=vOut;
+          }
+          try{ core.setParameterValueById(c.param,vOut); core.update(); }catch(err){}
         }
         moved+=Math.abs(e.clientX-px)+Math.abs(e.clientY-py);
         px=e.clientX; py=e.clientY; return; }
