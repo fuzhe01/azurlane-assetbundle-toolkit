@@ -1763,7 +1763,9 @@ async function renderLive2D(s, sk){
     const mdl=await L2M.from(P+model+'/'+sk.live2dBase+'.model3.json',{autoInteract:false});
     /* 裁剪遮罩缓冲：Cubism 把多个 mask 铺在同一张正方形 RT 上（每块约 N/⌈√maskCount⌉），
        所以 N 必须 ≥ 画布长边 × √maskCount 才能 1:1；只按 DPR 给 1024/2048 在 mask 多时仍会放大出阶梯。
-       统一按模型实际 mask 数算（不需要逐模型配置），上限 8192。 */
+       统一按模型实际 mask 数算（不需要逐模型配置）。上限 2048：8192 的 mask RT 在集显上
+       会明显拖慢首帧（用户反馈 idle9 卡在初始画面），2048 兼顾观感与性能。
+       ⚠️ 2026-11-04 从旧存档并入（原提交 ada2c82，本仓库当时仍为 8192）。 */
     try{
       if(_AB.has('nomask')){
         try{ window.__maskDbg={skipped:true}; }catch(e){}
@@ -1776,7 +1778,7 @@ async function renderLive2D(s, sk){
       try{ _long=Math.max(_r.gl.drawingBufferWidth||0,_r.gl.drawingBufferHeight||0)||_long; }catch(e){}
       const _need=Math.ceil(_long*Math.sqrt(Math.max(1,_mc)));
       let _n=1024;
-      while(_n<_need && _n<8192) _n*=2;   // 2 的幂；mask 多时自动到 8192
+      while(_n<_need && _n<2048) _n*=2;   // 2 的幂，上限 2048；避免 8192 RT 卡首帧
       _r.setClippingMaskBufferSize(_n);
       try{ window.__maskDbg={mc:_mc,long:_long,n:_n}; }catch(e){}
       }
