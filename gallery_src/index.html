@@ -3367,6 +3367,42 @@ async function renderLive2D(s, sk){
             这里只处理真正的零面积退化。 */
       const a=g.quad ? g.quad.area : (g.x1-g.x0)*(g.y1-g.y0);
       if(a<1e-6 || Math.min(g.x1-g.x0, g.y1-g.y0)<1e-4) return null;
+      /* ★★ 2026-11-04 加「画布求交」判据 —— 用户裁定「**不在画面中的判定区绝对不可点**」。
+
+         ## 这次与上一版「可见性判据」的区别（上一版是错的，别混淆）
+
+         | 判据 | 实测 | 结论 |
+         |---|---|---|
+         | `getDrawableDynamicFlagIsVisible` | Touch* 静止态 false | ❌ 错。Touch* 是隐藏标记件，vis=false 是常态 |
+         | **顶点框与画布求交**（本判据） | 44 → **11**，33 个在画布外 | ✅ 对 |
+
+         ## 实证（`.diag/c4_ppu.json`，脚本 `c4_reaudit.py` / `c4_ppu_truth.py`）
+
+         画布 x∈[-14.29,14.29] y∈[-8.23,8.23]（`im.pixelsPerUnit=280`，8000/280=28.57）
+         画布外那 33 个区的坐标：
+             TouchDrag1   中心 x = -406.85  ← 距画布 28 倍画布宽
+             TouchIdle12  中心 y =  288.56  ← 距画布 35 倍画布高
+         且**成簇堆叠在同一坐标**：
+             (-283,-129) ×4   (-448,-123) ×4   (-240,0) ×4   (87,42) ×2 …
+         ⇒ 这是游戏把**「未启用的判定区」批量收容到画布外的固定停车位**（§51「停放位」）。
+           「停在画布外」=「该区当前不存在」⇒ 不该有点击响应。
+
+         ## 为什么之前判定成「不可复刻」是错的
+         我拿「框在画布外」当成了「被动作移出画面」的唯一证据，却没做坐标量级核对，
+         误以为 33/44 是「设计停放位所以应该可点」。用户裁定推翻了该前提：
+         停放位**也不该可点**。
+
+         ## 保留的边界条件
+         · `vis` / `opacity` 判据**绝不能加**（上一版加过，44→10，那是真事故）
+         · 只判几何，与可见性无关
+         · 退化框（面积≈0）判据另算，保留 */
+      if(typeof cux==='number' && typeof cuy==='number' && cux>0 && cuy>0){
+        const XMIN=-cux/2, XMAX=cux/2, YMIN=-cuy/2, YMAX=cuy/2;
+        if(!(g.x1>=XMIN && g.x0<=XMAX && g.y1>=YMIN && g.y0<=YMAX)){
+          try{ window.__l2OffCanvas=(window.__l2OffCanvas||[]); window.__l2OffCanvas.push(ha.name); }catch(e){}
+          return null;
+        }
+      }
       return g; };
     /* 含点候选：所有几何包住这个点的可用框（按登记顺序，附带面积供调试） */
     const hitAll=(mx,my)=>{ const out=[];
