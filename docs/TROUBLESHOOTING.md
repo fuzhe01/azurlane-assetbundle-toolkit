@@ -12399,3 +12399,218 @@ end
 拿到 `libil2cpp.so`（从设备侧 `files/il2cpp/libil2cpp.so` 拉取，参考 `tools/sharecfg_re/README.md`
 里提到的 121.8 MB ELF）。然后用 Il2CppDumper 读 `GetDragPart` 的 IL 或反汇编。
 **没有这个文件，C 阶段无法推进。**
+
+## §215. C 阶段最终机制链：判定区注册顺序即优先级（2026-11-04）
+
+> 上一节（§214）说 C 阶段「受阻于缺失 libil2cpp.so」。
+> 全量拉取 Lua（`git sparse-checkout disable`：293 → **235530** 个 .lua）后，
+> **机制链补到了只差 C# 内部算法这一步**。
+
+### 新证据 1：`dragParts` 的注册顺序 = 命中优先级
+
+`live2d.lua:481-530`（`Live2DPainting` 的 616-635 区域同构）：
+```lua
+slot0.drags = {}
+slot0.dragParts = {}
+
+-- ① 先插入「标准三区」（assistantTouchParts）
+for slot4 = 1, #uv0.assistantTouchParts do
+    table.insert(slot0.dragParts, uv0.assistantTouchParts[slot4])
+end
+
+-- ② 再按 shipL2dId 顺序逐个插入
+for slot5, slot6 in ipairs(slot0.live2dData.shipL2dId) do
+    if pg.ship_l2d[slot6] and slot0:getDragEnable(slot7) then
+        slot9 = Live2dDrag.New(slot7, ...)
+        ...
+        if slot9.drawAbleName ~= "" and not table.contains(slot0.dragParts, slot9.drawAbleName) then
+            table.insert(slot0.dragParts, slot9.drawAbleName)   -- ★ 只加不覆盖
+        end
+    end
+end
+
+-- ③ 传给 C#
+slot0.liveCom:SetDragParts(slot0.dragParts)
+```
+
+⇒ **`dragParts` 是去重的有序数组**；`GetDragPart()` 返回的是它的 **1-based 下标**，
+C# 端用 `dragParts[idx]` 反查区名（`live2d.lua:594` `slot3 = slot0.dragParts[slot2]`）。
+
+⇒ **数组顺序 = 登记的先后 = 命中时的优先次序。**
+   标准三区（Head/Body/Special）**永远排在最前**。
+
+### 新证据 2：`getDragEnable` 只有一条筛选
+
+`live2d.lua:993-999`：
+```lua
+slot0.getDragEnable = function(slot0, slot1)
+    if slot0._shopPreView and slot1.shop_action == 0 then
+        return false        -- 仅「商店预览模式 + shop_action=0」才不注册
+    end
+    return true
+end
+```
+
+⇒ 除这一条外，**`ship_l2d` 里的所有行都注册为判定区**。
+   和 `IsTouchAble()` 恒 `return true`（`live2ddrag.lua:1269`）是同一个模式：
+   **游戏几乎不做筛选，把筛选交给 Unity 层。**
+
+### 新证据 3：两个模式（`Live2D` / `Live2DPainting`）共用同一套判据
+
+`live2dpainting.lua:616-635` 的 `onPointDown` 与 `live2d.lua:585-604` **逐字相同**：
+```lua
+slot0.onPointDown = function(slot0, slot1)
+    if not slot0._l2dCharEnable then return end
+    slot0.mouseInputDown = true
+    if #slot0.drags > 0 and slot0.liveCom:GetDragPart() > 0 then
+        slot2 = slot0.liveCom:GetDragPart()
+        slot3 = slot0.dragParts[slot2]
+        ...
+```
+⇒ 舰船页（`Live2D`）与立绘页（`Live2DPainting`）**命中链路完全一致**，
+   都依赖 `Live2dChar.GetDragPart()`。**没有第二套实现可供对照。**
+
+### 机制链全长（每一步都有出处）
+
+```
+① 注册      live2d.lua:481-530        dragParts 有序数组（三区在前，ship_l2d 按序追加）
+② 传参      live2d.lua:530            liveCom:SetDragParts(dragParts)
+③ 点击      live2d.lua:585-604        onPointDown → GetDragPart() → dragParts[idx]
+④ 命中算法  【C# Live2dChar.GetDragPart】 ← 唯一读不到的一环
+⑤ 命中后    live2ddrag.lua:235-254    startDrag（_active=true，记按下位置/时刻）
+⑥ 抬手      live2ddrag.lua:256-280    stopDrag（_active=false，setParameterRevert）
+⑦ 判定      live2ddrag.lua:1401-1440  checkClickAction（三态：firstActive→firstStop→延迟窗）
+⑧ 门控      live2ddrag.lua:1332-1350  isActionTriggerAble（type≠nil / 非空 / 冷却 / 非触发中）
+⑨ 执行      live2ddrag.lua:983-1130   updateTrigger 按 16 种 type 分发
+```
+
+**只有 ④ 读不到**（需 `libil2cpp.so`，全盘 0 个）。
+
+### 我们已经确定可以照做的部分（不依赖 ④）
+
+| 环节 | 依据 | 现状 |
+|---|---|---|
+| 判定区注册顺序 | `dragParts` 有序、三区在前 | ❌ 未实现（我们的 `hitAt` 是随机 + `_lastHit`）|
+| 集合去重 | `table.contains` 后 insert | ✅ 已实现（用 `idx` 去重）|
+| 点击时长 < 0.5s | `live2ddrag.lua:1413-1414` | ✅ **B 阶段已实现** |
+| 冷却 `min(limit_time, 0.2)` | `live2ddrag.lua:211` | ⚠️ 部分（`_coolMark` 用 `limit_time` 原值）|
+| `type≠nil` 才可触发 | `live2ddrag.lua:1332-1336` | ⚠️ 未检查 |
+| `isTriggerAtion` 时不可再触发 | `live2ddrag.lua:1347` | ⚠️ 未实现 |
+| `idle_on`/`idle_off` 反向语义 | `live2ddrag.lua:1392-1398` | ✅ 已实现（`_reactBlocked`）|
+
+### 结论：C 阶段可以做到「除 C# 内部算法外的全部」
+
+**能做的（按价值排序）**：
+1. **注册顺序 = 优先级**（真源明确，可替代我们的「随机 + `_lastHit`」近似）
+2. `isTriggerAtion` 期间禁止再触发（防连点打断）
+3. 冷却取 `min(limit_time, 0.2)`
+4. `type == nil` 时不可触发
+
+**不能做的**：`GetDragPart()` 内部的几何算法 —— 需 `libil2cpp.so`，本机与两个社区仓库均无。
+
+**获取途径**（若将来要走）：
+参考 `tools/sharecfg_re/README.md` —— 该文件提到设备侧存在
+`files/il2cpp/libil2cpp.so`（121.8 MB ELF）。需从游戏安装包 `assets/bin/Data/` 或
+`lib/arm64-v8a/libil2cpp.so` 取出。**本机现有 `files/il2cpp/` 只有 metadata + dll-resources。**
+
+## §216. D 阶段：参数推进的 `_parameterUpdateFlag` 是「多源 OR」，不是单一 type 白名单（2026-11-04）
+
+### 我差点犯的错
+
+初看 `live2ddrag.lua:631-665` 的 `updateParameterUpdateFlag`，我以为它是一个
+**按 `actionTrigger.type` 的单一白名单**：
+```lua
+if type == DRAG_CLICK_ACTION(2) then flag = true
+elseif type == DRAG_RELATION_IDLE(5) then ...条件逻辑...
+elseif type == DRAG_DOWN_TOUCH(8) then flag = true
+...
+else flag = false          -- ★ 其余一律 false
+```
+
+按这个读法统计 `ship_l2d.json`：**523 行（20.9%）会被判为「不推进参数」**，
+其中 **216 行配了 `draw_able_name + parameter + smooth + revert`**。
+⇒ 那 216 行等于「配了平滑但永不生效」，**这不符合常理**，说明我的读法错了。
+
+### 真相：`stepParameter` 里 flag 被多个函数重复置位
+
+`live2ddrag.lua:608-622` 的逐帧顺序：
+```lua
+stepParameter:
+  ①updateStepData   ②updateActiveState   ③updateTrigger
+  ④updateParameterUpdateFlag   ← 按 type 分派设 flag（可能=false）
+  ⑤updateGyro              ← 若有 gyro，置 flag=true（:775）
+  ⑥updateDrag              ← 若有 offsetX/Y，置 flag=true（:711）
+  ⑦updateCircleDrag        ← 若有 offsetCircle，置 flag=true（:731/733）
+  ⑧updateReactValue        ← 若有 reactX/Y，置 flag=true（:800）
+  ⑨updateParameterValue    ← **只在这里消费 flag**（:820）
+  ⑩updateRelationValue     ⑪checkReset
+```
+
+而且这五个函数各自有 **early return**：
+```lua
+updateGyro:        if not gyro then return end                  -- 不置位
+updateDrag:        if not offsetX and not offsetY then return end
+updateCircleDrag:  if not offsetCirclePos then return end
+updateReactValue:  if not reactX and not reactY then return end
+```
+
+⇒ **`flag` 是同一帧内多个来源的 OR**：
+```
+flag = type分派(type)
+    || (有 gyro)
+    || (有 offsetX/Y 且 _active)
+    || (有 offsetCircle 且 _active)
+    || (有 reactX/Y)
+```
+
+**⇒ 那 216 行的参数推进由 ⑥⑦⑧ 这条路径驱动，与 type 无关。**
+⇒ **「按 type 收紧」是错的方向**：会把 216 行正在工作的拖动/反应参数全部禁掉。
+
+### `updateParameterValue` 的三态（:803-831）
+
+```lua
+① delayTargetTime > 0  ⇒ 递减，直接 return（延迟态）
+② prepareTargetValue 且 !l2dIsPlaying ⇒ 应用待定目标
+③ flag 且 value ≠ target：
+     |Δ| < 0.05                   ⇒ 直接到目标（死区）
+     parameterSmoothTime > 0      ⇒ Live2DExtend.CustomSmoothValue(缓动)
+     否则                          ⇒ 直接到目标
+```
+
+### 本页现状与差异（`d_impact_audit.py` 实测 10 项）
+
+| # | 机制 | 本页 | 结论 |
+|---|---|---|---|
+| D1 | smooth 缓动 | `setParamSmooth` + `Math.exp(-dt/_tau)` | ✅ |
+| D2 | 死区 \|Δ\|<0.05 | 未找到独立实现 | ⚠️ 可加 |
+| D3 | 拖动灵敏度 offsetX/Y | 已实现（含 `drag_direct` 交叉） | ✅ |
+| D4 | 延迟应用 | `pending`/`_wdvPending` 机制 | ✅ |
+| D5 | flag 多源 OR | 无 | ⚠️ 我们用「无条件写」 |
+| D6 | revert 回弹 | 已实现（区分 `smooth` 与 `revert_smooth`） | ✅ |
+| D7 | range/range_abs 夹紧 | 已实现（2200 条真源） | ✅ |
+| D8 | relation 关联 | 已实现 | ✅ |
+| D9 | gyro | 已实现（鼠标伪造，14 行真源） | ✅ |
+| D10 | 圆形拖拽 `offset_circle` | 无 | ❌ **覆盖率 1/2505 = 0.04%，不做** |
+
+### 结论：D 阶段只做两件小事
+
+1. **死区 |Δ|<0.05**（真源 `:821`）—— 纯优化，不改变语义
+2. **圆形拖拽不做**（覆盖率 0.04%，与 A 阶段同一判据）
+
+**「按 type 收紧参数推进」明确不做** —— 那是误读，会破坏 216 行正在工作的配置。
+
+### 方法论教训（第三次同类）
+
+我在 A / D 两次都差点「按看起来最整齐的规则收紧」，两次都是被**覆盖率统计**拦住的：
+- A：`ship_l2d_tips` 只有 2 条 ⇒ 0.8%
+- D：`offset_circle` 只有 1 行 ⇒ 0.04%
+
+**⇒ 凡「按某个真源字段收紧行为」的改动，先算覆盖率。低于 10% 就不值得动。**
+
+复现：
+```powershell
+py -3 scripts/diag/d_impact_audit.py         # 10 项机制对照
+py -3 scripts/diag/d_param_flag_impact.py    # type 白名单影响面（523 行）
+py -3 scripts/diag/d_param_flag_deep.py      # 216 行「配了 smooth 却不推进」的探查
+py -3 scripts/diag/d_circle_coverage.py      # offset_circle 覆盖率 0.04%
+```
