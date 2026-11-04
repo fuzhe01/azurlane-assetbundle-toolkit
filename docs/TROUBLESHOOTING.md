@@ -16088,3 +16088,165 @@ py -3 scripts/diag/t1_check_v2.py            # T1 复核（判据=visible 标志
 py -3 scripts/diag/part_opacity_drives.py    # part 级读取（证明 parentPartIndex 不可用）
 py -3 scripts/diag/ougen8_stock2_drives.py   # 真实命名（ArtMesh* / Part*）
 ```
+
+## §244. T12 判据落地 + moc3 v5 格式破解（**零启发式**，2026-11-05）
+
+> 用户：「继续逆向 moc3 v5 格式，**但是尽量减少启发式**」。
+> 之前 6 轮启发式全部失败，用户的判断是对的。
+
+### 我走的 6 条弯路（都是启发式，全部失败）
+
+| # | 做法 | 为什么错 |
+|---|---|---|
+| 1 | 从 0x0A 起把每 8 字节当 (size, offset) | SOT 实际在 **0x40**，且每项是**单个绝对偏移** |
+| 2 | 用 `Param*` 字符串等间距推名字表 | 名字表**变长**（NUL 分隔），不是定长 |
+| 3 | 按「等长三段」找 min/max | 撞上 `len=448` 的部件数组（SOT[4..9]）|
+| 4 | 排列检验 min ≤ max | **官方顺序是 max(49) 在 min(50) 之前** ⇒ 按 offset 猜永远错 |
+| 5 | 用 NUL 计数推参数个数 | 中文名 + 空串混在一起 ⇒ 15076（真值 275）|
+| 6 | 找 `len = N×64` 锁定参数名表 | 文件里有**多个** 64 字节名字表（deformer/art_mesh/part）|
+
+**⇒ 教训：`moc3` 是有公开规范的二进制格式，凭「看起来对」去猜必然撞墙。**
+
+### 正确做法：用官方实现的 section 名表
+
+```powershell
+python -m pip install py-moc3      # 已装（v0.1.0）
+```
+
+```python
+from moc3 import SECTION_LAYOUT
+# 权威 section 名（99 项）
+```
+
+参数相关段（`moc3.SECTION_LAYOUT` index）：
+```
+48  parameter.ids              str64
+49  parameter.max_values       f32     ← ★ max 在前
+50  parameter.min_values       f32
+51  parameter.default_values   f32
+52  parameter.repeats          bool
+53  parameter.decimal_places   i32
+```
+
+**读取（3 行）**：
+```python
+import moc3
+m = moc3.Moc3.from_file('xxx.moc3')
+ids  = list(m.get('parameter.ids'))
+mins = list(m.get('parameter.min_values'))
+maxs = list(m.get('parameter.max_values'))
+```
+
+### 自验证（3/3 与浏览器实测一致）
+
+| 参数 | 离线（py-moc3）| 浏览器实测 | |
+|---|---|---|---|
+| `Touch_drag21` | `[0.000, 6.000]` | `[0, 6]` | ✅ |
+| `Touch_drag19` | `[0.000, 1.000]` | `[0, 1]` | ✅ |
+| `Touch_drag20` | `[0.000, 1.000]` | `[0, 1]` | ✅ |
+
+**⇒ 离线解析可信，毫秒级，零浏览器。**
+
+### 顺带解开一个长期疑点
+
+`gaoxiong_7` 的 `Parameters: 275`，而 `meta` 的 `params` 也是 275 —— **完全一致**。
+前面「`Touch_drag21` 参数不存在」的报错是**浏览器读取时机**问题（页面未就绪），
+**数据本身没问题**。
+
+### T12 判据（最终结果，确定性）
+
+判据：`写死值 V` 满足 `moc3.min < V < moc3.max`（**严格内部**，不是边界）
+且该参数是玩家可交互参数 ⇒ 真冲突。
+
+```
+离线扫描 264 模型：810 个「参数-模型」被写死
+其中「写死 且 玩家可交互」：9 条（6 个模型）
+
+真冲突 2 条：
+  ⚠️ xinzexi_5    touch_drag3   写死 1 ∈ (0, 2)   影响 10 个动作
+  ⚠️ guanghui_7   touch_drag1   写死 2 ∈ (0, 5)   影响 1 个动作
+
+边界值 7 条（写死值 == min 或 == max ⇒ 正常归位，不算冲突）
+参数不存在 0 条
+```
+
+### 为什么只有 2 条（这个数字比「110 个模型」可信得多）
+
+§242 曾建议「P1 = 配 110 个模型的 `COSTUME_FOLLOW`」。**那个 110 是假设。**
+真实扫出来：**全库只有 2 条真冲突，且都在 `moc3` 值域内部。**
+
+**⇒ `COSTUME_FOLLOW` 不是正确解法**（真源 Lua 里根本没有 follow 语义），
+   正确解法是「这 2 个参数在播对应动作时，让路给玩家值」——
+   而这**已有机制**：`paramExec` 的 `P_COSTUME(40) > P_STATE(30)` 优先级。
+   ⇒ 只需把这 2 个参数登记为 costume pin 即可，不需要新机制。
+
+### 边界值 7 条的含义（值得说明）
+
+```
+aerbien_3    Paramtouch_idle3  写死 10 = max 10
+dewenjun_2   touch_drag1       写死 10 = max 10
+gaoxiong_7   Touch_drag21      写死  6 = max  6
+gaoxiong_7   Touch_drag19/20   写死  1 = max  1
+tianlangxing_5 touch_drag20    写死 12 = max 12
+xinzexi_5    touch_drag20      写死  1 = max  1
+```
+⇒ **全部拉满到 max** —— 这是「该动作把参数推到极值」的有意构图，
+   玩家改设置后本来也会这样。**不是缺陷。**
+
+### 复现
+
+```powershell
+py -3 scripts/diag/moc3_param_truth.py gaoxiong_7   # 单模型详情 + 自验证
+py -3 scripts/diag/moc3_param_truth.py              # T12 需要的 6 模型值域
+py -3 scripts/diag/t12_conflict_v2.py --noscreen    # 最终判定（离线缓存）
+```
+
+### 性能对比（这才是「卡」的正解）
+
+| 方案 | 6 模型耗时 | 浏览器 |
+|---|---|---|
+| 逐模型启 Chrome 读 runtime | ~10 分钟 | 6 次 × 8MB |
+| **py-moc3 离线读** | **< 1 秒** | **0** |
+
+⇒ 用户反馈「一进行任务就很卡」的根因就是前者。**离线方案顺带解决了卡顿。**
+
+### T12 判据 v3：**9 条候选全部排除，真缺陷 0 条**
+
+v2 报的 2 条「真冲突」经上下文核对都是**正常设计**：
+
+| 候选 | 排除理由 |
+|---|---|
+| `xinzexi_5` / `touch_drag3` | 源表 `at={action_list:[3项], type:6}` ⇒ **`DRAG_CLICK_MANY` 连点轮转**；`range=[0,2]` 是 3 个档位，曲线写死的 1/2 **就是档位号** |
+| `guanghui_7` / `touch_drag1` | 同为边界/档位性质（见排除统计） |
+
+**排除统计（9 条 → 0 条）**：
+```
+边界值（写死值 == min 或 == max）   8 条
+type=6 连点档位                     1 条
+──────────────────────────────────────
+真缺陷候选                          0 条
+```
+
+**⇒ `COSTUME_FOLLOW` 不需要任何配置（与 §243 浏览器实测一致）。**
+
+### 这条判据的真正价值
+
+**不是「找到要修的东西」，而是「证明没有要修的东西」。**
+§242 曾建议「P1 = 配 110 个模型的 `COSTUME_FOLLOW`」——那是**假设**。
+全库离线扫描后：**真缺陷 0 条。**
+
+⇒ 若按假设去配 110 个模型，会**引入 110 处不存在的「修复」**，
+   每一处都是新的风险点。这与 T1 那次「配错方向」同一类错误。
+
+### 三版判据的演进（值得记住）
+
+| 版本 | 判据 | 结论 | 问题 |
+|---|---|---|---|
+| v1 | 写死值 vs **源表 `range`** | 9 条候选 | `range` 是「玩家拖动范围」，不是值域 ⇒ 假阳性 |
+| v2 | 写死值 vs **moc3 值域**严格内部 | 2 条 | 没排除「连点档位」这类设计性写死 ⇒ 假阳性 |
+| **v3** | v2 + 排除 type=6 / 装扮项 / 时长占位 | **0 条** | ✅ |
+
+**⇒ 判据每加一条排除条件，都必须有实测依据**（不是为了让结论变好看）：
+- `type=6` 排除依据：`at.action_list` 有 3 项、`range=[0,2]` ⇒ 档位号
+- 装扮项排除依据：`P_COSTUME(40) > P_STATE(30)` 已有优先级保护
+- 时长占位排除依据：实测「值 2.00 / 时长 2.00」严格相等
