@@ -20,7 +20,7 @@
 | 字段 | 语义 | 规模 | 验证脚本 | 状态 |
 |---|---|---|---|---|
 | `ship_l2d.json` 35 字段 | 互动区/参数配置主表 | 2505 行 | `l2d_field_gap_audit.py` | ✅ |
-| ├ **模型覆盖率** | 经 `painting` 映射的 unique 模型 = **106/264 = 40.2%**（158 个模型无任何配置） | — | `truth_product_diff.py` | ⚠️ **单模型问题的根源** |
+| ├ **模型覆盖率（外键口径，2026-11-04 定稿）** | 游戏要求互动配置的模型 = **133 个**（`ship_skin_template.ship_l2d_id` 非空）；已完成 **111/133 = 83.5%**；**真缺口 22 个**；另有 **131 个资产模型游戏本来不要配置** | — | `coverage_final.py` | ✅ 覆盖率不是 40% |
 | ├ `action_trigger.type` | 触发类型（1=DRAG_TIME / 2=DRAG_CLICK / 6=DRAG_CLICK_MANY / 7=DRAG_LISTENER） | 2147 行非空 | `build_ship_l2d_map.py` | ✅ |
 | ├ `action_trigger.action` | 该区**播哪个动作** | 1786 行 | 同上 | ✅ |
 | ├ `action_trigger.parameter` | 该区**驱动哪个参数**（与 action 互斥） | 58 行 | `extract_hitareas.py` | ✅ |
