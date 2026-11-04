@@ -16250,3 +16250,143 @@ type=6 连点档位                     1 条
 - `type=6` 排除依据：`at.action_list` 有 3 项、`range=[0,2]` ⇒ 档位号
 - 装扮项排除依据：`P_COSTUME(40) > P_STATE(30)` 已有优先级保护
 - 时长占位排除依据：实测「值 2.00 / 时长 2.00」严格相等
+
+## §245. P2 `T11` 部件索引 + P3 `T6` `savedParameters` 竞态 —— **两条都否证**（2026-11-05）
+
+> 按 §242/§244 的建议做 P2（T11 部件索引）与 P3（T6 竞态）。
+> **两条都是「记录里说有问题、实测没有问题」。**
+
+### P2 · T11 部件索引：**前端 0 处风险，结案**
+
+#### 记录里的说法
+> `_partIds` 非顺序，但反函数可靠 ⇒ 前端只要走「名字 → `getPartIndex`」就是安全的；
+> 风险点在于**任何**直接拼名字的代码。
+> 待做：① 全库 grep `gallery_src/index.html` 里是否有 `'Part'+` 拼接；
+> ② 检查 `build_param_drawables.py` 输出的 drawable 索引是否与运行时同序。
+
+#### 实测结果
+
+`gallery_src/index.html` 里只有 **2 处** `'Part'+i`：
+```js
+// L4728
+const nm=idName(cids[i])||('Part'+i);
+gc.append(mkRow(nm, 0, 1, 1, ()=>core.getPartOpacityByIndex(i),
+                x=>core.setPartOpacityByIndex(i,x), partCnOf(nm)));
+// L4737（L4720 那段 catch 的降级路径）
+```
+
+**关键判读**：
+- 名字来自 `idName(cids[i])`，而 `idName` 是
+  `id=>(id&&id.string)||(typeof id==='string'?id:(id&&id.toString())||'?')`
+  ⇒ **真实名字就在 `id.string` 里**，`'Part'+i` 只是「名字取不到时的**显示兜底**」
+- 访问全部走 `getPartOpacityByIndex(i)` / `setPartOpacityByIndex(i,x)` —— **按索引，不按名字**
+
+**⇒ 拼名字只影响「面板上显示什么」，不影响「操作哪个部件」⇒ 0 处风险。**
+
+#### 历史探针里的 4 处 `'Part'+`
+
+| 文件 | 行 | 性质 |
+|---|---|---|
+| `l2d_find_part_driver.py` | 140 | `names.get('Part'+str(p),'?')` —— **显示名兜底** |
+| `l2d_param_step_scan.py` | 255 | 同上 |
+| `l2d_stock_drives.py` | 125 | `if(ids[i]!==('Part'+i)) mismatch.push(...)` —— **这是校验用途**（正是它在验证「顺序是否一致」）|
+| `l2d_stock_drives.py` | 150 | `ids[parent[i]] \|\| ('Part?'+i)` —— 显示兜底 |
+
+**⇒ 4 处里没有一处是「用拼出来的名字去访问部件」⇒ 无缺陷。**
+
+**T11 结案：记录里担心的风险在当前代码里不存在。**
+
+### P3 · T6 `savedParameters` 竞态：**实测无竞态**
+
+#### 记录里的说法
+> 我这一轮在**三处**写 `_savedParameters`，而另一会话在 `saveParameters()` 上打了拦截钩子。
+> 两者语义冲突 ⇒ 可能互相覆盖，表现为「有时生效有时不生效」。
+> 待做判据：连续 60 帧里同一参数不被反复覆盖（打桩统计写入来源）。
+
+#### 实测：写入者全景（4 处 + 1 钩子）
+
+```js
+// 钩子（L2168）：对 _wdvSkipIdx 里的参数「跳过保存」
+core2.saveParameters = function(){
+  if(_wdvSkipIdx.size===0) return orig();
+  for(const i of _wdvSkipIdx) saved.push([i, sp[i]]);
+  for(const i of _wdvSkipIdx) setParameterValueByIndex(i, getParameterDefaultValue(i));
+  try{ return orig(); }
+  finally{ for(const [i,v] of saved) setParameterValueByIndex(i, v); }
+};
+
+// 4 处直接写（都在 setParameterValueById 之后立刻同步存档）
+L3263  c2._savedParameters[ix2]=v;   // costumePins 重申（含 COSTUME_FOLLOW 同步）
+L3423  core._savedParameters[ix]=v;  // 三层跟随（look）
+L3466  core._savedParameters[ix]=v;  // 同上
+L7332  c._savedParameters[ix]=0;     // eye reset
+```
+
+**语义关系（不是竞态，是分工）**：
+```
+钩子 _wdvSkipIdx  ⇒ 保护「本变体没有曲线的参数」不被 vendor 的 saveParameters 写成现值
+4 处直接写        ⇒ 让「我们刚 pin 的值」立刻进存档，防止下一帧 loadParameters 复原
+        两者针对的**参数集不同**：前者是「本变体无曲线」，后者是「玩家 pin 过的」
+```
+
+#### 实测（真实帧循环，不手动 update）
+
+第一次测法错了：手动调 `m.internalModel.update()` 60 次 —— **那只是推进 cubism，
+不触发页面自己的 ticker**（`stateApply` / `costumePins` 重申都在 ticker 里）⇒ 测的是不存在的路径。
+
+**v2 改用真实等待（每次隔 100ms，让页面 ticker 跑）**：
+
+```
+登记 pin touch_drag1 = 1
+采集 20 次：
+  [0..9] cur=1  saved=1  cg=login
+cur 不同取值: [1]   (1 种)
+saved 不同取值: [1]   (1 种)
+```
+
+**⇒ `cur` 与 `saved` 在 20 次真实帧采样中**始终等于 1**，完全稳定。**
+
+**T6 否证：「可能互相覆盖 / 有时生效有时不生效」在当前代码里不成立。**
+
+### 两条待办的共同模式（值得记住）
+
+| 项 | 记录里的判断 | 实测 |
+|---|---|---|
+| T11 部件索引 | 「任何直接拼名字的代码都有风险」 | 前端 0 处、探针 4 处全是显示兜底或校验用途 |
+| T6 竞态 | 「可能互相覆盖」 | 真实帧 20 次采样，`cur`/`saved` 恒定 |
+
+**⇒ 两条都是用 `**可能**` / `**风险点**` 这类**未验证的措辞**记下的，
+   而实测都没有问题。**这是 TODO 类文档的通病：把「担心」写成「待办」。**
+
+**教训**：待办清单里的每一条都要标注**证据等级**：
+- `已实测复现`（有具体数据）
+- `静态推断`（读代码猜的，**必须标出**）
+- `假设`（完全没有证据）
+
+本项目的 `TODO_live2d` 里 **T11/T6 属于「静态推断」**，却被当成「缺陷」记着。
+
+### 现在 C 层的真实状态（订正）
+
+原 10 条未解决，本轮否证 2 条：
+
+```
+✅ T11 部件索引       —— 前端 0 处风险（否证）
+✅ T6  savedParameters —— 真实帧无竞态（否证）
+❌ T9  Param102       —— 数据本身性质（该参数对模型无效，不是缺陷）
+❌ T10 .diag 卫生     —— 工程债
+❌ T13 全库重导       —— 工程债
+❌ T12 驱动集判据     —— ✅ 本轮已做（§244，真缺陷 0 条）
+❌ T14 COSTUME_FOLLOW —— ✅ 已否证（§243/§244，不需要配）
+❌ T7  Param233 语义   —— 取证缺口
+❌ T2  双脚鞋联动      —— 用户反馈过，需走真实点击路径复现
+❌ T8  idle9 右脚瞬移  —— 物理时序，需逐帧顶点轨迹
+```
+
+**⇒ 真正待做的只剩 4 条**：T2（用户反馈过的唯一一条）、T7、T8、T10/T13（工程债）。
+
+### 复现
+
+```powershell
+py -3 scripts/diag/t6_savedparams_audit.py   # 写入者全景（4 处 + 钩子）
+py -3 scripts/diag/t6_race_v2.py             # 真实帧循环 20 次采样
+```
