@@ -14613,3 +14613,316 @@ py -3 scripts/diag/param_sensitive_audit.py        # 覆盖率
 py -3 scripts/diag/param_actionfor_accept.py       # 区间选择验收（7→idle8, 2→drag9）
 py -3 scripts/diag/check_js_balance.py             # 括号平衡
 ```
+
+## §233. 机制矩阵与 `relation_parameter` 四类型（2026-11-04）
+
+> 用户指出：「单独改一项问题还是太容易引入新问题了」。
+> ⇒ 改为**先摆全局账，再批量处理**。
+
+### 全局机制矩阵（34 个真源字段）
+
+`mechanism_matrix.py` 输出：
+
+| 级别 | 字段数 | 说明 |
+|---|---|---|
+| ✅ DONE | **20** | 已实现且验收 |
+| ⚠️ PARTIAL | **6** | 部分实现 |
+| ❌ MISSING | **5** | 完全未实现 |
+| — N/A | 3 | 无需实现 |
+
+**❌ MISSING（按覆盖率排序）**：
+```
+shop_action             91/2505  3.6%   商店预览行为（仅商店模式，画廊用不上）
+revert_idle_index       89/2505  3.6%   播完回落到哪个待机
+listener_data           60/2505  2.4%   监听器数据
+revert_action_index     31/2505  1.2%   播完回落到 action_list 的下标
+offset_circle            1/2505  0.0%   圆形拖拽（不做）
+```
+
+**⚠️ PARTIAL（覆盖率最高的三个，最值得补）**：
+```
+ignore_action          2318/2505  92.5%   播动作期间不响应 ← 前端 0 次读取！
+action_trigger         2147/2505  85.7%   16 种 type 分派（1/9/10/11 已补）
+action_trigger_active  1479/2505  59.0%   enable/ignore 门控
+```
+
+### `relation_parameter` 四类型（真源 `live2ddrag.lua:841-901`）
+
+**常量（`live2d.lua:81-84`）**：
+```
+101 = relation_type_drag_x
+102 = relation_type_drag_y
+103 = relation_type_action_index     ← ★ 按连点下标
+104 = relation_type_idle             ← ★ 待机号 + 计时器（延时联动）
+```
+
+**分布（`relation_type_audit.py`，52 条 `relation_parameter` 里共 104 项）**：
+```
+type=104 (idle)          36 条
+type=101 (drag_x)        24 条
+type=102 (drag_y)        24 条
+type=103 (action_index)  20 条
+```
+
+#### type=103 `action_index`：`relation_value` 是**下标映射表**
+
+```
+'touch_drag21' → [0, 1, 0, -1]                  长度 4
+'touch_drag20' → [0, 1]                          长度 2
+'touch_drag1'  → [0, 1, 2, 3, 2, 1]              长度 6（往返）
+'touch_drag1'  → [0, 2.5, 5, 7, 10, 7, 5, 2.5]   长度 8（往返，非整数）
+'touch_drag9'  → [0, 3, 6, 10]                   长度 4
+```
+真源取值：
+```lua
+slot10 = slot8[slot0.actionListIndex] or 0     -- slot8 = relation_value，按下标取
+```
+⇒ **连点是「按 actionListIndex 取 relation_value 里的第几个」**，
+   而不是前端自己维护的 `clickChainIndex`。
+   ⚠️ 两者语义接近但**下标来源不同**：真源的下标来自 `action_list` 播放进度
+   （`DRAG_CLICK_MANY` 的 `actionListIndex`），前端用的是独立计数器。
+   若一个区同时有 `action_list`（播动作）和 `relation_value`（改参数），
+   两边的步进会**不同步** —— 这是当前实现的潜在偏差。
+
+#### type=104 `idle`：**延时联动**（我们完全没实现）
+
+数据形态：
+```json
+{"idle": 4, "mode": 1, "name": "touch_drag15", "target": 0, "time": 1, "type": 104}
+```
+
+真源逻辑（`live2ddrag.lua:857-879`）：
+```lua
+elseif relation_type_idle(104) then
+    if loadL2dStep and l2dIdleIndex == data.idle then slot11 = true end
+    if l2dIsPlaying then
+        if l2dPlayActionName == actionTrigger.action then relationActive = true end
+    else
+        relationActive = false; relationCountTime = nil        -- 未在播 ⇒ 复位
+    end
+    if not slot11 and relationActive and l2dIdleIndex == data.idle then
+        if not relationCountTime then relationCountTime = GetTimestamp() + data.time end
+        if relationCountTime <= GetTimestamp() then slot11 = true end   -- ★ 延时到期才触发
+    end
+```
+
+伪代码：
+```csharp
+// 触发条件三合一：
+//   ① 当前待机号 == data.idle
+//   ② 「触发源动作」刚播过（relationActive，由 l2dPlayActionName == actionTrigger.action 置位）
+//   ③ 从播完那一刻起，已过 data.time 秒
+if (relationActive && currentIdle == data.idle && now >= relationCountTime) {
+    把 data.name 这个参数设为 data.target
+}
+```
+
+**⇒ 语义：「播某个动作 → 等 N 秒 → 把另一批参数设成指定值」。**
+   典型用途：动作播完后经过一段时间，让配饰/表情缓慢切换。
+   **前端 `relationActive` / `relationCountTime` 都是 0 次 ⇒ 完全没实现。**
+
+#### type=101/102 `drag_x`/`drag_y`
+
+```lua
+slot10 = slot0.offsetDragX or slot5.start or slot0.startValue or 0
+```
+⇒ 把拖动位移量直接作为关联参数的**目标值**。
+⚠️ 注意数据里 type=101/102 的 `param` 多为空（`param=''`），`name` 才是目标参数名。
+
+### 前端现状（`gallery_src/index.html` 计数）
+
+```
+parts_data     8       ← 有实现（firePartStep，但只做「点击前进一档」，缺「拖动吸附」）
+relation_type  0       ← ❌ 四类型全未按类型分派
+relationActive 0       ← ❌ type=104 的状态位未实现
+relationCountTime 0    ← ❌ type=104 的计时器未实现
+SmoothDamp     0       ← ⚠️ 真源用 Mathf.SmoothDamp，前端用 Math.exp 一阶低通（近似）
+```
+
+### 与 `updatePartsParameter` 的差异（另一处）
+
+真源 `updatePartsParameter`（`:309-363`）在**拖动时吸附到最近档位**：
+```lua
+for i = 1, #parts do
+    d = |parameterTargetValue - parts[i]|
+    if 模式匹配 then 记录最近档
+if 找到 then setTargetValue(parts[最近])
+```
+⇒ **拖动这类参数会「吸附」到配置的档位，而不是连续值。**
+前端 `firePartStep` 只做「点击前进一档」，**没有吸附**。
+
+⚠️ 但 `parts_data.type` 非空仅 **1/98 条**（97 条为 `None`），
+   所以三种模式（`uv0` 任意 / `uv1` 只上 / `uv2` 只下）几乎用不上 ⇒ **吸附优先级低**。
+
+### 本轮决定的批量处理顺序
+
+| 优先级 | 项 | 覆盖率 | 理由 |
+|---|---|---|---|
+| **P1** | `ignore_action` | **92.5%** | 最高覆盖且前端 0 次读取，最可能是真实缺陷 |
+| **P2** | `type=104` 延时联动 | 36 项 | 全新机制，且能解释「动作播完后参数缓变」 |
+| **P3** | `type=103` 下标来源统一 | 20 项 | 修正现有实现的偏差 |
+| P4 | `revert_idle_index` | 3.6% | 回落目标 |
+| P5 | `revert_action_index` | 1.2% | 低覆盖 |
+| — | `shop_action` / `offset_circle` | 3.6% / 0% | 画廊用不上 |
+
+复现：
+```powershell
+py -3 scripts/diag/mechanism_matrix.py      # 34 字段矩阵
+py -3 scripts/diag/relation_type_audit.py   # relation 四类型
+py -3 scripts/diag/param_sensitive_audit.py # 参数敏感覆盖率
+```
+
+## §234. `relation.delayed`（type=104 延时联动）已实现 —— 含导出脚本一处**错误结论的更正**（2026-11-04）
+
+### 出发点：用户要求「不要再逐项改，先看全局」
+
+> 「单独改一项问题还是太容易引入新问题了……继续理解游戏中 live2d 的运行机制」
+
+⇒ 先建 **34 个真源字段 × 前端实现 × 覆盖率** 的矩阵（`mechanism_matrix.py`），再批量处理。
+
+### 矩阵结论（20 DONE / 6 PARTIAL / 5 MISSING）
+
+**❌ MISSING 里最没想到的一项**：导出脚本把 `type=104` 当「重复数据」丢弃了。
+
+### 更正：导出脚本曾写「type=104 与 fallback_idle 36/36 一致 ⇒ 已被覆盖」
+
+`build_ship_l2d_map.py` 原注释：
+
+> `type 104 —— 36 条，但只出现在 1 个模型（feiteliedadi_3），
+>  字段 {idle, target, name, time, mode}，与同行 fallback_idle **36/36 完全一致**
+>  ⇒ 它是回落表的另一种写法，已被 fallback_idle 覆盖，**不单独接**。`
+
+**实测复核结论：这个说法是错的。**
+
+```
+type=104 项数: 36
+其中 idle == fallback_idle: 0 / 36
+```
+
+**`fallback_idle` 在这 36 行里全部为 None。** 两者语义也完全不同：
+- `fallback_idle` = 「播完回落哪个待机」
+- `type=104` = 「延时多久把某个参数设成 target」
+
+⇒ **它是独立机制**，真源 `live2ddrag.lua:857-879` 的 `relation_type_idle` 分支。
+
+### 真源机制（三条件同时成立）
+
+```lua
+elseif slot7 == relation_type_idle(104) then
+    if loadL2dStep and l2dIdleIndex == slot6.idle then slot11 = true end
+    if slot0.l2dIsPlaying then
+        if slot0.l2dPlayActionName == slot0.actionTrigger.action then
+            slot0.relationActive = true            -- ★ 只有「本行的源动作」才置位
+        end
+    else
+        slot0.relationActive = false               -- ★ 未播动作必须清零
+        slot0.relationCountTime = nil               -- ★ 计时也一起清
+    end
+    if not slot11 and relationActive and l2dIdleIndex == slot6.idle then
+        if not relationCountTime then relationCountTime = GetTimestamp() + slot6.time end
+        if relationCountTime <= GetTimestamp() then slot11 = true end   -- ★ 延时到期
+    end
+```
+
+```
+① 正在播的动作 == 本组的 srcAction
+② 当前待机号 == data.idle
+③ 从播完那刻起已过 data.time 秒
+⇒ 把 data.name 设为 data.target
+```
+
+### 数据实证（`feiteliedadi_3`，9 行 × 每行 4 项 = 36）
+
+```
+TouchDrag1  → action=touch_idle1 → delayed idle=4, time=1 → drag15=0 drag16=1 drag17=1 drag18=0
+TouchDrag2  → action=touch_idle2 → delayed idle=0, time=1 → drag15=1 drag16=0 drag17=0 drag18=0
+TouchDrag3  → action=touch_idle3 → delayed idle=2, time=0 → drag15=0 drag16=1 drag17=1 drag18=0
+TouchDrag4  → action=touch_idle4 → delayed idle=3, time=0 → drag15=0 drag16=1 drag17=1 drag18=0
+TouchDrag5  → action=touch_idle5 → delayed idle=5, time=2.5
+TouchDrag8  → action=touch_idle6 → delayed idle=0
+TouchDrag9  → action=touch_idle7 → delayed idle=1
+TouchDrag10 → action=touch_idle8 → delayed idle=0
+```
+
+⇒ **每个源动作对应一个待机号 + 一组目标值。** 这是「输入状态不同 ⇒ 结果不同」的又一实例。
+
+### 实现（`gallery_src/index.html`）
+
+#### ① 导出侧（`scripts/build_ship_l2d_map.py`）
+
+```python
+elif tt == 104:
+    delayed.append({'idle': e.get('idle'), 'target': e.get('target'),
+                    'name': e.get('name'), 'time': e.get('time'),
+                    'mode': e.get('mode')})
+...
+if delayed: rel['delayed'] = delayed
+```
+⇒ 导出为 `relation.delayed`。实测 **9 条**（全部在 `feiteliedadi_3`）。
+
+#### ② 前端侧：**按组处理，不能拍平**
+
+```js
+const _delayedGroups=()=>{          // 每行一组，记住自己的 srcAction
+  for (const r of rows) {
+    if (rel.delayed) gs.push({ srcAction: r.action, items, active:false, t0:null });
+  }
+};
+```
+
+两态机（每帧）：
+```js
+const _isSrc = !!(_playing && g.srcAction && cg === g.srcAction);
+if (_isSrc) { g.active = true; g.t0 = null; }          // 本组源动作在播 ⇒ 激活
+else {
+  if (g.active) { if (g.t0 === null) g.t0 = _now; g.active = false; }   // 边沿起算
+}
+if (g.t0 !== null && _idleIdx !== null) {              // 到期检查
+  for (const it of g.items) {
+    if (it.idle !== _idleIdx) continue;                // ★ 待机号必须匹配
+    if (_now - g.t0 >= it.time * 1000) paramExec.put(it.name, it.target, P_STATE);
+  }
+}
+```
+
+### 验收（两次失败 → 两次修正 → 最终通过）
+
+#### bug1：`active` 只置位不复位
+
+第一次实测时序（`delayed_timeline.py`）：
+```
+初始 cg=login       → d15=1 d16=0 d17=0 d18=0
+播 touch_idle4 后   → d15=0 d16=1 d17=1 d18=0
+切 idle4 / idle0   → 参数**始终不变**，active 恒 true、t0 恒为旧值
+```
+**根因**：漏了真源的 `else` 分支（未播动作时必须 `active=false`、`countTime=nil`）。
+
+#### bug2：`_playing` 时无条件 `active=true` ⇒ **任何动作都算触发源**
+
+第二次实测暴露：`touch_idle4` 误触发了 `TouchDrag1` 的 `idle=4` 组。
+
+**根因**：漏了 `l2dPlayActionName == actionTrigger.action` 这个条件。
+⇒ 改为**按组处理**，每组只在自己 `srcAction` 播放时激活。
+
+#### 最终验收（`delayed_f2_diag.py` 逐帧读内部状态）
+
+```
+初始              各组 active=False, t0=None
+播 touch_idle2 1s  cg=touch_idle2  touch_idle2:A/None   ← 本组激活 ✅
+播 touch_idle2 5s  d15=1 d16=0 d17=0 d18=0             ← 写入完成 ✅
+强制切 idle 1s     cg=idle  touch_idle2:-/12262.5      ← 计时起算 ✅
+```
+
+**结果与真源期望完全一致**（`touch_idle2 → idle0 → 1/0/0/0`）。
+
+⚠️ **先前 `delayed_final_accept.py` 报 F2 失败是测试时序问题**：它的 `cycle()` 只等 2.5 秒，
+不够「动作播完 + `time` 秒」。**产品没bug，是仪器等待不够。**
+
+### 复现
+
+```powershell
+py -3 scripts/diag/mechanism_matrix.py            # 34 字段矩阵
+py -3 scripts/diag/relation_type_audit.py         # relation 四类型
+py -3 scripts/diag/check_delayed_export.py        # 确认 delayed 已导出（9 条）
+py -3 scripts/diag/delayed_f2_diag.py             # 逐帧读内部状态（最可靠）
+```

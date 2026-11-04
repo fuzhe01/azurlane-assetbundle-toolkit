@@ -229,19 +229,32 @@ def classify(row):
     #           range=[0,1]  → [0,1]                    （直通）
     #       ⇒ 当前前端用**线性插值**（off/offset_x），丢掉了这张表的非线性手感。
     #
-    #   type 104 —— 36 条，但**只出现在 1 个模型**（feiteliedadi_3），
-    #               字段 {idle, target, name, time, mode}，与同行 `fallback_idle`
-    #               **36/36 完全一致** ⇒ 它是回落表的另一种写法，已被
-    #               `fallback_idle` 覆盖，**不单独接**。
+    #   type 104 —— 36 条，**全部在 feiteliedadi_3**，字段 {idle, target, name, time, mode}。
+    #
+    #   🔴 2026-11-04 **更正**：上面旧注释写「与同行 `fallback_idle` 36/36 完全一致 ⇒ 已被覆盖」。
+    #      实测复核**这个结论是错的**：
+    #        · `fallback_idle` 在这 36 行里**全部为 None**（实测 `0/36` 一致，不是 36/36）
+    #        · 两者语义不同：`fallback_idle` = 「播完回落哪个待机」；
+    #          `type=104` = 「延时多久把某参数设成 target」
+    #      ⇒ 它是**独立机制**（真源 `live2ddrag.lua:857-879` 的 `relation_type_idle` 分支）：
+    #        ```
+    #        触发条件三合一：
+    #          ① 当前待机号 == idle
+    #          ② 触发源动作刚播过（relationActive 由 l2dPlayActionName==actionTrigger.action 置位）
+    #          ③ 从播完那刻起已过 time 秒（relationCountTime 计时）
+    #        ⇒ 把 name 这个参数设为 target
+    #        ```
+    #      ⇒ 导出为 `relation.delayed = [{idle,target,name,time,mode}, ...]`
     #
     # 导出形态（前端直接可用）：
     #   `relation.xy   = {x, y}`            type101/102 配对
     #   `relation.map  = {range, values, drag_direct, mode}`  type103 映射曲线
-    #   type104 丢弃（与 fallback_idle 重复）
+    #   `relation.delayed = [...]`          type104 延时联动（2026-11-04 新增）
     rp = row.get('relation_parameter')
     if isinstance(rp, dict) and rp.get('list'):
         rel = {}
         xs = ys = None
+        delayed = []
         for e in rp['list']:
             tt = e.get('type')
             if tt == 101:
@@ -257,8 +270,18 @@ def classify(row):
                         'drag_direct': e.get('drag_direct'),
                         'mode': e.get('mode'),
                     }
+            elif tt == 104:
+                delayed.append({
+                    'idle': e.get('idle'),
+                    'target': e.get('target'),
+                    'name': e.get('name'),
+                    'time': e.get('time'),
+                    'mode': e.get('mode'),
+                })
         if xs or ys:
             rel['xy'] = {'x': xs, 'y': ys}
+        if delayed:
+            rel['delayed'] = delayed
         if rel:
             extra['relation'] = rel
 

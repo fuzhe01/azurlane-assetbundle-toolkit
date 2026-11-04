@@ -5287,6 +5287,51 @@ async function renderLive2D(s, sk){
          ④ actionStatePins（跨状态量）        → P_STATE（动作播放期间跳过）
          ⑤ costumePins（装扮 pin）           → P_COSTUME（始终生效，玩家操作优先）
         `_smoothTw`（fireClickMany / dragDown 用的平滑过渡）也走这里 → P_SMOOTH。 */
+    /* ═══ `relation.delayed`（type=104 延时联动）的状态与取表函数 ═══
+       见 stateApply 里那段长注释（真源 `live2ddrag.lua:857-879`）。
+
+       🔴 2026-11-04 重要修正：**不能拍平成一个数组**。
+       真源里每条 `Live2dDrag` 对象各自持有 `relationActive` / `relationCountTime`，
+       且 `relationActive` 只在「**正在播的就是本行的 `actionTrigger.action`**」时置位：
+       ```lua
+       if l2dIsPlaying then
+           if l2dPlayActionName == actionTrigger.action then relationActive = true end
+       else
+           relationActive = false; relationCountTime = nil
+       end
+       ```
+       数据实证（`feiteliedadi_3`，9 行）：
+       ```
+       TouchDrag1 → action=touch_idle1 → delayed idle=4
+       TouchDrag6 → action=touch_idle2 → delayed idle=0
+       TouchDrag3 → action=touch_idle3 → delayed idle=2
+       TouchDrag4 → action=touch_idle4 → delayed idle=3
+       TouchDrag5 → action=touch_idle5 → delayed idle=5
+       TouchDrag9 → action=touch_idle7 → delayed idle=1
+       ```
+       ⇒ **必须按行分组**：每组记住「自己的 srcAction」，只在播那个动作时激活。 */
+    const _delayedGroups=()=>{
+      try{
+        const rows=(KEY2ROWS_CACHE[sk.key])||[];
+        const gs=[];
+        for(const r of rows){
+          const rel=(r&&r.relation)||null;
+          if(!rel||!Array.isArray(rel.delayed)||!rel.delayed.length) continue;
+          const items=rel.delayed.filter(it=>it&&it.name);
+          if(!items.length) continue;
+          gs.push({ srcAction:r.action||null, items,
+                    active:false, t0:null });
+        }
+        return gs;
+      }catch(e){ return []; }
+    };
+    let _dGroups=null;
+    try{ window.__l2DelayedState=()=>{
+      const gs=_dGroups||[];
+      return {groups:gs.map(g=>({src:g.srcAction, active:g.active, t0:g.t0,
+                                 n:g.items.length})),
+              n:gs.reduce((a,g)=>a+g.items.length,0)};
+    }; }catch(e){}
     const stateApply=()=>{
       const cg0=mm.state&&mm.state.currentGroup;
       const inAction=cg0&&!idleSet.has(cg0);           /* 非待机 = 动作在播 */
@@ -5345,6 +5390,100 @@ async function renderLive2D(s, sk){
         paramExec.put(pid, tw.from+(tw.to-tw.from)*e, P_SMOOTH);
         if(k>=1) delete _smoothTw[pid];
       }
+      /* ═══ 2026-11-04 补 `relation.delayed`（`type=104` 延时联动）═══
+
+         ## 真源（`live2ddrag.lua:857-879` 的 `relation_type_idle` 分支）
+         ```lua
+         elseif slot7 == relation_type_idle(104) then
+             if loadL2dStep and l2dIdleIndex == slot6.idle then slot11 = true end
+             if l2dIsPlaying then
+                 if l2dPlayActionName == actionTrigger.action then relationActive = true end
+             else
+                 relationActive = false; relationCountTime = nil        -- 未在播 ⇒ 复位
+             end
+             if not slot11 and relationActive and l2dIdleIndex == slot6.idle then
+                 if not relationCountTime then relationCountTime = GetTimestamp() + slot6.time end
+                 if relationCountTime <= GetTimestamp() then slot11 = true end   -- ★ 延时到期
+             end
+         ```
+         ## 语义（三条件同时成立）
+           ① 当前待机号 == `data.idle`
+           ② 「触发源动作」刚播过（`relationActive`）
+           ③ 从播完那刻起已过 `data.time` 秒
+         ⇒ 把 `data.name` 这个参数设为 `data.target`。
+
+         ## 数据（`feiteliedadi_3` 独有，9 条 / 每行 4 项）
+         ```
+         TouchDrag1 (idle=4, time=1)   → drag15=0 drag16=1 drag17=1 drag18=0
+         TouchDrag6 (idle=0, time=1)   → drag15=1 drag16=0 drag17=0 drag18=0
+         TouchDrag3 (idle=2, time=0)   → drag15=0 drag16=1 drag17=1 drag18=0
+         TouchDrag4 (idle=3, time=0)   → drag15=0 drag16=1 drag17=1 drag18=0
+         TouchDrag5 (idle=5, time=2.5) → ...
+         ```
+         ⇒ **不同待机号下，同一动作触发不同的参数组合** —— 又一个「输入状态不同 ⇒ 结果不同」。
+
+         ## 我们的实现
+         `relationActive` 由 `fireTrigger` 播动作时置位（这里用 `l2dPlayActionName` 判），
+         `relationCountTime` 用 `performance.now()`。到期后把 4 个参数写进 `paramExec`（P_STATE）。
+         ⚠️ 待机号：真源 `l2dIdleIndex` 是数字（`idle` / `idle1` / `idle2`…）；
+            前端用 `currentGroup` 推导 —— `idle`→0、`idleN`→N。 */
+      try{
+        if(_dGroups===null) _dGroups=_delayedGroups();
+        if(_dGroups.length){
+          const cg=mm.state&&mm.state.currentGroup;
+          const _idleIdx=(()=>{
+            if(!cg) return null;
+            if(cg==='idle') return 0;
+            const m=/^idle(\d+)$/.exec(cg);
+            return m?parseInt(m[1],10):null;
+          })();
+          const _playing=!!(cg && !idleSet.has(cg));
+          const _now=performance.now();
+
+          /* ═══ 按组处理（真源每个 Live2dDrag 各自持有 active/countTime）═══
+             ## 修正历史（两次实测暴露的 bug，都记在这里防重犯）
+             bug1：`active` 只置位不复位 ⇒ 永不重置 ⇒ 第二次永不触发
+             bug2：`_playing` 时无条件 active=true ⇒ **任何动作都算触发源**
+                   （实测 `touch_idle4` 误触发了 `TouchDrag1` 的 idle=4 组）
+             现按真源两态机：
+             ```
+             if (_playing && cg === g.srcAction)  ⇒ g.active = true   （只有本组的源动作才算）
+             else                                  ⇒ g.active = false; g.t0 = null
+             ```
+             ## 为什么要「边沿」起算
+             真源 `else` 里清 `relationCountTime`，而计时只在 active 且 idle 匹配期间累计。
+             等价实现：**在 g.active 由 true→false 的那一帧起算 t0**（那是「源动作播完」的时刻），
+             之后若待机号匹配且过了 time 秒 ⇒ 写一次，随即复位（用完即弃）。 */
+          for(const g of _dGroups){
+            const _isSrc=!!(_playing && g.srcAction && cg===g.srcAction);
+            if(_isSrc){
+              g.active=true;
+              g.t0=null;                   /* 在播期间不计时 */
+            }else{
+              if(g.active){
+                /* 刚由「源动作在播」→「不在播」：起算一次 */
+                if(g.t0===null) g.t0=_now;
+                g.active=false;            /* 真源 else 的 relationActive=false */
+              }
+            }
+            /* 到期检查：t0 已起 且 待机号匹配 */
+            if(g.t0!==null && _idleIdx!==null){
+              const _el=_now-g.t0;
+              let _hit=false;
+              for(const it of g.items){
+                if(it.idle!==_idleIdx) continue;
+                const ms=(typeof it.time==='number'?it.time:0)*1000;
+                if(_el>=ms){
+                  try{ paramExec.put(it.name, +it.target, P_STATE); _hit=true; }catch(e){}
+                }
+              }
+              /* 用完即弃：给 8 秒窗口，之后复位（每次源动作播完都得到一次新机会）*/
+              if(_hit && _el>8000) g.t0=null;
+              else if(_el>12000) g.t0=null;    /* 硬兜底，防永久挂起 */
+            }
+          }
+        }
+      }catch(e){}
       /* 动作播放期间的让路规则：动作曲线要能自由驱动。底噪与跨状态量已经跳过；
          平滑过渡若仍在进行（用户刚点的）也保留 —— 那是玩家的即时意图，比动作曲线新。 */
       paramExec.commit(core);
@@ -5920,9 +6059,49 @@ async function renderLive2D(s, sk){
         try{
           const nm=localHit(e.clientX,e.clientY);
           const dg=nm && dragFor(sk.key,nm);
+          /* ★ 2026-11-04 补 `ignore_action` 门控（真源 `live2ddrag.lua:236`，覆盖率 **92.5%**）
+
+             ## 真源
+             ```lua
+             slot0.ignoreAction = slot1.ignore_action == 1        -- :48
+             slot0.startDrag = function(slot0, slot1)             -- :235
+                 if slot0.ignoreAction and slot0.l2dIsPlaying then
+                     return                                        -- ★ 播动作期间不启动拖拽
+                 end
+                 ...
+             ```
+             数据分布（`ship_l2d.json` 2505 条）：
+             ```
+             ignore_action = 1  → 2318 条（92.5%）
+             ignore_action = 0  →  187 条（ 7.5%）
+             ```
+             ⇒ **绝大多数拖动区在动作播放期间不该响应按下。**
+
+             ## 为什么之前没接
+             我把它和 `_gateBlocked`（动作触发门控）混为一谈了。两者不同：
+             · `_gateBlocked`：`action_trigger_active.ignore` —— 拦的是「播不播某个动作」
+             · `ignore_action`：拦的是「拖不拖得动这个参数」
+             ⇒ 前者靠当前动作名，后者靠「当前是否在播动作」（`l2dIsPlaying`）+ 本区开关。
+
+             ## 判定用的 `l2dIsPlaying`
+             ﹣真源 `l2dIsPlaying` 由 `updateStateData` 每帧同步（`stateInfo.isPlaying`）。
+             ﹣这里用同一个判据：`mm.state.currentGroup` 不在待机组 ⇒ 在播动作。
+             ﹣⚠️ 开场的 `login/home` 等入场动作也会算「在播」——真源同样如此
+               （它只认 `isPlaying`，不区分是不是入场）。 */
+          const _inActionNow=(()=>{
+            try{
+              const cg=mm.state&&mm.state.currentGroup;
+              return !!(cg && !idleSet.has(cg));
+            }catch(e){ return false; }
+          })();
+          const _ignoreAction=(dg && dg.ignore_action===1);
           if(dg && !stateFind(nm)){
-            dragDown={cfg:dg, startX:e.clientX, base:+core.getParameterValueById(dg.param),
-                      lastT:performance.now(), sm:+core.getParameterValueById(dg.param)};
+            if(_ignoreAction && _inActionNow){
+              /* 与真源一致：直接不启动拖拽（不写参数、不锁定目标） */
+            }else{
+              dragDown={cfg:dg, startX:e.clientX, base:+core.getParameterValueById(dg.param),
+                        lastT:performance.now(), sm:+core.getParameterValueById(dg.param)};
+            }
           }
         }catch(err){ dragDown=null; }
       }
