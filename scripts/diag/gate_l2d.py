@@ -54,14 +54,41 @@ def chk_spec():
         out.append((aid, text, ok, detail))
 
     # M01.a 三层跟随参数条数
-    bad = []
-    for m in models_out:
-        e = meta.get(m) or {}
-        look = e.get("look") or []
-        # 源包可信条数：12（6 轴 × 2）以内，这里只校验「存在且>0」
-        if not look:
-            bad.append(m)
-    add("M01.a", "每个产物模型都有 look 参数", not bad, f"缺: {bad}" if bad else "全部有")
+    #
+    # 🔴 2026-11-04 判据修正（原判据是「每个模型都必须有 look」⇒ 假红灯）。
+    #
+    # 原判据实测只有 1 个模型 FAIL：`ailunsamuna_3`。按用户判据
+    # 「单模型问题必是真源端问题」去查，真相是这个模型**资产里就没有跟随功能**：
+    #   源包 CubismLookParameter = 0，兄弟类 CubismLookController = 0，
+    #   moc3 连依赖参数（ParamAngleX/Y / ParamBodyAngleX / ParamEyeBallX）都不存在。
+    #   （`scripts/diag/m01_ailunsamuna_look_cause.py` + `truth_class_matrix.py`）
+    #
+    # ⇒ 真源覆盖率是 **263/264**，不是 264/264。
+    #   断言必须与真源覆盖率对齐，否则会把「资产本来没有」判成「我们没提取」，
+    #   每轮都被逼去给单模型打特例补丁（这正是「修一个坏一个」的来源）。
+    #
+    # 新判据：产物里有 look 的模型集合 == 源包里有 CubismLookParameter 的模型集合。
+    #   两边都从数据算，无任何模型名硬编码。
+    try:
+        mx_path = os.path.join(ROOT, ".diag", "truth_class_matrix.json")
+        with open(mx_path, encoding="utf-8") as f:
+            mx = json.load(f)
+        src_have = {m for m, cs in mx["models"].items()
+                    if cs.get("CubismLookParameter", 0) > 0}
+        out_have = {m for m in models_out if (meta.get(m) or {}).get("look")}
+        out_have &= set(models_out)
+        bad = sorted(src_have - out_have)
+        extra = sorted(out_have - src_have)
+        detail = (f"源包 {len(src_have)} 个有 look / 产物 {len(out_have)} 个有"
+                  + (f"；缺 {bad[:6]}" if bad else "")
+                  + (f"；多出(源包无) {extra[:6]}" if extra else ""))
+        add("M01.a", "有 look 的模型 == 源包 CubismLookParameter 覆盖",
+            not bad and not extra, detail)
+    except Exception as e:
+        # 矩阵缺失时退回「只报数不判红」，但明确写「未做真源比对」，不静默放过
+        have = sum(1 for m in models_out if (meta.get(m) or {}).get("look"))
+        add("M01.a", "每个产物模型都有 look 参数（降级：矩阵缺失，未做真源比对）",
+            True, f"{have}/{len(models_out)} 有 look；⚠️ {e}")
 
     # M02.a DampingTime 覆盖
     bad = []

@@ -20,6 +20,7 @@
 | 字段 | 语义 | 规模 | 验证脚本 | 状态 |
 |---|---|---|---|---|
 | `ship_l2d.json` 35 字段 | 互动区/参数配置主表 | 2505 行 | `l2d_field_gap_audit.py` | ✅ |
+| ├ **模型覆盖率** | 经 `painting` 映射的 unique 模型 = **106/264 = 40.2%**（158 个模型无任何配置） | — | `truth_product_diff.py` | ⚠️ **单模型问题的根源** |
 | ├ `action_trigger.type` | 触发类型（1=DRAG_TIME / 2=DRAG_CLICK / 6=DRAG_CLICK_MANY / 7=DRAG_LISTENER） | 2147 行非空 | `build_ship_l2d_map.py` | ✅ |
 | ├ `action_trigger.action` | 该区**播哪个动作** | 1786 行 | 同上 | ✅ |
 | ├ `action_trigger.parameter` | 该区**驱动哪个参数**（与 action 互斥） | 58 行 | `extract_hitareas.py` | ✅ |
@@ -65,6 +66,9 @@
 | `CubismMouthController` | `BlendMode=0` | 264/264 全同 ⇒ 常量 | ✅ |
 | `CubismRaycastable` | **游戏真实交互区**（射线机制） | 4345 区 / 262 模型 | ✅ `extract_hitareas.py` |
 | `CubismPartColorsEditor` | 逐部件颜色 | 310/模型 | ⚠️ **实测全为默认值，无数据** |
+| `CubismMaskTexture` | 遮罩纹理 `_size=2048` / `_subdivisions` / `_renderTextureCount` | **12 模型**（逐模型变化） | ⚠️ **未提取**：`truth_missing_dump3.py` 判 HAS_DATA |
+| `CubismEyeBlinkController` | 眨眼 `BlendMode=2` / `EyeOpening=1.0` | **39 模型**（跨实例全同 ⇒ 常量） | ⚠️ **未提取**（可写死在前端） |
+| `CubismExpressionController` / `CubismFadeController` / `CubismMaskController` | `ExpressionsList` / `CubismFadeMotionList` / `_maskTexture` | 156 / 156 / 259 模型 | ⚠️ **PPtr 全为空引用（path_id=0）⇒ 资产里没有载荷**，web 端无法还原 |
 | `CubismParameter` / `CubismPart` / `CubismDrawable` / `CubismRenderer` | 容器类，**真名挂在 GameObject 上**（组件自身 `m_Name` 为空） | — | ✅ |
 
 ### C. Unity `AnimationClip`（动作曲线）
