@@ -72,6 +72,7 @@
 | `CubismMaskTexture` | 遮罩 RT 参数 `_size=2048` / `_subdivisions` / `_renderTextureCount` | 12 模型（逐模型变化） | ⚠️ **不导出**：web vendor 用 pixi masking，不消费这些 Unity RT 参数 |
 | `CubismExpressionController` / `CubismFadeController` / `CubismMaskController` | `ExpressionsList` / `CubismFadeMotionList` / `_maskTexture` | 156 / 156 / 259 模型 | ⚠️ **资产里没有载荷**：PPtr 全为 `{m_FileID:0, m_PathID:0}` 空引用，且 bundle 内无任何 `*List`/ScriptableObject 对象 ⇒ web 端无法还原，闸门放行 |
 | `ship_skin_expression_ex.json`（**配置表**） | 带条件的表情序列（`[[1100,"3||4"]]`） | 385 键 | ✅ 已定位，待接 |
+| `AssetBundles/paintingface/`（**Unity 源包**） | **表情贴图**（Texture2D 名 = 纯数字编号 "1".."N"） | **2261 bundle / 13959 张** | ✅ `extract_paintingface.py` → `Output/Paintingface/` |
 | `ship_skin_expression.json`（**配置表，非 bundle**） | **表情真源**：什么状态用第几号表情 | **1965 键 / 199 个模型命中** | ✅ 已定位，待接（`D:\AzurLaneData\CN\ShareCfg\`） |
 | `CubismParameter` / `CubismPart` / `CubismDrawable` / `CubismRenderer` | 容器类，**真名挂在 GameObject 上**（组件自身 `m_Name` 为空） | — | ✅ |
 

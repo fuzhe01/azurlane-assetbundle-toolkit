@@ -12109,3 +12109,67 @@ aersasi_2: 1s l2isNull=false → 2s hasApp=true  ✅ 模型已就绪
 在 `param_drawables` 上再犯一次（用 264 而不是 84）。
 
 **两处都用同一句话纠正**：「其余 N 个无消费方，不该要求它们存在」。
+
+## §211. 表情贴图这一层一直没提取：`paintingface` 2261 个 bundle / 13959 张（2026-11-04）
+
+### 我怎么绕了一大圈
+
+为了找 Live2D 的 `.exp3`，我把 `live2d/` 264 个包的 TextAsset 全扫了一遍（只有 physics3），
+又扫了 `char/` 3281 个包，还查了 il2cpp 字符串池 —— 结论「表情定义不在客户端」。
+
+**但项目里早就有 `scripts/extract_paintingface.py`**，它处理的是
+`files/AssetBundles/paintingface/`（**2261 个 bundle**），而 `Output/Paintingface` 从来没存在过。
+
+⇒ **教训：找真源前先扫项目里已有的提取脚本，别从零重现。**
+
+### 事实
+
+```
+paintingface/  2261 个 bundle → Texture2D 名为 "1","2","3"...（纯数字编号）
+Output/Paintingface  13910 张 PNG / 1433 MB / 耗时 25.7s（8 进程，0 失败）
+Output/paintingface_mapping.json  2261 条（2212 有底图 + 49 仅表情）
+```
+
+### 与 `ship_skin_expression.json` 的对接（已验证）
+
+```
+① 状态 → 编号   {"abeikelongbi_3": {"battle":"4", "touch2":"1", ...}}
+② 编号 → 贴图   abeikelongbi_3_4.png / abeikelongbi_3_1.png
+```
+
+**判据**：`expression` 用到的编号 ⊆ 该模型的 PNG 编号
+**实测**：可比对 **1858** 个模型，**全部覆盖，缺号 0**。
+
+完整链示例（`abeikelongbi_3`）：
+```
+battle → 4 → abeikelongbi_3_4.png  ✅
+touch2 → 1 → abeikelongbi_3_1.png  ✅
+```
+
+### ⚠️ 关键边界：这是**立绘换脸**，不是 Live2D 表情
+
+同名模型两处都有，但内容完全不同：
+
+| 目录 | 内容 |
+|---|---|
+| `paintingface/aersasi_2` | 16 张，全部 **646×466**，名 `"2","7","9","11","14"` |
+| `live2d/aersasi_2` | 2 张，**4096×4096 + 2048×2048**，名 `texture_00/01` |
+
+尺寸差 6~8 倍、命名规则不同、数量不同 ⇒ **两套独立机制**。
+
+⇒ `paintingface` 补上的是**静态立绘的表情**这一层；
+   Live2D 的表情仍走 **Cubism 参数**，`.exp3` 缺失的结论不变（游戏没给 Live2D 配表情数据）。
+
+### 产物用途
+
+`Output/paintingface_mapping.json` + 13910 张 PNG 可以：
+- 立绘合成时按 `expression` 表替换脸部区域（`compose_paintings_v2.py` 的潜在输入）
+- 或单独做「换脸预览」
+
+### 复现
+
+```powershell
+py -3 scripts/extract_paintingface.py          # 2261 bundle → 13959 张（25 秒）
+py -3 scripts/gen_face_mapping.py              # → paintingface_mapping.json
+py -3 scripts/diag/paintingface_join.py        # 验证编号对接（1858/1858 覆盖）
+```
