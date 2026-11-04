@@ -32,6 +32,41 @@ OUTPUT_DIR = os.environ.get("L2D_OUT_DIR") or P.LIVE2D_OUT
 TRUTH_PATH = os.environ.get("L2D_HITAREA_TRUTH") or os.path.join(P.ROOT, '.diag', 'hitareas_truth.json')
 _TRUTH = None
 
+# Groups 真源（EyeBlink / LipSync 的参数名单）
+# 由 scripts/extract_group_truth.py 从源包标记组件提取：
+#   CubismEyeBlinkParameter / CubismMouthParameter 的**宿主 GameObject 名**就是参数名
+#   （组件自身 m_Name 为空 —— 与 CubismRaycastable / CubismDisplayInfo* 完全同构）
+GROUP_TRUTH_PATH = os.environ.get("L2D_GROUP_TRUTH") or os.path.join(P.ROOT, '.diag', 'group_truth.json')
+_GROUP_TRUTH = None
+
+
+def _load_group_truth():
+    """读 Groups 真源（EyeBlink/LipSync 参数名单）。
+
+    **缺失时不硬失败**，与 hitareas 的处理不同，理由：
+      · 源包里只有 39/264 模型有 CubismEyeBlinkParameter、155/264 有 CubismMouthParameter，
+        真源本身就只覆盖一部分；
+      · 在真源缺失的模型上，老办法（扫 moc3 找 ParamEyeLOpen/ROpen）是**有依据的**：
+        实测 225 个无组件模型里 218 个的 moc3 确有这些参数，说明组件只是 Unity 编排层。
+    ⇒ 所以：真源**存在**时以真源为准（修错），真源**缺失**时回退 moc3 探测（保能力）。
+    这与 §182 对 hitareas「宁可失败也不猜」的处理不同，因为那里猜法是**双向出错**的，
+    这里猜法只在 10 个模型上错，且真源一旦存在就完全覆盖它。
+    """
+    global _GROUP_TRUTH
+    if _GROUP_TRUTH is None:
+        try:
+            with open(GROUP_TRUTH_PATH, encoding='utf-8') as f:
+                _GROUP_TRUTH = json.load(f)
+        except FileNotFoundError:
+            print(f"  ⚠️ 缺 Groups 真源：{GROUP_TRUTH_PATH}")
+            print(f"     → 本模型回退 moc3 探测（真源缺失时这条路径有依据，见函数注释）")
+            print(f"     → 生成真源：py -3 scripts/extract_group_truth.py")
+            _GROUP_TRUTH = {}
+        except Exception as e:
+            print(f"  ⚠️ Groups 真源读取失败：{e}")
+            _GROUP_TRUTH = {}
+    return _GROUP_TRUTH
+
 
 def _load_hitarea_truth():
     """读权威交互区清单；**缺失即硬失败**，不再降级为旧的 moc3 猜法。
@@ -281,26 +316,77 @@ for model_name in sorted(os.listdir(OUTPUT_DIR)):
                 e.pop('FadeOutTime', None)
                 changed = True
 
-    # ② Groups：参考版带 EyeBlink / LipSync 两组。没有它们，运行时的眨眼/口型模块
-    #    根本不会创建（我们此前"模型不眨眼"的原因；口型则由游戏侧音频驱动）。
+    # ② Groups：EyeBlink / LipSync
+    #
+    # 🔴 2026-11-04 改为**真源驱动**（原为 moc3 字符串猜，实测全局性出错）。
+    #
+    # 旧做法：在 moc3 字节流里搜 `ParamEyeLOpen`/`ParamEyeROpen`/`ParamMouthOpenY`，
+    # 搜到就建组。这是 Cubism 通用约定，**不是游戏真源**。
+    # 实测（`scripts/diag/p1_groups_verify.py` 全量 264）：
+    #   · LipSync 有 **10 个模型**猜错：
+    #       bola_2       真源 ['MouthOpen']             我们 []（完全没建）
+    #       yilishabai_6 真源 ['ParamELMouthOpenAuto']  我们 []
+    #       chuixue_3    真源 ['ParamMouthOpenY1']      我们 ['ParamMouthOpenY']
+    #       huonululu_5  真源 ['ParamMouthKaiBiwawa']   我们 ['ParamMouthOpenY']
+    #       xukufu_2     真源 ['ParamZ22']              我们 ['ParamMouthOpenY']
+    #       nengdai_2    真源 ['zidongkoukaibi']       我们 ['ParamMouthOpenY']
+    #       kalangshitade_2 / kewei_6 / chuyue_2 / ougen_5 同类
+    #     ⇒ 这些模型的口型根本驱动不到正确参数（嘴不动或动错部件）。
+    #   · EyeBlink 有 1 个模型漏参数：
+    #       chicheng_5   真源 ['Param186','Param197','ParamEyeLOpen','ParamEyeROpen']
+    #                    我们 ['ParamEyeLOpen','ParamEyeROpen']（漏 2 个）
+    #
+    # **真源在哪**：`CubismEyeBlinkParameter` / `CubismMouthParameter` 是纯标记组件
+    # （组件自身 `m_Name` 为空），**其宿主 GameObject 的 `m_Name` 就是参数名**。
+    # 与 `CubismRaycastable`、`CubismDisplayInfo*` 完全同构。
+    # 覆盖率：EyeBlinkParameter 39/264、MouthParameter 155/264
+    # （BlendMode 全库 39/39 = 2 / EyeOpening = 1.0，是常量，web 端无此层，不需要）。
+    #
+    # ⚠️ 当源包无该标记组件时的处理（225 / 109 个模型）：
+    #   源包缺组件 ≠ 该模型不能用眨眼/口型。实测其中 218 个模型的 moc3 **确有**
+    #   `ParamEyeLOpen`/`ParamEyeROpen` 参数，说明组件只是 Unity 侧的编排层，
+    #   web 端没有这一层，有参数就能生效。
+    #   ⇒ 真源**缺失**时回退到 moc3 探测（保留原有能力），真源**存在**时以真源为准。
+    # 读 moc3 字节流：真源缺失时用它探测眨眼/口型参数是否存在
     try:
-        with open(os.path.join(model_dir, f"{model_name}.moc3"), 'rb') as f:
+        with open(os.path.join(model_dir, f"{model_name}.moc3"), "rb") as f:
             moc3_bytes = f.read()
     except OSError:
         moc3_bytes = b''
-    if moc3_bytes:
-        want_groups = []
+
+    truth_groups = _load_group_truth()
+    tg = truth_groups.get(model_name) or {}
+    want_groups = []
+
+    src_eye = tg.get('EyeBlink') or []
+    src_lip = tg.get('LipSync') or []
+    if src_eye:
+        # 真源可信：只用真源名单（即使 moc3 里还有别的 Open 参数也不猜）
+        want_groups.append({"Target": "Parameter", "Name": "EyeBlink", "Ids": list(src_eye)})
+    elif moc3_bytes:
         eb = [p for p in ('ParamEyeLOpen', 'ParamEyeROpen') if p.encode() in moc3_bytes]
         if len(eb) == 2:
             want_groups.append({"Target": "Parameter", "Name": "EyeBlink", "Ids": eb})
-        if b'ParamMouthOpenY' in moc3_bytes:
-            want_groups.append({"Target": "Parameter", "Name": "LipSync", "Ids": ["ParamMouthOpenY"]})
-        cur_groups = model.get('Groups') or []
-        have = {g.get('Name') for g in cur_groups}
-        add = [g for g in want_groups if g['Name'] not in have]
-        if add:
-            model['Groups'] = cur_groups + add
+    if src_lip:
+        want_groups.append({"Target": "Parameter", "Name": "LipSync", "Ids": list(src_lip)})
+    elif moc3_bytes and b'ParamMouthOpenY' in moc3_bytes:
+        want_groups.append({"Target": "Parameter", "Name": "LipSync",
+                            "Ids": ["ParamMouthOpenY"]})
+
+    cur_groups = model.get('Groups') or []
+    by_name = {g.get('Name'): g for g in cur_groups}
+    rebuilt = list(cur_groups)
+    for wg in want_groups:
+        old = by_name.get(wg['Name'])
+        if old is None:
+            rebuilt.append(wg)
             changed = True
+        elif (old.get('Ids') or []) != wg['Ids']:
+            # 真源与已有条目不一致 ⇒ 以真源为准覆盖（这是修错的关键一步）
+            old['Ids'] = wg['Ids']
+            changed = True
+            print(f"  {model_name}: {wg['Name']} 参数按真源改为 {wg['Ids']}")
+    model['Groups'] = rebuilt
 
     # ③ 判定区补全：**已删除**（2026-11-02）。
     #    这里原本扫 moc3 里的 `Touch*` 字符串补登记，属于旧猜法的第二段。

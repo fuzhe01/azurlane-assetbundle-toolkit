@@ -64,11 +64,13 @@
 | `CubismDisplayInfoPartName` | **部件官方中文名**（如 `Part225='口红 留下吻痕'`） | 109 模型 / 14500 条 | ✅ 面板已用 |
 | `CubismCriSrcMouthInput` | 口型：`AtomSourceName='CRIWARE/cv'`、`Gain=4.0`、`Smoothing=0` | 264/264 全同 ⇒ 常量 | ✅ 前端 WebAudio |
 | `CubismMouthController` | `BlendMode=0` | 264/264 全同 ⇒ 常量 | ✅ |
-| `CubismRaycastable` | **游戏真实交互区**（射线机制） | 4345 区 / 262 模型 | ✅ `extract_hitareas.py` |
-| `CubismPartColorsEditor` | 逐部件颜色 | 310/模型 | ⚠️ **实测全为默认值，无数据** |
-| `CubismMaskTexture` | 遮罩纹理 `_size=2048` / `_subdivisions` / `_renderTextureCount` | **12 模型**（逐模型变化） | ⚠️ **未提取**：`truth_missing_dump3.py` 判 HAS_DATA |
-| `CubismEyeBlinkController` | 眨眼 `BlendMode=2` / `EyeOpening=1.0` | **39 模型**（跨实例全同 ⇒ 常量） | ⚠️ **未提取**（可写死在前端） |
-| `CubismExpressionController` / `CubismFadeController` / `CubismMaskController` | `ExpressionsList` / `CubismFadeMotionList` / `_maskTexture` | 156 / 156 / 259 模型 | ⚠️ **PPtr 全为空引用（path_id=0）⇒ 资产里没有载荷**，web 端无法还原 |
+| `CubismPhysicsController` | 物理（`physics3` TextAsset，源包唯一 TextAsset） | 264/264 模型 | ✅ 已导出并生效（`physics3.json`） |
+| `CubismRaycastable` | **游戏真实交互区**（射线机制） | **4491 区 / 264 模型**（本轮实测） | ✅ `extract_hitareas.py` |
+| `CubismPartColorsEditor` | 逐部件颜色 | **30389 实例 / 257 模型** | ⚠️ **实测全为默认值，无数据** |
+| `CubismEyeBlinkParameter` / `CubismMouthParameter` | **Groups 参数名单**（纯标记组件，真名在宿主 GameObject 上） | **39 / 155 模型** | ✅ `extract_group_truth.py` → `.diag/group_truth.json` |
+| ├ `BlendMode` / `EyeOpening` | 眨眼混合模式与开合度 | **39/39 全同 = 2 / 1.0** ⇒ 常量，web 端无此层，**不导出** | — |
+| `CubismMaskTexture` | 遮罩 RT 参数 `_size=2048` / `_subdivisions` / `_renderTextureCount` | 12 模型（逐模型变化） | ⚠️ **不导出**：web vendor 用 pixi masking，不消费这些 Unity RT 参数 |
+| `CubismExpressionController` / `CubismFadeController` / `CubismMaskController` | `ExpressionsList` / `CubismFadeMotionList` / `_maskTexture` | 156 / 156 / 259 模型 | ⚠️ **资产里没有载荷**：PPtr 全为 `{m_FileID:0, m_PathID:0}` 空引用，且 bundle 内无任何 `*List`/ScriptableObject 对象 ⇒ web 端无法还原，闸门放行 |
 | `CubismParameter` / `CubismPart` / `CubismDrawable` / `CubismRenderer` | 容器类，**真名挂在 GameObject 上**（组件自身 `m_Name` 为空） | — | ✅ |
 
 ### C. Unity `AnimationClip`（动作曲线）

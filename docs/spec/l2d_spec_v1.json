@@ -38,7 +38,8 @@
       "known_pitfalls": [
         "必须在 UTILITY(-50) 优先级写，否则被 6 个 LOW(-25) 写者覆盖",
         "无输入时 FocusController 的 target 不变 ⇒ 参数天然保持，不需要归零",
-        "★ 2026-11-04 判据修正：原断言「每个模型都必须有 look」是假红灯。ailunsamuna_3 源包 CubismLookParameter=0、兄弟类=0、moc3 连依赖参数都不存在 ⇒ 资产本来没有。断言必须与真源覆盖率对齐，否则会被逼给单模型打特例补丁 （见 docs/TRUTH_COVERAGE_AND_GLOBALITY_2026-11-04.md）"
+        "★ 2026-11-04 判据修正：原断言「每个模型都必须有 look」是假红灯。ailunsamuna_3 源包 CubismLookParameter=0、兄弟类=0、moc3 连依赖参数都不存在 ⇒ 资产本来没有。断言必须与真源覆盖率对齐，否则会被逼给单模型打特例补丁 （见 docs/TRUTH_COVERAGE_AND_GLOBALITY_2026-11-04.md）",
+        "★ 2026-11-04 真源补：EyeBlink 名单同样来自 CubismEyeBlinkParameter 宿主名（39 模型），chicheng_5 真源有 4 个（含 Param186/Param197），原硬编码只有 2 个"
       ]
     },
     {
@@ -63,7 +64,7 @@
     {
       "id": "M03_mouth",
       "name": "口型（CubismCriSrcMouthInput）",
-      "sot": "CubismCriSrcMouthInput（264/264 全同：AtomSourceName=CRIWARE/cv, Gain=4.0, Smoothing=0）",
+      "sot": "CubismMouthParameter 宿主 GameObject 名（155 模型，真源）+ CubismCriSrcMouthInput 常量",
       "sot_file": "Output/gallery_v2/l2d_runtime_meta.json",
       "assertions": [
         {
@@ -77,6 +78,9 @@
           "kind": "functional",
           "probe": "人工/语音探针"
         }
+      ],
+      "known_pitfalls": [
+        "★ 2026-11-04 修：原按 Cubism 通用约定猜 ParamMouthOpenY，实测 10 个模型接错（bola_2=MouthOpen、yilishabai_6=ParamELMouthOpenAuto、chuixue_3=ParamMouthOpenY1、huonululu_5=ParamMouthKaiBiwawa、nengdai_2=zidongkoukaibi、xukufu_2=ParamZ22、chuyue_2=ParamMouthOpenYSD、kalangshitade_2=ParamMouthOpenAuto、kewei_6=ParamMouthForm2、ougen_5=ParamMouthForm+ParamMouthOpenY）。改为读 extract_group_truth.py 的真源"
       ]
     },
     {
