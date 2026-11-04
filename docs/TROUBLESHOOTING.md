@@ -15985,3 +15985,106 @@ py -3 scripts/diag/ab_vs_c_causality.py    # 因果归属核定（0/10）
 py -3 scripts/diag/completeness_verdict.py # 三层数字
 py -3 scripts/diag/todo_real_status.py     # TODO 真实状态
 ```
+
+## §243. P1 落地前的取证：**`COSTUME_FOLLOW` 不需要配**，T1 的归因记错了（2026-11-04）
+
+> 按 §242 的建议，P1 是「`COSTUME_FOLLOW` 覆盖面」（一条配置影响 110 个模型）。
+> **取证后发现这条建议本身建立在两个错误记录上，必须先纠正。**
+
+### 错误 1：`c3212bb` 把 T1「不复现」归因给了 `COSTUME_FOLLOW`
+
+那个提交写：
+> 「为什么现在不复现：**是今天 §200 那次修复的效果**」
+> 「§200 加的 `COSTUME_FOLLOW{Param500:Stock2}` 让它跟随，于是穿丝袜时丝袜件可见」
+
+**但那条配置已在 2026-11-04 被否证并删除**（`gallery_src/index.html:1801-1822`，
+`Param500` 实测只压手掌印 `d572`，与丝袜无关；`COSTUME_FOLLOW` 现为空 `{}`）。
+
+⇒ 若归因成立，T1 应当**复发**。**实测：不复发。**
+
+### 实测（`t1_check_v2.py`，判据用对维度）
+
+| 场景 | `Stock2` 设值 | 可见性变化 |
+|---|---|---|
+| 待机态（不播动作）| 0 → 1 | **18 件** |
+| **播 `touch_drag1` 时** | 0 → 1 | **19 件** |
+
+**⇒ `Stock2` 自己就驱动 18~19 件的显隐，播动作时也没有被固定。**
+**`COSTUME_FOLLOW` 不需要任何配置** —— 这一条与 §1802 那段「丝袜由 `Stock2` 自己直接驱动」的结论一致。
+
+### ⚠️ 我在取证过程中踩的三个仪器坑（都值得记）
+
+#### 坑 1：从旧记录抄 drawable 名字
+
+`c3212bb` 记的是 `d733` / `d735` / `d461` / `d609`，我直接照抄 →
+`getDrawableIndex('d733')` 在本仓库产物里返回 **-1** ⇒ 全部 `null` ⇒ 误判「无差异」。
+
+**真相**：本模型的 drawable 名是 **`ArtMesh4` / `ArtMesh5` / …**（842 个），
+part 名是 `Part264 = 全丝袜` / `Part266 = 无丝袜` 等（310 个）。
+**⇒ 跨提交/跨产物版本引用部件名是危险的，必须现场读真实 id。**
+
+#### 坑 2：用 `getDrawableOpacity` 测「显隐」
+
+上一版测 `getDrawableOpacity(i)`，`Stock2` 0→1 时 **842 件全无变化** ⇒ 差点得出「T1 复发」。
+**真相**：`Stock2` 驱动的是 **`getDrawableDynamicFlagIsVisible`**（18~19 件的 visible 标志），
+不是 opacity。
+
+⇒ **「显隐」与「透明度」是两个不同维度，测错维度会得到完全相反的结论。**
+   同一参数的三维对照（`param_effect_triad.py`）：
+```
+设值保真      at0=0 / at1=1        ✅
+opacity       842 件变化 0          ← 用这个维度测不出
+顶点          2 件变化              ← 形变
+visible 标志  18 件变化             ← ✅ 真正的驱动维度
+```
+
+#### 坑 3：`getDrawableIndex` / `parentPartIndex` 读不到
+
+`m.drawables.parentPartIndex` 读出 `drawableN: 0` ⇒ 无法从 drawable 跳到 part。
+⇒ 只能逐 drawable 读 visible 标志，不能按 part 名反查。
+
+### 结论对 P1 的影响：**P1 的建议需要修正**
+
+§242 建议「**P1 = `COSTUME_FOLLOW` 覆盖面**，一条配置影响 110 个模型」。
+
+**取证后：这条建议不成立。**
+- T1 的真因不是缺配置（`Stock2` 自己就够）
+- T2（双脚鞋联动）差的是 `COSTUME_LINK` 的 **pin 时机**（§T2 原文：需走真实点击路径复现），
+  不是 `COSTUME_FOLLOW`
+- `COSTUME_FOLLOW` 的语义是「**子参数镜像源参数**」，只有「某参数被写死、需要跟随时」才用；
+  **没有证据表明全库有 110 个模型需要它** —— 那是**假设**，不是实测
+
+⇒ **要扫「哪些模型需要 `COSTUME_FOLLOW`」，必须先有 T12 的判据**：
+   找出「被动作曲线写死、且写入值与玩家设置冲突」的参数对。
+   **在判据存在之前配 110 个模型是猜的，会重演 T1 那次「配错方向」。**
+
+### 所以 P1 的正确形态是：**先做 T12 判据，而不是配配置**
+
+T12（「驱动集交集」判据）的最小形态已在本轮摸清：
+```python
+对每个模型：
+  1. 对每个参数 p：设 min / max，读全部 drawable 的 visible 标志 → 得驱动集 D(p)
+  2. 找出「p 的曲线在动作里是常数值」的参数（动作写死）
+  3. 若 D(p) 与某个交互参数 q 的 D(q) 有交集，且 p 被写死、q 由玩家控制
+     ⇒ 候选联动（p 应跟随 q）
+```
+⚠️ **必须停 ticker + 同一 evaluate 内 set→update→读**，否则呼吸/物理噪声会淹没单次设值
+（这正是 §1807 记录过的、导致第一次 `Param500` 误判的那个坑）。
+
+### 顺带记录的环境问题
+
+服务器 8777 中途停止运行（`ConnectionRefusedError`）⇒ 探针全报
+`window.__l2ModelRef is not a function`。
+**⇒ 这类报错要先查服务器，不要当成产品缺陷。** 重启命令：
+```
+Start-Process python -ArgumentList "-m","http.server","8777","--directory","Output"
+```
+
+### 复现
+
+```powershell
+py -3 scripts/diag/param_effect_triad.py     # 三维对照（保真/opacity/顶点/visible）
+py -3 scripts/diag/t1_check_v2.py            # T1 复核（判据=visible 标志）
+py -3 scripts/diag/part_opacity_drives.py    # part 级读取（证明 parentPartIndex 不可用）
+py -3 scripts/diag/ougen8_stock2_drives.py   # 真实命名（ArtMesh* / Part*）
+```
