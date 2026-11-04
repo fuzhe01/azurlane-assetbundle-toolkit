@@ -2602,7 +2602,11 @@ async function renderLive2D(s, sk){
     /* ---------- 触发门控状态（`action_trigger_active.enable/ignore`）----------
        声明必须放在 `play()` 与 `_fallbackOnce()` **之前**：两处都要读/写它，
        放到 `fireTrigger()` 旁边会落在 TDZ 里（`let` 提升但不初始化）。 */
-    let _gateIgnore=null;      /* 当前动作的 ignore 集合；待机态恒 null */
+    let _gateIgnore=null;      /* 当前动作的 ignore 集合（黑名单）；待机态恒 null */
+    /* ★ 2026-11-04 新增：当前动作的 enable 集合（**白名单**）。
+       真源 `live2d.lua:190`：`enable` 非空且目标不在其中 ⇒ 不播。
+       ⇒ 与 ignore 是两个独立门控，**先判 enable 再判 ignore**。 */
+    let _gateEnable=null;
     /* 当前停在哪个待机变体号（= `reason` 空间）。
        `react_condition` 的 `idle_on/idle_off` 用的是**变体号**（0=idle, 1=idle1…），
        而 `currentGroup` 是名字 ⇒ 需要把名字翻回号码。
@@ -2673,27 +2677,97 @@ async function renderLive2D(s, sk){
                  blocked: rec? _reactBlocked(rec) : 'NO_REC' };
       };
     }catch(e){}
-    const _gateFor=(g)=>{
+    /* ═══ 2026-11-04 补 `enable` 白名单门控（真源 `live2d.lua:190-200`）═══
+
+       ## 真源：**两个独立门控，先白名单后黑名单**
+       ```lua
+       ① if enablePlayActions 非空 and not contains(enablePlayActions, target) then
+              print(target .. "不在白名单中,不播放该动作"); return false      -- ★ 白名单：不在就拦
+          end
+       ② if ignorePlayActions 非空 and contains(ignorePlayActions, target) then
+              print(target .. "在黑名单中，不播放该动作"); return false       -- 黑名单：在就拦
+          end
+       ③ 其余 → 允许
+       ```
+       ## 数据来源与优先序（`live2d.lua:879-905` 的 `loadLive2dData`）
+       ```
+       if 待机号有效 且 idle_enable 非空   → setEnableActions(idle_enable[待机号])
+       elseif active_list[slot3] 有 enable → setEnableActions(active_list[slot3].enable)
+       else                                → setEnableActions(enable)          ← 兜底
+       （ignore 侧完全对称：idle_ignore > active_list[n].ignore > ignore）
+       ```
+       实测分布（`ship_l2d.json` 1479 条 `action_trigger_active`）：
+       ```
+       enable      1477      ← 绝大多数走这个兜底
+       ignore      1477
+       idle_enable    1      ← 只有 1 条
+       idle_ignore    1
+       action_list    1
+       ```
+       ⇒ 本实现只取 `enable` / `ignore` 兜底层；`idle_enable` / `idle_ignore` / `action_list`
+         因各仅 1 条、且需要「待机号」「action_list 下标」两个上下文，暂不接（记入已知缺口）。
+       ## 与 `ignore` 的判定顺序
+       真源是 **先 enable 后 ignore**，两者都只是「拦」，不产生「强制允许」语义。
+       ⇒ 我们的 `_gateBlocked` 必须同时表达这两个来源。
+       ## 一行的数据来源修正
+       旧 `_gateFor(g)` 用 `e.action || e.at.action` 找行 —— **同一动作可能有多行**
+       （实测 48 组 draw 重复，动作名也可能重复），`for` 里第一个匹配就 return，
+       可能漏掉后面那行的 enable/ignore。改为**收集全部匹配行并取并集**。 */
+    const _gateSets=(g)=>{
       try{
         const rows=((KEY2ROWS_CACHE[sk.key])||[]);
+        let en=null, ig=null;
+        let _hits=0;
         for(const e of rows){
           const act=e.action||(e.at&&e.at.action);
           if(act!==g) continue;
-          const ig=e.ignore;
-          return Array.isArray(ig)&&ig.length ? new Set(ig) : null;
+          _hits++;
+          /* 全部匹配行取并集（不取第一条就停） */
+          const e1=e.enable, i1=e.ignore;
+          if(Array.isArray(e1)&&e1.length){ en=en||new Set(); for(const x of e1) en.add(x); }
+          if(Array.isArray(i1)&&i1.length){ ig=ig||new Set(); for(const x of i1) ig.add(x); }
         }
+        /* ★ 只读诊断出口（2026-11-04 加）：暴露「看到了什么」，
+           用于区分「缓存为空」vs「g 不匹配」vs「数据本身没 enable」三种情况。 */
+        try{
+          window.__l2GateDbg=(()=>{
+            const d = window.__l2GateDbg || {};
+            d.lastG = g;
+            d.rowsN = rows.length;
+            d.hits = _hits;
+            d.enN = en?en.size:0;
+            d.igN = ig?ig.size:0;
+            d.skKey = String(sk.key);
+            d.cacheKeys = Object.keys(KEY2ROWS_CACHE);
+            d.cacheHasSk = !!(KEY2ROWS_CACHE[sk.key]);
+            return d;
+          })();
+        }catch(e){}
+        return {enable:en, ignore:ig};
       }catch(e){}
-      return null;
+      return {enable:null, ignore:null};
+    };
+    const _gateFor=(g)=>{                     /* 保留旧签名：返回 ignore 集合（供旧调用点） */
+      const s=_gateSets(g);
+      return s.ignore;
     };
     const _gateBlocked=(target)=>{
-      if(!_gateIgnore||!target) return false;
-      return _gateIgnore.has(target);      /* 目标在「当前动作的黑名单」里 ⇒ 阻止 */
+      if(!target) return false;
+      /* ① 白名单：`enable` 非空且目标不在其中 ⇒ 拦（真源 `live2d.lua:190`）*/
+      if(_gateEnable && _gateEnable.size>0 && !_gateEnable.has(target)) return true;
+      /* ② 黑名单：`ignore` 非空且目标在其中 ⇒ 拦（真源 `live2d.lua:196`）*/
+      if(_gateIgnore && _gateIgnore.has(target)) return true;
+      return false;
     };
     /* 调试/验收出口（只读）：门控是闭包内 let，探针读不到，必须问页面本身 */
     try{
       window.__l2Gate=(target)=>({
-        active: _gateIgnore?Array.from(_gateIgnore):null,
+        enable: _gateEnable?Array.from(_gateEnable):null,
+        ignore: _gateIgnore?Array.from(_gateIgnore):null,
         blocked: _gateBlocked(target),
+        why: (!target)?'no-target'
+             : ((_gateEnable&&_gateEnable.size>0&&!_gateEnable.has(target))?'not-in-enable'
+               : ((_gateIgnore&&_gateIgnore.has(target))?'in-ignore':'allowed')),
       });
     }catch(e){}
     /* ---------- 非循环动作播完 → 回落到 idle（2026-10-23 定案）----------
@@ -2764,9 +2838,18 @@ async function renderLive2D(s, sk){
             else _wdvPrev=_prevForWdv;     /* 失败时保留，供 pending 重试 */
           }catch(e){}
         }
-        /* 触发门控：切进动作时装载它的 ignore 黑名单；回到待机组时清空
-           （待机态没有任何「正在播的动作」，不该继续拦点击） */
-        try{ _gateIgnore = idleSet.has(g) ? null : _gateFor(g); }catch(e){ _gateIgnore=null; }
+        /* 触发门控：切进动作时装载它的 **enable 白名单 + ignore 黑名单**；
+           回到待机组时两者都清空（待机态没有任何「正在播的动作」，不该继续拦点击）。
+           ⚠️ 真源 `live2d.lua:190-200` 是**两个独立门控**：先判 enable（不在白名单就拦），
+              再判 ignore（在黑名单就拦）。此前只装了 ignore ⇒ 白名单完全没生效。 */
+        try{
+          if(idleSet.has(g)){ _gateEnable=null; _gateIgnore=null; }
+          else{
+            const _gs=_gateSets(g);
+            _gateEnable=_gs.enable;
+            _gateIgnore=_gs.ignore;
+          }
+        }catch(e){ _gateEnable=null; _gateIgnore=null; }
         _lastCurr=g; _fbFor=null; _scheduleFallback(g);
         return true; }catch(e){ return false; } };
     try{ window.__l2play=play; }catch(e){}

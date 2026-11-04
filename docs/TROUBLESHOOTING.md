@@ -15177,3 +15177,166 @@ if (_pick) dragDown = { cfg: _pick, ... };
 py -3 scripts/diag/ignore_action_accept.py            # 数据盘点与样本挑选
 py -3 scripts/diag/ignore_action_probe_accept.py --model aijier_3   # 双向验收
 ```
+
+## §237. `enable` 白名单门控：实现 + 双向验收，并修掉一次「探针绕过产品入口」的假阴性（2026-11-04）
+
+### 真源：**两个独立门控，先白名单后黑名单**（`live2d.lua:190-200`）
+
+```lua
+① if slot0.enablePlayActions and #slot0.enablePlayActions > 0
+      and not table.contains(slot0.enablePlayActions, slot1) then
+       print(tostring(slot1) .. "不在白名单中,不播放该动作")
+       return false                       -- ★ 白名单非空且不在其中 ⇒ 拦
+   end
+② if slot0.ignorePlayActions and #slot0.ignorePlayActions > 0
+      and table.contains(slot0.ignorePlayActions, slot1) then
+       print(tostring(slot1) .. "在黑名单中，不播放该动作")
+       return false                       -- 黑名单命中 ⇒ 拦
+   end
+③ 其余 → 允许
+```
+
+**⇒ 此前只实现了 ②（`ignore`），①（`enable`）完全没做。**
+
+### 数据来源与优先序（`live2d.lua:879-905`）
+
+```lua
+if 待机号有效 且 idle_enable 非空    → setEnableActions(idle_enable[待机号])
+elseif active_list[slot3] 有 enable  → setEnableActions(active_list[slot3].enable)
+else                                 → setEnableActions(enable)          ← 兜底
+（ignore 侧完全对称）
+```
+
+实测分布（`ship_l2d.json`，1479 条 `action_trigger_active`）：
+```
+enable       1477      ← 绝大多数走这个兜底
+ignore       1477
+idle_enable     1      ← 仅 1 条
+idle_ignore     1
+action_list     1
+```
+⇒ 本实现取 `enable` / `ignore` 兜底层；`idle_enable` / `idle_ignore` / `action_list`
+   各仅 1 条且需要「待机号」「action_list 下标」两个上下文，**暂不接（记入已知缺口）**。
+
+### 实现（三处）
+
+#### ① 新增 `_gateEnable` 状态
+
+```js
+let _gateIgnore=null;      /* 黑名单 */
+let _gateEnable=null;      /* ★ 新增：白名单 */
+```
+
+#### ② `_gateSets(g)` 改为**收集全部匹配行取并集**
+
+```js
+const _gateSets=(g)=>{
+  const rows=(KEY2ROWS_CACHE[sk.key])||[];
+  let en=null, ig=null;
+  for(const e of rows){
+    const act=e.action||(e.at&&e.at.action);
+    if(act!==g) continue;
+    const e1=e.enable, i1=e.ignore;
+    if(Array.isArray(e1)&&e1.length){ en=en||new Set(); for(const x of e1) en.add(x); }
+    if(Array.isArray(i1)&&i1.length){ ig=ig||new Set(); for(const x of i1) ig.add(x); }
+  }
+  return {enable:en, ignore:ig};
+};
+```
+⚠️ 旧代码 `for` 里第一个匹配就 `return`，**可能漏掉后面那行的 enable/ignore**
+（实测 48 组 draw 重复，动作名也可能重复）。
+
+#### ③ `play()` 里同时装载两个集合
+
+```js
+if(idleSet.has(g)){ _gateEnable=null; _gateIgnore=null; }   // 待机态清空
+else { const _gs=_gateSets(g); _gateEnable=_gs.enable; _gateIgnore=_gs.ignore; }
+```
+
+#### ④ `_gateBlocked(target)` 双门控
+
+```js
+if(_gateEnable && _gateEnable.size>0 && !_gateEnable.has(target)) return true;  // 白名单
+if(_gateIgnore && _gateIgnore.has(target)) return true;                        // 黑名单
+return false;
+```
+
+### 验收（`gate_via_play.py`，双向）
+
+**用 `window.__l2play('touch_idle3')` 触发**（产品自己的入口）：
+
+| 探针字段 | 值 |
+|---|---|
+| `lastG` | `'touch_idle3'` |
+| `rowsN` | **10** |
+| `hits` | **1** |
+| `enN` | **44** ← 白名单装载成功 |
+| `cacheHasSk` | **true**（111 个键） |
+
+| 场景 | 判定 | 结果 |
+|---|---|---|
+| 白名单**外** `main_4` | `blocked=true, why=not-in-enable` | ✅ |
+| 白名单**内** `touch_idle1` | `blocked=false, why=allowed` | ✅ |
+
+⇒ **双向成立，判据有区分力。**
+
+### ⚠️ 我在这一步犯的仪器错误（第三次同类）
+
+**第一版验收报 `enable=null`**，我一度怀疑「`KEY2ROWS_CACHE` 没加载」。
+
+**真相**：我直接调 `mm.startMotion('touch_idle3', ...)`，
+**绕过了页面的 `play(g)`** —— 而 `_gateSets` 只在 `play()` 里被调用。
+
+**证据**：`__l2GateDbg.lastG` 一直是 `'login'`（开场动作），从未变成 `touch_idle3`。
+
+**修法**：改用 `window.__l2play(g)`。
+
+⇒ 这与 §235 第 4 条同源：**探针绕过被测入口 = 假阴性。**
+   改为「先问产品要它的入口」之后，数据立刻到位。
+
+### 新增只读诊断出口
+
+```js
+window.__l2GateDbg = {
+  lastG,       // 最后一次 _gateSets 的入参
+  rowsN,       // KEY2ROWS_CACHE[sk.key] 的行数
+  hits,        // action===g 的行数
+  enN, igN,    // 装载到的白/黑名单条数
+  skKey, cacheHasSk, cacheKeys
+}
+```
+⇒ 一次读就能区分：**缓存为空 / g 不匹配 / 数据本身没 enable** 三种情况。
+   不再需要靠猜（上一轮就是靠猜，浪费两轮）。
+
+### 与 WF-16 的关系
+
+**回归零新变化**：
+```
+1 l2d_ref_diff 抽样   ✅
+2 坐标系取证          ✅
+3 检查器验收          ✅
+4 交互五项            ✅
+6 台词与全局开关      ❌（既存，A/B 已证）
+```
+
+⇒ `enable` 门控**没有引入任何新回归**。
+
+### 已知缺口（诚实标注）
+
+| 项 | 数据量 | 未接原因 |
+|---|---|---|
+| `idle_enable[待机号]` | 1 条 | 需「待机号」上下文，量极小 |
+| `idle_ignore[待机号]` | 1 条 | 同上 |
+| `active_list[n].enable/ignore` | 1 条 | 需 `actionListIndex` 上下文 |
+
+⚠️ 但**优先序**已写进代码注释，将来接的时候按 `idle_* > active_list > 兜底` 顺序。
+
+### 复现
+
+```powershell
+py -3 scripts/diag/gate_field_audit.py                                      # 数据分布
+py -3 scripts/diag/gate_sets_diag.py                                        # 静态结构
+py -3 scripts/diag/gate_via_play.py --model adaerbote_3 --act touch_idle3   # 双向验收
+py -3 scripts/diag/gate_dbg_read.py --model adaerbote_3                     # 读诊断出口
+py -3 scripts/diag/wf16_regression.py --skip hit_verify                     # 回归
+```
