@@ -1469,12 +1469,29 @@ function loadActionMap(){
         if(!r.draw) continue;
         // 保留 action / type / action_list / trigger_rate 等，供 fireTrigger 按 type 分派
         // 同时保留 ignore / enable —— 这是 ship_l2d 的**触发门控**真源（见 fireTrigger 注释）
+        /* ★ 2026-11-04 补四个「参数敏感」字段（§232）：
+           `range` / `parameter` / `num` / `parameter_range`
+           缺了它们，type=1（74 条）/ 9（12 条）/ 11（29 条）/ 10 的区间判定（4 条）
+           **读不到真源数据 ⇒ 参数敏感机制等于没实现**。 */
         const rec={ action:r.action, down:!!r.down, focus:!!r.focus,
                     type:r.type, action_list:r.action_list, trigger_rate:r.trigger_rate,
                     ignore:r.ignore, enable:r.enable, fallback_idle:r.fallback_idle,
-                    param:r.param, relation:r.relation, smooth:r.smooth, react:r.react };
+                    param:r.param, relation:r.relation, smooth:r.smooth, react:r.react,
+                    range:r.range, parameter:r.parameter, num:r.num,
+                    parameter_range:r.parameter_range };
         if(!rec.action && !rec.action_list && !(rec.relation&&rec.relation.map)) continue;
-        idx[String(r.draw).toLowerCase()] = rec;
+        /* ★ 2026-11-04 修：同一 draw 可能有**多条条目**（48 组，§232）。
+           真源 `ship_l2d.json` 里同一 `draw_able_name` 可以出现在多行，
+           每行的 `action_trigger` 区间不同——**这正是「同一点击、参数不同 ⇒ 播不同动作」的载体**。
+           例（`baifeng_2` / `TouchDrag13`）：
+             `{"action":"touch_idle8","num":[5,10],"parameter":"touch_drag13","type":11}`
+             `{"action":"touch_drag9","num":[0,5],"parameter":"touch_drag13","type":11}`
+           旧代码用 `idx[key]=rec` 直接覆盖 ⇒ **只剩最后一条** ⇒ 另一条区间永远不生效。
+           改为存**数组** `idx[key]=[rec, ...]`，由 `actionFor` 按区间挑一条。 */
+        const _k=String(r.draw).toLowerCase();
+        if(Array.isArray(idx[_k])) idx[_k].push(rec);
+        else if(idx[_k]) idx[_k]=[idx[_k], rec];
+        else idx[_k]=rec;
       }
       ACTION_MAP[key] = idx;
     }
@@ -1482,10 +1499,71 @@ function loadActionMap(){
   })());
 }
 /* 某模型某区名的权威动作；无则 null（调用方退回旧猜测） */
+/* ★ 2026-11-04：`ACTION_MAP[key]` 可能是**数组**（同一 draw 多条条目，见建表处注释）。
+   本函数按真源规则挑一条：
+   · 若只有一条 ⇒ 直接返回
+   · 若有多条 ⇒ **优先返回「当前参数值落在其 num 区间内」的那条**（type=11）
+     或「参数接近 num」的那条（type=9/1）；都不匹配时返回 null（表示「不该播」）
+
+   ⚠️ 为什么不返回「区间外的那条」：真源 `live2ddrag.lua:1037` 是
+      `if uv1[1] <= cur and cur < uv1[2] then ... end` —— **不在区间就什么都不做**。
+      返回一条区间外的会让上层 `fireTrigger` 播错动作。
+   ⇒ 所以这里返回 null 是**正确语义**：让 `fireTrigger` 走「不播」分支。
+
+   需要 coreModel 才能读参数值；拿不到 core 时退回「返回第一条」（保持旧行为，不静默禁用）。 */
 function actionFor(key, areaName){
   const idx = ACTION_MAP && ACTION_MAP[key];
   if(!idx || !areaName) return null;
-  return idx[String(areaName).toLowerCase()] || null;
+  const hit = idx[String(areaName).toLowerCase()];
+  if(!hit) return null;
+  if(!Array.isArray(hit)) return hit;
+  /* 多条：按参数区间挑 */
+  let core=null;
+  try{
+    const st=(typeof l2State!=='undefined')?l2State:null;
+    const mdl=st&&st.app&&st.app.stage&&st.app.stage.children&&st.app.stage.children[0];
+    core=mdl&&mdl.internalModel?mdl.internalModel.coreModel:null;
+  }catch(e){ core=null; }
+  if(!core) return hit[0];
+  const readP=(pn)=>{
+    if(!pn) return null;
+    try{ const i=core.getParameterIndex(String(pn)); if(i<0) return null;
+         return +core.getParameterValueByIndex(i); }catch(e){ return null; }
+  };
+  for(const rec of hit){
+    const t=rec.type;
+    if(t===11){
+      const pn=rec.parameter||rec.param;
+      const rg=(Array.isArray(rec.num)?rec.num:null);
+      const cur=readP(pn);
+      if(cur===null||!rg) continue;
+      if(+rg[0]<=cur && cur<+rg[1]) return rec;      /* ★ 区间命中 */
+    }else if(t===9||t===1){
+      const pn=rec.parameter||rec.param;
+      const want=(typeof rec.num==='number')?rec.num:null;
+      const cur=readP(pn);
+      if(cur===null||want===null) continue;
+      const ok=(t===9)?(Math.abs(cur-want)<=0.05):(Math.abs(cur-want)<Math.abs(want)*0.25);
+      if(ok) return rec;
+    }
+    /* ⚠️ 2026-11-04 修（实测暴露的 bug）：
+       原来这里有个 `else { return rec; }` —— 让**第一条非参数敏感条目无条件胜出**。
+       实测 `baifeng_2`/`TouchDrag13` 的候选是：
+       ```
+       [ {type:10, action:"touch_drag9"}          ← 非条件，被无条件返回
+       , {type:11, num:[5,10], action:"touch_idle8"}
+       , {type:11, num:[0,5],  action:"touch_drag9"} ]
+       ```
+       ⇒ 参数=7 / 2 / 15 三种情况**全返回第一条** ⇒ 区间判断永远走不到。
+       **正确做法：先遍历所有条件条目，命中就返回；没有命中的条件条目之后，
+       才考虑「无条件条目」作为兜底。** 两个 pass。 */
+  }
+  /* pass 2：没有任何条件条目命中 ⇒ 退回「非条件条目」（保持旧行为，不静默禁用） */
+  for(const rec of hit){
+    const t=rec.type;
+    if(t!==11 && t!==9 && t!==1) return rec;
+  }
+  return null;   /* ★ 有条件条目但全不匹配，且无兜底 ⇒ 不该播（真源语义） */
 }
 /* ---------- 动画状态机真源（anim_state.json，2026-11-02）----------
    由 scripts/extract_anim_state.py 从 **AnimatorController** 解析出来，含：
@@ -4750,11 +4828,40 @@ async function renderLive2D(s, sk){
         const idx=ACTION_MAP&&ACTION_MAP[sk.key];
         const out=[];
         for(const k of Object.keys(idx||{})){
-          const r=idx[k];
-          if(r.relation) out.push({draw:k, type:r.type, param:r.param,
-            map:r.relation.map||null, xy:r.relation.xy||null});
+          /* ⚠️ 2026-11-04：`idx[k]` 可能是**数组**（同一 draw 多条条目，见建表处注释）*/
+          const vs=Array.isArray(idx[k])?(idx[k]||[]):[idx[k]];
+          for(const r of vs){
+            if(!r) continue;
+            if(r.relation) out.push({draw:k, type:r.type, param:r.param,
+              map:r.relation.map||null, xy:r.relation.xy||null});
+          }
         }
         return out;
+      };
+      /* ★ 2026-11-04 新增验收出口：直接读 `actionFor` 的区间选择结果。
+         为什么需要它：参数敏感机制的判据是「同一 draw、不同参数 ⇒ 不同 action」，
+         而走点击路径验会被几何命中/坐标换算干扰（实测落到 `wrap-center`，命中错区）。
+         ⇒ 直接读产品自己的 `actionFor` 才能验准（与 §27 同源规则一致：探针不许复算）。
+         返回：`{action, type, num}` 或 `null`（= 所有区间都不匹配，不该播）。 */
+      window.__l2ActionFor=(drawName)=>{
+        try{
+          const r=actionFor(sk.key, drawName);
+          if(!r) return null;
+          return {action:r.action||null, type:r.type, num:r.num,
+                  parameter:r.parameter||r.param||null};
+        }catch(e){ return {__err:String(e).slice(0,80)}; }
+      };
+      /* 同上：返回该 draw 在 ACTION_MAP 里的**全部候选**（数组长度 >1 说明是真源多条）*/
+      window.__l2ActionCands=(drawName)=>{
+        try{
+          const idx=ACTION_MAP&&ACTION_MAP[sk.key];
+          if(!idx) return [];
+          const hit=idx[String(drawName||'').toLowerCase()];
+          if(!hit) return [];
+          const vs=Array.isArray(hit)?hit:[hit];
+          return vs.map(r=>({action:r.action||null, type:r.type, num:r.num,
+                             parameter:r.parameter||r.param||null}));
+        }catch(e){ return []; }
       };
     }catch(e){}
     /* ---------- 触发门控（ship_l2d 的 `action_trigger_active.enable/ignore`，2026-11-02）----------
@@ -4829,6 +4936,161 @@ async function renderLive2D(s, sk){
         say((am.action||'')+'（被 react_condition 拦下：当前待机不在允许集合）');
         return false;
       }
+      /* ═══ 2026-11-04 补三类「参数状态决定播哪个动作」的真源机制（§232）═══
+
+         ## 用户的原话
+         > 「某些动作会因为输入时的参数不同而播有差异的动画」
+
+         ## 这是**设计机制**，不是 bug。真源在 `live2ddrag.lua` 的 `updateTrigger` 分派。
+
+         ## 三个缺失的 type（此前完全没实现）
+
+         ### type=11 `DRAG_CLICK_RANGE`（`live2ddrag.lua:1028-1044`，29 条）
+         ```lua
+         elseif slot1 == DRAG_CLICK_RANGE then
+             if slot0:checkClickAction() then
+                 slot0:onEventCallback(EVENT_GET_PARAMETER, {
+                     name = actionTrigger.parameter and actionTrigger.parameter or parameterName
+                 }, function (cur)
+                     if uv1[1] <= cur and cur < uv1[2] then     -- ★ 参数落在区间才播
+                         onEventCallback(EVENT_ACTION_APPLY, ...)
+                     end
+                 end)
+             end
+         ```
+         ⇒ **同一个区，参数在 `[range[0], range[1])` 内才播对应动作；
+            不在区间 ⇒ 什么都不播。** 这就是「输入参数不同 ⇒ 结果不同」。
+
+         ### type=9 `DRAG_CLICK_PARAMETER`（`live2ddrag.lua:1119-1136`，12 条）
+         ```lua
+         elseif slot1 == DRAG_CLICK_PARAMETER then
+             if slot0:checkClickAction() then
+                 onEventCallback(EVENT_GET_PARAMETER, {name = actionTrigger.parameter}, function (cur)
+                     if math.abs(uv0 - cur) <= 0.05 then        -- ★ 接近期望值才播
+                         onEventCallback(EVENT_ACTION_APPLY, ...)
+                     end
+                 end)
+             end
+         ```
+         ⇒ 参数与配置值差 `<= 0.05` 才播。
+
+         ### type=1 `DRAG_TIME_ACTION`（`live2ddrag.lua:1006-1021`，74 条）
+         ```lua
+         elseif slot1 == DRAG_TIME_ACTION then
+             if slot0._active then
+                 if slot4 and math.abs(parameterValue - slot4) < math.abs(slot4) * 0.25 then
+                     triggerActionTime = triggerActionTime + Time.deltaTime    -- ★ 累计
+                     if slot3 < triggerActionTime and not l2dIsPlaying then
+                         onEventCallback(EVENT_ACTION_APPLY, ...)
+                     end
+                 end
+             end
+         ```
+         ⇒ 参数在 `num` 的 **25% 容差**内、且**持续按住 `time` 秒**才播。
+         ⚠️ 这条需要 `_active`（按住）状态，只在拖动路径可触发；点击路径下 `_active` 已为 false
+            ⇒ 这里**按点击时那一刻的参数值做一次性判定**（近似真源的「持续」语义，
+            缺的是「按住时长」那一段——它需要 pointerdown 到 pointerup 的持续状态）。
+
+         ## 另外补 `type=10` 的 `parameter_range`（4 条）
+         `live2ddrag.lua:1147-1159`：`parameter_range = [参数名, [lo, hi]]`，
+         参数落在区间才播 `trigger_name` 指定的动作。
+
+         ## 判据（能证伪）
+         · 参数不在区间的点击 ⇒ **不播**（`say()` 要说明原因）
+         · 参数在区间的点击 ⇒ **播**
+         · 两者必须能被区分出来，否则等于没实现 */
+      try{
+        const _getParam=(pname)=>{
+          if(!pname) return null;
+          try{
+            const i=core.getParameterIndex(String(pname));
+            if(i<0) return null;
+            return +core.getParameterValueByIndex(i);
+          }catch(e){ return null; }
+        };
+        /* type=11：参数落在 num 数组区间才播
+           ⚠️ 真源 `live2ddrag.lua:1029-1037`：
+              `slot7 = slot4`，而 `slot4 = actionTrigger.num`（1000-1004 行）
+              ⇒ **区间就是 `num` 数组 `[lo, hi)`**，不是 `range`！
+              （`range` 是参数的值域，`num` 才是这条的判定区间）
+           实测数据形态：`{"action":"touch_idle8","num":[5,10],"parameter":"touch_drag13","type":11}` */
+        if(t===11){
+          const pn=am.parameter || am.param || null;
+          const rg=(Array.isArray(am.num)?am.num:(Array.isArray(am.range)?am.range:null));
+          const cur=_getParam(pn);
+          if(cur===null){
+            say((am.action||'')+'（type=11：取不到参数 '+String(pn)+'，不播）');
+            return false;
+          }
+          if(!rg){
+            say((am.action||'')+'（type=11：缺 num 区间，不播）');
+            return false;
+          }
+          const lo=+rg[0], hi=+rg[1];
+          if(lo<=cur && cur<hi){
+            if(am.action && play(am.action)){ sel.value=am.action;
+              say(am.action+'（type=11 参数 '+pn+'='+cur.toFixed(2)+' ∈ ['+lo+','+hi+')）');
+              return true; }
+            return false;
+          }
+          say((am.action||'')+'（type=11 参数 '+pn+'='+cur.toFixed(2)+' ∉ ['+lo+','+hi+')，不播）');
+          return false;
+        }
+        /* type=9：参数与 am.num 差 <= 0.05 才播 */
+        if(t===9){
+          const pn=am.parameter || am.param || null;
+          const want=(typeof am.num==='number')?am.num:null;
+          const cur=_getParam(pn);
+          if(cur===null || want===null){
+            say((am.action||'')+'（type=9：缺参数或目标值，不播）');
+            return false;
+          }
+          if(Math.abs(cur-want)<=0.05){
+            if(am.action && play(am.action)){ sel.value=am.action;
+              say(am.action+'（type=9 参数 '+pn+'='+cur.toFixed(2)+' ≈ '+want+'）');
+              return true; }
+            return false;
+          }
+          say((am.action||'')+'（type=9 参数 '+pn+'='+cur.toFixed(2)+' 偏离 '+want+' >0.05，不播）');
+          return false;
+        }
+        /* type=1：参数在 num 的 25% 容差内才播（真源还要持续 time 秒，点击路径下近似为一次性判定） */
+        if(t===1){
+          const pn=am.param || am.parameter || null;
+          const want=(typeof am.num==='number')?am.num:null;
+          const cur=_getParam(pn);
+          if(cur===null || want===null){
+            say((am.action||'')+'（type=1：缺参数或 num，不播）');
+            return false;
+          }
+          const tol=Math.abs(want)*0.25;
+          if(Math.abs(cur-want)<tol){
+            if(am.action && play(am.action)){ sel.value=am.action;
+              say(am.action+'（type=1 参数 '+pn+'='+cur.toFixed(2)+' 近 '+want+' ±'+tol.toFixed(2)+'）');
+              return true; }
+            return false;
+          }
+          say((am.action||'')+'（type=1 参数 '+pn+'='+cur.toFixed(2)+' 偏离 '+want+' 超过 ±'+tol.toFixed(2)+'，不播）');
+          return false;
+        }
+        /* type=10 的 parameter_range：参数落在区间才播 trigger_name 动作 */
+        if(t===10 && am.parameter_range){
+          const ppr=am.parameter_range;
+          if(Array.isArray(ppr) && ppr.length>=2 && Array.isArray(ppr[1])){
+            const pn=ppr[0], lo=+ppr[1][0], hi=+ppr[1][1];
+            const cur=_getParam(pn);
+            if(cur===null || !(lo<=cur && cur<hi) || !am.action){
+              say((am.action||'')+'（type=10 参数 '+pn+' 不在 ['+lo+','+hi+')，不播）');
+              return false;
+            }
+            /* 落在区间 ⇒ 继续走下面的常规播放（概率分支已在前面处理，这里直接播） */
+            if(play(am.action)){ sel.value=am.action;
+              say(am.action+'（type=10 参数 '+pn+'='+cur.toFixed(2)+' ∈ ['+lo+','+hi+')）');
+              return true; }
+            return false;
+          }
+        }
+      }catch(e){ say('参数敏感判定异常: '+String(e).slice(0,60)); return false; }
       // 3 = 按下播时间轴：按 action_list 的 time 依次播
       if(t===3 && Array.isArray(am.action_list) && am.action_list.length){
         const list=am.action_list;        list.forEach((a,i)=>{

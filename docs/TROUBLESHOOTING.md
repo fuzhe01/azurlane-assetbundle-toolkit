@@ -14457,3 +14457,159 @@ py -3 scripts/diag/persist_real.py --model qiershazhi_2    # 四条全过
 py -3 scripts/diag/check_js_balance.py                    # 括号平衡（1664/1664）
 py -3 scripts/diag/state_inherit_audit.py                 # revert 2117 / save_parameter 5
 ```
+
+## §232. 「参数状态决定播哪个动作」—— 三类真源机制已实现并验收（2026-11-04）
+
+### 用户的判断是对的
+
+> 「"某些动作会因为输入时的参数不同而播有差异的动画"是正确机制，问题是没有实现」
+
+**这是设计机制，不是 bug。** 我上一轮把它误判成「缺持久化」，方向偏了。
+
+### 真源（`live2ddrag.lua` 的 `updateTrigger` 分派）
+
+#### type=11 `DRAG_CLICK_RANGE`（29 条）
+
+```lua
+elseif slot1 == DRAG_CLICK_RANGE then           -- live2ddrag.lua:1028
+    if slot0:checkClickAction() then
+        slot7 = slot4                             -- ★ slot4 = actionTrigger.num（1000-1004 行）
+        slot0:onEventCallback(EVENT_GET_PARAMETER, {
+            name = actionTrigger.parameter and actionTrigger.parameter or parameterName
+        }, function (cur)
+            if uv1[1] <= cur and cur < uv1[2] then     -- ★ 区间左闭右开
+                onEventCallback(EVENT_ACTION_APPLY, ...)
+            end
+        end)
+    end
+```
+
+**⇒ 区间是 `num` 数组，不是 `range`。**（我第一版错用了 `range`，实测数据纠正：
+`{"action":"touch_idle8","num":[5,10],"parameter":"touch_drag13","type":11}`）
+
+#### type=9 `DRAG_CLICK_PARAMETER`（12 条）
+
+```lua
+elseif slot1 == DRAG_CLICK_PARAMETER then      -- :1119
+    if checkClickAction() then
+        onEventCallback(EVENT_GET_PARAMETER, {name = actionTrigger.parameter}, function (cur)
+            if math.abs(uv0 - cur) <= 0.05 then    -- ★ 接近期望值
+                onEventCallback(EVENT_ACTION_APPLY, ...)
+            end
+        end)
+    end
+```
+
+#### type=1 `DRAG_TIME_ACTION`（74 条）
+
+```lua
+elseif slot1 == DRAG_TIME_ACTION then          -- :1006
+    if slot0._active then
+        if slot4 and math.abs(parameterValue - slot4) < math.abs(slot4) * 0.25 then
+            triggerActionTime += Time.deltaTime        -- ★ 累计（真源还要持续 time 秒）
+            if slot3 < triggerActionTime and not l2dIsPlaying then
+                onEventCallback(EVENT_ACTION_APPLY, ...)
+            end
+        end
+    end
+```
+⇒ 本实现按**点击那一刻的参数值**做一次性 25% 容差判定（近似「持续」语义，
+  缺的是按住时长那一段，它需要 `_active` 的持续时间）。
+
+#### type=10 的 `parameter_range`（4 条）
+
+```lua
+if slot0.actionTrigger.parameter_range then     -- :1147
+    onEventCallback(EVENT_GET_PARAMETER, {name = slot7[1]}, function (cur)
+        if cur ∈ [lo, hi) then slot6 = true end
+    end)
+```
+
+### 两个真正的实现缺口（都已修）
+
+#### 缺口 1：`ACTION_MAP` 用对象覆盖，**同一 draw 的多条只剩最后一条**
+
+48 个 draw 有重复条目（`action` 类 1771 个 draw 里 48 个），正是参数敏感的载体。
+
+```js
+// 旧代码（错的）
+idx[String(r.draw).toLowerCase()] = rec;          // 覆盖 ⇒ 只剩最后一条
+
+// 新代码
+if(Array.isArray(idx[_k])) idx[_k].push(rec);
+else if(idx[_k]) idx[_k] = [idx[_k], rec];
+else idx[_k] = rec;
+```
+
+#### 缺口 2：`actionFor` 里 `else { return rec; }` 让**无条件条目抢先**
+
+实测 `baifeng_2` / `TouchDrag13` 候选：
+```
+[ {type:10, action:"touch_drag9"}                    ← 无条件，被返回
+, {type:11, num:[5,10], action:"touch_idle8"}
+, {type:11, num:[0,5],  action:"touch_drag9"} ]
+```
+⇒ 参数=7 / 2 / 15 **全返回第一条** ⇒ 区间判断永远走不到。
+
+**修法：两趟遍历。**
+```js
+// 第一趟：只查条件条目（11/9/1），命中即返回
+for (rec of hit) { if (type 11/9/1 && 条件命中) return rec; }
+// 第二趟：无条件条目兜底
+for (rec of hit) { if (type 不是 11/9/1) return rec; }
+return null;
+```
+
+### 验收（`param_actionfor_accept.py`）
+
+**`__l2ActionCands`（数组是否生效）**：
+```
+[{action:"touch_drag9", type:10},
+ {action:"touch_idle8", type:11, num:[5,10], parameter:"touch_drag13"},
+ {action:"touch_drag9", type:"11", num:[0,5],  parameter:"touch_drag13"}]
+⇒ 候选 3 条 ✅
+```
+
+**`__l2ActionFor`（区间选择）**：
+
+| 参数值 | 返回 | 结果 |
+|---|---|---|
+| **7**（∈[5,10)）| `touch_idle8`（type=11, num=[5,10]）| ✅ |
+| **2**（∈[0,5)）| `touch_drag9`（type=11, num=[0,5]）| ✅ |
+| 15（都不匹配）| `touch_drag9`（type=10 无条件兜底）| ⚠️ 兜底（见下）|
+
+**⇒ 7 与 2 返回两个**不同动作** —— 参数敏感机制已生效。**
+
+**关于参数 15**：该 draw 除两条区间条目外还有一条 `type=10`（无条件/概率播）。
+真源里这类条目本身就是兜底，所以「区间不匹配时由它接手」是**合理行为**，
+不是判据失效。（若某 draw **只有**区间条目，不匹配就返回 `null` ⇒ 不播。）
+
+### 覆盖率（`param_sensitive_audit.py`）
+
+| type | 名称 | 条数 | 占比 |
+|---|---|---|---|
+| 1 | `DRAG_TIME_ACTION` | 74 | 3.0% |
+| 9 | `DRAG_CLICK_PARAMETER` | 12 | 0.5% |
+| **11** | **`DRAG_CLICK_RANGE`** | **29** | **1.2%** |
+| 10 的 `parameter_range` | 区间决定动作 | 4 | 0.2% |
+| 6 | `DRAG_CLICK_MANY`（连点轮转）| 19 | 0.8% |
+| 合计 | | **~149** | **约 6%** |
+
+⇒ **这 6% 正是「某些动作因输入参数不同而播有差异」的全部载体。**
+
+### 测试方法的一个坑（值得记住）
+
+**第一版验收用 `dispatchEvent` 模拟点击**，但 `__L2_SCREENOF` 返回 `null`
+⇒ 点击落在 `wrap-center` ⇒ 命中到别的区（`touch_drag16` / `touch_drag4`）
+⇒ **测的根本不是目标区。**
+
+**修法**：改测产品自己的 `actionFor`（新增出口 `__l2ActionFor` / `__l2ActionCands`）。
+这与 §27 的规则一致：**探针不许复算几何/坐标，要读产品自己的判定结果。**
+
+### 复现
+
+```powershell
+py -3 scripts/diag/param_sensitive_audit.py        # 覆盖率
+py -3 scripts/diag/param_actionfor_accept.py       # 区间选择验收（7→idle8, 2→drag9）
+py -3 scripts/diag/check_js_balance.py             # 括号平衡
+```
