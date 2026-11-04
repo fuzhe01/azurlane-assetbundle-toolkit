@@ -15340,3 +15340,145 @@ py -3 scripts/diag/gate_via_play.py --model adaerbote_3 --act touch_idle3   # �
 py -3 scripts/diag/gate_dbg_read.py --model adaerbote_3                     # 读诊断出口
 py -3 scripts/diag/wf16_regression.py --skip hit_verify                     # 回归
 ```
+
+## §238. 全局机制复核：34 个字段的「导出去向 × 前端读取 × 标级可信度」（2026-11-04）
+
+> 用户要求：「先做全局机制复核」——不是继续追低覆盖率项，而是**先确认标 DONE 的是否真的对**。
+
+### 复核方法
+
+三层核对：
+1. **导出去向**：源表字段 → `build_ship_l2d_map.py` 输出成什么（含扁平化重命名）
+2. **前端读取**：按关键字搜 `gallery_src/index.html` 的**代码行**（跳过纯注释行）
+3. **标级可信度**：把 ① ② 与我在矩阵里标的 DONE/PARTIAL/MISSING 对照
+
+### 关键：字段被**扁平化重命名**了，不能直接对名字
+
+```
+action_trigger.action         → at.action / action
+action_trigger.num            → num
+action_trigger_active.enable  → enable
+action_trigger_active.ignore  → ignore
+draw_able_name                → draw
+parameter                     → param
+react_condition               → react              ← 关键：不叫 react_condition
+relation_parameter            → relation (map/xy/delayed)
+listener_data                 → state_sets         ← 关键：不叫 listener_data
+```
+⇒ 直接对比字段名会得出「源表有但导出没有」的**假结论**（我第一版就这样，报了
+  `react_condition ⚠️ 标 DONE 但导出里没有` —— 其实它导出成了 `react`，实测 **有**）。
+
+### 复核结果
+
+| 结论 | 项 |
+|---|---|
+| ✅ 标 DONE 且**导出+读取都对** | 20 个字段中的多数 |
+| ✅ 标 DONE 但需按重命名核对 | `react_condition → react`（已核，**导出正常**）|
+| ⚠️ 导出里存在但**前端 0 次读取** | `revert_action_index` / `revert_idle_index` / `start_value` / `trigger_index` / `param_was_action` |
+| ⚠️ 真丢弃 | `save_parameter` / `offset_circle` / `shop_action` / `gyro*` / `listener_data(部分)` |
+| ✅ MISSING 里其实**部分已导** | `revert_action_index` / `revert_idle_index` **导出里有，只是前端没读** |
+
+**⇒ 这修正了矩阵的一个判断错误**：
+`revert_action_index` / `revert_idle_index` 我标了 `❌ MISSING` + 「(真丢弃)」，
+**实际是「已导出、前端未消费」** —— 两个阶段的缺口不同，处置方式也不同
+（前者要改导出脚本，后者只需改前端）。
+
+### `listener_data` 的深查（本轮最实质的发现）
+
+#### 现象
+
+```
+源表 listener_data 非空                      60
+满足导出条件（change 非空 + parameter 有效）   59
+按 model 级覆盖比对：已覆盖 50 / 缺口 9
+```
+
+#### 9 条缺口分两类
+
+**① 7 条：`change` 里 `acts` 是数字，被导出逻辑过滤**
+
+```json
+{"change": [[2, [1], 0]], "type": 3}
+```
+源数据里 `acts` 元素类型分布：**`int` 7 处 / `str` 163 处**。
+
+导出逻辑（`build_ship_l2d_map.py:207-209`）：
+```python
+for a in acts:
+    if isinstance(a, str):       # ★ 只收字符串 ⇒ 那 7 处 digit 全丢
+        sets[a] = val
+```
+
+⇒ **这 7 条生成了空 `sets`，因此 `state_sets` 没落盘。**
+
+**语义待定**：`change` 的格式是 `[mode, [目标名...], 值]`（真源 `live2ddrag.lua:137-163`）：
+```lua
+slot16 = slot15[1]        -- mode
+slot18 = slot15[3]        -- value
+if table.contains(slot15[2], slot10) then
+    if slot16 == uv0 then slot20 = parameterTargetValue + slot18   -- 累加
+    elseif slot16 == uv1 then slot20 = slot18                       -- 覆盖
+```
+`slot15[2]` 应当是**目标名列表**。但 `[2, [1], 0]` 的 `[1]` 是数字
+⇒ **它不是动作名，而是某种索引**（可能是 `actionListIndex` 或待机号）。
+本轮**未定位**其确切语义（`uv0` 在本文件是 `{DRAG_DOWN_ACTION}` 数组，与 mode 判定无关）。
+
+⇒ **处置：先不动导出逻辑，记为「7 条语义未定的已知缺口」**，
+   避免按猜测改造成新错误（这与 §235 第 2 条同源：判据要能表达意图，不能一刀切）。
+
+**② 2 条：模型键大小写不一致**
+
+```
+model=yuekechengII_3   （源表 painting 带大写 II）
+map 键=yuekechengii_3  （build() 用 key.lower() 落地）
+```
+⇒ **源表名与 map 键大小写不同**，按原文名查会找不到。
+但实际 `state_sets` **存在**（`kind=type7` 那条），只是我第一版用
+`(model, draw, param)` 三元组比对，被 `param=null` 那条掩盖了。
+
+⇒ **这也是我的比对口径错误，不是产品缺陷。**
+
+### 我在这轮犯的两次比对口径错误
+
+| # | 错误 | 真相 |
+|---|---|---|
+| 1 | 直接对比字段名 ⇒ 报「`react_condition` 导出了但没有」 | 它导出成 **`react`**，实测**有** |
+| 2 | 用 `(model, draw, param)` 三元组比对 ⇒ 报「17 条导出时被丢」 | 同一源行**导出成多条**（`param=null` 那条掩盖了真数据）⇒ 实际缺 9 条 |
+
+⇒ **教训：跨层比对（源表→导出→前端）必须先建字段/键的映射表**，
+   否则「名字不同」会被读成「数据缺失」。这与 §235 第 1 条（改探针出口=改合同）同族。
+
+### 复核的净产出
+
+**修正矩阵 2 处**：
+```
+revert_action_index   ❌ MISSING(真丢弃)  →  ⚠️ 已导出但前端未读
+revert_idle_index     ❌ MISSING(真丢弃)  →  ⚠️ 已导出但前端未读
+```
+
+**确认导出里 5 个字段前端 0 次读取**（未来要么接，要么从产物里删以减少体积）：
+```
+param_was_action / revert_action_index / revert_idle_index / start_value / trigger_index
+```
+
+**记录 7 条语义未定的缺口**（`listener_data` 的 `acts` 为数字）。
+
+### 为什么这轮**不动手改**
+
+用户的核心要求是「避免为覆盖率而改」。本轮复核的结论恰恰是：
+- 剩 9 条缺口里 7 条**语义未定**、2 条是**我的比对口径错**
+- 矩阵里 5 个 MISSING/PARTIAL 项的**真实缺口比标的小**（有的是「已导出未消费」）
+
+⇒ **继续按覆盖率排序去改，改的是假需求。**
+   应先把「已导出未消费」的那批（`revert_*`）接上，因为**数据已经在产物里**，
+   成本最低、无导出风险。
+
+### 复现
+
+```powershell
+py -3 scripts/diag/mechanism_review.py        # 34 字段 × 导出去向 × 前端读取
+py -3 scripts/diag/listener_export_gap.py     # listener_data 缺口初查
+py -3 scripts/diag/listener_change_dump.py    # 17 条 change 原文
+py -3 scripts/diag/listener_gap_fixed.py      # 修正口径后的 9 条归类
+py -3 scripts/diag/mechanism_matrix.py        # 矩阵
+```
