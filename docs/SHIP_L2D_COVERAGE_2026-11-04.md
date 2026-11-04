@@ -125,3 +125,44 @@ D:\Azur Lane Assets\files\AssetBundles\sharecfgdata\
 
 **判据**：任何「覆盖率 / 缺失率」的分母，必须来自**游戏侧的外键声明**
 （`ship_skin_template.ship_l2d_id`），不能来自我们自己的资产目录清单。
+
+---
+
+## 九、补齐路径：五条路已全部走死（2026-11-04 终局核查）
+
+| # | 路线 | 判据 | 结果 |
+|---|---|---|---|
+| 1 | `sharecfgdata/` 里有这张表 | 列目录：32 个文件 | ❌ 没有 `ship_l2d`（有 `ship_skin_template`） |
+| 2 | 藏在其它 AssetBundle 里 | `find_ship_l2d_bundle.py` 扫 **37754 个包**，搜 `action_trigger_active` / `draw_able_name` | ❌ **0 命中** |
+| 3 | 由 il2cpp 代码内嵌 | md 字符串池搜 `ship_l2d` / `ShipL2D` / `action_trigger_active` / `draw_able_name` | ❌ 全部 `rel=None` |
+| 4 | `ship_skin_template` 里已内联 | 列该表 62 个字段 | ❌ 只有 `ship_l2d_id` 外键，无互动配置本体 |
+| 5 | 某个 `live2d_offset*` 字段是旁路 | A 类（有配置）vs B 类（缺口）字段结构对比 | ❌ 结构完全相同，只是缺行 |
+
+⇒ **`ship_l2d` 是纯数据表，不在客户端资产里，也不在代码里。**
+
+`tools/sharecfg_re/README.md` 提到 `Resources/` 里有 **`Newtonsoft.Json`** 与 **`I18N.CJK`** 资源
+—— 说明该表是**JSON 明文**由 Newtonsoft 反序列化。这与「表不在本地」吻合：
+服务端下发，客户端只负责解析。
+
+复现：
+```powershell
+py -3 scripts/diag/coverage_verdict.py        # 一次跑完上面五条核查
+py -3 scripts/diag/find_ship_l2d_bundle.py --all-dirs   # 全盘 37754 包（约 5 分钟）
+```
+
+## 十、22 个缺口的处置：不投入修复
+
+| 路线 | 可行性 | 说明 |
+|---|---|---|
+| **A 等社区快照更新** | 高 | 唯一无需额外技能。需定期重拉 azdata |
+| **B 从游戏客户端抓** | 中 | 需运行游戏 + 抓包（该表在登录/图鉴界面会被请求） |
+| **C 手工补 22 个** | 低 | 需逐区试，违背「真源驱动」原则 |
+
+**结论：记为 `KNOWN_GAP`，不修。**
+
+**影响面**：这 22 个模型的 **Live2D 动画可以正常播放**（`l2d_animations` 字段完整），
+只是**「点哪里播什么」这层互动配置缺失**。用户点这些模型时，动作栏能选、能播，
+但点了身体不会触发对应互动。
+
+这不是 bug，是已知数据缺口。闸门应判 `KNOWN_GAP` 而非红。
+
