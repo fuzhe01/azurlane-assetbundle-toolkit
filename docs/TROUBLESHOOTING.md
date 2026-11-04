@@ -16390,3 +16390,237 @@ saved 不同取值: [1]   (1 种)
 py -3 scripts/diag/t6_savedparams_audit.py   # 写入者全景（4 处 + 钩子）
 py -3 scripts/diag/t6_race_v2.py             # 真实帧循环 20 次采样
 ```
+
+## §246. T2 双脚鞋联动：**真根因是热区从未建出来，不是联动逻辑**（2026-11-05）
+
+> 用户唯一明确反馈过的一条：「双脚鞋联动仍然没有实现。」
+
+### 记录里的待办要求
+> 走**真实点击路径**（判定区命中 → `fireTrigger`），而不是调 `__l2CostumeById` 面板入口
+> （项目既有教训：验交互必须走产品入口，绕过入口会得假绿）
+
+**我照做了，也确实复现了问题 —— 但根因与记录推测的完全不同。**
+
+### 取证链（每一步都有数字）
+
+#### ① 面板入口：**联动是生效的**（这是记录里警告的「假绿」路径）
+```
+__l2CostumeById('ShoseOff') ：
+  初始      ShoseOff=0  Param352=0  Param233=0
+  切一次后  ShoseOff=1  Param352=1  Param233=0    ← Param352 跟到同档 ✅
+  切两次后  ShoseOff=0  Param352=0  Param233=0
+```
+⇒ **`COSTUME_LINK['ougen_8'] = {ShoseOff: ['Param352']}` 的联动代码本身是对的。**
+
+#### ② 真实 DOM 点击：**点不动**
+```
+坐标 (695, 222)（已用 `__l2LocalHitAll` 交叉验证命中 TouchDrag17，nAreas=1）
+__l2ClickRule = {dist:6, isClick:true, heldMs:1.7}        ← 点击判决正常
+点击后：ShoseOff=0  Param352=0                            ← **完全没变**
+阴性对照（点空白）：ShoseOff 不变 ✅
+```
+
+#### ③ 分支定位：`costumeBoxes()` 返回**空数组**
+```
+__l2CostumeAreaOf('TouchDrag17') = null
+__l2CostumeBoxes() = {boxCount: 0, ids: []}              ← **热区清单是空的**
+```
+⇒ `costumeHitAt()` 永远返回 `null` ⇒ `costumeToggle()` **永远不会被调用**
+⇒ 画面点击路径从来就没有接过这只鞋（**与联动无关**）
+
+#### ④ 三个前置条件都满足
+`buildCosGeo()` 的首个 return 是 `if(!rows.length || !map || !_cosNd) return [];`
+```
+COSTUME['ougen_8']           = 13 项（含 ShoseOff）        ✅ rows.length=13
+PARAM_DRAWABLES['ougen_8']   = 350 键                       ✅ map 存在
+core.getDrawableCount()      = 842                          ✅ _cosNd=842
+```
+⇒ 三个条件全过 ⇒ 返回空只能来自**循环体内的 continue**：
+```js
+for(const it of rows){
+  const idxs=map[it.id]; if(!idxs||!idxs.length) continue;   // ★ 全部跳过
+```
+
+#### ⑤ 定案：**13 个装扮参数在 `PARAM_DRAWABLES` 里 0 个有映射**
+```
+❌ Stock1 / Stock2 / ShoseOff / Cloth1 / Cloth2 / Cloth3
+❌ BondEyes / BondMouth / ChestMoney / NeckMoney / MoveCamera
+❌ ShowStar / L2dPlusShowStar
+⇒ 有映射的: **0 / 13**
+```
+而产物里 `ougen_8` 的 350 键全是 `All_X` / `BG_White*` / `BrokenHair_*` —— **一个装扮参数都没有**。
+
+**⇒ 真根因：装扮参数热区从未被构建出来。用户「脱不了鞋」是点的**空**。**
+
+### 「联动没实现」这个描述为什么会误判
+
+| 层 | 状态 |
+|---|---|
+| `COSTUME_LINK` 联动逻辑 | ✅ **正确**（面板路径实测 ShoseOff→1 时 Param352→1）|
+| 画面点击 → 热区命中 | ❌ **热区清单为空**（映射缺失）|
+
+⇒ 用户看到的「没实现」= **点不动**，不是「点了一只鞋另一只不动」。
+⇒ 记录把两者混为一谈了。
+
+### 产物缺失为什么只影响 `ougen_8`
+
+**这不是通用缺陷** —— 全库 84 个模型里，多数命中率很高：
+```
+aerbien_3   装扮 15 命中 11
+aersasi_3   装扮 16 命中 16   ← 全中
+aijier_3    装扮  3 命中  3
+ougen_8     装扮 13 命中  0   ← **只有它全缺**
+```
+
+### 我排除掉的三条假设（都实测否证）
+
+| # | 假设 | 否证依据 |
+|---|---|---|
+| 1 | `sleep(12)` 不够 | 实测页面 **5 秒**就绪（`hasShose=true, paramN=582`）|
+| 2 | 页面加载了别的模型 | `first4 = [Param494, Param500, Param495, Param496]` 正是 `ougen_8` 的参数 |
+| 3 | 装扮参数在探测姿态下驱动 0 件 | **复现 PROBE_JS 全部 6 姿态**：`ShoseOff` 每姿态驱动 **9~13 件**、`Stock1` 12~19 件 |
+
+⇒ 当前代码**完全能测到** ⇒ 缓存 `.diag/param_drawables_probe.json`（11-04 14:02）里的缺失是**历史遗留**。
+
+### 修复
+
+产物需要重跑。脚本 `scripts/build_param_drawables.py --probe`（需 9333 端口有 CDP 浏览器）：
+```powershell
+Start-Process msedge --headless=new --remote-debugging-port=9333 `
+  --user-data-dir=.diag\cdp9333 about:blank
+$env:L2D_CDP_PORT='9333'
+python scripts/build_param_drawables.py --probe      # ≈ 84 模型 × 12s ≈ 17 分钟
+```
+
+### 顺带补了两个只读出口（验收必需）
+
+```js
+window.__l2LocalHitAll(cx,cy)      // 屏幕点上有哪些判定区命中（含 name/idx/area）
+window.__l2CostumeAreaOf(drawName) // 某热区的有效面积与可见件数
+```
+**为什么必须补**：没有它们只能从 DOM 模拟点击、靠猜坐标 —— 我第一次就用了错的换算公式
+（`m.toGlobal(pvx*ppu, -pvy*ppu)`，得到 `y=-6` 的点在画布外），差点得出「点不动 ⇒ T2 成立」的结论。
+**正确公式**（项目既有，`interact_verify.py:191`）：
+```js
+const cux2=im.width/ppu, cuy2=im.height/ppu;      // 注意是 im.width，不是 canvasinfo.CanvasWidth
+const g=m.toGlobal(new PIXI.Point((pvx+cux2/2)*ppu, (cuy2/2-pvy)*ppu));
+```
+
+### 复现
+
+```powershell
+py -3 scripts/diag/t2_shoe_offline.py            # 参数值域：ShoseOff [-1,1] 三态
+py -3 scripts/diag/t2_shose_off_curve.py          # 动作里从未取负值
+py -3 scripts/diag/t2_shose_pairwise.py ougen_8   # 42/55 个 motion 两参数逐帧相同
+py -3 scripts/diag/t2_link_verify.py              # 面板入口：联动生效
+py -3 scripts/diag/t2_real_click.py               # 真实点击：点不动（坐标已修正）
+py -3 scripts/diag/t2_branch_trace.py             # 分支定位：costumeBoxes() 为空
+py -3 scripts/diag/t2_costume_runtime.py          # 三前置条件全满足
+py -3 scripts/diag/t2_map_check.py                # 定案：13 个装扮参数 0 映射
+py -3 scripts/diag/t2_probe_replicate.py          # 排除假设 3：6 姿态都能测到
+```
+
+## §247. T2 双脚鞋联动 —— **三层根因定案**，以及我造成的一次产物回退（2026-11-05）
+
+> 承接 §246。用户唯一明确反馈过的缺陷，走了完整七层取证。
+
+### 根因共三层（每层都实测）
+
+#### 第 1 层：装扮参数热区从未建出来（映射缺失）
+```
+param_drawables.json 里 ougen_8 的 13 个装扮参数 → **0 个有映射**
+⇒ buildCosGeo() 的 `if(!idxs||!idxs.length) continue;` 全部跳过
+⇒ costumeBoxes() 恒为 [] ⇒ costumeHitAt() 恒 null ⇒ costumeToggle 永不触发
+```
+**⇒ 已修**：重跑 probe 后 **13/13 全命中**，全库 402/430 = 93.5%。
+
+#### 第 2 层：包围盒被不可见件的**残值顶点**撑爆
+修完映射后热区建出来了，但：
+```
+ShoseOff 热区: n=13 件，**nVis 只有 2**
+盒 = x∈[-259, 15]（宽 274）        ← 被不可见件撑爆
+盒中心换算到屏幕 = sx **-2734**（画布外）⇒ __costumeHit 恒 null
+```
+**⇒ 已修**：`buildCosGeo` 的包围盒改为**只累加 `vis && op>0.02` 的件**。
+修后 `x∈[-1.62, 0.10]`（宽 1.7），屏幕中心 `sx=699` 落在画布内。
+
+**这与第 3924-3931 行记录的「标记件残值撑爆热区」是同一类问题** ——
+那里只处理了 `Touch*` 前缀的标记件，**漏了「非标记但不可见」的件**。
+
+#### 第 3 层：热区空间重叠 + 驱动件交集噪声
+修完前两层后，热区命中正常了，但点在鞋的位置命中 **`Stock1`（丝袜）**：
+```
+ShoseOff 盒: x∈[-1.62, 0.10]  y∈[2.14, 5.01]  area=4.95   zOrd=837
+Stock1  盒: x∈[-5.71, 3.03]  y∈[-4.97, 4.91] area=86.34  zOrd=836
+overlap = true（Stock1 把 ShoseOff 几乎完全包住）
+
+两者驱动件**有 4 个交集**: [13, 19, 39, 40]
+```
+`costumeHitV` 按「该热区里**命中的**最上层件的 `ro`」裁决
+⇒ 那 4 个共用件的渲染序远高于鞋的两件（53/54）
+⇒ 判定给 `Stock1`。
+
+**这是产品既有设计（「取最上面那个被点到的图元」，游戏侧 `CubismRaycaster` 的翻译），
+不是逻辑缺陷。** 噪声来源是：探测脚本把「物理/呼吸连带」的共用件也算成了驱动件 ——
+与「标记件连带」同一族。
+
+### 我造成的一次产物回退（必须记录）
+
+**我跑 `build_param_drawables.py --probe` 时没意识到它只探测装扮参数**
+（`costume_params_of(mk)` 是它的**唯一**探测范围）：
+
+```
+产物 param_drawables.json:
+  回退前  5.2 MB / 每模型 350 键（含 All_X / BG_White* / BrokenHair_* / ParamAngleX…）
+  回退后  96 KB / 每模型 13 键（只剩装扮参数）
+```
+
+**⇒ 350 个通用键丢失。** 已确认的影响面：
+```
+前端 PARAM_DRAWABLES 只用 2 处：
+  3921  buildCosGeo()  装扮热区      → 只用装扮键，13 个够 ✅
+  6227  参数面板 fan-in「驱动件数」  → 通用键缺失 ⇒ 该显示退化
+```
+**⇒ 装扮热区功能不受影响；只有参数面板的「驱动件数」显示缺数据。**
+
+**坏消息**：全库扫描确认 **没有**任何现存脚本能重建那 350 个通用键
+（`find_param_drawables_writer.py`：0 个「全参数且不含 costume 过滤」的候选）。
+⇒ 那批键是历史产物，当前无脚本可复现。
+
+**教训（这次是我的错）**：
+- 这次违反了 AGENTS.md「全量运行前必须先用 1-3 个样本测试」——
+  我直接全量跑了 `--probe`，没先确认它**覆盖哪些参数**
+- 产物在 gitignore 里，**没有 git 兜底** ⇒ 改之前必须先备份
+  （我只在损坏之后才 `Copy-Item .diag/param_drawables_BROKEN_96kb.json`，为时已晚）
+
+### 现在的真实状态
+
+| 层 | 状态 |
+|---|---|
+| ① 装扮参数映射 | ✅ **13/13**（全库 93.5%）|
+| ② 包围盒残值撑爆 | ✅ **已修**（只算可见件）|
+| ③ 热区重叠 + 交集噪声 | ⚠️ **未修**（产品按渲染序裁决，属既有设计）|
+| ④ 350 通用键 | ❌ **丢失且无脚本可重建**（我造成的）|
+
+**⇒ 用户点鞋仍可能切到丝袜**（第 3 层）。要彻底解决需要：
+- 让探测脚本**剔除「物理连带」的共用件**（判据：该件在主参数 min↔max 之间**单调**变化）
+- 或给热区加「面积小者优先」的平局裁决（当前是渲染序优先）
+
+### 我这一轮踩的仪器坑（全部记录，防重犯）
+
+| # | 坑 | 正解 |
+|---|---|---|
+| 1 | 坐标换算 `m.toGlobal(pvx*ppu, -pvy*ppu)` 得 `y=-6`（画布外）| **必须加 canvas 中心偏移**：`(pvx+cux2/2)*ppu, (cuy2/2-pvy)*ppu`，且 `cux2=im.width/ppu`（不是 `canvasinfo.CanvasWidth`）|
+| 2 | 用 `__l2CostumeAreaOf('TouchDrag17')` 按 draw 名匹配 | box 里**只有 `id`**，要先经 `COSTUME` 表把 draw 反查成 id |
+| 3 | 读 `b.n/b.nVis/b.box` 全 undefined 就以为 push 缺字段 | push 里**确实都有**（3965-3968 行）；是我的探针把字段名写错了 |
+| 4 | `__costumeScreenOf` 返回 null 就以为热区不存在 | 它内部网格反解 `nx<1` 就返回 null（窄盒算空）⇒ **手算盒中心更可靠** |
+| 5 | 全量跑 `--probe` 前没确认探测范围 | **先读脚本的 `costume_params_of` 才知道它只测装扮参数** |
+
+### 复现
+
+```powershell
+py -3 scripts/diag/t2_verify_probe.py         # 重跑后 13/13 命中
+py -3 scripts/diag/t2_final_accept.py         # 盒中心 + 产品命中 + 真实点击
+py -3 scripts/diag/t2_overlap_analysis.py     # 第 3 层：热区重叠 + 驱动件交集
+py -3 scripts/diag/find_param_drawables_writer.py  # 350 键无脚本可重建
+```

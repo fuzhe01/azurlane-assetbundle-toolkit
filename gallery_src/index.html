@@ -3934,7 +3934,7 @@ async function renderLive2D(s, sk){
       const out=[];
       for(const it of rows){
         const idxs=map[it.id]; if(!idxs||!idxs.length) continue;   /* 映射为空的参数（如眼睛类）没有热区 */
-        let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9,n=0,zOrd=-1,nVis=0,nMark=0;
+        let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9,n=0,zOrd=-1,nVis=0,nMark=0,nBox=0;
         const parts=[];
         for(const i of idxs){
           if(!(i>=0&&i<_cosNd)) continue;
@@ -3951,12 +3951,30 @@ async function renderLive2D(s, sk){
           for(let k=0;k+1<pos.length;k+=2){
             if(pos[k]<px0)px0=pos[k]; if(pos[k]>px1)px1=pos[k];
             if(pos[k+1]<py0)py0=pos[k+1]; if(pos[k+1]>py1)py1=pos[k+1]; }
-          if(px0<x0)x0=px0; if(px1>x1)x1=px1;
-          if(py0<y0)y0=py0; if(py1>y1)y1=py1;
+          /* 🔴 2026-11-05 修：包围盒**只累加可见且不透明度>2% 的件**。
+             原来无条件下累加 ⇒ 不可见件的**未初始化残值顶点**把盒撑爆。
+             实测（`ougen_8` / `ShoseOff`）：
+               n=13 件但 **nVis 只有 2**，盒却是 x∈[-259, 15]（宽 274），
+               盒中心换算到屏幕是 **sx=-2734（画布外）** ⇒ `__costumeHit` 恒 null
+               ⇒ `costumeToggle` 永不触发 ⇒ **画面点击永远脱不了鞋**。
+             这与本段上方 3924-3931 行记录的「标记件残值撑爆热区」是**同一类问题**，
+             那里只处理了 `Touch*` 前缀的标记件，没处理「非标记但不可见」的件。
+             ⇒ 判据统一为「该件此刻真的在画面上」：`vis && op>0.02`。
+             ⚠️ `parts` 里仍然保留全部件（含不可见），因为 `costumeAreaOf` 用
+                 `p.vis && p.op>0.02` 过滤面积 —— 那部分本来就是对的。
+             若一个可见件都没有（`nVis==0`），下面的 `if(!n) continue` 挡不住（n 已>0），
+             这种热区会拿到退化盒 —— 保持原行为（仍进清单），由 `hidden` 判据让位给判定区。 */
+          if(vis && op>0.02){
+            if(px0<x0)x0=px0; if(px1>x1)x1=px1;
+            if(py0<y0)y0=py0; if(py1>y1)y1=py1;
+            nBox++;
+          }
           if(ord>zOrd) zOrd=ord;
           parts.push({i, ro:ord, op, vis, pos, tris:triOf(i), pb:{x0:px0,y0:py0,x1:px1,y1:py1}});
           n++; }
         if(!n) continue;
+        /* 一个可见件都没有 ⇒ 盒是退化值（x0=1e9…）⇒ 用整模 bounds 兜底，避免 NaN 盒 */
+        if(!nBox){ x0=0; y0=0; x1=1; y1=1; }
         let w=x1-x0, h=y1-y0;
         /* COS_MIN_SIDE 兜底：退化多边形用包围盒 + 扩张边作为 fallback */
         if(w<COS_MIN_SIDE){ const c=(x0+x1)/2; x0=c-COS_MIN_SIDE/2; x1=c+COS_MIN_SIDE/2; w=COS_MIN_SIDE; }
@@ -6310,6 +6328,35 @@ async function renderLive2D(s, sk){
     const localHitAll=(cx,cy)=>{ const r=wrap.getBoundingClientRect();
       const lp=mdl.toLocal(new PIXI.Point(cx-r.left, cy-r.top));
       const pv=P2V(lp.x/ppu, lp.y/ppu); return hitAll(pv.x, pv.y); };
+    /* ★ 2026-11-05 验收出口（只读）：暴露「点击裁决」的两个输入量。
+       为什么需要：T2（双脚鞋联动）记录「用户反馈仍未实现」，而面板入口实测是生效的
+       ⇒ 差异只可能在**画面点击**的**面积裁决**（`if(!hidden && cArea<=aMin)`）上。
+       没有这两个出口就只能从 DOM 模拟点击、靠猜坐标，容易得假绿/假红。 */
+    try{
+      window.__l2LocalHitAll=(cx,cy)=>{
+        try{ return (localHitAll(cx,cy)||[]).map(o=>({name:o.name,
+              idx:o.idx, area:o.area, inView:o.inView})); }catch(e){ return null; }
+      };
+      window.__l2CostumeAreaOf=(key)=>{
+        try{
+          const boxes=costumeBoxes?costumeBoxes():[];
+          const k=String(key||'').toLowerCase();
+          /* 🔴 2026-11-05 修正：`costumeBoxes()` 的条目**只有 `id`（参数名）**，
+             没有 `draw` 字段（`buildCosGeo` 的 out.push 里只有 id/label/kind/lo/hi/def/n/nVis/...）。
+             原写法 `o.draw||o.id` 对 `TouchDrag17` 这种 draw 名能匹配到 `o.draw=undefined`
+             ⇒ 落到 `o.id` 比较 ⇒ 永远不等 ⇒ 返回 null（假阴性）。
+             ⇒ 现在**两种键都支持**：先按 id 直查，再经 `COSTUME` 表把 draw 名反查成 id。 */
+          let b=boxes.find(o=>String(o.id||'').toLowerCase()===k);
+          if(!b){
+            const rows=(COSTUME&&COSTUME[sk.key])||[];
+            const hit=rows.find(r=>String(r.draw||'').toLowerCase()===k);
+            if(hit) b=boxes.find(o=>String(o.id||'').toLowerCase()===String(hit.id).toLowerCase());
+          }
+          if(!b) return null;
+          return {id:b.id, area:costumeAreaOf(b), nVis:b.nVis, n:b.n};
+        }catch(e){ return null; }
+      };
+    }catch(e){}
     /* 拖拽区→动作组的编号映射（点击路径仍在用：点 TouchDragN 补区时找同名 touch_drag 组）。
        拖动方向没分组时按编号轮转到现有的 touch_drag1..N，避免有区点不出动作。 */
     const dragGroupOf=n=>{ if(groups.includes(n)) return n;
