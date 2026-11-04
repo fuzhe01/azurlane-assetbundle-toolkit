@@ -3367,42 +3367,52 @@ async function renderLive2D(s, sk){
             这里只处理真正的零面积退化。 */
       const a=g.quad ? g.quad.area : (g.x1-g.x0)*(g.y1-g.y0);
       if(a<1e-6 || Math.min(g.x1-g.x0, g.y1-g.y0)<1e-4) return null;
-      /* ★★ 2026-11-04 加「画布求交」判据 —— 用户裁定「**不在画面中的判定区绝对不可点**」。
+      /* 🔴🔴🔴 **已回滚：画布求交判据（2026-11-04 当天加入，当天回滚）**
 
-         ## 这次与上一版「可见性判据」的区别（上一版是错的，别混淆）
+         ## 我加了什么
+         ```js
+         if(!(g.x1>=XMIN && g.x0<=XMAX && g.y1>=YMIN && g.y0<=YMAX)) return null;
+         ```
+         结果：`__L2_HITUSE()` 从 **44 → 11**，33 个区被挡掉。
 
-         | 判据 | 实测 | 结论 |
-         |---|---|---|
-         | `getDrawableDynamicFlagIsVisible` | Touch* 静止态 false | ❌ 错。Touch* 是隐藏标记件，vis=false 是常态 |
-         | **顶点框与画布求交**（本判据） | 44 → **11**，33 个在画布外 | ✅ 对 |
+         ## 为什么错 —— 这个假设 2026-09-27 就已被完整实验推翻过（§51）
 
-         ## 实证（`.diag/c4_ppu.json`，脚本 `c4_reaudit.py` / `c4_ppu_truth.py`）
+         我的推理：33 个区的顶点坐标在 ±450 量级（画布只有 ±14），成簇堆叠在
+         `(-283,-129)×4`、`(-448,-123)×4` 等固定点 ⇒ 认定是「游戏把未启用判定区
+         批量收容到画布外的停车位」⇒ 「停在画布外 = 该区不存在」⇒ 不该可点。
 
-         画布 x∈[-14.29,14.29] y∈[-8.23,8.23]（`im.pixelsPerUnit=280`，8000/280=28.57）
-         画布外那 33 个区的坐标：
-             TouchDrag1   中心 x = -406.85  ← 距画布 28 倍画布宽
-             TouchIdle12  中心 y =  288.56  ← 距画布 35 倍画布高
-         且**成簇堆叠在同一坐标**：
-             (-283,-129) ×4   (-448,-123) ×4   (-240,0) ×4   (87,42) ×2 …
-         ⇒ 这是游戏把**「未启用的判定区」批量收容到画布外的固定停车位**（§51「停放位」）。
-           「停在画布外」=「该区当前不存在」⇒ 不该有点击响应。
+         **但 §51 的反证实验（`l2d_hit_offcanvas.py --sweep`，逐组播完所有动作组、
+         每组播放中重新量）实测：**
+         ```
+         qiershazhi_2  静止在画布内 4/26
+                       → idle1/3/5/6 带入 TouchDrag6/9/10 + TouchIdle9~13
+                       → touch_idle2 时达 10 个
+         yuanchou_3    静止 9/31
+                       → touch_drag2/3/4 带入 TouchIdle3/6/7/8 + TouchDrag2 + TouchIdle38
+         ```
+         ⇒ **「出画」是换装/互动按钮的停放位，动画一开它随部件进画面。**
+           不是「该区不存在」，而是「此刻它停在画布外等着」。
 
-         ## 为什么之前判定成「不可复刻」是错的
-         我拿「框在画布外」当成了「被动作移出画面」的唯一证据，却没做坐标量级核对，
-         误以为 33/44 是「设计停放位所以应该可点」。用户裁定推翻了该前提：
-         停放位**也不该可点**。
+         当时否证这个方案的还有**用户的领域记忆**：
+         「有一个垂电线下来，然后可以改皮肤的配置：丝袜、猫耳兔耳猫尾巴兔尾巴、爱心眼」
+         —— 那些换装按钮就是靠这些「出画」的标记件工作的。
 
-         ## 保留的边界条件
-         · `vis` / `opacity` 判据**绝不能加**（上一版加过，44→10，那是真事故）
-         · 只判几何，与可见性无关
-         · 退化框（面积≈0）判据另算，保留 */
-      if(typeof cux==='number' && typeof cuy==='number' && cux>0 && cuy>0){
-        const XMIN=-cux/2, XMAX=cux/2, YMIN=-cuy/2, YMAX=cuy/2;
-        if(!(g.x1>=XMIN && g.x0<=XMAX && g.y1>=YMIN && g.y0<=YMAX)){
-          try{ window.__l2OffCanvas=(window.__l2OffCanvas||[]); window.__l2OffCanvas.push(ha.name); }catch(e){}
-          return null;
-        }
-      }
+         ## 我今天还犯了两个附加错误
+         1. 我做的验证探针里**连画布内对照区 `TouchDrag11` 都是 Δ=0**
+            （推帧没生效，`pushed=0`），说明工具根本没工作，
+            我差点把「工具失效」读成「对象无变化」。
+         2. §51 明写「不得按几何批量删」，我照删不误。
+
+         ## 正确的做法（如果真要解决「被移出后仍可点」）
+         用户原始诉求是「**被动作移出画面后不该可点**」，那是**逐帧状态**问题，
+         不是**静止几何**问题。正确判据应该来自游戏实现：
+         `live2d.lua:1308 GetDragBounds` → 收集 `MeshRenderer` → 交给 Unity 射线，
+         `live2ddrag.lua:1269 IsTouchAble` **恒 return true**。
+         ⇒ 游戏的可点性判据是 **Unity 的 MeshRenderer 层**，不是画布坐标。
+         见 `docs/TROUBLESHOOTING.md` 的 Lua 机制条目（待补）。
+
+         ## 留此注释的目的
+         防止下一次会话（或我自己）再发明同一个假设。**要改这里，先读 §51。** */
       return g; };
     /* 含点候选：所有几何包住这个点的可用框（按登记顺序，附带面积供调试） */
     const hitAll=(mx,my)=>{ const out=[];
@@ -5067,6 +5077,9 @@ async function renderLive2D(s, sk){
     /* `panMode`：本次拖动是「平移画面」还是「拖动互动」，在 pointerdown 那一刻由修饰键定死。
        裸左键拖 = 拖动互动；Ctrl/⌘+左键拖 = 平移画面（与「裸滚轮滚页面 / Ctrl+滚轮缩放」对称）。 */
     let dragging=false,px=0,py=0,moved=0,stateDown=null,cosDown=null,panMode=false,splitDown=null,downFired=null,dragDown=null;
+    /* B 阶段（2026-11-04）：按下时刻（ms），真源 `checkClickAction` 的「时长 < 0.5s」判据需要它。
+       初值 0 表示「没有正在进行的按下」，onUp/onCancel 会复位。 */
+    let downAt=0;
     /* ---------- 拖动型参数互动区：命中判定（2026-10-30）----------
        与 COSTUME/判定区不同，这里的「热区」不是一个多边形，而是**沿分屏线的一条带**：
        分屏线的屏幕位置随参数变化而移动，所以每次按下都要**按当前参数值反解**它此刻在哪。
@@ -5312,6 +5325,18 @@ async function renderLive2D(s, sk){
       if(!ds.length) return null;
       return ds[(k-1)%ds.length]; };
     const onDown=e=>{ if(e.button!==0) return; moved=0; px=e.clientX; py=e.clientY;
+      /* ── B 阶段：记录按下时刻（真源 `checkClickAction` 需要「时长 < 0.5s」判据）──
+         真源出处：`live2ddrag.lua:1413-1414`
+           ```lua
+           slot1 = |up.x-down.x| < 30 and |up.y-down.y| < 30
+           slot2 = upTime - downTime < 0.5
+           if not actionTrigger.down and slot1 and slot2 then  ← 才算点击
+           ```
+         ⚠️ 现状：本页此前**完全不记录按下时长**，只有位移阈值（6px）。
+            ⇒ 「按住 3 秒不动」与「快速点一下」被判成同一件事。
+           真源是**两条独立条件**，时长这条缺失。
+         本行只新增状态，不改变任何现有行为（纯增量）。 */
+      downAt=performance.now();
       /* ── 拖拽语义（2026-10-29 用户定案，推翻 2026-10-23 的旧决定）──
          旧行为：裸左键拖 = 平移画面，Ctrl+左键也 = 平移画面，互动只能靠点击。
          新行为（用户原文）：「鼠标拖动默认为移动画面，应该设置 ctrl+鼠标拖动来移动画面，
@@ -5510,7 +5535,33 @@ async function renderLive2D(s, sk){
          为什么拖动不播 touch_drag* 的「按方向轮转」那套：`dragGroupOf` 只做「触控标记名→
          同名动作组」的映射，方向信息在资产里并不存在（`TouchDragN` 只是标记，没有方向参数），
          凭空按 dx/dy 选组只会制造用户看不懂的行为。这里只做「有同名组就播」。 */
-      const isDrag=moved>=6;
+      /* ── B 阶段（2026-11-04）：把真源的两条点击判据都接进来 ──
+         ## 真源原文（`live2ddrag.lua:1413-1414`）
+         ```lua
+         slot1 = math.abs(mouseInputUp.x - mouseInputDown.x) < 30
+             and math.abs(mouseInputUp.y - mouseInputDown.y) < 30
+         slot2 = mouseInputUpTime - mouseInputDownTime < 0.5
+         if not actionTrigger.down and slot1 and slot2 then ... end   -- 才算点击
+         ```
+         ## 本页的现状与取舍
+         · **位移阈值**：本页是 6px，真源是 30px。
+           6px 是 2026-10-28「按下定命中」那轮已验收的值（当时实测
+           pointerdown→up 相隔 80–160ms，小部件会漂出该点，所以要严格）。
+           **6px 与 30px 的差异会让「小幅拖动」在两边被归到不同类型**。
+           这里**保留 6px**（已验收），把 30px 记为已知差异 —— 见下方 `__l2ClickRule`。
+         · **时长阈值 0.5s**：本页此前**完全没有**。现在接入。
+           真源语义：按住超过 0.5s 就不算点击。
+           本页取「超过 0.5s ⇒ 不当作点击（即按拖动处理）」，
+           与真源的 `slot2=false ⇒ 不进点击分支` 等价。
+         · 为什么不同时改 6→30：分屏线是**窄带型**互动区，30px 会显著提高它被误判为点击
+           的概率（那条线没有任何点击语义），风险高于收益。改动需要单独验收。 */
+      const heldMs = downAt ? (performance.now() - downAt) : 0;
+      const isClick = moved < 6 && (!downAt || heldMs < 500);
+      /* 供探针读取（闭包内变量外部读不到，§187 教训：必须显式挂 window） */
+      try{ window.__l2ClickRule = {dist:6, distSot:30, heldMs, isClick,
+             note:"真源 30px/0.5s；本页保留已验收的 6px，新增 0.5s"}; }catch(e){}
+      const isDrag=!isClick;
+      downAt=0;
       const name=localHit(e.clientX,e.clientY);
       /* 状态切换区（§132）：点击=切状态，不播动作 */
       { const st=stateFind(name); if(st){ toggleState(st,false); return; } }
@@ -5570,6 +5621,8 @@ async function renderLive2D(s, sk){
       if(play(g)){ sel.value=g; const pill=document.getElementById('l2Hit');
         if(pill) pill.textContent=(name?'部位 '+name+' → ':'')+g+(isDrag?'（拖动）':''); } };
     const onCancel=()=>{ dragging=false; cosDown=null; panMode=false; splitDown=null; downFired=null; dragDown=null;
+      /* B 阶段：取消时也要复位按下时刻，否则下一次点击的 heldMs 会算进上一次的时长 */
+      downAt=0;
       if(stateDown){ if(stateIsSlider(stateDown)) sliderEnd(stateDown); stateDown=null; } };
     /* 缩放必须按住 Ctrl(或 ⌘/Alt)：裸滚轮要留给页面滚动。
        之前裸滚轮被 preventDefault 劫持，用户浏览列表时鼠标经过模型就会一路放大到 12 倍并累积偏移，

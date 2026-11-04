@@ -12250,3 +12250,65 @@ py -3 scripts/diag/expr_pptr_fullscan.py    # 156/156 ExpressionsList 空，Curr
 py -3 scripts/diag/expr_via_motion.py       # 每条 motion 的表情参数曲线 + 编号无约束力
 py -3 scripts/diag/expr_number_scope.py     # 三条判据汇总
 ```
+
+## §213. B 阶段：点击时长判据（0.5s）接入 — 真源 `live2ddrag.lua`（2026-11-04）
+
+### 真源
+
+`D:\AzurLaneLuaScripts\CN\view\ship\live2ddrag.lua:1413-1414`：
+```lua
+slot1 = math.abs(mouseInputUp.x - mouseInputDown.x) < 30
+    and math.abs(mouseInputUp.y - mouseInputDown.y) < 30
+slot2 = mouseInputUpTime - mouseInputDownTime < 0.5
+
+if not slot0.actionTrigger.down and slot1 and slot2 then   -- ★ 才算点击
+```
+
+⇒ 游戏判定「点击」需要**两条独立条件**：位移 < 30px **且** 时长 < 0.5s。
+
+### 本页现状（改前）
+
+```
+const isDrag = moved >= 6;        ← 只有位移阈值，且是 6px（不是 30px）
+```
+**完全没有记录按下时长** ⇒ 「按住 3 秒不动」与「快速点一下」被判成同一件事。
+
+### 改动（`gallery_src/index.html`）
+
+1. 新增 `downAt`（按下时刻 ms），`onDown` 记录、`onUp`/`onCancel` 复位
+2. 点击判据改为：`isClick = moved < 6 && (!downAt || heldMs < 500)`
+3. 新增探针出口 `window.__l2ClickRule`（闭包内变量外部读不到，§187 教训）
+
+### 验收（`b_accept_click_timeout.py`，四点全过）
+
+| 测试 | heldMs | isClick | 期望 | 结果 |
+|---|---|---|---|---|
+| 快速点 50ms | 64.8 | true | true | ✅ |
+| 长按 600ms | 619.2 | false | false | ✅ |
+| 边界 450ms(<500) | 470.6 | true | true | ✅ |
+| 边界 550ms(>500) | 577.7 | false | false | ✅ |
+
+### 为什么没同时把 6px 改成 30px
+
+**风险高于收益**，理由有二：
+1. **6px 是 2026-10-28 已验收的值** —— 当时实测 `pointerdown→up` 相隔 80–160ms，
+   `ougen_8` 鞋的可见件面积仅 6.47（V 空间），idle 的呼吸+物理足以把它挪出该屏幕点。
+   严格阈值是为了配合「按下定命中、抬起执行」这套已验收的机制。
+2. **分屏线是窄带型互动区**（`splitHitAt`），30px 会显著提高它被误判为点击的概率，
+   而那条线**没有任何点击语义** ⇒ 会把拖动整条吞掉。
+
+⇒ 6px → 30px 单独作为下一步，需用户确认后再改。
+
+### 验收脚本的坑（值得记）
+
+第一次跑验收时「快速点」返回 `missing`（`__l2ClickRule` 没更新）。原因是
+`onUp` 里 `if(downFired){...return}` 分支先返回了 —— **`down:1` 的区按下即播**，
+这是产品的真实行为，不是 bug。
+⇒ 验收脚本必须每轮先做一次**预热点击**，让状态机进入稳定态再测。
+（已写进 `b_accept_click_timeout.py` 注释）
+
+### 与 §212 / §51 的关系
+
+- §51：那些「出画」的区是换装按钮停放位，**动画一开随部件进画面**，不得按几何删
+- §212：Live2D 表情走 motion 参数曲线，不需要 `.exp3`
+- 本节：**点击的时间语义**来自 Lua 业务层，此前完全缺失

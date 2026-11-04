@@ -73,6 +73,7 @@
 | `CubismExpressionController` / `CubismFadeController` / `CubismMaskController` | `ExpressionsList` / `CubismFadeMotionList` / `_maskTexture` | 156 / 156 / 259 模型 | ⚠️ **资产里没有载荷**：PPtr 全为 `{m_FileID:0, m_PathID:0}` 空引用，且 bundle 内无任何 `*List`/ScriptableObject 对象 ⇒ web 端无法还原，闸门放行 |
 | `ship_skin_expression_ex.json`（**配置表**） | 带条件的表情序列（`[[1100,"3||4"]]`） | 385 键 | ✅ 已定位，待接 |
 | `AssetBundles/paintingface/`（**Unity 源包**） | **表情贴图**（Texture2D 名 = 纯数字编号 "1".."N"） | **2261 bundle / 13959 张** | ✅ `extract_paintingface.py` → `Output/Paintingface/` |
+| **`live2ddrag.lua`**（游戏 Lua 业务层） | 判定区的全部行为：点击/拖拽/参数/冷却/门控 | **1547 行** | ✅ 已读（`lua_mechanism_extract.py`） |
 | **motion 内表情参数**（真源，替代 `.exp3`） | `ParamEyeSmile / ParamMouthForm / ParamBrow*` 的曲线 | **263/264 模型**（99.6%） | ✅ 已在 `motion3.json` 里（`expr_number_scope.py`） |
 | `ship_skin_expression.json`（**配置表，非 bundle**） | **表情真源**：什么状态用第几号表情 | **1965 键 / 199 个模型命中** | ✅ 已定位，待接（`D:\AzurLaneData\CN\ShareCfg\`） |
 | `CubismParameter` / `CubismPart` / `CubismDrawable` / `CubismRenderer` | 容器类，**真名挂在 GameObject 上**（组件自身 `m_Name` 为空） | — | ✅ |
