@@ -15639,3 +15639,152 @@ py -3 scripts/diag/revert_override_src.py shengluyisi_5 ParamLegLStretch   # 覆
 py -3 scripts/diag/runtime_update_order.py                        # ★ 运行时更新顺序（根因）
 py -3 scripts/diag/revert_idle_accept4.py --model shengluyisi_5   # 验收（commit 瞬间采样）
 ```
+
+## §240. `action_trigger` 16 种 type 全景：接 `type=13`，**诚实回滚 `type=4`**（2026-11-04）
+
+> 用户要求「继续矩阵剩余项（`action_trigger` 的 16 种 type 分派）」。
+
+### 全景表（真源 `live2d.lua:31-46` 常量 + 实测条数）
+
+| type | 名称 | 条数 | 前端 |
+|---|---|---|---|
+| 1 | `DRAG_TIME_ACTION` | 74 | ✅ L5215 |
+| 2 | `DRAG_CLICK_ACTION` | **1915** | ✅ 兜底分支（有 `action` 就播）+ `kind=circle` 238 条 |
+| 3 | `DRAG_DOWN_ACTION` | 11 | ✅ L5252 |
+| 4 | `DRAG_RELATION_XY` | 8 | ❌ **接不了**（见下）|
+| 5 | `DRAG_RELATION_IDLE` | 1 | ⚠️ 未接（1 条）|
+| 6 | `DRAG_CLICK_MANY` | 19 | ✅ `fireClickMany` |
+| 7 | `DRAG_LISTENER_EVENT` | 31 | ❌ **接不了**（无线索）|
+| 8 | `DRAG_DOWN_TOUCH` | 1 | ⚠️ 未接（1 条）|
+| 9 | `DRAG_CLICK_PARAMETER` | 12 | ✅ L5197 |
+| 10 | `DRAG_ANIMATION_PLAY` | 18 | ✅ L5234+L5263 |
+| 11 | `DRAG_CLICK_RANGE` | 29 | ✅ L5174 |
+| 12 | `DRAG_EXTEND_ACTION_RULE` | 10 | ❌ **接不了**（无行为）|
+| **13** | **`DRAG_WITH_PARAMETER_MOVE`** | **7** | ✅ **本轮接入** |
+| 14 | `DRAG_MOVE_DOWN_UP` | **0** | — 无数据 |
+| 15 | `DRAG_GAME_XIAQI` | 9 | ⚠️ 小游戏专用（画廊无场景）|
+| 16 | `DRAG_GAME_XIAQI_RESULT` | 2 | ⚠️ 同上 |
+
+**统计**：有 `action_trigger` 2147 条 / 无 358 条。
+**type=2 拆解**：1915 条里 **1637 有 `action`（兜底分支已播）**、278 无 `action`（全带 `circle`）。
+
+### ✅ 本轮接入：`type=13 DRAG_WITH_PARAMETER_MOVE`（7 条）
+
+真源（`live2ddrag.lua:1179-1206`）：
+```lua
+elseif slot1 == DRAG_WITH_PARAMETER_MOVE then
+    if not slot0.l2dIsPlaying then
+        slot5 = |parameterValue - slot4|      -- slot4 = actionTrigger.num
+        slot6 = |slot4| * 0.1                 -- 10% 容差
+        if slot4 and slot5 <= slot6 and not parameterMoveTrigger then
+            parameterMoveTrigger = true
+            onEventCallback(EVENT_ACTION_APPLY)      -- ★ 播 action
+        else
+            if parameterMoveTrigger then
+                parameterMoveTrigger = false
+                setParameterValue(startValue); setTargetValue(startValue)   -- 复位
+```
+
+**数据**（7/7 `parameter`+`rate`，6/7 有 `num`+`action`）：
+```json
+{"action":"touch_idle4","num":1,"parameter":"touch_drag4","rate":0.4,"type":13}
+```
+
+**实现**：点击那一刻判 `|cur - num| <= |num|*0.1` ⇒ 播 `action`；否则不播并提示偏离量。
+
+**验收（`type13_accept3.py`，双向）**：
+| 断言 | 结果 |
+|---|---|
+| N1 参数 = `num`（容差内）| `fire=True`，提示「接近 1」✅ |
+| N2 参数 = `lo`（远离）| `fire=False`，提示「偏离 1 超过 ±0.10」✅ |
+| N3 有区分力 | ✅ |
+
+### ❌ 回滚：`type=4 DRAG_RELATION_XY`（8 条）—— 接了但**必须撤**
+
+**我先实现了它，验收时发现整段判定形同不存在，追根因后决定撤回。**
+
+#### 根因链（三层）
+
+**① `offsetDragX/Y` 在画廊里取不到**
+
+真源（`:699`）：
+```lua
+slot0.offsetDragX = slot0.offsetDragTargetX + (slot2.x - slot0.mouseInputDown.x) / slot0.offsetX
+```
+⇒ 它是「**按住**时的鼠标位移量 ÷ `offset_x`」，只在「按下并移动」过程中存在。
+画廊交互是**点击**（按下→立即抬起），位移恒 0 ⇒ 判定永不成立。
+
+**② 实测该 draw 没有对应 drag 行**
+
+`fengyun_4` / `TouchDrag3` 对应 `{"action":["touch_drag3","touch_drag4"],"num":[21,25],"time":0.3}`，
+但**没有 `kind='drag'` 行** ⇒ 我拿「本区两个 drag 参数」当等价量是**猜的**，与真源不是同一个量。
+
+**③ 最严重：`catch(e){}` 静默吞掉了 ReferenceError**
+
+```js
+const v0=_getParam(...)     // _getParam 内部用 core
+```
+而 **`core` 在 `fireTrigger` 作用域里不存在**（只定义在 3319~3542 的几个局部块）。
+⇒ 抛 `ReferenceError` ⇒ `catch(e){}` **静默吞掉** ⇒ 落到最后的兜底分支
+⇒ `play(am.action)` 照样返回 `true` ⇒ **表现为「永远播」**，比不接更糟。
+
+**⇒ 撤回整段，记入已知缺口。**
+
+### 静默 `catch` 是本轮最有价值的教训
+
+同一个坑在 `type=13` 的实现里**也踩了一次**（同样用了 `_getParam`）：
+
+```
+修前：N1 到位 → true，N2 远离 → **true**   ← 判定形同不存在
+修后：N1 到位 → true，N2 远离 → false      ← 判定生效
+```
+
+**⇒ 定一条规则：新增判定分支里的 `catch` 一律不许空吞，必须 `say(...)` 暴露错误。**
+错误被吞 = 缺陷伪装成「功能正常」，而验收看到 `ok=true` 会以为通过。
+
+这与 §237「探针绕过产品入口 = 假阴性」同族：**静默让缺陷失去观测渠道。**
+
+### ❌ 另外两个「接不了」的裁定（不是覆盖率问题）
+
+**`type=7 DRAG_LISTENER_EVENT`（31 条）**
+```lua
+elseif slot1 == DRAG_LISTENER_EVENT then
+    if slot0._listenerTrigger then EVENT_ACTION_APPLY end
+```
+⇒ 行为完全取决于 `_listenerTrigger` 这个**运行时标志**（由 `onListenerTrigger()` 收到监听事件时置位）。
+数据里**只有 `{type:7}` 一个字段**（31/31 实测），前端也没有「监听事件总线」
+⇒ **无线索，无数据可依**。
+
+**`type=12 DRAG_EXTEND_ACTION_RULE`（10 条）**
+```lua
+elseif slot1 == DRAG_EXTEND_ACTION_RULE then
+    if not slot0.extendActionFlag then slot0.extendActionFlag = true end
+```
+⇒ **只置一个标志位，不播动作、不改参数**；而唯一读它的 `checkActionInExtendFlag`
+已证明是**死代码**（`if not false then return` 永远提前返回）
+⇒ **接了也没有任何可见效果。**
+
+### 新增探针出口
+
+```js
+window.__l2FireTrigger(name)   // 调 fireTrigger 全链路（产品点击判定入口）
+window.__l2FireDbg             // {name, t, amType, act, num, prm, ok, pill}
+```
+⚠️ `__l2FireTrigger` 之所以必要：`__l2ActionFor` 读的是 `actionFor`（选动作层），
+**type=13 的判定写在 `fireTrigger` 里，不是同一函数** —— 上一版拿它测出现「到位/远离都播」的假结果。
+
+### 复现
+
+```powershell
+py -3 scripts/diag/trigger_type_matrix.py        # 16 种 type 全景
+py -3 scripts/diag/unimpl_type_feasibility.py    # 未接 type 的字段完整度
+py -3 scripts/diag/param_set_diag.py             # 参数设值为何被钳制（值域陷阱）
+py -3 scripts/diag/type13_accept3.py             # type=13 双向验收
+py -3 scripts/diag/fire_dbg_read.py              # __l2FireDbg 诊断
+```
+
+### 值域陷阱（一个容易重复踩的仪器错误）
+
+`touch_drag4` 值域 `[-1, 1]`，我一开始设 `5` 做「远离」测试，
+`core.setParameterValueById` 内部钳成 `1`（上限）⇒ 实际喂的是 `num` 本身 ⇒ 当然还是播。
+**⇒ 双向测试的「远离值」必须先查 `getParameterMinimumValue/MaximumValue`，只在值域内取。**
