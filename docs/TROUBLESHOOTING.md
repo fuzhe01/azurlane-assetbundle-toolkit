@@ -13369,3 +13369,455 @@ py -3 scripts/diag/ab_accept_realtime_vis.py --model ougen_8
 py -3 scripts/diag/a1_list_10.py          # 看静止态那 10 个的明细
 py -3 scripts/deploy_gallery.py --check    # 部署一致性
 ```
+
+## §223. 参数机制的真相：**两阶段收集 + BlendToValue**，不是「谁最后写谁赢」（2026-11-04）
+
+### 用户判断准确：「参数保留」是错的
+
+> 「参数保留机制依旧不对（只是我们单方面命名为参数保留），可能有其它机制干扰，
+>  也许是之前的某些设置出的问题」
+
+**实测确认**：`gallery_src/index.html` 里 `blendMode` 出现 **0 次**，
+`BlendToValue` 出现 **0 次**，`override` 出现 **0 次**。
+
+⇒ **我们完全没用真源的叠加语义，所有参数都按「直接赋值」处理。**
+
+### 真源：完整数据流（逐层反汇编）
+
+#### ① `Live2dChar.AddParameterValue(string, float, blendMode)`（VA `0x3B83EF9`）
+
+```asm
+call  <Live2dChar.GetCubismParameter>      ; 按名字找 CubismParameter
+call  <Object.op_Equality>                 ; param == null ?
+je    → ret                                ; 找不到就静默返回（不报错）
+```
+⇒ 这个重载只是 **thunk**，取到 param 后转发给 `#2` 重载。
+
+#### ② `Live2dChar.AddParameterValue#2(CubismParameter, float, blendMode)`（VA `0x3B83F87`）
+
+```asm
+mov   rdi, [rbp + 0xb0]        ; _CustomParameterDic (Dictionary<CubismParameter, CustomsParameterData>)
+je    → ret                     ; 字典为空直接返回
+
+call  <Dictionary.ContainsKey>  ; 0x52cb18e
+test  al, al
+je    → 新建分支
+
+; 已存在 ⇒ 直接改
+mov   rax, [rbx]
+movss [rax + 0x10], xmm0       ; data.value = parameterValue
+mov   [rax + 0x14], r14d       ; data.blendMode = blendMode
+
+; 不存在 ⇒ new CustomsParameterData 再 Add
+```
+
+⇒ **`AddParameterValue` 只写一个待处理字典，不立即生效。**
+
+结构（`dump.cs:58504` / `:58593`）：
+```csharp
+private class Live2dChar.CustomsParameterData {   // TypeDefIndex 735
+    float value;                                          // 0x10
+    CubismParameterBlendMode blendMode;                   // 0x14
+}
+private Dictionary<CubismParameter, CustomsParameterData> _CustomParameterDic;  // 0xB0
+```
+
+#### ③ 真正的应用点：`Live2dChar.LateUpdate`（VA `0x3B83A8B` 区域）
+
+```asm
+0x03B83B8B  call <CubismParameterExtensionMethods.BlendToValue>
+```
+⇒ 遍历字典，对每一项调 `BlendToValue(param, mode, value, weight)`。
+**Unity 流水线的最后一步统一应用**，不是谁先写谁赢。
+
+#### ④ `CubismParameterBlendMode`（`dump.cs:1120095`）
+
+```csharp
+public const CubismParameterBlendMode Override = 0;
+public const CubismParameterBlendMode Additive = 1;
+public const CubismParameterBlendMode Multiply = 2;
+```
+
+#### ⑤ `BlendToValue` 的分派（VA `0x59DDEEB`）
+
+```asm
+cmp  ebp, 2              ; mode == Multiply
+je   → MultiplyValueBy
+cmp  ebp, 1              ; mode == Additive
+jne  → Override 分支
+→ AddToValue
+```
+
+#### ⑥ 三个实现（逐指令 + 常量已解）
+
+`AddToValue`（VA `0x59DDDDF`）：
+```asm
+mulss xmm0, [rsp+8]        ; value * weight
+addss xmm0, [rbx+0x2c]     ; + parameter.Value（CubismParameter 的 Value 在 0x2C）
+movss [rbx+0x2c], xmm0
+```
+⇒ **`Value = Value + value * weight`**
+
+`MultiplyValueBy`（VA `0x59DDE5D`）：
+```asm
+addss xmm0, [rip-0x47010ec]   ; value + k1
+mulss xmm0, [rsp+8]           ; (value+k1) * weight
+addss xmm0, [rip-0x470123e]   ; + k2
+mulss xmm0, [rbx+0x2c]        ; * Value
+```
+常量从 so 里读出：**`k1 = -1.0`，`k2 = +1.0`**
+⇒ **`Value = Value * ((value - 1.0) * weight + 1.0)`**
+
+`Override`（`0x59DDF7E` 分支）：直接写 `Value = value`。
+
+### 三个关键认知（与我们实现的根本差异）
+
+| # | 游戏 | 我们 |
+|---|---|---|
+| 1 | **两阶段**：`AddParameterValue` 收集 → `LateUpdate` 统一 Blend | 立即 `setParameterValueById` 写入 |
+| 2 | **每帧重建**：字典每帧重新收集，本帧没有来源就不写 | `_savedParameters` 存档 + `paramExec` 优先级表「保留」 |
+| 3 | **`weight` 是插值权重**，不是优先级 | 无 weight 概念，用执行顺序决定结果 |
+
+**⇒ 「参数保留」这个名字本身就是错的描述。**
+   游戏的机制是「**每帧重建参数状态**」：
+   字典每帧清空 → 重新收集 → 统一 Blend。
+   **不是「保留上次的值」，是「本帧没有来源就不动它」。**
+
+### `Multiply` 为什么是 `(value-1)*weight+1` 而不是 `value*weight`
+
+这是**保证 `weight=0` 时是 no-op**：
+```
+weight=0 ⇒ (value-1)*0+1 = 1 ⇒ Value *= 1 ⇒ 不变  ✅
+weight=1 ⇒ (value-1)*1+1 = value ⇒ Value *= value ✅
+```
+⇒ `weight` 是「这个乘算生效了多少比例」的插值因子。
+⇒ 若直接用 `Value *= value*weight`，`weight=0` 会得到 `Value *= 0`（全灭）。**这是设计上的必然。**
+
+### 对我们的意义
+
+**能立即做的**：
+- 判断某个参数写入该用 `Override` / `Additive` / `Multiply` —— 真源数据 `ship_l2d.json` 里有 `mode` 字段
+- 我们的 `setParamSmooth` 应该改成「带 mode 的 Blend」而不是「直接赋值」
+
+**不能立即做的**：
+- `weight` 从哪来（`Live2dDrag` 侧的 `_active` 权重？需继续挖）
+- 字典每帧清空的时机（需读 `LateUpdate` 完整汇编）
+
+### 已知的自造物清理结论（`cleanup_audit.py`）
+
+| 项 | 级别 | 处置 |
+|---|---|---|
+| `pose_keep` | **PROVEN_REDUNDANT** | 已删（A/B/C 对照 B≡C）|
+| `_writeDefaults` | **有 A/B 实测依据** | **不能删**（A/B：不清差 82.20% / 清后差 9.86%）|
+| `paramExec` | INVENTED | **应替换为 mode-based Blend**（本轮发现）|
+| `_savedParameters` | INVENTED | 同上，游戏没有「存档」概念 |
+| `restTick` | INVENTED | 已证的补丁，可删（§呼吸层结论）|
+| `dragGroupOf` | INVENTED | 已记「编号轮转是错的」|
+| `state_set_by_group` | PARTIAL | 仅参考，不参与 pin |
+
+**⇒ 清理不能一刀切：`_writeDefaults` 有量化 A/B 依据，必须留；
+   `paramExec` / `_savedParameters` 是真错，要用 mode-based Blend 替换。**
+
+## §224. `mode` 映射已解：我们错在 7.8% 的行，不是全部（2026-11-04）
+
+### `live2d.lua:85` 就是映射表
+
+```lua
+slot9 = {
+    CubismParameterBlendMode.Override,      -- uv3[1]
+    CubismParameterBlendMode.Additive,      -- uv3[2]
+    CubismParameterBlendMode.Multiply       -- uv3[3]
+}
+```
+
+调用处（`live2d.lua:506` / `:512`）：
+```lua
+liveCom:AddParameterValue(slot9.parameterName, slot9.startValue, uv3[slot9.mode])
+liveCom:AddParameterValue(slot16.name, slot16.start or slot9.startValue or 0,
+                          uv3[slot16.mode or slot7.mode])
+```
+
+**⇒ Lua 数组是 1-based，所以映射是：**
+
+| 真源 `mode` | `uv3[mode]` | 枚举 | 数值 | 语义 |
+|---|---|---|---|---|
+| **1** | `uv3[1]` | **Override** | 0 | `Value = value` |
+| **2** | `uv3[2]` | **Additive** | 1 | `Value = Value + value * weight` |
+| **3** | `uv3[3]` | **Multiply** | 2 | `Value = Value * ((value-1)*weight+1)` |
+
+⚠️ **注意这个错位**：`mode` 是 **1-based**，`CubismParameterBlendMode` 是 **0-based**。
+若不查 Lua 直接按数值对应，`mode=1` 会被当成 `Additive`（1）——**正好错一位**。
+这是很容易踩的坑，记在这里。
+
+### `ship_l2d.json` 的实测分布
+
+```
+mode = 2  →  195 行
+mode = 1  →  2310 行
+合计       →  2505 行（= 全表）
+```
+
+按上表映射：
+```
+mode=1 ⇒ Override  ⇒ 2310 行（92.2%）
+mode=2 ⇒ Additive  ⇒  195 行（ 7.8%）
+mode=3 ⇒ Multiply  ⇒    0 行（真源数据里没有）
+```
+
+### 我们错在哪（精确到行）
+
+**我们的实现把所有参数都按「直接赋值」处理**（`blendMode` 出现 0 次）。
+
+⇒ **2310 行（92.2%）恰好对** —— 因为 `Override` 就是直接赋值。
+⇒ **195 行（7.8%）是错的** —— 它们该做 `Additive`（`Value + value*weight`），
+   我们做成了 `Value = value`。
+
+**⇒ 「参数保留不对」的真实范围是这 195 行，不是全部。**
+
+样例（`mode=2`，应该是 Additive）：
+```
+id=101  ParamELLegR2Z  ← ArtMesh298
+id=102  ParamELLegR3Z  ← ArtMesh297
+id=103  ParamELLegR1Z  ← ArtMesh299
+id=104  BGX
+id=105  BGY
+```
+
+**注意这些是「腿的参数」和「背景位移」**——正是那种「需要叠加而不是覆盖」的量
+（腿的旋转要累加多个驱动的贡献，背景位移要叠加多个来源）。
+
+### 为什么这 195 行用 Override 会出问题
+
+以 `ParamELLegR2Z` 为例：若多个 `Live2dDrag` 都对它贡献（比如「腿跟随鼠标」+「呼吸位移」），
+- `Additive`：两个贡献**相加**，动作自然
+- 我们的 `Override`：**后写的覆盖先写的**，只有一个贡献生效 ⇒ 看起来「某个驱动失效了」
+
+**⇒ 这就是「有其它机制干扰」的机制级解释。**
+
+### 需要继续挖的两点
+
+1. **`weight` 从哪来** —— `BlendToValue` 的第 4 个参数默认 1。
+   `LateUpdate` 调用它时传什么？需读完整汇编。
+2. **字典每帧是否清空** —— 若不清空，「本帧没写」的参数会保持上帧的待处理值，
+   这会影响「参数保留」的语义。需读 `LateUpdate` 的完整流程。
+
+### 实现方案（分两步，风险可控）
+
+**第一步（低风险，只动 195 行）**
+```
+在 paramExec / setParamSmooth 里按真源 mode 分派：
+  mode==1 (Override)     ⇒ setParameterValueById(param, v)              （现状，不变）
+  mode==2 (Additive)     ⇒ setParameterValueById(param, cur + v * weight)
+  mode==3 (Multiply)     ⇒ setParameterValueById(param, cur * ((v-1)*weight + 1))
+weight 暂取 1（与真源默认值一致）
+```
+⇒ 只影响 `mode=2` 的 195 行，`mode=1` 的 2310 行行为**完全不变**。
+⇒ 可做 A/B 对照：改前/改后逐模型像素哈希差，量化影响。
+
+**第二步（需先读 weight 来源）**
+补 `weight` 的真实计算，再谈「每帧重建」的完整语义。
+
+复现：
+```powershell
+py -3 scripts/diag/param_mechanism_compare.py
+py -3 tools/sharecfg_re/08_disasm_method.py "Live2dChar.AddParameterValue#2" --count 300
+py -3 tools/sharecfg_re/08_disasm_method.py "CubismParameterExtensionMethods.BlendToValue" --count 300
+py -3 tools/sharecfg_re/08_disasm_method.py "CubismParameterExtensionMethods.AddToValue" --count 200
+py -3 tools/sharecfg_re/08_disasm_method.py "CubismParameterExtensionMethods.MultiplyValueBy" --count 200
+```
+
+## §225. blendMode 接入：数据链已通，但 `paramExec` 所在代码块**执行不到**（2026-11-04）
+
+### 已完成的部分（有实测证据）
+
+#### ① 真源 `mode` 映射（`live2d.lua:85`）
+
+```lua
+slot9 = {
+    CubismParameterBlendMode.Override,      -- uv3[1]  ← mode=1
+    CubismParameterBlendMode.Additive,      -- uv3[2]  ← mode=2
+    CubismParameterBlendMode.Multiply       -- uv3[3]  ← mode=3
+}
+```
+
+**页面实测**（`blend_probe.py`）：
+```
+__l2ModeToBlend: 1→0(Override) / 2→1(Additive) / 3→2(Multiply)
+                 0→0 / 4→0 / undefined→0 / null→0   ← 缺省一律 Override
+```
+⇒ **映射正确，没有「错一位」的坑。**
+
+#### ② 三个 Blend 语义（反汇编，§223）
+
+```
+Override  Value = value
+Additive  Value = Value + value * weight           (weight 默认 1)
+Multiply  Value = Value * ((value-1)*weight + 1)   ← 保证 weight=0 是 no-op
+```
+**页面实测**（直接写 coreModel）：`Override(1)` → 1.0；再 `Additive(+1)` → 2.0（差 1.0 ✅）
+
+#### ③ 影响面已量化（`mode_impact_static.py`）
+
+`ship_l2d_map.json` 共 2502 条：
+```
+全部条目：  mode=1  2308 / mode=2  194
+circle 类： mode=1   222 / mode=2   16   ← STOGS 只取 circle
+```
+⇒ **改 STOGS 路径只影响 16 条（7 个模型），222 条零变化。**
+⇒ 另有 194 条 `mode=2` 分布在 **drag / action 类**，走另外的路径。
+
+#### ④ 代码已接入三处
+
+| 位置 | 改动 |
+|---|---|
+| `ensureStateToggles`（circle → STOGS） | 每条带 `blend`（`MODE_TO_BLEND(r.mode)`）|
+| `stateApply` 的三处 `paramExec.put` | 传入 `_bl = t.blend` |
+| `onMove` 的 drag 写入点（原 5620） | 按 `c.mode` 分派 Override / Additive / Multiply |
+
+### ⚠️ 未解决：`paramExec` 所在代码块执行不到
+
+**实测事实**（`blend_probe.py`，`gaoxiong_7`）：
+
+| 探针出口 | 定义行 | 实测 |
+|---|---|---|
+| `__l2writeDefaults` | 2172 | ✅ `function` |
+| `__l2CurveSetOf` | 2133 | ✅ `function` |
+| `__L2_HITUSE` | 3518 | ✅ 存在 |
+| `__l2ModelRef` | 2814 | ✅ `function` |
+| **`__l2ModeToBlend`（原 4887）** | 4887 | ❌ **undefined** |
+| **`__l2ExecDump`（原 4890）** | 4890 | ❌ **undefined** |
+
+⇒ **`renderLive2D`（1776 起）在 3518 与 4887 之间提前退出**，导致 `paramExec` 之后的整块
+   （`paramExec` 定义、`stateApply`、`__l2ExecDump`）从未执行。
+
+**已做的规避**：把 `BLEND_*` 与 `MODE_TO_BLEND` 的定义移到 2190-2197（`__l2writeDefaults` 旁边），
+那里**已验证会执行** ⇒ 现在 `__l2ModeToBlend` 可用（实测 ✅）。
+
+**仍未定位**：
+- 提前退出的具体位置（`renderLive2D` 有大量 `try/catch` 会吸收错误）
+- 页面 **无任何报错**（`catch_page_errors.py` 只抓到 favicon 404）
+
+⇒ **这意味着 `paramExec` / `stateApply` 可能一直没在工作**。
+   而这正是「参数机制不对」的**可能根因之一** —— 不是我改错，是那段代码根本没跑。
+
+### 这说明一个重要问题
+
+`paramExec` 是 2026-11-02 引入的「单一参数执行器」，设计注释写了很长的理由。
+**若它从未执行，那么**：
+- 所有「优先级裁决」都没发生
+- `stateApply` 挂在 `beforeModelUpdate` 上也没生效
+- 参数行为完全由**其它散落写入点**决定
+
+**⇒ 必须先确认 `paramExec` 到底有没有在工作，再谈 blend。**
+
+### 下一步（按优先级）
+
+1. **定位 `renderLive2D` 的提前退出点**（在 3518~4887 之间二分打点）
+2. 若 `paramExec` 确实没跑，**先修执行路径**，再验 blend
+3. 若它在跑（只是探针挂载晚了），则当前 blend 接入已完整
+
+复现：
+```powershell
+py -3 scripts/diag/blend_probe.py --model gaoxiong_7
+py -3 scripts/diag/blend_accept.py --model gaoxiong_7
+py -3 scripts/diag/mode_impact_static.py
+py -3 scripts/diag/catch_page_errors.py --model aersasi_2
+```
+
+## §226. 更正 §225：`paramExec`**一直在工作**，是我的探针读错了时机（2026-11-04）
+
+### 我上一步的错误结论
+
+§225 写了「`paramExec` 所在代码块**执行不到**，可能从未运行」。
+**这是错的。** 两个真实原因：
+
+**① 探针读得太早**
+`__l2ExecDump`（4913 行）在页面加载完成后才挂载。我在模型刚就绪（`__l2ModelRef` 可用）时就读了，
+那时 `renderLive2D` 还没执行到 4913。
+
+`bisect_exit.py` 二分验证（22 个探针按定义行逐个测）：
+
+| 定义行 | 探针 | 实测 |
+|---|---|---|
+| 2568 | `__l2CoolBlocked` | function ✅ |
+| 2839 | `__l2ModelRef` | function ✅ |
+| 3543 | `__L2_HITUSE` | function ✅ |
+| 4203 | `__L2_HITSHOW` | function ✅ |
+| 4696 | `__l2RelInfo` | function ✅ |
+| **4913** | **`__l2ExecDump`** | **function ✅** |
+| 5187 | `__l2PartStep` | function ✅ |
+
+⇒ **全部存在，没有提前退出。** §225 的「执行不到」是**探针时机问题**，不是产品缺陷。
+
+**② `stateApply` 的写入被 `inAction` 按设计跳过**
+刚进页面时正在播 `login`（入场动作），`idleSet` 不含它 ⇒ `inAction=true`
+⇒ `P_BASE` / `P_STATE` 的 put **全部跳过**（这是 2026-11-02 就定下的「动作期间让 motion 曲线自由驱动」）
+⇒ `paramExec.cells` 恒空 ⇒ 采样为空。
+
+**在待机态采样就正常了**（`blend_at_idle.py`，强制播 `idle` 组后）：
+```
+{"cg":"idle","n":12,"blends":12,"b0":12,"b1":0,"sample1":[]}
+```
+⇒ **12 条 put 全部带 `blend` 字段**（`blends=12`）。
+⇒ 该模型全是 `Override(0)`（`b0=12`），没有 `mode=2` 项 —— 与 `mode_impact_static.py` 的统计一致。
+
+### blend 接入的最终验收状态
+
+| 项 | 结果 | 证据 |
+|---|---|---|
+| **映射正确** | ✅ | `1→0 / 2→1 / 3→2 / 其他→0`（`blend_probe.py` 实测）|
+| **blend 字段已传** | ✅ | 待机态 12/12 条带 blend（`blend_at_idle.py`）|
+| **Additive 语义** | ✅ | `Override(1)`→1.0，再 `Additive(+1)`→2.0（差 1.0）|
+| **三处接入** | ✅ | `ensureStateToggles` / `stateApply` ×3 / `onMove` drag 写入 |
+| **影响面** | ✅ 已量化 | circle 类 16 条变、222 条不变；drag/action 类另有 194 条 |
+
+### 本轮清理与机制理解的净成果
+
+**① 冗余自造物盘点（`cleanup_audit.py`）**
+
+| 项 | 级别 | 处置 |
+|---|---|---|
+| `pose_keep` | PROVEN_REDUNDANT | 已删（A/B/C 对照 B≡C）|
+| `_writeDefaults` | **有 A/B 实测依据** | **不能删**（不清差 82.20% / 清后差 9.86%）|
+| `dragGroupOf` | INVENTED | 已记「编号轮转是错的」，待评估 |
+| `restTick` | INVENTED | 已证是补丁 |
+| `state_set_by_group` | PARTIAL | 仅参考，不参与 pin |
+| `costumePins` / `COSTUME_LINK` / `STATE_TOGGLES` | PARTIAL | 有真源打底，保留 |
+
+**⚠️ 关键教训**：`_writeDefaults` 看起来像「自造物」，但它有**量化 A/B 证据**（差 82.20% → 9.86%）。
+⇒ **「自造」不等于「可删」**。必须先查它有没有 A/B 实测支撑。
+
+**② 参数机制真相（§223-§224）**
+
+游戏是「**两阶段收集 + BlendToValue**」，不是「谁最后写谁赢」：
+```
+AddParameterValue(name, value, uv3[mode])  → 只写 _CustomParameterDic
+LateUpdate → 遍历字典 → BlendToValue(param, mode, value, weight)
+```
+三个语义：
+```
+Override  Value = value
+Additive  Value = Value + value * weight
+Multiply  Value = Value * ((value-1)*weight + 1)
+```
+
+⇒ **我们错在 7.8%**（`mode=2` 的 194 条该做 Additive，我们做成了覆盖），
+   而 **92.2%**（`mode=1` 的 2308 条）**恰好是对的**（它们本来就是 Override）。
+
+### 仍未做的两件事
+
+1. **`weight` 的真实来源** —— `BlendToValue` 默认 1.0，但 `LateUpdate` 调用时传什么？
+   需读 `LateUpdate` 的完整汇编（`0x3B83A8B` 区域）。
+2. **drag 类 194 条 `mode=2` 的验证** —— 代码已接（`onMove` 按 `c.mode` 分派），
+   但**未做运行时实测**（该路径需要真实拖动，比 STOGS 路径难验）。
+
+### 复现
+
+```powershell
+py -3 scripts/diag/blend_at_idle.py --model ougen_8     # 待机态采样，blends=12/12
+py -3 scripts/diag/bisect_exit.py --model gaoxiong_7    # 22 个探针全在
+py -3 scripts/diag/blend_probe.py --model gaoxiong_7    # 映射 1→0/2→1/3→2
+py -3 scripts/diag/mode_impact_static.py                # 影响面 16 变 / 222 不变
+py -3 scripts/diag/cleanup_audit.py                     # 自造物分级
+py -3 scripts/diag/param_mechanism_compare.py           # 参数机制对照
+```

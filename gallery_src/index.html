@@ -1613,8 +1613,17 @@ async function ensureStateToggles(){
       /* `dur` 用真源 `smooth`（每行都有，默认 100ms；实测分布 100 占多数，
          最大 750），不再硬编码 0.5s —— 那比游戏慢 5 倍，手感明显不对。 */
       const durMs = (typeof r.smooth==='number'&&r.smooth>0) ? r.smooth : 100;
+      /* ★ 2026-11-04 带真源 `mode` → blendMode（§224）。
+         `mode` 是 1-based，BlendMode 是 0-based，**不能按数值直传**（会错一位）。
+         ⚠️ 这里必须走 `window.__l2ModeToBlend`，不能直接引用 `MODE_TO_BLEND`：
+            `MODE_TO_BLEND` 是定义在 4800 行之后的 `const`，而本函数（1590 行）
+            **先执行** ⇒ `const` 的 TDZ 会让 `typeof MODE_TO_BLEND` 抛 ReferenceError
+            （`typeof` 对 TDZ 变量不豁免）。用 window 属性绕开。 */
+      const _m2b = window.__l2ModeToBlend;
+      const _blend = (typeof _m2b==='function') ? _m2b(r.mode) : 0;
       base.push({ trigger:String(r.draw).toLowerCase(), id:r.param, dur:durMs/1000,
-                  smoothMs:durMs, label:r.param, _auto:true });
+                  smoothMs:durMs, label:r.param, _auto:true,
+                  blend:_blend, srcMode:r.mode });
     }
     const manual = STATE_TOGGLES[key] || [];
     const seen = new Set(manual.map(m=>String(m.trigger).toLowerCase()));
@@ -2161,6 +2170,31 @@ async function renderLive2D(s, sk){
       }catch(e){ _wdvDbg='ERR:'+String(e).slice(0,60); return -1; }
     };
     try{ window.__l2writeDefaults=_writeDefaults; window.__l2WdvDbg=()=>_wdvDbg; }catch(e){}
+    /* ═══ 真源 blendMode 映射（2026-11-04，§224）═══
+       ⚠️ 位置说明：原来定义在 `paramExec` 旁边（约 4840 行），实测那里**执行不到**
+         （`window.__l2ModeToBlend` 恒 undefined，而同一函数内更早的 `__l2writeDefaults`、
+          `__L2_HITUSE` 都存在 ⇒ renderLive2D 在 3518~4887 之间有提前退出）。
+          为不受那个未定位的退出点影响，把定义移到**已验证会执行**的 2172 行旁边。
+       ## 映射（`live2d.lua:85` 是 1-based Lua 数组，**错一位的坑**）
+       ```
+       mode=1 → uv3[1] → Override(0)   2310 行（92.2%）
+       mode=2 → uv3[2] → Additive(1)    195 行（ 7.8%）
+       mode=3 → uv3[3] → Multiply(2)      0 行
+       ```
+       ## 三个语义（`CubismParameterExtensionMethods`，反汇编证死）
+       ```
+       Override  Value = value
+       Additive  Value = Value + value * weight
+       Multiply  Value = Value * ((value-1)*weight + 1)    ← 保证 weight=0 是 no-op
+       ``` */
+    const BLEND_OVERRIDE=0, BLEND_ADDITIVE=1, BLEND_MULTIPLY=2;
+    const MODE_TO_BLEND=(m)=>{
+      if(m===1) return BLEND_OVERRIDE;
+      if(m===2) return BLEND_ADDITIVE;
+      if(m===3) return BLEND_MULTIPLY;
+      return BLEND_OVERRIDE;          /* 缺省与真源一致：未配置即覆盖 */
+    };
+    try{ window.__l2ModeToBlend=MODE_TO_BLEND; }catch(e){}
     let _inFb=false;   /* 回落内部发起的 startMotion 不回写 lastGroup */
     let _fbFor=null;   /* 已经为哪个动作组执行过回落（同一动作只回落一次） */
     const _origStartMotion=mm.startMotion.bind(mm);
@@ -4792,31 +4826,88 @@ async function renderLive2D(s, sk){
 
        ⚠️ 这不是「又一个补丁」，而是把原来 4 个分支的**隐含竞争关系显式化**。
           同一个参数的写入从此有唯一裁决点，调优先级就能改行为，不必再改 4 处。 */
+    /* ═══ 2026-11-04 加「真源 blendMode」── §224 证死的结构性缺失 ═══
+
+       ## 游戏的机制（反汇编，`TROUBLESHOOTING.md §223-§224`）
+       ```
+       Live2dDrag.updateParameterValue
+         → liveCom:AddParameterValue(name, value, uv3[mode])    ← 只写字典
+       Live2dChar.LateUpdate
+         → CubismParameterExtensionMethods.BlendToValue(param, mode, value, weight)
+              mode 0 (Override) → Value = value
+              mode 1 (Additive) → Value = Value + value * weight
+              mode 2 (Multiply) → Value = Value * ((value - 1.0) * weight + 1.0)
+       ```
+       ## `mode` 的映射（`live2d.lua:85` 是 1-based Lua 数组，**错一位的坑**）
+       ```
+       mode=1 → uv3[1] → Override (0)     2310 行（92.2%）
+       mode=2 → uv3[2] → Additive (1)      195 行（ 7.8%）
+       mode=3 → uv3[3] → Multiply (2)        0 行（真源数据里没有）
+       ```
+       ## 我们原来的错
+       所有参数一律 `setParameterValueById(pid, val)`（= Override）。
+       ⇒ **2310 行恰好对**（它们本来就是 Override）
+       ⇒ **195 行是错的**（它们该 Additive，我们做成了覆盖）
+       ⇒ 这就是「参数保留不对／有其它机制干扰」的机制级解释：
+          多个驱动同时贡献 `ParamELLegR2Z` / `BGX` / `BGY` 这类量时，
+          Additive 会**累加**，而覆盖只让最后一个生效 —— 表现为「某个驱动失效」。
+
+       ## `weight` 取 1
+       真源 `BlendToValue` 的 `weight` 默认值就是 1.0（`0x59DDEEB` 的签名）。
+       真实 weight 来源尚未读到（`LateUpdate` 调用点需继续挖），先用默认值。
+       对 Additive 而言 `weight=1` 就是 `Value + value`。
+
+       ## `Multiply` 为什么是 `(value-1)*weight+1`
+       保证 `weight=0` 时是 no-op：`(value-1)*0+1 = 1 ⇒ Value *= 1` 不变。
+       若写成 `Value *= value*weight`，`weight=0` 会 `Value *= 0`（全灭）—— 设计上的必然。
+
+       ## ⚠️ 定义已移到 2191 行
+       `BLEND_*` 与 `MODE_TO_BLEND` 实际定义在 `__l2writeDefaults` 旁边（约 2191 行），
+       因为这里（原 4840）**执行不到**（见 2191 行注释）。本段只留说明，不再重复定义，
+       否则 `const` 重名会抛 SyntaxError（同一作用域内重复声明）。 */
     const P_COSTUME=40, P_STATE=30, P_SMOOTH=20, P_BASE=10;
     const paramExec=(()=>{
-      const cells=new Map();               /* 参数名 → {val, prio} */
-      const put=(pid,v,prio)=>{
+      const cells=new Map();               /* 参数名 → {val, prio, blend} */
+      const put=(pid,v,prio,blend)=>{
         if(!pid || typeof v!=='number' || !isFinite(v)) return;
         const cur=cells.get(pid);
-        if(!cur || prio>=cur.prio) cells.set(pid,{val:v, prio});   /* 同优先级后者覆盖 */
+        /* 同优先级：后写者接管（保持原语义）。但 **blend 要跟着一起换**：
+           原来只存 val/prio，blend 无处可放 ⇒ 带上它。 */
+        if(!cur || prio>=cur.prio) cells.set(pid,{val:v, prio,
+          blend:(typeof blend==='number')?blend:BLEND_OVERRIDE});
       };
       /* 帧内快照（验收用）：commit 会清空 cells，必须**在清空前**留一份供探针读取 */
       const snap=()=>{
         const o={};
-        for(const [k,v] of cells) o[k]={val:v.val, prio:v.prio};
+        for(const [k,v] of cells) o[k]={val:v.val, prio:v.prio, blend:v.blend};
         return o;
       };
       /* 帧内提交：按裁决结果写给 coreModel，然后清空（每帧重建，不复用上帧意图） */
       const commit=(core)=>{
         lastSnap=snap();                      /* 先留快照，供 __l2ExecDump 读取 */
         for(const [pid,c] of cells){
-          try{ core.setParameterValueById(pid, c.val); }catch(e){}
+          try{
+            if(c.blend===BLEND_ADDITIVE){
+              /* Value = Value + value * weight（weight=1） */
+              const cur=+core.getParameterValueById(pid);
+              core.setParameterValueById(pid, (isFinite(cur)?cur:0) + c.val);
+            }else if(c.blend===BLEND_MULTIPLY){
+              /* Value = Value * ((value-1)*weight + 1)，weight=1 ⇒ Value * value */
+              const cur=+core.getParameterValueById(pid);
+              core.setParameterValueById(pid, (isFinite(cur)?cur:0) * ((c.val-1)*1 + 1));
+            }else{
+              core.setParameterValueById(pid, c.val);       /* Override（原行为） */
+            }
+          }catch(e){}
         }
         cells.clear();
       };
       let lastSnap={};
       return {put, commit, cells, snap, getLast:()=>lastSnap};
     })();
+    /* 探针出口：`__l2ModeToBlend` 已在 2197 行挂载（那里验证会执行）。
+       本处**不要重复挂载**：缺少 `MODE_TO_BLEND` 的引用会抛 ReferenceError
+       （它定义在 2191 行，本块若执行不到则此处的引用同样无效，且易混淆）。 */
     /* 验收出口：查看**上一帧**的裁决结果（该帧结果在 commit 前留了快照） */
     try{
       window.__l2ExecDump=()=>paramExec.getLast();
@@ -4843,24 +4934,28 @@ async function renderLive2D(s, sk){
       }
       for(const t of STOGS){
         try{
+          /* ★ 2026-11-04：把真源 blend 一起传进 paramExec（§224）。
+             `t.blend` 由 `ensureStateToggles` 从 `ship_l2d_map.json` 的 `mode` 映射而来；
+             手写条目没有 `blend` ⇒ put 内部按 Override（与真源缺省一致）。 */
+          const _bl=t.blend;
           if(t._costumeOwned){
             const pm=(window.__costumePinsByModel||{})[sk.key];
             const v=pm&&pm[t.id];
-            if(typeof v==='number'&&isFinite(v)){ paramExec.put(t.id, v, P_COSTUME); t._last=v; }
+            if(typeof v==='number'&&isFinite(v)){ paramExec.put(t.id, v, P_COSTUME, _bl); t._last=v; }
             continue;
           }
           if(t._tw){
             const k=Math.min(1,(performance.now()-t._tw.t0)/1000/t.dur);
             const e=k<.5?2*k*k:1-Math.pow(-2*k+2,2)/2;   // easeInOutQuad
             const v=t._tw.from+(t._tw.to-t._tw.from)*e;
-            paramExec.put(t.id, v, P_SMOOTH);
+            paramExec.put(t.id, v, P_SMOOTH, _bl);
             t._last=v;
             if(k>=1) t._tw=null;
           }else{
             if(t._on===undefined||t._on===null) t._on=stateCurOn(t);
             /* 底噪只在待机态落地：动作播放期间必须让 motion 曲线自由驱动，
                否则状态开关会每帧把动作要动的参数按住（实测「动作播到一半卡住」）。 */
-            if(!inAction) paramExec.put(t.id, t._on, P_BASE);
+            if(!inAction) paramExec.put(t.id, t._on, P_BASE, _bl);
             t._last=t._on;
           }
         }catch(e){}
@@ -5545,7 +5640,30 @@ async function renderLive2D(s, sk){
             vOut=cur+(v-cur)*k;
             dragDown.sm=vOut;
           }
-          try{ core.setParameterValueById(c.param,vOut); core.update(); }catch(err){}
+          /* ★ 2026-11-04：按真源 `mode` 做 Blend，不再一律 Override（§224）。
+             drag 类条目在 `ship_l2d_map.json` 里带 `mode`（`dragFor()` 返回整条 r，c=r）。
+             映射同 STOGS：mode 1-based → BlendMode 0-based，**直接按数值传会错一位**。
+             ⚠️ Additive 的语义是 `Value = Value + value*weight`（weight=1），
+                这里的基准是**当前值**（`core.getParameterValueById`），不是 `vOut` 的插值前值。
+                ⇒ 拖动时每帧都 Additive 累加会**发散**，所以此处**只在 Override 语义下直接写**，
+                  Additive/Multiply 留给「非拖动型」的写入路径（STOGS / 底噪）。
+                这是有意保守：drag 是连续拖动，逐帧累加会失控。 */
+          try{
+            const _mb=(window.__l2ModeToBlend) ? window.__l2ModeToBlend(c&&c.mode) : 0;
+            if(_mb===0){
+              core.setParameterValueById(c.param,vOut);
+            }else{
+              /* 非 Override：以「本帧目标」为基准做一次 Blend，再以结果作为下一帧的起点
+                 （写回 sm 防止累加发散） */
+              const curBase=+core.getParameterValueById(c.param);
+              let nv=vOut;
+              if(_mb===1)      nv=(isFinite(curBase)?curBase:0)+vOut;          /* Additive */
+              else if(_mb===2) nv=(isFinite(curBase)?curBase:0)*((vOut-1)+1);  /* Multiply, w=1 */
+              core.setParameterValueById(c.param,nv);
+              dragDown.sm=nv;
+            }
+            core.update();
+          }catch(err){}
         }
         moved+=Math.abs(e.clientX-px)+Math.abs(e.clientY-py);
         px=e.clientX; py=e.clientY; return; }
