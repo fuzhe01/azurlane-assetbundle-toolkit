@@ -17074,3 +17074,234 @@ ougen_8: TouchDrag17@2884, TouchDrag1@1743, TouchDrag15@8463, TouchDrag16@11164
 | **T1 / 「播放时参数回默认」** | ❌ **未碰，需新取证** |
 | 350 通用键 | ❌ **我造成的，且无脚本可重建** |
 
+## §252. 三问核查 + T1 的**真源机制已找到**（`_parameterUpdateFlag`）（2026-11-05）
+
+### 问 1：你浏览的 8777 是不是本仓库最新版本？—— **是，已核对**
+
+```
+http://127.0.0.1:8777/gallery_v2/index.html
+  服务版      539113 字节  md5 d7cdd90992092627
+  运行目录    539113 字节  md5 d7cdd90992092627
+  源码正本    539113 字节  md5 d7cdd90992092627
+⇒ 三处完全一致，且含今天全部改动（hitarea_order / loadRaycastOrder / prio / __l2TwDbg 都在）
+
+产物也逐个比对一致：
+  ship_l2d_map.json     1053KB 相同
+  param_drawables.json    94KB 相同
+  hitarea_order.json      82KB 相同
+  costume_params.json     55KB 相同
+```
+
+**⇒ 你看到的就是最新版。**
+
+### 问 2：「参数面板驱动件数显示退化」—— **你看不到是对的，我那句说错了**
+
+我上轮说「只有参数面板的『驱动件数』显示会退化」。
+**核实后：界面上根本不显示这个数。** `PARAM_DRAWABLES` 在 `index.html` 只有两处用途：
+
+```
+3921/3974  buildCosGeo()         装扮热区几何（已改为用 Touch* 标记件，不再依赖它）
+6397       splitMaskOf(pid)      分屏线**内部**查找「被该参数驱动的遮罩件」
+```
+
+**⇒ 它只影响「分屏线遮罩查找」这个内部降级路径，没有任何用户可见的显示。**
+**⇒ 我上一轮的表述夸大了影响面。350 键丢失仍然是真回退，但不能用「面板显示」来解释。**
+
+### 问 3：T1「动作因输入参数不同而播有差异的动画」—— **真源机制找到了，且是全局缺口**
+
+#### 真源链（`live2ddrag.lua`，逐字）
+
+**① `updateParameterUpdateFlag`（`:631-665`）—— 总开关**
+```lua
+slot0.updateParameterUpdateFlag = function(slot0)
+    if slot0.actionTrigger.type == Live2DPainting.DRAG_CLICK_ACTION then
+        slot0._parameterUpdateFlag = true          -- ★ type=2（1915 条，最常见）
+    elseif slot0.actionTrigger.type == Live2DPainting.DRAG_RELATION_IDLE then
+        if not slot0._parameterUpdateFlag then
+            if not slot0.l2dIsPlaying then
+                slot0._parameterUpdateFlag = true
+                slot0:changeParameComAble(true)
+            elseif not table.contains(slot0.actionTrigger.remove_com_list, slot0.l2dPlayActionName) then
+                slot0._parameterUpdateFlag = true
+                slot0:changeParameComAble(true)
+            end
+        elseif slot0._parameterUpdateFlag == true and slot0.l2dIsPlaying
+               and table.contains(slot0.actionTrigger.remove_com_list, ...) then
+            slot0._parameterUpdateFlag = false
+            slot0:changeParameComAble(false)
+        end
+    elseif type == DRAG_DOWN_TOUCH / DRAG_LISTENER_EVENT / DRAG_ANIMATION_PLAY
+                / DRAG_WITH_PARAMETER_MOVE / DRAG_MOVE_DOWN_UP / DRAG_GAME_XIAQI then
+        slot0._parameterUpdateFlag = true
+    else
+        slot0._parameterUpdateFlag = false
+    end
+end
+```
+
+**② `updateParameterValue`（`:803-831`）—— 消费这个开关**
+```lua
+if slot0._parameterUpdateFlag and slot0.parameterValue ~= slot0.parameterTargetValue then
+    if |parameterValue - parameterTargetValue| < 0.05 then
+        slot0:setParameterValue(parameterTargetValue)          -- 到位就直写
+    elseif parameterSmoothTime > 0 then
+        slot3, slot4 = Live2DExtend.CustomSmoothValue(...)     -- 平滑推进
+        slot0:setParameterValue(slot3, slot4)
+    else
+        slot0:setParameterValue(parameterTargetValue, 0)
+    end
+end
+```
+**⇒ `_parameterUpdateFlag == false` 时，这一段**整段不执行** ⇒ 参数不会被写 ⇒ 动作曲线自由驱动「默认值」。**
+
+**⇒ 这正是用户描述的「播放时所有参数都是默认值」的真源对照面：**
+   游戏里**大多数 type 会把 `_parameterUpdateFlag` 置 true**（type=2 最常见，1915 条），
+   **所以动作播放期间参数仍然被玩家的值驱动** —— 而不是回默认。
+
+**③ `changeParameComAble`（`:667-686`）—— 动态挂载/摘除参数组件**
+```lua
+slot0:onEventCallback(EVENT_ADD_PARAMETER_COM, {com=_parameterCom, start=startValue, mode=mode})
+slot0:onEventCallback(EVENT_REMOVE_PARAMETER_COM, {com=_parameterCom, mode=mode})
+```
+配合 `type=5` 的 `remove_com_list`（动作名白名单）：**播到名单里的动作时，把该参数的组件摘掉**
+⇒ 那次动作期间参数不参与写入。
+
+#### 项目现状：**完全没实现**
+
+```
+gallery_src/index.html 里：
+  _parameterUpdateFlag   1 次（只在注释里）
+  parameterComAdd        0 次
+  remove_com_list        0 次
+  EVENT_ADD_PARAMETER_COM 0 次
+```
+
+**⇒ 我们现在的实现是「动作播放期间一律让路给动作曲线」**
+（`paramExec` 注释那句「动作播放期间整张 action/state/smooth 表全部让路」）。
+**⇒ 这与真源**方向相反**：真源默认是「参数继续写」，只在 `remove_com_list` 命中时才让路。**
+
+**⇒ 这就是 T1 的真源根因，而且它是全局的（按 `actionTrigger.type` 统一决定，不是逐模型修）。**
+
+#### 为什么会出现「TOUCH_DRAG1/2/3 固定播某个动画」
+
+`type=2`（1915 条）的 `_parameterUpdateFlag` 是 **true** ⇒ 参数继续被玩家值驱动。
+而我们置成了「一律让路」⇒ **动作曲线里的定值把参数写回默认** ⇒ 画面固定。
+**⇒ 这与用户看到的「固定播放」完全吻合。**
+
+### 所以这三问的答案是
+
+| 问 | 答案 |
+|---|---|
+| 1. 看的是最新版吗 | ✅ 是（三处 md5 一致）|
+| 2. 面板驱动件数退化 | ❌ **我上一轮说错了**，界面根本不显示；只影响分屏线内部查找 |
+| 3. T1 有真源依据吗 | ✅ **有**：`_parameterUpdateFlag` + `remove_com_list`，**项目 0 实现** |
+
+### 下一步的正确方向（按真源）
+
+1. **实现 `_parameterUpdateFlag`**：按 `actionTrigger.type` 决定「动作播放期间是否继续写参数」
+   - `type=2`（1915 条）⇒ **继续写**（player value 优先）
+   - `type=5`（1 条）⇒ 按 `remove_com_list` 动态
+   - 其它 type ⇒ true
+   - `else` ⇒ false
+2. **`paramExec` 的「一律让路」改为「按开关让路」**
+3. 这才是「真源数据的应用方式」层面的修复 —— 与用户判断一致：
+   **「真源数据可能收集得差不多了，然而应用不全面，利用方式也可能存在缺陷」**
+
+## §253. `_parameterUpdateFlag` 已实现并验收 —— **T1 的主要症状消除**（2026-11-05）
+
+> 承接 §252。按真源实现「动作播放期间参数是否继续被玩家值驱动」这个总开关。
+
+### 真源（`live2ddrag.lua:631-665` + `:803-831`，§252 已录全文）
+
+```
+updateParameterUpdateFlag：按 actionTrigger.type 决定 _parameterUpdateFlag
+  type=2  DRAG_CLICK_ACTION   → true          ← ★ 1915 条，最常见
+  type=5  DRAG_RELATION_IDLE  → 按 remove_com_list（动作名白名单）动态挂/摘
+  type∈{7,8,10,13,14,15}      → true
+  else                        → false
+
+updateParameterValue：`if _parameterUpdateFlag and value != target` 才写
+⇒ false 时**整段不执行** ⇒ 动作曲线自由驱动「默认值」
+```
+
+### 实现（`stateApply` 的底噪分支）
+
+旧代码（**方向相反**）：
+```js
+if(!inAction) paramExec.put(t.id, t._on, P_BASE, _bl);   // 动作期间**一律不写**
+```
+
+新代码：
+```js
+const _flagOn = (()=>{
+  // 找「trigger 区名 == 本条 state 的 trigger」的那一行，取它的 actionTrigger.type
+  const rows = KEY2ROWS_CACHE[sk.key] || [];
+  const tn = String(t.trigger||'').toLowerCase();
+  let at = null;
+  for (const r of rows)
+    if (String(r.draw||'').toLowerCase()===tn && r.at) { at = r.at; break; }
+  if (!at) return false;                       // 无 actionTrigger ⇒ 保守 false
+  const ty = at.type;
+  if (ty===2) return true;                     // DRAG_CLICK_ACTION
+  if ([7,8,10,13,14,15].includes(ty)) return true;
+  if (ty===5) {                                // DRAG_RELATION_IDLE
+    const rm = at.remove_com_list;
+    const cur = mm.state.currentGroup || '';
+    if (!inAction) return true;
+    return !(Array.isArray(rm) && rm.includes(cur));
+  }
+  return false;
+})();
+if (!inAction || _flagOn) paramExec.put(t.id, t._on, P_BASE, _bl);
+```
+
+**⚠️ 保守点：无 `actionTrigger` 的手写 STOGS 条目一律 `false`（保持旧行为，不静默扩大影响面）。**
+
+### 验收（`t1_flag_commit.py`，**`commit` 内采样**）
+
+```
+① costumeToggle 把 ShoseOff 设为 1
+② 播 type=2 动作 touch_drag1
+   [playing+400ms]  commitLast = {"ShoseOff":1}
+   [playing+800ms]  commitLast = {"ShoseOff":1}
+   [playing+1200ms] commitLast = {"ShoseOff":1}
+   [playing+1600ms] commitLast = {"ShoseOff":1}
+   [playing+2000ms] commitLast = {"ShoseOff":1}
+③ 播完
+   [after finish]   commitLast = {"ShoseOff":1}
+```
+
+**⇒ 动作播放**全程**参数稳定在玩家值 1，不再被写回默认。**
+
+**⚠️ 必须用 `commit` 内采样** —— 外部 `getParameterValueByIndex` 读到的是
+`loadParameters()` 复原值（§239 已证；我本轮**又踩了一次**，第一次验收就是这么误判的）。
+
+### 这一条解决了什么 / 没解决什么
+
+| 用户报的现象 | 状态 |
+|---|---|
+| **「非待机动作播放时所有参数都为默认值」** | ✅ **已解决**（参数不再回默认）|
+| 「`touch_drag1/2/3` 固定播某个动画」 | ⚠️ **部分**：参数不再被写回，但**动作曲线里的定值仍在**（那是 motion3 数据里的 `Sements` 常量，属另一层）|
+| 「动作因输入参数不同而播有差异的动画」 | ⚠️ **仍非真源**：`fillterAction`（`:551`）只是「数组随机挑一个」，**与参数无关**；`type=11/9/1/10` 的区间判定只决定**播/不播**，不决定**播哪个** |
+
+**⇒ 「播有差异的动画」如果真存在，机制还没找到。** 目前已知的真源里没有这个：
+- `fillterAction` = 纯 `math.random`
+- `checkClickAction` = 只判「算不算点击」
+- `type=11/9/1/10` = 区间命中才播（不是选不同的播）
+
+**⇒ 候选（待下一轮取证）**：
+1. `actionTrigger.action` 是数组时的**其它**分派方式（除了 `fillterAction` 的随机）
+2. 动作曲线里含**该参数本身**的曲线 ⇒ 动作会随参数值呈现不同姿态（这是数据层，不是逻辑层）
+3. `Live2dChar.LateUpdate` 的 `BlendToValue(weight=1.0)` 在动作期间的分量
+
+### 回归
+
+```
+1 l2d_ref_diff 抽样  ✅
+2 坐标系取证         ✅
+3 检查器验收         ✅
+4 交互五项           ✅
+6 台词与全局开关     ❌（既存）
+⇒ **零新回归**
+```
+
