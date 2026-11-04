@@ -15482,3 +15482,160 @@ py -3 scripts/diag/listener_change_dump.py    # 17 条 change 原文
 py -3 scripts/diag/listener_gap_fixed.py      # 修正口径后的 9 条归类
 py -3 scripts/diag/mechanism_matrix.py        # 矩阵
 ```
+
+## §239. `revert_idle_index` 接入完成 —— 以及我**三次采样点都选错**（2026-11-04）
+
+### 出发点
+
+用户要求「接 `revert_*` 那批」——这批在 §238 复核里已被认定为
+**「已导出、前端未消费」**（数据已在产物里，零导出风险）。
+
+### 真源（`live2ddrag.lua:1354-1371`）
+
+```lua
+updateStateData:
+  if slot0.l2dIdleIndex ~= slot1.idleIndex then          -- 待机号变了
+      if type(revertIdleIndex) == "boolean" and revertIdleIndex == true then
+          setTargetValue(startValue)
+          offsetDragX/Y = startValue; offsetDragTargetX/Y = startValue
+      elseif type(revertIdleIndex) == "table"
+             and table.contains(revertIdleIndex, slot1.idleIndex) then
+          同上
+      end
+  end
+```
+
+⇒ 语义：**「换到某个待机时，把被拖动摆出来的参数复位」。**
+   典型是腿/腿肚子拉伸这类「玩家拖歪了、一动就该回正」的量。
+
+### 数据（决定实现方式的两个实测结论）
+
+```
+revert_idle_index: 89 条   取值 {'str:1': 88, 'list:[0]': 1}
+其中 parameter 有效 73 条（ParamLegLStretch / ParamCrusLStretch / PX …）
+
+start_value 非零仅 4/2505（导出时 0 被瘦身省略）
+⇒ 「同时有 revert_* 与 start_value」= **0 条**
+```
+
+**⇒ 「重置到 startValue」在本数据下等价于「重置到 0」。**
+   所以不需要先补 `start_value` 的基础设施，`Number(r.start_value ?? 0)` 即可。
+
+### 实现
+
+**`play()` 里只记「刚切到哪个待机组」**：
+```js
+if(idleSet.has(g)) _rvPending=g;
+```
+
+**`stateApply` 的 `commit` 之前真正执行**：
+```js
+if(_rvPending!==null){
+  const _vno=_idleVariantNo(_rvPending);
+  for(const r of rows){
+    const rv=r.revert_idle_index;                 // 实测是**字符串 "1"**
+    let _hit = Array.isArray(rv) ? rv.includes(_vno)
+                                 : (Number(rv)===1);
+    if(!_hit) continue;
+    paramExec.put(r.param, Number(r.start_value)||0, P_STATE);
+  }
+  _rvPending=null;                                // 用完即弃：只在切换那一帧动作一次
+}
+```
+
+⚠️ **`_rvPending` 复用要注意**：`__l2RevertIdleDbg().idleGroup` 会是 `null`
+（因为赋值在 `play()`、消费在 `stateApply`，消费时先读后清）。
+`applied` 才是可靠判据。
+
+### 三次采样点错误（**产品一直是对的，是我的仪器**）
+
+| 版本 | 采样点 | 读到 | 为什么错 |
+|---|---|---|---|
+| **v1** | `play()` 里 `paramExec.put()` 之后 | 18 | `put` 只**入队**，还没写进 core |
+| **v2** | 走 `__l2play` 后从外部读 `core.getParameterValueByIndex` | 0.2435 | 帧末 `loadParameters()` **复原快照** |
+| **v3** | `stateApply` 的 `commit` 之后 | 0.2940 | `_rvPending` 已消费、`applied` 是上次的值 ⇒ **跨帧错位** |
+| **v4** | **`commit` 内部 `setParameterValueById` 之后** | **0** | ✅ 唯一「写出什么就读到什么」的位置 |
+
+#### 运行时更新顺序（这是根因，也是全局性问题）
+
+`pixi-live2d-display` L5433-5451：
+```js
+update(dt, now) {
+    emit("beforeMotionUpdate");
+    motionManager.update(coreModel, now);     // ← 动作曲线写参数
+    emit("afterMotionUpdate");
+    model.saveParameters();                    // ← 存档快照
+    expressionManager.update / eyeBlink / focus / naturalMovements / physics / pose
+    emit("beforeModelUpdate");                // ← 我们的 stateApply / _pinT / _frz 在这
+    model.update();                            // ← 烘焙
+    model.loadParameters();                    // ← ★ 复原成快照值
+}
+```
+
+**`loadParameters()` 在帧末把参数复原成 `saveParameters()` 的快照**
+⇒ **外部任何时刻用 `getParameterValueByIndex` 读到的都是复原值**，不是写入值。
+
+这与 §228/§235 记录过的同类陷阱一致（当时是「用 CDP 读参数判断动没动」误判成冻结）。
+**⇒ 判据必须落在「写入瞬间」，不能落在「外部任意时刻」。**
+
+### 验收（`revert_idle_accept4.py`）
+
+```
+__l2RevertIdleDbg = {"idleGroup":null,"variant":0,"applied":16}
+__l2CommitLast    = {"ParamLegLStretch":0, "ParamCrusLStretch":0, "ParamLegRStretch":0,
+                     "ParamCrusRStretch":0, "PX":0, "PY":0, "ParamWaistZ":0,
+                     "ParamArmRAngle":0, "ParamNeckZ2":0, "ParamLegRAngle":0,
+                     "ParamLegLAngle":0, "touch_drag30..36":0}
+```
+
+| 断言 | 结果 |
+|---|---|
+| L1 `applied=16 > 0` | ✅ |
+| L2 `__l2CommitLast[ParamLegLStretch] === 0` | ✅ |
+
+**⇒ 16 个声明过的参数在切待机那一帧被写成 0，写入瞬间读回也是 0。**
+
+### 顺带修的一个 bug：`revert_idle_index` 是**字符串**
+
+```js
+if(rv===1) ...        // ✗ 88 条全部匹配不上 ⇒ applied=0（假通过）
+Number(rv)===1        // ✓
+```
+实测取值分布 `{'str:1': 88, 'list:[0]': 1}` —— **导出侧写的是字符串**。
+
+### 新增探针
+
+| 出口 | 用途 |
+|---|---|
+| `__l2RevertIdleDbg()` | `{idleGroup, variant, applied}` —— 复位入队情况 |
+| `__l2CommitLast` | **写入瞬间**逐参数读回值（唯一可信的观测点）|
+| `__l2CommitWatch` | 要监视的参数名集合（`Set`）|
+
+### `revert_action_index` 为什么没接（诚实结论）
+
+真源（`:1379-1381`）：
+```lua
+if slot0.revertActionIndex and slot0.lastActionIndex ~= slot0.actionListIndex then
+    setTargetValue(startValue)
+end
+```
+
+**前提是 `actionListIndex` 会变化**。实测 31 条 `revert_action_index=1` 里：
+```
+有 action_list 的:  1 条
+没有 action_list 的: 30 条   ← actionListIndex 恒为 1，永不变
+```
+⇒ **30/31 条永不触发**；剩 1 条需要 `action_list` 的步进基础设施（与 §232 的
+   `DRAG_CLICK_MANY` 同源，那里用的是自维护的 `clickChainIndex`，与真源不同步）。
+
+⇒ **本轮不接 `revert_action_index`**：接了也只对 1 条生效，且要先统一下标来源。
+   记为已知缺口，不按猜测实现。
+
+### 复现
+
+```powershell
+py -3 scripts/diag/revert_prereq.py                               # 数据前提（start_value 零交集）
+py -3 scripts/diag/revert_override_src.py shengluyisi_5 ParamLegLStretch   # 覆盖源（idle 曲线）
+py -3 scripts/diag/runtime_update_order.py                        # ★ 运行时更新顺序（根因）
+py -3 scripts/diag/revert_idle_accept4.py --model shengluyisi_5   # 验收（commit 瞬间采样）
+```

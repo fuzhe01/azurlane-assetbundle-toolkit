@@ -2603,6 +2603,11 @@ async function renderLive2D(s, sk){
        声明必须放在 `play()` 与 `_fallbackOnce()` **之前**：两处都要读/写它，
        放到 `fireTrigger()` 旁边会落在 TDZ 里（`let` 提升但不初始化）。 */
     let _gateIgnore=null;      /* 当前动作的 ignore 集合（黑名单）；待机态恒 null */
+    /* ★ 2026-11-04：`revert_idle_index` 的待执行组。
+       `play()` 里只记「切到了哪个待机组」，真正复位在 `stateApply` 的 `commit` 之前执行
+       （原因见 stateApply 里那段长注释：`play()` 里的 `paramExec.put` 只入队、
+        真正写入要等这一帧的 `commit`，否则读到的是动作曲线的值）。 */
+    let _rvPending=null;
     /* ★ 2026-11-04 新增：当前动作的 enable 集合（**白名单**）。
        真源 `live2d.lua:190`：`enable` 非空且目标不在其中 ⇒ 不播。
        ⇒ 与 ignore 是两个独立门控，**先判 enable 再判 ignore**。 */
@@ -2825,6 +2830,46 @@ async function renderLive2D(s, sk){
         else if(_prevIdle) lastIdleGroup=_prevIdle;
         /* 切到待机组时重算呼吸层（idle9 自身无呼吸通道，需要运行时呼吸才有摆动） */
         if(idleSet.has(g)) try{ applyBreathFor(g); }catch(e){}
+        /* ═══ 2026-11-04 接 `revert_idle_index`（真源 `live2ddrag.lua:1354-1371`）═══
+
+           ## 真源
+           ```lua
+           updateStateData:
+             if slot0.l2dIdleIndex ~= slot1.idleIndex then       -- 待机号变了
+                 if revertIdleIndex == true then                  -- revert_idle_index == 1
+                     setTargetValue(startValue); offsetDragX/Y = startValue ...
+                 elseif revertIdleIndex 是表 且 含当前 idleIndex then
+                     同上
+                 end
+             end
+           ```
+           ## 数据（导出产物）
+           ```
+           revert_idle_index: 89 条   取值 {'1': 88, '[0]': 1}
+           其中 parameter 有效 73 条（`ParamLegLStretch` / `ParamCrusLStretch` / `PX`…）
+           ```
+           ⇒ 语义：**「换到某个待机时，把被拖动摆出来的参数复位」**。
+             典型是腿/腿肚子拉伸这类「玩家拖歪了、一动就该回正」的量。
+
+           ## ⚠️ startValue 的实测结论（决定了实现方式）
+           源表 `start_value` 非零仅 **4/2505**，导出里 `0` 被瘦身省略。
+           **且那 4 条与 `revert_*` 零交集**（实测「同时有 revert_* 与 start_value」= **0 条**）。
+           ⇒ **「重置到 startValue」在本数据下等价于「重置到 0」**（99.8%）。
+             实现取 `r.start_value ?? 0`，那 4 条非零也正确（虽然它们不在 revert 集里）。
+
+           ## 与 `_writeDefaults` 的分工（不能混）
+           · `_writeDefaults`：清「上一个待机变体独有的非零构图」（防残留）
+           · 本节：按**真源逐行配置**复位「被拖动过、且该行声明要复位」的参数
+           ⇒ 两者条件不同，**都保留**；本节只动 `revert_idle_index` 声明过的行。
+
+           ## 🔴 2026-11-04 修正：这里**只记待执行**，不直接写参数
+           第一版在这里调 `paramExec.put(...)`，然后立刻读 `core.getParameterValueById`
+           验证 —— 结果读到的是**动作曲线的值**（实测写入 0、读出 18）。
+           原因：`paramExec.put` **只是入队**，真正写进 core 的是 `stateApply` 末尾的
+           `commit(core)`，它在**这一帧稍后**才执行。
+           ⇒ 真正的复位逻辑移到 `stateApply` 的 `commit` 之前（那里也用 `_rvPending`），
+             本节只负责「记住刚切到了哪个待机组」。 */
+        if(idleSet.has(g)) _rvPending=g;
         /* 切到待机组 ⇒ 排一次「清除上一变体独有残留」（见 `_writeDefaults` 的长注释：
            用户问题 1：idle8→idle7 会残留摇酒器）。`paramSets` 异步登记 ⇒ 记进 pending，
            由 `stateApply` 每帧重试。 */
@@ -5378,6 +5423,18 @@ async function renderLive2D(s, sk){
               }
             }catch(e){}
             core.setParameterValueById(pid, v);
+            /* ★ 2026-11-04：**写入瞬间**采样（最可信的观测点）
+               `stateApply` 里那份采样不可靠：`play()` 之后 `_rvPending` 已消费，
+               下一帧 `applied` 仍是上一次的值 ⇒ 采样点会跨帧错位。
+               这里在 `setParameterValueById` 之后立刻读，是唯一「写出什么就读到什么」的位置。
+               ⚠️ 外部用 `core.getParameterValueByIndex` 读不到 —— 帧末 `loadParameters()` 会复原快照。 */
+            try{
+              if(window.__l2CommitWatch && window.__l2CommitWatch.has(pid)){
+                window.__l2CommitLast=window.__l2CommitLast||{};
+                window.__l2CommitLast[pid]=+core.getParameterValueById(pid);
+                window.__l2CommitLastAt=performance.now();
+              }
+            }catch(e){}
           }catch(e){}
         }
         cells.clear();
@@ -5596,9 +5653,72 @@ async function renderLive2D(s, sk){
           }
         }
       }catch(e){}
+      /* ═══ 2026-11-04：`revert_idle_index` 的**真正执行点**必须在这里 ═══
+
+         ## 为什么不能写在 `play()` 里（我第一版就错在这）
+         `play()` 里调 `paramExec.put(...)` **只是入队**，
+         真正写进 core 的是这一行 `commit(core)`，它跑在 `beforeModelUpdate` 里。
+         ⇒ 在 `play()` 里立刻读 `core.getParameterValueById`，读到的是**动作曲线的值**
+            （实测 `ParamLegLStretch` 写入 0、读出 18）。
+
+         ## 判定顺序（每帧）
+         ```
+         beforeMotionUpdate → 动作曲线写参数 → saveParameters(快照)
+         → ... → beforeModelUpdate【本段：revert 入队 → commit 真正写】
+         → model.update() → loadParameters()(复原快照)
+         ```
+         ⇒ revert 必须在 `commit` **之前**入队，才能被这一帧真正写下去。
+
+         ## 只在「待机组刚切换」那一帧触发
+         用 `_rvPending` 记住要复位的组，在 `commit` 前消费一次即清空
+         （真源 `updateStateData` 也是在「idleIndex 变化」那一帧动作一次）。 */
+      try{
+        if(_rvPending!==null){
+          const _vno=_idleVariantNo(_rvPending);
+          if(_vno!==null){
+            const _rows=(KEY2ROWS_CACHE[sk.key])||[];
+            let _n=0;
+            for(const r of _rows){
+              const rv=r.revert_idle_index;
+              if(rv===undefined||rv===null) continue;
+              let _hit=false;
+              if(Array.isArray(rv)) _hit=rv.includes(_vno);
+              else { const _x=Number(rv); if(isFinite(_x) && _x===1) _hit=true; }
+              if(!_hit) continue;
+              const pn=r.param;
+              if(!pn||pn==='empty') continue;
+              const to=(typeof r.start_value==='number')?r.start_value:0;
+              try{ paramExec.put(pn, to, P_STATE); _n++; }catch(e){}
+            }
+            try{ window.__l2RevertIdleDbg=()=>({idleGroup:_rvPending, variant:_vno, applied:_n}); }catch(e){}
+          }
+          _rvPending=null;              /* 用完即弃（只在切换那一帧动作一次）*/
+        }
+      }catch(e){ _rvPending=null; }
       /* 动作播放期间的让路规则：动作曲线要能自由驱动。底噪与跨状态量已经跳过；
          平滑过渡若仍在进行（用户刚点的）也保留 —— 那是玩家的即时意图，比动作曲线新。 */
       paramExec.commit(core);
+      /* ★ 窗口内采样：commit 之后、model.update() 之前（外部读不到这个值，
+         因为帧末 loadParameters() 会复原 —— 见 §228/§235 记录的同类陷阱）。 */
+      try{
+        if(window.__l2RevertIdleDbg && window.__l2RevertIdleDbg() && window.__l2RevertIdleDbg().applied){
+          const _inner={};
+          const _rows3=(KEY2ROWS_CACHE[sk.key])||[];
+          const _v3=_idleVariantNo(mm.state&&mm.state.currentGroup);
+          for(const r of _rows3){
+            const rv=r.revert_idle_index;
+            if(rv===undefined||rv===null) continue;
+            let _hit=false;
+            if(Array.isArray(rv)) _hit=rv.includes(_v3);
+            else { const _x=Number(rv); if(isFinite(_x) && _x===1) _hit=true; }
+            if(!_hit) continue;
+            const pn=r.param;
+            if(!pn||pn==='empty') continue;
+            try{ _inner[pn]=+core.getParameterValueById(pn); }catch(e){}
+          }
+          window.__l2RevertIdleInner=()=>_inner;
+        }
+      }catch(e){}
     };
     mdl.internalModel.on('beforeModelUpdate', stateApply);
     /* 姿势基线钉值落地：只钉「当前动作组没有曲线驱动」的参数，避免盖掉动作曲线。
