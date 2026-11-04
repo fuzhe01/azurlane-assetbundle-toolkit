@@ -215,6 +215,66 @@ def main():
             print(f"  [{idx+1}/{len(models)}] {mk:<18} 探测失败: "
                   f"{json.dumps(val, ensure_ascii=False)[:110]}")
         ws.close()
+        # 🔴 2026-11-04 补：**每轮必须关掉浏览器**，否则累积泄漏。
+        #   实测事故：跑完 40 个模型时残留 **551 个进程 / 9.07 GB / CPU 96%**，
+        #   随后内存耗尽，CDP 全部 URLError，脚本永久卡死（产物 23 分钟不更新）。
+        #   旧代码只 ws.close()，浏览器整棵树从来没被关过 —— 这才是「跑到一半崩了」的真因，
+        #   不是网络、不是端口冲突、也不是宿主超时。
+        #   判据：按 profile 精确清理 + 回读到 0 才算成功。
+        try:
+            for _pid in (chrome_tree.processes_for_profile(prof) or []):
+                try:
+                    chrome_tree.kill_tree(_pid)
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        # 兜底：按 profile 命令行精确匹配强杀（chrome_tree 记录的主进程 pid 可能已换）
+        try:
+            ps = ("$ErrorActionPreference='SilentlyContinue';"
+                  "Get-CimInstance Win32_Process -Filter \"Name='msedge.exe' or Name='chrome.exe'\" | "
+                  "Where-Object { $_.CommandLine -like '*%s*' } | "
+                  "ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"
+                  % prof.replace("\\", "\\\\"))
+            subprocess.run(["powershell.exe", "-NoProfile", "-Command", ps],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception:
+            pass
+        # 泄漏自检（非空即报警，不阻塞继续）
+        try:
+            left = len(chrome_tree.processes_for_profile(prof) or [])
+            if left:
+                print(f"       ⚠️ profile 清理后仍残留 {left} 个进程: {mk}")
+        except Exception:
+            pass
+        # 🔴 2026-11-04 第二道：**跨模型全局清理**。
+        #   上一版只清本轮 profile ⇒ 前面某轮若清理失败（kill 未生效/进程被 job 保护），
+        #   残留会一直堆着，直到整机内存耗尽（用户实测电脑卡死重启）。
+        #   判据：按 `.diag/pp2` 这个**共同前缀**做全局清扫，每轮都扫一次，防止任何漏网。
+        try:
+            gps = ("$ErrorActionPreference='SilentlyContinue';"
+                   "Get-CimInstance Win32_Process -Filter \"Name='msedge.exe' or Name='chrome.exe'\" | "
+                   "Where-Object { $_.CommandLine -like '*%s*' } | "
+                   "ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"
+                   % os.path.join(P.ROOT, '.diag', 'pp2').replace("\\", "\\\\"))
+            subprocess.run(["powershell.exe", "-NoProfile", "-Command", gps],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception:
+            pass
+        # 全局残留计数（按 pp2 前缀），>50 视为异常并打印，便于早期发现
+        try:
+            ps_cnt = ("(Get-CimInstance Win32_Process -Filter \"Name='msedge.exe' or Name='chrome.exe'\" | "
+                      "Where-Object { $_.CommandLine -like '*%s*' } | Measure-Object).Count"
+                      % os.path.join(P.ROOT, '.diag', 'pp2').replace("\\", "\\\\"))
+            r = subprocess.run(["powershell.exe", "-NoProfile", "-Command", ps_cnt],
+                               capture_output=True, text=True, timeout=30)
+            n_left = int((r.stdout or '0').strip() or 0)
+            if n_left > 50:
+                print(f"       ⚠️ 全局 pp2 残留 {n_left} 个进程（异常，已再清一次）")
+                subprocess.run(["powershell.exe", "-NoProfile", "-Command", gps],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception:
+            pass
 
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(result, f, ensure_ascii=False)

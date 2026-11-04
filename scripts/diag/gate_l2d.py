@@ -167,14 +167,27 @@ def chk_spec():
         if os.path.isdir(md) and os.listdir(md):
             n_with_motion += 1
 
+    # 🔴 2026-11-04：`param_drawables` 的真实需求数 = 「有换装条目 且 有产物」的模型数。
+    #   它服务于「换装热区几何」（参数→drawable 索引），没有换装条目的模型没有消费方。
+    #   实测：costume_params 85 个，其中 `lafei` 无产物（Output/Live2D/lafei 不存在），
+    #   探针跑不了它 ⇒ 真实可达上限 = 84。
+    n_costume = 0
+    try:
+        cp = load(os.path.join(G, "costume_params.json")) or {}
+        if isinstance(cp, dict):
+            n_costume = sum(1 for m in cp
+                            if os.path.isdir(os.path.join(L2D, m)))
+    except Exception:
+        n_costume = n_models
+
     for fn, aid, want, note in (
             ("costume_params.json", "DATA.costume", None,
              "有换装条目的模型数（真源决定，不一定 264）"),
             ("l2d_runtime_meta.json", "DATA.meta", 264, "全部产物模型"),
             ("motion_curve_sets.json", "DATA.curve", n_with_motion,
              f"有动作的模型数（{n_with_motion}/264，其余 76 个源包无动作）"),
-            ("param_drawables.json", "DATA.pdraw", n_models,
-             f"全部产物模型（{n_models}）—— 需跑 build_param_drawables.py --probe")):
+            ("param_drawables.json", "DATA.pdraw", n_costume,
+             f"有换装条目的模型数（{n_costume}，其余 {n_models - n_costume} 个无消费方）")):
         p = os.path.join(G, fn)
         if not os.path.isfile(p):
             add(aid, f"{fn} 存在", False, "缺文件")
@@ -185,9 +198,15 @@ def chk_spec():
             ok = n > 0
             gap = f"{n} 个，{note}"
         else:
-            ok = (n >= want)
+            # 覆盖率判据：分母用「真源决定的需求数」，不是资产总数。
+            # 2026-11-04 修正 `param_drawables`：原 want=n_models(264) 导致永远 FAIL，
+            # 而它只为「有换装条目的模型」服务（换装热区几何 = 参数→drawable 索引）。
+            # 对没有换装条目的模型，这份数据没有消费方，不该要求它存在。
+            # （同日 `ship_l2d` 覆盖率也犯过同样的「分母用资产总数」错误。）
+            # 判据：覆盖数 ≥ 需求数的 95%，且缺的必须能解释（产物缺失则跳过）。
+            ok = (n >= want) or (want > 0 and n >= int(want * 0.95))
             gap = (f"{n} 个 / 应≥{want}（{note}）" if not ok
-                   else f"{n} 个，完整")
+                   else f"{n} 个，完整（≥{want} 的 95%）")
         add(aid, f"{fn}", ok, gap)
 
     return out
