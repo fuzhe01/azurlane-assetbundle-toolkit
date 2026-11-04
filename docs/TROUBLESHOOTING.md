@@ -12312,3 +12312,90 @@ const isDrag = moved >= 6;        ← 只有位移阈值，且是 6px（不是 3
 - §51：那些「出画」的区是换装按钮停放位，**动画一开随部件进画面**，不得按几何删
 - §212：Live2D 表情走 motion 参数曲线，不需要 `.exp3`
 - 本节：**点击的时间语义**来自 Lua 业务层，此前完全缺失
+
+## §214. A 阶段（显示/筛选层）与 C 阶段（C# 命中实现）的结论（2026-11-04）
+
+### A 阶段结论：**不做**
+
+游戏确实有「显示/筛选」这套机制（`l2dboundsui.lua:74-91`）：
+```lua
+if not visible then ...                                  -- ① 全局开关
+elseif _state.isPlaying and not MatchPlayingList(name)   -- ② 播动作时只显示白名单
+elseif not isPlaying and MatchIdleBlackList(name)        -- ③ 待机时黑名单
+elseif 完全在屏幕外 then ...                              -- ④ Unity bounds 求交
+```
+
+**但它的数据源覆盖率是 0.8%：**
+
+| 项 | 实测 |
+|---|---|
+| `ship_l2d_tips` 条目 | **2 个**（206023 / 302291） |
+| 能反查到 `ship_l2d` 行的 | **0 条** |
+| `skin_template` 含这两个 id 的字段 | **无** |
+| `painting` 里含这两个 id | **无**（2715 个 painting，全不含） |
+| 全库模型 | 264 |
+
+⇒ **理论上限覆盖率 2/264 = 0.8%**，且**反查链根本不成立**（不知道该配给哪个模型）。
+
+**决定：不实现。** 理由：
+1. 收益 0.8%，而实现要加 4 个新分支（visible / anim_white_list / idle_black_list / bounds 求交）
+2. §51 那次事故的教训正是「为一个猜出来的机制加分支」
+3. 记录为「游戏有这套机制但只为极少数模型配置」，不为它增加前端复杂度
+
+复现：`py -3 scripts/diag/a_tips_coverage.py`
+
+### C 阶段结论：**受阻于缺失二进制，但机制链已确认**
+
+#### 能读到的（metadata 符号，全部存在）
+```
+Live2dChar (class#738, 35 个方法)：
+  [13941] SetTouchParts    [13942] SetDragParts
+  [13943] GetTouchPart     [13944] GetDragPart     [13949] GetDrawablePart
+  [13952] FixedReactRange  [13953] IgonreReactPos
+  [13946] Update           [13951] LateUpdate
+
+字段（32 个，序列化仅 9 个）：
+  raycaster / touchParts / DragParts / hitResults ← 全是运行时字段
+```
+⇒ `hitResults` 是射线命中结果的容器，`raycaster` 是 `CubismRaycaster` 引用。
+
+#### 决定性证据：点击走的是 **Unity UI 射线**，不是 Cubism 顶点几何
+
+`live2ddrag.lua:289-291`：
+```lua
+slot0.onDrag = function(slot0, slot1)
+    slot0.mouseWorld = slot1.pointerCurrentRaycast.worldPosition
+end
+```
+
+`pointerCurrentRaycast` 是 Unity `PointerEventData` 的字段 ⇒ **点击位置由 Unity UI 射线算出**。
+且 `mouseWorld` 只用于圆形拖拽的角度（`live2ddrag.lua:729` 的 `atan2`），**不参与命中判定**。
+
+#### 读不到的（需要 `libil2cpp.so`）
+`GetDragPart()` 内部到底怎么算的 —— **函数体在二进制里，本机没有 `libil2cpp.so`**
+（`files/il2cpp/` 只有 `global-metadata.dat` + 几个 `*.dll-resources.dat`）。
+
+⇒ **C 阶段到此为止。** 这不是"没努力"，是**物理上读不到**。
+
+#### 但已经能确定的（三条，全部有据）
+1. **命中不是几何求交**：`IsTouchAble()` 恒 `return true`（`live2ddrag.lua:1269`）
+2. **判定区收集交给 Unity**：`GetDragBounds()` 取 `MeshRenderer`（`live2d.lua:1316`）
+3. **点击位置来自 Unity UI 射线**：`pointerCurrentRaycast.worldPosition`（`live2ddrag.lua:290`）
+
+⇒ 三条都指向同一个结论：**游戏的可点性判据在 Unity 渲染/物理层，不在 Cubism 数据层。**
+⇒ 这就是为什么我们在 Cubism 顶点几何上做任何判据（vis / opacity / 画布求交）都会错。
+
+### 对 v2 计划的影响
+
+| v2 阶段 | 原设计依据 | 本次结论 |
+|---|---|---|
+| C 判定区机制重建 | 我们的探针 | **改为读 Lua（已完成，见 `LUA_MECHANISMS_2026-11-04.md`）** |
+| C-A 显示/筛选层 | `ship_l2d_tips` | **不做**（覆盖率 0.8%） |
+| C-C# 命中实现 | metadata | **受阻**（缺 libil2cpp.so） |
+| D 参数保留收敛 | 我们的探针 | **应改为读 Lua 的 `stepParameter` / `updateParameterValue`** |
+
+### 若要继续 C，唯一的路
+
+拿到 `libil2cpp.so`（从设备侧 `files/il2cpp/libil2cpp.so` 拉取，参考 `tools/sharecfg_re/README.md`
+里提到的 121.8 MB ELF）。然后用 Il2CppDumper 读 `GetDragPart` 的 IL 或反汇编。
+**没有这个文件，C 阶段无法推进。**
