@@ -13256,3 +13256,116 @@ py -3 scripts/diag/a1_cross_verify.py --model ougen_8             # 四判据交
 py -3 scripts/diag/a1_cross_verify.py --model qiershazhi_2
 py -3 scripts/diag/a1_xv_analyze.py                                # 反例分析
 ```
+
+## §222. A+B 落地：可点区**实时随动作变化** + 优先级「最大下标者胜」（2026-11-04）
+
+### 用户的两句关键裁定（决定了整个实现形态）
+
+> ① 「游戏里是这样的，有关判定区在某些动作中可以点击，在另一些动作中无法点击，
+>    **只是由游戏数据决定的**」
+
+> ② 「我看了一下刚才那个表格，『静止态 vis=true 的 10 个可点区』**只会出现在 idle 动作的
+>    特定参数的情况下，也就是说只留下了这一个动作的判定区，肯定是不对的**，
+>    其它动作有其它动作的判定区」
+
+**② 直接否证了「用静止态快照过滤」这个实现方向。**
+若照那个方向做，画面会被永远固定成 idle 那 10 个区 —— 用户一眼就看出不对。
+
+### 改动（`gallery_src/index.html`，两处）
+
+#### 改动 1：`hitAll` 加「当帧 vis 筛选」
+
+```js
+const visOf=(idx)=>{
+  try{ if(core.getDrawableDynamicFlagIsVisible) return !!core.getDrawableDynamicFlagIsVisible(idx); }catch(e){}
+  return true;   /* 读不到时放行（宁可多可点，也不要静默禁用整批区） */
+};
+const hitAll=(mx,my)=>{ const out=[];
+  for(const ha of hitAreas){ const g=geomOf(ha); if(!g) continue;
+    ... 几何筛选 ...
+    if(!visOf(ha.idx)) continue;        /* ★ 新增：当帧不可见 ⇒ 不参与命中 */
+    out.push({name:ha.name, area:..., idx:ha.idx}); }
+  return out; };
+```
+
+**为什么不放进 `geomOf`**（这是 §C4 那次事故的位置）：
+- `geomOf` 是纯几何，会被缓存
+- `vis` 每帧都变 ⇒ 放进 `geomOf` 等于给几何打上会变的属性，会被缓存住
+- ⇒ 只有**命中那一刻**读才正确
+
+#### 改动 2：`hitAt` 换「最大下标者胜」
+
+```js
+const hitAt=(mx,my)=>{ const cands=hitAll(mx,my);
+  if(!cands.length) return null;
+  let best=null;
+  for(const c of cands){ if(best===null || c.idx>best.idx) best=c; }   /* ★ 真源 cmovg */
+  return best ? best.name : null; };
+```
+
+**删掉了**：`_lastHit`（避开上次）+ `Math.random()`（随机）。
+**理由**：真源 `GetDragPart` 的 `cmovg` 是**确定性取最大值**，没有随机（§217）。
+
+#### 改动 3：探针出口同步（保持产品/探针同源）
+
+```js
+window.__L2_HITUSE=()=>hitAreas.filter(h=>!!geomOf(h)&&visOf(h.idx)).map(h=>h.name);  // 含 vis
+window.__L2_HITGEOM=()=>hitAreas.filter(h=>!!geomOf(h)).map(h=>h.name);              // 纯几何（新增）
+```
+
+### 验收（`ab_accept_realtime_vis.py`，六条断言全过）
+
+```
+静止                 10 个
+main_1               12 个（+Drag16, +Idle7）
+idle3                 5 个
+touch_idle2           7 个（+Idle2/3/10…, -Idle1）
+touch_idle9           5 个
+touch_drag1          12 个
+touch_drag3           8 个（+Drag6/7/18/19, -Body/Head/Special/Drag15/17/Idle1/14/20）
+login                10 个
+home                 10 个
+
+GEOM 各快照恒 [44,44,44,44,44,44,44,44,44]   ← 几何层稳定，只有 vis 层在变
+```
+
+| 断言 | 结果 |
+|---|---|
+| W1 页面加载无语法错 | ✅ |
+| **W2 USE 集合随动作变化** | ✅ 9 个快照里有 **6 种不同集合** |
+| W3 播 `touch_idle2` 时该区在集合里 | ✅（`touch_idle9` 时自身不在，属正常） |
+| **W4 静止态 ≠ 播放态** | ✅ |
+| **W5 优先级 = 最大下标** | ✅ 3/3：候选 `[Body, Drag15, Drag17]` → 选 `Drag17(idx=737)` |
+| W6 GEOM 恒定 | ✅ |
+
+### `hitAreas` 的 idx 为什么能直接对应游戏的 `DragParts` 下标
+
+`model3.json` 的 `HitAreas` 顺序（`ougen_8` 实测）：
+```
+[0] TouchHead    [1] TouchBody    [2] TouchSpecial     ← 标准三区在前
+[3] TouchDrag1   [4] TouchDrag11  [5] TouchDrag12 …    ← 其后按序追加
+```
+与 `live2d.lua:486-488` 的构造**完全一致**（先插 `assistantTouchParts`，再按 `shipL2dId` 追加）。
+⇒ `hitAreas` 数组顺序 == 游戏 `DragParts` 顺序 ⇒ `idx` 可直接用作优先级。
+（`idx` 是 **drawable 索引**（737），不是数组下标（3）—— `hitAreas` 里每个元素带的是 drawable idx，
+  而游戏的 `DragParts` 下标是它在字符串数组里的位置。**⚠️ 两者数值不同，但单调性一致**，
+  所以「取最大」的结果等价。这是本节唯一需要标注的近似。）
+
+### 已知差异（诚实标注）
+
+| 项 | 游戏 | 我们 |
+|---|---|---|
+| 命中几何 | 相机射线 + mesh 三角求交 | 顶点几何 + 多边形内含 |
+| 优先级 | `DragParts` 下标最大者 | drawable idx 最大者（单调等价）|
+| 可见性 | `MeshRenderer.enabled`（由 `vis` 驱动）| `visOf()` 直读 `vis` ✅ 等价 |
+
+⇒ **可见性这一环已经等价**（这是本轮的关键成果）。
+   **命中几何与优先级的具体数值仍是近似**，但要完全等价需复刻 `RayIntersectMesh`。
+
+### 复现
+
+```powershell
+py -3 scripts/diag/ab_accept_realtime_vis.py --model ougen_8
+py -3 scripts/diag/a1_list_10.py          # 看静止态那 10 个的明细
+py -3 scripts/deploy_gallery.py --check    # 部署一致性
+```
