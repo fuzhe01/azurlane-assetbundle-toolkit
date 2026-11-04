@@ -144,17 +144,20 @@
     {
       "id": "M12_hit_dispatch",
       "name": "互动命中的派发规则",
-      "sot": "★规格待定（今天最大争议点）",
-      "sot_file": "gallery_src/index.html",
+      "sot": "★2026-11-04 定案：C3/C4 均无法从资产精确复刻，见 docs/C4_ANSWER_2026-11-04.md",
+      "sot_file": "docs/C4_ANSWER_2026-11-04.md",
       "assertions": [
-        {"id": "M12.a", "text": "同一位置多个区时，选中规则明确且与游戏一致", "kind": "TBD"},
-        {"id": "M12.b", "text": "『被移出画面后是否可点』有明确规格", "kind": "TBD"},
+        {"id": "M12.a", "text": "同位置多区：从命中列表随机选一条，连续点击优先避开上次（近似业务层）", "kind": "approx", "sot": "官方 CubismRaycaster.Raycast() 返回**无序**命中列表，CubismRaycastHit 只有 Distance 且同一条射线算出的 Distance 全同 ⇒ 连按距离排序都做不到。选中规则在业务层，不在资产里。"},
+        {"id": "M12.b", "text": "『被移出画面后是否可点』：web 端**不复刻**，所有登记区始终可点", "kind": "approx", "sot": "游戏真源是 MeshRenderer.enabled（CubismRenderer.BecomeVisible/BecomeInvisible 设置），web 运行时无此层。唯一替代量『框在画布内』实测 44→11（Δ=-75%，33 个区静止态就在画布外，属设计的停放位）⇒ 强行复刻会重演 44→10 事故。"},
         {"id": "M12.c", "text": "TouchHead/Body/Special 派发到同名动作组（Cubism 约定）", "kind": "exact", "probe": "l2d_head_click_real.py"}
       ],
       "known_pitfalls": [
         "hitAt 随机抽选 + _lastHit 排除 = 连点换台词",
         "坐标系：__L2_SCREENOF 返回屏幕，__L2_HIT 收 V 空间",
-        "wrap 元素是 #l2wrap，不是 canvas.parentElement"
+        "wrap 元素是 #l2wrap，不是 canvas.parentElement",
+        "★ ppu 真源是 `im.pixelsPerUnit`（ougen_8 = 280），**不是** `im.settings.pixelsPerUnit`（该字段不存在，读到 None）。兜底成 1 会把画布宽算成 im.width=8000（实际 8000/280=28.57），坐标系整体错一个量级 ⇒ 得出相反的结论（`c4_ppu_truth.py`）",
+        "★ `Δ=0 通过` 本身要怀疑：判据若永远为真，Δ 必然是 0 ⇒ 必须配阳性对照",
+        "已否证：CubismHitDrawable（264 包 0 实例，类定义只有 [Name]）；CubismRaycastable 无 Priority/Enabled（91 个只有 Precision=0）；RaycastDrawable 是**官方**方法不是自写；ship_l2d 的 mode 不是 Touch/Drag 分类（6 组跨 mode 重复）"
       ]
     },
     {

@@ -276,6 +276,13 @@ Unity 类 / vendor 源码 / moc3 字符串池 / 部件中文名 / `AnimatorContr
 | 部件曲线可能藏在 Streamed/Dense 容器里（我漏查） | 三容器合计与 `genericBindings` **55/55 严格对齐**，无一例外 | 2026-11-03 |
 | `Param500` 影响「左手臂/体后发/腿环」 | 用错 `Part{n}` 映射；真值是 `Part264 全丝袜` 等 | 2026-11-03 |
 | 旧待办「physics3 绑定读不出」是资产缺口 | 是**读法错误**，不是缺口 | 2026-11-03 |
+| `CubismHitDrawable` 是 C4 判据载体 | 全量 264 包 **0 实例**；类定义只有 `[Name]` + `[.ctor]`（`c4_hitdrawable_scan.py`） | 2026-11-04 |
+| `RaycastDrawable` 是 Azur Lane 自写方法 | 它在**官方** `CubismRaycaster` 方法表内（typedef#13999） | 2026-11-04 |
+| `getDrawableDynamicFlagIsVisible` 是命中判据 | 它是**渲染**判据；`Touch*` 静止态 false 是设计，照搬 ⇒ 44→10 | 2026-11-04 |
+| 「框在画布内」可替代 `MeshRenderer.enabled` | **用正确 ppu 实测 44→11，Δ=-75%**（`c4_ppu_truth.py`） | 2026-11-04 |
+| `im.settings.pixelsPerUnit` 能读 ppu | 该字段**不存在**，读到 `None`；真值是 **`im.pixelsPerUnit = 280`** | 2026-11-04 |
+| `ship_l2d.json` 的 `mode` 是 Touch/Drag 分类 | 6 组跨 mode 重复（`c4_mode_vs_touchdrag.py`） | 2026-11-04 |
+| `parts_data` / `react_condition` 能解释 C4 | 分别只有 98 / 38 行，语义是参数档位 / 待机态门控 | 2026-11-04 |
 
 ---
 
