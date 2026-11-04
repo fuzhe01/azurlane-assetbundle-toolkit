@@ -4544,6 +4544,59 @@ async function renderLive2D(s, sk){
     await loadDragMap();
     await loadAnimState();
     const STOGS=STATE_TOGGLES[sk.key]||[];
+    /* ═══ 2026-11-04 加：真源 `loadData()` 的等价实现 —— 跨会话读回拖动参数（§230）═══
+
+       真源 `live2ddrag.lua:1468-1482`：
+       ```lua
+       slot0.loadData = function(slot0)
+           if slot0.revert == -1 and slot0.saveParameterFlag then
+               if Live2dConst.GetDragData(id, skinId, shipId) then
+                   slot0:setParameterValue(slot4)      -- ★ 立即设为当前值
+                   slot0:setTargetValue(slot4)
+               end
+           end
+       end
+       ```
+       键名（`live2dconst.lua:36`）：`"l2d_drag_{id}_{skinId}_{shipId}_target"`
+
+       ## 为什么必须在模型加载后、任何动作播放前做
+       玩家上次拖过的值要成为**本次会话的起始状态**。若等到第一次拖动才读回，
+       第一次播动作时用的还是默认值 ⇒ 与游戏不一致（这正是「参数差异」的来源）。
+
+       ## 与真源的差异（诚实标注）
+       · 真源 `loadData` 是每个 `Live2dDrag` 对象构造时调（`Live2dDrag.New` → `loadData`）
+       · 我们在模型就绪后统一遍历一次（等价，且避免每个对象各自读一次）
+       · 键名用 `sk.key` 替代数字 `skinId`（我们没有数字 id；`sk.key` 稳定）
+       · `revert` 来自 `ship_l2d_map.json`（drag 类条目有）；`save_parameter` **未导出**，
+         先按「字段缺失 = 允许保存」处理（与真源默认 `true` 一致，
+         因为只有 `save_parameter == -1` 才禁止，而那是 5/2505 的少数）。 */
+    try{
+      const l2dCore=(mdl&&mdl.internalModel)?mdl.internalModel.coreModel:null;
+      if(l2dCore){
+        const _rows=(DRAG_MAP&&DRAG_MAP[sk.key])||{};
+        const _skid=String(sk.key), _shid=String(s? s.id : '');
+        let _applied=0;
+        for(const k in _rows){
+          const c=_rows[k];
+          if(!c || c.revert!==-1 || c.save_parameter===-1) continue;
+          if(!c.param) continue;
+          const dn='l2d_drag_'+String(c.id||c.param)+'_'+_skid+'_'+_shid+'_target';
+          let raw=null;
+          try{ raw=localStorage.getItem(dn); }catch(e){}
+          if(raw===null) continue;
+          const v=parseFloat(raw);
+          if(!isFinite(v)) continue;
+          try{
+            l2dCore.setParameterValueById(c.param, v);
+            _applied++;
+          }catch(e){}
+        }
+        try{ window.__l2PersistApplied=()=>_applied; }catch(e){}
+        if(_applied>0){
+          try{ l2dCore.update(); }catch(e){}
+        }
+      }
+    }catch(e){ try{ window.__l2PersistErr=String(e); }catch(_){} }
     /* ---------- 姿势基线钉值（2026-10-23 已停用，勿重新启用）----------
        曾试图把 ougen_8 的 Param211 每帧钉到 30（依据：=30 时腿 10/10 可见、=0 时全隐藏）。
        ❌ 用户实测否决：钉值把 idle 的双腿动作**直接改变了**，而原本缺的左脚仍未出现。
@@ -4885,19 +4938,72 @@ async function renderLive2D(s, sk){
       /* 帧内提交：按裁决结果写给 coreModel，然后清空（每帧重建，不复用上帧意图） */
       const commit=(core)=>{
         lastSnap=snap();                      /* 先留快照，供 __l2ExecDump 读取 */
+        /* ═══ 2026-11-04 二次修正：`Additive` **不能用在每帧推进上** ═══
+           依据 `additive_risk.py` + `live2d.lua` 实测：
+
+           ## 真源里 `AddParameterValue`（带 blendMode）只调 4 次，全是**初始化**
+           ```
+           live2d.lua:326   AddParameterValue(com, start, uv2[mode])
+           live2d.lua:506   AddParameterValue(parameterName, startValue, uv3[mode])
+           live2d.lua:512   AddParameterValue(relationName, start, uv3[mode])
+           live2d.lua:1285  AddParameterValue(name, value, uv0[1])       ← 模式固定 Override
+           ```
+           ⇒ **没有任何一处在每帧调用。**
+
+           ## 每帧推进走的是 `setParameterValue(parameterTargetValue)`
+           `live2ddrag.lua:820-830`：
+           ```lua
+           if _parameterUpdateFlag and parameterValue ~= parameterTargetValue then
+               if |parameterValue - parameterTargetValue| < 0.05 then setParameterValue(target)
+               elseif parameterSmoothTime > 0 then customSmoothValue(...)
+               else setParameterValue(target, 0) end
+           end
+           ```
+           ⇒ 写的是**目标值**，`parameterValue` 只是追踪它。**不是每帧累加。**
+
+           ## 所以正确的分工是
+           | 场景 | 该用的 blend |
+           |---|---|
+           | **初始化**（模型加载时把 `startValue` 写进参数）| 按真源 `mode`（可能 Additive）|
+           | **每帧推进**（STOGS / drag / 平滑）| **一律 Override**（写目标值）|
+
+           ## 我上一版的错误
+           把 `Additive` 用在 `paramExec.commit`（每帧）上 ⇒ 每帧都在 `Value + value`，
+           几帧内就冲到 `MaximumValue` 饱和 ⇒ **比原来更错**。
+
+           ## 本版做法（保守且正确）
+           · `commit` 里**一律 Override**（写目标值），与原行为一致 —— 这是安全的
+           · 真源 `mode` 仍然**记录在 `cell.blend` 里**（供探针与将来的初始化路径使用）
+           · `Additive` / `Multiply` 的语义保留在下面注释里，**但不在此处执行**
+
+           ## 若将来要接「初始化 Additive」
+           正确位置是**模型加载后、第一次 `stateApply` 之前**，对每条配置执行**一次**：
+           ```
+           for (每条 row) param.Value = Blend(param.Value, MODE_TO_BLEND(row.mode), row.start, 1.0)
+           ```
+           而不是每帧。⚠️ 且必须只执行一次（用 `Set` 去重防止重入）。
+        */
         for(const [pid,c] of cells){
           try{
-            if(c.blend===BLEND_ADDITIVE){
-              /* Value = Value + value * weight（weight=1） */
-              const cur=+core.getParameterValueById(pid);
-              core.setParameterValueById(pid, (isFinite(cur)?cur:0) + c.val);
-            }else if(c.blend===BLEND_MULTIPLY){
-              /* Value = Value * ((value-1)*weight + 1)，weight=1 ⇒ Value * value */
-              const cur=+core.getParameterValueById(pid);
-              core.setParameterValueById(pid, (isFinite(cur)?cur:0) * ((c.val-1)*1 + 1));
-            }else{
-              core.setParameterValueById(pid, c.val);       /* Override（原行为） */
+            /* 每帧推进：Override（真源 `setParameterValue(target)` 的等价物） */
+            let v=c.val;
+            if(c.blend===BLEND_ADDITIVE || c.blend===BLEND_MULTIPLY){
+              /* ⚠️ 这里**故意不执行** Additive/Multiply —— 见上方长注释。
+                 保留分支只为让 `c.blend` 有意义（探针可读），行为仍是 Override。 */
+              v=c.val;
             }
+            /* 范围夹紧（防御性；core 自己也会做，§228 已实测） */
+            try{
+              const ix=(core.getParameterIndex ? core.getParameterIndex(pid) : -1);
+              if(ix>=0){
+                const lo=+core.getParameterMinimumValue(ix);
+                const hi=+core.getParameterMaximumValue(ix);
+                if(isFinite(lo)&&isFinite(hi)){
+                  v = (lo<=v) ? Math.min(hi,v) : lo;
+                }
+              }
+            }catch(e){}
+            core.setParameterValueById(pid, v);
           }catch(e){}
         }
         cells.clear();
@@ -5640,28 +5746,40 @@ async function renderLive2D(s, sk){
             vOut=cur+(v-cur)*k;
             dragDown.sm=vOut;
           }
-          /* ★ 2026-11-04：按真源 `mode` 做 Blend，不再一律 Override（§224）。
-             drag 类条目在 `ship_l2d_map.json` 里带 `mode`（`dragFor()` 返回整条 r，c=r）。
-             映射同 STOGS：mode 1-based → BlendMode 0-based，**直接按数值传会错一位**。
-             ⚠️ Additive 的语义是 `Value = Value + value*weight`（weight=1），
-                这里的基准是**当前值**（`core.getParameterValueById`），不是 `vOut` 的插值前值。
-                ⇒ 拖动时每帧都 Additive 累加会**发散**，所以此处**只在 Override 语义下直接写**，
-                  Additive/Multiply 留给「非拖动型」的写入路径（STOGS / 底噪）。
-                这是有意保守：drag 是连续拖动，逐帧累加会失控。 */
+          /* ★ 2026-11-04 修正：drag 一律 Override（写目标值）。
+             ## 为什么不能用 Additive（依据 `additive_risk.py`）
+             真源 `AddParameterValue`（带 blendMode）**只在初始化时调 4 次**
+             （`live2d.lua:326/506/512/1285`），每帧推进走 `setParameterValue(parameterTargetValue)`
+             —— 写的是**目标值**，由 `parameterValue` 追踪。
+             ⇒ 拖动是**连续逐帧**的，若每帧 `Value + v` 会立刻发散/饱和。
+             ⇒ **drag 路径正确语义 = 写目标值 = Override。** */
           try{
-            const _mb=(window.__l2ModeToBlend) ? window.__l2ModeToBlend(c&&c.mode) : 0;
-            if(_mb===0){
-              core.setParameterValueById(c.param,vOut);
-            }else{
-              /* 非 Override：以「本帧目标」为基准做一次 Blend，再以结果作为下一帧的起点
-                 （写回 sm 防止累加发散） */
-              const curBase=+core.getParameterValueById(c.param);
-              let nv=vOut;
-              if(_mb===1)      nv=(isFinite(curBase)?curBase:0)+vOut;          /* Additive */
-              else if(_mb===2) nv=(isFinite(curBase)?curBase:0)*((vOut-1)+1);  /* Multiply, w=1 */
-              core.setParameterValueById(c.param,nv);
-              dragDown.sm=nv;
-            }
+            core.setParameterValueById(c.param,vOut);
+            /* ═══ 2026-11-04 加：真源的**跨会话持久化**（§230）═══
+               真源 `live2ddrag.lua:1447-1449` 的 `saveData()`：
+               ```lua
+               if revert == -1 and saveParameterFlag then
+                   Live2dConst.SaveDragData(id, skinId, shipId, parameterTargetValue)
+               end
+               ```
+               `live2dconst.lua:27-37`：
+               ```lua
+               PlayerPrefs.SetFloat("l2d_drag_{id}_{skinId}_{shipId}_target", value)
+               ```
+               ⇒ **`revert == -1`（松手不回弹）且 `save_parameter != -1` 的拖动区，
+                  把「目标值」写进本地存储；下次进模型时 `loadData()` 读回来。**
+               ## 这解释了「输入参数不同 ⇒ 播有差异的动画」
+               玩家拖过该参数后值被保存 → 重进后读回 → **起始参数不在默认值** →
+               后续动作若依赖起始值（Additive / 相对位移）⇒ 表现不同。
+               ⚠️ 真源存的是 `parameterTargetValue`（目标），不是追踪中的当前值 —— 这里用 `vOut` 即本帧目标。
+               ⚠️ 键名用 `sk.key` 代替数字 skinId（我们没有数字 id；`sk.key` 稳定，等价可用）。 */
+            try{
+              if(c && c.revert===-1 && c.save_parameter!==-1){
+                const _dn='l2d_drag_'+String(c.id||c.param)+'_'+
+                          String(sk.key)+'_'+String(s? s.id : '')+'_target';
+                localStorage.setItem(_dn, String(vOut));
+              }
+            }catch(err){}
             core.update();
           }catch(err){}
         }

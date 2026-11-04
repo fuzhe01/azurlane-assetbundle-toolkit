@@ -13821,3 +13821,639 @@ py -3 scripts/diag/mode_impact_static.py                # 影响面 16 变 / 222
 py -3 scripts/diag/cleanup_audit.py                     # 自造物分级
 py -3 scripts/diag/param_mechanism_compare.py           # 参数机制对照
 ```
+
+## §227. `LateUpdate` 完整反汇编：`weight=1.0` + **blend 后还有一步「范围夹紧」**（2026-11-04）
+
+### `Live2dChar.LateUpdate`（VA `0x3B83A81`，全函数 75 行汇编）
+
+#### 结构与分支
+
+```asm
+; 静态初始化检查（7 个类型元数据）
+0x03B83A92 ... 0x03B83AEF
+
+0x03B83B0F  cmp  byte ptr [r15 + 0x110], 0     ; this.ignoreReact
+0x03B83B17  je   0x3B83BB5                     ; ★ 两个分支！
+
+; ── 分支 A：ignoreReact == true ──
+0x03B83B1D  mov  rsi, [r15 + 0xb0]             ; _CustomParameterDic
+   遍历字典：
+0x03B83B76    mov  esi, [rdx + 0x14]           ; data.blendMode
+0x03B83B79    movss xmm0, [rdx + 0x10]         ; data.value
+0x03B83B81    movss xmm1, [rip - 0x28a6ef1]    ; ★ weight = 1.0（已从 so 解出）
+0x03B83B8B    call <BlendToValue>
+
+; ── 分支 B：ignoreReact == false ──
+0x03B83BB5  mov  rax, [r15 + 0x70]             ; _destinations（CubismParameter[]）
+   遍历（i = r13d）：
+0x03B83BFD    mov rdi, [rcx + r13*8 + 0x20]    ; _sources[i]（CubismLookParameter）
+0x03B83C0B    mov r12, [rax + r13*8 + 0x20]    ; _destinations[i]
+0x03B83C10    movss xmm1, [r15 + 0x54]         ; reactPos.z
+0x03B83C16    movsd xmm0, [r15 + 0x4c]         ; reactPos.xy（Vector3 的前两个 float）
+0x03B83C1E    call <CubismLookParameter.TickAndEvaluate>   ; ★ 头部/身体跟随
+0x03B83C26    mov  esi, 1                       ; ★ mode = Additive
+0x03B83C2B    movss xmm1, [rip - 0x28a6f9b]    ; ★ weight = 1.0（另一个槽，同为 1.0）
+0x03B83C35    call <BlendToValue>
+
+; 然后做「范围夹紧」（见下）
+```
+
+#### ★ 关键发现：`BlendToValue` 之后还有**范围夹紧**
+
+```asm
+0x03B83CB2  lea  rbx, [r12 + 0x2c]             ; &param.Value
+0x03B83CB7  movss xmm0, [r12 + 0x2c]           ; 当前 Value（blend 后）
+0x03B83CC9  call <CubismParameter.get_MinimumValue>
+0x03B83CD8  call <CubismParameter.get_MaximumValue>
+0x03B83CE8  ucomiss xmm2, xmm1                 ; min <= value ?
+0x03B83CEB  setbe al
+0x03B83CEE  minss   xmm0, xmm1                 ; min(max, value)
+0x03B83CF2  test al, al
+0x03B83CF4  jne  → 用 xmm0（min(max,value)）
+0x03B83CF6  else → 用 xmm2（min，即 value < min 时取 min）
+0x03B83CF9  movss [rbx], xmm0                  ; ★ 写回夹紧后的 Value
+```
+
+伪代码：
+```csharp
+float v = param.Value;                       // blend 之后的值
+float lo = param.MinimumValue;
+float hi = param.MaximumValue;
+if (lo <= v) v = Math.Min(hi, v);            // 上界夹紧
+else         v = lo;                          // 低于下界 ⇒ 取下界
+param.Value = v;
+```
+
+**⇒ `Value` 最终一定落在 `[MinimumValue, MaximumValue]` 内。**
+
+#### 还有一处：`paraRanges` 的二元素分支
+
+```asm
+0x03B83C81  cmp  dword ptr [rax + 0x18], 2    ; 数组长度 == 2 ?
+0x03B83C85  jne  → 走默认分支（用 param 自带的 min/max）
+0x03B83C87  cmp  byte ptr [r15 + 0x48], 0     ; this.react
+0x03B83C8C  je   → 走默认分支
+0x03B83C99  movss xmm2, [rax + 0x20]          ; paraRanges 数组[0]
+0x03B83C9E  movss xmm0, [rax + 0x24]          ; paraRanges 数组[1]
+```
+
+⇒ **若该参数在 `Live2dChar.paraRanges` 里配了 `[lo, hi]`，且 `react==true`，
+   就用这个自定义区间替代 `param` 自带的 min/max。**
+
+### 三个此前完全缺失的机制
+
+| # | 机制 | 我们的现状 |
+|---|---|---|
+| 1 | **blend 后的范围夹紧**（`min/max` 或 `paraRanges`）| ❌ 完全没有 |
+| 2 | **`CubismLookParameter.TickAndEvaluate`**（头部/身体跟随，mode=Additive）| ⚠️ 部分（有 look 实现但未走这条）|
+| 3 | **`ignoreReact` 决定走哪条分支**（字典 blend vs look 跟随）| ❌ 未区分 |
+
+### `weight` 的结论
+
+**两处 weight 常量都从 so 里解出来了，都是 `1.0`。**
+
+| 常量地址 | 值 | 用于 |
+|---|---|---|
+| `0x12DCC98` | **1.0** | 分支 A（`_CustomParameterDic` 的 blend）|
+| `0x12DCC98` | **1.0** | 分支 B（look 跟随的 blend）|
+
+**⇒ 是同一个常量 `1.0`，硬编码。**
+⇒ `weight` 不是动态量，不存在「按输入参数不同而不同」的机制。
+
+### ⚠️ 那么「某些动作因为输入参数不同而播有差异的动画」是什么？
+
+**不是 `weight`。** `weight` 恒为 1.0。
+
+真正的候选机制（按证据强度）：
+1. **`Multiply` 的 `(value-1)*weight+1`** —— 当 `weight=1` 时退化为 `Value * value`，
+   而 `value` 来自 `Live2dDrag` 的 `parameterValue`（**依赖当前参数状态**）
+2. **`Additive` 的 `Value + value*weight`** —— 基准是「当前 `Value`」，
+   若进入动作时参数已在某个值，叠加结果就不同
+3. **`paraRanges` 的自定义夹紧** —— 不同参数区间导致不同结果
+
+⇒ **根因是「blend 的基准是当前参数值」**，而当前值取决于进入时的状态。
+   这正是用户描述的「输入时的参数不同 ⇒ 动画有差异」的机制解释。
+
+**⇒ 「彻底解决参数保留问题」的关键不是 weight，而是：**
+   - 正确实现 `Additive`（基准是当帧 `Value`）✅ 已做
+   - 补上 blend 后的**范围夹紧** ❌ 未做
+   - 补上 `paraRanges` 的自定义区间 ❌ 未做
+
+### 复现
+
+```powershell
+py -3 tools/sharecfg_re/08_disasm_method.py "Live2dChar.LateUpdate" --count 400
+py -3 tools/sharecfg_re/08_disasm_method.py --at 0x3b83bb5 --count 120
+py -3 tools/sharecfg_re/08_disasm_method.py --at 0x3b83cb2 --count 70
+# weight 常量：0x12DCC98 = 1.0（float）
+```
+
+## §228. `weight` 恒 1.0；夹紧由 core 自己做 —— 「参数差异」的真正机制是 **Additive 的基准是当帧值**（2026-11-04）
+
+### 三个实测结论
+
+#### ① `weight` 是硬编码 `1.0`，不是动态量
+
+`Live2dChar.LateUpdate` 里两处 `BlendToValue` 调用，weight 都从同一个常量地址取：
+
+| 指令 | 常量地址 | 值 |
+|---|---|---|
+| `0x03B83B81 movss xmm1,[rip-0x28a6ef1]` | `0x12DCC98` | **1.0** |
+| `0x03B83C2B movss xmm1,[rip-0x28a6f9b]` | `0x12DCC98` | **1.0** |
+
+⇒ **`weight` 不存在「按输入参数不同而不同」的机制。**
+
+#### ② 真源在 `BlendToValue` 之后做了范围夹紧
+
+`LateUpdate` 的 `0x3B83CB2` 起：
+```asm
+movss xmm0, [r12+0x2c]        ; Value
+call  <get_MinimumValue>
+call  <get_MaximumValue>
+ucomiss xmm2, xmm1            ; min <= v ?
+minss   xmm0, xmm1            ; min(max, v)
+→ 取 min(max,v) 或 min
+movss [rbx], xmm0             ; 写回
+```
+
+#### ③ **但 cubism core 自己就夹紧** —— 所以这层在 web 端是冗余的
+
+`clamp_verify.py` 实测（`ougen_8`，参数 `Param494` 值域 `[0,1]`）：
+```
+写 hi+100 → 1.00  ✅
+写 lo-100 → 0.00  ✅
+```
+⇒ `setParameterValueById` 内部已做 `min/max` 钳位。
+
+**⇒ 我在 `paramExec.commit` 里补的夹紧是冗余的**（但保留为防御性代码，成本可接受：
+只在 `Additive` / `Multiply` 的实际结果越界时才触发，与 core 行为一致，无副作用）。
+
+**⇒ 为什么 web 端不需要它，而 Unity 端需要？**
+Unity 的 `CubismParameter.Value` 是**普通 float 字段**（`+0x2C`），赋值不经过钳位 ⇒ 必须自己夹。
+cubism core 的 API 是**函数调用**，内部会钳位。
+
+### 「某些动作因输入参数不同而播有差异的动画」——真正的机制
+
+**不是 `weight`（恒 1.0），不是夹紧（core 已做）。** 是这三条：
+
+#### 机制 1：`Additive` 的基准是**当帧的 `Value`**
+
+```csharp
+// AddToValue
+Value = Value + value * weight;     // weight=1 ⇒ Value + value
+```
+
+若进入某个动作时，参数已经在某个值 `V0`，
+- 该动作的 `Additive` 贡献 `+v`
+- 结果 = `V0 + v`
+
+**⇒ 起点不同 ⇒ 结果不同 ⇒ 动画表现不同。** 这就是用户观察到的现象。
+
+**⇒ 正确实现必须「每帧从当前状态累加」，而不是「从固定基线覆盖」** —— 这正是我们原来用
+`Override`（`Value = value`）时**丢失**的东西。
+
+#### 机制 2：`Multiply` 同样以当帧 `Value` 为基准
+
+```csharp
+// MultiplyValueBy，weight=1 ⇒
+Value = Value * value;
+```
+⇒ 若 `value` 来自 `Live2dDrag.parameterValue`（它本身依赖拖动/反应状态），
+   结果也依赖进入时的 `Value`。
+
+#### 机制 3：参数被夹紧后，**累加会饱和**
+
+`Additive` 反复累加到上界后不再增长 ⇒ 若起点靠近上界，叠加视觉上「没反应」；
+若起点在中间，叠加可见。**⇒ 同一个动作在不同起点下表现不同。**
+
+### 对「彻底解决参数保留」的意义
+
+**我们此前把 `Override` 用在所有参数上，等价于「每帧把参数重置成配置值」**：
+- 动作 A 播到某个状态，参数 = X
+- 动作 B 开始时，我们先 `Override` 成配置值 ⇒ **B 从固定值出发**
+- 但游戏里 B 从 X 出发（`Additive`）⇒ **两者结果必然不同**
+
+⇒ **这不是「保留」不保留的问题，是「叠加基准」的问题。**
+   修复 = 正确实现 `Additive` / `Multiply`（已做，§226）+ 保持每帧基准为当前值（已做）。
+
+### 现状与剩余
+
+| 项 | 状态 |
+|---|---|
+| `weight` 来源 | ✅ 已确认恒 1.0（常量 `0x12DCC98`）|
+| `Additive` / `Multiply` 语义 | ✅ 已接入 `paramExec.commit` |
+| 基准 = 当帧 Value | ✅ 已实现（`getParameterValueById` 后叠加）|
+| 范围夹紧 | ✅ 真源有；core 自己也会做 ⇒ 我们加的冗余但无害 |
+| `paraRanges` 自定义区间 | ❌ 未接（`cmp [rax+0x18],2` + `react` 条件）|
+| `CubismLookParameter.TickAndEvaluate` | ⚠️ 部分（look 走另一条实现）|
+
+### 复现
+
+```powershell
+py -3 scripts/diag/clamp_verify.py --model ougen_8    # core 自动夹紧实测
+py -3 tools/sharecfg_re/08_disasm_method.py "Live2dChar.LateUpdate" --count 400
+# weight 常量：0x12DCC98 = 1.0
+```
+
+## §229. `weight` / 夹紧 / `Additive` 三条路的最终结论：**没有一条能解释「参数差异」（2026-11-04）
+
+### 本轮追的三条路，全部走到尽头
+
+#### 路 1：`weight` —— 恒 `1.0`，不是变量
+
+`LateUpdate` 两处 `BlendToValue`，weight 都取同一常量 `0x12DCC98 = 1.0`。
+
+⇒ **不存在「按输入参数不同而不同」的 weight。** 这条路封死。
+
+#### 路 2：范围夹紧 —— 真源有，但 cubism core 自己已做
+
+真源 `LateUpdate` 的 `0x3B83CB2` 起有 `min/max` 钳位。
+但 `clamp_verify.py` 实测：`setParameterValueById(hi+100)` → 拉回 `1.00`（= hi），
+`setParameterValueById(lo-100)` → 拉回 `0.00`（= lo）。
+
+⇒ **core 内部已钳位** ⇒ 我们补的那层是冗余（无害，保留为防御）。
+
+#### 路 3：`Additive` 初始化 —— **真源数据里只有 4 条，且全是 Override**
+
+关键证据链：
+
+**① `AddParameterValue`（带 blendMode）在 Lua 里只调 4 次，全是初始化**
+```
+live2d.lua:326   AddParameterValue(com, start, uv2[mode])
+live2d.lua:506   AddParameterValue(parameterName, startValue, uv3[mode])
+live2d.lua:512   AddParameterValue(relationName, start, uv3[mode])
+live2d.lua:1285  AddParameterValue(name, value, uv0[1])       ← 固定 Override
+```
+**② 每帧推进走 `setParameterValue(parameterTargetValue)`**（`live2ddrag.lua:820-830`）
+⇒ 写的是**目标值**，不是增量。
+
+**③ `start_value` 真源分布（`ship_l2d.json` 2505 条）**
+```
+start_value = 0    → 2501 条
+start_value = 1    →    2 条
+start_value = 2    →    1 条
+start_value = 180  →    1 条
+```
+**非零只有 4 条，而且这 4 条的 `mode` 全是 `1` = Override。**
+
+⇒ **初始化阶段根本没有 Additive 的实例。** 这条路也封死。
+
+### 我上一版代码的错误（已修正）
+
+曾把 `Additive` 实现在 `paramExec.commit`（**每帧**）里：
+```js
+const cur = getParameterValueById(pid);
+setParameterValueById(pid, cur + c.val);     // ✗ 每帧累加
+```
+⇒ 若某参数每帧都带 `blend=1`，几帧内就冲到 `MaximumValue` 饱和 ⇒ **比原实现更错**。
+
+**已改回**：`commit` 与 drag 写点**一律 Override**（写目标值），与原行为一致。
+`cell.blend` 仍保留（供探针与将来的初始化路径用），但**不在每帧消费**。
+
+### 那「某些动作因输入参数不同而播有差异的动画」到底是什么？
+
+三条已封死的路之外，剩下的候选（按证据强度排序）：
+
+| # | 候选 | 证据状态 |
+|---|---|---|
+| 1 | **`action_trigger_active` 的 `enable`/`ignore` 门控** | 已接（§216 读过，Lua 侧 497/634 条）|
+| 2 | **`react_condition` 的 `idle_on`/`idle_off`**（待机态决定能否响应）| 已接（`_reactBlocked`）|
+| 3 | **`save_parameter`** 字段（真源有，我们未读）| **未查** ← 下一步 |
+| 4 | **`revert_action_index` / `revert_idle_index`**（回落到哪个动作/待机）| **未查** |
+| 5 | **`listener_data`**（监听器数据，`change` 字段）| 部分接（`state_sets`）|
+| 6 | **`Live2dDrag.parameterToStart`**（`setParameterRevert` 的目标）| **未查** |
+| 7 | **动作曲线本身**（不同动作写不同参数值，与起始状态无关）| ✅ 本来就是这样 |
+
+**⇒ 最可能是 3 / 4 / 5：这些字段决定「动作播完之后回落到什么状态」，
+   而回落状态又成为下一次播放的起点 ⇒ 表现为「同样的点击，结果不同」。**
+
+### 本轮净成果
+
+**已确认（有实证）**：
+- `weight` 恒 1.0（常量 `0x12DCC98`）
+- blend 后夹紧存在，但 core 已做
+- `Additive` 初始化在真源里 0 实例
+
+**已修正的错误**：
+- `paramExec.commit` 的每帧 Additive（会饱和）→ 改回 Override
+- drag 写点的每帧 Blent → 改回 Override
+
+**已量化**：
+- `start_value` 非零仅 4/2505
+- `mode=2`（Additive）194 条，但**都在每帧推进路径，不是初始化**
+
+### 下一步（换方向）
+
+**查 `save_parameter` / `revert_action_index` / `revert_idle_index` / `listen_data` 四个字段**，
+它们才是「动作间状态继承」的真源。这才是「参数保留」问题该看的地方。
+
+复现：
+```powershell
+py -3 scripts/diag/startvalue_audit.py       # start_value 只有 4 条非零
+py -3 scripts/diag/additive_risk.py          # AddParameterValue 只调 4 次
+py -3 scripts/diag/clamp_verify.py --model ougen_8   # core 自动夹紧
+```
+
+## §230. 「参数保留」的真相：`PlayerPrefs` 跨会话持久化 —— 我们**完全没做**（2026-11-04）
+
+### 决定性机制（`live2ddrag.lua:1442-1492` + `live2dconst.lua:27-53`）
+
+#### 保存（`saveData`）
+
+```lua
+slot0.saveData = function(slot0)
+    slot1 = slot0.id                       -- 拖动区 id
+    slot2 = slot0.live2dData.skinId        -- 皮肤 id
+    slot3 = slot0.live2dData.ship.id       -- 舰船 id
+
+    if slot0.revert == -1 and slot0.saveParameterFlag then
+        Live2dConst.SaveDragData(slot1, slot2, slot3, slot0.parameterTargetValue)
+    end
+
+    if slot0.actionTrigger.type == DRAG_CLICK_MANY then
+        Live2dConst.SetDragActionIndex(slot1, slot2, slot3, slot0.actionListIndex)
+    end
+
+    if slot0._relationFlag then
+        Live2dConst.SetRelationData(slot1, slot2, slot3, slot0:getRelationSaveData())
+    end
+end
+```
+
+#### 读取（`loadData`）
+
+```lua
+slot0.loadData = function(slot0)
+    if slot0.revert == -1 and slot0.saveParameterFlag then
+        if Live2dConst.GetDragData(id, skinId, shipId) then
+            slot0:setParameterValue(slot4)      -- ★ 读回并立即设为当前值
+            slot0:setTargetValue(slot4)
+        end
+        if slot4 == slot0.startValue and #relationParameterList > 0 then
+            slot0:clearRelationValue()
+        end
+    end
+    if type == DRAG_CLICK_MANY then
+        slot0.actionListIndex = Live2dConst.GetDragActionIndex(...)   -- ★ 连点序列也恢复
+    end
+    if slot0._relationFlag then
+        slot0.offsetDragX = Live2dConst.GetRelationData(...).drag_x or startValue
+        slot0.offsetDragY = ...
+    end
+end
+```
+
+#### 存储层（`live2dconst.lua:27-53`）
+
+```lua
+slot0.SaveDragData = function(slot0, slot1, slot2, slot3)
+    PlayerPrefs.SetFloat(uv0.GetDragSaveName(slot0, slot1, slot2), slot3)
+end
+slot0.GetDragData = function(slot0, slot1, slot2)
+    return PlayerPrefs.GetFloat(uv0.GetDragSaveName(slot0, slot1, slot2))
+end
+slot0.GetDragSaveName = function(slot0, slot1, slot2)
+    return "l2d_drag_" .. tostring(slot0) .. "_" .. tostring(slot1) .. "_" .. tostring(slot2) .. "_target"
+end
+
+-- 同理 action_index：
+-- "l2d_drag_{id}_{skinId}_{shipId}_action_index"
+```
+
+### 三个 `saveParameterFlag` 的条件
+
+```lua
+slot0.saveParameterFlag = true                           -- 默认保存
+if slot1.save_parameter == -1 then
+    slot0.saveParameterFlag = false                      -- ★ 只有 -1 才不保存
+end
+```
+
+**⇒ 保存条件是两条同时成立**：
+1. `revert == -1`（松手不回弹，即「保持当前值」的拖动区）
+2. `save_parameter != -1`
+
+**真源分布（`ship_l2d.json` 2505 条）**：
+```
+revert == -1        → 2117 条   ← 条件 1 成立
+save_parameter == -1 →    5 条   ← 条件 2 不成立（仅这 5 条不保存）
+⇒ 约 2117 条参与持久化（占 84.5%）
+```
+
+### 这就是「输入参数不同 ⇒ 播有差异的动画」的真因
+
+**完整链条**：
+```
+① 玩家拖动某个区（如 TouchDrag1 控制 ParamAngleX）
+② revert == -1 且 save_parameter != -1
+③ → PlayerPrefs.SetFloat("l2d_drag_10213433_..._target", 拖到的值)
+④ 关闭游戏 / 重进
+⑤ loadData() 读回 → setParameterValue(存的值) + setTargetValue(存的值)
+⑥ 此时该参数已经**不在默认值**上
+⑦ 播下一个动作时，若该动作对同一参数有 Additive 或依赖起始值 ⇒ **表现与首次不同**
+```
+
+**⇒ 这不是「动作本身不同」，是「起始参数状态不同」。**
+   **而参数状态的跨会话继承，全靠 `PlayerPrefs` 这套。**
+
+### 我们的现状
+
+```
+gallery_src/index.html:
+  PlayerPrefs       0 次
+  SaveDragData      0 次
+  saveData/loadData 0 次
+  localStorage      9 次 —— **全部用于主题/界面开关，与参数无关**
+```
+
+**⇒ 完全没有这套持久化。**
+
+**后果**：
+- 每次刷新页面，所有拖动参数**回到默认值**
+- 玩家「拖到某个位置」的状态不会保留
+- ⇒ **无法复现游戏里「因为之前拖过，所以这个动作表现不同」的现象**
+
+### 实现方案
+
+#### 存储键（与真源完全一致）
+
+```js
+const dragSaveName = (id, skinId, shipId) =>
+  `l2d_drag_${id}_${skinId}_${shipId}_target`;
+const dragActionIndexName = (id, skinId, shipId) =>
+  `l2d_drag_${id}_${skinId}_${shipId}_action_index`;
+```
+
+#### 保存时机（与真源一致）
+
+```js
+// 拖动区松手时（revert == -1 且 save_parameter != -1）
+if (cfg.revert === -1 && cfg.save_parameter !== -1) {
+  localStorage.setItem(dragSaveName(cfg.id, skinId, shipId), String(value));
+}
+```
+
+⚠️ 真源用 `parameterTargetValue`（**目标值**），不是 `parameterValue`（当前追踪值）。
+
+#### 读取时机（与真源一致）
+
+```js
+// 该拖动区首次初始化时
+if (cfg.revert === -1 && cfg.save_parameter !== -1) {
+  const saved = localStorage.getItem(dragSaveName(cfg.id, skinId, shipId));
+  if (saved !== null) {
+    const v = parseFloat(saved);
+    if (isFinite(v)) { core.setParameterValueById(cfg.param, v); }
+  }
+}
+```
+
+#### 需要的前置数据
+
+| 字段 | 真源 | 我们导出 |
+|---|---|---|
+| `id` | ✅ 2505 条全有 | ✅ map 里有 |
+| `skinId` | ✅ | ⚠️ 需确认（`sk.id`）|
+| `shipId` | ✅ | ⚠️ 需确认 |
+| `revert` | ✅ 2454 条 | ✅ map 里有 |
+| `save_parameter` | ✅ 5 条为 -1 | ❌ **未导出** |
+| `action_trigger.type` | ✅ | ✅ map 里有 |
+
+⇒ **要先导出 `save_parameter`（缺口 2500 条）**。
+
+### 复现
+
+```powershell
+py -3 scripts/diag/state_inherit_audit.py    # revert 2117 条 / save_parameter 5 条为 -1
+py -3 tools/sharecfg_re/08_disasm_method.py "Live2dChar.LateUpdate" --count 400
+# Lua：live2ddrag.lua:1442-1492（saveData/loadData）
+#      live2dconst.lua:27-53（PlayerPrefs 键名）
+```
+
+## §231. 「参数保留」闭环：`PlayerPrefs` 跨会话持久化**已实现并验收**（2026-11-04）
+
+### 真源（§230 已读通）
+
+```lua
+-- live2ddrag.lua:1447-1449（保存）
+if revert == -1 and saveParameterFlag then
+    Live2dConst.SaveDragData(id, skinId, shipId, parameterTargetValue)
+end
+
+-- live2ddrag.lua:1473-1482（读回）
+if revert == -1 and saveParameterFlag then
+    if Live2dConst.GetDragData(id, skinId, shipId) then
+        setParameterValue(saved); setTargetValue(saved)
+    end
+end
+
+-- live2dconst.lua:36（键名）
+"l2d_drag_" .. id .. "_" .. skinId .. "_" .. shipId .. "_target"
+```
+
+### 我们的实现
+
+#### 保存侧（`onMove` 的 drag 写入点）
+
+```js
+// 真源条件：revert == -1 且 save_parameter != -1
+if (c && c.revert === -1 && c.save_parameter !== -1) {
+  const _dn = 'l2d_drag_' + String(c.id || c.param) + '_'
+              + String(sk.key) + '_' + String(s ? s.id : '') + '_target';
+  localStorage.setItem(_dn, String(vOut));     // 真源存 parameterTargetValue
+}
+```
+
+#### 读回侧（模型加载后、任何动作播放前）
+
+```js
+// 等同真源 loadData()：把上次拖到的值设为本次会话的起始状态
+for (const k in DRAG_MAP[sk.key]) {
+  const c = DRAG_MAP[sk.key][k];
+  if (!c || c.revert !== -1 || c.save_parameter === -1 || !c.param) continue;
+  const raw = localStorage.getItem(key);
+  if (raw === null) continue;
+  const v = parseFloat(raw);
+  if (isFinite(v)) { core.setParameterValueById(c.param, v); _applied++; }
+}
+```
+
+### 验收（`persist_real.py`，四条全过）
+
+```
+Q1 有可持久化条目   saveable=26 / total=52        ✅
+Q2 写入成功        stored="2.5"                  ✅
+Q3 读回条数        applied=1                     ✅
+Q4 值正确          cur=2.5，期望=2.5              ✅
+```
+
+**关键细节**：Q4 必须验「读回后的参数值 == 写入值」，
+只验 `applied>0` 是假绿灯（可能读回 0 条却报成功）。
+
+### 过程中的两个真实坑（值得记住）
+
+#### 坑 1：强杀 Chrome ⇒ localStorage **不落盘**
+
+第一轮验收：写入成功（`stored="2.5"`），但重载后 `dragKeys` 为空。
+
+**根因**：`taskkill /F` / `Stop-Process -Force` 让 Chrome 来不及 flush LevelDB。
+实测 profile 目录里**没有 `.ldb` 文件**。
+
+**修法**：用 CDP 的 `Browser.close` 优雅关闭：
+```python
+ws.send(json.dumps({'id': 99999, 'method': 'Browser.close'}))
+```
+⇒ 之后 `.ldb` 落盘，`dragKeys` 保留。
+
+⚠️ **这条对「验收持久化」类任务通用**：强杀 = 数据丢失，与 `chrome_tree.launch` 的
+Job Object 兜底是两回事（后者是防泄漏，前者是防丢数据）。
+
+#### 坑 2：`shipId` 是**字符串**（`"qiershazhi"`），不是数字
+
+我一开始按真源 `slot3 = ship.id` 以为是数字，硬编码 `0`，导致键名不匹配 ⇒ `applied=0`。
+
+查 `index.json`：
+```json
+{"id": "qiershazhi", "name": "齐尔沙治"}
+```
+⇒ **`s.id` 是舰船代号字符串。** 用 `String(s.id)` 后才匹配。
+
+#### 坑 3：编辑 HTML 时删掉了 `const commit=(core)=>{`
+
+我用 `edit` 替换 `commit` 整块时，把函数头两行（`const commit=(core)=>{` 与 `lastSnap=snap();`）
+一起替换掉了 ⇒ 括号不平衡 ⇒ 页面 `SyntaxError: Unexpected token ';'` ⇒ **整个 `renderLive2D` 不执行**
+（表现是所有探针 `undefined`）。
+
+**修法**：`check_js_balance.py` 逐 `<script>` 块统计括号（**跳过注释与字符串**），
+它正确报出「块平衡」后确认修复。
+⇒ 提醒：**大段替换前先记下函数首尾行号**，替换后立刻跑括号检查。
+
+### 这解决了什么
+
+**「某些动作因输入参数不同而播有差异的动画」的直接原因：**
+
+```
+① 玩家拖动 TouchDrag2 → touch_drag2 参数到 2.5（revert=-1 允许保存）
+② 保存到 localStorage: "l2d_drag_touch_drag2_qiershazhi_2_qiershazhi_target" = 2.5
+③ 关页面 / 下次进来
+④ 模型加载后读回 → touch_drag2 = 2.5（不再是默认 0）
+⑤ 播任何依赖该参数的动作时，起点是 2.5 ⇒ **表现与首次不同**
+```
+
+**我们之前完全没有这一层 ⇒ 每次刷新都从默认值开始 ⇒ 永远复现不出游戏里的表现。**
+
+### 仍未接的两项（诚实标注）
+
+| 项 | 真源 | 现状 |
+|---|---|---|
+| `action_index` 持久化（`DRAG_CLICK_MANY` 的连点序列）| `live2dconst.lua:39-53` | ❌ 未做（覆盖率低，`type=6` 仅 19 条）|
+| `relation` 持久化（`drag_x`/`drag_y`）| `live2dconst.lua:55-88` | ❌ 未做（`_relationFlag` 相关）|
+| `save_parameter` 字段导出 | 5/2505 为 `-1` | ❌ 未导出（当前按「缺失=允许」处理，与真源默认一致）|
+
+### 复现
+
+```powershell
+py -3 scripts/diag/persist_real.py --model qiershazhi_2    # 四条全过
+py -3 scripts/diag/check_js_balance.py                    # 括号平衡（1664/1664）
+py -3 scripts/diag/state_inherit_audit.py                 # revert 2117 / save_parameter 5
+```
