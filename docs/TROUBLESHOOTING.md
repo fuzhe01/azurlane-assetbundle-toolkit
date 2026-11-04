@@ -15062,3 +15062,118 @@ py -3 scripts/diag/interact_verify.py
 py -3 scripts/diag/talk_verify.py --shots
 py -3 scripts/diag/talk_fail_nature.py      # 第 6 项性质分析
 ```
+
+## §236. P1 `ignore_action` 门控：实现 + 双向验收，并修掉一个 `dragFor` 覆盖 bug（2026-11-04）
+
+### 真源（`live2ddrag.lua:235-238`）
+
+```lua
+slot0.ignoreAction = slot1.ignore_action == 1        -- :48
+slot0.startDrag = function(slot0, slot1)             -- :235
+    if slot0.ignoreAction and slot0.l2dIsPlaying then
+        return                                        -- ★ 播动作期间不启动拖拽
+    end
+```
+
+**语义**：`ignore_action == 1` 且「正在播动作」⇒ 该区的拖动**不启动**（不写参数、不锁目标）。
+
+### 数据（两套统计口径，都对）
+
+```
+源表 ship_l2d.json（2505 条全表）：
+  ignore_action = 1  → 2318 条（92.5%）
+  ignore_action = 0  →  187 条（ 7.5%）
+
+其中「是 drag 类」的（有 offset_x/y/circle）：
+  ignore_action=1 + drag → 282 条
+  ignore_action=0 + drag →  57 条   ← ★ 这批在播动作期间**允许拖**
+
+导出产物 ship_l2d_map.json（drag 类 201 条）：
+  ignore_action=1  → 167 条
+  缺字段(=0)        →  34 条
+```
+
+⚠️ **关键：`0` 在导出时被瘦身省略**（`build_ship_l2d_map.py:406`
+`if v not in (None, 0, '', '0')`）⇒ 前端读到的是 `undefined`。
+
+**⇒ `undefined` 必须等价于 `0`（允许拖）。** 若当成禁止，会误禁那 34 条。
+实现用 `r.ignore_action === 1` 判（`undefined !== 1` ⇒ 放行），语义正确。
+
+### 修掉一个更深的 bug：`dragFor` 用对象覆盖 ⇒ 同一 draw 的多条只剩一条
+
+**实测证据**（`aijier_3`）：
+
+```
+TouchDrag1 有两条：
+  { param: 'touch_drag1', ignore_action: 1 }       ← 播动作时该拦
+  { param: 'touch_drag1', (ignore_action 缺失=0) } ← 播动作时该放行
+```
+
+旧代码：
+```js
+idx[String(r.draw).toLowerCase()] = r;      // ✗ 覆盖 ⇒ 只剩最后一条
+```
+
+**后果**：门控判断拿到的可能是**错的那条** ⇒ 一个区时而能拖时而不能，取决于导出顺序。
+
+**修法**（与 `ACTION_MAP` 处理 48 组重复的方式一致）：
+```js
+if(Array.isArray(idx[_k])) idx[_k].push(r);
+else if(idx[_k]) idx[_k]=[idx[_k], r];
+else idx[_k]=r;
+```
+并新增 `dragForAll(key, areaName)` 返回全部条目；`dragFor` 保留旧签名（返回第一条）。
+
+**`onDown` 里的判定**：
+```js
+const dgs = dragForAll(sk.key, nm) || [];
+let _pick = null;
+for (const r of dgs) {
+  const blockedNow = (r.ignore_action === 1) && _inActionNow;
+  if (!blockedNow) { _pick = r; break; }     // ★ 只要有一条允许，就允许拖
+}
+if (_pick) dragDown = { cfg: _pick, ... };
+```
+⇒ **同一条 draw 的多条条目里，只要有一条「允许」，就允许拖**
+（真源每个 `Live2dDrag` 对象各自 `startDrag`，任一不被拦就能生效）。
+
+### 验收（`ignore_action_probe_accept.py`，四条断言全过）
+
+新增只读探针 `window.__l2IgnoreProbe(drawName)`：返回**产品自己的判定结果**
+（`{draw, param, ignore_action, blocked, cg, inActionNow}`），
+**不依赖几何/坐标换算** —— 符合 §27「探针不复算」。
+
+实测（`aijier_3`）：
+
+| 时机 | 条目 | `ignore_action` | `blocked` | 期望 | 结果 |
+|---|---|---|---|---|---|
+| **播动作时**（cg=`login`） | TouchDrag1 | **1** | **true** | 拦 | ✅ G2 |
+| 播动作时 | TouchDrag1 | 缺(=0) | false | 放行 | ✅ G4 |
+| **待机态**（cg=`idle`） | TouchDrag1 | **1** | **false** | 不拦 | ✅ G1 |
+| 待机态 | TouchDrag1 | 缺(=0) | false | 放行 | ✅ G4 |
+| 播动作时 | TouchDrag3 | 缺(=0) | false | 放行 | ✅ G4 |
+
+**⇒ G1（待机不拦）与 G2（播动作时拦）结果不同 ⇒ G3 判据有区分力。**
+
+### 为什么必须双向验（方法论）
+
+只验「待机态能拖」无法证明门控存在（不实现也能过）。
+**必须有「播动作时拖不动」这个反向证据**，否则等于没测。
+
+这与 §235 学到的第 4 条同源：**判据要能证伪。**
+
+### 与 `_gateBlocked` 的区别（别再混）
+
+| 项 | 真源字段 | 拦什么 | 判据 |
+|---|---|---|---|
+| `_gateBlocked` | `action_trigger_active.ignore` | **播不播某个动作** | 当前动作名是否在 ignore 列表 |
+| **`ignore_action`** | `ignore_action` | **拖不拖得动参数** | 当前是否在播动作 + 本区开关 |
+
+⇒ 我此前把两者混为一谈，导致 `ignore_action` 一直没接。
+
+### 复现
+
+```powershell
+py -3 scripts/diag/ignore_action_accept.py            # 数据盘点与样本挑选
+py -3 scripts/diag/ignore_action_probe_accept.py --model aijier_3   # 双向验收
+```

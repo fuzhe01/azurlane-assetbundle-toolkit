@@ -1647,18 +1647,36 @@ function loadDragMap(){
       const idx = {};
       for(const r of (map[key]||[])){
         if(r.kind!=='drag' || !r.draw || !r.param) continue;
-        idx[String(r.draw).toLowerCase()] = r;
+        /* 🔴 2026-11-04 修：**同一 draw 可能有多条 drag 条目**
+           （实测 `aijier_3` 的 `TouchDrag1` 有两条：一条 `ignore_action=1`、一条缺字段=0）。
+           旧代码 `idx[k]=r` 直接覆盖 ⇒ **只剩最后一条** ⇒ 门控判断可能拿到错的那条。
+           与 `ACTION_MAP` 同一类问题（那里 48 组重复），处理方式一致：存**数组**。 */
+        const _k=String(r.draw).toLowerCase();
+        if(Array.isArray(idx[_k])) idx[_k].push(r);
+        else if(idx[_k]) idx[_k]=[idx[_k], r];
+        else idx[_k]=r;
       }
       DRAG_MAP[key] = idx;
     }
     return DRAG_MAP;
   })());
 }
-/* 某模型某区名对应的 drag 条目；无则 null */
+/* 某模型某区名对应的 drag 条目；无则 null。
+   ⚠️ 返回**第一条**（保持旧签名供已有调用点用）；需要全部条目的用 `dragForAll`。 */
 function dragFor(key, areaName){
   const idx = DRAG_MAP && DRAG_MAP[key];
   if(!idx || !areaName) return null;
-  return idx[String(areaName).toLowerCase()] || null;
+  const hit=idx[String(areaName).toLowerCase()];
+  if(!hit) return null;
+  return Array.isArray(hit)? hit[0] : hit;
+}
+/* ★ 新增：取某区的**全部** drag 条目（数组）。同一 draw 多条时用这个。 */
+function dragForAll(key, areaName){
+  const idx = DRAG_MAP && DRAG_MAP[key];
+  if(!idx || !areaName) return null;
+  const hit=idx[String(areaName).toLowerCase()];
+  if(!hit) return null;
+  return Array.isArray(hit)? hit.slice() : [hit];
 }
 /* 权威配置表：异步加载后与上面的手写条目合并（合并规则见上方注释）。
    加载失败不阻塞渲染（返回 {}），此时行为与改造前一致（只有手写那 2 条）。 */
@@ -6069,7 +6087,12 @@ async function renderLive2D(s, sk){
       if(!panMode){
         try{
           const nm=localHit(e.clientX,e.clientY);
-          const dg=nm && dragFor(sk.key,nm);
+          /* 🔴 2026-11-04：改用 `dragForAll` —— 同一 draw 可能有多条 drag 条目
+             （实测 `aijier_3` 的 `TouchDrag1`：一条 `ignore_action=1`、一条缺字段=0）。
+             **必须对每条都判一次门控**：只要有一条「允许拖」，就该允许
+             （真源里每个 `Live2dDrag` 对象各自 startDrag，任一不被拦就能生效）。 */
+          const dgs=(nm? dragForAll(sk.key,nm) : null)||[];
+          const dg=dgs[0]||null;
           /* ★ 2026-11-04 补 `ignore_action` 门控（真源 `live2ddrag.lua:236`，覆盖率 **92.5%**）
 
              ## 真源
@@ -6086,7 +6109,9 @@ async function renderLive2D(s, sk){
              ignore_action = 1  → 2318 条（92.5%）
              ignore_action = 0  →  187 条（ 7.5%）
              ```
-             ⇒ **绝大多数拖动区在动作播放期间不该响应按下。**
+             ⇒ 绝大多数拖动区在动作播放期间不该响应按下；
+               但那 **7.5%** 允许（导出时 `0` 被瘦身省略 ⇒ 前端读到 `undefined`）。
+             ⚠️ **`undefined` 必须等价于 `0`（允许）**，不能当成禁止 —— 否则误禁那批区。
 
              ## 为什么之前没接
              我把它和 `_gateBlocked`（动作触发门控）混为一谈了。两者不同：
@@ -6105,13 +6130,28 @@ async function renderLive2D(s, sk){
               return !!(cg && !idleSet.has(cg));
             }catch(e){ return false; }
           })();
-          const _ignoreAction=(dg && dg.ignore_action===1);
           if(dg && !stateFind(nm)){
-            if(_ignoreAction && _inActionNow){
-              /* 与真源一致：直接不启动拖拽（不写参数、不锁定目标） */
-            }else{
-              dragDown={cfg:dg, startX:e.clientX, base:+core.getParameterValueById(dg.param),
-                        lastT:performance.now(), sm:+core.getParameterValueById(dg.param)};
+            /* 多条目：挑「此刻允许拖」的那条（`ignore_action !== 1` 优先；全被拦则不建 dragDown）*/
+            let _pick=null;
+            for(const r of dgs){
+              const blockedNow=(r.ignore_action===1) && _inActionNow;
+              if(!blockedNow){ _pick=r; break; }
+            }
+            /* 只读探针：暴露本次判定（供验收，不依赖几何/坐标换算，符合 §27）*/
+            try{
+              window.__l2IgnoreProbe=(drawName)=>{
+                const list=dragForAll(sk.key,drawName)||[];
+                const cg=mm.state&&mm.state.currentGroup;
+                const inAct=!!(cg && !idleSet.has(cg));
+                return list.map(r=>({draw:r.draw, param:r.param,
+                  ignore_action:(r.ignore_action===undefined?'(缺=0)':r.ignore_action),
+                  blocked: (r.ignore_action===1) && inAct,
+                  cg, inActionNow:inAct}));
+              };
+            }catch(e){}
+            if(_pick){
+              dragDown={cfg:_pick, startX:e.clientX, base:+core.getParameterValueById(_pick.param),
+                        lastT:performance.now(), sm:+core.getParameterValueById(_pick.param)};
             }
           }
         }catch(err){ dragDown=null; }
