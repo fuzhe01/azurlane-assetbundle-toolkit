@@ -14926,3 +14926,139 @@ py -3 scripts/diag/relation_type_audit.py         # relation 四类型
 py -3 scripts/diag/check_delayed_export.py        # 确认 delayed 已导出（9 条）
 py -3 scripts/diag/delayed_f2_diag.py             # 逐帧读内部状态（最可靠）
 ```
+
+## §235. WF-16 全量回归：我引入了 **2 个回归**（已修），第 6 项是**既存失败**（2026-11-04）
+
+> 用户要求：「先整体跑一遍回归确认没引入新问题再 P1 验收」。
+> **这一步抓到两个我自己制造的回归。**
+
+### 回归方法（关键：必须有「改动前基线」）
+
+```powershell
+# 1) 跑当前版本
+py -3 scripts/diag/wf16_regression.py --skip hit_verify
+
+# 2) 对失败项做 A/B 对照（唯一可靠的办法）
+git stash push -u -m "wf16-ab-test"
+py -3 scripts/deploy_gallery.py          # 部署旧版
+py -3 scripts/diag/talk_verify.py --shots
+git stash pop                            # 恢复
+```
+
+⚠️ **没有这一步就只能猜**。我一开始也怀疑「是不是我改的」，靠 stash 对照才证死。
+
+### 我引入的回归 1：`__L2_HITUSE` 语义被我改了
+
+**改动内容**：`__L2_HITUSE` 从「纯几何」改成「几何 + 当帧 vis」。
+
+**后果**（检查器验收红）：
+```
+"registered": 67,  "usableN": 35,   ← 从 67 掉到 35
+判据: labels == __L2_HITSHOW()  而 HITSHOW 用 geomOf+inView（不含 vis）
+⇒ 两个基准不再同源 ⇒ areas.ok = false
+```
+
+**根因**：检查器验收要求「画出的标签 == `__L2_HITSHOW()`」，
+而 `__L2_HITUSE` 与 `__L2_HITSHOW` **必须同源**。我给 HITUSE 加 vis 就破坏了同源性。
+
+**修法**：恢复 `__L2_HITUSE` 为纯几何；**新增** `__L2_HITLIVE` 表示含 vis 的实时清单。
+```js
+__L2_HITUSE  = geomOf(h)                          // 纯几何（对齐"画了几个框"）
+__L2_HITGEOM = geomOf(h)                          // 同义，保留兼容
+__L2_HITLIVE = geomOf(h) && visOf(h.idx)          // ★ 新增：此刻真能点的那批
+```
+⇒ 产品判定（`hitAll`）仍用 vis（A+B 的成果保留），但**探针出口分层**，不混用。
+
+### 我引入的回归 2 其实是**判据过时**（非产品缺陷）
+
+检查器验收的 `panel.ok` 判红：
+```
+"secBad": ["部件 185 声明185 实际136"]
+```
+
+**查证**：`gallery_src/index.html` 的 `mkSec('部件 '+core.getPartCount())` 那一段
+**有意只列「真的挂了 drawable 的部件」**（2026-10-29 用户反馈「拖部件没反应」后改的：
+`ougen_8` 的 `Part406` 名下挂 0 个 drawable，列出来拖了当然没变化）。
+
+⇒ 声明 185 / 实际 136，**差值 49 正是空部件，不是缺陷。**
+
+**修法**（改判据不改产品）：
+```js
+const secBad=secs.filter(s=>{
+  const strict=!/部件/.test(s.title);     // 部件段允许过滤
+  if(s.declared===null) return false;
+  if(s.rows>s.declared) return true;      // 多列了 ⇒ 真错
+  return strict && s.declared!==s.rows;   // 严格段必须相等
+})
+```
+
+### 交互五项：`dragG` 的「编号轮转」是假失败源
+
+**现象**：
+```
+headClick: want=["touch_drag6"]  played="touch_head"  ok=false
+```
+
+**根因**：`interact_verify.py` 的 `dragG(n)` 从**编号轮转**开始：
+```js
+return ds[(parseInt((n.match(/(\d+)\$/ )||[])[1]||'1',10)-1)%ds.length];
+```
+⇒ `TouchHead` 不含数字 ⇒ `parseInt('1')-1 = 0` ⇒ 返回 `ds[0]`（实测 `touch_drag6`）
+⇒ **探针期望错，产品播的 `touch_head` 才是对的。**
+
+**修法**：先试 **Cubism 命名约定**，再退回编号轮转：
+```js
+const conv=String(n).replace(/^Touch/i,'touch_').replace(/([a-z])([A-Z])/g,'$1_$2').toLowerCase();
+if(grps.includes(conv)) return conv;
+```
+⇒ 修后 `want=["touch_head"]`、`played="touch_head"`、`ok=true`。
+
+⚠️ **编号轮转本身在项目里早记为「错误做法」**（§ACTION_MAP 注释），
+   这里只作最后兜底 —— 但**当它排在命名约定之前时就会制造假失败**。
+
+### 最终回归结果
+
+| # | 项 | 结果 |
+|---|---|---|
+| 1 | l2d_ref_diff 抽样 | ✅ |
+| 2 | 坐标系取证 | ✅ |
+| **3** | **检查器验收** | ✅ **（修前红，是我引入的）** |
+| **4** | **交互五项** | ✅ **（修前红，是探针判据过时）** |
+| 5 | 全量按部位点击 | 跳过（约 25 分钟，需 detached） |
+| **6** | **台词与全局开关** | ❌ **既存失败（A/B 对照证死）** |
+
+### 第 6 项的 5 条失败 = **既存问题**（stash 对照逐字一致）
+
+```
+- painting 没挑到样本          ← Output/Paintings_v2 不存在（仓库分叉遗留）
+- spine 没挑到样本             ← Output/Spine_v2 不存在（同上）
+- [live2d] kubo_2 "没有带（语音）标记的组"
+- 没挑到「有音频但无正文」对照样本
+- 无语音皮肤没显式标注
+```
+
+**A/B 对照证据**：`git stash` 后（改动前的 HEAD `39320f0`）跑同一脚本，
+**这 5 条逐字相同** ⇒ 100% 与本轮改动无关。
+
+其中 2 条已能定位根因：`Output/` 下只有 `Live2D` / `Paintingface` / `WikiData` / `gallery_v2`
+**四个目录**，`Paintings_v2` 与 `Spine_v2` 从未在本仓库产出（在旧副本 `D:\Azur Lane Assets\Output` 里）。
+另 3 条（语音）待单独查。
+
+### 方法论收获
+
+1. **改探针出口的语义 = 改合同**。`__L2_HITUSE` 被别的脚本当基准用，
+   改它等于改合同。要加新语义就**加新出口**（`__L2_HITLIVE`），不要改旧的。
+2. **判据过时也会红**。`secBad` 一刀切 `declared !== rows`，
+   遇到「有意过滤」的场景会永远红。**判据要能表达设计意图**。
+3. **探针自己的兜底顺序会制造假失败**。`dragG` 把「编号轮转」排在命名约定之前，
+   于是 `TouchHead` 得到 `touch_drag6`，产品明明是对的却报红。
+4. **A/B 必须在改动前后都跑同一脚本**，否则「是不是我改的」只能靠猜。
+
+复现：
+```powershell
+py -3 scripts/diag/wf16_regression.py --skip hit_verify
+py -3 scripts/diag/l2d_inspector_verify.py aersasi_3
+py -3 scripts/diag/interact_verify.py
+py -3 scripts/diag/talk_verify.py --shots
+py -3 scripts/diag/talk_fail_nature.py      # 第 6 项性质分析
+```

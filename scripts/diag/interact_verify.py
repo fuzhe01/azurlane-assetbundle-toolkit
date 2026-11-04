@@ -169,6 +169,16 @@ JS = r"""(async(key)=>{ try{
   const dragG=n=>{ if(grps.includes(n)) return n;
     const alt=n.replace(/^touchdrag(\d+)$/i,'touch_drag$1');
     if(grps.includes(alt)) return alt;
+    /* 🔴 2026-11-04 修：**先试 Cubism 命名约定**（`TouchHead → touch_head`），
+       再退回编号轮转。原实现直接从编号轮转开始 ⇒ `TouchHead` 不含数字
+       ⇒ `parseInt('1')-1 = 0` ⇒ 返回 `ds[0]`（实测 `touch_drag6`）⇒ **假失败**
+       （产品实际播的 `touch_head` 才是对的）。
+       真源依据：Cubism 官方命名约定 `TouchHead → touch_head` / `TouchBody → touch_body` /
+       `TouchSpecial → touch_special`，而且 `ship_l2d.json` 里**没有**这 3 个区的条目
+       （前端走的是页面里那条「Cubism 命名约定直连」分支）。
+       ⚠️ 编号轮转本身在项目里已记为「错误做法」（§ACTION_MAP 注释），这里只作最后兜底。 */
+    const conv=String(n).replace(/^Touch/i,'touch_').replace(/([a-z])([A-Z])/g,'$1_$2').toLowerCase();
+    if(grps.includes(conv)) return conv;
     const ds=grps.filter(x=>/^touch_drag\d+$/.test(x));
     if(!ds.length) return null;
     return ds[(parseInt((n.match(/(\d+)$/)||[])[1]||'1',10)-1)%ds.length]; };

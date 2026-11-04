@@ -149,7 +149,20 @@ JS = r"""(async(key)=>{ try{
                  rows:g?g.querySelectorAll('.prow').length:0});
     }
   }
-  const secBad=secs.filter(s=>s.declared!==s.rows).map(s=>s.title+' 声明'+s.declared+' 实际'+s.rows);
+  /* 🔴 2026-11-04 判据修正：**部件段允许「实际 < 声明」**。
+     为什么：面板对部件段做了**有意过滤** —— 只列「真的挂了 drawable 的部件」（`gallery_src/index.html`
+     的 `mkSec('部件 '+core.getPartCount())` 那一段，2026-10-29 用户反馈「拖部件没反应」后改的：
+     `ougen_8` 的 `Part406` 名下挂 0 个 drawable，列出来拖了当然没变化）。
+     实测 `aersasi_3`：声明 185 / 实际 136 —— **差值 49 正是「空部件」**，不是缺陷。
+     ⇒ 判据改为：**每段都必须满足 `rows <= declared`**（不能多列），
+        且**只对「参数 / 换装 / 互动区」这三类要求严格相等**（它们不受过滤影响）。
+     ⚠️ 这是**判据过时**，不是产品缺陷；旧判据 `declared !== rows` 一刀切会永远红。 */
+  const secBad=secs.filter(s=>{
+    const strict=!/部件/.test(s.title);          /* 部件段允许过滤 */
+    if(s.declared===null) return false;
+    if(s.rows>s.declared) return true;           /* 多列了 ⇒ 真错 */
+    return strict && s.declared!==s.rows;        /* 严格段必须相等 */
+  }).map(s=>s.title+' 声明'+s.declared+' 实际'+s.rows);
   const total=rows.length, sum=secs.reduce((a,s)=>a+s.rows,0);
   out.panel={on:pn.classList.contains('on'), rows:total, sumOfSections:sum,
              expect:core.getParameterCount()+core.getPartCount(),

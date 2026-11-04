@@ -3614,13 +3614,24 @@ async function renderLive2D(s, sk){
        真实点击路径仍走下面的 pointerdown→hitAt，探针不许绕过它（WF-16 规则）。 */
     window.__L2_HIT=(x,y)=>hitAt(x,y);
     window.__L2_HITALL=(x,y)=>hitAll(x,y).map(o=>o.name);
-    /* 产品自己的「可用判定框」清单（=几何非退化 **且当帧 vis=true**、能参与竞选的那些）。
+    /* 产品自己的「可用判定框」清单（=几何非退化、能参与竞选的那些）。
        验证脚本拿它对齐"画了几个框"，而不是自己再算一遍面积——判定/可视化/探针必须同一个源。
-       ⚠️ 2026-11-04 加 `visOf`：这个清单现在随动作**实时变化**（不再恒为 44）。
-       若某探针需要「几何层面有多少框」，用 `__L2_HITGEOM`（不含 vis）。 */
-    window.__L2_HITUSE=()=>hitAreas.filter(h=>!!geomOf(h)&&visOf(h.idx)).map(h=>h.name);
-    /* 纯几何层的清单（不含 vis，恒为几何非退化的那些）——给需要区分两层的地方用 */
+
+       🔴 2026-11-04 **回滚一次语义改动（我引入的回归）**
+       我曾把它改成 `geomOf(h) && visOf(h.idx)`（含当帧可见性），结果是：
+       · `usableN` 从 **67 → 35**
+       · 检查器验收判据是 `labels == __L2_HITSHOW()`，而 `__L2_HITSHOW` 用
+         `geomOf + inView`（**不含 vis**）⇒ 两个基准不再同源 ⇒ 判据红
+       ⇒ **这是我引入的回归，不是产品缺陷。** 几何清单与「此刻可点」清单必须分开：
+         · `__L2_HITUSE`   —— **纯几何**（几何非退化），给「画了几个框」对齐用
+         · `__L2_HITGEOM`  —— 同上（保留兼容，语义等同 HITUSE）
+         · `__L2_HITLIVE`  —— **含当帧 vis**，即「此刻真的能点」的那批（新增，不替换旧的）*/
+    window.__L2_HITUSE=()=>hitAreas.filter(h=>!!geomOf(h)).map(h=>h.name);
+    /* 纯几何层的清单（与 HITUSE 同义，保留名字供已有脚本调用） */
     window.__L2_HITGEOM=()=>hitAreas.filter(h=>!!geomOf(h)).map(h=>h.name);
+    /* ★ 实时可点清单（几何 + 当帧 vis）。这是**产品判定**的真实集合，
+       与 `hitAll()` 的筛选条件一致 —— 需要验「此刻哪些区可点」时用这个。 */
+    window.__L2_HITLIVE=()=>hitAreas.filter(h=>!!geomOf(h)&&visOf(h.idx)).map(h=>h.name);
     /* 判定区**明细**出口（2026-10-24 加）：给探针按名定位到具体 drawable。
        之前踩坑：`TouchDrag17` 是 moc3 的 hitArea 名、不是 drawable 名（drawable 叫 ArtMesh*），
        而补区（touchdrag11~18）只在页面内部数组里、不在 internalModel.hitAreas 对象里，
