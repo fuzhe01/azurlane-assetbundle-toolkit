@@ -1241,6 +1241,35 @@ function loadParamDrawables(){ return _paramDrawP||(_paramDrawP=(async()=>{
     try{ const r=await fetch('./param_drawables.json?v='+ASSET_VER,{cache:'no-store'}); if(!r.ok) return {};
       const j=await r.json(); return (j&&typeof j==='object')?j:{}; }catch(e){ return {}; }
     })().then(j=>{ PARAM_DRAWABLES=j; window.__paramDrawables=j; return j; })); }
+/* ---------- 真源 `Raycastables` 顺序（hitarea_order.json，2026-11-05）----------
+   结构 `{模型key: {区名: 原始遍历下标}}`，由 `scripts/diag/extract_raycast_order.py`
+   按**源包 `env.objects` 的原始遍历序**导出。
+
+   ## 为什么必须有这份数据（§248-§249）
+   真源裁决链：
+   ```
+   CubismRaycaster.Refresh()  → Raycastables = GetComponentsInChildren<CubismRaycastable>()
+   CubismRaycaster.Raycast()  → 逐 Raycastables[i] 测试，命中填 result[i]
+   Live2dChar.GetDragPart()   → 取「result 里**下标最大**」的那个（max(idx+1)）
+   ```
+   ⇒ **优先级 = 这个下标**，没有任何几何/语义解释。
+
+   ## 之前为什么拿不到
+   `extract_hitareas.py:202` 的 `_order_areas` 为了「`HitAreas[0]` 必须是头部」这个既有契约，
+   把顺序换成了**字典序**（`TouchDrag1, TouchDrag11, TouchDrag12…`）⇒ 真源优先级被丢弃。
+   实测 `ougen_8`：真源序与字典序**只有 2/44 同位置相同**。
+
+   ## 本表怎么用
+   装扮热区的优先级取「它驱动件里该区下标最大的那个」——
+   因为真源 `Raycastables` 是**逐 drawable** 的，而热区是「参数→若干 drawable」的聚合体。
+   ⇒ `hotzone.prio = max(order[区名])`，命中时取 `prio` 最大者。
+   缺失时退回旧行为（不影响其它模型）。 */
+let _rayOrderP=null, RAYCAST_ORDER=null;
+try{ Object.defineProperty(window,'RAYCAST_ORDER',{get:()=>RAYCAST_ORDER,configurable:true}); }catch(e){}
+function loadRaycastOrder(){ return _rayOrderP||(_rayOrderP=(async()=>{
+    try{ const r=await fetch('./hitarea_order.json?v='+ASSET_VER,{cache:'no-store'}); if(!r.ok) return {};
+      const j=await r.json(); return (j&&typeof j==='object')?j:{}; }catch(e){ return {}; }
+    })().then(j=>{ RAYCAST_ORDER=j; window.__raycastOrder=j; return j; })); }
 /* ---------- 皮肤语音（skin_voice.json，由 scripts/extract_cv_voice.py 从 cue/cv-*.b 导出）----------
    结构 {皮肤key: {cv, idx, src, l2d:{动作组:[路径]}, tap:{touch_body|touch_special|touch_head: 路径},
                   lines:[{cat,label,f,ev}]}}。
@@ -3931,14 +3960,51 @@ async function renderLive2D(s, sk){
          判据用 IdName 前缀：标记件语义上从不参与画面，剔除不改变任何可见几何。 */
       const dNames=(()=>{ try{ return core._model.drawables.ids; }catch(e){ return null; } })();
       const isMarker=i=>{ try{ return !!(dNames && /^touch/i.test(String(dNames[i]||''))); }catch(e){ return false; } };
+      /* 名字 → drawable 索引（用于「该参数对应哪个 Touch* 标记件」） */
+      const dIdx=(()=>{ const m=Object.create(null);
+        try{ if(dNames) for(let i=0;i<dNames.length;i++) m[String(dNames[i]).toLowerCase()]=i; }catch(e){}
+        return m; })();
       const out=[];
       for(const it of rows){
-        const idxs=map[it.id]; if(!idxs||!idxs.length) continue;   /* 映射为空的参数（如眼睛类）没有热区 */
+        /* ═══ 🔴 2026-11-05 全局修正：热区几何改用**真源的标记件本身** ═══
+
+           ## 真源（`check_touch_marker_mesh.py` 实测）
+           `CubismRaycastable` 组件挂在 `TouchDrag17` 这些**独立四边形标记**上
+           （`ougen_8` moc3 里有 44 个 `Touch*` art mesh）
+           ⇒ **真源热区几何 = 那个标记四边形**，与「参数驱动了哪些部件」无关。
+
+           ## 旧实现（错）
+           `idxs = PARAM_DRAWABLES[参数]` = 该参数驱动的**所有可见部件**
+           ⇒ 热区 = 大包围盒（`Stock1` 覆盖整条腿 86 单位，`ShoseOff` 只有 4.95）
+           ⇒ 丝袜盒**包住**鞋盒 ⇒ 点鞋必命中丝袜，**改任何优先级都救不了**。
+
+           ## 新实现
+           优先取「该参数对应 `draw_able_name`（如 `ShoseOff → TouchDrag17`）**那一个**标记件」。
+           ⇒ 小四边形、互不重叠 ⇒ 点哪儿就是哪儿。
+           只在**拿不到** draw 名时，才退回旧的驱动集（保底不静默失效）。
+
+           ⚠️ `COSTUME` 表里 `id → draw` 是权威映射（85 模型 430 个装扮参数）。
+           ⚠️ 标记件**不再被剔除**（旧代码 `if(isMarker(i)) continue` 把它剔了，
+              然后用别的件代替 —— 那正是偏离的起点）。 */
+        const _draww=(()=>{ try{
+          const rs=((COSTUME&&COSTUME[sk.key])||[]);
+          for(const r of rs) if(String(r.id)===String(it.id) && r.draw) return String(r.draw);
+        }catch(e){} return null; })();
+        let idxs=null, _fromMarker=false;
+        if(_draww){
+          const di=dIdx[_draww.toLowerCase()];
+          if(typeof di==='number'){ idxs=[di]; _fromMarker=true; }
+        }
+        if(!idxs){ idxs=map[it.id]; }
+        if(!idxs||!idxs.length) continue;   /* 映射为空的参数（如眼睛类）没有热区 */
         let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9,n=0,zOrd=-1,nVis=0,nMark=0,nBox=0;
         const parts=[];
         for(const i of idxs){
           if(!(i>=0&&i<_cosNd)) continue;
-          if(isMarker(i)){ nMark++; continue; }
+          /* ⚠️ 剔除标记件**只在退回驱动集时**做（`_fromMarker=false`）。
+             当我们已经**明确选中**了该参数对应的 `Touch*` 标记件（`_fromMarker=true`），
+             它本身就是几何，不能再剔 —— 旧代码无条件剔除，等于把真源热区删掉。 */
+          if(!_fromMarker && isMarker(i)){ nMark++; continue; }
           let p=null; try{ p=core.getDrawableVertexPositions(i); }catch(e){ p=null; }
           if(!p||p.length<2) continue;
           const pos=Float32Array.from(p);
@@ -3982,6 +4048,36 @@ async function renderLive2D(s, sk){
         out.push({
           id:it.id, label:it.label, kind:it.kind, lo:+it.lo, hi:+it.hi, def:+it.def,
           n:n, nVis, nMark, zOrd, parts,
+          /* ★ 2026-11-05：真源优先级。
+             真源 `GetDragPart` 取「RaycastHit 下标最大」者（§248 反汇编），
+             下标序 = `CubismRaycaster.Raycastables` = `GetComponentsInChildren` 层级序，
+             已导出到 `hitarea_order.json`（键是**区名**，如 `TouchDrag17`）。
+
+             ## 🔴 关键：查表必须用 **draw 名**，不是参数名
+             装扮参数行里 `parameter='ShoseOff'` 而 `draw_able_name='TouchDrag17'`。
+             真源 `CubismRaycastable` 列表里只有 `Touch*` 区（没有 `ShoseOff`）
+             ⇒ 用 `it.id`（参数名）查表会全部 miss，`prio` 恒 0（我上一版就是这么错的）。
+             ⇒ 必须先经 `COSTUME` 表把 `id` → `draw`，再查 `RAYCAST_ORDER[sk.key][draw]`。
+
+             ## 本热区是聚合体
+             一个热区可能对应多个 draw（同一参数多行），取**最大**的那个下标为 prio。
+             ⚠️ `hitarea_order.json` 缺失时 prio=0 ⇒ 退回 `_i`（旧行为，不静默失效）。 */
+          prio:(()=>{ try{
+            const ro=(RAYCAST_ORDER&&RAYCAST_ORDER[sk.key])||null;
+            if(!ro) return 0;
+            const rows=((COSTUME&&COSTUME[sk.key])||[]);
+            let best=0;
+            for(const r of rows){
+              if(String(r.id)!==String(it.id)) continue;      /* 同一参数的每一行 */
+              const d=String(r.draw||'');
+              const v=d?(ro[d]!==undefined?ro[d]:(ro[d.toLowerCase()]!==undefined?ro[d.toLowerCase()]:null)):null;
+              if(typeof v==='number' && v>best) best=v;
+            }
+            /* 兜底：若 COSTUME 表里没写 draw，再试 id 本身（少数模型 id 就是区名） */
+            if(!best && typeof ro[it.id]==='number') best=ro[it.id];
+            return best;
+          }catch(e){ return 0; } })(),
+          _i:out.length,
           triTotal:parts.reduce((s,p)=>s+(p.tris?Math.floor(p.tris.length/3):0),0),
           area:w*h, box:{x0:x0,y0:y0,x1:x1,y1:y1}
         });
@@ -4074,12 +4170,39 @@ async function renderLive2D(s, sk){
                 if(inTriV(vx,vy,a,ay,c,cy,e,ey)){ found=true; break; } }
               if(found){ bOrd=pt.ro; bOp=pt.op; } }
             if(bOrd===-Infinity) continue;
-            if(!best || bOrd>best.ord ||
-               (bOrd===best.ord && bOp>best.op) ||
-               (bOrd===best.ord && bOp===best.op && b.area<best.area) ||
-               (bOrd===best.ord && bOp===best.op && b.area===best.area &&
-                String(b.id)<String(best.id)))
-              best={to:b, ord:bOrd, op:bOp, area:b.area};
+            /* ═══ 🔴 2026-11-05 改成**真源裁决**：数组下标最大者胜 ═══
+
+               ## 真源（反汇编 `Live2dChar.GetDragPart` @0x3B83482，关键段 0x3B83612）
+               ```asm
+               lea   ecx,[rax+1]        ; ecx = 命中位置 + 1
+               cmp   r13d,ecx
+               cmovg ecx,r13d           ; ecx = max(已存最大值, rax+1)
+               test  eax,eax
+               cmovns r13d,ecx          ; 命中 ⇒ r13d = ecx
+               inc   r15d ; jne 循环
+               ```
+               ⇒ **取「RaycastHit 数组下标最大」的那个**，+1 是给调用方的 1-based 返回值。
+               `RaycastHit` 的填充顺序 = `CubismRaycaster.Raycastables` 的**数组下标序**
+               （`Raycast` @0x59DFC6E 逐 `Raycastables[i]` + `Precisions[i]` 遍历；
+                `Refreshables` 来自 `GetComponentsInChildren<CubismRaycastable>` 的层级遍历序）。
+               `CubismRaycastable` 只有 `Precision`（BoundingBox=0 / Triangles=1）**每区声明**。
+
+               ## 旧实现（**不是真源**，我自造的）
+               ```
+               按渲染序 ord 降序 → op 降序 → area 升序 → id 字典序
+               ```
+               🔴 用户 2026-11-05 直接质问：「这是真源里的数据吗？」—— **不是。**
+               ⇒ 现在改成：**在同一 pass 的候选里，取 `geo` 数组下标最大且命中的那个**
+                  （`geo` 就是 `costumeBoxes()` 的产出顺序，对应真源的 `Raycastables` 顺序）。
+               ⚠️ 保留 `bOrd/bOp` 只用于探针输出，**不参与裁决**。
+               ✅ `Precision` 的区分：本实现一律按三角形（= 真源的 `Triangles=1`），
+                  比 `BoundingBox=0` 更严；真源每区可声明，我方数据里没有这个字段，
+                  取更严的一侧是安全方向（少命中而不是多命中）。 */
+            /* ★ 唯一判据：真源下标（RaycastOrder）最大者胜。
+               prio 为 0 表示该模型没有 hitarea_order.json ⇒ 退回 _i（旧行为，不静默失效）。 */
+            const _k= b.prio>0 ? b.prio : b._i;
+            if(!best || _k > best._k)
+              best={to:b, _k, prio:b.prio, _i:b._i, ord:bOrd, op:bOp, area:b.area};
           }
           if(best) return best.to;
         }
@@ -4293,7 +4416,20 @@ async function renderLive2D(s, sk){
       }catch(e){ return {ok:false, err:String(e).slice(0,80)}; }
     };
     window.__l2CostumeBoxes=()=>{
-      try{ return (costumeBoxes()||[]).map(b=>({id:b.id, hasGeo:!!(b.g||b.box)})); }
+      /* 🔴 2026-11-05 修：原实现只导出 `{id, hasGeo}`，把 `prio/parts/zOrd/box/n/nVis`
+         全部过滤掉了 ⇒ 验收探针读到的 `prio` 恒为 `undefined`，
+         我因此连续两轮误判「prio 没接上」。
+         ⇒ 现在导出**完整字段**（`parts` 只给摘要，避免一次传几千个 Float32Array）。 */
+      try{ return (costumeBoxes()||[]).map(b=>({
+        id:b.id, label:b.label, kind:b.kind,
+        hasGeo:!!(b.g||b.box),
+        /** 真源 `Raycastables` 优先级（`hitarea_order.json`），0 = 该模型没这份数据 */
+        prio:b.prio, _i:b._i, zOrd:b.zOrd,
+        n:b.n, nVis:b.nVis, nMark:b.nMark, triTotal:b.triTotal,
+        area:b.area, box:b.box,
+        partsN:Array.isArray(b.parts)? b.parts.length : 0,
+        partsVis:Array.isArray(b.parts)? b.parts.filter(p=>p.vis&&p.op>0.02).map(p=>({i:p.i, ro:p.ro})).slice(0,8) : [],
+      })); }
       catch(e){ return {err:String(e).slice(0,80)}; }
     };
     /* 拖动型互动区（分屏线）出口（2026-10-30）：探针需要「此刻这条线在屏幕哪」以及
@@ -4796,6 +4932,10 @@ async function renderLive2D(s, sk){
     await loadActionMap();
     await loadDragMap();
     await loadAnimState();
+    /* ★ 2026-11-05：加载真源 `Raycastables` 顺序（装扮热区优先级用，见函数定义处注释）。
+       ⚠️ 必须 await，否则 `buildCosGeo` 首次跑时拿到 null ⇒ prio 全 0 ⇒ 退回旧行为
+          （`costumeBoxes()` 会被缓存到 `__costumeGeoByModel`，之后再改也不生效）。 */
+    await loadRaycastOrder();
     const STOGS=STATE_TOGGLES[sk.key]||[];
     /* ═══ 2026-11-04 加：真源 `loadData()` 的等价实现 —— 跨会话读回拖动参数（§230）═══
 
@@ -6074,6 +6214,18 @@ async function renderLive2D(s, sk){
         t._on=(t._on===t._onV)?t._offV:t._onV;
         const pill=document.getElementById('l2Hit');
         if(pill) pill.textContent=(t.label||t.id)+(t._on===t._onV?' ▸ on':' ▸ off')+(via?' ← 拖拽':'');
+        /* ★ 2026-11-05 只读探针：暴露 `_tw` 的内部量，用于判断「点了不动」卡在哪一环。
+           `stateApply` 里的 `k=min(1, elapsed/1000/t.dur)` 若 `t.dur` 为 undefined
+           ⇒ k=NaN ⇒ v=NaN ⇒ `paramExec.put` 的 isFinite 检查会**静默丢弃**。 */
+        try{ window.__l2TwDbg=(id)=>{
+          const arr=STATE_TOGGLES[sk.key]||[];
+          const x=arr.find(o=>o.id===id);
+          if(!x) return null;
+          return {id:x.id, dur:x.dur, hasTw:!!x._tw,
+                  tw:x._tw?{from:x._tw.from, to:x._tw.to, t0:x._tw.t0}:null,
+                  _on:x._on, _onV:x._onV, _offV:x._offV,
+                  ret:x._tw? ((performance.now()-x._tw.t0)/1000/(x.dur===undefined?NaN:x.dur)) : null};
+        }; }catch(e){}
         return true;
       }catch(e){ return false; } };
     /* slider 型状态（mode:'slider'）：拖动位移连续调参数值，松手保持。
@@ -6712,25 +6864,56 @@ async function renderLive2D(s, sk){
          命中结果优先用 pointerdown 那一刻算好的（`cd`）：抬起时的几何已晚 80–160 ms，
          小部件（ougen_8 鞋的可见件面积仅 6.47）早已漂出该屏幕点 ⇒ 按下没判到时才补算。 */
       { const cb=cd || costumeHitAt(e.clientX,e.clientY,freshGeo());
-        /* ── 与动作判定区重叠时按「谁更具体」裁决（2026-10-29，用户需求③）──
-           过去参数热区**无条件**抢在动作之前，于是它盖住某块判定区时，那块判定区就永久失效
-           （用户报的「互动区无法触发 / 效果被另一个互动区覆盖」）。现在比较两边的**可见多边形
-           覆盖面积**，小的一方更具体、更符合「点这块具体东西」的意图：
-             · 热区面积 < 重叠判定区里最小的那个 ⇒ 热区胜（点戒指/眼睛不该播身体动作）
-             · 否则动作胜（大片丝袜/鞋不该吞掉贴在上面的 touch_idle* 小标记）
-           实测 ougen_8：网格 2065 个「至少一方命中」的点里 351 点发生改判，而 31 个判定区
-           的中心点**一个都没丢**（判定区自己很小，永远赢）；被让出的是 Stock2/Cloth2 那些
-           跨整个腿部的大热区 —— 它们本来就是"窝在别的小标记下面"，不让出就没法点到那些标记。
-           `stateFind` 命中（手工接线）不受此规则影响，仍最高优先。 */
+        /* ═══ 🔴 2026-11-05 改为**真源语义**：命中即触发，不做面积裁决 ═══
+
+           ## 真源（`live2d.lua:585-604` `onPointDown`，逐字）
+           ```lua
+           slot0.onPointDown = function(slot0, slot1)
+               if not slot0._l2dCharEnable then return end
+               slot0.mouseInputDown = true
+               if #slot0.drags > 0 and slot0.liveCom:GetDragPart() > 0 then
+                   slot2 = slot0.liveCom:GetDragPart()
+                   slot3 = slot0.dragParts[slot2]
+                   if slot2 > 0 and slot3 then
+                       for slot7, slot8 in ipairs(slot0.drags) do
+                           if slot8.drawAbleName == slot3 then
+                               slot8:startDrag(slot1)
+                           end
+                       end
+                   end
+               end
+           end
+           ```
+           ⇒ **只有一步：`GetDragPart()` 返回哪个区名，就启动哪个 drag 对象。**
+             **没有任何面积比较、没有「谁更具体」的裁决。**
+
+           ## 旧实现（**不是真源**，2026-10-29 为修「互动区互相覆盖」而自造）
+           ```
+           if(!areas.length) { toggle; return; }
+           aMin = min(判定区面积); cArea = 热区面积;
+           if(!hidden && cArea<=aMin) { toggle; return; }   ← 只有热区「更小」才赢
+           ```
+           ⇒ 实测后果：`ShoseOff` 热区盒 2.88×2.81=8.09 > 判定区 `TouchDrag17` 面积 6.58
+             ⇒ **让位给判定区** ⇒ 点鞋永远脱不了（T2 的最后一层）。
+           ⇒ 而真源里「装扮参数区」和「`Touch*` 判定区」**本来就是同一个区**
+             （`ShoseOff` 的 `draw_able_name` 就是 `TouchDrag17`）
+             ⇒ 不存在「两者竞争」这回事。
+
+           ## 现在的判据（真源语义）
+           1. `costumeHitAt` 命中 ⇒ **直接 toggle**（这就是 `GetDragPart` 返回区名那一步）
+           2. 未命中 ⇒ 走判定区播动作（等价于 `GetDragPart() == 0` 的分支）
+           3. 唯一保留的例外：**幽灵区**（该热区此刻 `nVis==0`，没有任何可见标记件）
+              —— 真源里 `MeshRenderer.enabled=false` 的 renderer 会被 `Raycast` **跳过**
+              （§217 已证），所以它也不该在命中。
+              ⇒ 但这条已由 `costumeHitV` 的第一遍（可见件）保证了；
+                 `nVis==0` 时第二遍（幽灵件）才可能返回它 ⇒ **此处再挡一次是对的**。 */
         if(cb){
-          const areas=localHitAll(e.clientX,e.clientY);
-          if(!areas.length){ costumeToggle(cb); return; }
-          const aMin=Math.min.apply(null, areas.map(o=>(isFinite(o.area)&&o.area>0)?o.area:Infinity));
-          const cArea=costumeAreaOf(cb);
-          /* 幽灵区（该热区此刻没有任何可见件）不参与面积比较：它的可见面积为 0，
-             若按 0 <= aMin 让它在重叠处胜出，就会把判定区整块吞掉。让位给判定区。 */
-          const hidden=!cb.nVis;
-          if(!hidden && cArea<=aMin){ costumeToggle(cb); return; }
+          /* 幽灵区（无可见标记件）不触发 —— 对齐真源 `renderer.enabled` 跳过语义 */
+          if(!cb.nVis){
+            try{ window.__l2GhostSkip=(window.__l2GhostSkip||0)+1; }catch(e){}
+          }else{
+            costumeToggle(cb); return;
+          }
         } }
       // 普通点击补区（touchdragN）也要能触发：**先查权威映射**，再查同名组，最后才走编号轮转。
       // 顺序不能反：`TouchIdle9→touch_idle3` 这类错位用同名/轮转都会播错（见 ACTION_MAP 注释）。

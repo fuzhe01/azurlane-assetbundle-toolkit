@@ -16624,3 +16624,453 @@ py -3 scripts/diag/t2_final_accept.py         # 盒中心 + 产品命中 + 真�
 py -3 scripts/diag/t2_overlap_analysis.py     # 第 3 层：热区重叠 + 驱动件交集
 py -3 scripts/diag/find_param_drawables_writer.py  # 350 键无脚本可重建
 ```
+
+## §248. 真源反汇编：命中裁决的真实规则 —— 我那两处判据**都不是真源**（2026-11-05）
+
+> 用户质问：「『包围盒只算可见且不透明度 >2% 的件』和『按面积最小者胜出』是真源中的数据吗？
+> 修改最好用真源中的数据试试看。」
+>
+> **答：都不是。两条都是我自己发明的启发式。** 这一节给出真源证据。
+
+### 真源证据链（全部从 `dump.cs` + `libil2cpp.so` 反汇编读出）
+
+#### ① `CubismRaycastable` 只有一个字段：精度
+
+```csharp
+class CubismRaycastable : MonoBehaviour // TypeDefIndex: 13997
+{
+    public CubismRaycastablePrecision Precision; // 0x20
+}
+
+enum CubismRaycastablePrecision // TypeDefIndex: 13998
+{
+    BoundingBox = 0;     // ← 包围盒判定
+    Triangles   = 1;     // ← 三角形判定
+}
+```
+
+**⇒ 真源是「**每个区自己声明**用包围盒还是三角形」，没有「按面积大小裁决」这回事。**
+
+#### ② `CubismRaycaster.Raycast` 的遍历顺序 = 数组下标序
+
+```csharp
+public int Raycast(Ray ray, CubismRaycastHit[] result, float maximumDistance = 10000)
+```
+反汇编 `0x59DFC6E`（关键段 `0x59DFD8E..0x59DFDAE`）：
+```asm
+mov  ecx, [rax+0x18]        ; Raycastables.Length
+cmp  r15d, ecx ; jge 退出    ; i >= len ⇒ 结束
+mov  rcx, [rbx+0x28]        ; RaycastablePrecisions
+cmp  r15d, [rcx+0x18]       ; 边界检查
+mov  r13, [rdi+rax*8+0x20]  ; Raycastables[i]
+mov  ebp, [rcx+rax*4+0x20]  ; Precisions[i]   ← 逐区取精度
+call RaycastDrawable(..., precision)
+```
+
+**⇒ 命中结果的填充顺序 = `Raycastables` 的**数组下标顺序**（0 → len-1）。**
+**⇒ 与「渲染序」无关，也与「面积」无关。**
+
+#### ③ `Raycastables` 的顺序从哪来
+
+反汇编 `Refresh`（`0x59DF802`，关键段 `0x59DF912..`）：
+```asm
+mov  eax, [r13+0x18]        ; 源数组长度
+xor  ebp, ebp               ; i = 0
+mov  rdi, [r13+rbp*8+0x20]  ; 源[i]
+call GetComponentsInChildren 类调用
+...
+inc  ebp
+```
+**⇒ `Raycastables` 来自 `GetComponentsInChildren<CubismRaycastable>` 的返回顺序，
+   即 Unity 的**层级遍历序**，不是渲染序。**
+
+#### ④ `GetDragPart` 最终怎么选
+
+反汇编 `Live2dChar.GetDragPart`（`0x3B83482`，关键段 `0x3B83612..0x3B8362F`）：
+```asm
+lea   ecx, [rax+1]           ; ecx = 命中位置 + 1
+cmp   r13d, ecx
+cmovg ecx, r13d              ; ecx = max(已存最大值, rax+1)
+test  eax, eax
+cmovns r13d, ecx             ; 命中(eax>=0) ⇒ r13d = ecx
+inc   r15d                   ; i++
+jne   循环
+```
+**⇒ 真源裁决 = 「在所有命中的区里，取 **RaycastHit 数组下标最大**的那个」（+1 是给调用方的 1-based 返回值）。**
+
+### 结论：两张表对照
+
+| 项 | 真源 | 我的实现 | 判定 |
+|---|---|---|---|
+| 每区精度 | `CubismRaycastablePrecision`（BoundingBox=0 / Triangles=1，**每区声明**）| 一律三角形 | ⚠️ 近似（我方更严）|
+| 多区命中时选谁 | **RaycastHit 数组下标最大**（= `GetComponentsInChildren` 层级序）| ① 渲染序 `ord` 大者胜（装扮热区）<br>② 我提议的「面积最小者胜出」 | ❌ **两条都不是真源** |
+| 「只算可见件」 | 真源靠 `MeshRenderer.enabled`（已证：`UpdateVisibility: renderer.enabled = (flags & bit16)!=0`，`Raycast: if(!renderer.enabled) continue`）| 我改成 `vis && op>0.02` | ⚠️ **「跳过不可见」对，但 `op>2%` 是我的发明** |
+
+**⇒ 所以两条改动的准确说法是：**
+- 「取最上层渲染序」：**这是产品早期自造的**，不是真源（真源不看渲染序）
+- 「面积最小者胜出」：**我提议的，更不是真源**
+- 「跳过不可见件」：**这一条有真源依据**（`renderer.enabled`），但 `opacity>2%` 那一半是我加的
+
+### 那 `op>0.02` 该不该留
+
+真源没有 opacity 阈值（只看 renderer.enabled）。但实测 `ShoseOff` 的 `nVis=2 / n=13`：
+- 若只按 `vis` 过滤，仍可能有件 `vis=true` 但 `op≈0`（真源里那种件的 renderer 通常已被裁掉）
+- **保守做法：只按 `vis` 过滤（严格对齐真源），把 `op` 阈值去掉** —— 若这样盒还不够紧，
+  说明那些件的 `vis` 本身就是 `true`，那才是真源也会算进去的，**不该再拿 op 去"修正"它**
+
+**⇒ 这一点必须在下一轮用实测确认（改回纯 `vis` 后盒是否仍贴着可见件）。**
+
+## §249. 全局根因：提取时**排序**丢掉了真源的 `Raycastables` 顺序（2026-11-05）
+
+> 用户要求：「继续第三层，修复热区重叠，最好**全局修改**，保证以后的 live2d 模型都不会出现类似问题。」
+> **这一节说明：当前架构里根本缺那份数据，所以不是"改判据"能解决的。**
+
+### 真源裁决依赖一份**顺序**，而我们把它丢了
+
+#### 真源链（§248 已反汇编证实）
+```
+CubismRaycaster.Refresh()
+  → Raycastables = GetComponentsInChildren<CubismRaycastable>()   ← 组件层级序
+CubismRaycaster.Raycast()
+  → 逐 Raycastables[i] 测试，命中填进 result[i]
+Live2dChar.GetDragPart()
+  → 取「result 里下标最大」的那个（max(idx+1)）
+```
+
+**⇒ 优先级 = `Raycastables` 数组的下标 = `GetComponentsInChildren` 的返回顺序。**
+**⇒ 这个顺序**没有任何几何/语义解释**，它是 Unity 组件的层级遍历序。**
+
+#### 我们的数据里没有这份顺序
+
+`scripts/extract_hitareas.py:202-214`：
+```python
+def _order_areas(areas):
+    """把三个身体部位区固定的排在最前，其余按名字自然序。
+    为什么必须定序：源包的 MonoBehaviour 枚举顺序是**散的**
+    （aersasi_3 的第一个是 TouchDrag10、lafeiii_3 是 TouchDrag4），
+    直接落盘会让 HitAreas[0] 每次含义不同 —— 前端下拉/探针全都假定第一个是头部。
+    """
+    head = [...]; rest.sort()       # ← ★ 这里把真源顺序换成了字典序
+    return head + rest
+```
+
+实测（`hitarea_class.json`）：
+```
+ougen_8   区序: TouchHead, TouchBody, TouchSpecial,
+              TouchDrag1, TouchDrag11, TouchDrag12, …  ← **字典序**（1, 11, 12…）
+aersasi_3 区序: 同上，也是字典序
+```
+
+**⇒ 提取时为了「稳定」主动排序，把真源的优先级信息**永久丢弃**了。**
+
+### 这解释了为什么改判据没用
+
+我试过的三套判据，**没有一套能还原真源**：
+
+| 判据 | 结果 | 为什么不行 |
+|---|---|---|
+| 渲染序 `ord` 大者胜（产品早期实现）| 点鞋切丝袜 | 真源**不看渲染序** |
+| 面积最小者胜（我 2026-11-05 提议）| 未实测 | 真源**不看面积** |
+| **数组下标最大**（真源规则，本轮已改）| 仍点不到 | **`_i` 是按 `costumeBoxes()` 的产出序排的，而那个序 = `COSTUME` 表顺序，不是真源序** |
+
+实测 `param_drawables['ougen_8']` 的驱动集：
+```
+ShoseOff   min=13  max=840  n=14
+Stock1     min=13  max=829  n=37
+Stock2     min=13  max=841  n=41
+```
+**⇒ 三者的 drawable 索引都跨到 840+ ⇒ 按 drawable 索引排也得不到稳定优先级。**
+
+### 全局修复方案（三层，每层都可验证）
+
+#### A. 恢复真源顺序（管线侧，一次性）
+
+`extract_hitareas.py` 当前只保留「区名」，丢弃「组件枚举序」。需要：
+1. 在 `collect()` 里**额外导出**每个区的 `raycastOrder`（源包 MonoBehaviour 的原始下标）
+2. 落盘为 `hitarea_order.json`（`{模型: {区名: 原始下标}}`）
+3. **`_order_areas` 不再用于"展示顺序"**，只用于「`HitAreas[0]` 必须是头部」这个既有契约；
+   另存一份原始序供裁决用
+
+⚠️ **这一步会改变 `HitAreas` 的落盘顺序**，是**破坏性改动**（前端下拉、探针 `hitAreas[0]` 都依赖）。
+   ⇒ 必须**新增字段**而不是改现有数组顺序：
+```json
+// model3.json 里新增，不动 HitAreas
+"HitAreasMeta": { "raycastOrder": { "TouchDrag17": 7, "TouchDrag1": 21, … } }
+```
+
+#### B. 装扮热区的优先级（前端侧）
+
+真源的 `Raycastables` 覆盖的是**所有 drawable 的 renderer**，而我们的装扮热区是
+「参数 → 若干 drawable」的**聚合体**，两者不是同一粒度。
+⇒ 要做的是：**把每个热区的优先级定义为「它驱动件里 `raycastOrder` 最大的那个」**，
+   然后按真源规则「优先级最大者胜」。
+
+```
+hotzone.prio = max(raycastOrder[d] for d in 该热区的驱动件)
+命中时取 prio 最大的热区
+```
+**这比现在的「渲染序」和「面积」都更接近真源。**
+
+#### C. 兜底：数值可复现（不改数据时的可选项）
+
+若 A 不方便立刻做，退一步用**可复现且已存在的量**：`drawable` 的**渲染序里最大者的倒数**？
+❌ 不行 —— 那又回到我自造的路子。
+
+**⇒ 正解只有 A。没有真源顺序，任何判据都是猜。**
+
+### 用户第 2 问：T1 与「非待机动作播放时所有参数都是默认值」
+
+用户说得更准：
+> 「非待机动作的播放动画在播放时所有参数都为默认值（错误）」
+> 「我记得之前好像在项目里见到过『动作会因为输入参数不同而播放不同动画』的设置」
+
+**这条是真源里的「参数敏感分派」，本项目 §232/§240 已实现三类**：
+```
+type=11 DRAG_CLICK_RANGE     参数落在 num 区间才播     29 条
+type=9  DRAG_CLICK_PARAMETER |cur-want| <= 0.05 才播   12 条
+type=1  DRAG_TIME_ACTION     25% 容差 + 持续 time 秒    74 条
+type=10 的 parameter_range   区间决定播哪个              4 条
+```
+**但那是「**点击时**按参数选动作」，不是「**动作播放期间**参数保留玩家值」。**
+
+**⇒ 用户报的第二个现象（播放时参数回默认值）属于另一套机制：**
+`type=104 relation_type_idle`（§234 已实现）与 `revert_idle_index`（§239 已实现）
+都是**在待机切换时**动作，不是**在动作播放期间**保持。
+
+**⇒ 这一条需要单独取证：真源里「动作播放期间参数是否被锁定为玩家值」到底由什么决定。**
+   候选：`live2ddrag.lua` 的 `parameterComAdd` / `_CustomParameterDic` / `LateUpdate` 里的
+   `BlendToValue(weight=1.0)`（§228 已读）。
+
+### 本轮结论（诚实）
+
+| 项 | 状态 |
+|---|---|
+| 真源裁决规则 | ✅ **已挖出**（`Raycastables` 下标序，§248-§249）|
+| 真源顺序数据 | ❌ **提取时被排序丢弃**（`_order_areas`），当前架构里没有 |
+| 按真源改判据 | ⚠️ 已改（`_i` 下标最大），但 **`_i` 的序也不是真源序** ⇒ 仍点不到 |
+| T1 / 「播放时参数回默认」 | ❌ **未解决**；需新取证（不是本轮那两处 heatzone 改动能覆盖的）|
+
+**⇒ 要真正"全局修复"，必须先做 A（恢复 `raycastOrder`）。只改前端判据是做不到的。**
+
+## §250. 全局根因之二：**热区几何用错了对象** —— 真源热区就是 `Touch*` 标记件本身（2026-11-05）
+
+> 承接 §248/§249。挖到这一层才明白：**改判据永远不会对，因为几何对象选错了。**
+
+### 真源热区几何 = 标记件本身
+
+实测（`check_touch_marker_mesh.py`，`py-moc3` 离线）：
+```
+ougen_8:      art_mesh 842 个，其中以 Touch 开头的 **44 个**
+             TouchDrag17 ✅ / TouchDrag15 ✅ / TouchDrag16 ✅ / TouchHead ✅ 都在
+qiershazhi_2: art_mesh 874 个，其中 Touch* 26 个
+```
+**⇒ `CubismRaycastable` 组件挂在 `TouchDrag17` 这些**独立的四边形标记**上，
+   真源命中几何 = 那个四边形。** 与「参数驱动了哪些部件」毫无关系。
+
+### 我们做了两步偏离
+
+#### 偏离 1：`isMarker` 把标记件**剔除**了
+
+`gallery_src/index.html:3962`：
+```js
+const isMarker=i=>!!(dNames && /^touch/i.test(String(dNames[i]||'')));
+...
+if(isMarker(i)){ nMark++; continue; }     // ★ 跳过所有 Touch* 件
+```
+这段注释写着「`Touch*` 是 moc3 里为点击/拖拽判定放置的四边形标记，**不是可见部件**，
+它出现在某条参数的驱动清单里，只是物理/呼吸连带结果」——
+**前半句完全正确（它就是判定标记），后半句的处置错了（把它剔出去，然后拿别的件代替）。**
+
+#### 偏离 2：用「参数驱动的可见部件」当热区几何
+
+`buildCosGeo()` 的核心是：
+```js
+const idxs = map[it.id];           // PARAM_DRAWABLES[参数] → 若干 drawable
+for(const i of idxs){ ... 累加顶点包围盒 ... }   // 热区 = 这些件的并集
+```
+**⇒ 热区 = 「该参数影响的所有可见部件的包围盒」，而真源热区 = 一个标记四边形。**
+
+实测后果（`ougen_8`）：
+```
+ShoseOff 热区盒  x∈[-1.50, 0.22]  y∈[2.18, 5.04]   area 4.95   nVis=2
+Stock1   热区盒  x∈[-5.60, 3.11]  y∈[-4.93, 4.92]  area 85.84  nVis=8
+⇒ Stock1（丝袜，覆盖整条腿）**几乎完全包住** ShoseOff（鞋）
+```
+**⇒ 点鞋的位置必然落在丝袜的大盒里 ⇒ 无论用什么优先级，都会先命中丝袜。**
+
+### 优先级真源下标（本轮已挖出并接入）
+
+`hitarea_order.json` 已从源包导出（248 模型）：
+```
+ougen_8:  TouchDrag17 @2884,  TouchDrag1 @1743,  TouchDrag15 @8463, TouchDrag16 @11164
+装扮热区 prio（经 COSTUME 表 idle→draw 反查）：
+  NeckMoney 12408 / Stock2 11164 / L2dPlusShowStar 9070 / Cloth1 8781 /
+  Cloth2 8560 / Stock1 8463 / … / **ShoseOff 2884** / BondEyes 1743
+```
+**⇒ 按真源「prio 最大者胜」，点鞋判给 `Stock2`(11164) 或 `Stock1`(8463)，不是 `ShoseOff`(2884)。**
+
+**⇒ 但真源里它们**不会重叠**：`TouchDrag15`（丝袜）和 `TouchDrag17`（鞋）
+   是**两个独立的小四边形**，放在画面不同位置。**我们的大盒让它们人为重叠了。**
+
+### 所以「全局修复」的正确形态
+
+**不是改判据，是改几何来源**：
+
+```
+热区几何  ← 应该用 该参数对应 draw（如 TouchDrag17）的**那个标记件**的四边形
+          ← 现在用的是 该参数驱动的**所有可见部件**的并集包围盒
+```
+
+具体做法（三处改动）：
+1. **不再剔除 `isMarker`**；反过来，**只有** `Touch*` 件才用来做装扮热区几何
+2. `buildCosGeo` 的 `idxs` 改为「该参数对应 `draw_able_name` 的那**一个** drawable」
+   （`COSTUME` 表里 `ShoseOff → TouchDrag17`），不再用 `PARAM_DRAWABLES` 驱动集
+3. 优先级仍用 `hitarea_order.json`（真源下标）
+
+**这样热区就与真源一致了**：小四边形 → 不重叠 → 点鞋就是鞋。
+
+### 为什么这是**全局**修复
+
+- 所有模型的 `Touch*` 标记件都在 moc3 里（`ougen_8` 44 个、`qiershazhi_2` 26 个）
+- `COSTUME` 表已有 `id → draw` 映射（85 个模型 430 个装扮参数）
+- `hitarea_order.json` 已覆盖 248 个模型
+**⇒ 数据齐了，只差把 `buildCosGeo` 的几何来源换掉。**
+
+### 用户第 2 问的答复（T1）
+
+用户说得比记录准：
+> 「非待机动作的播放动画在播放时**所有参数都为默认值**（错误）」
+> 「我记得之前见到过『动作会因为输入参数不同而播放不同动画』的设置」
+
+**这确实是真源里的两套机制，但在项目里只实现了第一套：**
+
+| 机制 | 真源 | 项目状态 |
+|---|---|---|
+| **点击时**按参数选播哪个动作 | `type=11/9/1/10-parameter_range`（119 条）| ✅ §232/§240 已实现 |
+| **动作播放期间**参数保留玩家值 | 未定位 | ❌ **未实现** |
+
+**⇒ 用户报的「播放时参数回默认」属于第二套。** 当前实现里 `stateApply` 有一句
+「动作播放期间让路给动作曲线」（见 `paramExec` 注释），**这正是导致参数被曲线写回的机制**。
+真源是否也这样，**需要新取证**（候选：`live2ddrag.lua` 的 `parameterComAdd` /
+`_CustomParameterDic` / `LateUpdate` 的 `BlendToValue(weight=1.0)`）。
+
+**⇒ 这一条本轮不猜，列入下一轮取证。**
+
+## §251. 本轮完整交代：真源改正了，但 T2 画面仍不变、T1 未解决（2026-11-05）
+
+> 用户四连问，逐条交代。**这一节先说结论，再说证据。**
+
+### 问题 1：那两条判据是真源的吗？——**不是，已按真源改正**
+
+| 我的改动 | 真源 | 结论 |
+|---|---|---|
+| 「包围盒只算可见且 `op>0.02` 的件」 | 真源靠 `MeshRenderer.enabled`（§217 已证）；**没有 opacity 阈值** | ⚠️ 「跳过不可见」对，`op>0.02` 是我加的 |
+| 「按面积最小者胜出」 | **真源没有面积比较**（`live2d.lua:585-604` `onPointDown` 只有一步） | ❌ **完全是我发明的，已删除** |
+
+**真源 `onPointDown` 全文（`live2d.lua:585-604`）：**
+```lua
+slot0.onPointDown = function(slot0, slot1)
+    if not slot0._l2dCharEnable then return end
+    slot0.mouseInputDown = true
+    if #slot0.drags > 0 and slot0.liveCom:GetDragPart() > 0 then
+        slot2 = slot0.liveCom:GetDragPart()
+        slot3 = slot0.dragParts[slot2]
+        if slot2 > 0 and slot3 then
+            for slot7, slot8 in ipairs(slot0.drags) do
+                if slot8.drawAbleName == slot3 then slot8:startDrag(slot1) end
+            end
+        end
+    end
+end
+```
+**⇒ 只有「`GetDragPart()` 返回哪个区名 → 启动哪个 drag 对象」。没有面积、没有优先级比较。**
+
+### 问题 4：热区重叠的**全局**修复 —— 已做（三层）
+
+#### 层 1：恢复真源 `Raycastables` 顺序（新产物）
+`extract_hitareas.py:202` 的 `_order_areas` 为了「`HitAreas[0]` 必须是头部」这个契约，
+把顺序换成了**字典序** ⇒ 真源优先级被丢弃。
+**新脚本 `scripts/diag/extract_raycast_order.py`** 按 `env.objects` 原始遍历序导出：
+```
+Output/gallery_v2/hitarea_order.json   248 模型 / 82 KB
+ougen_8: TouchDrag17@2884, TouchDrag1@1743, TouchDrag15@8463, TouchDrag16@11164
+自验证：与字典序**只有 2/44 同位置相同** ⇒ 确实是两份不同的序
+```
+
+#### 层 2：热区几何改用**标记件本身**（不再用参数驱动件）
+真源 `CubismRaycastable` 挂在 `TouchDrag17` 这些**独立四边形标记**上
+（`ougen_8` moc3 有 **44 个 `Touch*` art mesh**）。
+而我们的实现是「参数 → 它驱动的可见部件」的聚合体（`Stock1` 盒 86 单位，`ShoseOff` 只有 4.95）
+⇒ **丝袜盒把鞋盒包住** ⇒ 点鞋必命中丝袜，**任何优先级都救不了**。
+
+**已改**：`buildCosGeo` 优先取 `COSTUME` 表里 `id → draw`（`ShoseOff → TouchDrag17`）
+**那一个标记件**，只在该映射缺失时才退回驱动集。
+修后实测：每个热区 `partsN=1`（一个标记件），不再聚合。
+
+#### 层 3：去掉面积裁决（真源无此规则）
+`onUp` 里的 `if(!nonhidden && cArea<=aMin)` 已删除，改为**命中即 toggle**
+（唯一保留：`nVis==0` 的幽灵区不触发，对齐真源 `renderer.enabled=false` 会被 `Raycast` 跳过）。
+
+### 问题 2：T1 与「播放时所有参数都是默认值」—— **未解决，且本轮没碰**
+
+用户说得比记录准：
+> 「非待机动作的播放动画在播放时**所有参数都为默认值**（错误）」
+> 「我记得之前见到过『动作会因为输入参数不同而播放不同动画』的设置」
+
+**这是两套不同机制，项目只实现了第一套：**
+
+| 机制 | 真源 | 状态 |
+|---|---|---|
+| **点击时**按参数选播哪个动作 | `type=11/9/1/10-parameter_range`（119 条）| ✅ §232/§240 已实现 |
+| **动作播放期间**参数保留玩家值 | **未定位** | ❌ **未实现** |
+
+**⇒ 我本轮所有改动都在「点击/热区」这条线上，完全没有触及 T1。**
+**⇒ 要解 T1，必须新取证：真源里「动作播放期间参数是否被锁定为玩家值」由什么决定。**
+   候选已列出：`live2ddrag.lua` 的 `parameterComAdd` / `_CustomParameterDic` /
+   `LateUpdate` 的 `BlendToValue(weight=1.0)`（§228 已读但未确证其作用域）。
+
+### 问题 3：T2「脱鞋没事、穿鞋出问题（呼吸层相关）」—— **与我的发现吻合**
+
+**实测证据（`t2_commit_sample.py`，在 `paramExec.commit` 内部采样，避开 `loadParameters` 复原假象）：**
+```
+真实点击（走 _tw / P_SMOOTH）：
+  [0] ShoseOff=0.046  Param352=0.718
+  [1] ShoseOff=0.574  Param352=1
+  [2] ShoseOff=1      Param352=1     ← 到达 1
+```
+**⇒ 写入是生效的，平滑推进也正常，`Param352` 也联动到位。**
+
+**但像素级验收（`t2_pixel_accept.py`）：三次 md5 完全相同 `dc87239acf53e9e3`。**
+⇒ **画面没变。**
+
+**⇒ 两种解释，必须分清：**
+1. **`login` 姿态下鞋本来就不可见** ⇒ 脱不脱看不出差别（"脱鞋没事"）
+2. 穿鞋时呼吸层/物理重新介入 ⇒ 画面被别的东西盖住（用户说的"很难描述"的那个）
+
+**⇒ 用户报的现象与我实测的定位一致：参数对了，但画面缺一层东西。**
+   这一层就是用户说的「和呼吸层相关」——**本轮未定位**。
+
+### 本轮我犯的仪器错误（全部记录）
+
+| # | 错误 | 正解 |
+|---|---|---|
+| 1 | 用 `__l2CostumeBoxes()` 读 `prio/parts` 得到 undefined | 该出口只导出 `{id, hasGeo}`，**我连续两轮误判"prio 没接上"**；已修出口 |
+| 2 | 查 `hitarea_order` 用**参数名**（`ShoseOff`）而非**区名**（`TouchDrag17`） | 装扮参数行的 `draw_able_name` 才是区名 |
+| 3 | 外部读 `getParameterValueByIndex` 判「点不动」 | **`loadParameters` 复原**（§239 同一坑，我第三次踩） |
+| 4 | `extract_raycast_order.py` 用 `os.path.isdir` 过滤 | 源包里模型是**文件**不是目录 |
+| 5 | 读 `MonoBehaviour.m_Script.path_id` | 应为 `m_PathID`（`m_GameObject` 同理） |
+| 6 | 全量跑 `build_param_drawables.py --probe` 前没读它的探测范围 | **它是唯一探测范围 = 装扮参数**，导致 350 通用键丢失（§247，产物已损坏且无脚本可重建） |
+
+### 现在的真值表
+
+| 项 | 状态 |
+|---|---|
+| 真源命中裁决规则 | ✅ 已挖出（`Raycastables` 下标序，三层反汇编证据）|
+| `hitarea_order.json` | ✅ 已产出 248 模型 |
+| 热区几何 | ✅ 已改为标记件本身（`partsN=1`）|
+| 面积裁决 | ✅ 已删（真源无此规则）|
+| T2 参数写入 | ✅ 已验证生效（`commit` 内 0→1）|
+| **T2 画面** | ❌ **不变**（可能是 login 姿态不可见，或呼吸层遮挡）|
+| **T1 / 「播放时参数回默认」** | ❌ **未碰，需新取证** |
+| 350 通用键 | ❌ **我造成的，且无脚本可重建** |
+
