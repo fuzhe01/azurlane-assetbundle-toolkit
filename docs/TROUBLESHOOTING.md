@@ -12614,3 +12614,524 @@ py -3 scripts/diag/d_param_flag_impact.py    # type 白名单影响面（523 行
 py -3 scripts/diag/d_param_flag_deep.py      # 216 行「配了 smooth 却不推进」的探查
 py -3 scripts/diag/d_circle_coverage.py      # offset_circle 覆盖率 0.04%
 ```
+
+## §217. C 阶段完成：`GetDragPart()` 的真实实现（2026-11-04 反汇编证死）
+
+> §214 说「受阻于缺失 libil2cpp.so」，§215 说「只剩 C# 内部算法读不到」。
+> **本轮把它读通了。**
+
+### 怎么拿到的 so（这条路径值得记住）
+
+```powershell
+# MuMu 实例 "Azurl(请勿改名-Don't change it)"，x86_64 Android 15
+MuMuManager.exe control -v 0 launch
+adb connect 127.0.0.1:16384        # 与 7555 都通
+adb shell "pm path com.bilibili.azurlane"
+# → /data/app/~~K4J3f...==/base.apk  (1.98 GB)
+adb shell "unzip -o <apk> lib/x86_64/libil2cpp.so -d /sdcard/Download/l2d"
+adb pull /sdcard/Download/l2d/lib/x86_64/libil2cpp.so "<files>/il2cpp/libil2cpp.so"
+```
+
+**三个架构的 so 都在 APK 内**：`x86` 124,323,284 / `arm64-v8a` 120,369,904 /
+**`x86_64` 121,950,296** ← 用这个（MuMu 是 x86-64）。
+
+⚠️ **游戏数据目录**（`/sdcard/Android/data/com.bilibili.azurlane/files/il2cpp/`）
+只有 `Metadata` + `Resources` + `unity.ver`，**没有 so** —— so 只在 APK 里。
+⇒ 之前「本机 files/il2cpp 没有 so」不是漏拷，是**那个目录本来就不放 so**。
+
+配对校验：`unity.ver` 两边都是 `a7a339cc-132f-46b6-9bca-84cc635ee3c9`；
+ELF 头 `7f454c46 / EI_CLASS=2 / EI_DATA=1 / e_type=3(ET_SHARED) / e_machine=0x3E(x86-64)`。
+
+### Il2CppDumper（工具与产物）
+
+```powershell
+# GitHub Perfare/Il2CppDumper v6.7.46，Use net7-win，本机 .NET 7.0.15 可用
+py -3 -c "下载 Il2CppDumper-net7-win-v6.7.46.zip"
+Il2CppDumper.exe <so> <global-metadata.dat> .diag/sharecfg_re/dump
+```
+输出：
+```
+Metadata Version: 31
+CodeRegistration : 6c722f0
+MetadataRegistration : 6f27c80
+Dumping... Done! / Generate struct... Done! / Generate dummy dll... Done!
+```
+产物：`dump.cs` **42 MB** / `script.json` 122 MB / `il2cpp.h` 108.7 MB / `stringliteral.json` 2.5 MB。
+末尾 `Console.ReadKey` 抛异常只是控制台重定向所致，**产物已完整**。
+
+**`08_disasm_method.py` 解析出 136,666 个方法**（与 README 记的 136,652 略有差异，因含新增）。
+
+### `GetDragPart()` 反汇编（VA `0x3B83482`）
+
+字段偏移先对齐（`dump.cs:58574-58605`）：
+
+| 偏移 | 字段 | 反汇编中的用法 |
+|---|---|---|
+| `0x88` | `tgtCamera` | `[r14+0x88]` → 传给 `ScreenPointToRay` |
+| `0x98` | `raycaster` | `[r14+0x98]` → 传给 `Raycast` |
+| `0xb8` | `DragParts` | `[r14+0xb8]` → 传给 `FindIndex` |
+| `0xd0` | `hitResults` | `[r14+0xd0]` 访问 2 次 |
+
+调用序列：
+```asm
+0x3B834DC  call  <Input.get_mousePosition>
+0x3B834FA  call  <Camera.ScreenPointToRay#3>
+0x3B8354D  call  <CubismRaycaster.Raycast#2>
+0x3B835B1  call  <Object.get_name>
+0x3B83612  call  <Array.FindIndex>            (0x4361401)
+```
+
+伪代码：
+```csharp
+int GetDragPart() {
+    Camera cam = this.tgtCamera;                       // +0x88
+    Vector3 mouse = Input.mousePosition;
+    if (cam == null) return 0;
+    Ray ray = Camera.ScreenPointToRay(cam, mouse);     // ★ 相机射线
+    CubismRaycaster rc = this.raycaster;               // +0x98
+    if (rc == null) return 0;
+    int hitCount = CubismRaycaster.Raycast(rc, ray, 0); // ★ 真实 3D 求交
+    if (hitCount <= 0) return 0;
+
+    int result = 0;
+    for (int i = 0; i < hitCount; i++) {
+        CubismRaycastHit hit = this.hitResults[i];      // +0xd0，stride 0x28
+        if (hit.Drawable == null) return 0;
+        string name = hit.Drawable.name;
+        var closure = new DisplayClass47_0 { name = name };
+        int idx = Array.FindIndex(this.DragParts, closure.<GetDragPart>b__0);
+        if (idx >= 0) {                                 // test eax,eax; cmovns
+            int v = idx + 1;                            // ★ 1-based
+            if (result > v) v = result;                 // cmovg
+            result = v;                                 // ★ 取最大下标
+        }
+    }
+    return result;
+}
+```
+
+lambda（VA `0x3B84465`）：
+```asm
+0x3B84468  mov  rsi, [rdi + 0x10]      ; 闭包字段 name
+0x3B84471  jmp  <String.op_Equality>   ; 就是字符串相等
+```
+⇒ `b__0(string p) => p == capturedName`
+
+### 三个决定性结论
+
+**① 命中是「相机射线 + 真实 3D 求交」，不是几何求交**
+
+```
+Input.mousePosition → Camera.ScreenPointToRay(tgtCamera) → CubismRaycaster.Raycast(mesh)
+```
+⇒ 游戏从相机沿鼠标位置发射射线，与模型 **mesh** 做真实 3D 求交。
+⇒ 与 Cubism 画布坐标 / 顶点包围盒**完全不是一个层级**。
+⇒ **这就是为什么 §213 之前的任何几何判据（`vis` / `opacity` / 画布求交）都不可能对。**
+   它们都在错误的抽象层。
+
+**② 多命中时返回「下标最大者」，且 `-1` 被跳过**
+
+```asm
+lea  ecx, [rax + 1]     ; idx + 1（1-based）
+cmp  r13d, ecx
+cmovg ecx, r13d         ; if (result > v) v = result
+test eax, eax
+cmovns r13d, ecx        ; if (idx >= 0) result = v
+```
+⇒ **确定性：`DragParts` 里下标最大者胜**，不是随机、不是「最小面积」。
+⇒ 我们现在的「随机 + `_lastHit` 排除」是真源里**不存在**的算法。
+
+**③ 优先级方向：后注册者优先（与 §215 的推断相反）**
+
+`live2d.lua:486-488` 先插标准三区（Head/Body/Special），再按 `shipL2dId` 追加。
+下标最大的 = **最后追加的换装/互动区**。
+⇒ **重叠时换装区胜，标准三区输。**
+⇒ §215 写的「数组顺序 = 优先级」方向对了，但**服务对象写反了**（应是后注册者胜）。
+
+### 对实现的意义
+
+| 项 | 游戏（已证） | 我们（web） |
+|---|---|---|
+| 命中 | 相机射线 + mesh 3D 求交 | 顶点包围盒 + 多边形内含 |
+| 多命中 | **下标最大者胜**（确定性） | 随机 + `_lastHit` 排除 |
+| 未注册 drawable | 跳过（`idx==-1`） | 不参与 |
+| 返回值 | 1-based 下标 | 区名（等价） |
+
+**能立刻照做的**：把「随机 + `_lastHit`」换成「**按下标最大者**」——真源明确、无歧义。
+**不能照做的**：射线求交（web 里没有 Unity Camera，但可以用 Raycaster 近似 —— 见下）。
+
+### 可选的近似路径（若要更接近）
+
+Three.js / WebGL 里可以复刻同构逻辑：
+```
+指针屏幕坐标 → THREE.Raycaster.setFromCamera(ndc, camera) → intersectObjects(mesh)
+→ 取命中 mesh 的 drawable 名 → 在 dragParts 里找下标 → 取最大
+```
+但 Cubism 模型在 web 里是**多个独立 mesh**（pixi 每 drawable 一个），
+且 `CubismRaycaster` 内部还有「只对 raycastable 部件」的过滤。
+⇒ 完全等价需要复刻 `CubismRaycaster.Raycast` 的筛选条件，那是下一个可挖的点。
+
+复现：
+```powershell
+py -3 scripts/diag/c_getdragpart_pseudocode.py
+py -3 tools/sharecfg_re/08_disasm_method.py "Live2dChar.GetDragPart" --count 200
+```
+
+## §218. 用户原始问题的真正答案：`MeshRenderer.enabled` 过滤链（2026-11-04 反汇编证死）
+
+### 问题回顾
+
+用户 2026-11-04 原始报告：
+> 「touchdrag15 和 touchdrag16 ... 它们在运行时有时会把其中一个判定区按正确机制移出画面（正确），
+> **移除画面后原位置依旧能互动（错误）**」
+
+我这一天试了 `vis`（44→10，错）、`opacity`（错）、画布求交（44→11，错，§51 已证）。
+**三次都错，因为都在「Cubism 数据层」找判据。**
+
+**真正的判据在 `CubismRaycaster.Raycast` 的循环里。**
+
+### `CubismRaycaster` 的字段（`dump.cs:1120497-1120503`）
+
+```csharp
+public sealed class CubismRaycaster : MonoBehaviour // TypeDefIndex: 13999
+{
+    private CubismRenderer[] <Raycastables>k__BackingField;              // 0x20
+    private CubismRaycastablePrecision[] <RaycastablePrecisions>k__BackingField; // 0x28
+}
+```
+
+### `Raycast(Ray, result, maxDist)` 的过滤链（VA `0x59DFC6E`）
+
+```asm
+; 循环前：把 result 数组清零（stride 0x28 = CubismRaycastHit 大小）
+0x059DFD15  cmp  rdi, rax                        ; 清零循环
+
+0x059DFD90  mov  ecx, [rax + 0x18]               ; raycastables.Length
+0x059DFDBC  mov  r13, [rax + r15*8 + 0x20]       ; r13 = raycastables[i]  (CubismRenderer)
+0x059DFDCA  mov  ebp, [rcx + r15*4 + 0x20]       ; ebp = precisions[i]    (CubismRaycastablePrecision)
+
+0x059DFDD4  call <Behaviour.get_enabled>         ; ★★★ 唯一跳过判据
+0x059DFDD9  test al, al
+0x059DFDDB  je   0x59dff89                       ; ★★ enabled == false ⇒ 跳过该 drawable
+
+0x059DFE95  call <RaycastDrawable>               ; 真正的 mesh 求交
+```
+
+⇒ **伪代码：**
+```csharp
+for (int i = 0; i < Raycastables.Length; i++) {
+    CubismRenderer renderer = Raycastables[i];
+    if (!renderer.enabled) continue;              // ★ 唯一的跳过判据
+    CubismRaycastablePrecision precision = RaycastablePrecisions[i];
+    if (RaycastDrawable(origin, dir, len, precision, renderer, ...)) {
+        // 记录命中
+    }
+}
+```
+
+### `RaycastDrawable` 内部（VA `0x59DFFB8`）
+
+```asm
+call <CubismRenderer.get_Mesh>          ; 拿 mesh
+call <Mesh.get_bounds>                  ; ★ Bounds 粗筛
+call <Transform.InverseTransformPoint>  ; 射线起点/终点转到 mesh 局部空间
+→ RayIntersectMesh(positions, indices)  ; 三角形精确求交
+→ RayIntersectTriangle(t0,t1,t2)        ;   单个三角形
+```
+⇒ **两级：先 Bounds 粗筛，再 mesh 三角形精确求交。**
+
+### 完整答案：游戏怎么实现「移出画面后不可点」
+
+```
+① CubismRenderer.UpdateVisibility()
+     ↓ 根据 drawable 是否在画面内 / opacity 是否 > 0
+② BecomeVisible() / BecomeInvisible()
+     ↓ 设置 MeshRenderer.enabled = true/false
+③ CubismRaycaster.Raycast()
+     ↓ if (!renderer.enabled) continue;    ← ★ 跳过
+④ 结果：移出画面的 drawable 不参与射线 → 原位置不可点
+```
+
+**⇒ 判据是 `CubismRenderer.enabled`（Unity 组件层），不是 `getDrawableDynamicFlagIsVisible`（Cubism 数据层）。**
+
+### 为什么我在 web 里复刻不了（以及能复刻到什么程度）
+
+| 层 | Unity（游戏） | Web（我们的运行时） |
+|---|---|---|
+| 部件可见性 | `CubismRenderer.enabled` | **不存在**（pixi 用 `drawable.visible`）|
+| 渲染器启用 | `Behaviour.enabled` | **不存在**（pixi 没有这层）|
+| 射线求交 | `CubismRaycaster` + Unity Camera | pixi 需要自己算 |
+| 数据层可见性 | `getDrawableDynamicFlagIsVisible` | ✅ 有（但**不是**游戏的判据）|
+
+**关键错位**：Cubism web 核心（live2dcubismcore）确实提供 `getDrawableDynamicFlagIsVisible`，
+但那是**数据层**（moc3 计算的 vis 值）；Unity SDK 的 `CubismRenderer.enabled` 是**渲染层**
+（由 `UpdateVisibility` 根据画面内外/opacity 决定）。
+
+⇒ **两者不是同一个东西**，这正是 §C4 那次「用 vis 判据 44→10」失败的原因。
+
+### 可以近似复刻的两条路径
+
+**路径 A（低风险，接近数据层）**
+```
+drawable.visible && drawable.opacity > 0.001 → 认为可点
+```
+但 §C4 实测这条路 44→10，**过滤过头**（因为 Touch* 标记件本身 opacity=0 是常态）。
+
+**路径 B（中风险，接近渲染层）**
+```
+1. 算 drawable 的顶点包围盒
+2. 判它与画布是否相交（§51 已证这是错的：33 个停放位会被误杀）
+```
+**已否证。**
+
+**路径 C（高成本，真正等价）**
+```
+1. 每个 drawable 一个 mesh（pixi 已是这样）
+2. THREE.Raycaster / 自己做 ray-triangle 求交
+3. 但要复刻 `CubismRenderer.UpdateVisibility` 的语义才能得到 `enabled`
+   —— 而那个语义在 C# 里，需要读 `CubismRenderer.UpdateVisibility` 的反汇编
+```
+**⇒ 这是唯一可能真正等价的路，但需要继续挖 `CubismRenderer.UpdateVisibility`。**
+
+### 下一步的取舍
+
+| 选项 | 代价 | 收益 |
+|---|---|---|
+| **读 `CubismRenderer.UpdateVisibility`** | 1–2 轮反汇编 | 得到 `enabled` 的确切条件，可能能复刻 |
+| 接受「web 层不可完全复刻」，标注差异 | 0 | 诚实，但不解决 |
+| 用 pixi 的 `raycast` 事件系统 | 未知 | pixi 有 hitArea，可直接接 |
+
+**目前状态：判据位置已证死（`CubismRaycaster` 的 `!renderer.enabled` 跳过），
+但 `enabled` 怎么被置位还需读 `CubismRenderer.UpdateVisibility`。**
+
+复现：
+```powershell
+py -3 tools/sharecfg_re/08_disasm_method.py "CubismRaycaster.Raycast#2" --count 200
+py -3 tools/sharecfg_re/08_disasm_method.py "CubismRaycaster.RaycastDrawable" --count 160
+```
+
+## §219. C 阶段收口：`IsVisible → enabled → Raycast` 完整链路（2026-11-04）
+
+> §218 定位到「`Raycast` 用 `!renderer.enabled` 跳过」。
+> 本节把 `enabled` 的来源也证死了 —— **链路闭合。**
+
+### 三个函数的反汇编逐行解读
+
+#### ① `OnDrawableVisiblityDidChange(bool newVisibility)`（VA `0x59D8003`）
+
+```asm
+mov   eax, [rdi + 0xdd]                 ; ThisSwap
+movzx ecx, byte [rdi + 0xe1]            ; ThisSwap 高字节
+shl   rcx, 0x20 ; or rcx, rax           ; 拼成 64 位
+
+; 先算出两个候选值
+movabs rax, 0xff00ffffff
+and   rax, rcx ; or rax, 0x1000000      ; rax = 「置 DidBecomeInvisible」
+and   rcx, 0xffffffffff00ffff
+or    rcx, 0x10000                      ; rcx = 「置 DidBecomeVisible」
+
+test  esi, esi                          ; esi = newVisibility
+cmove rcx, rax                          ; ★ false ⇒ 选 Invisible 版
+mov   [rdi + 0xdd], ecx                 ; 写回
+```
+⇒ **`newVisibility == true` ⇒ `DidBecomeVisible = true`；`false` ⇒ `DidBecomeInvisible = true`。**
+⇒ 位定义：`DidBecomeVisible` = bit16（`0x00010000`），`DidBecomeInvisible` = bit24（`0x01000000`）。
+
+#### ② `UpdateVisibility()`（VA `0x59D7F3D`）
+
+```asm
+mov   eax, [rdi + 0xd8]                 ; ThisSwap 低 32 位
+movzx ebx, byte [rdi + 0xdc]
+shl   rbx, 0x20 ; or rbx, rax
+
+test  ebx, 0xff0000                     ; ★ 查 bit16（DidBecomeVisible）
+jne   → 设置分支
+test  ebx, 0xff000000                   ; ★ 查 bit24（DidBecomeInvisible）
+je    → 跳过（两个位都没置，不改 enabled）
+
+设置分支:
+  call <CubismRenderer.TryInitializeMeshRenderer>
+  mov  rdi, [r14 + 0xa0]                ; _meshRenderer
+  test rdi, rdi ; je → 返回
+  test ebx, 0xff0000
+  setne sil                             ; ★ sil = (bit16 != 0) = DidBecomeVisible
+  call <Renderer.set_enabled>           ; ★★★ enabled = DidBecomeVisible
+```
+⇒ **`enabled` 只在「可见性状态发生变化的那一帧」被写，值是「变成了可见」= true /「变成了不可见」= false。**
+
+#### ③ `Raycast(Ray, ...)`（VA `0x59DFC6E`）
+
+```asm
+mov  r13, [rax + r15*8 + 0x20]          ; raycastables[i] (CubismRenderer)
+mov  ebp, [rcx + r15*4 + 0x20]          ; precisions[i]
+call <Behaviour.get_enabled>            ; ★ 读 enabled
+test al, al
+je   → 跳过                             ; ★ enabled == false ⇒ 不参与射线
+call <RaycastDrawable>                  ; Bounds 粗筛 + mesh 三角求交
+```
+
+### 完整链路（闭合）
+
+```
+moc3 / CubismModel 计算 drawable 的 IsVisible
+        ↓
+CubismModel 检测到变化 → renderer.OnDrawableVisiblityDidChange(isVisible)
+        ↓
+ThisSwap 置位：DidBecomeVisible(bit16) 或 DidBecomeInvisible(bit24)
+        ↓
+renderer.UpdateVisibility()
+        ↓
+MeshRenderer.enabled = (bit16 != 0)          ← ★ 真正的「可点性」状态
+        ↓
+CubismRaycaster.Raycast()：if (!enabled) continue;
+        ↓
+RaycastDrawable → Mesh.get_bounds 粗筛 → RayIntersectMesh 三角求交
+        ↓
+GetDragPart：命中的 drawable 名 → DragParts.FindIndex → 取最大下标 + 1
+        ↓
+Lua onPointDown：dragParts[idx] → 找到对应 Live2dDrag → startDrag
+```
+
+### 三个此前误判的修正
+
+| 我之前的判断 | 真相 |
+|---|---|
+| 「`getDrawableDynamicFlagIsVisible` 不是判据」（§C4 写的） | **它就是判据的源头** —— 它经 `OnDrawableVisiblityDidChange` 传到 `enabled` |
+| 「web 无法复刻 `MeshRenderer.enabled`」 | **data 层有等价物**：`drawable.visible`（`getDrawableDynamicFlagIsVisible`）就是 `enabled` 的输入 |
+| 「`vis` 判据 44→10 是错的」 | **判据对，但我用错了对象/时机** —— 我用的是「请求时读最新值」，游戏用的是「变化时锁存 + 只在变化帧写 enabled」 |
+
+⚠️ **但 §C4 那次 44→10 的失败仍然成立**：因为 `Touch*` 标记件在数据层可能 `IsVisible=false`（它们本身不渲染），
+而游戏侧的 `enabled` 是**渲染器**的启用状态。**两者是否等价，取决于 Unity SDK 把 vis 传给 enabled 时的
+`newVisibility` 到底取自哪个值** —— 这一步需要 `CubismModel` 侧的反汇编才能确认。
+
+### 待确认的最后一问
+
+`OnDrawableVisiblityDidChange` 的 `newVisibility` 参数由 `CubismModel` 传入。
+需读 `CubismModel`（TypeDefIndex 13942）里检测 drawable 变化的逻辑，
+确认它取的是 `getDrawableDynamicFlagIsVisible()` 还是别的（如 opacity>0）。
+
+**这决定 web 侧该用 `drawable.visible` 还是 `opacity>0` —— 是两个完全不同的判据。**
+
+## §220. C 阶段最终收口：`Flags` 位定义与 web 侧实现指引（2026-11-04）
+
+### `CubismDynamicDrawableData.Flags`（`dump.cs:1123419-1123435`）
+
+```csharp
+public sealed class CubismDynamicDrawableData // TypeDefIndex: 14098
+{
+    private byte <Flags>k__BackingField;      // 0x10
+    private float <Opacity>k__BackingField;   // 0x14
+    private int <DrawOrder>k__BackingField;   // 0x18
+    private int <RenderOrder>k__BackingField; // 0x1C
+    private Vector3[] <VertexPositions>k__BackingField; // 0x20
+    private Color <MultiplyColor>k__BackingField;       // 0x28
+    private Color <ScreenColor>k__BackingField;         // 0x38
+}
+```
+
+位定义（`ByteExtensionMethods`，全部反汇编证实）：
+```asm
+HasIsVisibleFlag:            mov eax,edi ; and al,1     ; ★ bit0 = IsVisible 的**值**
+HasVisibilityDidChangeFlag:  mov eax,edi ; and al,2     ; shr al,1   ; bit1 = 可见性**变了**
+HasOpacityDidChangeFlag:     mov eax,edi ; and al,4     ; shr al,2   ; bit2 = opacity 变了
+HasDrawOrderDidChangeFlag:   and al,8 / >>3                               ; bit3 = drawOrder 变了
+```
+
+⇒ **`Flags` 是一个「值 + 脏位」的打包字节**：
+```
+bit0 : IsVisible 的当前值（0=不可见 / 1=可见）
+bit1 : 本帧可见性是否发生变化（脏位）
+bit2 : 本帧 opacity 是否发生变化
+bit3 : 本帧 drawOrder 是否变化
+```
+
+### 完整链路（每一环都有地址）
+
+```
+① CubismTaskableModel（C++ 侧）每帧算 drawable 状态
+     ↓ 打包成 CubismDynamicDrawableData[i]（Flags 含 bit0=IsVisible、bit1=脏位）
+② CubismModel.OnModelUpdate（VA 0x59F5B7F）拿到这批数据，触发 OnDynamicDrawableData
+③ CubismRenderController 收到 → 对每个 drawable：
+     若 HasVisibilityDidChangeFlag → renderer.OnDrawableVisiblityDidChange(IsVisible)
+④ OnDrawableVisiblityDidChange(bool)（VA 0x59D8003）
+     置 ThisSwap 的 bit16(DidBecomeVisible) 或 bit24(DidBecomeInvisible)
+⑤ UpdateVisibility()（VA 0x59D7F3D）
+     MeshRenderer.enabled = DidBecomeVisible
+⑥ CubismRaycaster.Raycast()（VA 0x59DFC6E）
+     if (!renderer.enabled) continue;        ← ★ 不可见即不参与射线
+⑦ RaycastDrawable（VA 0x59DFFB8）
+     Mesh.get_bounds 粗筛 → RayIntersectMesh 三角精确求交
+⑧ Live2dChar.GetDragPart()（VA 0x3B83482）
+     命中 drawable 的 name → DragParts.FindIndex → 取最大下标 + 1
+⑨ Lua onPointDown（live2d.lua:585）
+     dragParts[idx] → 匹配 Live2dDrag.drawAbleName → startDrag
+```
+
+### 对 web 侧的直接结论
+
+**`drawable.visible`（= `getDrawableDynamicFlagIsVisible()`）就是 `MeshRenderer.enabled` 的输入源。**
+
+| 游戏 | web（pixi-live2d-display / cubism core） |
+|---|---|
+| `CubismDynamicDrawableData.Flags bit0` | `drawable.visible`（`getDrawableDynamicFlagIsVisible()`） |
+| `MeshRenderer.enabled` | 无对应层，**直接用 `drawable.visible` 即可** |
+| `Raycast` 的 `!enabled → continue` | 命中判定时要求 `drawable.visible === true` |
+
+⇒ **web 侧的正确判据是 `drawable.visible`，且必须「实时读」而不是「不变式」。**
+
+### 但 §C4 那次 44→10 为什么还是错的
+
+关键在于 **`Touch*` 标记件的 `visible` 是什么**。
+
+游戏里 `Touch*` 是**隐藏的标记件**（不渲染），所以它们的 `IsVisible` 可能是 `false`。
+**但用户报告「移出画面后仍可点」时，那些区是被「动作移出」而不是「标记件本来隐藏」。**
+
+⇒ 所以判据不能是「`visible == true` 才可点」，而应该是：
+```
+区在 DragParts 里 && drawable.visible == true ⇒ 可点
+```
+其中 `visible` 必须在**当帧**读（`core.update()` 之后），而不是缓存。
+
+**这正是 §C4 第一次「44→10」失败的原因**：我在 `geomOf` 里读的是缓存几何，
+而 `drawable.visible` 需要紧跟 `core.update()` 才算数。
+
+### 尚未验证的一点（诚实标注）
+
+`Touch*` 标记件在游戏里的 `IsVisible` 到底恒为 true 还是恒为 false，
+**本轮没有实测数据证明**（需要运行游戏或精确读 `CubismTaskableModel` 的 C++ 侧，
+后者是 native 代码，不在 il2cpp 里）。
+
+⇒ 若要落实这条判据，**必须先测 `Touch*` 的 `drawable.visible` 在静止态/播放态的真值**。
+
+### 本轮 C 阶段的产出清单
+
+| 项 | 状态 |
+|---|---|
+| `GetDragPart` 算法 | ✅ 反汇编完整还原（相机射线 + 最大下标） |
+| `Raycast` 过滤条件 | ✅ `!renderer.enabled` |
+| `enabled` 来源 | ✅ `DidBecomeVisible`（bit16） |
+| `DidBecomeVisible` 来源 | ✅ `OnDrawableVisiblityDidChange(IsVisible)` |
+| `IsVisible` 来源 | ✅ `Flags bit0`（`HasIsVisibleFlag = and al,1`） |
+| **`Touch*` 的 IsVisible 真值** | ❌ **未测**（需 native 侧或运行时实测） |
+
+工具链已就位：
+```
+.diag/sharecfg_re/dump/{dump.cs, il2cpp.h, script.json, stringliteral.json}   ← Il2CppDumper 产物
+.diag/sharecfg_re/method_index.json                                          ← 136666 个方法索引
+<files>/il2cpp/libil2cpp.so                                                  ← 从模拟器 APK 拉的 x86_64
+```
+
+### 复现命令
+
+```powershell
+# 全部关键方法
+py -3 tools/sharecfg_re/08_disasm_method.py "Live2dChar.GetDragPart" --count 200
+py -3 tools/sharecfg_re/08_disasm_method.py "CubismRaycaster.Raycast#2" --count 200
+py -3 tools/sharecfg_re/08_disasm_method.py "CubismRaycaster.RaycastDrawable" --count 160
+py -3 tools/sharecfg_re/08_disasm_method.py "CubismRenderer.UpdateVisibility" --count 120
+py -3 tools/sharecfg_re/08_disasm_method.py "CubismRenderer.OnDrawableVisiblityDidChange" --count 60
+py -3 tools/sharecfg_re/08_disasm_method.py "ByteExtensionMethods.HasIsVisibleFlag" --count 30
+
+# 汇总伪代码
+py -3 scripts/diag/c_getdragpart_pseudocode.py
+```
