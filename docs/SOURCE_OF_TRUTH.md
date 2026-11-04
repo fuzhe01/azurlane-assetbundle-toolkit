@@ -76,6 +76,7 @@
 | **`live2ddrag.lua`**（游戏 Lua 业务层） | 判定区的全部行为：点击/拖拽/参数/冷却/门控 | **1547 行** | ✅ 已读（`lua_mechanism_extract.py`） |
 | **`CN/mgr/live2dmgr.lua`** / **`loadlive2drequestpackage.lua`** | 模型加载入口（`getAssetAsync` → `Object.Instantiate`） | 27 / 22 行 | ✅ 已读 |
 | **`libil2cpp.so` + `dump.cs`**（C# 实现真源） | `Live2dChar` / `CubismRaycaster` / `CubismRenderer` 的**函数体** | 121.9MB so + 42MB dump.cs，**136666 方法** | ✅ 已能从模拟器 APK 取并反汇编 |
+| **`getDrawableDynamicFlagIsVisible`**（可点判据真源） | 每个 drawable 的逻辑可见性 | 264 模型全有 | ✅ 已测（两模型：随动作变化 0~14 个，与 opacity 完全同步，与几何无关） |
 | **motion 内表情参数**（真源，替代 `.exp3`） | `ParamEyeSmile / ParamMouthForm / ParamBrow*` 的曲线 | **263/264 模型**（99.6%） | ✅ 已在 `motion3.json` 里（`expr_number_scope.py`） |
 | `ship_skin_expression.json`（**配置表，非 bundle**） | **表情真源**：什么状态用第几号表情 | **1965 键 / 199 个模型命中** | ✅ 已定位，待接（`D:\AzurLaneData\CN\ShareCfg\`） |
 | `CubismParameter` / `CubismPart` / `CubismDrawable` / `CubismRenderer` | 容器类，**真名挂在 GameObject 上**（组件自身 `m_Name` 为空） | — | ✅ |

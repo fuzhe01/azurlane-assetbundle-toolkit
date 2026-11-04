@@ -13135,3 +13135,124 @@ py -3 tools/sharecfg_re/08_disasm_method.py "ByteExtensionMethods.HasIsVisibleFl
 # 汇总伪代码
 py -3 scripts/diag/c_getdragpart_pseudocode.py
 ```
+
+## §221. A 阶段完成：`getDrawableDynamicFlagIsVisible` 是**独立逻辑标志**，可作可点判据（2026-11-04）
+
+### 上一轮遗留的唯一问题
+
+§220 说「`Touch*` 的 `IsVisible` 真值未测，这决定 web 侧该不该用 `visible` 做可点判据」。
+**本轮测完了，两个模型交叉验证。**
+
+### 测量设计（三时机 × 四判据）
+
+对每个 `Touch*` drawable 读 `getDrawableDynamicFlagIsVisible(i)` / `getDrawableOpacity(i)` /
+顶点几何，在三个时刻：
+1. **静止态**（idle 播完）
+2. **播各动作中**（`login` / `main_1` / `idle3` / `touch_idle2` / `touch_drag1` / `touch_drag3` …）
+
+四个判据交叉验证：
+- V1 `vis=true` 集合 == `inCanvas=true` 集合？
+- V2 `vis=false` 集合 == 退化框集合？
+- V3 `vis` 与 `opacity` 是否完全同步？
+- V4 播放时 `vis` 是否变化？
+
+### 实测结果（`ougen_8` / `qiershazhi_2`，两模型一致）
+
+#### ① `vis` **随动作变化**（这是关键）
+
+`ougen_8`：
+```
+login          vis=true 10 / false 34   变化 0 个
+main_1         vis=true 12 / false 32   变化 2 个   TouchIdle7 False→True, TouchDrag16 False→True
+idle3          vis=true  5 / false 39   变化 11 个  TouchIdle1 True→False, TouchIdle9 False→True, ...
+touch_idle2    vis=true  7 / false 37   变化 13 个
+touch_drag1    vis=true  8 / false 36   变化 14 个  TouchIdle1/Head/Special/Body 全部 True→False
+```
+
+⇒ **`vis` 是动态的**，静止态 10 个 ↔ 播放时 5~14 个。
+⇒ 这正是用户报告「动作把判定区移出/移入」的**数据层表达**。
+
+#### ② V3 成立：`vis` 与 `opacity` **完全同步**（两模型均 0 处不一致）
+
+```
+ougen_8:        不一致 0 个
+qiershazhi_2:   不一致 0 个
+```
+⇒ `vis=false` 的区 `opacity` 也恒为 0。这与 Cubism 的「不可见即不渲染」一致。
+
+#### ③ V1 不成立：`vis` 与几何**无关**
+
+反例（`ougen_8`）：
+```
+TouchDrag20  vis=true  但在画布外  w=1.43 h=1.03  x[-410.2,-408.7]
+```
+⇒ **`vis=true` 不代表在画布内。**
+
+#### ④ V2 不成立：`vis=false` ≠ 退化框
+
+反例（`ougen_8`）：
+```
+TouchIdle7   vis=false  w=3.21 h=3.22  inCanvas=True     ← 尺寸正常且在画布内
+TouchIdle17  vis=false  w=1.52 h=1.71
+TouchIdle25  vis=false  w=1.16 h=1.25
+```
+反例（`qiershazhi_2`）：
+```
+vis=false 的尺寸分布里有 12.30x15.73（4 个）、5.41x19.60、8.43x14.27 …  ← 全是正常大尺寸
+```
+⇒ **`vis=false` 与几何尺寸完全无关。** 退化框只是巧合的一部分。
+
+### 结论：`vis` 是独立的「逻辑可见性」标志
+
+| 关系 | 结论 |
+|---|---|
+| `vis` ↔ `opacity` | **完全同步** |
+| `vis` ↔ 几何（画布内外） | **无关**（双向反例） |
+| `vis` ↔ 退化框 | **无关**（有尺寸正常的 vis=false） |
+| `vis` ↔ 动作播放 | **强相关**（0~14 个变化） |
+
+⇒ 它来源于 **moc3 里该 drawable 的 visible 属性**（C++ 侧算出的 `Flags bit0`），
+   既不是几何的代理，也不是 opacity 的代理（虽然值同步）。
+
+### 这一条对 §C4 的意义
+
+**§C4 那次的「44→10」和这次的数据是一致的**：
+```
+静止态 vis=true = 10 个（ougen_8）
+```
+⇒ 当时我用 `vis` 判据得到 10 个，**数字是对的**。
+⇒ 但我当时判定「过滤过头、是事故」并回滚 —— **那个判断错了**。
+
+**真正的错误不是判据，是时效性**：
+- 我用的是「请求时读最新值」，而 `geomOf` 有缓存
+- 游戏用的是「每帧由 `OnDrawableVisiblityDidChange` 驱动 `enabled`」
+- ⇒ **必须当帧实时读，且与 `core.update()` 同步**
+
+### 可落地的实现规格
+
+```
+命中判定（替换现有 hitAll）：
+  1. core.update() 之后立即读（不许用缓存几何）
+  2. 对每个候选区：
+       if (!getDrawableDynamicFlagIsVisible(i)) continue;   ← ★ 新增
+       if (geometry 不含该点) continue;
+       if (退化框) continue;
+  3. 多命中时取 dragParts 下标最大者（§217 结论）
+```
+
+**⚠️ 但有一个风险必须先评估**：`vis=false` 的区在静止态有 34 个，
+若直接加这条判据 ⇒ 可用区 44 → **10**。这是**用户可见的显著变化**。
+必须确认这 10 个是否就是「静止态该可点」的全部。
+
+⇒ **这正是 §C4 回滚的原因**。现在数据表明 10 是**正确值**，
+但**回滚动作本身基于用户当时看到的「点不到东西」**，两者需要对齐后才能改。
+
+### 复现
+
+```powershell
+py -3 scripts/diag/a1_touch_visible_truth.py --model ougen_8      # 三时机 vis 变化
+py -3 scripts/diag/a1_touch_visible_truth.py --model qiershazhi_2
+py -3 scripts/diag/a1_cross_verify.py --model ougen_8             # 四判据交叉验证
+py -3 scripts/diag/a1_cross_verify.py --model qiershazhi_2
+py -3 scripts/diag/a1_xv_analyze.py                                # 反例分析
+```
