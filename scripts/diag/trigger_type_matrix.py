@@ -40,11 +40,19 @@ NAMES = {
 # 前端已实现的 type（从代码里确认的行号）
 IMPL = {
     1: 'L5215 (fireTrigger)',
+    2: '兜底分支（有 action 就播）+ kind=circle',
     3: 'L5252 (fireTrigger)',
     6: 'L5261 (fireTrigger / fireClickMany)',
     9: 'L5197 (fireTrigger)',
     10: 'L5234+L5263 (fireTrigger)',
     11: 'L5174 (fireTrigger)',
+    13: 'type13 分支（本轮接入，双向验收过）',
+}
+# 裁定「接不了」（§240 已写明理由，非覆盖率问题）
+NOPE = {
+    4: 'offsetDragX/Y 取不到（点击交互无位移）',
+    7: '数据只有 {type:7}，无 _listenerTrigger 线索',
+    12: '只置 extendActionFlag，无可观测行为',
 }
 
 def main():
