@@ -415,7 +415,8 @@
         "PPtr 列表的\"跨实例变化\"不是数据（每个部件指向自己的渲染器，必然不同）",
         "空数组 [] 与默认色 {r:1,g:1,b:1,a:1} / {r:0,g:0,b:0,a:0} 都不是载荷",
         "载荷 PPtr = {m_FileID:0, m_PathID:0} ⇒ 资产里没有，不是我们漏提取",
-        "本轮曾把覆盖率 106/264 算成 111/264（用 id 而非 painting 字段）"
+        "本轮曾把覆盖率 106/264 算成 111/264（用 id 而非 painting 字段）",
+        "★ 2026-11-04 表情封案：Live2D 表情**不需要 .exp3** —— 编号只服务 paintingface 静态立绘（1858 模型超出 0）；Live2D 侧 ExpressionsList 0/156 空、CurrentExpressionIndex 全 -1；表情由 motion 自带参数曲线（263/264 含 Smile/MouthForm/Brow）。"
       ]
     }
   ]

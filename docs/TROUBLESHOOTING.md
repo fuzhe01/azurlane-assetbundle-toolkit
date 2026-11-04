@@ -12173,3 +12173,80 @@ py -3 scripts/extract_paintingface.py          # 2261 bundle → 13959 张（25 
 py -3 scripts/gen_face_mapping.py              # → paintingface_mapping.json
 py -3 scripts/diag/paintingface_join.py        # 验证编号对接（1858/1858 覆盖）
 ```
+
+## §212. Live2D 表情不需要 `.exp3` —— 游戏根本没用那个机制（2026-11-04 定案）
+
+### 问题
+`ship_skin_expression.json` 只给编号（`"main_2":"3"`），按 Cubism 规范还缺
+`.exp3.json`（「3 号 = 哪些参数改成多少」）。而资产里**一个 `.exp3` 都没有**。
+
+### 三条判据（全部成立）
+
+| # | 判据 | 实测 | 结论 |
+|---|---|---|---|
+| 1 | 编号 ⊆ paintingface 贴图集合 | 可比对 **1858** 模型，**超出 0**（其中 1812 恰好相等、46 有富余） | 编号**就是**贴图索引 |
+| 2 | Live2D 侧有无独立表情定义 | `CubismExpressionController.ExpressionsList` **0/156** 非空；`CurrentExpressionIndex` **全 = -1** | Live2D **没有**独立表情定义 |
+| 3 | 编号是否约束 motion | 同编号（1 号）的 `login` 与 `main_1`，表情参数末值**不同** | 编号对 motion **无约束力** |
+
+### 正面证据：表情藏在每条 motion 自己的曲线里
+
+`abeikelongbi_3 / main_1.motion3.json`（编号 1）：
+```
+ParamEyeSmileL : 0.000 ~ 9.400     ← 眼睛从"不眯"到"眯成缝"
+ParamMouthForm : -1.000 ~ 9.400    ← 嘴型变化
+ParamEyeSmileR / ParamMouthForm2 同
+```
+
+全库统计（264 个有 motion 的模型）：
+```
+含表情参数（Smile/MouthForm/Brow）的模型: 263 / 264 = 99.6%
+参数出现频次 top: ParamMouthForm 7698, ParamEyeLSmile 7191,
+                  ParamEyeRSmile 7126, ParamBrowLForm 6216, ParamBrowRForm 5905
+```
+
+⇒ **每条 motion 自己带表情参数曲线**，播 `main_1` 就把眼和嘴变成 `main_1` 那个样子。
+   **不需要按编号查表，也不需要 `.exp3`。**
+
+### 结论
+
+```
+`ship_skin_expression.json` 的编号 → **只服务于静态立绘**（paintingface 贴图索引）
+Live2D 的表情 → **由各 motion 自带的参数曲线实现**
+⇒ 资产里没有 `.exp3` 不是因为缺，而是**游戏没给 Live2D 配表情，它不需要配**
+```
+
+**⇒ 「Live2D 表情缺 `.exp3`」这个问题封案。** 之前把它当缺口是**问题建模错了**：
+默认了「编号必须有对应定义」，但编号在 Live2D 侧根本不存在。
+
+### 顺带修掉一个读法 bug（可复用判据）
+
+第一版验证脚本写：
+```python
+tgt = c.get('Target')      # ✗ 错
+curves[tgt] = ...
+```
+`motion3.json` 的真实结构是：
+```json
+{"Target": "Parameter", "Id": "ParamBG2Hide", "FadeInTime": -1.0, "Segments": [...]}
+```
+**参数名在 `Id` 里，`Target` 只是类别标签**（`"Parameter"` / `"PartOpacity"`）。
+
+后果：244 条曲线只"认出" 2 个参数（字面量 `"Parameter"` / `"PartOpacity"`），
+表情参数自然是 **0 个** ⇒ **假阴性**，差点得出反向结论。
+
+⇒ **判据**：读 Cubism 曲线时，`Target` 是**类别**，`Id` 才是**目标名**。
+   （`PartOpacity` 类曲线的 `Id` 是部件名。）
+
+### 与 §211 的关系
+
+§211 说「paintingface 补的是静态立绘表情层 / Live2D 表情仍走 Cubism 参数，`.exp3` 缺失的结论不变」——
+**前半句对，后半句要更正为**：Live2D 表情走的是 **motion 内的参数曲线**，
+不是 Cubism Expression 机制，所以本来就不需要 `.exp3`。
+
+### 复现
+
+```powershell
+py -3 scripts/diag/expr_pptr_fullscan.py    # 156/156 ExpressionsList 空，CurrentExpressionIndex 全 -1
+py -3 scripts/diag/expr_via_motion.py       # 每条 motion 的表情参数曲线 + 编号无约束力
+py -3 scripts/diag/expr_number_scope.py     # 三条判据汇总
+```
