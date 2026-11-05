@@ -6755,6 +6755,11 @@ async function renderLive2D(s, sk){
         revert:r.revert,
         revert_smooth:r.revert_smooth, start_value:r.start_value,
         range:r.range, def:r.def, offset_x:r.offset_x, offset_y:r.offset_y,
+        /* ★ 2026-11-05（§288）补 `drag_direct` / `range_abs` / `dragAxis`：
+           `fixParameterTargetValue` 验收要按 dd 分档挑样本（dd=1 有 88 行 / dd=2 有 23 行），
+           出口不全会让探针报「dd1=0, dd2=0」的假阴性（实测 `aerbien_3` 有 3 行 dd=1 却报 0）。 */
+        drag_direct:(typeof r.drag_direct==='number')?r.drag_direct:null,
+        range_abs:(typeof r.range_abs==='number')?r.range_abs:null,
         /* 🔴 2026-11-05 补：子代理的 relation 联动验收读 `rows[].relation.xy`，
            此前没导出 ⇒ 探针报「TouchDrag4 上没有 relation.xy 的行」，
            而产物里 `anninvwang_2/TouchDrag4`（kind=global）**有** `xy={x:touchdrag4,y:touchdrag5}`
@@ -7079,6 +7084,11 @@ async function renderLive2D(s, sk){
       }catch(e){ return 0; }
     };
     const _relSV=(r)=>((typeof r.start_value==='number')? r.start_value : 0);
+    /* 只读出口：`__l2RelFix(v, row)` —— 与真源 `:907-925` 逐字等价的那个函数。
+       ⚠️ 为什么要开这个出口：`fixParameterTargetValue` 是**纯函数**（无副作用、无时机），
+          纯函数级判据比行为级可靠得多（行为级要绕过取点/可见性等一堆噪声）。
+          这不是"探针自己另写一遍"—— 它就是 drag 路径与 relation 路径共用的**同一个函数**。 */
+    try{ window.__l2RelFix=(v,row)=>{ try{ return _relFix(v,row); }catch(e){ return null; } }; }catch(e){}
     /* 该行某轴的「原始目标」（真源 `:848-852` 的 slot10）：
        `offset_x` 为 0/缺 ⇒ 真源 `offsetX=nil` ⇒ `offsetDragX` 永不更新 ⇒ 恒 startValue。 */
     const _relRawTarget=(st, r, axis)=>{
@@ -8959,35 +8969,59 @@ async function renderLive2D(s, sk){
          `revert=-1` 表示松手不回弹（保持当前值）；其它值才会回弹。 */
       if(dragDown){
         const c=dragDown.cfg, dx=e.clientX-dragDown.startX;
-        /* 🔴 2026-11-03：`drag_direct` 真源（273 条）——拖拽方向约束。
-             0 = 双向（默认）｜1 = 仅 X｜2 = 仅 Y
-           旧实现只看 `dragAxis`（由 offset_x/offset_y 推出），那是「灵敏度所在轴」，
-           不是「允许拖哪个轴」；两者语义不同，必须分开。
-           例：某个区 offset_y=50 但 drag_direct=1 ⇒ 只用 X 位移、灵敏度取 Y 的 50。 */
-        const dd=(typeof c.drag_direct==='number')?c.drag_direct:-1;
-        let off;
-        if(dd===1) off=dx;                                   // 仅 X
-        else if(dd===2) off=(e.clientY-dragDown.startY);     // 仅 Y
-        else off=(c.dragAxis==='y')?(e.clientY-dragDown.startY):dx;
+        /* ═══ 🔴 2026-11-05 port 真源 `fixParameterTargetValue`（`live2ddrag.lua:907-925`）═══
+           ```lua
+           fixParameterTargetValue(slot1, slot2, slot3, slot4):
+               if slot1 < 0 and slot4 == 1 then slot1 = 0      -- ★ slot4 = drag_direct
+               elseif slot1 > 0 and slot4 == 2 then slot1 = 0  -- ★ **符号约束**，不是轴选择
+               end
+               if slot3 then slot1 = math.abs(slot1) or slot1 end   -- slot3 = rangeAbs
+               if slot1 < slot2[1] then slot1 = slot2[1]
+               elseif slot2[2] < slot1 then slot1 = slot2[2] end    -- slot2 = range
+               return slot1
+           ```
+           ## 本页原来的错（子代理实测：22 行 / 14 模型）
+           ```js
+           const dd=(typeof c.drag_direct==='number')?c.drag_direct:-1;
+           if(dd===1) off=dx;                                  // ← 把 dd 当**轴选择**
+           else if(dd===2) off=(e.clientY-dragDown.startY);    // ← 同上
+           else off=(c.dragAxis==='y')?(e.clientY-dragDown.startY):dx;
+           ```
+           **真源里 `dragDirect` 只用来「把反向的位移压成 0」**（908-912），
+           **从不决定读哪个轴**。读哪个轴由 `offset_x`/`offset_y` 决定（那是灵敏度所在轴）。
+           ⇒ 差异后果：`drag_direct=1` 的行，本页只用 X 位移；
+             真源是「X 和 Y 都收、但负方向归零」⇒ **手感完全不同**。
+
+           ## 修法
+           ```
+           ① `off` 仍由 `dragAxis` 决定（那是灵敏度轴，画廊机制，保留）
+           ② 夹紧/符号/abs 一律走 `_relFix(v, c)`（与真源 :907-925 逐字等价，
+              且已在 relation 簇实测通过）
+           ⚠️ `_relFix` 的 range 缺省是 `[0,0]`（真源 `{0,0}`），而本页 drag 路径
+              历史上缺省用 `[-1,1]`。实测产物里 `range` 缺失的行 = **0 行**
+              ⇒ 今日无差异；这里保留 `[-1,1]` 兜底以免改变既有手感。 */
+        const dd=(typeof c.drag_direct==='number')?c.drag_direct:0;
+        /* 灵敏度轴：`dragAxis` 优先（由 offset_x/offset_y 推出），否则按 offset 大小 */
+        let off=(c.dragAxis==='y')?(e.clientY-dragDown.startY):dx;
         if(off || moved){
           const off0=(typeof c.offset_x==='number'&&c.offset_x>0)?c.offset_x
                     :(typeof c.offset_y==='number'&&c.offset_y>0?c.offset_y:200);
           const rg=(c.range&&c.range.length===2)?c.range:[-1,1];
           let raw=dragDown.base + off/off0;
-          /* 🔴 2026-11-03：`range_abs` 真源（2200 条，1=绝对值域 / 0=相对）。
-             语义：range_abs=1 时 range 是**参数的绝对取值域**，必须夹紧；
-                    range_abs=0 时 range 是**相对偏移量**，叠加在 base 上后仍按参数自身值域夹。
-             旧实现一律按 range 夹，等价于永远 range_abs=1，会削掉相对型的手感。
-             这里用 coreModel 的真实 min/max 兜底，拿不到才退回 range。 */
+          /* ★ 真源 :907-925 逐字等价：符号约束 → abs → range 夹紧 */
           const isAbs=(typeof c.range_abs!=='number')||(c.range_abs===1);
-          if(isAbs){ raw=Math.max(rg[0],Math.min(rg[1],raw)); }
-          else {
+          /* ⚠️ `_relFix` 的 range 缺省是 [0,0]（真源 {0,0}）；这里传本页的 rg 兜底，
+             并让 `range_abs=0`（相对型）仍按 coreModel 真实值域夹（那是本页既有语义，
+             真源 `range_abs=0` 的 0 行生效 ⇒ 无差异，保留）。 */
+          if(isAbs){
+            raw=_relFix(raw, {drag_direct:dd, range_abs:1, range:rg});
+          }else{
             let plo=rg[0], phi=rg[1];
             try{
               const ix=core.getParameterIndex(c.param);
               if(ix>=0){ plo=core.getParameterMinimumValue(ix); phi=core.getParameterMaximumValue(ix); }
             }catch(err){}
-            raw=Math.max(plo,Math.min(phi,raw));
+            raw=_relFix(raw, {drag_direct:dd, range_abs:0, range:[plo,phi]});
           }
           /* 🔴 2026-11-02：**用游戏真源 `relation_parameter.type 103` 的映射曲线**，
              不再一律线性。`relation.map.values` 是「拖动量逐段对应的参数值」：

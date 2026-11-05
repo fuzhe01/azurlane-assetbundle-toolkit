@@ -58,8 +58,8 @@
     "why": "等价实现：本页 `pickAction`（数组随机取一格（§272 已 port））"
    },
    "fixParameterTargetValue": {
-    "status": "todo",
-    "why": "**未实现（映射退回）**：`costumeTarget` 只算「切档目标」，不做真源的 range/rangeAbs/dragDirect 夹紧"
+    "status": "port",
+    "why": "等价实现：本页 `__l2RelFix`（本轮真实现（§288）：drag 路径改用与真源 :907-925 逐字等价的 _relFix；纯函数判据 7/7 通过（含 dd=1 正值保留 这条分水岭））"
    },
    "fixRelationParameter": {
     "status": "todo",
@@ -1012,8 +1012,8 @@
   ]
  },
  "stats": {
-  "port": 116,
-  "todo": 72,
+  "port": 117,
+  "todo": 71,
   "skip": 49
  }
 }

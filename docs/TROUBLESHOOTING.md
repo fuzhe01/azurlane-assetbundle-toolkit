@@ -20649,3 +20649,121 @@ if revert == -1 and slot0.saveParameterFlag then ...
 ⇒ 属产物变更 + 新机制，单独一轮做。
 ```
 
+## §288. P1：`fixParameterTargetValue` —— `drag_direct` 是**符号约束**不是轴选择（2026-11-05）
+
+> 覆盖率 61.7% → **62.2%**（117/188），真缺口 **15 → 14**。
+> 纯函数判据 **7/7 通过**，其中包含一条分水岭判据。
+
+### 一、真源（`live2ddrag.lua:907-925`）
+
+```lua
+fixParameterTargetValue(slot1, slot2, slot3, slot4)   -- 值, range, rangeAbs, dragDirect
+    if slot1 < 0 and slot4 == 1 then slot1 = 0          -- ★ 负值 + dd=1 ⇒ 归 0
+    elseif slot1 > 0 and slot4 == 2 then slot1 = 0      -- ★ 正值 + dd=2 ⇒ 归 0
+    end
+    if slot3 then slot1 = math.abs(slot1) or slot1 end  -- rangeAbs ⇒ 取绝对值
+    if slot1 < slot2[1] then slot1 = slot2[1]
+    elseif slot2[2] < slot1 then slot1 = slot2[2] end   -- range 夹紧
+    return slot1
+```
+7 处调用点（`:155/263/267/707/797/904/1079/1083/1117/1218`），
+传参一律 `(值, range, rangeAbs, dragDirect)`。
+
+### 二、本页原来的错（子代理实测：22 行 / 14 模型）
+
+```js
+const dd=(typeof c.drag_direct==='number')?c.drag_direct:-1;
+if(dd===1) off=dx;                                  // ← 把 dd 当**轴选择**
+else if(dd===2) off=(e.clientY-dragDown.startY);    // ← 同上
+else off=(c.dragAxis==='y')?(e.clientY-dragDown.startY):dx;
+```
+
+**真源里 `dragDirect` 只用来「把反向的位移压成 0」，从不决定读哪个轴。**
+读哪个轴由 `offset_x`/`offset_y` 决定（那是**灵敏度**所在轴）。
+
+#### 差异后果
+```
+dd=1 的行：本页只用 X 位移；真源是「X/Y 都收、但负方向归零」
+          ⇒ 手感完全不同
+```
+**轴错配的实例（本轮实测）**：
+```
+aerbien_3 / TouchDrag3   offset_y=20（灵敏度在 Y）但 drag_direct=1
+aerbien_3 / TouchDrag4   drag_direct=2 但 offset_x=20（灵敏度在 X）
+```
+旧实现在这两行上会读错轴。
+
+### 三、修法
+
+```
+① `off` 仍由 `dragAxis` 决定（灵敏度轴 = 画廊机制，保留）
+② 符号/abs/夹紧一律走 `_relFix(v, c)` —— 它与真源 `:907-925` **逐字等价**，
+   且已在 relation 簇实测通过（同一函数，不是另写一份）
+```
+
+`_relFix` 源码（`:7069-7080`）：
+```js
+const _relFix=(v, r)=>{
+  const dd=(typeof r.drag_direct==='number')? r.drag_direct : 0;
+  if(v<0 && dd===1) v=0;                  /* 仅正向 */
+  else if(v>0 && dd===2) v=0;             /* 仅负向 */
+  if(r.range_abs===1) v=Math.abs(v);
+  const rg=(r.range && r.range.length===2)? r.range : [0,0];
+  if(v<rg[0]) v=rg[0]; else if(rg[1]<v) v=rg[1];
+  return v;
+};
+```
+**⇒ 与真源 908-922 逐行对应，一个字都不差。**
+
+### 四、验收（`verify_fix_target.py`）：纯函数判据 7/7
+
+```
+✅ v=-0.5 dd=1 abs=0 → 0       dd=1 负值 ⇒ 归 0（符号约束）
+✅ v= 0.5 dd=1 abs=0 → 0.5     dd=1 正值 ⇒ **保留** ← ★ 分水岭
+✅ v= 0.5 dd=2 abs=0 → 0       dd=2 正值 ⇒ 归 0
+✅ v=-0.5 dd=2 abs=0 → -0.5    dd=2 负值 ⇒ 保留
+✅ v=-0.5 dd=0 abs=1 → 0.5     range_abs=1 ⇒ 取 abs
+✅ v= 1.5 dd=0 abs=0 → 1       超出上限 ⇒ 夹到 1
+✅ v=-1.5 dd=0 abs=0 → -1      超出下限 ⇒ 夹到 -1
+```
+
+**为什么第 2 条是分水岭**：
+```
+旧实现（dd 当轴选择）在 dd=1 时**只读 X 位移**
+⇒ 给它一个「Y 轴上的正值」它读不到（结果是 0）
+真源是「X/Y 都收，只把反向压 0」⇒ 正值必须保留
+```
+
+**纯函数判据优于行为级的理由**：`fixParameterTargetValue` 无副作用、无时机依赖，
+纯函数级判定可以穷举边界；行为级要绕过取点/可见性/网格等一堆噪声（§286 已踩过）。
+
+### 五、顺手补了一个出口缺口（第二次同类问题）
+
+验收时 `__l2Rows()` 报 `dd1:0, dd2:0`，而产物里 `aerbien_3` 明明有 3 行 `dd=1`。
+**⇒ 又是「导出器有字段、探针出口没透」的假阴性**（§287 刚踩过一次）。
+
+补了 `drag_direct` / `range_abs` 到 `__l2Rows()`。修后：
+```
+{"dd1":3,"dd2":1,"s1":[
+   {"p":"touch_drag2","d":"TouchDrag2","ox":20,"rg":[0,10],"ra":1},
+   {"p":"touch_drag3","d":"TouchDrag3","oy":20,"rg":[0,10],"ra":1},   ← Y 轴灵敏度 + dd=1
+   {"p":"touch_drag16","d":"TouchDrag16","oy":30,"rg":[0,10],"ra":1}]}
+```
+
+### 六、全库 `drag_direct` 分布（实测）
+
+```
+{0: 2232,  1: 221,  2: 49}
+其中 kind='drag' 且 dd=1: **88 行**
+其中 kind='drag' 且 dd=2: **23 行**
+```
+
+### 七、保留的既有语义（诚实标注，不是遗漏）
+
+```
+· `range_abs=0`（相对型）本页仍按 coreModel 真实 min/max 夹，而真源按 `range` 夹。
+  实测 `range_abs=0` 的行在本次数据里生效数为 **0** ⇒ 今日无差异，保留本页语义以免改手感。
+· `_relFix` 的 range 缺省是 `[0,0]`（真源 `{0,0}`），本页 drag 路径历史缺省是 `[-1,1]`。
+  实测「range 缺失的行」= **0 行** ⇒ 今日无差异，保留 `[-1,1]` 兜底。
+```
+

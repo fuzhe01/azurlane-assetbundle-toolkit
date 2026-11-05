@@ -178,10 +178,6 @@
   },
   {
    "file": "live2ddrag.lua",
-   "fn": "fixParameterTargetValue"
-  },
-  {
-   "file": "live2ddrag.lua",
    "fn": "isApplyStopDrag"
   },
   {
