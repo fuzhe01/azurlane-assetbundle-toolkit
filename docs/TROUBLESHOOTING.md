@@ -19119,3 +19119,113 @@ if(_nt>=_rate && play(am.action)){ window.__l2AnimApplied=_key; ... }
 机制层覆盖率 **23.8%**（50/210）
 ```
 
+## §274. `type=10` 的第一版实现有**四个硬缺陷** —— 全部修正（2026-11-05）
+
+> 子代理核实真源结论成立（`trigger_rate` 确是进度阈值），
+> 但抓出我落地的第一版有 4 个硬缺陷，**其中 2 个让它等于完全没生效**。
+
+### 缺陷 1（恒 false）：读的时间字段在 vendor 里不存在
+
+我第一版写：
+```js
+const _mo=(_mm._motions&&_mm._motions[0]&&_mm._motions[0]._motion)||null;
+const _t=+((_mo&&_mo._currentTime)||0);
+const _d=+((_mo&&_mo._duration)||0);
+```
+实测：
+```
+· `_motions` 只存在于 `CubismMotionQueueManager`，**不在** `MotionManager` ⇒ `_mm._motions` 恒 undefined
+· `_duration` 在 vendor 全文出现 **0 次**
+· `_currentTime` 只在 `CubismBreath` 里，**不在 motion 对象**
+```
+**⇒ `_t=0, _d=0, _nt=0` ⇒ 对最小阈值 `0.22` 也恒不成立 ⇒ type=10 永不触发。**
+
+**⚠️ 更糟的是：本页自己在 `index.html:3120-3121` 已经记过这条坑**：
+> 「时间在 entry 的 `_stateTimeSeconds` 上，不是 `_motion._currentTime`（后者实测恒为 null）」
+
+**⇒ 我读到了记档却没照着做。** 修法：改用**同闭包已有**的 `_curEntry()` / `_timingOf(e)`
+（返回 `{elapsed, dur}`，且 `dur` 已处理 `_endTimeSeconds=-1` 的退回）。
+
+### 缺陷 2（恒不匹配）：`trigger_name != "idle"` 时不该拼 index
+
+我第一版：
+```js
+let _tn=String(am.trigger_name||'');
+if(_ti && _ti>0) _tn=_tn+_ti;        // ← 缺 trigger_name==="idle" 前置
+```
+真源 `live2ddrag.lua:1140` 明确：
+```lua
+if slot0.actionTrigger.trigger_name == "idle" and … trigger_index > 0 then
+    slot5 = slot5 .. slot0.actionTrigger.trigger_index
+end
+```
+**⇒ `ankeleiqi_4/TouchDrag5`（`trigger_name="touch_drag5"`, `index=13`）被拼成 `"touch_drag513"`
+⇒ 组不存在 ⇒ 恒不匹配。** 修法：加 `trigger_name==='idle'` 前置。
+
+### 缺陷 3（语义级，最根本）：挂错了层 —— 自动触发变成点击判定
+
+真源 `updateTrigger`（`:983-1174`）由 `stepParameter` **每帧**驱动
+（`live2d.lua:434-435` 对每个 drag 各调一次）；`DRAG_ANIMATION_PLAY` 分支
+**既没有 `checkClickAction`，也没有 `_active` 判断** ⇒ **纯自动**：
+待机组播到该进度就播动作，**不需要任何点击**。
+
+**我第一版写在 `fireTrigger` 里** —— 而 `fireTrigger` 全库**只有 1 个调用点**（点击命中动作区）。
+⇒ 语义变成「用户恰好点中该区、且那一瞬间当前组==目标组、且进度>=阈值 ⇒ 才播」
+⇒ 正常游玩几乎不可能命中 ⇒ **实际仍是「type=10 等于没实现」**（只是不再误播）。
+
+**修法：移到每帧钩子**（`stateApply` 内、`paramExec.commit` 之前）。
+
+### 缺陷 4（语义 bug）：防重入标记永不复位
+
+第一版 `window.__l2AnimApplied = _cg+'|'+action`，**没有任何清除点**
+⇒ 每个 (组|动作) 组合整个会话只触发一次。
+
+真源 `animationPlayApply` 的生命周期是**每轮可复位**的（`:1172-1174` 播完清标志）
+⇒ 修法：按「当前在播组变了就复位」实现（等价于「上一轮播完」）。
+
+### 缺陷 5（连带，导出器）：`trigger_rate` 顶层缺失
+
+`ankeleiqi_4/TouchDrag5` 在真源有**两行**：
+```
+第一行: at = {"action":"touch_drag5", "type":2}                    ← 正常进 action 分支
+第二行: at = {"target":10, "trigger_index":13, "trigger_name":"touch_drag5",
+              "trigger_rate":0.22, "type":10}  parameter="touch_drag5"  ← 撞动作组名
+```
+第二行 `parameter` 恰好等于动作组名 ⇒ 走 `override` ⇒ 而 `override` 分支
+（我刚在 §272 改过）**仍然只返回、不带 `trigger_*`** ⇒ 前端读 `r.trigger_rate` 得 `undefined`
+⇒ 兜底成 `1` ⇒ 恒不触发。
+
+**修法**：`override` 分支也导出 `trigger_*` 与 `num/time/rate/parameter/parameter_range`
+（它们本就是「时间轴钩子」的判据，与「有没有 action」无关）。
+
+### 验收
+
+**导出器**：
+```
+ankeleiqi_4/TouchDrag5 第二行现在完整导出:
+  {kind:'action', action:'touch_drag5', type:10,
+   trigger_name:'touch_drag5', trigger_index:13, trigger_rate:0.22}
+```
+
+**前端**：`if(t===10)` 已从 `fireTrigger` 移除（残留 0 处），改为 `stateApply` 每帧钩子。
+
+### 回归
+
+```
+1✅ 2✅ 3✅ 4✅ 7✅ 8✅ / 6❌（既存）⇒ **零新回归**
+机制层覆盖率 **23.8%**（50/210）
+```
+
+### 方法论教训（值得单列）
+
+**「真源结论正确」≠「落地实现正确」。** 本轮我拿到的真源分析是对的，
+但落地时犯了三类错，每一类都有**现成记档我却没查**：
+```
+① 用了 vendor 里不存在的字段 —— 而本页 3120 行明确记过「不是 _motion._currentTime」
+② 简化了真源的复合前置条件（trigger_name=="idle"）—— 真源原文就写在 1140 行
+③ 挂错了层（点击路径 vs 每帧钩子）—— 而另一子代理的 port 计划早已写明
+   「type=10 不是 _active 驱动，是时间轴自触发」
+```
+⇒ **下次落地前必须三步自检**：查字段在 vendor 里是否真实存在 / 逐字照抄复合条件 /
+确认挂在「真源同一个调用者」的那条路径上。
+

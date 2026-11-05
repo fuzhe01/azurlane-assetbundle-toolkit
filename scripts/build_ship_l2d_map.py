@@ -387,7 +387,24 @@ def classify(row):
         return 'action', extra
     # override 行走到这里 ⇒ 它没有 `action` / `action_list`，只有「parameter 是动作组名」
     # ⇒ 用那个名字当 action（旧行为，保持不变）
+    #
+    # 🔴 2026-11-05 补：**override 行也必须导出 `trigger_*` 字段。**
+    # 实测根因（`ankeleiqi_4/TouchDrag5`，真源同一 draw 有**两行**）：
+    # ```
+    #   第一行: at = {"action":"touch_drag5", "type":2}                      ← 正常进 action 分支
+    #   第二行: at = {"target":10, "trigger_index":13, "trigger_name":"touch_drag5",
+    #                 "trigger_rate":0.22, "type":10}  parameter="touch_drag5" ← 撞动作组名
+    # ```
+    # 第二行 `parameter` 恰好等于动作组名 ⇒ 走 override ⇒ 旧代码在此**提前 return**，
+    # `trigger_*` 全丢 ⇒ 前端读 `r.trigger_rate` 得 `undefined` ⇒ 兜底成 1 ⇒ **type=10 永不触发**。
+    # ⇒ 这里把 `at` 里所有 `trigger_*` 与 `num/time/rate/parameter` 一并带上
+    #   （它们本身就是「时间轴钩子」的判据，与「有没有 action」无关）。
     if _override:
+        for k in ('target', 'down', 'focus', 'num', 'time', 'rate',
+                  'parameter', 'trigger_index', 'trigger_name', 'trigger_rate',
+                  'parameter_range'):
+            if at.get(k) not in (None, '', 0):
+                extra[k] = at[k]
         return 'action', extra
     # type 7 = DRAG_LISTENER_EVENT（无 action 的纯事件）
     if t == 7:

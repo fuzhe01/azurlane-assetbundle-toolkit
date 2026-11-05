@@ -5989,85 +5989,6 @@ async function renderLive2D(s, sk){
           }
         }catch(e){ say('type=13 判定异常: '+String(e).slice(0,50)); return false; }
       }
-      /* ═══ 🔴 2026-11-05 修：`type=10` 的 `trigger_rate` **不是概率**，是待机播放进度阈值 ═══
-
-         ## 旧实现（错）
-         ```js
-         // 10 = 概率播：trigger_rate 是概率阈值        ← 这句注释本身就是错的
-         const rate=am.trigger_rate;
-         if(Math.random()<rate && play(am.action)) ...
-         ```
-         ⇒ `trigger_rate` 的实际值（全库 18 行：`0.85`×4 / `0.95`×7 / `0.9`×2 / `0.96`×4）
-            被当成「点一下有 85%~96% 概率播」
-            ⇒ 用户可见表现是「**本该稳定的待机自动互动变成随机**」。
-
-         ## 真源（`live2ddrag.lua:1137-1174`，`DRAG_ANIMATION_PLAY` 分支）
-         ```lua
-         elseif slot1 == Live2DPainting.DRAG_ANIMATION_PLAY then
-             slot5 = slot0.actionTrigger.trigger_name                  -- "idle"
-             if … trigger_index and … > 0 then slot5 = slot5 .. trigger_index end   -- "idle7"
-             if slot0.stateInfo:IsName(slot5)
-                and slot0.l2dIdleIndex == slot0.actionTrigger.trigger_index then
-                 …
-                 if slot6 and slot0.actionTrigger.trigger_rate <= slot0.normalTime
-                    and not slot0.animationPlayApply then
-                     onEventCallback(EVENT_ACTION_APPLY)       -- ★ 播到该进度才自动触发
-                     setTriggerActionFlag(false)
-                     slot0.animationPlayApply = true           -- ★ 防重入：本次播放只触发一次
-                 end
-                 return
-         ```
-         `normalTime` 来自 `updateStepData:624-630`（Unity Animator 的 `stateInfo.normalizedTime`）。
-
-         ## 三个条件与
-         ```
-         ① 当前在播的组名 == `trigger_name .. trigger_index`（如 "idle" + 7 = "idle7"）
-         ② 当前待机序号 == `trigger_index`
-         ③ **该动作的归一化播放进度 >= `trigger_rate`**
-         ④ `animationPlayApply` 为假（本次播放只触发一次）
-         ```
-
-         ## 我们的等价映射（没有 Unity Animator，用 vendor 的 motion 对象）
-         ```
-         normalTime ≈ motion.currentTime / motion.duration   （当前循环内归一化）
-         当前组      = motionManager.state.currentGroup
-         ```
-         ⚠️ **失真点（记档）**：Unity 的 `normalizedTime` 对 loop 动作**累积总时长**
-            （`1.0`/`2.0`/`3.0`…，`normalizedTime % 1` 才是圈内进度），
-            vendor 的 `currentTime/duration` 每圈归零。对 `>= 0.85` 这种阈值两者**等价**
-            （第一次到达该进度时都命中）；且 `animationPlayApply` 本就让它每次播放只触发一次
-            ⇒ **无实际影响**。
-         ⚠️ 画廊独有机制不受影响：动作选择栏手动切动作时本条不参与（它只判「进度」）。 */
-      if(t===10){
-        try{
-          const _im=(window.__l2ModelRef&&window.__l2ModelRef())||null;
-          const _mm=_im&&_im.internalModel&&_im.internalModel.motionManager;
-          if(!_mm) return false;
-          const _cg=String((_mm.state&&_mm.state.currentGroup)||'');
-          /* ① 目标组名 = trigger_name .. trigger_index（真源 `:1141-1143`） */
-          let _tn=String(am.trigger_name||'');
-          const _ti=(typeof am.trigger_index==='number')?am.trigger_index:null;
-          if(_ti && _ti>0) _tn=_tn+_ti;
-          /* 不在目标待机组 ⇒ 本帧不触发（真源 `stateInfo:IsName` 不成立就 return） */
-          if(_cg!==_tn) return false;
-          /* ③ 归一化播放进度 */
-          const _mo=(_mm._motions&&_mm._motions[0]&&_mm._motions[0]._motion)||null;
-          const _t=+((_mo&&_mo._currentTime)||0);
-          const _d=+((_mo&&_mo._duration)||0);
-          const _nt=(_d>0)? Math.min(1, _t/_d) : 0;
-          const _rate=(typeof am.trigger_rate==='number')?am.trigger_rate:1;
-          /* ④ 防重入（真源 `animationPlayApply`）：同一组 + 同一目标动作只触发一次 */
-          const _key=_cg+'|'+String(am.action||'');
-          if(window.__l2AnimApplied===_key) return false;
-          if(_nt>=_rate && am.action && play(am.action)){
-            window.__l2AnimApplied=_key;
-            sel.value=am.action;
-            say(am.action+'（type=10 进度 '+(100*_nt).toFixed(0)+'% ≥ '+(100*_rate).toFixed(0)+'%）');
-            return true;
-          }
-          return false;
-        }catch(e){ return false; }
-      }
       // 其余（含 2 = 点击播动作）：有 action 就播
       if(am.action && play(am.action)){
         _coolMark(name, am.limit_time);          // 真源冷却（仅游戏模式生效）
@@ -6767,6 +6688,94 @@ async function renderLive2D(s, sk){
       }catch(e){ _rvPending=null; }
       /* 动作播放期间的让路规则：动作曲线要能自由驱动。底噪与跨状态量已经跳过；
          平滑过渡若仍在进行（用户刚点的）也保留 —— 那是玩家的即时意图，比动作曲线新。 */
+      /* ═══ 🔴 2026-11-05 接真源 `type=10`（`DRAG_ANIMATION_PLAY`）——**必须挂在每帧钩子** ═══
+
+         ## 为什么不能写在 `fireTrigger` 里（我第一版挂错了，等于没实现）
+         真源 `updateTrigger`（`live2ddrag.lua:983-1174`）由 `stepParameter` **每帧**驱动
+         （`live2d.lua:434-435` 对每个 drag 各调一次）。`DRAG_ANIMATION_PLAY` 分支
+         **既没有 `checkClickAction`，也没有 `_active` 判断** ⇒ 它是**纯自动**的：
+         待机组播到该进度就播动作，**不需要任何点击**。
+         `fireTrigger` 全库只有 1 个调用点（点击命中动作区）⇒ 挂它上面语义变成
+         「用户恰好点中该区、且那一瞬间进度到位」才播 ⇒ 实际等于没实现。
+         ⇒ **正确位置 = 这里（每帧，`paramExec.commit` 之前）**。
+
+         ## 真源（`:1137-1174`）
+         ```lua
+         elseif slot1 == Live2DPainting.DRAG_ANIMATION_PLAY then
+             slot5 = slot0.actionTrigger.trigger_name                  -- "idle"
+             if slot0.actionTrigger.trigger_name == "idle"             -- ★ **前置条件**
+                and trigger_index and trigger_index > 0 then
+                 slot5 = slot5 .. trigger_index                        -- "idle7"
+             end
+             if slot0.stateInfo:IsName(slot5)
+                and slot0.l2dIdleIndex == slot0.actionTrigger.trigger_index then
+                 …
+                 if slot6 and trigger_rate <= slot0.normalTime
+                    and not slot0.animationPlayApply then
+                     onEventCallback(EVENT_ACTION_APPLY)
+                     setTriggerActionFlag(false)
+                     slot0.animationPlayApply = true
+                 end
+                 return
+         ```
+
+         ## 四个条件与（全部照抄，不再自己简化）
+         ```
+         ① `trigger_name == "idle"` **且** `trigger_index > 0` ⇒ 组名拼成 `"idle"+index`
+            （⚠️ 非 "idle" 的 trigger_name **不拼** —— 如 `ankeleiqi_4/TouchDrag5`
+              是 `trigger_name="touch_drag5", index=13`，拼成 "touch_drag513" 永不匹配）
+         ② 当前在播组 == 该组名
+         ③ 当前待机序号 == `trigger_index`
+         ④ 归一化播放进度 >= `trigger_rate` 且 `animationPlayApply` 为假
+         ```
+
+         ## ⚠️ 时间字段（我第一版用错了，导致恒 false）
+         第一版取 `_mm._motions[0]._motion._currentTime / ._duration` —— **两个字段都不存在**：
+         `_motions` 在 `CubismMotionQueueManager` 上（不在 `MotionManager`）；
+         `_duration` 在 vendor 全文 0 次；`_currentTime` 只在 `CubismBreath` 里。
+         **本页自己在 `:3120-3121` 已记档**「时间在 entry 的 `_stateTimeSeconds` 上，
+         不是 `_motion._currentTime`（后者实测恒为 null）」。
+         ⇒ 改用同闭包已有的 `_curEntry()` / `_timingOf(e)`（`elapsed/dur`，`dur` 已处理
+            `_endTimeSeconds=-1` 的退回逻辑）。
+
+         ## ⚠️ `animationPlayApply` 的生命周期（我第一版漏了复位）
+         真源 `:1172-1174`：动作**播完**后清标志 ⇒ 下一轮待机到该进度还能再触发。
+         第一版用 `window.__l2AnimApplied` 且**没有任何清除点** ⇒ 每个 (组|动作) 整个会话只触发一次。
+         ⇒ 现在按「当前在播动作组变了就复位」实现（等价于「上一轮播完」）。
+         ⚠️ 画廊独有机制不受影响：本条只判进度，不碰 `sel` / 不碰面板。 */
+      try{
+        const _cgAnim=String((mm.state&&mm.state.currentGroup)||'');
+        const _isIdleGrp=idleSet.has(_cgAnim);
+        if(_isIdleGrp){
+          const _vnoAnim=_idleVariantNo(_cgAnim);
+          const _rowsAnim=(KEY2ROWS_CACHE[sk.key])||[];
+          for(const _r of _rowsAnim){
+            if(!_r || _r.type!==10 || !_r.action) continue;
+            const _ti=(typeof _r.trigger_index==='number')? _r.trigger_index : null;
+            let _tn=String(_r.trigger_name||'');
+            /* ① 只有 trigger_name=="idle" 且 index>0 才拼（真源 :1140） */
+            if(String(_r.trigger_name||'')==='idle' && _ti && _ti>0) _tn='idle'+_ti;
+            /* ② 当前组必须等于目标组名 */
+            if(_cgAnim!==_tn) continue;
+            /* ③ 当前待机序号必须等于 trigger_index */
+            if(_ti!==null && _vnoAnim!==_ti) continue;
+            /* ④ 进度 + 防重入 */
+            const _tm=_timingOf(_curEntry());
+            const _nt=(_tm && _tm.dur>0)? Math.min(1, _tm.elapsed/_tm.dur) : 0;
+            const _rate=(typeof _r.trigger_rate==='number')? _r.trigger_rate : 1;
+            const _keyA=_cgAnim+'|'+String(_r.action);
+            if(_nt>=_rate && window.__l2AnimApplied!==_keyA){
+              window.__l2AnimApplied=_keyA;
+              const _act=Array.isArray(_r.action)? pickAction(_r.action) : _r.action;
+              if(_act) try{ play(_act); }catch(e){}
+            }
+          }
+        }
+        /* 组名变了就复位防重入标记（等价真源「上一轮播完清 animationPlayApply」） */
+        if(window.__l2AnimApplied && !String(window.__l2AnimApplied).startsWith(_cgAnim+'|')){
+          window.__l2AnimApplied=null;
+        }
+      }catch(e){}
       paramExec.commit(core);
       /* ★ 窗口内采样：commit 之后、model.update() 之前（外部读不到这个值，
          因为帧末 loadParameters() 会复原 —— 见 §228/§235 记录的同类陷阱）。 */

@@ -210,8 +210,8 @@
     "why": "JS 已有同名实现"
    },
    "stepParameter": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "port",
+    "why": "JS 已有同名实现"
    },
    "stopDrag": {
     "status": "todo",
@@ -262,8 +262,8 @@
     "why": "JS 已有同名实现"
    },
    "updateStepData": {
-    "status": "port",
-    "why": "JS 已有同名实现"
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
    },
    "updateTrigger": {
     "status": "port",
