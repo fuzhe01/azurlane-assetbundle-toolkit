@@ -7248,8 +7248,6 @@ async function renderLive2D(s, sk){
          这与 104 的「待机号 + 计时器」不同，别把两者混成一套。 */
       try{
         const _rows=_relRowsOf();
-        try{ window.__l2RelTick={n:(window.__l2RelTick?window.__l2RelTick.n:0)+1,
-              rows:_rows.length, xy:_rows.filter(r=>r.relation&&r.relation.xy).length}; }catch(e){}
         if(_rows.length){
           const _now=performance.now();
           const _dt0=_relLastT? Math.min(0.1,( _now-_relLastT)/1000) : 1/60;
@@ -7258,8 +7256,6 @@ async function renderLive2D(s, sk){
             const rel=r.relation;
             if(!rel || !rel.xy) continue;         /* 103/104 由既有通道处理，这里不重复写 */
             const st=_relStateOf(r);
-            try{ window.__l2RelStep={draw:r.draw, offX:st.offX, offY:st.offY,
-                  revAt:st.revAt, now:_now}; }catch(e){}
             /* 回弹到期（真源 `checkReset` 的「延迟到 ⇒ 回 startValue」分支）：
                `offsetDrag*=startValue`（`:944-951` 的等价，仅拖拽型项）。 */
             if(st.revAt!==null && _now>=st.revAt){
@@ -7273,9 +7269,6 @@ async function renderLive2D(s, sk){
             const k=1-Math.exp(-_dt0/tau);        /* 一阶指数低通 ≈ SmoothDamp */
             /* ---- X 轴（type 101）---- */
             const tx=_relFix(_relRawTarget(st,r,'x'), r);
-            try{ window.__l2RelTrace={dt:_dt0, tau:tau, tx:tx, vx:st.vx, vy:st.vy,
-                  offX:st.offX, offY:st.offY, tgtX:st.tgtX, draw:r.draw,
-                  smMs:smMs, revAt:st.revAt, now:_now}; }catch(e){}
             const pidX=rel.xy.x;
             if(pidX && !_REL_SKIP.has(pidX)){
               /* 真源 `:889-890`：`|fix(raw) - (value or startValue)| <= 0.01 ⇒ 直接吸附` */
@@ -7294,7 +7287,7 @@ async function renderLive2D(s, sk){
           }
         }
       }catch(e){ try{ window.__l2RelErr=(window.__l2RelErr||[])
-        .concat([String(e&&e.stack||e).slice(0,200)]).slice(-6); }catch(e2){} }
+        .concat([String(e&&e.stack||e).slice(0,200)]).slice(-3); }catch(e2){} }
       paramExec.commit(core);
       /* ★ 窗口内采样：commit 之后、model.update() 之前（外部读不到这个值，
          因为帧末 loadParameters() 会复原 —— 见 §228/§235 记录的同类陷阱）。 */
