@@ -536,6 +536,56 @@ def build():
                     entry[k] = v
             elif v not in (None, 0, '', '0'):
                 entry[k] = v
+        # ═══ 🔴 2026-11-05 补三个「前端需要但整段未导出」的字段（§287）═══
+        #
+        # 为什么必须补（子代理实测 + 本轮复核源表 2505 行确认）：
+        #
+        # ## `id` —— 有 2505/2505 行，但产物 **0 行**
+        # ```
+        # 真源 `live2ddrag.lua:1443`  `slot1 = slot0.id`   ← 存档键用**行 id**
+        # 前端键：l2d_drag_<id>_<skinId>_<shipId>_target
+        # ```
+        # 产物没有 `id` ⇒ 前端只能退化成 `c.id||c.param` 用 **param** 当键
+        # ⇒ **同模型同 param 的多行共用一键**（实测 8 组 / 2 模型：
+        #    `aijier_3` 的 touch_drag1/touch_drag2、`qiershazhi_2` 的 touch_drag2..7）
+        # ⇒ 拖 A 区会覆盖 B 区的存档。
+        #
+        # ## `save_parameter` —— 源 5 行 == -1，产物 **0 行**
+        # ```
+        # 真源 `live2ddrag.lua:1447`  `if revert == -1 and slot0.saveParameterFlag then`
+        # 前端：`if(c && c.revert===-1 && c.save_parameter!==-1)`
+        # ```
+        # 产物缺该键 ⇒ `c.save_parameter` 是 `undefined` ⇒ `!== -1` **恒真**
+        # ⇒ 真源**明确禁止保存**的 5 行（10213433/34/35/13447/13448，全 `ship_skin_id=102134`）
+        #    会被错误落盘。
+        #
+        # ## `offset_circle` —— 源 1 行，产物 **0 行**
+        # ```
+        # 真源 `live2ddrag.lua:714-735` 的 `updateCircleDrag`：按住绕 pos 转，角度 → range[2]*ang
+        # 唯一一行：id=40501306（`bisimai_4 / TouchDrag6`），pos=[4.95,3.4,0], start=0
+        # ```
+        # 产物缺它 ⇒ 该行 `kind` 落到 `none` ⇒ **完全无交互**。
+        #
+        # ⚠️ 三个字段的「默认值过滤」规则各不相同，不能一刀切：
+        #    · `id`            —— **任何非空值都落盘**（它是身份，不是配置）
+        #    · `save_parameter` —— **0 是默认（允许保存）⇒ 只落 -1**（禁止保存）
+        #    · `offset_circle`  —— dict/list，**非空即落**（0/'' 才是无配置）
+        _id = row.get('id')
+        if _id not in (None, '', 0, '0'):
+            entry['id'] = _id
+        _sp = row.get('save_parameter')
+        # ⚠️ 只落 `-1`：`0` 表示「允许保存」= 缺省语义，落盘只会膨胀产物
+        #    且前端判据是 `!== -1`，缺键与 0 行为一致 ⇒ 落 0 无收益。
+        if _sp == -1 or _sp == '-1':
+            entry['save_parameter'] = -1
+        _oc = row.get('offset_circle')
+        if _oc not in (None, '', '0', 0, '{}', '[]'):
+            try:
+                _oco = json.loads(_oc) if isinstance(_oc, str) else _oc
+            except Exception:
+                _oco = None
+            if isinstance(_oco, (dict, list)) and _oco:
+                entry['offset_circle'] = _oco
         # 🔴 2026-11-03：A/B 档字段补齐（§183/§184 分档结论）。
         # 此前整段丢弃，导致「点击后往哪边反应」「拖拽方向约束」「绝对值域」全缺失。
         #   parts_data   {"parts":[0,1],"type":2} → 一个交互驱动多个 part（A 档）

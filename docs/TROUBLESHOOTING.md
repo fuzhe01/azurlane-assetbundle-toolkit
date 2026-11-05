@@ -20552,3 +20552,100 @@ end
 ```
 **这三个都要改 `build_ship_l2d_map.py` 的导出，属产物变更 ⇒ 走 WF-15 样本重跑 + 对照零回退，不能直接全量。**
 
+## §287. 导出器补三个字段：`id` / `save_parameter` / `offset_circle`（2026-11-05）
+
+> 覆盖率 61.5% → **61.7%**（116/188）。
+> 本轮按 WF-15 走：先只读核实 → 改导出器 → **逐字段对照证零回退** → 前端验收。
+
+### 一、源表核实（只读，先证字段真的存在）
+
+`inputs/azdata/ship_l2d.json` 有 **2505 行**、**33 个字段**：
+```
+id               有键 2505/2505   非默认 2505     ← 全都有，产物却 0 行
+save_parameter   有键 2505/2505   非默认 5        ← 那 5 行全是 -1
+offset_circle    有键 2505/2505   非默认 1        ← 只有 bisimai_4/TouchDrag6
+```
+**⇒ 三个字段源表都有，是导出器整段没取，不是数据缺失。**
+
+### 二、为什么必须补（每条都有真源行号）
+
+#### ① `id` —— 存档键的身份
+```lua
+-- live2ddrag.lua:1443
+slot1 = slot0.id                       -- 键 = l2d_drag_<id>_<skinId>_<shipId>_target
+```
+产物没有 `id` ⇒ 前端只能写 `c.id||c.param` ⇒ **退化成用 `param` 当键**
+⇒ **同模型同 param 的多行共用一键**（实测 8 组 / 2 模型：
+`aijier_3` 的 touch_drag1/2、`qiershazhi_2` 的 touch_drag2..7）⇒ 拖 A 区覆盖 B 区存档。
+
+#### ② `save_parameter` —— 5 行「明确禁止保存」
+```lua
+-- live2ddrag.lua:1447
+if revert == -1 and slot0.saveParameterFlag then ...
+```
+产物缺该键 ⇒ 前端 `c.save_parameter !== -1` **恒真** ⇒ 禁止保存的 5 行被错误落盘。
+
+#### ③ `offset_circle` —— 圆盘拖动的唯一配置
+```lua
+-- live2ddrag.lua:714-735  updateCircleDrag
+按住绕 offset_circle.pos 转，角度 → range[2]*ang
+```
+产物缺它 ⇒ 该行 `kind` 落到 `none` ⇒ **完全无交互**。
+
+### 三、三个字段的过滤规则**各不相同**（不能一刀切）
+
+```
+· id            —— **任何非空值都落盘**（它是身份，不是配置）
+· save_parameter —— **只落 -1**（0 是「允许保存」= 默认语义，落盘只膨胀产物；
+                    前端判据是 `!== -1`，缺键与 0 行为一致 ⇒ 落 0 无收益）
+· offset_circle  —— dict/list，**非空即落**
+```
+
+### 四、WF-15 对照（`diff_ship_l2d_map.py`）
+
+```
+① 规模   模型数 111→111 ✅   行数 2502→2502 ✅
+② 旧字段 保持一致 44425   丢失 **0** ✅   改变 **0** ✅
+③ 新增   id 2502 行 / save_parameter 5 行 / offset_circle 1 行
+④ 抽查   save_parameter=-1 的 5 行 = shengluyisi_5 的 10213433/34/35/13447/13448
+         offset_circle = bisimai_4 id=40501306 pos=[4.95,3.4,0]
+⑤ id    同模型内**全唯一** ⇒ 存档键不再碰撞
+```
+**⇒ 零回退，可换入。**
+
+### 五、前端验收（`verify_id_export.py`）
+
+```
+① __l2Rows() withId=50/50      ← 出口已补（原来 withId=0 是**出口不全**的假阴性）
+② 落盘键 l2d_drag_**10213428**_shengluyisi_5_shengluyisi_target
+   ⇒ 用**真 id**，不再退化成 param        ✅
+③ 5 个 circle 行 id 各异（10213433/34/35/13447/13448）⇒ 键不再共用  ✅
+```
+
+### 六、一个必须记清的**否定结论**（避免下次白查）
+
+我原以为「补 `save_parameter` 能防住 5 行误存」，**实测发现交集是 0**：
+```
+全库 `revert=-1 且 save_parameter=-1 且 kind='drag'` 的行 = **0**
+那 5 行 `save_parameter=-1` **全部是 `kind='circle'`**
+（TouchDrag17/18/19、TouchIdle12/13）
+而「drag target 落盘」的判据只作用于 `kind='drag'` 的行
+⇒ **两者不相交** ⇒ 那 5 行的保护本来就不会被 `_saveDragTargets` 触发
+```
+**⇒ 本轮真正的收益是两条，不是「防 5 行误存」：**
+```
+① `id` 导出 ⇒ **消除 8 组存档键碰撞**（这是实际生效的）
+② `save_parameter` 导出 ⇒ 判据从「恒真」变成「真的在判」（为 circle 路径铺路）
+③ `offset_circle` 导出 ⇒ 数据层解锁 updateCircleDrag（执行层仍 todo，该行 kind=none）
+```
+
+### 七、`offset_circle` 还差一步（诚实标注）
+```
+数据层：✅ 已导出（bisimai_4 id=40501306 pos=[4.95,3.4,0] start=0）
+执行层：❌ kind 仍是 'none' ⇒ 该行无交互
+要做：① `build_ship_l2d_map.py` 里把 offset_circle 非空的行升格为 `kind='circle'`
+      ② 前端实现角度计算（onDown/onMove/onUp 三挂点，写 `P_REL`）
+      ③ 接进 `updatePartsParameter`（真源 `:764` 把 offsetCirclePos 列为档位吸附条件）
+⇒ 属产物变更 + 新机制，单独一轮做。
+```
+

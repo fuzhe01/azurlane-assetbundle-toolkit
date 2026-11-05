@@ -6771,7 +6771,16 @@ async function renderLive2D(s, sk){
            而此前出口没透出来 ⇒ 报「no ignore_react row」的假阴性。 */
         ignore_react:!!r.ignore_react,
         ignore_action:!!r.ignore_action,
-        react:r.react||null })); }
+        react:r.react||null,
+        /* ★ 2026-11-05（§287）补 `id` / `save_parameter` / `offset_circle`：
+           导出器已补这三个字段，但**出口不全会让验收报假阴性**
+           （实测：`__l2Rows()` 里 `withId=0`，而产物里 2502 行全有 `id`）。
+           · `id`             存档键的身份（真源 `live2ddrag.lua:1443`）
+           · `save_parameter` 只有 `-1`（禁止保存）才落盘
+           · `offset_circle`  圆盘拖动配置（全库 1 行） */
+        id:(r.id===undefined)?null:r.id,
+        save_parameter:(typeof r.save_parameter==='number')?r.save_parameter:null,
+        offset_circle:r.offset_circle||null })); }
         catch(e){ return []; } };
       window.__l2RevertNow=(param)=>{
         try{

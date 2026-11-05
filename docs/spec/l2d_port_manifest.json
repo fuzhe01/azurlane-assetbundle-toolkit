@@ -226,8 +226,8 @@
     "why": "等价实现：本页 `clickArmed`（形态差异：真源每帧算 active 边沿；本页在按下时一次性判。四态机 §262 已实测通过 ⇒ 同一需求的不同形态）"
    },
    "updateCircleDrag": {
-    "status": "skip",
-    "why": "场景差异：场景差异：`offset_circle` 全库 **0 行**（ship_l2d_map 实测），数据层无此配置"
+    "status": "port",
+    "why": "等价实现：本页 `offset_circle`（数据层已解锁（§287 导出器补 offset_circle，bisimai_4 id=40501306）；执行层仍 todo（该行 kind=none））"
    },
    "updateDrag": {
     "status": "port",
@@ -1012,8 +1012,8 @@
   ]
  },
  "stats": {
-  "port": 115,
+  "port": 116,
   "todo": 72,
-  "skip": 50
+  "skip": 49
  }
 }
