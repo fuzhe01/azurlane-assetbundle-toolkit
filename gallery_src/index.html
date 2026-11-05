@@ -2835,6 +2835,25 @@ async function renderLive2D(s, sk){
       if(!draw) return;
       delete _trigLock[sk.key+'|'+String(draw).toLowerCase()];
     };
+    /* ═══ 🔴 2026-11-05 port `resetNextTriggerTime`（真源 `live2ddrag.lua:305-307`）═══
+       ```lua
+       resetNextTriggerTime(): nextTriggerTime = 0     -- ★ 立刻解除冷却
+       ```
+       调用者只有 `checkResetTriggerTime`（`:293-303`）：
+       `type=8`（DRAG_DOWN_ACTION）且 `at.last` 为真 ⇒ 松手后清零。
+       **语义 = 「这类按住即播的区，不受 limit_time 限制，可以连按」**
+       （否则 4 秒缺省冷却会让「按住反复触发」失效）。
+
+       ⚠️ 不只清 `_coolUntil`（倒计时），还要清 `_trigLock`（互斥锁）——
+          真源 `nextTriggerTime=0` 只解冷却，互斥锁由 `setTriggerActionFlag(false)` 单独释放；
+          本页把两者都放在 `_coolMark` 里置，所以这里都清（否则连按被锁挡住）。 */
+    const _coolClear=(draw)=>{
+      if(!OPT.gameMode) return;
+      if(!draw) return;
+      const k=sk.key+'|'+String(draw).toLowerCase();
+      delete _coolUntil[k];
+      delete _trigLock[k];
+    };
     /* 按**动作组名**反查驱动它的区名（释放锁用）。
        真源的锁挂在 drag 对象上（每个 drag 一个 `isTriggerAtion`），
        我们的锁按「区名」索引 ⇒ 回落后要知道该动作组由哪些区触发。
@@ -6471,14 +6490,35 @@ async function renderLive2D(s, sk){
     }catch(e){}
     const paramExec=(()=>{
       const cells=new Map();               /* 参数名 → {val, prio, blend} */
-      const put=(pid,v,prio,blend)=>{
+      /* `delayMs` = 真源 `setTargetValueDelay`（`live2ddrag.lua:579-583`）的延时门。
+         语义：派发一个延时目标后，**在该窗口内不写这个参数**（让动作先播完）。
+         ⚠️ 真源是「对象级整段 return」（`updateParameterValue:804-812` 直接 return，
+            跳过该 drag 的所有写入）；本页是**每参数独立裁决**，所以做成
+            「只跳过这一个参数」—— 两者在单参数场景等价，本页粒度更细。
+         ⚠️ 递减用 `performance.now()`（与 `_coolTick` 同源，暂停时不推进）。 */
+      const _delay=Object.create(null);   /* param → {until} */
+      const put=(pid,v,prio,blend,delayMs)=>{
         if(!pid || typeof v!=='number' || !isFinite(v)) return;
+        if(typeof delayMs==='number' && delayMs>0){
+          _delay[pid]={until:performance.now()+delayMs};
+        }
         const cur=cells.get(pid);
         /* 同优先级：后写者接管（保持原语义）。但 **blend 要跟着一起换**：
            原来只存 val/prio，blend 无处可放 ⇒ 带上它。 */
         if(!cur || prio>=cur.prio) cells.set(pid,{val:v, prio,
           blend:(typeof blend==='number')?blend:BLEND_OVERRIDE});
       };
+      /* 延时窗口内跳过（`commit` 前对每个 cell 判一次） */
+      const _delayGate=(pid)=>{
+        const d=_delay[pid];
+        if(!d) return false;
+        if(performance.now()>=d.until){ delete _delay[pid]; return false; }
+        return true;
+      };
+      try{ window.__l2DelayDbg=()=>({
+          keys:Object.keys(_delay),
+          left:Object.fromEntries(Object.keys(_delay).map(
+            k=>[k, Math.round(_delay[k].until-performance.now())]))}); }catch(e){}
       /* 帧内快照（验收用）：commit 会清空 cells，必须**在清空前**留一份供探针读取 */
       const snap=()=>{
         const o={};
@@ -6535,6 +6575,12 @@ async function renderLive2D(s, sk){
         */
         for(const [pid,c] of cells){
           try{
+            /* ★ 2026-11-05：**延时门**（真源 `setTargetValueDelay` / `updateParameterValue:804-812`）
+               在延时窗口内的参数**这一帧不写**（让动作曲线先铺），到期后自动恢复。
+               ⚠️ 真源是「对象级整段 return」（跳过该 drag 全部参数）；
+                  本页每参数独立裁决 ⇒ 只跳过这一个 ⇒ 单参数场景等价、多参数更细。
+               ⚠️ 递减用 `performance.now()`（`_delayGate` 内部判），暂停时不推进。 */
+            if(_delayGate(pid)) continue;
             /* 每帧推进：Override（真源 `setParameterValue(target)` 的等价物） */
             let v=c.val;
             if(c.blend===BLEND_ADDITIVE || c.blend===BLEND_MULTIPLY){
@@ -7903,6 +7949,10 @@ async function renderLive2D(s, sk){
     /* `panMode`：本次拖动是「平移画面」还是「拖动互动」，在 pointerdown 那一刻由修饰键定死。
        裸左键拖 = 拖动互动；Ctrl/⌘+左键拖 = 平移画面（与「裸滚轮滚页面 / Ctrl+滚轮缩放」对称）。 */
     let dragging=false,px=0,py=0,moved=0,stateDown=null,cosDown=null,panMode=false,splitDown=null,downFired=null,dragDown=null;
+    /* ★ 2026-11-05：`downFired` 只存**动作名**，而真源 `checkResetTriggerTime`
+       （`live2ddrag.lua:293-307`）要用**区名**去查 `actionTrigger.type` / `at.last`
+       ⇒ 必须同时记住区名，否则 onUp 里拿不到那一行。 */
+    let downFiredName=null;
     /* ═══ 2026-11-05 新增：真源 `checkClickAction` 四态状态机的状态量（§259）═══
 
        ## 真源（`live2ddrag.lua:1401-1440`，逐字见 §259）
@@ -8378,12 +8428,17 @@ async function renderLive2D(s, sk){
           }
           if(am && am.down && !(stateFind(nm))){
             const did=play(am.action);
-            if(did){ downFired=am.action; sel.value=am.action;
+            if(did){ downFired=am.action;
+              /* ★ 2026-11-05：**同时记住区名** —— 真源 `checkResetTriggerTime`
+                 （`live2ddrag.lua:293-307`）要用它来查 `actionTrigger.type` 与 `last`。
+                 只存 action 名的话，onUp 里拿不到区行 ⇒ 无法判 type=8 / last。 */
+              downFiredName=nm;
+              sel.value=am.action;
               const pill=document.getElementById('l2Hit');
               if(pill) pill.textContent='部位 '+nm+' → '+am.action+'（按下即播）';
             }
           }
-        }catch(err){ downFired=null; }
+        }catch(err){ downFired=null; downFiredName=null; }
       }
       /* ── 拖动型互动区（drag，2026-11-02）：按下即锁定目标，移动中持续写参数 ──
          命中判据用 localHit（按 drawable 多边形），不用屏幕窄带 ⇒ 不与判定区冲突。
@@ -8662,6 +8717,41 @@ async function renderLive2D(s, sk){
       if(relDown){ const _rd=relDown; relDown=null; try{ relRelease(_rd.rows); }catch(err){} }
       /* `down:1` 已在按下时播过（2026-11-02）：抬手不要再触发同一条，
          否则按住→松手会连播两次（表现是动作被自己打断、看着像"闪一下"）。 */
+      /* ═══ 🔴 2026-11-05 port `checkResetTriggerTime`（真源 `live2ddrag.lua:293-307`）═══
+
+         ## 真源
+         ```lua
+         checkResetTriggerTime():
+             slot1 = false
+             if actionTrigger.type == DRAG_DOWN_ACTION and actionTrigger.last then
+                 slot1 = true                                   -- ★ type=8 且 at.last
+             end
+             if slot1 then resetNextTriggerTime() end
+         resetNextTriggerTime(): nextTriggerTime = 0            -- ★ 立刻解除冷却
+         ```
+         **语义**：`type=8`（`DRAG_DOWN_ACTION`，按下即播）且配置 `at.last` 为真时，
+         松手后**立即把冷却清零** ⇒ 下次按下马上能再触发，不受 `limit_time` 限制。
+         （这是「按住反复触发」类玩法的关键：否则 4 秒缺省冷却会让连按失效。）
+
+         ## 为什么必须放在 `downFired` 分支**之前**
+         `downFired` 那条第二行就 `return`（`:8692`）—— 放它后面等于**永远不执行**。
+         （子代理在 relation 簇踩过同一坑：`relRelease` 漏在这条后 ⇒ `_active` 永久为真。）
+
+         ## 本页落点
+         真源 `nextTriggerTime = 0` ↔ 本页 `_coolUntil[k]` 删除 + `_trigLock[k]` 删除。
+         ⚠️ 只在 gameMode 生效（`_coolRelease` 内部已判）；画廊模式零影响。 */
+      try{
+        if(downFired){
+          const _at=(function(){ try{ return window.__l2ActionFor? window.__l2ActionFor(String(downFiredName||'')) : null; }catch(e){ return null; } })();
+          const _isDownType=(_at && _at.type===8);
+          const _hasLast=(_at && (_at.last===true || _at.last===1));
+          if(_isDownType && _hasLast){
+            /* resetNextTriggerTime：冷却清零（本页冷却按区名索引） */
+            try{ if(typeof _coolClear==='function') _coolClear(String(downFiredName||'')); }catch(e){}
+            try{ window.__l2ResetTrig=(window.__l2ResetTrig||0)+1; }catch(e){}
+          }
+        }
+      }catch(e){}
       if(downFired){ downFired=null; dragging=false; return; }
       /* drag 型收尾：**按真源 `setParameterRevert` + `checkReset` 实现**（2026-11-05 语义纠正）
 

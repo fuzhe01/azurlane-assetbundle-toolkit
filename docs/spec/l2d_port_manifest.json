@@ -34,8 +34,8 @@
     "why": "等价实现：本页 `l2dRevertStart`（回弹延迟+到期回 startValue）"
    },
    "checkResetTriggerTime": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "port",
+    "why": "等价实现：本页 `__l2ResetTrig`（已 port：onUp downFired 前清零冷却+互斥锁（真源 :293-307））"
    },
    "checkUpdateParameterNum": {
     "status": "todo",
@@ -198,8 +198,8 @@
     "why": "等价实现：本页 `paramExec`（目标值写入（唯一执行器））"
    },
    "setTargetValueDelay": {
-    "status": "todo",
-    "why": "**未实现（映射退回）**：本页 `_pauseNeedsResync` 是暂停重同步，不是「延时目标值」"
+    "status": "port",
+    "why": "等价实现：本页 `__l2DelayDbg`（已 port：paramExec 第5参 delayMs + _delayGate（真源 :579-583/:804-812）；但唯一调用点在 xiaqi 小游戏，画廊无宿主）"
    },
    "setTriggerActionFlag": {
     "status": "port",
@@ -1012,8 +1012,8 @@
   ]
  },
  "stats": {
-  "port": 127,
-  "todo": 63,
+  "port": 129,
+  "todo": 61,
   "skip": 47
  }
 }

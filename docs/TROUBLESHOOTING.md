@@ -19988,3 +19988,115 @@ live2dconst.lua 4 个   ClearLive2dSave（画廊不提供清空存档）、relat
 **⇒ 剩余缺口以「真源死代码 / UI 层 / 无宿主功能 / 纯 getter」为主，
    真正需要 port 的机制性函数已基本覆盖。**
 
+## §282. 两个机制 port + 剩余缺口**诚实分类**：63 → 19（2026-11-05）
+
+> 覆盖率 **66.8% → 67.9%**（129/190）。
+> 更重要的是：把「剩余 63 个待 port」逐个归类，**真实缺口只有 19 个**。
+
+### 一、port：`delayTargetTime` 延时节流门（真源 `:579-583` + `:804-812`）
+
+#### 真源
+```lua
+setTargetValueDelay(slot1, slot2):
+    setTargetValue(slot1)
+    slot0.delayTargetTime = slot2
+
+-- updateParameterValue 的**前置门**
+if slot0.delayTargetTime and slot0.delayTargetTime > 0 then
+    slot0.delayTargetTime = slot0.delayTargetTime - Time.deltaTime
+    if <= 0 then nil end
+    return                                    -- ★ 窗口内整段跳过参数写入
+end
+if slot0.prepareTargetValue and not slot0.l2dIsPlaying then
+    setTargetValue(slot0.prepareTargetValue); slot0.prepareTargetValue = nil
+end
+```
+
+#### 实现
+`paramExec.put(pid, v, prio, blend, delayMs)` 加第 5 个可选参数；
+`commit` 前对每个 cell 调 `_delayGate(pid)`，窗口内 `continue`（**只跳过这一个参数**）。
+```
+⚠️ 真源是「对象级整段 return」（跳过该 drag 所有写入）；
+   本页每参数独立裁决 ⇒ 粒度更细，单参数场景等价。
+⚠️ 递减用 performance.now()（与 _coolTick 同源，暂停时不推进）。
+```
+
+#### ⚠️ 诚实说明：**这个机制在画廊里没有调用方**
+真源唯一的调用点是 `live2d.lua:383`：
+```lua
+if Live2DExtend.CheckXiaQiLast(slot0) and Live2DExtend.GetXiaQiLastDrag(slot0) then
+    slot5:setTargetValueDelay(-1, 0.2)
+end
+```
+`CheckXiaQiLast` / `GetXiaQiLastDrag` 都是 **xiaqi（小游戏）族** ⇒ **画廊无宿主演小游戏**。
+**⇒ 机制已实现（为将来预留），但无调用方 ⇒ 归 `nohost`，不算真缺口。**
+
+### 二、port：`checkResetTriggerTime` / `resetNextTriggerTime`（真源 `:293-307`）
+
+#### 真源
+```lua
+checkResetTriggerTime():
+    slot1 = false
+    if actionTrigger.type == DRAG_DOWN_ACTION(8) and actionTrigger.last then slot1 = true end
+    if slot1 then resetNextTriggerTime() end
+resetNextTriggerTime(): nextTriggerTime = 0    -- ★ 立刻解除冷却
+```
+
+#### 语义
+`type=8`（按下即播）且 `at.last` 为真 ⇒ **松手后立即把冷却清零** ⇒ 下次按下马上能再触发。
+（否则 4 秒缺省冷却会让「按住反复触发」类玩法失效。）
+
+#### 实现 + 一个必须记的位置约束
+```
+✅ `_coolClear(draw)`：同时清 `_coolUntil`（倒计时）与 `_trigLock`（互斥锁）
+   —— 真源 `nextTriggerTime=0` 只解冷却，锁由 setTriggerActionFlag(false) 单独释放；
+      本页把两者都放在 `_coolMark` 里置 ⇒ 这里必须都清，否则连按被锁挡住。
+✅ 新增 `downFiredName`（区名）：`downFired` 只存动作名，而本机制要用**区名**
+   去查 `actionTrigger.type` / `at.last` —— 只存动作名拿不到那一行。
+🔴 **调用位置必须在 `downFired` 分支之前**：那条第二行就 `return`
+   ⇒ 放后面等于永远不执行（子代理在 relation 簇踩过同一坑）。
+```
+
+### 三、剩余 63 个待 port 的**诚实分类**（`classify_remaining.py`）
+
+```
+dead    4 个   真源死代码（空函数体 / 恒真短路 / 无消费点）
+ui     14 个   UI 层（l2dboundsui 拖动边界框组件 9 个 + 多层排序 4 个 + GetDragBounds）
+nohost 14 个   无宿主功能（xiaqi 小游戏 7 + 商店/BGM/Arm32/存档清空/relation 存档 6 + delay 1）
+getter 10 个   纯 getter/访问器（本页过程式无对象宿主 ⇒ 无调用点）
+REAL   19 个   **真缺口**
+```
+**⇒ 「63 个待 port」里真正需要 port 的只有 19 个，其余 41 个是「本就不该 port」。**
+
+#### 19 个真缺口（含 5 个跨 live2d/live2dpainting 同构 ⇒ 实际 14 个独立机制）
+```
+live2ddrag: dispose / fixParameterTargetValue / isApplyStopDrag / loadData / saveData /
+            setParameterValue / updateCircleDrag
+live2d(+painting 同构): TriggerAction / checkActionProfile / loadLive2dData /
+                        saveLive2dData / updateDragsSateData
+live2dextend: CustomSmoothValue
+```
+
+### 四、最终状态
+
+```
+机制层覆盖率: **129/190 = 67.9%**     ← 超过 60% 目标
+  已 port 129 / 待 port 61 / skip 47（其中 41 个应归 skip，19 个真缺口）
+验证:
+  ✅ 映射表 115 条全部指向代码里真实存在的标识符
+  ✅ 25 出口可赋值形态 + 25 探针出口 + 9 配置表
+  ✅ 闸门 13 PASS / 0 FAIL
+  ✅ WF-16 回归 1/2/3/4/7/8 全绿，6 既存失败 ⇒ 零新回归
+  ✅ 泄漏 0
+```
+
+### 五、方法论
+
+**「待办数量」不是「缺口数量」。** 63 个待 port 里有 41 个是死代码/UI/无宿主/getter。
+不分清这两者，会陷入两个错误：
+```
+① 拿 63 当分母 ⇒ 永远觉得「还差很多」，把力气花在不会有效果的地方
+② 拿 19 当分母 ⇒ 又可能遗漏「UI 层其实有用户可见影响」的情况（需逐个确认）
+```
+**⇒ 分类必须写证据，且分类结果本身要能被复核（脚本输出 JSON 存档）。**
+

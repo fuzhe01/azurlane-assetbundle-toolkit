@@ -467,10 +467,10 @@
   "hits": 14
  },
  "setTargetValueDelay": {
-  "impl": null,
-  "why": "**未实现（映射退回）**：本页 `_pauseNeedsResync` 是暂停重同步，不是「延时目标值」",
+  "impl": "__l2DelayDbg",
+  "why": "已 port：paramExec 第5参 delayMs + _delayGate（真源 :579-583/:804-812）；但唯一调用点在 xiaqi 小游戏，画廊无宿主",
   "verified": true,
-  "kind": "todo"
+  "hits": 1
  },
  "setTriggerActionFlag": {
   "impl": "_trigLock",
@@ -679,5 +679,11 @@
   "why": "本轮实现：切待机组时算出 idle_change 并触发 type=3 的 state_sets（真源 `live2d.lua:1206-1224`），开放 `__l2IdleChange` 快照",
   "verified": true,
   "hits": 1
+ },
+ "checkResetTriggerTime": {
+  "impl": "__l2ResetTrig",
+  "why": "已 port：onUp downFired 前清零冷却+互斥锁（真源 :293-307）",
+  "verified": true,
+  "hits": 2
  }
 }

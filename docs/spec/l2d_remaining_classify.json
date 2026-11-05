@@ -1,0 +1,265 @@
+{
+ "dead": [],
+ "ui": [
+  {
+   "file": "live2d.lua",
+   "fn": "GetDragBounds"
+  },
+  {
+   "file": "live2d.lua",
+   "fn": "SetSortingModeFrontZ"
+  },
+  {
+   "file": "live2d.lua",
+   "fn": "UpdateL2dSortMode"
+  },
+  {
+   "file": "live2d.lua",
+   "fn": "setSortingModeFrontZ"
+  },
+  {
+   "file": "live2d.lua",
+   "fn": "updateL2dSortMode"
+  },
+  {
+   "file": "live2dpainting.lua",
+   "fn": "GetDragBounds"
+  },
+  {
+   "file": "live2dpainting.lua",
+   "fn": "SetSortingModeFrontZ"
+  },
+  {
+   "file": "live2dpainting.lua",
+   "fn": "UpdateL2dSortMode"
+  },
+  {
+   "file": "live2dpainting.lua",
+   "fn": "setSortingModeFrontZ"
+  },
+  {
+   "file": "live2dpainting.lua",
+   "fn": "updateL2dSortMode"
+  },
+  {
+   "file": "l2dboundsui.lua",
+   "fn": "ActionChange"
+  },
+  {
+   "file": "l2dboundsui.lua",
+   "fn": "GetDragsCount"
+  },
+  {
+   "file": "l2dboundsui.lua",
+   "fn": "MatchIdleBlackList"
+  },
+  {
+   "file": "l2dboundsui.lua",
+   "fn": "MatchPlayingList"
+  },
+  {
+   "file": "l2dboundsui.lua",
+   "fn": "SetData"
+  },
+  {
+   "file": "l2dboundsui.lua",
+   "fn": "SetParent"
+  },
+  {
+   "file": "l2dboundsui.lua",
+   "fn": "clearDrags"
+  },
+  {
+   "file": "l2dboundsui.lua",
+   "fn": "createDrags"
+  },
+  {
+   "file": "l2dboundsui.lua",
+   "fn": "onLoaded"
+  }
+ ],
+ "nohost": [
+  {
+   "file": "live2ddrag.lua",
+   "fn": "setTargetValueDelay"
+  },
+  {
+   "file": "live2dconst.lua",
+   "fn": "ClearLive2dSave"
+  },
+  {
+   "file": "live2dconst.lua",
+   "fn": "GetRelationData"
+  },
+  {
+   "file": "live2dconst.lua",
+   "fn": "GetRelationName"
+  },
+  {
+   "file": "live2dconst.lua",
+   "fn": "SetRelationData"
+  },
+  {
+   "file": "live2dextend.lua",
+   "fn": "CheckXiaQiFinish"
+  },
+  {
+   "file": "live2dextend.lua",
+   "fn": "CheckXiaQiFirst"
+  },
+  {
+   "file": "live2dextend.lua",
+   "fn": "CheckXiaQiLast"
+  },
+  {
+   "file": "live2dextend.lua",
+   "fn": "GetXiaQiDrags"
+  },
+  {
+   "file": "live2dextend.lua",
+   "fn": "GetXiaQiLastDrag"
+  },
+  {
+   "file": "live2dextend.lua",
+   "fn": "GetXiaQiMatchsIndex"
+  },
+  {
+   "file": "live2dextend.lua",
+   "fn": "GetXiaQiState"
+  }
+ ],
+ "getter": [
+  {
+   "file": "live2ddrag.lua",
+   "fn": "addRelationComData"
+  },
+  {
+   "file": "live2ddrag.lua",
+   "fn": "changeParameComAble"
+  },
+  {
+   "file": "live2ddrag.lua",
+   "fn": "checkUpdateParameterNum"
+  },
+  {
+   "file": "live2ddrag.lua",
+   "fn": "clearRelationValue"
+  },
+  {
+   "file": "live2ddrag.lua",
+   "fn": "fixRelationParameter"
+  },
+  {
+   "file": "live2ddrag.lua",
+   "fn": "getActive"
+  },
+  {
+   "file": "live2ddrag.lua",
+   "fn": "getParameterCom"
+  },
+  {
+   "file": "live2ddrag.lua",
+   "fn": "getParameterName"
+  },
+  {
+   "file": "live2ddrag.lua",
+   "fn": "getParameterTarget"
+  },
+  {
+   "file": "live2ddrag.lua",
+   "fn": "getRelationSaveData"
+  }
+ ],
+ "REAL": [
+  {
+   "file": "live2ddrag.lua",
+   "fn": "checkResetTriggerTime"
+  },
+  {
+   "file": "live2ddrag.lua",
+   "fn": "dispose"
+  },
+  {
+   "file": "live2ddrag.lua",
+   "fn": "fixParameterTargetValue"
+  },
+  {
+   "file": "live2ddrag.lua",
+   "fn": "isApplyStopDrag"
+  },
+  {
+   "file": "live2ddrag.lua",
+   "fn": "loadData"
+  },
+  {
+   "file": "live2ddrag.lua",
+   "fn": "saveData"
+  },
+  {
+   "file": "live2ddrag.lua",
+   "fn": "setParameterValue"
+  },
+  {
+   "file": "live2ddrag.lua",
+   "fn": "updateCircleDrag"
+  },
+  {
+   "file": "live2d.lua",
+   "fn": "TriggerAction"
+  },
+  {
+   "file": "live2d.lua",
+   "fn": "checkActionProfile"
+  },
+  {
+   "file": "live2d.lua",
+   "fn": "loadLive2dData"
+  },
+  {
+   "file": "live2d.lua",
+   "fn": "saveLive2dData"
+  },
+  {
+   "file": "live2d.lua",
+   "fn": "updateDragsSateData"
+  },
+  {
+   "file": "live2dpainting.lua",
+   "fn": "TriggerAction"
+  },
+  {
+   "file": "live2dpainting.lua",
+   "fn": "checkActionProfile"
+  },
+  {
+   "file": "live2dpainting.lua",
+   "fn": "loadLive2dData"
+  },
+  {
+   "file": "live2dpainting.lua",
+   "fn": "saveLive2dData"
+  },
+  {
+   "file": "live2dpainting.lua",
+   "fn": "updateDragsSateData"
+  },
+  {
+   "file": "live2dextend.lua",
+   "fn": "CustomSmoothValue"
+  }
+ ],
+ "未判定": [
+  {
+   "file": "live2ddrag.lua",
+   "fn": "stepParameter"
+  },
+  {
+   "file": "live2ddrag.lua",
+   "fn": "updateParameterValue"
+  },
+  {
+   "file": "live2ddrag.lua",
+   "fn": "updateStateData"
+  }
+ ]
+}
