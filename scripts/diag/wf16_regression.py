@@ -81,6 +81,10 @@ STEPS = [
     #   264/264 模型有 main_3；34 个皮肤缺 main_4/5/6 ⇒ 会走回退。
     #   判据含**阴性**：非 main_ 前缀的不存在组必须仍 return false（回退不许吞掉真缺口）。
     ('12 main_N→main_3 回退', ['verify_main_fallback.py'], False),
+    # 🔴 2026-11-06（§301）新增：圆盘拖动（真源 `updateCircleDrag`）
+    #   数据全库 **1 行**（`bisimai_4`/`TouchDrag6`），此前 `kind=none` ⇒ 完全无交互。
+    #   判据含 4 方向角的**纯函数对照**（0°/90°/180°/270° ⇒ span 的 0/0.25/0.5/0.75）。
+    ('13 圆盘拖动·circle', ['verify_circle_drag.py'], False),
 ]
 
 

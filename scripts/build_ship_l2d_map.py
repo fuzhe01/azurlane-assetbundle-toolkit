@@ -428,6 +428,34 @@ def classify(row):
         return 'type7', extra
     # 拖动型：有 offset 且绑参数（TouchDrag20 / MoveCamera）
     param = row.get('parameter')
+    # ═══ 🔴 2026-11-06（§301）`offset_circle` 非空 ⇒ **升格为 `circle`，必须优先于 drag** ═══
+    #
+    # ## 为什么必须优先
+    # `offset_circle` 行的 `offset_x`/`offset_y` 也可能有值（实测 `bisimai_4/TouchDrag6`
+    # 就有 `offset_x`/`offset_y`），若先判 drag 就会被它抢走 ⇒ 沦成普通位移拖动。
+    # 但**圆盘交互与位移拖动是完全不同的机制**：
+    # ```
+    #   drag   : 位移量 / offset  → 参数值（线性）
+    #   circle : 绕圆心转过的**角度** → 参数值（atan2）
+    # ```
+    # ## 影响面（全库 1 行）
+    # ```
+    # bisimai_4 / TouchDrag6 / param=touch_drag6
+    #   offset_circle = {"pos":[4.95,3.4,0],"start":0}   range=[0,4]
+    # ```
+    # ⇒ 此前该行 `kind` 落到 `none` ⇒ **完全无交互**（点了拖动都没反应）。
+    #
+    # ⚠️ 真源 `updateCircleDrag` 的前置是 `if not slot0.offsetCirclePos then return`
+    #    ⇒ **只要 `offset_circle` 存在，就按圆盘处理**，与 type/offset_x 无关。
+    _oc = row.get('offset_circle')
+    if _oc not in (None, '', '0', 0, '{}', '[]') and param and param != 'empty':
+        try:
+            _oco = json.loads(_oc) if isinstance(_oc, str) else _oc
+        except Exception:
+            _oco = None
+        if isinstance(_oco, dict) and _oco.get('pos'):
+            extra['offset_circle'] = _oco
+            return 'circle', extra
     if (row.get('offset_x') or row.get('offset_y')) and param and param != 'empty':
         extra['dragAxis'] = 'x' if row.get('offset_x') else 'y'
         return 'drag', extra

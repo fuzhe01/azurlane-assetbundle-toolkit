@@ -8945,8 +8945,13 @@ async function renderLive2D(s, sk){
         try{
           const rows=(KEY2ROWS_CACHE[sk.key])||[];
           const w=String(draw||'').toLowerCase();
-          const cfg=rows.find(r=>r && r.kind==='drag' && String(r.draw||'').toLowerCase()===w)
-                   || rows.find(r=>r && r.kind==='drag' && r.param);
+          /* 🔴 2026-11-06（§301）**也要匹配 `kind==='circle'`**
+             原来只认 `kind==='drag'` ⇒ 注入 circle 行时落到**别的 drag 行**上
+             （实测 `bisimai_4` 注入 `TouchDrag6` 却拿到 `TouchDrag9`），
+             导致 circle 分支永远测不到。 */
+          const okKind=(k)=>k==='drag'||k==='circle';
+          const cfg=rows.find(r=>r && okKind(r.kind) && String(r.draw||'').toLowerCase()===w)
+                   || rows.find(r=>r && okKind(r.kind) && (r.param||r.offset_circle));
           if(!cfg) return false;
           dragDown={cfg, startX:0, startY:0, base:(typeof cfg.start_value==='number')?cfg.start_value:0,
                     lastT:performance.now(), lastT2:performance.now(), sm:null, smL:null, accL:0};
@@ -9643,6 +9648,100 @@ async function renderLive2D(s, sk){
            ⚠️ `_relFix` 的 range 缺省是 `[0,0]`（真源 `{0,0}`），而本页 drag 路径
               历史上缺省用 `[-1,1]`。实测产物里 `range` 缺失的行 = **0 行**
               ⇒ 今日无差异；这里保留 `[-1,1]` 兜底以免改变既有手感。 */
+        /* ═══ 🔴 2026-11-06 port 真源 `updateCircleDrag`（`live2ddrag.lua:714-735`）═══
+
+           ## 真源
+           ```lua
+           updateCircleDrag():
+               if not offsetCirclePos then return end
+               if _active and mouseWorld ~= nil then
+                   if not circleDragWorld then
+                       -- 从 Unity 拿「圆心」的世界坐标（= offsetCirclePos 对应的点）
+                       onEventCallback(EVENT_GET_WORLD_POSITION,
+                           {pos = offsetCirclePos, name = drawAbleName},
+                           function(p) circleDragWorld = p end)
+                   end
+                   setTargetValue(
+                       range[2] * ((atan2(mouseWorld.x - circleDragWorld.x,
+                                          mouseWorld.y - circleDragWorld.y)
+                                    * rad2Deg + 360 - offsetCircleStart) % 360) / 360)
+                   _parameterUpdateFlag = true
+               elseif parameterTargetValue ~= parameterValue then
+                   _parameterUpdateFlag = true
+               end
+           ```
+           **语义 = 按住时，鼠标绕圆心转过的角度 → 参数值（0..range[2]）。**
+           这是**圆盘/转盘类**交互（不是位移拖动）。
+
+           ## 数据（全库 **1 行**）
+           ```json
+           bisimai_4 / TouchDrag6 / param=touch_drag6
+             offset_circle = {"pos":[4.95,3.4,0], "start":0}
+             range = [0,4]   start_value = 0   kind = "none"（此前无交互）
+           ```
+
+           ## 本页等价换算（坐标系见 :4654-4659 的实测结论）
+           ```
+           屏幕 → `mdl.toLocal` → P（左上原点，y 向下）
+           P → V：`P2V(px,py) = {x: px-cux/2, y: cuy/2-py}`   （V=画布中心原点，y 向上）
+           `offset_circle.pos` 是 **V 坐标**（与 `getDrawableVertexPositions` 同空间）
+           ⚠️ 真源的 `atan2(dx, dy)` 用的是 **V 空间**（Unity world 与 V 只差平移+翻转）
+              ⇒ 本页换算到 V 后直接用同样的 `atan2(dx,dy)`，**不额外翻转**，
+                因为 V 的 y 向上、Unity world 的 y 也向上，翻转已在 P2V 里做掉。
+           ## 写入优先级
+           ```
+           走 `paramExec.put(pid, v, P_REL)`（26）—— 与 relation 同层：都是「用户直接操作」，
+           高于 P_BASE/P_SMOOTH，低于 P_STATE/P_COSTUME。
+           ⚠️ 先撤装扮 pin（§284）：该参数若被用户点过，P_COSTUME(40) 会压过 P_REL(26)。
+           ```
+           ## 为什么放在 `if(off || moved)` **之前**
+           ```
+           circle 交互**不看位移量**（它看角度），若放进位移分支，
+           `off` 为 0 的帧（鼠标刚按下还没动）会跳过 ⇒ 角度算不出来。
+           ⇒ circle 分支在位移分支之前**独立处理并 return**。
+           ```
+           ⚠️ `offset_x`/`offset_y` 为 0 的行在真源里 `offsetX=nil` ⇒ 位移分支不更新；
+              而 circle 行**本来就不该走位移分支**（两套完全不同的交互） */
+        if(c.offset_circle && (typeof c.offset_circle==='object')){
+          try{
+            const oc=c.offset_circle;
+            const pos=Array.isArray(oc.pos)? oc.pos : null;
+            if(pos && pos.length>=2 && isFinite(pos[0]) && isFinite(pos[1])){
+              const startDeg=(typeof oc.start==='number')? oc.start : 0;
+              const rgC=(c.range&&c.range.length===2)? c.range : [0,1];
+              const spanC=(typeof rgC[1]==='number')? rgC[1] : 1;
+              /* 屏幕 → V（与 hit 判定同一口径） */
+              const rC=wrap.getBoundingClientRect();
+              const lpC=mdl.toLocal(new PIXI.Point(e.clientX-rC.left, e.clientY-rC.top));
+              const vC=P2V(lpC.x/ppu, lpC.y/ppu);
+              /* 圆心（V 空间）：oc.pos 的 x/y；Unity 的 Vector3 第 3 分量为 z（忽略） */
+              const cxV=+pos[0], cyV=+pos[1];
+              /* 真源公式：range[2] * ((atan2(dx,dy)*rad2Deg + 360 - start) % 360) / 360 */
+              const dxV=vC.x-cxV, dyV=vC.y-cyV;
+              const deg=Math.atan2(dxV, dyV) * (180/Math.PI);
+              let ang=(deg + 360 - startDeg) % 360;
+              if(!isFinite(ang)) ang=0;
+              if(ang<0) ang+=360;
+              let vOutC=spanC * (ang/360);
+              /* 先撤装扮 pin（§284） */
+              try{
+                const pinsC=(window.__costumePinsByModel||{})[sk.key];
+                if(pinsC && pinsC[c.param]!==undefined) delete pinsC[c.param];
+                const twsC=window.__costumeTweens&&window.__costumeTweens[sk.key];
+                if(twsC && twsC[c.param]) delete twsC[c.param];
+              }catch(e){}
+              try{
+                paramExec.put(c.param, vOutC, P_REL);
+                window.__l2CircleDbg={param:c.param, vx:+vC.x.toFixed(4), vy:+vC.y.toFixed(4),
+                  cx:cxV, cy:cyV, deg:+deg.toFixed(2), ang:+ang.toFixed(2),
+                  out:+vOutC.toFixed(4), span:spanC, at:performance.now()};
+              }catch(e){}
+              try{ core.update(); }catch(e){}
+              moved+=Math.abs(e.clientX-px)+Math.abs(e.clientY-py);
+              px=e.clientX; py=e.clientY; return;
+            }
+          }catch(e){}
+        }
         const dd=(typeof c.drag_direct==='number')?c.drag_direct:0;
         /* 灵敏度轴：`dragAxis` 优先（由 offset_x/offset_y 推出），否则按 offset 大小 */
         let off=(c.dragAxis==='y')?(e.clientY-dragDown.startY):dx;

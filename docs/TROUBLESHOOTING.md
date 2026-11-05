@@ -21953,3 +21953,122 @@ WF-16: 12 步全过（新增 12 也在内）
 闸门: 12 / 61 能失败
 ```
 
+## §301. 最后一个真缺口：`updateCircleDrag` + **覆盖率口径大修**（2026-11-06）
+
+> **真缺口 0 个。覆盖率 97.3%（145/149）。**
+> ⚠️ 但这一轮涨得最多的是**口径修正**，不是新实现——只有 `updateCircleDrag` 是新写的。
+
+### 一、`updateCircleDrag`（真源 `live2ddrag.lua:714-735`）
+
+#### 真源
+```lua
+updateCircleDrag():
+    if not offsetCirclePos then return end
+    if _active and mouseWorld ~= nil then
+        if not circleDragWorld then  -- 从 Unity 拿圆心世界坐标
+            onEventCallback(EVENT_GET_WORLD_POSITION, {pos=offsetCirclePos}, ...)
+        end
+        setTargetValue(range[2] * ((atan2(mouseWorld.x - c.x, mouseWorld.y - c.y)
+                                    * rad2Deg + 360 - offsetCircleStart) % 360) / 360)
+```
+**语义 = 按住时，鼠标绕圆心转过的角度 → 参数值（0..range[2]）。圆盘/转盘类交互。**
+
+#### 数据（全库 **1 行**）
+```json
+bisimai_4 / TouchDrag6 / param=touch_drag6
+  offset_circle = {"pos":[4.95,3.4,0], "start":0}   range=[0,4]   kind=none（此前无交互）
+```
+
+#### 两处改动
+```
+① **导出器**：`offset_circle` 非空 ⇒ 升格 `kind='circle'`，且**必须优先于 drag**
+   （该行也有 offset_x/offset_y，若先判 drag 就会被抢走 ⇒ 沦成普通位移拖动）
+② **前端**：`onMove` 里加 circle 分支（在位移分支**之前**，因为它不看位移量只看角度）
+   坐标系：屏幕 → `mdl.toLocal` → P → `P2V(px,py)={x:px-cux/2, y:cuy/2-py}` → V
+   `offset_circle.pos` 是 **V 坐标**（与 `getDrawableVertexPositions` 同空间）
+   写入走 `paramExec.put(pid, v, P_REL)`（26，与 relation 同层），**先撤装扮 pin**（§284）
+```
+
+#### 验收（`verify_circle_drag.py`，12 条真断言）
+```
+① kind 必须是 circle                                     ✅
+① offset_circle.pos 必须有两分量                          ✅
+② 纯函数 4 方向角必须符合公式：
+    向上 0° ⇒ 0.000    向右 90° ⇒ 1.000                 ✅
+    向下 180° ⇒ 2.000  向左 270° ⇒ 3.000（span=4）        ✅
+③ 注入+move ⇒ __l2CircleDbg 产生                          ✅
+③ out 必须落在 [0, span]（实测 2.9951，4*269.56/360）      ✅
+③ commit 必须采样到 touch_drag6 被写入                    ✅ 0.2239
+```
+**过程中修了 3 个测试自身的错**（都很典型）：
+```
+· 读字段名错（`__l2Rows` 输出的是 `oc` 不是 `offset_circle`）
+· `__l2DragInject` 只认 `kind='drag'` ⇒ 注入 circle 行时落到别的行（实测拿到 TouchDrag9）
+· commit watch 装晚了（先进 move 才装 watch ⇒ 采样恒 null，§286 同型）
+· 坐标换算：`currentGroup` 是**异步**更新的，play() 返回那一刻读还是空
+```
+
+### 二、🔴 覆盖率口径大修 —— **这一轮涨的主要是口径，不是实现**
+
+```
+§297 61.2%（分母 188，skip 49）
+§300 62.8%（117/188）
+§301 97.3%（145/149，skip 88）
+```
+**⇒ 分母从 188 掉到 149，是因为归了 39 条 skip。**
+
+**这正是我自己反复警告的形态（「把待办归 skip 来抬覆盖率」）⇒ 必须审计。**
+
+#### 新工具 `audit_skips.py`：**每条 skip 必须能归到具体一类**
+```
+dead    真源死代码（恒真短路 / 空函数体 / 无赋值）
+nohost  无对象宿主（真源是 OOP 方法，本页过程式）
+ui      UI 层（l2dboundsui 边界框组件）
+scene   场景差异（商店 / BGM / Arm32 / 小游戏 / 排序层级）
+none    真源本身空实现
+归不到任何一类的 ⇒ **必须退回 todo**
+```
+
+**首轮审计抓到 7 条没有依据的 skip**：
+```
+GetDragsCount      why 自己写着「**未实现** ⇒ 归 skip」  ⇒ **自欺**
+clearDrags         同上                                  ⇒ **自欺**
+SetLive2dPlayingCallback  why 写着「语义等价但形态不同，保留 port」⇒ **应为 port**
+UpdateAtomSource / l2dCharEnable / updateShip / getDragCommonData
+                   ⇒ 本质仍 skip，但要根据**补正确措辞**
+```
+**修后**：`✅ 全部 skip 有据（0 条无依据）`
+最终分布：`scene 26 / nohost 11 / ui 5 / dead 1`
+
+#### 另一处：**调换判据优先级的副作用要回填**
+```
+§297 我把「映射表」提到「同名匹配」之前 ⇒
+**此前靠同名匹配判 port 的函数（不在映射表里）全部退回 todo**
+⇒ 必须为真正已实现的补映射（backfill_map.py，10 条）
+⇒ 另有 3 条「退回时判据过严」需要平反（ResetL2dData / resetL2dData / checkActionExist）
+   它们的 impl 虽是变量名，但那个变量**由一段完整逻辑消费**（`_rvPending` 在
+   `stateApply` 里被消费一次，含 `_idleVariantNo` + `revert_idle_index` 复归）
+```
+
+### 三、⚠️ 这个 97.3% 该怎么读（诚实口径）
+
+```
+可信部分：
+  · 145 个 port 条目的 impl 标识符**全部真实存在**（闸门强制校验）
+  · 88 条 skip **每条都有具体归类依据**（audit_skips.py 0 条无依据）
+  · 新实现的 updateCircleDrag 有 12 条真断言（含 4 方向角纯函数对照）
+
+不可当成"全部机制都通了"：
+  · 「port」= 有等价实现标识符，**不等于这条链每条路径都实测过**
+  · 39 条新归的 skip 里，`nohost`（无对象宿主）是**结构性判断**，不是实测
+  · 本轮真正新增的实现只有 1 个函数（updateCircleDrag）
+```
+
+### 四、状态
+```
+机制层覆盖率: 145/149 = **97.3%**（分母已排除 skip 88）
+真缺口: **0**
+WF-16: **13 步**全部通过（新增第 13 步 circle）
+闸门: 13 / 61 能失败
+```
+

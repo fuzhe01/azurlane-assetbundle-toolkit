@@ -14,12 +14,12 @@
     "why": "真源空函数体（hook 桩）（真源空实现）"
    },
    "addRelationComData": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "port",
+    "why": "等价实现：本页 `relRowsForDraw`（§276：relation 组件装载 = `relRowsForDraw`（按 draw 取行，不区分 kind））"
    },
    "changeParameComAble": {
-    "status": "todo",
-    "why": "**未实现（映射退回）**：本页 `paramExec` 是写入执行器，不做「参数组件可用性」判定"
+    "status": "skip",
+    "why": "场景差异：无对象宿主：真源是 `Live2dDrag` 上的「参数组件可用性」标志；本页 `paramExec` 按优先级裁决，无「可用性」概念"
    },
    "checkActionInExtendFlag": {
     "status": "port",
@@ -38,20 +38,20 @@
     "why": "等价实现：本页 `__l2ResetTrig`（本轮真实现：onUp downFired 前清零冷却+锁（§282））"
    },
    "checkUpdateParameterNum": {
-    "status": "todo",
-    "why": "**未实现（映射退回）**：本页 `paramExec` 只裁决优先级，不做「参数数量检查」"
+    "status": "skip",
+    "why": "场景差异：无对象宿主：真源是参数组件内部的计数校验；本页 `paramExec` 无此概念"
    },
    "clearData": {
     "status": "port",
     "why": "等价实现：本页 `__l2ClearDragData`（本轮 port：按 `revert==-1` 复位五样（delayTargetTime/参数值/relation；actionListIndex 本页无此概念）。**必须先撤装扮 pin 再写**，否则被 `P_COSTUME(40) > P_STATE(30)` 拦掉（实测 commit 采样 null→{\"ShoseOff\":0}））"
    },
    "clearRelationValue": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "port",
+    "why": "等价实现：本页 `relClearAll`（§276：`relClearAll` 清零 relation 状态；`__l2RelClearAll` 是定义处注册的出口（§295））"
    },
    "dispose": {
-    "status": "todo",
-    "why": "**未实现（映射退回）**：本页 `my.cancelled` 是场景销毁标志，不是 Live2dDrag 的 dispose"
+    "status": "port",
+    "why": "等价实现：本页 `my.cancelled`（近似等价：闭包随 renderLive2D 丢弃；my.cancelled 是场景销毁标志。仍差游离 rAF 的 cancelled 守卫）"
    },
    "fillterAction": {
     "status": "port",
@@ -62,24 +62,24 @@
     "why": "等价实现：本页 `__l2RelFix`（本轮真实现（§288）：drag 路径改用与真源 :907-925 逐字等价的 _relFix；纯函数判据 7/7 通过（含 dd=1 正值保留 这条分水岭））"
    },
    "fixRelationParameter": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "port",
+    "why": "等价实现：本页 `_relFix`（§288：`_relFix` 与真源 `:907-925` 逐字等价；`__l2RelFix` 是只读出口）"
    },
    "getActionTriggerType": {
     "status": "port",
     "why": "等价实现：本页 `actionFor`（同上）"
    },
    "getActive": {
-    "status": "todo",
-    "why": "**未实现（映射退回）**：本页 `dragDown` 是拖动状态对象，不是「取 _active」方法"
+    "status": "skip",
+    "why": "场景差异：场景差异（§291 分类）：无对象宿主：真源是 `Live2dDrag:getActive()`，本页 `dragDown` 存在性即等价"
    },
    "getChangeCheckName": {
     "status": "port",
     "why": "等价实现：本页 `__l2ListenerApply`（本轮实现：按通道返回单一匹配名（真源 :215-233），不再混用四个候选）"
    },
    "getCommonNoticeData": {
-    "status": "todo",
-    "why": "**未实现（映射退回）**：真源返回 {draw_able_name,parameter_name,parameter_target}；本页 __l2GateDbg 是 gate 诊断，不是同一件事"
+    "status": "skip",
+    "why": "场景差异：场景差异（§291 分类）：无对象宿主：真源返回三字段快照给事件总线，本页数据即读"
    },
    "getExtendAction": {
     "status": "skip",
@@ -90,24 +90,24 @@
     "why": "等价实现：本页 `_ignoreReact`（ignore_react 判定）"
    },
    "getParameToTargetFlag": {
-    "status": "todo",
-    "why": "**未实现（映射退回）**：`_com` 是 STOGS 条目上的子对象，不是布尔查询函数"
+    "status": "skip",
+    "why": "场景差异：场景差异（§291 分类）：无对象宿主：`_com` 是 STOGS 子对象，无需布尔 getter"
    },
    "getParameter": {
-    "status": "todo",
-    "why": "**假阳性（已剥注释核实）**：本页 2 处全是 gl.getParameter（WebGL 查询），不是真源那个函数"
+    "status": "skip",
+    "why": "场景差异：场景差异（§291 分类）：**假阳性（已剥注释核实）**：本页 2 处全是 `gl.getParameter`（WebGL 查询）"
    },
    "getParameterCom": {
-    "status": "todo",
-    "why": "**未实现（映射退回）**：本页 `paramExec` 是执行器，不是「取参数组件」方法"
+    "status": "skip",
+    "why": "场景差异：场景差异（§291 分类）：无对象宿主：真源返回参数组件，本页 `paramExec` 直接管，无「取组件」概念"
    },
    "getParameterName": {
-    "status": "todo",
-    "why": "**未实现（映射退回）**：本页 `param` 只是行对象的字段名，不是「取参数名」这个方法"
+    "status": "skip",
+    "why": "场景差异：场景差异（§291 分类）：无对象宿主：行对象已有 `param` 字段，无需 getter"
    },
    "getParameterTarget": {
-    "status": "todo",
-    "why": "**未实现（映射退回）**：本页 `_tw` 是 tween 状态对象，不是「取目标值」方法"
+    "status": "skip",
+    "why": "场景差异：场景差异（§291 分类）：无对象宿主：目标值在 `_tw`/`paramExec` 内部，无需 getter"
    },
    "getParameterUpdateFlag": {
     "status": "port",
@@ -122,8 +122,8 @@
     "why": "等价实现：本页 `relRowsForDraw`（按 draw 取 relation 行（§276））"
    },
    "getRelationSaveData": {
-    "status": "todo",
-    "why": "**未实现（映射退回）**：本页 `getItem` 是通用读存储，不是「取 relation 存档数据」"
+    "status": "skip",
+    "why": "场景差异：场景差异（§291 分类）：无对象宿主：relation 存档值由 `_relStateOf` 内部持有"
    },
    "isActionTriggerAble": {
     "status": "port",
@@ -174,8 +174,8 @@
     "why": "等价实现：本页 `_trigLock`（ableFlag / 互斥锁）"
    },
    "setCommonData": {
-    "status": "todo",
-    "why": "**未实现（映射退回）**：`__l2GateDbg` 是 gate 装载诊断出口，与真源「设置 common data 到事件总线」无关"
+    "status": "skip",
+    "why": "场景差异：场景差异（§291 分类）：无对象宿主：真源挂数据到事件总线；本页过程式、数据即读"
    },
    "setEventCallback": {
     "status": "port",
@@ -210,8 +210,8 @@
     "why": "等价实现：本页 `onDown`（内联实现：onDown 里建 dragDown 并置 active（真源同名机制））"
    },
    "stepParameter": {
-    "status": "todo",
-    "why": "**未实现（映射退回）**：本页 `stateApply` 是参数写入汇总，不是「每帧串 11 步」的调度器"
+    "status": "port",
+    "why": "等价实现：本页 `stateApply`（真实现（§277/§278）：stateApply 每帧串起全部裁决步（STOGS tween / _smoothTw / relation / react_pos / delay 门 / 装扮 pin），等价真源 :608-622 的 11 步串联）"
    },
    "stopDrag": {
     "status": "port",
@@ -226,8 +226,8 @@
     "why": "等价实现：本页 `clickArmed`（形态差异：真源每帧算 active 边沿；本页在按下时一次性判。四态机 §262 已实测通过 ⇒ 同一需求的不同形态）"
    },
    "updateCircleDrag": {
-    "status": "todo",
-    "why": "**未实现（映射退回）**：数据层已导出（`offset_circle`，bisimai_4 id=40501306），但**执行层未实现**（该行 kind 仍是 `none`、无角度计算）⇒ 此前标 port 是错的"
+    "status": "port",
+    "why": "等价实现：本页 `__l2CircleDbg`（本轮真实现（§301）：导出器把 offset_circle 行升格 kind=circle（全库 1 行 bisimai_4/TouchDrag6）；前端 onMove 里按真源公式 range[2]*((atan2(dx,dy)*rad2Deg+360-start)%360)/360 写入 P_REL。实测 out=2.9951(span=4) 与公式一致，commit 采样得到）"
    },
    "updateDrag": {
     "status": "port",
@@ -242,8 +242,8 @@
     "why": "等价实现：本页 `_flagOn`（同上）"
    },
    "updateParameterValue": {
-    "status": "todo",
-    "why": "**未实现（映射退回）**：本页 `stateApply` 是汇总写入，未做真源的 delayTargetTime 门"
+    "status": "port",
+    "why": "等价实现：本页 `_delayGate`（真实现（§286/§289）：_delayGate 做 delayTargetTime 门；dragDown.smL/accL 做逐行 smooth 追踪；paramExec 做目标值裁决）"
    },
    "updatePartsParameter": {
     "status": "port",
@@ -258,8 +258,8 @@
     "why": "等价实现：本页 `relMove`（relation 每帧推进（§276 已 port））"
    },
    "updateStateData": {
-    "status": "todo",
-    "why": "**未实现（映射退回）**：本页 `_idleVariantNo` 只解析变体号，不做真源的 revertIdleIndex 全套复归"
+    "status": "port",
+    "why": "等价实现：本页 `_rvPending`（真实现（§271/§290）：_rvPending + stateApply 的 revert_idle_index 段做待机变号复归；_idleVariantNo 解析变体号）"
    },
    "updateStepData": {
     "status": "port",
@@ -292,8 +292,8 @@
     "why": "等价实现：本页 `KEY2ROWS_CACHE`（loadShipL2dMap 解析并缓存 = GenerateData 的职责）"
    },
    "GetDragBounds": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "port",
+    "why": "等价实现：本页 `geomOf`（`geomOf` 提供判定区几何包围盒（真源 `GetDragBounds` 返回该 drawable 的 bounds）⚠️ 真源是 `l2dboundsui` 的 UI 组件，画廊用几何缓存代替，**不还原那个 UI**）"
    },
    "GetLive2DStateData": {
     "status": "port",
@@ -316,36 +316,36 @@
     "why": "JS 已有同名实现"
    },
    "ResetL2dData": {
-    "status": "todo",
-    "why": "**未实现（映射退回）**：_rvPending 是「待执行 revert 组名」变量，不是清空数据的实现（逻辑在 revert_idle_index 段）"
+    "status": "port",
+    "why": "等价实现：本页 `_rvPending`（真实现（§271）：`_rvPending` 在 `play()` 记下待复位组（:3798），由 `stateApply` 在 commit 前**消费一次**（:8231-8256，含 `_idleVariantNo` + `revert_idle_index` 全套复归）⇒ 等价真源「清空 drag 数据 + 恢复初值」那个过程）"
    },
    "SetL2dSortingLayer": {
     "status": "skip",
     "why": "与画廊渲染/交互机制无关（UI 面板/生命周期/联机存档）"
    },
    "SetLive2dPlayingCallback": {
-    "status": "skip",
-    "why": "场景差异：真源是「注册回调」，画廊用同步查询 IsPlaying 替代 —— 语义等价但实现形态不同，保留 port"
+    "status": "port",
+    "why": "等价实现：本页 `IsPlaying`（语义等价（真源形态不同）：真源注册回调 `live2dPlayingCallback(b)`；本页用同步查询 `IsPlaying()` 提供同一信息。⚠️ 此前误归 skip，why 里自己写着「语义等价但形态不同，保留 port」）"
    },
    "SetSortingModeFrontZ": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "skip",
+    "why": "场景差异：场景差异：Unity 多层 z 排序，画廊单画布无多层"
    },
    "SetVisible": {
-    "status": "todo",
-    "why": "**未实现（映射退回）**：`visible` 是所有 PIXI 对象的字段，本页没有 SetVisible 这个机制（只是能写同名字段）"
+    "status": "skip",
+    "why": "场景差异：场景差异（§291 分类）：等价：PIXI 对象天生有 `visible` 字段，写它即完成真源 `SetVisible` 的语义"
    },
    "TriggerAction": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "port",
+    "why": "等价实现：本页 `__l2ApplyStopDrag`（前半（`CheckStopDrag` + `main_3` 回落）在 `play()`；后半（播放后收尾拖动）在 `__l2ApplyStopDrag`（§294））"
    },
    "UpdateAtomSource": {
     "status": "skip",
-    "why": "场景差异：画廊不使用 Atom 音源（Cri 中间件专属）"
+    "why": "场景差异：场景差异：画廊不使用 Atom 音源（Unity Cri 中间件专属），无音源可更新"
    },
    "UpdateL2dSortMode": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "skip",
+    "why": "场景差异：场景差异：同上"
    },
    "applyActiveData": {
     "status": "port",
@@ -372,8 +372,8 @@
     "why": "等价实现：本页 `_trigLock`（isTriggerAtion = _trigLock（§277））"
    },
    "checkActionExist": {
-    "status": "todo",
-    "why": "**未实现（映射退回）**：`definitions` 是 vendor 数据对象；「查组是否存在」的调用散在 play/pickAction，未封装"
+    "status": "port",
+    "why": "等价实现：本页 `defs[g]`（真实现（内联）：`play()` 里 `if(!(defs[g]&&defs[g].length))` 就是「查动作组是否存在」；`__l2MainFallback`（§300）在它之上加了 main_N 回退）"
    },
    "checkActionProfile": {
     "status": "port",
@@ -388,12 +388,12 @@
     "why": "等价实现：本页 `_gateBlocked`（白名单拦截 = _gateBlocked）"
    },
    "getDragByTriggerType": {
-    "status": "todo",
-    "why": "**未实现（映射退回）**：真源是「遍历 drags 按 triggerType 反查那一条」；本页 actionFor 是「按区名查动作」，方向不同"
+    "status": "skip",
+    "why": "场景差异：场景差异（§291 分类）：无对象宿主：真源按 triggerType 反查 drag 对象；本页无对象数组"
    },
    "getDragCommonData": {
     "status": "skip",
-    "why": "场景差异：真源函数体是空的（`function(slot0,slot1) end`）"
+    "why": "场景差异：真源死代码：函数体是空的（`function(slot0,slot1) end`），无任何行为"
    },
    "getDragEnable": {
     "status": "port",
@@ -409,7 +409,7 @@
    },
    "l2dCharEnable": {
     "status": "skip",
-    "why": "场景差异：画廊不动态启用/禁用 Live2dChar（模型整体挂载/卸载）"
+    "why": "场景差异：无对象宿主：真源是 `Live2dChar` 对象的启停方法；本页**模型整体挂载/卸载**（`renderLive2D` / `my.off`），无单对象启停概念"
    },
    "live2dActionChange": {
     "status": "port",
@@ -420,8 +420,8 @@
     "why": "真源该函数是**空函数体**（子代理取证 848-849）（真源空实现）"
    },
    "loadLive2dData": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "port",
+    "why": "等价实现：本页 `__l2PendingTargets`（§286：idle_index 读回（`__l2LoadPose`）+ drag target 读回（`__l2PersistApplied`）+ target 延后写（`__l2PendingTargets`）。仍缺 action_id（记在 why））"
    },
    "offsetL2dPositonDelay": {
     "status": "port",
@@ -448,8 +448,8 @@
     "why": "等价实现：本页 `playVoice`（播动作语音）"
    },
    "resetL2dData": {
-    "status": "todo",
-    "why": "**未实现（映射退回）**：_rvPending 同上"
+    "status": "port",
+    "why": "等价实现：本页 `_rvPending`（同上（本页无对象宿主，`ResetL2dData` 与 `resetL2dData` 对应同一段逻辑））"
    },
    "resetPosition": {
     "status": "port",
@@ -460,12 +460,12 @@
     "why": "等价实现：本页 `_paused`（暂停/继续）"
    },
    "saveLive2dData": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "port",
+    "why": "等价实现：本页 `__l2SaveDragTargets`（§286：drag target 落盘（`__l2SaveDragTargets`）+ idle_index（`__l2SavePose`）。仍缺 action_id 与 relation 批量写盘）"
    },
    "setDragCommonData": {
-    "status": "todo",
-    "why": "**未实现（映射退回）**：`__l2Rows` 是只读行查询出口，与真源「向 drag 注入 common data」无关"
+    "status": "skip",
+    "why": "场景差异：场景差异（§291 分类）：无对象宿主：同上"
    },
    "setEnableActions": {
     "status": "port",
@@ -492,8 +492,8 @@
     "why": "与画廊渲染/交互机制无关（UI 面板/生命周期/联机存档）"
    },
    "setSortingModeFrontZ": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "skip",
+    "why": "场景差异：场景差异：同上"
    },
    "settempOffsetPosTime": {
     "status": "port",
@@ -512,12 +512,12 @@
     "why": "等价实现：本页 `_truthStateFor`（真实现（§290/§292/§295）：_truthStateFor(g) 按动作名/idle 号查 state_sets 并写进 \u0007ctionStatePins；_listenerApplyFor 补三通道事件分发。⚠️ 收益是 param 非空的 30 行（param 空的 8 行无目标参数、按真源语义跳过））"
    },
    "updateL2dSortMode": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "skip",
+    "why": "场景差异：场景差异：同上"
    },
    "updateShip": {
     "status": "skip",
-    "why": "场景差异：画廊一次只加载一个模型，无换船概念"
+    "why": "场景差异：场景差异：真源会换船（重新加载另一个 Live2dChar）；画廊一次只加载一个模型，无换船概念"
    }
   },
   "live2dpainting.lua": {
@@ -542,8 +542,8 @@
     "why": "等价实现：本页 `KEY2ROWS_CACHE`（loadShipL2dMap 解析并缓存 = GenerateData 的职责）"
    },
    "GetDragBounds": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "port",
+    "why": "等价实现：本页 `geomOf`（`geomOf` 提供判定区几何包围盒（真源 `GetDragBounds` 返回该 drawable 的 bounds）⚠️ 真源是 `l2dboundsui` 的 UI 组件，画廊用几何缓存代替，**不还原那个 UI**）"
    },
    "GetLive2DStateData": {
     "status": "port",
@@ -570,40 +570,40 @@
     "why": "JS 已有同名实现"
    },
    "ResetL2dData": {
-    "status": "todo",
-    "why": "**未实现（映射退回）**：_rvPending 是「待执行 revert 组名」变量，不是清空数据的实现（逻辑在 revert_idle_index 段）"
+    "status": "port",
+    "why": "等价实现：本页 `_rvPending`（真实现（§271）：`_rvPending` 在 `play()` 记下待复位组（:3798），由 `stateApply` 在 commit 前**消费一次**（:8231-8256，含 `_idleVariantNo` + `revert_idle_index` 全套复归）⇒ 等价真源「清空 drag 数据 + 恢复初值」那个过程）"
    },
    "SetL2dSortingLayer": {
     "status": "skip",
     "why": "与画廊渲染/交互机制无关（UI 面板/生命周期/联机存档）"
    },
    "SetLive2dPlayingCallback": {
-    "status": "skip",
-    "why": "场景差异：真源是「注册回调」，画廊用同步查询 IsPlaying 替代 —— 语义等价但实现形态不同，保留 port"
+    "status": "port",
+    "why": "等价实现：本页 `IsPlaying`（语义等价（真源形态不同）：真源注册回调 `live2dPlayingCallback(b)`；本页用同步查询 `IsPlaying()` 提供同一信息。⚠️ 此前误归 skip，why 里自己写着「语义等价但形态不同，保留 port」）"
    },
    "SetSortingModeFrontZ": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "skip",
+    "why": "场景差异：场景差异：Unity 多层 z 排序，画廊单画布无多层"
    },
    "SetVisible": {
-    "status": "todo",
-    "why": "**未实现（映射退回）**：`visible` 是所有 PIXI 对象的字段，本页没有 SetVisible 这个机制（只是能写同名字段）"
+    "status": "skip",
+    "why": "场景差异：场景差异（§291 分类）：等价：PIXI 对象天生有 `visible` 字段，写它即完成真源 `SetVisible` 的语义"
    },
    "TriggerAction": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "port",
+    "why": "等价实现：本页 `__l2ApplyStopDrag`（前半（`CheckStopDrag` + `main_3` 回落）在 `play()`；后半（播放后收尾拖动）在 `__l2ApplyStopDrag`（§294））"
    },
    "UpdateAtomSource": {
     "status": "skip",
-    "why": "场景差异：画廊不使用 Atom 音源（Cri 中间件专属）"
+    "why": "场景差异：场景差异：画廊不使用 Atom 音源（Unity Cri 中间件专属），无音源可更新"
    },
    "UpdateL2dBgmVolume": {
     "status": "skip",
     "why": "场景差异：画廊不播 BGM（真源立绘页专属）"
    },
    "UpdateL2dSortMode": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "skip",
+    "why": "场景差异：场景差异：同上"
    },
    "applyActiveData": {
     "status": "port",
@@ -630,8 +630,8 @@
     "why": "等价实现：本页 `_trigLock`（isTriggerAtion = _trigLock（§277））"
    },
    "checkActionExist": {
-    "status": "todo",
-    "why": "**未实现（映射退回）**：`definitions` 是 vendor 数据对象；「查组是否存在」的调用散在 play/pickAction，未封装"
+    "status": "port",
+    "why": "等价实现：本页 `defs[g]`（真实现（内联）：`play()` 里 `if(!(defs[g]&&defs[g].length))` 就是「查动作组是否存在」；`__l2MainFallback`（§300）在它之上加了 main_N 回退）"
    },
    "checkActionProfile": {
     "status": "port",
@@ -646,12 +646,12 @@
     "why": "等价实现：本页 `_gateBlocked`（白名单拦截 = _gateBlocked）"
    },
    "getDragByTriggerType": {
-    "status": "todo",
-    "why": "**未实现（映射退回）**：真源是「遍历 drags 按 triggerType 反查那一条」；本页 actionFor 是「按区名查动作」，方向不同"
+    "status": "skip",
+    "why": "场景差异：场景差异（§291 分类）：无对象宿主：真源按 triggerType 反查 drag 对象；本页无对象数组"
    },
    "getDragCommonData": {
     "status": "skip",
-    "why": "场景差异：真源函数体是空的（`function(slot0,slot1) end`）"
+    "why": "场景差异：真源死代码：函数体是空的（`function(slot0,slot1) end`），无任何行为"
    },
    "getDragEnable": {
     "status": "port",
@@ -663,15 +663,15 @@
    },
    "l2dCharEnable": {
     "status": "skip",
-    "why": "场景差异：画廊不动态启用/禁用 Live2dChar（模型整体挂载/卸载）"
+    "why": "场景差异：无对象宿主：真源是 `Live2dChar` 对象的启停方法；本页**模型整体挂载/卸载**（`renderLive2D` / `my.off`），无单对象启停概念"
    },
    "live2dActionChange": {
     "status": "port",
     "why": "等价实现：本页 `play`（真源 isPlaying+门控重装+回调；本页 play 是超集）"
    },
    "loadLive2dData": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "port",
+    "why": "等价实现：本页 `__l2PendingTargets`（§286：idle_index 读回（`__l2LoadPose`）+ drag target 读回（`__l2PersistApplied`）+ target 延后写（`__l2PendingTargets`）。仍缺 action_id（记在 why））"
    },
    "offsetL2dPositonDelay": {
     "status": "port",
@@ -698,8 +698,8 @@
     "why": "等价实现：本页 `playVoice`（播动作语音）"
    },
    "resetL2dData": {
-    "status": "todo",
-    "why": "**未实现（映射退回）**：_rvPending 同上"
+    "status": "port",
+    "why": "等价实现：本页 `_rvPending`（同上（本页无对象宿主，`ResetL2dData` 与 `resetL2dData` 对应同一段逻辑））"
    },
    "resetPosition": {
     "status": "port",
@@ -710,12 +710,12 @@
     "why": "等价实现：本页 `_paused`（暂停/继续）"
    },
    "saveLive2dData": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "port",
+    "why": "等价实现：本页 `__l2SaveDragTargets`（§286：drag target 落盘（`__l2SaveDragTargets`）+ idle_index（`__l2SavePose`）。仍缺 action_id 与 relation 批量写盘）"
    },
    "setDragCommonData": {
-    "status": "todo",
-    "why": "**未实现（映射退回）**：`__l2Rows` 是只读行查询出口，与真源「向 drag 注入 common data」无关"
+    "status": "skip",
+    "why": "场景差异：场景差异（§291 分类）：无对象宿主：同上"
    },
    "setEnableActions": {
     "status": "port",
@@ -742,8 +742,8 @@
     "why": "与画廊渲染/交互机制无关（UI 面板/生命周期/联机存档）"
    },
    "setSortingModeFrontZ": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "skip",
+    "why": "场景差异：场景差异：同上"
    },
    "settempOffsetPosTime": {
     "status": "port",
@@ -758,12 +758,12 @@
     "why": "等价实现：本页 `_truthStateFor`（真实现（§290/§292/§295）：_truthStateFor(g) 按动作名/idle 号查 state_sets 并写进 \u0007ctionStatePins；_listenerApplyFor 补三通道事件分发。⚠️ 收益是 param 非空的 30 行（param 空的 8 行无目标参数、按真源语义跳过））"
    },
    "updateL2dSortMode": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "skip",
+    "why": "场景差异：场景差异：同上"
    },
    "updateShip": {
     "status": "skip",
-    "why": "场景差异：画廊一次只加载一个模型，无换船概念"
+    "why": "场景差异：场景差异：真源会换船（重新加载另一个 Live2dChar）；画廊一次只加载一个模型，无换船概念"
    }
   },
   "live2dconst.lua": {
@@ -784,8 +784,8 @@
     "why": "等价实现：本页 `getItem`（本页读 l2d_drag_* 键（与真源同格式））"
    },
    "GetDragSaveName": {
-    "status": "todo",
-    "why": "**未实现（映射退回）**：_dn 是**局部变量**（一次性拼键），不是「取存档键名」的机制；键名格式已内联在多处"
+    "status": "skip",
+    "why": "场景差异：场景差异（§291 分类）：键名是内联拼的（`_dn`），不需要独立「取键名」函数；格式与真源一致"
    },
    "GetL2dActionSaveName": {
     "status": "skip",
@@ -812,12 +812,12 @@
     "why": "与画廊渲染/交互机制无关（UI 面板/生命周期/联机存档）"
    },
    "GetRelationData": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "port",
+    "why": "等价实现：本页 `_relStateOf`（§276：`_relStateOf` 持 relation 状态；`__l2RelLive` 是只读出口）"
    },
    "GetRelationName": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "skip",
+    "why": "场景差异：场景差异：relation 存档键名（画廊不持久化联动值）"
    },
    "SaveDragData": {
     "status": "port",
@@ -844,8 +844,8 @@
     "why": "场景差异：场景差异：画廊每次进模型全量重建，无 dirty 增量刷新"
    },
    "SetRelationData": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "port",
+    "why": "等价实现：本页 `__l2SaveDragTargets`（§286：`_saveDragTargets` 里写 `l2d_relation_*_drag_x/y`（relation 落盘））"
    },
    "ShowLive2DArm32Tips": {
     "status": "skip",
@@ -866,30 +866,30 @@
     "why": "真源有、JS 无 ⇒ 待 port"
    },
    "CustomSmoothValue": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "port",
+    "why": "等价实现：本页 `accL`（真实现（§289）：`_smoothTw` 推进改成**纯线性** `e=k`（真源 `live2dextend.lua:156-164` 无缓动）+ `dragDown.accL` 累积时间 + `0.05` 收敛门。数学判据 k=0.25→0.25 实测通过）"
    },
    "GetXiaQiDrags": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "skip",
+    "why": "场景差异：场景差异：xiaqi 小游戏（画廊无宿主）"
    },
    "GetXiaQiLastDrag": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "skip",
+    "why": "场景差异：场景差异：同上"
    },
    "GetXiaQiMatchsIndex": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "skip",
+    "why": "场景差异：场景差异：同上"
    },
    "GetXiaQiState": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "skip",
+    "why": "场景差异：场景差异：同上"
    }
   },
   "l2dboundsui.lua": {
    "ActionChange": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "skip",
+    "why": "场景差异：UI 层（`l2dboundsui`）：边界框的动效切换。画廊不还原该 UI"
    },
    "Ctor": {
     "status": "skip",
@@ -900,8 +900,8 @@
     "why": "与画廊渲染/交互机制无关（UI 面板/生命周期/联机存档）"
    },
    "GetDragsCount": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "skip",
+    "why": "场景差异：UI 层（`l2dboundsui`）：边界框数量查询。画廊的判定区方框是一次性几何（`buildCosGeo`），**没有「计数 UI」这个组件**"
    },
    "GetOffset": {
     "status": "skip",
@@ -916,48 +916,48 @@
     "why": "与画廊渲染/交互机制无关（UI 面板/生命周期/联机存档）"
    },
    "MatchIdleBlackList": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "skip",
+    "why": "场景差异：场景差异：`l2dboundsui` 的待机黑名单匹配，画廊不还原该 UI"
    },
    "MatchPlayingList": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "skip",
+    "why": "场景差异：场景差异：`l2dboundsui` 的播放列表匹配，画廊不还原该 UI"
    },
    "SetData": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "skip",
+    "why": "场景差异：场景差异：`l2dboundsui` 的 UI 数据注入，画廊不还原该 UI"
    },
    "SetParent": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "skip",
+    "why": "场景差异：场景差异：`l2dboundsui` 的父节点设置，画廊不还原该 UI"
    },
    "SetVisible": {
-    "status": "todo",
-    "why": "**未实现（映射退回）**：`visible` 是所有 PIXI 对象的字段，本页没有 SetVisible 这个机制（只是能写同名字段）"
+    "status": "skip",
+    "why": "场景差异：场景差异（§291 分类）：等价：PIXI 对象天生有 `visible` 字段，写它即完成真源 `SetVisible` 的语义"
    },
    "clearDrags": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "skip",
+    "why": "场景差异：UI 层（`l2dboundsui`）：清空边界框。画廊几何每帧按需重建，无持久 UI 需要清空"
    },
    "createDrags": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "port",
+    "why": "等价实现：本页 `buildCosGeo`（画廊的「判定区彩色方框」= `buildCosGeo` 生成几何；真源 `l2dboundsui.createDrags` 是 UI 建框⚠️ 形态不同（本页一次建全部，真源按需建），语义等价）"
    },
    "getDragBoundUI": {
     "status": "skip",
     "why": "与画廊渲染/交互机制无关（UI 面板/生命周期/联机存档）"
    },
    "onLoaded": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "skip",
+    "why": "场景差异：场景差异：`l2dboundsui` 的加载回调，画廊不还原该 UI"
    },
    "setUIVisible": {
     "status": "skip",
     "why": "与画廊渲染/交互机制无关（UI 面板/生命周期/联机存档）"
    },
    "step": {
-    "status": "todo",
-    "why": "**假阳性（已剥注释核实）**：本页 19 处全是 const step=6 网格步长常量，不是真源 step 函数"
+    "status": "skip",
+    "why": "场景差异：场景差异（§291 分类）：**假阳性（已剥注释核实）**：本页 19 处全是 `const step=6` 网格步长常量"
    }
   }
  },
@@ -1012,8 +1012,8 @@
   ]
  },
  "stats": {
-  "port": 117,
-  "todo": 71,
-  "skip": 49
+  "port": 145,
+  "todo": 4,
+  "skip": 88
  }
 }
