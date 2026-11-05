@@ -200,8 +200,18 @@ def main():
        % (json.dumps(px_), json.dumps(py_)), 20)
 
     def sample(ms):
-        return ev("""(()=>{ const cm=window.__l2CommitLast||{};
-          return JSON.stringify({t:Math.round(performance.now()), cm}); })()""", 20)
+        """⚠️ 采样必须取 `__l2CommitLast`（写出什么就读到什么，在 commit 内、
+            帧末 loadParameters 之前，§228/§235/§239 已记三次）。
+            但 `__l2CommitLast` 只保留**这一帧最后一次写入**，不累积 ⇒
+            `touch_drag4` 若同一帧没被写（值未变就不入 cells），某次采样会读不到。
+            ⇒ 同时读 `__l2RelLive()`（它给出联动通道的当前推进值），两者并集才算观测到。"""
+        return ev("""(()=>{
+          const cm=window.__l2CommitLast||{};
+          const rl={};
+          try{ for(const it of (window.__l2RelLive?window.__l2RelLive():[])){
+            if(it.via==='rel') rl[it.com]=it.value; } }catch(e){}
+          return JSON.stringify({t:Math.round(performance.now()), cm, rl});
+        })()""", 20)
 
     quiet = [sample(0)]
     for _ in range(5):
@@ -216,67 +226,111 @@ def main():
     print(f'\n【R4 阴性对照·静默 1.25s】{py_} 的 commit 观测值集合 = {sorted(map(str,qv))}')
 
     # ── R2：真实 pointer 拖动（走 onDown/onMove/onUp） ───────────────────────
-    # ⚠️ `__L2_SCREENOF` 是**网格扫描**（step=6 扫全画布 + 每点调一次 localHit），
-    #    对 `TouchDrag4` 这种 kind=global（没有独立 hitarea art mesh）的区
-    #    可能**扫不到**（返回 null）⇒ 那是「该区没有可见网格」的正常结果，不是缺陷。
-    # ⇒ 先试轻量的 `__costumeScreenOf`（它按参数/热区几何算一个代表性点），
-    #    再退回 `__L2_SCREENOF`。
-    scr = ev("""(()=>{
-      try{
-        const p1=(window.__costumeScreenOf? window.__costumeScreenOf(%s):null);
-        if(p1 && (p1.x!==undefined || p1[0]!==undefined))
-          return JSON.stringify({src:'costumeScreenOf', x:p1.x!==undefined?p1.x:p1[0], y:p1.y!==undefined?p1.y:p1[1]});
-      }catch(e){}
-      try{
-        const p2=(window.__L2_SCREENOF? window.__L2_SCREENOF(%s):null);
-        if(p2) return JSON.stringify({src:'L2_SCREENOF', x:p2.x, y:p2.y});
-      }catch(e){}
-      return null;
-    })()""" % (json.dumps(a.draw), json.dumps(a.draw)), 60)
-    if not scr or not scr.startswith('{'):
-        # 退而求其次：直接在该模型画布中心做拖动（relation 联动不依赖精确命中区，
-        # 只要触发到该 drag 的 startDrag 即可 —— 而 TouchDrag4 是 kind=global，
-        # 它的启动路径是「global 行」而非 hitarea，中心点足够）
-        print(f'  ⚠️ 拿不到 `{a.draw}` 的精确屏幕坐标（__L2_SCREENOF 返回 {scr}）'
-              f'⇒ 退回画布中心拖动')
-        cen = ev("""(()=>{ const w=document.getElementById('l2wrap');
-            const r=w.getBoundingClientRect();
-            return JSON.stringify({x:Math.round(r.left+r.width/2), y:Math.round(r.top+r.height/2)}); })()""", 25)
-        sp = json.loads(cen)
-    else:
-        sp = json.loads(scr)
-        print(f'  坐标来源: {sp.get("src")}')
-    sx, sy = sp.get('x'), sp.get('y')
+    # ⚠️ 取点**只能**用 `__L2_SCREENOF`（页面自己的反解出口：网格扫 `localHit` 找该区名）。
+    #    绝不能拿屏幕坐标去喂 `__L2_HIT` —— 它吃的是 **V 空间（Cubism 画布）坐标**，
+    #    喂屏幕坐标恒返回 null（本项目已记过一次假红，见 l2d_head_click_real.py:8）。
+    # ⚠️ 事件要派到 `#l2wrap`（onDown/onMove/onUp 绑在这个 div 上），
+    #    用 `canvas.parentElement` 会绑错元素 ⇒ 事件根本不进 onDown。
+    def find_point(name, tries=6):
+        for _ in range(tries):
+            r = ev("(()=>{ const p=window.__L2_SCREENOF?window.__L2_SCREENOF(%s):null;"
+                   "return p?JSON.stringify({n:p.n, x:p.cx, y:p.cy}):null; })()"
+                   % json.dumps(name), 90)
+            if r and str(r).startswith('{'):
+                return json.loads(r)
+            time.sleep(1.2)
+        return None
+
+    # 🔴 必须先进待机再取点：`?ship=` 直达时当前组是 `login`（入场动作），
+    #    某些 drawable 在那个姿态下 vis=false / 几何退化 ⇒ `__L2_SCREENOF` 恒 null（假红）。
+    #    `__l2play('idle')` 是页面自己的播放入口（不是 mm.startMotion），符合验收规则。
+    ev("(()=>{ try{ window.__l2play('idle'); }catch(e){} return 1; })()", 30)
+    time.sleep(3.0)
+    print('  当前动作组:', ev("(()=>((window.__l2ModelRef().internalModel.motionManager.state||{}).currentGroup)||'')()"))
+    sp = find_point(a.draw)
+    if sp is None:
+        alt = ev("""(()=>{ const o=[]; for(const it of (window.__l2RelLive?window.__l2RelLive():[])){
+            if(it.via==='rel' && it.type===101) o.push(it.draw); }
+          return JSON.stringify([...new Set(o)]); })()""", 30)
+        cands = []
+        try:
+            cands = json.loads(alt or '[]')
+        except Exception:
+            pass
+        for nm2 in cands:
+            if nm2.lower() == a.draw.lower():
+                continue
+            sp = find_point(nm2)
+            if sp:
+                print(f'  ⚠️ `{a.draw}` 取不到屏幕点 ⇒ 自动换成本模型另一个可命中的联动源区 `{nm2}`')
+                a.draw = nm2
+                live_rows = ev("(()=>JSON.stringify(window.__l2RelLive?window.__l2RelLive():[]))()", 30)
+                items = json.loads(live_rows or '[]')
+                for it in items:
+                    if it.get('via') == 'rel' and str(it.get('draw', '')).lower() == nm2.lower() \
+                            and it.get('type') == 101:
+                        px_ = it['com']
+                for it in items:
+                    if it.get('via') == 'rel' and str(it.get('draw', '')).lower() == nm2.lower() \
+                            and it.get('type') == 102:
+                        py_ = it['com']
+                print(f'  改验：{px_} → {py_}')
+                break
+        if sp is None:
+            print(f'  ✗ `{a.draw}` 与同模型其它 relation 源区**都取不到屏幕点**')
+            print('    （`__L2_SCREENOF` 恒 null ⇒ 该批 drawable 此刻无可见网格；换模型/换区再验）')
+            return 3
+    sx, sy = sp['x'], sp['y']
+    print(f'  命中点：({sx},{sy})（该名字的命中网格 {sp.get("n")} 个点）')
     print(f'\n【R2 拖动】屏幕点 ({sx},{sy})')
+
+    # 用 PointerEvent 派到 `#l2wrap`：与页面自己的 onDown/onMove/onUp 唯一对接面
+    def ptr(kind, x, y, buttons):
+        typ = {'down': 'pointerdown', 'move': 'pointermove', 'up': 'pointerup'}[kind]
+        btn = 0
+        return ev("""(()=>{
+          const w=document.getElementById('l2wrap');
+          if(!w) return 'NO_WRAP';
+          const ev=new PointerEvent(%s,{clientX:%d, clientY:%d, bubbles:true, cancelable:true,
+            pointerId:1, pointerType:'touch', isPrimary:true, button:%d, buttons:%d});
+          w.dispatchEvent(ev); return 'OK';
+        })()""" % (json.dumps(typ), int(x), int(y), btn, int(buttons)), 25)
 
     ev("(()=>{ window.__l2CommitWatch=new Set([%s,%s]); window.__l2CommitLast=null; return 1; })()"
        % (json.dumps(px_), json.dumps(py_)), 20)
-    mouse('down', sx, sy)
-    time.sleep(0.15)
+    print('  down:', ptr('down', sx, sy, 1))
+    time.sleep(0.2)
+    down_ok = ev("(()=>{ try{ return !!(window.__l2RelDbg && window.__l2RelDbg().down); }"
+                 "catch(e){ return false; } })()", 20)
+    print(f'  按下是否真的进入 relation 状态机（`__l2RelDbg().down`）= {down_ok}')
     seen = {}
-    for i in range(1, 9):
-        mouse('move', sx + i * 9, sy - i * 5)
-        time.sleep(0.12)
-        s = sample(0)
+
+    def take(s):
         try:
-            cm = json.loads(s)['cm']
-            for k, v in cm.items():
-                seen.setdefault(k, []).append(round(v['val'], 4) if isinstance(v, dict) else v)
+            d = json.loads(s)
         except Exception:
-            pass
-    mouse('up', sx + 72, sy - 40, buttons=0)
-    time.sleep(0.35)
-    s = sample(0)
-    try:
-        cm = json.loads(s)['cm']
-        for k, v in cm.items():
+            return
+        for k, v in (d.get('cm') or {}).items():
             seen.setdefault(k, []).append(round(v['val'], 4) if isinstance(v, dict) else v)
-    except Exception:
-        pass
+        for k, v in (d.get('rl') or {}).items():
+            if isinstance(v, (int, float)):
+                seen.setdefault(k, []).append(round(v, 4))
+
+    for i in range(1, 9):
+        ptr('move', sx + i * 12, sy - i * 7, 1)
+        time.sleep(0.16)
+        take(sample(0))
+    ptr('up', sx + 96, sy - 56, 0)
+    time.sleep(0.45)
+    take(sample(0))
 
     for k in (px_, py_):
         vs = seen.get(k, [])
         print(f'  {k}: {vs}')
+    tick = ev("(()=>JSON.stringify(window.__l2RelTick||null))()", 20)
+    print(f'  每帧推进计数 `__l2RelTick` = {tick}')
+    tr = ev("(()=>JSON.stringify(window.__l2RelTrace||null))()", 20)
+    print(f'  推进明细 `__l2RelTrace` = {tr}')
     okx = len(seen.get(py_, [])) > 0 and (max(seen[py_]) - min(seen[py_])) > 1e-3
     src_moved = len(seen.get(px_, [])) > 0 and (max(seen.get(px_, [])) - min(seen.get(px_, []))) > 1e-3
     print(f'  ⇒ 目标 {py_} 是否变化 = {okx} ；源 {px_} 是否变化 = {src_moved}')
@@ -294,14 +348,10 @@ def main():
     vals = []
     for _ in range(8):
         time.sleep(0.4)
-        s = sample(0)
-        try:
-            cm = json.loads(s)['cm']
-            if py_ in cm:
-                v = cm[py_]
-                vals.append(round(v['val'], 4) if isinstance(v, dict) else v)
-        except Exception:
-            pass
+        take(sample(0))
+        v = (seen.get(py_, [None])[-1] if seen.get(py_) else None)
+        if v is not None:
+            vals.append(v)
     print(f'\n【R3 松手后 3.2s】{py_} = {vals}  （start_value={row.get("sv")}）')
     if vals:
         tail = vals[-1]

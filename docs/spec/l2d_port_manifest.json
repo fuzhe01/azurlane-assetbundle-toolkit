@@ -126,8 +126,8 @@
     "why": "真源有、JS 无 ⇒ 待 port"
    },
    "isActionTriggerAble": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "port",
+    "why": "JS 已有同名实现"
    },
    "isApplyStopDrag": {
     "status": "todo",
@@ -218,8 +218,8 @@
     "why": "JS 已有同名实现"
    },
    "triggerAction": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "port",
+    "why": "JS 已有同名实现"
    },
    "updateActiveState": {
     "status": "todo",
@@ -1012,8 +1012,8 @@
   ]
  },
  "stats": {
-  "port": 58,
-  "todo": 152,
+  "port": 60,
+  "todo": 150,
   "skip": 27
  }
 }

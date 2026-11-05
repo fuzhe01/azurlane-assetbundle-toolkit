@@ -2437,6 +2437,12 @@ async function renderLive2D(s, sk){
       const lg=lastGroup;
       if(!lg || idleSet.has(lg)) return false;      /* 待机组自身循环，不需要回落 */
       if(_fbFor===lg) return true;                  /* 本动作已回落过：吞掉重复请求（库/看门狗都会再问一次） */
+      /* ★ 2026-11-05：动作播完 ⇒ 释放互斥锁（真源 `setTriggerActionFlag(false)`）。
+         真源在 `:938`（checkReset 到期）、`:1059`（down 分支）、`:1164`（type=10 触发后）
+         三处释放；我们对齐到「本动作生命周期结束」这一个点即可
+         （回落后该区可以再被点，与游戏一致）。
+         ⚠️ 只在 gameMode 生效（`_coolRelease` 内部已判），画廊模式零影响。 */
+      try{ _releaseGroup(lg); }catch(e){}
       captureActionState(lg);                       /* 离开动作前，把它的「明确表态」钉进 pin 表 */
 
       /* ================= 回落目标：**只走游戏数据，零打分零猜测** =================
@@ -2752,28 +2758,126 @@ async function renderLive2D(s, sk){
       if(Array.isArray(rc.idle_on) && rc.idle_on.length && !rc.idle_on.includes(vno)) return true;
       return false;
     };
-    /* ---------- limit_time 冷却（真源 1974 条，2026-11-03）----------
-       语义 = 同一互动区两次触发之间的最短间隔（游戏里防连点刷互动）。
-       🔴 只在**游戏模式**下生效：画廊用户是快速扫览，冷却会表现成「点了没反应」。
-       单位按真源原值（秒）；<=0 或不设视为无冷却。 */
+    /* ---------- 冷却 / 互斥（真源**三件套**，`live2ddrag.lua:1326-1352`）----------
+
+       ## 真源
+       ```lua
+       -- :2  slot1 = 4                        ← **缺省 limitTime = 4 秒**
+       -- :58 slot0.limitTime = slot1.limit_time > 0 and slot1.limit_time or uv1   (=4)
+       triggerAction():                       -- :1326-1331
+           slot0.nextTriggerTime = slot0.limitTime
+           slot0:setTriggerActionFlag(true)   -- isTriggerAtion = true
+       isActionTriggerAble():                 -- :1332-1352
+           if actionTrigger.type == nil then return false end
+           if not actionTrigger or actionTrigger == "" then return false end
+           if slot0.nextTriggerTime - Time.deltaTime >= 0 then
+               slot0.nextTriggerTime = slot0.nextTriggerTime - Time.deltaTime
+               return false                    -- ← ★ 倒计时**在这条**里递减
+           end
+           if slot0.isTriggerAtion then return false end
+           return true
+       setTriggerActionFlag(b): isTriggerAtion = b    -- :1530-1532
+       ```
+       ## 与旧实现（只按「区名 + 秒数」）的差异
+       ```
+       旧：_coolUntil[key] = now + sec        （一次性绝对时间，到点即放行）
+       真：nextTriggerTime **逐帧递减**（只在被查询时减），且另有 `isTriggerAtion` 锁
+       ```
+       **⇒ 真源有两道闸：①冷却倒计时 ②「动作进行中」互斥锁。旧实现只有①。**
+
+       ## ⚠️ 只在**游戏模式**生效（画廊模式零影响）
+       画廊用户是快速扫览，冷却会表现成「点了没反应」⇒ `OPT.gameMode` 为假时全部放行。
+       **这是画廊独有机制的边界，必须守住**（用户明确要求保留画廊更好的机制）。
+
+       ## `limit_time` 缺省 = 4 秒（真源 `slot1 = 4`）
+       1974 条里 `limit_time = 0` 的那些（「未设置」）在真源里**也吃到 4 秒缺省**
+       ——旧实现把 `sec<=0` 当「无冷却」，与真源不一致。
+       ⚠️ 但这条只在游戏模式可见，画廊模式下不影响任何人 ⇒ 低风险。 */
     const _coolUntil=Object.create(null);
+    const _trigLock=Object.create(null);        /* 真源 `isTriggerAtion`（动作进行中互斥） */
+    const L2D_DEFAULT_LIMIT=4;                  /* 真源 `live2ddrag.lua:2  slot1 = 4` */
+    /* 倒计时递减：真源在 `isActionTriggerAble` 里按 `Time.deltaTime` 递减。
+       我们用 `performance.now()` 差值（与 `_pauseNeedsResync` 同源，暂停时不推进）。 */
+    const _coolTick=(k,now)=>{
+      const st=_coolUntil[k];
+      if(!st) return;
+      if(st.next===undefined){ st.next=st.sec; st.at=st.base; }
+      const dt=(now-st.at)/1000;
+      st.at=now;
+      if(dt>0) st.next=Math.max(0, st.next-dt);
+      if(st.next<=0) delete _coolUntil[k];
+    };
     const _coolBlocked=(draw)=>{
       if(!OPT.gameMode) return false;
       const k=sk.key+'|'+String(draw).toLowerCase();
-      const t=_coolUntil[k];
-      return !!(t && performance.now()<t);
+      const now=performance.now();
+      _coolTick(k,now);
+      if(_coolUntil[k]) return true;            /* ① 冷却倒计时未走完 */
+      if(_trigLock[k]) return true;             /* ② 动作进行中互斥（真源 isTriggerAtion） */
+      return false;
     };
     const _coolMark=(draw, sec)=>{
       if(!OPT.gameMode) return;
-      const s=(typeof sec==='number'&&sec>0)?sec:0;
-      if(s<=0) return;
-      _coolUntil[sk.key+'|'+String(draw).toLowerCase()]=performance.now()+s*1000;
+      /* 真源 `limitTime = limit_time > 0 and limit_time or 4` ⇒ **未设置也吃 4 秒缺省** */
+      const s=(typeof sec==='number'&&sec>0)?sec:L2D_DEFAULT_LIMIT;
+      const k=sk.key+'|'+String(draw).toLowerCase();
+      _coolUntil[k]={sec:s, next:s, at:performance.now()};
+      _trigLock[k]=true;                        /* `setTriggerActionFlag(true)` */
+    };
+    /* 动作播完释放互斥锁（真源 `setTriggerActionFlag(false)` 的调用点：
+       `:1059` down 分支、`:1164` type=10 触发后、`:938` checkReset 到期）。
+       我们挂在「回落完成」处（`_fallbackOnce` 里调一次）。 */
+    /* 动作播完释放互斥锁（真源 `setTriggerActionFlag(false)` 的调用点：
+       `:1059` down 分支、`:1164` type=10 触发后、`:938` checkReset 到期）。
+       我们挂在「回落完成」处（`_fallbackOnce` 里调一次）。 */
+    const _coolRelease=(draw)=>{
+      if(!OPT.gameMode) return;
+      if(!draw) return;
+      delete _trigLock[sk.key+'|'+String(draw).toLowerCase()];
+    };
+    /* 按**动作组名**反查驱动它的区名（释放锁用）。
+       真源的锁挂在 drag 对象上（每个 drag 一个 `isTriggerAtion`），
+       我们的锁按「区名」索引 ⇒ 回落后要知道该动作组由哪些区触发。
+       ⚠️ 一个动作组可能被多个区驱动（48 组有此情况），锁的语义是
+          「该区在动作进行中不可再触发」⇒ 回落时**全部释放**（保守且等价）。 */
+    const _drawsOfGroup=(g)=>{
+      try{
+        const want=String(g||'');
+        if(!want) return [];
+        const out=[];
+        const rows=(KEY2ROWS_CACHE[sk.key])||[];
+        for(const r of rows){
+          if(!r) continue;
+          const a=r.action;
+          const hit = Array.isArray(a)? a.includes(want) : (String(a||'')===want);
+          if(hit && r.draw) out.push(String(r.draw));
+        }
+        if(!out.length){
+          const mm2=want.match(/^(?:touch_)?drag(\d+)/i);
+          if(mm2) out.push('TouchDrag'+mm2[1]);
+        }
+        return out;
+      }catch(e){ return []; }
+    };
+    const _releaseGroup=(g)=>{
+      try{ for(const d of _drawsOfGroup(g)) _coolRelease(d); }catch(e){}
     };
     /* ignore_react=1 表示「不触发反应」。画廊模式下不抑制（浏览时要能看到反应）；
        游戏模式下按真源抑制。 */
     const _ignoreReact=(rec)=>!!(OPT.gameMode && rec && rec.ignore_react);
     /* 验收出口：闭包内函数探针读不到（同 §187 的教训），必须显式挂 window */
     try{ window.__l2CoolBlocked=_coolBlocked; window.__l2CoolMark=_coolMark;
+         window.__l2CoolRelease=_coolRelease;
+         window.__l2CoolDbg=()=>({until:Object.keys(_coolUntil), lock:Object.keys(_trigLock),
+                                  def:L2D_DEFAULT_LIMIT, gameMode:!!OPT.gameMode});
+         /* 🔴 2026-11-05 补 `OPT` 出口：`let OPT` 是**闭包变量**，探针写 `window.OPT` 是
+            `undefined` ⇒ 无法切换 gameMode ⇒ 冷却永远测不到「游戏模式」那一侧
+            ⇒ 实测报 `Cannot set properties of undefined (setting 'gameMode')`。
+            ⚠️ 这里提供**读写两种能力**：读 `__l2Opt()` 拿当前值，写 `__l2SetOpt(k,v)`。
+               这对验收是必需（gameMode 是「画廊模式 vs 游戏模式」两套行为的唯一开关），
+               但不是产品路径 —— 产品里由 UI 复选框写 `OPT`。 */
+         window.__l2Opt=()=>({...OPT});
+         window.__l2SetOpt=(k,v)=>{ try{ OPT[k]=v; return true; }catch(e){ return false; } };
          window.__l2IgnoreReact=_ignoreReact; }catch(e){}
     /* 验收出口（只读）：报告状态机门控 */
     try{
@@ -6416,6 +6520,7 @@ async function renderLive2D(s, sk){
        实测 `wuzang_3/TouchDrag2` 就是两行、指向两组不同参数，用字符串键会互相覆盖。 */
     const _relStates=new WeakMap();
     let _relRowsCache=null;               /* {key, rows} —— 切模型即失效 */
+    let _relLastT=0;                      /* 上一帧 `stateApply` 的时间戳（一阶低通的 dt 基准） */
     const _relRowsOf=()=>{
       try{
         if(_relRowsCache && _relRowsCache.key===sk.key) return _relRowsCache.rows;
@@ -7143,6 +7248,8 @@ async function renderLive2D(s, sk){
          这与 104 的「待机号 + 计时器」不同，别把两者混成一套。 */
       try{
         const _rows=_relRowsOf();
+        try{ window.__l2RelTick={n:(window.__l2RelTick?window.__l2RelTick.n:0)+1,
+              rows:_rows.length, xy:_rows.filter(r=>r.relation&&r.relation.xy).length}; }catch(e){}
         if(_rows.length){
           const _now=performance.now();
           const _dt0=_relLastT? Math.min(0.1,( _now-_relLastT)/1000) : 1/60;
@@ -7151,6 +7258,8 @@ async function renderLive2D(s, sk){
             const rel=r.relation;
             if(!rel || !rel.xy) continue;         /* 103/104 由既有通道处理，这里不重复写 */
             const st=_relStateOf(r);
+            try{ window.__l2RelStep={draw:r.draw, offX:st.offX, offY:st.offY,
+                  revAt:st.revAt, now:_now}; }catch(e){}
             /* 回弹到期（真源 `checkReset` 的「延迟到 ⇒ 回 startValue」分支）：
                `offsetDrag*=startValue`（`:944-951` 的等价，仅拖拽型项）。 */
             if(st.revAt!==null && _now>=st.revAt){
@@ -7164,6 +7273,9 @@ async function renderLive2D(s, sk){
             const k=1-Math.exp(-_dt0/tau);        /* 一阶指数低通 ≈ SmoothDamp */
             /* ---- X 轴（type 101）---- */
             const tx=_relFix(_relRawTarget(st,r,'x'), r);
+            try{ window.__l2RelTrace={dt:_dt0, tau:tau, tx:tx, vx:st.vx, vy:st.vy,
+                  offX:st.offX, offY:st.offY, tgtX:st.tgtX, draw:r.draw,
+                  smMs:smMs, revAt:st.revAt, now:_now}; }catch(e){}
             const pidX=rel.xy.x;
             if(pidX && !_REL_SKIP.has(pidX)){
               /* 真源 `:889-890`：`|fix(raw) - (value or startValue)| <= 0.01 ⇒ 直接吸附` */
@@ -7181,7 +7293,8 @@ async function renderLive2D(s, sk){
             }
           }
         }
-      }catch(e){}
+      }catch(e){ try{ window.__l2RelErr=(window.__l2RelErr||[])
+        .concat([String(e&&e.stack||e).slice(0,200)]).slice(-6); }catch(e2){} }
       paramExec.commit(core);
       /* ★ 窗口内采样：commit 之后、model.update() 之前（外部读不到这个值，
          因为帧末 loadParameters() 会复原 —— 见 §228/§235 记录的同类陷阱）。 */

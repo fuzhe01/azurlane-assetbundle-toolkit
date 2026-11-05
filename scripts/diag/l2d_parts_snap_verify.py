@@ -87,8 +87,8 @@ def main():
             while time.time() < end:
                 try:
                     m = json.loads(ws.recv())
-                except Exception:
-                    return {'err': 'recv'}
+                except Exception as _e:
+                    return {'err': 'recv:' + type(_e).__name__ + ':' + str(_e)[:120]}
                 if m.get('id') == _id[0]:
                     r = m.get('result', {})
                     if 'exceptionDetails' in r:
@@ -208,22 +208,54 @@ def main():
             }
           }
           if(!pt) return JSON.stringify({skip:'扫不到 '+row.draw+' 的可点屏幕点', group:usedGroup});
+          /* ⚠️ 还有第二道门：`ignore_action=1`（这 7 行全是 1）+ `_inActionNow=true`
+             ⇒ 产品**故意不建 dragDown**（真源 `startDrag` 里 `if ignoreAction and l2dIsPlaying then return`）。
+             而 `_inActionNow` 判的是 `currentGroup` 是否在待机组 —— 本页 `idleSet` 实测只有
+             `['idle']`，所以「播 idle1」也算「在播动作」⇒ 被门控拦下。
+             这不改产品（那是已验收的 92.5% 覆盖门控），只是把动作**跑完**：
+             `state.complete()` 后 `currentGroup` 清空 ⇒ `_inActionNow=false`，而 drawable 仍然可见
+             （实测 vis=true、`__L2_HIT` 仍判给该区）。 */
+          try{ const st=im.motionManager.state; if(st && st.complete) st.complete(); }catch(e){}
+          await t(300);
+          if(!scanPt()) return JSON.stringify({skip:'跑完动作后该区又不可点了'});
           const scr={cx:Math.round(pt.x), cy:Math.round(pt.y), n:1};
 
-          /* 一次拖动：pointerdown 在判定点上 → 一串 pointermove → 抬起来不抬（吸附在移动中生效，
-             抬起只影响回弹；这里不需要抬起就能读到吸附结果） */
+          /* 一次拖动：pointerdown 在判定点上 → 一串 pointermove，走的是**产品自己的**
+             `wrap pointerdown` → `window pointermove` 事件链（不直调任何内部函数）。 */
           const doDrag=async(targetRaw)=>{
             const base=+core.getParameterValueById(row.param);
             const startY=scr.cy;
+            /* 打桩记录产品对**该参数**的写入序列（探针侧打桩，不碰产品代码）。
+               判据需要它来区分「drag 根本没生效」与「生效了但没吸附」。 */
+            const writes=[];
+            const orig=core.setParameterValueById.bind(core);
+            core.setParameterValueById=function(id,v){
+              if(writes.length<400) writes.push(String(id)+'='+(+v).toFixed(4));
+              return orig(id,v);
+            };
             wrap.dispatchEvent(new PointerEvent('pointerdown',
               {bubbles:true,cancelable:true,pointerId:31,clientX:scr.cx,clientY:startY,button:0}));
             await t(40);
-            /* 位移→值：真源/本页 `raw = base + 位移 / off0`，位移轴由 drag_direct / dragAxis 决定。
-               这里按**产品自己**的规则算（同 index.html drag 分支），只是用来挑选手势，
-               判据仍只看 `__l2PartSnap()` 与 core 读回值。 */
+            /* 🔴 起点必须**在 pointerdown 之后**再读一次（产品的 `dragDown.base` 就是按下那一刻
+               的 `getParameterValueById`）。上一版用的是按下**之前**读的值 —— 实测差 1.0
+               （动作还在推进参数，按下前的 0 到按下后已变成 -1），于是「往下拖 -0.5」
+               算成了「从 0 拖到 -0.5」= 超程夹到范围下界，写出去恒 -1，一条吸附都触发不了。
+               ⚠️ 判据本身只依赖 `__l2PartSnap()`（产品账本），不依赖 core 读回值（动作会把
+                  参数再拉走），core 值只作辅助显示。 */
+            const baseNow=+core.getParameterValueById(row.param);
+            /* 门控诊断（在**产品 onDown 跑完之后**读）：
+               `__l2IgnoreProbe` 只在「onDown 走到了 drag 分支」时才被装上 ⇒ 它的存在就是
+               「dragDown 这一步真的执行了」的判据。 */
+            const downGate={
+              probe: (typeof window.__l2IgnoreProbe),
+              cur: (im.motionManager.state||{}).currentGroup||null,
+              hitNow: (window.__L2_HIT?window.__L2_HIT(cvs.cx, cvs.cy):null)
+            };
+            /* 位移→值：`raw = base + 位移 / off0`，位移轴由 drag_direct / dragAxis 决定
+               （与产品 drag 分支同一规则，仅用于挑手势）。 */
             const axisY=(row.drag_direct===2)||(!row.drag_direct||row.drag_direct===0)
                                                     && (row.dragAxis==='y');
-            const needOff=(targetRaw-base)*off0;
+            const needOff=(targetRaw-baseNow)*off0;
             /* 分 12 步逼近目标（阻尼是「每收到一次 move 才推进一次」的一阶低通） */
             for(let i=1;i<=12;i++){
               const yy=startY+(needOff*i/12)*(axisY?1:0);
@@ -246,24 +278,42 @@ def main():
             window.dispatchEvent(new PointerEvent('pointerup',
               {bubbles:true,cancelable:true,pointerId:31,clientX:scr.cx,clientY:startY,button:0}));
             await t(250);
-            return val;
+            core.setParameterValueById=orig;
+            return {val, writes, base, baseNow, downGate};
           };
 
           const res={draw:row.draw, param:row.param, seq, off0,
-                     axisY:(row.dragAxis==='y'), tier:target, mid, farMid};
+                     axisY:(row.dragAxis==='y'), tier:target, mid, farMid, usedGroup};
+          /* 门控诊断：这一下 pointerdown 到底有没有建 dragDown。
+             `ignore_probe` 是产品自己的判据出口（`_inActionNow` + `ignore_action`），
+             `idle_set` 证明「正在播的组算不算待机组」。 */
+          try{
+            res.ignore_probe = window.__l2IgnoreProbe ? window.__l2IgnoreProbe(row.draw) : 'no-probe';
+            res.idle_set = window.__l2IdleSet ? window.__l2IdleSet() : 'no-probe';
+            res.hit_at_pt = window.__L2_HIT ? window.__L2_HIT(cvs.cx, cvs.cy) : 'no-probe';
+            /* 产品 `onDown` 用的是 `localHit(clientX,clientY)`（屏幕坐标 → 区名），
+               与 `__L2_HIT`（V 空间）不是同一个入口。必须核对它在这个屏幕点上返回什么。 */
+            res.local_hit = window.__l2LocalHitAll ? window.__l2LocalHitAll(scr.cx, scr.cy) : 'no-probe';
+            res.action_for = window.__l2ActionFor ? window.__l2ActionFor(row.draw) : 'no-probe';
+          }catch(e){ res.probeErr=String(e&&e.message||e); }
 
           /* ① 拖到档位附近（±0.05 内） */
           if(window.__l2PartSnapClear) window.__l2PartSnapClear();
-          let v1=await doDrag(target);
+          const d1=await doDrag(target);
           res.snapNear=window.__l2PartSnap?window.__l2PartSnap():null;
-          res.valNear=+v1.toFixed(4);
+          res.valNear=+d1.val.toFixed(4);
+          res.writesNear=d1.writes.slice(-8);
+          res.baseNear=+d1.baseNow.toFixed(4);
+          res.gateNear=d1.downGate;
           res.nearHitTier = Math.abs(res.valNear-target)<1e-6;
 
           /* ② 拖到两档之间（离两个档都 > 0.05）⇒ 不该吸附，值保持连续 */
           if(window.__l2PartSnapClear) window.__l2PartSnapClear();
-          let v2=await doDrag(farMid);
+          const d2=await doDrag(farMid);
           res.snapFar=window.__l2PartSnap?window.__l2PartSnap():null;
-          res.valFar=+v2.toFixed(4);
+          res.valFar=+d2.val.toFixed(4);
+          res.writesFar=d2.writes.slice(-8);
+          res.baseFar=+d2.baseNow.toFixed(4);
           res.midTarget=+farMid.toFixed(4);
           res.nearMid = Math.abs(res.valFar-farMid)<0.06;
 

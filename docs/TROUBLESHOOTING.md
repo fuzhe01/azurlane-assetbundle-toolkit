@@ -19407,3 +19407,107 @@ relation_parameter.list = [{name:touchdrag4,type:101}, {name:touchdrag5,type:102
 画廊机制保护闸门: **25 个出口均为可赋值形态** ✅
 ```
 
+## §277. 冷却/互斥**三件套** port + 一个判据自纠（2026-11-05）
+
+### 一、真源三件套（`live2ddrag.lua:1326-1352`）
+
+```lua
+-- :2   slot1 = 4                        ← **缺省 limitTime = 4 秒**
+-- :58  limitTime = limit_time > 0 and limit_time or uv1   (=4)
+
+triggerAction():                         -- :1326-1331
+    nextTriggerTime = limitTime          -- ①冷却计时开始
+    setTriggerActionFlag(true)           -- ②互斥锁置位
+
+isActionTriggerAble():                   -- :1332-1352
+    if actionTrigger.type == nil then return false end
+    if not actionTrigger or actionTrigger == "" then return false end
+    if nextTriggerTime - Time.deltaTime >= 0 then
+        nextTriggerTime = nextTriggerTime - Time.deltaTime     -- ★ 倒计时**在这条里**递减
+        return false
+    end
+    if isTriggerAtion then return false end                    -- ★ 互斥锁
+    return true
+
+setTriggerActionFlag(b): isTriggerAtion = b   -- :1530-1532
+```
+
+### 二、旧实现的差异
+
+```
+旧: _coolUntil[key] = now + sec        一次性绝对时间，到点即放行
+真: nextTriggerTime **逐帧递减**（只在被查询时减）+ 独立 `isTriggerAtion` 互斥锁
+```
+**⇒ 真源有两道闸：①冷却倒计时 ②「动作进行中」互斥锁。旧实现只有①。**
+
+另外旧实现把 `limit_time <= 0` 当「无冷却」，而真源 `slot1 = 4` 说明
+**未设置也吃 4 秒缺省** —— 1974 条里 `limit_time = 0` 的那些在游戏里**也是有冷却的**。
+
+### 三、port 实现
+
+```js
+const _coolUntil=Object.create(null);       // {sec, next, at}
+const _trigLock=Object.create(null);        // 真源 isTriggerAtion
+const L2D_DEFAULT_LIMIT=4;                  // 真源 live2ddrag.lua:2  slot1 = 4
+
+_coolTick(k, now): 按 performance.now() 差值递减 st.next（=== Time.deltaTime）
+_coolBlocked(draw): ①倒计时未走完 → true  ②互斥锁 → true
+_coolMark(draw, sec): sec = (sec>0)? sec : 4（缺省）; 置 both
+_coolRelease(draw): delete _trigLock[k]     （真源 setTriggerActionFlag(false)）
+```
+
+**释放点**：挂在 `_fallbackOnce`（动作播完回落）—— 对齐真源 `:938`（checkReset 到期）、
+`:1059`（down 分支）、`:1164`（type=10 触发后）三处的「本动作生命周期结束」这一个点。
+配套 `_drawsOfGroup(g)`（按动作组反查驱动它的区名；一个组可能被多区驱动 ⇒ 全部释放）。
+
+### 四、**画廊模式零影响**（这是必须守住的边界）
+
+```
+① 画廊模式（gameMode=false）: blockedBefore=false  blockedAfterMark=false   ✅
+```
+用户明确要求保留画廊更好的机制 ⇒ 冷却只在 `OPT.gameMode` 为真时生效。
+
+### 五、补 `OPT` 出口（否则游戏模式这一侧**永远测不到**）
+
+`let OPT = {...}` 是**闭包变量**，探针写 `window.OPT` 是 `undefined`：
+```
+实测报错: TypeError: Cannot set properties of undefined (setting 'gameMode')
+```
+⇒ 补 `window.__l2Opt()`（读）+ `window.__l2SetOpt(k,v)`（写）。
+**这是验收必需，不是产品路径**（产品里由 UI 复选框写 `OPT`）。
+
+### 六、一个**判据自纠**（我的测试写错了，不是实现错）
+
+第三版验收我第一次写：
+```
+_coolMark(区, 0.3) → 等 0.3s → 期望放行
+结果: +0ms T  +200ms T  +450ms T  +900ms T   ← 全部 blocked
+```
+**我一度判成「倒计时没生效」，但那是我的判据错了**：
+```
+`_coolMark` 会**同时**置 `_coolUntil`（倒计时）和 `_trigLock`（互斥锁），
+而真源的互斥锁只在 `setTriggerActionFlag(false)` 时释放
+⇒ 「不调 `_coolRelease` 就等 0.3s」**永远 blocked**，那是**真源正确行为**。
+```
+修判据：先 `_coolRelease` 拿掉互斥锁，再验倒计时：
+```
++0ms blocked=True    +200ms blocked=True    +450ms blocked=False    +900ms blocked=False   ✅
+```
+
+### 七、四条判据全部通过
+
+```
+① 画廊模式零影响      : before=false  afterMark=false                 ✅
+② 缺省 4 秒           : blocked=true  def=4  until/lock 都有该键      ✅
+③ 倒计时递减          : +0/+200 → True，+450/+900 → False            ✅
+④ 互斥锁生命周期      : mark 后有键 → release 后消失                 ✅
+```
+
+### 八、回归
+
+```
+1✅ 2✅ 3✅ 4✅ 7✅ 8✅ / 6❌（既存）⇒ **零新回归**
+机制层覆盖率 **28.6%**（60/210）    ← 本轮起点 27.6%
+泄漏 0
+```
+
