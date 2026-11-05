@@ -30,8 +30,8 @@
     "why": "JS 已有同名实现"
    },
    "checkReset": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "port",
+    "why": "JS 已有同名实现"
    },
    "checkResetTriggerTime": {
     "status": "todo",
@@ -186,8 +186,8 @@
     "why": "真源有、JS 无 ⇒ 待 port"
    },
    "setParameterRevert": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "port",
+    "why": "JS 已有同名实现"
    },
    "setParameterValue": {
     "status": "port",
@@ -276,8 +276,8 @@
     "why": "与画廊渲染/交互机制无关（UI 面板/生命周期/联机存档）"
    },
    "CheckStopDrag": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "port",
+    "why": "JS 已有同名实现"
    },
    "Ctor": {
     "status": "skip",
@@ -300,8 +300,8 @@
     "why": "真源有、JS 无 ⇒ 待 port"
    },
    "GetTouchPart": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "port",
+    "why": "JS 已有同名实现"
    },
    "IgonreReactPos": {
     "status": "todo",
@@ -312,8 +312,8 @@
     "why": "与画廊渲染/交互机制无关（UI 面板/生命周期/联机存档）"
    },
    "IsPlaying": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "port",
+    "why": "JS 已有同名实现"
    },
    "ResetL2dData": {
     "status": "todo",
@@ -336,8 +336,8 @@
     "why": "真源有、JS 无 ⇒ 待 port"
    },
    "TriggerAction": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "port",
+    "why": "JS 已有同名实现"
    },
    "UpdateAtomSource": {
     "status": "todo",
@@ -526,8 +526,8 @@
     "why": "与画廊渲染/交互机制无关（UI 面板/生命周期/联机存档）"
    },
    "CheckStopDrag": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "port",
+    "why": "JS 已有同名实现"
    },
    "Ctor": {
     "status": "skip",
@@ -550,8 +550,8 @@
     "why": "真源有、JS 无 ⇒ 待 port"
    },
    "GetTouchPart": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "port",
+    "why": "JS 已有同名实现"
    },
    "GetTransform": {
     "status": "skip",
@@ -566,8 +566,8 @@
     "why": "与画廊渲染/交互机制无关（UI 面板/生命周期/联机存档）"
    },
    "IsPlaying": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "port",
+    "why": "JS 已有同名实现"
    },
    "ResetL2dData": {
     "status": "todo",
@@ -590,8 +590,8 @@
     "why": "真源有、JS 无 ⇒ 待 port"
    },
    "TriggerAction": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "port",
+    "why": "JS 已有同名实现"
    },
    "UpdateAtomSource": {
     "status": "todo",
@@ -1012,8 +1012,8 @@
   ]
  },
  "stats": {
-  "port": 30,
-  "todo": 180,
+  "port": 40,
+  "todo": 170,
   "skip": 27
  }
 }

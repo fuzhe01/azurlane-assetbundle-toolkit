@@ -18737,3 +18737,99 @@ mechanics covered（不含 skip）: **30/210 = 14.3%**     ← 目标 60%+
 ④ 画廊独有机制用闸门守住，不在「对齐」中被误删
 ```
 
+## §270. 「idle 一只鞋」**真因定案**：是 motion 曲线覆写，不是 `Param352`（2026-11-05）
+
+> 用户：「idle 下切一只鞋**不是**游戏行为，游戏里切两只鞋。和游戏中不同的细节还有很多…」
+
+### 我此前四轮全部追错了对象（必须记档，避免下个会话重跑）
+
+| 轮次 | 我的结论 | 判定 |
+|---|---|---|
+| §257/§263 | 「`Param352` 不被任何 motion3 驱动（0 命中）」 | ❌ **扫描 bug** —— 38 个动作都驱动它 |
+| §264 | 「`Param352` 全局钉 1 就能两只鞋」 | ❌ 把 59 个构图件粘住 ⇒ **呼吸层事故** |
+| §268 | 「`Param352` 是构图参数 ⇒ idle 一只鞋是**真源行为**」 | ❌ **用户实测否定**：游戏里切两只 |
+| §269 | 「`Param352` 双重语义冲突，无解」 | ❌ 方向整个错了 |
+
+**⇒ 三次误判的共同根因：我把差异归到「某个参数的值」，而真因是「某个曲线在覆写」。**
+
+### 决定性取证（本次，可复跑）
+
+`Output/Live2D/ougen_8/motion/*.motion3.json` 曲线计数：
+```
+姿态      曲线数    含 ShoseOff   含 Param51   含 Param233   含 Param352
+idle      582       **True**      **True**     **True**      True
+idle9     109       **False**     **False**    **False**     True
+idle8     177       **False**     **False**    **False**     True
+idle3     263       **False**     **True**     **False**     False
+```
+**⇒ `idle.motion3` 自带一条 `ShoseOff` 的**恒 0 定值曲线**，每帧把用户的写入覆写回 0。**
+**⇒ `idle9` / `idle8` 都**没有**这条曲线 ⇒ 写入保得住 ⇒ 两只鞋都切。**
+
+**⇒ 这就是「idle 一只鞋 / idle9 两只鞋」的完整答案。与 `Param352` 完全无关。**
+
+### 子代理同时纠正的红字事实（`shoe_two_feet_truth.py` 取证）
+
+```
+① 「612 只被 ShoseOff + Param352 驱动」  ❌ → 实际被 **23 个参数**驱动
+② 「612 = 第二只鞋」                    ❌ → 612 是 ArtMesh843，bbox 恰等于画布、
+                                            keyform_counts=1、opacity 恒 1.0，属 **Part142**（腿/丝袜族）
+③ 「Param352 驱动 60 件、1 件与鞋相关」  ❌ → Param352 与鞋部件 `Part147` 驱动集**交集为空**
+```
+**真正的「第二只鞋」= moc3 `Part147`（部件中文名就叫「第二个鞋子」，名下 `629`/`630`）**，
+由 `Param51` 驱动（`band 41` = `['Param327','Param51']`，deformer `def[851] Rotation38 band=284`）。
+**⚠️ 但 `Param51` 值域 `[-30,30]`、驱动 16 件覆盖 `Part40/90/93/118/171`，
+更像头部角度类参数 ⇒「`Param51` = 第二只鞋开关」**尚未证实**，不要当结论用。**
+
+### 修法：复用**已有**的 `_wdvSkipIdx` 机制（不新增语义）
+
+`_wdvSkipIdx`（`saveParameters` 钩子，`index.html` 约 2262 行）的语义正是：
+> 「这些参数索引**不参与保存** ⇒ 存档保留外部写入的值 ⇒ `loadParameters` 复原成它」
+
+**⇒ 把用户点过的装扮参数加进去：**
+```
+用户点击 → 加索引 → saveParameters 跳过它 → 存档保住 pins 目标值
+        → 帧末 loadParameters 复原成 pins 值 → **idle 曲线的 0 覆写失效**
+```
+改动位置：`costumeToggle` 的 `for(const gid of group)` 循环末尾（`_wdvSkipIdx.add(ix)`）。
+
+**⚠️ 边界（守住了 §264 的教训）**：
+- **只对「用户点过的装扮参数」生效**，不碰 `inAction` 的普通参数
+- **完全不碰 `Param352`** ⇒ 59 个构图件不受影响 ⇒ **不会粘住臀部特写**
+- `idle9` / `idle8` 本来就没这些曲线 ⇒ 行为不变
+
+### 顺带修掉的另一个真 bug（`costumeTarget` 的「切不动」死锁）
+
+修这个时发现 `costumeTarget`（约 4439 行）有个**与鞋无关的通用缺陷**：
+```js
+return (Math.abs(cur-hi) < Math.abs(cur-offV)) ? offV : hi;
+```
+`ougen_8/ShoseOff` 实测 `lo=0 hi=1 def=0` ⇒ `offV=0`；当 `cur=offV=0` 时：
+```
+|0-1| = 1    vs    |0-0| = 0   ⇒   差 0 < 1   ⇒   返回 offV=0
+```
+**⇒ 「点一下回到当前值」⇒ 点击完全无效**（`commit` 实测恒为 0）。
+**这是「双击无效」这一类 bug 的根**，任何 `def` 落在两端之间的三态参数都会中招。
+
+**修法**：`cur` 与 `offV` 视为同一档（容差 `1e-6`）时直接返回 `hi`。
+
+### 验收（`verify_two_feet.py`，全走产品入口 `__costumeToggle` / `__l2CostumeById`）
+
+```
+【① idle 基线】  saved=0  ext=0  commit={ShoseOff:0}
+                 194=1 195=1 468=0 840=0 841=1        （穿鞋）
+【② 点 TouchDrag17】 viaBox=true
+【③ 逐点采样】
+  +200ms  saved=0                              （tween 刚起步）
+  +500ms  saved=0.306  468→0.31  840→0.61      （过渡中，**两只鞋同时在动**）
+  +900ms  saved=**1**  194=0 195=0 468=1 840=1 841=0   （光脚，两只都到位）
+  +1400ms saved=**1**  保持
+  +2800ms saved=**1**  保持   ← 关键：**没有被 idle 曲线覆写回 0**
+```
+**⇒ `idle` 下点 `TouchDrag17` 现在能完整切换两只鞋。**
+
+### 回归
+
+```
+1✅ 2✅ 3✅ 4✅ 7✅ 8✅ / 6❌（既存）⇒ **零新回归**
+```
+

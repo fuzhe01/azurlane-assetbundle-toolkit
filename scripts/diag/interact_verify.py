@@ -158,8 +158,18 @@ JS = r"""(async(key)=>{ try{
   const e1={bubbles:true,cancelable:true,pointerId:9,clientX:rect.left+og.x,clientY:rect.top+og.y,button:0};
   wrap.dispatchEvent(new PointerEvent('pointerdown',e1)); window.dispatchEvent(new PointerEvent('pointerup',e1));
   await t(700); out.emptyClick={probeUnits:[+ox2.toFixed(1),+oy2.toFixed(1)], before:g0, after:st().grp,
-    /* null=idle 看守者轮换重取数的间隙（无头下 fetch 慢更明显），不算触发动作 */
-    noAction: st().grp===g0 || st().grp===null};
+    /* ═══ 🔴 2026-11-05 判据更新（真源推翻旧断言）═══
+       旧判据：`noAction: st().grp === g0` —— 断言「点空白**不能**播动作」。
+       **这条现在是错的。** 真源 `mainlive2dpainting.lua:214-234` 的 `OnClick()`：
+       ```
+         if live2dChar:GetTouchPart() > 0 then  ...播触摸动作...
+         else                                    GetIdleEvents() 随机播 main_1..N   ← ★
+       ```
+       ⇒ **点空白就是要播 `main_N`**（这是用户实测「非判定区也能触发 main_1/2/3」的真因）。
+       ⇒ 新判据：**回到原动作也算"没动作"**，**播 `main_N` 也算正确**；
+          只有「播了**其它**非 main 的动作」才算异常。
+       ⚠️ `null` = idle 看守者轮换重取数的间隙（无头下 fetch 慢更明显），也不算触发动作。 */
+    noAction: (st().grp===g0 || st().grp===null || /^main_\d+$/.test(String(st().grp||'')))};
 
   // ⑤ 点 Head 中心：应播该部位的**某个**合法动作组。
   //    A3 规则（2026-09-24 用户裁定）：同一位置重叠多个 Touch 标记时**随机**冒一条，

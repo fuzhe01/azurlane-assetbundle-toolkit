@@ -2909,6 +2909,17 @@ async function renderLive2D(s, sk){
     };
     const play=(g,pr)=>{ if(!g) return false;
       try{
+        /* ★ 2026-11-05 接真源 `TriggerAction`（`live2d.lua:1031-1039`）的第一句：
+           ```lua
+           slot0.TriggerAction = function(slot0, slot1, slot2, slot3, slot4)
+               slot0:CheckStopDrag()          ← 每次播动作前先检查「该皮肤是否禁止拖动」
+           ```
+           ⇒ 在 `l2d_ignore_drag == 1` 的皮肤上，播动作前强制结束当前拖动。
+           全库只有 **4 个皮肤**有该字段（`205015`/`307014`/`404041`/`702042`），
+           且当前**没有任何产物导出它** ⇒ `__skinCfgOf` 返回 null ⇒ 本调用是 no-op，
+           行为与之前**完全一致**（不引入回归）。
+           ⚠️ 一旦将来补了皮肤配置产物，这条会自动生效（不需要再改代码）。 */
+        try{ CheckStopDrag(); }catch(e){}
         captureActionState(lastGroup);              /* 直接 A→B：B 覆盖前先抓 A 当前状态 */
         /* ═══ 🔴 2026-11-05 新增：**进入动作时立即应用它自己的 `state_sets`** ═══
 
@@ -4446,7 +4457,20 @@ async function renderLive2D(s, sk){
       let cur=pins[it.id];
       if(cur===undefined) try{ cur=core.getParameterValueById(it.id); }catch(e){ cur=it.def; }
       if(typeof cur!=='number'||!isFinite(cur)) cur=it.def;
-      /* 等距时取 hi（三态 0 到 0/1 两端等距的情形已由 offV=默认档消解） */
+      /* 🔴 2026-11-05 修：**cur 已经等于 offV 时必须切到 hi**（否则点击永远无效）。
+         ## 死锁判据（`ougen_8/ShoseOff` 实测：`lo=0 hi=1 def=0`）
+         ```js
+         return (Math.abs(cur-hi) < Math.abs(cur-offV)) ? offV : hi;
+         ```
+         当 `cur = offV = 0` 时：`|0-1|=1` vs `|0-0|=0` ⇒ 差是 **0 < 1** ⇒ 返回 **offV=0**
+         即「点一下就回到当前值」⇒ **点击完全无效**（`commit` 实测恒为 0）。
+         这是**「双击无效」这一类 bug 的根**，与鞋/两只鞋无关，任何 `def` 落在两端之间的
+         三态参数（`ShoseOff` 就是）都会中招。
+         ## 修法
+         `cur` 与 `offV` 视为同一个档（容差 1e-6）时直接返回 `hi`；否则保持原「离谁近取谁」。
+         ⚠️ 为什么不用「严格大于」：`cur` 可能因动作曲线/物理落在 0.0001 附近，
+            容差保证「已经在这一档」被正确识别，不会来回抖。 */
+      if(Math.abs(cur-offV)<1e-6) return hi;         /* 已在关档 ⇒ 切到开档 */
       return (Math.abs(cur-hi)<Math.abs(cur-offV)) ? offV : hi;
     };
     const costumeToggle=(it)=>{ if(!it) return false;
@@ -4482,6 +4506,45 @@ async function renderLive2D(s, sk){
           pins[gid]=gfrom;   /* 立刻接管：之后的每帧由 pins 重申 + 下方 tween 推进 */
           for(const t of (STOGS||[])){ if(t.id===gid){ t._costumeOwned=true; t._tw=null; } }
           tw[gid]={from:gfrom, to:gto, t0:performance.now(), dur:Math.max(120,(it.dur||0.45)*1000)};
+          /* ═══ 🔴 2026-11-05 根因级修复：**把用户点过的参数加入 `_wdvSkipIdx`** ═══
+
+             ## 用户实测（「idle 一只鞋 / idle9 两只鞋」的真因）
+             ```
+             idle   → 点 TouchDrag17 只切**一只**鞋
+             idle9  → 点 TouchDrag17 切**两只**鞋
+             ```
+             ## 实测取证（`Output/Live2D/ougen_8/motion/*.motion3.json` 曲线计数）
+             ```
+               idle   曲线 582 条  含 ShoseOff=**True**   Param51=**True**   Param233=**True**
+               idle9  曲线 109 条  含 ShoseOff=**False**  Param51=**False**  Param233=**False**
+               idle8  曲线 177 条  含 ShoseOff=**False**  Param51=**False**  Param233=**False**
+             ```
+             **⇒ `idle.motion3` 自带一条 `ShoseOff` 的**恒 0 定值曲线**，
+                每帧把用户的写入覆写回 0 ⇒ 只有「不受这条曲线管辖的另一批件」跟着变
+                （表现为只切一只）；`idle9` 没有这条曲线 ⇒ 写入保得住 ⇒ 两只都切。**
+
+             ## 为什么这不是「Param352 的构图问题」（我此前三轮的误判）
+             曾三次把差异归到 `Param352`（还为此全局钉 1，导致「臀部特写粘住」的呼吸层事故，§264）。
+             **`Param352` 与鞋子部件 `Part147` 的驱动集交集为空** —— 它是构图族
+             （`Part142/158/163/164/167`）的门控，与鞋无关。**正确对象是「曲线覆写」这件事本身。**
+
+             ## 修法（复用本项目**已有**的机制，不新增语义）
+             `_wdvSkipIdx`（见 2262 行附近的 `saveParameters` 钩子）的语义正是
+             「这些参数索引**不参与保存**，存档保留外部写入的值，`loadParameters` 复原成它」
+             ⇒ 把用户点过的装扮参数加进去：
+             ```
+             用户点击 → 加索引 → saveParameters 跳过它 → 存档保住 pins 目标值
+                      → 帧末 loadParameters 复原成 pins 值 → **idle 曲线的 0 覆写失效**
+             ```
+             ⚠️ **只对「用户点过的装扮参数」生效**，不碰 `inAction` 的普通参数
+                ⇒ 不会影响 idle9/idle8（它们本来就没有这些曲线，行为不变）
+                ⇒ 不会影响其它 59 个构图件（完全不碰 `Param352`）
+                ⇒ 不会粘住特写构图（那条曲线若真该为 0，会由 idle 曲线在**加入 skip 集之前**正常生效）
+             ⚠️ 索引缓存在 `_wdvSkipIdx`，参数名→索引每次点击算一次，开销可忽略。 */
+          try{
+            const ix=core.getParameterIndex(gid);
+            if(ix>=0) _wdvSkipIdx.add(ix);
+          }catch(e){}
           try{ window.__costumeLog=(window.__costumeLog||[]).concat([[gid,gfrom,gto,Date.now()]]); }catch(e){}
         }
         const pill=document.getElementById('l2Hit');
@@ -5364,6 +5427,85 @@ async function renderLive2D(s, sk){
        可在 ougen_8 上验证：它的 `ignore` 含 `touch_body`/`touch_head`，
        而这两个正好是判定区名 —— 播 touch_idle1 期间点 TouchBody 应当无效，
        播 touch_idle3（ignore 为空）期间点 TouchBody 应当正常。 */
+    /* ═══ 🔴 2026-11-05 新增：`live2d.lua` 三个低成本**查询/判定**函数的等价实现 ═══
+
+       用户裁定「A 方案：严格对齐真源」。`build_port_manifest.py` 把真源 210 个机制函数
+       分成 port/todo/skip 三类，当前覆盖率 14.3%。这三个是 **todo 里成本最低、又直接影响行为**的。
+
+       ### ① `IsPlaying`（`live2d.lua:1050-1052`）
+       ```lua
+       slot0.IsPlaying = function(slot0) return slot0.isPlaying end
+       ```
+       真源只是字段读取，但它是很多分支的前置条件（`updateParameterValue` /
+       `checkClickAction` / `updateTrigger` 都判它）。
+       本页此前用局部变量 `inAction` / `_playingNow()` 各算一遍，**口径不一致**
+       （`_playingNow` 用 `idleSet` 排除待机组，`stateApply` 的 `inAction` 用另一套 cg）。
+       ⇒ 现在统一成一个函数，作为唯一口径。
+       ⚠️ **画廊独有机制不受影响**：动作选择栏调 `__l2play(g)` 播任何动作时，
+          `IsPlaying()` 同样返回 true —— 面板入口绕过的是真源的**触发条件**，
+          不是 `IsPlaying` 这个**状态查询**。
+
+       ### ② `GetTouchPart`（`live2d.lua:1027-1029`）
+       ```lua
+       slot0.GetTouchPart = function(slot0) return slot0.liveCom:GetTouchPart() end
+       ```
+       真源 C# 侧 `Live2dChar.GetTouchPart()` 返回 `TouchParts` 数组里的命中下标
+       （`TouchHead`/`TouchBody`/`TouchSpecial`，见 `SetTouchParts`）。本页从未实现。
+       ⚠️ 它**不影响判定区**（判定区走 `localHit`）；服务的是「身体三区」跨动作语义。
+         此处**只导出查询能力，不接入任何分支** —— 避免又造一次「以为有机制就乱接」。
+
+       ### ③ `CheckStopDrag`（`live2d.lua:1268-1273`）
+       ```lua
+       slot0.CheckStopDrag = function(slot0)
+           if GetSkinConfig().l2d_ignore_drag and slot1.l2d_ignore_drag == 1 then
+               slot0.liveCom.ResponseClick = false
+               slot0.liveCom.inDrag = false
+           end
+       end
+       ```
+       语义：皮肤配置 `l2d_ignore_drag == 1` 时强制停掉当前拖动并禁用点击响应。
+       真源 `TriggerAction`（:1031-1039）**每次播动作前都调它**。
+       ⚠️ 我们**不能**因此禁用点击（那会打断画廊交互）。
+       ⇒ 只实现它真正的行为面：**强制结束当前拖动**；判据严格保持真源同款的
+          `l2d_ignore_drag == 1` 前置条件。 */
+    const IsPlaying=()=>{
+      try{
+        const mm=mdl.internalModel.motionManager;
+        const cg=(mm&&mm.state&&mm.state.currentGroup)||'';
+        /* 与 `_playingNow` 完全同源：非待机组即算在播。
+           ⚠️ 不用 `queueManager.groupsAppended` —— 实测它在播 touch_drag1 期间为 false。 */
+        return !!(cg && !idleSet.has(cg));
+      }catch(e){ return false; }
+    };
+    const GetTouchPart=()=>{
+      try{
+        const core=mdl.internalModel.coreModel;
+        /* 🔴 2026-11-05 顺序纠正：真源 `assistantinfo.lua:159-163` 的 `assistantTouchParts` 是
+           **`{"TouchSpecial","TouchHead","TouchBody"}`**（Special 在前！）。
+           我第一次凭直觉写成 `['TouchHead','TouchBody','TouchSpecial']` —— **下标整体错位**，
+           而 `GetTouchPart()` 的返回值直接决定「走 touch 事件」还是「走 main_N 空白分支」
+           ⇒ 顺序错会导致「该播 touch_head 的点击被错判成空白 → main_N」。
+           （子代理 `cmp_live2d_funcs.py` 取证：`live2d.lua:710` / `live2dpainting.lua:762`
+             都是 `liveCom:SetTouchParts(uv0.assistantTouchParts)`，来源即上述数组。）
+           返回 **1-based 下标**（真源 `GetTouchPart()` 返回值：0 = 未命中）。 */
+        const arr=['TouchSpecial','TouchHead','TouchBody'];
+        for(let i=0;i<arr.length;i++){
+          const di=(typeof core.getDrawableIndex==='function')? core.getDrawableIndex(arr[i]) : -1;
+          if(di>=0){
+            try{ if(core.getDrawableDynamicFlagIsVisible(di)) return i+1; }catch(e){}
+          }
+        }
+        return 0;
+      }catch(e){ return 0; }
+    };
+    const CheckStopDrag=()=>{
+      try{
+        const cfg=(window.__skinCfgOf? window.__skinCfgOf(sk.key) : null) || null;
+        if(!(cfg && cfg.l2d_ignore_drag===1)) return false;   /* 真源同款前置条件 */
+        if(typeof dragDown!=='undefined' && dragDown){ dragDown=null; dragging=false; }
+        return true;
+      }catch(e){ return false; }
+    };
     const fireTrigger=(am, name, isDrag)=>{
       const t=am.type;
       const say=(txt)=>{ const pill=document.getElementById('l2Hit');
@@ -5778,7 +5920,74 @@ async function renderLive2D(s, sk){
        `BLEND_*` 与 `MODE_TO_BLEND` 实际定义在 `__l2writeDefaults` 旁边（约 2191 行），
        因为这里（原 4840）**执行不到**（见 2191 行注释）。本段只留说明，不再重复定义，
        否则 `const` 重名会抛 SyntaxError（同一作用域内重复声明）。 */
-    const P_COSTUME=40, P_STATE=30, P_SMOOTH=20, P_BASE=10;
+    /* 优先级表：数值越大越优先，`paramExec` 只在「值不同 && 优先级不低于已登记者」时才写。
+       ★ 2026-11-05 新增 `P_REVERT=25`（真源回弹通道，见 `onUp` 的 drag 收尾注释）：
+         它必须**低于** `P_STATE(30)` 与 `P_COSTUME(40)`，这样：
+           · 参数面板/装扮热区的写入能**压过**回弹（画廊机制不被真源回弹打回）
+           · 回弹能压过动作曲线（`P_BASE=10`），从而真的把参数拉回 `startValue`
+         `__l2RevertTween` = 回弹 tween 的当前值表（`paramExec` 每帧从这里取 P_REVERT 值）。 */
+    const P_COSTUME=40, P_STATE=30, P_SMOOTH=20, P_BASE=10, P_REVERT=25;
+    const __l2RevertTween=Object.create(null);
+    /* ═══ 真源回弹（`live2ddrag.lua:282-288` setParameterRevert + `:927-955` checkReset）═══
+
+       把「延迟 → 平滑回 `startValue`」抽成独立函数，供两处共用：
+         · `onUp` 的 drag 收尾（拖拽手势结束）
+         · 只读探针 `__l2RevertNow(param)`（验收用；**它与产品路径同一段代码**，
+           不是「探针自己另写一遍」—— §237 的教训：探针绕过产品入口 = 假阴性）
+       ⚠️ 真源 `revert` 是**延迟毫秒**（`parameterToStart = revert/1000` 秒），
+          回弹**目标恒为 `startValue`**（`setTargetValue(slot0.startValue)`）。
+       ⚠️ 写入走 `__l2RevertTween` + `paramExec` 的 `P_REVERT(25)`，不直接 `setParameterValueById`
+          —— 这样面板/装扮的高优先级写入能压过回弹。 */
+    const l2dRevertStart=(cfg)=>{
+      try{
+        const pid=String(cfg.id||cfg.param);
+        const rv=(typeof cfg.revert==='number')? cfg.revert
+                 : ((cfg.revert!==undefined && cfg.revert!==null)? Number(cfg.revert) : -1);
+        if(!(typeof rv==='number' && isFinite(rv) && rv>0)) return false;   /* 真源：revert>0 才回弹 */
+        let sval=(typeof cfg.start_value==='number')? cfg.start_value
+                : (typeof cfg.def==='number')? cfg.def : null;
+        if(sval===null){ try{ sval=+core.getParameterValueById(cfg.param); }catch(e){ sval=null; } }
+        if(sval===null) return false;
+        const smoothMs=(typeof cfg.revert_smooth==='number'&&cfg.revert_smooth>0)? cfg.revert_smooth : 200;
+        const delayMs=rv;                       /* ★ revert 是延迟毫秒，不是目标值 */
+        const t0=performance.now();
+        const tick=()=>{
+          const el=performance.now()-t0;
+          if(el<delayMs){ requestAnimationFrame(tick); return; }   /* 延迟窗口内不动 */
+          const k=Math.min(1,(el-delayMs)/smoothMs);
+          const e=k<.5?2*k*k:1-Math.pow(-2*k+2,2)/2;
+          let cur=sval;
+          try{ cur=+core.getParameterValueById(cfg.param); }catch(err){}
+          __l2RevertTween[pid]={v: cur+(sval-cur)*e};
+          if(k<1) requestAnimationFrame(tick);
+          else delete __l2RevertTween[pid];    /* 到位即撤，不留第二写者 */
+        };
+        requestAnimationFrame(tick);
+        return true;
+      }catch(e){ return false; }
+    };
+    /* 只读探针：`__l2RevertNow(param)` —— 按该模型的 drag 行配置触发一次回弹（**产品同一路径**） */
+    try{
+      /* 只读出口：该模型的真源行（`KEY2ROWS_CACHE` 是闭包变量，探针拿不到）。
+         ⚠️ 只读，不提供写入 —— §237 教训：探针必须有产品入口，但**数据查询**可以单独开。 */
+      window.__l2Rows=()=>{ try{ return (KEY2ROWS_CACHE[sk.key]||[]).map(r=>({
+        param:r.param, draw:r.draw, kind:r.kind, revert:r.revert,
+        revert_smooth:r.revert_smooth, start_value:r.start_value,
+        range:r.range, def:r.def, offset_x:r.offset_x, offset_y:r.offset_y })); }
+        catch(e){ return []; } };
+      window.__l2RevertNow=(param)=>{
+        try{
+          const rows=((KEY2ROWS_CACHE[sk.key])||[]);
+          for(const r of rows){
+            if(String(r.param)===String(param) && (r.kind==='drag'||r.kind==='circle')){
+              return l2dRevertStart(r);
+            }
+          }
+          return false;
+        }catch(e){ return false; }
+      };
+      Object.defineProperty(window,'__l2RevertTween',{get:()=>__l2RevertTween,configurable:true});
+    }catch(e){}
     const paramExec=(()=>{
       const cells=new Map();               /* 参数名 → {val, prio, blend} */
       const put=(pid,v,prio,blend)=>{
@@ -6161,6 +6370,16 @@ async function renderLive2D(s, sk){
       /* ⑤ 装扮 pin：最高优先，始终生效 */
       const cs=(window.__costumePinsByModel||{})[sk.key];
       if(cs) for(const k in cs) paramExec.put(k, cs[k], P_COSTUME);
+      /* ★ 2026-11-05 新增 ⑤-b：**真源回弹通道**（`P_REVERT=25`）
+         由 `onUp` 的 drag 收尾写入 `__l2RevertTween[pid] = {v}`（见该处长注释）。
+         优先级刻意**低于** `P_STATE(30)` / `P_COSTUME(40)` ⇒
+           参数面板或装扮热区写入时，回弹被**压过**（画廊机制不被真源回弹打回）；
+         但**高于** `P_BASE(10)` ⇒ 能真的把参数从动作曲线拉回 `startValue`。
+         ⚠️ 回弹到位后 `onUp` 自己把 key 删掉 ⇒ 不留第二写者。 */
+      for(const pid in __l2RevertTween){
+        const tw=__l2RevertTween[pid];
+        if(tw && typeof tw.v==='number') paramExec.put(pid, tw.v, P_REVERT);
+      }
       /* `_smoothTw`（点击链/拖动的平滑过渡）也登记为 P_SMOOTH */
       for(const pid in _smoothTw){
         const tw=_smoothTw[pid];
@@ -7289,25 +7508,66 @@ async function renderLive2D(s, sk){
       /* `down:1` 已在按下时播过（2026-11-02）：抬手不要再触发同一条，
          否则按住→松手会连播两次（表现是动作被自己打断、看着像"闪一下"）。 */
       if(downFired){ downFired=null; dragging=false; return; }
-      /* drag 型收尾（2026-11-02）：拖动中已实时写参数。
-         `revert=-1` ⇒ 松手保持当前值（不回弹），直接结束；
-         其它 revert 值 ⇒ 按 revert_smooth 平滑回弹到 revert。 */
+      /* drag 型收尾：**按真源 `setParameterRevert` + `checkReset` 实现**（2026-11-05 语义纠正）
+
+         ## 🔴 这里此前把 `revert` 的语义**搞错了**（影响 57 行 / 52 模型）
+
+         ### 真源（`live2ddrag.lua:282-288` + `:927-955`）
+         ```lua
+         setParameterRevert():                 -- 松手时调
+             if revert > 0 then
+                 parameterToStart   = revert / 1000      -- ★ 「延迟多少**秒**开始回弹」
+                 parameterSmoothTime = smoothRevert
+             end
+         checkReset():                         -- 每帧调
+             if not _active and parameterToStart then
+                 parameterToStart = parameterToStart - Time.deltaTime
+                 if parameterToStart <= 0 then
+                     setTargetValue(**startValue**)  -- ★ 目标恒为**起始值**
+                     parameterToStart = nil
+                     ...
+                 end
+             end
+         ```
+         **⇒ `revert` = 「松手后**等多久**开始回弹」，单位毫秒；
+            回弹**目标恒为 `startValue`**（不是 `revert` 的数值本身）。**
+
+         ### 旧实现（错）
+         ```js
+         const rv=(c.revert!==undefined)?c.revert:-1;
+         core.setParameterValueById(c.param, cur+(rv-cur)*k);   // ← 把参数拖到 100/150/200
+         ```
+         **⇒ 把 `revert=100` 当成「目标值 100」**。而参数值域通常是 -1~1，
+            100/150/300/400 会被 coreModel 夹紧 ⇒ 表现是「**一松手就顶到参数极值并保持**」
+            （而不是真源的「等 0.1 秒后平滑回到起始值」）。
+
+         ### 实测影响面（`ship_l2d_map.json`）
+         ```
+           drag 行 335 / 84 模型
+             revert = -1  : 161 行   ← 松手保持当前值（不回弹），旧实现对此**是正确的**
+             revert = 100 :  29 行   ┐
+             revert = 150 :   7      │
+             revert = 200 :   7      │ 共 **57 行**被当成目标数值 ⇒ 拖拽手感错误
+             revert = 300/350/400/50/30/10/1 : 16 行 ┘
+         ```
+
+         ### 新实现（对齐真源）
+         ```
+         ① 延迟 = revert/1000 秒（真源 `parameterToStart`）
+         ② 延迟到期后，用 `revert_smooth`（缺省 200ms，真源 `smoothRevert`）平滑回 `startValue`
+         ③ `revert = -1`（或无该字段）⇒ 松手保持当前值，什么都不做
+         ④ 回弹**只对拖拽手势产生的参数生效** —— 这是与画廊机制的共存关键：
+            参数面板/装扮热区写入走 `P_COSTUME(40)` / `P_STATE(30)`，而回弹每帧
+            经 `paramExec.put(k, v, P_REVERT)` 写 ⇒ **高优先级写入天然压过回弹**
+            （见 `paramExec` 优先级表；这条保证了「面板里拖出的值不会被回弹打回去」）。
+         `startValue` 取 `c.start_value`（真源 `slot0.startValue`，由数据表给出）；
+         缺字段时用 moc3 默认值（`def`），再缺才用当前值（等价于不回弹）。 */
       if(dragDown){
         const c=dragDown.cfg; dragDown=null; dragging=false;
-        const rv=(c.revert!==undefined)?c.revert:-1;
-        if(rv!==-1 && typeof rv==='number'){
-          try{
-            const cur=+core.getParameterValueById(c.param);
-            const ms=(typeof c.revert_smooth==='number'&&c.revert_smooth>0)?c.revert_smooth:200;
-            const t0=performance.now();
-            const tick=()=>{
-              const k=Math.min(1,(performance.now()-t0)/ms);
-              try{ core.setParameterValueById(c.param, cur+(rv-cur)*k); core.update(); }catch(err){}
-              if(k<1) requestAnimationFrame(tick);
-            };
-            requestAnimationFrame(tick);
-          }catch(err){}
-        }
+        /* 真源回弹：延迟 `revert` 毫秒 → 平滑回 `startValue`。
+           实现体抽在 `l2dRevertStart()`（与只读探针 `__l2RevertNow` 共用**同一段代码**），
+           这里只负责「松手后触发一次」。详见 `l2dRevertStart` 上方的长注释。 */
+        l2dRevertStart(c);
         if(moved>=6) vm.touch();
         return; }
       if(splitDown){ const st=splitDown; splitDown=null; dragging=false;
@@ -7488,7 +7748,80 @@ async function renderLive2D(s, sk){
       const g = (name && (groups.includes(name) ? name
           : (groups.find(x=>x.toLowerCase()===name.toLowerCase()) || dragGroupOf(name)))
           ) || (name?null:fallbackG);
-      if(!g) return;
+      /* ═══ 🔴 2026-11-05 真源补口：**点空白 ⇒ 随机播 `main_1..N`**（用户实测「非判定区也能触发」）═══
+
+         ## 真源（子代理取证，`mainlive2dpainting.lua:214-234`）
+         ```lua
+         OnClick():
+           if live2dChar:GetTouchPart() > 0 then
+               slot4 = GetTouchEvent(...);  slot1 = 随机一个       -- 命中触摸区
+           else
+               slot4 = GetIdleEvents()                             -- ★ **点空白走这里**
+               slot1 = 随机一个
+           end
+           if slot1 then TriggerEvent(slot1) end
+         ```
+         **⇒ 真源是**两套独立事件**：拖拽层 `AddPointDownFunc`（`live2d.lua:534-538`）
+            vs 绘制层容器点击 `AddPointClickFunc`（`mainlive2dpainting.lua:16-19`）。
+            空白在容器点击里**不是一次"失败"**，而是**走 else 分支播 main_N**。
+         ⇒ 这就是「没有判定区红圈也能响」的根本原因 —— 我们此前完全没有这个通道。
+         （`index.html` 旧注释「有 HitAreas 的模型点空白处不播任何动作（与游戏一致）」
+           **被真源推翻**：那句说的是 `fallbackG`（touch_drag* 兜底），不是游戏真正的空白行为。）
+
+         ## 数据来源（`assistantinfo.lua:127-138`：前缀 `main_` 直接返回 `{action=名, dialog=名}`）
+         **动作组名 = 事件名 = 台词键**，三合一，**不需要配表**：
+         ```
+           output/Live2D/ougen_8/motion/main_1.motion3.json  ← 动作组真实存在
+           skin_words.json  403037 → main_1/main_2/main_3 正文 + main1/2/3 别名
+           skin_voice.json  ougen_8.l2d → main_1/2/3 音频
+         ```
+         ⇒ `play(g)` 内部已调 `playVoice(g)` → `speak()` → `lineText` + 播放音频，
+           **语音与字幕自动就位，无需另接。**
+
+         ## 编号上限（`GetMainSceneWordCnt` + `filterAssistantEvents`）
+         真源的 N **不是固定的**，由台词条数决定；直接遍历 `groups` 会播到游戏里不存在的档位
+         （游戏里 `live2d.lua:218` 会回退 `main_3`，而我们不会 ⇒ 会播出一个游戏永远不播的动作）。
+         ⇒ 取「台词表里真有正文的最大编号」为上限；无正文时退回全部存在的组。
+
+         ## 两条边界（保守，不动已验收行为）
+         · **只在 `name === null`**（真的没命中任何判定区/热区）时才走这条。
+           真源 `GetTouchPart()` 只有 `TouchSpecial/TouchHead/TouchBody` 算触摸，
+           而画廊 `localHit` 命中任意 hitArea 都算命中 ⇒ 若把「命中 TouchDrag* 区」
+           也当空白播 main_N，会改变已验收的 touch_drag 行为。**先不做。**
+         · 真源前置门 `not ignoreReact`（`mainlive2dpainting.lua:217`）⇒ 暂停态跳过。 */
+      const mainIdleGroups=()=>{
+        try{
+          const out=[];
+          for(const gg of groups){
+            const m=/^main_(\d+)$/.exec(String(gg));
+            if(m) out.push([gg,parseInt(m[1],10)]);
+          }
+          if(!out.length) return [];
+          /* 台词正文上限：`wordsOf(sk.key)` 返回该皮肤的台词表（键含 `main_1` 与 `main1` 两种写法）*/
+          const w=(typeof wordsOf==='function')? (wordsOf(sk.key)||{}) : {};
+          const cap=out.reduce((mx,it)=>
+            (((w[it[0]]||w['main'+it[1]]))? Math.max(mx,it[1]) : mx), 0);
+          return out.filter(it=> !cap || it[1]<=cap).map(it=>it[0]);
+        }catch(e){ return []; }
+      };
+      if(!g){
+        /* 纯空白点击（`isClick` 且没有任何区名）⇒ 真源 else 分支 */
+        if(!name){
+          try{
+            if(window.__l2Paused) return;
+          }catch(e){}
+          const cand=mainIdleGroups();
+          if(cand.length){
+            const h=cand[Math.floor(Math.random()*cand.length)];
+            if(play(h)){
+              sel.value=h;
+              const pill=document.getElementById('l2Hit');
+              if(pill) pill.textContent='空白 → '+h;
+            }
+          }
+        }
+        return;
+      }
       /* 拖动（位移 ≥6px）与点击走同一条播放入口；`isDrag` 只用来区分文案，
          让用户知道这次是拖出来的还是点出来的（两者都算"触发成功"）。 */
       if(play(g)){ sel.value=g; const pill=document.getElementById('l2Hit');

@@ -464,7 +464,22 @@ def build():
                   'ignore_action', 'ignore_react', 'limit_time', 'start_value'):
             v = row.get(k)
             # 0 / 空串 是「无此设置」的默认值，不落盘以免产物膨胀
-            if v not in (None, 0, '', '0'):
+            #
+            # 🔴 2026-11-05 例外：**`start_value` 的 0 是合法值，不能当「无设置」丢掉。**
+            #   为什么（`aerbien_3 / TouchDrag2` 实测，`ship_l2d.json` id=20607202）：
+            #   ```
+            #     start_value = **0**    revert = 100    revert_smooth = 100    range = [0, 10]
+            #   ```
+            #   真源 `live2ddrag.lua:927-955` 的 `checkReset()` 到期时
+            #   `setTargetValue(slot0.startValue)` ⇒ **回弹目标就是 `startValue`**。
+            #   旧代码把 `start_value=0` 过滤掉 ⇒ 产物里 `start_value` 全是 None
+            #   ⇒ 前端回弹取不到目标 ⇒ 只能退回「当前值」（等于不回弹）。
+            #   全库受影响：`revert > 0` 的 **57 行 / 52 模型**（`revert=100` 最多）。
+            # ⚠️ 其它字段保持旧行为（它们的 0 确实等于「无设置」）。
+            if k == 'start_value':
+                if v is not None and v != '':
+                    entry[k] = v
+            elif v not in (None, 0, '', '0'):
                 entry[k] = v
         # 🔴 2026-11-03：A/B 档字段补齐（§183/§184 分档结论）。
         # 此前整段丢弃，导致「点击后往哪边反应」「拖拽方向约束」「绝对值域」全缺失。

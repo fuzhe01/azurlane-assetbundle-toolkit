@@ -79,8 +79,60 @@ KEEP_UI = ['动作选择栏', '判定区彩色方框', '参数面板', '部件�
            '进度条/暂停', '分屏线拖动', '单模型直进 (?ship=)', '皮肤/模型切换']
 
 
+def _strip_comments(text):
+    """去掉 `/* */` 与 `//` 注释，保留字符串字面量与换行（行号不变）。
+
+    为什么需要：清单判据是「JS 里出现同名标识符 ⇒ 已 port」，
+    但注释里的提及（如「真源 `loadLive2dData` 是这样的…」）会**假绿**。
+    """
+    out = []
+    i = 0
+    n = len(text)
+    in_str = None
+    while i < n:
+        c = text[i]
+        if in_str:
+            out.append(c)
+            if c == '\\' and i + 1 < n:
+                out.append(text[i + 1])
+                i += 2
+                continue
+            if c == in_str:
+                in_str = None
+            i += 1
+            continue
+        if c in ('"', "'", '`'):
+            in_str = c
+            out.append(c)
+            i += 1
+            continue
+        if c == '/' and i + 1 < n and text[i + 1] == '*':
+            j = text.find('*/', i + 2)
+            if j < 0:
+                break
+            out.append('\n' * text.count('\n', i, j))   # 保住行号
+            i = j + 2
+            continue
+        if c == '/' and i + 1 < n and text[i + 1] == '/':
+            j = text.find('\n', i)
+            if j < 0:
+                break
+            i = j
+            continue
+        out.append(c)
+        i += 1
+    return ''.join(out)
+
+
 def main():
     js = open(JS, encoding='utf-8').read()
+    # 🔴 2026-11-05 关键修正：**注释里提到名字 ≠ 已实现**
+    #
+    # 上一版用 `re.search(r'\b'+name+'\b', js)` 判定，把注释/文档里的提及也算成 port。
+    # 实测反例：`loadLive2dData` 在 `index.html` 里出现 1 次（**在注释里**），
+    # 清单却把它标成 `port` ⇒ 覆盖率虚高、缺口被掩盖。
+    # ⇒ 现在先把注释剥掉，只在**代码**里找实现。
+    js_code = _strip_comments(js)
 
     manifest = {}
     stats = {'port': 0, 'todo': 0, 'skip': 0}
