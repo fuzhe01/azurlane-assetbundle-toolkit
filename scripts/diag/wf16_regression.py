@@ -85,6 +85,11 @@ STEPS = [
     #   数据全库 **1 行**（`bisimai_4`/`TouchDrag6`），此前 `kind=none` ⇒ 完全无交互。
     #   判据含 4 方向角的**纯函数对照**（0°/90°/180°/270° ⇒ span 的 0/0.25/0.5/0.75）。
     ('13 圆盘拖动·circle', ['verify_circle_drag.py'], False),
+    # 🔴 2026-11-06（§302）新增：存档清除（真源 `ClearLive2dSave`）
+    #   本页此前**没有任何 `removeItem`** ⇒ 用户拖错后无恢复入口。
+    #   ⚠️ 判据覆盖「产生存档 → 清除 → 验证」完整流程（§285）：
+    #      必须先注入拖动 + **发 pointerup**（存档只在松手时写一次）才有区分力。
+    ('14 存档清除·ClearLive2dSave', ['verify_clear_save.py'], False),
 ]
 
 

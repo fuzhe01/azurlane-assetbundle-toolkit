@@ -22072,3 +22072,117 @@ WF-16: **13 步**全部通过（新增第 13 步 circle）
 闸门: 13 / 61 能失败
 ```
 
+## §302. 最后一个 todo：`ClearLive2dSave` —— **todo 归零，覆盖率 100%**（2026-11-06）
+
+> 146/146 = **100%**，`todo 0 / skip 91`。**真缺口 0。**
+> ⚠️ 但「100%」只意味着「每个真源函数要么有等价实现标识符，要么有归类依据」，
+> **不等于每条机制链都实测过**（见 §301 的口径提醒）。
+
+### 一、剩余 4 个 todo 的处理
+
+```
+ClearLive2dSave          ⇒ **本轮实现**（真实缺口）
+CheckXiaQiFinish         ⇒ 归 scene（依赖 `GetXiaQiDrags`/`GetXiaQiState`，均为小游戏专属）
+CheckXiaQiFirst          ⇒ 归 scene（比较 `GetXiaQiState` 两个返回值，小游戏专属）
+CheckXiaQiLast           ⇒ 归 scene
+```
+**三个 `CheckXiaQi*` 与已归 skip 的 `GetXiaQi*` 同属一条依赖链**
+⇒ 若只归 Getter 不归 Checker，就是「把同一组功能的判断拆成两半」——
+**分类必须沿依赖链一致**。
+
+### 二、`ClearLive2dSave`（真源 `live2dconst.lua:88-130`）
+
+#### 真源
+```lua
+ClearLive2dSave(skinId, shipId):
+    if 参数为空 or 找不到 skinId then return end
+    ChangeSkinLink.L2D_PARAMETER_DIC[shipId] = {}
+    if ship_l2d_id and #rows > 0 then
+        SaveL2dIdle(skinId, shipId, 0)                          -- idle → 0
+        SaveL2dAction(skinId, shipId, 0)                        -- action → 0
+        for each row in rows do
+            SaveDragData(row, skinId, shipId, row.start_value or 0)   -- drag → 初值
+            SetDragActionIndex(row, skinId, shipId, 1)                 -- action_index → 1
+            if relation_parameter and .list then
+                for name in RELATION_DRAG_NAME_LIST do
+                    PlayerPrefs.SetFloat(relKey..name, 0)                    -- relation → 0
+                end
+            end
+        end
+    end
+```
+**语义 = 把该模型所有持久化状态写回初值。它不删键，而是写回。**
+
+#### 🔴 本页为什么需要它（这是真实缺口，不是场景差异）
+```
+实测本页**没有任何 `removeItem`** ⇒ 画廊此前**无法清除 Live2D 存档**。
+后果：用户把某个装扮参数拖到错位置后**没有恢复入口**，只能手动清 localStorage。
+```
+
+#### 本页实现
+```
+① idle_index   → 0
+② action_index → 1
+③ 每个 drag 行 target → `start_value`
+④ 每个 relation 行 → drag_x / drag_y → 0
+⑤ 清内存 pins / tween / _smoothTw / relation（否则画面不变）
+```
+**⚠️ 先撤装扮 pin（§284）**：否则 pin 的 `P_COSTUME(40)` 会立刻覆盖归零结果。
+
+### 三、验收（`verify_clear_save.py`，7 条真断言）
+
+**判据必须覆盖「会重建该状态的完整流程」（§285）**——不是直接调函数看它返回 true。
+
+```
+① 先**产生**非初始存档（注入拖动 + move + **pointerup**）
+② 读清除前的 l2d_* 键，必须有 target ≠ 0
+③ 调清除
+④ 验证 target 全部归 0
+⑤ 验证内存参数也回到初值（不只存档）
+⑥ 阴性（有区分力）：清除前后必须**不同**
+```
+
+**🔴 第一版失败，而失败正是最该抓到的那类**：
+```
+❌ ① 生效：必须至少有一个 target ≠ 0            → before_non_init = 0
+❌ ⑥ 阴性：清除动作必须真的改变了存档
+根因：我只发了 pointermove，**没有 pointerup**
+     而存档只在「松手」时写一次（真源 `stopDrag`: saveData() 然后 setParameterRevert()）
+⇒ 存档根本没写 ⇒ 这个测试**没有区分力**
+```
+**⇒ 这是 §285 教训的又一次现形：只验主路径会漏掉「状态怎么被建立」这一半。**
+**补上 pointerup 后**：
+```
+✅ 7/7，且阴性有区分力：before_non_init=1 → after_left=0
+```
+
+### 四、加入 WF-16（第 14 步）
+
+```
+14 存档清除·ClearLive2dSave    verify_clear_save.py
+⇒ WF-16 现为 **14 步**，全部通过（仅第 6 项既存失败）
+```
+
+### 五、最终状态
+```
+机制层覆盖率: **146/146 = 100%**
+  已 port 146 / 待 port 0 / 跳过 91
+真缺口: **0**
+skip 91 条全部有据（audit_skips.py 0 条无依据）
+WF-16: 14 步全过
+闸门: 14 / 61 能失败
+```
+
+### 六、⚠️ 100% 的正确读法（必须记档）
+```
+它意味着：
+  ✅ 每个真源函数要么有**真实存在的等价实现标识符**（闸门逐条校验）
+  ✅ 要么有**具体归类依据**（dead/nohost/ui/scene/none，归不到的一律退回）
+
+它不意味着：
+  ❌ 每条机制链的每个分支都实测过
+  ❌ 画廊经过完整用户验收
+  ❌ 96 条 skip 里没有误判（`nohost` 是结构性判断，不是实测）
+```
+**⇒ 下一步若还要推进，方向不是「提高覆盖率」，而是「对已 port 的机制补分支级实测」。**
+

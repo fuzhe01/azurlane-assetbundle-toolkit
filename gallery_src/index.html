@@ -7156,6 +7156,87 @@ async function renderLive2D(s, sk){
       }catch(e){ return false; }
     };
     try{ window.__l2SaveDragTargets=_saveDragTargets; }catch(e){}
+    /* ═══ 🔴 2026-11-06 port 真源 `ClearLive2dSave`（`live2dconst.lua:88-130`）═══
+
+       ## 真源
+       ```lua
+       ClearLive2dSave(skinId, shipId):
+           if 参数为空 or 找不到 skinId then return end          -- 前置守卫
+           ChangeSkinLink.L2D_PARAMETER_DIC[shipId] = {}          -- ① 清参数缓存
+           if ship_l2d_id and #rows > 0 then
+               SaveL2dIdle(skinId, shipId, 0)                     -- ② idle 归 0
+               SaveL2dAction(skinId, shipId, 0)                   -- ③ action 归 0
+               for each row in rows do
+                   SaveDragData(row, skinId, shipId, row.start_value or 0)   -- ④ drag 归初值
+                   SetDragActionIndex(row, skinId, shipId, 1)                  -- ⑤ action_index 归 1
+                   if row.relation_parameter and .list then
+                       for name in RELATION_DRAG_NAME_LIST do
+                           PlayerPrefs.SetFloat(relKey..name, 0)                   -- ⑥ relation 归 0
+                       end
+                   end
+               end
+           end
+       ```
+       **语义 = 把该模型所有持久化状态写回初值**（idle 号 / action 号 / 每个 drag 的
+       target 与 action_index / relation xy）。它**不是删除键**，而是**写回初值**。
+
+       ## 本页为什么需要它
+       ```
+       实测本页**没有任何 `removeItem`** —— 画廊此前**无法清除 Live2D 存档**。
+       后果：用户把某个装扮参数拖到错位置后**没有恢复入口**（只能手动清 localStorage）。
+       ⇒ 这是真实缺口，不是场景差异。
+       ```
+       ## 本页实现（写回初值，与真源同语义）
+       ```
+       ① idle_index   → 0
+       ② action_index → 1（真源 `SetDragActionIndex(...,1)`）
+       ③ 每个 drag 行 target → `start_value`（真源 `SaveDragData(..., start_value or 0)`）
+       ④ 每个 relation 行 → drag_x / drag_y → 0
+       ⑤ 并清内存 pins / tween / _smoothTw / relation 状态，否则画面不会立刻反映
+       ```
+       ⚠️ **不删键**：写回初值后 `loadData` 读到的就是初值，效果与删除等价，
+          但保留真源「写回而非删除」的语义。
+       ⚠️ **必须先撤装扮 pin**（§284）：否则 pin 的 P_COSTUME(40) 会立刻覆盖归零结果。 */
+    const clearLive2dSave=()=>{
+      try{
+        const shipId=String(s? s.id : '');
+        const rows=(KEY2ROWS_CACHE[sk.key])||[];
+        let nTarget=0, nRel=0;
+        try{ localStorage.setItem('l2d_idle_'+String(sk.key)+'_'+shipId+'_idle_index','0'); }catch(e){}
+        for(const c of rows){
+          if(!c) continue;
+          try{
+            const dn='l2d_drag_'+String(c.id||c.param)+'_'+String(sk.key)+'_'+shipId+'_target';
+            const sv=(typeof c.start_value==='number')? c.start_value : 0;
+            localStorage.setItem(dn, String(sv)); nTarget++;
+            const an='l2d_drag_'+String(c.id||c.param)+'_'+String(sk.key)+'_'+shipId+'_action_index';
+            localStorage.setItem(an, '1');
+          }catch(e){}
+          try{
+            if(c.relation && c.relation.xy){
+              const base='l2d_relation_'+String(c.draw||'')+'_'+String(c.param||'')+'_'
+                        +String(sk.key)+'_'+shipId+'_';
+              localStorage.setItem(base+'drag_x','0');
+              localStorage.setItem(base+'drag_y','0');
+              nRel++;
+            }
+          }catch(e){}
+        }
+        try{
+          const pins=(window.__costumePinsByModel||{})[sk.key];
+          if(pins) for(const k of Object.keys(pins)) delete pins[k];
+        }catch(e){}
+        try{
+          const tws=window.__costumeTweens&&window.__costumeTweens[sk.key];
+          if(tws) for(const k of Object.keys(tws)) delete tws[k];
+        }catch(e){}
+        try{ for(const k of Object.keys(_smoothTw)) delete _smoothTw[k]; }catch(e){}
+        try{ if(typeof window.__l2RelClearAll==='function') window.__l2RelClearAll(null); }catch(e){}
+        try{ window.__l2ClearSaveDbg={skid:sk.key, shipId, targets:nTarget, rel:nRel, at:performance.now()}; }catch(e){}
+        return true;
+      }catch(e){ return false; }
+    };
+    try{ window.__l2ClearLive2dSave=clearLive2dSave; }catch(e){}
     const l2dRevertStart=(cfg)=>{
       try{
         const pid=String(cfg.id||cfg.param);
