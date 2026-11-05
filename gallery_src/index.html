@@ -3491,6 +3491,57 @@ async function renderLive2D(s, sk){
       try{
         const defs=(mdl&&mdl.internalModel&&mdl.internalModel.motionManager
                     &&mdl.internalModel.motionManager.definitions)||{};
+        /* ═══ 🔴 2026-11-06 port 真源 `checkActionProfile` / `main_N → main_3` 回退 ═══
+           ## 真源（`live2d.lua:567-573` + `:218-220`）
+           ```lua
+           checkActionProfile(slot1):
+               if (not table.indexof(animationClipNames, slot1) or slot2 == false)
+                  and string.find(slot1, "main_") then
+                   return true                    -- ★ 「clip 不存在且是 main_*」⇒ 允许播
+               end
+               return slot2
+
+           -- 播放器里（:218-220）
+           if (not checkActionExist(slot1) or slot3 == false) and string.find(slot1, "main_") then
+               slot1 = "main_3"                   -- ★ 改写成 main_3
+           end
+           ```
+           **语义：`main_N` 那一档 clip 缺席时，改写 `main_3` 播放。**
+
+           ## 本页原来错在哪（方向相反）
+           ```
+           真源：main_* 不存在 ⇒ 改写 main_3 并播
+           本页：任何组不存在 ⇒ 报错 + return false
+           ```
+           ## 影响面（本轮实测）
+           ```
+           有 motion 目录的模型 264 个，**264/264 都有 main_3**
+           ⇒ 回退目标 100% 存在
+           台词档位超出模型真实档位的皮肤 **34 个**（缺 main_4 / main_5 / main_6）
+           ⇒ 真源会触发回退的正是这 34 个
+           ```
+           ⚠️ 本页 `mainIdleGroups()` 的 cap 已把「点空白播 main_N」限制在真实档位内
+              ⇒ 这 34 个皮肤**不会自发点到缺档**；缺档只在
+                `?motion=main_4` 直进 或 动作下拉手动选时暴露
+              ⇒ **两项共存**：cap 防自发越界，回退兜「外部显式指定」。
+           ⚠️ 回退时**保留 `__l2MissingGroup` 留痕**（先记原始组名，再改写），
+              这样「数据缺口」仍可被探针/诊断发现，不被静默掩盖。
+           ⚠️ **只对 `main_` 前缀生效**（真源 `string.find(slot1, "main_")`）；
+              其它组不存在仍走原报错路径（那是真数据缺口）。 */
+        let _gOrig=g;
+        if(!(defs[g]&&defs[g].length) && /^main_\d+/.test(String(g)) && (defs['main_3']&&defs['main_3'].length)){
+          try{
+            window.__l2MissingGroup=window.__l2MissingGroup||[];
+            if(!window.__l2MissingGroup.includes(g)) window.__l2MissingGroup.push(g);
+            window.__l2MainFallback=window.__l2MainFallback||[];
+            window.__l2MainFallback.push([String(g), 'main_3', performance.now()]);
+          }catch(e){}
+          g='main_3';
+          try{
+            const pill=document.getElementById('l2Hit');
+            if(pill) pill.textContent='动作组 '+_gOrig+' → main_3（真源 checkActionProfile 回退）';
+          }catch(e){}
+        }
         if(!(defs[g]&&defs[g].length)){
           const pill=document.getElementById('l2Hit');
           if(pill) pill.textContent='动作组 '+g+' 不存在（数据缺口）';

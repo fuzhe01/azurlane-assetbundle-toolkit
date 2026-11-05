@@ -715,5 +715,11 @@
   "why": "真实现（§290/§292/§295）：_truthStateFor(g) 按动作名/idle 号查 state_sets 并写进 \u0007ctionStatePins；_listenerApplyFor 补三通道事件分发。⚠️ 收益是 param 非空的 30 行（param 空的 8 行无目标参数、按真源语义跳过）",
   "verified": true,
   "hits": 2
+ },
+ "checkActionProfile": {
+  "impl": "__l2MainFallback",
+  "why": "本轮真实现（§300）：play() 里 main_N 缺席 ⇒ 改写 main_3（真源 live2d.lua:218-220 + :567-573）；264/264 模型有 main_3，34 个皮肤缺档会走此分支。实测 main_5→main_3 成功且双留痕",
+  "verified": true,
+  "hits": 3
  }
 }

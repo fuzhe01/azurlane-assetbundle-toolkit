@@ -376,8 +376,8 @@
     "why": "**未实现（映射退回）**：`definitions` 是 vendor 数据对象；「查组是否存在」的调用散在 play/pickAction，未封装"
    },
    "checkActionProfile": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "port",
+    "why": "JS 已有同名实现"
    },
    "clearMaskTexture": {
     "status": "skip",
@@ -634,8 +634,8 @@
     "why": "**未实现（映射退回）**：`definitions` 是 vendor 数据对象；「查组是否存在」的调用散在 play/pickAction，未封装"
    },
    "checkActionProfile": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "port",
+    "why": "JS 已有同名实现"
    },
    "clearMaskTexture": {
     "status": "skip",
@@ -1012,8 +1012,8 @@
   ]
  },
  "stats": {
-  "port": 115,
-  "todo": 73,
+  "port": 117,
+  "todo": 71,
   "skip": 49
  }
 }

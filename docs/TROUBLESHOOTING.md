@@ -21851,3 +21851,105 @@ WF-16: 11 步（此前 8 步），新增 3 步全部通过
 验证: node --check 全绿；11 步回归仅第 6 项既存失败；部署 6/6；泄漏 0
 ```
 
+## §300. `checkActionProfile` port：`main_N → main_3` 回退（2026-11-06）
+
+> 覆盖率 61.2% → **62.2%**（117/188）。**真缺口 2 → 1**（只剩 `updateCircleDrag`）。
+
+### 一、真源（`live2d.lua:567-573` + `:218-220`）
+
+```lua
+checkActionProfile(slot1):
+    if (not table.indexof(animationClipNames, slot1) or slot2 == false)
+       and string.find(slot1, "main_") then
+        return true                       -- ★ 「clip 不存在且是 main_*」⇒ 允许播
+    end
+    return slot2
+
+-- 播放器里（:218-220）
+if (not checkActionExist(slot1) or slot3 == false) and string.find(slot1, "main_") then
+    slot1 = "main_3"                      -- ★ 改写成 main_3
+end
+```
+**语义：`main_N` 那一档 clip 缺席时，改写 `main_3` 播放。**
+
+### 二、本页原来方向相反
+
+```
+真源：main_* 不存在 ⇒ 改写 main_3 并播
+本页：任何组不存在 ⇒ 报错 + return false
+```
+
+### 三、影响面（本轮实测，注意我一开始算错了）
+
+```
+第一次统计用了 `f[:-11]` 切 `.motion3.json`（实际 13 字符）⇒ 全部误判成"无 main_3"
+修正为 `f[:-len('.motion3.json')]` 后：
+  有 motion 目录的模型 264 个
+  有 main* 组: **264**
+  有 main_3:  **264 / 264（100%）** ⇒ 回退目标 100% 存在
+main* 命名样本: ['main_1','main_2','main_3','main_3_ex','main_4','main_5','main_6']
+台词档位超出模型真实档位的皮肤 **34 个**（缺 main_4/5/6）⇒ 真源会触发回退的正是这批
+```
+**⚠️ 这也是一个「统计脚本自身有错」的例子**：切片长度错一位，结论完全反过来。
+
+### 四、实现要点
+
+```js
+let _gOrig=g;
+if(!(defs[g]&&defs[g].length) && /^main_\d+/.test(String(g))
+   && (defs['main_3']&&defs['main_3'].length)){
+    // ① 先留痕「原始组名」和「回退记录」→ 数据缺口不被静默掩盖
+    window.__l2MissingGroup.push(g);
+    window.__l2MainFallback.push([g,'main_3',performance.now()]);
+    // ② 改写
+    g='main_3';
+    // ③ pill 提示
+}
+if(!(defs[g]&&defs[g].length)){ …原报错路径… }
+```
+
+**三个约束**：
+```
+① **只对 `main_` 前缀生效**（真源 `string.find(slot1, "main_")`）
+   ⇒ 其它组不存在仍走报错（那是真数据缺口，不许吞掉）
+② **双留痕**：`__l2MissingGroup`（缺口）+ `__l2MainFallback`（回退记录）
+   ⇒ 回退不掩盖数据缺口，探针/诊断仍能看到
+③ 与 `mainIdleGroups()` 的 cap **共存**：cap 防「点空白自发越界」，
+   回退兜「外部显式指定」（`?motion=main_5` / 下拉手选）
+```
+
+### 五、验收（`verify_main_fallback.py`，8 条真断言）
+
+```
+① 该模型必须有 main_3                                        ✅
+① 该模型确实缺至少一个 main_N（否则测不到回退分支）            ✅ 缺 main_5/6/7/8
+② 播 main_5 必须返回 **true**（原实现会 return false）        ✅
+② 实际播放组必须是 main_3                                    ✅ currentGroup='main_3'
+② currentGroup 不许为空                                      ✅
+② 回退留痕到 __l2MainFallback                                ✅ [["main_5","main_3",t]]
+② 数据缺口也留痕到 __l2MissingGroup                          ✅ ["main_5"]
+③ 阴性：非 main_ 前缀的不存在组必须**仍** return false        ✅
+```
+
+**过程中发现一个测试自身的坑**：
+```
+`currentGroup` 在 `play()` 返回那一刻可能还是空（vendor 是**异步切组**）
+⇒ 立刻读会误判"没切到 main_3"
+⇒ 必须**等一拍（0.8s）再读**
+```
+
+### 六、加入 WF-16（第 12 步）
+
+```
+12 main_N→main_3 回退    verify_main_fallback.py
+⇒ WF-16 现为 **12 步**，全部通过（仅第 6 项既存失败）
+```
+
+### 七、状态
+```
+机制层覆盖率: **117/188 = 62.2%**
+真缺口: 2 → **1**（只剩 updateCircleDrag，影响 1 行）
+WF-16: 12 步全过（新增 12 也在内）
+闸门: 12 / 61 能失败
+```
+

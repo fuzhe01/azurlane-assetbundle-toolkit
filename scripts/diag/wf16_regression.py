@@ -77,6 +77,10 @@ STEPS = [
     ('9 像素级·监听事件链',   ['verify_visible_assert.py'], False),
     ('10 拖动收尾·stopDrag',  ['verify_stopdrag_pos.py'], False),
     ('11 state_sets 目标参数', ['verify_truth_param.py'], False),
+    # 🔴 2026-11-06（§300）新增：`main_N → main_3` 回退（真源 `checkActionProfile`）
+    #   264/264 模型有 main_3；34 个皮肤缺 main_4/5/6 ⇒ 会走回退。
+    #   判据含**阴性**：非 main_ 前缀的不存在组必须仍 return false（回退不许吞掉真缺口）。
+    ('12 main_N→main_3 回退', ['verify_main_fallback.py'], False),
 ]
 
 
