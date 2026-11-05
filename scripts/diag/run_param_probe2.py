@@ -51,7 +51,14 @@ PROBE_JS = """(async()=>{
   const firstVert=(i)=>{ try{
     const v=c.getDrawableVertexPositions(i);
     return (v&&v.length>=2) ? [v[0],v[1]] : null; }catch(e){ return null; } };
-  const snap=()=>{ const o=[]; for(let i=0;i<nd;i++) o.push(firstVert(i)); return o; };
+  /* 2026-11-05 加 opacity：原来只比首顶点，**漏掉「只改 opacity 不改顶点」的件**
+     （实测复刻 aerbien_3：585 参数出结果，但装扮参数只命中 11/15，
+      缺的 4 个正是只改显隐的）。加 opacity 后速度不变（每件多 1 次调用）。 */
+  const snap=()=>{ const o=[]; for(let i=0;i<nd;i++){
+    const v=firstVert(i);
+    let op=1; try{ op=c.getDrawableOpacity(i); }catch(e){}
+    o.push(v ? [v[0],v[1],op] : [0,0,op]);
+  } return o; };
 
   /* 停 ticker 做确定性扫描（呼吸/物理会干扰顶点） */
   try{ a.ticker.stop(); }catch(e){}
@@ -74,7 +81,8 @@ PROBE_JS = """(async()=>{
       const o=snap();
       for(let i=0;i<nd;i++){
         if(!b[i]||!o[i]) continue;
-        if(Math.abs(b[i][0]-o[i][0])>1e-4 || Math.abs(b[i][1]-o[i][1])>1e-4){
+        if(Math.abs(b[i][0]-o[i][0])>1e-4 || Math.abs(b[i][1]-o[i][1])>1e-4
+           || Math.abs(b[i][2]-o[i][2])>0.05){
           if(drv.indexOf(i)<0) drv.push(i);
         }
       }
@@ -114,6 +122,38 @@ def page_rpc(ws, st, method, params=None, timeout=60):
     return None
 
 
+# 2026-11-05：进程泄漏防护（事故：跑 19 个模型堆了 345 个 msedge，内存掉到 4GB）
+def _hard_clean():
+    """清掉所有 pp2 profile 的浏览器进程（跨模型全局扫，不只当前那个）。"""
+    try:
+        subprocess.run(
+            ["powershell.exe", "-NoProfile", "-Command",
+             "$ErrorActionPreference='SilentlyContinue';"
+             "Get-CimInstance Win32_Process -Filter \"Name='msedge.exe' or Name='chrome.exe'\" | "
+             "Where-Object { $_.CommandLine -like '*pp2*' } | "
+             "ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
+    except Exception:
+        pass
+
+
+def _report_left():
+    """打印残余 pp2 进程数；>40 视为异常（已再清一次）。"""
+    try:
+        out = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-Command",
+             "(Get-CimInstance Win32_Process -Filter \"Name='msedge.exe' or Name='chrome.exe'\" | "
+             "Where-Object { $_.CommandLine -like '*pp2*' } | Measure-Object).Count"],
+            capture_output=True, text=True, timeout=60).stdout.strip()
+        n = int(out or 0)
+        print(f"       [clean] 残余 pp2 进程 {n}", flush=True)
+        if n > 40:
+            _hard_clean()
+            print(f"       [clean] 二次清理（残余 {n} > 40）", flush=True)
+    except Exception:
+        pass
+
+
 def main():
     ps = ("$ErrorActionPreference='SilentlyContinue';"
           "Get-CimInstance Win32_Process -Filter \"Name='msedge.exe' or Name='chrome.exe'\" | "
@@ -148,7 +188,14 @@ def main():
         if mk in result:
             continue
         url = f"{BASE}/gallery_v2/index.html?ship={mk}&_t={int(time.time()*1000)}"
-        # 起一个专用临时 profile 的浏览器（每个模型独立，避免状态残留）
+        # 2026-11-05：保留「每模型一个浏览器」（复用它需要重构 ws 生命周期，风险更大），
+        # 但**每 N 个模型强制做一次全量 pp2 清扫**。
+        # 事故背景：原写法跑 19 个模型后堆了 **345 个 msedge 进程**（每次 launch 的
+        # 收尾清理都失败），可用内存掉到 4GB，有整机卡死风险 —— 脚本自己的注释里
+        # 也记过「用户实测电脑卡死重启」。⇒ 现在每 4 个模型硬清一次，并打印残余数。
+        if idx % 4 == 3:
+            _hard_clean()
+            _report_left()
         prof = os.path.join(P.ROOT, ".diag", "pp2", mk)
         lps = ("$ErrorActionPreference='SilentlyContinue';"
                "Get-CimInstance Win32_Process -Filter \"Name='msedge.exe' or Name='chrome.exe'\" | "

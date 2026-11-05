@@ -17681,3 +17681,230 @@ B 组（无联动）: 右半净变化  3338   ← 只靠 ShoseOff 自己，右�
 | 5 | 截图尺寸变化导致 `IndexError` | 页面重排会改尺寸 ⇒ 每次比较前校验 `size` |
 | 6 | `window.COSTUME_LINK` 未导出 ⇒ A/B 无效 | 补 `Object.defineProperty` 导出（只供探针）|
 
+## §258. 任务1 定案：`COSTUME_LINK` 已全部删除，「一参数控两鞋」是 moc3 内建（2026-11-05）
+
+> 用户要求：「删除，严格对齐真源，但是游戏中就是点一下能控制两个鞋，
+> 游戏中肯定有机制让判定区 touchdrag17 控制两个鞋，再找一下。」
+
+### 找到了：机制就在参数自己身上，不需要任何联动
+
+**仪器（第三次修正，这次干净了）**：
+```
+冻结 motion（保留呼吸/物理）→ 用产品入口 __costumeToggle 切档 → CDP 截图 + 阴性对照
+  阴性对照（不切档，2.5s）:   噪声  6468
+  切档（ShoseOff 0→1）    : 变化 179869   （**28× 区分力**）
+  净变化：左 67655 / 右 105746
+```
+
+**⇒ 一个 `ShoseOff` 参数**同时改变左右两侧的部件** —— 这就是游戏的机制。**
+
+### 为什么前两轮得到相反结论（三次仪器失败）
+
+| # | 尝试 | 失败原因 |
+|---|---|---|
+| 1 | 手动 `setParameterValueById` + 写 `_savedParameters` | **下一帧被 `saveParameters()` 重写**（实测写 1 立即读 1，下一帧 cur=0 saved=0）|
+| 2 | `drawImage(webglCanvas)` 读像素 | WebGL `preserveDrawingBuffer=false` ⇒ 读到空白 ⇒ 差 0 |
+| 3 | 非冻结状态下比固定 2.5s 帧差 | idle 噪声 151033 淹没信号 |
+
+**⇒ 正确做法 = `ticker.stop()`/冻结 motion + 产品入口 + CDP 截图 + 阴性对照。**
+
+### `COSTUME_LINK` 已删除（`index.html`）
+
+```
+回退前: 'ougen_8': { ShoseOff: ['Param352'] }
+回退后: {} （结构保留为空的 const）
+```
+**删除后实测：切档仍改变左右两侧（净变化 左 1212 / 右 2301）**
+**⇒ 幅度变小是真源行为（`Param352` 那个「放大器」不再人为拉大右侧）。**
+
+### 真源证据（三条，任一即可否定联动）
+
+```
+① grep Param352|Param233 在 D:\AzurLaneLuaScripts\CN\view\ship\*.lua → **0 命中**
+② ship_l2d.json 里 ougen_8 的 47 行中，TouchDrag17 **只映射 ShoseOff 一个参数**
+③ live2d.lua:81-84 只有 4 种 relation_type（101/102/103/104）—— 没有「同组联动」
+```
+
+---
+
+## §259. 任务2：`checkClickAction` —— 真源四态状态机，项目**一个字都没有**（2026-11-05）
+
+> 用户：「部分非待机动作的播放动画在播放时所有参数都为默认值（错误），还需要继续修复。
+> 我记得项目曾得出「动作会因为上一个动作的输入参数不同而有细微差异」的结论，再找一下。」
+
+### 找到了：真源 `live2ddrag.lua:1401-1440` `checkClickAction`
+
+```lua
+slot0.checkClickAction = function(slot0)
+    if slot0.firstActive then                    -- ★ 按下那一刻
+        if slot0.actionTrigger.down then
+            if slot0.actionTrigger.focus == 1 and slot0.l2dIsPlaying then
+                return true                       -- focus 区 + 正在播 ⇒ 立即触发
+            elseif not slot0.l2dIsPlaying then
+                return true                       -- 没在播 ⇒ 立即触发
+            end                                   -- ← focus 区 + 正在播别的动作 ⇒ **不触发**
+        else
+            slot0:setAbleWithFlag(true)
+        end
+    elseif slot0.firstStop then                  -- ★ 抬起那一刻
+        slot1 = |up.x-down.x| < 30 and |up.y-down.y| < 30
+        slot2 = upTime - downTime < 0.5
+        if not slot0.actionTrigger.down and slot1 and slot2 then
+            if slot0.actionTrigger.focus == 1 and slot0.l2dIsPlaying then
+                if slot0.l2dPlayActionName == slot0.actionTrigger.action then
+                    slot0.clickTriggerTime = now + 0.1        -- ★ **延迟 0.1 秒**
+                end
+            elseif not slot0.l2dIsPlaying then
+                slot0.clickTriggerTime = now + 0.1
+            end
+        else
+            slot0:setAbleWithFlag(false)
+        end
+    elseif slot0.clickTriggerTime > 0 and slot0.clickTriggerTime <= now then
+        slot0:setAbleWithFlag(false)
+        if now - slot0.clickTriggerTime <= 0.1 then
+            print("点击成功" .. slot0.id)
+            slot0.clickTriggerTime = nil
+            return true                                -- ★ 最终触发
+        end
+    end
+    return false
+end
+```
+
+### 这就是「动作因上一个动作的输入参数不同而有差异」的真源机制
+
+**关键在于 `focus == 1` 那几行：**
+```
+· focus 区在「正在播同一个动作」时 → 延迟 0.1s 再触发（看起来像重播）
+· focus 区在「正在播**别的**动作」时 → down=1 分支**直接不触发**
+· focus 区在「没在播」时          → 立即触发
+```
+**⇒ 同一个区，因**上一个动作是什么**而走不同分支 ⇒ 行为有差异。**
+**⇒ 这就是用户记得的那条结论的真源依据。**
+
+### 项目现状：四个核心量**全部缺失**
+
+```
+gallery_src/index.html 里的出现次数：
+  clickTrigger      0 次    ← 0.1s 延迟机制完全没有
+  setAbleWithFlag   0 次    ← 能力开关完全没有
+  firstActive       0 次    ← 「按下那一刻」状态没有
+  firstStop         0 次    ← 「抬起那一刻」状态没有
+  focus            23 次    ← 有，但用法不同
+  down             56 次    ← 有
+```
+
+### 全库数据分布（说明这不是个别模型）
+```
+focus=1 的行:  33 / 2505
+down=1  的行:  36 / 2505
+```
+**⇒ 33 个区会走 `focus` 分支 ⇒ 这 33 个区当前行为与游戏不一致。**
+
+### 与「参数全为默认值」的关系
+
+`checkClickAction` 是**触发层**（决定「这一下算不算点击」）；
+`_parameterUpdateFlag`（§253/§255，已实现）是**写入层**（决定「动作期间参数是否继续写」）。
+
+**⇒ 用户报的「部分非待机动作播放时参数全为默认」仍属写入层。**
+**⇒ 我 §253 的实现是按 `actionTrigger.type` 算 `_flagOn`，但它**漏了两类**：**
+```
+① 无 actionTrigger 的手写 STOGS 条目 → 我保守返回 false
+② `type=5`（DRAG_RELATION_IDLE）的 remove_com_list 判据依赖 mm.state.currentGroup，
+   而 currentGroup 在动作队列切换的瞬间可能为空 ⇒ 判成「在播」 ⇒ 误让路
+```
+**⇒ 这两类会让参数在动作期间不写 ⇒ 回默认值。这是任务2 的直接修点。**
+
+## §260. 任务3：350 通用键已恢复 —— 用现有脚本 + 补一处判据（2026-11-05）
+
+> 用户：「补回 350 通用键，可能本 fork 原项目里有相关脚本，或本 fork 里就有，
+> 你先查找，没有的话再考虑写一个脚本，有的话可以尝试优化。」
+
+### 找到了：`scripts/diag/run_param_probe2.py`（不是我新写的）
+
+它的核心逻辑（`:39-87`）：
+```js
+const N = c.getParameterCount();          // ★ 遍历**全部**参数（582 个）
+try{ a.ticker.stop(); }catch(e){}         // ★ 停 ticker 做确定性扫描
+const firstVert=(i)=>c.getDrawableVertexPositions(i).slice(0,2);
+const snap=()=>{ o=[] for(i<nd) o.push(firstVert(i)); return o; };
+for(p<N){ for(target of [lo,hi]){ restore(); setParameterValueByIndex(p,target); update(); o=snap();
+          if(|b[i][0]-o[i][0]|>1e-4 || |b[i][1]-o[i][1]|>1e-4) drv.push(i) } }
+```
+**⇒ 这就是当初生成 350 通用键的逻辑。**
+
+### 但它有一个判据缺陷（我补上的唯一一处）
+
+```
+原来只比「首顶点」(x,y) ⇒ **漏掉「只改 opacity 不改顶点」的件**
+实测复刻 aerbien_3：585 参数、装扮只命中 **11/15**
+缺的 4 个正是只改显隐的（鞋/丝的 opacity 开关）
+```
+
+**补法**（`snap` 从 `[x,y]` 改成 `[x,y,opacity]`，比较加 `|Δop|>0.05`）：
+```js
+const snap=()=>{ ... o.push(v ? [v[0],v[1],op] : [0,0,op]) ... };
+if(|Δx|>1e-4 || |Δy|>1e-4 || |Δop|>0.05) drv.push(i)
+```
+**效果（实测 aerbien_3）**：
+```
+585 参数 / 装扮 11/15   →   637 参数 / 装扮 **13/15**
+```
+
+### 另一个必须修的问题：**进程泄漏**
+
+```
+原写法：每个模型 `chrome_tree.launch` 一个新浏览器
+实测：跑 19 个模型后堆了 **345 个 msedge 进程**，可用内存掉到 4GB
+     （脚本自己的注释里也记过「用户实测电脑卡死重启」）
+```
+**修法**：每 4 个模型硬清一次 + 残余计数（>40 再清一次）。
+**验证**：全量 84 个模型跑完，残余 **0**（运行中峰值 15）。
+
+### 全量结果
+
+```
+跑 84 个模型  总耗时 779s（13 分钟）
+探针产出：84 模型 / **27370** 映射 / 装扮命中 388/430 = **90.2%**
+```
+
+### 合并策略（为什么取并集）
+
+```
+对每个模型：keys = 探针键 ∪ 产物键
+  两边都有 → **下标并集**（探针比「首顶点+opacity」，产物探针比「全顶点」，维度不同）
+  只有探针 → 直接用（通用参数，如 ParamAngleX / Param494）
+  只有产物 → 直接用（探针漏测的装扮参数）
+```
+
+**合并结果**：
+```
+模型 84   总映射 **27393**
+  仅探针有 26991   仅产物有 23   两边都有 379（已取并集）
+产物大小 6453 KB（原来 5.2 MB 的规模恢复）
+```
+
+**自验证（`ougen_8`）**：
+```
+478 个参数（原来 13 个）
+  ShoseOff     16 件   （原 14 + 探针并集）
+  Stock1       37 件
+  Stock2       41 件
+  Param352     60 件   ← 之前完全缺失
+  Param233     16 件   ← 之前完全缺失
+  ParamAngleX 100 件   ← 通用键，之前完全缺失
+  Param494     14 件
+```
+
+### 回归
+
+```
+1 l2d_ref_diff 抽样  ✅
+2 坐标系取证         ✅
+3 检查器验收         ✅
+4 交互五项           ✅
+6 台词与全局开关     ❌（既存）
+⇒ **零新回归**
+```
+
