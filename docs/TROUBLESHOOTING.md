@@ -18020,3 +18020,98 @@ __l2ActionFor / __l2ActionCands  补导出 focus / down / action_list
 ⇒ **零新回归**；闸门 13 PASS / 0 FAIL
 ```
 
+## §262. `TouchDrag17` 已修复 —— 两处真因，都与「`vis` 判据用错对象」有关（2026-11-05）
+
+> 用户明确指出：「`idle9` 下三个区全都点不动**绝对是错误的**，
+> `touchdrag17` 正是控制双脚鞋的判定区。」—— 用户是对的，我上一轮的结论是错的。
+
+### 我上一轮的错误
+
+我用 `vis` 当判据，看到三区 `vis=false` 就推断「三区都点不动 = 设计如此」。
+**但顶点数据早就说明问题：**
+```
+idle9 下标记件顶点范围（ro_marker_vis.py 实测）
+  TouchDrag15  [2.4, -1.3, 4.8, 1]        ← 画布内，**正常**
+  TouchDrag16  [-420.9, -2.5, -420.5, -2.1] ← 残值（真被移出画布）
+  TouchDrag17  [5.7, -1.1, 8.9, 1.7]      ← 画布内，**正常**
+```
+**⇒ 15/17 的顶点是完全有效的，只是 `vis=false`。**
+
+### 真源语义：`Touch*` 是点击提示四边形，`vis=false` 是**常态**
+
+`CubismRaycastable` 挂在 `TouchDrag17` 这类**专门放置的判定四边形**上。
+它本来就不该显示在画面上 ⇒ `vis=false / op=0` 是正常状态。
+**⇒ 不能用「画面可见性」判它的可用性，要用「顶点坐标是否有效」。**
+
+### 真因 1：`buildCosGeo` 的包围盒过滤把标记件剔掉了
+
+```js
+// 旧（§247 加，为修「残值撑爆盒」）
+if(vis && op>0.02){ 累加包围盒 }
+⇒ 标记件 vis=false ⇒ **盒退化成 [0,0,1,1]** ⇒ 热区变成画布中心一个小点
+```
+**修法（分两类，`_fromMarker` 区分）**：
+```js
+const _isMarkerGeom = _fromMarker;
+if(_isMarkerGeom){
+  // 标记件：只看顶点有效性（|x|,|y| <= 400 = 未初始化残值判据）
+  全部有限且不超 SENTINEL(400) ⇒ 累加
+}else{
+  // 画面部件：保持 `vis && op>0.02`（§247 原语义）
+}
+```
+**修复后实测（`ro_fix_verify.py`，idle9）**：
+```
+ShoseOff  box=[5.63,-1.10,8.93,1.71]  3.29×2.81  → V直判 = ShoseOff  ✅
+Stock1    box=[2.12,-1.33,4.55,1.04]  2.42×2.37  → V直判 = Stock1    ✅
+Stock2    box=[0,0,1,1]（退化，因为顶点真是 -404 残值）→ null  ✅ 符合「被移出画布」
+```
+
+### 真因 2：`onUp` 的「幽灵区」判据把标记件热区吞掉了
+
+```js
+// 旧（§255 加）
+if(cb){
+  if(!cb.nVis){ window.__l2GhostSkip++; }   // 当幽灵区，跳过
+  else { costumeToggle(cb); return; }
+}
+```
+**⇒ 标记件几何的热区 `nVis` 恒为 0（标记件不显示）⇒ 每次点击都被当成幽灵区静默吞掉。**
+
+实测（`ro_id9_chain.py`）：
+```
+__costumeHit(1069,424) → ShoseOff    ✅ 命中正确
+commit 内采样          → ShoseOff=1  ✅ 写入已生效
+但像素                → 画面没变     ❌ 因为 nVis=0 被拦
+```
+**修法**：`buildCosGeo` 新增导出 `_fromMarker`，`onUp` 改为
+```js
+const _isMarkerHot = !!(cb && cb._fromMarker);
+if(!_isMarkerHot && !cb.nVis){ ...跳过... } else { costumeToggle(cb); return; }
+```
+
+### 最终验收（`ro_fix_pixel2.py`，网格找点 + CDP 截图 + 阴性对照）
+
+```
+① ShoseOff 热区盒 [5.64,-1.11,8.93,1.70]（标记件几何，不是 [0,0,1,1]）
+② 网格找点：画布内 (1012,381) 命中 ShoseOff
+③ 阴性对照（不点 2.5s）：**0 像素**
+④ 点一次：**91865 像素**   净变化（左 34063 / 右 57802）
+⑤ 点两次：0 像素（回到原态）
+```
+**⇒ `TouchDrag17` 在 `idle9` 下**已可点**，且左右两侧都变（双脚）。**
+
+### 我这一轮踩的坑（第 4 次同类）
+
+```
+外部读 getParameterValueByIndex 判「点击无效」 → loadParameters 复原假象
+（§239 已证；本轮第 4 次踩）
+⇒ 唯一可靠判据：commit 内采样（验写入） + CDP 像素（验画面）
+```
+
+### 回归
+
+```
+1✅ 2✅ 3✅ 4✅ / 6❌（既存）⇒ **零新回归**
+```
+

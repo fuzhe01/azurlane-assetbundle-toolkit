@@ -4049,7 +4049,49 @@ async function renderLive2D(s, sk){
                  `p.vis && p.op>0.02` 过滤面积 —— 那部分本来就是对的。
              若一个可见件都没有（`nVis==0`），下面的 `if(!n) continue` 挡不住（n 已>0），
              这种热区会拿到退化盒 —— 保持原行为（仍进清单），由 `hidden` 判据让位给判定区。 */
-          if(vis && op>0.02){
+          /* ═══ 🔴 2026-11-05 修 `idle9` 下 TouchDrag17 点不动（关键，用户实测指出）═══
+
+             ## 症状
+             `idle9` 播放时点 `TouchDrag17`（控制双脚鞋的判定区）无反应。
+
+             ## 我上一轮的错判
+             我看三区 `vis` 全是 `false` ⇒ 以为「三区都点不动是设计如此」。
+             **错在拿 `vis` 当判据。** 实测顶点范围（`ro_marker_vis.py`，idle9）：
+             ```
+               TouchDrag15  盒 [2.4, -1.3, 4.8, 1]        ← **画布内，正常**
+               TouchDrag16  盒 [-420.9, -2.5, -420.5, -2.1] ← 残值（被移出画布）
+               TouchDrag17  盒 [5.7, -1.1, 8.9, 1.7]      ← **画布内，正常**
+             ```
+             **⇒ 15/17 的顶点是正常有效的，只是 `vis=false`。**
+
+             ## 真源语义
+             `Touch*` 是 Cubism 里**专门放置的点击提示四边形**（`CubismRaycastable` 挂它上面），
+             `vis=false` / `op=0` 是**常态**（它本来就不该显示在画面上）。
+             真源 `Raycast` 的跳过判据是 `renderer.enabled == false`（§217）——
+             但那个 `enabled` 由 `UpdateVisibility` 从 **drawable 的可见性位**算来，
+             而标记件的可见性位在 moc3 里是**默认 TRUE**（它是判定几何，不是画面部件）。
+             ⇒ **不能用「画面可见性」判标记件，要用「顶点坐标是否有效」。**
+
+             ## 新判据（分两类）
+             ```
+             _fromMarker（本热区用的就是那个 Touch* 标记件）:
+                 ⇒ 只要顶点**有限且不超出合理范围**就累加进盒，**不看 vis/op**
+                   （阈值：|x| 或 |y| > SENTINEL（400）= 未初始化残值 ⇒ 该区此刻真被移出画布）
+             退回驱动集（参数驱动的可见部件）:
+                 ⇒ 保持原判据 `vis && op>0.02`（那是**画面部件**，不可见就该剔，§247 已修）
+             ```
+             ⚠️ `SENTINEL=400`：实测整模顶点范围约 -448..154，标记件正常位置在 ±10 内；
+                被移出的那件读到 -420 ⇒ 用 400 能稳定区分，且不会误伤正常的大部件。 */
+          const _isMarkerGeom = _fromMarker;
+          let _validVerts = true;
+          if(_isMarkerGeom){
+            /* 顶点有效性：全部有限且不超 SENTINEL */
+            for(let k=0;k+1<pos.length;k+=2){
+              const _x=pos[k], _y=pos[k+1];
+              if(!isFinite(_x)||!isFinite(_y)||Math.abs(_x)>400||Math.abs(_y)>400){ _validVerts=false; break; }
+            }
+          }
+          if(_isMarkerGeom ? _validVerts : (vis && op>0.02)){
             if(px0<x0)x0=px0; if(px1>x1)x1=px1;
             if(py0<y0)y0=py0; if(py1>y1)y1=py1;
             nBox++;
@@ -4097,6 +4139,11 @@ async function renderLive2D(s, sk){
             return best;
           }catch(e){ return 0; } })(),
           _i:out.length,
+          /* 🔴 2026-11-05 新增：本热区几何是否来自「标记件本身」。
+             `onUp` 的幽灵区判据要用它区分两类热区：
+               标记件几何（`_fromMarker=true`）→ `nVis` 恒 0（标记件不显示），**不能当幽灵区拦**
+               驱动集几何（`_fromMarker=false`）→ `nVis==0` 才是真幽灵区，要拦（原语义） */
+          _fromMarker:_fromMarker,
           triTotal:parts.reduce((s,p)=>s+(p.tris?Math.floor(p.tris.length/3):0),0),
           area:w*h, box:{x0:x0,y0:y0,x1:x1,y1:y1}
         });
@@ -7205,8 +7252,32 @@ async function renderLive2D(s, sk){
               ⇒ 但这条已由 `costumeHitV` 的第一遍（可见件）保证了；
                  `nVis==0` 时第二遍（幽灵件）才可能返回它 ⇒ **此处再挡一次是对的**。 */
         if(cb){
-          /* 幽灵区（无可见标记件）不触发 —— 对齐真源 `renderer.enabled` 跳过语义 */
-          if(!cb.nVis){
+          /* ═══ 🔴 2026-11-05 修：**标记件几何不能用 `nVis` 判幽灵区** ═══
+
+             ## 这就是 `idle9` 下 `TouchDrag17` 点不动的**最后一环**
+             `buildCosGeo` 现在对标记件类热区（`_fromMarker=true`）用**顶点有效性**判几何
+             （标记件 `vis=false` 是常态，见该处注释）。于是这类热区的 `nVis` 恒为 **0**
+             ⇒ 走到下面这条 `if(!cb.nVis)` 就被当成"幽灵区"跳过 ⇒ **点击被静默吞掉**。
+
+             实测（`ro_id9_chain.py`）：
+             ```
+               __costumeHit(1069,424) → ShoseOff        ✅ 命中正确
+               commit 内采样          → ShoseOff=1       ✅ 写入已生效
+               但 外部读 + 像素        → 画面没变        ❌ 因为 nVis=0 被拦
+             ```
+
+             ## 新判据
+             ```
+             _fromMarker 热区（标记件几何）  ⇒ **不看 nVis**，命中就触发
+             退回驱动集热区（画面部件）      ⇒ 保持 `if(!nVis) 跳过`（原语义，§247）
+             ```
+             ⚠️ 为什么对标记件可以放开：标记件的「几何有效性」已由 `buildCosGeo` 用
+                顶点范围校验（`|x|,|y| <= 400`）保证；不可用时会退化成兜底盒，
+                那种情况 `costumeHitV` 的退化兜底分支会处理（`degraded` 判据）。
+             判定入口：`buildCosGeo` 已把 `_fromMarker` 结果写在 `partsN===1 && parts.length===1`
+                时不好区分 —— 所以改成读 `b._fromMarker`（新增字段，见 buildCosGeo 的 push）。 */
+          const _isMarkerHot = !!(cb && cb._fromMarker);
+          if(!_isMarkerHot && !cb.nVis){
             try{ window.__l2GhostSkip=(window.__l2GhostSkip||0)+1; }catch(e){}
           }else{
             costumeToggle(cb); return;
