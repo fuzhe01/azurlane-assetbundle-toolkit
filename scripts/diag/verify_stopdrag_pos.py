@@ -137,7 +137,27 @@ def main():
     print(f'  +0.8s: {st3b}')
 
     print('\n【(2) 拖动中播动作 => 应收尾】')
-    ev("(()=>{ try{ window.__l2play('idle9'); }catch(e){} return 1; })()", 25)
+    # 🔴 2026-11-06（§298）**必须挑一个该模型真有的动作**
+    #   原版写死 `idle9`，而 `wuzang_3` 只有 `idle` / `touch_idle1`
+    #   ⇒ `play('idle9')` 返回 false（组不存在）⇒ 收尾根本没执行 ⇒ 阳性必红。
+    #   这是**测试用例错**，不是实现错 —— 而「打印期望值」的旧版把它掩盖了整整一轮。
+    playGroup = ev("""(()=>{
+      try{
+        const m=window.__l2ModelRef().internalModel;
+        const defs=Object.keys(m.motionManager.definitions||{});
+        const nonIdle=defs.filter(g=>!/^idle/i.test(g));
+        return nonIdle[0] || defs[0] || null;
+      }catch(e){ return null; }
+    })()""", 25)
+    print(f'  实际播: {playGroup}')
+    if not playGroup:
+        print('  ✗ 该模型无可用动作组')
+        ws.close()
+        return 3
+    _pr = ev("(()=>{ try{ return JSON.stringify({ok:window.__l2play(%s)}); }"
+             "catch(e){ return JSON.stringify({ok:false, err:String(e)}); } })()"
+             % json.dumps(str(playGroup)), 25)
+    print(f'  play 返回: {_pr}')
     time.sleep(1.2)
     st2 = ev(JS_STATE, 20)
     print(f'  {st2}')
@@ -149,6 +169,29 @@ def main():
   · (3) 不播动作时 hasDragDown 保持 true、count 保持 0
   · (2) 播动作后 hasDragDown=false、count=1
   · 三条都过 => 收尾**确实由「播放动作」触发**，且只在该触发时发生''')
+
+
+    # ═══ 🔴 2026-11-06（§298）**闸门化** ═══
+    from assertkit import Assert as _A
+    _a = _A('stopdrag_pos')
+    def _j(s):
+        try:
+            return json.loads(s) if isinstance(s, str) else {}
+        except Exception:
+            return {}
+    _i = _j(inj)
+    _s3 = _j(st3b)
+    _s2 = _j(st2)
+    _a.check('① 注入成功 且 hasDragDown=true',
+             _i, ok=bool((_i.get('state') or {}).get('hasDragDown')))
+    _a.check('③ 对照：不播动作时 hasDragDown 仍为 true（收尾不是自动的）',
+             _s3, ok=bool((_s3.get('state') or {}).get('hasDragDown'))
+             and (_s3.get('count') == 0))
+    _a.check('② 拖动中播动作 ⇒ hasDragDown 变 false',
+             _s2, ok=not bool((_s2.get('state') or {}).get('hasDragDown')))
+    _a.check('② 且收尾计数 = 1（只收一次）',
+             _s2, ok=(_s2.get('count') == 1))
+    _a.finish()
 
     ws.close()
     subprocess.run(['powershell.exe', '-NoProfile', '-Command', kill],

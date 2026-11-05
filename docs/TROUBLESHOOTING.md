@@ -21667,3 +21667,98 @@ B) 那个出口只是**观测机制**（如 __l2SmoothDbg 记录 tween 进度、
 ⚠️ 仍未做的事: B 步（验收脚本改真断言）
 ```
 
+## §298. B 步：验收**闸门化** —— 第一个闸门立刻抓出一个被掩盖的真问题（2026-11-06）
+
+> 审计的核心批评：「本轮 8 个 commit 的验收脚本里，只有 1 个会真的失败」。
+> 本轮建立断言库、把最关键的 2 个改成真闸门，**其中一个立刻抓出被掩盖整整一轮的缺陷**。
+
+### 一、新建 `assertkit.py` —— 并**自测它自己能失败**
+
+```python
+a = Assert('verify_xxx')
+a.check('opacity 从 0 升到 >0.5', detail, ok=(after > 0.5))   # 默认 ok=False
+a.finish()      # 有失败 ⇒ sys.exit(1)
+```
+**关键设计**：`check(...)` 的 `ok` **默认 `False`** ⇒
+**忘记赋值的判据会红，不会假绿**（这是「打印器」最常见的形态）。
+
+**自测结果**（证明它不是假闸门）：
+```
+阳性组返回 True   （期望 True）
+阴性组返回 False  （**期望 False**）
+⇒ ✅ 本库能失败
+```
+
+### 二、🔴 第一个闸门立刻抓出一个真问题
+
+把 `verify_stopdrag_pos.py`（§294 的 isApplyStopDrag 验收）改成真断言后：
+
+```
+❌ ② 拖动中播动作 ⇒ hasDragDown 变 false      实际仍 true
+❌ ② 且收尾计数 = 1（只收一次）               实际 0
+```
+
+**根因：测试用例写死了 `idle9`，而 `wuzai_3` 只有 `idle` / `touch_idle1`**
+⇒ `play('idle9')` 返回 **false**（组不存在）⇒ **收尾逻辑根本没被执行**。
+
+**⇒ 这不是实现错，是测试用例错。而「打印期望值 + 无条件 return 0」的旧版
+把这个错掩盖了整整一轮** —— 旧版会照常打印「期望 false」然后 `return 0`。
+
+**修法**（脚本自动挑真实存在的动作组）后：
+```
+✅ ① 注入成功 且 hasDragDown=true
+✅ ③ 对照：不播动作时 hasDragDown 仍为 true（收尾不是自动的）
+✅ ② 拖动中播动作 ⇒ hasDragDown 变 false
+✅ ② 且收尾计数 = 1（只收一次）
+```
+
+### 三、另一个闸门：像素验收（`verify_visible_assert.py`）
+
+```
+① 参数存在于模型（lo=0 / hi=12）                                    ✅
+① 该参数驱动 **>=1** 个 drawable（实际 8 个）                        ✅
+② 基线 max opacity 必须 < 0.1（实际 0）                             ✅
+③ 触发后 max opacity 必须 > 0.5（实际 1.0）                          ✅
+③ 触发后必须比基线显著上升（Δ > 0.4，实际 1.0）                      ✅
+④ 复位后 max opacity 必须回落到 < 触发时的一半（实际 0）              ✅
+```
+**拦截力实测**（故意用不能触发的动作 `--trigger idle --reset idle5`）：
+```
+❌ 基线 max opacity 必须 < 0.1
+❌ 触发后必须比基线显著上升（Δ=0.0）
+❌ 复位后必须回落（trig=0.8 → reset=0.8）
+⇒ exit=1
+```
+
+### 四、审计的「只有 1 个能失败」是否准确？—— 盘点后修正为 11/61
+
+新工具 `audit_verify_gates.py` 盘点全部 `verify_*.py`：
+```
+闸门（能失败）  11 个
+打印器（不能失败）30 个
+未判定          20 个
+```
+**⇒ 审计说「只有 1 个」偏高估了严重程度；实际是 11 个。**
+但**63% 确实是打印器**，而且那 30 个里包含本轮关键结论所依赖的脚本
+（旧版的 `verify_stopdrag*`、`verify_final_visible`、`verify_type7*`）。
+
+**⚠️ 重要区分**：那 30 个打印器里**大部分是「一次性调查脚本」**（不在 WF-16 回归里）。
+WF-16 实际只跑 6 个：`l2d_ref_diff` / `l2d_coord_forensics` / `l2d_inspector_verify` /
+`interact_verify` / `talk_verify` / `build_port_manifest`。
+⇒ **真正需要在回归里当闸门的是少数**，不应把全部 30 个都改造（那是浪费）。
+
+### 五、状态
+```
+闸门: 11 / 61（本轮 +2）
+覆盖率: 115/188 = 61.2%（B 步不产生新 port）
+验证: node --check 全绿；闸门 15 PASS；WF-16 仅第 6 项既存失败
+```
+
+### 六、待办（B 步未完部分）
+```
+① 把 `verify_truth_param` / `verify_stopdrag_pos` / `verify_visible_assert`
+   加入 WF-16 回归（否则闸门再好也没人跑）
+② 其余打印器按「是否进回归」决定改造或归档
+③ `verify_type7*`（3 个重复）、`verify_stopdrag*`（3 个重复）应合并
+```
+

@@ -162,6 +162,31 @@ def main():
   · ③ `leakedIntoPins` 必须为 **空**（动作名不许被当成参数名）
   · ④ commit 应读到该参数被写入（≈ state_sets 的值）''')
 
+    # ═══ 🔴 2026-11-06（§298）**闸门化**：原版只 print + 无条件 return 0 ═══
+    from assertkit import Assert as _A
+    _a = _A('truth_param')
+    try:
+        _t1 = json.loads(t1) if isinstance(t1, str) else {}
+    except Exception:
+        _t1 = {}
+    _a.check(f'阳性：__l2TruthFor({trgKey!r}) 必须含目标参数 {r0["param"]}',
+             _t1, ok=(r0['param'] in _t1))
+    _a.check(f'阳性值必须 = state_sets 的值 {r0["ss"][trgKey]}',
+             _t1, ok=(_t1.get(r0['param']) == r0['ss'][trgKey]))
+    try:
+        _t2 = json.loads(t2) if isinstance(t2, str) else {}
+    except Exception:
+        _t2 = {}
+    _a.check('阴性（有区分力）：动作名**不许**混进 pins',
+             _t2, ok=len(_t2.get('leakedIntoPins') or []) == 0)
+    try:
+        _cm = json.loads(cm) if isinstance(cm, str) else {}
+    except Exception:
+        _cm = {}
+    _a.check('产品路径：commit 必须读到该参数被写入',
+             _cm, ok=(r0['param'] in (_cm or {})))
+    _a.finish()
+
     ws.close()
     subprocess.run(['powershell.exe', '-NoProfile', '-Command', kill],
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

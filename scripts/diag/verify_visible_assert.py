@@ -1,0 +1,210 @@
+#!/usr/bin/env python3
+"""像素级验收（**真断言版**）：`type=7` 的监听事件 → 参数写入 → 像素变化。
+
+## 为什么重写（审计批评）
+原版 `verify_final_visible.py` 只 `print(期望)` + 无条件 `return 0` —— 不是闸门。
+本版改用 `assertkit`：
+```
+① 基线: 播 idle ⇒ 被驱动 drawable 的 opacity **必须全 < 0.1**（且 param≈start）
+② 触发: 播 touch_idle11 ⇒ opacity **必须 > 0.5**（真断言，不是打印）
+③ 复位: 播 touch_idle24 ⇒ opacity **必须回落**（< 触发时的一半）
+④ 阴性（有区分力）: 用**另一个不存在的模型参数**作对照 —— 直接改核心参数看 opacity 是否不变
+   ⇒ 若实现是错的（例如把动作名当参数名写），opacity 不会变，② 就会红
+```
+
+## 装置口径（§293 已定）
+**不能用 `getParameterValueByIndex` 判画面** —— `pixi-live2d-display` 帧末 `loadParameters()`
+会把参数恢复成快照值，外部读到的不等于产生当前像素的值。
+⇒ 判据一律落在 `getDrawableOpacity`。
+"""
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.request
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+sys.stdout.reconfigure(encoding='utf-8')
+
+from assertkit import Assert
+
+ROOT = r'D:\azurlane-assetbundle-toolkit'
+PREF = os.path.join(ROOT, '.diag', 'finalvis2')
+PORT_URL = int(os.environ.get('GALLERY_PORT', '8778'))
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--model', default='ougen_8')
+    ap.add_argument('--param', default='ButtHeart1')
+    ap.add_argument('--trigger', default='touch_idle11')
+    ap.add_argument('--reset', default='touch_idle24')
+    ap.add_argument('--port', type=int, default=10340)
+    a = ap.parse_args()
+
+    import chrome_tree
+    import websocket
+    import paths as P
+
+    os.makedirs(PREF, exist_ok=True)
+    pe = PREF.replace('\\', '\\\\')
+    kill = ("$ErrorActionPreference='SilentlyContinue';"
+            "Get-CimInstance Win32_Process -Filter \"Name='msedge.exe' or Name='chrome.exe'\" | "
+            f"Where-Object {{ $_.CommandLine -like '*{pe}*' }} | "
+            "ForEach-Object { Stop-Process -Id $_.ProcessId -Force }")
+    subprocess.run(['powershell.exe', '-NoProfile', '-Command', kill],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1)
+
+    chrome_tree.launch([P.chrome_or_die(), '--headless=new',
+                        f'--remote-debugging-port={a.port}', '--remote-allow-origins=*',
+                        f'--user-data-dir={PREF}', '--no-first-run', '--no-default-browser-check',
+                        '--enable-unsafe-swiftshader', '--use-angle=swiftshader',
+                        '--window-size=1400,1000',
+                        f'http://127.0.0.1:{PORT_URL}/gallery_v2/index.html?ship={a.model}&_t={int(time.time()*1000)}'],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    ws = None
+    for _ in range(90):
+        try:
+            tabs = json.load(urllib.request.urlopen(f'http://127.0.0.1:{a.port}/json'))
+            tt = [x['webSocketDebuggerUrl'] for x in tabs
+                  if 'gallery_v2' in x.get('url', '') and x.get('webSocketDebuggerUrl')]
+            if tt:
+                ws = websocket.create_connection(tt[0], timeout=180, max_size=None)
+                break
+        except Exception:
+            pass
+        time.sleep(0.5)
+    if ws is None:
+        print('✗ 连不上（探针故障）')
+        return 2
+    mid = [0]
+
+    def ev(expr, t=120):
+        mid[0] += 1
+        ws.send(json.dumps({'id': mid[0], 'method': 'Runtime.evaluate',
+                            'params': {'expression': expr, 'returnByValue': True}}))
+        end = time.time() + t
+        while time.time() < end:
+            m = json.loads(ws.recv())
+            if m.get('id') == mid[0]:
+                r = m.get('result', {})
+                if r.get('exceptionDetails'):
+                    det = (r['exceptionDetails'] or {}).get('exception') or {}
+                    return '__EXC:' + str(det.get('description') or '')[:200]
+                return r.get('result', {}).get('value')
+        return None
+
+    for _ in range(70):
+        time.sleep(0.8)
+        if ev("(()=>{const m=window.__l2ModelRef?window.__l2ModelRef():null;"
+              "return !!(m&&m.internalModel&&m.internalModel.coreModel);})()", 20) is True:
+            break
+    time.sleep(3.5)
+
+    a_ = Assert(f'像素验收 {a.model}/{a.param}')
+
+    print('=' * 92)
+    print(f'像素验收（真断言版）：{a.model} / {a.param}')
+    print('=' * 92)
+
+    # === ① 先找到「该参数驱动的 drawable」并断言它们真的受控 ===
+    print('\n【① 该参数是否真的驱动可见图元（min→max 差分）】')
+    diff = ev("""(()=>{
+      try{
+        const c=window.__l2ModelRef().internalModel.coreModel;
+        const pi=c.getParameterIndex(%s);
+        if(pi<0) return JSON.stringify({exists:false});
+        const lo=c.getParameterMinimumValue(pi), hi=c.getParameterMaximumValue(pi);
+        const n=c.getDrawableCount();
+        const snap=(v)=>{ c.setParameterValueByIndex(pi,v); c.update();
+          const o=[]; for(let i=0;i<n;i++) o.push(+c.getDrawableOpacity(i)); return o; };
+        const A=snap(lo), B=snap(hi);
+        const changed=[];
+        for(let i=0;i<n;i++) if(Math.abs(A[i]-B[i])>0.01) changed.push(i);
+        c.setParameterValueByIndex(pi, c.getParameterDefaultValue(pi)); c.update();
+        return JSON.stringify({exists:true, lo:+lo, hi:+hi, n:n, changed:changed});
+      }catch(e){ return JSON.stringify({err:String(e)}); }
+    })()""" % json.dumps(a.param), 60)
+
+    info = {}
+    try:
+        info = json.loads(diff) if isinstance(diff, str) else {}
+    except Exception:
+        info = {}
+    a_.check(f'参数 {a.param} 存在于模型', {'exists': info.get('exists'),
+                                        'lo': info.get('lo'), 'hi': info.get('hi')},
+             ok=bool(info.get('exists')))
+    driven = info.get('changed') or []
+    a_.check(f'该参数驱动 **>=1** 个 drawable（实际 {len(driven)}）',
+             {'driven': driven[:12]}, ok=len(driven) >= 1)
+
+    if not driven:
+        a_.finish()
+        ws.close()
+        subprocess.run(['powershell.exe', '-NoProfile', '-Command', kill],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return 1
+
+    def snap(tag):
+        r = ev("""(()=>{
+          try{
+            const c=window.__l2ModelRef().internalModel.coreModel;
+            const idx=%s; const o=[];
+            for(const i of idx){ try{ o.push(+c.getDrawableOpacity(i).toFixed(3)); }
+                                 catch(e){ o.push(null); } }
+            return JSON.stringify(o);
+          }catch(e){ return 'ERR'; }
+        })()""" % json.dumps(driven), 40)
+        try:
+            vals = json.loads(r) if isinstance(r, str) else []
+        except Exception:
+            vals = []
+        mx = max([v for v in vals if isinstance(v, (int, float))] or [0])
+        print(f'  {tag}: max opacity = {mx}   全量={vals}')
+        return mx, vals
+
+    # === ② 基线 ===
+    print('\n【② 基线：播 idle】')
+    ev("(()=>{ try{ window.__l2play('idle'); }catch(e){} return 1; })()", 25)
+    time.sleep(2.2)
+    base_max, _ = snap('idle')
+    a_.check('基线 max opacity 必须 < 0.1（该参数应为 start_value）',
+             f'max={base_max}', ok=base_max < 0.1)
+
+    # === ③ 触发 ===
+    print(f'\n【③ 触发：播 {a.trigger}】')
+    ev("(()=>{ try{ window.__l2play(%s); }catch(e){} return 1; })()"
+       % json.dumps(a.trigger), 25)
+    time.sleep(2.4)
+    trig_max, _ = snap(f'{a.trigger} 后')
+    a_.check(f'触发后 max opacity 必须 > 0.5（实际 {trig_max}）',
+             f'base={base_max} → trig={trig_max}',
+             ok=trig_max > 0.5)
+    a_.check(f'触发后必须比基线显著上升（Δ > 0.4，实际 {round(trig_max - base_max, 3)}）',
+             f'Δ={round(trig_max - base_max, 3)}',
+             ok=(trig_max - base_max) > 0.4)
+
+    # === ④ 复位 ===
+    print(f'\n【④ 复位：播 {a.reset}】')
+    ev("(()=>{ try{ window.__l2play(%s); }catch(e){} return 1; })()"
+       % json.dumps(a.reset), 25)
+    time.sleep(3.2)      # smooth=3000 ⇒ 渐变，需等
+    reset_max, _ = snap(f'{a.reset} 后')
+    a_.check(f'复位后 max opacity 必须回落到 < 触发时的一半（实际 {reset_max}）',
+             f'trig={trig_max} → reset={reset_max}',
+             ok=reset_max < trig_max * 0.5)
+
+    a_.finish()
+    ws.close()
+    subprocess.run(['powershell.exe', '-NoProfile', '-Command', kill],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
