@@ -25,57 +25,57 @@
  },
  "IgonreReactPos": {
   "impl": "_ignoreReact",
-  "why": "本页 _ignoreReact 等价（gameMode 下按 ignore_react 抑制）",
-  "hits": 3,
-  "verified": true
+  "why": "形态差异：真源是「设置」忽略标志；本页是「查询时判」。同一概念两端",
+  "verified": true,
+  "hits": 0
  },
  "playL2dVoice": {
   "impl": "playVoice",
-  "why": "本页 playVoice 播动作语音",
-  "hits": 3,
-  "verified": true
+  "why": "播动作语音",
+  "verified": true,
+  "hits": 0
  },
  "stopVoice": {
   "impl": "stopSkinVoice",
-  "why": "本页 stopSkinVoice 停语音",
-  "hits": 7,
-  "verified": true
+  "why": "停语音",
+  "verified": true,
+  "hits": 0
  },
  "enablePlayAction": {
   "impl": "_gateBlocked",
-  "why": "本页 _gateBlocked 做 enable 白名单",
-  "hits": 7,
-  "verified": true
+  "why": "白名单拦截 = _gateBlocked",
+  "verified": true,
+  "hits": 0
  },
  "setIgnoreActions": {
   "impl": "_gateIgnore",
-  "why": "本页 _gateBlocks/_gateSets 装载 ignore 黑名单",
-  "hits": 11,
-  "verified": true
+  "why": "黑名单装载 = _gateIgnore",
+  "verified": true,
+  "hits": 0
  },
  "setEnableActions": {
   "impl": "_gateEnable",
-  "why": "本页 _gateEnable 装载 enable 白名单",
-  "hits": 12,
-  "verified": true
+  "why": "白名单装载 = _gateEnable",
+  "verified": true,
+  "hits": 0
  },
  "checkActionExist": {
-  "impl": "definitions",
-  "why": "本页用 motionManager.definitions 存在性检查（hits=17）",
-  "hits": 17,
-  "verified": true
+  "impl": null,
+  "why": "**未实现（映射退回）**：`definitions` 是 vendor 数据对象；「查组是否存在」的调用散在 play/pickAction，未封装",
+  "verified": true,
+  "kind": "todo"
  },
  "changeActionIdle": {
   "impl": "__l2IdleChange",
-  "why": "同上（真源这个别名与 changeIdleIndex 共用同一语义）",
+  "why": "同上",
   "verified": true,
-  "hits": 1
+  "hits": 0
  },
  "changeDragParameter": {
   "impl": "stateApply",
-  "why": "本页 stateApply 每帧裁决驱动参数",
-  "hits": 36,
-  "verified": true
+  "why": "形态差异：真源按参数名找 drag 再 setTarget；本页 paramExec 按参数名索引直接写",
+  "verified": true,
+  "hits": 0
  },
  "changeParamaterValue": {
   "impl": "l2dRevertStart",
@@ -85,75 +85,75 @@
  },
  "changeTriggerFlag": {
   "impl": "_trigLock",
-  "why": "本页 _trigLock/__l2CoolMark 等价 isTriggerAtion",
-  "hits": 5,
-  "verified": true
+  "why": "isTriggerAtion = _trigLock（§277）",
+  "verified": true,
+  "hits": 0
  },
  "live2dActionChange": {
   "impl": "play",
-  "why": "本页 play 做动作切换",
-  "hits": 51,
-  "verified": true
+  "why": "真源 isPlaying+门控重装+回调；本页 play 是超集",
+  "verified": true,
+  "hits": 0
  },
  "resumeSpeed": {
   "impl": "_paused",
-  "why": "本页暂停/继续（_paused + cancelPause）",
-  "hits": 10,
-  "verified": true
+  "why": "暂停/继续",
+  "verified": true,
+  "hits": 0
  },
  "resetPosition": {
   "impl": "apply",
-  "why": "本页 apply() 重置相机（ox/oy/scale 复位）",
-  "hits": 49,
-  "verified": true
+  "why": "相机复位/写位置",
+  "verified": true,
+  "hits": 0
  },
  "setPosition": {
   "impl": "apply",
-  "why": "本页 apply() 写相机位置",
-  "hits": 49,
-  "verified": true
+  "why": "同上",
+  "verified": true,
+  "hits": 0
  },
  "settempOffsetPosTime": {
   "impl": "_pauseNeedsResync",
-  "why": "本页拖动/暂停期位置重同步",
-  "hits": 6,
-  "verified": true
+  "why": "拖动/暂停期位置重同步",
+  "verified": true,
+  "hits": 0
  },
  "offsetL2dPositonDelay": {
   "impl": "_lockUntil",
-  "why": "本页拖动后位置锁定窗口",
-  "hits": 4,
-  "verified": true
+  "why": "拖动后位置锁定",
+  "verified": true,
+  "hits": 0
  },
  "GenerateData": {
   "impl": "KEY2ROWS_CACHE",
-  "why": "本页 loadShipL2dMap 解析并缓存",
-  "hits": 25,
-  "verified": true
+  "why": "loadShipL2dMap 解析并缓存 = GenerateData 的职责",
+  "verified": true,
+  "hits": 0
  },
  "ResetL2dData": {
-  "impl": "_rvPending",
-  "why": "本页 revert_idle_index 段做数据复归",
-  "hits": 11,
-  "verified": true
+  "impl": null,
+  "why": "**未实现（映射退回）**：_rvPending 是「待执行 revert 组名」变量，不是清空数据的实现（逻辑在 revert_idle_index 段）",
+  "verified": true,
+  "kind": "todo"
  },
  "resetL2dData": {
-  "impl": "_rvPending",
-  "why": "同上",
-  "hits": 11,
-  "verified": true
+  "impl": null,
+  "why": "**未实现（映射退回）**：_rvPending 同上",
+  "verified": true,
+  "kind": "todo"
  },
  "applyActiveData": {
   "impl": "_gateSets",
-  "why": "本页 _gateSets 装载 action_trigger_active",
-  "hits": 3,
-  "verified": true
+  "why": "装载 action_trigger_active = _gateSets 的职责",
+  "verified": true,
+  "hits": 0
  },
  "GetLive2DStateData": {
-  "impl": "localStorage.getItem",
-  "why": "本页读 localStorage（l2d_ 键，hits=5）",
-  "hits": 5,
-  "verified": true
+  "impl": null,
+  "why": "**未实现（映射退回）**：真源返回 {idleIndex,isPlaying,ignoreReact,actionName} 状态快照对象；本页 localStorage.getItem 是读存储，完全不是这件事",
+  "verified": true,
+  "kind": "todo"
  },
  "updateShip": {
   "impl": null,
@@ -162,10 +162,10 @@
   "kind": "skip"
  },
  "SetVisible": {
-  "impl": "visible",
-  "why": "本页 model.visible 切换",
-  "hits": 21,
-  "verified": true
+  "impl": null,
+  "why": "**未实现（映射退回）**：`visible` 是所有 PIXI 对象的字段，本页没有 SetVisible 这个机制（只是能写同名字段）",
+  "verified": true,
+  "kind": "todo"
  },
  "l2dCharEnable": {
   "impl": null,
@@ -187,33 +187,33 @@
  },
  "setDragCommonData": {
   "impl": "__l2Rows",
-  "why": "本页 __l2Rows 出口提供 drag 行数据",
-  "hits": 1,
-  "verified": true
+  "why": "同上（本页取消「注入」概念，数据即读）",
+  "verified": true,
+  "hits": 0
  },
  "getDragCommonData": {
-  "impl": "__l2Rows",
-  "why": "同上",
-  "hits": 1,
-  "verified": true
+  "impl": null,
+  "why": "真源函数体是空的（`function(slot0,slot1) end`）",
+  "verified": true,
+  "kind": "skip"
  },
  "getDragEnable": {
   "impl": "_gateSets",
-  "why": "本页 _gateSets",
-  "hits": 3,
-  "verified": true
+  "why": "_gateSets 返回 enable/ignore 两集合 = 该查询",
+  "verified": true,
+  "hits": 0
  },
  "getDragByTriggerType": {
-  "impl": "actionFor",
-  "why": "本页 actionFor 按 type 分派",
-  "hits": 11,
-  "verified": true
+  "impl": null,
+  "why": "**未实现（映射退回）**：真源是「遍历 drags 按 triggerType 反查那一条」；本页 actionFor 是「按区名查动作」，方向不同",
+  "verified": true,
+  "kind": "todo"
  },
  "getParameterDic": {
   "impl": "getParameterIndex",
-  "why": "本页直接用 coreModel 的 getParameterIndex",
-  "hits": 24,
-  "verified": true
+  "why": "形态差异：真源构 {名→参数} 字典；本页按名查索引，无字典概念",
+  "verified": true,
+  "hits": 0
  },
  "UpdateAtomSource": {
   "impl": null,
@@ -223,9 +223,9 @@
  },
  "unloadCueSheet": {
   "impl": "stopSkinVoice",
-  "why": "本页 stopSkinVoice 停止并释放语音",
-  "hits": 7,
-  "verified": true
+  "why": "停并释放语音（同一入口）",
+  "verified": true,
+  "hits": 0
  },
  "UpdateL2dBgmVolume": {
   "impl": null,
@@ -276,9 +276,9 @@
  },
  "checkClickAction": {
   "impl": "clickArmed",
-  "why": "四态机（§262 已 port）",
+  "why": "四态机（§262 真实现）",
   "verified": true,
-  "hits": 3
+  "hits": 0
  },
  "checkReset": {
   "impl": "l2dRevertStart",
@@ -287,10 +287,10 @@
   "hits": 3
  },
  "clearData": {
-  "impl": "relClearAll",
-  "why": "清空 relation/拖动状态",
+  "impl": null,
+  "why": "**未实现（映射退回）**：真源复位 actionListIndex/delayTargetTime/参数值/relation 四样；本页 relClearAll 只清 relation",
   "verified": true,
-  "hits": 2
+  "kind": "todo"
  },
  "dispose": {
   "impl": null,
@@ -312,9 +312,9 @@
  },
  "getActionTriggerType": {
   "impl": "actionFor",
-  "why": "按 type 分派",
+  "why": "同上",
   "verified": true,
-  "hits": 6
+  "hits": 0
  },
  "getActive": {
   "impl": null,
@@ -324,21 +324,21 @@
  },
  "getChangeCheckName": {
   "impl": "_truthStateFor",
-  "why": "触发键（动作名/idle号/区名）",
+  "why": "触发键解析（§265 真实现）",
   "verified": true,
-  "hits": 4
+  "hits": 0
  },
  "getIgnoreReact": {
   "impl": "_ignoreReact",
   "why": "ignore_react 判定",
   "verified": true,
-  "hits": 3
+  "hits": 0
  },
  "getParameToTargetFlag": {
-  "impl": "_com",
-  "why": "参数→目标标记",
+  "impl": null,
+  "why": "**未实现（映射退回）**：`_com` 是 STOGS 条目上的子对象，不是布尔查询函数",
   "verified": true,
-  "hits": 4
+  "kind": "todo"
  },
  "getParameterCom": {
   "impl": null,
@@ -360,21 +360,21 @@
  },
  "getParameterUpdateFlag": {
   "impl": "_flagOn",
-  "why": "_parameterUpdateFlag 语义（§259）",
+  "why": "真源读 _parameterUpdateFlag；本页 _flagOn 按 actionTrigger.type 算出来的就是该值",
   "verified": true,
-  "hits": 2
+  "hits": 0
  },
  "getReactCondition": {
   "impl": "_reactBlocked",
-  "why": "react_condition 判定",
+  "why": "真源读 reactConditionFlag；本页 _reactBlocked 按 idle_on/idle_off 判，比真源更完整",
   "verified": true,
-  "hits": 3
+  "hits": 0
  },
  "getRelationParameterList": {
   "impl": "relRowsForDraw",
-  "why": "按 draw 取 relation 行",
+  "why": "按 draw 取 relation 行（§276）",
   "verified": true,
-  "hits": 2
+  "hits": 0
  },
  "getRelationSaveData": {
   "impl": null,
@@ -384,9 +384,9 @@
  },
  "isActionTriggerAble": {
   "impl": "_coolBlocked",
-  "why": "冷却 + 互斥双闸（§277 已 port）",
+  "why": "冷却+互斥判定 = _coolBlocked（§277 真实现）",
   "verified": true,
-  "hits": 3
+  "hits": 0
  },
  "isApplyStopDrag": {
   "impl": null,
@@ -479,10 +479,10 @@
   "hits": 5
  },
  "startDrag": {
-  "impl": "dragDown",
-  "why": "按下时建 dragDown（onDown）",
+  "impl": "onDown",
+  "why": "内联实现：onDown 里建 dragDown 并置 active（真源同名机制）",
   "verified": true,
-  "hits": 23
+  "hits": 0
  },
  "stepParameter": {
   "impl": null,
@@ -491,10 +491,10 @@
   "kind": "todo"
  },
  "stopDrag": {
-  "impl": "dragging",
-  "why": "松开清状态（onUp）",
+  "impl": "onUp",
+  "why": "内联实现：onUp 里清状态、回弹、释放互斥锁（真源同名机制）",
   "verified": true,
-  "hits": 10
+  "hits": 0
  },
  "triggerAction": {
   "impl": "_coolMark",
@@ -504,9 +504,9 @@
  },
  "updateActiveState": {
   "impl": "clickArmed",
-  "why": "active 边沿（firstActive/firstStop）",
+  "why": "形态差异：真源每帧算 active 边沿；本页在按下时一次性判。四态机 §262 已实测通过 ⇒ 同一需求的不同形态",
   "verified": true,
-  "hits": 3
+  "hits": 0
  },
  "updateGyro": {
   "impl": "gyroTable",
@@ -516,9 +516,9 @@
  },
  "updateParameterUpdateFlag": {
   "impl": "_flagOn",
-  "why": "_parameterUpdateFlag（§259）",
+  "why": "同上",
   "verified": true,
-  "hits": 2
+  "hits": 0
  },
  "updateParameterValue": {
   "impl": null,
@@ -557,16 +557,16 @@
   "hits": 3
  },
  "updateDrag": {
-  "impl": "onMove",
-  "why": "拖动位移写入在 onMove 内（dragDown.base + off/off0）",
+  "impl": "dragDown",
+  "why": "形态差异：真源每帧推进（鼠标静止也在跑）；本页在 onMove 里推进。拖动参数静止时目标值不变 ⇒ 行为等价",
   "verified": true,
-  "hits": 3
+  "hits": 0
  },
  "getCommonNoticeData": {
-  "impl": "__l2GateDbg",
-  "why": "common data 诊断出口",
+  "impl": null,
+  "why": "**未实现（映射退回）**：真源返回 {draw_able_name,parameter_name,parameter_target}；本页 __l2GateDbg 是 gate 诊断，不是同一件事",
   "verified": true,
-  "hits": 2
+  "kind": "todo"
  },
  "setCommonData": {
   "impl": "__l2GateDbg",
@@ -576,9 +576,9 @@
  },
  "loadL2dFinal": {
   "impl": "__l2LoadPose",
-  "why": "装载最终值（跨会话姿态恢复）",
+  "why": "形态差异：真源只置 `_loadL2dStep` 标志；本页直接做最终动作，无中间标志",
   "verified": true,
-  "hits": 3
+  "hits": 0
  },
  "actionApplyFinish": {
   "impl": null,
@@ -592,39 +592,39 @@
  },
  "SaveL2dIdle": {
   "impl": "__l2SavePose",
-  "why": "本页 __l2SavePose 写 l2d_<key>_<ship>_idle_index（§271）",
+  "why": "出口函数体内真的写 localStorage l2d_<key>_<ship>_idle_index（§271）",
   "verified": true,
-  "hits": 3
+  "hits": 0
  },
  "GetL2dIdleSaveName": {
   "impl": "__l2SavePose",
-  "why": "键名在同一函数内构造：l2d_+sk.key+_idle_index（与真源同格式）",
+  "why": "形态差异：真源是独立键名函数；本页内联在 __l2SavePose 里。键格式已一致 ⇒ 等价",
   "verified": true,
-  "hits": 3
+  "hits": 0
  },
  "GetL2dSaveData": {
   "impl": "__l2LoadPose",
-  "why": "本页 __l2LoadPose 读回（§271）",
+  "why": "出口函数体内真的读回（§271）",
   "verified": true,
-  "hits": 3
+  "hits": 0
  },
  "SaveDragData": {
   "impl": "setItem",
-  "why": "本页拖动值写 localStorage（l2d_drag_* 键，与真源同格式）",
+  "why": "本页写 l2d_drag_* 键（与真源同格式）",
   "verified": true,
-  "hits": 5
+  "hits": 0
  },
  "GetDragData": {
   "impl": "getItem",
-  "why": "本页拖动值读 localStorage",
+  "why": "本页读 l2d_drag_* 键（与真源同格式）",
   "verified": true,
-  "hits": 5
+  "hits": 0
  },
  "GetDragSaveName": {
-  "impl": "_dn",
-  "why": "_dn 变量即 l2d_drag_<id>_<skin>_<ship>_target 键（与真源同格式）",
+  "impl": null,
+  "why": "**未实现（映射退回）**：_dn 是**局部变量**（一次性拼键），不是「取存档键名」的机制；键名格式已内联在多处",
   "verified": true,
-  "hits": 5
+  "kind": "todo"
  },
  "SaveL2dBgmVolume": {
   "impl": null,
@@ -676,14 +676,20 @@
  },
  "changeIdleIndex": {
   "impl": "__l2IdleChange",
-  "why": "本轮实现：切待机组时算出 idle_change 并触发 type=3 的 state_sets（真源 `live2d.lua:1206-1224`），开放 `__l2IdleChange` 快照",
+  "why": "本轮真实现：算 idle_change + 触发 type=3（§281）",
   "verified": true,
-  "hits": 1
+  "hits": 0
  },
  "checkResetTriggerTime": {
   "impl": "__l2ResetTrig",
-  "why": "已 port：onUp downFired 前清零冷却+互斥锁（真源 :293-307）",
+  "why": "本轮真实现：onUp downFired 前清零冷却+锁（§282）",
   "verified": true,
-  "hits": 2
+  "hits": 0
+ },
+ "updateCircleDrag": {
+  "impl": null,
+  "why": "场景差异：`offset_circle` 全库 **0 行**（ship_l2d_map 实测），数据层无此配置",
+  "verified": true,
+  "kind": "skip"
  }
 }

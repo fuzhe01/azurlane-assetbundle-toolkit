@@ -1,0 +1,50 @@
+{
+ "frame_ok": [
+  {
+   "fn": "updateStepData",
+   "impl": "_timingOf"
+  },
+  {
+   "fn": "updateTrigger",
+   "impl": "__l2Type10Dbg"
+  },
+  {
+   "fn": "updateParameterUpdateFlag",
+   "impl": "_flagOn"
+  },
+  {
+   "fn": "updateGyro",
+   "impl": "gyroTable"
+  },
+  {
+   "fn": "updateReactValue",
+   "impl": "_reactPosRows"
+  },
+  {
+   "fn": "updateParameterValue",
+   "impl": "paramExec"
+  },
+  {
+   "fn": "updateRelationValue",
+   "impl": "_relStateOf"
+  },
+  {
+   "fn": "checkReset",
+   "impl": "__l2RevertTween"
+  }
+ ],
+ "frame_bad": [
+  {
+   "fn": "updateActiveState",
+   "why": "候选 ['clickArmed'] 均不在每帧上下文"
+  },
+  {
+   "fn": "updateDrag",
+   "why": "候选 ['dragDown'] 均不在每帧上下文"
+  },
+  {
+   "fn": "updateCircleDrag",
+   "why": "本页无等价实现（真缺口）"
+  }
+ ]
+}

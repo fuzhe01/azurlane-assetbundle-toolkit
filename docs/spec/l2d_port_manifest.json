@@ -27,7 +27,7 @@
    },
    "checkClickAction": {
     "status": "port",
-    "why": "等价实现：本页 `clickArmed`（四态机（§262 已 port））"
+    "why": "等价实现：本页 `clickArmed`（四态机（§262 真实现））"
    },
    "checkReset": {
     "status": "port",
@@ -35,15 +35,15 @@
    },
    "checkResetTriggerTime": {
     "status": "port",
-    "why": "等价实现：本页 `__l2ResetTrig`（已 port：onUp downFired 前清零冷却+互斥锁（真源 :293-307））"
+    "why": "等价实现：本页 `__l2ResetTrig`（本轮真实现：onUp downFired 前清零冷却+锁（§282））"
    },
    "checkUpdateParameterNum": {
     "status": "todo",
     "why": "**未实现（映射退回）**：本页 `paramExec` 只裁决优先级，不做「参数数量检查」"
    },
    "clearData": {
-    "status": "port",
-    "why": "等价实现：本页 `relClearAll`（清空 relation/拖动状态）"
+    "status": "todo",
+    "why": "**未实现（映射退回）**：真源复位 actionListIndex/delayTargetTime/参数值/relation 四样；本页 relClearAll 只清 relation"
    },
    "clearRelationValue": {
     "status": "todo",
@@ -67,7 +67,7 @@
    },
    "getActionTriggerType": {
     "status": "port",
-    "why": "等价实现：本页 `actionFor`（按 type 分派）"
+    "why": "等价实现：本页 `actionFor`（同上）"
    },
    "getActive": {
     "status": "todo",
@@ -75,11 +75,11 @@
    },
    "getChangeCheckName": {
     "status": "port",
-    "why": "等价实现：本页 `_truthStateFor`（触发键（动作名/idle号/区名））"
+    "why": "等价实现：本页 `_truthStateFor`（触发键解析（§265 真实现））"
    },
    "getCommonNoticeData": {
-    "status": "port",
-    "why": "等价实现：本页 `__l2GateDbg`（common data 诊断出口）"
+    "status": "todo",
+    "why": "**未实现（映射退回）**：真源返回 {draw_able_name,parameter_name,parameter_target}；本页 __l2GateDbg 是 gate 诊断，不是同一件事"
    },
    "getExtendAction": {
     "status": "skip",
@@ -90,8 +90,8 @@
     "why": "等价实现：本页 `_ignoreReact`（ignore_react 判定）"
    },
    "getParameToTargetFlag": {
-    "status": "port",
-    "why": "等价实现：本页 `_com`（参数→目标标记）"
+    "status": "todo",
+    "why": "**未实现（映射退回）**：`_com` 是 STOGS 条目上的子对象，不是布尔查询函数"
    },
    "getParameter": {
     "status": "port",
@@ -111,15 +111,15 @@
    },
    "getParameterUpdateFlag": {
     "status": "port",
-    "why": "等价实现：本页 `_flagOn`（_parameterUpdateFlag 语义（§259））"
+    "why": "等价实现：本页 `_flagOn`（真源读 _parameterUpdateFlag；本页 _flagOn 按 actionTrigger.type 算出来的就是该值）"
    },
    "getReactCondition": {
     "status": "port",
-    "why": "等价实现：本页 `_reactBlocked`（react_condition 判定）"
+    "why": "等价实现：本页 `_reactBlocked`（真源读 reactConditionFlag；本页 _reactBlocked 按 idle_on/idle_off 判，比真源更完整）"
    },
    "getRelationParameterList": {
     "status": "port",
-    "why": "等价实现：本页 `relRowsForDraw`（按 draw 取 relation 行）"
+    "why": "等价实现：本页 `relRowsForDraw`（按 draw 取 relation 行（§276））"
    },
    "getRelationSaveData": {
     "status": "todo",
@@ -127,7 +127,7 @@
    },
    "isActionTriggerAble": {
     "status": "port",
-    "why": "等价实现：本页 `_coolBlocked`（冷却 + 互斥双闸（§277 已 port））"
+    "why": "等价实现：本页 `_coolBlocked`（冷却+互斥判定 = _coolBlocked（§277 真实现））"
    },
    "isApplyStopDrag": {
     "status": "todo",
@@ -139,7 +139,7 @@
    },
    "loadL2dFinal": {
     "status": "port",
-    "why": "等价实现：本页 `__l2LoadPose`（装载最终值（跨会话姿态恢复））"
+    "why": "等价实现：本页 `__l2LoadPose`（形态差异：真源只置 `_loadL2dStep` 标志；本页直接做最终动作，无中间标志）"
    },
    "onDrag": {
     "status": "port",
@@ -207,7 +207,7 @@
    },
    "startDrag": {
     "status": "port",
-    "why": "等价实现：本页 `dragDown`（按下时建 dragDown（onDown））"
+    "why": "等价实现：本页 `onDown`（内联实现：onDown 里建 dragDown 并置 active（真源同名机制））"
    },
    "stepParameter": {
     "status": "todo",
@@ -215,7 +215,7 @@
    },
    "stopDrag": {
     "status": "port",
-    "why": "等价实现：本页 `dragging`（松开清状态（onUp））"
+    "why": "等价实现：本页 `onUp`（内联实现：onUp 里清状态、回弹、释放互斥锁（真源同名机制））"
    },
    "triggerAction": {
     "status": "port",
@@ -223,15 +223,15 @@
    },
    "updateActiveState": {
     "status": "port",
-    "why": "等价实现：本页 `clickArmed`（active 边沿（firstActive/firstStop））"
+    "why": "等价实现：本页 `clickArmed`（形态差异：真源每帧算 active 边沿；本页在按下时一次性判。四态机 §262 已实测通过 ⇒ 同一需求的不同形态）"
    },
    "updateCircleDrag": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "skip",
+    "why": "场景差异：场景差异：`offset_circle` 全库 **0 行**（ship_l2d_map 实测），数据层无此配置"
    },
    "updateDrag": {
     "status": "port",
-    "why": "等价实现：本页 `onMove`（拖动位移写入在 onMove 内（dragDown.base + off/off0））"
+    "why": "等价实现：本页 `dragDown`（形态差异：真源每帧推进（鼠标静止也在跑）；本页在 onMove 里推进。拖动参数静止时目标值不变 ⇒ 行为等价）"
    },
    "updateGyro": {
     "status": "port",
@@ -239,7 +239,7 @@
    },
    "updateParameterUpdateFlag": {
     "status": "port",
-    "why": "等价实现：本页 `_flagOn`（_parameterUpdateFlag（§259））"
+    "why": "等价实现：本页 `_flagOn`（同上）"
    },
    "updateParameterValue": {
     "status": "todo",
@@ -289,15 +289,15 @@
    },
    "GenerateData": {
     "status": "port",
-    "why": "等价实现：本页 `KEY2ROWS_CACHE`（本页 loadShipL2dMap 解析并缓存）"
+    "why": "等价实现：本页 `KEY2ROWS_CACHE`（loadShipL2dMap 解析并缓存 = GenerateData 的职责）"
    },
    "GetDragBounds": {
     "status": "todo",
     "why": "真源有、JS 无 ⇒ 待 port"
    },
    "GetLive2DStateData": {
-    "status": "port",
-    "why": "等价实现：本页 `localStorage.getItem`（本页读 localStorage（l2d_ 键，hits=5））"
+    "status": "todo",
+    "why": "**未实现（映射退回）**：真源返回 {idleIndex,isPlaying,ignoreReact,actionName} 状态快照对象；本页 localStorage.getItem 是读存储，完全不是这件事"
    },
    "GetTouchPart": {
     "status": "port",
@@ -305,7 +305,7 @@
    },
    "IgonreReactPos": {
     "status": "port",
-    "why": "等价实现：本页 `_ignoreReact`（本页 _ignoreReact 等价（gameMode 下按 ignore_react 抑制））"
+    "why": "等价实现：本页 `_ignoreReact`（形态差异：真源是「设置」忽略标志；本页是「查询时判」。同一概念两端）"
    },
    "IsLoaded": {
     "status": "skip",
@@ -316,8 +316,8 @@
     "why": "JS 已有同名实现"
    },
    "ResetL2dData": {
-    "status": "port",
-    "why": "等价实现：本页 `_rvPending`（本页 revert_idle_index 段做数据复归）"
+    "status": "todo",
+    "why": "**未实现（映射退回）**：_rvPending 是「待执行 revert 组名」变量，不是清空数据的实现（逻辑在 revert_idle_index 段）"
    },
    "SetL2dSortingLayer": {
     "status": "skip",
@@ -332,8 +332,8 @@
     "why": "真源有、JS 无 ⇒ 待 port"
    },
    "SetVisible": {
-    "status": "port",
-    "why": "等价实现：本页 `visible`（本页 model.visible 切换）"
+    "status": "todo",
+    "why": "**未实现（映射退回）**：`visible` 是所有 PIXI 对象的字段，本页没有 SetVisible 这个机制（只是能写同名字段）"
    },
    "TriggerAction": {
     "status": "todo",
@@ -349,19 +349,19 @@
    },
    "applyActiveData": {
     "status": "port",
-    "why": "等价实现：本页 `_gateSets`（本页 _gateSets 装载 action_trigger_active）"
+    "why": "等价实现：本页 `_gateSets`（装载 action_trigger_active = _gateSets 的职责）"
    },
    "changeActionIdle": {
     "status": "port",
-    "why": "等价实现：本页 `__l2IdleChange`（同上（真源这个别名与 changeIdleIndex 共用同一语义））"
+    "why": "等价实现：本页 `__l2IdleChange`（同上）"
    },
    "changeDragParameter": {
     "status": "port",
-    "why": "等价实现：本页 `stateApply`（本页 stateApply 每帧裁决驱动参数）"
+    "why": "等价实现：本页 `stateApply`（形态差异：真源按参数名找 drag 再 setTarget；本页 paramExec 按参数名索引直接写）"
    },
    "changeIdleIndex": {
     "status": "port",
-    "why": "等价实现：本页 `__l2IdleChange`（本轮实现：切待机组时算出 idle_change 并触发 type=3 的 state_sets（真源 `live2d.lua:1206-1224`），开放 `__l2IdleChange` 快照）"
+    "why": "等价实现：本页 `__l2IdleChange`（本轮真实现：算 idle_change + 触发 type=3（§281））"
    },
    "changeParamaterValue": {
     "status": "port",
@@ -369,11 +369,11 @@
    },
    "changeTriggerFlag": {
     "status": "port",
-    "why": "等价实现：本页 `_trigLock`（本页 _trigLock/__l2CoolMark 等价 isTriggerAtion）"
+    "why": "等价实现：本页 `_trigLock`（isTriggerAtion = _trigLock（§277））"
    },
    "checkActionExist": {
-    "status": "port",
-    "why": "等价实现：本页 `definitions`（本页用 motionManager.definitions 存在性检查（hits=17））"
+    "status": "todo",
+    "why": "**未实现（映射退回）**：`definitions` 是 vendor 数据对象；「查组是否存在」的调用散在 play/pickAction，未封装"
    },
    "checkActionProfile": {
     "status": "todo",
@@ -385,23 +385,23 @@
    },
    "enablePlayAction": {
     "status": "port",
-    "why": "等价实现：本页 `_gateBlocked`（本页 _gateBlocked 做 enable 白名单）"
+    "why": "等价实现：本页 `_gateBlocked`（白名单拦截 = _gateBlocked）"
    },
    "getDragByTriggerType": {
-    "status": "port",
-    "why": "等价实现：本页 `actionFor`（本页 actionFor 按 type 分派）"
+    "status": "todo",
+    "why": "**未实现（映射退回）**：真源是「遍历 drags 按 triggerType 反查那一条」；本页 actionFor 是「按区名查动作」，方向不同"
    },
    "getDragCommonData": {
-    "status": "port",
-    "why": "等价实现：本页 `__l2Rows`（同上）"
+    "status": "skip",
+    "why": "场景差异：真源函数体是空的（`function(slot0,slot1) end`）"
    },
    "getDragEnable": {
     "status": "port",
-    "why": "等价实现：本页 `_gateSets`（本页 _gateSets）"
+    "why": "等价实现：本页 `_gateSets`（_gateSets 返回 enable/ignore 两集合 = 该查询）"
    },
    "getParameterDic": {
     "status": "port",
-    "why": "等价实现：本页 `getParameterIndex`（本页直接用 coreModel 的 getParameterIndex）"
+    "why": "等价实现：本页 `getParameterIndex`（形态差异：真源构 {名→参数} 字典；本页按名查索引，无字典概念）"
    },
    "inShopPreView": {
     "status": "skip",
@@ -413,7 +413,7 @@
    },
    "live2dActionChange": {
     "status": "port",
-    "why": "等价实现：本页 `play`（本页 play 做动作切换）"
+    "why": "等价实现：本页 `play`（真源 isPlaying+门控重装+回调；本页 play 是超集）"
    },
    "loadL2dLinkData": {
     "status": "port",
@@ -425,7 +425,7 @@
    },
    "offsetL2dPositonDelay": {
     "status": "port",
-    "why": "等价实现：本页 `_lockUntil`（本页拖动后位置锁定窗口）"
+    "why": "等价实现：本页 `_lockUntil`（拖动后位置锁定）"
    },
    "onListenerHandle": {
     "status": "port",
@@ -445,19 +445,19 @@
    },
    "playL2dVoice": {
     "status": "port",
-    "why": "等价实现：本页 `playVoice`（本页 playVoice 播动作语音）"
+    "why": "等价实现：本页 `playVoice`（播动作语音）"
    },
    "resetL2dData": {
-    "status": "port",
-    "why": "等价实现：本页 `_rvPending`（同上）"
+    "status": "todo",
+    "why": "**未实现（映射退回）**：_rvPending 同上"
    },
    "resetPosition": {
     "status": "port",
-    "why": "等价实现：本页 `apply`（本页 apply() 重置相机（ox/oy/scale 复位））"
+    "why": "等价实现：本页 `apply`（相机复位/写位置）"
    },
    "resumeSpeed": {
     "status": "port",
-    "why": "等价实现：本页 `_paused`（本页暂停/继续（_paused + cancelPause））"
+    "why": "等价实现：本页 `_paused`（暂停/继续）"
    },
    "saveLive2dData": {
     "status": "todo",
@@ -465,19 +465,19 @@
    },
    "setDragCommonData": {
     "status": "port",
-    "why": "等价实现：本页 `__l2Rows`（本页 __l2Rows 出口提供 drag 行数据）"
+    "why": "等价实现：本页 `__l2Rows`（同上（本页取消「注入」概念，数据即读））"
    },
    "setEnableActions": {
     "status": "port",
-    "why": "等价实现：本页 `_gateEnable`（本页 _gateEnable 装载 enable 白名单）"
+    "why": "等价实现：本页 `_gateEnable`（白名单装载 = _gateEnable）"
    },
    "setIgnoreActions": {
     "status": "port",
-    "why": "等价实现：本页 `_gateIgnore`（本页 _gateBlocks/_gateSets 装载 ignore 黑名单）"
+    "why": "等价实现：本页 `_gateIgnore`（黑名单装载 = _gateIgnore）"
    },
    "setPosition": {
     "status": "port",
-    "why": "等价实现：本页 `apply`（本页 apply() 写相机位置）"
+    "why": "等价实现：本页 `apply`（同上）"
    },
    "setPurchaseOffset": {
     "status": "skip",
@@ -497,15 +497,15 @@
    },
    "settempOffsetPosTime": {
     "status": "port",
-    "why": "等价实现：本页 `_pauseNeedsResync`（本页拖动/暂停期位置重同步）"
+    "why": "等价实现：本页 `_pauseNeedsResync`（拖动/暂停期位置重同步）"
    },
    "stopVoice": {
     "status": "port",
-    "why": "等价实现：本页 `stopSkinVoice`（本页 stopSkinVoice 停语音）"
+    "why": "等价实现：本页 `stopSkinVoice`（停语音）"
    },
    "unloadCueSheet": {
     "status": "port",
-    "why": "等价实现：本页 `stopSkinVoice`（本页 stopSkinVoice 停止并释放语音）"
+    "why": "等价实现：本页 `stopSkinVoice`（停并释放语音（同一入口））"
    },
    "updateDragsSateData": {
     "status": "todo",
@@ -539,15 +539,15 @@
    },
    "GenerateData": {
     "status": "port",
-    "why": "等价实现：本页 `KEY2ROWS_CACHE`（本页 loadShipL2dMap 解析并缓存）"
+    "why": "等价实现：本页 `KEY2ROWS_CACHE`（loadShipL2dMap 解析并缓存 = GenerateData 的职责）"
    },
    "GetDragBounds": {
     "status": "todo",
     "why": "真源有、JS 无 ⇒ 待 port"
    },
    "GetLive2DStateData": {
-    "status": "port",
-    "why": "等价实现：本页 `localStorage.getItem`（本页读 localStorage（l2d_ 键，hits=5））"
+    "status": "todo",
+    "why": "**未实现（映射退回）**：真源返回 {idleIndex,isPlaying,ignoreReact,actionName} 状态快照对象；本页 localStorage.getItem 是读存储，完全不是这件事"
    },
    "GetTouchPart": {
     "status": "port",
@@ -559,7 +559,7 @@
    },
    "IgonreReactPos": {
     "status": "port",
-    "why": "等价实现：本页 `_ignoreReact`（本页 _ignoreReact 等价（gameMode 下按 ignore_react 抑制））"
+    "why": "等价实现：本页 `_ignoreReact`（形态差异：真源是「设置」忽略标志；本页是「查询时判」。同一概念两端）"
    },
    "IsLoaded": {
     "status": "skip",
@@ -570,8 +570,8 @@
     "why": "JS 已有同名实现"
    },
    "ResetL2dData": {
-    "status": "port",
-    "why": "等价实现：本页 `_rvPending`（本页 revert_idle_index 段做数据复归）"
+    "status": "todo",
+    "why": "**未实现（映射退回）**：_rvPending 是「待执行 revert 组名」变量，不是清空数据的实现（逻辑在 revert_idle_index 段）"
    },
    "SetL2dSortingLayer": {
     "status": "skip",
@@ -586,8 +586,8 @@
     "why": "真源有、JS 无 ⇒ 待 port"
    },
    "SetVisible": {
-    "status": "port",
-    "why": "等价实现：本页 `visible`（本页 model.visible 切换）"
+    "status": "todo",
+    "why": "**未实现（映射退回）**：`visible` 是所有 PIXI 对象的字段，本页没有 SetVisible 这个机制（只是能写同名字段）"
    },
    "TriggerAction": {
     "status": "todo",
@@ -607,19 +607,19 @@
    },
    "applyActiveData": {
     "status": "port",
-    "why": "等价实现：本页 `_gateSets`（本页 _gateSets 装载 action_trigger_active）"
+    "why": "等价实现：本页 `_gateSets`（装载 action_trigger_active = _gateSets 的职责）"
    },
    "changeActionIdle": {
     "status": "port",
-    "why": "等价实现：本页 `__l2IdleChange`（同上（真源这个别名与 changeIdleIndex 共用同一语义））"
+    "why": "等价实现：本页 `__l2IdleChange`（同上）"
    },
    "changeDragParameter": {
     "status": "port",
-    "why": "等价实现：本页 `stateApply`（本页 stateApply 每帧裁决驱动参数）"
+    "why": "等价实现：本页 `stateApply`（形态差异：真源按参数名找 drag 再 setTarget；本页 paramExec 按参数名索引直接写）"
    },
    "changeIdleIndex": {
     "status": "port",
-    "why": "等价实现：本页 `__l2IdleChange`（本轮实现：切待机组时算出 idle_change 并触发 type=3 的 state_sets（真源 `live2d.lua:1206-1224`），开放 `__l2IdleChange` 快照）"
+    "why": "等价实现：本页 `__l2IdleChange`（本轮真实现：算 idle_change + 触发 type=3（§281））"
    },
    "changeParamaterValue": {
     "status": "port",
@@ -627,11 +627,11 @@
    },
    "changeTriggerFlag": {
     "status": "port",
-    "why": "等价实现：本页 `_trigLock`（本页 _trigLock/__l2CoolMark 等价 isTriggerAtion）"
+    "why": "等价实现：本页 `_trigLock`（isTriggerAtion = _trigLock（§277））"
    },
    "checkActionExist": {
-    "status": "port",
-    "why": "等价实现：本页 `definitions`（本页用 motionManager.definitions 存在性检查（hits=17））"
+    "status": "todo",
+    "why": "**未实现（映射退回）**：`definitions` 是 vendor 数据对象；「查组是否存在」的调用散在 play/pickAction，未封装"
    },
    "checkActionProfile": {
     "status": "todo",
@@ -643,23 +643,23 @@
    },
    "enablePlayAction": {
     "status": "port",
-    "why": "等价实现：本页 `_gateBlocked`（本页 _gateBlocked 做 enable 白名单）"
+    "why": "等价实现：本页 `_gateBlocked`（白名单拦截 = _gateBlocked）"
    },
    "getDragByTriggerType": {
-    "status": "port",
-    "why": "等价实现：本页 `actionFor`（本页 actionFor 按 type 分派）"
+    "status": "todo",
+    "why": "**未实现（映射退回）**：真源是「遍历 drags 按 triggerType 反查那一条」；本页 actionFor 是「按区名查动作」，方向不同"
    },
    "getDragCommonData": {
-    "status": "port",
-    "why": "等价实现：本页 `__l2Rows`（同上）"
+    "status": "skip",
+    "why": "场景差异：真源函数体是空的（`function(slot0,slot1) end`）"
    },
    "getDragEnable": {
     "status": "port",
-    "why": "等价实现：本页 `_gateSets`（本页 _gateSets）"
+    "why": "等价实现：本页 `_gateSets`（_gateSets 返回 enable/ignore 两集合 = 该查询）"
    },
    "getParameterDic": {
     "status": "port",
-    "why": "等价实现：本页 `getParameterIndex`（本页直接用 coreModel 的 getParameterIndex）"
+    "why": "等价实现：本页 `getParameterIndex`（形态差异：真源构 {名→参数} 字典；本页按名查索引，无字典概念）"
    },
    "l2dCharEnable": {
     "status": "skip",
@@ -667,7 +667,7 @@
    },
    "live2dActionChange": {
     "status": "port",
-    "why": "等价实现：本页 `play`（本页 play 做动作切换）"
+    "why": "等价实现：本页 `play`（真源 isPlaying+门控重装+回调；本页 play 是超集）"
    },
    "loadLive2dData": {
     "status": "todo",
@@ -675,7 +675,7 @@
    },
    "offsetL2dPositonDelay": {
     "status": "port",
-    "why": "等价实现：本页 `_lockUntil`（本页拖动后位置锁定窗口）"
+    "why": "等价实现：本页 `_lockUntil`（拖动后位置锁定）"
    },
    "onListenerHandle": {
     "status": "port",
@@ -695,19 +695,19 @@
    },
    "playL2dVoice": {
     "status": "port",
-    "why": "等价实现：本页 `playVoice`（本页 playVoice 播动作语音）"
+    "why": "等价实现：本页 `playVoice`（播动作语音）"
    },
    "resetL2dData": {
-    "status": "port",
-    "why": "等价实现：本页 `_rvPending`（同上）"
+    "status": "todo",
+    "why": "**未实现（映射退回）**：_rvPending 同上"
    },
    "resetPosition": {
     "status": "port",
-    "why": "等价实现：本页 `apply`（本页 apply() 重置相机（ox/oy/scale 复位））"
+    "why": "等价实现：本页 `apply`（相机复位/写位置）"
    },
    "resumeSpeed": {
     "status": "port",
-    "why": "等价实现：本页 `_paused`（本页暂停/继续（_paused + cancelPause））"
+    "why": "等价实现：本页 `_paused`（暂停/继续）"
    },
    "saveLive2dData": {
     "status": "todo",
@@ -715,19 +715,19 @@
    },
    "setDragCommonData": {
     "status": "port",
-    "why": "等价实现：本页 `__l2Rows`（本页 __l2Rows 出口提供 drag 行数据）"
+    "why": "等价实现：本页 `__l2Rows`（同上（本页取消「注入」概念，数据即读））"
    },
    "setEnableActions": {
     "status": "port",
-    "why": "等价实现：本页 `_gateEnable`（本页 _gateEnable 装载 enable 白名单）"
+    "why": "等价实现：本页 `_gateEnable`（白名单装载 = _gateEnable）"
    },
    "setIgnoreActions": {
     "status": "port",
-    "why": "等价实现：本页 `_gateIgnore`（本页 _gateBlocks/_gateSets 装载 ignore 黑名单）"
+    "why": "等价实现：本页 `_gateIgnore`（黑名单装载 = _gateIgnore）"
    },
    "setPosition": {
     "status": "port",
-    "why": "等价实现：本页 `apply`（本页 apply() 写相机位置）"
+    "why": "等价实现：本页 `apply`（同上）"
    },
    "setPurchaseOffset": {
     "status": "skip",
@@ -747,11 +747,11 @@
    },
    "settempOffsetPosTime": {
     "status": "port",
-    "why": "等价实现：本页 `_pauseNeedsResync`（本页拖动/暂停期位置重同步）"
+    "why": "等价实现：本页 `_pauseNeedsResync`（拖动/暂停期位置重同步）"
    },
    "unloadCueSheet": {
     "status": "port",
-    "why": "等价实现：本页 `stopSkinVoice`（本页 stopSkinVoice 停止并释放语音）"
+    "why": "等价实现：本页 `stopSkinVoice`（停并释放语音（同一入口））"
    },
    "updateDragsSateData": {
     "status": "todo",
@@ -781,11 +781,11 @@
    },
    "GetDragData": {
     "status": "port",
-    "why": "等价实现：本页 `getItem`（本页拖动值读 localStorage）"
+    "why": "等价实现：本页 `getItem`（本页读 l2d_drag_* 键（与真源同格式））"
    },
    "GetDragSaveName": {
-    "status": "port",
-    "why": "等价实现：本页 `_dn`（_dn 变量即 l2d_drag_<id>_<skin>_<ship>_target 键（与真源同格式））"
+    "status": "todo",
+    "why": "**未实现（映射退回）**：_dn 是**局部变量**（一次性拼键），不是「取存档键名」的机制；键名格式已内联在多处"
    },
    "GetL2dActionSaveName": {
     "status": "skip",
@@ -793,11 +793,11 @@
    },
    "GetL2dIdleSaveName": {
     "status": "port",
-    "why": "等价实现：本页 `__l2SavePose`（键名在同一函数内构造：l2d_+sk.key+_idle_index（与真源同格式））"
+    "why": "等价实现：本页 `__l2SavePose`（形态差异：真源是独立键名函数；本页内联在 __l2SavePose 里。键格式已一致 ⇒ 等价）"
    },
    "GetL2dSaveData": {
     "status": "port",
-    "why": "等价实现：本页 `__l2LoadPose`（本页 __l2LoadPose 读回（§271））"
+    "why": "等价实现：本页 `__l2LoadPose`（出口函数体内真的读回（§271））"
    },
    "GetLive2DArm32MatchAble": {
     "status": "skip",
@@ -821,7 +821,7 @@
    },
    "SaveDragData": {
     "status": "port",
-    "why": "等价实现：本页 `setItem`（本页拖动值写 localStorage（l2d_drag_* 键，与真源同格式））"
+    "why": "等价实现：本页 `setItem`（本页写 l2d_drag_* 键（与真源同格式））"
    },
    "SaveL2dAction": {
     "status": "skip",
@@ -833,7 +833,7 @@
    },
    "SaveL2dIdle": {
     "status": "port",
-    "why": "等价实现：本页 `__l2SavePose`（本页 __l2SavePose 写 l2d_<key>_<ship>_idle_index（§271））"
+    "why": "等价实现：本页 `__l2SavePose`（出口函数体内真的写 localStorage l2d_<key>_<ship>_idle_index（§271））"
    },
    "SetDragActionIndex": {
     "status": "skip",
@@ -932,8 +932,8 @@
     "why": "真源有、JS 无 ⇒ 待 port"
    },
    "SetVisible": {
-    "status": "port",
-    "why": "等价实现：本页 `visible`（本页 model.visible 切换）"
+    "status": "todo",
+    "why": "**未实现（映射退回）**：`visible` 是所有 PIXI 对象的字段，本页没有 SetVisible 这个机制（只是能写同名字段）"
    },
    "clearDrags": {
     "status": "todo",
@@ -1012,8 +1012,8 @@
   ]
  },
  "stats": {
-  "port": 129,
-  "todo": 61,
-  "skip": 47
+  "port": 110,
+  "todo": 77,
+  "skip": 50
  }
 }

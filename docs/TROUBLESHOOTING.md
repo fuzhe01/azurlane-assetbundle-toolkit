@@ -20100,3 +20100,124 @@ live2dextend: CustomSmoothValue
 ```
 **⇒ 分类必须写证据，且分类结果本身要能被复核（脚本输出 JSON 存档）。**
 
+## §283. 四层审查：映射语义等价的真实值 **58.8%**（2026-11-05）
+
+> 用户要求「按四层审完，攻 19 个真缺口」。本轮完成四层审查。
+> 覆盖率从 67.9% 一路审到 **58.8%** —— 掉下来的 9 个百分点全是虚高。
+
+### 我此前预期的 vs 实际审出的
+
+```
+我预期: 退回 8~15 条，覆盖率掉到 60% 左右
+实际  : 退回 27 条（含 4 条「映射错」+ 7 条「裸字段」+ 16 条其它）
+        覆盖率 67.9% → **58.8%**
+```
+
+### 第 1 层：静态签名比对（`audit_map_layer1.py`）
+
+四道机械判据：参数个数 / 出口语义 / impl 形态 / 时机关键词。
+```
+82 条 → 可疑 58 条
+```
+但 58 条里大量是**判据误报**：`getItem`/`setItem` 是 localStorage 的**方法**，
+我的 `^[a-z]+$` 正则把它们当成「字段名」。⇒ 写了 `audit_map_layer1b.py` 复核：
+
+```
+① 真可疑（裸字段/对象，必须退回）: **7** 条
+     ResetL2dData / resetL2dData → _rvPending   （变量，不是清空实现）
+     SetVisible → visible                        （PIXI 字段，不是机制）
+     checkActionExist → definitions              （vendor 数据对象）
+     getParameToTargetFlag → _com                （STOGS 子对象）
+     startDrag → dragDown / stopDrag → dragging  （状态变量）
+② API 级等价（需确认语义）: 14 条
+③ 其它待判（时机/形态）: 37 条
+```
+**处置**：5 条退回 todo；2 条改指向正确入口（`startDrag→onDown`、`stopDrag→onUp`，
+真源里这两个就是事件回调的职责）。
+
+### 第 2 层：调用时机比对（`audit_map_layer2_timing.py` → `2b` → `2c`）
+
+**这一层我写错了两版**，值得记档：
+
+```
+第 1 版：±900 字符窗口判「impl 附近有没有事件关键词」
+  ⇒ `stopDrag→onUp` 被判成 ['click','downev','frame','load','moveev','upev'] 六种时机
+  ⇒ 因为 onUp 函数很大，窗口覆盖了它内部引用的所有东西 ⇒ 判据无效
+
+第 2 版：按「定义位置的外层函数」判
+  ⇒ 9 条「硬不匹配」，但全是误报：本页所有机制都定义在 renderLive2D 这**一个大函数体内**
+    ⇒ 「定义位置」根本区分不了时机（全被归成 def-top）
+
+第 3 版（最终）：判「是否真的被每帧钩子调用」
+  ⇒ 取 stateApply 的函数体（括号配对）+ 所有 app.ticker.add 的回调体
+  ⇒ 11 个真源 frame 函数逐个查：本页每帧上下文里是否出现等价标识
+```
+**结果：8/11 通过，3 条需定案：**
+```
+updateActiveState → clickArmed   形态差异（真源每帧算边沿；本页按下时一次性判，四态机已实测）
+updateDrag       → dragDown      形态差异（真源每帧推进；本页 onMove 推进，静止时目标值不变⇒等价）
+updateCircleDrag → 无实现        **SKIP**：`offset_circle` 全库 **0 行**（数据层无此配置）
+```
+
+### 第 3 层：实测证据覆盖（`audit_map_layer3_evidence.py`）
+
+把本会话所有验收脚本与映射对上：
+```
+有实测证据: **39** 条
+   (checkClickAction←interact_verify / isActionTriggerAble←verify_cooldown /
+    changeIdleIndex←verify_idle_change / updateRelationValue←rel_link_accept /
+    updateReactValue←verify_react_pos / setParameterRevert←verify_revert …)
+仅静态通过: 44 条
+```
+
+### 第 4 层：逐条并排复核（`audit_map_layer4.py` + `finalize_layer4.py`）
+
+生成 583 行「真源 vs 本页」并排对比（`.diag/layer4_full.txt`），逐条判定：
+
+```
+PORT  3 条（确认等价）
+   getParameterUpdateFlag → _flagOn       本页算出来的就是真源那个值
+   getReactCondition → _reactBlocked      本页比真源更完整
+   live2dActionChange → play              本页是超集
+
+FORM  5 条（形态差异，可接受，已标注）
+   GetL2dIdleSaveName / IgonreReactPos / getParameterDic / changeDragParameter / loadL2dFinal
+
+TODO  4 条（**映射错，退回**）
+   GetLive2DStateData → localStorage.getItem
+        真源返回 {idleIndex,isPlaying,ignoreReact,actionName} 状态快照；本页是读存储 ⇒ 不是一件事
+   getCommonNoticeData → __l2GateDbg
+        真源返回 {draw_able_name,parameter_name,parameter_target}；本页是 gate 诊断
+   getDragByTriggerType → actionFor
+        真源是「遍历 drags 按 triggerType 反查那一条」；本页是「按区名查动作」⇒ 方向不同
+   clearData → relClearAll
+        真源复位 actionListIndex/delayTargetTime/参数值/relation **四样**；本页只清 relation
+
+SKIP  1 条（真源空实现）
+   getDragCommonData                       `function(slot0,slot1) end`
+```
+
+### 最终状态
+
+```
+机制层覆盖率: **110/187 = 58.8%**
+  已 port 110 / 待 port 77 / skip 50
+验证:
+  ✅ 映射表 116 条全部指向代码里真实存在的标识符
+  ✅ 25 出口可赋值 + 25 探针出口 + 9 配置表
+  ✅ 闸门 13 PASS / 0 FAIL
+  ✅ WF-16 回归 1/2/3/4/7/8 全绿，6 既存失败 ⇒ 零新回归
+```
+
+### 方法论：四层审查各自能抓什么、抓不到什么
+
+| 层 | 能抓 | 抓不到 |
+|---|---|---|
+| 1 静态签名 | impl 是字段/诊断出口、参数个数差太多 | 语义不等价（`localStorage.getItem` 就骗过了） |
+| 2 调用时机 | 真源每帧的机制本页只在点击跑 | 形态差异（每帧 vs 事件驱动，行为可能等价） |
+| 3 实测证据 | 哪些有真凭实据、哪些只是静态猜 | 没探针的机制只能标注「未实测」 |
+| 4 并排复核 | 语义方向错的（设置 vs 查询、返回对象 vs 读存储） | 需要人工逐条，无法全自动 |
+
+**⇒ 四层是递进的：前两层能自动跑但会漏，后两层靠人但能抓住前两层漏掉的。
+     单靠任何一层都会得出错的覆盖率。**
+

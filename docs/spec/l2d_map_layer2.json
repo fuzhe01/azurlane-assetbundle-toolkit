@@ -1,0 +1,374 @@
+{
+ "real_bad": [
+  {
+   "fn": "GetDragSaveName",
+   "impl": "_dn",
+   "why": "impl 是裸字段/对象，不是机制"
+  },
+  {
+   "fn": "ResetL2dData",
+   "impl": "_rvPending",
+   "why": "impl 是裸字段/对象，不是机制"
+  },
+  {
+   "fn": "SetVisible",
+   "impl": "visible",
+   "why": "impl 是裸字段/对象，不是机制"
+  },
+  {
+   "fn": "checkActionExist",
+   "impl": "definitions",
+   "why": "impl 是裸字段/对象，不是机制"
+  },
+  {
+   "fn": "getParameToTargetFlag",
+   "impl": "_com",
+   "why": "impl 是裸字段/对象，不是机制"
+  },
+  {
+   "fn": "resetL2dData",
+   "impl": "_rvPending",
+   "why": "impl 是裸字段/对象，不是机制"
+  },
+  {
+   "fn": "startDrag",
+   "impl": "dragDown",
+   "why": "impl 是裸字段/对象，不是机制"
+  }
+ ],
+ "api_level": [
+  {
+   "fn": "GetDragData",
+   "impl": "getItem",
+   "why": "本页用内建 API 完成同一动作（如 localStorage.getItem）"
+  },
+  {
+   "fn": "GetL2dIdleSaveName",
+   "impl": "__l2SavePose",
+   "why": "诊断出口**代理了真实逻辑**（入口在其中，需确认是否等价）"
+  },
+  {
+   "fn": "GetL2dSaveData",
+   "impl": "__l2LoadPose",
+   "why": "诊断出口**代理了真实逻辑**（入口在其中，需确认是否等价）"
+  },
+  {
+   "fn": "GetLive2DStateData",
+   "impl": "localStorage.getItem",
+   "why": "本页用内建 API 完成同一动作（如 localStorage.getItem）"
+  },
+  {
+   "fn": "SaveL2dIdle",
+   "impl": "__l2SavePose",
+   "why": "诊断出口**代理了真实逻辑**（入口在其中，需确认是否等价）"
+  },
+  {
+   "fn": "changeActionIdle",
+   "impl": "__l2IdleChange",
+   "why": "诊断出口**代理了真实逻辑**（入口在其中，需确认是否等价）"
+  },
+  {
+   "fn": "changeIdleIndex",
+   "impl": "__l2IdleChange",
+   "why": "诊断出口**代理了真实逻辑**（入口在其中，需确认是否等价）"
+  },
+  {
+   "fn": "checkResetTriggerTime",
+   "impl": "__l2ResetTrig",
+   "why": "诊断出口**代理了真实逻辑**（入口在其中，需确认是否等价）"
+  },
+  {
+   "fn": "getCommonNoticeData",
+   "impl": "__l2GateDbg",
+   "why": "诊断出口**代理了真实逻辑**（入口在其中，需确认是否等价）"
+  },
+  {
+   "fn": "getDragCommonData",
+   "impl": "__l2Rows",
+   "why": "诊断出口**代理了真实逻辑**（入口在其中，需确认是否等价）"
+  },
+  {
+   "fn": "getParameterDic",
+   "impl": "getParameterIndex",
+   "why": "本页用内建 API 完成同一动作（如 localStorage.getItem）"
+  },
+  {
+   "fn": "loadL2dFinal",
+   "impl": "__l2LoadPose",
+   "why": "诊断出口**代理了真实逻辑**（入口在其中，需确认是否等价）"
+  },
+  {
+   "fn": "setCommonData",
+   "impl": "__l2GateDbg",
+   "why": "诊断出口**代理了真实逻辑**（入口在其中，需确认是否等价）"
+  },
+  {
+   "fn": "setDragCommonData",
+   "impl": "__l2Rows",
+   "why": "诊断出口**代理了真实逻辑**（入口在其中，需确认是否等价）"
+  },
+  {
+   "fn": "setTargetValueDelay",
+   "impl": "__l2DelayDbg",
+   "why": "诊断出口**代理了真实逻辑**（入口在其中，需确认是否等价）"
+  }
+ ],
+ "maybe": [
+  {
+   "fn": "SaveDragData",
+   "impl": "setItem",
+   "reasons": [
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  {
+   "fn": "applyActiveData",
+   "impl": "_gateSets",
+   "reasons": [
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  {
+   "fn": "changeDragParameter",
+   "impl": "stateApply",
+   "reasons": [
+    "形参个数差太多：真源 2 vs 本页 0"
+   ]
+  },
+  {
+   "fn": "changeTriggerFlag",
+   "impl": "_trigLock",
+   "reasons": [
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  {
+   "fn": "checkClickAction",
+   "impl": "clickArmed",
+   "reasons": [
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  {
+   "fn": "enablePlayAction",
+   "impl": "_gateBlocked",
+   "reasons": [
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  {
+   "fn": "getActionTriggerType",
+   "impl": "actionFor",
+   "reasons": [
+    "真源 return 值、本页 impl 无返回值（疑似纯副作用）",
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  {
+   "fn": "getChangeCheckName",
+   "impl": "_truthStateFor",
+   "reasons": [
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  {
+   "fn": "getDragByTriggerType",
+   "impl": "actionFor",
+   "reasons": [
+    "真源 return 值、本页 impl 无返回值（疑似纯副作用）",
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  {
+   "fn": "getDragEnable",
+   "impl": "_gateSets",
+   "reasons": [
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  {
+   "fn": "getParameterUpdateFlag",
+   "impl": "_flagOn",
+   "reasons": [
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  {
+   "fn": "isActionTriggerAble",
+   "impl": "_coolBlocked",
+   "reasons": [
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  {
+   "fn": "live2dActionChange",
+   "impl": "play",
+   "reasons": [
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  {
+   "fn": "offsetL2dPositonDelay",
+   "impl": "_lockUntil",
+   "reasons": [
+    "impl 是**值/字段**（_lockUntil），不是函数（数据形状 ≠ 机制）"
+   ]
+  },
+  {
+   "fn": "onListenerEvent",
+   "impl": "_truthStateFor",
+   "reasons": [
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  {
+   "fn": "onListenerHandle",
+   "impl": "_truthStateFor",
+   "reasons": [
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  {
+   "fn": "onListenerTrigger",
+   "impl": "_zoneStateFor",
+   "reasons": [
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  {
+   "fn": "playL2dVoice",
+   "impl": "playVoice",
+   "reasons": [
+    "形参个数差太多：真源 3 vs 本页 1"
+   ]
+  },
+  {
+   "fn": "resetNextTriggerTime",
+   "impl": "_coolTick",
+   "reasons": [
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  {
+   "fn": "resetPosition",
+   "impl": "apply",
+   "reasons": [
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  {
+   "fn": "setAbleWithFlag",
+   "impl": "_trigLock",
+   "reasons": [
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  {
+   "fn": "setEnableActions",
+   "impl": "_gateEnable",
+   "reasons": [
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  {
+   "fn": "setEventCallback",
+   "impl": "_zoneStateFor",
+   "reasons": [
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  {
+   "fn": "setIgnoreActions",
+   "impl": "_gateIgnore",
+   "reasons": [
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  {
+   "fn": "setParameterCom",
+   "impl": "paramExec",
+   "reasons": [
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  {
+   "fn": "setPosition",
+   "impl": "apply",
+   "reasons": [
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  {
+   "fn": "setReactPos",
+   "impl": "fireReactPos",
+   "reasons": [
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  {
+   "fn": "setTargetValue",
+   "impl": "paramExec",
+   "reasons": [
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  {
+   "fn": "setTriggerActionFlag",
+   "impl": "_trigLock",
+   "reasons": [
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  {
+   "fn": "settempOffsetPosTime",
+   "impl": "_pauseNeedsResync",
+   "reasons": [
+    "impl 是**值/字段**（_pauseNeedsResync），不是函数（数据形状 ≠ 机制）",
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  {
+   "fn": "triggerAction",
+   "impl": "_coolMark",
+   "reasons": [
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  {
+   "fn": "updateActiveState",
+   "impl": "clickArmed",
+   "reasons": [
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  {
+   "fn": "updateParameterUpdateFlag",
+   "impl": "_flagOn",
+   "reasons": [
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  {
+   "fn": "updateRelationValue",
+   "impl": "relMove",
+   "reasons": [
+    "形参个数差太多：真源 0 vs 本页 3",
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  {
+   "fn": "updateStepData",
+   "impl": "_timingOf",
+   "reasons": [
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  {
+   "fn": "updateTrigger",
+   "impl": "fireTrigger",
+   "reasons": [
+    "形参个数差太多：真源 0 vs 本页 3"
+   ]
+  }
+ ]
+}

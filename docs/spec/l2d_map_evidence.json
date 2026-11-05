@@ -1,0 +1,407 @@
+{
+ "tested": [
+  {
+   "fn": "GetL2dSaveData",
+   "impl": "__l2LoadPose",
+   "evidence": [
+    "verify_pose_resume.py"
+   ]
+  },
+  {
+   "fn": "IsTouchAble",
+   "impl": "_gateBlocked",
+   "evidence": [
+    "interact_verify.py"
+   ]
+  },
+  {
+   "fn": "SaveL2dIdle",
+   "impl": "__l2SavePose",
+   "evidence": [
+    "verify_pose_resume.py"
+   ]
+  },
+  {
+   "fn": "applyActiveData",
+   "impl": "_gateSets",
+   "evidence": [
+    "interact_verify.py"
+   ]
+  },
+  {
+   "fn": "changeActionIdle",
+   "impl": "__l2IdleChange",
+   "evidence": [
+    "verify_idle_change.py"
+   ]
+  },
+  {
+   "fn": "changeIdleIndex",
+   "impl": "__l2IdleChange",
+   "evidence": [
+    "verify_idle_change.py"
+   ]
+  },
+  {
+   "fn": "changeParamaterValue",
+   "impl": "l2dRevertStart",
+   "evidence": [
+    "verify_revert.py"
+   ]
+  },
+  {
+   "fn": "changeTriggerFlag",
+   "impl": "_trigLock",
+   "evidence": [
+    "verify_cooldown.py"
+   ]
+  },
+  {
+   "fn": "checkClickAction",
+   "impl": "clickArmed",
+   "evidence": [
+    "interact_verify.py"
+   ]
+  },
+  {
+   "fn": "checkReset",
+   "impl": "l2dRevertStart",
+   "evidence": [
+    "verify_revert.py"
+   ]
+  },
+  {
+   "fn": "checkResetTriggerTime",
+   "impl": "__l2ResetTrig",
+   "evidence": [
+    "verify_delay_reset.py"
+   ]
+  },
+  {
+   "fn": "enablePlayAction",
+   "impl": "_gateBlocked",
+   "evidence": [
+    "interact_verify.py"
+   ]
+  },
+  {
+   "fn": "fillterAction",
+   "impl": "pickAction",
+   "evidence": [
+    "verify_action_array.py"
+   ]
+  },
+  {
+   "fn": "getChangeCheckName",
+   "impl": "_truthStateFor",
+   "evidence": [
+    "verify_idle_change.py"
+   ]
+  },
+  {
+   "fn": "getDragEnable",
+   "impl": "_gateSets",
+   "evidence": [
+    "interact_verify.py"
+   ]
+  },
+  {
+   "fn": "getIgnoreReact",
+   "impl": "_ignoreReact",
+   "evidence": [
+    "interact_verify.py"
+   ]
+  },
+  {
+   "fn": "getRelationParameterList",
+   "impl": "relRowsForDraw",
+   "evidence": [
+    "rel_link_accept.py"
+   ]
+  },
+  {
+   "fn": "isActionTriggerAble",
+   "impl": "_coolBlocked",
+   "evidence": [
+    "verify_cooldown.py"
+   ]
+  },
+  {
+   "fn": "onPointDown",
+   "impl": "onDown",
+   "evidence": [
+    "interact_verify.py"
+   ]
+  },
+  {
+   "fn": "onPointDrag",
+   "impl": "onMove",
+   "evidence": [
+    "interact_verify.py"
+   ]
+  },
+  {
+   "fn": "onPointUp",
+   "impl": "onUp",
+   "evidence": [
+    "interact_verify.py"
+   ]
+  },
+  {
+   "fn": "playL2dVoice",
+   "impl": "playVoice",
+   "evidence": [
+    "talk_verify.py"
+   ]
+  },
+  {
+   "fn": "resetNextTriggerTime",
+   "impl": "_coolTick",
+   "evidence": [
+    "verify_cooldown.py"
+   ]
+  },
+  {
+   "fn": "setIgnoreActions",
+   "impl": "_gateIgnore",
+   "evidence": [
+    "interact_verify.py"
+   ]
+  },
+  {
+   "fn": "setParameterRevert",
+   "impl": "l2dRevertStart",
+   "evidence": [
+    "verify_revert.py"
+   ]
+  },
+  {
+   "fn": "setReactPos",
+   "impl": "fireReactPos",
+   "evidence": [
+    "verify_react_pos.py"
+   ]
+  },
+  {
+   "fn": "setTriggerActionFlag",
+   "impl": "_trigLock",
+   "evidence": [
+    "verify_cooldown.py"
+   ]
+  },
+  {
+   "fn": "triggerAction",
+   "impl": "_coolMark",
+   "evidence": [
+    "verify_cooldown.py"
+   ]
+  },
+  {
+   "fn": "updateReactValue",
+   "impl": "_reactPosRows",
+   "evidence": [
+    "verify_react_pos.py"
+   ]
+  },
+  {
+   "fn": "updateRelationValue",
+   "impl": "relMove",
+   "evidence": [
+    "rel_link_accept.py"
+   ]
+  },
+  {
+   "fn": "updateStepData",
+   "impl": "_timingOf",
+   "evidence": [
+    "verify_type10.py"
+   ]
+  },
+  {
+   "fn": "updateTrigger",
+   "impl": "fireTrigger",
+   "evidence": [
+    "verify_type10.py",
+    "verify_blank_main.py"
+   ]
+  }
+ ],
+ "static_only": [
+  {
+   "fn": "GenerateData",
+   "impl": "KEY2ROWS_CACHE"
+  },
+  {
+   "fn": "GetDragData",
+   "impl": "getItem"
+  },
+  {
+   "fn": "GetL2dIdleSaveName",
+   "impl": "__l2SavePose"
+  },
+  {
+   "fn": "GetLive2DStateData",
+   "impl": "localStorage.getItem"
+  },
+  {
+   "fn": "IgonreReactPos",
+   "impl": "_ignoreReact"
+  },
+  {
+   "fn": "SaveDragData",
+   "impl": "setItem"
+  },
+  {
+   "fn": "changeDragParameter",
+   "impl": "stateApply"
+  },
+  {
+   "fn": "clearData",
+   "impl": "relClearAll"
+  },
+  {
+   "fn": "getActionTriggerType",
+   "impl": "actionFor"
+  },
+  {
+   "fn": "getCommonNoticeData",
+   "impl": "__l2GateDbg"
+  },
+  {
+   "fn": "getDragByTriggerType",
+   "impl": "actionFor"
+  },
+  {
+   "fn": "getDragCommonData",
+   "impl": "__l2Rows"
+  },
+  {
+   "fn": "getParameterDic",
+   "impl": "getParameterIndex"
+  },
+  {
+   "fn": "getParameterUpdateFlag",
+   "impl": "_flagOn"
+  },
+  {
+   "fn": "getReactCondition",
+   "impl": "_reactBlocked"
+  },
+  {
+   "fn": "live2dActionChange",
+   "impl": "play"
+  },
+  {
+   "fn": "loadL2dFinal",
+   "impl": "__l2LoadPose"
+  },
+  {
+   "fn": "offsetL2dPositonDelay",
+   "impl": "_lockUntil"
+  },
+  {
+   "fn": "onDrag",
+   "impl": "onMove"
+  },
+  {
+   "fn": "onEventCallback",
+   "impl": "fireTrigger"
+  },
+  {
+   "fn": "onEventNotice",
+   "impl": "fireTrigger"
+  },
+  {
+   "fn": "onListenerEvent",
+   "impl": "_truthStateFor"
+  },
+  {
+   "fn": "onListenerHandle",
+   "impl": "_truthStateFor"
+  },
+  {
+   "fn": "onListenerTrigger",
+   "impl": "_zoneStateFor"
+  },
+  {
+   "fn": "resetPosition",
+   "impl": "apply"
+  },
+  {
+   "fn": "resumeSpeed",
+   "impl": "_paused"
+  },
+  {
+   "fn": "setAbleWithFlag",
+   "impl": "_trigLock"
+  },
+  {
+   "fn": "setCommonData",
+   "impl": "__l2GateDbg"
+  },
+  {
+   "fn": "setDragCommonData",
+   "impl": "__l2Rows"
+  },
+  {
+   "fn": "setEnableActions",
+   "impl": "_gateEnable"
+  },
+  {
+   "fn": "setEventCallback",
+   "impl": "_zoneStateFor"
+  },
+  {
+   "fn": "setParameterCom",
+   "impl": "paramExec"
+  },
+  {
+   "fn": "setPosition",
+   "impl": "apply"
+  },
+  {
+   "fn": "setTargetValue",
+   "impl": "paramExec"
+  },
+  {
+   "fn": "setTargetValueDelay",
+   "impl": "__l2DelayDbg"
+  },
+  {
+   "fn": "settempOffsetPosTime",
+   "impl": "_pauseNeedsResync"
+  },
+  {
+   "fn": "startDrag",
+   "impl": "onDown"
+  },
+  {
+   "fn": "stopDrag",
+   "impl": "onUp"
+  },
+  {
+   "fn": "stopVoice",
+   "impl": "stopSkinVoice"
+  },
+  {
+   "fn": "unloadCueSheet",
+   "impl": "stopSkinVoice"
+  },
+  {
+   "fn": "updateActiveState",
+   "impl": "clickArmed"
+  },
+  {
+   "fn": "updateDrag",
+   "impl": "dragDown"
+  },
+  {
+   "fn": "updateGyro",
+   "impl": "gyroTable"
+  },
+  {
+   "fn": "updateParameterUpdateFlag",
+   "impl": "_flagOn"
+  }
+ ]
+}

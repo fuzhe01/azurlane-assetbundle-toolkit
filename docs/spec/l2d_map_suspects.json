@@ -1,0 +1,959 @@
+{
+ "suspects": {
+  "GetDragData": {
+   "impl": "getItem",
+   "hits": 5,
+   "kind": "value",
+   "src_arity": 2,
+   "js_arity": null,
+   "src_return": true,
+   "why": "本页拖动值读 localStorage",
+   "reasons": [
+    "impl 是**值/字段**（getItem），不是函数（数据形状 ≠ 机制）"
+   ]
+  },
+  "GetDragSaveName": {
+   "impl": "_dn",
+   "hits": 5,
+   "kind": "function",
+   "src_arity": 2,
+   "js_arity": null,
+   "src_return": true,
+   "why": "_dn 变量即 l2d_drag_<id>_<skin>_<ship>_target 键（与真源同格式）",
+   "reasons": [
+    "真源 return 值、本页 impl 无返回值（疑似纯副作用）",
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  "GetL2dIdleSaveName": {
+   "impl": "__l2SavePose",
+   "hits": 3,
+   "kind": "value",
+   "src_arity": 1,
+   "js_arity": null,
+   "src_return": true,
+   "why": "键名在同一函数内构造：l2d_+sk.key+_idle_index（与真源同格式）",
+   "reasons": [
+    "impl 是**诊断出口**（__l2SavePose），不是机制实现",
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  "GetL2dSaveData": {
+   "impl": "__l2LoadPose",
+   "hits": 3,
+   "kind": "value",
+   "src_arity": 1,
+   "js_arity": null,
+   "src_return": true,
+   "why": "本页 __l2LoadPose 读回（§271）",
+   "reasons": [
+    "impl 是**诊断出口**（__l2LoadPose），不是机制实现",
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  "GetLive2DStateData": {
+   "impl": "localStorage.getItem",
+   "hits": 5,
+   "kind": "value",
+   "src_arity": 0,
+   "js_arity": null,
+   "src_return": true,
+   "why": "本页读 localStorage（l2d_ 键，hits=5）",
+   "reasons": [
+    "impl 是**值/字段**（localStorage.getItem），不是函数（数据形状 ≠ 机制）"
+   ]
+  },
+  "ResetL2dData": {
+   "impl": "_rvPending",
+   "hits": 7,
+   "kind": "function",
+   "src_arity": 0,
+   "js_arity": null,
+   "src_return": false,
+   "why": "本页 revert_idle_index 段做数据复归",
+   "reasons": [
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  "SaveDragData": {
+   "impl": "setItem",
+   "hits": 5,
+   "kind": "value",
+   "src_arity": 3,
+   "js_arity": null,
+   "src_return": false,
+   "why": "本页拖动值写 localStorage（l2d_drag_* 键，与真源同格式）",
+   "reasons": [
+    "impl 是**值/字段**（setItem），不是函数（数据形状 ≠ 机制）",
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  "SaveL2dIdle": {
+   "impl": "__l2SavePose",
+   "hits": 3,
+   "kind": "value",
+   "src_arity": 2,
+   "js_arity": null,
+   "src_return": false,
+   "why": "本页 __l2SavePose 写 l2d_<key>_<ship>_idle_index（§271）",
+   "reasons": [
+    "impl 是**诊断出口**（__l2SavePose），不是机制实现",
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  "SetVisible": {
+   "impl": "visible",
+   "hits": 17,
+   "kind": "value",
+   "src_arity": 1,
+   "js_arity": null,
+   "src_return": false,
+   "why": "本页 model.visible 切换",
+   "reasons": [
+    "impl 是**值/字段**（visible），不是函数（数据形状 ≠ 机制）",
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  "applyActiveData": {
+   "impl": "_gateSets",
+   "hits": 3,
+   "kind": "function",
+   "src_arity": 1,
+   "js_arity": 1,
+   "src_return": false,
+   "why": "本页 _gateSets 装载 action_trigger_active",
+   "reasons": [
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  "changeActionIdle": {
+   "impl": "__l2IdleChange",
+   "hits": 1,
+   "kind": "value",
+   "src_arity": 0,
+   "js_arity": null,
+   "src_return": false,
+   "why": "同上（真源这个别名与 changeIdleIndex 共用同一语义）",
+   "reasons": [
+    "impl 是**诊断出口**（__l2IdleChange），不是机制实现",
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  "changeDragParameter": {
+   "impl": "stateApply",
+   "hits": 3,
+   "kind": "function",
+   "src_arity": 2,
+   "js_arity": 0,
+   "src_return": false,
+   "why": "本页 stateApply 每帧裁决驱动参数",
+   "reasons": [
+    "形参个数差太多：真源 2 vs 本页 0"
+   ]
+  },
+  "changeIdleIndex": {
+   "impl": "__l2IdleChange",
+   "hits": 1,
+   "kind": "value",
+   "src_arity": 1,
+   "js_arity": null,
+   "src_return": false,
+   "why": "本轮实现：切待机组时算出 idle_change 并触发 type=3 的 state_sets（真源 `live2d.lua:1206-1224`），开放 `",
+   "reasons": [
+    "impl 是**诊断出口**（__l2IdleChange），不是机制实现",
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  "changeTriggerFlag": {
+   "impl": "_trigLock",
+   "hits": 6,
+   "kind": "function",
+   "src_arity": 1,
+   "js_arity": null,
+   "src_return": false,
+   "why": "本页 _trigLock/__l2CoolMark 等价 isTriggerAtion",
+   "reasons": [
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  "checkActionExist": {
+   "impl": "definitions",
+   "hits": 12,
+   "kind": "value",
+   "src_arity": 1,
+   "js_arity": null,
+   "src_return": true,
+   "why": "本页用 motionManager.definitions 存在性检查（hits=17）",
+   "reasons": [
+    "impl 是**值/字段**（definitions），不是函数（数据形状 ≠ 机制）",
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  "checkClickAction": {
+   "impl": "clickArmed",
+   "hits": 3,
+   "kind": "function",
+   "src_arity": 0,
+   "js_arity": 1,
+   "src_return": true,
+   "why": "四态机（§262 已 port）",
+   "reasons": [
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  "checkResetTriggerTime": {
+   "impl": "__l2ResetTrig",
+   "hits": 2,
+   "kind": "value",
+   "src_arity": 0,
+   "js_arity": null,
+   "src_return": false,
+   "why": "已 port：onUp downFired 前清零冷却+互斥锁（真源 :293-307）",
+   "reasons": [
+    "impl 是**诊断出口**（__l2ResetTrig），不是机制实现"
+   ]
+  },
+  "enablePlayAction": {
+   "impl": "_gateBlocked",
+   "hits": 3,
+   "kind": "function",
+   "src_arity": 1,
+   "js_arity": 1,
+   "src_return": true,
+   "why": "本页 _gateBlocked 做 enable 白名单",
+   "reasons": [
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  "getActionTriggerType": {
+   "impl": "actionFor",
+   "hits": 6,
+   "kind": "function",
+   "src_arity": 0,
+   "js_arity": 2,
+   "src_return": true,
+   "why": "按 type 分派",
+   "reasons": [
+    "真源 return 值、本页 impl 无返回值（疑似纯副作用）",
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  "getChangeCheckName": {
+   "impl": "_truthStateFor",
+   "hits": 5,
+   "kind": "function",
+   "src_arity": 2,
+   "js_arity": 1,
+   "src_return": true,
+   "why": "触发键（动作名/idle号/区名）",
+   "reasons": [
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  "getCommonNoticeData": {
+   "impl": "__l2GateDbg",
+   "hits": 12,
+   "kind": "value",
+   "src_arity": 0,
+   "js_arity": null,
+   "src_return": true,
+   "why": "common data 诊断出口",
+   "reasons": [
+    "impl 是**诊断出口**（__l2GateDbg），不是机制实现"
+   ]
+  },
+  "getDragByTriggerType": {
+   "impl": "actionFor",
+   "hits": 6,
+   "kind": "function",
+   "src_arity": 1,
+   "js_arity": 2,
+   "src_return": true,
+   "why": "本页 actionFor 按 type 分派",
+   "reasons": [
+    "真源 return 值、本页 impl 无返回值（疑似纯副作用）",
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  "getDragCommonData": {
+   "impl": "__l2Rows",
+   "hits": 1,
+   "kind": "value",
+   "src_arity": 1,
+   "js_arity": null,
+   "src_return": false,
+   "why": "同上",
+   "reasons": [
+    "impl 是**诊断出口**（__l2Rows），不是机制实现"
+   ]
+  },
+  "getDragEnable": {
+   "impl": "_gateSets",
+   "hits": 3,
+   "kind": "function",
+   "src_arity": 1,
+   "js_arity": 1,
+   "src_return": true,
+   "why": "本页 _gateSets",
+   "reasons": [
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  "getParameToTargetFlag": {
+   "impl": "_com",
+   "hits": 4,
+   "kind": "value",
+   "src_arity": 0,
+   "js_arity": null,
+   "src_return": true,
+   "why": "参数→目标标记",
+   "reasons": [
+    "impl 是**值/字段**（_com），不是函数（数据形状 ≠ 机制）"
+   ]
+  },
+  "getParameterDic": {
+   "impl": "getParameterIndex",
+   "hits": 24,
+   "kind": "value",
+   "src_arity": 0,
+   "js_arity": null,
+   "src_return": false,
+   "why": "本页直接用 coreModel 的 getParameterIndex",
+   "reasons": [
+    "impl 是**值/字段**（getParameterIndex），不是函数（数据形状 ≠ 机制）"
+   ]
+  },
+  "getParameterUpdateFlag": {
+   "impl": "_flagOn",
+   "hits": 2,
+   "kind": "function",
+   "src_arity": 0,
+   "js_arity": 1,
+   "src_return": true,
+   "why": "_parameterUpdateFlag 语义（§259）",
+   "reasons": [
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  "isActionTriggerAble": {
+   "impl": "_coolBlocked",
+   "hits": 3,
+   "kind": "function",
+   "src_arity": 0,
+   "js_arity": 1,
+   "src_return": true,
+   "why": "冷却 + 互斥双闸（§277 已 port）",
+   "reasons": [
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  "live2dActionChange": {
+   "impl": "play",
+   "hits": 24,
+   "kind": "function",
+   "src_arity": 1,
+   "js_arity": 2,
+   "src_return": false,
+   "why": "本页 play 做动作切换",
+   "reasons": [
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  "loadL2dFinal": {
+   "impl": "__l2LoadPose",
+   "hits": 3,
+   "kind": "value",
+   "src_arity": 0,
+   "js_arity": null,
+   "src_return": false,
+   "why": "装载最终值（跨会话姿态恢复）",
+   "reasons": [
+    "impl 是**诊断出口**（__l2LoadPose），不是机制实现",
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  "offsetL2dPositonDelay": {
+   "impl": "_lockUntil",
+   "hits": 3,
+   "kind": "value",
+   "src_arity": 3,
+   "js_arity": null,
+   "src_return": false,
+   "why": "本页拖动后位置锁定窗口",
+   "reasons": [
+    "impl 是**值/字段**（_lockUntil），不是函数（数据形状 ≠ 机制）"
+   ]
+  },
+  "onListenerEvent": {
+   "impl": "_truthStateFor",
+   "hits": 5,
+   "kind": "function",
+   "src_arity": 2,
+   "js_arity": 1,
+   "src_return": false,
+   "why": "listener 事件 → state_sets（§264）",
+   "reasons": [
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  "onListenerHandle": {
+   "impl": "_truthStateFor",
+   "hits": 5,
+   "kind": "function",
+   "src_arity": 2,
+   "js_arity": 1,
+   "src_return": false,
+   "why": "本页 listener_data → state_sets 已接（§264/§265）",
+   "reasons": [
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  "onListenerTrigger": {
+   "impl": "_zoneStateFor",
+   "hits": 2,
+   "kind": "function",
+   "src_arity": 2,
+   "js_arity": 1,
+   "src_return": false,
+   "why": "本页 type=2 区名触发已接（§265）",
+   "reasons": [
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  "playL2dVoice": {
+   "impl": "playVoice",
+   "hits": 2,
+   "kind": "function",
+   "src_arity": 3,
+   "js_arity": 1,
+   "src_return": false,
+   "why": "本页 playVoice 播动作语音",
+   "reasons": [
+    "形参个数差太多：真源 3 vs 本页 1"
+   ]
+  },
+  "resetL2dData": {
+   "impl": "_rvPending",
+   "hits": 7,
+   "kind": "function",
+   "src_arity": 0,
+   "js_arity": null,
+   "src_return": false,
+   "why": "同上",
+   "reasons": [
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  "resetNextTriggerTime": {
+   "impl": "_coolTick",
+   "hits": 2,
+   "kind": "function",
+   "src_arity": 0,
+   "js_arity": 2,
+   "src_return": false,
+   "why": "nextTriggerTime 递减",
+   "reasons": [
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  "resetPosition": {
+   "impl": "apply",
+   "hits": 31,
+   "kind": "function",
+   "src_arity": 0,
+   "js_arity": 0,
+   "src_return": false,
+   "why": "本页 apply() 重置相机（ox/oy/scale 复位）",
+   "reasons": [
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  "setAbleWithFlag": {
+   "impl": "_trigLock",
+   "hits": 6,
+   "kind": "function",
+   "src_arity": 1,
+   "js_arity": null,
+   "src_return": false,
+   "why": "ableFlag / 互斥锁",
+   "reasons": [
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  "setCommonData": {
+   "impl": "__l2GateDbg",
+   "hits": 12,
+   "kind": "value",
+   "src_arity": 2,
+   "js_arity": null,
+   "src_return": false,
+   "why": "common data 诊断出口",
+   "reasons": [
+    "impl 是**诊断出口**（__l2GateDbg），不是机制实现",
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  "setDragCommonData": {
+   "impl": "__l2Rows",
+   "hits": 1,
+   "kind": "value",
+   "src_arity": 2,
+   "js_arity": null,
+   "src_return": false,
+   "why": "本页 __l2Rows 出口提供 drag 行数据",
+   "reasons": [
+    "impl 是**诊断出口**（__l2Rows），不是机制实现",
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  "setEnableActions": {
+   "impl": "_gateEnable",
+   "hits": 12,
+   "kind": "function",
+   "src_arity": 1,
+   "js_arity": null,
+   "src_return": false,
+   "why": "本页 _gateEnable 装载 enable 白名单",
+   "reasons": [
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  "setEventCallback": {
+   "impl": "_zoneStateFor",
+   "hits": 2,
+   "kind": "function",
+   "src_arity": 1,
+   "js_arity": 1,
+   "src_return": false,
+   "why": "事件回调（区名触发，§265）",
+   "reasons": [
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  "setIgnoreActions": {
+   "impl": "_gateIgnore",
+   "hits": 11,
+   "kind": "function",
+   "src_arity": 1,
+   "js_arity": null,
+   "src_return": false,
+   "why": "本页 _gateBlocks/_gateSets 装载 ignore 黑名单",
+   "reasons": [
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  "setParameterCom": {
+   "impl": "paramExec",
+   "hits": 14,
+   "kind": "function",
+   "src_arity": 1,
+   "js_arity": 1,
+   "src_return": false,
+   "why": "参数组件注册",
+   "reasons": [
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  "setPosition": {
+   "impl": "apply",
+   "hits": 31,
+   "kind": "function",
+   "src_arity": 1,
+   "js_arity": 0,
+   "src_return": false,
+   "why": "本页 apply() 写相机位置",
+   "reasons": [
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  "setReactPos": {
+   "impl": "fireReactPos",
+   "hits": 3,
+   "kind": "function",
+   "src_arity": 1,
+   "js_arity": 1,
+   "src_return": false,
+   "why": "本页 fireReactPos 做点击反应；另有 react_pos 每帧跟随",
+   "reasons": [
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  "setTargetValue": {
+   "impl": "paramExec",
+   "hits": 14,
+   "kind": "function",
+   "src_arity": 1,
+   "js_arity": 1,
+   "src_return": false,
+   "why": "目标值写入（唯一执行器）",
+   "reasons": [
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  "setTargetValueDelay": {
+   "impl": "__l2DelayDbg",
+   "hits": 1,
+   "kind": "value",
+   "src_arity": 2,
+   "js_arity": null,
+   "src_return": false,
+   "why": "已 port：paramExec 第5参 delayMs + _delayGate（真源 :579-583/:804-812）；但唯一调用点在 xiaqi 小游",
+   "reasons": [
+    "impl 是**诊断出口**（__l2DelayDbg），不是机制实现",
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  "setTriggerActionFlag": {
+   "impl": "_trigLock",
+   "hits": 6,
+   "kind": "function",
+   "src_arity": 1,
+   "js_arity": null,
+   "src_return": false,
+   "why": "isTriggerAtion 锁",
+   "reasons": [
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  "settempOffsetPosTime": {
+   "impl": "_pauseNeedsResync",
+   "hits": 5,
+   "kind": "value",
+   "src_arity": 1,
+   "js_arity": null,
+   "src_return": false,
+   "why": "本页拖动/暂停期位置重同步",
+   "reasons": [
+    "impl 是**值/字段**（_pauseNeedsResync），不是函数（数据形状 ≠ 机制）",
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  "startDrag": {
+   "impl": "dragDown",
+   "hits": 23,
+   "kind": "value",
+   "src_arity": 1,
+   "js_arity": null,
+   "src_return": false,
+   "why": "按下时建 dragDown（onDown）",
+   "reasons": [
+    "impl 是**值/字段**（dragDown），不是函数（数据形状 ≠ 机制）"
+   ]
+  },
+  "triggerAction": {
+   "impl": "_coolMark",
+   "hits": 3,
+   "kind": "function",
+   "src_arity": 0,
+   "js_arity": 2,
+   "src_return": false,
+   "why": "触发标记（nextTriggerTime）",
+   "reasons": [
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  "updateActiveState": {
+   "impl": "clickArmed",
+   "hits": 3,
+   "kind": "function",
+   "src_arity": 0,
+   "js_arity": 1,
+   "src_return": false,
+   "why": "active 边沿（firstActive/firstStop）",
+   "reasons": [
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  "updateParameterUpdateFlag": {
+   "impl": "_flagOn",
+   "hits": 2,
+   "kind": "function",
+   "src_arity": 0,
+   "js_arity": 1,
+   "src_return": false,
+   "why": "_parameterUpdateFlag（§259）",
+   "reasons": [
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  "updateRelationValue": {
+   "impl": "relMove",
+   "hits": 2,
+   "kind": "function",
+   "src_arity": 0,
+   "js_arity": 3,
+   "src_return": false,
+   "why": "relation 每帧推进（§276 已 port）",
+   "reasons": [
+    "形参个数差太多：真源 0 vs 本页 3",
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  "updateStepData": {
+   "impl": "_timingOf",
+   "hits": 5,
+   "kind": "function",
+   "src_arity": 1,
+   "js_arity": 1,
+   "src_return": false,
+   "why": "normalTime 采样（type=10 用）",
+   "reasons": [
+    "真源是时机敏感函数，但 impl 不在事件回调/帧钩子附近"
+   ]
+  },
+  "updateTrigger": {
+   "impl": "fireTrigger",
+   "hits": 3,
+   "kind": "function",
+   "src_arity": 0,
+   "js_arity": 3,
+   "src_return": false,
+   "why": "每帧/点击触发判定",
+   "reasons": [
+    "形参个数差太多：真源 0 vs 本页 3"
+   ]
+  }
+ },
+ "passed": {
+  "GenerateData": {
+   "impl": "KEY2ROWS_CACHE",
+   "hits": 22,
+   "kind": "function",
+   "src_arity": 0,
+   "js_arity": null,
+   "src_return": false,
+   "why": "本页 loadShipL2dMap 解析并缓存",
+   "reasons": []
+  },
+  "IgonreReactPos": {
+   "impl": "_ignoreReact",
+   "hits": 3,
+   "kind": "function",
+   "src_arity": 1,
+   "js_arity": 1,
+   "src_return": false,
+   "why": "本页 _ignoreReact 等价（gameMode 下按 ignore_react 抑制）",
+   "reasons": []
+  },
+  "IsTouchAble": {
+   "impl": "_gateBlocked",
+   "hits": 3,
+   "kind": "function",
+   "src_arity": 0,
+   "js_arity": 1,
+   "src_return": true,
+   "why": "能否触发（门控链）",
+   "reasons": []
+  },
+  "changeParamaterValue": {
+   "impl": "l2dRevertStart",
+   "hits": 3,
+   "kind": "function",
+   "src_arity": 2,
+   "js_arity": 1,
+   "src_return": false,
+   "why": "本页参数写入走 paramExec + l2dRevertStart 回弹",
+   "reasons": []
+  },
+  "checkReset": {
+   "impl": "l2dRevertStart",
+   "hits": 3,
+   "kind": "function",
+   "src_arity": 0,
+   "js_arity": 1,
+   "src_return": false,
+   "why": "回弹延迟+到期回 startValue",
+   "reasons": []
+  },
+  "clearData": {
+   "impl": "relClearAll",
+   "hits": 2,
+   "kind": "function",
+   "src_arity": 0,
+   "js_arity": 1,
+   "src_return": false,
+   "why": "清空 relation/拖动状态",
+   "reasons": []
+  },
+  "fillterAction": {
+   "impl": "pickAction",
+   "hits": 4,
+   "kind": "function",
+   "src_arity": 1,
+   "js_arity": 1,
+   "src_return": true,
+   "why": "数组随机取一格（§272 已 port）",
+   "reasons": []
+  },
+  "getIgnoreReact": {
+   "impl": "_ignoreReact",
+   "hits": 3,
+   "kind": "function",
+   "src_arity": 0,
+   "js_arity": 1,
+   "src_return": true,
+   "why": "ignore_react 判定",
+   "reasons": []
+  },
+  "getReactCondition": {
+   "impl": "_reactBlocked",
+   "hits": 3,
+   "kind": "function",
+   "src_arity": 0,
+   "js_arity": 1,
+   "src_return": true,
+   "why": "react_condition 判定",
+   "reasons": []
+  },
+  "getRelationParameterList": {
+   "impl": "relRowsForDraw",
+   "hits": 2,
+   "kind": "function",
+   "src_arity": 0,
+   "js_arity": 1,
+   "src_return": true,
+   "why": "按 draw 取 relation 行",
+   "reasons": []
+  },
+  "onDrag": {
+   "impl": "onMove",
+   "hits": 3,
+   "kind": "function",
+   "src_arity": 1,
+   "js_arity": null,
+   "src_return": false,
+   "why": "拖动推进",
+   "reasons": []
+  },
+  "onEventCallback": {
+   "impl": "fireTrigger",
+   "hits": 3,
+   "kind": "function",
+   "src_arity": 3,
+   "js_arity": 3,
+   "src_return": false,
+   "why": "事件回调（触发分派）",
+   "reasons": []
+  },
+  "onEventNotice": {
+   "impl": "fireTrigger",
+   "hits": 3,
+   "kind": "function",
+   "src_arity": 1,
+   "js_arity": 3,
+   "src_return": false,
+   "why": "事件通知",
+   "reasons": []
+  },
+  "onPointDown": {
+   "impl": "onDown",
+   "hits": 3,
+   "kind": "function",
+   "src_arity": 1,
+   "js_arity": null,
+   "src_return": false,
+   "why": "本页在 onDown 里处理按下（事件绑定 wrap pointerdown）",
+   "reasons": []
+  },
+  "onPointDrag": {
+   "impl": "onMove",
+   "hits": 3,
+   "kind": "function",
+   "src_arity": 1,
+   "js_arity": null,
+   "src_return": false,
+   "why": "本页在 onMove 里处理拖动（window pointermove）",
+   "reasons": []
+  },
+  "onPointUp": {
+   "impl": "onUp",
+   "hits": 3,
+   "kind": "function",
+   "src_arity": 1,
+   "js_arity": null,
+   "src_return": false,
+   "why": "本页在 onUp 里处理抬起（window pointerup）",
+   "reasons": []
+  },
+  "resumeSpeed": {
+   "impl": "_paused",
+   "hits": 9,
+   "kind": "function",
+   "src_arity": 0,
+   "js_arity": null,
+   "src_return": false,
+   "why": "本页暂停/继续（_paused + cancelPause）",
+   "reasons": []
+  },
+  "setParameterRevert": {
+   "impl": "l2dRevertStart",
+   "hits": 3,
+   "kind": "function",
+   "src_arity": 0,
+   "js_arity": 1,
+   "src_return": false,
+   "why": "回弹（§270 已纠正语义）",
+   "reasons": []
+  },
+  "stopDrag": {
+   "impl": "dragging",
+   "hits": 10,
+   "kind": "function",
+   "src_arity": 1,
+   "js_arity": null,
+   "src_return": false,
+   "why": "松开清状态（onUp）",
+   "reasons": []
+  },
+  "stopVoice": {
+   "impl": "stopSkinVoice",
+   "hits": 5,
+   "kind": "function",
+   "src_arity": 0,
+   "js_arity": 0,
+   "src_return": false,
+   "why": "本页 stopSkinVoice 停语音",
+   "reasons": []
+  },
+  "unloadCueSheet": {
+   "impl": "stopSkinVoice",
+   "hits": 5,
+   "kind": "function",
+   "src_arity": 0,
+   "js_arity": 0,
+   "src_return": false,
+   "why": "本页 stopSkinVoice 停止并释放语音",
+   "reasons": []
+  },
+  "updateDrag": {
+   "impl": "onMove",
+   "hits": 3,
+   "kind": "function",
+   "src_arity": 0,
+   "js_arity": null,
+   "src_return": false,
+   "why": "拖动位移写入在 onMove 内（dragDown.base + off/off0）",
+   "reasons": []
+  },
+  "updateGyro": {
+   "impl": "gyroTable",
+   "hits": 3,
+   "kind": "function",
+   "src_arity": 0,
+   "js_arity": 0,
+   "src_return": false,
+   "why": "陀螺仪参数表",
+   "reasons": []
+  },
+  "updateReactValue": {
+   "impl": "_reactPosRows",
+   "hits": 3,
+   "kind": "function",
+   "src_arity": 0,
+   "js_arity": 0,
+   "src_return": false,
+   "why": "react_pos 每帧跟随（§278 已 port）",
+   "reasons": []
+  }
+ }
+}
