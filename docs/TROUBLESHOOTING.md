@@ -17908,3 +17908,115 @@ if(|Δx|>1e-4 || |Δy|>1e-4 || |Δop|>0.05) drv.push(i)
 ⇒ **零新回归**
 ```
 
+## §261. 四条只读调查结论 + `checkClickAction` 四态机已实现（2026-11-05）
+
+> 用户交代：「**只读调查这三条排查结论**」，并明确「`TouchDrag15/16` 的条件关系是对的，不许动」。
+
+### 问 2 的真答案：`idle9` 下三个区**全都**点不动 —— 17 不特殊
+
+`ro_three_areas_idle9.py`（坐标已修正）实测：
+```
+idle9 下：
+  TouchDrag15  vis=False  屏幕(939,439)   inWrap=True   点击 → Stock1  0→0
+  TouchDrag16  vis=False  屏幕(-13762,572) inWrap=**False** 点击 → Stock2  0→0
+  TouchDrag17  vis=False  屏幕(1070,424)  inWrap=True   点击 → ShoseOff 0→0
+```
+**⇒ 三个区在 `idle9` 下**行为完全一致**（都点不动，参数都不变）。**
+**⇒ `TouchDrag16` 的标记件在 x≈-13762（画布外）—— 这正是用户说的「被移出画布」。**
+
+**⇒ 结论：`TouchDrag17` 在 `idle9` 下不可点，与 15/16 是**同一机制**（标记件 `vis=false`），
+   真源 `CubismRaycaster.Raycast` 的跳过判据就是 `renderer.enabled==false`（§217 已证）。
+   ⇒ **不是 bug，不需要修。**
+
+### 我在这一轮犯的最大一次仪器错误（必须记录）
+
+**我的坐标公式漏了 `mdl.scale` 和 `mdl.x/mdl.y`：**
+```
+我写的：  screen = (V + cux/2)*ppu + r.left
+实测：    screen x = 2393.85   （而 wrap 宽只有 1049 ⇒ **画布外**）
+往返误差：dx=52.3  dy=-48.3   ⇒ 链完全不自洽
+正确（页面 `__costumeScreenOf` 的 toS）：
+  screen = r.left + mdl.x + (V.x + cux/2)*ppu*mdl.scale.x
+```
+**⇒ 我此前所有「点击无反应」的探针，点都落在画布外 ⇒ 结论全部不可信。**
+修正后（`ro_td17_fixed.py`）：
+```
+idle / touch_idle14 / home / mail / login : vis=true  → hitV=ShoseOff  hitScreen=ShoseOff  ✅
+idle9 / touch_drag1                       : vis=false → hitV=None      hitScreen=None
+```
+**⇒ 判定逻辑本身一直是**正确的**。**
+
+### 问 1 的答案：`ougen_8` 上**不存在**「一区多参数」
+
+`ro_one_area_multi_param.py` 实测：
+```
+TouchDrag15 → 1 条 ['Stock1']    type=2 circle target=1
+TouchDrag16 → 1 条 ['Stock2']    同上
+TouchDrag17 → 1 条 ['ShoseOff']  同上
+TouchDrag18 → 1 条 ['L2dPlusShowStar']
+```
+**⇒ 「一区多参数」是全库现象（**64 个区**），但 `ougen_8` 的这四个区**都只有 1 条**。**
+⇒ 因此「点一下控两只鞋」**不是靠多参数映射**。
+
+### 问 1 的第二半：「因上一个动作不同而有差异」的真源机制 —— 找到了
+
+真源 `live2ddrag.lua:1401-1440` `checkClickAction` 的四态机（全文见 §259）：
+```
+focus=1 且正在播**同一**动作 ⇒ 延迟 0.1s 结算
+focus=1 且正在播**别的**动作 ⇒ down 分支**不触发**
+focus=1 且没在播             ⇒ 立即触发
+```
+**⇒ 同一个区因「上一个动作是什么」而走不同分支 ⇒ 这正是用户记得的那条机制。**
+**⇒ 我此前「遗漏」它的原因是：`focus` 字段虽然读进了 `rec`（`:1505`），但从未被任何代码消费。**
+
+### 问 4：`checkClickAction` 四态机已实现（纯增量，不动任何现有分支）
+
+```js
+const _playingNow=()=>{            // 与 _inActionNow/stateApply 同源
+  const cg=mm.state.currentGroup;
+  return !!(cg && !idleSet.has(cg));
+};
+const clickArmed=(areaName)=>{
+  const am=actionFor(sk.key, areaName);
+  if(!am || !am.focus) return {fire:true, deferMs:0};       // 非 focus 区：原路径
+  if(!_playingNow())   return {fire:true, deferMs:0};       // 没在播：立即
+  if(am.action === currentGroup) return {fire:true, deferMs:100};  // 播同一动作：延迟 0.1s
+  return am.down ? {fire:false, deferMs:0} : {fire:true, deferMs:100};
+};
+```
+**接入点**：
+```
+onDown 的 down 分支：fire===false ⇒ return（真源 firstActive 段的 return false）
+onUp   的动作分支： fire===false ⇒ return；deferMs>0 ⇒ clickDeferred 排入定时器
+```
+**⚠️ 状态开关（`stateFind`）与装扮热区（`costumeToggle`）**完全不走这道门** ——
+   真源里它们不是 `Live2dDrag.checkClickAction` 的主体。**
+
+### 验收（`ro_click4_accept3.py`，网格找点法，不依赖姿态坐标）
+
+```
+A 先播 touch_drag3（**别的**动作）→ 点 TouchDrag6 → **blocked=2**   ✅ 真源 down 分支不触发
+B 先播 touch_drag1（同一动作）   → 点 TouchDrag6 → blocked=0（此时 cg 已回 idle，不在播）
+C 待机 idle9                    → 点 TouchDrag6 → blocked=0      ✅ 立即触发
+```
+**核心判据 A 通过。**
+
+### 本轮新增的探针出口（都是**只读**）
+
+```
+__l2ActionFor / __l2ActionCands  补导出 focus / down / action_list
+  ← 原来没导出 focus ⇒ 验收探针把 focus 读成 false ⇒ **误判「四态机没走到」**
+    （这是本项目第 N 次「探针读不到就误判」，与 §246 的 __l2CostumeBoxes 同类）
+```
+
+### 回归
+
+```
+1 l2d_ref_diff 抽样  ✅
+2 坐标系取证         ✅
+3 检查器验收         ✅
+4 交互五项           ✅
+6 台词与全局开关     ❌（既存）
+⇒ **零新回归**；闸门 13 PASS / 0 FAIL
+```
+

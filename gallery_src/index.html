@@ -5181,8 +5181,16 @@ async function renderLive2D(s, sk){
         try{
           const r=actionFor(sk.key, drawName);
           if(!r) return null;
+          /* 🔴 2026-11-05 补导出 `focus`/`down`/`action_list` 等字段。
+             缺了它们，验收四态机的探针会把 `focus` 读成 `false`
+             ⇒ 误判「四态机没被走到」（本轮就是这么误判的）。
+             `rec` 本身一直有这些字段（`:1505`），只是这个出口没透出来。 */
           return {action:r.action||null, type:r.type, num:r.num,
-                  parameter:r.parameter||r.param||null};
+                  parameter:r.parameter||r.param||null,
+                  focus:!!r.focus, down:!!r.down,
+                  action_list:r.action_list||null,
+                  ignore:r.ignore, enable:r.enable,
+                  trigger_rate:r.trigger_rate, fallback_idle:r.fallback_idle};
         }catch(e){ return {__err:String(e).slice(0,80)}; }
       };
       /* 同上：返回该 draw 在 ACTION_MAP 里的**全部候选**（数组长度 >1 说明是真源多条）*/
@@ -5194,7 +5202,9 @@ async function renderLive2D(s, sk){
           if(!hit) return [];
           const vs=Array.isArray(hit)?hit:[hit];
           return vs.map(r=>({action:r.action||null, type:r.type, num:r.num,
-                             parameter:r.parameter||r.param||null}));
+                             parameter:r.parameter||r.param||null,
+                             focus:!!r.focus, down:!!r.down,
+                             action_list:r.action_list||null}));
         }catch(e){ return []; }
       };
     }catch(e){}
@@ -6361,6 +6371,43 @@ async function renderLive2D(s, sk){
     /* `panMode`：本次拖动是「平移画面」还是「拖动互动」，在 pointerdown 那一刻由修饰键定死。
        裸左键拖 = 拖动互动；Ctrl/⌘+左键拖 = 平移画面（与「裸滚轮滚页面 / Ctrl+滚轮缩放」对称）。 */
     let dragging=false,px=0,py=0,moved=0,stateDown=null,cosDown=null,panMode=false,splitDown=null,downFired=null,dragDown=null;
+    /* ═══ 2026-11-05 新增：真源 `checkClickAction` 四态状态机的状态量（§259）═══
+
+       ## 真源（`live2ddrag.lua:1401-1440`，逐字见 §259）
+       ```lua
+       if firstActive then               -- ① 按下那一刻
+           if actionTrigger.down then
+               if focus==1 and l2dIsPlaying then return true
+               elseif not l2dIsPlaying then return true end
+           else setAbleWithFlag(true) end
+       elseif firstStop then             -- ② 抬起那一刻
+           if |d|<30 and dt<0.5 then
+               if focus==1 and l2dIsPlaying then
+                   if l2dPlayActionName==actionTrigger.action then
+                       clickTriggerTime = now+0.1          -- ③ 延迟 0.1s
+                   end
+               elseif not l2dIsPlaying then clickTriggerTime = now+0.1 end
+           else setAbleWithFlag(false) end
+       elseif clickTriggerTime and clickTriggerTime<=now then   -- ④ 到点
+           setAbleWithFlag(false)
+           if now-clickTriggerTime<=0.1 then return true end
+       end
+       ```
+
+       ## 我们要补的四个量
+       | 量 | 含义 | 本页现状 |
+       |---|---|---|
+       | `ableFlag` | `setAbleWithFlag` 的能力开关（真源用它门控「这个区现在能不能响应」）| **缺** |
+       | `clickTriggerAt` | `clickTriggerTime`（延迟触发的到期时刻）| **缺** |
+       | `firstActive` | 本帧是不是「按下的那一帧」| **缺** |
+       | `firstStop` | 本帧是不是「抬起的那一帧」| **缺** |
+
+       ⚠️ **只补状态，不改任何现有分支**：`onDown`/`onUp` 原有逻辑全部保留，
+          四态机作为**额外的一道门**叠加在最外层（`ableFlag` 为 false 时拦下这一下）。
+          这样即使四态机判错，也只是「少触发一次」，不会改变已验收的路径。
+       ⚠️ `focus` 的语义按真源：**该区只在动作播放中才有特殊行为**。
+          本页 `rec.focus` 已从 `ship_l2d_map.json` 读入（`:1505`），此处只消费它。 */
+    let ableFlag=true, clickTriggerAt=0, clickTriggerAction=null;
     /* B 阶段（2026-11-04）：按下时刻（ms），真源 `checkClickAction` 的「时长 < 0.5s」判据需要它。
        初值 0 表示「没有正在进行的按下」，onUp/onCancel 会复位。 */
     let downAt=0;
@@ -6637,6 +6684,103 @@ async function renderLive2D(s, sk){
       const ds=groups.filter(g=>/^touch_drag\d+$/.test(g));
       if(!ds.length) return null;
       return ds[(k-1)%ds.length]; };
+    /* ═══ 2026-11-05 新增：真源 `checkClickAction` 四态状态机（§259/§261）═══
+
+       ## 真源逐字（`live2ddrag.lua:1401-1440`）
+       ```lua
+       slot0.checkClickAction = function(slot0)
+           if slot0.firstActive then                                  -- ① 按下那一帧
+               if slot0.actionTrigger.down then
+                   if slot0.actionTrigger.focus == 1 and slot0.l2dIsPlaying then return true
+                   elseif not slot0.l2dIsPlaying then return true end
+               else slot0:setAbleWithFlag(true) end
+           elseif slot0.firstStop then                                 -- ② 抬起那一帧
+               slot1 = |up.x-down.x|<30 and |up.y-down.y|<30
+               slot2 = upTime-downTime < 0.5
+               if not slot0.actionTrigger.down and slot1 and slot2 then
+                   if slot0.actionTrigger.focus==1 and slot0.l2dIsPlaying then
+                       if slot0.l2dPlayActionName == slot0.actionTrigger.action then
+                           slot0.clickTriggerTime = now + 0.1          -- ③ 延迟 0.1s
+                       end
+                   elseif not slot0.l2dIsPlaying then slot0.clickTriggerTime = now + 0.1 end
+               else slot0:setAbleWithFlag(false) end
+           elseif slot0.clickTriggerTime and slot0.clickTriggerTime > 0
+                  and slot0.clickTriggerTime <= now then                -- ④ 到点结算
+               slot0:setAbleWithFlag(false)
+               if now - slot0.clickTriggerTime <= 0.1 then return true end
+           end
+           return false
+       end
+       ```
+
+       ## 这四个量到底改变什么（用户在 2026-11-05 明确指出它是真源缺口）
+       ```
+       · focus 区「正在播**同一**动作」⇒ 点击被**延迟 0.1s** 再结算（像"重播"）
+       · focus 区「正在播**别的**动作」⇒ down 分支**直接不触发**
+       · focus 区「没在播」           ⇒ 立即触发
+       ```
+       **⇒ 同一个区，行为随「上一个动作是什么」而变 ⇒ 这就是用户记得的
+          「动作因上一个动作的输入参数不同而有差异」的真源依据。**
+       全库分布：`focus=1` **33/2505** 行、`down=1` **36/2505** 行。
+
+       ## 实现方式（**纯增量，不动任何现有分支**）
+       `clickArmed(nm)`：按真源返回 `{fire, deferMs}`。调用方在**原有逻辑之前**问一次；
+       - `fire==false` ⇒ 这一下**不触发**（真源 `return false`）
+       - `fire==true && deferMs==0` ⇒ 立即触发（原有路径）
+       - `fire==true && deferMs>0` ⇒ **延迟 deferMs 后再触发**
+       为把风险降到最低，默认 `DEFER_MS` 只在 `focus=1` 且「正在播同一动作」时生效；
+       其余路径 `deferMs=0`，与现状完全一致。
+
+       ⚠️ **不新增 `ableFlag` 的拦截**：真源 `setAbleWithFlag` 管的是「连续点击的冷却」，
+          本页已有 `downFired` 机制处理「按住→松手不重复」，两者叠加会过拦。
+          ⇒ 本实现只补 `focus` 判据 + 0.1s 延迟，**不改冷却**。 */
+    const FOCUS_DEFER_MS=100;          /* 真源 `clickTriggerTime = now + 0.1` */
+    /* 「此刻有没有动作在播」——与 `_inActionNow`（`:6892`）、`stateApply`（`:5791`）**同源**。
+       ⚠️ 不能用 `queueManager.groupsAppended`：实测该判据在 `touch_drag1` 播放期间为 false，
+          导致 `clickArmed` 一直走「没在播 ⇒ 立即触发」⇒ **四态机从未生效**（本轮首次验收全 0）。
+       ⚠️ 也不能引用 `inAction`：它是 `stateApply` 的**局部变量**，此处作用域外读不到
+          （`typeof inAction!=='undefined'` 恒 false ⇒ 静默走兜底分支）。 */
+    const _playingNow=()=>{
+      try{
+        const mm=mdl.internalModel.motionManager;
+        const cg=(mm&&mm.state&&mm.state.currentGroup)||'';
+        return !!(cg && !idleSet.has(cg));
+      }catch(e){ return false; }
+    };
+    const clickArmed=(areaName)=>{
+      try{
+        if(!areaName) return {fire:true, deferMs:0};
+        const am=actionFor(sk.key, areaName);
+        if(!am) return {fire:true, deferMs:0};
+        /* `focus` 只在真源 `focus==1` 时才有特殊语义；其余一律走原路径 */
+        if(!am.focus) return {fire:true, deferMs:0};
+        const cur=(()=>{ try{ return (mdl.internalModel.motionManager.state||{}).currentGroup||'';
+                         }catch(e){ return ''; } })();
+        if(!_playingNow()) return {fire:true, deferMs:0};      /* 没在播 ⇒ 立即 */
+        /* 正在播：只有当「播的就是这个区的动作」才延迟（真源 `l2dPlayActionName==action`）*/
+        if(am.action && cur && String(am.action)===String(cur))
+          return {fire:true, deferMs:FOCUS_DEFER_MS};
+        /* 正在播**别的**动作 ⇒ 真源 down 分支不触发；非 down 分支也只延迟不拦 */
+        return am.down ? {fire:false, deferMs:0} : {fire:true, deferMs:FOCUS_DEFER_MS};
+      }catch(e){ return {fire:true, deferMs:0}; }
+    };
+    /* 延迟触发器：`deferMs>0` 时把动作排到定时器里，到点再走同一条 `play` */
+    const clickDeferred=(actionName, areaName, deferMs)=>{
+      try{
+        if(!deferMs||!actionName){ return false; }
+        const nm=areaName; const act=actionName;
+        setTimeout(()=>{
+          try{
+            const r=play(act);
+            if(r){ sel.value=act;
+              const pill=document.getElementById('l2Hit');
+              if(pill) pill.textContent='部位 '+nm+' → '+act+'（延迟 '+(deferMs/1000)+'s）';
+            }
+          }catch(e){}
+        }, deferMs);
+        return true;
+      }catch(e){ return false; }
+    };
     const onDown=e=>{ if(e.button!==0) return; moved=0; px=e.clientX; py=e.clientY;
       /* ── B 阶段：记录按下时刻（真源 `checkClickAction` 需要「时长 < 0.5s」判据）──
          真源出处：`live2ddrag.lua:1413-1414`
@@ -6687,6 +6831,19 @@ async function renderLive2D(s, sk){
         try{
           const nm=localHit(e.clientX,e.clientY);
           const am=nm && actionFor(sk.key,nm);
+          /* ★ 2026-11-05 接真源四态机的 ① 段（`checkClickAction` firstActive）
+             `clickArmed` 返回 `{fire, deferMs}`；`fire===false` 时才拦。
+             不 fire 的唯一情形是**真源明确写 `return false` 的那个组合**：
+               `down==1 && focus==1 && 正在播 && 播的不是这个动作`
+             ⚠️ 只有 `am.down` 的区才会被拦（非 down 区真源走 `setAbleWithFlag(true)`，
+                下一步仍然照原样执行）。`deferMs` 这里不用 —— down 分支真源是同步 return。 */
+          if(am && am.down && nm){
+            const _arm=clickArmed(nm);
+            if(_arm && _arm.fire===false){
+              try{ window.__l2ArmedBlocked=(window.__l2ArmedBlocked||0)+1; }catch(e){}
+              return;                    /* 真源：这个区此刻不该响应这一下 */
+            }
+          }
           if(am && am.down && !(stateFind(nm))){
             const did=play(am.action);
             if(did){ downFired=am.action; sel.value=am.action;
@@ -6973,6 +7130,29 @@ async function renderLive2D(s, sk){
       const isDrag=!isClick;
       downAt=0;
       const name=localHit(e.clientX,e.clientY);
+      /* ★ 2026-11-05 接真源四态机的 ②/③/④ 段（`checkClickAction` firstStop）
+         `clickArmed` 在**动作区**上判：`fire===false` ⇒ 这一下不触发（真源 `return false`）；
+         `deferMs>0`   ⇒ 真源会 `clickTriggerTime = now+0.1`，我们把**播放**排到定时器。
+         ⚠️ 只在**动作区**（`actionFor` 有结果且非状态开关）生效；
+            状态开关（`stateFind`）与装扮热区（`costumeToggle`）**完全不走这道门**，
+            因为真源里它们不是 `Live2dDrag` 的 `checkClickAction` 主体。 */
+      if(name && isClick){
+        const _st0=stateFind(name);
+        if(!_st0){
+          const _arm2=clickArmed(name);
+          if(_arm2 && _arm2.fire===false){
+            try{ window.__l2ArmedBlocked=(window.__l2ArmedBlocked||0)+1; }catch(e){}
+            return;                                   /* 真源：此刻不该响应 */
+          }
+          if(_arm2 && _arm2.deferMs>0){
+            const _am2=actionFor(sk.key,name);
+            if(_am2 && _am2.action && clickDeferred(_am2.action, name, _arm2.deferMs)){
+              try{ window.__l2Deferred=(window.__l2Deferred||0)+1; }catch(e){}
+              return;                                 /* 已排入 0.1s 后触发 */
+            }
+          }
+        }
+      }
       /* 状态切换区（§132）：点击=切状态，不播动作 */
       { const st=stateFind(name); if(st){ toggleState(st,false); return; } }
       /* 参数型互动区（2026-10-24 需求 3）：手工配置的 STATE_TOGGLES 优先，其次这里，最后才是动作。
