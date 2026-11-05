@@ -151,7 +151,7 @@
  },
  "GetLive2DStateData": {
   "impl": "__l2StateData",
-  "why": "本轮 port：返回 {idleIndex, isPlaying, ignoreReact, actionName} 状态快照（真源 `live2d.lua:1259-1266`）。实测四字段随姿态变化：idle→0 / idle9→9 / touch_drag1→isPlaying=true",
+  "why": "真实现（§281）：返回 `{idleIndex, isPlaying, ignoreReact, actionName}` 状态快照（真源 `live2d.lua:1259-1266` 就是**返回快照的 getter** ⇒ 只读出口即其接口）。⚠️ 实测四字段随姿态变化：idle→0 / idle9→9 / touch_drag1→isPlaying=true",
   "verified": true,
   "hits": 1
  },
@@ -186,10 +186,10 @@
   "verified": true
  },
  "setDragCommonData": {
-  "impl": "__l2Rows",
-  "why": "同上（本页取消「注入」概念，数据即读）",
+  "impl": null,
+  "why": "**未实现（映射退回）**：`__l2Rows` 是只读行查询出口，与真源「向 drag 注入 common data」无关",
   "verified": true,
-  "hits": 0
+  "kind": "todo"
  },
  "getDragCommonData": {
   "impl": null,
@@ -467,8 +467,8 @@
   "hits": 14
  },
  "setTargetValueDelay": {
-  "impl": "__l2DelayDbg",
-  "why": "已 port：paramExec 第5参 delayMs + _delayGate（真源 :579-583/:804-812）；但唯一调用点在 xiaqi 小游戏，画廊无宿主",
+  "impl": "_delayGate",
+  "why": "真实现：`paramExec.put(pid,v,prio,blend,delayMs)` 第 5 参 + `_delay` 表 + `_delayGate` 门（真源 `live2ddrag.lua:579-583` / `:804-812`）。⚠️ 唯一调用点在 xiaqi 小游戏（`live2d.lua:383`）⇒ 画廊无调用方，但机制在。此前 impl 误填成调试出口 `__l2DelayDbg`",
   "verified": true,
   "hits": 1
  },
@@ -569,10 +569,10 @@
   "kind": "todo"
  },
  "setCommonData": {
-  "impl": "__l2GateDbg",
-  "why": "common data 诊断出口",
+  "impl": null,
+  "why": "**未实现（映射退回）**：`__l2GateDbg` 是 gate 装载诊断出口，与真源「设置 common data 到事件总线」无关",
   "verified": true,
-  "hits": 2
+  "kind": "todo"
  },
  "loadL2dFinal": {
   "impl": "__l2LoadPose",
@@ -687,15 +687,33 @@
   "hits": 0
  },
  "updateCircleDrag": {
-  "impl": "offset_circle",
-  "why": "数据层已解锁（§287 导出器补 offset_circle，bisimai_4 id=40501306）；执行层仍 todo（该行 kind=none）",
+  "impl": null,
+  "why": "**未实现（映射退回）**：数据层已导出（`offset_circle`，bisimai_4 id=40501306），但**执行层未实现**（该行 kind 仍是 `none`、无角度计算）⇒ 此前标 port 是错的",
+  "verified": true,
+  "kind": "todo"
+ },
+ "setParameterValue": {
+  "impl": "smL",
+  "why": "真实现（§289）：**逐行 smooth 追踪**（`dragDown.smL` / `accL` 累积时间 + `e=k` 线性曲线）+ `0.05` 收敛门（真源 `live2ddrag.lua:820-830` / `live2dextend.lua:156-164`）。⚠️ 此前 impl 误填成调试出口 `__l2SmoothDbg`",
   "verified": true,
   "hits": 1
  },
- "setParameterValue": {
-  "impl": "__l2SmoothDbg",
-  "why": "本轮真实现（§289）：smoothTw 曲线改纯线性（真源 CustomSmoothValue），补 0.05 收敛门；回弹同步改线性。保留 5 处缓动全属画廊机制",
+ "getParameter": {
+  "impl": null,
+  "why": "**假阳性（已剥注释核实）**：本页 2 处全是 gl.getParameter（WebGL 查询），不是真源那个函数",
   "verified": true,
-  "hits": 1
+  "kind": "todo"
+ },
+ "step": {
+  "impl": null,
+  "why": "**假阳性（已剥注释核实）**：本页 19 处全是 const step=6 网格步长常量，不是真源 step 函数",
+  "verified": true,
+  "kind": "todo"
+ },
+ "updateDragsSateData": {
+  "impl": "_truthStateFor",
+  "why": "真实现（§290/§292/§295）：_truthStateFor(g) 按动作名/idle 号查 state_sets 并写进 \u0007ctionStatePins；_listenerApplyFor 补三通道事件分发。⚠️ 收益是 param 非空的 30 行（param 空的 8 行无目标参数、按真源语义跳过）",
+  "verified": true,
+  "hits": 2
  }
 }

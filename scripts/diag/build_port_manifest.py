@@ -179,6 +179,32 @@ def main():
             #      的 checkClickAction」这类说明）⇒ 覆盖率被虚假抬到 66.2%（真实 29.0%）。
             # ```
             # ⇒ 现在用 `js_code`（`_strip_comments` 的结果）。
+            # 🔴🔴 2026-11-06（§297）**调换优先级**：映射表 > 同名匹配
+            #
+            # ## 为什么必须换
+            # 原来是「先同名匹配（182 行）→ 再查映射表（201 行）」⇒
+            # 只要 JS 里出现同名标识符就判 `port`，**映射表里的 `kind:'todo'` 永远走不到**。
+            # 实测后果（审计发现）：
+            # ```
+            # getParameter  本页 2 处全是 `gl.getParameter`（WebGL）  ⇒ 却判 port
+            # step          本页 19 处全是 `const step=6`（网格步长） ⇒ 却判 port
+            # ```
+            # 而且**这类同名假阳性无法靠「加一条映射」修**——
+            # 因为它排在映射表之前，加了也不生效（我上一轮就踩了这个）。
+            # ⇒ 映射表是**人工取证过的结论**，应当压过机器同名猜测。
+            mp = NAME_MAP.get(f)
+            if mp:
+                # ③ **场景差异（不是缺口）**
+                if mp.get('kind') == 'skip':
+                    entry[f] = {'status': 'skip', 'why': f'场景差异：{mp.get("why")}'}
+                    stats['skip'] += 1
+                    continue
+                # ③-b **退回的映射**（松散关联 / 数据结构 / 已核实的同名假阳性）
+                if mp.get('kind') == 'todo':
+                    entry[f] = {'status': 'todo', 'why': mp.get('why')}
+                    stats['todo'] += 1
+                    continue
+            # ① 同名实现 —— 必须在剥注释后的 `js_code` 里匹配
             if re.search(r'\b' + re.escape(f) + r'\b', js_code):
                 entry[f] = {'status': 'port', 'why': 'JS 已有同名实现'}
                 stats['port'] += 1
@@ -198,23 +224,9 @@ def main():
             # 旧判据只认「同名」⇒ 这些**真实已实现的机制全被记成 todo** ⇒ 覆盖率虚低。
             # `docs/spec/l2d_name_map.json` 里每条映射都由 `build_name_map.py` 校验过
             # 「目标标识符在本页真实存在」（§266 的教训：不许凭印象填映射）。
-            mp = NAME_MAP.get(f)
+            # ⚠️ `mp` 已在**上方**（同名匹配之前）取过一次，这里复用，不再重复查。
             if mp:
                 impl = mp.get('impl')
-                # ③ **场景差异（不是缺口）**：`audit_name_map.py` 审出的 7 条。
-                #    这些真源函数对应的功能在画廊里**根本不存在**（无商店/无 BGM/无换船/
-                #    无 Atom 音源），映射到相邻函数是错误做法（那是掩盖缺口）。
-                #    ⇒ 归 skip，并登记原因。这与 SKIP_RX 的语义一致：`skip` 是可审计的决定。
-                if mp.get('kind') == 'skip':
-                    entry[f] = {'status': 'skip', 'why': f'场景差异：{mp.get("why")}'}
-                    stats['skip'] += 1
-                    continue
-                # ③-b **退回的映射**（`strict_audit_map.py` 审出「松散关联/数据结构」）
-                #     这些虽然填了 impl，但语义不等价 ⇒ 必须记 todo，不许算 port。
-                if mp.get('kind') == 'todo':
-                    entry[f] = {'status': 'todo', 'why': mp.get('why')}
-                    stats['todo'] += 1
-                    continue
                 if impl is None:
                     # 真源本身是空函数体（子代理取证 `live2d.lua:848-849`）
                     entry[f] = {'status': 'port', 'why': mp.get('why') + '（真源空实现）'}

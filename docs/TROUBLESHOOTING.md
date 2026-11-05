@@ -21589,3 +21589,81 @@ ignore_react:!!r.ignore_react,   // 规整成 boolean（在 ...r 之前）
 ⚠️ 覆盖率口径: **真实 port ≈ 51~53%**，此前的 62.8% 需打折（见第六节）
 ```
 
+## §297. A 步：覆盖率口径修正 —— **判据优先级搞反了**（2026-11-06）
+
+> 审计指出：119 条 `port` 里 **23 条是把 `__l2*` 调试/计数出口当实现体**，
+> 另有 2 条同名假阳性（`getParameter`→`gl.getParameter`、`step`→`const step=6`）。
+> 本轮先修判据，再逐条核实。覆盖率 **61.2%**（此前 62.8% 有虚高）。
+
+### 一、🔴 根因：**映射表排在同名匹配之后，永远走不到**
+
+```python
+# build_port_manifest.py 原顺序
+if re.search(r'\b' + f + r'\b', js_code):      # ① 同名匹配
+    entry[f] = {'status': 'port'}                 #    ⇒ 命中就 port，continue
+    continue
+mp = NAME_MAP.get(f)                              # ② 才查映射表（永远走不到 kind:todo）
+```
+
+**后果**：
+```
+getParameter  本页 2 处全是 `gl.getParameter`（WebGL 查询）   ⇒ 却判 port
+step          本页 19 处全是 `const step=6`（网格步长常量）   ⇒ 却判 port
+```
+
+**而我上一轮还踩了第二层**：给这两个加 `kind:'todo'` 映射**不生效**，
+因为映射表排在同名匹配之后。
+
+**⇒ 映射表是人工取证过的结论，必须压过机器同名猜测。已调换顺序。**
+
+### 二、逐条核实（区分「真实现但 impl 写错」与「出口冒充」）
+
+| 函数 | 判定 | 依据 |
+|---|---|---|
+| `setParameterValue` | ✅ **真实现，改 impl** | `dragDown.smL`/`accL` 逐行追踪 + `e=k` 线性 + `0.05` 收敛门（实测 `smL` 9 处、`accL` 6 处） |
+| `setTargetValueDelay` | ✅ **真实现，改 impl** | `paramExec` 第 5 参 `delayMs`（8 处）+ `_delay` 表（16 处）+ `_delayGate`（3 处） |
+| `GetLive2DStateData` | ✅ **保留** | 真源本来就是「返回快照的 getter」，只读出口即其接口 |
+| `setCommonData` | ⊘ **退回 todo** | `__l2GateDbg` 是 gate 诊断，与「设置 common data 到事件总线」无关 |
+| `setDragCommonData` | ⊘ **退回 todo** | `__l2Rows` 是只读查询，与「向 drag 注入数据」无关 |
+| `updateCircleDrag` | ⊘ **退回 todo** | why 自认「执行层仍 todo」，此前标 port 是错的 |
+| `getParameter` | ⊘ **退回 todo** | **剥注释核实**：2 处全是 `gl.getParameter`（WebGL） |
+| `step` | ⊘ **退回 todo** | **剥注释核实**：19 处全是 `const step=6` 网格步长常量 |
+
+**⇒ 关键教训：`impl` 字段指向「调试/计数出口」时，必须区分两种情形：**
+```
+A) 那个出口**真的代理了机制**（如 __l2StateData 就是「返回快照」这个函数本身）
+   ⇒ 保留
+B) 那个出口只是**观测机制**（如 __l2SmoothDbg 记录 tween 进度、__l2ResetTrig 计数）
+   ⇒ 必须改指向真实现标识符，或退回 todo
+```
+
+### 三、覆盖率变化
+
+```
+62.8%（虚高）  →  61.2%（本轮修口径后）
+退回 3 条出口冒充 + 2 条同名假阳性
+改 3 条 impl 指向真实现
+```
+
+**新工具**：`find_fake_ports.py`（**只报不改**，避免又一次过度修正）、
+`check_same_name.py`（剥注释核实同名是否真是同一函数）。
+
+### 四、审计的另一条批评（我认为最准，已记档）
+
+> **本轮 8 个 commit 的验收脚本里，只有 1 个会真的失败**
+> （`verify_truth_param.py` 的 `leakedIntoPins`）。其余全是「打印期望值 + 无条件 `return 0`」。
+
+**⇒ 它们不是闸门，是「打印给分析师看」。**
+这是「完成度被系统性高估」的根因：**「port 了一个函数」和「这条链真的通了」被混为一谈。**
+
+**⇒ 下一轮 B 步要做的事**：把 `verify_*` 里的 `print(期望)` 全部改成**真断言**，
+并且阴性对照必须有区分力（实现全错时阴性也要能红）。
+
+### 五、状态
+```
+机制层覆盖率: **115/188 = 61.2%**
+验证: 闸门 15 PASS（含 node --check）+ WF-16 仅第 6 项既存失败
+      部署 6/6 + 泄漏 0
+⚠️ 仍未做的事: B 步（验收脚本改真断言）
+```
+
