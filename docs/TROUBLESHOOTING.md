@@ -20767,3 +20767,142 @@ const _relFix=(v, r)=>{
   实测「range 缺失的行」= **0 行** ⇒ 今日无差异，保留 `[-1,1]` 兜底。
 ```
 
+## §289. P1：`smooth` 曲线改纯线性 + **新发现 `type=7` 整段缺失**（2026-11-05）
+
+> 覆盖率 62.2% → **62.8%**（118/188）。
+> 本轮原本只做「按行 smooth」，过程中**发现一个更大的缺口**（见第四节）。
+
+### 一、先厘清：真源是**两层**阻尼，本页原来只有一层
+
+```
+① `liveCom.DampingTime`（live2d.lua:250 / :724）
+   = **Unity 渲染组件**的拖动跟随速率（`l2dDragRate[3] * uv`）
+   → 本页 `_tau`（0.3s 指数低通）实现的正是这一层        ✅ 已有
+② `parameterSmoothTime = slot0.smooth`（live2ddrag.lua:252，**在 startDrag 里赋值**）
+   = **参数值**的平滑时长（每行毫秒），`updateParameterValue:820-830` 用它调
+     `CustomSmoothValue(parameterStartValue, target, parameterSmoothTime, parameterSmooth, dt)`
+   → 本页**缺这一层**（拖动路径只有 `_tau` 低通）
+```
+
+**⇒ 两层不可互相替代**：`DampingTime` 管「鼠标位移 → 目标值」，
+`smooth` 管「目标值 → 实际参数值」。真源两个都跑。
+
+#### 量化证明（本轮实测，用页面自己的公式算）
+```
+T=1.8s（KissShow 的 smooth），tau=0.3s（DampingTime）
+t=0.45s 处：
+  线性（真源 CustomSmoothValue） 进度 = 0.25
+  指数（_tau 低通）             进度 = **0.7769**
+⇒ 差 **3 倍**
+```
+若只保留 `_tau`，1800ms 的长过渡在前 0.45s 就跑到 78%，**节奏完全不对**。
+
+### 二、曲线形状：真源是**纯线性**，本页原来是 easeInOutQuad
+
+```lua
+-- live2dextend.lua:156-164
+CustomSmoothValue(start, target, T, acc, dt):
+    t = clamp(acc + dt, 0, T)
+    return start + (target-start) * t/T, t      -- ★ 纯线性，无缓动
+```
+
+本页原来是：
+```js
+const e=k<.5?2*k*k:1-Math.pow(-2*k+2,2)/2;   // easeInOutQuad
+```
+
+#### 逐点偏差表
+```
+k      真源(线性)   本页(缓动)   偏差
+0.10   0.1000      0.0200     -0.0800
+0.25   0.2500      0.1250     **-0.1250**
+0.50   0.5000      0.5000      0
+0.75   0.7500      0.9375     **+0.1875**
+0.90   0.9000      0.9800     +0.0800
+```
+**⇒ 起步慢 12.5%、收尾快 18.75%。**
+
+### 三、改动（只改真源的消费点）
+
+```
+✅ 改：`_smoothTw` 推进（stateApply 的 P_SMOOTH 分支）  →  e = k
+✅ 改：`l2dRevertStart` 的回弹曲线                        →  e = k
+     （真源 `revert_smooth` 走的也是 CustomSmoothValue）
+✅ 补：收敛门 `|cur-target| < 0.05 ⇒ 直接到位`（真源 :821-822）
+❌ 不改：5 处仍用缓动 —— **全部是画廊独有机制**
+     装扮 tween（:5148）/ STOGS 状态 tween（:7390）/
+     react_pos tween（:8159,8164）/ relLive 诊断出口读取（:7302）
+     真源没有对应物 ⇒ 对齐真源时**不许删**（这是画廊机制保护的一部分）
+```
+
+### 四、🔴 本轮**新发现**：`type=7`（`DRAG_LISTENER_EVENT`）整段缺失
+
+#### 怎么发现的
+为了实测线性曲线，我想触发一个「长过渡行」（`smooth>=1000`）。
+`ougen_8` 上有两行符合：`KissShow`(1800ms) / `ButtHeart1`(3000ms)——**正是 §271/§284
+反复排查的「唇印/心形」那一族**。
+
+但查产物发现：
+```
+行23  ButtHeart1  draw=""  kind="type7"  action=null  smooth=3000  range=[0,12]
+行25  KissShow    draw=""  kind="type7"  action=null  smooth=1800  range=[0,7]
+```
+**`draw=""` ⇒ 没有判定区；`kind=type7` ⇒ 走 type=7 机制。**
+而本页 `type7` 的实现数是 **0**（`grep type7 / type===7` 全为 0）。
+
+#### 真源常量（`live2dpainting.lua:44-59`）
+```lua
+DRAG_TIME_ACTION      = 1
+DRAG_CLICK_ACTION     = 2
+DRAG_DOWN_ACTION      = 3
+DRAG_RELATION_XY      = 4
+DRAG_RELATION_IDLE    = 5
+DRAG_CLICK_MANY       = 6
+DRAG_LISTENER_EVENT   = 7     ← ★ 本页整段没有
+DRAG_DOWN_TOUCH       = 8
+DRAG_CLICK_PARAMETER  = 9
+DRAG_ANIMATION_PLAY   = 10
+DRAG_CLICK_RANGE      = 11
+DRAG_EXTEND_ACTION_RULE = 12
+DRAG_WITH_PARAMETER_MOVE = 13
+DRAG_MOVE_DOWN_UP     = 14
+DRAG_GAME_XIAQI       = 15
+DRAG_GAME_XIAQI_RESULT = 16
+```
+
+#### 影响面（实测）
+```
+type=7 行: **31 行**
+smooth 分布: {100:13, 300:3, 480:4, 50:2, 200:1, 2500:1, 1800:1, 3000:1, 350:1, 800:1, 1:2, 0:1}
+其中 smooth>=1000: **3 行**
+```
+**⇒ 「唇印/心形没效果」的真因可能不是曲线，而是驱动它的机制整个不存在。**
+（这一条推翻了我此前把「唇印族」归因于曲线的假设。）
+
+#### 这解释了什么
+```
+`KissShow` / `ButtHeart1` 的 draw 是空字符串 ⇒ 没有判定区
+⇒ 它们只能由 **listener 事件**（type=7）驱动
+⇒ 本页没有 type=7 ⇒ 这两个参数**永远停在 start_value=0**
+⇒ 「唇印不出现 / 心形不出」不是渐变问题，是**从未被写入**
+```
+
+### 五、状态
+
+```
+机制层覆盖率: **118/188 = 62.8%**
+验证:
+  ✅ 线性表 k=0.25 → 0.25（页面公式实测）
+  ✅ 数学对照 0.25 vs 0.7769（两层不可替代的量化证明）
+  ✅ 闸门 13 PASS / 0 FAIL
+  ✅ WF-16 回归 1/2/3/4/7/8 全绿，6 既存失败 ⇒ 零新回归
+```
+
+### 六、下一步（新缺口已登记）
+```
+type=7 DRAG_LISTENER_EVENT（31 行，含 3 行长过渡）
+  真源走 listener_data 的事件通道（§265 已把数据侧接通）
+  但「事件 → 参数写入」这条链没有实现
+  ⇒ 这是「唇印/心形不出现」的**真正候选根因**，优先级应高于其余 P1/P2
+```
+

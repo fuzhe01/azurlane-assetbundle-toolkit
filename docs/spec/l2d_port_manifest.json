@@ -190,8 +190,8 @@
     "why": "等价实现：本页 `l2dRevertStart`（回弹（§270 已纠正语义））"
    },
    "setParameterValue": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "port",
+    "why": "等价实现：本页 `__l2SmoothDbg`（本轮真实现（§289）：smoothTw 曲线改纯线性（真源 CustomSmoothValue），补 0.05 收敛门；回弹同步改线性。保留 5 处缓动全属画廊机制）"
    },
    "setTargetValue": {
     "status": "port",
@@ -1012,8 +1012,8 @@
   ]
  },
  "stats": {
-  "port": 117,
-  "todo": 71,
+  "port": 118,
+  "todo": 70,
   "skip": 49
  }
 }

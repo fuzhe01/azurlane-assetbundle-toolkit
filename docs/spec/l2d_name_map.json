@@ -691,5 +691,11 @@
   "why": "数据层已解锁（§287 导出器补 offset_circle，bisimai_4 id=40501306）；执行层仍 todo（该行 kind=none）",
   "verified": true,
   "hits": 1
+ },
+ "setParameterValue": {
+  "impl": "__l2SmoothDbg",
+  "why": "本轮真实现（§289）：smoothTw 曲线改纯线性（真源 CustomSmoothValue），补 0.05 收敛门；回弹同步改线性。保留 5 处缓动全属画廊机制",
+  "verified": true,
+  "hits": 1
  }
 }
