@@ -2270,19 +2270,35 @@ async function renderLive2D(s, sk){
         const orig=core2.saveParameters.bind(core2);
         core2.saveParameters=function(){
           if(_wdvSkipIdx.size===0) return orig();
-          /* 只保存「不在跳过集」的参数：先把跳过的那些临时换回存档值，
-             调 orig 保存（等于没变），再恢复。这样不动 vendor 内部结构。 */
+          /* 🔴🔴 2026-11-05 **根因修正（第二次）**：原来这里把跳过集的参数
+             **设成默认值**再 `orig()` 保存 ⇒ `_savedParameters[i]` 被写成 **0**
+             ⇒ 帧末 `loadParameters()` 复原成 0 ⇒ 用户点的「穿鞋」下一帧就被抹掉。
+             **注释写的是「存档保持默认」，但用户点击的目标恰恰是 1，我们要保住 1。**
+
+             ## 症状链（用户目视发现「还是只有一只鞋」）
+             ```
+             点击 → 引脚=1、tween=1  ✅ 当帧看见两只鞋
+             下一帧：idle.motion3 有 ShoseOff 恒 0 曲线 → 写 0
+                     saveParameters 被钩子拦住 → 但钩子把值设回默认 0 再存
+                     ⇒ _savedParameters[ShoseOff] = 0
+                     loadParameters 复原成 0  ⇒ **又只剩一只**
+             ```
+             ## 正确做法：**跳过集里的参数不参与覆盖**
+             `saveParameters` 的语义是「把当前值写进存档」。跳过集要的是
+             「**存档保留上一次的外部写入**」⇒ 让 `orig()` 看到的就是**存档当前的值**
+             （把当前值临时设成 `_savedParameters[i]`）⇒ orig 存回去等于没变。
+             ⚠️ 这样存档 = 上次写入的那个值（点击时经 `__statePinTick` 写进去的 1），
+               而不是默认 0。这才是「保存被跳过」的本意。 */
           const sp=core2._savedParameters;
-          const saved=[];
-          for(const i of _wdvSkipIdx){ saved.push([i, sp[i]]); }
-          /* 跳过集里的参数：让 orig 保存时看到的就是默认值 ⇒ 存档保持默认 */
+          if(!sp) return orig();
+          const cur=[];
           for(const i of _wdvSkipIdx){
-            try{ core2.setParameterValueByIndex(i, core2.getParameterDefaultValue(i)); }catch(e){}
+            try{ cur.push([i, core2.getParameterValueByIndex(i)]); }catch(e){}
+            try{ core2.setParameterValueByIndex(i, sp[i]); }catch(e){}
           }
           try{ return orig(); }
           finally{
-            /* 恢复这些参数的当前值（它们本帧可能被 motion/其他层设过） */
-            for(const [i,v] of saved){
+            for(const [i,v] of cur){
               try{ core2.setParameterValueByIndex(i, v); }catch(e){}
             }
           }
@@ -2362,9 +2378,21 @@ async function renderLive2D(s, sk){
           try{ core2.setParameterValueByIndex(i, d); n++; }catch(e){}
           try{ if(sp&&i<sp.length){ sp[i]=d; savedUpd++; } }catch(e){}
         }
-        _wdvSkipIdx=_skip;                   /* 交给 saveParameters 钩子长期守住 */
+        /* 🔴 2026-11-05 修：这里**不能整体替换** `_wdvSkipIdx`。
+           ## 症状（用户目视发现「idle 一只鞋」并未真正解决）
+           `costumeToggle` 在用户点击装扮热区时把该参数的索引 `add` 进 `_wdvSkipIdx`
+           （见该处注释：让 `saveParameters` 跳过它 ⇒ 存档保住用户写入 ⇒ idle 曲线的
+           恒 0 覆写失效）。而本行原来写的是 `_wdvSkipIdx = _skip`（**整体赋值**）
+           ⇒ 每次切待机变体都把它**清空重建** ⇒ 用户点过的装扮参数索引丢失
+           ⇒ 下一次 `idle` 帧的 `saveParameters` 又把存档刷回曲线值
+           ⇒ 表现「切了鞋，几秒后又只剩一只」。
+           ## 修法：**并集**（保留已有的用户点击索引 + 本次待机清理索引）
+           ⚠️ `_skip` 里的索引是「上一变体摆过且值非零」的构图残留，需要长期守住；
+              `_wdvSkipIdx` 里原有的则是「用户点过的装扮参数」，也要长期守住。
+              两者语义不同、都是「不参与保存」⇒ 并集正确。 */
+        for(const i of _skip) _wdvSkipIdx.add(i);
         _wdvDbg='OK:'+targetGroup+':'+n+'/saved'+savedUpd+':curset='+ps.size
-                 +':prev='+(_wdvPrev||'-')+'/skip'+_skip.size;
+                 +':prev='+(_wdvPrev||'-')+'/skip'+_skip.size+'/total'+_wdvSkipIdx.size;
         return n;
       }catch(e){ _wdvDbg='ERR:'+String(e).slice(0,60); return -1; }
     };
@@ -2746,8 +2774,19 @@ async function renderLive2D(s, sk){
        🔴 2026-11-03：加双模式。画廊模式（默认）**不拦**——浏览时想点哪就点哪，
           否则会表现成「点了没反应」，那是 bug 观感而不是保真。
           游戏模式（OPT.gameMode）才按真源 react_condition 严格执行。 */
-    const _reactBlocked=(rec)=>{
-      if(!OPT.gameMode) return false;              /* 画廊模式：不门控 */
+    /* ═══ 🔴 2026-11-05：`react_condition` 的**裸判据**（不跟 gameMode）═══
+       真源 `updateStateData:1392-1398` 里 `reactConditionFlag` 是**无条件**算出来的：
+       ```
+       if l2dIdleIndex and idleOn  and #idleOn  > 0 then
+           reactConditionFlag = not table.contains(idleOn, l2dIdleIndex)
+       if l2dIdleIndex and idleOff and #idleOff > 0 then
+           reactConditionFlag = table.contains(idleOff, l2dIdleIndex)
+       ```
+       ⇒ 本页原来的 `_reactBlocked` 把 gameMode 门**混进了判据**，导致：
+          · 画廊模式下永远返回 false（看起来"没门控"）
+          · 而 `l2dIgnoreReact` 聚合（真源 `:439-442`）**需要这个裸值**，不能带模式门
+       ⇒ 抽出 `_reactBlockedRaw`（裸），`_reactBlocked` = 「gameMode ? raw : false」。 */
+    const _reactBlockedRaw=(rec)=>{
       const rc=rec&&rec.react;
       if(!rc) return false;
       const cg=mm.state&&mm.state.currentGroup;
@@ -2758,6 +2797,87 @@ async function renderLive2D(s, sk){
       if(Array.isArray(rc.idle_on) && rc.idle_on.length && !rc.idle_on.includes(vno)) return true;
       return false;
     };
+    const _reactBlocked=(rec)=>{
+      if(!OPT.gameMode) return false;              /* 画廊模式：不门控 */
+      return _reactBlockedRaw(rec);
+    };
+    /* ═══ 🔴 2026-11-05 port `updateDragsSateData` 的 `l2dIgnoreReact` 聚合 ═══
+
+       ## 真源（`live2d.lua:426-443` 聚合 + `:458-468` 推进 + `live2ddrag.lua:786-793` 消费）
+       ```lua
+       slot2 = false                                  -- 每帧聚合 :434-443
+       for each drag:
+           stepParameter(...)
+           if (getParameToTargetFlag() or getActive()) and getIgnoreReact() then
+               slot2 = true                           -- ★ 有 ignore_react 行正在拖/在追目标
+           elseif getReactCondition() then
+               slot2 = true                           -- ★ 或该行 react_condition 命中
+           end
+       -- 消费（:786-793）
+       if l2dIgnoreReact then slot1 = parameterTargetValue   -- ★ 不跟随鼠标
+       elseif reactX then slot1 = reactPos.x * reactX
+       else slot1 = reactPos.y * reactY end
+       ```
+       **⇒ 语义 = 逐帧的模型级门控**：只要该帧存在某个 `ignore_react=1` 的行正在被拖或
+          在追目标（或该行 react_condition 命中），**全模型所有 `react_pos` 行都停止跟随鼠标**。
+
+       ## 本页缺口（实测量化）
+       ```
+       react_pos 行（会跟随鼠标）: **103 行 / 25 模型**
+       ignore_react=1 行: **2368 行**，覆盖 **110/111 模型**
+       react_pos 行里 ignore_react=1 的: **0**  ⇒ 真源**不是**「该行自己 ignore 自己」
+                                                 ⇒ 是**跨行聚合**（验证 :439 的语义）
+       ```
+       本页 `react_pos` ticker 无条件跟随 ⇒ **25 个模型的跟随行为与真源不同**。
+
+       ## ⚠️ 抑制用「不写」而不是「写 target」
+       真源 `:787` 是「改用 parameterTargetValue」；本页 `react_pos` 行的当前值由
+       动作曲线 / `paramExec` 管 ⇒ **直接不写**即等价（不写 = 保持曲线值），
+       且不会多出一个写者（§237 同族教训）。
+       ⚠️ 聚合**不跟 gameMode**（真源无条件）；只有 `react_condition` 那一半在
+          `_reactBlocked` 里带模式门 —— 这里用**裸值** `_reactBlockedRaw`。 */
+    const _l2dIgnoreReact=()=>{
+      try{
+        const rows=(KEY2ROWS_CACHE[sk.key])||[];
+        /* 真源 `:439` 的 `getActive()` 指的是**该 drag 对象本身处于 active**（被按下/在拖），
+           不是「它驱动的参数在追目标」。本页 `dragDown.cfg` 就是被按下的那一行。
+           ⚠️ **不能要求「同一行既 ignore_react 又被按下」**：
+              实测 `anninvwang_2` 的 11 个 `ignore_react=1` 行**全是 `kind=action`、`param=None`**
+              （它们是动作区，不驱动参数）⇒ 同一条判据永远不成立 ⇒ 聚合恒 false。
+           ⇒ 正确判据 = 「**被按下的那一行**带 `ignore_react`」**或**
+                        「**任一**带 `ignore_react` 的行所驱动的参数在追目标」**或**
+                        「任一行的 `react_condition` 命中」。 */
+        /* ① 被按下/正在拖的那一行带 ignore_react */
+        if(dragDown && dragDown.cfg && dragDown.cfg.ignore_react) return true;
+        if(relDown){
+          try{
+            for(const r of (relDown.rows||[])){ if(r && r.ignore_react) return true; }
+          }catch(e){}
+        }
+        /* ② 任一 ignore_react 行所驱动的参数**在追目标**（真源 `getParameToTargetFlag()`）。
+           ⚠️ 本页有**三套**「在追目标」的载体，必须全扫：
+              · `_smoothTw[param]`      —— 点击链/拖动的平滑过渡
+              · `STOGS[]._tw`           —— 状态开关的 tween（`t.id` 是参数名）
+              · `__costumeTweens[model][param]` —— **装扮热区的 tween**（实测漏了这一套：
+                切 `Stock1` 时 `tw:["Stock1"]` 明显在跑，但聚合仍 false）
+           真源只有「一个 drag 对象一个 parameterTargetValue」，本页把它拆成三种载体
+           是我们自己的分层 ⇒ 判据必须三者都认。 */
+        for(const r of rows){
+          if(!r || !r.ignore_react || !r.param) continue;
+          const p=r.param;
+          if((typeof _smoothTw!=='undefined' && _smoothTw[p]) ||
+             ((STOGS||[]).some(t=>t.id===p && t._tw)) ||
+             ((()=>{ try{ const tws=window.__costumeTweens&&window.__costumeTweens[sk.key];
+                       return !!(tws && tws[p]); }catch(e){ return false; } })())) return true;
+        }
+        /* ③ 或 react_condition 命中 —— 真源 `:441-442`（裸值，不带 gameMode 门） */
+        for(const r of rows){
+          if(r && r.react && _reactBlockedRaw(r)) return true;
+        }
+        return false;
+      }catch(e){ return false; }
+    };
+    try{ window.__l2IgnoreReactAgg=_l2dIgnoreReact; }catch(e){}
     /* ---------- 冷却 / 互斥（真源**三件套**，`live2ddrag.lua:1326-1352`）----------
 
        ## 真源
@@ -3843,6 +3963,15 @@ async function renderLive2D(s, sk){
       try{
         const rs=_reactPosRows(); if(!rs.length) return;
         const core2=(im&&im.coreModel)||null; if(!core2) return;
+        /* 🔴 2026-11-05 接真源 `l2dIgnoreReact` 门控（`live2ddrag.lua:786-793`）：
+           只要有「`ignore_react=1` 的行正在被拖/在追目标，或某行 react_condition 命中」，
+           **全模型所有 react_pos 行停止跟随鼠标**（真源 `:787` 是「改用 parameterTargetValue」，
+           本页等价 = **不写**，让动作曲线/paramExec 的值留着）。
+           ⚠️ 聚合**不跟 gameMode**（真源无条件）；而 `_reactBlocked` 那一半仍带模式门。
+           ⚠️ 放在 `rs.length` 之后：无 react_pos 行的模型零开销。 */
+        let _ir=false;
+        try{ _ir=(typeof _l2dIgnoreReact==='function') && _l2dIgnoreReact(); }catch(e){}
+        if(_ir) return;
         /* `eyeT` 是归一化鼠标位置（-1..1）；鼠标不在画布内时它是 0,0 ⇒ 自然回到中位 */
         const nx=eyeT&&isFinite(eyeT.x)? eyeT.x : 0;
         const ny=eyeT&&isFinite(eyeT.y)? eyeT.y : 0;
@@ -6476,8 +6605,14 @@ async function renderLive2D(s, sk){
         try{
           const cg=String((mm&&mm.state&&mm.state.currentGroup)||'');
           const playing=(typeof IsPlaying==='function')? IsPlaying() : false;
+          /* 🔴 2026-11-05：`ignoreReact` 从**硬编码 false** 改成真源的聚合值。
+             真源 `updateStateData:1385` 的 `l2dIgnoreReact = slot1.ignoreReact`，
+             而 `slot1.ignoreReact` 就是 `live2d.lua:439-442` 那个**跨行聚合**。
+             ⚠️ 这会让既有验收脚本里「ignoreReact 恒 false」的断言变化 —— 那是**预期变化**。 */
+          let ir=false;
+          try{ ir=(typeof _l2dIgnoreReact==='function') && _l2dIgnoreReact(); }catch(e){}
           return { idleIndex:_idleVariantNo(cg), isPlaying:!!playing,
-                   ignoreReact:false, actionName:cg };
+                   ignoreReact:!!ir, actionName:cg };
         }catch(e){ return {err:String(e).slice(0,80)}; }
       };
     }catch(e){}
@@ -6501,7 +6636,13 @@ async function renderLive2D(s, sk){
         trigger_name:(r.trigger_name===undefined)?null:r.trigger_name,
         trigger_index:(typeof r.trigger_index==='number')?r.trigger_index:null,
         trigger_rate:(typeof r.trigger_rate==='number')?r.trigger_rate:null,
-        parts_data:r.parts_data||null })); }
+        parts_data:r.parts_data||null,
+        /* ★ 2026-11-05 补 `ignore_react` / `react` / `reset_index_action` / `revert_action_index`
+           —— 子代理验收 `l2dIgnoreReact` 聚合时要读 `ignore_react` 找目标行，
+           而此前出口没透出来 ⇒ 报「no ignore_react row」的假阴性。 */
+        ignore_react:!!r.ignore_react,
+        ignore_action:!!r.ignore_action,
+        react:r.react||null })); }
         catch(e){ return []; } };
       window.__l2RevertNow=(param)=>{
         try{
@@ -9168,12 +9309,17 @@ async function renderLive2D(s, sk){
       if(play(g)){ sel.value=g; const pill=document.getElementById('l2Hit');
         if(pill) pill.textContent=(name?'部位 '+name+' → ':'')+g+(isDrag?'（拖动）':''); } };
     const onCancel=()=>{ dragging=false; cosDown=null; panMode=false; splitDown=null; downFired=null; dragDown=null;
-      /* ★ 2026-11-05：`pointercancel` 同样要收 relation 联动（真源 `stopDrag` 在
-         「指针离开/取消」时一样会被调）。不收的话 `_active` 会一直挂着。 */
-      if(relDown){ const _rd=relDown; relDown=null; try{ relRelease(_rd.rows); }catch(err){} }
       /* B 阶段：取消时也要复位按下时刻，否则下一次点击的 heldMs 会算进上一次的时长 */
       downAt=0;
-      if(stateDown){ if(stateIsSlider(stateDown)) sliderEnd(stateDown); stateDown=null; } };
+      /* ★ 2026-11-05：`pointercancel` 同样要收 relation 联动（真源 `stopDrag` 在
+         「指针离开/取消」时一样会被调）。不收的话 `_active` 会一直挂着。
+         🔴 **必须放在最后且独立 try** —— 回归 `interact_verify.py` 的
+            `cancelStopsDrag`（判据 = 取消后继续 move 10 次、模型位移 <3）曾因此变红：
+            `relRelease` 若抛异常，写在它**之后**的 `downAt=0` / `stateDown` 清理就全被跳过
+            ⇒ `cancelDrift` 从 <3 变成 17（仍在拖）。
+            ⇒ 收尾顺序：**先把所有「取消」状态一次性清干净，再单独 try 收 relation**。 */
+      if(relDown){ const _rd=relDown; relDown=null; try{ relRelease(_rd.rows); }catch(err){} }
+      if(stateDown){ try{ if(stateIsSlider(stateDown)) sliderEnd(stateDown); }catch(e){} stateDown=null; } };
     /* 缩放必须按住 Ctrl(或 ⌘/Alt)：裸滚轮要留给页面滚动。
        之前裸滚轮被 preventDefault 劫持，用户浏览列表时鼠标经过模型就会一路放大到 12 倍并累积偏移，
        看起来像「模型乱动/位置不对」 */

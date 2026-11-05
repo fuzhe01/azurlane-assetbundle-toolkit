@@ -20328,3 +20328,103 @@ live2dextend: CustomSmoothValue
 （两个子代理正在只读调查这批的精确 port 方案）
 ```
 
+## §285. 「idle 一只鞋」**第三次复发**：根因在 `saveParameters` 钩子（2026-11-05）
+
+> 用户目视反馈：「之前的执行过程中说『idle 一只鞋』已经解决，我目视没有解决，是不是被覆盖了？」
+> **用户是对的。** §271 当时的验收没有覆盖「切过待机变体」这条路径。
+
+### 一、两个独立缺陷叠加，任一个都能单独让修复失效
+
+#### 缺陷 ①：`_wdvSkipIdx` 被**整体赋值**清空
+
+```js
+// 切待机变体时（_writeDefaults）
+const _skip=new Set();
+… _skip.add(i) …
+_wdvSkipIdx=_skip;          // ← 🔴 整体替换
+```
+
+`costumeToggle` 在用户点击装扮热区时把该参数的索引 `add` 进 `_wdvSkipIdx`
+（那个机制本身是对的：让 `saveParameters` 跳过它 ⇒ 存档保住用户写入）。
+但每次切待机变体都把它**清空重建** ⇒ 用户点过的索引丢失 ⇒ 下一帧又被曲线覆写。
+
+**修法**：并集而非替换 —— `for(const i of _skip) _wdvSkipIdx.add(i);`
+
+#### 缺陷 ②（**这才是主因**）：钩子把值设成**默认值**再保存
+
+```js
+core2.saveParameters=function(){
+  …
+  for(const i of _wdvSkipIdx){
+    core2.setParameterValueByIndex(i, core2.getParameterDefaultValue(i));  // ← 设成默认 0
+  }
+  try{ return orig(); }   // ← orig 把 0 写进存档
+  …
+}
+```
+
+**注释写的是「存档保持默认」，但用户点击的目标恰恰是 1，我们要保住 1。**
+这段把值设成默认再保存 = **把存档覆盖成 0** ⇒ 帧末 `loadParameters()` 复原成 0
+⇒ 用户点的「穿鞋」下一帧就被抹掉。
+
+**修法**：跳过集里的参数应让 `orig()` 看到**存档当前的值**（`sp[i]`），
+这样 `orig` 存回去等于没变，存档保住上一次的外部写入。
+
+### 二、症状链（完整）
+
+```
+点击 → 引脚=1、tween=1                       ✅ 当帧看见两只鞋
+下一帧：idle.motion3 有 ShoseOff 恒 0 曲线 → 写 0
+        saveParameters 被钩子拦住 → 钩子把值设回默认 0 再存
+        ⇒ _savedParameters[ShoseOff] = 0
+        loadParameters 复原成 0              ❌ 又只剩一只
+```
+
+### 三、为什么 §271 的验收漏了
+
+```
+§271 只验了「进入 idle → 点 TouchDrag17 → 保持 1」
+      没有先切别的待机变体 ⇒ _writeDefaults 从未执行 ⇒ 缺陷①②都没被激活
+本轮补验「切 idle9 再切回 idle → saved 应保持 1」
+      ⇒ 立刻复现 saved=0
+```
+
+### 四、验收（`verify_twofeet_after_switch.py`）
+
+```
+① 进 idle → 点             → saved=1, bits{468:1, 840:1}   两只鞋 ✅
+② 切 idle9 再切回 idle      → saved=1 保持 +1.6s 不退化      ✅ ← 原来 fail 的一步
+③ 切 idle5 → 点            → saved=1, bits{468:1, 840:1}   两只鞋 ✅
+```
+
+`wdv` 的 `total` 从 45→51，证明并集修复也在工作（点击加的索引没被清）。
+
+### 五、连带修掉的一个回归（我的错）
+
+在 `onCancel` 里加 `relRelease` 时**插在了 `downAt=0` / `stateDown` 清理之前**，
+若 `relRelease` 抛异常，后面的清理全被跳过 ⇒ `interact_verify.py` 的
+`cancelStopsDrag`（判据 = 取消后继续 move 10 次、位移 <3）从 `true` 变 `false`
+（`cancelDrift` 17）。
+
+**修法**：**先把所有「取消」状态一次性清干净，再单独 try 收 relation。**
+
+### 六、同时确认的一件事：`delayTargetTime` 不需要为画廊改
+
+用户问「delayTargetTime 门如果对画廊影响不大可以移植」——
+**机制已移植**（`paramExec.put` 第 5 参 `delayMs` + `_delayGate`），
+但真源唯一调用点在 `live2d.lua:383` 的 xiaqi 小游戏分支
+⇒ **画廊没有调用方**，所以它对启动和运行**零影响**，不需要额外改动。
+
+### 七、方法论（第三次复发给的教训）
+
+**「已修复」的验收必须覆盖真源的完整调用路径，而不只是主路径。**
+
+```
+§264 教训：先确认「真的是缺机制」还是「接线写窄了」
+§285 教训：先确认「验收路径覆盖了所有会改这个状态的代码」
+          —— `_writeDefaults` 只在「切变体」时跑，主路径验收永远碰不到它
+```
+**⇒ 规则：任何「用户可主动改变某状态」的修复，验收必须包含
+   「改完之后再触发一次会重建该状态的流程，看是否保持」。**
+   本例就是「点完之后再切一次待机」。
+
