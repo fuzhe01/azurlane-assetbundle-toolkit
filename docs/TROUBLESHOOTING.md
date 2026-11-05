@@ -21246,3 +21246,76 @@ out[tgt]=v;     /* 只写目标参数，不碰 state_sets 的键 */
       部署 6/6 + 泄漏 0 + .diag 卫生 PASS
 ```
 
+## §293. **像素级验证**：「唇印/心形」整条链闭环（2026-11-05）
+
+> 前六轮的验收都停在「`paramExec` 写入了 / `commit` 采样到了」——那是**机制层**。
+> 用户看的是**像素**。本轮直接读 `core.getDrawableOpacity(i)` 判「画面真的变了」。
+
+### 一、先证明「这个参数真能影响画面」
+
+`ougen_8` 的 `ButtHeart1`（`range=[0,12]`，`smooth=3000`）：
+
+```
+把参数从 min(0) 拉到 max(12)，842 个 drawable 里 **8 个**不透明度发生变化：
+  ArtMesh867 / 614 / 869 / 868   0 → 1.000
+  ArtMesh880 / 881               0 → 0.800
+  ArtMesh938 / 939               0 → 0.511
+```
+**⇒ 该参数确实驱动可见图元（心形本体 + 边缘），不是死参数。**
+
+### 二、产品路径的像素判据（本轮最硬的一条）
+
+```
+① 播 idle               opacity: 全部 **0**              param=0
+② 播 touch_idle11       opacity: 639-642 → **1.0**
+                                 652/653 → **0.8**        ← ★ 心形出现
+③ 播 touch_idle24       opacity: **全部归 0**             ← ★ 心形消失
+```
+
+**⇒ `type=7` 的两条 `state_sets` 各司其职：**
+```
+{touch_idle11: 12}  → 播这个动作 ⇒ 参数→12 ⇒ 心形淡入
+{touch_idle24: 0}   → 播这个动作 ⇒ 参数→0  ⇒ 心形淡出
+```
+
+### 三、一个必须记清的**仪器陷阱**（不是缺陷）
+
+上面 ② 里 `param=0.3` 而 `opacity=1.0`，③ 里 `param=11.4` 而 `opacity=0` ——
+**参数读数与透明度互相矛盾。**
+
+原因（本页既有知识，§228 时代已确认）：
+```
+pixi-live2d-display 的帧序是
+  beforeModelUpdate → 曲线 → saveParameters → … → model.update() → **loadParameters()**
+⇒ 帧末 `loadParameters()` 会把参数**恢复成快照值**
+⇒ 外部 `core.getParameterValueByIndex()` 读到的**不是**产生当前像素的那个值
+```
+**⇒ 判「画面是否变了」只能用 `getDrawableOpacity` / 截图，
+   不能用 `getParameterValueByIndex`。**
+（这一点已写进技能：像素判据必须落在 opacity/截图，不能落在参数读数。）
+
+### 四、整条链的完整追溯（七轮）
+
+```
+§289  grep 'type7'=0 ⇒ 误判「整段缺失」                        （机制其实在）
+§290  查明断在 `if(!ss || !e.param) continue`（30 行被扔）      ✅ 修对前半
+      但顺手加的 `for(k in ss)` 把动作名当参数名              ❌ 引入缺陷
+§292  目标参数名改回 `e.param`                                  ✅ 修对
+      commit 采样 = {"ButtHeart1": 12}                          （机制层通了）
+§293  像素验收：opacity 1.0 → 0 按动作切换                      ✅ **画面层通了**
+```
+
+### 五、状态
+```
+机制层覆盖率: 118/188 = 62.8%（本轮无新机制，纯验证）
+验证:
+  ✅ 参数驱动 8 个 drawable（min→max 差分）
+  ✅ 播 touch_idle11 ⇒ opacity 0→1.0（心形出现）
+  ✅ 播 touch_idle24 ⇒ opacity 1.0→0（心形消失）
+  ✅ WF-16 仅第 6 项既存失败；闸门 14 PASS；drag type 15 全有结论
+  ✅ 部署 6/6；泄漏 0
+```
+
+**⇒ 「唇印/心形」这条用户可见的现象，从 §289 的误判到 §293 的像素验证，
+   跨 5 轮终于闭环。**
+
