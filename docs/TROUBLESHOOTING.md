@@ -19229,3 +19229,104 @@ ankeleiqi_4/TouchDrag5 第二行现在完整导出:
 ⇒ **下次落地前必须三步自检**：查字段在 vendor 里是否真实存在 / 逐字照抄复合条件 /
 确认挂在「真源同一个调用者」的那条路径上。
 
+## §275. type=10 收尾 + 护栏抓出两个**隐蔽缺陷**（2026-11-05）
+
+> 子代理完整报告确认真源结论正确，并指出剩余两个实质缺口。本轮补完后，
+> 新加的护栏顺手抓出两个「一直存在但从未被发现」的缺陷。
+
+### 一、补 `parameter_range` 分诊（子代理指出的缺口 1）
+
+#### 根因（导出器）
+`build_ship_l2d_map.py:380-383`（`at.action` 分支）的字段元组**没有 `parameter_range`**
+⇒ 产物顶层 **0 条**有该字段 ⇒ 每帧钩子读不到 ⇒ 不读 ⇒ **同帧双触发**。
+
+#### 后果（子代理用 Python 复刻钩子逻辑证实）
+```
+mojiaduoer_3 / idle7 / 18.833s:
+  t=18.36s  ⚠️ 同帧双触发
+     play(touch_idle8)   pr=['touch_idle12',[120,201]]
+     play(touch_idle11)  pr=['touch_idle12',[0,120]]
+     ← 后者 MP.FORCE 打断前者
+⇒ 用户永远只看到固定那一条（touch_idle11/touch_idle10），
+  完全不按 touch_idle12 的值分诊。
+```
+
+#### 修法（两处）
+```
+① 导出器：`at.action` 分支的元组补 `parameter_range`
+   ⇒ 产物顶层 **0 条 → 4 条**
+② 每帧钩子：补真源 `:1147-1159` 的 `slot6` 分诊
+   ```js
+   if(_r.parameter_range){ … 参数值落在 [lo,hi) 才继续，否则 continue … }
+   ```
+   ⚠️ **复位语义不同**：真源 `parameter_range` 不满足 ⇒ `slot6=false`
+      ⇒ 仍走 `:1169 return` ⇒ **不复位** `animationPlayApply`。
+      所以用 `continue`（跳过本行），不要当成「组名不匹配」去复位标记。
+```
+
+### 二、画廊独有机制的两个共存保护
+
+真源里没有这两个场景（它们是我们的工具）：
+
+```
+· `seqAllOn`：**「▶ 全部」顺序播放**（每组约 6s）—— 若钩子插播会打断浏览流程
+  ⇒ 顺序播放是浏览工具、不是游戏 ⇒ 直接跳过
+· `_dragging`：**进度条拖动中** —— `_timingOf` 读 `elapsed`，
+  拖动会改 `_startTimeSeconds ⇒ elapsed` 跳变 ⇒ 拖过阈值会立刻触发
+  ⇒ 语义上「拖到 85% 等于播到 85%」是对的，但拖动期间触发让人意外 ⇒ 跳过
+```
+
+### 三、护栏抓出的两个隐蔽缺陷（**此前的验收一直被静默欺骗**）
+
+我在 `build_port_manifest.py --check-keep` 里加了一条新判据：
+> **出口必须是「可赋值形态」**（`window.<name>=…` 或 `Object.defineProperty(window,'<name>',…)`），
+> 仅仅「文中出现过」不算。
+
+**这条立刻抓出两个真缺陷：**
+
+#### 缺陷 A：`window.__l2play` **被我的重构弄丢了**
+```
+现象：`?motion=<组名>` 失效、**所有验收脚本失效**
+掩盖方式：探针里 `try{ window.__l2play(...) }catch(e){}` **静默吞掉 TypeError**
+表现：`__l2Type10Dbg()` 的 `group` 一直是 `login`（我一直以为钩子没跑）
+```
+**⇒ 这是 §237「静默 catch 让缺陷伪装成正常」的又一实例。**
+修：补回 `try{ window.__l2play=play; }catch(e){}`。
+
+#### 缺陷 B：`window.__l2CommitWatch` **只有读取点、没有赋值点**
+```
+6253: if(window.__l2CommitWatch && window.__l2CommitWatch.has(pid)){ … }
+⇒ 它是 `undefined` ⇒ 条件恒假 ⇒ **所有依赖它的验收采样从未真正生效**
+（探针设了 `new Set([...])` 才临时有效，但页面自己从不初始化）
+```
+**⇒ 「commit 内采样」这条被写进方法论多次（§228/§235/§239），却一直靠探针临时兜着。**
+修：初始化成空 Set（空集 == 不采样，行为与之前一致，但类型正确）。
+
+### 四、验收（`verify_type10.py` + `__l2Type10Dbg`）
+
+```
+mojiaduoer_3 / idle8:
+  group=idle8  idle=8  nt: 0.046 → 0.069 → 0.093 → 0.108 → 0.125 → 0.141   （单调增）
+  rows=4  带pr=4   ← 参数分诊数据已到位
+  pr 行: touch_idle8 pr=['touch_idle12',[120,201]] / touch_idle11 pr=[0,120]
+
+dafeng_7 / idle7（对照组，单行无 pr）:
+  group=idle7  idle=7  nt 增长后停住（idle 不循环）  rows=1
+```
+**⇒ `_timingOf` 取值正确、`parameter_range` 已导出、钩子正在运行。**
+
+### 五、回归
+
+```
+1✅ 2✅ 3✅ 4✅ 7✅ 8✅ / 6❌（既存）⇒ **零新回归**
+机制层覆盖率 **23.8%**（50/210）
+画廊机制保护闸门：**25 个出口均为可赋值形态** ✅
+```
+
+### 我的判断：`ankeleiqi_4/TouchDrag5` 除非真源字面矛盾不可解，暂不改
+
+子代理标注：该条 `trigger_name='touch_drag5'` + `trigger_index=13`，
+而真源 `:1144` 要 `l2dIdleIndex == trigger_index` —— `touch_drag5` 不是待机组，
+`l2dIdleIndex` 不可能等于 13 ⇒ **按真源字面它永不触发**。
+**⇒ 判为配置残留，不是 port 缺陷。** 无游戏环境可实测，暂不改（记档）。
+

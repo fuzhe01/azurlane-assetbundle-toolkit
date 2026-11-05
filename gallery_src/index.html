@@ -3103,6 +3103,16 @@ async function renderLive2D(s, sk){
         }catch(e){ _gateEnable=null; _gateIgnore=null; }
         _lastCurr=g; _fbFor=null; _scheduleFallback(g);
         return true; }catch(e){ return false; } };
+    /* 🔴 2026-11-05 补回：`window.__l2play=play` —— **上一轮重构 `play()` 时这一行丢了**。
+       后果（实测）：
+       · `?motion=<组名>` 参数失效（`:9017` 的自动播放调 `window.__l2play`）
+       · **所有验收脚本失效**（它们全部走 `__l2play` 这个产品入口）
+       · 新加的 `__l2Type10Dbg` 探针里 `group` 一直是 `login`（因为 `__l2play` 是 undefined，
+         探针 `try{ window.__l2play(...) }catch(e){}` **静默吞掉 TypeError**）
+       ⇒ 这是「静默 catch 让缺陷伪装成正常」的又一个实例（§237 同族）。
+       ⚠️ 以后重构 `play` 时必须同时确认本行仍在（`check_port_manifest` 的 KEEP 清单里
+          已登记 `__l2play`，但那条只查「出现过」，查不出「被删」）。 */
+    try{ window.__l2play=play; }catch(e){}
     /* ---------- 动作进度条 + 暂停/继续（2026-11-03，用户需求）----------
        语义：进度 = 当前 motion 的 `_currentTime / _duration`。
        拖动进度条 ⇒ 直接把 `_currentTime` 设到目标位置（定位）。
@@ -6240,7 +6250,13 @@ async function renderLive2D(s, sk){
                这里在 `setParameterValueById` 之后立刻读，是唯一「写出什么就读到什么」的位置。
                ⚠️ 外部用 `core.getParameterValueByIndex` 读不到 —— 帧末 `loadParameters()` 会复原快照。 */
             try{
-              if(window.__l2CommitWatch && window.__l2CommitWatch.has(pid)){
+              /* 🔴 2026-11-05 补默认值：`__l2CommitWatch` 此前**只有读取点、没有赋值点**
+                 ⇒ 它是 `undefined` ⇒ `if(window.__l2CommitWatch && …)` 恒假
+                 ⇒ **所有依赖它的验收采样从未真正生效**（探针设了 `new Set([...])` 才临时有效，
+                    但页面自己从不初始化 ⇒ 一旦探针漏设就是静默空转）。
+                 ⇒ 这里初始化成空 Set（空集 == 不采样，行为与之前一致，但类型正确）。 */
+              if(!window.__l2CommitWatch) window.__l2CommitWatch=new Set();
+              if(window.__l2CommitWatch.has(pid)){
                 window.__l2CommitLast=window.__l2CommitLast||{};
                 window.__l2CommitLast[pid]=+core.getParameterValueById(pid);
                 window.__l2CommitLastAt=performance.now();
@@ -6746,7 +6762,14 @@ async function renderLive2D(s, sk){
       try{
         const _cgAnim=String((mm.state&&mm.state.currentGroup)||'');
         const _isIdleGrp=idleSet.has(_cgAnim);
-        if(_isIdleGrp){
+        /* ②-b 画廊独有机制的两个共存保护（真源里没有这两个场景，是我们自己的工具）：
+           · `seqAllOn`：**「▶ 全部」顺序播放**（每组约 6s）—— 若钩子在里面插播，
+             会把浏览流程打断。顺序播放是**浏览工具，不是游戏**⇒ 直接跳过。
+           · `_dragging`：**进度条拖动中** —— `_timingOf` 读 `elapsed`，
+             拖动会直接改 `_startTimeSeconds ⇒ elapsed` 跳变 ⇒ 拖过阈值会**立刻**触发。
+             语义上「拖到 85% 等于播到 85%」是对的，但拖动期间触发会让人意外 ⇒ 拖动时跳过。
+           ⚠️ 两者都在同一闭包（`seqAllOn`@3785 / `_dragging`@3180），可直接读。 */
+        if(_isIdleGrp && !seqAllOn && !_dragging){
           const _vnoAnim=_idleVariantNo(_cgAnim);
           const _rowsAnim=(KEY2ROWS_CACHE[sk.key])||[];
           for(const _r of _rowsAnim){
@@ -6759,6 +6782,45 @@ async function renderLive2D(s, sk){
             if(_cgAnim!==_tn) continue;
             /* ③ 当前待机序号必须等于 trigger_index */
             if(_ti!==null && _vnoAnim!==_ti) continue;
+            /* ③-b 🔴 2026-11-05 补：**`parameter_range` 组内二次分诊**（真源 `:1147-1159`）
+               ```lua
+               if slot0.actionTrigger.parameter_range then
+                   slot0:onEventCallback(EVENT_GET_PARAMETER, {name = slot7[1]}, function (v)
+                       if v and uv0[1] <= v and v < uv0[2] then uv1 = true end   -- slot6
+                   end)
+               else
+                   slot6 = true                       -- 无该字段 ⇒ 无条件通过
+               end
+               if slot6 and trigger_rate <= normalTime and not animationPlayApply then … end
+               return                                                    -- ★ 命中组就 return
+               ```
+               ## 为什么必须有（不补就是**同帧双触发**）
+               `mojiaduoer_3` 同一个 `trigger_index` 有**两行**，靠 `parameter_range` 二选一：
+               ```
+                 idle7: touch_idle8   pr=['touch_idle12',[120,201]]
+                 idle7: touch_idle11  pr=['touch_idle12',[0,120]]
+                 idle8: touch_idle9   pr=['touch_idle12',[120,201]]
+                 idle8: touch_idle10  pr=['touch_idle12',[0,120]]
+               ```
+               不读它 ⇒ 两行都不分诊 ⇒ 同帧两条都 `play()`，第二条 `MP.FORCE` **打断第一条**
+               ⇒ 用户永远只看到固定那一条（`touch_idle11`/`touch_idle10`），完全不按
+               `touch_idle12` 的值分诊。
+               ## ⚠️ 复位语义不同（与「组名不匹配」区分）
+               真源 `parameter_range` 不满足 ⇒ `slot6=false` ⇒ 仍走 `:1169 return`
+               ⇒ **不复位** `animationPlayApply`。所以这里用 `continue` 跳过本行，
+               不要当成「组名不匹配」去复位标记。 */
+            if(_r.parameter_range){
+              const _pr=_r.parameter_range;
+              if(Array.isArray(_pr) && _pr.length>=2 && Array.isArray(_pr[1])){
+                let _pv=null;
+                try{
+                  const _ci=core.getParameterIndex(String(_pr[0]));
+                  if(_ci>=0) _pv=+core.getParameterValueByIndex(_ci);
+                }catch(e){ _pv=null; }
+                const _lo=+_pr[1][0], _hi=+_pr[1][1];
+                if(!(_pv!==null && _lo<=_pv && _pv<_hi)) continue;
+              }
+            }
             /* ④ 进度 + 防重入 */
             const _tm=_timingOf(_curEntry());
             const _nt=(_tm && _tm.dur>0)? Math.min(1, _tm.elapsed/_tm.dur) : 0;
@@ -6771,6 +6833,30 @@ async function renderLive2D(s, sk){
             }
           }
         }
+        /* 只读验收出口（type=10）—— **必须无条件定义**，不能放在 `if(_isIdleGrp)` 块内：
+           探针在模型还在 `login`/动作播放时也要能读到「钩子看到什么」，
+           否则验收只能等到位那一刻，等于没出口（第一版就犯了这个错）。
+           暴露：当前组 / 待机号 / 进度 / 防重入标记 / 该模型全部 type=10 行（含 parameter_range）。 */
+        try{
+          window.__l2Type10Dbg=()=>{
+            try{
+              const _g=String((mm.state&&mm.state.currentGroup)||'');
+              const t=_timingOf(_curEntry());
+              return {
+                group:_g, idle:_idleVariantNo(_g),
+                isIdleGroup:idleSet.has(_g),
+                elapsed:t? +t.elapsed.toFixed(3):null,
+                dur:t? +t.dur.toFixed(3):null,
+                nt:(t&&t.dur>0)? Math.min(1,t.elapsed/t.dur):0,
+                applied:window.__l2AnimApplied||null,
+                rows:((KEY2ROWS_CACHE[sk.key])||[])
+                  .filter(r=>r&&r.type===10)
+                  .map(r=>({action:r.action, tn:r.trigger_name, ti:r.trigger_index,
+                            rate:r.trigger_rate, pr:r.parameter_range||null}))
+              };
+            }catch(e){ return {err:String(e).slice(0,80)}; }
+          };
+        }catch(e){}
         /* 组名变了就复位防重入标记（等价真源「上一轮播完清 animationPlayApply」） */
         if(window.__l2AnimApplied && !String(window.__l2AnimApplied).startsWith(_cgAnim+'|')){
           window.__l2AnimApplied=null;

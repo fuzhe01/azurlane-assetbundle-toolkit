@@ -232,6 +232,29 @@ def main():
             print(f'  ✗ 缺失配置表: {badc}')
             print('  ⇒ 对齐真源时误删了画廊机制，必须恢复')
             return 1
+        # 🔴 2026-11-05 追加：**关键出口必须是「可赋值」形态，不能只在注释里出现。**
+        # 背景（实测事故）：重构 `play()` 时 `window.__l2play=play` 这一行被弄丢，
+        #   于是 `?motion=` 参数失效、**所有验收脚本失效**，而探针里的
+        #   `try{ window.__l2play(...) }catch(e){}` **静默吞掉 TypeError**
+        #   ⇒ 表现为「group 一直是 login」，查了很久才定位。
+        # ⇒ 判据：出口名必须出现在 `window.<name>=` 或 `Object.defineProperty(window,'<name>'` 形态，
+        #    仅仅「文中出现过」不算（KEEP_EXPORTS 里 `__l2play` 曾因注释提及而假绿）。
+        mis = []
+        for e in keep['exports']:
+            if not keep['exports'][e]:
+                continue
+            # 允许 `window.<name>=` / `window.<name> =`（带空格）/ `defineProperty(window,'<name>'`
+            import re as _re
+            ok = bool(_re.search(r'window\.' + _re.escape(e) + r'\s*=(?!=)', js)) \
+                 or ("defineProperty(window,'" + e + "'") in js \
+                 or ('defineProperty(window,"' + e + '"') in js
+            if not ok:
+                mis.append(e)
+        if mis:
+            print(f'  ✗ 出口存在但**不是可赋值形态**（疑似被注释化/删除）: {mis}')
+            print('  ⇒ 必须形如 `window.<name>=...` 或 `Object.defineProperty(window,\'<name>\',...)`')
+            return 1
+        print(f'  ✅ {len(keep["exports"])} 个出口均为可赋值形态')
         print('  ✅ 25 个探针出口 + 9 张配置表全部存在')
         print('  ✅ 覆盖率数字仅供进度参考，不参与判红')
     return 0

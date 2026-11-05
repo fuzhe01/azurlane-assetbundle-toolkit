@@ -377,8 +377,25 @@ def classify(row):
     if at.get('action'):
         # ★ 保留**原值**（可能是数组）—— 前端 `fillterAction` 等价函数会随机取一格
         extra['action'] = at['action']
+        # 🔴 2026-11-05 补 `parameter_range`：**type=10 的「组内二次分诊」判据**
+        # 真源 `live2ddrag.lua:1147-1159`：
+        # ```lua
+        # if slot0.actionTrigger.parameter_range then
+        #     slot0:onEventCallback(EVENT_GET_PARAMETER, {name = slot7[1]}, function (v)
+        #         if v and uv0[1] <= v and v < uv0[2] then uv1 = true end   -- slot6
+        #     end)
+        # else
+        #     slot6 = true                       -- 无该字段 ⇒ 无条件通过
+        # end
+        # ```
+        # ⇒ `[参数名, [lo,hi]]`：参数值落在 `[lo,hi)` 才触发。
+        # 实测只有 `mojiaduoer_3` 的 4 行有它（`touch_idle12` 的 `[0,120)` / `[120,201)`），
+        # **同一 trigger_index 两行、靠这个区间二选一**。
+        # 旧代码不导出 ⇒ 前端两行都不分诊 ⇒ **同帧双触发**，第二条 FORCE 打断第一条
+        # ⇒ 用户永远只看到固定那一条（`touch_idle11`/`touch_idle10`）。
         for k in ('down', 'focus', 'target', 'num', 'time', 'rate',
-                  'parameter', 'trigger_index', 'trigger_name', 'trigger_rate'):
+                  'parameter', 'trigger_index', 'trigger_name', 'trigger_rate',
+                  'parameter_range'):
             if at.get(k) not in (None, '', 0):
                 extra[k] = at[k]
         return 'action', extra
