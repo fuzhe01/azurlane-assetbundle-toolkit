@@ -19398,7 +19398,49 @@ relation_parameter.list = [{name:touchdrag4,type:101}, {name:touchdrag5,type:102
 **这不属于 `relation` 簇的 port 缺陷**（簇本身已正确落地），而是**入口层缺口**：
 需要一条「全局拖动」通道（在画布任意位置拖动时，驱动这些 global 行的 offset），
 或按真源 `Live2dChar.SetDragParts` 的语义确认它们本来靠什么被激活。
-**⇒ 记为待办 `T14`，本轮不猜着做**（§264 的教训：不确定就动手 = 造事故）。
+**⇒ 曾记为待办（本轮不猜着做 —— §264 的教训：不确定就动手 = 造事故）。** 但**同日后一轮就把它关掉了**，见下面「✅ 更正」：那个「入口缺失」判断是错的，真因是接线遗漏。
+
+#### ✅ 更正（同日补齐，该「入口缺口」已关闭）：它不成立，**这是实现的接线遗漏**
+上一段把「`kind=global` 的 relation 行拖不动」判成**架构层入口缺失**（需要新增「全局拖动」通道）。
+**这个结论是错的。** 下一轮实现补齐后实测：`down=true`、`offX/offY` 正常推进、目标参数跟随。
+真因只有两层，都在**已有通道内**，不需要任何新机制：
+
+```
+① 按下事件挂在了 `dragForAll` 上，而它只索引 `kind==='drag' && param` 的行。
+   实测 52 条 relation 行里 **25 条 `param` 为空**、且 13 条落在 `kind==='global'`、
+   17 条落在 `kind==='action'` ⇒ 这 25 条**永远进不了** `dragForAll`
+   ⇒ `startDrag` 从未被调 ⇒ 状态机 `active` 恒 false。
+② 取点用了 `__L2_SCREENOF`，而它对 `kind=global`（无独立 hitarea art mesh）的行
+   恒返回 null ⇒ 探针判成「不可命中」。
+```
+
+修法（都在既有架构里）：
+
+| # | 改动 | 位置 |
+|---|---|---|
+| 1 | 新增 `relRowsForDraw(draw)`：**不区分 `kind`、不要求 `param`**，按 draw 名取 relation 行 | `index.html` `_relRowsOf` 旁 |
+| 2 | `onDown` 里**独立于 `dragDown`** 调 `relStart(rows)`（真源里同一个 `Live2dDrag` 对象同时做两件事） | `onDown` 尾部 |
+| 3 | `onMove` / `onUp` / `onCancel` 各补 `relMove` / `relRelease`（**onUp 里必须放在所有提前 return 之前**，否则 `downFired` 那条会漏掉释放 ⇒ `_active` 永久为真） | 三处事件 |
+| 4 | 探针取点仍用 `__L2_SCREENOF`，但**先 `__l2play('idle')` 再取**（`?ship=` 直达时当前组是 `login` 入场动作，部分 drawable 在该姿态 vis=false ⇒ 恒 null） | `rel_link_accept.py` |
+
+**验收（三模型，全部走真实 pointer 事件 → 页面自己的 onDown/onMove/onUp）**
+```
+suweiaitongmeng_3 / TouchDrag7  : touch_drag3 0→0.9817   touch_drag4 0→-0.9817  ✅ 松手回 0
+fengyun_4        / TouchDrag3  : touch_drag3 0→6.8574   touch_drag4 0→4.0001   ✅ 松手回 0
+xingdengbao_2    / TouchDrag7  : touch_drag7 0→0.1772   touch_drag8 0→-0.1034  ✅ 松手回 0
+```
+
+#### 更正里另外记下的三条仪器/真源判据（防下轮重跑一遍）
+1. **`__l2CommitLast` 只保留「这一帧最后一次写入」，不累积。**
+   目标参数若某帧值未变就不会进 `cells` ⇒ 单看它会出现「一半采样是 0」的锯齿。
+   ⇒ 采样要用 `__l2CommitLast` ∪ `__l2RelLive()` 的并集。
+2. **`offset_x`/`offset_y` 为空的行，101/102 的 target 恒为 `start_value`**（真源 `:28-32`
+   ⇒ `offsetX=nil` ⇒ `updateDrag` 整段不更新）。实测 `longwu_2/TouchDrag4`（ox=oy=null）
+   拖了不动是**正确行为**，不是缺陷。探针要显式拦这种情况（返回 `exit 3` 未评估，不是失败）。
+3. **`range` 常只允许一个方向**（`fengyun_4/TouchDrag3` `range=[0,30]` 只吃正向）。
+   只拖一个象限会把真源的夹紧语义误判成「联动没接」⇒ 探针要**四象限各试一次**，
+   且每次尝试前 `__l2play('idle')`（该行同时是 action 区，拖完会播动作 ⇒
+   下一次按下被 `ignore_action===1 && 在播` 门控挡掉，第二轮起源摆幅直接归零）。
 
 ### 四、回归与护栏
 
@@ -19517,3 +19559,136 @@ _coolMark(区, 0.3) → 等 0.3s → 期望放行
 stateApply 里的 relation 推进段整块包在 	ry{...}catch(e){} ——
 若内部异常会**静默吞掉**，表现为「联动不生效但控制台安静」（§237 同族）。
 补 window.__l2RelErr（保留最近 3 条 stack 摘要），不改变任何行为，只让失效可见。
+
+## §278. `react_pos` 连续跟随 port + 一个**长期存在的真 bug**（2026-11-05）
+
+覆盖率 **28.6% → 29.0%**（61/210）
+
+### 一、`react_pos` 连续跟随（真源 `updateReactValue`，`:778-801`）
+
+#### 真源
+```lua
+slot0.updateReactValue = function(slot0)
+    if not slot0.reactX and not slot0.reactY then return end
+    if slot0.l2dIgnoreReact then
+        slot1 = slot0.parameterTargetValue
+    elseif slot0.reactX then
+        slot1 = slot0.reactPos.x * slot0.reactX     -- ★ 每帧：鼠标x × 系数
+        slot2 = true
+    else
+        slot1 = slot0.reactPos.y * slot0.reactY
+        slot2 = true
+    end
+    if slot2 then setTargetValue(fixParameterTargetValue(slot1, range, rangeAbs, dragDirect)) end
+    slot0._parameterUpdateFlag = true
+end
+```
+`reactPos` 是 `Live2dChar` 的 `public Vector3`（`dump.cs` 实测 `public Vector3 reactPos; // 0x4C`），
+随鼠标位置**连续更新**；`reactX/Y` 来自该行 `react_pos_x`/`react_pos_y`。
+**⇒ 语义 = 「鼠标移动时这些参数按系数连续跟随」，不是点击瞬态。**
+
+#### 我们的缺口（实测量化）
+```
+`react_pos` 行: **103 行 / 25 模型**
+  其中 `draw` 有名字 : **2 行**
+       `draw` 为空   : **101 行**     ← 永远进不了 `hits` ⇒ 永远触发不到
+```
+旧实现 `fireReactPos(rows)` 只从**命中区**（`hits`）取，且做成「点击后 180ms 瞬态 tween」
+**⇒ 101 行完全没接上，2 行语义也不对。**
+
+#### 修法（复用本页已有的观感层通道）
+```
+参数值 = react_pos_x * eyeT.x          （X 轴）
+参数值 = react_pos_y * (-eyeT.y)       （Y 轴，屏幕 y 向下、参数 y 向上）
+```
+`eyeT` 是本页已有的归一化鼠标位置（-1..1）；鼠标离开画布时为 0,0 ⇒ 自然回中位。
+
+#### ⚠️ 一个必须记的 TDZ 坑（`ReferenceError` 被静默吞掉）
+第一版我写 `paramExec.put(it.param, …, P_SMOOTH)`，实测抛：
+```
+ReferenceError: Cannot access 'paramExec' before initialization
+```
+**原因**：`paramExec` 是 `const`，定义在 **6375 行**，而本 ticker 在 **3753 行**注册
+⇒ **TDZ（暂时性死区）**。异常被 `__l2ReactErr` 捕获才看见，否则整段**静默失效**。
+
+**修法：直接 `setParameterValueById`，不走 `paramExec`** —— 依据是本页已有的定案
+（`:3633-3635` 注释原文）：
+> 「眼睛参数用 **LOW 优先级的 ticker** 写：它在 `model.update`（NORMAL）之后、`app.render`
+>   之前执行，此时 `loadParameters` 已经把动作/物理值铺完，写进去才留到本帧绘制。
+>   写在 `model.update` 里会被随后的 `loadParameters` 覆盖。」
+
+**⇒ 观感层（跟随 / 眼睛 / 口型 / react_pos）的正确通道 = 直接写 core + LOW ticker，
+   不参与 `paramExec` 的业务优先级裁决。** 这也与分层一致：它不是业务参数。
+
+#### 验收（`verify_react_pos.py`，`anninvwang_2`）
+```
+frac=0.2 → ParamAngleZ = **-6.004**   ParamBodyAngleZ = -6.004
+frac=0.5 → **0.002**                 中位
+frac=0.8 → **6.008**                 偏右
+frac=0.2 → **-6.004**                回到偏左（可重复）
+err = null                          ← TDZ 问题已解决
+```
+**⇒ 鼠标位置连续驱动、可重复、无异常。**
+
+### 二、子代理抓出的**长期存在的真 bug**：`dragDown.startY` 从未保存
+
+#### 根因
+`onMove` 的 y 轴分支一直写：
+```js
+e.clientY - dragDown.startY          // ← startY **从未被赋值**
+```
+而 `dragDown={cfg:_pick, startX:e.clientX, …}` **只存了 `startX`**
+⇒ `undefined - number = NaN` ⇒ 写进 coreModel 后被夹到参数**下界**。
+
+#### 影响面（实测）
+```
+`aersasi_3` 的 **7 个 drag 区全部** `dragAxis:'y'`
+⇒ 拖动完全不跟手、值恒等于 `range[0]`（touch_drag5 恒 -1、touch_drag7 恒 -2 …）
+```
+**⇒ 这不是吸附引入的问题，是长期缺陷；而且正是它让吸附判据一直验不出来**
+（`Math.abs(NaN - seq[i])` 恒 NaN ⇒ `d<bestD` 恒 false ⇒ `best` 在 i=0 被误取 `seq[0]`
+⇒ 值被钉死在该档，吸附账本一条不记）。
+
+#### 修法
+```js
+dragDown={cfg:_pick, startX:e.clientX, startY:e.clientY, …}
+```
++ `updatePartsParameter` 内核两道 NaN 闸门：
+```
+if(!isFinite(+from)) return null;    // 上游 NaN ⇒ 绝不吸附
+if(!isFinite(d)) continue;           // 逐档距离同类防护
+```
+
+#### 验收（`l2d_parts_snap_verify.py`）
+```
+① ✅ 吸附到档位 -0.5：记录 1 条，读回值 -0.5
+② ✅ 停在两档之间时保持连续：读回值 -0.2502，与所有档位距离 > 0.05（途中越带吸附 2 次=磁吸正常）
+③ ✅ 阴性对照：无 parts_data ⇒ 不吸附（返回 null）
+④ ✅ Param352 被显式挡住（返回 null）
+总判定: ✅ PASS
+```
+
+**⚠️ 子代理自纠了一个判据**：「吸附记录=0 条」原来写成硬断言，但那是错的 ——
+从中点拖到另一中点**必然穿过档位带**，磁吸命中一次是**正确行为**。
+改为判「**末态**停在两档之间且与所有档位距离 > 0.05」。
+
+### 三、三处与真源的有意差异（已写进代码注释）
+
+```
+① 真源只在 `stopDrag` 调一次吸附；本页**每帧**调
+   （本页拖动是逐帧 Override，松手才吸附会跳一下）
+② 真源 0.05 只是**打印门限**、吸附无条件取最近档；本页把它当**吸附半径**
+   （判据②要求「两档之间保持连续」）
+③ `parts_data.type` 的数值枚举**反编译读不出**（`uv0/uv1/uv2` 常量丢失）
+   ⇒ 按分支条件推定 `1=floor / 2=ceil`，**标注为推定**
+   ⇒ 实测今日 68 行 drag **全为缺省 type**，这两条分支命中 **0 行**
+```
+
+### 四、回归
+
+```
+1✅ 2✅ 3✅ 4✅ 7✅ 8✅ / 6❌（既存）⇒ **零新回归**
+机制层覆盖率 **29.0%**（61/210）
+泄漏 11 → **0**（已当场清理）
+```
+

@@ -346,11 +346,22 @@ def main():
         else:
             ok = False
             print(f"  ① ❌ 未吸附到档位 {d['tier']}：snap={snaps[:3]} 读回值={d.get('valNear')}")
-        if (d.get('snapFar') == []) and d.get('nearMid'):
-            print(f"  ② ✅ 远离档位时保持连续：读回值 {d['valFar']}（目标 {d['midTarget']}），吸附记录 0 条")
+        # 判据 ② 的正确形态：**末态连续**，不是「吸附记录 0 条」。
+        # 上一版要求 `snapFar == []` 是错的：从中点 `mid` 拖到 `farMid` 的途中必然穿过
+        # 档位 `tier` 的 ±0.05 带，磁吸在那里命中一次是**正确行为**（真源无条件取最近档也是这个效果）。
+        # 要证的是「停在两档之间时不做吸附」⇒ 看最终值是否停在中点、而非被拉回任一档位。
+        # 为此再补一条反向证据：末态值必须**不等于**任何档位（|v - 任一档| > 0.05）。
+        farV = d.get('valFar')
+        seqAll = d.get('seq') or []
+        nearAnyTier = [s for s in seqAll if isinstance(farV, (int, float)) and abs(farV - s) <= 0.05]
+        lastSnap = (d.get('snapFar') or [])[-1:] or []
+        if d.get('nearMid') and farV is not None and not nearAnyTier:
+            print(f"  ② ✅ 停在两档之间时保持连续：读回值 {farV}（目标 {d['midTarget']}），"
+                  f"与所有档位距离 > 0.05；途中越带吸附 {len(d.get('snapFar') or [])} 次（磁吸正常）")
         else:
             ok = False
-            print(f"  ② ❌ 判据不符：吸附记录={d.get('snapFar')} 读回值={d.get('valFar')} 目标={d.get('midTarget')}")
+            print(f"  ② ❌ 判据不符：读回值={farV} 目标={d.get('midTarget')} "
+                  f"距档位<=0.05 的档={nearAnyTier} 末条吸附={lastSnap}")
         if d.get('ctrlNoParts') is None:
             print('  ③ ✅ 阴性对照：无 parts_data ⇒ 不吸附（返回 null）')
         else:

@@ -194,6 +194,15 @@ def main():
         return 1
     print(f"  联动：{px_} → {py_}（ox={row.get('ox')} oy={row.get('oy')} "
           f"sv={row.get('sv')}）")
+    # 🔴 真源硬判据：`offset_x`/`offset_y` 为空 ⇒ `slot0.offsetX = nil`（`live2ddrag.lua:28-32`）
+    #    ⇒ `updateDrag` 整段不更新 `offsetDragX/Y` ⇒ 101/102 的 target **恒为 start_value**
+    #    ⇒ 这类行「拖了也不会联动」（不是缺陷，是真源语义：该行只做 action，不做位移）。
+    #    实测 `longwu_2/TouchDrag4` 就是这种（ox=oy=null）。
+    if not row.get('ox') and not row.get('oy'):
+        print('  ✗ 该行 `offset_x`/`offset_y` 都为空 ⇒ 真源 `offsetX=nil` ⇒ '
+              '101/102 的 target 恒为 start_value')
+        print('    （真源语义：这类 relation 行只随 action 联动，不受拖拽位移驱动）⇒ 换模型再验')
+        return 3
 
     # ── R4 阴性对照：不拖 ⇒ 两个参数都不该动 ────────────────────────────────
     ev("(()=>{ window.__l2CommitWatch=new Set([%s,%s]); window.__l2CommitLast=null; return 1; })()"
@@ -296,15 +305,6 @@ def main():
           w.dispatchEvent(ev); return 'OK';
         })()""" % (json.dumps(typ), int(x), int(y), btn, int(buttons)), 25)
 
-    ev("(()=>{ window.__l2CommitWatch=new Set([%s,%s]); window.__l2CommitLast=null; return 1; })()"
-       % (json.dumps(px_), json.dumps(py_)), 20)
-    print('  down:', ptr('down', sx, sy, 1))
-    time.sleep(0.2)
-    down_ok = ev("(()=>{ try{ return !!(window.__l2RelDbg && window.__l2RelDbg().down); }"
-                 "catch(e){ return false; } })()", 20)
-    print(f'  按下是否真的进入 relation 状态机（`__l2RelDbg().down`）= {down_ok}')
-    seen = {}
-
     def take(s):
         try:
             d = json.loads(s)
@@ -316,26 +316,55 @@ def main():
             if isinstance(v, (int, float)):
                 seen.setdefault(k, []).append(round(v, 4))
 
-    for i in range(1, 9):
-        ptr('move', sx + i * 12, sy - i * 7, 1)
-        time.sleep(0.16)
+    # 拖动方向要试**四个象限**：真源 `range` 常常只允许一个方向
+    # （`fengyun_4/TouchDrag3` range=[0,30]、`range_abs=0`、`drag_direct=0`
+    #  ⇒ 只有正位移能出值，负位移被夹到 0）。
+    # 只拖一个方向会把「真源的夹紧语义」误判成「联动没接」。
+    DIRS = [(1, -1), (1, 1), (-1, -1), (-1, 1)]
+    okx = False
+    src_moved = False
+    seen = {}
+    for (dxs, dys) in DIRS:
+        # ⚠️ 每次尝试前先回 idle：该行常常同时是 action 区（`fengyun_4/TouchDrag3`
+        #    action=[touch_drag3,touch_drag4] type=4），拖完会播动作 ⇒ 下一次按下被
+        #    `ignore_action===1 && 在播` 门控挡掉（实测第二轮起源摆幅 0.0066/0.0000）。
+        ev("(()=>{ try{ window.__l2play('idle'); }catch(e){} return 1; })()", 25)
+        time.sleep(1.8)
+        ev("(()=>{ window.__l2CommitLast=null; return 1; })()", 20)
+        seen = {}
+        ptr('down', sx, sy, 1)
+        time.sleep(0.18)
+        down_ok = ev("(()=>{ try{ return !!(window.__l2RelDbg && window.__l2RelDbg().down); }"
+                     "catch(e){ return false; } })()", 20)
+        for i in range(1, 9):
+            ptr('move', sx + dxs * i * 12, sy + dys * i * 7, 1)
+            time.sleep(0.16)
+            take(sample(0))
+        ptr('up', sx + dxs * 96, sy + dys * 56, 0)
+        time.sleep(0.5)
         take(sample(0))
-    ptr('up', sx + 96, sy - 56, 0)
-    time.sleep(0.45)
-    take(sample(0))
+        vx_ = seen.get(px_, [])
+        vy_ = seen.get(py_, [])
+        mx = (max(vx_) - min(vx_)) if vx_ else 0.0
+        my = (max(vy_) - min(vy_)) if vy_ else 0.0
+        print(f'  方向({dxs:+d},{dys:+d}) 源 {px_} 摆幅={mx:.4f} 目标 {py_} 摆幅={my:.4f}')
+        src_moved = src_moved or mx > 1e-3
+        if my > 1e-3:
+            okx = True
+            print(f'  ✅ 该方向目标跟随（{py_} 从 {min(vy_)} 到 {max(vy_)}）')
+            break
+        # 该方向被真源夹死 ⇒ 等回弹清零再换方向
+        time.sleep(1.2)
 
     for k in (px_, py_):
         vs = seen.get(k, [])
-        print(f'  {k}: {vs}')
-    tick = ev("(()=>JSON.stringify(window.__l2RelTick||null))()", 20)
-    print(f'  每帧推进计数 `__l2RelTick` = {tick}')
-    tr = ev("(()=>JSON.stringify(window.__l2RelTrace||null))()", 20)
-    print(f'  推进明细 `__l2RelTrace` = {tr}')
-    okx = len(seen.get(py_, [])) > 0 and (max(seen[py_]) - min(seen[py_])) > 1e-3
-    src_moved = len(seen.get(px_, [])) > 0 and (max(seen.get(px_, [])) - min(seen.get(px_, []))) > 1e-3
+        print(f'  末次方向 {k}: {vs}')
+    err = ev("(()=>JSON.stringify((window.__l2RelErrDump?window.__l2RelErrDump():null)))()", 20)
+    if err and str(err) not in ('null', '[]'):
+        print(f'  ⚠️ 推进段异常记录 `__l2RelErrDump()` = {str(err)[:400]}')
     print(f'  ⇒ 目标 {py_} 是否变化 = {okx} ；源 {px_} 是否变化 = {src_moved}')
     if not okx:
-        print('  ✗ R2 失败：目标参数没跟随')
+        print('  ✗ R2 失败：四个方向都试过，目标参数仍未跟随')
         dump = ev("(()=>JSON.stringify({dbg:(window.__l2RelDbg?window.__l2RelDbg():null),"
                   "live:window.__l2RelLive?window.__l2RelLive():null}))()", 30)
         print(f'  现场：{str(dump)[:900]}')

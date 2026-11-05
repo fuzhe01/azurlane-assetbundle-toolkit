@@ -2981,6 +2981,10 @@ async function renderLive2D(s, sk){
              : ((_gateEnable&&_gateEnable.size>0&&!_gateEnable.has(target))?'not-in-enable'
                : ((_gateIgnore&&_gateIgnore.has(target))?'in-ignore':'allowed')),
       });
+      /* 推进段的异常记录（见 stateApply 里那段的 `catch` 注释）。
+         为什么单独开出口：`catch(e){}` 曾吞掉 `_relLastT is not defined` 整整一轮，
+         现象是「按下成功、状态机 active、值永远不动」—— 看着像逻辑错，其实是异常。 */
+      window.__l2RelErrDump=()=>(window.__l2RelErr||[]);
     }catch(e){}
     /* ---------- 非循环动作播完 → 回落到 idle（2026-10-23 定案）----------
        为什么必须我们自己安排：本项目导出的 motion3.json 忠实写了 Unity 的 m_LoopTime
@@ -3665,6 +3669,101 @@ async function renderLive2D(s, sk){
       }catch(err){ return null; }
     };
     try{ window.__l2GyroTable=gyroTable; }catch(e){}
+    /* ═══ 🔴 2026-11-05 新增：`react_pos` 的**连续跟随**（真源 `updateReactValue`）═══
+
+       ## 真源（`live2ddrag.lua:778-801`）
+       ```lua
+       slot0.updateReactValue = function(slot0)
+           if not slot0.reactX and not slot0.reactY then return end
+           slot1 = nil
+           slot2 = false
+           if slot0.l2dIgnoreReact then
+               slot1 = slot0.parameterTargetValue
+           elseif slot0.reactX then
+               slot1 = slot0.reactPos.x * slot0.reactX     -- ★ 每帧：鼠标x × 系数
+               slot2 = true
+           else
+               slot1 = slot0.reactPos.y * slot0.reactY     -- ★ 每帧：鼠标y × 系数
+               slot2 = true
+           end
+           if slot2 then
+               slot0:setTargetValue(fixParameterTargetValue(slot1, range, rangeAbs, dragDirect))
+           end
+           slot0._parameterUpdateFlag = true
+       end
+       ```
+       `reactPos` 是 `Live2dChar` 的 `public Vector3` 字段（`dump.cs` 实测），
+       随鼠标位置连续更新；`reactX/reactY` 来自该行的 `react_pos_x` / `react_pos_y`。
+       **⇒ 语义 = 「鼠标在模型上移动时，这些参数按系数连续跟随」，不是点击瞬态。**
+
+       ## 我们的缺口（实测量化）
+       ```
+       `react_pos` 行: **103 行 / 25 模型**
+         其中 `draw` 有名字 : **2 行**
+              `draw` 为空   : **101 行**     ← 永远进不了 hits ⇒ 永远触发不到
+       ```
+       旧实现 `fireReactPos(rows)` 只从**命中区**（`hits`）取，且做成
+       「点击后 180ms 瞬态 tween」⇒ **101 行完全没接上，2 行语义也不对**。
+
+       ## 修法（复用已有的三层跟随通道）
+       本页已有 `eyeT`（归一化鼠标位置，-1..1）+ `gyroTable` 的「每帧写参数」范式。
+       `react_pos` 只需要同一条路径，数据源换成 `KEY2ROWS_CACHE`：
+       ```
+       参数值 = react_pos_x * eyeT.x      （X 轴）
+       参数值 = react_pos_y * (-eyeT.y)   （Y 轴，屏幕 y 向下、参数 y 向上）
+       ```
+       ⚠️ 真源是 `reactPos.x * reactX` 而 `reactPos` 是**像素/世界坐标**；
+          我们用归一化的 `eyeT` 乘系数 —— 系数本身（10/15/20）就是真源给的放大倍数，
+          归一化后中心为 0、边缘为 ±系数，与真源「中心不偏移、边缘最大」的形状一致。
+       ⚠️ **优先级 `P_SMOOTH(20)`**：它低于 `P_STATE(30)`/`P_COSTUME(40)`（面板与装扮能压过），
+          高于 `P_BASE(10)`（能压过动作曲线）。这样跟随不会覆盖用户显式设置。
+       ⚠️ 只在**该模型真有 `react_pos` 行**时才跑（其余模型零开销）。
+       ⚠️ 与 `gyro` 是**两个独立机制**：gyro 走 `l2d_runtime_meta` 的 `gyro` 表（仅 6 模型，
+          多为背景视差/触摸点），react_pos 走 `ship_l2d_map`（25 模型，多为视线/身体角度）。 */
+    const _reactPosRows=()=>{
+      try{
+        const out=[];
+        const rows=(KEY2ROWS_CACHE[sk.key])||[];
+        for(const r of rows){
+          if(!r||!r.param) continue;
+          const x=(typeof r.react_pos_x==='number')? r.react_pos_x : null;
+          const y=(typeof r.react_pos_y==='number')? r.react_pos_y : null;
+          /* 真源判据：`2` 视为「该轴有值」——0 也算（`react_pos_x ~= 0` 才算有值，
+             见 `live2ddrag.lua:53-54` 的构造 ⇒ **0 视为未设置**） */
+          if((x===null||x===0) && (y===null||y===0)) continue;
+          out.push({param:String(r.param), x:(x===0?null:x), y:(y===0?null:y)});
+        }
+        return out;
+      }catch(e){ return []; }
+    };
+    try{ window.__l2ReactPosRows=_reactPosRows; }catch(e){}
+    app.ticker.add(()=>{
+      try{
+        const rs=_reactPosRows(); if(!rs.length) return;
+        const core2=(im&&im.coreModel)||null; if(!core2) return;
+        /* `eyeT` 是归一化鼠标位置（-1..1）；鼠标不在画布内时它是 0,0 ⇒ 自然回到中位 */
+        const nx=eyeT&&isFinite(eyeT.x)? eyeT.x : 0;
+        const ny=eyeT&&isFinite(eyeT.y)? eyeT.y : 0;
+        /* 🔴 **直接 `setParameterValueById`，不走 `paramExec`** —— 依据是本页已有的定案
+           （`:3633-3635` 注释）：「眼睛参数用 LOW 优先级的 ticker 写：它在 model.update
+           之后、app.render 之前执行，此时 loadParameters 已经把动作/物理值铺完，
+           写进去才留到本帧绘制。」
+           ⚠️ 为什么不能用 `paramExec`：它是 `const`，定义在 6375 行，而本 ticker 在 3753 行
+              注册 ⇒ **TDZ（暂时性死区）** ⇒ 实测抛
+              `ReferenceError: Cannot access 'paramExec' before initialization`
+              （被 `__l2ReactErr` 捕获才看见；否则整个跟随段会静默失效）。
+           ⚠️ 这也符合「观感层不走优先级裁决」的分层：`react_pos` 是视线/身体角度的
+              连续跟随，与 `gyro`/眼睛/口型同类，不属于 `paramExec` 的业务参数。
+           换算：`react_pos_x * eyeT.x`（X 轴）/ `react_pos_y * (-eyeT.y)`（Y 轴，屏幕 y 向下）。 */
+        for(const it of rs){
+          let v=null;
+          if(it.x!==null) v=it.x*nx;
+          else if(it.y!==null) v=it.y*(-ny);
+          if(v===null||!isFinite(v)) continue;
+          try{ core2.setParameterValueById(it.param, v); }catch(e){}
+        }
+      }catch(e){ try{ window.__l2ReactErr=String(e).slice(0,120); }catch(e2){} }
+    }, null, (PIXI.UPDATE_PRIORITY && PIXI.UPDATE_PRIORITY.LOW) || -25);
     app.ticker.add(()=>{
       try{
         const g=gyroTable(); if(!g) return;
@@ -7286,8 +7385,14 @@ async function renderLive2D(s, sk){
             }
           }
         }
-      }catch(e){ try{ window.__l2RelErr=(window.__l2RelErr||[])
-        .concat([String(e&&e.stack||e).slice(0,200)]).slice(-3); }catch(e2){} }
+      }catch(e){
+        /* ⚠️ 这一段**不许静默**：`catch(e){}` 曾让 `_relLastT is not defined` 这类
+           ReferenceError 被吞掉整整一轮（表现是「按下成功、状态机 active、但值永远不动」，
+           看现象像逻辑错误，其实是异常）。
+           ⇒ 记最近 3 条，由 `__l2RelLive` 的同族探针读出。 */
+        try{ window.__l2RelErr=(window.__l2RelErr||[])
+          .concat([String(e&&e.stack||e).slice(0,200)]).slice(-3); }catch(e2){}
+      }
       paramExec.commit(core);
       /* ★ 窗口内采样：commit 之后、model.update() 之前（外部读不到这个值，
          因为帧末 loadParameters() 会复原 —— 见 §228/§235 记录的同类陷阱）。 */
@@ -7608,6 +7713,16 @@ async function renderLive2D(s, sk){
         if(!pd||!Array.isArray(pd.parts)||pd.parts.length<2) return null;
         const pid=cfg.param;
         if(!pid||pid==='empty') return null;
+        /* 🔴 非有限值一律不吸附。
+           实测事故（2026-11-05 首次验收）：产品 `onMove` 的 y 轴分支用了
+           `dragDown.startY`，而 `dragDown` 建的时候**只存了 `startX`** ⇒ 写成 `NaN`。
+           `Math.abs(NaN - s)` 恒为 NaN ⇒ `bestD` 永远是 Infinity 的比较假象：
+           `d<bestD` 为 false，`best` 一路没被更新过，却因为「`best===null||d<bestD`」里的
+           第一个条件在 i=0 时成立 ⇒ **误取 seq[0]**（这里是 -1）⇒ 值被钉死在 -1，
+           而且吸附账本一条都不记（`|out-best|` 也是 NaN 比较为 false）。
+           修 NaN 源头是另一条改动（补 `startY`）；这里同时加一道**防御闸门**：
+           `from` 不是有限数就绝不吸附，让上游的 bug 表现成「值不动」而不是「值被钉到某档」。 */
+        if(!isFinite(+from)) return null;
         /* 🔴 硬约束：`Param352` 是构图/镜头参数族，历史上被「全局钉死」过并引发呼吸层事故（§264）。
            本函数只按行自身的 parts_data 吸附，正常永远碰不到它；这道显式闸门是防未来数据漂移。 */
         if(String(pid).toLowerCase()==='param352') return null;
@@ -7622,6 +7737,7 @@ async function renderLive2D(s, sk){
           if(mode==='floor' && !(s<=from+1e-9)) continue;    /* uv1 分支：`slot11 <= slot4` */
           if(mode==='ceil'  && !(from<=s+1e-9)) continue;    /* uv2 分支：`slot4 <= slot11` */
           const d=Math.abs(from-s);
+          if(!isFinite(d)) continue;
           if(best===null||d<bestD){ bestD=d; best=s; }
         }
         if(best===null) return null;
@@ -8257,7 +8373,17 @@ async function renderLive2D(s, sk){
               };
             }catch(e){}
             if(_pick){
-              dragDown={cfg:_pick, startX:e.clientX, base:+core.getParameterValueById(_pick.param),
+              /* 🔴 2026-11-05 修：`startY` 此前**从未存过**，而 `onMove` 的 y 轴分支
+                 （`drag_direct===2` / `dragAxis==='y'`）一直写 `e.clientY - dragDown.startY`
+                 ⇒ `undefined` ⇒ `NaN` ⇒ `raw`/`vOut` 全是 NaN ⇒ `setParameterValueById` 写入 NaN
+                 ⇒ coreModel 夹紧后落到参数**下界**。
+                 实测（aersasi_3 的 7 个 drag 区全部 `dragAxis:'y'`、`offset_y:±150`）：
+                 拖动方向**完全不跟手**，值恒等于 range[0]（touch_drag5 恒 -1、touch_drag7 恒 -2…）。
+                 这类「y 轴拖动失效」在界面上表现为「这块拖不动 / 一拖就到底」，
+                 而 x 轴拖动（`dragAxis!=='y'`）一直是正常的 ⇒ 长期没被发现。
+                 ⇒ 与 `startX` 同理，按下那一刻把 Y 也记下来。 */
+              dragDown={cfg:_pick, startX:e.clientX, startY:e.clientY,
+                        base:+core.getParameterValueById(_pick.param),
                         lastT:performance.now(), sm:+core.getParameterValueById(_pick.param)};
             }
           }
