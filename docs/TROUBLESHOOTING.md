@@ -18910,3 +18910,117 @@ l2d_<skinId>_<shipId>_action_id
 · 机制覆盖率 22.4%，目标 60%+（还差 163 个函数，按机制簇 P0/P1/P2 分批）
 ```
 
+## §272. 数组型 `action`「点了没反应」——**两个独立缺陷**同时修复（2026-11-05）
+
+> 子代理穷举取证：`action` 可以是**数组**（真源 `fillterAction` 随机取一格），
+> 而前端把它当组名传给 vendor ⇒ **静默失败、零报错、画面永久静止**。
+
+### 缺陷 A：前端 `play()` 吞掉 `startMotion` 的返回值
+
+#### 完整根因链（逐行取证）
+```
+① 真源 `action` 可以是数组（`live2ddrag.lua:551-557` fillterAction 随机取一格）
+② 前端把整个数组当组名传给 `mm.startMotion(g, 0, FORCE)`
+③ vendor 用 `definitions[数组.toString()]`（= "touch_drag3,touch_drag4"）查不到 ⇒ 返回 false
+④ **但 `play()` 丢弃 `startMotion` 的返回值，无条件 `return true`** ← ★ 吞错点
+⑤ 调用方 `fireTrigger` 当成功 ⇒ 写 pill、写 select、`_scheduleFallback` 用
+   `_durs[数组]=undefined` ⇒ **不排回落** ⇒ 画面永久静止
+⑥ 连带污染：`sel.value=数组` 把 `#l2Motion` 下拉清空、`played.add(数组)` 污染状态
+```
+
+#### 真源（`live2ddrag.lua:551-557`）
+```lua
+slot0.fillterAction = function(slot0, slot1)
+    if type(slot1) == "table" then
+        return slot1[math.random(1, #slot1)]     -- ★ 数组 = 每次 APPLY 随机取一格
+    else
+        return slot1
+    end
+end
+```
+
+#### 修法（两道保险）
+```
+① **选值**：`pickAction(a)` —— 数组 ⇒ 随机取一格（照抄 fillterAction）
+   接线点：`play()` 入口 + `fireTrigger()` 入口（**入口处一次性归一化 `am.action`**）
+   ⚠️ 为什么必须在 `fireTrigger` 入口而不是只在 `play()`：
+      该函数内部有 **10+ 处**用到 `am.action`，且不只是 `play(am.action)`：
+        _gateBlocked(am.action)            // 门控查 Set —— 传数组恒 false ⇒ 白名单必拦
+        sel.value=am.action                // 传数组会把下拉清空
+        downFired=am.action                // 传数组污染状态
+        String(am.action)===String(cur)    // 传数组比较永不相等
+      ⇒ 只在 `play()` 归一化**不够**。
+   ⚠️ 绝不能用 `num[lo,hi]` 挑动作 —— 真源 `:1079-1083` 的 `num` 是**拖到位判定区间**
+② **查存在**：组不存在 ⇒ 显式报错 + 返回 false（pill 提示 + `__l2MissingGroup` 留痕）
+```
+
+### 缺陷 B：导出器 `override` 提前 `return`，吞掉真源的 `action` / `action_list`
+
+#### 根因
+`build_ship_l2d_map.py` 的 `param_was_action` 分支（`parameter` 撞真实动作组名）：
+```python
+if extra.get('_kind_override') == 'action':
+    extra.pop('_kind_override')
+    return 'action', extra          # ← ★ 提前 return
+```
+⇒ 下面两个分支**永远走不到**：
+```
+① `at.get('action')`      —— 真源 action 数组被整块丢弃 ⇒ 降级成单动作
+                              （表现：**有反应但播错动画**）
+② `at.get('action_list')` —— 4 行被吞
+```
+
+#### 实测损失（`guanghui_7` 最典型）
+```
+guanghui_7/TouchDrag5   真源 [touch_drag1, touch_drag2, touch_drag3]  → 产物写成 `touch_drag5`
+xingdengbao_2 的 TouchDrag2/3/4/5 **全线错位**
+action_list 丢失 4 行: dewenjun_2/TouchDrag2、guanghui_7/TouchDrag1、
+                      guanghui_7/TouchDrag2、beilaosenlin_2/TouchDrag1
+```
+
+#### 修法
+`override` 只负责「**参数名其实是动作组名**」这一个判断（留 `param_was_action` 痕、
+把 `parameter` 当兜底 action）；**不再早退**，让真源字段分支照常执行。
+```
+新顺序（不能反）：
+  先 override 标记 → 再 circle（override 行跳过）→ 再 action → 再 action_list
+  → 最后 override 行若无 action/action_list 才用自己的名字当 action
+```
+
+### 验收（`verify_action_array.py`，全走 `__l2FireTrigger` 产品入口）
+
+**导出器**（`ship_l2d_map.json`）：
+```
+action 为数组: **4 行 → 16 行**
+action_list  : **26 行 → 30 行**
+guanghui_7/TouchDrag5 恢复真源: action = ['touch_drag1','touch_drag2','touch_drag3']
+```
+
+**前端**：
+```
+fengyun_4/TouchDrag3   action=[touch_drag3,touch_drag4]
+   fireTrigger ok=true   cg=**touch_drag4**   pill="部位 TouchDrag3 → touch_drag4"
+wuzang_3/TouchDrag11   action=[touch_drag11,touch_drag12]
+   fireTrigger ok=true   cg=**touch_drag12**  pill="部位 TouchDrag11 → touch_drag12"
+```
+**⇒ 随机取一格已生效（两次分别取到不同格 ⇒ 真源 `math.random` 行为），画面不再静止。**
+
+### 子代理纠正的一条二手结论
+
+> 「9 行 `type=14` 不 stopDrag」
+
+**该结论数字对、归属错。** 实测：
+- `type==14` 全库 **0 行** ⇒ `isApplyStopDrag` 恒 true ⇒ 等价「无条件 stopDrag」
+- 那 9 行是 **`type=15`**（`DRAG_GAME_XIAQI` 小游戏），不是 14 —— `isApplyStopDrag` 只对 `==14` 豁免
+- 且它们 `kind=typed` ⇒ 被 `if(r.kind!=='action') continue` 过滤 ⇒ **压根不进 `ACTION_MAP`**
+  ⇒ 点了没有任何路径（这是「点了没反应」的**第三类**成因）
+- 小游戏依赖游戏侧 `target` 回填，画廊无宿主 ⇒ **记缺口不 port**，
+  但建议给这 9 个区挂 pill 提示，别当隐形死区
+
+### 回归
+
+```
+1✅ 2✅ 3✅ 4✅ 7✅ 8✅ / 6❌（既存）⇒ **零新回归**
+机制层覆盖率 22.9%（48/210）
+```
+

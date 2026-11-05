@@ -349,16 +349,33 @@ def classify(row):
     # 🔴 2026-11-04：`parameter` 实为动作组名 ⇒ 直接按 action 语义返回（见上方长注释）。
     # 必须放在 `circle` 分支**之前**：这类行的 action_trigger 通常也是
     # `{"circle":true,"target":1}`，先走 circle 就会被当成参数型吞掉。
-    if extra.get('_kind_override') == 'action':
-        extra.pop('_kind_override')
-        return 'action', extra
-
-    if at.get('circle'):
+    #
+    # 🔴 2026-11-05 修：**`override` 不再提前 return，先让真源的 `action` / `action_list` 落地。**
+    #
+    # ## 为什么（两条独立缺陷被同一个 `return` 掩盖）
+    # 旧写法 `return 'action', extra` 直接返回，导致下面两个分支**永远走不到**：
+    # ```
+    #   ① `at.get('action')` —— 真源 `action` 可以是**数组**（16 行），被整块丢弃 ⇒ 降级成
+    #      单动作（表现：**有反应但播错动画**）。实测最典型：
+    #        guanghui_7/TouchDrag5   真源 `[touch_drag1,2,3]` → 产物写成 `touch_drag5`
+    #        xingdengbao_2 的 TouchDrag2/3/4/5 **全线错位**
+    #   ② `at.get('action_list')` —— 4 行被吞（真源 30 → 产物 26）：
+    #        dewenjun_2/TouchDrag2、guanghui_7/TouchDrag1、guanghui_7/TouchDrag2、
+    #        beilaosenlin_2/TouchDrag1
+    # ```
+    # ## 修法
+    # `override` 只负责「**参数不是参数、是动作组名**」这一个判断（把 `param_was_action` 留痕，
+    # 并把 `parameter` 值当兜底 action）；**不再早退**，让随后的真源字段分支照常执行。
+    # ⚠️ 顺序不能反：先 override 标记 → 再 `circle` → 再 `action` → 再 `action_list`。
+    #    因为 `circle` 分支对 override 行不该生效（它们已被判定为动作型）。
+    _override = (extra.pop('_kind_override', None) == 'action')
+    if not _override and at.get('circle'):
         extra['circle'] = True
         if at.get('target') is not None:
             extra['target'] = at['target']
         return 'circle', extra
     if at.get('action'):
+        # ★ 保留**原值**（可能是数组）—— 前端 `fillterAction` 等价函数会随机取一格
         extra['action'] = at['action']
         for k in ('down', 'focus', 'target', 'num', 'time', 'rate',
                   'parameter', 'trigger_index', 'trigger_name', 'trigger_rate'):
@@ -367,6 +384,10 @@ def classify(row):
         return 'action', extra
     if at.get('action_list'):
         extra['action_list'] = at['action_list']
+        return 'action', extra
+    # override 行走到这里 ⇒ 它没有 `action` / `action_list`，只有「parameter 是动作组名」
+    # ⇒ 用那个名字当 action（旧行为，保持不变）
+    if _override:
         return 'action', extra
     # type 7 = DRAG_LISTENER_EVENT（无 action 的纯事件）
     if t == 7:

@@ -2907,7 +2907,67 @@ async function renderLive2D(s, sk){
       _fallbackTimer=setTimeout(()=>{ _fallbackTimer=null; _fallbackOnce(); },
                                 Math.round((d+0.6)*1000));
     };
-    const play=(g,pr)=>{ if(!g) return false;
+    /* ═══ 🔴 2026-11-05：`fillterAction` 等价 + `play()` 的两道保险（「点了没反应、零报错」的根）═══
+
+       ## 用户现象
+       点 `fengyun_4/TouchDrag3`、`pizibao_2/TouchDrag5`、`wuzang_3/TouchDrag11/12` 这些区
+       **画面完全静止、控制台零报错**。
+
+       ## 根因链（子代理逐行取证）
+       ```
+       ① 真源 `action` 可以是**数组**（`live2ddrag.lua:551-557` fillterAction 随机取一格）
+       ② 前端把整个数组当组名传给 `mm.startMotion(g, 0, FORCE)`
+       ③ vendor 用 `definitions[数组.toString()]`（= "touch_drag3,touch_drag4"）查不到 ⇒ 返回 false
+       ④ **但 `play()` 丢弃 `startMotion` 的返回值，无条件 `return true`** ← ★ 吞错点
+       ⑤ 调用方 `fireTrigger` 当成功 ⇒ 写 pill、写 select、`_scheduleFallback` 用
+          `_durs[数组]=undefined` ⇒ **不排回落** ⇒ 画面永久静止
+       ⑥ 连带污染：`sel.value=数组` 把 `#l2Motion` 下拉清空、`played.add(数组)`
+       ```
+       ## 真源（`live2ddrag.lua:551-557`）
+       ```lua
+       slot0.fillterAction = function(slot0, slot1)
+           if type(slot1) == "table" then
+               return slot1[math.random(1, #slot1)]     -- ★ 数组 = 每次 APPLY 随机取一格
+           else
+               return slot1
+           end
+       end
+       ```
+       ## 修法（两道保险，都不改变正确路径的行为）
+       ```
+       ① **选值**：数组 ⇒ 随机取一格
+          ⚠️ 绝不能用 `num[lo,hi]` 挑动作 —— 真源 `:1079-1083` 的 `num` 是**拖到位判定区间**
+       ② **查存在**：组不存在就**显式报错并返回 false**，不再假装成功
+       ```
+       ⚠️ 为什么随机而不是取第一个：真源 `slot1[math.random(1,#slot1)]`，
+          每次 APPLY 随机一格 —— 取第一个会让「同一区永远同一动作」，与游戏不一致。
+       ⚠️ `pizibao_2/TouchDrag5` 的两个候选组在 model3 里**确实不存在**（数据缺口）
+          ⇒ 走②显式报错（pill 提示 + `__l2MissingGroup` 留痕），而不是静默。 */
+    const pickAction=(a)=>{
+      if(Array.isArray(a)){
+        if(!a.length) return null;
+        return a[Math.floor(Math.random()*a.length)];
+      }
+      return a;
+    };
+    const play=(g,pr)=>{
+      /* ① 数组 ⇒ 随机取一格（真源 `fillterAction` 等价） */
+      g=pickAction(g);
+      if(!g) return false;
+      /* ② 组必须真实存在（否则 vendor 静默 false，调用方误判成功 ⇒ 画面永久静止） */
+      try{
+        const defs=(mdl&&mdl.internalModel&&mdl.internalModel.motionManager
+                    &&mdl.internalModel.motionManager.definitions)||{};
+        if(!(defs[g]&&defs[g].length)){
+          const pill=document.getElementById('l2Hit');
+          if(pill) pill.textContent='动作组 '+g+' 不存在（数据缺口）';
+          try{
+            window.__l2MissingGroup=window.__l2MissingGroup||[];
+            if(!window.__l2MissingGroup.includes(g)) window.__l2MissingGroup.push(g);
+          }catch(e){}
+          return false;
+        }
+      }catch(e){}
       try{
         /* ★ 2026-11-05 接真源 `TriggerAction`（`live2d.lua:1031-1039`）的第一句：
            ```lua
@@ -3043,7 +3103,6 @@ async function renderLive2D(s, sk){
         }catch(e){ _gateEnable=null; _gateIgnore=null; }
         _lastCurr=g; _fbFor=null; _scheduleFallback(g);
         return true; }catch(e){ return false; } };
-    try{ window.__l2play=play; }catch(e){}
     /* ---------- 动作进度条 + 暂停/继续（2026-11-03，用户需求）----------
        语义：进度 = 当前 motion 的 `_currentTime / _duration`。
        拖动进度条 ⇒ 直接把 `_currentTime` 设到目标位置（定位）。
@@ -5446,11 +5505,23 @@ async function renderLive2D(s, sk){
          而走点击路径验会被几何命中/坐标换算干扰（实测落到 `wrap-center`，命中错区）。
          ⇒ 直接读产品自己的 `actionFor` 才能验准（与 §27 同源规则一致：探针不许复算）。
          返回：`{action, type, num}` 或 `null`（= 所有区间都不匹配，不该播）。 */
+      /* 只读出口：`ACTION_MAP` 是 `let` 闭包变量，探针拿不到 ⇒ 单独透出查询能力。
+         ⚠️ 只读，不提供写入。用途：验收「数组型 action 是否进了索引」。 */
+      window.__l2ActionMapInfo=(drawName)=>{
+        try{
+          const idx=ACTION_MAP&&ACTION_MAP[sk.key];
+          if(!drawName) return {hasMap:!!ACTION_MAP, keys:idx?Object.keys(idx).length:0};
+          const hit=idx?idx[String(drawName).toLowerCase()]:null;
+          const arr=Array.isArray(hit)?hit:(hit?[hit]:[]);
+          return {found:arr.length, recs:arr.map(x=>({
+            action:x.action, action_list:x.action_list, type:x.type,
+            num:x.num, parameter:x.parameter||x.param||null}))};
+        }catch(e){ return {err:String(e).slice(0,80)}; }
+      };
       window.__l2ActionFor=(drawName)=>{
         try{
           const r=actionFor(sk.key, drawName);
-          if(!r) return null;
-          /* 🔴 2026-11-05 补导出 `focus`/`down`/`action_list` 等字段。
+          if(!r) return null;          /* 🔴 2026-11-05 补导出 `focus`/`down`/`action_list` 等字段。
              缺了它们，验收四态机的探针会把 `focus` 读成 `false`
              ⇒ 误判「四态机没被走到」（本轮就是这么误判的）。
              `rec` 本身一直有这些字段（`:1505`），只是这个出口没透出来。 */
@@ -5583,6 +5654,27 @@ async function renderLive2D(s, sk){
     };
     const fireTrigger=(am, name, isDrag)=>{
       const t=am.type;
+      /* ★ 2026-11-05：**数组型 `action` 归一化**（真源 `live2ddrag.lua:551-557` fillterAction）。
+         ## 为什么放在最前面（而不是只改 `play()`）
+         本函数内部有 **10+ 处**用到 `am.action`，而且不只是 `play(am.action)`：
+         ```js
+         _gateBlocked(am.action)          // 门控查 Set —— 传数组恒 false ⇒ 白名单必拦
+         sel.value=am.action              // 传数组会把 #l2Motion 下拉清空
+         downFired=am.action              // 传数组污染状态
+         String(am.action)===String(cur)  // 传数组比较永远不相等
+         ```
+         ⇒ 只在 `play()` 里归一化**不够**，这些点位仍会拿到数组。
+         ⇒ 在入口处一次性把 `am.action` 换成**选好的那一格**，后面所有点位都是字符串。
+         ⚠️ 每次调用独立随机（真源 `math.random` 每次 APPLY 都重新选），
+            所以同一区连点两次可能播不同动作 —— 这是**真源行为**，不是 bug。
+         ⚠️ 只改 `action`；`action_list` 是另一套状态机（`actionListIndex` 逐格推进），
+            两者真源里是互斥分支（`:430` vs `:445`），0 行同时存在。 */
+      try{
+        if(Array.isArray(am.action)){
+          const picked=pickAction(am.action);
+          if(picked){ am.action=picked; }
+        }
+      }catch(e){}
       const say=(txt)=>{ const pill=document.getElementById('l2Hit');
         if(pill) pill.textContent=(name?('部位 '+name+' → '):'')+txt; };
       /* ═══ 2026-11-05 全局修：应用 `type=2`（ON_ACTION_DRAG_CLICK）的区域状态 ═══
@@ -6046,7 +6138,9 @@ async function renderLive2D(s, sk){
       /* 只读出口：该模型的真源行（`KEY2ROWS_CACHE` 是闭包变量，探针拿不到）。
          ⚠️ 只读，不提供写入 —— §237 教训：探针必须有产品入口，但**数据查询**可以单独开。 */
       window.__l2Rows=()=>{ try{ return (KEY2ROWS_CACHE[sk.key]||[]).map(r=>({
-        param:r.param, draw:r.draw, kind:r.kind, revert:r.revert,
+        param:r.param, draw:r.draw, kind:r.kind, type:r.type,
+        action:r.action, action_list:r.action_list,
+        revert:r.revert,
         revert_smooth:r.revert_smooth, start_value:r.start_value,
         range:r.range, def:r.def, offset_x:r.offset_x, offset_y:r.offset_y })); }
         catch(e){ return []; } };
