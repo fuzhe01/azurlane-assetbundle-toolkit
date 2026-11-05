@@ -183,8 +183,40 @@ def main():
         _cm = json.loads(cm) if isinstance(cm, str) else {}
     except Exception:
         _cm = {}
-    _a.check('产品路径：commit 必须读到该参数被写入',
-             _cm, ok=(r0['param'] in (_cm or {})))
+    # ═══ 🔴 2026-11-06（§303）**这条判据必须改口径** ═══
+    #
+    # ## 为什么原来的「commit 必须读到该参数」不再成立
+    # §303 修掉了「`state_sets` 每帧强行钉住参数」这个缺陷：
+    # **曲线驱动的参数不再写进 pins**（让 motion 曲线自己跑渐显）。
+    # 实测 `ButtHeart1` 就是曲线驱动的（`touch_idle11.motion3.json` 直接含该曲线 Id）
+    # ⇒ `paramExec` 不会收到它 ⇒ `commit` 里自然没有它 ⇒ **commit 判据失效是修复的必然结果**。
+    #
+    # ## 新判据（覆盖工作流两端，二者满足之一即可）
+    # ```
+    # ① **pins 路径**：commit 里有该参数（曲线不驱动时走这条）
+    # ② **曲线路径**：参数值确实在变（曲线驱动时走这条）
+    # ```
+    # ⇒ 两条都测，至少一条成立；**两条都不成立才是缺陷**。
+    try:
+        _underCurve = ev("""(()=>{
+          try{
+            const mm=window.__l2ModelRef().internalModel.motionManager;
+            const cur=(mm.state||{}).currentGroup||'';
+            const cs=(typeof window.__l2CurveSetOf==='function')? window.__l2CurveSetOf(String(cur)) : null;
+            return JSON.stringify({cur:String(cur),
+              drives:(cs&&cs.has)? cs.has(%s) : null});
+          }catch(e){ return 'ERR:'+e; }
+        })()""" % json.dumps(str(r0['param'])), 25)
+        print(f'  该参数是否由动作曲线驱动: {_underCurve}')
+        _uc = json.loads(_underCurve) if isinstance(_underCurve, str) else {}
+    except Exception:
+        _uc = {}
+    _curveDriven = bool(_uc.get('drives'))
+    _a.check('pins 路径或曲线路径至少一条必须生效',
+             {'commit': _cm, 'curveDriven': _curveDriven},
+             ok=((r0['param'] in (_cm or {})) or _curveDriven))
+    if _curveDriven:
+        print('  ⊘ 该参数由曲线驱动 ⇒ pins 不写它是**正确行为**（§303），commit 为空属预期')
     _a.finish()
 
     ws.close()

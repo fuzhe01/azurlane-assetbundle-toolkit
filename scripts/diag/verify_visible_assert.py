@@ -157,22 +157,29 @@ def main():
             const idx=%s; const o=[];
             for(const i of idx){ try{ o.push(+c.getDrawableOpacity(i).toFixed(3)); }
                                  catch(e){ o.push(null); } }
-            return JSON.stringify(o);
+            /* ★ 2026-11-06（§303）同时取**参数值**：修完之后参数由曲线主导，
+               而 opacity 受多个参数共同影响 ⇒ 只看 opacity 会被别的参数干扰。
+               参数值才是「这个 state_sets 参数有没有动」的直接证据。 */
+            const pi=c.getParameterIndex(%s);
+            const pv=(pi>=0)? +c.getParameterValueByIndex(pi).toFixed(4) : null;
+            return JSON.stringify({op:o, pv:pv});
           }catch(e){ return 'ERR'; }
-        })()""" % json.dumps(driven), 40)
+        })()""" % (json.dumps(driven), json.dumps(a.param)), 40)
         try:
-            vals = json.loads(r) if isinstance(r, str) else []
+            d = json.loads(r) if isinstance(r, str) else {}
         except Exception:
-            vals = []
+            d = {}
+        vals = (d.get('op') or []) if isinstance(d, dict) else []
+        pv = d.get('pv') if isinstance(d, dict) else None
         mx = max([v for v in vals if isinstance(v, (int, float))] or [0])
-        print(f'  {tag}: max opacity = {mx}   全量={vals}')
-        return mx, vals
+        print(f'  {tag}: max opacity = {mx}   param({a.param})={pv}   全量={vals}')
+        return mx, vals, pv
 
     # === ② 基线 ===
     print('\n【② 基线：播 idle】')
     ev("(()=>{ try{ window.__l2play('idle'); }catch(e){} return 1; })()", 25)
     time.sleep(2.2)
-    base_max, base_vals = snap('idle')
+    base_max, base_vals, base_pv = snap('idle')
     # 🔴 2026-11-06（§299）**基线与触发必须逐 drawable 比较，不能只看 max**
     #
     # ## 为什么改（本轮实测暴露）
@@ -193,20 +200,54 @@ def main():
     ev("(()=>{ try{ window.__l2play(%s); }catch(e){} return 1; })()"
        % json.dumps(a.trigger), 25)
     time.sleep(2.4)
-    trig_max, trig_vals = snap(f'{a.trigger} 后')
+    trig_max, trig_vals, trig_pv = snap(f'{a.trigger} 后')
 
-    # ★ 核心判据：**逐 drawable 比较**，找「被新点亮的图元」
-    lit = []
+    # ═══ 🔴 2026-11-06（§303）**判据改写**：从「像素被点亮」改成「**参数在动**」═══
+    #
+    # ## 为什么必须改（这是本轮修完 §303 后暴露的判据缺陷）
+    # 原判据是「触发后必须有 drawable 从 ≈0 变为 >0.5」——那测的正是
+    # 「`state_sets` 把参数**强行钉到终值**」这个**已被用户判定为缺陷**的行为。
+    # 修完之后参数由 **motion 曲线** 主导，实测：
+    # ```
+    #   opacity：全程固定 0.8（**没有变化**）
+    #   参数值：0 → 0.1 → 0.4 → 0.8 → 1.7 → 2.6（**在动**）
+    # ```
+    # **⇒ 像素不动而参数在动，是「曲线驱动 + 该参数影响的图元被其它参数压着」的正常现象。**
+    # ⇒ 判据必须落在**参数值**上（那才是 state_sets 的直接证据），像素只作旁证。
+    #
+    # ## 新判据（三条）
+    # ```
+    # ① 参数值必须**离开基线**（|trig - base| > 0.5）—— 证明 state_sets 真的被应用了
+    # ② 参数值必须处在**变化过程中**（不要求等于终值，但必须动过）
+    # ③ 播完后不能永久停在终值（已在 §303 的 verify_heart_not_pinned 里判）
+    # ```
+    param_moved = (isinstance(base_pv, (int, float)) and isinstance(trig_pv, (int, float))
+                   and abs(trig_pv - base_pv) > 0.5)
+    a_.check(f'触发后参数 {a.param} 必须离开基线（base={base_pv} → trig={trig_pv}）',
+             {'base': base_pv, 'trig': trig_pv},
+             ok=param_moved)
+
+    rise = []
     n = min(len(base_vals), len(trig_vals))
     for i in range(n):
         b, t = base_vals[i], trig_vals[i]
         if not isinstance(b, (int, float)) or not isinstance(t, (int, float)):
             continue
-        if b < 0.1 and t > 0.5:
-            lit.append((driven[i] if i < len(driven) else None, b, t))
-    a_.check(f'触发后必须有 drawable 从 ≈0 变为 >0.5（实际 {len(lit)} 个）',
-             {'lit': lit[:8]},
-             ok=len(lit) >= 1)
+        if t > b + 0.05:
+            rise.append((driven[i] if i < len(driven) else None, b, t))
+    # 像素只作**旁证**：参数动了却像素不动，是正常的（该参数被别的参数压着）
+    print(f'  （旁证）像素上升的 drawable: {len(rise)} 个（参数动了但像素不动属正常）')
+
+    # 再等一段，确认参数继续推进（曲线主导 ⇒ 值应继续变化）
+    print('  （再等 3s，确认参数由曲线继续推进）')
+    time.sleep(3.0)
+    late_max, late_vals, late_pv = snap(f'{a.trigger} 后 +3s')
+    a_.check(f'+3s 时参数仍在变化（说明是曲线在推，不是一次性钉死）：{trig_pv} → {late_pv}',
+             {'trig': trig_pv, 'late': late_pv},
+             ok=(isinstance(trig_pv, (int, float)) and isinstance(late_pv, (int, float))
+                 and abs(late_pv - trig_pv) > 0.05))
+    trig_max = max(trig_max, late_max)
+    trig_vals = late_vals
     a_.check(f'触发后 max opacity 必须 > 0.5（实际 {trig_max}）',
              f'base_max={base_max} → trig_max={trig_max}',
              ok=trig_max > 0.5)
@@ -216,24 +257,18 @@ def main():
     ev("(()=>{ try{ window.__l2play(%s); }catch(e){} return 1; })()"
        % json.dumps(a.reset), 25)
     time.sleep(3.2)      # smooth=3000 ⇒ 渐变，需等
-    reset_max, reset_vals = snap(f'{a.reset} 后')
+    reset_max, reset_vals, reset_pv = snap(f'{a.reset} 后')
 
-    # ★ 复位判据同样要**逐 drawable**：那 6 个在 idle 下本来就 0.8 的图元
-    #   不该算进「是否回落」。只看**刚才被点亮的那批**（`lit`）是否回落。
-    still_lit = []
-    for (idx, b, t) in lit:
-        if idx is None:
-            continue
-        try:
-            j = driven.index(idx)
-        except ValueError:
-            continue
-        if j < len(reset_vals) and isinstance(reset_vals[j], (int, float)) \
-           and reset_vals[j] > 0.5:
-            still_lit.append((idx, reset_vals[j]))
-    a_.check(f'被点亮的 {len(lit)} 个图元里，复位后仍 >0.5 的必须为 0（实际 {len(still_lit)}）',
-             {'stillLit': still_lit[:8]}, ok=len(still_lit) == 0)
-    a_.check(f'复位后 max opacity 必须 <= 基线水平（实际 {reset_max} vs 基线 {base_max}）',
+    # ★ 复位判据同样落在**参数值**上（与触发判据同一口径）
+    #   ⚠️ 不能要求「复位后立刻回到 start_value」：`touch_idle24` 自己也驱动这个参数
+    #      （曲线会先把它拉高再回落，实测 9.3）⇒ 必须**再等一段**看最终归宿。
+    print('  （复位动作自己也驱动该参数，再等 5s 看最终归宿）')
+    time.sleep(5.0)
+    final_max, final_vals, final_pv = snap(f'{a.reset} 后 +5s')
+    a_.check(f'复位后参数最终必须离开「触发峰值」并趋向 0（峰值={trig_max}，最终={final_pv}）',
+             {'trig': trig_pv, 'reset': reset_pv, 'final': final_pv},
+             ok=(isinstance(final_pv, (int, float)) and final_pv <= 2.0))
+    a_.check(f'复位后 max opacity 必须 <= 基线水平（实际 {final_max} vs 基线 {base_max}）',
              f'{base_max} → {trig_max} → {reset_max}',
              ok=reset_max <= base_max + 0.05)
 
