@@ -18365,3 +18365,111 @@ idle           commit={"KissShow":0}
 1✅ 2✅ 3✅ 4✅ / 6❌（既存）⇒ **零新回归**；闸门 13 PASS / 0 FAIL
 ```
 
+## §266. 全局性审计 + **护栏落地**（2026-11-05）
+
+> 用户要求：「**此前以及以后所有对 `ougen_8` 模型的修改都应该提高到全局，
+> 让被解决的问题不在其它地方复现。**」
+
+### 第一步：把此前所有 `ougen_8` 专项改动逐条核查
+
+`scripts/diag/audit_global_hardcode.py`（去注释后扫描代码行）：
+
+| 历史专项修复 | 当前形态 | 是否全局 |
+|---|---|---|
+| 装扮热区几何（`_fromMarker` / `isMarker`） | 读 `COSTUME` 表（数据驱动）| ✅ |
+| 真源 `Raycastables` 顺序 | 读 `hitarea_order.json`（248 模型）| ✅ |
+| `_parameterUpdateFlag` | 按 `actionTrigger.type` 算（全 16 种 type）| ✅ |
+| `listener_data` 三类触发键 | 读 `state_sets` + `state_type`（全 60 行）| ✅ |
+| `checkClickAction` 四态机 | 按 `rec.focus`（全 33 行）| ✅ |
+| `COSTUME_LINK` / `FOLLOW` / `DEFAULT_ON` / `DRAG` | **四张表全部为空** | ✅ |
+| `STATE_TOGGLES` 手写覆盖 2 条 | 只改 `label` / `dur`（**显示层**），机制值全来自真源 | ✅ 允许 |
+
+**⇒ 代码里已经**没有任何**「只对某模型生效」的机制分支。**
+（扫描出的 31 处「代码行命中」，除 `STATE_TOGGLES` 那 2 条外**全部是注释里的实测记录**。）
+
+### 第二步：机制 × 覆盖率审计（`audit_mechanism_coverage.py`）
+
+```
+机制                                          覆盖模型      占比
+hitarea_order（Raycastables 顺序）             248        98.8%
+costume_params（装扮参数表）                    85        33.9%
+param_drawables（参数→驱动件映射）               84        33.5%
+listener_data / state_sets                     25        10.0%
+action_trigger.type=7                          16         6.4%
+focus=1（四态机）                               10         4.0%
+down=1（按下即播）                              10         4.0%
+ignore_action（拖动门控）                       92        36.7%
+revert_idle_index                              26        10.4%
+relation（四类）                                28        11.2%
+parts_data（部件拖动吸附）                       29        11.6%
+state_type=2（区名触发）                         5         2.0%
+state_type=3（idle号触发）                       6         2.4%
+```
+
+**⚠️ 覆盖率 <100% **不等于**缺陷。** 逐个查证：
+
+#### `param_drawables` 只覆盖 84/264 的原因（实测）
+
+```
+磁盘 Live2D 目录 264 个
+有 Live2D 但缺 param_drawables: **180 个**
+  其中**有装扮参数**的: **0 个**
+  其中**有 circle 真源条**的: **3 个**（dewenjun_2 / guandao_2 / kebensi_2）
+     └ 这 3 个的 circle 参数名是 `touch_drag15` / `touch_drag2` / `Touchdrag1`
+       ⇒ **动作类参数**，`build_costume_params.py:123` 的
+         `if have and p not in have: continue`（不在动作曲线里就跳过）**正确排除**
+```
+
+**⇒ 这 180 个模型**真源里就没有装扮参数** ⇒ 覆盖 84 是「数据事实」，不是「我们没接」。**
+**⇒ `PARAM_DRAWABLES` 的前端用途也只有 2 处（装扮热区 + 分屏线遮罩），
+   对纯动作模型缺失不产生功能性影响。**
+
+#### `costume_params` 只覆盖 85/111 的原因
+
+```
+缺 costume_params 的 26 个模型里，只有 3 个有 circle 真源条，且全是动作类参数（同上）
+⇒ 同样是「真源没有装扮参数」，不是漏接
+```
+
+#### 唯一真缺口：`lafei`
+
+```
+有真源 ship_l2d_map 数据、有 costume_params 条目（Param54 / touch_drag21）
+但**磁盘上没有 Output/Live2D/lafei** ⇒ param_drawables 探测跑不到它
+⇒ 这是**产物缺失**（该模型没被 rebuild_live2d 生成），不是代码漏接
+```
+
+### 第三步：护栏落地（**这是本轮的交付核心**）
+
+新增 `scripts/diag/check_global_mechanisms.py`，检查四件事：
+
+```
+① 代码里是否按**模型名**分支（排除注释与字符串常量）
+   正则：sk.key === '<model>' / === 'ougen_8' / ['ougen_8']
+② 四张机制表（COSTUME_LINK / FOLLOW / DEFAULT_ON / DRAG）是否为空
+③ STATE_TOGGLES 手写条目是否**只改显示层字段**（label / dur）
+   机制层字段（target / lo / hi / def / mode / kind）出现即判红
+④ 五个关键机制的读取是否**无条件**（不与模型名混用）
+   _truthStateFor / _zoneStateFor / RAYCAST_ORDER / PARAM_DRAWABLES / COSTUME
+```
+
+**已接入 WF-16 回归（第 7 步）**：
+```
+('7 机制全局性护栏', ['check_global_mechanisms.py'], False)
+```
+实测跑一次：`7 机制全局性护栏 退出码 = 0` ✅
+```
+① ✅ 无（所有机制分支都按数据/字段判定，不认模型名）
+② ✅ COSTUME_LINK / FOLLOW / DEFAULT_ON / DRAG 全空
+③ ✅ 手写条目只改 label / dur
+④ ✅ 五个机制全部无条件读取
+```
+
+**⇒ 以后任何一次改动，只要引入了模型名分支或机制层硬编码，WF-16 的第 7 步会直接判红。**
+
+### 回归
+
+```
+1✅ 2✅ 3✅ 4✅ 7✅（新增护栏）/ 6❌（既存）⇒ **零新回归**
+```
+
