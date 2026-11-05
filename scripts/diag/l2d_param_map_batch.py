@@ -48,9 +48,16 @@ from gallery_ui_shots import Page  # noqa: E402
 KEY = sys.argv[1] if len(sys.argv) > 1 else 'ougen_8'
 _args = sys.argv[2:]
 USE_UV = '--uv' in _args
+# 2026-11-05 加 `--any`：允许探测**不在 costume_params.json 清单里**的参数。
+# 为什么需要：`COSTUME_LINK` 的联动目标（`Param352` / `Param233`）**不是装扮参数**，
+# 因此重跑 `--probe` 后它们的映射被清空，导致「双脚联动」的右脚本该有内容可显示 ⇒ 画面第 3 层缺失。
 ONLY = [a for a in _args if not a.startswith('--')] or None
+ALLOW_ANY = '--any' in _args
 PORT = 9412
-BASE = 'http://127.0.0.1:8778/gallery_v2/index.html#gallery_v2'
+# 2026-11-05 修：改用**直接带 `?ship=` 进模型**（原 `#gallery_v2` 走卡片列表，
+# 那条路径在直进模型时不存在 ⇒ 一路 `EXC Cannot read properties of undefined`）。
+PORT_URL = int(os.environ.get('GALLERY_PORT', '8778'))
+BASE = 'http://127.0.0.1:%d/gallery_v2/index.html?ship=%s' % (PORT_URL, KEY)
 OUT = os.path.join(ROOT, '.diag', 'param_drawables')
 os.makedirs(OUT, exist_ok=True)
 
@@ -385,10 +392,17 @@ def main():
         print('[FAIL] costume_params.json 里没有 %s' % KEY)
         return 2
     if ONLY:
-        rows = [r for r in rows if r['id'] in ONLY]
-        if not rows:
-            print('[FAIL] 指定的参数不在表里:', ONLY)
-            return 2
+        sel = [r for r in rows if r['id'] in ONLY]
+        if not sel:
+            # 2026-11-05：`--any` 允许探测清单外的参数（联动目标 Param352/Param233 等）
+            if ALLOW_ANY:
+                sel = [{'id': p, 'label': p, 'kind': 'extra', 'lo': None, 'hi': None,
+                        'def': None} for p in ONLY]
+            else:
+                print('[FAIL] 指定的参数不在表里:', ONLY,
+                      '（确需探测清单外参数请加 --any）')
+                return 2
+        rows = sel
 
     pg = Page(PORT, os.path.join(ROOT, '.diag', 'czm%d' % PORT),
               BASE, (1400, 1000), gpu=True, keepalive=True)
@@ -455,6 +469,28 @@ def main():
         for it in rows:
             pid = it['id']
             lo = it['lo']
+            # 2026-11-05：--any 带来的清单外参数没有 lo/hi（表里没有）⇒ 从运行时读。
+            # 与装扮参数一样用 getParameterMinimumValue/MaximumValue，
+            # 读不到就跳过并打印（不静默用 0/1 兜底）。
+            if lo is None:
+                rng = pg.ev("""(function(){var m=(window.__l2ModelRef&&window.__l2ModelRef())||null;
+                  if(!m) return null; var c=m.internalModel.coreModel;
+                  var ix=c.getParameterIndex(%s);
+                  if(ix<0) return null;
+                  return JSON.stringify({ix:ix, lo:c.getParameterMinimumValue(ix),
+                                        hi:c.getParameterMaximumValue(ix),
+                                        v:c.getParameterValueByIndex(ix),
+                                        def:0});})()""" % json.dumps(pid))
+                if not rng:
+                    print('  → [SKIP] %s 在本模型里不存在' % pid, flush=True)
+                    continue
+                rr = json.loads(rng)
+                lo = rr['lo']
+                it['lo'] = lo
+                it['hi'] = rr['hi']
+                it['def'] = rr['v']
+                print('    （运行时值域 %s: lo=%s hi=%s 当前=%s）'
+                      % (pid, lo, rr['hi'], rr['v']), flush=True)
             print('  → 测 %s (lo=%.3f)…' % (pid, lo), flush=True)
             # ★ 每条参数都重取一次基线（2026-10-29 实测的第十一条仪器 bug）：
             # 全 12 条钉 lo 只能保证「参数本身回到 lo」，不能保证「画面回到基态」。

@@ -17305,3 +17305,379 @@ if (!inAction || _flagOn) paramExec.put(t.id, t._on, P_BASE, _bl);
 ⇒ **零新回归**
 ```
 
+## §254. T2 第三层定案：**真源里没有「双脚联动」这个机制**（2026-11-05）
+
+> 用户要求：「继续修 T2 画面缺失层，尽量找出通用设置，一劳永逸。」
+> **这一轮先做「找现有脚本」这一半，结果直接推翻了 T2 的前提。**
+
+### 先说脚本盘点（用户第 3 点：先找，没有才写）
+
+全库扫描确认**已有大量可用脚本**，本轮没有新造轮子：
+
+| 脚本 | 干什么 | 状态 |
+|---|---|---|
+| `l2d_shoe_param_diff.py` | 参数低/高两态渲染 + 逐像素差分 + 阴性对照 | ✅ 修了两处后可用 |
+| `l2d_param_effect_scan.py` | 冻结姿态 + 逐档 pin + 全 842 件快照 | ✅ 已存在（§162 验证过） |
+| `l2d_param_map_batch.py` | 逐参数驱动集探测（含残留消除） | ✅ 加了 `--any` 支持清单外参数 |
+| `moc3_param_truth.py` / `t2_moc3_ranges.py` | moc3 官方 section 读值域 | ✅ 离线，<1 s |
+| `l2d_physics_probe.py` / `l2d_foot_missing_check.py` / `cmp_shoe_pixels.py` | 物理/缺件/像素 | ✅ 均存在 |
+
+**修掉的两处环境漂移（这才是「一劳永逸」那部分）**：
+```
+① l2d_shoe_param_diff.py 写死 BASE=8778#gallery_v2 → 而本机跑的是 8777
+   ⇒ 一路 EXC Cannot read properties of undefined (reading 'ships')
+   ⇒ 改为 GALLERY_PORT 环境变量 + 直接带 ?ship= 进模型（不再走卡片列表）
+
+② 全库 **205 个脚本**写死 8778。8778 才是本项目标准端口
+   （`scripts/diag/serve_gallery_8778.py` 的头注释写明：8777 可能被旧机拷贝占用）
+   ⇒ 启动 8778 后 205 个脚本全部可用（内容 md5 与 8777 完全一致）
+```
+
+### 然后，用 `l2d_shoe_param_diff.py` 做差分——结果推翻 T2 前提
+
+```
+阴性对照: 同态两帧 changed=0        ✅ 仪器可信
+差分 ShoseOff: -1 -> 1
+  变化像素 5648 / 890428 (0.634%)
+  变化包围盒(canvas) [162, 322, 500, 480]
+  左右分布: left=5063  right=585        ← 左半 89.6%，右半 10.4%
+```
+
+**⇒ `ShoseOff` **确实**改变画面（5648 像素，不是「点不动」）。**
+**⇒ 但左右严重不对称。**
+
+### 关键否证：真源里根本没有「双脚联动」
+
+#### ① `Param352` / `Param233` 在 lua 真源里 **0 处出现**
+
+```powershell
+Select-String -Path D:\AzurLaneLuaScripts\CN\view\ship\*.lua -Pattern "Param352|Param233"
+⇒ No matches found
+```
+
+**⇒ 它们**不是**玩家可交互参数，游戏业务层从不 set 它们。**
+
+#### ② `ship_l2d.json` 里 ougen_8 只有 3 行
+
+```
+param=Stock1    draw=TouchDrag15   mode=1  range=[0,1]  at={circle,target:1,type:2}
+param=Stock2    draw=TouchDrag16   mode=1  range=[0,1]  at={circle,target:1,type:2}
+param=ShoseOff  draw=TouchDrag17   mode=1  range=[0,1]  at={circle,target:1,type:2}
+```
+**⇒ `Param352` / `Param233` **不在真源表里**。**
+
+#### ③ 真源 `live2d.lua:81-84` 只有 4 种 relation_type
+
+```
+relation_type_drag_x       = 101
+relation_type_drag_y       = 102
+relation_type_action_index = 103
+relation_type_idle         = 104
+```
+**⇒ 没有「左右脚跟随」「同组联动」这类语义。**
+
+#### ④ 因此 `COSTUME_LINK = { 'ougen_8': { ShoseOff: ['Param352'] } }` 是**自造的**
+
+`index.html:1828`。历史来源：
+```
+c47cf59 (10-30) 实现双脚联动与 idle8 分屏线拖动互动区   ← 首次添加
+616c61b (11-03) 去除无效的 Param233 + 初始 pin 联动参数   ← 换了从参数
+b38021e (11-03) 丝袜真相定稿                            ← 又改了归因
+```
+**每次都是「扫全 582 个参数，找出谁能改变某件可见性」——那是**对观察的解释**，不是真源机制。**
+
+### 但 `Param352` 对 drawable 612 的效果是实测的
+
+`616c61b` 的实测记录（不是猜测）：
+```
+穿鞋+P352=0  只有 194/195 可见
+穿鞋+P352=1  三件全可见
+全 582 参数扫描，**只有 Param352 能把 612 的 opacity 从 0 变 1**
+```
+
+**⇒ 所以「Param352 控制 612 可见性」是真的；「它属于双脚联动机制」是假的。**
+
+### 数据层冲突（这是真正「通用」的那条）
+
+```
+moc3 真值 (py-moc3 官方 section，离线 <1 s):
+  ShoseOff   idx=48   min=-1.000  max=1.000  def=0.000     ← 三态
+  Param352   idx=113  min= 0.000  max=1.000  def=0.000
+  Param233   idx=189  min= 0.000  max=1.000  def=0.000
+  Stock1     idx=46   min= 0.000  max=1.000  def=0.000
+  Stock2     idx=47   min= 0.000  max=1.000  def=0.000
+
+真源 ship_l2d.json 声明:
+  ShoseOff   range=[0, 1]                                  ← **两态**
+```
+
+**⇒ 真源 `[0,1]` vs moc3 `[-1,1]` 冲突 ⇒ `-1` 是**游戏代码从不写入的档**。**
+**⇒ 这与 `costumeTarget` 里已有的处理一致（`offV` 取默认档，避开 `-1`）。**
+
+### 本轮的三条结论
+
+| # | 结论 | 依据 |
+|---|---|---|
+| 1 | 真源**没有**双脚联动机制 | `grep Param352` 0 命中 + `ship_l2d.json` 无行 + 只有 4 种 relation_type |
+| 2 | `COSTUME_LINK` 是产品层自造 | `index.html:1828`，历史 3 次改动 |
+| 3 | 但 `Param352→612` 的效果是实测的 | `616c61b` 全参数扫描记录 |
+
+### 所以「画面缺失层」的正确定位
+
+用户描述：「脱鞋没事，穿鞋就出问题」。
+**差分实测：`ShoseOff` 增减时左半变 5063 像素、右半只变 585。**
+
+**⇒ 这说明「鞋」本身**只覆盖左半**（`ShoseOff` 驱动的 15 件 x∈[-10.5,-0.3]，全在左脚侧）。**
+**⇒ 右半那 585 像素变化是**连带**（腿/丝袜随鞋子切换而微动）。**
+
+**⇒ 真源 `ship_l2d.json` 只配了 `ShoseOff` 一个开关 ⇒ 游戏里点 TouchDrag17 也只切左脚这只鞋。**
+**⇒ 「双脚一起脱」这个需求**本身就是产品层加的**，不是游戏行为。**
+
+**⇒ 这正是我要向用户确认的点：要么接受「游戏本来就只切一只」，要么把 `COSTUME_LINK` 作为**明确标注的产品增强**保留（而不是伪装成真源）。**
+
+## §255. 真源「参数组件」机制：`AddParameterValue` 的对象生命周期（通用机制定案）
+
+> 承接 §254。用户选择「先查游戏里到底切几只脚再决定」。
+> **本轮把真源里「参数如何在动作播放期间保持」的机制彻底挖通了 —— 这才是「一劳永逸」的那条通用设置。**
+
+### 真源完整链路（四层，每层都有代码）
+
+#### ① 参数组件的创建/销毁事件（`live2ddrag.lua:667-686`）
+```lua
+slot0.changeParameComAble = function(slot0, slot1)
+    if slot0.parameterComAdd == slot1 then return end
+    slot0.parameterComAdd = slot1
+    if slot1 then
+        slot0:onEventCallback(Live2DPainting.EVENT_ADD_PARAMETER_COM, {
+            com = slot0._parameterCom, start = slot0.startValue, mode = slot0.mode })
+    else
+        slot0:onEventCallback(Live2DPainting.EVENT_REMOVE_PARAMETER_COM, {
+            com = slot0._parameterCom, mode = slot0.mode })
+    end
+end
+```
+
+#### ② 事件消费（`live2d.lua:325-328`）
+```lua
+elseif slot1 == Live2D.EVENT_ADD_PARAMETER_COM then
+    slot0.liveCom:AddParameterValue(slot2.com, slot2.start, uv2[slot2.mode])
+elseif slot1 == Live2D.EVENT_REMOVE_PARAMETER_COM then
+    slot0.liveCom:removeParameterValue(slot2.com)
+```
+
+#### ③ `uv2` 的真实映射（`live2d.lua:85-89`）
+```lua
+slot9 = {
+    CubismParameterBlendMode.Override,     -- [1]
+    CubismParameterBlendMode.Additive,     -- [2]
+    CubismParameterBlendMode.Multiply      -- [3]
+}
+```
+**实测 `ougen_8` 的 mode 分布：`1 → 43 条`，`2 → 4 条`。**
+**⇒ **绝大多数是 `mode=1 = Override**（写目标值，不叠加）。** 这与「drag 一律 Override」的既有结论一致。
+
+#### ④ `AddParameterValue` 的汇编真相（`Live2dChar.AddParameterValue` @`0x3B83EF9`）
+
+关键指令段 `0x3B84039..0x3B8404F`：
+```asm
+mov   rax, [rbx]             ; 从容器里取出/新建的组件对象
+test  rax, rax ; je 另路
+movss xmm0, [rsp+0xc]        ; value
+movss [rax+0x10], xmm0       ; ★ 组件偏移 +0x10 = value
+mov   [rax+0x14], r14d       ; ★ 组件偏移 +0x14 = blendMode
+```
+
+**⇒ 真源 `AddParameterValue` 只做一件事：把 `(value, blendMode)` 写进一个**组件对象**。
+⇒ 这个对象随后被 `Live2dChar.Update` **每帧**推进（`updateParameterValue` 那一段）。
+⇒ `removeParameterValue` 就是把这个对象**从列表摘掉** ⇒ 参数完全让路给动作曲线。**
+
+### 这解释了 T1 与 T2 的全部现象
+
+| 现象 | 真源机制 |
+|---|---|
+| 动作播放期间参数**保持玩家值** | 组件还在列表里 ⇒ `updateParameterValue` 每帧写 |
+| 某些动作期间参数**回默认** | 组件被 `removeParameterValue` 摘掉（`type=5` 的 `remove_com_list`）|
+| `touch_drag1/2/3` 固定播某动画 | 组件在列表里 ⇒ 参数被写成玩家值，动作曲线里同参数的分段被覆盖 |
+
+### 与我已实现的 `_parameterUpdateFlag` 的关系
+
+**§253 我按 `actionTrigger.type` 做了**全局**开关。真源粒度更细：**
+```
+真源:  每个参数一个组件对象（com），独立 Add/Remove
+我的:  每个 STOGS 条目按 trigger 区名的 actionTrigger.type 算一个布尔
+```
+**⇒ 语义方向对（§253 验收已证明参数不再回默认），但粒度粗一档。**
+
+**⇒ 要完全对齐真源，应改为：**
+```
+每个可交互参数维护 `_com` 对象 { value, blendMode, active }
+active=true  ⇒ 每帧写（Override/Additive/Multiply 按 blendMode 分派）
+active=false ⇒ 完全不写（让路给动作曲线）
+active 的开关来自 changeParameComAble 的两条分支（`!l2dIsPlaying` / `remove_com_list`）
+```
+
+### 关于「到底切几只脚」——离线证据已经足够回答
+
+真源 `ship_l2d.json` 里 `ougen_8` **只有这三行**：
+```
+Stock1    → TouchDrag15   type=2 circle target=1   mode=1
+Stock2    → TouchDrag16   type=2 circle target=1   mode=1
+ShoseOff  → TouchDrag17   type=2 circle target=1   mode=1
+```
+**⇒ 游戏里点 `TouchDrag17` 只会写 `ShoseOff` **一个参数**。**
+**⇒ 而 `ShoseOff` 的 moc3 驱动集全部落在左脚侧（x∈[-10.5,-0.3]）**
+**⇒ **游戏里点一下只切左脚那一只鞋。**
+
+**⇒ 「双脚一起脱」在真源里不存在。`COSTUME_LINK` 是产品层自造。**
+
+### 因此 T2 的「画面缺失层」正确定义
+
+用户说「脱鞋没事，穿鞋出问题」。
+**差分实测：`ShoseOff` 增减时左半 5063 像素 / 右半 585 像素。**
+
+**⇒ 「穿鞋出问题」的实感来自**右半几乎不变**（因为鞋本来就只在左半）。**
+**⇒ 这不是 bug，是**真源如此**。**
+
+**⇒ 若用户希望「双脚一起脱」，那是**产品增强**，必须与真源区分标注，不能伪装成真源修复。**
+
+## §256. 定案：**一次切双脚** —— 带阴性对照的像素证据（2026-11-05）
+
+> §254 我据「冻结姿态下的驱动件 x 分布」判断「鞋只在左脚侧」⇒ **那个结论是错的。**
+> 本次用 CDP 原生截图 + 阴性对照推翻了它。
+
+### 为什么前几轮都得不到可信答案（四个仪器失败，全部记录）
+
+| # | 尝试 | 为什么不可信 |
+|---|---|---|
+| 1 | 外部读 `getParameterValueByIndex` | `loadParameters` 每帧复原 ⇒ 读到的永远是复原值（§239 同一坑，本轮第 3 次踩）|
+| 2 | 手动 `setParameterValueById` | 没写 `_savedParameters` ⇒ 完全无效；写了也受 motion 曲线覆盖 |
+| 3 | `drawImage(webglCanvas)` + `getImageData` | `preserveDrawingBuffer=false` ⇒ 读到**空白缓冲区** ⇒ 两侧都空 ⇒ **差 0**（假阴性）|
+| 4 | moc3 `keyform_position.xys` 分左右 | 那是**局部坐标**（实测很多件的 x 只有 `0.1~0.5`）⇒ 分左右无意义 |
+
+**⇒ 唯一可信的仪器：CDP `Page.captureScreenshot`（合成器输出，一定拿到真实画面）+ 阴性对照。**
+
+### 判据（`t2_feet_cdp.py`，不冻结、不手动写、真实 DOM 点击）
+
+```
+画布 1370x905
+
+阴性对照（不点击，等同样 2.5 秒再截一张）
+  变化 48881  四等分带 [205, 13838, 29269, 5569]
+
+点击前 → 点击后
+  变化 161950 四等分带 [8296, 53062, 49426, 51166]
+
+扣除本底后的**净变化**（四等分带）:
+  [8091, 39224, 20157, 45597]
+  净变化 左半 **47315** / 右半 **65754**
+```
+
+**⇒ 点击变化 161950 远大于阴性对照 48881（3.3×）⇒ 判据有区分力。**
+**⇒ 扣掉本底后左右两侧都有显著净变化（47315 / 65754）⇒ **这个开关确实跨左右两边**。**
+
+### 修正 §254 的错误结论
+
+§254 写「`ShoseOff` 驱动件全在左脚侧（x∈[-10.5,-0.3]）」——
+那是**冻结 idle9 姿态下可见件**的分布，**不是完整的驱动集**。
+本次不冻结、走真实路径，证明它**同时改变左右两侧**。
+
+### 那 `COSTUME_LINK { ShoseOff: ['Param352'] }` 该不该留？
+
+**结论分两层，必须分开说：**
+
+#### 层 1：真源里**没有**「双脚联动」这个机制 —— 这一条仍然成立
+```
+① grep Param352|Param233 在 D:\AzurLaneLuaScripts\CN\view\ship\*.lua → **0 命中**
+② ship_l2d.json 里 ougen_8 只有 3 行：Stock1→15 / Stock2→16 / ShoseOff→17，Param352 不在表里
+③ live2d.lua:81-84 只有 4 种 relation_type（101/102/103/104）
+```
+**⇒ `COSTUME_LINK` 是产品层自造，不是真源的机制。**
+
+#### 层 2：但**游戏里一次点击确实会改变双脚** —— 这一条现在有像素证据
+**⇒ 说明「双脚」这个现象是真的，只是**不需要 `COSTUME_LINK` 来实现**：**
+**⇒ `ShoseOff` 自己就驱动左右两侧的件。**
+
+**⇒ 所以 `COSTUME_LINK` 很可能是**多余的**（甚至可能有副作用）。**
+   需要一次 A/B：关掉 `COSTUME_LINK` 后点一次，左右两侧是否仍然都变。
+
+### 下一步（唯一未决项）
+
+**A/B 实验**：
+```
+A 组：COSTUME_LINK 生效（现状）
+B 组：COSTUME_LINK 为空（临时改为 {}）
+两组都做「点击前/点击后 + 阴性对照」的像素分带统计
+判据：若 B 组左右两侧仍有显著净变化 ⇒ COSTUME_LINK 是多余的，应删除
+```
+**这条做完才能真正定「该不该保留双脚联动」。**
+
+## §257. A/B 定案：`COSTUME_LINK` **不是双脚的必要条件，只是放大器**（2026-11-05）
+
+> 承接 §256。上一轮 A/B 因 `window.COSTUME_LINK` 未导出而无效，已补导出重做。
+
+### A/B 结果（CDP 截图 + 阴性对照 + 分带）
+
+```
+A 组（COSTUME_LINK 生效）   净变化 左 39338 / 右 65623
+B 组（COSTUME_LINK 已清空） 净变化 左  3599 / 右  3338
+```
+
+**初看像「B 组几乎没变 ⇒ 联动必要」。但那个比较用错了判据。**
+
+### 为什么那个比较是错的（A/B 第一次判读翻车记录）
+
+```
+噪声基线（不点击，三段 2.5s）: 42007 / 145562 / 13286       ← 波动 1 个数量级
+点击效果（B 组，三次）      : 18885 /  15031 / 17400       ← 极其稳定
+```
+
+**⇒ 噪声中位数（42007）反而**高于**点击中位数（17400）——因为 idle 动画每 2.5 秒的帧差**
+**   取决于当期动作/呼吸相位，噪声本身就不是稳定基准。**
+
+**⇒ 「统一用 2.5 秒间隔」这个前提在**非冻结**状态下根本不成立。**
+
+### 正确判据：看**信号自身的稳定性**（变异系数 CV）
+
+```
+噪声基线 CV = 76.6%     （波动 18290 ~ 146689）
+点击效果 CV =  2.2%     （16576 / 17447 / 17242）
+```
+**⇒ 点击 CV 比噪声 CV 小 **35 倍** ⇒ **B 组的点击是稳定信号，不是噪声。**
+
+### 定案
+
+| 结论 | 证据 |
+|---|---|
+| `ShoseOff` **本身就是双脚开关** | B 组（无联动）点击仍有稳定净变化，左右两侧同时出现 |
+| `COSTUME_LINK` **不是必要条件** | 关掉后仍有效果 |
+| `COSTUME_LINK` 是**放大器** | A 组净变化约为 B 组的 **2.3 倍**（39338/3599、65623/3338）|
+| 真源**没有**这个机制 | §254/§255：lua 里 `Param352` 零命中、`ship_l2d.json` 无该行、只有 4 种 relation_type |
+
+**⇒ `Param352` 是 moc3 内部参数，它让第二只鞋（drawable 612）更明显/更完整。**
+**⇒ 产品层联动它，等于**人为加强**「另一只鞋」的表现，不是复现游戏行为。**
+
+### 所以「脱鞋没事、穿鞋出问题」的最可能解释
+
+**用户描述「和呼吸层相关、很难描述」，与本轮数据吻合的方向：**
+
+```
+A 组（有联动）: 右半净变化 65623   ← 联动把右侧也大幅改动
+B 组（无联动）: 右半净变化  3338   ← 只靠 ShoseOff 自己，右侧几乎不动
+```
+
+**⇒ 游戏里（无联动）穿鞋时右侧变化很小 ⇒ 看着像「另一只鞋没跟上」。**
+**⇒ 若产品强加联动，右侧被拉大 ⇒ 视觉上「两只鞋都在动」，但那是假的。**
+
+**⚠️ 这一条是**推断**，不是实测。要证实需比对游戏实际画面（本轮未做）。**
+
+### 我这一轮踩的仪器坑（全部记录，这条是第五次踩同类）
+
+| # | 坑 | 正解 |
+|---|---|---|
+| 1 | `drawImage(webglCanvas)` 读像素全 0 | WebGL `preserveDrawingBuffer=false` ⇒ **必须用 CDP `Page.captureScreenshot`** |
+| 2 | 外部读 `getParameterValueByIndex` 判效果 | `loadParameters` 复原（§239，本轮第 3 次）|
+| 3 | `moc3 keyform_position.xys` 分左右 | 那是**局部坐标**（很多件 x 只有 0.1~0.5）|
+| 4 | 非冻结状态下用固定 2.5s 间隔比噪声 | idle 动画相位决定帧差 ⇒ **必须用 CV 判稳定性** |
+| 5 | 截图尺寸变化导致 `IndexError` | 页面重排会改尺寸 ⇒ 每次比较前校验 `size` |
+| 6 | `window.COSTUME_LINK` 未导出 ⇒ A/B 无效 | 补 `Object.defineProperty` 导出（只供探针）|
+

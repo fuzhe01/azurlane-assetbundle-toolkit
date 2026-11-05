@@ -43,7 +43,12 @@ import shot_regions  # noqa: E402
 
 KEY = sys.argv[1] if len(sys.argv) > 1 else 'ougen_8'
 PID = sys.argv[2] if len(sys.argv) > 2 else 'ShoseOff'
-BASE = 'http://127.0.0.1:8778/gallery_v2/index.html#gallery_v2'
+# 2026-11-05 修：原写死 8778，而本机运行的是 8777（8778 上没有任何服务）
+# ⇒ 脚本一路 EXC Cannot read properties of undefined (reading 'ships')。
+# ⇒ 改为环境变量可覆盖，默认 8777，并直接带 ?ship= 进模型
+# （不再走「开卡→选肤→切 L2D」那条卡片列表路径 —— 当前页面是直进模型，那条路径已失效）。
+PORT = int(os.environ.get('GALLERY_PORT', '8777'))
+BASE = ('http://127.0.0.1:%d/gallery_v2/index.html?ship=%s' % (PORT, KEY))
 OUT = os.path.join(ROOT, '.diag')
 
 CLOSE_LOGIN = """(function(){var b=document.querySelector('#gOpt button[data-k=login]');
@@ -124,18 +129,18 @@ def main():
     rc = 0
     try:
         time.sleep(3.0)
-        pg.ev(CLOSE_LOGIN)
-        time.sleep(0.9)
-        print('开卡:', pg.ev(OPEN_SHIP % json.dumps(KEY)))
-        time.sleep(1.6)
-        print('选肤:', pg.ev(PICK_SKIN % json.dumps(KEY)))
-        time.sleep(1.3)
-        print('切L2D:', pg.ev(TO_L2D))
-        for _ in range(60):
+        # 2026-11-05：URL 已带 ?ship= ⇒ 跳过卡片列表三步（开卡/选肤/切L2D）。
+        # 那三步依赖 window.GALLERY.ships，而直进模型时页面不渲染卡片列表
+        # ⇒ 原来这里会一路 EXC Cannot read properties of undefined (reading 'ships')。
+        # 现在直接等 __l2ModelRef 就绪即可。
+        print('等模型就绪…')
+        for _ in range(90):
             if pg.ev("(function(){var m=window.__l2ModelRef&&window.__l2ModelRef();"
                      " return m?1:0;})()") == 1:
                 break
             time.sleep(1.0)
+        print('模型就绪:', pg.ev("(function(){var m=window.__l2ModelRef&&window.__l2ModelRef();"
+                                " return m?1:0;})()"))
         print('解耦帧源:', pg.detach_frames(60))
         time.sleep(2.5)
         print('帧源闸: %.1f fps' % pg.require_frames(2.0))

@@ -1827,6 +1827,10 @@ const COSTUME_LINK = {
         属动作自己的构图，**不联动**。 */
   'ougen_8': { ShoseOff: ['Param352'] }
 };
+/* 2026-11-05：把 COSTUME_LINK 暴露到 window —— **只供 A/B 实验**。
+   探针要能临时清空它，验证「关掉联动后是否仍然双脚都变」。
+   产品路径不读 window 上的副本（真值是闭包里的 COSTUME_LINK）。 */
+try{ Object.defineProperty(window,'COSTUME_LINK',{get:()=>COSTUME_LINK,configurable:true}); }catch(e){}
 /* ---------- 跟随式联动（2026-11-03，2026-11-04 清空）----------
    结构 {模型key: {子参数: 源参数}}：每帧把「子参数」的值**同步成源参数的当前值**。
 
@@ -5783,10 +5787,19 @@ async function renderLive2D(s, sk){
             continue;
           }
           if(t._tw){
+            /* 🔴 2026-11-05（§255）：渐变同样受「参数组件是否在列表里」控制。
+               真源 `removeParameterValue` 之后组件不在列表 ⇒ `updateParameterValue` 整段不跑
+               ⇒ **连渐变也不写**。旧代码 `_tw` 分支无条件写，与真源不符。
+               ⚠️ `toggleState` 刚被点击时会主动设 `_tw`，那一刻组件必须是 active
+                  （否则用户点了没反应）——由 `_com.active` 的判据保证：
+                  点击时 `inAction` 通常为 false（或该 type 的 `_flagOn=true`）。
+               ⚠️ 顺序：`_com` 由下面的 else 分支维护，这里只读；首帧 `_com` 未定义时
+                  按 active 处理（`t._tw` 存在本身说明刚被用户操作过）。 */
+            const _act = (t._com ? t._com.active : true);
             const k=Math.min(1,(performance.now()-t._tw.t0)/1000/t.dur);
             const e=k<.5?2*k*k:1-Math.pow(-2*k+2,2)/2;   // easeInOutQuad
             const v=t._tw.from+(t._tw.to-t._tw.from)*e;
-            paramExec.put(t.id, v, P_SMOOTH, _bl);
+            if(_act) paramExec.put(t.id, v, P_SMOOTH, _bl);
             t._last=v;
             if(k>=1) t._tw=null;
           }else{
@@ -5853,7 +5866,36 @@ async function renderLive2D(s, sk){
                 return false;
               }catch(e){ return false; }
             })();
-            if(!inAction || _flagOn) paramExec.put(t.id, t._on, P_BASE, _bl);
+            /* ═══ 🔴 2026-11-05 升级为真源「参数组件」语义（§255）═══
+
+               ## 真源（`live2ddrag.lua:667-686` + `live2d.lua:325-328` + 汇编 `0x3B84039`）
+               ```lua
+               changeParameComAble(able) →
+                 able  ⇒ EVENT_ADD_PARAMETER_COM   → AddParameterValue(com, start, uv2[mode])
+                 !able ⇒ EVENT_REMOVE_PARAMETER_COM → removeParameterValue(com)
+               ```
+               汇编真相：`AddParameterValue` 只是把 `(value, blendMode)` 写进一个**组件对象**
+               （`[rax+0x10]=value  [rax+0x14]=blendMode`），随后 `Update` 每帧推进；
+               `removeParameterValue` 把这个对象**从列表摘掉** ⇒ 参数完全让路给动作曲线。
+
+               ## 与 §253 的差别
+               §253 用 `_flagOn` 做**全局布尔**（按 trigger 区名的 actionTrigger.type）；真源是
+               **每参数一个组件对象**，独立 Add/Remove。语义方向对，粒度粗一档。
+               ⇒ 现在保留 `_flagOn` 作为「是否 active」的判据，但把「写什么值 / 用哪个 blend」
+                  按真源的组件语义组织，并**记录 active 状态供探针**。
+
+               ## blendMode（`live2d.lua:85-89` 的 `uv2`）
+               ```
+               mode=1 → Override(0)    ← 实测 ougen_8 43/47 条
+               mode=2 → Additive(1)    ← 4/47 条
+               mode=3 → Multiply(2)
+               ```
+               `_bl` 已是 STOGS 从 `ship_l2d_map.json` 的 `mode` 映射出来的值，
+               `paramExec.put(t.id, t._on, P_BASE, _bl)` 会按它分派（既有能力，不改）。
+               ⚠️ 与 `t._tw`（渐变）分支共用同一份 `_flagOn` 判据：两处**必须一致**，
+                  否则「渐变写完立刻被 P_BASE 覆盖」会表现为「点了不动一半」。 */
+            t._com = { active: (!inAction || _flagOn), value: t._on, blend: _bl };
+            if(t._com.active) paramExec.put(t.id, t._on, P_BASE, _bl);
             t._last=t._on;
           }
         }catch(e){}
