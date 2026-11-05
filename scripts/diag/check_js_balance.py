@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """检查 gallery_src/index.html 的 <script> 块括号平衡（跳过注释与字符串）。"""
 import re
+import os
 import sys
 
 sys.stdout.reconfigure(encoding='utf-8')
@@ -82,3 +83,53 @@ if blocks:
             break
     print(f'\n最后一块结束时 depth = {depth}  {"✅" if depth == 0 else "❌"}')
     print(f'（块起始行 {start}）')
+
+# ═══ 🔴 2026-11-06（§296）新增：**node --check 真语法检查** ═══
+#
+# ## 为什么必须加（本轮的真实事故）
+# 上面的括号配平**抓不到顶层的裸注释文字**：
+# ```
+# 我把一个 /* … */ 注释块从中间截断，留下：
+#   try{ … }catch(e){}                 ← 代码，合法
+#   为什么不用 dragForAll：…            ← 裸文字，没有 /* 开头
+#   … kind=global）。 */               ← 多余 */
+# 括号配平全绿（{2366/2366} 等），但整个 <script> 块 SyntaxError ⇒ 页面加载即挂。
+# ```
+# §290 也踩过同一个坑（注释被吃掉留裸文字），当时也没加这个检查。
+# ⇒ **配平 ≠ 语法正确**。必须在 JS 层面真解析一次。
+import subprocess as _sub
+import shutil as _shutil
+
+_NODE_CANDS = [
+    _shutil.which('node'),
+    os.path.expanduser(r'~\.dsh\dsh-runtimes\dsh-next-primary-runtime'
+                       r'\dependencies\node\bin\node.exe'),
+    r'C:\Program Files\nodejs\node.exe',
+]
+_node = next((c for c in _NODE_CANDS if c and os.path.isfile(c)), None)
+
+if _node and blocks:
+    _tmpdir = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '.diag')
+    os.makedirs(_tmpdir, exist_ok=True)
+    _bad = []
+    for _bi, (_start, _js) in enumerate(blocks):
+        _p = os.path.join(_tmpdir, f'_chk_blk{_bi}.js')
+        with open(_p, 'w', encoding='utf-8') as _f:
+            _f.write(_js)
+        _r = _sub.run([_node, '--check', _p], capture_output=True, text=True,
+                      encoding='utf-8', errors='replace')
+        if _r.returncode != 0:
+            _tail = ((_r.stderr or '') + (_r.stdout or '')).strip().split('\n')
+            _bad.append((_start, '\n'.join(_tail[:6])))
+    print()
+    if _bad:
+        print('❌ node --check 语法错误（配平能过但真解析失败，页面会加载即挂）:')
+        for _start, _msg in _bad:
+            print(f'  块起始行 {_start}:')
+            for _ln in _msg.split('\n'):
+                print(f'    {_ln[:160]}')
+        sys.exit(1)
+    else:
+        print(f'✅ node --check 全部 {len(blocks)} 个 script 块语法正确')
+else:
+    print('⚠️ 未找到 node ⇒ 跳过真语法检查（**这一步不能省，请修 PATH**）')

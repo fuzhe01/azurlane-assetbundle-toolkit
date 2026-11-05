@@ -21447,3 +21447,145 @@ __l2DragClear()
       部署 6/6；泄漏 0
 ```
 
+## §295. 独立审计抓出 5 个缺陷 + **闸门盲区**（2026-11-06）
+
+> 用户要求「开一个子代理检查自己做过的操作，边做边检查」。子代理审计了最近 8 个提交，
+> 抓出 5 个真缺陷（其中 1 个是我在审计期间**新造**的）。全部已修。
+
+### 一、🔴 最严重：我在修 TDZ 时**又造了一处语法破损**（审计当场叫停）
+
+```js
+// 我插入 __l2RelClearAll 出口时，把下方注释块的 /* 吃掉了：
+try{ window.__l2RelClearAll=(d)=>{ … }; }catch(e){}
+    为什么不用 `dragForAll`：它只索引 `kind==='drag' && param` 的行；   // ← 裸文字
+    ⇒ 用它会漏掉大半（…）。 */                                        // ← 多余 */
+```
+**⇒ 整个 `<script>` 块 `SyntaxError` ⇒ 页面加载即挂、所有探针 `undefined`。**
+
+**⚠️ 而 `check_js_balance.py` 当时报全绿**：`{2366/2366} (6393/6393) [1114/1114] depth=0`。
+**⇒ 括号配平抓不到顶层的裸注释文字 —— 这是闸门的结构性盲区。**
+（§290 也踩过同一个坑：注释被吃掉留裸文字，当时同样报绿。）
+
+**已修法（闸门级）**：`check_js_balance.py` 末尾加 **`node --check` 真语法检查**：
+```
+✅ node --check 全部 5 个 script 块语法正确
+```
+**拦截力实测**：人为把 `/*` 吃掉后立即
+```
+❌ node --check 语法错误（配平能过但真解析失败，页面会加载即挂）
+  块起始行 591: SyntaxError: Unexpected identifier 'draw'
+```
+⇒ 恢复后 exit 0。**这条闸门以后能拦住同类事故。**
+
+### 二、`loadData` 的清联动分支**从来没执行过**（TDZ 静默失败）
+
+```js
+// :6122（修前）
+try{ if(typeof relClearAll==='function') relClearAll(c.draw); _cleared++; }catch(e){}
+// :7653  const relClearAll = …            ← 定义在 1000+ 行之后
+```
+**关键事实（审计逐行确认 + 本轮复验）**：
+```
+`relClearAll` 是 const，6122 与 7653 同在 renderLive2D（1920 起）函数体内，
+且 6043→7610 之间**一处 await 都没有**
+⇒ 执行到 6122 时它处于 TDZ
+⇒ ES 规范：`typeof tdzConst` **抛 ReferenceError**（不是返回 'undefined'，
+   那是对「未声明变量」的行为）
+⇒ 被本行**内层** try{}catch(e){} 吞掉 ⇒ `_cleared++` 永不执行
+```
+**实测证据**：`__l2PersistErr = null`（说明**外层** catch 没抓到 ⇒ 循环**没有**中断，
+只是这一支永远不跑）。**⇒ 审计「从没生效过」成立；「循环全断」不成立。**
+
+**修法**：定义处注册出口 `__l2RelClearAll`，调用点只调出口（§290 同一解法）。
+
+### 三、`_truthStateFor` 的 `e.action` 回退在 7/9 行指向动作名（**§292 的「闭环」是样本外推**）
+
+审计原话 + 本轮复核：
+```
+`listener_data` 且 `param==null` 的行共 **9 行**（产物侧 8 行）
+其中 `action` 真在运行时参数表里的只有 **2 行**（aersasi_3、jinshi_2/touch_drag1）
+其余 7 行（anninvwang_2 / baifeng_2 / guanghui_7 / jinshi_2×2 / suweiaitongmeng_3×2）
+  `action` 与 `state_sets` 的键**全是动作名** ⇒ 都不是参数名
+⇒ 我的回退产出 `pins['touch_drag8']=1` ⇒ paramExec 写不存在参数被丢弃
+⇒ 这 7 行**仍然全链不通**，而 §290/§292 只测了能命中的 2~3 个模型
+```
+**真源（`live2ddrag.lua:147-150`）**：
+```lua
+if slot16 == uv0 then slot20 = slot0.parameterTargetValue + slot18   -- 相对
+elseif slot16 == uv1 then slot20 = slot18                            -- 绝对 end
+slot0:setTargetValue(slot20)      -- 写到**本行自己的参数**
+```
+**⇒ 被写的参数永远是本行 `parameterName`，从来不是 `action`。**
+
+**修法**：`if(!e.param) continue; out[String(e.param)]=v;`（`param` 空 ⇒ 该行无目标参数）。
+**⇒ 交付口径必须改**：真正收益是「`param` 非空的 30 行」，不是「type7 31 行全覆盖」。
+
+### 四、`__l2Rows()` 的 `...r` 展开顺序**与注释相反**（§289 引入的回归）
+
+```js
+ignore_react:!!r.ignore_react,   // 规整成 boolean（在 ...r 之前）
+… 十几个字段 …
+...r,                            // ← 把它盖成原始 0 / undefined
+```
+**注释写的是「先 `...r` 再覆盖」，代码却是「先覆盖再 `...r`」。**
+**实测影响**：含 `ignore_react`/`ignore_action` 的行 **2398 / 2502**
+⇒ 所有依赖 `ignore_react === true` 的探针会看到 `0`/`undefined`。
+
+**修法**：`...r` 移到最前。修后 `irRows=44`（能正确过滤）。
+
+（清理过程中我还多删了 `param/draw/kind/type` 一行、并留下了一段重复的旧段，
+已一并修掉——这本身说明**大段替换是高危操作**。）
+
+### 五、另外两处 TDZ 同族隐患（`audit_tdz_all.py` 系统排查发现）
+
+新工具 `scripts/diag/audit_tdz_all.py`：**按行号判「引用行 < 定义行」**，扫出 6 处，
+其中 2 处是真隐患：
+```
+⚠️ _l2dIgnoreReact @3062 用 `typeof _smoothTw`（const 定义在 6266）
+   ⇒ TDZ 抛错被 `catch(e){return false}` 吞成 false ⇒ 聚合永不认「参数在追目标」
+⚠️ createMotion 补丁 @2893 用 `typeof applyBreathFor`（定义在 2942）
+   ⇒ TDZ 抛错被吞 ⇒ **呼吸层从未被补算**
+```
+**两处都改为定义处注册的 window 出口。**
+
+另外 4 处是**误报**：`bgColors` 是 `function` 声明（会提升）、`ms` 是形参、
+`l2State` 是 `let` 但当前调用时机安全（记为已知隐患）。
+
+### 六、⚠️ 交付口径必须打折（审计总评）
+
+审计逐条抽查 119 条 `port` 后指出：
+```
+· 0 条引用的标识符不存在（这一步做得好）
+· 但 23 条 port 的 `why` 把 `__l2*` **调试/计数出口**当成实现体
+  （getParameter→__l2SmoothDbg(调试出口) / checkResetTriggerTime→__l2ResetTrig(计数器)
+   / setCommonData→__l2GateDbg / loadData→__l2PersistApplied(读计数) …）
+· 9 条靠「同名匹配」计 port，其中 `getParameter` 剥注释后只剩 2 处、
+  都是 `gl.getParameter`（WebGL）/ `__l2getParam` 系，**不是真源那个函数**
+  `step` 的 19 处命中全是 `const step=6` 网格步长常量 ⇒ 明确假阳性
+· `updateCircleDrag` 的 why 自己写着「执行层仍 todo」却标 port
+```
+**⇒ 剔除后真实 `port` 约 95~100 / 188 ≈ 51~53%，不是 62.8%。**
+（62.8% 是把 `skip` 49 条算进分母外的口径选择，不能与 port 混算。）
+
+### 七、另一条重要的方法论批评：**验收脚本几乎全部无条件 return 0**
+
+```
+本轮 8 个 commit 的验收脚本里：
+  · verify_truth_param.py   —— 有真阴性（leakedIntoPins 检查动作名没混进 pins）✅ 唯一做对的
+  · verify_fix_target.py    —— 纯函数 7/7，确实不需要阴性，合理 ✅
+  · 其余 6 个（verify_type7 / _clean / _state_sets_fix / _three_channels /
+    _final_visible / _stopdrag×3）—— 全是「打印期望值 + 无条件 return 0」
+⇒ 它们不是闸门，是「打印给分析师看」
+```
+**⇒ 这是「完成度被系统性高估」的根因：**
+**「port 了一个函数」与「这个机制的链真的通了」被混为一谈。**
+
+### 八、状态
+```
+修复: ① 语法破损（+ 闸门加 node --check）② loadData TDZ ③ e.action 回退
+      ④ __l2Rows 展开顺序 ⑤ 两处 TDZ 隐患
+验证: node --check 5 块全绿（含拦截力实测）
+      WF-16 仅第 6 项既存失败；闸门 15 PASS；部署 6/6；泄漏 0
+⚠️ 覆盖率口径: **真实 port ≈ 51~53%**，此前的 62.8% 需打折（见第六节）
+```
+

@@ -2199,12 +2199,38 @@ async function renderLive2D(s, sk){
              但「`e.param` 为空的那些行」怎么办？—— 它们的参数名在 `action` 字段
              （导出器的 `param_was_action`）。所以回退顺序是：
              `e.param` → `e.action`（仅当 `param_was_action` 为真）→ 跳过。 */
-          let tgt=null;
-          if(e.param) tgt=String(e.param);
-          else if(e.param_was_action && e.action) tgt=String(e.action);
-          else if(e.kind==='type7' && e.action) tgt=String(e.action);
-          if(!tgt) continue;
-          out[tgt]=v;
+          /* ═══ 🔴🔴 2026-11-06 **第三次修正**（§295，审计发现）：目标参数只能是 `e.param` ═══
+             ## 真源（`live2ddrag.lua:147-150`）
+             ```lua
+             if slot16 == uv0 then slot20 = slot0.parameterTargetValue + slot18   -- 相对
+             elseif slot16 == uv1 then slot20 = slot18                            -- 绝对 end
+             slot0:setTargetValue(slot20)        -- 写到 **本行自己的参数**
+             ```
+             **⇒ 被写的参数永远是本行 `parameterName`，从来不是 `action`（那是动作名）。**
+
+             ## 我 §292 的两句 `e.action` 回退错在哪（审计报出 + 本轮复核确认）
+             ```
+             param=null 且带 state_sets 的行: **8 行**
+               aersasi_3 / anninvwang_2 / baifeng_2 / guanghui_7 /
+               jinshi_2 ×2 / suweiaitongmeng_3 ×2
+             这些行的 `action` 与 `state_sets` 的**键**全是动作名
+             （touch_drag8 / touch_idle1 / touch_idle16 …）⇒ 都不是参数名
+             ⇒ 回退会产出 `pins['touch_drag9']=1` ⇒ `paramExec.put` 写不存在的参数被丢弃
+             ⇒ **这 8 行仍然全链不通**，而 §290/§292 的验收只测了能命中的 2~3 个模型
+             ⇒ 「整条链闭环」的结论是**样本外推**（审计原话成立）
+             ```
+             ## 正确做法：`param` 为空 ⇒ 跳过
+             ```
+             真源里 parameterName 为 nil 时 setTargetValue 写不进去，
+             等价于「该行只登记触发条件、不产生任何写入」
+             ⇒ 没有目标参数就没有可写的，`continue` 是**唯一正确**的选择。
+             ⚠️ 注意这与原先的 `if(!ss || !e.param) continue` 表面相同但含义不同：
+                原先还**同时**把 `out` 只写 `e.param` 的写法当成问题；
+                现在只写 `e.param` 本来就是对的，两者只是一致了。
+             ⚠️ **真正的收益仍是 §290 那次**：`ougen_8`/`aersasi_3` 这类
+                `param` 非空、`state_sets` 键是动作名的行（30 行）确实跑通了。 */
+          if(!e.param) continue;
+          out[String(e.param)]=v;
         }
         return Object.keys(out).length? out : null;
       }catch(e){}
@@ -2864,7 +2890,17 @@ async function renderLive2D(s, sk){
          `paramSets[group]` 还是空的、motion 对象也还没有 `_parameterIds`，
          `applyBreathFor` 只能 return（保持现状）⇒ 实测 `breathN` 恒为 0，
          idle9 永远等不到呼吸层。 */
-      try{ if(idleSet.has(group) && typeof applyBreathFor==='function') applyBreathFor(group); }catch(e){}
+      /* ═══ 🔴 2026-11-06 **修 TDZ 静默失败**（§295，系统排查发现）═══
+         ```js
+         if(idleSet.has(group) && typeof applyBreathFor==='function') applyBreathFor(group);  // ← ❌
+         ```
+         `applyBreathFor` 定义在 **:2932**，本行在 **:2893**（同函数更早处）
+         ⇒ 若执行到 2893 时 2932 的 `const` 尚未初始化 ⇒ TDZ ⇒ typeof 抛 ReferenceError
+         ⇒ 被本行 `try{}catch(e){}` 吞掉 ⇒ **呼吸层从未被补算**。
+         ⇒ 改用 window 出口。 */
+      try{
+        if(idleSet.has(group) && typeof window.__l2ApplyBreathRef==='function') window.__l2ApplyBreathRef(group);
+      }catch(e){}
       return m; };
     mm.groups.idle=idleGroup;
     mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }catch(e){}
@@ -2926,6 +2962,10 @@ async function renderLive2D(s, sk){
         im.breath.setParameters(need?BREATH_CFG:[]);
       }catch(e){}
     };
+    /* ★ 2026-11-06（§295）定义处注册出口：`:2893` 的 `createMotion` 补丁要用它补算呼吸层，
+       但那段在**本函数定义之前** ⇒ 直接引用撞 TDZ（`typeof` 抛 ReferenceError 被 catch 吞）。
+       ⇒ 第**六**次 TDZ 同族事故，统一解法。 */
+    try{ window.__l2ApplyBreathRef=applyBreathFor; }catch(e){}
     applyBreathFor(null);
     try{ window.__l2ApplyBreath=applyBreathFor; }catch(e){}
     /* startMotion 必须显式给 index：传 null 会让库取 motion[group][null] → undefined 而静默失败。
@@ -3062,7 +3102,20 @@ async function renderLive2D(s, sk){
         for(const r of rows){
           if(!r || !r.ignore_react || !r.param) continue;
           const p=r.param;
-          if((typeof _smoothTw!=='undefined' && _smoothTw[p]) ||
+          /* ═══ 🔴 2026-11-06 **修 TDZ 静默失败**（§295，`audit_tdz_all.py` 系统排查发现）═══
+             ```js
+             if((typeof _smoothTw!=='undefined' && _smoothTw[p]) || …)   // ← ❌
+             ```
+             `_l2dIgnoreReact` 定义在 **:3062**，而 `_smoothTw` 是 `const`、定义在 **:6266**
+             ⇒ 若本函数在 6266 之前被调用 ⇒ `typeof` 抛 ReferenceError（TDZ 检查在 typeof 之前）
+             ⇒ 被外层 `catch(e){ return false; }` 吞成 **false** ⇒ 聚合永远不认「参数在追目标」。
+             ⇒ 改用 window 出口（在定义处注册），并使用 try 包住（双保险）。 */
+          let _chasing=false;
+          try{
+            const _twMap=(typeof window.__l2SmoothTwRef==='function')? window.__l2SmoothTwRef() : null;
+            if(_twMap && _twMap[p]) _chasing=true;
+          }catch(e){ _chasing=false; }
+          if(_chasing ||
              ((STOGS||[]).some(t=>t.id===p && t._tw)) ||
              ((()=>{ try{ const tws=window.__costumeTweens&&window.__costumeTweens[sk.key];
                        return !!(tws && tws[p]); }catch(e){ return false; } })())) return true;
@@ -6092,8 +6145,29 @@ async function renderLive2D(s, sk){
           if(!isFinite(v)) continue;
           const sv=(typeof c.start_value==='number')? c.start_value : 0;
           if(Math.abs(v-sv)<1e-9){
-            /* ★ 存档 == start_value ⇒ 清联动（真源 else 分支） */
-            try{ if(typeof relClearAll==='function') relClearAll(c.draw); _cleared++; }catch(e){}
+            /* ★ 存档 == start_value ⇒ 清联动（真源 `live2ddrag.lua:1144-1160` 的 else 分支）
+               🔴🔴 2026-11-06 **修 TDZ 静默失败**（§295，审计发现）：
+               ## 原来写的
+               ```js
+               try{ if(typeof relClearAll==='function') relClearAll(c.draw); _cleared++; }catch(e){}
+               ```
+               ## 为什么从没生效
+               本段在 `renderLive2D`（:1920 起）的函数体内，而 `relClearAll`
+               是 `const`、定义在 **:7606** ⇒ 执行到本行时它处于 **TDZ**。
+               **ES 规范：`typeof tdzConst` **抛 ReferenceError**（不是返回 'undefined'，
+               那是对「未声明变量」的行为）** ⇒ 被本行的 `try{}catch(e){}` 吞掉
+               ⇒ `_cleared++` 永远不执行 ⇒ **清联动分支是死的**。
+               实测：`__l2PersistErr` 为 `null`（说明**内层** catch 吞了它，
+               外层没抓到 ⇒ 循环**没有**中断，只是这一支永远不跑）。
+               ⚠️ 这与 §290/§294 是同一族（第**五**次）：函数体引用定义在后面的 const。
+                  区别是这里 `typeof` 把「报错」变成「静默不执行」，最隐蔽。
+               ⇒ 解法同前：**在定义处注册延迟出口，这里只调出口。 */
+            try{
+              if(typeof window.__l2RelClearAll==='function'){
+                window.__l2RelClearAll(c.draw);
+                _cleared++;
+              }
+            }catch(e){}
             continue;
           }
           /* 当前值：立刻写（真源 setParameterValue 的等价） */
@@ -6217,6 +6291,10 @@ async function renderLive2D(s, sk){
        现有 `stateApply` 已有一套 tween（`t._tw` + easeInOutQuad），这里复用同一形状，
        只是不用 STOGS 条目对象，改为按参数名挂在 _smoothTw 上。 */
     const _smoothTw=Object.create(null);          /* 参数名 → {from,to,t0,dur} */
+    /* ★ 2026-11-06（§295）定义处注册出口：`_l2dIgnoreReact`（:3062）要用它判「参数在追目标」，
+       而 `_smoothTw` 定义在这里（6289）⇒ 直接引用会撞 TDZ（`typeof` 抛 ReferenceError）。
+       ⇒ 这是本项目第**六**次 TDZ 同族事故。 */
+    try{ window.__l2SmoothTwRef=()=>_smoothTw; }catch(e){}
     const setParamSmooth=(pid,to,ms)=>{
       const dur=(typeof ms==='number'&&ms>0)?ms/1000:0.1;   /* 默认 100ms */
       let from=to;
@@ -7105,7 +7183,19 @@ async function renderLive2D(s, sk){
       /* 只读出口：该模型的真源行（`KEY2ROWS_CACHE` 是闭包变量，探针拿不到）。
          ⚠️ 只读，不提供写入 —— §237 教训：探针必须有产品入口，但**数据查询**可以单独开。 */
       window.__l2Rows=()=>{ try{ return (KEY2ROWS_CACHE[sk.key]||[]).map(r=>({
-        param:r.param, draw:r.draw, kind:r.kind, type:r.type,
+        /* ═══ 🔴🔴 2026-11-06 **修正展开顺序**（§296，审计发现）═══
+           ## 我 §289 写反了
+           注释写的是「**先 `...r` 再覆盖**那些做类型规整的字段」（7226-7228 行），
+           但代码把 `...r` 放在**最后**（原 7230 行）⇒ **规整版的键全被原始值覆盖**：
+           ```
+           ignore_react:!!r.ignore_react,   ← 规整成 boolean（在 ...r 之前）
+           ...r,                            ← 又把它盖成原始 0 / undefined
+           ```
+           实测影响：含 `ignore_react`/`ignore_action` 的行 **2398 / 2502**
+           ⇒ 所有依赖 `ignore_react === true` 的探针会看到 `0`/`undefined`。
+           ⇒ 现在把 `...r` 移到**最前**：先铺原始全量（保证新字段自动可见），
+             再让下面的规整字段覆盖它（保证探针拿到稳定 boolean/null）。 */
+        ...r,
         action:r.action, action_list:r.action_list,
         revert:r.revert,
         revert_smooth:r.revert_smooth, start_value:r.start_value,
@@ -7141,22 +7231,9 @@ async function renderLive2D(s, sk){
         id:(r.id===undefined)?null:r.id,
         save_parameter:(typeof r.save_parameter==='number')?r.save_parameter:null,
         offset_circle:r.offset_circle||null,
-        /* ★★ 2026-11-05（§289）**根治「出口不全」这类假阴性**：
-           前三次（§276 relation / §287 id / §288 drag_direct）都是同一个形态：
-           **导出器有字段、探针出口没透 ⇒ 探针报「数据缺失」，而数据其实在**。
-           每次都是逐个字段补，补一次漏一次。
-           ⇒ 这里改成**透传全量**：先展开原始行 `...r`，再覆盖上面那些做类型规整的字段。
-              以后导出器新增字段，出口**自动可见**，不用再改这里。
-           ⚠️ 展开顺序必须是「先 ...r 再覆盖」——反过来会让规整版的 `null` 被原值盖掉。
-           ⚠️ 只读出口，不提供写入（§237 的约定不变）。 */
-        ...r,
-        /* 覆盖：类型规整那些（保证探针拿到稳定的 null 而非 undefined） */
-        param:r.param, draw:r.draw, kind:r.kind, type:r.type,
-        revert:r.revert, start_value:r.start_value, range:r.range,
+        /* 新段没有、需在此补齐的两个字段 */
         smooth:(typeof r.smooth==='number')?r.smooth:null,
         revert_smooth:(typeof r.revert_smooth==='number')?r.revert_smooth:null,
-        id:(r.id===undefined)?null:r.id,
-        save_parameter:(typeof r.save_parameter==='number')?r.save_parameter:null,
         relation:r.relation||null, parts_data:r.parts_data||null,
         offset_circle:r.offset_circle||null })); }
         catch(e){ return []; } };
@@ -7616,6 +7693,12 @@ async function renderLive2D(s, sk){
         }
       }catch(e){}
     };
+    /* ★ 2026-11-06（§295）在**定义处**注册延迟出口，供 `loadData`（:6122）使用。
+       为什么：`loadData` 那段在 `renderLive2D` 早期（~6122），而 `relClearAll`
+       定义在这里（7653）⇒ 直接引用撞 **TDZ**，而 `typeof` 守卫会把
+       ReferenceError 变成「静默不执行」（实测 `__l2PersistErr=null` 证明被内层吞掉）。
+       ⇒ 这是本项目第**五**次 TDZ 同族事故，统一解法：定义处注册、调用点只调出口。 */
+    try{ window.__l2RelClearAll=(d)=>{ try{ return relClearAll(d); }catch(e){ return false; } }; }catch(e){}
     /* 按 draw 名取本模型的 relation 行（**不区分 kind**）。
        为什么不用 `dragForAll`：它只索引 `kind==='drag' && param` 的行；
        relation 行 25/52 条 `param` 为空、且多在 `kind==='global'/'action'`
