@@ -18115,3 +18115,132 @@ if(!_isMarkerHot && !cb.nVis){ ...跳过... } else { costumeToggle(cb); return; 
 1✅ 2✅ 3✅ 4✅ / 6❌（既存）⇒ **零新回归**
 ```
 
+## §264. 呼吸层已回退 + 唇印 `state_sets` 机制修复（2026-11-05）
+
+> 用户两条反馈：
+> 1. 「你又修错了，现在呼吸层（臀部特写）又直接卡在其它动作上面，要么修复，要么回退。」
+> 2. 「『动作动画因上一个动作或输入参数不同而有差异』的机制并没有完全应用 ——
+>    角色身上有唇膏心形印，播放某些本应可以看见唇印的动作时，却看不到唇印。」
+
+### 第一部分：已回退（`revert bbf563d`）
+
+上一轮我给 `COSTUME_DEFAULT_ON` 加 `ougen_8: { Param352: 1 }`，把 `Param352` 全局钉成 1。
+**副作用**：`Param352` 是**变体构图参数**（`idle8/idle9` 特写的第二只鞋开关），
+全局钉 1 就让「臀部特写构图」粘到其它动作上 ⇒ **呼吸层卡住**。
+
+```
+回退方式：git revert --no-edit bbf563d
+结果：COSTUME_DEFAULT_ON = {}（恢复原状）
+```
+
+**⇒ 「idle 一只鞋 / idle9 两只鞋」这个差异**仍然存在**（未修）**，
+因为它不是简单开关问题 —— 详见下方「仍未解决」。
+
+### 第二部分：唇印机制 —— 真源 `state_sets` 在动作期间被跳过了
+
+#### 真源数据（`ship_l2d.json` 的 `listener_data.change`）
+```
+KissShow   → {"change": [[2,["touch_idle12"], 7], [2,["touch_idle24"], 0]]}
+ButtHeart1 → {"change": [[2,["touch_idle11"],12], [2,["touch_idle24"], 0]]}
+```
+**⇒ 播 `touch_idle12` 时 `KissShow = 7`（唇印全显）；播 `touch_idle24` 时 = 0（擦除）。**
+
+`KissShow` 只驱动 **1 个件：`655`**（就是唇印）。
+
+#### 数据早已导出，前端也早已接入 —— 但**动作播放期间被跳过**
+
+产物 `ship_l2d_map.json` 里已有 `state_sets: {"touch_idle12": 7, "touch_idle24": 0}`，
+前端 `_truthStateFor(g)` / `captureActionState(g)` 也一直能用。
+
+**真正的闸门在 `stateApply` 第 6005 行（旧代码）：**
+```js
+/* ④ 跨状态量：动作播放期间**不写**（否则压住动作自己的曲线，唇印擦不掉） */
+if(!inAction){
+  const as=(window.__actionStatePinsByModel||{})[sk.key];
+  if(as) for(const k in as) paramExec.put(k, as[k], P_STATE);
+}
+```
+**⇒ `KissShow` 在 `touch_idle12` 播放期间**永远写不进去** ⇒ 用户看不到唇印。**
+
+#### 为什么旧注释的理由站不住
+
+旧注释说「否则压住动作自己的曲线，唇印擦不掉」。
+**但「擦除」本身也是 `state_sets` 表态过的**（`touch_idle24: 0`）——
+只要**按当前动作自己的 `state_sets` 写**，擦除就会正常发生，不需要靠「不写」实现。
+
+#### 真源依据（这就是用户说的「机制没完全应用」）
+
+`live2ddrag.lua:631-665` `updateParameterUpdateFlag`：
+```lua
+type == DRAG_CLICK_ACTION(2)      → _parameterUpdateFlag = true
+type == DRAG_RELATION_IDLE(5)     → 按 remove_com_list 动态
+type ∈ {7,8,10,13,14,15}          → _parameterUpdateFlag = true
+else                              → false
+```
+`KissShow` 的 `actionTrigger.type` 是 **7**（`DRAG_LISTENER_EVENT`）
+⇒ 真源 `_parameterUpdateFlag = true` ⇒ **动作期间必须继续写。**
+
+#### 修法（两处）
+
+**① `play()` 里进入动作时立即应用本动作的 `state_sets`**
+```js
+try{
+  const _ownTruth=_truthStateFor(g);
+  if(_ownTruth){ for(const k in _ownTruth){ actionStatePins[k]=_ownTruth[k]; } }
+}catch(e){}
+```
+（旧实现只在 `_fallbackOnce`（播完回落）和 `captureActionState(lastGroup)`（**上一个**动作）时应用
+⇒ **正在播的那个动作的 `state_sets` 从未应用**）
+
+**② `stateApply` 的 ④ 段改为按真源 `_parameterUpdateFlag`**
+```js
+{
+  const as=(window.__actionStatePinsByModel||{})[sk.key];
+  if(as){
+    const _curGroup=mm.state.currentGroup || '';
+    const _own=_truthStateFor(_curGroup) || {};
+    for(const k in as){
+      if(inAction && !(k in _own)) continue;   // 只有当前动作表态过的才在动作期间写
+      paramExec.put(k, as[k], P_STATE);
+    }
+  }
+}
+```
+**⇒ 只放行「当前动作真源表态过」的那些参数**，其余保持旧行为（动作期间不写）
+⇒ 不会把形态开关（`Param352/494/500` 等）粘住 ⇒ **不会再复现呼吸层卡住的问题**。
+
+#### 验收（`ro_kiss_chain.py`，`commit` 内采样）
+
+```
+动作            commit（commit 内）      唇印件 655 的 op
+touch_idle12    {"KissShow":7}    ✅    655 op = **1**   ✅ 唇印显示
+touch_idle24    {"KissShow":0}    ✅    655 op = **0**   ✅ 唇印擦除
+idle            {"KissShow":0}         655 op = 0
+touch_drag1     null                   655 op = 0
+```
+**⇒ `state_sets` 现在在动作播放期间正确应用，唇印显示/擦除双向都通。**
+
+⚠️ 像素级验收的阴性对照是 131404 / 两动作差异 913 ——
+原因是截图时动作仍在推进（冻结未生效），**帧间噪声淹没了信号**。
+⇒ 本轮以 `commit` 内采样 + `655` 件的 `op` 为准（那是唇印本体，比整屏像素更可靠）。
+
+### 仍未解决（诚实）
+
+**「`idle` 一只鞋 / `idle9` 两只鞋」** —— 已回退，**问题仍在**。
+
+已知事实（上一轮实测，仍然有效）：
+```
+Param352 各姿态初始值：idle/idle2/idle3/idle4/idle5/touch_drag1/… → 0
+                      idle8 / idle9                              → 1
+Param352=0 ⇒ 612（第二只鞋）恒不可见
+```
+**⇒ 但没有简单解法**：全局钉 1 会把特写构图粘住（就是这次的呼吸层事故）。
+**⇒ 需要的是「按姿态区分」，而不是全局开关** —— 这条路尚未找到正确形态，
+不能再用「全局默认档」硬改。
+
+### 回归
+
+```
+1✅ 2✅ 3✅ 4✅ / 6❌（既存）⇒ **零新回归**；闸门 13 PASS / 0 FAIL
+```
+
