@@ -19024,3 +19024,98 @@ wuzang_3/TouchDrag11   action=[touch_drag11,touch_drag12]
 机制层覆盖率 22.9%（48/210）
 ```
 
+## §273. `type=10` 的 `trigger_rate`：**不是概率**，是待机播放进度阈值（2026-11-05）
+
+> 子代理发现 + 主代理核实：`trigger_rate` 被当成概率用，全库 18 行表现异常。
+
+### 旧实现（错）
+
+```js
+// 10 = 概率播：trigger_rate 是概率阈值        ← 这句注释本身就是错的
+if(t===10){
+  const rate=am.trigger_rate;
+  if(Math.random()<rate && play(am.action)) ...
+}
+```
+
+### 实测 `trigger_rate` 的实际取值（全库 18 行 `type=10`）
+
+```
+0.95 × 7    0.85 × 4    0.96 × 4    0.9 × 2    None × 1
+样例:
+  ankeleiqi_4/TouchIdle6    action=touch_idle16  trigger_name=idle  idx=6  rate=0.85
+  baifeng_2/TouchDrag13     action=touch_drag9   trigger_name=idle  idx=9  rate=0.95
+  lafeier_2/TouchIdle7      action=touch_idle7   trigger_name=idle  idx=6  rate=0.85
+  meikelunbao_2/TouchIdle35 action=touch_idle35  trigger_name=idle  idx=17 rate=0.95
+```
+
+**⇒ 这些 0~1 之间的小数被当成「点一下有 85%~96% 概率播」**
+**⇒ 用户可见表现：本该稳定的待机自动互动变成随机。**
+
+### 真源（`live2ddrag.lua:1137-1174` `DRAG_ANIMATION_PLAY` 分支）
+
+```lua
+elseif slot1 == Live2DPainting.DRAG_ANIMATION_PLAY then
+    slot5 = slot0.actionTrigger.trigger_name                  -- "idle"
+    if … trigger_index and … > 0 then slot5 = slot5 .. trigger_index end   -- "idle7"
+    if slot0.stateInfo:IsName(slot5)
+       and slot0.l2dIdleIndex == slot0.actionTrigger.trigger_index then
+         …
+         if slot6 and slot0.actionTrigger.trigger_rate <= slot0.normalTime
+            and not slot0.animationPlayApply then
+             onEventCallback(EVENT_ACTION_APPLY)       -- ★ 播到该进度才自动触发
+             setTriggerActionFlag(false)
+             slot0.animationPlayApply = true           -- ★ 防重入：本次播放只触发一次
+         end
+         return
+```
+
+`normalTime` 来自 `updateStepData:624-630`（Unity Animator 的 `stateInfo.normalizedTime`）。
+
+### 三个条件与
+
+```
+① 当前在播的组名 == `trigger_name .. trigger_index`（如 "idle" + 7 = "idle7"）
+② 当前待机序号 == `trigger_index`
+③ **该动作的归一化播放进度 >= `trigger_rate`**
+④ `animationPlayApply` 为假（本次播放只触发一次）
+```
+
+### 修法（等价映射，没有 Unity Animator）
+
+```
+normalTime ≈ motion.currentTime / motion.duration   （当前循环内归一化）
+当前组      = motionManager.state.currentGroup
+```
+```js
+let _tn=String(am.trigger_name||'');
+if(_ti>0) _tn=_tn+_ti;
+if(_cg!==_tn) return false;                      // ① 不在目标组 ⇒ 不触发
+const _nt=(_d>0)? Math.min(1,_t/_d) : 0;         // ③ 进度
+if(window.__l2AnimApplied===_key) return false;  // ④ 防重入
+if(_nt>=_rate && play(am.action)){ window.__l2AnimApplied=_key; ... }
+```
+
+**⚠️ 失真点（记档）**：Unity 的 `normalizedTime` 对 loop 动作**累积总时长**
+（`1.0`/`2.0`/`3.0`…，`normalizedTime % 1` 才是圈内进度），vendor 的 `currentTime/duration`
+每圈归零。对 `>= 0.85` 这种阈值两者**等价**（第一次到达该进度时都命中）；
+且 `animationPlayApply` 本就让它每次播放只触发一次 ⇒ **无实际影响**。
+
+**⚠️ 画廊独有机制不受影响**：动作选择栏手动切动作时本条不参与（它只判「进度」）。
+
+### 另一条被纠正的二手结论
+
+> 「9 行 `type=14` 不 stopDrag」
+
+**数字对、归属错**（已在 §272 详细记档）：`type==14` 全库 **0 行**；
+那 9 行是 **`type=15`**（`DRAG_GAME_XIAQI` 小游戏），且 `kind=typed` ⇒ 被
+`if(r.kind!=='action') continue` 过滤 ⇒ **压根不进 `ACTION_MAP`** ⇒ 点了没有任何路径
+（这是「点了没反应」的**第三类**成因）。画廊无宿主演小游戏 ⇒ **记缺口不 port**。
+
+### 回归
+
+```
+1✅ 2✅ 3✅ 4✅ 7✅ 8✅ / 6❌（既存）⇒ **零新回归**
+机制层覆盖率 **23.8%**（50/210）
+```
+

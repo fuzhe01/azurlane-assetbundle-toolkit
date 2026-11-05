@@ -202,8 +202,8 @@
     "why": "真源有、JS 无 ⇒ 待 port"
    },
    "setTriggerActionFlag": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "port",
+    "why": "JS 已有同名实现"
    },
    "startDrag": {
     "status": "port",
@@ -262,8 +262,8 @@
     "why": "JS 已有同名实现"
    },
    "updateStepData": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "port",
+    "why": "JS 已有同名实现"
    },
    "updateTrigger": {
     "status": "port",
@@ -1012,8 +1012,8 @@
   ]
  },
  "stats": {
-  "port": 48,
-  "todo": 162,
+  "port": 50,
+  "todo": 160,
   "skip": 27
  }
 }

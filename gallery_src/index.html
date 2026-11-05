@@ -5989,13 +5989,84 @@ async function renderLive2D(s, sk){
           }
         }catch(e){ say('type=13 判定异常: '+String(e).slice(0,50)); return false; }
       }
-      // 10 = 概率播：trigger_rate 是概率阈值
+      /* ═══ 🔴 2026-11-05 修：`type=10` 的 `trigger_rate` **不是概率**，是待机播放进度阈值 ═══
+
+         ## 旧实现（错）
+         ```js
+         // 10 = 概率播：trigger_rate 是概率阈值        ← 这句注释本身就是错的
+         const rate=am.trigger_rate;
+         if(Math.random()<rate && play(am.action)) ...
+         ```
+         ⇒ `trigger_rate` 的实际值（全库 18 行：`0.85`×4 / `0.95`×7 / `0.9`×2 / `0.96`×4）
+            被当成「点一下有 85%~96% 概率播」
+            ⇒ 用户可见表现是「**本该稳定的待机自动互动变成随机**」。
+
+         ## 真源（`live2ddrag.lua:1137-1174`，`DRAG_ANIMATION_PLAY` 分支）
+         ```lua
+         elseif slot1 == Live2DPainting.DRAG_ANIMATION_PLAY then
+             slot5 = slot0.actionTrigger.trigger_name                  -- "idle"
+             if … trigger_index and … > 0 then slot5 = slot5 .. trigger_index end   -- "idle7"
+             if slot0.stateInfo:IsName(slot5)
+                and slot0.l2dIdleIndex == slot0.actionTrigger.trigger_index then
+                 …
+                 if slot6 and slot0.actionTrigger.trigger_rate <= slot0.normalTime
+                    and not slot0.animationPlayApply then
+                     onEventCallback(EVENT_ACTION_APPLY)       -- ★ 播到该进度才自动触发
+                     setTriggerActionFlag(false)
+                     slot0.animationPlayApply = true           -- ★ 防重入：本次播放只触发一次
+                 end
+                 return
+         ```
+         `normalTime` 来自 `updateStepData:624-630`（Unity Animator 的 `stateInfo.normalizedTime`）。
+
+         ## 三个条件与
+         ```
+         ① 当前在播的组名 == `trigger_name .. trigger_index`（如 "idle" + 7 = "idle7"）
+         ② 当前待机序号 == `trigger_index`
+         ③ **该动作的归一化播放进度 >= `trigger_rate`**
+         ④ `animationPlayApply` 为假（本次播放只触发一次）
+         ```
+
+         ## 我们的等价映射（没有 Unity Animator，用 vendor 的 motion 对象）
+         ```
+         normalTime ≈ motion.currentTime / motion.duration   （当前循环内归一化）
+         当前组      = motionManager.state.currentGroup
+         ```
+         ⚠️ **失真点（记档）**：Unity 的 `normalizedTime` 对 loop 动作**累积总时长**
+            （`1.0`/`2.0`/`3.0`…，`normalizedTime % 1` 才是圈内进度），
+            vendor 的 `currentTime/duration` 每圈归零。对 `>= 0.85` 这种阈值两者**等价**
+            （第一次到达该进度时都命中）；且 `animationPlayApply` 本就让它每次播放只触发一次
+            ⇒ **无实际影响**。
+         ⚠️ 画廊独有机制不受影响：动作选择栏手动切动作时本条不参与（它只判「进度」）。 */
       if(t===10){
-        const rate=(typeof am.trigger_rate==='number')?am.trigger_rate:1;
-        if(Math.random()<rate && am.action && play(am.action)){
-          sel.value=am.action; say(am.action+'（概率 '+(rate*100).toFixed(0)+'%）'); return true;
-        }
-        return false;
+        try{
+          const _im=(window.__l2ModelRef&&window.__l2ModelRef())||null;
+          const _mm=_im&&_im.internalModel&&_im.internalModel.motionManager;
+          if(!_mm) return false;
+          const _cg=String((_mm.state&&_mm.state.currentGroup)||'');
+          /* ① 目标组名 = trigger_name .. trigger_index（真源 `:1141-1143`） */
+          let _tn=String(am.trigger_name||'');
+          const _ti=(typeof am.trigger_index==='number')?am.trigger_index:null;
+          if(_ti && _ti>0) _tn=_tn+_ti;
+          /* 不在目标待机组 ⇒ 本帧不触发（真源 `stateInfo:IsName` 不成立就 return） */
+          if(_cg!==_tn) return false;
+          /* ③ 归一化播放进度 */
+          const _mo=(_mm._motions&&_mm._motions[0]&&_mm._motions[0]._motion)||null;
+          const _t=+((_mo&&_mo._currentTime)||0);
+          const _d=+((_mo&&_mo._duration)||0);
+          const _nt=(_d>0)? Math.min(1, _t/_d) : 0;
+          const _rate=(typeof am.trigger_rate==='number')?am.trigger_rate:1;
+          /* ④ 防重入（真源 `animationPlayApply`）：同一组 + 同一目标动作只触发一次 */
+          const _key=_cg+'|'+String(am.action||'');
+          if(window.__l2AnimApplied===_key) return false;
+          if(_nt>=_rate && am.action && play(am.action)){
+            window.__l2AnimApplied=_key;
+            sel.value=am.action;
+            say(am.action+'（type=10 进度 '+(100*_nt).toFixed(0)+'% ≥ '+(100*_rate).toFixed(0)+'%）');
+            return true;
+          }
+          return false;
+        }catch(e){ return false; }
       }
       // 其余（含 2 = 点击播动作）：有 action 就播
       if(am.action && play(am.action)){
