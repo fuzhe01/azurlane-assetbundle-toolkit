@@ -20428,3 +20428,127 @@ core2.saveParameters=function(){
    「改完之后再触发一次会重建该状态的流程，看是否保持」。**
    本例就是「点完之后再切一次待机」。
 
+## §286. P0 两个机制：`saveData` 写盘时机 + `loadData` 数据源（2026-11-05）
+
+> 覆盖率 60.4% → **61.5%**（115/187），真缺口 **17 → 15**。
+> 子代理的实测数据：`saveData` 影响 161 行/50 模型，`loadData` 本页**漏覆盖 983 行/81 模型**。
+
+### 一、`saveData`：写盘从「每帧」改回「松手一次」
+
+#### 真源（`live2ddrag.lua:1442-1458`）
+```lua
+saveData = function(slot0)
+    if slot0.revert == -1 and slot0.saveParameterFlag then
+        Live2dConst.SaveDragData(id, skinId, shipId, slot0.parameterTargetValue)   -- ③
+    end
+    if slot0.actionTrigger.type == DRAG_CLICK_MANY then
+        Live2dConst.SetDragActionIndex(id, skinId, shipId, slot0.actionListIndex)  -- ④
+    end
+    if slot0._relationFlag then
+        Live2dConst.SetRelationData(id, skinId, shipId, slot0:getRelationSaveData()) -- ⑤
+    end
+end
+```
+调用时机**只有三个**（`saveLive2dData` 的调用者）+ `stopDrag` 里的一次单行调用。
+
+#### 本页原来错在哪
+写盘写在 **`onMove` 的拖动循环里**：
+```js
+for(const c of ...){
+  core.setParameterValueById(c.param, vOut);
+  localStorage.setItem(_dn, String(vOut));   // ← 每帧一次
+  core.update();
+}
+```
+**后果**：
+```
+· 一次拖动 = 几十~上百次同步 IO
+· setItem 抛异常（配额满）会把同一 try 里的 core.update() 一起吞掉
+· 语义也错：真源存「松手后的最终值」，中途值不该落盘
+```
+
+#### 修法
+```
+① 循环内**彻底移除** setItem（只留 core.update）
+② 新增 `_saveDragTargets(cfg)`，挂在 `onUp` 的 `if(dragDown)` 分支
+   —— 顺序必须是 **先 saveDragTargets、再 l2dRevertStart**
+      （真源 `stopDrag` 同序：saveData → setParameterRevert；回弹会改目标值）
+③ 补齐真源的后两支：type=6 的 action_index、relation 的 drag_x/drag_y
+```
+
+### 二、`loadData`：数据源从 161 行扩到「全部行」
+
+#### 本页原来错在哪（**这是影响面最大的一处**）
+```js
+const _rows=(DRAG_MAP&&DRAG_MAP[sk.key])||{};   // ← 只有 kind==='drag' 的行
+```
+`DRAG_MAP` 的构建（`:1678`）明确写着 `if(r.kind!=='drag' …) continue;`
+⇒ **只含 161 行 / 50 模型**。
+而真源 `loadData` 作用在 `slot0.drags`（**全部** drag 对象），覆盖 **1144 行 / 92 模型**
+⇒ **本页漏覆盖 983 行 / 81 模型**。
+
+**第二个错**：只做了 `setParameterValueById`（当前值），缺两件事：
+```lua
+-- 真源 live2ddrag.lua:1144-1160
+if revert == -1 then
+    v = GetDragData(id, skinId, shipId)
+    if v ~= startValue then
+        setTargetValue(v)        -- ★ 目标值（决定后续追踪/联动起点）
+        setParameterValue(v)     -- ★ 当前值
+    else
+        clearRelationValue()     -- ★ 存档 == start ⇒ 清联动
+    end
+end
+```
+
+#### 修法
+```
+① 数据源 → `KEY2ROWS_CACHE[sk.key]`（全部行，与 `__l2Rows` 出口同源）
+② 补 target：**不能直接引用 `paramExec`**（它是 `const`，定义在本段**之后** ⇒ TDZ，
+   本页在 `:3853-3856` 已记过同一坑）⇒ 登记 `window.__l2PendingTargets[sk.key]`，
+   由 `stateApply` 首帧消费（`P_STATE` 档位，不会压过装扮 pin）
+③ 补 else 分支：存档 == start_value ⇒ `relClearAll(c.draw)`
+④ 补 `loadL2dFinal` 等价：置 `window.__l2LoadStep=true`（delay 联动首轮放行标记）
+```
+
+### 三、验收（`verify_savedata_full.py`，**完整路径**）
+
+```
+① 落盘: ok=true, count=**1**                    ← 一次，不是每帧
+   键: l2d_drag_touch_drag2_qiershazhi_2_qiershazhi_target = 0.3700
+③ 重进读回: applied=2, pending=2, done=1,
+            dragKeys=1, loadStep=true            ← 读回生效、数据源已换
+```
+
+**`applied=2 / pending=2` 就是「数据源已换成全部行」的直接证据**——
+旧版只查 `DRAG_MAP`（161 行）不会读到这个值。
+
+### 四、验收过程中一个值得记的坑：**取屏幕点连挂 4 条路径**
+
+为了做「真实 pointer 拖动」，我试了 4 种取点方式，全部失败：
+```
+① __L2_SCREENOF(draw)        → null（走 localHit，该区 artmesh 当帧不可见）
+② __L2_HITINFO() 顶层 cx/cy  → 字段在 `canvas` 子对象里，读错层级
+③ HITINFO canvas 直接当屏幕  → x=-133（那是 **V 顶点坐标**，不是 stage/client）
+④ HITINFO canvas + V→client  → 换算后落在画布外，被边界检查拦掉
+```
+**而 `__L2_HITLIVE()` 明明报 `TouchDrag6/7/10` 可点** ——
+`HITLIVE` 走 `geomOf()+visOf()`，`SCREENOF` 走 `localHit`，**两者对同一区可以不一致**。
+
+**⇒ 最终改用「产品出口直调」验落盘语义**：`__l2SaveDragTargets` 就是 `onUp` 里调的
+那一个函数，同一段代码，不是绕过被测逻辑。
+
+**教训**：`geomOf` 返回的是 **V 坐标（中心原点 / y 向上）**，
+要经 `((Vx+cux/2)*ppu, (cuy/2-Vy)*ppu)` → `toGlobal` → `+rect.left/top` 才是 client 点。
+口径写在 `interact_verify.py:157`，别自己推。
+
+### 五、仍未解决（需导出器配合，记为 P0 前置）
+```
+· 产物里 **`id` 字段 0/2502 行** ⇒ 存档键退化用 `param`
+  ⇒ 同模型同 param 的多行**共用一键**（实测 8 组/2 模型：aijier_3 2 组、qiershazhi_2 6 组）
+· 产物里 **`save_parameter` 0/2502 行** ⇒ `c.save_parameter!==-1` 恒真
+  ⇒ 真源明确禁止保存的 5 行（10213433/34/35/13447/13448）会被错误落盘
+· `offset_circle` 0 行（真源 1 行，bisimai_4/TouchDrag6）
+```
+**这三个都要改 `build_ship_l2d_map.py` 的导出，属产物变更 ⇒ 走 WF-15 样本重跑 + 对照零回退，不能直接全量。**
+

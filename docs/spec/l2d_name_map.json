@@ -395,10 +395,10 @@
   "kind": "todo"
  },
  "loadData": {
-  "impl": null,
-  "why": "**未实现（映射退回）**：本页 `getItem` 是通用读存储，未有独立的 loadData 语义（见 loadLive2dData 仍为 todo）",
+  "impl": "__l2PersistApplied",
+  "why": "本轮真实现（§286）：数据源 DRAG_MAP(161行) -> KEY2ROWS_CACHE(全部行)，补 setTargetValue(pending) 与存档==start 清联动；实测 applied=2/pending=2/done=1",
   "verified": true,
-  "kind": "todo"
+  "hits": 1
  },
  "onDrag": {
   "impl": "onMove",
@@ -431,10 +431,10 @@
   "hits": 2
  },
  "saveData": {
-  "impl": null,
-  "why": "**未实现（映射退回）**：本页 `setItem` 是通用写存储，未有独立的 saveData 语义",
+  "impl": "__l2SaveDragTargets",
+  "why": "本轮真实现（§286）：写盘从 onMove 每帧改到 onUp 一次，补 type6/relation 两支；实测 count=1",
   "verified": true,
-  "kind": "todo"
+  "hits": 1
  },
  "setAbleWithFlag": {
   "impl": "_trigLock",

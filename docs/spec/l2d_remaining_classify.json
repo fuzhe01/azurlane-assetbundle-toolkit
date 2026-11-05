@@ -186,14 +186,6 @@
   },
   {
    "file": "live2ddrag.lua",
-   "fn": "loadData"
-  },
-  {
-   "file": "live2ddrag.lua",
-   "fn": "saveData"
-  },
-  {
-   "file": "live2ddrag.lua",
    "fn": "setParameterValue"
   },
   {

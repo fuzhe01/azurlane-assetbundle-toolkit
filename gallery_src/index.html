@@ -5757,26 +5757,69 @@ async function renderLive2D(s, sk){
     try{
       const l2dCore=(mdl&&mdl.internalModel)?mdl.internalModel.coreModel:null;
       if(l2dCore){
-        const _rows=(DRAG_MAP&&DRAG_MAP[sk.key])||{};
+        /* 🔴🔴 2026-11-05 **数据源修正**（子代理实测取证，§286）
+           ## 原来错在哪
+           ```js
+           const _rows=(DRAG_MAP&&DRAG_MAP[sk.key])||{};   // ← 只有 kind==='drag' 的行！
+           ```
+           而 `DRAG_MAP` 的构建（`:1678`）明确写着 `if(r.kind!=='drag' …) continue;`
+           ⇒ **只含 161 行 / 50 模型**。
+           真源 `loadData` 作用在 `slot0.drags`（**全部** drag 对象），覆盖 **1144 行 / 92 模型**
+           ⇒ 本页漏覆盖 **983 行 / 81 模型**。
+           ⇒ 正确数据源是 `KEY2ROWS_CACHE[sk.key]`（全部行），与 `__l2Rows` 出口同源。
+
+           ## 第二个错：只有 `setParameterValueById`，没有 target
+           真源 `live2ddrag.lua:1144-1160` 的 `loadData` 干两件事：
+           ```
+           if revert == -1 then
+               v = Live2dConst.GetDragData(id, skinId, shipId)
+               if v != startValue then
+                   setTargetValue(v)        -- ★ 目标值（决定后续追踪/联动起点）
+                   setParameterValue(v)     -- ★ 当前值（立刻生效，不等 smooth）
+               else
+                   clearRelationValue()     -- ★ 存档等于 start 时**清联动**
+               end
+           end
+           ```
+           本页只做了「当前值」那一半，**缺 target**（会影响 delayed/relation 的起点）
+           和「存档==start ⇒ 清联动」那一支。
+
+           ⚠️ `setTargetValue` 的等价物在本页是 `paramExec.put`，而 `paramExec` 定义在
+             本段**之后**（`const` 在 6519 附近）⇒ 直接引用会撞 TDZ。
+             本页已有先例处理法（`:3853-3856` 记过同一坑）：**落到 pending，由 `stateApply`
+             首帧消费**。⇒ 这里只登记 `_l2PendingTargets`，`stateApply` 里再真正写。 */
+        const _allRows=(KEY2ROWS_CACHE&&KEY2ROWS_CACHE[sk.key])||[];
         const _skid=String(sk.key), _shid=String(s? s.id : '');
-        let _applied=0;
-        for(const k in _rows){
-          const c=_rows[k];
-          if(!c || c.revert!==-1 || c.save_parameter===-1) continue;
-          if(!c.param) continue;
+        let _applied=0, _pend=0, _cleared=0;
+        try{ window.__l2PendingTargets=window.__l2PendingTargets||{}; }catch(e){}
+        const _pendMap=(window.__l2PendingTargets&&window.__l2PendingTargets[sk.key])||
+                       (window.__l2PendingTargets[sk.key]=Object.create(null));
+        for(const c of _allRows){
+          if(!c || !c.param) continue;
+          if(c.revert!==-1) continue;                 /* 真源前置：只对「松手不回弹」的行 */
+          if(c.save_parameter===-1) continue;         /* 真源 `saveParameterFlag` */
           const dn='l2d_drag_'+String(c.id||c.param)+'_'+_skid+'_'+_shid+'_target';
           let raw=null;
           try{ raw=localStorage.getItem(dn); }catch(e){}
-          if(raw===null) continue;
+          if(raw===null) continue;                    /* 没存过 ⇒ 真源 GetDragData 返回 nil */
           const v=parseFloat(raw);
           if(!isFinite(v)) continue;
-          try{
-            l2dCore.setParameterValueById(c.param, v);
-            _applied++;
-          }catch(e){}
+          const sv=(typeof c.start_value==='number')? c.start_value : 0;
+          if(Math.abs(v-sv)<1e-9){
+            /* ★ 存档 == start_value ⇒ 清联动（真源 else 分支） */
+            try{ if(typeof relClearAll==='function') relClearAll(c.draw); _cleared++; }catch(e){}
+            continue;
+          }
+          /* 当前值：立刻写（真源 setParameterValue 的等价） */
+          try{ l2dCore.setParameterValueById(c.param, v); _applied++; }catch(e){}
+          /* 目标值：登记 pending，由 stateApply 首帧消费（避开 paramExec 的 TDZ） */
+          _pendMap[c.param]=v; _pend++;
         }
         try{ window.__l2PersistApplied=()=>_applied; }catch(e){}
-        if(_applied>0){
+        try{ window.__l2PersistPending=()=>_pend; }catch(e){}
+        /* 读回的延迟联动（type=104）需要「首轮立刻生效」标记（真源 `loadL2dFinal`） */
+        try{ window.__l2LoadStep=true; }catch(e){}
+        if(_applied>0 || _cleared>0){
           try{ l2dCore.update(); }catch(e){}
         }
       }
@@ -6554,6 +6597,92 @@ async function renderLive2D(s, sk){
           回弹**目标恒为 `startValue`**（`setTargetValue(slot0.startValue)`）。
        ⚠️ 写入走 `__l2RevertTween` + `paramExec` 的 `P_REVERT(25)`，不直接 `setParameterValueById`
           —— 这样面板/装扮的高优先级写入能压过回弹。 */
+    /* ═══ 🔴 2026-11-05 port 真源 `saveData` / `clearData` 的落盘侧 ═══
+
+       ## 真源（`live2ddrag.lua:1442-1458`）
+       ```lua
+       saveData = function(slot0)
+           slot1 = slot0.id                          -- ★ 用行 id 作键
+           slot2 = slot0.live2dData.skinId
+           slot3 = slot0.live2dData.ship.id
+           if slot0.revert == -1 and slot0.saveParameterFlag then
+               Live2dConst.SaveDragData(slot1, slot2, slot3, slot0.parameterTargetValue)   -- ③
+           end
+           if slot0.actionTrigger.type == DRAG_CLICK_MANY then
+               Live2dConst.SetDragActionIndex(slot1, slot2, slot3, slot0.actionListIndex)  -- ④
+           end
+           if slot0._relationFlag then
+               Live2dConst.SetRelationData(slot1, slot2, slot3, slot0:getRelationSaveData()) -- ⑤
+           end
+       end
+       ```
+       **调用时机只有三个**（`saveLive2dData` 的调用者）：
+       ```
+       收面板/停用（live2d.lua:840）      ↔ 本页 `_fallbackOnce` 尾部
+       applyActiveData 尾（:1188）        ↔ 本页 play() 的 idle_change 段
+       Dispose（:1369）                   ↔ 本页 my.off()
+       另外 `stopDrag` 里也会调一次单行的 saveData
+       ```
+       ⇒ **不是每帧**。本页原来写在 `onMove` 循环里（§286 修正）。
+
+       ## 本页等价（三条）
+       ```
+       ③ drag target   → localStorage `l2d_drag_<id或param>_<sk.key>_<shipId>_target`
+                          ⚠️ 真源用 `id`，但产物里 `id` 字段**从未导出**（0/2502 行）
+                             ⇒ 退化用 `param` ⇒ 同模型同 param 的多行**共用一键**
+                             （实测 8 组 / 2 模型：aijier_3 2 组、qiershazhi_2 6 组）
+                             这是已知偏差，修它需要导出器补 `id`（P0 前置，见 §288 待办）
+       ④ action_index  → 本页 `clickChainIndex` 的游标（type=6 且 action_list 非空，实测仅 3 行有效）
+       ⑤ relation xy   → `l2d_relation_<draw>_<param>_<sk.key>_<shipId>_drag_x/y`
+                          ⚠️ 真源用行 id；本页带 `param` 防重 draw 覆盖（实测 wuzang_3 等有重 draw）
+       ```
+       ## ⚠️ `save_parameter` 现在是恒真
+       产物里没有 `save_parameter` 键（0/2502）⇒ `c.save_parameter!==-1` **恒成立**
+       ⇒ 真源明确禁止保存的 **5 行**（`10213433/34/35/13447/13448`，全 `ship_skin_id=102134`）
+         会被错误落盘。修它同样要导出器补字段。
+       **本页当前用「同样的判据写法」保持与真源同构** —— 等导出器补上字段即自动正确。 */
+    const _saveDragTargets=(cfg)=>{
+      try{
+        if(!cfg || !cfg.param) return false;
+        /* ③ 目标值：只对「松手不回弹 + 允许保存」的行 */
+        if((cfg.revert===-1) && (cfg.save_parameter!==-1)){
+          const p=cfg.param;
+          let v=null;
+          try{
+            /* 取「松手那一刻」的值：drag 路径写的是目标值，从 paramExec 的帧内快照读不到
+               （commit 已清空）⇒ 直接从 core 读当前值（它就是本帧写进去的目标值） */
+            const i=core.getParameterIndex(p);
+            if(i>=0) v=core.getParameterValueByIndex(i);
+          }catch(e){}
+          if(v===null || !isFinite(v)) v=(typeof cfg.start_value==='number')?cfg.start_value:null;
+          if(v!==null && isFinite(v)){
+            const dn='l2d_drag_'+String(cfg.id||p)+'_'+String(sk.key)+'_'+String(s? s.id : '')+'_target';
+            try{ localStorage.setItem(dn, String(+v)); }catch(e){}
+          }
+        }
+        /* ④ type=6（DRAG_CLICK_MANY）的档位游标 */
+        if(cfg.at && cfg.at.type===6){
+          const idx=(typeof clickChainIndex!=='undefined' && clickChainIndex &&
+                     typeof clickChainIndex==='object')? (clickChainIndex[String(cfg.draw||'').toLowerCase()]||0) : null;
+          if(idx!==null){
+            const an='l2d_drag_'+String(cfg.id||cfg.param)+'_'+String(sk.key)+'_'+String(s? s.id : '')+'_action_index';
+            try{ localStorage.setItem(an, String(idx)); }catch(e){}
+          }
+        }
+        /* ⑤ relation xy（只对真有 relation.xy 的行） */
+        if(cfg.relation && cfg.relation.xy){
+          const st=(typeof _relStateOf==='function')?(function(){ try{ return _relStateOf(cfg); }catch(e){ return null; } })():null;
+          if(st && isFinite(st.tgtX) && isFinite(st.tgtY)){
+            const base='l2d_relation_'+String(cfg.draw||'')+'_'+String(cfg.param||'')+'_'+
+                       String(sk.key)+'_'+String(s? s.id : '')+'_drag_';
+            try{ localStorage.setItem(base+'x', String(+st.tgtX)); }catch(e){}
+            try{ localStorage.setItem(base+'y', String(+st.tgtY)); }catch(e){}
+          }
+        }
+        return true;
+      }catch(e){ return false; }
+    };
+    try{ window.__l2SaveDragTargets=_saveDragTargets; }catch(e){}
     const l2dRevertStart=(cfg)=>{
       try{
         const pid=String(cfg.id||cfg.param);
@@ -7167,6 +7296,26 @@ async function renderLive2D(s, sk){
           }else{ _wdvPending=null; }                /* 已经切走了，作废 */
         }catch(e){ _wdvPending=null; }
       }
+      /* ═══ 🔴 2026-11-05 消费 `loadData` 登记的 pending target（§286）═══
+         `loadData` 段（模型就绪时跑一次）不能直接引用 `paramExec`（`const` 定义在更后面 ⇒ TDZ），
+         所以把「读回的目标值」登记进 `window.__l2PendingTargets[sk.key]`，在这里真正写入。
+         **只写一次**（写完即删），用 `P_STATE` —— 与真源 `setTargetValue` 的语义档位一致，
+         且不会压过装扮 pin（`P_COSTUME=40`）。
+         ⚠️ 真源 `setTargetValue` 同时把 `parameterStartValue` 置为旧目标、`parameterSmooth=0`
+            （`live2ddrag.lua:573-577`）—— 本页无 per-row 追踪状态，一次写即等价。 */
+      try{
+        const _pt=window.__l2PendingTargets&&window.__l2PendingTargets[sk.key];
+        if(_pt){
+          let _n=0;
+          for(const p in _pt){
+            const v=_pt[p];
+            delete _pt[p];
+            if(!isFinite(v)) continue;
+            try{ paramExec.put(p, v, P_STATE); _n++; }catch(e){}
+          }
+          if(_n) try{ window.__l2PendingDone=(window.__l2PendingDone||0)+_n; }catch(e){}
+        }
+      }catch(e){}
       for(const t of STOGS){
         try{
           /* ★ 2026-11-04：把真源 blend 一起传进 paramExec（§224）。
@@ -8924,15 +9073,18 @@ async function renderLive2D(s, sk){
                ## 这解释了「输入参数不同 ⇒ 播有差异的动画」
                玩家拖过该参数后值被保存 → 重进后读回 → **起始参数不在默认值** →
                后续动作若依赖起始值（Additive / 相对位移）⇒ 表现不同。
-               ⚠️ 真源存的是 `parameterTargetValue`（目标），不是追踪中的当前值 —— 这里用 `vOut` 即本帧目标。
-               ⚠️ 键名用 `sk.key` 代替数字 skinId（我们没有数字 id；`sk.key` 稳定，等价可用）。 */
-            try{
-              if(c && c.revert===-1 && c.save_parameter!==-1){
-                const _dn='l2d_drag_'+String(c.id||c.param)+'_'+
-                          String(sk.key)+'_'+String(s? s.id : '')+'_target';
-                localStorage.setItem(_dn, String(vOut));
-              }
-            }catch(err){}
+               ⚠️ 真源存的是 `parameterTargetValue`（目标），不是追踪中的当前值。
+               ⚠️ 键名用 `sk.key` 代替数字 skinId（我们没有数字 id；`sk.key` 稳定，等价可用）。
+
+               🔴 **2026-11-05 把写盘从这里移走**（真源语义纠正，§286）：
+               ```
+               原来：写盘在 onMove 的拖动循环里 ⇒ **拖动时每帧写一次**
+               真源：saveData() 只由 saveLive2dData() 在三个明确时机调
+                     （收面板 / applyActiveData / Dispose），**不是每帧**
+               ⇒ 后果：一次拖动 = 几十~上百次同步 IO；且 setItem 抛异常（配额满）会把
+                 同一 try 里的 core.update() 一起吞掉
+               ⇒ 现在只保留 core.update()；写盘统一走 _saveDragTargets(rows)，
+                 挂在 onUp 的拖动收尾（= 真源 stopDrag 的同一时机）。 */
             core.update();
           }catch(err){}
         }
@@ -9046,6 +9198,17 @@ async function renderLive2D(s, sk){
          缺字段时用 moc3 默认值（`def`），再缺才用当前值（等价于不回弹）。 */
       if(dragDown){
         const c=dragDown.cfg; dragDown=null; dragging=false;
+        /* ═══ 🔴 2026-11-05 port 真源 `saveData`（`live2ddrag.lua:1442-1458`）═══
+           真源 `stopDrag` 的顺序是：**先 saveData() 再 setParameterRevert()**
+           ```
+           stopDrag():
+               …
+               saveData()          -- ① 落盘（只此一次）
+               setParameterRevert() -- ② 起回弹
+           ```
+           ⇒ 本页原来把落盘写在 `onMove` 循环里（每帧写），这里补上**唯一正确的落盘点**。
+           ⚠️ 必须放在 `l2dRevertStart` **之前**：回弹会改目标值，落盘要存「松手那一刻」的值。 */
+        try{ _saveDragTargets(c); }catch(e){}
         /* 真源回弹：延迟 `revert` 毫秒 → 平滑回 `startValue`。
            实现体抽在 `l2dRevertStart()`（与只读探针 `__l2RevertNow` 共用**同一段代码**），
            这里只负责「松手后触发一次」。详见 `l2dRevertStart` 上方的长注释。 */
