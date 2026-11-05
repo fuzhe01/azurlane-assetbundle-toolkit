@@ -14,8 +14,8 @@
     "why": "真源有、JS 无 ⇒ 待 port"
    },
    "addRelationComData": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "port",
+    "why": "JS 已有同名实现"
    },
    "changeParameComAble": {
     "status": "port",
@@ -46,8 +46,8 @@
     "why": "真源有、JS 无 ⇒ 待 port"
    },
    "clearRelationValue": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "port",
+    "why": "JS 已有同名实现"
    },
    "dispose": {
     "status": "port",
@@ -62,8 +62,8 @@
     "why": "JS 已有同名实现"
    },
    "fixRelationParameter": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "port",
+    "why": "JS 已有同名实现"
    },
    "getActionTriggerType": {
     "status": "todo",
@@ -118,8 +118,8 @@
     "why": "真源有、JS 无 ⇒ 待 port"
    },
    "getRelationParameterList": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "port",
+    "why": "JS 已有同名实现"
    },
    "getRelationSaveData": {
     "status": "todo",
@@ -214,8 +214,8 @@
     "why": "JS 已有同名实现"
    },
    "stopDrag": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "port",
+    "why": "JS 已有同名实现"
    },
    "triggerAction": {
     "status": "todo",
@@ -230,8 +230,8 @@
     "why": "真源有、JS 无 ⇒ 待 port"
    },
    "updateDrag": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "port",
+    "why": "JS 已有同名实现"
    },
    "updateGyro": {
     "status": "todo",
@@ -246,16 +246,16 @@
     "why": "JS 已有同名实现"
    },
    "updatePartsParameter": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "port",
+    "why": "JS 已有同名实现"
    },
    "updateReactValue": {
     "status": "todo",
     "why": "真源有、JS 无 ⇒ 待 port"
    },
    "updateRelationValue": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "port",
+    "why": "JS 已有同名实现"
    },
    "updateStateData": {
     "status": "port",
@@ -1012,8 +1012,8 @@
   ]
  },
  "stats": {
-  "port": 50,
-  "todo": 160,
+  "port": 58,
+  "todo": 152,
   "skip": 27
  }
 }

@@ -19330,3 +19330,80 @@ dafeng_7 / idle7（对照组，单行无 pr）:
 `l2dIdleIndex` 不可能等于 13 ⇒ **按真源字面它永不触发**。
 **⇒ 判为配置残留，不是 port 缺陷。** 无游戏环境可实测，暂不改（记档）。
 
+## §276. relation 联动 + parts 吸附 落地；覆盖率 **23.8% → 27.6%**（2026-11-05）
+
+### 一、port 成果
+
+```
+机制层覆盖率: 50/210 (23.8%) → **58/210 (27.6%)**     ← 两个实现型子代理贡献 8 个函数
+```
+- **relation 联动簇**（`updateRelationValue` / `fixRelationParameter` / `addRelationComData` /
+  `clearRelationValue` / `getRelationParameterList`）—— 真源 `live2ddrag.lua:841-905`
+  - 新增优先级槽 **`P_REL=26`**（低于 `P_STATE(30)`、高于 `P_BASE(10)`），
+    保证面板/装扮写入能压过联动
+  - **只处理 `relation.xy`（type 101/102）**；103（`map`）/104（`delayed`）由既有通道处理
+    —— 若在此再写一遍就是**第二写者**（本项目反复出问题的机制）
+  - 通道 `enable` 恒 true（真源 `:850`/`:853` 硬置），与 104 的「待机号+计时器」不同
+- **parts 拖动吸附**（`updatePartsParameter`）—— 真源 `:309-363`
+  - 按 `parts_data.type` 吸附最近档（最近 / 向上 / 向下），`abs` 差 `<0.05` 不吸附
+
+### 二、relation 验收的**假阴性链**（三层，全部是仪器问题）
+
+子代理留下 `rel_link_accept.py`，跑出 `✗ 本模型 TouchDrag4 上没有 (relation && xy) 的行`。
+**但产物里那条数据是有的**（`kind=global`，`relation.xy={x:touchdrag4,y:touchdrag5}`）。
+逐层排查：
+
+```
+第 1 层：`__l2Rows()` 没导出 `relation` 字段
+  ⇒ 探针读 `rows[].relation.xy` 恒 undefined
+第 2 层：探针自己构造视图时**又把 `relation` 滤掉了**
+  （`rel_link_accept.py:145-148` 只带 draw/kind/param/ox/oy/sv/sm/rv）
+  ⇒ 即使出口有，探针也拿不到
+第 3 层：`__L2_SCREENOF('TouchDrag4')` 返回 null
+  ⇒ 它是**网格扫描**（step=6 + 每点调 `localHit`），
+    而 `kind=global` 的行**没有独立 hitarea art mesh** ⇒ 扫不到是**正常结果**
+```
+修法：① `__l2Rows` 补 `relation` / `parameter_range` / `trigger_*` / `parts_data`；
+② 探针视图补 `rel:r.relation`；③ 坐标退回 `__costumeScreenOf` → 画布中心（并标注来源）。
+
+**⇒ 修完后 `relation` 正确显示：`rel:{"xy":{"x":"touchdrag4","y":"touchdrag5"}}`。**
+
+### 三、发现的**架构缺口**（不是 port 缺陷，是入口缺失）
+
+修完假阴性后仍有一层真实缺口，诊断输出给出了硬证据：
+```
+现场: {"dbg":{"rows":1,"down":null,...},
+       "live":[{"com":"touchdrag4","type":101,"enable":true,"value":0,"target":0},
+               {"com":"touchdrag5","type":102,"enable":true,"value":0,"target":0}]}
+```
+**两条 relation 项都在、`enable=true`，但 `down=null` ⇒ 拖动从未启动 ⇒ `target` 恒 0。**
+
+#### 真源语义（`anninvwang_2/TouchDrag4`，id=960012121）
+```
+draw_able_name = TouchDrag4
+offset_x = 14 / offset_y = 6            ← 拖拽型
+relation_parameter.list = [{name:touchdrag4,type:101}, {name:touchdrag5,type:102}]
+**没有 `parameter` 字段**                ← 它不改自己，只驱动 relation 的两个参数
+```
+**⇒ 这类行是「纯拖拽联动器」：拖动时自己不写参数，只按位移驱动 relation 里的两个目标。**
+
+#### 缺口
+```
+全库 `kind='global'` 行: **115 条**，其中带 `relation.xy` 的 **13 条**：
+  anninvwang_2/TouchDrag4、beilaosenlin_2/TouchDrag2+TouchDrag6、
+  nabulesi_2/TouchDrag44、suweiaitongmeng_3/TouchDrag7+TouchDrag11+TouchDrag12、wuzang_3/TouchDrag2 …
+⇒ 这些行**没有独立 hitarea** ⇒ 画廊的「命中判定区才开始拖动」路径根本走不到它们
+⇒ relation 实现正确但**无法被用户操作触发**
+```
+**这不属于 `relation` 簇的 port 缺陷**（簇本身已正确落地），而是**入口层缺口**：
+需要一条「全局拖动」通道（在画布任意位置拖动时，驱动这些 global 行的 offset），
+或按真源 `Live2dChar.SetDragParts` 的语义确认它们本来靠什么被激活。
+**⇒ 记为待办 `T14`，本轮不猜着做**（§264 的教训：不确定就动手 = 造事故）。
+
+### 四、回归与护栏
+
+```
+1✅ 2✅ 3✅ 4✅ 7✅ 8✅ / 6❌（既存）⇒ **零新回归**
+画廊机制保护闸门: **25 个出口均为可赋值形态** ✅
+```
+

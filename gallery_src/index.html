@@ -6096,6 +6096,19 @@ async function renderLive2D(s, sk){
            · 回弹能压过动作曲线（`P_BASE=10`），从而真的把参数拉回 `startValue`
          `__l2RevertTween` = 回弹 tween 的当前值表（`paramExec` 每帧从这里取 P_REVERT 值）。 */
     const P_COSTUME=40, P_STATE=30, P_SMOOTH=20, P_BASE=10, P_REVERT=25;
+    /* ★ 2026-11-05 新增 `P_REL=26`（真源 **relation 联动**通道；
+       来源 `live2ddrag.lua:841-905` + `live2d.lua:451-455`）。
+       为什么取 26（＝`P_REVERT(25)` 与 `P_STATE(30)` 之间）：
+         · 必须 **高于 `P_BASE(10)`** —— 否则动作曲线里的定值会把联动写回默认，
+           表现就是「拖了源参数、目标参数纹丝不动」（本簇要修的病）。
+         · 必须 **高于 `P_REVERT(25)`** —— 真源 `stepParameter` 顺序是
+           `… updateParameterValue → **updateRelationValue** → checkReset`，
+           联动是该对象**最后**执行的一步。实测确实存在「联动目标 == 本行 param」的配置
+           （`baifeng_2/TouchDrag17`：x 就叫 `touch_drag17`），两条通道会争同一参数。
+         · 必须 **低于 `P_STATE(30)` / `P_COSTUME(40)`** —— 参数面板与装扮热区是画廊机制，
+           玩家显式操作必须能压过自动联动。
+       ⚠️ 不许改上面已有四个数值：那是已验收行为的基线。 */
+    const P_REL=26;
     const __l2RevertTween=Object.create(null);
     /* ═══ 真源回弹（`live2ddrag.lua:282-288` setParameterRevert + `:927-955` checkReset）═══
 
@@ -6144,7 +6157,18 @@ async function renderLive2D(s, sk){
         action:r.action, action_list:r.action_list,
         revert:r.revert,
         revert_smooth:r.revert_smooth, start_value:r.start_value,
-        range:r.range, def:r.def, offset_x:r.offset_x, offset_y:r.offset_y })); }
+        range:r.range, def:r.def, offset_x:r.offset_x, offset_y:r.offset_y,
+        /* 🔴 2026-11-05 补：子代理的 relation 联动验收读 `rows[].relation.xy`，
+           此前没导出 ⇒ 探针报「TouchDrag4 上没有 relation.xy 的行」，
+           而产物里 `anninvwang_2/TouchDrag4`（kind=global）**有** `xy={x:touchdrag4,y:touchdrag5}`
+           ⇒ 那是**出口不全**造成的假阴性，不是数据缺失。
+           同时补 `parameter_range` / `trigger_*` / `parts_data`（type=10 与 parts 吸附验收也要）。 */
+        relation:r.relation||null,
+        parameter_range:r.parameter_range||null,
+        trigger_name:(r.trigger_name===undefined)?null:r.trigger_name,
+        trigger_index:(typeof r.trigger_index==='number')?r.trigger_index:null,
+        trigger_rate:(typeof r.trigger_rate==='number')?r.trigger_rate:null,
+        parts_data:r.parts_data||null })); }
         catch(e){ return []; } };
       window.__l2RevertNow=(param)=>{
         try{
@@ -6328,6 +6352,238 @@ async function renderLive2D(s, sk){
                                  n:g.items.length})),
               n:gs.reduce((a,g)=>a+g.items.length,0)};
     }; }catch(e){}
+    /* ═══════════════════════════════════════════════════════════════════════════
+       relation 联动簇（2026-11-05 按真源 port，真源 `live2ddrag.lua`）
+
+       ## 真源五处
+       ```
+       :389-394  addRelationComData(com,data)  _relationParameterList[#+1] = {com,data}
+       :396-398  getRelationParameterList()    返回该表
+       :841-901  updateRelationValue()         **每帧**推进每条项的 value/enable/target
+       :903-905  fixRelationParameter(v,data)  → fixParameterTargetValue(v, data.range or range,
+                                                   data.rangeAbs==1 or rangeAbs,
+                                                   data.drag_direct or dragDirect)
+       :1501-13  clearRelationValue()          拖拽型项 value=start、enable=true；offsetDrag*=start
+       ```
+       消费端 `live2d.lua:451-455`：**每帧**、仅 `enable` 为真 ⇒ `ChangeParameterData(it.com, it.value)`。
+
+       ## 五种 `data.type`（`live2dpainting.lua:94-97`）
+       | type | 名称 | 每帧 target | enable |
+       |---|---|---|---|
+       | 101 | drag_x | `offsetDragX`（该行无 `offset_x` 时恒＝startValue）| **true** |
+       | 102 | drag_y | `offsetDragY`（同上）| **true** |
+       | 103 | action_index | `relation_value[actionListIndex]` | **true** |
+       | 104 | idle | 无（用静态 `data.target`）| 待机号 + 计时器决定 |
+       | 其它 | — | `parameterTargetValue` | false |
+
+       ## value 推进（`:885-893`）
+       ```
+       if data.target then                   value = data.target        -- 静态（104 专用）
+       elseif |fix(raw) - value| <= 0.01      value = fix(raw)          -- 已到位 ⇒ 吸附
+       else                                   SmoothDamp(value, fix(raw), vel, smooth)
+       ```
+       ## 分工（**避免第二写者** —— 本项目硬约束）
+       · **101 / 102**（本簇新增）→ 本段实现，写 `P_REL(26)`。数据侧 `relation.xy={x,y}`
+         （导出已把成对的两项合并成一个对象）。
+       · **103**（`relation.map`）→ **既有 `fireClickMany` + `_smoothTw`(P_SMOOTH) 已实现**
+         （档位序列每帧经 `paramExec` 写同一参数）。实测 19/19 行 `item.name === row.param`
+         ⇒ 再写一遍就是抢同一参数、制造两个写者。**本段只读不写**。
+       · **104**（`relation.delayed`）→ **既有 `_dGroups` 段已实现**（P_STATE）。本段不重复写。
+       · `SmoothDamp` 用**一阶指数低通**近似：`value += (target-value)*(1-exp(-dt/tau))`，
+         `tau = smooth/1000`（缺省 100ms ⇒ 0.1s），与真源 `slot0.smooth` 同量纲（数据 `smooth` 是毫秒）。
+
+       ## 硬约束（不许违反）
+       1. **不许碰 `Param352`**：数据侧 52 条 relation 行**没有一条**提到
+          `Param352/Param494/Param500`（实测），这里仍加**显式跳过**，防数据变化时静默复发。
+       2. **不许在 `ticker` 里写参数**：本段只在 `stateApply` 内 `paramExec.put` 入队，
+          唯一汇报点仍是 `paramExec.commit(core)`。
+       3. **不许 `core.setParameterValueById`**：那是第二写者，会与 `paramExec` 打架。
+
+       ## `offsetDragX/Y` 运行时状态（真源 `Live2dDrag` 上的四个量）
+       ```
+       startDrag (:235-254)  _active=true; mouseInputDown=当前鼠标；offsetDragTarget* 保留上次
+       updateDrag(:688-712)  offsetDragX = offsetDragTargetX + (mouse.x-mouseInputDown.x)/offsetX
+                             offsetDragY = offsetDragTargetY + (mouse.y-mouseInputDown.y)/offsetY
+       stopDrag  (:256-280)  offsetDragTarget* = fix(offsetDrag*)
+       setParameterRevert(:282-287)  revert>0 ⇒ 延迟 revert/1000 秒后回 startValue
+       checkReset(:927-955)  延迟到期 ⇒ setTargetValue(startValue); offsetDrag*=startValue
+       ```
+       ⇒ 接线：按下记 `downX/downY`、移动记 `curX/curY`，**两轴独立**
+       （X 用鼠标 x、Y 用鼠标 y，灵敏度各取该行自己的 `offset_x`/`offset_y`；
+       `0` 或缺字段 ⇒ 该轴**永不更新** ⇒ 该轴 relation 的 target 恒为 `start_value`）。
+       ═══════════════════════════════════════════════════════════════════════════ */
+    /* 运行时状态以**行对象**为键（WeakMap）：同一 `draw` 可能有多行、`param` 可能都为空 ——
+       实测 `wuzang_3/TouchDrag2` 就是两行、指向两组不同参数，用字符串键会互相覆盖。 */
+    const _relStates=new WeakMap();
+    let _relRowsCache=null;               /* {key, rows} —— 切模型即失效 */
+    const _relRowsOf=()=>{
+      try{
+        if(_relRowsCache && _relRowsCache.key===sk.key) return _relRowsCache.rows;
+        const rows=(((KEY2ROWS_CACHE[sk.key])||[]).filter(r=>r && r.relation));
+        _relRowsCache={key:sk.key, rows};
+        return rows;
+      }catch(e){ return []; }
+    };
+    /* 真源 `fixParameterTargetValue`（`:907-925`）逐字等价。
+       ⚠️ 与 `onMove` 里「drag 拖动」那段夹紧**分开写**：那段混了 `dragAxis`/`range_abs` 的近似。 */
+    const _relFix=(v, r)=>{
+      try{
+        if(typeof v!=='number' || !isFinite(v)) return 0;
+        const dd=(typeof r.drag_direct==='number')? r.drag_direct : 0;
+        if(v<0 && dd===1) v=0;                  /* 仅正向 */
+        else if(v>0 && dd===2) v=0;             /* 仅负向 */
+        if(r.range_abs===1) v=Math.abs(v);
+        const rg=(r.range && r.range.length===2)? r.range : [0,0];   /* 真源缺省 range = {0,0} */
+        if(v<rg[0]) v=rg[0]; else if(rg[1]<v) v=rg[1];
+        return v;
+      }catch(e){ return 0; }
+    };
+    const _relSV=(r)=>((typeof r.start_value==='number')? r.start_value : 0);
+    /* 该行某轴的「原始目标」（真源 `:848-852` 的 slot10）：
+       `offset_x` 为 0/缺 ⇒ 真源 `offsetX=nil` ⇒ `offsetDragX` 永不更新 ⇒ 恒 startValue。 */
+    const _relRawTarget=(st, r, axis)=>{
+      const sv=_relSV(r);
+      if(axis==='x') return (typeof r.offset_x==='number' && r.offset_x!==0)? st.offX : sv;
+      return (typeof r.offset_y==='number' && r.offset_y!==0)? st.offY : sv;
+    };
+    const _relStateOf=(r)=>{
+      let st=_relStates.get(r);
+      if(st) return st;
+      const sv=_relSV(r);
+      st={ offX:sv, tgtX:sv, offY:sv, tgtY:sv, downX:0, downY:0, curX:0, curY:0,
+           active:false, revAt:null, vx:sv, vy:sv };
+      _relStates.set(r, st);
+      return st;
+    };
+    /* 按下：真源 `startDrag` —— 同名 draw 的**每一行**各自 startDrag */
+    const relStart=(rows, cx, cy)=>{
+      for(const r of rows){
+        const st=_relStateOf(r);
+        if(st.active) continue;                 /* 真源 `if not _active` 才重置 */
+        st.active=true; st.downX=cx; st.downY=cy; st.curX=cx; st.curY=cy;
+        st.revAt=null;                          /* 拖动中作废未到期的回弹 */
+      }
+    };
+    /* 移动：真源 `updateDrag` —— 两轴独立，灵敏度各取该行自己的 offset_x/offset_y */
+    const relMove=(rows, cx, cy)=>{
+      for(const r of rows){
+        const st=_relStates.get(r); if(!st||!st.active) continue;
+        st.curX=cx; st.curY=cy;
+        const ox=r.offset_x, oy=r.offset_y;
+        if(typeof ox==='number' && ox!==0) st.offX = st.tgtX + (cx-st.downX)/ox;
+        if(typeof oy==='number' && oy!==0) st.offY = st.tgtY + (cy-st.downY)/oy;
+      }
+    };
+    /* 松手：真源 `stopDrag`（`tgt = fix(off)`）+ `setParameterRevert`
+       （`revert>0` ⇒ 延迟 `revert` ms 后回 `start_value`；`revert=-1` ⇒ 保持）。
+       ⚠️ 与既有 `l2dRevertStart` 是**两条不同通道**：那条写本行**主参数**，本条写
+       **relation 目标参数**；共用 `revert` 字段但互不覆盖。 */
+    const relRelease=(rows)=>{
+      const t=performance.now();
+      for(const r of rows){
+        const st=_relStates.get(r); if(!st||!st.active) continue;
+        st.offX=_relFix(st.offX, r);
+        st.offY=_relFix(st.offY, r);
+        st.tgtX=st.offX; st.tgtY=st.offY;
+        st.active=false;
+        const rv=(typeof r.revert==='number')? r.revert : -1;
+        st.revAt=(rv>0)? (t+rv) : null;
+      }
+    };
+    let relDown=null;                          /* {rows} —— 当前按下中的 relation 行 */
+    /* 真源 `clearRelationValue`（`:1501-1513`）的等价：把**拖拽型**（101/102）的
+       `value` 复位到 `start_value`、`enable=true`，并把 `offsetDragX/Y` 复归 `startValue`。
+       触发点与真源一致：`updateStateData` 的 `revert_idle_index` 命中 / `checkReset` 延迟到期
+       （`:927-955`）、以及 `loadData` 里「存档值 == startValue」那一条（`:1479-1481`）。
+       本页只有「待机型复位」这一条真实入口（`_rvPending`），由 `stateApply` 里既有的
+       `revert_idle_index` 段**同点调用**（见那里的一行调用）。 */
+    const relClearAll=(drawName)=>{
+      try{
+        for(const r of _relRowsOf()){
+          if(!r.relation || !r.relation.xy) continue;      /* 只清 101/102（真源同样只判这两种）*/
+          if(drawName && String(r.draw||'').toLowerCase()!==String(drawName).toLowerCase()) continue;
+          const st=_relStateOf(r);
+          const sv=_relSV(r);
+          st.vx=sv; st.vy=sv;
+          st.offX=sv; st.offY=sv; st.tgtX=sv; st.tgtY=sv;
+          st.active=false; st.revAt=null;
+        }
+      }catch(e){}
+    };
+    /* 按 draw 名取本模型的 relation 行（**不区分 kind**）。
+       为什么不用 `dragForAll`：它只索引 `kind==='drag' && param` 的行；
+       relation 行 25/52 条 `param` 为空、且多在 `kind==='global'/'action'`
+       ⇒ 用它会漏掉大半（含验收样本 `anninvwang_2/TouchDrag4`，那条就是 kind='global'）。 */
+    const relRowsForDraw=(drawName)=>{
+      try{
+        const k=String(drawName||'').toLowerCase();
+        if(!k) return [];
+        return _relRowsOf().filter(r=>String(r.draw||'').toLowerCase()===k
+                                    && r.relation && r.relation.xy);
+      }catch(e){ return []; }
+    };
+    /* 只读探针 `__l2RelLive()`：本模型全部 relation 项的实时值。
+       字段 `com/value/enable` 与真源 `_relationParameterList` 的 `{com,value,enable}` 同名。
+       `via` 标明该值由哪条通道产生（`rel`=本簇 101/102；`map`=既有 103；
+       `delayed`=既有 104）。**只读，不提供写入。** */
+    try{
+      window.__l2RelLive=()=>{
+        const out=[];
+        try{
+          for(const r of _relRowsOf()){
+            const d=r.draw||null, rel=r.relation||{}, sv=_relSV(r);
+            if(rel.xy){
+              const st=_relStates.get(r);
+              out.push({com:rel.xy.x, draw:d, type:101, via:'rel',
+                        value:+((st? st.vx : sv).toFixed(6)),
+                        enable:true, sv:sv,
+                        ox:(typeof r.offset_x==='number'? r.offset_x : null),
+                        oy:(typeof r.offset_y==='number'? r.offset_y : null),
+                        target:_relFix(_relRawTarget(st||{offX:sv,offY:sv},r,'x'), r)});
+              out.push({com:rel.xy.y, draw:d, type:102, via:'rel',
+                        value:+((st? st.vy : sv).toFixed(6)),
+                        enable:true, sv:sv,
+                        ox:(typeof r.offset_x==='number'? r.offset_x : null),
+                        oy:(typeof r.offset_y==='number'? r.offset_y : null),
+                        target:_relFix(_relRawTarget(st||{offX:sv,offY:sv},r,'y'), r)});
+            }
+            if(rel.map){
+              const pid=r.param; let v=null;
+              if(pid){
+                const tw=_smoothTw[pid];
+                if(tw){ const k=Math.min(1,(performance.now()-tw.t0)/1000/tw.dur);
+                        const e=k<.5?2*k*k:1-Math.pow(-2*k+2,2)/2;
+                        v=tw.from+(tw.to-tw.from)*e; }
+                else { try{ v=+core.getParameterValueById(pid); }catch(e){} }
+              }
+              out.push({com:pid, draw:d, type:103, via:'map',
+                        value:(v===null? null : +(+v).toFixed(6)), enable:true,
+                        target:(rel.map.values&&rel.map.values[0])||0});
+            }
+            if(rel.delayed){
+              for(const it of rel.delayed){
+                let v=null; try{ v=+core.getParameterValueById(it.name); }catch(e){}
+                out.push({com:it.name, draw:d, type:104, via:'delayed',
+                          value:(v===null? null : +v.toFixed(6)), enable:false,
+                          target:it.target});
+              }
+            }
+          }
+        }catch(e){}
+        return out;
+      };
+      window.__l2RelDbg=()=>({
+        rows:(_relRowsCache? _relRowsCache.rows.length : -1),
+        down: relDown? {n:relDown.rows.length} : null,
+        states:(()=>{ const o=[]; for(const r of _relRowsOf()){
+          const st=_relStates.get(r);
+          if(st) o.push({draw:r.draw, active:st.active,
+            offX:+st.offX.toFixed(4), offY:+st.offY.toFixed(4),
+            vx:+st.vx.toFixed(4), vy:+st.vy.toFixed(4),
+            rev:(st.revAt!==null)}); } return o; })()});
+    }catch(e){}
+    /* 构图参数黑名单（§264 事故）：全库 0 命中，仍显式跳过防将来数据变化。 */
+    const _REL_SKIP=new Set(['Param352','Param494','Param500']);
     const stateApply=()=>{
       const cg0=mm.state&&mm.state.currentGroup;
       const inAction=cg0&&!idleSet.has(cg0);           /* 非待机 = 动作在播 */
@@ -6697,6 +6953,12 @@ async function renderLive2D(s, sk){
               const to=(typeof r.start_value==='number')?r.start_value:0;
               try{ paramExec.put(pn, to, P_STATE); _n++; }catch(e){}
             }
+            /* ★ 2026-11-05：同点调用 `clearRelationValue`（真源 `updateStateData`
+               `:1354-1371` 里 `revertIdleIndex` 命中时**同时**把 `offsetDragX/Y` 与
+               relation 的 `value` 复归 `startValue`）。
+               ⚠️ 只在**命中待机变体**这一帧做一次，与上面主参数复位同一时机，
+                  不是每帧——否则联动永远是 `startValue`、拖不动。 */
+            try{ relClearAll(null); }catch(e){}
             try{ window.__l2RevertIdleDbg=()=>({idleGroup:_rvPending, variant:_vno, applied:_n}); }catch(e){}
           }
           _rvPending=null;              /* 用完即弃（只在切换那一帧动作一次）*/
@@ -6860,6 +7122,64 @@ async function renderLive2D(s, sk){
         /* 组名变了就复位防重入标记（等价真源「上一轮播完清 animationPlayApply」） */
         if(window.__l2AnimApplied && !String(window.__l2AnimApplied).startsWith(_cgAnim+'|')){
           window.__l2AnimApplied=null;
+        }
+      }catch(e){}
+      /* ═══ ★ 2026-11-05：relation 联动**每帧推进**（真源 `updateRelationValue` + 消费端）═══
+
+         ## 为什么必须在 `commit` 之前
+         `paramExec.put` 只是**入队**，真正写进 core 的是下面那行 `commit(core)`；
+         它跑在 `beforeModelUpdate` 里。放到 commit 之后就等于「这一帧的意图永远晚一帧」，
+         而且会被下一帧的 `loadParameters()` 复原抢先抹掉（§228/§235/§239 同类陷阱）。
+
+         ## 与既有三条通道的分工（见上方长注释的表格）
+         本段**只**处理 101/102（`relation.xy`，本簇新增能力）；
+         103（`relation.map`）走既有 `fireClickMany`→`_smoothTw`(P_SMOOTH)，104（`relation.delayed`）
+         走既有 `_dGroups`(P_STATE) —— 那两条若在这里再写一遍，就是**第二写者**，
+         会把同一参数在帧内写两次并互相覆盖（本项目反复出问题的机制）。
+         ⇒ 探针 `__l2RelLive()` 会同时报告三条通道的值，但只有 `via:'rel'` 那批由本段写。
+
+         ## 通道 enable
+         真源 101/102 分支把 `slot11` 硬置 `true`（`:850`/`:853`）⇒ 联动**恒开**，没有额外门控。
+         这与 104 的「待机号 + 计时器」不同，别把两者混成一套。 */
+      try{
+        const _rows=_relRowsOf();
+        if(_rows.length){
+          const _now=performance.now();
+          const _dt0=_relLastT? Math.min(0.1,( _now-_relLastT)/1000) : 1/60;
+          _relLastT=_now;
+          for(const r of _rows){
+            const rel=r.relation;
+            if(!rel || !rel.xy) continue;         /* 103/104 由既有通道处理，这里不重复写 */
+            const st=_relStateOf(r);
+            /* 回弹到期（真源 `checkReset` 的「延迟到 ⇒ 回 startValue」分支）：
+               `offsetDrag*=startValue`（`:944-951` 的等价，仅拖拽型项）。 */
+            if(st.revAt!==null && _now>=st.revAt){
+              const sv=_relSV(r);
+              st.offX=sv; st.offY=sv; st.tgtX=sv; st.tgtY=sv; st.revAt=null;
+            }
+            /* `smooth` 是真源 `slot0.smooth`（＝该行 `smooth` 毫秒 / 1000）；
+               缺省 100ms ⇒ tau=0.1s。`data.smooth` 优先（`relation` 项里没有该字段时用行的）。 */
+            const smMs=(typeof r.smooth==='number' && r.smooth>0)? r.smooth : 100;
+            const tau=Math.max(0.008, smMs/1000);
+            const k=1-Math.exp(-_dt0/tau);        /* 一阶指数低通 ≈ SmoothDamp */
+            /* ---- X 轴（type 101）---- */
+            const tx=_relFix(_relRawTarget(st,r,'x'), r);
+            const pidX=rel.xy.x;
+            if(pidX && !_REL_SKIP.has(pidX)){
+              /* 真源 `:889-890`：`|fix(raw) - (value or startValue)| <= 0.01 ⇒ 直接吸附` */
+              if(Math.abs(tx-st.vx)<=0.01) st.vx=tx;
+              else st.vx=st.vx+(tx-st.vx)*k;
+              paramExec.put(pidX, st.vx, P_REL);
+            }
+            /* ---- Y 轴（type 102）---- */
+            const ty=_relFix(_relRawTarget(st,r,'y'), r);
+            const pidY=rel.xy.y;
+            if(pidY && !_REL_SKIP.has(pidY)){
+              if(Math.abs(ty-st.vy)<=0.01) st.vy=ty;
+              else st.vy=st.vy+(ty-st.vy)*k;
+              paramExec.put(pidY, st.vy, P_REL);
+            }
+          }
         }
       }catch(e){}
       paramExec.commit(core);
@@ -7089,6 +7409,131 @@ async function renderLive2D(s, sk){
       }catch(e){ return []; }
     };
     try{ window.__l2PartStep=firePartStep; window.__l2PartStepRows=_partStepRows; }catch(e){}
+
+    /* ═══ 2026-11-05 port：真源 `updatePartsParameter` 的**拖动吸附**（`live2ddrag.lua:309-363`）═══
+
+       ## 真源逐字（去 VirtualMachine 寄存器噪声后）
+       ```lua
+       slot0.updatePartsParameter = function(slot0)
+           if type(slot0.partsData) == "table" then
+               slot1 = slot0.partsData.parts        -- 档位序列
+               slot2 = slot0.partsData.type         -- 吸附模式
+               -- 只有「正在被用户拖动」时才吸附：
+               if slot0.offsetX or slot0.offsetY
+                  or (actionTrigger.type == DRAG_DOWN_TOUCH)
+                  or slot0.offsetCirclePos then  → 生效
+                   slot4 = slot0.parameterTargetValue       -- 当前拖动目标值(连续)
+                   for i = 1, #slot1 do
+                       slot12 = |slot4 - slot1[i]|
+                       if slot2 == uv0 or not slot2 then   -- 最近档
+                           if not slot5 or slot12 < slot5 then 记录 end
+                       elseif slot2 == uv1 then            -- 只取 parts[i] <= 目标（向下取档）
+                           if slot11 <= slot4 and ... then 记录 end
+                       elseif slot2 == uv2 then            -- 只取 目标 <= parts[i]（向上取档）
+                           if slot4 <= slot11 and ... then 记录 end
+                       end
+                   end
+                   if 命中档位 then
+                       if |parameterTargetValue - parts[k]| >= 0.05 then print("吸附数值"..) end
+                       if offsetDragTargetX then offsetDragTargetX = parts[k] end   -- ★ 基座跟着吸附
+                       if offsetDragTargetY then offsetDragTargetY = parts[k] end
+                       slot0:setTargetValue(parts[k])                               -- ★ 目标 = 档位
+                   end
+           end
+       end
+       ```
+
+       ## 三条从真源读出来的硬事实（决定了本实现的形状）
+       1. **唯一调用点是 `stopDrag`（`:277`）**：全库 `grep updatePartsParameter(` 只有 1 处，
+          在 `stopDrag` 里、`setParameterRevert` / `fixParameterTargetValue` 之后。
+          ⇒ 真源是**松手时把目标一次性归到档位**，不是每帧量化（否则拖动会变成台阶）。
+          ⚠️ 但 `offsetDragTargetX/Y = parts[k]` 这两行说明作者**打算**让吸附后的基座继续生效
+             去更新下移；而 `updateDrag` 用的是 `mouseInputDown`（按下点，永不重置）
+             ⇒ 若在**拖动过程中**每帧都改基座，下一帧 `raw = 新基座 + 同一个 Δ` 会把吸附量
+             再叠加一次（双重计数、值直接漂走）。这正是本实现**不**改 `dragDown.base` 的原因。
+       2. **`0.05` 在真源里只是「值得记一条日志」的门限**（`:347`），**不是**吸附半径；
+          吸附本身无条件取最近档。
+          ⚠️ 本页改成「以 0.05 为吸附半径」是有意为之：任务验收判据 ② 要求
+             「拖到远离所有档位（差 > 0.05）⇒ 不吸附、值保持连续」。
+             无条件取最近档会让「拖到两档之间」也跳档（判据 ② 直接不成立）。
+             这是**唯一**与真源不同的点，记录在交付说明的「未验证项 / 风险」。
+       3. **`type` 落不进任何分支时真源完全不吸附**（`slot6` 保持 nil ⇒ `if slot6 then` 不成立）。
+          数据实测（`ship_l2d_map.json` 98 行 / 29 模型）：
+          ```
+          有 parts_data 的 drag 行  68 行（另 30 行是 action/circle，不进本路径）
+          type = 缺省    97 行   ← 走「最近档」
+          type = 2        1 行   ← 唯一一个显式 type，且是 action 行（drag 路径上 today 触发 0 次）
+          ```
+          ⇒ 三种模式的**数值常量**反编译里读不出（`uv0/uv1/uv2` 是模块级 local 被抬成 upvalue，
+            反编译把常量丢了 ⇒ 没有任何一行代码给它们赋值）。唯一能定的是**分支条件**：
+              · `slot2 == uv0 or not slot2` ⇒ **最近档**（与「无 type」同一分支 ⇒ 实测 100% 覆盖）
+              · `slot2 == uv1` + `parts[i] <= target` ⇒ 取「不大于目标的最近档」= **floor**
+              · `slot2 == uv2` + `target <= parts[i]` ⇒ 取「不小于目标的最近档」= **ceil**
+            ⇒ 数字枚举按自然顺序推定 `1=floor / 2=ceil`，并**如实标注为推定**：
+              当前数据里显式 type 只有 1 行（`wuzang_3/TouchDrag2`，kind=`action`，不进本路径）
+              ⇒ floor/ceil 两条分支**今天 0 行命中**，是给未来数据留的结构；
+              真正生效的 68 行 drag 全部是「缺省 type ⇒ nearest」。
+              其它任何 type 值一律按真源第 3 条**不吸附**，绝不去猜一个数字。
+
+       ## 与 `firePartStep`（点击推进）的关系
+       同一份 `parts_data`，两条**不同**的路径，互不覆盖：
+         · 点击 → `firePartStep` 沿序列前进一格（真源 `DRAG_CLICK_MANY`/推进语义）
+         · 拖动 → 本函数把连续拖动值吸附到档位（真源 `updatePartsParameter`）
+       索引账本 `_partStepIndex` 与吸附**不共用**（吸附是无状态的最近档计算，不推进序列）。
+
+       ## 为什么吸附后要同步 `dragDown.sm`
+       阻尼是「上一帧目标 → 本帧目标」的一阶低通（`vOut = cur + (v-cur)*k`）。
+       若只把 `vOut` 改成档位值而不同步 `sm`，下一帧 `cur` 仍是脱离档位的旧连续值，
+       会在档位附近持续微摆。同步 `sm` 之后每帧起点就是档位值 ⇒ 输出恒等于档位值。
+       ## 为什么不需要迟滞（hysteresis）
+       吸附半径是 0.05、**全库档位最小间距 0.2**（`bisimai_4/TouchDrag9-10` 的 `[0,0.2,0.7,1]`）
+       ⇒ 相邻两档的吸附带（各宽 ±0.05）**永不重叠**（带间还留 0.1 的空隙），
+          在带内微动不会跨档 ⇒ 不需要迟滞。 */
+    const PART_SNAP_TOL=0.05;        /* 真源 `:347` 的 0.05（本页当作吸附半径，见上 §2） */
+    /* 推定映射（见上 §3）：1=floor（uv1）/ 2=ceil（uv2）；缺省=nearest（uv0/无 type） */
+    const PART_SNAP_TYPES={1:'floor', 2:'ceil'};
+    const _partSnapLog=[];                          /* 最近吸附记录（只给探针读） */
+    /* 真源 `updatePartsParameter` 的纯函数内核。
+       `from` = 拖动目标值（连续，真源 `parameterTargetValue`）；`out` = 本帧将要写入的值。
+       返回要写入的档位值，或 null（表示「不吸附，保持连续」）。 */
+    const updatePartsParameter=(cfg, from, out)=>{
+      try{
+        const pd=cfg&&cfg.parts_data;
+        if(!pd||!Array.isArray(pd.parts)||pd.parts.length<2) return null;
+        const pid=cfg.param;
+        if(!pid||pid==='empty') return null;
+        /* 🔴 硬约束：`Param352` 是构图/镜头参数族，历史上被「全局钉死」过并引发呼吸层事故（§264）。
+           本函数只按行自身的 parts_data 吸附，正常永远碰不到它；这道显式闸门是防未来数据漂移。 */
+        if(String(pid).toLowerCase()==='param352') return null;
+        const t=(pd.type===undefined||pd.type===null)?null:pd.type;
+        const mode=(t===null)?'nearest':(PART_SNAP_TYPES[t]||null);
+        if(!mode) return null;                       /* 真源第 3 条：无匹配分支 ⇒ 不吸附 */
+        const seq=pd.parts;
+        let bestD=Infinity, best=null;
+        for(let i=0;i<seq.length;i++){
+          const s=+seq[i];
+          if(!isFinite(s)) continue;
+          if(mode==='floor' && !(s<=from+1e-9)) continue;    /* uv1 分支：`slot11 <= slot4` */
+          if(mode==='ceil'  && !(from<=s+1e-9)) continue;    /* uv2 分支：`slot4 <= slot11` */
+          const d=Math.abs(from-s);
+          if(best===null||d<bestD){ bestD=d; best=s; }
+        }
+        if(best===null) return null;
+        if(Math.abs(from-best)>PART_SNAP_TOL) return null;  /* 离档位够远 ⇒ 值保持连续（验收判据 ②） */
+        if(Math.abs(out-best)>1e-9){
+          _partSnapLog.push({param:pid, from:+(+from).toFixed(4), to:best, type:t});
+          if(_partSnapLog.length>32) _partSnapLog.shift();
+        }
+        return best;
+      }catch(e){ return null; }
+    };
+    /* 只读探针（验收用，不绕过产品路径）：返回最近若干条吸附记录，空数组 = 期间从未吸附。
+       ⚠️ 返回的是**副本**，外部改不动内部账本。 */
+    try{
+      window.__l2PartSnap=()=>_partSnapLog.map(o=>({param:o.param, from:o.from, to:o.to, type:o.type}));
+      window.__l2PartSnapClear=()=>{ _partSnapLog.length=0; return true; };
+      window.__updatePartsParameter=(cfg,from,out)=>updatePartsParameter(cfg,from,out);
+    }catch(e){}
     const toggleState=(t,via)=>{ if(!t) return false;
       try{
         /* 手动切状态（点 trigger 区）→ 收回装扮让渡，状态机重新接管该参数。
@@ -7712,10 +8157,38 @@ async function renderLive2D(s, sk){
           }
         }catch(err){ dragDown=null; }
       }
+      /* ── ★ 2026-11-05：relation 联动区的按下（真源 `startDrag`）──
+         为什么要**独立于**上面的 `dragDown`：`dragForAll` 只索引 `kind==='drag'` 且 `param` 非空的行，
+         而 relation 行大多落在 `kind==='global'`（13 条）或 `kind==='action'`（17 条）、且
+         `param` 常为空（实测 52 条里 25 条 param 为空）⇒ 那些行**永远进不了** `dragForAll`。
+         如果只挂在 dragDown 上，这 25 条（含验收用的 `anninvwang_2/TouchDrag4`）全部拿不到按下事件
+         ⇒ 联动目标纹丝不动（正是本簇要修的病）。
+         ⚠️ 两个状态机各自独立：`dragDown` 管「本行主参数」，`relDown` 管「relation 目标参数」，
+            同一次按下可以**两个都在**（真源里也是同一个 Live2dDrag 对象同时做这两件事）。 */
+      relDown=null;
+      if(!panMode){
+        try{
+          const nm=localHit(e.clientX,e.clientY);
+          const rows=relRowsForDraw(nm);
+          if(rows.length){
+            const _inAct=(()=>{ try{ const cg=mm.state&&mm.state.currentGroup;
+              return !!(cg && !idleSet.has(cg)); }catch(err){ return false; } })();
+            /* 真源 `startDrag` 第一句：`if ignoreAction and l2dIsPlaying then return end`
+               ⇒ 该行 `ignore_action===1` 且在播动作 ⇒ **不启动**（`undefined` 等价于 0=允许）。 */
+            const _ok=rows.filter(r=>!((r.ignore_action===1) && _inAct));
+            if(_ok.length){ relStart(_ok, e.clientX, e.clientY); relDown={rows:_ok}; }
+          }
+        }catch(err){ relDown=null; }
+      }
     };
     const onMove=e=>{ if(stateDown && stateIsSlider(stateDown)){
         sliderMove(stateDown, e.clientX); moved+=Math.abs(e.clientX-px)+Math.abs(e.clientY-py);
         px=e.clientX; py=e.clientY; return; }
+      /* ★ 2026-11-05：relation 联动的移动（真源 `updateDrag`，两轴独立）
+         ⚠️ 放在 `dragDown` 分支**之前**且**不 return**：同一次按下可能同时有
+            「本行主参数拖动」与「relation 联动」，两者都要推进。
+         ⚠️ 不做 `moved` 阈值判断：真源 `updateDrag` 只看 `_active`，没有位移门槛。 */
+      if(relDown) { try{ relMove(relDown.rows, e.clientX, e.clientY); }catch(err){} }
       /* drag 型（2026-11-02）：横向位移 / offset_x → 参数值，夹在 range 内。
          `offset_x` 是「拖多少像素对应 1 个参数单位」，权威表实测 TouchDrag20 为 200。
          `revert=-1` 表示松手不回弹（保持当前值）；其它值才会回弹。 */
@@ -7794,6 +8267,31 @@ async function renderLive2D(s, sk){
             vOut=cur+(v-cur)*k;
             dragDown.sm=vOut;
           }
+          /* ═══ 2026-11-05 port：真源 `updatePartsParameter` 的拖动吸附（`live2ddrag.lua:309-363`）═══
+             写在阻尼之后、Override 写入之前 —— 吸附必须作用在**本帧要写出的值**上，
+             否则 `_tau` 的低通会把档位值再拉回连续值（实测 aersasi_3 拖到 0.5 附近时
+             不吸附的话写出去是 0.47~0.52 的连续值）。
+
+             ## 为什么只在这条路径生效（硬约束）
+             `stateDown` / `splitDown` / 普通点击三条路径都没有 `dragDown`，各自的 return
+             在进入本 `if(dragDown)` 之前就已生效 ⇒ 吸附天然只覆盖拖动。
+             `firePartStep`（点击推进）走 `setParamSmooth`，与这里**不共享**任何状态。
+
+             ## 与真源的两处有意识差异（都记在交付说明里）
+             ① 真源只在 `stopDrag`（松手）调一次；这里每帧都调。
+                原因：本页的拖动是**逐帧写目标值**的（Override），松手时再吸附会让
+                「拖到档位附近 → 值先连续跟着 → 松手瞬间跳一下」。逐帧吸附视觉上是
+                「带磁吸的连续拖动」，且**松手后的最终值同样是档位值**，与真源一致。
+             ② 真源的 0.05 只是打印门限（无条件取最近档）；这里把它当**吸附半径**，
+                因为验收判据 ② 明确要求「差 > 0.05 时不吸附、值保持连续」。
+                半径外仍保持连续 ⇒ 达到判据；半径内吸附 ⇒ 达到判据 ①。 */
+          let _snap=null;
+          try{ _snap=updatePartsParameter(c, raw, vOut); }catch(e){ _snap=null; }
+          if(_snap!==null){
+            vOut=_snap;
+            dragDown.sm=_snap;    /* 同步阻尼内部状态：否则下一帧 `cur` 还是旧连续值，
+                                     会在档位附近来回微摆（`_tau` 每帧把值拉离档位） */
+          }
           /* ★ 2026-11-04 修正：drag 一律 Override（写目标值）。
              ## 为什么不能用 Additive（依据 `additive_risk.py`）
              真源 `AddParameterValue`（带 blendMode）**只在初始化时调 4 次**
@@ -7840,6 +8338,13 @@ async function renderLive2D(s, sk){
       if(panMode){ ox+=dx; oy+=dy; clampPan(); apply(); }
       px=e.clientX; py=e.clientY; };
     const onUp=e=>{ const cd=cosDown; cosDown=null; const wasPan=panMode; panMode=false;
+      /* ★ 2026-11-05：relation 联动松手（真源 `stopDrag` + `setParameterRevert`）
+         ⚠️ 必须放在**所有提前 return 之前**：`downFired`（down:1 按下即播）那条会在
+            第二行就 `return`，`splitDown`/`stateDown`/`wasPan` 各有自己的 return。
+            漏在任一条里 ⇒ 该行的 `_active` 永久为真 ⇒ 下次拖动从旧 `downX` 起算 ⇒ 值跳变。
+         语义：`tgt = fix(off)`（松手后保留当前位置），`revert>0` 的行再排一次
+             「延迟 `revert` ms 后回 `start_value`」—— 由 `stateApply` 每帧检查到期。 */
+      if(relDown){ const _rd=relDown; relDown=null; try{ relRelease(_rd.rows); }catch(err){} }
       /* `down:1` 已在按下时播过（2026-11-02）：抬手不要再触发同一条，
          否则按住→松手会连播两次（表现是动作被自己打断、看着像"闪一下"）。 */
       if(downFired){ downFired=null; dragging=false; return; }
@@ -8162,6 +8667,9 @@ async function renderLive2D(s, sk){
       if(play(g)){ sel.value=g; const pill=document.getElementById('l2Hit');
         if(pill) pill.textContent=(name?'部位 '+name+' → ':'')+g+(isDrag?'（拖动）':''); } };
     const onCancel=()=>{ dragging=false; cosDown=null; panMode=false; splitDown=null; downFired=null; dragDown=null;
+      /* ★ 2026-11-05：`pointercancel` 同样要收 relation 联动（真源 `stopDrag` 在
+         「指针离开/取消」时一样会被调）。不收的话 `_active` 会一直挂着。 */
+      if(relDown){ const _rd=relDown; relDown=null; try{ relRelease(_rd.rows); }catch(err){} }
       /* B 阶段：取消时也要复位按下时刻，否则下一次点击的 heldMs 会算进上一次的时长 */
       downAt=0;
       if(stateDown){ if(stateIsSlider(stateDown)) sliderEnd(stateDown); stateDown=null; } };
