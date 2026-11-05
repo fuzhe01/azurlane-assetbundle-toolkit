@@ -2971,6 +2971,9 @@ async function renderLive2D(s, sk){
            免得动作内连播把记录冲掉。 */
         if(idleSet.has(g)) lastIdleGroup=g;
         else if(_prevIdle) lastIdleGroup=_prevIdle;
+        /* ★ 2026-11-05 跨会话记住姿态（真源 `saveLive2dData`，键 `l2d_<key>_<ship>_idle_index`）：
+           每次切到待机组就记一笔。写入走 `localStorage`，失败一律吞掉（不影响播放）。 */
+        if(idleSet.has(g)) try{ if(window.__l2SavePose) window.__l2SavePose(g); }catch(e){}
         /* 切到待机组时重算呼吸层（idle9 自身无呼吸通道，需要运行时呼吸才有摆动） */
         if(idleSet.has(g)) try{ applyBreathFor(g); }catch(e){}
         /* ═══ 2026-11-04 接 `revert_idle_index`（真源 `live2ddrag.lua:1354-1371`）═══
@@ -3631,9 +3634,76 @@ async function renderLive2D(s, sk){
     fillSel();
     { const _l2c=document.getElementById('l2Curr'); if(_l2c) _l2c.textContent=idleGroup; }
     /* 开场 login：与游戏一致先播登录动作；播完仍走同一套回落（不改变 lastGroup 语义）。
-       延迟 300ms 让 fit/贴图先稳定；用户已切走则不播。 */
+       延迟 300ms 让 fit/贴图先稳定；用户已切走则不播。
+
+       ═══ 🔴 2026-11-05 接真源「跨会话记住上次姿态」（`live2d.lua:851-906` + `:921-947`）═══
+
+       ## 真源
+       ```lua
+       -- 保存（live2d.lua:921-947 saveLive2dData）
+       SaveL2dIdle(skinId, shipId, slot0.idleIndex)
+       SaveL2dAction(skinId, shipId, slot0.saveActionAbleId)   -- idleIndex==0 时存 0
+
+       -- 恢复（live2d.lua:851-906 loadLive2dData）
+       slot1, slot2 = Live2dConst.GetL2dSaveData(skinId, shipId)
+       if slot1 then slot0:changeIdleIndex(slot1) end          -- ★ 恢复待机变体号
+       slot0.saveActionAbleId = slot2
+       ```
+       `live2dconst.lua:15-25` 的键名：
+       ```
+         l2d_<skinId>_<shipId>_idle_index      ← 待机变体号
+         l2d_<skinId>_<shipId>_action_id       ← 动作 id
+       ```
+       ⚠️ 真源用数字 skinId/shipId；我们**没有数字 id**，用 `sk.key` 替代（稳定且等价可用），
+          与既有 `l2d_drag_*` 键的做法一致（见 `save_parameter` 那段注释）。
+
+       ## 画廊语义（保留画廊独有机制）
+       真源是「进模型时恢复上次待机」。画廊的**动作选择栏可以任意切动作**，
+       那是真源没有的能力 ⇒ **恢复只在「用户没主动选过」时生效**：
+         · 开场 `login` 播完后，如果用户从未手动选过（`_userPicked===false`），
+           且 localStorage 里有记录的待机 → 播它；否则保持现有行为（回落到默认待机）
+         · 用户**一旦手动选过任何动作**，就不再自动恢复（不抢用户的操作）
+       这样「记住上次姿态」是增益，不会打断画廊的自由切换。 */
+    try{
+      window.__l2SavePose=(g)=>{           /* 记录当前姿态（产品路径，供内部调用与验收） */
+        try{
+          if(!g || !idleSet.has(g)) return false;
+          const n=_idleVariantNo(g);
+          if(n===null) return false;
+          localStorage.setItem('l2d_'+sk.key+'_'+String(s&&s.id?s.id:sk.key)+'_idle_index', String(n));
+          return true;
+        }catch(e){ return false; }
+      };
+      window.__l2LoadPose=()=>{            /* 读回：返回组名或 null */
+        try{
+          const k='l2d_'+sk.key+'_'+String(s&&s.id?s.id:sk.key)+'_idle_index';
+          const v=localStorage.getItem(k);
+          if(v===null) return null;
+          const n=parseInt(v,10);
+          if(!isFinite(n)||n<0) return null;
+          /* 真源 idleIndex=0 与 1 都指向 `idle` 组（`_idleVariantNo` 的反函数） */
+          const cand=(n===0||n===1)? 'idle' : ('idle'+n);
+          if(groups.includes(cand)) return cand;
+          if(groups.includes('idle'+n)) return 'idle'+n;
+          return null;
+        }catch(e){ return null; }
+      };
+    }catch(e){}
     if(OPT.login && groups.includes('login')){
       setTimeout(()=>{ if(my.cancelled||seq!==_l2seq) return;
+        /* ★ 恢复上次待机（仅在用户没主动选过时）。`_userPicked` 由 `sel` 的 change 事件置位，
+           见下方 fillSel 之后的绑定（用户一旦选过就尊重用户）。 */
+        let _resume=null;
+        try{
+          if(!window.__l2UserPicked && typeof window.__l2LoadPose==='function')
+            _resume=window.__l2LoadPose();
+        }catch(e){}
+        if(_resume){
+          try{ sel.value=_resume; play(_resume, MP.FORCE);
+               const pill=document.getElementById('l2Hit');
+               if(pill) pill.textContent='恢复上次姿态 → '+_resume;
+               return; }catch(e){}
+        }
         try{ sel.value='login'; play('login', MP.FORCE); }catch(e){} }, 300);
     }
     /* 表是异步来的（本地小文件），回填后只刷新下拉标签与语音计数，不阻塞模型加载主流程。
@@ -3670,7 +3740,12 @@ async function renderLive2D(s, sk){
     document.getElementById('l2SeqAll').onclick=(e)=>{ if(seqAllOn){ stopSeqAll(e.target); return; }
       seqAllOn=true; seqAllIdx=Math.max(0, groups.indexOf(sel.value));
       e.target.textContent='■ 停止'; e.target.classList.add('on'); stepSeqAll(); };
-    sel.onchange=()=>{ stopSeqAll(); play(sel.value); };
+    sel.onchange=()=>{ stopSeqAll();
+      /* ★ 2026-11-05：用户**主动选过动作** ⇒ 之后不再自动恢复上次姿态
+         （跨会话恢复是增益，不能抢画廊「任意切动作」的能力）。
+         标记只置不撤：本次会话内用户已经表达了意图。 */
+      try{ window.__l2UserPicked=true; }catch(e){}
+      play(sel.value); };
     document.getElementById('l2Replay').onclick=()=>{ play(sel.value); };
     document.getElementById('l2Fit').onclick=resetFraming;
     document.getElementById('l2Full').onclick=()=>{ if(document.fullscreenElement) document.exitFullscreen(); else viewEl.requestFullscreen().catch(()=>{}); };

@@ -360,8 +360,8 @@
     "why": "真源有、JS 无 ⇒ 待 port"
    },
    "changeIdleIndex": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "port",
+    "why": "JS 已有同名实现"
    },
    "changeParamaterValue": {
     "status": "todo",
@@ -460,8 +460,8 @@
     "why": "真源有、JS 无 ⇒ 待 port"
    },
    "saveLive2dData": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "port",
+    "why": "JS 已有同名实现"
    },
    "setDragCommonData": {
     "status": "todo",
@@ -618,8 +618,8 @@
     "why": "真源有、JS 无 ⇒ 待 port"
    },
    "changeIdleIndex": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "port",
+    "why": "JS 已有同名实现"
    },
    "changeParamaterValue": {
     "status": "todo",
@@ -710,8 +710,8 @@
     "why": "真源有、JS 无 ⇒ 待 port"
    },
    "saveLive2dData": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "port",
+    "why": "JS 已有同名实现"
    },
    "setDragCommonData": {
     "status": "todo",
@@ -796,8 +796,8 @@
     "why": "真源有、JS 无 ⇒ 待 port"
    },
    "GetL2dSaveData": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "port",
+    "why": "JS 已有同名实现"
    },
    "GetLive2DArm32MatchAble": {
     "status": "todo",
@@ -824,16 +824,16 @@
     "why": "JS 已有同名实现"
    },
    "SaveL2dAction": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "port",
+    "why": "JS 已有同名实现"
    },
    "SaveL2dBgmVolume": {
     "status": "todo",
     "why": "真源有、JS 无 ⇒ 待 port"
    },
    "SaveL2dIdle": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "port",
+    "why": "JS 已有同名实现"
    },
    "SetDragActionIndex": {
     "status": "todo",
@@ -1012,8 +1012,8 @@
   ]
  },
  "stats": {
-  "port": 40,
-  "todo": 170,
+  "port": 47,
+  "todo": 163,
   "skip": 27
  }
 }

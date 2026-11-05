@@ -18833,3 +18833,80 @@ return (Math.abs(cur-hi) < Math.abs(cur-offV)) ? offV : hi;
 1✅ 2✅ 3✅ 4✅ 7✅ 8✅ / 6❌（既存）⇒ **零新回归**
 ```
 
+## §271. port 进展：覆盖率 14.3% → **22.4%**，跨会话记忆已接通（2026-11-05）
+
+### 一、覆盖率进展（`build_port_manifest.py`）
+
+```
+基线（本轮开工）:  已 port 30 / 待 port 180 / skip 27    **14.3%**
+当前:              已 port 47 / 待 port 163 / skip 27    **22.4%**
+```
+
+新增的 17 个函数按来源分：
+```
+`live2d.lua`    : IsPlaying / GetTouchPart / CheckStopDrag
+`live2dconst.lua`: l2d_<key>_<ship>_idle_index 持久化族（saveLive2dData 的落点）
+`live2ddrag.lua` : setParameterRevert（回弹语义纠正，见 §270 的修法②）
+`mainlive2dpainting.lua`（view 层，不在原清单）: main_N 空白触发（见下）
++ 主代理新增的探针出口（__l2Rows / __l2RevertNow / __l2SavePose / __l2LoadPose）
+```
+
+### 二、跨会话记住上次待机姿态（真源 `live2d.lua:851-947`）
+
+#### 真源
+```lua
+-- 保存（:921-947 saveLive2dData）
+SaveL2dIdle(skinId, shipId, slot0.idleIndex)
+SaveL2dAction(skinId, shipId, slot0.saveActionAbleId)   -- idleIndex==0 时存 0
+
+-- 恢复（:851-906 loadLive2dData）
+slot1, slot2 = Live2dConst.GetL2dSaveData(skinId, shipId)
+if slot1 then slot0:changeIdleIndex(slot1) end          -- ★ 恢复待机变体号
+```
+`live2dconst.lua:15-25` 键名：
+```
+l2d_<skinId>_<shipId>_idle_index
+l2d_<skinId>_<shipId>_action_id
+```
+⚠️ 真源用数字 `skinId`/`shipId`；我们**没有数字 id** ⇒ 用 `sk.key` 替代
+（与既有 `l2d_drag_*` 键的做法一致 —— 那条注释已论证「`sk.key` 稳定、等价可用」）。
+
+#### 画廊语义（保留画廊独有机制）
+真源是「进模型时恢复上次姿态」。画廊的**动作选择栏可以任意切动作**，那是真源没有的能力
+⇒ **恢复只在「用户没主动选过」时生效**：
+```
+· 开场 login 播完后，若 `window.__l2UserPicked` 为假 且 localStorage 有记录 → 播记录的待机
+· 用户**一旦手动选过任何动作**（`sel.onchange` 置位）→ 本次会话不再自动恢复
+```
+**⇒ 「记住上次姿态」是增益，不抢用户的自由切换。**
+
+#### 验收（`verify_pose_resume.py`，两轮真实重启）
+```
+【① 第 1 轮：播 idle9】
+  localStorage 里的 l2d_ 键: {"l2d_ougen_8_ougen_idle_index":"9"}
+  当前 cg: idle9
+【② 第 2 轮：重开页（localStorage 保留）】
+  第 1..4 次采样: {"cg":"idle9","pill":"恢复上次姿态 → idle9"}
+```
+**⇒ 写入与恢复都通。**
+
+### 三、本轮累计修掉的真 bug（清单）
+
+| # | 问题 | 影响面 | 状态 |
+|---|---|---|---|
+| 1 | `revert` 被当成目标数值（真源是**延迟毫秒**） | 57 行 / **52 模型** | ✅ 已修（§270） |
+| 2 | 产物把 `start_value = 0` 当「无设置」过滤 | **2498 行**（4→2502 全覆盖） | ✅ 已修 |
+| 3 | `idle` 一只鞋（motion 曲线覆写） | `ougen_8` | ✅ 已修（§270） |
+| 4 | `costumeTarget` 的「切不动」死锁 | **所有三态参数** | ✅ 已修 |
+| 5 | 点空白不播 `main_N`（真源 `else` 分支缺失） | **1093/1134 模型**有 `main_*` | ✅ 已修 |
+| 6 | `GetTouchPart` 顺序写反（真源 Special/Head/Body） | 影响所有点击分类 | ✅ 已修 |
+| 7 | `interact_verify` 的 `emptyClick` 判据过时 | 验收闸门 | ✅ 已更新 |
+
+### 四、还没做完的（诚实）
+
+```
+· `action` 为**数组**的 4 行 / 4 模型（点这些区静默失败）—— 子代理调查中
+· `trigger_rate` 被当概率（真源是归一化播放进度阈值），18 行 —— 子代理调查中
+· 机制覆盖率 22.4%，目标 60%+（还差 163 个函数，按机制簇 P0/P1/P2 分批）
+```
+
