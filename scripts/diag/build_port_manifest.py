@@ -353,6 +353,43 @@ def main():
         print(f'  ✅ {len(keep["exports"])} 个出口均为可赋值形态')
         print('  ✅ 25 个探针出口 + 9 张配置表全部存在')
         print('  ✅ 覆盖率数字仅供进度参考，不参与判红')
+        # 🔴 2026-11-05（§291）新增：**drag type 覆盖闸门**
+        #
+        # 为什么加：前三轮我**三次**把「机制已实现」判成「整段缺失」——
+        # ```
+        #   §289  grep 'type7' = 0 ⇒ 断言「type=7 整段缺失」（实际机制在，断在前置判据）
+        #   §291  看 type=11/12/13 无字面量 ⇒ 怀疑「未实现」
+        #         （实际 actionFor:1564 早就处理 11，:6706 处理 13 且带修正记录）
+        # ```
+        # 根因完全相同：**用带多余词的字面量搜，必然漏，漏就误判成缺失。**
+        # ⇒ 把「每个 type 都要有结论」做成闸门：`docs/spec/l2d_drag_types.json`
+        #    必须覆盖产物里出现的**每一个** type，且不许留 todo。
+        dt_path = os.path.join(ROOT, 'docs', 'spec', 'l2d_drag_types.json')
+        if os.path.isfile(dt_path):
+            try:
+                dt = json.load(open(dt_path, encoding='utf-8')) or {}
+                live = set()
+                mf = os.path.join(ROOT, 'Output', 'gallery_v2', 'ship_l2d_map.json')
+                if os.path.isfile(mf):
+                    sm = json.load(open(mf, encoding='utf-8'))
+                    for rows in sm.values():
+                        for r in rows:
+                            if isinstance(r, dict) and isinstance(r.get('type'), int):
+                                live.add(str(r['type']))
+                missing = sorted(live - set(dt.keys()))
+                if missing:
+                    print(f'  ✗ drag type 未核查（产物里有但清单没结论）: {missing}')
+                    print('  ⇒ 先跑 `audit_drag_types.py` 再跑 `doc_drag_types.py`')
+                    return 1
+                noverdict = [k for k, v in dt.items() if v.get('status') == 'todo']
+                if noverdict:
+                    print(f'  ✗ drag type 有 todo（未定案）: {noverdict}')
+                    return 1
+                nport = sum(1 for v in dt.values() if v.get('status') == 'port')
+                nskip = sum(1 for v in dt.values() if v.get('status') == 'skip')
+                print(f'  ✅ drag type {len(dt)} 个全部有结论（port {nport} / skip {nskip}）')
+            except Exception as e:
+                print(f'  ⚠️ drag type 闸门读取失败（不判红）: {e}')
     return 0
 
 

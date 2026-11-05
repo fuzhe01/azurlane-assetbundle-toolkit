@@ -1,0 +1,77 @@
+{
+ "1": {
+  "rows": 71,
+  "status": "port",
+  "why": "DRAG_TIME_ACTION（71 行）已实现"
+ },
+ "2": {
+  "rows": 1915,
+  "status": "port",
+  "why": "DRAG_CLICK_ACTION（1915 行）已实现（actionFor + fireTrigger）"
+ },
+ "3": {
+  "rows": 11,
+  "status": "port",
+  "why": "DRAG_DOWN_ACTION（11 行）已实现"
+ },
+ "4": {
+  "rows": 8,
+  "status": "port",
+  "why": "DRAG_RELATION_XY（8 行）已实现（§276 relation 簇）"
+ },
+ "5": {
+  "rows": 1,
+  "status": "port",
+  "why": "DRAG_RELATION_IDLE（1 行）在 _flagOn:7719 处理"
+ },
+ "6": {
+  "rows": 19,
+  "status": "port",
+  "why": "DRAG_CLICK_MANY（19 行）已实现 + §286 补 action_index 落盘"
+ },
+ "7": {
+  "rows": 31,
+  "status": "port",
+  "why": "DRAG_LISTENER_EVENT（31 行）§290 修 _truthStateFor 的 !e.param 前置 + 三通道"
+ },
+ "8": {
+  "rows": 1,
+  "status": "port",
+  "why": "DRAG_DOWN_TOUCH（1 行）在 :9565 处理"
+ },
+ "9": {
+  "rows": 12,
+  "status": "port",
+  "why": "DRAG_CLICK_PARAMETER（12 行）在 actionFor:1570"
+ },
+ "10": {
+  "rows": 18,
+  "status": "port",
+  "why": "DRAG_ANIMATION_PLAY（18 行）已实现（§274/§275）"
+ },
+ "11": {
+  "rows": 29,
+  "status": "port",
+  "why": "DRAG_CLICK_RANGE（29 行）在 actionFor:1564（区间匹配与真源 :1037 逐字等价）"
+ },
+ "12": {
+  "rows": 10,
+  "status": "skip",
+  "why": "**无需实现**：10 行全是空占位（action=None / param=None / draw=\"\"）；真源 :1175-1178 只置 extendActionFlag=true，无任何画面效果"
+ },
+ "13": {
+  "rows": 7,
+  "status": "port",
+  "why": "DRAG_WITH_PARAMETER_MOVE（7 行）在 :6706（含修正记录）"
+ },
+ "15": {
+  "rows": 9,
+  "status": "skip",
+  "why": "DRAG_GAME_XIAQI（9 行）小游戏，画廊无宿主"
+ },
+ "16": {
+  "rows": 2,
+  "status": "skip",
+  "why": "DRAG_GAME_XIAQI_RESULT（2 行）同上"
+ }
+}

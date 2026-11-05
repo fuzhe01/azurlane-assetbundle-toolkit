@@ -21049,3 +21049,111 @@ window.__l2PSTATE=P_STATE;
       WF-16 仅第 6 项既存失败 + 闸门 13 PASS + 部署 6/6 + 泄漏 0
 ```
 
+## §291. drag type **全覆盖核查**：16 个 type 零真实缺口 + 新闸门（2026-11-05）
+
+> 本轮我没写新机制，而是做了**一次系统性核查**，结论推翻了我上一轮的猜测。
+> 产出：`audit_drag_types.py`（核查器）+ `doc_drag_types.py`（落档）+ 新闸门。
+
+### 一、我上一轮的猜测是错的
+
+§289 我写「`type=7` 整段缺失」，§290 查明真因是**前置判据写窄了**（机制其实在）。
+本轮我又怀疑「`type=11/12/13` 共 46 行未实现」——**也是错的**：
+
+```
+实测（audit_drag_types.py 按数字穷举，不靠字面量 grep）：
+  type=11  DRAG_CLICK_RANGE            29 行 → **actionFor:1564 早就实现了**
+           区间匹配 `+rg[0]<=cur && cur<+rg[1]` 与真源 `:1037` 逐字等价
+  type=12  DRAG_EXTEND_ACTION_RULE     10 行 → **无需实现**（见下）
+  type=13  DRAG_WITH_PARAMETER_MOVE     7 行 → **:6706 早就有实现**，且带 2026-11-04 修正记录
+```
+
+### 二、`type=12` 为什么「无需实现」（不是遗漏，是有据的 skip）
+
+```
+10 行的实际形态（全部）：
+  action=None   param=None   draw=""     只有 at.num = [0.01, N]
+真源 `live2ddrag.lua:1175-1178`：
+  elseif slot1 == DRAG_EXTEND_ACTION_RULE then
+      if not slot0.extendActionFlag then slot0.extendActionFlag = true end
+```
+**⇒ 它只置一个标志位 `extendActionFlag`，没有任何画面/参数效果；
+且这 10 行连 `action` 和 `param` 都是空的 ⇒ 无从播放、无从写参数。**
+
+### 三、完整结论表（16 个 type）
+
+```
+type  常量                      行数   状态    证据
+ 1   DRAG_TIME_ACTION            71   port   已实现
+ 2   DRAG_CLICK_ACTION         1915   port   actionFor + fireTrigger
+ 3   DRAG_DOWN_ACTION            11   port   已实现
+ 4   DRAG_RELATION_XY             8   port   §276 relation 簇
+ 5   DRAG_RELATION_IDLE           1   port   _flagOn:7719
+ 6   DRAG_CLICK_MANY            19   port   已实现 + §286 补 action_index 落盘
+ 7   DRAG_LISTENER_EVENT        31   port   §290 修 _truthStateFor 的 !e.param + 三通道
+ 8   DRAG_DOWN_TOUCH              1   port   :9565
+ 9   DRAG_CLICK_PARAMETER        12   port   actionFor:1570
+10   DRAG_ANIMATION_PLAY         18   port   §274/§275
+11   DRAG_CLICK_RANGE            29   port   actionFor:1564（区间匹配逐字等价）
+12   DRAG_EXTEND_ACTION_RULE     10   **skip**  空占位，真源只置标志位、无画面效果
+13   DRAG_WITH_PARAMETER_MOVE     7   port   :6706（含修正记录）
+15   DRAG_GAME_XIAQI              9   **skip**  小游戏，画廊无宿主
+16   DRAG_GAME_XIAQI_RESULT       2   **skip**  同上
+```
+**⇒ port 12 / skip 3 / todo 0。`type=None` 的 358 行是纯拖动参数行，不参与分派。**
+
+### 四、为什么我会连着三次误判（根因与对策）
+
+```
+三次的共同形态：
+  §289  `grep 'type7'` = 0          ⇒ 断言「整段缺失」   （实际机制在）
+  §290  才发现断在 `if(!ss || !e.param) continue`        （接线写窄）
+  §291  看 11/12/13 无字面量        ⇒ 怀疑「未实现」     （实际 actionFor 早处理了 11，
+                                                             :6706 处理了 13）
+
+根因：**用「带多余词的字面量」搜**。
+      `grep 'type7'` 会漏掉 `type===7` / `ty===7` / `t===7` / 链式 `ty===7||ty===8||…`
+      `grep 'type=11'` 同理漏掉 `const t=rec.type; if(t===11)`
+⇒ 漏 = 误判成缺失 = 白造一遍轮子（或被自己的假结论卡住一整轮）
+```
+
+**对策（已落成工具 + 闸门）：**
+```
+① `audit_drag_types.py`  —— **按数字穷举**三种写法
+                            （`=== N` / `== N` / `case N:`，含链式或）
+                            输出「行数 vs 前端命中」对照表
+② `doc_drag_types.py`    —— 把结论落进 `docs/spec/l2d_drag_types.json`
+③ 闸门（`--check-keep`） —— **产物里出现的每个 type 都必须在清单里有结论，
+                            且不许留 todo**，否则红
+```
+
+**闸门拦截力实测（不是只看它绿）：**
+```
+人为把 type=12 置 status='todo' ⇒ ✗ exit=1
+恢复                            ⇒ ✅ exit=0
+```
+
+### 五、状态
+```
+机制层覆盖率: 118/188 = 62.8%（本轮无新机制，纯核查）
+验证: WF-16 仅第 6 项既存失败 + 闸门 13→14 PASS + 部署 6/6 + 泄漏 0
+新增闸门: drag type 全覆盖（有拦截力，已证）
+```
+
+### 六、剩余真缺口的**真实性质**（本轮核查顺带确认）
+
+`classify_remaining.py` 报的 14 个「真缺口」里：
+```
+已在本轮/前几轮排除的：
+  setParameterValue   → §289 已 port（曲线改线性 + 收敛门）
+  updateDragsSateData → §290 已修（_truthStateFor 前置判据）
+  CustomSmoothValue   → §289 已 port
+  fixParameterTargetValue → §288 已 port
+真正剩下的：
+  TriggerAction（后半：finishActionCB/animEventCB 回调形参——本页 play 是超集）
+  checkActionProfile（34 个皮肤缺档，但被 mainIdleGroups 的 cap 挡住 80%）
+  dispose（结构不同，闭包丢弃≈等价，只差游离 rAF）
+  isApplyStopDrag（type=14 全库 0 行 ⇒ 数据恒真，现实收益 9 行/6 模型）
+  loadLive2dData / saveLive2dData（§286 已做主干，剩 action_id 与 loadL2dStep）
+```
+**⇒ 剩余缺口的影响面都不大**，且多数已在别的轮次里被部分覆盖。
+
