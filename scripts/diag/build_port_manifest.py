@@ -33,6 +33,8 @@ LUA = r'D:\AzurLaneLuaScripts\CN\view\ship'
 JS = os.path.join(ROOT, 'gallery_src', 'index.html')
 OUT = os.path.join(ROOT, 'docs', 'spec', 'l2d_port_manifest.json')
 
+NAME_MAP = {}      # 由 main() 从 docs/spec/l2d_name_map.json 载入
+
 CORE = ['live2ddrag.lua', 'live2d.lua', 'live2dpainting.lua',
         'live2dconst.lua', 'live2dextend.lua', 'l2dboundsui.lua']
 
@@ -134,6 +136,18 @@ def main():
     # ⇒ 现在先把注释剥掉，只在**代码**里找实现。
     js_code = _strip_comments(js)
 
+    # 🔴 2026-11-05：加载「真源名 → 本页等价实现」映射（由 `build_name_map.py` 生成并自校验）。
+    # 为什么需要：本页大量机制**等价实现但命名不同**（`onPointUp→onUp` 等），
+    # 旧判据只认同名 ⇒ 真实已实现的机制被记成 todo ⇒ 覆盖率虚低。
+    global NAME_MAP
+    NAME_MAP = {}
+    nm_path = os.path.join(ROOT, 'docs', 'spec', 'l2d_name_map.json')
+    if os.path.isfile(nm_path):
+        try:
+            NAME_MAP = json.load(open(nm_path, encoding='utf-8')) or {}
+        except Exception:
+            NAME_MAP = {}
+
     manifest = {}
     stats = {'port': 0, 'todo': 0, 'skip': 0}
     for name in CORE:
@@ -152,12 +166,61 @@ def main():
                             'why': '与画廊渲染/交互机制无关（UI 面板/生命周期/联机存档）'}
                 stats['skip'] += 1
                 continue
-            if re.search(r'\b' + re.escape(f) + r'\b', js):
+            # ① 同名实现 —— **必须在剥注释后的 `js_code` 里匹配**
+            #
+            # 🔴 2026-11-05 修 bug：上一版这里是 `re.search(..., js)`，
+            # 用的是**未剥注释的原文** ⇒ 注释里提一次就算 `port`。
+            # 实测后果（`verify_named_impls.py` 全量复核）：
+            # ```
+            #   checkClickAction / setParameterRevert / checkReset / fillterAction /
+            #   isActionTriggerAble / updateRelationValue / setParameterValue /
+            #   setTargetValue / fixParameterTargetValue / loadData / saveData / … 
+            #   —— **22 个**在代码里出现 **0 次**，只在注释里被引用（如「真源 :1401-1440
+            #      的 checkClickAction」这类说明）⇒ 覆盖率被虚假抬到 66.2%（真实 29.0%）。
+            # ```
+            # ⇒ 现在用 `js_code`（`_strip_comments` 的结果）。
+            if re.search(r'\b' + re.escape(f) + r'\b', js_code):
                 entry[f] = {'status': 'port', 'why': 'JS 已有同名实现'}
                 stats['port'] += 1
-            else:
-                entry[f] = {'status': 'todo', 'why': '真源有、JS 无 ⇒ 待 port'}
-                stats['todo'] += 1
+                continue
+            # ② 🔴 **等价实现（不同名）** —— 见 `build_name_map.py` 的取证
+            #
+            # 为什么必须加这一步：本页大量机制是**等价实现但命名不同**
+            # ```
+            #   真源名            本页等价              实测 hits
+            #   onPointUp         onUp                 22
+            #   onPointDrag       onMove                9
+            #   setReactPos       fireReactPos          4
+            #   playL2dVoice      playVoice             3
+            #   enablePlayAction  _gateBlocked          7
+            #   setIgnoreActions  _gateIgnore          11
+            # ```
+            # 旧判据只认「同名」⇒ 这些**真实已实现的机制全被记成 todo** ⇒ 覆盖率虚低。
+            # `docs/spec/l2d_name_map.json` 里每条映射都由 `build_name_map.py` 校验过
+            # 「目标标识符在本页真实存在」（§266 的教训：不许凭印象填映射）。
+            mp = NAME_MAP.get(f)
+            if mp:
+                impl = mp.get('impl')
+                # ③ **场景差异（不是缺口）**：`audit_name_map.py` 审出的 7 条。
+                #    这些真源函数对应的功能在画廊里**根本不存在**（无商店/无 BGM/无换船/
+                #    无 Atom 音源），映射到相邻函数是错误做法（那是掩盖缺口）。
+                #    ⇒ 归 skip，并登记原因。这与 SKIP_RX 的语义一致：`skip` 是可审计的决定。
+                if mp.get('kind') == 'skip':
+                    entry[f] = {'status': 'skip', 'why': f'场景差异：{mp.get("why")}'}
+                    stats['skip'] += 1
+                    continue
+                if impl is None:
+                    # 真源本身是空函数体（子代理取证 `live2d.lua:848-849`）
+                    entry[f] = {'status': 'port', 'why': mp.get('why') + '（真源空实现）'}
+                    stats['port'] += 1
+                    continue
+                if mp.get('verified'):
+                    entry[f] = {'status': 'port',
+                                'why': f'等价实现：本页 `{impl}`（{mp.get("why")}）'}
+                    stats['port'] += 1
+                    continue
+            entry[f] = {'status': 'todo', 'why': '真源有、JS 无 ⇒ 待 port'}
+            stats['todo'] += 1
         manifest[name] = entry
 
     # KEEP 段：画廊独有机制的存在性检查
@@ -225,6 +288,33 @@ def main():
         print('=' * 94)
         print('画廊独有机制保护闸门（--check-keep）')
         print('=' * 94)
+        # 🔴 2026-11-05 新增：**覆盖率数字的「真实性」自查**
+        # 背景（本轮两次自欺，都当场被抓）：
+        # ```
+        #   ① 判据用了未剥注释的原文 ⇒ 22 个只在注释里的函数被算成 port ⇒ 虚拟 66.2%
+        #   ② 我手写的映射表把「本页没有该功能」映射到相邻函数（inShopPreView→apply）
+        #      ⇒ 又是掩盖缺口
+        # ```
+        # ⇒ 每次跑闸门都复核：`port` 里「等价实现」那批，其 `impl` 必须在**代码**里存在。
+        nm_path2 = os.path.join(ROOT, 'docs', 'spec', 'l2d_name_map.json')
+        fake = []
+        if os.path.isfile(nm_path2):
+            try:
+                nm2 = json.load(open(nm_path2, encoding='utf-8')) or {}
+                for k, v in nm2.items():
+                    impl = v.get('impl')
+                    if v.get('kind') == 'skip' or impl is None:
+                        continue
+                    if not re.search(r'(?<![A-Za-z0-9_])' + re.escape(impl) +
+                                     r'(?![A-Za-z0-9_])', js_code):
+                        fake.append((k, impl))
+            except Exception:
+                pass
+        if fake:
+            print(f'  ✗ 映射表里有 {len(fake)} 条「等价实现」在代码里不存在: {fake}')
+            print('  ⇒ 那是掩盖缺口，必须改成 skip 或 todo')
+            return 1
+        print(f'  ✅ 映射表 {len(NAME_MAP)} 条全部指向**代码里真实存在**的标识符')
         bad = [k for k, v in keep['exports'].items() if not v]
         badc = [k for k, v in keep['configs'].items() if not v]
         if bad or badc:

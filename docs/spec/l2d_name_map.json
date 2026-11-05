@@ -1,0 +1,259 @@
+{
+ "onPointDown": {
+  "impl": "onDown",
+  "why": "本页在 onDown 里处理按下（事件绑定 wrap pointerdown）",
+  "hits": 4,
+  "verified": true
+ },
+ "onPointUp": {
+  "impl": "onUp",
+  "why": "本页在 onUp 里处理抬起（window pointerup）",
+  "hits": 22,
+  "verified": true
+ },
+ "onPointDrag": {
+  "impl": "onMove",
+  "why": "本页在 onMove 里处理拖动（window pointermove）",
+  "hits": 9,
+  "verified": true
+ },
+ "setReactPos": {
+  "impl": "fireReactPos",
+  "why": "本页 fireReactPos 做点击反应；另有 react_pos 每帧跟随",
+  "hits": 4,
+  "verified": true
+ },
+ "IgonreReactPos": {
+  "impl": "_ignoreReact",
+  "why": "本页 _ignoreReact 等价（gameMode 下按 ignore_react 抑制）",
+  "hits": 3,
+  "verified": true
+ },
+ "playL2dVoice": {
+  "impl": "playVoice",
+  "why": "本页 playVoice 播动作语音",
+  "hits": 3,
+  "verified": true
+ },
+ "stopVoice": {
+  "impl": "stopSkinVoice",
+  "why": "本页 stopSkinVoice 停语音",
+  "hits": 7,
+  "verified": true
+ },
+ "enablePlayAction": {
+  "impl": "_gateBlocked",
+  "why": "本页 _gateBlocked 做 enable 白名单",
+  "hits": 7,
+  "verified": true
+ },
+ "setIgnoreActions": {
+  "impl": "_gateIgnore",
+  "why": "本页 _gateBlocks/_gateSets 装载 ignore 黑名单",
+  "hits": 11,
+  "verified": true
+ },
+ "setEnableActions": {
+  "impl": "_gateEnable",
+  "why": "本页 _gateEnable 装载 enable 白名单",
+  "hits": 12,
+  "verified": true
+ },
+ "checkActionExist": {
+  "impl": "definitions",
+  "why": "本页用 motionManager.definitions 存在性检查（hits=17）",
+  "hits": 17,
+  "verified": true
+ },
+ "changeActionIdle": {
+  "impl": "_idleVariantNo",
+  "why": "_idleVariantNo + play 切待机组",
+  "hits": 9,
+  "verified": true
+ },
+ "changeDragParameter": {
+  "impl": "stateApply",
+  "why": "本页 stateApply 每帧裁决驱动参数",
+  "hits": 36,
+  "verified": true
+ },
+ "changeParamaterValue": {
+  "impl": "l2dRevertStart",
+  "why": "本页参数写入走 paramExec + l2dRevertStart 回弹",
+  "hits": 6,
+  "verified": true
+ },
+ "changeTriggerFlag": {
+  "impl": "_trigLock",
+  "why": "本页 _trigLock/__l2CoolMark 等价 isTriggerAtion",
+  "hits": 5,
+  "verified": true
+ },
+ "live2dActionChange": {
+  "impl": "play",
+  "why": "本页 play 做动作切换",
+  "hits": 51,
+  "verified": true
+ },
+ "resumeSpeed": {
+  "impl": "_paused",
+  "why": "本页暂停/继续（_paused + cancelPause）",
+  "hits": 10,
+  "verified": true
+ },
+ "resetPosition": {
+  "impl": "apply",
+  "why": "本页 apply() 重置相机（ox/oy/scale 复位）",
+  "hits": 49,
+  "verified": true
+ },
+ "setPosition": {
+  "impl": "apply",
+  "why": "本页 apply() 写相机位置",
+  "hits": 49,
+  "verified": true
+ },
+ "settempOffsetPosTime": {
+  "impl": "_pauseNeedsResync",
+  "why": "本页拖动/暂停期位置重同步",
+  "hits": 6,
+  "verified": true
+ },
+ "offsetL2dPositonDelay": {
+  "impl": "_lockUntil",
+  "why": "本页拖动后位置锁定窗口",
+  "hits": 4,
+  "verified": true
+ },
+ "GenerateData": {
+  "impl": "KEY2ROWS_CACHE",
+  "why": "本页 loadShipL2dMap 解析并缓存",
+  "hits": 25,
+  "verified": true
+ },
+ "ResetL2dData": {
+  "impl": "_rvPending",
+  "why": "本页 revert_idle_index 段做数据复归",
+  "hits": 11,
+  "verified": true
+ },
+ "resetL2dData": {
+  "impl": "_rvPending",
+  "why": "同上",
+  "hits": 11,
+  "verified": true
+ },
+ "applyActiveData": {
+  "impl": "_gateSets",
+  "why": "本页 _gateSets 装载 action_trigger_active",
+  "hits": 3,
+  "verified": true
+ },
+ "GetLive2DStateData": {
+  "impl": "localStorage.getItem",
+  "why": "本页读 localStorage（l2d_ 键，hits=5）",
+  "hits": 5,
+  "verified": true
+ },
+ "updateShip": {
+  "impl": null,
+  "why": "画廊一次只加载一个模型，无换船概念",
+  "verified": true,
+  "kind": "skip"
+ },
+ "SetVisible": {
+  "impl": "visible",
+  "why": "本页 model.visible 切换",
+  "hits": 21,
+  "verified": true
+ },
+ "l2dCharEnable": {
+  "impl": null,
+  "why": "画廊不动态启用/禁用 Live2dChar（模型整体挂载/卸载）",
+  "verified": true,
+  "kind": "skip"
+ },
+ "onListenerHandle": {
+  "impl": "_truthStateFor",
+  "why": "本页 listener_data → state_sets 已接（§264/§265）",
+  "hits": 9,
+  "verified": true
+ },
+ "onListenerTrigger": {
+  "impl": "_zoneStateFor",
+  "why": "本页 type=2 区名触发已接（§265）",
+  "hits": 3,
+  "verified": true
+ },
+ "setDragCommonData": {
+  "impl": "__l2Rows",
+  "why": "本页 __l2Rows 出口提供 drag 行数据",
+  "hits": 1,
+  "verified": true
+ },
+ "getDragCommonData": {
+  "impl": "__l2Rows",
+  "why": "同上",
+  "hits": 1,
+  "verified": true
+ },
+ "getDragEnable": {
+  "impl": "_gateSets",
+  "why": "本页 _gateSets",
+  "hits": 3,
+  "verified": true
+ },
+ "getDragByTriggerType": {
+  "impl": "actionFor",
+  "why": "本页 actionFor 按 type 分派",
+  "hits": 11,
+  "verified": true
+ },
+ "getParameterDic": {
+  "impl": "getParameterIndex",
+  "why": "本页直接用 coreModel 的 getParameterIndex",
+  "hits": 24,
+  "verified": true
+ },
+ "UpdateAtomSource": {
+  "impl": null,
+  "why": "画廊不使用 Atom 音源（Cri 中间件专属）",
+  "verified": true,
+  "kind": "skip"
+ },
+ "unloadCueSheet": {
+  "impl": "stopSkinVoice",
+  "why": "本页 stopSkinVoice 停止并释放语音",
+  "hits": 7,
+  "verified": true
+ },
+ "UpdateL2dBgmVolume": {
+  "impl": null,
+  "why": "画廊不播 BGM（真源立绘页专属）",
+  "verified": true,
+  "kind": "skip"
+ },
+ "setPurchaseOffset": {
+  "impl": null,
+  "why": "画廊没有商店购买偏移",
+  "verified": true,
+  "kind": "skip"
+ },
+ "inShopPreView": {
+  "impl": null,
+  "why": "画廊没有「商店预览模式」（真源仅在商店里改 shop_hx）",
+  "verified": true,
+  "kind": "skip"
+ },
+ "loadL2dLinkData": {
+  "impl": null,
+  "why": "真源该函数是**空函数体**（子代理取证 848-849）",
+  "verified": true
+ },
+ "SetLive2dPlayingCallback": {
+  "impl": null,
+  "why": "真源是「注册回调」，画廊用同步查询 IsPlaying 替代 —— 语义等价但实现形态不同，保留 port",
+  "verified": true,
+  "kind": "skip"
+ }
+}

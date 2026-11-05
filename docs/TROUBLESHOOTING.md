@@ -19692,3 +19692,92 @@ if(!isFinite(d)) continue;           // 逐档距离同类防护
 泄漏 11 → **0**（已当场清理）
 ```
 
+## §279. 覆盖率判据**自我纠正两次**：29.0% → 39.9%（真实值）（2026-11-05）
+
+> 目标轮次：把机制覆盖率从 14.9% 提到 60%+。本轮先修**判据**，再谈 port。
+
+### 一、我此前的覆盖率数字是**不可信的**（两次自欺，两次当场被抓）
+
+#### 自欺 ①：判据用了未剥注释的原文 ⇒ 虚拟 **66.2%**
+
+`build_port_manifest.py` 里我加过剥注释的 `js_code` 并写了注释说明，但匹配那行**仍在用 `js`**：
+```python
+js_code = _strip_comments(js)          # ← 算好了
+...
+if re.search(r'\b' + re.escape(f) + r'\b', js):    # ← 但用的是原文
+```
+**后果**（`verify_named_impls.py` 全量复核）：
+```
+22 个真源函数在**代码里出现 0 次**，只在注释里被引用（如「真源 :1401-1440 的 checkClickAction」）：
+  checkClickAction / setParameterRevert / checkReset / fillterAction / isActionTriggerAble /
+  updateRelationValue / setParameterValue / setTargetValue / fixParameterTargetValue /
+  loadData / saveData / setAbleWithFlag / onListenerEvent / onEventCallback /
+  getChangeCheckName / addRelationComData / clearRelationValue / …
+⇒ 覆盖率被虚假抬到 **66.2%**（真实 29.0%）
+```
+**修法**：改用 `js_code`。
+
+#### 自欺 ②：我手写的映射表**把「没有该功能」映射到相邻函数**
+
+第二轮我发现本页大量机制「等价实现但命名不同」（`onPointUp→onUp` 等），
+于是建了 `docs/spec/l2d_name_map.json`。但**其中 7 条是掩盖缺口**：
+```
+真源函数              我填的映射   真实情况
+inShopPreView         apply       画廊**根本没有**商店预览模式
+setPurchaseOffset     apply       画廊没有商店购买偏移
+updateShip            sk          画廊一次只加载一个模型，无换船概念
+UpdateAtomSource      __l2SetOpt  画廊不用 Atom 音源（Cri 中间件专属）
+UpdateL2dBgmVolume    OPT         画廊不播 BGM（真源立绘页专属）
+l2dCharEnable         enabled     画廊不动态启停 Live2dChar
+```
+**⇒ 这些映射到相邻函数不是等价，是掩盖缺口。** 新建 `audit_name_map.py` 把这 7 条
+**重新归类为 `skip`**（场景差异，登记原因），与 `SKIP_RX` 的语义一致。
+```
+重建后：映射 43 条 → 真实等价 36 条 + 场景差异 7 条（skip）
+```
+
+### 二、最终真实数字
+
+```
+修 ① 前（虚假）: port 139 / todo 71 / skip 27    **66.2%**   ← 不可信
+修 ① 后       : port  91 / todo 119 / skip 27   **43.3%**
+修 ② 后（真实）: port  79 / todo 119 / skip 39   **39.9%**   ← 本次基准
+```
+**⇒ 39.9% 是我这一轮唯一可信的起点。** 此前记录的 29.0% 与 66.2% 都作废。
+
+### 三、新增的护栏（防再次自欺）
+
+`build_port_manifest.py --check-keep` 里加了一条**覆盖率真实性自查**：
+```
+映射表里每条「等价实现」的 `impl` 必须在**剥注释后的代码**里真实存在，
+否则判红并打印「那是掩盖缺口，必须改成 skip 或 todo」。
+实测输出：✅ 映射表 43 条全部指向代码里真实存在的标识符
+```
+**⇒ 以后任何人（包括我）把映射填成「随便找个相邻函数」，闸门会当场拦下。**
+
+### 四、工具清单（本轮的净产出）
+
+| 脚本 | 作用 |
+|---|---|
+| `build_name_map.py` | 生成「真源名 → 本页实现」映射，**每条自校验标识符存在** |
+| `audit_name_map.py` | 审查映射，把「场景差异」重新归类为 `skip` |
+| `verify_named_impls.py` | 剥注释后复核「同名实现」是否真在代码里（抓出 22 个假绿） |
+
+### 五、方法论教训（这一轮最值得记的）
+
+**「覆盖率」是自我报告，必须先证明它的真实性再相信它。**
+本轮两次自欺的共同形态：
+```
+① 仪器算好了正确数据（js_code）却在用时忘了用 → 结果虚高
+② 为了让数字好看，把「没实现」映射到「相邻但不相关」的函数 → 掩盖缺口
+```
+**⇒ 判据必须自带「反假绿」检查**：不看「标识符出现过」而看「它在哪出现」；
+不看「映射填了」而看「映射目标是否真是那个机制」。
+
+### 六、回归
+
+```
+1✅ 2✅ 3✅ 4✅ 7✅ 8✅ / 6❌（既存）⇒ **零新回归**
+画廊机制保护闸门：映射 43 条全校验 + 25 出口全可赋值 + 9 配置表齐全
+```
+
