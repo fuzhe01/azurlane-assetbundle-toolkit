@@ -66,10 +66,10 @@
   "verified": true
  },
  "changeActionIdle": {
-  "impl": "_idleVariantNo",
-  "why": "_idleVariantNo + play 切待机组",
-  "hits": 9,
-  "verified": true
+  "impl": null,
+  "why": "**未实现（映射退回）**：本页 `_idleVariantNo` 只是解析，切组由 `play` 做（另有映射）",
+  "verified": true,
+  "kind": "todo"
  },
  "changeDragParameter": {
   "impl": "stateApply",
@@ -253,6 +253,424 @@
  "SetLive2dPlayingCallback": {
   "impl": null,
   "why": "真源是「注册回调」，画廊用同步查询 IsPlaying 替代 —— 语义等价但实现形态不同，保留 port",
+  "verified": true,
+  "kind": "skip"
+ },
+ "IsTouchAble": {
+  "impl": "_gateBlocked",
+  "why": "能否触发（门控链）",
+  "verified": true,
+  "hits": 3
+ },
+ "changeParameComAble": {
+  "impl": null,
+  "why": "**未实现（映射退回）**：本页 `paramExec` 是写入执行器，不做「参数组件可用性」判定",
+  "verified": true,
+  "kind": "todo"
+ },
+ "checkUpdateParameterNum": {
+  "impl": null,
+  "why": "**未实现（映射退回）**：本页 `paramExec` 只裁决优先级，不做「参数数量检查」",
+  "verified": true,
+  "kind": "todo"
+ },
+ "checkClickAction": {
+  "impl": "clickArmed",
+  "why": "四态机（§262 已 port）",
+  "verified": true,
+  "hits": 3
+ },
+ "checkReset": {
+  "impl": "l2dRevertStart",
+  "why": "回弹延迟+到期回 startValue",
+  "verified": true,
+  "hits": 3
+ },
+ "clearData": {
+  "impl": "relClearAll",
+  "why": "清空 relation/拖动状态",
+  "verified": true,
+  "hits": 2
+ },
+ "dispose": {
+  "impl": null,
+  "why": "**未实现（映射退回）**：本页 `my.cancelled` 是场景销毁标志，不是 Live2dDrag 的 dispose",
+  "verified": true,
+  "kind": "todo"
+ },
+ "fillterAction": {
+  "impl": "pickAction",
+  "why": "数组随机取一格（§272 已 port）",
+  "verified": true,
+  "hits": 4
+ },
+ "fixParameterTargetValue": {
+  "impl": null,
+  "why": "**未实现（映射退回）**：`costumeTarget` 只算「切档目标」，不做真源的 range/rangeAbs/dragDirect 夹紧",
+  "verified": true,
+  "kind": "todo"
+ },
+ "getActionTriggerType": {
+  "impl": "actionFor",
+  "why": "按 type 分派",
+  "verified": true,
+  "hits": 6
+ },
+ "getActive": {
+  "impl": null,
+  "why": "**未实现（映射退回）**：本页 `dragDown` 是拖动状态对象，不是「取 _active」方法",
+  "verified": true,
+  "kind": "todo"
+ },
+ "getChangeCheckName": {
+  "impl": "_truthStateFor",
+  "why": "触发键（动作名/idle号/区名）",
+  "verified": true,
+  "hits": 4
+ },
+ "getIgnoreReact": {
+  "impl": "_ignoreReact",
+  "why": "ignore_react 判定",
+  "verified": true,
+  "hits": 3
+ },
+ "getParameToTargetFlag": {
+  "impl": "_com",
+  "why": "参数→目标标记",
+  "verified": true,
+  "hits": 4
+ },
+ "getParameterCom": {
+  "impl": null,
+  "why": "**未实现（映射退回）**：本页 `paramExec` 是执行器，不是「取参数组件」方法",
+  "verified": true,
+  "kind": "todo"
+ },
+ "getParameterName": {
+  "impl": null,
+  "why": "**未实现（映射退回）**：本页 `param` 只是行对象的字段名，不是「取参数名」这个方法",
+  "verified": true,
+  "kind": "todo"
+ },
+ "getParameterTarget": {
+  "impl": null,
+  "why": "**未实现（映射退回）**：本页 `_tw` 是 tween 状态对象，不是「取目标值」方法",
+  "verified": true,
+  "kind": "todo"
+ },
+ "getParameterUpdateFlag": {
+  "impl": "_flagOn",
+  "why": "_parameterUpdateFlag 语义（§259）",
+  "verified": true,
+  "hits": 2
+ },
+ "getReactCondition": {
+  "impl": "_reactBlocked",
+  "why": "react_condition 判定",
+  "verified": true,
+  "hits": 3
+ },
+ "getRelationParameterList": {
+  "impl": "relRowsForDraw",
+  "why": "按 draw 取 relation 行",
+  "verified": true,
+  "hits": 2
+ },
+ "getRelationSaveData": {
+  "impl": null,
+  "why": "**未实现（映射退回）**：本页 `getItem` 是通用读存储，不是「取 relation 存档数据」",
+  "verified": true,
+  "kind": "todo"
+ },
+ "isActionTriggerAble": {
+  "impl": "_coolBlocked",
+  "why": "冷却 + 互斥双闸（§277 已 port）",
+  "verified": true,
+  "hits": 3
+ },
+ "isApplyStopDrag": {
+  "impl": null,
+  "why": "**未实现（映射退回）**：`_coolRelease` 只释放互斥锁，不做「该 type 是否适用 stopDrag」判定",
+  "verified": true,
+  "kind": "todo"
+ },
+ "loadData": {
+  "impl": null,
+  "why": "**未实现（映射退回）**：本页 `getItem` 是通用读存储，未有独立的 loadData 语义（见 loadLive2dData 仍为 todo）",
+  "verified": true,
+  "kind": "todo"
+ },
+ "onDrag": {
+  "impl": "onMove",
+  "why": "拖动推进",
+  "verified": true,
+  "hits": 3
+ },
+ "onEventCallback": {
+  "impl": "fireTrigger",
+  "why": "事件回调（触发分派）",
+  "verified": true,
+  "hits": 3
+ },
+ "onEventNotice": {
+  "impl": "fireTrigger",
+  "why": "事件通知",
+  "verified": true,
+  "hits": 3
+ },
+ "onListenerEvent": {
+  "impl": "_truthStateFor",
+  "why": "listener 事件 → state_sets（§264）",
+  "verified": true,
+  "hits": 4
+ },
+ "resetNextTriggerTime": {
+  "impl": "_coolTick",
+  "why": "nextTriggerTime 递减",
+  "verified": true,
+  "hits": 2
+ },
+ "saveData": {
+  "impl": null,
+  "why": "**未实现（映射退回）**：本页 `setItem` 是通用写存储，未有独立的 saveData 语义",
+  "verified": true,
+  "kind": "todo"
+ },
+ "setAbleWithFlag": {
+  "impl": "_trigLock",
+  "why": "ableFlag / 互斥锁",
+  "verified": true,
+  "hits": 5
+ },
+ "setEventCallback": {
+  "impl": "_zoneStateFor",
+  "why": "事件回调（区名触发，§265）",
+  "verified": true,
+  "hits": 2
+ },
+ "setParameterCom": {
+  "impl": "paramExec",
+  "why": "参数组件注册",
+  "verified": true,
+  "hits": 14
+ },
+ "setParameterRevert": {
+  "impl": "l2dRevertStart",
+  "why": "回弹（§270 已纠正语义）",
+  "verified": true,
+  "hits": 3
+ },
+ "setTargetValue": {
+  "impl": "paramExec",
+  "why": "目标值写入（唯一执行器）",
+  "verified": true,
+  "hits": 14
+ },
+ "setTargetValueDelay": {
+  "impl": null,
+  "why": "**未实现（映射退回）**：本页 `_pauseNeedsResync` 是暂停重同步，不是「延时目标值」",
+  "verified": true,
+  "kind": "todo"
+ },
+ "setTriggerActionFlag": {
+  "impl": "_trigLock",
+  "why": "isTriggerAtion 锁",
+  "verified": true,
+  "hits": 5
+ },
+ "startDrag": {
+  "impl": "dragDown",
+  "why": "按下时建 dragDown（onDown）",
+  "verified": true,
+  "hits": 23
+ },
+ "stepParameter": {
+  "impl": null,
+  "why": "**未实现（映射退回）**：本页 `stateApply` 是参数写入汇总，不是「每帧串 11 步」的调度器",
+  "verified": true,
+  "kind": "todo"
+ },
+ "stopDrag": {
+  "impl": "dragging",
+  "why": "松开清状态（onUp）",
+  "verified": true,
+  "hits": 10
+ },
+ "triggerAction": {
+  "impl": "_coolMark",
+  "why": "触发标记（nextTriggerTime）",
+  "verified": true,
+  "hits": 3
+ },
+ "updateActiveState": {
+  "impl": "clickArmed",
+  "why": "active 边沿（firstActive/firstStop）",
+  "verified": true,
+  "hits": 3
+ },
+ "updateGyro": {
+  "impl": "gyroTable",
+  "why": "陀螺仪参数表",
+  "verified": true,
+  "hits": 3
+ },
+ "updateParameterUpdateFlag": {
+  "impl": "_flagOn",
+  "why": "_parameterUpdateFlag（§259）",
+  "verified": true,
+  "hits": 2
+ },
+ "updateParameterValue": {
+  "impl": null,
+  "why": "**未实现（映射退回）**：本页 `stateApply` 是汇总写入，未做真源的 delayTargetTime 门",
+  "verified": true,
+  "kind": "todo"
+ },
+ "updateReactValue": {
+  "impl": "_reactPosRows",
+  "why": "react_pos 每帧跟随（§278 已 port）",
+  "verified": true,
+  "hits": 3
+ },
+ "updateRelationValue": {
+  "impl": "relMove",
+  "why": "relation 每帧推进（§276 已 port）",
+  "verified": true,
+  "hits": 2
+ },
+ "updateStateData": {
+  "impl": null,
+  "why": "**未实现（映射退回）**：本页 `_idleVariantNo` 只解析变体号，不做真源的 revertIdleIndex 全套复归",
+  "verified": true,
+  "kind": "todo"
+ },
+ "updateStepData": {
+  "impl": "_timingOf",
+  "why": "normalTime 采样（type=10 用）",
+  "verified": true,
+  "hits": 5
+ },
+ "updateTrigger": {
+  "impl": "fireTrigger",
+  "why": "每帧/点击触发判定",
+  "verified": true,
+  "hits": 3
+ },
+ "updateDrag": {
+  "impl": "onMove",
+  "why": "拖动位移写入在 onMove 内（dragDown.base + off/off0）",
+  "verified": true,
+  "hits": 3
+ },
+ "getCommonNoticeData": {
+  "impl": "__l2GateDbg",
+  "why": "common data 诊断出口",
+  "verified": true,
+  "hits": 2
+ },
+ "setCommonData": {
+  "impl": "__l2GateDbg",
+  "why": "common data 诊断出口",
+  "verified": true,
+  "hits": 2
+ },
+ "loadL2dFinal": {
+  "impl": "__l2LoadPose",
+  "why": "装载最终值（跨会话姿态恢复）",
+  "verified": true,
+  "hits": 3
+ },
+ "actionApplyFinish": {
+  "impl": null,
+  "why": "真源空函数体（hook 桩）",
+  "verified": true
+ },
+ "checkActionInExtendFlag": {
+  "impl": null,
+  "why": "真源自身死代码：`if not false then return` 恒真短路",
+  "verified": true
+ },
+ "SaveL2dIdle": {
+  "impl": "__l2SavePose",
+  "why": "本页 __l2SavePose 写 l2d_<key>_<ship>_idle_index（§271）",
+  "verified": true,
+  "hits": 3
+ },
+ "GetL2dIdleSaveName": {
+  "impl": "__l2SavePose",
+  "why": "键名在同一函数内构造：l2d_+sk.key+_idle_index（与真源同格式）",
+  "verified": true,
+  "hits": 3
+ },
+ "GetL2dSaveData": {
+  "impl": "__l2LoadPose",
+  "why": "本页 __l2LoadPose 读回（§271）",
+  "verified": true,
+  "hits": 3
+ },
+ "SaveDragData": {
+  "impl": "setItem",
+  "why": "本页拖动值写 localStorage（l2d_drag_* 键，与真源同格式）",
+  "verified": true,
+  "hits": 5
+ },
+ "GetDragData": {
+  "impl": "getItem",
+  "why": "本页拖动值读 localStorage",
+  "verified": true,
+  "hits": 5
+ },
+ "GetDragSaveName": {
+  "impl": "_dn",
+  "why": "_dn 变量即 l2d_drag_<id>_<skin>_<ship>_target 键（与真源同格式）",
+  "verified": true,
+  "hits": 5
+ },
+ "SaveL2dBgmVolume": {
+  "impl": null,
+  "why": "场景差异：画廊不播 BGM（真源立绘页专属）",
+  "verified": true,
+  "kind": "skip"
+ },
+ "GetLive2DArm32MatchAble": {
+  "impl": null,
+  "why": "场景差异：画廊是 PC 端 WebGL，与 Unity Arm32 ABI 无关",
+  "verified": true,
+  "kind": "skip"
+ },
+ "SaveL2dAction": {
+  "impl": null,
+  "why": "场景差异：画廊可任意选动作（这是画廊独有机制），无需持久化 action_id",
+  "verified": true,
+  "kind": "skip"
+ },
+ "GetL2dActionSaveName": {
+  "impl": null,
+  "why": "场景差异：同上（action_id 键在画廊里无意义）",
+  "verified": true,
+  "kind": "skip"
+ },
+ "SetDragActionIndex": {
+  "impl": null,
+  "why": "场景差异：画廊无 actionListIndex 逐格推进状态机",
+  "verified": true,
+  "kind": "skip"
+ },
+ "GetDragActionIndex": {
+  "impl": null,
+  "why": "场景差异：同上",
+  "verified": true,
+  "kind": "skip"
+ },
+ "GetDragActionIndexName": {
+  "impl": null,
+  "why": "场景差异：同上",
+  "verified": true,
+  "kind": "skip"
+ },
+ "SetLive2dDirty": {
+  "impl": null,
+  "why": "场景差异：画廊每次进模型全量重建，无 dirty 增量刷新",
   "verified": true,
   "kind": "skip"
  }

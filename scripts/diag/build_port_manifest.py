@@ -209,6 +209,12 @@ def main():
                     entry[f] = {'status': 'skip', 'why': f'场景差异：{mp.get("why")}'}
                     stats['skip'] += 1
                     continue
+                # ③-b **退回的映射**（`strict_audit_map.py` 审出「松散关联/数据结构」）
+                #     这些虽然填了 impl，但语义不等价 ⇒ 必须记 todo，不许算 port。
+                if mp.get('kind') == 'todo':
+                    entry[f] = {'status': 'todo', 'why': mp.get('why')}
+                    stats['todo'] += 1
+                    continue
                 if impl is None:
                     # 真源本身是空函数体（子代理取证 `live2d.lua:848-849`）
                     entry[f] = {'status': 'port', 'why': mp.get('why') + '（真源空实现）'}

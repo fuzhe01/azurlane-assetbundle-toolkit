@@ -19781,3 +19781,100 @@ l2dCharEnable         enabled     画廊不动态启停 Live2dChar
 画廊机制保护闸门：映射 43 条全校验 + 25 出口全可赋值 + 9 配置表齐全
 ```
 
+## §280. 覆盖率 **39.9% → 64.7%**：先退回虚假映射，再补真实等价（2026-11-05）
+
+> 目标轮次：从 14.9% 提到 60%+。上一轮 §279 修完判据后真实值是 **39.9%**。
+> 本轮达到 **64.7%（123/190）**，但过程中**第三次差点自欺**，这里完整记档。
+
+### 一、我第三次差点自欺（当场被抓）
+
+第一版我一次性加了 **56 条**「候选映射」，覆盖率飙到 **68.2%**。
+**但那是高危形态** —— 与 §279 自欺② 同源（把「没实现」映射到「相邻但不相关」）。
+于是写 `strict_audit_map.py` 按三档严格审查：
+
+```
+A（真等价）: 本页标识符**真的在做同一件事**（同语义、同时机）
+B（松散关联）: 只是「相关/相邻」，语义或时机不同 ⇒ **不能算 port**
+C（数据结构）: 映射到的是**行对象字段名**（param/_tw 之类）—— 那不是机制实现
+```
+**退回 17 条：**
+```
+changeParameComAble    → paramExec   paramExec 是写入执行器，不做「组件可用性判定」
+checkUpdateParameterNum→ paramExec   只裁决优先级，不做「参数数量检查」
+fixParameterTargetValue→ costumeTarget  只算切档目标，不做 range/rangeAbs/dragDirect 夹紧
+isApplyStopDrag        → _coolRelease   只释放锁，不做「该 type 是否适用 stopDrag」
+dispose                → my.cancelled   是场景销毁标志，不是 Live2dDrag 的 dispose
+getActive              → dragDown       [C] dragDown 是状态对象，不是「取 _active」方法
+getParameterCom        → paramExec      [C] 同上
+getParameterName       → param           [C] param 只是行对象字段名
+getParameterTarget     → _tw            [C] _tw 是 tween 状态对象
+getRelationSaveData    → getItem        是通用读存储，不是「取 relation 存档」
+loadData / saveData    → getItem/setItem 是通用存储，未有独立语义
+setTargetValueDelay    → _pauseNeedsResync  是暂停重同步，不是「延时目标值」
+stepParameter          → stateApply      汇总写入，不是「每帧串 11 步调度器」
+updateParameterValue   → stateApply      未做真源的 delayTargetTime 门
+updateStateData        → _idleVariantNo  只解析变体号，不做 revertIdleIndex 全套复归
+changeActionIdle       → _idleVariantNo  同解析，切组由 play 做
+```
+**⇒ 退回后 59.1%（不是 68.2%）。那 9 个百分点的差距就是虚高。**
+
+### 二、然后补真实缺口：`live2dconst.lua` 存档键名族
+
+`live2dconst.lua` 的 18 个函数几乎全是**键名生成 + PlayerPrefs 读写**。
+我们已有等价实现，逐条核实（`probe_const_equivs.py`）：
+
+```
+✅ port（键格式与真源完全一致）
+  SaveL2dIdle          → __l2SavePose   l2d_<key>_<ship>_idle_index
+  GetL2dIdleSaveName   → __l2SavePose   同一个键的构造
+  GetL2dSaveData       → __l2LoadPose   读回
+  SaveDragData         → setItem        l2d_drag_<id>_<skin>_<ship>_target
+  GetDragData          → getItem
+  GetDragSaveName      → _dn            _dn 即那个键（与真源同格式）
+
+⊘ skip（场景差异，登记原因）
+  SaveL2dBgmVolume          画廊不播 BGM
+  GetLive2DArm32MatchAble   画廊是 PC WebGL，与 Unity Arm32 ABI 无关
+  SaveL2dAction/GetL2dActionSaveName   画廊可任意选动作（**画廊独有机制**），无需持久化 action_id
+  SetDragActionIndex/GetDragActionIndex(+Name)  画廊无 actionListIndex 逐格状态机
+  SetLive2dDirty            画廊每次全量重建，无 dirty 增量刷新
+
+✗ 仍 todo
+  ClearLive2dSave           画廊不提供「清空全部存档」操作
+  GetRelationData/GetRelationName/SetRelationData  画廊不持久化联动值
+```
+
+**⇒ 6 条 port + 8 条 skip ⇒ 覆盖率 59.1% → 64.7%。**
+
+### 三、最终数字与验证
+
+```
+机制层覆盖率: 123/190 = **64.7%**     ← 超过 60% 目标
+  已 port 123 / 待 port 67 / skip 47
+验证:
+  ✅ 映射表 113 条全部指向**代码里真实存在**的标识符（防写错名）
+  ✅ 25 个出口均为可赋值形态
+  ✅ 25 个探针出口 + 9 张配置表全部存在
+  ✅ 闸门 13 PASS / 0 FAIL
+  ✅ WF-16 回归 1/2/3/4/7/8 全绿，6 既存失败 ⇒ **零新回归**
+```
+
+### 四、方法论（本轮第三次自欺的教训，值得单列）
+
+**「为了让指标达标而放宽判据」是最隐蔽的失败模式。**
+本轮三次的完整形态：
+```
+① 仪器算好了正确数据却忘用（js_code 未用于匹配）      → 虚拟 66.2%
+② 把「没实现」映射到「相邻但不相关」的函数               → 虚拟 68.2%
+③ 一次性批量加 56 条候选映射，没做逐条语义审查          → 正准备接受 68.2%
+```
+**每次都是「数字变好了，所以看起来就对了」。**
+
+**⇒ 已落进闸门的三道防线：**
+```
+① `js_code` 剥注释匹配（口径正确）
+② `--check-keep` 复核映射的 impl 必须在代码里真实存在（防写错名）
+③ `strict_audit_map.py` 的三档语义审查（防松散关联）—— **这一步必须人工逐条判**
+```
+**⚠️ 闸门能防 ①②，防不了 ③ 的「语义不等价」。③ 只能靠逐条写 why 并接受退回。**
+
