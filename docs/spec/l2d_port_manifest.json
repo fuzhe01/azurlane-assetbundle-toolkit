@@ -1,0 +1,1019 @@
+{
+ "manifest": {
+  "live2ddrag.lua": {
+   "Ctor": {
+    "status": "skip",
+    "why": "与画廊渲染/交互机制无关（UI 面板/生命周期/联机存档）"
+   },
+   "IsTouchAble": {
+    "status": "port",
+    "why": "JS 已有同名实现"
+   },
+   "actionApplyFinish": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "addRelationComData": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "changeParameComAble": {
+    "status": "port",
+    "why": "JS 已有同名实现"
+   },
+   "checkActionInExtendFlag": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "checkClickAction": {
+    "status": "port",
+    "why": "JS 已有同名实现"
+   },
+   "checkReset": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "checkResetTriggerTime": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "checkUpdateParameterNum": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "clearData": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "clearRelationValue": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "dispose": {
+    "status": "port",
+    "why": "JS 已有同名实现"
+   },
+   "fillterAction": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "fixParameterTargetValue": {
+    "status": "port",
+    "why": "JS 已有同名实现"
+   },
+   "fixRelationParameter": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "getActionTriggerType": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "getActive": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "getChangeCheckName": {
+    "status": "port",
+    "why": "JS 已有同名实现"
+   },
+   "getCommonNoticeData": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "getExtendAction": {
+    "status": "skip",
+    "why": "与画廊渲染/交互机制无关（UI 面板/生命周期/联机存档）"
+   },
+   "getIgnoreReact": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "getParameToTargetFlag": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "getParameter": {
+    "status": "port",
+    "why": "JS 已有同名实现"
+   },
+   "getParameterCom": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "getParameterName": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "getParameterTarget": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "getParameterUpdateFlag": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "getReactCondition": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "getRelationParameterList": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "getRelationSaveData": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "isActionTriggerAble": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "isApplyStopDrag": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "loadData": {
+    "status": "port",
+    "why": "JS 已有同名实现"
+   },
+   "loadL2dFinal": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "onDrag": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "onEventCallback": {
+    "status": "port",
+    "why": "JS 已有同名实现"
+   },
+   "onEventNotice": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "onListenerEvent": {
+    "status": "port",
+    "why": "JS 已有同名实现"
+   },
+   "onListenerTrigger": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "resetNextTriggerTime": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "saveData": {
+    "status": "port",
+    "why": "JS 已有同名实现"
+   },
+   "setAbleWithFlag": {
+    "status": "port",
+    "why": "JS 已有同名实现"
+   },
+   "setCommonData": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "setEventCallback": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "setParameterCom": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "setParameterRevert": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "setParameterValue": {
+    "status": "port",
+    "why": "JS 已有同名实现"
+   },
+   "setTargetValue": {
+    "status": "port",
+    "why": "JS 已有同名实现"
+   },
+   "setTargetValueDelay": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "setTriggerActionFlag": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "startDrag": {
+    "status": "port",
+    "why": "JS 已有同名实现"
+   },
+   "stepParameter": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "stopDrag": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "triggerAction": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "updateActiveState": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "updateCircleDrag": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "updateDrag": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "updateGyro": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "updateParameterUpdateFlag": {
+    "status": "port",
+    "why": "JS 已有同名实现"
+   },
+   "updateParameterValue": {
+    "status": "port",
+    "why": "JS 已有同名实现"
+   },
+   "updatePartsParameter": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "updateReactValue": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "updateRelationValue": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "updateStateData": {
+    "status": "port",
+    "why": "JS 已有同名实现"
+   },
+   "updateStepData": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "updateTrigger": {
+    "status": "port",
+    "why": "JS 已有同名实现"
+   }
+  },
+  "live2d.lua": {
+   "AtomSouceFresh": {
+    "status": "skip",
+    "why": "与画廊渲染/交互机制无关（UI 面板/生命周期/联机存档）"
+   },
+   "CheckStopDrag": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "Ctor": {
+    "status": "skip",
+    "why": "与画廊渲染/交互机制无关（UI 面板/生命周期/联机存档）"
+   },
+   "Dispose": {
+    "status": "skip",
+    "why": "与画廊渲染/交互机制无关（UI 面板/生命周期/联机存档）"
+   },
+   "GenerateData": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "GetDragBounds": {
+    "status": "port",
+    "why": "JS 已有同名实现"
+   },
+   "GetLive2DStateData": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "GetTouchPart": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "IgonreReactPos": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "IsLoaded": {
+    "status": "skip",
+    "why": "与画廊渲染/交互机制无关（UI 面板/生命周期/联机存档）"
+   },
+   "IsPlaying": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "ResetL2dData": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "SetL2dSortingLayer": {
+    "status": "skip",
+    "why": "与画廊渲染/交互机制无关（UI 面板/生命周期/联机存档）"
+   },
+   "SetLive2dPlayingCallback": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "SetSortingModeFrontZ": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "SetVisible": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "TriggerAction": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "UpdateAtomSource": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "UpdateL2dSortMode": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "applyActiveData": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "changeActionIdle": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "changeDragParameter": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "changeIdleIndex": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "changeParamaterValue": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "changeTriggerFlag": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "checkActionExist": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "checkActionProfile": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "clearMaskTexture": {
+    "status": "skip",
+    "why": "与画廊渲染/交互机制无关（UI 面板/生命周期/联机存档）"
+   },
+   "enablePlayAction": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "getDragByTriggerType": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "getDragCommonData": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "getDragEnable": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "getParameterDic": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "inShopPreView": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "l2dCharEnable": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "live2dActionChange": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "loadL2dLinkData": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "loadLive2dData": {
+    "status": "port",
+    "why": "JS 已有同名实现"
+   },
+   "offsetL2dPositonDelay": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "onListenerHandle": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "onPointDown": {
+    "status": "port",
+    "why": "JS 已有同名实现"
+   },
+   "onPointDrag": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "onPointUp": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "playL2dVoice": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "resetL2dData": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "resetPosition": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "resumeSpeed": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "saveLive2dData": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "setDragCommonData": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "setEnableActions": {
+    "status": "port",
+    "why": "JS 已有同名实现"
+   },
+   "setIgnoreActions": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "setPosition": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "setPurchaseOffset": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "setReactPos": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "setSortingLayer": {
+    "status": "skip",
+    "why": "与画廊渲染/交互机制无关（UI 面板/生命周期/联机存档）"
+   },
+   "setSortingModeFrontZ": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "settempOffsetPosTime": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "stopVoice": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "unloadCueSheet": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "updateDragsSateData": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "updateL2dSortMode": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "updateShip": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   }
+  },
+  "live2dpainting.lua": {
+   "AtomSouceFresh": {
+    "status": "skip",
+    "why": "与画廊渲染/交互机制无关（UI 面板/生命周期/联机存档）"
+   },
+   "CheckStopDrag": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "Ctor": {
+    "status": "skip",
+    "why": "与画廊渲染/交互机制无关（UI 面板/生命周期/联机存档）"
+   },
+   "Dispose": {
+    "status": "skip",
+    "why": "与画廊渲染/交互机制无关（UI 面板/生命周期/联机存档）"
+   },
+   "GenerateData": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "GetDragBounds": {
+    "status": "port",
+    "why": "JS 已有同名实现"
+   },
+   "GetLive2DStateData": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "GetTouchPart": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "GetTransform": {
+    "status": "skip",
+    "why": "与画廊渲染/交互机制无关（UI 面板/生命周期/联机存档）"
+   },
+   "IgonreReactPos": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "IsLoaded": {
+    "status": "skip",
+    "why": "与画廊渲染/交互机制无关（UI 面板/生命周期/联机存档）"
+   },
+   "IsPlaying": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "ResetL2dData": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "SetL2dSortingLayer": {
+    "status": "skip",
+    "why": "与画廊渲染/交互机制无关（UI 面板/生命周期/联机存档）"
+   },
+   "SetLive2dPlayingCallback": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "SetSortingModeFrontZ": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "SetVisible": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "TriggerAction": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "UpdateAtomSource": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "UpdateL2dBgmVolume": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "UpdateL2dSortMode": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "applyActiveData": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "changeActionIdle": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "changeDragParameter": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "changeIdleIndex": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "changeParamaterValue": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "changeTriggerFlag": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "checkActionExist": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "checkActionProfile": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "clearMaskTexture": {
+    "status": "skip",
+    "why": "与画廊渲染/交互机制无关（UI 面板/生命周期/联机存档）"
+   },
+   "enablePlayAction": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "getDragByTriggerType": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "getDragCommonData": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "getDragEnable": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "getParameterDic": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "l2dCharEnable": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "live2dActionChange": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "loadLive2dData": {
+    "status": "port",
+    "why": "JS 已有同名实现"
+   },
+   "offsetL2dPositonDelay": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "onListenerHandle": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "onPointDown": {
+    "status": "port",
+    "why": "JS 已有同名实现"
+   },
+   "onPointDrag": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "onPointUp": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "playL2dVoice": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "resetL2dData": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "resetPosition": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "resumeSpeed": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "saveLive2dData": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "setDragCommonData": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "setEnableActions": {
+    "status": "port",
+    "why": "JS 已有同名实现"
+   },
+   "setIgnoreActions": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "setPosition": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "setPurchaseOffset": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "setReactPos": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "setSortingLayer": {
+    "status": "skip",
+    "why": "与画廊渲染/交互机制无关（UI 面板/生命周期/联机存档）"
+   },
+   "setSortingModeFrontZ": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "settempOffsetPosTime": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "unloadCueSheet": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "updateDragsSateData": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "updateL2dSortMode": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "updateShip": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   }
+  },
+  "live2dconst.lua": {
+   "ClearLive2dSave": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "GetDragActionIndex": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "GetDragActionIndexName": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "GetDragData": {
+    "status": "port",
+    "why": "JS 已有同名实现"
+   },
+   "GetDragSaveName": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "GetL2dActionSaveName": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "GetL2dIdleSaveName": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "GetL2dSaveData": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "GetLive2DArm32MatchAble": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "GetLive2dDirty": {
+    "status": "skip",
+    "why": "与画廊渲染/交互机制无关（UI 面板/生命周期/联机存档）"
+   },
+   "GetPaintingBgmVolume": {
+    "status": "skip",
+    "why": "与画廊渲染/交互机制无关（UI 面板/生命周期/联机存档）"
+   },
+   "GetRelationData": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "GetRelationName": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "SaveDragData": {
+    "status": "port",
+    "why": "JS 已有同名实现"
+   },
+   "SaveL2dAction": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "SaveL2dBgmVolume": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "SaveL2dIdle": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "SetDragActionIndex": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "SetLive2dDirty": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "SetRelationData": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "ShowLive2DArm32Tips": {
+    "status": "skip",
+    "why": "与画廊渲染/交互机制无关（UI 面板/生命周期/联机存档）"
+   }
+  },
+  "live2dextend.lua": {
+   "CheckXiaQiFinish": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "CheckXiaQiFirst": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "CheckXiaQiLast": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "CustomSmoothValue": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "GetXiaQiDrags": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "GetXiaQiLastDrag": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "GetXiaQiMatchsIndex": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "GetXiaQiState": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   }
+  },
+  "l2dboundsui.lua": {
+   "ActionChange": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "Ctor": {
+    "status": "skip",
+    "why": "与画廊渲染/交互机制无关（UI 面板/生命周期/联机存档）"
+   },
+   "Dispose": {
+    "status": "skip",
+    "why": "与画廊渲染/交互机制无关（UI 面板/生命周期/联机存档）"
+   },
+   "GetDragsCount": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "GetOffset": {
+    "status": "skip",
+    "why": "与画廊渲染/交互机制无关（UI 面板/生命周期/联机存档）"
+   },
+   "GetScale": {
+    "status": "skip",
+    "why": "与画廊渲染/交互机制无关（UI 面板/生命周期/联机存档）"
+   },
+   "InitUI": {
+    "status": "skip",
+    "why": "与画廊渲染/交互机制无关（UI 面板/生命周期/联机存档）"
+   },
+   "MatchIdleBlackList": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "MatchPlayingList": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "SetData": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "SetParent": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "SetVisible": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "clearDrags": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "createDrags": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "getDragBoundUI": {
+    "status": "skip",
+    "why": "与画廊渲染/交互机制无关（UI 面板/生命周期/联机存档）"
+   },
+   "onLoaded": {
+    "status": "todo",
+    "why": "真源有、JS 无 ⇒ 待 port"
+   },
+   "setUIVisible": {
+    "status": "skip",
+    "why": "与画廊渲染/交互机制无关（UI 面板/生命周期/联机存档）"
+   },
+   "step": {
+    "status": "port",
+    "why": "JS 已有同名实现"
+   }
+  }
+ },
+ "keep": {
+  "exports": {
+   "__l2play": true,
+   "__l2CostumeBoxes": true,
+   "__l2CostumeById": true,
+   "__l2CostumeAreaOf": true,
+   "__l2LocalHitAll": true,
+   "__costumeHit": true,
+   "__costumeBoxes": true,
+   "__costumeToggle": true,
+   "__costumeScreenOf": true,
+   "__l2ActionFor": true,
+   "__l2ActionCands": true,
+   "__l2TwDbg": true,
+   "__l2CommitWatch": true,
+   "__l2CommitLast": true,
+   "__l2ClickRule": true,
+   "__l2ArmedBlocked": true,
+   "__l2Deferred": true,
+   "__l2GhostSkip": true,
+   "__l2ExecDump": true,
+   "__l2Gate": true,
+   "__l2GateDbg": true,
+   "__l2RevertIdleDbg": true,
+   "__l2FireTrigger": true,
+   "__l2FireDbg": true,
+   "__l2PersistApplied": true
+  },
+  "configs": {
+   "COSTUME_LINK": true,
+   "COSTUME_FOLLOW": true,
+   "COSTUME_DEFAULT_ON": true,
+   "COSTUME_DRAG": true,
+   "STATE_TOGGLES": true,
+   "ACTION_MAP": true,
+   "RAYCAST_ORDER": true,
+   "PARAM_DRAWABLES": true,
+   "COSTUME": true
+  },
+  "ui": [
+   "动作选择栏",
+   "判定区彩色方框",
+   "参数面板",
+   "部件面板",
+   "进度条/暂停",
+   "分屏线拖动",
+   "单模型直进 (?ship=)",
+   "皮肤/模型切换"
+  ]
+ },
+ "stats": {
+  "port": 30,
+  "todo": 180,
+  "skip": 27
+ }
+}

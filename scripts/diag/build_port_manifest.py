@@ -1,0 +1,189 @@
+#!/usr/bin/env python3
+"""生成「真源函数覆盖清单」—— 让「还差什么」永远可见（不靠用户发现现象）。
+
+## 用户裁定（2026-11-05）
+> 「a」（= 严格对齐真源，port 148 个未实现函数）
+> 「另外必须注意的是：完美还原游戏不是一模一样 … 总之就是适配我的画廊，
+>   保留画廊的更好的机制。」
+
+## 本清单的三类判定（**关键设计**）
+```
+① PORT      —— 机制层函数，必须按真源实现
+② SKIP      —— 与画廊无关（UI 面板/联机存档的部分），不实现但**显式登记原因**
+③ KEEP      —— **画廊独有机制**，不在真源里，必须保护不被「对齐」误删
+```
+**⇒ 这样「覆盖率」不是唯一指标；「是否误删画廊独有机制」同样要守。**
+
+## 产物
+`docs/spec/l2d_port_manifest.json`：
+```json
+{ "live2ddrag.lua": { "func": {"status":"port|skip|todo", "why":"...", "where":"..."} } }
+```
+"""
+import glob
+import json
+import os
+import re
+import sys
+
+sys.stdout.reconfigure(encoding='utf-8')
+
+ROOT = r'D:\azurlane-assetbundle-toolkit'
+LUA = r'D:\AzurLaneLuaScripts\CN\view\ship'
+JS = os.path.join(ROOT, 'gallery_src', 'index.html')
+OUT = os.path.join(ROOT, 'docs', 'spec', 'l2d_port_manifest.json')
+
+CORE = ['live2ddrag.lua', 'live2d.lua', 'live2dpainting.lua',
+        'live2dconst.lua', 'live2dextend.lua', 'l2dboundsui.lua']
+
+# ① SKIP：与「画廊渲染/交互机制」无关（UI 面板、联机存档的一部分）
+SKIP_RX = re.compile(
+    r'^(InitUI|SetL2dSortingLayer|setSortingLayer|setUIVisible|ShowLive2DArm32Tips|'
+    r'clearMaskTexture|getDragBoundUI|getExtendAction|'
+    r'Dispose|Ctor|CreateInterface|CreateOrbitUI|DisableInterface|EnableInterface|'
+    r'AttachOrbit|ClearShipsBlackBlock|'
+    r'GetPaintingBgmVolume|GetScale|GetTransform|GetOffset|'
+    r'DisplayRenamePanel|DisplayNewShipDocumentView|DestroyNewShipDocumentView|'
+    r'AtomSouceFresh|CheckInited|IsLoaded|GetLive2dDirty|'
+    r'ClearTweens|ChangeMaterial|ForceDropChar)$'
+)
+
+# ② KEEP：画廊独有机制（真源里没有，必须保护）
+# ⚠️ 2026-11-05 修正：上一版凭记忆列了 6 个不存在的出口
+#    （`__l2CostumeHitV` / `__hitZoneShow` / `__l2HitShow` / `__l2HITUSE` /
+#     `__l2HITGEOM` / `__l2HITLIVE`）—— 实测出现次数都是 **0**。
+#    那份清单是我「以为应该有」的东西，不是事实。
+# ⇒ 现在只列**实测存在**的出口；新增的必须先在代码里搜到再登记。
+KEEP_EXPORTS = [
+    # 动作播放（画廊独有的「任意选动作」入口）
+    '__l2play',
+    # 装扮热区与命中
+    '__l2CostumeBoxes', '__l2CostumeById', '__l2CostumeAreaOf',
+    '__l2LocalHitAll', '__costumeHit', '__costumeBoxes',
+    '__costumeToggle', '__costumeScreenOf',
+    # 动作分派探针
+    '__l2ActionFor', '__l2ActionCands',
+    # 参数写入观测
+    '__l2TwDbg', '__l2CommitWatch', '__l2CommitLast',
+    '__l2ClickRule', '__l2ArmedBlocked', '__l2Deferred', '__l2GhostSkip',
+    '__l2ExecDump',
+    # 门控 / 回落 / 触发
+    '__l2Gate', '__l2GateDbg', '__l2RevertIdleDbg',
+    '__l2FireTrigger', '__l2FireDbg', '__l2PersistApplied',
+]
+# 配置表：声明用的是 `const` / `let` 两种，两种都要认
+KEEP_CONFIGS = ['COSTUME_LINK', 'COSTUME_FOLLOW', 'COSTUME_DEFAULT_ON',
+                'COSTUME_DRAG', 'STATE_TOGGLES', 'ACTION_MAP', 'RAYCAST_ORDER',
+                'PARAM_DRAWABLES', 'COSTUME']
+KEEP_UI = ['动作选择栏', '判定区彩色方框', '参数面板', '部件面板',
+           '进度条/暂停', '分屏线拖动', '单模型直进 (?ship=)', '皮肤/模型切换']
+
+
+def main():
+    js = open(JS, encoding='utf-8').read()
+
+    manifest = {}
+    stats = {'port': 0, 'todo': 0, 'skip': 0}
+    for name in CORE:
+        p = os.path.join(LUA, name)
+        if not os.path.isfile(p):
+            continue
+        t = open(p, encoding='utf-8', errors='ignore').read()
+        # 函数定义：`slot0.xxx = function` 与 `function slot0.xxx(...)`
+        fns = set(m.group(1) for m in re.finditer(r'slot0\.(\d+)?\.?(\w+)\s*=\s*function', t))
+        fns |= set(m.group(1) for m in re.finditer(r'slot0\.(\w+)\s*=\s*function', t))
+        fns = {f for f in fns if f and not f.isdigit()}
+        entry = {}
+        for f in sorted(fns):
+            if SKIP_RX.match(f):
+                entry[f] = {'status': 'skip',
+                            'why': '与画廊渲染/交互机制无关（UI 面板/生命周期/联机存档）'}
+                stats['skip'] += 1
+                continue
+            if re.search(r'\b' + re.escape(f) + r'\b', js):
+                entry[f] = {'status': 'port', 'why': 'JS 已有同名实现'}
+                stats['port'] += 1
+            else:
+                entry[f] = {'status': 'todo', 'why': '真源有、JS 无 ⇒ 待 port'}
+                stats['todo'] += 1
+        manifest[name] = entry
+
+    # KEEP 段：画廊独有机制的存在性检查
+    keep = {'exports': {}, 'configs': {}, 'ui': KEEP_UI}
+    for e in KEEP_EXPORTS:
+        keep['exports'][e] = bool(re.search(r'window\.' + re.escape(e) + r'\b', js))
+    for c in KEEP_CONFIGS:
+        # 声明可能是 `const` 也可能是 `let`（如 `let _rayOrderP=null, RAYCAST_ORDER=null;`）
+        keep['configs'][c] = bool(
+            re.search(r'(const|let|var)\s+[^;\n]*\b' + re.escape(c) + r'\b', js))
+
+    os.makedirs(os.path.dirname(OUT), exist_ok=True)
+    with open(OUT, 'w', encoding='utf-8') as f:
+        json.dump({'manifest': manifest, 'keep': keep, 'stats': stats},
+                  f, ensure_ascii=False, indent=1)
+
+    print('=' * 94)
+    print('真源函数覆盖清单已生成')
+    print('=' * 94)
+    print(f'  产物: {OUT}')
+    print(f'  已 port {stats["port"]}   待 port {stats["todo"]}   跳过 {stats["skip"]}')
+    total = stats['port'] + stats['todo']
+    if total:
+        print(f'  **机制层覆盖率（不含 skip）: {stats["port"]}/{total} = '
+              f'{stats["port"]/total*100:.1f}%**     ← 目标 60%+')
+
+    print()
+    print('=' * 94)
+    print('画廊独有机制保护检查（**对齐真源时不许误删**）')
+    print('=' * 94)
+    bad = [k for k, v in keep['exports'].items() if not v]
+    print(f'  探针/验收出口 {sum(1 for v in keep["exports"].values() if v)}'
+          f'/{len(keep["exports"])} 存在')
+    if bad:
+        print(f'  ✗ 缺失: {bad}')
+    badc = [k for k, v in keep['configs'].items() if not v]
+    print(f'  配置表 {sum(1 for v in keep["configs"].values() if v)}'
+          f'/{len(keep["configs"])} 存在')
+    if badc:
+        print(f'  ✗ 缺失: {badc}')
+    print(f'  UI 机制（人工核对）: {keep["ui"]}')
+
+    print()
+    print('=' * 94)
+    print('待 port 最多的文件（优先 port 的入口）')
+    print('=' * 94)
+    order = sorted(manifest.items(),
+                   key=lambda kv: -sum(1 for v in kv[1].values()
+                                       if v['status'] == 'todo'))
+    shown = 0
+    for name, ent in order:
+        todo = [f for f, v in ent.items() if v['status'] == 'todo']
+        if not todo:
+            continue
+        shown += 1
+        if shown > 4 and '--check-keep' in sys.argv:
+            continue
+        print(f'\n  {name}: **{len(todo)} 个待 port**')
+        print(f'    {todo[:16]}')
+
+    # `--check-keep`：**只**用于 WF-16 闸门 —— 画廊独有机制缺失即判红。
+    # 覆盖率低**不**判红（它是进度指标，不是质量闸门）。
+    if '--check-keep' in sys.argv:
+        print()
+        print('=' * 94)
+        print('画廊独有机制保护闸门（--check-keep）')
+        print('=' * 94)
+        bad = [k for k, v in keep['exports'].items() if not v]
+        badc = [k for k, v in keep['configs'].items() if not v]
+        if bad or badc:
+            print(f'  ✗ 缺失出口: {bad}')
+            print(f'  ✗ 缺失配置表: {badc}')
+            print('  ⇒ 对齐真源时误删了画廊机制，必须恢复')
+            return 1
+        print('  ✅ 25 个探针出口 + 9 张配置表全部存在')
+        print('  ✅ 覆盖率数字仅供进度参考，不参与判红')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
