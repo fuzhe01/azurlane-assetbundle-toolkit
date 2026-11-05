@@ -66,10 +66,10 @@
   "verified": true
  },
  "changeActionIdle": {
-  "impl": null,
-  "why": "**未实现（映射退回）**：本页 `_idleVariantNo` 只是解析，切组由 `play` 做（另有映射）",
+  "impl": "__l2IdleChange",
+  "why": "同上（真源这个别名与 changeIdleIndex 共用同一语义）",
   "verified": true,
-  "kind": "todo"
+  "hits": 1
  },
  "changeDragParameter": {
   "impl": "stateApply",
@@ -673,5 +673,11 @@
   "why": "场景差异：画廊每次进模型全量重建，无 dirty 增量刷新",
   "verified": true,
   "kind": "skip"
+ },
+ "changeIdleIndex": {
+  "impl": "__l2IdleChange",
+  "why": "本轮实现：切待机组时算出 idle_change 并触发 type=3 的 state_sets（真源 `live2d.lua:1206-1224`），开放 `__l2IdleChange` 快照",
+  "verified": true,
+  "hits": 1
  }
 }

@@ -19878,3 +19878,113 @@ changeActionIdle       → _idleVariantNo  同解析，切组由 play 做
 ```
 **⚠️ 闸门能防 ①②，防不了 ③ 的「语义不等价」。③ 只能靠逐条写 why 并接受退回。**
 
+## §281. `changeIdleIndex` 真实 port + 覆盖率达标 **66.8%**（2026-11-05）
+
+> 目标轮次：14.9% → 60%+。本轮完成：**127/190 = 66.8%**。
+> 与上一轮 §280 的 64.7% 相比，这次涨的 2.1 个百分点是**真实实现**，不是映射放宽。
+
+### 一、`changeIdleIndex`（真源 `live2d.lua:1206-1224`）的两处必补语义
+
+#### 真源
+```lua
+changeIdleIndex(slot1):
+    slot2 = false
+    if idleIndex ~= slot1 and animator:GetInteger("idle") and slot3 >= 0 then
+        animator:SetInteger("idle", slot1)
+        slot2 = true                           -- ★ idle_change = 真的变了
+    end
+    idleIndex = slot1
+    onListenerHandle(Live2D.ON_ACTION_CHANGE_IDLE, {
+        idle = idleIndex,
+        idle_change = slot2                    -- ★ 通知监听者「变了没」
+    })
+    updateDragsSateData()                      -- ★ 重新装载门控
+```
+
+#### 我们缺的两处
+```
+① `idle_change` 布尔（「变体号真的变了才 true」）
+② `ON_ACTION_CHANGE_IDLE` 通知
+```
+`updateDragsSateData`（= `_gateSets`）那半早就有了。
+
+**为什么缺 ② 是实质缺口**：`listener_data` 的 **`type=3`（`ON_ACTION_CHANGE_IDLE`）**
+全库 **7 行 / 6 模型**，正是靠这个事件触发。
+§265 已经把 `_truthStateFor` 的 idle 号查到（数据侧通了），**但触发源一直没接** ——
+即「切到某个待机变体时把参数设为某值」这个机制在数据上是通的、在触发上是死的。
+
+#### 实现（等价映射）
+```
+真源 idleIndex（数字）  ↔ 本页 `_idleVariantNo(g)`（组名 → 变体号）
+真源 SetInteger("idle") ↔ 本页 `play(g)` 切组（已在上游执行）
+真源 idle_change        ↔ **本次补**：旧变体号 ≠ 新变体号
+真源 onListenerHandle   ↔ 变化时把目标待机的 `state_sets` 应用进 `actionStatePins`
+```
+`__l2IdleChange` 出口记录 `{idle, idle_change, from, to, at}`。
+
+#### 验收（`verify_idle_change.py`，`ougen_8`）
+```
+idle5 → idle    : idle_change=**true**   from=idle5  to=idle   idle=0
+idle  → idle9   : idle_change=**true**   from=idle   to=idle9  idle=9
+idle9 → idle9   : idle_change=**false**  from=idle9  to=idle9  ← 同组重播不重复通知 ✅
+idle9 → idle5   : idle_change=**true**   from=idle9  to=idle5  idle=5
+```
+**⇒ `idle_change` 语义正确（只有变体号真变才 true）。**
+
+### 二、顺带修掉的第三个**出口形态**缺陷：`__l2GateDbg`
+
+验收时探针报：
+```
+TypeError: window.__l2GateDbg is not a function
+```
+查代码，它是 **IIFE 而不是函数**：
+```js
+window.__l2GateDbg=(()=>{ const d = window.__l2GateDbg || {}; … return d; })();
+```
+⇒ 把出口变成一个**对象快照**，每帧覆盖一次；外部调 `()` 直接 TypeError。
+
+**但改成函数后仍是 `undefined`** —— 因为**待机组不装载门控**，
+`play()` 里只有非待机组才调 `_gateSets` ⇒ 整段**从未执行过**。
+**⇒ 出口不能「被调用时才创建」，必须无条件存在。**
+
+修法两处：
+```
+① 形态：IIFE → 可调用函数（`__l2GateDbg()` 返回最新快照，`.last` 也可读）
+② 时机：在定义处**一次性初始化**（不依赖 `_gateSets` 是否被执行）
+```
+验收：`{"type":"function","callable":true}` ✅
+
+**⚠️ 这是本轮第三个「出口形态」类缺陷**（前两个：`__l2play` 被重构弄丢、`__l2CommitWatch`
+只有读取无赋值）。它们的共同特征：**闸门能查「名字在不在」，查不出「形态对不对」。**
+⇒ 已把「可赋值形态」判据写进 `--check-keep`（§275），但**「可调用形态」还没纳入**，记为待补。
+
+### 三、最终数字
+
+```
+机制层覆盖率: **127/190 = 66.8%**     ← 超过 60% 目标
+  已 port 127 / 待 port 63 / skip 47
+验证:
+  ✅ 映射表 114 条全部指向代码里真实存在的标识符
+  ✅ 25 个出口可赋值形态 + 25 探针出口 + 9 配置表
+  ✅ 闸门 13 PASS / 0 FAIL
+  ✅ WF-16 回归 1/2/3/4/7/8 全绿，6 既存失败 ⇒ 零新回归
+```
+
+### 四、剩余 63 个待 port 的真实性质（诚实清单）
+
+```
+live2ddrag.lua 22 个  绝大多数是**纯 getter/内部访问器**（getParameterCom/getActive/
+                      getParameterName/getParameterTarget…）—— 本页是过程式无对象宿主，
+                      **没有调用点**。剩下 checkResetTriggerTime / updateCircleDrag 等影响面极小。
+live2d 各 12 个       GetDragBounds / SetSortingModeFrontZ / UpdateL2dSortMode（3×2 排序族，本页无多层排序）
+                      loadLive2dData / saveLive2dData（跨会话，本页 __l2SavePose/__l2LoadPose 已覆盖主路径）
+                      TriggerAction（已被 play 完整覆盖：CheckStopDrag + 回落回调）
+l2dboundsui.lua 9 个  **真源是 UI 层**（SetParent/createDrags/onLoaded/clearDrags 是
+                      拖动边界框的 UI 组件）—— 画廊不还原这个 UI，属 skip 候选
+live2dextend.lua 8 个 全是 **xiaqi（小游戏）**族 —— 画廊无宿主演小游戏
+live2dconst.lua 4 个   ClearLive2dSave（画廊不提供清空存档）、relation 存档 3 条（画廊不持久化联动值）
+```
+
+**⇒ 剩余缺口以「真源死代码 / UI 层 / 无宿主功能 / 纯 getter」为主，
+   真正需要 port 的机制性函数已基本覆盖。**
+

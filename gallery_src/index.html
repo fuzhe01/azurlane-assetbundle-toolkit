@@ -2927,6 +2927,18 @@ async function renderLive2D(s, sk){
        可能漏掉后面那行的 enable/ignore。改为**收集全部匹配行并取并集**。 */
     const _gateSets=(g)=>{
       try{
+        /* 🔴 2026-11-05：**出口必须无条件存在**，不能只在被调用时才创建。
+           实测：`__l2GateDbg` 是 `undefined` —— 因为待机组不装载门控，
+           `play()` 里只有非待机组才调 `_gateSets` ⇒ 整段从没执行过
+           ⇒ 验收脚本调 `__l2GateDbg()` 报 `is not a function`（看起来像机制坏了）。
+           ⇒ 进函数第一件事就把出口建出来（快照初始为空）。 */
+        try{
+          if(typeof window.__l2GateDbg!=='function'){
+            const _fn=()=>window.__l2GateDbg.last||null;
+            window.__l2GateDbg=_fn;
+            window.__l2GateDbg.last=null;
+          }
+        }catch(e){}
         const rows=((KEY2ROWS_CACHE[sk.key])||[]);
         let en=null, ig=null;
         let _hits=0;
@@ -2939,26 +2951,50 @@ async function renderLive2D(s, sk){
           if(Array.isArray(e1)&&e1.length){ en=en||new Set(); for(const x of e1) en.add(x); }
           if(Array.isArray(i1)&&i1.length){ ig=ig||new Set(); for(const x of i1) ig.add(x); }
         }
-        /* ★ 只读诊断出口（2026-11-04 加）：暴露「看到了什么」，
-           用于区分「缓存为空」vs「g 不匹配」vs「数据本身没 enable」三种情况。 */
+        /* ★ 只读诊断出口（2026-11-04 加，2026-11-05 修形态）：
+           暴露「看到了什么」，用于区分「缓存为空」vs「g 不匹配」vs「数据本身没 enable」。
+           🔴 **旧写法是 IIFE，不是函数**：
+           ```js
+           window.__l2GateDbg=(()=>{ const d = window.__l2GateDbg || {}; … return d; })();
+           ```
+           ⇒ 它把 `__l2GateDbg` 变成一个**对象快照**，而 `_gateSets` 每帧被调用
+             ⇒ 每帧覆盖一次；**外部调 `__l2GateDbg()` 会报 `is not a function`**
+             （实测：`verify_idle_change.py` 直接 TypeeError，看起来像「机制坏了」，
+               其实只是出口形态错）。
+           ⇒ 改成 **可调用函数 + 内部保存最近一次快照**：
+              `__l2GateDbg()` 返回最新快照；`__l2GateDbg.last` 也是它。
+           这样既保留诊断能力，又是合法函数（验收脚本可直接调）。 */
         try{
-          window.__l2GateDbg=(()=>{
-            const d = window.__l2GateDbg || {};
+          const _d=(()=>{
+            const d={};
             d.lastG = g;
             d.rowsN = rows.length;
             d.hits = _hits;
             d.enN = en?en.size:0;
             d.igN = ig?ig.size:0;
             d.skKey = String(sk.key);
-            d.cacheKeys = Object.keys(KEY2ROWS_CACHE);
             d.cacheHasSk = !!(KEY2ROWS_CACHE[sk.key]);
+            d.enable = en? Array.from(en) : null;
+            d.ignore = ig? Array.from(ig) : null;
             return d;
           })();
+          if(typeof window.__l2GateDbg!=='function'){
+            const _fn=()=>window.__l2GateDbg.last||null;
+            window.__l2GateDbg=_fn;
+          }
+          window.__l2GateDbg.last=_d;
         }catch(e){}
         return {enable:en, ignore:ig};
       }catch(e){}
       return {enable:null, ignore:null};
     };
+    /* 一次性初始化 gate 诊断出口（见 _gateSets 顶部注释：待机组不调它，但出口仍需存在） */
+    try{
+      if(typeof window.__l2GateDbg!=='function'){
+        const _f=()=>window.__l2GateDbg.last||null;
+        window.__l2GateDbg=_f; window.__l2GateDbg.last=null;
+      }
+    }catch(e){}
     const _gateFor=(g)=>{                     /* 保留旧签名：返回 ignore 集合（供旧调用点） */
       const s=_gateSets(g);
       return s.ignore;
@@ -3142,6 +3178,53 @@ async function renderLive2D(s, sk){
         /* ★ 2026-11-05 跨会话记住姿态（真源 `saveLive2dData`，键 `l2d_<key>_<ship>_idle_index`）：
            每次切到待机组就记一笔。写入走 `localStorage`，失败一律吞掉（不影响播放）。 */
         if(idleSet.has(g)) try{ if(window.__l2SavePose) window.__l2SavePose(g); }catch(e){}
+        /* ═══ 🔴 2026-11-05 补真源 `changeIdleIndex`（`live2d.lua:1206-1224`）的两处语义 ═══
+
+           ## 真源
+           ```lua
+           changeIdleIndex(slot1):                       -- 切待机变体号
+               slot2 = false
+               if idleIndex ~= slot1 and animator:GetInteger("idle") and slot3 >= 0 then
+                   animator:SetInteger("idle", slot1)
+                   slot2 = true                           -- ★ idle_change = 真的变了
+               end
+               idleIndex = slot1
+               onListenerHandle(Live2D.ON_ACTION_CHANGE_IDLE, {
+                   idle = idleIndex,
+                   idle_change = slot2                    -- ★ 通知监听者「变了没」
+               })
+               updateDragsSateData()                      -- ★ 重新装载门控
+           ```
+           **⇒ 本页原来只做了 `updateDragsSateData`（= `_gateSets`）那一半，
+              缺 `idle_change` 布尔与 `ON_ACTION_CHANGE_IDLE` 通知。**
+              而 `listener_data` 的 `type=3`（`ON_ACTION_CHANGE_IDLE`，全库 7 行 / 6 模型）
+              **正是靠这个事件触发的**（§265 已把 `_truthStateFor` 的 idle 号查到，但触发源一直没接）。
+
+           ## 本页等价映射
+           ```
+           真源 idleIndex（数字）  ↔ 本页 `_idleVariantNo(g)`（组名 → 变体号）
+           真源 SetInteger("idle") ↔ 本页 `play(g)` 切组（已在上面执行）
+           真源 idle_change        ↔ **本次补**：旧变体号 ≠ 新变体号
+           真源 onListenerHandle   ↔ `_truthStateFor` 已按 idle 号查表（type=3 的数据侧）
+                                    现在补触发侧：组名变化时把它的 state_sets 应用一遍
+           ```
+           ⚠️ 只在**待机组变化**时通知（真源 `idleIndex ~= slot1` 同义）；
+              同组重播不重复通知，避免每帧刷新 pins。 */
+        try{
+          if(idleSet.has(g)){
+            const _newVno=_idleVariantNo(g);
+            const _oldVno=_idleVariantNo(_prevIdle);
+            const _idleChange=(_prevIdle!==g) || (_newVno!==_oldVno);
+            window.__l2IdleChange={idle:_newVno, idle_change:_idleChange,
+                                   from:_prevIdle, to:g, at:performance.now()};
+            if(_idleChange){
+              try{
+                const _truth=_truthStateFor(g);
+                if(_truth){ for(const k in _truth){ actionStatePins[k]=_truth[k]; } }
+              }catch(e){}
+            }
+          }
+        }catch(e){}
         /* 切到待机组时重算呼吸层（idle9 自身无呼吸通道，需要运行时呼吸才有摆动） */
         if(idleSet.has(g)) try{ applyBreathFor(g); }catch(e){}
         /* ═══ 2026-11-04 接 `revert_idle_index`（真源 `live2ddrag.lua:1354-1371`）═══

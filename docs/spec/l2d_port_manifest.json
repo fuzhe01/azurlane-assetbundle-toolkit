@@ -352,16 +352,16 @@
     "why": "等价实现：本页 `_gateSets`（本页 _gateSets 装载 action_trigger_active）"
    },
    "changeActionIdle": {
-    "status": "todo",
-    "why": "**未实现（映射退回）**：本页 `_idleVariantNo` 只是解析，切组由 `play` 做（另有映射）"
+    "status": "port",
+    "why": "等价实现：本页 `__l2IdleChange`（同上（真源这个别名与 changeIdleIndex 共用同一语义））"
    },
    "changeDragParameter": {
     "status": "port",
     "why": "等价实现：本页 `stateApply`（本页 stateApply 每帧裁决驱动参数）"
    },
    "changeIdleIndex": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "port",
+    "why": "等价实现：本页 `__l2IdleChange`（本轮实现：切待机组时算出 idle_change 并触发 type=3 的 state_sets（真源 `live2d.lua:1206-1224`），开放 `__l2IdleChange` 快照）"
    },
    "changeParamaterValue": {
     "status": "port",
@@ -610,16 +610,16 @@
     "why": "等价实现：本页 `_gateSets`（本页 _gateSets 装载 action_trigger_active）"
    },
    "changeActionIdle": {
-    "status": "todo",
-    "why": "**未实现（映射退回）**：本页 `_idleVariantNo` 只是解析，切组由 `play` 做（另有映射）"
+    "status": "port",
+    "why": "等价实现：本页 `__l2IdleChange`（同上（真源这个别名与 changeIdleIndex 共用同一语义））"
    },
    "changeDragParameter": {
     "status": "port",
     "why": "等价实现：本页 `stateApply`（本页 stateApply 每帧裁决驱动参数）"
    },
    "changeIdleIndex": {
-    "status": "todo",
-    "why": "真源有、JS 无 ⇒ 待 port"
+    "status": "port",
+    "why": "等价实现：本页 `__l2IdleChange`（本轮实现：切待机组时算出 idle_change 并触发 type=3 的 state_sets（真源 `live2d.lua:1206-1224`），开放 `__l2IdleChange` 快照）"
    },
    "changeParamaterValue": {
     "status": "port",
@@ -1012,8 +1012,8 @@
   ]
  },
  "stats": {
-  "port": 123,
-  "todo": 67,
+  "port": 127,
+  "todo": 63,
   "skip": 47
  }
 }
