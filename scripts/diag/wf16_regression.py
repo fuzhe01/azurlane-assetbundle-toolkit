@@ -59,6 +59,24 @@ STEPS = [
     # ⚠️ 本步**不因覆盖率低而判红**：覆盖率是进度指标，不是质量闸门。
     #    但**画廊机制缺失**必须判红（那是回归）。
     ('8 真源覆盖率+画廊机制保护', ['build_port_manifest.py', '--check-keep'], False),
+    # 🔴 2026-11-06（§299）新增三步：**把「功能验收」也拉进回归**
+    #
+    # ## 为什么必须加（§298 审计的核心批评）
+    # 此前 WF-16 只跑 6 个「老」脚本，而最近几轮 port 的机制
+    # （type=7 监听事件链 / isApplyStopDrag / 像素可见性）的验收脚本
+    # **一个都不在回归里** ⇒ 闸门做得再好也没人跑。
+    # ## 这三步都已完成**闸门化**（`assertkit.Assert`，失败 exit 1）
+    # ```
+    #   9  像素级：type=7 监听事件 → 参数写入 → opacity 变化
+    #  10  stopDrag：拖动中播动作 ⇒ 拖动被收尾（含"不播动作则不动"的对照）
+    #  11  state_sets：目标参数名必须 = e.param（含"动作名不许混进 pins"的阴性）
+    # ```
+    # ⚠️ 三步都用**动态挑样本**（不写死模型/动作名）——
+    #    §298 的教训：写死 `idle9` 而该模型只有 `idle`/`touch_idle1`，
+    #    导致 `play` 返回 false、收尾根本没执行，阳性必红，而旧版"打印器"掩盖了一整轮。
+    ('9 像素级·监听事件链',   ['verify_visible_assert.py'], False),
+    ('10 拖动收尾·stopDrag',  ['verify_stopdrag_pos.py'], False),
+    ('11 state_sets 目标参数', ['verify_truth_param.py'], False),
 ]
 
 

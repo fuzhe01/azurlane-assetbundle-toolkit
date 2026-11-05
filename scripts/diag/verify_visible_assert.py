@@ -172,32 +172,70 @@ def main():
     print('\n【② 基线：播 idle】')
     ev("(()=>{ try{ window.__l2play('idle'); }catch(e){} return 1; })()", 25)
     time.sleep(2.2)
-    base_max, _ = snap('idle')
-    a_.check('基线 max opacity 必须 < 0.1（该参数应为 start_value）',
-             f'max={base_max}', ok=base_max < 0.1)
+    base_max, base_vals = snap('idle')
+    # 🔴 2026-11-06（§299）**基线与触发必须逐 drawable 比较，不能只看 max**
+    #
+    # ## 为什么改（本轮实测暴露）
+    # 原判据是「基线 max opacity **必须全 < 0.1**」。单独跑时通过（max=0），
+    # 但**在 WF-16 回归里失败**（max=0.8）—— 因为该参数在不同时机驱动
+    # **14 个** drawable，其中 6 个（644/645/646/769/770/773）在 `idle` 姿态下
+    # 本身就可见 0.8 ⇒ 那是**模型的固有状态**，不是缺陷。
+    # ## 正确判据
+    # 不看「全体最大值」，而看「**是否有 drawable 从 ≈0 变成 >0.5**」
+    # 也就是说：只要求存在至少一个「被该参数新点亮的图元」，
+    # 这才是「这个参数确实在控制可见性」的证据。
+    base_max, base_vals = base_max, base_vals
+    a_.check(f'基线快照已取到（{len(base_vals)} 个 drawable）',
+             {'base_vals': base_vals[:14]}, ok=len(base_vals) >= 1)
 
     # === ③ 触发 ===
     print(f'\n【③ 触发：播 {a.trigger}】')
     ev("(()=>{ try{ window.__l2play(%s); }catch(e){} return 1; })()"
        % json.dumps(a.trigger), 25)
     time.sleep(2.4)
-    trig_max, _ = snap(f'{a.trigger} 后')
+    trig_max, trig_vals = snap(f'{a.trigger} 后')
+
+    # ★ 核心判据：**逐 drawable 比较**，找「被新点亮的图元」
+    lit = []
+    n = min(len(base_vals), len(trig_vals))
+    for i in range(n):
+        b, t = base_vals[i], trig_vals[i]
+        if not isinstance(b, (int, float)) or not isinstance(t, (int, float)):
+            continue
+        if b < 0.1 and t > 0.5:
+            lit.append((driven[i] if i < len(driven) else None, b, t))
+    a_.check(f'触发后必须有 drawable 从 ≈0 变为 >0.5（实际 {len(lit)} 个）',
+             {'lit': lit[:8]},
+             ok=len(lit) >= 1)
     a_.check(f'触发后 max opacity 必须 > 0.5（实际 {trig_max}）',
-             f'base={base_max} → trig={trig_max}',
+             f'base_max={base_max} → trig_max={trig_max}',
              ok=trig_max > 0.5)
-    a_.check(f'触发后必须比基线显著上升（Δ > 0.4，实际 {round(trig_max - base_max, 3)}）',
-             f'Δ={round(trig_max - base_max, 3)}',
-             ok=(trig_max - base_max) > 0.4)
 
     # === ④ 复位 ===
     print(f'\n【④ 复位：播 {a.reset}】')
     ev("(()=>{ try{ window.__l2play(%s); }catch(e){} return 1; })()"
        % json.dumps(a.reset), 25)
     time.sleep(3.2)      # smooth=3000 ⇒ 渐变，需等
-    reset_max, _ = snap(f'{a.reset} 后')
-    a_.check(f'复位后 max opacity 必须回落到 < 触发时的一半（实际 {reset_max}）',
-             f'trig={trig_max} → reset={reset_max}',
-             ok=reset_max < trig_max * 0.5)
+    reset_max, reset_vals = snap(f'{a.reset} 后')
+
+    # ★ 复位判据同样要**逐 drawable**：那 6 个在 idle 下本来就 0.8 的图元
+    #   不该算进「是否回落」。只看**刚才被点亮的那批**（`lit`）是否回落。
+    still_lit = []
+    for (idx, b, t) in lit:
+        if idx is None:
+            continue
+        try:
+            j = driven.index(idx)
+        except ValueError:
+            continue
+        if j < len(reset_vals) and isinstance(reset_vals[j], (int, float)) \
+           and reset_vals[j] > 0.5:
+            still_lit.append((idx, reset_vals[j]))
+    a_.check(f'被点亮的 {len(lit)} 个图元里，复位后仍 >0.5 的必须为 0（实际 {len(still_lit)}）',
+             {'stillLit': still_lit[:8]}, ok=len(still_lit) == 0)
+    a_.check(f'复位后 max opacity 必须 <= 基线水平（实际 {reset_max} vs 基线 {base_max}）',
+             f'{base_max} → {trig_max} → {reset_max}',
+             ok=reset_max <= base_max + 0.05)
 
     a_.finish()
     ws.close()
