@@ -18,9 +18,9 @@ import sys
 sys.stdout.reconfigure(encoding='utf-8')
 
 ROOT = r'D:\azurlane-assetbundle-toolkit'
-BEFORE = ROOT + r'\.diag\ship_l2d_map_before.json'
+BEFORE = ROOT + r'\.diag\ship_l2d_map_before2.json'
 AFTER = ROOT + r'\Output\gallery_v2\ship_l2d_map.json'
-NEW = ('id', 'save_parameter', 'offset_circle')
+NEW = ('id', 'save_parameter', 'offset_circle', 'listener_data')
 
 
 def main():

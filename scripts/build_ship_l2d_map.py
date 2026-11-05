@@ -586,6 +586,43 @@ def build():
                 _oco = None
             if isinstance(_oco, (dict, list)) and _oco:
                 entry['offset_circle'] = _oco
+        # ═══ 🔴 2026-11-05 补 `listener_data`（§290）═══
+        #
+        # ## 为什么必须补
+        # `type=7`（`DRAG_LISTENER_EVENT`）**全库 31 行全部带 `listener_data`**，
+        # 而产物里此前 **0 行有它** ⇒ 前端拿不到「监听哪个事件、怎么改参数值」的配置
+        # ⇒ **整个 type=7 机制在画廊里无法实现**（这正是 §289 发现的缺口根因）。
+        #
+        # ## 数据结构（源表实测）
+        # ```json
+        # {"type": 1,                                    ← listenerType（监听哪个事件）
+        #  "change": [[1, ["touch_drag1"], 0.35],        ← listenerChange（mode, [名字], 增量）
+        #             [2, ["touch_idle24"], 0]],            ←   mode1=相对(+delta) / mode2=绝对
+        #  "apply": [1, [[-1,0,8], [0,1,0], [1,2,9]]]}   ← listenerApply（可选的待机号映射）
+        # ```
+        # 对应真源 `live2ddrag.lua:128-206` 的 `onListenerEvent` 三个消费点：
+        # ```
+        # :128  if slot0.listenerType == slot1 then          ← type 字段
+        # :137  if listenerChange and #listenerChange > 0 …  ← change 字段
+        # :175  if listenerApply and #listenerApply > 0 …    ← apply 字段
+        # ```
+        # ⚠️ 源表里 `listener_type` / `listener_change` / `listener_apply` 三个**独立字段**
+        #    全都是 0 非默认 —— 因为它们**嵌套在 `listener_data` 里**，不是独立列。
+        #    （这是本轮差点误判成「数据缺失」的地方，记在此）
+        #
+        # ## type 分布（实测）
+        # ```
+        # listener_data.type: {1: 42, 2: 11, 3: 7}
+        # type=7 且带 listener_data: **31 / 31**（100%）
+        # ```
+        _ld = row.get('listener_data')
+        if _ld not in (None, '', '0', 0, '{}', '[]'):
+            try:
+                _ldo = json.loads(_ld) if isinstance(_ld, str) else _ld
+            except Exception:
+                _ldo = None
+            if isinstance(_ldo, dict) and _ldo:
+                entry['listener_data'] = _ldo
         # 🔴 2026-11-03：A/B 档字段补齐（§183/§184 分档结论）。
         # 此前整段丢弃，导致「点击后往哪边反应」「拖拽方向约束」「绝对值域」全缺失。
         #   parts_data   {"parts":[0,1],"type":2} → 一个交互驱动多个 part（A 档）

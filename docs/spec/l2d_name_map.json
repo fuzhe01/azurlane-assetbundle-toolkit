@@ -323,10 +323,10 @@
   "kind": "todo"
  },
  "getChangeCheckName": {
-  "impl": "_truthStateFor",
-  "why": "触发键解析（§265 真实现）",
+  "impl": "__l2ListenerApply",
+  "why": "本轮实现：按通道返回单一匹配名（真源 :215-233），不再混用四个候选",
   "verified": true,
-  "hits": 0
+  "hits": 2
  },
  "getIgnoreReact": {
   "impl": "_ignoreReact",
@@ -419,10 +419,10 @@
   "hits": 3
  },
  "onListenerEvent": {
-  "impl": "_truthStateFor",
-  "why": "listener 事件 → state_sets（§264）",
+  "impl": "__l2ListenerApply",
+  "why": "本轮真实现（§290）：三通道（1 PLAY / 2 DRAG_CLICK / 3 CHANGE_IDLE）+ getChangeCheckName 按通道取名 + param 为空行也处理",
   "verified": true,
-  "hits": 4
+  "hits": 2
  },
  "resetNextTriggerTime": {
   "impl": "_coolTick",

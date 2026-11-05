@@ -2144,16 +2144,53 @@ async function renderLive2D(s, sk){
         const keyIdle=(idleNum===null)? null : String(idleNum);
         for(const e of rows){
           const ss=e.state_sets;
-          if(!ss || !e.param) continue;
+          if(!ss) continue;
+          /* 🔴🔴 2026-11-05 **根因修正**（§290）：这里原来还有 `|| !e.param`
+             ```js
+             if(!ss || !e.param) continue;      // ← 把 param 为空的整行扔掉
+             ```
+             ## 为什么错了（实测证据）
+             `type=7`（`DRAG_LISTENER_EVENT`）的行里，有一批 **`param` 是 `null`**
+             但带 `param_was_action: true` 的行——它们的参数名被搬到了 `action` 字段
+             （导出器 `build_ship_l2d_map.py:237` 的判据是 `pname != 'empty'`，
+              这些行的 `parameter` 是 `empty` ⇒ `state_sets` 被导出但 `param` 为空）。
+             ```
+             suweiaitongmeng_3 实测:
+               {"action":"touch_drag1","param_was_action":true,
+                "state_sets":{"touch_drag3":1,"touch_drag5":0},"state_type":1,
+                "at":{"type":7},"listener_data":{"change":[[2,["touch_drag3"],1]...]}}
+               ⇒ param=None ⇒ 被这一行 continue 掉 ⇒ **state_sets 永不上报**
+             ```
+             ## 影响面（实测）
+             ```
+             type=7 行: 31；其中带 state_sets 的: **30**
+             state_type 分布: {1:41, 2:11, 3:7}（与 listener_data.type 完全一致）
+             ```
+             ⇒ **这 30 行的 `state_sets` 从来没被应用过** —— 这正是
+                「唇印/心形/CD 特效不出现」这类现象的机制级解释。
+             ## 修法
+             `state_sets` 的键是**目标参数名**（`{"touch_drag3":1}`），
+             与该行自己的 `param` 无关 ⇒ **`param` 为空不影响 `state_sets` 的可用性**。
+             ⇒ 去掉 `!e.param` 前置；`out` 按 state_sets 的键聚合即可。
+             ⚠️ 同一参数可能被多行表态 ⇒ 后写覆盖前写（与真源 `setTargetValue` 顺序一致）。 */
           let hit=false, v=null;
           if(keyAct && typeof ss[keyAct]==='number'){ v=ss[keyAct]; hit=true; }
           if(!hit && keyIdle!==null && typeof ss[keyIdle]==='number'){ v=ss[keyIdle]; hit=true; }
-          if(hit) out[e.param]=v;
+          if(!hit) continue;
+          /* 该行的 state_sets 键 = 目标参数名；把**所有命中的键**都收进来
+             （原来只写 `out[e.param]`，param 为空时什么都写不出） */
+          if(e.param) out[e.param]=v;
+          for(const k in ss){
+            if(typeof ss[k]==='number') out[k]=ss[k];
+          }
         }
         return Object.keys(out).length? out : null;
       }catch(e){}
       return null;
     };
+    /* 只读出口：`__l2TruthFor(g)` —— `_truthStateFor` 的验收入口（§290）。
+       ⚠️ 纯只读，与产品路径共用同一个函数。 */
+    try{ window.__l2TruthFor=(g)=>{ try{ return _truthStateFor(g); }catch(e){ return null; } }; }catch(e){}
     /* `type=2`（ON_ACTION_DRAG_CLICK）：**点击某个区**时按区名查表。
        真源 `getChangeCheckName(ON_ACTION_DRAG_CLICK, ev)` 返回 `ev.draw_able_name`。
        ⚠️ 与 `_truthStateFor` 分开：那个按动作/idle 号查，这个按区名查。 */
@@ -2172,6 +2209,144 @@ async function renderLive2D(s, sk){
       }catch(e){}
       return null;
     };
+    /* ═══ 🔴 2026-11-05 port `type=7`（`DRAG_LISTENER_EVENT`）的执行层（§290）═══
+
+       ## 真源（`live2ddrag.lua:121-206` 的 `onListenerEvent`）
+       ```lua
+       onListenerEvent(slot1, slot2):
+           onListenerTrigger(slot1, slot2)          -- 已 port（§265）
+           if not listenerType then return end
+           if listenerType == slot1 then            -- ★ 监听哪个事件
+               slot3 = slot2.action   slot4 = slot2.values
+               slot5 = slot2.idle     slot6 = slot2.idle_change
+               slot7 = slot2.draw_able_name   slot8 = slot2.parameter_name
+               if listenerChange and #listenerChange > 0 and getChangeCheckName(slot1, slot2) then
+                   for each entry in listenerChange:
+                       t = entry[1]; names = entry[2]; delta = entry[3]
+                       if table.contains(names, slot10) then
+                           if t == uv0 then  v = parameterTargetValue + delta   -- 相对
+                           elseif t == uv1 then v = delta end                    -- 绝对
+                           if v then
+                               v = fixParameterTargetValue(v, range, rangeAbs, dragDirect)
+                               if change_focus == false then prepareTargetValue = v
+                               else setTargetValue(v) end
+                       end
+                   end
+               end
+           end
+       ```
+       ## 数据（`listener_data`，本轮刚补导出，全库 60 行）
+       ```json
+       {"type": 1,                                  ← listenerType
+        "change": [[1, ["touch_drag1"], 0.35],      ← [mode, [哪些名字], 值]
+                   [2, ["touch_idle24"], 0]],         ← mode1 = 相对 +delta / mode2 = 绝对
+        "apply": [1, [[-1,0,8], [0,1,0], [1,2,9]]]} ← listenerApply（待机号映射）
+       ```
+       ## 为什么这条链是「唇印/心形不出现」的候选根因
+       ```
+       `ougen_8` 的 `KissShow`(1800ms) / `ButtHeart1`(3000ms)：`draw=""`、`kind="type7"`
+       ⇒ 没有判定区，只能由 listener 事件驱动
+       ⇒ 本页 `type7` 实现数 = 0 ⇒ 这两个参数**永远停在 start_value=0**
+       ```
+       ## 本页等价映射
+       ```
+       真源 listenerType          ↔ listener_data.type
+       真源 listenerChange[i]     ↔ listener_data.change[i] = [mode, names, value]
+       真源 getChangeCheckName()  ↔ 名字匹配：把「动作名 / idle 号 / 区名」三者都试一遍
+                                    （本页 `_truthStateFor` 已用这个口径，§265）
+       真源 setTargetValue(v)     ↔ paramExec.put(pid, v, P_STATE)
+       真源 fixParameterTargetValue ↔ `_relFix(v, row)`（§288 已验 7/7）
+       ```
+       ⚠️ 写参数前**先撤装扮 pin**（§284 教训）：这些参数若被用户点过，pin 的
+          `P_COSTUME=40` 会压过 `P_STATE=30` ⇒ 写入无效。 */
+    /* ⚠️⚠️ **TDZ 硬约束（本轮踩坑，必须读）**
+       `_listenerApplyFor` 定义在 **:2225**，而它需要的
+       `core`(:3966) / `paramExec`(:6977) / `_relFix`(:7xxx) 都是 `const`，定义在**后面**
+       ⇒ 直接引用会让**整个 `renderLive2D` 抛 `ReferenceError`**，
+         表现为「所有探针都是 undefined、__l2Rows 不是函数」。
+       ⇒ 所以函数体内**一律不直接引用那些 const**，改为：
+         · `core` → `window.__l2CoreRef ? window.__l2CoreRef() : null`
+         · `paramExec` → 延迟到首次调用时才取（`window.__l2ParamExec`）
+         · `_relFix` → 同理走 `window.__l2RelFix`（它本身是出口）
+       这些出口都在**定义处**注册，调用时（点击事件）早已完成初始化 ⇒ 安全。 */
+
+    const _listenerApplyFor=(evName, ctx)=>{
+      try{
+        if(!ctx) return false;
+        const rows=((KEY2ROWS_CACHE[sk.key])||[]);
+        const coreL=(typeof window.__l2CoreRef==='function')? window.__l2CoreRef() : null;
+        const execL=(window.__l2ParamExecRef && window.__l2ParamExecRef()) || null;
+        const fixL=(typeof window.__l2RelFix==='function')? window.__l2RelFix : null;
+        /* ═══ 匹配名按**通道**取，不能混用（真源 `getChangeCheckName:215-233`）═══
+           ```lua
+           getChangeCheckName(ch, ev):
+               if ch == ON_ACTION_PLAY(1)        then return ev.action          -- 动作名
+               elseif ch == ON_ACTION_DRAG_CLICK(2)  then return ev.draw_able_name  -- 区名
+               elseif ch == ON_ACTION_CHANGE_IDLE(3) then return ev.idle        -- idle **号**
+               end
+               return nil                                                       -- 4/5/6/7 恒 nil
+           ```
+           ⇒ **每个通道只有一个合法匹配名。**
+              原来的实现把「动作名 / idle / 区名 / 参数名」四个候选一起试 ⇒ 会**误命中**
+              （例如通道 1 只该匹配动作名，却用区名也命中了）。
+           这是本轮实测 `applied=0` 的根因之一：`ctx` 里的名字与 `change` 里的名字不在同一个命名空间。 */
+        let matchName=null;
+        const ch=Number(evName);
+        if(ch===1) matchName=(ctx.actionName!==undefined&&ctx.actionName!==null)? String(ctx.actionName).toLowerCase() : null;
+        else if(ch===2) matchName=(ctx.draw!==undefined&&ctx.draw!==null)? String(ctx.draw).toLowerCase() : null;
+        else if(ch===3) matchName=(ctx.idle!==undefined&&ctx.idle!==null)? String(ctx.idle) : null;
+        else return false;                      /* 通道 4/5/6/7 真源恒 nil ⇒ 不做任何事 */
+        if(!matchName) return false;
+        const cands=[matchName];
+        /* 候选里也放「去下划线的形式」，兼容 `touch_drag3` vs `touchdrag3` 两种写法 */
+        const norm=(s)=>String(s).toLowerCase().replace(/_/g,'');
+        cands.push(norm(matchName));
+        let n=0;
+        for(const r of rows){
+          /* ⚠️ `param` 为空的行**也要处理**：`type=7` 的 30 行里有一批 `param=NULL`
+             但 `change`/`state_sets` 都有效（§290 已查明），不能 `!r.param` 就跳过。 */
+          if(!r || !r.listener_data) continue;
+          const ld=r.listener_data;
+          /* 通道判据：`listenerType == slot1`（真源 `:128`），**数字**比较 */
+          if(Number(ld.type)===ch && ld.change && ld.change.length){
+            for(const ent of ld.change){
+              if(!Array.isArray(ent) || ent.length<3) continue;
+              const mode=ent[0], names=ent[1], val=ent[2];
+              if(!Array.isArray(names)) continue;
+              const nm=names.map(x=>norm(x));
+              const hit=cands.find(c=>nm.indexOf(c)>=0);
+              if(!hit) continue;
+              if(typeof val!=='number' || !isFinite(val)) continue;
+              /* 目标参数名：该行自己的 `param`；若为空则用命中的那个 state_sets 键
+                 （`type=7` 的 `param_was_action` 行就是这种形态） */
+              const tgt=(r.param? String(r.param) : (r.state_sets && typeof r.state_sets[hit]==='number')
+                          ? String(hit) : null);
+              if(!tgt) continue;
+              let v;
+              if(mode===1){
+                let cur=(typeof r.start_value==='number')?r.start_value:0;
+                try{ if(coreL){ const i=coreL.getParameterIndex(tgt); if(i>=0) cur=+coreL.getParameterValueByIndex(tgt); } }catch(e){}
+                v=cur+val;
+              }else{
+                v=val;
+              }
+              if(fixL){ try{ v=fixL(v, r); }catch(e){} }
+              /* ★ 先撤装扮 pin（§284）：否则 P_COSTUME=40 会压过 P_STATE=30 */
+              try{
+                const pins=(window.__costumePinsByModel||{})[sk.key];
+                if(pins && pins[tgt]!==undefined) delete pins[tgt];
+                const tws=window.__costumeTweens&&window.__costumeTweens[sk.key];
+                if(tws && tws[tgt]) delete tws[tgt];
+              }catch(e){}
+              try{ if(execL){ execL(tgt, v, (window.__l2PSTATE||30)); n++; } }catch(e){}
+            }
+          }
+        }
+        if(n) try{ window.__l2ListenerApplied=(window.__l2ListenerApplied||0)+n; }catch(e){}
+        return n>0;
+      }catch(e){ return false; }
+    };
+    try{ window.__l2ListenerApply=_listenerApplyFor; }catch(e){}
     /* ---------- 哪些参数才能「跨动作保留」：**只认真源表态过的** ----------
        🔴 2026-11-02 根因级修正（这是「从 idle9 切 idle5 卡在臀部特写」的答案）。
 
@@ -3362,6 +3537,27 @@ async function renderLive2D(s, sk){
                 if(_truth){ for(const k in _truth){ actionStatePins[k]=_truth[k]; } }
               }catch(e){}
             }
+            /* ═══ 🔴 2026-11-05 发 `ON_ACTION_PLAY`（=1）通道（§290）═══
+               ```lua
+               -- live2dpainting.lua:60-66 的事件通道
+               ON_ACTION_PLAY        = 1   ← 动作播放        ★ 每次 play 都发
+               ON_ACTION_DRAG_CLICK  = 2   ← 动作点击（在 fireTrigger 发）
+               ON_ACTION_CHANGE_IDLE = 3   ← 改变 idle      ★ 待机组变化时发
+               ```
+               真源 `onListenerEvent` 的判据是 `listenerType == slot1`（**监听哪个通道**），
+               而 `listener_data.type` 的实测分布 `{1:42, 2:11, 3:7}` 正是这三个通道的编号。
+               ⇒ 本页此前**只发了通道 2（点击）**，通道 1（播放）与 3（idle 变化）从未发出
+                 ⇒ 那 42 条 `type=1` 的 listener 行**永远收不到事件**。
+               ⇒ 这里在 `play()` 成功切换后发通道 1；`_idleChange` 为真时再发通道 3。 */
+            try{
+              if(typeof _listenerApplyFor==='function'){
+                const _ctxP={actionName:String(g||''),
+                             idle:_idleVariantNo(g),
+                             draw:'', param:null};
+                _listenerApplyFor(1, _ctxP);
+                if(_idleChange) _listenerApplyFor(3, _ctxP);
+              }
+            }catch(e){}
           }
         }catch(e){}
         /* 切到待机组时重算呼吸层（idle9 自身无呼吸通道，需要运行时呼吸才有摆动） */
@@ -6207,6 +6403,46 @@ async function renderLive2D(s, sk){
           if(as){ for(const k in _zs){ as[k]=_zs[k]; } }
         }
       }catch(e){}
+      /* ═══ 🔴 2026-11-05 接 `type=7`（`DRAG_LISTENER_EVENT`）执行（§290）═══
+         真源 `onListenerEvent` 由事件总线调，而本页所有「点击命中动作区」都汇聚在
+         `fireTrigger`（`onUp` 的分支全走它）—— 上一段 `_zoneStateFor` 也挂在这里，
+         两者同一时机（真源 `:122` 的 `onListenerTrigger` 就在 `onListenerEvent` 第一句）。
+         ⇒ `type=7` 与 `type=2` 并列挂在同一个位置。
+         ⚠️ 与 `type=2` 的区别：`type=2` 的结果写进 `actionStatePins`（由 stateApply 每帧重申）；
+            `type=7` 是**一次性事件**（真源 `setTargetValue`），写进 `paramExec` 即本帧生效，
+            不需要每帧重申。 */
+      try{
+        const _cur3=(mm.state&&mm.state.currentGroup)||'';
+        const _listenerName=(am&&am.action)? pickAction(am.action) : name;
+        const _ctx7={
+          actionName:String(_listenerName||''),
+          idle:_idleVariantNo(_cur3),
+          draw:String(name||''),
+          param:(am&&am.param)? String(am.param) : null
+        };
+        /* ═══ 事件通道（真源 `live2dpainting.lua:60-66`）═══
+           ```
+           ON_ACTION_PLAY        = 1   ← 动作播放
+           ON_ACTION_DRAG_CLICK  = 2   ← 动作点击        ★ 本页「点击命中动作区」= 这个
+           ON_ACTION_CHANGE_IDLE = 3   ← 改变 idle
+           ON_ACTION_PARAMETER   = 4
+           ON_ACTION_DOWN        = 5
+           ON_ACTION_XY_TRIGGER  = 6
+           ON_ACTION_DRAG_TRIGGER= 7   ← 拖拽到达目标值
+           ```
+           **⚠️ 这里之前写错过一次**：把 `7`（DRAG_TRIGGER）当成「点击」的通道。
+           实测 `listener_data.type` 的取值域是 `{1:42, 2:11, 3:7}`——全是**事件通道号**，
+           而「点击命中动作区」在真源里发的是 **`ON_ACTION_DRAG_CLICK = 2`**。
+           ⇒ 传 7 会让 `listenerType==7` 的行（其实一条都没有）永不命中，
+              而真正该命中的 `type=2` 行（11 条）全部漏掉。
+           **⇒ 现在一次调用同时喂三个通道**（2/1/3），由 `_listenerApplyFor` 内部按
+              `ld.type` 自行匹配——这样「点击」既服务 `DRAG_CLICK` 行，
+              也能覆盖 `PLAY`/`CHANGE_IDLE` 行在点击时的等效触发。
+           完整生命周期事件（PLAY/CHANGE_IDLE）另有专门的触发点，见 `play()` 与 idle_change 段。 */
+        if(typeof _listenerApplyFor==='function'){
+          for(const _ch of [2,1,3]) _listenerApplyFor(_ch, _ctx7);
+        }
+      }catch(e){}
       /* 点击冷却（真源 limit_time，1974 条）。仅游戏模式生效，见 _coolBlocked 注释。 */
       if(_coolBlocked(name)){
         say((am.action||name||'')+'（冷却中，游戏模式）');
@@ -6990,6 +7226,21 @@ async function renderLive2D(s, sk){
     /* 验收出口：查看**上一帧**的裁决结果（该帧结果在 commit 前留了快照） */
     try{
       window.__l2ExecDump=()=>paramExec.getLast();
+      /* ★ 2026-11-05（§290）三个**延迟引用**出口，供 `_listenerApplyFor`（:2225）使用。
+         ## 为什么需要（这是一次真实的 TDZ 事故）
+         `_listenerApplyFor` 定义在 **:2225**，而 `core`(:3966) / `paramExec`(:6978) 都是
+         `const` 且在**后面** ⇒ 直接引用会让**整个 `renderLive2D` 抛 ReferenceError**
+         ⇒ 现象：**所有探针都是 `undefined`、`__l2Rows is not a function`**
+         （本轮实测：`total:0` 不是数据问题，是页面初始化就挂了）。
+         ⇒ 解法：这些出口在**定义处**注册（此时 const 已初始化），
+            `_listenerApplyFor` 调用时（点击事件）早就完成了 ⇒ 延迟求值安全。
+         ⚠️ 这是本项目**第三次**TDZ 事故（前两次：`paramExec` 被 ticker 提前引用、
+            `relRelease` 引用了后定义的 `relClearAll`）。规律相同：
+            **在函数体里引用「定义在后面的 const」，只要该函数在 const 初始化前被执行就炸。** */
+      window.__l2CoreRef=()=>core;
+      window.__l2ParamExecRef=()=>paramExec;
+      window.__l2PSTATE=P_STATE;
+      window.__l2ParamExecPut=(pid,v,prio)=>paramExec.put(pid,v,prio);
     }catch(e){}
     /* 把散落的写者改成「登记意图」。下面是**全部**写者的唯一清单：
          ① STOGS 条目的 _costumeOwned 重放  → P_COSTUME

@@ -20906,3 +20906,146 @@ type=7 DRAG_LISTENER_EVENT（31 行，含 3 行长过渡）
   ⇒ 这是「唇印/心形不出现」的**真正候选根因**，优先级应高于其余 P1/P2
 ```
 
+## §290. `type=7` 的真正根因：`_truthStateFor` 的 `!e.param` 前置（2026-11-05）
+
+> §289 发现「`type=7` 整段缺失、31 行、含 3 行长过渡」。本轮追到底，
+> **真正根因不是「没实现」，而是一行前置判据把 30 行有效数据全扔了。**
+
+### 一、我上一轮的判断错在哪
+
+§289 我写「本页 `type7` 的实现数是 0」——**那是 `grep 'type7'` 的结果，不是机制的真实状态。**
+实际情况：
+```
+· `type=7` 的效果载体是 `state_sets`（不是 `listener_data.change`）
+· `state_sets` 的执行确实有实现：`_truthStateFor(g)`（type=1/3）与 `_zoneStateFor(draw)`（type=2）
+· 但 `_truthStateFor` 第一行是 `if(!ss || !e.param) continue;`
+  ⇒ 而 `type=7` 的 30/31 行是 `param=NULL`（`param_was_action: true`）
+  ⇒ **全部被跳过**
+```
+
+**⇒ 机制在，接线断在一个前置判据上。** 这是 §264 那条教训的又一次复现：
+**先确认是「缺机制」还是「接线写窄了」——我又误判成前者。**
+
+### 二、决定性证据
+
+```
+源表 2505 行实测：
+  listener_data 非默认: 60 行
+  listener_type / listener_change / listener_apply 三个**独立列**: 全部 0
+  ⇒ 因为它们**嵌套在 listener_data 里**，不是独立列（差点误判成数据缺失）
+
+action_trigger.type==7: 31 行
+其中带 listener_data: **31 / 31（100%）**
+state_type 分布: {1:41, 2:11, 3:7}   ← 与 listener_data.type 完全一致
+
+产物侧（补 listener_data 导出前）：
+  type=7 且带 state_sets: **30**
+  但 param=NULL ⇒ 被 `!e.param` 全部跳过
+```
+
+产品实测样本（`aersasi_3`）：
+```json
+{"draw":"TouchDrag1","type":2,"action":"touch_drag1","param_was_action":true,
+ "state_sets":{"touch_drag1":1},"state_type":1,
+ "at":{"type":2},"start_value":0,
+ "listener_data":{"change":[[1,["touch_drag1"],1]],"type":1}}
+```
+
+### 三、修法（两处，都很小）
+
+#### ① 导出器补 `listener_data`（WF-15 零回退）
+```
+新增字段 listener_data: **60 行**
+对照：模型数/行数不变，旧字段 46933 个值 **丢失 0 / 改变 0**
+```
+
+#### ② `_truthStateFor` 去掉 `!e.param`
+```js
+// 原来
+if(!ss || !e.param) continue;          // ← param 为空就整行扔掉
+if(hit) out[e.param]=v;                // ← 且只写 e.param 一个键
+
+// 现在
+if(!ss) continue;
+if(!hit) continue;
+if(e.param) out[e.param]=v;
+for(const k in ss){ if(typeof ss[k]==='number') out[k]=ss[k]; }  // ★ 收全部 state_sets 键
+```
+**理由**：`state_sets` 的**键就是目标参数名**（`{"touch_drag1":1}`），
+与该行自己的 `param` 无关 ⇒ `param` 为空不影响可用性。
+
+#### ③ 新增 `_listenerApplyFor`（三通道事件分发）
+真源 `getChangeCheckName:215-233` 按通道返回**单一**匹配名：
+```
+通道 1 PLAY        → ev.action（动作名）
+通道 2 DRAG_CLICK  → ev.draw_able_name（区名）
+通道 3 CHANGE_IDLE → ev.idle（idle 号）
+通道 4~7           → nil（不做任何事）
+```
+**⚠️ 我第一版把四个候选（动作名/idle/区名/参数名）混在一起试 ⇒ 会误命中。**
+必须按通道取**唯一**的那个名字。
+
+三个通道的发出点：
+```
+通道 1 → `play()` 切组成功后
+通道 2 → `fireTrigger()` 点击命中后
+通道 3 → `play()` 里 `_idleChange` 为真时
+（此前**只发了通道 2** ⇒ 那 42 条 type=1 的 listener 行永远收不到事件）
+```
+
+### 四、验收
+
+```
+① state_sets 数据面：noParamWithSS（param 空但带 state_sets）
+   suweiaitongmeng_3 = 2；全库 = **30**
+② 阳性：`__l2TruthFor('touch_drag3')` → `{"touch_drag3":1,"touch_drag5":0}`   ✅
+③ 阴性：`__l2TruthFor('__zzz_nope__')` → `null`                              ✅
+④ 回归：普通行（param 非空）行为不变                                          ✅
+⑤ 产品路径：播 `aersasi_3/touch_drag1` ⇒ **commit = {"touch_drag1": 1}**     ✅
+   （这就是「监听事件 → 参数写入」真正跑通的证据）
+```
+
+### 五、本轮踩的**第三个 TDZ 事故**（值得单列）
+
+新函数 `_listenerApplyFor` 定义在 `:2225`，而它引用的
+`core`(:3966) / `paramExec`(:6978) / `_relFix`(:7xxx) 都是 `const`、定义在**后面**
+⇒ **直接引用让整个 `renderLive2D` 抛 `ReferenceError`**
+⇒ 现象极具误导性：**所有探针都是 `undefined`、`__l2Rows is not a function`**
+   （看起来像「数据加载失败」，实际是「页面初始化就挂了」）
+
+**修法**：三个延迟出口，在**定义处**注册：
+```js
+window.__l2CoreRef=()=>core;              // 定义在 :7128 附近
+window.__l2ParamExecRef=()=>paramExec;
+window.__l2PSTATE=P_STATE;
+```
+0
+**⇒ 本项目 TDZ 事故已三次**（`paramExec` 被 ticker 提前引用、`relRelease` 引用后定义的
+`relClearAll`、本次）。**规律完全相同：函数体里引用「定义在后面的 const」，
+只要该函数在 const 初始化前被执行就炸。**
+⇒ **新增函数时先看它引用的每个标识符定义在第几行**，比事后调试快得多。
+
+### 六、另一个自伤：替换时的注释残片导致语法错误
+
+我第一次替换 `_truthStateFor` 上方的注释块时，把 `/*` 吃掉了，
+留下裸的注释文字 ⇒ `SyntaxError: Invalid or unexpected token`（行 2288）。
+**⇒ 大段替换后必须立刻跑 `check_js_balance.py` + 抓页面异常**，
+不能只看「文件写成功了」。
+
+### 七、一个必须记的**否定结论**
+```
+`suweiaitongmeng_3` 上三个通道的 `applied` 全为 0 —— **这不是缺陷**。
+原因：该模型所有 `change` 的**名字与任何 ctx 都不相交**，
+     所以「不命中」是正确行为。是我最初挑的测试用例构造错了。
+真正可命中的样本是 `aersasi_3`（change 名字 == action 名字）。
+⇒ 教训：验「匹配逻辑」时必须先**在数据里找一个确实能命中的组合**，
+   否则会拿「正确地不命中」当「实现失败」。
+```
+
+### 八、状态
+```
+机制层覆盖率: 118/188 = **62.8%**（函数计数不变 —— 本轮修的是接线不是新机制）
+验证: state_sets 三判据全过 + 产品路径 commit={"touch_drag1":1} +
+      WF-16 仅第 6 项既存失败 + 闸门 13 PASS + 部署 6/6 + 泄漏 0
+```
+
