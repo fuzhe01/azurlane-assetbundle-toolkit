@@ -21157,3 +21157,92 @@ type  常量                      行数   状态    证据
 ```
 **⇒ 剩余缺口的影响面都不大**，且多数已在别的轮次里被部分覆盖。
 
+## §292. 修 §290 的**过度修正**：`state_sets` 的键是动作名，不是参数名（2026-11-05）
+
+> §290 我修对了「前置判据写窄」（去掉 `!e.param`），但**同时引入了一个新错误**：
+> 那句 `for(const k in ss){ out[k]=ss[k]; }` 把**动作名当成参数名**塞进了 pins。
+> 本轮发现并修正，**「唇印/心形」这才真正跑通**。
+
+### 一、真实数据长什么样（`ougen_8` 实测）
+
+```json
+{"param":"KissShow", "type":7, "action":null,
+ "state_sets":{"touch_idle12": 7, "touch_idle24": 0},
+ "listener_data":{"change":[[2,["touch_idle12"],7],[2,["touch_idle24"],0]],"type":1},
+ "smooth":1800}
+
+{"param":"ButtHeart1", "type":7, "action":null,
+ "state_sets":{"touch_idle11": 12, "touch_idle24": 0},
+ "smooth":3000}
+```
+
+**语义读法（关键，我之前读反了）：**
+```
+state_sets = { 触发条件: 目标值 }
+  键「touch_idle12」= **动作名**（当这个动作播放时…）
+  值 7              = 要写入的数值
+被写的参数是谁？  = **该行自己的 `param`**（KissShow）
+
+⇒ 完整语义：「动作 `touch_idle12` 播放时，把参数 `KissShow` 设为 7」
+```
+
+### 二、我 §290 错在哪
+
+```js
+if(e.param) out[e.param]=v;                                        // ✅ 对
+for(const k in ss){ if(typeof ss[k]==='number') out[k]=ss[k]; }    // ❌ 错
+```
+第二句产出 `out['touch_idle12']=7` ⇒ `actionStatePins['touch_idle12']=7`
+⇒ `paramExec.put('touch_idle12', 7)` 写一个**不存在的参数**（静默丢弃或抛错）。
+
+**⇒ §290 我之所以写了这一句，是因为当时看到「`param=NULL` 的行会什么都写不出」——
+但那个问题的正确解法不是「把键当参数名」，而是「参数名可能藏在 `action` 字段里」。**
+
+### 三、修法
+
+```js
+let tgt=null;
+if(e.param) tgt=String(e.param);
+else if(e.param_was_action && e.action) tgt=String(e.action);   // param 搬到 action 的行
+else if(e.kind==='type7' && e.action) tgt=String(e.action);
+if(!tgt) continue;
+out[tgt]=v;     /* 只写目标参数，不碰 state_sets 的键 */
+```
+
+### 四、验收（`verify_truth_param.py`，含**关键阴性**）
+
+```
+① 数据面: ButtHeart1 {ss:{"touch_idle11":12,"touch_idle24":0}}  KissShow {ss:{"touch_idle12":7,...}}
+② 阳性  : __l2TruthFor('touch_idle11') → {"ButtHeart1":12}        ✅ e.param 被正确写入
+③ 阴性  : leakedIntoPins = **[]**                                 ✅ 动作名没泄漏进 pins
+          （badKeys=['touch_idle11','touch_idle24']，allKeys=['ButtHeart1']）
+④ 产品路径: 播 touch_idle11 ⇒ **commit = {"ButtHeart1": 12}**     ✅ 真的写进画面
+```
+
+**第 ③④ 条是本轮最重要的证据**：
+- ③ 证明「动作名不会被当成参数名」
+- ④ 证明「`type=7` 的监听事件 → 参数写入」这条链**在产品路径上真的跑通了**
+
+### 五、这条链为什么之前一直不通（完整追溯）
+
+```
+§289  我 grep 'type7' = 0         ⇒ 误判「整段缺失」（实际机制在）
+§290  查明真因是 `if(!ss || !e.param) continue` 把 30 行扔了  ⇒ 修对了
+      但同一次改动里加了 `for(k in ss)` ⇒ **引入新缺陷**（动作名当参数名）
+§292  本轮发现并把目标参数名改回 `e.param` ⇒ **这才真正跑通**（commit 实证）
+```
+
+**⇒ 教训：一次改动里同时「修 A」和「加 B」时，B 必须单独验收。**
+§290 的验收只查了「`param` 空的行现在能表态」，**没有查「写进去的参数名对不对」**——
+所以 `for(k in ss)` 这个错误被漏过了整整一轮。
+
+**这条已作为判据写进技能：修 A 的同时加 B，必须给 B 单独的阳性 + 阴性判据。**
+
+### 六、状态
+```
+机制层覆盖率: 118/188 = 62.8%
+验证: 阳性/阴性/产品路径 三判据全过（含 commit 实证）
+      WF-16 仅第 6 项既存失败 + 闸门 14 PASS + drag type 15 全有结论
+      部署 6/6 + 泄漏 0 + .diag 卫生 PASS
+```
+

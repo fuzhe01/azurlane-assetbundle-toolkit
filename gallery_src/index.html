@@ -2177,12 +2177,34 @@ async function renderLive2D(s, sk){
           if(keyAct && typeof ss[keyAct]==='number'){ v=ss[keyAct]; hit=true; }
           if(!hit && keyIdle!==null && typeof ss[keyIdle]==='number'){ v=ss[keyIdle]; hit=true; }
           if(!hit) continue;
-          /* 该行的 state_sets 键 = 目标参数名；把**所有命中的键**都收进来
-             （原来只写 `out[e.param]`，param 为空时什么都写不出） */
-          if(e.param) out[e.param]=v;
-          for(const k in ss){
-            if(typeof ss[k]==='number') out[k]=ss[k];
-          }
+          /* ═══ 🔴🔴 2026-11-05 **第二次修正**（§292）：目标参数名是 `e.param`，
+             **`state_sets` 的键是「动作名 / idle 号」——那是查询键，不是参数名！**
+             ## 我上一版错在哪（§290 的过度修正）
+             ```js
+             if(e.param) out[e.param]=v;
+             for(const k in ss){ if(typeof ss[k]==='number') out[k]=ss[k]; }   // ← ❌ 错
+             ```
+             那句 `for…in` 把 **动作名当成参数名** 塞进了 pins。
+             实测 `ougen_8` 的真实数据：
+             ```json
+             {"param":"KissShow", "type":7, "action":null,
+              "state_sets":{"touch_idle12": 7, "touch_idle24": 0},
+              "listener_data":{"change":[[2,["touch_idle12"],7],[2,["touch_idle24"],0]],"type":1}}
+             ```
+             ⇒ 语义是「**动作 `touch_idle12` 播放时，把参数 `KissShow` 设为 7**」。
+                `touch_idle12` 是**触发条件**，`KissShow` 才是**被写的参数**。
+             ⇒ 我的 `for…in` 会产出 `pins['touch_idle12']=7` ⇒ 后续
+                `paramExec.put('touch_idle12', 7)` 写一个**不存在的参数**（静默丢弃或抛错）。
+             ## 正确写法：**只写 `e.param`**
+             但「`e.param` 为空的那些行」怎么办？—— 它们的参数名在 `action` 字段
+             （导出器的 `param_was_action`）。所以回退顺序是：
+             `e.param` → `e.action`（仅当 `param_was_action` 为真）→ 跳过。 */
+          let tgt=null;
+          if(e.param) tgt=String(e.param);
+          else if(e.param_was_action && e.action) tgt=String(e.action);
+          else if(e.kind==='type7' && e.action) tgt=String(e.action);
+          if(!tgt) continue;
+          out[tgt]=v;
         }
         return Object.keys(out).length? out : null;
       }catch(e){}
