@@ -2103,15 +2103,70 @@ async function renderLive2D(s, sk){
        与推断表 `state_set_by_group` 交叉核对 **0 处不一致**（一致 4 / 不一致 0），
        但这份是游戏数据、那份是我们按曲线末帧算的 ⇒ **真源优先，推断兜底**。
        所以这里先查 `state_sets`，没命中再退回 `state_set_by_group`。 */
+    /* ═══ 2026-11-05 全局修：`_truthStateFor` 支持**三种触发键**（真源 `live2d.lua:47-53`）═══
+
+       ## 真源枚举
+       ```
+       ON_ACTION_PLAY        = 1  → 触发键 = **action**（动作名，字符串）
+       ON_ACTION_DRAG_CLICK  = 2  → 触发键 = **draw_able_name**（区名，字符串）
+       ON_ACTION_CHANGE_IDLE = 3  → 触发键 = **idle**（**数字** idle 号）
+       ON_ACTION_PARAMETER   = 4 / DOWN = 5 / XY_TRIGGER = 6 / DRAG_TRIGGER = 7 → nil（永不触发）
+       ```
+       ## 旧实现的缺口
+       `_truthStateFor(g)` 只用 `g`（动作名）查表 ⇒
+         · `type=1` 命中 ✅（唇印 `KissShow` 就在这类）
+         · `type=2` 的 11 行（5 个模型）**查不到**（键是区名，不是动作名）
+         · `type=3` 的 7 行（6 个模型）**查不到**（键是 idle 号数字）
+       **⇒ 「切到某个待机变体时把参数设为某值」这个机制在全库 6 个模型上完全缺失。**
+
+       ## 新判据
+       查询时同时尝试三种键：
+       ```
+       ① 动作名 g 本身
+       ② 该动作组对应的 **idle 号**（`idleNumOf(g)`，从组名 `idleN` 解析；非 idle 组为 null）
+       ③ （type=2 的区名在**点击时**单独查，不走本函数 —— 见 `_zoneStateFor`）
+       ```
+       ⚠️ 键统一用 `String(...)`：导出侧把 int 键写成字符串（`{'1': 0}`）。
+       ⚠️ 只收 `typeof v==='number'`，与旧行为一致（不把非数值塞进 pins）。 */
+    const _idleNumOf=(g)=>{
+      try{
+        const m=/^idle(\d*)$/.exec(String(g||''));
+        if(!m) return null;
+        return m[1]==='' ? 1 : parseInt(m[1], 10);   /* `idle` 视作 1（与真源 idleIndex 命名一致）*/
+      }catch(e){ return null; }
+    };
     const _truthStateFor=(g)=>{
       try{
         const rows=((KEY2ROWS_CACHE[sk.key])||[]);
         const out={};
+        const keyAct=String(g||'');
+        const idleNum=_idleNumOf(g);
+        const keyIdle=(idleNum===null)? null : String(idleNum);
         for(const e of rows){
           const ss=e.state_sets;
           if(!ss || !e.param) continue;
-          const v=ss[g];
-          if(typeof v==='number') out[e.param]=v;
+          let hit=false, v=null;
+          if(keyAct && typeof ss[keyAct]==='number'){ v=ss[keyAct]; hit=true; }
+          if(!hit && keyIdle!==null && typeof ss[keyIdle]==='number'){ v=ss[keyIdle]; hit=true; }
+          if(hit) out[e.param]=v;
+        }
+        return Object.keys(out).length? out : null;
+      }catch(e){}
+      return null;
+    };
+    /* `type=2`（ON_ACTION_DRAG_CLICK）：**点击某个区**时按区名查表。
+       真源 `getChangeCheckName(ON_ACTION_DRAG_CLICK, ev)` 返回 `ev.draw_able_name`。
+       ⚠️ 与 `_truthStateFor` 分开：那个按动作/idle 号查，这个按区名查。 */
+    const _zoneStateFor=(drawName)=>{
+      try{
+        const rows=((KEY2ROWS_CACHE[sk.key])||[]);
+        const out={};
+        const k=String(drawName||'');
+        if(!k) return null;
+        for(const e of rows){
+          const ss=e.state_sets;
+          if(!ss || !e.param || e.state_type!==2) continue;
+          if(typeof ss[k]==='number') out[e.param]=ss[k];
         }
         return Object.keys(out).length? out : null;
       }catch(e){}
@@ -5313,6 +5368,31 @@ async function renderLive2D(s, sk){
       const t=am.type;
       const say=(txt)=>{ const pill=document.getElementById('l2Hit');
         if(pill) pill.textContent=(name?('部位 '+name+' → '):'')+txt; };
+      /* ═══ 2026-11-05 全局修：应用 `type=2`（ON_ACTION_DRAG_CLICK）的区域状态 ═══
+
+         ## 真源（`live2d.lua:47-53` + `live2ddrag.lua:121-200`）
+         `ON_ACTION_DRAG_CLICK = 2` 的触发键是 **`draw_able_name`（区名）**：
+         ```lua
+         getChangeCheckName(ON_ACTION_DRAG_CLICK, ev) → ev.draw_able_name
+         ⇒ 点击某个区时，把该区在 `listener_data.change` 里表态过的参数设为对应值
+         ```
+         全库 **11 行 / 5 个模型**，此前**从未导出也从未应用**。
+
+         ## 为什么挂在这里
+         `fireTrigger` 是所有「点击命中动作区」的汇聚点（`onUp` 的分支都走它）；
+         真源的 `startDrag → onListenerEvent` 也是同一个时机。
+         ⚠️ 只在**点击**时应用一次，不做每帧重申 —— 与 `type=1` 的 `state_sets`（进动作时写 pins、
+             每帧由 `stateApply` 重申）不同：`type=2` 是**事件一次性**语义。
+         ⚠️ 写 `actionStatePins` 而不是直写 core：这样它也会被 `stateApply` 的 P_STATE 重申，
+             与 `type=1` 共用同一条持久化路径（且 `stateApply` ④ 段的「当前动作表态过才写」
+             判据会把它们当作「已表态」放行 —— 因为它们在 pins 里且动作组不是它们的键）。 */
+      try{
+        const _zs=_zoneStateFor(name);
+        if(_zs){
+          const as=(window.__actionStatePinsByModel||{})[sk.key];
+          if(as){ for(const k in _zs){ as[k]=_zs[k]; } }
+        }
+      }catch(e){}
       /* 点击冷却（真源 limit_time，1974 条）。仅游戏模式生效，见 _coolBlocked 注释。 */
       if(_coolBlocked(name)){
         say((am.action||name||'')+'（冷却中，游戏模式）');
@@ -6042,9 +6122,38 @@ async function renderLive2D(s, sk){
           const _curGroup=(()=>{ try{ return (mm.state&&mm.state.currentGroup)||''; }
                                  catch(e){ return ''; } })();
           const _own=_truthStateFor(_curGroup) || {};
+          /* 🔴 2026-11-05 全局修：放行判据从「当前动作表态过」放宽到
+             **「该参数在任何 `listener_data` 里被真源表态过」**。
+
+             ## 为什么必须放宽（否则 `type=2` 的机制形同虚设）
+             `type=2`（`ON_ACTION_DRAG_CLICK`，全库 11 行 / 5 模型）的触发键是**区名**，
+             它表态的参数**不会**出现在「当前动作组」的 `state_sets` 里
+             ⇒ 旧判据 `!(k in _own)` 会把它当成「未表态」而在动作期间**拦掉**
+             ⇒ 点了那个区、值写进 pins，却永远不生效。
+
+             ## 新判据（两级）
+             ```
+             k 在当前动作的 state_sets 里            ⇒ 放行（type=1 的语义）
+             k 在**任一** listener_data 行里表态过   ⇒ 放行（type=2/3 的语义）
+             其余                                   ⇒ 动作期间不写（保持旧行为，不粘形态开关）
+             ```
+             ⚠️ 第二级仍**不是**「全部放行」：它只认 `state_sets` 里出现过的参数名，
+                而 `state_sets` 只包含 `listener_data` 明确表态的参数
+                ⇒ `Param352/494/500` 这些**变体构图参数不在其中**（它们没有 listener_data）
+                ⇒ **不会复现「臀部特写粘住」的呼吸层事故**。 */
+          const _anyTruth=(()=>{
+            try{
+              const rows=((KEY2ROWS_CACHE[sk.key])||[]);
+              const s=new Set();
+              for(const e of rows){
+                if(!e.state_sets || !e.param) continue;
+                s.add(String(e.param));
+              }
+              return s;
+            }catch(e){ return new Set(); }
+          })();
           for(const k in as){
-            /* 只有「当前动作真源表态过」的才在动作期间写 */
-            if(inAction && !(k in _own)) continue;
+            if(inAction && !(k in _own) && !_anyTruth.has(String(k))) continue;
             paramExec.put(k, as[k], P_STATE);
           }
         }

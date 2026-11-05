@@ -18244,3 +18244,124 @@ Param352=0 ⇒ 612（第二只鞋）恒不可见
 1✅ 2✅ 3✅ 4✅ / 6❌（既存）⇒ **零新回归**；闸门 13 PASS / 0 FAIL
 ```
 
+## §265. 全局修复：`listener_data` **三类触发键**全部接通（2026-11-05）
+
+> 用户：「唇印问题还会在其它动作、参数或者 live2d 模型上出现吗？我要的是全局修复，一劳永逸。」
+
+### 答案是：**会**。唇印只是三类机制里的第一类。
+
+### 真源的三类触发键（`live2d.lua:47-53`）
+
+```lua
+ON_ACTION_PLAY        = 1   -- getChangeCheckName 返回 **action**（动作名）
+ON_ACTION_DRAG_CLICK  = 2   -- 返回 **draw_able_name**（区名）
+ON_ACTION_CHANGE_IDLE = 3   -- 返回 **idle**（**数字** idle 号）
+ON_ACTION_PARAMETER   = 4   -- nil
+ON_ACTION_DOWN        = 5   -- nil
+ON_ACTION_XY_TRIGGER  = 6   -- nil
+ON_ACTION_DRAG_TRIGGER= 7   -- nil  ⇒ **change 永不触发（真源自己是死代码）**
+```
+
+**⚠️ 两个 `type` 必须分清：**
+```
+action_trigger.type = 7  （= DRAG_LISTENER_EVENT）← 「这个 drag 对象是事件监听型」
+listener_data.type  = 1  （= ON_ACTION_PLAY）    ← 「它监听哪种事件」
+```
+`KissShow` 是 `action_trigger.type=7` + `listener_data.type=1` ⇒ **按动作名触发**。
+⇒ §264 实现的判据（按动作名）方向是对的，**但只覆盖了 42/60 行。**
+
+### 全库覆盖面审计（`audit_listener_types.py`）
+
+| `listener_data.type` | 触发键 | 行数 | 覆盖模型 | 修复前状态 |
+|---|---|---|---|---|
+| **1** `ON_ACTION_PLAY` | 动作名 | **42** | 18 | ✅ §264 已修 |
+| **2** `ON_ACTION_DRAG_CLICK` | 区名 | **11** | **5** | ❌ **未导出、未应用** |
+| **3** `ON_ACTION_CHANGE_IDLE` | **idle 号（整数）** | **7** | **6** | ❌ **导出时被过滤掉** |
+
+**⇒ 「唇印问题还会在其它模型上出现吗」的答案是：**
+- `type=2`（5 个模型）的机制**从未应用** ⇒ 点某些区本该改参数，实际不改
+- `type=3`（6 个模型）**连数据都没导出** ⇒ 切到某些待机变体本该改参数，实际不改
+
+### 根因一：导出脚本只收字符串键
+
+`scripts/build_ship_l2d_map.py:207-209`（旧代码）：
+```python
+for a in acts:
+    if isinstance(a, str):
+        sets[a] = val      # ← type=3 的触发键是 **int** ⇒ 被过滤
+```
+实测受影响的 7 行（6 个模型）：
+```
+xinzexi_5          touch_drag20   change=[[2,[1],0]]
+liekexingdunii_2   touchdrag20    change=[[2,[1],0]]
+guanghui_7         touch_drag9    change=[[2,[0],0]]
+baifeng_2          touch_drag16   change=[[2,[1],0]]
+zhangwu_2          touch_drag24   change=[[2,[0],0]]
+suweiaitongmeng_3  touch_drag12   change=[[2,[7],0]]
+suweiaitongmeng_3  touch_drag13   change=[[2,[10],0]]
+```
+**修法**：数字键也收（存成字符串形式），并导出 `state_type` 供前端区分。
+
+### 根因二：前端查询只试「动作名」这一种键
+
+`_truthStateFor(g)`（旧）只按动作名查 ⇒ `type=2`（区名键）和 `type=3`（idle 号键）**永远查不到**。
+
+**修法（三级查询）：**
+```js
+const _idleNumOf=(g)=>{                 // `idle`→1, `idle9`→9, 非 idle 组→null
+  const m=/^idle(\d*)$/.exec(String(g||''));
+  if(!m) return null;
+  return m[1]==='' ? 1 : parseInt(m[1],10);
+};
+const _truthStateFor=(g)=>{             // type=1 + type=3 共用
+  const keyAct=String(g), idleNum=_idleNumOf(g);
+  // 先试动作名，再试 idle 号
+};
+const _zoneStateFor=(drawName)=>{       // type=2 专用
+  // 按区名查，且只收 e.state_type===2 的行
+};
+```
+**接入点**：
+- `type=1` / `type=3` → `play()` 进入动作时应用（`_truthStateFor`）
+- `type=2` → `fireTrigger()` 点击命中动作区时应用（`_zoneStateFor`，**一次性事件语义**）
+
+### 根因三（连带修）：`stateApply` 的放行判据过窄
+
+§264 加的判据 `if(inAction && !(k in _own)) continue;` 只认「当前动作表态过」，
+而 `type=2` 表态的参数**不会**出现在当前动作组的 `state_sets` 里
+⇒ 点了那个区、值写进 pins，**却永远不生效**。
+
+**修法（两级放行）：**
+```
+k 在当前动作的 state_sets 里          ⇒ 放行（type=1 语义）
+k 在**任一** listener_data 行里表态过 ⇒ 放行（type=2/3 语义）
+其余                                 ⇒ 动作期间不写（不粘形态开关）
+```
+**⚠️ 第二级仍不是「全部放行」**：它只认 `state_sets` 里出现过的参数名，
+而 `Param352/494/500` 这些**变体构图参数没有 `listener_data`** ⇒ 不在集合里
+⇒ **不会复现「臀部特写粘住」的呼吸层事故**（§264 的教训仍然守住）。
+
+### 验收
+
+**离线**（`verify_listener_global.py`）：
+```
+state_type 分布: {'1': 39, '2': 11, '3': 7}     ← 三类齐全（旧版 type=3 是 0）
+产物数字键 7 个（旧版 0 个）
+```
+
+**在线**（`commit` 内采样，`ougen_8`）：
+```
+touch_idle12   commit={"KissShow":7}   ✅
+touch_idle24   commit={"KissShow":0}   ✅
+idle           commit={"KissShow":0}
+```
+
+**type=2 样例**（`gaoxiong_7`）：`{"TouchDrag9":1, "TouchDrag10":2, …, "TouchDrag13":5}`
+**type=3 样例**（`suweiaitongmeng_3`）：`{"7":0}`、`{"10":0}`
+
+### 回归
+
+```
+1✅ 2✅ 3✅ 4✅ / 6❌（既存）⇒ **零新回归**；闸门 13 PASS / 0 FAIL
+```
+

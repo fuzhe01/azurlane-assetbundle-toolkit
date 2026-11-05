@@ -196,6 +196,21 @@ def classify(row):
     pname = row.get('parameter')
     if isinstance(ld, dict) and ld.get('change') and pname and pname != 'empty':
         sets = {}
+        # 🔴 2026-11-05 全局修：**同时导出 `type` 与数字键**（此前只收字符串键）
+        #
+        # 真源 `live2d.lua:47-53` 的监听类型枚举：
+        # ```
+        #   ON_ACTION_PLAY        = 1  → getChangeCheckName 返回 **action**（动作名，字符串）
+        #   ON_ACTION_DRAG_CLICK  = 2  → 返回 **draw_able_name**（区名，字符串）
+        #   ON_ACTION_CHANGE_IDLE = 3  → 返回 **idle**（**数字**！）
+        #   ON_ACTION_PARAMETER   = 4 / DOWN = 5 / XY_TRIGGER = 6 / DRAG_TRIGGER = 7 → 返回 nil
+        # ```
+        # 旧代码 `if isinstance(a, str)` **只收字符串键** ⇒ `type=3` 的 7 行
+        # （全库 6 个模型：xinzexi_5 / liekexingdunii_2 / guanghui_7 / baifeng_2 /
+        #   zhangwu_2 / suweiaitongmeng_3）**全部被过滤掉，从未导出**。
+        # ⇒ 前端拿不到「切到某待机变体时把参数设为某值」的机制。
+        # ⇒ 现在把**数字键也收**（存成字符串形式，前端按 `String(idleIndex)` 查）。
+        ltype = ld.get('type')
         for entry in ld['change']:
             if not (isinstance(entry, list) and len(entry) >= 3):
                 continue
@@ -204,11 +219,17 @@ def classify(row):
                 acts = [acts]
             if not isinstance(val, (int, float)) or isinstance(val, bool):
                 continue
+            # `mode`（entry[0]）: 1=设为该值 / 2=设为该值（两者在真源 setTargetValue 下等价，
+            # `fixParameterTargetValue` 之后都走同一个 target）；保留在 `state_modes` 备查。
             for a in acts:
                 if isinstance(a, str):
                     sets[a] = val
+                elif isinstance(a, int) and not isinstance(a, bool):
+                    sets[str(a)] = val       # type=3 的 idle 号
         if sets:
             extra['state_sets'] = sets
+            if ltype is not None:
+                extra['state_type'] = ltype   # 前端据此决定「按键查」还是「按 idle 号查」
     # 保留原始 action_trigger（前端按 type 取 action / action_list / num / time / rate）
     if at:
         extra['at'] = at
