@@ -18473,3 +18473,105 @@ state_type=3（idle号触发）                       6         2.4%
 1✅ 2✅ 3✅ 4✅ 7✅（新增护栏）/ 6❌（既存）⇒ **零新回归**
 ```
 
+## §267. `lafei` 核实（无法补产物）+ 装扮参数判据的两处全局修复（2026-11-05）
+
+### 一、`lafei`：**源头没有 Live2D 资源，无法补产物**
+
+`verify_lafei.py` 实测：
+```
+ship_l2d_id = **None**    （该皮肤没有 L2D 资源，是静态立绘皮肤）
+源包 files/AssetBundles/live2d/ 里含 lafei 的条目: lafei_4 / lafeier_2 / lafeiii_3
+                                其中 "lafei" 精确名: **False**
+```
+**⇒ 不是「产物漏生成」，是「源头就没有」。** 跑 `rebuild_live2d_full.py` 也生不出来。
+
+**但 `costume_params` 里却有 `lafei` 的 2 条**（`Param54 → TouchDrag20`、`touch_drag21 → TouchDrag21`）
+—— 这是**伪装扮条目**：声明了参数，但没有模型可挂，前端面板会列出两个点不动的开关。
+
+**修法**（`build_costume_params.py`）：加前置条件「该模型必须在 `Output/Live2D/` 里存在」。
+```
+无 Live2D 产物而跳过 1 个模型（避免产出伪装扮条目，如 lafei）
+```
+**⇒ `lafei` 已剔除，且这条护栏对本轮之后的所有模型自动生效。**
+
+### 二、`kind_override` 判据过宽 —— 两处修复
+
+#### 背景
+`build_ship_l2d_map.py` 的旧判据（2026-11-04 加）：
+```python
+if pname0 in grp:            # parameter 值恰好等于该模型某个动作组名
+    extra['_kind_override'] = 'action'
+```
+设计意图对（`qiershazhi_2` 的 `TouchDrag1 → touch_drag1` 确实是动作组名），
+**但「字符串撞名」不足以判定，「真源明确写了 circle」和「真源完全没写动作信息」两种情况下它是错的。**
+
+#### 修复 A：`action_trigger.circle == true` 时不 override
+```
+实测（audit_kind_override.py，全库）
+  被误判（circle=true 但 parameter 撞动作组名）: **28 行 / 11 个模型**
+    aijier_4 / baiyanjuren_4 / buleisite_2 / feiteliekaer_3 / guanghui_7 /
+    suweiaitongmeng_3 / tiancheng_cv_2 / weizhang_3 / wuqi_3 / wuzang_3 / yuekechengii_3
+  真正该 override（无 circle 标记）: 330 行
+```
+**`wuqi_3` 旧产物有 9 条带官方中文名的装扮参数**（`眼镜` / `丝袜有无L` / `丝袜有无R` /
+`高跟鞋R` …），当前一条都没有 ⇒ **用户「点了没反应」的一类成因**。
+
+#### 修复 B：`action_trigger` 为**空**时不 override
+```
+实测（audit_override_buckets.py，按 at 形态分组）
+  情况 A（at 为空）          : **18 行** ⇒ 只能是参数区
+  情况 B（at 带 action）      : 296 行 ⇒ 保持动作区
+  情况 C（circle=true）       :  28 行 ⇒ 修复 A 已覆盖
+  情况 D（at 带 action_list） :   5 行 ⇒ 保持动作区
+```
+**⇒ 只改情况 A。情况 B/D 必须保持动作区**（真源明确要求播动作，强改会破坏播放）。
+
+#### 修复 C（连带）：`costume_params` 的「驱动证据」判据用错维度
+
+旧判据（`build_costume_params.py:145`）：
+```python
+if have and p not in have:      # have = 该模型 motion3 曲线里出现过的参数名
+    stats['no_curve'] += 1; continue
+```
+设计意图对（第 23-24 行注释：「参数不驱动可见件，放进面板只会得到『拖了没反应』」），
+**但「motion3 曲线里没有」≠「不驱动可见件」——维度错了一层。**
+
+实测反例（`PARAM_DRAWABLES` 是直接证据）：
+```
+模型              参数            motion3曲线   PARAM_DRAWABLES
+tianlangxing_5    touch_drag15     ✗ 不在       ✅ 驱动  1 件
+xingdengbao_2     touch_drag12     ✗ 不在       ✅ 驱动 26 件
+qisheng_2         touch_drag2      ✗ 不在       ✅ 驱动 10 件
+xinnong_3         touch_drag2      ✗ 不在       ✅ 驱动 17 件
+zhaohe_3          touch_drag1      ✗ 不在       ✅ 驱动  3 件
+```
+这 5 个模型的装扮参数（中文名 `左鞋子`/`右鞋子`/`丝袜`/`眼罩`/`尾巴`）**被整体剔除**。
+
+**新判据（两级）**：
+```
+① 该模型有 `param_drawables` 表 ⇒ **以它为准**（映射非空才保留）
+② 无该表（该模型没跑过映射探测）⇒ 回退旧曲线判据
+```
+⚠️ 为什么需要两级：`param_drawables` 只覆盖 84/264 模型（见 §266 覆盖审计），
+其余模型没有直接证据，只能靠曲线兜底。
+
+### 三、逐条核对结果（`verify_costume_diff.py`）
+
+```
+旧 85 模型 / 432 条   →   新 83 模型 / 420 条（净 -12）
+
+① 新增（本轮恢复）      :  **9 条**（含中文名：`脱胖次` 等）
+② 剔除正确             : **21 条**（`no_driver` 19 + `no_l2d` 2）
+③ **剔除错误**          : **0 条**   ← 关键判据
+```
+**⇒ 净减少的 12 条全部是「无驱动证据的无效选项」或「无 L2D 产物」，没有误删任何真参数。**
+**⇒ 同时恢复了一批带官方中文名的真参数（`wuqi_3 眼镜/丝袜有无L/高跟鞋R`、
+`tianlangxing_5 左鞋子/右鞋子`、`xingdengbao_2 丝袜/眼罩/尾巴` 等）。**
+
+### 回归与护栏
+
+```
+1✅ 2✅ 3✅ 4✅ 7✅（机制全局性护栏）/ 6❌（既存）⇒ 零新回归
+闸门 13 PASS / 0 FAIL
+```
+

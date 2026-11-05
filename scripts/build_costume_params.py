@@ -41,6 +41,11 @@ sys.stdout.reconfigure(encoding='utf-8')
 
 MAP_PATH = os.path.join(P.OUT, 'gallery_v2', 'ship_l2d_map.json')
 META_PATH = os.path.join(P.OUT, 'gallery_v2', 'l2d_runtime_meta.json')
+# 🔴 2026-11-05：**真正的「驱动证据」表**（参数 → 它驱动哪些 drawable）。
+# 为什么加：旧判据用「motion3 曲线里出现过」判断「是否驱动可见件」，维度错了两层
+# （曲线缺失 ≠ 不驱动；映射表才是直接证据）。详见 `build()` 里的长注释。
+# ⚠️ 该表只覆盖 84/264 模型（其余模型没跑过映射探测）⇒ 缺表时回退旧曲线判据。
+PARAM_DRAWABLES_PATH = os.path.join(P.OUT, 'gallery_v2', 'param_drawables.json')
 DST = os.path.join(P.OUT, 'gallery_v2', 'costume_params.json')
 
 # 逐帧驱动参数：不进换装面板（钉住会破坏眨眼/呼吸/视线跟随）
@@ -99,12 +104,41 @@ def curve_params(model_key):
 
 def build():
     smap = json.load(open(MAP_PATH, encoding='utf-8'))
+    # 驱动证据表（缺文件时为空 dict ⇒ 所有模型都回退旧曲线判据，行为与之前一致）
+    param_drawables = {}
+    if os.path.isfile(PARAM_DRAWABLES_PATH):
+        try:
+            param_drawables = json.load(open(PARAM_DRAWABLES_PATH, encoding='utf-8')) or {}
+        except Exception:
+            param_drawables = {}
     disp = load_display_names()
     result = {}
     stats = {'total': 0, 'kept': 0, 'no_curve': 0, 'excluded': 0,
-             'cn': 0, 'no_cn': 0}
+             'cn': 0, 'no_cn': 0, 'no_l2d': 0, 'no_driver': 0}
+
+    # 🔴 2026-11-05：**前置条件 —— 该模型必须真的存在 Live2D 产物。**
+    #
+    # 为什么加（`lafei` 的教训）：
+    #   `ship_l2d.json` 里 `lafei` 有 48 行配置（全 `kind=action`），
+    #   其中 2 行被判定成 `circle`/`drag` ⇒ 生成了 2 条装扮参数
+    #   （`Param54 → TouchDrag20`、`touch_drag21 → TouchDrag21`）。
+    #   但 `lafei` 的 `ship_l2d_id = **None**`、源包 `files/AssetBundles/live2d/`
+    #   里**只有 lafei_4 / lafeier_2 / lafeiii_3，没有 lafei**
+    #   ⇒ **该皮肤根本没有 Live2D 资源**（是静态立绘皮肤）。
+    #   ⇒ 那 2 条是**伪条目**：声明了装扮参数，但没有模型可以挂。
+    #   ⇒ 后果：前端 `buildCosGeo` 用 `PARAM_DRAWABLES` 查不到该模型（无驱动件映射），
+    #     热区建不出来，面板里却列出 2 个点不动的开关。
+    # ⚠️ 判据用**磁盘产物存在性**（`Output/Live2D/<key>`），不用 `ship_l2d_id` ——
+    #    后者是运行期字段，与我们能不能生成产物无关（产物还取决于源包是否真有 moc3）。
+    l2d_root = os.path.join(P.OUT, 'Live2D')
+    have_l2d = (set(d for d in os.listdir(l2d_root)
+                    if os.path.isdir(os.path.join(l2d_root, d)))
+                if os.path.isdir(l2d_root) else set())
 
     for key, rows in sorted(smap.items()):
+        if key not in have_l2d:
+            stats['no_l2d'] += 1
+            continue      # 无 Live2D 产物 ⇒ 不产出装扮参数（避免伪条目）
         have = curve_params(key)
         cnmap = disp.get(key.lower()) or {}
         out = []
@@ -120,9 +154,46 @@ def build():
             if any(x in low for x in EXCLUDE_RE):
                 stats['excluded'] += 1
                 continue
-            if have and p not in have:
-                stats['no_curve'] += 1
-                continue
+            # ═══ 🔴 2026-11-05 全局修：「驱动证据」改用 `PARAM_DRAWABLES`，不再只看 motion3 曲线 ═══
+            #
+            # ## 旧判据（用错维度）
+            # ```python
+            # if have and p not in have:   # have = 该模型 motion3 里出现过的参数名
+            #     stats['no_curve'] += 1; continue
+            # ```
+            # 设计意图是对的（第 23-24 行注释：「参数不驱动任何可见件，放进面板只会
+            # 得到『拖了没反应』，无效的选项要去掉」）。
+            # **但「motion3 曲线里没出现过」≠「不驱动可见件」。**
+            #
+            # ## 实测反例（本轮全库扫描）
+            # ```
+            #   模型              参数             motion3曲线    PARAM_DRAWABLES
+            #   tianlangxing_5   touch_drag15      ✗ 不在        ✅ 驱动 1 件
+            #   xingdengbao_2    touch_drag12      ✗ 不在        ✅ 驱动 26 件
+            #   qisheng_2        touch_drag2       ✗ 不在        ✅ 驱动 10 件
+            #   xinnong_3        touch_drag2       ✗ 不在        ✅ 驱动 17 件
+            #   zhaohe_3         touch_drag1       ✗ 不在        ✅ 驱动 3 件
+            # ```
+            # 这 5 个模型的装扮参数（带官方中文名：`左鞋子`/`右鞋子`/`丝袜`/`眼罩`/`尾巴`）
+            # **因为一条用错维度的判据被整体剔除** ⇒ 用户「点了没反应」的又一类成因。
+            #
+            # ## 新判据（优先用真正的驱动证据，缺映射时才回退曲线判据）
+            # ```
+            # ① 该模型有 `param_drawables` 映射表 ⇒ **以它为准**：
+            #      映射里有该参数且非空 ⇒ 保留（这是「真的驱动可见件」的直接证据）
+            #      映射里没有          ⇒ 剔除
+            # ② 无 `param_drawables`（该模型没跑过映射探测）⇒ 回退旧判据（曲线里出现过）
+            # ⚠️ 为什么不能只用 ②：`param_drawables` 覆盖 84/264，其余模型只能靠曲线兜底。
+            # ⚠️ 为什么不能只用 ①：那 180 个无映射的模型会全部清空（见 §266 的覆盖审计）。
+            pmap = param_drawables.get(key) or None
+            if pmap is not None:
+                if not (pmap.get(p) or []):
+                    stats['no_driver'] += 1
+                    continue
+            else:
+                if have and p not in have:
+                    stats['no_curve'] += 1
+                    continue
             rng = e.get('range')
             if not (isinstance(rng, list) and len(rng) == 2):
                 rng = [0, 1]
@@ -162,6 +233,8 @@ def main():
     print('模型 %d 个 / 条目 %d' % (len(data), stats['kept']))
     print('  候选 %d → 保留 %d（排除逐帧 %d / 无曲线 %d）'
           % (stats['total'], stats['kept'], stats['excluded'], stats['no_curve']))
+    print('  无 Live2D 产物而跳过 %d 个模型（避免产出伪装扮条目，如 lafei）'
+          % stats['no_l2d'])
     print('  官方中文名 %d 条 / 回落内部ID %d 条' % (stats['cn'], stats['no_cn']))
     # 展示带中文名的样例（用户可直接核对用词是否与游戏一致）
     shown = 0

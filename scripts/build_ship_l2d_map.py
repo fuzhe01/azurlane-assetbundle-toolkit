@@ -114,7 +114,47 @@ def classify(row):
     # ⚠️ 不能用「含下划线/像动作名」这种字面规则：`BondEyes`、`Stock1` 也不含下划线；
     #    只有「真实存在这条动作」才是硬证据。
     pname0 = row.get('parameter')
-    if isinstance(pname0, str) and pname0 and pname0 != 'empty':
+    # 🔴 2026-11-05 修：**真源 `circle == true` 时不得 override。**
+    #
+    # ## 为什么（用户实测暴露的全局缺陷）
+    # `wuqi_3` 的真源：
+    # ```
+    #   TouchDrag1 → parameter='touch_drag1'
+    #                action_trigger={"circle":true,"target":1,"type":2}
+    # ```
+    # `circle=true` 是游戏自己标明的「这一区是**参数切档**」。
+    # 而 `wuqi_3` 恰好**也有一个叫 `touch_drag1` 的动作组**（motion 目录里有
+    # `touch_drag1.motion3.json`）⇒ 旧判据 `pname0 in grp` 成立 ⇒ 被误判成动作区。
+    #
+    # ## 后果（实测量化）
+    # `.diag/audit_kind_override.py` 全库扫描：
+    # ```
+    #   被误判（circle=true 但 parameter 撞动作组名）: **28 行 / 11 个模型**
+    #   真正该 override（无 circle 标记）: 330 行
+    # ```
+    # 这 28 行的装扮参数**从 `costume_params` 里整体消失** ——
+    # 旧产物里 `wuqi_3` 有 9 条带官方中文名的装扮参数
+    # （`眼镜` / `丝袜有无L` / `丝袜有无R` / `高跟鞋R` …），当前产物一条都没有。
+    #
+    # ## 修法（**两条豁免**，都用真源硬证据）
+    # ```
+    # ① `action_trigger.circle == true` ⇒ 不 override（游戏明确标了参数切档）
+    # ② `action_trigger` 为**空字符串/None** ⇒ 不 override
+    #    （真源没有任何动作信息 ⇒ 它只能是参数区；强行当动作区会「点了只播动作、参数不动」）
+    # ```
+    # ⚠️ **`action_trigger` 带 `action` / `action_list` 的行仍然 override（296 行）** ——
+    #    真源明确要求播动作，强行改回参数区会**破坏动作播放**。
+    #    实测分组（`.diag/audit_override_buckets.py`）：
+    #    ```
+    #      情况 A（at 为空）          :  18 行 ⇒ 改回参数区
+    #      情况 B（at 带 action）      : 296 行 ⇒ 保持动作区
+    #      情况 C（circle=true）       :  28 行 ⇒ 已在 ① 修好
+    #      情况 D（at 带 action_list） :   5 行 ⇒ 保持动作区
+    #    ```
+    _at0 = row.get('action_trigger')
+    _is_circle = isinstance(_at0, dict) and _at0.get('circle') is True
+    _at_empty = (_at0 is None) or (_at0 == '') or (isinstance(_at0, dict) and not _at0)
+    if (not _is_circle) and (not _at_empty) and isinstance(pname0, str) and pname0 and pname0 != 'empty':
         grp = (globals().get('_MOTION_GROUPS') or set())
         if pname0 in grp:
             extra['action'] = pname0
