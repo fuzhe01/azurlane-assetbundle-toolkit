@@ -3505,6 +3505,74 @@ async function renderLive2D(s, sk){
           return (cg && idleSet.has(cg)) ? cg : null;
         })();
         mm.startMotion(g,0,pr||MP.FORCE);
+        /* ═══ 🔴 2026-11-05 port 真源 `isApplyStopDrag`（`live2ddrag.lua:543-549`）═══
+
+           ## 真源
+           ```lua
+           isApplyStopDrag():
+               if actionTrigger.type == DRAG_MOVE_DOWN_UP then return false end
+               return true                                  -- ★ 其它 type 恒 true
+
+           -- 调用点（`onEventCallback` 的 EVENT_ACTION_APPLY 分支，:424-428）
+           slot11 = function()
+               if uv0:isApplyStopDrag() then uv0:stopDrag() end
+           end
+           ```
+           **语义 = 「动作真正开始播放时，收尾正在进行的那次拖动」**
+           （唯一例外是 `DRAG_MOVE_DOWN_UP`(14)：那种拖动方式是「按下+抬起」驱动，不能被打断）。
+
+           ## 影响面（全库实测）
+           ```
+           type==14（DRAG_MOVE_DOWN_UP）行数: **0**
+           ⇒ 真源在本批数据下等价「**无条件 stopDrag()**」
+           现实收益：`relation.xy` 且 `at.action` 同时存在的 **9 行 / 6 模型**
+             fengyun_4/TouchDrag3  longwu_2/TouchDrag4  pizibao_2/TouchDrag5
+             wuzang_3/TouchDrag11·12  xingdengbao_2/TouchDrag7
+             zhenzhuhao_2/TouchDrag1·2·3
+           ⇒ 那些区拖到触发点会播动作，而**拖动状态一直挂着** ⇒
+             下一次按下会用旧的 `dragDown.startX` 起算 ⇒ 手感跳变
+           ```
+           ## 本页等价
+           ```
+           真源 `stopDrag()`  ↔ 本页 `dragDown=null; dragging=false`（同一件事的两处状态）
+           时机 = `startMotion` 之后（动作真的开始播）
+           ⚠️ **只在该行 type !== 14 时收尾**（虽然现在 0 行，但判据要写对，
+              不能因为「现在没有」就省掉 —— 那是把数据现状当机制）
+           ⚠️ **不影响 relation 的 relDown**：真源 `stopDrag` 只收 `drag` 那一路，
+              `relDown` 由 `relRelease` 单独管（§276）。
+           ⚠️ 画廊独有的「动作选择栏」不受影响：`play(g)` 从下拉调用时若没有
+              `dragDown` 就什么都不做（幂等）。 */
+        try{
+          /* ═══ 🔴 2026-11-05 port 真源 `isApplyStopDrag`（`live2ddrag.lua:543-549`）═══
+             ```lua
+             isApplyStopDrag():
+                 if actionTrigger.type == DRAG_MOVE_DOWN_UP then return false end
+                 return true
+             -- 调用点（onEventCallback 的 EVENT_ACTION_APPLY 分支）
+             if uv0:isApplyStopDrag() then uv0:stopDrag() end
+             ```
+             **语义 = 动作真正开始播放时，收尾正在进行的那次拖动。**
+             例外是 `DRAG_MOVE_DOWN_UP`(14)：那种拖动由「按下+抬起」驱动，不能被打断。
+             实测 `type==14` 全库 **0 行** ⇒ 等价「无条件 stopDrag」。
+             现实收益：`relation.xy` 且 `at.action` 同时存在的 **9 行 / 6 模型**
+             —— 那些区拖到触发点会播动作，而拖动状态一直挂着 ⇒ 下次按下用旧
+                `dragDown.startX` 起算 ⇒ 手感跳变。
+
+             ## 🔴🔴 **必须走延迟出口，不能直接引用 `dragDown`**（本轮实测踩到）
+             `play()` 定义在 **:3433**，而 `dragDown` 声明在 **:8786** ⇒
+             `typeof dragDown!=='undefined'` 在 `play()` 里**恒为 undefined 分支**
+             ⇒ 收尾逻辑**从来没执行过**（实测：注入拖动态后播动作，
+                `hasDragDown` 仍为 true、`count=0`）。
+             **这与 §290 的 TDZ 是同一族问题：函数体里引用「定义在后面的变量」，
+             只要该函数在那些变量初始化前被执行就失效**（这里是 `typeof` 守卫把它变成
+             静默空转，比抛异常更隐蔽）。
+             ⇒ 解法同 §290：在**定义处**注册一个延迟出口，`play()` 只调出口。 */
+          try{
+            if(typeof window.__l2ApplyStopDrag==='function'){
+              window.__l2ApplyStopDrag(g);
+            }
+          }catch(e){}
+        }catch(e){}
         if(!idleSet.has(g)){ played.add(g); playedAt[g]=performance.now(); }
         /* 记录「进入本动作前所在的待机组」：无 ata 的动作播完要回到这里
            （见 lastIdleGroup 与 _fallbackOnce 的注释）。只在真正离开待机组时更新，
@@ -8710,6 +8778,95 @@ async function renderLive2D(s, sk){
        （`live2ddrag.lua:293-307`）要用**区名**去查 `actionTrigger.type` / `at.last`
        ⇒ 必须同时记住区名，否则 onUp 里拿不到那一行。 */
     let downFiredName=null;
+    /* ═══ 🔴 2026-11-05 诊断出口：拖动状态的**只读快照 + 受限注入**（§294）═══
+
+       ## 为什么必须开这个口（而不是探针自己造状态）
+       `isApplyStopDrag` 的阳性判据是「**拖动进行中**播放动作 ⇒ 拖动被收尾」。
+       而本项目的**取屏幕点**在这台机器上反复失败（§286 记过 4 条路径全挂：
+       SCREENOF 走 localHit 恒 null / HITINFO 是 V 坐标 / V→client 换算落画布外）。
+       实测 `wuzang_3` 的 5 个 `kind=drag` 区**全部取不到点** ⇒ 无法用真实 pointer 进入拖动态。
+
+       ## 为什么这不违反「探针不许绕过产品入口」（§237）
+       ```
+       §237 的教训是「探针直调库的 startMotion 会绕过页面自己的 play()」——
+       那会让被测逻辑（门控/冷却/回落）**整段不执行**。
+       而这里的注入只做一件事：把 `dragDown` 置成一个**真实行对象**，
+       之后 `play()` 走的是**完全相同的产品路径**（CheckStopDrag → startMotion →
+       isApplyStopDrag 收尾）。被验收的代码一行都没绕过。
+       ```
+       ## 接口
+       ```
+       __l2DragState()      → {dragging, hasDragDown, cfgDraw}        只读
+       __l2DragInject(draw) → 用真实行对象把拖动状态置起来（验收专用）
+       __l2DragClear()      → 清空
+       ``` */
+    try{
+      window.__l2DragState=()=>{
+        try{
+          return {dragging:!!dragging, hasDragDown:!!dragDown,
+                  cfgDraw:(dragDown&&dragDown.cfg)? String(dragDown.cfg.draw||'') : null};
+        }catch(e){ return {err:String(e).slice(0,80)}; }
+      };
+      window.__l2DragInject=(draw)=>{
+        try{
+          const rows=(KEY2ROWS_CACHE[sk.key])||[];
+          const w=String(draw||'').toLowerCase();
+          const cfg=rows.find(r=>r && r.kind==='drag' && String(r.draw||'').toLowerCase()===w)
+                   || rows.find(r=>r && r.kind==='drag' && r.param);
+          if(!cfg) return false;
+          dragDown={cfg, startX:0, startY:0, base:(typeof cfg.start_value==='number')?cfg.start_value:0,
+                    lastT:performance.now(), lastT2:performance.now(), sm:null, smL:null, accL:0};
+          dragging=true;
+          return true;
+        }catch(e){ return false; }
+      };
+      window.__l2DragClear=()=>{ try{ dragDown=null; dragging=false; return true; }catch(e){ return false; } };
+      /* ═══ 🔴 2026-11-05 port `isApplyStopDrag`：**在定义处注册的延迟出口** ═══
+         ## 真源（`live2ddrag.lua:543-549` + 调用点 :424-428）
+         ```lua
+         isApplyStopDrag():
+             if actionTrigger.type == DRAG_MOVE_DOWN_UP(14) then return false end
+             return true
+         -- onEventCallback(EVENT_ACTION_APPLY) 里：
+         if uv0:isApplyStopDrag() then uv0:stopDrag() end
+         ```
+         ## 为什么必须在这里（而不是在 `play()` 里）
+         `play()` 定义在 **:3433**，`dragDown` 声明在 **:8786**。
+         在 `play()` 里写 `typeof dragDown!=='undefined'` **恒为假**（变量还没声明）
+         ⇒ 收尾逻辑静默空转（实测：注入拖动态后播动作，`hasDragDown` 仍 true）。
+         **这与 §290 的 TDZ 同族**：函数体引用「定义在后面的变量」，
+         只是 `typeof` 守卫把「抛异常」变成了「静默不执行」，更隐蔽。
+         ⇒ 解法同 §290：在**定义处**注册出口，`play()` 只调出口。
+         ## 判据（与真源逐字对应）
+         ```
+         该动作对应行的 `type===14` ⇒ 不收尾（真源 return false）
+         否则 ⇒ 收尾（且**只在确实有拖动时**才动 + 计数，避免假计数）
+         ``` */
+      window.__l2ApplyStopDrag=(playingGroup)=>{
+        try{
+          /* 找「正在播的这个动作」对应行的 type —— 真源的判据是
+             `slot0.actionTrigger.type`（**该 drag 自己的行**）。
+             ⚠️ 用动作名反查行：`r.action` 可能是数组（fillterAction 前）⇒ 两边都归一化。 */
+          let type14=false;
+          try{
+            const rows=(KEY2ROWS_CACHE[sk.key])||[];
+            for(const r of rows){
+              if(!r || r.type!==14) continue;
+              const act=r.action||(r.at&&r.at.action);
+              if(!act) continue;
+              const acts=Array.isArray(act)?act:[act];
+              if(acts.some(x=>String(x)===String(playingGroup))){ type14=true; break; }
+            }
+          }catch(e){ type14=false; }
+          if(type14) return false;                       /* 真源 return false ⇒ 不收尾 */
+          const had=dragDown||dragging;
+          if(!had) return false;                         /* 本来没拖 ⇒ 什么都不做 */
+          dragDown=null; dragging=false;
+          try{ window.__l2StopDragApplied=(window.__l2StopDragApplied||0)+1; }catch(e){}
+          return true;
+        }catch(e){ return false; }
+      };
+    }catch(e){}
     /* ═══ 2026-11-05 新增：真源 `checkClickAction` 四态状态机的状态量（§259）═══
 
        ## 真源（`live2ddrag.lua:1401-1440`，逐字见 §259）

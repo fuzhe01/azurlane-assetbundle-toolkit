@@ -130,8 +130,8 @@
     "why": "等价实现：本页 `_coolBlocked`（冷却+互斥判定 = _coolBlocked（§277 真实现））"
    },
    "isApplyStopDrag": {
-    "status": "todo",
-    "why": "**未实现（映射退回）**：`_coolRelease` 只释放互斥锁，不做「该 type 是否适用 stopDrag」判定"
+    "status": "port",
+    "why": "等价实现：本页 `__l2ApplyStopDrag`（本轮真实现（§294）：在 dragDown 定义处注册延迟出口（play 里 typeof 守卫恒假，同 §290 TDZ 族）；type=14 豁免（全库 0 行）；阳性 inject→play→hasDragDown false/count=1，对照不注入则 count=0）"
    },
    "loadData": {
     "status": "port",
@@ -1012,8 +1012,8 @@
   ]
  },
  "stats": {
-  "port": 118,
-  "todo": 70,
+  "port": 119,
+  "todo": 69,
   "skip": 49
  }
 }

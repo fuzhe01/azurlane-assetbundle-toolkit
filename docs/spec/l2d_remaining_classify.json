@@ -181,10 +181,6 @@
    "fn": "isApplyStopDrag"
   },
   {
-   "file": "live2ddrag.lua",
-   "fn": "setParameterValue"
-  },
-  {
    "file": "live2d.lua",
    "fn": "TriggerAction"
   },

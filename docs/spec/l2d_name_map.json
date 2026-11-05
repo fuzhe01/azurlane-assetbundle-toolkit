@@ -389,10 +389,10 @@
   "hits": 0
  },
  "isApplyStopDrag": {
-  "impl": null,
-  "why": "**未实现（映射退回）**：`_coolRelease` 只释放互斥锁，不做「该 type 是否适用 stopDrag」判定",
+  "impl": "__l2ApplyStopDrag",
+  "why": "本轮真实现（§294）：在 dragDown 定义处注册延迟出口（play 里 typeof 守卫恒假，同 §290 TDZ 族）；type=14 豁免（全库 0 行）；阳性 inject→play→hasDragDown false/count=1，对照不注入则 count=0",
   "verified": true,
-  "kind": "todo"
+  "hits": 3
  },
  "loadData": {
   "impl": "__l2PersistApplied",

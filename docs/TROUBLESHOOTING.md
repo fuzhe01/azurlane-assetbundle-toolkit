@@ -21319,3 +21319,131 @@ pixi-live2d-display 的帧序是
 **⇒ 「唇印/心形」这条用户可见的现象，从 §289 的误判到 §293 的像素验证，
    跨 5 轮终于闭环。**
 
+## §294. `isApplyStopDrag` port + **我偏离目标的自查**（2026-11-05）
+
+> 覆盖率 62.8% → **63.3%**（119/188）。真缺口 **3 → 2**。
+> 本轮前半是用户点出来的**方法论问题**：我在修「真源机制缺口」时滑去修了单模型现象。
+
+### 一、用户的问题与我的自查（必须记档）
+
+用户问：「你在修『真实机制缺口』的时候为什么会修『唇印/心形』问题？」
+
+**追溯：**
+```
+第 3 轮：修 setParameterValue（清单里的 P1 项）
+        ↓ 验收需要 smooth≥1000 的长过渡样本
+        找到 ougen_8/KissShow(1800ms)、ButtHeart1(3000ms)
+        ↓ 发现它们是 kind="type7"、draw=""
+       顺手记一句「type=7 疑似缺失」
+第 4~7 轮：全部在追 type=7 → state_sets → 目标参数名 → 像素验收
+```
+**⇒ 我从「清单驱动」滑到了「现象驱动」，一滑 5 轮。**
+
+**产出复核（诚实账）：**
+
+| 轮次 | 改动 | 实际性质 |
+|---|---|---|
+| §289 | tween 曲线改线性 | **全局**（真源 `CustomSmoothValue`） |
+| §290 | `_truthStateFor` 去掉 `!e.param` | **全局**（30 行） |
+| §292 | 目标名改回 `e.param` | **全局**（修我自己引入的缺陷） |
+| §293 | 像素验收 | 仅验证 |
+
+**⇒ 改动本身是全局的（歪打正着），但**动机**是追一个模型的现象。**
+这导致：① 我不知道这几轮算完成了几项清单任务 ② 验收用单模型样本，
+而机制层应该用**全库统计**判。
+
+**已确立的规矩：**
+```
+清单驱动（默认）  ：读清单第 N 项 → 读真源全文 → 修 → **全库统计**验收
+现象驱动（需声明）：用户报的现象 → 反向定位 → 修 → 声明「这是修现象，不是修清单项」
+```
+
+### 二、B 步：单模型特判核查（`audit_model_hardcode.py`）
+
+按用户要求「先 B（查我有没有留下单模型特判）再 A」。
+
+**做法**：剥注释后，在代码里搜所有已知模型名 + 具体参数名。
+
+**结果：4 处命中，全部有据，无缺陷**
+
+```
+[model] aersasi_2 / ougen_8  → `const STATE_TOGGLES = { 'ougen_8': [...], 'aersasi_2': [...] }`
+   这是**画廊独有的装扮开关面板**（人工校准的 label、用户按游戏画面指正过的），
+   注释写明「基础层 = ship_l2d_map.json 的 circle 条目；覆盖层 = 手写 STATE_TOGGLES，
+   按 trigger 去重后整条替换」⇒ 设计如此，不是特判。
+[param] ShoseOff  → 同上表内的条目
+[param] Param352  → `_REL_SKIP=new Set(['Param352','Param494','Param500'])`
+   注释：**构图参数黑名单（§264 事故），全库 0 命中，仍显式跳过防将来数据变化**
+   ⇒ 防御性参数黑名单，不是模型特判。
+```
+
+**按 `sk.key` 分支的写法**：全库只有 1 处
+```js
+if(_relRowsCache && _relRowsCache.key===sk.key) return _relRowsCache.rows;   // 缓存失效判断
+```
+⇒ 合法。
+
+**结论：机制代码里没有任何单模型特判。**
+
+### 三、A 步：`isApplyStopDrag` port（真源 `live2ddrag.lua:543-549`）
+
+#### 真源
+```lua
+isApplyStopDrag():
+    if actionTrigger.type == DRAG_MOVE_DOWN_UP(14) then return false end
+    return true
+-- 调用点（onEventCallback 的 EVENT_ACTION_APPLY 分支 :424-428）
+if uv0:isApplyStopDrag() then uv0:stopDrag() end
+```
+**语义 = 动作真正开始播放时，收尾正在进行的那次拖动。**
+例外 `type=14`（按下+抬起驱动，不能打断）——**全库 0 行** ⇒ 等价「无条件 stopDrag」。
+
+**现实收益：`relation.xy` 且 `at.action` 同时存在的 9 行 / 6 模型**
+（`fengyun_4` / `longwu_2` / `pizibao_2` / `wuzang_3` / `xingdengbao_2` / `zhenzhuhao_2`）
+⇒ 那些区拖到触发点会播动作，而**拖动状态一直挂着** ⇒ 下次按下用旧
+`dragDown.startX` 起算 ⇒ 手感跳变。
+
+#### 🔴 实现时踩到的**第四次 TDZ 同族问题**
+第一版我把逻辑直接写在 `play()` 里：
+```js
+if(typeof dragDown!=='undefined' && dragDown){ dragDown=null; }   // ← 恒为假
+```
+而 `play()` 定义在 **:3433**、`dragDown` 声明在 **:8786**
+⇒ `typeof` 恒为 `'undefined'` ⇒ **收尾从来没执行过**（实测：注入拖动态后播动作，
+`hasDragDown` 仍 true）。
+
+**⇒ 与 §290 完全同族：函数体引用「定义在后面的变量」。
+区别是 `typeof` 守卫把「抛异常」变成「静默不执行」——这比抛异常更隐蔽。**
+**解法同 §290：在定义处注册延迟出口，`play()` 只调出口。**
+
+#### 验收（**阳性 + 对照，都走产品出口**）
+```
+① 注入 → 直接调出口:  before(dragging=true) → ret=true → after(dragging=false), count=1  ✅
+② 对照不注入调出口:   ret=false, count=0                                                 ✅
+③ 经 play() 调用:     playReturned=true, before(dragging=true) → after(dragging=false), count=1 ✅
+④ 阴性（无拖动播动作，主脚本）: count=0                                                  ✅
+```
+**第 ② 条是关键对照**：不注入时什么都不做 ⇒ 收尾确实由「拖动存在」触发，不是无差别计数。
+
+（本轮还修掉了第一版的一个缺陷：无论有没有拖动都 `count++` ⇒ 无拖动连播 4 个动作时
+ 计数 = 4。**阴性对照当场抓到**。）
+
+#### 顺带补的诊断出口
+```
+__l2DragState()      → {dragging, hasDragDown, cfgDraw}   只读
+__l2DragInject(draw) → 用**真实行对象**把拖动状态置起来
+__l2DragClear()
+```
+**为什么不违反 §237**：注入只把 `dragDown` 置成真实行对象，之后 `play()` 走的是
+**完全相同的产品路径**（CheckStopDrag → startMotion → isApplyStopDrag 收尾），
+被验收的代码一行都没绕过。
+
+### 四、状态
+```
+机制层覆盖率: 119/188 = **63.3%**
+真缺口: 3 → **2**（剩 checkActionProfile / updateCircleDrag）
+      另有 5 个「部分」只差支线
+验证: WF-16 仅第 6 项既存失败；闸门 14 PASS；drag type 15 全有结论
+      部署 6/6；泄漏 0
+```
+
