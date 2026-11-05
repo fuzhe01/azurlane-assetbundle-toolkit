@@ -20221,3 +20221,110 @@ SKIP  1 条（真源空实现）
 **⇒ 四层是递进的：前两层能自动跑但会漏，后两层靠人但能抓住前两层漏掉的。
      单靠任何一层都会得出错的覆盖率。**
 
+## §284. 四层审查后：port 两个缺口 → **60.4%**，真缺口 19→**17**（2026-11-05）
+
+> §283 四层审完是 58.8%（真实值），低于 60%。本轮把第 4 层退回的两个明确缺口补上，
+> 覆盖率回到 **60.4%（113/187）**，真缺口从 19 降到 **17**。
+
+### 一、port `GetLive2DStateData`（真源 `live2d.lua:1259-1266`）
+
+#### 真源
+```lua
+GetLive2DStateData = function(slot0)
+    return {
+        idleIndex   = slot0.idleIndex,
+        isPlaying   = slot0.isPlaying,
+        ignoreReact = slot0.ignoreReact,
+        actionName  = slot0.playActionName
+    }
+end
+```
+**语义 = 「当前状态快照」**（四字段）。本页此前**完全没有**这个入口 ——
+第 4 层审出原映射到 `localStorage.getItem` 是**方向完全错的**（那是读存储，不是状态快照）。
+
+#### 实现（四字段的本页等价）
+```
+idleIndex    ↔ _idleVariantNo(当前组)（组名 → 变体号，§271）
+isPlaying    ↔ IsPlaying()（非待机组即算在播）
+ignoreReact  ↔ 按命中行判；此处无命中行 ⇒ false（真源同义）
+actionName   ↔ mm.state.currentGroup（本页 currentGroup 就是动作组名）
+```
+**⚠️ 无条件可用**（不依赖业务函数被调用）—— §281 的教训：`__l2GateDbg` 曾只在
+`_gateSets` 里创建，在待机组下是 `undefined`。
+
+#### 验收（`verify_state_cleardata.py`）
+```
+idle        → {idleIndex:0,   isPlaying:false, actionName:"idle"}
+idle9       → {idleIndex:9,   isPlaying:false, actionName:"idle9"}
+touch_drag1 → {idleIndex:null, isPlaying:**true**, actionName:"touch_drag1"}   ← 非待机组正确
+idle5       → {idleIndex:5,   isPlaying:false, actionName:"idle5"}
+```
+**⇒ 四字段随姿态正确变化。**
+
+### 二、port `clearData`（真源 `live2ddrag.lua:1519-1528`）
+
+#### 真源
+```lua
+clearData = function(slot0)
+    if slot0.revert == -1 then            -- ★ 硬前置：只对「松手不回弹」的行
+        slot0.actionListIndex = 1
+        slot0.delayTargetTime = nil
+        slot0:setParameterValue(slot0.startValue)
+        slot0:setTargetValue(slot0.startValue)
+        slot0:clearRelationValue()
+    end
+end
+```
+
+#### 实现（五样的本页等价）
+```
+① actionListIndex = 1     ↔ 本页无此概念（action_list 逐格推进未实现）⇒ 跳过并标注
+② delayTargetTime = nil   ↔ 删 `_delay[param]`
+③ setParameterValue(startValue) ↔ paramExec.put(pid, start_value, P_STATE)
+④ setTargetValue(startValue)    ↔ 同上（本页目标值唯一，一次写即两件事）
+⑤ clearRelationValue()    ↔ relClearAll(draw)
+```
+
+#### 🔴 过程中实测暴露的一个**层级差异**（值得单列）
+
+第一版只做 ②③④⑤，验收时 `commit` 采样是 **`null`** —— 也就是**完全没生效**。
+原因：
+```
+`ShoseOff` 一旦被用户点过就进了 `costumePins`（优先级 P_COSTUME=40），
+而 clearData 用 P_STATE=30 写 ⇒ **被优先级裁决拦掉**。
+真源没有「装扮 pin」这一层（它的 setParameterValue 直接写 core）。
+```
+**修法：`clearData` 必须**先撤 pin 再写**（只撤这一条参数的 pin，不动其它）。
+```
+修后: commit 采样 = {"ShoseOff": 0}   ✅ 成功复位
+```
+
+**⇒ 这是「画廊独有机制（装扮 pin）与真源机制（clearData）冲突」的第一个实例。**
+   以后的 port 都要注意：**任何要写参数的机制，若该参数可能被装扮 pin 管，
+   必须先撤 pin 否则无效。**
+
+### 三、状态
+
+```
+机制层覆盖率: **113/187 = 60.4%**   ← 回到 60% 以上
+  已 port 113 / 待 port 74 / skip 50
+  真实缺口: 19 → **17**（`classify_remaining.py` 实测）
+验证:
+  ✅ 映射表 116 条全部指向代码里真实存在的标识符
+  ✅ 25 出口可赋值 + 25 探针出口 + 9 配置表
+  ✅ 闸门 13 PASS / 0 FAIL
+  ✅ WF-16 回归 1/2/3/4/7/8 全绿，6 既存失败 ⇒ 零新回归
+  ✅ 泄漏 0
+```
+
+### 四、剩余 17 个真缺口（含跨文件同构）
+
+```
+live2ddrag: dispose / fixParameterTargetValue / isApplyStopDrag / loadData / saveData /
+            setParameterValue / updateCircleDrag(已判 skip) …
+live2d(+painting 同构): TriggerAction / checkActionProfile / loadLive2dData /
+                        saveLive2dData / updateDragsSateData
+live2dextend: CustomSmoothValue
+（两个子代理正在只读调查这批的精确 port 方案）
+```
+

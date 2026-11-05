@@ -42,8 +42,8 @@
     "why": "**未实现（映射退回）**：本页 `paramExec` 只裁决优先级，不做「参数数量检查」"
    },
    "clearData": {
-    "status": "todo",
-    "why": "**未实现（映射退回）**：真源复位 actionListIndex/delayTargetTime/参数值/relation 四样；本页 relClearAll 只清 relation"
+    "status": "port",
+    "why": "等价实现：本页 `__l2ClearDragData`（本轮 port：按 `revert==-1` 复位五样（delayTargetTime/参数值/relation；actionListIndex 本页无此概念）。**必须先撤装扮 pin 再写**，否则被 `P_COSTUME(40) > P_STATE(30)` 拦掉（实测 commit 采样 null→{\"ShoseOff\":0}））"
    },
    "clearRelationValue": {
     "status": "todo",
@@ -296,8 +296,8 @@
     "why": "真源有、JS 无 ⇒ 待 port"
    },
    "GetLive2DStateData": {
-    "status": "todo",
-    "why": "**未实现（映射退回）**：真源返回 {idleIndex,isPlaying,ignoreReact,actionName} 状态快照对象；本页 localStorage.getItem 是读存储，完全不是这件事"
+    "status": "port",
+    "why": "等价实现：本页 `__l2StateData`（本轮 port：返回 {idleIndex, isPlaying, ignoreReact, actionName} 状态快照（真源 `live2d.lua:1259-1266`）。实测四字段随姿态变化：idle→0 / idle9→9 / touch_drag1→isPlaying=true）"
    },
    "GetTouchPart": {
     "status": "port",
@@ -546,8 +546,8 @@
     "why": "真源有、JS 无 ⇒ 待 port"
    },
    "GetLive2DStateData": {
-    "status": "todo",
-    "why": "**未实现（映射退回）**：真源返回 {idleIndex,isPlaying,ignoreReact,actionName} 状态快照对象；本页 localStorage.getItem 是读存储，完全不是这件事"
+    "status": "port",
+    "why": "等价实现：本页 `__l2StateData`（本轮 port：返回 {idleIndex, isPlaying, ignoreReact, actionName} 状态快照（真源 `live2d.lua:1259-1266`）。实测四字段随姿态变化：idle→0 / idle9→9 / touch_drag1→isPlaying=true）"
    },
    "GetTouchPart": {
     "status": "port",
@@ -1012,8 +1012,8 @@
   ]
  },
  "stats": {
-  "port": 110,
-  "todo": 77,
+  "port": 113,
+  "todo": 74,
   "skip": 50
  }
 }

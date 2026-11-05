@@ -6453,6 +6453,34 @@ async function renderLive2D(s, sk){
         return true;
       }catch(e){ return false; }
     };
+    /* ═══ 🔴 2026-11-05 port `GetLive2DStateData`（真源 `live2d.lua:1259-1266`）═══
+       ```lua
+       GetLive2DStateData():
+           return { idleIndex = idleIndex, isPlaying = isPlaying,
+                    ignoreReact = ignoreReact, actionName = playActionName }
+       ```
+       **语义 = 「当前状态快照」**（四个字段），供上层保存/恢复/调试使用。
+       本页此前**完全没有**这个快照入口（第 4 层审出 `localStorage.getItem` 是错映射）。
+
+       ⚠️ 四个字段的本页等价：
+       ```
+          idleIndex    ↔ `_idleVariantNo(当前组)`（组名 → 变体号，§271）
+          isPlaying    ↔ `IsPlaying()`（非待机组即算在播）
+          ignoreReact  ↔ 本页按命中行判；此处无命中行 ⇒ false（真源同义）
+          actionName   ↔ `mm.state.currentGroup`（本页 currentGroup 就是动作组名）
+       ```
+       ⚠️ **无条件可用**（不依赖任何业务函数被调用）—— §281 的教训：
+          `__l2GateDbg` 曾因只在 `_gateSets` 里创建而在待机组下是 `undefined`。 */
+    try{
+      window.__l2StateData=()=>{
+        try{
+          const cg=String((mm&&mm.state&&mm.state.currentGroup)||'');
+          const playing=(typeof IsPlaying==='function')? IsPlaying() : false;
+          return { idleIndex:_idleVariantNo(cg), isPlaying:!!playing,
+                   ignoreReact:false, actionName:cg };
+        }catch(e){ return {err:String(e).slice(0,80)}; }
+      };
+    }catch(e){}
     /* 只读探针：`__l2RevertNow(param)` —— 按该模型的 drag 行配置触发一次回弹（**产品同一路径**） */
     try{
       /* 只读出口：该模型的真源行（`KEY2ROWS_CACHE` 是闭包变量，探针拿不到）。
@@ -6830,6 +6858,74 @@ async function renderLive2D(s, sk){
        （`:927-955`）、以及 `loadData` 里「存档值 == startValue」那一条（`:1479-1481`）。
        本页只有「待机型复位」这一条真实入口（`_rvPending`），由 `stateApply` 里既有的
        `revert_idle_index` 段**同点调用**（见那里的一行调用）。 */
+    /* ═══ 🔴 2026-11-05 port `clearData`（真源 `live2ddrag.lua:1519-1528`）═══
+       ```lua
+       clearData():
+           if revert == -1 then                      -- ★ 只对「松手不回弹」的行生效
+               actionListIndex = 1
+               delayTargetTime = nil
+               setParameterValue(startValue)
+               setTargetValue(startValue)
+               clearRelationValue()
+           end
+       ```
+       **语义 = 「把这条 drag 复位到初始」**，五件事：
+       ```
+       ① actionListIndex = 1          ↔ 本页无 actionListIndex（action_list 逐格推进未实现）⇒ 跳过并标注
+       ② delayTargetTime = nil        ↔ 本页 `_delay` 有该键则删
+       ③ setParameterValue(startValue) ↔ paramExec.put(pid, start_value, P_STATE)（当前值）
+       ④ setTargetValue(startValue)    ↔ 同上（本页只有「目标值」一个概念，一次写即两件事）
+       ⑤ clearRelationValue()         ↔ `relClearAll(draw)`
+       ```
+       ⚠️ **`revert == -1` 是硬前置**（真源 `:1520`）—— `revert > 0` 的行有自己的回弹路径，
+          不该被 clearData 强拉回 startValue（会与 `l2dRevertStart` 打架）。 */
+    const _clearDragData=(drawName, rows)=>{
+      try{
+        const want=drawName? String(drawName).toLowerCase() : null;
+        for(const r of (rows||[])){
+          if(!r || !r.param) continue;
+          if(want && String(r.draw||'').toLowerCase()!==want) continue;
+          /* ① 真源 `revert == -1` 才复位 */
+          const rv=(typeof r.revert==='number')? r.revert : -1;
+          if(rv!==-1) continue;
+          /* ② delayTargetTime = nil */
+          try{ if(_delay && _delay[r.param]) delete _delay[r.param]; }catch(e){}
+          /* 🔴 2026-11-05 关键：**同时清掉装扮 pin**。
+             为什么（实测暴露）：`ShoseOff` 一旦被用户点过就进了 `costumePins`
+             （优先级 `P_COSTUME=40`），而这里原来只用 `P_STATE=30` 写
+             ⇒ **被优先级裁决拦掉 ⇒ clearData 实测无效**（commit 采样是 null）。
+             真源没有「装扮 pin」这一层（它的 `setParameterValue` 直接写 core），
+             ⇒ 本页要还原真源行为，必须**先撤 pin 再写**。
+             ⚠️ 只撤这一条参数的 pin，不动其它（否则会把用户的其它选择一起清掉）。 */
+          try{
+            const pins=costumePins();
+            if(pins && pins[r.param]!==undefined) delete pins[r.param];
+            const tws=window.__costumeTweens&&window.__costumeTweens[sk.key];
+            if(tws && tws[r.param]) delete tws[r.param];
+          }catch(e){}
+          /* ③④ 写回 start_value（本页目标值唯一，一次写入即两件事） */
+          const sv=(typeof r.start_value==='number')? r.start_value : 0;
+          try{ paramExec.put(r.param, sv, P_STATE); }catch(e){}
+          /* ⑤ clearRelationValue */
+          try{ relClearAll(r.draw); }catch(e){}
+        }
+        return true;
+      }catch(e){ return false; }
+    };
+    /* ═══ ⚠️ TDZ 说明（必须记档）═══
+       `_clearDragData` 定义在 `relClearAll` **之前**，而函数体内引用了 `relClearAll`
+       ⇒ 若在**定义后立刻调用**会撞 TDZ（`Cannot access 'relClearAll' before initialization`）。
+       ⇒ 实际调用点必须晚于 `relClearAll` 的定义（本页挂在 `_fallbackOnce` 之后即可）。
+       ⇒ 出口也用 `setTimeout(0)` 延迟注册，规避同帧 TDZ。 */
+    try{
+      setTimeout(()=>{
+        window.__l2ClearDragData=(draw)=>{
+          try{
+            return _clearDragData(draw, (KEY2ROWS_CACHE[sk.key])||[]);
+          }catch(e){ return 'ERR:' + String(e).slice(0,80); }
+        };
+      }, 0);
+    }catch(e){}
     const relClearAll=(drawName)=>{
       try{
         for(const r of _relRowsOf()){

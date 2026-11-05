@@ -1,5 +1,10 @@
 {
- "dead": [],
+ "dead": [
+  {
+   "file": "live2ddrag.lua",
+   "fn": "getCommonNoticeData"
+  }
+ ],
  "ui": [
   {
    "file": "live2d.lua",
@@ -79,10 +84,6 @@
   }
  ],
  "nohost": [
-  {
-   "file": "live2ddrag.lua",
-   "fn": "setTargetValueDelay"
-  },
   {
    "file": "live2dconst.lua",
    "fn": "ClearLive2dSave"
@@ -173,10 +174,6 @@
  "REAL": [
   {
    "file": "live2ddrag.lua",
-   "fn": "checkResetTriggerTime"
-  },
-  {
-   "file": "live2ddrag.lua",
    "fn": "dispose"
   },
   {
@@ -198,10 +195,6 @@
   {
    "file": "live2ddrag.lua",
    "fn": "setParameterValue"
-  },
-  {
-   "file": "live2ddrag.lua",
-   "fn": "updateCircleDrag"
   },
   {
    "file": "live2d.lua",
@@ -251,6 +244,10 @@
  "未判定": [
   {
    "file": "live2ddrag.lua",
+   "fn": "getParameToTargetFlag"
+  },
+  {
+   "file": "live2ddrag.lua",
    "fn": "stepParameter"
   },
   {
@@ -260,6 +257,54 @@
   {
    "file": "live2ddrag.lua",
    "fn": "updateStateData"
+  },
+  {
+   "file": "live2d.lua",
+   "fn": "ResetL2dData"
+  },
+  {
+   "file": "live2d.lua",
+   "fn": "SetVisible"
+  },
+  {
+   "file": "live2d.lua",
+   "fn": "checkActionExist"
+  },
+  {
+   "file": "live2d.lua",
+   "fn": "getDragByTriggerType"
+  },
+  {
+   "file": "live2d.lua",
+   "fn": "resetL2dData"
+  },
+  {
+   "file": "live2dpainting.lua",
+   "fn": "ResetL2dData"
+  },
+  {
+   "file": "live2dpainting.lua",
+   "fn": "SetVisible"
+  },
+  {
+   "file": "live2dpainting.lua",
+   "fn": "checkActionExist"
+  },
+  {
+   "file": "live2dpainting.lua",
+   "fn": "getDragByTriggerType"
+  },
+  {
+   "file": "live2dpainting.lua",
+   "fn": "resetL2dData"
+  },
+  {
+   "file": "live2dconst.lua",
+   "fn": "GetDragSaveName"
+  },
+  {
+   "file": "l2dboundsui.lua",
+   "fn": "SetVisible"
   }
  ]
 }
