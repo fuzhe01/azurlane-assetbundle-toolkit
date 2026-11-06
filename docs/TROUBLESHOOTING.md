@@ -4830,3 +4830,330 @@ change[i][0]              = **写入方式**（全库 {1:35, 2:71}；1=相对累
 另有 `index.html:2614` 的 `tgt` 三元表达式：`param` 为空时会回退把**动作名**当参数名写
 （§295 已判定应为「跳过」，此处仍未改）——`no_param_write` 规格目前**判 PASS**，
 因为写一个 moc3 里不存在的参数会被 `paramExec` 丢弃，属于「无效果」而非「可见缺陷」。
+
+## §334. 🔴 §332 的复写器其实是 **NaN 静默污染**（审核抓到，今天最严重的一次假绿灯）
+
+### 一、缺陷（审核实测三次，确凿）
+
+```js
+// §332 原代码
+const want=_last[nm];                      // want = {val:4, prio:40, blend:0} ← **对象**
+if(want===undefined) continue;
+core.setParameterValueById(nm, want);      // 传对象，不是数字
+```
+
+**vendor `setParameterValueByIndex` 逐字：**
+```js
+if (maximumValues[ix] < value) value = maximum;    // 对象 < 数字 恒 false ⇒ 不夹紧
+if (minimumValues[ix] > value) value = minimum;    // 恒 false ⇒ 不夹紧
+_parameterValues[ix] = weight==1 ? value : ...;    // **Float32Array 赋对象 ⇒ NaN，不抛异常**
+```
+
+### 二、实测证据
+
+```
+① getLast() 真实结构：{val:4, prio:40, blend:0}
+② overWrites=6, overErr=null          ← 我的验收看到的「假绿灯」
+③ raw Float32Array 读数（不过 JSON.stringify，NaN 会变 null）：
+   Touch_drag21 = **NaN × 6/6 帧**
+   Touch_drag19 = NaN × 0/6 帧（对照，正常）
+④ 手工传对象 → NaN；手工传数字 4 → 读回 4
+```
+
+**⇒ 我把「数值被吃」换成了「NaN 污染」——**更严重**。**
+
+### 三、我的验收为什么没拦住（审核直接指出，我接受）
+
+```
+我读的是 `commit` 之后的 `core.getParameterValueById`
+⇒ 那时 `loadParameters` 已把值复回快照 ⇒ 读到的是**快照值**，不是渲染真正用的值
+⇒ 与审核在 ④-4 上踩的坑是**同一个**（读回点选错）
+
+正确验收点（二选一）：
+  · `core.update` 入口读
+  · raw `core._model.parameters.values[ix]`（Float32Array）
+⚠️ **不能过 JSON.stringify**（NaN 会序列化成 null ⇒ 误读成「读不到」）
+```
+
+**⇒ 判据（已进技能）：任何「写入值是否生效」的验收，读回点必须是
+   `core.update` 入口或 raw Float32Array；`commit` 之后读 `getParameterValueById` 读到的是快照。**
+
+### 四、修法
+
+```js
+const want=_last[nm];
+if(want===undefined||want===null) continue;
+const v=(typeof want==='object')?want.val:want;      // ★ 取 .val
+if(v===undefined||v===null) continue;
+if(!isFinite(v)) continue;                            // ★ 防 NaN/Infinity
+core.setParameterValueById(nm, +v);
+```
+
+**同时具名（`const _physOver=()=>{...}`），`my.off` 补 `off('beforeModelUpdate', _physOver)`**
+（原为匿名内联箭头 ⇒ `my.off` 引用不到 ⇒ 每换肤多一个监听泄漏；审核实测 `names=['anon','anon']`）。
+
+---
+
+## §335. 补 30s 重排的两处（`:506` / `:567`），**不补 `:208`/`:224`**
+
+### 审核逐个定位 6 个真源调用点后的结论
+
+| 真源 | 函数 | 我们对应物 | 该不该补 |
+|---|---|---|---|
+| `:55` | `Load → OnLoad` | L2166（已补） | 已补 |
+| `:208` | `OnFirstTimeTriggerEvent` else | ≈ L2166 同一时机 | **不需要**（补了重复排程） |
+| `:224` | `_TriggerEvent` 无台词分支 | ≈ `_fallbackOnce` | **不需要**（补了每次点击多排一次） |
+| `:347` | `OnDisplayWordEnd` | L3105（已补） | 已补 |
+| `:506` | `EnableOrDisableMove(false)` | L11002 / L11324（**本次补**） | **该补** |
+| `:567` | `_Resume` | L4271（**本次补**） | **该补** |
+
+**⇒ 我漏的不是 3 处，是 2 处；`:208`/`:224` 补了反而引入「重复排程」。**
+
+### 现在 6 处重排点（全部对齐真源）
+
+```
+L2166   Load 完成（:55）
+L3105   OnDisplayWordEnd（:347）
+L4271   _Resume（:567）—— 边沿触发（见 §336）
+L11002  EnableOrDisableMove(false)（:506，wasPan 分支）
+L11295  TriggerEvent（空白点击）
+L11324  指针取消（:506 第二处）
+```
+
+---
+
+## §336. 🔴 我把边沿触发写成了电平判断 —— 30s 又坏了一次（2026-11-06）
+
+### 一、缺陷
+
+```
+§335 把 `:567 _Resume` 的重排插在 L4260 的 `}else{` 分支里
+而那个 else 是 `if(_paused){...}else{...}` 的 else
+⇒ **非暂停时每帧都执行** ⇒ 每帧 `clearTimeout` + `setTimeout`
+⇒ 定时器永远数不满 30 秒 ⇒ 实测 fired=0、log=0
+```
+
+**⇒ 这是「把边沿触发写在电平判断里」的典型错误。**
+
+### 二、真源语义
+
+```
+`mainbasepainting.lua:567 _Resume` = 「**从暂停恢复**」的**那一刻**
+不是「处于非暂停」的每一帧
+⇒ 必须**边沿触发**：`上一帧暂停 && 本帧非暂停`
+```
+
+### 三、修法
+
+```js
+const _nowPaused=!!window.__l2Paused;
+if(_wasPausedForRearm===true && _nowPaused===false){
+    try{ window.__l2ArmIdleAuto&&window.__l2ArmIdleAuto(); }catch(e){}
+}
+_wasPausedForRearm=_nowPaused;
+```
+
+### 四、验收
+
+```
+verify_idle_auto_30s.py --wait 46  **8/8 全过**
+  {"armed": true, "ms": 30000}
+  {"fired":1, "why":"played:main_1", "err":null, "pool":["main_1","main_2","main_3"], "cur":"idle"}
+```
+
+### 五、判据（已进技能）
+
+```
+把真源的「某事件发生后重排」移植到本页时，必须先问：
+  插入点所在的代码块是**每帧执行**还是**事件回调**？
+  · 每帧执行 ⇒ 必须自己造边沿检测（记上一帧状态，只在跳变时动作）
+  · 事件回调 ⇒ 天然边沿，可直接写
+⚠️ `if(_paused){A}else{B}` 的 else 不是「恢复的那一刻」，是「非暂停的每一帧」
+```
+
+---
+
+## §337. 阶段 4 交付（子代理 de067f4b）：规格表 + 裁判
+
+### 覆盖（ougen_8，70 条）
+
+```
+circle_toggle  24（12 参数 × on/off）
+action_trigger 28
+costume_map    12（区名→参数名结构断言）
+state_set       4
+no_param_write  2
+真源依据：70/70 条带 ≥2 处 文件:行号，共 380 处引证；行号**构建时现查**，查不到即失败
+grep index.html|gallery_src build_behavior_spec.py = **0 命中**（并固化成运行时自查）
+```
+
+### 裁判结果（106 秒）
+
+```
+通过率 **97.1%（66/68）**；2 条 CONFOUNDED 单列不计入
+
+circle_toggle 24/24 / costume_map 12/12 / action_trigger 28/28 / no_param_write 2/2
+**state_set 0/2**   ← 真缺口
+```
+
+### 真缺口 2 条 + 根因
+
+```
+B-STATESET-065  ButtHeart1 期望 12，实测 **0**
+B-STATESET-069  KissShow   期望 7， 实测 **0**
+```
+
+**根因（子代理给的，含逐秒采样 + 计数器）：**
+```
+`stateApply` 的让路门（§312 去掉 inAction 之后）**在 idle 也生效**
+而 idle 曲线含 `ButtHeart1=0` ⇒ pin 每帧被跳过（__l2PinsSkipIdleCurve 每秒 +100~300）
+⇒ pins={"ButtHeart1":12} 却永远写不进参数
+真源裁决：revert=-1 的行**永不回弹**（live2ddrag.lua:284/:928）
+⇒ state_sets 写入后必须保持到下次显式擦除（touch_idle24→0 就是为擦它而存在）
+```
+
+**⚠️ 这条此前判「通过」**：旧断言写的是「回 idle 后归 0 ✅」——**那是产品设计意图，不是真源行为。**
+**⇒ 这正是我说的「探针与实现共享同一个错误理解」的实证，而且被外部真值抓到了。**
+
+**正确修法方向（未实施）：**
+```
+别「让路」，而是**尊重行自己的 smooth**（本行 3000ms）
+按 `live2ddrag.lua:820-830` + `live2dextend.lua:156-164`（**纯线性**）平滑推进 target
+⇒ 既不会开局满值，也不会回落即消失
+```
+
+### 阴性对照（3/3 判红）
+
+```
+NEGCTL-CIRCLE   FAIL  观测 1.0000 ≠ 期望 0.0000
+NEGCTL-ACTION   FAIL  currentGroup 'touch_idle3' ∉ 期望 ['touch_idle9']
+                      ← 专测「编号轮转」这个人类舒适假设；真源是 TouchIdle9→touch_idle3
+NEGCTL-STATESET FAIL  观测 0.0000 ≠ 期望 6.0000
+```
+
+**⚠️ 第一版用 `0` 做对照被判 CONFOUNDED（0 也是待机曲线值）⇒ 那测的是「不可判定」而不是「区分力」。**
+
+### 方案的根本缺陷（子代理如实报告）
+
+```
+① 「擦回 0」类 state_sets 在值观测下**不可判定**（0 = 待机曲线值 = 空转结果）
+   ⇒ 全库约半数 change 三元组是这个方向 ⇒ 要判必须引入第二观测通道
+② `change[i][0]` **不是事件通道**，是**写入方式**（全库只有 {1:35, 2:71}）
+   事件通道在 `listener_data.type`（{1:42,2:11,3:7}）⇒ 前端某处注释把两者混了
+③ 全库 **35/106 条是「相对累加」**，而 `ship_l2d_map.json` 的 `state_sets` 把键值拍平成常量
+   ⇒ 前端会把「+2」当成「=2」。ougen_8 全是绝对赋值 ⇒ 本模型没暴露，**但这是全库风险**
+④ v1 不覆盖通道 2（点击区名）—— 需几何点击路径，已显式标 unsupported_reason
+```
+
+### 对父代理结论的三处修正（子代理指出）
+
+```
+① `__l2CostumeById` 不只是 toggle —— 它用「离当前值**更远**的一端」算目标
+   （`costumeTarget`），不是真源的 `target==current→start`
+   2 态参数等价，**三态（ShoseOff）下有历史坑**
+② state_sets 的观测时机必须改成**回落待机之后 + 基线差分**；
+   在动作播完那一刻读到的是曲线值
+③ 「几千条规格全库跑」不现实：单条 state_set 要等自然回落（13 s），70 条已 106 s
+```
+
+## §338. 🔴 真泄漏是 `LOOK_FOLLOW`，不是 `_pinT`/`_frz`（审核纠正了我）
+
+### 一、审核的身份枚举实测（用 EventEmitter3 的 `listeners()` 取裸函数）
+
+```
+基线（未挂哨兵）n=2   ['LOOK_FOLLOW', 'PHYS_OVER']
+挂哨兵后       n=3   ['LOOK_FOLLOW', 'PHYS_OVER', 'SENTINEL']
+切船后旧实例   n=2   ['LOOK_FOLLOW', 'SENTINEL']      ← PHYS_OVER 被正确摘掉
+⇒ 去掉哨兵，**残留 = ['LOOK_FOLLOW']** ⇒ **真泄漏**
+```
+
+### 二、审核推翻了我上一轮的两处判断
+
+| 项 | 我上一轮说的 | 实况（审核实测） |
+|---|---|---|
+| `_pinT` 的 off | 「真泄漏，每换肤多 1 个」 | ⚠️ **死代码**：`BASE_PINS={}` 空字面量且全文件无写入 ⇒ `_pins` 恒 null ⇒ `_pinT` **从不注册** |
+| `_frz` 的 off | 同上 | ⚠️ 只在 `?freezehand` 下注册 ⇒ 默认死代码 |
+| `LOOK_FOLLOW` | **我完全没查** | ❌ **真泄漏**（L4972 匿名内联箭头） |
+
+**⇒ 审核自己说明：「我上一份报告把 `_pinT`/`_frz` 判成真泄漏，依据是『代码里没有对应 off』——
+   漏了『有没有注册』这一半条件」，与它抓我 §332 时的错法同型。**
+
+### 三、这给了一条通用判据
+
+```
+判断一个「on 没有对应 off」是不是真泄漏，必须同时看两半：
+  ① 有没有 off                （我查了这一半）
+  ② **那个 on 到底会不会执行**  （审核补的那一半）
+⇒ 只看 ① 会把死代码误判成泄漏；只看 ② 会把真泄漏漏掉
+```
+
+### 四、修法（先核对对象身份）
+
+```
+⚠️ 审核提醒：`_lookApply` 挂的是 `im`（L4971 `if(im && typeof im.on==='function')`），
+   而 `my.off` 里用的是 `mdl.internalModel`
+⇒ **必须先核对两者是否同一对象，否则 off 用错对象等于没摘**
+
+本轮核实：`const im=mdl.internalModel;`（L2229）⇒ **同一个对象，安全**
+```
+
+**改动：L4972 匿名内联箭头 → 具名 `_lookApply`，`my.off` 补 off。**
+
+---
+
+## §339. 🔴 具名了但摘不掉 —— `typeof` 守卫跨作用域恒假（本项目第 N 次作用域事故）
+
+### 一、缺陷（改完 §338 后实测仍在）
+
+```
+切换前 beforeModelUpdate = ['_lookApply', '_physOver']  (n=2)
+切换后                    = ['_lookApply']              (n=1)
+⇒ `_physOver` 摘掉了 ✅，`_lookApply` 仍在 ❌
+```
+
+**根因（作用域）：**
+```js
+L4971  if(im && typeof im.on==='function'){
+L4972    const _lookApply=()=>{...}        // ← **块作用域**
+L4992  }
+...
+L11397 if(typeof _lookApply==='function')  // ← 块外 ⇒ 该标识符**根本不在作用域**
+       mdl.internalModel.off('beforeModelUpdate', _lookApply);
+```
+
+**⇒ `typeof` 对**未声明**标识符安全返回 `'undefined'` ⇒ off **从不执行，且完全静默**。**
+
+### 二、判据（已进技能，这是本项目第 N 次）
+
+```
+`typeof X` 有两种行为，必须分清：
+  · X **未声明**（不同作用域）          ⇒ 返回 'undefined'（安全，不抛错）⇒ **守卫恒假**
+  · X 已声明但处于 TDZ（同作用域且在前） ⇒ **抛 ReferenceError**（会被外层 catch 吞）
+
+⇒ 用它做守卫时，**必须先确认 X 与守卫在同一作用域**
+⇒ 否则守卫恒假 ⇒ 静默不执行 ⇒ 看起来"修了"其实没修
+```
+
+### 三、修法
+
+```js
+let _lookApplyOuter=null;                 // 函数作用域（L4976）
+...
+_lookApplyOuter=_lookApply;               // 块内导出（L4998）
+...
+if(typeof _lookApplyOuter==='function')   // my.off 用外层引用（L11400）
+    mdl.internalModel.off('beforeModelUpdate', _lookApplyOuter);
+```
+
+### 四、验收（身份枚举，判据落在**旧实例**上）
+
+```
+修复前：切换后 beforeModelUpdate = ['_lookApply']  (n=1)
+修复后：切换后 beforeModelUpdate = **[]**          (n=**0**)  ✅
+        afterMotionUpdate        = ['SENTINEL']   (n=1)     ✅ 阳性对照仍成立
+        destroy                  = ['releaseMoc','cancelXHRs']  ✅ 未整批清空
+```
+
+**⚠️ 判据必须是「回数**旧实例**」，不能是「新实例监听器数量」** —— 审核实测：
+每次换肤都重建 `internalModel`，新实例恒为 1 ⇒ 那个判据**天然通过，无论修没修**。
+

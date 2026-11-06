@@ -2074,6 +2074,7 @@ async function renderLive2D(s, sk){
        ⚠️ **判空**：真源空池会崩（`math.ceil(math.random(0))` 非法区间）⇒ 本页先判空再抽。
        ⚠️ **不复刻真源「取到 N+1=nil 静默不播」的越界 bug**（`math.Random(0,#pool)+1`）。 */
     let _idleAutoTimer=null;
+    let _wasPausedForRearm=false;   /* §336：边沿检测用（记录上一帧的暂停态） */
     let lastChatEvent=null;
     const IDLE_AUTO_MS=30000;                 /* 真源 `:256` 的字面量 30（秒） */
     function armIdleAutoTimer(){
@@ -4260,6 +4261,28 @@ async function renderLive2D(s, sk){
           }else{
             if(_pauseAt!==null){ _pauseAt=null; _pauseUserT=null; _pauseNeedsResync=false; }
             _lastT=tm.elapsed;
+            /* 🔴 2026-11-06（§335）**暂停恢复后重排 30s** —— 真源 `mainbasepainting.lua:567 _Resume`
+            ## 行为差异（审核给的）
+            ```
+            不补 ⇒ 暂停很久再恢复 ⇒ 30s 早就过期 ⇒ **恢复瞬间就播**
+            真源语义 = 恢复后重新数 30 秒
+            ```
+            ⚠️ 只补 :506/:567 两处，**不补 :208/:224** ——
+            审核明确指出那两处补了会造成「重复排程」 */
+            /* 🔴 2026-11-06（§336）**改成边沿触发** —— 修 §335 的回归
+               ## 缺陷（实测）
+               §335 把重排插在 `if(_paused){...}else{...}` 的 **else** 里
+               ⇒ **非暂停时每帧都执行** ⇒ 每帧 clearTimeout + setTimeout
+               ⇒ 定时器永远数不满 30 秒 ⇒ fired=0、log=0
+               ## 真源语义
+               `mainbasepainting.lua:567 _Resume` = 「**从暂停恢复**」的那一刻，
+               不是「处于非暂停」的每一帧 ⇒ 必须**边沿触发**
+               ## 判据：`上一帧暂停 && 本帧非暂停` 才重排 */
+            const _nowPaused=!!window.__l2Paused;
+            if(_wasPausedForRearm===true && _nowPaused===false){
+              try{ window.__l2ArmIdleAuto&&window.__l2ArmIdleAuto(); }catch(e){}
+            }
+            _wasPausedForRearm=_nowPaused;
           }
           /* 拖动期间（以及松手后的 250ms 锁内）**不写** p.value：
              这是「弹回」的直接来源 —— 用户刚拖到哪，ticker 又按当前时间写回去。 */
@@ -4513,21 +4536,33 @@ async function renderLive2D(s, sk){
                 if(sv!==null && isFinite(sv)) cs[sub]=sv;
               }
             }catch(e){}
-            /* §321：A/B —— `?nostatepin=1` 时本段整块跳过 */
-            if(!_noStatePin) for(const k in cs){
-              const v=cs[k];
-              if(typeof v==='number'&&isFinite(v)) try{
-                c2.setParameterValueById(k, v);
-                /* 🔴 2026-11-03：**必须同时写存档值**，否则 loadParameters 每帧从
-                   `_savedParameters` 复原，pins 等于白写（§195 的三层跟随踩过同一个坑）。
-                   实测证据：点 ShoseOff 后 Param352 被联动设为 1，但 612 的 opacity
-                   仍为 0 —— 因为动作曲线的定值把存档写回了 0。 */
-                const ix2=c2.getParameterIndex(k);
-                if(ix2>=0 && c2._savedParameters && ix2<c2._savedParameters.length){
-                  c2._savedParameters[ix2]=v;
-                }
-              }catch(e){}
-            }
+            /* 🔴 2026-11-06（§333）**删掉装扮 pin 直写循环** —— 达成单一写入点
+           ## 依据（子代理实测）
+           ```
+           默认模式      : total 1480, distinct callers **2**, commit 95.0%
+           ?nostatepin=1 : total 1425, distinct callers **1**, commit **100%**
+           ⇒ 删掉这一段即「单一写入点」达成
+           ```
+           ## 为什么删是安全的
+           ```
+           §311 把主裁决挪到 afterMotionUpdate ⇒ 值进快照
+           §330 A/B 实测：?nostatepin=1 时 pin 仍 =1、render 仍 =1、快照仍跟随
+           ⇒ stateTick 的直写是**同值重复写**
+              6s 窗口内 ShoseOff 被写 148 笔 = commit 74 + stateTick 74
+           ⇒ 删后 cs 仍由 stateApply 的 `paramExec.put(k, cs[k], P_COSTUME)` 写入
+           ```
+           ## 保留了什么（子代理明确的两条前提）
+           ```
+           ① `COSTUME_FOLLOW` 计算**保留在上一段**（L4500~4515）
+              —— B 组仍绿正是因为它算出的 cs[sub] 被 stateApply 的 P_COSTUME 重放
+           ② `actionState pins` 循环**没碰**（本轮未 A/B 覆盖）
+           ```
+           ## 删后判据（必须跑）
+           ```
+           ① `?census=1`：distinct callers = **1**、commit 占比 = **100%**
+           ② **pin-on 段**（不是连点）：pin 建后 render=1、sp=1
+           ③ WF-16 13 步仍过
+           ``` */
           }
         }catch(e){}
       };
@@ -4932,9 +4967,16 @@ async function renderLive2D(s, sk){
     /* 跟随的**第二写入点**：vendor 在 `model.update()` 之前 emit `beforeModelUpdate`，
        此时 loadParameters 还没跑。在这里再写一次，覆盖「存档值被别的代码改动」的情形。
        两处都写是刻意的（项目既有教训：单一写入点会被别的写者抢）。 */
+
+    /* §339：`_lookApply` 定义在下面的 if 块内（**块作用域**），my.off 在块外引用不到
+       ⇒ 留一个函数级引用供 my.off 摘除。
+       ⚠️ 判据（本项目第 N 次作用域事故）：`typeof X` 对**未声明**标识符安全返回 'undefined'
+          ⇒ 用它做守卫时**必须确认 X 与守卫在同一作用域**，否则守卫恒假、静默不执行。
+          实测证据：切换皮肤后 beforeModelUpdate 仍残留 ['_lookApply']（n=1） */
+    let _lookApplyOuter=null;
     try{
       if(im && typeof im.on==='function'){
-        im.on('beforeModelUpdate', ()=>{
+        const _lookApply=()=>{
           if(!OPT.eye) return;
           try{
             const core=(im&&im.coreModel)||null; if(!core) return;
@@ -4950,7 +4992,11 @@ async function renderLive2D(s, sk){
               if(_unify){ _lookVals[it.param]=v; } else { _lookWrite(core, it.param, v); }
             }
           }catch(e){}
-        });
+        };
+        /* §338：具名以便 my.off 能摘（原为匿名内联箭头 ⇒ 引用不到 ⇒ 每次换肤多一个泄漏） */
+        try{ im.on('beforeModelUpdate', _lookApply); }catch(e){}
+        _lookApplyOuter=_lookApply;   /* §339：导出到函数级，供 my.off 摘除 */
+        try{ window.__l2LookApplyRef=()=>_lookApply; }catch(e){}
       }
     }catch(e){}
     /* react_pos 推进器：即使 OPT.eye 关闭也要跑（点击反应与跟随是两个独立特性） */
@@ -9357,21 +9403,48 @@ async function renderLive2D(s, sk){
       }).catch(()=>{ _physOverNames=[]; });
     }catch(e){ _physOverNames=[]; }
     /* 复写器：physics 之后、model.update 之前，把这几个参数写回 paramExec 的裁决值 */
-    try{
-      mdl.internalModel.on('beforeModelUpdate', ()=>{
-        try{
-          if(!_physOverNames||!_physOverNames.length) return;
-          const _last=(paramExec&&paramExec.getLast)?paramExec.getLast():null;
-          if(!_last) return;
-          for(const nm of _physOverNames){
-            const want=_last[nm];
-            if(want===undefined) continue;
-            try{ core.setParameterValueById(nm, want); }catch(e){}
-            try{ window.__l2PhysOverWrites=(window.__l2PhysOverWrites||0)+1; }catch(e){}
-          }
-        }catch(e){ try{ window.__l2PhysOverErr=String(e).slice(0,120); }catch(e2){} }
-      });
-    }catch(e){}
+    /* 🔴 2026-11-06（§334）复写器**具名 + 取 .val + isFinite 守卫** —— 修 §332 的 NaN 静默污染
+       ## 缺陷（审核实测确凿三次）
+       ```
+       §332 原代码：`const want=_last[nm]; core.setParameterValueById(nm, want);`
+       `getLast()` 返回的是 **{val:4, prio:40, blend:0}** 对象，不是数字
+       vendor 的 setParameterValueByIndex：`maximumValues[ix] < 对象` 恒 false ⇒ 不夹紧
+       再把对象赋给 Float32Array ⇒ **NaN，且不抛异常**
+       实测（raw Float32Array 读数）：Touch_drag21 = NaN × 6/6；对照 Touch_drag19 = NaN × 0/6
+       ⇒ 我把「数值被吃」换成了「NaN 污染」，**更严重**
+       ```
+       ## 我的验收为什么没拦住（审核指出，我接受）
+       ```
+       我读的是 commit 之后的 `core.getParameterValueById`
+       ⇒ 那时 loadParameters 已把值复回快照 ⇒ 读到的是快照值，**不是渲染真正用的值**
+       ⇒ 与审核在 ④-4 上踩的坑是同一个（读回点选错）
+       正确验收点：`core.update` 入口，或 raw `core._model.parameters.values[ix]`
+       ⚠️ 不能过 JSON.stringify（NaN 会序列化成 null ⇒ 误读成「读不到」）
+       ```
+       ## 为什么同时要具名
+       ```
+       原为匿名内联箭头 ⇒ `my.off` 引用不到 ⇒ 每换肤多一个监听泄漏
+       （审核实测 beforeModelUpdate 的 names=['anon','anon']，n=2）
+       ``` */
+    const _physOver=()=>{
+      try{
+        if(!_physOverNames||!_physOverNames.length) return;
+        const _last=(paramExec&&paramExec.getLast)?paramExec.getLast():null;
+        if(!_last) return;
+        for(const nm of _physOverNames){
+          const want=_last[nm];
+          if(want===undefined||want===null) continue;
+          /* ★ 审核修法：getLast 返回 {val,prio,blend} ⇒ 必须取 .val */
+          const v=(typeof want==='object')?want.val:want;
+          if(v===undefined||v===null) continue;
+          if(!isFinite(v)) continue;        /* 防 NaN/Infinity 再进来 */
+          try{ core.setParameterValueById(nm, +v); }catch(e){}
+          try{ window.__l2PhysOverWrites=(window.__l2PhysOverWrites||0)+1; }catch(e){}
+        }
+      }catch(e){ try{ window.__l2PhysOverErr=String(e).slice(0,120); }catch(e2){} }
+    };
+    try{ mdl.internalModel.on('beforeModelUpdate', _physOver); }catch(e){}
+    try{ window.__l2PhysOverRef=()=>_physOver; }catch(e){}
     /* 姿势基线钉值落地：只钉「当前动作组没有曲线驱动」的参数，避免盖掉动作曲线。
        动作组集合在模型加载后即固定（mm.definitions），每帧只做一次 Set 查询。 */
     { const _pins=BASE_PINS[sk.key]||null;
@@ -10935,6 +11008,9 @@ async function renderLive2D(s, sk){
       if(!dragging) return; dragging=false;
       /* Ctrl 拖拽 = 平移画面，抬起时不做互动判定（位移阈值只对平移有意义） */
       if(wasPan){ if(moved>=6) vm.touch(); return; }
+      /* 🔴 2026-11-06（§335）**拖拽/缩放结束后重排 30s** —— 真源 `mainbasepainting.lua:506 EnableOrDisableMove(false)`
+         行为差异：不补 ⇒ 玩家拖动模型后 30s 计数不重置 ⇒ 拖完可能立刻自动播 */
+      try{ window.__l2ArmIdleAuto&&window.__l2ArmIdleAuto(); }catch(e){}
       if(e.button!==0) return;
       /* ── 裸拖 = 拖动互动（2026-10-29）──
          用户定案「单独鼠标拖动为拖动互动」。判据：
@@ -11254,6 +11330,9 @@ async function renderLive2D(s, sk){
       if(play(g)){ sel.value=g; const pill=document.getElementById('l2Hit');
         if(pill) pill.textContent=(name?'部位 '+name+' → ':'')+g+(isDrag?'（拖动）':''); } };
     const onCancel=()=>{ dragging=false; cosDown=null; panMode=false; splitDown=null; downFired=null; dragDown=null;
+    /* 🔴 2026-11-06（§335）**拖拽/缩放结束后重排 30s** —— 真源 `mainbasepainting.lua:506 EnableOrDisableMove(false)`
+       行为差异：不补 ⇒ 玩家拖动模型后 30s 计数不重置 ⇒ 拖完可能立刻自动播 */
+    try{ window.__l2ArmIdleAuto&&window.__l2ArmIdleAuto(); }catch(e){}
       /* B 阶段：取消时也要复位按下时刻，否则下一次点击的 heldMs 会算进上一次的时长 */
       downAt=0;
       /* ★ 2026-11-05：`pointercancel` 同样要收 relation 联动（真源 `stopDrag` 在
@@ -11301,8 +11380,24 @@ async function renderLive2D(s, sk){
          ```
          ⚠️ `_pinT` 定义在 `if(_pins){...}` 内（BASE_PINS[sk.key] 为空时不存在）
             ⇒ 必须 `typeof` 判存，不能直接引用 */
-      try{ if(typeof _pinT==='function') mdl.internalModel.off('beforeModelUpdate', _pinT); }catch(e){}
-      try{ if(typeof _frz==='function') mdl.internalModel.off('beforeModelUpdate', _frz); }catch(e){}
+      /* 🔴 2026-11-06（§338）**`_pinT` 的 off 是死代码**（审核实测）
+   `BASE_PINS[sk.key]` 恒为 null（`BASE_PINS={}` 空字面量且全文件无写入）
+   ⇒ `if(_pins){const _pinT=...}` 从不执行 ⇒ `typeof _pinT` 恒 'undefined'
+   ⇒ 这行**永远不会执行**。保留是为了「将来 BASE_PINS 有内容时自动生效」，
+      但现在它是死的 ⇒ 留着会让审核者再判一次「以为修好了」。
+   判据：若将来给 BASE_PINS 填值，这行会自动生效（不需要再改代码）。 */
+try{ if(typeof _pinT==='function') mdl.internalModel.off('beforeModelUpdate', _pinT); }catch(e){}
+      /* §338：`_frz` 只在 `?freezehand` 诊断开关下注册（`_AB.has('freezehand')`）
+   ⇒ 默认不注册 ⇒ 这行默认是死的；但**开了 ?freezehand 就会注册且这行能摘**
+   ⇒ 保留（与 _pinT 的区别：_frz 有一个能注册的路径）。 */
+try{ if(typeof _frz==='function') mdl.internalModel.off('beforeModelUpdate', _frz); }catch(e){}
+      /* §334：复写器已具名 ⇒ 必须解绑（原为匿名内联箭头 ⇒ 引用不到 ⇒ 每次换肤多一个泄漏） */
+      try{ if(typeof _physOver==='function') mdl.internalModel.off('beforeModelUpdate', _physOver); }catch(e){}
+      /* §338：视线跟随监听（审核实测残留 = ['LOOK_FOLLOW']）—— 真泄漏，补摘 */
+            /* §339：必须用**函数级引用** `_lookApplyOuter` —— 直接写 `_lookApply` 在块外是
+         **未声明标识符** ⇒ `typeof` 恒 'undefined' ⇒ off 静默不执行
+         （实测证据：切换皮肤后 beforeModelUpdate 仍残留 ['_lookApply']） */
+      try{ if(typeof _lookApplyOuter==='function') mdl.internalModel.off('beforeModelUpdate', _lookApplyOuter); }catch(e){}
       try{mdl.internalModel.off('afterMotionUpdate', stateApply);}catch(e){}
       wrap.removeEventListener('wheel',onWheel);
       wrap.removeEventListener('pointerdown',onDown); wrap.removeEventListener('dblclick',onDbl);
