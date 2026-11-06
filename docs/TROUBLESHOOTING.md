@@ -4052,3 +4052,99 @@ window.__l2WriteCensusRead()
 ⚠️ 只在 `?census=1` 下存在；正常模式是 undefined（已验阴性）
 ```
 
+## §318. 阶段 2 第二步：视线通道 A/B —— 合并**可行但被时序卡住**（2026-11-06）
+
+### 一、先修掉一个真重复（这次是真的）
+
+```
+两处代码做同一件事，**每次跟随写两遍 core**：
+  L4643（app.ticker 内）   直写 + 手写 core._savedParameters[ix]=v
+  L4693（beforeModelUpdate）直写 + 手写 core._savedParameters[ix]=v（另一份拷贝）
+
+而代码注释自己写着：「两处都写是刻意的（项目既有教训：单一写入点会被别的写者抢）」
+⇒ **这是「因为不信任写入点所以重复写」——多写者文化的典型样本**
+```
+
+**已抽成单通道分派器 `_lookWrite(core, pid, v)`，两处都调它。**
+
+### 二、真冲突（本次实测确认）
+
+```
+视线写：ParamAngleX / ParamAngleY / ParamBodyAngleX / ParamBodyAngleY / ParamEyeBallX / ParamEyeBallY
+呼吸层写：ParamAngleX / ParamAngleY / ParamAngleZ / ParamBodyAngleX / ParamBodyAngleY
+⇒ **交集 4 个参数**（`find_param_overlap.py`）
+⇒ 两条通道之间无统一调度 ⇒ 谁后写谁赢（顺序取决于 ticker 优先级，从未被证明）
+```
+
+### 三、A/B 开关与验收（`verify_look_channel.py` 6/6）
+
+```
+开关：`?lookviape=1`
+  off（默认）   = 原行为（直写 + 手写存档）
+  on            = 合并成 `paramExec.put(pid, v, P_LOOK=15)`，不再手写 _savedParameters
+
+P_LOOK=15 的理由：
+  P_COSTUME 40 > P_STATE 30 > P_REL 26 > P_REVERT 25 > P_SMOOTH 20 > P_BASE 10
+  视线是引擎级自动行为：应压过呼吸(10)，但被玩家操作(装扮/状态)压过
+```
+
+**验收结果：**
+```
+✅ 阴性（不动鼠标）：ParamAngleX 0 → 0            （证明下面的"变化"是跟随造成的）
+✅ 跟随仍工作：鼠标移到右侧 ⇒ ParamAngleX 变化
+
+default   记账 total=203
+              5  Object.commit
+              4  _lookWrite          ← 视线直写（4 次采样）
+              2  t.fn L4576          ← 反应
+          ParamAngleX = **25.21**
+
+lookviape 记账 total=115
+              5  Object.commit       ← 占比上升（5/115 vs 5/203）
+              1  t.fn L4576
+              _lookWrite = **0**     ← 视线不再直写
+          ParamAngleX = **8.403**    ← ⚠️ 幅度只有 1/3
+```
+
+### 四、🔴 关键发现：`8.403` vs `25.21` 暴露了「跨 ticker 时序」硬约束
+
+```
+为什么合入 paramExec 后跟随幅度变小：
+
+  `paramExec.put` 只是**入队**，真正写 core 是 `commit(core)`
+  而 `commit` 挂在 **`afterMotionUpdate`**（§311 的落点修复）
+  ⇒ 在 `beforeModelUpdate`（L4724）里 put ⇒ **入队的值要等下一帧才 commit**
+  ⇒ 视线值**晚一帧生效**，而且下一帧的新值会覆盖它
+  ⇒ 表现：跟随幅度被削到 1/3
+
+⇒ **这不是 P_LOOK 优先级的问题，是「put 与 commit 不在同一个时刻」**
+⇒ 也就是说：**收编必须先解决时序，不能只换调用方式**
+```
+
+**⇒ 这正是方案里那条「结构性根因」的实证：**
+```
+真源 = pull（每帧一个写入点，对象顺序执行）
+本页 = push（12 ticker + 4 事件并行，put 与 commit 可能跨帧）
+⇒ 所以「把直写改成 put」这种收编**在 push 模型下天然晚一帧**
+```
+
+### 五、当前状态与结论
+
+```
+· 默认行为**未变**（25.21 正常）⇒ **零回归**，A/B 开关默认关闭
+· `?lookviape=1` 保留作为实验入口，**不可对外启用**
+· 结论：**阶段 2 的"收编"必须先做「put 与 commit 同时刻」**
+  ⇒ 具体做法：把所有 put 的调用点统一到 `afterMotionUpdate` 事件内
+  ⇒ 这是阶段 2 的前置条件，不是可选项
+```
+
+### 六、这条对后续的约束（写进方案）
+
+```
+任何把一个直写改成 `paramExec.put` 的改动，都必须先确认：
+  ① 该 put 的调用时机 **晚于** `afterMotionUpdate` 吗？
+     晚于 ⇒ 值晚一帧 ⇒ **必须一起挪到 afterMotionUpdate 里**
+  ② 该 put 是否与另一个 put 写同一参数 ⇒ 需要优先级仲裁
+⇒ 判据：改完必须实测「值幅度与改前一致」（本例 25.21 → 8.403 就是不合格）
+```
+

@@ -4577,6 +4577,51 @@ async function renderLive2D(s, sk){
         }
       }catch(e){ try{ window.__l2ReactErr=String(e).slice(0,120); }catch(e2){} }
     }, null, (PIXI.UPDATE_PRIORITY && PIXI.UPDATE_PRIORITY.LOW) || -25);
+    /* ═══ 🔴 2026-11-06（§318）视线跟随**单通道分派器** ═══
+       ## 为什么需要它（实测确认的真缺陷）
+       ```
+       两处代码做同一件事、**每次跟随写两遍 core**：
+         L4643  app.ticker 内：直写 + 手写 core._savedParameters[ix]
+         L4693  beforeModelUpdate 内：同上（另一份拷贝）
+       记账钩子实测：视线两处各占 11 次采样（共 22），而 paramExec.commit 也只有 11
+       ```
+       ## 更严重的：与呼吸层写同一批参数
+       ```
+       视线 ∩ 呼吸 = ParamAngleX/Y / ParamBodyAngleX/Y（4 个）
+       ⇒ 两条通道之间无统一调度 ⇒ 谁后写谁赢（顺序取决于 ticker 优先级，从未被证明）
+       ```
+       ## A/B 开关
+       ```
+       默认            = 原行为（两处直写 + 手写存档）
+       ?lookviape=1    = 合并成 paramExec.put(pid, v, P_LOOK=15)，
+                         不再手写 _savedParameters（由 commit 统一进快照）
+       ```
+       ## 为什么 P_LOOK=15
+       ```
+       P_COSTUME 40 > P_STATE 30 > P_REL 26 > P_REVERT 25 > P_SMOOTH 20 > P_BASE 10
+       视线是引擎级自动行为：应压过呼吸(10)，但被玩家操作(装扮/状态)压过
+       ```
+       ## 为什么走 window 出口
+       ```
+       paramExec 定义在 L~7000，本段在 L4600 附近 ⇒ TDZ
+       ⇒ 用 window.__l2ParamExecPut（L7840 注册，diag_exits 已确认是 fn）
+       ```
+       ⚠️ 出口缺失时**退回直写 + 手写存档**（不能因为开关就静默不写）。 */
+    const _lookViaPE=/[?&]lookviape=1/.test(location.search);
+    const _lookWrite=(core,pid,v)=>{
+      if(_lookViaPE && typeof window.__l2ParamExecPut==='function'){
+        try{ window.__l2ParamExecPut(pid, v, 15); return; }catch(e){}
+      }
+      try{ core.setParameterValueById(pid, v); }catch(e){}
+      try{
+        const ix=core.getParameterIndex(pid);
+        if(ix>=0 && core._savedParameters && ix<core._savedParameters.length){
+          core._savedParameters[ix]=v;
+          window.__l2LookSavedWrites=(window.__l2LookSavedWrites||0)+1;
+        }
+      }catch(e){}
+    };
+    try{ window.__l2LookViaPE=()=>_lookViaPE; }catch(e){}
     app.ticker.add(()=>{
       try{
         const g=gyroTable(); if(!g) return;
@@ -4640,21 +4685,7 @@ async function renderLive2D(s, sk){
           const rg=(window.__l2LookRange?window.__l2LookRange(it.param,f):[-f,f]);
           let v=raw*f;
           if(v<rg[0]) v=rg[0]; else if(v>rg[1]) v=rg[1];
-          core.setParameterValueById(it.param, v);
-          /* 🔴 2026-11-03：**必须同时写存档值 `_savedParameters`**。
-             实测（`l2d_look_savedparams.py`）：只写当前值，下一次
-             `loadParameters()` 就从存档复原 ⇒ 参数回到 0，画面毫无变化。
-             这正是「探针显示写入成功、用户却看不到」的原因。
-             存档数组与参数索引同序（`_savedParameters[ix]`）。
-             ⚠️ 若另一处代码（如 `_writeDefaults` 的 saveParameters 拦截）也在动存档，
-                这里写完仍可能被覆盖 —— 用 `__l2LookSavedWrites` 计数便于排查。 */
-          try{
-            const ix=core.getParameterIndex(it.param);
-            if(ix>=0 && core._savedParameters && ix<core._savedParameters.length){
-              core._savedParameters[ix]=v;
-              window.__l2LookSavedWrites=(window.__l2LookSavedWrites||0)+1;
-            }
-          }catch(e){}
+          _lookWrite(core, it.param, v);   /* §318：单通道分派（A/B 由 ?lookviape=1 切） */
         }
       }catch(e){ if(window.__l2LookErr!==String(e)){ window.__l2LookErr=String(e); console.warn('[l2d look]',e); } }
       /* 可见指示器（2026-11-03）：让用户能**直接看到**跟随在工作，
@@ -4690,13 +4721,7 @@ async function renderLive2D(s, sk){
               const rg=(window.__l2LookRange?window.__l2LookRange(it.param,f):[-f,f]);
               let v=raw*f;
               if(v<rg[0]) v=rg[0]; else if(v>rg[1]) v=rg[1];
-              core.setParameterValueById(it.param, v);
-              try{
-                const ix=core.getParameterIndex(it.param);
-                if(ix>=0 && core._savedParameters && ix<core._savedParameters.length){
-                  core._savedParameters[ix]=v;
-                }
-              }catch(e){}
+              _lookWrite(core, it.param, v);   /* §318：单通道分派 */
             }
           }catch(e){}
         });
