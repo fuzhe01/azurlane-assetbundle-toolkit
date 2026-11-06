@@ -7499,3 +7499,75 @@ state_set_by_group 里提到它的行 = []
 ⇒ 倾向 **A**：导出器的准入闸必须以**真源 circle 标记**为准，动作曲线只是辅助信号
 ```
 
+## §420. 🔴 costume 漏项是**两道闸串联**造成的（2026-11-07）
+
+### 一、完整链条（逐层实测）
+
+```
+真源 aerbien_3 / TouchDrag7（id 20607207）:
+    action_trigger = {circle:true, type:2, target:10}   ← 真源明确是 circle 开关
+
+第 ① 道闸：l2d_costume_params_scan.py L113
+    if not pid or **len(segs) < 3**: continue
+    ⇒ `touch_drag7` 在唯一出现的 motion（'wedding'）里是 **const 曲线**
+      （Segments 形如 [0, 0, 0, 2.5, 0]，只有 5 个元素）
+    ⇒ **被这里跳过** ⇒ scan 输出里根本没这个参数
+
+实测 scan 输出（`aerbien_3` 只有 **10** 个参数，全是 ParamEye*/ParamEyeGaoguang*）
+    ⇒ **完全没有 touch_drag***
+
+第 ② 道闸：l2d_costume_export.py L45
+    if len(set(vals)) < 2: continue
+    ⇒ 即使 scan 收进来，若只有 1 个取值也会被跳过
+
+⇒ **两道闸串联 ⇒ `costume_params.json` 里没有这个真源明确存在的开关**
+```
+
+### 二、后果
+
+```
+运行时 `STATE_TOGGLES`（由 motion/draw×param 自动构建）**有**这一项
+    ⇒ `__stateTogglesInfo` 能列出 {trigger:'touchdrag7', id:'touch_drag7'}
+`COSTUME`（来自 costume_params.json）**没有**
+    ⇒ `__l2CostumeById('touch_drag7')` 返回 `{ok:false, err:'NO_ITEM'}`
+⇒ 规格断言「点了 TouchDrag7 应把 touch_drag7 设为 10」判 FAIL
+⇒ 看起来像产品缺陷，实际是**导出数据缺口**
+```
+
+### 三、⇒ 判据（已进技能）
+
+```
+凡是真源 `action_trigger.circle == true && type == 2` 的参数，
+**必须以真源为准收进 costume 表**，动作曲线的「取值数」「段数」只能作辅助信号。
+⇒ 两道闸都要加这个豁免：
+   · scan:   `len(segs) < 3` 时，若 pid ∈ circle 集合 ⇒ 仍收（vals 用真源 start/target）
+   · export: `len(set(vals)) < 2` 时，若 pid ∈ circle 集合 ⇒ 仍收
+```
+
+### 四、⚠️ 本轮的一个操作教训
+
+```
+我改完 export 闸后重跑 `l2d_costume_export.py`，得到：
+    194 模型 / 758 条（开关 463 / 渐变 295）
+而磁盘上原有的是：
+    **83 模型** / 含 aerbien_3 13 项（touch_drag1..15）
+
+⇒ 说明 `.diag/costume_params.json`（scan 中间产物）**已被重跑覆盖**
+⇒ 新 scan 的准入比旧的更严（10 项 vs 13 项）
+⇒ **产物规模变化来自 scan 不同，不是我的 export 改动**
+⇒ 已把旧表备份到 `costume_params.json.bak-s420` 并**恢复原表**，
+   避免在根因未修完前把产物换掉
+⇒ 判据：**改管线前必须先备份产物**；发现产物规模突变要先查是哪一个阶段变了，
+   不要假定是自己的改动造成的
+```
+
+### 五、当前状态（诚实记录）
+
+```
+✅ 根因已定位到**两道闸 + 真源权威性问题**
+❌ 尚未修完（scan 闸未改；export 闸已改但被 scan 上游卡住）
+⚠️ 产物已恢复为原表（83 模型），未引入回归
+⇒ 下一步：先修 scan 闸，再重跑 scan → export，然后**用样本比对**确认
+   「新表 ⊇ 旧表」（不允许丢项），确认后再换入
+```
+

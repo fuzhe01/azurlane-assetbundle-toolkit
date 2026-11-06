@@ -26,10 +26,36 @@ EXCLUDE_REGEX_HINTS = (
 )
 
 
+# S420 upstream truth (ship_l2d.json) declares which params are real circle
+# switches. That flag is AUTHORITATIVE; the motion-curve variance used below is
+# only a secondary signal. Verified defect: aerbien_3/touch_drag7 is
+# {circle:true,type:2,target:10} in truth yet appears in just one motion group
+# with a CONST curve, so the <=2-values gate dropped it => runtime table had it
+# while costume_params.json did not => __l2CostumeById returned NO_ITEM.
+TRUTH = os.path.join(ROOT, "inputs", "azdata", "ship_l2d.json")
+
+
+def load_circle_params():
+    """Return the set of parameter ids the upstream truth marks as circle switches."""
+    if not os.path.isfile(TRUTH):
+        return set()
+    raw = json.load(open(TRUTH, encoding="utf-8"))
+    ids = set()
+    for _k, v in raw.items():
+        if not isinstance(v, dict):
+            continue
+        at = v.get("action_trigger")
+        if isinstance(at, dict) and at.get("circle") and int(at.get("type") or 0) == 2:
+            pid = str(v.get("parameter") or "")
+            if pid and pid != "empty":
+                ids.add(pid)
+    return ids
+
 def main():
     if not os.path.isfile(SRC):
         raise SystemExit("缺 %s —— 先跑 py -3.14 scripts/diag/l2d_costume_params_scan.py" % SRC)
     raw = json.load(open(SRC, encoding="utf-8"))
+    circle_ids = load_circle_params()   # S420
     out = {}
     n_switch = n_slider = 0
     for model, params in raw.items():
@@ -42,7 +68,9 @@ def main():
             if any(h in low for h in EXCLUDE_REGEX_HINTS):
                 continue
             vals = [v for v in (info.get("vals") or []) if isinstance(v, (int, float))]
-            if len(set(vals)) < 2:
+            # S420 exemption: a truth-declared circle switch must be kept even if
+            # its motion curves look flat (see the note above TRUTH).
+            if len(set(vals)) < 2 and pid not in circle_ids:
                 continue
             rows.append({
                 "id": pid,
