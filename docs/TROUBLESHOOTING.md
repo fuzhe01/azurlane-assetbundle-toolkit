@@ -4425,3 +4425,88 @@ verify_idle_auto_30s.py  **8/8 全过**
 **⇒ 教训：加了「分阶段诊断出口」之后，才可能定位这类「静默 return + catch 全吞」的回调。**
 **没有诊断出口时，唯一可见的现象是「log 是空的」，无法区分 5 个退出口。**
 
+## §329. ✅ `_wdvSkipIdx` 的「永久挡住」修好 —— 方案 A：每次切换重建（2026-11-06）
+
+### 一、缺陷（子代理 4f4dbb48 实测，五阶段证据链）
+
+```
+`_wdvSkipIdx` 全代码**只有 add，没有 delete/clear**
+
+S0 冷启动（阳性对照）  跟随   skip0/total0
+S1 建 pin(=1)          跟随   render 1 / sp 1
+S2 切 idle3（无该曲线） **BLOCKED**   skip1/total7  ← +1 就是我们这条
+S3 删 pin 后回 idle     **BLOCKED**   末段 sp≠render **6/6（|Δ|=1.0）**
+S4 再切 idle3           **BLOCKED**   skip2/total8（集合只增）
+S5 真实点 trigger       **BLOCKED**   末段 7/7 ⇒ **合法写入的值进不了快照**
+
+⇒ 一旦某参数被并进 skip，就**永久退出 saveParameters** ⇒ 读回值 stale
+```
+
+### 二、为什么这是 §320 的同型缺陷
+
+```
+§320 删掉了 `costumeToggle` 里的 add（"用户点过就永久守住"）
+但 `_writeDefaults` 里还有一处 add（`for(const i of _skip) _wdvSkipIdx.add(i)`）
+**同样是 add-only** ⇒ 同一个形状的缺陷换了入口
+```
+
+**⇒ 教训：修「只有 add 没有 delete」这种缺陷时，必须**全代码盘点**所有 add 点，不能修一处就以为完了。**
+
+### 三、修法（方案 A）
+
+```diff
++ _wdvSkipIdx.clear();
+  for(const i of _skip) _wdvSkipIdx.add(i);
+```
+
+**语义恢复成「本次待机切换的残留保护区」，而不是永久黑名单。**
+
+### 四、验收（子代理的探针复跑，判据完全反转）
+
+| 阶段 | 改前 | 改后 |
+|---|---|---|
+| S0 冷启动 | 跟随 | 跟随 |
+| S1 建 pin | 跟随 | 跟随 |
+| **S2 切 idle3** | **BLOCKED** | **BLOCKED** ← **设计意图**（切换瞬间保护） |
+| **S3 删 pin 后回 idle** | **BLOCKED** | **✅ 跟随** |
+| **S4 再切 idle3** | **BLOCKED** | **✅ 跟随** |
+| **S5 收回让渡后** | **BLOCKED** | **✅ 跟随** |
+
+```
+末段 sp≠render：
+  S3  改前 **6/6（|Δ|=1.0）**  → 改后 **0/6**
+  S5  改前 **7/7（|Δ|=1.0）**  → 改后 **0/7**
+ramp 对照：skip 空 / skip 已并（pin 已删）**均为 0**（T3 摇酒器残留未回退）
+```
+
+**⚠️ S2 仍 BLOCKED 是**正确的**：那是「刚切到不含该曲线的待机组」的瞬间保护。**
+**只有「删了 pin 之后仍 BLOCKED」和「真实收回让渡后仍 BLOCKED」才是缺陷。**
+
+### 五、§320 未回退（同一探针）
+
+```
+连点 4 次末值序列 = [1, 0, 1, 0]
+末段 sp≠render = [[0,8],[0,8],[0,8],[0,8]]
+是否恒 1 = False
+idle-after-cycles / idle3-noCurve 均 0/7
+```
+
+### 六、⚠️ 子代理明确的两条前提（必须记住）
+
+```
+① 连点 4 次走的是 **toggleState 分支**（pill `▸ on/off`、dlog=0），它只考状态机
+   ⇒ **不能拿连点的绿当 pin 的绿**；pin 判据必须来自「pin-on 段」与写者记账
+② `COSTUME_FOLLOW` 的计算也在 stateTick 里
+   ⇒ 若将来删掉 stateTick 的装扮直写循环，**FOLLOW 计算必须留在原处或搬进 stateApply**
+   （它之所以现在是绿的，正是因为 FOLLOW 算出的 cs[sub] 被 stateApply 的 P_COSTUME 重放了）
+```
+
+### 七、方案 B（整块删钩子）没做，理由
+
+```
+子代理：机制上 §311 的落点覆盖了钩子职责
+        （`_writeDefaults` 写 cur=d，同帧 saveParameters 自然把 d 存进快照）
+但：删除前必须补 T3 残留回归
+⇒ 本改动走方案 A（先 A 后 B），方案 B 留作下一步
+```
+

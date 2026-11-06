@@ -2844,6 +2844,28 @@ async function renderLive2D(s, sk){
            ⚠️ `_skip` 里的索引是「上一变体摆过且值非零」的构图残留，需要长期守住；
               `_wdvSkipIdx` 里原有的则是「用户点过的装扮参数」，也要长期守住。
               两者语义不同、都是「不参与保存」⇒ 并集正确。 */
+        /* 🔴 2026-11-06（§329）**每次重建，不是永久累加**
+           ## 缺陷（实测五阶段，证据链完整）
+           ```
+           `_wdvSkipIdx` 只有 add、无 delete/clear
+           S2 切 idle3（无该参数曲线）⇒ `_writeDefaults` 把它并进 skip（skip1/total7）
+           S3 删 pin 后回 idle ⇒ BLOCKED，末段 sp≠render **6/6（|Δ|=1.0）**
+           S4 再切 idle3        ⇒ BLOCKED，skip2/total8（集合只增）
+           S5 真实点 trigger    ⇒ BLOCKED，末段 7/7 ⇒ **合法写入的值进不了快照**
+           ⇒ 一旦进来就永久退出 saveParameters ⇒ 读回值 stale
+           ```
+           ## 语义应当是什么
+           ```
+           skip 集是「**本次待机切换的残留保护区**」——用来在切换瞬间保护刚写的值
+           不该是永久黑名单 ⇒ 每次切换重建
+           ```
+           ## 改后必跑（子代理给的判据）
+           ```
+           · ② 探针应变 S2 BLOCKED / S3·S4·S5 **跟随**
+           · ramp 对照仍全 0（T3 摇酒器残留不回退）
+           · §321 的 A/B 两模式仍全绿
+           ``` */
+        _wdvSkipIdx.clear();
         for(const i of _skip) _wdvSkipIdx.add(i);
         _wdvDbg='OK:'+targetGroup+':'+n+'/saved'+savedUpd+':curset='+ps.size
                  +':prev='+(_wdvPrev||'-')+'/skip'+_skip.size+'/total'+_wdvSkipIdx.size;
