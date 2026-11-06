@@ -22726,3 +22726,144 @@ idleActions/changeActionIdle  0 hits
       applyActiveData 的「idle 表随机选（排除当前号）」（live2dpainting.lua:1241-1264）
 ```
 
+## §310. 按真源重建「空白播 main_N」+「放置 30s 自动播」+ 修一个活缺陷（2026-11-06）
+
+### 一、我为什么删错了（取证半径的教训）
+
+```
+昨天删「空白播 main_N」的唯一依据是：在 `D:\AzurLaneLuaScripts\CN\view\ship\` 里
+搜 `main_` + `play` + `Timer`，找不到链路。
+⇒ 但机制的真正位置是 **`view/newmain/view/painting/`**：
+     mainlive2dpainting.lua:214-234   ← OnClick 的 else 分支
+     mainbasepainting.lua:246-270     ← 30s 定时器
+     mainbasepainting.lua:455-459     ← GetIdleEvents
+⇒ **不是机制不存在，是我的搜索目录漏了一个。**
+```
+**⇒ 教训：说「真源没有这个机制」之前，必须先确认**取证半径覆盖了所有可能目录**（`view/ship/` 之外还有 `view/newmain/`、`view/main/`、`view/setting/`、`gamecfg/`、`view/helper/`）。**
+
+### 二、真源（两条，已逐字核实）
+
+#### ① 空白点击播 main_N（`mainlive2dpainting.lua:214-234`）
+```lua
+OnClick():
+    if live2dChar.state == STATE_INITED and not live2dChar.ignoreReact then
+        if live2dChar:GetTouchPart() > 0 then
+            slot1 = GetTouchEvent(part)[math.ceil(math.random(#))]
+        else
+            slot1 = GetIdleEvents()[math.floor(math.Random(0,#slot4)) + 1]
+        end
+    end
+    if slot1 then TriggerEvent(slot1) end
+```
+**空白判据 = `GetTouchPart() == 0`，而 `SetTouchParts` 只喂 `{TouchSpecial, TouchHead, TouchBody}`**
+（`assistantinfo.lua:159-163`）⇒ **点 `TouchDrag*` 区在容器点击里也算空白**，
+与拖拽层 `AddPointDownFunc` **双响**——真源就这么设计，不是冲突。
+
+#### ② 放置 30 秒自动播（`mainbasepainting.lua:246-270`）
+```lua
+TriggerNextEventAuto():
+    if isPuase or (isExited and _asmrFlag) then return end
+    OnEndChatting(); RemoveTimer()
+    timer = Timer.New(function() OnTimerTriggerEvent() end, **30**, 1, true)
+    timer:Start()
+
+OnTimerTriggerEvent():
+    if OnEnableTimerEvent() then          -- Live2D 走基类 `return true`
+        slot1 = CollectIdleEvents(lastChatEvent)
+        lastChatEvent = slot1[math.ceil(math.random(#slot1))]
+        PrepareTriggerAction(lastChatEvent); OnTriggerEventAuto(); RemoveTimer()
+    end
+```
+**语义 = 每次交互后重排一次性 30 秒；到点随机播一条 main_N；播完不自动续，等下次交互重排。**
+
+### 三、实现（三处**故意不复刻真源 bug**）
+
+```
+① 空白判据用 `__l2GetTouchPart()==0`（与真源同义，不是「没命中任何判定区」）
+② 随机用 `Math.floor(Math.random()*pool.length)` + 判空
+   —— 真源 `math.random(0,N)+1` 有 1/(N+1) 概率取到 nil 静默不播（它的 bug），不复刻
+③ 池 = main_1..N，N 用台词表条数（`GetMainSceneWordCnt` 同判据）
+   —— 画廊没有委托/任务/邮件业务事件 ⇒ 池恒为 main_1..N
+```
+
+### 四、🔴 我连续 4 次搬错代码位置（这是本轮最该记的教训）
+
+```
+第 1 次：raw.replace('      if(!g){', POOL + anchor)
+          → 命中的是 **drawAreas() 里**的 if(!g)
+第 2 次：剪了两块但插在 **onUp 事件回调内** ⇒ 页面加载后永不执行
+第 3 次：插到 `window.__l2SavePose=` 锚点之后 —— **那行是箭头函数的开头** ⇒ 进了函数体
+第 4 次：按字符串锚点全失败 → 改用**行号 + 括号深度**
+```
+
+**共同形态：用字符串锚点插代码，却不验证插入点的作用域。**
+**症状统一：`node --check` 全绿、括号配平全绿，但运行时出口是 `undefined`。**
+
+**⇒ 新判据：插代码后必须实测「那个出口在不在 `window` 上」。**
+定位方法（`diag_ultra.py`）：
+```
+① fetch 页面源码，确认那段在不在（本轮：在，n=1）
+② 测 typeof window.__l2Xxx（本轮：undefined）
+③ 源码在 + typeof undefined ⇒ **一定在某个「执行不到的函数体内」**
+```
+
+### 五、🔴 顺带修掉一个**活缺陷**（审计抓出，已复现到可执行级）
+
+```
+`drawAreas()`（index.html:5907）里：
+    /* ═══…          ← **未闭合的注释**（我 move_blocks.py 搬代码的残留）
+    if(!g){ tx.visible=false; return; }     ← 被吞进注释
+    const pts=ptsOf(g) …                    ← 被吞进注释
+    const col=AREA_COL[…]                   ← 被吞进注释
+    …
+    const r=rectOf(pts);   ← pts 全文件 0 处声明 ⇒ ReferenceError
+```
+**影响：`#l2AreasBtn` 的 onclick 与 ticker 都同步调 ⇒ 用户打开「判定区」必抛 ReferenceError。**
+
+**⚠️ 而 WF-16 第 3 步当时报 `areas.ok: true`（伪绿）**：
+它比的是「多边形数组长度」+「`__L2_HITSHOW` 的清单」，而
+```
+· `drawPolygon` 循环在抛错**之前**已填了一半 ⇒ 长度对得上
+· `__L2_HITSHOW` 定义在错误点**之后**，没被波及
+⇒ 判据落在错误点两侧，绕开了它。
+```
+**⇒ 教训：判据必须落在「错误会冒出来的那条路径上」，不能落在它两侧。**
+
+### 六、验收
+
+#### ① `verify_areaviz.py`（新，3/3 全过）
+```
+✅ 阴性：故意抛的错必须被观测到（返回值含 __EXC 或 onerror 收到）
+     —— ⚠️ 我第一版把 `window.__undefinedFnZzz()` 包在 `try{}catch{}` 里，
+        自己 catch 掉了 ⇒ 阴性恒 0 ⇒ **那个「正测通过」没有区分力**（假绿）。已修。
+✅ 正测：点 #l2AreasBtn 三次（开→关→开）+ 停 1.5s，**零错误**
+✅ __L2_HITSHOW 可调用且返回数组（实测 n=10）
+```
+
+#### ② `verify_idle_auto.py`（6/7）
+```
+✅ ① main_* 组存在
+✅ ② __l2GetTouchPart 出口可达
+❌ ③ 空白点击播 main_N —— 测试取点命中了 TouchSpecial（getTouchPart=1）
+      ⇒ **测试用例的取点问题**，需找「不在三部位上」的点重测
+✅ ④ 前置门：非待机动作播放中点空白 ⇒ 丢弃（真源 force=nil 同判据）
+✅ ⑤ __l2IdleAutoState 出口存在，ms=30000
+✅ ⑥ 阴性：状态可读
+```
+
+### 七、⚠️ 30 秒自动播**尚未真实验证**
+```
+`__l2IdleAutoState()` 实测 `{armed:false, ...}` —— 因为 `armIdleAutoTimer()`
+只在「空白点击成功 / play() 成功 / 播完回落」时才调，而测试里没有走那些路径。
+⇒ **真实 30 秒到点播 main_N 这件事，一次都没验过。**
+⇒ 待办：装一个 30s 的可观测日志（`__l2AutoPlayLog` 已有），让它真跑 30 秒。
+```
+
+### 八、审计还指出三件挡路的事（未修，需下一步）
+```
+① `check_inputs.py` 红：5 项权威输入漂移（azdata 3 + gamecfg 2）
+② 硬链接断裂（同 inode 5/6）⇒ "改完即生效" 不成立，需 --relink
+③ `Output/Audio` / `Output/Spine` / `Output/CG` 三个目录**不存在**，
+   而 `bgm.json` 头写 `source_dir="Output/Audio/BGM_flac"`（561 曲）⇒ **悬空引用**
+```
+

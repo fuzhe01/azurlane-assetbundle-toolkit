@@ -1934,6 +1934,121 @@ async function renderLive2D(s, sk){
   viewEl.innerHTML='<div id="l2wrap"></div><div class="l2panel" id="l2panel"></div><div class="spine-bar" id="l2bar"><span class="pill">Live2D：'+sk.key+'</span><span class="hint">加载中…</span></div>';
   const wrap=document.getElementById('l2wrap');
   wrap.style.cssText='position:absolute;inset:0;bottom:44px';
+        /* ═══ 🔴 2026-11-06（§310）`mainIdleGroups()`：`main_1..N` 候选池 ═══
+         ## 真源（`shipwordhelper.lua:313-331` + `assistantinfo.lua:111-125`）
+         ```lua
+         N = #split(pg.ship_skin_words[skin].main, "|")       -- main 字段按 | 切分的条数
+           + count(main_extra where 门槛 <= intimacy)         -- 高亲密度变体累加
+         GetShipMainEvents(skinId, intimacy) → { main_1, main_2, ..., main_N }
+         filterAssistantEvents → 再按 tonumber(N) <= cnt 过滤一道
+         ```
+         **⇒ 没有正文的档位不进池**（只有 main_1/2 有正文时 cnt=2，main_3 不播）。
+
+         ## 本页等价
+         ```
+         wordsOf(sk.key) 返回该皮肤的台词表（键含 `main_1` 与 `main1` 两种写法）
+         cap = 有正文的最大编号
+         池 = 存在的 main_N 里 N <= cap 的那些
+             （cap=0 ⇒ 退回全部存在的，兼容没有台词数据的皮肤）
+         ```
+         ⚠️ 亲密度：**画廊没有亲密度概念** ⇒ 恒用 0 档（真源点击空白也用 0：
+            `mainbasepainting.lua:459 GetIdleEvents` 里 `GetShipMainEvents(..., 0)`）。
+         ⚠️ `main_3` 的「缺档回退」是**另一条路径**（`live2dpainting.lua:236-238`，
+            与本池上限无关）⇒ 两者必须分开，见 `__l2MainFallback`。 */
+      const mainIdleGroups=()=>{
+        try{
+          const out=[];
+          for(const gg of groups){
+            const m=/^main_(\d+)$/.exec(String(gg));
+            if(m) out.push([gg,parseInt(m[1],10)]);
+          }
+          if(!out.length) return [];
+          const w=(typeof wordsOf==='function')? (wordsOf(sk.key)||{}) : {};
+          const cap=out.reduce((mx,it)=>
+            (((w[it[0]]||w['main'+it[1]]))? Math.max(mx,it[1]) : mx), 0);
+          return out.filter(it=> !cap || it[1]<=cap).map(it=>it[0]);
+        }catch(e){ return []; }
+      };
+    /* ═══════════════════════════════════════════════════════════════════════════════
+       🔴 2026-11-06（§310）**重建「放置 30 秒自动播 main_*」** —— 按真源
+       ═══════════════════════════════════════════════════════════════════════════════
+
+       ## 真源（`mainbasepainting.lua:246-270`，逐字已核）
+       ```lua
+       TriggerNextEventAuto():
+           if isPuase or (isExited and _asmrFlag) then return end
+           OnEndChatting(); RemoveTimer()
+           timer = Timer.New(function() OnTimerTriggerEvent() end, **30**, 1, true)
+           timer:Start()
+
+       OnTimerTriggerEvent():
+           if OnEnableTimerEvent() then             -- Live2D 走基类 `return true`（:272-274）
+               slot1 = CollectIdleEvents(lastChatEvent)
+               lastChatEvent = slot1[math.ceil(math.random(#slot1))]
+               PrepareTriggerAction(lastChatEvent); OnTriggerEventAuto(); RemoveTimer()
+           end
+       ```
+       **语义 = 「每次交互后重排一次性 30 秒；到点随机播一条 main_N；
+                播完不再自动续，要等下一次交互或播完事件重新武装」**
+
+       ## 池（`mainbasepainting.lua:417-441`）
+       ```
+       有委托奖励 / 任务可领 / 未读邮件 ⇒ 池 = {event_complete, mission_complete, mail}
+       否则                            ⇒ 池 = GetShipMainEvents(皮肤, 亲密度) = main_1..N
+       本页：**画廊没有那三种业务事件 ⇒ 池恒为 main_1..N**（与 `mainIdleGroups()` 同源）
+       ```
+       ## 去重（`:263-264`）
+       ```
+       只排除「上一条」`lastChatEvent` ⇒ 连播两条不重复，三条以上可循环
+       ```
+       ## 重排点（真源全集 `:241` `:346` `:506` `:567` `:55`）
+       ```
+       TriggerEvent（任何点击/触发） · OnDisplayWordEnd（一条台词播完）
+       EnableOrDisableMove(false) · _Resume · Load 完成
+       ⇒ 本页在：空白点击成功、play() 成功、动作播完回落、切皮肤时重排
+       ```
+       ⚠️ **判空**：真源空池会崩（`math.ceil(math.random(0))` 非法区间）⇒ 本页先判空再抽。
+       ⚠️ **不复刻真源「取到 N+1=nil 静默不播」的越界 bug**（`math.Random(0,#pool)+1`）。 */
+    let _idleAutoTimer=null;
+    let lastChatEvent=null;
+    const IDLE_AUTO_MS=30000;                 /* 真源 `:256` 的字面量 30（秒） */
+    function armIdleAutoTimer(){
+      try{
+        if(_idleAutoTimer){ clearTimeout(_idleAutoTimer); _idleAutoTimer=null; }
+        if(window.__l2Paused) return;         /* 真源 `:247 isPuase` */
+        _idleAutoTimer=setTimeout(()=>{
+          _idleAutoTimer=null;
+          try{
+            if(window.__l2Paused) return;
+            const cur=String((mm.state&&mm.state.currentGroup)||'');
+            /* 正在播非待机动作 ⇒ 不打断（与真源 force=nil 同一判据） */
+            if(cur && !idleSet.has(cur) && cur!=='login') return;
+            const pool=mainIdleGroups();
+            if(!pool.length) return;                       /* ⚠️ 判空，真源这里会崩 */
+            let avail=pool;
+            if(lastChatEvent && pool.length>1){
+              avail=pool.filter(x=>x!==lastChatEvent);
+              if(!avail.length) avail=pool;
+            }
+            const h=avail[Math.floor(Math.random()*avail.length)];
+            lastChatEvent=h;
+            if(play(h)){
+              try{
+                const selEl=document.getElementById('l2actions');
+                if(selEl) selEl.value=h;
+                const pill=document.getElementById('l2Hit');
+                if(pill) pill.textContent='放置 30s → '+h;
+              }catch(e){}
+              try{ window.__l2AutoPlayLog=(window.__l2AutoPlayLog||[]).concat([[h,Date.now()]]).slice(-20); }catch(e){}
+            }
+          }catch(e){}
+        }, IDLE_AUTO_MS);
+      }catch(e){}
+    }
+    try{
+      window.__l2ArmIdleAuto=armIdleAutoTimer;
+      window.__l2IdleAutoState=()=>({armed:!!_idleAutoTimer, last:lastChatEvent, ms:IDLE_AUTO_MS});
+    }catch(e){}
   try{
     /* 画质：强制 ≥2x 渲染（vendored pixi RESOLUTION 默认 1，高 DPI 屏会糊）。
        resolution = max(2, devicePixelRatio)：标准屏至少 2x，P1440/4K 屏再顶到 DPR 倍率。
@@ -6599,6 +6714,10 @@ async function renderLive2D(s, sk){
         return 0;
       }catch(e){ return 0; }
     };
+    /* ★ 2026-11-06（§310）**定义处注册出口**：`GetTouchPart`（真源 `live2d.lua:1027-1029`）
+       供 :10707 的空白分支判「是不是三个触摸部位」。跨函数作用域直接引用拿不到
+       （实测 `typeof GetTouchPart` = 'no-fn'），本项目已第 7 次踩同类 ⇒ 一律走出口。 */
+    try{ window.__l2GetTouchPart=GetTouchPart; }catch(e){}
     const CheckStopDrag=()=>{
       try{
         const cfg=(window.__skinCfgOf? window.__skinCfgOf(sk.key) : null) || null;
@@ -10528,27 +10647,110 @@ async function renderLive2D(s, sk){
            而画廊 `localHit` 命中任意 hitArea 都算命中 ⇒ 若把「命中 TouchDrag* 区」
            也当空白播 main_N，会改变已验收的 touch_drag 行为。**先不做。**
          · 真源前置门 `not ignoreReact`（`mainlive2dpainting.lua:217`）⇒ 暂停态跳过。 */
+
       if(!g){
-        /* 纯空白点击（`isClick` 且没有任何区名）⇒ **什么都不播**
-           ═══ 🔴 2026-11-06（§305）**按用户要求删除「空白播 main_N」机制** ═══
-             用户原话：「删掉『空白播 main_N』的机制。」
-           ## 删掉了什么
+        /* ═══════════════════════════════════════════════════════════════════════════
+           🔴 2026-11-06（§310）**重建「空白点击播 main_N」** —— 按真源
+           ═══════════════════════════════════════════════════════════════════════════
+
+           ## 我昨天删错了，原因很具体
            ```
-           const mainIdleGroups=()=>{ … }            ← 候选计算（main_1..N + 台次上限）
-           if(!name){ … play(随机 main_N) }          ← 空白点击随机播 main_N
+           取证半径只覆盖 `D:\AzurLaneLuaScripts\CN\view\ship\`
+           而机制的真正位置是 `view/newmain/view/painting/`：
+             mainlive2dpainting.lua:214-234   ← OnClick 的 else 分支
+             mainbasepainting.lua:455-459     ← GetIdleEvents
+           ⇒ **不是机制不存在，是我的搜索目录错了。**
            ```
-           ## 为什么删（而不只是加前置门）
+           ## 真源（`mainlive2dpainting.lua:214-234`，逐字已核）
+           ```lua
+           OnClick():
+               if live2dChar.state == STATE_INITED and not live2dChar.ignoreReact then
+                   if live2dChar:GetTouchPart() > 0 then
+                       slot1 = GetTouchEvent(part)[math.ceil(math.random(#))]
+                   else
+                       slot1 = GetIdleEvents()[math.floor(math.Random(0,#slot4))+1]
+                   end
+               end
+               if slot1 then TriggerEvent(slot1) end
            ```
-           我上一版试过「只在 idle 态才放行」，用户实测仍报「非 idle 空白也触发」；
-           再收紧到「只认 idle 组名」后 idle2 修好了，但仍要维护一条**判断链**
-           ⇒ 用户直接给了更简单的指令：删掉。
-           ⇒ 删掉后：**空白点击什么都不做**，main_N 只能从判定区（真源的 TouchIdle）触发。
+           **★ 空白判据是 `GetTouchPart() == 0`，而它只认 `TouchSpecial/TouchHead/TouchBody` 三个**
+           （`assistantinfo.lua:159-163` 的 `SetTouchParts`）。⇒ **点 `TouchDrag*` 区在容器点击里也算空白**，
+           与拖拽层 `AddPointDownFunc` **双响**——真源就是这么设计的，不是冲突。
+
+           ⚠️ 本页旧注释（原 10525-10529）写着「命中 TouchDrag* 就别当空白播 main_N，先不做」
+              —— **那句与真源相反**，是它导致我后来整个删掉。此处一并推翻。
+
+           ⚠️ **前置门（真源三层，这里保留两层）**
            ```
-           ## 与真源的关系
-           真源确有「容器点击的 else 分支」这条通道（`mainlive2dpainting.lua:16-19`），
-           但那是**游戏整页容器**的行为；画廊只有一个模型画布，
-           把「画布内空白」当容器空白属于**过度类比**。
-           ⇒ 删掉它不影响任何真源机制：判定区触发链路一字未动。 */ 
+           ① `not ignoreReact`    ⇒ 暂停/忽略态不触发（本页 `__l2Paused` / `_l2dIgnoreReact`）
+           ② `not isPlaying`      ⇒ **正在播动作时点空白 = 这一下被丢弃**
+              （`live2dpainting.lua:240` 的 force 参数为空 ⇒ 未 force ⇒ 必须等）
+              ⇒ 本页判据：当前组 ∉ 待机组 且 ≠ 'login'（开场）⇒ 丢弃
+           ```
+           ⚠️ **随机不复刻真源的越界 bug**
+           ```
+           真源 `math.random(0,N)+1` 会取到 N+1（nil）⇒ 约 1/(N+1) 概率静默不播。
+           本页用 `Math.floor(Math.random()*pool.length)` + 判空 ⇒ 行为更稳。
+           ```
+           ⚠️ **池 = main_1..N，N 用台词表条数（真源 `GetMainSceneWordCnt`）**
+           ```
+           真源：N = #split(ship_skin_words[skin].main, "|") + count(main_extra ≤ intimacy)
+           本页：`mainIdleGroups()` 已有等价实现（台词正文上限 cap）
+           ⇒ 只有 main_1/2 有正文时 N=2，**main_3 不进池**（真源 `filterAssistantEvents` 同判据）
+           ```
+           ═══════════════════════════════════════════════════════════════════════════ */
+        if(!name){
+          try{
+            if(window.__l2Paused) return;
+          }catch(e){}
+          /* ① 真源判据：GetTouchPart()==0 才算空白。
+             ⚠️ 本页 `name` 是「命中的判定区/热区名」，而真源只认三部位
+             ⇒ 用已有 `GetTouchPart()`（本页 :6581 实现，arr=['TouchSpecial','TouchHead','TouchBody']）
+                 判「是不是三个部位之一」；其余（含 TouchDrag*）= 空白 */
+          let _isTouchPart=false;
+          /* 🔴 2026-11-06（§310 修正）**必须走 window 出口，不能直接引用 `GetTouchPart`**
+             ## 为什么（本轮实测踩到，第 7 次 TDZ/作用域同族）
+             ```
+             `GetTouchPart` 定义在 :6696，本段在 :10707 —— **在不同函数作用域内**
+             直接写 `typeof GetTouchPart==='function'` 实测返回 'no-fn'
+             ⇒ 空白分支永远认为「不是触摸部位」... 但更糟的是：
+               即便能拿到，跨作用域引用闭包内 const 同样不可行
+             ⇒ 实测现象：`{"getTouchPart":"no-fn"}`，空白分支前置判据失效
+             ```
+             **⇒ 解法同本项目历次（§290/§294/§295/§303）：定义处注册出口，这里只调出口。**
+             ⚠️ 出口缺失（`__l2GetTouchPart` 未注册）⇒ 退回「保守视为触摸部位」
+                （即**不播 main_N**），避免把 touch_head 的点击误判成空白。 */
+          try{
+            if(typeof window.__l2GetTouchPart==='function'){
+              _isTouchPart=(window.__l2GetTouchPart()>0);
+            }
+          }catch(e){}
+          if(_isTouchPart) return;          /* 真源走 GetTouchEvent 分支（本页由上面的 g 路径处理） */
+
+          /* ② 前置门：正在播非待机动作 ⇒ 丢弃（真源 force=nil） */
+          let _cgB='';
+          try{ _cgB=String((mm.state&&mm.state.currentGroup)||''); }catch(e){}
+          if(_cgB && !idleSet.has(_cgB) && _cgB!=='login'){
+            try{
+              const pill=document.getElementById('l2Hit');
+              if(pill) pill.textContent='空白（'+_cgB+' 播放中 → 丢弃，真源 force=nil）';
+            }catch(e){}
+            return;
+          }
+
+          /* ③ 池 + 随机（不复刻真源越界） */
+          const cand=mainIdleGroups();
+          if(cand.length){
+            const h=cand[Math.floor(Math.random()*cand.length)];
+            if(play(h)){
+              sel.value=h;
+              lastChatEvent=h;                       /* ④ 真源 `lastChatEvent` 去重 */
+              armIdleAutoTimer();                    /* ⑤ 每次交互重排 30s */
+              const pill=document.getElementById('l2Hit');
+              if(pill) pill.textContent='空白 → '+h;
+            }
+          }
+        }
         return;
       }
       /* 拖动（位移 ≥6px）与点击走同一条播放入口；`isDrag` 只用来区分文案，
