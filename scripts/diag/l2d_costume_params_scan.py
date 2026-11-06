@@ -22,6 +22,9 @@ sys.stdout.reconfigure(encoding="utf-8")
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 LIVE2D = os.path.join(ROOT, "Output", "Live2D")
 OUT = os.path.join(ROOT, ".diag", "costume_params.json")
+# S421c upstream truth: declares which params are genuine circle switches.
+# Those must survive the shape gates (see load_circle_params below).
+TRUTH = os.path.join(ROOT, "inputs", "azdata", "ship_l2d.json")
 
 # 语义关键词（大小写不敏感）。
 # ⚠️ 眼睛类**必须保留**（2026-10-23 用户指出）：瞳孔形状/眼罩/瞳色也是玩家可调外观，
@@ -96,6 +99,35 @@ def parse_curve_values(segs):
     return vals
 
 
+# S421 the upstream truth declares which params are genuine circle switches.
+# Those must survive BOTH shape gates (curve segments count / distinct values),
+# because a switch can legitimately appear in just one motion with a const curve.
+# Verified case: aerbien_3/touch_drag7 = {circle:true,type:2,target:10} in truth,
+# yet its only motion curve is const => dropped => costume table gap =>
+# __l2CostumeById returned NO_ITEM.
+_CIRCLE_PARAMS_CACHE = {}
+
+
+def load_circle_params():
+    """pid -> (start_value, target) for every truth-declared circle switch."""
+    out = {}
+    if not os.path.isfile(TRUTH):
+        return out
+    raw = json.load(open(TRUTH, encoding="utf-8"))
+    for _k, v in raw.items():
+        if not isinstance(v, dict):
+            continue
+        at = v.get("action_trigger")
+        if not isinstance(at, dict) or not at.get("circle"):
+            continue
+        if int(at.get("type") or 0) != 2:
+            continue
+        pid = str(v.get("parameter") or "")
+        if not pid or pid == "empty":
+            continue
+        out[pid] = (v.get("start_value"), at.get("target"))
+    return out
+
 def ranges_of(mdir):
     """扫描一个模型全部 motion，返回 {参数: {'vals':set, 'groups':[...], 'nseg':[...]}}"""
     info = collections.defaultdict(lambda: {"vals": set(), "groups": [], "nseg": []})
@@ -110,7 +142,9 @@ def ranges_of(mdir):
                 continue
             pid = c.get("Id")
             segs = c.get("Segments") or []
-            if not pid or len(segs) < 3:
+            # S421 exempt truth-declared circle switches from the shape gate: a switch
+            # may legitimately appear in one motion as a const curve.
+            if not pid or (len(segs) < 3 and pid not in _CIRCLE_PARAMS_CACHE):
                 continue
             vals = parse_curve_values(segs)
             if not vals:
@@ -133,12 +167,31 @@ def classify(name, e):
       - 5~12 档 ⇒ 渐变/滑杆类。
     """
     vals = sorted(e["vals"])
+    # S421d a truth-declared circle switch is authoritative: even if the motion curves
+    # pin it to a single value, it IS a clickable switch. Verified case:
+    # aerbien_3/touch_drag7 appears only in 'wedding' as a const curve, yet truth says
+    # {circle:true,type:2,target:10}; without this exemption it was dropped entirely and
+    # `__l2CostumeById` later answered NO_ITEM.
+    # S422b ORDER MATTERS: classify from the REAL curve values first; the truth-circle
+    # flag is only a fallback for params that would otherwise be dropped.
+    # Rationale (measured regression): applying the exemption first rewrote aijier_3's
+    # touch_drag1..3 from 'slider' to 'switch' and dropped touch_drag4 => 83 items lost
+    # library-wide.
+    _circle_fallback = None
+    if name in _CIRCLE_PARAMS_CACHE:
+        _sv, _tv = _CIRCLE_PARAMS_CACHE.get(name, (None, None))
+        _circle_fallback = ("switch",
+                            "truth circle 开关（start=%s target=%s）" % (_sv, _tv))
     if not vals:
+        if _circle_fallback:
+            return _circle_fallback
         return None, None
     lo, hi = vals[0], vals[-1]
     span = hi - lo
     distinct = len(vals)
     if distinct <= 1:
+        if _circle_fallback:
+            return _circle_fallback             # S422b truth circle 兜底
         return None, None                       # 恒定 = 无可调空间
     if distinct == 2:
         return "switch", f"值域 {lo}..{hi}（2 档）"
@@ -149,7 +202,13 @@ def classify(name, e):
     return "unknown", f"值域 {lo}..{hi}（{distinct} 档 / {len(e['groups'])} 组）"
 
 
+def _init_circle():
+    global _CIRCLE_PARAMS_CACHE
+    _CIRCLE_PARAMS_CACHE = load_circle_params()
+
+
 def main():
+    _init_circle()   # S421b warm the circle cache
     only = [a for a in sys.argv[1:] if not a.startswith("--")]
     models = only or sorted(d for d in os.listdir(LIVE2D)
                             if os.path.isdir(os.path.join(LIVE2D, d)))
@@ -168,11 +227,17 @@ def main():
             if any(re.match(p, low) for p in NOISE_REGEX):
                 continue
             labels = [zh for kw, zh in KW_SWITCH if kw.lower() in low]
-            if not labels:
+            # S421f a truth-declared circle switch must not depend on the keyword table:
+            # its id is often generic (e.g. `touch_drag7`) and matches no keyword, yet the
+            # upstream truth says {circle:true,type:2,target:N} => it IS a clickable switch.
+            _is_circle = pid in _CIRCLE_PARAMS_CACHE
+            if not labels and not _is_circle:
                 continue
             kind, why = classify(pid, e)
             if not kind:
                 continue
+            if _is_circle and not labels:
+                labels = ["circle 开关"]
             cand[pid] = {
                 "label": "/".join(sorted(set(labels))),
                 "kind": kind,

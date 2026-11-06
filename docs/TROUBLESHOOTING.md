@@ -7571,3 +7571,72 @@ state_set_by_group 里提到它的行 = []
    「新表 ⊇ 旧表」（不允许丢项），确认后再换入
 ```
 
+## §421-§422. 🔴 我改错了文件：`l2d_costume_export.py` **不是** `costume_params.json` 的产出者（2026-11-07）
+
+### 一、怎么发现的（超集检查抓到的）
+
+```
+修完 scan 三道闸、重跑 scan+export 后，costume_params.json 从
+    83 模型 / 420 条   →   237 模型 / 1860 条
+看起来是"大幅扩展"，但我按纪律做了**超集检查**（`verify_costume_superset.py`）：
+    ❌ **LOST ITEMS 83 个**
+       aijier_3/touch_drag4、ankeleiqi_2/touch_drag2、beilaosenlin_2/TTA …
+```
+
+### 二、逐层定位到"改错了文件"
+
+```
+旧表字段：{id, label, kind, lo, hi, def, draw, smooth, target}
+新表字段：{id, label, kind, vals}
+⇒ **结构完全不同** ⇒ 旧表**不是** `l2d_costume_export.py` 产出的
+
+真正的产出者：`scripts/diag/export_costume_params.py`
+    输出结构 docstring 明写：{ 模型key: [ {id, label, kind, lo, hi, def, n_drawables} ] }
+    判据（2026-10-24 定案）：**值域 max-min > 0.5** + 名称语义命中 + 几何映射证明
+        且 docstring 自己记录："旧判据『不同动作间被锁成不同档位』对纯互动参数失效
+        —— Cloth1-3/Stock1-2/ShoseOff/Paramring 在全部 45 个动作里恒为 0.0，
+        值集合只有 {0.0}，会被 `len(set(vals))>=2` 全部过滤掉"
+    ⇒ **这正是我在 `l2d_costume_export.py` 上修的那个判据，它早就被废弃了**
+```
+
+**⇒ 我在一个**废弃/平行**的旧脚本上改了三道闸（S421/S421b-f），
+   真正影响产物的是 `export_costume_params.py`。**
+
+### 三、⚠️ 更严重的问题：真正产出者的输入已丢失
+
+```
+export_costume_params.py 读两份中间产物：
+  .diag/costume_scan/costume_by_range.json     ⇒ **不存在**
+  .diag/param_drawables/map.json               ⇒ **不存在**
+⇒ **无法重建原表**（值域扫描 + drawable 几何映射都没了）
+⇒ 我能做的只有：**恢复原产物**（已从 .bak-s420 恢复：83 模型 / 420 条）
+```
+
+### 四、本轮实际达成了什么（诚实记录）
+
+```
+✅ 定位到 costume 漏项的**三层成因**（真源权威性、与扫描判据的冲突）
+✅ 发现了 `aerbien_3/touch_drag7` 这类「只在 1 个动作、const 曲线、但真源明确是
+   circle 开关」的参数确实会被任何一种「按曲线形态过滤」的判据丢掉
+✅ 按纪律做了**超集检查**，因此**没有把有损的新表换入**（已回滚到原表）
+✅ 确认原表结构来自 `export_costume_params.py`（值域判据），而非 `l2d_costume_export.py`
+❌ **改动落在了错误的文件上**（`l2d_costume_export.py` 已被 `export_costume_params.py` 取代）
+❌ 真正产出者的两份输入中间产物已丢失 ⇒ 无法重建
+```
+
+### 五、下一步（必须先做的事）
+
+```
+① 重跑 `map_param_to_drawables.py`（生成 .diag/param_drawables/map.json）
+② 重跑值域扫描（生成 .diag/costume_scan/costume_by_range.json）
+③ 在 `export_costume_params.py`（**正确的文件**）上加真源 circle 豁免：
+      凡是真源 action_trigger.circle==true && type==2 的参数，
+      即使「值域 max-min <= 0.5」也**必须收**（用真源兜底）
+④ 重新导出后**跑超集检查**，确认 new ⊇ old 才换入
+```
+
+**⇒ 判据（已进技能）：改管线脚本前必须先确认「这是当前生效的那个」——
+   项目里存在同名/近名的历史脚本（本例 `l2d_costume_export.py` vs
+   `export_costume_params.py`），改错文件会白干一整轮，而且很容易把
+   "产物规模变化"误当成自己的改动效果。**
+
