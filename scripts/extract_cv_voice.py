@@ -477,20 +477,44 @@ def build_entry(cv, idx, src, names, rel):
              'tap': tap, 'lines': lines}, unknown)
 
 
-def process_bank(cv, acb, out_audio, skip_done=False):
+def process_bank(cv, acb, out_audio, skip_done=False, fill_missing=False):
+    """解一个语音包 → 写 ogg。
+
+    ## 🔴 2026-11-07（§376）**修 skip_done 的「整包复用」永久漏导**
+    ```
+    原逻辑：目录里有 1 个 ogg ⇒ **整包复用**
+    ⇒ 之前部分失败的包（cv-80201 只导出 35/83、cv-79902 40/78、cv-70502 58/79）
+      **永远补不全** ⇒ 实测缺 52 条，全部是「源包里有但我们漏了」⇒ 真缺陷
+    ```
+    ## `fill_missing=True` 的语义
+    ```
+    每个包都**解包**（vgmstream 快），但只对**缺失的 cue** 跑 ffmpeg 转码
+    ⇒ 已有且 size>=1024 的跳过转码（省 ffmpeg 的慢步骤）
+    ```
+    """
     dst_dir = os.path.join(out_audio, 'cv-%d' % cv)
-    if skip_done and os.path.isdir(dst_dir):
-        have = sorted(os.path.splitext(f)[0] for f in os.listdir(dst_dir)
-                      if f.endswith('.ogg') and os.path.getsize(os.path.join(dst_dir, f)) >= 1024)
-        if have:
-            # 增量：整包已解过就复用文件名即 cue 名这一对应关系，不再跑 vgmstream+ffmpeg。
-            # 换入前仍要过 l2d_voice_diff_check 的「磁盘缺失/占位 = 0」闸门，防止半截包被当成完整。
-            return cv, have
+    have = set()
+    if os.path.isdir(dst_dir):
+        have = {os.path.splitext(f)[0] for f in os.listdir(dst_dir)
+                if f.endswith('.ogg')
+                and os.path.getsize(os.path.join(dst_dir, f)) >= 1024}
+
+    if skip_done and not fill_missing and have:
+        # 纯增量模式：整包已解过就复用（保留原行为，全量重跑时它是对的）
+        return cv, sorted(have)
+
     with tempfile.TemporaryDirectory(dir=DIAG) as tmp:
         names = decode_bank(acb, tmp)
         keep = [n for n in names if not SONG.match(n)]
+        wrote = 0
         for n in keep:
+            if fill_missing and n in have:
+                continue          # ★ 补缺模式：已有的不重复转码
             to_ogg(names[n], os.path.join(dst_dir, n + '.ogg'))
+            wrote += 1
+        if fill_missing and wrote:
+            print('  cv-%d 补转 %d 个（原有 %d / 共 %d）'
+                  % (cv, wrote, len(have), len(keep)), flush=True)
         return cv, sorted(keep)
 
 
@@ -528,7 +552,8 @@ def npc_entry(cv, names, rel):
     return {'cv': cv, 'idx': 0, 'src': 'npc', 'l2d': {}, 'tap': {}, 'lines': lines}
 
 
-def run(skin_keys, mode, out_audio, map_path, jobs, skip_done=False):
+def run(skin_keys, mode, out_audio, map_path, jobs, skip_done=False,
+        fill_missing=False):
     rows = load_skin_rows()
     banks = banks_on_disk()
     if not banks:
@@ -561,7 +586,7 @@ def run(skin_keys, mode, out_audio, map_path, jobs, skip_done=False):
                   % (reused, len(need), len(need) - reused), flush=True)
         done = 0
         with ThreadPoolExecutor(max_workers=max(1, jobs)) as ex:
-            futs = [ex.submit(process_bank, cv, banks[cv], out_audio, skip_done) for cv in need]
+            futs = [ex.submit(process_bank, cv, banks[cv], out_audio, skip_done, fill_missing) for cv in need]
             for f in futs:
                 try:
                     cv, names = f.result()
@@ -608,7 +633,7 @@ def run(skin_keys, mode, out_audio, map_path, jobs, skip_done=False):
             if cv not in banks:
                 print('  !! 秘书舰语音包缺源: cv-%d.b（源包目录 %s）' % (cv, CUE_DIR))
                 continue
-            _, names = process_bank(cv, banks[cv], out_audio, skip_done)
+            _, names = process_bank(cv, banks[cv], out_audio, skip_done, fill_missing)
             cue_sets[cv] = names
         for stem, r in sorted(npc_tab.items()):
             vp = str(r.get('voice_pack') or '')
@@ -694,6 +719,10 @@ if __name__ == '__main__':
     ap.add_argument('--map', default='')
     ap.add_argument('--skip-done', action='store_true',
                     help='磁盘上已解过的包不再解码，只复用现有 ogg 重建映射（增量重跑）')
+    # 🔴 §376：补缺模式 —— 解包后只转码缺失的 cue
+    #   用于修「skip_done 整包复用导致半截包永远补不全」
+    ap.add_argument('--fill-missing', action='store_true',
+                    help='补缺模式：解包但只转码缺失的 cue（修半截包）')
     a = ap.parse_args()
     keys = gallery_keys()
     sel = [x for x in (a.probe or a.sample or a.only).split(',') if x]
@@ -709,6 +738,7 @@ if __name__ == '__main__':
         if a.limit:
             keys = keys[:a.limit]
         sys.exit(run(keys, 'all', a.out_dir or DEF_AUDIO, a.map or DEF_MAP, a.jobs,
-                   skip_done=a.skip_done))
+                   skip_done=a.skip_done,
+                   fill_missing=a.fill_missing))
     print(__doc__)
     sys.exit(1)
