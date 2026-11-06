@@ -938,6 +938,13 @@ function flyGeom(from){
   return 1;
 }
 function openShip(s,from){
+  /* 🔴 2026-11-07（§382）**进详情页才预热语音两表**（首页不付 11.2MB）
+     实测首页无条件加载 skin_voice 5.5MB + skin_words 5.9MB = 11.2MB / 914ms
+     而首页只显示 170 张卡片，这两张表完全用不到
+     ⇒ 预热移到此处：进详情立即预热（原收益不变），首页 0 KB
+     ⚠️ 不要改成 requestIdleCallback：首页照样会跑，仍然付 11.2MB 只是延后 */
+  try{ window.__l2WarmVoice&&window.__l2WarmVoice(); }catch(e){}
+
   curShip=s; setSkin(defSkin(s)); buildSkinList(s);
   flySrc=from?(from.querySelector('.thumb')||from):null;
   mask.classList.remove('closing'); mask.classList.add('on');
@@ -12251,7 +12258,40 @@ paintTheme();
       if(tab==='voice') renderVoice();                 // 台词列要随开关显隐，重画一次
     };
   });
-  loadVoiceMap(); loadWords();   // 预热两张表：首开皮肤时不必等两次 fetch
+  /* 🔴 2026-11-07（§382）**去掉首页无条件预热** —— 它让每个访客白付 11.2MB
+       ## 缺陷（拦 fetch 抓栈实测）
+       ```
+       skin_voice.json  5.5MB  ← initOpt (本处)
+       skin_words.json  5.9MB  ← initOpt (本处)
+       ⇒ 合计 **11.2MB / 914ms**
+       而**纯首页（无 ?ship=）只显示 170 张卡片，根本不需要这两张表**
+       ```
+       ## 原设计意图（本行原来的注释）
+       ```
+       「预热两张表：首开皮肤时不必等两次 fetch」
+       ⇒ 收益是"首开详情快几百毫秒"，代价是**每个访客无条件付 11.2MB**
+       ⇒ 收益/代价完全倒挂（首页是绝大多数访客的唯一页面）
+       ```
+       ## 修法：改成「进详情页时才预热」
+       ```
+       由 `openShip` 触发（它只在进详情时被调用，且一定被调用）
+       ⇒ 首页：**0 KB**
+       ⇒ 进详情：立即预热，原收益不变
+       ```
+       ⚠️ 不要"干脆删掉预热"：那会让首开详情多等两次 fetch（退回到原问题）。
+       ⚠️ 也不要"改成 idle 回调预热"：`requestIdleCallback` 在首页照样会跑，
+          仍然付 11.2MB，只是延后。 */
+
+    /* 预热入口：只在**进详情页**时调用（openShip 里调 `window.__l2WarmVoice`） */
+    window.__l2WarmVoice=function(){
+      try{ if(window.__l2WarmVoiceDone) return; window.__l2WarmVoiceDone=1; }catch(e){}
+      try{ loadVoiceMap(); loadWords(); }catch(e){}
+    };
+    /* 若本页就是带 `?ship=` 直达详情 ⇒ 立即预热（等同用户已进详情） */
+    try{
+      if(new URLSearchParams(location.search).get('ship')) window.__l2WarmVoice();
+    }catch(e){}
+
 })();
 
 /* ---------- 背景：静止的水面，划过才起浪 ----------

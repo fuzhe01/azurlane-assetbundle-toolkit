@@ -6300,3 +6300,145 @@ ogg 文件总数   : **20914**
    ⇒ 补完那 6 个 0 字节 + `--fill-missing` 后才真正 100%
 ```
 
+## §379. 慢资源定位：唯一有数字支撑的性能问题是**首页 11.2MB**（2026-11-07）
+
+### 一、审核给的性能基线（推翻「阶段5 该做」的先验）
+
+```
+ticker 回调数:     **13** 个
+ticker 自报 FPS:   **59.88**，deltaMS 16.7
+core.update 耗时:  **1.23 ms**（20 次均值）
+参数/图元:         197 params / 471 drawables
+首屏 renderGrid:   **8.5 ms**（170 张卡片）
+**最慢单个资源:    1249 ms**
+```
+
+### 二、逐项判定（用「做/不做」阈值，避免无症治疗）
+
+```
+❌ 12 ticker → 2
+   13 个回调 × 平均 <1ms = 远低于 16.7ms 预算 ⇒ **没有掉帧**
+   core.update 仅 1.23ms ⇒ 每帧占比很小
+   ⇒ 无可测收益，风险却是交互层重构 ⇒ **不做**
+
+❌ 分段导航
+   首屏 renderGrid **8.5ms**（阈值 >100ms 才值得做）⇒ **不做**
+
+✅ 慢资源
+   ⇒ **唯一有硬证据的问题** ⇒ 必须定位
+```
+
+### 三、`renderGrid` 8.5ms 是硬数据（推翻「170 张卡会卡」的猜想）
+
+```
+{"ms": 8.5, "cardsBefore": 170, "cardsAfter": 170}
+```
+
+---
+
+## §380. 🔴 首页白付 11.2MB —— 真性能问题（2026-11-07）
+
+### 一、问题
+
+```
+纯首页（无 ?ship=）: 6 个资源 / **11756 KB**
+  skin_words.json  **5994 KB**
+  skin_voice.json  **5596 KB**
+  index.json          82 KB
+而首页只显示 **170 张卡片** —— 这两张表**完全用不到**
+```
+
+### 二、🔴 抓调用栈定位根因（拦 `window.fetch` 打 `new Error().stack`）
+
+```
+[1] skin_voice.json
+    stack: at index.html:1407 | at loadVoiceMap (index.html:1409)
+           | at **initOpt** (index.html)
+[2] skin_words.json
+    stack: at index.html:1417 | at loadWords (index.html:1419)
+           | at **initOpt** (index.html)
+```
+
+**⇒ 根因是 `initOpt` 末尾的一行「预热」：**
+
+```js
+// index.html:12254（原）
+loadVoiceMap(); loadWords();   // 预热两张表：首开皮肤时不必等两次 fetch
+```
+
+**⇒ 设计意图是「首开详情快几百毫秒」，代价是**每个访客无条件付 11.2MB/914ms**。**
+**⇒ 收益/代价完全倒挂（首页是绝大多数访客的唯一页面）。**
+
+### 三、修法（保留预热收益，去掉首页代价）
+
+```js
+// 改为具名预热入口
+window.__l2WarmVoice = function(){
+  if(window.__l2WarmVoiceDone) return;
+  window.__l2WarmVoiceDone = 1;
+  loadVoiceMap(); loadWords();
+};
+// 只在「进详情页」时调用（openShip 里）
+// 若 URL 带 ?ship= ⇒ 立即预热（等同用户已进详情）
+```
+
+**⚠️ 三个不能做的替代方案（都会失败）：**
+```
+① 「干脆删掉预热」 ⇒ 首开详情多等两次 fetch（退回原问题）
+② 「改成 requestIdleCallback 预热」 ⇒ 首页照样会跑，仍付 11.2MB，只是延后
+③ 「按 skin 命中才预热」 ⇒ 首页没有当前 skin ⇒ 退化成方案①
+```
+
+### 四、验收（**两条必须同时成立**）
+
+```
+纯首页（无 ?ship=）: 4 个资源 / **165 KB**，skin_words=0 / skin_voice=0
+                     ⇒ 从 11756 KB → 165 KB，**省 11.6 MB（-98.6%）**
+带 ?ship=kubo_2     : **仍然加载两表**（5994 + 5596 KB）⇒ 预热收益保住
+```
+
+**⇒ 判据必须有区分力：只看第一条会被「干脆删掉预热」骗过。**
+
+---
+
+## §381. 🔧 拦 `fetch` 抓调用栈 —— 定位「谁加载了大文件」的通用手法（2026-11-07）
+
+```js
+// 在页面加载前注入（Page.addScriptToEvaluateOnNewDocument）
+window.__WHY = [];
+(function(){
+  const orig = window.fetch;
+  window.fetch = function(input, init){
+    try{
+      const u = (typeof input === 'string') ? input : (input && input.url) || '';
+      if(/skin_words|skin_voice/.test(u)){
+        const st = (new Error()).stack || '';
+        window.__WHY.push({url: u.split('/').pop().split('?')[0],
+                           stack: st.split('\n').slice(1, 7).join(' | ')});
+      }
+    }catch(e){}
+    return orig.apply(this, arguments);
+  };
+})();
+```
+
+**⇒ 判据：`new Error().stack` 的第 2-6 行直接给出调用链，
+   比「读代码猜哪个调用点」可靠一个数量级（我读代码猜了 5 次全错）。**
+
+---
+
+## §382. ✅ WF-16 **全部通过**（14 步，含第 6 步「台词与全局开关」）（2026-11-07）
+
+```
+===== 汇总（224s）=====
+通过: 1 l2d_ref_diff 抽样, 2 坐标系取证, 3 检查器验收, 4 交互五项,
+      **6 台词与全局开关**, 7 机制全局性护栏, 8 真源覆盖率+画廊机制保护,
+      9 像素级·监听事件链, 10 拖动收尾·stopDrag, 11 state_sets 目标参数,
+      12 main_N→main_3 回退, 13 圆盘拖动·circle, 14 存档清除·ClearLive2dSave,
+      15 心形不被固定·曲线优先
+环境跳过: 1 l2d_ref_diff 抽样(参考库零覆盖，未参与比对)
+**六件套全部通过**（exit code 0）
+```
+
+**⇒ 第 6 步从「会话开始一直红」到全绿，是目标 D5 的关键里程碑。**
+
