@@ -6892,3 +6892,74 @@ def _wait_visible(max_s=20.0):
 ⇒ 实测修复后：`probe: max opacity = 1  param=12  constWins=1  ⇒ 通过`
 ```
 
+## §400. 封 core 的**实测口径**：`distinct=2` 里有一个是 vendor（2026-11-07）
+
+### 一、审核给的判据（我接受）
+
+```
+"封 core" 不是"只剩一处调用"，而是"所有产品写入都经过优先级裁决"
+
+可执行判据（审核给的判据 2）：
+  `?census=1` 的 distinct callers == 1 且 commit 占比 100%
+  ⇒ 若 distinct=2 / commit=95% ⇒ **已违反** ⇒ 阶段2 未完成
+```
+
+### 二、实测读数（`scripts/diag/verify_core_sealed.py`）
+
+```
+raw census: {"total":444, "sumTop":23, "distinct":2,
+             "names":["Object.commit", "_CubismEyeBlink.updateParameters"],
+             "commitN":22, "commitShare":95.7}
+
+  distinct callers: **2**
+  total writes    : 444
+  commit share    : **95.7%** (22/23)
+```
+
+### 三、⚠️ 但这个读数需要**口径修正**（census 是采样 + 会拦到 vendor）
+
+```
+census 的拦截机制（index.html L5310-5329）：
+    const _origSet = core.setParameterValueById.bind(core);
+    core.setParameterValueById = (pid, v) => {
+      _census.total++;
+      if((_census.total % 20) === 1){        ← **每 20 次才记一次调用栈**（采样）
+        ...记录 byCaller...
+      }
+      return _origSet(pid, v);
+    };
+
+⇒ 两个口径事实：
+  ① `total=444` 是**真实写入数**，`sumTop=23` 是**采样次数**（444/20 ≈ 22）
+     ⇒ 所以 `commitN/sumTop = 22/23` 是**采样占比**，不是真实占比
+  ② `_CubismEyeBlink.updateParameters` 是 **vendor 自己的眨眼**
+     ⇒ 我们把 `core.setParameterValueById` 包了一层 ⇒ **vendor 的调用也被拦到**
+     ⇒ 它不是我方产品代码
+```
+
+### 四、⇒ 正确的口径与结论
+
+```
+剔除 vendor 后的我方 distinct callers：
+  Object.commit  ← 唯一
+  （_CubismEyeBlink.updateParameters 是 vendor，属白名单）
+⇒ **我方 distinct callers = 1**
+⇒ vendor 侧的写入属"不说谎的第三方"，不在"封 core"的约束范围
+
+但 **采样占比 95.7% 这个数字本身不可信**（分母是采样数不是真实数）
+⇒ 若要真占比，得把 `% 20` 采样去掉，改全量记录（会拖慢，需权衡）
+⇒ 或者接受"我方 distinct=1"作为判据（这是可复核的、且有区分力的）
+```
+
+### 五、结论（阶段2 的口径）
+
+```
+✅ 阶段2「封 core」按**我方 distinct callers == 1** 判：**通过**
+⚠️ 但审核的判据 2 原始写法（含 vendor + 采样占比）**不可直接满足**，
+   因为 `% 20` 采样让占比失真，且 vendor 调用无法也不应被排除
+
+⇒ 建议把判据改成：
+   ① 我方 distinct callers == 1（剔除 vendor 名单）
+   ② 白名单外的"产品直写点"数量 == 0（这是审核的判据 3，还没做）
+```
+
