@@ -7309,3 +7309,193 @@ by_id = [o for o in rows if str(o.get('id')).lower() == str(want_id).lower()]
 ⇒ 但样本仅 12 条，**不能当 KPI**（审核判据：需 ≥50 模型 / ≥500 条）
 ```
 
+## §412. costume_map 规格**确实只从 circle 行生成**（代码已核）（2026-11-07）
+
+```
+build_behavior_spec.py L426-433 的准入闸：
+    if not isinstance(at, dict):            continue
+    if int(at.get('type') or 0) != 2:       continue
+    if not at.get('circle'):                continue
+    param = r.get('parameter')
+    if not param or param == 'empty':       continue
+⇒ CMAP 规格（L481）**在这个分支内部** ⇒ 只可能来自 `type==2 && circle` 的行
+```
+
+**⇒ §411 猜测的「规格给非 circle 行生成 CMAP」**不成立**，代码层已排除。**
+
+### 实测核实（`verify_cmap_truth.py`，前 8 条）
+
+```
+B-CMAP-003  aerbien_3   row=20607206  truth=CIRCLE type=2 target=10
+B-CMAP-006  aerbien_3   row=20607207  truth=CIRCLE type=2 target=10
+B-CMAP-009  aerbien_3   row=20607213  truth=CIRCLE type=2 target=10
+B-CMAP-003  aersasi_2   row=80503101  truth=CIRCLE type=2 target=10
+B-CMAP-003  aersasi_3   row=80503247  truth=CIRCLE type=2 target=1
+B-CMAP-006  aersasi_3   row=80503248  truth=CIRCLE type=2 target=1
+B-CMAP-009  aersasi_3   row=80503249  truth=CIRCLE type=2 target=1
+B-CMAP-003  aijier_3    row=4990528   truth=CIRCLE type=2 target=1
+⇒ summary: CIRCLE=8  NOT-CIRCLE=0
+```
+
+**⇒ 8/8 全都是 circle ⇒ 规格表没错。**
+
+---
+
+## §413. 🔴 定性：产品装扮表**漏项** —— costume_map 失败是真缺陷（2026-11-07）
+
+### 一、逐模型实测页面装扮表（`probe_stogs_failing.py`）
+
+```
+aersasi_2（1 项）:
+  touchdrag1 → touch_drag1                    ← 规格要的正是这条 ⇒ **有，应 PASS**
+
+aersasi_3（9 项）:
+  touchdrag2 → touch_drag3     ← 规格 B-CMAP-003 要这条 ⇒ **有**
+  touchdrag3 → touch_drag12    ← 规格 B-CMAP-006 要这条 ⇒ **有**
+  touchdrag4 → touch_drag14    ← 规格 B-CMAP-009 要这条 ⇒ **有**
+  touchdrag5 → touch_drag16
+  touchdrag6 → touch_drag4
+  touchdrag7 → touch_drag6
+  touchdrag8 → touch_drag8
+  touchdrag9 → touch_drag10
+  touchdrag18 → touch_drag30
+
+aerbien_3（4 项，见 §413b）:
+  touchdrag7  → touch_drag7
+  touchdrag13 → touch_drag13
+  touchdrag15 → touch_drag15
+  touchdrag16 → touch_drag16
+```
+
+### 二、⇒ 三种情况并存（**必须分开处理**）
+
+```
+① aersasi_2 / aersasi_3：**装扮表里确实有**规格要的那些项
+   ⇒ 那为什么 eval 报「反查不到」？
+   ⇒ 只可能是 **eval 的 casefold 修完还没生效于这一轮的数据**（§410 修在 e_cmap.json 之后）
+   ⇒ **必须重跑确认**
+
+② aerbien_3：**装扮表里没有 touchdrag6**
+   而规格 B-CMAP-003 要的是 `touchdrag6 → touch_drag6`
+   真源确实是 `CIRCLE type=2 target=10`
+   ⇒ **产品装扮表漏了 touchdrag6 这一项 ⇒ 真缺陷**
+
+③ aerbien_3 的 touchdrag7/13 都在表里 ⇒ 对应规格应当 PASS
+```
+
+### 三、⇒ 结论
+
+```
+✅ costume_map 规格生成**正确**（只从 circle 行来，代码已核 + 8/8 实测）
+🔴 **产品装扮表存在漏项**（aerbien_3 缺 touchdrag6）⇒ 真缺陷
+⚠️ eval 的 casefold 修（§410）必须**重跑**才能确认 aersasi_2/3 那几条是否已 PASS
+⇒ 不能沿用旧数据下结论
+```
+
+### 四、下一步
+
+```
+① 重跑 --types costume_map（§410 casefold 已生效）看 aersasi_* 是否转 PASS
+② 若 aerbien_3 的 touchdrag6 仍缺 ⇒ 查产品 __stateTogglesInfo 的构造条件
+   （它是否要求 kind='circle' 且 start_value/target 非零？）
+③ 同理排查 B-CIRCLE-ON 的 NO_ITEM（可能是同一个根因：装扮表过滤条件过严）
+```
+
+## §414-§417. eval 每个 runner 都必须导航到规格自己的模型（2026-11-07）
+
+### 一、根因（§409 只修了两个 runner）
+
+```
+§409 只给 run_action / run_state_set 加了 nav_to_model
+⇒ run_costume_map / run_circle / run_no_param_write **仍然不导航**
+⇒ 属于 aerbien_3 的 costume_map 规格在**上一个模型的页面**上执行
+⇒ 那个模型的装扮表当然没有 touchdrag6/7/13
+⇒ 全部判 FAIL（看起来像产品缺陷）
+```
+
+### 二、实测进展（逐 runner 修完后）
+
+```
+修 run_costume_map（§415）：costume_map 3/3 -> **PASS 3 / FAIL 0**（通过率 100%）
+修 run_circle + run_no_param_write（§416）：
+  全类型 --limit 3：PASS **11** / FAIL **1** / CONFOUNDED 2 / SKIP 3
+  通过率 **11/12 = 91.7%**（修前 §409 是 50%，§406 是 36.4%）
+```
+
+**⇒ 判据（已进技能）：跨模型 eval 的**每个** runner 函数都必须先 `nav_to_model`，
+   漏一个就会把「跑错页面」误判成「产品缺陷」。**
+
+### 三、还有第二个"读得太早"陷阱（§414/§417）
+
+```
+装扮表 `__stateTogglesInfo` 来自 `STOGS = STATE_TOGGLES[sk.key]`，
+它是**异步加载**的（可选表 loader）
+⇒ nav 之后立刻读 ⇒ 空数组 ⇒ 看起来像「没有这一项」
+⇒ 修法：nav 之后轮询等 `stogs()` 非空（上限 8s）
+⇒ 实measured：costume_map 从 0/3 变成 3/3 正是因为加了这一等
+```
+
+---
+
+## §418-§419. 🔴 `costume_params.json` 漏项的根因：导出器过滤过严（2026-11-07）
+
+### 一、现象（逐层排除到根因）
+
+```
+aerbien_3 / touch_drag7（真源 20607207，circle type=2 target=10）
+① 页面 __stateTogglesInfo **有** 这一项：{trigger:'touchdrag7', id:'touch_drag7'}   ✅
+② 模型确认就是 aerbien_3（settings.name = 'aerbien_3'）                            ✅
+③ 参数存在且可读（ix=11，v=0）                                                    ✅
+④ `__l2CostumeById('touch_drag7')` => **{ok:false, err:'NO_ITEM'}**                ❌
+```
+
+### 二、两张表不同源（关键）
+
+```
+`__stateTogglesInfo` 读的是 `STATE_TOGGLES[sk.key]`
+   它由 motion/draw×param 自动构建（index.html L1908 base.push(...)）
+`__l2CostumeById` 查的是 `COSTUME[sk.key]`（L6293-6295）
+   它来自 `Output/gallery_v2/costume_params.json`
+⇒ **装扮表有这一项，但 COSTUME 表没有 ⇒ NO_ITEM**
+```
+
+### 三、根因：导出器的三个准入闸把 `touch_drag7` 排除了
+
+```
+l2d_costume_export.py 的准入条件：
+  L39: if kind not in ("switch", "slider"):              continue
+  L42: if any(h in low for h in EXCLUDE_REGEX_HINTS):    continue
+  L45: **if len(set(vals)) < 2:                          continue**   ← 根因
+```
+
+**实测 `aerbien_3` 的 `touch_drag7`：**
+```
+curve_nature: 只有 1 个组（'wedding'）出现该参数，且性质是 **const**
+state_sets[touch_drag7] = None
+state_set_by_group 里提到它的行 = []
+⇒ **跨动作的不同取值只有 1 个** ⇒ `len(set(vals)) < 2` 成立 ⇒ 被跳过
+```
+
+**⇒ 导出器的假设是「只在 1 个动作里出现且恒定 ⇒ 没有可调空间 ⇒ 不是装扮参数」，
+   但真源明确写着 `circle: true, target: 10, type: 2`（就是个可点的开关）⇒ **假设不成立**。**
+
+### 四、⇒ 定性
+
+```
+🔴 **导出器缺陷**（不是 UI 缺陷、不是规格表错）
+   `costume_params.json` 漏掉了"只在少数动作里出现但真源明确是 circle 开关"的参数
+✅ 规格表正确（它读的是真源 `circle=true, target=10`）
+✅ 页面运行时表也正确（STATE_TOGGLES 自动补上了）
+❌ 只有 COSTUME 表（供 `__l2CostumeById` 用）漏了
+```
+
+### 五、修法（待做）
+
+```
+选项 A：导出器加一条豁免 —— 凡是真源 `action_trigger.circle == true` 的参数，
+        即使 `len(set(vals)) < 2` 也**必须收**（用真源兜底，而不是用动作曲线判）
+选项 B：让 `__l2CostumeById` 直接查 `STATE_TOGGLES`（运行时表），不查 COSTUME
+        ⇒ 但两者语义不同（COSTUME 带 label/kind，STOGS 带 dur/blend）
+⇒ 倾向 **A**：导出器的准入闸必须以**真源 circle 标记**为准，动作曲线只是辅助信号
+```
+

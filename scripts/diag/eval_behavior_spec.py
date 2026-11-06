@@ -330,6 +330,17 @@ def verdict_group(exp_list, baseline, after):
 # 三类规格的执行器
 # ════════════════════════════════════════════════════════════════════════
 def run_circle(ob, sp, idle_set):
+    nav_to_model(ob, getattr(ob, "base_url", DEFAULT_URL), sp.get("model") or "")
+    # S417 after navigation the costume table is reloaded ASYNCHRONOUSLY
+    # (STOGS = STATE_TOGGLES[sk.key] from the optional-table loader). Calling
+    # __l2CostumeById too early returns {ok:false, err:'NO_ITEM'} for an item that
+    # really exists on this model => false FAIL. Wait until non-empty (bounded).
+    _t0 = time.time()
+    while time.time() - _t0 < 8.0:
+        _r = ob.stogs()
+        if _r:
+            break
+        time.sleep(0.4)
     i, e = sp['input'], sp['expect']
     pid, want = e['param'], float(e['value'])
     ok, g = goto_idle(ob, idle_set)
@@ -429,6 +440,7 @@ def run_state_set(ob, sp, idle_set, state_wait='natural', max_wait=30.0):
 
 
 def run_no_param_write(ob, sp, idle_set, state_wait='natural', max_wait=30.0):
+    nav_to_model(ob, getattr(ob, "base_url", DEFAULT_URL), sp.get("model") or "")
     i, e = sp['input'], sp['expect']
     gtrig, names = i['trigger_group'], e['must_not_appear_in_exec_dump']
     ok, g = goto_idle(ob, idle_set)
@@ -462,8 +474,18 @@ def run_costume_map(ob, sp, idle_set):
     真源里这两个字段**不一定同名**（全库 circle 252 条里 67 条不同名），
     所以「点了 A 却切了 B」只能靠本类规格抓；它不看数值，因此不受曲线干扰。
     """
+    nav_to_model(ob, getattr(ob, "base_url", DEFAULT_URL), sp.get("model") or "")
     i, e = sp['input'], sp['expect']
+    # S414 the costume table is filled asynchronously (STOGS = STATE_TOGGLES[sk.key]
+    # comes from the optional-table loader). Reading it immediately after model-ready
+    # yields an EMPTY list, which then looks like "trigger missing".
+    # Verified: an independent probe that waits ~3s sees the exact entries eval reported
+    # missing (aerbien_3 has touchdrag6/7/13 all present).
     rows = ob.stogs()
+    _t0 = time.time()
+    while (rows is None or not rows) and time.time() - _t0 < 8.0:
+        time.sleep(0.4)
+        rows = ob.stogs()
     if rows is None:
         return dict(verdict='ERROR', why='__stateTogglesInfo 不可用（拿不到装扮表结构）',
                     decisive=False, observed={})
