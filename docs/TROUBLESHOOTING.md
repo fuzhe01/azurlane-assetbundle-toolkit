@@ -7716,3 +7716,84 @@ scan_costume_by_range.py 每模型约 **3 分钟**（要起浏览器、逐参数
 ④ 确认后才换入产物
 ```
 
+## §424. ✅ 最后一道闸（`export_costume_params.py` 的 span 闸）已加真源豁免（2026-11-07）
+
+### 一、完整管线的四道闸（已全部加上真源豁免）
+
+```
+① scan_costume_by_range.py  L164 `span <= 0.5`          （值域）
+② scan_costume_by_range.py  L168 `if not labels`        （关键词表）← §423 已修
+③ map_param_to_drawables.py 局部性（§139 C 判据）        （出口侧，不受影响）
+④ export_costume_params.py  L54 `span <= 0.5`           （导出值域）← §424 已修
+```
+
+**修法（与 §423 同款）：**
+```python
+if span <= 0.5 and pid not in CIRCLE_PARAMS:
+    continue
+```
+`CIRCLE_PARAMS` = 真源里所有 `action_trigger.circle==true && type==2` 的参数（实测 **86** 个）。
+
+### 二、样本验收
+
+```
+aerbien_3 导出 **29** 项，含 touch_drag1..18 / Param26 / Paramring / ParamEye*
+（其中 touch_drag7 正是本轮追查的那个真源明确开关）
+```
+
+**⇒ 四道闸都改在**正确的文件**上（`scan_costume_by_range.py` +
+   `export_costume_params.py`），`l2d_costume_export.py` 的误改已记录在 §421-§422。**
+
+---
+
+## §425. 🔴 我的一个操作失误：`import` 有 module-level 副作用，把产物覆盖了（2026-11-07）
+
+### 一、发生了什么
+
+```
+我为了验证 `CIRCLE_PARAMS` 是否含 touch_drag7，写了：
+    import export_costume_params as E
+    print(len(E.CIRCLE_PARAMS))
+
+⇒ 但这个脚本的**主逻辑写在模块级**（没有 `if __name__ == '__main__'` 保护）：
+    L44  scan = json.load(...)
+    L47  for model, params in scan.items(): ...
+    L71  json.dump(out, open(DST,'w'))          ← **import 时就执行了**
+⇒ 它把 `Output/gallery_v2/costume_params.json` **覆盖成了只有 1 个模型（aerbien_3）的版本**
+```
+
+### 二、影响与处置
+
+```
+❌ 产物被覆盖为 1 模型 / 29 项
+✅ 立即从 `costume_params.json.bak-s420` 恢复：**83 模型 / 420 条**
+✅ `git status` 干净，未把污染版本提交
+```
+
+### 三、⇒ 判据（已进技能）
+
+```
+① **验证脚本时不要 `import` 有 module-level 副作用的模块**；
+   要么 `grep '__main__'` 确认有保护，要么用 `ast` 只解析、不执行。
+② 项目里大量 script 是"直接跑"风格（无 `__main__` guard），
+   写 `import` 前必须先确认该文件的顶层是否有写盘/删文件/起浏览器。
+③ **改产物类脚本前必备份**（本轮 `.bak-s420` 救了两次）：
+   第一次是 scan 重跑导致规模突变，第二次就是这次 import 覆盖。
+④ 判据落"回读"：改完/跑完必须**重新读产物核对规模**，不能凭脚本打印的
+   "模型数 N，参数总计 M" 当结论（那行是脚本自己说的，产物可能没写对）。
+```
+
+---
+
+## 附：本轮 costume 线的完整状态（诚实分项）
+
+```
+✅ 四道闸全部定位并加上真源豁免（scan 候选 9→29、export 同步）
+✅ 正确产出者已确认（scan_costume_by_range → map_param_to_drawables →
+   export_costume_params），`l2d_costume_export.py` 是废弃脚本
+✅ 产物始终保持在原表（83 模型 / 420 条），**零回归**
+❌ 全量 scan 未跑（约 13 小时：每模型 ~3 分钟 × 264）
+❌ 全量导出 + 超集检查未做
+⇒ 结论：**代码侧的闸已全部修好；数据侧需要一次约 13 小时的长跑才能生效**
+```
+

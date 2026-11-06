@@ -29,6 +29,31 @@ DST = os.path.join(ROOT, 'Output', 'gallery_v2', 'costume_params.json')
 EXCLUDE = ('eyeball', 'eyeopen', 'eyelopen', 'eyeropen', 'breath', 'angle',
            'bodyangle', 'cheek', 'brow', 'mouthform', 'eyeform', 'paramangle')
 
+# S424 upstream truth: declares which params are genuine circle switches.
+# They bypass the span gate: a real two-state switch can legitimately have a
+# tiny numeric span on some models, yet it IS clickable.
+def _load_circle_params():
+    p = os.path.join(ROOT, "inputs", "azdata", "ship_l2d.json")
+    out = set()
+    if not os.path.isfile(p):
+        return out
+    raw = json.load(open(p, encoding="utf-8"))
+    for _k, v in raw.items():
+        if not isinstance(v, dict):
+            continue
+        at = v.get("action_trigger")
+        if not isinstance(at, dict) or not at.get("circle"):
+            continue
+        if int(at.get("type") or 0) != 2:
+            continue
+        pid = str(v.get("parameter") or "")
+        if pid and pid != "empty":
+            out.add(pid)
+    return out
+
+
+CIRCLE_PARAMS = _load_circle_params()
+
 n_moved = {}
 if os.path.exists(MAP):
     try:
@@ -51,7 +76,11 @@ for model, params in scan.items():
         if any(x in low for x in EXCLUDE):
             continue
         span = float(info['hi']) - float(info['lo'])
-        if span <= 0.5:
+        # S424 truth-declared circle switches bypass the span gate (see the note above
+        # CIRCLE_PARAMS). Verified case: aerbien_3/touch_drag7 is {circle:true,type:2,
+        # target:10} in truth; without this exemption any tiny-span switch would vanish
+        # and __l2CostumeById would answer NO_ITEM.
+        if span <= 0.5 and pid not in CIRCLE_PARAMS:
             continue
         rows.append({
             'id': pid,
