@@ -6963,3 +6963,111 @@ census 的拦截机制（index.html L5310-5329）：
    ② 白名单外的"产品直写点"数量 == 0（这是审核的判据 3，还没做）
 ```
 
+## §405. 🔴 阴性对照构造缺陷：期望值等于基线 ⇒ 判成 CONFOUNDED 而非 FAIL（2026-11-07）
+
+### 一、缺陷（跨模型规格首次 eval 就暴露）
+
+```
+第一次跑：--spec behavior_spec_multi.json --limit 3
+  [阴性对照] 期望值故意与真源相反 ⇒ 必须全部 FAIL
+    NEGCTL-CIRCLE  **CONFOUNDED**  观测 0.0000 == 期望，但基线也等于期望
+    ⇒ 1/1 条没被 judged 成 FAIL ⇒ **裁判没有区分力**，通过率作废。退出码 3。
+```
+
+### 二、根因：阴性对照自己违反了文件里已写明的判据
+
+```
+原构造（eval_behavior_spec.py L512-516）：
+    n['input'] = dict(n['input'], pre_state=float(n['input']['start_value']))
+    n['expect'] = dict(n['expect'], value=float(n['input']['start_value']))
+    n['confounder'] = dict(..., explains=True)      ← 还主动标成"曲线能解释"
+
+⇒ 期望 = start_value，基线 = start_value
+⇒ 判据里两条同时成立：
+   ① 观测 == 期望
+   ② 基线 == 期望
+⇒ 落进 CONFOUNDED 分支（"没有可判的差异"）而不是 FAIL
+```
+
+**⚠️ 而文件 L538 自己就写着这条规则（NEGCTL-STATESET 那段）：**
+```
+「对照必须取『真值、空转值、曲线值』三者都不等的数」
+⇒ 我在 CIRCLE 那条上违反了它
+```
+
+### 三、修法（取第三个数）
+
+```python
+_sv = float(n['input']['start_value'])      # 空转值（点前基线）
+_tv = float(n['input']['target'])           # 真值（真源要求点的结果）
+_nope = _sv if abs(_sv) > TOL else 0.0
+_odd = _tv + (_tv - _nope if abs(_tv - _nope) > TOL else 3.5)
+if abs(_odd - _tv) <= TOL:   _odd = _tv + 3.5
+if abs(_odd - _nope) <= TOL: _odd = _nope - 3.5
+n['input']  = dict(n['input'], pre_state=_nope)
+n['expect'] = dict(n['expect'], value=_odd)
+```
+
+**并且删掉主动 `explains=True`**（那会让 CLI 主动判 CONFOUNDED）。
+
+### 四、验收（阴性对照恢复区分力）
+
+```
+修复后：
+  NEGCTL-CIRCLE  **FAIL**  观测 0.0000 ≠ 期望 20.0000（容差 0.02）
+⇒ 对照正确判红 ⇒ 裁判有区分力 ⇒ 通过率可计算
+```
+
+**⇒ 判据（已进技能）：阴性对照的期望值必须与「真值 / 空转基线值 / 曲线常值」**三者都不等**，
+   否则它会落进 CONFOUNDED（"没有可判的差异"）而**不是 FAIL**，
+   于是"对照没被抓到"被误读成"裁判没问题"，而实际是**对照本身无区分力**。**
+
+---
+
+## §405b. 跨模型规格首轮 eval（**通过率 36.4%，失败分两类，未定论**）
+
+### 一、数据
+
+```
+规格表：docs/spec/behavior_spec_multi.json（**2494 条 / 137 模型**）
+首轮小样本：--limit 3（17 条）
+  verdict: {'PASS': 4, 'FAIL': 7, 'ERROR': 2, 'CONFOUNDED': 1, 'SKIP': 3}
+  通过率 36.4%（4/11，CONFOUNDED/ERROR 不计入）
+```
+
+### 二、失败逐条（**必须分两类，不能混着算**）
+
+**A 类：疑似真缺陷（产品没按真源做）**
+```
+B-ACTION-003   action_trigger  期望 touch_idle3，实际 **touch_idle4**   ← D2「点哪儿播哪儿」
+B-CIRCLE-ON-001  circle_toggle 观测 0.0000 ≠ 期望 10.0000
+B-CIRCLE-ON-004  circle_toggle 观测 0.0000 ≠ 期望 10.0000
+B-STATESET-078   state_set     观测 0.0000 ≠ 期望 1.0000
+```
+
+**B 类：规格表自身问题（不是产品缺陷）**
+```
+B-CMAP-003    装扮表里没有 trigger=='touchdrag6' 的条目（按 id='touch_drag6' 反查：无）
+B-CMAP-006    装扮表里没有 trigger=='touchdrag7' 的条目
+B-CMAP-009    区 'touchdrag13' 映射到 ['Cloth2']，真源要求 'touch_drag13'
+B-STATESET-076 播不起来 'touch_idle30'（play 返回 False）
+B-CIRCLE-OFF-002 前置设值没成功（现值 0.0）=> 本条不可判（ERROR）
+```
+
+### 三、⇒ 未定论的部分（**必须分开报，否则通过率没有意义**）
+
+```
+如果 A 类是真缺陷 ⇒ 这批模型的行为与真源不符 ⇒ D2 在跨模型上**未达成**
+   （当前 D2 的"28/28 + 24/24"只是 ougen_8 一个模型上的结论）
+如果 B 类是规格表算错 ⇒ 先把规格表修对，再重新算通过率
+⇒ **两类的处理路径完全不同**，混在一起算通过率会得出错误结论
+```
+
+### 四、下一步（未做）
+
+```
+① 把 B 类的 5 条逐条查产物来源（costume 表的 trigger 命名、state_set 的可播性）
+② A 类的 4 条用「真源行 id 回查 + 现场复测」确认是否真缺陷
+③ 修完后再跑全量（137 模型 / 2494 条），此时通过率才有意义
+```
+

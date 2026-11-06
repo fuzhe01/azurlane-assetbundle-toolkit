@@ -509,11 +509,25 @@ def build_negctls(specs):
         n['id'] = 'NEGCTL-CIRCLE'
         n['type'] = 'circle_toggle'
         n['direction'] = 'on'
-        n['input'] = dict(n['input'], pre_state=float(n['input']['start_value']))
-        n['expect'] = dict(n['expect'], value=float(n['input']['start_value']))
-        n['_negctl'] = ('真源 target=%s（点一下必须变）；这里故意要求「仍是 start_value=%s」'
-                        '（即点了不动）' % (c['input']['target'], c['input']['start_value']))
-        n['confounder'] = dict(n.get('confounder') or {}, explains=True)
+        # S405 a negative control must NOT use a value the baseline can also read.
+        # The previous version set expect = start_value AND pre_state = start_value,
+        # so 'observed == expect' AND 'baseline == expect' both held => the verdict
+        # was CONFOUNDED, not FAIL => the judge had no discriminating power.
+        # Rule (already stated at L538): pick a value different from truth, from the
+        # no-op value, and from the idle curve value. Here: truth = target, no-op =
+        # start_value, so use a third distinct number derived from both.
+        _sv = float(n['input']['start_value'])
+        _tv = float(n['input']['target'])
+        _nope = _sv if abs(_sv) > TOL else 0.0
+        _odd = _tv + (_tv - _nope if abs(_tv - _nope) > TOL else 3.5)
+        if abs(_odd - _tv) <= TOL:
+            _odd = _tv + 3.5
+        if abs(_odd - _nope) <= TOL:
+            _odd = _nope - 3.5
+        n['input'] = dict(n['input'], pre_state=_nope)
+        n['expect'] = dict(n['expect'], value=_odd)
+        n['_negctl_why'] = ('truth=%s, no-op/baseline=%s, control expects %s (all three distinct)' % (_tv, _nope, _odd))
+        # S405 do NOT force explains=True here: that made the control land in CONFOUNDED instead of FAIL.
         out.append(n)
 
     # ② action：编号轮转（TouchIdleN → touch_idleN）—— 真源在多个区上是错的
