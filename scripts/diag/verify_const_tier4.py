@@ -121,6 +121,28 @@ def main():
         print('[ERROR] 未就绪（探针故障）')
         ws.close()
         return 3
+    # S432 wait for CURVE_NATURE (now lazy-loaded on model open, see S430).
+    # Without this the probe samples before the table arrives => nature=null =>
+    # the three-way gate yields => const branch never runs => FALSE RED.
+    _cnat_ok = False
+    _t0 = time.time()
+    while time.time() - _t0 < 60:
+        r = ev("(()=>{try{var c=window.__CURVE_NATURE;"
+               "var mk=(window.__l2ModelRef&&window.__l2ModelRef())?1:0;"
+               "return JSON.stringify({has:!!(c&&c.models),mk:mk,"
+               "n:c&&c.models?Object.keys(c.models).length:0});}"
+               "catch(e){return 'ERR';}})()", 25)
+        try:
+            d = json.loads(r) if isinstance(r, str) and r.startswith('{') else {}
+        except Exception:
+            d = {}
+        if d.get('has') and d.get('n'):
+            _cnat_ok = True
+            print('  [wait] CURVE_NATURE ready: %d models' % d.get('n'))
+            break
+        time.sleep(0.6)
+    if not _cnat_ok:
+        print('  [wait] WARN CURVE_NATURE 未就绪（60s），三分门会让路 ⇒ 结论可能假红')
     for _ in range(70):
         time.sleep(0.8)
         if ev("(()=>{const m=window.__l2ModelRef?window.__l2ModelRef():null;"

@@ -944,6 +944,8 @@ function openShip(s,from){
      ⇒ 预热移到此处：进详情立即预热（原收益不变），首页 0 KB
      ⚠️ 不要改成 requestIdleCallback：首页照样会跑，仍然付 11.2MB 只是延后 */
   try{ window.__l2WarmVoice&&window.__l2WarmVoice(); }catch(e){}
+  /* S430 打开模型才加载两个大曲线表（合计 100.2MB，首页用不到） */
+  try{ window.__l2WarmCurves&&window.__l2WarmCurves(); }catch(e){}
 
   curShip=s; setSkin(defSkin(s)); buildSkinList(s);
   flySrc=from?(from.querySelector('.thumb')||from):null;
@@ -2077,6 +2079,17 @@ async function loadLive2DRuntime(){
   if(!(window.PIXI && window.Live2DCubismCore && PIXI.live2d && PIXI.live2d.Live2DModel)) throw new Error('Live2D 运行时未就绪');
 }
 async function renderLive2D(s, sk){
+  /* 🔴 2026-11-07（S433）**在这里兜底触发两个大曲线表的加载**
+     ## 为什么 openShip 里的那次没生效（实测）
+     ```
+     `openShip` 在 L940，而 `window.__l2WarmCurves` 在 L6425 才定义
+     ⇒ 首次调用时钩子还不存在 ⇒ `window.__l2WarmCurves && ...` 短路成空
+     ⇒ `?ship=` 直达时 IIFE 末尾先调 openShip ⇒ **表永远不加载**
+     ⇒ 实测 `__CURVE_NATURE` 60 秒后仍未就绪 ⇒ 三分门全部让路
+        （nat=null / missing=20）⇒ const 档 6/11 假红
+     ```
+     ## 修法：在真正开始渲染模型的地方再挂一次（幂等，靠 __l2WarmCurvesDone） */
+  try{ window.__l2WarmCurves&&window.__l2WarmCurves(); }catch(e){}
   const model=s.live2dSkins.includes(sk.key)?sk.live2d:'';
   if(!model){viewEl.innerHTML='<div class="note">该皮肤无 Live2D 模型</div>';return;}
   stopLive2D();
@@ -6399,9 +6412,50 @@ async function renderLive2D(s, sk){
     loadCostumeMap(); loadParamDrawables();
     /* 运行时元数据（三层跟随 / 拖拽手感 / 官方中文名）——同样提前拉，缺失时各处自回落 */
     loadL2dMeta();
-    /* 动作曲线集（T3 修复依赖它：`_writeDefaults` 判定「目标变体是否有该参数曲线」） */
-    loadMotionCurveSets();
-    loadCurveNature();
+    /* 🔴 2026-11-07（S430）**两个大曲线表改为「打开模型时才加载」**
+       ## 实测（本轮量化）
+       ```
+       motion_curve_sets.json  **36.73 MB**
+       curve_nature.json       **63.51 MB**
+       ⇒ 合计 **100.24 MB**
+       而这两张表**只在有模型 key 时被读**：
+         MOTION_CURVES 读点 `window.__MOTION_CURVES[sk.key]`（renderLive2D 内）
+         CURVE_NATURE  读点 `_curveNatureOf`（renderLive2D 内）+ 两处诊断出口
+       ⇒ **纯首页（不打开模型）100% 用不到 ⇒ 原无条件预加载是纯浪费**
+       ```
+       ## 为什么安全（两处都有回退）
+       ```
+       `_curveSetOf` 缺失时退回 `paramSets`（L2967），不会崩
+       `_curveNatureOf` 缺失时返回 null ⇒ 三分门保守让路
+       ```
+       ## 收益
+       ```
+       首页资源 从 ~101.6MB 降到 ~1.4MB（仅 moc3_params 1.31MB 等小表）
+       ```
+       ⚠️ 真正的加载触发在 `renderLive2D` 里（见下方 `__l2WarmCurves` 调用点）。 */
+    window.__l2WarmCurves=function(){
+      try{ if(window.__l2WarmCurvesDone) return; window.__l2WarmCurvesDone=1; }catch(e){}
+      try{ loadMotionCurveSets(); }catch(e){}
+      try{ loadCurveNature(); }catch(e){}
+    };
+
+  /* 🔴 2026-11-07（S435）**所有定义齐备后补一次触发**
+     ## 实测（决定性）
+     ```
+     defined:true  done:**0**  curve_nature fetch 次数:**0**
+     手动调用 __l2WarmCurves() 后 **2 秒**就绪（models=264）
+     ⇒ 钩子本身没问题，是**没人调它**
+     ⇒ `?ship=` 路径下 renderLive2D 在后续 script 块执行前就跑完了，
+        openShip 的 `window.__l2WarmCurves && ...` 当时还是 undefined ⇒ 短路
+     ```
+     ## 修法：在这里（最后一个 script 块、所有定义之后）补一次
+     纯首页没有已打开模型 ⇒ 不触发 ⇒ 仍然 0 KB */
+  try{
+    if(window.__l2WarmCurves && !window.__l2WarmCurvesDone
+        && typeof curShip!=="undefined" && curShip){
+      window.__l2WarmCurves();
+    }
+  }catch(e){}
     /* 🔴 2026-11-06（§363）**必须主动预加载 moc3 参数表**
        ## 为什么（本轮实测）
        ```

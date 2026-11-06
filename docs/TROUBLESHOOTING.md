@@ -7911,3 +7911,92 @@ B-CIRCLE-ON-013  / B-CIRCLE-OFF-014   row=20607230
 **六件套全部通过（exit code 0）**
 ```
 
+## §428-§435. ✅ 阶段5「曲线表懒加载」：从「无症状不做」改为**真症状已修**（2026-11-07）
+
+### 一、推翻上一轮结论的量化证据（§428/§429）
+
+```
+上一轮（§379-§382）判定「曲线懒加载：298MB 是整页堆，曲线表未单独量化 ⇒ 不做」。
+
+本轮量化（`measure_table_load.py`）：
+    motion_curve_sets.json   **36.73 MB**
+    curve_nature.json        **63.51 MB**
+    ⇒ 合计 **100.24 MB**
+页面预加载合计（含 moc3_params 1.31MB 等）：**101.60 MB**
+
+读点核查（`verify_table_readers.py`）：
+    MOTION_CURVES 读点：`window.__MOTION_CURVES[sk.key]`（需要模型 key）
+    CURVE_NATURE  读点：`_curveNatureOf`（renderLive2D 内）+ 2 处诊断出口
+    ⇒ **全部需要当前模型 key ⇒ 纯首页 100% 用不到**
+```
+
+**⇒ 这不是"没有症状的治疗"，而是**首页白付 100.2MB**。
+   上一轮的「不做」结论作废（这正是「无数据不拍脑袋」的价值：一旦有数据就要改判）。**
+
+### 二、修法（§430）：改成「打开模型才加载」
+
+```js
+window.__l2WarmCurves=function(){
+  if(window.__l2WarmCurvesDone) return;   // 幂等
+  window.__l2WarmCurvesDone=1;
+  loadMotionCurveSets(); loadCurveNature();
+};
+// 首页：不调用 ⇒ 0 MB
+// 打开模型：调用 ⇒ 原收益不变
+```
+
+**为什么安全（两处都有回退）：**
+```
+`_curveSetOf` 缺失时退回 `paramSets`（L2967）
+`_curveNatureOf` 缺失时返回 null ⇒ 三分门保守让路
+```
+
+### 三、🔴 但钩子连续三次都没生效（§433/§435，全过程记录）
+
+**第 1 次尝试（§430）：把触发挂在 `openShip` —— 失败**
+```
+运行时实测：defined:true  done:**0**  curve_nature fetch **0 次**
+根因：`openShip` 在 **L940**，而 `window.__l2WarmCurves` 在 **L6425** 才定义
+⇒ 首次调用时钩子还不存在 ⇒ `window.__l2WarmCurves && ...` **短路成空**
+```
+
+**第 2 次尝试（§433）：在 `renderLive2D` 里再挂一次 —— 仍失败**
+```
+`?ship=` 路径下 setSkin→renderView→renderLive2D 在**后续 script 块执行之前**就跑完了
+⇒ 那次调用时钩子依然是 undefined
+```
+
+**第 3 次尝试（§435）：在最后一个 script 块、所有定义齐备之后补一次 —— 成功**
+```js
+if(window.__l2WarmCurves && !window.__l2WarmCurvesDone
+   && typeof curShip!=="undefined" && curShip){
+  window.__l2WarmCurves();
+}
+```
+**⇒ 运行时验收：`defined:true  done:**1**  curveNatureExport:true  models:**264**
+   fetch 命中 **1 次（65 MB / 1439ms）**；纯首页仍 165 KB。**
+
+### 四、🔴 仪器时序：const 档一度 6/11 假红（§432）
+
+```
+现象：const 档 失败 6/11，`②③④` 全是 nat:**null**  constWins:**0**  missing:**20**
+根因：探针只等 `coreModel` 就绪，**不等 CURVE_NATURE**
+     ⇒ 表未到 ⇒ 三分门全部让路 ⇒ 看起来像产品坏了
+修法：`verify_const_tier4.py` 加 60s 等待 `window.__CURVE_NATURE.models` 非空
+```
+
+**⇒ 修后：`[wait] CURVE_NATURE ready: 264 models` + `nat:const  constWins:10  missing:0`
+   ⇒ **const 档 11/11 全过**。**
+
+**⇒ 判据（已进技能）：任何依赖「异步加载的表」的判据，**必须显式等待该表就绪**；
+   只等 `coreModel` / `document.readyState` 都不够 —— 表晚到会让判据**静默让路**，
+   表现为「全都走保守分支」，极易被误读成产品回归。**
+
+### 五、验收汇总
+
+```
+纯首页（无 ?ship=）   : **165 KB**，不加载 motion_curve_sets / curve_nature  ✅
+详情页（?ship=）      : 137 MB（正常，因为要用这两张表）                      ✅
+const 档              : **11/11 全过**（nat=const / constWins=10 / missing=0）  ✅
+```
+
