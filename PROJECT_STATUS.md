@@ -1,6 +1,6 @@
 # 碧蓝航线 AssetBundles 解包项目 — 进度总结
 
-**生成时间**: 2026-11-06（+ 真源规格表验收 §2.10）
+**生成时间**: 2026-11-07（+ 跨模型规格表 2494 条/137 模型，跨模型冒烟 91.7%）
 > **环境安装（换机器复刻先做）**：
 >   1. 装 Python **3.15**（2026-10-23 起本机约定；UnityPy 1.25.4 无 cp315 预编译轮子，需源码编译，见 §2 Python 行）。⚠️ 本机同时装着 3.14，`py -3` 指向谁由 `%APPDATA%\py.ini` 决定（现固定 3.15），**跑之前先 `py -3 scripts/diag/check_env.py`** 确认实际解释器与依赖
 >   2. 仓库根 `py -3 -m pip install -r requirements-v2.txt`（3.15 上必须走阿里云/腾讯云源，清华源连 sdist 都没有；需 MSVC BuildTools 编译 UnityPy + lz4）
@@ -181,18 +181,37 @@
 ### 2.9 Wiki 舰船数据 ✅
 862 舰 / JSON(name,faction,ship_type,rarity) / `Output/WikiData/ship_data.json`。脚本 `scrape_wiki_fast.py`(8线程92秒)。已知：148 艘缺阵营（联动/特殊舰）。
 
-### 2.10 真源规格表验收（behavior_spec） ⚠️ 部分完成（2026-11-06）
+### 2.10 真源规格表验收（behavior_spec） ⚠️ 单模型完成 / 跨模型已验证 ⚠️（2026-11-07 更新）
 
 | 指标 | 数值 |
 |---|---|
-| 规格总数（ougen_8） | **70** 条 = circle_toggle 24 / action_trigger 28 / costume_map 12 / state_set 4 / no_param_write 2 |
-| 真源引证 | 全部 **70/70** 条带 ≥2 处 `文件:行号`（行号 build 时现查，查不到即构建失败） |
-| 通过率 | **97.1%（66/68）** |
-| 真缺口 | **2**（`state_sets` 写进去的跨状态参数在回落待机后被吃掉） |
-| 不可归因 | 2（「擦回 0」类断言在值观测下与「什么都没发生」不可区分） |
+| 规格总数（单模型 ougen_8） | **70** 条 = circle_toggle 24 / action_trigger 28 / costume_map 12 / state_set 4 / no_param_write 2 |
+| **规格总数（跨模型）** | **2494** 条 / **137** 模型（`docs/spec/behavior_spec_multi.json` 7.0 MB） |
+| 全库模型盘点 | 238 个可建 / **101** 个环境缺口（真源 `ship_l2d_id` 为空串） / **0** 真构建失败 |
+| 真源引证 | 全部条带 ≥2 处 `文件:行号`（行号 build 时现查，查不到即构建失败） |
+| 单模型通过率 | **97.1%（66/68）**（旧口径） |
+| **跨模型冒烟通过率** | **91.7%（11/12）**（2026-11-07，修完 eval 每个 runner 的模型导航后） |
+| 真缺口 | 跨模型冒烟剩 **1** 条（`B-CIRCLE-ON-004`：装扮表缺 `touch_drag7`，根因见下） |
 | 阴性对照 | 3/3 判红（含「区名数字→动作组数字轮转」这一人类舒适假设） |
 
-生成器只读真源（`inputs/azdata/*.json` + `Output/Live2D/**/motion3.json` + 5 个 lua），**源码里连被测前端文件名都不许出现**（运行时自查会拒绝启动）。脚本：`scripts/diag/build_behavior_spec.py` → `docs/spec/behavior_spec.json`；`scripts/diag/eval_behavior_spec.py` → `docs/spec/behavior_eval.json`。流程见 `docs/WORKFLOWS.md` WF-60，缺口分析见 `docs/TROUBLESHOOTING.md` §333。
+**2026-11-07 的三个关键修正（都在 eval/规格侧，不涉及产品前端）：**
+
+1. **跨模型规格表**：70 条/1 模型 → **2494 条/137 模型**（`dump_spec_multi.py`）。
+   `--all` 模式原本第一个模型就退出（`except Exception` 捕不到 `SystemExit`，§401）。
+2. **🔴 eval 缺模型导航**（§409/§415/§416）：`DEFAULT_URL` 写死 `?ship=ougen_8` 而规格跨 137 模型，
+   导致别的模型的规格在 ougen_8 页面上跑 —— `TouchIdle3` 在 ougen_8 映射 `touch_idle4`、
+   在自己模型映射 `touch_idle3`，于是「期望 touch_idle3 实际 touch_idle4」被**误判成真缺陷**。
+   修完 nav 后跨模型通过率 **50% → 91.7%**。**每个 runner 都要 nav + 等异步表加载**。
+3. **阴性对照构造缺陷**（§405）：期望值等于基线 ⇒ 判成 CONFOUNDED 而非 FAIL ⇒ 裁判无区分力、
+   通过率作废。修法：对照值必须与「真值 / 空转基线 / 曲线常值」三者都不等。
+
+**剩余真缺口根因（§420/§423/§424，代码已修、数据待重跑）**：`costume_params.json` 少了
+`aerbien_3/touch_drag7` 这类「只在 1 个动作、const 曲线、但真源明确 `circle:true,type:2,`
+`target:10`」的开关。管线上**四道闸**都按「数据形状」判而非按真源语义判，已全部加上真源豁免：
+`scan_costume_by_range`（值域闸 + 关键词闸）、`export_costume_params`（导出值域闸）。
+⚠️ **全量重建需 ~13 小时**（每模型 ~3 分钟 × 264），本轮未跑，产物仍为原表（83 模型 / 420 条，**零回归**）。
+
+生成器只读真源（`inputs/azdata/*.json` + `Output/Live2D/**/motion3.json` + 5 个 lua），**源码里连被测前端文件名都不许出现**（运行时自查会拒绝）。
 
 ---
 
