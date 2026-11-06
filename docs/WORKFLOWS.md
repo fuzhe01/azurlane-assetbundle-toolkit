@@ -4633,3 +4633,46 @@ WF-16（回归六件套）、§177。
 #### 涉及文件
 
 `scripts/bootstrap_rebuild.py`、`scripts/diag/check_toolchain.py`、`scripts/diag/l2d_segment_selfcheck.py`、`scripts/diag/pack_samples.py`、`scripts/diag/scan_build_deps.py`、`scripts/diag/shot_budget.py`、`scripts/diag/run_cg_export.py`、`scripts/mumu_sync.py`、`scripts/paths.py`、`scripts/update_pipeline.py`、`scripts/run_v2_full.py`、`scripts/extract_cv_voice.py`、`scripts/export_cue_audio.py`、`scripts/make_thumbs.py`、`一键重建画廊.bat`。相关：WF-35（同步范围历史）、§181（空壳工具与假绿灯）。
+
+## WF-60 用「真源规格表」取代「覆盖率」做前端验收（2026-11-06 收敛）
+
+### 为什么需要（这是本项目最贵的一课）
+
+用户报过十几个问题，每修一次都用**自己写的探针**验收 ⇒ 修错方向时探针跟着错 ⇒ 报「已修复」。
+实测三次假绿：`WF-16` 第 3 步 `areas.ok:true` 而函数必抛 ReferenceError；扫 582 参数得「0 命中」而扫描器在扫空区间；第 7 步报「COSTUME_DRAG 非空」而那是注释里的字符串。
+⇒ **判据必须来自真源数据，不来自我们的前端**。
+
+### 三段式
+
+1. **生成规格（只读真源）** `py -3 scripts/diag/build_behavior_spec.py [--model X]`
+   - 链路零猜测：`ship_skin_template[prefab==model].ship_l2d_id` → `ship_l2d[<row>]` → `Output/Live2D/<model>/motion/<group>.motion3.json`
+   - 语义走 5 个 lua，**行号 build 时现查**（写死的行号会静默指错；查不到就构建失败）
+   - 每条规格带 `truth[]`（文件:行号+原文引证）与 `confounder`（同时驱动该参数的曲线值域）
+   - 产物 `docs/spec/behavior_spec.json`；**源码内禁止出现被测前端文件名**，运行时自查
+2. **裁判** `py -3 scripts/diag/eval_behavior_spec.py [--types ...] [--limit N]`
+   - 只走产品入口：`__l2play` / `__l2FireTrigger` / `__l2CostumeById` / `__l2StateData` / `__l2CoreRef` / `__l2ExecDump`
+   - 先跑**仪器自测**（`play('touch_idle1')` 必成功）→ 再跑**阴性对照**（期望值故意反真源，必须全红）→ 才逐条判
+3. **读判决**：`PASS/FAIL` 计入通过率；`CONFOUNDED/ERROR` 单列，**不许静默算成通过**
+
+### 判据（缺一条结论就可能是假的）
+
+```
+① 值错就是错：观测 ≠ 期望（超容差）⇒ FAIL，与区分力无关
+② 差分成立才叫 PASS：观测 == 期望 且 动作前基线 ≠ 期望
+③ 基线 == 期望 ⇒ CONFOUNDED（没有可判的差异；可能与缺陷共存）
+④ 曲线能自己产出期望值（confounder.explains）⇒ 只有靠②的差分排除假绿
+⑤ 仪器自测或阴性对照不过 ⇒ 直接退出码 2/3，**不输出通过率**
+```
+
+### 踩坑记录
+
+- **`__l2CostumeById(id)` 是 toggle，只收 1 个参数**，不是 setter。设值必须「读 → 不等才点 → 等收敛复读」。
+- **不能 `sleep(smooth)` 了事**：`smooth=100` 的 toggle 实测 286 ms 才到位；只等 180 ms 读到 0.27/0.75 的中间值 ⇒ 判成「开关没生效」的假红。判据是「收敛」不是「等一个猜的毫秒数」。
+- **「期望值 == 当前值」的读法会假绿**：用「收敛到期望值」当读时机，在阴性对照（期望=现状）上会立刻返回、读到 tween 没起步的那一帧 ⇒ 必须用「等值稳定」而不是「等值等于 X」。
+- **`readyState==='complete'` ≠ 模型就绪**：此时 `__l2Ticker` 可能还不存在，帧源闸报 `src=none`。要等四件同时成立（ticker 活/模型引用非空/真源行>0/currentGroup 非空）。
+- **`listener_data` 的两个维度别混**：`listener_data.type` 是**订阅的事件通道**（分布 {1:42, 2:11, 3:7}）；`change[i][0]` 是**写入方式**（只有 {1:35, 2:71}，1=相对累加、2=绝对赋值）。把后者当通道号，会得出「这些行永远不触发」的错误结论。
+- **`parameter` 为空的行不许凭动作名补参数**：真源 `setTargetValue` 只写本行 `parameterName` ⇒ 为空即无处可写。
+
+### 涉及文件
+
+`scripts/diag/build_behavior_spec.py`、`scripts/diag/eval_behavior_spec.py`、`docs/spec/behavior_spec.json`、`docs/spec/behavior_eval.json`；真源 `inputs/azdata/ship_l2d.json` / `ship_skin_template.json` / `Output/Live2D/**/motion3.json` / `D:\AzurLaneLuaScripts\CN\view\ship\*.lua`。

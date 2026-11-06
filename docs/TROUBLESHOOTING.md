@@ -4712,3 +4712,121 @@ physics3 结构（本轮实测）：
 ⇒ 正确形态就是本节的「白名单复写」：成本≈2 模型 2 参数，风险面极小
 ```
 
+## §333. ✅ 阶段 2 完成：**单一写入点达成**（distinct callers = 1，commit = 100%）（2026-11-06）
+
+### 一、结果
+
+```
+| 模式          | total | distinct callers | commit 笔数 | commit 占比 |
+| 默认          | 1957  | **1**            | 1957        | **100.0%**  |
+| ?nostatepin=1 | 1919  | **1**            | 1919        | **100.0%**  |
+| ?unify=0      | 2842  | 5                | 1176        | 41.4%       |
+
+⇒ 默认模式 distinct callers = 1 ⇒ **还需收敛 0 个写者**
+⇒ `?nostatepin=1` 与默认**完全等价** ⇒ 证明删对了（那一段确实是纯冗余）
+```
+
+### 二、删了什么
+
+```
+stateTick（L4447~L4644，198 行）内部的「装扮 pin 直写循环」
+  原位置：L4516~L4530（15 行）
+  内容：if(!_noStatePin) for(const k in cs){ c2.setParameterValueById(k,v); c2._savedParameters[ix2]=v; }
+```
+
+**保留了两块（子代理明确的两条前提）：**
+```
+① `COSTUME_FOLLOW` 计算（L4500~4515）—— 删它会破坏联动
+   （B 组仍绿正是因为它算出的 cs[sub] 被 stateApply 的 P_COSTUME 重放）
+② `actionStatePins` 循环（L4490~4499）—— **本轮未被 A/B 覆盖**
+   ⇒ 子代理明确说「要删需单独做一次带 action pin 的 A/B」⇒ 不碰
+```
+
+### 三、为什么删是安全的（三重证据）
+
+```
+① 机制层：§311 把主裁决挪到 afterMotionUpdate ⇒ 值进快照
+② A/B 实测（§321）：?nostatepin=1 时 pin 仍 =1、render 仍 =1、快照仍跟随
+③ 动态计数（§317 记账）：6s 窗口内 ShoseOff 被写 148 笔 = commit 74 + stateTick 74
+   ⇒ stateTick 的直写是**同值重复写**
+```
+
+### 四、我在这条上踩的两次脚本坑
+
+```
+坑 1：锚点缩进写错（实际 12 空格，我写 8）⇒ "锚点不存在"
+坑 2：搜索顺序错 —— 我先找 `§321` 注释头，命中的是 **L4440 的 `_noStatePin` 定义处**，
+     与真正的 for 循环（L4517）差 **77 行** ⇒ 搜索窗口 si+6 必然找不到
+     修法：**先找 for 循环头，再从它向上 3 行找注释头**
+     ⇒ 教训：脚本里「先找 A 再找 B」时，必须确认 A 唯一且邻近 B，否则会命中无关位置
+```
+
+### 五、这条对方案的意义
+
+```
+方案里的「阶段 2：封 core（23 处直写 → 0）」
+⇒ 实际做到的是：**运行时写者收敛到 1**
+⇒ 剩下的不是「写者数量」问题，而是「唯一写入点是否真的写完所有该写的」
+   —— 那要靠阶段 4（规格表 + 裁判）来判，不是靠数写者
+```
+
+
+## §333. 🔴 真源规格表第一张表就抓到两个真缺口 + 三处「判据自身的假绿」（2026-11-06）
+
+### 背景
+`WF-60` 的规格表在 `ougen_8` 上跑出 **97.1%（66/68）**，两条 `state_set` 规格判红。
+**先证明红的不是仪器**，再谈缺口。
+
+### 缺口一：`state_sets` 写进去的跨状态参数，在回落待机后被吃掉
+
+现象（实测逐秒采样，播 `touch_idle11`）：
+```
+t+1..6s  group=touch_idle11  ButtHeart1 = 1.58 → 3.17 → 4.62 → 6.25 → 8.15 → 10.37   ← 曲线在渐显
+         pins = {"ButtHeart1":12}（pin 已经写进去了）
+t+7s     group=touch_idle11  ButtHeart1 = 0        ← 回落瞬间归零
+t+8..14s group=idle          ButtHeart1 = 0        ← 一直 0
+t+15s    group=idle          ButtHeart1 = 12       ← 偶发一帧（相邻动作曲线造成），随即又 0
+计数器   __l2PinsSkipIdleCurve 每秒 +100~300 ⇒ pin **每帧都在被让路门跳过**
+```
+
+真源裁决（与产品注释里的设计意图**相反**）：
+```
+live2ddrag.lua:282-287  setParameterRevert: if revert > 0 then parameterToStart = revert/1000
+live2ddrag.lua:927-941  checkReset: 只有 parameterToStart 存在时才 setTargetValue(startValue)
+本行（40303724）revert = -1 ⇒ 永不回弹 ⇒ state_sets 写进去的值**必须保持**，
+直到另一次 state_sets 明确擦除（touch_idle24 → 0 就是为了擦它而存在的）。
+```
+
+产品侧成因：`stateApply` ④ 段的让路判据（`index.html:8825`，§312 把 `inAction` 从条件里去掉）——
+只要**当前组**的曲线驱动该参数就 `continue`；`idle` 曲线含 `ButtHeart1=0`
+⇒ 回落后 pin 被吃掉 ⇒ 用户看到「心形/唇印只在动作里出现、播完就没了」。
+
+⚠️ 这条**此前是「通过」的**：旧验收断言「回 idle 后归 0 ✅」，而那是产品的设计意图，
+不是真源的行为 ⇒ 典型的「探针与实现共享同一个错误理解」。
+
+### 缺口二的正确修法方向（尚未实施，留给负责前端的会话）
+用户原话「动作播的是有心形/唇印的动画，心形像是突然出现，很突兀」。
+真源的做法不是「让路」，而是**尊重行自己的 `smooth`**：
+```
+live2ddrag.lua:820-830  每帧 if |value-target| < 0.05 then setParameterValue(target)
+                               elseif smoothTime > 0 then setParameterValue(CustomSmoothValue(...))
+live2dextend.lua:156-164  CustomSmoothValue 是**纯线性**（无缓动）
+本行 smooth = 3000 ms ⇒ 0→12 用 3 s 平滑推完
+```
+⇒ 正确形态是「pin 作为目标值 + 按 `smooth` 线性推进」，既不会开局满值，也不会回落即消失。
+§312 的「让曲线跑渐显」在视觉上碰巧对，但它同时把**持久性**丢了。
+
+### 判据自身的三处假绿（本轮踩到的，已写进 WF-60）
+1. `sleep(smooth)` 读中间值 ⇒ 判成「开关没生效」的**假红**（实测 toggle 到 1.0 需 286 ms，不是 100 ms）。
+2. 用「收敛到期望值」当读时机 ⇒ 阴性对照（期望=现状）立刻返回、读到 tween 未起步的帧 ⇒ **假绿**。
+3. `readyState==='complete'` 当模型就绪 ⇒ `__l2Ticker` 还没挂，帧源闸 `src=none` ⇒ 把仪器没起来当成产品问题（**假红**）。
+
+### 顺带查清的两个读法错误（会影响任何读 `listener_data` 的人）
+```
+listener_data.type        = 订阅的**事件通道**（全库 {1:42, 2:11, 3:7}）
+change[i][0]              = **写入方式**（全库 {1:35, 2:71}；1=相对累加、2=绝对赋值）
+```
+把 `change[i][0]` 当事件通道，会得出「这些行永不触发」的错误结论（前端某处注释就是这么写的）。
+另有 `index.html:2614` 的 `tgt` 三元表达式：`param` 为空时会回退把**动作名**当参数名写
+（§295 已判定应为「跳过」，此处仍未改）——`no_param_write` 规格目前**判 PASS**，
+因为写一个 moc3 里不存在的参数会被 `paramExec` 丢弃，属于「无效果」而非「可见缺陷」。

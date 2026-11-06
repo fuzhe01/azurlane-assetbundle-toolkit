@@ -1,0 +1,6336 @@
+{
+ "_doc": [
+  "本文件由 eval_behavior_spec.py 生成：真源规格 → 产品入口 → 观测 → 判决。",
+  "PASS/FAIL 计入通过率；CONFOUNDED/ERROR 单列，不许静默算成通过。"
+ ],
+ "meta": {
+  "spec_file": "D:\\azurlane-assetbundle-toolkit\\docs\\spec\\behavior_spec.json",
+  "url": "http://127.0.0.1:8778/gallery_v2/index.html?ship=ougen_8",
+  "model": "ougen_8",
+  "ran_at": "2026-11-06T19:10:34",
+  "state_wait": "natural",
+  "fps": 43.1,
+  "idle_set": [
+   "idle6",
+   "idle11",
+   "idle7",
+   "idle13",
+   "idle9",
+   "idle12",
+   "idle10",
+   "idle",
+   "idle5",
+   "idle8",
+   "idle4",
+   "idle3",
+   "idle2"
+  ],
+  "elapsed_s": 106.6
+ },
+ "selftest": {
+  "ok": true,
+  "why": "观测通道有效：'idle' → 'touch_idle1'",
+  "observed": {
+   "before": "idle",
+   "after": "touch_idle1",
+   "play_ret": true,
+   "entered_idle": true
+  }
+ },
+ "negctl": [
+  {
+   "verdict": "FAIL",
+   "why": "观测 1.0000 ≠ 期望 0.0000（容差 0.02）",
+   "decisive": false,
+   "observed": {
+    "baseline": 0.0,
+    "after": 1.0,
+    "stable_s": 0.96,
+    "pre": [
+     {
+      "read": 0.0
+     }
+    ],
+    "toggle_ret": {
+     "ok": true,
+     "ret": true,
+     "before": 0,
+     "pin": 0
+    },
+    "direction": "on",
+    "want": 0.0
+   },
+   "id": "NEGCTL-CIRCLE",
+   "negctl_expect": "真源 target=1.0（点一下必须变）；这里故意要求「仍是 start_value=0.0」（即点了不动）"
+  },
+  {
+   "verdict": "FAIL",
+   "why": "currentGroup 'touch_idle3' ∉ 期望 ['touch_idle9']（触发前 'idle'）",
+   "decisive": true,
+   "observed": {
+    "baseline": "idle",
+    "after": "touch_idle3",
+    "fire": {
+     "ok": true,
+     "am": {
+      "action": "touch_idle3",
+      "type": 2,
+      "parameter": null
+     }
+    },
+    "gate": "{\"enable\":null,\"ignore\":null,\"blocked\":false,\"why\":\"allowed\"}",
+    "actionFor": "{\"action\":\"touch_idle3\",\"type\":2,\"parameter\":null,\"focus\":false,\"down\":false,\"action_list\":null,\"fallback_idle\":0}"
+   },
+   "id": "NEGCTL-ACTION",
+   "negctl_expect": "按「区名数字=动作组数字」轮转猜 'touch_idle9'；真源是 ['touch_idle3']"
+  },
+  {
+   "verdict": "FAIL",
+   "why": "观测 0.0000 ≠ 期望 6.0000（容差 0.02）",
+   "decisive": true,
+   "observed": {
+    "baseline": 0.0,
+    "after": 0.0,
+    "want": 6.0,
+    "play_ret": true,
+    "started_group": "touch_idle11",
+    "op_kind": "absolute"
+   },
+   "id": "NEGCTL-STATESET",
+   "negctl_expect": "真源写 12.0，这里故意要求 6.0（真值/空转值/待机曲线值三者都不等）"
+  }
+ ],
+ "summary": {
+  "total": 70,
+  "judged": 68,
+  "pass": 66,
+  "fail": 2,
+  "confounded": 2,
+  "error": 0,
+  "pass_rate": 97.1,
+  "by_type": {
+   "circle_toggle": {
+    "PASS": 24,
+    "FAIL": 0,
+    "CONFOUNDED": 0,
+    "ERROR": 0,
+    "SKIP": 0
+   },
+   "costume_map": {
+    "PASS": 12,
+    "FAIL": 0,
+    "CONFOUNDED": 0,
+    "ERROR": 0,
+    "SKIP": 0
+   },
+   "action_trigger": {
+    "PASS": 28,
+    "FAIL": 0,
+    "CONFOUNDED": 0,
+    "ERROR": 0,
+    "SKIP": 0
+   },
+   "state_set": {
+    "PASS": 0,
+    "FAIL": 2,
+    "CONFOUNDED": 2,
+    "ERROR": 0,
+    "SKIP": 0
+   },
+   "no_param_write": {
+    "PASS": 2,
+    "FAIL": 0,
+    "CONFOUNDED": 0,
+    "ERROR": 0,
+    "SKIP": 0
+   }
+  }
+ },
+ "results": [
+  {
+   "verdict": "PASS",
+   "why": "观测 1.0000 == 期望，且基线 0.0000 ≠ 期望 ⇒ 变化只能来自 pin",
+   "decisive": true,
+   "observed": {
+    "baseline": 0.0,
+    "after": 1.0,
+    "stable_s": 0.98,
+    "pre": [
+     {
+      "toggle": {
+       "ok": true,
+       "ret": true,
+       "before": 1,
+       "pin": 1
+      }
+     },
+     {
+      "after": 0.00912750605493784,
+      "settled_s": 0.48
+     }
+    ],
+    "toggle_ret": {
+     "ok": true,
+     "ret": true,
+     "before": 0,
+     "pin": 0
+    },
+    "direction": "on",
+    "want": 1.0
+   },
+   "id": "B-CIRCLE-ON-001",
+   "type": "circle_toggle",
+   "kind_label": "circle 型开关（type=2 + circle）",
+   "source_row_id": 40303703,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 84830,
+     "why": "action_trigger={circle:true,target:1,type:2}",
+     "quote": "\"40303703\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 437,
+     "why": "circle: 目标值==当前值 ⇒ 改回 start_value（**toggle 语义**）",
+     "quote": "if (slot0.actionTrigger.circle ~= nil and true or false) and slot7 and slot7 == slot0.parameterTargetValue then"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 499,
+     "why": "事件应用：target 非空 ⇒ setTargetValue（+target_focus 时瞬时 setParameterValue）",
+     "quote": "if slot7 then"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 573,
+     "why": "setTargetValue 定义（写目标值）",
+     "quote": "slot0.setTargetValue = function(slot0, slot1)"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 907,
+     "why": "目标值经 range/range_abs 钳制后才写入",
+     "quote": "slot0.fixParameterTargetValue = function(slot0, slot1, slot2, slot3, slot4)"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "prefab 就是模型目录名",
+     "quote": "\"403037\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "kind": "const",
+    "range": [
+     0.0,
+     0.0
+    ],
+    "const_value": 0.0,
+    "driving_groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7"
+    ],
+    "explains": false,
+    "idle_groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle3",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7",
+     "idle8",
+     "idle9"
+    ],
+    "note": "点一下 ⇒ Stock1 必须变成 target=1.0（真源 toggle：不等才改）"
+   },
+   "expect": {
+    "param": "Stock1",
+    "value": 1.0,
+    "tolerance": 0.02
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "观测 0.0000 == 期望，且基线 1.0000 ≠ 期望 ⇒ 变化只能来自 pin",
+   "decisive": true,
+   "observed": {
+    "baseline": 1.0,
+    "after": 0.0,
+    "stable_s": 0.94,
+    "pre": [
+     {
+      "read": 1.0
+     }
+    ],
+    "toggle_ret": {
+     "ok": true,
+     "ret": true,
+     "before": 1,
+     "pin": 1
+    },
+    "direction": "off",
+    "want": 0.0
+   },
+   "id": "B-CIRCLE-OFF-002",
+   "type": "circle_toggle",
+   "kind_label": "circle 型开关（type=2 + circle）",
+   "source_row_id": 40303703,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 84830,
+     "why": "action_trigger={circle:true,target:1,type:2}",
+     "quote": "\"40303703\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 437,
+     "why": "circle: 目标值==当前值 ⇒ 改回 start_value（**toggle 语义**）",
+     "quote": "if (slot0.actionTrigger.circle ~= nil and true or false) and slot7 and slot7 == slot0.parameterTargetValue then"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 499,
+     "why": "事件应用：target 非空 ⇒ setTargetValue（+target_focus 时瞬时 setParameterValue）",
+     "quote": "if slot7 then"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 573,
+     "why": "setTargetValue 定义（写目标值）",
+     "quote": "slot0.setTargetValue = function(slot0, slot1)"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 907,
+     "why": "目标值经 range/range_abs 钳制后才写入",
+     "quote": "slot0.fixParameterTargetValue = function(slot0, slot1, slot2, slot3, slot4)"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "prefab 就是模型目录名",
+     "quote": "\"403037\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "kind": "const",
+    "range": [
+     0.0,
+     0.0
+    ],
+    "const_value": 0.0,
+    "driving_groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7"
+    ],
+    "explains": true,
+    "idle_groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle3",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7",
+     "idle8",
+     "idle9"
+    ],
+    "note": "再点一下 ⇒ Stock1 必须回到 start_value=0.0"
+   },
+   "expect": {
+    "param": "Stock1",
+    "value": 0.0,
+    "tolerance": 0.02
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "区 'touchdrag15' → 参数 'Stock1'（表里 1 条同 trigger 条目，含目标参数）",
+   "decisive": true,
+   "observed": {
+    "want": {
+     "trigger": "touchdrag15",
+     "id": "Stock1"
+    },
+    "got": [
+     "Stock1"
+    ]
+   },
+   "id": "B-CMAP-003",
+   "type": "costume_map",
+   "kind_label": "circle 区名→参数名 映射",
+   "source_row_id": 40303703,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 84830,
+     "why": "action_trigger={circle:true,target:1,type:2}",
+     "quote": "\"40303703\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "kind": "none",
+    "explains": false,
+    "note": "结构断言：不加区分力分析（不涉及数值曲线）"
+   },
+   "expect": {
+    "trigger": "touchdrag15",
+    "id": "Stock1"
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "观测 1.0000 == 期望，且基线 0.0000 ≠ 期望 ⇒ 变化只能来自 pin",
+   "decisive": true,
+   "observed": {
+    "baseline": 0.0,
+    "after": 1.0,
+    "stable_s": 0.95,
+    "pre": [
+     {
+      "read": 0.0
+     }
+    ],
+    "toggle_ret": {
+     "ok": true,
+     "ret": true,
+     "before": 0,
+     "pin": 0
+    },
+    "direction": "on",
+    "want": 1.0
+   },
+   "id": "B-CIRCLE-ON-004",
+   "type": "circle_toggle",
+   "kind_label": "circle 型开关（type=2 + circle）",
+   "source_row_id": 40303704,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 84873,
+     "why": "action_trigger={circle:true,target:1,type:2}",
+     "quote": "\"40303704\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 437,
+     "why": "circle: 目标值==当前值 ⇒ 改回 start_value（**toggle 语义**）",
+     "quote": "if (slot0.actionTrigger.circle ~= nil and true or false) and slot7 and slot7 == slot0.parameterTargetValue then"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 499,
+     "why": "事件应用：target 非空 ⇒ setTargetValue（+target_focus 时瞬时 setParameterValue）",
+     "quote": "if slot7 then"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 573,
+     "why": "setTargetValue 定义（写目标值）",
+     "quote": "slot0.setTargetValue = function(slot0, slot1)"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 907,
+     "why": "目标值经 range/range_abs 钳制后才写入",
+     "quote": "slot0.fixParameterTargetValue = function(slot0, slot1, slot2, slot3, slot4)"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "prefab 就是模型目录名",
+     "quote": "\"403037\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "kind": "const",
+    "range": [
+     0.0,
+     0.0
+    ],
+    "const_value": 0.0,
+    "driving_groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7"
+    ],
+    "explains": false,
+    "idle_groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle3",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7",
+     "idle8",
+     "idle9"
+    ],
+    "note": "点一下 ⇒ Stock2 必须变成 target=1.0（真源 toggle：不等才改）"
+   },
+   "expect": {
+    "param": "Stock2",
+    "value": 1.0,
+    "tolerance": 0.02
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "观测 0.0000 == 期望，且基线 1.0000 ≠ 期望 ⇒ 变化只能来自 pin",
+   "decisive": true,
+   "observed": {
+    "baseline": 1.0,
+    "after": 0.0,
+    "stable_s": 0.94,
+    "pre": [
+     {
+      "read": 1.0
+     }
+    ],
+    "toggle_ret": {
+     "ok": true,
+     "ret": true,
+     "before": 1,
+     "pin": 1
+    },
+    "direction": "off",
+    "want": 0.0
+   },
+   "id": "B-CIRCLE-OFF-005",
+   "type": "circle_toggle",
+   "kind_label": "circle 型开关（type=2 + circle）",
+   "source_row_id": 40303704,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 84873,
+     "why": "action_trigger={circle:true,target:1,type:2}",
+     "quote": "\"40303704\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 437,
+     "why": "circle: 目标值==当前值 ⇒ 改回 start_value（**toggle 语义**）",
+     "quote": "if (slot0.actionTrigger.circle ~= nil and true or false) and slot7 and slot7 == slot0.parameterTargetValue then"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 499,
+     "why": "事件应用：target 非空 ⇒ setTargetValue（+target_focus 时瞬时 setParameterValue）",
+     "quote": "if slot7 then"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 573,
+     "why": "setTargetValue 定义（写目标值）",
+     "quote": "slot0.setTargetValue = function(slot0, slot1)"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 907,
+     "why": "目标值经 range/range_abs 钳制后才写入",
+     "quote": "slot0.fixParameterTargetValue = function(slot0, slot1, slot2, slot3, slot4)"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "prefab 就是模型目录名",
+     "quote": "\"403037\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "kind": "const",
+    "range": [
+     0.0,
+     0.0
+    ],
+    "const_value": 0.0,
+    "driving_groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7"
+    ],
+    "explains": true,
+    "idle_groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle3",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7",
+     "idle8",
+     "idle9"
+    ],
+    "note": "再点一下 ⇒ Stock2 必须回到 start_value=0.0"
+   },
+   "expect": {
+    "param": "Stock2",
+    "value": 0.0,
+    "tolerance": 0.02
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "区 'touchdrag16' → 参数 'Stock2'（表里 1 条同 trigger 条目，含目标参数）",
+   "decisive": true,
+   "observed": {
+    "want": {
+     "trigger": "touchdrag16",
+     "id": "Stock2"
+    },
+    "got": [
+     "Stock2"
+    ]
+   },
+   "id": "B-CMAP-006",
+   "type": "costume_map",
+   "kind_label": "circle 区名→参数名 映射",
+   "source_row_id": 40303704,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 84873,
+     "why": "action_trigger={circle:true,target:1,type:2}",
+     "quote": "\"40303704\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "kind": "none",
+    "explains": false,
+    "note": "结构断言：不加区分力分析（不涉及数值曲线）"
+   },
+   "expect": {
+    "trigger": "touchdrag16",
+    "id": "Stock2"
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "观测 1.0000 == 期望，且基线 0.0000 ≠ 期望 ⇒ 变化只能来自 pin",
+   "decisive": true,
+   "observed": {
+    "baseline": 0.0,
+    "after": 1.0,
+    "stable_s": 0.95,
+    "pre": [
+     {
+      "read": 0.0
+     }
+    ],
+    "toggle_ret": {
+     "ok": true,
+     "ret": true,
+     "before": 0,
+     "pin": 0
+    },
+    "direction": "on",
+    "want": 1.0
+   },
+   "id": "B-CIRCLE-ON-007",
+   "type": "circle_toggle",
+   "kind_label": "circle 型开关（type=2 + circle）",
+   "source_row_id": 40303705,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 84916,
+     "why": "action_trigger={circle:true,target:1,type:2}",
+     "quote": "\"40303705\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 437,
+     "why": "circle: 目标值==当前值 ⇒ 改回 start_value（**toggle 语义**）",
+     "quote": "if (slot0.actionTrigger.circle ~= nil and true or false) and slot7 and slot7 == slot0.parameterTargetValue then"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 499,
+     "why": "事件应用：target 非空 ⇒ setTargetValue（+target_focus 时瞬时 setParameterValue）",
+     "quote": "if slot7 then"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 573,
+     "why": "setTargetValue 定义（写目标值）",
+     "quote": "slot0.setTargetValue = function(slot0, slot1)"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 907,
+     "why": "目标值经 range/range_abs 钳制后才写入",
+     "quote": "slot0.fixParameterTargetValue = function(slot0, slot1, slot2, slot3, slot4)"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "prefab 就是模型目录名",
+     "quote": "\"403037\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "kind": "const",
+    "range": [
+     0.0,
+     0.0
+    ],
+    "const_value": 0.0,
+    "driving_groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7"
+    ],
+    "explains": false,
+    "idle_groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle3",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7",
+     "idle8",
+     "idle9"
+    ],
+    "note": "点一下 ⇒ ShoseOff 必须变成 target=1.0（真源 toggle：不等才改）"
+   },
+   "expect": {
+    "param": "ShoseOff",
+    "value": 1.0,
+    "tolerance": 0.02
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "观测 0.0000 == 期望，且基线 1.0000 ≠ 期望 ⇒ 变化只能来自 pin",
+   "decisive": true,
+   "observed": {
+    "baseline": 1.0,
+    "after": 0.0,
+    "stable_s": 1.02,
+    "pre": [
+     {
+      "read": 1.0
+     }
+    ],
+    "toggle_ret": {
+     "ok": true,
+     "ret": true,
+     "before": 1,
+     "pin": 1
+    },
+    "direction": "off",
+    "want": 0.0
+   },
+   "id": "B-CIRCLE-OFF-008",
+   "type": "circle_toggle",
+   "kind_label": "circle 型开关（type=2 + circle）",
+   "source_row_id": 40303705,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 84916,
+     "why": "action_trigger={circle:true,target:1,type:2}",
+     "quote": "\"40303705\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 437,
+     "why": "circle: 目标值==当前值 ⇒ 改回 start_value（**toggle 语义**）",
+     "quote": "if (slot0.actionTrigger.circle ~= nil and true or false) and slot7 and slot7 == slot0.parameterTargetValue then"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 499,
+     "why": "事件应用：target 非空 ⇒ setTargetValue（+target_focus 时瞬时 setParameterValue）",
+     "quote": "if slot7 then"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 573,
+     "why": "setTargetValue 定义（写目标值）",
+     "quote": "slot0.setTargetValue = function(slot0, slot1)"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 907,
+     "why": "目标值经 range/range_abs 钳制后才写入",
+     "quote": "slot0.fixParameterTargetValue = function(slot0, slot1, slot2, slot3, slot4)"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "prefab 就是模型目录名",
+     "quote": "\"403037\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "kind": "const",
+    "range": [
+     0.0,
+     0.0
+    ],
+    "const_value": 0.0,
+    "driving_groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7"
+    ],
+    "explains": true,
+    "idle_groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle3",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7",
+     "idle8",
+     "idle9"
+    ],
+    "note": "再点一下 ⇒ ShoseOff 必须回到 start_value=0.0"
+   },
+   "expect": {
+    "param": "ShoseOff",
+    "value": 0.0,
+    "tolerance": 0.02
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "区 'touchdrag17' → 参数 'ShoseOff'（表里 1 条同 trigger 条目，含目标参数）",
+   "decisive": true,
+   "observed": {
+    "want": {
+     "trigger": "touchdrag17",
+     "id": "ShoseOff"
+    },
+    "got": [
+     "ShoseOff"
+    ]
+   },
+   "id": "B-CMAP-009",
+   "type": "costume_map",
+   "kind_label": "circle 区名→参数名 映射",
+   "source_row_id": 40303705,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 84916,
+     "why": "action_trigger={circle:true,target:1,type:2}",
+     "quote": "\"40303705\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "kind": "none",
+    "explains": false,
+    "note": "结构断言：不加区分力分析（不涉及数值曲线）"
+   },
+   "expect": {
+    "trigger": "touchdrag17",
+    "id": "ShoseOff"
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "观测 1.0000 == 期望，且基线 0.0000 ≠ 期望 ⇒ 变化只能来自 pin",
+   "decisive": true,
+   "observed": {
+    "baseline": 0.0,
+    "after": 1.0,
+    "stable_s": 0.98,
+    "pre": [
+     {
+      "read": 0.0
+     }
+    ],
+    "toggle_ret": {
+     "ok": true,
+     "ret": true,
+     "before": 0,
+     "pin": 0
+    },
+    "direction": "on",
+    "want": 1.0
+   },
+   "id": "B-CIRCLE-ON-010",
+   "type": "circle_toggle",
+   "kind_label": "circle 型开关（type=2 + circle）",
+   "source_row_id": 40303706,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 84959,
+     "why": "action_trigger={circle:true,target:1,type:2}",
+     "quote": "\"40303706\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 437,
+     "why": "circle: 目标值==当前值 ⇒ 改回 start_value（**toggle 语义**）",
+     "quote": "if (slot0.actionTrigger.circle ~= nil and true or false) and slot7 and slot7 == slot0.parameterTargetValue then"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 499,
+     "why": "事件应用：target 非空 ⇒ setTargetValue（+target_focus 时瞬时 setParameterValue）",
+     "quote": "if slot7 then"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 573,
+     "why": "setTargetValue 定义（写目标值）",
+     "quote": "slot0.setTargetValue = function(slot0, slot1)"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 907,
+     "why": "目标值经 range/range_abs 钳制后才写入",
+     "quote": "slot0.fixParameterTargetValue = function(slot0, slot1, slot2, slot3, slot4)"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "prefab 就是模型目录名",
+     "quote": "\"403037\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "kind": "const",
+    "range": [
+     0.0,
+     0.0
+    ],
+    "const_value": 0.0,
+    "driving_groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7"
+    ],
+    "explains": false,
+    "idle_groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle3",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7",
+     "idle8",
+     "idle9"
+    ],
+    "note": "点一下 ⇒ Cloth1 必须变成 target=1.0（真源 toggle：不等才改）"
+   },
+   "expect": {
+    "param": "Cloth1",
+    "value": 1.0,
+    "tolerance": 0.02
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "观测 0.0000 == 期望，且基线 1.0000 ≠ 期望 ⇒ 变化只能来自 pin",
+   "decisive": true,
+   "observed": {
+    "baseline": 1.0,
+    "after": 0.0,
+    "stable_s": 0.94,
+    "pre": [
+     {
+      "read": 1.0
+     }
+    ],
+    "toggle_ret": {
+     "ok": true,
+     "ret": true,
+     "before": 1,
+     "pin": 1
+    },
+    "direction": "off",
+    "want": 0.0
+   },
+   "id": "B-CIRCLE-OFF-011",
+   "type": "circle_toggle",
+   "kind_label": "circle 型开关（type=2 + circle）",
+   "source_row_id": 40303706,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 84959,
+     "why": "action_trigger={circle:true,target:1,type:2}",
+     "quote": "\"40303706\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 437,
+     "why": "circle: 目标值==当前值 ⇒ 改回 start_value（**toggle 语义**）",
+     "quote": "if (slot0.actionTrigger.circle ~= nil and true or false) and slot7 and slot7 == slot0.parameterTargetValue then"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 499,
+     "why": "事件应用：target 非空 ⇒ setTargetValue（+target_focus 时瞬时 setParameterValue）",
+     "quote": "if slot7 then"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 573,
+     "why": "setTargetValue 定义（写目标值）",
+     "quote": "slot0.setTargetValue = function(slot0, slot1)"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 907,
+     "why": "目标值经 range/range_abs 钳制后才写入",
+     "quote": "slot0.fixParameterTargetValue = function(slot0, slot1, slot2, slot3, slot4)"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "prefab 就是模型目录名",
+     "quote": "\"403037\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "kind": "const",
+    "range": [
+     0.0,
+     0.0
+    ],
+    "const_value": 0.0,
+    "driving_groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7"
+    ],
+    "explains": true,
+    "idle_groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle3",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7",
+     "idle8",
+     "idle9"
+    ],
+    "note": "再点一下 ⇒ Cloth1 必须回到 start_value=0.0"
+   },
+   "expect": {
+    "param": "Cloth1",
+    "value": 0.0,
+    "tolerance": 0.02
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "区 'touchdrag12' → 参数 'Cloth1'（表里 1 条同 trigger 条目，含目标参数）",
+   "decisive": true,
+   "observed": {
+    "want": {
+     "trigger": "touchdrag12",
+     "id": "Cloth1"
+    },
+    "got": [
+     "Cloth1"
+    ]
+   },
+   "id": "B-CMAP-012",
+   "type": "costume_map",
+   "kind_label": "circle 区名→参数名 映射",
+   "source_row_id": 40303706,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 84959,
+     "why": "action_trigger={circle:true,target:1,type:2}",
+     "quote": "\"40303706\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "kind": "none",
+    "explains": false,
+    "note": "结构断言：不加区分力分析（不涉及数值曲线）"
+   },
+   "expect": {
+    "trigger": "touchdrag12",
+    "id": "Cloth1"
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "观测 1.0000 == 期望，且基线 0.0000 ≠ 期望 ⇒ 变化只能来自 pin",
+   "decisive": true,
+   "observed": {
+    "baseline": 0.0,
+    "after": 1.0,
+    "stable_s": 0.93,
+    "pre": [
+     {
+      "read": 0.0
+     }
+    ],
+    "toggle_ret": {
+     "ok": true,
+     "ret": true,
+     "before": 0,
+     "pin": 0
+    },
+    "direction": "on",
+    "want": 1.0
+   },
+   "id": "B-CIRCLE-ON-013",
+   "type": "circle_toggle",
+   "kind_label": "circle 型开关（type=2 + circle）",
+   "source_row_id": 40303707,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 85002,
+     "why": "action_trigger={circle:true,target:1,type:2}",
+     "quote": "\"40303707\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 437,
+     "why": "circle: 目标值==当前值 ⇒ 改回 start_value（**toggle 语义**）",
+     "quote": "if (slot0.actionTrigger.circle ~= nil and true or false) and slot7 and slot7 == slot0.parameterTargetValue then"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 499,
+     "why": "事件应用：target 非空 ⇒ setTargetValue（+target_focus 时瞬时 setParameterValue）",
+     "quote": "if slot7 then"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 573,
+     "why": "setTargetValue 定义（写目标值）",
+     "quote": "slot0.setTargetValue = function(slot0, slot1)"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 907,
+     "why": "目标值经 range/range_abs 钳制后才写入",
+     "quote": "slot0.fixParameterTargetValue = function(slot0, slot1, slot2, slot3, slot4)"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "prefab 就是模型目录名",
+     "quote": "\"403037\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "kind": "const",
+    "range": [
+     0.0,
+     0.0
+    ],
+    "const_value": 0.0,
+    "driving_groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7"
+    ],
+    "explains": false,
+    "idle_groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle3",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7",
+     "idle8",
+     "idle9"
+    ],
+    "note": "点一下 ⇒ Cloth2 必须变成 target=1.0（真源 toggle：不等才改）"
+   },
+   "expect": {
+    "param": "Cloth2",
+    "value": 1.0,
+    "tolerance": 0.02
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "观测 0.0000 == 期望，且基线 1.0000 ≠ 期望 ⇒ 变化只能来自 pin",
+   "decisive": true,
+   "observed": {
+    "baseline": 1.0,
+    "after": 0.0,
+    "stable_s": 0.99,
+    "pre": [
+     {
+      "read": 1.0
+     }
+    ],
+    "toggle_ret": {
+     "ok": true,
+     "ret": true,
+     "before": 1,
+     "pin": 1
+    },
+    "direction": "off",
+    "want": 0.0
+   },
+   "id": "B-CIRCLE-OFF-014",
+   "type": "circle_toggle",
+   "kind_label": "circle 型开关（type=2 + circle）",
+   "source_row_id": 40303707,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 85002,
+     "why": "action_trigger={circle:true,target:1,type:2}",
+     "quote": "\"40303707\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 437,
+     "why": "circle: 目标值==当前值 ⇒ 改回 start_value（**toggle 语义**）",
+     "quote": "if (slot0.actionTrigger.circle ~= nil and true or false) and slot7 and slot7 == slot0.parameterTargetValue then"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 499,
+     "why": "事件应用：target 非空 ⇒ setTargetValue（+target_focus 时瞬时 setParameterValue）",
+     "quote": "if slot7 then"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 573,
+     "why": "setTargetValue 定义（写目标值）",
+     "quote": "slot0.setTargetValue = function(slot0, slot1)"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 907,
+     "why": "目标值经 range/range_abs 钳制后才写入",
+     "quote": "slot0.fixParameterTargetValue = function(slot0, slot1, slot2, slot3, slot4)"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "prefab 就是模型目录名",
+     "quote": "\"403037\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "kind": "const",
+    "range": [
+     0.0,
+     0.0
+    ],
+    "const_value": 0.0,
+    "driving_groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7"
+    ],
+    "explains": true,
+    "idle_groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle3",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7",
+     "idle8",
+     "idle9"
+    ],
+    "note": "再点一下 ⇒ Cloth2 必须回到 start_value=0.0"
+   },
+   "expect": {
+    "param": "Cloth2",
+    "value": 0.0,
+    "tolerance": 0.02
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "区 'touchdrag13' → 参数 'Cloth2'（表里 1 条同 trigger 条目，含目标参数）",
+   "decisive": true,
+   "observed": {
+    "want": {
+     "trigger": "touchdrag13",
+     "id": "Cloth2"
+    },
+    "got": [
+     "Cloth2"
+    ]
+   },
+   "id": "B-CMAP-015",
+   "type": "costume_map",
+   "kind_label": "circle 区名→参数名 映射",
+   "source_row_id": 40303707,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 85002,
+     "why": "action_trigger={circle:true,target:1,type:2}",
+     "quote": "\"40303707\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "kind": "none",
+    "explains": false,
+    "note": "结构断言：不加区分力分析（不涉及数值曲线）"
+   },
+   "expect": {
+    "trigger": "touchdrag13",
+    "id": "Cloth2"
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "观测 1.0000 == 期望，且基线 0.0000 ≠ 期望 ⇒ 变化只能来自 pin",
+   "decisive": true,
+   "observed": {
+    "baseline": 0.0,
+    "after": 1.0,
+    "stable_s": 0.95,
+    "pre": [
+     {
+      "read": 0.0
+     }
+    ],
+    "toggle_ret": {
+     "ok": true,
+     "ret": true,
+     "before": 0,
+     "pin": 0
+    },
+    "direction": "on",
+    "want": 1.0
+   },
+   "id": "B-CIRCLE-ON-016",
+   "type": "circle_toggle",
+   "kind_label": "circle 型开关（type=2 + circle）",
+   "source_row_id": 40303708,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 85045,
+     "why": "action_trigger={circle:true,target:1,type:2}",
+     "quote": "\"40303708\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 437,
+     "why": "circle: 目标值==当前值 ⇒ 改回 start_value（**toggle 语义**）",
+     "quote": "if (slot0.actionTrigger.circle ~= nil and true or false) and slot7 and slot7 == slot0.parameterTargetValue then"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 499,
+     "why": "事件应用：target 非空 ⇒ setTargetValue（+target_focus 时瞬时 setParameterValue）",
+     "quote": "if slot7 then"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 573,
+     "why": "setTargetValue 定义（写目标值）",
+     "quote": "slot0.setTargetValue = function(slot0, slot1)"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 907,
+     "why": "目标值经 range/range_abs 钳制后才写入",
+     "quote": "slot0.fixParameterTargetValue = function(slot0, slot1, slot2, slot3, slot4)"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "prefab 就是模型目录名",
+     "quote": "\"403037\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "kind": "const",
+    "range": [
+     0.0,
+     0.0
+    ],
+    "const_value": 0.0,
+    "driving_groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7"
+    ],
+    "explains": false,
+    "idle_groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle3",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7",
+     "idle8",
+     "idle9"
+    ],
+    "note": "点一下 ⇒ Cloth3 必须变成 target=1.0（真源 toggle：不等才改）"
+   },
+   "expect": {
+    "param": "Cloth3",
+    "value": 1.0,
+    "tolerance": 0.02
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "观测 0.0000 == 期望，且基线 1.0000 ≠ 期望 ⇒ 变化只能来自 pin",
+   "decisive": true,
+   "observed": {
+    "baseline": 1.0,
+    "after": 0.0,
+    "stable_s": 0.95,
+    "pre": [
+     {
+      "read": 1.0
+     }
+    ],
+    "toggle_ret": {
+     "ok": true,
+     "ret": true,
+     "before": 1,
+     "pin": 1
+    },
+    "direction": "off",
+    "want": 0.0
+   },
+   "id": "B-CIRCLE-OFF-017",
+   "type": "circle_toggle",
+   "kind_label": "circle 型开关（type=2 + circle）",
+   "source_row_id": 40303708,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 85045,
+     "why": "action_trigger={circle:true,target:1,type:2}",
+     "quote": "\"40303708\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 437,
+     "why": "circle: 目标值==当前值 ⇒ 改回 start_value（**toggle 语义**）",
+     "quote": "if (slot0.actionTrigger.circle ~= nil and true or false) and slot7 and slot7 == slot0.parameterTargetValue then"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 499,
+     "why": "事件应用：target 非空 ⇒ setTargetValue（+target_focus 时瞬时 setParameterValue）",
+     "quote": "if slot7 then"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 573,
+     "why": "setTargetValue 定义（写目标值）",
+     "quote": "slot0.setTargetValue = function(slot0, slot1)"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 907,
+     "why": "目标值经 range/range_abs 钳制后才写入",
+     "quote": "slot0.fixParameterTargetValue = function(slot0, slot1, slot2, slot3, slot4)"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "prefab 就是模型目录名",
+     "quote": "\"403037\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "kind": "const",
+    "range": [
+     0.0,
+     0.0
+    ],
+    "const_value": 0.0,
+    "driving_groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7"
+    ],
+    "explains": true,
+    "idle_groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle3",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7",
+     "idle8",
+     "idle9"
+    ],
+    "note": "再点一下 ⇒ Cloth3 必须回到 start_value=0.0"
+   },
+   "expect": {
+    "param": "Cloth3",
+    "value": 0.0,
+    "tolerance": 0.02
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "区 'touchdrag14' → 参数 'Cloth3'（表里 1 条同 trigger 条目，含目标参数）",
+   "decisive": true,
+   "observed": {
+    "want": {
+     "trigger": "touchdrag14",
+     "id": "Cloth3"
+    },
+    "got": [
+     "Cloth3"
+    ]
+   },
+   "id": "B-CMAP-018",
+   "type": "costume_map",
+   "kind_label": "circle 区名→参数名 映射",
+   "source_row_id": 40303708,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 85045,
+     "why": "action_trigger={circle:true,target:1,type:2}",
+     "quote": "\"40303708\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "kind": "none",
+    "explains": false,
+    "note": "结构断言：不加区分力分析（不涉及数值曲线）"
+   },
+   "expect": {
+    "trigger": "touchdrag14",
+    "id": "Cloth3"
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "观测 1.0000 == 期望，且基线 0.0000 ≠ 期望 ⇒ 变化只能来自 pin",
+   "decisive": true,
+   "observed": {
+    "baseline": 0.0,
+    "after": 1.0,
+    "stable_s": 0.95,
+    "pre": [
+     {
+      "read": 0.0
+     }
+    ],
+    "toggle_ret": {
+     "ok": true,
+     "ret": true,
+     "before": 0,
+     "pin": 0
+    },
+    "direction": "on",
+    "want": 1.0
+   },
+   "id": "B-CIRCLE-ON-019",
+   "type": "circle_toggle",
+   "kind_label": "circle 型开关（type=2 + circle）",
+   "source_row_id": 40303709,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 85088,
+     "why": "action_trigger={circle:true,target:1,type:2}",
+     "quote": "\"40303709\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 437,
+     "why": "circle: 目标值==当前值 ⇒ 改回 start_value（**toggle 语义**）",
+     "quote": "if (slot0.actionTrigger.circle ~= nil and true or false) and slot7 and slot7 == slot0.parameterTargetValue then"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 499,
+     "why": "事件应用：target 非空 ⇒ setTargetValue（+target_focus 时瞬时 setParameterValue）",
+     "quote": "if slot7 then"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 573,
+     "why": "setTargetValue 定义（写目标值）",
+     "quote": "slot0.setTargetValue = function(slot0, slot1)"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 907,
+     "why": "目标值经 range/range_abs 钳制后才写入",
+     "quote": "slot0.fixParameterTargetValue = function(slot0, slot1, slot2, slot3, slot4)"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "prefab 就是模型目录名",
+     "quote": "\"403037\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "kind": "const",
+    "range": [
+     0.0,
+     0.0
+    ],
+    "const_value": 0.0,
+    "driving_groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7"
+    ],
+    "explains": false,
+    "idle_groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle3",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7",
+     "idle8",
+     "idle9"
+    ],
+    "note": "点一下 ⇒ BondEyes 必须变成 target=1.0（真源 toggle：不等才改）"
+   },
+   "expect": {
+    "param": "BondEyes",
+    "value": 1.0,
+    "tolerance": 0.02
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "观测 0.0000 == 期望，且基线 1.0000 ≠ 期望 ⇒ 变化只能来自 pin",
+   "decisive": true,
+   "observed": {
+    "baseline": 1.0,
+    "after": 0.0,
+    "stable_s": 1.02,
+    "pre": [
+     {
+      "read": 1.0
+     }
+    ],
+    "toggle_ret": {
+     "ok": true,
+     "ret": true,
+     "before": 1,
+     "pin": 1
+    },
+    "direction": "off",
+    "want": 0.0
+   },
+   "id": "B-CIRCLE-OFF-020",
+   "type": "circle_toggle",
+   "kind_label": "circle 型开关（type=2 + circle）",
+   "source_row_id": 40303709,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 85088,
+     "why": "action_trigger={circle:true,target:1,type:2}",
+     "quote": "\"40303709\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 437,
+     "why": "circle: 目标值==当前值 ⇒ 改回 start_value（**toggle 语义**）",
+     "quote": "if (slot0.actionTrigger.circle ~= nil and true or false) and slot7 and slot7 == slot0.parameterTargetValue then"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 499,
+     "why": "事件应用：target 非空 ⇒ setTargetValue（+target_focus 时瞬时 setParameterValue）",
+     "quote": "if slot7 then"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 573,
+     "why": "setTargetValue 定义（写目标值）",
+     "quote": "slot0.setTargetValue = function(slot0, slot1)"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 907,
+     "why": "目标值经 range/range_abs 钳制后才写入",
+     "quote": "slot0.fixParameterTargetValue = function(slot0, slot1, slot2, slot3, slot4)"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "prefab 就是模型目录名",
+     "quote": "\"403037\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "kind": "const",
+    "range": [
+     0.0,
+     0.0
+    ],
+    "const_value": 0.0,
+    "driving_groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7"
+    ],
+    "explains": true,
+    "idle_groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle3",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7",
+     "idle8",
+     "idle9"
+    ],
+    "note": "再点一下 ⇒ BondEyes 必须回到 start_value=0.0"
+   },
+   "expect": {
+    "param": "BondEyes",
+    "value": 0.0,
+    "tolerance": 0.02
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "区 'touchdrag1' → 参数 'BondEyes'（表里 1 条同 trigger 条目，含目标参数）",
+   "decisive": true,
+   "observed": {
+    "want": {
+     "trigger": "touchdrag1",
+     "id": "BondEyes"
+    },
+    "got": [
+     "BondEyes"
+    ]
+   },
+   "id": "B-CMAP-021",
+   "type": "costume_map",
+   "kind_label": "circle 区名→参数名 映射",
+   "source_row_id": 40303709,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 85088,
+     "why": "action_trigger={circle:true,target:1,type:2}",
+     "quote": "\"40303709\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "kind": "none",
+    "explains": false,
+    "note": "结构断言：不加区分力分析（不涉及数值曲线）"
+   },
+   "expect": {
+    "trigger": "touchdrag1",
+    "id": "BondEyes"
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "观测 1.0000 == 期望，且基线 0.0000 ≠ 期望 ⇒ 变化只能来自 pin",
+   "decisive": true,
+   "observed": {
+    "baseline": 0.0,
+    "after": 1.0,
+    "stable_s": 0.96,
+    "pre": [
+     {
+      "read": 0.0
+     }
+    ],
+    "toggle_ret": {
+     "ok": true,
+     "ret": true,
+     "before": 0,
+     "pin": 0
+    },
+    "direction": "on",
+    "want": 1.0
+   },
+   "id": "B-CIRCLE-ON-022",
+   "type": "circle_toggle",
+   "kind_label": "circle 型开关（type=2 + circle）",
+   "source_row_id": 40303710,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 85131,
+     "why": "action_trigger={circle:true,target:1,type:2}",
+     "quote": "\"40303710\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 437,
+     "why": "circle: 目标值==当前值 ⇒ 改回 start_value（**toggle 语义**）",
+     "quote": "if (slot0.actionTrigger.circle ~= nil and true or false) and slot7 and slot7 == slot0.parameterTargetValue then"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 499,
+     "why": "事件应用：target 非空 ⇒ setTargetValue（+target_focus 时瞬时 setParameterValue）",
+     "quote": "if slot7 then"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 573,
+     "why": "setTargetValue 定义（写目标值）",
+     "quote": "slot0.setTargetValue = function(slot0, slot1)"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 907,
+     "why": "目标值经 range/range_abs 钳制后才写入",
+     "quote": "slot0.fixParameterTargetValue = function(slot0, slot1, slot2, slot3, slot4)"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "prefab 就是模型目录名",
+     "quote": "\"403037\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "kind": "const",
+    "range": [
+     0.0,
+     0.0
+    ],
+    "const_value": 0.0,
+    "driving_groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7"
+    ],
+    "explains": false,
+    "idle_groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle3",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7",
+     "idle8",
+     "idle9"
+    ],
+    "note": "点一下 ⇒ BondMouth 必须变成 target=1.0（真源 toggle：不等才改）"
+   },
+   "expect": {
+    "param": "BondMouth",
+    "value": 1.0,
+    "tolerance": 0.02
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "观测 0.0000 == 期望，且基线 1.0000 ≠ 期望 ⇒ 变化只能来自 pin",
+   "decisive": true,
+   "observed": {
+    "baseline": 1.0,
+    "after": 0.0,
+    "stable_s": 0.97,
+    "pre": [
+     {
+      "read": 1.0
+     }
+    ],
+    "toggle_ret": {
+     "ok": true,
+     "ret": true,
+     "before": 1,
+     "pin": 1
+    },
+    "direction": "off",
+    "want": 0.0
+   },
+   "id": "B-CIRCLE-OFF-023",
+   "type": "circle_toggle",
+   "kind_label": "circle 型开关（type=2 + circle）",
+   "source_row_id": 40303710,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 85131,
+     "why": "action_trigger={circle:true,target:1,type:2}",
+     "quote": "\"40303710\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 437,
+     "why": "circle: 目标值==当前值 ⇒ 改回 start_value（**toggle 语义**）",
+     "quote": "if (slot0.actionTrigger.circle ~= nil and true or false) and slot7 and slot7 == slot0.parameterTargetValue then"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 499,
+     "why": "事件应用：target 非空 ⇒ setTargetValue（+target_focus 时瞬时 setParameterValue）",
+     "quote": "if slot7 then"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 573,
+     "why": "setTargetValue 定义（写目标值）",
+     "quote": "slot0.setTargetValue = function(slot0, slot1)"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 907,
+     "why": "目标值经 range/range_abs 钳制后才写入",
+     "quote": "slot0.fixParameterTargetValue = function(slot0, slot1, slot2, slot3, slot4)"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "prefab 就是模型目录名",
+     "quote": "\"403037\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "kind": "const",
+    "range": [
+     0.0,
+     0.0
+    ],
+    "const_value": 0.0,
+    "driving_groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7"
+    ],
+    "explains": true,
+    "idle_groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle3",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7",
+     "idle8",
+     "idle9"
+    ],
+    "note": "再点一下 ⇒ BondMouth 必须回到 start_value=0.0"
+   },
+   "expect": {
+    "param": "BondMouth",
+    "value": 0.0,
+    "tolerance": 0.02
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "区 'touchdrag2' → 参数 'BondMouth'（表里 1 条同 trigger 条目，含目标参数）",
+   "decisive": true,
+   "observed": {
+    "want": {
+     "trigger": "touchdrag2",
+     "id": "BondMouth"
+    },
+    "got": [
+     "BondMouth"
+    ]
+   },
+   "id": "B-CMAP-024",
+   "type": "costume_map",
+   "kind_label": "circle 区名→参数名 映射",
+   "source_row_id": 40303710,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 85131,
+     "why": "action_trigger={circle:true,target:1,type:2}",
+     "quote": "\"40303710\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "kind": "none",
+    "explains": false,
+    "note": "结构断言：不加区分力分析（不涉及数值曲线）"
+   },
+   "expect": {
+    "trigger": "touchdrag2",
+    "id": "BondMouth"
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "观测 1.0000 == 期望，且基线 0.0000 ≠ 期望 ⇒ 变化只能来自 pin",
+   "decisive": true,
+   "observed": {
+    "baseline": 0.0,
+    "after": 1.0,
+    "stable_s": 1.11,
+    "pre": [
+     {
+      "read": 0.0
+     }
+    ],
+    "toggle_ret": {
+     "ok": true,
+     "ret": true,
+     "before": 0,
+     "pin": 0
+    },
+    "direction": "on",
+    "want": 1.0
+   },
+   "id": "B-CIRCLE-ON-025",
+   "type": "circle_toggle",
+   "kind_label": "circle 型开关（type=2 + circle）",
+   "source_row_id": 40303711,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 85174,
+     "why": "action_trigger={circle:true,target:1,type:2}",
+     "quote": "\"40303711\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 437,
+     "why": "circle: 目标值==当前值 ⇒ 改回 start_value（**toggle 语义**）",
+     "quote": "if (slot0.actionTrigger.circle ~= nil and true or false) and slot7 and slot7 == slot0.parameterTargetValue then"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 499,
+     "why": "事件应用：target 非空 ⇒ setTargetValue（+target_focus 时瞬时 setParameterValue）",
+     "quote": "if slot7 then"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 573,
+     "why": "setTargetValue 定义（写目标值）",
+     "quote": "slot0.setTargetValue = function(slot0, slot1)"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 907,
+     "why": "目标值经 range/range_abs 钳制后才写入",
+     "quote": "slot0.fixParameterTargetValue = function(slot0, slot1, slot2, slot3, slot4)"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "prefab 就是模型目录名",
+     "quote": "\"403037\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "kind": "const",
+    "range": [
+     0.0,
+     0.0
+    ],
+    "const_value": 0.0,
+    "driving_groups": [
+     "idle",
+     "idle10",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle5"
+    ],
+    "explains": false,
+    "idle_groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle3",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7",
+     "idle8",
+     "idle9"
+    ],
+    "note": "点一下 ⇒ ChestMoney 必须变成 target=1.0（真源 toggle：不等才改）"
+   },
+   "expect": {
+    "param": "ChestMoney",
+    "value": 1.0,
+    "tolerance": 0.02
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "观测 0.0000 == 期望，且基线 1.0000 ≠ 期望 ⇒ 变化只能来自 pin",
+   "decisive": true,
+   "observed": {
+    "baseline": 1.0,
+    "after": 0.0,
+    "stable_s": 0.97,
+    "pre": [
+     {
+      "read": 1.0
+     }
+    ],
+    "toggle_ret": {
+     "ok": true,
+     "ret": true,
+     "before": 1,
+     "pin": 1
+    },
+    "direction": "off",
+    "want": 0.0
+   },
+   "id": "B-CIRCLE-OFF-026",
+   "type": "circle_toggle",
+   "kind_label": "circle 型开关（type=2 + circle）",
+   "source_row_id": 40303711,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 85174,
+     "why": "action_trigger={circle:true,target:1,type:2}",
+     "quote": "\"40303711\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 437,
+     "why": "circle: 目标值==当前值 ⇒ 改回 start_value（**toggle 语义**）",
+     "quote": "if (slot0.actionTrigger.circle ~= nil and true or false) and slot7 and slot7 == slot0.parameterTargetValue then"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 499,
+     "why": "事件应用：target 非空 ⇒ setTargetValue（+target_focus 时瞬时 setParameterValue）",
+     "quote": "if slot7 then"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 573,
+     "why": "setTargetValue 定义（写目标值）",
+     "quote": "slot0.setTargetValue = function(slot0, slot1)"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 907,
+     "why": "目标值经 range/range_abs 钳制后才写入",
+     "quote": "slot0.fixParameterTargetValue = function(slot0, slot1, slot2, slot3, slot4)"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "prefab 就是模型目录名",
+     "quote": "\"403037\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "kind": "const",
+    "range": [
+     0.0,
+     0.0
+    ],
+    "const_value": 0.0,
+    "driving_groups": [
+     "idle",
+     "idle10",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle5"
+    ],
+    "explains": true,
+    "idle_groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle3",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7",
+     "idle8",
+     "idle9"
+    ],
+    "note": "再点一下 ⇒ ChestMoney 必须回到 start_value=0.0"
+   },
+   "expect": {
+    "param": "ChestMoney",
+    "value": 0.0,
+    "tolerance": 0.02
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "区 'touchdrag3' → 参数 'ChestMoney'（表里 1 条同 trigger 条目，含目标参数）",
+   "decisive": true,
+   "observed": {
+    "want": {
+     "trigger": "touchdrag3",
+     "id": "ChestMoney"
+    },
+    "got": [
+     "ChestMoney"
+    ]
+   },
+   "id": "B-CMAP-027",
+   "type": "costume_map",
+   "kind_label": "circle 区名→参数名 映射",
+   "source_row_id": 40303711,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 85174,
+     "why": "action_trigger={circle:true,target:1,type:2}",
+     "quote": "\"40303711\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "kind": "none",
+    "explains": false,
+    "note": "结构断言：不加区分力分析（不涉及数值曲线）"
+   },
+   "expect": {
+    "trigger": "touchdrag3",
+    "id": "ChestMoney"
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "观测 1.0000 == 期望，且基线 0.0000 ≠ 期望 ⇒ 变化只能来自 pin",
+   "decisive": true,
+   "observed": {
+    "baseline": 0.0,
+    "after": 1.0,
+    "stable_s": 0.93,
+    "pre": [
+     {
+      "read": 0.0
+     }
+    ],
+    "toggle_ret": {
+     "ok": true,
+     "ret": true,
+     "before": 0,
+     "pin": 0
+    },
+    "direction": "on",
+    "want": 1.0
+   },
+   "id": "B-CIRCLE-ON-028",
+   "type": "circle_toggle",
+   "kind_label": "circle 型开关（type=2 + circle）",
+   "source_row_id": 40303712,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 85217,
+     "why": "action_trigger={circle:true,target:1,type:2}",
+     "quote": "\"40303712\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 437,
+     "why": "circle: 目标值==当前值 ⇒ 改回 start_value（**toggle 语义**）",
+     "quote": "if (slot0.actionTrigger.circle ~= nil and true or false) and slot7 and slot7 == slot0.parameterTargetValue then"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 499,
+     "why": "事件应用：target 非空 ⇒ setTargetValue（+target_focus 时瞬时 setParameterValue）",
+     "quote": "if slot7 then"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 573,
+     "why": "setTargetValue 定义（写目标值）",
+     "quote": "slot0.setTargetValue = function(slot0, slot1)"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 907,
+     "why": "目标值经 range/range_abs 钳制后才写入",
+     "quote": "slot0.fixParameterTargetValue = function(slot0, slot1, slot2, slot3, slot4)"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "prefab 就是模型目录名",
+     "quote": "\"403037\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "kind": "const",
+    "range": [
+     0.0,
+     0.0
+    ],
+    "const_value": 0.0,
+    "driving_groups": [
+     "idle",
+     "idle10",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle5"
+    ],
+    "explains": false,
+    "idle_groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle3",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7",
+     "idle8",
+     "idle9"
+    ],
+    "note": "点一下 ⇒ NeckMoney 必须变成 target=1.0（真源 toggle：不等才改）"
+   },
+   "expect": {
+    "param": "NeckMoney",
+    "value": 1.0,
+    "tolerance": 0.02
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "观测 0.0000 == 期望，且基线 1.0000 ≠ 期望 ⇒ 变化只能来自 pin",
+   "decisive": true,
+   "observed": {
+    "baseline": 1.0,
+    "after": 0.0,
+    "stable_s": 0.89,
+    "pre": [
+     {
+      "read": 1.0
+     }
+    ],
+    "toggle_ret": {
+     "ok": true,
+     "ret": true,
+     "before": 1,
+     "pin": 1
+    },
+    "direction": "off",
+    "want": 0.0
+   },
+   "id": "B-CIRCLE-OFF-029",
+   "type": "circle_toggle",
+   "kind_label": "circle 型开关（type=2 + circle）",
+   "source_row_id": 40303712,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 85217,
+     "why": "action_trigger={circle:true,target:1,type:2}",
+     "quote": "\"40303712\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 437,
+     "why": "circle: 目标值==当前值 ⇒ 改回 start_value（**toggle 语义**）",
+     "quote": "if (slot0.actionTrigger.circle ~= nil and true or false) and slot7 and slot7 == slot0.parameterTargetValue then"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 499,
+     "why": "事件应用：target 非空 ⇒ setTargetValue（+target_focus 时瞬时 setParameterValue）",
+     "quote": "if slot7 then"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 573,
+     "why": "setTargetValue 定义（写目标值）",
+     "quote": "slot0.setTargetValue = function(slot0, slot1)"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 907,
+     "why": "目标值经 range/range_abs 钳制后才写入",
+     "quote": "slot0.fixParameterTargetValue = function(slot0, slot1, slot2, slot3, slot4)"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "prefab 就是模型目录名",
+     "quote": "\"403037\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "kind": "const",
+    "range": [
+     0.0,
+     0.0
+    ],
+    "const_value": 0.0,
+    "driving_groups": [
+     "idle",
+     "idle10",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle5"
+    ],
+    "explains": true,
+    "idle_groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle3",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7",
+     "idle8",
+     "idle9"
+    ],
+    "note": "再点一下 ⇒ NeckMoney 必须回到 start_value=0.0"
+   },
+   "expect": {
+    "param": "NeckMoney",
+    "value": 0.0,
+    "tolerance": 0.02
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "区 'touchdrag4' → 参数 'NeckMoney'（表里 1 条同 trigger 条目，含目标参数）",
+   "decisive": true,
+   "observed": {
+    "want": {
+     "trigger": "touchdrag4",
+     "id": "NeckMoney"
+    },
+    "got": [
+     "NeckMoney"
+    ]
+   },
+   "id": "B-CMAP-030",
+   "type": "costume_map",
+   "kind_label": "circle 区名→参数名 映射",
+   "source_row_id": 40303712,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 85217,
+     "why": "action_trigger={circle:true,target:1,type:2}",
+     "quote": "\"40303712\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "kind": "none",
+    "explains": false,
+    "note": "结构断言：不加区分力分析（不涉及数值曲线）"
+   },
+   "expect": {
+    "trigger": "touchdrag4",
+    "id": "NeckMoney"
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "观测 1.0000 == 期望，且基线 0.0000 ≠ 期望 ⇒ 变化只能来自 pin",
+   "decisive": true,
+   "observed": {
+    "baseline": 0.0,
+    "after": 1.0,
+    "stable_s": 0.91,
+    "pre": [
+     {
+      "read": 0.0
+     }
+    ],
+    "toggle_ret": {
+     "ok": true,
+     "ret": true,
+     "before": 0,
+     "pin": 0
+    },
+    "direction": "on",
+    "want": 1.0
+   },
+   "id": "B-CIRCLE-ON-031",
+   "type": "circle_toggle",
+   "kind_label": "circle 型开关（type=2 + circle）",
+   "source_row_id": 40303714,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 85299,
+     "why": "action_trigger={circle:true,target:1,type:2}",
+     "quote": "\"40303714\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 437,
+     "why": "circle: 目标值==当前值 ⇒ 改回 start_value（**toggle 语义**）",
+     "quote": "if (slot0.actionTrigger.circle ~= nil and true or false) and slot7 and slot7 == slot0.parameterTargetValue then"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 499,
+     "why": "事件应用：target 非空 ⇒ setTargetValue（+target_focus 时瞬时 setParameterValue）",
+     "quote": "if slot7 then"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 573,
+     "why": "setTargetValue 定义（写目标值）",
+     "quote": "slot0.setTargetValue = function(slot0, slot1)"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 907,
+     "why": "目标值经 range/range_abs 钳制后才写入",
+     "quote": "slot0.fixParameterTargetValue = function(slot0, slot1, slot2, slot3, slot4)"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "prefab 就是模型目录名",
+     "quote": "\"403037\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "kind": "const",
+    "range": [
+     0.0,
+     0.0
+    ],
+    "const_value": 0.0,
+    "driving_groups": [
+     "idle",
+     "idle12"
+    ],
+    "explains": false,
+    "idle_groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle3",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7",
+     "idle8",
+     "idle9"
+    ],
+    "note": "点一下 ⇒ ShowStar 必须变成 target=1.0（真源 toggle：不等才改）"
+   },
+   "expect": {
+    "param": "ShowStar",
+    "value": 1.0,
+    "tolerance": 0.02
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "观测 0.0000 == 期望，且基线 1.0000 ≠ 期望 ⇒ 变化只能来自 pin",
+   "decisive": true,
+   "observed": {
+    "baseline": 1.0,
+    "after": 0.0,
+    "stable_s": 0.9,
+    "pre": [
+     {
+      "read": 1.0
+     }
+    ],
+    "toggle_ret": {
+     "ok": true,
+     "ret": true,
+     "before": 1,
+     "pin": 1
+    },
+    "direction": "off",
+    "want": 0.0
+   },
+   "id": "B-CIRCLE-OFF-032",
+   "type": "circle_toggle",
+   "kind_label": "circle 型开关（type=2 + circle）",
+   "source_row_id": 40303714,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 85299,
+     "why": "action_trigger={circle:true,target:1,type:2}",
+     "quote": "\"40303714\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 437,
+     "why": "circle: 目标值==当前值 ⇒ 改回 start_value（**toggle 语义**）",
+     "quote": "if (slot0.actionTrigger.circle ~= nil and true or false) and slot7 and slot7 == slot0.parameterTargetValue then"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 499,
+     "why": "事件应用：target 非空 ⇒ setTargetValue（+target_focus 时瞬时 setParameterValue）",
+     "quote": "if slot7 then"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 573,
+     "why": "setTargetValue 定义（写目标值）",
+     "quote": "slot0.setTargetValue = function(slot0, slot1)"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 907,
+     "why": "目标值经 range/range_abs 钳制后才写入",
+     "quote": "slot0.fixParameterTargetValue = function(slot0, slot1, slot2, slot3, slot4)"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "prefab 就是模型目录名",
+     "quote": "\"403037\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "kind": "const",
+    "range": [
+     0.0,
+     0.0
+    ],
+    "const_value": 0.0,
+    "driving_groups": [
+     "idle",
+     "idle12"
+    ],
+    "explains": true,
+    "idle_groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle3",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7",
+     "idle8",
+     "idle9"
+    ],
+    "note": "再点一下 ⇒ ShowStar 必须回到 start_value=0.0"
+   },
+   "expect": {
+    "param": "ShowStar",
+    "value": 0.0,
+    "tolerance": 0.02
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "区 'touchdrag11' → 参数 'ShowStar'（表里 1 条同 trigger 条目，含目标参数）",
+   "decisive": true,
+   "observed": {
+    "want": {
+     "trigger": "touchdrag11",
+     "id": "ShowStar"
+    },
+    "got": [
+     "ShowStar"
+    ]
+   },
+   "id": "B-CMAP-033",
+   "type": "costume_map",
+   "kind_label": "circle 区名→参数名 映射",
+   "source_row_id": 40303714,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 85299,
+     "why": "action_trigger={circle:true,target:1,type:2}",
+     "quote": "\"40303714\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "kind": "none",
+    "explains": false,
+    "note": "结构断言：不加区分力分析（不涉及数值曲线）"
+   },
+   "expect": {
+    "trigger": "touchdrag11",
+    "id": "ShowStar"
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "观测 1.0000 == 期望，且基线 0.0000 ≠ 期望 ⇒ 变化只能来自 pin",
+   "decisive": true,
+   "observed": {
+    "baseline": 0.0,
+    "after": 1.0,
+    "stable_s": 0.9,
+    "pre": [
+     {
+      "read": 0.0
+     }
+    ],
+    "toggle_ret": {
+     "ok": true,
+     "ret": true,
+     "before": 0,
+     "pin": 0
+    },
+    "direction": "on",
+    "want": 1.0
+   },
+   "id": "B-CIRCLE-ON-034",
+   "type": "circle_toggle",
+   "kind_label": "circle 型开关（type=2 + circle）",
+   "source_row_id": 40303744,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 86865,
+     "why": "action_trigger={circle:true,target:1,type:2}",
+     "quote": "\"40303744\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 437,
+     "why": "circle: 目标值==当前值 ⇒ 改回 start_value（**toggle 语义**）",
+     "quote": "if (slot0.actionTrigger.circle ~= nil and true or false) and slot7 and slot7 == slot0.parameterTargetValue then"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 499,
+     "why": "事件应用：target 非空 ⇒ setTargetValue（+target_focus 时瞬时 setParameterValue）",
+     "quote": "if slot7 then"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 573,
+     "why": "setTargetValue 定义（写目标值）",
+     "quote": "slot0.setTargetValue = function(slot0, slot1)"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 907,
+     "why": "目标值经 range/range_abs 钳制后才写入",
+     "quote": "slot0.fixParameterTargetValue = function(slot0, slot1, slot2, slot3, slot4)"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "prefab 就是模型目录名",
+     "quote": "\"403037\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "kind": "const",
+    "range": [
+     0.0,
+     0.0
+    ],
+    "const_value": 0.0,
+    "driving_groups": [
+     "idle",
+     "idle12"
+    ],
+    "explains": false,
+    "idle_groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle3",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7",
+     "idle8",
+     "idle9"
+    ],
+    "note": "点一下 ⇒ L2dPlusShowStar 必须变成 target=1.0（真源 toggle：不等才改）"
+   },
+   "expect": {
+    "param": "L2dPlusShowStar",
+    "value": 1.0,
+    "tolerance": 0.02
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "观测 0.0000 == 期望，且基线 1.0000 ≠ 期望 ⇒ 变化只能来自 pin",
+   "decisive": true,
+   "observed": {
+    "baseline": 1.0,
+    "after": 0.0,
+    "stable_s": 0.88,
+    "pre": [
+     {
+      "read": 1.0
+     }
+    ],
+    "toggle_ret": {
+     "ok": true,
+     "ret": true,
+     "before": 1,
+     "pin": 1
+    },
+    "direction": "off",
+    "want": 0.0
+   },
+   "id": "B-CIRCLE-OFF-035",
+   "type": "circle_toggle",
+   "kind_label": "circle 型开关（type=2 + circle）",
+   "source_row_id": 40303744,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 86865,
+     "why": "action_trigger={circle:true,target:1,type:2}",
+     "quote": "\"40303744\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 437,
+     "why": "circle: 目标值==当前值 ⇒ 改回 start_value（**toggle 语义**）",
+     "quote": "if (slot0.actionTrigger.circle ~= nil and true or false) and slot7 and slot7 == slot0.parameterTargetValue then"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 499,
+     "why": "事件应用：target 非空 ⇒ setTargetValue（+target_focus 时瞬时 setParameterValue）",
+     "quote": "if slot7 then"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 573,
+     "why": "setTargetValue 定义（写目标值）",
+     "quote": "slot0.setTargetValue = function(slot0, slot1)"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 907,
+     "why": "目标值经 range/range_abs 钳制后才写入",
+     "quote": "slot0.fixParameterTargetValue = function(slot0, slot1, slot2, slot3, slot4)"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "prefab 就是模型目录名",
+     "quote": "\"403037\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "kind": "const",
+    "range": [
+     0.0,
+     0.0
+    ],
+    "const_value": 0.0,
+    "driving_groups": [
+     "idle",
+     "idle12"
+    ],
+    "explains": true,
+    "idle_groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle3",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7",
+     "idle8",
+     "idle9"
+    ],
+    "note": "再点一下 ⇒ L2dPlusShowStar 必须回到 start_value=0.0"
+   },
+   "expect": {
+    "param": "L2dPlusShowStar",
+    "value": 0.0,
+    "tolerance": 0.02
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "区 'touchdrag18' → 参数 'L2dPlusShowStar'（表里 1 条同 trigger 条目，含目标参数）",
+   "decisive": true,
+   "observed": {
+    "want": {
+     "trigger": "touchdrag18",
+     "id": "L2dPlusShowStar"
+    },
+    "got": [
+     "L2dPlusShowStar"
+    ]
+   },
+   "id": "B-CMAP-036",
+   "type": "costume_map",
+   "kind_label": "circle 区名→参数名 映射",
+   "source_row_id": 40303744,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 86865,
+     "why": "action_trigger={circle:true,target:1,type:2}",
+     "quote": "\"40303744\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "kind": "none",
+    "explains": false,
+    "note": "结构断言：不加区分力分析（不涉及数值曲线）"
+   },
+   "expect": {
+    "trigger": "touchdrag18",
+    "id": "L2dPlusShowStar"
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "currentGroup 'touch_idle1' ∈ 期望 ['touch_idle1']（触发前是 'idle'）",
+   "decisive": true,
+   "observed": {
+    "baseline": "idle",
+    "after": "touch_idle1",
+    "fire": {
+     "ok": true,
+     "am": {
+      "action": "touch_idle1",
+      "type": 2,
+      "parameter": null
+     }
+    }
+   },
+   "id": "B-ACTION-037",
+   "type": "action_trigger",
+   "kind_label": "动作触发（type=2 + action）",
+   "source_row_id": 40303701,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 84706,
+     "why": "action_trigger={action:\"touch_idle1\",type:2}",
+     "quote": "\"40303701\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 551,
+     "why": "action 可为数组，随机取一格",
+     "quote": "slot0.fillterAction = function(slot0, slot1)"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle3",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7",
+     "idle8",
+     "idle9"
+    ],
+    "kind": "none",
+    "explains": false,
+    "note": "待机组 = ['idle', 'idle10', 'idle11', 'idle12', 'idle13', 'idle2', 'idle3', 'idle4', 'idle5', 'idle6', 'idle7', 'idle8', 'idle9']，期望组 ['touch_idle1'] 与待机组不相交 ⇒ 组名变成它只能来自本次触发"
+   },
+   "expect": {
+    "currentGroup_in": [
+     "touch_idle1"
+    ],
+    "currentGroup_any_of": false
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "currentGroup 'touch_idle2' ∈ 期望 ['touch_idle2']（触发前是 'idle'）",
+   "decisive": true,
+   "observed": {
+    "baseline": "idle",
+    "after": "touch_idle2",
+    "fire": {
+     "ok": true,
+     "am": {
+      "action": "touch_idle2",
+      "type": 2,
+      "parameter": null
+     }
+    }
+   },
+   "id": "B-ACTION-038",
+   "type": "action_trigger",
+   "kind_label": "动作触发（type=2 + action）",
+   "source_row_id": 40303702,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 84770,
+     "why": "action_trigger={action:\"touch_idle2\",type:2}",
+     "quote": "\"40303702\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 551,
+     "why": "action 可为数组，随机取一格",
+     "quote": "slot0.fillterAction = function(slot0, slot1)"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle3",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7",
+     "idle8",
+     "idle9"
+    ],
+    "kind": "none",
+    "explains": false,
+    "note": "待机组 = ['idle', 'idle10', 'idle11', 'idle12', 'idle13', 'idle2', 'idle3', 'idle4', 'idle5', 'idle6', 'idle7', 'idle8', 'idle9']，期望组 ['touch_idle2'] 与待机组不相交 ⇒ 组名变成它只能来自本次触发"
+   },
+   "expect": {
+    "currentGroup_in": [
+     "touch_idle2"
+    ],
+    "currentGroup_any_of": false
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "currentGroup 'touch_idle3' ∈ 期望 ['touch_idle3']（触发前是 'idle'）",
+   "decisive": true,
+   "observed": {
+    "baseline": "idle",
+    "after": "touch_idle3",
+    "fire": {
+     "ok": true,
+     "am": {
+      "action": "touch_idle3",
+      "type": 2,
+      "parameter": null
+     }
+    }
+   },
+   "id": "B-ACTION-039",
+   "type": "action_trigger",
+   "kind_label": "动作触发（type=2 + action）",
+   "source_row_id": 40303715,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 85342,
+     "why": "action_trigger={action:\"touch_idle3\",type:2}",
+     "quote": "\"40303715\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 551,
+     "why": "action 可为数组，随机取一格",
+     "quote": "slot0.fillterAction = function(slot0, slot1)"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle3",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7",
+     "idle8",
+     "idle9"
+    ],
+    "kind": "none",
+    "explains": false,
+    "note": "待机组 = ['idle', 'idle10', 'idle11', 'idle12', 'idle13', 'idle2', 'idle3', 'idle4', 'idle5', 'idle6', 'idle7', 'idle8', 'idle9']，期望组 ['touch_idle3'] 与待机组不相交 ⇒ 组名变成它只能来自本次触发"
+   },
+   "expect": {
+    "currentGroup_in": [
+     "touch_idle3"
+    ],
+    "currentGroup_any_of": false
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "currentGroup 'touch_idle4' ∈ 期望 ['touch_idle4']（触发前是 'idle'）",
+   "decisive": true,
+   "observed": {
+    "baseline": "idle",
+    "after": "touch_idle4",
+    "fire": {
+     "ok": true,
+     "am": {
+      "action": "touch_idle4",
+      "type": 2,
+      "parameter": null
+     }
+    }
+   },
+   "id": "B-ACTION-040",
+   "type": "action_trigger",
+   "kind_label": "动作触发（type=2 + action）",
+   "source_row_id": 40303716,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 85388,
+     "why": "action_trigger={action:\"touch_idle4\",type:2}",
+     "quote": "\"40303716\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 551,
+     "why": "action 可为数组，随机取一格",
+     "quote": "slot0.fillterAction = function(slot0, slot1)"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle3",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7",
+     "idle8",
+     "idle9"
+    ],
+    "kind": "none",
+    "explains": false,
+    "note": "待机组 = ['idle', 'idle10', 'idle11', 'idle12', 'idle13', 'idle2', 'idle3', 'idle4', 'idle5', 'idle6', 'idle7', 'idle8', 'idle9']，期望组 ['touch_idle4'] 与待机组不相交 ⇒ 组名变成它只能来自本次触发"
+   },
+   "expect": {
+    "currentGroup_in": [
+     "touch_idle4"
+    ],
+    "currentGroup_any_of": false
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "currentGroup 'touch_idle5' ∈ 期望 ['touch_idle5']（触发前是 'idle'）",
+   "decisive": true,
+   "observed": {
+    "baseline": "idle",
+    "after": "touch_idle5",
+    "fire": {
+     "ok": true,
+     "am": {
+      "action": "touch_idle5",
+      "type": 2,
+      "parameter": null
+     }
+    }
+   },
+   "id": "B-ACTION-041",
+   "type": "action_trigger",
+   "kind_label": "动作触发（type=2 + action）",
+   "source_row_id": 40303717,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 85448,
+     "why": "action_trigger={action:\"touch_idle5\",type:2}",
+     "quote": "\"40303717\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 551,
+     "why": "action 可为数组，随机取一格",
+     "quote": "slot0.fillterAction = function(slot0, slot1)"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle3",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7",
+     "idle8",
+     "idle9"
+    ],
+    "kind": "none",
+    "explains": false,
+    "note": "待机组 = ['idle', 'idle10', 'idle11', 'idle12', 'idle13', 'idle2', 'idle3', 'idle4', 'idle5', 'idle6', 'idle7', 'idle8', 'idle9']，期望组 ['touch_idle5'] 与待机组不相交 ⇒ 组名变成它只能来自本次触发"
+   },
+   "expect": {
+    "currentGroup_in": [
+     "touch_idle5"
+    ],
+    "currentGroup_any_of": false
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "currentGroup 'touch_idle7' ∈ 期望 ['touch_idle7']（触发前是 'idle'）",
+   "decisive": true,
+   "observed": {
+    "baseline": "idle",
+    "after": "touch_idle7",
+    "fire": {
+     "ok": true,
+     "am": {
+      "action": "touch_idle7",
+      "type": 2,
+      "parameter": null
+     }
+    }
+   },
+   "id": "B-ACTION-042",
+   "type": "action_trigger",
+   "kind_label": "动作触发（type=2 + action）",
+   "source_row_id": 40303718,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 85508,
+     "why": "action_trigger={action:\"touch_idle7\",type:2}",
+     "quote": "\"40303718\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 551,
+     "why": "action 可为数组，随机取一格",
+     "quote": "slot0.fillterAction = function(slot0, slot1)"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle3",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7",
+     "idle8",
+     "idle9"
+    ],
+    "kind": "none",
+    "explains": false,
+    "note": "待机组 = ['idle', 'idle10', 'idle11', 'idle12', 'idle13', 'idle2', 'idle3', 'idle4', 'idle5', 'idle6', 'idle7', 'idle8', 'idle9']，期望组 ['touch_idle7'] 与待机组不相交 ⇒ 组名变成它只能来自本次触发"
+   },
+   "expect": {
+    "currentGroup_in": [
+     "touch_idle7"
+    ],
+    "currentGroup_any_of": false
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "currentGroup 'touch_idle10' ∈ 期望 ['touch_idle10']（触发前是 'idle'）",
+   "decisive": true,
+   "observed": {
+    "baseline": "idle",
+    "after": "touch_idle10",
+    "fire": {
+     "ok": true,
+     "am": {
+      "action": "touch_idle10",
+      "type": 2,
+      "parameter": null
+     }
+    }
+   },
+   "id": "B-ACTION-043",
+   "type": "action_trigger",
+   "kind_label": "动作触发（type=2 + action）",
+   "source_row_id": 40303719,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 85554,
+     "why": "action_trigger={action:\"touch_idle10\",type:2}",
+     "quote": "\"40303719\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 551,
+     "why": "action 可为数组，随机取一格",
+     "quote": "slot0.fillterAction = function(slot0, slot1)"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle3",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7",
+     "idle8",
+     "idle9"
+    ],
+    "kind": "none",
+    "explains": false,
+    "note": "待机组 = ['idle', 'idle10', 'idle11', 'idle12', 'idle13', 'idle2', 'idle3', 'idle4', 'idle5', 'idle6', 'idle7', 'idle8', 'idle9']，期望组 ['touch_idle10'] 与待机组不相交 ⇒ 组名变成它只能来自本次触发"
+   },
+   "expect": {
+    "currentGroup_in": [
+     "touch_idle10"
+    ],
+    "currentGroup_any_of": false
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "currentGroup 'touch_idle11' ∈ 期望 ['touch_idle11']（触发前是 'idle'）",
+   "decisive": true,
+   "observed": {
+    "baseline": "idle",
+    "after": "touch_idle11",
+    "fire": {
+     "ok": true,
+     "am": {
+      "action": "touch_idle11",
+      "type": 2,
+      "parameter": null
+     }
+    }
+   },
+   "id": "B-ACTION-044",
+   "type": "action_trigger",
+   "kind_label": "动作触发（type=2 + action）",
+   "source_row_id": 40303720,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 85614,
+     "why": "action_trigger={action:\"touch_idle11\",type:2}",
+     "quote": "\"40303720\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 551,
+     "why": "action 可为数组，随机取一格",
+     "quote": "slot0.fillterAction = function(slot0, slot1)"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle3",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7",
+     "idle8",
+     "idle9"
+    ],
+    "kind": "none",
+    "explains": false,
+    "note": "待机组 = ['idle', 'idle10', 'idle11', 'idle12', 'idle13', 'idle2', 'idle3', 'idle4', 'idle5', 'idle6', 'idle7', 'idle8', 'idle9']，期望组 ['touch_idle11'] 与待机组不相交 ⇒ 组名变成它只能来自本次触发"
+   },
+   "expect": {
+    "currentGroup_in": [
+     "touch_idle11"
+    ],
+    "currentGroup_any_of": false
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "currentGroup 'touch_idle12' ∈ 期望 ['touch_idle12']（触发前是 'idle'）",
+   "decisive": true,
+   "observed": {
+    "baseline": "idle",
+    "after": "touch_idle12",
+    "fire": {
+     "ok": true,
+     "am": {
+      "action": "touch_idle12",
+      "type": 2,
+      "parameter": null
+     }
+    }
+   },
+   "id": "B-ACTION-045",
+   "type": "action_trigger",
+   "kind_label": "动作触发（type=2 + action）",
+   "source_row_id": 40303721,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 85656,
+     "why": "action_trigger={action:\"touch_idle12\",type:2}",
+     "quote": "\"40303721\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 551,
+     "why": "action 可为数组，随机取一格",
+     "quote": "slot0.fillterAction = function(slot0, slot1)"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle3",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7",
+     "idle8",
+     "idle9"
+    ],
+    "kind": "none",
+    "explains": false,
+    "note": "待机组 = ['idle', 'idle10', 'idle11', 'idle12', 'idle13', 'idle2', 'idle3', 'idle4', 'idle5', 'idle6', 'idle7', 'idle8', 'idle9']，期望组 ['touch_idle12'] 与待机组不相交 ⇒ 组名变成它只能来自本次触发"
+   },
+   "expect": {
+    "currentGroup_in": [
+     "touch_idle12"
+    ],
+    "currentGroup_any_of": false
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "currentGroup 'touch_idle24' ∈ 期望 ['touch_idle24']（触发前是 'idle'）",
+   "decisive": true,
+   "observed": {
+    "baseline": "idle",
+    "after": "touch_idle24",
+    "fire": {
+     "ok": true,
+     "am": {
+      "action": "touch_idle24",
+      "type": 2,
+      "parameter": null
+     }
+    }
+   },
+   "id": "B-ACTION-046",
+   "type": "action_trigger",
+   "kind_label": "动作触发（type=2 + action）",
+   "source_row_id": 40303722,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 85698,
+     "why": "action_trigger={action:\"touch_idle24\",type:2}",
+     "quote": "\"40303722\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 551,
+     "why": "action 可为数组，随机取一格",
+     "quote": "slot0.fillterAction = function(slot0, slot1)"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle3",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7",
+     "idle8",
+     "idle9"
+    ],
+    "kind": "none",
+    "explains": false,
+    "note": "待机组 = ['idle', 'idle10', 'idle11', 'idle12', 'idle13', 'idle2', 'idle3', 'idle4', 'idle5', 'idle6', 'idle7', 'idle8', 'idle9']，期望组 ['touch_idle24'] 与待机组不相交 ⇒ 组名变成它只能来自本次触发"
+   },
+   "expect": {
+    "currentGroup_in": [
+     "touch_idle24"
+    ],
+    "currentGroup_any_of": false
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "currentGroup 'touch_idle13' ∈ 期望 ['touch_idle13']（触发前是 'idle'）",
+   "decisive": true,
+   "observed": {
+    "baseline": "idle",
+    "after": "touch_idle13",
+    "fire": {
+     "ok": true,
+     "am": {
+      "action": "touch_idle13",
+      "type": 2,
+      "parameter": null
+     }
+    }
+   },
+   "id": "B-ACTION-047",
+   "type": "action_trigger",
+   "kind_label": "动作触发（type=2 + action）",
+   "source_row_id": 40303723,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 85740,
+     "why": "action_trigger={action:\"touch_idle13\",type:2}",
+     "quote": "\"40303723\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 551,
+     "why": "action 可为数组，随机取一格",
+     "quote": "slot0.fillterAction = function(slot0, slot1)"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle3",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7",
+     "idle8",
+     "idle9"
+    ],
+    "kind": "none",
+    "explains": false,
+    "note": "待机组 = ['idle', 'idle10', 'idle11', 'idle12', 'idle13', 'idle2', 'idle3', 'idle4', 'idle5', 'idle6', 'idle7', 'idle8', 'idle9']，期望组 ['touch_idle13'] 与待机组不相交 ⇒ 组名变成它只能来自本次触发"
+   },
+   "expect": {
+    "currentGroup_in": [
+     "touch_idle13"
+    ],
+    "currentGroup_any_of": false
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "currentGroup 'touch_idle18' ∈ 期望 ['touch_idle18']（触发前是 'idle'）",
+   "decisive": true,
+   "observed": {
+    "baseline": "idle",
+    "after": "touch_idle18",
+    "fire": {
+     "ok": true,
+     "am": {
+      "action": "touch_idle18",
+      "type": 2,
+      "parameter": null
+     }
+    }
+   },
+   "id": "B-ACTION-048",
+   "type": "action_trigger",
+   "kind_label": "动作触发（type=2 + action）",
+   "source_row_id": 40303727,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 85963,
+     "why": "action_trigger={action:\"touch_idle18\",type:2}",
+     "quote": "\"40303727\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 551,
+     "why": "action 可为数组，随机取一格",
+     "quote": "slot0.fillterAction = function(slot0, slot1)"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle3",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7",
+     "idle8",
+     "idle9"
+    ],
+    "kind": "none",
+    "explains": false,
+    "note": "待机组 = ['idle', 'idle10', 'idle11', 'idle12', 'idle13', 'idle2', 'idle3', 'idle4', 'idle5', 'idle6', 'idle7', 'idle8', 'idle9']，期望组 ['touch_idle18'] 与待机组不相交 ⇒ 组名变成它只能来自本次触发"
+   },
+   "expect": {
+    "currentGroup_in": [
+     "touch_idle18"
+    ],
+    "currentGroup_any_of": false
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "currentGroup 'touch_idle19' ∈ 期望 ['touch_idle19']（触发前是 'idle'）",
+   "decisive": true,
+   "observed": {
+    "baseline": "idle",
+    "after": "touch_idle19",
+    "fire": {
+     "ok": true,
+     "am": {
+      "action": "touch_idle19",
+      "type": 2,
+      "parameter": null
+     }
+    }
+   },
+   "id": "B-ACTION-049",
+   "type": "action_trigger",
+   "kind_label": "动作触发（type=2 + action）",
+   "source_row_id": 40303728,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 86023,
+     "why": "action_trigger={action:\"touch_idle19\",type:2}",
+     "quote": "\"40303728\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 551,
+     "why": "action 可为数组，随机取一格",
+     "quote": "slot0.fillterAction = function(slot0, slot1)"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle3",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7",
+     "idle8",
+     "idle9"
+    ],
+    "kind": "none",
+    "explains": false,
+    "note": "待机组 = ['idle', 'idle10', 'idle11', 'idle12', 'idle13', 'idle2', 'idle3', 'idle4', 'idle5', 'idle6', 'idle7', 'idle8', 'idle9']，期望组 ['touch_idle19'] 与待机组不相交 ⇒ 组名变成它只能来自本次触发"
+   },
+   "expect": {
+    "currentGroup_in": [
+     "touch_idle19"
+    ],
+    "currentGroup_any_of": false
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "currentGroup 'touch_idle8' ∈ 期望 ['touch_idle8']（触发前是 'idle'）",
+   "decisive": true,
+   "observed": {
+    "baseline": "idle",
+    "after": "touch_idle8",
+    "fire": {
+     "ok": true,
+     "am": {
+      "action": "touch_idle8",
+      "type": 2,
+      "parameter": null
+     }
+    }
+   },
+   "id": "B-ACTION-050",
+   "type": "action_trigger",
+   "kind_label": "动作触发（type=2 + action）",
+   "source_row_id": 40303729,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 86069,
+     "why": "action_trigger={action:\"touch_idle8\",type:2}",
+     "quote": "\"40303729\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 551,
+     "why": "action 可为数组，随机取一格",
+     "quote": "slot0.fillterAction = function(slot0, slot1)"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle3",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7",
+     "idle8",
+     "idle9"
+    ],
+    "kind": "none",
+    "explains": false,
+    "note": "待机组 = ['idle', 'idle10', 'idle11', 'idle12', 'idle13', 'idle2', 'idle3', 'idle4', 'idle5', 'idle6', 'idle7', 'idle8', 'idle9']，期望组 ['touch_idle8'] 与待机组不相交 ⇒ 组名变成它只能来自本次触发"
+   },
+   "expect": {
+    "currentGroup_in": [
+     "touch_idle8"
+    ],
+    "currentGroup_any_of": false
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "currentGroup 'touch_idle9' ∈ 期望 ['touch_idle9']（触发前是 'idle'）",
+   "decisive": true,
+   "observed": {
+    "baseline": "idle",
+    "after": "touch_idle9",
+    "fire": {
+     "ok": true,
+     "am": {
+      "action": "touch_idle9",
+      "type": 2,
+      "parameter": null
+     }
+    }
+   },
+   "id": "B-ACTION-051",
+   "type": "action_trigger",
+   "kind_label": "动作触发（type=2 + action）",
+   "source_row_id": 40303730,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 86129,
+     "why": "action_trigger={action:\"touch_idle9\",type:2}",
+     "quote": "\"40303730\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 551,
+     "why": "action 可为数组，随机取一格",
+     "quote": "slot0.fillterAction = function(slot0, slot1)"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle3",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7",
+     "idle8",
+     "idle9"
+    ],
+    "kind": "none",
+    "explains": false,
+    "note": "待机组 = ['idle', 'idle10', 'idle11', 'idle12', 'idle13', 'idle2', 'idle3', 'idle4', 'idle5', 'idle6', 'idle7', 'idle8', 'idle9']，期望组 ['touch_idle9'] 与待机组不相交 ⇒ 组名变成它只能来自本次触发"
+   },
+   "expect": {
+    "currentGroup_in": [
+     "touch_idle9"
+    ],
+    "currentGroup_any_of": false
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "currentGroup 'touch_idle14' ∈ 期望 ['touch_idle14']（触发前是 'idle'）",
+   "decisive": true,
+   "observed": {
+    "baseline": "idle",
+    "after": "touch_idle14",
+    "fire": {
+     "ok": true,
+     "am": {
+      "action": "touch_idle14",
+      "type": 2,
+      "parameter": null
+     }
+    }
+   },
+   "id": "B-ACTION-052",
+   "type": "action_trigger",
+   "kind_label": "动作触发（type=2 + action）",
+   "source_row_id": 40303731,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 86175,
+     "why": "action_trigger={action:\"touch_idle14\",type:2}",
+     "quote": "\"40303731\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 551,
+     "why": "action 可为数组，随机取一格",
+     "quote": "slot0.fillterAction = function(slot0, slot1)"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle3",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7",
+     "idle8",
+     "idle9"
+    ],
+    "kind": "none",
+    "explains": false,
+    "note": "待机组 = ['idle', 'idle10', 'idle11', 'idle12', 'idle13', 'idle2', 'idle3', 'idle4', 'idle5', 'idle6', 'idle7', 'idle8', 'idle9']，期望组 ['touch_idle14'] 与待机组不相交 ⇒ 组名变成它只能来自本次触发"
+   },
+   "expect": {
+    "currentGroup_in": [
+     "touch_idle14"
+    ],
+    "currentGroup_any_of": false
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "currentGroup 'touch_idle15' ∈ 期望 ['touch_idle15']（触发前是 'idle'）",
+   "decisive": true,
+   "observed": {
+    "baseline": "idle",
+    "after": "touch_idle15",
+    "fire": {
+     "ok": true,
+     "am": {
+      "action": "touch_idle15",
+      "type": 2,
+      "parameter": null
+     }
+    }
+   },
+   "id": "B-ACTION-053",
+   "type": "action_trigger",
+   "kind_label": "动作触发（type=2 + action）",
+   "source_row_id": 40303732,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 86235,
+     "why": "action_trigger={action:\"touch_idle15\",type:2}",
+     "quote": "\"40303732\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 551,
+     "why": "action 可为数组，随机取一格",
+     "quote": "slot0.fillterAction = function(slot0, slot1)"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle3",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7",
+     "idle8",
+     "idle9"
+    ],
+    "kind": "none",
+    "explains": false,
+    "note": "待机组 = ['idle', 'idle10', 'idle11', 'idle12', 'idle13', 'idle2', 'idle3', 'idle4', 'idle5', 'idle6', 'idle7', 'idle8', 'idle9']，期望组 ['touch_idle15'] 与待机组不相交 ⇒ 组名变成它只能来自本次触发"
+   },
+   "expect": {
+    "currentGroup_in": [
+     "touch_idle15"
+    ],
+    "currentGroup_any_of": false
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "currentGroup 'touch_idle16' ∈ 期望 ['touch_idle16']（触发前是 'idle'）",
+   "decisive": true,
+   "observed": {
+    "baseline": "idle",
+    "after": "touch_idle16",
+    "fire": {
+     "ok": true,
+     "am": {
+      "action": "touch_idle16",
+      "type": 2,
+      "parameter": null
+     }
+    }
+   },
+   "id": "B-ACTION-054",
+   "type": "action_trigger",
+   "kind_label": "动作触发（type=2 + action）",
+   "source_row_id": 40303733,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 86295,
+     "why": "action_trigger={action:\"touch_idle16\",type:2}",
+     "quote": "\"40303733\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 551,
+     "why": "action 可为数组，随机取一格",
+     "quote": "slot0.fillterAction = function(slot0, slot1)"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle3",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7",
+     "idle8",
+     "idle9"
+    ],
+    "kind": "none",
+    "explains": false,
+    "note": "待机组 = ['idle', 'idle10', 'idle11', 'idle12', 'idle13', 'idle2', 'idle3', 'idle4', 'idle5', 'idle6', 'idle7', 'idle8', 'idle9']，期望组 ['touch_idle16'] 与待机组不相交 ⇒ 组名变成它只能来自本次触发"
+   },
+   "expect": {
+    "currentGroup_in": [
+     "touch_idle16"
+    ],
+    "currentGroup_any_of": false
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "currentGroup 'touch_idle17' ∈ 期望 ['touch_idle17']（触发前是 'idle'）",
+   "decisive": true,
+   "observed": {
+    "baseline": "idle",
+    "after": "touch_idle17",
+    "fire": {
+     "ok": true,
+     "am": {
+      "action": "touch_idle17",
+      "type": 2,
+      "parameter": null
+     }
+    }
+   },
+   "id": "B-ACTION-055",
+   "type": "action_trigger",
+   "kind_label": "动作触发（type=2 + action）",
+   "source_row_id": 40303734,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 86355,
+     "why": "action_trigger={action:\"touch_idle17\",type:2}",
+     "quote": "\"40303734\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 551,
+     "why": "action 可为数组，随机取一格",
+     "quote": "slot0.fillterAction = function(slot0, slot1)"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle3",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7",
+     "idle8",
+     "idle9"
+    ],
+    "kind": "none",
+    "explains": false,
+    "note": "待机组 = ['idle', 'idle10', 'idle11', 'idle12', 'idle13', 'idle2', 'idle3', 'idle4', 'idle5', 'idle6', 'idle7', 'idle8', 'idle9']，期望组 ['touch_idle17'] 与待机组不相交 ⇒ 组名变成它只能来自本次触发"
+   },
+   "expect": {
+    "currentGroup_in": [
+     "touch_idle17"
+    ],
+    "currentGroup_any_of": false
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "currentGroup 'touch_drag1' ∈ 期望 ['touch_drag1']（触发前是 'idle'）",
+   "decisive": true,
+   "observed": {
+    "baseline": "idle",
+    "after": "touch_drag1",
+    "fire": {
+     "ok": true,
+     "am": {
+      "action": "touch_drag1",
+      "type": 2,
+      "parameter": null
+     }
+    }
+   },
+   "id": "B-ACTION-056",
+   "type": "action_trigger",
+   "kind_label": "动作触发（type=2 + action）",
+   "source_row_id": 40303735,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 86415,
+     "why": "action_trigger={action:\"touch_drag1\",type:2}",
+     "quote": "\"40303735\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 551,
+     "why": "action 可为数组，随机取一格",
+     "quote": "slot0.fillterAction = function(slot0, slot1)"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle3",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7",
+     "idle8",
+     "idle9"
+    ],
+    "kind": "none",
+    "explains": false,
+    "note": "待机组 = ['idle', 'idle10', 'idle11', 'idle12', 'idle13', 'idle2', 'idle3', 'idle4', 'idle5', 'idle6', 'idle7', 'idle8', 'idle9']，期望组 ['touch_drag1'] 与待机组不相交 ⇒ 组名变成它只能来自本次触发"
+   },
+   "expect": {
+    "currentGroup_in": [
+     "touch_drag1"
+    ],
+    "currentGroup_any_of": false
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "currentGroup 'touch_drag2' ∈ 期望 ['touch_drag2']（触发前是 'idle'）",
+   "decisive": true,
+   "observed": {
+    "baseline": "idle",
+    "after": "touch_drag2",
+    "fire": {
+     "ok": true,
+     "am": {
+      "action": "touch_drag2",
+      "type": 2,
+      "parameter": null
+     }
+    }
+   },
+   "id": "B-ACTION-057",
+   "type": "action_trigger",
+   "kind_label": "动作触发（type=2 + action）",
+   "source_row_id": 40303736,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 86459,
+     "why": "action_trigger={action:\"touch_drag2\",type:2}",
+     "quote": "\"40303736\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 551,
+     "why": "action 可为数组，随机取一格",
+     "quote": "slot0.fillterAction = function(slot0, slot1)"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle3",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7",
+     "idle8",
+     "idle9"
+    ],
+    "kind": "none",
+    "explains": false,
+    "note": "待机组 = ['idle', 'idle10', 'idle11', 'idle12', 'idle13', 'idle2', 'idle3', 'idle4', 'idle5', 'idle6', 'idle7', 'idle8', 'idle9']，期望组 ['touch_drag2'] 与待机组不相交 ⇒ 组名变成它只能来自本次触发"
+   },
+   "expect": {
+    "currentGroup_in": [
+     "touch_drag2"
+    ],
+    "currentGroup_any_of": false
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "currentGroup 'touch_drag3' ∈ 期望 ['touch_drag3']（触发前是 'idle'）",
+   "decisive": true,
+   "observed": {
+    "baseline": "idle",
+    "after": "touch_drag3",
+    "fire": {
+     "ok": true,
+     "am": {
+      "action": "touch_drag3",
+      "type": 2,
+      "parameter": null
+     }
+    }
+   },
+   "id": "B-ACTION-058",
+   "type": "action_trigger",
+   "kind_label": "动作触发（type=2 + action）",
+   "source_row_id": 40303737,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 86503,
+     "why": "action_trigger={action:\"touch_drag3\",type:2}",
+     "quote": "\"40303737\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 551,
+     "why": "action 可为数组，随机取一格",
+     "quote": "slot0.fillterAction = function(slot0, slot1)"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle3",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7",
+     "idle8",
+     "idle9"
+    ],
+    "kind": "none",
+    "explains": false,
+    "note": "待机组 = ['idle', 'idle10', 'idle11', 'idle12', 'idle13', 'idle2', 'idle3', 'idle4', 'idle5', 'idle6', 'idle7', 'idle8', 'idle9']，期望组 ['touch_drag3'] 与待机组不相交 ⇒ 组名变成它只能来自本次触发"
+   },
+   "expect": {
+    "currentGroup_in": [
+     "touch_drag3"
+    ],
+    "currentGroup_any_of": false
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "currentGroup 'touch_idle22' ∈ 期望 ['touch_idle22']（触发前是 'idle'）",
+   "decisive": true,
+   "observed": {
+    "baseline": "idle",
+    "after": "touch_idle22",
+    "fire": {
+     "ok": true,
+     "am": {
+      "action": "touch_idle22",
+      "type": 2,
+      "parameter": null
+     }
+    }
+   },
+   "id": "B-ACTION-059",
+   "type": "action_trigger",
+   "kind_label": "动作触发（type=2 + action）",
+   "source_row_id": 40303738,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 86547,
+     "why": "action_trigger={action:\"touch_idle22\",type:2}",
+     "quote": "\"40303738\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 551,
+     "why": "action 可为数组，随机取一格",
+     "quote": "slot0.fillterAction = function(slot0, slot1)"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle3",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7",
+     "idle8",
+     "idle9"
+    ],
+    "kind": "none",
+    "explains": false,
+    "note": "待机组 = ['idle', 'idle10', 'idle11', 'idle12', 'idle13', 'idle2', 'idle3', 'idle4', 'idle5', 'idle6', 'idle7', 'idle8', 'idle9']，期望组 ['touch_idle22'] 与待机组不相交 ⇒ 组名变成它只能来自本次触发"
+   },
+   "expect": {
+    "currentGroup_in": [
+     "touch_idle22"
+    ],
+    "currentGroup_any_of": false
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "currentGroup 'touch_idle20' ∈ 期望 ['touch_idle20']（触发前是 'idle'）",
+   "decisive": true,
+   "observed": {
+    "baseline": "idle",
+    "after": "touch_idle20",
+    "fire": {
+     "ok": true,
+     "am": {
+      "action": "touch_idle20",
+      "type": 2,
+      "parameter": null
+     }
+    }
+   },
+   "id": "B-ACTION-060",
+   "type": "action_trigger",
+   "kind_label": "动作触发（type=2 + action）",
+   "source_row_id": 40303739,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 86593,
+     "why": "action_trigger={action:\"touch_idle20\",type:2}",
+     "quote": "\"40303739\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 551,
+     "why": "action 可为数组，随机取一格",
+     "quote": "slot0.fillterAction = function(slot0, slot1)"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle3",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7",
+     "idle8",
+     "idle9"
+    ],
+    "kind": "none",
+    "explains": false,
+    "note": "待机组 = ['idle', 'idle10', 'idle11', 'idle12', 'idle13', 'idle2', 'idle3', 'idle4', 'idle5', 'idle6', 'idle7', 'idle8', 'idle9']，期望组 ['touch_idle20'] 与待机组不相交 ⇒ 组名变成它只能来自本次触发"
+   },
+   "expect": {
+    "currentGroup_in": [
+     "touch_idle20"
+    ],
+    "currentGroup_any_of": false
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "currentGroup 'touch_idle21' ∈ 期望 ['touch_idle21']（触发前是 'idle'）",
+   "decisive": true,
+   "observed": {
+    "baseline": "idle",
+    "after": "touch_idle21",
+    "fire": {
+     "ok": true,
+     "am": {
+      "action": "touch_idle21",
+      "type": 2,
+      "parameter": null
+     }
+    }
+   },
+   "id": "B-ACTION-061",
+   "type": "action_trigger",
+   "kind_label": "动作触发（type=2 + action）",
+   "source_row_id": 40303740,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 86653,
+     "why": "action_trigger={action:\"touch_idle21\",type:2}",
+     "quote": "\"40303740\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 551,
+     "why": "action 可为数组，随机取一格",
+     "quote": "slot0.fillterAction = function(slot0, slot1)"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle3",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7",
+     "idle8",
+     "idle9"
+    ],
+    "kind": "none",
+    "explains": false,
+    "note": "待机组 = ['idle', 'idle10', 'idle11', 'idle12', 'idle13', 'idle2', 'idle3', 'idle4', 'idle5', 'idle6', 'idle7', 'idle8', 'idle9']，期望组 ['touch_idle21'] 与待机组不相交 ⇒ 组名变成它只能来自本次触发"
+   },
+   "expect": {
+    "currentGroup_in": [
+     "touch_idle21"
+    ],
+    "currentGroup_any_of": false
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "currentGroup 'touch_idle23' ∈ 期望 ['touch_idle23']（触发前是 'idle'）",
+   "decisive": true,
+   "observed": {
+    "baseline": "idle",
+    "after": "touch_idle23",
+    "fire": {
+     "ok": true,
+     "am": {
+      "action": "touch_idle23",
+      "type": 2,
+      "parameter": null
+     }
+    }
+   },
+   "id": "B-ACTION-062",
+   "type": "action_trigger",
+   "kind_label": "动作触发（type=2 + action）",
+   "source_row_id": 40303741,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 86713,
+     "why": "action_trigger={action:\"touch_idle23\",type:2}",
+     "quote": "\"40303741\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 551,
+     "why": "action 可为数组，随机取一格",
+     "quote": "slot0.fillterAction = function(slot0, slot1)"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle3",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7",
+     "idle8",
+     "idle9"
+    ],
+    "kind": "none",
+    "explains": false,
+    "note": "待机组 = ['idle', 'idle10', 'idle11', 'idle12', 'idle13', 'idle2', 'idle3', 'idle4', 'idle5', 'idle6', 'idle7', 'idle8', 'idle9']，期望组 ['touch_idle23'] 与待机组不相交 ⇒ 组名变成它只能来自本次触发"
+   },
+   "expect": {
+    "currentGroup_in": [
+     "touch_idle23"
+    ],
+    "currentGroup_any_of": false
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "currentGroup 'touch_idle25' ∈ 期望 ['touch_idle25']（触发前是 'idle'）",
+   "decisive": true,
+   "observed": {
+    "baseline": "idle",
+    "after": "touch_idle25",
+    "fire": {
+     "ok": true,
+     "am": {
+      "action": "touch_idle25",
+      "type": 2,
+      "parameter": null
+     }
+    }
+   },
+   "id": "B-ACTION-063",
+   "type": "action_trigger",
+   "kind_label": "动作触发（type=2 + action）",
+   "source_row_id": 40303742,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 86759,
+     "why": "action_trigger={action:\"touch_idle25\",type:2}",
+     "quote": "\"40303742\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 551,
+     "why": "action 可为数组，随机取一格",
+     "quote": "slot0.fillterAction = function(slot0, slot1)"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle3",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7",
+     "idle8",
+     "idle9"
+    ],
+    "kind": "none",
+    "explains": false,
+    "note": "待机组 = ['idle', 'idle10', 'idle11', 'idle12', 'idle13', 'idle2', 'idle3', 'idle4', 'idle5', 'idle6', 'idle7', 'idle8', 'idle9']，期望组 ['touch_idle25'] 与待机组不相交 ⇒ 组名变成它只能来自本次触发"
+   },
+   "expect": {
+    "currentGroup_in": [
+     "touch_idle25"
+    ],
+    "currentGroup_any_of": false
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "currentGroup 'touch_idle26' ∈ 期望 ['touch_idle26']（触发前是 'idle'）",
+   "decisive": true,
+   "observed": {
+    "baseline": "idle",
+    "after": "touch_idle26",
+    "fire": {
+     "ok": true,
+     "am": {
+      "action": "touch_idle26",
+      "type": 2,
+      "parameter": null
+     }
+    }
+   },
+   "id": "B-ACTION-064",
+   "type": "action_trigger",
+   "kind_label": "动作触发（type=2 + action）",
+   "source_row_id": 40303743,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 86805,
+     "why": "action_trigger={action:\"touch_idle26\",type:2}",
+     "quote": "\"40303743\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 45,
+     "why": "type=2 ⇔ DRAG_CLICK_ACTION（点击判定区）",
+     "quote": "slot0.DRAG_CLICK_ACTION = 2"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 551,
+     "why": "action 可为数组，随机取一格",
+     "quote": "slot0.fillterAction = function(slot0, slot1)"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_skin_template.json",
+     "line": 163835,
+     "why": "ship_l2d_id 是该皮肤**精确的**行清单",
+     "quote": "\"403037\": {",
+     "field": null
+    }
+   ],
+   "confounder": {
+    "groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle3",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7",
+     "idle8",
+     "idle9"
+    ],
+    "kind": "none",
+    "explains": false,
+    "note": "待机组 = ['idle', 'idle10', 'idle11', 'idle12', 'idle13', 'idle2', 'idle3', 'idle4', 'idle5', 'idle6', 'idle7', 'idle8', 'idle9']，期望组 ['touch_idle26'] 与待机组不相交 ⇒ 组名变成它只能来自本次触发"
+   },
+   "expect": {
+    "currentGroup_in": [
+     "touch_idle26"
+    ],
+    "currentGroup_any_of": false
+   }
+  },
+  {
+   "verdict": "FAIL",
+   "why": "观测 0.0000 ≠ 期望 12.0000（容差 0.02）",
+   "decisive": true,
+   "observed": {
+    "baseline": 0.0,
+    "after": 0.0,
+    "want": 12.0,
+    "play_ret": true,
+    "started_group": "touch_idle11",
+    "op_kind": "absolute"
+   },
+   "id": "B-STATESET-065",
+   "type": "state_set",
+   "kind_label": "state_sets（listener_data.change 写参）",
+   "source_row_id": 40303724,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 85786,
+     "why": "listener_data={\"change\": [[2, [\"touch_idle11\"], 12], [2, [\"touch_idle24\"], 0]], \"type\": 1}",
+     "quote": "\"40303724\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 144,
+     "why": "三元组第 2 位是「触发名清单」，与 getChangeCheckName 给出的键做 table.contains",
+     "quote": "if table.contains(slot15[2], slot10) then"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 215,
+     "why": "按事件通道决定「拿什么名字去匹配 change[2]」",
+     "quote": "slot0.getChangeCheckName = function(slot0, slot1, slot2)"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 573,
+     "why": "setTargetValue 定义（写目标值）",
+     "quote": "slot0.setTargetValue = function(slot0, slot1)"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 907,
+     "why": "目标值经 range/range_abs 钳制后才写入",
+     "quote": "slot0.fixParameterTargetValue = function(slot0, slot1, slot2, slot3, slot4)"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 150,
+     "why": "**绝对**：新目标 = 三元组第 3 位",
+     "quote": "slot20 = slot18"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 284,
+     "why": "只有 `revert > 0` 才会安排「回弹到 start_value」",
+     "quote": "slot0.parameterToStart = slot0.revert / 1000"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 928,
+     "why": "回弹只在 `parameterToStart` 存在时发生 ⇒ revert=-1 的行**永不回弹**",
+     "quote": "if not slot0._active and slot0.parameterToStart then"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\Output\\Live2D\\ougen_8\\motion\\touch_idle11.motion3.json",
+     "line": 0,
+     "why": "触发组的曲线（**播放期间**由它驱动该参数，所以只能在回落之后才判）",
+     "quote": "curve(touch_idle11).ButtHeart1 range = [0.0, 12.0]"
+    }
+   ],
+   "confounder": {
+    "kind": "const",
+    "range": [
+     0.0,
+     0.0
+    ],
+    "const_value": 0.0,
+    "driving_groups": [
+     "idle",
+     "idle12",
+     "idle13"
+    ],
+    "explains": false,
+    "idle_groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle3",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7",
+     "idle8",
+     "idle9"
+    ],
+    "during_play": {
+     "kind": "varies",
+     "range": [
+      0.0,
+      12.0
+     ],
+     "const_value": null,
+     "driving_groups": [
+      "touch_idle11"
+     ],
+     "explains": true
+    },
+    "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组恒定驱动到 0.0 ≠ 期望 12.0 ⇒ 期望值出现只可能来自 pin"
+   },
+   "expect": {
+    "param": "ButtHeart1",
+    "op_kind": "absolute",
+    "value": 12.0,
+    "tolerance": 0.02,
+    "observe_after": "动作播完并回落待机之后"
+   }
+  },
+  {
+   "verdict": "CONFOUNDED",
+   "why": "观测 0.0000 == 期望，但基线也等于期望 ⇒ 没有可判的差异；且曲线自己也能产出该值（confounder.explains=true）⇒ 更不可能归因",
+   "decisive": false,
+   "observed": {
+    "baseline": 0.0,
+    "after": 0.0,
+    "want": 0.0,
+    "play_ret": true,
+    "started_group": "touch_idle24",
+    "op_kind": "absolute"
+   },
+   "id": "B-STATESET-066",
+   "type": "state_set",
+   "kind_label": "state_sets（listener_data.change 写参）",
+   "source_row_id": 40303724,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 85786,
+     "why": "listener_data={\"change\": [[2, [\"touch_idle11\"], 12], [2, [\"touch_idle24\"], 0]], \"type\": 1}",
+     "quote": "\"40303724\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 144,
+     "why": "三元组第 2 位是「触发名清单」，与 getChangeCheckName 给出的键做 table.contains",
+     "quote": "if table.contains(slot15[2], slot10) then"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 215,
+     "why": "按事件通道决定「拿什么名字去匹配 change[2]」",
+     "quote": "slot0.getChangeCheckName = function(slot0, slot1, slot2)"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 573,
+     "why": "setTargetValue 定义（写目标值）",
+     "quote": "slot0.setTargetValue = function(slot0, slot1)"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 907,
+     "why": "目标值经 range/range_abs 钳制后才写入",
+     "quote": "slot0.fixParameterTargetValue = function(slot0, slot1, slot2, slot3, slot4)"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 150,
+     "why": "**绝对**：新目标 = 三元组第 3 位",
+     "quote": "slot20 = slot18"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 284,
+     "why": "只有 `revert > 0` 才会安排「回弹到 start_value」",
+     "quote": "slot0.parameterToStart = slot0.revert / 1000"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 928,
+     "why": "回弹只在 `parameterToStart` 存在时发生 ⇒ revert=-1 的行**永不回弹**",
+     "quote": "if not slot0._active and slot0.parameterToStart then"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\Output\\Live2D\\ougen_8\\motion\\touch_idle24.motion3.json",
+     "line": 0,
+     "why": "触发组的曲线（**播放期间**由它驱动该参数，所以只能在回落之后才判）",
+     "quote": "curve(touch_idle24).ButtHeart1 range = [0.0, 12.0]"
+    }
+   ],
+   "confounder": {
+    "kind": "const",
+    "range": [
+     0.0,
+     0.0
+    ],
+    "const_value": 0.0,
+    "driving_groups": [
+     "idle",
+     "idle12",
+     "idle13"
+    ],
+    "explains": true,
+    "idle_groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle3",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7",
+     "idle8",
+     "idle9"
+    ],
+    "during_play": {
+     "kind": "varies",
+     "range": [
+      0.0,
+      12.0
+     ],
+     "const_value": null,
+     "driving_groups": [
+      "touch_idle24"
+     ],
+     "explains": true
+    },
+    "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组恒定驱动到 0.0 == 期望 ⇒ 靠差分（动作前基线必须 ≠ 期望）"
+   },
+   "expect": {
+    "param": "ButtHeart1",
+    "op_kind": "absolute",
+    "value": 0.0,
+    "tolerance": 0.02,
+    "observe_after": "动作播完并回落待机之后"
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "写者表里没有出现 ['touch_idle11']（且 core.getParameterIndex<0 ⇒ 这类写入本就不可能）",
+   "decisive": true,
+   "observed": {
+    "n_dump_keys": 20,
+    "paramIndex": {
+     "touch_idle11": 583
+    }
+   },
+   "id": "B-NOPARAM-067",
+   "type": "no_param_write",
+   "kind_label": "无参数行不许被写成「动作名参数」",
+   "source_row_id": 40303725,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 85845,
+     "why": "listener_data={\"change\": [[2, [\"touch_idle11\"], 1], [2, [\"touch_idle24\"], 0]], \"type\": 1}",
+     "quote": "\"40303725\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 573,
+     "why": "setTargetValue 定义（写目标值）",
+     "quote": "slot0.setTargetValue = function(slot0, slot1)"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 215,
+     "why": "按事件通道决定「拿什么名字去匹配 change[2]」",
+     "quote": "slot0.getChangeCheckName = function(slot0, slot1, slot2)"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 50,
+     "why": "type=7 ⇔ DRAG_LISTENER_EVENT（监听事件）",
+     "quote": "slot0.DRAG_LISTENER_EVENT = 7"
+    }
+   ],
+   "confounder": {
+    "groups": [
+     "touch_idle11"
+    ],
+    "kind": "none",
+    "explains": false,
+    "note": "无参数行 ⇒ 真源不产生任何写入；本条判「多写」（任何动作名出现在写者表里即 FAIL）"
+   },
+   "expect": {
+    "must_not_appear_in_exec_dump": [
+     "touch_idle11"
+    ],
+    "must_not_be_core_param": [
+     "touch_idle11"
+    ]
+   }
+  },
+  {
+   "verdict": "PASS",
+   "why": "写者表里没有出现 ['touch_idle24']（且 core.getParameterIndex<0 ⇒ 这类写入本就不可能）",
+   "decisive": true,
+   "observed": {
+    "n_dump_keys": 20,
+    "paramIndex": {
+     "touch_idle24": 584
+    }
+   },
+   "id": "B-NOPARAM-068",
+   "type": "no_param_write",
+   "kind_label": "无参数行不许被写成「动作名参数」",
+   "source_row_id": 40303725,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 85845,
+     "why": "listener_data={\"change\": [[2, [\"touch_idle11\"], 1], [2, [\"touch_idle24\"], 0]], \"type\": 1}",
+     "quote": "\"40303725\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 573,
+     "why": "setTargetValue 定义（写目标值）",
+     "quote": "slot0.setTargetValue = function(slot0, slot1)"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 215,
+     "why": "按事件通道决定「拿什么名字去匹配 change[2]」",
+     "quote": "slot0.getChangeCheckName = function(slot0, slot1, slot2)"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2dpainting.lua",
+     "line": 50,
+     "why": "type=7 ⇔ DRAG_LISTENER_EVENT（监听事件）",
+     "quote": "slot0.DRAG_LISTENER_EVENT = 7"
+    }
+   ],
+   "confounder": {
+    "groups": [
+     "touch_idle24"
+    ],
+    "kind": "none",
+    "explains": false,
+    "note": "无参数行 ⇒ 真源不产生任何写入；本条判「多写」（任何动作名出现在写者表里即 FAIL）"
+   },
+   "expect": {
+    "must_not_appear_in_exec_dump": [
+     "touch_idle24"
+    ],
+    "must_not_be_core_param": [
+     "touch_idle24"
+    ]
+   }
+  },
+  {
+   "verdict": "FAIL",
+   "why": "观测 0.0000 ≠ 期望 7.0000（容差 0.02）",
+   "decisive": true,
+   "observed": {
+    "baseline": 0.0,
+    "after": 0.0,
+    "want": 7.0,
+    "play_ret": true,
+    "started_group": "touch_idle12",
+    "op_kind": "absolute"
+   },
+   "id": "B-STATESET-069",
+   "type": "state_set",
+   "kind_label": "state_sets（listener_data.change 写参）",
+   "source_row_id": 40303726,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 85904,
+     "why": "listener_data={\"change\": [[2, [\"touch_idle12\"], 7], [2, [\"touch_idle24\"], 0]], \"type\": 1}",
+     "quote": "\"40303726\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 144,
+     "why": "三元组第 2 位是「触发名清单」，与 getChangeCheckName 给出的键做 table.contains",
+     "quote": "if table.contains(slot15[2], slot10) then"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 215,
+     "why": "按事件通道决定「拿什么名字去匹配 change[2]」",
+     "quote": "slot0.getChangeCheckName = function(slot0, slot1, slot2)"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 573,
+     "why": "setTargetValue 定义（写目标值）",
+     "quote": "slot0.setTargetValue = function(slot0, slot1)"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 907,
+     "why": "目标值经 range/range_abs 钳制后才写入",
+     "quote": "slot0.fixParameterTargetValue = function(slot0, slot1, slot2, slot3, slot4)"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 150,
+     "why": "**绝对**：新目标 = 三元组第 3 位",
+     "quote": "slot20 = slot18"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 284,
+     "why": "只有 `revert > 0` 才会安排「回弹到 start_value」",
+     "quote": "slot0.parameterToStart = slot0.revert / 1000"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 928,
+     "why": "回弹只在 `parameterToStart` 存在时发生 ⇒ revert=-1 的行**永不回弹**",
+     "quote": "if not slot0._active and slot0.parameterToStart then"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\Output\\Live2D\\ougen_8\\motion\\touch_idle12.motion3.json",
+     "line": 0,
+     "why": "触发组的曲线（**播放期间**由它驱动该参数，所以只能在回落之后才判）",
+     "quote": "curve(touch_idle12).KissShow range = [0.0, 7.0]"
+    }
+   ],
+   "confounder": {
+    "kind": "const",
+    "range": [
+     0.0,
+     0.0
+    ],
+    "const_value": 0.0,
+    "driving_groups": [
+     "idle",
+     "idle12",
+     "idle13"
+    ],
+    "explains": false,
+    "idle_groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle3",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7",
+     "idle8",
+     "idle9"
+    ],
+    "during_play": {
+     "kind": "varies",
+     "range": [
+      0.0,
+      7.0
+     ],
+     "const_value": null,
+     "driving_groups": [
+      "touch_idle12"
+     ],
+     "explains": true
+    },
+    "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组恒定驱动到 0.0 ≠ 期望 7.0 ⇒ 期望值出现只可能来自 pin"
+   },
+   "expect": {
+    "param": "KissShow",
+    "op_kind": "absolute",
+    "value": 7.0,
+    "tolerance": 0.02,
+    "observe_after": "动作播完并回落待机之后"
+   }
+  },
+  {
+   "verdict": "CONFOUNDED",
+   "why": "观测 0.0000 == 期望，但基线也等于期望 ⇒ 没有可判的差异；且曲线自己也能产出该值（confounder.explains=true）⇒ 更不可能归因",
+   "decisive": false,
+   "observed": {
+    "baseline": 0.0,
+    "after": 0.0,
+    "want": 0.0,
+    "play_ret": true,
+    "started_group": "touch_idle24",
+    "op_kind": "absolute"
+   },
+   "id": "B-STATESET-070",
+   "type": "state_set",
+   "kind_label": "state_sets（listener_data.change 写参）",
+   "source_row_id": 40303726,
+   "truth": [
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\inputs\\azdata\\ship_l2d.json",
+     "line": 85904,
+     "why": "listener_data={\"change\": [[2, [\"touch_idle12\"], 7], [2, [\"touch_idle24\"], 0]], \"type\": 1}",
+     "quote": "\"40303726\": {",
+     "field": null
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 144,
+     "why": "三元组第 2 位是「触发名清单」，与 getChangeCheckName 给出的键做 table.contains",
+     "quote": "if table.contains(slot15[2], slot10) then"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 215,
+     "why": "按事件通道决定「拿什么名字去匹配 change[2]」",
+     "quote": "slot0.getChangeCheckName = function(slot0, slot1, slot2)"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 573,
+     "why": "setTargetValue 定义（写目标值）",
+     "quote": "slot0.setTargetValue = function(slot0, slot1)"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 907,
+     "why": "目标值经 range/range_abs 钳制后才写入",
+     "quote": "slot0.fixParameterTargetValue = function(slot0, slot1, slot2, slot3, slot4)"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 150,
+     "why": "**绝对**：新目标 = 三元组第 3 位",
+     "quote": "slot20 = slot18"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 284,
+     "why": "只有 `revert > 0` 才会安排「回弹到 start_value」",
+     "quote": "slot0.parameterToStart = slot0.revert / 1000"
+    },
+    {
+     "file": "D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua",
+     "line": 928,
+     "why": "回弹只在 `parameterToStart` 存在时发生 ⇒ revert=-1 的行**永不回弹**",
+     "quote": "if not slot0._active and slot0.parameterToStart then"
+    },
+    {
+     "file": "D:\\azurlane-assetbundle-toolkit\\Output\\Live2D\\ougen_8\\motion\\touch_idle24.motion3.json",
+     "line": 0,
+     "why": "触发组的曲线（**播放期间**由它驱动该参数，所以只能在回落之后才判）",
+     "quote": "curve(touch_idle24).KissShow range = [0.0, 7.0]"
+    }
+   ],
+   "confounder": {
+    "kind": "const",
+    "range": [
+     0.0,
+     0.0
+    ],
+    "const_value": 0.0,
+    "driving_groups": [
+     "idle",
+     "idle12",
+     "idle13"
+    ],
+    "explains": true,
+    "idle_groups": [
+     "idle",
+     "idle10",
+     "idle11",
+     "idle12",
+     "idle13",
+     "idle2",
+     "idle3",
+     "idle4",
+     "idle5",
+     "idle6",
+     "idle7",
+     "idle8",
+     "idle9"
+    ],
+    "during_play": {
+     "kind": "varies",
+     "range": [
+      0.0,
+      7.0
+     ],
+     "const_value": null,
+     "driving_groups": [
+      "touch_idle24"
+     ],
+     "explains": true
+    },
+    "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组恒定驱动到 0.0 == 期望 ⇒ 靠差分（动作前基线必须 ≠ 期望）"
+   },
+   "expect": {
+    "param": "KissShow",
+    "op_kind": "absolute",
+    "value": 0.0,
+    "tolerance": 0.02,
+    "observe_after": "动作播完并回落待机之后"
+   }
+  }
+ ]
+}

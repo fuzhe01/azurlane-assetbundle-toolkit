@@ -1,0 +1,730 @@
+"""用**真源规格表**判前端：跑 `docs/spec/behavior_spec.json`，输出通过率 + 缺口清单。
+
+## 与以往所有验收脚本的根本区别
+
+以前的验收：**我写探针，探针与实现共享同一个错误理解** ⇒ 修错方向时一起错 ⇒ 报「通过」。
+本脚本的期望值**全部来自 `build_behavior_spec.py` 从真源生成的那张表**，
+且每条都带 `真源依据(文件:行号)` 与 `混淆分析(confounder)`。
+本文件不产生任何期望值，只负责：**通过产品入口触发 → 观测 → 比对 → 归因**。
+
+## 三条仪器纪律（缺一条，结论就可能是假的）
+
+1. **只走产品入口**：
+   `__l2play` / `__l2FireTrigger` / `__l2CostumeById` / `__l2StateData` / `__l2CoreRef` /
+   `__l2ExecDump`。**绝不**直接 `mm.startMotion` —— 那会绕过页面自己的 `play()`
+   （门控 / pin 装载 / 回落调度全在 `play()` 里）⇒ 只会得到假阴性。
+2. **`__l2CostumeById(id)` 是 toggle，只收 1 个参数**（不是 setter）。
+   要「设值」必须：读当前值 → 不等才 toggle → 复读确认。见 `set_pin()`。
+3. **先过帧源闸**（`require_frames`）：headless 下浏览器会把出帧源降到 1 Hz 甚至停摆，
+   此时任何逐帧判据读到的都是「冻住的最后一帧」⇒ 零差异看起来像缺陷、也像正常。
+   闸不开就直接红，不带假读数往下跑。
+
+## 四种判决（与规格表里的 `decidable_rule` 逐字对应）
+
+| 判决 | 含义 | 计入通过率 |
+|---|---|---|
+| `PASS` | 观测值 == 期望值，且**动作前基线 ≠ 期望值**（差分成立） | ✅ 是 |
+| `FAIL` | 观测值 ≠ 期望值（超容差） | ✅ 是（且是**真缺口**） |
+| `CONFOUNDED` | 观测值 == 期望值，但基线本来就等于期望值 ⇒ 没有可判的差异，可能与缺陷共存 | ❌ 否 |
+| `ERROR` | 前置条件没建立（比如设不进 pin、动作没起来）或页面抛错 | ❌ 否（单列） |
+
+## 两个对照（缺一不可）
+
+* **仪器自测** `selftest`：`__l2play('touch_idle1')` ⇒ `currentGroup` 必须变成 `touch_idle1`。
+  这条**已知必过**（WF-16 基线）。它不过 ⇒ 是仪器坏了（CDP/帧源/入口名），
+  此时后面任何判决都作废，脚本直接退出码 2，**不输出一个「通过率」**。
+* **阴性对照** `negctl`：把真规格的期望值**故意改成与真源相反**（3 条，见 `NEGCTL_*`），
+  必须全部判 `FAIL`。若有一条被判 `PASS` ⇒ 裁判没有区分力 ⇒ 退出码 3。
+  其中 `negctl-action` 特意用「编号轮转」这个**人类最爱的舒适假设**
+  （`TouchIdle9 → touch_idle9`），而真源是 `TouchIdle9 → touch_idle3`
+  —— 它能判红，才说明判据真的来自真源，而不是来自我们的直觉。
+
+用法：
+    py -3 scripts/diag/eval_behavior_spec.py                    # 全量（默认 ougen_8，约 2–3 分钟）
+    py -3 scripts/diag/eval_behavior_spec.py --types circle_toggle
+    py -3 scripts/diag/eval_behavior_spec.py --limit 8 --state-wait quick
+    py -3 scripts/diag/eval_behavior_spec.py --spec docs/spec/behavior_spec.json
+"""
+import argparse
+import json
+import os
+import sys
+import time
+
+sys.stdout.reconfigure(encoding='utf-8')
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(ROOT, 'scripts'))
+
+DEFAULT_SPEC = os.path.join(ROOT, 'docs', 'spec', 'behavior_spec.json')
+DEFAULT_URL = 'http://127.0.0.1:8778/gallery_v2/index.html?ship=ougen_8'
+OUT_JSON = os.path.join(ROOT, 'docs', 'spec', 'behavior_eval.json')
+
+TOL = 0.02
+
+
+# ════════════════════════════════════════════════════════════════════════
+# 页内观测通道（全部只读出口；写法都为「不抛错，回 null」）
+# ════════════════════════════════════════════════════════════════════════
+JS_PARAM = (r"(()=>{try{const c=window.__l2CoreRef&&window.__l2CoreRef();"
+            r"if(!c)return null;const v=+c.getParameterValueById('%s');"
+            r"return isFinite(v)?v:null;}catch(e){return null}})()")
+JS_PARAM_IDX = (r"(()=>{try{const c=window.__l2CoreRef&&window.__l2CoreRef();"
+                r"if(!c)return -999;return c.getParameterIndex('%s');}catch(e){return -999}})()")
+JS_GROUP = (r"(()=>{try{const s=window.__l2StateData&&window.__l2StateData();"
+            r"return s?(String(s.actionName)||''):null;}catch(e){return null}})()")
+JS_PLAY = r"(()=>{try{return window.__l2play? !!window.__l2play('%s') : 'NO_ENTRY';}catch(e){return 'EXC '+e}})()"
+JS_FIRE = r"(()=>{try{return window.__l2FireTrigger? String(window.__l2FireTrigger('%s')) : 'NO_ENTRY';}catch(e){return 'EXC '+e}})()"
+JS_COSTUME = r"(()=>{try{return window.__l2CostumeById? JSON.stringify(window.__l2CostumeById('%s')) : 'NO_ENTRY';}catch(e){return 'EXC '+e}})()"
+JS_DUMP = r"(()=>{try{const d=window.__l2ExecDump&&window.__l2ExecDump();return d?Object.keys(d):null;}catch(e){return null}})()"
+JS_IDLE_SET = r"(()=>{try{return window.__l2IdleSet?window.__l2IdleSet():null;}catch(e){return null}})()"
+JS_STOGS = r"(()=>{try{return window.__stateTogglesInfo?window.__stateTogglesInfo():null;}catch(e){return null}})()"
+
+
+class Obs:
+    """把页内出口包成不会抛错的 Python 方法；每一步都留 `trace` 供事后复核。"""
+
+    def __init__(self, page):
+        self.p = page
+        self.trace = []
+
+    def ev(self, expr):
+        try:
+            return self.p.ev(expr)
+        except Exception as e:  # noqa: BLE001
+            return 'EVAL_EXC ' + str(e)[:120]
+
+    def param(self, name):
+        v = self.ev(JS_PARAM % name)
+        return None if (v is None or isinstance(v, str)) else float(v)
+
+    def param_index(self, name):
+        v = self.ev(JS_PARAM_IDX % name)
+        return v if isinstance(v, (int, float)) else -999
+
+    def group(self):
+        v = self.ev(JS_GROUP)
+        return v if isinstance(v, str) else None
+
+    def play(self, g):
+        return self.ev(JS_PLAY % g)
+
+    def fire(self, area):
+        r = self.ev(JS_FIRE % area)
+        if isinstance(r, str) and r not in ('NO_ENTRY',):
+            try:
+                return json.loads(r)
+            except Exception:  # noqa: BLE001
+                return {'raw': r}
+        return {'raw': r}
+
+    def costume(self, pid):
+        r = self.ev(JS_COSTUME % pid)
+        try:
+            return json.loads(r)
+        except Exception:  # noqa: BLE001
+            return {'raw': r}
+
+    def dump_keys(self):
+        v = self.ev(JS_DUMP)
+        return v if isinstance(v, list) else None
+
+    def idle_set(self):
+        v = self.ev(JS_IDLE_SET)
+        return v if isinstance(v, list) else None
+
+    def stogs(self):
+        v = self.ev(JS_STOGS)
+        return v if isinstance(v, list) else None
+
+
+def wait_model(ob, budget=120.0):
+    """等**模型**就绪，而不是等 `document.readyState`。
+
+    实测：`readyState==='complete'` 时 `renderLive2D` 可能还没跑完 ⇒
+    `window.__l2Ticker` 还不存在 ⇒ 帧源闸报 `src=none` ⇒ 整轮判据作废
+    （本脚本首跑就是这么红的：仪器没起来被当成产品问题）。
+    判据取四件同时成立：ticker 活、模型引用非空、真源行已载入（>0）、currentGroup 非空。
+    """
+    js = (r"(()=>{try{return JSON.stringify({t:!!(window.__l2Ticker&&window.__l2Ticker()),"
+          r"m:!!(window.__l2ModelRef&&window.__l2ModelRef()),"
+          r"r:(window.__l2Rows?window.__l2Rows().length:-1),"
+          r"g:String((window.__l2StateData&&window.__l2StateData()||{}).actionName||'')});}"
+          r"catch(e){return 'EXC '+e}})()")
+    t0 = time.time()
+    last = None
+    while time.time() - t0 < budget:
+        try:
+            raw = ob.ev(js)
+            st = json.loads(raw) if isinstance(raw, str) else None
+        except Exception:  # noqa: BLE001
+            st = None
+        last = st
+        if st and st.get('t') and st.get('m') and (st.get('r') or 0) > 0 and st.get('g'):
+            return True, round(time.time() - t0, 1), st
+        time.sleep(1.0)
+    return False, round(time.time() - t0, 1), last
+
+
+# ════════════════════════════════════════════════════════════════════════
+# 等待原语（全部带超时，超时返回 False，绝不无限挂）
+# ════════════════════════════════════════════════════════════════════════
+def wait_until(fn, pred, timeout=3.0, poll=0.08):
+    t0 = time.time()
+    last = None
+    while time.time() - t0 < timeout:
+        last = fn()
+        if pred(last):
+            return True, last
+        time.sleep(poll)
+    return False, last
+
+
+def is_idle_group(g, idle_set):
+    if g is None:
+        return False
+    if idle_set and g in idle_set:
+        return True
+    return g.startswith('idle')
+
+
+def goto_idle(ob, idle_set, timeout=4.0):
+    """回待机态。**这样做不是为了「干净」** —— 真源 `startDrag` 里
+    `if ignoreAction and l2dIsPlaying then return` ⇒ 动作播放中的点击会被丢弃，
+    不先回待机就会把「产品按规则丢弃」误判成「点了没反应」。"""
+    ob.play('idle')
+    ok, g = wait_until(ob.group, lambda x: is_idle_group(x, idle_set), timeout)
+    return ok, g
+
+
+# ════════════════════════════════════════════════════════════════════════
+# ① circle：**toggle 语义**的设值原语（本项目 §316 的踩坑点）
+# ════════════════════════════════════════════════════════════════════════
+def wait_stable(ob, pid, timeout=2.5, quiet=0.12, need=3):
+    """等参数**停止变化**（连续 `need` 次读数相等且总时长 ≥ quiet·need），返回 (最后读数, 用时)。
+
+    ⚠️ 为什么不能拿「收敛到期望值」当读取时机：那样在「期望值 == 当前值」的场景
+    （阴性对照就是要这个形状）会**立刻返回**，读到的是 tween 还没起步的那一帧，
+    于是「点了没反应」和「点了正在动」给出同一个读数 —— 判据自己制造假绿。
+    本函数只看「稳了没有」，方向无关，因此两种场景都成立。
+    """
+    t0 = time.time()
+    seq = []
+    while time.time() - t0 < timeout:
+        seq.append(ob.param(pid))
+        if len(seq) >= need:
+            tail = seq[-need:]
+            if all(x is not None and abs(x - tail[-1]) <= TOL for x in tail) \
+                    and (time.time() - t0) >= quiet * need:
+                return tail[-1], round(time.time() - t0, 2)
+        time.sleep(quiet)
+    return (seq[-1] if seq else None), round(time.time() - t0, 2)
+
+
+def settle(ob, pid, want, timeout=2.5, poll=0.06):
+    """等参数**收敛**到 `want`（或超时），返回 (ok, 最后读数, 用时秒)。
+
+    ⚠️ 为什么不能像别处那样 `sleep(smooth)` 了事：真源 `smooth` 只是**配置的平滑时长**，
+    实际推进由 `CustomSmoothValue` 逐帧插值（`live2ddrag.lua:820-830`），
+    在 40 fps 下实测 `smooth=100` 的 toggle 要 ~0.29 s 才到 1.0；
+    只等 0.18 s 会读到 **0.27 / 0.75** 这种中间值 —— 那会被判成「开关没生效」的假红
+    （本轮首跑就是这么红的，见 `.diag` 的 tween 采样：51ms→0.456、213ms→0.951、286ms→1.0）。
+    ⇒ 判据必须是「收敛」，不是「等一个猜出来的毫秒数」。
+    """
+    t0 = time.time()
+    last = None
+    while time.time() - t0 < timeout:
+        last = ob.param(pid)
+        if last is not None and abs(last - want) <= TOL:
+            return True, last, round(time.time() - t0, 2)
+        time.sleep(poll)
+    return False, last, round(time.time() - t0, 2)
+
+
+def set_pin(ob, pid, want, smooth_ms=120, tries=2):
+    """把 `pid` 设法变成 `want`（走产品入口 `__l2CostumeById`）。
+
+    ⚠️ 它**不是 setter**：`__l2CostumeById(id)` 只接受 1 个参数，做的事是「翻转当前档」。
+    真源（`live2ddrag.lua:437-439`）：`target == parameterTargetValue` 时才改回 `start_value`，
+    否则写 `target` ⇒ 同一个入口，连按两次必然回到原档。
+    所以设值只能是「读 → 不等才点 → **等收敛后复读**」。
+    """
+    steps = []
+    for _ in range(tries):
+        cur = ob.param(pid)
+        steps.append({'read': cur})
+        if cur is not None and abs(cur - want) <= TOL:
+            return True, cur, steps
+        r = ob.costume(pid)
+        steps.append({'toggle': r})
+        ok, val, secs = settle(ob, pid, want, timeout=max(1.2, float(smooth_ms) / 1000.0 * 6))
+        steps.append({'after': val, 'settled_s': secs})
+        if ok:
+            return True, val, steps
+    return False, ob.param(pid), steps
+
+
+# ════════════════════════════════════════════════════════════════════════
+# 判决（**逐字**实现规格表里的 decidable_rule）
+# ════════════════════════════════════════════════════════════════════════
+def verdict_num(exp, baseline, after, tol=TOL, conf=None):
+    """数值类断言的判决。返回 (verdict, why, decisive)。"""
+    if after is None:
+        return 'ERROR', '读不到参数值（__l2CoreRef 为空或该参数不存在）', False
+    if abs(after - exp) > tol:
+        # ① 值错就是错 —— 与「有没有区分力」无关
+        return 'FAIL', '观测 %.4f ≠ 期望 %.4f（容差 %.2f）' % (after, exp, tol), \
+            (baseline is None or abs(baseline - exp) > tol)
+    if baseline is None:
+        return 'PASS', '观测 %.4f == 期望；基线读不到，差分不可判' % after, False
+    if abs(baseline - exp) > tol:
+        # ② 差分成立：同一条曲线期间值变了
+        return 'PASS', '观测 %.4f == 期望，且基线 %.4f ≠ 期望 ⇒ 变化只能来自 pin' % (after, baseline), True
+    # ③ 本来就等于期望值
+    extra = ''
+    if conf and conf.get('explains'):
+        extra = '；且曲线自己也能产出该值（confounder.explains=true）⇒ 更不可能归因'
+    return 'CONFOUNDED', ('观测 %.4f == 期望，但基线也等于期望 ⇒ 没有可判的差异' % after) + extra, False
+
+
+def verdict_group(exp_list, baseline, after):
+    if not exp_list:
+        return 'ERROR', '规格里没有可用的期望动作组（真源指向的组在 motion 目录里不存在）', False
+    if after is None:
+        return 'ERROR', '读不到 currentGroup（__l2StateData 不可用）', False
+    if after in exp_list:
+        if baseline == after:
+            return 'CONFOUNDED', 'currentGroup 本来就等于期望组 %r ⇒ 无法归因于本次触发' % after, False
+        return 'PASS', 'currentGroup %r ∈ 期望 %s（触发前是 %r）' % (after, exp_list, baseline), True
+    return 'FAIL', 'currentGroup %r ∉ 期望 %s（触发前 %r）' % (after, exp_list, baseline), True
+
+
+# ════════════════════════════════════════════════════════════════════════
+# 三类规格的执行器
+# ════════════════════════════════════════════════════════════════════════
+def run_circle(ob, sp, idle_set):
+    i, e = sp['input'], sp['expect']
+    pid, want = e['param'], float(e['value'])
+    ok, g = goto_idle(ob, idle_set)
+    if not ok:
+        return dict(verdict='ERROR', why='进不了待机态（currentGroup=%r），点击会被产品丢弃' % g,
+                    decisive=False, observed={})
+    # 用 toggle 把参数先设到**另一档**，这样本条的差分天然成立（不依赖上一条跑没跑）。
+    # `pre_state` 可由规格显式给出 —— 阴性对照就是靠它把「先置到 off」钉死，
+    # 从而让「期望值 = off（即点了没反应）」变成一条**必然判红**的对照。
+    if i.get('pre_state') is not None:
+        other = float(i['pre_state'])
+    else:
+        other = float(i['start_value']) if abs(want - float(i['target'])) <= TOL else float(i['target'])
+    pre_ok, pre_val, pre_steps = set_pin(ob, pid, other, i.get('smooth_ms') or 120)
+    baseline = ob.param(pid)
+    if not pre_ok:
+        return dict(verdict='ERROR',
+                    why='前置「把 %s 设到另一档 %s」没成功（现值 %s）⇒ 本条不可判'
+                        % (pid, other, baseline),
+                    decisive=False, observed={'pre_steps': pre_steps, 'baseline': baseline})
+    r = ob.costume(pid)
+    after, waited = wait_stable(ob, pid)
+    v, why, dec = verdict_num(want, baseline, after, float(e.get('tolerance') or TOL),
+                              sp.get('confounder'))
+    return dict(verdict=v, why=why, decisive=dec,
+                observed={'baseline': baseline, 'after': after, 'stable_s': waited,
+                          'pre': pre_steps[-2:], 'toggle_ret': r,
+                          'direction': sp.get('direction'), 'want': want})
+
+
+def run_action(ob, sp, idle_set):
+    i, e = sp['input'], sp['expect']
+    area, exp = i['click_area'], e['currentGroup_in']
+    ok, g = goto_idle(ob, idle_set)
+    if not ok:
+        return dict(verdict='ERROR', why='进不了待机态（currentGroup=%r）' % g,
+                    decisive=False, observed={})
+    baseline = ob.group()
+    fr = ob.fire(area)
+    got, after = wait_until(ob.group, lambda x: (x in exp), timeout=2.0)
+    if not got:
+        after = ob.group()
+    v, why, dec = verdict_group(exp, baseline, after)
+    obs = {'baseline': baseline, 'after': after, 'fire': fr}
+    if v == 'FAIL':
+        # 失败时把「为什么没播」的证据一起带出来：门控 / 冷却 / 动作表里有没有这条
+        obs['gate'] = ob.ev(r"(()=>{try{return JSON.stringify(window.__l2Gate('%s'));}catch(e){return null}})()" % area)
+        obs['actionFor'] = ob.ev(r"(()=>{try{return JSON.stringify(window.__l2ActionFor?window.__l2ActionFor('%s'):null);}catch(e){return null}})()" % area)
+    return dict(verdict=v, why=why, decisive=dec, observed=obs)
+
+
+def run_state_set(ob, sp, idle_set, state_wait='natural', max_wait=30.0):
+    i, e = sp['input'], sp['expect']
+    gtrig, pid = i['trigger_group'], i['param']
+    ok, g = goto_idle(ob, idle_set)
+    if not ok:
+        return dict(verdict='ERROR', why='进不了待机态（currentGroup=%r）' % g,
+                    decisive=False, observed={})
+    baseline = ob.param(pid)
+    if baseline is None:
+        return dict(verdict='ERROR', why='触发前读不到参数 %s' % pid, decisive=False, observed={})
+    if e.get('op_kind') == 'relative':
+        lo, hi = e.get('range') or [0, 0]
+        exp = float(baseline) + float(e['delta'])
+        if e.get('range_abs'):
+            exp = abs(exp)
+        exp = min(max(exp, float(lo)), float(hi))
+    else:
+        exp = float(e['value'])
+
+    pr = ob.play(gtrig)
+    started, g2 = wait_until(ob.group, lambda x: (x == gtrig), timeout=3.0)
+    if not started:
+        return dict(verdict='ERROR', why='播不起来 %r（currentGroup=%r，play 返回 %r）'
+                                        % (gtrig, g2, pr),
+                    decisive=False, observed={'baseline': baseline, 'play_ret': pr})
+    if state_wait == 'quick':
+        time.sleep(0.35)
+        ob.play('idle')
+        time.sleep(0.6)
+    else:
+        # 真源语义：pin 在**动作播放期间让路**（前端优先级表；真源 `:820-830` 同义），
+        # 所以必须在「动作结束 / 回落待机」之后才观测。
+        wait_until(ob.group, lambda x: is_idle_group(x, idle_set), timeout=max_wait)
+        time.sleep(0.4)
+    after = ob.param(pid)
+    v, why, dec = verdict_num(exp, baseline, after, float(e.get('tolerance') or TOL),
+                              sp.get('confounder'))
+    return dict(verdict=v, why=why, decisive=dec,
+                observed={'baseline': baseline, 'after': after, 'want': exp,
+                          'play_ret': pr, 'started_group': g2,
+                          'op_kind': e.get('op_kind')})
+
+
+def run_no_param_write(ob, sp, idle_set, state_wait='natural', max_wait=30.0):
+    i, e = sp['input'], sp['expect']
+    gtrig, names = i['trigger_group'], e['must_not_appear_in_exec_dump']
+    ok, g = goto_idle(ob, idle_set)
+    if not ok:
+        return dict(verdict='ERROR', why='进不了待机态（currentGroup=%r）' % g,
+                    decisive=False, observed={})
+    ob.play(gtrig)
+    wait_until(ob.group, lambda x: (x == gtrig), timeout=3.0)
+    wait_until(ob.group, lambda x: is_idle_group(x, idle_set), timeout=max_wait)
+    time.sleep(0.4)
+    keys = ob.dump_keys()
+    if keys is None:
+        return dict(verdict='ERROR', why='__l2ExecDump 读不到（写者表不可用）',
+                    decisive=False, observed={})
+    bad = [n for n in names if n in keys]
+    idx = {n: ob.param_index(n) for n in names}
+    if bad:
+        return dict(verdict='FAIL',
+                    why='无参数行把「动作名」当参数写了：%s 出现在 __l2ExecDump 的写者表里'
+                        % bad,
+                    decisive=True, observed={'dump_keys_sample': keys[:12], 'bad': bad, 'paramIndex': idx})
+    return dict(verdict='PASS',
+                why='写者表里没有出现 %s（且 core.getParameterIndex<0 ⇒ 这类写入本就不可能）'
+                    % names,
+                decisive=True, observed={'n_dump_keys': len(keys), 'paramIndex': idx})
+
+
+def run_costume_map(ob, sp, idle_set):
+    """结构断言：产品把「区名 → 参数名」建成 STOGS 的 `{trigger, id}`。
+
+    真源里这两个字段**不一定同名**（全库 circle 252 条里 67 条不同名），
+    所以「点了 A 却切了 B」只能靠本类规格抓；它不看数值，因此不受曲线干扰。
+    """
+    i, e = sp['input'], sp['expect']
+    rows = ob.stogs()
+    if rows is None:
+        return dict(verdict='ERROR', why='__stateTogglesInfo 不可用（拿不到装扮表结构）',
+                    decisive=False, observed={})
+    want_t, want_id = e['trigger'], e['id']
+    hit = [o for o in rows if str(o.get('trigger')) == want_t]
+    if not hit:
+        # 用 id 反查，把「有这条参数但区名对不上」和「整条都丢了」区分开
+        by_id = [o for o in rows if str(o.get('id')) == want_id]
+        return dict(verdict='FAIL',
+                    why='装扮表里没有 trigger==%r 的条目（按 id=%r 反查：%s）'
+                        % (want_t, want_id, [o.get('trigger') for o in by_id] or '无'),
+                    decisive=True, observed={'want': e, 'by_id': by_id})
+    got = [str(o.get('id')) for o in hit]
+    if want_id in got:
+        return dict(verdict='PASS',
+                    why='区 %r → 参数 %r（表里 %d 条同 trigger 条目，含目标参数）'
+                        % (want_t, want_id, len(hit)),
+                    decisive=True, observed={'want': e, 'got': got})
+    return dict(verdict='FAIL',
+                why='区 %r 映射到了 %s，真源要求 %r' % (want_t, got, want_id),
+                decisive=True, observed={'want': e, 'got': got})
+
+
+RUNNERS = {
+    'circle_toggle': run_circle,
+    'costume_map': run_costume_map,
+    'action_trigger': run_action,
+    'state_set': run_state_set,
+    'no_param_write': run_no_param_write,
+}
+
+
+# ════════════════════════════════════════════════════════════════════════
+# 仪器自测 + 阴性对照
+# ════════════════════════════════════════════════════════════════════════
+def selftest(ob, idle_set):
+    """**已知必过**的一条：`__l2play('touch_idle1')` ⇒ currentGroup == 'touch_idle1'。
+
+    判据必须落在「观测通道真的能看见变化」上：先读一次（应为 idle），再播，再读。
+    它不过 ⇒ CDP / 帧源 / 入口名 / 页面初始化 出了问题，**与规格无关**。
+    """
+    ok, g0 = goto_idle(ob, idle_set)
+    before = ob.group()
+    ret = ob.play('touch_idle1')
+    got, after = wait_until(ob.group, lambda x: (x == 'touch_idle1'), timeout=3.0)
+    obs = {'before': before, 'after': after, 'play_ret': ret, 'entered_idle': bool(ok)}
+    if after != 'touch_idle1':
+        return dict(ok=False, why='播 touch_idle1 后 currentGroup=%r（play 返回 %r）⇒ '
+                                  '观测通道或产品入口不可用，后续判据全部作废'
+                                  % (after, ret), observed=obs)
+    if before == after:
+        return dict(ok=False, why='播前播后 currentGroup 都是 touch_idle1 ⇒ 仪器看不到变化', observed=obs)
+    return dict(ok=True, why='观测通道有效：%r → %r' % (before, after), observed=obs)
+
+
+def build_negctls(specs):
+    """阴性对照 = 把真规格的期望值**改成与真源相反**。必须全部判 FAIL。
+
+    三条覆盖三种规格类型，且 `negctl-action` 用的是**人类最爱的舒适假设**
+    （区名数字 → 动作组数字轮转），真源明确否证它（`TouchIdle9 → touch_idle3`）。
+    """
+    by_id = {s['id']: s for s in specs}
+    out = []
+
+    # ① circle：真源「点一下 ⇒ 变 target」；对照断言「点一下**什么都不变**」
+    #    实现方式：把 pre_state 钉在 start_value，然后要求点完仍是 start_value。
+    #    真源 `live2ddrag.lua:437-439` 明确会改成 target ⇒ 必然判红。
+    c = next((s for s in specs if s['type'] == 'circle_toggle' and s['direction'] == 'on'
+              and abs(float(s['expect']['value'])) > TOL), None)
+    if c:
+        n = json.loads(json.dumps(c))
+        n['id'] = 'NEGCTL-CIRCLE'
+        n['type'] = 'circle_toggle'
+        n['direction'] = 'on'
+        n['input'] = dict(n['input'], pre_state=float(n['input']['start_value']))
+        n['expect'] = dict(n['expect'], value=float(n['input']['start_value']))
+        n['_negctl'] = ('真源 target=%s（点一下必须变）；这里故意要求「仍是 start_value=%s」'
+                        '（即点了不动）' % (c['input']['target'], c['input']['start_value']))
+        n['confounder'] = dict(n.get('confounder') or {}, explains=True)
+        out.append(n)
+
+    # ② action：编号轮转（TouchIdleN → touch_idleN）—— 真源在多个区上是错的
+    a = next((s for s in specs if s['type'] == 'action_trigger'
+              and s['expect']['currentGroup_in']
+              and s['expect']['currentGroup_in'][0] != 'touch_idle'
+                                      + ''.join(ch for ch in s['input']['click_area'] if ch.isdigit())), None)
+    if a:
+        area = a['input']['click_area']
+        num = ''.join(ch for ch in area if ch.isdigit())
+        n = json.loads(json.dumps(a))
+        n['id'] = 'NEGCTL-ACTION'
+        n['expect'] = {'currentGroup_in': ['touch_idle%s' % num], 'currentGroup_any_of': False}
+        n['_negctl'] = ('按「区名数字=动作组数字」轮转猜 %r；真源是 %s'
+                        % ('touch_idle' + num, a['expect']['currentGroup_in']))
+        out.append(n)
+
+    # ③ state_set：真源 KissShow←touch_idle12 写 7，故意要求一个**谁都不会产出**的值（3.5）。
+    #    为什么不改成 0（那才是字面「相反」）：`0` 同时是待机曲线的常量值，
+    #    「什么都没发生」也读 0 ⇒ 用 0 作对照时，即使产品完全没实现该机制也会判红，
+    #    反之若基线本来就是 0，就会判成 CONFOUNDED —— 那样测出来的不是裁判的区分力。
+    #    ⇒ 对照必须取「真值、空转值、曲线值」三者都不等的数。
+    st = next((s for s in specs if s['type'] == 'state_set'
+               and s['input'].get('op_kind') == 'absolute'
+               and abs(float(s['expect'].get('value', 0)) - 0.0) > TOL), None)
+    if st:
+        n = json.loads(json.dumps(st))
+        n['id'] = 'NEGCTL-STATESET'
+        truth_v = float(st['expect'].get('value'))
+        n['expect'] = dict(n['expect'], value=truth_v / 2.0 if truth_v > 1 else truth_v + 3.5)
+        n['_negctl'] = ('真源写 %s，这里故意要求 %s（真值/空转值/待机曲线值三者都不等）'
+                        % (truth_v, n['expect']['value']))
+        n['confounder'] = dict(n.get('confounder') or {}, explains=True)
+        out.append(n)
+    return out
+
+
+# ════════════════════════════════════════════════════════════════════════
+# 主流程
+# ════════════════════════════════════════════════════════════════════════
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--spec', default=DEFAULT_SPEC)
+    ap.add_argument('--url', default=DEFAULT_URL)
+    ap.add_argument('--types', default='', help='逗号分隔，限定规格类型')
+    ap.add_argument('--limit', type=int, default=0, help='每种类型最多跑几条（0=全部）')
+    ap.add_argument('--state-wait', default='natural', choices=['natural', 'quick'],
+                    help='state_set 的观测时机；natural=等动作自然播完回落（慢但忠于规格）')
+    ap.add_argument('--state-timeout', type=float, default=30.0)
+    ap.add_argument('--out', default=OUT_JSON)
+    ap.add_argument('--no-negctl', action='store_true')
+    ap.add_argument('--headful', action='store_true')
+    a = ap.parse_args()
+
+    if not os.path.isfile(a.spec):
+        raise SystemExit('规格表不存在：%s（先跑 build_behavior_spec.py）' % a.spec)
+    doc = json.load(open(a.spec, encoding='utf-8'))
+    specs = doc['specs']
+    if a.types:
+        keep = {t.strip() for t in a.types.split(',') if t.strip()}
+        specs = [s for s in specs if s['type'] in keep]
+    if a.limit:
+        picked, seen = [], {}
+        for s in specs:
+            k = s['type']
+            seen[k] = seen.get(k, 0) + 1
+            if seen[k] <= a.limit:
+                picked.append(s)
+        specs = picked
+
+    # ── 起页面（**必须**走 chrome_tree.launch，见 AGENTS.md 的强杀泄漏规则）──
+    import cdp_helper
+    import cdp_wait
+    os.environ.setdefault('AL_GPU', '1')
+    t0 = time.time()
+    pg = cdp_helper.open_page(a.url, win=(1400, 1000), tag='behspec')
+    try:
+        ok, secs, last = cdp_wait.wait_ready(pg.ev, a.url, budget=240, flag='window.GALLERY')
+        if not ok:
+            raise SystemExit('页面就绪失败（%.0fs）：%r' % (secs, last))
+        ob = Obs(pg)
+        ready, wsecs, wst = wait_model(ob)
+        if not ready:
+            raise SystemExit('模型未就绪（%.0fs）：%r —— 此时帧源/参数都不可读' % (wsecs, wst))
+        # 帧源解耦 + 闸：headless 下 rAF 会被节流到 1 Hz 甚至停摆，
+        # 不先接管帧源，所有逐帧读数都可能是「冻住的最后一帧」。
+        pg.detach_frames(fps=60)
+        fps = pg.require_frames(seconds=1.5)
+        idle_set = ob.idle_set() or []
+        print('页面就绪 %.1fs / 模型就绪 %.1fs；帧源 %.1f fps；待机组 %d 个'
+              % (secs, wsecs, fps, len(idle_set)))
+        print('规格表：%s（%d 条，生成于 %s）'
+              % (a.spec, len(specs), doc.get('meta', {}).get('generated_at')))
+
+        # ── 仪器自测 ────────────────────────────────────────────────
+        st = selftest(ob, idle_set)
+        print('\n[仪器自测] %s — %s' % ('OK' if st['ok'] else 'FAIL', st['why']))
+        if not st['ok']:
+            print('⇒ 仪器无效，任何通过率都没有意义。退出码 2。')
+            json.dump({'selftest': st}, open(a.out, 'w', encoding='utf-8'),
+                      ensure_ascii=False, indent=1)
+            return 2
+
+        # ── 阴性对照 ────────────────────────────────────────────────
+        neg = []
+        if not a.no_negctl:
+            for n in build_negctls(specs):
+                fn = RUNNERS.get(n['type'])
+                if not fn:
+                    continue
+                if n['type'] in ('state_set', 'no_param_write'):
+                    r = fn(ob, n, idle_set, a.state_wait, a.state_timeout)
+                else:
+                    r = fn(ob, n, idle_set)
+                r['id'] = n['id']
+                r['negctl_expect'] = n.get('_negctl')
+                neg.append(r)
+            print('\n[阴性对照] 期望值故意与真源相反 ⇒ 必须全部 FAIL')
+            for r in neg:
+                print('  %-16s %-8s %s' % (r['id'], r['verdict'], r['why'][:120]))
+            bad = [r for r in neg if r['verdict'] != 'FAIL']
+            if bad:
+                print('  ⇒ %d/%d 条没被judged 成 FAIL ⇒ **裁判没有区分力**，通过率作废。退出码 3。'
+                      % (len(bad), len(neg)))
+                json.dump({'selftest': st, 'negctl': neg},
+                          open(a.out, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+                return 3
+            print('  ⇒ %d/%d 全部判红 ⇒ 裁判有区分力' % (len(neg), len(neg)))
+
+        # ── 逐条判 ──────────────────────────────────────────────────
+        results = []
+        print('\n[规格判决]')
+        for k, s in enumerate(specs, 1):
+            fn = RUNNERS.get(s['type'])
+            if not fn:
+                results.append(dict(id=s['id'], type=s['type'], verdict='SKIP',
+                                    why='无执行器（%s）' % s['type']))
+                continue
+            pref = dict(id=s['id'], type=s['type'], kind_label=s.get('kind_label'),
+                        source_row_id=s.get('source_row_id'),
+                        truth=s.get('truth'),
+                        confounder=s.get('confounder'),
+                        expect=s.get('expect'))
+            try:
+                if s['type'] in ('state_set', 'no_param_write'):
+                    r = fn(ob, s, idle_set, a.state_wait, a.state_timeout)
+                else:
+                    r = fn(ob, s, idle_set)
+            except Exception as e:  # noqa: BLE001
+                r = dict(verdict='ERROR', why='执行异常：%s' % str(e)[:160], observed={})
+            r.update(pref)
+            results.append(r)
+            print('  %3d/%3d %-18s %-10s %s' % (k, len(specs), s['id'], r['verdict'],
+                                                (r.get('why') or '')[:110]))
+
+        # ── 汇总 ────────────────────────────────────────────────────
+        judged = [r for r in results if r['verdict'] in ('PASS', 'FAIL')]
+        passed = [r for r in judged if r['verdict'] == 'PASS']
+        failed = [r for r in judged if r['verdict'] == 'FAIL']
+        conf = [r for r in results if r['verdict'] == 'CONFOUNDED']
+        errs = [r for r in results if r['verdict'] == 'ERROR']
+        by = {}
+        for r in results:
+            d = by.setdefault(r['type'], {'PASS': 0, 'FAIL': 0, 'CONFOUNDED': 0, 'ERROR': 0, 'SKIP': 0})
+            d[r['verdict']] = d.get(r['verdict'], 0) + 1
+        rate = (100.0 * len(passed) / len(judged)) if judged else 0.0
+
+        print('\n' + '=' * 78)
+        print('通过率 %.1f%%（%d/%d，计入 CONFOUNDED/ERROR 之外的条目）'
+              % (rate, len(passed), len(judged)))
+        for t, d in sorted(by.items()):
+            print('  %-14s PASS %-3d FAIL %-3d CONFOUNDED %-3d ERROR %-3d'
+                  % (t, d['PASS'], d['FAIL'], d['CONFOUNDED'], d['ERROR']))
+        if failed:
+            print('\n真缺口（FAIL）：')
+            for r in failed:
+                print('  %-18s %s' % (r['id'], r['why']))
+        if conf:
+            print('\n不可归因（CONFOUNDED，**不计入通过率**）：')
+            for r in conf:
+                print('  %-18s %s' % (r['id'], r['why'][:140]))
+        if errs:
+            print('\n前置条件未建立（ERROR，同样不计入）：')
+            for r in errs:
+                print('  %-18s %s' % (r['id'], r['why'][:140]))
+
+        rep = {
+            '_doc': ['本文件由 eval_behavior_spec.py 生成：真源规格 → 产品入口 → 观测 → 判决。',
+                     'PASS/FAIL 计入通过率；CONFOUNDED/ERROR 单列，不许静默算成通过。'],
+            'meta': {'spec_file': a.spec, 'url': a.url, 'model': doc.get('meta', {}).get('model'),
+                     'ran_at': time.strftime('%Y-%m-%dT%H:%M:%S'), 'state_wait': a.state_wait,
+                     'fps': round(fps, 1), 'idle_set': idle_set,
+                     'elapsed_s': round(time.time() - t0, 1)},
+            'selftest': st,
+            'negctl': neg,
+            'summary': {'total': len(results), 'judged': len(judged),
+                        'pass': len(passed), 'fail': len(failed),
+                        'confounded': len(conf), 'error': len(errs),
+                        'pass_rate': round(rate, 1), 'by_type': by},
+            'results': results,
+        }
+        os.makedirs(os.path.dirname(a.out), exist_ok=True)
+        json.dump(rep, open(a.out, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+        print('\n→ %s（%.1fs）' % (a.out, time.time() - t0))
+        return 0 if not failed else 1
+    finally:
+        try:
+            pg.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+if __name__ == '__main__':
+    sys.exit(main())

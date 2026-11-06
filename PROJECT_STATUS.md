@@ -1,6 +1,6 @@
 # 碧蓝航线 AssetBundles 解包项目 — 进度总结
 
-**生成时间**: 2026-11-06（§311 落点修复 + §319 值源治本 + §320 stale 快照修复）
+**生成时间**: 2026-11-06（+ 真源规格表验收 §2.10）
 > **环境安装（换机器复刻先做）**：
 >   1. 装 Python **3.15**（2026-10-23 起本机约定；UnityPy 1.25.4 无 cp315 预编译轮子，需源码编译，见 §2 Python 行）。⚠️ 本机同时装着 3.14，`py -3` 指向谁由 `%APPDATA%\py.ini` 决定（现固定 3.15），**跑之前先 `py -3 scripts/diag/check_env.py`** 确认实际解释器与依赖
 >   2. 仓库根 `py -3 -m pip install -r requirements-v2.txt`（3.15 上必须走阿里云/腾讯云源，清华源连 sdist 都没有；需 MSVC BuildTools 编译 UnityPy + lz4）
@@ -180,6 +180,19 @@
 
 ### 2.9 Wiki 舰船数据 ✅
 862 舰 / JSON(name,faction,ship_type,rarity) / `Output/WikiData/ship_data.json`。脚本 `scrape_wiki_fast.py`(8线程92秒)。已知：148 艘缺阵营（联动/特殊舰）。
+
+### 2.10 真源规格表验收（behavior_spec） ⚠️ 部分完成（2026-11-06）
+
+| 指标 | 数值 |
+|---|---|
+| 规格总数（ougen_8） | **70** 条 = circle_toggle 24 / action_trigger 28 / costume_map 12 / state_set 4 / no_param_write 2 |
+| 真源引证 | 全部 **70/70** 条带 ≥2 处 `文件:行号`（行号 build 时现查，查不到即构建失败） |
+| 通过率 | **97.1%（66/68）** |
+| 真缺口 | **2**（`state_sets` 写进去的跨状态参数在回落待机后被吃掉） |
+| 不可归因 | 2（「擦回 0」类断言在值观测下与「什么都没发生」不可区分） |
+| 阴性对照 | 3/3 判红（含「区名数字→动作组数字轮转」这一人类舒适假设） |
+
+生成器只读真源（`inputs/azdata/*.json` + `Output/Live2D/**/motion3.json` + 5 个 lua），**源码里连被测前端文件名都不许出现**（运行时自查会拒绝启动）。脚本：`scripts/diag/build_behavior_spec.py` → `docs/spec/behavior_spec.json`；`scripts/diag/eval_behavior_spec.py` → `docs/spec/behavior_eval.json`。流程见 `docs/WORKFLOWS.md` WF-60，缺口分析见 `docs/TROUBLESHOOTING.md` §333。
 
 ---
 
