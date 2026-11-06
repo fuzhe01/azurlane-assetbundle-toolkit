@@ -8222,3 +8222,85 @@ WF-16 全量：===== 汇总（258s）=====
 静态审计（不起浏览器）可以放心放进套件 —— 耗时几乎为零，收益是全自动守护。
 ```
 
+## §452. ✅ 全量 scan 完成：264 模型 / **5728 候选**（原表 420），但超集检查抓出 53 项回归（2026-11-07）
+
+### 一、全量 scan 结果（跑约 67 分钟）
+
+```
+模型数      : **264**
+候选总数    : **5728**（原表 420 条）
+aerbien_3   : 29 候选，含 **touch_drag7** + **touch_drag16**
+              ⇒ 正是 §426 那 4 条 eval 失败的两个参数，已收录
+```
+
+### 二、export 后产物
+
+```
+costume_params.json : **264 模型 / 5728 项**（原 83 模型 / 420 项）
+```
+
+### 三、🔴 但超集检查抓出 **53 项丢失**（`verify_costume_superset.py`）
+
+```
+old: 83 models / 420 params
+new: 264 models / 5728 params
+❌ LOST ITEMS (53):
+   beilaosenlin_2 / TTA
+   beilaosenlin_2 / dxyfjk, dxyfjk2
+   dafeng_6       / touch_drag
+   feiteliekaer_3 / Parampigu
+   gaoxiong_7     / Touch_drag14, Touch_drag21, Touch_drag23, Touch_drag24
+   jianwu_2       / Param37 …
+gained items: 5361
+```
+
+### 四、逐层定位到根因
+
+```
+① 这些参数**仍在 moc3 里**（实测）：
+     beilaosenlin_2/TTA             在 moc3: True
+     dafeng_6/touch_drag            在 moc3: True
+     gaoxiong_7/Touch_drag14        在 moc3: True
+     gaoxiong_7/Touch_drag21        在 moc3: True
+   ⇒ 不是模型下架，是真源仍有效
+
+② 它们**在 ranges 里有值**（实测 gaoxiong_7/Touch_drag14）：
+     vals=[0, 2, 3, 5.5, 5.767, 7.6]  groups=['complete','idle10','idle2']
+   ⇒ span=7.6 > 0.5 ⇒ **通过值域闸 A**
+
+③ 但被**关键词闸 B 挡住**（实测）：
+     NOISE_EXACT_KW 命中: []
+     NOISE_REGEX     命中: []
+     在 circle 集合: False
+     KW_SWITCH 命中: []
+   ⇒ 三段全不命中 ⇒ `if not labels and not _is_circle: continue` ⇒ 被丢
+
+⇒ **旧表用的是"值域 + 宽泛语义"，新 scan 的关键词表更严 ⇒ 收录面变窄 ⇒ 53 项回归**
+```
+
+### 五、修法（§453）：**延续白名单**（只保留、不新增）
+
+```python
+# 旧表收录过 + 该模型 moc3 里仍然存在 ⇒ 保留，即使不命中关键词
+def _load_carryover():
+    old = 旧 costume_params.json（.bak-s452）
+    moc = moc3_params.json
+    for m, rows in old.items():
+        keep = {pid for pid in rows if pid in moc[m]}
+```
+
+**⇒ 这是"延续登记"，不是新启发式：它**只保留此前已接受的项**，绝不新增。
+   `_carry` 命中时给 label「延续登记」，便于事后审计。**
+
+**实测：`CARRYOVER` 覆盖 83 个模型，`gaoxiong_7/Touch_drag14`、`beilaosenlin_2/TTA` 都在内。**
+
+### 六、⇒ 判据（已进技能）
+
+```
+**改管线的"收录面"时必须先跑超集检查**（new ⊇ old，逐 model 逐 id 比对）。
+本次正是它拦住了 53 项有损换入。
+而且定位手法是**三闸逐一排除**：moc3 存在？→ ranges 有值？→ 关键词/白名单命中？
+每层都要实测，不能只看"总数变大了"就当成功（总数 420→5728 是 +1265%，
+但仍有 53 项丢失 —— 比例很小，容易被总数掩盖）。
+```
+

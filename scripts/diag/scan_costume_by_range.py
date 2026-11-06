@@ -72,6 +72,35 @@ def _load_circle_params():
 
 CIRCLE_PARAMS = _load_circle_params()
 
+# S453 carry-over whitelist: params the OLD costume table carried for the same model
+# AND that still exist in that model's moc3 must survive the keyword gate.
+# Verified regression (53 items): e.g. gaoxiong_7/Touch_drag14 has values 0..7.6
+# (span>0.5, passes gate A) yet matches no keyword => the stricter scan dropped it,
+# while the old table (value-range + loose semantics) had it.
+# This only PRESERVES previously accepted items; it never invents new ones.
+def _load_carryover():
+    out = {}
+    if not (os.path.isfile(OLD_TABLE) and os.path.isfile(MOC3)):
+        return out
+    old = json.load(open(OLD_TABLE, encoding="utf-8"))
+    moc = json.load(open(MOC3, encoding="utf-8"))
+    for m, rows in (old or {}).items():
+        keep = set()
+        have = set(moc.get(m) or [])
+        for it in (rows or []):
+            pid = str(it.get("id") or "")
+            if pid and pid in have:
+                keep.add(pid)
+        if keep:
+            out[m] = keep
+    return out
+
+
+# S453b paths used by the carry-over whitelist
+OLD_TABLE = os.path.join(ROOT, "Output", "gallery_v2", "costume_params.json.bak-s452")
+MOC3 = os.path.join(ROOT, "Output", "gallery_v2", "moc3_params.json")
+CARRYOVER = _load_carryover()
+
 # 明确排除：动作/视线/呼吸逐帧驱动
 EXCLUDE = ('eyeball', 'eyeopen', 'eyelopen', 'eyeropen', 'breath', 'angle',
            'bodyangle', 'cheek', 'brow', 'mouthform', 'eyeform')
@@ -195,8 +224,12 @@ def main():
                 # was dropped here, so costume_params.json never got it and
                 # __l2CostumeById later answered NO_ITEM.
                 _is_circle = nm in CIRCLE_PARAMS
-                if not labels and not _is_circle:
+                # S453 also keep previously-accepted items (still present in moc3)
+                _carry = nm in CARRYOVER.get(key, set())
+                if not labels and not _is_circle and not _carry:
                     continue
+                if _carry and not labels and not _is_circle:
+                    labels = ["延续登记"]
                 if _is_circle and not labels:
                     labels = ["circle 开关"]
                 kind = 'switch' if span <= 1.0001 else 'slider'

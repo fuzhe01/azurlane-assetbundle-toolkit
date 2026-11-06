@@ -10,7 +10,7 @@ sys.stdout.reconfigure(encoding='utf-8')
 
 ROOT = r'D:\azurlane-assetbundle-toolkit'
 NEW = os.path.join(ROOT, 'Output', 'gallery_v2', 'costume_params.json')
-OLD = os.path.join(ROOT, 'Output', 'gallery_v2', 'costume_params.json.bak-s420')
+OLD = os.path.join(ROOT, 'Output', 'gallery_v2', 'costume_params.json.bak-s452')
 
 
 def norm(d):
