@@ -97,6 +97,10 @@ STEPS = [
     #   ⚠️ 关键判据是「**播放中必须出现 (0,span) 的中间值**」——
     #      这是「不该被固定」的可观测定义：固定住就不会有中间值。
     ('15 心形不被固定·曲线优先', ['verify_heart_not_pinned.py'], False),
+        # S451 阶段2「封 core」判据 3：白名单外直写点必须为 0（静态审计，不起浏览器）
+        ('16 封 core·白名单', ['verify_core_whitelist.py'], False),
+        # S451 阴性对照：向正本注入一个违规直写，审计必须判红并点名，然后还原
+        ('17 封 core·阴性对照', ['negctl_core_whitelist.py'], False),
 ]
 
 
