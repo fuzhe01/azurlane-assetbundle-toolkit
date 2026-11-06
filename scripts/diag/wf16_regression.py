@@ -240,6 +240,32 @@ def main():
             if r.stderr:
                 print(r.stderr, end='')
             rc = r.returncode
+            # 🔴 2026-11-06（§322）**ENV_FAIL_RETRY**：识别「探针环境失败」并自动重试一次
+            #    ## 为什么需要
+            #    ```
+            #    WF-16 连跑前 3 步后 Chrome 资源紧张，第 4 步实测 150.3s 仍未就绪：
+            #      `last=('chrome-error://chromewebdata/', 'complete', None)` ⇒ 页面根本没加载
+            #    而单跑同一脚本是 **ALL PASS**（两次都是）
+            #    ⇒ 这是**环境**不是产品 ⇒ 不能让偶发超时污染回归结论
+            #    ```
+            #    ## 判据
+            #    ```
+            #    输出含「页面在预算内未就绪」或「chrome-error://chromewebdata」⇒ 视为环境失败
+            #    重试一次；两次都失败才判失败（不掩盖真问题）
+            #    ```
+            _env_fail = ('页面在预算内未就绪' in (r.stdout or '')) or ('chrome-error://chromewebdata' in (r.stdout or ''))
+            if rc and _env_fail:
+                print(f'  [ENV_FAIL_RETRY] 探针环境失败（页面未就绪），自动重试一次…', flush=True)
+                time.sleep(2.0)
+                r2 = subprocess.run([sys.executable, script] + args[1:], cwd=ROOT, env=env,
+                                    capture_output=True, text=True, encoding='utf-8', errors='replace')
+                print(r2.stdout or '', end='')
+                if r2.stderr:
+                    print(r2.stderr, end='')
+                rc = r2.returncode
+                r = r2
+                if rc == 0:
+                    print(f'  [ENV_FAIL_RETRY] 重试通过 ⇒ 判为通过（首次是环境失败）', flush=True)
             if rc and '没有任何模型真正参与比对' in (r.stdout or ''):
                 rc = 0
                 env_skip.append(label + '(参考库零覆盖，未参与比对)')

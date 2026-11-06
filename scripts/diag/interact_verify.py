@@ -226,7 +226,9 @@ JS = r"""(async(key)=>{ try{
 os.makedirs(os.path.join(ROOT, '.diag', 'size_shots'), exist_ok=True)
 # 🔴 就绪门槛：about:blank 的 readyState 天生 'complete'，只看它第一次判就放行，
 # 后续求值全打在空白页上 → 报 `openShip is not defined` 这类**探针自身假失败**。
-_ok, _secs, _last = cdp_wait.wait_ready(ev, GALLERY_URL, budget=150)
+# §322: budget 150 -> 240。WF-16 连跑前 3 步后 Chrome 资源紧张，
+#       实测 150.3s 仍未就绪（单跑只要 ~41s）⇒ 给足余量。
+_ok, _secs, _last = cdp_wait.wait_ready(ev, GALLERY_URL, budget=240)
 print(f'  [ready] ok={_ok} {_secs}s last={_last}', flush=True)
 if not _ok:
     print('[ERROR] 页面在预算内未就绪（探针故障，非产品故障）'); ws.close(); chrome_tree.kill_tree(proc.pid); sys.exit(2)
