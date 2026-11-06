@@ -7716,6 +7716,12 @@ async function renderLive2D(s, sk){
                   不能因为表缺失就大面积「点了没反应」。
                ⚠️ 跳过必须**留痕计数**（`__l2SkipRedundant`），否则这道门自己会变成静默行为
                   —— 这正是本项目 §295/§303 反复踩的「静默不执行」形态。 */
+            /* 🔴 2026-11-06（§315）总决策计数（分母）
+               __l2SkipRedundant 只数「跳过」，没有分母 ⇒ 算不出「多余写率」
+               ⇒ 阶段 1.4（门读参数 target vs 读 core）是否必要，就看这个比率
+               修前基线 §306 实测 92.3%（idle9 下 144/156）
+               ⚠️ 必须每次进入决策都 +1（不管最后写还是跳），否则分母偏小、比率虚高。 */
+            try{ window.__l2CommitTotal=(window.__l2CommitTotal||0)+1; }catch(e){}
             try{
               const _want0=c.val;
               let _cur0=null;
