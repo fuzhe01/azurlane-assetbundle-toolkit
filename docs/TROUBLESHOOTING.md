@@ -5680,3 +5680,230 @@ Water4 那行：id=30320111, skin=303201, template: id=303201 prefab=qianjian_2
 ⇒ 处置：跳过该参数（不连坐）+ 记诊断
 ```
 
+## §359. ✅ `_truthStateFor` 目标参数：回退条件改成「action ∈ moc3」（2026-11-06）
+
+### 一、缺陷（全库实测分类）
+
+```
+带 `state_sets` 的行：
+  param 有值                          : **51** 行
+  param 空 + action ∈ moc3（**可救**）  : **8** 行   ← §295 的 `if(!e.param) continue` 整行丢弃
+  param 空 + action ∉ moc3（不可救）    : **0** 行   ← §295 担心的情形**全库 0 例**
+```
+
+### 二、铁证（`suweiaitongmeng_3` / `touch_idle18` / `touch_drag2`）
+
+```
+map 里那行：{"param": null, "action": "touch_drag2", "param_was_action": true,
+             "state_sets": {"touch_drag6":0, "touch_idle16":1,
+                            "touch_idle17":1, "touch_idle18":1, "touch_idle19":1}}
+源数据 id=70502234：parameter='touch_drag2'
+                 change=[[2,["touch_drag6"],0],
+                         [2,["touch_idle16","touch_idle17","touch_idle18","touch_idle19"],1]]
+真源语义：**动作 touch_idle18 播放时，把参数 `touch_drag2` 设为 1**
+⇒ 目标参数就是 `touch_drag2`，它此刻在 `action` 字段里
+⇒ 实测后果（修前）：raw core `touch_drag2` = **0**（期望 1）
+```
+
+### 三、两次历史结论各对一半
+
+```
+§292：回退到 e.action（条件 param_was_action 为真）  ⇒ 方向对，条件不精确
+§295：只能用 e.param                                ⇒ 对"action 是动作名"有效，
+                                                      但把那 8 行整行丢弃了
+```
+
+### 四、修法
+
+```
+目标参数 = e.param
+         ?? (e.param_was_action && e.action ∈ 本模型 moc3 ? e.action : null)
+⇒ 用「action ∈ moc3」作可救判据：**客观事实**，不依赖留痕字段
+⇒ moc3 表缺失时退回只用 e.param（宁可少，不写错）
+```
+
+---
+
+## §363. 🔴 moc3 表必须**预加载**，否则回退静默失效（2026-11-06）
+
+```
+`window.__MOC3_PARAMS` 是懒加载 getter
+⇒ 首次访问触发 loadMoc3Params() 但**立刻返回 undefined**（异步没完成）
+⇒ `_truthStateFor` 的回退判据 `_own.has(action)` 走不到
+⇒ **那 8 行静默变回不通**（实测 loaded:false）
+⇒ `touch_drag2` 永远写不进 pins
+```
+
+**⇒ 这正是审核预警的「表缺失 ⇒ 静默失效且无日志」形态（与 §332 的 NaN 静默污染同型）。**
+
+**修法：和 `loadCurveNature()` 一起预加载 `loadMoc3Params()`。**
+
+### 验收（const 档 11/11）
+
+```
+case1 suweiaitongmeng_3/touch_idle8/touch_drag19  want=0 曲线=1
+  raw=**0**  constWins=20  missing=0  ✅
+case2 suweiaitongmeng_3/touch_idle18/touch_drag2  want=1 曲线=0
+  raw=**1**  constWins=10  missing=0  ✅   ← 修前是 0
+```
+
+**⇒ const 档**双向**验证通过（pin 能压住 1 和 0）—— 这是「const ⇒ pin 赢」的硬证据。**
+
+---
+
+## §364. painting/spine 挑不到样本 = **数据缺口**，不是判据错（2026-11-06）
+
+```
+index.json counts: {"skins": 264, "spine": **0**, "live2d": 264}
+skin 里 image 非空的: **0**（264 个全空）
+```
+
+### 根因
+
+```
+Output/Paintings_v2/*.png      → **不存在**
+Output/Spine_v2/<stem>/*.skel  → **不存在**
+Output/CG_v2/<stem>/           → **不存在**
+磁盘上只有：Audio / Live2D / Paintingface / WikiData / gallery_v2
+```
+
+### 全库交集实测（`scripts/diag/check_talk_samples.py`）
+
+```
+有 tap 语音的皮肤                      : 260
+其中该 tap 有正文（= A 集合）           : **260**
+A ∩ 有静态图 sk.image（paint 样本池）   : **0**
+A ∩ 是 spine 皮肤（spine 样本池）       : **0**
+⇒ 全库 260 个有语音的皮肤，**全部是 live2d**
+```
+
+**⇒ 这两条判据改成「环境跳过 + 打印缺口原因」，不是 FAIL。**
+**⇒ 否则这一步永远红 —— 闸门失效比假绿更危险（真回归来了也看不出来）。**
+
+⚠️ `Paintingface`（13910 个 png）**不是**静态立绘整图
+（文件名如 `2b_1.png` / `2b_2_1.png` 是**脸部件**），不能冒充 `Paintings_v2`。
+
+---
+
+## §362. 🔴 「音频 404」是我的探针测错了 URL（2026-11-06）
+
+```
+我说：skin_voice.json 引用 24778 条路径、全库 0 个 .ogg、Output/Audio/CV2 不存在
+实况：目录存在、全库 **9985** 个 .ogg（我上一轮 8 分钟跑出来的 141 包）
+```
+
+### 真正的原因
+
+```
+产品端 `const P = '../'`（L635）
+⇒ `new URL('../Audio/CV2/cv-10144/expedition.ogg', location.href)`
+⇒ **http://127.0.0.1:8778/Audio/CV2/cv-10144/expedition.ogg** ⇒ HTTP **200 / 44553 B** ✅
+而我测的是 `.../gallery_v2/Audio/CV2/...` ⇒ 404
+⇒ **产物位置（Output/Audio/CV2/）与前端引用（../Audio/）完全对得上**
+```
+
+### `出声=False` 的真因：探针读数
+
+```
+修前读到：audio={"src":"expedition.ogg", "ev":["play","error"], "cur":0, "err":{}}
+  ⇒ `err:{}` 是 **MediaError 的属性不可枚举**，JSON.stringify 得到空对象
+  ⇒ 看不出是哪类错
+
+修后（加 errCode/errMsg/fullSrc 诊断 + 就绪轮询）：
+  audio={"ev":["play"], "cur":**0.22**, "errCode":**null**, "readyState":4,
+         "fullSrc":"http://127.0.0.1:8778/Audio/CV2/cv-10144/expedition.ogg"}
+  ⇒ **出声=True**
+```
+
+**⇒ 判据（已进技能）：读 `MediaError` 必须显式读 `.code` / `.message`，
+   `JSON.stringify(el.error)` 恒为 `{}`，会把「有错误」和「没错误」混在一起。**
+
+---
+
+## §365. 🔴 导出启动器 `Start-Process` 带重定向**必然失败**（2026-11-06）
+
+### 一、现象（审核精确复现 + 我实测确认）
+
+```
+.diag/cv_all.log  : **0 字节**
+.diag/cv_all.pid  : **不存在**
+CV2 包数          : 141 / 2795（与 2 小时前**完全相同**）
+最新包 mtime      : 2026-11-06 21:52（没变）
+⇒ **`--all` 从来没启动成功**，141 包是上一轮被 DSH 杀掉那份的残留
+```
+
+### 二、错误原文
+
+```
+Start-Process : Item has already been added.
+Key in dictionary: 'NO_PROXY'  Key being added: 'no_proxy'
+```
+
+### 三、根因（最小对照实验，决定性）
+
+```
+A. Start-Process 不带重定向                                          → ✅ 成功
+B. Start-Process 带 -RedirectStandardOutput/-Error + -WorkingDirectory → ❌ 冲突
+⇒ **只有「带重定向」这条分支触发**
+⇒ PowerShell 在该分支重建环境字典（**大小写不敏感**），
+  而环境里有 HTTPS_PROXY/HTTP_PROXY/NO_PROXY 三个大写键，PowerShell 又注入小写同名
+⇒ ArgumentException
+```
+
+### 四、修法（不经 PowerShell，直接 Win32 creationflags）
+
+```python
+flags = 0x00000008 | 0x00000200 | 0x01000000   # DETACHED | NEWGRP | BREAKAWAY
+env = {k: v for k, v in os.environ.items()
+       if k.upper() not in ('HTTP_PROXY','HTTPS_PROXY','NO_PROXY','ALL_PROXY')}
+subprocess.Popen([PY, SCRIPT] + tail, cwd=ROOT, env=env, creationflags=flags,
+                 stdout=open(LOG,'w',encoding='utf-8'),
+                 stderr=open(ERR,'w',encoding='utf-8'), close_fds=True)
+```
+
+### 五、验收
+
+```
+`--sample kubo_2` 跑通：日志完整
+  [SUMMARY] CV 语音包处理失败数：0
+  映射 42 皮肤 | 台词条目 1257
+```
+
+### 六、⚠️ 但 breakaway 被 DSH 的 job 拒绝
+
+```
+⚠️ breakaway 被父 job 拒绝（[WinError 5] 拒绝访问。）⇒ 降级为不带 breakaway
+⇒ 全量 2.6 小时在 DSH 重启时仍会中断
+⇒ **这个环境下长跑无法可靠完成，必须分段续跑**（`--skip-done` 增量）
+```
+
+---
+
+## §366. 无语音皮肤的 `.vbox` 不存在（探针点了不渲染的视图）（2026-11-06）
+
+```
+产品端 L1558-1559 已有 `🔇 该皮肤无语音`（mountSkinVoice 里，三视图共用）
+但探针读到 box='(没有语音条)'、showsMute=false
+
+根因：探针先点 `painting` 标签页再找 `.vbox`
+     而 `image` 全库 264 个全空（§364 的 Paintings_v2 不存在）
+     ⇒ painting 视图没有 barEl ⇒ mountSkinVoice 不被调用 ⇒ `.vbox` 不存在
+⇒ 探针误判「无语音皮肤没显式标注」
+```
+
+**修法：先点 `voice` 页（不依赖 paintings）再取 `.vbox`；voice 不可用则退 `live2d` 页。**
+
+---
+
+## 本轮已知限制（未修，记档）
+
+```
+① Output/Paintings_v2 / Spine_v2 / CG_v2 三目录不存在
+   ⇒ 画廊只有 Live2D 一条路径，painting/spine 视图不可用
+   ⇒ 这也是「阶段5 浏览收尾」的前置（没有静态立绘资产）
+② 无语音皮肤的 voice 标签页 disabled，界面上无显式「无语音」说明
+③ 「有音频但无正文」的阴性对照样本全库极少（voice_text_skins=2），自动挑不到
+④ 硬链接已断（inode 不同）⇒ 需 deploy_gallery.py --relink
+⑤ 音频覆盖率 43.4%（141/2795 包），全量导出在本环境无法可靠完成
+```
+

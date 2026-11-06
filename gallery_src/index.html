@@ -1275,6 +1275,36 @@ function loadMotionCurveSets(){ return _mcvP||(_mcvP=(async()=>{
     try{ const r=await fetch('./curve_nature.json?v='+ASSET_VER,{cache:'no-store'}); if(!r.ok) return {};
       const j=await r.json(); return (j&&typeof j==='object')?j:{}; }catch(e){ return {}; }
     })().then(j=>{ CURVE_NATURE=j; return j; })); }
+    /* ---------- moc3 参数表（moc3_params.json，由 scripts/build_moc3_params.py 产出）----------
+    结构 {模型key: [参数名...]}。**用途**：判断「某参数是否属于该模型」。
+    ## 为什么需要它（§359）
+    ```
+    `_truthStateFor` 的第四版判据要用「e.action ∈ 本模型 moc3」做回退条件
+    实测全库：param 空 + action ∈ moc3 的 **8 行**是可救的（§295 把它们整行丢了）
+    ```
+    ## 形式：Set（O(1) has）
+    ```
+    `_truthStateFor` 在 pins 重建路径上被调用，用 Array.includes 会 O(n)
+    ⇒ 转成 Set 缓存；懒加载（首次访问才 fetch），不阻塞模型加载
+    ``` */
+    let _moc3P=null, MOC3_PARAMS=null;
+    try{ Object.defineProperty(window,'MOC3_PARAMS',{get:()=>MOC3_PARAMS,configurable:true}); }catch(e){}
+    function loadMoc3Params(){ return _moc3P||(_moc3P=(async()=>{
+    try{ const r=await fetch('./moc3_params.json?v='+ASSET_VER,{cache:'no-store'}); if(!r.ok) return {};
+    const j=await r.json();
+    const out=Object.create(null);
+    for(const k in j){ if(Array.isArray(j[k])) out[k]=new Set(j[k]); }
+    return out; }catch(e){ return {}; }
+    })().then(j=>{ MOC3_PARAMS=j; return j; })); }
+    /* 只读出口：`_truthStateFor` 用 `window.__MOC3_PARAMS[sk.key].has(p)`
+    ⚠️ 必须在表到齐前返回 null（调用方据此**退回只用 e.param**，宁可少不写错） */
+    try{
+    Object.defineProperty(window,'__MOC3_PARAMS',{
+    get(){
+    if(!MOC3_PARAMS){ try{ loadMoc3Params(); }catch(e){} return null; }
+    return MOC3_PARAMS;
+    }, configurable:true });
+    }catch(e){}
     /* 查询：`_curveNatureOf(动作组, 参数名, 模型key)` ⇒ **四态**
        - `'const'` 曲线存在且是定值     ⇒ 调用方：**pin 赢**
        - `'anim'`  曲线存在且是真动画   ⇒ 调用方：**让路**
@@ -1389,6 +1419,31 @@ function loadWords(){ return _wordP||(_wordP=(async()=>{
     })().then(j=>{ if(j) SW=j; return j; })); }
 function wordsOf(key){ const id=SW.m[key]; return (id&&SW.w[id])||null; }
 function lineText(key, name){ const w=wordsOf(key); return (w&&w[name])||''; }
+/* 🔴 2026-11-06（§355）**补齐台词链的 window 出口** —— 修 WF-16 第 6 步的既存红
+   ## 缺陷（本轮实测）
+   ```
+   scripts/diag/talk_verify.py 的就绪判据里直接调：
+     await Promise.all([loadVoiceMap(), loadWords()]);
+   ⇒ ReferenceError: loadVoiceMap is not defined
+   而它们是**本 script 块内的 function 声明**，从未挂到 window
+   ⇒ 探针在全局作用域 eval ⇒ 找不到
+   ⇒ WF-16 第 6 步（台词与全局开关）**从会话开始就一直红**（既存失败，非本轮引入）
+   ```
+   ## 为什么补出口而不是改探针
+   ```
+   项目规则「不动画廊独有机制（…探针出口…）」—— 出口是既定机制，缺的补齐是对的；
+   让探针自己 fetch 数据会**绕过页面的加载与缓存逻辑**（§9 教训：验收绕过被测入口 ⇒ 假阴性/假阳性）
+   ```
+   ⚠️ 只暴露**入口函数与只读快照**，不提供写入能力。 */
+try{
+  window.__l2LoadVoiceMap=loadVoiceMap;
+  window.__l2LoadWords=loadWords;
+  window.__l2WordsOf=wordsOf;
+  window.__l2LineText=lineText;
+  window.__l2VoiceSnap=()=>({sv:Object.keys(SV||{}).length,
+                             wordCounts:(SW&&SW.w&&typeof SW.w==='object')?Object.keys(SW.w).length:0,
+                             wordsReady:!!(SW&&SW.w&&Object.keys(SW.w).length>0)});
+}catch(e){}
 const TAP_LABEL={touch_body:'普通触摸',touch_special:'特殊触摸',touch_head:'摸头'};
 /* 一个自持的 Audio 元素：不走 Live2D 库的 Sound 通道（那条会被下一条动作 dispose 掐断，见 §41） */
 let _vEl=null;
@@ -2531,8 +2586,43 @@ async function renderLive2D(s, sk){
                 现在只写 `e.param` 本来就是对的，两者只是一致了。
              ⚠️ **真正的收益仍是 §290 那次**：`ougen_8`/`aersasi_3` 这类
                 `param` 非空、`state_sets` 键是动作名的行（30 行）确实跑通了。 */
-          if(!e.param) continue;
-          out[String(e.param)]=v;
+          /* 🔴🔴 2026-11-06（§359）**第四次修正：回退条件改成「action ∈ moc3」**
+          ## 为什么 §295 的「只能用 e.param」范围过窄（本轮全库实测）
+          ```
+          全库带 state_sets 的行分类：
+          param 有值                          : **51** 行
+          param 空 + action ∈ moc3（**可救**） : **8** 行
+          param 空 + action ∉ moc3（不可救）   : **0** 行
+          ⇒ §295 担心的「action 是动作名、当参数会写不存在的东西」**全库 0 例**
+          ⇒ 而那 8 行被整行丢弃 ⇒ 它们的 state_sets 永远不生效
+          ```
+          ## 铁证（suweiaitongmeng_3 / touch_idle18 / touch_drag2）
+          ```
+          map：{"param":null, "action":"touch_drag2", "param_was_action":true,
+          "state_sets":{"touch_drag6":0, "touch_idle16":1, "touch_idle17":1,
+          "touch_idle18":1, "touch_idle19":1}}
+          源数据 id=70502234：parameter='touch_drag2'
+          真源语义：**动作 touch_idle18 播放时把参数 touch_drag2 设为 1**
+          ⇒ 目标参数就是 touch_drag2，它此刻在 action 字段里
+          ⇒ 实测后果：raw core touch_drag2 = **0**（期望 1）
+          ```
+          ## 新判据（比 §292 / §295 都精确）
+          ```
+          目标参数 = e.param
+          ?? (e.param_was_action && e.action ∈ 本模型 moc3 ? e.action : null)
+          ⇒ 用「action ∈ moc3」作为可救判据（客观事实，不依赖留痕字段）
+          ⇒ moc3 表缺失时退回只用 e.param（宁可少，不写错）
+          ``` */
+          let _tp=null;
+          if(e.param) _tp=String(e.param);
+          else if(e.param_was_action && e.action){
+          try{
+          const _own=(window.__MOC3_PARAMS && window.__MOC3_PARAMS[sk.key])||null;
+          if(_own && _own.has && _own.has(String(e.action))) _tp=String(e.action);
+          }catch(err){}
+          }
+          if(_tp===null) continue;
+          out[_tp]=v;
         }
         return Object.keys(out).length? out : null;
       }catch(e){}
@@ -6305,6 +6395,18 @@ async function renderLive2D(s, sk){
     /* 动作曲线集（T3 修复依赖它：`_writeDefaults` 判定「目标变体是否有该参数曲线」） */
     loadMotionCurveSets();
     loadCurveNature();
+    /* 🔴 2026-11-06（§363）**必须主动预加载 moc3 参数表**
+       ## 为什么（本轮实测）
+       ```
+       `window.__MOC3_PARAMS` 是懒加载 getter：首次访问触发 loadMoc3Params()，
+       但立刻返回 null（异步没完成）
+       ⇒ `_truthStateFor` 的回退判据 `_own.has(action)` 走不到
+       ⇒ **那 8 行「param 空 + action ∈ moc3」静默变回不通**（实测 loaded:false）
+       ⇒ touch_drag2 永远写不进 pins（raw=0，期望 1）
+       ```
+       ⚠️ 这正是审核预警的「表缺失 ⇒ 静默失效且无日志」形态。
+       ⇒ 修法：和 `loadCurveNature()` 一起**预加载**，让它在首次 pins 重建前就绪。 */
+    loadMoc3Params();
     /* ---------- 判定区可视化（l2d.su 同款）：把 HitAreas 的**真实四边形**画在模型上 ----------
        画包围盒会让人以为「框里都能点」，而实际判定已按四边形走 → 可视化必须与判定同源（geomOf）。 */
     const AREA_COL={head:0x4fc3f7,body:0x81c784,special:0xffb74d};
