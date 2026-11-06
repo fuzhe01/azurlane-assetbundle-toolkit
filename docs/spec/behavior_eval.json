@@ -7,25 +7,25 @@
   "spec_file": "D:\\azurlane-assetbundle-toolkit\\docs\\spec\\behavior_spec.json",
   "url": "http://127.0.0.1:8778/gallery_v2/index.html?ship=ougen_8",
   "model": "ougen_8",
-  "ran_at": "2026-11-06T19:10:34",
+  "ran_at": "2026-11-06T20:25:55",
   "state_wait": "natural",
-  "fps": 43.1,
+  "fps": 34.2,
   "idle_set": [
-   "idle6",
-   "idle11",
-   "idle7",
-   "idle13",
-   "idle9",
-   "idle12",
-   "idle10",
    "idle",
-   "idle5",
-   "idle8",
-   "idle4",
+   "idle10",
+   "idle11",
+   "idle12",
+   "idle13",
+   "idle2",
    "idle3",
-   "idle2"
+   "idle4",
+   "idle5",
+   "idle6",
+   "idle7",
+   "idle8",
+   "idle9"
   ],
-  "elapsed_s": 106.6
+  "elapsed_s": 148.0
  },
  "selftest": {
   "ok": true,
@@ -45,10 +45,19 @@
    "observed": {
     "baseline": 0.0,
     "after": 1.0,
-    "stable_s": 0.96,
+    "stable_s": 1.69,
     "pre": [
      {
-      "read": 0.0
+      "toggle": {
+       "ok": true,
+       "ret": true,
+       "before": 1,
+       "pin": 1
+      }
+     },
+     {
+      "after": 0.0,
+      "settled_s": 0.56
      }
     ],
     "toggle_ret": {
@@ -65,11 +74,11 @@
   },
   {
    "verdict": "FAIL",
-   "why": "currentGroup 'touch_idle3' ∉ 期望 ['touch_idle9']（触发前 'idle'）",
+   "why": "currentGroup 'idle' ∉ 期望 ['touch_idle9']（触发前 'idle'）",
    "decisive": true,
    "observed": {
     "baseline": "idle",
-    "after": "touch_idle3",
+    "after": "idle",
     "fire": {
      "ok": true,
      "am": {
@@ -86,11 +95,11 @@
   },
   {
    "verdict": "FAIL",
-   "why": "观测 0.0000 ≠ 期望 6.0000（容差 0.02）",
+   "why": "观测 12.0000 ≠ 期望 6.0000（容差 0.02）",
    "decisive": true,
    "observed": {
     "baseline": 0.0,
-    "after": 0.0,
+    "after": 12.0,
     "want": 6.0,
     "play_ret": true,
     "started_group": "touch_idle11",
@@ -102,12 +111,12 @@
  ],
  "summary": {
   "total": 70,
-  "judged": 68,
-  "pass": 66,
-  "fail": 2,
-  "confounded": 2,
+  "judged": 70,
+  "pass": 70,
+  "fail": 0,
+  "confounded": 0,
   "error": 0,
-  "pass_rate": 97.1,
+  "pass_rate": 100.0,
   "by_type": {
    "circle_toggle": {
     "PASS": 24,
@@ -131,9 +140,9 @@
     "SKIP": 0
    },
    "state_set": {
-    "PASS": 0,
-    "FAIL": 2,
-    "CONFOUNDED": 2,
+    "PASS": 4,
+    "FAIL": 0,
+    "CONFOUNDED": 0,
     "ERROR": 0,
     "SKIP": 0
    },
@@ -154,7 +163,7 @@
    "observed": {
     "baseline": 0.0,
     "after": 1.0,
-    "stable_s": 0.98,
+    "stable_s": 1.63,
     "pre": [
      {
       "toggle": {
@@ -165,8 +174,8 @@
       }
      },
      {
-      "after": 0.00912750605493784,
-      "settled_s": 0.48
+      "after": 0.0,
+      "settled_s": 0.59
      }
     ],
     "toggle_ret": {
@@ -285,7 +294,7 @@
    "observed": {
     "baseline": 1.0,
     "after": 0.0,
-    "stable_s": 0.94,
+    "stable_s": 1.45,
     "pre": [
      {
       "read": 1.0
@@ -456,7 +465,7 @@
    "observed": {
     "baseline": 0.0,
     "after": 1.0,
-    "stable_s": 0.95,
+    "stable_s": 1.13,
     "pre": [
      {
       "read": 0.0
@@ -578,7 +587,7 @@
    "observed": {
     "baseline": 1.0,
     "after": 0.0,
-    "stable_s": 0.94,
+    "stable_s": 1.02,
     "pre": [
      {
       "read": 1.0
@@ -749,7 +758,7 @@
    "observed": {
     "baseline": 0.0,
     "after": 1.0,
-    "stable_s": 0.95,
+    "stable_s": 0.91,
     "pre": [
      {
       "read": 0.0
@@ -871,7 +880,7 @@
    "observed": {
     "baseline": 1.0,
     "after": 0.0,
-    "stable_s": 1.02,
+    "stable_s": 1.43,
     "pre": [
      {
       "read": 1.0
@@ -1042,7 +1051,7 @@
    "observed": {
     "baseline": 0.0,
     "after": 1.0,
-    "stable_s": 0.98,
+    "stable_s": 1.27,
     "pre": [
      {
       "read": 0.0
@@ -1164,7 +1173,7 @@
    "observed": {
     "baseline": 1.0,
     "after": 0.0,
-    "stable_s": 0.94,
+    "stable_s": 1.89,
     "pre": [
      {
       "read": 1.0
@@ -1335,7 +1344,7 @@
    "observed": {
     "baseline": 0.0,
     "after": 1.0,
-    "stable_s": 0.93,
+    "stable_s": 2.5,
     "pre": [
      {
       "read": 0.0
@@ -1457,7 +1466,7 @@
    "observed": {
     "baseline": 1.0,
     "after": 0.0,
-    "stable_s": 0.99,
+    "stable_s": 1.07,
     "pre": [
      {
       "read": 1.0
@@ -1628,7 +1637,7 @@
    "observed": {
     "baseline": 0.0,
     "after": 1.0,
-    "stable_s": 0.95,
+    "stable_s": 1.58,
     "pre": [
      {
       "read": 0.0
@@ -1750,7 +1759,7 @@
    "observed": {
     "baseline": 1.0,
     "after": 0.0,
-    "stable_s": 0.95,
+    "stable_s": 1.21,
     "pre": [
      {
       "read": 1.0
@@ -1921,7 +1930,7 @@
    "observed": {
     "baseline": 0.0,
     "after": 1.0,
-    "stable_s": 0.95,
+    "stable_s": 1.42,
     "pre": [
      {
       "read": 0.0
@@ -2043,7 +2052,7 @@
    "observed": {
     "baseline": 1.0,
     "after": 0.0,
-    "stable_s": 1.02,
+    "stable_s": 1.44,
     "pre": [
      {
       "read": 1.0
@@ -2214,7 +2223,7 @@
    "observed": {
     "baseline": 0.0,
     "after": 1.0,
-    "stable_s": 0.96,
+    "stable_s": 1.09,
     "pre": [
      {
       "read": 0.0
@@ -2336,7 +2345,7 @@
    "observed": {
     "baseline": 1.0,
     "after": 0.0,
-    "stable_s": 0.97,
+    "stable_s": 1.75,
     "pre": [
      {
       "read": 1.0
@@ -2507,7 +2516,7 @@
    "observed": {
     "baseline": 0.0,
     "after": 1.0,
-    "stable_s": 1.11,
+    "stable_s": 1.18,
     "pre": [
      {
       "read": 0.0
@@ -2792,7 +2801,7 @@
    "observed": {
     "baseline": 0.0,
     "after": 1.0,
-    "stable_s": 0.93,
+    "stable_s": 0.97,
     "pre": [
      {
       "read": 0.0
@@ -2910,7 +2919,7 @@
    "observed": {
     "baseline": 1.0,
     "after": 0.0,
-    "stable_s": 0.89,
+    "stable_s": 0.87,
     "pre": [
      {
       "read": 1.0
@@ -3077,7 +3086,7 @@
    "observed": {
     "baseline": 0.0,
     "after": 1.0,
-    "stable_s": 0.91,
+    "stable_s": 0.92,
     "pre": [
      {
       "read": 0.0
@@ -3191,7 +3200,7 @@
    "observed": {
     "baseline": 1.0,
     "after": 0.0,
-    "stable_s": 0.9,
+    "stable_s": 0.95,
     "pre": [
      {
       "read": 1.0
@@ -3354,7 +3363,7 @@
    "observed": {
     "baseline": 0.0,
     "after": 1.0,
-    "stable_s": 0.9,
+    "stable_s": 1.31,
     "pre": [
      {
       "read": 0.0
@@ -3468,7 +3477,7 @@
    "observed": {
     "baseline": 1.0,
     "after": 0.0,
-    "stable_s": 0.88,
+    "stable_s": 1.12,
     "pre": [
      {
       "read": 1.0
@@ -5725,12 +5734,12 @@
    }
   },
   {
-   "verdict": "FAIL",
-   "why": "观测 0.0000 ≠ 期望 12.0000（容差 0.02）",
+   "verdict": "PASS",
+   "why": "观测 12.0000 == 期望，且基线 0.0000 ≠ 期望 ⇒ 变化只能来自 pin",
    "decisive": true,
    "observed": {
     "baseline": 0.0,
-    "after": 0.0,
+    "after": 12.0,
     "want": 12.0,
     "play_ret": true,
     "started_group": "touch_idle11",
@@ -5848,11 +5857,11 @@
    }
   },
   {
-   "verdict": "CONFOUNDED",
-   "why": "观测 0.0000 == 期望，但基线也等于期望 ⇒ 没有可判的差异；且曲线自己也能产出该值（confounder.explains=true）⇒ 更不可能归因",
-   "decisive": false,
+   "verdict": "PASS",
+   "why": "观测 0.0000 == 期望，且基线 12.0000 ≠ 期望 ⇒ 变化只能来自 pin",
+   "decisive": true,
    "observed": {
-    "baseline": 0.0,
+    "baseline": 12.0,
     "after": 0.0,
     "want": 0.0,
     "play_ret": true,
@@ -5975,7 +5984,7 @@
    "why": "写者表里没有出现 ['touch_idle11']（且 core.getParameterIndex<0 ⇒ 这类写入本就不可能）",
    "decisive": true,
    "observed": {
-    "n_dump_keys": 20,
+    "n_dump_keys": 22,
     "paramIndex": {
      "touch_idle11": 583
     }
@@ -6033,7 +6042,7 @@
    "why": "写者表里没有出现 ['touch_idle24']（且 core.getParameterIndex<0 ⇒ 这类写入本就不可能）",
    "decisive": true,
    "observed": {
-    "n_dump_keys": 20,
+    "n_dump_keys": 22,
     "paramIndex": {
      "touch_idle24": 584
     }
@@ -6087,12 +6096,12 @@
    }
   },
   {
-   "verdict": "FAIL",
-   "why": "观测 0.0000 ≠ 期望 7.0000（容差 0.02）",
+   "verdict": "PASS",
+   "why": "观测 7.0000 == 期望，且基线 0.0000 ≠ 期望 ⇒ 变化只能来自 pin",
    "decisive": true,
    "observed": {
     "baseline": 0.0,
-    "after": 0.0,
+    "after": 7.0,
     "want": 7.0,
     "play_ret": true,
     "started_group": "touch_idle12",
@@ -6210,11 +6219,11 @@
    }
   },
   {
-   "verdict": "CONFOUNDED",
-   "why": "观测 0.0000 == 期望，但基线也等于期望 ⇒ 没有可判的差异；且曲线自己也能产出该值（confounder.explains=true）⇒ 更不可能归因",
-   "decisive": false,
+   "verdict": "PASS",
+   "why": "观测 0.0000 == 期望，且基线 7.0000 ≠ 期望 ⇒ 变化只能来自 pin",
+   "decisive": true,
    "observed": {
-    "baseline": 0.0,
+    "baseline": 7.0,
     "after": 0.0,
     "want": 0.0,
     "play_ret": true,

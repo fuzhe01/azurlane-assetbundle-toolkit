@@ -37,7 +37,7 @@ import glob
 
 sys.stdout.reconfigure(encoding='utf-8')
 
-from paths import LIVE2D_OUT, GALLERY_OUT  # noqa: E402
+from paths import LIVE2D_OUT, GALLERY_OUT, ROOT  # noqa: E402
 
 IDLE_RE = re.compile(r'^(idle\d*)$')
 
@@ -86,6 +86,74 @@ def build_state_map(model, full_by_group):
         if values:
             by_group[group] = values
     return params, by_group
+
+def build_true_state_sets(model):
+    """真源 `listener_data.change` → `{动作名: {参数: 值}}`（**真源原样，不做推断**）。
+
+    ## 为什么需要（§342 本轮追到的根因）
+    ```
+    motion_chain 的 `state_set_by_group` 是**曲线末值**
+      ougen_8 / touch_idle11 → ButtHeart1 = 0.0
+    真源 ship_l2d.json 的 listener_data.change 说的是 **12**
+    ⇒ 导出层只导了曲线末值，**漏了真源**
+    ⇒ 前端注释写着「先查 state_sets，没命中再退 state_set_by_group」，
+       但 state_sets 从来没被导出 ⇒ 那段优先级永远空的
+    ```
+
+    ## change 格式（真源逐字）
+    ```
+    listener_data.change = [[mode, [动作名...], 值], ...]
+      mode = 2  绝对赋值（值就是目标值）
+      mode = 1  相对累加（值为增量）⇒ 标记 `{"__rel__": 值}`，本版**不展开**
+    ```
+    """
+    p = os.path.join(ROOT, "inputs", "azdata", "ship_l2d.json")
+    try:
+        rows = json.load(open(p, encoding="utf-8"))
+    except Exception:
+        return {}, {}
+    # 该模型的 skin_id：从 ship_skin_template 的 painting 反查
+    skin_ids = set()
+    try:
+        sk = json.load(open(os.path.join(ROOT, "inputs", "azdata",
+                                             "ship_skin_template.json"), encoding="utf-8"))
+        for k, v in sk.items():
+            if isinstance(v, dict) and str(v.get("painting") or "") == model:
+                try:
+                    skin_ids.add(int(k))
+                except Exception:
+                    pass
+    except Exception:
+        pass
+    out, rel = {}, {}
+    for _id, r in rows.items():
+        if not isinstance(r, dict):
+            continue
+        if skin_ids and r.get("ship_skin_id") not in skin_ids:
+            continue
+        ld = r.get("listener_data")
+        if not isinstance(ld, dict):
+            continue
+        ch = ld.get("change")
+        if not isinstance(ch, list):
+            continue
+        pname = r.get("parameter")
+        if not pname or str(pname) == "empty":
+            continue
+        for item in ch:
+            if not isinstance(item, list) or len(item) < 3:
+                continue
+            mode, groups, val = item[0], item[1], item[2]
+            if not isinstance(groups, list):
+                continue
+            for g in groups:
+                g = str(g)
+                if mode == 2:
+                    out.setdefault(g, {})[str(pname)] = val
+                elif mode == 1:
+                    rel.setdefault(g, {})[str(pname)] = {"__rel__": val}
+    return out, rel
+
 
 # pose_keep 的排除项（2026-10-24）：这些参数由**运行时每帧驱动**，锁死会破坏实时表现。
 #   · ParamEyeL/R/BOpen、ParamEyeBallX/Y：EyeBlink 与 focusController 每帧写
@@ -255,6 +323,17 @@ def build_model_chain(model_dir, model):
     # 跨动作独立状态（与 pose_keep 分离）：装扮来自互动区权威表，动作状态来自显式白名单。
     state_params, state_set_by_group = build_state_map(model, full)
 
+    # 🔴 2026-11-06（§342）**真源 state_sets**（`listener_data.change`）
+    #    ## 为什么要单独导这份（本轮追到底的根因）
+    #    ```
+    #    `state_set_by_group` 是**曲线末值**：ougen_8/touch_idle11 → ButtHeart1 = 0.0
+    #    真源 ship_l2d.json 的 change 说的是 **12**
+    #    ⇒ 前端注释写着「先查 state_sets，没命中再退 state_set_by_group」
+    #       但 state_sets 从来没被导出 ⇒ 那段优先级**永远空的**
+    #    ⇒ 规格表 B-STATESET-065 实测「期望 12 / 实际 0」就是这条
+    #    ```
+    true_state_sets, true_state_sets_rel = build_true_state_sets(model)
+
     # 形态开关集（§134 续）：两态定值参数。硬约束——候选 idle 的开关值必须等于动作末值。
     switches = find_switch_params(full)
 
@@ -374,6 +453,7 @@ def build_model_chain(model_dir, model):
             'switch_params': switches,
             'state_params': state_params,
             'state_set_by_group': state_set_by_group,
+            'state_sets': true_state_sets,
             'durations': durations,
             'n_actions': len(chain), 'chain': chain}
 
@@ -444,11 +524,27 @@ def main():
                           'switch_params': r.get('switch_params', {}),
                           'state_params': r.get('state_params', {}),
                           'state_set_by_group': r.get('state_set_by_group', {}),
+                          # 🔴 2026-11-06（§345）**补上 state_sets** —— 这个**字段白名单**是
+                          #    「导出层漏字段」的真正原因（不是第二写入口）。
+                          #    ## 事故链（逐层追到底）
+                          #    ```
+                          #    ① 规格表实测 ButtHeart1 期望 12 / 实际 0
+                          #    ② 前端 `stateSetByGroup` 读 motion_chain 的 `state_set_by_group`
+                          #    ③ 那个字段是**曲线末值**；真源 listener_data.change 说 12
+                          #    ④ 我在 build_model_chain 的 return 里加了 'state_sets'
+                          #       ⇒ 进了 results，但**写入时被这个白名单丢掉**
+                          #    ⇒ 所以 `--write` 之后磁盘上仍然没有 state_sets
+                          #    ```
+                          #    ⚠️ 教训：往 results 里加字段**不代表**会写盘 ——
+                          #       这个函数的 dict 字面量是第二道闸，改数据要同时改两处。
+                          'state_sets': r.get('state_sets', {}),
+                          'state_sets_rel': r.get('state_sets_rel', {}),
                           'durations': r.get('durations', {}),
                           'chain': r['chain']}
                       for m, r in results.items()}
         old_models.update(new_models)
-        payload = {'version': 3,
+        # version 3 → 4：新增 state_sets / state_sets_rel 两个字段（前端可据此判断有无真源状态）
+        payload = {'version': 4,
                    'idle_re': IDLE_RE.pattern,
                    'models': old_models}
         with open(out, 'w', encoding='utf-8') as f:

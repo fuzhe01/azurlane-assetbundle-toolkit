@@ -1259,6 +1259,48 @@ function loadMotionCurveSets(){ return _mcvP||(_mcvP=(async()=>{
     try{ const r=await fetch('./motion_curve_sets.json?v='+ASSET_VER,{cache:'no-store'}); if(!r.ok) return {};
       const j=await r.json(); return (j&&typeof j==='object')?j:{}; }catch(e){ return {}; }
     })().then(j=>{ MOTION_CURVES=j; return j; })); }
+    /* ---------- 曲线性质表（curve_nature.json，由 scripts/build_curve_nature.py 产出）----------
+       结构 {models: {模型key: {动作组: {参数名: "const" | "anim"}}}}。
+       ## 为什么需要它（§346 审核裁决）
+       ```
+       §312 的让路门是「曲线驱动 ⇒ 一律让路」，但曲线有两种性质：
+         const（定值，如 idle 里 ButtHeart1 = [0,0,0,8,0]）⇒ 压迫型 ⇒ **pin 应赢**
+         anim （真动画，如 touch_idle11 的 0→4→8→12）  ⇒ **pin 应让路**
+       ⇒ 一刀切会导致：idle/idle2 里的 ShoseOff/Stock 定值曲线也让路 ⇒ **「一只鞋」复发**
+       ```
+       缺失时 `_curveNatureOf` 返回 null ⇒ 让路门保守**让路**（与 §312 同，不引入新风险）。 */
+    let _cnatP=null, CURVE_NATURE=null;
+    try{ Object.defineProperty(window,'__CURVE_NATURE',{get:()=>CURVE_NATURE,configurable:true}); }catch(e){}
+    function loadCurveNature(){ return _cnatP||(_cnatP=(async()=>{
+    try{ const r=await fetch('./curve_nature.json?v='+ASSET_VER,{cache:'no-store'}); if(!r.ok) return {};
+      const j=await r.json(); return (j&&typeof j==='object')?j:{}; }catch(e){ return {}; }
+    })().then(j=>{ CURVE_NATURE=j; return j; })); }
+    /* 查询：`_curveNatureOf(动作组, 参数名, 模型key)` ⇒ 'const' | 'anim' | null
+       🔴 2026-11-06（§346c）**必须显式传入模型 key**
+       ## 事故（本章第 N 次作用域事故）
+       ```
+       ① 第一版签名是 `(g, p)`，内部用 `sk.key` 取模型
+       ② 但本函数定义在**模块顶层**（L1279），而 `sk` 是 `renderLive2D` 里的 `const`
+       ③ ⇒ 模块顶层访问 `sk` 抛 ReferenceError
+       ④ ⇒ 被 `catch(e){ return null; }` **吞掉** ⇒ 恒返回 null ⇒ 让路门**永远走「表缺失」分支**
+       ⑤ 实测：`_curveNatureOf('touch_idle11','ButtHeart1')` = null，
+          而 missDbg 里 `g/k/sk` 三个值全对、`hasModel=true`
+       ⇒ **`typeof`/`catch` 把「作用域不可达」伪装成「数据缺失」**
+       ```
+       ## 修法
+       模型 key 由**调用方**传入（调用方在 `renderLive2D` 内，`sk` 可达）。 */
+    const _curveNatureOf=(g, p, modelKey)=>{
+      try{
+        const mk=(modelKey!==undefined&&modelKey!==null)?String(modelKey):'';
+        if(!mk) return null;
+        const m=(CURVE_NATURE&&CURVE_NATURE.models&&CURVE_NATURE.models[mk])||null;
+        if(!m) return null;
+        const gg=m[String(g)];
+        if(!gg) return null;
+        return gg[String(p)]||null;
+      }catch(e){ return null; }
+    };
+    try{ window.__l2CurveNatureOf=_curveNatureOf; }catch(e){}
 let _touchP=null, TOUCHAREAS=null;
 try{ Object.defineProperty(window,'TOUCHAREAS',{get:()=>TOUCHAREAS,configurable:true}); }catch(e){}function loadTouchAreaMap(){ return _touchP||(_touchP=(async()=>{
     try{ const r=await fetch('./touchareas.json?v='+ASSET_VER,{cache:'no-store'}); if(!r.ok) return {};
@@ -2074,7 +2116,9 @@ async function renderLive2D(s, sk){
        ⚠️ **判空**：真源空池会崩（`math.ceil(math.random(0))` 非法区间）⇒ 本页先判空再抽。
        ⚠️ **不复刻真源「取到 N+1=nil 静默不播」的越界 bug**（`math.Random(0,#pool)+1`）。 */
     let _idleAutoTimer=null;
-    let _wasPausedForRearm=false;   /* §336：边沿检测用（记录上一帧的暂停态） */
+    /* §340：`_wasPausedForRearm` 已删 —— 它服务于 §336 的死代码边沿检测
+       （`window.__l2Paused` 全文件 **0 处写入** ⇒ 恒 false ⇒ 该检测从不执行）。
+       现在「暂停恢复 ⇒ 重排」改在 `setPaused(on)` 内部（该处有天然边沿门 `if(_paused===on) return`）。 */
     let lastChatEvent=null;
     const IDLE_AUTO_MS=30000;                 /* 真源 `:256` 的字面量 30（秒） */
     function armIdleAutoTimer(){
@@ -4199,6 +4243,21 @@ async function renderLive2D(s, sk){
       const setPaused=(on)=>{
         if(_paused===on) return;
         _paused=on;
+        /* 🔴 2026-11-06（§344）**把暂停态同步到 window** —— 修一个真缺陷（审核发现）
+           ## 缺陷
+           ```
+           `armIdleAutoTimer` 的守卫（L~2083 `if(window.__l2Paused) return;`）
+           和回调里的 `why=paused` 分支（L~2104）**都读 `window.__l2Paused`**
+           但全文件 **0 处写入** ⇒ 恒 undefined ⇒ 守卫永假
+           ⇒ **用户按暂停键后，30s 定时器照样到点自动播**（真源 `isPuase` 是挡住的）
+           ```
+           ## 修法（一行）
+           在暂停状态跳变点同时写 `window.__l2Paused`，让守卫真的生效。 */
+        try{ window.__l2Paused=on; }catch(e){}
+        /* 🔴 2026-11-06（§340）**从暂停恢复 ⇒ 重排 30s**（真源 `mainbasepainting.lua:567 _Resume`）
+           ⚠️ 上一条 `if(_paused===on) return;` 已保证这里是**真跳变** ⇒ 天然边沿（不需另加状态变量）
+           ⚠️ 恢复用 `!on`（on=false = 解除暂停） */
+        if(!on){ try{ window.__l2ArmIdleAuto&&window.__l2ArmIdleAuto(); }catch(e){} }
         b.textContent=_paused?'▶':'⏸';
         b.classList.toggle('on',_paused);
       };
@@ -4269,20 +4328,15 @@ async function renderLive2D(s, sk){
             ```
             ⚠️ 只补 :506/:567 两处，**不补 :208/:224** ——
             审核明确指出那两处补了会造成「重复排程」 */
-            /* 🔴 2026-11-06（§336）**改成边沿触发** —— 修 §335 的回归
-               ## 缺陷（实测）
-               §335 把重排插在 `if(_paused){...}else{...}` 的 **else** 里
-               ⇒ **非暂停时每帧都执行** ⇒ 每帧 clearTimeout + setTimeout
-               ⇒ 定时器永远数不满 30 秒 ⇒ fired=0、log=0
-               ## 真源语义
-               `mainbasepainting.lua:567 _Resume` = 「**从暂停恢复**」的那一刻，
-               不是「处于非暂停」的每一帧 ⇒ 必须**边沿触发**
-               ## 判据：`上一帧暂停 && 本帧非暂停` 才重排 */
-            const _nowPaused=!!window.__l2Paused;
-            if(_wasPausedForRearm===true && _nowPaused===false){
-              try{ window.__l2ArmIdleAuto&&window.__l2ArmIdleAuto(); }catch(e){}
-            }
-            _wasPausedForRearm=_nowPaused;
+            /* 🔴 2026-11-06（§340）**删掉 §336 的死代码边沿检测**
+               ## 为什么删（本轮实测）
+               ```
+               全文件扫描 `__l2Paused`：**0 处写入 =true**，只在 4 处被**读取**
+               ⇒ `_nowPaused` 恒 false ⇒ 边沿条件永假 ⇒ 这段**从来没跑过**
+               ⇒ 这是「用一个**永不变化**的信号做守卫」—— 与 §339 的 typeof 恒假同族
+               ```
+               ## 真实暂停信号是 `_paused` / `setPaused(on)`（L4199-4204）
+               重排已改到 `setPaused` 内部（见 L4201 之后） */
           }
           /* 拖动期间（以及松手后的 250ms 锁内）**不写** p.value：
              这是「弹回」的直接来源 —— 用户刚拖到哪，ticker 又按当前时间写回去。 */
@@ -6237,6 +6291,7 @@ async function renderLive2D(s, sk){
     loadL2dMeta();
     /* 动作曲线集（T3 修复依赖它：`_writeDefaults` 判定「目标变体是否有该参数曲线」） */
     loadMotionCurveSets();
+    loadCurveNature();
     /* ---------- 判定区可视化（l2d.su 同款）：把 HitAreas 的**真实四边形**画在模型上 ----------
        画包围盒会让人以为「框里都能点」，而实际判定已按四边形走 → 可视化必须与判定同源（geomOf）。 */
     const AREA_COL={head:0x4fc3f7,body:0x81c784,special:0xffb74d};
@@ -8868,11 +8923,59 @@ async function renderLive2D(s, sk){
                idle2/3/9     False                 ⇒ 保留 pin（跨状态保留，原设计意图）
                touch_idle11  True                  ⇒ 让路 ⇒ 曲线跑 0→12
                ``` */
+            /* 🔴 2026-11-06（§346）**让路门改成「曲线三分」** —— 审核裁决，推翻 §312 的二分
+               ## 为什么 §312 错（审核实测）
+               ```
+               §312：曲线驱动 ⇒ 一律 `continue`（完全不写）
+               ⇒ touch_idle11/24（**动画曲线** 0→12 / 12→0）让路 ✅ 对（保住渐显渐隐）
+               ⇒ idle（ButtHeart1 = [0,0,0,8,0] **恒 0 定值曲线**）也让路 ❌ 错
+                  真源 revert=-1 ⇒ 永不回弹 ⇒ 玩家状态应当优先 ⇒ **pin 应赢**
+               ⇒ idle2 里 Stock1/Stock2/ShoseOff 也是 **const** ⇒ 也让路 ❌
+                  ⇒ **「一只鞋」会复发**（审核实测确认）
+               ```
+               ## 三分判据（数据来自 curve_nature.json，自测 3/3 命中）
+               ```
+               ① 曲线不驱动该参数          ⇒ pin 赢（无冲突）
+               ② 曲线是 **const**（定值）   ⇒ **pin 赢**（压迫型，玩家状态优先）
+               ③ 曲线是 **anim**（真动画）  ⇒ **让路**（保住渐显/渐隐）
+               ```
+               ## 数据（ougen_8）
+               ```
+               idle        : Stock1/Stock2/ShoseOff/ButtHeart1/KissShow 全 const
+               idle2       : Stock1/Stock2/ShoseOff 全 const
+               touch_idle11: ButtHeart1 **anim**（0→4→8→12）
+               touch_idle24: ButtHeart1 **anim**（12→8）
+               ```
+               ## 回归判据（**必须分组看，不能看总数**）
+               ```
+               __l2PinsSkipByCurve：idle/idle2 组应显著下降（≈0）；touch_idle11/24 组应保持 > 0
+               ``` */
             if(_curveSet && _curveSet.has(String(k))){
-              try{ window.__l2PinsSkipByCurve=(window.__l2PinsSkipByCurve||0)+1; }catch(e){}
-              continue;
+              /* ②③ 分：定值 ⇒ pin 赢；动画 ⇒ 让路 */
+              let _nat=null;
+              try{ _nat=(typeof _curveNatureOf==='function')? _curveNatureOf(_curGroup, String(k), sk&&sk.key) : null; }catch(e){ _nat=null; }
+              if(_nat==='const'){
+                try{ window.__l2PinsConstWins=(window.__l2PinsConstWins||0)+1; }catch(e){}
+                paramExec.put(k, as[k], P_STATE);        /* 定值曲线：pin 赢（玩家状态优先） */
+              }else if(_nat==='anim'){
+                try{ window.__l2PinsSkipByCurve=(window.__l2PinsSkipByCurve||0)+1; }catch(e){}
+                continue;                                 /* 动画曲线：让路（保住渐显/渐隐） */
+              }else{
+                /* 表缺失（curve_nature.json 未加载）⇒ 保守**让路**（与 §312 同，不引入新风险） */
+                try{ window.__l2PinsSkipByCurve=(window.__l2PinsSkipByCurve||0)+1; }catch(e){}
+                try{ window.__l2CurveNatureMissing=(window.__l2CurveNatureMissing||0)+1; }catch(e){}
+                /* §346 诊断：记录「表里查不到」的实际三个值（组名 / 参数名 / 模型key） */
+                try{
+                  const _dg=(window.__l2NatureMissDbg=window.__l2NatureMissDbg||[]);
+                  if(_dg.length<6) _dg.push({g:String(_curGroup), k:String(k), sk:String(sk&&sk.key),
+                                            hasModel:!!((window.__CURVE_NATURE||{}).models||{})[sk&&sk.key],
+                                            groups:Object.keys(((window.__CURVE_NATURE||{}).models||{})[sk&&sk.key]||{}).slice(0,5)});
+                }catch(e){}
+                continue;
+              }
+            }else{
+              paramExec.put(k, as[k], P_STATE);
             }
-            paramExec.put(k, as[k], P_STATE);
           }
         }
       }
@@ -10885,6 +10988,11 @@ async function renderLive2D(s, sk){
             漏在任一条里 ⇒ 该行的 `_active` 永久为真 ⇒ 下次拖动从旧 `downX` 起算 ⇒ 值跳变。
          语义：`tgt = fix(off)`（松手后保留当前位置），`revert>0` 的行再排一次
              「延迟 `revert` ms 后回 `start_value`」—— 由 `stateApply` 每帧检查到期。 */
+      /* §343 拖拽/缩放结束 ==> 重排 30s（真源 mainbasepainting.lua:506 EnableOrDisableMove(false)）   [§343c]
+         必须在**所有提前 return 之前** —— 原位置之前挡着 6 个 return：
+         downFired / dragDown / splitDown / slider / toggleState / !dragging / wasPan
+         （L10884 给 relRelease 写过同样判据，我这次漏了） */
+      try{ window.__l2ArmIdleAuto&&window.__l2ArmIdleAuto(); }catch(e){}
       if(relDown){ const _rd=relDown; relDown=null; try{ relRelease(_rd.rows); }catch(err){} }
       /* `down:1` 已在按下时播过（2026-11-02）：抬手不要再触发同一条，
          否则按住→松手会连播两次（表现是动作被自己打断、看着像"闪一下"）。 */
@@ -11008,9 +11116,6 @@ async function renderLive2D(s, sk){
       if(!dragging) return; dragging=false;
       /* Ctrl 拖拽 = 平移画面，抬起时不做互动判定（位移阈值只对平移有意义） */
       if(wasPan){ if(moved>=6) vm.touch(); return; }
-      /* 🔴 2026-11-06（§335）**拖拽/缩放结束后重排 30s** —— 真源 `mainbasepainting.lua:506 EnableOrDisableMove(false)`
-         行为差异：不补 ⇒ 玩家拖动模型后 30s 计数不重置 ⇒ 拖完可能立刻自动播 */
-      try{ window.__l2ArmIdleAuto&&window.__l2ArmIdleAuto(); }catch(e){}
       if(e.button!==0) return;
       /* ── 裸拖 = 拖动互动（2026-10-29）──
          用户定案「单独鼠标拖动为拖动互动」。判据：

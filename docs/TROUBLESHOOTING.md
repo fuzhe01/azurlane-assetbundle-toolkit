@@ -5157,3 +5157,237 @@ if(typeof _lookApplyOuter==='function')   // my.off 用外层引用（L11400）
 **⚠️ 判据必须是「回数**旧实例**」，不能是「新实例监听器数量」** —— 审核实测：
 每次换肤都重建 `internalModel`，新实例恒为 1 ⇒ 那个判据**天然通过，无论修没修**。
 
+## §340. `__l2Paused` 恒 false ⇒ 我 §336 的边沿检测是死代码（2026-11-06）
+
+### 缺陷
+
+```
+全文件扫 `__l2Paused`：**0 处写入 `=true`**，只有 4 处**读取**
+⇒ `_nowPaused` 恒 false ⇒ `_wasPausedForRearm===true && _nowPaused===false` **永假**
+⇒ §336 那段边沿检测**从来没跑过**
+```
+
+**⇒ 这是「用一个**永不变化**的信号做守卫」—— 与 §339 的 `typeof` 恒假同族。**
+
+### 本页真实暂停信号是 `_paused`（L4133）/ `setPaused(on)`（L4199-4204）
+
+```
+L4200  `if(_paused===on) return;`      ← **天然边沿门**
+L4201  `_paused=on;`                   ← 真正的状态跳变点
+调用点：L4208（拖动即暂停）/ L4214（松手继续）/ L4217-4218（cancel/change）
+```
+
+### 修法
+
+```
+① 删掉 §336 的死代码段（含 L2077 的 `let _wasPausedForRearm` 声明）
+② 在 `setPaused` 的 `_paused=on;` 之后补 `if(!on){ armIdleAutoTimer(); }`
+   ⚠️ L4200 已保证是真跳变 ⇒ 天然边沿，不需要另加状态变量
+```
+
+---
+
+## §343. `:506` 重排漏了 6 条路径（审核实测，我自相矛盾）（2026-11-06）
+
+### 缺陷
+
+```
+我把 rearm 放在 `if(wasPan){ return; }` **之后** ⇒ 前面挡着 6 个提前 return：
+  L10927 downFired（down:1 按下即播）
+  L11000 dragDown（拖拽互动）
+  L11005 splitDown（分屏线）
+  L10930 slider / toggleState（状态滑条/状态开关）
+  L11009 `if(!dragging) return;`
+  L11011 **wasPan（平移）** ← 真源 :506 正要的就是这条
+⇒ 6 条路径**全部够不到重排**
+```
+
+### 我在同一段代码里自相矛盾
+
+```
+L10884 我给 `relRelease` 写过「⚠️ 必须放在**所有提前 return 之前**」
+⇒ relRelease 遵守了，rearm 没遵守
+```
+
+### 修法（一处覆盖全部）
+
+```
+移到 `const onUp=e=>{ ... }` 之后、`if(relDown){` 之前
+⇒ 真源 :506 是**统一出口**（`:496-507` 一个函数两分支），不是逐分支补
+   逐分支补就会漏 —— 这次漏了 6 个
+```
+
+### 我在这条上犯的第二类错（记档）
+
+```
+§343b 找 `if(relDown){` 时按字符串找**第一处** ⇒ 命中 L3365（`ignore_react` 判定函数里）
+⇒ rearm 被插进了**每帧都跑**的函数 ⇒ 又是「每帧重排」⇒ 定时器永不触发
+⇒ 教训：`if(relDown){` 全文件 **4 处**（L3365/L10560/L10894/L11348）
+       必须先定位**所在函数**（`const onUp=`），再在函数体内找
+```
+
+---
+
+## §344. 🔴 用户按暂停后 30s 照样自动播（审核发现）（2026-11-06）
+
+### 缺陷
+
+```
+`armIdleAutoTimer` 的守卫（L~2083 `if(window.__l2Paused) return;`）
+和回调里的 `why=paused` 分支（L~2104）**都读 `window.__l2Paused`**
+但全文件 **0 处写入** ⇒ 恒 undefined ⇒ 守卫永假
+⇒ **用户按暂停键后，30s 定时器照样到点自动播**（真源 `isPuase` 是挡住的）
+```
+
+### 修法（一行）
+
+```js
+const setPaused=(on)=>{
+  if(_paused===on) return;
+  _paused=on;
+  try{ window.__l2Paused=on; }catch(e){}   // ★ 让守卫真的生效
+  if(!on){ try{ window.__l2ArmIdleAuto&&window.__l2ArmIdleAuto(); }catch(e){} }
+  ...
+};
+```
+
+### 验收（`verify_pause_blocks_auto.py`，4/4）
+
+```
+① 点暂停按钮 ⇒ window.__l2Paused === true     ✅
+② 暂停下等 46 秒 ⇒ fired=0、log=0（不自动播） ✅
+③ 解除暂停 ⇒ __l2Paused === false             ✅
+④ 解除暂停 ⇒ armed === true（重新武装）        ✅
+```
+
+---
+
+## §345. `motion_chain.json` 的「第二道闸」：字段白名单漏字段（审核定位）（2026-11-06）
+
+### 缺口链（逐层追到底）
+
+```
+① 规格表 B-STATESET-065 实测：ButtHeart1 期望 12、实际 0
+② 前端 `stateSetByGroup` 读 motion_chain 的 `state_set_by_group`
+③ 那个字段是**曲线末值**；真源 `listener_data.change` 说的是 **12**
+④ 我在 `build_model_chain` 的 return 里加了 `'state_sets': true_state_sets`
+   ⇒ 进了 `results`，但 **`--write` 之后磁盘上仍然没有 state_sets**
+⑤ 审核定位：`build_motion_chain_map.py:523-529` 的 `new_models` **dict 字面量**里没有它
+```
+
+**⇒ 教训：往 `results` 里加字段**不代表**会写盘 —— 那个 dict 字面量是**第二道闸**，
+   改数据要**同时改两处**。**
+
+### 修法
+
+```python
+new_models = {m: {...
+                 'state_set_by_group': r.get('state_set_by_group', {}),
+                 'state_sets': r.get('state_sets', {}),        # ★ 补
+                 'state_sets_rel': r.get('state_sets_rel', {}),# ★ 补（相对累加，标记 __rel__）
+                 ...}}
+payload = {'version': 4, ...}   # 3 → 4：新增两个字段
+```
+
+### 验收（自测必须有区分力）
+
+```
+ougen_8:
+  touch_idle11.ButtHeart1 = **12**   （真源 change，期望 12）✅
+  touch_idle12.KissShow   = **7**    （真源 change，期望 7） ✅
+  touch_idle24.ButtHeart1 = **0**    （显式擦除）            ✅
+```
+
+---
+
+## §346. 🔴 让路门必须按**曲线性质三分**，不是 `inAction` 二分（审核裁决）（2026-11-06）
+
+### 一、§312 错在哪（审核的裁决，我接受）
+
+```
+§312：`曲线驱动 ⇒ 一律 continue`（完全不写）
+
+⇒ touch_idle11/24（**动画曲线** 0→4→8→12 / 12→8）让路 ✅ **对**（保住渐显渐隐）
+⇒ idle（ButtHeart1 = **[0,0,0,8,0] 恒 0 定值曲线**）也让路 ❌ **错**
+   真源 `revert=-1` ⇒ 永不回弹 ⇒ 玩家状态应当优先 ⇒ **pin 应赢**
+⇒ idle2 里 Stock1/Stock2/ShoseOff 也是 **const** ⇒ 也让路 ❌
+   ⇒ **「一只鞋」会复发**（审核实测确认）
+```
+
+**⇒ 审核的定性：「§312 是为了让一条错判据（第 15 步）通过而改坏了正确行为」。**
+**⇒ 而我当时说「旧的是假绿，新的是真绿」——那句话也是错的。正确的是：旧是假绿，新是真错。**
+
+### 二、三分判据
+
+```
+① 曲线**不驱动**该参数          ⇒ pin 赢（无冲突，原逻辑已如此）
+② 曲线是 **const**（定值）       ⇒ **pin 赢**（压迫型曲线，玩家状态优先）
+③ 曲线是 **anim**（真动画）      ⇒ **让路**（保住渐显/渐隐）
+④ 表缺失                        ⇒ 保守**让路**（与 §312 同，不引入新风险）
+```
+
+### 三、数据源：新增 `Output/gallery_v2/curve_nature.json`
+
+```
+生成脚本：`scripts/build_curve_nature.py`
+结构：{models: {模型key: {动作组: {参数名: "const" | "anim"}}}}
+规模：264 模型，**2,779,644 条** (组,参数) 判定
+
+判定：曲线所有关键帧值极差 < 1e-6 ⇒ const；否则 anim
+```
+
+### 四、⚠️ 我在这个脚本上踩的解析错（自测抓到）
+
+```
+第一版把 Bezier（类型码 1）当 8 元素、取 seg[k+7] ⇒ 越界 ⇒ 返回 None
+实测 touch_idle24 的 Segments = [0, 12, 1, 1.333, 8, 2.667, 4, 4, 0]
+  首对 (0,12) ⇒ 值 12
+  类型码 1 ⇒ [1, 1.333, 8, 2.667, 4, 4, 0] ⇒ **终点是 (1.333, 8)，控制点在后 4 个**
+⇒ 正确取值：12 与 8 ⇒ anim
+⇒ 自测 3/3 命中（idle=const / touch_idle11=anim / touch_idle24=anim）
+```
+
+### 五、🔴 第 N 次作用域事故：`_curveNatureOf` 恒返回 null
+
+```
+第一版签名 `(g, p)`，内部用 `sk.key` 取模型
+但该函数定义在**模块顶层**（L1279），而 `sk` 是 `renderLive2D` 里的 `const`
+⇒ 模块顶层访问 `sk` 抛 ReferenceError ⇒ 被 `catch(e){ return null; }` **吞掉**
+⇒ 恒返回 null ⇒ 让路门**永远走「表缺失」分支**
+
+实测：missDbg 里 `g="touch_idle11" k="ButtHeart1" sk="ougen_8" hasModel=true` **三个值全对**，
+      而 `_curveNatureOf('touch_idle11','ButtHeart1')` = **null**
+⇒ **`catch` 把「作用域不可达」伪装成「数据缺失」**
+```
+
+**⇒ 判据（已进技能）：`catch(e){ return null; }` 这类「失败即静默降级」的写法，
+   会把所有错误（含作用域不可达）压成同一个「无数据」形态 ⇒ 排查时**必须先加诊断出口
+   把入参打出来**，否则会一直以为是数据问题。**
+
+**修法：模型 key 由**调用方**传入（调用方在 `renderLive2D` 内，`sk` 可达）。**
+
+### 六、验收（11/11）
+
+```
+① 表加载                                    ✅
+② idle.ButtHeart1 = const                   ✅
+③ touch_idle11.ButtHeart1 = anim            ✅
+④ idle.ShoseOff = const（复发点）            ✅
+⑤ idle 组：无 state pin ⇒ 计数器全 0 正常    ✅
+⑥ idle 组：missing=0                        ✅
+⑦ touch_idle11：skip=11（anim ⇒ 让路）      ✅
+⑧ touch_idle11：missing=0                   ✅
+⑨ touch_idle24：skip=22                     ✅
+⑩ touch_idle24：missing=0                   ✅
+⑪ 回 idle 后 ShoseOff pin 保持 = 1（不复发） ✅
+```
+
+### 七、⚠️ 我的判据第一版写错了（记档）
+
+```
+我把「idle 组 constWins > 0」当成判据 ⇒ 失败（constWins=0）
+根因：`as`（actionStatePins）只有「**动作在 state_sets 里明确写过值**」的组才有条目
+⇒ idle 组**本来就没有 state pin** ⇒ 计数器全 0 是**正常**
+⇒ 正确判据：`hasPins > 0` 的组才判「有没有让路」；`hasPins == 0` 的组只判「missing=0」
+```
+

@@ -164,18 +164,61 @@ def main():
              {'first': samples[0] if samples else None},
              ok=(isinstance(samples[0], (int, float)) and samples[0] < a.span))
 
-    # === ④ 播完：不能等于 12 ===
-    print('\n【③ 等播完（12.5s）后：不该被永久钉成终值】')
-    time.sleep(10.0)
+    # === ④ 播完：真源语义是 **保持**，不是「必须松开」===
+    # 🔴 2026-11-06（§347）**本条判据此前是错的**（审核裁决）
+    #    ## 旧判据（错）
+    #    ```
+    #    「播完后参数值**不能等于** 12」
+    #    ⇒ 它是按「心形不该永久存在」这个**产品直觉**写的，不是按真源
+    #    ⇒ §312 为了让这条通过，把让路门改成「曲线驱动一律让路」⇒ 改坏了正确行为
+    #    ```
+    #    ## 真源裁决（`live2ddrag.lua`）
+    #    ```
+    #    `ship_l2d.json` id=40303724：ButtHeart1 smooth=3000 **revert=-1** type=7
+    #    `setParameterRevert`（L282-287）：`if revert > 0` 才设 parameterToStart
+    #    ⇒ revert <= 0 ⇒ **永不回弹** ⇒ 值必须**保持到显式擦除**
+    #    `touch_idle24` 的 change = [2,["touch_idle24"],0] ⇒ 那才是"擦除印子"的显式动作
+    #    ```
+    #    ## 新判据（按真源 + 分组）
+    #    ```
+    #    ① 播完（含 +2.5s）⇒ 值**必须保持**（≈ span，不许自己掉回 0）
+    #       —— 这条才对应「revert=-1 ⇒ 永不回弹」
+    #    ② 播 touch_idle24（显式擦除）⇒ 值必须回到 0
+    #       —— 这条才对应「玩家/动作显式擦它」
+    #    ③ 播放**期间**不许一开局就满（保 smooth 渐显）—— 保留原判据
+    #    ```
+    print('\n【③ 播完后：按真源 revert=-1 ⇒ 回待机组后值必须**保持**终值】')
+    # 🔴 2026-11-06（§347b）**必须等「真的回到待机组」再判，不能用固定等待时间**
+    #    ## 我第一版踩的错（实测抓到的）
+    #    ```
+    #    `time.sleep(10.0)` 后采样 ⇒ v=2.6, cur=**touch_idle11**
+    #    ⇒ 那时**动作还没播完**，曲线在把值往下压（这是正确的，anim 曲线在驱动）
+    #    ⇒ 又 2.5s 后 v=12, cur=idle ⇒ pin 赢了 ⇒ 这才是"播完"
+    #    ⇒ 用固定时间判「播完」= 把「动作还在播」误判成「播完不保持」
+    #    ```
+    #    ## 正确判据：**按状态等**（直到 cur 不是被测动作组）
+    #    ```
+    #    while cur == 'touch_idle11' and 未超时: sleep
+    #    ⇒ 真正回待机组后才读值
+    #    ```
+    deadline = time.time() + 30
+    cur = ''
+    while time.time() < deadline:
+        s = snap('wait-idle')
+        cur = str(s.get('cur') or '')
+        if cur and cur != a.on and ('idle' in cur or 'main' in cur or 'home' in cur):
+            break
+        time.sleep(0.8)
+    print(f'  实际回待机组: cur={cur}')
     s1 = snap('after-finish')
     time.sleep(2.5)
     s2 = snap('after-finish+2.5s')
-    a_.check(f'播完后参数值**不能等于** {a.span}（不能永久钉死）',
-             {'finish': s1.get('v'), 'plus': s2.get('v')},
-             ok=(s1.get('v') is not None and s1.get('v') < a.span))
-    a_.check('播完 2.5s 后仍不能等于终值（不是延迟才松开）',
+    a_.check(f'回待机组后参数值**必须保持** ≈{a.span}（真源 revert=-1 ⇒ 永不回弹）',
+             {'finish': s1.get('v'), 'plus': s2.get('v'), 'cur': cur},
+             ok=(s1.get('v') is not None and abs(s1['v'] - a.span) < 1.5))
+    a_.check('再等 2.5s 后**仍保持**（不是延迟才掉回 0）',
              {'plus': s2.get('v')},
-             ok=(s2.get('v') is not None and s2.get('v') < a.span))
+             ok=(s2.get('v') is not None and abs(s2['v'] - a.span) < 1.5))
 
     # === ⑤ 阴性：touch_idle24 的 pin 应为 0，且播完后值趋向 0 ===
     print(f'\n【④ 阴性对照：播 {a.off}（state_sets 里是 0）⇒ pin=0 且播完趋向 0】')
