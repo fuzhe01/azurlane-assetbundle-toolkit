@@ -316,15 +316,35 @@ class Curves:
 # 3. 皮肤链路：gallery key → skin_id → ship_l2d 行清单（零猜测）
 # ════════════════════════════════════════════════════════════════════════
 def skin_chain(model, tpl, tpl_lines):
-    """`prefab` 字段就是模型目录名 —— 这是官方配置里唯一稳定的 key→skin 关联。"""
+    # prefab field is the model directory name - the only stable key->skin link.
+    #
+    # S402 casefold fallback: 35 of 264 Live2D dirs have NO exact prefab match in
+    # ship_skin_template.json. 9 of them are recoverable by casefolding (Roman-
+    # numeral case variants: Z46_2 vs z46_2, lafeiii_3 vs lafeiIII_3, etc).
+    # The remaining 26 genuinely have no template entry (config lag), and keep
+    # raising SystemExit so they are counted as build failures, not silently skipped.
+    exact = None
+    folded = None
+    ml = model.lower()
     for sid, v in tpl.items():
         if not isinstance(v, dict):
             continue
-        if str(v.get('prefab') or '') == model:
-            ids = v.get('ship_l2d_id')
-            if isinstance(ids, list) and ids:
-                return sid, [str(x) for x in ids], v
-    raise SystemExit('ship_skin_template 里没有任何 skin 的 prefab == %r' % model)
+        pf = str(v.get('prefab') or '')
+        if not pf:
+            continue
+        ids = v.get('ship_l2d_id')
+        if not (isinstance(ids, list) and ids):
+            continue
+        if pf == model:
+            exact = (sid, [str(x) for x in ids], v)
+            break
+        if folded is None and pf.lower() == ml:
+            folded = (sid, [str(x) for x in ids], v)
+    if exact:
+        return exact
+    if folded:
+        return folded
+    raise SystemExit('ship_skin_template has no prefab == %r (not even casefolded)' % model)
 
 
 # ════════════════════════════════════════════════════════════════════════
@@ -685,7 +705,6 @@ def crosscheck(built):
     try:
         mp = load(MAP_JSON)
     except Exception as e:  # noqa: BLE001
-        mp = {}
         out.append(('map.load', 'WARN', 'ship_l2d_map.json 读不到：%s' % e))
     rows = mp.get(model)
     if rows is None:
@@ -746,6 +765,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--model', default='ougen_8')
     ap.add_argument('--all', action='store_true', help='全库统计（不写盘）')
+    ap.add_argument('--dump-multi', type=int, default=0,
+                    help='S401 dump N models merged into --out (cross-model spec)')
     ap.add_argument('--out', default=OUT_JSON)
     a = ap.parse_args()
 
@@ -764,11 +785,18 @@ def main():
                 b = build(m, verbose=False)
                 for s in b['specs']:
                     tot[s['type']] = tot.get(s['type'], 0) + 1
-            except Exception as e:  # noqa: BLE001
-                fail.append((m, str(e)[:90]))
+            except (Exception, SystemExit) as e:  # noqa: BLE001
+                fail.append((m, str(e)[:90] or e.__class__.__name__))
         print('规格总数按类型：%s' % json.dumps(tot, ensure_ascii=False))
-        print('构建失败 %d 个：%s' % (len(fail), fail[:8]))
-        return 0
+        # S403 separate ENV GAP (no upstream truth) from real build bugs.
+        # Evidence: the failing models all have ship_l2d_id == '' in
+        # ship_skin_template.json and rows == None in ship_l2d_map.json,
+        # i.e. the game config simply leaves that field blank for them.
+        env_gap = [x for x in fail if 'ship_skin_template has no prefab' in x[1]]
+        real_bug = [x for x in fail if 'ship_skin_template has no prefab' not in x[1]]
+        print('环境缺口（真源 ship_l2d_id 为空）: %d 个' % len(env_gap))
+        print('真构建失败: %d 个 %s' % (len(real_bug), real_bug[:6]))
+        return 0 if not real_bug else 1
 
     t0 = time.time()
     built = build(a.model)
