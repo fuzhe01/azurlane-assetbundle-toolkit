@@ -7071,3 +7071,85 @@ B-CIRCLE-OFF-002 前置设值没成功（现值 0.0）=> 本条不可判（ERROR
 ③ 修完后再跑全量（137 模型 / 2494 条），此时通过率才有意义
 ```
 
+## §406. 跨模型 eval 失败**逐条分类**（A=4 真缺陷 / B=3 规格表错 / U=2）（2026-11-07）
+
+### 一、为什么要分类（混算就是错的）
+
+```
+首轮：通过率 36.4%（4/11），失败 9 条
+⇒ 混在一起算会得出错误结论：
+   A 类是真缺陷 ⇒ **产品要修**
+   B 类是规格表算错 ⇒ **规格表要修**
+⇒ 两条路径完全不同，必须回查真源逐条定论
+```
+
+### 二、判据（回查 `inputs/azdata/ship_l2d.json`，**key 就是 id**）
+
+```
+ship_l2d.json 是 dict，key = id（字符串），value 里也有 'id'
+关键字段：
+  action_trigger.action  ← 真源要求的动作名
+  action_trigger.circle / .target ← circle 型开关的真值
+  listener_data.change   ← [[op, [param...], value], ...] 状态写入真值
+  draw_able_name         ← 判定区名
+⇒ 判据：**把真源字段值与产品观测值直接对比**，一致=B，不一致=A
+```
+
+### 三、逐条结论（`scripts/diag/classify_spec_failures.py`）
+
+**A 类：真缺陷（4 条）**
+```
+B-ACTION-003   真源 40310203: action_trigger = {"action":"touch_idle3","type":2}
+               产品实际播了 **touch_idle4**
+               ⇒ **D2「点哪儿播哪儿」在跨模型上未达成**
+               ⚠️ 而当前 D2 的「28/28 + 24/24」只是 **ougen_8 一个模型**上的结论
+
+B-CIRCLE-ON-001  真源 40310913: {"circle":true,"target":10,"type":2}
+B-CIRCLE-ON-004  真源: circle target=10
+                产品 toggle_ret = {"ok":false, "err":"NO_ITEM"}
+                ⇒ **产品里找不到该装扮项** ⇒ 真缺陷
+
+B-STATESET-078  真源: listener_data.change = [[1,["touch_drag1"],1]]（要写成 1）
+                产品 play_ret=true、started_group="touch_drag1"，但值仍是 **0.0000**
+                ⇒ **播了动作却没写参数** ⇒ 真缺陷
+```
+
+**B 类：规格表/装扮表问题（3 条）**
+```
+B-CIRCLE-OFF-002  前置「把参数设到另一档」没成功 ⇒ 本条不可判（ERROR）
+B-CMAP-003        装扮表里反查不到 trigger=='touchdrag6'
+B-CMAP-006        同样 touchdrag7 反查不到
+                  ⇒ 装扮表字段语义（区名 vs 参数名）错配，非产品缺陷
+```
+
+**U 类：未定论（2 条，需进一步查）**
+```
+B-CMAP-009   区 'touchdrag13' 映射到 ['Cloth2']，真源要求 'touch_drag13'
+             ⇒ 需要看装扮表的映射逻辑（可能是真缺陷，也可能是表本身如此）
+B-STATESET-076  播不起来 touch_idle30（play 返回 False）
+             ⇒ 需确认该模型是否真有 touch_idle30 这个动作组
+```
+
+### 四、⇒ 对 KPI 的影响（**重要**）
+
+```
+目标原文：「通过率 ≥95% 取代覆盖率成为 KPI」
+⇒ 但现在有 **4 条 A 类真缺陷** ⇒ 95% **不可能在修完前达成**
+⇒ 所以这个 KPI 的正确口径是：
+   ① 先把 A 类 4 条修掉（或确认为「产品确实该这样」）
+   ② 再把 B 类 3 条规格表修掉
+   ③ 然后跑全量（137 模型 / 2494 条）算通过率
+⇒ 「36.4%」这个数字**不能作为 KPI 报出**，因为它混了仪器问题
+```
+
+### 五、下一步（未做）
+
+```
+① 逐条确认 A 类 4 条：
+   · B-ACTION-003：查产品为何播 touch_idle4（区名/动作字段取错？）
+   · B-CIRCLE-ON-001/004：查为何 NO_ITEM（装扮表里没有 touch_drag6？）
+   · B-STATESET-078：查 play 成功但没写参数的原因
+② 修 B 类 3 条规格表
+③ 全量跑 eval
+```
+
