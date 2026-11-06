@@ -4510,3 +4510,112 @@ idle-after-cycles / idle3-noCurve 均 0/7
 ⇒ 本改动走方案 A（先 A 后 B），方案 B 留作下一步
 ```
 
+## §330. ✅ 按审核报告一次修三处（2026-11-06）
+
+审核子代理给出了三处一行改法，逐条都有实测依据。**全部接受并已修。**
+
+### A) 删 `||mdl` 兜底（4 处）
+
+```
+审核：`mdl` 的三处声明（L1595 / L2186 / L12070）**全部不在回调体祖先链上**
+⇒ `||mdl` 的右半边**必然抛 ReferenceError**，被 `catch(e){}` 吞
+⇒ 主路径 `__l2ModelRef()` 返回 null 的时刻（换肤中/模型重建窗口）
+   → `_cmm` 保持 null → `cur=''` → action 门失效 → 空 pool → `why=emptypool`
+```
+
+**⇒ 这是最后一个「静默雷」：正常时看不出来，只在换肤窗口静默失效。**
+
+### B) `_pinT` / `_frz` 补解绑
+
+```
+审核：`internalModel.destroy` 只 `emit('destroy')`，**不摘监听器**
+⇒ 每换一次皮肤多 2 个泄漏监听（_pinT / _frz 都挂 beforeModelUpdate）
+⇒ 且它们每帧读闭包里的 `mm`（旧闭包）⇒ 指向已销毁对象 ⇒ 每帧抛错被吞
+```
+
+**修法：`my.off` 里补两行，用 `typeof` 判存**（`_pinT` 在 `if(_pins)` 内定义，可能不存在）。
+
+### C) 删 `play()` 里的 30s 重排（**审核推翻了我的判断**）
+
+```
+真源 `TriggerNextEventAuto()` 的调用点（mainbasepainting.lua）：
+  :208 / :224  EnableOrDisableMove 的两条分支
+  :347        OnDisplayWordEnd（一条台词播完）
+  :506        PlayCV 的 else 分支（无 CV 时才排）
+  :567        _Resume
+  :55         Load 完成
+**没有一处对应「每次 play()」**
+而 `TriggerEvent` 里的 `RemoveTimer()` 是**删**不是**排**
+```
+
+**⇒ 我加的 `play()` 重排会让「每点一次动作，30s 就从头数」⇒ 频繁交互时**永不自动播**。**
+**⇒ 这正是我当初担心的后果，而它真的会发生。审核替我抓到了。**
+
+---
+
+## §331. 🔴 删掉 `play()` 重排后暴露的新问题 + 我踩的 TDZ 事故（2026-11-06）
+
+### 一、删完后 `fired=0`、`armed=false`
+
+```
+§330 删掉 play() 重排后，30s 重排点只剩：
+  · `_fallbackOnce` 尾部（= OnDisplayWordEnd，:347）
+  · 空白点击分支（= TriggerEvent）
+⇒ **纯待机状态永远不会启动定时器** ⇒ 实测 armed=false、fired=0
+```
+
+### 二、真源还有一处我漏了
+
+```
+`mainbasepainting.lua:55  Load 完成 ⇒ TriggerNextEventAuto()`
+⇒ **模型加载完成后就要武装一次**，不等任何交互
+```
+
+### 三、🔴 我把它插在了 TDZ 位置（本轮第 N 次）
+
+```
+我先插在 L1995，而 `function armIdleAutoTimer(){` 在 L2097
+⇒ 函数声明虽提升，但函数体里的 `let _idleAutoTimer`（L2075）在 **TDZ**
+⇒ `if(_idleAutoTimer){...}` 抛 ReferenceError ⇒ 被外层 `catch(e){}` **吞掉**
+⇒ 表现：armed 恒 false、fired 恒 0 —— **完全静默，看不出任何错误**
+```
+
+**⇒ 判据（已进技能）：**
+```
+`let/const` 的引用点必须在**定义行之后**。
+函数声明提升只解决 `function` 本身，**不解决它捕获的 `let`**。
+⇒ 修法：移到 `window.__l2ArmIdleAuto=armIdleAutoTimer;` 之后（L2166），那里 `_idleAutoTimer` 已初始化
+```
+
+### 四、最终验收（8/8）
+
+```
+verify_idle_auto_30s.py --wait 46
+  {"armed": true, "ms": 30000}
+  __l2IdleAutoDiag: {"fired":1, "why":"played:main_1", "err":null,
+                     "pool":["main_1","main_2","main_3"], "cur":"idle"}
+  播的动作: ['main_1']
+  ✅ 8/8 全过
+```
+
+**⇒ 纯待机（不点任何东西）⇒ armed=true ⇒ 40 秒后真的播 main_1。**
+**`cur: idle` 说明是从待机态启动的，符合真源 `:55 Load 完成`。**
+
+### 五、⚠️ 审核提的一个环境细节（别当成 30 秒语义）
+
+```
+实际触发时刻是 **+38 秒**，不是 +30 秒
+（headless swiftshader 下 performance.now() 与 timer 队列有偏移，抖动 -340ms ~ +8.66s）
+⇒ **不是缺陷**（真机不会这样）
+⇒ **但若以后写「34 秒内必须触发」，在这套 headless 环境里会假红**
+⇒ 判据用 **45 秒余量**
+```
+
+### 六、当前 30s 重排点（三处，全部对齐真源）
+
+```
+L2166  出口注册后      = Load 完成（:55）
+L3105  `_fallbackOnce` = OnDisplayWordEnd（:347）
+L11189 空白点击分支     = TriggerEvent
+```
+

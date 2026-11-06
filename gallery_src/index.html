@@ -2016,7 +2016,8 @@ async function renderLive2D(s, sk){
              ⚠️ 必须带 try：definitions 在模型未就绪时可能是空 ⇒ 返回 [] 而不是抛错。 */
           let _allGroups=[];
           try{
-            const _m=(window.__l2ModelRef?window.__l2ModelRef():null)||mdl;
+            /* §330：删 `||mdl` 兜底 —— `mdl` 三处声明全不在回调体祖先链上，右半边必然抛 ReferenceError 被 catch 吞 */
+            const _m=(window.__l2ModelRef?window.__l2ModelRef():null);
             const _defs=(_m&&_m.internalModel&&_m.internalModel.motionManager
                          &&_m.internalModel.motionManager.definitions)||{};
             _allGroups=Object.keys(_defs);
@@ -2101,7 +2102,7 @@ async function renderLive2D(s, sk){
           try{
             if(window.__l2Paused){ window.__l2IdleAutoWhy='paused'; return; }
             /* §326：`mm` 闭包引用实测不可达（§325c 报 ReferenceError）⇒ 现取 */
-            let _cmm=null; try{ _cmm=(window.__l2ModelRef?window.__l2ModelRef():null)||mdl; }catch(e){}
+            let _cmm=null; try{ _cmm=(window.__l2ModelRef?window.__l2ModelRef():null); }catch(e){}   /* §330：删 ||mdl */
             const _mm2=_cmm&&_cmm.internalModel&&_cmm.internalModel.motionManager;
             const cur=String((_mm2&&_mm2.state&&_mm2.state.currentGroup)||'');
             /* 正在播非待机动作 ⇒ 不打断（与真源 force=nil 同一判据） */
@@ -2112,7 +2113,7 @@ async function renderLive2D(s, sk){
               if(cur==='idle'||cur==='main'||cur==='home') _isIdle=true;
               else if(/^idle\d*$/.test(cur)) _isIdle=true;
               else if(cur){
-                const _m2=(window.__l2ModelRef?window.__l2ModelRef():null)||mdl;
+                const _m2=(window.__l2ModelRef?window.__l2ModelRef():null);   /* §330：删 ||mdl */
                 const _dk2=Object.keys((_m2&&_m2.internalModel&&_m2.internalModel.motionManager
                                         &&_m2.internalModel.motionManager.definitions)||{});
                 if(_dk2.some(k=>k===cur)){
@@ -2151,6 +2152,18 @@ async function renderLive2D(s, sk){
     }
     try{
       window.__l2ArmIdleAuto=armIdleAutoTimer;
+      /* 🔴 2026-11-06（§331b）**加载完成后武装一次**（真源 `mainbasepainting.lua:55 Load 完成 ⇒ TriggerNextEventAuto`）
+         ## 为什么放在这里（不放 L1995）—— 本轮实测的 TDZ 事故
+         ```
+         我先放在 L1995，而 `function armIdleAutoTimer(){` 在 L2097
+         函数声明虽提升，但函数体里的 `let _idleAutoTimer`（L2075）在 **TDZ**
+         ⇒ `if(_idleAutoTimer){...}` 抛 ReferenceError ⇒ 被外层 `catch(e){}` **吞掉**
+         ⇒ 表现：armed 恒 false、fired 恒 0 —— **完全静默**
+         ```
+         ⇒ 判据（已进技能）：`let/const` 的引用点必须在**定义行之后**；
+            函数声明提升只解决 `function` 本身，不解决它捕获的 `let`。
+         ⚠️ 现在这一行在出口注册块内，此时 `_idleAutoTimer`(L2075) 早已初始化。 */
+      try{ armIdleAutoTimer(); }catch(e){}
       window.__l2IdleAutoState=()=>({armed:!!_idleAutoTimer, last:lastChatEvent, ms:IDLE_AUTO_MS});
       /* §325 诊断出口：一次读全部（fired=0 就是定时器没触发） */
       window.__l2IdleAutoDiag=()=>({
@@ -2159,7 +2172,7 @@ async function renderLive2D(s, sk){
         err:window.__l2IdleAutoErr||null,
         armed:!!_idleAutoTimer,
         pool:(()=>{ try{ return mainIdleGroups(); }catch(e){ return 'ERR:'+e; } })(),
-        cur:(()=>{ try{ const _m=(window.__l2ModelRef?window.__l2ModelRef():null)||mdl;
+        cur:(()=>{ try{ const _m=(window.__l2ModelRef?window.__l2ModelRef():null);   /* §330 */
                                  const _mm=_m&&_m.internalModel&&_m.internalModel.motionManager;
                                  return String((_mm&&_mm.state&&_mm.state.currentGroup)||'');
                                }catch(e){ return 'ERR:'+e; } })()
@@ -4077,9 +4090,25 @@ async function renderLive2D(s, sk){
           }
         }catch(e){ _gateEnable=null; _gateIgnore=null; }
         _lastCurr=g; _fbFor=null; _scheduleFallback(g);
-        /* §324：`play()` 成功后重排 30s（真源 `mainbasepainting.lua:241`
-         TriggerEvent 内 RemoveTimer 后重排 ⇒ 「每次交互后重排」是真源语义） */
-      try{ armIdleAutoTimer(); }catch(e){}
+        /* 🔴 2026-11-06（§330）**删掉 §324 在 play() 里的重排** —— 审核指出它是错的
+           ## 真源 `TriggerNextEventAuto()` 的调用点（mainbasepainting.lua）
+           ```
+           :208 / :224  EnableOrDisableMove 的两条分支
+           :347        OnDisplayWordEnd（一条台词播完）
+           :506        PlayCV 的 else 分支（无 CV 时才排）
+           :567        _Resume
+           :55         Load 完成
+           ```
+           **没有一处对应「每次 play()」**；`TriggerEvent` 里的 `RemoveTimer()` 是**删**不是**排**
+           ## 为什么必须删
+           ```
+           保留它会让「每点一次动作，30s 就从头数」⇒ 频繁交互时**永不自动播**
+           ```
+           ## 30s 重排点只保留两处（与真源对齐）
+           ```
+           · `_fallbackOnce` 尾部 = OnDisplayWordEnd 等价物（:347）  ← L3091-3092
+           · 空白点击分支         = TriggerEvent（交互一次后重排）    ← L11160
+           ``` */
       return true; }catch(e){ return false; } };
     /* 🔴 2026-11-05 补回：`window.__l2play=play` —— **上一轮重构 `play()` 时这一行丢了**。
        后果（实测）：
@@ -11200,6 +11229,25 @@ async function renderLive2D(s, sk){
     window.addEventListener('pointermove',onMove);
     window.addEventListener('pointerup',onUp);
     my.off=()=>{ stopSeqAll(); stopSkinVoice(); ro.disconnect(); /* §323：名字必须与 on 一致 —— §311 把 on 改成 afterMotionUpdate 时漏改这里，导致 stateApply 永不解绑、每帧多跑一份 */
+            /* 🔴 2026-11-06（§330）补 `_pinT` / `_frz` 的解绑
+         ## 为什么（审核实测的身份级证据）
+         ```
+         `internalModel.destroy` 只 emit('destroy')，**不摘监听器**
+         ⇒ 每换一次皮肤多 2 个泄漏监听（_pinT / _frz 都挂 beforeModelUpdate）
+         ⇒ 且它们每帧读闭包里的 `mm` ⇒ 指向已销毁对象 ⇒ 每帧抛错被 catch 吞
+         ```
+         ## 判据（审核给的，别用「新实例监听器数=1」）
+         ```
+         那个判据**天然通过**（每次换肤都重建 internalModel，新实例恒为 1）
+         正确做法：切换前存档旧实例 + 挂独立命名哨兵
+                   切换后回数**旧实例**并做身份枚举
+                   afterMotionUpdate 数组 == [SENTINEL]
+                   阳性对照：同实例 beforeModelUpdate 必须仍残留
+         ```
+         ⚠️ `_pinT` 定义在 `if(_pins){...}` 内（BASE_PINS[sk.key] 为空时不存在）
+            ⇒ 必须 `typeof` 判存，不能直接引用 */
+      try{ if(typeof _pinT==='function') mdl.internalModel.off('beforeModelUpdate', _pinT); }catch(e){}
+      try{ if(typeof _frz==='function') mdl.internalModel.off('beforeModelUpdate', _frz); }catch(e){}
       try{mdl.internalModel.off('afterMotionUpdate', stateApply);}catch(e){}
       wrap.removeEventListener('wheel',onWheel);
       wrap.removeEventListener('pointerdown',onDown); wrap.removeEventListener('dblclick',onDbl);
