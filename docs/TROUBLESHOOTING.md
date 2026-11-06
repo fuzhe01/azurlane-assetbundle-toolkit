@@ -3643,3 +3643,127 @@ COSTUME_DRAG 自 2026-11-02 起就是空的（注释写明「已清空，不接�
    + 第 5 步（全量 264 模型点击，需 68 分钟，属耗时而非失败）
 ```
 
+## §314. 🔴 更正：阶段 1.3（Additive/Multiply）**不该做** —— 我判错了（2026-11-06）
+
+### 一、我之前的错误说法（现在撤销）
+
+```
+我说：「`mode=2`（Additive）有 195 行，而 commit 里故意不执行叠加 ⇒ 这 195 行语义错了」
+还把它列进方案阶段 1.3：「真正执行 Override→Multiply→Add」
+```
+
+**⇒ 这是错的。195 行不受影响，`commit` 里那句「故意不执行」是对的。**
+
+### 二、正确的真源语义（逐字核实）
+
+#### ① `mode` 的正确映射（这条我说对了）
+
+`live2dpainting.lua:99-101`
+```lua
+uv2 = {
+    CubismParameterBlendMode.Override,   -- uv2[1]
+    CubismParameterBlendMode.Additive,   -- uv2[2]
+    CubismParameterBlendMode.Multiply,   -- uv2[3]
+}
+```
+`live2dpainting.lua:350`
+```lua
+elseif slot1 == Live2DPainting.EVENT_ADD_PARAMETER_COM then
+    slot0.liveCom:AddParameterValue(slot2.com, slot2.start, uv2[slot2.mode])
+```
+**⇒ 本页 `MODE_TO_BLEND`（1→Override / 2→Additive / 3→Multiply）是正确的。**
+
+#### ② 但调用时机是「一次性事件」，不是每帧（**这条我错了**）
+
+`live2ddrag.lua:667-686`
+```lua
+changeParameComAble = function(slot0, slot1)
+    if slot0.parameterComAdd == slot1 then
+        return                        -- ★★ 状态相同就返回（不重复调）
+    end
+    slot0.parameterComAdd = slot1
+    if slot1 then
+        onEventCallback(EVENT_ADD_PARAMETER_COM, {com, start, mode})
+    else
+        onEventCallback(EVENT_REMOVE_PARAMETER_COM, {com, mode})
+    end
+end
+```
+
+`live2ddrag.lua:631-665`（谁调它）
+```lua
+updateParameterUpdateFlag():
+    if type == DRAG_CLICK_ACTION(2)        then _parameterUpdateFlag = true
+    elseif type == DRAG_RELATION_IDLE(14)  then
+        -- **只有这一个分支**会调 changeParameComAble
+        if not _parameterUpdateFlag then
+            if not l2dIsPlaying then _parameterUpdateFlag=true; changeParameComAble(true)
+            elseif not contains(remove_com_list, l2dPlayActionName) then
+                 _parameterUpdateFlag=true; changeParameComAble(true) end
+        elseif _parameterUpdateFlag and l2dIsPlaying and contains(remove_com_list,...) then
+            _parameterUpdateFlag=false; changeParameComAble(false) end
+    elseif type == DRAG_DOWN_TOUCH(3)      then _parameterUpdateFlag = true
+    elseif type == DRAG_LISTENER_EVENT(7)  then _parameterUpdateFlag = true
+    ... (其余 type 都是直接 true，**不调** changeParameComAble)
+```
+
+**⇒ `AddParameterValue` 只在 `type=14` 的「参数接管状态切换」那一刻调一次。**
+
+**⇒ 每帧推进走的是另一条路：`setParameterValue(target)` + `_parameterUpdateFlag`（`live2ddrag.lua:820`）。**
+
+### 三、为什么「每帧 Additive」会爆炸（本页不能照抄）
+
+```
+本页 `paramExec.commit` 是**每帧**跑的
+若对 blend=ADDITIVE 每帧执行 `v = cur + c.val`
+⇒ 值每帧累加 ⇒ 无限增长 ⇒ 参数冲出 range ⇒ 画面崩
+```
+
+**而 `mode=2` 的行里有 52 个是 `drag(offset)`（每帧推进型），正是会爆炸的那批。**
+
+实测分布（`classify_additive_rows.py`）：
+```
+mode=2（195 行）
+  other/typeNone   102
+  **drag(offset)    52**   ← 每帧推进，最危险
+  circle/type2      16
+  other/type2       16
+  other/type7        8
+  other/type6        1
+```
+
+### 四、结论：1.3 撤销，本页行为正确
+
+```
+本页每帧 Override ≡ 真源每帧 `setParameterValue(target)`
+⇒ 对「每帧推进」这类，Override 就是对的
+
+真源 `AddParameterValue(start, blendMode)` 是「接管时刻的基准写入」
+⇒ 那是一次性事件，且只对 type=14（relation）生效
+⇒ 我们已 port 了 type=14 的 relation 机制（manifest 有），不需要再补 blend
+```
+
+**⇒ `commit` 里那句「⚠️ 这里故意不执行 Additive/Multiply —— 保留分支只为让 c.blend 有意义」不是缺陷，是有理由的设计。**
+
+### 五、我为什么会判错（形态记录）
+
+```
+看到代码里写「故意不执行」⇒ 就假定它是缺陷
+⇒ 没有去查「真源的调用时机」
+⇒ 这是今天第 N 次「看到反差就假定缺陷」的形态
+
+对比今天其它几次：
+  · 看到「0 命中」⇒ 假定资产层（实际扫描器坏了）
+  · 看到「注释里有条目」⇒ 假定表非空（实际探针没剥注释）
+  · 看到「195 行 mode=2」⇒ 假定 195 行语义错（实际 mode 只管接管时刻）
+⇒ **共同点：把「表面反差」当成「结论」，跳过「语义核实」这一步**
+```
+
+### 六、这条对项目的实际价值
+
+```
+如果按我原来的方案做 1.3 ⇒ 对 52 个 drag 类参数每帧 Additive
+⇒ 值累积爆炸 ⇒ 会引入一批**新的**严重缺陷
+⇒ 撤销 1.3 等于避免了 52 个潜在爆炸点
+```
+
