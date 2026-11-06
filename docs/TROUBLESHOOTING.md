@@ -22492,3 +22492,237 @@ paramExec.commit(core);
 真判据是 `__l2SkipRedundant`（守门**实际**跳过了多少次写）。
 **⇒ 又一次「行为变了，验证该行为的判据必须跟着改」（§303 同一教训）。**
 
+## §306. 「一只鞋」终极取证：**模型里只有一只鞋受 ShoseOff 控制**（2026-11-06）
+
+> 用户提供截图证明「游戏里是两只裸足」，并明确指出「`touchdrag17` 确实能控制两只鞋」。
+> 本轮做了 7 步取证。**结论：我们的产物与游戏原版一致，但只影响一只脚。**
+
+### 一、`ougen_8` 的 `TouchDrag17` 只有一条配置行
+
+```
+全库按 draw_able_name='TouchDrag17' 找到 **16 条**，分属 16 个不同皮肤
+ougen_8 的（skin 403037）：**只有 1 条**
+  id=40303705  param=ShoseOff  range=[0,1]  at={circle:true,target:1,type:2}
+```
+**⇒ 不存在「漏接第二条配置」这种情况。映射是对的。**
+
+### 二、moc3 是 AssetBundle 直取原始字节，无重建
+
+```python
+# scripts/reconstruct_live2d.py:265-268
+moc3_data = extract_moc3(env)
+with open(os.path.join(model_dir, f"{name}.moc3"), "wb") as f:
+    f.write(moc3_data)
+```
+**⇒ 模型文件就是游戏原版。**
+
+### 三、`ShoseOff` 只驱动「一只脚」——三层证据
+
+#### ① 参数差分（`diag_shoe_region.py`）
+```
+ShoseOff range=[-1,1]，受影响 11 个图元：
+  左（cx≈-3~-6）：ArtMesh255/256/257/676/258/315 → **op 0↔1 切换**（真显隐）
+  右（cx≈8.2~9.3）：ArtMesh843/833/848 → op **恒 0**，只有顶点位移 dx=0.18~0.69
+  ⚠️ 右簇那三个 cx≈8.2 cy≈+0.6~1.3 ⇒ **在腰部高度，不是脚部**
+```
+
+#### ② 脚部区域直方图（`diag_shoe_foot.py`，cy∈[-7,-3] 且宽<8）
+```
+左脚可见件：ArtMesh235（op=1，2.9x3.67）  ← 唯一的鞋本体，可见
+右脚：ArtMesh845/834（op=0，2.26x5.04）    ← 被隐藏
+       ArtMesh36（op=1，但那是布料/裙摆）
+```
+
+#### ③ moc3 原始字节的 part 归属（offset 0x1db74 的 842 个 uint32）
+```
+ArtMesh235（左脚鞋，可见）  → part 64（同 part 11 个）
+ArtMesh838/845/834（右脚）  → part 212（同 part 38 个）
+part 212 的 38 个 drawable 在 **582 个参数全扫** 下，**没有一个能让它们 op 变**
+```
+
+#### ④ 像素级最终判定（`verify_two_shoes.py` + `scan_dark_regions.py`）
+```
+冻结动画，ShoseOff 0 → 1，两张截图：
+  整图差异 6.01%（40031 px），包围盒 [333,120,803,590]
+  深色占比「明显下降」的格（= 鞋消失的地方）：
+    格(10,6) 屏幕≈(719,341)  68.9% → 56.9%
+    格( 9,7) 屏幕≈(650,381)  46.8% → 37.5%
+    格(14,5) 屏幕≈(993,302)  56.2% → 49.2%
+  ⇒ **三处全部落在 x∈[650,993]、y∈[300,420]，是同一片脚部区域**
+  ⇒ 另一只脚的区域**逐像素变化 0.0%**（实测 (941,586)-(1081,726) 这块完全没变）
+```
+
+### 四、结论（必须如实写）
+
+```
+① 我们的 ougen_8 模型 = 游戏原版（moc3 直取）
+② 我们的映射 = 正确（TouchDrag17 → ShoseOff，只有这一条）
+③ 但 ShoseOff 只控制**一只脚**
+     —— 不是 we 漏了代码，是这个 moc3 里右脚鞋件（part 212）恒隐藏
+④ 用户在游戏里看到两只裸足 ⇒ **游戏里那两只脚的来源不在这个 moc3 的参数层**
+     可能：a) 游戏用的是另一个 bundle/皮肤变体
+           b) 游戏用 Unity 侧的 part opacity 开关（Web Core 不暴露）
+           c) 截图那两只脚本来就是裸足模型的一部分（与 ShoseOff 无关）
+```
+
+### 五、⚠️ 我这几轮在这件事上的误判记录（不许再重犯）
+
+```
+第 1 次：说是 Param352 构图问题 → §264 钉 1 导致「臀部特写粘住」的呼吸层事故
+第 2 次：说是「曲线覆写」→ 修 _wdvSkipIdx（**这个修法是对的且已生效**，实测
+         idle 下 ShoseOff 值保得住 v=1 稳定）
+第 3 次：说「右脚鞋 = ArtMesh838/845/834」→ 但它们的 cy≈+1 在腰部，不是脚
+第 4 次：说「扫 582 参数无一能动 ⇒ 资产层永久隐藏」→ 方向对，但没解释游戏为何两只
+```
+
+---
+
+## §307. 子代理报告①：真源「动作读播放前参数」= `action_trigger` 条件分支（type 9/10/11/13）
+
+### 结论
+**用户的洞察有确切真源载体，但只覆盖 11 个模型，`ougen_8` 不在其中。**
+
+### 机制表达
+```
+机制名 = 参数敏感动作选择
+  触发时机 = 每帧（type=10，stepParameter→updateTrigger）
+             或 点击/按下瞬间（type=9/11/13，经 checkClickAction）
+  输入 = action_trigger.parameter / .num / .parameter_range
+         + **当前实时参数值**（live2d.lua:331-340 EVENT_GET_PARAMETER）
+         + trigger_name / trigger_index / trigger_rate
+  输出 = action_trigger.action（播哪条 motion）或「不播」
+  真源 = live2ddrag.lua:1137-1174(type10) / :1119-1136(type9) / :1028-1044(type11) / :1179-1216(type13)
+```
+
+### 全库规模（本轮实测核实）
+```
+有 parameter_range/parameter/num 的条件行：**11 个模型**
+  wuzang_3(12) qiye_10(6) meikelunbao_2(6) lafeier_2(6) naximofu_2(6)
+  dafeng_7(5) mojiaduoer_3(4) ankeleiqi_4(2) baifeng_2(2) siwanshi_3(2) beilaosenlin_2(1)
+**`ougen_8`: 0 行** ← 关键
+```
+
+### `mojiaduoer_3` 的完整闭环（子代理给的最好样本，本轮已核实）
+```
+90107223  type=10 action=touch_idle11  parameter_range=["touch_idle12",[0,120]]   trig=idle/7 rate=0.96
+90107222  type=10 action=touch_idle8   parameter_range=["touch_idle12",[120,201]] trig=idle/7 rate=0.96
+90107221  parameter=touch_idle12  type=7  listener_data.change=[[1,["TouchDrag10"],10],[1,["TouchDrag11"],5],...]
+⇒ 参数值 = 点击次数加权 ⇒ 决定播 touch_idle11 还是 touch_idle8
+```
+**⇒ 这就是「按播放前状态选动画」的标准样本。**
+
+### 已排除的假设（别再重跑）
+```
+action_list + actionListIndex  → 纯轮转（:445-469 只是 +1 循环），不看参数值
+fillterAction                  → 只做 math.random（:551-557）
+active_list[N].enable          → **ship_l2d.json 里出现 0 次**，该分支永不进入
+Live2DExtend 有「参数→动作名」 → 8 个函数全是七夕小游戏 + 平滑插值，返回动作名的 0 个
+touch_drag1/2/3 有多 clip 变体  → 全库 8270 个 motion3，同动作变体仅 4 个且都是 _ex/_hx 画法变体
+开关类参数被用作条件           → 双向全扫 **0 命中**
+```
+
+---
+
+## §308. 🔴 子代理报告②：T1（丝袜）的真因 —— **不是「没读参数」，是定值曲线压过玩家值**
+
+### 本轮直接实测（`ougen_8` 的 motion3 曲线）
+```
+touch_drag1  143 曲线  鞋/袜相关: []
+touch_drag2  143 曲线  鞋/袜相关: []
+touch_drag3  539 曲线  鞋/袜相关:
+    Stock1   Segments = [0, 0, 0, 1.667, 0]    ← 整段 1.667s **恒为 0**
+    Stock2   Segments = [0, 0, 0, 1.667, 0]    ← 恒 0
+    ShoseOff Segments = [0, 0, 0, 1.667, 0]    ← 恒 0
+```
+
+**⇒ 「无论丝袜状态如何都播固定动画」的真因：这三个动作的动画把三个开关全程钉在 0。**
+
+### 真源的解（`live2ddrag.lua:631-665`）
+```lua
+if type == DRAG_CLICK_ACTION(2) then _parameterUpdateFlag = true   -- ← 我们的行是 type=2
+```
+`_parameterUpdateFlag=true` ⇒ 每帧 `ChangeParameterData(参数自己的值)` ⇒ **玩家值压过曲线**。
+反之 `changeParameComAble(false)` → `removeParameterValue(com)` ⇒ **参数彻底让路给动画**。
+
+### ⚠️ 与「一只鞋」的关系
+```
+「idle 一只鞋」的真因也是这条：idle.motion3 自带 ShoseOff 的恒 0 曲线
+当时用 `_wdvSkipIdx`（把用户点过的参数加入 saveParameters 跳过集）修
+本轮实测**该修法已生效**：idle 下点 ShoseOff → v 稳定在 1（+5s 仍为 1）
+⇒ 所以「一只鞋残留」与「丝袜固定」虽然同源（曲线压值），但
+   前者已被 skip 集挡住，后者在 action 期间仍会发生（因为 inAction 时 skip 集不生效）
+```
+
+### 本页 `_flagOn` 的状态（已核对代码）
+```js
+// index.html:8109-8130
+if(ty===2) return true;                       // ← 与真源 :632 一致 ✅
+if(ty===7||ty===8||ty===10||ty===13||ty===14||ty===15) return true;
+if(ty===5){ ... remove_com_list 判定 ... }
+```
+**⇒ type 分派是对的。但「inAction 期间是否真的每帧写」需要实测**（下一轮做）。
+
+---
+
+## §309. 子代理报告③：「空白播 main_N」与「放置 30s 自动播」的真源链路
+
+### ① 空白点击播 main_N —— **确认存在，我昨天删错了**
+真源在 `view/newmain/view/painting/mainlive2dpainting.lua`（**不是** `view/ship/live2dpainting.lua`）：
+```
+:16-19   容器 EventTriggerListener:AddPointClickFunc(() => OnClick())
+:214-234 OnClick():
+            if live2dChar.state==INITED and not ignoreReact then
+                if GetTouchPart() > 0 then GetTouchEvent(part)   -- 有部位 ⇒ 播部位动作
+                else                       GetIdleEvents()       -- **空白 ⇒ 随机播 main_N**
+空白判据 = live2dChar:GetTouchPart() == 0
+  SetTouchParts(assistantTouchParts) 只喂 TouchSpecial/TouchHead/TouchBody
+  ⇒ **点 TouchDrag* 区在容器点击里也算空白** ⇒ 两条通道同时触发（真源就这么设计的）
+随机 = slot4[math.floor(math.random(0,#slot4))+1]（可能越界取 nil ⇒ 真源自身边界 bug）
+前置门 = live2dpainting.lua:240 `if not isPlaying or slot2 then`（正在播就必须等）
+```
+
+### ② 放置 30 秒自动播 —— **确认存在，我们完全没做**
+```lua
+-- mainbasepainting.lua:246-259
+TriggerNextEventAuto():
+    timer = Timer.New(function() OnTimerTriggerEvent() end, **30**, 1, true)
+-- :261-270
+OnTimerTriggerEvent(): CollectIdleEvents(lastChatEvent) → 随机一条 → PrepareTriggerAction
+                       → OnTriggerEventAuto() → RemoveTimer()
+-- :417-441 池：有委托/任务/邮件 → 优先那三条；否则 GetShipMainEvents(皮肤, 亲密度) = main_1..N
+-- lastChatEvent 去重（同一条不连播）
+重置：TriggerEvent / OnDisplayWordEnd / _Resume / EnableOrDisableMove(false)
+      ⇒ **每次交互都会重排 30s**
+```
+
+### ③ `main_N` 的 N 上限算法
+```
+ShipWordHelper.GetMainSceneWordCnt(skinId, intimacy)  (view/helper/shipwordhelper.lua:313-331)
+  = pg.ship_skin_words[skin].main 按 "|" 切分的条数 + main_extra（按亲密度门槛累加）
+filterAssistantEvents  (assistantinfo.lua:411-426)
+  逐条 tonumber(N) <= cnt 才保留
+⇒ 只有 main_1/2 有正文时 cnt=2，**main_3 被过滤，真源不播 main_3**
+```
+
+### ④ `changeActionIdle` 的真语义（子代理纠正了我一直以来的理解）
+```lua
+-- live2dpainting.lua:1016-1020
+changeActionIdle():
+    slot1 = uv0.idleActions[math.ceil(math.random(#uv0.idleActions))]   -- ← 取了但**没用**
+    uv1(slot0, "idle", true)                                            -- ← 硬编码 "idle"
+-- idleActions = { id = 1 }  (assistantinfo.lua:363-365，是**动作 id 数组**，不是名字)
+⇒ **随机是死代码，实际语义 = 以 force=true 重播同一个 "idle"**
+⇒ 唯一调用点 = FinishAction，无定时器
+```
+**⇒ 本页 `_fallbackOnce` 里「待机组内随机 index」与真源不同（真源池只有 1 个元素）。**
+
+### ⑤ 本页现状（子代理核对）
+```
+空白播 main_N          0 处（昨天删的，只剩注释）
+空闲/定时自动播         0 处（全页无 30s 空闲调度，setInterval/requestIdleCallback 均 0）
+idleActions/changeActionIdle  0 hits
+冷却 _coolTick/_coolMark/...  齐全，但只在 OPT.gameMode 生效（真源无模式门）
+未接：idle_enable/idle_ignore/active_list 白名单（本页只取 enable/ignore 兜底）
+      applyActiveData 的「idle 表随机选（排除当前号）」（live2dpainting.lua:1241-1264）
+```
+
