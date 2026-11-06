@@ -8447,7 +8447,32 @@ async function renderLive2D(s, sk){
                   不能因为表缺失就让 pins 全线失效（那会让「点了没反应」大面积复发）。
                ⚠️ 这条修法**是全局的**：任何 `state_type=1` 且曲线驱动的参数都受益，
                   不只 `ougen_8` 的 ButtHeart1/KissShow。 */
-            if(inAction && _curveSet && _curveSet.has(String(k))){
+            /* 🔴 2026-11-06（§312）**让路条件去掉 `inAction`**
+               ## 为什么（§311 落点改动暴露的语义缺陷）
+               ```
+               原条件只在动作中让路 ⇒ 播完回 idle 后 pins 恢复权威
+               ⇒ ButtHeart1 保留 12 ⇒ 心形永久存在（WF-16 第15步实测）
+               而 idle 曲线**含** ButtHeart1=0 ⇒ 曲线本可把它归 0，被 pin 压住
+               ```
+               ## 改动前为什么测试是"通过"的（重要）
+               ```
+               写在 beforeModelUpdate ⇒ 不进快照 ⇒ 帧末 loadParameters
+               恢复成 idle 曲线的值 ⇒ pins 被**意外洗掉** ⇒ 看起来"松开"
+               ⇒ 那个通过是**假绿**，不是真的对
+               ```
+               ## 为什么这样改是安全的
+               ```
+               装扮 pin 走另一条通道（`__costumePinsByModel` / P_COSTUME=40，下面 L8460）
+               **不经过本行** ⇒ ShoseOff/Stock 等玩家开关不受影响 ⇒ §311 的修复保住
+               ```
+               ## 数据（motion_curve_sets.json / ougen_8）
+               ```
+               待机组        ButtHeart1 在曲线里?   ⇒ 行为
+               idle          True                  ⇒ 让路 ⇒ 归 0 ✅
+               idle2/3/9     False                 ⇒ 保留 pin（跨状态保留，原设计意图）
+               touch_idle11  True                  ⇒ 让路 ⇒ 曲线跑 0→12
+               ``` */
+            if(_curveSet && _curveSet.has(String(k))){
               try{ window.__l2PinsSkipByCurve=(window.__l2PinsSkipByCurve||0)+1; }catch(e){}
               continue;
             }

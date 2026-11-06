@@ -51,7 +51,7 @@
    },
    "dispose": {
     "status": "port",
-    "why": "等价实现：本页 `my.cancelled`（近似等价：闭包随 renderLive2D 丢弃；my.cancelled 是场景销毁标志。仍差游离 rAF 的 cancelled 守卫）"
+    "why": "JS 已有同名实现"
    },
    "fillterAction": {
     "status": "port",

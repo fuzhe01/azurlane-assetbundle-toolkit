@@ -3435,3 +3435,97 @@ update(dt, now) {
 ⇒ 所以阶段 1.1（挪落点）与 1.2（快照语义）**必须同批做完**
 ```
 
+## §312. §311 暴露的语义缺陷：state_sets pin 让路条件去掉 `inAction`（2026-11-06）
+
+### 一、现象（WF-16 第 15 步回归）
+
+```
+run64（11:41 §311 改动前）: 13 步通过，只失败第 6 步（既存）
+§311 改动后（14:27）      : 10 步通过，**新失败 5/7/9/15**
+第 15 步判据：「播完 2.5s 后参数值不能等于终值」
+实测：ButtHeart1 播完 touch_idle11（末值 12）→ 回 idle → +2.5s **仍是 12**
+```
+
+### 二、为什么改动前是"通过"的（关键：那是假绿）
+
+```
+改动前：stateApply 写在 beforeModelUpdate ⇒ 我们的值**不进快照**
+        ⇒ 帧末 loadParameters 恢复成 **idle 曲线的值**（idle 曲线**含** ButtHeart1=0）
+        ⇒ pins 被快照机制**意外洗掉** ⇒ 看起来"松开" ⇒ 测试通过
+改动后：进快照 ⇒ pins 真的生效 ⇒ **暴露了语义缺陷**
+```
+
+**⇒ 旧的"通过"不是修好了，是靠另一个缺陷掩盖。**
+
+### 三、语义缺陷本体
+
+`index.html` 里 `actionStatePins` 的既有规则（L2253）：
+
+```
+「`state_set_by_group[g]` 里有哪个参数、就钉它的末值（含 0）。
+  表里没有该参数 ⇒ 本动作对它没表态 ⇒ **保留上一个 pin**（这才是「跨状态保留」）」
+```
+
+**⇒ ButtHeart1 在 `idle` 里没被表态 ⇒ 保留 `touch_idle11` 留下的 12 ⇒ 心形永久存在。**
+
+而 L8450 的让路条件只在**动作中**生效：
+
+```js
+if(inAction && _curveSet && _curveSet.has(String(k))) continue;   // 旧
+```
+
+**⇒ 播完（`inAction=false`）后 pins 恢复权威 ⇒ 压住 idle 曲线**（idle 曲线含 ButtHeart1=0，本可归 0）。
+
+### 四、修法（只动 state_sets pin，不动装扮 pin）
+
+```diff
+- if(inAction && _curveSet && _curveSet.has(String(k))) continue;
++ if(_curveSet && _curveSet.has(String(k))) continue;
+```
+
+**即：当前组曲线含该参数 ⇒ pin 让路，不限动作中。**
+
+### 五、为什么这样改是安全的（关键判据）
+
+```
+装扮 pin 走**另一条通道**（`__costumePinsByModel` → `paramExec.put(k, cs[k], P_COSTUME=40)`，L8460）
+**不经过本行** ⇒ ShoseOff / Stock1 / Stock2 等玩家开关不受影响
+⇒ §311 的「一只鞋」修复**保住**（已实测 4/4 全过）
+```
+
+### 六、数据支撑（`motion_curve_sets.json` / ougen_8）
+
+```
+待机组          ButtHeart1 在曲线里?   ⇒ 行为
+idle            **True**               ⇒ 让路 ⇒ 归 0 ✅（回归修好）
+idle2/3/9       False                  ⇒ 保留 pin（跨状态保留，原设计意图不变）
+touch_idle11    True                   ⇒ 让路 ⇒ 曲线跑 0→12（心形正常出现）
+touch_idle24    True                   ⇒ 让路 ⇒ 归 0
+```
+
+### 七、验收
+
+```
+verify_after_motion_update.py  **4/4**
+  ✅ afterMotionUpdate 已挂上 stateApply
+  ✅ 守门真的在跳过
+  ✅ 4 个待机组下 ArtMesh843（第二只鞋）都随 ShoseOff 移动
+  ✅ 阴性：不点 ShoseOff 时 843 不动（dx=0.0）
+
+verify_heart_not_pinned.py     **7/7**
+  ✅ 播放期间出现中间值（2 个）
+  ✅ 第一个采样点不该是终值
+  ✅ 播完后 ≠ 12
+  ✅ **播完 2.5s 后仍 ≠ 终值**（这条正是回归判据，已修好）
+  ✅ 阴性 touch_idle24：pin=0，播完 ≤2
+```
+
+### 八、⚠️ 共享工作树冲突（本轮实测）
+
+```
+改动后文件被并发会话覆盖过一次：
+  §311 新落点还在，但 §312 的改动被写回旧版（md5 从 94ddd520 → 19dbf1c2）
+⇒ 判据：改完必须用 `check_file_state.py` 核实**两个改动都在**
+⇒ 发现被覆盖要**重新应用并立刻提交**（git 有记录才不会丢）
+```
+
