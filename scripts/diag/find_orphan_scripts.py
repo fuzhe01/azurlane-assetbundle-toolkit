@@ -112,6 +112,9 @@ def classify():
                      'doc_refs': [r for r in didx.get(stem, []) if r != c]})
 
     orph = [r for r in rows if not r['wf16'] and not r['code_refs'] and not r['doc_refs']]
+    # ⚠️ 判定器**不引用自己**（它只列别人），所以拿同一套判据看它必然是"孤立"——那是误判。
+    #    它由 `_archive/README.md` 点名、且是工具本身 ⇒ 属于「保留」侧的锚点，单独豁免。
+    orph = [r for r in orph if r['stem'] != 'find_orphan_scripts']
     keep = [r for r in rows if r not in orph]
     return {'cand': len(cand), 'missing': missing, 'untracked': untracked,
             'code_src': len(code_files), 'doc_src': len(doc_files),
