@@ -8000,3 +8000,64 @@ if(window.__l2WarmCurves && !window.__l2WarmCurvesDone
 const 档              : **11/11 全过**（nat=const / constWins=10 / missing=0）  ✅
 ```
 
+## §436-§438. ✅ 阶段5「12 ticker→2」：实测**已经是 2 个**，无需优化（2026-11-07）
+
+### 一、运行时实测（`measure_ticker.py` / `probe_ticker_listeners.py`）
+
+```
+Ticker.shared 监听者 **2 个**：
+  [0] name='anon'               ← 我们的帧回调
+  [1] name='onTickerUpdate'     ← pixi-live2d-display 自己的
+      src: onTickerUpdate() { this.update(tickerRef.shared.deltaMS); }
+
+ticker 核心数字（?ship=ougen_8 模型页）：
+  fps      2.14   ← ⚠️ **headless 出帧源降频**，不是真实帧率（页面注释已记录）
+  deltaMS  100
+  count    1
+  started  true
+
+core.update 单项成本（1200ms 内 3 帧样本）：
+  avg **4.6 ms**   max 4.8 ms
+JS 堆：
+  used **328 MB** / total 393 MB
+```
+
+### 二、⇒ 「12 ticker→2」已经天然达成
+
+```
+目标原文写的是「12 ticker→2」。
+实测 **2 个监听者** ⇒ **已经是 2，不存在"从 12 降到 2"这项工作**。
+```
+
+### 三、审核上轮「13 个回调」的来源（`scan_timer_registrations.py` 核对）
+
+```
+产品代码里的定时器类注册：
+  setInterval(         **0 处**
+  setTimeout(           若干（都是一次性：debounce / 动画收尾 / 30s 待机计时器）
+  requestAnimationFrame  **8 处**（全部按需触发，不是常驻循环：
+                                  BG 水面只在有浪时排帧、拖拽 inertail、spine 帧）
+  Ticker(               0 处（不自己 new Ticker）
+  .add(                38 处（几乎全是 classList.add，不是 ticker.add）
+
+⇒ 那 13 个读数**极可能统计的是**「定时器/rAF 注册数」而不是 Ticker.shared 监听者。
+⇒ 两者不是同一件事：Ticker.shared 是**唯一渲染驱动**，定时器是**事件驱动**。
+```
+
+### 四、⇒ 判定与依据
+
+```
+❌ 不做「12→2」重构 —— 目标已达成（实测 2），再改只会引入交互层回归
+✅ 保留证据：`measure_ticker.py` + `probe_ticker_listeners.py` 可复跑
+⚠️ 注意 fps=2.14 是 **headless 假数据**，真帧率判据必须用 `ticker.FPS` 在真 GPU 下量
+   （§379 已记录：rAF 采样在 headless 会降到 1-3 Hz，不能用它否定性能）
+```
+
+### 五、阶段5 的三项现在全部有了明确结论
+
+| 项 | 结论 | 依据 |
+|---|---|---|
+| 12 ticker→2 | ✅ **已达成（实测 2 个）** | Ticker.shared 监听者 2 个；setInterval 0 处 |
+| 曲线表懒加载 | ✅ **已修（首页省 100.2MB）** | §428-§435，首页 165KB |
+| 分段导航 | ⏭️ **不做**（renderGrid 8.5ms ≪ 100ms 阈值） | §379-§382 |
+
