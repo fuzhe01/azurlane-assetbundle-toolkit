@@ -8061,3 +8061,47 @@ JS 堆：
 | 曲线表懒加载 | ✅ **已修（首页省 100.2MB）** | §428-§435，首页 165KB |
 | 分段导航 | ⏭️ **不做**（renderGrid 8.5ms ≪ 100ms 阈值） | §379-§382 |
 
+## §439. 阶段0.5 逐符号核实：目标清单里 6 个符号，**5 个是真符号，`GetTouchPart` 只值字节级**（2026-11-07）
+
+### 一、目标原文的清单
+
+> 「阶段0.5 用 files/il2cpp/global-metadata.dat + libil2cpp.so 提取第1/2层符号面
+>  （已确认可读：Live2dChar/CubismParameterStore/AddParameterValue/ChangeParameterData/
+>  RefreshParameterStore/GetTouchPart 等）」
+
+### 二、核方法（两把尺子，缺一不可）
+
+```
+① 符号表里**独立成行**  ⇒ 它是独立导出的符号（可定位、可作为锚点）
+② metadata 里**字节级出现** ⇒ 只是"文本存在"，可能是密集字符串池的片段（**不可作为锚点**）
+⇒ 只报 ①不报 ② 会漏掉"文本在里面但没独立导出"；只报 ②不报 ① 会把片段误当符号
+```
+
+### 三、逐个核实结果
+
+| 符号 | 独立成行 | 字节级命中 | 判定 |
+|---|---|---|---|
+| `Live2dChar` | ✅（含 `.cs` 路径行） | 9 | **真符号** |
+| `CubismParameterStore` | ✅ L302 + `.cs` 路径 L219 | — | **真符号** |
+| `AddParameterValue` | ✅ L225 | 3 | **真符号** |
+| `ChangeParameterData` | ✅ L255 | — | **真符号** |
+| `RefreshParameterStore` | ✅ L653 | — | **真符号** |
+| **`GetTouchPart`** | **❌ 0 处** | 3 | ⚠️ **只值字节级，不是独立符号** |
+
+**⚠️ `GetTouchPart` 的 3 次字节命中全部落在密集字符串池片段里**
+（如 `: FrameNameFrameworkFreeFree CameraFreeze StreamingFrench...`），
+不是独立标识符。
+
+### 四、⇒ 结论（不夸大）
+
+```
+✅ 阶段0.5 的**产物已落盘**：`docs/spec/il2cpp_symbols.txt`（1.98 MB，175291 条字符串）
+✅ 目标清单 6 个符号里 **5 个是真符号**，可作分析锚点
+⚠️ `GetTouchPart` **只能字节级搜到**，不能当独立符号用
+   ⇒ 若后续分析要引用它，必须注明"字节级命中 3 次，非独立导出"
+   ⇒ 不能拿"目标说它可读"当证据
+
+⇒ 这与 §384 的结论一致：**层归属要用字节级计数 + 独立行双尺子**，
+   单把尺子会得出偏强或偏弱的结论。
+```
+
