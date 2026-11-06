@@ -99,12 +99,28 @@ print('护栏 ②：四张机制表是否为空（机制层不允许硬编码条
 print('=' * 94)
 TABLES = ('COSTUME_LINK', 'COSTUME_FOLLOW', 'COSTUME_DEFAULT_ON', 'COSTUME_DRAG')
 for name in TABLES:
-    m = re.search(r'const ' + name + r' = \{(.*?)\n\};', code, re.S)
+    # 🔴 2026-11-06 修假红：**在原始源码里定位块，再对局部剥注释**
+    #    ## 事故
+    #    ```
+    #    原实现用文件级 `code`（全文件 strip_comments 的结果）去匹配
+    #    而 `strip_comments` 是状态机，遇到模板字符串 / 正则字面量 / 中文引号会错乱，
+    #    一旦错进 in_str 就一直出不来 ⇒ **后面的 /* */ 全部没被剥**
+    #    实测：剥后 COSTUME_DRAG 块里仍留着注释中的 'ougen_8': ⇒ 报「非空」假红
+    #    ```
+    #    ## 修法
+    #    ```
+    #    ① 先在**原始 src**里定位 `const NAME = {` … `\n};`（不依赖剥注释）
+    #    ② 只对这个块调 strip_comments（局部状态机，不会被前面的引号带偏）
+    #    ③ 再提取键
+    #    ```
+    #    ⚠️ 判据：`COSTUME_DRAG` 实际是空的（注释写着「已清空（2026-11-02）」），
+    #       本条修好后它必须变成 ✅ 空；若仍报非空 ⇒ 说明真有条目，那才是真缺口。
+    m = re.search(r'const ' + name + r' = \{(.*?)\n\};', src, re.S)
     if not m:
         print(f'  ⚠️ {name}: 未找到')
         continue
-    body = m.group(1)
-    keys = re.findall(r"'([A-Za-z0-9_]+)'\s*:", body)
+    body_local = strip_comments(m.group(1))   # ← 只剥这一块
+    keys = re.findall(r"'([A-Za-z0-9_]+)'\s*:", body_local)
     # `dir:'x'` 之类的字段值也会被匹配，过滤掉
     keys = [k for k in keys if not k.islower() or len(k) > 3]
     if keys:
