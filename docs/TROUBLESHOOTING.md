@@ -3963,3 +3963,92 @@ Stock2（全丝袜off）
       要看机制层有没有「让玩家值赢过曲线」的能力
 ```
 
+## §317. 阶段 2 第一步：写者记账钩子 —— 把「48 处写者」量化成「2.28 倍」（2026-11-06）
+
+### 一、为什么不直接收编（今天 7 次判错的教训）
+
+```
+17 处直写 core 的点分布在：ticker 每帧 / 事件回调 / 面板滑块 / 拖拽收尾 / 诊断开关
+若直接改成「入队 → 下一帧 commit」⇒ **行为延迟一帧**
+⇒ 可能引入一批新缺陷
+
+⇒ 先记账：只数「谁在什么时候写」，不改任何行为
+```
+
+### 二、实现（`?census=1` 开关注入，正常模式零开销）
+
+```js
+if(/[?&]census=1/.test(location.search)){
+    const _census=window.__l2WriteCensus={byCaller:{}, total:0, byParam:{}};
+    const _origSet=core.setParameterValueById.bind(core);
+    core.setParameterValueById=(pid,v)=>{
+        _census.total++;
+        _census.byParam[pid]=(_census.byParam[pid]||0)+1;
+        if((_census.total % 20)===1){        /* 每 20 次采一次栈，避免每帧 new Error */
+            记录调用者（栈第 2 帧）
+        }
+        return _origSet(pid,v);              /* 不改行为、不改返回值 */
+    };
+}
+```
+
+### 三、验收（`verify_write_census.py` 4/4）
+
+```
+① 正测：?census=1
+   total = 771
+   调用者 top：
+     11  L7794  **Object.commit**          ← paramExec.commit（唯一合法入口）
+     11  L4643  参数面板 / 滑块
+     11  L4693  Cubism4InternalModel       ← 反应 / 跟随
+      4  L4576
+      1  L4451  口型 ParamMouthOpenY
+      1  L4452  口型 ParamMouthOpen
+   ✅ 钩子真的拦到写
+   ✅ 清单里出现 paramExec.commit（唯一合法入口确实被拦到）
+
+② 与 commitTotal 对比
+   __l2WriteCensus.total = 771
+   __l2CommitTotal       = 338
+   **比值 = 2.28**
+
+③ 阴性：不带 ?census=1
+   __l2WriteCensus = **undefined** ⇒ 正常模式零开销 ✅
+```
+
+### 四、这组数字的含义（比「48 处」精确）
+
+```
+总写入 771 次，其中走唯一入口（paramExec.commit）338 次 = **44%**
+⇒ 也就是说 **56% 的写入是绕过唯一入口的直写**
+
+「48 处写者」是**静态计数**（代码里有多少处调用）
+「2.28 倍」是**动态计数**（实际写事件里有多少绕过了唯一入口）
+⇒ 后者才是能验收的指标
+```
+
+### 五、🔴 但「收编」这件事要先分清两类
+
+```
+A 类：**不该收编**（各自时段独占，不与 paramExec 争同一参数）
+     · 口型（L4451/4452）：引擎级通道，真源也是独立路径
+     · 诊断开关（?frz 冻结、姿势钉值）：只在诊断模式生效
+
+B 类：**可能该收编**（与 paramExec 同时写同一批参数）
+     · L4643 / L4693：参数面板 / 反应跟随
+     · L4576
+     ⇒ 这几处需要先判「是否与 paramExec 写同一参数、同一帧」
+
+⇒ **下一步（阶段 2 第二步）：按参数名交叉核对**
+  用 `byParam`（每个参数被写了多少次）联合调用点，判哪些是「同一参数被两处写」
+  只有真正重合的才收编
+```
+
+### 六、出口
+
+```
+window.__l2WriteCensusRead()
+  → {total, topCallers:[[调用点,次数]...], topParams:[[参数名,次数]...]}
+⚠️ 只在 `?census=1` 下存在；正常模式是 undefined（已验阴性）
+```
+

@@ -4843,6 +4843,37 @@ async function renderLive2D(s, sk){
        用包围盒等于把判定区放大最多 2 倍 → 点旁边空地也触发，就是用户报的「有些点击不准」。
        正矩形标记（安土等大多数）两种判定逐点等价，零行为变化。重叠时取面积最小的框（最具体的部位）。 */
     const core=mdl.internalModel.coreModel, ppu=mdl.internalModel.pixelsPerUnit||1;
+    /* [§317] 写者记账钩子（阶段2第一步，零风险）：?census=1 启用，正常模式不装。 */
+    if(/[?&]census=1/.test(location.search)){
+      try{
+        const _census=window.__l2WriteCensus={byCaller:{}, total:0, byParam:{}};
+        const _origSet=core.setParameterValueById.bind(core);
+        core.setParameterValueById=(pid,v)=>{
+          try{
+            _census.total++;
+            _census.byParam[pid]=(_census.byParam[pid]||0)+1;
+            if((_census.total % 20)===1){
+              const st=(new Error()).stack||'';
+              const lines=st.split(String.fromCharCode(10));
+              let key='?';
+              for(let i=2;i<lines.length;i++){
+                const l=lines[i].trim();
+                if(l.indexOf('setParameterValueById')>=0) continue;
+                key=l.replace(/\\s+/g,' ').slice(0,110); break;
+              }
+              _census.byCaller[key]=(_census.byCaller[key]||0)+1;
+            }
+          }catch(e){}
+          return _origSet(pid,v);
+        };
+        window.__l2WriteCensusRead=()=>{
+          const o=_census;
+          return {total:o.total,
+            topCallers:Object.entries(o.byCaller).sort((a,b)=>b[1]-a[1]).slice(0,30),
+            topParams:Object.entries(o.byParam).sort((a,b)=>b[1]-a[1]).slice(0,20)};
+        };
+      }catch(e){ try{ window.__l2WriteCensusErr=String(e).slice(0,120); }catch(_){} }
+    }
     /* ⚠️ 两套坐标系（2026-09-23 实测，证据 .diag/_probe_affine.json）：
        getDrawableVertexPositions 返回 V=Cubism 原生坐标（画布中心为原点、y 向上），
        而 toLocal()/ppu 得 P=左上角原点、y 向下。换算：Vx=Px-cux/2，Vy=cuy/2-Py。
