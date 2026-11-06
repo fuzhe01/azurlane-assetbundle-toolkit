@@ -7233,3 +7233,79 @@ fireDbg.act => 'touch_idle3'                                                ✅
         不要用逐段 replace + 手工引号拼接
 ```
 
+## §410. costume_map 的 triggered 比较必须 casefold（2026-11-07）
+
+### 一、缺陷
+
+```
+eval L471: hit = [o for o in rows if str(o.get('trigger')) == want_t]
+⇒ 规格里的 trigger 是**小写无下划线**的区名（'touchdrag6'）
+   而页面导出可能带混合大小写（'TouchDrag6' / 'Touchdrag1'）
+⇒ 精确比较 ⇒ 每一条都「反查不到」
+⇒ 实测 B-CMAP-009 从「反查不到」变成「映射到 ['Cloth2']」⇒ **说明 casefold 生效**
+```
+
+### 二、修法
+
+```python
+hit = [o for o in rows if str(o.get('trigger')).lower() == str(want_t).lower()]
+by_id = [o for o in rows if str(o.get('id')).lower() == str(want_id).lower()]
+```
+
+---
+
+## §411. 🔴 装扮表「反查不到」的两种成因必须分开（2026-11-07）
+
+### 一、实测发现：规格表里 `B-CMAP-003` 有 **100+ 条**（每个模型一条）
+
+```
+`--limit 3` 只跑前 3 条 ⇒ 恰好是 aerbien_3 / aersasi_2 / aersasi_3
+⇒ 这三个模型的装扮表里确实没有对应 trigger
+⇒ 但**不能据此判"规格表错"或"产品缺陷"**
+```
+
+### 二、决定性对照（`zhenzhuhao_2`）
+
+```
+页面导出 __stateTogglesInfo（实测）:
+  只有 2 项：trigger='touchdrag4' id='bsyf'
+            trigger='touchdrag5' id='yt11'
+⇒ 而真源该模型 **37 行**里：
+   TouchDrag4 是 kind='circle'   ✅ 对应 touchdrag4
+   TouchDrag5 是 kind='circle'   ✅ 对应 touchdrag5
+   TouchDrag6 是 kind='action'   ❌ **不是 circle**
+   TouchDrag7 是 kind='action'   ❌ **不是 circle**
+⇒ **⇒ 装扮表只收 circle 型，这是正确语义**
+⇒ 若规格给非 circle 行生成 costume_map 规格 ⇒ **规格表算错**
+```
+
+**⇒ 判据（已进技能）：`costume_map` 类规格**只能**为 `kind='circle'` 的真源行生成。
+   若为 `kind='action'` 的行生成，必然「反查不到」——因为装扮表按设计只收 circle。**
+
+### 三、还需要区分第三种情况
+
+```
+若真源行确实是 kind='circle'，但页面装扮表里没有 ⇒ **产品漏了**（真缺陷）
+⇒ 判据：回查真源该行的 kind；circle ⇒ 产品缺陷；非 circle ⇒ 规格表算错
+```
+
+---
+
+## 附：eval 全类型真实基线（§409 修好导航后）
+
+```
+--limit 3（17 条）: {'PASS': 6, 'FAIL': 5, 'ERROR': 1, 'CONFOUNDED': 2, 'SKIP': 3}
+通过率 6/12 = 50%
+
+按类型：
+  action_trigger     PASS 3   ← 修好导航后 3/3 全过
+  no_param_write     PASS 2   ← 2/2 全过
+  state_set          PASS 1 / CONFOUNDED 2
+  circle_toggle      FAIL 2 / ERROR 1
+  costume_map        FAIL 3
+  state_set_by_zone  SKIP 3
+
+⇒ **这个 50% 是当前唯一可信的基线**（§406 的 36.4% 因导航缺陷作废）
+⇒ 但样本仅 12 条，**不能当 KPI**（审核判据：需 ≥50 模型 / ≥500 条）
+```
+

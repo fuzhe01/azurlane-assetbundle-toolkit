@@ -468,10 +468,13 @@ def run_costume_map(ob, sp, idle_set):
         return dict(verdict='ERROR', why='__stateTogglesInfo 不可用（拿不到装扮表结构）',
                     decisive=False, observed={})
     want_t, want_id = e['trigger'], e['id']
-    hit = [o for o in rows if str(o.get('trigger')) == want_t]
+    # S410 compare case-insensitively: spec carries the lowercase area name ('touchdrag6'),
+    # while the page export may carry 'TouchDrag6' (mixed case). Exact match
+    # silently produced 'no such trigger' for every such entry.
+    hit = [o for o in rows if str(o.get('trigger')).lower() == str(want_t).lower()]
     if not hit:
         # 用 id 反查，把「有这条参数但区名对不上」和「整条都丢了」区分开
-        by_id = [o for o in rows if str(o.get('id')) == want_id]
+        by_id = [o for o in rows if str(o.get('id')).lower() == str(want_id).lower()]   # S410
         return dict(verdict='FAIL',
                     why='装扮表里没有 trigger==%r 的条目（按 id=%r 反查：%s）'
                         % (want_t, want_id, [o.get('trigger') for o in by_id] or '无'),
