@@ -5907,3 +5907,199 @@ subprocess.Popen([PY, SCRIPT] + tail, cwd=ROOT, env=env, creationflags=flags,
 ⑤ 音频覆盖率 43.4%（141/2795 包），全量导出在本环境无法可靠完成
 ```
 
+## §368. 🔴 满屏闪控制台窗口 —— 用户投诉，DSH 因此重启（2026-11-07）
+
+### 一、用户原话
+
+> 「你的脚本用 subprocess.run() 调用 ffmpeg，没有传 creationflags，因此每当 ffmpeg 启动，
+>    Windows 就会给它分配一个新的控制台窗口，用完就关。产生的窗口闪烁很碍眼，导致我重启了 dsh。」
+
+### 二、机制（决定性实验：在**子进程内部**用 `GetConsoleWindow()` 探测）
+
+```
+场景 A：父进程 = pwsh（有控制台 hwnd=27592144）
+   子进程不带 flags  → CHILD hwnd=**27592144**（与父相同）⇒ **继承，不新建 ⇒ 不闪**
+   子进程带 NO_WINDOW → CHILD hwnd=0
+
+场景 B：父进程 = DETACHED_PROCESS 启动的 python（**无控制台 hwnd=0**）
+   子进程不带 flags  → CHILD hwnd=**5181444**（≠0，≠父）⇒ **新建窗口 ⇒ 会闪** ⚠️
+   子进程带 NO_WINDOW → CHILD hwnd=0
+```
+
+**⇒「会闪」的必要条件 =「运行时父进程无控制台」AND「该调用不带 flags」**
+
+```
+而父进程有无控制台，取决于**脚本怎么被启动**：
+  `py -3 xxx.py`（从 pwsh/cmd 起）   ⇒ 有控制台 ⇒ **不闪**（哪怕不带 flags）
+  DETACHED / pythonw / 脱离 Job 起   ⇒ 无控制台 ⇒ **会闪**
+```
+
+**⇒ 关键结论：是否弹窗不是由调用代码决定，是由**启动方式**决定。**
+**⇒ 只改代码、不管启动方式，等于给 732 处都加保险，但真正需要保险的只有那些会被脱离启动的脚本。**
+
+### 三、全库统计（扫 1169 个 .py / 732 处调用）
+
+```
+已带 creationflags/NO_WINDOW : 12
+缺 flags                     : 720
+  按「是否会被脱离启动」分类：
+    A 长跑批处理脚本内        : **13 处**  ← 必须修
+    B scripts/diag 一次性探针 : 693 处    ← 父有控制台 ⇒ **不闪**（改了纯浪费 + 改错风险）
+    C 其它 scripts 顶层       : **14 处**  ← 大部分必须修
+    D 目标为 GUI 程序         :   3 处    ← 不用改
+```
+
+**⇒ 真正必须修的只有 **25 处**（不是 720）。**
+
+### 四、修改落地
+
+```
+① `scripts/paths.py` 加常量 `NO_WINDOW = 0x08000000`（CREATE_NO_WINDOW）
+② `scripts/extract_cv_voice.py` 的 vgmstream + ffmpeg 两处直接修（这是用户实际被打断的那两处）
+③ `scripts/diag/fix_no_window_targeted.py` 精准修 A 类 13 + C 类 12 = **25 处**
+④ `scripts/diag/fix_no_window_last5.py` 补最后 5 处（run_v2_full.py:101 + chrome_tree 4 处）
+   + 给 chrome_tree 已有的 `creationflags=flags | CREATE_BREAKAWAY_FROM_JOB` 合并 NO_WINDOW
+```
+
+### 五、用字面量 `0x08000000` 而不是 `P.NO_WINDOW`（审核给的决定性证据）
+
+```
+scripts/run_v2_full.py
+  subprocess 调用: 1 处
+  creationflags:  0
+  import paths:   **False**   ← ★ 它没有 import paths
+⇒ 若写成 `P.NO_WINDOW` 会直接 NameError，而 **py_compile 验不出来**
+⇒ 字面量零依赖，是正确的取舍
+```
+
+**⚠️ 一致性守卫（必须记住）：**
+```
+字面量副本散落在各脚本（因部分脚本不 import paths）
+⇒ **改动 paths.NO_WINDOW 时必须 grep 全库 0x08000000 同步**
+⇒ 自检脚本 `scripts/diag/check_subprocess_no_window.py` 会报告漂移
+```
+
+### 六、🔴 我在这条上搞坏了两次（教训）
+
+**第一次：13 个文件全部语法错**
+```
+我把 `creationflags=...` 直接拼到右括号前
+⇒ 错误样例：`errors='replace', bufsize=1creationflags=0x08000000, )`
+⇒ 根因：`bufsize=1` 后面**没有逗号**，直接拼就连成非法标识符
+⇒ 已 `git checkout --` 全部回滚
+```
+
+**第二次：11 通过 / 2 失败（mumu_adb.py / mumu_sync.py）**
+```
+错误：行首出现 `, creationflags=0x08000000)`
+⇒ 根因：这两处是**右括号单独成行**的写法，`ln[:pos]` 只有缩进空白
+```
+
+**第三次成功（三条铁律都覆盖）**
+```python
+before = ln[:pos].rstrip()
+if not before:                                  # ① `)` 单独成行
+    if not prev.endswith(','): lines[end-1] = prev + ','
+    ins = f' creationflags={FLAGS}'
+elif before.endswith(',') or before.endswith('('):   # ② 已有分隔
+    ins = f' creationflags={FLAGS}, '
+else:                                           # ③ 需补逗号
+    ins = f', creationflags={FLAGS}'
+```
+
+### 七、文本级插入的三条铁律（**固化，下个人别再踩**）
+
+```
+① 插入点前的**非空白最后字符** ∈ {',', '('}  ⇒ 直接插 `name=value, `
+② 否则                                        ⇒ 插 `, name=value`
+③ 插入点本身是行首空白（`)` 单独成行）        ⇒ **给上一行补逗号**，不能插行首
+⇒ 且必须先 `py_compile` **再跑一次真实执行**（编译验不出 NameError）
+⇒ 有 `**kwargs` 展开时**跳过**（插入会造成重复键 TypeError）
+⇒ docstring 里的伪代码不要动（用 AST 或人工确认）
+```
+
+---
+
+## §369. 启动器三层修复：`-u` + UTF-8 + NO_WINDOW（2026-11-07）
+
+### 一、日志 45 秒仍 0 字节 ⇒ stdout 被缓冲
+
+```
+启动 --sample suweiaitongmeng_3 后 45 秒，.diag/cv_all.log **仍是 0 字节**
+而进程在跑 ⇒ **无法区分「慢」和「死」**
+```
+
+**修法：加 `-u`（Python unbuffered）** ⇒ 实测日志立刻有内容。
+
+### 二、重定向默认按本地代码页写
+
+```
+Start-Process / Popen 重定向的 stdout 默认按 GBK 写
+⇒ 任何非 ASCII print（哪怕一个 ⏭️）都会 UnicodeEncodeError
+⇒ 把正常跑完的一轮记成失败
+```
+
+**修法：`env['PYTHONIOENCODING']='utf-8'`**
+
+---
+
+## §370. `subprocess.Popen` + BREAKAWAY 的三层脱离（2026-11-07）
+
+```
+DETACHED_PROCESS            0x00000008  脱离控制台
+CREATE_NEW_PROCESS_GROUP    0x00000200
+CREATE_BREAKAWAY_FROM_JOB   0x01000000  脱离父 job
+```
+
+**⚠️ 本环境实测 `BREAKAWAY` 被拒（`WinError 5`）：**
+```
+推测：CREATE_BREAKAWAY_FROM_JOB 要求父进程的 job 允许 breakaway
+     （JOB_OBJECT_LIMIT_BREAKAWAY_OK），DSH 的 job 没设这个标志 ⇒ 必拒
+```
+
+**⇒ 可用替代（C-minus）：`cmd /c start "" /B ...`**
+```
+由 cmd.exe 做父进程 ⇒ 它不在 DSH job 里 ⇒ DSH 重启杀不到它
++ `start /B` 不新建窗口
++ 子进程带 NO_WINDOW ⇒ 孙进程也不弹窗
+```
+
+---
+
+## §371. 音频导出状态与判据（2026-11-07）
+
+### 一、当前状态
+
+```
+包级完成度      : 179 / 2795 = **6.4%**
+引用覆盖率(去重): 5809 / 11154 = **52.1%**
+失败数          : 0（[SUMMARY] CV 语音包处理失败数：0）
+判定            : **TRUNCATED**（DSH 重启杀掉进程）
+```
+
+### 二、会话内已跑过的增量（证明机制可用）
+
+```
+141 → 154（--limit 3 样本，68.1 秒，+13 包）
+154 → 179（全量续跑，约 30 分钟，+25 包）
+⇒ 速率 ≈ **2.16 s/包**（扣掉映射表构建的 40s 固定开销）
+⇒ 剩余 2616 包 ≈ **1.6 小时**（--jobs 4 并行约 24 分钟）
+```
+
+### 三、活性判据（**必须落包数增量，不能只落进程存在**）
+
+```
+✅ 可靠：每 5 分钟查 `Get-ChildItem Output/Audio/CV2 -Directory | Measure-Object`
+        包数增长 ⇒ 活的；连续 2 次不增长 ⇒ TRUNCATED
+❌ 不可靠：`Get-CimInstance python.exe`（进程可能在但已卡死）
+❌ 不可靠：mtime（一个包内多个文件，mtime 可能是最后写入时间，不代表进度）
+```
+
+### 四、无解清单（2 个皮肤）
+
+```
+aidang_2 / lafei_4
+⇒ 这两个在源 `files/AssetBundles/cue/cv-*.b` 里确实没有对应音频
+⇒ 不是导入问题，是**游戏侧本来就没配**
+```
+

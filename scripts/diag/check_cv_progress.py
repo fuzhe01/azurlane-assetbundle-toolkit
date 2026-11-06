@@ -89,7 +89,22 @@ def main():
     except Exception:
         pass
     for p in refs:
-        fp = os.path.join(ROOT, 'Output', 'gallery_v2', p.replace('/', os.sep))
+        # 🔴 2026-11-07（§367）**产物根是 `Output/`，不是 `Output/gallery_v2/`**
+        #    ## 我第一版拼错了（审核指出）
+        #    ```
+        #    产品端 `const P = '../'`（gallery_src/index.html L635）
+        #    ⇒ `new URL('../Audio/CV2/cv-10144/expedition.ogg', location.href)`
+        #    ⇒ http://127.0.0.1:8778/**Audio**/CV2/... （从 gallery_v2/ 剥掉一层）
+        #    而 http.server 的根是 `Output/`
+        #    ⇒ 产物要落在 `Output/Audio/CV2/...`
+        #    我第一版拼的是 `Output/gallery_v2/Audio/...` ⇒ 恒 0% ⇒ **覆盖率判据整个失效**
+        #    ```
+        #    ## 实测对照（决定性）
+        #    ```
+        #    Output/Audio/CV2/cv-10144/expedition.ogg      ⇒ HTTP **200 / 44553 B** ✅
+        #    Output/gallery_v2/Audio/CV2/...              ⇒ 404
+        #    ```
+        fp = os.path.join(ROOT, 'Output', p.replace('/', os.sep))
         if os.path.isfile(fp):
             exists += 1
 

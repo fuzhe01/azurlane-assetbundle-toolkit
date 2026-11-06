@@ -69,7 +69,7 @@ def kill_tree(pid, why=''):
     在机器上（§50：16 个进程把可用内存压到 1.1GB）。"""
     try:
         subprocess.run(['taskkill', '/PID', str(pid), '/T', '/F'],
-                       capture_output=True, timeout=60)
+                       capture_output=True, timeout=60, creationflags=0x08000000)
     except Exception as e:
         log(f'  ⚠️ taskkill pid={pid} 失败 {type(e).__name__}: {e}（{why}）')
 
@@ -78,15 +78,15 @@ def run(argv, cwd=ROOT, timeout=None, echo=None, beat=2.5):
     """跑一个子命令，返回 (退出码, stdout, stderr)，**并且边跑边把进度吐给自己的 stdout**。
 
     两件事都是踩出来的，别再改回去：
-    ① 原先是 `subprocess.run(capture_output=True)` —— 子进程的输出要等它整个跑完才
+    ① 原先是 `subprocess.run(capture_output=True, creationflags=0x08000000)` —— 子进程的输出要等它整个跑完才
        一次性可见，而面板只看得到本进程的 stdout ⇒ 依赖表那 43 分钟里界面一个字都不
        动，看着就是死掉。现在两条流各一个线程读，逐行决定"转出去 / 计入抑制"。
-    ② 原先超时由 `subprocess.run(timeout=)` 兜，它只杀直接子进程 ⇒ 起 Chrome 的脚本
+    ② 原先超时由 `subprocess.run(timeout=, creationflags=0x08000000)` 兜，它只杀直接子进程 ⇒ 起 Chrome 的脚本
        超时会漏整棵树。现在超时走 kill_tree，并照旧抛 TimeoutExpired 让阶段判红。
     """
     p = subprocess.Popen(argv, cwd=cwd, stdout=subprocess.PIPE,
                          stderr=subprocess.PIPE, text=True, encoding='utf-8',
-                         errors='replace', env=ENV, bufsize=1)
+                         errors='replace', env=ENV, bufsize=1, creationflags=0x08000000)
     q = queue.Queue()
 
     def pump(name, stream):

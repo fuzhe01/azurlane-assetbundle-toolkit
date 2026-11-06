@@ -205,7 +205,7 @@ def _run_ps(script, timeout=60):
     """跑一小段 PowerShell 并取 stdout。失败返回 ''（调用方按"查不到"处理）。"""
     try:
         r = subprocess.run(['powershell', '-NoProfile', '-Command', script],
-                           capture_output=True, text=True, errors='replace', timeout=timeout)
+                           capture_output=True, text=True, errors='replace', timeout=timeout, creationflags=0x08000000)
         return r.stdout or ''
     except Exception:
         return ''
@@ -329,7 +329,7 @@ def clean_profile(profile, quiet=False, settle=8.0):
     if left:
         for p in left:
             subprocess.call(['taskkill', '/T', '/F', '/PID', str(p)],
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=0x08000000)
             killed.append(p)
         deadline = time.time() + settle
         left = pids_using(profile)
@@ -428,13 +428,13 @@ def kill_tree(pid, profile=None, verify=True, settle=6.0):
             except Exception:
                 pass
         subprocess.call(['taskkill', '/T', '/F', '/PID', str(pid)],
-                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=0x08000000)
     if not profile:
         return True, []
     left = pids_using(profile)
     for p in left:
         subprocess.call(['taskkill', '/T', '/F', '/PID', str(p)],
-                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=0x08000000)
     if not verify:
         return True, left
     deadline = time.time() + settle
@@ -490,10 +490,10 @@ def launch(cmd, profile=None, **popen_kw):
     flags = int(popen_kw.pop('creationflags', 0) or 0)
     # 父进程若已在某个不允许 breakaway 的 job 里，带这个 flag 会被拒；退回去重试。
     try:
-        proc = subprocess.Popen(cmd, creationflags=flags | CREATE_BREAKAWAY_FROM_JOB,
+        proc = subprocess.Popen(cmd, creationflags=flags | CREATE_BREAKAWAY_FROM_JOB | 0x08000000,
                                 **popen_kw)
     except OSError:
-        proc = subprocess.Popen(cmd, creationflags=flags, **popen_kw)
+        proc = subprocess.Popen(cmd, creationflags=flags | 0x08000000, **popen_kw)
         if hjob:
             _warn_once('breakaway', '父进程 job 不允许 breakaway，Job Object 兜底降级为普通程度')
     if hjob:

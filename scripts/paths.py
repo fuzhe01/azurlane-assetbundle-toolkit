@@ -166,6 +166,25 @@ ARCHIVE = archive_root()                 # 可能为 None，调用方必须判�
 ARCHIVE_OUT = os.path.join(ARCHIVE, 'Output') if ARCHIVE else None
 
 
+# 🔴 2026-11-07（§368）**调用外部 CLI 必须带 `creationflags=NO_WINDOW`**
+#    ## 事故（用户直接投诉）
+#    ```
+#    脚本用 `subprocess.run()` 调 vgmstream / ffmpeg 时没传 creationflags
+#    ⇒ Windows 给每个子进程**分配一个新的控制台窗口**，用完就关
+#    ⇒ 全量音频导出（2795 包 × 每包 1 次 vgmstream + 每 cue 1 次 ffmpeg）
+#      ⇒ **几万个窗口闪烁** ⇒ 用户无法忍受，重启了 DSH
+#    ```
+#    ## 判据
+#    ```
+#    凡是 `subprocess.run/Popen/call/check_output` 调**控制台程序**，一律传
+#      creationflags=NO_WINDOW
+#    ⇒ 否则用户看到的不是"后台任务"，是**满屏闪窗**
+#    ⇒ 这条对长跑批处理尤其致命：它会把用户逼到主动打断，任务永远跑不完
+#    ```
+#    ⚠️ 自查：`py -3 scripts/diag/check_subprocess_no_window.py`
+NO_WINDOW = 0x08000000 if os.name == 'nt' else 0     # CREATE_NO_WINDOW
+
+
 def report():
     return {'root': ROOT, 'ab_exists': os.path.isdir(AB), 'out_exists': os.path.isdir(OUT),
             'vgmstream': VGMSTREAM, 'ffmpeg': FFMPEG, 'chrome': CHROME,

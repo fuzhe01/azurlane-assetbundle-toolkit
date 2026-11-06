@@ -38,7 +38,7 @@ def same_inode(a, b):
 
 def git_dirty(rel):
     return subprocess.run(['git', 'diff', '--quiet', 'HEAD', '--', rel],
-                          cwd=ROOT, capture_output=True).returncode != 0
+                          cwd=ROOT, capture_output=True, creationflags=0x08000000).returncode != 0
 
 changed = drift = linked = skipped = unlinked = 0
 for f in FILES:

@@ -82,7 +82,7 @@ def try_ffmpeg_demux(input_path, output_dir, base_name):
 
     ok_video = False
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=60)
+        result = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=60, creationflags=0x08000000)
         if result.returncode == 0 and os.path.exists(video_out):
             print(f"  ffmpeg 成功: {video_out}")
             ok_video = True
@@ -124,7 +124,7 @@ def process_cpk_dir(cpk_dir, output_dir):
                 continue
             cmd = [CRIPAK, cpk_path, "all"]
             try:
-                subprocess.run(cmd, capture_output=True, timeout=60)
+                subprocess.run(cmd, capture_output=True, timeout=60, creationflags=0x08000000)
             except Exception as e:
                 print(f"  CriPakTools 失败: {e}")
                 failed.append(cpk_name)

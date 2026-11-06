@@ -83,12 +83,15 @@ def main():
 
     os.makedirs(os.path.dirname(LOG), exist_ok=True)
     env = {k: v for k, v in os.environ.items() if k.upper() not in DROP_ENV}
+    # 🔴 §369：重定向默认按本地代码页写，非 ASCII print 会 UnicodeEncodeError
+    #    ⇒ 强制 UTF-8（技能 windows-long-running-batch-detach 的「编码硬约束」）
+    env['PYTHONIOENCODING'] = 'utf-8'
 
     flags = DETACHED | NEWGRP | BREAKAWAY
     lo = open(LOG, 'w', encoding='utf-8')
     le = open(ERR, 'w', encoding='utf-8')
     try:
-        p = subprocess.Popen([PY, SCRIPT] + tail, cwd=ROOT, env=env,
+        p = subprocess.Popen([PY, '-u', SCRIPT] + tail, cwd=ROOT, env=env,
                              creationflags=flags, stdout=lo, stderr=le,
                              close_fds=True)
         mode = 'breakaway'
@@ -97,7 +100,7 @@ def main():
         print(f'⚠️ breakaway 被父 job 拒绝（{e}）⇒ 降级为不带 breakaway')
         lo = open(LOG, 'w', encoding='utf-8')
         le = open(ERR, 'w', encoding='utf-8')
-        p = subprocess.Popen([PY, SCRIPT] + tail, cwd=ROOT, env=env,
+        p = subprocess.Popen([PY, '-u', SCRIPT] + tail, cwd=ROOT, env=env,
                              creationflags=DETACHED | NEWGRP, stdout=lo, stderr=le,
                              close_fds=True)
         mode = 'no-breakaway（DSH 重启会杀掉它）'

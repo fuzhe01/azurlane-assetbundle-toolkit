@@ -101,7 +101,7 @@ def run_spine():
         p = subprocess.run([PY, os.path.join(HERE, "extract_spine_v2.py")] + batch
                            + ["--bak", spine_bak],
                            capture_output=True, text=True, encoding="utf-8",
-                           errors="replace", env=_SUBPROC_ENV)
+                           errors="replace", env=_SUBPROC_ENV, creationflags=0x08000000)
         batch_failed = p.returncode != 0
         for ln in (p.stdout or "").splitlines():
             if ln.startswith("✗"):

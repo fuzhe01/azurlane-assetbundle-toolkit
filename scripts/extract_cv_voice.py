@@ -413,7 +413,10 @@ def decode_bank(acb, tmp):
     os.makedirs(out, exist_ok=True)
     shutil.copy2(acb, src)
     r = subprocess.run([VGMSTREAM, '-i', '-S', '0', '-o', os.path.join(out, '?n.wav'), src],
-                       capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=900)
+                       capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=900,
+                       # 🔴 2026-11-07（§368）**必须带 NO_WINDOW**：否则每个包弹一个控制台窗口
+                       #    全量 2795 包 × (1 vgmstream + N ffmpeg) ⇒ 几万次闪窗 ⇒ 用户被迫打断
+                       creationflags=P.NO_WINDOW)
     files = glob.glob(os.path.join(out, '*.wav'))
     if not files:
         raise RuntimeError('vgmstream 未解出流 (rc=%s) %s' % (r.returncode, (r.stderr or '')[:160]))
@@ -424,7 +427,9 @@ def to_ogg(wav, dst):
     os.makedirs(os.path.dirname(dst), exist_ok=True)
     r = subprocess.run([FFMPEG, '-hide_banner', '-loglevel', 'error', '-y', '-i', wav,
                         '-c:a', 'libopus', '-b:a', OPUS_BITRATE, dst],
-                       capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=300)
+                       capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=300,
+                       # 🔴 2026-11-07（§368）**必须带 NO_WINDOW**（同 vgmstream 那条）
+                       creationflags=P.NO_WINDOW)
     if not os.path.exists(dst) or os.path.getsize(dst) < 1024:
         raise RuntimeError('ffmpeg 转码失败 %s: %s' % (wav, (r.stderr or '')[:160]))
 

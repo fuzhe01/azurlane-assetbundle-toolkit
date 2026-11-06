@@ -29,7 +29,7 @@ def _git_dir():
     """用 git 自己问，别手拼 `.git`（子模块/worktree 里 `.git` 是个文件）。"""
     import subprocess
     p = subprocess.run(['git', 'rev-parse', '--git-dir'], cwd=ROOT,
-                       capture_output=True, text=True)
+                       capture_output=True, text=True, creationflags=0x08000000)
     if p.returncode != 0:
         raise RuntimeError((p.stderr or p.stdout).strip() or 'git rev-parse 失败')
     return os.path.abspath(os.path.join(ROOT, p.stdout.strip()))

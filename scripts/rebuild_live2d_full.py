@@ -22,7 +22,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 def run(cmd, logf, cwd=None):
     s = time.time()
     try:
-        p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, errors='replace')
+        p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, errors='replace', creationflags=0x08000000)
         out = (p.stdout or '') + (p.stderr or '')
     except Exception as e:
         out = f'启动失败: {e}'

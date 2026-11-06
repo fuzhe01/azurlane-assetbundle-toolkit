@@ -53,7 +53,7 @@ def convert_b_to_wav(input_path, output_path, temp_dir):
         result = subprocess.run(
             [VGMSTREAM_CLI, "-o", output_path, acb_path],
             capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=60
-        )
+        , creationflags=0x08000000)
         if result.returncode == 0 and os.path.exists(output_path):
             return True
         else:
@@ -61,7 +61,7 @@ def convert_b_to_wav(input_path, output_path, temp_dir):
             result2 = subprocess.run(
                 [FFMPEG, "-y", "-i", acb_path, "-acodec", "pcm_s16le", "-ar", "44100", output_path],
                 capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=60
-            )
+            , creationflags=0x08000000)
             if result2.returncode == 0 and os.path.exists(output_path):
                 return True
             return False

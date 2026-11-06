@@ -73,7 +73,7 @@ def run(args, timeout=300):
             encoding="utf-8",
             errors="replace",
             timeout=timeout,
-        )
+         creationflags=0x08000000)
         return proc.returncode, proc.stdout, proc.stderr
     except subprocess.TimeoutExpired:
         return -1, "", f"超时(>{timeout}s)"
@@ -101,7 +101,7 @@ def _candidate_ports():
                 [MUMU_MANAGER, "info", "-v", "all"],
                 capture_output=True, text=True,
                 encoding="utf-8", errors="replace", timeout=30,
-            )
+             creationflags=0x08000000)
             data = json.loads(proc.stdout)
             ports = {int(v["adb_port"])
                      for v in data.values()

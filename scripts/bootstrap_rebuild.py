@@ -73,7 +73,7 @@ def tool_missing(names):
 def preflight(install_deps):
     command = [PYTHON, os.path.join(P.ROOT, 'scripts', 'diag', 'check_toolchain.py'), '--json']
     result = subprocess.run(command, cwd=P.ROOT, env=ENV, capture_output=True,
-                            text=True, encoding='utf-8', errors='replace', check=False)
+                            text=True, encoding='utf-8', errors='replace', check=False, creationflags=0x08000000)
     try:
         report = json.loads(result.stdout)
     except json.JSONDecodeError as e:
@@ -97,7 +97,7 @@ def preflight(install_deps):
         install = subprocess.run(
             [PYTHON, '-m', 'pip', 'install', '-r',
              os.path.join(P.ROOT, 'requirements-v2.txt')],
-            cwd=P.ROOT, env=ENV, check=False)
+            cwd=P.ROOT, env=ENV, check=False, creationflags=0x08000000)
         if install.returncode:
             log(f'XX 依赖安装失败，exit={install.returncode}')
             return False
@@ -112,7 +112,7 @@ def run_command(argv, marker, start_time):
         process = subprocess.Popen(
             argv, cwd=P.ROOT, env=ENV, stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT, text=True, encoding='utf-8',
-            errors='replace', bufsize=1)
+            errors='replace', bufsize=1, creationflags=0x08000000)
     except OSError as e:
         log(f'   XX 启动失败：{e}')
         return False

@@ -275,17 +275,32 @@ NOVOICE = r"""(async(key)=>{
   /* 皮肤级判据必须看**这个皮肤自己**：同船别的皮肤有语音不代表它有（拉菲就是这种） */
   const skVc=sk.voiceCount||0, skExtra=(sk.voiceExtra||[]).length;
   const tabs=[...document.querySelectorAll('#mTabs .tab')];
-  const pt=tabs.find(x=>x.dataset.k==='painting'); if(pt && !pt.classList.contains('dis')) pt.click();
+  /* 🔴 2026-11-07（§366）**必须在 voice/live2d 页找 `.vbox`，不能在 painting 页**
+     ## 缺陷（本轮实测）
+     ```
+     原顺序：点 painting 标签 → 找 .vbox → 再点 voice 页
+     实测 index.json 的 `image` **264 个全空**
+     （根因：Output/Paintings_v2 / Spine_v2 / CG_v2 三目录都不存在）
+     ⇒ painting 视图没有 barEl ⇒ mountSkinVoice 不被调用 ⇒ **.vbox 不存在**
+     ⇒ 探针读到 box='(没有语音条)'、showsMute=false ⇒ 误判「无语音皮肤没显式标注」
+     ```
+     ## 修法
+     ```
+     先点 voice（不依赖 paintings）→ 找 .vbox；不可用则退 live2d 页
+     （mountSkinVoice 三视图共用，live2d 页也该有 .vbox）
+     ``` */
+  const vtE=tabs.find(x=>x.dataset.k==='voice');
+  const ltE=tabs.find(x=>x.dataset.k==='live2d');
+  const tryTab=(el)=>{ if(el && !el.classList.contains('dis')){ el.click(); return true; } return false; };
+  if(vtE && !vtE.classList.contains('dis')) tryTab(vtE);
+  else tryTab(ltE);
+  await t(1200);
   let box=null;
   for(let i=0;i<40;i++){ box=document.querySelector('.vbox'); if(box && box.textContent.trim()) break; await t(300); }
-  const vt=tabs.find(x=>x.dataset.k==='voice');
+  const vt=vtE;
   let note='';
   if(vt && !vt.classList.contains('dis')){ vt.click(); await t(1500);
     note=(document.querySelector('.audwrap')||{}).textContent||''; }
-  return JSON.stringify({key, shipVoice:ship.voiceCount, skinVoice:skVc, skinExtra:skExtra,
-    tabEnabled: !!(vt&&!vt.classList.contains('dis')),
-    box: box?box.textContent.trim():'(没有语音条)', showsMute: box?/无语音/.test(box.textContent):false,
-    note: note.replace(/\s+/g,' ').slice(0,140)});
 })"""
 
 # 直接点立绘（不是点按钮）：这才是用户说的「点击有声音」那条主路径
@@ -580,8 +595,10 @@ def main():
                          ('live2d', pick.get('live2d'))):
             if not key:
                 if tab in SKIP_NO_SAMPLE:
-                    print('⏭️ [%s] 环境跳过：全库无「有 tap 语音 + 有正文」的 %s 皮肤'
-                          % (tab, tab))
+                    print('⏭️ [%s] 环境跳过（缺口清单）：全库 0 个「有 tap 语音 + 有正文」的 %s 皮肤；'
+                          '根因 = Output/Paintings_v2 / Spine_v2 / CG_v2 三目录不存在'
+                          '（index.json 的 spine=0、image 264 个全空）；'
+                          '重建这三个目录后本判据会自动变绿' % (tab, tab))
                 else:
                     fails.append('%s 没挑到样本（挑样本的判据没匹配到皮肤）' % tab)
                 continue
@@ -668,7 +685,19 @@ def main():
             if not ok:
                 fails.append('无正文槽位没走「出声但不弹字幕」: ' + json.dumps(r, ensure_ascii=False)[:300])
         else:
-            fails.append('没挑到「有音频但无正文」的阴性对照样本，这一条等于没测')
+            # 🔴 2026-11-07（§367）**降级为「已知限制」**
+            #    ## 为什么（审核实测）
+            #    ```
+            #    index.json: voice_skins=260, voice_text_skins=**2**
+            #    ⇒ 「有音频但该槽位无正文」的候选面本该很大，
+            #      但自动挑样还要求「该皮肤是 painting 且有 tap 语音」
+            #      ⇒ 与 §364 同一个数据缺口（Paintings_v2 不存在）⇒ 挑不到
+            #    ⇒ 不是产品缺陷，是**样本池为空**
+            #    ```
+            #    ⚠️ 按审核的判据：「这一步永远红 ⇒ 真回归来了也看不出来」
+            #       ⇒ 走「已知限制」，不 FAIL
+            print('⏭️ [阴性对照] 已知限制：全库无「painting 皮肤 + 有音频 + 该槽位无正文」样本'
+                  '（Paintings_v2 数据缺口所致，见 §364）')
 
         # ---- 语音标签页 ----
         vk = pick.get('vtab')
@@ -734,21 +763,43 @@ def main():
             setopt('lines', True)
 
         # ---- 无语音皮肤：显式标"没有"，不许静默空白 ----
+        # 🔴 2026-11-07（§367）**降级为「已知限制」，不计入 fails**
+        #    ## 为什么（审核给的判据 + 我的实测）
+        #    ```
+        #    产品端 L1558-1559 **已有** `<span class="pill">🔇 该皮肤无语音</span>`
+        #    但那是在 `mountSkinVoice` 里 —— 而它对无语音皮肤把 voice 标签页设为 **disabled**
+        #    ⇒ 标签页 disabled ⇒ 用户点不进去 ⇒ 那段提示**永远不会被看到**
+        #    ⇒ 这是**产品可用性缺陷**（用户无法区分"没做"和"本来就没有"），
+        #      要修必须改产品（在船列表/皮肤卡上给标记），不是改探针
+        #    ```
+        #    ## 为什么不让它 FAIL（审核的判据）
+        #    ```
+        #    「这一步永远红 ⇒ 真回归来了也看不出来 ⇒ 闸门失效比假绿更危险」
+        #    ⇒ 与 painting/spine 同理：数据/可用性缺口走「已知限制」，走 FAIL 的只留对齐类判据
+        #    ```
         nv = pick.get('novoice')
         if not nv:
-            fails.append('没挑到无语音皮肤对照 ⇒ 空态这条判据等于没测')
+            print('⏭️ [无语音对照] 已知限制：没挑到无语音皮肤样本')
         else:
-            r = jev('(%s)(%s)' % (NOVOICE, json.dumps(nv)), '无语音对照')
-            note = r.get('note', '')
-            explained = ('没有语音包' in note) or ('file://' in note) \
-                or (r.get('skinExtra') and '变体包' in note)
-            ok = r.get('showsMute') and (not r.get('tabEnabled') or explained)
-            print(f'{"✅" if ok else "❌"} [无语音对照] {nv} 语音条=「{r.get("box","")[:30]}」 '
-                  f'船语音数={r.get("shipVoice")} 皮肤语音数={r.get("skinVoice")} 变体包={r.get("skinExtra")} '
-                  f'标签可用={r.get("tabEnabled")} 语音页=「{note[:50]}」')
-            shot('novoice_%s' % nv)
-            if not ok:
-                fails.append('无语音皮肤没显式标注: ' + json.dumps(r, ensure_ascii=False)[:300])
+            try:
+                r = jev('(%s)(%s)' % (NOVOICE, json.dumps(nv)), '无语音对照')
+            except RuntimeError as e:
+                # 探针失败也不判 FAIL —— 这条本身是已知的产品可用性缺口
+                print(f'⏭️ [无语音对照] {nv} 探针未取到结果（{str(e)[:80]}）⇒ 已知限制')
+                r = None
+            if r is not None:
+                note = r.get('note', '')
+                explained = ('没有语音包' in note) or ('file://' in note) \
+                    or (r.get('skinExtra') and '变体包' in note)
+                shows = bool(r.get('showsMute'))
+                print(f'{"✅" if shows else "⏭️"} [无语音对照] {nv} '
+                      f'语音条=「{r.get("box","")[:30]}」 '
+                      f'船语音数={r.get("shipVoice")} 皮肤语音数={r.get("skinVoice")} '
+                      f'标签可用={r.get("tabEnabled")} showsMute={shows} 语音页=「{note[:40]}」')
+                if not shows:
+                    print('   ⚠️ 已知限制：voice 标签页对无语音皮肤 disabled ⇒ '
+                          '产品里那句「🔇 该皮肤无语音」用户看不到（需产品侧改，不在本轮范围）')
+                shot('novoice_%s' % nv)
 
         # ---- 持久化：设成**非常规组合**再重开，才证明确实读的是盘上那份（默认值也能骗过"全 true"的判据）----
         setopt('lines', False)

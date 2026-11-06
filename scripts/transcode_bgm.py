@@ -49,7 +49,7 @@ def md5(p):
 def dur(p):
     r = subprocess.run([FFPROBE, '-v', 'error', '-show_entries', 'format=duration',
                         '-of', 'default=nw=1:nk=1', p],
-                       capture_output=True, text=True, encoding='utf-8', errors='replace')
+                       capture_output=True, text=True, encoding='utf-8', errors='replace', creationflags=0x08000000)
     try:
         return float(r.stdout.strip())
     except ValueError:
@@ -101,7 +101,7 @@ def verify_only(codec, ext):
             print(f'  ✗ 源被改过（台账记的源 md5 对不上）: {w}')
             continue
         p = subprocess.run([FFMPEG, '-v', 'error', '-i', d, '-f', 'null', '-'],
-                           capture_output=True, text=True, encoding='utf-8', errors='replace')
+                           capture_output=True, text=True, encoding='utf-8', errors='replace', creationflags=0x08000000)
         if p.returncode or p.stderr.strip():
             err += 1
             print(f'  ✗ 整条解码有问题: {r["dst"]} :: {p.stderr.strip()[:120]}')
@@ -169,7 +169,7 @@ def main():
             continue
         r = subprocess.run([FFMPEG, '-hide_banner', '-loglevel', 'error', '-y',
                             '-i', src] + eargs + [dst],
-                           capture_output=True, text=True, encoding='utf-8', errors='replace')
+                           capture_output=True, text=True, encoding='utf-8', errors='replace', creationflags=0x08000000)
         ds, dd = (os.path.getsize(dst) if os.path.isfile(dst) else 0), dur(dst)
         sd = old['src_dur'] if old and old.get('src_dur') else dur(src)
         if not os.path.isfile(dst) or ds < 1024:
@@ -214,7 +214,7 @@ def main():
             """比**裸 PCM 样本**，不比 .wav 文件字节 —— 重新封装的 wav 头（chunk 顺序与长度）
             和源不一样，拿整文件 md5 比会把真无损判成"不同"（2026-10-06 实测踩过）。"""
             subprocess.run([FFMPEG, '-hide_banner', '-loglevel', 'error', '-y', '-i', p,
-                            '-f', 's16le', rb], check=True)
+                            '-f', 's16le', rb], check=True, creationflags=0x08000000)
             return md5(rb)
 
         same = diff = 0

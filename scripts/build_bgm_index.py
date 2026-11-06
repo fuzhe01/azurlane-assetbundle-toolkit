@@ -228,7 +228,7 @@ def main():
             ff = P.tool('AL_FFMPEG', 'ffmpeg')
             r = subprocess.run([ff.replace('ffmpeg', 'ffprobe'), '-v', 'error', '-show_entries',
                                 'format=duration', '-of', 'default=nw=1:nk=1', p],
-                               capture_output=True, text=True, encoding='utf-8', errors='replace')
+                               capture_output=True, text=True, encoding='utf-8', errors='replace', creationflags=0x08000000)
             try:
                 dur = round(float(r.stdout.strip()), 2)
             except ValueError:

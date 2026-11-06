@@ -771,7 +771,7 @@ os.makedirs(GAL, exist_ok=True)
 if os.path.abspath(GAL) == os.path.abspath(os.path.join(OUT, 'gallery_v2')):
     import subprocess
     _chain_script = os.path.join(ROOT, 'scripts', 'build_motion_chain_map.py')
-    _rc = subprocess.call([sys.executable, _chain_script, '--write'])
+    _rc = subprocess.call([sys.executable, _chain_script, '--write'], creationflags=0x08000000)
     if _rc != 0:
         raise SystemExit('build_motion_chain_map.py 失败（rc=%d）—— 动作回落表未更新，拒绝写 index' % _rc)
 
