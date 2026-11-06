@@ -7510,6 +7510,71 @@ async function renderLive2D(s, sk){
                   本页每参数独立裁决 ⇒ 只跳过这一个 ⇒ 单参数场景等价、多参数更细。
                ⚠️ 递减用 `performance.now()`（`_delayGate` 内部判），暂停时不推进。 */
             if(_delayGate(pid)) continue;
+            /* ═══ 🔴 2026-11-06（§306）补真源的**「值达目标就不写」门** ═══
+
+               ## 真源（`live2ddrag.lua:820-830`，逐字）
+               ```lua
+               if slot0._parameterUpdateFlag and slot0.parameterValue ~= slot0.parameterTargetValue then
+                   if math.abs(parameterValue - parameterTargetValue) < 0.05 then
+                       slot0:setParameterValue(slot0.parameterTargetValue)   -- 到达 ⇒ 写一次
+                   elseif parameterSmoothTime > 0 then
+                       slot0:setParameterValue(CustomSmoothValue(...), slot4) -- 平滑推进
+                   else
+                       slot0:setParameterValue(slot0.parameterTargetValue, 0)
+                   end
+               end
+               -- ★ parameterValue == parameterTargetValue 时**整段不执行** ⇒ 一个字都不写
+               ```
+               ## 本页原来缺这道门（实测后果，`diag_write_hgap2.py`）
+               ```
+               连采 12 帧：
+                 播 idle9：累计裁决 156 次，**多余写 144（92.3%）**
+                 12 个参数**每帧都被多余写**（= 钉死）：
+                   Stock2 / Cloth1-3 / BondEyes / BondMouth / ChestMoney / NeckMoney
+                   ShowStar / L2dPlusShowStar / ShoseOff(prio=10)、ButtHeart1(prio=30)
+               ```
+               **为什么多余写有害**（不是"无害的重复"）：
+               ```
+               ① motion 曲线算出的值被我们在**同帧稍后**覆盖 ⇒ 曲线当帧贡献被抵消
+               ② `saveParameters()` 快照被写成我们的值 ⇒ `loadParameters()` 复原它
+                  ⇒ 下一帧曲线再算，又被抵消 ⇒ **曲线永远推不动**
+               ⇒ 这就是「动作里该动的件不动 / 参数被固定」的**机制级根因**。
+               ```
+               ## 这道门在本页的**正确形态**（比真源多一个例外，理由见下）
+               ```
+               若 (写入值 == core 当前值) 且 (该参数**不被当前动作曲线驱动**) ⇒ 跳过
+               否则 ⇒ 照写
+               ```
+               ⚠️ **为什么必须加「曲线驱动」例外**：
+                  真源的 `parameterValue` 是**对象自己追踪的值**，曲线拉走它之后
+                  `parameterValue ~= target` 自动成立 ⇒ 真源天然会继续写。
+                  本页的 `core.getParameterValueByIndex` 读的是**曲线刚写过的值**，
+                  若只判「值相同就跳」⇒ 曲线把值拉到目标后我们再也不会写，
+                  `paramExec` 的意图（如 `P_STATE` 目标）就**永远不生效**。
+               ⚠️ 曲线表缺失（`__l2CommitCurveSet` 为 null）⇒ **退回旧行为（照写）**，
+                  不能因为表缺失就大面积「点了没反应」。
+               ⚠️ 跳过必须**留痕计数**（`__l2SkipRedundant`），否则这道门自己会变成静默行为
+                  —— 这正是本项目 §295/§303 反复踩的「静默不执行」形态。 */
+            try{
+              const _want0=c.val;
+              let _cur0=null;
+              try{
+                const _ix0=(core.getParameterIndex? core.getParameterIndex(pid) : -1);
+                if(_ix0>=0) _cur0=+core.getParameterValueByIndex(_ix0);
+              }catch(e){ _cur0=null; }
+              if(_cur0!==null && isFinite(_cur0) && isFinite(_want0)
+                 && Math.abs(_want0-_cur0)<1e-6){
+                let _curveDriven=false;
+                try{
+                  const _cs=window.__l2CommitCurveSet;
+                  if(_cs && _cs.has) _curveDriven=_cs.has(String(pid));
+                }catch(e){}
+                if(!_curveDriven){
+                  try{ window.__l2SkipRedundant=(window.__l2SkipRedundant||0)+1; }catch(e){}
+                  continue;                       /* ★ 真源「已到达」的等价 */
+                }
+              }
+            }catch(e){}
             /* 每帧推进：Override（真源 `setParameterValue(target)` 的等价物） */
             let v=c.val;
             if(c.blend===BLEND_ADDITIVE || c.blend===BLEND_MULTIPLY){
@@ -8650,6 +8715,24 @@ async function renderLive2D(s, sk){
         try{ window.__l2RelErr=(window.__l2RelErr||[])
           .concat([String(e&&e.stack||e).slice(0,200)]).slice(-3); }catch(e2){}
       }
+      /* 🔴 2026-11-06（§306）**在 commit 之前设置当前动作的曲线集**
+         供 `paramExec.commit` 里那道「值达目标就不写」门判断「该参数是否被曲线驱动」。
+         ## 为什么必须在这里设
+         ```
+         commit 的门需要知道「这个参数这一帧被曲线管着吗」：
+           被管着 ⇒ 照写（让 paramExec 的意图能压过曲线）
+           不管着 ⇒ 值已相同就跳过（真源「已到达」语义）
+         而「当前在播哪个组」只有 `stateApply`（本函数）知道 ⇒ 必须在这里算好。
+         ```
+         ⚠️ **曲线表缺失 ⇒ 设 null**（commit 里会退回「全照写」的旧行为，
+            不能因为表缺失就让所有参数都不写 —— 那会大面积「点了没反应」）。
+         ⚠️ 用 `_curveSetOf(当前组)`，它读离线曲线表 `window.__MOTION_CURVES[sk.key][group]`
+            （由 `build_motion_curve_sets.py` 产出，已入库）。 */
+      try{
+        const _cgForCurve=String((mm.state&&mm.state.currentGroup)||'');
+        window.__l2CommitCurveSet=(_cgForCurve && typeof _curveSetOf==='function')
+          ? _curveSetOf(_cgForCurve) : null;
+      }catch(e){ try{ window.__l2CommitCurveSet=null; }catch(_){} }
       paramExec.commit(core);
       /* ★ 窗口内采样：commit 之后、model.update() 之前（外部读不到这个值，
          因为帧末 loadParameters() 会复原 —— 见 §228/§235 记录的同类陷阱）。 */
@@ -10445,69 +10528,27 @@ async function renderLive2D(s, sk){
            而画廊 `localHit` 命中任意 hitArea 都算命中 ⇒ 若把「命中 TouchDrag* 区」
            也当空白播 main_N，会改变已验收的 touch_drag 行为。**先不做。**
          · 真源前置门 `not ignoreReact`（`mainlive2dpainting.lua:217`）⇒ 暂停态跳过。 */
-      const mainIdleGroups=()=>{
-        try{
-          const out=[];
-          for(const gg of groups){
-            const m=/^main_(\d+)$/.exec(String(gg));
-            if(m) out.push([gg,parseInt(m[1],10)]);
-          }
-          if(!out.length) return [];
-          /* 台词正文上限：`wordsOf(sk.key)` 返回该皮肤的台词表（键含 `main_1` 与 `main1` 两种写法）*/
-          const w=(typeof wordsOf==='function')? (wordsOf(sk.key)||{}) : {};
-          const cap=out.reduce((mx,it)=>
-            (((w[it[0]]||w['main'+it[1]]))? Math.max(mx,it[1]) : mx), 0);
-          return out.filter(it=> !cap || it[1]<=cap).map(it=>it[0]);
-        }catch(e){ return []; }
-      };
       if(!g){
-        /* 纯空白点击（`isClick` 且没有任何区名）⇒ 真源 else 分支 */
-        if(!name){
-          try{
-            if(window.__l2Paused) return;
-          }catch(e){}
-          /* ═══ 🔴 2026-11-06 修用户报的第 4 条：**非 idle 动作期间点空白不该播 main_N** ═══
-             ## 现象
-             「非 idle 动作的空白区域也会触发 main_1/2/3，应该只有 idle 的空白区域才能触发」
-             ## 真源（`live2dpainting.lua:240`）
-             ```lua
-             if not slot0.isPlaying or slot2 then     -- ★ 只有「没在播」才允许切
-             ```
-             而 `changeActionIdle`（`:1016-1020`）显式传 `slot2 = true` 才强制切：
-             ```lua
-             changeActionIdle(): uv1(slot0, "idle", true)   -- ★ 第三参 = 强制
-             ```
-             **⇒ 播 main_N 只允许在 idle 态；离开 idle 要靠 force 那道门。**
-             ## 本页原来缺什么
-             `if(!name){ … play(随机 main_N) }` **无条件播**
-             ⇒ 播 `touch_idle11` 期间点空白也会被 `main_N` 打断。
-             ## 修法（与真源同一判据）
-             只有「当前组 ∈ 待机组」才允许空白播 main_N。
-             ⚠️ **不用 `mm.state.isPlaying`**：真源 `isPlaying` = 「非待机组正在播」，
-                而本页 `mm.state.isPlaying` 在 idle 循环里恒 true
-                ⇒ 「当前组 ∈ idleSet」才是与真源同义的判据。
-             ⚠️ `login` 例外：它是开场动作，真源里属 idle 家族（播完自动回 idle）。 */
-          let _curForBlank='';
-          try{ _curForBlank=String((mm.state&&mm.state.currentGroup)||''); }catch(e){}
-          const _isIdleNow=(_curForBlank==='' || idleSet.has(_curForBlank)
-                            || _curForBlank==='login');
-          if(!_isIdleNow){
-            try{
-              const pill=document.getElementById('l2Hit');
-              if(pill) pill.textContent='空白（'+_curForBlank+' 播放中 → 不切 main_N）';
-            }catch(e){}
-            return;
-          }
-          const cand=mainIdleGroups();
-          if(cand.length){
-            const h=cand[Math.floor(Math.random()*cand.length)];
-            if(play(h)){
-              sel.value=h;
-              const pill=document.getElementById('l2Hit');
-              if(pill) pill.textContent='空白 → '+h;
-            }
-          }
-        }
+        /* 纯空白点击（`isClick` 且没有任何区名）⇒ **什么都不播**
+           ═══ 🔴 2026-11-06（§305）**按用户要求删除「空白播 main_N」机制** ═══
+             用户原话：「删掉『空白播 main_N』的机制。」
+           ## 删掉了什么
+           ```
+           const mainIdleGroups=()=>{ … }            ← 候选计算（main_1..N + 台次上限）
+           if(!name){ … play(随机 main_N) }          ← 空白点击随机播 main_N
+           ```
+           ## 为什么删（而不只是加前置门）
+           ```
+           我上一版试过「只在 idle 态才放行」，用户实测仍报「非 idle 空白也触发」；
+           再收紧到「只认 idle 组名」后 idle2 修好了，但仍要维护一条**判断链**
+           ⇒ 用户直接给了更简单的指令：删掉。
+           ⇒ 删掉后：**空白点击什么都不做**，main_N 只能从判定区（真源的 TouchIdle）触发。
+           ```
+           ## 与真源的关系
+           真源确有「容器点击的 else 分支」这条通道（`mainlive2dpainting.lua:16-19`），
+           但那是**游戏整页容器**的行为；画廊只有一个模型画布，
+           把「画布内空白」当容器空白属于**过度类比**。
+           ⇒ 删掉它不影响任何真源机制：判定区触发链路一字未动。 */ 
         return;
       }
       /* 拖动（位移 ≥6px）与点击走同一条播放入口；`isDrag` 只用来区分文案，

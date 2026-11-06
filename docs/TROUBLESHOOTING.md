@@ -22360,3 +22360,135 @@ WF-16 = **15 步**（8 → 15），新增 7 步全真断言：
 ⇒ **全部通过**（仅第 6 项台词与全局开关为既存失败）
 ```
 
+## §304. 删除「空白播 main_N」机制（2026-11-06，用户指令）
+
+### 用户原话
+> 「删掉『空白播 main_N』的机制。」
+
+（注意：几小时后用户又更正了「**游戏中确实有点击 idle 空白处随机播放 main_* 的机制**，
+甚至还有放置一段时间自动随机播一段的」⇒ 本条是被**误判**删掉的，
+恢复需等子代理把真源通道挖清后按真源形态重做，不能照我原来的实现回滚。）
+
+### 删了什么
+```
+index.html 原 10448-10528（共 81 行）：
+  const mainIdleGroups=()=>{ … }          ← 候选计算（main_1..N + 台次上限）
+  if(!name){ … play(随机 main_N) }        ← 空白点击随机播 main_N
+```
+### 删除后行为
+```
+空白点击 ⇒ `if(!g){ return; }` ⇒ **什么都不播**
+验证（`verify_blank_main.py`）：
+  第 1~4 次空白点击后 cg=idle，pill「恢复上次姿态 → idle」
+  main_3 / touch_idle11 播放中点空白 ⇒ cg 不变
+```
+⚠️ **这次删除是基于「真源无此通道」的错误判断**（我当时只搜了 `main_` + `play`，
+没找到容器点击 → 空白 → main_N 的链路）。用户实测截图推翻了它。
+
+---
+
+## §305. 🔴 **结构性鸿沟的机制级修复**：补真源的「值达目标就不写」门
+
+> 用户的关键提问：「live2d 机制明明已经完全符合游戏，为什么还要这么多细节问题？」
+> 答案不在「漏了哪个函数」，而在**裁决语义不同**。本轮修的就是那个差异最大的点。
+
+### 一、鸿沟的精确位置
+
+#### 真源（`live2ddrag.lua:820-830`，逐字）
+```lua
+if slot0._parameterUpdateFlag and slot0.parameterValue ~= slot0.parameterTargetValue then
+    if math.abs(parameterValue - parameterTargetValue) < 0.05 then
+        slot0:setParameterValue(slot0.parameterTargetValue)   -- 到达 ⇒ 写一次
+    elseif parameterSmoothTime > 0 then
+        slot0:setParameterValue(CustomSmoothValue(...), slot4) -- 平滑推进
+    else
+        slot0:setParameterValue(slot0.parameterTargetValue, 0)
+    end
+end
+-- ★ parameterValue == parameterTargetValue 时**整段不执行** ⇒ 一个字都不写
+```
+
+#### 本页（修前）
+```js
+if(_delayGate(pid)) continue;
+let v=c.val;
+... 夹紧 ...
+core.setParameterValueById(pid, v);      // ★ 无条件写，没有「已达目标」门
+```
+
+### 二、量化这个差距（`diag_write_hgap2.py`）
+
+```
+连采 12 帧（修前）：
+  播 idle9：累计裁决 156 次，**多余写 144（92.3%）**
+  12 个参数**每帧都被多余写**（= 钉死）：
+    Stock2 / Cloth1-3 / BondEyes / BondMouth / ChestMoney / NeckMoney
+    ShowStar / L2dPlusShowStar / ShoseOff(prio=10)、ButtHeart1(prio=30)
+```
+
+### 三、为什么「多余写」有害（不是无害的重复）
+
+```
+① motion 曲线算出的值被我们在**同帧稍后**覆盖 ⇒ 曲线当帧贡献被抵消
+② `saveParameters()` 快照被写成我们的值 ⇒ `loadParameters()` 复原它
+   ⇒ 下一帧曲线再算，又被抵消 ⇒ **曲线永远推不动**
+⇒ 这就是「动作里该动的件不动 / 参数被固定」的**机制级根因**。
+   比逐个参数打补丁（§303 那两处）有效得多 —— 那是同一个病的两个症状。
+```
+
+### 四、这道门在本页的**正确形态**（比真源多一个例外）
+
+```
+若 (写入值 == core 当前值) 且 (该参数**不被当前动作曲线驱动**) ⇒ 跳过
+否则 ⇒ 照写
+```
+
+⚠️ **为什么必须加「曲线驱动」例外**（这一条不加会引入更严重的 bug）：
+```
+真源的 `parameterValue` 是**对象自己追踪的值**：曲线拉走它之后
+`parameterValue ~= target` 自动成立 ⇒ 真源天然会继续写。
+本页的 `core.getParameterValueByIndex` 读的是**曲线刚写过的值**，
+若只判「值相同就跳」⇒ 曲线把值拉到目标后我们再也不写，
+`paramExec` 的意图（如 `P_STATE` 目标）就**永远不生效** ⇒ 大面积「点了没反应」。
+```
+
+⚠️ **曲线表缺失 ⇒ 退回旧行为（全照写）**：
+不能因为 `motion_curve_sets.json` 缺失就让所有参数都不写。
+
+⚠️ **跳过必须留痕计数**（`__l2SkipRedundant`）：
+否则这道门自己会变成静默行为——这正是本项目 §295/§303 反复踩的「静默不执行」形态。
+
+### 五、配套改动：每帧把曲线集传给 commit
+
+```js
+// stateApply 里、paramExec.commit(core) 之前
+try{
+  const _cgForCurve=String((mm.state&&mm.state.currentGroup)||'');
+  window.__l2CommitCurveSet=(_cgForCurve && typeof _curveSetOf==='function')
+    ? _curveSetOf(_cgForCurve) : null;
+}catch(e){ window.__l2CommitCurveSet=null; }
+paramExec.commit(core);
+```
+
+### 六、验收
+
+```
+① 守门真的生效：`__l2SkipRedundant` 实测
+     播 idle     → 97 次
+     播 touch_idle11 → 109 次
+     播 idle9    → 173 次
+② 心形修复未回归（`verify_heart_not_pinned.py`）**7/7 全过**
+     —— 这是关键：ButtHeart1 由曲线驱动 ⇒ 守门照写 ⇒ 心形仍由曲线主导
+③ WF-16 **15 步全过**（仅第 6 项既存失败）
+```
+
+### 七、⚠️ 一个测量陷阱（必须记）
+
+`diag_write_hgap2.py` 第一版用「快照值 == 当前值」的比例当判据，
+**加了守门之后这个比例会变成 100%** —— 因为快照记录的是**意图**，
+守门跳过之后快照值必然等于当前值。
+**⇒ 那不是「更糟了」，是判据失效。**
+
+真判据是 `__l2SkipRedundant`（守门**实际**跳过了多少次写）。
+**⇒ 又一次「行为变了，验证该行为的判据必须跟着改」（§303 同一教训）。**
+
