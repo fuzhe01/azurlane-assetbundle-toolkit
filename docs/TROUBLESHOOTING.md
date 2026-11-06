@@ -7640,3 +7640,79 @@ export_costume_params.py 读两份中间产物：
    `export_costume_params.py`），改错文件会白干一整轮，而且很容易把
    "产物规模变化"误当成自己的改动效果。**
 
+## §423. ✅ 正确管线的关键词闸已修（样本验证通过），但全量重建需 ~13 小时（2026-11-07）
+
+### 一、修的是**正确的文件**（`scan_costume_by_range.py`）
+
+```
+它的 docstring 自己就写着：
+  「旧判据『它在不同动作间被锁成不同档位』对这些参数**失效** ——
+    Cloth1-3 / Stock1/2 / ShoseOff / Paramring 在全部 45 个动作里恒为 0.0，
+    值集合只有 {0.0}，于是被 l2d_costume_export.py 的 `len(set(vals))>=2` 过滤掉。
+    但它们的**值域** min..max 是 0..1（或 -1..1），说明可调空间是存在的。」
+⇒ **它就是用来取代 `l2d_costume_export.py` 的**（§421-§422 改错文件那件事的反面）
+
+它的三道判据：
+  A. 值域 max-min > 0.5        ⇒ 可调
+  B. 名称语义命中（KW 表）      ⇒ 收
+  C. 局部性验证（§139）         ⇒ 面小且集中才算开关
+```
+
+### 二、缺陷与修法（第四道同类闸：关键词表）
+
+```
+scan_costume_by_range.py L166-168:
+    labels = [zh for kw, zh in KW if kw in low]
+    if not labels:
+        continue
+⇒ `touch_drag7` 不匹配任何 KW 关键词（表里只有 cloth/stock/shoe/ring/glass/hat/
+   eye/hair/skirt/dress/bra/pan/glove/sock/nek/neck/earring）
+⇒ **被跳过** ⇒ 实测 aerbien_3 只产出 **9** 个候选，全是 ParamEye*
+
+修法（S423）：真源 `action_trigger.circle==true && type==2` 的参数**绕过关键词闸**，
+             并给一个兜底 label「circle 开关」
+```
+
+### 三、样本验收（决定性）
+
+```
+修前：aerbien_3 参数 759  换装候选 **9**   （全是 ParamEyeGaoguang*/ParamEyeLSmile）
+修后：aerbien_3 参数 759  换装候选 **29**  （含 Param26 / touch_drag1 / touch_drag7 / …）
+
+touch_drag7 条目：{id:'touch_drag7', label:'circle 开关', kind:'slider',
+                  lo:0, hi:10, def:0, now:0}
+⇒ **真源它的确是个开关（circle target=10）**，且值域 0..10 确实可调
+```
+
+### 四、⚠️ 但全量重建的时间成本超出一轮会话
+
+```
+scan_costume_by_range.py 每模型约 **3 分钟**（要起浏览器、逐参数取 min/max）
+264 个模型 ⇒ **约 13 小时**
+实测：跑了 180 秒只完成 **1** 个模型
+
+⇒ 本轮**无法完成全量重建**，已主动停止（不留孤儿进程，Chrome 残留已清零）
+⇒ 产物仍是**原表**（83 模型 / 420 条），**未引入任何回归**
+```
+
+### 五、⇒ 已修好 vs 待做（诚实分项）
+
+```
+✅ scan_costume_by_range.py 的关键词闸已修，样本 9→29 验证通过
+✅ map_param_to_drawables.py 可用（样本跑通，输出"参数 → N 个 drawable"）
+✅ 完整管线三段都已定位：scan_costume_by_range → map_param_to_drawables → export_costume_params
+❌ 全量 scan 未跑（约 13 小时，需脱离宿主的长跑）
+❌ export_costume_params.py 的真源 circle 豁免**还没加**（它是 C 判据之后的那道闸）
+❌ 全量导出与超集检查未做
+```
+
+### 六、下一步（可执行）
+
+```
+① 在 `export_costume_params.py` 加真源 circle 豁免（与 scan 同款判据）
+   —— 这样即使 scan 因 C 判据（局部性）把它过滤，导出阶段仍能兜底
+② 用**长跑脱离宿主**方式跑全量 scan + map（约 13 小时，分段续跑）
+③ 导出后跑 `verify_costume_superset.py` 确认 new ⊇ old（83 模型 / 420 条一个不丢）
+④ 确认后才换入产物
+```
+

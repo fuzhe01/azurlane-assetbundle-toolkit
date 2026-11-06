@@ -47,6 +47,31 @@ KW = [
     ('bra', '内衣'), ('pan', '内裤'), ('glove', '手套'), ('sock', '袜子'),
     ('nek', '项圈'), ('neck', '项圈'), ('earring', '耳环'),
 ]
+# S423 upstream truth: declares which params are genuine circle switches.
+# These must bypass the keyword-table gate (generic ids like touch_drag7 match
+# no keyword, yet they are real clickable switches).
+def _load_circle_params():
+    p = os.path.join(ROOT, "inputs", "azdata", "ship_l2d.json")
+    out = set()
+    if not os.path.isfile(p):
+        return out
+    raw = json.load(open(p, encoding="utf-8"))
+    for _k, v in raw.items():
+        if not isinstance(v, dict):
+            continue
+        at = v.get("action_trigger")
+        if not isinstance(at, dict) or not at.get("circle"):
+            continue
+        if int(at.get("type") or 0) != 2:
+            continue
+        pid = str(v.get("parameter") or "")
+        if pid and pid != "empty":
+            out.add(pid)
+    return out
+
+
+CIRCLE_PARAMS = _load_circle_params()
+
 # 明确排除：动作/视线/呼吸逐帧驱动
 EXCLUDE = ('eyeball', 'eyeopen', 'eyelopen', 'eyeropen', 'breath', 'angle',
            'bodyangle', 'cheek', 'brow', 'mouthform', 'eyeform')
@@ -164,8 +189,16 @@ def main():
                 if span <= 0.5:
                     continue
                 labels = [zh for kw, zh in KW if kw in low]
-                if not labels:
+                # S423 truth-declared circle switches bypass the keyword gate:
+                # their ids are generic and match no keyword, but they ARE switches.
+                # Verified: aerbien_3/touch_drag7 (span=10, truth circle target=10)
+                # was dropped here, so costume_params.json never got it and
+                # __l2CostumeById later answered NO_ITEM.
+                _is_circle = nm in CIRCLE_PARAMS
+                if not labels and not _is_circle:
                     continue
+                if _is_circle and not labels:
+                    labels = ["circle 开关"]
                 kind = 'switch' if span <= 1.0001 else 'slider'
                 cands[nm] = {'id': nm, 'label': '/'.join(sorted(set(labels))),
                              'kind': kind, 'lo': v['lo'], 'hi': v['hi'],
