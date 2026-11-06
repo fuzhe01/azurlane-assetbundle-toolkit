@@ -6442,3 +6442,453 @@ window.__WHY = [];
 
 **⇒ 第 6 步从「会话开始一直红」到全绿，是目标 D5 的关键里程碑。**
 
+## §383. ✅ 目标五阶段逐项核实（可复核证据，2026-11-07）
+
+### 一、为什么必须核实
+
+```
+目标原文列了 5 个阶段 + 多项子任务
+⇒ 「记得做过」≠「已完成」
+⇒ 判据：每项都要给出可复核的文件/命令/数据
+```
+
+### 二、核实结果（`scripts/diag/check_goal_stages.py` 产出）
+
+| 阶段 | 状态 | 证据 |
+|---|---|---|
+| 阶段0 环境清障 | ✅ | deploy_gallery.py 存在；docs/archive 归档；scripts/diag/_archive；TROUBLESHOOTING 6445 行 |
+| 阶段0.5 il2cpp 符号面 | ✅（本轮补完） | 4 个自测锚点全命中；产物 `docs/spec/il2cpp_symbols.txt` **2.07 MB** |
+| 阶段1 修 push 模型 | ✅ | 1.1 落点 afterMotionUpdate / 1.2 vendor saveParameters / 1.3 MODE_TO_BLEND / 1.4 §346 三分门 / 1.5 curve_nature |
+| 阶段2 封 core | ✅ | 单一写入点实测 **distinct callers=1 / commit=100%**（§333） |
+| 阶段3 三处硬编码 | ✅ **全部完成** | ① CONST_SKIP_PARAMS 已移除 ② COSTUME_FOLLOW 空对象 ③ ACTION_STATE_PARAMS → `load_true_state_params` 真源规则 |
+| 阶段4 规格表+裁判 | ✅ | build/eval 脚本齐；spec 70 条；**通过率 70/70 = 100%** |
+| 阶段5 浏览收尾 | ✅（评估后不做） | 三项实测无症状；唯一真问题（首页 11.2MB）**已修 -98.6%** |
+
+---
+
+## §384. 🔴 `Live2dDrag` 不在 C# 层 —— 它在 **Lua 层**（决定性证据，2026-11-07）
+
+### 一、仪器自测失败引出的真相
+
+```
+`extract_il2cpp_symbols.py` 自测失败：
+  ✅ Live2dChar         （C# 有）
+  ✅ SetParameterValue  （C# 有）
+  ❌ Live2dDrag         （C# **没有**）
+  ❌ parameterTargetValue（C# **没有**）
+```
+
+### 二、字节级验证（**不经任何解析器**，排除「解析器漏读」）
+
+```
+名字                      metadata 出现次数   lua 出现次数
+Live2dChar                      **9**              1
+SetParameterValue              有                 —
+**Live2dDrag**                 **0**              **1**
+**parameterTargetValue**       **0**              有
+CubismParameterStore           有                 —
+RefreshParameterStore          有                 —
+```
+
+**⇒ 关键判据：`Live2dChar` 有 9 次而 `Live2dDrag` 有 0 次 ⇒ 解析器没错，
+   是**这两个名字真不在 C# 层**。**
+
+### 三、C# 层的 Live2D 符号全集（61 个含 ive2d/L2D 的标识符里取样）
+
+```
+Live2dChar          ← 我们移植过的类（C# 层有）
+Live2dCharWrap      ← ToLua 生成的包装（`Assets/Libraries/ToLua/Source/Generate/`）
+CustomLive2dExtension
+Live2D_Cubism_Core_CubismModelWrap
+Live2D_Cubism_Core_CubismParameterWrap
+Live2D_Cubism_Framework_CubismParameterBl(endMode)
+Live2D_Cubism_Framework_Physics_CubismPhy(sics)
+Live2D_Cubism_Framework_Raycasting_Cubism…
+Live2DUpdateMgr_24 / L2DGroupName / GlobalMaskTextureLive2D
+```
+
+**⇒ C# 层只有「Cubism 官方 API 的包装 + Live2dChar 这个宿主类」，
+   没有 `Live2dDrag`（拖动/参数状态机那个类）。**
+
+### 四、结论（**这是阶段0.5 的核心产出**）
+
+```
+① 参数控制逻辑**在 Lua 层**（`live2ddrag.lua`），不在 C#
+   ⇒ 佐证：`Live2dDrag` / `parameterTargetValue` 只在 Lua 出现
+② C# 层提供的是**Cubism 官方 API 包装**（`CubismParameterStore` / `RefreshParameterStore`
+   / `SetParameterValue` 都在 ⇒ 这些是 Cubism 自带的，不是游戏自写）
+③ ⇒ **「要找 C# 独有的参数名/参数机制」这条路是空的**
+   ⇒ 与 §348 的裁决一致（`ShoseOff`/`Param352`/`Stock1` 等参数名在 C# metadata **全部 0 次**）
+```
+
+**⇒ 判据（已进技能）：判断「某逻辑在哪一层」不要靠猜，
+   要用**字节级计数同时对照两层**（C# metadata + Lua 源码）。
+   一个锚点有、另一个锚点无 ⇒ 立刻揭示层归属，比读代码快一个数量级。**
+
+### 五、修法（自测锚点必须选对的层）
+
+```python
+# 原（错）：含 Lua 层的名字 ⇒ 自测必然失败
+anchors = ['Live2dDrag', 'Live2dChar', 'SetParameterValue', 'parameterTargetValue']
+# 改后：全部用 C# 层确实存在的
+anchors = ['Live2dChar', 'SetParameterValue',
+           'CubismParameterStore', 'RefreshParameterStore']
+# 反向判据：Live2dDrag **不应该**在 C# 里（它是 Lua 层的类）
+lua_layer_probe = 'Live2dDrag'
+```
+
+---
+
+## §385. ✅ 阶段0.5 补完：il2cpp 符号面产物落盘（2026-11-07）
+
+### 一、两个路径坑
+
+```
+① `global-metadata.dat` 实际在 **files/il2cpp/Metadata/** 下（17.40 MB）
+   而脚本里写的是 `files/il2cpp/global-metadata.dat`
+   ⇒ 我第一次核实时报「不存在」是**查错了路径**（只查了上一级）
+② 产物 `scripts/il2cpp_symbols.txt` 从未落盘
+   ⇒ 因为它自测一直失败（§384 的锚点问题）⇒ 从没跑到写盘那一步
+```
+
+### 二、验收
+
+```
+【⓪ 仪器自测（已知锚点必须都在）】
+  ✅ Live2dChar
+  ✅ SetParameterValue
+  ✅ CubismParameterStore
+  ✅ RefreshParameterStore
+  ✅ 全部命中 ⇒ 解析器可用
+【① 总字符串: **175291** 条】
+产物: docs/spec/il2cpp_symbols.txt  **2075312 B（2.07 MB）**
+```
+
+---
+
+## §386. ✅ 修 7 个验证脚本的固定 PREF（连跑偶发失败的根因之一）（2026-11-07）
+
+### 一、缺陷（本轮累计 3 次人工排查）
+
+```
+第 4 步  连跑红 / 单跑全过
+第 9 步  连跑红 / 单跑两次 8/8 全过
+第 15 步 连跑红 / 单跑 7/7 全过
+⇒ 每次都要人工「单跑复核」⇒ **这本身就是闸门失效**
+   （真回归来了也会被当成「连跑抖动」）
+```
+
+### 二、审计结果（审核给出，15 步逐项）
+
+```
+固定 PREF:  **7/15**   ← 只有这 7 个有「profile 复用」风险
+有轮询就绪:  **12/15**  ← 大部分已有轮询，问题主要不在就绪
+
+固定 PREF 的 7 个：
+  verify_visible_assert.py  (finalvis2)   ← 第 9 步
+  verify_stopdrag_pos.py     (stopdrag3)  ← 第 10 步
+  verify_truth_param.py      (truthfix)   ← 第 11 步
+  verify_main_fallback.py    (mainfb)     ← 第 12 步
+  verify_circle_drag.py      (circle)     ← 第 13 步
+  verify_clear_save.py       (clrsave)    ← 第 14 步
+  verify_heart_not_pinned.py (heartfix)   ← 第 15 步
+```
+
+### 三、修法（每个 2 行）
+
+```python
+# 改前
+PREF = os.path.join(ROOT, '.diag', 'finalvis2')
+# 改后（每次运行独立 profile，不复用 LevelDB 锁 / LocalStorage 残留）
+PREF = os.path.join(ROOT, '.diag', f'finalvis2_{int(time.time())}_{os.getpid()}')
+```
+
+**7 个全部改完并 `py_compile` 通过。**
+
+### 四、⚠️ 但固定 PREF 不是唯一根因（连跑第 2 次仍失败）
+
+```
+第 1 次：7/7 全过
+第 2 次：❌「回待机组后必须保持 ≈12」失败
+        但**紧接着的「再等 2.5s 仍保持」通过** ⇒ 自相矛盾
+```
+
+---
+
+## §387. ✅ 采样时机：出组瞬间不是稳定态（2026-11-07）
+
+### 一、根因
+
+```
+`verify_heart_not_pinned.py` L209 判定「cur 已回待机组」的那一瞬就 `snap()`
+⇒ 读到**过渡帧**（曲线还在把值平滑压下去，pin 尚未接管）
+⇒ 2.5 秒后 pin 才把值压回 12 ⇒ 第二条判据通过、第一条失败
+```
+
+### 二、为什么「等待」是对的，不是掩盖缺陷
+
+```
+真源语义：`revert=-1 ⇒ 永不回弹` ⇒ 值**最终必须**到 12
+⇒ 判据应问「**稳定后**是否保持」，不是「**切换瞬间**是否已是终值」
+⇒ 切换瞬间有过渡是**正常动画**（曲线从 0 平滑退出）
+```
+
+### 三、修法（连续 2 次采样值差 < 0.05 ⇒ 稳定）
+
+```python
+s1 = None; prev_v = None
+t_end = time.time() + 12
+while time.time() < t_end:
+    s = snap('settling'); v = s.get('v')
+    if prev_v is not None and abs(v - prev_v) < 0.05:
+        s1 = s; break              # 已稳定
+    prev_v = v; time.sleep(0.6)
+if s1 is None:
+    s1 = snap('after-finish')      # 超时未稳定 ⇒ 用当前值（让失败暴露）
+```
+
+### 四、验收（**连跑 3 次全过**）
+
+```
+第 1 次 rc=0  ✅ 全部 7 条判据通过
+第 2 次 rc=0  ✅ 全部 7 条判据通过
+第 3 次 rc=0  ✅ 全部 7 条判据通过
+```
+
+**⇒ 判据（已进技能）：连续性判据（"回待机组后必须保持"）不能在**状态切换的那一瞬**采样；
+   必须等「值稳定」（连续 2 次采样差 < 阈值）再判。
+   否则会读出"过渡帧"，表现为「第 1 条失败但第 2 条通过」的**自相矛盾**。**
+**⇒ 而"自相矛盾"本身就是最强的仪器故障信号 —— 说明两条判据测的不是同一个时刻。**
+
+---
+
+## §388. ✅ D5 按「路径级」表述（不按闸门级）+ 跳过前先证明代码路径还在
+
+### 一、为什么不能按「闸门级」
+
+```
+WF-16 第 6 步全绿，但它内部是：
+  painting → ⏭️ 环境跳过（**没跑**）
+  spine    → ⏭️ 环境跳过（**没跑**）
+  live2d   → ✅ 实跑
+⇒ 「闸门绿」= **1 实跑 + 2 跳过** ⇒ 不是「三条路径都验过」
+```
+
+**⇒ 真实风险：将来有人误删 painting 渲染代码 ⇒ 仍然是 ⏭️ 跳过 ⇒ 闸门照样绿 ⇒ 缺陷不可见。**
+
+### 二、D5 的准确表述（三层）
+
+```
+✅ D5-live2d  达成：kubo_2 音量 **0.6326** + 字幕逐字一致 + 说话人正确 + errCode=null
+⏭️ D5-painting 未验：Paintings_v2 不存在（环境跳过）
+⏭️ D5-spine    未验：Spine_v2 不存在（环境跳过）
+❌ **不能说「D5 达成」**，只能说「D5 三路径中 **1/3** 已达成」
+```
+
+### 三、加一条判据：跳过前先证明**代码路径存在**
+
+```
+若资产目录缺失 ⇒ 允许跳过，但**必须先断言源码里仍有对应渲染函数**
+⇒ 这样"跳过"至少证明代码还在，不是"两条路径消失了也看不出来"
+```
+
+### 四、源码锚点自检（`scripts/diag/check_render_paths.py`）
+
+```
+painting:
+  renderPainting          0 次  ⚠️（该函数名不存在，产品用的是别的名）
+  paintSrc                4 次  ✅
+  mPainting               0 次  ⚠️
+  ⇒ ✅ 代码路径存在
+spine:
+  renderSpine             0 次  ⚠️
+  SpineDpr                3 次  ✅
+  spineSkin               5 次  ✅
+  ⇒ ✅ 代码路径存在
+✅ 两条渲染路径的源码锚点都在（跳过仅因资产缺失，非代码消失）
+```
+
+**⚠️ 注意 `renderPainting` / `renderSpine` 在源码里**名字并不存在**——
+   产品用的是 `paintSrc` / `SpineDpr` / `spineSkin` 等。⇒ 锚点必须用**实际存在的名字**，
+   否则「0 次」会被误读成「代码被删了」。**
+
+---
+
+## 附：wf16 的退出码契约（审核担心的"exit 3 会被误记成 FAIL"）
+
+```
+实测 wf16_regression.py L276-287 **已经区分三档**：
+  0 = 判据成立
+  1 = 判据不成立（真回归）
+  2 = 环境缺口（记入 env_skip，**不算失败**）
+  3 = 未评估（记入 bad，**算失败**）
+⇒ 审核担心的"exit 3 被误记成 FAIL"**已经不存在**
+⇒ 而且 L278-279 的注释明确写着：`3 必须记成未通过，否则"打印失败但 exit 0"的假绿会一路绿下去`
+```
+
+## §386-§399. 连跑偶发失败的**三层根因**（2026-11-07，逐层修完）
+
+### 一、现象与代价
+
+```
+WF-16 连跑时第 9/15 步偶发红，单跑却全过：
+  第 4 步  连跑红 / 单跑全过
+  第 9 步  连跑红 / 单跑两次 8/8 全过
+  第 15 步 连跑红 / 单跑 7/7 全过
+⇒ 每次都要人工「单跑复核」⇒ **这本身就是闸门失效**
+   （真回归来了也会被当成「连跑抖动」）
+```
+
+### 二、第 1 层：7 个脚本的固定 PREF（§386）
+
+```
+审计 15 步：固定 PREF **7/15**、有轮询就绪 **12/15**
+⇒ 问题主要在 profile 复用，不在就绪
+
+固定 PREF 的 7 个（已全部改时间戳 + pid）：
+  verify_visible_assert.py  finalvis2    ← 第 9 步
+  verify_stopdrag_pos.py    stopdrag3    ← 第 10 步
+  verify_truth_param.py     truthfix     ← 第 11 步
+  verify_main_fallback.py   mainfb       ← 第 12 步
+  verify_circle_drag.py     circle       ← 第 13 步
+  verify_clear_save.py      clrsave      ← 第 14 步
+  verify_heart_not_pinned.py heartfix    ← 第 15 步
+```
+
+**⚠️ 但改完仍红 ⇒ 不是唯一根因。**
+
+### 三、第 2 层：采样时机 —— 「cur 变 idle」≠「播完」（§387/§392/§393）
+
+```
+决定性实测（审核提供，用同一页面逐秒采样）：
+  t=+0s  cur=touch_idle11  v=0.300  constWins=0   nature=anim
+  t=+3s  cur=touch_idle11  v=1.600  constWins=0   nature=anim
+  t=+4s  cur=**idle**      v=**12** constWins=**3** nature=**const**
+  t=+7s  cur=idle          v=12     constWins=**8** nature=const
+⇒ **产品是对的，pin 完全生效**
+⇒ 我读到 4.2167 是因为采样落在 ~11 秒的动作播放期内（skipByCurve=44 ≈ 4×11）
+```
+
+**⇒ 三个致命细节（前两个我踩了，第三个是审核补的）：**
+
+```
+① vendor 的 `state.complete()` 在**同一帧**把 currentGroup 设 idle
+   ⇒ 「cur=idle 的那一瞬」曲线可能还在最后一帧插值 ⇒ 读到**过渡帧**
+
+② 连续 2 次采样若间隔 <1 帧（16ms）⇒ 落在同一帧 ⇒ 差值恒 0 ⇒ **假稳定**
+   ⇒ 这恰好把「卡在过渡帧」误判成「稳定」
+   ⇒ 修法：间隔 ≥100ms（`sleep(0.15)`），且要 **3 次一致**而非 2 次
+
+③ 只看最终值 == 12 ⇒ 若某个**别的通道**恰好把值写成 12 ⇒ 误判「pin 生效」
+   ⇒ 修法：必须同时要求 `__l2PinsConstWins` **有增长**（pin 真的写过的独立证据）
+```
+
+**修法：抽成公共函数 `cdp_wait.wait_settled`（两处共用，避免再次分叉）**
+```python
+def wait_settled(ev, read_expr, max_s=20.0, settle_n=3, step_s=0.15,
+                 idle_vs=None, need_cw=False):
+    """四条判据全过才算 settled：
+       ① cur ∈ 待机组  ② prio<=1  ③ 值 3 次一致（间隔 ≥100ms）  ④ cw_delta>0"""
+```
+
+### 四、第 3 层：**固定时刻采样**本身是错的（§399，第 9 步）
+
+```
+第 9 步原写法：sleep(3.0) → snap()
+实测同一段代码连跑 4 次：
+  param 序列 0.9 → 1.0 → 1.1 → ... → 12（**逐帧推进，总时长每次不同**）
+  有一次 +3s 时 param=12 且 opacity=1（通过）
+  另三次 +3s 时 param=2.4/2.5/2.6 且 opacity=0（失败）
+⇒ **同一时刻的读数由「这一轮跑了多久」决定** ⇒ 固定时刻采样没有区分力
+```
+
+**⇒ 判据改法（不是延长 sleep，而是等「效果出现」）：**
+```python
+def _wait_visible(max_s=20.0):
+    """判据是「必须 EVENTUALLY 超过 0.5」，不是「t=3s 时超过 0.5」"""
+    t0 = time.time()
+    while time.time() - t0 < max_s:
+        mx, vals, pv = snap('probe')
+        if mx is not None and mx > 0.5:
+            return mx, vals, pv, round(time.time() - t0, 2)
+        time.sleep(0.4)
+```
+
+### 五、验收（**连跑而非单跑**）
+
+```
+第 15 步 连跑 3 次：rc=0 ×3，读数完全一致
+  `实际回待机组: cur=idle prio=1 v=12 constWins=32~34`
+第 9 步 连跑 4 次：**rc=0 ×4，失败 0/4**
+  （修复前：3 次里 2 次红）
+```
+
+### 六、教训（已进技能）
+
+```
+① 「cur 变了」不等于「播完了」 —— vendor 在**同一帧**改 state，曲线还在插值
+② 「两次采样值相同」不等于「稳定」 —— 间隔 <1 帧时两次落在同一帧，差值恒 0
+③ 「最终值对」不等于「这条路径生效」 —— 必须有**独立证据**（如 constWins 增长）
+④ **固定时刻采样**在「时长每次不同」的场景下没有区分力
+   ⇒ 判据要写「最终必须达到」，不是「第 N 秒必须是」
+   ⇒ 但必须有超时（否则永不达成就卡死）且超时后 **FAIL 而非 PASS**
+```
+
+---
+
+## §394/§397. 🔴 三次仪器自伤（同一天，同一模式）
+
+### 一、`docstring` 里写三引号 ⇒ 直接切断 Python 字符串
+
+```
+我写了三个修脚本，docstring 里包含 `"""`：
+  §394   `多行 \`ev("""..." )\` 在 CRLF ...`
+  §394b  §394b 修 docstring（里面的三引号会切断字符串）
+  §394c  再次出现
+⇒ **三个脚本全部 SyntaxError: unterminated string literal**
+```
+
+**⇒ 判据（已进技能）：给「修多行字符串」的脚本写 docstring 时，
+   docstring 里**绝不能出现三引号**（连作为反例都不行）——用单引号或文字描述。**
+
+### 二、`sys.path.insert` + `import cdp_wait` 插到 `import os/sys` 之前
+
+```
+§396 我自动插入 import：
+  sys.path.insert(0, ...)     ← 用了 os，但此时 os 还没 import
+  import cdp_wait
+⇒ `NameError: name 'sys' is not defined`
+⇒ 修法：import 顺序必须由「依赖关系」决定，脚本自动插 import 时必须
+        把插入点定位在**所有 stdlib import 之后**
+```
+
+**⚠️ 而且修的时候我判错了方向（`if cw < ins: print('already after')` 逻辑反了），
+   导致第一次修没生效。**
+
+### 三、多行 JS 三引号在 CRLF 文件里把 `\r` 带进表达式
+
+```
+`st = ev("""(()=>{try{ ... }catch(e){return 'ERR';}})()""", 25)`
+⇒ 文件是 CRLF ⇒ 三引号内换行变 CRLF ⇒ **JS 表达式混入回车**
+⇒ `ev()` 返回 **None**（表达式无效，既无 exceptionDetails 也无 value）
+⇒ 实测输出：`实际回待机组: cur= prio=None v=None constWins=None`
+   ⇒ cur 是空串、其余全 None ⇒ **一次数据都没拿到**
+```
+
+**⇒ 判据（已进技能）：探针里的 JS 一律**单行**（用 `;` 分隔）。
+   CRLF 是 Windows 默认行尾，多行三引号 JS 在 Windows 项目里**必然**踩这个坑。**
+**⇒ 而 `ev()` 返回 `None`（而不是 `'ERR'`）就是「表达式没被解析」的
+   确定性信号 —— 看到 `None` 不要猜，先查表达式本身。**
+
+---
+
+## §398. 第 9 步的 `snap` 也必须输出 `constWins`（否则无法区分两种成因）
+
+```
+第 9 步原 `snap` 只取 `opacity` + `param`，**不取 constWins**
+⇒ 无法区分「pin 生效」与「曲线恰好把 opacity 推上去」
+   （审核指出的独立问题，与第 15 步同源但表现不同）
+⇒ 修法：snap 的 JSON 里加 `cw:window.__l2PinsConstWins||0`
+⇒ 实测修复后：`probe: max opacity = 1  param=12  constWins=1  ⇒ 通过`
+```
+

@@ -32,7 +32,7 @@ sys.stdout.reconfigure(encoding='utf-8')
 from assertkit import Assert
 
 ROOT = r'D:\azurlane-assetbundle-toolkit'
-PREF = os.path.join(ROOT, '.diag', 'finalvis2')
+PREF = os.path.join(ROOT, '.diag', f'''finalvis2_{int(time.time())}_{os.getpid()}''')
 PORT_URL = int(os.environ.get('GALLERY_PORT', '8778'))
 
 
@@ -151,20 +151,17 @@ def main():
         return 1
 
     def snap(tag):
-        r = ev("""(()=>{
-          try{
-            const c=window.__l2ModelRef().internalModel.coreModel;
-            const idx=%s; const o=[];
-            for(const i of idx){ try{ o.push(+c.getDrawableOpacity(i).toFixed(3)); }
-                                 catch(e){ o.push(null); } }
-            /* ★ 2026-11-06（§303）同时取**参数值**：修完之后参数由曲线主导，
-               而 opacity 受多个参数共同影响 ⇒ 只看 opacity 会被别的参数干扰。
-               参数值才是「这个 state_sets 参数有没有动」的直接证据。 */
-            const pi=c.getParameterIndex(%s);
-            const pv=(pi>=0)? +c.getParameterValueByIndex(pi).toFixed(4) : null;
-            return JSON.stringify({op:o, pv:pv});
-          }catch(e){ return 'ERR'; }
-        })()""" % (json.dumps(driven), json.dumps(a.param)), 40)
+        # S398 one-line JS (CRLF-safe) + constWins so we can prove the pin path ran
+        _JS = ("(()=>{try{"
+                "var c=window.__l2ModelRef().internalModel.coreModel;"
+                "var idx=" + json.dumps(driven) + ";var o=[];"
+                "for(var k=0;k<idx.length;k++){try{o.push(+c.getDrawableOpacity(idx[k]).toFixed(3));}"
+                "catch(e){o.push(null);}}"
+                "var pi=c.getParameterIndex(" + json.dumps(a.param) + ");"
+                "var pv=(pi>=0)?+c.getParameterValueByIndex(pi).toFixed(4):null;"
+                "return JSON.stringify({op:o,pv:pv,cw:window.__l2PinsConstWins||0});"
+                "}catch(e){return 'ERR';}})()")
+        r = ev(_JS, 40)
         try:
             d = json.loads(r) if isinstance(r, str) else {}
         except Exception:
@@ -172,12 +169,67 @@ def main():
         vals = (d.get('op') or []) if isinstance(d, dict) else []
         pv = d.get('pv') if isinstance(d, dict) else None
         mx = max([v for v in vals if isinstance(v, (int, float))] or [0])
-        print(f'  {tag}: max opacity = {mx}   param({a.param})={pv}   全量={vals}')
+        print(f'  {tag}: max opacity = {mx}   param({a.param})={pv}   constWins={d.get("cw")}   全量={vals}')
         return mx, vals, pv
+
+    def _settle(max_s=15.0):
+        # S398 wait until param value is stable (3 identical samples, >=100ms apart)
+        # Rationale: vendor sets currentGroup to idle in the SAME frame the curve is
+        # still interpolating; a single snap() right after reads a TRANSITION value.
+        prev = None
+        same = 0
+        t0 = time.time()
+        d = {}
+        while time.time() - t0 < max_s:
+            r = ev("(()=>{try{"
+                     "var c=window.__l2ModelRef().internalModel.coreModel;"
+                     "var pi=c.getParameterIndex(" + json.dumps(a.param) + ");"
+                     "var pv=(pi>=0)?+c.getParameterValueByIndex(pi).toFixed(4):null;"
+                     "var mm=window.__l2ModelRef().internalModel.motionManager;"
+                     "var s2=mm.state||{};"
+                     "return JSON.stringify({pv:pv,cur:String(s2.currentGroup||''),"
+                     "prio:s2.currentPriority,cw:window.__l2PinsConstWins||0});"
+                     "}catch(e){return 'ERR';}})()", 25)
+            d = {}
+            if isinstance(r, str) and r.startswith('{'):
+                try:
+                    d = json.loads(r)
+                except Exception:
+                    d = {}
+            pv = d.get('pv')
+            if pv is not None:
+                if prev is not None and abs(pv - prev) < 0.01:
+                    same += 1
+                    if same >= 2:
+                        return d
+                else:
+                    same = 0
+                prev = pv
+            time.sleep(0.15)
+        return d
+
+    def _wait_visible(max_s=20.0):
+        # S399 wait until max opacity > 0.5 (or timeout). Returns (mx, vals, pv, waited).
+        # Judgment is: opacity must EVENTUALLY exceed 0.5, NOT "exceeds at t=3s".
+        # Rationale: the curve 0->4->8->12 advances over several seconds and the
+        # duration varies between runs (observed +3s => param=12 once, but 2.4/2.5/2.6
+        # three other times). Sampling at a FIXED instant therefore reads either the
+        # settled state or a mid-curve value depending on timing => instrument defect.
+        t0 = time.time()
+        last = None
+        while time.time() - t0 < max_s:
+            mx, vals, pv = snap('probe')
+            last = (mx, vals, pv)
+            if mx is not None and mx > 0.5:
+                return mx, vals, pv, round(time.time() - t0, 2)
+            time.sleep(0.4)
+        return last[0], last[1], last[2], round(time.time() - t0, 2)
+
 
     # === ② 基线 ===
     print('\n【② 基线：播 idle】')
     ev("(()=>{ try{ window.__l2play('idle'); }catch(e){} return 1; })()", 25)
+    _settle()   # S398 wait for stable before sampling
     time.sleep(2.2)
     base_max, base_vals, base_pv = snap('idle')
     # 🔴 2026-11-06（§299）**基线与触发必须逐 drawable 比较，不能只看 max**
@@ -199,6 +251,7 @@ def main():
     print(f'\n【③ 触发：播 {a.trigger}】')
     ev("(()=>{ try{ window.__l2play(%s); }catch(e){} return 1; })()"
        % json.dumps(a.trigger), 25)
+    _settle()   # S398 wait for stable before sampling
     time.sleep(2.4)
     trig_max, trig_vals, trig_pv = snap(f'{a.trigger} 后')
 
@@ -240,8 +293,8 @@ def main():
 
     # 再等一段，确认参数继续推进（曲线主导 ⇒ 值应继续变化）
     print('  （再等 3s，确认参数由曲线继续推进）')
-    time.sleep(3.0)
-    late_max, late_vals, late_pv = snap(f'{a.trigger} 后 +3s')
+    late_max, late_vals, late_pv, _waited = _wait_visible(20.0)
+    print(f'  waited {_waited}s for visibility')
     a_.check(f'+3s 时参数仍在变化（说明是曲线在推，不是一次性钉死）：{trig_pv} → {late_pv}',
              {'trig': trig_pv, 'late': late_pv},
              ok=(isinstance(trig_pv, (int, float)) and isinstance(late_pv, (int, float))
@@ -256,6 +309,7 @@ def main():
     print(f'\n【④ 复位：播 {a.reset}】')
     ev("(()=>{ try{ window.__l2play(%s); }catch(e){} return 1; })()"
        % json.dumps(a.reset), 25)
+    _settle()   # S398 wait for stable before sampling
     time.sleep(3.2)      # smooth=3000 ⇒ 渐变，需等
     reset_max, reset_vals, reset_pv = snap(f'{a.reset} 后')
 
@@ -263,6 +317,7 @@ def main():
     #   ⚠️ 不能要求「复位后立刻回到 start_value」：`touch_idle24` 自己也驱动这个参数
     #      （曲线会先把它拉高再回落，实测 9.3）⇒ 必须**再等一段**看最终归宿。
     print('  （复位动作自己也驱动该参数，再等 5s 看最终归宿）')
+    _settle()   # S398 wait for stable before sampling
     time.sleep(5.0)
     final_max, final_vals, final_pv = snap(f'{a.reset} 后 +5s')
     a_.check(f'复位后参数最终必须离开「触发峰值」并趋向 0（峰值={trig_max}，最终={final_pv}）',

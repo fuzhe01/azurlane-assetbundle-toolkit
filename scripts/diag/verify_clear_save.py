@@ -26,7 +26,7 @@ sys.stdout.reconfigure(encoding='utf-8')
 from assertkit import Assert
 
 ROOT = r'D:\azurlane-assetbundle-toolkit'
-PREF = os.path.join(ROOT, '.diag', 'clrsave')
+PREF = os.path.join(ROOT, '.diag', f'''clrsave_{int(time.time())}_{os.getpid()}''')
 PORT_URL = int(os.environ.get('GALLERY_PORT', '8778'))
 
 

@@ -53,7 +53,19 @@ def main():
 
     # ⓪ 仪器自测：已知锚点必须存在
     blob = '\n'.join(ss)
-    anchors = ['Live2dDrag', 'Live2dChar', 'SetParameterValue', 'parameterTargetValue']
+    # 🔴 2026-11-07（§385）**锚点必须选 C# 层真实存在的名字**
+    #    ## 缺陷（§384 字节级证据）
+    #    ```
+    #    原锚点含 `Live2dDrag` / `parameterTargetValue` —— 但它们在 C# 层 **0 次**出现
+    #    （只在 Lua 层 live2ddrag.lua 里）⇒ 自测必然失败 ⇒ 误判「解析器坏」
+    #    实测：Live2dChar C# **9 次** / Live2dDrag C# **0 次**（Lua 1 次）
+    #    ```
+    #    ⇒ 改用 C# 层确实存在的四个锚点
+    anchors = ['Live2dChar', 'SetParameterValue',
+               'CubismParameterStore', 'RefreshParameterStore']
+    # 反向判据：`Live2dDrag` **不应该**在 C# 里（它是 Lua 层的类）
+    #   ⇒ 若它出现，说明层归属变了 ⇒ 需更新 docs 结论
+    lua_layer_probe = 'Live2dDrag'
     found = {a: (a in blob) for a in anchors}
     print('\n【⓪ 仪器自测（已知锚点必须都在）】')
     for a, ok in found.items():

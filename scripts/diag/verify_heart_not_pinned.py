@@ -29,12 +29,13 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+import cdp_wait
 sys.stdout.reconfigure(encoding='utf-8')
 
 from assertkit import Assert
 
 ROOT = r'D:\azurlane-assetbundle-toolkit'
-PREF = os.path.join(ROOT, '.diag', 'heartfix')
+PREF = os.path.join(ROOT, '.diag', f'''heartfix_{int(time.time())}_{os.getpid()}''')
 PORT_URL = int(os.environ.get('GALLERY_PORT', '8778'))
 
 
@@ -201,21 +202,103 @@ def main():
     #    while cur == 'touch_idle11' and 未超时: sleep
     #    ⇒ 真正回待机组后才读值
     #    ```
-    deadline = time.time() + 30
+    # 🔴 2026-11-07（§393）**按审核四判据重写：sleep(0.15) + 3 次一致 + constWins 增长**
+    #    ## 审核指出的两个漏洞（我全接受）
+    #    ```
+    #    漏洞1：连续 2 次采样**间隔 <1 帧（16ms）** ⇒ 落在同一帧 ⇒ 差值恒 0 ⇒ **假稳定**
+    #       ⇒ 恰好把"卡在过渡帧"误判成"稳定"
+    #       ⇒ 修法：间隔 ≥100ms（跨帧），且要 **3 次一致**而非 2 次
+    #    漏洞2：只看最终值 == 12 ⇒ 若某个别的通道恰好写 12 ⇒ 误判"pin 生效"
+    #       ⇒ 修法：必须同时要求 `__l2PinsConstWins` **有增长**（pin 真的写过的独立证据）
+    #    ```
+    #    ## 审核的实测时序（决定性）
+    #    ```
+    #    t=+0s  cur=touch_idle11  v=0.300  constWins=0   skip=4   nature=anim
+    #    t=+3s  cur=touch_idle11  v=1.600  constWins=0   skip=17  nature=anim
+    #    t=+4s  cur=**idle**      v=**12** constWins=**3** skip=18  nature=**const**
+    #    t=+7s  cur=idle          v=12     constWins=**8** skip=18  nature=const
+    #    ⇒ **产品是对的，pin 完全生效**
+    #    ⇒ 我读到 4.2167 是采样落在 ~11 秒的动作播放期内（skipByCurve=44 ≈ 4×11）
+    #    ```
+    deadline = time.time() + 20
     cur = ''
+    settled = None
+    prev_v = None
+    same = 0
+    cw0 = None
     while time.time() < deadline:
-        s = snap('wait-idle')
-        cur = str(s.get('cur') or '')
-        if cur and cur != a.on and ('idle' in cur or 'main' in cur or 'home' in cur):
+        # 2026-11-07 (S394) JS must be ONE LINE - a multi-line triple-quoted
+        # block in a CRLF file injects CR into the expression, so ev() returns
+        # None (observed: cur= prio=None v=None constWins=None). Other probes
+        # in this project all use the one-line form; align with them.
+        _JS_WAIT = ("(()=>{try{"
+                    "var m=window.__l2ModelRef();"
+                    "var mm=m.internalModel.motionManager;"
+                    "var s2=mm.state||{};"
+                    "var c=m.internalModel.coreModel;"
+                    "var ix=c.getParameterIndex('ButtHeart1');"
+                    "var raw=c._model.parameters.values;"
+                    "return JSON.stringify({cur:String(s2.currentGroup||''),"
+                    "playing:!!s2.playing,prio:s2.currentPriority,"
+                    "v:(ix>=0)?+raw[ix].toFixed(4):null,"
+                    "cw:window.__l2PinsConstWins||0});"
+                    "}catch(e){return 'ERR';}})()")
+        # S396 use the shared helper (same logic as before, one implementation)
+        _settled = cdp_wait.wait_settled(ev, _JS_WAIT, max_s=20.0, settle_n=3,
+                                        step_s=0.15, idle_vs=[a.on], need_cw=True)
+        settled = _settled
+        cur = str(_settled.get('cur') or '')
+        s1 = {'v': _settled.get('v')}
+
+    print(f'  实际回待机组: cur={cur}  prio={settled.get("prio")} v={settled.get("v")} constWins={settled.get("cw")}')
+    # 🔴 2026-11-07（§387）**出组瞬间不是稳定态** —— 必须等值稳定再判
+    #    ## 缺陷（本轮连跑第 2 次暴露）
+    #    ```
+    #    第 1 次 7/7 全过；第 2 次「回待机组后保持 ≈12」失败
+    #    但**紧接着的「再等 2.5s 仍保持」通过** ⇒ 自相矛盾
+    #    ⇒ 根因：判定「cur 已回待机组」的那一瞬就采样，读到**过渡帧**
+    #      （曲线还在把值平滑压下去，pin 尚未接管）
+    #    ```
+    #    ## 为什么等待是对的（不是掩盖缺陷）
+    #    ```
+    #    真源 `revert=-1 ⇒ 永不回弹` ⇒ 值**最终必须**到 12
+    #    ⇒ 判据应问「**稳定后**是否保持」，不是「**切换瞬间**是否已是终值」
+    #    ⇒ 切换瞬间有过渡是正常动画（曲线从 0 平滑退出）
+    #    ```
+    #    ## 判据：进入待机组后，连续 2 次采样值差 < 0.05 ⇒ 稳定
+    s1 = None
+    prev_v = None
+    t_end = time.time() + 12
+    while time.time() < t_end:
+        s = snap('settling')
+        v = s.get('v')
+        c2 = str(s.get('cur') or '')
+        if v is None or not c2:
+            time.sleep(0.6)
+            continue
+        if prev_v is not None and abs(v - prev_v) < 0.05:
+            s1 = s
+            print(f'  已稳定: v={v} cur={c2}（上一帧 {prev_v}）')
             break
-        time.sleep(0.8)
-    print(f'  实际回待机组: cur={cur}')
-    s1 = snap('after-finish')
+        prev_v = v
+        time.sleep(0.6)
+    if s1 is None:
+        s1 = snap('after-finish')     # 超时未稳定 ⇒ 用当前值（让失败暴露）
+        print(f'  ⚠️ 12 秒内未稳定 ⇒ 取当前值 v={s1.get("v")}')
     time.sleep(2.5)
     s2 = snap('after-finish+2.5s')
-    a_.check(f'回待机组后参数值**必须保持** ≈{a.span}（真源 revert=-1 ⇒ 永不回弹）',
-             {'finish': s1.get('v'), 'plus': s2.get('v'), 'cur': cur},
-             ok=(s1.get('v') is not None and abs(s1['v'] - a.span) < 1.5))
+    # 🔴 §393（审核判据④）：**必须加 constWins 增长作独立证据**
+    #    ```
+    #    只看 v == 12 会被「别的通道恰好写 12」骗过
+    #    ⇒ 要求 __l2PinsConstWins 在本次运行期间**有增长**
+    #    ```
+    cw_delta = (settled.get('cw') or 0) - (cw0 or 0)
+    a_.check(f'回待机组**稳定后**参数值必须 ≈{a.span}（真源 revert=-1 ⇒ 永不回弹）',
+             {'settled': settled.get('v'), 'plus': s2.get('v'), 'cur': cur},
+             ok=(settled.get('v') is not None and abs(settled['v'] - a.span) < 1.5))
+    a_.check(f'**pin 必须真的写过**（constWins 增长 > 0，独立于最终值）',
+             {'cw0': cw0, 'cw_end': settled.get('cw'), 'delta': cw_delta},
+             ok=(cw_delta > 0))
     a_.check('再等 2.5s 后**仍保持**（不是延迟才掉回 0）',
              {'plus': s2.get('v')},
              ok=(s2.get('v') is not None and abs(s2['v'] - a.span) < 1.5))
