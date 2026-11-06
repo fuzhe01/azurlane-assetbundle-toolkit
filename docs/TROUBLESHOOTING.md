@@ -8304,3 +8304,84 @@ def _load_carryover():
 但仍有 53 项丢失 —— 比例很小，容易被总数掩盖）。
 ```
 
+## §454-§457. 延续白名单的三层验证 + 发现「落盘只有候选、不含全量」（2026-11-07）
+
+### 一、§454 离线验证：旧表 420 条**全部**仍在 moc3
+
+```
+旧表条目总数        : 420
+moc3 仍在（可保留） : **420**
+moc3 已无（应丢弃） : **0**
+⇒ 53 项丢失**确实全部是回归**（不是模型下架）
+⇒ CARRYOVER 理论上可完整救回
+```
+
+### 二、§455 把超集判据改准（moc3 感知）
+
+**旧判据的问题：**
+```
+「旧表全部 420 条都必须出现在新表」—— 不区分参数是否还存在
+⇒ 以后参数真被下架时会**误报回归**
+```
+
+**新判据（三段）：**
+```
+① HARD LOST : 旧表有、moc3 也有、新表却没有    ⇒ **真回归，必须 0**
+② SOFT DROP : 旧表有、moc3 已无、新表没有       ⇒ 正确（参数已下架）
+③ GAINED    : 新表新增                          ⇒ 报告数量
+```
+**实测（当前产物）：HARD LOST = **53**、SOFT DROP = **0**、GAINED = **5361**
+ ⇒ 53 全是真回归，条条要源都还在。**
+
+### 三、§456 模拟验证暴露了真问题：**CARRYOVER 救不回来**
+
+```
+把 CARRYOVER 应用到当前 scan 结果，在 Python 里跑一遍闸门逻辑：
+  HARD LOST 仍是 **53** ⇒ 修复**没有生效**
+```
+
+### 四、§457 根因：**落盘只写候选（post-gate），不含全量参数**
+
+```
+scan_costume_by_range.py L239: result[key] = cands
+  ⇒ 落盘的是**过闸之后**的候选，不是 params 全量
+
+实测对照：
+  gaoxiong_7     ：scan 落盘 **6** 条   / moc3 **275** 个参数
+  beilaosenlin_2 ：scan 落盘 **7** 条   / moc3 **409** 个参数
+  dafeng_6       ：scan 落盘 **12** 条  / moc3 **265** 个参数
+  gaoxiong_7 的 Touch_drag14（ranges 里有值、span=7.6）**从未进入落盘文件**
+```
+
+**⇒ 但这不解释 CARRYOVER 为何失效**（它是在 `for nm, v in params.items()` 循环内判的，
+    看的是**内存里的全量 params**，不是落盘文件）。
+
+**核对闸门顺序（L217-232）：**
+```
+217  if any(x in low for x in EXCLUDE): continue
+219  span = v['hi'] - v['lo']
+220  if span <= 0.5: continue
+222  labels = [zh for kw, zh in KW if kw in low]
+228  _is_circle = nm in CIRCLE_PARAMS
+230  _carry = nm in CARRYOVER.get(key, set())
+231  if not labels and not _is_circle and not _carry: continue     ← 豁免在这里
+```
+**⇒ 顺序正确，`_carry` 豁免应生效。**
+**⇒ 那么 §456 的模拟失败只能有一个原因：模拟脚本读的是**旧的落盘文件**（不含全量），
+    所以 `scan[key]` 里本来就没有 `Touch_drag14`，豁免无从触发。**
+
+### 五、修法（§457）：落盘时**同时**写全量快照 + 自检
+
+```python
+FULL[key] = params                                   # 全量（pre-gate）
+json.dump(FULL, open('costume_full_params.json', 'w'))   # 便于离线审计
+# 自检：CARRYOVER 里每个「全量中仍在」的 id，必须出现在候选里
+missing_carry = [ ... ]
+if missing_carry: print('!! 延续白名单未生效 ...')
+```
+
+**⇒ 判据（已进技能）：判断"闸门修复是否生效"必须区分**三份数据**：
+   `params`（全量，内存）/ `cands`（过闸后）/ 落盘文件。
+   **落盘只写 `cands` 时，离线模拟与审计会看到"参数根本不存在"**，
+   于是把"闸门漏收"误诊成"数据缺失"，修复方向整个偏掉。**
+

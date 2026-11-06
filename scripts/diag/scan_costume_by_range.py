@@ -195,6 +195,7 @@ def main():
 
     pg = Page(PORT, os.path.join(ROOT, '.diag', 'chrome_cs%d' % PORT), URL, (1400, 1000))
     result = {}
+    FULL = {}   # S457 全量参数快照（pre-gate）
     try:
         pg.cmd('Page.addScriptToEvaluateOnNewDocument', {'source': HOOK})
         pg.cmd('Page.navigate', {'url': URL})
@@ -209,6 +210,7 @@ def main():
             if 'err' in d:
                 print('%-14s %s' % (key, d['err'])); continue
             params = d['params']
+            FULL[key] = params   # S457
             cands = {}
             for nm, v in params.items():
                 low = nm.lower()
@@ -243,6 +245,26 @@ def main():
         pg.close()
 
     out = os.path.join(OUT, 'costume_by_range.json')
+    # S457 also dump the FULL per-model param dict (pre-gate), so the carry-over
+    # whitelist can be audited offline and a gate regression is visible as
+    # "param exists in full dump but missing from candidates".
+    full_path = os.path.join(OUT, 'costume_full_params.json')
+    json.dump(FULL, open(full_path, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+    print('全量参数快照 -> %s' % full_path)
+    # S457 self-check: every CARRYOVER id that still exists in the full dump MUST appear
+    # in the candidates. If not, the gate order is wrong.
+    missing_carry = []
+    for k2, ids in CARRYOVER.items():
+        got = set((result.get(k2) or {}).keys())
+        fullk = set((FULL.get(k2) or {}).keys())
+        for pid in ids:
+            if pid in fullk and pid not in got:
+                missing_carry.append((k2, pid))
+    if missing_carry:
+        print('!! 延续白名单未生效 %d 项（前 8）: %s'
+              % (len(missing_carry), missing_carry[:8]))
+    else:
+        print('延续白名单自检: 全部生效')
     json.dump(result, open(out, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
     tot = sum(len(v) for v in result.values())
     print('\n合计候选 %d 个，已写 %s' % (tot, out))
