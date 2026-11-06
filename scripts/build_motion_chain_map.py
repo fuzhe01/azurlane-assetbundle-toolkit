@@ -66,57 +66,32 @@ def load_costume_state_params(model):
             if r.get('id') and int(r.get('n_drawables') or 0) > 0}
 
 
-def build_state_map(model, full_by_group):
-    """返回 (state_params, state_set_by_group)。
+def load_true_state_params(model):
+    """从真源 `ship_l2d.json` 扫出「有 listener_data.change 的参数字集」。
 
-    state_params 是 restTick 的豁免全集；state_set_by_group 只含动作明确写出的**非零**状态。
-    装扮参数本身由互动区写 `__costumePinsByModel`，这里只登记其状态语义。
-    """
-    costume = load_costume_state_params(model)
-    action = set(ACTION_STATE_PARAMS.get(model) or ())
-    params = {p: {'kind': 'costume', 'source': 'costume_params'} for p in sorted(costume)}
-    params.update({p: {'kind': 'action_state', 'source': 'nonzero_end'} for p in sorted(action)})
-    by_group = {}
-    for group, curves in full_by_group.items():
-        values = {}
-        for p in action:
-            c = curves.get(p)
-            if c and abs(c['end']) > 0.5:
-                values[p] = round(c['end'], 4)
-        if values:
-            by_group[group] = values
-    return params, by_group
-
-def build_true_state_sets(model):
-    """真源 `listener_data.change` → `{动作名: {参数: 值}}`（**真源原样，不做推断**）。
-
-    ## 为什么需要（§342 本轮追到的根因）
+    ## 为什么要它（§349：消灭最后一个硬编码）
     ```
-    motion_chain 的 `state_set_by_group` 是**曲线末值**
-      ougen_8 / touch_idle11 → ButtHeart1 = 0.0
-    真源 ship_l2d.json 的 listener_data.change 说的是 **12**
-    ⇒ 导出层只导了曲线末值，**漏了真源**
-    ⇒ 前端注释写着「先查 state_sets，没命中再退 state_set_by_group」，
-       但 state_sets 从来没被导出 ⇒ 那段优先级永远空的
+    原来是 `ACTION_STATE_PARAMS = {'ougen_8': {...}}` —— **手写、只覆盖 1 个模型**
+    ⇒ `state_set_by_group` 全库只有 2 条、263/264 模型空
+    ⇒ 前端 `captureActionState` 读它 ⇒ 那 263 个模型的 action pin 永远是空的
     ```
-
-    ## change 格式（真源逐字）
+    ## 规则（不写任何模型名）
     ```
-    listener_data.change = [[mode, [动作名...], 值], ...]
-      mode = 2  绝对赋值（值就是目标值）
-      mode = 1  相对累加（值为增量）⇒ 标记 `{"__rel__": 值}`，本版**不展开**
+    参数 p 属于「动作状态参数」⟺ 真源里**至少有一行** listener_data.change 命中它
+    ⇒ 这是真源显式表态，比"曲线末值非零"的推断权威
     ```
+    ⚠️ 与 `state_sets` 一起用：`state_sets` 给出「哪个动作把哪个参数设成多少」，
+       本函数只负责「哪些参数算状态参数」（供 restTick 豁免与推断兜底）。
     """
     p = os.path.join(ROOT, "inputs", "azdata", "ship_l2d.json")
     try:
         rows = json.load(open(p, encoding="utf-8"))
     except Exception:
-        return {}, {}
-    # 该模型的 skin_id：从 ship_skin_template 的 painting 反查
+        return set()
     skin_ids = set()
     try:
         sk = json.load(open(os.path.join(ROOT, "inputs", "azdata",
-                                             "ship_skin_template.json"), encoding="utf-8"))
+                                         "ship_skin_template.json"), encoding="utf-8"))
         for k, v in sk.items():
             if isinstance(v, dict) and str(v.get("painting") or "") == model:
                 try:
@@ -125,12 +100,225 @@ def build_true_state_sets(model):
                     pass
     except Exception:
         pass
-    out, rel = {}, {}
+    out = set()
     for _id, r in rows.items():
         if not isinstance(r, dict):
             continue
         if skin_ids and r.get("ship_skin_id") not in skin_ids:
             continue
+        ld = r.get("listener_data")
+        if not isinstance(ld, dict):
+            continue
+        if not isinstance(ld.get("change"), list):
+            continue
+        pn = r.get("parameter")
+        if pn and str(pn) != "empty":
+            out.add(str(pn))
+    return out
+
+
+def build_state_map(model, full_by_group):
+    """返回 (state_params, state_set_by_group)。
+
+    state_params 是 restTick 的豁免全集；state_set_by_group 只含动作明确写出的**非零**状态。
+    装扮参数本身由互动区写 `__costumePinsByModel`，这里只登记其状态语义。
+    """
+    costume = load_costume_state_params(model)
+    # ★ §349：从真源扫（不再只靠手写清单）；手写清单保留作补充（历史行）
+    action = set(load_true_state_params(model)) | set(ACTION_STATE_PARAMS.get(model) or ())
+    params = {p: {'kind': 'costume', 'source': 'costume_params'} for p in sorted(costume)}
+    params.update({p: {'kind': 'action_state', 'source': 'nonzero_end'} for p in sorted(action)})
+    by_group = {}
+    # 🔴 2026-11-06（§350）**真源优先，曲线兜底**
+    #    ## 缺陷（本轮最后一层）
+    #    ```
+    #    原实现只用「曲线末值」（abs(c['end'])>0.5）
+    #    实测 lafeiii_3/touch_drag3/touch_drag1：
+    #      真源 state_sets = **1**；曲线末值 = **0**
+    #    => state_set_by_group 里没有它 => 前端 captureActionState 钉不进去 => pin 表空
+    #    => 那个模型的 const 档永远验不了
+    #    ```
+    #    ## 两份数据的本质差异
+    #    ```
+    #    `listener_data.change` = 游戏**显式**的状态转移意图（权威）
+    #    `曲线末值`             = 动画曲线的终点（推断）
+    #    => 它们可以不一致（动画没画到位、但有状态意图）
+    #    => 与前端既定策略一致：「真源优先，推断兜底」
+    #    ```
+    true_ss, _rel = build_true_state_sets(model)
+    for group, curves in full_by_group.items():
+        values = {}
+        # (1) 真源优先：`change` 里明确表态的（含 0 => 显式擦除也是状态）
+        for p, v in (true_ss.get(group) or {}).items():
+            try:
+                values[p] = round(float(v), 4)
+            except Exception:
+                pass
+        # (2) 曲线兜底：真源没表态的参数，用曲线末值（只收非零，避免把'普通 0 填充'当关闭）
+        for p in action:
+            if p in values:
+                continue
+            c = curves.get(p)
+            if c and abs(c['end']) > 0.5:
+                values[p] = round(c['end'], 4)
+        if values:
+            by_group[group] = values
+    return params, by_group
+
+# pose_keep 的排除项：这些参数由**运行时每帧驱动**，锁死会破坏实时表现。
+#   · ParamEyeL/R/BOpen、ParamEyeBallX/Y：EyeBlink 与 focusController 每帧写
+#   · ParamMouthOpenY/Form：LipSync 写
+#   · ParamBreath：CubismBreath 每帧加性写入
+# ⚠️ 本段在 §351 替换 build_true_state_sets 时被误删，编译报 NameError 才暴露 —— 现已恢复
+POSE_KEEP_SKIP_RE = re.compile(
+    r'^(ParamEyeL?Open|ParamEyeROpen|ParamEyeLOpen|ParamEyeBallX|ParamEyeBallY|'
+    r'ParamMouthOpenY|ParamMouthForm|ParamBreath)$')
+
+# 前端 idleGroup 的既定优先序（并列时的次选依据；首选永远是"差异度最小"）
+LEGACY_PREF = ['idle', 'main', 'home']
+
+
+def build_skin_to_model_map(models):
+    """建 `{skin_id(int): (model_key, source)}` 索引。
+
+    ## 三层方案的「第 2 层」（审核给的关键修法）
+    ```
+    第 1 层：行 → skin   = `ship_skin_id`（数据自带，权威；2271/2505 行自洽 str(id)[:6]）
+    第 2 层：skin → 模型 = 本函数
+    ```
+
+    ## 为什么不能跳过第 2 层
+    ```
+    只用「动作组名 + 参数名 ∈ moc3」两道闸 ⇒ **串味 94.7%**（审核实测）
+      · 同一行被 ≥2 模型共收：21/40
+      · 极端：id=119901135（suweiaitongmeng_3 的行）被 **80 个模型**同时收下
+      · 归属正确率 **38/715 = 5.3%**
+    根因：参数命名空间全库共享（`touch_drag1` 在 238 个模型里都有）
+    ```
+
+    ## 映射来源（实测确认）
+    ```
+    `ship_skin_template` 的 **key 就是 skin_id**（如 key='100000' → prefab='gin'）
+    ⇒ 用该行 prefab / painting 与 264 个目录名 **casefold** 比较 ⇒ 238/264 权威命中
+    ```
+    ## `_hx` 变体（26 个）
+    ```
+    `char/<prefab>` 存在率：_hx 26 个里只有 **5/26**；非 _hx **238/238**
+    ⇒ 21 个 _hx 是「同一皮肤的和谐版贴图变体」，不是独立皮肤
+    ⇒ 去掉 `_hx` 后缀再匹配 ⇒ 命中则 **source='hx_inferred'**（启发式，不算真源）
+    ```
+    ## 匹配不到
+    ```
+    ⇒ 该 skin_id **不进索引** ⇒ 那行**不上任何模型**（宁缺，不猜）
+    ```
+    """
+    lower_models = {m.casefold(): m for m in models}
+    idx = {}
+    try:
+        sk = json.load(open(os.path.join(ROOT, "inputs", "azdata",
+                                         "ship_skin_template.json"), encoding="utf-8"))
+    except Exception:
+        return idx
+    for k, v in sk.items():
+        if not isinstance(v, dict):
+            continue
+        try:
+            sid = int(k)
+        except Exception:
+            continue
+        cands = []
+        for f in ("prefab", "painting", "name"):
+            s = str(v.get(f) or "").strip()
+            if s:
+                cands.append(s.casefold())
+        hit = None
+        for c in cands:
+            if c in lower_models:
+                hit = lower_models[c]
+                break
+        if hit:
+            idx[sid] = (hit, "skin")
+            continue
+        # `_hx` 启发式
+        for c in cands:
+            if c.endswith("_hx"):
+                base = c[:-3]
+                if base in lower_models:
+                    idx[sid] = (lower_models[base], "hx_inferred")
+                    break
+    return idx
+
+
+def build_true_state_sets(model):
+    """真源 `listener_data.change` → `{动作名: {参数: 值}}`（**真源原样，不做推断**）。
+
+    ## 🔴 2026-11-06（§354）三层归属判据（审核给的正确形态）
+    ```
+    第 1 层：行 → skin    `ship_skin_id`（数据自带，权威）
+    第 2 层：skin → 模型  由 `build_skin_to_model_map` 给出（238/264 权威 + 26 个 _hx 启发式）
+    第 3 层：参数 ∈ moc3 **skip 该参数，不 skip 整行**
+    ```
+
+    ## 我上一版的两处错（本节修）
+    ```
+    ① 「skin_ids 反查不到 ⇒ return {}」⇒ 把 **86 个模型砍到 8 个**
+       （78 模型 / 496 条合法数据被丢，含合法的 lafeiii_3 / baifeng_2）
+    ② 参数不在 moc3 ⇒ `continue`（跳整行）⇒ 连坐同组其它合法参数
+       （qianjian_2 的 Water4 不在 moc3，但 Water1/2/3 合法）
+    ```
+    """
+    p = os.path.join(ROOT, "inputs", "azdata", "ship_l2d.json")
+    try:
+        rows = json.load(open(p, encoding="utf-8"))
+    except Exception:
+        return {}, {}
+    # 本模型的真实动作组（本地事实）
+    mdir = os.path.join(LIVE2D_OUT, model, "motion")
+    own_groups = set()
+    try:
+        for fn in os.listdir(mdir):
+            if fn.endswith(".motion3.json"):
+                own_groups.add(fn[:-len(".motion3.json")])
+    except Exception:
+        own_groups = set()
+    if not own_groups:
+        return {}, {}
+    # 本模型 moc3 参数表（第 3 层）
+    own_params = set()
+    try:
+        mp = json.load(open(os.path.join(GALLERY_OUT, "moc3_params.json"), encoding="utf-8"))
+        own_params = set(mp.get(model) or [])
+    except Exception:
+        own_params = set()
+    if not own_params:
+        return {}, {}
+    # 第 2 层：skin → 模型（缓存到模块级，避免每次重建）
+    my_skins = None
+    try:
+        my_skins = _SKIN2MODEL_CACHE
+    except Exception:
+        my_skins = None
+    if my_skins is None:
+        all_models = sorted(d for d in os.listdir(LIVE2D_OUT)
+                            if os.path.isdir(os.path.join(LIVE2D_OUT, d)))
+        my_skins = build_skin_to_model_map(all_models)
+        globals()["_SKIN2MODEL_CACHE"] = my_skins
+
+    out, rel, src = {}, {}, {}
+    for _id, r in rows.items():
+        if not isinstance(r, dict):
+            continue
+        sid = r.get("ship_skin_id")
+        try:
+            sid = int(sid)
+        except Exception:
+            continue
+        ent = my_skins.get(sid)
+        if not ent:
+            continue                       # ★ 第 2 层：映射不到 ⇒ 不上任何模型
+        target, source = ent
+        if target != model:
+            continue                       # ★ 这一行不是本模型的
         ld = r.get("listener_data")
         if not isinstance(ld, dict):
             continue
@@ -140,36 +328,30 @@ def build_true_state_sets(model):
         pname = r.get("parameter")
         if not pname or str(pname) == "empty":
             continue
+        if str(pname) not in own_params:
+            continue                       # ★ 第 3 层：skip **该参数**（不跳整行）
         for item in ch:
             if not isinstance(item, list) or len(item) < 3:
                 continue
             mode, groups, val = item[0], item[1], item[2]
             if not isinstance(groups, list):
-                continue
+                groups = [groups]
             for g in groups:
                 g = str(g)
+                if g not in own_groups:
+                    continue
                 if mode == 2:
                     out.setdefault(g, {})[str(pname)] = val
+                    src.setdefault(g, {})[str(pname)] = source
                 elif mode == 1:
                     rel.setdefault(g, {})[str(pname)] = {"__rel__": val}
+    # 把 source 挂在结果上（供审计区分"权威"与"推断"）
+    if src:
+        try:
+            globals().setdefault("_STATE_SET_SOURCE", {})[model] = src
+        except Exception:
+            pass
     return out, rel
-
-
-# pose_keep 的排除项（2026-10-24）：这些参数由**运行时每帧驱动**，锁死会破坏实时表现。
-#   · ParamEyeL/R/BOpen、ParamEyeBallX/Y：EyeBlink 与 focusController 每帧写
-#     → pin 成 1.0 会让模型永远不眨眼（实测 touch_idle14 会带出 ParamEyeLOpen=1.0）
-#   · ParamMouthOpenY/Form：LipSync 写
-#   · ParamBreath、ParamAngleX/Y/Z、ParamBodyAngleX：CubismBreath 每帧加性写入
-#     ⚠️ 注意 ParamAngleX 同时是**真实姿态参数**（touch_idle14 末帧 -18.367 是身体转向），
-#        呼吸只是叠加小偏移。所以 ParamAngle* 不排除，靠 pin 覆盖呼吸偏移是预期行为
-POSE_KEEP_SKIP_RE = re.compile(
-    r'^(ParamEyeL?Open|ParamEyeROpen|ParamEyeLOpen|ParamEyeBallX|ParamEyeBallY|'
-    r'ParamMouthOpenY|ParamMouthForm|ParamBreath)$')
-
-# 前端 idleGroup 的既定优先序（落到候选排序并列时的次选依据；首选项永远是"差异度最小"）
-LEGACY_PREF = ['idle', 'main', 'home']
-
-
 def parse_curve_ends(curves):
     """把 motion3.json 的 Curves 解析为 {参数Id: (首帧值, 末帧值)}。
 

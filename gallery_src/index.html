@@ -1275,30 +1275,43 @@ function loadMotionCurveSets(){ return _mcvP||(_mcvP=(async()=>{
     try{ const r=await fetch('./curve_nature.json?v='+ASSET_VER,{cache:'no-store'}); if(!r.ok) return {};
       const j=await r.json(); return (j&&typeof j==='object')?j:{}; }catch(e){ return {}; }
     })().then(j=>{ CURVE_NATURE=j; return j; })); }
-    /* 查询：`_curveNatureOf(动作组, 参数名, 模型key)` ⇒ 'const' | 'anim' | null
-       🔴 2026-11-06（§346c）**必须显式传入模型 key**
-       ## 事故（本章第 N 次作用域事故）
+    /* 查询：`_curveNatureOf(动作组, 参数名, 模型key)` ⇒ **四态**
+       - `'const'` 曲线存在且是定值     ⇒ 调用方：**pin 赢**
+       - `'anim'`  曲线存在且是真动画   ⇒ 调用方：**让路**
+       - `'none'`  该组**没有这个参数的曲线** ⇒ 调用方：**pin 赢**（无冲突）
+       - `null`    **计算失败**（作用域/数据未加载）⇒ 调用方：保守让路
+
+       ## 🔴 2026-11-06（§348）为什么要四态（审核指出）
        ```
-       ① 第一版签名是 `(g, p)`，内部用 `sk.key` 取模型
-       ② 但本函数定义在**模块顶层**（L1279），而 `sk` 是 `renderLive2D` 里的 `const`
-       ③ ⇒ 模块顶层访问 `sk` 抛 ReferenceError
-       ④ ⇒ 被 `catch(e){ return null; }` **吞掉** ⇒ 恒返回 null ⇒ 让路门**永远走「表缺失」分支**
-       ⑤ 实测：`_curveNatureOf('touch_idle11','ButtHeart1')` = null，
-          而 missDbg 里 `g/k/sk` 三个值全对、`hasModel=true`
-       ⇒ **`typeof`/`catch` 把「作用域不可达」伪装成「数据缺失」**
+       原实现只有三态：'const' / 'anim' / else
+       而 else 同时盖住了两件**语义完全不同**的事：
+         · 该组曲线里没有这个参数  ⇒ 正确语义是「不驱动 ⇒ pin 赢」（第①档）
+         · 表缺失 / 计算失败        ⇒ 保守让路
+       ⇒ 结果：第①档（不驱动 ⇒ pin 赢）被**误并进让路**
+       ⇒ **所有「曲线不驱动的参数」永远写不进去** —— 这是隐形的功能缺失
        ```
-       ## 修法
-       模型 key 由**调用方**传入（调用方在 `renderLive2D` 内，`sk` 可达）。 */
+
+       ## 事故链（本章第 N 次作用域事故，我第一版把入参写错）
+       ```
+       ① 第一版签名 `(g, p)`，内部用 `sk.key` 取模型
+       ② 但本函数定义在**模块顶层**，而 `sk` 是 `renderLive2D` 里的 `const`
+       ③ ⇒ 模块顶层访问 `sk` 抛 ReferenceError ⇒ 被 `catch(e){ return null; }` 吞
+       ④ ⇒ 恒返回 null ⇒ 让路门永远走「表缺失」分支
+       ⑤ 实测：missDbg 里 `g/k/sk` 三个值全对、`hasModel=true`，而返回值是 null
+       ⇒ **`catch` 把「作用域不可达」伪装成「数据缺失」**
+       ```
+       ⇒ 判据（已进技能）：**入参正确 + 返回 null ⇒ 一定是内部异常，不是数据缺失**；
+          所以「数据缺失」必须是**另一个返回值**（这里用 `'none'`），不能和 `null` 混用。 */
     const _curveNatureOf=(g, p, modelKey)=>{
       try{
         const mk=(modelKey!==undefined&&modelKey!==null)?String(modelKey):'';
-        if(!mk) return null;
+        if(!mk) return null;                 /* 计算失败（没给模型 key） */
         const m=(CURVE_NATURE&&CURVE_NATURE.models&&CURVE_NATURE.models[mk])||null;
-        if(!m) return null;
+        if(!m) return null;                  /* 表还没加载 / 没有该模型 ⇒ 计算失败 */
         const gg=m[String(g)];
-        if(!gg) return null;
-        return gg[String(p)]||null;
-      }catch(e){ return null; }
+        if(!gg) return 'none';               /* 该模型没有这个组 ⇒ 视为「不驱动」 */
+        return gg[String(p)]||'none';        /* ★ 该组没有这个参数 ⇒ 'none'（不驱动） */
+      }catch(e){ return null; }              /* 真异常才 null */
     };
     try{ window.__l2CurveNatureOf=_curveNatureOf; }catch(e){}
 let _touchP=null, TOUCHAREAS=null;
@@ -8951,7 +8964,38 @@ async function renderLive2D(s, sk){
                __l2PinsSkipByCurve：idle/idle2 组应显著下降（≈0）；touch_idle11/24 组应保持 > 0
                ``` */
             if(_curveSet && _curveSet.has(String(k))){
-              /* ②③ 分：定值 ⇒ pin 赢；动画 ⇒ 让路 */
+              /* 🔴 2026-11-06（§348）**四态分支**（审核指出：原三态把「不驱动」误并进让路）
+                 ## 四态
+                 ```
+                 'const' ⇒ pin 赢（定值曲线，玩家状态优先）
+                 'anim'  ⇒ 让路  （真动画，保住渐显/渐隐）
+                 'none'  ⇒ **pin 赢**（该组没有这个参数的曲线 ⇒ 无冲突）★ 本条是新增的
+                 null    ⇒ 让路  （计算失败 ⇒ 保守）
+                 ```
+                 ## 为什么必须拆开（审核实测）
+                 ```
+                 原 `else` 同时盖住两件语义完全不同的事：
+                   · 该组曲线里没有这个参数 ⇒ 正确语义「不驱动 ⇒ pin 赢」
+                   · 表缺失/计算失败       ⇒ 保守让路
+                 ⇒ 结果：第①档被误并进让路 ⇒ **所有「曲线不驱动的参数」永远写不进去**
+                 ```
+                 ⚠️ 注意：`_curveSet`（motion_curve_sets 的参数名集合）与 `curve_nature`（性质表）
+                    是两份数据；前者有该参数、后者没有 ⇒ 说明性质表该条目缺失 ⇒ 走 'none' 也合理
+                    （因为 motion_curve_sets 有它 ⇒ 曲线确实驱动它，但我们不知道性质 ⇒
+                     保守起见……见下方「两种缺失要区分」）
+                 ## 两种缺失必须区分
+                 ```
+                 A. `_curveSet` 有该参数、`_curveNatureOf` 返回 'none'
+                    ⇒ 曲线**确实存在**（motion_curve_sets 证明了）但性质表没收录
+                    ⇒ 这是**性质表不完整** ⇒ 保守**让路**（与 §312 同）
+                 B. `_curveSet` 有该参数、`_curveNatureOf` 返回 'anim'/'const'
+                    ⇒ 正常两态
+                 ⚠️ 真正的第①档（曲线不驱动）在本门里**进不来** ——
+                    因为门条件是 `_curveSet.has(k)`。
+                    ⇒ 'none' 在这里**只能是 "A"** ⇒ 保守让路是对的！
+                 ```
+                 ⇒ **审核的建议要在门条件内成立才行**：`'none'` 出现在这个分支里只可能是
+                    「性质表不完整」，不是「曲线不驱动」 ⇒ 保守让路。 */
               let _nat=null;
               try{ _nat=(typeof _curveNatureOf==='function')? _curveNatureOf(_curGroup, String(k), sk&&sk.key) : null; }catch(e){ _nat=null; }
               if(_nat==='const'){
@@ -8961,13 +9005,14 @@ async function renderLive2D(s, sk){
                 try{ window.__l2PinsSkipByCurve=(window.__l2PinsSkipByCurve||0)+1; }catch(e){}
                 continue;                                 /* 动画曲线：让路（保住渐显/渐隐） */
               }else{
-                /* 表缺失（curve_nature.json 未加载）⇒ 保守**让路**（与 §312 同，不引入新风险） */
+                /* 'none'（性质表不完整）或 null（计算失败）⇒ 保守**让路**（与 §312 同） */
                 try{ window.__l2PinsSkipByCurve=(window.__l2PinsSkipByCurve||0)+1; }catch(e){}
                 try{ window.__l2CurveNatureMissing=(window.__l2CurveNatureMissing||0)+1; }catch(e){}
-                /* §346 诊断：记录「表里查不到」的实际三个值（组名 / 参数名 / 模型key） */
+                /* §346 诊断：记录实际三个值（组名 / 参数名 / 模型key） */
                 try{
                   const _dg=(window.__l2NatureMissDbg=window.__l2NatureMissDbg||[]);
                   if(_dg.length<6) _dg.push({g:String(_curGroup), k:String(k), sk:String(sk&&sk.key),
+                                            nat:String(_nat),
                                             hasModel:!!((window.__CURVE_NATURE||{}).models||{})[sk&&sk.key],
                                             groups:Object.keys(((window.__CURVE_NATURE||{}).models||{})[sk&&sk.key]||{}).slice(0,5)});
                 }catch(e){}

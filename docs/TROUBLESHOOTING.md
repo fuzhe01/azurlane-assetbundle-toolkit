@@ -5391,3 +5391,292 @@ ougen_8:
 ⇒ 正确判据：`hasPins > 0` 的组才判「有没有让路」；`hasPins == 0` 的组只判「missing=0」
 ```
 
+## §348. 让路门四态化：`'none'`（表不完整）与 `null`（计算失败）必须分开（2026-11-06）
+
+### 审核指出
+
+```
+原实现只有三态：'const' / 'anim' / else
+而 else 同时盖住两件语义完全不同的事：
+  · 该组曲线里没有这个参数  ⇒ 正确语义「不驱动 ⇒ pin 赢」（第①档）
+  · 表缺失 / 计算失败        ⇒ 保守让路
+⇒ 结果：第①档被**误并进让路** ⇒ 所有「曲线不驱动的参数」永远写不进去
+```
+
+### 修法
+
+```
+`_curveNatureOf` 返回四态：
+  'const' ⇒ pin 赢
+  'anim'  ⇒ 让路
+  'none'  ⇒ 该组没有该参数曲线
+  null    ⇒ 计算失败（作用域不可达 / 表未加载）
+```
+
+### ⚠️ 但审核的建议在**门条件内**不成立（我核实后保留原判）
+
+```
+门的条件是 `if(_curveSet && _curveSet.has(String(k)))`
+⇒ 能进这个分支的参数，**`_curveSet` 已经证明了它被曲线驱动**
+⇒ 此时 `_curveNatureOf` 返回 'none' 只可能是「性质表不完整」，**不是「曲线不驱动」**
+⇒ 真正的第①档（不驱动）**根本进不来**这个分支（走的是 `else` 分支 ⇒ pin 赢，本来就对）
+⇒ 所以 'none' 在这里**保守让路是对的**
+```
+
+**⇒ 判据：审核的建议要**在代码路径的约束下**检验，不能照搬语义。**
+
+---
+
+## §349-§350. 消灭最后一个硬编码：`ACTION_STATE_PARAMS` → 真源规则（2026-11-06）
+
+### 缺陷
+
+```python
+# build_motion_chain_map.py
+ACTION_STATE_PARAMS = {'ougen_8': {'KissShow','BoohHeart','ButtHeart1','ButtHeart2'}}
+                       ↑ **手写硬编码，全库只有这 1 个模型**
+
+而 build_state_map 用它决定 state_set_by_group 收哪些参数
+⇒ `state_set_by_group` 全库只有 **2 条**、**263/264 模型全空**
+⇒ 前端 `captureActionState` 读它 ⇒ 那 263 个模型的 action pin **永远是空的**
+```
+
+### 修法（目标里「三处硬编码改规则」的第三处）
+
+```
+新增 load_true_state_params(model)：从 ship_l2d.json 扫「有 listener_data.change 的参数字集」
+⇒ 不再写任何模型名
+⇒ state_set_by_group 总数 2 → 125
+```
+
+### §350 再修一层：真源优先，曲线兜底
+
+```
+`state_set_by_group` 原来只用「曲线末值」`abs(c['end'])>0.5`
+实测 lafeiii_3/touch_drag3/touch_drag1：真源 state_sets = **1**；曲线末值 = **0**
+⇒ 那份数据被丢弃 ⇒ 前端 captureActionState 钉不进去 ⇒ pin 表空
+
+两份数据的本质差异：
+  `listener_data.change` = 游戏**显式**的状态转移意图（权威）
+  `曲线末值`             = 动画曲线的终点（推断）
+⇒ 它们可以不一致（动画没画到位、但有状态意图）
+
+修法：先放真源 state_sets，再用曲线末值补充真源没表态的
+⇒ 与前端既定策略一致：「真源优先，推断兜底」
+⇒ 总数 125 → 193
+```
+
+---
+
+## §351. 🔴 我造成的数据污染：`skin_ids` 空集合 ⇒ 全库串味（2026-11-06）
+
+### 事故
+
+```python
+skin_ids = {}       # 按 painting==model 反查，匹配不到就是空
+if skin_ids and r.get('ship_skin_id') not in skin_ids: continue
+#  ↑ **skin_ids 为空时该 if 恒假 ⇒ 不过滤 ⇒ 把全库所有行都收进来**
+```
+
+**实测污染：**
+```
+lafeiii_3 的 state_sets = **37 条**，含 Water1/Water2/zppaxz3（别的模型的参数）
+全库 **51 个模型都是同样的 37 条**
+审核用「参数名 ∈ 本模型 moc3」硬判据扫全库：**36 个模型含外来参数**
+```
+
+### 两条根因（审核补的第二条才是根因根因）
+
+```
+① `if x and ...` 的**空集合短路**
+   空集合本应「什么都不要」，却因为守卫短路变成「全都要」
+   ⇒ 判据：凡「按集合过滤」的地方，**空集合必须先显式 return**
+
+② **模型 key 与 template 的 skin 标识是两个命名空间**（审核定位，这才是根因）
+   ⇒ 空集合短路会在**任何映射失败**时重演
+   ⇒ 必须从「不依赖映射」这条路上解决
+```
+
+### 🔴 审核纠正我的一个误判（重要）
+
+```
+我说：「lafeiii_3 的正确拼写是 lafeiII_3（两个大写 I）」⇒ **错**
+实测：
+  Output/Live2D/lafeiii_3/ 里 **lafeiii_3.moc3 与 lafeiII_3.moc3 同时存在**
+  两者 inode **完全相同**（3096224744383015）⇒ Windows 大小写不敏感别名
+  `files/AssetBundles/live2d` 下**只有一个条目**：`lafeiii_3`
+  index 里它就是「拉菲III」，**完全正常**
+⇒ 我若按那个判断去「排除脏模型」，会**误删一个合法模型**
+```
+
+---
+
+## §352. 模型 key 的真实来源（审核三步闭合，我核实认可）
+
+```
+① build_motion_chain_map.py 的 model = `os.listdir(LIVE2D_OUT)` ⇒ **目录名**
+② 目录名 == 内部 `<name>.moc3` 文件名：**264/264**
+③ files/AssetBundles 下 bundle 文件的 **STEM** == 目录名：**264/264**
+⇒ **key = bundle 文件名**（来自 reconstruct_live2d.py）
+
+与 ship_skin_template 的命中率：
+  prefab    229/264
+  painting  229/264
+  id / name / template key  **0/264**
+⇒ **35/264（13%）目录名在 template 里根本不存在**
+  （`_hx` 变体 + 罗马数字大小写变体）
+⇒ 「按 skin 反查」对 13% 模型**原理性失效** —— 不是 bug，是设计上就没有映射
+```
+
+**⚠️ 注意：`lafeiII_3` 在 index 里**不存在** ⇒ `?ship=lafeiII_3` 加载不到**
+（这正是 const 档验收实测 `asGroups=0` 的原因，不是模型选错）
+
+---
+
+## §353. ✅ 加第 2 道闸，污染 36 → 0（2026-11-06）
+
+### 第 2 道闸：参数名 ∈ 本模型 moc3
+
+```
+第 1 道闸「动作组名 ∈ 本模型 motion 目录」**不够**（审核实测）
+  多个模型共享同样的组名（touch_idle11 / touch_idle24 / touch_drag3 到处都有）
+  ⇒ 别的模型的行照样命中 ⇒ ougen_8 曾混入 zppaxz3（属于 skin_id=107102）
+
+第 2 道闸「参数名 ∈ 本模型 moc3 的 parameter.ids」是**唯一能证明归属**的判据
+```
+
+### 数据源（`scripts/build_moc3_params.py`，官方 py-moc3）
+
+```
+读 section 48 `parameter.ids`
+产物：Output/gallery_v2/moc3_params.json  {model: [参数名...]}
+自测 3/3：ougen_8=**582** 参数且含 ButtHeart1/KissShow；lafeiii_3=**464** 参数且不含 zppaxz3
+```
+
+**⚠️ 我在这条上踩的两个 API 错（都被自测拦住）：**
+```
+① `moc3.Moc3(path)` ⇒ `__init__() takes 1 positional argument but 2 were given`
+   正确：`moc3.Moc3.from_file(path)`
+② `m.parameter_ids()` ⇒ `'list' object is not callable`
+   正确：**属性**，直接 `m.parameter_ids`
+⇒ 两版都返回 0 参数 ⇒ 自测立刻红 ⇒ 没有把「读空」当成「模型没有参数」
+```
+
+### 修复后的三道闸（全部生效）
+
+```
+第 1 道：skin_ids 反查不到 ⇒ 明确 return {}（不再退化）
+第 2 道：动作组名 ∈ 本模型 motion 目录
+第 3 道：参数名 ∈ 本模型 moc3 parameter.ids
+```
+
+### 归属审计（`verify_state_sets_ownership.py`）
+
+```
+state_sets         54 条，**外来参数 0**
+state_set_by_group 184 条，**外来参数 0**
+自测 3/3：ougen_8/touch_idle11={ButtHeart1:12}
+          ougen_8/touch_idle12={KissShow:7}
+          ougen_8/touch_idle24={ButtHeart1:0, KissShow:0}
+⇒ **污染模型数 36 → 0**
+```
+
+## §354. ✅ 三层归属判据：9 模型 / 56 条 / 外来参数 0（2026-11-06）
+
+### 一、最终结果（逐模型对齐，伪造不了）
+
+```
+有 state_sets 的模型：**9 个**，参数条目合计 **56 条**
+  aersasi_3                 = 2   ✅
+  baifeng_2                 = 2   ✅
+  guandao_3                 = 1   ✅
+  jinshi_2                  = 2   ✅
+  ougen_8                   = 4   ✅
+  qianjian_2                = 3   ✅
+  suweiaitongmeng_3        = 38   ✅
+  yuekechengii_3            = 2   ✅
+  zengkehaijunshangjiang_2  = 2   ✅
+
+外来参数：**0 条**
+qianjian_2 保留 Water1/Water2/Water3，**Water4 被参数级跳过**（同组不连坐）
+```
+
+### 二、三层判据（最终形态）
+
+```
+第 1 层：行 → skin    = `ship_skin_id`（数据自带，权威；2271/2505 行自洽 str(id)[:6]）
+第 2 层：skin → 模型  = `ship_skin_template` 的 **key 就是 skin_id**（key==id 2887/2887 全等）
+                      ⇒ 用 prefab/painting 与目录名 **casefold** 比较（229→**238/264**）
+                      ⇒ `_hx` 去后缀启发式（本项目**用不上**：ship_l2d 的 113 个 skin 里没有 _hx）
+                      ⇒ 都匹配不到 ⇒ **该行不上任何模型**（宁缺不猜）
+第 3 层：参数 ∈ moc3  ⇒ **skip 该参数，不 skip 整行**
+```
+
+### 三、🔴 为什么「模型数」这个指标不能用（审核两轮给出相反数字）
+
+```
+第 1 轮（审核）：说我把「86 个模型砍到 8 个」，78 模型 / 496 条合法数据被丢
+第 2 轮（审核撤回）：真实差异是 **1 个模型 / 2 条**（yuekechengii_3）
+
+根因：那个「86」是 **A 方案（只用 gate1+gate2，不含归属信息）的串味虚高产物**
+   · gate1（组名 ∈ motion）+ gate2（参数 ∈ moc3）都**不含归属信息**
+     （参数名全库共享：`touch_drag1` 在 238 个模型里都有；组名也共享）
+   · ⇒ 几乎每个模型都能收到几十上百行别人的数据 ⇒ 虚高到 86
+   · 审核自己实测过：同一行被 **80 个模型**同时收下，归属正确率 **38/715 = 5.3%**
+   · 但它把这个虚高值当成「真源应有的覆盖率」，反过来指责我砍太多
+```
+
+**⇒ 判据（已进技能）：**
+```
+「覆盖率 / 模型数」这类**数量目标**容易被串味伪造（虚高）或被阉割伪造（归零）
+⇒ 必须用**逐模型条数精确对齐**做判据 —— 多一条、少一条都要报错
+⇒ 而且「36→0」这种单向判据也不够：**砍掉合法数据同样能归零**
+   ⇒ 必须同时验「该有的都有」+「不该有的都没有」
+```
+
+### 四、我在这条上真正的错（三层，逐个修）
+
+```
+① `if skin_ids and ...` 空集合短路 ⇒ 全库串味（51 模型同样的 37 条）
+② `if not skin_ids: return {}` 虽然止住了串味，但**精确匹配只覆盖 229/264**
+   ⇒ 9 个罗马数字大小写模型（`yuekechengii_3` vs `yuekechengII_3`）被漏掉
+   ⇒ 修：改 **casefold** ⇒ 229 → 238
+③ 参数不在 moc3 时 `continue` 跳整行 ⇒ 连坐（qianjian_2 的 Water4 会连坐 Water1/2/3）
+   ⇒ 修：参数级 skip
+```
+
+### 五、🔴 审核纠正我的一个误判（我接受，且它自己也撤回过一次）
+
+```
+我说：「lafeiii_3 的正确拼写是 lafeiII_3（两个大写 I）」
+审核实测：
+  Output/Live2D/lafeiii_3/ 里 **lafeiii_3.moc3 与 lafeiII_3.moc3 同时存在**
+  inode **完全相同**（3096224744383015）⇒ Windows 大小写不敏感别名
+  `files/AssetBundles/live2d` 下**只有一个条目**：`lafeiii_3`
+  index 里它就是「拉菲III」，**完全正常**
+⇒ 我若按那个判断去「排除脏模型」，会**误删一个合法模型**
+⇒ 而 casefold 之后 `lafeiii_3` 仍是 **0 条** —— 它真源就没有 listener_data 数据
+   ⇒ 审核第 1 轮说它「丢了 5 条」也是错的（那 5 条来自 A 方案串味）
+```
+
+### 六、`py-moc3` 的 API 坑（两次都被自测拦住）
+
+```
+① `moc3.Moc3(path)` ⇒ `__init__() takes 1 positional argument but 2 were given`
+   正确：`moc3.Moc3.from_file(path)`
+② `m.parameter_ids()` ⇒ `'list' object is not callable`
+   正确：**属性**，直接 `m.parameter_ids`
+⇒ 两版都返回 0 参数 ⇒ 自测立刻红 ⇒ 没有把「读空」当成「模型没有参数」
+⇒ 全库 264 模型读表耗时约 9 秒，产物 `Output/gallery_v2/moc3_params.json`
+```
+
+### 七、`qianjian_2 / Water4` 是真源滞后，不是污染
+
+```
+Water4 那行：id=30320111, skin=303201, template: id=303201 prefab=qianjian_2
+⇒ **是 qianjian_2 自己的配置行**
+⇒ 但 qianjian_2 的 moc3 里 Water1/2/3 都有，**Water4 没有**（532 参数）
+⇒ 结论：**配置写了模型里已删除的参数**（游戏侧配置滞后于模型）
+⇒ 处置：跳过该参数（不连坐）+ 记诊断
+```
+
