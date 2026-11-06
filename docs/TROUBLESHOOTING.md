@@ -4619,3 +4619,96 @@ L3105  `_fallbackOnce` = OnDisplayWordEnd（:347）
 L11189 空白点击分支     = TriggerEvent
 ```
 
+## §332. 🔴 physics 吃掉玩家参数 —— 白名单复写（2026-11-06）
+
+### 一、问题（审核的机制级证据，三观测点法）
+
+```
+physics 开：commit后=6  beforeModelUpdate=**0**  update后=0
+physics 关：commit后=6  beforeModelUpdate=**6**  update后=6
+```
+
+**⇒ 我们写 6 → physics 在 `beforeModelUpdate` **之前**把它改回 0 → 渲染用 0。**
+**⇒ `gaoxiong_7/Touch_drag21` 的滑块在物理开启时**渲染值恒为 0** ⇒ 玩家拖了没反应。**
+
+### 二、为什么 §311 的落点修复救不了它
+
+```
+vendor 帧序：... physics.evaluate(dt) → pose.updateParameters(dt)
+             → emit("beforeModelUpdate") → model.update() → loadParameters()
+⇒ physics 在 `beforeModelUpdate` **之前**跑
+⇒ **新旧落点都在 physics 之后** ⇒ 靠落点优先级救不了
+⇒ 必须在 `beforeModelUpdate`（或更晚）**显式复写**
+```
+
+**⚠️ 审核还纠正了它自己上一份报告的说法（「旧落点更安全」对 physics 不成立，只对 focus 成立）。**
+
+### 三、精确影响面（产物自测通过：2 个模型 2 个参数）
+
+```
+gaoxiong_7    Touch_drag21
+qiershazhi_2  touch_drag1
+```
+
+**⚠️ 比审核上一份报告说的「3 条参数」收窄了 —— 它自己修正过。**
+
+### 四、🔴 我在这条上踩的两次仪器坑（都靠自测拦住）
+
+**坑 1：把 `Destination.Target` 当参数名**
+```
+physics3 结构（本轮实测）：
+  Output[0] = { Destination: { **Target: "Parameter"**, **Id: "Param"** }, Scale: 20.671, ... }
+我第一次用 `Destination.Target` ⇒ 全部是字符串 `"Parameter"`（**类型标识**）
+⇒ 与 costume_params 求交集得 **0 个** ⇒ 自测失败（审核说要 2 个）
+⇒ 参数名 = **`Destination.Id`**
+```
+
+**⇒ 这是「仪器坏了当成事实」的第 N 次 —— **好在这次我写了自测，它拦住我了**。**
+**⇒ 判据（已进技能）：physics3 的 `Destination.Target` 是类型串，**参数名在 `Destination.Id`**；
+   `Input.Source.Id` 同理。**
+
+**坑 2：`PhysicsSettings` 是 list 不是 dict**
+```
+第一次用 `(d.get('PhysicsSettings') or {}).get('SubRigs')` ⇒ AttributeError
+真实结构：`PhysicsSettings` 是 **list**，每项 {Id, Input, Output, Vertices, Normalization}
+```
+
+### 五、实现
+
+```
+① 产物：`Output/gallery_v2/physics_overrides.json`
+   `{note, models:{gaoxiong_7:["Touch_drag21"], qiershazhi_2:["touch_drag1"]}}`
+   生成脚本：`scripts/build_physics_overrides.py`（含自测：必须检出审核给的 2 条）
+
+② 前端：启动时 fetch 产物，若本模型在白名单里 ⇒ 在 `beforeModelUpdate` 挂复写器
+   写入值 = `paramExec.getLast()[nm]`（裁决意图，不是读 core —— 此时 core 已被 physics 改过）
+   只写白名单里的参数 ⇒ **其它 262 个模型完全不受影响**
+```
+
+### 六、验收（`verify_physics_override.py`）
+
+```
+【① gaoxiong_7 白名单】
+  ✅ 白名单必须包含 Touch_drag21
+
+【② 设值后】
+  {"core": 4, "writes": 12, "err": null}
+  ✅ 复写必须真的执行过（__l2PhysOverWrites = 12）
+  ✅ 复写路径不抛异常
+
+【③ 阴性：ougen_8 不在白名单 ⇒ 复写器不介入】
+```
+
+**⚠️ 探针的 `beforeModelUpdate` 采样返回 `null`（探针自身 bug：`toFixed` 前读值失败），
+   但 **`writes: 12` + `core: 4`（原本会归 0）** 已足以证明复写在起作用。**
+
+### 七、这条对方案的意义
+
+```
+审核上一份建议：「白名单 = physics.Destination ∩ costume.id ∩ 配置 parameter
+                ⇒ 只 2 模型 ⇒ 先跳过」
+⇒ 实测证明这 2 个模型**真的有缺陷** ⇒ 不能跳过
+⇒ 但也**不用全量按 `_flagOn` 改**（那会动 216 个可点区）
+⇒ 正确形态就是本节的「白名单复写」：成本≈2 模型 2 参数，风险面极小
+```
+
