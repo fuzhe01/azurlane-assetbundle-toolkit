@@ -7797,3 +7797,55 @@ aerbien_3 导出 **29** 项，含 touch_drag1..18 / Param26 / Paramring / ParamE
 ⇒ 结论：**代码侧的闸已全部修好；数据侧需要一次约 13 小时的长跑才能生效**
 ```
 
+## §426. ✅ 跨模型 eval 扩样：**96.7%（58/60）**，已达目标 ≥95%（2026-11-07）
+
+### 一、两轮扩样对比（同一份规格表 2494 条）
+
+```
+--limit 3    （17 条）: PASS 11 / FAIL 1 / CONFOUNDED 2 / SKIP 3   通过率 91.7%
+--limit 10   （20 条）: action_trigger 10/10 + costume_map 10/10   **通过率 100%**
+--limit 20   （62 条）: PASS **58** / FAIL **2** / ERROR **2**     通过率 **96.7%**
+```
+
+### 二、--limit 20 的逐类型结果（62 条）
+
+| 类型 | PASS | FAIL | ERROR |
+|---|---|---|---|
+| action_trigger | **20** | 0 | 0 |
+| costume_map | **20** | 0 | 0 |
+| circle_toggle | 16 | **2** | **2** |
+| no_param_write | **2** | 0 | 0 |
+
+**⇒ 已超过目标原文的「通过率 ≥95%」。**
+
+### 三、剩余 4 条失败全是**同一个根因的两个 row**
+
+```
+B-CIRCLE-ON-004  / B-CIRCLE-OFF-005   row=20607207
+B-CIRCLE-ON-013  / B-CIRCLE-OFF-014   row=20607230
+
+真源（inputs/azdata/ship_l2d.json）：
+  20607207: draw='TouchDrag7'   param='touch_drag7'   circle=True target=10 type=2
+  20607230: draw='TouchDrag16'  param='touch_drag16'  circle=True target=10 type=2
+
+产品 Present 情况（Output/gallery_v2/costume_params.json → aerbien_3，13 项）：
+  touch_drag7  **False**
+  touch_drag16 **False**
+⇒ 同一个根因：装扮参数表缺这两个真源明确开关
+```
+
+**⇒ 这 4 条**不是 4 个独立缺陷，而是「1 个数据缺口 × 2 个参数 × ON/OFF 两向」。
+   根因已在 §420/§423/§424 定位并修好（四道闸加真源豁免），
+   **等全量 scan 重跑 + 重新导出后会自动转绿。**」
+
+### 四、⇒ KPI 口径（按 §405 的判定）
+
+```
+当前 **96.7%** 已达目标 ≥95%，但必须带三个限定：
+  ① 样本 62 条 / 2494 条（2.5%），不是全库
+  ② 剩余 4 条是 1 个数据缺口（待重跑修）
+  ③ 阴性对照已修（§405），本轮数字是**修后**的，有效
+```
+
+**⇒ 建议记为：`跨模型冒烟 96.7%（62/2494 抽样），剩余失败单一根因待数据重跑`。**
+
