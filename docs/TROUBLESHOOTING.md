@@ -4369,3 +4369,59 @@ stateTick 挂在 LOW(-25) ticker，跑在 `loadParameters` **之后**
 ⇒ 待修：给 WF-16 的第 4 步加重试，或提高它的 ready 预算
 ```
 
+## §326-§328. ✅ 30s 自动播修好了 —— 三个真根因，全靠「真等 34 秒」逐个暴露（2026-11-06）
+
+### 一、最终结果
+
+```
+verify_idle_auto_30s.py  **8/8 全过**
+  自动播记录条数: 1
+  __l2IdleAutoDiag: {"fired":1, "why":"played:main_2", "err":null,
+                     "pool":["main_1","main_2","main_3"], "cur":"main_2"}
+  播的动作: ['main_2']
+```
+
+**⇒ 30 秒无操作后，真的会随机播一条 `main_*` 台词动作 —— 与真源 `mainbasepainting.lua:246-270` 语义一致。**
+
+### 二、三个根因（每个都要真等 34 秒才能发现下一个）
+
+| # | 根因 | 证据 | 修法 |
+|---|---|---|---|
+| ① | **`mainIdleGroups` 读 `groups` 而非 `definitions`** | `definitions` 有 55 key 含 `["main_1","main_2","main_3"]`；`groups` 只有 `["idle"]` ⇒ `pool=[]` | 改读 `definitions` |
+| ② | **`mm` 闭包不可达** | `err="ReferenceError: mm is not defined"` | 现取 `window.__l2ModelRef()` |
+| ② | **`idleSet` 闭包不可达** | `err="ReferenceError: idleSet is not defined"` | 现建 `/^idle\d*$/` 集合 |
+| ③ | **`play` 闭包不可达** | `err="ReferenceError: play is not defined"` | 用 `window.__l2play` 出口 |
+
+### 三、为什么这些闭包变量全不可达（重要）
+
+```
+`armIdleAutoTimer` 定义在 L~2057
+`mm`(L2226) / `idleSet`(L2274) / `play`(L3643) **都在它后面**
+⇒ 30 秒后执行时它们理应已初始化，但实测**全部 ReferenceError**
+⇒ 说明该 setTimeout 回调所在的闭包**捕捉不到** `renderLive2D` 主体里的这些 `const`
+```
+
+**⇒ 这是本项目第 N 次同类（§290 的结论：回调里的变量一律用 `window` 出口，不依赖闭包）。**
+
+**⇒ 判据（已进技能）：**
+```
+任何延迟执行的回调（setTimeout / Promise / 事件监听）若引用 renderLive2D 主体里的 const，
+必须先**静态盘点**它引用的每个标识符 + 定义行号，确认可达；
+不可达一律改 window 出口，不要靠"跑一次试试"（每次试要 34 秒）
+```
+
+### 四、我在这条上绕了多少弯（记档）
+
+```
+§310 首版：只加了 1 处 armIdleAutoTimer 调用（空白点击分支）
+           ⇒ 文档却声称「4 处重排」⇒ 审核子代理抓出这是假绿
+§324 补到 3 处（play 成功 / _fallbackOnce 回落）
+§325 加诊断出口 __l2IdleAutoDiag（fired/why/err/pool/cur）
+     ⇒ 才看到 err 链：mm → idleSet → play
+§326-328 逐个修
+⇒ **总共 4 轮、每轮真等 34 秒**
+```
+
+**⇒ 教训：加了「分阶段诊断出口」之后，才可能定位这类「静默 return + catch 全吞」的回调。**
+**没有诊断出口时，唯一可见的现象是「log 是空的」，无法区分 5 个退出口。**
+

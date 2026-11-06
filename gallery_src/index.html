@@ -2000,7 +2000,28 @@ async function renderLive2D(s, sk){
       const mainIdleGroups=()=>{
         try{
           const out=[];
-          for(const gg of groups){
+          /* 🔴 2026-11-06（§326）**读 definitions，不读 `groups`**
+             ## 实测根因（§325c）
+             ```
+             ougen_8: motionManager.definitions 有 55 个 key，其中 3 个 main_*: [main_1,main_2,main_3]
+                      motionManager.groups 只有 **1 个 key: [idle]**
+             ⇒ `groups` 是「**当前正在播放的组集合**」，不是「全部动作组」
+             ⇒ 原实现读 groups ⇒ **永远返回空** ⇒ 30s 自动播从未工作过
+             ```
+             ## 为什么之前没发现
+             ```
+             `verify_idle_auto.py` 验证「有 main_* 组」时读的是 `motionManager.definitions`（对的），
+             而 `mainIdleGroups()` 读的是 `groups`（错的）⇒ **验证与实现读的不是同一个东西**
+             ```
+             ⚠️ 必须带 try：definitions 在模型未就绪时可能是空 ⇒ 返回 [] 而不是抛错。 */
+          let _allGroups=[];
+          try{
+            const _m=(window.__l2ModelRef?window.__l2ModelRef():null)||mdl;
+            const _defs=(_m&&_m.internalModel&&_m.internalModel.motionManager
+                         &&_m.internalModel.motionManager.definitions)||{};
+            _allGroups=Object.keys(_defs);
+          }catch(e){ _allGroups=[]; }
+          for(const gg of _allGroups){
             const m=/^main_(\d+)$/.exec(String(gg));
             if(m) out.push([gg,parseInt(m[1],10)]);
           }
@@ -2060,21 +2081,61 @@ async function renderLive2D(s, sk){
         if(window.__l2Paused) return;         /* 真源 `:247 isPuase` */
         _idleAutoTimer=setTimeout(()=>{
           _idleAutoTimer=null;
+          /* 🔴 2026-11-06（§325）**分阶段诊断**：回调内每个静默 return 都记原因
+             ## 为什么需要
+             ```
+             实测：armed=true 但真等 34 秒 __l2AutoPlayLog 仍 0 条
+             回调里有 5 个静默退出口 + catch(e){} 全吞 ⇒ 完全看不到卡在哪
+             ⇒ 加计数 __l2IdleAutoFired / 原因 __l2IdleAutoWhy / 异常 __l2IdleAutoErr
+             ```
+             ## 判据（三选一）
+             ```
+             fired=0            ⇒ 定时器**根本没触发**（Chrome 后台节流 / 被 clearTimeout）
+             fired>0 & why=paused  ⇒ 被 __l2Paused 挡住
+             fired>0 & why=action  ⇒ 被「正在播非待机动作」挡住
+             fired>0 & why=emptypool ⇒ mainIdleGroups() 返回空（我怀疑的主因）
+             fired>0 & why=playfail ⇒ play() 返回 false
+             fired>0 & err≠null  ⇒ 回调抛异常被吞（TDZ / 未定义）
+             ``` */
+          try{ window.__l2IdleAutoFired=(window.__l2IdleAutoFired||0)+1; }catch(e){}
           try{
-            if(window.__l2Paused) return;
-            const cur=String((mm.state&&mm.state.currentGroup)||'');
+            if(window.__l2Paused){ window.__l2IdleAutoWhy='paused'; return; }
+            /* §326：`mm` 闭包引用实测不可达（§325c 报 ReferenceError）⇒ 现取 */
+            let _cmm=null; try{ _cmm=(window.__l2ModelRef?window.__l2ModelRef():null)||mdl; }catch(e){}
+            const _mm2=_cmm&&_cmm.internalModel&&_cmm.internalModel.motionManager;
+            const cur=String((_mm2&&_mm2.state&&_mm2.state.currentGroup)||'');
             /* 正在播非待机动作 ⇒ 不打断（与真源 force=nil 同一判据） */
-            if(cur && !idleSet.has(cur) && cur!=='login') return;
+            /* §327：`idleSet` 闭包不可达（实测 ReferenceError）⇒ 现取。
+               语义等价：原集合 = _asLoops 派生的 idle* 组；这里用 definitions 里的 /^idle\d*$/ 重建。 */
+            let _isIdle=false;
+            try{
+              if(cur==='idle'||cur==='main'||cur==='home') _isIdle=true;
+              else if(/^idle\d*$/.test(cur)) _isIdle=true;
+              else if(cur){
+                const _m2=(window.__l2ModelRef?window.__l2ModelRef():null)||mdl;
+                const _dk2=Object.keys((_m2&&_m2.internalModel&&_m2.internalModel.motionManager
+                                        &&_m2.internalModel.motionManager.definitions)||{});
+                if(_dk2.some(k=>k===cur)){
+                  /* 是已知的动作组但不是 idle 系列 ⇒ 视为「正在播非待机动作」 */
+                  _isIdle=false;
+                }
+              }
+            }catch(e){ _isIdle=true; }   /* 现取失败 ⇒ 保守放行（宁可播，不要静默不播） */
+            if(cur && !_isIdle && cur!=='login'){ window.__l2IdleAutoWhy='action:'+cur; return; }
             const pool=mainIdleGroups();
-            if(!pool.length) return;                       /* ⚠️ 判空，真源这里会崩 */
+            if(!pool.length){ window.__l2IdleAutoWhy='emptypool'; return; }   /* ⚠️ 真源这里会崩 */
             let avail=pool;
             if(lastChatEvent && pool.length>1){
               avail=pool.filter(x=>x!==lastChatEvent);
               if(!avail.length) avail=pool;
             }
             const h=avail[Math.floor(Math.random()*avail.length)];
+            /* §328：`play` 闭包不可达（实测 ReferenceError: play is not defined）⇒ 用 window 出口。
+               本项目已第 N 次踩：`armIdleAutoTimer`(L~2057) 捕捉不到 L3643 的 `const play`。 */
             lastChatEvent=h;
-            if(play(h)){
+            const _playFn=(typeof window.__l2play==='function')?window.__l2play:null;
+            if(!_playFn){ try{ window.__l2IdleAutoWhy='no-play-exit'; }catch(e){} }
+            if(_playFn && _playFn(h)){
               try{
                 const selEl=document.getElementById('l2actions');
                 if(selEl) selEl.value=h;
@@ -2082,14 +2143,27 @@ async function renderLive2D(s, sk){
                 if(pill) pill.textContent='放置 30s → '+h;
               }catch(e){}
               try{ window.__l2AutoPlayLog=(window.__l2AutoPlayLog||[]).concat([[h,Date.now()]]).slice(-20); }catch(e){}
-            }
-          }catch(e){}
+              try{ window.__l2IdleAutoWhy='played:'+h; }catch(e){}
+            }else{ try{ window.__l2IdleAutoWhy='playfail:'+h; }catch(e){} }
+          }catch(e){ try{ window.__l2IdleAutoErr=String(e).slice(0,160); }catch(e2){} }
         }, IDLE_AUTO_MS);
       }catch(e){}
     }
     try{
       window.__l2ArmIdleAuto=armIdleAutoTimer;
       window.__l2IdleAutoState=()=>({armed:!!_idleAutoTimer, last:lastChatEvent, ms:IDLE_AUTO_MS});
+      /* §325 诊断出口：一次读全部（fired=0 就是定时器没触发） */
+      window.__l2IdleAutoDiag=()=>({
+        fired:window.__l2IdleAutoFired||0,
+        why:window.__l2IdleAutoWhy||null,
+        err:window.__l2IdleAutoErr||null,
+        armed:!!_idleAutoTimer,
+        pool:(()=>{ try{ return mainIdleGroups(); }catch(e){ return 'ERR:'+e; } })(),
+        cur:(()=>{ try{ const _m=(window.__l2ModelRef?window.__l2ModelRef():null)||mdl;
+                                 const _mm=_m&&_m.internalModel&&_m.internalModel.motionManager;
+                                 return String((_mm&&_mm.state&&_mm.state.currentGroup)||'');
+                               }catch(e){ return 'ERR:'+e; } })()
+      });
     }catch(e){}
   try{
     /* 画质：强制 ≥2x 渲染（vendored pixi RESOLUTION 默认 1，高 DPI 屏会糊）。
@@ -2992,6 +3066,8 @@ async function renderLive2D(s, sk){
                ()=>{ if(_fbFor===lg) _fbFor=null; });
       }else if(p===false && _fbFor===lg){ _fbFor=null; }
       try{ const h=document.getElementById('l2Curr'); if(h) h.textContent=dst; }catch(e){}
+      /* §324：动作播完回落成功 ⇒ 重排 30s（真源 `:346 OnDisplayWordEnd`） */
+      try{ armIdleAutoTimer(); }catch(e){}
       return true;
     };
     /* 库的回落请求（MotionManager.update → startRandomMotion(groups.idle, IDLE)）
@@ -3979,7 +4055,10 @@ async function renderLive2D(s, sk){
           }
         }catch(e){ _gateEnable=null; _gateIgnore=null; }
         _lastCurr=g; _fbFor=null; _scheduleFallback(g);
-        return true; }catch(e){ return false; } };
+        /* §324：`play()` 成功后重排 30s（真源 `mainbasepainting.lua:241`
+         TriggerEvent 内 RemoveTimer 后重排 ⇒ 「每次交互后重排」是真源语义） */
+      try{ armIdleAutoTimer(); }catch(e){}
+      return true; }catch(e){ return false; } };
     /* 🔴 2026-11-05 补回：`window.__l2play=play` —— **上一轮重构 `play()` 时这一行丢了**。
        后果（实测）：
        · `?motion=<组名>` 参数失效（`:9017` 的自动播放调 `window.__l2play`）
@@ -11098,7 +11177,8 @@ async function renderLive2D(s, sk){
     window.addEventListener('blur',onCancel);
     window.addEventListener('pointermove',onMove);
     window.addEventListener('pointerup',onUp);
-    my.off=()=>{ stopSeqAll(); stopSkinVoice(); ro.disconnect(); try{mdl.internalModel.off('beforeModelUpdate', stateApply);}catch(e){}
+    my.off=()=>{ stopSeqAll(); stopSkinVoice(); ro.disconnect(); /* §323：名字必须与 on 一致 —— §311 把 on 改成 afterMotionUpdate 时漏改这里，导致 stateApply 永不解绑、每帧多跑一份 */
+      try{mdl.internalModel.off('afterMotionUpdate', stateApply);}catch(e){}
       wrap.removeEventListener('wheel',onWheel);
       wrap.removeEventListener('pointerdown',onDown); wrap.removeEventListener('dblclick',onDbl);
       wrap.removeEventListener('pointercancel',onCancel);
