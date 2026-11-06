@@ -7153,3 +7153,83 @@ B-STATESET-076  播不起来 touch_idle30（play 返回 False）
 ③ 全量跑 eval
 ```
 
+## §409. 🔴 eval 缺模型导航 ⇒ 之前判定的「A 类真缺陷」全是仪器误判（2026-11-07）
+
+### 一、根因（决定性）
+
+```
+eval_behavior_spec.py  DEFAULT_URL = '...index.html?ship=ougen_8'
+behavior_spec_multi.json  覆盖 **137 个模型**
+⇒ eval **完全没有模型切换** ⇒ 属于 aderbote_3 的规格在 ougen_8 页面上执行
+⇒ `TouchIdle3` 在 ougen_8 上映射到 `touch_idle4`，在 aderbote_3 上映射到 `touch_idle3`
+⇒ 于是「期望 touch_idle3、实际 touch_idle4」被 §406 判成 **A 类真缺陷**
+```
+
+### 二、独立探针已有反证（`probe_adaerbote_action.py`，在 aderbote_3 自己的页面）
+
+```
+__l2ActionFor('TouchIdle3') => {"action":"touch_idle3","type":2,"num":1}   ✅
+fire => {"ok":true, "am":{"action":"touch_idle3"}}                          ✅
+after currentGroup => 'touch_idle3'                                         ✅
+fireDbg.act => 'touch_idle3'                                                ✅
+下拉值 => 'touch_idle3'                                                     ✅
+⇒ **产品完全正确，是我 eval 跑错了页面**
+```
+
+### 三、修法（五处逐步修正，每一步都是踩出来的）
+
+```
+① §409  新增 nav_to_model(ob, base_url, model, budget=90)
+        每次评估前 Page.navigate 到 `?ship=<spec.model>`，并等模型就绪
+② §409b Page 类暴露的是 `cmd(m,p)`，**不是 `send_cmd`**
+        （gallery_ui_shots.py L313 的方only: __init__/detach_frames/reattach_frames/
+         frames_alive/require_frames/_heartbeat/cmd/ev/shot/close）
+③ §409c 插入位置必须在**函数体内** —— 第一次插到模块级 ⇒ `ob is not defined`
+④ §409d `args` 在函数内不可见 ⇒ 改用 `ob.base_url`（main 里 `ob = Obs(pg)` 之后设置）
+⑤ §409e `ob.base_url` 的缩进必须是 8（它在 `try` 块内），4 格会 SyntaxError
+```
+
+### 四、验收（决定性）
+
+```
+修前：action_trigger  PASS 0 / FAIL 0 / **ERROR 3**（name 'args' is not defined）
+修后：**通过率 100.0%（3/3）**
+  B-ACTION-001  PASS
+  B-ACTION-002  PASS   currentGroup 'touch_idle2' ∈ 期望 ['touch_idle2']
+  B-ACTION-003  PASS   currentGroup 'touch_idle3' ∈ 期望 ['touch_idle3']
+                       ↑ 正是 §406 判成「A 类真缺陷」的那条
+```
+
+### 五、⇒ 结论修正（**§406 的 A 类判定作废**）
+
+```
+§406 报的「A 类真缺陷 4 条」：
+  B-ACTION-003      => **仪器误判**（换到正确模型页面后 PASS）
+  B-CIRCLE-ON-001   => 需在正确页面重跑后再判（未定）
+  B-CIRCLE-ON-004   => 同上
+  B-STATESET-078    => 同上
+⇒ 这 4 条**全部需要重跑确认**，不能沿用 §406 的结论
+```
+
+**⇒ 判据（已进技能）：跨模型规格表的 eval 必须在**每个规格自己的模型页面**上执行。
+   否则会把「模型间映射差异」误判成「产品缺陷」。**
+
+**⚠️ 而单模型 70 条规格（ougen_8）从来没暴露这个问题 —— 因为 URL 恰好就是 ougen_8。
+   ⇒ 这是「单模型验证通过 ≠ 跨模型通过」的又一个实例（与 §406 的结论同型）。**
+
+---
+
+## 附：本轮六次仪器自伤（同一天）
+
+```
+① docstring 里写三引号 ⇒ 三个修复脚本全部 SyntaxError
+② sys.path.insert 插到 import os/sys 之前 ⇒ NameError
+③ 多行 JS 三引号在 CRLF 文件里带进  ⇒ ev() 返回 None
+④ 按行号替换时把 `print(...)` 误插到文件第 2 行（docstring 内）⇒ IndentationError
+⑤ 字符串拼接时引号错位 ⇒ `v.get('prefab' or '')`（`' was never closed`）
+⑥ 跨行字符串的 `%` 运算被拆断 ⇒ IndentationError
+⇒ 共同模式：**用脚本改脚本时，字符串/引号/缩进三件事都极易出错**
+⇒ 判据：改探针一律「先把合法的目标片段整体拼好，再按行号整块替换」，
+        不要用逐段 replace + 手工引号拼接
+```
+

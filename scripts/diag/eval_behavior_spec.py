@@ -171,6 +171,31 @@ def wait_model(ob, budget=120.0):
 # ════════════════════════════════════════════════════════════════════════
 # 等待原语（全部带超时，超时返回 False，绝不无限挂）
 # ════════════════════════════════════════════════════════════════════════
+
+def nav_to_model(ob, base_url, model, budget=90.0):
+    """S409 navigate to the page that owns the spec's model.
+
+    ## Why (verified failure)
+    DEFAULT_URL hardcodes ?ship=ougen_8 while the multi-model spec file covers
+    137 models. Without this, specs of other models run against ougen_8 and produce
+    FALSE FAILs (observed: B-ACTION-003 expected touch_idle3 but saw touch_idle4 -
+    on its own model adag~ the product is correct).
+    """
+    import time as _t
+    sep = '&' if '?' in base_url else '?'
+    target = base_url.split('?ship=')[0] + '?ship=' + str(model)
+    ob.p.cmd('Page.navigate', {'url': target})   # S409b Page exposes cmd(m,p), not send_cmd
+    t0 = _t.time()
+    while _t.time() - t0 < budget:
+        _t.sleep(0.5)
+        g = ob.ev("(()=>{try{var f=window.GALLERY;"
+                  "return !!(f&&f.ships&&f.ships.length);"
+                  "}catch(e){return false;}})()")
+        if g is True:
+            break
+    wait_model(ob, budget=budget)
+    return target
+
 def wait_until(fn, pred, timeout=3.0, poll=0.08):
     t0 = time.time()
     last = None
@@ -338,6 +363,8 @@ def run_circle(ob, sp, idle_set):
 def run_action(ob, sp, idle_set):
     i, e = sp['input'], sp['expect']
     area, exp = i['click_area'], e['currentGroup_in']
+    # S409c navigate to THIS spec's model first (multi-model spec file covers 137 models)
+    nav_to_model(ob, getattr(ob, "base_url", DEFAULT_URL), sp.get("model") or "")
     ok, g = goto_idle(ob, idle_set)
     if not ok:
         return dict(verdict='ERROR', why='进不了待机态（currentGroup=%r）' % g,
@@ -359,6 +386,8 @@ def run_action(ob, sp, idle_set):
 def run_state_set(ob, sp, idle_set, state_wait='natural', max_wait=30.0):
     i, e = sp['input'], sp['expect']
     gtrig, pid = i['trigger_group'], i['param']
+    # S409c navigate to THIS spec's model first (multi-model spec file covers 137 models)
+    nav_to_model(ob, getattr(ob, "base_url", DEFAULT_URL), sp.get("model") or "")
     ok, g = goto_idle(ob, idle_set)
     if not ok:
         return dict(verdict='ERROR', why='进不了待机态（currentGroup=%r）' % g,
@@ -609,6 +638,7 @@ def main():
         if not ok:
             raise SystemExit('页面就绪失败（%.0fs）：%r' % (secs, last))
         ob = Obs(pg)
+        ob.base_url = a.url   # S409d used by nav_to_model
         ready, wsecs, wst = wait_model(ob)
         if not ready:
             raise SystemExit('模型未就绪（%.0fs）：%r —— 此时帧源/参数都不可读' % (wsecs, wst))
