@@ -4242,3 +4242,130 @@ afterMotionUpdate（唯一写入时刻）
   我把它翻译成数字时，方向反了
 ```
 
+## §320. ✅ 修复真缺陷：`_wdvSkipIdx.add` 导致「快照永久冻住、读回值 stale」（2026-11-06）
+
+### 一、缺陷（子代理 ebece168 独立发现，证据链完整）
+
+```
+`_wdvSkipIdx` 全代码只有 `add`（L2773 每帧 + L5851 点击），**无 delete / 无 clear**
+⇒ 一旦加进去永久生效
+
+# 连点 4 次往返（每轮 23 帧，末段判据「sp ≠ render」）
+  cycle0  pill=▸on   render=1  sp=1  end=1   末段 sp≠render **0/7**
+  cycle1  pill=▸off  render=**0**  sp=**1**  end=**1**   末段 sp≠render **7/7**  ← 缺陷
+  cycle2  pill=▸on   render=1  sp=1  end=1   末段 sp≠render **0/7**
+  cycle3  pill=▸off  render=**0**  sp=**1**  end=**1**   末段 sp≠render **8/8**  ← 缺陷
+```
+
+**画面是对的**（`render` 0/1 正确交叉），但：
+```
+快照被冻在 1 → 帧末 `loadParameters` 复原成 1
+⇒ `core.getParameterValueById()` 读回值**永远是 1**
+⇒ `stateCurOn`（index.html:6655）正是用读回值判断当前档位
+⇒ 换皮后首次、或任何用读回值做初始化的路径会拿到 stale 1
+```
+
+### 二、根因：三个写入者并存
+
+```
+1) 新落点 afterMotionUpdate → 走 saveParameters  → **被 _wdvSkipIdx 挡住**
+2) _wdvSkipIdx 钩子（L2652-2680）→ 把当前值还原成旧快照再存 → **主动挡**
+3) __statePinTick（L4390）→ **绕过钩子直写 _savedParameters** → 唯一真正生效
+
+pin 存在时靠 3 生效；`toggleState` 删掉 pin 后：
+  2 还在挡、3 不再写 ⇒ **快照冻住** ⇒ cycle1/3 的 stale 1
+```
+
+### 三、修法（只删一处 add）
+
+```diff
+- if(ix>=0) _wdvSkipIdx.add(ix);        // costumeToggle 里（原 L5851）
++ /* 原：if(ix>=0) _wdvSkipIdx.add(ix); —— §320 已删 */
+```
+
+**理由**：这个 add 原本的目的（防 idle 曲线覆写玩家值）**已被 §311 落点修复天然实现** ——
+实测「从未点过装扮热区 → 写 0.7 → 快照跟随 0→0.7」。
+
+**⚠️ 保留 L2773 那处 add**（每帧从曲线驱动集加）—— 那是 §303 的「曲线驱动参数不 pin」机制，用途不同。
+
+### 四、验收（同一探针复跑，判据完全反转）
+
+```
+cycle0  末段 sp≠render **0/8**
+cycle1  render 0→0  sp **0**→0  end **0**   末段 sp≠render **0/8**   （原 7/7）
+cycle2  末段 sp≠render **0/8**
+cycle3  render 0→0  sp **0**→0  end **0**   末段 sp≠render **0/8**   （原 8/8）
+
+连点 4 次末值序列 = [1, 0, 1, 0]  （三态参数正确形态，**不再恒 1**）
+是否恒 1: **False**
+快照跟随：末段 sp 与 render 全同值 ⇒ `_wdvSkipIdx` 未拦该参数
+idle-after-cycles / idle3-noCurve：均 0/7、0/8 ✅
+```
+
+### 五、子代理本轮踩到并写进 docstring 的四个仪器坑（避免复跑重犯）
+
+```
+① `ArtMesh843` 是**名字**，索引是 **612**；模型只有 842 个 drawable
+   ⇒ 直写 `getDrawableOpacity(843)` 抛异常 ⇒ 全表读数变 None（**假空断言**）
+
+② **动作播放中点击会被产品刻意丢弃**（pill：`真源 force=nil`）
+   ⇒ 拿它测「值保没保住」实际测的是「点击没进 ②」
+
+③ `ShoseOff` 的参数热区盒与 trigger 判定区盒几乎完全重合
+   （[545,356,617,440] vs [542,360,620,438]）
+   因为 `TouchDrag17` 本身就是驱动该参数的 drawable
+   ⇒ `onUp` 里 `stateFind` 优先 ⇒ **真实点击永远走 ①**
+   ⇒ 建 pin 必须走 `__l2CostumeById`
+
+④ SwiftShader 单帧 200+ms ⇒ 基线就 5.8 fps，`require_frames` 阈值 8 **必然判红**
+   （那是**环境**不是产品）⇒ 用 `gpu=True`（基线 11 fps，cost 5.9ms）
+```
+
+**⇒ 最重要的一条仪器教训：**
+```
+只看 d 段前三行会误判成「pin 删了卡死」—— 那其实是 ① `toggleState` 的合法 `_on=1`
+**必须靠「连点往返序列」才有区分力**
+⇒ 单点观测不足以判「卡住 vs 合法档位」，必须看往返
+```
+
+---
+
+## §321. `stateTick` 的装扮 pin 直写：加 A/B 开关 `?nostatepin=1`（2026-11-06）
+
+### 为什么加开关而不是直接删
+
+```
+stateTick 挂在 LOW(-25) ticker，跑在 `loadParameters` **之后**
+⇒ 「靠 ticker 槽位抢最后写入」的老模式（§317 的跨 ticker 问题）
+⇒ §311 落点 + §319 统一之后，stateApply 的 P_COSTUME 应该已经够
+⚠️ 但子代理实测：stateTick 是**现在唯一真正生效的装扮 pin 写入**（118 笔）
+⇒ 不能直接删，必须先 A/B 证明 stateApply 路径足够
+```
+
+### 开关
+
+```
+?nostatepin=1  ⇒ stateTick 的装扮 pin 直写整块跳过
+出口：`window.__l2NoStatePin()`
+```
+
+**当前验证状态**：默认（stateTick 在）走 §320 的探针，**全部 0/8 帧正常**。
+`?nostatepin=1` 的 A/B 验证**尚未跑**——需要探针支持传参（下一步）。
+
+---
+
+## §322. WF-16 第 4 步的环境脆弱性（第二次踩到，2026-11-06）
+
+```
+现象：`interact_verify.py` 在 WF-16 里失败：
+  `[ERROR] 页面在预算内未就绪（探针故障，非产品故障）`
+  `ok=False 150.3s last=('chrome-error://chromewebdata/', 'complete', None)`
+⇒ 页面**根本没加载出来**（渲染成浏览器错误页）
+
+单跑（带正确端口）：**总判定 ALL PASS**（两次都是）
+
+⇒ 结论：**WF-16 连跑多步后 Chrome 资源紧张 ⇒ 第 4 步的 150s ready 预算不够**
+⇒ 这不是产品回归。看到这条要先单跑确认，**不要当回归处理**
+⇒ 待修：给 WF-16 的第 4 步加重试，或提高它的 ready 预算
+```
+

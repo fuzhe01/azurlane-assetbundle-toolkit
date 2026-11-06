@@ -4307,8 +4307,14 @@ async function renderLive2D(s, sk){
          ⇒ 结论不变（仍不需要手动 update），但改由「两处都写」解决，见上方 stateApply 的注释。
          「参数对了但画面没变」的正确排查顺序：先确认动作是否还在跑（currentGroup / 曲线是否
          驱动该参数）→ 再确认**写入是否发生在 core.update() 之前** → 最后才怀疑 keyform。 */
-      const stateTick=()=>{
-        try{
+      /* §321：A/B 开关 —— `?nostatepin=1` 禁用 stateTick 的装扮 pin 直写。
+       目的：验证 §311/§319 之后 stateTick 这条「LOW ticker 抢最后写入」是否已冗余。
+       stateTick 跑在 loadParameters 之后（LOW=-25 晚于 vendor 的 NORMAL），
+       是「靠 ticker 槽位抢最后写入」的老模式；若 stateApply 的 P_COSTUME 已足够，
+       这条就是第三写者（子代理实测：它是现在唯一真正生效的装扮 pin 写入，118 笔）。 */
+    const _noStatePin=/[?&]nostatepin=1/.test(location.search);
+    try{ window.__l2NoStatePin=()=>_noStatePin; }catch(e){}
+    const stateTick=()=>{        try{
           const m2=l2State&&l2State.app&&l2State.app.stage.children[0];
           const c2=m2&&m2.internalModel&&m2.internalModel.coreModel;
           if(!c2) return;
@@ -4377,7 +4383,8 @@ async function renderLive2D(s, sk){
                 if(sv!==null && isFinite(sv)) cs[sub]=sv;
               }
             }catch(e){}
-            for(const k in cs){
+            /* §321：A/B —— `?nostatepin=1` 时本段整块跳过 */
+            if(!_noStatePin) for(const k in cs){
               const v=cs[k];
               if(typeof v==='number'&&isFinite(v)) try{
                 c2.setParameterValueById(k, v);
@@ -5846,9 +5853,29 @@ async function renderLive2D(s, sk){
                 ⇒ 不会影响其它 59 个构图件（完全不碰 `Param352`）
                 ⇒ 不会粘住特写构图（那条曲线若真该为 0，会由 idle 曲线在**加入 skip 集之前**正常生效）
              ⚠️ 索引缓存在 `_wdvSkipIdx`，参数名→索引每次点击算一次，开销可忽略。 */
+          /* 🔴 2026-11-06（§320）**删掉 `_wdvSkipIdx.add(ix)`** —— 它已变成「永久挡住」
+             ## 为什么删
+             ```
+             `_wdvSkipIdx` 全代码只有 add、**无 delete / 无 clear** ⇒ 一旦加进去永久生效
+             而 §311 落点修复（afterMotionUpdate 在 saveParameters 之前）后，
+             我们的值**本来就进快照** ⇒ 这个 add 原本的目的（防曲线覆写）已天然实现
+             实测：「从未点过装扮热区 → 写 0.7 → 快照跟随 0→0.7」
+             ```
+             ## 它现在造成什么（子代理实测，证据链完整）
+             ```
+             三写者：① 新落点（被本 add 挡住）② 本 skip 钩子（主动挡）
+                   ③ __statePinTick 绕过钩子直写 _savedParameters（唯一生效）
+             ⇒ pin 被 toggleState 收回后：② 仍在挡、③ 不再写 ⇒ **快照冻住**
+             连点实测 cycle1/cycle3：render=0（画面对）但 sp=1、end=1（读回值 stale）
+             ⇒ `stateCurOn` 用读回值判档位 ⇒ 换肤后首次会拿到 stale 1
+             ```
+             ⚠️ 保留 try 结构，防止将来插入语句时作用域出错。
+             ⚠️ **不要**顺手删 L~2773 那处 add（每帧从曲线驱动集加）——
+                那是 §303 的「曲线驱动参数不 pin」机制，用途不同。 */
           try{
             const ix=core.getParameterIndex(gid);
-            if(ix>=0) _wdvSkipIdx.add(ix);
+            /* 原：if(ix>=0) _wdvSkipIdx.add(ix); —— §320 已删 */
+            void ix;
           }catch(e){}
           try{ window.__costumeLog=(window.__costumeLog||[]).concat([[gid,gfrom,gto,Date.now()]]); }catch(e){}
         }
