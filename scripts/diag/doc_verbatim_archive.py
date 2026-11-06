@@ -148,7 +148,11 @@ def main():
     arc_new = (arc_old.rstrip('\n') + '\n' if arc_old else '') + block
 
     if verify:
-        if disk.decode('utf-8') != new_text:
+        # ⚠️ 判据必须**归一化行尾**再比（2026-11-06 实测撞上）：本仓库 `core.autocrlf=true` 且无
+        # `.gitattributes` ⇒ 磁盘是 CRLF、`new_text`（由 LF 的 git blob 拼出）是 LF，直接按字面比
+        # **恒不等**，于是这条闸门永远红、只能被跳过 —— 跳过之后就再没有「写完被人整文件写回」的判据了。
+        # 这正是 §115 那类「判据自身写错，比缺陷更难发现」。行尾之外任何差异仍会被抓到。
+        if norm(disk).decode('utf-8') != new_text.replace('\r\n', '\n'):
             print('中止：--verify 下磁盘内容 ≠ 基线 + 本次外迁应有的结果（写入后有人又改了这个文件，'
                   '行号与结论都要重新对齐）')
             return 2

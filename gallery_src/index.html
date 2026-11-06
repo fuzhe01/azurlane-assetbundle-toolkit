@@ -5,6 +5,48 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>碧蓝航线资产浏览器 · Azur Lane Asset Browser</title>
 <script>/* 先定主题再渲染，否则刷新会闪一下默认色 */try{document.documentElement.dataset.theme=localStorage.getItem('gallery.theme')||'light'}catch(e){document.documentElement.dataset.theme='light'}</script>
+/* ================================ 分段导航 ================================
+   本块**只是导航注释**，不改任何行为、不改任何逻辑行。下表行号 = 含本块之后的真实行号。
+
+   分段依据不是凭感觉切行，而是文件里**已有的** `/* ---------- 标题 ---------- */`
+   分区注释（154 处），聚成 20 段；每段边界都落在某条分区注释的起始行。
+   右列是该段内最容易 grep 到的标识符 —— 先 grep 锚点再读段，比通读快一个量级。
+
+   为什么不拆成多文件：① 拆了要重做部署（硬链 × N 全失效，deploy_gallery.py --check 会红）；
+   ② file:// 双击被 CORS 拦，用户打不开；③ 这 46% 的注释本身就是唯一说明书，拆散就没人读了。
+
+   行号区间             段名                                                      锚点
+   -------------------  --------------------------------------------------------  ------------------
+   L43    ~ L575     head + CSS：主题变量 / 玻璃导航栏 / 卡片 / 弹层样式                        :root, theme.css
+   L577   ~ L632     启动引导：index.js 时间戳补丁 + 早失败兜底                                idxjs
+   L633   ~ L742     数据装配：HEI 剪影 / VAR 形态族 / ships 合并 / 全局开关 / 主题 / 视角记忆        ships, OPT, HEI
+   L744   ~ L922     主界面：筛选下拉 / 渲染网格 / 卡片倾斜+毛玻璃 / 键盘 / 搜索                       renderGrid
+   L923   ~ L1212    详情弹层 + 弹层快捷键 + 剪影标题位                                       openSheet
+   L1213  ~ L1339    外部数据表装配（换装/互动区/runtimeMeta/曲线集/param→drawable/Raycast序/语音/台词） COSTUME, PARAM_DRAWABLES
+   L1340  ~ L1460    口型：WebAudio 音量 → MouthOpening；台词字幕条                        mouth, subtitle
+   L1461  ~ L1800    Live2D 装配 + 状态切换交互 + ACTION_MAP 权威映射 + 动画状态机 + drag 区      ACTION_MAP, animState
+   L1801  ~ L2254    装扮参数默认档 / 成组联动 / 拖动型参数区 / 默认取景判据 / 视角记忆写入                  COSTUME_DEFAULT_ON
+   L2255  ~ L2554    listener_data → state_sets；跨动作保留白名单                        state_sets
+   L2555  ~ L3004    待机变体切换 / 唯一回落出口 / 清除残留 / 回落姿势                              _writeDefaults, fallback
+   L3005  ~ L3992    动作语音 + 运行时保真三补丁 + 触发门控 + 冷却互斥 + 播完回落 idle                  playVoice, action_trigger
+   L3993  ~ L4806    进度条/暂停 + 三层跟随 + 跨动作独立状态(唯一 LOW 写入出口) + 口型 + gyro + ▶全部     LOW 写入出口
+   L4807  ~ L5971    参数型互动区 + 热区多边形命中 + 判定区可视化 + 部件检查器                          drawAreas, hitAreas
+   L5972  ~ L7174    检查器面板 + 换装分区 + 全部互动区 + 状态切换区 + type 分派 + 门控                stateToggle
+   L7175  ~ L8851    **单一参数执行器 paramExec**（commit / 拖动 / 平滑 / 目标值）              paramExec, commit
+   L8852  ~ L9461    react_pos 连续跟随 + parts_data 档位推进                           react_pos, parts_data
+   L9462  ~ L10849   拖动型参数互动区：命中判定 + 拖动界限                                       dragExec
+   L10850 ~ L11238   Spine 引擎 + 取景判据 + 层级剔除 + 动画完整播放                            Spine, pixelFit
+   L11239 ~ L11754   UI 收尾：模式提示 / 类别分段 / 全局开关 / 背景水面                            switchView, ripple
+
+   --- 最常被问到的四个点 ---
+   L1962    renderLive2D 主流程（渲染入口）
+   L5949    drawAreas 判定框绘制
+   L7581    paramExec 单一参数执行器
+   L8169    stateApply 每帧裁决
+
+   ⚠️ **本块修改长度时必须同步改上表所有行号**（本块共 42 行，插入后原文整体 +42）。
+      表里行号与实际差 1 行，下次按表跳转会落到隔壁函数上 —— 那比没有导航更坏。
+   =========================================================================== */
 <style>
 @import 'theme.css';
 *{margin:0;padding:0;box-sizing:border-box}
@@ -8875,7 +8917,31 @@ async function renderLive2D(s, sk){
         }
       }catch(e){}
     };
-    mdl.internalModel.on('beforeModelUpdate', stateApply);
+        /* ═══════ 🔴 2026-11-06（§311）主裁决点从 beforeModelUpdate 挪到 afterMotionUpdate ═══════
+       依据：vendor `update()` 逐行源码（pixi-live2d-display-cubism4-patched.js）
+       ```js
+       this.emit("beforeMotionUpdate");
+       motionManager.update(coreModel, now);      // 动作曲线写参数
+       this.emit("afterMotionUpdate");            // ★ 新落点
+       model.saveParameters();                    // ★★ 快照在这里
+       expression/eyeBlink/focus/natural/physics/pose   // 都不写玩家参数（已核，零命中）
+       this.emit("beforeModelUpdate");            // ← 原落点
+       model.update();                            // 渲染读值
+       model.loadParameters();                    // ★★ 帧末恢复成快照
+       ```
+       原落点错在哪（= 「92.3% 多余写」的真正原因）：
+         beforeModelUpdate 写 ⇒ saveParameters 已跑完 ⇒ 不进快照
+                            ⇒ 帧末 loadParameters 恢复成上次快照 ⇒ 下一帧被抹
+                            ⇒ 只能每帧无条件重写兜底
+       新落点为什么对：
+         afterMotionUpdate 写 ⇒ 紧接着 saveParameters ⇒ 进快照
+                            ⇒ 帧末恢复成我们写的值 ⇒ 保得住
+       ⇒ 「玩家值赢过动作曲线」结构上成立，不再靠每帧补丁
+       ⇒ 一次消掉：多余写 92.3% / 一只鞋 / T1 丝袜（三者同源）
+       ⚠️ 中间 4 环节不覆盖玩家参数：搜 `setParameterValue` 与 `addParameterValue` 零命中；
+          updateFocus 只写 ParamAngleX/Y/Z + ParamEyeBallX/Y（引擎级，与开关参数不冲突）。
+       ⚠️ 必须与 1.2（_wdvSkipIdx 快照摘除）同批做：进快照 = 不想写的帧会留旧快照值。 */
+    mdl.internalModel.on('afterMotionUpdate', stateApply);
     /* 姿势基线钉值落地：只钉「当前动作组没有曲线驱动」的参数，避免盖掉动作曲线。
        动作组集合在模型加载后即固定（mm.definitions），每帧只做一次 Set 查询。 */
     { const _pins=BASE_PINS[sk.key]||null;
