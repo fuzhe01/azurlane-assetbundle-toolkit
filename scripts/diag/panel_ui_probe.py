@@ -322,6 +322,14 @@ def park(pg, x=6, y=6, wait=0.35):
 
 
 def main():
+    # S514 资源闸门：多 Chrome 并发会打满内存/CPU（实测每个 160~300MB + 单核 100%%）
+    try:
+        import probe_guard
+    except Exception:
+        probe_guard = None
+    if probe_guard and not probe_guard.acquire('panel_ui_probe'):
+        print('[SKIP] 已有探针在跑 ⇒ 本探针退出（避免 Chrome 叠加）')
+        return 2
     ap = argparse.ArgumentParser()
     ap.add_argument('--port', type=int, default=8791, help='控制台在跑的 HTTP 端口')
     ap.add_argument('--cdp', type=int, default=0,

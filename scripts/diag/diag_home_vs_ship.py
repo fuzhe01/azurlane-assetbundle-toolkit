@@ -116,6 +116,14 @@ def probe(tag, url, port):
 
 
 def main():
+    # S514 资源闸门：多 Chrome 并发会打满内存/CPU（实测每个 160~300MB + 单核 100%%）
+    try:
+        import probe_guard
+    except Exception:
+        probe_guard = None
+    if probe_guard and not probe_guard.acquire('diag_home_vs_ship'):
+        print('[SKIP] 已有探针在跑 ⇒ 本探针退出（避免 Chrome 叠加）')
+        return 2
     base = 'http://127.0.0.1:8778/gallery_v2/index.html'
     try:
         urllib.request.urlopen(base, timeout=6)

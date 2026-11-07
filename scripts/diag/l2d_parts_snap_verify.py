@@ -48,6 +48,14 @@ GALLERY_URL = f'http://127.0.0.1:{SRV}/gallery_v2/index.html'
 
 
 def main():
+    # S514 资源闸门：多 Chrome 并发会打满内存/CPU（实测每个 160~300MB + 单核 100%%）
+    try:
+        import probe_guard
+    except Exception:
+        probe_guard = None
+    if probe_guard and not probe_guard.acquire('l2d_parts_snap_verify'):
+        print('[SKIP] 已有探针在跑 ⇒ 本探针退出（避免 Chrome 叠加）')
+        return 2
     print(f'== updatePartsParameter（拖动吸附）验收 · 样本 {SHIP} · {GALLERY_URL}')
     PORT, PROFILE = cdp_slot.slot(_ROOT, 'psnap')
     proc = chrome_tree.launch(

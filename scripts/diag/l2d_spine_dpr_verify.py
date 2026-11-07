@@ -138,6 +138,14 @@ def reload_page():
 
 
 def main():
+    # S514 资源闸门：多 Chrome 并发会打满内存/CPU（实测每个 160~300MB + 单核 100%%）
+    try:
+        import probe_guard
+    except Exception:
+        probe_guard = None
+    if probe_guard and not probe_guard.acquire('l2d_spine_dpr_verify'):
+        print('[SKIP] 已有探针在跑 ⇒ 本探针退出（避免 Chrome 叠加）')
+        return 2
     idx = json.load(open(os.path.join(ROOT, "Output", "gallery_v2", "index.json"), encoding="utf-8"))
     samples = []
     for s in idx["ships"]:

@@ -176,6 +176,14 @@ def read_ranges(model, params):
 
 
 def main():
+    # S514 资源闸门：多 Chrome 并发会打满内存/CPU（实测每个 160~300MB + 单核 100%%）
+    try:
+        import probe_guard
+    except Exception:
+        probe_guard = None
+    if probe_guard and not probe_guard.acquire('t12_conflict_v2'):
+        print('[SKIP] 已有探针在跑 ⇒ 本探针退出（避免 Chrome 叠加）')
+        return 2
     ap = argparse.ArgumentParser()
     ap.add_argument('--limit', type=int, default=0, help='只处理前 N 个有候选的模型（0=全部）')
     ap.add_argument('--noscreen', action='store_true', help='跳过运行时读值域，只用缓存')

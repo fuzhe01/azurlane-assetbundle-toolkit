@@ -124,6 +124,14 @@ def rescue(tag, action, pg):
 
 
 def main():
+    # S514 资源闸门：多 Chrome 并发会打满内存/CPU（实测每个 160~300MB + 单核 100%%）
+    try:
+        import probe_guard
+    except Exception:
+        probe_guard = None
+    if probe_guard and not probe_guard.acquire('throttle_rescue_matrix_diag'):
+        print('[SKIP] 已有探针在跑 ⇒ 本探针退出（避免 Chrome 叠加）')
+        return 2
     prof = r'D:\azur\.diag\rescue_prof'
     print('启动极简页并等待衰减…')
     pg = Mini(9391, prof)

@@ -145,6 +145,14 @@ def run(tag, extra, port, headless=True):
 
 
 def main():
+    # S514 资源闸门：多 Chrome 并发会打满内存/CPU（实测每个 160~300MB + 单核 100%%）
+    try:
+        import probe_guard
+    except Exception:
+        probe_guard = None
+    if probe_guard and not probe_guard.acquire('occlusion_throttle_diag'):
+        print('[SKIP] 已有探针在跑 ⇒ 本探针退出（避免 Chrome 叠加）')
+        return 2
     r = {}
     r['T1 基线'] = run('基线（现状 flag）', [], 9391)
     r['T2 禁遮挡判定'] = run('禁 CalculateNativeWinOcclusion',

@@ -137,6 +137,14 @@ def one(model, port):
 
 
 def main():
+    # S514 资源闸门：多 Chrome 并发会打满内存/CPU（实测每个 160~300MB + 单核 100%%）
+    try:
+        import probe_guard
+    except Exception:
+        probe_guard = None
+    if probe_guard and not probe_guard.acquire('verify_costume_overlap'):
+        print('[SKIP] 已有探针在跑 ⇒ 本探针退出（避免 Chrome 叠加）')
+        return 2
     models = ['aersasi_3', 'benningdun_2', 'aersasi_2', 'antu_2', 'ougen_8']
     print('=' * 78)
     print('S481 costume overlap check via __costumeHitV (product outlet)')

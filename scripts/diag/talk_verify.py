@@ -442,6 +442,14 @@ def connect():
 
 
 def main():
+    # S514 资源闸门：多 Chrome 并发会打满内存/CPU（实测每个 160~300MB + 单核 100%%）
+    try:
+        import probe_guard
+    except Exception:
+        probe_guard = None
+    if probe_guard and not probe_guard.acquire('talk_verify'):
+        print('[SKIP] 已有探针在跑 ⇒ 本探针退出（避免 Chrome 叠加）')
+        return 2
     # 手搓 sys.argv 会把 "--vtab congmang_2_hei" 的值当成位置参数（实测把 spine/live2d 样本清空了）
     ap = argparse.ArgumentParser()
     ap.add_argument('keys', nargs='*', help='按顺序指定 静态立绘/Spine/Live2D 三格的样本皮肤')

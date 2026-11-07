@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""S514 探针资源闸门：全局单实例 + 起 Chrome 前清理残留。
+
+## 用法（在每个探针 main() 的最开头调用一次）
+```python
+import probe_guard
+if not probe_guard.acquire('my_probe_name'):
+    print('[SKIP] 已有探针在跑（多 Chrome 并发会打满内存/CPU）')
+    return 2
+try:
+    ...探针主体...
+finally:
+    probe_guard.release()
+```
+
+## 为什么必须单实例（实测根因）
+```
+每个 Chrome headless + swiftshader ≈ 160~300 MB，WebGL 软渲染时 CPU 单核 100%
+⇒ 两个探针并行 = 2 × Chrome 同时软渲染 ⇒ 设备卡顿
+⇒ 而且 kill 后进程树 18 个进程需要 1~2 秒才完全退出
+   ⇒ 紧接着起下一个会**叠加**
+```
+"""
+import atexit
+import os
+import subprocess
+import sys
+import time
+
+sys.stdout.reconfigure(encoding='utf-8')
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+LOCK = os.path.join(ROOT, '.diag', 'probe.lock')
+MAX_RESIDUAL = 0          # 允许的残留 Chrome 进程数（0 = 必须先清空）
+
+_OWNER = None
+
+
+def _read_lock():
+    try:
+        with open(LOCK, 'r', encoding='utf-8') as f:
+            parts = f.read().strip().split('|')
+            if len(parts) >= 2:
+                return parts[0], int(parts[1]), float(parts[2]) if len(parts) > 2 else 0
+    except Exception:
+        pass
+    return None, None, None
+
+
+def _alive(pid):
+    """Windows 上不要用 os.kill(pid,0)（它是真杀）。用 OpenProcess+GetExitCodeProcess。"""
+    try:
+        import ctypes
+        PROCESS_QUERY_LIMITED = 0x1000
+        h = ctypes.windll.kernel32.OpenProcess(PROCESS_QUERY_LIMITED, False, int(pid))
+        if not h:
+            return False
+        code = ctypes.c_ulong()
+        ok = ctypes.windll.kernel32.GetExitCodeProcess(h, ctypes.byref(code))
+        ctypes.windll.kernel32.CloseHandle(h)
+        return bool(ok) and code.value == 259   # STILL_ACTIVE
+    except Exception:
+        return False
+
+
+def residual_chrome():
+    """当前 .diag profile 的 Chrome 进程数。"""
+    try:
+        ps = ("@(Get-CimInstance Win32_Process -Filter \"Name='msedge.exe' or Name='chrome.exe'\""
+              " | Where-Object { $_.CommandLine -match '\\.diag' }).Count")
+        r = subprocess.run(['powershell.exe', '-NoProfile', '-Command', ps],
+                           capture_output=True, text=True, timeout=25,
+                           creationflags=0x08000000)
+        return int((r.stdout or '0').strip() or 0)
+    except Exception:
+        return -1
+
+
+def purge_residual(timeout=12.0):
+    """清掉 .diag profile 的残留 Chrome，等到归零。"""
+    kill = ("$ErrorActionPreference='SilentlyContinue';"
+            "Get-CimInstance Win32_Process -Filter \"Name='msedge.exe' or Name='chrome.exe'\""
+            " | Where-Object { $_.CommandLine -match '\\.diag' }"
+            " | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }")
+    subprocess.run(['powershell.exe', '-NoProfile', '-Command', kill],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                   creationflags=0x08000000)
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        if residual_chrome() == 0:
+            return True
+        time.sleep(0.5)
+    return residual_chrome() == 0
+
+
+def acquire(name, wait_s=0.0):
+    """占用全局探针锁。返回 True=拿到，False=已有别人在跑。"""
+    global _OWNER
+    t0 = time.time()
+    while True:
+        owner, pid, ts = _read_lock()
+        if owner is None or pid is None:
+            break                        # 无锁
+        if _alive(pid):
+            if time.time() - t0 >= wait_s:
+                print('[GUARD] 已有探针在跑: %s (pid=%s)' % (owner, pid))
+                return False
+            time.sleep(1.0)
+            continue
+        # 锁主已死 ⇒ 陈旧锁，可清理
+        try:
+            os.remove(LOCK)
+        except OSError:
+            pass
+    os.makedirs(os.path.dirname(LOCK), exist_ok=True)
+    with open(LOCK, 'w', encoding='utf-8') as f:
+        f.write('%s|%d|%.3f' % (name, os.getpid(), time.time()))
+    _OWNER = name
+    atexit.register(release)
+    # 起 Chrome 前清残留（这是内存/CPU 叠加的直接原因）
+    n = residual_chrome()
+    if n > MAX_RESIDUAL:
+        print('[GUARD] 检测到 %d 个残留 Chrome ⇒ 强制清理并等待归零' % n)
+        if not purge_residual():
+            print('[GUARD] ⚠️ 残留未清空，可能仍有叠加风险')
+    return True
+
+
+def release():
+    global _OWNER
+    if _OWNER is None:
+        return
+    try:
+        owner, pid, _ = _read_lock()
+        if owner == _OWNER and pid == os.getpid():
+            os.remove(LOCK)
+    except OSError:
+        pass
+    _OWNER = None
