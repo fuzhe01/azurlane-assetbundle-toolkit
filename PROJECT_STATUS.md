@@ -161,96 +161,48 @@
 
 **⇒ 规格侧处置（TODO，尚未做）：把 80 条 `state_set` 标为 `KNOWN_UNIMPLEMENTED`，不计入通过率。**
 
-#### 2.10.2 判定区点击行为已与真源对齐（2026-11-08，用户报「点判定区效果不对」）
+#### 2.10.2 … → [docs/archive/PROJECT_STATUS_2.10.2_判定区对齐_20261108.md](docs/archive/PROJECT_STATUS_2.10.2_判定区对齐_20261108.md)
 
-**用户原文**：「点击一个判定区，触发的效果与游戏里的不一样。ougen_8 中很多判定区都这样」
+#### 2.10.3 … → [docs/archive/PROJECT_STATUS_2.10.3_多模型验证_20261108.md](docs/archive/PROJECT_STATUS_2.10.3_多模型验证_20261108.md)
 
-**三层根因（全部实测取证，详见 `docs/TROUBLESHOOTING.md` §S636-S666）**
+#### 2.10.4 阶段1 五个子项逐项状态（审核要求：不能整体标 ⚠️）
 
-| 层 | 问题 | 影响 |
+| 子项 | 状态 | 依据 |
 |---|---|---|
-| 1 | `costumeHitV(坐标)` 与 `hitAll(几何)` 是**两条独立判定链** ⇒ 装扮热区跨区抢占动作区 | `TouchIdle1/7/20` 点它去切**别人的**装扮参数 |
-| 2 | `actionFor(sk.key, name)` 恒 `null`（该作用域取不到 `sk.key`）⇒ 动作分支永不执行 | 所有「非标准三区 + 依赖 ACTION_MAP」的区都不播动作 |
-| 3 | `cb` 是 `const`，`cb=null` 抛 TypeError 被外层 `catch` **静默吞掉** | 修复①②后仍不生效，且无任何报错 |
-
-**真源结构（`live2d.lua:585-604` `onPointDown`）**
-```
-射线 → GetDragPart() 返回**一个下标** → dragParts[下标] = **一个区名**
-     → 只对 drawAbleName==该区名 的那一个 drag 执行
-⇒ 真源只有一条链，不存在「装扮抢动作」冲突
-⇒ 正确修法是让装扮对象由命中区决定，不由坐标独立算出
-```
-
-**修复（三处最小改动）**
-```
-S661 单链：装扮只服务「命中区」（__l2Rows 判该区自己的 circle 参数）
-S664     am 改用 window.__l2ActionFor(name)（内部处理 key）
-S665     const cb → let cb（否则上面两处写入都会抛 TypeError）
-```
-
-**验收（`ougen_8`，真实 pointer 点击，每区当场算坐标）**
-
-| 区 | 真源 | 修复前 | 修复后 |
-|---|---|---|---|
-| TouchBody | SDK 标准三区 | 切 Stock1 ❌ | **touch_body** ✅ |
-| TouchSpecial | SDK 标准三区 | 切 Param26 ❌ | **touch_special** ✅ |
-| TouchIdle1 | touch_idle1 | idle ❌ | **touch_idle1** ✅ |
-| TouchIdle14 | touch_idle14 | idle ❌ | **touch_idle14** ✅ |
-| TouchIdle20 | touch_idle20 | idle ❌ | **touch_idle20** ✅ |
-| TouchIdle7 | **touch_idle8**（不是 7） | idle ❌ | **touch_idle8** ✅ |
-| TouchDrag15/17 | circle 参数型 | 切自己参数 | 切自己参数 ✅ |
+| 1.1 A/B 二分定 `paramExec.commit` 落点 | ✅ 已完成 | commit 写入点唯一 = L8400；白名单外直写 0 处 |
+| 1.2 快照语义对齐 `RefreshParameterStore` | ⚠️ 部分 | `saveParameters/loadParameters` 已调用，但**三值语义未对齐** |
+| 1.3 真正执行 Override→Multiply→Add 叠加 | ✅ 已完成 | WF-16 第 18/19 步均通过 |
+| 1.4 门改读参数 target 不读 core | ⚠️ 部分 | 产品**全程读 core 渲染值，无 target 概念** |
+| 1.5 `afterMotionUpdate` 捕获曲线层 | ✅ 已完成（语义） | §311 实测落点语义已定 |
 
 ```
-⇒ 播对 4 / 播错 0
+⇒ 3 项完成 / 2 项部分
+⇒ 2 项部分同一根因：paramExec 缺「三值 + per-drag smooth」= 平滑层
 ```
 
+#### 2.10.5 `listener_data.change` 通道：已知缺口·已归档
 
-#### 2.10.3 判定区多模型验证（2026-11-08，按审核三条判据）
-
-**判据（审核给，替代我原来的「≥95%」）**
+**① 影响面**
 ```
-A 类（真源有 action）播错 == 0
-B 类（无 action 有参数）切错 == 0
-明细逐条列出（含通过项）+ 覆盖率 tested/total 必须报出
-```
-
-**结果（6 模型：ougen_8 / baifeng_2 / aersasi_3 / zhangwu_2 / gaoxiong_7 / feiteliedadi_4）**
-
-| 判据 | 结果 |
-|---|---|
-| A 类播错 | **0**（55/61 ok） |
-| B 类切错 | **0**（3/3 ok，无法测 0） |
-| 明细 | 87 条，含通过项 |
-| 覆盖率 | 78 / 365 = **21%**，UNREACHABLE 9 单列 |
-
-**🔴 我在此犯的判据错误（审核价值最高处）**
-```
-我最初按「点该区 ⇒ 必须播该区自己的 action」判 ⇒ 报 4 条 A 类播错
-隔离取证后全部推翻：真源 `GetDragPart` 是**下标最大者胜**
-  TouchIdle18 该点 hitAll=[TouchIdle18(717), TouchIdle25(834), TouchIdle3(703)]
-              ⇒ idx 最大者 TouchIdle25 ⇒ 实播 touch_idle25 **正确**
-  baifeng TouchIdle15 该点 hitAll=[TouchIdle15(838), TouchIdle16(839)]
-              ⇒ idx 最大者 TouchIdle16 ⇒ 实播 touch_idle16 **正确**
-⇒ 4 条全是「我的判据错」，产品行为正确
+`listener_data.change` 当前**不生效**（根因 `execL` 缺陷，见 §583/§584）
+42 条 type=1 + 11 条 type=2 + 7 条 type=3 = **60 行不生效**（占全库 2505 行的 2.4%）
+其余 2445 行走其他机制，不受影响
 ```
 
-**覆盖率低是数据事实（非测量缺陷）**
+**② spec 标记**
 ```
-遍历全部动作组后仍有大量区进不了视口：
-  aersasi_3      静止 1/67，试推进 12 个 → 只 1 个能进
-  feiteliedadi_4 静止 4/68，试推进 12 个 → **0 个**能进
-  典型顶点 vx：-15432 / -18472 / +67340 / +75986
-模型宽约 28 画布单位（约 880 px），这些区在 15000+ 单位外 ⇒ **结构性停放值**
-⇒ 视觉上点不到，游戏里同样点不到
+80 条 `state_set` 已标 `known_unimplemented: true` + `unimpl_reason`
+通过率分母**排除**它们 ⇒ 当前真通过率 98.7%（147/149）
 ```
 
-**平滑层（阶段1 遗留）前置判据核查**
+**③ 启动条件（三条全满足才做）**
 ```
-smooth           2505/2505 = 100%  ✅
-revert_smooth    2505/2505 = 100%  ✅  ← 真实字段名（不是 smoothRevert）
-revert / range_abs / ignore_action 均 100%
-⇒ 数据前提满足；但「独立验收路径」与「按参数逐个启用」两条前提未满足
-⇒ 本轮不启动（记已知缺口 + 引入条件）
+① 数据前提：`smooth` / `revert_smooth` 覆盖率 ≥90%  ⇒ **已满足**（2505/2505 = 100%）
+   ⚠️ 真实字段名 `revert_smooth`（不是 `smoothRevert`）；
+      `parameterSmoothTime` 是 Lua 变量名，**Lua 变量名 ≠ JSON 字段名**
+② 独立验收路径（平滑是 per-param 连续行为，WF-16 19 步测不到）  ⇒ **未满足**
+③ 可按参数逐个启用（12 行无 action 的装扮参数语义可能不同）      ⇒ **未满足**
+⇒ ②③ 不满足 ⇒ 本轮不启动
 ```
 
 
