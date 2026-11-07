@@ -205,6 +205,55 @@ S665     const cb → let cb（否则上面两处写入都会抛 TypeError）
 ```
 
 
+#### 2.10.3 判定区多模型验证（2026-11-08，按审核三条判据）
+
+**判据（审核给，替代我原来的「≥95%」）**
+```
+A 类（真源有 action）播错 == 0
+B 类（无 action 有参数）切错 == 0
+明细逐条列出（含通过项）+ 覆盖率 tested/total 必须报出
+```
+
+**结果（6 模型：ougen_8 / baifeng_2 / aersasi_3 / zhangwu_2 / gaoxiong_7 / feiteliedadi_4）**
+
+| 判据 | 结果 |
+|---|---|
+| A 类播错 | **0**（55/61 ok） |
+| B 类切错 | **0**（3/3 ok，无法测 0） |
+| 明细 | 87 条，含通过项 |
+| 覆盖率 | 78 / 365 = **21%**，UNREACHABLE 9 单列 |
+
+**🔴 我在此犯的判据错误（审核价值最高处）**
+```
+我最初按「点该区 ⇒ 必须播该区自己的 action」判 ⇒ 报 4 条 A 类播错
+隔离取证后全部推翻：真源 `GetDragPart` 是**下标最大者胜**
+  TouchIdle18 该点 hitAll=[TouchIdle18(717), TouchIdle25(834), TouchIdle3(703)]
+              ⇒ idx 最大者 TouchIdle25 ⇒ 实播 touch_idle25 **正确**
+  baifeng TouchIdle15 该点 hitAll=[TouchIdle15(838), TouchIdle16(839)]
+              ⇒ idx 最大者 TouchIdle16 ⇒ 实播 touch_idle16 **正确**
+⇒ 4 条全是「我的判据错」，产品行为正确
+```
+
+**覆盖率低是数据事实（非测量缺陷）**
+```
+遍历全部动作组后仍有大量区进不了视口：
+  aersasi_3      静止 1/67，试推进 12 个 → 只 1 个能进
+  feiteliedadi_4 静止 4/68，试推进 12 个 → **0 个**能进
+  典型顶点 vx：-15432 / -18472 / +67340 / +75986
+模型宽约 28 画布单位（约 880 px），这些区在 15000+ 单位外 ⇒ **结构性停放值**
+⇒ 视觉上点不到，游戏里同样点不到
+```
+
+**平滑层（阶段1 遗留）前置判据核查**
+```
+smooth           2505/2505 = 100%  ✅
+revert_smooth    2505/2505 = 100%  ✅  ← 真实字段名（不是 smoothRevert）
+revert / range_abs / ignore_action 均 100%
+⇒ 数据前提满足；但「独立验收路径」与「按参数逐个启用」两条前提未满足
+⇒ 本轮不启动（记已知缺口 + 引入条件）
+```
+
+
 ### 为什么不在本轮修（决策记录）→ 详见 [docs/archive/PROJECT_STATUS_change通道为何不在本轮修_20261108.md](docs/archive/PROJECT_STATUS_change通道为何不在本轮修_20261108.md)
 
 ## 3. 已加工资产清单

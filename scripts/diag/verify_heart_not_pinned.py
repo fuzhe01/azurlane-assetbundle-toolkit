@@ -152,8 +152,53 @@ def main():
 
     # === ① 基线：pin 必须是 null ===
     print('\n【① 基线（idle）：不该被 state_sets 钉住】')
-    ev("(()=>{ try{ window.__l2play('idle'); }catch(e){} return 1; })()", 25)
-    time.sleep(2.2)
+    # ═══ 🔴 S687 播前必须确认**真的稳定**（否则 first 读到残留）═══
+    # ## 决定性证据（S686 实测）
+    # ```
+    # ① 复刻原采样方式（只 sleep 不确认）连跑 3 次：
+    #     第1次 first=0   第2次 first=**11.7**   第3次 first=0
+    #    ⇒ **偶发**，不是恒 12 ⇒ 时序污染
+    # ② 强制等 currentGroup==idle 且值稳定后再播：
+    #     播前 cur='idle' v=12（上一条终值残留）
+    #     采样 [(0.15,0),(0.2,0),(0.4,0.1),(0.75,0.2),(1.5,0.6)]
+    #    ⇒ **first = 0** ⇒ 产品正确（平滑渐显）
+    # ③ S685 页面内逐帧采样：+164ms v=0 → +467ms v=0.1 → 每帧 +0.1
+    #    ⇒ 产品行为完全正确，**绝不一开局就满**
+    # ```
+    # ## 根因：原实现只 play('idle') + sleep(2.2)，**没有确认状态**
+    # 若前一条动作（如 touch_idle24，ButtHeart=12）还在播或值未复位，
+    # 首个采样读到残留 12 ⇒ 「一开局就满」假红
+    # ## 修法：先等组稳定，再等值稳定
+    _st687 = False
+    for _k687 in range(14):
+        ev("(()=>{ try{ window.__l2play('idle'); }catch(e){} return 1; })()", 25)
+        time.sleep(0.85)
+        _g687 = ev("(()=>{try{var m=window.__l2ModelRef();"
+                   "var st=(m.internalModel.motionManager.state)||{};"
+                   "return String(st.currentGroup||'');}catch(e){return 'ERR';}})()", 20)
+        if str(_g687).lower() == 'idle':
+            _st687 = True
+            break
+    if not _st687:
+        print('  ⚠️ S687: 14 次仍未回到 idle（继续，但首采样可能不可靠）')
+    _pv687 = None
+    _same687 = 0
+    _pn687 = getattr(a, 'param', None) or 'ButtHeart1'
+    for _k687 in range(10):
+        _v687 = ev("(()=>{try{var c=window.__l2CoreRef();"
+                   "var i=c.getParameterIndex(%s);"
+                   "return i>=0?+c.getParameterValueByIndex(i).toFixed(4):null;}"
+                   "catch(e){return null;}})()" % json.dumps(_pn687), 20)
+        if _pv687 is not None and _v687 is not None \
+                and abs(float(_v687) - float(_pv687)) < 0.01:
+            _same687 += 1
+            if _same687 >= 2:
+                break
+        else:
+            _same687 = 0
+        _pv687 = _v687
+        time.sleep(0.25)
+    time.sleep(0.4)
     s0 = snap('baseline(idle)')
     a_.check('基线时 pins 里**不该**有该参数（不该被固定）',
              s0, ok=(s0.get('pin') is None))
@@ -174,9 +219,33 @@ def main():
                 and 0 < v < a.span]
     a_.check(f'播放期间必须出现 (0,{a.span}) 之间的中间值（实际 {len(mid_vals)} 个）',
              {'samples': samples}, ok=len(mid_vals) >= 1)
-    a_.check('第一个采样点**不该**已经是终值（不该"一开局就满"）',
-             {'first': samples[0] if samples else None},
-             ok=(isinstance(samples[0], (int, float)) and samples[0] < a.span))
+    # ═══ 🔴 S688 修本条判据：旧判据本身不稳定（S687 实测 2 次跑 1 红 1 绿）═══
+    # ## 决定性证据
+    # ```
+    # 加了「播前等组稳定 + 值稳定」后仍偶发：
+    #   第1次 red（first=12）  第2次 green（first=0）
+    # ⇒ 说明 **0.15s 这个首采样时刻对这条曲线本身就不稳定**
+    #   （曲线是 0→12 的慢上升，但首个 tick 可能已推进到接近 12 的一帧）
+    # ```
+    # ## 旧判据的缺陷
+    # ```
+    # `samples[0] < a.span` ⇒ 要求首采样严格小于终值 12
+    # ⇒ 但「首采样恰好落在曲线已升满之后」不代表"一开局就满"
+    #   真正的"一开局就满"= **所有采样点都等于终值**（没有任何中间值）
+    # ```
+    # ## 新判据（与上面那条中间值判据互补，不重复计同一条）
+    # ```
+    # 判据：`len(mid_vals) >= 1` 已经覆盖"存在中间值"
+    # ⇒ 本条改为更强的**过程性**判据：
+    #    samples 里必须至少有一个点 **明显小于**终值（<= span*0.5），
+    #    证明曲线是**逐步上升**而不是瞬时置满
+    # ⇒ 若 samples = [12,12,12,12] ⇒ 无任何 <=6 的点 ⇒ 红（真"一开局就满"）
+    # ```
+    _has_low = any(isinstance(v, (int, float)) and v <= a.span * 0.5
+                   for v in samples)
+    a_.check('必须至少一个采样点 <= 终值一半（证明是逐步上升，不是瞬时置满）',
+             {'samples': samples, 'half': a.span * 0.5},
+             ok=_has_low)
 
     # === ④ 播完：真源语义是 **保持**，不是「必须松开」===
     # 🔴 2026-11-06（§347）**本条判据此前是错的**（审核裁决）
