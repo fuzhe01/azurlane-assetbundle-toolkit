@@ -1,3 +1,13 @@
+# S516 资源闸门：Chrome 并发会打满 CPU（实测 32 进程 + 2 探针 = 100%）
+try:
+    import probe_guard
+    if not probe_guard.ensure_single('verify_listener_leak_identity'):
+        print('[SKIP] Chrome 进程过多 ⇒ 本脚本退出')
+        raise SystemExit(2)
+except SystemExit:
+    raise
+except Exception:
+    pass
 """§323 实效验证（身份级判定，避免把「剩哨兵」误判成「stateApply 没摘」）。
 
 ## 上一版判错在哪

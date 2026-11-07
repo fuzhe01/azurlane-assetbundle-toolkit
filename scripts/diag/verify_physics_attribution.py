@@ -1,3 +1,13 @@
+# S516 资源闸门：Chrome 并发会打满 CPU（实测 32 进程 + 2 探针 = 100%）
+try:
+    import probe_guard
+    if not probe_guard.ensure_single('verify_physics_attribution'):
+        print('[SKIP] Chrome 进程过多 ⇒ 本脚本退出')
+        raise SystemExit(2)
+except SystemExit:
+    raise
+except Exception:
+    pass
 """补测：A 组（pin Output=6 / Inputs=0）为什么读到全 0 —— 区分「physics 覆盖」vs「pin 没写进去」。
 
 ## 两个互斥解释

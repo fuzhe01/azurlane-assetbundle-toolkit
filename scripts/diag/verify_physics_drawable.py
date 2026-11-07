@@ -1,3 +1,13 @@
+# S516 资源闸门：Chrome 并发会打满 CPU（实测 32 进程 + 2 探针 = 100%）
+try:
+    import probe_guard
+    if not probe_guard.ensure_single('verify_physics_drawable'):
+        print('[SKIP] Chrome 进程过多 ⇒ 本脚本退出')
+        raise SystemExit(2)
+except SystemExit:
+    raise
+except Exception:
+    pass
 """④-4 最后一层：physics 效果必须从 **drawable 侧**观测（参数读回被 loadParameters 复原）。
 
 ## 为什么参数读回看不见 physics 写入（结构性原因，不是我测错）

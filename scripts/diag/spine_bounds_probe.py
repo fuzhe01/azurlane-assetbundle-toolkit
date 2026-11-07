@@ -1,3 +1,13 @@
+# S516 资源闸门：Chrome 并发会打满 CPU（实测 32 进程 + 2 探针 = 100%）
+try:
+    import probe_guard
+    if not probe_guard.ensure_single('spine_bounds_probe'):
+        print('[SKIP] Chrome 进程过多 ⇒ 本脚本退出')
+        raise SystemExit(2)
+except SystemExit:
+    raise
+except Exception:
+    pass
 # -*- coding: utf-8 -*-
 """探针：Spine 骨架里哪些槽位把包围盒撑大了（fit 后画面变小/偏心的定位用）。"""
 import sys, os, json, time, subprocess, urllib.request

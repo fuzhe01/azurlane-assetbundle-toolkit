@@ -1,3 +1,13 @@
+# S516 资源闸门：Chrome 并发会打满 CPU（实测 32 进程 + 2 探针 = 100%）
+try:
+    import probe_guard
+    if not probe_guard.ensure_single('l2d_after_fix_check'):
+        print('[SKIP] Chrome 进程过多 ⇒ 本脚本退出')
+        raise SystemExit(2)
+except SystemExit:
+    raise
+except Exception:
+    pass
 # -*- coding: utf-8 -*-
 """改后验收（只读）：Live2D 四项体检
   ① 补丁是否生效：breath 参数数=0 / idle 的 isLoop=true 且 loopFadeIn=false / groups.idle 已对齐

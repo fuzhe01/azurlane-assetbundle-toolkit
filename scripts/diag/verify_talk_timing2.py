@@ -1,3 +1,13 @@
+# S516 资源闸门：Chrome 并发会打满 CPU（实测 32 进程 + 2 探针 = 100%）
+try:
+    import probe_guard
+    if not probe_guard.ensure_single('verify_talk_timing2'):
+        print('[SKIP] Chrome 进程过多 ⇒ 本脚本退出')
+        raise SystemExit(2)
+except SystemExit:
+    raise
+except Exception:
+    pass
 """重测：直接以目标 URL 启动（不走 Page.navigate），逐时刻采 export/GALLERY 可用性。
 
 上一次用 about:blank + navigate，采样窗口里 GALLERY 恒 0 ⇒ 可能是我 navigate 打断加载

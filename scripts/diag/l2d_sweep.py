@@ -77,6 +77,16 @@ if not srv_alive():
             break
         time.sleep(0.5)
 
+# S516 资源闸门：Chrome 并发会打满 CPU（实测 32 进程 + 2 探针 = 100%）
+try:
+    import probe_guard
+    if not probe_guard.ensure_single('l2d_sweep'):
+        print('[SKIP] Chrome 进程过多 ⇒ 本脚本退出')
+        raise SystemExit(2)
+except SystemExit:
+    raise
+except Exception:
+    pass
 def kill_stale(ud):
     ps = ("$ErrorActionPreference='SilentlyContinue';"
           "Get-CimInstance Win32_Process -Filter \"Name='chrome.exe'\" | "

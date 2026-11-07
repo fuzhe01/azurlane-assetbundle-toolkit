@@ -137,3 +137,51 @@ def release():
     except OSError:
         pass
     _OWNER = None
+
+# ═══ S515 进程级硬上限：不依赖锁文件，直接看 Chrome 进程数 ═══
+MAX_CHROME_PROCS = 24      # 单个 headless 实例约 12~20 个进程；24 留余量
+
+
+def chrome_procs():
+    """当前 .diag profile 的 Chrome 进程数（-1 = 查询失败）。"""
+    try:
+        ps = ("@(Get-CimInstance Win32_Process -Filter \"Name='msedge.exe' or Name='chrome.exe'\""
+              " | Where-Object { $_.CommandLine -match '\\.diag' }).Count")
+        r = subprocess.run(['powershell.exe', '-NoProfile', '-Command', ps],
+                           capture_output=True, text=True, timeout=30,
+                           creationflags=0x08000000)
+        return int((r.stdout or '0').strip() or 0)
+    except Exception:
+        return -1
+
+
+def wait_chrome_free(max_procs=None, timeout=25.0, tag=''):
+    """起 Chrome 前的硬上限：等到进程数 <= max_procs 才返回。
+
+    ## 为什么必须这一层（S515 实测）
+    ```
+    锁文件只能挡住"遵守锁的脚本"，挡不住没加闸门的脚本
+    ⇒ 实测 32 个 .diag Chrome 进程 + 2 个并发探针 ⇒ CPU 打满
+    ⇒ 所以必须有**进程级**兜底：不看你有没有拿锁，只看现在有几个 Chrome
+    ```
+    """
+    cap = MAX_CHROME_PROCS if max_procs is None else max_procs
+    t0 = time.time()
+    while True:
+        n = chrome_procs()
+        if n < 0:
+            return True                      # 查询失败不阻塞（避免死等）
+        if n <= cap:
+            return True
+        if time.time() - t0 > timeout:
+            print('[GUARD%s] ⚠️ Chrome 进程 %d 个仍 > %d，强制清理' % (tag, n, cap))
+            purge_residual()
+            return chrome_procs() <= cap
+        if time.time() - t0 > 2.0 and int(time.time() - t0) % 4 < 1:
+            print('[GUARD%s] 等待 Chrome 归零：当前 %d 个（上限 %d）' % (tag, n, cap))
+        time.sleep(1.0)
+
+
+def ensure_single(tag='', timeout=25.0):
+    """起 Chrome 前的统一入口：先拿锁语义（已是单实例时无副作用），再等进程归零。"""
+    return wait_chrome_free(timeout=timeout, tag=tag)

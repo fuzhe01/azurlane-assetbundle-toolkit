@@ -1,3 +1,13 @@
+# S516 资源闸门：Chrome 并发会打满 CPU（实测 32 进程 + 2 探针 = 100%）
+try:
+    import probe_guard
+    if not probe_guard.ensure_single('l2d_restart_cadence'):
+        print('[SKIP] Chrome 进程过多 ⇒ 本脚本退出')
+        raise SystemExit(2)
+except SystemExit:
+    raise
+except Exception:
+    pass
 # -*- coding: utf-8 -*-
 """取证 3（只读）：idle 到底多久被重启一次？（看守者用 fetch 到的 Duration 定时重开，
 fetch 失败会回落 4000ms → 9 秒的 idle 每 3.9 秒被打回起点，观感就是"一直在有点快地动"）

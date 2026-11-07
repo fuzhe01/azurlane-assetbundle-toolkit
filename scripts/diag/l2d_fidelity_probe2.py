@@ -1,3 +1,13 @@
+# S516 资源闸门：Chrome 并发会打满 CPU（实测 32 进程 + 2 探针 = 100%）
+try:
+    import probe_guard
+    if not probe_guard.ensure_single('l2d_fidelity_probe2'):
+        print('[SKIP] Chrome 进程过多 ⇒ 本脚本退出')
+        raise SystemExit(2)
+except SystemExit:
+    raise
+except Exception:
+    pass
 # -*- coding: utf-8 -*-
 """取证 2（只读）：判定区是否随动作形变（bbox 与真实四边形的差异）+ breath 层对头部的叠加幅度。
 用法: py -3 .diag/l2d_fidelity_probe2.py [皮肤key ...]

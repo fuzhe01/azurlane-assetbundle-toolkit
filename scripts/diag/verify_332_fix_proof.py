@@ -1,3 +1,13 @@
+# S516 资源闸门：Chrome 并发会打满 CPU（实测 32 进程 + 2 探针 = 100%）
+try:
+    import probe_guard
+    if not probe_guard.ensure_single('verify_332_fix_proof'):
+        print('[SKIP] Chrome 进程过多 ⇒ 本脚本退出')
+        raise SystemExit(2)
+except SystemExit:
+    raise
+except Exception:
+    pass
 """证明 §332 复写器改成 `.val` 后能否真的压过 physics（这决定 §332 是"部分生效"还是"完全无效"）。
 
 ## 已知根因（已实测）

@@ -1,3 +1,13 @@
+# S516 资源闸门：Chrome 并发会打满 CPU（实测 32 进程 + 2 探针 = 100%）
+try:
+    import probe_guard
+    if not probe_guard.ensure_single('l2d_touchidle_probe'):
+        print('[SKIP] Chrome 进程过多 ⇒ 本脚本退出')
+        raise SystemExit(2)
+except SystemExit:
+    raise
+except Exception:
+    pass
 # -*- coding: utf-8 -*-
 """取证（只读）：播 touch_idle* 之后，Touch* 判定标记是否跟着部件移出画布 / 塌成零面积。
 用法: py -3 .diag/l2d_touchidle_probe.py antu_2 touch_idle1

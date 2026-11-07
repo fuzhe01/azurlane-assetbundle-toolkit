@@ -31,6 +31,16 @@ except Exception:
     pass
 
 
+# S516 资源闸门：Chrome 并发会打满 CPU（实测 32 进程 + 2 探针 = 100%）
+try:
+    import probe_guard
+    if not probe_guard.ensure_single('vis_auto_l2d'):
+        print('[SKIP] Chrome 进程过多 ⇒ 本脚本退出')
+        raise SystemExit(2)
+except SystemExit:
+    raise
+except Exception:
+    pass
 def go(name, clip):
     m = f'Live2D/{name}/{name}.model3.json'
     url = f'{PAGE}?m={m}&clip={clip}&idx=0&v=20261016e'

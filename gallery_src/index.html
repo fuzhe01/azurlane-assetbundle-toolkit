@@ -3007,6 +3007,31 @@ async function renderLive2D(s, sk){
           /* 无 prev 信息时（首次切换）保守：只清「当前值非零且离默认较远」的 */
           if(!prev && Math.abs(cur-d)<0.01) continue;
           _skip.add(i);
+          /* ═══ 🔴 S517 **存档对齐默认值**（修 mid-clip 中间值锁死）═══
+             ## 真缺陷（纯静态分析定位，实测症状 = 参数停在 10.7499 永不到 0）
+             ```
+             ① `_ensureSaveParamsHook`（L2906-2940）对 `_wdvSkipIdx` 里的参数：
+                  setParameterValueByIndex(i, sp[i]) → orig() → 恢复当前值
+                  ⇒ **存档锁住上一次写入的值**
+             ② 本处 `_skip.add(i)` 只把索引加进跳过集，**不改 sp[i]**
+                ⇒ 若此刻 sp[i] 恰好是 mid-clip 的中间值（ButtHeart1=10.7499）
+                ⇒ 之后每帧 loadParameters() 复原成 10.7499 ⇒ **永久卡死**
+             ③ 为什么"单跑过、连跑偶发"：probe_835 进页面后**立刻**播，
+                没经过 touch_idle11 的切组 ⇒ `_wdvPrev` 为空 ⇒ 不走这条路径
+                verify_heart 先播 touch_idle11（把它摆到 8~12）再播 ⇒ 走这条 ⇒ 锁死
+             ```
+             ## 修法
+             ```
+             "跳过保存"的语义是「不参与本帧保存」，不是「保留中间值」
+             ⇒ 把 sp[i] **显式对齐到默认值 d**，让 loadParameters 复原成 d
+             ⇒ 与下方已有的 `sp[i]=d`（值非零分支）语义一致
+             ```
+             ⚠️ 目标变体**有**该参数曲线的（`ps.has(pid)`）在 L3000 就 `continue` 了，
+               所以这里对齐默认值不影响"曲线自己负责"的参数。 */
+          try{
+            const sp2=core2._savedParameters;
+            if(sp2 && i<sp2.length) sp2[i]=d;
+          }catch(e){}
           const sp=core2._savedParameters;
           const savedVal=(sp&&i<sp.length)?sp[i]:null;
           if(Math.abs(cur-d)<0.01 && (savedVal===null || Math.abs(savedVal-d)<0.01)) continue;

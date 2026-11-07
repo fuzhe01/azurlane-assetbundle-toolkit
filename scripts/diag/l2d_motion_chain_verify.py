@@ -1,3 +1,13 @@
+# S516 资源闸门：Chrome 并发会打满 CPU（实测 32 进程 + 2 探针 = 100%）
+try:
+    import probe_guard
+    if not probe_guard.ensure_single('l2d_motion_chain_verify'):
+        print('[SKIP] Chrome 进程过多 ⇒ 本脚本退出')
+        raise SystemExit(2)
+except SystemExit:
+    raise
+except Exception:
+    pass
 # -*- coding: utf-8 -*-
 """方案B 前端回落验证（只读）：播动作后，currentGroup 是否回落到 motion_chain.json 映射的 best 待机组。
 走页面自己的 play()（下拉框 onchange）——不能直接 mm.startMotion（绕前端交互层 → 假阴性，见 l2d_touchidle_probe 注释）。

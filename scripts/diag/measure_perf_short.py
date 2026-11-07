@@ -1,3 +1,13 @@
+# S516 资源闸门：Chrome 并发会打满 CPU（实测 32 进程 + 2 探针 = 100%）
+try:
+    import probe_guard
+    if not probe_guard.ensure_single('measure_perf_short'):
+        print('[SKIP] Chrome 进程过多 ⇒ 本脚本退出')
+        raise SystemExit(2)
+except SystemExit:
+    raise
+except Exception:
+    pass
 """简化版性能取证：避开 rAF 长时间采样（headless 降频会超时）。
 
 用 ticker 自己的 FPS 字段 + 短窗口采样（30 帧而非 120）。

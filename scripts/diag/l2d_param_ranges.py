@@ -1,3 +1,13 @@
+# S516 资源闸门：Chrome 并发会打满 CPU（实测 32 进程 + 2 探针 = 100%）
+try:
+    import probe_guard
+    if not probe_guard.ensure_single('l2d_param_ranges'):
+        print('[SKIP] Chrome 进程过多 ⇒ 本脚本退出')
+        raise SystemExit(2)
+except SystemExit:
+    raise
+except Exception:
+    pass
 # -*- coding: utf-8 -*-
 """导出某模型全部参数的 (min,max,default) —— 与 motion3.json 曲线实际驱动范围对照，
 用于定位「曲线超出合法量程被 Cubism 硬钳 → 部件卡到极值再弹回」这类系统性失真。

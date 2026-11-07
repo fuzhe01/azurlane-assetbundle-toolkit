@@ -1,3 +1,13 @@
+# S516 资源闸门：Chrome 并发会打满 CPU（实测 32 进程 + 2 探针 = 100%）
+try:
+    import probe_guard
+    if not probe_guard.ensure_single('measure_perf_baseline2'):
+        print('[SKIP] Chrome 进程过多 ⇒ 本脚本退出')
+        raise SystemExit(2)
+except SystemExit:
+    raise
+except Exception:
+    pass
 """修正版性能基线：用页面自己的出口 `__l2Ticker` / `__l2TickerState`，并处理 headless 降频。
 
 ## 关键前提（页面注释 L4481-4487 已记录）

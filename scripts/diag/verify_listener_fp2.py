@@ -1,3 +1,13 @@
+# S516 资源闸门：Chrome 并发会打满 CPU（实测 32 进程 + 2 探针 = 100%）
+try:
+    import probe_guard
+    if not probe_guard.ensure_single('verify_listener_fp2'):
+        print('[SKIP] Chrome 进程过多 ⇒ 本脚本退出')
+        raise SystemExit(2)
+except SystemExit:
+    raise
+except Exception:
+    pass
 """beforeModelUpdate 身份枚举（修正版：用 EventEmitter3 的 `listeners()` 取裸函数）。
 
 ## 上一版为什么全显示 anon(len=15)

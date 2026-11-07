@@ -1,3 +1,13 @@
+# S516 资源闸门：Chrome 并发会打满 CPU（实测 32 进程 + 2 探针 = 100%）
+try:
+    import probe_guard
+    if not probe_guard.ensure_single('interact_verify'):
+        print('[SKIP] Chrome 进程过多 ⇒ 本脚本退出')
+        raise SystemExit(2)
+except SystemExit:
+    raise
+except Exception:
+    pass
 # -*- coding: utf-8 -*-
 """Live2D 交互回归：裸滚轮不劫持/不缩放、Ctrl+滚轮才缩放、pointercancel 解除拖拽不再漂移、
    有判定区的模型点空白不播动作、点部位正常播。"""

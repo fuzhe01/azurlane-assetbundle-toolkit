@@ -30,6 +30,16 @@ CASES = [('gaoxiong_7', 'Touch_drag21', 'Touch_drag19', 10760),
          ('qiershazhi_2', 'touch_drag1', 'touch_drag9', 10761)]
 
 
+# S516 资源闸门：Chrome 并发会打满 CPU（实测 32 进程 + 2 探针 = 100%）
+try:
+    import probe_guard
+    if not probe_guard.ensure_single('verify_334_final'):
+        print('[SKIP] Chrome 进程过多 ⇒ 本脚本退出')
+        raise SystemExit(2)
+except SystemExit:
+    raise
+except Exception:
+    pass
 def run(model, whitelist, ctrl, cdp):
     pref = os.path.join(ROOT, '.diag', f'a334_{cdp}')
     os.makedirs(pref, exist_ok=True)
