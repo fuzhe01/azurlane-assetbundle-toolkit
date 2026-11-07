@@ -733,7 +733,11 @@ def main():
                         source_row_id=s.get('source_row_id'),
                         truth=s.get('truth'),
                         confounder=s.get('confounder'),
-                        expect=s.get('expect'))
+                        expect=s.get('expect'),
+                        # S540 每条记录必须带 model —— 否则输出里恒 None，
+                        #      分析时会误判成"unknown model ⇒ 查错表"（本轮踩到）
+                        model=s.get('model'),
+                        trigger=s.get('trigger') or s.get('input'))
             try:
                 if s['type'] in ('state_set', 'no_param_write'):
                     r = fn(ob, s, idle_set, a.state_wait, a.state_timeout)

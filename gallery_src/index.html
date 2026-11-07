@@ -3045,14 +3045,31 @@ async function renderLive2D(s, sk){
             const sp2=core2._savedParameters;
             const _pid531=String(String(core2._parameterIds&&core2._parameterIds[i]||"").replace("Parameters/",""));
             /* S531 只有**不是**初始化 Override 目标时才对齐默认值
-               ⇒ 否则会把配置初值也抹成默认值（实测 gaoxiong_7 2→1、wuqi_3 180→-180） */
+               ⇒ 否则会把配置初值也抹成默认值（实测 wuqi_3 180→-180 符号翻转） */
             if(sp2 && i<sp2.length && !_initOvParams.has(_pid531)) sp2[i]=d;
-    }catch(e){ try{ window.__l2WdvErr=String(e).slice(0,160); }catch(e2){} }   /* S533 不再静默吞错 */
+          }catch(e){ try{ window.__l2WdvErr=String(e).slice(0,160); }catch(e2){} }   /* S533 不再静默吞错 */
+          /* ═══ 🔴 S543 修复上一版的结构错误 ═══
+             ## 事故（S533 加 catch 时把 try 提前闭合了）
+             ```
+             S533 我在 L3049 后面插了 `}catch(e){...}` ⇒ **try 在这里就结束了**
+             ⇒ 原来属于 try 后面的 `const sp=...` / `sp[i]=d` 落到 catch **外面**
+             ⇒ 那行 `sp[i]=d` 变成**无条件执行**，绕过了 S531 的条件
+             ⇒ 所以 S531/S533 明明写了白名单，wuqi_3 仍被抹成 -180
+                （实测 dv=-180、start=180 ⇒ 符号翻转就是这行干的）
+             ```
+             ## 修法：把 S531 的对齐逻辑**并入**下面已有的 `sp[i]=d` 分支
+                 （同一个地方、同一个条件），不再单独写一段 */
           const sp=core2._savedParameters;
           const savedVal=(sp&&i<sp.length)?sp[i]:null;
           if(Math.abs(cur-d)<0.01 && (savedVal===null || Math.abs(savedVal-d)<0.01)) continue;
           try{ core2.setParameterValueByIndex(i, d); n++; }catch(e){}
-          try{ if(sp&&i<sp.length){ sp[i]=d; savedUpd++; } }catch(e){}
+          /* S543 唯一的 sp[i]=d 落点，且带 _initOvParams 白名单 */
+          try{
+            if(sp&&i<sp.length){
+              const _pid543=String(String(core2._parameterIds&&core2._parameterIds[i]||"").replace("Parameters/",""));
+              if(!_initOvParams.has(_pid543)){ sp[i]=d; savedUpd++; }
+            }
+          }catch(e){ try{ window.__l2WdvErr2=String(e).slice(0,140); }catch(e2){} }
         }
         /* 🔴 2026-11-05 修：这里**不能整体替换** `_wdvSkipIdx`。
            ## 症状（用户目视发现「idle 一只鞋」并未真正解决）
