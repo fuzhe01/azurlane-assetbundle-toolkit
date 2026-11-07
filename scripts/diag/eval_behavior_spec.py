@@ -829,8 +829,21 @@ def main():
                                str(s.get('source_row_id') or ''),
                                str(_i567.get('param') or ''))
                     # S572 撤销 carry（实测它让 81.0% 降到 69.6%：跨触发组复用 baseline 是错的）
-                    r = fn(ob, s, idle_set, a.state_wait, a.state_timeout,
-                           carry=None)
+                    # ═══ 🔴 S630 修一个真 bug ═══
+                    # ## 缺陷（S629 抽样实测）
+                    # ```
+                    # B-NOPARAM-067/068  ERROR:
+                    #   run_no_param_write() got an unexpected keyword argument 'carry'
+                    # ⇒ 上面那条 if 覆盖 ('state_set','no_param_write') **两种类型**，
+                    #   但我无条件传 carry= ⇒ no_param_write 的签名没有它 ⇒ TypeError ⇒ ERROR
+                    # ⇒ **这是我的 bug，把 no_param_write 全变成 ERROR**
+                    # ```
+                    # ## 修法：只有 state_set 传 carry
+                    if s['type'] == 'state_set':
+                        r = fn(ob, s, idle_set, a.state_wait, a.state_timeout,
+                               carry=None)
+                    else:
+                        r = fn(ob, s, idle_set, a.state_wait, a.state_timeout)
                     if _ck and r.get('verdict') not in ('ERROR',):
                         _aft = (r.get('observed') or {}).get('after')
                         if _aft is not None:
@@ -901,8 +914,11 @@ def main():
             print('     KNOWN_UNIMPL_FAIL %d / KNOWN_UNIMPL %d（无法判定）'
                   % (len(ku_fail), len(ku_other))
                   )
-            print('     原因: %s' % (ku_pass[0].get('unimpl_reason') or '')[:90]
-                  if (ku_pass or ku_fail or ku_other) else '')
+            _ku_any = (ku_pass + ku_fail + ku_other)
+            _ku_reason = ''
+            if _ku_any:
+                _ku_reason = (str(_ku_any[0].get('unimpl_reason') or ''))[:90]
+            print('     原因: %s' % _ku_reason)
         for t, d in sorted(by.items()):
             print('  %-14s PASS %-3d FAIL %-3d CONF %-3d ERR %-3d | UNIMPL(p/f/-) %d/%d/%d'
                   % (t, d['PASS'], d['FAIL'], d['CONFOUNDED'], d['ERROR'],

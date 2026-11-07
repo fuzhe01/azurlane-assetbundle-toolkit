@@ -11548,7 +11548,17 @@ async function renderLive2D(s, sk){
          某个手工接线的互动区），若放在前面会把已验收的手工接线行为改掉。
          命中结果优先用 pointerdown 那一刻算好的（`cd`）：抬起时的几何已晚 80–160 ms，
          小部件（ougen_8 鞋的可见件面积仅 6.47）早已漂出该屏幕点 ⇒ 按下没判到时才补算。 */
-      { const cb=cd || costumeHitAt(e.clientX,e.clientY,freshGeo());
+      /* ═══ 🔴 S665 `cb` 必须 `let`，否则 S661 的 `cb=null` 抛 TypeError ═══
+         ## 决定性（代码核实 + 实测吻合）
+         ```
+         原写 `const cb=cd || costumeHitAt(...)`  ⇒ **const**
+         S661 判据里 `cb=null` ⇒ **TypeError: Assignment to constant variable**
+         ⇒ onUp 外层 `try{...}catch(e){}` **静默吞掉**
+         ⇒ 现象：pill 仍显示装扮文案 · 动作不播 · `__l2ActionFor` 零调用
+         ⇒ 与 S659/S662 全部实测完全吻合
+         ```
+         ## 修法：改成 `let`（同块内后续都只是读它，语义不变） */
+      { let cb=cd || costumeHitAt(e.clientX,e.clientY,freshGeo());
         /* ═══ 🔴 2026-11-05 改为**真源语义**：命中即触发，不做面积裁决 ═══
 
            ## 真源（`live2d.lua:585-604` `onPointDown`，逐字）
@@ -11592,6 +11602,86 @@ async function renderLive2D(s, sk){
               （§217 已证），所以它也不该在命中。
               ⇒ 但这条已由 `costumeHitV` 的第一遍（可见件）保证了；
                  `nVis==0` 时第二遍（幽灵件）才可能返回它 ⇒ **此处再挡一次是对的**。 */
+        /* ═══ 🔴 S651 修「跨区装扮抢占」真缺陷 ═══
+           ## 决定性证据（S648/S650 实测，ougen_8 视口内 10 区）
+           ```
+           TouchIdle1   真源 action=touch_idle1   ← 却被 Stock2（owner=TouchDrag16）抢
+           TouchIdle20  真源 action=touch_idle20  ← 却被 Cloth2（owner=TouchDrag13）抢
+           TouchIdle7   真源 action=touch_idle8   ← 却被 Stock1（owner=TouchDrag15）抢
+           ⇒ 用户点这三个区，产品去切**别人的**装扮参数，动作根本不播
+           ```
+           ## 真源语义（两件事必须分开）
+           ```
+           · 同区双语义（TouchDrag15/TouchDrag17）：
+               该行 parameter 就是本区自己的参数 ⇒ 点它切自己的参数 ⇒ 保持原行为（正确）
+           · 跨区抢占（TouchIdle1/7/20）：
+               该行有 action ⇒ 点它该**播动作**；Stock/Cloth 属于别的 draw ⇒ 不该在这里被切
+           ```
+           ## 修法
+           ```
+           本区**有 action** 且 cb 的 owner **不是本区** ⇒ 走动作（跳过跨区装扮）
+           本区**无 action** 或 cb 是同区 ⇒ 保留原装扮分支
+           ```
+           ## 硬约束：走动作前先撤该参数的装扮 pin
+           ```
+           目标原文「写参数前若该参数可能被装扮 pin 管必须先撤pin」
+           ⇒ 这里反过来：**不写**该参数，但要把残留 pin 撤掉，避免旧 pin 把动作曲线压住
+           ``` */
+        /* ═══ 🔴 S661 按真源**单链**结构：装扮只服务「命中区」═══
+           ## 审核的框架纠正（我核实成立）
+           ```
+           真源 live2d.lua:585-604 onPointDown：
+               slot2 = liveCom:GetDragPart()      -- 一个下标（下标最大者胜）
+               slot3 = dragParts[slot2]           -- 一个区名
+               for drags: if drawAbleName==slot3 then startDrag() end
+           ⇒ **真源只有一条链**，不存在"装扮抢动作"这种冲突
+           ⇒ 而产品有两条独立链（costumeHitV / hitAll）⇒ 跨区抢占的根源
+           ```
+           ## 我 S651/S656 的错（审核指出）
+           ```
+           加"有 action ⇒ 动作优先"的仲裁规则 ⇒ 只修了"有 action 被抢"
+           ⇒ **修不了"无 action 被别的区抢"**
+           ```
+           ## 本版（单链）
+           ```
+           产品已有 `name = localHit(...)` = 单链命中区（= 真源 GetDragPart）
+           ⇒ 装扮只服务这一个区：
+             · cb.id == 该区自己的装扮参数 ⇒ 保留（同区双语义，真源如此）
+             · cb.id != 该区自己的装扮参数 ⇒ cb=null（跨区 ⇒ 让位）
+             · 该区无装扮条目 ⇒ cb=null
+           ⇒ 用 `window.__l2Rows()`（产品出口，内部处理 sk.key）
+           ```
+           ## 为什么这样能同时修好两半
+           ```
+           · TouchIdle1（有 action）：
+               cb=Stock2，该区自己的装扮=null ⇒ cb=null ⇒ 走动作 ⇒ touch_idle1 ✅
+           · TouchDrag15（无 action，parameter=Stock1）：
+               cb=Stock1，该区自己的装扮=Stock1 ⇒ 保留 ⇒ 切 Stock1 ✅
+           · TouchBody（无 action、无装扮条目）：
+               cb=Stock1（别的区）⇒ cb=null ⇒ 走 _std ⇒ touch_body ✅
+               （S661 实测 ougen_8 motion 有 touch_body/head/special 三组，前提满足）
+           ``` */
+        if(cb && (function(){
+          try{
+            const _nm661=String(name||'').toLowerCase();
+            if(!_nm661) return false;                 /* 无命中区 ⇒ 不快照装扮 */
+            const _rows661=(typeof window.__l2Rows==='function')
+                           ? (window.__l2Rows()||[]) : [];
+            if(!_rows661.length) return false;        /* 拿不到数据 ⇒ 保守让位 */
+            /* 该区自己的装扮参数（真源 draw→param，kind==='circle'） */
+            let _own661=null;
+            for(const _r661 of _rows661){
+              if(String(_r661.draw||'').toLowerCase()!==_nm661) continue;
+              if(_r661.kind==='circle' && _r661.param){
+                _own661=String(_r661.param); break;
+              }
+            }
+            /* cb 是不是该区自己的装扮 */
+            const _cb661=String(cb.id||'');
+            if(_own661 && _own661===_cb661) return false;   /* 同区 ⇒ 保留 */
+            return true;                                    /* 跨区/无条目 ⇒ 清空 */
+          }catch(e){ return false; }
+        })()){ cb=null; }
         if(cb){
           /* ═══ 🔴 2026-11-05 修：**标记件几何不能用 `nVis` 判幽灵区** ═══
 
@@ -11626,7 +11716,33 @@ async function renderLive2D(s, sk){
         } }
       // 普通点击补区（touchdragN）也要能触发：**先查权威映射**，再查同名组，最后才走编号轮转。
       // 顺序不能反：`TouchIdle9→touch_idle3` 这类错位用同名/轮转都会播错（见 ACTION_MAP 注释）。
-      const am = name ? actionFor(sk.key, name) : null;
+      /* ═══ 🔴 S664 修最后一环：`actionFor(sk.key,name)` 恒 null ═══
+         ## 决定性证据（S655/S662 实测）
+         ```
+         window.__l2ActionFor('TouchIdle1') → {"action":"touch_idle1","type":2}  ✅
+         actionFor(sk.key,'TouchIdle1')     → **null**                          ❌
+         ⇒ 该作用域 sk.key 取不到值 ⇒ am 恒 null
+         ⇒ 下面 `if(am && am.action) return fireTrigger(...)` **永不执行**
+         ⇒ 这就是"cb 已清空（S661 生效）但动作仍不播"的最后一环
+         ```
+         ## 影响面
+         ```
+         S652 实测 TouchHead 能播 ⇒ 它走 `_std` 兜底（不经 am）
+         ⇒ 只有"非标准三区 + 依赖 ACTION_MAP"的区受影响
+         ⇒ ougen_8 的 TouchIdle1/7/20/14 正是这一类 ⇒ **用户报的"很多判定区效果不对"**
+         ```
+         ## 修法：优先用只读出口（内部处理 key），actionFor 作回退 */
+      const am = (function(){
+        if(!name) return null;
+        try{
+          const f=window.__l2ActionFor;
+          if(typeof f==='function'){
+            const r=f(String(name));
+            if(r && r.action) return r;
+          }
+        }catch(e){}
+        try{ return actionFor(sk.key, name); }catch(e){ return null; }
+      })();
       if(am && am.action) return fireTrigger(am, name, isDrag);
       /* 🔴 2026-11-04 新增：`TouchHead / TouchBody / TouchSpecial` 按 **Cubism 命名约定**直连。
          用户报「点 touch_head 却播 touch_drag1」的真因：
