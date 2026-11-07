@@ -8751,6 +8751,8 @@ async function renderLive2D(s, sk){
     }catch(e){}
     /* 构图参数黑名单（§264 事故）：全库 0 命中，仍显式跳过防将来数据变化。 */
     const _REL_SKIP=new Set(['Param352','Param494','Param500']);
+    /* S461 初始化 Override 的去重表（每模型只执行一次，对齐真源"初始化时一次"） */
+    const _initOvDone=Object.create(null);
     const stateApply=()=>{
       /* ═══ 🔴 2026-11-06（§319）外部值源 flush —— 治本的关键一步 ═══
          ## 为什么必须在这里（而不是在各值源自己写）
@@ -8793,6 +8795,65 @@ async function renderLive2D(s, sk){
           paramExec.put('ParamMouthOpenY', _mouthV, 18);
           paramExec.put('ParamMouthOpen', _mouthV, 18);
         }catch(e){ try{ window.__l2UnifyErr=String(e).slice(0,120); }catch(e2){} }
+      }
+      /* ═══ 🔴 2026-11-07（S461）**初始化 Override** —— 补真源 live2d.lua:496-527 的缺口 ═══
+         ## 真源语义
+         ```lua
+         uv3 = { Override, Additive, Multiply }
+         for slot5, slot6 in ipairs(slot0.live2dData.shipL2dId) do
+           slot0.liveCom:AddParameterValue(parameterName, startValue, uv3[mode])
+         end
+         ```
+         ⇒ 模型初始化时对每条 drag 执行**一次** `Blend(start_value)`
+
+         ## 缺陷（本轮独立核实）
+         ```
+         mode=1 且 start_value != 0 : **4 行**（revert 全为 -1）
+           qiershazhi_2/touch_drag7 = 1
+           mingji_2/ParamBox        = 1
+           gaoxiong_7/Touch_drag9   = 2
+           wuqi_3/touch_drag7       = 180
+         前端唯一用 start_value 的是 `l2dRevertStart`，而它要求 `revert > 0`
+         ⇒ **这 4 行的 start_value 从未被应用**（参数停在 moc3 默认值）
+         ```
+
+         ## 数据前提（为什么只实现 Override）
+         ```
+         mode=2（Additive）195 行 start_value **全部为 0** ⇒ x+0 = x ⇒ 与 Override 逐位相同
+         mode=3（Multiply）**0 行**
+         ```
+         ⇒ 只实现 Override。若数据出现非 0 的 mode=2，
+           `scripts/diag/verify_blend_equivalence.py` 会报失效。
+
+         ## 为什么用 P_BASE(10) 且只写一次
+         ```
+         这 4 个参数的曲线**全是 const**（仅 gaoxiong_7/Touch_drag9 在 idle3 有一个 anim）
+         ⇒ 三分门「const ⇒ pin 赢」⇒ 最低优先级即可压住，且不抢上层
+         ⇒ anim 组会让路 ⇒ 与真源"初始化一次后交给曲线"一致
+         真源是初始化时执行一次 ⇒ 用 sk.key 去重；进 paramExec 后进快照 ⇒ 之后保住
+         ```
+         ⚠️ 项目规则「写参数前若该参数可能被装扮 pin 管必须先撤 pin」：
+            实测这 4 个参数**都不被 actionStatePins 管**（`check_pin_managed.py`），
+            故此处无需撤 pin；但保留注释以备将来。 */
+      if(!_initOvDone[sk.key]){
+        _initOvDone[sk.key]=1;
+        try{
+          const _rows=(typeof window.__l2Rows==='function')? window.__l2Rows() : null;
+          let _n=0;
+          for(const _r of (_rows||[])){
+            const _m=Number(_r.mode);
+            const _sv=Number(_r.start_value);
+            const _pid=String(_r.parameter||_r.param||'');
+            if(_m===1 && isFinite(_sv) && _sv!==0 && _pid){
+              paramExec.put(_pid, _sv, P_BASE);
+              _n++;
+            }
+          }
+          if(_n){
+            try{ window.__l2InitOverrideN=_n;
+                 window.__l2InitOverrideModel=sk.key; }catch(e){}
+          }
+        }catch(e){ try{ window.__l2InitOverrideErr=String(e).slice(0,140); }catch(e2){} }
       }
       const cg0=mm.state&&mm.state.currentGroup;
       const inAction=cg0&&!idleSet.has(cg0);           /* 非待机 = 动作在播 */

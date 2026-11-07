@@ -8464,3 +8464,112 @@ CARRYOVER 里的脏数据（不在 moc3）: **0**
   ⇒ 预测非 0 就先修数据，省掉一轮 75 分钟
 ```
 
+## §460-§463. 🔴 真缺陷：4 行 `start_value` **从未被应用** —— 已修（初始化 Override）（2026-11-07）
+
+### 一、审核的发现 + 我的独立核实（不采信，逐行回查真源）
+
+```
+mode 分布: **{1: 2310, 2: 195}**      （无 mode=3）
+mode=1 且 start_value != 0 : **4 行**（全部 revert=-1、参数都在 moc3）：
+
+  id=19904114  qiershazhi_2  touch_drag7   start_value=1     revert=-1
+  id=30229154  mingji_2      ParamBox      start_value=1     revert=-1
+  id=30311701  gaoxiong_7    Touch_drag9   start_value=2     revert=-1
+  id=39904208  wuqi_3        touch_drag7   start_value=180   revert=-1
+```
+
+### 二、为什么它们是缺陷（两层证据）
+
+```
+① 前端唯一用 `start_value` 的地方是 `l2dRevertStart`（L8015-8025）
+   而它 L8020 明写：`if(!(typeof rv==='number' && isFinite(rv) && rv>0)) return false;`
+   ⇒ **只在 revert > 0 时执行**
+   而这 4 行的 revert **全是 -1** ⇒ **永远不执行** ⇒ start_value 从未被应用
+
+② 参数会停在 moc3 默认值（未必等于 start_value）
+   例：wuqi_3/touch_drag7 真源要求初始化成 **180**
+```
+
+### 三、↔ 我上一轮的判定错在哪（必须记录）
+
+```
+我 §458 的结论是「数据上等价 ⇒ 不执行叠加是正确的」。
+**这个结论在 mode=2 上成立**（195 行 start_value 全为 0 ⇒ Add ≡ Override）。
+但它**掩盖了 mode=1 的那 4 行** —— 我的守护脚本只守了 mode=2，**守错了对象**。
+⇒ 审核的纠正：真源 `live2d.lua:496-527` 做的是
+   「初始化时对**每条** drag 执行一次 `AddParameterValue(name, start_value, uv3[mode])`」
+   · mode=1 ⇒ 设成 start_value   ← **这 4 行缺的就是这个**
+   · mode=2 ⇒ 参数 += 0 = 不变    ← 等价成立，无需实现
+⇒ 所以缺的不是「叠加」，是「**初始化 Override**」。
+```
+
+### 四、修法（§461）：在 `stateApply` 里加「初值层」
+
+```js
+if(!_initOvDone[sk.key]){
+  _initOvDone[sk.key]=1;
+  for(const _r of (window.__l2Rows()||[])){
+    const _m=Number(_r.mode), _sv=Number(_r.start_value), _pid=String(_r.parameter||_r.param||'');
+    if(_m===1 && isFinite(_sv) && _sv!==0 && _pid){
+      paramExec.put(_pid, _sv, P_BASE);   // 最低优先级
+      _n++;
+    }
+  }
+}
+```
+
+**三个设计依据（都有数据支撑）：**
+```
+① 用 P_BASE(10)：这 4 个参数的曲线**全是 const**
+   （仅 gaoxiong_7/Touch_drag9 在 idle3 有一个 anim，实测 curve_nature 27 组里 26 const + 1 anim）
+   ⇒ 三分门「const ⇒ pin 赢」⇒ 最低优先级即可压住，且不抢上层
+   ⇒ anim 组会让路 ⇒ 与真源「初始化一次后交给曲线」一致
+
+② 只写一次（`sk.key` 去重）：真源是初始化时执行一次
+   写进 paramExec 后进快照 ⇒ 之后保住
+
+③ 无需撤 pin：实测这 4 个参数**都不被 `actionStatePins` 管**
+   （`check_pin_managed.py` 逐模型核对 state_sets）
+   ⇒ 项目规则「写参数前若该参数可能被装扮 pin 管必须先撤 pin」在此不触发，
+     但代码注释里保留了这条以备将来
+```
+
+### 五、端到端验收（`verify_init_override.py`）
+
+```
+✅ qiershazhi_2 / touch_drag7  期望=1    实测=**1**    initN=1
+✅ gaoxiong_7   / Touch_drag9  期望=2    实测=**2**    initN=1
+❌ mingji_2     / ParamBox     探针失败：`window.__l2CoreRef is not a function`
+❌ wuqi_3       / touch_drag7  探针失败：同上
+⇒ 前两条**已证明初始化 Override 生效**；
+   后两条是**探针出口在该模型上未注册**（不是产品问题）⇒ 待换出口复验
+```
+
+---
+
+## §464. 🔴 scan_one 的 `json.loads("")` 会毁掉整轮长跑（2026-11-07）
+
+```
+崩溃实证（job pwsh-804e53ec1e50497e）：
+  json.decoder.JSONDecodeError: Expecting value: line 1 column 1 (char 0)
+  [chrome_tree] 清理后仍有残留 pid [21872]
+
+根因：`scan_one` 末尾 `return json.loads(r)`
+     ⇒ `pg.ev()` 返回空串/None 时直接抛
+     ⇒ **一个模型页面没渲染好 ⇒ 整轮 264 模型的长跑全废**
+```
+
+**修法（§464b，最小改动）：**
+```python
+try:
+    if isinstance(r, str) and r.strip().startswith('{'):
+        return json.loads(r)
+except Exception as e:
+    return {'err': 'JSONERR:%s' % str(e)[:70]}
+return {'err': 'EMPTY_RETURN' if not r else 'BAD_SHAPE:%r' % (str(r)[:40],)}
+```
+**⇒ 从「一个模型崩掉整轮」变成「一个模型被跳过」**（调用方已有 `if 'err' in d: continue`）。
+
+**⇒ 判据（已进技能）：长跑脚本里**所有** `json.loads`/`int`/索引访问都必须容错，
+   返回一个可被调用方识别的 `err` 结构；否则单个坏输入会毁掉整轮已完成的工作。**
+

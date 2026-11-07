@@ -152,7 +152,16 @@ def scan_one(pg, key):
       return JSON.stringify({n:n, params:out});
     })()
     """)
-    return json.loads(r)
+    # S464b 健壮性：`json.loads("")` 会抛 JSONDecodeError
+    #   实证（job pwsh-804e53ec1e50497e 崩在这）：一个模型页面没渲染好
+    #   ⇒ 整轮 264 模型的长跑全废（日志只有 Chrome 残留提示）
+    #   修法：保护式返回 {"err": ...}，调用方已有 `if "err" in d: continue`
+    try:
+        if isinstance(r, str) and r.strip().startswith("{"):
+            return json.loads(r)
+    except Exception as e:  # noqa: BLE001
+        return {"err": "JSONERR:%s" % str(e)[:70]}
+    return {"err": "EMPTY_RETURN" if not r else "BAD_SHAPE:%r" % (str(r)[:40],)}
 
 
 def open_model(pg, key):
