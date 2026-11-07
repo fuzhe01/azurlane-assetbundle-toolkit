@@ -101,6 +101,10 @@ STEPS = [
         ('16 封 core·白名单', ['verify_core_whitelist.py'], False),
         # S451 阴性对照：向正本注入一个违规直写，审计必须判红并点名，然后还原
         ('17 封 core·阴性对照', ['negctl_core_whitelist.py'], False),
+        # S458 阶段1.3：Additive/Multiply 等价性守护
+        # 数据事实：mode=2 共 195 行、start_value 全部为 0 ⇒ Add 与 Override 逐位相同
+        # 一旦数据出现非 0 start_value，本步骤立刻报失效 ⇒ 那时必须真正执行叠加
+        ('18 阶段1.3·叠加等价', ['verify_blend_equivalence.py'], False),
 ]
 
 
