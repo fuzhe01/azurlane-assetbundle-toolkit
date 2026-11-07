@@ -2895,6 +2895,19 @@ async function renderLive2D(s, sk){
          这样存档保留我们写下的默认值，loadParameters 也就复原成默认值。
        索引集合在切换待机变体时算好（`_wdvSkipIdx`），之后每帧复用。 */
     let _wdvSkipIdx=new Set();
+    /* ═══ 🔴 S533 `_initOvParams` 必须**定义在最前** ═══
+       ## TDZ 事故（实测）
+       ```
+       原定义在 L8785（stateApply 内），而 _writeDefaults 在 L3036 就引用
+       ⇒ 执行顺序：L3036 先跑 ⇒ ReferenceError（Cannot access before initialization）
+       ⇒ 而 _writeDefaults 整体在 try{...}catch(e){} 里 ⇒ **错误被静默吞掉**
+       ⇒ S531 的修法完全没生效，且看不出来（探针读到 hasDbg:false）
+       ```
+       ⇒ 挪到此处（L2897 旁，最早执行点） */
+    const _initOvParams=new Set();
+    /* S536 ignore_action 类参数的初值（每帧重申用） */
+    const _initOvHold=new Map();
+    try{ window.__l2InitOvParams=_initOvParams; }catch(e){}
     let _saveParamsWrapped=false;
     const _ensureSaveParamsHook=()=>{
       if(_saveParamsWrapped) return;
@@ -3030,8 +3043,11 @@ async function renderLive2D(s, sk){
                所以这里对齐默认值不影响"曲线自己负责"的参数。 */
           try{
             const sp2=core2._savedParameters;
-            if(sp2 && i<sp2.length) sp2[i]=d;
-          }catch(e){}
+            const _pid531=String(String(core2._parameterIds&&core2._parameterIds[i]||"").replace("Parameters/",""));
+            /* S531 只有**不是**初始化 Override 目标时才对齐默认值
+               ⇒ 否则会把配置初值也抹成默认值（实测 gaoxiong_7 2→1、wuqi_3 180→-180） */
+            if(sp2 && i<sp2.length && !_initOvParams.has(_pid531)) sp2[i]=d;
+    }catch(e){ try{ window.__l2WdvErr=String(e).slice(0,160); }catch(e2){} }   /* S533 不再静默吞错 */
           const sp=core2._savedParameters;
           const savedVal=(sp&&i<sp.length)?sp[i]:null;
           if(Math.abs(cur-d)<0.01 && (savedVal===null || Math.abs(savedVal-d)<0.01)) continue;
@@ -8860,31 +8876,64 @@ async function renderLive2D(s, sk){
          ⚠️ 项目规则「写参数前若该参数可能被装扮 pin 管必须先撤 pin」：
             实测这 4 个参数**都不被 actionStatePins 管**（`check_pin_managed.py`），
             故此处无需撤 pin；但保留注释以备将来。 */
-      if(!_initOvDone[sk.key]){
-        _initOvDone[sk.key]=1;
-        try{
-          const _rows=(typeof window.__l2Rows==='function')? window.__l2Rows() : null;
-          let _n=0;
-          for(const _r of (_rows||[])){
-            const _m=Number(_r.mode);
-            const _sv=Number(_r.start_value);
-            const _pid=String(_r.parameter||_r.param||'');
-            if(_m===1 && isFinite(_sv) && _sv!==0 && _pid){
-              /* S499 P_BASE(10) 压不住 const 曲线 ⇒ 下一帧被抹回常值
-                 实证：mingji_2/ParamBox 真源 start_value=1，实测 0，initN=1
-                       曲线 23 组全 const，state_sets 不管它 ⇒ 只能是曲线压住
-                 改用 P_STATE(30)：与三分门 const 分支同层（L9227 用的就是 P_STATE）
-                 ⚠️ 不再更高：P_COSTUME(40) 是装扮 pin 层，初值不该压过用户显式操作 */
-              paramExec.put(_pid, _sv, P_STATE);
-              _n++;
+      /* ═══ 🔴 S536 初始化 Override：**按 ignore_action 分类重申** ═══
+         ## 真根因（实测，决定性）
+         ```
+         mingji_2/ParamBox（ignore_action:true, start_value=1）
+           ① 初始 v=1  ✅（S461 写过一次）
+           ② 播 touch_idle1 后 v=**0**  ❌
+           wdvErr: none   ← 不是 _writeDefaults 干的
+         ⇒ 真因：ParamBox 的 curve_nature **23 组全 const（常值 0）**
+           曲线层**每帧**写 0，而 S461 只在**第一次 stateApply** put 一次
+           ⇒ 那一次写入被后续每帧曲线盖掉
+         ```
+         ## 正确分类（真源 ship_l2d.json 的行字段）
+         ```
+         · ignore_action === true  ⇒ **动作不该动它** ⇒ 每帧重申初值（压过曲线）
+         · kind === "drag" / 有 state_sets ⇒ 动作/拖拽会改它 ⇒ 只初始化一次
+         ```
+         ## 为什么 P_STATE(30) 够
+         ```
+         P_STATE = "明确表态"，本来就该压过曲线（曲线是"默认表现"）
+         ⇒ 只需**每帧**表态，而不是只表态一次
+         ``` */
+      try{
+        const _rows=(typeof window.__l2Rows==='function')? window.__l2Rows() : null;
+        if(_rows && _rows.length){
+          /* ① 一次性：收集两类参数 */
+          if(!_initOvDone[sk.key]){
+            _initOvDone[sk.key]=1;
+            let _n=0, _nHold=0;
+            for(const _r of _rows){
+              const _m=Number(_r.mode), _sv=Number(_r.start_value);
+              const _pid=String(_r.parameter||_r.param||'');
+              if(!(_m===1 && isFinite(_sv) && _sv!==0 && _pid)) continue;
+              const _ignoreAct=!!_r.ignore_action;
+              try{ _initOvParams.add(String(_pid)); }catch(e){}
+              if(_ignoreAct){
+                /* 每帧重申（不记 _initOvDone，交给下面的每帧分支） */
+                _initOvHold.set(String(_pid), _sv);
+                _nHold++;
+              }else{
+                paramExec.put(_pid, _sv, P_STATE);
+                _n++;
+              }
             }
+            try{ window.__l2InitOverrideN=_n+_nHold;
+                 window.__l2InitOverrideModel=sk.key;
+                 window.__l2InitOvHoldN=_nHold; }catch(e){}
           }
-          if(_n){
-            try{ window.__l2InitOverrideN=_n;
-                 window.__l2InitOverrideModel=sk.key; }catch(e){}
+          /* ② 每帧重申：ignore_action 的参数（压过 const 曲线）
+             ⚠️ Map.forEach 回调参数顺序是 **(value, key)** —— 写成 `(pid, sv)` 会
+                把 key/value 弄反 ⇒ paramExec.put(undefined, ...) ⇒ 值恒 0（本轮踩到） */
+          if(_initOvHold.size){
+            _initOvHold.forEach(function(_sv2, _pid2){
+              paramExec.put(String(_pid2), Number(_sv2), P_STATE);
+            });
+            try{ window.__l2InitOvHoldTicks=(window.__l2InitOvHoldTicks||0)+1; }catch(e){}
           }
-        }catch(e){ try{ window.__l2InitOverrideErr=String(e).slice(0,140); }catch(e2){} }
-      }
+        }
+      }catch(e){ try{ window.__l2InitOverrideErr=String(e).slice(0,140); }catch(e2){} }
       const cg0=mm.state&&mm.state.currentGroup;
       const inAction=cg0&&!idleSet.has(cg0);           /* 非待机 = 动作在播 */
       /* WriteDefaultValues 待办：`paramSets` 异步登记，每帧重试直到成功一次

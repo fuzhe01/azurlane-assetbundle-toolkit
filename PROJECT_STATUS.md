@@ -217,8 +217,8 @@
 
 | 项 | 结论 | 依据 |
 |---|---|---|
-| 12 ticker→2 | ✅ **已达成（实测 2 个）** | `Ticker.shared` 监听者 2 个（我们的 anon + pixi-live2d 的 onTickerUpdate）；`setInterval` 全站 0 处；rAF 8 处全是按需触发。`core.update` 4.6ms / deltaMS 100 = 4.6%，无压力 |
-| 曲线表懒加载 | ✅ **已修（首页省 100.2MB）** | `motion_curve_sets` 36.73MB + `curve_nature` 63.51MB = 100.24MB，读点全部需要模型 key ⇒ 首页用不到。改为 `__l2WarmCurves` 打开模型才加载；首页 **165KB**，const 档 **11/11** |
+| 12 ticker→2 | ⏭️ **已评估·不做** | `Ticker.shared` 监听者 2 个（我们的 anon + pixi-live2d 的 onTickerUpdate）；`setInterval` 全站 0 处；rAF 8 处全是按需触发。`core.update` 4.6ms / deltaMS 100 = 4.6%，无压力 |
+| 曲线表懒加载 | ⚠️ **部分实施（首页省 100.24MB；按模型分片未做）** | `motion_curve_sets` 36.73MB + `curve_nature` 63.51MB = 100.24MB，读点全部需要模型 key ⇒ 首页用不到。改为 `__l2WarmCurves` 打开模型才加载；首页 **165KB**，const 档 **11/11** |
 | 分段导航 | ⏭️ **不做** | `renderGrid` 8.5ms ≪ 100ms 阈值 |
 
 **阶段0.5 il2cpp 符号面已核实（§439）**：产物 `docs/spec/il2cpp_symbols.txt` 1.98MB / 175291 条字符串；目标清单 6 个符号里 **5 个是独立真符号**（Live2dChar / CubismParameterStore / AddParameterValue / ChangeParameterData / RefreshParameterStore），
