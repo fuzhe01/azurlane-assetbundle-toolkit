@@ -82,8 +82,30 @@ def main():
         print('⚠️ 源码里缺失分支或说明注释 ⇒ 需人工确认实现状态')
         ok = False
     print('=' * 78)
+    # ── S466c 第二支守护：mode=1 且有 start_value != 0 的行「必须被应用」 ──
+    m1_nonzero = []
+    for k, v in rows.items():
+        if not isinstance(v, dict):
+            continue
+        if v.get('mode') == 1:
+            sv = v.get('start_value')
+            if sv not in (0, 0.0, None, ''):
+                m1_nonzero.append((k, str(v.get('draw_able_name') or ''),
+                                   str(v.get('parameter') or ''), sv,
+                                   v.get('revert')))
+    print('')
+    print("  ③ mode=1 且 start_value != 0 : **%d 行**" % len(m1_nonzero))
+    for k, draw, param, sv, rv in m1_nonzero:
+        print('       id=%-11s %-14s %-14s start_value=%-6s revert=%s'
+              % (k, draw, param, sv, rv))
+    # 这些行必须由「初始化 Override」覆盖；前端应有对应实现
+    has_init_impl = 'S461' in src and '_initOvDone' in src
+    print("    前端有「初始化 Override」实现 : %s"
+          % ('✅' if has_init_impl else '❌ **缺失 ⇒ 这些初值不会被应用**'))
+    if m1_nonzero and not has_init_impl:
+        ok = False
+        print("    ⚠️ 有 %d 行初值却无实现 ⇒ 判失效" % len(m1_nonzero))
     return 0 if ok else 1
-
 
 if __name__ == '__main__':
     sys.exit(main())

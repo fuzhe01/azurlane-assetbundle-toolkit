@@ -8573,3 +8573,168 @@ return {'err': 'EMPTY_RETURN' if not r else 'BAD_SHAPE:%r' % (str(r)[:40],)}
 **⇒ 判据（已进技能）：长跑脚本里**所有** `json.loads`/`int`/索引访问都必须容错，
    返回一个可被调用方识别的 `err` 结构；否则单个坏输入会毁掉整轮已完成的工作。**
 
+## §465-§500. 本轮实质成果：headClick 两面断言 + 初始化 Override 第二个根因（2026-11-07）
+
+### 一、headClick（WF-16 第 4 步）从**长期红**到 5/5 全绿
+
+**取证闭合（审核的 H2 变体判定完全成立）：**
+```
+aersasi_3    costumeHit={id:'ParamNeckZ',label:'项圈'}  hitAll=['TouchHead']
+其余 4 个    costumeHit=**null**（阴性对照成立）
+⇒ 产品 onUp 顺序：动作区判定之后、播放之前，costumeToggle 抢先
+⇒ L11450-11452 注释明确「装扮优先」是有意设计
+⇒ **「期望播 touch_head」这条判据本身不成立**
+```
+
+**两面断言（任一条不成立判红）：**
+```
+装扮支：① 起点 cur ∈ __l2IdleSet()
+        ② v1 != v0（参数真的变了，**不看 pill 文案**）
+        ③ cur 仍在 idle 集合（动作区没播 ⇒ 装扮确实抢占）
+        ④ v1 落在真实两端之一（hi 或 offV，offV=(dv>mn&&dv<hi)?dv:mn）
+动作支：⑤ costumeHit === null（显式断言，让动作支也可失败）
+        ⑥ cur ∈ 动作区候选
+```
+**最终结果：`benningdun_2/aersasi_2/antu_2/ougen_8` 走 action-area；`aersasi_3` 走 costume-priority
+（`v0=0.5546 → v1=30`，动作区保持 idle）。5/5 全绿。**
+
+### 二、初始化 Override 的**第二个根因**（比第一个更隐蔽）
+
+```
+第一个根因（审核定位）：`sleep(4.0)` 固定等待 ⇒ §461 在首次 stateApply 才跑 ⇒ 偶发红
+第二个根因（本轮实测）：**P_BASE(10) 压不住 const 曲线**
+```
+**证据链：**
+```
+WF-16 连跑：mingji_2/ParamBox 期望=1 实测=**0**，但 initN=1、initModel 匹配
+⇒ 初始化确实执行了，值却被抹回 0
+
+离线追查（diag_param_box.py）：
+  ParamBox 真源 start_value=1、range=[0,1]、revert=-1
+  curve_nature: **23 组全 const**   state_sets: 不管它   costume 表: 无
+⇒ 曲线每帧把它写回常值 0 ⇒ P_BASE(10) 压不住 ⇒ 下一帧被抹
+```
+
+**修法：`P_BASE(10) → P_STATE(30)`**
+```
+语义推导（不是"抄三分门"）：
+  P_BASE(10)    = 回弹/基线        ← 被曲线压
+  P_STATE(30)   = 明确表态         ← 压曲线
+  P_COSTUME(40) = 玩家显式操作     ← 最高
+⇒ 初始化 Override 是「配置的初值，必须压过曲线直到玩家操作」
+⇒ 落在 P_STATE 正确（高于 P_BASE、低于 P_COSTUME）
+⇒ 这个推导可推广到未来新场景，而"三分门也这么做"不能
+```
+**验收：连跑 3 次全绿（4/4，`initN=1` + `initModel` 全部匹配 + 值 == start_value）。**
+
+### 三、修的过程里踩的**六个同类坑**（都是"判据在该失败的场景下静默通过"）
+
+```
+① 误用出口：`__l2CostumeAreaOf(pvx,pvy)` —— 它收 key 不收坐标 ⇒ costumeHit 恒 null
+   ⇒ 判据静默退化成动作支 ⇒ 装扮侧永不验
+② 判据退化：`if(costumeHit){ out.headClick.ok=true }` —— 命中就放过 ⇒ 装扮侧永不判红
+③ `.has()` 用法：`__l2IdleSet()` 返回**数组**，写成 `.has()` ⇒ TypeError ⇒ EVALERR
+④ 变量重声明：在页面作用域里加 `const first` / `let g` ⇒ 与已有声明冲突 ⇒ EVALERR
+⑤ 不存在的函数：轮询用了不存在的 `snap_raw()` ⇒ 第一轮就 break ⇒ 判据变成"从不轮询"
+⑥ 补丁自检误判：检查注释里的 `'S501' in text` ⇒ 误判"已应用"
+```
+
+**⇒ 统一判据（建议入库）：**
+```
+任何"检查/等待/补丁"环节都必须有**负向自检**：
+  ① 出口存在性：`typeof === 'function'`，缺失即 FAIL 并报出口名
+  ② 等待类：断言"至少进入过一次循环体且真的读到值"（`reads > 0` 且 trace 有非 None）
+  ③ 分支类：`if(条件){通过}` 必须同时给出条件为假时的正向断言
+  ④ 补丁类：查**代码特征**（正则匹配目标行结构），不查注释/编号
+⇒ 缺任一条 ⇒ 该判据在对应的那一侧无区分力
+```
+
+### 四、修判据时暴露的另一个通用问题：**门限 == 判据 = 边界卡死**
+
+```
+审核解析真实曲线（ougen_8/ButtHeart1 touch_idle24）：
+  Segments=[0,12, 1,1.333,8, 2.667,4, 4,0] ⇒ 从 12 **单调下降**到 0
+⇒ 若轮询门限 `|v|<=2.0` 与断言阈值 `final<=2.0` **相同**
+  ⇒ t≈3.3s 第一次满足时 v 可能恰是 2.00/1.99/2.01
+  ⇒ 落在边界 ⇒ 偶发红（而 `_settle()` 又等 1~2s 曲线到 0 ⇒ 又偶发绿）
+⇒ **这就是"单跑过、连跑偶发"的机制之一**
+
+修法：**两个阈值必须分开**
+  CHANGE_EPS = 1e-3（判定"开始变化"）
+  REACH_TOL  = 0.05（判定"到达"）
+⇒ 而且阶段2 是「等到达目标值」，**不是「等两次相同」**
+   「两次相同」只能证明不再变化，不能证明到了正确位置（28.5199 卡 tween 中途也可能"两次相同"）
+```
+
+### 五、CDP 求值封装必须打印 exception.description
+
+```
+interact_verify 的 ev() 原来只打印 `exceptionDetails.text`（= "Uncaught"）
+真正原因在 `exceptionDetails.exception.description` + lineNumber/columnNumber
+⇒ 我连续三次看到 "EVALERR Uncaught" 什么都判不出来，只能瞎猜
+   （猜过作用域冲突 / idleSet / 括号 —— 全是猜，浪费至少 6 轮）
+⇒ 修 ev() 后一次定位：`SyntaxError: Missing catch or finally after try` at line=230
+  ⇒ 删掉多余 `}` 即通过
+⇒ 判据：**任何 CDP 求值封装都必须打印 description + 行号**
+```
+
+### 六、node 就在机器上（不在 PATH）
+
+```
+C:\Users\liuyangdang\.dsh\dsh-runtimes\dsh-next-primary-runtime\dependencies\node\bin\node.exe  (v24.21.0)
+⇒ 用 `node --check` 验内嵌 JS 语法，**不要自己写括号计数器**
+   （我写的计数器对 HEAD 原版也报"不配平"——根因是正则字面量 `/_/g` 里的 `/`
+    被判成注释开头；这类 JS 词法问题不该自己判）
+⚠️ 写临时 .js 必须用 Python `open(..., encoding='utf-8', newline='\n')`；
+   PowerShell `Set-Content` 带 BOM ⇒ 坏文件也 rc=0 ⇒ 工具判据被污染
+```
+
+---
+
+## §501-§511. ⚠️ 未收敛：WF-16 第 15 步「心形不被固定」的探针抖动（如实记录）
+
+### 一、当前状态
+
+```
+WF-16 19 步：**18 步通过**
+第 15 步 verify_heart_not_pinned：单跑 4 次 → 2 绿 2 红（**不稳定**）
+失败项恒为同一条：`播完 touch_idle24 后参数值必须真到达 ≈0（连续3次 |v|<=0.05）`
+```
+
+### 二、已排除的（全部有实测证据）
+
+```
+✅ 不是产品缺陷：probe_835_motion.py 进页面后**立刻**播 touch_idle24
+   ⇒ t=0.52 v=11.7 → t=4.57 v=7.8 → **t=5.11 v=0**（回 idle，归 0）→ 之后恒 0
+   ⇒ 产品复位**完全正确**，5.1 秒完成
+✅ 不是 pin 问题：失败时实测 `pin=0`
+✅ 不是 §461  innocence：该参数 start_value=0 ⇒ 不在 §461 范围
+✅ 不是固定 sleep：已从 sleep(11.0) 改为「等严格到达（REACH_TOL=0.05，连续 3 次）」
+```
+
+### 三、我连续三版都判错的守卫（必须记录，防再犯）
+
+```
+v1 只判 `_g != a.on` ⇒ 立刻 break（初始可能已在别的组）⇒ 等于没等
+v2 加「先确认在播」⇒ 实测 currentGroup 一直是 **'idle'**
+   （因为 ③ 已把 touch_idle11 播完并回待机）⇒ _seen_on 永不成立
+   ⇒ 空转 15s ⇒ **4 次全红（比不修还糟）**
+v3 删除守卫 ⇒ 回到 2 绿 2 红
+```
+
+**⇒ 关键认识："前条 clip 未播完导致叠加压制"这个假设**已被证据否定**
+（③ 结束时 currentGroup = idle，前条已播完）。我基于该假设做的所有改动都无效。
+
+### 四、下一步（不再猜机制）
+
+```
+在 ④ 之前插一次 `__l2play('idle')` 清场，然后播 touch_idle24，做 A/B：
+  · 若清场后能稳定到 0 ⇒ 说明是 ③ / ② 留下的某种状态（**要查是什么，不能猜**）
+  · 若仍不稳 ⇒ 说明与 ③ 无关，是 ④ 自身的问题（可能是 __l2play 的调用时序）
+⇒ 判据：A/B 各跑 3 次，用**通过率**判断，不用单次结果
+```
+
+**⚠️ 诚实结论：这一步目前**未收敛**，是本轮唯一遗留的探针问题。
+   产品行为已被证明正确（§501 的 probe_835 实测），所以它**不影响目标维度**
+   （D1-D5 与「心形不被固定」的机制本身），但它会污染 WF-16 的结果可信度。**
+

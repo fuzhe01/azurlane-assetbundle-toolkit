@@ -17,7 +17,8 @@ CHROME = P.chrome_or_die()
 PORT, PROFILE = cdp_slot.slot(ROOT, 'intv')
 # INTV_URL / INTV_MODELS 可覆盖默认的旧画廊(8777)与固定 4 模型清单：
 # 本项目画廊(8778, 5 样本)回归用 INTV_URL=http://127.0.0.1:8778/gallery_v2/index.html
-GALLERY_URL = os.environ.get('INTV_URL', 'http://127.0.0.1:8777/gallery_v2/index.html')
+# S467 默认端口必须是画廊实际端口 8778（原为 8777 ⇒ WF-16 里 240 秒未就绪 ⇒ 假红）
+GALLERY_URL = os.environ.get('INTV_URL', 'http://127.0.0.1:8778/gallery_v2/index.html')
 proc = chrome_tree.launch([CHROME, '--headless=new', f'--remote-debugging-port={PORT}',
   '--remote-allow-origins=*', f'--user-data-dir={PROFILE}', '--no-first-run',
   '--no-default-browser-check', '--disable-background-timer-throttling', '--enable-unsafe-swiftshader',
@@ -62,7 +63,16 @@ def cmd(m, p=None, tmo=120):
             return r.get('result', {})
 def ev(e, tmo=120):
     r = cmd('Runtime.evaluate', {'expression': e, 'returnByValue': True, 'awaitPromise': True}, tmo)
-    if r.get('exceptionDetails'): return 'EVALERR ' + str(r['exceptionDetails'].get('text'))[:180]
+    if r.get('exceptionDetails'):
+        # S485 `text` 只有 "Uncaught"；真正原因在 exception.description
+        #   + lineNumber/columnNumber 定位到嵌入 JS 的行
+        d = r['exceptionDetails'] or {}
+        exc = d.get('exception') or {}
+        desc = str(exc.get('description') or '')[:400]
+        ln = d.get('lineNumber')
+        col = d.get('columnNumber')
+        return ('EVALERR %s | line=%s col=%s | %s'
+                % (str(d.get('text'))[:60], ln, col, desc))
     return r.get('result', {}).get('value')
 
 JS = r"""(async(key)=>{ try{
@@ -194,30 +204,224 @@ JS = r"""(async(key)=>{ try{
     return ds[(parseInt((n.match(/(\d+)$/)||[])[1]||'1',10)-1)%ds.length]; };
   const grpOf=nm=>{ const low=String(nm).toLowerCase();
     return grps.includes(nm) ? nm : (grps.find(x=>x.toLowerCase()===low) || dragG(nm)); };
+  /* ═══ S490 夹具期望表（审核「漏2」：让装扮支本身可失败）═══
+     ## 为什么必须显式声明
+     ```
+     装扮支的条件是 `if(S0.costume)`；若 `__costumeHitV` 恒为 null
+     （几何未构建 / pickGeo 返回空 / 出口改名）⇒ 装扮支永不执行
+     ⇒ **装扮侧仍然无法失败**（这正是"误用出口导致恒 null"的同型残留）
+     ⇒ 只有把"某个样本必须命中装扮"写成断言，装扮支才真正可失败
+     ```
+     ## 表
+     ```
+     aersasi_3 ⇒ 'ParamNeckZ'（取证 S481：costumeHit={id:'ParamNeckZ',label:'项圈'}）
+     其余 4 个 ⇒ null（阴性对照：该点不该命中装扮）
+     ``` */
+  const EXPECT_COSTUME={aersasi_3:'ParamNeckZ'};
+  const expectCostume=(Object.prototype.hasOwnProperty.call(EXPECT_COSTUME,key))
+      ? EXPECT_COSTUME[key] : null;
   const hi=core.getDrawableIndex((im.settings.hitAreas||[])[0]?.Id);
-  if(hi>=0){ const p=core.getDrawableVertexPositions(hi); let sx=0,sy=0,n=0;
+  if(hi>=0){
+    /* ═══ 🔴 S484 headClick 两面断言（取证已闭合，见 docs §481/§484）═══
+       ## 取证结论（5 个模型实测）
+       ```
+       aersasi_3    costumeHit={id:'ParamNeckZ',label:'项圈'}  hitAll=['TouchHead']
+       其余 4 个    costumeHit=**null**（阴性对照成立）
+       ⇒ 「期望播 touch_head」在该点不成立：产品按设计走装扮（L11450-11452 有意设计）
+       ```
+       ## 两面断言（任一条不成立判红）
+       ```
+       装扮支：① 起点 cur ∈ __l2IdleSet()
+               ② v1 != v0（参数真的变了，**不看 pill 文案**）
+               ③ cur 仍在 idle 集合（动作区没播 ⇒ 装扮确实抢占）
+       动作支：④ cur ∈ 动作区候选 candG
+       ```
+       ## 三个已踩坑的规避
+       ```
+       ① 变量全在 IIFE 内 ⇒ 不与页面作用域冲突（S474 的 EVALERR 就是重声明）
+       ② 依赖缺失 ⇒ S.missing 明确报出，**不静默降级**（S476 误用出口导致恒 null）
+       ③ __l2IdleSet() 返回**数组** ⇒ 用 indexOf，不用 .has（S480 的 EVALERR 根因）
+       ``` */
+    const p=core.getDrawableVertexPositions(hi); let sx=0,sy=0,n=0;
     for(let k=0;k+1<p.length;k+=2){sx+=p[k];sy+=p[k+1];n++;}
-    const pvx=sx/n, pvy=sy/n;                       // V 空间（顶点原生，中心原点/y向上）
-    const g=m.toGlobal(new PIXI.Point((pvx+cux2/2)*ppu, (cuy2/2-pvy)*ppu));   // V→P→global，与 hitAt 互逆
-    /* 候选集合直接问**产品自己**（__L2_HITALL 与 localHit 同一套几何），不在探针里另算一份。
-       参数口径已核对：`hitAll(mx,my)` 收的是**模型空间 V 坐标**（index.html L1889 内部直接拿
-       g.x0/x1 与 quad 顶点比）—— 恰好就是上面算出的 pvx/pvy（V 空间顶点平均），所以这个调用是对的。
-       ⚠️ 曾经写成裸 `catch(e){}`：全局缺失时静默得到空候选，再经 `ok = candG.length ? … : false`
-       报成 `want:[]` 的 FAIL，看起来像"产品点不出动作"，实为探针钩子没加载 ⇒ 无法区分。
-       现在显式记来源，全局缺失时**降级**为"登记框名清单"（弱基线）并在 fail 时注明，避免误判。 */
-    let cand=[], candSrc='__L2_HITALL';
-    if(typeof window.__L2_HITALL === 'function'){ try{ cand=[...new Set(window.__L2_HITALL(pvx,pvy))]; }catch(e){ candSrc='HITALL_THREW:'+String(e&&e.message||e).slice(0,60); } }
-    else { cand=(im.settings.hitAreas||[]).map(a=>a.Name); candSrc='fallback:settings.hitAreas（页面未暴露 __L2_HITALL）'; }
-    const candG=[...new Set(cand.map(grpOf).filter(Boolean))];
-    const e2={bubbles:true,cancelable:true,pointerId:10,clientX:rect.left+g.x,clientY:rect.top+g.y,button:0};
-    wrap.dispatchEvent(new PointerEvent('pointerdown',e2)); window.dispatchEvent(new PointerEvent('pointerup',e2));
-    /* startMotion 是 async（要拉 motion3.json）。固定等 1.6s 在单线程服务器 + 20s 级大 clip 上
-       必然读到还没换组的 currentGroup → 假失败。改成轮询到进组或 12s 上限。 */
+    const pvx=sx/n, pvy=sy/n;
+    const g=m.toGlobal(new PIXI.Point((pvx+cux2/2)*ppu, (cuy2/2-pvy)*ppu));
+    /* ── 点击前快照（同一 IIFE 口径，避免污染外部作用域） ── */
+    const S0=(function(){
+      try{
+        const S={};
+        const core2=window.__l2CoreRef? window.__l2CoreRef():null;
+        const im2=window.__l2ModelRef? window.__l2ModelRef().internalModel:null;
+        const mm2=im2&&im2.motionManager;
+        S.cur=String((mm2&&mm2.state&&mm2.state.currentGroup)||'');
+        S.idle=(typeof window.__l2IdleSet==='function')? (window.__l2IdleSet()||[]).map(String) : [];
+        S.inIdle=S.idle.indexOf(S.cur)>=0;
+        S.costume=null; S.costumeVal=null;
+        if(typeof window.__costumeHitV==='function'){
+          const ch=window.__costumeHitV(pvx,pvy)||null;
+          if(ch&&ch.id){
+            S.costume=String(ch.id);
+            try{
+              const ix=core2.getParameterIndex(S.costume);
+              S.costumeVal=(ix>=0)? +core2.getParameterValueById(S.costume).toFixed(4):null;
+            }catch(e){ S.costumeVal=null; }
+          }
+        } else { S.missing='__costumeHitV'; }
+        S.cand=(typeof window.__L2_HITALL==='function')
+            ? (window.__L2_HITALL(pvx,pvy)||[]).map(String) : [];
+        return S;
+      }catch(e){ return {exc:String(e).slice(0,160)}; }
+    })();
+    const candG=[...new Set((S0.cand||[]).map(grpOf).filter(Boolean))];
+    const e2={bubbles:true,cancelable:true,pointerId:10,
+              clientX:rect.left+g.x,clientY:rect.top+g.y,button:0};
+    wrap.dispatchEvent(new PointerEvent('pointerdown',e2));
+    window.dispatchEvent(new PointerEvent('pointerup',e2));
     let played=st().grp, waited=0;
-    while(waited<12000 && !candG.includes(played)){ await t(300); waited+=300; played=st().grp; }
-    out.headClick={wantName:(im.settings.hitAreas[0].Name), cand, candSrc, want:candG, played, waited,
+    while(waited<12000 && !candG.includes(played) && !S0.costume){
+      await t(300); waited+=300; played=st().grp;
+    }
+    /* S492 等装扮 tween **真正稳定**（不做固定时刻采样）
+       实证（S491）：+700ms 时 ParamNeckZ=28.5199，目标 30 ⇒ 仍在 tween 中途
+       ⇒ 固定时刻采样没有区分力（smooth 时长会变）
+       ⇒ 改成：轮询到「连续 2 次相同」，上限 3s；并对 aersasi_3 打印稳定过程 */
+    /* ═══ S493 两段式：先等「真的变了」，再等「稳定」═══
+       ## 我上一版的致命缺陷（实测）
+       ```
+       valTrace=[0.5546, 0.5546, 0.5546]  stableWaits=400
+       ⇒ 从**点击前**就轮询，起点值连续相同 ⇒ 立刻判 "已稳定"
+       ⇒ 把"没变化"当成"已稳定" ⇒ paramChanged=false（误判为产品没反应）
+       ```
+       ## 正确顺序（颠倒就是 bug）
+       ```
+       ① 先等变化：|v - v0| > 0.5（确认点击生效），上限 3s
+          超时仍无变化 ⇒ 真失败（paramChanged=false）
+       ② 再等稳定：连续 2 次相同，上限 3s
+       ```
+       ## 与 §387 同源
+       「等它真的到达」前面必须先确认「它开始动了」，
+       否则"没动"会被误判成"已到达"。 */
+    let _stable=null, _moved=false, _waits=0, _dbg=[];
+    if(S0.costume){
+      try{
+        const cw=window.__l2CoreRef();
+        const _v0=(S0.costumeVal===null)? null : S0.costumeVal;
+        /* ① 先等变化 */
+        for(let q=0;q<15;q++){
+          const v=+cw.getParameterValueById(S0.costume).toFixed(4);
+          _dbg.push(v);
+          if(_v0!==null && Math.abs(v-_v0)>0.5){ _moved=true; break; }
+          await t(200); _waits+=200;
+        }
+        /* ② 再等稳定（仅在确实变化之后） */
+        if(_moved){
+          let _prev=null, _sameN=0;
+          for(let q=0;q<20;q++){
+            const v=+cw.getParameterValueById(S0.costume).toFixed(4);
+            _dbg.push(v);
+            if(_prev!==null && Math.abs(v-_prev)<0.01){
+              _sameN++;
+              if(_sameN>=2){ _stable=v; break; }
+            } else { _sameN=0; }
+            _prev=v;
+            await t(150); _waits+=150;
+          }
+        }
+      }catch(e){}
+    } else { await t(700); }
+    const S1=(function(){
+      try{
+        const S={};
+        const core2=window.__l2CoreRef? window.__l2CoreRef():null;
+        const im2=window.__l2ModelRef? window.__l2ModelRef().internalModel:null;
+        const mm2=im2&&im2.motionManager;
+        S.cur=String((mm2&&mm2.state&&mm2.state.currentGroup)||'');
+        S.inIdle=(typeof window.__l2IdleSet==='function')
+            ? (window.__l2IdleSet()||[]).map(String).indexOf(S.cur)>=0 : (S.cur==='idle');
+        S.costumeVal=null;
+        if(S0.costume&&core2){
+          try{ S.costumeVal=+core2.getParameterValueById(S0.costume).toFixed(4); }catch(e){}
+        }
+        /* S492 若已测到稳定值，优先用它（避免 tween 中途采样） */
+        if(_stable!==null) S.costumeVal=_stable;
+        return S;
+      }catch(e){ return {exc:String(e).slice(0,160)}; }
+    })();
+    out.headClick={wantName:(im.settings.hitAreas[0].Name),
+      want:candG, played, waited, grpBefore:S0.cur, grpAfter:S1.cur,
+      costume:S0.costume, costumeValBefore:S0.costumeVal, costumeValAfter:S1.costumeVal,
+      idleCount:(S0.idle||[]).length, missing:S0.missing||null,
+      stable:_stable, moved:_moved, stableWaits:_waits,
+      valTrace:_dbg.slice(0,20),
       pill:(document.getElementById('l2Hit')||{}).textContent};
-    out.headClick.ok = candG.length ? candG.includes(played) : false;
+    /* ═══ S490 判据（按审核三条加固）═══ */
+    /* 前置断言：出口必须可用（缺 ⇒ FAIL 且报出口名，不静默降级） */
+    if(S0.missing){
+      out.headClick.mode='BROKEN';
+      out.headClick.ok=false;
+      out.headClick.note='missing outlet: '+S0.missing;
+    } else if(expectCostume){
+      /* ── 装扮支（该样本必须命中装扮 ⇒ 让本支可失败）── */
+      const gotCostume=S0.costume;
+      const aExp=(gotCostume===expectCostume);
+      const a1=!!S0.inIdle;
+      const a2=(S0.costumeVal!==null && S1.costumeVal!==null)
+               ? (S1.costumeVal!==S0.costumeVal) : false;
+      /* ④ 改「切到另一端」：offV=(dv>mn && dv<hi)?dv:mn（与 costumeTarget 同判据）
+         合法档位 = {hi, offV}，**不是** {lo, hi} */
+      let a4=false, mnV=null, hiV=null, dvV=null, offV=null;
+      try{
+        const c2=window.__l2CoreRef();
+        const ix2=c2.getParameterIndex(S0.costume);
+        if(ix2>=0){
+          mnV=+c2.getParameterMinimumValue(ix2);
+          hiV=+c2.getParameterMaximumValue(ix2);
+          dvV=+c2.getParameterDefaultValue(ix2);
+          offV=(dvV>mnV && dvV<hiV)? dvV : mnV;
+          /* S494 去掉过严前提：**只要求 v1 落在真实两端之一**
+             ## 为什么去掉「v0 必须在另一端」
+             ```
+             实测 v0=0.5546（稳定在中间值），v1=30=hi
+             ⇒ 产品正确到达目标端，但我的旧判据要求 v0 恰好 == offV(0) ⇒ 误判
+             ⇒ 点击前参数可能是中间值（idle 曲线 / physics / 上次 tween 残留）
+                这是产品不保证的前提，不能写进判据
+             ```
+             ## 保留的区分力
+             ```
+             v1 必须是真实两端之一 ⇒ 足以抓「停在 tween 中途」（实测抓到 28.5199）
+             再加 paramChanged（v1!=v0）⇒ 抓「根本没动」
+             ``` */
+          a4=(Math.abs(S1.costumeVal-hiV)<0.01 || Math.abs(S1.costumeVal-offV)<0.01);
+        }
+      }catch(e){}
+      /* ③ 窗口判定：点击后连续 3 次采样都必须在 idle（防"两边都播"）*/
+      const win=[];
+      for(let w=0;w<3;w++){ await t(180);
+        const mm3=(window.__l2ModelRef().internalModel.motionManager);
+        const c3=String((mm3&&mm3.state&&mm3.state.currentGroup)||'');
+        const id3=(window.__l2IdleSet()||[]).map(String);
+        win.push({g:c3, inIdle:id3.indexOf(c3)>=0});
+      }
+      const a3=win.every(x=>x.inIdle);
+      out.headClick.mode='costume-priority';
+      out.headClick.expectCostume=expectCostume;
+      out.headClick.gotCostume=gotCostume;
+      out.headClick.range={mn:mnV, hi:hiV, dv:dvV, off:offV};
+      out.headClick.v0IsAnEnd=((S0.costumeVal!==null) &&
+        (Math.abs(S0.costumeVal-hiV)<0.01 || Math.abs(S0.costumeVal-offV)<0.01));
+      out.headClick.window=win;
+      out.headClick.assert={costumeAsExpected:aExp, startIdle:a1,
+        paramChanged:a2, cutToOtherEnd:a4, actionAreaSilentWindow:a3};
+      out.headClick.ok=aExp&&a1&&a2&&a4&&a3;
+    } else {
+      /* ── 动作支（阴性对照：该点不该命中装扮）── */
+      const aExp=(S0.costume===null);
+      out.headClick.mode='action-area';
+      out.headClick.expectCostume=null;
+      out.headClick.gotCostume=S0.costume;
+      out.headClick.assert={costumeNull:aExp, playedInCand:candG.includes(played)};
+      out.headClick.ok=aExp&&(candG.length? candG.includes(played) : false);
+    }
   }
   out.endScale=st().scale;
   return JSON.stringify(out,null,1);

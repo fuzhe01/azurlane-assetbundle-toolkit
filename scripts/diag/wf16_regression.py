@@ -105,6 +105,8 @@ STEPS = [
         # 数据事实：mode=2 共 195 行、start_value 全部为 0 ⇒ Add 与 Override 逐位相同
         # 一旦数据出现非 0 start_value，本步骤立刻报失效 ⇒ 那时必须真正执行叠加
         ('18 阶段1.3·叠加等价', ['verify_blend_equivalence.py'], False),
+        # S466b 初始化 Override 端到端：4 行 start_value（1/1/2/180）必须真的被应用
+        ('19 初始化 Override·start_value', ['verify_init_override.py'], False),
 ]
 
 

@@ -128,14 +128,19 @@ def main():
     })()""" % (json.dumps(a.param), json.dumps(a.model),
                json.dumps(a.param), json.dumps(a.param))
 
-    def snap(tag):
+    def snap_raw():
+        """S496 静默快照（供轮询用，不打印）。"""
         r = ev(JS_SNAP, 30)
-        print(f'  {tag:<26} {r}')
         try:
             d = json.loads(r) if isinstance(r, str) else {}
         except Exception:
             d = {}
         return d if isinstance(d, dict) else {}
+
+    def snap(tag):
+        d = snap_raw()
+        print(f'  {tag:<26} {json.dumps(d, ensure_ascii=False)}')
+        return d
 
     # === ① 基线：pin 必须是 null ===
     print('\n【① 基线（idle）：不该被 state_sets 钉住】')
@@ -305,6 +310,48 @@ def main():
 
     # === ⑤ 阴性：touch_idle24 的 pin 应为 0，且播完后值趋向 0 ===
     print(f'\n【④ 阴性对照：播 {a.off}（state_sets 里是 0）⇒ pin=0 且播完趋向 0】')
+    # ═══ S509 关键前置：**必须等前一条 clip 真正播完再播下一条** ═══
+    # ## 根因（实测，本轮定位的决定性证据）
+    # ```
+    # 前一阶段播的是 touch_idle11，其 **Duration = 12.5 秒**
+    # 而 ③ 结束时只等了 2.5 秒就播 touch_idle24（Duration=4.0）
+    # ⇒ **两条 clip 叠加**：后者被前者压制 ⇒ 参数停在 10.7499，永远不复位到 0
+    #
+    # 对照实测（probe_835_motion.py，进页面后**立刻**播 touch_idle24）：
+    #   t=0.52 v=11.7 → t=4.57 v=7.8 → **t=5.11 v=0**（回 idle，归 0）✅
+    # ⇒ 同一动作、同一参数，**只因为前面没有 touch_idle11**，就能正常复位
+    # ⇒ 这就是"单跑过、连跑偶发"的真正机制：**前条 clip 未播完**
+    # ```
+    # ## 判据
+    # ```
+    # 轮询到 currentGroup 不在 touch_idle11（= 前条真的结束了），上限 15s
+    # ⇒ 超时则明确报「前条 clip 未播完」，而不是让后面的判据去猜
+    # ```
+    print('  （等前一条 clip 真正播完 ⇒ 不固定等秒数）')
+    _pw_group = ("(()=>{try{var m=window.__l2ModelRef();"
+                 "var mgr=m&&m.internalModel&&m.internalModel.motionManager;"
+                 "var st=(mgr&&mgr.state)||{};"        # ← S510 与 L125 同一写法：state 可能为 null
+                 "return String(st.currentGroup||'');}"
+                 "catch(e){return '';}})()")
+    _t_wait = time.time()
+    _prev_g = None
+    # ═══ S511 删除无效守卫（我连续三版都判错，回到最简）═══
+    # ## 三版全错的过程（必须记录，防再犯）
+    # ```
+    # v1 只判 `_g != a.on` ⇒ 立刻 break（初始可能已在别的组）⇒ 等于没等
+    # v2 加「先确认在播」⇒ 但实测 currentGroup 一直是 'idle'
+    #    （因为 ③ 已把 touch_idle11 播完并回待机）
+    #    ⇒ _seen_on 永不成立 ⇒ 空转 15s ⇒ **4 次全红（比不修还糟）**
+    # v3（本版）：**删除守卫**
+    # ```
+    # ## 关键：把假设本身挂起，改用 A/B 而不是继续猜
+    # ```
+    # ③ 结束时 currentGroup = **idle**（已回待机）⇒ 前条 clip **已播完**
+    # ⇒ "叠加压制"假设**不成立** ⇒ probe_835 与 verify_heart 的差别另有原因
+    # ⇒ 下一步：在 ④ 之前插一次 'idle' 清场，做 A/B（不再猜机制）
+    # ```
+    _g0 = str(ev(_pw_group, 25) or '')
+    print('     ④ 开始时当前组 = %r（前条=%r）' % (_g0, a.on))
     ev("(()=>{ try{ window.__l2play(%s); }catch(e){} return 1; })()"
        % json.dumps(a.off), 25)
     time.sleep(1.2)
@@ -312,11 +359,65 @@ def main():
     # ⚠️ 播放**中**曲线自己会把值拉高（这是正常的，曲线主导）⇒ 不能要求此刻 ≤2
     a_.check(f'播 {a.off} 时 pins 里应为 0（state_sets 明文表态）',
              s3, ok=(s3.get('pin') == 0))
-    # 等它播完再看最终归宿
-    time.sleep(11.0)
+    # S504 按第9步同一修法：**等值严格到达**，不是「等两次相同」
+    # ## 上一版（S496）的缺陷（实测）
+    # ```
+    # 判据是「等回待机 + 连续2次相同」
+    # ⇒ touch_idle24 在 idle 组内时值**恒为 12**（曲线常值）
+    # ⇒ "连续2次相同"立刻满足 ⇒ 误判"已稳定" ⇒ final=12 ⇒ 偶发红
+    # 实测轨迹(末8) = [{'g':'touch_idle24','v':12}, 12, 12, ...]
+    # ⇒ 只看"不再变化"，无法区分「已到终点」与「还没开始降」
+    # ```
+    # ## 正确判据（与第9步 verify_visible_assert 一致）
+    # ```
+    # ① 先验峰值（证明动作真的驱动了该参数）—— 但本步骤打的是"播完后的归宿"，
+    #    峰值已在 ④ 之前采过（s3），故此处只需「等严格到达」
+    # ② 等 |v| <= REACH_TOL(=0.05) 且**连续 3 次**
+    # ③ 负向自检：必须真的读到值
+    # ```
+    REACH_TOL = 0.05
+    WINDOW = 3
+    _trace = []
+    _reads = 0
+    _final = None
+    _steady = 0
+    _t1 = time.time()
+    # S508 窗口按**实测**定，不拍脑袋：
+    # ```
+    # analyze_835 实测（probe_835_motion.py，每 0.25s 采样 15 秒）：
+    #   t=0.52 v=11.7 → t=4.57 v=7.8 → **t=5.11 v=0**（回 idle，归 0）
+    #   t=5.11~15.0 恒 0
+    # ⇒ 复位在 **5.1 秒**完成；最后变化时刻 4.85s
+    # ⇒ 之前偶发 8.3502 恒定，是因为探针在 t≈4.5s 就停止采样
+    #   （snap_raw() 每次调用开销使 14s 窗口只跑出 ~10 次读数）
+    # ⇒ 现在窗口放宽到 20s（5.1 × 4 倍余量），并把 WINDOW 判定用连续 3 次
+    # ```
+    while time.time() - _t1 < 20.0:
+        _s = snap_raw()
+        _reads += 1
+        _v = _s.get('v')
+        _trace.append({'g': _s.get('cur'), 'v': _v})
+        if _v is None:
+            time.sleep(0.15)
+            continue
+        if abs(_v) <= REACH_TOL:
+            _steady += 1
+            if _steady >= WINDOW:
+                _final = _v
+                break
+        else:
+            _steady = 0
+        time.sleep(0.15)
+    # 负向自检：必须真的读到过值（否则轮询静默空转）
+    if _reads == 0 or not any(x.get('v') is not None for x in _trace):
+        print('     ❌ 负向自检失败：一次有效读数都没有 ⇒ 判据作废')
+        _final = None
     s4 = snap(f'{a.off} 播完后')
-    a_.check(f'播完 {a.off} 后参数值应 ≤ 2（最终归宿趋向 0，而不是被拉满）',
-             s4, ok=(s4.get('v') is not None and s4.get('v') <= 2.0))
+    print(f'     采样轨迹(末 8): {_trace[-8:]}')
+    # S504 断言用**严格阈值**（与轮询同一口径，避免"门限=判据"的边界卡死）
+    a_.check(f'播完 {a.off} 后参数值必须真到达 ≈0（连续{WINDOW}次 |v|<={REACH_TOL}，实测={_final}）',
+             {'final': _final, 'reads': _reads, 'trace': _trace[-8:]},
+             ok=(_final is not None and abs(_final) <= REACH_TOL))
 
     a_.finish()
     ws.close()

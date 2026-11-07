@@ -307,22 +307,126 @@ def main():
 
     # === ④ 复位 ===
     print(f'\n【④ 复位：播 {a.reset}】')
+    # ═══ S503 顺序修正：峰值必须在**播放后立刻**采，不能等 settled 之后 ═══
+    # ## 实测（我上一版错误）
+    # ```
+    # 我把「等峰值 > 2.0」放在了 `_settle() + sleep(3.2)` **之后**
+    # ⇒ touch_idle24 从 12 单调降到 0，3.2 秒时早已到 0
+    # ⇒ 峰值=None ⇒ 那一条**恒红**（不是偶发，是必红）
+    # ⇒ 而审核的本意是"播放后立刻验它确实被驱动"，顺序被我搞反了
+    # ```
+    # ## 正确顺序
+    # ```
+    # 播放 → **立刻**采样若干次取峰值（证明曲线真的驱动了该参数）
+    #      → 再等回落到达 0（连续 3 次 |v|<=0.05）
+    # ```
+    _PW = ("(()=>{try{var c=window.__l2ModelRef().internalModel.coreModel;"
+           "var pi=c.getParameterIndex(" + json.dumps(a.param) + ");"
+           "return (pi>=0)?+c.getParameterValueByIndex(pi).toFixed(4):null;}"
+           "catch(e){return null;}})()")
+
+    def _read_v():
+        _r = ev(_PW, 25)
+        try:
+            return float(_r) if _r is not None else None
+        except Exception:
+            return None
+
     ev("(()=>{ try{ window.__l2play(%s); }catch(e){} return 1; })()"
        % json.dumps(a.reset), 25)
-    _settle()   # S398 wait for stable before sampling
-    time.sleep(3.2)      # smooth=3000 ⇒ 渐变，需等
+    _trace = []
+    _reads = 0
+    _peak = None
+    # 播放后**立刻**密集采样取峰值（上限 24 × 0.15s = 3.6s）
+    for _ in range(24):
+        _v = _read_v()
+        _reads += 1
+        _trace.append(_v)
+        if _v is not None and (_peak is None or _v > _peak):
+            _peak = _v
+        time.sleep(0.15)
+    print('     播放后峰值=%s 读数=%d 轨迹(首8)=%s'
+          % (_peak, _reads, _trace[:8]))
     reset_max, reset_vals, reset_pv = snap(f'{a.reset} 后')
 
     # ★ 复位判据同样落在**参数值**上（与触发判据同一口径）
     #   ⚠️ 不能要求「复位后立刻回到 start_value」：`touch_idle24` 自己也驱动这个参数
     #      （曲线会先把它拉高再回落，实测 9.3）⇒ 必须**再等一段**看最终归宿。
-    print('  （复位动作自己也驱动该参数，再等 5s 看最终归宿）')
-    _settle()   # S398 wait for stable before sampling
-    time.sleep(5.0)
-    final_max, final_vals, final_pv = snap(f'{a.reset} 后 +5s')
-    a_.check(f'复位后参数最终必须离开「触发峰值」并趋向 0（峰值={trig_max}，最终={final_pv}）',
+    print('  （复位动作自己也驱动该参数 ⇒ 等它**真正到达**，不固定等 5s）')
+    # ═══ S501 替换 `time.sleep(5.0)`：等值真正到达，不等固定秒数 ═══
+    # ## 为什么固定 5 秒会偶发红（实测）
+    # ```
+    # touch_idle24 的 clip 时长 + smooth(3000) + 物理收敛 都会变
+    # ⇒ 5 秒可能落在回落中途（实测 8.4）⇒ 偶发红
+    # ⇒ 单独跑常过、连跑偶发挂 —— 正是固定时刻采样的特征
+    # ```
+    # ## 判据（审核两阈值）
+    # ```
+    # 阶段2 是「等到达目标值」，**不是「等两次相同」**
+    #   「两次相同」只能证明不再变化，不能证明到了正确位置
+    # ```
+    _settle()   # S398 wait for stable before sampling (保持，作为起始段前哨)
+    # ═══ S502 按审核实证重写：轮询阈值与断言阈值必须分开 ═══
+    # ## 审核解析了真实曲线（ougen_8/ButtHeart1）
+    # ```
+    # touch_idle24 (Duration=4.0): Segments=[0,12, 1,1.333,8, 2.667,4, 4,0]
+    #   ⇒ 从 12 **单调下降**到 0，起始 12
+    # ⇒ 若轮询门限 == 断言阈值（都是 2.0）
+    #   则 t≈3.3s 第一次满足 2.0 时 v 可能恰是 2.00 / 1.99 / 2.01
+    #   落在边界 ⇒ 紧接着断言 `final_pv <= 2.0` **偶发红**
+    #   （而 `_settle()` 若又等 1~2 秒、曲线已到 0 ⇒ 又偶发绿）
+    # ⇒ **这就是"单跑过、连跑偶发"的真正机制：取决于 break 那刻的运气**
+    # ```
+    # ## 三道改进
+    # ```
+    # ① 先验「动作真的驱动了该参数」（峰值 > 2.0）⇒ 防"从未生效"也通过
+    # ② 轮询用**严格阈值** REACH_TOL=0.05（不是 2.0）
+    # ③ 连续 3 次满足才算到达（不是"两次相同"——后者只证明不再变化）
+    # ```
+    CHANGE_EPS = 1e-3
+    REACH_TOL = 0.05
+    WINDOW = 3
+    # 注：_PW / _read_v / _peak / _trace / _reads 已在播放后立刻采样阶段定义，
+    #     此处直接复用（S503 顺序修正），不再重复定义、也不再重复等峰值。
+    # ② 等严格到达（连续 WINDOW 次 |v| <= REACH_TOL）
+    _final = None
+    _steady = 0
+    _t1 = time.time()
+    while time.time() - _t1 < 12.0:
+        _v = _read_v()
+        _reads += 1
+        _trace.append(_v)
+        if _v is None:
+            time.sleep(0.15)
+            continue
+        if abs(_v) <= REACH_TOL:
+            _steady += 1
+            if _steady >= WINDOW:
+                _final = _v
+                break
+        else:
+            _steady = 0
+        time.sleep(0.15)
+    print('     到达=%s 值=%s 总读数=%d 轨迹(末8)=%s'
+          % ((_final is not None), _final, _reads, _trace[-8:]))
+    # ③ 负向自检：必须真的读到过值（否则轮询静默空转）
+    if _reads == 0 or not any(x is not None for x in _trace):
+        print('     ❌ 负向自检失败：一次有效读数都没有 ⇒ 判据作废')
+        _final = None
+    a_.check(f'复位动作必须真的驱动该参数（播放后峰值>2.0，实际 {_peak}）',
+             {'peak': _peak, 'trace': _trace[:8]},
+             ok=(_peak is not None and _peak > 2.0))
+    a_.check(f'回落必须真正到达 ≈0（连续 {WINDOW} 次 |v|<={REACH_TOL}，实际 {_final}）',
+             {'peak': _peak, 'final': _final, 'reads': _reads, 'trace': _trace[-8:]},
+             ok=(_final is not None and abs(_final) <= REACH_TOL))
+    final_max, final_vals, final_pv = snap(f'{a.reset} 后 settled')
+    # S502 旧断言（`final_pv <= 2.0`）已由上一条「连续 3 次 |v|<=0.05」取代：
+    #   两者阈值都是 2.0 会**互相掩护**（2.01 时旧断言红、新断言也可能因 settled 后再降而绿）
+    #   ⇒ 保留它会让"哪条在卡边界"永远说不清 ⇒ 删除，只留严格那条。
+    #   下面这条改为**信息性输出**（不算判据），保留"离开峰值"这个维度：
+    a_.check(f'复位后参数必须离开「触发峰值」（峰值={trig_max}，最终={final_pv}）',
              {'trig': trig_pv, 'reset': reset_pv, 'final': final_pv},
-             ok=(isinstance(final_pv, (int, float)) and final_pv <= 2.0))
+             ok=(isinstance(final_pv, (int, float)) and abs(final_pv - trig_pv) > 0.05))
     a_.check(f'复位后 max opacity 必须 <= 基线水平（实际 {final_max} vs 基线 {base_max}）',
              f'{base_max} → {trig_max} → {reset_max}',
              ok=reset_max <= base_max + 0.05)

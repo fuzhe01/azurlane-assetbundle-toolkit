@@ -8845,7 +8845,12 @@ async function renderLive2D(s, sk){
             const _sv=Number(_r.start_value);
             const _pid=String(_r.parameter||_r.param||'');
             if(_m===1 && isFinite(_sv) && _sv!==0 && _pid){
-              paramExec.put(_pid, _sv, P_BASE);
+              /* S499 P_BASE(10) 压不住 const 曲线 ⇒ 下一帧被抹回常值
+                 实证：mingji_2/ParamBox 真源 start_value=1，实测 0，initN=1
+                       曲线 23 组全 const，state_sets 不管它 ⇒ 只能是曲线压住
+                 改用 P_STATE(30)：与三分门 const 分支同层（L9227 用的就是 P_STATE）
+                 ⚠️ 不再更高：P_COSTUME(40) 是装扮 pin 层，初值不该压过用户显式操作 */
+              paramExec.put(_pid, _sv, P_STATE);
               _n++;
             }
           }

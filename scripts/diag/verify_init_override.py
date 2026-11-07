@@ -100,18 +100,54 @@ def probe(model, param, want, port):
     if not ok:
         ws.close()
         return {'err': 'not-ready'}
-    # 等模型 + 等初始化跑过若干帧
-    for _ in range(80):
+    # S465 等「我要用的那个出口」可用，而不是等 coreModel
+    #   实证：mingji_2 / wuqi_3 上 `__l2CoreRef` 未注册 ⇒ 原来会直接 TypeError
+    _ready = False
+    for _ in range(100):
         time.sleep(0.8)
-        if ev("(()=>{var m=window.__l2ModelRef?window.__l2ModelRef():null;"
-              "return !!(m&&m.internalModel&&m.internalModel.coreModel);})()", 20) is True:
+        if ev("(()=>{return typeof window.__l2CoreRef==='function';})()", 20) is True:
+            _ready = True
             break
-    time.sleep(4.0)
+    if not _ready:
+        # 兜底：点一次 live2d 标签页（?ship= 直达后可能停在别的页）
+        ev("(()=>{try{var t=[...document.querySelectorAll('#mTabs .tab')]"
+           ".find(function(e){return e.dataset.k==='live2d';});"
+           "if(t&&!t.classList.contains('dis')) t.click(); return 1;}catch(e){return 0;}})()", 25)
+        for _ in range(60):
+            time.sleep(0.8)
+            if ev("(()=>{return typeof window.__l2CoreRef==='function';})()", 20) is True:
+                _ready = True
+                break
+    # ═══ S497 等「§461 真的跑过」的执行证据，不等固定秒数 ═══
+    # ## 为什么 sleep(4.0) 不稳（审核定位，我实测复现 2 次偶发红）
+    # ```
+    # §461 的执行点是 stateApply 内的 `if(!_initOvDone[sk.key]){...}`（index.html L8838）
+    # ⇒ 它**第一次 stateApply 时才跑**
+    # ⇒ 而 `__l2CoreRef` 变成 function 的时刻 ≠ stateApply 已跑过的时刻
+    # ⇒ 模型就绪实测有 3.1s ~ 24.1s 波动（headless swiftshader）
+    # ⇒ 4 秒可能落在 stateApply 之前 ⇒ initN 还是 0、参数还没写 ⇒ **偶发红**
+    # ```
+    # ## 正确判据：等 __l2InitOverrideN >= 期望值（产品自己的执行证据）
+    _initN = 0
+    for _ in range(70):           # 上限 70 × 0.4s = 28s
+        time.sleep(0.4)
+        try:
+            _initN = int(ev("(()=>{return (window.__l2InitOverrideN||0);})()", 20) or 0)
+        except Exception:
+            _initN = 0
+        if _initN >= 1:           # 这 4 个模型都有 mode=1 且 sv!=0 的行 ⇒ 期望 == 1
+            break
 
-    js = ("(()=>{try{var c=window.__l2CoreRef();"
+    # S465 双出口交叉：__l2CoreRef 优先，缺失则退回 __l2ModelRef 直读
+    js = ("(()=>{try{"
+          "var c=(typeof window.__l2CoreRef==='function')? window.__l2CoreRef() : null;"
+          "if(!c){ var m=window.__l2ModelRef&&window.__l2ModelRef();"
+          "  c=m&&m.internalModel&&m.internalModel.coreModel; }"
+          "if(!c) return JSON.stringify({err:'no-core'});"
           "var ix=c.getParameterIndex('" + param + "');"
           "var raw=c._model.parameters.values;"
-          "return JSON.stringify({v:ix>=0?+raw[ix].toFixed(4):null,"
+          "var v=(ix>=0)? +raw[ix].toFixed(4) : null;"
+          "return JSON.stringify({v:v,"
           "initN:window.__l2InitOverrideN||0,"
           "initModel:window.__l2InitOverrideModel||'',"
           "initErr:window.__l2InitOverrideErr||''});"
@@ -137,13 +173,30 @@ def main():
             continue
         d = json.loads(r)
         got = d.get('v')
-        ok = (got is not None and abs(got - want) < 0.01)
-        print('  %s %-16s %-14s 期望=%-5s 实测=%-8s initN=%s model=%r %s'
+        # S497 三条判据（审核给）：① 值 == start_value  ② initN 恰好 1（不是"至少一次"）
+        #                         ③ initModel 必须**是该模型**（全局单值，换模型会覆盖）
+        ok_val = (got is not None and abs(got - want) < 0.01)
+        initN = d.get('initN')
+        try:
+            initN = int(initN or 0)
+        except Exception:
+            initN = 0
+        ok_n = (initN == 1)                      # 恰好 1 次（==2 说明重复执行）
+        ok_model = (str(d.get('initModel') or '') == model)
+        ok = ok_val and ok_n and ok_model
+        print('  %s %-16s %-14s 期望=%-5s 实测=%-8s initN=%s initModel=%r%s'
               % ('✅' if ok else '❌', model, param, want, got,
-                 d.get('initN'), d.get('initModel'),
-                 ('err=' + d['initErr']) if d.get('initErr') else ''))
+                 initN, d.get('initModel'),
+                 '' if ok_model else '  ← initModel 不是该模型（全局单值被覆盖）'))
         if not ok:
-            fails.append((model, param, want, got))
+            why = []
+            if not ok_val:
+                why.append('值不符')
+            if not ok_n:
+                why.append('initN=%d 不为 1' % initN)
+            if not ok_model:
+                why.append('initModel 不匹配')
+            fails.append((model, param, want, got, '/'.join(why)))
 
     print('')
     print('=' * 78)
