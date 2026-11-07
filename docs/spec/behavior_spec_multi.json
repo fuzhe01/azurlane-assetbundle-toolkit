@@ -10156,7 +10156,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组恒定驱动到 0.0 == 期望 ⇒ 靠差分（动作前基线必须 ≠ 期望）"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-STATESET-077",
@@ -10311,7 +10313,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组恒定驱动到 0.0 == 期望 ⇒ 靠差分（动作前基线必须 ≠ 期望）"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-STATESET-078",
@@ -10466,7 +10470,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组恒定驱动到 0.0 == 期望 ⇒ 靠差分（动作前基线必须 ≠ 期望）"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "kind_label": "circle 型开关（type=2 + circle）",
@@ -18469,7 +18475,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组恒定驱动到 0.0 == 期望 ⇒ 靠差分（动作前基线必须 ≠ 期望）"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "kind_label": "circle 型开关（type=2 + circle）",
@@ -21033,7 +21041,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组把该参数驱动到 [1.0, 3.0]，期望 None 落在其中 ⇒ 靠差分判定"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-STATESET-033",
@@ -21183,7 +21193,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组把该参数驱动到 [1.0, 3.0]，期望 None 落在其中 ⇒ 靠差分判定"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-STATESET-034",
@@ -21333,7 +21345,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组把该参数驱动到 [1.0, 3.0]，期望 None 落在其中 ⇒ 靠差分判定"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-STATESET-035",
@@ -21483,7 +21497,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组把该参数驱动到 [1.0, 3.0]，期望 None 落在其中 ⇒ 靠差分判定"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "kind_label": "circle 型开关（type=2 + circle）",
@@ -24465,7 +24481,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组把该参数驱动到 [0.0, 9.0]，期望 None 落在其中 ⇒ 靠差分判定"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-STATESET-037",
@@ -24628,7 +24646,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组把该参数驱动到 [0.0, 9.0]，期望 None 落在其中 ⇒ 靠差分判定"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-STATESET-038",
@@ -24791,7 +24811,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组把该参数驱动到 [0.0, 9.0]，期望 None 落在其中 ⇒ 靠差分判定"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-STATESET-039",
@@ -24946,7 +24968,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组把该参数驱动到 [0.0, 9.0]，期望 9.0 落在其中 ⇒ 靠差分判定"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-STATESET-040",
@@ -25101,7 +25125,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组把该参数驱动到 [0.0, 9.0]，期望 0.0 落在其中 ⇒ 靠差分判定"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-STATESET-041",
@@ -25247,7 +25273,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组把该参数驱动到 [0.0, 1.0]，期望 0.0 落在其中 ⇒ 靠差分判定"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-ACTION-001",
@@ -30649,7 +30677,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组恒定驱动到 0.0 == 期望 ⇒ 靠差分（动作前基线必须 ≠ 期望）"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-STATESET-028",
@@ -30813,7 +30843,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组恒定驱动到 0.0 == 期望 ⇒ 靠差分（动作前基线必须 ≠ 期望）"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "kind_label": "circle 型开关（type=2 + circle）",
@@ -48374,7 +48406,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组恒定驱动到 0.0 == 期望 ⇒ 靠差分（动作前基线必须 ≠ 期望）"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "kind_label": "circle 型开关（type=2 + circle）",
@@ -62390,7 +62424,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组恒定驱动到 0.0 == 期望 ⇒ 靠差分（动作前基线必须 ≠ 期望）"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "kind_label": "circle 型开关（type=2 + circle）",
@@ -65069,7 +65105,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组把该参数驱动到 [-1.0, 1.0]，期望 None 落在其中 ⇒ 靠差分判定"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-STATESET-034",
@@ -65216,7 +65254,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组把该参数驱动到 [-1.0, 1.0]，期望 None 落在其中 ⇒ 靠差分判定"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-STATESET-035",
@@ -65363,7 +65403,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组把该参数驱动到 [-1.0, 1.0]，期望 None 落在其中 ⇒ 靠差分判定"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-STATESET-036",
@@ -65492,7 +65534,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组不驱动该参数 ⇒ 观测值只能来自 pin（最硬）"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-ACTION-001",
@@ -76293,7 +76337,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组不驱动该参数 ⇒ 观测值只能来自 pin（最硬）"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-STATESET-041",
@@ -76441,7 +76487,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组不驱动该参数 ⇒ 观测值只能来自 pin（最硬）"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-STATESET-042",
@@ -76581,7 +76629,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组不驱动该参数 ⇒ 观测值只能来自 pin（最硬）"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-STATESET-043",
@@ -76729,7 +76779,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组不驱动该参数 ⇒ 观测值只能来自 pin（最硬）"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-STATESET-044",
@@ -76869,7 +76921,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组不驱动该参数 ⇒ 观测值只能来自 pin（最硬）"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "kind_label": "circle 型开关（type=2 + circle）",
@@ -89526,7 +89580,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组恒定驱动到 0.0 == 期望 ⇒ 靠差分（动作前基线必须 ≠ 期望）"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "kind_label": "circle 型开关（type=2 + circle）",
@@ -113428,7 +113484,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组恒定驱动到 0.0 == 期望 ⇒ 靠差分（动作前基线必须 ≠ 期望）"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-STATESET-073",
@@ -113608,7 +113666,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组恒定驱动到 0.0 == 期望 ⇒ 靠差分（动作前基线必须 ≠ 期望）"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-STATESET-074",
@@ -113788,7 +113848,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组恒定驱动到 0.0 == 期望 ⇒ 靠差分（动作前基线必须 ≠ 期望）"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-STATESET-075",
@@ -113956,7 +114018,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组恒定驱动到 0.0 == 期望 ⇒ 靠差分（动作前基线必须 ≠ 期望）"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-STATESET-076",
@@ -114112,7 +114176,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组恒定驱动到 0.0 == 期望 ⇒ 靠差分（动作前基线必须 ≠ 期望）"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "kind_label": "circle 型开关（type=2 + circle）",
@@ -121654,7 +121720,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组恒定驱动到 0.0 ≠ 期望 12.0 ⇒ 期望值出现只可能来自 pin"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-STATESET-066",
@@ -121798,7 +121866,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组恒定驱动到 0.0 == 期望 ⇒ 靠差分（动作前基线必须 ≠ 期望）"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-NOPARAM-067",
@@ -122098,7 +122168,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组恒定驱动到 0.0 ≠ 期望 7.0 ⇒ 期望值出现只可能来自 pin"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-STATESET-070",
@@ -122242,7 +122314,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组恒定驱动到 0.0 == 期望 ⇒ 靠差分（动作前基线必须 ≠ 期望）"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-ACTION-001",
@@ -125330,7 +125404,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组恒定驱动到 0.0 == 期望 ⇒ 靠差分（动作前基线必须 ≠ 期望）"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-STATESET-024",
@@ -125474,7 +125550,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组恒定驱动到 0.0 == 期望 ⇒ 靠差分（动作前基线必须 ≠ 期望）"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-STATESET-025",
@@ -125618,7 +125696,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组恒定驱动到 0.0 == 期望 ⇒ 靠差分（动作前基线必须 ≠ 期望）"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-STATESET-026",
@@ -125748,7 +125828,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组不驱动该参数 ⇒ 观测值只能来自 pin（最硬）"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "kind_label": "circle 型开关（type=2 + circle）",
@@ -144112,7 +144194,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组恒定驱动到 0.0 ≠ 期望 1.0 ⇒ 期望值出现只可能来自 pin"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-STATESET-044",
@@ -144274,7 +144358,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组恒定驱动到 0.0 == 期望 ⇒ 靠差分（动作前基线必须 ≠ 期望）"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-STATESET-045",
@@ -144415,7 +144501,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组不驱动该参数 ⇒ 观测值只能来自 pin（最硬）"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-STATESET-046",
@@ -144556,7 +144644,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组不驱动该参数 ⇒ 观测值只能来自 pin（最硬）"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-STATESET-047",
@@ -144692,7 +144782,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组不驱动该参数 ⇒ 观测值只能来自 pin（最硬）"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-STATESET-048",
@@ -144828,7 +144920,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组不驱动该参数 ⇒ 观测值只能来自 pin（最硬）"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-STATESET-049",
@@ -144993,7 +145087,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组恒定驱动到 0.0 == 期望 ⇒ 靠差分（动作前基线必须 ≠ 期望）"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-STATESET-050",
@@ -145158,7 +145254,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组恒定驱动到 0.0 == 期望 ⇒ 靠差分（动作前基线必须 ≠ 期望）"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-STATESET-051",
@@ -145323,7 +145421,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组恒定驱动到 0.0 == 期望 ⇒ 靠差分（动作前基线必须 ≠ 期望）"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-STATESET-052",
@@ -145488,7 +145588,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组恒定驱动到 0.0 == 期望 ⇒ 靠差分（动作前基线必须 ≠ 期望）"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-STATESET-053",
@@ -145653,7 +145755,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组恒定驱动到 0.0 == 期望 ⇒ 靠差分（动作前基线必须 ≠ 期望）"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-STATESET-054",
@@ -145818,7 +145922,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组恒定驱动到 0.0 == 期望 ⇒ 靠差分（动作前基线必须 ≠ 期望）"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-STATESET-055",
@@ -145983,7 +146089,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组恒定驱动到 0.0 == 期望 ⇒ 靠差分（动作前基线必须 ≠ 期望）"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-STATESET-056",
@@ -146148,7 +146256,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组恒定驱动到 0.0 == 期望 ⇒ 靠差分（动作前基线必须 ≠ 期望）"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-STATESET-057",
@@ -146313,7 +146423,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组恒定驱动到 0.0 == 期望 ⇒ 靠差分（动作前基线必须 ≠ 期望）"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-STATESET-058",
@@ -146454,7 +146566,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组不驱动该参数 ⇒ 观测值只能来自 pin（最硬）"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-STATESET-059",
@@ -146601,7 +146715,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组不驱动该参数 ⇒ 观测值只能来自 pin（最硬）"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-STATESET-060",
@@ -146751,7 +146867,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组把该参数驱动到 [0.0, 1.0]，期望 0.0 落在其中 ⇒ 靠差分判定"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-STATESET-061",
@@ -146896,7 +147014,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组把该参数驱动到 [0.0, 1.0]，期望 0.0 落在其中 ⇒ 靠差分判定"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-STATESET-062",
@@ -147032,7 +147152,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组不驱动该参数 ⇒ 观测值只能来自 pin（最硬）"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-STATESET-063",
@@ -147172,7 +147294,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组不驱动该参数 ⇒ 观测值只能来自 pin（最硬）"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-STATESET-064",
@@ -147308,7 +147432,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组不驱动该参数 ⇒ 观测值只能来自 pin（最硬）"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-STATESET-065",
@@ -147446,7 +147572,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组不驱动该参数 ⇒ 观测值只能来自 pin（最硬）"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-STATESET-066",
@@ -147582,7 +147710,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组不驱动该参数 ⇒ 观测值只能来自 pin（最硬）"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-STATESET-067",
@@ -147718,7 +147848,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组不驱动该参数 ⇒ 观测值只能来自 pin（最硬）"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "kind_label": "circle 型开关（type=2 + circle）",
@@ -152830,7 +152962,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组恒定驱动到 12.0 == 期望 ⇒ 靠差分（动作前基线必须 ≠ 期望）"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-STATESET-044",
@@ -152976,7 +153110,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组恒定驱动到 12.0 == 期望 ⇒ 靠差分（动作前基线必须 ≠ 期望）"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "kind_label": "circle 型开关（type=2 + circle）",
@@ -174296,7 +174432,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组恒定驱动到 0.0 == 期望 ⇒ 靠差分（动作前基线必须 ≠ 期望）"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-ACTION-001",
@@ -178123,7 +178261,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组把该参数驱动到 [0.0, 1.0]，期望 0.0 落在其中 ⇒ 靠差分判定"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "kind_label": "circle 型开关（type=2 + circle）",
@@ -181598,7 +181738,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组恒定驱动到 0.0 == 期望 ⇒ 靠差分（动作前基线必须 ≠ 期望）"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-STATESET-028",
@@ -181756,7 +181898,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组恒定驱动到 0.0 == 期望 ⇒ 靠差分（动作前基线必须 ≠ 期望）"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-STATESET-029",
@@ -181912,7 +182056,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组恒定驱动到 0.0 == 期望 ⇒ 靠差分（动作前基线必须 ≠ 期望）"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-STATESET-030",
@@ -182065,7 +182211,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组恒定驱动到 0.0 == 期望 ⇒ 靠差分（动作前基线必须 ≠ 期望）"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "kind_label": "circle 型开关（type=2 + circle）",
@@ -185473,7 +185621,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组把该参数驱动到 [0.0, 1.0]，期望 None 落在其中 ⇒ 靠差分判定"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-STATESET-040",
@@ -185637,7 +185787,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组把该参数驱动到 [0.0, 1.0]，期望 0.0 落在其中 ⇒ 靠差分判定"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-STATESET-041",
@@ -185809,7 +185961,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组把该参数驱动到 [0.0, 1.0]，期望 None 落在其中 ⇒ 靠差分判定"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-STATESET-042",
@@ -185973,7 +186127,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组把该参数驱动到 [0.0, 1.0]，期望 0.0 落在其中 ⇒ 靠差分判定"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-ACTION-001",
@@ -193323,7 +193479,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组恒定驱动到 0.0 == 期望 ⇒ 靠差分（动作前基线必须 ≠ 期望）"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "id": "B-ZONE-042",
@@ -199955,7 +200113,9 @@
     "note": "观测点在动作播完、回落待机之后 ⇒ 混淆基线 = 待机组；待机组把该参数驱动到 [0.0, 1.0]，期望 0.0 落在其中 ⇒ 靠差分判定"
    },
    "truth_lines": 8,
-   "truth_complete": true
+   "truth_complete": true,
+   "known_unimplemented": true,
+   "unimpl_reason": "listener_data.change 通道当前不生效：`_listenerApplyFor` 内 `execL(tgt,v,prio)` 把 paramExec **对象**当函数调用 ⇒ TypeError ⇒ 被 catch(e){} 静默吞掉 ⇒ n 恒 0 ⇒ 从未写入。详见 PROJECT_STATUS 2.10.1"
   },
   {
    "kind_label": "circle 型开关（type=2 + circle）",

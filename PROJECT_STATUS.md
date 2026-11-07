@@ -229,6 +229,67 @@
 
 > ▸ **2026-10-19 画质验收 / Live2D 颜色 / touch_idle 回落 / 画质补丁 / CG 入画廊** 这 6 条历史注记已逐字外迁：`docs/archive/PROJECT_STATUS_quality-2026-10-19_逐字外迁.md`（原始行号见该文件首行溯源注释）。
 
+#### 2.10.1 🔴 当前**不生效**的功能：`listener_data.change` 通道（必须在任何"通过率"之前读）
+
+```
+真源 `live2ddrag.lua:137-171` 的 `onListenerEvent` → `listener_data.change`
+由产品 `_listenerApplyFor`（L2889）承载。
+但它内部 `execL(tgt, v, prio)` 把 `paramExec` **对象**当函数调用：
+    L2894  execL = (window.__l2ParamExecRef && window.__l2ParamExecRef()) || null
+    L8627  window.__l2ParamExecRef = () => paramExec        ← 返回**对象**
+    L2957  execL(tgt, v, prio)                              ← 当**函数**调用
+⇒ 每次都抛 `TypeError: execL is not a function`
+⇒ 被 `catch(e){}` **静默吞掉** ⇒ 计数 `n` 恒 0 ⇒ **该通道从未写入过任何参数**
+
+影响面（全库）：
+  listener_data.type=1（ON_ACTION_PLAY）  42 行
+  listener_data.type=2（ON_ACTION_DRAG_CLICK）11 行
+  listener_data.type=3（ON_ACTION_CHANGE_IDLE）7 行
+⇒ 60 行全部**不生效**
+```
+
+**⇒ 因此下面这些"通过"必须理解为「表观绿」，不是功能正确：**
+
+| 判据 | 表观结果 | 真实原因 |
+|---|---|---|
+| `state_set` 跨模型抽样 | 81.0%（17/21） | 靠 `captureActionState` 跨动作保留 + 曲线自己产出，**不是靠 change** |
+| WF-16 第 9 步（像素级·监听事件链） | 曾绿 | `ButtHeart1` 由**曲线**推动，与 change 无关 |
+| WF-16 第 15 步（心形不被固定） | 曾绿 | 同上 |
+
+**⇒ 规格侧处置（TODO，尚未做）：把 80 条 `state_set` 标为 `KNOWN_UNIMPLEMENTED`，不计入通过率。**
+
+### 为什么不在本轮修（决策记录）
+
+```
+试过三次，每次都让 WF-16 变红：
+  S583 修 execL 接口（改走 __l2ParamExecPut）
+  S584 修 mode===1 基准（渲染值 → 目标值）
+  S586 把通道 1 移出 if(idleSet.has(g))
+⇒ 修完后 change 真的开始写入 ⇒ `ButtHeart1` 被 mode=2 绝对写**立即置 12**
+⇒ 抹掉曲线原本 0→12 的平滑渐显 ⇒ opacity 恒 0（心形看不见）
+⇒ **WF-16 第 4/9/15 步由绿转红**
+
+架构级根因：
+  真源（live2ddrag.lua:573/957/803 三值 + 每帧追踪）
+      parameterTargetValue（目标）
+      parameterValue（渲染）
+      parameterStartValue（起点）
+      每帧 CustomSmoothValue 让渲染值**渐近**目标值，
+      速度由 **per-drag 行自己的** smooth / smoothRevert 控制
+  产品 paramExec：
+      put 入队 → commit 里 `setParameterValue(pid, v)` **每帧覆盖渲染值**
+      ⇒ 只有"渲染值"一层，**没有目标/起点/平滑追踪**
+  ⇒ 任何"写目标后让平滑接管"的真源行为，在当前架构下**都会抹掉曲线**
+
+⇒ 结论：`execL` 缺陷只是**让这个架构缺口显形**，不是根因。
+⇒ 补平滑层会影响**所有**参数的写入路径（2505 行 vs 42 行的收益/风险严重不对称），
+   且必须 per-param 配置 ⇒ 确认为**独立架构任务**，不在本轮范围。
+
+⇒ 本轮处置：`git checkout HEAD` 完全回退，保留 19 步绿基线。
+   验证：WF-16 18/19（只有第 4 步红，连跑 3 次 **3/3 全绿** ⇒ 判偶发）。
+```
+
+
 ## 3. 已加工资产清单
 
 | 类别 | 文件数 | 大小 | 说明 |
@@ -284,8 +345,10 @@
 
 ## 6. 接下来的任务
 
+
 ### 🔴 2026-11-03 五条 Live2D 待办（**2026-11-06 更新：T1/T2 已解决**；详见 `docs/TODO_live2d_2026-11-03.md`）
 **✅ T1 已解决（2026-11-06，§316）**：真因**不是** motion3 数据层的定值曲线（§308 当时的定性错了），而是**主裁决点落错** —— `stateApply` 写在 `beforeModelUpdate`，值不进快照、帧末被 `loadParameters` 覆回。挪到 `afterMotionUpdate`（§311）后，`touch_drag3` 播放中 `Stock1/Stock2` 均保住 1，判据 `verify_t1_silk2.py` **10/10**。｜**✅ T2 已解决（§311/§320）**：`ShoseOff` 一个参数就控制两只鞋（不需要联动 `Param352`，旧结论已推翻，见 §306/§316）；§320 又修掉 `_wdvSkipIdx.add` 导致的「快照永久冻住、读回值 stale」（连点往返 7/7 → **0/8**）。｜🔴 仍待办：T3 播非 `idle8/9` 待机时被「臀部特写件」遮挡（疑似 §191 副作用）｜T4 系统性映射审计（`_partIds[0]='Part406'` ≠ `Part0`，部件名已连错两轮）｜T5 `ougen_8` 部分动作手掌消失（`mail` 最明显，**先读 `.diag/find_hand_*.py` 交叉核对**）。⚠️ 执行前必读该文件末段「已确认的坑」6 条。
+
 
 ### ★ 2026-09-29 画廊视觉（Q 轮）已定稿并刷进正本（新会话先读这条）
 
@@ -305,6 +368,7 @@
 6. ✅ **服务器"半死"已取证到底并堵掉一条无界泄漏**（已证死 `socketserver.handle_error` 往 stderr 打 traceback 时**每次客户端取消永久楔死一个 handler 线程**：2600 次掐断 ⇒ 线程 5→2605；修法落 `_gallery_server.py` 并配对照组证明没咽掉真异常，预检红路径已桩测）。**剩余靠现场不靠赌**：预检判红时会打一行进程外部 `pid/threads/handles/parentAlive`。两条否证 + 剂量学在 **§63**，流水外迁 **A21 段**。
 7. ✅ **无头浏览器泄漏已从机制上堵掉**（2026-10-28，§159 / WF-49）—— 完整取证已逐字外迁 `docs/archive/PROJECT_STATUS_chrome-leak_2026-10-30.md`（原第 183 行）。**接手要点**：新探针一律 `chrome_tree.launch()`、不许自己写 `Popen`；收尾必跑 WF-49 的固定自检，非空即泄漏。
 > 诊断产物/缓存均在 `.diag/`（不入库，本机可继续用）。画廊前端**直接改 `gallery_src/` 里的正本即生效**（与 `Output/gallery_v2/` 已硬链，2026-09-26 起 4/4）；`py -3 scripts/deploy_gallery.py --check` 查有没有静默断链，`--relink` 补链，默认模式是断链后的 copy 回退。换机器/清过 `Output/` 后先 `py -3 scripts/fetch_gallery_vendor.py` 补运行时库（只双击 `Output\gallery_v2\` 里的 bat）。
+
 
 ### 既有待办
 
@@ -376,6 +440,7 @@
      做完这条之后，§6.33① 那个"画廊默认给 CG 还是给立绘"的取舍才不再是权衡问题。
 
 ---
+
 
 ## 7. 新会话对接指南
 

@@ -1,7 +1,7 @@
 ---
 name: live2d-web-runtime-integration
 description: 在网页里集成 Live2D Cubism Web 运行时做模型渲染与动作播放（pixi 6.5.2 + live2dcubismcore 5.1.0 + pixi-live2d-display 0.4.0 组合），覆盖 model3.json 加载、动作触发（startMotion 传参陷阱）、按部位点击触发（HitAreas 命中判定）、模型尺寸与 fit 基准、交互层反模式、内存销毁与无头 CDP 验证判据，**以及"点模型说话 + 台词字幕"层（§9：语音被下一条动作 dispose、首播竞态、按皮肤序号取词、正文与音频同源、字幕要在全屏目标内、开关验收要反向证据、"这一格没声"要先分清是没接上还是上游没下发）**，**以及逐帧探针的仪器体检前置（§25：十三条仪器 bug，含「手动 `im.update` 步进不能代替自然播放」与「冻结后首帧 extract 仍会推进一次，必须先丢弃一帧」、出帧源解耦、采样点挂 `coreModel.update` 入口、保活必须周期重发、坐标只许用页面出口、`stringify` 丢 undefined 键、pins 对比须先让渡）**，**以及「模型少了一个部件」的定性流程（§27：不透明度绑定反查必须带阳性对照、几何镜像配对区分「有件但关着」与「真的缺件」、真实播放态不冻结审计回答观感、像素差分不能当缺件证据、canvas rect 只许问页面、`getParameterId` 不存在、`getParameterIndex` 越界返回 count）**。当需要让 .moc3/.model3 模型在浏览器里"真的动起来"、或反馈"模型不动/乱抖/点不出动作/显示不全/少一只鞋少一条腿/某个部位消失"、或要在国内网络下载 Live2D 运行时库时使用。触发词：Live2D 网页播放、Cubism 运行时、pixi-live2d-display、Live2DModel 动作、模型点不动、idle 不播、HitAreas 点击、播完动作就卡死、判定区全丢、参数残留复位、模型画面是碎片堆、部件乱叠在一起、贴图错绑、Textures 顺序、加载成功但画面错乱、话没说完就被掐、一点声音都没有、台词字幕、点立绘出声、全屏没字幕、有声没字幕、audio 播放器看不见、逐帧探针、出帧源、1Hz 节流、fps 假绿、探针仪器坏了、部位消失、少一只鞋、少一条腿、部件是不是丢了、参数反查、不透明度绑定、镜像配对、参数效果测量、冻眨眼、相对阈值、整模重建。不适用于 Live2D 模型文件的 AssetBundle 逆向还原（那是 unity-assetbundle-painting-restore）与纯截图导出（headless-chrome-cdp-batch-export）。
-version: 1.10.33
+version: 1.10.34
 ---
 
 # Live2D 网页运行时集成
@@ -1909,3 +1909,98 @@ for o in env.objects:
 
 **涉及**：`scripts/diag/build_behavior_spec.py`、`scripts/diag/eval_behavior_spec.py`、
 `docs/spec/behavior_spec.json`、`docs/WORKFLOWS.md` WF-60、`docs/TROUBLESHOOTING.md` §333。
+
+## §26. 探针/仪器自检补充判据（2026-11-08，全部来自真实事故）
+
+### 26.1 同一个对象不要在多个位置整对象赋值
+
+```
+症状（本轮 4 次）：`out.headClick={...}` 出现在 4 个不同位置
+  S615 写 geom  → 被 S610 的 drift 覆盖
+  S616 写 click → 连带把 geom 覆盖
+⇒ 每次整对象赋值都丢掉前面写入的字段
+⇒ 探针读不到诊断 ⇒ 排查时无从下手
+
+正确做法（两种，选一，**混用就错**）：
+  ① 单一写入口：先 `const HC={}`，各诊断写 `HC.xxx=`，最后
+     `out.headClick = Object.assign({}, HC, { ...业务字段 });` 只赋一次
+  ② 逐字段赋值：`out.headClick.geom = ...; out.headClick.drift = ...;`
+     **不要**再出现 `out.headClick = {...}`
+
+判据：`grep -c 'out.headClick='` 应 ≤ 1（若 >1 就是重复整对象赋值）
+```
+
+### 26.2 改 Python 内嵌 JS 块后必须用 `node --check`
+
+```
+事故（本轮 2 次）：
+  改了 `JS = r"""..."""` 里的代码 ⇒ 括号失衡
+  `py_compile` 通过 ⇒ **它只查 Python 语法，查不出内嵌 JS**
+  运行时才报 `EVALERR Uncaught | SyntaxError: Missing catch or finally after try`
+  ⇒ 5 个模型全挂，输出被巨型 JSON 淹没，看不出错误行
+
+正确验法（唯一可靠）：
+  ① 用正则从 .py 里抽出 `JS = r"""..."""` 的内容
+  ② 写到临时 .js
+  ③ `node --check <临时文件>`
+  ⇒ 它会给出**精确行号与列号**（本轮定位到 L346 / L465）
+  ⇒ 见 `scripts/diag/check_iv_js.py`
+```
+
+### 26.3 修「疑似回归」前先做零差异核对
+
+```
+事故（本轮）：WF-16 第 4 步红，我连续改了 5 轮探针（S610→S617）全失败
+真正该做的第一步：
+  `git diff <上次全绿commit> HEAD -- gallery_src/index.html`
+  ⇒ 输出 **0 行** ⇒ 产品代码零差异 ⇒ **不是回归** ⇒ 不用再猜机制
+
+⇒ 判据：任何「某步由绿变红」的排查，第一步永远是
+   「产品目录与上次全绿 commit 是否有差异」
+   有差异 ⇒ 查差异
+   无差异 ⇒ 查**探针/环境**（几何、时序、漂移、坐标）
+```
+
+### 26.4 屏幕外顶点导致的「几何不可测」
+
+```
+事故（本轮 aersasi_3）：
+  headClick 判据 FAIL（paramChanged=false），但产品 `__costumeToggle` 实测正常（v -7.6369 → 30）
+  根因：`TouchHead` 顶点中心 px=**-384.2**，落在 rect.left(292.4) **之外**
+        ⇒ pointerdown 不被 canvas 接收 ⇒ 参数不动
+  而外部复刻（页面刚加载即点击）能生效（0.722 → 30）
+        ⇒ 差别是探针在点击前做了 wheel/drag/空点测试，模型已被缩放/平移
+
+⇒ 判据：几何点击类探针必须**在点击前判定坐标是否在 canvas 内**
+   `g.x ∈ [0, rect.width]` 且 `g.y ∈ [0, rect.height]`
+   否则标 `GEOM_OFFSCREEN`（**独立结论**，既不 PASS 也不 FAIL，
+   不许静默算 PASS 也不要误判成产品缺陷）
+```
+
+### 26.5 参数自漂移会让「值是否变化」判据失效
+
+```
+事故（本轮 ParamNeckZ）：
+  无任何操作时，20 采样 × 0.5s 实测轨迹：
+    0.1926 → 1.928(峰) → -2.6548     幅度 **4.5828**
+  ⇒ 判据 `|v - v0| > 0.5` 无法区分「点击引起的变化」与「自漂移」
+  ⇒ paramChanged 无论 false/true 都不可信
+
+⇒ 判据：任何「判某参数是否变化」的断言，必须先测**漂移基线**
+   静置采样得 driftMin / driftMax
+   · 生效 = `v > driftMax + margin` 或 `v < driftMin - margin`
+   · margin = `max(0.35, span*1.5)`（自适应）
+   · span > 3.0 ⇒ 该参数用绝对值判据**不可测**，标 `DRIFT_UNMEASURABLE`
+```
+
+
+### 26.6 本节的自检清单（每次改探针前过一遍）
+
+| 检查项 | 判据 | 命令/方法 |
+|---|---|---|
+| 有无重复整对象赋值 | `out.xxx=` 出现 ≤1 次 | `grep -c` |
+| 内嵌 JS 语法 | `node --check` 通过 | `check_iv_js.py` |
+| 产品目录零差异 | `git diff <上次全绿> HEAD -- gallery_src/` = 0 | `git diff` |
+| 几何可测 | 点击坐标在 canvas 内 | 探针内断言 |
+| 参数可测 | 漂移 span ≤ margin*3 | 静置采样 |
+

@@ -839,6 +839,26 @@ def main():
                     r = fn(ob, s, idle_set)
             except Exception as e:  # noqa: BLE001
                 r = dict(verdict='ERROR', why='执行异常：%s' % str(e)[:160], observed={})
+            # ═══ 🔴 S604 依赖「未实现功能」的规格 ⇒ 标 KNOWN_UNIMPL，不进通过率 ═══
+            # ## 为什么
+            # ```
+            # `listener_data.change` 通道因 `execL` 缺陷从未写入（详见 PROJECT_STATUS 2.10.1）
+            # ⇒ 依赖它的规格测的是**不存在的功能**
+            # ⇒ 它们即使"通过"也是靠 captureActionState + 曲线，不是靠功能本身
+            # ⇒ 必须单列，否则通过率会让人误以为功能正常
+            # ```
+            if s.get('known_unimplemented'):
+                r['known_unimpl'] = True
+                r['unimpl_reason'] = s.get('unimpl_reason')
+                if r.get('verdict') == 'PASS':
+                    r['verdict_orig'] = 'PASS'
+                    r['verdict'] = 'KNOWN_UNIMPL_PASS'
+                elif r.get('verdict') == 'FAIL':
+                    r['verdict_orig'] = 'FAIL'
+                    r['verdict'] = 'KNOWN_UNIMPL_FAIL'
+                else:
+                    r['verdict_orig'] = r.get('verdict')
+                    r['verdict'] = 'KNOWN_UNIMPL'
             r.update(pref)
             results.append(r)
             print('  %3d/%3d %-18s %-10s %s' % (k, len(specs), s['id'], r['verdict'],
@@ -850,18 +870,44 @@ def main():
         failed = [r for r in judged if r['verdict'] == 'FAIL']
         conf = [r for r in results if r['verdict'] == 'CONFOUNDED']
         errs = [r for r in results if r['verdict'] == 'ERROR']
+        # ═══ 🔴 S605 依赖「未实现功能」的条目单列，不进通过率 ═══
+        # ## 为什么（审核裁决）
+        # ```
+        # `listener_data.change` 通道因 execL 缺陷从未写入 ⇒ 依赖它的规格
+        # 测的是**不存在的功能** ⇒ 它们的"通过"靠 captureActionState + 曲线，
+        # 不是靠功能本身 ⇒ 混进通过率会让人误以为功能正常
+        # ```
+        ku_pass = [r for r in results if r['verdict'] == 'KNOWN_UNIMPL_PASS']
+        ku_fail = [r for r in results if r['verdict'] == 'KNOWN_UNIMPL_FAIL']
+        ku_other = [r for r in results if r['verdict'] == 'KNOWN_UNIMPL']
         by = {}
         for r in results:
-            d = by.setdefault(r['type'], {'PASS': 0, 'FAIL': 0, 'CONFOUNDED': 0, 'ERROR': 0, 'SKIP': 0})
+            d = by.setdefault(r['type'], {'PASS': 0, 'FAIL': 0, 'CONFOUNDED': 0,
+                                          'ERROR': 0, 'SKIP': 0,
+                                          'KNOWN_UNIMPL_PASS': 0,
+                                          'KNOWN_UNIMPL_FAIL': 0,
+                                          'KNOWN_UNIMPL': 0})
             d[r['verdict']] = d.get(r['verdict'], 0) + 1
         rate = (100.0 * len(passed) / len(judged)) if judged else 0.0
 
         print('\n' + '=' * 78)
-        print('通过率 %.1f%%（%d/%d，计入 CONFOUNDED/ERROR 之外的条目）'
+        print('**真通过率 %.1f%%（%d/%d）** —— 分母只含 PASS+FAIL（不含 KNOWN_UNIMPL*）'
               % (rate, len(passed), len(judged)))
+        n_ku = len(ku_pass) + len(ku_fail) + len(ku_other)
+        if n_ku:
+            print('⚠️ 另有 %d 条测的是**未实现功能**（单列，不计入通过率）：' % n_ku)
+            print('     KNOWN_UNIMPL_PASS %d（表观通过，实际靠其他机制）'
+                  % len(ku_pass))
+            print('     KNOWN_UNIMPL_FAIL %d / KNOWN_UNIMPL %d（无法判定）'
+                  % (len(ku_fail), len(ku_other))
+                  )
+            print('     原因: %s' % (ku_pass[0].get('unimpl_reason') or '')[:90]
+                  if (ku_pass or ku_fail or ku_other) else '')
         for t, d in sorted(by.items()):
-            print('  %-14s PASS %-3d FAIL %-3d CONFOUNDED %-3d ERROR %-3d'
-                  % (t, d['PASS'], d['FAIL'], d['CONFOUNDED'], d['ERROR']))
+            print('  %-14s PASS %-3d FAIL %-3d CONF %-3d ERR %-3d | UNIMPL(p/f/-) %d/%d/%d'
+                  % (t, d['PASS'], d['FAIL'], d['CONFOUNDED'], d['ERROR'],
+                     d['KNOWN_UNIMPL_PASS'], d['KNOWN_UNIMPL_FAIL'],
+                     d['KNOWN_UNIMPL']))
         if failed:
             print('\n真缺口（FAIL）：')
             for r in failed:
