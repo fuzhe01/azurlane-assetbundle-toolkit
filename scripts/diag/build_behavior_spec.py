@@ -377,6 +377,40 @@ def build(model, verbose=True):
         raise SystemExit('模型 %s 没有 idle* 动作组，无法定义「待机态」混淆基线' % model)
 
     sid, row_ids, skin_row = skin_chain(model, tpl, None)
+    # ═══ 🔴 S550 按真源 `ship_skin_id` **二次过滤** row_ids ═══
+    # ## 缺陷（S546/S549 实测）
+    # ```
+    # 84 条（3.4%）spec 的 model 与真源行实际归属不符：
+    #   B-CMAP-003/006/009/012/015  spec_model='ankeleiqi_3'  实际='qiershazhi_2'
+    #   B-ACTION-008..011           spec_model='aersasi_2'     实际='kewei_4'
+    #
+    # 机械根因：row 19903222 的真源 `ship_skin_id` = **199041**（qiershazhi_2）
+    #   但模板里**只有 ankelejqi_3（sid=199032）的 ship_l2d_id 含它**
+    #   ⇒ **真源与模板的归属交叉**
+    #   ⇒ 生成器只信模板 ⇒ 把该行写进 ankelejqi_3 的 spec
+    #   ⇒ eval 去查 ankelejqi_3 的表 ⇒ 必然找不到 ⇒ FAIL（看起来像产品缺陷）
+    #
+    # 全库还有 **129 个 row 被 2+ 模型引用** ⇒ 这类交叉是系统性的
+    # ```
+    # ## 修法
+    # ```
+    # 只保留「真源说它属于本模型 sid」的行；
+    # ⚠️ 必须**报出被过滤数量**（静默丢弃无法察觉）
+    # ```
+    _dropped = []
+    if sid:
+        _keep = []
+        for _rid in row_ids:
+            _r = raw.get(_rid) or {}
+            _rsid = _r.get('ship_skin_id')
+            if _rsid is None or str(_rsid) == str(sid):
+                _keep.append(_rid)
+            else:
+                _dropped.append((_rid, str(_rsid)))
+        if _dropped:
+            print('  [S550] %s: 过滤掉 %d 个归属交叉的行（保留 %d）: %s'
+                  % (model, len(_dropped), len(_keep), _dropped[:4]))
+        row_ids = _keep
 
     # ── 证据锚点（全部现查）────────────────────────────────────────────
     E = {
@@ -602,6 +636,49 @@ def build(model, verbose=True):
                                             '需要几何点击路径，留待第二版'),
                     ))
                 continue
+            # ═══ 🔴 S554 只在「能观测到差异」时才生成 relative 规格 ═══
+            # ## 缺陷（S552/S553 实测）
+            # ```
+            # 每行 `listener_data.change` 的**每个**条目都生成一条规格
+            # ⇒ 同一行既有 +d 也有 -d 时产生两条
+            # ⇒ 其中 -d 在 baseline=下界时 clamp 回原值 ⇒ **必然 FAIL**
+            #   B-STATESET-028 beilaosenlin_2/dxbz4: 真源 [[+1],[-1]]，生成器挑了 -1
+            #      ⇒ clamp(0+(-1),[0,1])=0 ≠ 期望 1 ⇒ FAIL（同行的 +1 会 PASS）
+            #   B-STATESET-034 ankelejqi_4: 真源只有 [[-10]] ⇒ baseline=0 下天然无差异
+            # ```
+            # ## 判据
+            # ```
+            # relative 且 range_abs 时：eff = clamp(start + delta)
+            #   若 eff == clamp(start) ⇒ **该条目在起点无法产生差异** ⇒ 跳过
+            # ⇒ 不是掩盖 FAIL：真源语义是"相对"，clamp 让该条目在起点无差异，
+            #   生成必然 FAIL 的规格本身是错的
+            # ⇒ **但必须报出跳过数量**
+            # ```
+            # ═══ 🔴 S556 撤掉 S554 的「跳过」—— 按触发组**逐条生成** ═══
+            # ## S554 错在哪（审核纠正，我核实成立）
+            # ```
+            # S554 以为 `change` 多项是"同一触发的候选池"，于是加了
+            #   `if clamp(start+d)==start: continue`（跳过无差异的）
+            # ⇒ 但 live2ddrag.lua L138-171 的循环语义是：
+            #     for each change 项: if table.contains(该项触发组, 当前事件名) then 写入
+            #   ⇒ **每一项 = 一个不同的触发组**，不是候选池
+            # ⇒ 跳过 = **漏生成该触发组的规格**
+            # ```
+            # ## 正确形态
+            # ```
+            # · clamp(start+d) != start ⇒ 断言「值变成 clamp(start+d)」
+            # · clamp(start+d) == start ⇒ 断言「值**保持不变**」（仍可 FAIL：
+            #   若产品错误地改了这个值，这条就红）
+            # ⇒ 只有**整行 change 为空**时才不生成
+            # ```
+            _s556_same = False
+            if op_kind == 'relative' and int(r.get('range_abs') or 0) == 1:
+                _rng0 = r.get('range') or [0, 0]
+                _sv0 = r.get('start_value')
+                if isinstance(_sv0, (int, float)) and isinstance(val, (int, float)):
+                    _base = clamp(float(_sv0), _rng0, True)
+                    _eff = clamp(float(_sv0) + float(val), _rng0, True)
+                    _s556_same = (abs(_eff - _base) < 1e-9)
             exp = clamp(float(val), r.get('range') or [0, 0], int(r.get('range_abs') or 0) == 1)
             if not param:
                 # 真源：`setTargetValue` 写给**本行自己的 parameterName**；为空 ⇒ 无处可写。
@@ -631,6 +708,8 @@ def build(model, verbose=True):
                 expect = {'param': param, 'op_kind': 'relative', 'delta': float(val),
                           'tolerance': 0.02, 'range': rng, 'range_abs': ra,
                           'formula': 'clamp(baseline + delta)',
+                          # S556 无差异的触发组 ⇒ 断言「值保持不变」（仍可 FAIL）
+                          'expect_same': bool(_s556_same),
                           'observe_after': '动作播完并回落待机之后'}
                 exp_for_conf = None       # 依赖基线 ⇒ 静态无法判断曲线能否产出
             else:

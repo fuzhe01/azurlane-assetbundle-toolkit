@@ -9308,3 +9308,231 @@ S533 我给 `_writeDefaults` 加诊断时写了：
   ⇒ 已修：pref 加 `model` 与 `trigger`
 ```
 
+## §545-§550. 🔴 规格模型归属错配 84 条（3.4%）—— 真根因是「真源与模板归属交叉」（2026-11-07）
+
+### 一、怎么发现的（从一次 FAIL 追到系统性缺陷）
+
+```
+跨模型抽样 30 条/类型 → 92% → 88.8%
+FAIL 里 costume_map 有 5 条，model 全部是 **ankeleiqi_3**：
+  B-CMAP-003/006/009/012/015
+  报「装扮表里没有 trigger=='touchdrag1/9/18/19/20' 的条目」
+
+逐层追查：
+① 查 costume_params.json：ankelejqi_3 有 **132 项**，且**含 touch_drag1**
+   ⇒ 表里有，为什么 eval 说没有？
+② 查 eval 读的是 `__stateTogglesInfo`（= STATE_TOGGLES），不是 costume 表
+   ⇒ ankelejqi_3 的 `state_sets` 条目数 = **0**
+③ 查 ship_l2d_map.json：ankelejqi_3 只有 **25 行，kind 全是 action**
+   ⇒ 那 5 个 touch_drag **根本不在 map 里**
+④ 查真源：row 19903222 是 `draw='TouchDrag1' param='touch_drag1'`
+   `action_trigger={'circle':True,'target':1,'type':2}` ⇒ **确实是 circle**
+⑤ 查该行的 `ship_skin_id` = **199041** ⇒ 模板 `painting='qiershazhi_2'`
+   ⇒ **这一行属于 qiershazhi_2，不是 ankelejqi_3！**
+```
+
+### 二、机械根因（`check_row_sharing.py` 实测）
+
+```
+row 19903222 的真源 `ship_skin_id` = **199041**（qiershazhi_2）
+但模板里**只有 ankelejqi_3（sid=199032）的 ship_l2d_id 含它**
+⇒ **真源与模板的归属交叉**
+⇒ 生成器只信模板 `ship_l2d_id` ⇒ 把该行写进 ankelejqi_3 的 spec
+⇒ eval 拿 ankelejqi_3 去查表 ⇒ 必然找不到 ⇒ FAIL（看起来像产品缺陷）
+
+全库统计：被引用 row 3920 个，其中 **129 个被 2+ 模型引用**
+⇒ 这类交叉是**系统性**的，不是个例
+```
+
+### 三、影响面（`audit_spec_model_attribution.py` 全量核对）
+
+```
+spec 总条数 2494 → 逐条对比 `spec.model` vs 真源 `row.ship_skin_id → painting`：
+  匹配    : 2410
+  **错配  : 84（3.4%）**
+  真源无此行: 0
+
+错配的「实际模型」分布：
+  lafei 31 / qiershazhi_2 24 / buleisite_2 23 / kewei_4 4 / bailong_3 2
+
+典型：
+  B-CMAP-003/006/009/012/015   spec='ankeleiqi_3'  实际='qiershazhi_2'
+  B-CIRCLE-ON/OFF-001..014     同上
+  B-ACTION-008..011            spec='aersasi_2'     实际='kewei_4'
+```
+
+### 四、修法（S550，一处 + 强制报出）
+
+```python
+# build() 里对 row_ids 按真源二次过滤
+_dropped = []
+if sid:
+    _keep = []
+    for _rid in row_ids:
+        _rsid = (raw.get(_rid) or {}).get('ship_skin_id')
+        if _rsid is None or str(_rsid) == str(sid):
+            _keep.append(_rid)
+        else:
+            _dropped.append((_rid, str(_rsid)))
+    if _dropped:
+        print('  [S550] %s: 过滤掉 %d 个归属交叉的行…' % (model, len(_dropped)))
+    row_ids = _keep
+```
+
+**⚠️ 必须报出被过滤数量** —— 静默丢弃无法察觉（这是本轮第 N 次「静默吞掉」教训）。
+
+### 五、验收（决定性）
+
+```
+单模型：ankeleiqi_3 从「25 action + 5 错配 costume_map」→ **只有 25 条 action_trigger**
+       （那 5 条错误的 costume_map **已消失**）
+
+全量重建：dump_spec_multi
+  built models : 137
+  env gaps     : 101
+  **build bugs : 0**
+  total specs  : **2410**（原 2494 − 84 = 2410 ✅ 数字自洽）
+  by type      : action_trigger 1577 / circle_toggle 486 / costume_map 243
+                 / state_set 80 / state_set_by_zone 22 / no_param_write 2
+
+全量归属核对：
+  spec 总条数: **2410**
+  匹配: **2410**   错配: **0**   ✅ **全部匹配**
+```
+
+### 六、⇒ 判据（已进技能，两条）
+
+```
+① **"规格说 X，产品没有" 必须先核对规格的模型归属**
+   本轮的 5 条 FAIL 看起来像"产品装扮表缺项"，
+   根因却是"spec 把别的模型的行挂错了模型名"
+   ⇒ 判据：任何"表里没有某条目"的 FAIL，先做
+     `spec.model vs 真源 row.ship_skin_id → painting` 的对照
+
+② **模板表与真源表可能归属交叉，不能只信一边**
+   `ship_skin_template.ship_l2d_id` 与 `ship_l2d.ship_skin_id` 不是同一套映射
+   ⇒ 全库 129 个 row 被 2+ 模型引用
+   ⇒ 生成 spec 时必须**二次过滤**，并**报出过滤数量**
+```
+
+## §573-§599. 🔴🔴 本轮最重要的两条方法论教训（比修好任何 bug 都值钱）（2026-11-08）
+
+### 一、§573 我的「非注释引用」统计方法有**严重缺陷**，导致误判「实现不存在」
+
+```
+❌ 我用的方法（逐行前缀过滤）：
+    s = l.strip()
+    if s.startswith('//') or s.startswith('*') or s.startswith('/*'): continue
+⇒ 两个致命缺陷：
+  ① `/* */` **块内**的纯文本注释行（不以 * 或 // 开头）被误判成"代码"
+  ② **代码块内**以 `*` 开头的行被误判成"注释"
+⇒ 必须跟踪**注释块状态**，不能只看行首
+
+✅ 修正后（`scan_code_layer_v2.py`，状态机剥离 /* */ 与 //）：
+   listener_data       代码层 **4 处**（L2737/2924/2925）  ← 我说 0 ❌
+   state_type          代码层 **1 处**                     ← 我说"4 处全是注释" ❌
+   _zoneStateFor       代码层 **2 处**（L2657/7625）        ← 我说"连定义都被注释" ❌
+   _truthStateFor      代码层 **9 处**                      ← 我说"19 处全是注释" ❌
+   _listenerApplyFor   代码层 **7 处**（定义 L2889 + 5 调用点） ← 我完全没提到 ❌
+   listenerChange      代码层 **0 处**                      ← 只有这一项说对了
+
+⇒ 我据此得出「listener_data.change 产品里完全未实现」，并**新写了一份重复实现**
+⇒ 若没被审核拦住，会造成：① 双写（同一行写两次）② 只支持通道 1（丢 2/3）
+```
+
+### 二、§574-§584 顺着「有调用点」往下验，发现原实现的**三处真缺陷**
+
+```
+审核纠正「原实现存在」后，我没停在"存在"，而是验了调用链末端：
+
+缺陷 1（S583）：`execL` 被当函数调用 ⇒ TypeError
+  L2894 `const execL=(window.__l2ParamExecRef && window.__l2ParamExecRef())||null;`
+  L8627 `window.__l2ParamExecRef=()=>paramExec;`    ← 返回**对象**
+  L2957 `execL(tgt, v, prio)`                      ← 当**函数**调用
+  ⇒ 插桩证据（__l2LADbgArr）：
+      "match param=dxbz4 hit=touchdrag3 val=1"        ← 匹配完全正确
+      "put-fail:TypeError: execL is not a function"   ← 写入时炸
+      "done n=0"
+  ⇒ 被 `catch(e){}` 静默吞掉 ⇒ n 恒 0 ⇒ **"命中但写不进"**
+
+缺陷 2（S584）：`mode===1` 的基准取错量
+  原：`cur = coreL.getParameterValueByIndex(tgt)`   ← **渲染值**（含曲线叠加）
+  真源（live2ddrag.lua:147-148）：
+      `if slot16 == uv0 then slot20 = slot0.parameterTargetValue + slot18 end`
+  ⇒ 基准是 **parameterTargetValue**（目标值）
+  ⇒ 实测 put dxbz4=**0**（期望 1）
+
+缺陷 3（S586 定位）：通道 1 被 `if(idleSet.has(g))` 包住
+  ⇒ `touch_drag3` 等**非待机组**永远收不到 PLAY 事件
+  ⇒ 而真源注释自己写「ON_ACTION_PLAY = 1 ← 动作播放 ★ **每次 play 都发**」
+```
+
+### 三、🔴🔴 §585-§599 最重要的一条：**修好这三个缺陷，反而让 WF-16 三步变红**
+
+```
+【v10（HEAD，change 路径因 execL 缺陷从未写入）】
+  touch_idle11 → ButtHeart1 由**曲线** 0→12 平滑渐升
+  +3s opacity=**1** ⇒ 心形可见
+  ⇒ **WF-16 19 步全绿**
+
+【v13（修好 execL + mode===1 基准 + 通道1位置）】
+  touch_idle11 → change 的 mode=2 绝对写把值**立即置 12**
+  随后回落到 3.81 ⇒ opacity 恒 **0** ⇒ 心形**看不见**
+  ⇒ **第 4/9/15 步红**
+
+⇒ **原实现的 execL 缺陷意外地保护了曲线！**
+```
+
+**架构级根因（这是最深的一层）：**
+```
+真源（live2ddrag.lua:820-830）：
+    setTargetValue(12)              ← 写**目标值**
+    每帧：parameterValue 平滑追踪 target
+    ⇒ **目标值与渲染值分离** ⇒ 写入后渲染值自己渐近
+
+产品 paramExec：
+    put(pid, v, prio) ⇒ cells[pid]={val:v}
+    commit(core) ⇒ `setParameterValue(pid, v)`   ← **每帧覆盖渲染值**
+    ⇒ **没有"目标/渲染"两层**
+    ⇒ change 写入 = 每帧抹掉曲线渐显
+```
+
+**⇒ 结论：`execL` 缺陷不是根因，`paramExec` 缺平滑层才是根因。
+   `execL` 只是「让这个缺口显形」。**
+
+### 四、处置（S599）
+
+```
+git checkout HEAD -- gallery_src/index.html      ⇒ 完全回退到 v10
+⇒ change 路径回到「因缺陷而不写入」状态 ⇒ 曲线正常工作
+
+只保留**不触及曲线交互**的诊断脚本：
+  scan_code_layer_v2.py / diag_origin_impl.py / verify_origin_delayed.py /
+  who_writes.py / diag_smooth_gap.py / measure_buttheart.py 等
+
+未提交的 S583/S584/S586/S588/S597 全部丢弃（它们的结论已记进本文档）
+```
+
+### 五、⇒ 判据（已进技能，四条，全部来自本轮真实事故）
+
+```
+① **统计"代码层引用"必须跟踪注释块状态，不能只看行首前缀**
+   （块内纯文本注释会被误判成代码；代码内 `*` 开头会被误判成注释）
+   ⇒ 一个错误的计数会导致错误的重大改动（我据此新写了重复实现）
+
+② **"有调用点" ≠ "功能生效"**
+   必须验调用链**末端**是否真的产生可观测副作用
+   （`_listenerApplyFor` 有 5 个调用点，但 `execL(...)` 每次抛 TypeError 被吞）
+
+③ **修缺陷前先问：这个缺陷是否正在"意外地保护"别的正确行为**
+   本轮实例：`execL` 抛错 ⇒ change 不写入 ⇒ 曲线正常 ⇒ 19 步绿
+   修好 execL ⇒ change 写入 ⇒ 与曲线冲突 ⇒ 9/15 红
+   ⇒ 判据：修一个缺陷后**必须跑全量回归**，红项要反问"是不是缺陷在保护它"
+
+④ **"目标值 vs 渲染值"是两套语义，不能混用**
+   真源 `setTargetValue` 写目标、`parameterValue` 平滑追踪；
+   产品 `paramExec` 只有"每帧覆盖渲染值"一层
+   ⇒ 任何"写目标后让平滑接管"的真源行为，在当前架构下**都会抹掉曲线**
+   ⇒ 补平滑层是**独立架构任务**（会触及所有参数写入路径）
+```
+

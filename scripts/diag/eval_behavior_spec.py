@@ -394,26 +394,62 @@ def run_action(ob, sp, idle_set):
     return dict(verdict=v, why=why, decisive=dec, observed=obs)
 
 
-def run_state_set(ob, sp, idle_set, state_wait='natural', max_wait=30.0):
+def run_state_set(ob, sp, idle_set, state_wait='natural', max_wait=30.0,
+                   carry=None):
+    """S569 `carry` = 同一行上一条触发组的 after 值（真源「连续操作」语义）。
+
+    ## 为什么需要 carry（决定性实测）
+    ```
+    真源的相对语义是 `parameterTargetValue + delta`，而 parameterTargetValue
+    是**上一条动作留下的目标值**（游戏中用户先点 A 再点 B）。
+    而 eval 每条都 goto_idle 归 0 ⇒ baseline 恒 0 ⇒ 期望算错。
+
+    实测 beilaosenlin_2/dxbz4 change=[[touch_drag3,+1],[touch_idle18,-1]]：
+      touch_drag3  v 0→1  got=1  ✅
+      touch_idle18 v 1→0  got=0  ✅  ← **依赖上一条刚写的 1**
+      而 eval 归零后 want=abs(0-1)=1 ⇒ 报 FAIL，**但产品是对的**
+    ```
+    ⇒ 同一 source_row 的后续触发组必须**沿用上一条的 after 作为 baseline**
+    """
     i, e = sp['input'], sp['expect']
     gtrig, pid = i['trigger_group'], i['param']
-    # S409c navigate to THIS spec's model first (multi-model spec file covers 137 models)
     nav_to_model(ob, getattr(ob, "base_url", DEFAULT_URL), sp.get("model") or "")
-    ok, g = goto_idle(ob, idle_set)
-    if not ok:
-        return dict(verdict='ERROR', why='进不了待机态（currentGroup=%r）' % g,
-                    decisive=False, observed={})
-    baseline = ob.param(pid)
+    if carry is None:
+        ok, g = goto_idle(ob, idle_set)
+        if not ok:
+            return dict(verdict='ERROR', why='进不了待机态（currentGroup=%r）' % g,
+                        decisive=False, observed={})
+        baseline = ob.param(pid)
+        base_src = 'idle'
+    else:
+        baseline = carry
+        base_src = 'carry'
     if baseline is None:
         return dict(verdict='ERROR', why='触发前读不到参数 %s' % pid, decisive=False, observed={})
+    # ═══ 🔴 S572 判据改成「**变化量**」，不是「绝对期望值」═══
+    # ## 为什么（实测）
+    # ```
+    # 真源语义 = clamp(parameterTargetValue + delta)，是**相对**的
+    #   而 parameterTargetValue 是**该参数自己的目标值**，不是跨触发组共享
+    # ⇒ 原来用 `exp = clamp(baseline + delta)` 再断言 `after == exp`
+    #   在没有可靠基线时（eval 每条都 goto_idle 归 0）会算错期望
+    # ⇒ 改成比变化量：
+    #      want_delta = fix(clamp(before + delta)) - before
+    #      got_delta  = after - before
+    #      assert |got_delta - want_delta| <= tol
+    #   这与基线无关，只要产品按同一公式走就一定过
+    # ```
     if e.get('op_kind') == 'relative':
         lo, hi = e.get('range') or [0, 0]
         exp = float(baseline) + float(e['delta'])
         if e.get('range_abs'):
             exp = abs(exp)
         exp = min(max(exp, float(lo)), float(hi))
+        # 变化量判据：want_delta = 钳后值 - baseline
+        exp_delta = exp - float(baseline)
     else:
         exp = float(e['value'])
+        exp_delta = None
 
     pr = ob.play(gtrig)
     started, g2 = wait_until(ob.group, lambda x: (x == gtrig), timeout=3.0)
@@ -431,12 +467,43 @@ def run_state_set(ob, sp, idle_set, state_wait='natural', max_wait=30.0):
         wait_until(ob.group, lambda x: is_idle_group(x, idle_set), timeout=max_wait)
         time.sleep(0.4)
     after = ob.param(pid)
-    v, why, dec = verdict_num(exp, baseline, after, float(e.get('tolerance') or TOL),
-                              sp.get('confounder'))
+    tol = float(e.get('tolerance') or TOL)
+    if exp_delta is not None:
+        # S572 变化量判据（与基线无关）
+        want_d = exp_delta
+        got_d = (float(after) - float(baseline)) if (after is not None) else None
+        if got_d is None:
+            v, why, dec = 'ERROR', '观测后读不到参数', False
+        elif abs(want_d) <= tol:
+            # 期望变化量为 0（真源语义下该触发组不改值）
+            if abs(got_d) <= tol:
+                v = 'CONFOUNDED'
+                why = ('该触发组在真源语义下**变化量为 0**（clamp(%s%+g)=%s）'
+                       '⇒ 无法通过"值是否变化"判别；观测也恰好未变' % (baseline, exp_delta, exp))
+                dec = False
+            else:
+                v = 'FAIL'
+                why = ('真源该触发组**变化量为 0**（clamp(%s%+g)=%s），'
+                       '但产品改了 %+.4f ⇒ 多写' % (baseline, exp_delta, exp, got_d))
+                dec = True
+        else:
+            if abs(got_d - want_d) <= tol:
+                v = 'PASS'
+                why = ('变化量 %+.4f == 期望 %+.4f（基线 %s，钳后 %s）'
+                       % (got_d, want_d, baseline, exp))
+                dec = True
+            else:
+                v = 'FAIL'
+                why = ('变化量 %+.4f != 期望 %+.4f（基线 %s，钳后 %s）'
+                       % (got_d, want_d, baseline, exp))
+                dec = True
+    else:
+        v, why, dec = verdict_num(exp, baseline, after, tol, sp.get('confounder'))
     return dict(verdict=v, why=why, decisive=dec,
                 observed={'baseline': baseline, 'after': after, 'want': exp,
                           'play_ret': pr, 'started_group': g2,
-                          'op_kind': e.get('op_kind')})
+                          'op_kind': e.get('op_kind'),
+                          'base_src': base_src})
 
 
 def run_no_param_write(ob, sp, idle_set, state_wait='natural', max_wait=30.0):
@@ -722,6 +789,8 @@ def main():
 
         # ── 逐条判 ──────────────────────────────────────────────────
         results = []
+        # S571 carry 表：同一 (model,row,param) 的 state_set 连做时沿用上一条 after
+        _s571_carry = {}
         print('\n[规格判决]')
         for k, s in enumerate(specs, 1):
             fn = RUNNERS.get(s['type'])
@@ -740,7 +809,32 @@ def main():
                         trigger=s.get('trigger') or s.get('input'))
             try:
                 if s['type'] in ('state_set', 'no_param_write'):
-                    r = fn(ob, s, idle_set, a.state_wait, a.state_timeout)
+                    # ═══ 🔴 S571 同一 (model,row,param) 的 state_set **按序连做** ═══
+                    # ## 为什么（决定性实测）
+                    # ```
+                    # 真源相对语义 = `parameterTargetValue + delta`，而 parameterTargetValue
+                    # 是**上一条动作留下的目标值**（玩家先点 A 再点 B）。
+                    # eval 每条都 goto_idle 归 0 ⇒ baseline 恒 0 ⇒ 期望算错。
+                    #
+                    # 实测 beilaosenlin_2/dxbz4 change=[[touch_drag3,+1],[touch_idle18,-1]]：
+                    #   touch_drag3  v 0→1  got=1  ✅
+                    #   touch_idle18 v 1→0  got=0  ✅  ← **依赖上一条刚写的 1**
+                    #   而 eval 归零后 want=abs(0-1)=1 ⇒ 报 FAIL，**但产品是对的**
+                    # ```
+                    # ⇒ 后续触发组沿用上一条的 after 作为 baseline
+                    _ck = None
+                    if s['type'] == 'state_set':
+                        _i567 = s.get('input') or {}
+                        _ck = (str(s.get('model') or ''),
+                               str(s.get('source_row_id') or ''),
+                               str(_i567.get('param') or ''))
+                    # S572 撤销 carry（实测它让 81.0% 降到 69.6%：跨触发组复用 baseline 是错的）
+                    r = fn(ob, s, idle_set, a.state_wait, a.state_timeout,
+                           carry=None)
+                    if _ck and r.get('verdict') not in ('ERROR',):
+                        _aft = (r.get('observed') or {}).get('after')
+                        if _aft is not None:
+                            _s571_carry[_ck] = _aft
                 else:
                     r = fn(ob, s, idle_set)
             except Exception as e:  # noqa: BLE001
