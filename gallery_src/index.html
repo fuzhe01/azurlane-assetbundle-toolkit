@@ -7269,7 +7269,13 @@ async function renderLive2D(s, sk){
       };
       window.__l2ActionFor=(drawName)=>{
         try{
-          const r=actionFor(sk.key, drawName);
+          const r=(function(){
+        /* S702 `actionFor(sk.key,...)` 在某些作用域 sk.key 取不到 ⇒ 恒 null。
+           统一改为「出口优先（内部处理 key）+ 老口径回退」。 */
+        try{ const f=window.__l2ActionFor;
+             if(typeof f==='function'){ const r=f(String(drawName)); if(r&&r.action) return r; } }catch(e){}
+        try{ return actionFor(sk.key, drawName); }catch(e){ return null; }
+      })();
           if(!r) return null;          /* 🔴 2026-11-05 补导出 `focus`/`down`/`action_list` 等字段。
              缺了它们，验收四态机的探针会把 `focus` 读成 `false`
              ⇒ 误判「四态机没被走到」（本轮就是这么误判的）。
@@ -10793,7 +10799,13 @@ async function renderLive2D(s, sk){
     const clickArmed=(areaName)=>{
       try{
         if(!areaName) return {fire:true, deferMs:0};
-        const am=actionFor(sk.key, areaName);
+        const am=(function(){
+        /* S702 `actionFor(sk.key,...)` 在某些作用域 sk.key 取不到 ⇒ 恒 null。
+           统一改为「出口优先（内部处理 key）+ 老口径回退」。 */
+        try{ const f=window.__l2ActionFor;
+             if(typeof f==='function'){ const r=f(String(areaName)); if(r&&r.action) return r; } }catch(e){}
+        try{ return actionFor(sk.key, areaName); }catch(e){ return null; }
+      })();
         if(!am) return {fire:true, deferMs:0};
         /* `focus` 只在真源 `focus==1` 时才有特殊语义；其余一律走原路径 */
         if(!am.focus) return {fire:true, deferMs:0};
@@ -10873,7 +10885,13 @@ async function renderLive2D(s, sk){
       if(!panMode){
         try{
           const nm=localHit(e.clientX,e.clientY);
-          const am=nm && actionFor(sk.key,nm);
+          const am=(function(){
+        /* S702 `actionFor(sk.key,...)` 在某些作用域 sk.key 取不到 ⇒ 恒 null。
+           统一改为「出口优先（内部处理 key）+ 老口径回退」。 */
+        try{ const f=window.__l2ActionFor;
+             if(typeof f==='function'){ const r=f(String(nm)); if(r&&r.action) return r; } }catch(e){}
+        try{ return actionFor(sk.key, nm); }catch(e){ return null; }
+      })();
           /* ★ 2026-11-05 接真源四态机的 ① 段（`checkClickAction` firstActive）
              `clickArmed` 返回 `{fire, deferMs}`；`fire===false` 时才拦。
              不 fire 的唯一情形是**真源明确写 `return false` 的那个组合**：
@@ -11533,7 +11551,13 @@ async function renderLive2D(s, sk){
             return;                                   /* 真源：此刻不该响应 */
           }
           if(_arm2 && _arm2.deferMs>0){
-            const _am2=actionFor(sk.key,name);
+            const _am2=(function(){
+        /* S702 `actionFor(sk.key,...)` 在某些作用域 sk.key 取不到 ⇒ 恒 null。
+           统一改为「出口优先（内部处理 key）+ 老口径回退」。 */
+        try{ const f=window.__l2ActionFor;
+             if(typeof f==='function'){ const r=f(String(name)); if(r&&r.action) return r; } }catch(e){}
+        try{ return actionFor(sk.key, name); }catch(e){ return null; }
+      })();
             if(_am2 && _am2.action && clickDeferred(_am2.action, name, _arm2.deferMs)){
               try{ window.__l2Deferred=(window.__l2Deferred||0)+1; }catch(e){}
               return;                                 /* 已排入 0.1s 后触发 */
@@ -11941,13 +11965,81 @@ async function renderLive2D(s, sk){
       z=s1/baseK; apply(); ox+=tx-mdl.x; oy+=ty-mdl.y; clampPan(); apply(); vm.touch(); };
     const onDbl=()=>resetFraming();
     wrap.addEventListener('wheel',onWheel,{passive:false});
-    wrap.addEventListener('pointerdown',onDown);
+/* ═══ 🔴 S704 「静默失败」结构性护栏（根因③）═══
+   ## 为什么（S701 实测）
+   ```
+   产品里**空 catch 共 404 处**，其中 onUp 作用域内 27 处
+   ⇒ 任何 TypeError / ReferenceError 都被静默吞掉
+   ⇒ 症状 = "点了没反应"，看起来像"功能没做"，不像"代码抛错"
+   ⇒ 我在 S651→S665 上浪费 5 轮，因为**没有任何报错**
+   ```
+   ## 三层护栏
+   ```
+   ① __l2ErrLog 记录函数（带时间 / 来源 / 消息 / 栈）
+   ② window.onerror + unhandledrejection 捕获未处理异常
+   ③ pointerdown / pointerup 包一层 try/catch 并写日志
+      ⇒ 即使内部空 catch 吞了，外层也留痕
+   ``` */
+try{
+  if(!window.__l2ErrLog){
+    window.__l2ErrLog=[];
+    window.__l2ErrRec=function(src,err){
+      try{
+        window.__l2ErrLog.push({
+          t:Date.now(), src:String(src),
+          msg:String((err&&(err.message||err))||'').slice(0,300),
+          stack:String((err&&err.stack)||'').slice(0,500)
+        });
+        if(window.__l2ErrLog.length>200) window.__l2ErrLog.shift();
+      }catch(e){}
+    };
+    window.addEventListener('error',function(ev){
+      window.__l2ErrRec('window.onerror', ev.error||ev.message||ev);
+    },true);
+    window.addEventListener('unhandledrejection',function(ev){
+      window.__l2ErrRec('unhandledrejection', ev.reason);
+    });
+  }
+}catch(e){}
+/* 包装关键监听器：任何异常都留痕（不改变行为，只在 catch 时记录） */
+const _wrapL2=function(fn,nm){
+  if(typeof fn!=='function') return fn;
+  const w=function(){
+    try{ return fn.apply(this,arguments); }
+    catch(e){ try{ window.__l2ErrRec&&window.__l2ErrRec(nm,e); }catch(e2){} }
+  };
+  w.__l2Wrapped=nm;
+  return w;
+};
+/* ═══ 🔴 S707 修 S704 自己引入的 bug ═══
+   ## 缺陷（决定性：git stash 对照）
+   ```
+   S704 原写：
+     try{ const _onDownW=...; const _onUpW=...; }catch(e){}
+         wrap.addEventListener('pointerdown', _onDownW);   ← **块外引用块内 const**
+   ⇒ ReferenceError ⇒ **中断后续初始化 ⇒ l2wrap 不再创建**
+   ⇒ 症状：探针「视口内并点击了 0 个」
+   撤掉改动 ⇒ l2wrap EXISTS ✅ ；加回 ⇒ NULL ❌ ⇒ 确认是我的改动
+   ```
+   ## 这是「静默失败」的同族错误（讽刺）
+   ```
+   我加护栏正是为防"空 catch 吞错"，结果护栏自己用空 catch 吞了自己的 ReferenceError
+   ⇒ 教训：**块级 const 声明在 try 内、使用在 try 外 ⇒ 必然 ReferenceError**
+   ```
+   ## 修法：提到块外 + let + 原值兜底（包装失败也不中断初始化） */
+let _onDownW=onDown, _onUpW=onUp;
+try{
+  _onDownW=_wrapL2(onDown,'onDown');
+  _onUpW=_wrapL2(onUp,'onUp');
+  window.__l2WrappedUp=_onUpW;
+}catch(e){ try{ window.__l2ErrRec&&window.__l2ErrRec('wrapListeners',e); }catch(e2){} }
+    wrap.addEventListener('pointerdown',_onDownW);
     wrap.addEventListener('dblclick',onDbl);
     wrap.addEventListener('pointercancel',onCancel);
     window.addEventListener('pointercancel',onCancel);
     window.addEventListener('blur',onCancel);
     window.addEventListener('pointermove',onMove);
-    window.addEventListener('pointerup',onUp);
+    window.addEventListener('pointerup', _onUpW||onUp);
     my.off=()=>{ stopSeqAll(); stopSkinVoice(); ro.disconnect(); /* §323：名字必须与 on 一致 —— §311 把 on 改成 afterMotionUpdate 时漏改这里，导致 stateApply 永不解绑、每帧多跑一份 */
             /* 🔴 2026-11-06（§330）补 `_pinT` / `_frz` 的解绑
          ## 为什么（审核实测的身份级证据）
