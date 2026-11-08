@@ -10659,3 +10659,73 @@ headless 帧率固定（~3.5Hz）⇒ 无法真改帧率跑两次
    我假设 change 是 `{param:...}`，实际是 `[[op,[names],val],...]`
    ⇒ 判据：解析任何真源结构前，**先 dump 一行原文**（我 S738 才做）
 ```
+
+## S745-S752. 🔴 服务器崩溃才是 WF-16 中断的真根因（非单线程）2026-11-08
+
+### 一、审核判「单线程是假红制造者」—— 我实测否定，并找到真根因
+
+```
+S745 实测服务器并发能力：
+  大文件(38.5MB motion_curve_sets.json) 0.11s  +  小文件 0.0s
+  并发总耗时 = 0.11s = **max**(而非 sum)
+  ⇒ **已是多线程**（Python 3.15 的 `-m http.server` 默认 ThreadingHTTPServer）
+  ⇒ 改 ThreadingHTTPServer **无效**
+
+S749 从服务器日志找到真根因：
+  ConnectionResetError: [WinError 10054] 远程主机强迫关闭了一个现有的连接
+    File "http/server.py", line 976, in copyfile
+      shutil.copyfileobj(source, outputfile)
+    File "socketserver.py", line 842, in write
+      self._sock.sendall(b)
+  ⇒ **Chrome 传大文件时断连 ⇒ 裸 http.server 未捕获 ⇒ 进程退出**
+  ⇒ 后续步骤全部 chrome-error ⇒ 这是三次中断的直接成因
+```
+
+而项目自己的 `_gallery_server.py` **早有这个处理**（L171-188：`handle_error`
+忽略 `ConnectionResetError`/`ConnectionAbortedError`）⇒ 问题在于 8778 跑的
+是**裸** `python -m http.server`。
+
+### 二、修复链（四步，每步都有实测依据）
+
+```
+① S749 写 scripts/diag/serve_robust.py（复用项目 handle_error 语义）
+     · daemon_threads / allow_reuse_address
+     · 忽略 ConnectionReset/Aborted/BrokenPipe（其余照报）
+     · log_message 静默（19 步日志会撑爆）
+② 但 Start-Process 启的服务器跑 WF-16 时"又退出"且 stderr 空
+   ⇒ **被父进程生命周期带走**（PowerShell 退出 ⇒ 附着子进程被终止）
+③ S750 改为 **wf16_regression.py 在本进程内 Popen 拉起**（同生命周期）
+④ 位置必须**最靠前**（在 server_precheck 之前）
+   我插错两次：一次插进 server_precheck 的 for 循环内（缩进错）
+   一次插在预检之后（预检先 SystemExit）
+   修的过程还误删了 server_precheck 的 `t0 = time.time()`（NameError）
+```
+
+### 三、🔴 WF-16 稳定性实测：**1/3 全绿**（审核判据要求连续 3 次）
+
+```
+第1次（s752）: **18 步完整跑完，失败 0 ⇒ 全绿，rc=0** ✅
+  通过: 1,2,3,**4 交互五项**,6,7,8,**9 像素级**,10,11,12,13,14,**15 心形**,16,17,18,19
+  环境跳过: 1（参考库零覆盖）；六件套全部通过
+
+第2次（run2）: 18 步完整跑完，**失败 1 ⇒ 第 4 步交互五项** ❌
+第3次（run3）: **7 步就中断** ❌
+
+⇒ **1/3 全绿 ⇒ 稳定性未达成**
+⇒ 第 2 次的失败正是第 4 步（headClick）⇒ **它仍间歇**
+⇒ 如实报出，不重犯"用单次样本宣称全绿"的错（审核上轮已批评过一次）
+```
+
+### 四、⇒ 判据（三条）
+
+```
+① **"改成 X 就好"类建议必须先实测 X 是否是当前瓶颈**
+   审核假设单线程 ⇒ 实测 0.11s = max ⇒ 已是多线程 ⇒ 改它无效
+
+② **"服务器莫名退出且 stderr 空"先查请求处理异常**，不是先怀疑资源或单线程
+   日志里的 `ConnectionResetError 10054` + `sendall` 直接指向它
+
+③ **本地服务器必须与测试同生命周期**
+   `Start-Process` 启的进程会随父进程退出被带走（stderr 空是特征）
+   ⇒ 让**被测框架自己 Popen 拉起依赖服务**，并 atexit 关闭
+```

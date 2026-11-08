@@ -198,9 +198,89 @@ def server_precheck(port=8777):
         print(f'docroot 核对: index.json 与本项目盘上逐字节相同（{len(want)}B）')
 
 
+def _ensure_server(port):
+    """S750 确保 8778 有服务器；没有就**在本进程内**拉起 serve_robust.py。
+
+    ## 为什么必须本进程内（S749 实测）
+    ```
+    Start-Process 启动的服务器 ⇒ 跑 WF-16 时"又退出"且 stderr 空
+    ⇒ 被父进程生命周期带走（PowerShell 退出 ⇒ 附着子进程被终止）
+    ⇒ 改为本进程 Popen（同生命周期）⇒ 不会被带走
+    ```
+    返回 (proc_or_None, url_ok)
+    """
+    import socket as _sock
+    import time as _t
+    import urllib.request as _url
+
+    def _alive():
+        try:
+            with _sock.create_connection(('127.0.0.1', port), timeout=2):
+                pass
+            _url.urlopen('http://127.0.0.1:%d/gallery_v2/index.html' % port,
+                         timeout=5).read(64)
+            return True
+        except Exception:
+            return False
+
+    if _alive():
+        return None, True
+
+    here = os.path.dirname(os.path.abspath(__file__))
+    proc = subprocess.Popen(
+        [sys.executable, os.path.join(here, 'serve_robust.py'), str(port)],
+        cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for _ in range(40):
+        _t.sleep(0.4)
+        if _alive():
+            print('[S750] 已在 8778 拉起健壮服务器（本进程子进程 PID=%d）'
+                  % proc.pid, flush=True)
+            import atexit
+            atexit.register(lambda: (proc.terminate()
+                                     if proc.poll() is None else None))
+            return proc, True
+    return proc, False
+
+
+def _reap_stale_chrome():
+    """S746 清掉所有 .diag 下的残留 Chrome（不同 profile 也要清，否则内存累积）。
+
+    背景（S745 实测）：服务器已是多线程 ⇒ 中断根因是**可用内存仅约 2.7GB**
+    而 19 步各用不同 profile ⇒ 旧实例不被互相清理 ⇒ 累积到第 9 步就崩。
+    """
+    try:
+        _ps = (
+            "Get-CimInstance Win32_Process -Filter \"Name='chrome.exe'\" | "
+            "Where-Object { $_.CommandLine -match 'diag' } | "
+            "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
+        )
+        subprocess.run(["powershell", "-NoProfile", "-Command", _ps],
+                       capture_output=True, timeout=60,
+                       creationflags=0x08000000)
+    except Exception:
+        pass
+
+
 def main():
+    # ═══ 🔴 S750 确保服务器活着（**必须在任何服务器检查之前**）═══
+    # 依据（S749）：Start-Process 启的服务器跑 WF-16 时"又退出"且 stderr 空
+    #   ⇒ 被父进程生命周期带走 ⇒ 改本进程 Popen（同生命周期）
+    # ⚠️ 位置必须最靠前：原先插在 check_server 之后 ⇒ 检查先失败并 SystemExit
+    try:
+        import argparse as _ap
+        _port_guess = 8778
+        for _i, _s in enumerate(sys.argv):
+            if _s == '--port' and _i + 1 < len(sys.argv):
+                _port_guess = int(sys.argv[_i + 1])
+        _srv_proc, _srv_ok = _ensure_server(_port_guess)
+        if not _srv_ok:
+            print('[S750] ⚠️ 服务器未能就绪', flush=True)
+    except Exception as _e:
+        print('[S750] 服务器确保失败: %s' % str(_e)[:80], flush=True)
+
     ap = argparse.ArgumentParser()
     ap.add_argument('--skip', default='', help='逗号分隔的标签关键字，如 hit_verify')
+    ap.add_argument('--only', default='', help='S747 只跑匹配该关键字的步骤（分段跑用，低内存环境）')
     ap.add_argument('--full-ref', action='store_true',
                     help='第 1 件改成 --all 全量比对（只改前端视觉时不必，动过 motion 数据才要）')
     ap.add_argument('--precheck-only', action='store_true',
@@ -209,6 +289,7 @@ def main():
                     help='画廊服务器端口（本项目 8778；默认读 GALLERY_PORT，再退 8777）')
     a = ap.parse_args()
     skips = [s.strip() for s in a.skip.split(',') if s.strip()]
+    _only = [s.strip() for s in getattr(a, 'only', '').split(',') if s.strip()]
 
     # 预检端口与探针 URL 必须同一台服务器，否则「预检连 A、探针连 B」会假绿
     url = os.environ.get('GALLERY_URL') or f'http://127.0.0.1:{a.port}/gallery_v2/index.html'
@@ -232,7 +313,23 @@ def main():
         if any(s in ' '.join(args) for s in skips) and skippable:
             print(f'\n#### {label} —— 按 --skip 跳过', flush=True)
             continue
+        # S747 分段跑：--only 只跑匹配的步骤（低内存环境下避免一次跑 19 步）
+        # S747 精确匹配：label.startswith(o)（避免 '1' 误匹配 '14'）
+        if _only and not any(label.startswith(o) or o in ' '.join(args)
+                             for o in _only):
+            print(f'\n#### {label} —— 不在 --only 范围，跳过', flush=True)
+            continue
         script = os.path.join(HERE, args[0])
+        # ═══ 🔴 S746 步骤间清理残留 Chrome（低内存环境的关键）═══
+        # ## 根因（S745 实测）
+        # ```
+        # 服务器**已是多线程**（并发 0.11s = max 而非 sum）⇒ "改 ThreadingHTTPServer"无效
+        # 真正瓶颈：**可用内存仅约 2.7 GB**（宿主 DSH 3.5GB + Defender 466MB + 用户程序）
+        # 而 19 步**各用不同 Chrome profile** ⇒ 旧实例不被互相清理 ⇒ **内存累积**
+        # ⇒ 第 1-2 步 chrome-error / 第 9 步中断
+        # ```
+        # ## 处置：每步前清掉所有 .diag 残留（profile 不同也一起清）
+        _reap_stale_chrome()
         print(f'\n#### {label}  {time.strftime("%H:%M:%S")}', flush=True)
         env = dict(os.environ, PYTHONIOENCODING='utf-8',
                    GALLERY_URL=url, GALLERY_BASE=base,
