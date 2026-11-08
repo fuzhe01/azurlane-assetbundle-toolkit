@@ -77,7 +77,40 @@ def residual_chrome():
 
 
 def purge_residual(timeout=12.0):
-    """清掉 .diag profile 的残留 Chrome，等到归零。"""
+    """清掉 .diag profile 的残留 Chrome，等到归零。
+
+    ## ═══ 🔴 S766 `AL_NO_PURGE=1` 逃生开关（清理只留一个权威来源）═══
+    ```
+    真凶（S766 确认，审核逐行读源码定位）：
+      L176-179 是**无条件**路径：
+        if time.time() - t0 > timeout:
+            purge_residual()        ← 不看是谁在跑，直接按 `[.]diag` 全杀
+      而本函数的匹配 `CommandLine -match '[.]diag'`
+        ⇒ **命中所有 .diag profile 的 Chrome**，包括**正在跑的那一步**
+
+    触发链条：
+      wf16 第 4 步 → interact_verify → ensure_single → wait_chrome_free
+      → 前序 3 步残留累积 ⇒ .diag Chrome > 24
+      → 等 25 秒不降 ⇒ **超时无条件 purge**
+      → 把正在跑的 Chrome 也杀掉 ⇒ Stop-Process = TerminateProcess
+      ⇒ **退出码 -1** ✅
+    ```
+    ## 为什么"单独跑 rc=0"
+    ```
+    单独跑时 .dia Chrome < 24 ⇒ 不进 purge 分支 ⇒ 正常
+    串联时前序残留累积 ⇒ 触发 ⇒ 杀掉自己
+    ```
+    ## 判据
+    ```
+    清理动作只能有**一个权威来源**：
+      · 单独跑探针：probe_guard 的 purge 是唯一清理者 ⇒ 保持生效
+      · wf16 串跑：wf16 自己每步前有 `_reap_stale_chrome()` ⇒ **必须关掉 purge**
+        （两层叠加 = 互杀）
+    ```
+    """
+    if os.environ.get('AL_NO_PURGE') == '1':
+        # 逃生：不动任何进程（由调用方自己的清理层负责）
+        return True
     kill = ("$ErrorActionPreference='SilentlyContinue';"
             "Get-CimInstance Win32_Process -Filter \"Name='msedge.exe' or Name='chrome.exe'\""
             " | Where-Object { $_.CommandLine -match '\\.diag' }"

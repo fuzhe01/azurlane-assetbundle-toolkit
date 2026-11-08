@@ -345,8 +345,21 @@ def main():
         # ## 处置：每步前清掉所有 .diag 残留（profile 不同也一起清）
         _reap_stale_chrome()
         print(f'\n#### {label}  {time.strftime("%H:%M:%S")}', flush=True)
+        # ═══ 🔴 S766 串跑时禁用 probe_guard 的 purge（清理只留一个权威来源）═══
+        # ## 真凶（S766 确认）
+        # ```
+        # probe_guard.py L176-179 是**无条件**路径：
+        #   if time.time() - t0 > timeout: purge_residual()
+        # 而 purge 按 `CommandLine -match '\.diag'` 匹配
+        # ⇒ **命中所有 .diag Chrome，包括正在跑的那一步**
+        # 触发：wf16 第 4 步 → 前序残留累积 > 24 → 等 25s 不降 → 无条件 purge
+        #      → 杀掉正在跑的 Chrome ⇒ Stop-Process = TerminateProcess ⇒ **rc=-1**
+        # ```
+        # ## 修法：wf16 自己已有 `_reap_stale_chrome()`（每步前清）
+        # ⇒ 两层清理叠加 = 互杀 ⇒ 串跑时**关掉 probe_guard 那一层**
         env = dict(os.environ, PYTHONIOENCODING='utf-8',
                    GALLERY_URL=url, GALLERY_BASE=base,
+                   AL_NO_PURGE='1',
                    INTV_URL=os.environ.get('INTV_URL') or url)
         if args[0] == 'l2d_ref_diff.py':
             # 参考库换源：在线 static.l2d.su 对本项目**整站零覆盖**（根站 403、连试 10 个模型名

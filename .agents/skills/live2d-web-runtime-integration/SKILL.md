@@ -1,7 +1,7 @@
 ---
 name: live2d-web-runtime-integration
 description: 在网页里集成 Live2D Cubism Web 运行时做模型渲染与动作播放（pixi 6.5.2 + live2dcubismcore 5.1.0 + pixi-live2d-display 0.4.0 组合），覆盖 model3.json 加载、动作触发（startMotion 传参陷阱）、按部位点击触发（HitAreas 命中判定）、模型尺寸与 fit 基准、交互层反模式、内存销毁与无头 CDP 验证判据，**以及"点模型说话 + 台词字幕"层（§9：语音被下一条动作 dispose、首播竞态、按皮肤序号取词、正文与音频同源、字幕要在全屏目标内、开关验收要反向证据、"这一格没声"要先分清是没接上还是上游没下发）**，**以及逐帧探针的仪器体检前置（§25：十三条仪器 bug，含「手动 `im.update` 步进不能代替自然播放」与「冻结后首帧 extract 仍会推进一次，必须先丢弃一帧」、出帧源解耦、采样点挂 `coreModel.update` 入口、保活必须周期重发、坐标只许用页面出口、`stringify` 丢 undefined 键、pins 对比须先让渡）**，**以及「模型少了一个部件」的定性流程（§27：不透明度绑定反查必须带阳性对照、几何镜像配对区分「有件但关着」与「真的缺件」、真实播放态不冻结审计回答观感、像素差分不能当缺件证据、canvas rect 只许问页面、`getParameterId` 不存在、`getParameterIndex` 越界返回 count）**。当需要让 .moc3/.model3 模型在浏览器里"真的动起来"、或反馈"模型不动/乱抖/点不出动作/显示不全/少一只鞋少一条腿/某个部位消失"、或要在国内网络下载 Live2D 运行时库时使用。触发词：Live2D 网页播放、Cubism 运行时、pixi-live2d-display、Live2DModel 动作、模型点不动、idle 不播、HitAreas 点击、播完动作就卡死、判定区全丢、参数残留复位、模型画面是碎片堆、部件乱叠在一起、贴图错绑、Textures 顺序、加载成功但画面错乱、话没说完就被掐、一点声音都没有、台词字幕、点立绘出声、全屏没字幕、有声没字幕、audio 播放器看不见、逐帧探针、出帧源、1Hz 节流、fps 假绿、探针仪器坏了、部位消失、少一只鞋、少一条腿、部件是不是丢了、参数反查、不透明度绑定、镜像配对、参数效果测量、冻眨眼、相对阈值、整模重建。不适用于 Live2D 模型文件的 AssetBundle 逆向还原（那是 unity-assetbundle-painting-restore）与纯截图导出（headless-chrome-cdp-batch-export）。
-version: 1.10.43
+version: 1.10.44
 ---
 
 # Live2D 网页运行时集成
@@ -2373,3 +2373,36 @@ C 类：两者都无
 
 **同族判据**：「等某状态停止/稳定」的等待必须 **>= 2×帧间隔**（headless ~300ms ⇒ 700ms）。
 `cancelStopsDrag`（300→700）与 `headClick`（200/150→650）是同一族缺陷。
+
+### 28.16 「清理动作互杀」：清理只能有一个权威来源（2026-11-08）
+
+```
+事故（S766，审核定位 + 我 A/B 确认）：
+  本项目有两层 Chrome 清理：
+    · probe_guard.purge_residual（探针级，按 `[.]diag` 全杀）
+    · wf16._reap_stale_chrome（回归级，每步前清）
+  ⇒ 叠加时**互相杀死对方正在用的进程**
+
+真凶代码（probe_guard.py L176-179，**无条件**路径）：
+  if time.time() - t0 > timeout:
+      purge_residual()          ← 不看是谁在跑，直接按 `[.]diag` 全杀
+  而 acquire() L121-124 是**有条件**的（n > MAX_RESIDUAL 才 purge）
+  ⇒ **只看函数体会改错地方**
+
+触发链条：
+  wf16 第 4 步 → interact_verify → ensure_single → wait_chrome_free
+  → 前序残留 > 24 → 等 25s 不降 → 无条件 purge
+  → 杀掉正在跑的 Chrome ⇒ Stop-Process = TerminateProcess ⇒ **rc=-1**
+
+A/B 对照（决定性）：
+  带 AL_NO_PURGE=1 跑第 4 步 ⇒ **rc=0**；不带 ⇒ rc=-1
+```
+
+**判据**：
+```
+① 任何「两处都能清理」的设计必须显式指定**一个权威来源**，
+   另一处用开关关掉，并有 A/B 对照证明
+② **「某函数会杀进程」≠「它在该场景下会被调用」**
+   必须查出调用链与触发条件（acquire 有条件 / wait_chrome_free 无条件是关键区别）
+③ 「串联时某步莫名 rc=-1 / 单独跑正常」→ 优先怀疑**清理互杀**
+```
