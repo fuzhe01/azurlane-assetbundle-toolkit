@@ -248,10 +248,29 @@ def _ensure_server(port):
     # ⇒ 实测活了 **65 次心跳（~325s）**，跑完前 8 步 rc=0 ✅
     # ```
     # ## ⇒ 所以这里只探测，不启动；启动交给 start_server_once.py
-    if _alive():
-        return None, True
-    print('[S758] 服务器不可达 ⇒ 请先执行：', flush=True)
-    print('        py -3 scripts/diag/start_server_once.py %d' % port,
+    # ═══ 🔴 S769 不可达 ⇒ **主动拉起**（不是只报错）═══
+    # ## 决定性发现（审核逐行读源码）
+    # `_ensure_server` 原先**只在 main 开头被调用 1 次**
+    # ⇒ 服务器中途死 ⇒ 后续 18 步全部 chrome-error ⇒ 这就是"神秘中断"的放大器
+    # ## 为什么调 start_server_once（而不是本进程 Popen）
+    # S757 实测：本进程内 Popen 的服务器会被 kill_tree（taskkill /T）连带杀
+    _here = os.path.dirname(os.path.abspath(__file__))
+    _ss = os.path.join(_here, 'start_server_once.py')
+    if os.path.isfile(_ss):
+        try:
+            subprocess.run([sys.executable, _ss, str(port)], cwd=ROOT,
+                           stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=60,
+                           creationflags=0x08000000)
+        except Exception as e:
+            print('[S769] start_server_once 失败: %s' % str(e)[:80], flush=True)
+        for _ in range(15):
+            _t.sleep(0.4)
+            if _alive():
+                print('[S769] 服务器不可达 ⇒ 已用 start_server_once 拉起'
+                      '（端口 %d）' % port, flush=True)
+                return None, True
+    print('[S769] ⚠️ 服务器仍不可达（端口 %d）⇒ 本步应记 rc=2 而非回归' % port,
           flush=True)
     return None, False
 
@@ -344,6 +363,16 @@ def main():
         # ```
         # ## 处置：每步前清掉所有 .diag 残留（profile 不同也一起清）
         _reap_stale_chrome()
+        # ═══ 🔴 S769 每步前 re-check 服务器 ═══
+        # 审核发现：`_ensure_server` 原先只在 main 开头调 1 次
+        # ⇒ 服务器中途死 ⇒ 后续 18 步全 chrome-error ⇒ "神秘中断"
+        # ⇒ 必须每步 re-check；仍不可达 ⇒ **归 rc=2（env gap），不当回归**
+        _srv_p2, _srv_ok2 = _ensure_server(a.port)
+        if not _srv_ok2:
+            print(f'\n#### {label} —— 服务器不可达，记 ENV_SKIP(rc=2)',
+                  flush=True)
+            env_skip.append(f'{label}(服务器不可达，env gap)')
+            continue
         print(f'\n#### {label}  {time.strftime("%H:%M:%S")}', flush=True)
         # ═══ 🔴 S766 串跑时禁用 probe_guard 的 purge（清理只留一个权威来源）═══
         # ## 真凶（S766 确认）
