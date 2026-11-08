@@ -8300,9 +8300,46 @@ async function renderLive2D(s, sk){
       }catch(e){}
       try{
         const rows=(KEY2ROWS_CACHE&&KEY2ROWS_CACHE[sk.key])||[];
+        /* ═══ 🔴 S734 Q2 判 (c)：只对「单行」二元组启用平滑 ═══
+           ## 数据依据（S733 实测，按 (模型, 参数) 二元组）
+           ```
+           单行 1372（99.9%）/ 多行 **1**（0.1%，qiershazhi_2 的 touch_drag1 [100,200]）
+           只按参数名判：多值参数名 46 个（12.2%）⇒ **会整批误排**
+           ⇒ 必须按 **(模型, 参数)** 二元组判（不是只按参数名）
+           ```
+           ## 为什么多行不能用（审核的理由，比我的硬）
+           ```
+           touch_drag1 有 12 个 smooth 值（10/20/35/50/75/80/100/150/180/200/700/3000）
+           ⇒ 跨度 **300 倍** ⇒ 取错行行为差 300 倍
+           ⇒ (b) 取最小/最大 **两种都不对**（真源是"哪行触发用哪行的值"）
+           ⇒ (c) 只对单行启用 = 风险最小的降级（多行保持现状，不比现在更差）
+           ```
+           ## 将来做 (a) 方案（put 加"来源行"参数）后可放开
+           ```
+           window.__l2SmoothAllowMulti = true ⇒ 允许对多行参数启用
+           （默认 false；(a) 落地前不要开） */
+        const _allowMulti=!!window.__l2SmoothAllowMulti;
+        const _same=[];
         for(const r of rows){
-          if(String(r.param||'')===String(pid)) return +r.smooth||0;
+          if(String(r.param||'')!==String(pid)) continue;
+          const s=+r.smooth||0;
+          if(s>0) _same.push(s);
         }
+        if(!_same.length) return 0;
+        if(!_allowMulti){
+          /* 该 (模型, 参数) 内 smooth 必须唯一 ⇒ 否则是多行 ⇒ 不启用 */
+          const _u=new Set(_same);
+          if(_u.size>1){
+            try{
+              if(!window.__l2SmoothMultiSkip) window.__l2SmoothMultiSkip={};
+              window.__l2SmoothMultiSkip[pid]=
+                (window.__l2SmoothMultiSkip[pid]||0)+1;
+            }catch(e){}
+            return 0;
+          }
+          return _same[0];
+        }
+        return _same[0];   /* allowMulti：取第一条（近似，仅供 (a) 落地前试验） */
       }catch(e){} return 0; };
       const _smReset=()=>{ for(const k in _smSt) delete _smSt[k]; _smLastT=0; };
       try{
@@ -12194,6 +12231,56 @@ try{
   _onUpW=_wrapL2(onUp,'onUp');
   window.__l2WrappedUp=_onUpW;
 }catch(e){ try{ window.__l2ErrRec&&window.__l2ErrRec('wrapListeners',e); }catch(e2){} }
+/* ═══ 🔴 S735 护栏**自证**：必须能抓到已知错误 ═══
+   ## 判据（审核两次提到）
+   ```
+   任何错误观测/护栏机制，必须**先自证能抓到错误**：
+     ① 注入一个已知错误  ② 断言日志里有它  ③ 若无 ⇒ 护栏无效
+   ⇒ 否则 `__l2ErrLog 为空` **不能被解释为"没有错误"**
+   ```
+   ## 为什么（我实际踩到）
+   ```
+   S704 我加护栏后 `__l2ErrLog` 是空的，而实际有 ReferenceError
+   ⇒ 我一度把"日志空"误读成"没有错误"
+   ⇒ 这是**元层级静默失败：观测工具本身失效且不可观测**
+   ```
+   ## 实现（三条路径都测）
+   ```
+   ① 直接 throw 到 window.onerror 捕获链（同步未捕获异常）
+   ② 通过包装后的 onUp 触发内部 throw（验证包装层确实记录）
+   ③ 返回 {ok, found, before, after, sample} 供探针断言
+   ``` */
+try{
+  window.__l2ErrSelftest=function(){
+    const res={ok:false, found:false, before:0, after:0, sample:null,
+               paths:{}};
+    try{
+      if(!window.__l2ErrLog) return res;
+      res.before=window.__l2ErrLog.length;
+      /* ① 包装层：直接调 _wrapL2 包一个会抛的函数（模拟 onUp 内部抛错） */
+      try{
+        const _boom=_wrapL2(function(){ throw new Error('SELFTEST-INNER'); },'selftest');
+        _boom();
+        res.paths.wrapper='no-throw?';
+      }catch(e){ res.paths.wrapper='escaped:'+String(e&&e.message||e).slice(0,40); }
+      /* ② 全局捕获链：setTimeout 里抛（未捕获 ⇒ 走 window.onerror） */
+      try{
+        setTimeout(function(){ throw new Error('SELFTEST-GLOBAL'); }, 0);
+        res.paths.global='scheduled';
+      }catch(e){ res.paths.global='sync-throw'; }
+      res.after=window.__l2ErrLog.length;
+      /* 判定：两条路径至少一条被记录 */
+      let _hit=null;
+      for(const r of window.__l2ErrLog){
+        if(String(r.msg||'').indexOf('SELFTEST')>=0){ _hit=r; break; }
+      }
+      res.found=!!_hit;
+      res.sample=_hit?String(_hit.msg).slice(0,80):null;
+      res.ok=res.found;
+    }catch(e){ res.err=String(e&&e.message||e).slice(0,120); }
+    return res;
+  };
+}catch(e){}
     wrap.addEventListener('pointerdown',_onDownW);
     wrap.addEventListener('dblclick',onDbl);
     wrap.addEventListener('pointercancel',onCancel);
