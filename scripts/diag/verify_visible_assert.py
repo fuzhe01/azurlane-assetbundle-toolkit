@@ -260,7 +260,29 @@ def main():
     ev("(()=>{ try{ window.__l2play(%s); }catch(e){} return 1; })()"
        % json.dumps(a.trigger), 25)
     _settle()   # S398 wait for stable before sampling
-    time.sleep(2.4)
+    # ═══ 🔴 S781 轮询到「参数真的离开基线」，不用固定 2.4s ═══
+    # ## 根因（wf16_s780 第 9 步实测）
+    # ```
+    # 固定 sleep(2.4) 后采样 ⇒ trig=**0.4**，而基线 0
+    # ⇒ 曲线**正在升**但 2.4 秒还没走够（3.3Hz + 被打断的 fadeIn 稀释）
+    # ⇒ 判据 |trig-base|>0.5 卡在 0.4 ⇒ 假红
+    # ```
+    # ## 判据（S780 教训：窗口 >= 理论值 × 5，且轮询到"真的动了"）
+    # ```
+    # 轮询：每 0.7s 读一次（>= 2×帧间隔），直到 |v - base| > 1.0
+    #       上限 25 秒（远超实测需求）；超时则按最后值判（会红，但带完整轨迹）
+    # ```
+    _tq = time.time()
+    _qtrace = []
+    while time.time() - _tq < 25.0:
+        _m2, _v2, _pv2 = snap(f'{a.trigger} 轮询')
+        _qtrace.append(_pv2)
+        if (isinstance(base_pv, (int, float)) and isinstance(_pv2, (int, float))
+                and abs(_pv2 - base_pv) > 1.0):
+            break
+        time.sleep(0.7)
+    print('  （S781 轮询 %d 次 %.1fs，轨迹末6=%s）'
+          % (len(_qtrace), time.time() - _tq, _qtrace[-6:]))
     trig_max, trig_vals, trig_pv = snap(f'{a.trigger} 后')
 
     # ═══ 🔴 2026-11-06（§303）**判据改写**：从「像素被点亮」改成「**参数在动**」═══

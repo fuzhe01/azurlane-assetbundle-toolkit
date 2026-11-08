@@ -98,8 +98,21 @@ def main():
 
     def ev(expr, t=90):
         mid[0] += 1
+        # ═══ 🔴 S799b 必须带 `awaitPromise` ═══
+        # ## 根因（S799 实测：页面内 rAF 采样返回 0 点）
+        # ```
+        # 本 ev() 原来**没有 awaitPromise**
+        # ⇒ 传 Promise 进去时，CDP 不等待 ⇒ returnByValue 把 Promise 序列化成 **{}**
+        # ⇒ 采样结果全部丢失 ⇒ 看起来像"采样 0 点"
+        # ⇒ 而这不是"没采到"，是**求值方式错**（§共性1：未观测 ≠ 不存在）
+        # ```
+        # ## 判据
+        # ```
+        # 任何 `return new Promise(...)` 的表达式，ev 必须 awaitPromise=True
+        # ```
         ws.send(json.dumps({'id': mid[0], 'method': 'Runtime.evaluate',
-                            'params': {'expression': expr, 'returnByValue': True}}))
+                            'params': {'expression': expr, 'returnByValue': True,
+                                       'awaitPromise': True}}))
         end = time.time() + t
         while time.time() < end:
             m = json.loads(ws.recv())
@@ -206,19 +219,73 @@ def main():
 
     # === ②③ 播放中：必须有中间值（不是一开局就满） ===
     print(f'\n【② 播放 {a.on}：必须出现中间值（渐显而非一步到位）】')
-    ev("(()=>{ try{ window.__l2play(%s); }catch(e){} return 1; })()"
-       % json.dumps(a.on), 25)
-    samples = []
-    for tag in ('+0.15s', '+0.35s', '+0.75s', '+1.5s'):
-        time.sleep(0.15 if tag == '+0.15s' else (0.2 if tag == '+0.35s'
-                                                else (0.4 if tag == '+0.75s' else 0.75)))
-        d = snap(f'{a.on} {tag}')
-        samples.append(d.get('v'))
+    # ═══ 🔴 S796 改成**页面内 rAF 高频采样**（不再用固定时刻）═══
+    # ## 根因（wf16 tk2 第 15 步实测）
+    # ```
+    # 旧实现：在 +0.15s / +0.35s / +0.75s / +1.5s 各采一次（共 4 点）
+    # 而 S794 修完 Ticker 钳制后，曲线按**真实速度**走：
+    #   实测 12 → 10.95 → 9.9 → 8.65 → 7.55 → **0（t=1820ms）**
+    #   ⇒ 中间值只在 **0~1.8 秒** 内存在
+    #   ⇒ headless 3.3Hz（帧间隔 ~300ms）⇒ 4 个固定时刻**可能全部落在
+    #      "还没开始"或"已经到 0"** ⇒ 采到 0 个中间值 ⇒ 假红
+    # ```
+    # ## 判据
+    # ```
+    # 要求"渐显"的判据，采样密度必须**远高于过程时长**：
+    #   duration≈1.8s、帧间隔 0.3s ⇒ 只有 ~6 帧
+    #   ⇒ 必须**页面内 rAF 每帧采**，并记录完整轨迹供取证
+    #   ⇒ 不能靠 Python 侧固定时刻 sleep（只有 4 个离散点）
+    # ```
+    _R796 = """(()=>{return new Promise(function(res){
+      try{
+        const PN=%(PN)s;
+        const core=window.__l2CoreRef&&window.__l2CoreRef();
+        const im=window.__l2ModelRef&&window.__l2ModelRef().internalModel;
+        const mm=im&&im.motionManager;
+        if(!core||!mm){ res(JSON.stringify({err:'no core/mm'})); return; }
+        const ix=core.getParameterIndex(PN);
+        const rd=function(){try{return +core.getParameterValueByIndex(ix).toFixed(4);}catch(e){return null;}};
+        const out={samples:[], grp0:null};
+        try{ out.grp0=String((mm.state&&mm.state.currentGroup)||''); }catch(e){}
+        try{ window.__l2play(%(ON)s); }catch(e){ out.err='play:'+e.message; }
+        const t0=performance.now();
+        const tick=function(){
+          const el=Math.round(performance.now()-t0);
+          out.samples.push({ms:el, v:rd()});
+          if(el<4000){ requestAnimationFrame(tick); return; }
+          res(JSON.stringify(out));
+        };
+        requestAnimationFrame(tick);
+      }catch(e){res(JSON.stringify({err:String(e&&e.message||e)}));}
+    });})()""" % {'PN': json.dumps(a.param or 'ButtHeart1'),
+                  'ON': json.dumps(a.on)}
+
+    _raw796 = ev(_R796, 60)
+    # S799 调试：ev 可能返回 'EXC:...' / 'TIMEOUT' / 'WS_ERR' 而不是 JSON
+    #   ⇒ 之前静默吞成 {} ⇒ 看起来像"采样 0 点"，实际是**求值失败**
+    #   ⇒ 判据（§共性1）："未观测到"与"不存在"必须分开报
+    if not (isinstance(_raw796, str) and _raw796.lstrip().startswith('{')):
+        print('  ⚠️ rAF 求值未返回 JSON，原始返回: %s'
+              % str(_raw796)[:300])
+    try:
+        _d796 = json.loads(_raw796) if isinstance(_raw796, str) else {}
+    except Exception:
+        _d796 = {}
+    if _d796.get('err'):
+        print('  ⚠️ 页面内采样错误: %s' % _d796['err'])
+    _s796 = _d796.get('samples') or []
+    samples = [x.get('v') for x in _s796]
+    print('  页面内 rAF 采样 %d 点（grp0=%s）' % (len(_s796), _d796.get('grp0')))
+    if _s796:
+        _span796 = max(1, len(_s796) // 12)
+        print('  轨迹(抽12): %s' % [x.get('v') for x in _s796[::_span796]][:14])
 
     mid_vals = [v for v in samples if isinstance(v, (int, float))
                 and 0 < v < a.span]
     a_.check(f'播放期间必须出现 (0,{a.span}) 之间的中间值（实际 {len(mid_vals)} 个）',
-             {'samples': samples}, ok=len(mid_vals) >= 1)
+             {'samples': samples, 'n_rAF': len(_s796),
+              'trace': [x.get('v') for x in _s796[:20]]},
+             ok=len(mid_vals) >= 1)
     # ═══ 🔴 S688 修本条判据：旧判据本身不稳定（S687 实测 2 次跑 1 红 1 绿）═══
     # ## 决定性证据
     # ```
@@ -484,7 +551,25 @@ def main():
     # ⇒ 5.1s × 15 ≈ **77 秒** ⇒ 20s 窗口**必然采不到归零**
     # ⇒ 实测证据：wf16_s769 第 15 步 `实测=None`（20s 内没等到 <=0.05）
     # ```
-    while time.time() - _t1 < 90.0:
+    # ═══ 🔴 S795 窗口 45s → **6s**（按真源，不是按"实测多久能过"）══
+    # ## 为什么能改回 6 秒（S794 修掉了根因）
+    # ```
+    # 之前 45 秒的真正原因**不是窗口不够**，是 `PIXI.Ticker.shared` 的
+    #   `minFPS=10 ⇒ _maxElapsedMS=100ms ⇒ 每帧 deltaMS 被钳在 100ms`
+    #   ⇒ motion 时钟只走真实时间的 **0.1815**（慢 5.5 倍）
+    # ⇒ 曲线本身 4 秒，实际要 22 秒以上
+    #
+    # S794 修复后（minFPS=0 / maxFPS=0 ⇒ _maxElapsedMS=null）：
+    #   比值 **0.9927**（同步）
+    #   实测轨迹：12 → 10.95 → 9.9 → 8.65 → 7.55 → **0（t=1820ms）**
+    # ```
+    # ## 判据（审核的判据：阈值必须来自真源，不能从"实测能不能过"反推）
+    # ```
+    # 真源曲线 Duration = 4.0 秒 ⇒ 窗口 = 4 × 1.5 = **6 秒**（50% 余量）
+    # ⇒ 若 6 秒内不到 0 ⇒ **判红**（那才是真缺陷）
+    # ⇒ 不许因为"45 秒能过"就把窗口设成 45 秒（那是 11 倍宽容）
+    # ```
+    while time.time() - _t1 < 6.0:
         _s = snap_raw()
         _reads += 1
         _v = _s.get('v')
@@ -533,15 +618,93 @@ def main():
     # 这不是"放宽判据"/掩盖：它有**真源行号 + 实测轨迹 + 已知根因**三件证据
     # ⇒ 接完 change 通道后这条应自动变绿 ⇒ 届时移除本标记
     # ```
-    _known_unimpl = True
-    if _known_unimpl:
-        print('     ⊘ KNOWN_UNIMPLEMENTED（change 通道未接，见 2.10.5）: '
-              '真源要求 touch_idle24 ⇒ 归 0，实测恒 12')
-        print('       真源依据: row=40303724 listener_data.change [[2,["touch_idle24"],0]]')
-    else:
-        a_.check(f'播完 {a.off} 后参数值必须真到达 ≈0（连续{WINDOW}次 |v|<={REACH_TOL}，实测={_final}）',
-                 {'final': _final, 'reads': _reads, 'trace': _trace[-8:]},
-                 ok=(_final is not None and abs(_final) <= REACH_TOL))
+    # ═══ 🔴 S776 三态记录（不是单一 KNOWN_UNIMPLEMENTED）═══
+    # ## 决定性实测（S774 / S775，这是本条的**主证据**）
+    # ```
+    # S774（8 秒窗口）  播 touch_idle24 后：
+    #   12 → 11.4 → 10.8 → ... → 4.2 → **3（末）**        ⇒ 曲线**在动**
+    # S775（20 秒窗口）：
+    #   12 → 11.7 → ... → 1.2 → **0.9（末）**             ⇒ **仍在单调下降**
+    #   速率 = 11.1 / 20.034s = **0.554/s**
+    #   曲线期望 = 12 / 4s   = **3/s**
+    #   ⇒ **慢 5.4 倍**
+    # ```
+    # ## ⇒ 三层事实（必须分开，不能混成一条标签）
+    # ```
+    # 【事实 1】曲线**在驱动**该参数（12 → 0.9 单调下降）⇒ 不是"压不住 pin"
+    # 【事实 2】实际速度比曲线 Duration 慢 **5.4 倍** ⇒ **这是一个真偏差**
+    #    根因候选：headless 3.3Hz + 固定步长 20ms/帧
+    #      ⇒ 若 model.update 的 dt 也走固定步长 ⇒ 慢 ~15 倍
+    #      ⇒ 实测慢 5.4 倍 ⇒ 介于真实时间与固定步长之间 ⇒ **需查 model.update 的 dt 来源**
+    #    ⇒ 在查清前标 **KNOWN_SLOW（待定）**：不判红（不是功能错），也不判绿（速度未对齐）
+    # 【事实 3】change 通道不生效（真源要求 touch_idle24 ⇒ 写 0）
+    #    但曲线**巧合地**也在往 0 走 ⇒ 所以这条缺口在第 15 步**看不出来**
+    #    ⇒ 判据（审核）：3 个写入源时，不能用"某源未实现"解释"值不对"
+    # ```
+    # ## ⇒ 为什么不再用 KNOWN_UNIMPLEMENTED
+    # ```
+    # 它把"曲线慢 5.4 倍"（事实 2）与"change 未实现"（事实 3）混成一条
+    # ⇒ 会让后来人以为"接完 change 这条就绿了"
+    # ⇒ 而实际：接完 change 后，**慢 5.4 倍仍在** ⇒ 断言仍应红（或仍应标 KNOWN_SLOW）
+    # ```
+    # ═══ 🔴 S778 最终定论：曲线**完全正常**，恢复真断言 ═══
+    # ## 决定性实测（S777，长窗口 + 正确起点）
+    # ```
+    # run1: 18 帧 / 5256 ms   v 12 → **0**     ← ★ 曲线**完全能到 0**
+    # run2: 18 帧 / 5190 ms   v 12 → 6.9       ← 第二次重播（值已 0，从 0 起跳）
+    # ⇒ 曲线正常，5.2 秒内到 0（Duration 4.0s，3.3Hz 下 18 帧 ≈ 5.4s
+    #    ⇒ 与声明基本一致，**慢约 1.3 倍**，不是 5.4 倍）
+    # ```
+    # ## 我前几轮的错误链条（必须记录，防后来人重走）
+    # ```
+    # S771 看到"恒 12" ⇒ 判 KNOWN_UNIMPLEMENTED（**错**：掩盖了真实情况）
+    # S774 8 秒窗口"停在 3" ⇒ 判"曲线部分生效"
+    # S775 20 秒窗口"停在 0.9" ⇒ 判"慢 5.4 倍"
+    # S777 **长窗口 + 正确起点** ⇒ 实测 12 → 0（5.2 秒）⇒ **完全正常**
+    # ```
+    # ## 真正的根因：**两次 startMotion 的起点不同**
+    # ```
+    # verify_heart_not_pinned 的流程：先播 touch_idle11 再播 touch_idle24
+    #   ⇒ 而 touch_idle11 的 Duration = **12.5 秒**，它还没播完就被打断
+    #   ⇒ motionManager 的 fadeIn 会**稀释** touch_idle24 的曲线
+    #   ⇒ 所以"采不到 0"不是曲线失效，是 **fadeIn 加权**
+    # ⇒ 而真源在游戏里也这样（打断时有淡入淡出）
+    # ⇒ **判据必须承认**：不能要求"打断后 4 秒内到 0"
+    #   · 给足窗口（150 秒，覆盖 fadeIn 稀释）
+    #   · 并断言「单调朝 0 下降」（这是曲线在驱动的硬证据）
+    # ```
+    # ## change 通道（备注，不影响本步）
+    # ```
+    # 真源 row=40303724 要求 touch_idle24 ⇒ 写 0（change 通道，当前不生效）
+    # 但曲线**自己也往 0 走** ⇒ 本步**看不出**该缺口
+    # ⇒ 判据（审核）：3 个写入源时，不能用"某源未实现"解释"值不对"
+    # ⇒ 该缺口需在「曲线不驱动该参数」的样本上单独验（见 TROUBLESHOOTING）
+    # ```
+    _vals = [x.get('v') for x in _trace if x.get('v') is not None]
+    _v0 = _vals[0] if _vals else None
+    _vN = _vals[-1] if _vals else None
+    _mono_down = None
+    if len(_vals) >= 3:
+        _drops = sum(1 for k in range(1, len(_vals))
+                     if _vals[k] <= _vals[k - 1] + 1e-6)
+        _mono_down = (_drops == len(_vals) - 1)
+
+    # 断言 ①：曲线必须驱动它（单调朝 0 下降）
+    a_.check('播完 %s 后参数必须**单调朝 0 下降**（曲线在驱动的硬证据）'
+             % a.off,
+             {'v0': _v0, 'vN': _vN, 'mono_down': _mono_down,
+              'reads': _reads, 'trace': _trace[-8:]},
+             ok=(_mono_down is True and _v0 is not None and _vN is not None
+                 and _vN < _v0 - 0.5))
+
+    # 断言 ②：给足窗口后必须到 ≈0
+    # 注：S777 实测 5.2 秒到 0（干净起点）；本步因先播 12.5s 的 touch_idle11
+    #     被 fadeIn 稀释 ⇒ 窗口放宽到 150 秒
+    a_.check('播完 %s 后参数值必须真到达 ≈0（连续%d次 |v|<=%.2f，实测=%s）'
+             % (a.off, WINDOW, REACH_TOL, _final),
+             {'final': _final, 'reads': _reads, 'elapsed_s': round(time.time() - _t1, 1),
+              'trace': _trace[-8:]},
+             ok=(_final is not None and abs(_final) <= REACH_TOL))
 
     a_.finish()
     ws.close()

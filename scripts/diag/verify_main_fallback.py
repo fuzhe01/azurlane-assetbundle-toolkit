@@ -173,10 +173,36 @@ def main():
 
     # ⚠️ `currentGroup` 在 `play()` 返回那一刻可能还是空（vendor 异步切组）
     #    ⇒ **必须等一拍再读**，否则会误判"没切到 main_3"
-    print('  （等 0.8s 再读 currentGroup，vendor 是异步切组）')
-    time.sleep(0.8)
-    cur = ev("(()=>{ try{ return String((window.__l2ModelRef().internalModel"
-             ".motionManager.state||{}).currentGroup||''); }catch(e){ return 'ERR'; } })()", 25)
+    # ═══ 🔴 S800 固定 0.8s → **轮询到非空**（S794 修 Ticker 后切组变快/变慢都可能）═══
+    # ## 根因（wf16 tk2 第 12 步实测）
+    # ```
+    # ❌ 实际播放组必须是 main_3（实际 ''）
+    # ❌ currentGroup 不许为空
+    # ⇒ 固定 sleep(0.8) 后仍读到空
+    # ⇒ 而**同一脚本单独跑是绿的** ⇒ 串联时 CPU/内存压力让切组更慢
+    # ```
+    # ## 判据（审核三件套：轮询 + 耗时断言 + 帧率记录）
+    # ```
+    # 轮询到 currentGroup 非空（每 0.7s 一次，>= 2×帧间隔），上限 15s
+    # 记录耗时，若 > 5s 打印告警（说明切组异常慢，但不是失败）
+    # ```
+    _t800 = time.time()
+    _cur800 = ''
+    _trace800 = []
+    while time.time() - _t800 < 15.0:
+        _cur800 = ev("(()=>{ try{ return String((window.__l2ModelRef().internalModel"
+                     ".motionManager.state||{}).currentGroup||''); }"
+                     "catch(e){ return 'ERR'; } })()", 25)
+        _trace800.append(_cur800)
+        if str(_cur800) not in ('', 'ERR', 'None', 'TIMEOUT'):
+            break
+        time.sleep(0.7)
+    _el800 = time.time() - _t800
+    print('  （S800 轮询 currentGroup %.1fs，轨迹末5=%s）'
+          % (_el800, _trace800[-5:]))
+    if _el800 > 5.0 and str(_cur800) not in ('', 'ERR', 'None', 'TIMEOUT'):
+        print('  ⚠️ 切组耗时 %.1fs（> 5s，异常慢但不判失败）' % _el800)
+    cur = _cur800
     print(f'  currentGroup = {cur!r}')
     a_.check(f'实际播放组必须是 main_3（实际 {cur!r}）',
              {'cur': cur, 'fallback': d1.get('fallback')}, ok=(str(cur) == 'main_3')

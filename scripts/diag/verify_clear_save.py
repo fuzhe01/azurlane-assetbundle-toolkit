@@ -103,7 +103,19 @@ def main():
         if ev("(()=>{const m=window.__l2ModelRef?window.__l2ModelRef():null;"
               "return !!(m&&m.internalModel&&m.internalModel.coreModel);})()", 20) is True:
             break
-    time.sleep(3.5)
+    # ═══ 🔴 S787 轮询到 `__l2Rows()` 真的有数据（同 verify_circle_drag）═══
+    # 根因（wf16_fin3 第 14 步）：固定 sleep(3.5) 后 __l2Rows() 为 0 行
+    #   ⇒ 判据 "必须能挑到可拖动的行" 红
+    #   ⇒ 单独跑同一步是绿的 ⇒ 串联时数据表加载更慢
+    _tq = time.time()
+    _n = 0
+    while time.time() - _tq < 30.0:
+        _r = ev("(()=>{try{return (window.__l2Rows?window.__l2Rows().length:-1);}"
+                "catch(e){return -2;}})()", 20)
+        if isinstance(_r, (int, float)) and _r > 0:
+            _n = int(_r); break
+        time.sleep(0.7)
+    print('  （S787 轮询 __l2Rows: %d 行，耗时 %.1fs）' % (_n, time.time() - _tq))
 
     a_ = Assert(f'ClearLive2dSave {a.model}')
     print('=' * 92)

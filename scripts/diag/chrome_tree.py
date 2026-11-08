@@ -442,6 +442,17 @@ def kill_tree(pid, profile=None, verify=True, settle=6.0):
     while left and time.time() < deadline:
         time.sleep(0.4)
         left = pids_using(profile)
+    # ═══ S788 确认杀净后**删除 profile 目录**（治本：单次运行也不留垃圾）═══
+    # 依据（S787 事故）：`.diag` 曾涨到 158.9 GB，每个 profile 0.5-1 GB
+    #   × 每次探针留一个、从不回收 ⇒ D 盘只剩 4.3 GB
+    # ⚠️ 强杀下本函数不会执行 ⇒ 另有 `diag_profile_quota()` 在下次启动时兜底
+    if not left:
+        try:
+            import shutil as _sh
+            if os.path.isdir(profile):
+                _sh.rmtree(profile, ignore_errors=True)
+        except Exception:
+            pass
     return (not left), left
 
 
@@ -557,6 +568,100 @@ def _purge_all_diag(quiet=True):
                    creationflags=0x08000000)
 
 
+DIAG_KEEP_RECENT = 5          # 保留最近 N 个 profile 目录
+DIAG_MAX_PROFILE_GB = 3.0     # .diag 下 chrome_* 总大小上限
+_QUOTA_ONCE = [False]
+
+
+def diag_profile_quota(force=False):
+    """S788 .diag 配额：按 mtime 从旧到新删临时目录，防无界累积。
+
+    ## 事故（S787）
+    ```
+    `.diag` 涨到 **1201 目录 / 131 万文件 / 158.9 GB**，D 盘只剩 4.3 GB
+    每个 Chrome profile 0.5-1 GB × 4500+ 文件，每次探针留一个，**从不回收**
+    ```
+    ## 为什么必须"启动时兜底"而不只靠退出清理
+    ```
+    强杀（Stop-Process / taskkill）下 atexit 不执行（AGENTS.md 记录）
+    ⇒ 单靠退出清理必然漏 ⇒ 必须下次启动时兜底
+    ```
+    返回 (deleted_count, freed_bytes)。
+    """
+    import glob as _glob
+    import shutil as _sh
+    if _QUOTA_ONCE[0] and not force:
+        return 0, 0
+    _QUOTA_ONCE[0] = True
+    try:
+        here = os.path.dirname(os.path.abspath(__file__))
+        diag = os.path.join(os.path.dirname(os.path.dirname(here)), '.diag')
+        if not os.path.isdir(diag):
+            return 0, 0
+        dirs = []
+        for pat in ('chrome_*', 's[0-9]*_*', 'heartfix_*', 'audit_*',
+                    'finalvis*', 'why*', 'truthfix_*', 'vdbg_*', 'tsdbg_*',
+                    'tmp*'):
+            dirs.extend(_glob.glob(os.path.join(diag, pat)))
+        dirs = [d for d in dirs if os.path.isdir(d)]
+
+        def _size(p):
+            t = 0
+            for root, _ds, fs in os.walk(p):
+                for f in fs:
+                    try:
+                        t += os.path.getsize(os.path.join(root, f))
+                    except OSError:
+                        pass
+            return t
+
+        # 空目录无条件删（不发散）
+        kept = []
+        for d in dirs:
+            try:
+                if _size(d) == 0 and not os.listdir(d):
+                    _sh.rmtree(d, ignore_errors=True)
+                else:
+                    kept.append(d)
+            except OSError:
+                kept.append(d)
+        if not kept:
+            return 0, 0
+        kept.sort(key=lambda d: os.path.getmtime(d), reverse=True)
+        total = sum(_size(d) for d in kept)
+        limit = int(DIAG_MAX_PROFILE_GB * (1024 ** 3))
+        if total <= limit:
+            return 0, 0
+        n, freed = 0, 0
+        # 先删"最近 N 个"以外的（旧的）
+        for d in list(kept[DIAG_KEEP_RECENT:]):
+            if total <= limit:
+                break
+            try:
+                sz = _size(d)
+                _sh.rmtree(d, ignore_errors=True)
+                total -= sz
+                freed += sz
+                n += 1
+            except OSError:
+                pass
+        # 仍超限 ⇒ 从最近的中较旧的删，但至少留 1 个
+        for d in reversed(kept[1:DIAG_KEEP_RECENT]):
+            if total <= limit:
+                break
+            try:
+                sz = _size(d)
+                _sh.rmtree(d, ignore_errors=True)
+                total -= sz
+                freed += sz
+                n += 1
+            except OSError:
+                pass
+        return n, freed
+    except Exception:
+        return 0, 0
+
+
 def enforce_quota(tag=''):
     """launch 前强制检查：两级上限 + 清残留 + 阻塞到达标 + 节流。
 
@@ -569,6 +674,15 @@ def enforce_quota(tag=''):
     """
     if CHROME_HARD_MAX >= 999:
         return True                      # 逃生口：完全关闭
+    # ═══ S788 先做 .diag 配额回收（治本：防 profile 无界累积）═══
+    # 事故：.diag 曾涨到 158.9 GB / 131 万文件，D 盘只剩 4.3 GB
+    try:
+        _dn, _df = diag_profile_quota()
+        if _dn:
+            print('[chrome_tree] .diag 配额回收：删 %d 个旧临时目录，'
+                  '释放 %.2f GB' % (_dn, _df / (1024 ** 3)))
+    except Exception:
+        pass
     with _QUOTA_LOCK:
         # ③ 节流
         gap = time.time() - _LAST_LAUNCH_TS[0]
