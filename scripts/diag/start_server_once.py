@@ -46,7 +46,7 @@ def main():
         return 0
     here = os.path.dirname(os.path.abspath(__file__))
     # 关键：**外层 python 立即退出** ⇒ 服务器成孤儿 ⇒ 不被 Job 持有
-    subprocess.Popen([sys.executable, os.path.join(here, 'serve_robust.py'),
+    proc = subprocess.Popen([sys.executable, os.path.join(here, 'serve_robust.py'),
                       str(port)],
                      cwd=ROOT, stdout=subprocess.DEVNULL,
                      stderr=subprocess.DEVNULL,
@@ -54,8 +54,28 @@ def main():
     for _ in range(30):
         time.sleep(0.4)
         if alive(port):
+            # ═══ S762 写 PID 文件（孤儿必须可清理，否则成泄漏源）═══
+            # ## 审核 P0
+            # ```
+            # 我故意造孤儿来逃出 Job Object
+            # ⇒ 而"实测活 325s"是**被内存压力杀掉的**，不是主动清理
+            # ⇒ 若无内存压力 ⇒ **它会永久活着** ⇒ 第 N 个泄漏源
+            # ⇒ 必须能用 stop_server.py 显式停止
+            # ```
+            try:
+                import json as _json
+                pd = os.path.join(ROOT, '.diag')
+                os.makedirs(pd, exist_ok=True)
+                _json.dump({'pid': proc.pid, 'port': port,
+                            'started': time.strftime('%Y-%m-%d %H:%M:%S')},
+                           open(os.path.join(pd, 'serve_robust_%d.pid' % port),
+                                'w', encoding='utf-8'))
+                print('   PID 文件: .diag/serve_robust_%d.pid（PID=%d）'
+                      % (port, proc.pid))
+            except Exception as e:
+                print('   ⚠️ PID 文件写入失败: %s' % str(e)[:60])
             print('✅ 服务器已启动（孤儿进程，端口 %d）' % port)
-            print('   用法：py -3 scripts/diag/start_server_once.py %d' % port)
+            print('   停止：py -3 scripts/diag/stop_server.py %d' % port)
             return 0
     print('❌ 启动失败（端口 %d）；看 .diag/serve_robust.log' % port)
     return 1

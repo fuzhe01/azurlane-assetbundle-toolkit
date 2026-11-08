@@ -8251,6 +8251,42 @@ async function renderLive2D(s, sk){
          · **仍写原值到 core**（第3步才切换）
          · 默认关闭（__l2SmoothCfg.on=false）
          ``` */
+      /* ═══ 🔴 S759 固定步长（与真源 `Time.fixedDeltaTime` 对齐）═══
+         ## 真源依据（审核判定）
+         ```
+         L824: CustomSmoothValue(..., parameterSmooth, **Time.fixedDeltaTime**)
+         ⇒ 传入 fixedDeltaTime **常量**，parameterSmooth 是累加器
+         ⇒ updateParameterValue 每帧调一次 ⇒ **每帧只加一次**
+         ⇒ **低帧率会变慢**（不是补偿）—— 而这是**用户可见的真源行为**
+         ⇒ 若用真实 dt（低帧率补偿）⇒ 画廊比游戏"快" ⇒ **行为错误**
+         ```
+         ## 量纲（审核指出的坑，必须防）
+         ```
+         真源 L40-41: `slot0.smooth = slot1.smooth / 1000` ⇒ 内部一律**秒**
+         ⇒ 若 dt=1/60 **秒** 而 dur=1500 **毫秒** ⇒ **差 1000 倍**
+         ⇒ 本层选择**内部一律毫秒**（因为 dur 的来源 map.json `smooth` 就是毫秒）
+         ⇒ **只要 dur 与 dt 同为毫秒 ⇒ 自洽**（k=elapsed/dur 是无量纲比值）
+         ```
+         ⚠️ 后来人注意：**本层内部一律毫秒**，不要混入秒。
+         ⚠️ headless 帧率 ~3.5Hz ⇒ 每帧只推进 20ms ⇒ 比实时慢约 15 倍
+            ⇒ 测试必须用 `__l2SmoothDurOverrideMs` 拉长 dur（不是改 dt）
+         ## 🔴 S761 数值修正：16.667(60Hz) → **20(50Hz)**
+         ```
+         我 S759 写的 1000/60 是**从 `targetFrameRate` 推的** ⇒ 错：
+           · `slot0.frameRate = Application.targetFrameRate or 60`（live2ddrag.lua:15）
+             —— **全文件只在 L15 赋值，从未被使用**
+           · `Time.fixedDeltaTime` 是另一个东西 ⇒ Unity 默认 **0.02s = 50Hz**
+         实测确认的证据链（完整闭合）：
+           event.lua:223  FixedUpdate = function(slot0)     ← slot0 = FixedUpdate 参数
+           event.lua:224      uv0:SetFixedDelta(slot0)
+           time.lua:47        uv0.fixedDeltaTime = slot1    ← = FixedUpdate 的参数
+           time.lua:70    fixedDeltaTime = 0                ← 初始 0，未显式设过
+         ⇒ fixedDeltaTime = Unity FixedUpdate 步长 = **0.02s = 50Hz**
+         ⇒ **FIXED_DT_MS = 20**（差 20%：3000ms 平滑会差 600ms，用户可感知）
+         ```
+         ⚠️ 附带：`time.lua:46` 把 `deltaTime` 也设成同值 —— 这是 Unity 标准行为
+            （FixedUpdate 期间 `Time.deltaTime == Time.fixedDeltaTime`），非本项目特有。 */
+      const FIXED_DT_MS = 20;             /* 50Hz，依据 Unity Time.fixedDeltaTime 默认 0.02s */
       const _smSt=Object.create(null);      /* param → {start,target,dur,elapsed} */
       let _smLastT=0;
       const _smAllow=(pid)=>{ try{
@@ -8295,7 +8331,10 @@ async function renderLive2D(s, sk){
              ① 用时长覆盖拉长（本出口）
              ② 用有头浏览器跑
              ③ 手动驱动 commit（不靠真实帧） */
-        const ov=window.__l2SmoothDurOverride;
+        /* S761 出口带单位名（防"传值按秒理解"）：
+           `__l2SmoothDurOverrideMs` 是正名；`__l2SmoothDurOverride` 保留为别名 */
+        const ov=(window.__l2SmoothDurOverrideMs
+                  || window.__l2SmoothDurOverride);
         if(ov && ov[pid]!==undefined) return +ov[pid]||0;
       }catch(e){}
       try{
@@ -8553,7 +8592,16 @@ async function renderLive2D(s, sk){
                      起点 = **旧目标**（不是当前渲染值）⇒ 会产生跳变，这是真源行为 */
                   _st.start=_st.target; _st.target=v; _st.dur=_dur; _st.elapsed=0;
                 }
-                _st.elapsed=Math.min(_st.elapsed+__smDt, _st.dur);
+                /* S759 固定步长（真源 `Time.fixedDeltaTime` 语义）：
+                   低帧率下**变慢**是正确行为 —— 与游戏一致。
+                   `__smDt`（真实经过时间）只留作诊断，**不参与推进**。 */
+                /* S761 量纲断言：真源 smooth 最小非零值是 1ms
+                   ⇒ dur < 1 几乎不可能 ⇒ 说明有人按**秒**传了（如 0.1）
+                   ⇒ 置告警标记，供探针抓出 */
+                if(_st.dur>0 && _st.dur<1){
+                  try{ window.__l2SmoothWarnUnit='SUSPECT_SECONDS'; }catch(e){}
+                }
+                _st.elapsed=Math.min(_st.elapsed+FIXED_DT_MS, _st.dur);
                 const _k=(_st.dur>0)? (_st.elapsed/_st.dur) : 1;
                 /* S716 用**同一个** _smCalc（不另写公式 ⇒ 不会"验的和跑的不是一个"） */
                 const _sv=_smCalc(_st.start, _st.target, _st.dur, _st.elapsed);
@@ -8561,7 +8609,8 @@ async function renderLive2D(s, sk){
                   if(!window.__l2SmoothShadow) window.__l2SmoothShadow={};
                   window.__l2SmoothShadow[pid]={val:_sv, start:_st.start,
                     target:_st.target, dur:_st.dur, elapsed:_st.elapsed,
-                    k:_k, dt:__smDt, t:__smNow};
+                    k:_k, dt:FIXED_DT_MS, realDt:__smDt,
+                    mode:'fixed', t:__smNow};
                   /* ═══ 🔴 S718 第3步：`apply` 开关决定是否用平滑值替代原值 ═══
                      ## 一个开关两态（**共用同一份代码**，不写两套）
                      ```

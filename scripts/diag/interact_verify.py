@@ -159,7 +159,10 @@ JS = r"""(async(key)=>{ try{
   wrap.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,pointerId:7,clientX:cx,clientY:cy,button:0}));
   window.dispatchEvent(new PointerEvent('pointercancel',{bubbles:true,pointerId:7,clientX:cx,clientY:cy}));
   for(let i=0;i<10;i++){ window.dispatchEvent(new PointerEvent('pointermove',{bubbles:true,pointerId:7,clientX:cx+i*30,clientY:cy+i*20})); await t(25); }
-  await t(300); const p1=st();
+  /* S763 cancelStopsDrag 的等待 300→700ms：
+     headless 帧间隔 ~300ms ⇒ 300ms 只等 1 帧 ⇒ pointercancel 可能未生效
+     判据（审核）：等停止类判据必须 >= 2×帧间隔 = 600ms */
+  await t(700); const p1=st();
   out.cancelDrift=Math.abs(p1.x-p0.x)+Math.abs(p1.y-p0.y);
   out.cancelStopsDrag = out.cancelDrift < 3;
 

@@ -1,7 +1,7 @@
 ---
 name: live2d-web-runtime-integration
 description: 在网页里集成 Live2D Cubism Web 运行时做模型渲染与动作播放（pixi 6.5.2 + live2dcubismcore 5.1.0 + pixi-live2d-display 0.4.0 组合），覆盖 model3.json 加载、动作触发（startMotion 传参陷阱）、按部位点击触发（HitAreas 命中判定）、模型尺寸与 fit 基准、交互层反模式、内存销毁与无头 CDP 验证判据，**以及"点模型说话 + 台词字幕"层（§9：语音被下一条动作 dispose、首播竞态、按皮肤序号取词、正文与音频同源、字幕要在全屏目标内、开关验收要反向证据、"这一格没声"要先分清是没接上还是上游没下发）**，**以及逐帧探针的仪器体检前置（§25：十三条仪器 bug，含「手动 `im.update` 步进不能代替自然播放」与「冻结后首帧 extract 仍会推进一次，必须先丢弃一帧」、出帧源解耦、采样点挂 `coreModel.update` 入口、保活必须周期重发、坐标只许用页面出口、`stringify` 丢 undefined 键、pins 对比须先让渡）**，**以及「模型少了一个部件」的定性流程（§27：不透明度绑定反查必须带阳性对照、几何镜像配对区分「有件但关着」与「真的缺件」、真实播放态不冻结审计回答观感、像素差分不能当缺件证据、canvas rect 只许问页面、`getParameterId` 不存在、`getParameterIndex` 越界返回 count）**。当需要让 .moc3/.model3 模型在浏览器里"真的动起来"、或反馈"模型不动/乱抖/点不出动作/显示不全/少一只鞋少一条腿/某个部位消失"、或要在国内网络下载 Live2D 运行时库时使用。触发词：Live2D 网页播放、Cubism 运行时、pixi-live2d-display、Live2DModel 动作、模型点不动、idle 不播、HitAreas 点击、播完动作就卡死、判定区全丢、参数残留复位、模型画面是碎片堆、部件乱叠在一起、贴图错绑、Textures 顺序、加载成功但画面错乱、话没说完就被掐、一点声音都没有、台词字幕、点立绘出声、全屏没字幕、有声没字幕、audio 播放器看不见、逐帧探针、出帧源、1Hz 节流、fps 假绿、探针仪器坏了、部位消失、少一只鞋、少一条腿、部件是不是丢了、参数反查、不透明度绑定、镜像配对、参数效果测量、冻眨眼、相对阈值、整模重建。不适用于 Live2D 模型文件的 AssetBundle 逆向还原（那是 unity-assetbundle-painting-restore）与纯截图导出（headless-chrome-cdp-batch-export）。
-version: 1.10.42
+version: 1.10.43
 ---
 
 # Live2D 网页运行时集成
@@ -2345,3 +2345,31 @@ C 类：两者都无
 **判据**：`DETACHED` ≠ 脱离 Job。两者是**正交**的：
 - `DETACHED_PROCESS` ⇒ 脱离**进程树/控制台**
 - `BREAKAWAY_FROM_JOB` ⇒ 脱离 **Job**（被拒时用"孤儿"绕过）
+
+### 28.15 平滑层的四个数值/量纲事实（2026-11-08）
+
+```
+① **固定步长是 20ms（50Hz），不是 16.667ms（60Hz）**
+   真源依据链（实测闭合）：
+     event.lua:223  FixedUpdate = function(slot0)   ← slot0 = FixedUpdate 参数
+     event.lua:224      uv0:SetFixedDelta(slot0)
+     time.lua:47        uv0.fixedDeltaTime = slot1
+     time.lua:70    fixedDeltaTime = 0               ← 初始 0，未显式设过
+   ⇒ = Unity Time.fixedDeltaTime 默认 **0.02s = 50Hz**
+   ⚠️ 别拿 `Application.targetFrameRate`（live2ddrag.lua:15）推 ——
+      该变量**全文件只赋值、从未被使用**，与固定步长无关
+
+② **内部一律毫秒**（dur 来源 map.json 的 `smooth` 本就是毫秒）
+   边界零转换；出口命名带 Ms（`__l2SmoothDurOverrideMs`）；
+   dur<1 时置 `__l2SmoothWarnUnit='SUSPECT_SECONDS'`（抓"按秒传 0.1"）
+
+③ **`CustomSmoothValue` 默认用 Time.deltaTime，但唯一调用点传 fixedDeltaTime**
+   ⇒ "真源用固定步长"的依据是**调用点传了什么**，不是函数默认值
+   ⇒ 若将来发现别的调用点没传 slot4 ⇒ 那个走真实时间 ⇒ **两种行为并存**
+
+④ **改常量后必须扫所有断言该常量的地方**
+   把 16.667 改成 20 后，验收脚本判据仍写 16.667 ⇒ 红（本项目第三次同类失误）
+```
+
+**同族判据**：「等某状态停止/稳定」的等待必须 **>= 2×帧间隔**（headless ~300ms ⇒ 700ms）。
+`cancelStopsDrag`（300→700）与 `headClick`（200/150→650）是同一族缺陷。
