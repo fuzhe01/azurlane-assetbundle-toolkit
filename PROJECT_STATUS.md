@@ -220,6 +220,20 @@
 ```
 
 
+#### 2.12 阶段0/0.5 逐项核对（2026-11-09）
+
+| 项 | 状态 | 证据 |
+|---|---|---|
+| 服务器（本地 HTTP） | ✅ | `scripts/diag/serve_robust.py` + `start_server_once.py`（孤儿进程）；探针每步 re-check（S769） |
+| 硬链接 | ✅ | `deploy_gallery.py --check` ⇒ **同 inode 6/6，漂移 0** |
+| vendor 台账 | ✅ | `gallery_src/vendor/MANIFEST.json`（4 文件 + sha256）；`fetch_gallery_vendor.py --verify` 通过 |
+| 归档孤立脚本 | ✅ | `docs/archive/` **48 个文件**；`check_diag_hygiene.py` PASS（.diag 顶层散落代码 0） |
+| 文档索引 | ✅ | **S816 新建 `docs/INDEX.md`**（374 行）：166 个 TROUBLESHOOTING 章节 + 64 个 WF 条目 + 48 归档，全部带真实行号；自测抽样 20 项异常 0、随机 8 条行号有效 8 条 |
+| il2cpp 符号面（阶段0.5） | ✅ | `docs/spec/il2cpp_symbols.txt` **2027 KB**，含 `Live2dChar` / `Live2dCharWrap` 等 |
+
+**文档规模实测**：docs/*.md 19277 行 + docs/archive/*.md 18773 行 = **38050 行**，索引 374 行覆盖全部章节入口。
+
+
 ### 为什么不在本轮修（决策记录）→ 详见 [docs/archive/PROJECT_STATUS_change通道为何不在本轮修_20261108.md](docs/archive/PROJECT_STATUS_change通道为何不在本轮修_20261108.md)
 
 ## 3. 已加工资产清单
