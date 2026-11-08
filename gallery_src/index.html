@@ -8230,6 +8230,97 @@ async function renderLive2D(s, sk){
             「只跳过这一个参数」—— 两者在单参数场景等价，本页粒度更细。
          ⚠️ 递减用 `performance.now()`（与 `_coolTick` 同源，暂停时不推进）。 */
       const _delay=Object.create(null);   /* param → {until} */
+      /* ═══ 🔴 S713 平滑影子层 · 第1步（只计算不生效）═══
+         ## 算法（审核纠正后，真源 `live2dextend.lua:156-164` 逐字）
+         ```
+         slot3 = min(max((slot3 or 0) + (slot4 or Time.deltaTime), 0), slot2)
+         return slot0 + (slot1 - slot0) * slot3 / slot2, slot3
+         ```
+         ⇒ **从固定起点向目标线性插值**（累计时间），不是"每帧向目标逼近"
+         ⇒ 在 T 时刻**精确到达**；与帧率无关（用真实经过时间）
+
+         ## 数据（S711 实测）
+         ```
+         smooth 单位 = **毫秒**（中位数 100；100 出现 2222 次）
+         同一参数多行且 smooth 不同 = 48 个 ⇒ 时长按**行**取，不按参数
+         ```
+
+         ## 本步范围
+         ```
+         · 只计算 ⇒ 写 __l2SmoothShadow（供离线对照真源公式）
+         · **仍写原值到 core**（第3步才切换）
+         · 默认关闭（__l2SmoothCfg.on=false）
+         ``` */
+      const _smSt=Object.create(null);      /* param → {start,target,dur,elapsed} */
+      let _smLastT=0;
+      const _smAllow=(pid)=>{ try{
+        const c=window.__l2SmoothCfg;
+        if(!c || !c.on) return false;
+        if(c.all) return true;
+        return !!(c.params && Object.prototype.hasOwnProperty.call(c.params,pid));
+      }catch(e){ return false; } };
+      /* ═══ 🔴 S716 插值公式的**唯一定义**（真源 `live2dextend.lua:156-164`）═══
+         ```lua
+         slot3 = min(max((slot3 or 0) + (slot4 or Time.deltaTime), 0), slot2)
+         return slot0 + (slot1 - slot0) * slot3 / slot2, slot3
+         ```
+         ⇒ `start + (target-start) * clamp(elapsed,0,dur)/dur`
+         ## 为什么抽成纯函数
+         ```
+         S714/S715 实测两条不可行：
+           ① headless 帧间隔 ~285ms > 真源 smooth 中位数 100ms ⇒ 采不到中间值
+           ② 高频 put 目标 ⇒ 与产品**每帧自己的 put**竞态 ⇒ target 反复重置
+         ⇒ 端到端验短时平滑在 headless 里不可行
+         ⇒ **验算法用纯函数；验集成留到第 3 步端到端冒烟**
+         ⚠️ 纯函数必须与影子层**共用同一份实现**，否则"验的和跑的不是一个"⇒ 假绿
+         ``` */
+      const _smCalc=(start, target, dur, elapsed)=>{
+        const d=(typeof dur==='number'&&dur>0)? dur : 0;
+        if(d<=0) return target;                      /* 无平滑 ⇒ 直接给目标 */
+        const e=Math.min(Math.max(elapsed||0, 0), d);
+        return start + (target - start) * e / d;
+      };
+      const _smDurOf=(pid)=>{ try{
+        /* ═══ S715 测试专用时长覆盖（产品路径永不设置）═══
+           ## 为什么需要（S714 实测的环境限制）
+           ```
+           headless 帧间隔实测 **~285ms**（rAF ~3.5Hz），而真源 smooth 中位数 = 100ms
+           ⇒ 帧间隔 > 平滑时长 ⇒ elapsed 一帧就满 ⇒ **采不到中间值** ⇒ 验不了算法
+           ⇒ 判据：headless 里验平滑必须满足「时长 >> 帧间隔」
+              smooth=100ms（帧间隔 285ms）⇒ 不可验
+              smooth=2000ms（帧间隔 285ms）⇒ 可验（约 7 点）
+           ⇒ 做法：测试时用本出口把时效拉长，**只影响测试，不改产品数据**
+           ```
+           ⚠️ 涉及短时平滑的验收，三条路（本出口是第①条）：
+             ① 用时长覆盖拉长（本出口）
+             ② 用有头浏览器跑
+             ③ 手动驱动 commit（不靠真实帧） */
+        const ov=window.__l2SmoothDurOverride;
+        if(ov && ov[pid]!==undefined) return +ov[pid]||0;
+      }catch(e){}
+      try{
+        const rows=(KEY2ROWS_CACHE&&KEY2ROWS_CACHE[sk.key])||[];
+        for(const r of rows){
+          if(String(r.param||'')===String(pid)) return +r.smooth||0;
+        }
+      }catch(e){} return 0; };
+      const _smReset=()=>{ for(const k in _smSt) delete _smSt[k]; _smLastT=0; };
+      try{
+        window.__l2SmoothShadow={};
+        window.__l2SmoothReset=_smReset;
+        window.__l2SmoothCfg=window.__l2SmoothCfg||{on:false, apply:false};
+        /* S716 纯函数出口：验算法用（与影子层共用 _smCalc） */
+        window.__l2SmoothCalc=_smCalc;
+        /* 真源公式的独立复算（离线对照用；故意在出口里另写一遍，
+           以便"影子值 vs 复算值"能交叉验证——若两者不等说明 _smCalc 有 bug） */
+        window.__l2SmoothExpect=(start,target,dur,elapsed)=>{
+          const d=(typeof dur==='number'&&dur>0)? dur : 0;
+          if(d<=0) return target;
+          const e=Math.min(Math.max(elapsed||0, 0), d);
+          return start + (target - start) * (e / d);
+        };
+      }catch(e){}
+
       const put=(pid,v,prio,blend,delayMs)=>{
         if(!pid || typeof v!=='number' || !isFinite(v)) return;
         if(typeof delayMs==='number' && delayMs>0){
@@ -8260,6 +8351,10 @@ async function renderLive2D(s, sk){
       };
       /* 帧内提交：按裁决结果写给 coreModel，然后清空（每帧重建，不复用上帧意图） */
       const commit=(core)=>{
+        /* S713 每帧一次的时间基准（与帧率解耦：用**真实经过时间**） */
+        const __smNow=performance.now();
+        const __smDt=_smLastT? Math.max(0,__smNow-_smLastT):0;
+        _smLastT=__smNow;
         lastSnap=snap();                      /* 先留快照，供 __l2ExecDump 读取 */
         /* ═══ 2026-11-04 二次修正：`Additive` **不能用在每帧推进上** ═══
            依据 `additive_risk.py` + `live2d.lua` 实测：
@@ -8403,6 +8498,72 @@ async function renderLive2D(s, sk){
                 }
               }
             }catch(e){}
+            /* ═══ S713 影子：算一份平滑值，**不改变写入值** ═══ */
+            if(_smAllow(pid)){
+              const _dur=_smDurOf(pid);
+              if(_dur>0){
+                let _cur=null;
+                try{
+                  const _ix=(core.getParameterIndex?core.getParameterIndex(pid):-1);
+                  if(_ix>=0) _cur=+core.getParameterValueByIndex(_ix);
+                }catch(e){}
+                let _st=_smSt[pid];
+                if(!_st){
+                  _st={start:(_cur===null?v:_cur), target:v, dur:_dur, elapsed:0};
+                  _smSt[pid]=_st;
+                }else if(_st.target!==v){
+                  /* 真源 setTargetValue（`live2ddrag.lua:574-576`）：
+                     起点 = **旧目标**（不是当前渲染值）⇒ 会产生跳变，这是真源行为 */
+                  _st.start=_st.target; _st.target=v; _st.dur=_dur; _st.elapsed=0;
+                }
+                _st.elapsed=Math.min(_st.elapsed+__smDt, _st.dur);
+                const _k=(_st.dur>0)? (_st.elapsed/_st.dur) : 1;
+                /* S716 用**同一个** _smCalc（不另写公式 ⇒ 不会"验的和跑的不是一个"） */
+                const _sv=_smCalc(_st.start, _st.target, _st.dur, _st.elapsed);
+                try{
+                  if(!window.__l2SmoothShadow) window.__l2SmoothShadow={};
+                  window.__l2SmoothShadow[pid]={val:_sv, start:_st.start,
+                    target:_st.target, dur:_st.dur, elapsed:_st.elapsed,
+                    k:_k, dt:__smDt, t:__smNow};
+                  /* ═══ 🔴 S718 第3步：`apply` 开关决定是否用平滑值替代原值 ═══
+                     ## 一个开关两态（**共用同一份代码**，不写两套）
+                     ```
+                     on=true,  apply=false  ⇒ 只算不生效（第1步，S714/S717 已验零影响）
+                     on=true,  apply=true   ⇒ 算且生效（第3步）
+                     默认 on=false, apply=false ⇒ **产品行为完全不变**
+                     ```
+                     ⚠️ 若 apply 另写一套 ⇒ "验的和跑的不是一个" ⇒ 假绿
+                     ⇒ 必须用**同一个** `_sv`（S716 的 `_smCalc` 已保证公式唯一）
+                     ## 硬约束（目标原文）
+                     ```
+                     「写参数前若该参数可能被装扮 pin 管必须先撤pin」
+                     ⇒ 若该参数被装扮 pin 管，pin 会把平滑压住
+                     ⇒ 本步：**不强行撤 pin**（避免破坏装扮语义），只
+                        **跳过平滑**并留痕到 `__l2SmoothPinSkip`，供后续决策
+                     ``` */
+                  const _ap=(window.__l2SmoothCfg&&window.__l2SmoothCfg.apply);
+                  if(_ap){
+                    let _pinned=false;
+                    try{
+                      const _pf=window.__l2PinsOf;
+                      if(typeof _pf==='function'){
+                        const _p=_pf();
+                        _pinned=!!(_p && _p[pid]!==undefined && _p[pid]!==null);
+                      }
+                    }catch(e){}
+                    if(_pinned){
+                      if(!window.__l2SmoothPinSkip) window.__l2SmoothPinSkip={};
+                      window.__l2SmoothPinSkip[pid]=
+                        (window.__l2SmoothPinSkip[pid]||0)+1;
+                    }else{
+                      v=_sv;                      /* ★ 用平滑值替代原值 */
+                      if(!window.__l2SmoothApplied) window.__l2SmoothApplied={};
+                      window.__l2SmoothApplied[pid]=(window.__l2SmoothApplied[pid]||0)+1;
+                    }
+                  }
+                }catch(e){}
+              }
+            }
             core.setParameterValueById(pid, v);
             /* ★ 2026-11-04：**写入瞬间**采样（最可信的观测点）
                `stateApply` 里那份采样不可靠：`play()` 之后 `_rvPending` 已消费，
