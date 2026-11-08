@@ -1,7 +1,7 @@
 ---
 name: live2d-web-runtime-integration
 description: 在网页里集成 Live2D Cubism Web 运行时做模型渲染与动作播放（pixi 6.5.2 + live2dcubismcore 5.1.0 + pixi-live2d-display 0.4.0 组合），覆盖 model3.json 加载、动作触发（startMotion 传参陷阱）、按部位点击触发（HitAreas 命中判定）、模型尺寸与 fit 基准、交互层反模式、内存销毁与无头 CDP 验证判据，**以及"点模型说话 + 台词字幕"层（§9：语音被下一条动作 dispose、首播竞态、按皮肤序号取词、正文与音频同源、字幕要在全屏目标内、开关验收要反向证据、"这一格没声"要先分清是没接上还是上游没下发）**，**以及逐帧探针的仪器体检前置（§25：十三条仪器 bug，含「手动 `im.update` 步进不能代替自然播放」与「冻结后首帧 extract 仍会推进一次，必须先丢弃一帧」、出帧源解耦、采样点挂 `coreModel.update` 入口、保活必须周期重发、坐标只许用页面出口、`stringify` 丢 undefined 键、pins 对比须先让渡）**，**以及「模型少了一个部件」的定性流程（§27：不透明度绑定反查必须带阳性对照、几何镜像配对区分「有件但关着」与「真的缺件」、真实播放态不冻结审计回答观感、像素差分不能当缺件证据、canvas rect 只许问页面、`getParameterId` 不存在、`getParameterIndex` 越界返回 count）**。当需要让 .moc3/.model3 模型在浏览器里"真的动起来"、或反馈"模型不动/乱抖/点不出动作/显示不全/少一只鞋少一条腿/某个部位消失"、或要在国内网络下载 Live2D 运行时库时使用。触发词：Live2D 网页播放、Cubism 运行时、pixi-live2d-display、Live2DModel 动作、模型点不动、idle 不播、HitAreas 点击、播完动作就卡死、判定区全丢、参数残留复位、模型画面是碎片堆、部件乱叠在一起、贴图错绑、Textures 顺序、加载成功但画面错乱、话没说完就被掐、一点声音都没有、台词字幕、点立绘出声、全屏没字幕、有声没字幕、audio 播放器看不见、逐帧探针、出帧源、1Hz 节流、fps 假绿、探针仪器坏了、部位消失、少一只鞋、少一条腿、部件是不是丢了、参数反查、不透明度绑定、镜像配对、参数效果测量、冻眨眼、相对阈值、整模重建。不适用于 Live2D 模型文件的 AssetBundle 逆向还原（那是 unity-assetbundle-painting-restore）与纯截图导出（headless-chrome-cdp-batch-export）。
-version: 1.10.47
+version: 1.10.48
 ---
 
 # Live2D 网页运行时集成
@@ -2500,3 +2500,33 @@ A/B 对照（决定性）：
 
 **"单独跑绿、串联跑红" 的处置**：优先怀疑"固定等待不够"而非产品问题。
 本项目已因此修过 5 处：`headClick` / `cancelStopsDrag` / 第9步 / 第13-14步 / 第12步。
+
+### 28.20 三条「仪器可信度」判据 + 拆保护的铁律（2026-11-09）
+
+**三条仪器可信度判据（缺一不可）**：
+```
+① **出口存在性**：探针不许调内部函数，必须走 `window.__l2*` 出口
+② **「未观测到」≠「不存在」**：必须显式区分
+   （我 4 次误判 S771/S783/S784/S796 全是这两者混同）
+③ **读值必须三态 + why 枚举**：
+   {ok:true, v:<值>}                        ← 读到了
+   {ok:true, v:null, verified:true}         ← 确认不存在
+   {ok:false, why:'EXCEPTION'|'TIMEOUT'|'WRONG_TYPE'|'PRECONDITION_MISSING'|'EMPTY_RESULT'}
+   ⇒ **禁止返回裸 null / 裸 0**
+   ⇒ `WRONG_TYPE` 必须打印实际类型（我 S796 就是 Promise 被序列化成 `{}`，若打印类型立刻定位）
+```
+
+**拆保护的铁律**：
+```
+拆掉一个保护（限速/钳制/上限）前，必须：
+① 证明"该保护在本场景不必要"（不能只证明"通常不触发"）
+② 换成**更宽的有限上限**，而不是无限
+   （我把 PIXI 100ms 拆成 Infinity ⇒ 后台切回跳 600 秒，从"慢"变"跳"）
+③ 验证"大输入是否有害"必须在**该输入会起作用的状态**下做
+   （我在 idle 静止态喂大 delta ⇒ 参数没在动 ⇒ 空判据）
+④ "数值不崩" ≠ "用户不觉察"（跳帧是视觉现象）
+```
+
+**同族**：`PIXI.Ticker.shared` 的 `minFPS=10 ⇒ _maxElapsedMS=100ms` 是 PIXI 出厂保护；
+`minFPS=0` ⇒ `_maxElapsedMS = 1/0 = Infinity`（不是 16.67，TARGET_FPMS 卡的是 r 的上限）。
+正确修法：Ticker 不限速 + **Live2D 自己钳 1000ms**（包装 `Live2DModel.update` 公开方法）。

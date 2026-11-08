@@ -2388,6 +2388,46 @@ async function renderLive2D(s, sk){
     wrap.appendChild(app.view); my.app=app;
     const L2M=PIXI.live2d.Live2DModel;
     const mdl=await L2M.from(P+model+'/'+sk.live2dBase+'.model3.json',{autoInteract:false});
+    /* ═══ 🔴 S803 Live2D 自己钳 dt 上限（保住 PIXI 100ms 保护的本意）═══
+       ## 为什么需要（S794 把 PIXI 钳制拆成 Infinity）
+       ```
+       Ticker.shared.minFPS=0 ⇒ _maxElapsedMS=Infinity ⇒ **完全无上限**
+       ⇒ 后台 10 分钟切回 ⇒ delta 可能 600000ms
+       ⇒ Live2D elapsedTime += dt ⇒ **瞬间推进 600 秒** ⇒ 动作跳到末态（用户看到"动作消失"）
+       ```
+       ## S802 实测（动作推进中喂 5×600000ms）
+       ```
+       elapsedTime 前进 **605862 ms**（大 delta 真被吃进去）
+       物理参数全 0 / 无 NaN / 无超界 ⇒ 数值层未崩
+       但"跳帧"是**视觉**现象 ⇒ 数值不崩 ≠ 用户不觉察
+       且本模型物理参数恰好都是 0 ⇒ **不代表 264 个模型都安全**
+       ```
+       ## 修法（审核方案，折中）
+       ```
+       · Ticker 不限速（maxFPS=0/minFPS=0）⇒ deltaMS = 真实间隔（修掉慢 5.5 倍）
+       · Live2D **自己钳 1000ms** ⇒ 覆盖 <10fps 掉帧（比 PIXI 的 100ms 宽容 10 倍），
+         又防后台切回跳 600 秒
+       · 只包装 Live2DModel 的公开方法 `update`，不动 PIXI / vendor
+       ```
+       ## 判据
+       ```
+       1000ms = 1fps ⇒ 帧率 >=1fps 时不触发（覆盖所有真实使用场景）
+       后台切回最多推进 1 秒 ⇒ 动作最多跳 1 秒，而不是 10 分钟
+       ``` */
+    try{
+      const _DT_CAP_MS=1000;
+      const _origUpdate=mdl.update.bind(mdl);
+      let _capHits=0;
+      mdl.update=function(dt){
+        const capped=Math.min(dt,_DT_CAP_MS);
+        if(capped!==dt){ _capHits++; }
+        return _origUpdate(capped);
+      };
+      window.__l2DtCap={cap_ms:_DT_CAP_MS, hits:function(){return _capHits;},
+                        installed:true};
+    }catch(e){
+      try{ window.__l2DtCap={installed:false, err:String(e&&e.message||e)}; }catch(e2){}
+    }
     /* 裁剪遮罩缓冲：Cubism 把多个 mask 铺在同一张正方形 RT 上（每块约 N/⌈√maskCount⌉），
        所以 N 必须 ≥ 画布长边 × √maskCount 才能 1:1；只按 DPR 给 1024/2048 在 mask 多时仍会放大出阶梯。
        统一按模型实际 mask 数算（不需要逐模型配置）。上限 2048：8192 的 mask RT 在集显上
