@@ -226,20 +226,34 @@ def _ensure_server(port):
     if _alive():
         return None, True
 
-    here = os.path.dirname(os.path.abspath(__file__))
-    proc = subprocess.Popen(
-        [sys.executable, os.path.join(here, 'serve_robust.py'), str(port)],
-        cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    for _ in range(40):
-        _t.sleep(0.4)
-        if _alive():
-            print('[S750] 已在 8778 拉起健壮服务器（本进程子进程 PID=%d）'
-                  % proc.pid, flush=True)
-            import atexit
-            atexit.register(lambda: (proc.terminate()
-                                     if proc.poll() is None else None))
-            return proc, True
-    return proc, False
+    # ═══ 🔴 S758 改为**纯探测**：不自己启动（根因见下）═══
+    # ## 死因确认（S757 实测，日志 121 行 / 多个 PID）
+    # ```
+    # 服务器被**反复杀死并重建**，但日志里**没有** `serve_forever-err`
+    # ⇒ 不是异常退出 ⇒ **内核级杀死**
+    # ```
+    # ## 根因（AGENTS.md 已写明，`chrome_tree` 的兜底）
+    # ```
+    # `CreateJobObjectW` + `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`
+    # + `AssignProcessToJobObject`（不要求是 job 的创建子进程）
+    # ⇒ 父进程一死 ⇒ 内核关闭 job 最后一个句柄 ⇒ **job 内所有进程被杀光**
+    # ⇒ 我的服务器被 assign 进探针的 job ⇒ 探针退出时被杀
+    # ⇒ DETACHED **不阻止**（它只脱离进程树/控制台，不脱离 **Job**）
+    # ⇒ `CREATE_BREAKAWAY_FROM_JOB` 本机被拒（AGENTS.md：WinError 5）
+    # ```
+    # ## 而"手动/外层启动"可行（S756 已验证）
+    # ```
+    # `python -c "subprocess.Popen(...)"` 外层 python **立即退出**
+    # ⇒ 服务器成**孤儿**、没被 assign 进任何 job
+    # ⇒ 实测活了 **65 次心跳（~325s）**，跑完前 8 步 rc=0 ✅
+    # ```
+    # ## ⇒ 所以这里只探测，不启动；启动交给 start_server_once.py
+    if _alive():
+        return None, True
+    print('[S758] 服务器不可达 ⇒ 请先执行：', flush=True)
+    print('        py -3 scripts/diag/start_server_once.py %d' % port,
+          flush=True)
+    return None, False
 
 
 def _reap_stale_chrome():

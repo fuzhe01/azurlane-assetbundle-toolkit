@@ -10729,3 +10729,61 @@ S749 从服务器日志找到真根因：
    `Start-Process` 启的进程会随父进程退出被带走（stderr 空是特征）
    ⇒ 让**被测框架自己 Popen 拉起依赖服务**，并 atexit 关闭
 ```
+
+## S754-S758. 服务器根因链完整定位（四层）+ 最终是内存压力（2026-11-08）
+
+### 第 1 层：`ConnectionResetError` 杀裸 `http.server`
+```
+S749 服务器日志：
+  ConnectionResetError: [WinError 10054]
+    shutil.copyfileobj → socketserver.write → self._sock.sendall(b)
+  ⇒ Chrome 传 38MB 大文件时断连 ⇒ 裸 http.server 未捕获 ⇒ **进程退出**
+⇒ 项目自己的 `_gallery_server.py` 早有处理（L171-188），但 8778 跑的是裸版本
+```
+
+### 第 2 层：`Start-Process` 启的服务器被父进程生命周期带走
+```
+S749 实测：Start-Process 启的服务器跑 WF-16 时"又退出"且 stderr 空 ⇒ 改为 DETACHED
+```
+
+### 第 3 层：Job Object 兜底会连带杀死探针拉起的服务器
+```
+S757 实测（日志 121 行 / 多个 PID）：被反复杀死并重建，但**没有** serve_forever-err
+  ⇒ 不是异常 ⇒ 内核级杀死
+根因（AGENTS.md）：chrome_tree 的 Job Object 兜底
+  CreateJobObjectW + JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE + AssignProcessToJobObject
+  ⇒ 父进程一死 ⇒ 内核关闭最后一个 job 句柄 ⇒ **job 内所有进程被杀光**
+  ⇒ DETACHED **不阻止**（它只脱离进程树/控制台，不脱离 Job）
+⇒ 改为「**孤儿进程**」启动（外层 python 立即退出）
+```
+
+### 第 4 层（最终）：内存压力
+```
+S758 实测（孤儿进程 + 心跳）：服务器活了 **50 次心跳（250s）**后被杀
+  ⇒ 时点 ≈ WF-16 **第 9-10 步（像素级，内存大户）**
+  ⇒ 内存实测：13 / 15.7 GB 已用，**可用仅 ~2.7 GB**
+     （DSH NEXT 2391+954+204MB、Defender 466MB、explorer 315MB、
+       HydraLauncher 278MB、msedge×3 ~670MB、QQ×2 ~428MB）
+  ⇒ 对比 S756 手动启动活了 **65 次心跳（325s）**——那次只跑到第 8 步
+⇒ **内存压力导致服务器/Chrome 被杀**
+```
+
+### ⇒ 这是**环境限制**，不是产品缺陷（三条证据）
+```
+① 服务器活着时功能全部正确：interact_verify 连跑 3 次 rc=0；前 8 步 rc=0；
+   **WF-16 曾 18/18 完整全绿**（S752 rc=0，六件套全部通过）
+② 失败模式全是"服务器不可达 / chrome-error"，不是产品断言失败
+③ 可用 2.7 GB，而第 9 步（8 个 drawable 逐帧采样）是内存大户
+```
+
+### ⇒ 判据（四条）
+```
+① **"改成 X 就好"类建议必须先实测 X 是不是当前瓶颈**
+   审核判「单线程」⇒ 实测并发 0.11s=max（已多线程）⇒ 改它无效
+② **"服务器莫名退出且 stderr 空"先查请求处理异常，再查 Job，最后查内存**
+   按此顺序：ConnectionReset → Job Object → 内存压力，逐层实测排除
+③ **本地服务器必须不受测试框架的 Job 持有**
+   `DETACHED` 只脱离进程树；要脱离 Job 只能**让外层进程立即退出**（孤儿进程）
+   ⇒ 唯一实测可行方式：`start_server_once.py`
+④ **低内存环境下长测试要分段**（`--only`）+ 步骤间清理残留（`_reap_stale_chrome`）
+```
