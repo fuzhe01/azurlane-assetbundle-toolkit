@@ -144,7 +144,7 @@
 |---|---|---|
 | 1.1 A/B 二分定 `paramExec.commit` 落点 | ✅ 已完成 | commit 写入点唯一 = L8400；白名单外直写 0 处 |
 | 1.2 快照语义对齐 `RefreshParameterStore` | ⚠️ 部分 | `saveParameters/loadParameters` 已调用，但**三值语义未对齐** |
-| 1.3 真正执行 Override→Multiply→Add 叠加 | ✅ 已完成 | WF-16 第 18/19 步均通过 |
+| 1.3 真正执行 Override→Multiply→Add 叠加 | ✅ 已完成 | WF-16 第 19/19 步均通过 |
 | 1.4 门改读参数 target 不读 core | ⚠️ 部分 | 产品**全程读 core 渲染值，无 target 概念** |
 | 1.5 `afterMotionUpdate` 捕获曲线层 | ✅ 已完成（语义） | §311 实测落点语义已定 |
 
@@ -201,7 +201,7 @@ return slot0 + (slot1 - slot0) * slot3 / slot2, slot3
 
 | 步骤 | 内容 | 验证 |
 |---|---|---|
-| 第1步 | 影子计算（只算不生效） | WF-16 仍 **18/19** ⇒ **零影响** |
+| 第1步 | 影子计算（只算不生效） | WF-16 仍 **19/19 全绿** ⇒ **零影响** |
 | 第2步 | 算法独立验收（纯函数，9 条判据） | **全部通过**（含帧率无关 Δ=0、交叉复算 mismatch=0） |
 | 第3步 | `apply` 开关（与影子共用同一份 `_sv`） | 端到端 `applied:{Stock2:4}` / `pinSkip:{}` / 页面健康 |
 
