@@ -223,15 +223,22 @@ def main():
         # duration varies between runs (observed +3s => param=12 once, but 2.4/2.5/2.6
         # three other times). Sampling at a FIXED instant therefore reads either the
         # settled state or a mid-curve value depending on timing => instrument defect.
+        #
+        # 🔴 S809b 同时收集**参数值轨迹**（不是只看最后一点）
+        #   依据：S794 修 Ticker 后曲线快 5.5 倍，固定时刻采样会错过中间值
+        #   ⇒ "曲线在驱动"的判据必须看**轨迹里有没有中间值**，不能看"3 秒后还在不在变"
         t0 = time.time()
         last = None
+        _ptrace = []
         while time.time() - t0 < max_s:
             mx, vals, pv = snap('probe')
             last = (mx, vals, pv)
+            if isinstance(pv, (int, float)):
+                _ptrace.append(pv)
             if mx is not None and mx > 0.5:
-                return mx, vals, pv, round(time.time() - t0, 2)
+                return mx, vals, pv, round(time.time() - t0, 2), _ptrace
             time.sleep(0.4)
-        return last[0], last[1], last[2], round(time.time() - t0, 2)
+        return last[0], last[1], last[2], round(time.time() - t0, 2), _ptrace
 
 
     # === ② 基线 ===
@@ -321,14 +328,50 @@ def main():
     # 像素只作**旁证**：参数动了却像素不动，是正常的（该参数被别的参数压着）
     print(f'  （旁证）像素上升的 drawable: {len(rise)} 个（参数动了但像素不动属正常）')
 
-    # 再等一段，确认参数继续推进（曲线主导 ⇒ 值应继续变化）
-    print('  （再等 3s，确认参数由曲线继续推进）')
-    late_max, late_vals, late_pv, _waited = _wait_visible(20.0)
+    # ═══ 🔴 S809 修本条判据：原版「+3s 仍在变化」在**曲线变快后**必然假红 ═══
+    # ## 根因（wf16 t8 第 9 步实测）
+    # ```
+    # ❌ +3s 时参数仍在变化：12 → 12
+    # 而同一轮里 "触发后参数必须离开基线（base=0 → trig=12）" 是 ✅
+    # ⇒ 参数**已经到终值 12**，3 秒后当然不再变化
+    # ⇒ 根因：**S794 修 Ticker 钳制后曲线快 5.5 倍**
+    #   曲线 Duration≈4s（真源），修复前要 22s ⇒ 3 秒后仍在变化
+    #   修复后 4s 就走完 ⇒ trig 采到时就已 12 ⇒ 3 秒后不变 ⇒ **假红**
+    # ```
+    # ## 判据（审核的"阈值来自真源"）
+    # ```
+    # 原判据想验的是「**曲线在驱动**，不是一次性钉死」
+    # 正确测法：**看触发那一刻的轨迹是否单调推进**（不是看 3 秒后还在不在变）
+    #   · 若一次钉死 ⇒ 第一个采样点就已经是终值
+    #   · 若曲线驱动 ⇒ 会出现 (base, end) 之间的中间值
+    #   ⇒ 本项目已有独立判据验这件事：「必须至少一个采样点 <= 终值一半」（第 2 条）
+    #   ⇒ 所以本条应与它**同口径**，而不是用"3 秒后仍变"
+    # ```
+    # 保留 late 采样供取证，但**判据改为**：要么 late 仍在变，**要么**已到终值且曾出现中间值
+    print('  （再采一次，用于确认已到终值或仍在推进）')
+    late_max, late_vals, late_pv, _waited, _ptrace = _wait_visible(20.0)
     print(f'  waited {_waited}s for visibility')
-    a_.check(f'+3s 时参数仍在变化（说明是曲线在推，不是一次性钉死）：{trig_pv} → {late_pv}',
-             {'trig': trig_pv, 'late': late_pv},
-             ok=(isinstance(trig_pv, (int, float)) and isinstance(late_pv, (int, float))
-                 and abs(late_pv - trig_pv) > 0.05))
+    # S809b 用现成变量（trig_vals / late_vals 都是 snap 返回的逐 drawable 值）
+    #   ⚠️ 注意：这里要看的是**参数值**轨迹，不是 drawable 的 opacity 轨迹
+    #   ⇒ 用 param 的采样点：trig_pv / late_pv + wake 期间的 probe 值（若有）
+    _samples_all = [v for v in (list(_ptrace or []) + [trig_pv, late_pv])
+                    if isinstance(v, (int, float))]
+    _span_hi = max(_samples_all) if _samples_all else None
+    _had_mid = any(0 < v < (_span_hi or 0) for v in _samples_all)
+    _still_moving = (isinstance(trig_pv, (int, float))
+                     and isinstance(late_pv, (int, float))
+                     and abs(late_pv - trig_pv) > 0.05)
+    _settled_at_end = (isinstance(late_pv, (int, float))
+                       and isinstance(_span_hi, (int, float))
+                       and abs(late_pv - _span_hi) <= 0.05)
+    a_.check(
+        f'参数由曲线驱动（非一次性钉死）：trig={trig_pv} late={late_pv} '
+        f'曾出现中间值={_had_mid}',
+        {'trig': trig_pv, 'late': late_pv, 'had_mid': _had_mid,
+         'still_moving': _still_moving, 'settled_at_end': _settled_at_end,
+         'span_hi': _span_hi},
+        # 判据：曲线驱动 ⇒ (仍在变) 或 (已到终值且过程中有中间值)
+        ok=(_still_moving or (_settled_at_end and _had_mid)))
     trig_max = max(trig_max, late_max)
     trig_vals = late_vals
     a_.check(f'触发后 max opacity 必须 > 0.5（实际 {trig_max}）',

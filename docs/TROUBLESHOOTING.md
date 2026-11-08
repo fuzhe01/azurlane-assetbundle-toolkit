@@ -11576,3 +11576,82 @@ PIXI 的 100ms 钳制**只在帧间隔 >100ms 时触发**：
    ⇒ 但拆掉后后台切回会跳 600 秒 ⇒ **从"慢"变成"跳"**
    ⇒ 正确做法：**换成更宽的有限上限（1000ms）**，而不是无限
 ```
+
+## S805-S809. 阶段1.2/1.4 补齐（三值+target 出口）+ 第9步真源校准（2026-11-09）
+
+### 一、核实 1.2/1.4 的真实状态（不看注释，实测语义）
+```
+PROJECT_STATUS 2.10.4 记 1.2/1.4 为「⚠️ 部分」，理由：
+  1.2 三值语义未对齐 / 1.4 产品全程读 core 渲染值，无 target 概念
+
+S805 实测（决定性）：
+  ① 平滑层三值**齐全且工作正常**：
+     shadow = {val:0.933, start:1, target:0, dur:1200, elapsed:80, k:0.067, dt:20}
+     ⇒ **1.2 的三值语义其实已由平滑层提供**
+  ② 但**没有任何对外可读的 target 出口**：
+     __l2TargetOf / __l2SmoothTarget / __l2Target / __l2ParamTarget /
+     __l2SmoothStateOf  →  **全部 undefined**
+     ⇒ ⇒ **1.4 的真实缺口不是"没有 target 概念"，而是"target 存在但不可读、无判定点"**
+```
+⚠️ 附带发现：`gallery_src/index.html` 里 30 处 `parameterTargetValue` **全是真源 Lua 注释引用**
+  （带 `--` 注释符与 Lua 语法 `then`/`math.abs`），不是 JS 产品代码
+  ⇒ 判据：**统计代码时要先剥离注释**（本项目 §573/S748 已踩过同族）
+
+### 二、S806 补三个只读出口（最小、不改现有行为）
+```
+window.__l2TargetOf(pid)       → 目标值；无状态时 **null**（不是 0）
+window.__l2SmoothStateOf(pid)  → {start,target,elapsed,dur,k,val}
+window.__l2ReachedOf(pid,tol)  → 按真源语义 |val-target| < tol 判定，**三态返回**
+                                 {ok:true,reached,val,target,tol} /
+                                 {ok:false,why:'NO_SMOOTH_STATE'|'EXCEPTION'}
+```
+⚠️ 硬约束遵守：**只读不写**（目标原文「写参数前若该参数可能被装扮 pin 管必须先撤 pin」），
+   并在注释里显式声明"后来人要加写入逻辑必须先撤 pin"。
+
+### 三、S807 仪器自测（目标硬约束：仪器必须先自测，已知锚点必须命中）
+```
+6 项全过：
+  正例1  put+commit(1)    ⇒ target === 1      （已知锚点命中）✅
+  正例1b put+commit(0.25) ⇒ target === 0.25   （跟着变，非常数）✅
+  正例2  stateOf.val === smoothCalc(start,target,dur,elapsed)  （交叉复算）✅
+  正例3  reached === (|val-target| < tol)      （独立算式）✅
+  阴性1  不存在的参数 ⇒ {ok:false, why:'NO_SMOOTH_STATE'}（不是裸 false）✅
+  阴性2  targetOf 返回 **null** 而非 0          （未观测≠不存在）✅
+  区分力：正例 ok:true / 阴性 ok:false ✅
+```
+
+### 四、🔴 自测过程中我自己踩的三个坑（都记录）
+```
+① S807 原版把 cfg 设置与 put+commit 放**同一个 ev** ⇒ _smSt 未建 ⇒ 读到 null
+   S808 最小定位实测：**分成两步**（先设 cfg，再 put+commit）⇒ t:1, s:{target:1,dur:1200} ✅
+   ⇒ 判据：**设置开关与使用开关必须分帧**
+
+② 原版只调 `put` 就期望 `_smTt` 存在
+   ⇒ 但 `_smSt` **只在 `commit` 里创建**（put 只写 cells）
+   ⇒ 判据：测"每帧推进的语义"必须走完 **put → commit** 完整链路
+
+③ `%` 格式化与 JS 串里的 `%` 冲突（TypeError: not all arguments converted）
+   ⇒ 改用 `.replace('__TV__', str(v))`
+```
+
+### 五、S809 第 9 步判据按真源校准（S794 修 Ticker 的连带影响）
+```
+wf16 t8 第 9 步实测：
+  ❌ +3s 时参数仍在变化：12 → 12
+  而同一轮 "触发后参数必须离开基线（base=0 → trig=12）" 是 ✅
+⇒ 根因：**S794 修 Ticker 钳制后曲线快 5.5 倍**
+  曲线 Duration≈4s（真源）；修复前要 22s ⇒ 3 秒后仍在变
+  修复后 4s 走完 ⇒ trig 采到时已 12 ⇒ 3 秒后不变 ⇒ **假红**
+
+修法（S809）：判据改为「(仍在变) 或 (已到终值且过程中出现中间值)」
+  并让 `_wait_visible` 收集**参数值轨迹**（不只最后一点）
+验证：`trig=1.4834 → late=10.4834，曾出现中间值=True` ⇒ 10 条全绿
+```
+⇒ 判据：**"某值仍在变化"类断言，在驱动速度变化后必然失效** —— 应改为"轨迹里是否有中间值"
+
+### 六、🎉 连续 3 次完整全绿（加入 1.4 出口 + 第9步校准之后）
+```
+第1次: rc=0 全绿=True 失败=无
+第2次: rc=0 全绿=True 失败=无
+第3次: rc=0 全绿=True 失败=无
+```

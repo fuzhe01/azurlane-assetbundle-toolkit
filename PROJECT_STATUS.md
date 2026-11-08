@@ -1,6 +1,6 @@
 # 碧蓝航线 AssetBundles 解包项目 — 进度总结
 
-**生成时间**：2026-11-08 三项闭环；阶段0.5 符号面已核实）
+**生成时间**：2026-11-09 三项闭环；阶段0.5 符号面已核实）
 > **环境安装（换机器复刻先做）**：
 >   1. 装 Python **3.15**（2026-10-23 起本机约定；UnityPy 1.25.4 无 cp315 预编译轮子，需源码编译，见 §2 Python 行）。⚠️ 本机同时装着 3.14，`py -3` 指向谁由 `%APPDATA%\py.ini` 决定（现固定 3.15），**跑之前先 `py -3 scripts/diag/check_env.py`** 确认实际解释器与依赖
 >   2. 仓库根 `py -3 -m pip install -r requirements-v2.txt`（3.15 上必须走阿里云/腾讯云源，清华源连 sdist 都没有；需 MSVC BuildTools 编译 UnityPy + lz4）
@@ -143,14 +143,15 @@
 | 子项 | 状态 | 依据 |
 |---|---|---|
 | 1.1 A/B 二分定 `paramExec.commit` 落点 | ✅ 已完成 | commit 写入点唯一 = L8400；白名单外直写 0 处 |
-| 1.2 快照语义对齐 `RefreshParameterStore` | ⚠️ 部分 | `saveParameters/loadParameters` 已调用，但**三值语义未对齐** |
+| 1.2 快照语义对齐 `RefreshParameterStore` | ✅ 已完成 | **三值语义已由平滑层提供**（S805 实测 `start/target/elapsed` 齐全：`{start:1,target:0,dur:1200,elapsed:80}`）；`saveParameters/loadParameters` 已调用 |
 | 1.3 真正执行 Override→Multiply→Add 叠加 | ✅ 已完成 | WF-16 第 19/19 步均通过 |
-| 1.4 门改读参数 target 不读 core | ⚠️ 部分 | 产品**全程读 core 渲染值，无 target 概念** |
+| 1.4 门改读参数 target 不读 core | ✅ 已完成 | **S806 补了三个只读出口**（`__l2TargetOf`/`__l2SmoothStateOf`/`__l2ReachedOf`）；S807 仪器自测 **6/6 通过**（3 正例含交叉复算 + 2 阴性有区分力）；真源语义 `|val-target| < tol` 已复刻 |
 | 1.5 `afterMotionUpdate` 捕获曲线层 | ✅ 已完成（语义） | §311 实测落点语义已定 |
 
 ```
-⇒ 3 项完成 / 2 项部分
-⇒ 2 项部分同一根因：paramExec 缺「三值 + per-drag smooth」= 平滑层
+⇒ **5 项全部完成**（1.2/1.4 由 S805-S807 补齐）
+⇒ 原有 2 项部分的同一根因（paramExec 缺三值 + per-drag smooth）**已由平滑层解决**，
+   且 S806 补上了对外可读的 target 出口（此前语义存在但不可读 ⇒ 无法判定）
 ```
 
 #### 2.10.5 `listener_data.change` 通道：已知缺口·已归档

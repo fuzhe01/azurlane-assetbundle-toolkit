@@ -8513,6 +8513,69 @@ async function renderLive2D(s, sk){
           const e=Math.min(Math.max(elapsed||0, 0), d);
           return start + (target - start) * (e / d);
         };
+        /* ═══ 🔴 S806 补阶段1.4：target 的**只读**访问器 ═══
+           ## 为什么需要（S805 实测，决定性）
+           ```
+           平滑层内部有 `_smSt[pid].target`（三值齐全：start/target/elapsed，
+             实测 shadow = {val:0.933, start:1, target:0, dur:1200, elapsed:80}）
+           但**没有任何对外可读出口**：
+             __l2TargetOf / __l2SmoothTarget / __l2Target / __l2ParamTarget /
+             __l2SmoothStateOf  →  **全部 undefined**
+           ⇒ 产品内部有语义，外部（探针/判定逻辑）读不到
+           ⇒ **这正是 1.4「门读 target 不读 core」的真实缺口**：
+             不是"没有 target 概念"，而是"target 存在但不可读、无判定点"
+           ```
+           ## 真源语义（要复刻的，live2ddrag.lua:8565-8570）
+           ```
+           if _parameterUpdateFlag and parameterValue ~= parameterTargetValue then
+               if math.abs(parameterValue - parameterTargetValue) < 0.05 then
+                   setParameterValue(parameterTargetValue)   -- ★ 用 target 判定"到达"
+           ⇒ 判定基准是 **|value - target|**
+           ```
+           ## ⚠️ 硬约束（目标原文，防后来人误用）
+           ```
+           「写参数前若该参数可能被装扮 pin 管必须先撤 pin」
+           ⇒ 本组出口**只读不写**，不触发该约束
+           ⇒ 若要基于它们加**写入**逻辑，必须先撤 pin
+           ```
+           ## 判据
+           ```
+           三出口可调用、返回类型正确；`__l2ReachedOf` 语义与真源一致（|val-target| < tol）
+           且按 S799 判据返回**三态**（读不到时 why='NO_SMOOTH_STATE'，不是裸 false）
+           ``` */
+        window.__l2SmoothStateOf=(pid)=>{
+          try{
+            const st=_smSt[pid];
+            if(!st) return null;
+            return {start:st.start, target:st.target, elapsed:st.elapsed,
+                    dur:st.dur,
+                    k:(st.dur>0? Math.min(1, st.elapsed/st.dur) : 1),
+                    val:_smCalc(st.start, st.target, st.dur, st.elapsed)};
+          }catch(e){ return null; }
+        };
+        window.__l2TargetOf=(pid)=>{
+          /* 只读：目标值。无平滑状态时返回 **null**（不是 0 —— 避免"未观测≠不存在"混同） */
+          try{
+            const st=_smSt[pid];
+            return st? st.target : null;
+          }catch(e){ return null; }
+        };
+        window.__l2ReachedOf=(pid, tol)=>{
+          /* 只读：按真源语义判定"是否到达"= |val - target| < tol
+             ⚠️ 三态返回（S799 判据），读不到时给 why 而不是裸 false
+             ⚠️ 只读不写；要写必须先撤装扮 pin */
+          try{
+            const st=_smSt[pid];
+            if(!st) return {ok:false, why:'NO_SMOOTH_STATE'};
+            const val=_smCalc(st.start, st.target, st.dur, st.elapsed);
+            const t=(typeof tol==='number')? tol : 0.05;
+            return {ok:true, reached:(Math.abs(val - st.target) < t),
+                    val:val, target:st.target, tol:t};
+          }catch(e){
+            return {ok:false, why:'EXCEPTION',
+                    msg:String(e&&e.message||e).slice(0,80)};
+          }
+        };
       }catch(e){}
 
       const put=(pid,v,prio,blend,delayMs)=>{
