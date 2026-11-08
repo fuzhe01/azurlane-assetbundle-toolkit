@@ -457,16 +457,58 @@ def run_state_set(ob, sp, idle_set, state_wait='natural', max_wait=30.0,
         return dict(verdict='ERROR', why='播不起来 %r（currentGroup=%r，play 返回 %r）'
                                         % (gtrig, g2, pr),
                     decisive=False, observed={'baseline': baseline, 'play_ret': pr})
+    # ═══ 🔴 S815 `state_set` 的观测时机必须改 ═══
+    # ## 缺陷（S813/S814 修完 change 通道后仍 FAIL，本轮实测定位）
+    # ```
+    # S814 后 change 通道确实写入了（__l2ListenerApplied 0 → 1）
+    # 但 spec 评估 B-STATESET-034 仍 FAIL（+0.0000 != +3.0000）
+    # ⇒ 根因：原观测时机是「**回落待机之后**」
+    #   `wait_until(group==idle*)` ⇒ 回 idle 后 idle 曲线接管该参数
+    #   ⇒ change 那一刻写入的值**被 idle 曲线覆盖** ⇒ 观测到 0
+    # ```
+    # ## 真源语义（`live2ddrag.lua` onListenerEvent）
+    # ```
+    # `listener_data.change` 是**事件驱动的一次性写入**
+    #   ⇒ 它的值只在「事件发生 → 被其它源覆盖之前」可见
+    #   ⇒ 判据必须在**动作播放期间**采样，取偏离基线最大的那一瞬
+    # ```
+    # ## 修法（按 spec 类型分流）
+    # ```
+    # · `state_set`：播放期间每 0.4s 采一次，取"偏离基线最大"的值作为 after
+    # · 其它类型：仍按原「回落后观测」（pin 让路语义，真源 :820-830）
+    # ```
+    _is_state_set = (sp.get('type') == 'state_set')
+    _tol_early = float(e.get('tolerance') or TOL)
     if state_wait == 'quick':
         time.sleep(0.35)
         ob.play('idle')
         time.sleep(0.6)
+        after = ob.param(pid)
+    elif _is_state_set:
+        _trace = []
+        _t0 = time.time()
+        _best = None
+        while time.time() - _t0 < min(max_wait, 12.0):
+            _v = ob.param(pid)
+            if isinstance(_v, (int, float)):
+                _trace.append(round(float(_v), 4))
+                if _best is None or abs(float(_v) - float(baseline)) > \
+                        abs(float(_best) - float(baseline)):
+                    _best = _v
+            _g = ob.group()
+            if (is_idle_group(_g, idle_set) and _best is not None
+                    and abs(float(_best) - float(baseline)) > _tol_early):
+                break
+            time.sleep(0.4)
+        after = _best
+        print('    [S815] state_set 播放期间轨迹(末10): %s ⇒ 取峰值 %s'
+              % (_trace[-10:], after))
     else:
         # 真源语义：pin 在**动作播放期间让路**（前端优先级表；真源 `:820-830` 同义），
         # 所以必须在「动作结束 / 回落待机」之后才观测。
         wait_until(ob.group, lambda x: is_idle_group(x, idle_set), timeout=max_wait)
         time.sleep(0.4)
-    after = ob.param(pid)
+        after = ob.param(pid)
     tol = float(e.get('tolerance') or TOL)
     if exp_delta is not None:
         # S572 变化量判据（与基线无关）

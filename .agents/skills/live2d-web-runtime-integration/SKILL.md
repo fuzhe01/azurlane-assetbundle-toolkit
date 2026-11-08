@@ -1,7 +1,7 @@
 ---
 name: live2d-web-runtime-integration
 description: 在网页里集成 Live2D Cubism Web 运行时做模型渲染与动作播放（pixi 6.5.2 + live2dcubismcore 5.1.0 + pixi-live2d-display 0.4.0 组合），覆盖 model3.json 加载、动作触发（startMotion 传参陷阱）、按部位点击触发（HitAreas 命中判定）、模型尺寸与 fit 基准、交互层反模式、内存销毁与无头 CDP 验证判据，**以及"点模型说话 + 台词字幕"层（§9：语音被下一条动作 dispose、首播竞态、按皮肤序号取词、正文与音频同源、字幕要在全屏目标内、开关验收要反向证据、"这一格没声"要先分清是没接上还是上游没下发）**，**以及逐帧探针的仪器体检前置（§25：十三条仪器 bug，含「手动 `im.update` 步进不能代替自然播放」与「冻结后首帧 extract 仍会推进一次，必须先丢弃一帧」、出帧源解耦、采样点挂 `coreModel.update` 入口、保活必须周期重发、坐标只许用页面出口、`stringify` 丢 undefined 键、pins 对比须先让渡）**，**以及「模型少了一个部件」的定性流程（§27：不透明度绑定反查必须带阳性对照、几何镜像配对区分「有件但关着」与「真的缺件」、真实播放态不冻结审计回答观感、像素差分不能当缺件证据、canvas rect 只许问页面、`getParameterId` 不存在、`getParameterIndex` 越界返回 count）**。当需要让 .moc3/.model3 模型在浏览器里"真的动起来"、或反馈"模型不动/乱抖/点不出动作/显示不全/少一只鞋少一条腿/某个部位消失"、或要在国内网络下载 Live2D 运行时库时使用。触发词：Live2D 网页播放、Cubism 运行时、pixi-live2d-display、Live2DModel 动作、模型点不动、idle 不播、HitAreas 点击、播完动作就卡死、判定区全丢、参数残留复位、模型画面是碎片堆、部件乱叠在一起、贴图错绑、Textures 顺序、加载成功但画面错乱、话没说完就被掐、一点声音都没有、台词字幕、点立绘出声、全屏没字幕、有声没字幕、audio 播放器看不见、逐帧探针、出帧源、1Hz 节流、fps 假绿、探针仪器坏了、部位消失、少一只鞋、少一条腿、部件是不是丢了、参数反查、不透明度绑定、镜像配对、参数效果测量、冻眨眼、相对阈值、整模重建。不适用于 Live2D 模型文件的 AssetBundle 逆向还原（那是 unity-assetbundle-painting-restore）与纯截图导出（headless-chrome-cdp-batch-export）。
-version: 1.10.48
+version: 1.10.49
 ---
 
 # Live2D 网页运行时集成
@@ -2530,3 +2530,44 @@ A/B 对照（决定性）：
 **同族**：`PIXI.Ticker.shared` 的 `minFPS=10 ⇒ _maxElapsedMS=100ms` 是 PIXI 出厂保护；
 `minFPS=0` ⇒ `_maxElapsedMS = 1/0 = Infinity`（不是 16.67，TARGET_FPMS 卡的是 r 的上限）。
 正确修法：Ticker 不限速 + **Live2D 自己钳 1000ms**（包装 `Live2DModel.update` 公开方法）。
+
+### 28.21 事件通道类缺陷的四层排查顺序（`listener_data.change` 为例，2026-11-09）
+
+```
+症状：事件通道"看起来接了但从不生效"（计数恒 0 / 值不变）
+⇒ 必须按这四层**逐层实测**，每层都能单独挡死
+
+【层1｜执行点 API 误用】
+  `execL(tgt, v, prio)` 而 `__l2ParamExecRef()` 返回**对象** {put,commit,...}
+  ⇒ `TypeError: ... is not a function` ⇒ 被空 catch 吞 ⇒ 计数恒 0
+  修：`execL.put(tgt, v, prio)` **并加 __l2ErrRec 留痕**
+  ⚠️ 否则"修好了"与"仍静默失败"看起来一样
+
+【层2｜键的空间不一致】（最隐蔽）
+  `r.state_sets[hit]`：`hit` 是 **norm 后**名字（`touchidle8`），表键是**原始**（`touch_idle8`）
+  ⇒ norm 键查原始表 ⇒ **永远 undefined** ⇒ 兜底静默失效
+  修：**遍历键 + norm 比较**（凡用规范化名做索引，必须同时规范化两边）
+
+【层3｜发送侧被无关条件包住】
+  `_listenerApplyFor(1, ...)` 放在 `if(idleSet.has(g))` 内
+  ⇒ 只有播待机组才发通道 1
+  而真源 `ON_ACTION_PLAY = 1` 是「**每次 play 都发**」⇒ 42 行 type=1 全失效
+  修：把通道 1 移到该判断**之外**；通道 3（CHANGE_IDLE）保留在内（真源只在待机变化时发）
+
+【层4｜观测时机错】
+  `listener_data.change` 是**事件驱动的一次性写入**
+  ⇒ 只在「事件发生 → 被其它源覆盖之前」可见
+  原评估器等"回落待机后"观测 ⇒ 值被 idle 曲线覆盖 ⇒ 观测到 0（假红）
+  修：该类型改为**播放期间连续采样，取偏离基线最大的值**
+  实测轨迹 `[2.999, 1.0, 1.0, ...]` ⇒ 取峰值 ⇒ PASS
+    （这条轨迹恰好证明"写入 3 → 被 idle 覆盖成 1.0 → 最后 0"）
+```
+
+**配套判据**：**「匹配到了但没写」必须分两级查**
+```
+· 命中层 `hitsN` —— 名字是否匹配（norm 后比较）
+· 写入层 `writesN` —— 目标参数名是否解析成功
+⇒ `hitsN>0 && writesN==0` **一定指向"目标名解析失败"**，不是"没匹配"
+```
+
+**量化结果**：spec 真通过率 97.0% → **100.0%（33/33，FAIL 0）**，WF-16 无回归。

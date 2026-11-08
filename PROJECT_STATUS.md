@@ -132,7 +132,7 @@
 
 > ▸ **2026-10-19 画质验收 / Live2D 颜色 / touch_idle 回落 / 画质补丁 / CG 入画廊** 这 6 条历史注记已逐字外迁：`docs/archive/PROJECT_STATUS_quality-2026-10-19_逐字外迁.md`（原始行号见该文件首行溯源注释）。
 
-#### 2.10.1 change 通道不生效（execL 缺陷代码位置 + 表观绿警示）→ 详见 [docs/archive/PROJECT_STATUS_2.10.1_change通道不生效_20261108.md](docs/archive/PROJECT_STATUS_2.10.1_change通道不生效_20261108.md)
+#### 2.10.1 ✅ **change 通道已修复**（S810-S815，见 §2.10.7）历史记录 → 详见 [docs/archive/PROJECT_STATUS_2.10.1_change通道不生效_20261108.md](docs/archive/PROJECT_STATUS_2.10.1_change通道不生效_20261108.md)
 
 #### 2.10.2 … → [docs/archive/PROJECT_STATUS_2.10.2_判定区对齐_20261108.md](docs/archive/PROJECT_STATUS_2.10.2_判定区对齐_20261108.md)
 

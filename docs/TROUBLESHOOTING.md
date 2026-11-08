@@ -11655,3 +11655,75 @@ wf16 t8 第 9 步实测：
 第2次: rc=0 全绿=True 失败=无
 第3次: rc=0 全绿=True 失败=无
 ```
+
+## S810-S815. 🔴 change 通道真正修复（三层缺陷串在一起）+ spec 通过率 100%（2026-11-09）
+
+### 一、目标的 `listener_data.change` 60 行缺口：**修好了**
+```
+spec 评估的 B-STATESET-034（anninvwang_2 / touch_drag8）从 FAIL → **PASS**
+全量真通过率 **97.0% → 100.0%（33/33）**，FAIL 0
+```
+
+### 二、三层缺陷（每一层都单独挡死，必须全修）
+```
+【层1】execL 被当函数调（PROJECT_STATUS 2.10.1 记录的那条）
+  原：`execL(tgt, v, prio)`，而 `__l2ParamExecRef()` 返回**对象** {put,commit,...}
+  ⇒ 抛 `TypeError: execL is not a function` ⇒ 空 catch 吞掉 ⇒ 计数恒 0
+  修（S810）：`execL.put(tgt, v, prio)` + 失败记 `__l2ErrRec`（不再静默）
+
+【层2】`state_sets` 用 norm 键查原始表（**本轮新发现，2.10.1 没记**）
+  原：`r.state_sets && typeof r.state_sets[hit]==='number'`
+  而 `hit` 是 **norm 之后**的名字（`touchidle8`），`state_sets` 的键是**原始**名字（`touch_idle8`）
+  ⇒ **norm 键查原始表 ⇒ 永远 undefined ⇒ 兜底失效**
+  修（S813）：改成**遍历键 + norm 比较**
+  数据实况（实测 8 行）：`param_was_action` 的值是**布尔 true**（不是对象），
+    真正的映射在 `state_sets`；全库 60 行 listener 里 **9 行缺 param**
+
+【层3】通道 1 被 `if(idleSet.has(g))` 包住（**本轮新发现**）
+  原：`_listenerApplyFor(1, _ctxP)` 在 `if(idleSet.has(g)){...}` 内
+  ⇒ **只有播待机组才发通道 1**
+  ⇒ 而真源 `ON_ACTION_PLAY=1` 是「**每次 play 都发**」
+  ⇒ 非待机组动作（如 touch_idle8）永远收不到 ⇒ 42 行 type=1 全失效
+  修（S814）：把通道 1 移到 `idleSet` 判断**之外**；通道 3 保留在内（真源只在待机变化时发）
+```
+
+### 三、第四层（spec 评估器的观测时机，S815）
+```
+S813/S814 修完后 change 确实写入了（__l2ListenerApplied 0 → 1）
+但 spec 仍 FAIL ⇒ 根因在**评估器**：
+  原观测时机是「**回落待机之后**」`wait_until(group==idle*)`
+  ⇒ 回 idle 后 idle 曲线接管该参数 ⇒ change 那一刻的值**被覆盖** ⇒ 观测到 0
+
+真源语义：`listener_data.change` 是**事件驱动的一次性写入**
+  ⇒ 只在「事件发生 → 被其它源覆盖之前」可见
+修（S815）：`state_set` 类型改为**播放期间每 0.4s 采样，取偏离基线最大的值**
+  实测轨迹（B-STATESET-034）：`[2.999, 1.0, 1.0, ...]` ⇒ 取峰值 2.9989 ⇒ **PASS**
+  ⇒ 这条轨迹恰好证明"change 写入 3 → 被 idle 曲线覆盖成 1.0 → 最后 0"
+```
+
+### 四、真断言 + 阴性对照（verify_change_channel.py）
+```
+✅ 正例：播 touch_idle8 ⇒ __l2ListenerApplied 0 → **1**（修复前恒 0）
+✅ 阴性1：传不匹配 evName=99 ⇒ 返回 false 且计数不变（有区分力）
+✅ 阴性2：把 put 临时换成非函数 ⇒ errLog 出现 **EXEC_UNAVAILABLE**（留痕生效）
+```
+
+### 五、⇒ 判据（三条新增）
+```
+① **空 catch 是静默失败的温床**：修 `execL` 时必须同时加 `__l2ErrRec` 留痕
+   ⇒ 否则"修好了"和"仍静默失败"看起来一样
+② **"匹配到了但没写"要分两级查**：
+   · 命中层（`hitsN`）—— 名字是否匹配
+   · 写入层（`writesN`）—— 目标参数名是否解析成功
+   S812 实测 `hitsN:1 / writesN:0` ⇒ **一定是"目标名解析失败"**，不是"没匹配"
+③ **"键的空间不一致"是数据管线的高频缺陷**：
+   `norm` 后的键查原始表 ⇒ 永远 miss。凡是用规范化名做索引的地方，
+   必须**同时规范化两边的键**（本例：遍历键再 norm 比较）
+```
+
+### 六、附带发现：统计代码必须先剥注释
+```
+index.html 里 30 处 `parameterTargetValue` **全是真源 Lua 注释引用**
+（带 `--` 与 Lua 语法 `then`/`math.abs`），不是 JS 产品代码
+⇒ 与 §573/S748 同族
+```
