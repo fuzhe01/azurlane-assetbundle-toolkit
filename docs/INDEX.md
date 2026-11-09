@@ -15,11 +15,11 @@
 | [PHASE_A_baseline_struggle_2026-11-04.md](PHASE_A_baseline_struggle_2026-11-04.md) | 118 | 4.1 KB | — |
 | [PHASE_A_final_conclusion_2026-11-04.md](PHASE_A_final_conclusion_2026-11-04.md) | 114 | 4.6 KB | — |
 | [PHASE_A_report_2026-11-04.md](PHASE_A_report_2026-11-04.md) | 114 | 4.4 KB | — |
-| [PLAN_live2d_v2_2026-11-04.md](PLAN_live2d_v2_2026-11-04.md) | 232 | 12.4 KB | — |
+| [PLAN_live2d_v2_2026-11-04.md](PLAN_live2d_v2_2026-11-04.md) | 313 | 17.1 KB | — |
 | [SHIP_L2D_COVERAGE_2026-11-04.md](SHIP_L2D_COVERAGE_2026-11-04.md) | 169 | 7.0 KB | — |
 | [SOURCE_OF_TRUTH.md](SOURCE_OF_TRUTH.md) | 314 | 23.4 KB | 真源对照（Lua 机制 ↔ 本页实现） |
 | [TODO_live2d_2026-11-03.md](TODO_live2d_2026-11-03.md) | 476 | 25.6 KB | Live2D 待办（历史） |
-| [TROUBLESHOOTING.md](TROUBLESHOOTING.md) | 11731 | 545.9 KB | 问题 → 根因 → 修法（只追加，全部历史判据） |
+| [TROUBLESHOOTING.md](TROUBLESHOOTING.md) | 11948 | 558.4 KB | 问题 → 根因 → 修法（只追加，全部历史判据） |
 | [TRUTH_COVERAGE_AND_GLOBALITY_2026-11-04.md](TRUTH_COVERAGE_AND_GLOBALITY_2026-11-04.md) | 248 | 12.9 KB | — |
 | [WORKFLOWS.md](WORKFLOWS.md) | 4679 | 393.3 KB | 可复用流程（WF-n，含判据/踩坑/涉及文件） |
 | [name_review_20260929.md](name_review_20260929.md) | 106 | 6.9 KB | — |
@@ -87,6 +87,7 @@
 - [§318. 阶段 2 第二步：视线通道 A/B —— 合并**可行但被时序卡住**（2026-11-06）](TROUBLESHOOTING.md#L4055) — TROUBLESHOOTING.md:4055
 - [S690-S698. 覆盖率归因修正 + 阶段1 逐项状态 + change 通道收尾（2026-11-08）](TROUBLESHOOTING.md#L10050) — TROUBLESHOOTING.md:10050
 - [S810-S815. 🔴 change 通道真正修复（三层缺陷串在一起）+ spec 通过率 100%（2026-11-09）](TROUBLESHOOTING.md#L11660) — TROUBLESHOOTING.md:11660
+- [S830-S833. 🔴 `listener_data` 两个真根因：导出丢 `mode` + 两个写者互相打架（2026-11-09）](TROUBLESHOOTING.md#L11732) — TROUBLESHOOTING.md:11732
 
 ### 探针/仪器缺陷
 
@@ -116,7 +117,7 @@
 - [§522-§526. ✅ WF-16 **19 步全绿**（exit 0）+ S517 副作用验证通过 + 配额三硬伤修好（2026-11-07）](TROUBLESHOOTING.md#L8969) — TROUBLESHOOTING.md:8969
 - [S781-S787. 三处探针窗口 + 一个真产品竞态 + `.diag` 磁盘治理（2026-11-08）](TROUBLESHOOTING.md#L11274) — TROUBLESHOOTING.md:11274
 
-## 3. TROUBLESHOOTING 全量章节（166 个）
+## 3. TROUBLESHOOTING 全量章节（168 个）
 
 - [索引](TROUBLESHOOTING.md#L8) — L8
 - [最近条目（§281~§310）](TROUBLESHOOTING.md#L335) — L335
@@ -284,6 +285,8 @@
 - [S801-S804. 「拆掉保护」的风险验证 + 折中修法 + **最终连续 3 次全绿**（2026-11-09）](TROUBLESHOOTING.md#L11515) — L11515
 - [S805-S809. 阶段1.2/1.4 补齐（三值+target 出口）+ 第9步真源校准（2026-11-09）](TROUBLESHOOTING.md#L11581) — L11581
 - [S810-S815. 🔴 change 通道真正修复（三层缺陷串在一起）+ spec 通过率 100%（2026-11-09）](TROUBLESHOOTING.md#L11660) — L11660
+- [S830-S833. 🔴 `listener_data` 两个真根因：导出丢 `mode` + 两个写者互相打架（2026-11-09）](TROUBLESHOOTING.md#L11732) — L11732
+- [S857-S868. ✅ `state_set` 判据收口：验收数字与迁移表（2026-11-09）](TROUBLESHOOTING.md#L11830) — L11830
 
 ## 4. WORKFLOWS 全量条目（64 个）
 

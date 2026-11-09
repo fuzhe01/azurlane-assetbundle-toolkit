@@ -2662,15 +2662,27 @@ D 结构不变式   key 集必须一一对应（本项目 state_sets ↔ state_m
 **症状**：某个 state 类规格，期望值 X，观测到 Y≠X，判 FAIL。你怀疑 pins 残留 / 采样太早 / 平滑没跑完。
 
 ### 30 秒判死法（零浏览器成本）
-```bash
-# 读该触发组自己那条参数曲线的关键点
-py -3 - <<'EOF'
+
+⚠️ **本项目跑在 Windows PowerShell，不支持 `<<EOF` heredoc** —— 用单行 `py -3 -c`
+（先前版本写的是 bash heredoc，照抄会 ParserError，然后这条判据就没人用了）：
+
+```powershell
+py -3 -c "import json;d=json.load(open('Output/Live2D/MODEL/motion/TRIG.motion3.json',encoding='utf-8'));[print(c['Id'],c['Segments'][:12]) for c in d['Curves'] if c.get('Target')=='Parameter']"
+```
+
+Python 等价（需要跨项目复用时）：
+```python
 import json
-d = json.load(open('Output/Live2D/<model>/motion/<trigger>.motion3.json'))
+d = json.load(open(f'Output/Live2D/{model}/motion/{trigger}.motion3.json'))
 for c in d['Curves']:
-    if c.get('Target') == 'Parameter' and c.get('Id') == '<param>':
-        print(c['Segments'][:12])     # 看首值 / 末值 / 值域
-EOF
+    if c.get('Target') != 'Parameter':
+        continue
+    cid = c.get('Id')
+    # ⚠️ `Id` 有**两种形态**：纯字符串 / {string: 'ParamX'}
+    #    碧蓝这批数据全库抽查 400 个文件：**100% 纯字符串，0 例 dict** ⇒ 此兜底为跨项目兼容
+    cid = cid.get('string') if isinstance(cid, dict) else cid
+    if cid == param:
+        print(cid, c['Segments'][:12])   # 看首值 / 末值 / 值域
 ```
 ```
 观测值 == 曲线 t=0 首值   ⇒ 采到曲线初值，与 pin 无关

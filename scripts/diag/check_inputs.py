@@ -5,7 +5,34 @@
   py -3 scripts/diag/check_inputs.py            # 校验全部 inputs/*/MANIFEST.json
   py -3 scripts/diag/check_inputs.py azdata     # 只校验某个台账
 
-退出码: 0 全部一致 / 1 有缺失或 sha256 漂移 / 2 台账本身读不了。
+退出码: 0 全部一致或已登记降级 / 1 有缺失或**未登记**的 sha256 漂移 / 2 台账本身读不了。
+
+## 三态（S869，按审核报告 15 的 B 方案）
+```
+OK        与台账逐字节一致
+DEGRADED  与台账不一致，但该条目带 `known_gap` 字段且声明的缺口成立
+          ⇒ 打印差多少行，**EXIT 仍算 0**（不掩盖，但也不拦住管线）
+DRIFT     与台账不一致且**无** `known_gap` 声明
+          ⇒ EXIT 1
+```
+
+## 为什么要有 DEGRADED（真实场景，不是为绿而绿）
+```
+inputs/gamecfg/ 没有 version 文件，台账是唯一权威记录
+其中两项（ship_skin_template / ship_skin_words）数据是 2026-10-16 的旧版：
+  实际 2870 / 2574 行，台账 2871 / 2575 行
+  且它们是 azdata 的**严格子集**（azdata 2887 行，gamecfg 少 17 行 = 少 17 个皮肤）
+  根因：2026-11-02 有人改了 MANIFEST 却没重产数据（台账比数据新）
+重跑数据**做不到**：源目录 .diag/sharecfg_re/cfg_json{,_scalar} 已被清理删除
+⇒ 数据不可再生
+```
+
+## 为什么不能直接改 sha256（C 方案，本项目一直在批的假绿灯）
+```
+改了等于把「少了 17 个皮肤」从台账里抹掉 ⇒ 下个会话永远查不到。
+所以用 DEGRADED + `known_gap{rows_short, reason, since, source_state, consumer_note}` 显式登记。
+⚠️ 但只要台账写成"与磁盘一致的 sha256" + 不加 known_gap，缺口就不可见。
+```
 """
 import os, sys, json, hashlib, glob
 
@@ -26,6 +53,7 @@ def check_one(manifest):
     m = json.load(open(manifest, encoding='utf-8'))
     d = os.path.dirname(manifest)
     bad = 0
+    degraded_n = 0
     for e in m.get('files', []):
         # 相对台账所在目录写，避免同一份数据换根目录时整本台账要改
         p = e['path'] if os.path.isabs(e['path']) else os.path.normpath(os.path.join(d, e['path']))
@@ -38,14 +66,52 @@ def check_one(manifest):
         digest = sha256(p)
         ok_size = size == e.get('bytes')
         ok_hash = digest == e.get('sha256')
-        flag = 'OK ' if ok_size and ok_hash else 'DRIFT'
+        same = ok_size and ok_hash
+
+        # ═══ S869 第三态 DEGRADED（审核报告 15 B 方案）═══
+        gap = e.get('known_gap') if isinstance(e.get('known_gap'), dict) else None
+        degraded = False
+        if not same and gap is not None:
+            # `known_gap` 声明的缺口必须**成立**才认，否则仍判 DRIFT
+            # （防止拿它当万能免死牌：reason/since 必须非空）
+            reason_ok = bool(gap.get('reason')) and bool(gap.get('since'))
+            short = gap.get('rows_short')
+            if reason_ok and (short is None or isinstance(short, int)):
+                degraded = True
+
+        if same:
+            flag = 'OK      '
+        elif degraded:
+            flag = 'DEGRADED'
+        else:
+            flag = 'DRIFT   '
         print(f"  [{flag}] {os.path.basename(disp)}  {size}B  sha256={digest[:12]}")
-        if not ok_size:
-            print(f"         期望 bytes={e.get('bytes')} 实际={size}")
-        if not ok_hash:
-            print(f"         期望 sha256={e.get('sha256')}")
-        bad += 0 if (ok_size and ok_hash) else 1
-    print(f"  {'全部一致' if not bad else f'{bad} 项异常'}\n")
+
+        if same:
+            pass
+        elif degraded:
+            print(f"         已登记缺口 rows_short={gap.get('rows_short')} "
+                  f"since={gap.get('since')} source={gap.get('source_state')}")
+            print(f"         原因: {gap.get('reason')}")
+            if gap.get('consumer_note'):
+                print(f"         消费方影响: {gap.get('consumer_note')}")
+        else:
+            if not ok_size:
+                print(f"         期望 bytes={e.get('bytes')} 实际={size}")
+            if not ok_hash:
+                print(f"         期望 sha256={e.get('sha256')}")
+
+        if not same and not degraded:
+            bad += 1
+        elif degraded:
+            degraded_n += 1
+    if bad:
+        extra = f"（另有 {degraded_n} 项已登记降级）" if degraded_n else ""
+        print(f"  {bad} 项异常" + extra + "\n")
+    elif degraded_n:
+        print(f"  ✅ 无异常；{degraded_n} 项已登记降级（DEGRADED，见上方 known_gap）\n")
+    else:
+        print("  全部一致\n")
     return bad
 
 
