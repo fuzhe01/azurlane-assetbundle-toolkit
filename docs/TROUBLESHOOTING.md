@@ -13071,4 +13071,81 @@ no_entry_total  = 205
 ```
 **表3 尤其值钱**：若某模型 100% 区不可达（aersasi_3 / chaijun_6 这类），
 多半是探针几何/缩放问题（S925 的情形），不是数据事实 ——
-必须**单列**，不能计入"结构性不可达"。
+必须**单列**，不能计入"结构性不可达"。### S962-S964 / UNREACHABLE 分档：一轮改动 + 一条必须记住的判据不足
+
+#### S962-S963 / 已修：同义两桶 + 归桶按 kind
+```
+缺陷①（审核 5-12）：`UNREACHABLE` 与 `UNREACHABLE_GEOM` 判据**都是"SCREENOF 返回空"**
+   ⇒ 全量产物出现 12+9 两个同义桶 ⇒ 分母被切碎
+   修：classify_one 的 SCREENOF 空分支改按 __L2_HITGEOM 分流（GEOM / POOL）
+
+缺陷②（审核 5-12 第 3 条）：summary 里 UNREACHABLE_GEOM 等被**无条件**塞进 order_cnt
+   ⇒ 2b/2c 的 18 个 GEOM 判定被当成"2g 的结果" ⇒ 分区判定只剩 3 个区
+   修：只有 kind=='2g-order' 的才进 order_cnt，其余一律进 area_verdict
+   实测：修前 分区判定={PASS:3}；修后应含全部 GEOM
+```
+
+#### 🔴 S964 / 分档判据仍不足以支撑它们的名字（审核 5-14，**未修**）
+
+**反证 1：`UNREACHABLE_GEOM` 判据里没有「出画」**
+```
+:344 用 __L2_HITGEOM()，其实现是 hitAreas.filter(h=>!!geomOf(h))
+而 geomOf 的注释（index.html:5917-5937）明确写：
+  「版本 2（已删）：画布求交（框与画布矩形不相交就 return null）⇒ 44→11。彻底错」
+⇒ geomOf **刻意不做画布求交**，可见性也不进它（走 hitAll 筛选层）
+⇒ HITGEOM 只排除「顶点缺失/面积 0」这类退化
+  **「顶点全部在画布外」仍算有几何**
+⇒ aersasi_3 那 67 区（顶点 -44~-22）会落到 POOL，被记成"产品问题，必须进分母"
+S925 给的正确判据（同帧比「Touch* bbox」与「面积最大的非 Touch 美术件 bbox」）**仍未实现**
+```
+
+**反证 2：`UNREACHABLE_POOL` 混了三种「真源同样点不到」**
+```
+SCREENOF 内部走 hitAt = hitAll 的 argmax，它已经包含：
+  a. vis=false        ⇒ 真源 CubismRaycaster 也是 if(!renderer.enabled) continue
+                      ⇒ **真源同样不可点**
+  b. 被别的区支配      ⇒ 真源 GetDragPart 也是 argmax ⇒ **真源同样点不到**
+  c. 产品排序/几何真的错
+把三者一律写成「产品问题，进分母」⇒ 分母被抬高
+全库 vis=false 的 Touch* 是常见态（文档里「静止 4/26 → 播某些组 7~10」那组数据），量级不小
+```
+
+**建议（一处改动治两条，未实现）**
+```
+POOL 里再分三档（都能在页面里廉价取到）：
+  POOL_INVISIBLE   该区当帧 vis=false ⇒ 真源同样不可点 ⇒ 出分母（附 vis 读数）
+  POOL_DOMINATED   存在点 p：p ∈ hitAll 且 argmax≠该区 ⇒ 真源同样点不到 ⇒ 出分母
+  POOL_UNEXPLAINED 其余 ⇒ 真产品问题 ⇒ 进分母、必须红
+GEOM 只在能证明「顶点全部出画且美术件也不在那里」时才用（S925 的对照），否则别用这个名字
+判据提示：__L2_HITLIVE(name)（几何 + 当帧 vis）已存在 ⇒ POOL_INVISIBLE 用它判，零新增出口
+```
+
+---
+
+## 第五轮审核的最终开放项（6 条，收敛前全量覆盖率没有解释力）
+
+```
+1. 🔴 _hx 继承缺口 —— 污染 2e 的 **71/205** 份阴性样本
+     不修 ⇒ 2e 全 PASS 也是假的
+2. 🔴 2e 可测样本实测 **0/3**（no-entry 全 UNREACHABLE）
+     ⇒ 只能记 **UNMEASURABLE**，不许记"通过"
+3. 🔴 UNREACHABLE_GEOM / POOL 判据不支撑其命名（见 S964）
+4. 🟡 2g 仍零 PASS/FAIL 样本（z46_3 那次只有控制台，未落盘）
+5. 🟡 drag 型 207 区结构不可测，靠 PRECONDITION_MISSING 静默吞
+6. 🟢 _inAct（10 模型不等价真源）、check_page_js（node 假绿）
+```
+
+**口径结论（写进文档，不许含糊）**
+```
+当前 D2 有效覆盖 **20 区 / 4491 = 0.45%**
+任何「D2 已成立 / 缺口已清」的表述都不成立
+正确说法：「判据已能产出分区结果，样本 20 区」
+```
+
+**方法论（第五轮唯一还需指出的一条）**
+```
+DoD 6.5 的「阴阳各一」目前只在自检上做到过。
+gate 的阳性对照刚接上、2e 的阴阳样本仍是 0、2g 的 FAIL 样本也是 0。
+⇒ 全量跑之前，让 2e / 2g / gate 各拿到一条 FAIL 样本；
+   拿不到就写 UNMEASURABLE，不要写"通过"。
+```

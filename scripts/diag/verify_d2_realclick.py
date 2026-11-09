@@ -334,7 +334,24 @@ def classify_one(pg, area_name, kind, action, param, idle_secs=2.2, cnt=None):
     before_pins = _base_state.get('pins') or {}
     so = jload(pg.ev(JS_SCREENOF % area_name), {})
     if not so or so.get('cx') is None:
-        return 'UNREACHABLE', 'SCREENOF 返回空 ⇒ 该区在 6px 网格上从未赢过 hitAt'
+        # ═══ 🔴 2026-11-09 S962：拆 GEOM / POOL（审核 5-12 第 2 条）═══
+        # 缺陷：`UNREACHABLE` 与 `UNREACHABLE_GEOM` 曾是**同义两桶**
+        #   （两者判据都是"SCREENOF 返回空"）⇒ 全量产物出现 12+9 两桶，分母被切碎
+        # 正确定义：
+        #   UNREACHABLE_GEOM  该区**不在 __L2_HITGEOM()**（几何退化/顶点出画）⇒ 出分母
+        #   UNREACHABLE_POOL  几何可用，但 6px 网格上一次都没赢 ⇒ **产品问题**，必须进分母
+        try:
+            _geo = jload(pg.ev(JS_HITGEOM), [])
+            if not isinstance(_geo, list):
+                _geo = []
+        except Exception:  # noqa: BLE001
+            _geo = []
+        _has_geom = any(str(x).lower() == str(area_name).lower() for x in _geo)
+        if _has_geom:
+            return 'UNREACHABLE_POOL', \
+                   ('几何可用但 6px 网格从未赢（有几何区 %d 个之一）⇒ 产品问题，进分母'
+                    % len(_geo))
+        return 'UNREACHABLE_GEOM', '该区无可用几何（不在 __L2_HITGEOM 里）⇒ 出分母'
     pg.ev(JS_ARM)
     real_click(pg, so['cx'], so['cy'])
     time.sleep(idle_secs)
@@ -427,7 +444,7 @@ def gate_test(pg, areas, idle_set):
     tgt = _c2[0]
     so = jload(pg.ev(JS_SCREENOF % tgt['name']), {})
     if not so or so.get('cx') is None:
-        return 'UNREACHABLE', '%s 不可达' % tgt['name']
+        return 'UNREACHABLE_GEOM', '%s 不可达（无可用点）' % tgt['name']
     # 轮询到真的进入 playing 组（不是只看 play 返回值）
     _ok_playing = False
     _t0 = time.time()
@@ -672,8 +689,9 @@ def main():
 
                 rows.append({'model': model, 'area': ar['name'], 'kind': ar['kind'],
                              'verdict': v, 'detail': d})
-                mark = {'PASS': '✅', 'FAIL': '❌', 'UNREACHABLE': '⊘'}.get(v, '·')
-                if v in ('FAIL', 'UNREACHABLE') or i <= 3:
+                mark = {'PASS': '✅', 'FAIL': '❌', 'UNREACHABLE_GEOM': '⊘',
+            'UNREACHABLE_POOL': '⚠️', 'UNREACHABLE_DOMINATED': '⊘'}.get(v, '·')
+                if v in ('FAIL', 'UNREACHABLE_GEOM', 'UNREACHABLE_POOL') or i <= 3:
                     print('   %s %-18s %-16s %s' % (mark, ar['name'], ar['kind'], d[:96]))
             # 2f 门控
             if not a.skip_gate:
@@ -773,8 +791,12 @@ def main():
     for r in ok_rows:
         k = (r.get('model'), r.get('area'))
         v = str(r.get('verdict'))
-        if r.get('kind') == '2g-order' or v.startswith('ORDER_') or v in (
-                'UNREACHABLE_DOMINATED', 'UNREACHABLE_GEOM', 'INSTRUMENT_EXC'):
+        # ═══ 🔴 2026-11-09 S963：归桶必须按 **kind**，不能按 verdict 名（审核 5-12 第 3 条）═══
+        # 缺陷：UNREACHABLE_GEOM / DOMINATED / INSTRUMENT_EXC 被无条件塞进 order_cnt
+        #   ⇒ 2b/2c 的 18 个 GEOM 判定被当成"2g 的结果"
+        #   ⇒ 分区判定只剩 3 个区 ⇒ **分母被切碎**
+        # 正确：只有 kind=='2g-order' 的才进 order_cnt；其余一律进 area_verdict
+        if str(r.get('kind')) == '2g-order':
             order_cnt[v] += 1
             continue
         if k not in area_verdict or _order.get(v, 9) < _order.get(area_verdict[k], 9):
