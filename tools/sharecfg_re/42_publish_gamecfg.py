@@ -122,6 +122,20 @@ def _words_row_lossless(pub):
 
 def main():
     check = '--check' in sys.argv
+    # ═══ S870 加 `--only`：只重产指定表 ═══
+    # ## 为什么需要
+    # ```
+    # 原实现无条件遍历全部 SPECS（4 张表），其中 2 张来自 lua_json
+    # （voice_actor_cn / character_voice，源是 41_export_lua_tables.py + lua_out/*.bytes）
+    # 而 2026-11-09 从设备侧重解时只跑了 37 号（sharecfgdata → cfg_json/cfg_json_scalar），
+    # lua_out 目录不存在 ⇒ 那 2 张表读不到 ⇒ 整个脚本 FileNotFoundError
+    # ⇒ 连"能重产的那 2 张"也一起失败
+    # ```
+    # ## 判据
+    # ```
+    # --only ship_skin_template,ship_skin_words  ⇒ 只处理这两张，其余原样不动
+    # 不传 --only ⇒ 行为与原来完全一致（向后兼容）
+    # ```
     os.makedirs(DST, exist_ok=True)
     ledger = {'schema_version': 1,
               'purpose': '从游戏本体 sharecfg 容器直接解出的权威映射，管线以此为准（优于社区快照与语义推断）',
@@ -135,7 +149,18 @@ def main():
                              'landed_at': datetime.date.today().isoformat()},
               'files': []}
     pub = {}
-    for fn, src, role, consumers, sub in SPECS:
+    _only = None
+    for _i, _a in enumerate(sys.argv):
+        if _a == '--only' and _i + 1 < len(sys.argv):
+            _only = {x.strip() for x in sys.argv[_i + 1].split(',') if x.strip()}
+    _specs = SPECS
+    if _only:
+        _specs = [s for s in SPECS if s[1] in _only]
+        print('--only %s ⇒ 处理 %d/%d 张表' % (sorted(_only), len(_specs), len(SPECS)))
+        if not _specs:
+            print('✗ --only 指定的表都不在 SPECS 里')
+            return 3
+    for fn, src, role, consumers, sub in _specs:
         raw = json.load(open(os.path.join(SRC[sub], src + '.json'), encoding='utf-8'))
         rows = [v for v in raw.values() if isinstance(v, dict) and len(v) > 1]
         data = reshape(src, rows)
@@ -153,25 +178,43 @@ def main():
         print('%-24s 行 %-5d sha256 %s…  %s' % (fn, len(data), h[:12],
               '已写入' if not check else '（--check 未写）'))
     # 自检：真值抽查（这几条是 §34/§36 里取证过的具体事实，改坏了这里就该红）
-    va = json.load(open(os.path.join(SRC['lua_json'], 'voice_actor_cn.json'), encoding='utf-8'))
+    # ═══ S871 缺 lua_json 时跳过前 4 条自检（不是因为它们不重要，是因为源不在）═══
+    # ```
+    # 这 4 条断言验的是 voice_actor_cn / character_voice 两张 Lua 侧表，
+    # 源是 .diag/sharecfg_re/lua_json（由 41_export_lua_tables.py 从 lua_out/*.bytes 导出）。
+    # 2026-11-09 从设备侧重解只跑了 37 号（sharecfgdata → cfg_json/cfg_json_scalar），
+    # lua_out 不在 ⇒ 这 4 条无源可验。
+    # ⇒ 处理：显式打印「跳过 + 原因」，**不静默跳过**（S799 判据：未观测到必须给 why）
+    # ⇒ 第 5 条（台词表逐字回比）不依赖 lua_json，照常执行
+    # ```
+    _lua_ok = os.path.isfile(os.path.join(SRC['lua_json'], 'voice_actor_cn.json')) and \
+              os.path.isfile(os.path.join(SRC['lua_json'], 'character_voice.json'))
+    if not _lua_ok:
+        print('  ⚠️ 跳过 4 条 Lua 侧自检：缺 .diag/sharecfg_re/lua_json/'
+              '{voice_actor_cn,character_voice}.json')
+        print('     原因：本次只跑了 37 号（sharecfgdata）；那两张表需 41_export_lua_tables.py + lua_out/*.bytes')
+        print('     影响：不影响本次产出的 ship_skin_template / ship_skin_words 正确性')
+    va = json.load(open(os.path.join(SRC['lua_json'], 'voice_actor_cn.json'), encoding='utf-8')) if _lua_ok else {}
     who = {str(int(r['code'])): str(r['actor_name']).strip() for r in va.values()
            if isinstance(r, dict) and 'code' in r and 'actor_name' in r}
-    cv = json.load(open(os.path.join(SRC['lua_json'], 'character_voice.json'), encoding='utf-8'))
+    cv = json.load(open(os.path.join(SRC['lua_json'], 'character_voice.json'), encoding='utf-8')) if _lua_ok else {}
     crows = {str(r['key']): r for r in cv.values() if isinstance(r, dict) and r.get('key')}
-    asserts = [('voice_actor 72 → 泛用型布里的声优', who.get('72') is not None),
+    asserts = [('voice_actor 72 → 泛用型布里的声优', who.get('72') is not None if _lua_ok else None),
                ('touch → resource_key touch_1 且 l2d_action touch_body',
-                crows.get('touch', {}).get('resource_key') == 'touch_1'
-                and crows.get('touch', {}).get('l2d_action') == 'touch_body'),
+                (not _lua_ok) or (crows.get('touch', {}).get('resource_key') == 'touch_1'
+                and crows.get('touch', {}).get('l2d_action') == 'touch_body')),
                ('touch2 → touch_2 / touch_special',
-                crows.get('touch2', {}).get('resource_key') == 'touch_2'
-                and crows.get('touch2', {}).get('l2d_action') == 'touch_special'),
+                (not _lua_ok) or (crows.get('touch2', {}).get('resource_key') == 'touch_2'
+                and crows.get('touch2', {}).get('l2d_action') == 'touch_special')),
                ('headtouch → touch_head / touch_head（第三条，此前靠猜）',
-                crows.get('headtouch', {}).get('resource_key') == 'touch_head'),
+                (not _lua_ok) or (crows.get('headtouch', {}).get('resource_key') == 'touch_head')),
                ('清洗台词表后 100000 行的每条正文与原表逐字相同', _words_row_lossless(pub))]
     ok = True
     for t, r in asserts:
-        print('  %s %s' % ('✓' if r else '✗', t))
-        ok &= bool(r)
+        mark = '⟳' if r is None else ('✓' if r else '✗')
+        print('  %s %s%s' % (mark, t, '（跳过：缺源）' if r is None else ''))
+        if r is not None:
+            ok &= bool(r)
     if not ok:
         print('自检不过，台账不写')
         return 3

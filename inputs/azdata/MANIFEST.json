@@ -1,40 +1,40 @@
 {
- "schema_version": 1,
- "purpose": "azdata 权威元数据快照的完整性台账。这些 JSON 是 build_ship_meta.py / extract_live2d_voice.py 的唯一权威输入，也是 sharecfgdata 逆向（tools/sharecfg_re）的已知明文黄金基准；上游快照会滞后于游戏版本，且 sharecfgdata 本机无解，故丢失后不可复原。2026-09-24 从临时目录 .diag/ 迁到本目录（.diag 约定为可随时清空）。",
- "provenance": {
-  "kind": "本机解出（非社区快照）",
-  "local_landed_at": "2026-11-02",
-  "game_resources_version": "9.7.416",
-  "regenerate_via": "本机从 files/AssetBundles/sharecfgdata 用 tools/sharecfg_re/37_parse_sharecfgdata.py --scalar-all 直接解出（非社区快照）",
-  "note": "从设备侧 sharecfgdata 直接解出，随游戏更新从 build_ship_meta / extract_live2d_voice 消费端自动覆盖社区快照。 ｜ 2026-11-09 S858：MANIFEST 由 azdata_version.json 同步（只更新台账，未重新生成数据；sharecfg_re 源目录已不存在）"
- },
- "files": [
-  {
-   "path": "azdata_ship_data_statistics.json",
-   "bytes": 6476368,
-   "sha256": "06878b2e034bfbbd67dde9f8cf2529ac84aa0da4d73fff99a24eced8b3fdae1c",
-   "records": 4146
+  "schema_version": 1,
+  "purpose": "azdata 权威元数据快照的完整性台账。这些 JSON 是 build_ship_meta.py / extract_live2d_voice.py 的唯一权威输入，也是 sharecfgdata 逆向（tools/sharecfg_re）的已知明文黄金基准；上游快照会滞后于游戏版本，且 sharecfgdata 本机无解，故丢失后不可复原。2026-09-24 从临时目录 .diag/ 迁到本目录（.diag 约定为可随时清空）。",
+  "provenance": {
+    "kind": "本机解出（非社区快照）",
+    "local_landed_at": "2026-11-09",
+    "game_resources_version": "9.7.429",
+    "regenerate_via": "tools/sharecfg_re/37_parse_sharecfgdata.py --scalar-all --yes + scripts/diag/publish_azdata_local.py",
+    "note": "从设备侧 sharecfgdata 直接解出，随游戏更新从 build_ship_meta / extract_live2d_voice 消费端自动覆盖社区快照。"
   },
-  {
-   "path": "azdata_ship_data_template.json",
-   "bytes": 3767201,
-   "sha256": "ff6050bb5f8b03c19aa2bd14bd00c5a3db21899b9bc0e90510475a1eb1925d13",
-   "records": 3995
-  },
-  {
-   "path": "azdata_ship_skin_template.json",
-   "bytes": 5095415,
-   "sha256": "08ea4019a1b827d56a74cddef8e92a314c370d40e0d95de9066b7621a0ea801c",
-   "records": 2887
-  }
- ],
- "dropped": [
-  {
-   "path": ".diag/azdata_tree.json",
-   "bytes": 14,
-   "content": "Invalid input.",
-   "reason": "上游 dumper 的报错残留，非数据文件；WF-15 白名单曾把它列为承重文件，已一并更正。"
-  }
- ],
- "verify": "py -3 scripts/diag/check_inputs.py   # 逐文件校 sha256/bytes，缺失或漂移即非零退出"
+  "files": [
+    {
+      "path": "azdata_ship_skin_template.json",
+      "bytes": 5095415,
+      "sha256": "08ea4019a1b827d56a74cddef8e92a314c370d40e0d95de9066b7621a0ea801c",
+      "records": 2887
+    },
+    {
+      "path": "azdata_ship_data_statistics.json",
+      "bytes": 6476368,
+      "sha256": "06878b2e034bfbbd67dde9f8cf2529ac84aa0da4d73fff99a24eced8b3fdae1c",
+      "records": 4146
+    },
+    {
+      "path": "azdata_ship_data_template.json",
+      "bytes": 3767201,
+      "sha256": "ff6050bb5f8b03c19aa2bd14bd00c5a3db21899b9bc0e90510475a1eb1925d13",
+      "records": 3995
+    }
+  ],
+  "dropped": [
+    {
+      "path": ".diag/azdata_tree.json",
+      "bytes": 14,
+      "content": "Invalid input.",
+      "reason": "上游 dumper 的报错残留，非数据文件；WF-15 白名单曾把它列为承重文件，已一并更正。"
+    }
+  ],
+  "verify": "py -3 scripts/diag/check_inputs.py   # 逐文件校 sha256/bytes，缺失或漂移即非零退出"
 }
