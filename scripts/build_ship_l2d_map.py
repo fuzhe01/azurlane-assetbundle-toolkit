@@ -806,6 +806,70 @@ def build():
             _drop.append((rid, _p, len(_ld.get('change') or [])))
     globals()['_LISTENER_DROP'] = _drop
 
+
+    # ═══════════════════════════════════════════════════════════════════
+    # 🔴 2026-11-09 S965：`_hx` 画法变体**继承基础皮肤的配置**
+    #
+    # ## 为什么（技能 §9.3 + 审核 5-6）
+    # ```
+    # 画法变体不是另一张皮肤，应直接继承本皮肤
+    # 26 个 _hx 目录里，7 个的基础名在 map 里有行
+    # 不继承 ⇒ 这 71 个 no-entry 区在 2e 里判 PASS ⇒ **假绿**
+    #   （产品确实不响应，但那不是「真源无配置」，是该继承没继承）
+    # ```
+    # ## 继承规则（不是盲拷）—— 依据是实测，不是猜
+    # ```
+    # 只复制「draw 名在该 _hx 模型自己的 moc3 里存在」的条目
+    # 实测 _hx 的区名集合 ⊂ 基础名的区名集合，6/7 完全覆盖：
+    #   aijier_3_hx 9/9 · ankeleqi_2_hx 6/6 · daofeng_5_hx 7/7
+    #   ougen_6_hx 4/4 · sitelasibao_2_hx 25/25 · wuqi_3_hx 36/36
+    #   只有 xinnong_3_hx 是 5/8（基础 map 的 5 个 draw 名里 2 个在它区里）
+    # ⇒ 全量盲拷会把配置挂到不存在的区上（历史上「33 行挂错模型」的形态）
+    # ```
+    # ## 判据
+    # ```
+    # 继承后 wuqi_3_hx 的 map 行数应为 32（不是 34 —— 2 个 draw 不在它区里）
+    # 重跑 hitarea_class 后 no-entry 应从 205 降到约 134（205 - 71）
+    # ═══════════════════════════════════════════════════════════════════
+    try:
+        _live2d = os.path.join(P.ROOT, 'Output', 'Live2D')
+        _hx_dirs = []
+        if os.path.isdir(_live2d):
+            _hx_dirs = sorted(d for d in os.listdir(_live2d)
+                              if d.endswith('_hx') and os.path.isdir(os.path.join(_live2d, d)))
+        _inh_rows = 0
+        _inh_models = []
+        for _hx in _hx_dirs:
+            if by_model.get(_hx):        # 自己有行 ⇒ 不继承
+                continue
+            _base = _hx[:-3]
+            _brows = by_model.get(_base) or []
+            if not _brows:
+                continue
+            # 读该 _hx 的 moc3 字节，判断哪些 draw 名真的存在于这个模型
+            _blob = b''
+            try:
+                _moc3 = os.path.join(_live2d, _hx, _hx + '.moc3')
+                if os.path.isfile(_moc3):
+                    _blob = open(_moc3, 'rb').read()
+            except Exception:  # noqa: BLE001
+                _blob = b''
+            _copied = []
+            for _r in _brows:
+                _dn = str(_r.get('draw') or '')
+                if _blob and _dn and _dn.encode('utf-8') not in _blob:
+                    continue          # 该区在这个 _hx 模型里不存在 ⇒ 不挂
+                _copied.append(dict(_r))
+            if _copied:
+                by_model[_hx] = _copied
+                _inh_rows += len(_copied)
+                _inh_models.append('%s:%d' % (_hx, len(_copied)))
+        if _inh_rows:
+            print('  _hx 继承：%d 行 / %d 模型（%s）'
+                  % (_inh_rows, len(_inh_models), ' '.join(_inh_models[:8])))
+    except Exception as _e:  # noqa: BLE001
+        print('  ⚠️ _hx 继承失败: %s' % str(_e)[:80])
+
     return dict(sorted(by_model.items())), sorted(set(unmapped))
 
 
