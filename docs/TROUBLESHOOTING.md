@@ -12960,7 +12960,12 @@ S950 gate_test：
   · idle_set 形参**函数体从未引用**（死参数）⇒ 现在真正用它区分待机
   · before 在 play 后立即读 ⇒ 改为轮询到「非待机组」最多 3s，否则判 2f 不可判
   · play() 返回 true 只代表没抛异常（startMotion 不 await）⇒ 不再用它判播放态
-实跑：aijier_3 **GATE_PASS** ⇒ ignore_action 点击门（S912/S915）确实生效
+~~实跑：aijier_3 GATE_PASS ⇒ ignore_action 点击门确实生效~~
+🔴 **2026-11-09 S960 撤回**：那个 GATE_PASS 是**零区分力**判据 ——
+被点区的 `action` 恰好等于正在播的组名（aijier_3: 都是 `touch_idle`），
+门即使完全失效、点击重播同组 ⇒ `currentGroup` 不变 ⇒ `after == before` ⇒ **恒 PASS**。
+修 gate 后同一模型产出的是 **GATE_UNVERIFIED**（门判 PASS 但阳性对照未通过）
+⇒ **ignore_action 点击门至今仍未证实**，不许当「已生效」引用。
 ```
 
 ### 仍未修（本轮结束时）
@@ -13011,4 +13016,59 @@ S950 gate_test：
 · _inAct 用 idleSet，10 个模型（loops 含 touch_*）不等价于真源 l2dIsPlaying
   验收必须用 aierdeliqi_4 当阳性对照
 · check_page_js.py 本机 shutil.which('node') 失败却 SKIP + exit 0（假绿）
+```### S960-S961. 两处「结论已被自己新证据推翻」的更正
+
+#### S960 / 撤回 S950 的 `GATE_PASS` 结论
 ```
+原文：「实跑 aijier_3 GATE_PASS ⇒ ignore_action 点击门（S912/S915）确实生效」
+🔴 撤回：那个 GATE_PASS 是**零区分力**判据 ——
+   被点区的 action 恰好等于正在播的组名（aijier_3: 都是 'touch_idle'）
+   门即使完全失效、点击重播同组 ⇒ after == before ⇒ **恒 PASS**
+修 gate 后同一模型产出 **GATE_UNVERIFIED**（门判 PASS 但阳性对照未通过）
+⇒ **ignore_action 点击门至今仍未证实。**
+```
+
+**可复用判据**：当「判据的期望值」与「被测系统的当前状态」可能相同时，
+必须先把该样本剔除，或先把状态换掉 —— 否则判据恒真。
+
+#### S961 / 🔴 `2e` 的可测样本可能接近 0（跑全量前必须知道）
+
+```
+实测（chaijun_6 --max-areas 20）：
+  no-entry 区 TouchDrag10 / TouchDrag20 / TouchDrag21 …
+  全部 verdict = UNREACHABLE（SCREENOF 返回空）
+  ⇒ 2e 判据（点该区 ⇒ 组不变）**根本执行不到**，因为点不到
+  汇总：{'PASS': 3, 'UNREACHABLE': 17}   ⇒ **2e_judged = 0**
+```
+
+**为什么这不是偶然**
+```
+no-entry = 「真源无条目 / 被支配」的那批区
+它们本来就在命中竞争（argmax）里赢不了
+⇒ 大概率永远是 UNREACHABLE
+⇒ 2e 的样本被 2a 的可达性筛掉
+⇒ "2e 没有 FAIL" 是**假绿**，不是"2e 通过"
+```
+
+**跑全量时必须输出这三个数（缺一不许说 2e 通过）**
+```
+no_entry_total  = 205
+2e_judged       = 真正点到并读到组不变的区数
+2e_unreachable  = 因 SCREENOF 空而没判的区数
+断言：2e_judged > 0，且 2e_judged / no_entry_total 必须写进文档
+若 2e_judged == 0 ⇒ 记 **2e = UNMEASURABLE**（不是 PASS）
+```
+
+同理：`2d_judged = 314`（circle）是**上限**，实际点不到的还要扣。
+
+**§28.12 同族**：「分母为 0 的全部通过」是最危险的一类假绿。
+
+#### 跑全量时应一次产出三张表
+```
+表1  每个 kind 的分母 / 可判 / 不可达 / 不可测
+表2  UNREACHABLE 的原因分布（SCREENOF 空 / NO_BASE / NO_BOX / NO_NBR / EXC）
+表3  每模型的 区数 vs 可判数
+```
+**表3 尤其值钱**：若某模型 100% 区不可达（aersasi_3 / chaijun_6 这类），
+多半是探针几何/缩放问题（S925 的情形），不是数据事实 ——
+必须**单列**，不能计入"结构性不可达"。
