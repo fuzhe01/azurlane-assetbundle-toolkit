@@ -134,7 +134,7 @@ JS_VERTS = r"""(()=>{try{
   /* bbox_all = 全部顶点（含停放位/隐藏件）—— **不作 1f 判据**，只作对照 */
   let ax0=1e18, ay0=1e18, ax1=-1e18, ay1=-1e18, nva=0;
   /* bbox_vis = 仅「当帧可见 且 裁剪到画布内」的顶点 —— 这才是 1f 该用的物理量 */
-  let vx0=1e18, vy0=1e18, vx1=-1e18, vy1=-1e18, nvv=0, nvis=0;
+  let vx0=1e18, vy0=1e18, vx1=-1e18, vy1=-1e18, nvv=0, nvis=0, ndIn=0;
   const bad=[];
   let nx=null, ny=null;
   try{ const m=window.__l2ModelRef&&window.__l2ModelRef();
@@ -158,17 +158,34 @@ JS_VERTS = r"""(()=>{try{
     let allz=true;
     for(let k=0;k<p.length;k++){ if(p[k]!==0){ allz=false; break; } }
     if(allz) ndOp++;
-    /* ── 1f 用：可见性过滤 + 裁剪 ── */
+    /* ── 1f 用：可见性过滤 + **按 drawable 整体**判是否出画 ── */
+    // ═══ 🔴 2026-11-10 S981（审核 P0-5 第 2 条）：**不许逐顶点裁剪** ═══
+    // 旧写法把每个顶点 clamp 到画布内 ⇒ 内容满幅时 bbox 恒等于画布、中心恒 ≈0
+    //   ⇒ 判据退化（实测 ougen_8 dev=0.0234 / chaijun_6 dev=0.0001，几乎恒真）
+    // 正确：先算**该 drawable 自己的 bbox**，与画布相交才保留它的**全部顶点**（不裁）
+    //   ⇒ 停放位（整体在外）被排除；
+    //   ⇒ 部分溢出的部件保留原始顶点 ⇒ 会真实拉偏 bbox ⇒ 能抓"立绘偏出画面"
     let vis=true;
     try{ if(c.getDrawableDynamicFlagIsVisible) vis=!!c.getDrawableDynamicFlagIsVisible(i); }catch(e){}
     if(!vis) continue;
     nvis++;
     if(nx===null) continue;
+    let dx0=1e18, dy0=1e18, dx1=-1e18, dy1=-1e18, anyv=false;
     for(let k=0;k+1<p.length;k+=2){
-      let px=p[k], py=p[k+1];
+      const px=p[k], py=p[k+1];
       if(!isFinite(px)||!isFinite(py)) continue;
-      /* 先判该顶点是否落在画布外 —— 整体在外就跳过（停放位） */
-      if(px<-nx || px>nx || py<-ny || py>ny) continue;
+      if(px<dx0)dx0=px; if(px>dx1)dx1=px;
+      if(py<dy0)dy0=py; if(py>dy1)dy1=py;
+      anyv=true;
+    }
+    if(!anyv) continue;
+    /* 整体在画布外（任一轴完全分离）⇒ 停放位，跳过 */
+    if(dx1<-nx || dx0>nx || dy1<-ny || dy0>ny) continue;
+    ndIn++;
+    /* 相交 ⇒ 保留**全部原始顶点** */
+    for(let k=0;k+1<p.length;k+=2){
+      const px=p[k], py=p[k+1];
+      if(!isFinite(px)||!isFinite(py)) continue;
       if(px<vx0)vx0=px; if(px>vx1)vx1=px;
       if(py<vy0)vy0=py; if(py>vy1)vy1=py;
       nvv++;
@@ -177,7 +194,7 @@ JS_VERTS = r"""(()=>{try{
   return JSON.stringify({nd:nd, verts:tot, nan:nan, empty:nEmpty, allzero:ndOp, bad:bad,
                          bbox:(nva?[ax0,ay0,ax1,ay1]:null), nv:nva,
                          bbox_vis:(nvv?[vx0,vy0,vx1,vy1]:null), nvv:nvv, nvis:nvis,
-                         nx:nx, ny:ny});
+                         nd_in:ndIn, nx:nx, ny:ny});
 }catch(e){return JSON.stringify({err:String(e)})}})()"""
 
 JS_CANVAS_RECT = r"""(()=>{try{
@@ -395,10 +412,11 @@ def judge_1f_geom(v, shift_x=0.0, shift_y=0.0):
     ok = dev < CENTER_MAX
     det = ('可见裁剪 bbox [%.2f,%.2f,%.2f,%.2f]（V 空间）／画布 ±%.2f×±%.2f；'
            '中心 (%.4f, %.4f) ⇒ dev=%.4f（需 <%.2f）；'
-           '可见/总 drawable %s/%s，落在画布内顶点 %s 个'
-           '（全量 bbox %s 只作对照，**不参与判定** —— 含停放位会撑到画布几十倍）'
+           '可见 %s / 与画布相交 %s / 总 %s 个 drawable，保留顶点 %s 个'
+           '（全量 bbox %s 只作对照，**不参与判定** —— 含停放位会撑到画布几十倍；'
+           '  相交的 drawable 保留**全部原始顶点**，所以部分溢出会真实拉偏中心）'
            % (b[0], b[1], b[2], b[3], nx, ny, cx, cy, dev, CENTER_MAX,
-              v.get('nvis'), v.get('nd'), v.get('nvv'),
+              v.get('nvis'), v.get('nd_in'), v.get('nd'), v.get('nvv'),
               ['%.1f' % x for x in (v.get('bbox') or [])] or None))
     if shift_x or shift_y:
         det = '[阴性：中心人为平移 %+.2f/%+.2f 画布半宽] ' % (shift_x, shift_y) + det

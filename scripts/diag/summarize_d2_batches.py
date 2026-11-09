@@ -45,14 +45,28 @@ def main():
 
     paths = [p.strip() for p in a.batches.split(',') if p.strip()]
     rows = []
+    pseudo_rows = []
     per_batch = []
     for p in paths:
         d = json.load(open(p if os.path.isabs(p) else os.path.join(_ROOT, p),
                            encoding='utf-8'))
-        rr = [x for x in (d.get('rows') or []) if not x.get('error')]
+        allr = [x for x in (d.get('rows') or []) if not x.get('error')]
+
+        def _is_pseudo(x):
+            return bool(x.get('pseudo')) or str(x.get('area') or '').startswith('(')
+
+        rr = [x for x in allr if not _is_pseudo(x)]
+        ps = [x for x in allr if _is_pseudo(x)]
         rows += rr
+        pseudo_rows += ps
         per_batch.append({'file': os.path.basename(p), 'rows': len(rr),
+                          'pseudo_rows': len(ps),
                           'summary': d.get('summary') or {}})
+    # ═══ 🔴 2026-11-10 S980（审核 P0-B）：伪区**必须**先剔掉再统计 ═══
+    # 缺陷实录：gate 行用裸 gv 写 verdict、area 记 '(gate)' ⇒ 进了 area_verdict
+    #   b1 真区 196 + 伪区 22 = 218；「GEOM 11」全是 2f 的，真值 0
+    #   ⇒ 「批1 218 区 / GEOM 22 / FAIL 18」三个数字全错
+    # 修：verdict 带 GATE_ 前缀 + pseudo 标记 + 本层按两条件任一排除
 
     # ── ① 覆盖：模型集合对账 ──
     den = json.load(open(a.den if os.path.isabs(a.den) else os.path.join(_ROOT, a.den),
@@ -68,6 +82,12 @@ def main():
     for r in rows:
         k = str(r.get('kind'))
         by_kind.setdefault(k, Counter())[str(r.get('verdict'))] += 1
+
+    # ═══ 🔴 2026-11-10 S980（审核 P0-C）：原"守恒"判据**恒真**，已作废 ═══
+    # `classify()` 必然返回四档之一 ⇒ `sum(per) == len(areas)` 永远成立
+    # ⇒ 任何输入都触发不了失败 ⇒ "守恒 0 失败"**零信息**，不能当判据
+    # 换成有信息的不变量：**非 2g 行里，(model,area) 的个数 == area_verdict 的键数**
+    #   （若同一个区被写了两行 —— 例如分类行 + 门控行 —— 这里就会不等）
 
     # ── ③ 互斥 ──
     _by_area = {}
@@ -100,6 +120,10 @@ def main():
         if kk not in area_verdict or _order.get(v, 9) < _order.get(area_verdict[kk], 9):
             area_verdict[kk] = v
     total = Counter(area_verdict.values())
+    # 判据②'：非 2g 行里 (model,area) 的个数 == area_verdict 的键数
+    _non2g_keys = {(r.get('model'), str(r.get('area'))) for r in rows
+                   if str(r.get('kind')) != '2g-order'}
+    dup_keys = len(_non2g_keys) - len(area_verdict)
 
     n_area = len(area_verdict)
     n_excl = sum(total[x] for x in EXCLUDED)
@@ -115,9 +139,12 @@ def main():
     print('=' * 96)
     print('全量 D2 汇总（%d 批 / %d 行）' % (len(paths), len(rows)))
     print('=' * 96)
-    print('\n批次：')
+    print('\n批次（**rows 已剔除伪区**）：')
     for b in per_batch:
-        print('  %-14s rows=%-5d %s' % (b['file'], b['rows'], b['summary']))
+        print('  %-14s rows=%-5d pseudo=%-4d %s'
+              % (b['file'], b['rows'], b['pseudo_rows'], b['summary']))
+    print('  伪区行合计 %d（gate / gate-ctrl / model-ctrl —— **不进任何分区统计**）'
+          % len(pseudo_rows))
     print('\n【判据 ① 覆盖】')
     print('  分母审计里 judgable>0 的模型 %d 个；实跑覆盖 %d 个'
           % (len(den_models), len(run_models & den_models)))
@@ -125,6 +152,9 @@ def main():
     print('  多跑 %d 个：%s' % (len(extra), extra[:8]))
     print('\n【判据 ③ 互斥】PASS 与 UNREACHABLE/INSTRUMENT 同时出现：%d 组 %s'
           % (len(conflicts), conflicts[:3] if conflicts else ''))
+    print("【判据 ②' 一区一行】非 2g 行的 (model,area) 数 %d vs 归一化后的区数 %d ⇒ 差 %d"
+          '（差 != 0 说明同一个区被写了多行）'
+          % (len(_non2g_keys), len(area_verdict), dup_keys))
     print('\n【判据 ④ 分区判定】（%d 个区，取最严）' % n_area)
     for k, v in sorted(total.items(), key=lambda x: -x[1]):
         bar = '█' * int(40 * v / max(1, n_area))

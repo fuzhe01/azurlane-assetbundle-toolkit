@@ -1051,13 +1051,13 @@ def main():
                     _pv, _pd = gate_positive_control(pg, areas, _pl)
                     if _pv == 'PASS':
                         cnt['GATE_CTRL_PASS'] += 1
-                        rows.append({'model': model, 'area': '(gate-ctrl)',
+                        rows.append({'model': model, 'area': '(gate-ctrl)', 'pseudo': True,
                                      'kind': 'ignore_action',
                                      'verdict': 'GATE_CTRL_PASS', 'detail': _pd})
                         print('   ✅ [2f 阳性] %s' % _pd[:110])
                     elif _pv == 'FAIL':
                         cnt['GATE_CTRL_FAIL'] += 1
-                        rows.append({'model': model, 'area': '(gate-ctrl)',
+                        rows.append({'model': model, 'area': '(gate-ctrl)', 'pseudo': True,
                                      'kind': 'ignore_action',
                                      'verdict': 'GATE_CTRL_FAIL', 'detail': _pd})
                         print('   ❌ [2f 阳性] %s' % _pd[:110])
@@ -1071,9 +1071,27 @@ def main():
                 except Exception as _pe:  # noqa: BLE001
                     print('   ⚠️ [2f 阳性] 异常: %s' % str(_pe)[:80])
                 if gv:
-                    cnt['GATE_' + gv] += 1
+                    # ═══ 🔴🔴 2026-11-10 S980（审核 P0-B）：verdict 必须带 `GATE_` 前缀 ═══
+                    # ## 缺陷（审核实锤，让前两批的分区数字全部失真）
+                    # ```
+                    # cnt 里写的是 'GATE_'+gv，但**写进 rows 的 verdict 是裸 gv**
+                    # ⇒ 'PASS' / 'FAIL' / 'UNREACHABLE_GEOM' 直接进 area_verdict
+                    # ⇒ 2f 的门控伪区被当成真区的判定：
+                    #    b1 真区 (PASS132 OFF16 POOL44 FAIL4 GEOM0) + 伪区 (GEOM11 UNVER9 FAIL1 CTRL1) = 218
+                    #    b2 真区 (PASS138 POOL47 FAIL8 INV3 OFF7 GEOM1) + 伪区 (GEOM10 UNVER7 FAIL5 CTRL1) = 227
+                    # ⇒ 「GEOM 11（批1）」100% 是假的；合并 GEOM 22 真值 1；FAIL 18 真值 12
+                    # ⇒ 「批1 218 区 / 批2 227 区」根本不是区数（真 196 / 204）
+                    # ```
+                    # 修：verdict 加前缀 + area 保持 `(...)` 伪名（汇总层再按两者任一排除）
+                    # ⚠️ S980b：gv 在 :1069 已被赋成 'GATE_UNVERIFIED' ⇒ 这里必须**幂等**，
+                    #   否则出现 'GATE_GATE_UNVERIFIED'（批1 重跑实测已发生）
+                    _gvk = str(gv)
+                    if not _gvk.startswith('GATE_'):
+                        _gvk = 'GATE_' + _gvk
+                    cnt[_gvk] += 1
                     rows.append({'model': model, 'area': '(gate)', 'kind': 'ignore_action',
-                                 'verdict': gv, 'detail': gd})
+                                 'pseudo': True,
+                                 'verdict': _gvk, 'detail': gd})
                     print('   %s [2f 门控] %s' % ({'PASS': '✅', 'FAIL': '❌'}.get(gv, '·'), gd[:110]))
                 else:
                     print('   ⊘ [2f 门控] %s' % gd)
@@ -1083,7 +1101,7 @@ def main():
                       and r.get('verdict') == 'PASS']
             if _noent:
                 _mv, _md = model_positive_control(pg, areas)
-                rows.append({'model': model, 'area': '(model-ctrl)',
+                rows.append({'model': model, 'area': '(model-ctrl)', 'pseudo': True,
                              'kind': 'no-entry-ctrl',
                              'verdict': ('MODEL_CTRL_' + _mv) if _mv else 'MODEL_CTRL_NA',
                              'detail': _md})
