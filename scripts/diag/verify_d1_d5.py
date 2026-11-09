@@ -402,8 +402,147 @@ def browser_d4(pg, models):
         print('    %-20s %s rows=%s' % (m, '✅' if good else '❌', d.get('rows')))
     rec('D4a 换模型不崩', 'M', not bad,
         '%d/%d 通过 %s' % (len(models) - len(bad), len(models), bad[:3]))
+
+    # ══════════════════════════════════════════════════════════════════
+    # D4b 换皮肤 10/10 ｜ D4c 切待机 13/13（2026-11-10 S984 落地）
+    # ══════════════════════════════════════════════════════════════════
+    # 为什么能判：换皮肤 = 换 `?ship=` 到同角色的另一个皮肤 key，页面走**同一条**
+    # renderLive2D 路径 ⇒ 崩/不崩是可直接观测的（core/model 是否非空 + rows>0）。
+    # 判据与 D4a 同源（不看"有没有报错"，看 core/model/rows 三个载荷）。
+    # ⚠️ 已知限制：不验"皮肤内容对不对"（那需要逐皮肤的美术基准，不在 D4 范围）。
+    _skins = _pick_sibling_skins(models[0] if models else '', n=10)
+    print('\n【D4b 换皮肤】基准模型 %s ⇒ 候选皮肤 %d 个' % (models[0] if models else '?', len(_skins)))
+    badb = []
+    for s in _skins:
+        if not nav(pg, s):
+            badb.append((s, '未就绪'))
+            print('    %-20s ❌ 未就绪' % s)
+            continue
+        raw = pg.ev(JS_CORE)
+        try:
+            d = json.loads(raw) if isinstance(raw, str) else {}
+        except Exception:  # noqa: BLE001
+            d = {}
+        good = bool(d.get('hasCore') and d.get('hasModel') and (d.get('rows') or 0) > 0)
+        if not good:
+            badb.append((s, 'core/model/rows 有空'))
+        print('    %-20s %s rows=%s' % (s, '✅' if good else '❌', d.get('rows')))
+    if _skins:
+        rec('D4b 换皮肤不崩', 'M', not badb,
+            '%d/%d 通过 %s' % (len(_skins) - len(badb), len(_skins), badb[:3]))
+    else:
+        rec('D4b 换皮肤不崩', 'M', None, '找不到同角色兄弟皮肤 ⇒ 不可判（不是 PASS）')
+
+    # D4c 切待机 13/13：连续播 13 个待机组（不足则按实际数量，且**报出分母**）
+    idle_all = jload(pg.ev(JS_IDLE), [])
+    if not isinstance(idle_all, list):
+        idle_all = []
+    idle_try = [str(x) for x in idle_all][:13]
+    print('\n【D4c 切待机】待机组共 %d 个，本次切 %d 个' % (len(idle_all), len(idle_try)))
+    badc = []
+    for g in idle_try:
+        pr = pg.ev(JS_PLAY % g)
+        time.sleep(1.0)
+        raw = pg.ev(JS_CORE)
+        try:
+            d = json.loads(raw) if isinstance(raw, str) else {}
+        except Exception:  # noqa: BLE001
+            d = {}
+        good = (pr is True) and bool(d.get('hasCore') and d.get('hasModel'))
+        if not good:
+            badc.append((g, 'play=%r core/model=%s' % (pr, d.get('hasCore'))))
+        print('    %-20s %s play=%r' % (g, '✅' if good else '❌', pr))
+    if idle_try:
+        rec('D4c 切待机不崩', 'M', not badc,
+            '%d/%d 通过 %s' % (len(idle_try) - len(badc), len(idle_try), badc[:3]),
+            '' if len(idle_try) == 13 else '该模型只有 %d 个待机组（分母已如实报出）' % len(idle_try))
+    else:
+        rec('D4c 切待机不崩', 'M', None, '该模型无待机组 ⇒ 不可判（不是 PASS）')
+
     rec('D4d 不残留', 'M', None, '需按上一模型 listener_data 表态清单逐参数查（本脚本未实现）')
     rec('D4e 无 404', 'M', None, '需 CDP Network 采集（本脚本未实现）')
+
+
+def jload(raw, default=None):
+    """CDP 回来的字符串统一解析；失败给 default（**不吞成静默空字典**）。"""
+    try:
+        return json.loads(raw) if isinstance(raw, str) else (
+            default if default is not None else {})
+    except Exception:  # noqa: BLE001
+        return default if default is not None else {}
+
+
+def nav(pg, model, budget=60):
+    """导航到 ?ship=<model> 并等就绪。与 D4a 用同一条路径（Page.navigate + wait_model）。"""
+    url = BASE + '?ship=' + model
+    try:
+        pg.cmd('Page.navigate', {'url': url})
+    except Exception:  # noqa: BLE001
+        return False
+    t0 = time.time()
+    while time.time() - t0 < budget:
+        time.sleep(0.5)
+        try:
+            if pg.ev("(()=>{try{return !!(window.GALLERY&&window.GALLERY.ships"
+                     "&&window.GALLERY.ships.length);}catch(e){return false}})()") is True:
+                break
+        except Exception:  # noqa: BLE001
+            pass
+    return wait_model(pg, budget=max(budget, 150))  # ougen_5 这类大模型 60s 不够（S985 实测）
+
+
+def _pick_sibling_skins(model, n=10):
+    """从 `?ship=` 的模型 key 推出「同角色的兄弟皮肤」。
+
+    ## 判据（只看文件名，不猜语义）
+    ```
+    key = 形如 `<char>_<n>` 或 `<char>_<n>_hx`        （如 ougen_8 / z46_3）
+      ⇒ 兄弟 = 同 `<char>` 前缀、不同 `<n>` 的所有 key，按 key 排序取前 n 个
+    去掉：① 自己  ② 已被 D4a 测过的（由调用方再去重）
+    ```
+    ## 数量不够时**不补假样本**
+    找不到 10 个就报实际数量，并把分母写进 detail（`rec` 的 limit 字段）。
+    """
+    hc_path = G('hitarea_class.json')
+    keys = []
+    if os.path.isfile(hc_path):
+        try:
+            keys = sorted(json.load(open(hc_path, encoding='utf-8')).keys())
+        except Exception:  # noqa: BLE001
+            keys = []
+    if not keys or not model:
+        return []
+    base = str(model)
+    if base.endswith('_hx'):
+        base = base[:-3]
+    # 角色前缀 = 去掉尾部 `_数字`（可能带 _hx 已去）
+    parts = base.rsplit('_', 1)
+    stem = parts[0] if len(parts) == 2 and parts[1].isdigit() else base
+    out = []
+    for k in keys:
+        if k == model:
+            continue
+        kk = k[:-3] if k.endswith('_hx') else k
+        pp = kk.rsplit('_', 1)
+        if len(pp) == 2 and pp[1].isdigit() and pp[0] == stem:
+            out.append(k)
+    # ═══ 🔴 2026-11-10 S984：候选必须**磁盘上真有资源** ═══
+    # 第一版直接用 hitarea_class 的 keys ⇒ 含 ougen_5（该角色有这个配置但没有 Live2D 目录）
+    # ⇒ 导航过去页面永远不就绪 ⇒ 把"资源不存在"记成"换皮肤崩了"（假红）
+    # 判据：`Output/Live2D/<key>` 目录存在 **且** 该目录下有 .moc3 / .model3.json
+    _L2 = os.path.join(_ROOT, 'Output', 'Live2D')
+    _ok = []
+    for k in out:
+        d = os.path.join(_L2, k)
+        if not os.path.isdir(d):
+            continue
+        try:
+            has = any(f.endswith('.moc3') for f in os.listdir(d))
+        except Exception:  # noqa: BLE001
+            has = False
+        if has:
+            _ok.append(k)
+    return _ok[:n]
 
 
 def browser_d5(pg, model, actions, neg_actions):
