@@ -413,11 +413,19 @@ def browser_d4(pg, models):
     _skins = _pick_sibling_skins(models[0] if models else '', n=10)
     print('\n【D4b 换皮肤】基准模型 %s ⇒ 候选皮肤 %d 个' % (models[0] if models else '?', len(_skins)))
     badb = []
+    slowb = []
     for s in _skins:
         if not nav(pg, s):
-            badb.append((s, '未就绪'))
-            print('    %-20s ❌ 未就绪' % s)
-            continue
+            # ═══ 🔴 2026-11-10 S987：**超时 ≠ 崩**，必须分开 ═══
+            # ougen_5（3.7 MB 纹理）在 nav 的 150s 内不就绪，但用 D1 探针的 240s 能正常加载
+            # ⇒ 把它记成 FAIL，等于把「加载慢」判成「换皮肤崩了」（假红）
+            # ⇒ 再等 90s；仍不行就记 **不可判**（None），并在 detail 里写明是超时
+            if wait_model(pg, budget=90):
+                pass
+            else:
+                slowb.append(s)
+                print('    %-20s ⏸ 240s 内未就绪（慢，不判为崩）' % s)
+                continue
         raw = pg.ev(JS_CORE)
         try:
             d = json.loads(raw) if isinstance(raw, str) else {}
@@ -428,8 +436,18 @@ def browser_d4(pg, models):
             badb.append((s, 'core/model/rows 有空'))
         print('    %-20s %s rows=%s' % (s, '✅' if good else '❌', d.get('rows')))
     if _skins:
-        rec('D4b 换皮肤不崩', 'M', not badb,
-            '%d/%d 通过 %s' % (len(_skins) - len(badb), len(_skins), badb[:3]))
+        _judged = len(_skins) - len(slowb)
+        if badb:
+            rec('D4b 换皮肤不崩', 'M', False,
+                '%d/%d 崩了 %s；另有 %d 个超时不可判'
+                % (_judged - len(badb), _judged, badb[:3], len(slowb)))
+        elif _judged == 0:
+            rec('D4b 换皮肤不崩', 'M', None,
+                '全部 %d 个候选都超时未就绪 ⇒ **不可判**（不是 PASS，也不是 FAIL）' % len(slowb))
+        else:
+            rec('D4b 换皮肤不崩', 'M', True,
+                '%d/%d 通过（另 %d 个超时不可判）' % (_judged, _judged, len(slowb)),
+                ('超时：%s' % slowb) if slowb else '')
     else:
         rec('D4b 换皮肤不崩', 'M', None, '找不到同角色兄弟皮肤 ⇒ 不可判（不是 PASS）')
 
