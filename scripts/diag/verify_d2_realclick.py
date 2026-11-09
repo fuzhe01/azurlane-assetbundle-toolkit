@@ -176,7 +176,7 @@ def nav(pg, model):
     return ok
 
 
-def check_order(pg, x, y, dp_index, cls):
+def check_order(pg, x, y, dp_index, cls, after_group=''):
     """2g 排序一致性：期望胜者 = 候选集里 DragParts 下标最大者（离线算，不读产品 idx）。"""
     cands = jload(pg.ev(JS_HITALL % (x, y)), [])
     if not isinstance(cands, list) or len(cands) < 2:
@@ -192,14 +192,48 @@ def check_order(pg, x, y, dp_index, cls):
         return None, '候选集里没有任何已注册区'
     exp = None
     c = cls.get(best) or {}
+
     if c.get('kind') in ('action', 'std-convention'):
         exp = c.get('action') or STD_EXPECT.get(str(best).lower().replace('_', ''))
+    # ═══ 🔴 2026-11-09 S919 修：上一版 verdict 只看「离线期望值是否非空」═══
+    # ## 缺陷（审核 4-2 指出，与上轮 NameError 同型的假绿灯）
+    # ```
+    # 旧：verdict = 'PASS' if ov['expect_action'] else 'UNREACHABLE'
+    #     ⇒ 只要离线表能算出期望动作就判 PASS，**完全不读实际播放结果**
+    #     ⇒ 零区分力，且以 PASS 进入汇总 ⇒ 会报"D2 排序一致性全绿"而实际零验证
+    # 旧：且只在 `if v == 'PASS'` 里调用 ⇒ 排序错的点 2b 先 FAIL ⇒ 2g 永远跑不到
+    # ```
+    # ## 新判据：期望动作 vs **实际播放组**
+    # ```
+    # expect_action 由离线 DragParts argmax 算出（独立于产品）
+    # 实际组 = after_group（本次点击后读到的 currentGroup）
+    # 判据 expect_action == after_group ⇒ PASS；不等 ⇒ FAIL（这才是区分力）
+    # ```
+    if not exp:
+        return {'winner': best, 'dp_index': best_i, 'expect_action': None,
+                'cands': cands, 'after': after_group}, \
+               '候选 %r ⇒ DragParts 最大者 %r(=%d)，但它没有 action ⇒ 不可判' \
+               % (cands, best, best_i)
+    ok = (str(after_group) == str(exp))
     return {'winner': best, 'dp_index': best_i, 'expect_action': exp,
-            'cands': cands}, '候选 %r ⇒ DragParts 最大者是 %r(=%d)' % (cands, best, best_i)
+            'cands': cands, 'after': after_group, 'ok': ok}, \
+           '候选 %r ⇒ DragParts 最大者 %r(= %d) 期望 %r；实际播 %r ⇒ %s' \
+           % (cands, best, best_i, exp, after_group, '一致' if ok else '不一致')
 
 
 def classify_one(pg, area_name, kind, action, param, idle_secs=2.2):
     """点一次，返回 (verdict, detail)。"""
+    # ═══ S919：每次点击前强制回待机（技能 §28.5：否则上一条动作残留污染 before/seq）═══
+    try:
+        pg.ev(JS_PLAY % 'idle')
+        _t0 = time.time()
+        while time.time() - _t0 < 3.4:
+            time.sleep(0.3)
+            _g = jload(pg.ev(JS_STATE), {}).get('group', '')
+            if str(_g).startswith('idle') or not _g:
+                break
+    except Exception:  # noqa: BLE001
+        pass
     before = jload(pg.ev(JS_STATE), {}).get('group', '')
     so = jload(pg.ev(JS_SCREENOF % area_name), {})
     if not so or so.get('cx') is None:
@@ -313,11 +347,27 @@ def main():
                 rows.append({'model': model, 'error': 'NO_HITINFO'})
                 continue
             cls = hc.get(model) or {}
+            # ═══ 🔴 2026-11-09 S924：修离线表 join 的大小写断层 ═══
+            # ## 缺陷（审核 4-4 指出，会让 D2 覆盖率变成可操控的数字）
+            # ```
+            # hitarea_class 的键 100% 是**大写开头**（TouchDrag21）
+            # 而页面 hitAreas 有两个来源：
+            #   · model3.json 登记的区 → name = a.Name（原形态 TouchDrag21）⇒ 查得到
+            #   · **补区**（moc3 里有、model3 未登记的 TouchDrag*）→ name = id.toLowerCase()
+            #     （touchdrag21）⇒ cls.get('touchdrag21') **必然 miss**
+            # ⇒ 所有补区 kind=undefined ⇒ classify_one 落到 SKIP
+            # ⇒ 而补区正是「我们多出来、游戏没有」的那批（历史 626 条），最需要判
+            # ⇒ 它们从分母里消失 ⇒ 覆盖率看起来提高，实际是分母塌陷
+            # ```
+            _cls_low = {str(k).lower(): v for k, v in cls.items()}
+
+            def _cls_of(nm):
+                return cls.get(nm) or _cls_low.get(str(nm).lower()) or {}
             dp_idx = build_dp_index(model, mapdoc)
             areas = []
             for it in infos:
                 nm = it.get('name')
-                c = cls.get(nm) or {}
+                c = _cls_of(nm)
                 areas.append({'name': nm, 'kind': c.get('kind'),
                               'action': c.get('action'), 'param': c.get('param'),
                               'ignore_action': c.get('ignore_action')})
@@ -329,20 +379,25 @@ def main():
             for i, ar in enumerate(todo, 1):
                 v, d = classify_one(pg, ar['name'], ar['kind'], ar['action'], ar['param'])
                 cnt[v] += 1
-                # 2g：排序一致性（只在 2b/2c 通过的点上补测，避免噪声）
-                if v == 'PASS':
-                    _so = jload(pg.ev(JS_SCREENOF % ar['name']), {})
-                    if _so and _so.get('cx') is not None:
-                        ov, od = check_order(pg, _so['cx'], _so['cy'], dp_idx, cls)
-                        if ov:
-                            cnt['ORDER_' + ('OK' if ov['expect_action'] else 'NOEXP')] += 1
+                # 2g 排序一致性：**对所有点都跑**（不再限 PASS —— 审核 4-2：
+                # 只在 PASS 上加测等于"用已通过的样本证明判据有效"）
+                _so = jload(pg.ev(JS_SCREENOF % ar['name']), {})
+                if _so and _so.get('cx') is not None:
+                    _after = jload(pg.ev(JS_STATE), {}).get('group', '')
+                    ov, od = check_order(pg, _so['cx'], _so['cy'], dp_idx, cls, _after)
+                    if ov:
+                        if ov.get('expect_action'):
+                            cnt['ORDER_' + ('OK' if ov.get('ok') else 'FAIL')] += 1
                             rows.append({'model': model, 'area': ar['name'], 'kind': '2g-order',
-                                         'verdict': ('PASS' if ov['expect_action'] else 'UNREACHABLE'),
-                                         'detail': od,
-                                         'winner': ov['winner'], 'dp_index': ov['dp_index'],
-                                         'expect_action': ov['expect_action']})
+                                         'verdict': 'PASS' if ov['ok'] else 'FAIL',
+                                         'detail': od, 'winner': ov['winner'],
+                                         'dp_index': ov['dp_index'],
+                                         'expect_action': ov['expect_action'],
+                                         'after': _after})
                         else:
-                            cnt['ORDER_NA'] += 1
+                            cnt['ORDER_NOEXP'] += 1
+                    else:
+                        cnt['ORDER_NA'] += 1
                 rows.append({'model': model, 'area': ar['name'], 'kind': ar['kind'],
                              'verdict': v, 'detail': d})
                 mark = {'PASS': '✅', 'FAIL': '❌', 'UNREACHABLE': '⊘'}.get(v, '·')

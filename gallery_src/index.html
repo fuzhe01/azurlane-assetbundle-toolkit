@@ -5867,7 +5867,12 @@ async function renderLive2D(s, sk){
        ```
        ## 判据（改完必须过）
        ```
-       · ougen_8 的 __l2DragParts 长度 == 47（3 标准 + 44 配置行）
+       · ougen_8 的 __l2DragParts 长度 == **44**（3 标准 + **41 条去重后**的 draw）
+         ⚠️ 2026-11-09 S923 更正：原写「== 47（3 标准 + 44 配置行）」是**错判据**。
+         真源 live2d.lua:523-525 是 `not table.contains(dragParts, drawAbleName)` 才 append
+         ⇒ `#dragParts` = 3 + **去重后**的 draw 数。
+         ougen_8 的 map 有 47 行，其中 6 行 draw 重复 ⇒ 去重后 41 ⇒ 总数 44。
+         `__l2DpRows` 的语义是「**map 行数**（不是成员数）」，别混用。
        · z46_3 的 Body∩Special 重叠处 ⇒ 必须选 TouchBody（dragParts 序），
          当前错误实现会选 TouchHead（drawable 序 Special<Body<Head）
        ```
@@ -6037,10 +6042,25 @@ async function renderLive2D(s, sk){
        再按命中结果排序；我们是**顶点几何 + 多边形内含**。
        ⇒ 命中的**集合**可能有差异（尤其边缘/遮挡），但**选取规则**已完全对齐。
        要完全等价需在 web 里复刻 `RayIntersectMesh`，那是独立工作量。 */
-    let _dpCache=null, _dpCacheKey=null;
+    let _dpCache=null, _dpCacheKey=null, _dpCacheRows=0;
     const dpIndexOf=()=>{
       try{
-        if(_dpCache && _dpCacheKey===sk.key) return _dpCache;
+        /* 🔴 2026-11-09 S923：缓存必须只在**数据已到**时才成立。
+           ## 缺陷（审核 4-3 指出，本轮唯一未被发现的**产品级**缺陷）
+           ```
+           旧：if(_dpCache && _dpCacheKey===sk.key) return _dpCache;
+           KEY2ROWS_CACHE 是异步 fetch 完成后才填
+           ⇒ 若「第一次点击」早于 fetch 完成，_rows=[] ⇒ idx 只有 3 个标准区
+           ⇒ 被缓存住 ⇒ **该模型整轮 #dragParts 恒 3**
+           ⇒ 外表与「该模型无配置」完全一样，离线读 __l2DpRows=0 也看不出区别
+           ```
+           ## 判据
+           ```
+           加载后**在数据到之前**点一次，之后 __l2DpRows 必须仍能涨到真实行数
+           （修前永远 0）
+           ```
+        */
+        if(_dpCache && _dpCacheKey===sk.key && _dpCacheRows>0) return _dpCache;
         const idx={};
         idx['touchspecial']=1; idx['touchhead']=2; idx['touchbody']=3;   // 真源顺序，1-based
         let _rows=[];
@@ -6054,7 +6074,10 @@ async function renderLive2D(s, sk){
           if(k in idx) continue;
           idx[k]=n++;
         }
-        _dpCache=idx; _dpCacheKey=sk.key;
+        /* 只有拿到真实行时才缓存；空数据不缓存，下次调用会重算 */
+        if(_rows.length){
+          _dpCache=idx; _dpCacheKey=sk.key; _dpCacheRows=_rows.length;
+        }
         try{ window.__l2DragParts=Object.keys(idx); window.__l2DpRows=_rows.length; }catch(e){}
         return idx;
       }catch(e){ try{ window.__l2StrictDPErr=String(e); }catch(e2){} return {}; }

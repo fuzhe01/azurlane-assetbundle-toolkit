@@ -12360,4 +12360,104 @@ HITINFO 的 canvas 框实测：
 
 **待办**：确认该模型的 `cux/cuy`（画布对应 V 空间宽度）与 box 范围的关系；
 若 box 整体在外，属「模型被缩放/定位到画布一侧」的渲染层问题，
-影响的是 D1（不歪）而不是 D2 的判据本身。
+影响的是 D1（不歪）而不是 D2 的判据本身。## S919. `verify_d2_realclick.py` 的三处判据缺陷（审核 4-2 指出，已修两条）
+
+### ① 🔴 2g 是假绿灯（恒绿）—— 已修
+```
+旧：verdict = 'PASS' if ov['expect_action'] else 'UNREACHABLE'
+    ⇒ 只要离线表能算出期望动作就判 PASS，**完全不读实际播放结果** ⇒ 零区分力
+旧：且只在 `if v == 'PASS'` 里调用
+    ⇒ 排序错的点 2b 先 FAIL ⇒ 2g 永远跑不到（"用已通过的样本证明判据有效"）
+新：expect_action（离线 DragParts argmax）vs after（实际 currentGroup）
+    相等 ⇒ PASS，不等 ⇒ FAIL；且**对所有点都跑**
+```
+
+### ② 2d 判据只看键存在不看值变化 —— 待修
+```
+旧：ok = str(param) in pins        ⇒ pins 残留即假 PASS
+D1-D5 原文要求：参数变化 >= 1 ULP
+```
+
+### ③ `gate_test` 的 `idle_set` 是死参数 + `before` 未轮询 —— 待修
+```
+· idle_set 形参在函数体从未被引用（原本要做"区分回落 idle"，没接线）
+· before 在 __l2play 之后**立即读**，未轮询到 group==playing
+  ⇒ 门是死的时也可能 PASS/FAIL 随机
+```
+
+### ④ 每次点击前未强制回待机 —— 已修
+```
+连续测区时上一个动作残留会污染 before/seq
+⇒ 2e（no-entry 应无变化）会成批假 FAIL
+新：点击前 __l2play('idle') + 轮询 currentGroup 回到 idle（上限 3.4s）
+```
+
+---
+
+## S920. 三标准区在真源里的真实链路（重要，别误当 D2 已对齐）
+
+真源 `live2d.lua`：
+```
+:486-488   assistantTouchParts 的 3 个名字**只塞进 dragParts 数组**（占下标 1/2/3）
+:517       drags 对象**只由配置行创建**（Live2dDrag.New）
+:592-601   for drags: if drawAbleName == dragParts[GetDragPart()] then startDrag()
+           ⇒ **三标准区永远匹配不到任何 drags 对象 ⇒ 这条链对它们什么都不做**
+:710       liveCom:SetTouchParts(assistantTouchParts)  ← 三标准区走**另一条 C# 链**
+```
+
+**⇒「Body=3 最大所以播 touch_body」这个推论成立，但它证明不了游戏真的播 touch_body。**
+三标准区（TouchHead/Body/Special）在真源里由 C# 侧 `SetTouchParts` 处理，
+我们前端按 Cubism 命名约定直连 = **SDK 约定兜底，属产品自创行为（近似）**。
+⇒ 在文档里必须标明是近似，不能当"已对齐真源"的证据。
+
+**附带**：`onPointDown` 开头 `if #drags>0`（:592）⇒ **该模型无配置行时整条链跳过**。
+`z46_3` 正是这一类（皮肤 `ship_l2d_id=0`）⇒ 产品让它播 `touch_*` 是兜底，不是真源行为。
+
+### 已正式排除的两条（避免下轮重查）
+```
+✅ getDragEnable（live2d.lua:497）：实现是 `if _shopPreView and shop_action==0 then false`
+   ⇒ 正常画廊恒 true ⇒ **零影响，可排除**
+✅ 1-based 不改变胜负：`lea ecx,[rax+1]` 只是把 0-based 转成 1-based 供 Lua 索引；
+   `GetDragPart()>0` 的含义是"有命中"（0=无），不是"下标必须 1-based"
+```
+
+### 登记但不改变胜负的一处差异
+```
+真源 table.contains 大小写**敏感**，产品 toLowerCase **不敏感**
+全库 draw 名无大小写冲突对 ⇒ 低风险，但已是一处脱离真源
+```
+
+---
+
+## S921. `_inAct` 用 `idleSet` 在 10 个模型上不等价于真源 `l2dIsPlaying`
+
+真源（`live2d.lua:222-235`）：
+```lua
+if slot1 == "idle" then slot0:live2dActionChange(false)   -- 只认字面 "idle"
+else ... slot0:live2dActionChange(true) end
+```
+⇒ `l2dIsPlaying` = **"正在播非 idle 组"**，且**只认字面 `"idle"`**
+（待机变体是 Animator integer `SetInteger("idle", slot1)`，不是不同组名）
+
+产品 `idleSet` 取自 `ANIM_STATE[key].loops`（index.html:2543-2546），实测：
+```
+loops 里含 touch_* 的模型 10 个：
+  例 aierdeliqi_4  loops = ['touch_body','touch_head','touch_special']
+另有 'other' 类 103 条也在 loops 里
+⇒ 这 10 个模型上，播 touch_head 时产品判"没在播"（门不拦/不 arm），真源判"在播"（门拦）
+```
+
+**修法**：门与四态机的 `inAct` 别用 `idleSet`，改成
+`cg && cg !== idleGroup && !/^idle\d*$/.test(cg)`
+或从 loops 派生的 idleSet 里剔除 `touch_*`。
+
+---
+
+## S922. `check_page_js.py` 在本机恒 SKIP 却返回 0（假绿）
+
+```
+shutil.which('node') 找不到 ⇒ SKIP 并 exit 0
+而 node 实际在 C:\Users\liuyangdang\.dsh\dsh-runtimes\...\node\bin\node.exe
+⇒ 这个检查器在本机**从来没真正跑过**，拿它当"整页没坏"的证据是假绿
+修法：改成先 which 再试硬编码 fallback（check_iv_js.py 里已有那个路径）
+```
