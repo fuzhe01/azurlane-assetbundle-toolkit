@@ -13268,3 +13268,225 @@ S947（summary 改 areas_total）与 S962/S963（同义两桶 + 归桶按 kind�
 ④ drag 型 207 区未单立档
 ⑤ _inAct（10 模型）/ check_page_js（node 假绿）
 ```
+
+### S970｜`JS_HITGEOM` **全库从未定义** —— S962/S966 的 GEOM/POOL 分档从落地起一分也没生效
+
+**发现**（2026-11-10 审核子代理基线审核，B-1，最严重）
+```
+py -3 -c "import verify_d2_realclick as m; print(hasattr(m,'JS_HITGEOM'))"  →  False
+```
+而 `verify_d2_realclick.py:344` 在 `try` 里引用它。
+
+**失效链**
+```
+JS_HITGEOM 未定义
+ → 每次执行到 :344 抛 NameError
+ → 被 `except Exception: _geo = []` 吞掉（第 10 次同型静默失败）
+ → _has_geom 恒 False
+ → **所有 SCREENOF 为空的区 100% 落 UNREACHABLE_GEOM，UNREACHABLE_POOL 永远为 0**
+```
+**后果**：S962「拆 GEOM/POOL」、S966「三档 GEOM/INVISIBLE/POOL」两张提交**从未产生过效果**。
+`.diag/d2_realclick.json`（00:33）的 `{PASS:3, UNREACHABLE_GEOM:9}` 就是这条的产物；
+chaijun_6 那 9 个「GEOM」正是 S969 已经认定是仪器故障 `NO_BASE` 的同一批区 —— **同一批区被贴了两种互斥标签**。
+
+**修法**：补 `JS_HITGEOM` / `JS_HITLIVE` 两个常量（出口真实存在：`index.html:6294` / `:6297`），
+并把 `except` 静默降级改为**显式三态**（出口缺失/抛错 ⇒ `INSTRUMENT_*` 桶）。
+
+**修后实测**（chaijun_6 --max-areas 20，`.diag/d2_chaijun_s970.json`）
+```
+修前： {'PASS': 3, 'UNREACHABLE_GEOM': 9}            （12 区，GEOM 是兜底桶）
+修后： {'PASS': 3, 'UNREACHABLE_INVISIBLE': 11, 'UNREACHABLE_POOL': 6}   （20 区）
+```
+
+
+### S971｜2e 的分母被**结构性清空**：SCREENOF 要求「该区自己赢」，而 no-entry 区的定义就是「永远不赢」
+
+**发现路径**：S970 修好 JS_HITGEOM 后，17/20 个区落进 INVISIBLE/POOL，才看出取样口选错了。
+
+**根因**
+```
+__L2_SCREENOF 的判定式 = localHit(x,y) == 该区名     （要求该区赢）
+no-entry 区 = 真源里没配置 ⇒ 不在 DragParts 竞选表 ⇒ 永远不可能是 argmax
+⇒ SCREENOF 恒返回 null
+⇒ 135 个 no-entry 区拿不到取样点 ⇒ 被挤进 UNREACHABLE_*（出分母）
+⇒ 而 2e 的判据只是「点它 ⇒ currentGroup 不变」，**根本不需要它赢**
+```
+
+**修法**：新增只读出口 `__L2_SCREENIN(name)`（`index.html` `__L2_SCREENOF` 之后）
+```
+扫屏幕网格 → 用与 localHit **完全相同**的换算路径（mdl.toLocal → /ppu → P2V）
+→ 判断 V 坐标是否落在该区 geom 的 box 内 → 取最靠近 box 中心的那个
+不调 hitAt、不要求该区赢、不改任何状态
+返回 {ok:{cx,cy,vx,vy}} / {why:'NO_AREA'|'NO_GEOM'|'NO_INSIDE'|'EXC'}
+```
+
+**DoD 6.5 交叉对照**（真调用一次读返回值，`.diag/vbox_out3.txt`）
+```
+screenin_Head  = {ok:{cx:1171, cy:351, vx:8.59, vy:2.03}, box:[6.41,-0.08,10.68,4.05]}
+                 ⇒ vx 落在 box 内 ⇒ 换算正确
+screenof_Head  = {cx:1166, cy:354, box:[1082,270,1256,438], n:852}
+localhitall    = ["TouchHead"]      ⇒ 两个出口在同一坐标上语义自洽
+screenin_Drag17 = {why:'NO_INSIDE', box:[12.81,191.58,17.63,194.67]}
+```
+
+
+### S972｜取点器必须按 **kind** 选：SCREENOF 只对「走 DragParts 竞选」的区有意义
+
+**实测证据**（chaijun_6，`.diag/d2_chaijun_s971.json`）
+```
+TouchDrag17 parameter → UNREACHABLE_POOL「几何可用且可见，但 6px 网格从未赢」
+TouchDrag18 none      → 同上
+TouchDrag19 none      → 同上
+⇒ 三个"产品问题"其实是取点器选错造出来的**假红**
+```
+**分工**
+```
+action / std-convention  在 DragParts 里，能赢 ⇒ 用 SCREENOF（失败才走三档）
+parameter                命中走 costumeHitsV（参数热区，不进 hitAt）⇒ 用 SCREENIN
+none / no-entry          真源无配置，不在 DragParts ⇒ 用 SCREENIN
+```
+
+
+### S973｜`NO_INSIDE` = **当前姿态出画**（换装按钮停放位），不是几何退化 —— 不许并进 UNREACHABLE_GEOM
+
+**实测口径**（chaijun_6，`.diag/vbox_out3.txt`）
+```
+ppu=400  imW=9600 imH=5400
+⇒ cux = 9600/400 = 24, cuy = 5400/400 = 13.5
+⇒ V 空间 = ±12.0 (x) × ±6.75 (y)     ← 注意不是笔记里常写的 ±40
+TouchHead    box y ∈ [-0.08,  4.05]   ⇒ 画布内 ✓（2b 实测 PASS）
+TouchDrag17  box y ∈ [191.58, 194.67] ⇒ 出画 28 倍
+全部 100 区 box y 跨度 [-8.05, 472.16]
+```
+**为什么不能记 UNREACHABLE_GEOM**
+```
+index.html:5925-5927（"版本 2 已删"的注释）与 §51（2026-09-27）已用实验推翻过：
+  「出画的区是**换装按钮的停放位**，动画一开随部件进画面」
+⇒ 当前姿态出画 ≠ 永远不可达
+⇒ 记 UNREACHABLE_GEOM（"顶点出画 ⇒ 出分母"）会把这类区**永久踢出分母**，
+  而它们在有动作时可达 ⇒ 分母被系统性砍小、通过率虚高
+⇒ 独立成 UNREACHABLE_OFFCANVAS：出分母、单列、**附 box 与画布范围**
+```
+
+**修后实测**（`.diag/d2_chaijun_s973.json`）
+```
+分区判定 = {'PASS': 3, 'UNREACHABLE_OFFCANVAS': 17}
+2g 单列  = {'ORDER_NOOVERLAP': 3, 'INSTRUMENT_NO_BASE': 14, 'ORDER_NA': 3}
+```
+
+**顺带修掉的一条**：no-entry 区的 2g `NO_BASE` 记成 `ORDER_NA`
+（它的 `NO_BASE` 是「不参与竞选」的必然结果，不是仪器故障 ——
+否则 135 个 no-entry 区会把 `INSTRUMENT_NO_BASE` 抬成主桶、掩盖真的仪器故障）。
+
+
+### S974｜D1 三条判据落地 + **两个「判据自己写错」的实例**
+
+#### 判据定义变更（1c）
+原文 `getDrawableCount() == moc3 声明数`。**实测否决**：
+```
+hexdump Output/Live2D/abeikelongbi_3/abeikelongbi_3.moc3（v2）
+  0x04:02  0x05:00  | 0x08..0x3F = 56 字节全 0 | 0x40: c0 07 00 00 = 1984
+⇒ v2 的 offset 表不在 0x08 起，前段是保留区
+⇒ 无可靠 drawable 声明基线；且该判据只验"加载器没截断"，鉴别力弱
+```
+改为两段：
+```
+1c-a  参数名**逐名相等**（双向差集为空）—— 基线 264 模型、区分力强
+1c-b  drawable **顶点完整性**（顶点数>0 且无 NaN/Inf）
+```
+新脚本 `scripts/diag/verify_d1_geom.py`（1c-a / 1c-b / 1d / 1f 四条，含阴性对照）
+
+#### 错误 1：`getParameterId(i)` 抛错 ⇒ 582 个名字全成 `__ERR__i` ⇒ 判据恒红
+```
+第一版输出：运行时 582 名 / 基线 582 名；缺 582；多 582（['__ERR__0','__ERR__1',...]）
+产品代码里早写过答案（index.html:14079-14081）：
+  「参数 ID 的唯一可靠来源是 core._model.parameters.ids
+    （高层 getParameterId 在部分封装里不存在/返回空）」
+另 index.html:7273 用 core._parameterIds（wrapper 自有数组）
+⇒ 修：三级回退 _parameterIds → _model.parameters.ids → 报 err（不许降级成空清单）
+修后：582/582 逐名相等、650/650 逐名相等
+```
+
+#### 错误 2：1d 的「纯黑 < 30%」阈值**实测误判**（文档原值没有阴性对照标定）
+```
+ougen_8 实测：平均亮度 111.47（远高于 40）、内容占比 90% —— 画面完全正常
+            但纯黑像素占 **35.61%** ⇒ 按文档 30% 判 FAIL
+根因：Live2D 立绘本身就有大面积纯黑（黑发/黑衣/深色阴影/描边）
+⇒ 阈值抬到 65%：正常立绘（35.6%）通过，**黑屏必 FAIL**（成全黑时 ≈100%）
+真正的"黑"判据是平均亮度（>40），纯黑占比是它的补强
+```
+
+#### 错误 3（第一版阴性对照两个都是假 PASS）
+```
+1d：裁右下角 10%（自以为"纯背景"）⇒ PASS —— 因为实测背景是**浅色** [179,182,210]，
+    亮度 214 > 40 ⇒ 判据对"低亮度"根未被激励
+1f：裁左半 ⇒ PASS —— 因为 analyze_shot 的 bbox **相对裁剪后图像**算，中心自然还在中间
+    ⇒ 参考系被换了，判据恒真
+正确做法：阴性样本必须**只改被测物理量、不动参考系**
+· 1d ⇒ 合成**全黑图**（亮度 0 / 纯黑 100%）⇒ FAIL
+· 1f ⇒ 内容整体**平移 30% 画布宽**（参考系不变、中心必偏）⇒ FAIL
+```
+
+#### 修后阴阳样本（四判据全有区分力）
+```
+                        阳性 ougen_8            阳性 chaijun_6        阴性
+1c-a 参数名全集         ✅ 582/582 逐名相等      ✅ 650/650           ❌ 注入假名 ⇒ 差集 1
+1c-b 顶点完整性         ✅ 842 drawable 0 NaN    ❌ 1749 里 12 个空    ⏸ 不可造（注释已写清）
+1d 不黑                 ✅ 亮度 111.47           ✅ 176.53            ❌ 全黑图 0.00 / 100%
+1f 不歪                 ✅ 偏移 0.0204           ✅ 0.0204            ❌ 右移 30% ⇒ 0.1496
+```
+
+**顺带暴露的真缺陷**：chaijun_6 有 **12 个 drawable 顶点为空**
+（索引 439/440/441/444/447/450…）。是否为"真缺件"要看这些索引是不是某个 hitArea 的目标 ——
+**这一条尚未判定，不许写进"通过率"**。
+
+#### 1f 的阈值约定（原文后半句不可达）
+原文「宽高比偏差 < 3%」**无可用基线**（moc3 CanvasInfo 读不全、model3.json 不含画布尺寸）
+⇒ 对细长立绘必然远超 3%。本脚本：判中心偏差（8%），宽高比**只记录并标
+UNKNOWN_BASELINE**，不参与 PASS/FAIL。
+
+
+### S975｜「动画一开随部件进画面」第一次被**量化** —— 并由此否决 `__L2_HITLIVE` 当可点性判据
+
+**背景**：`index.html:5925-5927`（版本 2 已删的注释）与 §51 都断言「出画的区是换装按钮的停放位，
+动画一开随部件进画面」，但**从未量化**：没说什么动作、多少区、进不进来。
+
+**实验**：`scripts/diag/verify_offcanvas_motion.py --model chaijun_6 --all-motions`
+
+``` 
+画布 V 空间 ±12 (x) × ±6.75 (y)     [ppu=400, imW=9600, imH=5400]
+静止态：画布内 3 区 / 出画 97 区 / HITLIVE(vis=1) 44
+全部动作逐个播完：出画 97 区里 **50 个**至少在一个动作下进画面（52%）
+对照：画布内 3 区播放后 **3 个**出画（进/出平衡 ⇒ 不是取数时机误差）
+例：TouchDrag13 ← 'touch_drag13' ；TouchDrag15 ← 'touch_drag15' ；TouchDrag1 ← 'touch_drag11'
+```
+
+**结论一（说法被证实，但要改写）**
+```
+「动画一开随部件进画面」是真的，但**只对 52%（50/97）成立**，且进画面的那个动作
+就是**该区自己的动作** ⇒ 循环依赖：它在自己动作播放时才进画面，
+而那个动作只能由别的途径触发 ⇒ 静止态**永远点不到**
+```
+
+**结论二（为什么仍然出分母，理由换了）**
+```
+产品里这批区不可点；游戏用同一套几何+命中逻辑，**同样不可点**
+⇒ 不是产品缺陷、也不能算"通过" ⇒ UNREACHABLE_OFFCANVAS 出分母、单列，这才是诚实口径
+（原先写的理由是"动画一开可能进画面 ⇒ 不该出分母"，**推理方向错了**）
+```
+
+**结论三（否决一条判据用法，这条更重要）**
+```
+__L2_HITLIVE（vis=1）**不能**当可点性判据：
+chaijun_6 静止态 44 区 vis=1，其中 **41 个在画布外** ⇒ 可见 ≠ 可点
+可点的充要条件 = geomOf 非 null **且** box ∩ 画布 ≠ ∅ **且** vis=1
+⇒ UNREACHABLE_INVISIBLE 这个标签也不能单独当"不可达"的证据
+```
+
+**⇒ 由此推出 D2 分母的真实口径（本文前面的 4491 不是"可判分母"）**
+```
+4491 是"真源里配了条目的区数"
+真正的 D2 可判分母 = 「静止态在画布内 且 可见」的区数
+chaijun_6 实测：100 区里只有 **3 个**满足（3%）
+⇒ 全库可判分母必须逐模型重算，不许拿 4491 当分母
+```

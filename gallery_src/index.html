@@ -6351,6 +6351,62 @@ async function renderLive2D(s, sk){
       }
       return {n, cx:xa+bi*step, cy:ya+bj*step, box:[x0,y0,x1,y1], edge:bd};
     };
+    /* ═══ 🔴 2026-11-10 S971：`__L2_SCREENIN` —— 「落在该区 box 内」的屏幕点（2e 专用）═══
+       ## 为什么 2e 不能用 SCREENOF（这是 D2 覆盖率的最大堵点）
+       ```
+       __L2_SCREENOF 的语义是「找到该区**自己赢**的那个点」（localHit 返回它）
+       —— 这是为 2b「点这个区就该播这个区」设计的。
+       但 no-entry 区**永远不会赢**（它不在 DragParts 竞选表里，真源本来就没配置）
+       ⇒ SCREENOF 必然返回 null ⇒ 135 个 no-entry 区全部拿不到取样点
+       ⇒ 它们被挤进 UNREACHABLE_*（出分母）或被 2g 记成 NO_BASE（仪器故障）
+       ⇒ 而 2e 的判据只是「点它 ⇒ 组不变」，**根本不需要它赢**，只要点落在它的框里
+       ```
+       实测证据（chaijun_6，S970 修好 JS_HITGEOM 之后）：
+       ```
+       20 区里 17 个 SCREENOF=null ⇒ 11 个 INVISIBLE + 6 个 POOL
+       而这 17 个全都是 TouchDrag10/17/18/19/20/21（补区/no-entry）
+       ```
+       ## 这个出口只做一件事
+       ```
+       扫屏幕网格 → 用与 localHit **完全相同**的换算路径（mdl.toLocal → /ppu → P2V）
+       得到 V 坐标 → 判断是否落在该区 geom 的 box 内 → 取最靠近 box 中心的那个
+       不调用 hitAt、不要求该区赢、不改任何状态
+       ```
+       返回：{ok:{cx,cy,vx,vy}} / {why:'NO_AREA'|'NO_GEOM'|'NO_INSIDE'|'EXC'}
+       NO_INSIDE = box 在画布外或退化 ⇒ 真不可达（这才是 UNREACHABLE_GEOM 的正确来源）
+    */
+    window.__L2_SCREENIN=(nameWanted)=>{
+      try{
+        const want=String(nameWanted||'').toLowerCase().replace(/_/g,'');
+        const h=hitAreas.find(a=>String(a.name||'').toLowerCase().replace(/_/g,'')===want);
+        if(!h) return {why:'NO_AREA'};
+        const g=geomOf(h);
+        if(!g) return {why:'NO_GEOM'};
+        const r=wrap.getBoundingClientRect();
+        const step=4;
+        const xa=Math.ceil(r.left)+2, ya=Math.ceil(r.top)+2;
+        const nx=Math.floor((r.right-2-xa)/step)+1, ny=Math.floor((r.bottom-2-ya)/step)+1;
+        if(nx<1||ny<1) return {why:'NO_INSIDE'};
+        const gcx=(g.x0+g.x1)/2, gcy=(g.y0+g.y1)/2;
+        let best=null, bd=1e18;
+        for(let j=0;j<ny;j++){
+          const sy=ya+j*step;
+          for(let i=0;i<nx;i++){
+            const sxp=xa+i*step;
+            let pv=null;
+            try{ const lp=mdl.toLocal(new PIXI.Point(sxp-r.left, sy-r.top));
+                 pv=P2V(lp.x/ppu, lp.y/ppu); }catch(e){ continue; }
+            if(pv.x<g.x0||pv.x>g.x1||pv.y<g.y0||pv.y>g.y1) continue;
+            const dd=(pv.x-gcx)*(pv.x-gcx)+(pv.y-gcy)*(pv.y-gcy);
+            if(dd<bd){ bd=dd; best={cx:sxp, cy:sy, vx:pv.x, vy:pv.y}; }
+          }
+        }
+        if(!best) return {why:'NO_INSIDE', box:[g.x0,g.y0,g.x1,g.y1],
+                          canvas:[cux/2, cuy/2]};
+        return {ok:best, box:[g.x0,g.y0,g.x1,g.y1], area:h.name,
+                canvas:[cux/2, cuy/2]};
+      }catch(e){ return {why:'EXC', err:String(e)}; }
+    };
     /* 兜底只给「没有判定区」的模型用；有 HitAreas 的模型点空白处不播任何动作（与游戏一致），
        否则会随机触发一个 touch_drag* 动作，用户会觉得「点哪都乱动」 */
     const fallbackG=hitAreas.length ? null : (groups.find(g=>/^(tap|touch)/i.test(g))||null);

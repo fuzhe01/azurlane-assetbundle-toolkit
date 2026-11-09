@@ -74,6 +74,64 @@ JS_HITINFO = r"""(()=>{try{
   if(!window.__L2_HITINFO) return '[]';
   return JSON.stringify(window.__L2_HITINFO());}catch(e){return '[]'}})()"""
 
+# ═══ 🔴🔴 2026-11-10 S970：JS_HITGEOM **全库从未定义**（审核 B-1 抓出，最严重）═══
+# ## 缺陷
+# ```
+# verify_d2_realclick.py:344  `_geo = jload(pg.ev(JS_HITGEOM), [])`
+# 但本模块的常量定义区（:53..:137）**没有 JS_HITGEOM**
+# ⇒ 每次执行到那一行都抛 NameError
+# ⇒ 被 `except Exception: _geo = []` 吞掉（第 10 次同型静默失败）
+# ⇒ `_has_geom` 恒 False
+# ⇒ **所有 SCREENOF 为空的区 100% 落 UNREACHABLE_GEOM，UNREACHABLE_POOL 永远是 0**
+# ```
+# ## 后果链
+# ```
+# S962「拆 GEOM / POOL」、S966「三档 GEOM/INVISIBLE/POOL」两张提交**从落地起一分也没生效**
+# .diag/d2_realclick.json（00:33）的 {PASS:3, UNREACHABLE_GEOM:9} 就是这条的产物
+# chaijun_6 那 9 个"GEOM"正是 S969 认定的仪器故障 NO_BASE ⇒ 同一批区被贴了两种互斥标签
+# ```
+# ## 修法
+# ```
+# 出口真实存在（index.html:6294 __L2_HITGEOM / :6297 __L2_HITLIVE），只是探针没定义取它的常量
+# 三档定义（不许再合并）：
+#   INSTRUMENT_NO_BASE  取样器前置失败（why=NO_BASE/NO_BOX）⇒ 仪器故障，既不出分母也不进 GEOM
+#   UNREACHABLE_GEOM    不在 __L2_HITGEOM ⇒ 几何退化/顶点出画 ⇒ **出分母**
+#   UNREACHABLE_INVISIBLE  在 GEOM 但当前帧 vis=0 ⇒ 产品此刻真的点不到（可能正常）⇒ 出分母但单列
+#   UNREACHABLE_POOL    几何可用且可见，但 6px 网格一次都没赢 ⇒ **产品问题，进分母**
+# ```
+JS_HITGEOM = r"""(()=>{try{
+  const f=window.__L2_HITGEOM;
+  if(typeof f!=='function') return '"NO_HITGEOM_EXIT"';   /* 不静默降级成 [] */
+  return JSON.stringify(f());}catch(e){return JSON.stringify({err:String(e)})}})()"""
+
+JS_HITLIVE = r"""(()=>{try{
+  const f=window.__L2_HITLIVE;
+  if(typeof f!=='function') return '"NO_HITLIVE_EXIT"';
+  return JSON.stringify(f());}catch(e){return JSON.stringify({err:String(e)})}})()"""
+
+# ═══ 🔴🔴 2026-11-10 S971：2e 的取点方式**根本不需要 SCREENOF**（D2 覆盖率最大堵点）═══
+# ## 缺陷链（S970 修好 JS_HITGEOM 后暴露出来）
+# ```
+# __L2_SCREENOF 的语义 = 「找该区**自己赢**的点」（localHit(x,y)==该区名）
+# 但 no-entry 区的定义就是「真源里没配置 ⇒ 点了不该有任何动作」
+# ⇒ 它**永远不赢** ⇒ SCREENOF 恒返回 null
+# ⇒ 135 个 no-entry 区里能拿到取样点的只有"碰巧也赢"的少数
+# ⇒ 其余被挤进 UNREACHABLE_INVISIBLE / UNREACHABLE_POOL（出分母）
+#   ⇒ **2e 的分母被结构性地清空**，而这正是 D2 最需要判的一类（品牌"点了没反应"）
+# 实测（chaijun_6，S970）：20 区里 17 个 SCREENOF=null，全是补区/no-entry
+# ```
+# ## 正确定义
+# ```
+# 2e 判据 = 「点它 ⇒ currentGroup 不变」
+# 它不需要该区赢，只需要点**落在该区的框里**（否则测的是别人）
+# ⇒ 新出口 __L2_SCREENIN(name)：扫屏幕点，用与 localHit 相同的换算路径求 V 坐标，
+#   判断是否落在该区 geom 的 box 内，取最靠近 box 中心的那个。不改状态、不调 hitAt。
+# ```
+JS_SCREENIN = r"""(()=>{try{
+  const f=window.__L2_SCREENIN;
+  if(typeof f!=='function') return '"NO_SCREENIN_EXIT"';
+  return JSON.stringify(f(%s));}catch(e){return JSON.stringify({why:'EXC',err:String(e)})}})()"""
+
 # ═══ 🔴 2026-11-09 S926：切到**吃屏幕坐标**的出口 ═══
 # 缺陷（审核 4-7）：S917 只补了出口，**调用方没切**
 #   __L2_HITALL    吃 V 空间（±40）
@@ -332,26 +390,139 @@ def classify_one(pg, area_name, kind, action, param, idle_secs=2.2, cnt=None):
     # ⇒ 只要 param 在 pins 里就必然 FAIL，比修之前更糟（"键在也 FAIL"）
     _base_state = jload(pg.ev(JS_STATE), {})
     before_pins = _base_state.get('pins') or {}
-    so = jload(pg.ev(JS_SCREENOF % area_name), {})
+    # ═══ 🔴🔴 2026-11-10 S972：取点器必须按 **kind** 选，不能一律用 SCREENOF ═══
+    # ## 实测证据（chaijun_6，S971 产物 .diag/d2_chaijun_s971.json）
+    # ```
+    # TouchDrag17 parameter  → UNREACHABLE_POOL「几何可用且可见，但 6px 网格从未赢」
+    # TouchDrag18 none       → 同上
+    # TouchDrag19 none       → 同上
+    # ⇒ 三个"产品问题"其实是**取点器选错**造出来的假红
+    # ```
+    # ## 根因：SCREENOF 的判定式是 `localHit(x,y) == 该区名`
+    # ```
+    # localHit → hitAt（DragParts 竞选，只认**动作判定区**）
+    # · action / std-convention  在 DragParts 里       ⇒ SCREENOF 有意义
+    # · parameter               命中走 costumeHitsV（参数热区，不进 hitAt）⇒ 永远抓不到
+    # · none / no-entry         真源无配置，不在 DragParts           ⇒ 永远抓不到
+    # ⇒ 后四类用 SCREENOF ⇒ 恒空 ⇒ 被误分类成"几何不可达/池子从未赢"
+    # ⇒ 这类误判会驱动去改**本来正确的产品代码**（S955 那次假红是同一种病）
+    # ```
+    # 正确分工：
+    # ```
+    # 能赢的（action/std）→ SCREENOF（要求它赢，符合 2b「点它就播它」的语义）
+    #                         失败才走 GEOM/INVISIBLE/POOL 三档
+    # 不能赢的（其余）    → SCREENIN（只要求点在它框内），失败 = NO_AREA/NO_GEOM/NO_INSIDE
+    # ```
+    _can_win = str(kind) in ('action', 'std-convention')
+    so = jload(pg.ev(JS_SCREENOF % area_name), {}) if _can_win else {}
     if not so or so.get('cx') is None:
+        # ═══ 🔴 2026-11-10 S971：非竞选类走 __L2_SCREENIN（不需要它赢，只要点在框内）═══
+        if not _can_win:
+            _si = jload(pg.ev(JS_SCREENIN % ("'%s'" % area_name)), {})
+            if _si == 'NO_SCREENIN_EXIT':
+                return 'INSTRUMENT_NO_EXIT', \
+                       '__L2_SCREENIN 出口不存在 ⇒ 2e 取点不可用（仪器故障，出分母）'
+            if isinstance(_si, dict) and _si.get('ok'):
+                so = _si['ok']
+            elif _si == 'NO_SCREENIN_EXIT' or not isinstance(_si, dict):
+                return 'INSTRUMENT_NO_EXIT', '__L2_SCREENIN 返回非对象 %r' % (type(_si).__name__,)
+            elif _si.get('why') == 'NO_AREA':
+                return 'INSTRUMENT_NO_AREA', \
+                       '该区不在页面 hitAreas 里（HITINFO 与 hitAreas 不同源）⇒ 仪器故障，出分母'
+            elif _si.get('why') == 'NO_GEOM':
+                return 'UNREACHABLE_GEOM', '该区无 geom（SCREENIN why=NO_GEOM）⇒ 出分母'
+            elif _si.get('why') == 'EXC':
+                return 'INSTRUMENT_EXC', 'SCREENIN 抛错：%s' % str(_si.get('err'))[:60]
+            else:
+                # ═══ 🔴🔴 2026-11-10 S973/S975：NO_INSIDE = **当前姿态出画**，出分母 —— 现已量化 ═══
+                # ## 实测口径（chaijun_6，.diag/vbox_out3.txt）
+                # ```
+                # ppu=400  imW=9600 imH=5400
+                # ⇒ cux=24, cuy=13.5 ⇒ V 空间 = ±12.0 × ±6.75
+                # TouchHead   box y ∈ [-0.08, 4.05]     ⇒ 画布内 ✓（2b 实测 PASS）
+                # TouchDrag17 box y ∈ [191.58, 194.67]  ⇒ 出画 28 倍
+                # 全部 box y 跨度 [-8.05, 472.16]
+                # ```
+                # ## S975 量化了「动画一开随部件进画面」这句话（此前只是断言）
+                # `scripts/diag/verify_offcanvas_motion.py --model chaijun_6 --all-motions`
+                # ```
+                # 静止态：画布内 **3 区** / 出画 **97 区**
+                # 全部动作逐个播完：出画 97 区里 **50 个**至少在一个动作下进画面（52%）
+                # 对照：画布内 3 区在播放后 **3 个**出画（进/出平衡 ⇒ 不是取数时机误差）
+                # 例：TouchDrag13 ← 动作 'touch_drag13' ／ TouchDrag15 ← 'touch_drag15'
+                # ```
+                # ## 那为什么仍然**出分母**（结论不变，理由被换了）
+                # ```
+                # 判定区的几何**随动作变**，但用户点击的那一刻用的是**当前帧**几何。
+                # 静止态在画布外 ⇒ 任何点击都不会命中它 ⇒ 它是**死区**。
+                # 它"进画面"只在**它自己的动作已经在播**的时候发生 —— 循环依赖，
+                # 而那个动作只能由别的途径触发（别的区/自动动作）。
+                # ⇒ 在产品里这批区不可点；**游戏里用的是同一套几何+命中逻辑，同样不可点**
+                # ⇒ 不是产品缺陷、也不能算"通过" ⇒ 出分母、单列，这才是诚实的口径
+                # ```
+                # ## 顺带否决一条判据用法
+                # `__L2_HITLIVE`（vis=1）**不能**当可点性判据：chaijun_6 静止态 44 区 vis=1，
+                # 但其中 41 个画布外 ⇒ 可见 ≠ 可点。可点的充要条件 =
+                # `geomOf 非 null 且 box ∩ 画布 ≠ ∅ 且 vis=1`。
+                return 'UNREACHABLE_OFFCANVAS', \
+                       ('box %s 与画布 ±%s 不相交 ⇒ **当前姿态出画**（停放位；'
+                        'S975 实测 50/97 会在某个动作下进画面，但那时它自己的动作已在播'
+                        '⇒ 静止态永远点不到，与真源同）⇒ 出分母、单列'
+                        % (_si.get('box'), _si.get('canvas')))
         # ═══ 🔴 2026-11-09 S962：拆 GEOM / POOL（审核 5-12 第 2 条）═══
         # 缺陷：`UNREACHABLE` 与 `UNREACHABLE_GEOM` 曾是**同义两桶**
         #   （两者判据都是"SCREENOF 返回空"）⇒ 全量产物出现 12+9 两桶，分母被切碎
         # 正确定义：
         #   UNREACHABLE_GEOM  该区**不在 __L2_HITGEOM()**（几何退化/顶点出画）⇒ 出分母
         #   UNREACHABLE_POOL  几何可用，但 6px 网格上一次都没赢 ⇒ **产品问题**，必须进分母
-        try:
-            _geo = jload(pg.ev(JS_HITGEOM), [])
-            if not isinstance(_geo, list):
-                _geo = []
-        except Exception:  # noqa: BLE001
-            _geo = []
+        # ═══ 🔴 2026-11-10 S970：**三档真生效**（审核 B-1：JS_HITGEOM 从未定义）═══
+        # 旧版 `except: _geo=[]` 把缺常量吞成"空清单" ⇒ 所有区恒无几何 ⇒ GEOM 成兜底桶。
+        # 现在：出口缺失/抛错 ⇒ 独立的 INSTRUMENT_* 桶（**炸出来，不静默**）
+        _next_why = None
+        # ── 第 0 档（S973 新增）：**当前姿态出画** ──
+        # SCREENOF 对「顶点在画布外」的区必然失败（网格扫不到），而这与"几何退化"是两件事。
+        # 见上面 no-entry 分支的 S973 长注释（cux=24/cuy=13.5 实测口径）。
+        _si2 = jload(pg.ev(JS_SCREENIN % ("'%s'" % area_name)), {})
+        if _si2 == 'NO_SCREENIN_EXIT' or not isinstance(_si2, dict):
+            return 'INSTRUMENT_NO_EXIT', \
+                   '__L2_SCREENIN 不可用（%r）⇒ 三档无从判' % (type(_si2).__name__,)
+        if _si2.get('why') == 'NO_INSIDE':
+            return 'UNREACHABLE_OFFCANVAS', \
+                   ('box %s 与画布 ±%s 不相交 ⇒ **当前姿态出画**（换装按钮停放位，'
+                    '动画一开可能进画面）⇒ 出分母、单列'
+                    % (_si2.get('box'), _si2.get('canvas')))
+        if _si2.get('why') == 'NO_GEOM':
+            return 'UNREACHABLE_GEOM', '该区无 geom（geomOf 返回 null）⇒ 出分母'
+        # ── 第 1~3 档 ──
+        _geo_raw = pg.ev(JS_HITGEOM)
+        _geo = jload(_geo_raw, None)
+        if _geo == 'NO_HITGEOM_EXIT':
+            return 'INSTRUMENT_NO_EXIT', \
+                   '__L2_HITGEOM 出口不存在 ⇒ GEOM/POOL/INVISIBLE 三档无从判（仪器故障，出分母）'
+        if isinstance(_geo, dict) and _geo.get('err'):
+            return 'INSTRUMENT_HITGEOM_ERR', \
+                   '__L2_HITGEOM 抛错 %s ⇒ 仪器故障，出分母' % str(_geo['err'])[:60]
+        if not isinstance(_geo, list):
+            return 'INSTRUMENT_HITGEOM_ERR', \
+                   '__L2_HITGEOM 返回非清单 %r ⇒ 仪器故障，出分母' % (type(_geo).__name__,)
         _has_geom = any(str(x).lower() == str(area_name).lower() for x in _geo)
-        if _has_geom:
-            return 'UNREACHABLE_POOL', \
-                   ('几何可用但 6px 网格从未赢（有几何区 %d 个之一）⇒ 产品问题，进分母'
+        if not _has_geom:
+            return 'UNREACHABLE_GEOM', \
+                   ('该区不在 __L2_HITGEOM（几何退化/顶点出画；几何区共 %d 个）⇒ 出分母'
                     % len(_geo))
-        return 'UNREACHABLE_GEOM', '该区无可用几何（不在 __L2_HITGEOM 里）⇒ 出分母'
+        # 几何可用 ⇒ 再分「此刻不可见」与「可见但网格从未赢」
+        _live_raw = pg.ev(JS_HITLIVE)
+        _live = jload(_live_raw, None)
+        if isinstance(_live, list) and not any(
+                str(x).lower() == str(area_name).lower() for x in _live):
+            return 'UNREACHABLE_INVISIBLE', \
+                   ('在 __L2_HITGEOM 但当前帧不在 __L2_HITLIVE（vis=0；可见区 %d/%d）'
+                    '⇒ 出分母、单列（动画期间的瞬时不可见可能正常）'
+                    % (len(_live), len(_geo)))
+        return 'UNREACHABLE_POOL', \
+               ('几何可用且可见，但 6px 网格从未赢（几何区 %d / 可见区 %s）'
+                '⇒ **产品问题，进分母**'
+                % (len(_geo), len(_live) if isinstance(_live, list) else '出口缺失'))
     pg.ev(JS_ARM)
     real_click(pg, so['cx'], so['cy'])
     time.sleep(idle_secs)
@@ -652,9 +823,12 @@ def main():
             for it in infos:
                 nm = it.get('name')
                 c = _cls_of(nm)
+                # S971：把 box/canvas 坐标也带进来（2e 的 SCREENIN 需要；2d 的 drag 单立需要 type）
+                _cv = it.get('canvas') or {}
                 areas.append({'name': nm, 'kind': c.get('kind'),
                               'action': c.get('action'), 'param': c.get('param'),
-                              'ignore_action': c.get('ignore_action')})
+                              'ignore_action': c.get('ignore_action'),
+                              'type': c.get('type'), 'box': _cv})
             todo = areas[:a.max_areas] if a.max_areas else areas
             print('\n[%d/%d] %-22s 区 %d（本次测 %d）' % (mi, len(models), model,
                                                           len(areas), len(todo)))
@@ -696,18 +870,32 @@ def main():
                         print('✗ 重叠取样器抛异常 ⇒ 仪器问题，退出')
                         return 2
                     else:
-                        # ═══ 🔴 2026-11-09 S969：NO_BASE/NO_BOX 是**仪器故障**，不是几何不可用 ═══
-                        # 审核 6-2 反证：chaijun_6 的 12 区里 9 个 TouchDrag* 全是 why=NO_BASE
-                        #   其中 6 个 kind=action（本该由 2b/2c 判）
-                        #   旧版把它们记成 UNREACHABLE_GEOM ⇒ 整批"出分母"
-                        #   ⇒ 该模型最有信息量的动作区全消失、2b/2c 分母归零、零 FAIL
-                        #   ⇒ 读起来像"通过" —— 这是**高级假绿**
-                        # 正确：仪器故障独立成 INSTRUMENT_NO_BASE，既不进 GEOM 也不出分母
-                        cnt['INSTRUMENT_NO_BASE'] += 1
-                        rows.append({'model': model, 'area': ar['name'],
-                                     'kind': '2g-order', 'verdict': 'INSTRUMENT_NO_BASE',
-                                     'detail': '取样器前置失败 why=%s（**仪器故障，不是几何不可用**）'
-                                               % _why})
+                        # ═══ 🔴 2026-11-10 S971：no-entry 区的 NO_BASE 是**语义正确**，不是仪器故障 ═══
+                        # 依据（S970 修好 JS_HITGEOM 后实测）：
+                        #   no-entry 区不在 DragParts 竞选表里 ⇒ 它**永远不可能是 argmax**
+                        #   ⇒ 重叠取样器找不到"它赢且 len>=2 的点" ⇒ why=NO_BASE/NO_NBR
+                        #   ⇒ 这不是仪器坏了，是"该区不参与竞选"的必然结果
+                        # 2g 对 no-entry 应当记 ORDER_NA（无可判竞争），
+                        # 否则 135 个 no-entry 区会把 INSTRUMENT_NO_BASE 抬成主桶、掩盖真的仪器故障。
+                        if ar['kind'] == 'no-entry':
+                            cnt['ORDER_NA'] += 1
+                            rows.append({'model': model, 'area': ar['name'],
+                                         'kind': '2g-order', 'verdict': 'ORDER_NA',
+                                         'detail': 'no-entry 区不参与竞选 ⇒ 无重叠可判'
+                                                   '（why=%s；可达性由 2e 判）' % _why})
+                        else:
+                            # ═══ 🔴 2026-11-09 S969：NO_BASE/NO_BOX 是**仪器故障**，不是几何不可用 ═══
+                            # 审核 6-2 反证：chaijun_6 的 12 区里 9 个 TouchDrag* 全是 why=NO_BASE
+                            #   其中 6 个 kind=action（本该由 2b/2c 判）
+                            #   旧版把它们记成 UNREACHABLE_GEOM ⇒ 整批"出分母"
+                            #   ⇒ 该模型最有信息量的动作区全消失、2b/2c 分母归零、零 FAIL
+                            #   ⇒ 读起来像"通过" —— 这是**高级假绿**
+                            # 正确：仪器故障独立成 INSTRUMENT_NO_BASE，既不进 GEOM 也不出分母
+                            cnt['INSTRUMENT_NO_BASE'] += 1
+                            rows.append({'model': model, 'area': ar['name'],
+                                         'kind': '2g-order', 'verdict': 'INSTRUMENT_NO_BASE',
+                                         'detail': '取样器前置失败 why=%s'
+                                                   '（**仪器故障，不是几何不可用**）' % _why})
                 else:
                     _ovok = _ovp['ok']
                     _ovp = _ovok
