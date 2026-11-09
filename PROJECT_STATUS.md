@@ -1,6 +1,6 @@
 # 碧蓝航线 AssetBundles 解包项目 — 进度总结
 
-**生成时间**：2026-11-09 三项闭环；阶段0.5 符号面已核实）
+**生成时间**：2026-11-09（本会话：change 通道 L4 三层修复 + 相对语义验收 4/4 ；TROUBLESHOOTING §S830-S833）
 > **环境安装（换机器复刻先做）**：
 >   1. 装 Python **3.15**（2026-10-23 起本机约定；UnityPy 1.25.4 无 cp315 预编译轮子，需源码编译，见 §2 Python 行）。⚠️ 本机同时装着 3.14，`py -3` 指向谁由 `%APPDATA%\py.ini` 决定（现固定 3.15），**跑之前先 `py -3 scripts/diag/check_env.py`** 确认实际解释器与依赖
 >   2. 仓库根 `py -3 -m pip install -r requirements-v2.txt`（3.15 上必须走阿里云/腾讯云源，清华源连 sdist 都没有；需 MSVC BuildTools 编译 UnityPy + lz4）
@@ -93,7 +93,7 @@
 | 全库模型盘点 | 238 个可建 / **101** 个环境缺口（真源 `ship_l2d_id` 为空串） / **0** 真构建失败 |
 | 真源引证 | 全部条带 ≥2 处 `文件:行号`（行号 build 时现查，查不到即构建失败） |
 | 单模型通过率 | **97.1%（66/68）**（旧口径） |
-| **跨模型抽样真通过率** | **98.7%（147/149）**（2026-11-08，152 条抽样 / FAIL 0 / CONFOUNDED 3 单列 / ERROR 2 已修至 2/2 PASS；分母只含 PASS+FAIL+ERROR） |
+| **跨模型抽样真通过率**（⚠️ 仅 152 条抽样口径，**不是全库**） | **98.7%（147/149）**（2026-11-08，152 条抽样 / FAIL 0 / CONFOUNDED 3 单列 / ERROR 2 已修至 2/2 PASS；分母只含 PASS+FAIL+ERROR）；**全库 2410 条 multi spec 尚未跑** ⇒ 本行不代表全库 |
 | 真缺口 | 跨模型冒烟剩 **1** 条（`B-CIRCLE-ON-004`：装扮表缺 `touch_drag7`，根因见下） |
 | 阴性对照 | 3/3 判红（含「区名数字→动作组数字轮转」这一人类舒适假设） |
 
@@ -154,31 +154,44 @@
    且 S806 补上了对外可读的 target 出口（此前语义存在但不可读 ⇒ 无法判定）
 ```
 
-#### 2.10.5 `listener_data.change` 通道：已知缺口·已归档
+#### 2.10.5 `listener_data.change` 通道：四层缺陷已全修，相对语义 ✅（S810-S833）
 
-**① 影响面**
-```
-`listener_data.change` 当前**不生效**（根因 `execL` 缺陷，见 §583/§584）
-42 条 type=1 + 11 条 type=2 + 7 条 type=3 = **60 行不生效**（占全库 2505 行的 2.4%）
-其余 2445 行走其他机制，不受影响
-```
+**① 四层缺陷与修复（每层都由拦截 `put` 实测判定，详见 TROUBLESHOOTING §S810-S815 / §S830-S833）**
 
-**② spec 标记**
-```
-80 条 `state_set` 已标 `known_unimplemented: true` + `unimpl_reason`
-通过率分母**排除**它们 ⇒ 当前真通过率 98.7%（147/149）
-```
+| 层 | 缺陷 | 修法 | 判据证据 |
+|---|---|---|---|
+| L1 | `execL(tgt,v,prio)` 把 paramExec **对象当函数调** ⇒ `TypeError` 被空 catch 吞 ⇒ 计数恒 0 ⇒ **60 行从未写入** | 改 `execL.put(...)` + 失败走 `__l2ErrRec` | S810 计数 0→递增 |
+| L2 | `state_sets` 用 **norm 后的键** 查 **原始键**表 ⇒ 永远 `undefined` ⇒ 目标参数名解析失败 | 遍历键 + norm 比较（三级 fallback） | S812 `hitsN:1 / writesN:0` → 能解析 |
+| L3 | 通道 1（`ON_ACTION_PLAY`）被 `if(idleSet.has(g))` 包住 ⇒ 只有播待机组才发 ⇒ **42 行 type=1 收不到事件** | 移到 idleSet 判断之外；通道 3 保留在内 | S814 手动调 ret:true 但 play 后计数仍 0 → 定位到分支 |
+| L4 | ①`getParameterValueByIndex(tgt)` **传名称不传索引** ⇒ `NaN` ⇒ 读 0 ⇒ 所有 `mode=1` 退化成绝对；②导出丢 `mode`（33% 条目）；③两个写者互相打架 | ①传索引 `i`；②导出 `state_modes`；③`mode=1` 不进 pins、由 `_listenerApplyFor` 写回解算值 | S828 put 实参 `v=0`→`v=7`；S830 put 213 次中正确值仅 1 次；S833 A 类 4/4 |
 
-**③ 启动条件（三条全满足才做）**
+**② 验收数字（2026-11-09，`scripts/diag/verify_s832_relative.py`）**
 ```
-① 数据前提：`smooth` / `revert_smooth` 覆盖率 ≥90%  ⇒ **已满足**（2505/2505 = 100%）
-   ⚠️ 真实字段名 `revert_smooth`（不是 `smoothRevert`）；
-      `parameterSmoothTime` 是 Lua 变量名，**Lua 变量名 ≠ JSON 字段名**
-② 独立验收路径（平滑是 per-param 连续行为，WF-16 19 步测不到）  ⇒ **未满足**
-③ 可按参数逐个启用（12 行无 action 的装扮参数语义可能不同）      ⇒ **未满足**
-⇒ ②③ 不满足 ⇒ 本轮不启动
+A 相对语义     4/4 ✅  yuanchou_3/ZD1→1  nabulesi_2/touch_drag10→50
+                        ankeleiqi_4/touch_drag9→10  beilaosenlin_2/dxbz4→1
+B 绝对回归     1/2     ButtHeart1→0 ✅；→12 ❌ **非缺陷**（touch_idle11 与 idle
+                        的曲线都驱动它 ⇒ §312「曲线驱动就让路」是设计行为，修前 put 也是 2 次）
+C 阴性对照     ✅      不触发时 ZD1 停在 0（非无条件写死）
+D 数据结构     ✅      59 行 state_modes 与 state_sets 键集完全一致；mode {1:83, 2:85}
 ```
 
+**③ 全库 spec 通过率（如实口径，不接受合并成一个数）**
+```
+仅「原 80 条 known_unimplemented」子集：  65.9%（29/44 可判；PASS29/FAIL15/CONFOUNDED31/ERROR5）
+  ⇒ 这是**修好后才暴露的下一层**，不是回归。分母只有 80，且 31 条是 CONFOUNDED（无法判别）
+全库 2410 条 multi spec：               **尚未跑**（按 ~4s/条估算约 2.7 小时）
+  ⇒ 在跑完前不得再声称任何「全库通过率」
+⚠️ S832 之后 A 类 4 条已转为 PASS，该子集真实数字需重跑才能更新（估 ~74%）
+```
+
+**④ 已排除的假设（下个会话不要重跑）**
+```
+❌ 「评估器窗口太短」—— `__l2SmoothCfg={on:false}`，平滑层未启用，smooth 不参与
+❌ 「S829 是回归」—— S829 修的是传名不传索引，修完 v 从 0 变回正确值
+❌ 「清空 actionStatePins 能证明因果」—— 清空后 `play()` 内部又写回 pins，A/B 结果相同
+❌ 「state_sets 补 parameter 名」—— **用户明确否决**：游戏只执行它配置里写的东西，
+   凭空补参数名 = 编造游戏没有的行为，违反「与游戏对齐」。此路永久封闭
+```
 
 #### 2.10.6 平滑层（机制已就绪）→ 详见 [docs/archive/PROJECT_STATUS_2.10.6_平滑层_20261108.md](docs/archive/PROJECT_STATUS_2.10.6_平滑层_20261108.md)
 
@@ -194,7 +207,7 @@
 | D1-D5 | ✅ 全部有验收证据 | D2 多模型 A 类播错 0 / B 类切错 0 |
 | 平滑层 | ✅ 机制就绪 | 9 判据 + 影子 + apply + **固定步长 20ms(50Hz)** + 量纲四条防护 + 单行门控 99.9% + 护栏自证 |
 | 封 core | ✅ | 白名单外直写 **0 处**（写入点唯一 L8604） |
-| 真通过率（阶段4 spec） | ✅ **98.7%**（147/149） | FAIL 0 |
+| 真通过率（阶段4 spec，**抽样口径**） | ⚠️ **98.7%**（147/149，152 条抽样）**≠ 全库** | 全库 2410 条未跑 |
 
 **栏二：回归闸门稳定性 —— ⚠️ BLOCKED（环境，非功能）**
 

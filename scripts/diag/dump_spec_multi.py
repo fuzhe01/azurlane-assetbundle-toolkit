@@ -71,10 +71,26 @@ def main():
         'models': ok_models,
         'specs': all_specs,
     }
+    # ═══ 🔴 S821 uid = id@model（审核发现 id 不唯一）═══
+    # ```
+    # 实测：2410 条仅 **196** 唯一 id，最高重复 **66** 次（B-CIRCLE-ON-001）
+    #   B-ACTION-001 有 24 条，来自 24 个不同模型 ⇒ **id 没按模型命名空间化**
+    # ⇒ 后果：报告写 "B-STATESET-034 FAIL" 无法指认是哪个模型
+    # ⇒ 修：每条加 `uid = <id>@<model>`（实测 2410/2410 唯一，冲突 0）
+    # ⇒ 生成时必须补，否则重建就丢
+    # ```
+    for _s in all_specs:
+        if isinstance(_s, dict) and not _s.get('uid'):
+            _s['uid'] = '%s@%s' % (_s.get('id'), _s.get('model'))
+    _uids = [_s.get('uid') for _s in all_specs if isinstance(_s, dict)]
+    if len(_uids) != len(set(_uids)):
+        _bad = len(_uids) - len(set(_uids))
+        raise SystemExit('S821 FAIL: uid 冲突 %d 条 ⇒ 拒绝写盘' % _bad)
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     with io.open(OUT, 'w', encoding='utf-8', newline='') as f:
         json.dump(doc, f, ensure_ascii=False, indent=1)
     print('written: %s' % OUT)
+    print('  uid          : %d/%d 唯一（id@model）' % (len(set(_uids)), len(_uids)))
     print('  built models : %d' % len(ok_models))
     print('  env gaps     : %d' % len(gaps))
     print('  build bugs   : %d %s' % (len(bugs), bugs[:4]))

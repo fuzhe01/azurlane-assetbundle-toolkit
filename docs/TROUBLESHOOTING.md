@@ -11727,3 +11727,102 @@ index.html 里 30 处 `parameterTargetValue` **全是真源 Lua 注释引用**
 （带 `--` 与 Lua 语法 `then`/`math.abs`），不是 JS 产品代码
 ⇒ 与 §573/S748 同族
 ```
+
+## S830-S833. 🔴 `listener_data` 两个真根因：导出丢 `mode` + 两个写者互相打架（2026-11-09）
+
+### 一、现象（S829 修好 `getParameterValueByIndex` 之后仍 FAIL 的 15 条）
+```
+A 类「漏写」6 条：期望 +10 / +50 / +100 / +1，观测**恰好 0.0000**
+  例 yuanchou_3/ZD1  trigger=touch_idle30  change=[[1,["touch_idle30"],-1]]  range=[0,1]
+B 类「值不对」几条：期望 12/0，观测 11.6666 / 10.7997 / 6.2999 / 7.1996
+```
+
+### 二、🚨 我第一次的判断是错的（必须记下来，防下个会话重犯）
+```
+我看到 ougen_8/ButtHeart1 的 smooth=3000 ⇒ 推断「评估器窗口太短，3 秒平滑没跑完」
+⇒ 还准备去改评估器等待时长。
+**实测 `window.__l2SmoothCfg = {on:false, apply:false}` —— 平滑层根本没开。**
+⇒ 若按那个判断改，会把评估器改坏，同时把真 bug 永久掩盖。
+```
+**教训：遇到「值不对」，先拦截 `put` 看「谁在写 / 写了什么 / 写了几次」，再谈时序或窗口。**
+
+### 三、判死实验（S830）：拦截 `paramExec.put`，直接看实参
+```
+ougen_8 / touch_idle11 → 12   put 2 次  v=12 ✅   轨迹 0→9.16（被 motion 曲线接管）
+ougen_8 / touch_idle24 → 0    put 1 次  v=0  ✅   113ms 内命中 0，end=0
+yuanchou_3 / touch_idle30→1   put **213** 次：首次 v=**1** ✅，其后每帧 v=**-1**
+nabulesi_2 / touch_idle4→50   put **131** 次：首次 v=**50** ✅，其后每帧 v=**-50**
+```
+**`v=-1` 恰好等于 `state_sets['touch_idle30']` 的原始值**（未解算、未过 `_relFix`）。
+
+### 四、根因 1：导出脚本丢掉 `mode`（33% 的条目受影响）
+`scripts/build_ship_l2d_map.py` 原第 262-263 行：
+```python
+# `mode`（entry[0]）: 1=设为该值 / 2=设为该值（两者在真源 setTargetValue 下等价，
+# `fixParameterTargetValue` 之后都走同一个 target）；保留在 `state_modes` 备查。
+for a in acts:
+    sets[a] = val          # ← 只存增量，mode 丢了
+```
+**这句注释自己承认要保留 `state_modes`，却什么也没保留，还给了一个错误理由。**
+
+真源 `live2ddrag.lua:147-151` 是**两个不同分支**：
+```lua
+if slot16 == uv0 then slot20 = slot0.parameterTargetValue + slot18   -- 相对
+elseif slot16 == uv1 then slot20 = slot18 end                        -- 绝对
+slot0:setTargetValue(slot20)      -- ★ 存的是**解算后的绝对值**
+```
+全库实测：`change` 条目 **106 条，mode=1（相对）占 35 条 = 33.0%**。
+
+**修法**：`state_sets` 保持原始 val（向后兼容、且它是真源原始数据），另导出 `state_modes: {触发器名: mode}`。
+验证 `scripts/diag/verify_state_modes.py`：`模型数 111/111、总行数 2502、丢字段 0、改值 0、新增 state_modes 59 行`。
+
+### 五、根因 2：两个写者写同一参数、语义相反
+```
+`_listenerApplyFor`（事件那一刻）：算出 v=1 并 put 一次   —— 只活一帧
+`_truthStateFor`  （每帧经 stateApply）：产出 state_sets 原始值 -1 并 put P_STATE=30 —— 活到最后
+⇒ 正确值活一帧，错误值钉死；-1 被 clamp 到 range[0,1] 下界 ⇒ 轨迹全程 0
+```
+真源不会这样：`:162 setTargetValue(slot20)` 存进 `parameterTargetValue`（**持久**），
+`:820` 每帧朝它收敛、到 0.05 内写一次就停 —— **pins 就是那个持久层**。
+
+**修法（分工必须明确）**
+```
+mode=2（绝对）⇒ `_truthStateFor` 直接钉（值本身就是目标，幂等）
+mode=1（相对）⇒ `_truthStateFor` **跳过**；由 `_listenerApplyFor` 在事件那一刻
+                 解算成绝对值并**写回 pins**（持久层）
+```
+⚠️ 关键：**不能在 `_truthStateFor` 里解算**。它每帧都被调用 ⇒ 每帧「当前目标 + delta」
+⇒ 冲量累加 ⇒ 比原来更错。这是「必须跳过」而不是「换个公式」的原因。
+
+### 六、验收（S833，`scripts/diag/verify_s832_relative.py`）
+```
+A 相对 4/4 ✅
+  yuanchou_3/ZD1        touch_idle30  0 → **1**     put 154 次全为 v=1
+  nabulesi_2/touch_drag10 touch_idle4  0 → **50**   put 93 次全为 v=50
+  ankeleiqi_4/touch_drag9 touch_idle14 0 → **10**   put 209 次全为 v=10
+  beilaosenlin_2/dxbz4  touch_idle18  0 → **1**     put 178 次全为 v=1
+B 绝对 1/2
+  ButtHeart1 touch_idle24→0 ✅（113ms 内命中）
+  ButtHeart1 touch_idle11→12 ❌ **不是缺陷**：曲线表显示 touch_idle11 与 idle 都驱动该参数
+     ⇒ §312「曲线驱动就让路」是**设计行为**；修前 put 也只有 2 次，非回归
+C 阴性对照 ✅ 不触发 touch_idle30 时 ZD1 停在 0（不是无脑写死）
+D 结构 ✅ 59 行 state_modes 与 state_sets 键集完全一致；mode 分布 {1:83, 2:85}
+```
+
+### 七、已排除的假设（下个会话不要重跑）
+```
+❌ 「评估器窗口太短」—— `__l2SmoothCfg={on:false}`，平滑层未启用，smooth 不参与
+❌ 「S829 是回归」—— S829 修的是 `getParameterValueByIndex(tgt)` 传名不传索引，
+   修完 put 的 v 从 0 变回正确值；本轮的 FAIL 是**修好后才暴露的下一层**
+❌ 「清空 actionStatePins 能让 B 组变对」—— 实测清空后 `play()` 内部又重新写回 pins
+   ⇒ 该对照的 B 组设计无效（A/B 结果相同），不能作为因果证据
+```
+
+### 八、方法论缺陷（比这个 bug 更重要）
+```
+① 把「字段等价」当结论：注释里写「两者等价」，实际真源是两个分支。写这种注释前跑 3 行验证成本极低
+② 把「样本通过」当「整链闭环」：§290/§292 只测 2~3 个模型就宣布闭环，审核明确指出是样本外推后我又犯了 3 次
+③ 只修单个写者、不查写入层拓扑：`paramExec` 设计意图是「唯一写者」，
+   实际这个参数被 put 213 次而正确值只有 1 次 —— 没有任何地方检查过
+④ 用推测替代实测：见第二节
+```

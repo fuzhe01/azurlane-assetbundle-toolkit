@@ -2648,9 +2648,9 @@ async function renderLive2D(s, sk){
              与该行自己的 `param` 无关 ⇒ **`param` 为空不影响 `state_sets` 的可用性**。
              ⇒ 去掉 `!e.param` 前置；`out` 按 state_sets 的键聚合即可。
              ⚠️ 同一参数可能被多行表态 ⇒ 后写覆盖前写（与真源 `setTargetValue` 顺序一致）。 */
-          let hit=false, v=null;
-          if(keyAct && typeof ss[keyAct]==='number'){ v=ss[keyAct]; hit=true; }
-          if(!hit && keyIdle!==null && typeof ss[keyIdle]==='number'){ v=ss[keyIdle]; hit=true; }
+          let hit=false, v=null, _mode=2;
+          if(keyAct && typeof ss[keyAct]==='number'){ v=ss[keyAct]; _mode=(e.state_modes&&e.state_modes[keyAct])||2; hit=true; }
+          if(!hit && keyIdle!==null && typeof ss[keyIdle]==='number'){ v=ss[keyIdle]; _mode=(e.state_modes&&e.state_modes[keyIdle])||2; hit=true; }
           if(!hit) continue;
           /* ═══ 🔴🔴 2026-11-05 **第二次修正**（§292）：目标参数名是 `e.param`，
              **`state_sets` 的键是「动作名 / idle 号」——那是查询键，不是参数名！**
@@ -2740,6 +2740,32 @@ async function renderLive2D(s, sk){
           }catch(err){}
           }
           if(_tp===null) continue;
+          /* ═══ 🔴 S832：`mode=1`（相对）**不进 pins**，只有 `mode=2`（绝对）才钉 ═══
+             ## 为什么（S830/S831 拦截 put 实测，决定性）
+             ```
+             yuanchou_3 / ZD1 / change=[[1,["touch_idle30"],-1]] / range=[0,1]
+               _listenerApplyFor 算对的写入 v= 1   （cur=0 + (-1) ⇒ abs ⇒ 1）
+               但本函数每帧产出 out['ZD1'] = **state_sets 原始值 -1**
+               ⇒ stateApply 每帧 put('ZD1', -1, P_STATE=30) 共 **153 次**
+               ⇒ clamp 到 range 下界 0 ⇒ 轨迹全程 0 ⇒ 判 FAIL
+             ```
+             ## 语义依据（真源 `live2ddrag.lua:147-151` + `:820-830`）
+             ```lua
+             if slot16 == uv0 then slot20 = slot0.parameterTargetValue + slot18  -- 相对
+             elseif slot16 == uv1 then slot20 = slot18 end                       -- 绝对
+             slot0:setTargetValue(slot20)     -- ★ 存的是**解算后的绝对值**
+             -- 之后 updateParameterValue 每帧朝 parameterTargetValue 收敛，收敛完就停写
+             ```
+             ⇒ 真源 pin 住的是**解算后的绝对目标**，绝不是一个可反复相加的增量。
+             ## 所以分工必须是
+             ```
+             mode=2（绝对）⇒ 本函数直接钉（值本身就是目标，幂等）
+             mode=1（相对）⇒ 本函数**跳过**；由 `_listenerApplyFor` 在事件那一刻
+                              解算成绝对值并写回 pins（见那里的 S832 段）
+             ```
+             ⚠️ 若在这里解算：本函数每帧都被调用 ⇒ 每帧"当前目标 + delta"
+                ⇒ 冲量累加 ⇒ 比现在更错。这是**必须跳过**而不是"改个公式"的原因。 */
+          if(_mode===1) continue;
           out[_tp]=v;
         }
         return Object.keys(out).length? out : null;
@@ -2944,8 +2970,33 @@ async function renderLive2D(s, sk){
               }
               let v;
               if(mode===1){
+                /* ═══ 🔴 S829 修：`getParameterValueByIndex` 必须传**索引**，不是参数名 ═══
+                   ## 缺陷（S828 拦截 put 实测定位）
+                   ```
+                   原代码：const i=coreL.getParameterIndex(tgt);
+                           if(i>=0) cur = +coreL.getParameterValueByIndex(**tgt**);
+                                         ↑ 传的是 tgt（"touch_drag20"），不是 i
+                   ⇒ "touch_drag20" 当索引 ⇒ NaN/越界 ⇒ **返回 0**
+                   ⇒ cur 恒 = 0（不管 core 里实际是多少）
+                   ⇒ v = 0 + val ⇒ **相对写入退化成"设为 val"**
+                   ```
+                   ## 实测证据（S828）
+                   ```
+                   手动 core=5 → 调 __l2ListenerApply(1,{actionName:'touch_idle1'})
+                   put 记录：pid=touch_drag20 **v=0**（而 mode=1 + val=2、基线 5 ⇒ 应得 7）
+                   ```
+                   ## 判据
+                   ```
+                   Cubism 的 getParameterValueByIndex(i) 只接受**数字索引**；
+                   传字符串不会抛错（被 + 转成 NaN ⇒ 读 0）⇒ **静默错值**
+                   ``` */
                 let cur=(typeof r.start_value==='number')?r.start_value:0;
-                try{ if(coreL){ const i=coreL.getParameterIndex(tgt); if(i>=0) cur=+coreL.getParameterValueByIndex(tgt); } }catch(e){}
+                try{
+                  if(coreL){
+                    const i=coreL.getParameterIndex(tgt);
+                    if(i>=0) cur=+coreL.getParameterValueByIndex(i);   /* ★ 用 i，不是 tgt */
+                  }
+                }catch(e){}
                 v=cur+val;
               }else{
                 v=val;
@@ -2984,6 +3035,36 @@ async function renderLive2D(s, sk){
               try{
                 if(execL && typeof execL.put==='function'){
                   execL.put(tgt, v, (window.__l2PSTATE||30));
+                  /* ═══ 🔴 S832：`mode=1`（相对）必须把**解算后的绝对值写回 pins** ═══
+                     ## 为什么（S830/S831 拦截 put 实测，决定性）
+                     ```
+                     修 S829（getParameterValueByIndex 传索引）后：
+                       _listenerApplyFor 算出 v=1 并 put 一次 ✅ —— 但它只写**一帧**
+                       ⇒ 下一帧 motion/idle 曲线把它覆盖
+                     而 `_truthStateFor` 每帧重申 pins，里面却是 state_sets 的**原始增量 -1**
+                       ⇒ 153 次 put('ZD1',-1) 把参数钉在 range 下界 0
+                     ⇒ 两层叠加：正确值活一帧，错误值活到最后
+                     ```
+                     ## 真源为什么不会这样
+                     ```lua
+                     -- :162  setTargetValue(slot20)  ⇒ 存进 parameterTargetValue（**持久**）
+                     -- :820  每帧朝 parameterTargetValue 收敛，到 0.05 内写一次即停
+                     ```
+                     ⇒ 真源的"目标"是**解算后的绝对值**且持久；本页 pins 就是那个持久层。
+                     ## 所以
+                     ```
+                     mode=2（绝对）：值本身就是目标 ⇒ 写 pins 是幂等的，行为不变
+                     mode=1（相对）：解算后的 v 才是目标 ⇒ **必须**写回 pins，
+                                     否则 `_truthStateFor` 那边跳过它 ⇒ 没有持久层 ⇒ 被曲线覆盖
+                     ```
+                     ⚠️ 只在**事件那一刻**解算一次（本函数由 play/点击触发），
+                        不是每帧 ⇒ 不会像「每帧 +delta」那样冲量累加。 */
+                  if(Number(mode)===1){
+                    try{
+                      const asL=(window.__actionStatePinsByModel||{})[sk.key];
+                      if(asL) asL[tgt]=v;
+                    }catch(e3){}
+                  }
                   n++;
                 }else{
                   /* 留痕而不是静默（S799 判据：未观测到必须给 why） */

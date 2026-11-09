@@ -251,23 +251,49 @@ def classify(row):
         # ⇒ 前端拿不到「切到某待机变体时把参数设为某值」的机制。
         # ⇒ 现在把**数字键也收**（存成字符串形式，前端按 `String(idleIndex)` 查）。
         ltype = ld.get('type')
+        modes = {}
         for entry in ld['change']:
             if not (isinstance(entry, list) and len(entry) >= 3):
                 continue
-            acts, val = entry[1], entry[2]
+            emode, acts, val = entry[0], entry[1], entry[2]
             if not isinstance(acts, list):
                 acts = [acts]
             if not isinstance(val, (int, float)) or isinstance(val, bool):
                 continue
-            # `mode`（entry[0]）: 1=设为该值 / 2=设为该值（两者在真源 setTargetValue 下等价，
-            # `fixParameterTargetValue` 之后都走同一个 target）；保留在 `state_modes` 备查。
+            # ═══ 🔴 S832：`mode`（entry[0]）**必须原样导出**，此前注释说「两者等价」是错的 ═══
+            # ## 真源（`live2ddrag.lua:147-151`）
+            # ```lua
+            # if slot16 == uv0 then slot20 = slot0.parameterTargetValue + slot18   -- 相对
+            # elseif slot16 == uv1 then slot20 = slot18 end                        -- 绝对
+            # ```
+            # ⇒ mode=1 是 **relative**（`parameterTargetValue + val`），mode=2 才是绝对赋值。
+            #   两者在真源里**走完全不同的算式**，绝不等价。
+            #
+            # ## 旧导出的后果（S830/S831 拦截 put 实测，决定性）
+            # ```
+            # yuanchou_3 / ZD1 / change=[[1,["touch_idle30"],-1]] / range=[0,1] / range_abs=1
+            #   _listenerApplyFor 首次写入 v= 1  ✅（cur=0 + (-1) ⇒ abs ⇒ 1）
+            #   但 state_sets={"touch_idle30": -1} 被 _truthStateFor 当**绝对值**每帧重申
+            #   ⇒ put[t=408..3907] v=-1（共 153 次）⇒ clamp 到 range 下界 0
+            #   ⇒ 轨迹全程 0 ⇒ 判 FAIL
+            # ```
+            # 全库实测：`change` 条目 106 条，**mode=1 占 35 条（33.0%）**
+            # ⇒ 这 35 条此前全部被当成绝对赋值 ⇒ 相对语义整体缺失。
+            #
+            # ## 判据
+            # `state_sets` 仍存**原始 val**（向后兼容，且它是真源原始数据）；
+            # `mode` 单列进 `state_modes`，由前端按 (触发器名 → mode) 决定算式。
             for a in acts:
                 if isinstance(a, str):
                     sets[a] = val
+                    modes[a] = emode
                 elif isinstance(a, int) and not isinstance(a, bool):
                     sets[str(a)] = val       # type=3 的 idle 号
+                    modes[str(a)] = emode
         if sets:
             extra['state_sets'] = sets
+            if modes:
+                extra['state_modes'] = modes   # 触发器名 → mode（1=相对 / 2=绝对）
             if ltype is not None:
                 extra['state_type'] = ltype   # 前端据此决定「按键查」还是「按 idle 号查」
     # 保留原始 action_trigger（前端按 type 取 action / action_list / num / time / rate）
