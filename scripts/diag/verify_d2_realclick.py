@@ -74,9 +74,24 @@ JS_HITINFO = r"""(()=>{try{
   if(!window.__L2_HITINFO) return '[]';
   return JSON.stringify(window.__L2_HITINFO());}catch(e){return '[]'}})()"""
 
+# ═══ 🔴 2026-11-09 S926：切到**吃屏幕坐标**的出口 ═══
+# 缺陷（审核 4-7）：S917 只补了出口，**调用方没切**
+#   __L2_HITALL    吃 V 空间（±40）
+#   __L2_LOCALHITALL 吃屏幕坐标（clientX/clientY）
+# 而这里喂的是 __L2_SCREENOF 的**屏幕坐标** ⇒ 候选恒 [] ⇒ len<2 ⇒ ORDER_NA
+# ⇒ 2g 的 verdict 改得再对也永远跑不到（"装好了没接线"第 5 次复发）
 JS_HITALL = r"""(()=>{try{
-  const f=window.__L2_HITALL; if(!f) return '[]';
+  const f=window.__L2_LOCALHITALL||window.__L2_HITALL; if(!f) return '[]';
   return JSON.stringify(f(%s,%s));}catch(e){return '[]'}})()"""
+
+# 自检：两个出口必须给出不同结果，否则说明坐标系判断要重审
+JS_COORD_SELFTEST = r"""(()=>{try{
+  const r=document.querySelector('canvas').getBoundingClientRect();
+  const x=Math.round(r.left+r.width/2), y=Math.round(r.top+r.height/2);
+  const a=(window.__L2_HITALL?window.__L2_HITALL(x,y):null);
+  const b=(window.__L2_LOCALHITALL?window.__L2_LOCALHITALL(x,y):null);
+  return JSON.stringify({V:a, L:b, differ:JSON.stringify(a)!==JSON.stringify(b)});
+}catch(e){return 'ERR '+e}})()"""
 
 JS_SCREENOF = r"""(()=>{try{
   const f=window.__L2_SCREENOF; if(!f) return '{}';
@@ -397,7 +412,26 @@ def main():
                         else:
                             cnt['ORDER_NOEXP'] += 1
                     else:
-                        cnt['ORDER_NA'] += 1
+                        # ═══ S926：拆两档（审核 4-7）═══
+                        # "探针零候选（传错坐标）" 与 "该点真的只有 1 个候选"
+                        # 是两个完全不同的原因，混成一档会互相掩盖
+                        _n = 0
+                        try:
+                            _n = len(jload(pg.ev(JS_HITALL % (_so['cx'], _so['cy'])), []))
+                        except Exception:  # noqa: BLE001
+                            _n = -1
+                        if _n == 0:
+                            # 区分「仪器报错伪装成空」与「该点确实无候选」
+                            _le = pg.ev('(()=>{try{return String(window.__L2LocalErr||"")}'
+                                        'catch(e){return ""}})()')
+                            if isinstance(_le, str) and _le.strip():
+                                cnt['ORDER_EMPTY_EXC'] += 1
+                            else:
+                                cnt['ORDER_EMPTY'] += 1
+                        elif _n == 1:
+                            cnt['ORDER_SINGLE'] += 1
+                        else:
+                            cnt['ORDER_NA'] += 1
                 rows.append({'model': model, 'area': ar['name'], 'kind': ar['kind'],
                              'verdict': v, 'detail': d})
                 mark = {'PASS': '✅', 'FAIL': '❌', 'UNREACHABLE': '⊘'}.get(v, '·')

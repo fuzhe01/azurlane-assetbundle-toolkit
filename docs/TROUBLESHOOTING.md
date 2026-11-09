@@ -12599,4 +12599,110 @@ hitarea_class 键 100% 大写开头（TouchDrag21）
 真源 live2d.lua:523-525 是 `not table.contains` 才 append ⇒ #dragParts = 3 + **去重后** draw 数
 ougen_8：map 47 行，其中 6 行 draw 重复 ⇒ 去重 41 ⇒ 总数 **44**
 `__l2DpRows` 的语义是「**map 行数**（不是成员数）」，别混用
+```## S926-S930. `verify_d2_realclick.py` 的「修了一半」清单（审核 4-7~4-10）
+
+### 本文件在新会话接手时的**必读清单**
+
+以下每一条都是「判据读状态标签/残留，不读载荷」或「装好了没接线」的同族，
+**必须一次改完再跑**，否则每跑一次都有一半结论不可信。
+
+### ✅ 已修（本 session 内）
+| # | 缺陷 | 修法 |
+|---|---|---|
+| S923 | `dpIndexOf` 缓存竞态（首次点击早于数据到达 ⇒ 整轮恒 3 标准区） | 只在 `_rows.length>0` 时缓存 |
+| S924 | 离线表 join 大小写断层（补区全 SKIP ⇒ 分母塌陷） | `_cls_of` 双查（**只修了 areas 构造那一路**） |
+| S926 | `JS_HITALL` 仍用 V 空间出口 ⇒ 候选恒空 ⇒ `ORDER_NA` 恒 5/5 | 切到 `__L2_LOCALHITALL` |
+| S926 | `ORDER_NA` 把「探针零候选」与「该点只有 1 个候选」混成一档 | 拆 `ORDER_EMPTY` / `ORDER_SINGLE` / `ORDER_NA` |
+| S927 | 新出口与既有 `__l2LocalHitAll` 重名重叠、各自算一套 | 复用旧出口，只保留一个"吃屏幕坐标的候选集" |
+| S927 | 静默 `catch(e){return []}` 把异常伪装成"无候选" | 留痕 `__L2LocalErr`；verify 分档 `ORDER_EMPTY_EXC` |
+
+### 🔴 仍未修（按审核 4-9 / 4-10，优先级降序）
+
+#### ① `JS_COORD_SELFTEST` 定义了但**从未被调用**
+```
+"装好了没接线"第 6 次。grep 该名字：只有定义行，零调用点。
+修法：main() 里 wait_ready 后立即跑并打印，不通过 return 2
+```
+
+#### ② 自检判据本身没有区分力（`differ` 恒 true）
+```
+a = __L2_HITALL(x,y)   // V 空间，喂屏幕坐标 700 ⇒ 包围盒预筛恒真 ⇒ 必然 []
+b = __L2_LOCALHITALL   // 正确
+differ = a !== b       ⇒ 只要 b 非空就恒 true
+⇒ 只能证明"两个函数实现不同"，不能证明 LOCALHITALL 是对的
+换成有区分力的不变量（建议两条都留）：
+  inv1 = (LOCALHIT 的返回 === null) || LOCALHITALL 包含它        // 几何链自洽
+  inv2 = SCREENOF(某区) 的坐标上，LOCALHITALL 必须包含该区       // 闭环
+```
+
+#### ③ `||window.__L2_HITALL` 是**静默降级**
+```
+若 __L2_LOCALHITALL 被删/改名 ⇒ 悄悄退回 V 空间出口 ⇒ 候选恒空 ⇒ 全部 ORDER_NA
+⇒ 报告"数据不足"，无一处报错（同型事故：check_page_js.py 找不到 node 就 SKIP 且 exit 0）
+修法：改成显式返回 'NO_LOCAL_EXIT'，Python 侧 return 2
+```
+
+#### ④ `check_order` 仍用原始 `cls`（S924 只修了一半）
+```
+:387  check_order(..., dp_idx, cls, _after)     ← 传原始 cls
+:209  c = cls.get(best)                          ← best 来自补区（小写名）⇒ 必然 miss
+⇒ 补区的 2g 全落 ORDER_NOEXP ⇒ 又一类分母塌陷
+修法（推荐）：传函数 `cls_of=_cls_of`，内部 `c = cls_of(best)`
+  ⇒ 之后加一种名字形态只改一处
+```
+
+#### ⑤ `check_order` 的期望与结果**跨帧**
+```
+_so = 重新取 SCREENOF 坐标（模型已呼吸位移）
+_after = 上一次点击的旧结果
+⇒ 候选集可能已变 ⇒ 边界点偶发假 FAIL
+修法：classify_one 返回它点击用的 (cx,cy)，2g 用同一组；或把 check_order 并进 classify_one
+判据：同模型连跑两次，2g 的 FAIL 集合应完全一致
+```
+
+#### ⑥ `2d` 仍读 `pins`（`:282` `ok = str(param) in pins`）
+```
+只看键存在不看值变化 ⇒ pins 残留即假 PASS
+D1-D5 原文要求「变化 >= 1 ULP」⇒ 应读参数值前后差
+```
+
+#### ⑦ `gate_test` 的 `idle_set` 是死参数（`:289`）+ `before` 未轮询（`:307`）
+```
+idle_set 形参函数体从未引用（原本要做"区分回落 idle"，没接线）
+before 在 __l2play(action) 后立即读，未轮询到 group==playing
+⇒ 门即使死也会随机 PASS/FAIL
+```
+
+#### ⑧ 回 idle 无短路 + 未检返回值
+```
+每个区多 0.3~3.4s ⇒ 4491 区从 ~1.2h 抬到 4~5h
+__l2play('idle') 返回 false 时静默继续 ⇒ 应记 IDLE_RESET_FAILED
+startswith('idle') 不覆盖 main/home 两种待机组名
+```
+
+#### ⑨ `_inAct` 用 `idleSet`，10 个模型上不等价于真源 `l2dIsPlaying`
+```
+ANIM_STATE[key].loops 含 touch_* 的模型 10 个（aierdeliqi_4 / aimierbeierding_2 / beierfasite_2 …）
+⇒ 播 touch_* 时产品判"没在播"（门不拦），真源判"在播"（门拦）
+修法：cg && cg !== idleGroup && !/^idle\d*$/.test(cg)
+验收必须挑 **aierdeliqi_4** 当阳性对照，只测 ougen_8 会漏掉这一半
+```
+
+### 🔴 2g 取样点的根本问题（本 session 实跑发现）
+```
+实跑 ougen_8：ORDER_SINGLE = 4（5 个点里 4 个候选只有 1 个）
+根因：__L2_SCREENOF 故意选"该区自身地盘内**离边缘最远**"的点
+      ⇒ 那里通常只有它自己 ⇒ 2g 无法比较排序
+⇒ 2g 必须**另找重叠点**：扫画布取 (LOCALHITALL(x,y).length >= 2) 的坐标
+⇒ 否则 2g 永远只会得到 SINGLE/EMPTY，看起来"数据不足"，实际是取样点选错
+```
+
+### 三条可复用的方法论判据（本 session 反复踩）
+```
+① 「装了没接线」必须 grep **调用次数**，不是 grep 定义是否存在
+   （本 session 复发 6 次：出口字段 / 坐标 / 对象 / 判据 / 自检 / 查表）
+② 判据必须落在**实际行为**上（读 after/currentGroup/参数值），
+   不许读"离线算出的期望值是否非空"（2g 恒绿的根因）
+③ 同一份文件里名字解析必须**只有一个入口**（`_cls_of` 与 `cls.get` 并存 ⇒ 两套口径）
+   修名字断层时，要 grep **每一个消费该名字的入口**，不是只修被报的那一处
 ```
