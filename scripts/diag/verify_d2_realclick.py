@@ -251,6 +251,12 @@ def classify_one(pg, area_name, kind, action, param, idle_secs=2.2):
     except Exception:  # noqa: BLE001
         pass
     before = jload(pg.ev(JS_STATE), {}).get('group', '')
+    # ═══ 🔴 2026-11-09 S938：基线必须在**点击之前**读 ═══
+    # 缺陷（审核 4-14）：原来在点击后 sleep 2.2s 才读 before_pins，
+    # 与 pins 是同帧两次读（中间无任何操作）⇒ 变化恒 False
+    # ⇒ 只要 param 在 pins 里就必然 FAIL，比修之前更糟（"键在也 FAIL"）
+    _base_state = jload(pg.ev(JS_STATE), {})
+    before_pins = _base_state.get('pins') or {}
     so = jload(pg.ev(JS_SCREENOF % area_name), {})
     if not so or so.get('cx') is None:
         return 'UNREACHABLE', 'SCREENOF 返回空 ⇒ 该区在 6px 网格上从未赢过 hitAt'
@@ -288,7 +294,6 @@ def classify_one(pg, area_name, kind, action, param, idle_secs=2.2):
         if not isinstance(pins, dict) or not pins:
             return 'PRECONDITION_MISSING', \
                    'pins 为空对象（出口存在但无内容）⇒ 2d 不可观测'
-        before_pins = jload(pg.ev(JS_STATE), {}).get('pins') or {}
         if str(param) not in pins:
             return 'FAIL', ('参数 %r 不在 pins（键 %d 个）' % (param, len(pins)))
         _chg = (pins.get(str(param)) != before_pins.get(str(param)))

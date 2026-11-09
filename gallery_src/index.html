@@ -6118,10 +6118,34 @@ async function renderLive2D(s, sk){
        ```
        出口返回**新对象**（不暴露内部 dict 让探针改到产品状态）。
     */
+    /* ═══ 🔴 2026-11-09 S936：改用作用域内真的可达的取 pins 函数 ═══
+       ## 缺陷（审核 4-13，第 8 次"存在性 ≠ 可用性"）
+       ```
+       上一版：if(typeof pins==='object' && pins) return Object.assign({}, pins);
+       而 `pins` 的声明全部在**别的函数体内**（缩进 >=6），不在此出口的作用域链上
+       ⇒ `typeof` 对**未声明标识符**返回 'undefined'，**不抛错**
+       ⇒ 条件恒 false ⇒ return {} ⇒ 仍然恒空，且比之前更危险（看起来接好了）
+       ```
+       ## 三种静默形态（本项目都踩过）
+       ```
+       ① 引用点跑到 let 定义前 ⇒ ReferenceError ⇒ 被 catch 吞（会抛，可被抓）
+       ② 整对象赋值覆盖
+       ③ typeof 未声明标识符 ⇒ **不抛、不报、直接 false** ← 最难发现（本条）
+       ```
+       ## 判据（任一不过就是没生效）
+       ```
+       静态：grep -c "typeof pins" gallery_src/index.html == 0
+       运行时：播 touch_drag1 后 __l2PinsOf() 必须有键
+       ```
+    */
     window.__l2PinsOf=()=>{ try{
-        if(typeof pins==='object' && pins) return Object.assign({}, pins);
+        if(typeof costumePins==='function') return Object.assign({}, costumePins()||{});
         return {};
-      }catch(e){ return {}; } };
+      }catch(e){ try{ window.__l2PinsErr=String(e); }catch(e2){} return {}; } };
+    window.__l2PinsSelfTest=()=>{ try{
+        const k=Object.keys(window.__l2PinsOf()||{}).length;
+        return {hasFn:true, keys:k};
+      }catch(e){ return {hasFn:false, err:String(e)}; } };
     window.__L2_HITALL=(x,y)=>hitAll(x,y).map(o=>o.name);
     /* ═══ 🔴 2026-11-09 S917：坐标系陷阱 —— 补两个**吃屏幕坐标**的出口 ═══
        ## 缺陷（实测 aersasi_3 67 区全"不可达"）

@@ -12801,4 +12801,98 @@ ougen_8 的三个标准区，真实指针事件下：
 FAIL 1 条（旧 pins）→ 已证是仪器缺失
 UNREACHABLE 2 条     → 多数属 DOMINATED 或 geometry，待三档拆分确认
 ORDER_* 全部          → 取样点用错出口，尚未产生有效判据
+```## S936-S938. `__l2PinsOf` 修到真正可达 + 2d 基线时序（第 8 次「存在性 ≠ 可用性」）
+
+### S936 / `__l2PinsOf` 三次递进，每次看起来都"修好了"
+```
+① 全库**零赋值**（只有读取处 :9239）⇒ 探针恒 null ⇒ pins={}
+② 补了出口，但写成 `if(typeof pins==='object' && pins)`
+   —— `pins` 的声明全部在**别的函数体内**，不在此出口的作用域链上
+   —— `typeof` 对**未声明标识符**返回 'undefined'，**不抛错**
+   ⇒ 条件恒 false ⇒ return {} ⇒ 仍然恒空，且更危险（看起来接好了）
+③ 本次：改用作用域内真的可达的 `costumePins()`（:6246，renderLive2D 顶层）
+```
+
+**三种静默形态（本项目都踩过）**
+```
+① 引用点跑到 let 定义前 ⇒ ReferenceError ⇒ 被 catch 吞（会抛，可被抓）
+② 整对象赋值覆盖
+③ typeof 未声明标识符 ⇒ **不抛、不报、直接 false** ← 最难发现（本条）
+```
+
+**判据（两条）**
+```
+静态：实际代码（排除注释）里 `typeof pins` 必须为 0   ✅ 当前仅注释里引用
+运行时：__l2PinsSelfTest() → {"hasFn":true,"keys":0}  ✅ 可达、无异常
+待验：播动作类 keys=0 正常（costumePins 只装装扮类）
+      点装扮热区（ougen_8 的 TouchDrag15→Stock1）后须 keys>0
+```
+
+### S938 / 2d 的 `before_pins` 与 `pins` 是同帧两次读 ⇒ 变化恒 False
+```
+旧：:258 点击 → :259 sleep 2.2s → :279 pins=读①  → :291 before_pins=读②
+                                                    ↑ 中间无任何操作
+    ⇒ _chg 恒 False ⇒ 只要 param 在 pins 里就必然 FAIL
+    ⇒ 比修之前更糟（"键不在就 FAIL" 变成 "键在也 FAIL"，
+      而理由是"点击前后无变化"——测的是两次相邻读之间的差）
+新：before_pins 移到**回 idle 之后、点击之前**读（删掉同帧重复读）
+    ⚠️ 必须在回 idle 之后读，否则会把上一次动作的残留当基线
+```
+
+**判据（一次能判定修没修）**
+```
+挑有 circle/parameter 区的模型（ougen_8 的 TouchDrag15/17 是 circle(Stock1/ShoseOff)）
+跑两次：第一次点它、第二次点同一个点
+修后：第一条 PASS（0→1 或 1→0），第二条 PASS（反向）
+若第一条仍 FAIL 且 detail 里 `%r → %r` 两边相等 ⇒ before_pins 又是在点击后读的
+```
+
+### 已修对并复核通过（本轮）
+```
+✅ __l2ActionFor 补 ignore_action（:7785）
+✅ dpIndexOf 缓存加 _dpCacheRows>0（空数据不再钉死）
+✅ verify 的 _cls_low 大小写 join（areas 那一路）
+✅ JS_HITALL 切 __L2_LOCALHITALL
+✅ 就绪判据改 core.getDrawableCount()>0（127 个无 map 模型不再被误跳）
+✅ 整页内联 JS node --check：6 块 0 失败（本轮无 SyntaxError 复发）
+```
+
+### 仍未修（按会污染下一次实跑的顺序，共 10 条）
+```
+① 2d 的 before_pins 时序 —— **本次已修**（S938）
+② check_order 收原始 cls，不是 _cls_of（补区 exp 恒 None）—— **已修 S933**
+③ check_order 跨帧（_so 重取坐标 vs 旧 _after）
+④ JS_COORD_SELFTEST 零调用 + differ 恒 true + ||__L2_HITALL 静默降级
+⑤ 2g 取样点须换成重叠点（SCREENOF 天生选无竞争点）
+⑥ 回 idle 无短路（4491 区 → 4~5h）+ __l2play('idle') 返回值未检
+⑦ gate_test 的 idle_set 死参数 + before 未轮询到 playing
+⑧ _inAct 用 idleSet，10 个模型不等价于真源 l2dIsPlaying
+⑨ UNREACHABLE 未拆 DOMINATED / GEOM / POOL 三档
+⑩ map 的 9 个 ghost 键未清理；26 个 _hx 变体无继承（7 个本该有配置）
+```
+
+### 已正式排除（别再查）
+```
+· z46_3 等"大小写不匹配"（0 例；真因 map 0 行 = 皮肤表无该 painting）
+· 三标准区 Name≠Id（792/792 Name==Id）
+· getDragEnable 未复刻（只在商店预览生效，正常画廊恒 true）
+· map 的 11 条 draw 在 moc3 里不存在（真源也不校验，等价无害）
+· l2dIsPlaying 语义（= 正在播非 idle 组，live2d.lua:222-235 铁证）
+· py-moc3 对 MOC3 v5 的 CanvasInfo（全 0，工具不可用）
+```
+
+### 🔴 DoD 必须加一条（本轮 8 次同类事故）
+```
+「新增/修改任何出口与判据，收尾必须**调用一次并读返回值**，
+  并把返回值贴进确认行。grep 到定义不算。」
+
+本轮 8 次：
+① S912 ignore_action 补进 ACTION_MAP 却没补进出口
+② S917 补了 __L2_LOCALHITALL 却没切调用方
+③ S919 的 JS_COORD_SELFTEST 零调用
+④ S924 只修 areas、没修 check_order 的查表
+⑤ S926 ORDER_NA 曾把"探针恒空"与"点位单候选"合并
+⑥ S936 第一版 typeof pins 引用未声明标识符 ⇒ 恒返回 {}
+⑦ S936 第二版修对出口，但 verify 里 before_pins 同帧
+⑧ 2g 的 verdict 曾只看离线期望值、不读实际结果
 ```
