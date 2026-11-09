@@ -12306,4 +12306,58 @@ map 146 / 目录 264 / hitarea_class 264
 ⇒ 那 7 个 `_hx` 本该继承基础皮肤的交互配置，目前是**静默空配置**
 ⇒ 修法：在 build_ship_l2d_map.py 里对 key.endswith('_hx') 复制基础名条目，
    不要让前端猜
+```## S917-S918. 两处「不是产品问题」的误判（探针坐标系 + 探针选点）
+
+### S917：`__L2_HIT` / `__L2_HITALL` 吃 **V 空间**坐标，不是屏幕坐标
+
+```js
+__L2_HIT    (x,y) => hitAt (x,y)          // V 空间（模型坐标，量级 ±40）
+__L2_HITALL (x,y) => hitAll(x,y)          // 同上
+localHit    (cx,cy) => { const lp=mdl.toLocal(new PIXI.Point(cx-r.left, cy-r.top));
+                        const pv=P2V(lp.x/ppu, lp.y/ppu); return hitAt(pv.x, pv.y); }
+                                          // ↑ 这个才吃**屏幕坐标**
 ```
+
+**误判链**：
+```
+D2 验证器把 __L2_SCREENOF 返回的**屏幕坐标**（如 685,453）直接喂给 __L2_HITALL
+⇒ 包围盒预筛 `mx < g.x0` 恒真（685 远大于 ±40）⇒ 永远无候选
+⇒ 报成"该区在 6px 网格上从未赢过 hitAt"（= 产品不可达）
+⇒ 实际是**探针传错坐标系**
+```
+
+**修法**：补两个吃屏幕坐标的出口
+```
+window.__L2_LOCALHIT    (x,y) => localHit(x,y)
+window.__L2_LOCALHITALL (x,y) => localHitAll(x,y).map(o=>o.name)
+```
+**判据**：同一个屏幕点，`__L2_HITALL` 返 [] 而 `__L2_LOCALHITALL` 返非空 ⇒ 坐标系差异证实
+
+**可复用判据（写进技能）**
+```
+「某区全不可达」先查**探针的坐标系**，再查产品几何。
+本项目同一段代码有 V 空间 / 屏幕空间两套入口，名字只差一个 local 前缀。
+```
+
+### S918：`aersasi_3` 的命中框在画布外（用的是正确坐标系仍全空）
+
+```
+资源完整：moc3 8543360 B + texture_00 14305637 B + texture_01 17382649 B
+map 有 66 行，HITINFO 返回 67 个区
+但：
+  __L2_LOCALHITALL(画布中心) = []
+  __L2_SCREENOF('TouchHead')  = null   （6px 网格全画布采样，一次都没赢）
+HITINFO 的 canvas 框实测：
+  TouchHead    x0=-44.43  y0= 0.02  x1=-32.52  y1=11.31
+  TouchBody    x0=-34.44  y0=-8.38  x1=-22.39  y1= 2.95
+  TouchSpecial x0=-42.12  y0=-11.17 x1=-31.73  y1=-0.43
+⇒ 全部 box 的 x 都在 **-44 ~ -22**，即 V 空间左半边远处
+⇒ 若画布对应的 V 空间范围不含这一段，这些区就**整体在画面外**
+```
+
+**性质判定**：这是**大模型（8.5MB moc3 / 两张 14-17MB 纹理）的 fit/scale 问题**，
+不是数据缺口、不是命中池规则、不是坐标系误用。
+
+**待办**：确认该模型的 `cux/cuy`（画布对应 V 空间宽度）与 box 范围的关系；
+若 box 整体在外，属「模型被缩放/定位到画布一侧」的渲染层问题，
+影响的是 D1（不歪）而不是 D2 的判据本身。
