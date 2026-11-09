@@ -13839,3 +13839,81 @@ detail 里同时报「可见 / 与画布相交 / 总 drawable」「保留顶点�
    让 Python **保留原行尾**，不要显式指定时 '\n'
 ③ 改完立刻 `git diff --numstat`，行数远超预期就说明踩了行尾陷阱
 ```
+
+
+### 🔴🔴 S982｜`UNREACHABLE_POOL` 里 **100% 是 `TouchSpecial`** —— 这是真源 argmax 规则的必然，不是产品缺陷
+
+**抽样证据**（`.diag/d2r_b2.json` 的 19 个 POOL 全部是 TouchSpecial）
+```
+dafeng_4 / deyizhi_3 / edu_3 / edu_3_hx / genaisennao_2 /
+guandao_2 / guangrong_3 / hemin_3 / …
+—— 无一例外
+```
+
+**为什么必然是 TouchSpecial**
+```
+DragParts 下标（assistantinfo.lua:159-163 + live2d.lua:481-530）：
+  TouchSpecial = 1 ／ TouchHead = 2 ／ TouchBody = 3 ／ ship_l2d 配置行从 4 起
+GetDragPart 的规则 = **命中集里下标最大者胜**（cmovg，TROUBLESHOOTING §217）
+⇒ TouchSpecial 下标最小
+⇒ 只要它的框被 Head/Body **完全覆盖**，它在该框内任何点都赢不了
+⇒ 游戏里同样点不到
+⇒ **不是产品缺陷，是语义必然**
+```
+
+**⇒ 现在的 `UNREACHABLE_POOL` 桶把两件事混在一起**
+```
+(a) 参与竞选、但被更高下标盖住           → 与游戏同 → 出分母、单列
+(b) 连 hitAll 候选集都进不去             → 真缺陷   → 进分母
+混在一个桶里 ⇒ 两边都读不出来（与 S971 的 no-entry/NO_BASE 同一类错误）
+```
+
+**新脚本 `scripts/diag/verify_pool_dominated.py`（本轮已写，**尚未跑**）**
+```
+对每个 POOL 区：
+  p     = __L2_SCREENIN(area)          框内的屏幕点（不要求它赢）
+  cands = __L2_LOCALHITALL(p.cx,p.cy)  该点的**全部**候选（hitAll，不是 argmax）
+  area ∈ cands ⇒ UNREACHABLE_DOMINATED（真源 argmax 语义，出分母）
+  area ∉ cands ⇒ UNREACHABLE_POOL（真缺陷，进分母）
+自检：① 至少一个 DOMINATED（否则判据没区分力）
+      ② 假区名必须落 POOL（阴性）
+      ③ DOMINATED + POOL + INSTRUMENT == 输入数（完备）
+```
+
+**⚠️ 本轮状态：脚本已写、判据已定义、**未执行** ⇒ 189/168 个 POOL 的定性仍是未知。**
+在它跑完之前，**不许把 POOL 说成"真实产品缺口"**（那是 S980 之前我写错的话，已撤回）。
+
+
+### S982/S983｜`UNREACHABLE_POOL` 的定性：**71 个里 70 个是真源 argmax 语义，真实产品缺陷 0**
+
+**专项拆分**（`scripts/diag/verify_pool_dominated.py`，58 模型 / 71 区 / 3.4 分钟）
+```
+UNREACHABLE_DOMINATED  70  (98.6%)   候选集含它、但被更高下标的区盖住
+INSTRUMENT_NO_INSIDE    1  ( 1.4%)   出画
+UNREACHABLE_POOL        0            ⇒ **真实产品缺陷 0**
+```
+
+**判据（三条，含两个对照）**
+```
+① 阳性对照：至少一个 DOMINATED（否则判据没区分力）—— 实测 70
+② 阴性对照：假区名必须落 POOL —— 实测 57 POOL + 1 SCREENIN 无落点（该模型自己出画）
+   ⚠️ 第一版的阴性设计是错的：把**区名**换假名 ⇒ SCREENIN 在 NO_AREA 处就返回
+     ⇒ 走不到 LOCALHITALL ⇒ 58/58 全落 INSTRUMENT_NO_AREA（阴性无效）
+   ⇒ 正确做法：**用真区拿点**，只把"要比对的名字"换假 ⇒ 一定不在候选集
+③ 完备：DOMINATED + POOL + INSTRUMENT == 输入数（71）
+```
+
+**为什么必然是 TouchSpecial（这会反复被误读，写清）**
+```
+DragParts 下标：TouchSpecial=1 < TouchHead=2 < TouchBody=3 < 配置行 4+
+GetDragPart 取**下标最大者**（cmovg，§217）
+⇒ TouchSpecial 的框只要被 Head/Body 完全覆盖 ⇒ 在该框内任何点都赢不了
+⇒ 游戏里同样点不到 ⇒ 出分母，不是缺陷
+```
+
+**⇒ 这条同时否决了我自己前一轮的结论**
+```
+S980 我写过「POOL 44 是真实产品缺口（20%）」—— **错**。
+那时没有做"候选集 vs argmax"的区分，把语义必然当成了产品问题。
+现在：POOL 真实缺陷 = 0，**D2 唯一确认的产品缺陷是 44 个 FAIL（全部 action 型）**。
+```
