@@ -234,7 +234,30 @@ def classify(row):
     # ⚠️ `apply`（全库仅 1 条）与 `type` 暂不参与：语义未定，1 条不足以取证。
     ld = row.get('listener_data')
     pname = row.get('parameter')
-    if isinstance(ld, dict) and ld.get('change') and pname and pname != 'empty':
+    # ═══ 🔴 S852 修静默丢弃（审核报告 1 发现）═══
+    # ## 缺陷
+    # ```
+    # 原条件：if isinstance(ld, dict) and ld.get('change') and pname and pname != 'empty':
+    #   ⚠️ `pname and ...` 对空串 `''` 是 **falsy** ⇒ 整段跳过 ⇒ state_sets 不导出
+    #   全库 `parameter == ''`（空串）的行：**110 行**
+    #   其中带 listener_data 的：至少 `ougen_8 / 40303725`
+    #     parameter=''  listener_data={"change":[[2,["touch_idle11"],1],[2,["touch_idle24"],0]],"type":1}
+    #   ⇒ 该行进了 map（能查到），但**没有 state_sets** ⇒ 它的 listener 语义静默消失
+    # ```
+    # ## 为什么这违反项目硬规则
+    # ```
+    # PLAN 第 2 部分铁律：「第 1 层真源提取…缺失即硬失败（不静默降级）」
+    # ⇒ 静默丢一条 = 让下个会话在「全库 60 行」与「导出 59 行」之间对不上账
+    # ```
+    # ## 修法（分两步，都不臆造）
+    # ```
+    # ① 空串视为「无目标参数名」，与 'empty' 同义 ⇒ 显式写出，不再靠 falsy 副作用
+    # ② 但仍**不导出 state_sets**（没有目标参数名 ⇒ 无法写任何参数，真源 setTargetValue
+    #    在 parameterName 为 nil/空时本来就写不进去）
+    # ⇒ 关键区别：**计入丢弃台账并打印**，而不是无声跳过
+    # ```
+    _pname_missing = (pname is None) or (pname == '') or (pname == 'empty')
+    if isinstance(ld, dict) and ld.get('change') and not _pname_missing:
         sets = {}
         # 🔴 2026-11-05 全局修：**同时导出 `type` 与数字键**（此前只收字符串键）
         #
@@ -708,6 +731,22 @@ def build():
                     pass
         by_model[key.lower()].append(entry)
 
+    # ═══ S852 丢弃台账（审核报告 1 要求：不许静默丢弃）═══
+    # 统计「有 listener_data 但无目标参数名 ⇒ 无法导出 state_sets」的行，显式打印。
+    # 这些行**仍然进 map**（它们的 range/mode/smooth 等字段有效），
+    # 只是没有可写的目标参数 ⇒ state_sets 不导出是**正确**的，但必须可见。
+    _drop = []
+    for rid, row in l2d.items():
+        if not isinstance(row, dict):
+            continue
+        _ld = row.get('listener_data')
+        if not (isinstance(_ld, dict) and _ld.get('change')):
+            continue
+        _p = row.get('parameter')
+        if _p is None or _p == '' or _p == 'empty':
+            _drop.append((rid, _p, len(_ld.get('change') or [])))
+    globals()['_LISTENER_DROP'] = _drop
+
     return dict(sorted(by_model.items())), sorted(set(unmapped))
 
 
@@ -734,6 +773,14 @@ def main():
         print(f'  {k:8} {n}')
     if unmapped:
         print(f'  ⚠️ 未映射 skin_id {len(unmapped)} 个: {unmapped}')
+
+    # ═══ S852 丢弃台账 ═══
+    _drop = globals().get('_LISTENER_DROP') or []
+    n_ss = sum(1 for rows in data.values() for e in rows if e.get('state_sets'))
+    print(f'  listener_data 行: 导出 state_sets {n_ss} / 无目标参数名 {len(_drop)}')
+    for rid, p, nc in _drop:
+        print(f'    ⚠️ id={rid} parameter={p!r} change={nc} 条 ⇒ 无目标参数名，'
+              f'state_sets 不导出（该行仍在 map 里）')
 
     if args.check:
         print('（--check 模式，未写盘）')

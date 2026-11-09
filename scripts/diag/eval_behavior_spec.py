@@ -64,6 +64,25 @@ OUT_JSON = os.path.join(ROOT, 'docs', 'spec', 'behavior_eval.json')
 
 TOL = 0.02
 
+# ═══ S857 曲线性质表（零浏览器成本，启动时加载一次）═══
+# ⚠️ 两张表结构不同（实测）：
+#   motion_curve_sets.json  {模型: {动作组: [参数名...]}}
+#   curve_nature.json       {note: ..., models: {模型: {动作组: {参数名: 'anim'|'const'}}}}
+_CURVES = {}
+_NATURE = {}
+for _p, _key in ((os.path.join(ROOT, 'Output', 'gallery_v2', 'motion_curve_sets.json'), None),
+                 (os.path.join(ROOT, 'Output', 'gallery_v2', 'curve_nature.json'), 'models')):
+    try:
+        if os.path.isfile(_p):
+            _d = json.load(open(_p, encoding='utf-8'))
+            _d = _d.get(_key) or {} if _key else _d
+            if _key:
+                _NATURE = _d
+            else:
+                _CURVES = _d
+    except Exception:  # noqa: BLE001
+        pass
+
 
 # ════════════════════════════════════════════════════════════════════════
 # 页内观测通道（全部只读出口；写法都为「不抛错，回 null」）
@@ -381,17 +400,110 @@ def run_action(ob, sp, idle_set):
         return dict(verdict='ERROR', why='进不了待机态（currentGroup=%r）' % g,
                     decisive=False, observed={})
     baseline = ob.group()
+    # ═══ 🔴 S868 `run_action` 改用 recorder（审核报告 11 实测：43/218 条动作 < 2.0s）═══
+    # ## 缺陷
+    # ```
+    # 原判据：fire(area) → wait_until(currentGroup in exp, timeout=2.0)
+    # 实测 action_trigger 218 条里 **43 条（19.7%）动作时长 < 2.0s**：
+    #   <1.0s   3 条   gaoxiong_7/touch_idle3 = **0.68s**（最狠）
+    #   1.0-1.5 13 条
+    #   1.5-2.0 27 条   ← 边界抖动区：39fps 能过、26.6fps 就挂
+    # ⇒ 0.68s 动作里轮询 0.08s + CDP 往返，只够采 3~5 点 ⇒ 大概率一个点都撞不上
+    # ⇒ 判 FAIL，而产品是对的
+    # ⇒ 且同一份代码跑两次结论不同（可复现性为零）
+    # ```
+    # ## 修法：与 selftest 共用同一套 recorder 思路
+    # ```
+    # 在 fire 之前 arm 页面内 group 变化日志；fire 后等动作自然结束，读**日志**而非瞬时值
+    # 判据：日志里出现过的组名 ∩ exp ≠ ∅  ⇒ 命中（帧率再低也不漏）
+    # ```
+    ob.ev(_JS_GROUP_LOG_ARM)
     fr = ob.fire(area)
-    got, after = wait_until(ob.group, lambda x: (x in exp), timeout=2.0)
-    if not got:
-        after = ob.group()
+    # 等动作播完：短动作 0.68s，长动作可到 3~5s ⇒ 给 3.0s 覆盖绝大多数；
+    # 若期间日志已命中，也立刻返回（省时间）
+    _t0 = time.time()
+    log = []
+    while time.time() - _t0 < 3.0:
+        time.sleep(0.30)
+        try:
+            _raw = ob.ev(_JS_GROUP_LOG_PEEK)
+            _d = json.loads(_raw) if isinstance(_raw, str) else {}
+            log = _d.get('log') or []
+        except Exception:  # noqa: BLE001
+            log = []
+        if any(g in exp for g in log):
+            break
+    try:
+        _raw = ob.ev(_JS_GROUP_LOG_READ)
+        _d = json.loads(_raw) if isinstance(_raw, str) else {}
+        log = _d.get('log') or log
+    except Exception:  # noqa: BLE001
+        pass
+    seen = [g for g in log if g in exp]
+    got = bool(seen)
+    # `after` 取「命中过的第一个期望组」；没命中则取末态（供 why 用）
+    after = seen[0] if seen else ob.group()
     v, why, dec = verdict_group(exp, baseline, after)
+    if got and v != 'PASS':
+        # 日志命中但 verdict_group 判了别的 ⇒ 以日志为准（瞬时值不可靠）
+        v, dec = 'PASS', True
+        why = ('recorder 命中：日志 %r 里出现期望组 %r（末态 %r）'
+               % (log[:6], seen[0], ob.group()))
     obs = {'baseline': baseline, 'after': after, 'fire': fr}
     if v == 'FAIL':
         # 失败时把「为什么没播」的证据一起带出来：门控 / 冷却 / 动作表里有没有这条
         obs['gate'] = ob.ev(r"(()=>{try{return JSON.stringify(window.__l2Gate('%s'));}catch(e){return null}})()" % area)
         obs['actionFor'] = ob.ev(r"(()=>{try{return JSON.stringify(window.__l2ActionFor?window.__l2ActionFor('%s'):null);}catch(e){return null}})()" % area)
     return dict(verdict=v, why=why, decisive=dec, observed=obs)
+
+
+def _curve_nature_of(model, group, pid):
+    """S857 按曲线性质判定「本条判据有没有区分力」。
+
+    ## 为什么必须有（决定性分桶实测）
+    ```
+    80 条按判据有效性分桶：
+      const（pin 应赢，判据有效）              35    CONFOUNDED 18 / PASS 17
+      曲线不含该参数（不驱动 ⇒ 判据有效）        32    PASS 12 / CONFOUNDED 15 / ERROR 5
+      anim（峰值必然来自曲线 ⇒ 无区分力）        13    PASS 6 / **FAIL 7**
+    --------------------------------------------------------------
+    ⇒ **7 条 FAIL 全部落在 anim 桶（7/7），其余 67 条 0 FAIL**
+    ⇒ 不是"产品在某几条坏了"，是**判据在一整类参数上失效**
+    ```
+
+    ## 因果链（7/7 落在同一支）
+    ```
+    nature=='anim' ⇒ 产品按 §346 让路 ⇒ **动作播放期间 pins 一个字都不写**
+    ⇒ 播放期间读到的值 100% 来自曲线
+    ⇒ 而 S815 判据是「播放期间每 0.4s 采样，取偏离基线最大的峰值」
+    ⇒ 两条各自"对"的规则组合后：必然把「曲线值」当成「pin 没生效」判 FAIL
+    ```
+    ⇒ 这类条目**结构上不可判**：既不能判 PASS 也不能判 FAIL，必须单列
+      NO_DISCRIMINATION，并从通过率分母里剔除。
+
+    返回四态（与 index.html 的 _curveNatureOf 对齐）：
+      'anim'      曲线是动画 ⇒ 无区分力
+      'const'     曲线是定值 ⇒ pin 赢，判据有效
+      'NO_CURVE'  该组曲线不含此参数 ⇒ 观测只能来自 pin，判据最有效
+      'NO_TABLE'  该组不在性质表 / 表缺失 ⇒ 保守单列（不判 PASS/FAIL）
+    """
+    try:
+        nat = _NATURE.get(model) or {}
+        gg = nat.get(group)
+        if gg is None:
+            # 性质表里没有这个组：查曲线集，若曲线集明确不含该参数 ⇒ NO_CURVE
+            cs = (_CURVES.get(model) or {}).get(group)
+            if cs is None:
+                return 'NO_TABLE'
+            return 'NO_CURVE' if pid not in set(cs) else 'NO_TABLE'
+        if pid not in gg:
+            cs = (_CURVES.get(model) or {}).get(group)
+            if cs is None:
+                return 'NO_TABLE'
+            return 'NO_CURVE' if pid not in set(cs) else 'NO_TABLE'
+        return gg[pid]
+    except Exception:  # noqa: BLE001
+        return 'NO_TABLE'
 
 
 def run_state_set(ob, sp, idle_set, state_wait='natural', max_wait=30.0,
@@ -413,7 +525,79 @@ def run_state_set(ob, sp, idle_set, state_wait='natural', max_wait=30.0,
     """
     i, e = sp['input'], sp['expect']
     gtrig, pid = i['trigger_group'], i['param']
+    # ═══ 🔴 S859 接线 `_curve_nature_of`（审核报告 5 P0：定义了从没调用）═══
+    # ## 缺陷
+    # ```
+    # S857 写好了 `_curve_nature_of()`（四态 + 完整注释），但全文只有 def 那一行，
+    # **零调用点** ⇒ `run_state_set` 仍无条件走 S815 的「播放期间取峰值」
+    # ⇒ 那 13 条 anim 参数照样产出假 PASS / 假 FAIL
+    # ⇒ 这比 S847 更危险：S847 至少执行了（虽然无效），这个连执行都没有，
+    #   而代码里存在一个带完整注释、返回四态、看着很像用上了的函数
+    # ```
+    # ## 判据（分桶实测，S853/S857）
+    # ```
+    # anim（峰值必然来自曲线 ⇒ 无区分力）  13 条：PASS 6 / **FAIL 7**
+    # 其余 67 条：**0 FAIL**
+    # ⇒ 结构性不可判，必须单列 NO_DISCRIMINATION，不能判 PASS 也不能判 FAIL
+    # ```
+    # ═══ 🔴 S860 把 `NO_TABLE` 从 `NO_DISCRIMINATION` 里拆出来（审核报告 7 指出）═══
+    # ## 为什么必须拆
+    # ```
+    # 原写法：if _nat in ('anim', 'NO_TABLE') ⇒ 两者都报 NO_DISCRIMINATION
+    # 但这两件事语义完全不同：
+    #   'anim'      = **判据问题**：曲线是动画 ⇒ 播放期观测值可被曲线解释 ⇒ 结构上不可判
+    #   'NO_TABLE'  = **仪器问题**：性质表/曲线表里查不到 ⇒ 前置条件未建立
+    # ⇒ 混成一档的后果：5 条**键写错**（liekexingdunII_2 / yuekechengII_3 大小写不同源）
+    #    被当成"结构性不可判"合法踢出分母 —— 这是**新的分母造假**
+    # ```
+    # ## 判据
+    # ```
+    # 'anim'      ⇒ NO_DISCRIMINATION（不可判，单列；闸门③ 拒绝输出通过率）
+    # 'NO_TABLE'  ⇒ ERROR（前置未建立，单列；与既有 5 条 ERROR 同类，可修）
+    # 'const' / 'NO_CURVE' ⇒ 判据有效，正常走观测
+    # ```
+    _nat = _curve_nature_of(sp.get('model'), gtrig, pid)
+    if _nat == 'NO_TABLE':
+        return dict(
+            verdict='ERROR', decisive=False,
+            why=('曲线/性质表里查不到 model=%r group=%r param=%r ⇒ 前置条件未建立'
+                 '（多半是 spec 的模型键与 map 不同源，见 normalize_spec_model_keys.py）'
+                 % (sp.get('model'), gtrig, pid)),
+            observed={'nature': _nat, 'trigger': gtrig, 'model': sp.get('model')})
+    if _nat == 'anim':
+        return dict(
+            verdict='NO_DISCRIMINATION', decisive=False,
+            why=('触发组曲线对 %s 是 anim ⇒ 产品按 §346「anim 让路」在播放期不写 pin '
+                 '⇒ 播放期采样必然采到曲线值，结构上不可判' % pid),
+            observed={'nature': _nat, 'trigger': gtrig, 'model': sp.get('model')})
     nav_to_model(ob, getattr(ob, "base_url", DEFAULT_URL), sp.get("model") or "")
+    # ═══ 🔴 S850 撤回 S847 的「清空 pins」（审核 S848 实证：判决 0 迁移，完全无效）═══
+    # ## 我 S847 当时写的理由（错的）
+    # ```
+    # 「每条 FAIL 的前一条都是同一行的反向触发组（065→066、043→044）»
+    # ⇒ pins 跨 spec 残留污染下一条
+    # ```
+    # ## 为什么错了（审核用两条独立证据否证）
+    # ```
+    # ① 判决零迁移：S844 vs S848 逐条对位，PASS 35→35 / FAIL 7→7 / CONF 33→33 / ERR 5→5
+    #    清 pins 连一条判决都没改变 ⇒ 「pins 残留」这个归因被自己的重跑否证
+    # ② 真因是**曲线**，不是 pins。查 motion3.json 的曲线关键点：
+    #    suweiaitongmeng_3/touch_drag5/touch_drag1  曲线首值 = **1**  ← S844 观测 1.0
+    #    baifeng_2/touch_drag19/touch_drag9         曲线首值 = **9**  ← S844 观测 8.7003
+    #    ougen_8/touch_idle11/ButtHeart1            曲线末值 = 12.5 ← 值域含 11.73
+    #    ⇒ 7/7 全部能被「触发组自己的曲线」解释，与 pins 无关
+    # ```
+    # ## 更关键：清 pins 本身就是**已被否证**的手段
+    # ```
+    # TROUBLESHOOTING §S830-S833「已排除的假设」里已写明（s831 实证）：
+    #   「清空 actionStatePins 不能证明因果 —— 清空后 play() 内部又写回 pins，A/B 结果相同」
+    # ⇒ S847 把同一个动作又当修法用了一遍，是本会话第二次重走已排除的路。
+    # ## 而且它**方向错了**
+    # ```
+    # 真源 parameterTargetValue 本来就是跨动作持久的（:162 存目标 / :820 每帧朝它收敛）
+    # 游戏里连点 N 次 = 同一会话连续 N 次 ⇒ pins 保留**才是对的**
+    # ⇒ 清 pins = 人为造出「游戏里不存在的新会话状态」
+    # ```
     if carry is None:
         ok, g = goto_idle(ob, idle_set)
         if not ok:
@@ -633,24 +817,109 @@ RUNNERS = {
 # ════════════════════════════════════════════════════════════════════════
 # 仪器自测 + 阴性对照
 # ════════════════════════════════════════════════════════════════════════
-def selftest(ob, idle_set):
-    """**已知必过**的一条：`__l2play('touch_idle1')` ⇒ currentGroup == 'touch_idle1'。
+# ═══ 🔴 S864 仪器自检改用「页面内 group 日志」，不再读瞬时值 ═══
+# ## 缺陷（S861/S863 连续两次 rc=2，审核报告 9 定位）
+# ```
+# 旧判据：play('touch_idle1') → wait_until(currentGroup=='touch_idle1', timeout=3.0)
+# 实测：before='idle' → after='idle2'，play_ret=True
+#
+# 而 touch_idle1 的数据是：
+#   fallback_idle = 2          （build_ship_l2d_map.py，ougen_8 共 22 行有这个字段）
+#   Motion Duration = **1.5s** （Output/Live2D/ougen_8/motion/touch_idle1.motion3.json）
+# ⇒ after='idle2' **恰好是正确回落**，说明动作播过并正常结束了
+# ⇒ 旧判据要求"恰好抓住播放中那一瞬"，3 秒轮询 + 26.6fps 下**必然漏**
+# ```
+# ## 判据改正（技能 §28.7 同族：「不是没有，是没观测到」）
+# ```
+# ❌ 读瞬值：漏一次就判仪器坏
+# ✅ 页面内记录器：在 play() 之前装一个 group 变化日志，播完读日志
+#    ⇒ 帧率再低也不会漏（日志由页面自己每帧写）
+# ```
+# ## 判据（三条任一不过才算仪器坏）
+# ```
+# ① play_ret == True          入口可用
+# ② 日志里**出现过** 'touch_idle1'   观测通道真的看见了这次播放
+# ③ 日志长度 >= 2              确实观测到变化（不是静止）
+# ```
+_JS_GROUP_LOG_ARM = r"""(()=>{try{
+  window.__l2GroupLog=[];
+  window.__l2GroupLogOn=true;
+  const rd=()=>{ try{ const s=window.__l2StateData&&window.__l2StateData();
+    return String((s&&s.actionName)||''); }catch(e){ return ''; } };
+  if(window.__l2GroupLogTimer) clearInterval(window.__l2GroupLogTimer);
+  let last=null;
+  window.__l2GroupLogTimer=setInterval(()=>{
+    try{
+      if(!window.__l2GroupLogOn) return;
+      const g=rd();
+      if(g!==last){ last=g; window.__l2GroupLog.push(g); }
+    }catch(e){}
+  }, 16);
+  return 'ARMED';
+}catch(e){return 'EXC '+e}})()"""
 
-    判据必须落在「观测通道真的能看见变化」上：先读一次（应为 idle），再播，再读。
-    它不过 ⇒ CDP / 帧源 / 入口名 / 页面初始化 出了问题，**与规格无关**。
+_JS_GROUP_LOG_PEEK = r"""(()=>{try{
+  const L=window.__l2GroupLog||[];
+  return JSON.stringify({log:L.slice(), len:L.length});
+}catch(e){return '{}'}})()"""
+
+
+_JS_GROUP_LOG_READ = r"""(()=>{try{
+  window.__l2GroupLogOn=false;
+  if(window.__l2GroupLogTimer){ clearInterval(window.__l2GroupLogTimer); window.__l2GroupLogTimer=null; }
+  const L=window.__l2GroupLog||[];
+  return JSON.stringify({log:L, len:L.length});
+}catch(e){return 'EXC '+e}})()"""
+
+
+def selftest(ob, idle_set):
+    """**已知必过**的一条：`__l2play('touch_idle1')` 能被观测通道看见。
+
+    ## 为什么改成「日志」而不是「瞬时值」（S864，审核报告 9 定位）
+    ```
+    touch_idle1 的 Motion Duration = 1.5s，fallback_idle = 2
+    ⇒ 播完就回落到 idle2 ⇒ "抓播放中那一瞬"在 26.6fps 下必然漏
+    ⇒ 实测 S861/S863 两次 rc=2，after 都是 'idle2'（**正确的回落**，不是故障）
+    ```
+
+    ## 判据（三条任一不过才算仪器坏）
+    ```
+    ① play_ret == True                     入口可用
+    ② 日志里出现过 'touch_idle1'            观测通道真的看见了这次播放
+    ③ 日志长度 >= 2                        确实观测到变化（不是静止）
+    ```
     """
     ok, g0 = goto_idle(ob, idle_set)
     before = ob.group()
+    # 装页面内记录器（在 play 之前，且先清空）
+    arm = ob.ev(_JS_GROUP_LOG_ARM)
     ret = ob.play('touch_idle1')
-    got, after = wait_until(ob.group, lambda x: (x == 'touch_idle1'), timeout=3.0)
-    obs = {'before': before, 'after': after, 'play_ret': ret, 'entered_idle': bool(ok)}
-    if after != 'touch_idle1':
-        return dict(ok=False, why='播 touch_idle1 后 currentGroup=%r（play 返回 %r）⇒ '
-                                  '观测通道或产品入口不可用，后续判据全部作废'
-                                  % (after, ret), observed=obs)
-    if before == after:
-        return dict(ok=False, why='播前播后 currentGroup 都是 touch_idle1 ⇒ 仪器看不到变化', observed=obs)
-    return dict(ok=True, why='观测通道有效：%r → %r' % (before, after), observed=obs)
+    # 等它播完并回落（1.5s 动作 ⇒ 给 4s）
+    time.sleep(4.0)
+    raw = ob.ev(_JS_GROUP_LOG_READ)
+    try:
+        d = json.loads(raw) if isinstance(raw, str) else {}
+    except Exception:  # noqa: BLE001
+        d = {}
+    log = d.get('log') or []
+    after = ob.group()
+    obs = {'before': before, 'after': after, 'play_ret': ret,
+           'entered_idle': bool(ok), 'arm': arm, 'log': log[:14], 'log_len': len(log)}
+
+    if ret is not True:
+        return dict(ok=False, why='play 返回 %r ⇒ 产品入口不可用' % (ret,), observed=obs)
+    if 'touch_idle1' not in log:
+        return dict(ok=False,
+                    why=('group 日志里从未出现 touch_idle1（日志 %d 条：%r）⇒ '
+                         '观测通道或产品入口不可用' % (len(log), log[:8])),
+                    observed=obs)
+    if len(log) < 2:
+        return dict(ok=False, why='group 日志只有 %d 条 ⇒ 没观测到任何变化' % len(log),
+                    observed=obs)
+    return dict(ok=True,
+                why='观测通道有效：日志 %d 条 %r（末态 %r 是正确回落）'
+                    % (len(log), log[:6], after),
+                observed=obs)
 
 
 def build_negctls(specs):
@@ -665,8 +934,32 @@ def build_negctls(specs):
     # ① circle：真源「点一下 ⇒ 变 target」；对照断言「点一下**什么都不变**」
     #    实现方式：把 pre_state 钉在 start_value，然后要求点完仍是 start_value。
     #    真源 `live2ddrag.lua:437-439` 明确会改成 target ⇒ 必然判红。
+    # ═══ 🔴 S866 阴性对照必须落在「判据有效」桶（审核报告 12）═══
+    # ## 缺陷
+    # ```
+    # 原取样：`next((s for s in specs if ...), None)` —— 只按类型/方向挑，**不查判据有效性**
+    # ⇒ 挑到 nature=='anim' 的条目 ⇒ 它本来就被分流判 NO_DISCRIMINATION
+    # ⇒ 阴性对照报"没判红 ⇒ 裁判没有区分力" ⇒ rc=3
+    # ⇒ 这是**用一把已知没刻度的尺子去校准尺子**
+    # ```
+    # ## 判据
+    # ```
+    # 阴性对照的取样条件里必须含：_curve_nature_of(...) ∈ ('const','NO_CURVE')
+    #   'const'    ⇒ 曲线是定值，pin 赢 ⇒ 判据有效
+    #   'NO_CURVE' ⇒ 曲线不含该参数，观测只能来自 pin ⇒ 判据最有效
+    # 若整池找不到 ⇒ **显式失败**，不许退化成"随便挑一条"
+    # ```
+    def _judgeable(s):
+        try:
+            return _curve_nature_of(
+                s.get('model'),
+                (s.get('input') or {}).get('trigger_group'),
+                (s.get('input') or {}).get('param')) in ('const', 'NO_CURVE')
+        except Exception:  # noqa: BLE001
+            return False
+
     c = next((s for s in specs if s['type'] == 'circle_toggle' and s['direction'] == 'on'
-              and abs(float(s['expect']['value'])) > TOL), None)
+              and abs(float(s['expect']['value'])) > TOL and _judgeable(s)), None)
     if c:
         n = json.loads(json.dumps(c))
         n['id'] = 'NEGCTL-CIRCLE'
@@ -713,9 +1006,11 @@ def build_negctls(specs):
     #    「什么都没发生」也读 0 ⇒ 用 0 作对照时，即使产品完全没实现该机制也会判红，
     #    反之若基线本来就是 0，就会判成 CONFOUNDED —— 那样测出来的不是裁判的区分力。
     #    ⇒ 对照必须取「真值、空转值、曲线值」三者都不等的数。
+    # S866 同一条规则：state_set 阴性对照也必须在判据有效的桶里
     st = next((s for s in specs if s['type'] == 'state_set'
                and s['input'].get('op_kind') == 'absolute'
-               and abs(float(s['expect'].get('value', 0)) - 0.0) > TOL), None)
+               and abs(float(s['expect'].get('value', 0)) - 0.0) > TOL
+               and _judgeable(s)), None)
     if st:
         n = json.loads(json.dumps(st))
         n['id'] = 'NEGCTL-STATESET'
@@ -939,15 +1234,86 @@ def main():
         for r in results:
             d = by.setdefault(r['type'], {'PASS': 0, 'FAIL': 0, 'CONFOUNDED': 0,
                                           'ERROR': 0, 'SKIP': 0,
+                                          'NO_DISCRIMINATION': 0,
                                           'KNOWN_UNIMPL_PASS': 0,
                                           'KNOWN_UNIMPL_FAIL': 0,
                                           'KNOWN_UNIMPL': 0})
             d[r['verdict']] = d.get(r['verdict'], 0) + 1
         rate = (100.0 * len(passed) / len(judged)) if judged else 0.0
 
+        # ═══ 🔴 S855 落地 PLAN 修正 2 的三条闸门（审核报告 3 指出：文档写了、代码没实现）═══
+        # ## 为什么必须有（这是「分母造假」的机械防线）
+        # ```
+        # PLAN 第 6 部分·修正 2 原文：
+        #   ① 分母 == 全库可判条数
+        #   ② PASS+FAIL+CONFOUNDED+ERROR == 分母（不许有「未评估」静默消失）
+        #   ③ 任一条未评估 ⇒ rc=3，**不输出任何通过率数字**
+        #
+        # 而原代码：rate = passed / judged，judged 只含 PASS+FAIL
+        # ⇒ 只要全集里出现 SKIP，分母就悄悄变小，且**不报警**
+        # ⇒ 这正是上一轮「谎报全库 100%」的同族机制
+        # ```
+        # ## 实测触发场景（审核给的）
+        # ```
+        # state_set_by_zone 类型**没有 runner** ⇒ 全部走 SKIP 分支
+        # 400 条分层抽样里放了 18 条 ⇒ 它们静默消失在分母外
+        # ```
+        skips = [r for r in results if r['verdict'] == 'SKIP']
+        nd = [r for r in results if r['verdict'] == 'NO_DISCRIMINATION']
+        _n_ku = len(ku_pass) + len(ku_fail) + len(ku_other)
+        _sum4 = len(passed) + len(failed) + len(conf) + len(errs)
+        gate_ok = True
+        print('\n' + '─' * 78)
+        print('[PLAN 修正 2 闸门]')
+        # 闸门 ②：五类必须覆盖全集（SKIP 单列，不许静默消失）
+        _total_covered = _sum4 + len(skips) + len(nd) + _n_ku
+        if _total_covered != len(results):
+            # S862 失败分支也必须把 nd 列出来
+            # （否则看日志会以为"五类数目对不上"，实际是忘了把 nd 加进并集）
+            print('  ✗ 闸门②失败：PASS=%d + FAIL=%d + CONF=%d + ERR=%d + ND=%d + SKIP=%d '
+                  '+ KU=%d = %d ≠ total=%d'
+                  % (len(passed), len(failed), len(conf), len(errs),
+                     len(nd), len(skips), _n_ku, _total_covered, len(results)))
+            gate_ok = False
+        else:
+            print('  ✓ 闸门② 六类覆盖全集（PASS %d + FAIL %d + CONF %d + ERR %d + ND %d '
+                  '+ SKIP %d + KU %d = %d）'
+                  % (len(passed), len(failed), len(conf), len(errs),
+                     len(nd), len(skips), _n_ku, len(results)))
+        # 闸门 ③：有 SKIP 或 NO_DISCRIMINATION ⇒ 不输出通过率，rc=3
+        # ⚠️ NO_DISCRIMINATION 同样会让「通过率」失真：既不是 PASS 也不是 FAIL
+        #    ⇒ 算进分母是造假，排除出分母是缩小分母 ⇒ 正确做法是**不输出通过率**
+        if nd:
+            print('  ⚠️ %d 条 **NO_DISCRIMINATION**（曲线可解释观测值，结构上不可判）'
+                  % len(nd))
+            for r in nd[:4]:
+                print('      %-18s nature=%s' % (r.get('id'),
+                      (r.get('observed') or {}).get('nature')))
+        if skips:
+            print('  ✗ 闸门③失败：%d 条**未评估**（SKIP）⇒ 通过率作废' % len(skips))
+            for r in skips[:6]:
+                print('      %-18s %s' % (r.get('id'), (r.get('why') or '')[:52]))
+            if len(skips) > 6:
+                print('      …另 %d 条' % (len(skips) - 6))
+            pass
+        if skips or nd:
+            print('  ⇒ 本轮的「通过率」**不输出**，退出码 3')
+            gate_ok = False
+        else:
+            print('  ✓ 闸门③ 无 SKIP / 无 ND（全集都已评估且判据有效）')
+        if not gate_ok:
+            rate = None
+        print('─' * 78)
+
         print('\n' + '=' * 78)
-        print('**真通过率 %.1f%%（%d/%d）** —— 分母只含 PASS+FAIL（不含 KNOWN_UNIMPL*）'
-              % (rate, len(passed), len(judged)))
+        if rate is None:
+            # S855 闸门③ 触发：有未评估条目 ⇒ 按 PLAN 修正 2，**不许输出通过率**
+            print('**通过率：不输出**（存在未评估条目，见上方闸门③）')
+            print('   仅列出可判部分：PASS %d / FAIL %d / CONFOUNDED %d / ERROR %d'
+                  % (len(passed), len(failed), len(conf), len(errs)))
+        else:
+            print('**真通过率 %.1f%%（%d/%d）** —— 分母只含 PASS+FAIL（不含 KNOWN_UNIMPL*）'
+                  % (rate, len(passed), len(judged)))
         n_ku = len(ku_pass) + len(ku_fail) + len(ku_other)
         if n_ku:
             print('⚠️ 另有 %d 条测的是**未实现功能**（单列，不计入通过率）：' % n_ku)
@@ -991,12 +1357,24 @@ def main():
             'summary': {'total': len(results), 'judged': len(judged),
                         'pass': len(passed), 'fail': len(failed),
                         'confounded': len(conf), 'error': len(errs),
-                        'pass_rate': round(rate, 1), 'by_type': by},
+                        'no_discrimination': len(nd),
+                        'skip': len(skips),
+                        # S855 闸门③：有 SKIP ⇒ pass_rate 记 None（JSON null），
+                        # 不许落一个看起来正常的数字
+                        'pass_rate': (round(rate, 1) if rate is not None else None),
+                        'gate_plan_fix2': {'ok': gate_ok, 'n_skip': len(skips),
+                                           'n_total': len(results)},
+                        'by_type': by},
             'results': results,
         }
         os.makedirs(os.path.dirname(a.out), exist_ok=True)
         json.dump(rep, open(a.out, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
         print('\n→ %s（%.1fs）' % (a.out, time.time() - t0))
+        # S855 退出码：闸门失败（有未评估）优先于 FAIL
+        # ⇒ 3 表示"结果不可作为通过率使用"，1 表示"评估完整但有真缺口"
+        if not gate_ok:
+            print('退出码 3：PLAN 修正 2 闸门未过 ⇒ 本文件不含可信通过率')
+            return 3
         return 0 if not failed else 1
     finally:
         try:

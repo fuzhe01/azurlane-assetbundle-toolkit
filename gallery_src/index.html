@@ -2935,25 +2935,79 @@ async function renderLive2D(s, sk){
                  ``` */
               let tgt=null;
               if(r.param) tgt=String(r.param);
-              if(!tgt && r.state_sets && typeof r.state_sets==='object'){
-                /* ★ 关键修复：**遍历键 + norm 比较**（原实现用 norm 键直接索引 ⇒ 必然失败） */
-                for(const k2 in r.state_sets){
-                  if(norm(k2)===norm(matchName)){ tgt=String(k2); break; }
-                }
-                if(!tgt){
-                  for(const k2 in r.state_sets){
-                    const ck=norm(k2);
-                    for(const c of cands){ if(ck===norm(c)){ tgt=String(k2); break; } }
-                    if(tgt) break;
+              /* ═══ 🔴 S842：Type-A 行（`param` 为空）的目标参数是 `action`，**不是 state_sets 的键** ═══
+                 ## 缺陷（S841 决定性实测）
+                 ```
+                 anninvwang_2 / id=960012124：param=None, action='touch_drag8',
+                   state_sets={touch_idle1:3, touch_idle3:3, touch_idle8:-3, touch_idle9:3}
+                 手动调 __l2ListenerApply(1,{actionName:'touch_idle1'})：
+                   ret=**true**（说明走到了 n++）  但 put 拦截记录 **0 条**
+                 ⇒ 因为 tgt 被旧逻辑解析成 **'touch_idle1'**（state_sets 的**键**=触发组名）
+                   ⇒ execL.put('touch_idle1', 3) 写一个**不存在的参数** ⇒ 静默丢弃
+                   ⇒ 而真正的目标参数 `touch_drag8` 从未被写
+                 ```
+                 ## 语义区分（这是 S813 埋下的混淆，S842 才拆开）
+                 ```
+                 `state_sets` 的形状是 {触发组名: 值}
+                   · 键      = **触发条件**（什么时候写）
+                   · 值      = 要写的数
+                   · 目标参数 = **不在这个表里**，它只能是：
+                                 r.param  或  (r.param_was_action ? r.action : null)
+                 ⇒ 旧逻辑"用匹配到的键当 tgt"只在「键恰好等于参数名」时看起来对，
+                   而那只是巧合（如 suweiaitongmeng_3 的 state_sets 键是 touch_drag3 且
+                   目标参数也是 touch_drag3）——**巧合不能当判据**。
+                 ```
+                 ## 正确顺序（先取真目标，再谈匹配）
+                 ```
+                 ① r.param
+                 ② r.param_was_action && r.action ∈ 本模型 moc3  ⇒ r.action
+                 ③ 都没有 ⇒ 记 listenerNoTarget 并 continue（不静默）
+                 ``` */
+              if(!tgt && r.param_was_action){
+                /* ═══ 🔴 S837 修：`param_was_action` 是**布尔 true**，不是对象 ═══
+                   ## 缺陷（S833 重跑暴露的 10 条回归的直接原因）
+                   ```
+                   原代码：for(const k2 in r.param_was_action){ ... }
+                   而实测全库这 8 行（baifeng_2/anninvwang_2/guanghui_7/jinshi_2×2/
+                   aersasi_3/suweiaitongmeng_3×2）的 `param_was_action` 一律是 **`true`**
+                   ⇒ `for...in true` 迭代出 0 个键 ⇒ 整个分支恒不执行
+                   ⇒ 这些行 `param===null` ⇒ 三级 fallback 全部落空 ⇒ continue ⇒ **从不写入**
+                   ```
+                   ## 为什么 S832 之后才暴露
+                   ```
+                   修 S832 前：`_truthStateFor` 把 `state_sets` 的原始值每帧重申（错误但"有效"）
+                              ⇒ 这些行看起来"有反应" ⇒ 评估判 PASS（**假绿**）
+                   修 S832 后：`mode=1 → continue`（正确，避免每帧加增量）
+                              ⇒ 而这些行的 mode 全是 1 ⇒ `_truthStateFor` 不再管
+                              ⇒ `_listenerApplyFor` 又解析不到 tgt ⇒ **两层都不写**
+                   ⇒ 判 FAIL。**这不是回归，是把假绿戳破后露出的真缺口。**
+                   ```
+                   ## 正确判据（与 `_truthStateFor` 完全一致，S359 已确立）
+                   ```
+                   目标参数 = r.param ?? (r.param_was_action && r.action ∈ 本模型 moc3 ? r.action : null)
+                   ⇒ 用「action ∈ moc3」这个**客观事实**，不依赖留痕字段的结构
+                   ``` */
+                try{
+                  const _ownP=(window.__MOC3_PARAMS && window.__MOC3_PARAMS[sk.key])||null;
+                  if(_ownP && _ownP.has && r.action && _ownP.has(String(r.action))){
+                    tgt=String(r.action);
                   }
-                }
+                }catch(err){}
               }
-              if(!tgt && r.param_was_action && typeof r.param_was_action==='object'){
-                for(const k2 in r.param_was_action){
-                  if(norm(k2)===norm(matchName) && typeof r.param_was_action[k2]==='string'){
-                    tgt=String(r.param_was_action[k2]); break;
+              /* 兜底（保留旧行为，但只在前两级都失败时才用）：
+                 仅当 state_sets 的某个键**确实也是本模型参数**时才采纳它。
+                 ⚠️ 这一步存在的理由是历史兼容；正常数据不会走到这里
+                    （Type-A 走 action，正常行走 r.param）。 */
+              if(!tgt && r.state_sets && typeof r.state_sets==='object'){
+                try{
+                  const _ownP2=(window.__MOC3_PARAMS && window.__MOC3_PARAMS[sk.key])||null;
+                  for(const k2 in r.state_sets){
+                    if(norm(k2)===norm(matchName)){
+                      if(_ownP2 && _ownP2.has && _ownP2.has(String(k2))){ tgt=String(k2); }
+                      break;
+                    }
                   }
-                }
+                }catch(err){}
               }
               if(!tgt){
                 /* 不静默（S799 判据：未观测到必须给 why） */
@@ -9824,9 +9878,38 @@ async function renderLive2D(s, sk){
             try{
               const rows=((KEY2ROWS_CACHE[sk.key])||[]);
               const s=new Set();
+              /* ═══ 🔴 S839 修：Type-A 行的目标参数名在 `action`，不是 `param` ═══
+                 ## 缺陷（S838 实测，决定性）
+                 ```
+                 手动调 __l2ListenerApply(1,{actionName:'touch_idle1'})
+                   ⇒ **ret:true**（说明 tgt 解析成功、put 确实执行了）
+                   ⇒ 但 before=0 / after=0 ⇒ 值没落到 core
+                 ⇒ 根因就在本段：原判据 `if(!e.state_sets || !e.param) continue`
+                   anninvwang_2 / id=960012124：param=**None**、action='touch_drag8'
+                   ⇒ 'touch_drag8' 进不了 _anyTruth ⇒ 动作期间
+                      L9864 `if(inAction && !(k in _own) && !_anyTruth.has(k)) continue`
+                      把它拦掉 ⇒ pins 里虽有值，**每帧都不写**
+                 ```
+                 ## 为什么 S837 改了 tgt 解析还不够
+                 ```
+                 S837 让 `_listenerApplyFor` 能解析出 tgt 并 put + 写 pins（已验 ret:true）
+                 但 pins 只是"登记"，真正写 core 要过本段的放行门
+                 ⇒ 目标解析和放行判据是**两个独立的门**，必须同时修
+                 ```
+                 ## 判据（与 `_truthStateFor` / `_listenerApplyFor` 完全统一）
+                 ```
+                 e.param ?? (e.param_was_action && e.action ∈ moc3 ? e.action : null)
+                 ⇒ 三处用**同一个**目标参数解析规则，避免再出现"一处能解析一处不能"
+                 ``` */
+              let _ownP=null;
+              try{ _ownP=(window.__MOC3_PARAMS && window.__MOC3_PARAMS[sk.key])||null; }catch(e2){}
               for(const e of rows){
-                if(!e.state_sets || !e.param) continue;
-                s.add(String(e.param));
+                if(!e.state_sets) continue;
+                if(e.param){ s.add(String(e.param)); continue; }
+                if(e.param_was_action && e.action && _ownP && _ownP.has
+                   && _ownP.has(String(e.action))){
+                  s.add(String(e.action));
+                }
               }
               return s;
             }catch(e){ return new Set(); }
