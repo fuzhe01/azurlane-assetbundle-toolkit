@@ -550,14 +550,73 @@ def build():
 
     by_model = defaultdict(list)
     unmapped = []
-    for row in l2d.values():
-        if not isinstance(row, dict):
+
+    # ═══════════════════════════════════════════════════════════════════
+    # 🔴 2026-11-09 S907：join 方向必须是「皮肤 → 行」，不是「行 → 皮肤」
+    #
+    # ## 真源（`live2d.lua:108` / `:496-527`）
+    # ```
+    # slot0.shipL2dId = slot0:GetShipSkinConfig().ship_l2d_id     -- 皮肤配置里的**列表**
+    # for slot5, slot6 in ipairs(slot0.live2dData.shipL2dId) do
+    #     if pg.ship_l2d[slot6] then ... end                     -- 按 id 取行
+    # ```
+    # ⇒ 游戏是 `ship_skin_template[skin].ship_l2d_id`（有序列表）→ `pg.ship_l2d[id]`
+    #
+    # ## 旧实现（错，已废）
+    # ```
+    # for row in l2d.values():
+    #     key = id2paint.get(row.get('ship_skin_id'))    -- 反查
+    # ```
+    # ⇒ 实测错配 30 个模型（审核报告 6）：
+    #     naximofu_4 权威 33 / 旧 0      anninvwang_3 权威 30 / 旧 0
+    #     qisheng_3  权威 19 / 旧 0      ankeleiqi_3 权威 43 / 旧 25
+    #     lafei      权威  0 / 旧 48    ← 反方向错配（把别人的行算进来）
+    # ⇒ 后果：ACTION_MAP 空 ⇒ 点哪儿都不播；或掉进 dragGroupOf 编号轮转乱播
+    #
+    # ## 新实现
+    # ```
+    # lid2models: lid → [painting...]（来自 skin.ship_l2d_id，**顺序 = 皮肤表顺序**）
+    # pairs = [(model, row)]，按 (model, lid) 去重（多皮肤可共享同一 lid）
+    # 顺序保留：同一模型的条目顺序 = skin 表顺序 × 该 skin 的 ship_l2d_id 顺序
+    # （DragParts 优先级依赖这个顺序，不要排序）
+    # ```
+    # ## 兜底
+    # 若权威路径一条都没有（极端情况），退回旧反查，避免整库产出为空。
+    # ═══════════════════════════════════════════════════════════════════
+    lid2models = defaultdict(list)
+    for _sid, _srow in skin.items():
+        if not isinstance(_srow, dict):
             continue
-        sid = row.get('ship_skin_id')
-        key = id2paint.get(sid)
-        if not key:
-            unmapped.append(sid)
+        _paint = _srow.get('painting') or ''
+        if not _paint:
             continue
+        for _lid in (_srow.get('ship_l2d_id') or []):
+            _k = str(_lid)
+            if _k in l2d:
+                lid2models[_k].append(_paint)
+
+    pairs = []
+    seen = set()
+    for _lid, _mods in lid2models.items():
+        _row = l2d[_lid]
+        for _m in _mods:
+            _t = (_m, _lid)
+            if _t in seen:
+                continue
+            seen.add(_t)
+            pairs.append((_m, _row))
+
+    if not pairs:                      # 兜底：退回旧反查
+        for _row in l2d.values():
+            if not isinstance(_row, dict):
+                continue
+            _k = id2paint.get(_row.get('ship_skin_id'))
+            if _k:
+                pairs.append((_k, _row))
+            else:
+                unmapped.append(_row.get('ship_skin_id'))
+
+    for key, row in pairs:
         # 注入该模型的动作组清单，供 classify 判断「parameter 是不是动作名」
         globals()['_MOTION_GROUPS'] = _motion_groups_for(key)
         kind, extra = classify(row)

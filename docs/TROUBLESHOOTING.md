@@ -11944,3 +11944,291 @@ S867 验收（判据按曲线性质分流后首次可信）
 **耗时口径更正**：先前用 s844 的 17.4 s/条外推得 11.6 小时，已撤回。
 s867（当前代码）实测 **9.56 s/条 ⇒ 2410 条约 6.4 小时**；
 但全库跨 90 个模型（本次只跨 21 个），导航开销上升 ⇒ **6.4 小时是下限，估计 8–9 小时**。
+## S902. 🔴 「互动区判定仍有问题」的真根因：可选集与真源注册集不同（626 区）
+
+> 2026-11-09 用户报「互动区的判定仍有问题」。此前 C1/C2/C3/C4 都已被认为"做完了"，
+> 本文记录实际取证到的差异 —— 不在 C1–C4 里，而在**可选集的构造方式**上。
+
+### 一、现象
+
+用户点某个互动区，画廊里播了一个动作，但游戏里那一下**什么都没发生**（或反之）。
+
+### 二、真源的注册集（`live2d.lua:481-530`，逐字）
+
+```lua
+slot19 = function(slot0)
+    slot0.drags = {}
+    slot0.dragParts = {}
+    for slot4 = 1, #uv0.assistantTouchParts do
+        table.insert(slot0.dragParts, uv0.assistantTouchParts[slot4])   -- ① 3 个标准区
+    end
+    for slot5, slot6 in ipairs(slot0.live2dData.shipL2dId) do
+        if pg.ship_l2d[slot6] and slot0:getDragEnable(slot7) then
+            ...
+            if slot9.drawAbleName and slot9.drawAbleName ~= ""
+               and not table.contains(slot0.dragParts, slot9.drawAbleName) then
+                table.insert(slot0.dragParts, slot9.drawAbleName)       -- ② 按配置表追加
+            end
+        end
+    end
+    slot0.liveCom:SetDragParts(slot0.dragParts)                         -- ③ 下发给 C#
+```
+
+`assistantinfo.lua:159-163`：
+```lua
+slot1.assistantTouchParts = { "TouchSpecial", "TouchHead", "TouchBody" }   -- ← 只有 3 个
+```
+
+**⇒ 真源的可选集 = 3 个标准区 + `ship_l2d` 条目的 `drawAbleName`（去重）**
+
+命中判定（`live2d.lua:585-604` `onPointDown`）：
+```lua
+if #slot0.drags > 0 and slot0.liveCom:GetDragPart() > 0 then
+    slot2 = slot0.liveCom:GetDragPart()          -- 返回**一个下标**
+    slot3 = slot0.dragParts[slot2]
+    if slot2 > 0 and slot3 then ... end
+end
+```
+`GetDragPart` 对**不在 `dragParts` 里**的 drawable 返回 **-1** ⇒ `slot2 > 0` 失败 ⇒ **什么都不做**。
+
+### 三、我们这边的可选集（`index.html:5805-5840`）
+
+```js
+const hitAreas=(mdl.internalModel.settings.hitAreas||[]).map(...)  // model3 的 3 个
+// 然后：把「所有尚未登记的 TouchDrag<数字> drawable」补成互动区
+if(!/^TouchDrag(\d+)$/i.test(id)) continue;
+if(_dn===19 || _dn===20) continue;         // 19/20 是场景外标记
+hitAreas.push({name:nm, idx:ix});          // ← 不看 ship_l2d 有没有条目
+```
+
+**⇒ 我们的可选集 = 3 个标准区 + 所有 `TouchDrag<数字>` 的 drawable**
+
+### 四、差异量化（`hitarea_class.json`，4491 区全库）
+
+```
+kind=no-entry（真源 ship_l2d 无该 draw_able_name 条目）= 1649 区
+  其中 TouchDrag* = 626 区（38.0%）
+  其余 1023 区是 TouchIdle* 等（我们**不**补这类，所以无差异）
+```
+
+**⇒ 626 个 `TouchDrag*` 区：我们做成可点，游戏里点了没反应。**
+
+### 五、点下去之后我们还真的会播东西（这才是"有问题"的地方）
+
+`index.html:12516-12518` 的兜底链：
+```js
+const g = (name && (groups.includes(name) ? name
+    : (groups.find(x=>x.toLowerCase()===name.toLowerCase()) || dragGroupOf(name)))) || ...
+```
+
+`index.html:11455` 的 `dragGroupOf`：
+```js
+const _alt=n.replace(/^touchdrag(\d+)$/,'touch_drag$1');
+if(groups.includes(_alt)) return _alt;
+const ds=groups.filter(g=>/^touch_drag\d+$/.test(g));
+return ds[(k-1)%ds.length];          // ← 编号轮转
+```
+
+**⇒ 对没有 `ship_l2d` 条目的 `TouchDrag6`，我们会按编号轮转播某个 `touch_dragN`，
+而真源在那种区上是 no-op。**
+
+### 六、为什么 C1–C4 都没覆盖到这条
+
+```
+C1 分类（hitarea_class.json）  → 正确标出了 626 个 no-entry，但**没人拿它去比对前端可选集**
+C2 派发单一入口                → 只保证"有映射时走单一入口"，不保证"没映射时不要猜"
+C3 命中池（下标最大者胜）       → 只在**已入选的候选**之间排序，候选集本身没对照真源
+C4 可点性（visOf 可见性）       → 答的是"看不见的能不能点"，不是"没配置的能不能点"
+⇒ 四层都做对了，但**可选集的成员资格**这一层没有对照真源
+```
+
+### 七、修法（待 A/B 验证后执行，先不直接改）
+
+```
+选项 A（贴真源）：
+  hitAreas 补全时加一条过滤 —— 该 drawable 必须在该模型的 ship_l2d 条目里
+  （即：只补「配置表里有的」TouchDrag*）
+  优点：与真源注册集一致
+  风险：会减少可点区（ougen_8 从 44 → 可能 30 左右）⇒ 用户可能感觉"变少了"
+
+选项 B（保守）：
+  保留可选集，但把「无 ship_l2d 条目时的轮转兜底」关掉（改成 no-op）
+  优点：点下去不再"凭空播一个动作"
+  风险：区还是能点，只是没反应（与游戏一致，但用户可能以为坏了）
+
+判据（A/B 都要过）：
+  ① 626 个 no-entry TouchDrag* 区：点它们 currentGroup **不变**
+  ② 有 ship_l2d 条目的区：行为与改动前**逐条相同**（零回退）
+  ③ 阴性：TouchHead/Body/Special 仍按命名约定播（不受影响）
+```
+
+### 八、已排除的假设（避免重走）
+
+```
+❌ 不是 C3 命中池规则错 —— 规则已对齐真源「DragParts 下标最大者胜」，
+   有 GetDragPart 反汇编证据（§217），index.html:5976-6010
+❌ 不是 ignore_action 语义 —— 那条是我（分类器）判错了，已在 S901 修正：
+   ignore_action 在 startDrag 里，语义是「动作播放中该区不响应」，
+   与 action 共存正常（重跑后 warnings 3208 → 1722）
+❌ 不是几何求交层（顶点几何 vs mesh 射线）—— 那会影响**边缘/遮挡**的命中，
+   但 626 这个差异是**成员资格**问题，与几何无关
+```### 九、🔴 更正（同日离线模拟）：差异是**双向**的，不是单向"多 626"
+
+```
+S902 初判：我们可选集比游戏大 ⇒ 多了 626 个可点区
+离线模拟（.diag/verify_s902_offline.py，按真源 dragParts 重建）：
+  旧（3 标准 + 所有 TouchDrag<数字>）  1279
+  新（3 标准 + ship_l2d 条目去重）     2526
+  ⇒ 新版反而多 1247，不是少
+```
+
+**为什么**：`ship_l2d` 条目的 `draw` 不只是 `TouchDrag*`，还有大量 `TouchIdle*`。
+真源 `dragParts` 包含它们 ⇒ **游戏里那些区是可点的**，而我们的前端只补 `TouchDrag*`
+⇒ **我们少了约 1247 个游戏里可点的区**。
+
+```
+⇒ 两个方向都有偏差：
+   我们有、游戏没有：TouchDrag<数字> 无 ship_l2d 条目（约 626）
+   游戏有、我们没有：TouchIdle* 等有条目的区（约 1247）
+```
+
+**⚠️ 离线模拟的 `old` 集合不忠实**：它从 `hitarea_class.json` 取键，
+而该文件是**从配置表枚举**的（`c1_hitarea_classify.py` 头注写明输入是 `ship_l2d.json`），
+不是从 moc3 的 raycastable 清单 ⇒ 前端的真实旧集合比模拟值大。
+**⇒ 精确差值必须用浏览器实测 `__l2HitAreaCount`，离线数字只能定性。**
+
+**待验证**：`?strictdp=1` 与 `?strictdp=0` 的 `__l2HitAreaCount` 对比
+（内存占用 85% 时不宜起第二个 Chrome，须等全库跑完）
+
+### 十、补丁已落地（gallery_src/index.html，未验证）
+
+```
+新增：可选集按真源三步构造
+  ① dragParts = ['TouchSpecial','TouchHead','TouchBody'] + rows[].draw 去重
+  ② 每个成员映射到 drawable index，只保留真实存在的 drawable
+  ③ prio = dragParts 数组位置（真源口径），hitAt 改用它排序
+     命中判据：p = (c.prio != null ? c.prio : c.idx)，取最大
+开关：
+  ?strictdp=1  ⇒ 强制新行为
+  ?strictdp=0  ⇒ window.__l2StrictDP=false ⇒ 回到旧行为（补全 + drawable index 排序）
+  出口：window.__l2DragParts / __l2HitAreaCount / __l2StrictDPApplied / __l2StrictDPErr
+```
+
+**⚠️ 未验证，不许当成已完成。** 需要浏览器 A/B：
+```
+① strictdp=1 与 0 的 __l2HitAreaCount 各是多少（新集合必须 == dragParts 长度）
+② 有 ship_l2d 条目的区：行为与改动前逐条相同（零回退）
+③ 阴性：TouchHead/Body/Special 仍按命名约定播
+④ 原先 626 个无条目 TouchDrag*：点它们 currentGroup 不变
+```## S908-S910. 🔴 `ship_l2d.json` 是未登记的社区旧表 —— 149 个模型映射为空的总根因
+
+> 2026-11-09 用户报「互动区判定仍有问题」。追查过程中依次排除了几何层、命中池规则、
+> `ignore_action` 语义、join 方向之后，真正的主因是**一张没被登记的数据表版本错配**。
+
+### 一、证据链（逐层下沉）
+
+```
+① 怀疑几何层（顶点几何 vs 相机射线 mesh 求交）
+   → 排掉：index.html:6001-6005 自述差异只在边缘/遮挡，量级不是"点哪儿都没反应"
+② 怀疑命中池规则（C3 下标最大者胜）
+   → 部分成立：我们用 moc3 drawable 索引，真源用 DragParts 注册下标（审核 1/4）
+     186/264 模型的三标准区优先级被颠倒 ⇒ 已修（S902，prio 改 DragParts 位置）
+③ 怀疑 ignore_action 语义
+   → 语义澄清（在 startDrag 里，意味着"动作播放中该区不响应"），
+     但产品只接了 drag 半边，点击路径没接 ⇒ 真缺陷（待修）
+④ 怀疑 join 方向（行→皮肤 vs 皮肤→行）
+   → 成立且已修（S907）：真源是 skin.ship_l2d_id 列表 → pg.ship_l2d[id]
+⑤ ★ 真正的底：ship_l2d.json 本身是旧表
+```
+
+### 二、根因（审核报告 8）
+
+```
+inputs/azdata/ship_l2d.json          2506 行 / 3148107 B / 2026-11-01
+  ⇔ 与 D:\AzurLaneData\CN\ShareCfg\ship_l2d.json **字节完全相同**
+  ⇒ 它是社区仓库的副本（社区 CN 已知滞后）
+而 azdata_ship_skin_template.json    2887 行  是本机设备 9.7.429 现解
+⇒ 版本错配：skin 表引用 4082 条 id（去重 3920），旧表只覆盖 2493 ⇒ **缺 1427 条（35%）**
+⇒ 149 个模型在 ship_l2d_map 里 0 行 ⇒ ACTION_MAP 空 ⇒ 点哪儿都不播
+```
+
+**且它不在 `inputs/azdata/MANIFEST.json` 的 `files` 里**（台账只有 3 个 azdata_* 文件）。
+`check_inputs.py` 只遍历台账登记的文件 ⇒ **这张表坏了、旧了、被换了，闸门永远绿。**
+这是「判据覆盖不到载荷」的第二种形态：**基线本身没被登记**。
+
+### 三、修复（三步，全部离线）
+
+```
+① 换权威源：D:\AzurLaneLuaScripts\CN\sharecfg\ship_l2d.lua（CN 9.7.429 / 3900 行）
+   scripts/diag/export_ship_l2d_from_lua.py
+   解析判据：3900 行 / 文件中出现 3900 次 ✅  重复 id 0 ✅
+   覆盖：3888/3920（缺 32，改善 97.8%；32 条是新皮肤新增行，LuaScripts 略旧于设备热更）
+   对比旧表：新增 1395 / 消失 1 / 内容变化 1485 → 写入 inputs/azdata/ship_l2d.json
+
+② 统一 join 口径（S907）：build_ship_l2d_map.py
+   旧：m = paint(row.ship_skin_id)                 ← 反查「行 → 皮肤」
+   新：lid2models from skin.ship_l2d_id（有序列表）→ l2d[id]
+   实测效果（同一份旧表下的对比）：
+     naximofu_4   0 → 33   (权威 33)
+     anninvwang_3 0 → 30   (权威 30)
+     qisheng_3    0 → 19   (权威 19)
+     ankeleiqi_3 25 → 43   (权威 43)
+     lafei       48 →  0   (权威  0)  ← 纠正反方向错配
+     ougen_8     47 → 47   (无回归)
+   模型数 111 → 124；总行数 2502 → 2655
+
+③ 统一分类器口径（S909）：c1_hitarea_classify.py
+   成员集改读产品口径 ship_l2d_map.json（一条链只能有一个 owner）
+   旧实现自己反查 ⇒ 与产品 map 两个口径打架（分类器报 no-entry 1649，产品口径仅 1487）
+```
+
+### 四、新增闸门（防复发）
+
+```
+scripts/diag/register_ship_l2d.py
+  把 ship_l2d.json 登记进 MANIFEST（bytes / sha256 / records / source /
+  skin_ref_coverage），幂等
+
+scripts/diag/check_inputs.py 新增反向判据
+  ① skin→ship_l2d 覆盖率 >= 唯一引用数 - TOL(50)
+  ② 台账记录的 skin_ref_coverage.covered 必须与实算一致（防台账过期）
+  ③ ship_l2d.json 必须登记在 MANIFEST
+```
+
+**阴性对照（判据有区分力）**：
+```
+换回旧表 → [DRIFT] ship_l2d.json sha256=8e32cd61…
+           [DRIFT] skin→ship_l2d 覆盖 2493/3920（缺 1427）⇒ EXIT=1
+恢复新表 → [OK]   覆盖 3888/3920（缺 32）          ⇒ PASS
+```
+
+### 五、连带纠正（不改会改坏的东西）
+
+```
+❌ 不要跑 scripts/diag/fix_spec_attribution.py（审核报告 7）
+   它据「spec B-CMAP-003 的 source_row_id=19903222 属于 qiershazhi_2」判归属错，
+   但实测：skin 199032(ankeleiqi_3).ship_l2d_id 列表**含** 19903222
+   ⇒ 行是**共享**的，spec 归属正确
+   ⇒ 该脚本会按错方向改坏 2311 条（2410 条 spec 里 2311 条落在权威列表内）
+
+❌ 不要沿用 §217 里「Head/Body/Special 下标 0/1/2」的顺序
+   真源 assistantinfo.lua:159-163 是 {TouchSpecial, TouchHead, TouchBody}
+   ⇒ 1-based: Special=1 / Head=2 / Body=3 ⇒ 三标准区里**游戏永远选 TouchBody**
+   index.html:6041 的旧注释已按此更正（S905）
+
+❌ 不要用 verify_areas_idxwinner.py 的结论（审核报告 9）
+   它的期望值取自产品自己的 idx（自证），报文里的 717/834/703 是 moc3 drawable 索引量级，
+   而 DragParts 全表才 41 项 ⇒ 834 不可能存在 ⇒ 「产品正确」这个结论不成立
+```
+
+### 六、已排除的假设（避免重走）
+
+```
+❌ 不是解析器 bug：37_parse_sharecfgdata 对 sharecfgdata 的表解得很干净（残差 0）
+   —— ship_l2d 根本不在 sharecfgdata 里（设备 sharecfgdata 只有 5 张 ship 表），
+      它在 Lua 侧 sharecfg/ship_l2d.lua
+❌ 不是游戏没配：40 个"零行"模型里，表缺行 / _hx / 大小写 / join 方向四类
+   全部是我们自己的问题（审核报告 7 分解：1558 + 91 = 1649）
+❌ 不是社区仓库能补：AzurLaneData 的 CN 数据是 azdata 的**严格子集**（少 157 行），
+   且线上 HEAD 与本机相同（4cca5c2），没有新版本可拉
+```

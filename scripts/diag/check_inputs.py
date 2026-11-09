@@ -112,6 +112,52 @@ def check_one(manifest):
         print(f"  ✅ 无异常；{degraded_n} 项已登记降级（DEGRADED，见上方 known_gap）\n")
     else:
         print("  全部一致\n")
+
+    # ═══ S910 反向判据：skin 表引用的 ship_l2d id 必须能在 ship_l2d.json 命中 ═══
+    # ## 为什么需要（2026-11-09 S908 的教训）
+    # ```
+    # ship_l2d.json 曾是从社区仓库复制的旧快照（2506 行 / 2026-11-01）
+    # 而 azdata_ship_skin_template.json 是本机设备现解（2887 行）
+    # ⇒ 版本错配：skin 引用 4082 条（去重 3920），旧表缺 1427 条（35%）
+    # ⇒ 149 个模型的映射表为空 ⇒ 点判定区不播任何东西
+    # 而 check_inputs.py 只校验台账登记的文件 ⇒ 这张表坏不坏，闸门永远绿
+    # ```
+    # ## 判据（三条）
+    # ```
+    # ① skin→ship_l2d 覆盖率 >= 唯一引用数 - TOL（TOL=50，容忍 LuaScripts 与设备热更的少量差异）
+    # ② 台账记录的 skin_ref_coverage.covered 必须与实算一致（防台账过期）
+    # ③ ship_l2d.json 必须登记在 MANIFEST 里（否则期望值无处记）
+    # ```
+    _skin_p = os.path.join(d, 'azdata_ship_skin_template.json')
+    _l2d_p = os.path.join(d, 'ship_l2d.json')
+    if os.path.isfile(_skin_p) and os.path.isfile(_l2d_p):
+        try:
+            _s = json.load(open(_skin_p, encoding='utf-8'))
+            _l = json.load(open(_l2d_p, encoding='utf-8'))
+            _refs = [str(x) for _v in _s.values() if isinstance(_v, dict)
+                     for x in (_v.get('ship_l2d_id') or [])]
+            _uniq = set(_refs)
+            _have = set(str(k) for k in _l)
+            _cov = len(_uniq & _have)
+            _miss = sorted(_uniq - _have)
+            TOL = 50
+            _ok = _cov >= (len(_uniq) - TOL)
+            print(f"  [{'OK  ' if _ok else 'DRIFT'}] skin→ship_l2d 覆盖  "
+                  f"{_cov}/{len(_uniq)}（缺 {len(_miss)}）")
+            if not _ok:
+                print(f"         缺的样本: {_miss[:8]}")
+                bad += 1
+            _e = next((x for x in m.get('files', [])
+                       if x.get('path') == 'ship_l2d.json'), None)
+            _rec = (_e or {}).get('skin_ref_coverage') or {}
+            if _rec and _rec.get('covered') is not None and _rec['covered'] != _cov:
+                print(f"         台账记的 covered={_rec['covered']} ≠ 实算 {_cov} ⇒ 台账过期")
+                bad += 1
+            if not _e:
+                print("         ⚠️ ship_l2d.json 未登记在 MANIFEST")
+        except Exception as _ex:  # noqa: BLE001
+            print(f"  [WARN] skin→ship_l2d 覆盖检查失败: {str(_ex)[:80]}")
+
     return bad
 
 

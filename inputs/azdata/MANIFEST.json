@@ -1,40 +1,73 @@
 {
-  "schema_version": 1,
-  "purpose": "azdata 权威元数据快照的完整性台账。这些 JSON 是 build_ship_meta.py / extract_live2d_voice.py 的唯一权威输入，也是 sharecfgdata 逆向（tools/sharecfg_re）的已知明文黄金基准；上游快照会滞后于游戏版本，且 sharecfgdata 本机无解，故丢失后不可复原。2026-09-24 从临时目录 .diag/ 迁到本目录（.diag 约定为可随时清空）。",
-  "provenance": {
-    "kind": "本机解出（非社区快照）",
-    "local_landed_at": "2026-11-09",
-    "game_resources_version": "9.7.429",
-    "regenerate_via": "tools/sharecfg_re/37_parse_sharecfgdata.py --scalar-all --yes + scripts/diag/publish_azdata_local.py",
-    "note": "从设备侧 sharecfgdata 直接解出，随游戏更新从 build_ship_meta / extract_live2d_voice 消费端自动覆盖社区快照。"
+ "schema_version": 1,
+ "purpose": "azdata 权威元数据快照的完整性台账。这些 JSON 是 build_ship_meta.py / extract_live2d_voice.py 的唯一权威输入，也是 sharecfgdata 逆向（tools/sharecfg_re）的已知明文黄金基准；上游快照会滞后于游戏版本，且 sharecfgdata 本机无解，故丢失后不可复原。2026-09-24 从临时目录 .diag/ 迁到本目录（.diag 约定为可随时清空）。",
+ "provenance": {
+  "kind": "本机解出（非社区快照）",
+  "local_landed_at": "2026-11-09",
+  "game_resources_version": "9.7.429",
+  "regenerate_via": "tools/sharecfg_re/37_parse_sharecfgdata.py --scalar-all --yes + scripts/diag/publish_azdata_local.py",
+  "note": "从设备侧 sharecfgdata 直接解出，随游戏更新从 build_ship_meta / extract_live2d_voice 消费端自动覆盖社区快照。"
+ },
+ "files": [
+  {
+   "path": "azdata_ship_skin_template.json",
+   "bytes": 5095415,
+   "sha256": "08ea4019a1b827d56a74cddef8e92a314c370d40e0d95de9066b7621a0ea801c",
+   "records": 2887
   },
-  "files": [
-    {
-      "path": "azdata_ship_skin_template.json",
-      "bytes": 5095415,
-      "sha256": "08ea4019a1b827d56a74cddef8e92a314c370d40e0d95de9066b7621a0ea801c",
-      "records": 2887
-    },
-    {
-      "path": "azdata_ship_data_statistics.json",
-      "bytes": 6476368,
-      "sha256": "06878b2e034bfbbd67dde9f8cf2529ac84aa0da4d73fff99a24eced8b3fdae1c",
-      "records": 4146
-    },
-    {
-      "path": "azdata_ship_data_template.json",
-      "bytes": 3767201,
-      "sha256": "ff6050bb5f8b03c19aa2bd14bd00c5a3db21899b9bc0e90510475a1eb1925d13",
-      "records": 3995
-    }
-  ],
-  "dropped": [
-    {
-      "path": ".diag/azdata_tree.json",
-      "bytes": 14,
-      "content": "Invalid input.",
-      "reason": "上游 dumper 的报错残留，非数据文件；WF-15 白名单曾把它列为承重文件，已一并更正。"
-    }
-  ],
-  "verify": "py -3 scripts/diag/check_inputs.py   # 逐文件校 sha256/bytes，缺失或漂移即非零退出"
+  {
+   "path": "azdata_ship_data_statistics.json",
+   "bytes": 6476368,
+   "sha256": "06878b2e034bfbbd67dde9f8cf2529ac84aa0da4d73fff99a24eced8b3fdae1c",
+   "records": 4146
+  },
+  {
+   "path": "azdata_ship_data_template.json",
+   "bytes": 3767201,
+   "sha256": "ff6050bb5f8b03c19aa2bd14bd00c5a3db21899b9bc0e90510475a1eb1925d13",
+   "records": 3995
+  },
+  {
+   "path": "ship_l2d.json",
+   "bytes": 2988359,
+   "sha256": "32ce0c4bd0f2b38423ed3de2cff78f30f80fdd2f576a41191d5eb719c12f2b6a",
+   "records": 3900,
+   "role": "判定区/参数型的权威配置行：区名、绑定参数、动作触发、listener_data",
+   "consumers": [
+    "scripts/build_ship_l2d_map.py",
+    "scripts/diag/c1_hitarea_classify.py"
+   ],
+   "source": "D:/AzurLaneLuaScripts/CN/sharecfg/ship_l2d.lua（CN 9.7.429） 经 scripts/diag/export_ship_l2d_from_lua.py 导出",
+   "source_note": "⚠️ 旧版曾是 D:/AzurLaneData/CN/ShareCfg/ship_l2d.json 的副本（社区快照 2506 行），与 skin 表版本错配，2026-11-09 S908 已替换",
+   "skin_ref_coverage": {
+    "total": 4082,
+    "unique": 3920,
+    "covered": 3888,
+    "missing_n": 32,
+    "missing_sample": [
+     "20313109",
+     "20712269",
+     "20712270",
+     "29905265",
+     "29905266",
+     "29905267",
+     "29905268",
+     "29905269",
+     "29905270",
+     "30186304",
+     "40314408",
+     "40314409"
+    ]
+   }
+  }
+ ],
+ "dropped": [
+  {
+   "path": ".diag/azdata_tree.json",
+   "bytes": 14,
+   "content": "Invalid input.",
+   "reason": "上游 dumper 的报错残留，非数据文件；WF-15 白名单曾把它列为承重文件，已一并更正。"
+  }
+ ],
+ "verify": "py -3 scripts/diag/check_inputs.py   # 逐文件校 sha256/bytes，缺失或漂移即非零退出"
 }

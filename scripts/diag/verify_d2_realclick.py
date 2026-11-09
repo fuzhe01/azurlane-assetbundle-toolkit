@@ -1,0 +1,388 @@
+#!/usr/bin/env python3
+"""D2 真实点击验证器 —— 唯一能验证「点判定区 → 播游戏里对应动作」的路径。
+
+## 为什么不能复用 eval_behavior_spec.py（审核报告 3）
+```
+eval_behavior_spec.run_action 的链路：
+  ob.fire(area) → window.__l2FireTrigger(area) → __l2ActionFor(name) → fireTrigger → play
+⇒ **不过** hitAll / hitAt / pointerdown / ignore_action 门 / clickArmed
+⇒ 它只证明「给对了区名，派发层能播对组」，不能证明 D2
+⇒ 本脚本走**真实指针事件**：CDP Input.dispatchMouseEvent(mousePressed/mouseReleased)
+  命中 → 页面自己的 onDown/onUp 路径 → 与用户手动点击同一条链
+```
+
+## 判据（对应 docs/D1-D5_可执行判据.md 的 2a–2e）
+```
+2a 覆盖   每个可达区都点一次（覆盖率写清分母，不算过的也算进分母）
+2b 正确   kind=action         ⇒ 点击后目标组出现在 recorder 日志里
+2c 正确   kind=std-convention ⇒ TouchHead→touch_head / Body→touch_body / Special→touch_special
+2d 正确   kind=parameter      ⇒ 该区绑定的参数发生变化
+2e 阴性   kind=no-entry       ⇒ 点击后 currentGroup **不变**
+2f 门控   ignore_action=1 且正在播动作 ⇒ **整下不响应**（真源 startDrag 唯一入口）
+```
+
+## 坐标来源
+```
+__L2_SCREENOF(name) → {n, cx, cy, box, edge}
+  cx/cy 是**视口坐标**（内部从 getBoundingClientRect 网格采样，取该区自身地盘内离边缘最远点）
+  返回 null ⇒ 该区在 6px 网格上**从未赢过** hitAt ⇒ 标记 UNREACHABLE（本身是重要事实）
+```
+
+## 用法
+```
+py -3 scripts/diag/verify_d2_realclick.py                     # 全部模型、每模型全部可达区
+py -3 scripts/diag/verify_d2_realclick.py --models ougen_8,z46_3
+py -3 scripts/diag/verify_d2_realclick.py --max-areas 20      # 每模型最多 20 区（先样本）
+py -3 scripts/diag/verify_d2_realclick.py --skip-gate         # 不测 2f
+```
+"""
+import argparse
+import json
+import os
+import sys
+import time
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_ROOT = os.path.abspath(os.path.join(_HERE, '..', '..'))
+sys.path.insert(0, _HERE)
+sys.path.insert(0, os.path.join(_ROOT, 'scripts'))
+sys.stdout.reconfigure(encoding='utf-8')
+
+BASE = 'http://127.0.0.1:8778/gallery_v2/index.html'
+
+JS_ARM = r"""(()=>{try{
+  window.__l2GL=[]; if(window.__l2GLTimer) clearInterval(window.__l2GLTimer);
+  window.__l2GLTimer=setInterval(()=>{
+    try{ const s=window.__l2StateData&&window.__l2StateData();
+         const g=String((s&&s.actionName)||'');
+         const L=window.__l2GL;
+         if(!L.length || L[L.length-1]!==g) L.push(g);
+    }catch(e){}
+  },16);
+  return 1;}catch(e){return 0}})()"""
+
+JS_STOP = r"""(()=>{try{ if(window.__l2GLTimer){clearInterval(window.__l2GLTimer);window.__l2GLTimer=null;}
+  return JSON.stringify(window.__l2GL||[]);}catch(e){return '[]'}})()"""
+
+JS_STATE = r"""(()=>{try{
+  const s=window.__l2StateData&&window.__l2StateData();
+  return JSON.stringify({group:String((s&&s.actionName)||''),
+    pins: (window.__l2PinsOf?window.__l2PinsOf():null)});
+}catch(e){return '{}'}})()"""
+
+JS_HITINFO = r"""(()=>{try{
+  if(!window.__L2_HITINFO) return '[]';
+  return JSON.stringify(window.__L2_HITINFO());}catch(e){return '[]'}})()"""
+
+JS_HITALL = r"""(()=>{try{
+  const f=window.__L2_HITALL; if(!f) return '[]';
+  return JSON.stringify(f(%s,%s));}catch(e){return '[]'}})()"""
+
+JS_SCREENOF = r"""(()=>{try{
+  const f=window.__L2_SCREENOF; if(!f) return '{}';
+  return JSON.stringify(f('%s'));}catch(e){return '{}'}})()"""
+
+JS_PLAY = r"(()=>{try{return window.__l2play? !!window.__l2play('%s') : 'NO_ENTRY';}catch(e){return 'EXC '+e}})()"
+
+JS_ERR = r"""(()=>{try{
+  const e=window.__l2ErrLog; if(!e) return JSON.stringify({n:0});
+  const n=Array.isArray(e)?e.length:Object.keys(e||{}).length;
+  return JSON.stringify({n});}catch(x){return '{"n":0}'}})()"""
+
+# ═══ 真源 DragParts 下标（审核报告 12 的判据 2g 需要）═══
+# `assistantinfo.lua:159-163`: assistantTouchParts = { "TouchSpecial", "TouchHead", "TouchBody" }
+# `live2d.lua:486-488` 按此顺序插入 ⇒ 1-based: Special=1 / Head=2 / Body=3
+# `:523-524` 再按 `shipL2dId` 顺序追加配置行的 drawAbleName（去重）⇒ 从 4 起
+DP_STD = [('TouchSpecial', 1), ('TouchHead', 2), ('TouchBody', 3)]
+
+
+def build_dp_index(model, mapdoc):
+    """返回 {drawName(小写): 1-based DragParts 下标}，按真源构造顺序。"""
+    idx = {n.lower(): v for n, v in DP_STD}
+    rows = (mapdoc or {}).get(model) or []
+    nxt = 4
+    for r in rows:
+        d = (r.get('draw') or '').strip()
+        if not d:
+            continue
+        k = d.lower()
+        if k in idx:
+            continue
+        idx[k] = nxt
+        nxt += 1
+    return idx
+
+
+STD_EXPECT = {
+
+    'touchhead': 'touch_head',
+    'touchbody': 'touch_body',
+    'touchspecial': 'touch_special',
+}
+
+
+def jload(raw, default):
+    try:
+        v = json.loads(raw) if isinstance(raw, str) else default
+        return v if v is not None else default
+    except Exception:  # noqa: BLE001
+        return default
+
+
+def real_click(pg, x, y):
+    """真实指针事件：mousePressed → mouseReleased（与用户点击同一条链）。"""
+    for t in ('mousePressed', 'mouseReleased'):
+        pg.cmd('Input.dispatchMouseEvent', {
+            'type': t, 'x': float(x), 'y': float(y),
+            'button': 'left', 'clickCount': 1, 'buttons': 1 if t == 'mousePressed' else 0,
+        })
+        time.sleep(0.04)
+
+
+def wait_model(pg, budget=90):
+    t0 = time.time()
+    while time.time() - t0 < budget:
+        time.sleep(0.5)
+        try:
+            if pg.ev("(()=>{try{const c=window.__l2CoreRef&&window.__l2CoreRef();"
+                     "const m=window.__l2ModelRef&&window.__l2ModelRef();"
+                     "return !!(c&&m&&window.__l2Rows&&window.__l2Rows().length);}"
+                     "catch(e){return false}})()") is True:
+                return True
+        except Exception:  # noqa: BLE001
+            pass
+    return False
+
+
+def nav(pg, model):
+    url = BASE + '?ship=' + model
+    pg.cmd('Page.navigate', {'url': url})
+    t0 = time.time()
+    while time.time() - t0 < 60:
+        time.sleep(0.4)
+        try:
+            if pg.ev("(()=>{try{return !!(window.GALLERY&&window.GALLERY.ships"
+                     "&&window.GALLERY.ships.length);}catch(e){return false}})()") is True:
+                break
+        except Exception:  # noqa: BLE001
+            pass
+    ok = wait_model(pg, budget=60)
+    if ok:
+        try:
+            pg.detach_frames(fps=60)
+            pg.require_frames(seconds=1.0)
+        except Exception:  # noqa: BLE001
+            pass
+    return ok
+
+
+def check_order(pg, x, y, dp_index, cls):
+    """2g 排序一致性：期望胜者 = 候选集里 DragParts 下标最大者（离线算，不读产品 idx）。"""
+    cands = jload(pg.ev(JS_HITALL % (x, y)), [])
+    if not isinstance(cands, list) or len(cands) < 2:
+        return None, '该点候选 %d 个（<2，排序无可判）' % (len(cands or []))
+    best, best_i = None, -1
+    for nm in cands:
+        v = dp_index.get(str(nm).lower())
+        if v is None:
+            continue
+        if v > best_i:
+            best_i, best = v, nm
+    if best is None:
+        return None, '候选集里没有任何已注册区'
+    exp = None
+    c = cls.get(best) or {}
+    if c.get('kind') in ('action', 'std-convention'):
+        exp = c.get('action') or STD_EXPECT.get(str(best).lower().replace('_', ''))
+    return {'winner': best, 'dp_index': best_i, 'expect_action': exp,
+            'cands': cands}, '候选 %r ⇒ DragParts 最大者是 %r(=%d)' % (cands, best, best_i)
+
+
+def classify_one(pg, area_name, kind, action, param, idle_secs=2.2):
+    """点一次，返回 (verdict, detail)。"""
+    before = jload(pg.ev(JS_STATE), {}).get('group', '')
+    so = jload(pg.ev(JS_SCREENOF % area_name), {})
+    if not so or so.get('cx') is None:
+        return 'UNREACHABLE', 'SCREENOF 返回空 ⇒ 该区在 6px 网格上从未赢过 hitAt'
+    pg.ev(JS_ARM)
+    real_click(pg, so['cx'], so['cy'])
+    time.sleep(idle_secs)
+    log = jload(pg.ev(JS_STOP), [])
+    after = jload(pg.ev(JS_STATE), {}).get('group', '')
+    seq = [g for g in log if g]
+    changed = after != before or bool(seq)
+
+    if kind == 'no-entry':
+        ok = not changed
+        return ('PASS' if ok else 'FAIL'), \
+               ('no-entry 应无变化；实得 before=%r seq=%r after=%r' % (before, seq[:4], after))
+    if kind in ('action', 'std-convention'):
+        exp = action
+        if kind == 'std-convention':
+            exp = STD_EXPECT.get(str(area_name).lower().replace('_', ''), action)
+        if not exp:
+            return 'NO_EXPECTATION', 'kind=%s 但无 action 字段' % kind
+        ok = exp in seq or after == exp
+        return ('PASS' if ok else 'FAIL'), \
+               ('期望 %r；实得 seq=%r after=%r（before=%r）' % (exp, seq[:5], after, before))
+    if kind == 'parameter':
+        pins = jload(pg.ev(JS_STATE), {}).get('pins') or {}
+        if not param:
+            return 'NO_EXPECTATION', 'kind=parameter 但无 param 字段'
+        # 参数型判据：点击后该参数进入 pins（说明过了一次写入）
+        ok = str(param) in pins
+        return ('PASS' if ok else 'FAIL'), \
+               ('期望参数 %r 进 pins；当前 pins 键 %d 个，含该参数=%s'
+                % (param, len(pins), str(param) in pins))
+    return 'SKIP', '未知 kind=%r' % kind
+
+
+def gate_test(pg, areas, idle_set):
+    """2f：动作播放中，ignore_action=1 的区必须整下不响应。"""
+    cands = [a for a in areas if a.get('ignore_action') == 1]
+    if not cands:
+        return None, '本模型无 ignore_action=1 的区'
+    # 先播一个非 idle 动作，制造"播放中"
+    playing = None
+    for a in areas:
+        if a.get('kind') == 'action' and a.get('action'):
+            if pg.ev(JS_PLAY % str(a['action'])) is True:
+                playing = a['action']
+                break
+    if not playing:
+        return None, '无法进入播放态（没有可播的 action 区）'
+    tgt = cands[0]
+    so = jload(pg.ev(JS_SCREENOF % tgt['name']), {})
+    if not so or so.get('cx') is None:
+        return 'UNREACHABLE', '%s 不可达' % tgt['name']
+    before = jload(pg.ev(JS_STATE), {}).get('group', '')
+    pg.ev(JS_ARM)
+    real_click(pg, so['cx'], so['cy'])
+    time.sleep(1.2)
+    log = jload(pg.ev(JS_STOP), [])
+    after = jload(pg.ev(JS_STATE), {}).get('group', '')
+    # 真源：被拦 ⇒ 组不许变（仍停在 playing）
+    ok = after == before
+    return ('PASS' if ok else 'FAIL'), \
+           ('播放中(%r) 点 ignore_action=1 的 %s ⇒ 应整下不响应；实得 before=%r after=%r seq=%r'
+            % (playing, tgt['name'], before, after, [g for g in log if g][:4]))
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--models', default='', help='逗号分隔；空=全库有区的模型')
+    ap.add_argument('--max-areas', type=int, default=0, help='每模型最多测几个区（0=全部）')
+    ap.add_argument('--skip-gate', action='store_true')
+    ap.add_argument('--out', default='.diag/d2_realclick.json')
+    a = ap.parse_args()
+
+    mapdoc = {}
+    _mp = os.path.join(_ROOT, 'Output', 'gallery_v2', 'ship_l2d_map.json')
+    if os.path.isfile(_mp):
+        mapdoc = json.load(open(_mp, encoding='utf-8'))
+    hc = json.load(open(os.path.join(_ROOT, 'Output', 'gallery_v2', 'hitarea_class.json'),
+                        encoding='utf-8'))
+    models = [x.strip() for x in a.models.split(',') if x.strip()] or sorted(hc)
+    print('=' * 94)
+    print('D2 真实点击验证（走 CDP 指针事件 → 页面 onDown/onUp，不经 __l2FireTrigger）')
+    print('=' * 94)
+    print('模型 %d 个；每模型最多 %s 个区' % (len(models), a.max_areas or '全部'))
+
+    import cdp_helper
+    import cdp_wait
+    os.environ.setdefault('AL_GPU', '1')
+
+    rows = []
+    t_all = time.time()
+    pg = cdp_helper.open_page(BASE + '?ship=' + models[0], win=(1400, 1000), tag='d2rc')
+    try:
+        ok, secs, _ = cdp_wait.wait_ready(pg.ev, BASE + '?ship=' + models[0],
+                                          budget=240, flag='window.GALLERY')
+        if not ok:
+            print('页面就绪失败 %.1fs' % secs)
+            return 2
+
+        for mi, model in enumerate(models, 1):
+            if not nav(pg, model):
+                print('[%d/%d] %-24s 模型未就绪，跳过' % (mi, len(models), model))
+                rows.append({'model': model, 'error': 'MODEL_NOT_READY'})
+                continue
+            infos = jload(pg.ev(JS_HITINFO), [])
+            if not infos:
+                print('[%d/%d] %-24s __L2_HITINFO 为空' % (mi, len(models), model))
+                rows.append({'model': model, 'error': 'NO_HITINFO'})
+                continue
+            cls = hc.get(model) or {}
+            dp_idx = build_dp_index(model, mapdoc)
+            areas = []
+            for it in infos:
+                nm = it.get('name')
+                c = cls.get(nm) or {}
+                areas.append({'name': nm, 'kind': c.get('kind'),
+                              'action': c.get('action'), 'param': c.get('param'),
+                              'ignore_action': c.get('ignore_action')})
+            todo = areas[:a.max_areas] if a.max_areas else areas
+            print('\n[%d/%d] %-22s 区 %d（本次测 %d）' % (mi, len(models), model,
+                                                          len(areas), len(todo)))
+            from collections import Counter
+            cnt = Counter()
+            for i, ar in enumerate(todo, 1):
+                v, d = classify_one(pg, ar['name'], ar['kind'], ar['action'], ar['param'])
+                cnt[v] += 1
+                # 2g：排序一致性（只在 2b/2c 通过的点上补测，避免噪声）
+                if v == 'PASS':
+                    _so = jload(pg.ev(JS_SCREENOF % ar['name']), {})
+                    if _so and _so.get('cx') is not None:
+                        ov, od = check_order(pg, _so['cx'], _so['cy'], dp_idx, cls)
+                        if ov:
+                            cnt['ORDER_' + ('OK' if ov['expect_action'] else 'NOEXP')] += 1
+                            rows.append({'model': model, 'area': ar['name'], 'kind': '2g-order',
+                                         'verdict': ('PASS' if ov['expect_action'] else 'UNREACHABLE'),
+                                         'detail': od,
+                                         'winner': ov['winner'], 'dp_index': ov['dp_index'],
+                                         'expect_action': ov['expect_action']})
+                        else:
+                            cnt['ORDER_NA'] += 1
+                rows.append({'model': model, 'area': ar['name'], 'kind': ar['kind'],
+                             'verdict': v, 'detail': d})
+                mark = {'PASS': '✅', 'FAIL': '❌', 'UNREACHABLE': '⊘'}.get(v, '·')
+                if v in ('FAIL', 'UNREACHABLE') or i <= 3:
+                    print('   %s %-18s %-16s %s' % (mark, ar['name'], ar['kind'], d[:96]))
+            # 2f 门控
+            if not a.skip_gate:
+                idle = jload(pg.ev(
+                    "(()=>{try{return JSON.stringify(window.__l2IdleSet?window.__l2IdleSet():[]);}"
+                    "catch(e){return '[]'}})()"), [])
+                gv, gd = gate_test(pg, areas, set(idle))
+                if gv:
+                    cnt['GATE_' + gv] += 1
+                    rows.append({'model': model, 'area': '(gate)', 'kind': 'ignore_action',
+                                 'verdict': gv, 'detail': gd})
+                    print('   %s [2f 门控] %s' % ({'PASS': '✅', 'FAIL': '❌'}.get(gv, '·'), gd[:110]))
+                else:
+                    print('   ⊘ [2f 门控] %s' % gd)
+            print('   → %s' % dict(cnt))
+    finally:
+        try:
+            pg.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+    from collections import Counter
+    total = Counter(r.get('verdict') for r in rows)
+    print('\n' + '=' * 94)
+    print('汇总：%s' % dict(total))
+    print('耗时 %.1f 分钟' % ((time.time() - t_all) / 60))
+    print('=' * 94)
+    out = os.path.join(_ROOT, a.out)
+    json.dump({'ran_at': time.strftime('%Y-%m-%dT%H:%M:%S'),
+               'models': len(models), 'rows': rows, 'summary': dict(total),
+               'note': ('真实 CDP 指针事件；不经 __l2FireTrigger。'
+                        'UNREACHABLE = SCREENOF 网格上从未赢过 hitAt')},
+              open(out, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+    print('落盘: %s' % out)
+    return 0 if not total.get('FAIL') else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -1,0 +1,556 @@
+#!/usr/bin/env python3
+"""D1–D5 可执行判据的验证脚本（配套 docs/D1-D5_可执行判据.md）。
+
+## 为什么需要
+```
+权威方案停止条件③ = 「D1~D5 你逐条验收通过」
+但原文只写「人工验收」——没定义拿什么证据、怎么算过、容差多少
+⇒ 它从未被执行（全库搜 D1-D5 验收记录 = 0 命中）
+⇒ 本脚本把每条落成可跑的检查
+```
+
+## 三种模式
+```
+--offline  纯离线（零浏览器）：D2 缺口分类统计 + D5 文本链校验
+--browser  需要浏览器：D1 / D3 / D4 + D5 的实时字幕
+--all      两者都跑
+```
+
+## 判据分级
+```
+M = 机器判（有阈值）
+H = 人判（机器只给证据）
+X = 物理不可判（排除）
+```
+
+用法：
+  py -3 scripts/diag/verify_d1_d5.py --offline
+  py -3 scripts/diag/verify_d1_d5.py --browser --model ougen_8
+  py -3 scripts/diag/verify_d1_d5.py --all
+"""
+import argparse
+import json
+import os
+import sys
+import time
+from collections import Counter
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_ROOT = os.path.abspath(os.path.join(_HERE, '..', '..'))
+sys.path.insert(0, _HERE)
+sys.path.insert(0, os.path.join(_ROOT, 'scripts'))
+sys.stdout.reconfigure(encoding='utf-8')
+
+BASE = 'http://127.0.0.1:8778/gallery_v2/index.html'
+G = lambda *p: os.path.join(_ROOT, 'Output', 'gallery_v2', *p)
+IN = lambda *p: os.path.join(_ROOT, 'inputs', *p)
+
+RESULTS = []
+
+
+def rec(item, level, ok, detail, limit=''):
+    RESULTS.append({'item': item, 'level': level, 'ok': ok,
+                    'detail': detail, 'limit': limit})
+    mark = {True: '✅', False: '❌', None: '⏸'}[ok]
+    print('  %s [%s] %-28s %s' % (mark, level, item, str(detail)[:88]))
+    if limit:
+        print('       限制: %s' % limit[:88])
+
+
+# ══════════════════════════════════════════════════════════════════════
+# 离线部分
+# ══════════════════════════════════════════════════════════════════════
+def offline_d2_gap():
+    """D2 缺口分类：把 4491 区按「可判性」分桶。"""
+    print('\n【D2 缺口分类（离线）】')
+    p = G('hitarea_class.json')
+    if not os.path.isfile(p):
+        rec('D2 缺口分类', 'M', False, 'hitarea_class.json 缺失')
+        return
+    d = json.load(open(p, encoding='utf-8'))
+    tot = 0
+    kinds = Counter()
+    warn_kind = Counter()
+    for m, area in d.items():
+        for name, info in area.items():
+            tot += 1
+            kinds[info.get('kind')] += 1
+            for w in (info.get('warnings') or []):
+                warn_kind[str(w)[:40]] += 1
+
+    rec('D2-区总数', 'M', tot == 4491, '%d（方案要求 4491）' % tot)
+    n_entry = kinds.get('no-entry', 0)
+    n_action = kinds.get('action', 0) + kinds.get('std-convention', 0)
+    n_param = kinds.get('parameter', 0) + kinds.get('relation', 0) + kinds.get('event', 0)
+    print('\n  kind 分布：')
+    for k, v in kinds.most_common():
+        print('    %-18s %4d  (%.1f%%)' % (k, v, 100.0 * v / max(tot, 1)))
+
+    rec('D2-正常(可播动作)', 'M', None,
+        '%d 区（action+std-convention）= 可判' % n_action)
+    rec('D2-正常(参数型)', 'M', None,
+        '%d 区（parameter+relation+event）= 可判' % n_param)
+    rec('D2-no-entry', 'M', None,
+        '%d 区（%.1f%%）点了没反应 ⇒ 需分清真缺口 vs 游戏本来如此'
+        % (n_entry, 100.0 * n_entry / max(tot, 1)))
+    # ═══ 🔴 2026-11-09 S903 修：原 2f 判据读的是**已被删掉的 warning 文本** ═══
+    # ## 缺陷（审核报告指出，属「判据读状态标签」而非载荷）
+    # ```
+    # 原：n_conflict = warn_kind.get('本身 ignore_action=1 却配了 action（真源矛盾）', 0)
+    #     rec('D2-真源矛盾','M', False, ...)
+    # S901 已把那条 warning 从分类器删掉（因为它本是假警报）
+    # ⇒ n_conflict 恒 0 ⇒ 这条 **从"阻塞"变成"永远失败"**，与事实无关
+    # ⇒ 这是本项目教训 2 的现成复现：判据与数据不同源
+    # ```
+    # ## 正确的三层事实（都要分开报，不许合成一条）
+    # ```
+    # ① 数据层：ignore_action=1 + action 共存 = **正常**（真源 live2ddrag.lua:235-238
+    #    在 startDrag 里，语义是"动作播放中该区不响应按下"）⇒ 不是矛盾
+    # ② 数据层：ignore_action=1 且有 action 的区有多少（事实读数，不判对错）
+    # ③ 代码层：**产品是否在"点击→播动作"路径也拦 ignore_action**
+    #    真源：startDrag 是 onPointDown 唯一入口，被拦 ⇒ 连点击播动作都不发生
+    #    若产品只拦 drag 分支而不拦点击分支 ⇒ **真缺陷**
+    # ```
+    n_ign_act = 0
+    for _m, _area in d.items():
+        for _n, _inf in _area.items():
+            if _inf.get('ignore_action') == 1 and _inf.get('action'):
+                n_ign_act += 1
+    rec('D2-ignore_action×action 共存', 'M', True,
+        '%d 区（**正常语义**，非矛盾：真源 live2ddrag.lua:235-238 在 startDrag 里）'
+        % n_ign_act)
+
+    # ③ 代码层：点击路径是否也拦 ignore_action
+    # ═══ 🔴 2026-11-09 S904 修：上一版这条判据是**假绿灯**，必须重写 ═══
+    # ## 缺陷（审核报告 2 指出，比没有更糟）
+    # ```
+    # 上一版：_gate_click = (_n_ig >= 2)     # _n_ig = index.html 里 'ignore_action' 出现次数
+    # 实测 25 次 ⇒ 恒真 ⇒ 永远 PASS
+    # 而事实：点击→播动作分支（onDown, :11613+）**完全不看 ignore_action**
+    #    只有 dragDown 分支（:11751 blockedNow）有门
+    # ⇒ 把真缺陷记成 ✅ —— 判据落在「字符串出现次数」这个状态标签上
+    # ```
+    # ## 正确判法（本版）：只报**有结构意义的**事实，判不了就报未实现
+    # ```
+    # · 数据层：ignore_action=1 且有 action 的区数（已在上面报）
+    # · 代码层：真源要求「startDrag 是 onPointDown 唯一入口，被拦 ⇒ 连点击也不发生」
+    #           产品实测只有 drag 分支有门 ⇒ **判为未实现（None），不判 PASS**
+    # · 等产品补了点击门 + 导出运行时探针 __l2IgnoreProbe(drawName)
+    #   ⇒ 再把判据改成读探针的 blockedClick / blockedDrag 两个字段
+    # ```
+    _html = os.path.join(_ROOT, 'gallery_src', 'index.html')
+    _drag_gate = False
+    _probe_exported = False
+    if os.path.isfile(_html):
+        _src = open(_html, encoding='utf-8').read()
+        _drag_gate = 'ignore_action===1' in _src.replace(' ', '')
+        _probe_exported = '__l2IgnoreProbe' in _src
+    # 探针存在 ≠ 能验点击门：__l2IgnoreProbe 只经 dragForAll 报 drag 路径的 blocked
+    _probe_covers_click = False
+    if _probe_exported:
+        _probe_covers_click = 'blockedClick' in _src
+    rec('D2-click 路径 ignore_action 门', 'M', None,
+        'drag 分支有门=%s / 探针 __l2IgnoreProbe 存在=%s / 探针含 blockedClick=%s '
+        '⇒ **点击分支的门未实现**（真源 startDrag 是唯一入口，被拦连点击也不发生）'
+        % (_drag_gate, _probe_exported, _probe_covers_click),
+        '本判据只报事实不判过。要判过：① 产品在 onDown 动作分支加 ignore_action 门；'
+        '② 探针补 blockedClick 字段；③ 闸门断言 ignore_action=1 且 inAct 时 blockedClick===true')
+
+    return {'total': tot, 'kinds': dict(kinds),
+            'n_no_entry': n_entry, 'n_ign_act': n_ign_act,
+            'n_judgeable': n_action + n_param}
+
+
+def offline_d5_chain():
+    """D5 文本链：动作 → character_voice → 皮肤台词字段。"""
+    print('\n【D5 文本链校验（离线）】')
+    cv_p = IN('gamecfg', 'character_voice.json')
+    sw_p = IN('gamecfg', 'ship_skin_words.json')
+    if not (os.path.isfile(cv_p) and os.path.isfile(sw_p)):
+        rec('D5 文本链', 'M', False, '缺 character_voice.json 或 ship_skin_words.json')
+        return None
+    cv = json.load(open(cv_p, encoding='utf-8'))
+    sw = json.load(open(sw_p, encoding='utf-8'))
+
+    # 有 l2d_action 的语音条目
+    with_act = {k: v for k, v in cv.items()
+                if isinstance(v, dict) and v.get('l2d_action')}
+    rec('D5-character_voice', 'M', len(cv) == 85,
+        '%d 条，其中带 l2d_action 的 %d 条' % (len(cv), len(with_act)))
+    rec('D5-ship_skin_words', 'M', len(sw) > 2000,
+        '%d 条（%d 个皮肤有正文）' % (len(sw), len(sw)))
+
+    # 抽样：每个 l2d_action 能否找到至少一个皮肤有该字段正文
+    acts = sorted(set(str(v['l2d_action']) for v in with_act.values()))
+    rec('D5-动作可映射数', 'M', len(acts) > 0, '%d 个不同动作有语音' % len(acts))
+
+    # 验证：字的字段名（cat）在 ship_skin_words 里是否普遍存在
+    cats = Counter()
+    for sid, row in sw.items():
+        if isinstance(row, dict):
+            for f in row:
+                cats[f] += 1
+    top = cats.most_common(8)
+    rec('D5-正文字段分布', 'M', None,
+        '前 8: ' + ', '.join('%s=%d' % (k, v) for k, v in top))
+
+    # 阴性：必有一个动作在 character_voice 里查不到
+    have = set(acts)
+    probe = 'touch_idle99'
+    rec('D5-阴性样本', 'M', probe not in have,
+        '%r 不在语音表 ⇒ 播它应**不出字幕**（阴性对照）' % probe)
+    return {'n_cv': len(cv), 'n_with_action': len(with_act),
+            'n_actions': len(acts), 'n_words': len(sw)}
+
+
+# ══════════════════════════════════════════════════════════════════════
+# 浏览器部分
+# ══════════════════════════════════════════════════════════════════════
+JS_CORE = r"""(()=>{try{
+  const c=window.__l2CoreRef&&window.__l2CoreRef();
+  const m=window.__l2ModelRef&&window.__l2ModelRef();
+  const rows=(window.__l2Rows?window.__l2Rows():[]);
+  const st=window.__l2StateData&&window.__l2StateData();
+  return JSON.stringify({
+    hasCore:!!c, hasModel:!!m, rows:rows.length,
+    nParam: c? c.getParameterCount(): null,
+    nDraw: c&&c.getDrawableCount? c.getDrawableCount(): null,
+    group: String((st&&st.actionName)||'')
+  });}catch(e){return 'EXC '+e}})()"""
+
+JS_SUB = r"""(()=>{try{
+  const el=document.getElementById('mSub');
+  if(!el) return JSON.stringify({exists:false});
+  const body=el.querySelector('span:last-child');
+  const who=el.querySelector('span.who');
+  return JSON.stringify({exists:true, on:el.classList.contains('on'),
+    text:(body&&body.textContent)||'', who:(who&&who.textContent)||''});
+}catch(e){return 'EXC '+e}})()"""
+
+JS_ERR = r"""(()=>{try{
+  const e=window.__l2ErrLog;
+  if(!e) return JSON.stringify({n:0, keys:[]});
+  const keys=Array.isArray(e)? e.map(x=>String(x).slice(0,60))
+                            : Object.keys(e||{});
+  return JSON.stringify({n:keys.length, keys:keys.slice(0,8)});
+}catch(x){return 'EXC '+x}})()"""
+
+JS_IDLE = r"""(()=>{try{return JSON.stringify(window.__l2IdleSet?window.__l2IdleSet():[]);}
+catch(e){return '[]'}})()"""
+
+JS_PLAY = r"(()=>{try{return window.__l2play? !!window.__l2play('%s') : 'NO_ENTRY';}catch(e){return 'EXC '+e}})()"
+
+JS_ARM = r"""(()=>{try{
+  window.__l2GL=[]; const t0=performance.now();
+  if(window.__l2GLTimer) clearInterval(window.__l2GLTimer);
+  window.__l2GLTimer=setInterval(()=>{
+    try{ const s=window.__l2StateData&&window.__l2StateData();
+         const g=String((s&&s.actionName)||'');
+         const L=window.__l2GL;
+         if(!L.length || L[L.length-1].g!==g) L.push({g:g,t:Math.round(performance.now()-t0)});
+    }catch(e){}
+  },16);
+  return 1;}catch(e){return 0}})()"""
+
+JS_STOP = r"""(()=>{try{ if(window.__l2GLTimer){clearInterval(window.__l2GLTimer);window.__l2GLTimer=null;}
+  return JSON.stringify(window.__l2GL||[]);}catch(e){return '[]'}})()"""
+
+
+def wait_model(pg, budget=120):
+    t0 = time.time()
+    while time.time() - t0 < budget:
+        time.sleep(0.6)
+        try:
+            if pg.ev("(()=>{try{const c=window.__l2CoreRef&&window.__l2CoreRef();"
+                     "const m=window.__l2ModelRef&&window.__l2ModelRef();"
+                     "return !!(c&&m&&window.__l2Rows&&window.__l2Rows().length);}"
+                     "catch(e){return false}})()") is True:
+                return True
+        except Exception:  # noqa: BLE001
+            pass
+    return False
+
+
+def browser_d1(pg, model):
+    """D1 显示：能打开 / 不缺件 / 不黑 / 不歪。"""
+    print('\n【D1 显示】model=%s' % model)
+    raw = pg.ev(JS_CORE)
+    try:
+        d = json.loads(raw) if isinstance(raw, str) else {}
+    except Exception:  # noqa: BLE001
+        d = {}
+    ok_open = bool(d.get('hasCore') and d.get('hasModel') and (d.get('rows') or 0) > 0)
+    rec('D1a 能打开', 'M', ok_open,
+        'core=%s model=%s rows=%s' % (d.get('hasCore'), d.get('hasModel'), d.get('rows')))
+
+    # 1b 参数数 vs moc3 声明
+    mp = G('moc3_params.json')
+    if os.path.isfile(mp):
+        moc3 = json.load(open(mp, encoding='utf-8'))
+        exp = len(moc3.get(model) or [])
+        got = d.get('nParam')
+        rec('D1b 参数数量', 'M', (exp == got) if exp else None,
+            'runtime=%s / moc3=%s' % (got, exp),
+            '' if exp else '该模型不在 moc3_params')
+    else:
+        rec('D1b 参数数量', 'M', False, 'moc3_params.json 缺失')
+
+    # 1c drawable 数（只有 84 模型有 param_drawables，但 getDrawableCount 可以直接读）
+    rec('D1c drawable 数', 'M', None,
+        'runtime=%s（moc3 声明数需从二进制读，本脚本未实现）' % d.get('nDraw'),
+        '限制：无 drawable 声明基线 ⇒ 只能记录，不能判')
+
+    # 1d 不黑：截图亮度（用 CDP captureScreenshot + 本地分析）
+    try:
+        import base64
+        shot = pg.cmd('Page.captureScreenshot', {'format': 'png'})
+        b64 = (shot or {}).get('data')
+        if b64:
+            png = base64.b64decode(b64)
+            out = os.path.join(_ROOT, '.diag', 'd1_shot_%s.png' % model)
+            open(out, 'wb').write(png)
+            rec('D1d 不黑', 'M', None,
+                '截图已存 %s ⇒ 用 shot_budget.py --text-only 分析亮度'
+                % os.path.basename(out), '本步只取证，判定交给 shot_budget')
+        else:
+            rec('D1d 不黑', 'M', False, '截图失败')
+    except Exception as e:  # noqa: BLE001
+        rec('D1d 不黑', 'M', False, '截图异常: %s' % str(e)[:60])
+
+    rec('D1e 不糊', 'H', None, '需人看截图（机器只给图）')
+    return d
+
+
+def browser_d3(pg, model, idle_secs=10.0):
+    """D3 待机：能进 / 待得住 / 不跳 / 无 error。"""
+    print('\n【D3 待机】model=%s 观察 %.0fs' % (model, idle_secs))
+    raw = pg.ev(JS_IDLE)
+    try:
+        idle = set(json.loads(raw) if isinstance(raw, str) else [])
+    except Exception:  # noqa: BLE001
+        idle = set()
+    pr = pg.ev(JS_PLAY % 'idle')
+    t0 = time.time()
+    g = None
+    while time.time() - t0 < 4.0:
+        time.sleep(0.3)
+        raw = pg.ev(JS_CORE)
+        try:
+            g = (json.loads(raw) if isinstance(raw, str) else {}).get('group')
+        except Exception:  # noqa: BLE001
+            g = None
+        if g in idle or (isinstance(g, str) and g.startswith('idle')):
+            break
+    ok_enter = isinstance(g, str) and (g in idle or g.startswith('idle'))
+    rec('D3a 能进待机', 'M', ok_enter, 'play(idle)→%r（idle 集 %d 个）' % (g, len(idle)))
+
+    # 3b 待得住
+    pg.ev(JS_ARM)
+    time.sleep(idle_secs)
+    raw = pg.ev(JS_STOP)
+    try:
+        log = json.loads(raw) if isinstance(raw, str) else []
+    except Exception:  # noqa: BLE001
+        log = []
+    groups = [x.get('g') for x in log if isinstance(x, dict)]
+    off_idle = [x for x in groups
+                if not (isinstance(x, str) and (x in idle or x.startswith('idle')))]
+    rec('D3b 待在待机', 'M', len(off_idle) <= 1,
+        '%.0fs 内 %d 次变化，越界 %d 次 %r'
+        % (idle_secs, len(groups), len(off_idle), off_idle[:3]))
+
+    # 3e console error
+    raw = pg.ev(JS_ERR)
+    try:
+        e = json.loads(raw) if isinstance(raw, str) else {}
+    except Exception:  # noqa: BLE001
+        e = {}
+    rec('D3e 无异常', 'M', (e.get('n') or 0) == 0,
+        '__l2ErrLog %d 条 %s' % (e.get('n') or 0, (e.get('keys') or [])[:3]))
+
+    rec('D3c 不跳(参数)', 'M', None,
+        '需逐帧参数快照（本脚本未实现；建议用 A3 基线快照的差分代替）')
+    rec('D3d 不闪(视觉)', 'H', None, '需连续截图 diff，人看预警')
+
+
+def browser_d4(pg, models):
+    """D4 切换：换模型/皮肤/待机不崩 + 无 404。"""
+    print('\n【D4 切换】%d 个模型' % len(models))
+    bad = []
+    for m in models:
+        url = BASE + '?ship=' + m
+        pg.cmd('Page.navigate', {'url': url})
+        t0 = time.time()
+        ok = False
+        while time.time() - t0 < 60:
+            time.sleep(0.5)
+            try:
+                if pg.ev("(()=>{try{return !!(window.GALLERY&&window.GALLERY.ships"
+                         "&&window.GALLERY.ships.length);}catch(e){return false}})()") is True:
+                    break
+            except Exception:  # noqa: BLE001
+                pass
+        ok = wait_model(pg, budget=60)
+        raw = pg.ev(JS_CORE)
+        try:
+            d = json.loads(raw) if isinstance(raw, str) else {}
+        except Exception:  # noqa: BLE001
+            d = {}
+        good = ok and d.get('hasCore') and d.get('hasModel')
+        if not good:
+            bad.append((m, 'core/model 为空或未就绪'))
+        print('    %-20s %s rows=%s' % (m, '✅' if good else '❌', d.get('rows')))
+    rec('D4a 换模型不崩', 'M', not bad,
+        '%d/%d 通过 %s' % (len(models) - len(bad), len(models), bad[:3]))
+    rec('D4d 不残留', 'M', None, '需按上一模型 listener_data 表态清单逐参数查（本脚本未实现）')
+    rec('D4e 无 404', 'M', None, '需 CDP Network 采集（本脚本未实现）')
+
+
+def browser_d5(pg, model, actions, neg_actions):
+    """D5 字幕：有语音出字 + 文本非空 + 阴性不出。"""
+    print('\n【D5 字幕】model=%s' % model)
+    # 先回待机
+    pg.ev(JS_PLAY % 'idle')
+    time.sleep(1.2)
+    hits = 0
+    for a in actions:
+        pg.ev(JS_PLAY % a)
+        time.sleep(2.2)
+        raw = pg.ev(JS_SUB)
+        try:
+            s = json.loads(raw) if isinstance(raw, str) else {}
+        except Exception:  # noqa: BLE001
+            s = {}
+        ok = bool(s.get('on')) and bool((s.get('text') or '').strip())
+        if ok:
+            hits += 1
+        print('    %-20s sub=on%-5s text=%r' % (a, s.get('on'), (s.get('text') or '')[:40]))
+        pg.ev(JS_PLAY % 'idle')
+        time.sleep(1.0)
+    rec('D5a 有语音出字幕', 'M', hits > 0,
+        '%d/%d 个动作出了非空字幕' % (hits, len(actions)),
+        '' if hits else '若全 0：可能这些动作不在 character_voice 里')
+
+    for a in neg_actions:
+        pg.ev(JS_PLAY % a)
+        time.sleep(1.6)
+        raw = pg.ev(JS_SUB)
+        try:
+            s = json.loads(raw) if isinstance(raw, str) else {}
+        except Exception:  # noqa: BLE001
+            s = {}
+        ok = not (s.get('on') and (s.get('text') or '').strip())
+        rec('D5c 阴性 %s' % a, 'M', ok,
+            'on=%s text=%r' % (s.get('on'), (s.get('text') or '')[:30]))
+        pg.ev(JS_PLAY % 'idle')
+        time.sleep(0.8)
+
+    rec('D5b 文本逐字正确', 'M', None,
+        '需已知正确文本做基准（本脚本只验非空）')
+    rec('D5d 音字同步', 'M', None, '需 Audio.duration 采集（本脚本未实现）')
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--offline', action='store_true')
+    ap.add_argument('--browser', action='store_true')
+    ap.add_argument('--all', action='store_true')
+    ap.add_argument('--model', default='ougen_8')
+    ap.add_argument('--switch-models', default='ougen_8,qiershazhi_2,yilishabai_6,yuanchou_3,ankeleiqi_4')
+    ap.add_argument('--out', default='.diag/d1_d5_report.json')
+    ap.add_argument('--max-actions', type=int, default=0, help='5a 最多测几个动作（0=全部）')
+    a = ap.parse_args()
+    if not (a.offline or a.browser or a.all):
+        a.all = True
+
+    t0 = time.time()
+    print('=' * 92)
+    print('D1–D5 验收（配套 docs/D1-D5_可执行判据.md）')
+    print('=' * 92)
+
+    if a.offline or a.all:
+        offline_d2_gap()
+        offline_d5_chain()
+
+    if a.browser or a.all:
+        import cdp_helper
+        import cdp_wait
+        os.environ.setdefault('AL_GPU', '1')
+        url = BASE + '?ship=' + a.model
+        pg = cdp_helper.open_page(url, win=(1400, 1000), tag='d1d5')
+        try:
+            ok, secs, _ = cdp_wait.wait_ready(pg.ev, url, budget=240, flag='window.GALLERY')
+            if not ok:
+                print('页面就绪失败 %.1fs' % secs)
+                return 2
+            if not wait_model(pg):
+                print('模型未就绪')
+                return 2
+            pg.detach_frames(fps=60)
+            try:
+                pg.require_frames(seconds=1.5)
+            except Exception:  # noqa: BLE001
+                pass
+
+            browser_d1(pg, a.model)
+            browser_d3(pg, a.model)
+            # ═══ S906 修：5a 原为弱判据（硬编码 3 个动作，任一通过即算过，容忍 2 个失败）═══
+            # 改成：从 character_voice.json 动态取**全部**带 l2d_action 的动作，分母写清；
+            # 全量成本过高时用 --max-actions 显式抽样，并在输出里打印分母。
+            _cv = os.path.join(_ROOT, 'inputs', 'gamecfg', 'character_voice.json')
+            _all = []
+            if os.path.isfile(_cv):
+                try:
+                    _d = json.load(open(_cv, encoding='utf-8'))
+                    _s = set()
+                    for _k, _v in _d.items():
+                        if isinstance(_v, dict) and _v.get('l2d_action'):
+                            _s.add(str(_v['l2d_action']))
+                    _all = sorted(_s)
+                except Exception:  # noqa: BLE001
+                    _all = []
+            if not _all:
+                _all = ['touch_idle1']
+            _cap = getattr(a, 'max_actions', 0) or len(_all)
+            acts = _all[:_cap]
+            print('  [5a] 有语音的动作全库 %d 个，本次测 %d 个' % (len(_all), len(acts)))
+            neg = ['touch_idle99']
+            browser_d5(pg, a.model, acts, neg)
+            models = [x.strip() for x in a.switch_models.split(',') if x.strip()]
+            browser_d4(pg, models)
+        finally:
+            try:
+                pg.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+    # 汇总
+    m = [r for r in RESULTS if r['level'] == 'M']
+    ok = [r for r in m if r['ok'] is True]
+    fail = [r for r in m if r['ok'] is False]
+    skip = [r for r in m if r['ok'] is None]
+    print('\n' + '=' * 92)
+    print('汇总（只统计 M 级）：通过 %d / 失败 %d / 未实现 %d（总 %d）'
+          % (len(ok), len(fail), len(skip), len(m)))
+    if fail:
+        print('\n❌ 失败项：')
+        for r in fail:
+            print('   %-28s %s' % (r['item'], str(r['detail'])[:80]))
+    if skip:
+        print('\n⏸ 未实现判据（如实列出，不算过）：')
+        for r in skip:
+            print('   %-28s %s' % (r['item'], str(r['detail'])[:70]))
+    print('=' * 92)
+
+    out = os.path.join(_ROOT, a.out)
+    json.dump({'ran_at': time.strftime('%Y-%m-%dT%H:%M:%S'),
+               'elapsed_s': round(time.time() - t0, 1),
+               'model': a.model, 'results': RESULTS,
+               'summary': {'M_pass': len(ok), 'M_fail': len(fail), 'M_unimpl': len(skip)}},
+              open(out, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+    print('落盘: %s' % out)
+    return 0 if not fail else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

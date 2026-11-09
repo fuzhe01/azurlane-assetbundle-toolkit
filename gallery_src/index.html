@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
+<script>window.__l2BootErr=null;window.addEventListener("error",function(e){try{window.__l2BootErr={m:e.message,f:e.filename,l:e.lineno,s:e.error&&String(e.error.stack||e.error).slice(0,600)};}catch(x){}});</script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>碧蓝航线资产浏览器 · Azur Lane Asset Browser</title>
@@ -1665,7 +1666,12 @@ function loadActionMap(){
            **读不到真源数据 ⇒ 参数敏感机制等于没实现**。 */
         const rec={ action:r.action, down:!!r.down, focus:!!r.focus,
                     type:r.type, action_list:r.action_list, trigger_rate:r.trigger_rate,
-                    ignore:r.ignore, enable:r.enable, fallback_idle:r.fallback_idle,
+                    ignore:r.ignore, enable:r.enable,
+                  /* S912：补导出 `ignore_action`（审核报告 1：缺它则点击路径无法拦）。
+                     真源 `live2ddrag.lua:48` `ignoreAction = ignore_action == 1`，
+                     `:235-238` `startDrag` 开头 `if ignoreAction and l2dIsPlaying then return`
+                     ⇒ 它是「动作播放中该区整下不响应」，点击路径也必须看它。 */
+                  ignore_action:r.ignore_action, fallback_idle:r.fallback_idle,
                     param:r.param, relation:r.relation, smooth:r.smooth, react:r.react,
                     range:r.range, parameter:r.parameter, num:r.num,
                     parameter_range:r.parameter_range };
@@ -5838,6 +5844,34 @@ async function renderLive2D(s, sk){
         _knownIdx.add(ix);
       }
     }catch(e){}
+    /* ═══ 🔴 2026-11-09 S902/S914：可选集与优先序**照真源复刻**（惰性版）═══
+       ## 真源（`live2d.lua:481-530` + `assistantinfo.lua:159-163`）
+       ```lua
+       assistantTouchParts = { "TouchSpecial", "TouchHead", "TouchBody" }   -- 只有 3 个
+       dragParts = 3 标准区（1-based: Special=1 / Head=2 / Body=3）
+                 + ship_l2d 条目的 drawAbleName（去重追加，下标 4..）
+       GetDragPart() ⇒ 命中集里 **dragParts 数组下标最大者**；未注册返回 -1 ⇒ 什么都不做
+       ```
+       ## 我们此前两处偏差
+       ```
+       ① 成员资格：把**所有** TouchDrag<数字> 都当可点，不看是否在 dragParts 里
+       ② 优先序：比的是 moc3 `drawable index`，真源比的是 dragParts **数组位置**
+          实测 186/264 模型的三标准区相对序被颠倒（审核报告 4）
+       ```
+       ## ⚠️ S913 教训：不能在 renderLive2D 里同步建表
+       ```
+       本函数执行时 KEY2ROWS_CACHE 还是空的（实测 rowsLen=0, cacheHas=false），
+       数据在 renderLive2D **之后**才到 ⇒ 同步建表只会得到 3 个标准区
+       （实测 ougen_8: dpLen=3 而真实 47 行）
+       ⇒ 改为**惰性**：在 hitAt 里按 sk.key 现算并缓存
+       ```
+       ## 判据（改完必须过）
+       ```
+       · ougen_8 的 __l2DragParts 长度 == 47（3 标准 + 44 配置行）
+       · z46_3 的 Body∩Special 重叠处 ⇒ 必须选 TouchBody（dragParts 序），
+         当前错误实现会选 TouchHead（drawable 序 Special<Body<Head）
+       ```
+    */
     const triIn=(x,y,a,b,c)=>{ const d=(b[1]-c[1])*(a[0]-c[0])+(c[0]-b[0])*(a[1]-c[1]);
       if(Math.abs(d)<1e-12) return false;
       const l=((b[1]-c[1])*(x-c[0])+(c[0]-b[0])*(y-c[1]))/d, m=((c[1]-a[1])*(x-c[0])+(a[0]-c[0])*(y-c[1]))/d;
@@ -6003,11 +6037,42 @@ async function renderLive2D(s, sk){
        再按命中结果排序；我们是**顶点几何 + 多边形内含**。
        ⇒ 命中的**集合**可能有差异（尤其边缘/遮挡），但**选取规则**已完全对齐。
        要完全等价需在 web 里复刻 `RayIntersectMesh`，那是独立工作量。 */
+    let _dpCache=null, _dpCacheKey=null;
+    const dpIndexOf=()=>{
+      try{
+        if(_dpCache && _dpCacheKey===sk.key) return _dpCache;
+        const idx={};
+        idx['touchspecial']=1; idx['touchhead']=2; idx['touchbody']=3;   // 真源顺序，1-based
+        let _rows=[];
+        try{ _rows=(KEY2ROWS_CACHE[sk.key])||[]; }catch(e){ _rows=[]; }
+        if(!_rows.length){ try{ _rows=(window.__l2Rows?window.__l2Rows():[])||[]; }catch(e){ _rows=[]; } }
+        let n=4;
+        for(const r of _rows){
+          const d=r&&r.draw;
+          if(!d) continue;
+          const k=String(d).toLowerCase();
+          if(k in idx) continue;
+          idx[k]=n++;
+        }
+        _dpCache=idx; _dpCacheKey=sk.key;
+        try{ window.__l2DragParts=Object.keys(idx); window.__l2DpRows=_rows.length; }catch(e){}
+        return idx;
+      }catch(e){ try{ window.__l2StrictDPErr=String(e); }catch(e2){} return {}; }
+    };
+
     const hitAt=(mx,my)=>{ const cands=hitAll(mx,my);
       if(!cands.length) return null;
       /* 下标最大者胜（真源 `GetDragPart`）；同下标（理论上不会有两个同名）取第一个 */
-      let best=null;
-      for(const c of cands){ if(best===null || c.idx>best.idx) best=c; }
+      /* S914：优先序 = 真源 dragParts 下标；**未注册的区不参与竞选**
+         （真源 GetDragPart 对不在 dragParts 里的 drawable 返回 -1 ⇒ 什么都不做）
+         ⇒ 这一步同时修掉「626 个无条目的 TouchDrag* 抢走真区命中」 */
+      const _dp=dpIndexOf();
+      let bestP=-1, best=null;
+      for(const c of cands){
+        const p=_dp[String(c.name).toLowerCase()];
+        if(p===undefined) continue;          // 未注册 ⇒ 不参与
+        if(p>bestP){ bestP=p; best=c; }
+      }
       return best ? best.name : null; };
     /* 探针专用：把**产品自己的**判定结果暴露出去（不是另写一份几何）。
        __L2_HITALL = 含点候选集合（A3 的断言基准：实播必须落在集合里）；
@@ -7801,7 +7866,39 @@ async function renderLive2D(s, sk){
       }catch(e){ return false; }
     };
     const fireTrigger=(am, name, isDrag)=>{
-      const t=am.type;
+
+   /* ═══ 🔴 2026-11-09 S912：`ignore_action` 也拦**点击→播动作**（此前只拦 drag）═══
+      ## 真源（`live2ddrag.lua:48` / `:235-238`）
+      ```lua
+      slot0.ignoreAction = slot1.ignore_action == 1
+      slot0.startDrag = function(slot0, slot1)
+          if slot0.ignoreAction and slot0.l2dIsPlaying then return end   -- ★ 整下不响应
+      ```
+      `startDrag` 的唯一调用点是 `live2d.lua:585-604 onPointDown`
+      ⇒ **被拦掉的那一下，连"点击播动作"都不发生**，不只是"拖不动参数"
+      ## 我们的缺陷（审核报告 1/2/3）
+      ```
+      旧：blockedNow=(r.ignore_action===1)&&_inActionNow 只在 dragDown 分支（:11751）
+      点击分支（onDown）完全不看 ⇒ 动作播放中点该区照样插播、打断当前动作
+      ```
+      ## 判据
+      ```
+      !isDrag 且 am.ignore_action===1 且当前在播非待机动作 ⇒ return false（不播）
+      阴性：无障碍时行为不变（isEmpty 的 ignore_action 视为 0）
+      ```
+   */
+   if(!isDrag){
+     try{
+       if(am && am.ignore_action===1){
+         const _cg=String((mm.state&&mm.state.currentGroup)||'');
+         const _inAct=!!_cg && !idleSet.has(_cg);
+         if(_inAct){
+           try{ window.__l2GateDbg={name:name, blocked:'ignore_action', cg:_cg}; }catch(e){}
+           return false;
+         }
+       }
+     }catch(e){}
+   }      const t=am.type;
       /* ★ 2026-11-05：**数组型 `action` 归一化**（真源 `live2ddrag.lua:551-557` fillterAction）。
          ## 为什么放在最前面（而不是只改 `play()`）
          本函数内部有 **10+ 处**用到 `am.action`，而且不只是 `play(am.action)`：

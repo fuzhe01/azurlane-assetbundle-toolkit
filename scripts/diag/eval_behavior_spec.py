@@ -439,16 +439,47 @@ def run_action(ob, sp, idle_set):
         log = _d.get('log') or log
     except Exception:  # noqa: BLE001
         pass
-    seen = [g for g in log if g in exp]
+    # ═══ 🔴 2026-11-09 S911 修：recorder 判据漏了「排除基线」⇒ 151 条假绿 ═══
+    # ## 缺陷（本轮全库 2410 跑出来的实证，B-ACTION-058）
+    # ```
+    # 旧实现：seen = [g for g in log if g in exp]; got = bool(seen)
+    # 而 spec 里 **151 条** 的 currentGroup_in 就是 ['idle']
+    # 点击前状态本来就是 idle ⇒ recorder 日志第一条即 'idle' ⇒ 必然命中
+    # 实跑输出：B-ACTION-058 PASS  recorder 命中：日志 ['idle'] 里出现期望组 'idle'
+    # ⇒ 期望值 == 基线 ⇒ 这条没有任何区分力，应判 CONFOUNDED，不是 PASS
+    # ```
+    # ## 修法（两条，缺一不可）
+    # ```
+    # ① 排除基线：跳过日志首条（它就是点击前状态）
+    # ② 若 exp 与 baseline 等价（exp 全是 baseline 或全是 idle* 且 baseline 也是 idle*）
+    #    ⇒ 直接判 CONFOUNDED（无区分力），不再看日志
+    # ```
+    _log = list(log)
+    if _log and baseline and _log[0] == baseline:
+        _log = _log[1:]
+    _exp_set = set(str(x) for x in exp)
+    _base = str(baseline or '')
+    _exp_is_base = bool(_exp_set) and all(
+        (x == _base) or (x.startswith('idle') and _base.startswith('idle')) for x in _exp_set)
+    _base_note = ''
+    if _exp_is_base:
+        v, dec = 'CONFOUNDED', False
+        why = ('期望组 %r 与基线 %r 等价 ⇒ 点击前就成立，无区分力'
+               '（旧实现会把它记成 PASS，是假绿）' % (sorted(_exp_set), _base))
+        return dict(verdict=v, why=why, decisive=dec,
+                    observed={'baseline': baseline, 'after': ob.group(),
+                              'fire': fr, 'log': _log[:10],
+                              'note': 'exp==baseline'})
+    seen = [g for g in _log if g in exp]
     got = bool(seen)
-    # `after` 取「命中过的第一个期望组」；没命中则取末态（供 why 用）
+    # `after` 取「排除基线后命中过的第一个期望组」；没命中则取末态（供 why 用）
     after = seen[0] if seen else ob.group()
     v, why, dec = verdict_group(exp, baseline, after)
     if got and v != 'PASS':
-        # 日志命中但 verdict_group 判了别的 ⇒ 以日志为准（瞬时值不可靠）
+        # 日志命中（已排除基线）但 verdict_group 判了别的 ⇒ 以日志为准
         v, dec = 'PASS', True
-        why = ('recorder 命中：日志 %r 里出现期望组 %r（末态 %r）'
-               % (log[:6], seen[0], ob.group()))
+        why = ('recorder 命中（已排除基线）：日志 %r 里出现期望组 %r（末态 %r）'
+               % (_log[:6], seen[0], ob.group()))
     obs = {'baseline': baseline, 'after': after, 'fire': fr}
     if v == 'FAIL':
         # 失败时把「为什么没播」的证据一起带出来：门控 / 冷却 / 动作表里有没有这条

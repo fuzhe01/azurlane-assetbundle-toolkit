@@ -73,20 +73,54 @@ def main():
     skin = load(os.path.join(AZ, "ship_skin_template.json")) or {}
     truth = load(TRUTH) or {}
 
-    def paint(sid):
-        return (skin.get(str(sid)) or {}).get("painting") or ""
-
-    # 建「模型 → draw_able_name(小写) → 条目」索引（可能一个区多条：取信息最全的）
+    # ═══════════════════════════════════════════════════════════════════
+    # 🔴 2026-11-09 S909：成员集改读**产品口径**（`ship_l2d_map.json`）
+    #
+    # ## 缺陷（审核报告 10）
+    # ```
+    # 旧实现：m = paint(row.ship_skin_id)            ← 反查「行 → 皮肤」
+    # 而真源（live2d.lua:108 / :496-527）是「皮肤 → 行」：
+    #     skin.ship_l2d_id（有序列表）→ pg.ship_l2d[id]
+    # build_ship_l2d_map.py 已按权威方向产出 ship_l2d_map.json（S907 修）
+    # 但本分类器还在自己反查 ⇒ **两条链两个口径**
+    # ⇒ 实测：分类器报 no-entry 1649，产品口径只有 1487（虚高 162 区）
+    # ```
+    # ## 新实现
+    # ```
+    # 成员集 = ship_l2d_map.json 的 (model, row.id)；raw 字段仍从 ship_l2d.json 取
+    # 一条链只能有一个 owner：归属由 build_ship_l2d_map 决定，这里不再自己算
+    # ```
+    _MAP = os.path.join(ROOT, 'Output', 'gallery_v2', 'ship_l2d_map.json')
+    _mp = load(_MAP) or {}
     by_model = defaultdict(lambda: defaultdict(list))
-    for k, v in l2d.items():
-        if not isinstance(v, dict):
-            continue
-        m = paint(v.get("ship_skin_id"))
-        d = (v.get("draw_able_name") or "").strip().lower()
-        if not m or not d:
-            continue
-        v["_key"] = k
-        by_model[m][d].append(v)
+    _from_map = 0
+    for _model, _rows in _mp.items():
+        for _r in (_rows or []):
+            if not isinstance(_r, dict):
+                continue
+            _rid = _r.get('id')
+            _raw = l2d.get(str(_rid))
+            if not isinstance(_raw, dict):
+                _raw = dict(_r)
+                _raw['_from_map'] = True
+                _from_map += 1
+            _d = (_r.get('draw') or _raw.get('draw_able_name') or '').strip().lower()
+            if not _d:
+                continue
+            _raw['_key'] = str(_rid) if _rid is not None else ''
+            by_model[_model][_d].append(_raw)
+    if not by_model:                     # 兜底：map 不存在时退回旧反查
+        def paint(sid):  # noqa: F811
+            return (skin.get(str(sid)) or {}).get("painting") or ""
+        for k, v in l2d.items():
+            if not isinstance(v, dict):
+                continue
+            m = paint(v.get("ship_skin_id"))
+            d = (v.get("draw_able_name") or "").strip().lower()
+            if not m or not d:
+                continue
+            v["_key"] = k
+            by_model[m][d].append(v)
 
     # 模型动作组清单（用于校验 action 名真实性）
     def groups_of(model):
@@ -152,8 +186,26 @@ def main():
                 for a in act_list:
                     if isinstance(a, str) and a not in grps and grps:
                         rec["warnings"].append(f"动作组 {a} 不存在于该模型")
-                if e.get("ignore_action") == 1:
-                    rec["warnings"].append("本身 ignore_action=1 却配了 action（真源矛盾）")
+# ═══ 🔴 2026-11-09 S901 修：这条判据错了，不是矛盾 ═══
+# 此前判法（错，已废）：
+#     if e.get("ignore_action") == 1:
+#         warnings.append("本身 ignore_action=1 却配了 action（真源矛盾）")
+#     ⇒ 报了 1524~1559 条"矛盾"，占 action 型 97%
+# 为什么错（真源原文 live2ddrag.lua）：
+#     :48    slot0.ignoreAction = slot1.ignore_action == 1
+#     :235   slot0.startDrag = function(slot0, slot1)
+#     :236       if slot0.ignoreAction and slot0.l2dIsPlaying then
+#     :237           return
+#     :238       end
+#   ⇒ ignore_action=1 的语义是「**动作播放中**，该 drag 不响应按下」
+#     它在 startDrag 里，不是"该不该播"的决策点
+#   ⇒ ignore_action=1 + action=xxx 完全正常：
+#     空闲时点它播 xxx；动作播放中再点它不响应（避免打断）
+# 数据印证（scripts/diag/c1_semantics_check.py）：
+#     ignore_action=1 共 2318 条，其中 1735 条有 action（74.8%）
+#     若真是矛盾 ⇒ 近四分之三的数据都是坏的 ⇒ 不可能
+# ⇒ 正确判法：两者共存是**正常**，不放进 warnings
+#   （否则 warnings 池被假警报淹没，真缺口看不见）
             elif isinstance(rel, (dict, list)) and rel:
                 rec.update(kind="relation", evidence="relation_parameter")
                 if prm:
