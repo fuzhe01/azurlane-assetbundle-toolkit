@@ -7739,6 +7739,8 @@ async function renderLive2D(s, sk){
                   focus:!!r.focus, down:!!r.down,
                   action_list:r.action_list||null,
                   ignore:r.ignore, enable:r.enable,
+                  /* 🔴 2026-11-09 S915：**这个出口才是 onUp 真正拿到的对象**。S912 把 ignore_action 补进了 ACTION_MAP 的 rec(:1670)，但 onUp 优先走 __l2ActionFor(:12584)，它构造的是这个对象 ⇒ am.ignore_action 恒 undefined ⇒ 点击门永不生效。判据：__l2ActionFor("TouchIdle1").ignore_action 必须能读到 0/1。 */
+                  ignore_action:r.ignore_action,
                   trigger_rate:r.trigger_rate, fallback_idle:r.fallback_idle};
         }catch(e){ return {__err:String(e).slice(0,80)}; }
       };

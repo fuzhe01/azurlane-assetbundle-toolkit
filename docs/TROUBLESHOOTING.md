@@ -12231,4 +12231,79 @@ scripts/diag/check_inputs.py 新增反向判据
    全部是我们自己的问题（审核报告 7 分解：1558 + 91 = 1649）
 ❌ 不是社区仓库能补：AzurLaneData 的 CN 数据是 azdata 的**严格子集**（少 157 行），
    且线上 HEAD 与本机相同（4cca5c2），没有新版本可拉
+```## S915. `ignore_action` 点击门「装好了没接线」（同一类错第 4 次复发）
+
+### 缺陷
+```
+S912 把 ignore_action 补进了 ACTION_MAP 的 rec（index.html:1670）
+但 onUp 优先走 __l2ActionFor（:12584），它构造的是 **:7737 那个对象**
+⇒ am.ignore_action 恒 undefined ⇒ am.ignore_action===1 恒 false
+⇒ 点击门一行没跑过；2f 的 PASS/FAIL 全是噪声
+```
+
+**这是「出口字段没带」的历史教训第 4 次复发**（前 3 次都是导出/出口没透出字段）。
+
+### 修法
+```
+index.html:7743 加一行 `ignore_action:r.ignore_action,`
+```
+**判据（已实测）**：`__l2ActionFor('TouchIdle1')` → `{ignore_action:1, action:'touch_idle1', type:2}`
+（修前该字段不存在）
+
+### 教训（可复用）
+```
+「改了 A 处的对象」≠「B 处拿到的对象也改了」。
+本项目同一个函数有两个出口：
+  · ACTION_MAP 的 rec（内部数据层）
+  · __l2ActionFor 的返回对象（外部消费层）
+改数据层不会自动影响消费层 —— **必须顺着调用链找到真正的消费者**。
+判据：改完立刻在页面里读那个字段（`__l2ActionFor(x).字段`），
+      能读到值才算接线，读不到就是没接。
+```
+
+---
+
+## S916. 三个数据事实澄清（避免下轮重走）
+
+### ① 「大小写不匹配」假设不成立
+```
+实测：Output/Live2D 264 个目录**全部小写**（non-lower = []）
+      hitarea_class 键集合 == Live2D 目录集合，264/264 完全相等
+      Z46_3 / Z46_4 / Dunkeerke_2 / Aimierbeierding_2 在三个集合里都不存在
+⇒ 没有任何大小写不匹配；改 map 键 lower() 或加别名都是**错方向**
+```
+
+### ② `z46_3` 的 dp=3 是**正确行为**，不是 bug
+```
+z46_3 不在 ship_l2d_map.json 里（map 只有 146 键）
+因为 join 是 skin.painting → ship_l2d_id → pg.ship_l2d[id]
+而皮肤表 2887 行里 painting 含 z46 的只有 z46_6 / z46_7，**没有 z46_2/3/4**
+且这两行的 ship_l2d_id 为空
+⇒ z46_3 是**孤儿资产**：目录有、皮肤表无对应 painting ⇒ 真源 join 不到配置行
+⇒ 游戏里它本来就只走标准三区 ⇒ dp=3/dpRows=0 正确
+```
+
+### ③ 覆盖率的分母不是 264
+```
+map 146 / 目录 264 / hitarea_class 264
+差异拆解：
+  · 127 个"目录有 / map 无"：96 个是皮肤行 ship_l2d_id 为空（真源本就无定制配置，正常）
+                             31 个是皮肤表无该 painting（孤儿资产）
+  · 9 个 ghost 键"map 有 / 目录无"：
+      anninvwang_3 baerdimo_h chuyue_3 fulici_3 hailunna_5
+      lafeiii_4 naximofu_3 naximofu_4 qisheng_3
+      ⇒ skin.painting 指向本地未导出的资产
+  · painting ∩ 目录 = 229，其中 137 个入口有条目（与 spec built_models 137 一致）
+⇒ 报覆盖率必须写「137/229（有皮肤行的模型）」，**不能写 146/264**
+⇒ 若拿 map 键当模型清单，会去导航不存在的模型（9 个 ghost）
+```
+
+### ④ 26 个 `_hx` 画法变体全部无 map 条目
+```
+其中只有 7 个的基础名在 map 里（aijier_3_hx 等 19 个连基础名都没有）
+技能 §9.3：画法变体不是另一张皮肤，应直接继承本皮肤
+⇒ 前端零继承逻辑（grep `_hx` in index.html = 1 处，是 prefab 注释）
+⇒ 那 7 个 `_hx` 本该继承基础皮肤的交互配置，目前是**静默空配置**
+⇒ 修法：在 build_ship_l2d_map.py 里对 key.endswith('_hx') 复制基础名条目，
+   不要让前端猜
 ```
