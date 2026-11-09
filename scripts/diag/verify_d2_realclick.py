@@ -281,7 +281,7 @@ def check_order(pg, x, y, dp_index, cls_of, after_group='', cands=None):
            % (cands, best, best_i, exp, after_group, '一致' if ok else '不一致')
 
 
-def classify_one(pg, area_name, kind, action, param, idle_secs=2.2):
+def classify_one(pg, area_name, kind, action, param, idle_secs=2.2, cnt=None):
     """点一次，返回 (verdict, detail)。"""
     # ═══ 🔴 2026-11-09 S949：回 idle 加**短路** + 检返回值（审核 4-5b）═══
     # 缺陷：
@@ -290,7 +290,15 @@ def classify_one(pg, area_name, kind, action, param, idle_secs=2.2):
     #  ③ startswith('idle') 不覆盖 main/home 两种待机组名
     # 修：先读当前组，已在待机就跳过；play 返回非 true 记 IDLE_RESET_FAILED
     _cur_g = jload(pg.ev(JS_STATE), {}).get('group', '')
-    _is_idle = (not _cur_g) or str(_cur_g).startswith('idle') or str(_cur_g) in ('main', 'home')
+    # S956：空组**不短路**（空有两种来源：真静止 / 动作管理器还没状态；
+    #       后者跳过回 idle 会把残留动作的参数当基线 —— S938 刚修的那个坑的入口）
+    _is_idle = bool(_cur_g) and (
+        str(_cur_g).startswith('idle') or str(_cur_g) in ('main', 'home'))
+    if not _cur_g:
+        try:
+            cnt['IDLE_STATE_UNKNOWN'] = cnt.get('IDLE_STATE_UNKNOWN', 0) + 1
+        except Exception:  # noqa: BLE001
+            pass
     _idle_fail = None
     if not _is_idle:
         try:
@@ -303,14 +311,20 @@ def classify_one(pg, area_name, kind, action, param, idle_secs=2.2):
                 _g = jload(pg.ev(JS_STATE), {}).get('group', '')
                 if (not _g) or str(_g).startswith('idle') or str(_g) in ('main', 'home'):
                     break
+            else:
+                _idle_fail = 'POLL_TIMEOUT'   # S956：超时必须记失败，不许静默通过
         except Exception as _e:  # noqa: BLE001
             _idle_fail = str(_e)[:60]
-    if _idle_fail:
-        # 单列一档，不许假装回好了
+    # ═══ 🔴 2026-11-09 S956：`cnt` 在 classify_one 里**根本不存在**（审核 5-4）═══
+    # classify_one 是模块级函数，`cnt = Counter()` 是 main() 的局部变量
+    # ⇒ cnt[...] 必然 NameError ⇒ 被 `except: pass` 吞掉
+    # ⇒ IDLE_RESET_FAILED **永远不会出现在任何产物里**（第 9 次同型静默失败）
+    # 修：由调用方传入 cnt；没传就降级为 detail 前缀，绝不静默
+    if _idle_fail and cnt is not None:
         try:
             cnt['IDLE_RESET_FAILED'] += 1
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as _ce:  # noqa: BLE001
+            print('⚠️ IDLE_RESET_FAILED 计数失败: %s' % str(_ce)[:60])
     before = jload(pg.ev(JS_STATE), {}).get('group', '')
     # ═══ 🔴 2026-11-09 S938：基线必须在**点击之前**读 ═══
     # 缺陷（审核 4-14）：原来在点击后 sleep 2.2s 才读 before_pins，
@@ -326,8 +340,19 @@ def classify_one(pg, area_name, kind, action, param, idle_secs=2.2):
     time.sleep(idle_secs)
     log = jload(pg.ev(JS_STOP), [])
     after = jload(pg.ev(JS_STATE), {}).get('group', '')
-    seq = [g for g in log if g]
-    changed = after != before or bool(seq)
+    # ═══ 🔴 2026-11-09 S955：2e 判据曾**结构上恒 FAIL**（审核 5-5）═══
+    # 缺陷：JS_ARM 在点击**之前**就把当前组（回 idle 后的 'idle'）记进 log
+    #   ⇒ seq 至少含 ['idle'] ⇒ bool(seq) 恒 True ⇒ changed 恒 True
+    #   ⇒ no-entry 恒 FAIL。而 before/after 都是 'idle'，产品完全正确
+    #   ⇒ 全量一跑，205 个 no-entry 区**全部假红**，还会驱动去改正确的产品代码
+    # 修法：只认「与 before 不同、且不是待机组」的新组
+    def _idle_like(g):
+        s = str(g or '')
+        return (not s) or s.startswith('idle') or s in ('main', 'home')
+    _seq_all = [g for g in log if g]
+    _new = [g for g in _seq_all if g != before and not _idle_like(g)]
+    changed = bool(_new) or (after != before and not _idle_like(after))
+    seq = _seq_all
 
     if kind == 'no-entry':
         ok = not changed
@@ -382,7 +407,24 @@ def gate_test(pg, areas, idle_set):
     # ① idle_set 形参**函数体从未引用**（死参数）⇒ 现在真正用它区分待机
     # ② before 在 play 后**立即读**，未轮询到 group==playing ⇒ 门即使死也会随机 PASS/FAIL
     # ③ play 返回 true 只代表"没抛异常"（startMotion 不 await）⇒ 必须轮询组名确认
-    tgt = cands[0]
+    # ═══ 🔴 2026-11-09 S954：剔除「action == 正在播的组」的区（审核 5-3 ①）═══
+    # 缺陷：gate_test 取 cands[0]，若它的 action 恰好等于 playing 组名，
+    #   门即使完全失效、点击重播同组 ⇒ currentGroup 不变 ⇒ after==before ⇒ **恒 PASS**
+    #   实测 aijier_3：被点区 TouchIdle 的 action='touch_idle' == playing='touch_idle'
+    #   ⇒ 那个 GATE_PASS 零区分力，反而掩盖了"门没接"的真缺陷
+    _c2 = [a for a in cands if str(a.get('action') or '') != str(playing)]
+    if not _c2:
+        _bad = set(str(a.get('action') or '') for a in cands)
+        for a in areas:
+            _ac = str(a.get('action') or '')
+            if a.get('kind') == 'action' and _ac and _ac not in _bad:
+                if pg.ev(JS_PLAY % _ac) is True:
+                    playing = _ac
+                    _c2 = [x for x in cands if str(x.get('action') or '') != _ac]
+                    break
+        if not _c2:
+            return None, '找不到与 playing 组名相异的 ignore_action 区 ⇒ 2f 不可判'
+    tgt = _c2[0]
     so = jload(pg.ev(JS_SCREENOF % tgt['name']), {})
     if not so or so.get('cx') is None:
         return 'UNREACHABLE', '%s 不可达' % tgt['name']
@@ -392,7 +434,8 @@ def gate_test(pg, areas, idle_set):
     while time.time() - _t0 < 3.0:
         time.sleep(0.25)
         _g = jload(pg.ev(JS_STATE), {}).get('group', '')
-        if _g and (_g not in idle_set) and not str(_g).startswith('idle'):
+        # S958：必须真的等到 == playing，否则残留组会被当成播放态
+        if str(_g) == str(playing):
             _ok_playing = True
             break
     if not _ok_playing:
@@ -403,11 +446,58 @@ def gate_test(pg, areas, idle_set):
     time.sleep(1.2)
     log = jload(pg.ev(JS_STOP), [])
     after = jload(pg.ev(JS_STATE), {}).get('group', '')
-    # 真源：被拦 ⇒ 组不许变（仍停在 playing）
-    ok = after == before
+    # ═══ S954：ok 必须同时满足两条（审核 5-3 ① 第 3 步）═══
+    #   ① 组名不变  ② seq 里**不出现该区自己的 action**
+    #   （否则"点了重播同组"会被误判成"被拦"）
+    _seq = [g for g in log if g]
+    _own = str(tgt.get('action') or '')
+    _own_seen = bool(_own) and _own in _seq
+    if after == before and _own_seen:
+        # S958：NO_EFFECT 是「门未拦」的证据 = **真缺陷**
+        #   旧版它既不是 PASS 也不是 FAIL ⇒ 逃过 `return 0 if not FAIL else 1` 的闸门
+        #   ⇒ 换 FAIL（与 FAIL 同级，rc 非零）
+        return 'FAIL', \
+               ('播放中(%r) 点 %s（action=%r）⇒ 组名未变，但 seq 出现它自己的 action'
+                ' ⇒ 点击生效、门**未拦**（真缺陷；旧标签 NO_EFFECT 会逃过闸门）'
+                % (playing, tgt['name'], _own))
+    ok = (after == before) and not _own_seen
     return ('PASS' if ok else 'FAIL'), \
-           ('播放中(%r) 点 ignore_action=1 的 %s ⇒ 应整下不响应；实得 before=%r after=%r seq=%r'
-            % (playing, tgt['name'], before, after, [g for g in log if g][:4]))
+           ('播放中(%r) 点 ignore_action=1 的 %s（action=%r）⇒ 应整下不响应；'
+            '实得 before=%r after=%r 自己的action在seq=%s seq=%r'
+            % (playing, tgt['name'], _own, before, after, _own_seen, _seq[:4]))
+
+
+def gate_positive_control(pg, areas, playing):
+    """2f 的**阳性对照**（审核 5-3 ① 第 2 步）。
+
+    播 A 后，点一个 ignore_action != 1 且 action == B (B != A) 的区 ⇒ 组必须变成 B。
+    这一步证明「点击派发 / 坐标 / 几何」通路是通的；
+    否则 2f 的 PASS 只说明"点了没反应"，不能证明"被 ignore_action 拦住"。
+    """
+    cand = None
+    for a in areas:
+        ac = str(a.get('action') or '')
+        if (a.get('kind') == 'action' and ac and ac != str(playing)
+                and a.get('ignore_action') != 1):
+            cand = a
+            break
+    if not cand:
+        return None, '无「ignore_action≠1 且 action≠playing」的区 ⇒ 阳性对照不可建'
+    so = jload(pg.ev(JS_SCREENOF % cand['name']), {})
+    if not so or so.get('cx') is None:
+        return None, '%s 不可达' % cand['name']
+    before = jload(pg.ev(JS_STATE), {}).get('group', '')
+    want = str(cand.get('action'))
+    # S958：若点击前恰好停在 want（上一次动作残留），`after == want` 恒真 ⇒ 无区分力
+    if str(before) == want:
+        return None, '前置失败：点击前已停在 want=%r（残留），阳性对照不可判' % want
+    real_click(pg, so['cx'], so['cy'])
+    time.sleep(1.6)
+    after = jload(pg.ev(JS_STATE), {}).get('group', '')
+    ok = (after == want)
+    return ('PASS' if ok else 'FAIL'), (
+        '阳性对照：播 %r 时点 %s（ignore_action≠1, action=%r）⇒ 组应变 %r；'
+        '实得 before=%r after=%r' % (playing, cand['name'], want, want, before, after))
 
 
 def main():
@@ -512,7 +602,7 @@ def main():
             from collections import Counter
             cnt = Counter()
             for i, ar in enumerate(todo, 1):
-                v, d = classify_one(pg, ar['name'], ar['kind'], ar['action'], ar['param'])
+                v, d = classify_one(pg, ar['name'], ar['kind'], ar['action'], ar['param'], cnt=cnt)
                 cnt[v] += 1
                 # ═══ 🔴 2026-11-09 S945：2g 三修（审核 5-1 指出 DoD 6.5 对 2g 完全没达成）═══
                 # ① 取样点：SCREENOF 刻意选"离边缘最远"的无竞争点 ⇒ 必然 SINGLE
@@ -591,6 +681,35 @@ def main():
                     "(()=>{try{return JSON.stringify(window.__l2IdleSet?window.__l2IdleSet():[]);}"
                     "catch(e){return '[]'}})()"), [])
                 gv, gd = gate_test(pg, areas, set(idle))
+                # ═══ 🔴 2026-11-09 S958：阳性对照**必须真的被调用**（审核 5-7 第 10 次同型）═══
+                # 缺陷：gate_positive_control 定义了但零调用点
+                #   ⇒ gate_test 的 PASS 仍只证明"点了没反应"，不证明"通路通、是门拦住"
+                try:
+                    import re as _re
+                    _m = _re.search(r"播放中\('([^']+)'\)", str(gd or ''))
+                    _pl = _m.group(1) if _m else ''
+                    _pv, _pd = gate_positive_control(pg, areas, _pl)
+                    if _pv == 'PASS':
+                        cnt['GATE_CTRL_PASS'] += 1
+                        rows.append({'model': model, 'area': '(gate-ctrl)',
+                                     'kind': 'ignore_action',
+                                     'verdict': 'GATE_CTRL_PASS', 'detail': _pd})
+                        print('   ✅ [2f 阳性] %s' % _pd[:110])
+                    elif _pv == 'FAIL':
+                        cnt['GATE_CTRL_FAIL'] += 1
+                        rows.append({'model': model, 'area': '(gate-ctrl)',
+                                     'kind': 'ignore_action',
+                                     'verdict': 'GATE_CTRL_FAIL', 'detail': _pd})
+                        print('   ❌ [2f 阳性] %s' % _pd[:110])
+                    else:
+                        cnt['GATE_CTRL_UNMEASURABLE'] += 1
+                        print('   ⊘ [2f 阳性] %s' % (_pd or '')[:110])
+                    # 关键：gate 给 PASS 但阳性对照没 PASS ⇒ gate 的 PASS 无效
+                    if gv == 'PASS' and _pv != 'PASS':
+                        gv = 'GATE_UNVERIFIED'
+                        gd = '门判 PASS 但阳性对照不是 PASS ⇒ 该 PASS 无效（可能只是"点了没反应"）'
+                except Exception as _pe:  # noqa: BLE001
+                    print('   ⚠️ [2f 阳性] 异常: %s' % str(_pe)[:80])
                 if gv:
                     cnt['GATE_' + gv] += 1
                     rows.append({'model': model, 'area': '(gate)', 'kind': 'ignore_action',
@@ -626,10 +745,25 @@ def main():
         if has_pass and has_unreach:
             _conflicts.append((k, vs))
     if _conflicts:
+        # ═══ 🔴 2026-11-09 S959：断言必须**真的拦**（审核 5-8）═══
+        # 旧版只 print ⇒ 产物照样落盘，带着自相矛盾的证据进文档
         print('\n✗ 互斥判定冲突 %d 组（同一区同时 PASS 与 UNREACHABLE）⇒ 标签逻辑有错：'
               % len(_conflicts))
         for k, vs in _conflicts[:5]:
             print('   %r %r' % (k, vs))
+        print('  根因：2g 的取样器内部**又调了一次 SCREENOF**，与 2b 之间隔着'
+              ' 回idle + 点击 + sleep ⇒ 模型已呼吸位移 ⇒ 一帧可达一帧不可达')
+        print('  ⇒ 本次产物**不可信**，退出码非零')
+        _out_bad = os.path.join(_ROOT, a.out)
+        try:
+            json.dump({'ran_at': time.strftime('%Y-%m-%dT%H:%M:%S'),
+                       'ABORTED': 'MUTEX_CONFLICT', 'conflicts': _conflicts[:20],
+                       'rows': rows, 'summary': {'MUTEX_CONFLICT': len(_conflicts)}},
+                      open(_out_bad, 'w', encoding='utf-8'),
+                      ensure_ascii=False, indent=1)
+        except Exception:  # noqa: BLE001
+            pass
+        return 3
 
     # ② 分区判定（2b/2e 的 verdict，取最严：FAIL > UNREACHABLE_* > PRECONDITION > PASS）
     _order = {'FAIL': 0, 'UNREACHABLE_GEOM': 1, 'UNREACHABLE_POOL': 1,

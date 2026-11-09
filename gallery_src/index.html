@@ -4909,7 +4909,38 @@ async function renderLive2D(s, sk){
        ⚠️ 不能改成「currentGroup 前后相等」：探针会先 stopAllMotions() 把 currentGroup 清成 null，
        库随后自己恢复待机 ⇒ 恒出现 null→idle，那是库的正常行为，不是热区播了动作（假红）。 */
     try{ window.__l2IdleSet=()=>{ const a=[]; idleSet.forEach(g=>a.push(g)); return a; }; }catch(e){}
-    /* 当前舞台上的**活模型**（只读出口，2026-10-28）。
+
+
+    /* ═══ 🔴 2026-11-09 S952：`l2dIsPlaying` 的专用判定（别再借 idleSet）═══
+       ## 真源（live2d.lua:222-235）
+       ```lua
+       if slot1 == "idle" then slot0:live2dActionChange(false)   -- 只认**字面** "idle"
+       else ... slot0:live2dActionChange(true) end
+       ```
+       ⇒ `l2dIsPlaying` = "正在播**非字面 idle** 的组"
+       待机变体是 Animator integer（`SetInteger("idle", slot1)`），**不是不同组名**
+       ## 我们有 10 个模型不等价
+       ```
+       idleSet 来自 ANIM_STATE[key].loops ∪ idleGroup（:2544）
+       实测 loops 里含 touch_* 的模型 10 个：aierdeliqi_4 / aimierbeierding_2 / beierfasite_2 …
+         例 aierdeliqi_4 loops = ['touch_body','touch_head','touch_special']
+       ⇒ 播 touch_head 时 idleSet.has('touch_head') = true
+         ⇒ 产品判"没在播"（ignore_action 门不拦 / clickArmed 不 arm）
+         而真源判"在播"（门该拦）
+       ```
+       ## 判据
+       ```
+       非空 && 不是 /^idle\d*$/i && 不是 main/home  ⇒ 在播动作
+       验收：aierdeliqi_4 播 touch_head 时，本函数必须返回 true（旧实现返回 false）
+       ```
+    */
+    const isPlayingNonIdle=(g)=>{
+      if(!g) return false;
+      const s=String(g);
+      if(s==='main' || s==='home') return false;
+      return !/^idle\d*$/i.test(s);
+    };
+    try{ window.__l2IsPlayingNonIdle=isPlayingNonIdle; }catch(e){}    /* 当前舞台上的**活模型**（只读出口，2026-10-28）。
        为什么必须由页面给：`l2State` 是模块级 `let`，**不在 window 上**，探针写
        `window.l2State.app...` 恒为 undefined；于是它们退到「自己 addChild 时抓下来存着」的
        兜底变量，而那个变量在换肤/重建模型后指向已销毁对象（读到 undefined 或恒 NO_MODEL）。
@@ -5087,7 +5118,7 @@ async function renderLive2D(s, sk){
              写入内容与 stateApply **完全相同**（同一优先级裁决），所以不会再打架。 */
           const cg1=m2.internalModel.motionManager&&m2.internalModel.motionManager.state
                     &&m2.internalModel.motionManager.state.currentGroup;
-          const inAction=cg1&&!idleSet.has(cg1);
+          const inAction=cg1&&isPlayingNonIdle(cg1);
           const as=(window.__actionStatePinsByModel||{})[sk.key];
           if(as && !inAction){
             /* ═══ 🔴 2026-11-06 修用户报的第 2 条（B 面：心形永久留下）═══
@@ -7997,7 +8028,7 @@ async function renderLive2D(s, sk){
         const cg=(mm&&mm.state&&mm.state.currentGroup)||'';
         /* 与 `_playingNow` 完全同源：非待机组即算在播。
            ⚠️ 不用 `queueManager.groupsAppended` —— 实测它在播 touch_drag1 期间为 false。 */
-        return !!(cg && !idleSet.has(cg));
+        return !!(cg && isPlayingNonIdle(cg));
       }catch(e){ return false; }
     };
     const GetTouchPart=()=>{
@@ -8059,7 +8090,7 @@ async function renderLive2D(s, sk){
      try{
        if(am && am.ignore_action===1){
          const _cg=String((mm.state&&mm.state.currentGroup)||'');
-         const _inAct=!!_cg && !idleSet.has(_cg);
+         const _inAct=!!_cg && isPlayingNonIdle(_cg);
          if(_inAct){
            try{ window.__l2GateDbg={name:name, blocked:'ignore_action', cg:_cg}; }catch(e){}
            return false;
@@ -9922,7 +9953,7 @@ async function renderLive2D(s, sk){
         }
       }catch(e){ try{ window.__l2InitOverrideErr=String(e).slice(0,140); }catch(e2){} }
       const cg0=mm.state&&mm.state.currentGroup;
-      const inAction=cg0&&!idleSet.has(cg0);           /* 非待机 = 动作在播 */
+      const inAction=cg0&&isPlayingNonIdle(cg0);           /* 非待机 = 动作在播 */
       /* WriteDefaultValues 待办：`paramSets` 异步登记，每帧重试直到成功一次
          （见 `_writeDefaults` 的长注释）。必须在 commit 之前做，
          这样清掉的默认值才成为本帧裁决结果，动作曲线不会被它覆盖。 */
@@ -10444,7 +10475,7 @@ async function renderLive2D(s, sk){
             const m=/^idle(\d+)$/.exec(cg);
             return m?parseInt(m[1],10):null;
           })();
-          const _playing=!!(cg && !idleSet.has(cg));
+          const _playing=!!(cg && isPlayingNonIdle(cg));
           const _now=performance.now();
 
           /* ═══ 按组处理（真源每个 Live2dDrag 各自持有 active/countTime）═══
@@ -11786,7 +11817,7 @@ async function renderLive2D(s, sk){
       try{
         const mm=mdl.internalModel.motionManager;
         const cg=(mm&&mm.state&&mm.state.currentGroup)||'';
-        return !!(cg && !idleSet.has(cg));
+        return !!(cg && isPlayingNonIdle(cg));
       }catch(e){ return false; }
     };
     const clickArmed=(areaName)=>{
@@ -11960,7 +11991,7 @@ async function renderLive2D(s, sk){
           const _inActionNow=(()=>{
             try{
               const cg=mm.state&&mm.state.currentGroup;
-              return !!(cg && !idleSet.has(cg));
+              return !!(cg && isPlayingNonIdle(cg));
             }catch(e){ return false; }
           })();
           if(dg && !stateFind(nm)){
@@ -11975,7 +12006,7 @@ async function renderLive2D(s, sk){
               window.__l2IgnoreProbe=(drawName)=>{
                 const list=dragForAll(sk.key,drawName)||[];
                 const cg=mm.state&&mm.state.currentGroup;
-                const inAct=!!(cg && !idleSet.has(cg));
+                const inAct=!!(cg && isPlayingNonIdle(cg));
                 return list.map(r=>({draw:r.draw, param:r.param,
                   ignore_action:(r.ignore_action===undefined?'(缺=0)':r.ignore_action),
                   blocked: (r.ignore_action===1) && inAct,
@@ -12014,7 +12045,7 @@ async function renderLive2D(s, sk){
           const rows=relRowsForDraw(nm);
           if(rows.length){
             const _inAct=(()=>{ try{ const cg=mm.state&&mm.state.currentGroup;
-              return !!(cg && !idleSet.has(cg)); }catch(err){ return false; } })();
+              return !!(cg && isPlayingNonIdle(cg)); }catch(err){ return false; } })();
             /* 真源 `startDrag` 第一句：`if ignoreAction and l2dIsPlaying then return end`
                ⇒ 该行 `ignore_action===1` 且在播动作 ⇒ **不启动**（`undefined` 等价于 0=允许）。 */
             const _ok=rows.filter(r=>!((r.ignore_action===1) && _inAct));
