@@ -12531,4 +12531,72 @@ UNREACHABLE_POOL  几何在画布内但网格从未赢 ⇒ **产品 bug**（不�
 py-moc3 对 v5 返回全 0 是一颗地雷：任何拿它做画布/参数判据的脚本
 在 v5 模型上都会"全 0 ⇒ 全判异常"。
 ⇒ 用到它的地方必须加 `canvas_width > 0` 断言（分母为 0 的假绿，§28.12 同族）
+```## S921-S924. D2 验证器的判据缺陷群（审核 4-2/4-3/4-4 指出）
+
+### S921 / 2d 判据不可观测（parameter 型）
+```
+判据 ok = str(param) in pins；实测 pins 键恒 0 个
+⇒ parameter 型全判 FAIL，但**不是产品错，是判据不可观测**
+D1-D5 原文要求「参数变化 >= 1 ULP」⇒ 应改读参数值前后差，不读 pins
+状态：**未修**
+```
+
+### S922 / parameter 型走的不是 hitAt（UNREACHABLE 的真正原因之一）
+```
+ougen_8 的 TouchDrag15/16/17 是 circle 型装扮热区（Stock1/Stock2/ShoseOff）
+它们走 costumeHitAt **另一条链**，不进 hitAreas
+⇒ __L2_SCREENOF（内部 localHit=hitAt）采不到点是**正确**的
+⇒ 12 个 UNREACHABLE 里多数属这一类，不是产品缺陷
+⇒ 验证器必须按 kind 分流：
+   action/std-convention → hitAt 路径（可测）
+   parameter（circle/装扮）→ costumeHitAt 路径（需另写探针）
+   no-entry → 应不响应
+状态：**未修**（需按 kind 分流）
+```
+
+### S923 / dpIndexOf 缓存竞态（本轮唯一未被发现的产品级缺陷）—— 已修
+```
+旧：if(_dpCache && _dpCacheKey===sk.key) return _dpCache;
+    KEY2ROWS_CACHE 是异步 fetch 后才填
+    ⇒ 若第一次点击早于 fetch 完成，_rows=[] ⇒ idx 只有 3 标准区 ⇒ **被缓存住**
+    ⇒ 该模型整轮 #dragParts 恒 3，外表与「该模型无配置」完全一样
+新：只在 _rows.length>0 时缓存（_dpCacheRows>0 才复用）
+判据：加载后在数据到达前点一次，之后 __l2DpRows 仍须涨到真实行数（修前永远 0）
+```
+
+### S924 / 离线表 join 的大小写断层 —— 已修
+```
+hitarea_class 键 100% 大写开头（TouchDrag21）
+而页面补区的 name = id.toLowerCase()（touchdrag21）
+⇒ cls.get('touchdrag21') 必然 miss ⇒ 补区 kind=undefined ⇒ 全部 SKIP
+⇒ 补区正是「我们多出来、游戏没有」的那批（历史 626 条），最需要判
+⇒ 它们从分母里消失 ⇒ 覆盖率看起来提高，实际是**分母塌陷**
+修：_cls_of 双查（原形态 → 小写索引）
+实测：SKIP 归零 ✅
+```
+
+### 另两条可正式排除（免得重查）
+```
+✅ getDragEnable（live2d.lua:497）：只在 _shopPreView && shop_action==0 返回 false
+   ⇒ 正常画廊恒 true ⇒ 零影响
+✅ map 里 11 条 draw 在 moc3 找不到同名 drawable（bunao_3/TouchDrag2、gezi_2/TouchDrag9~11 等）
+   真源 SetDragParts 也不校验存在性，射线永远命中不了 ⇒ 与真源等价，无害
+```
+
+### 三标准区高危假设已证死
+```
+全库 264 个 model3.json，标准三区 792 个，**Name == Id 100%**
+⇒ dp 表键 touchhead/touchbody/touchspecial 与运行时 name 小写后必然相等
+⇒ 「三标准区永不参与竞选」不成立
+⚠️ 但三标准区在真源里**没有 drags 对象**（live2d.lua:517 只由配置行创建）
+   ⇒ 它们走 C# SetTouchParts 另一条链
+   ⇒ 产品按 Cubism 命名约定直连是**近似（SDK 兜底）**，不是对齐真源
+```
+
+### 注释错判据更正（S914 块内）
+```
+原注释：`ougen_8 的 __l2DragParts 长度 == 47（3 标准 + 44 配置行）` ← **错**
+真源 live2d.lua:523-525 是 `not table.contains` 才 append ⇒ #dragParts = 3 + **去重后** draw 数
+ougen_8：map 47 行，其中 6 行 draw 重复 ⇒ 去重 41 ⇒ 总数 **44**
+`__l2DpRows` 的语义是「**map 行数**（不是成员数）」，别混用
 ```
