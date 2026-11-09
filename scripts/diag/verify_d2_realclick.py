@@ -81,17 +81,52 @@ JS_HITINFO = r"""(()=>{try{
 # 而这里喂的是 __L2_SCREENOF 的**屏幕坐标** ⇒ 候选恒 [] ⇒ len<2 ⇒ ORDER_NA
 # ⇒ 2g 的 verdict 改得再对也永远跑不到（"装好了没接线"第 5 次复发）
 JS_HITALL = r"""(()=>{try{
-  const f=window.__L2_LOCALHITALL||window.__L2_HITALL; if(!f) return '[]';
+  const f=window.__L2_LOCALHITALL;
+  if(typeof f!=='function') return 'NO_LOCAL_EXIT';   /* S939：不静默降级 */
   return JSON.stringify(f(%s,%s));}catch(e){return '[]'}})()"""
 
-# 自检：两个出口必须给出不同结果，否则说明坐标系判断要重审
+# ═══ 🔴 2026-11-09 S939：自检重写（审核 4-9 指出三条）═══
+# ## 旧版的三个缺陷
+#  ① 定义了但**零调用点**（"装好了没接线"）
+#  ② 判据无区分力：`differ` 比的是 __L2_HITALL（V空间，喂屏幕坐标 ⇒ 必然 []）
+#     与 __L2_LOCALHITALL（正确）⇒ 只要后者非空就恒 true
+#     ⇒ 只证明"两个函数实现不同"，不能证明 LOCALHITALL 是对的
+#  ③ `||window.__L2_HITALL` 是**静默降级**：若 LOCALHITALL 被删/改名，
+#     会悄悄退回 V 空间出口 ⇒ 候选恒空 ⇒ 全部 ORDER_NA，且无一处报错
+# ## 新版：两条**几何链自洽**不变量（不依赖"两个函数不同"）
+#   inv1  hitAt 的结果必须 ∈ hitAll（同一个点的裁决必须来自同一候选集）
+#   inv2  SCREENOF 找到的区，LOCALHITALL 在同一坐标必须包含它（闭环）
+#   任一为 false ⇒ 前置失败，不许继续跑判据
 JS_COORD_SELFTEST = r"""(()=>{try{
-  const r=document.querySelector('canvas').getBoundingClientRect();
-  const x=Math.round(r.left+r.width/2), y=Math.round(r.top+r.height/2);
-  const a=(window.__L2_HITALL?window.__L2_HITALL(x,y):null);
-  const b=(window.__L2_LOCALHITALL?window.__L2_LOCALHITALL(x,y):null);
-  return JSON.stringify({V:a, L:b, differ:JSON.stringify(a)!==JSON.stringify(b)});
-}catch(e){return 'ERR '+e}})()"""
+  const fL=window.__L2_LOCALHITALL;
+  if(typeof fL!=='function') return JSON.stringify({fatal:'NO_LOCAL_EXIT'});
+  /* ═══ S942：必须用一个**已知有候选**的点，否则 inv1 空真、inv2 测不到 ═══
+     旧版用画布中心 ⇒ 实测 {inv1:true, inv2:null, nAll:0} ⇒ 零区分力
+     新版：从 HITINFO 取一个区，用 SCREENOF 找它在屏幕上的点 */
+  const hi=(window.__L2_HITINFO?window.__L2_HITINFO():[])||[];
+  if(!hi.length) return JSON.stringify({fatal:'NO_HITINFO'});
+  let probe=null, so=null;
+  for(const h of hi){
+    const s=window.__L2_SCREENOF?window.__L2_SCREENOF(h.name):null;
+    if(s && s.cx!==undefined){ probe=h.name; so=s; break; }
+  }
+  if(!probe) return JSON.stringify({fatal:'NO_REACHABLE_AREA', nHit:hi.length});
+  const all=fL(so.cx, so.cy)||[];
+  const win=(window.__L2_LOCALHIT?window.__L2_LOCALHIT(so.cx,so.cy):null);
+  const inv1=(win===null)||all.indexOf(win)>=0;
+  const inv2=all.indexOf(probe)>=0;
+  return JSON.stringify({inv1:inv1, inv2:inv2, win:win, nAll:all.length,
+                         probeArea:probe, at:[so.cx,so.cy],
+                         localErr:String(window.__L2LocalErr||'')});
+}catch(e){return JSON.stringify({fatal:'EXC '+e})}})()"""
+
+JS_SCREENOF_OVERLAP = r"""(()=>{try{
+  const f=window.__L2_SCREENOF_OVERLAP;
+  if(typeof f!=='function') return JSON.stringify({fatal:'NO_OVERLAP_EXIT'});
+  const o=f('%s');
+  if(!o) return 'null';
+  return JSON.stringify(o);
+}catch(e){return JSON.stringify({fatal:'EXC '+e})}})()"""
 
 JS_SCREENOF = r"""(()=>{try{
   const f=window.__L2_SCREENOF; if(!f) return '{}';
@@ -137,9 +172,14 @@ STD_EXPECT = {
 
 
 def jload(raw, default):
+    # S939：`NO_LOCAL_EXIT` 必须显式暴露，不许当空数组吞掉
+    if isinstance(raw, str) and raw.strip() == 'NO_LOCAL_EXIT':
+        raise RuntimeError('NO_LOCAL_EXIT：__L2_LOCALHITALL 不存在（出口被删/改名）')
     try:
         v = json.loads(raw) if isinstance(raw, str) else default
         return v if v is not None else default
+    except RuntimeError:
+        raise
     except Exception:  # noqa: BLE001
         return default
 
@@ -191,9 +231,13 @@ def nav(pg, model):
     return ok
 
 
-def check_order(pg, x, y, dp_index, cls_of, after_group=''):
+def check_order(pg, x, y, dp_index, cls_of, after_group='', cands=None):
     """2g 排序一致性：期望胜者 = 候选集里 DragParts 下标最大者（离线算，不读产品 idx）。"""
-    cands = jload(pg.ev(JS_HITALL % (x, y)), [])
+    # S947：优先用**取样时那一刻**的候选集（同帧），缺省才重读
+    if cands is not None:
+        pass
+    else:
+        cands = jload(pg.ev(JS_HITALL % (x, y)), [])
     if not isinstance(cands, list) or len(cands) < 2:
         return None, '该点候选 %d 个（<2，排序无可判）' % (len(cands or []))
     best, best_i = None, -1
@@ -239,17 +283,34 @@ def check_order(pg, x, y, dp_index, cls_of, after_group=''):
 
 def classify_one(pg, area_name, kind, action, param, idle_secs=2.2):
     """点一次，返回 (verdict, detail)。"""
-    # ═══ S919：每次点击前强制回待机（技能 §28.5：否则上一条动作残留污染 before/seq）═══
-    try:
-        pg.ev(JS_PLAY % 'idle')
-        _t0 = time.time()
-        while time.time() - _t0 < 3.4:
-            time.sleep(0.3)
-            _g = jload(pg.ev(JS_STATE), {}).get('group', '')
-            if str(_g).startswith('idle') or not _g:
-                break
-    except Exception:  # noqa: BLE001
-        pass
+    # ═══ 🔴 2026-11-09 S949：回 idle 加**短路** + 检返回值（审核 4-5b）═══
+    # 缺陷：
+    #  ① 无条件 play+轮询 ⇒ 每区多 0.3~3.4s ⇒ 4491 区从 ~1.2h 涨到 4~5h
+    #  ② __l2play('idle') 返回 false（该模型无 idle 组）时静默继续
+    #  ③ startswith('idle') 不覆盖 main/home 两种待机组名
+    # 修：先读当前组，已在待机就跳过；play 返回非 true 记 IDLE_RESET_FAILED
+    _cur_g = jload(pg.ev(JS_STATE), {}).get('group', '')
+    _is_idle = (not _cur_g) or str(_cur_g).startswith('idle') or str(_cur_g) in ('main', 'home')
+    _idle_fail = None
+    if not _is_idle:
+        try:
+            _pr = pg.ev(JS_PLAY % 'idle')
+            if _pr is not True:
+                _idle_fail = 'play(idle) 返回 %r' % (_pr,)
+            _t0 = time.time()
+            while time.time() - _t0 < 3.4:
+                time.sleep(0.3)
+                _g = jload(pg.ev(JS_STATE), {}).get('group', '')
+                if (not _g) or str(_g).startswith('idle') or str(_g) in ('main', 'home'):
+                    break
+        except Exception as _e:  # noqa: BLE001
+            _idle_fail = str(_e)[:60]
+    if _idle_fail:
+        # 单列一档，不许假装回好了
+        try:
+            cnt['IDLE_RESET_FAILED'] += 1
+        except Exception:  # noqa: BLE001
+            pass
     before = jload(pg.ev(JS_STATE), {}).get('group', '')
     # ═══ 🔴 2026-11-09 S938：基线必须在**点击之前**读 ═══
     # 缺陷（审核 4-14）：原来在点击后 sleep 2.2s 才读 before_pins，
@@ -317,10 +378,25 @@ def gate_test(pg, areas, idle_set):
                 break
     if not playing:
         return None, '无法进入播放态（没有可播的 action 区）'
+    # ═══ 🔴 2026-11-09 S950：gate_test 三修（审核 4-5c / 5-2）═══
+    # ① idle_set 形参**函数体从未引用**（死参数）⇒ 现在真正用它区分待机
+    # ② before 在 play 后**立即读**，未轮询到 group==playing ⇒ 门即使死也会随机 PASS/FAIL
+    # ③ play 返回 true 只代表"没抛异常"（startMotion 不 await）⇒ 必须轮询组名确认
     tgt = cands[0]
     so = jload(pg.ev(JS_SCREENOF % tgt['name']), {})
     if not so or so.get('cx') is None:
         return 'UNREACHABLE', '%s 不可达' % tgt['name']
+    # 轮询到真的进入 playing 组（不是只看 play 返回值）
+    _ok_playing = False
+    _t0 = time.time()
+    while time.time() - _t0 < 3.0:
+        time.sleep(0.25)
+        _g = jload(pg.ev(JS_STATE), {}).get('group', '')
+        if _g and (_g not in idle_set) and not str(_g).startswith('idle'):
+            _ok_playing = True
+            break
+    if not _ok_playing:
+        return None, '无法确认进入播放态（轮询 3s 未见非待机组）⇒ 2f 不可判'
     before = jload(pg.ev(JS_STATE), {}).get('group', '')
     pg.ev(JS_ARM)
     real_click(pg, so['cx'], so['cy'])
@@ -359,6 +435,7 @@ def main():
     os.environ.setdefault('AL_GPU', '1')
 
     rows = []
+    _selfcheck_done = False
     t_all = time.time()
     pg = cdp_helper.open_page(BASE + '?ship=' + models[0], win=(1400, 1000), tag='d2rc')
     try:
@@ -373,6 +450,32 @@ def main():
                 print('[%d/%d] %-24s 模型未就绪，跳过' % (mi, len(models), model))
                 rows.append({'model': model, 'error': 'MODEL_NOT_READY'})
                 continue
+            # ═══ 🔴 2026-11-09 S941：自检**延后到第一个模型就绪之后** ═══
+            # 缺陷：`wait_ready` 只等 `window.GALLERY`，而 `__L2_LOCALHITALL` 定义在
+            # renderLive2D 内（:6176）⇒ 在 wait_ready 后立即跑自检会拿到 NO_LOCAL_EXIT
+            # （实测 {"fatal":"NO_LOCAL_EXIT"}）
+            # 判据：自检必须在模型就绪（core+drawableCount>0）之后跑一次
+            if not _selfcheck_done:
+                _selfcheck_done = True
+                _st_raw = pg.ev(JS_COORD_SELFTEST)
+                print('\n[坐标系自检] %s' % (_st_raw if isinstance(_st_raw, str) else str(_st_raw)))
+                try:
+                    _st = json.loads(_st_raw) if isinstance(_st_raw, str) else {}
+                except Exception:  # noqa: BLE001
+                    _st = {}
+                if _st.get('fatal'):
+                    print('✗ 自检致命失败：%s ⇒ 前置不成立，退出' % _st['fatal'])
+                    return 2
+                if _st.get('inv1') is not True:
+                    print('✗ inv1 失败（hitAt 结果不在 hitAll 里）⇒ 几何链不自洽，退出')
+                    return 2
+                if _st.get('inv2') is False:
+                    print('✗ inv2 失败（SCREENOF 的区不在同坐标的 LOCALHITALL 里）'
+                          '⇒ 两个出口不同源，退出')
+                    return 2
+                if _st.get('localErr'):
+                    print('⚠️ __L2LocalErr 非空：%s' % _st['localErr'])
+
             infos = jload(pg.ev(JS_HITINFO), [])
             if not infos:
                 print('[%d/%d] %-24s __L2_HITINFO 为空' % (mi, len(models), model))
@@ -411,44 +514,72 @@ def main():
             for i, ar in enumerate(todo, 1):
                 v, d = classify_one(pg, ar['name'], ar['kind'], ar['action'], ar['param'])
                 cnt[v] += 1
-                # 2g 排序一致性：**对所有点都跑**（不再限 PASS —— 审核 4-2：
-                # 只在 PASS 上加测等于"用已通过的样本证明判据有效"）
-                _so = jload(pg.ev(JS_SCREENOF % ar['name']), {})
-                if _so and _so.get('cx') is not None:
-                    _after = jload(pg.ev(JS_STATE), {}).get('group', '')
-                    ov, od = check_order(pg, _so['cx'], _so['cy'], dp_idx, _cls_of, _after)
-                    if ov:
-                        if ov.get('expect_action'):
-                            cnt['ORDER_' + ('OK' if ov.get('ok') else 'FAIL')] += 1
-                            rows.append({'model': model, 'area': ar['name'], 'kind': '2g-order',
-                                         'verdict': 'PASS' if ov['ok'] else 'FAIL',
-                                         'detail': od, 'winner': ov['winner'],
-                                         'dp_index': ov['dp_index'],
-                                         'expect_action': ov['expect_action'],
-                                         'after': _after})
-                        else:
-                            cnt['ORDER_NOEXP'] += 1
+                # ═══ 🔴 2026-11-09 S945：2g 三修（审核 5-1 指出 DoD 6.5 对 2g 完全没达成）═══
+                # ① 取样点：SCREENOF 刻意选"离边缘最远"的无竞争点 ⇒ 必然 SINGLE
+                #    ⇒ 改 __L2_SCREENOF_OVERLAP（LOCALHITALL.length>=2 且 argmax==该区）
+                # ② 跨帧：旧版重取坐标、_after 是上一次点击的结果
+                #    ⇒ 现在同一组坐标：取样 → 点击 → 读组
+                # ③ **所有分支都写 rows**：旧版 ORDER_* 只进局部 cnt，
+                #    落盘产物里 2g 零行 ⇒ 永远无法复核（DoD 6.5 的直接违反）
+                _ov_raw = pg.ev(JS_SCREENOF_OVERLAP % ar['name'])
+                if isinstance(_ov_raw, str) and _ov_raw.strip() == 'null':
+                    _ovp = None
+                else:
+                    _ovp = jload(_ov_raw, {})
+                if _ovp and _ovp.get('fatal'):
+                    print('✗ 重叠取样器致命失败：%s' % _ovp['fatal'])
+                    return 2
+                if not (_ovp and _ovp.get('ok')):
+                    # ═══ S947：四种 why 分开，**只有真 DOMINATED 才进 UNREACHABLE** ═══
+                    _why = (_ovp or {}).get('why') or 'NO_BASE'
+                    if _why == 'NO_NBR':
+                        # 周围无邻居 ⇒ 每个点都自己赢 ⇒ **可达**，由 2b/2e 判
+                        cnt['ORDER_NOOVERLAP'] += 1
+                        rows.append({'model': model, 'area': ar['name'],
+                                     'kind': '2g-order', 'verdict': 'ORDER_NOOVERLAP',
+                                     'detail': '该区周围无邻居（无可竞争点）；'
+                                               '不算不可达，可达性由 2b/2e 判'})
+                    elif _why == 'EXC':
+                        cnt['INSTRUMENT_EXC'] += 1
+                        rows.append({'model': model, 'area': ar['name'],
+                                     'kind': '2g-order', 'verdict': 'INSTRUMENT_EXC',
+                                     'detail': '取样器异常：%s' % (_ovp or {}).get('err')})
+                        print('✗ 重叠取样器抛异常 ⇒ 仪器问题，退出')
+                        return 2
                     else:
-                        # ═══ S926：拆两档（审核 4-7）═══
-                        # "探针零候选（传错坐标）" 与 "该点真的只有 1 个候选"
-                        # 是两个完全不同的原因，混成一档会互相掩盖
-                        _n = 0
-                        try:
-                            _n = len(jload(pg.ev(JS_HITALL % (_so['cx'], _so['cy'])), []))
-                        except Exception:  # noqa: BLE001
-                            _n = -1
-                        if _n == 0:
-                            # 区分「仪器报错伪装成空」与「该点确实无候选」
-                            _le = pg.ev('(()=>{try{return String(window.__L2LocalErr||"")}'
-                                        'catch(e){return ""}})()')
-                            if isinstance(_le, str) and _le.strip():
-                                cnt['ORDER_EMPTY_EXC'] += 1
-                            else:
-                                cnt['ORDER_EMPTY'] += 1
-                        elif _n == 1:
-                            cnt['ORDER_SINGLE'] += 1
-                        else:
-                            cnt['ORDER_NA'] += 1
+                        cnt['UNREACHABLE_GEOM'] += 1
+                        rows.append({'model': model, 'area': ar['name'],
+                                     'kind': '2g-order', 'verdict': 'UNREACHABLE_GEOM',
+                                     'detail': '取样器前置失败 why=%s' % _why})
+                else:
+                    _ovok = _ovp['ok']
+                    _ovp = _ovok
+                    _b = jload(pg.ev(JS_STATE), {}).get('group', '')
+                    real_click(pg, _ovp['cx'], _ovp['cy'])
+                    time.sleep(1.6)
+                    _after = jload(pg.ev(JS_STATE), {}).get('group', '')
+                    ov, od = check_order(pg, _ovp['cx'], _ovp['cy'], dp_idx, _cls_of, _after,
+                                         cands=_ovp.get('cands'))
+                    od = '%s  [重叠%d候选%r 基线%r 实播%r]' % (
+                        od, _ovp.get('n'), _ovp.get('cands'), _b, _after)
+                    if ov and ov.get('expect_action'):
+                        _ok = bool(ov.get('ok'))
+                        cnt['ORDER_' + ('OK' if _ok else 'FAIL')] += 1
+                        rows.append({'model': model, 'area': ar['name'], 'kind': '2g-order',
+                                     'verdict': 'PASS' if _ok else 'FAIL',
+                                     'detail': od, 'winner': ov['winner'],
+                                     'dp_index': ov['dp_index'],
+                                     'expect_action': ov['expect_action'],
+                                     'after': _after})
+                    elif ov:
+                        cnt['ORDER_NOEXP'] += 1
+                        rows.append({'model': model, 'area': ar['name'], 'kind': '2g-order',
+                                     'verdict': 'ORDER_NOEXP', 'detail': od})
+                    else:
+                        cnt['ORDER_NA'] += 1
+                        rows.append({'model': model, 'area': ar['name'], 'kind': '2g-order',
+                                     'verdict': 'ORDER_NA', 'detail': od})
+
                 rows.append({'model': model, 'area': ar['name'], 'kind': ar['kind'],
                              'verdict': v, 'detail': d})
                 mark = {'PASS': '✅', 'FAIL': '❌', 'UNREACHABLE': '⊘'}.get(v, '·')
@@ -475,11 +606,52 @@ def main():
             pass
 
     from collections import Counter
-    # S931：error 行（MODEL_NOT_READY / NO_HITINFO）单列，**不许**混进 PASS/FAIL/UNREACHABLE
+    # ═══ 🔴 2026-11-09 S948：分母分档 + 互斥断言（审核 5-2 第②③条）═══
+    # 缺陷：旧汇总按 **rows 行数**统计，而现在每个区最多 3 行（2b 判定 + 2g 判定
+    #       + 可能的 DOMINATED）⇒ 任何通过率的分母被放大 2~3 倍，
+    #       且 ORDER_* 与 PASS/FAIL 混在同一个 Counter 里。
+    # 新：areas_total / areas_verdict（每区取最严）/ order_*（单列子字典）
     n_skipped = sum(1 for r in rows if r.get('error'))
-    total = Counter(r.get('verdict') for r in rows if not r.get('error'))
+    ok_rows = [r for r in rows if not r.get('error')]
+
+    # ① 互斥断言：同一 (model, area) 不许同时有 PASS 与 UNREACHABLE_*
+    _by_area = {}
+    for r in ok_rows:
+        k = (r.get('model'), r.get('area'))
+        _by_area.setdefault(k, []).append(str(r.get('verdict')))
+    _conflicts = []
+    for k, vs in _by_area.items():
+        has_pass = any(v == 'PASS' for v in vs)
+        has_unreach = any(v.startswith('UNREACHABLE_') for v in vs)
+        if has_pass and has_unreach:
+            _conflicts.append((k, vs))
+    if _conflicts:
+        print('\n✗ 互斥判定冲突 %d 组（同一区同时 PASS 与 UNREACHABLE）⇒ 标签逻辑有错：'
+              % len(_conflicts))
+        for k, vs in _conflicts[:5]:
+            print('   %r %r' % (k, vs))
+
+    # ② 分区判定（2b/2e 的 verdict，取最严：FAIL > UNREACHABLE_* > PRECONDITION > PASS）
+    _order = {'FAIL': 0, 'UNREACHABLE_GEOM': 1, 'UNREACHABLE_POOL': 1,
+              'INSTRUMENT_EXC': 2, 'PRECONDITION_MISSING': 3, 'PASS': 4}
+    area_verdict = {}
+    order_cnt = Counter()
+    for r in ok_rows:
+        k = (r.get('model'), r.get('area'))
+        v = str(r.get('verdict'))
+        if r.get('kind') == '2g-order' or v.startswith('ORDER_') or v in (
+                'UNREACHABLE_DOMINATED', 'UNREACHABLE_GEOM', 'INSTRUMENT_EXC'):
+            order_cnt[v] += 1
+            continue
+        if k not in area_verdict or _order.get(v, 9) < _order.get(area_verdict[k], 9):
+            area_verdict[k] = v
+    total = Counter(area_verdict.values())
     if n_skipped:
         total['SKIPPED_MODEL'] = n_skipped
+    print('\n分母口径：')
+    print('  areas_total       = %d（去重后的区数）' % len(area_verdict))
+    print('  分区判定          = %s' % dict(total))
+    print('  2g 排序单列       = %s' % dict(order_cnt))
     print('\n' + '=' * 94)
     print('汇总：%s' % dict(total))
     print('耗时 %.1f 分钟' % ((time.time() - t_all) / 60))

@@ -12895,4 +12895,90 @@ ORDER_* 全部          → 取样点用错出口，尚未产生有效判据
 ⑥ S936 第一版 typeof pins 引用未声明标识符 ⇒ 恒返回 {}
 ⑦ S936 第二版修对出口，但 verify 里 before_pins 同帧
 ⑧ 2g 的 verdict 曾只看离线期望值、不读实际结果
+```## S939-S950. D2 验证器判据收口（第五轮，2026-11-09 晚）
+
+### 本轮修掉的（每条都有实跑返回值）
+
+#### S939-S942 / 自检真的接线且有区分力
+```
+缺陷链（审核 4-9 + DoD 6.5）：
+  ① JS_COORD_SELFTEST **定义了但零调用点**
+  ② 判据无区分力：differ 比的是 __L2_HITALL（V空间，喂屏幕坐标必然 []）
+     与 __L2_LOCALHITALL ⇒ 只要后者非空就恒 true
+  ③ ||window.__L2_HITALL 是**静默降级**（出口被删就悄悄退回错坐标系）
+修法：
+  · 两条**几何链自洽**不变量：inv1 = hitAt 结果 ∈ hitAll；inv2 = SCREENOF 的区在同坐标 LOCALHITALL 里
+  · 去掉静默降级（NO_LOCAL_EXIT 显式抛错）
+  · main 里真调用，inv1 非 true 或 inv2 为 false ⇒ return 2
+  · 取样点从「画布中心」改为「SCREENOF 找到的第一个可达区」——
+    否则 nAll=0 ⇒ inv1 空真、inv2 测不到（实测 {inv1:true, inv2:null, nAll:0}）
+实跑（阳性）：{"inv1":true,"inv2":true,"win":"TouchHead","nAll":1,"probeArea":"TouchHead"}
+实跑（阴性/故意用 V 空间出口）：{"inv2":false,"nAll":0} ⇒ **有区分力** ✅
+```
+
+#### S943-S945 / 2g 首次真正可判（重叠取样器 + 同点同帧 + 全分支落盘）
+```
+① 取样点：__L2_SCREENOF 刻意选「离边缘最远」的无竞争点（为 2b/2e 设计）
+   ⇒ 拿它测竞争必然 ORDER_SINGLE ⇒ 新增 __L2_SCREENOF_OVERLAP（不改 SCREENOF）
+② 跨帧：旧版重取坐标、_after 是上一次点击结果 ⇒ 改为同点：取样→点击→读组
+③ **所有分支写 rows**：旧版 ORDER_* 只进局部 cnt ⇒ 落盘产物里 2g 零行
+   ⇒ DoD 6.5 的直接违反（判据改了但产物证明它一次没跑过）
+实跑决定性证据（z46_3，审核指定的干净 A/B 点）：
+  候选 ['TouchHead','TouchBody','TouchSpecial'] ⇒ DragParts 最大者 'TouchBody'(=3)
+  ⇒ 实播 'touch_body' ✅
+  （错误实现按 drawable 序会选 TouchHead ⇒ 会 FAIL）
+⇒ **S914 的 DP 优先级修复被真实点击证实**
+```
+
+#### S947-S948 / UNREACHABLE_DOMINATED 的标签错误（比原来更糟，已修）
+```
+缺陷（审核 5-2）：裸 null 无法携带原因，四种来源被一律写成 DOMINATED
+  其中 NO_NBR =「周围根本没有邻居区，每个点都自己赢」
+  ⇒ 它**正是 2b 判 PASS 的那类可达区**
+  ⇒ 实测 ougen_8 三个标准区同时被判 2b PASS 和 UNREACHABLE_DOMINATED
+    （互斥判定同时落盘，比"不落盘"更危险）
+修法：
+  · 出口改**三态返回** {ok:{…}} / {why:'NO_BASE'|'NO_BOX'|'NO_NBR'|'EXC'}
+  · NO_NBR ⇒ ORDER_NOOVERLAP（**不进 UNREACHABLE、不进分母剔除**，可达性由 2b/2e 判）
+  · NO_BASE/NO_BOX ⇒ UNREACHABLE_GEOM；EXC ⇒ INSTRUMENT_EXC + return 2
+  · 加**互斥断言**：同一 (model, area) 不许同时有 PASS 与 UNREACHABLE_*
+  · summary 分母改为 areas_total（去重区数），ORDER_* 单列子字典
+    （旧版按 rows 行数统计 ⇒ 每区 2~3 行 ⇒ 分母放大 2~3 倍）
+实跑：areas_total=10（不是行数）/ 分区判定 {PASS:7, PRECONDITION_MISSING:1, UNREACHABLE:2}
+      2g 单列 {ORDER_NOOVERLAP:7, UNREACHABLE_GEOM:1} / **无互斥冲突**
+```
+
+#### S949-S950 / 回 idle 短路 + gate_test 真轮询
+```
+S949 回 idle：
+  · 无条件 play+轮询 ⇒ 每区多 0.3~3.4s ⇒ 4491 区从 1.2h 涨到 4~5h
+  · __l2play('idle') 返回 false 时静默继续
+  · startswith('idle') 不覆盖 main/home 两种待机组名
+  ⇒ 先读当前组，已在待机就跳过；失败记 IDLE_RESET_FAILED 单列
+
+S950 gate_test：
+  · idle_set 形参**函数体从未引用**（死参数）⇒ 现在真正用它区分待机
+  · before 在 play 后立即读 ⇒ 改为轮询到「非待机组」最多 3s，否则判 2f 不可判
+  · play() 返回 true 只代表没抛异常（startMotion 不 await）⇒ 不再用它判播放态
+实跑：aijier_3 **GATE_PASS** ⇒ ignore_action 点击门（S912/S915）确实生效
+```
+
+### 仍未修（本轮结束时）
+```
+⑥ _inAct 用 idleSet，10 个模型（loops 含 touch_*）不等价于真源 l2dIsPlaying
+⑦ UNREACHABLE 的 GEOM / POOL 尚未细分（DOMINATED 已由 NOOVERLAP 取代）
+⑧ map 9 个 ghost 键未清理；26 个 _hx 无继承（7 个本该有配置）
+⑨ check_page_js.py 本机 which('node') 失败却 SKIP + exit 0（假绿）
+⑩ pins 阳性对照未做（点装扮热区后 keys 应 >0，否则 2d 整批伪装成"不可测"）
+```
+
+### 三条可复用判据（本轮新增）
+```
+① 「周围没有邻居」≠「不可达」
+   argmax 类语义下，独占地盘里每个点都自己赢 —— 那是**可达**。
+   把它记成 UNREACHABLE 会造出"同一区同时 PASS 和 UNREACHABLE"的互斥判定。
+② 判据的返回值必须**携带原因**（三态 {ok} / {why}），裸 null/裸 false 会让
+   调用方把四种不同来源合并成一档。
+③ summary 的分母必须是**被测量本身**（区数），不是中间产物（行数）。
+   每区产生多行时，按行数算会把分母放大 2~3 倍。
 ```

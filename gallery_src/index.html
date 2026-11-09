@@ -6178,7 +6178,75 @@ async function renderLive2D(s, sk){
         if(typeof f==='function') return (f(x,y)||[]).map(o=>o&&o.name).filter(Boolean);
         return (localHitAll(x,y)||[]).map(o=>o.name);
       }catch(e){ try{ window.__L2LocalErr=String(e); }catch(e2){} return []; } };
-    /* 产品自己的「可用判定框」清单（=几何非退化、能参与竞选的那些）。
+
+
+    /* ═══ 🔴 2026-11-09 S943：**重叠点取样器**（2g 专用，不改 SCREENOF）═══
+       ## 为什么需要单独的取样器（审核 4-12）
+       ```
+       __L2_SCREENOF 的内部实现：网格采样 → mask → 距离变换
+                                → 取「**自身地盘内离边缘最远**」的点
+       ⇒ 它刻意避开边缘，正是为 2b/2e「点这个区就只点这个区」
+       ⇒ 拿它当 2g 的取样点 = 拿一个**被设计成"无竞争"**的点去测竞争 ⇒ 必然 SINGLE
+       实测：ougen_8 ORDER_SINGLE 3/3
+       ```
+       ⚠️ **不要改 SCREENOF**（会同时污染 2b/2e），新增这一个。
+       ## 判据
+       ```
+       在 nameWanted 的 box 外扩 12px 的范围内扫点，
+       找「LOCALHITALL 长度 >= 2（真有竞争）且 argmax(dp) == nameWanted」的点
+       ⇒ 那里才该由 nameWanted 赢；点它，实际组必须等于它的 action
+       ```
+       返回 null ⇒ 该区在任何重叠点都不是 argmax ⇒ UNREACHABLE_DOMINATED（真源同)
+    */
+    window.__L2_SCREENOF_OVERLAP=(nameWanted)=>{
+      /* ═══ S947：改**三态返回**（审核 5-2）═══
+         裸 null 无法携带原因 ⇒ 四种来源被调用方一律当成"不可达"：
+           a. base=null（SCREENOF 失败）/ 无 box      ⇒ NO_BASE / NO_BOX
+           b. box 外扩后退化（x1<=x0 || y1<=y0）     ⇒ NO_BOX
+           c. 扫遍外扩区，**从来没有一个点 all.length>=2** ⇒ NO_NBR
+              ⚠️ c **根本不是不可达**：该区周围本来就无邻居，每个点都自己赢
+                 —— 这正是 2b 判 PASS 的那类区。把它记成 DOMINATED 会造出
+                    "同一区同时 PASS 和 UNREACHABLE" 的互斥判定（实测已发生）
+           d. catch 异常                              ⇒ EXC（仪器问题）
+         返回：{ok:{cx,cy,n,cands,winner,dp}} 或 {why:'…', err:…}
+      */
+      try{
+        const base=(window.__L2_SCREENOF?window.__L2_SCREENOF(nameWanted):null);
+        if(!base) return {why:'NO_BASE'};
+        if(!base.box) return {why:'NO_BOX'};
+        const r=wrap.getBoundingClientRect();
+        const dp=dpIndexOf();
+        const want=String(nameWanted||'').toLowerCase();
+        const pad=12;
+        const x0=Math.max(r.left+2, base.box[0]-pad);
+        const x1=Math.min(r.right-2, base.box[2]+pad);
+        const y0=Math.max(r.top+2, base.box[1]-pad);
+        const y1=Math.min(r.bottom-2, base.box[3]+pad);
+        if(!(x1>x0)||!(y1>y0)) return {why:'NO_BOX'};
+        let best=null;
+        for(let y=y0; y<=y1; y+=5){
+          for(let x=x0; x<=x1; x+=5){
+            let all=[]; try{ all=(localHitAll(x,y)||[]).map(o=>o&&o.name).filter(Boolean); }catch(e){ continue; }
+            if(all.length<2) continue;
+            let bn=null, bi=-1;
+            for(const nm of all){
+              const pv=dp[String(nm).toLowerCase()];
+              if(pv===undefined) continue;
+              if(pv>bi){ bi=pv; bn=nm; }
+            }
+            if(bn && String(bn).toLowerCase()===want){
+              if(!best || all.length>best.n){
+                best={cx:Math.round(x), cy:Math.round(y), n:all.length,
+                      cands:all, winner:bn, dp:bi};
+              }
+            }
+          }
+        }
+        if(!best) return {why:'NO_NBR'};   /* 周围无邻居：不是不可达，交给 2b/2e 判 */
+        return {ok:best};
+      }catch(e){ try{ window.__L2OverlapErr=String(e); }catch(e2){}
+                 return {why:'EXC', err:String(e)}; }
+    };    /* 产品自己的「可用判定框」清单（=几何非退化、能参与竞选的那些）。
        验证脚本拿它对齐"画了几个框"，而不是自己再算一遍面积——判定/可视化/探针必须同一个源。
 
        🔴 2026-11-04 **回滚一次语义改动（我引入的回归）**
