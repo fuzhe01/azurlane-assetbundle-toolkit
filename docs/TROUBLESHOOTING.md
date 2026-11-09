@@ -12981,4 +12981,34 @@ S950 gate_test：
    调用方把四种不同来源合并成一档。
 ③ summary 的分母必须是**被测量本身**（区数），不是中间产物（行数）。
    每区产生多行时，按行数算会把分母放大 2~3 倍。
+```### S951 / pins 阳性对照通过（S931/S936 的修复终于被证实）
+
+```
+实测（ougen_8，真实指针点击）：
+  初始              __l2PinsSelfTest() → {"hasFn":true,"keys":0}
+  点 TouchDrag15 前  __l2PinsOf()       → {"n":0,"sample":[]}
+  重叠点             {cx:786, cy:479, cands:["TouchBody","TouchSpecial","TouchDrag15"]}
+  点后              __l2PinsOf()       → {"n":1,"sample":["Param26"]}
+⇒ keys 从 0 变 1 ⇒ costumePins() 真的可达、真的装着东西
+⇒ 2d 的 PRECONDITION_MISSING 不再可能是「出口恒空」造成的假象
+```
+
+**注意**：TouchDrag15 在这里绑的是 `Param26` 而不是 `Stock1` —— 这是数据事实
+（该区配置行绑 Param26），不影响「pins 出口可用」这个结论。
+
+**这条闭合了第 8 次「装好了没接线」**
+```
+① 全库零赋值
+② typeof 未声明标识符恒 false（不抛错，最难发现）
+③ 改 costumePins()
+④ 阳性对照 keys 0→1 ✅
+```
+
+### 仍待查（下一步）
+```
+· ougen_8 TouchDrag11 期望 ShowStar 不在 pins：该区 SCREENOF 返回空（不可达）
+  ⇒ 属 UNREACHABLE 而非 2d FAIL，需与 GEOM/POOL 细分一起处理
+· _inAct 用 idleSet，10 个模型（loops 含 touch_*）不等价于真源 l2dIsPlaying
+  验收必须用 aierdeliqi_4 当阳性对照
+· check_page_js.py 本机 shutil.which('node') 失败却 SKIP + exit 0（假绿）
 ```
