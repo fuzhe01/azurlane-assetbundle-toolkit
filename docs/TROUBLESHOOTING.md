@@ -13680,3 +13680,43 @@ param 出现在全库任何模型的 motion 组里 ⇒ 它是组名
 预期变化：parameter 530 → 137 ; action 2922 → 3315 ; 新增 action-missing 393
           （JUDGABLE 816 的分母也要按新 kind 重拆）
 ```
+
+
+### S979｜`parameter` 型区被 `UNREACHABLE_POOL` 兜住 —— 100 条假红（全量汇总才暴露）
+
+**发现路径**：全量 D2 四批汇总后的 `by_kind` 对账
+```
+parameter {'UNREACHABLE_POOL': 100, 'UNREACHABLE_OFFCANVAS': 6, 'UNREACHABLE_GEOM': 1}
+⇒ **一个 PASS 都没有** —— 这不可能是产品全坏，参数型区的 2d 判据根本没被执行到
+```
+
+**根因**（`verify_d2_realclick.py` 的 classify_one）
+```
+parameter 型走 `_can_win=False` 分支 → SCREENIN 成功后 `so = _si['ok']` 赋值
+但**没有跳出** `if not so or so.get('cx') is None:` 块
+⇒ 继续执行紧接着的「第 0 档 / 第 1~3 档」
+⇒ 最后被 `return 'UNREACHABLE_POOL'`（"几何可见但 6px 网格从未赢 ⇒ 产品问题，进分母"）兜住
+⇒ 100 个 parameter 区被误判成"点了点不到"
+```
+
+**为什么此类 bug 反复出现（这是第三次同型）**
+```
+S970 JS_HITGEOM 未定义 → except 吞 → GEOM 兜底桶
+S976 JS_HITLIVE 未过三态 → 条件为假 → POOL 兜底桶
+S979 「赋值后不跳出」→ 后续分档链继续跑 → POOL 兜底桶
+共同点：**一个 if 块内部的成功路径，没有显式截断后续分支**
+⇒ 判据脚本里凡是"分档链"，每档都必须自己负责 return 或显式置跳过标志，
+  不许依赖"前面的分支已经 return 了"这种隐式假设
+```
+
+**修法**：把「第 0 档 + 第 1~3 档」整段（74 行）包进 `if not so or so.get('cx') is None:`
+```
+SCREENIN 成功 ⇒ so 已有 cx ⇒ 这一整段都不进 ⇒ 直接去点击、走 2d 的 pins 判据
+```
+
+**修后小规模实测**（daofeng_4 + aijier_4，24 区）
+```
+分区判定 = {PASS:9, UNREACHABLE_OFFCANVAS:11, PRECONDITION_MISSING:2, SKIP:2}
+POOL 归零（这两个模型原本也没 POOL，主要验证 parameter 不再被兜住）
+⇒ 全量必须重跑：POOL 189 里有 100 条是假红，真实 POOL ≈ 89（待重跑确认）
+```

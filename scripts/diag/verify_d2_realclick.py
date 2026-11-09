@@ -469,80 +469,91 @@ def classify_one(pg, area_name, kind, action, param, idle_secs=2.2, cnt=None):
                         'S975 实测 50/97 会在某个动作下进画面，但那时它自己的动作已在播'
                         '⇒ 静止态永远点不到，与真源同）⇒ 出分母、单列'
                         % (_si.get('box'), _si.get('canvas')))
-        # ═══ 🔴 2026-11-09 S962：拆 GEOM / POOL（审核 5-12 第 2 条）═══
-        # 缺陷：`UNREACHABLE` 与 `UNREACHABLE_GEOM` 曾是**同义两桶**
-        #   （两者判据都是"SCREENOF 返回空"）⇒ 全量产物出现 12+9 两桶，分母被切碎
-        # 正确定义：
-        #   UNREACHABLE_GEOM  该区**不在 __L2_HITGEOM()**（几何退化/顶点出画）⇒ 出分母
-        #   UNREACHABLE_POOL  几何可用，但 6px 网格上一次都没赢 ⇒ **产品问题**，必须进分母
-        # ═══ 🔴 2026-11-10 S970：**三档真生效**（审核 B-1：JS_HITGEOM 从未定义）═══
-        # 旧版 `except: _geo=[]` 把缺常量吞成"空清单" ⇒ 所有区恒无几何 ⇒ GEOM 成兜底桶。
-        # 现在：出口缺失/抛错 ⇒ 独立的 INSTRUMENT_* 桶（**炸出来，不静默**）
-        _next_why = None
-        # ── 第 0 档（S973 新增）：**当前姿态出画** ──
-        # SCREENOF 对「顶点在画布外」的区必然失败（网格扫不到），而这与"几何退化"是两件事。
-        # 见上面 no-entry 分支的 S973 长注释（cux=24/cuy=13.5 实测口径）。
-        _si2 = jload(pg.ev(JS_SCREENIN % ("'%s'" % area_name)), {})
-        if _si2 == 'NO_SCREENIN_EXIT' or not isinstance(_si2, dict):
-            return 'INSTRUMENT_NO_EXIT', \
-                   '__L2_SCREENIN 不可用（%r）⇒ 各档无从判；**不进分母、单列**' \
-                   % (type(_si2).__name__,)
-        if _si2.get('why') == 'EXC':
-            return 'INSTRUMENT_EXC', \
-                   'SCREENIN 抛错：%s ⇒ **不进分母、单列**' % str(_si2.get('err'))[:60]
-        if _si2.get('why') == 'NO_AREA':
-            return 'INSTRUMENT_NO_AREA', \
-                   '该区不在页面 hitAreas（HITINFO 与 hitAreas 不同源）⇒ **不进分母、单列**'
-        if _si2.get('why') == 'NO_INSIDE':
-            # ═══ 🔴 2026-11-10 S976（审核 P2 第 7 条）：措辞必须是**测量**不是推断 ═══
-            # 代码从没做过线段/矩形求交 —— 只是"4px 网格上没有点落入 box"。
-            # 实测数据确实不相交（y≈19~79 vs 画布 ±6.75），结论对，但证据来源要说对。
-            return 'UNREACHABLE_OFFCANVAS', \
-                   ('SCREENIN 的 4px 网格上**没有点落在该区 box 内**（box=%s，画布 ±%s）；'
-                    '静止态出画 ⇒ 换装按钮停放位，**出分母、单列**'
-                    % (_si2.get('box'), _si2.get('canvas')))
-        if _si2.get('why') == 'NO_GEOM':
-            return 'UNREACHABLE_GEOM', '该区无 geom（geomOf 返回 null）⇒ 出分母'
-        # ── 第 1~3 档 ──
-        _geo_raw = pg.ev(JS_HITGEOM)
-        _geo = jload(_geo_raw, None)
-        if _geo == 'NO_HITGEOM_EXIT':
-            return 'INSTRUMENT_NO_EXIT', \
-                   '__L2_HITGEOM 出口不存在 ⇒ 各档无从判；**不进分母、单列**'
-        if isinstance(_geo, dict) and _geo.get('err'):
-            return 'INSTRUMENT_HITGEOM_ERR', \
-                   '__L2_HITGEOM 抛错 %s ⇒ **不进分母、单列**' % str(_geo['err'])[:60]
-        if not isinstance(_geo, list):
-            return 'INSTRUMENT_HITGEOM_ERR', \
-                   '__L2_HITGEOM 返回非清单 %r ⇒ **不进分母、单列**' % (type(_geo).__name__,)
-        _has_geom = any(str(x).lower() == str(area_name).lower() for x in _geo)
-        if not _has_geom:
-            return 'UNREACHABLE_GEOM', \
-                   ('该区不在 __L2_HITGEOM（顶点空/零面积退化；几何区共 %d 个）⇒ 出分母'
-                    % len(_geo))
-        # ═══ 🔴 2026-11-10 S976（审核 P0-1）：**JS_HITLIVE 也必须三态** ═══
-        # 缺陷：旧版 `if isinstance(_live,list) and not any(...)` ⇒ 出口缺失/抛错时
-        #      条件为假 ⇒ 直接穿到 UNREACHABLE_POOL「产品问题，进分母」
-        # ⇒ S970 修好的 GEOM 三态，同型缺陷原封不动留在"进分母"那个桶里
-        _live_raw = pg.ev(JS_HITLIVE)
-        _live = jload(_live_raw, None)
-        if _live == 'NO_HITLIVE_EXIT':
-            return 'INSTRUMENT_NO_EXIT', \
-                   '__L2_HITLIVE 出口不存在 ⇒ INVISIBLE/POOL 两档无从判；**不进分母、单列**'
-        if isinstance(_live, dict) and _live.get('err'):
-            return 'INSTRUMENT_HITLIVE_ERR', \
-                   '__L2_HITLIVE 抛错 %s ⇒ **不进分母、单列**' % str(_live['err'])[:60]
-        if not isinstance(_live, list):
-            return 'INSTRUMENT_HITLIVE_ERR', \
-                   '__L2_HITLIVE 返回非清单 %r ⇒ **不进分母、单列**' % (type(_live).__name__,)
-        if not any(str(x).lower() == str(area_name).lower() for x in _live):
-            return 'UNREACHABLE_INVISIBLE', \
-                   ('在 __L2_HITGEOM 但当前帧不在 __L2_HITLIVE（vis=0；可见区 %d/%d）'
-                    '⇒ 出分母、单列（动画期间的瞬时不可见可能正常）'
-                    % (len(_live), len(_geo)))
-        return 'UNREACHABLE_POOL', \
-               ('几何可用且可见，但 6px 网格从未赢（几何区 %d / 可见区 %d）'
-                '⇒ **产品问题，进分母**' % (len(_geo), len(_live)))
+        # ═══ 🔴🔴 2026-11-10 S979：包一层 `if not so` —— 否则参数型区会被 POOL 兜住 ═══
+        # ## 缺陷（全量汇总才暴露）
+        # ```
+        # by_kind 对账：parameter {'UNREACHABLE_POOL': 100, 'OFFCANVAS': 6, 'GEOM': 1}
+        #               ⇒ **一个 PASS 都没有**
+        # ```
+        # parameter 走 `_can_win=False` 分支，SCREENIN 成功后 `so=_si['ok']` 赋值，
+        # 但**没有跳出** `if not so or so.get('cx') is None:` 块 ⇒ 继续执行下面的
+        # 「第 0 档 / 第 1~3 档」⇒ 最后被 `return UNREACHABLE_POOL` 兜住。
+        # 若拿 `so.get('cx')` 作判据：SCREENIN 成功时它已经有值 ⇒ 不会进这段。
+        if not so or so.get('cx') is None:
+            # ═══ 🔴 2026-11-09 S962：拆 GEOM / POOL（审核 5-12 第 2 条）═══
+            # 缺陷：`UNREACHABLE` 与 `UNREACHABLE_GEOM` 曾是**同义两桶**
+            #   （两者判据都是"SCREENOF 返回空"）⇒ 全量产物出现 12+9 两桶，分母被切碎
+            # 正确定义：
+            #   UNREACHABLE_GEOM  该区**不在 __L2_HITGEOM()**（几何退化/顶点出画）⇒ 出分母
+            #   UNREACHABLE_POOL  几何可用，但 6px 网格上一次都没赢 ⇒ **产品问题**，必须进分母
+            # ═══ 🔴 2026-11-10 S970：**三档真生效**（审核 B-1：JS_HITGEOM 从未定义）═══
+            # 旧版 `except: _geo=[]` 把缺常量吞成"空清单" ⇒ 所有区恒无几何 ⇒ GEOM 成兜底桶。
+            # 现在：出口缺失/抛错 ⇒ 独立的 INSTRUMENT_* 桶（**炸出来，不静默**）
+            _next_why = None
+            # ── 第 0 档（S973 新增）：**当前姿态出画** ──
+            # SCREENOF 对「顶点在画布外」的区必然失败（网格扫不到），而这与"几何退化"是两件事。
+            # 见上面 no-entry 分支的 S973 长注释（cux=24/cuy=13.5 实测口径）。
+            _si2 = jload(pg.ev(JS_SCREENIN % ("'%s'" % area_name)), {})
+            if _si2 == 'NO_SCREENIN_EXIT' or not isinstance(_si2, dict):
+                return 'INSTRUMENT_NO_EXIT', \
+                       '__L2_SCREENIN 不可用（%r）⇒ 各档无从判；**不进分母、单列**' \
+                       % (type(_si2).__name__,)
+            if _si2.get('why') == 'EXC':
+                return 'INSTRUMENT_EXC', \
+                       'SCREENIN 抛错：%s ⇒ **不进分母、单列**' % str(_si2.get('err'))[:60]
+            if _si2.get('why') == 'NO_AREA':
+                return 'INSTRUMENT_NO_AREA', \
+                       '该区不在页面 hitAreas（HITINFO 与 hitAreas 不同源）⇒ **不进分母、单列**'
+            if _si2.get('why') == 'NO_INSIDE':
+                # ═══ 🔴 2026-11-10 S976（审核 P2 第 7 条）：措辞必须是**测量**不是推断 ═══
+                # 代码从没做过线段/矩形求交 —— 只是"4px 网格上没有点落入 box"。
+                # 实测数据确实不相交（y≈19~79 vs 画布 ±6.75），结论对，但证据来源要说对。
+                return 'UNREACHABLE_OFFCANVAS', \
+                       ('SCREENIN 的 4px 网格上**没有点落在该区 box 内**（box=%s，画布 ±%s）；'
+                        '静止态出画 ⇒ 换装按钮停放位，**出分母、单列**'
+                        % (_si2.get('box'), _si2.get('canvas')))
+            if _si2.get('why') == 'NO_GEOM':
+                return 'UNREACHABLE_GEOM', '该区无 geom（geomOf 返回 null）⇒ 出分母'
+            # ── 第 1~3 档 ──
+            _geo_raw = pg.ev(JS_HITGEOM)
+            _geo = jload(_geo_raw, None)
+            if _geo == 'NO_HITGEOM_EXIT':
+                return 'INSTRUMENT_NO_EXIT', \
+                       '__L2_HITGEOM 出口不存在 ⇒ 各档无从判；**不进分母、单列**'
+            if isinstance(_geo, dict) and _geo.get('err'):
+                return 'INSTRUMENT_HITGEOM_ERR', \
+                       '__L2_HITGEOM 抛错 %s ⇒ **不进分母、单列**' % str(_geo['err'])[:60]
+            if not isinstance(_geo, list):
+                return 'INSTRUMENT_HITGEOM_ERR', \
+                       '__L2_HITGEOM 返回非清单 %r ⇒ **不进分母、单列**' % (type(_geo).__name__,)
+            _has_geom = any(str(x).lower() == str(area_name).lower() for x in _geo)
+            if not _has_geom:
+                return 'UNREACHABLE_GEOM', \
+                       ('该区不在 __L2_HITGEOM（顶点空/零面积退化；几何区共 %d 个）⇒ 出分母'
+                        % len(_geo))
+            # ═══ 🔴 2026-11-10 S976（审核 P0-1）：**JS_HITLIVE 也必须三态** ═══
+            # 缺陷：旧版 `if isinstance(_live,list) and not any(...)` ⇒ 出口缺失/抛错时
+            #      条件为假 ⇒ 直接穿到 UNREACHABLE_POOL「产品问题，进分母」
+            # ⇒ S970 修好的 GEOM 三态，同型缺陷原封不动留在"进分母"那个桶里
+            _live_raw = pg.ev(JS_HITLIVE)
+            _live = jload(_live_raw, None)
+            if _live == 'NO_HITLIVE_EXIT':
+                return 'INSTRUMENT_NO_EXIT', \
+                       '__L2_HITLIVE 出口不存在 ⇒ INVISIBLE/POOL 两档无从判；**不进分母、单列**'
+            if isinstance(_live, dict) and _live.get('err'):
+                return 'INSTRUMENT_HITLIVE_ERR', \
+                       '__L2_HITLIVE 抛错 %s ⇒ **不进分母、单列**' % str(_live['err'])[:60]
+            if not isinstance(_live, list):
+                return 'INSTRUMENT_HITLIVE_ERR', \
+                       '__L2_HITLIVE 返回非清单 %r ⇒ **不进分母、单列**' % (type(_live).__name__,)
+            if not any(str(x).lower() == str(area_name).lower() for x in _live):
+                return 'UNREACHABLE_INVISIBLE', \
+                       ('在 __L2_HITGEOM 但当前帧不在 __L2_HITLIVE（vis=0；可见区 %d/%d）'
+                        '⇒ 出分母、单列（动画期间的瞬时不可见可能正常）'
+                        % (len(_live), len(_geo)))
+            return 'UNREACHABLE_POOL', \
+                   ('几何可用且可见，但 6px 网格从未赢（几何区 %d / 可见区 %d）'
+                    '⇒ **产品问题，进分母**' % (len(_geo), len(_live)))
     pg.ev(JS_ARM)
     real_click(pg, so['cx'], so['cy'])
     time.sleep(idle_secs)
