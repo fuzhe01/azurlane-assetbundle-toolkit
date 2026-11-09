@@ -485,11 +485,21 @@ def classify_one(pg, area_name, kind, action, param, idle_secs=2.2, cnt=None):
         _si2 = jload(pg.ev(JS_SCREENIN % ("'%s'" % area_name)), {})
         if _si2 == 'NO_SCREENIN_EXIT' or not isinstance(_si2, dict):
             return 'INSTRUMENT_NO_EXIT', \
-                   '__L2_SCREENIN 不可用（%r）⇒ 三档无从判' % (type(_si2).__name__,)
+                   '__L2_SCREENIN 不可用（%r）⇒ 各档无从判；**不进分母、单列**' \
+                   % (type(_si2).__name__,)
+        if _si2.get('why') == 'EXC':
+            return 'INSTRUMENT_EXC', \
+                   'SCREENIN 抛错：%s ⇒ **不进分母、单列**' % str(_si2.get('err'))[:60]
+        if _si2.get('why') == 'NO_AREA':
+            return 'INSTRUMENT_NO_AREA', \
+                   '该区不在页面 hitAreas（HITINFO 与 hitAreas 不同源）⇒ **不进分母、单列**'
         if _si2.get('why') == 'NO_INSIDE':
+            # ═══ 🔴 2026-11-10 S976（审核 P2 第 7 条）：措辞必须是**测量**不是推断 ═══
+            # 代码从没做过线段/矩形求交 —— 只是"4px 网格上没有点落入 box"。
+            # 实测数据确实不相交（y≈19~79 vs 画布 ±6.75），结论对，但证据来源要说对。
             return 'UNREACHABLE_OFFCANVAS', \
-                   ('box %s 与画布 ±%s 不相交 ⇒ **当前姿态出画**（换装按钮停放位，'
-                    '动画一开可能进画面）⇒ 出分母、单列'
+                   ('SCREENIN 的 4px 网格上**没有点落在该区 box 内**（box=%s，画布 ±%s）；'
+                    '静止态出画 ⇒ 换装按钮停放位，**出分母、单列**'
                     % (_si2.get('box'), _si2.get('canvas')))
         if _si2.get('why') == 'NO_GEOM':
             return 'UNREACHABLE_GEOM', '该区无 geom（geomOf 返回 null）⇒ 出分母'
@@ -498,31 +508,41 @@ def classify_one(pg, area_name, kind, action, param, idle_secs=2.2, cnt=None):
         _geo = jload(_geo_raw, None)
         if _geo == 'NO_HITGEOM_EXIT':
             return 'INSTRUMENT_NO_EXIT', \
-                   '__L2_HITGEOM 出口不存在 ⇒ GEOM/POOL/INVISIBLE 三档无从判（仪器故障，出分母）'
+                   '__L2_HITGEOM 出口不存在 ⇒ 各档无从判；**不进分母、单列**'
         if isinstance(_geo, dict) and _geo.get('err'):
             return 'INSTRUMENT_HITGEOM_ERR', \
-                   '__L2_HITGEOM 抛错 %s ⇒ 仪器故障，出分母' % str(_geo['err'])[:60]
+                   '__L2_HITGEOM 抛错 %s ⇒ **不进分母、单列**' % str(_geo['err'])[:60]
         if not isinstance(_geo, list):
             return 'INSTRUMENT_HITGEOM_ERR', \
-                   '__L2_HITGEOM 返回非清单 %r ⇒ 仪器故障，出分母' % (type(_geo).__name__,)
+                   '__L2_HITGEOM 返回非清单 %r ⇒ **不进分母、单列**' % (type(_geo).__name__,)
         _has_geom = any(str(x).lower() == str(area_name).lower() for x in _geo)
         if not _has_geom:
             return 'UNREACHABLE_GEOM', \
-                   ('该区不在 __L2_HITGEOM（几何退化/顶点出画；几何区共 %d 个）⇒ 出分母'
+                   ('该区不在 __L2_HITGEOM（顶点空/零面积退化；几何区共 %d 个）⇒ 出分母'
                     % len(_geo))
-        # 几何可用 ⇒ 再分「此刻不可见」与「可见但网格从未赢」
+        # ═══ 🔴 2026-11-10 S976（审核 P0-1）：**JS_HITLIVE 也必须三态** ═══
+        # 缺陷：旧版 `if isinstance(_live,list) and not any(...)` ⇒ 出口缺失/抛错时
+        #      条件为假 ⇒ 直接穿到 UNREACHABLE_POOL「产品问题，进分母」
+        # ⇒ S970 修好的 GEOM 三态，同型缺陷原封不动留在"进分母"那个桶里
         _live_raw = pg.ev(JS_HITLIVE)
         _live = jload(_live_raw, None)
-        if isinstance(_live, list) and not any(
-                str(x).lower() == str(area_name).lower() for x in _live):
+        if _live == 'NO_HITLIVE_EXIT':
+            return 'INSTRUMENT_NO_EXIT', \
+                   '__L2_HITLIVE 出口不存在 ⇒ INVISIBLE/POOL 两档无从判；**不进分母、单列**'
+        if isinstance(_live, dict) and _live.get('err'):
+            return 'INSTRUMENT_HITLIVE_ERR', \
+                   '__L2_HITLIVE 抛错 %s ⇒ **不进分母、单列**' % str(_live['err'])[:60]
+        if not isinstance(_live, list):
+            return 'INSTRUMENT_HITLIVE_ERR', \
+                   '__L2_HITLIVE 返回非清单 %r ⇒ **不进分母、单列**' % (type(_live).__name__,)
+        if not any(str(x).lower() == str(area_name).lower() for x in _live):
             return 'UNREACHABLE_INVISIBLE', \
                    ('在 __L2_HITGEOM 但当前帧不在 __L2_HITLIVE（vis=0；可见区 %d/%d）'
                     '⇒ 出分母、单列（动画期间的瞬时不可见可能正常）'
                     % (len(_live), len(_geo)))
         return 'UNREACHABLE_POOL', \
-               ('几何可用且可见，但 6px 网格从未赢（几何区 %d / 可见区 %s）'
-                '⇒ **产品问题，进分母**'
-                % (len(_geo), len(_live) if isinstance(_live, list) else '出口缺失'))
+               ('几何可用且可见，但 6px 网格从未赢（几何区 %d / 可见区 %d）'
+                '⇒ **产品问题，进分母**' % (len(_geo), len(_live)))
     pg.ev(JS_ARM)
     real_click(pg, so['cx'], so['cy'])
     time.sleep(idle_secs)
@@ -736,6 +756,20 @@ def main():
     ap.add_argument('--max-areas', type=int, default=0, help='每模型最多测几个区（0=全部）')
     ap.add_argument('--skip-gate', action='store_true')
     ap.add_argument('--out', default='.diag/d2_realclick.json')
+    # ═══ 🔴 2026-11-10 S976：`--judgable` 只测「可判区」═══
+    # 全库实测（.diag/d2den_summary.json，263 模型 / 守恒 0 失败）：
+    # ```
+    # total 4499 | NO_GEOM 122 (2.7%) | OFFCANVAS 3380 (75.1%)
+    #            | INVISIBLE 181 (4.0%) | **JUDGABLE 816 (18.14%)**
+    # ```
+    # ⇒ 75% 的区是"静止态出画/停放位"，点了也没反应（与真源同），
+    #   对它们跑 2b/2e 会把 4~5 小时全花在必然 UNREACHABLE_OFFCANVAS 的区上，
+    #   而真正有信息量的 **816 区**反而跑不完
+    # ⇒ `--judgable-den FILE`：从分母审计产物里取 judgable_names 白名单
+    ap.add_argument('--judgable-den', default='',
+                    help='分母审计 JSON（.diag/d2den_summary.json）；只测其中的 judgable_names')
+    ap.add_argument('--skip-models', type=int, default=0, help='跳过前 N 个模型（分批跑用）')
+    ap.add_argument('--limit-models', type=int, default=0, help='只跑前 N 个模型')
     a = ap.parse_args()
 
     mapdoc = {}
@@ -745,6 +779,26 @@ def main():
     hc = json.load(open(os.path.join(_ROOT, 'Output', 'gallery_v2', 'hitarea_class.json'),
                         encoding='utf-8'))
     models = [x.strip() for x in a.models.split(',') if x.strip()] or sorted(hc)
+    # ═══ S976：judgable 白名单 + 分批 ═══
+    _jw = {}      # model -> set(judgable 名单)
+    if a.judgable_den:
+        _dp = a.judgable_den if os.path.isabs(a.judgable_den) \
+            else os.path.join(_ROOT, a.judgable_den)
+        _dj = json.load(open(_dp, encoding='utf-8'))
+        for _r in (_dj.get('rows') or []):
+            if _r.get('error'):
+                continue
+            _nm = _r.get('model')
+            _jl = _r.get('judgable_names') or []
+            if _jl:
+                _jw[_nm] = set(str(x) for x in _jl)
+        models = [m for m in models if m in _jw]
+        print('[judgable 白名单] %d 个模型 / %d 个可判区'
+              % (len(models), sum(len(v) for v in _jw.values())))
+    if a.skip_models:
+        models = models[a.skip_models:]
+    if a.limit_models:
+        models = models[:a.limit_models]
     print('=' * 94)
     print('D2 真实点击验证（走 CDP 指针事件 → 页面 onDown/onUp，不经 __l2FireTrigger）')
     print('=' * 94)
@@ -830,6 +884,10 @@ def main():
                               'ignore_action': c.get('ignore_action'),
                               'type': c.get('type'), 'box': _cv})
             todo = areas[:a.max_areas] if a.max_areas else areas
+            # ═══ S976：judgable 白名单过滤（只测真分母内的区）═══
+            if _jw:
+                _want = _jw.get(model) or set()
+                todo = [x for x in todo if str(x['name']) in _want]
             print('\n[%d/%d] %-22s 区 %d（本次测 %d）' % (mi, len(models), model,
                                                           len(areas), len(todo)))
             from collections import Counter
@@ -870,32 +928,54 @@ def main():
                         print('✗ 重叠取样器抛异常 ⇒ 仪器问题，退出')
                         return 2
                     else:
-                        # ═══ 🔴 2026-11-10 S971：no-entry 区的 NO_BASE 是**语义正确**，不是仪器故障 ═══
-                        # 依据（S970 修好 JS_HITGEOM 后实测）：
-                        #   no-entry 区不在 DragParts 竞选表里 ⇒ 它**永远不可能是 argmax**
-                        #   ⇒ 重叠取样器找不到"它赢且 len>=2 的点" ⇒ why=NO_BASE/NO_NBR
-                        #   ⇒ 这不是仪器坏了，是"该区不参与竞选"的必然结果
-                        # 2g 对 no-entry 应当记 ORDER_NA（无可判竞争），
-                        # 否则 135 个 no-entry 区会把 INSTRUMENT_NO_BASE 抬成主桶、掩盖真的仪器故障。
-                        if ar['kind'] == 'no-entry':
+                        # ═══ 🔴🔴 2026-11-10 S976（审核 P0-3）：分流**不许按 kind**，要按"该区有无自有地盘" ═══
+                        # ## 缺陷（14 组互斥已实测）
+                        # ```
+                        # TouchDrag1/2/11~19/22~24：classify 给 UNREACHABLE_OFFCANVAS（产品事实）
+                        #                          2g 又给 INSTRUMENT_NO_BASE（仪器故障）
+                        # ⇒ 同一区同时落"产品事实"与"仪器故障"两桶
+                        # ```
+                        # ## 根因
+                        # ```
+                        # 旧版只看 ar['kind']=='no-entry'。而出画的区（OFFCANVAS）同样
+                        # **在 DragParts 里赢不了、也采不到点** ⇒ why=NO_BASE 同样是语义必然
+                        # ⇒ 判据应该是「该区在屏幕上有没有可采点」，不是「它的分类名叫什么」
+                        # ```
+                        # ## 正确定义
+                        # ```
+                        # SCREENIN ok            ⇒ 框内有屏幕点，但它赢不了 ⇒ ORDER_NA（不参与竞选）
+                        # SCREENIN NO_INSIDE     ⇒ 出画，无自有地盘 ⇒ ORDER_NA
+                        # SCREENIN NO_GEOM       ⇒ 几何退化，2g 无从判 ⇒ ORDER_NA（已由 2b 记 GEOM）
+                        # SCREENIN EXC/出口缺失  ⇒ **真仪器故障** ⇒ INSTRUMENT_*（不进分母、单列）
+                        # ```
+                        _si3 = jload(pg.ev(JS_SCREENIN % ("'%s'" % ar['name'])), {})
+                        _si3ok = isinstance(_si3, dict) and bool(_si3.get('ok'))
+                        _si3why = (_si3 or {}).get('why') if isinstance(_si3, dict) else None
+                        if _si3 == 'NO_SCREENIN_EXIT' or not isinstance(_si3, dict):
+                            cnt['INSTRUMENT_NO_EXIT'] += 1
+                            rows.append({'model': model, 'area': ar['name'],
+                                         'kind': '2g-order', 'verdict': 'INSTRUMENT_NO_EXIT',
+                                         'detail': '__L2_SCREENIN 不可用 ⇒ 无法区分'
+                                                   '「不参与竞选」与「仪器坏了」；'
+                                                   '**不进分母、单列**'})
+                        elif _si3why == 'EXC':
+                            cnt['INSTRUMENT_EXC'] += 1
+                            rows.append({'model': model, 'area': ar['name'],
+                                         'kind': '2g-order', 'verdict': 'INSTRUMENT_EXC',
+                                         'detail': 'SCREENIN 抛错：%s ⇒ **不进分母、单列**'
+                                                   % str(_si3.get('err'))[:60]})
+                        else:
+                            # 有可采点 / 出画 / 无 geom ⇒ 都属"赢不了的语义必然"，不是仪器故障
+                            _sireason = ('框内有屏幕点但赢不了' if _si3ok
+                                         else ('出画（无自有地盘）' if _si3why == 'NO_INSIDE'
+                                               else ('无 geom' if _si3why == 'NO_GEOM'
+                                                     else '未知 why=%r' % (_si3why,))))
                             cnt['ORDER_NA'] += 1
                             rows.append({'model': model, 'area': ar['name'],
                                          'kind': '2g-order', 'verdict': 'ORDER_NA',
-                                         'detail': 'no-entry 区不参与竞选 ⇒ 无重叠可判'
-                                                   '（why=%s；可达性由 2e 判）' % _why})
-                        else:
-                            # ═══ 🔴 2026-11-09 S969：NO_BASE/NO_BOX 是**仪器故障**，不是几何不可用 ═══
-                            # 审核 6-2 反证：chaijun_6 的 12 区里 9 个 TouchDrag* 全是 why=NO_BASE
-                            #   其中 6 个 kind=action（本该由 2b/2c 判）
-                            #   旧版把它们记成 UNREACHABLE_GEOM ⇒ 整批"出分母"
-                            #   ⇒ 该模型最有信息量的动作区全消失、2b/2c 分母归零、零 FAIL
-                            #   ⇒ 读起来像"通过" —— 这是**高级假绿**
-                            # 正确：仪器故障独立成 INSTRUMENT_NO_BASE，既不进 GEOM 也不出分母
-                            cnt['INSTRUMENT_NO_BASE'] += 1
-                            rows.append({'model': model, 'area': ar['name'],
-                                         'kind': '2g-order', 'verdict': 'INSTRUMENT_NO_BASE',
-                                         'detail': '取样器前置失败 why=%s'
-                                                   '（**仪器故障，不是几何不可用**）' % _why})
+                                         'detail': '2g 无可判竞争（%s；重叠取样器 why=%s）'
+                                                   '⇒ 可达性由 2b/2e 判，不是仪器故障'
+                                                   % (_sireason, _why)})
                 else:
                     _ovok = _ovp['ok']
                     _ovp = _ovok
@@ -927,9 +1007,22 @@ def main():
 
                 rows.append({'model': model, 'area': ar['name'], 'kind': ar['kind'],
                              'verdict': v, 'detail': d})
-                mark = {'PASS': '✅', 'FAIL': '❌', 'UNREACHABLE_GEOM': '⊘',
-            'UNREACHABLE_POOL': '⚠️', 'UNREACHABLE_DOMINATED': '⊘'}.get(v, '·')
-                if v in ('FAIL', 'UNREACHABLE_GEOM', 'UNREACHABLE_POOL') or i <= 3:
+                mark = {'PASS': '✅', 'FAIL': '❌',
+                        'UNREACHABLE_GEOM': '⊘', 'UNREACHABLE_OFFCANVAS': '⊘',
+                        'UNREACHABLE_INVISIBLE': '⊘', 'UNREACHABLE_POOL': '⚠️',
+                        'INSTRUMENT_NO_EXIT': '🔧', 'INSTRUMENT_HITGEOM_ERR': '🔧',
+                        'INSTRUMENT_HITLIVE_ERR': '🔧', 'INSTRUMENT_NO_AREA': '🔧',
+                        'INSTRUMENT_EXC': '🔧', 'INSTRUMENT_NO_BASE': '🔧',
+                        'UNMEASURABLE': '❓', 'PRECONDITION_MISSING': '❓'}.get(v, '·')
+                # ═══ 🔴 2026-11-10 S976（审核 P2 第 5 条）：新桶**必须打出来** ═══
+                # 旧过滤只含 FAIL/GEOM/POOL ⇒ INSTRUMENT_* 与 OFFCANVAS 在控制台完全不可见，
+                # 与「炸出来不静默」的初衷相反。
+                _loud = ('FAIL', 'UNREACHABLE_POOL', 'UNREACHABLE_GEOM',
+                         'UNREACHABLE_OFFCANVAS', 'UNREACHABLE_INVISIBLE',
+                         'INSTRUMENT_NO_EXIT', 'INSTRUMENT_HITGEOM_ERR',
+                         'INSTRUMENT_HITLIVE_ERR', 'INSTRUMENT_NO_AREA',
+                         'INSTRUMENT_EXC', 'INSTRUMENT_NO_BASE', 'UNMEASURABLE')
+                if v in _loud or i <= 3:
                     print('   %s %-18s %-16s %s' % (mark, ar['name'], ar['kind'], d[:96]))
             # 2f 门控
             if not a.skip_gate:
@@ -1046,9 +1139,25 @@ def main():
             pass
         return 3
 
-    # ② 分区判定（2b/2e 的 verdict，取最严：FAIL > UNREACHABLE_* > PRECONDITION > PASS）
-    _order = {'FAIL': 0, 'UNREACHABLE_GEOM': 1, 'UNREACHABLE_POOL': 1,
-              'INSTRUMENT_EXC': 2, 'PRECONDITION_MISSING': 3, 'PASS': 4}
+    # ② 分区判定（2b/2e 的 verdict，取最严）
+    # ═══ 🔴 2026-11-10 S976（审核 P2 第 4 条）：`_order` 缺 4 个新桶 ═══
+    # 缺陷：UNREACHABLE_OFFCANVAS / UNREACHABLE_INVISIBLE / INSTRUMENT_* 不在表里
+    #   ⇒ 默认 9，比 PASS(4) **更松** ⇒ 同一区既有 PASS 又有 OFFCANVAS 时，
+    #     取"最严"反而取到 PASS ⇒ 又一次高级假绿
+    # 分级原则：**判出来的最严 > 出分母 > 仪器故障 > 不可观测 > 通过**
+    _order = {'FAIL': 0,
+              'UNREACHABLE_POOL': 1,          # 产品问题（进分母）
+              'UNREACHABLE_GEOM': 2,          # 出分母
+              'UNREACHABLE_OFFCANVAS': 2,     # 出分母
+              'UNREACHABLE_INVISIBLE': 2,     # 出分母
+              'ORDER_NOEXP': 2, 'ORDER_NA': 2, 'ORDER_NOOVERLAP': 2,
+              'INSTRUMENT_EXC': 3,            # 不进分母（仪器故障）
+              'INSTRUMENT_NO_EXIT': 3, 'INSTRUMENT_HITGEOM_ERR': 3,
+              'INSTRUMENT_HITLIVE_ERR': 3, 'INSTRUMENT_NO_AREA': 3,
+              'INSTRUMENT_NO_BASE': 3,
+              'PRECONDITION_MISSING': 4,      # 不可观测
+              'SKIP': 4, 'NO_EXPECTATION': 4, 'UNMEASURABLE': 4,
+              'PASS': 5}
     area_verdict = {}
     order_cnt = Counter()
     for r in ok_rows:
@@ -1082,7 +1191,26 @@ def main():
                         'UNREACHABLE = SCREENOF 网格上从未赢过 hitAt')},
               open(out, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
     print('落盘: %s' % out)
-    return 0 if not total.get('FAIL') else 1
+    # ═══ 🔴 2026-11-10 S976（审核 P2 第 6 条）：退出码只在"无 FAIL"时给 0 ⇒ 假绿 ═══
+    # 缺陷（审核实测）：summary = {'PASS':3,'UNREACHABLE_OFFCANVAS':17} ⇒ rc=0
+    #   ⇒ 即使整条渲染空白（全是 OFFCANVAS/INSTRUMENT）也 rc=0
+    #   ⇒ 闸门读 rc 就以为"通过"
+    # 正确：rc=0 只在「有真判出来的 PASS」且「无 FAIL / 无产品桶 / 无仪器故障」时
+    _fail_n = int(total.get('FAIL', 0))
+    _pool_n = int(total.get('UNREACHABLE_POOL', 0))
+    _instr_n = sum(int(v) for k, v in total.items() if str(k).startswith('INSTRUMENT_'))
+    _pass_n = int(total.get('PASS', 0))
+    if _fail_n or _pool_n or _instr_n or not _pass_n:
+        if _fail_n or _pool_n:
+            _why = '有缺陷（FAIL=%d, POOL=%d）' % (_fail_n, _pool_n)
+        elif _instr_n:
+            _why = '仪器故障 %d 条（结论不可信）' % _instr_n
+        else:
+            _why = '一个区都没判出来（PASS=0）'
+        print('\n退出码判定：FAIL=%d POOL=%d INSTRUMENT=%d PASS=%d ⇒ 非零 —— %s'
+              % (_fail_n, _pool_n, _instr_n, _pass_n, _why))
+        return 1
+    return 0
 
 
 if __name__ == '__main__':

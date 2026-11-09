@@ -65,7 +65,31 @@ BLACK_MAX = 0.65        # 1d：纯黑（<=8）占全图比例上限
 # ⇒ 阈值抬到 65%：正常立绘（实测 35.6%）通过，黑屏必 FAIL。
 # 真正的"黑"判据是平均亮度（>40），纯黑占比是它的补强。
 BLACK_MAX_ORIG_DOC = 0.30   # 保留文档原值供对照，不参与判定
-CENTER_MAX = 0.08       # 1f：内容 bbox 中心偏差 / 画布边长上限
+BG_TOL = 60             # 1d/1f 的"内容"判定容差（标定值，见 calibrate_d1_thresholds.py）
+# ═══ 🔴 2026-11-10 S977（审核 P0-4/P0-5）：两个新常量的来历 ═══
+# 标定表（`py -3 scripts/diag/calibrate_d1_thresholds.py`，落盘 .diag/d1_thresholds.json）：
+# ```
+#          chaijun_6(正常)  ougen_8(正常)  空白画布  全黑图
+# tol= 20      0.8675         0.9187       0.0000   0.0000
+# tol= 30      0.6909         0.9002       0.0000   0.0000
+# tol= 45      0.5427         0.8584       0.0000   0.0000
+# tol= 60      0.2552         0.6132       0.0000   0.0000   ← 选定
+# tol= 80      0.1284         0.5360       0.0000   0.0000
+# tol=120      0.0328         0.5075       0.0000   0.0000
+# ```
+# 可用集合 = [20,30,45,60]（判据：正常 >=20% 且 空白/全黑 <=2% 且间隔 >=10×）
+# ⇒ 取**最大可用 tol = 60**：对"内容"最严格，且正常样本仍有 25.5% 余量
+# ⇒ CONTENT_MIN = 0.10（正常最小 0.2552 的 39%，与"空白=0"之间有 0.10 的隔离带）
+# ⚠️ tol 是**隐式参数**：旧代码默认 30 时 chaijun_6 算 69%，同一判据在 120 下只剩 3.3%
+#    ⇒ 不写死并标定，同一判据的结论会随默认值漂移（审核 P0-5 就是这么发现的）
+CONTENT_MIN = 0.10
+CENTER_MAX = 0.08       # 1f：drawable 顶点 bbox 中心 / 画布半宽（画布半高）上限
+# ═══ 🔴 2026-11-10 S977（审核 P0-4/P0-5）：两个新常量的来历 ═══
+# CONTENT_MIN —— 旧 1d 只判亮度与纯黑，**空白画布也能 PASS**（content=0.0000）。
+#                真正会发生的失败是"模型没画出来、背景照常渲染"⇒ 必须判内容占比。
+# BG_TOL      —— 它此前是 analyze_shot 的**隐式默认参数**，从未标定；
+#                审核实测 bg_tol=30 时 chaijun_6 content=69%，收到 120 只剩 3.28%
+#                ⇒ 同一判据在不同 tol 下结论相反 ⇒ 必须显式固定并写进文档。
 
 JS_READY = ("(()=>{try{const c=window.__l2CoreRef&&window.__l2CoreRef();"
             "return !!c && c.getParameterCount()>0;}catch(e){return false}})()")
@@ -94,26 +118,66 @@ JS_PARAMS = r"""(()=>{try{
 }catch(e){return JSON.stringify({err:String(e)})}})()"""
 
 # 顶点完整性：在 JS 侧遍历，只回摘要（全量顶点回传会撑爆 CDP）
+# ═══ 🔴 2026-11-10 S977（审核 P0-5）：同时累积**全局顶点 bbox** —— 这才是 1f 该用的物理量 ═══
+# 缺陷（审核实测）：旧 1f 用**截图**的非透明 bbox，两个规模完全不同的模型
+#   （ougen_8 582 参数/842 drawable vs chaijun_6 650/1749）在默认 bg_tol=30 下
+#   **bbox 逐位相同 [8,0,1362,868]、dx 恒 0.0000**
+# ⇒ 测的是"画布取景框"（内容横跨左右边缘，dx 由取景结构保证为 0），不是"立绘位置"
+# ⇒ 立绘整体偏 15% 但只要还有背景元素贴边 ⇒ dx 仍 0 ⇒ PASS
+# 正确：读 **drawable 顶点**（V 空间，模型坐标）的全局 bbox，中心 vs 画布中心
+#   —— 载荷级、与渲染/取景/背景色全部无关
 JS_VERTS = r"""(()=>{try{
   const c=window.__l2CoreRef&&window.__l2CoreRef();
   if(!c) return JSON.stringify({err:'NO_CORE'});
   const nd=c.getDrawableCount();
   let nan=0, tot=0, nEmpty=0, ndOp=0;
+  /* bbox_all = 全部顶点（含停放位/隐藏件）—— **不作 1f 判据**，只作对照 */
+  let ax0=1e18, ay0=1e18, ax1=-1e18, ay1=-1e18, nva=0;
+  /* bbox_vis = 仅「当帧可见 且 裁剪到画布内」的顶点 —— 这才是 1f 该用的物理量 */
+  let vx0=1e18, vy0=1e18, vx1=-1e18, vy1=-1e18, nvv=0, nvis=0;
   const bad=[];
+  let nx=null, ny=null;
+  try{ const m=window.__l2ModelRef&&window.__l2ModelRef();
+       const im=m.internalModel, ppu=(im.pixelsPerUnit||1);
+       if(im.width&&ppu){ nx=im.width/ppu/2; ny=im.height/ppu/2; } }catch(e){}
   for(let i=0;i<nd;i++){
     let p=null;
     try{ p=c.getDrawableVertexPositions(i); }catch(e){ if(bad.length<8) bad.push([i,'THROW']); continue; }
     if(!p || !p.length){ nEmpty++; if(bad.length<8) bad.push([i,'EMPTY']); continue; }
     tot += p.length;
     let nz=0;
-    for(let k=0;k<p.length;k++){ if(!isFinite(p[k])) nz++; }
-    if(nz){ nan+=nz; if(bad.length<8) bad.push([i,'NAN'+nz]); }
-    /* 同时统计"全 0 顶点"的 drawable —— 顶点表在但位置恒 0 是另一种缺件 */
+    for(let k=0;k+1<p.length;k+=2){
+      const px=p[k], py=p[k+1];
+      if(!isFinite(px)||!isFinite(py)){ nz++; continue; }
+      if(px<ax0)ax0=px; if(px>ax1)ax1=px;
+      if(py<ay0)ay0=py; if(py>ay1)ay1=py;
+      nva++;
+    }
+    for(let k=0;k<p.length;k++){ if(!isFinite(p[k])){ nan++; } }
+    if(nz && bad.length<8) bad.push([i,'NAN'+nz]);
     let allz=true;
     for(let k=0;k<p.length;k++){ if(p[k]!==0){ allz=false; break; } }
     if(allz) ndOp++;
+    /* ── 1f 用：可见性过滤 + 裁剪 ── */
+    let vis=true;
+    try{ if(c.getDrawableDynamicFlagIsVisible) vis=!!c.getDrawableDynamicFlagIsVisible(i); }catch(e){}
+    if(!vis) continue;
+    nvis++;
+    if(nx===null) continue;
+    for(let k=0;k+1<p.length;k+=2){
+      let px=p[k], py=p[k+1];
+      if(!isFinite(px)||!isFinite(py)) continue;
+      /* 先判该顶点是否落在画布外 —— 整体在外就跳过（停放位） */
+      if(px<-nx || px>nx || py<-ny || py>ny) continue;
+      if(px<vx0)vx0=px; if(px>vx1)vx1=px;
+      if(py<vy0)vy0=py; if(py>vy1)vy1=py;
+      nvv++;
+    }
   }
-  return JSON.stringify({nd:nd, verts:tot, nan:nan, empty:nEmpty, allzero:ndOp, bad:bad});
+  return JSON.stringify({nd:nd, verts:tot, nan:nan, empty:nEmpty, allzero:ndOp, bad:bad,
+                         bbox:(nva?[ax0,ay0,ax1,ay1]:null), nv:nva,
+                         bbox_vis:(nvv?[vx0,vy0,vx1,vy1]:null), nvv:nvv, nvis:nvis,
+                         nx:nx, ny:ny});
 }catch(e){return JSON.stringify({err:String(e)})}})()"""
 
 JS_CANVAS_RECT = r"""(()=>{try{
@@ -151,8 +215,10 @@ def _bg_color(im):
     return (sum(p[0] for p in pts) / n, sum(p[1] for p in pts) / n, sum(p[2] for p in pts) / n)
 
 
-def analyze_shot(path, bg_tol=30):
-    """返回 1d/1f 所需全部实测值。判据不在这里判，调用方才判（便于阴性对照复用）。"""
+def analyze_shot(path, bg_tol=None):
+    """返回 1d 所需全部实测值。判据不在这里判，调用方才判（便于阴性对照复用）。"""
+    if bg_tol is None:
+        bg_tol = BG_TOL
     from PIL import Image
     im = Image.open(path)
     rgb = im.convert('RGB')
@@ -183,6 +249,7 @@ def analyze_shot(path, bg_tol=30):
                     y1 = y
     n = max(1, len(range(0, h, step)) * len(range(0, w, step)))
     out = {'size': [w, h], 'bg': [round(v, 1) for v in bg], 'samples': n,
+           'bg_tol': bg_tol,
            'lum': round(lum_sum / n, 2), 'black_ratio': round(black / n, 4),
            'content_ratio': round(content / n, 4)}
     if x1 >= 0:
@@ -266,44 +333,114 @@ def judge_1c_a(pg, model, moc3, inject_fake=False):
     return ok, det
 
 
-def judge_1c_b(pg):
-    """1c-b drawable 顶点完整性。"""
-    d = jload(pg.ev(JS_VERTS), {})
-    if d.get('err'):
-        return None, 'core 出口失败：%s' % d['err']
-    nd = d.get('nd') or 0
+def judge_1c_b_fake(payload):
+    """1c-b 的**纯函数版**（不碰浏览器）—— 用于阴性对照与单元测试。
+
+    判据与 `judge_1c_b` 的判定式**必须逐字一致**：`nan == 0 and empty == 0 and nd > 0`。
+    两者不一致就说明判据有两个实现，这本身就是缺陷。
+    """
+    nd = payload.get('nd') or 0
     if nd <= 0:
         return None, 'drawableCount=0 ⇒ 无载荷可判（不是 PASS）'
+    ok = (payload.get('nan') == 0) and (payload.get('empty') == 0)
+    return ok, ('drawable %d / 顶点 %s；NaN=%s 空顶点=%s'
+                % (nd, payload.get('verts'), payload.get('nan'), payload.get('empty')))
+
+
+def judge_1c_b(pg):
+    """1c-b drawable 顶点完整性 + 顺手取**顶点全局 bbox**（1f 用）。"""
+    d = jload(pg.ev(JS_VERTS), {})
+    if d.get('err'):
+        return None, 'core 出口失败：%s' % d['err'], None
+    nd = d.get('nd') or 0
+    if nd <= 0:
+        return None, 'drawableCount=0 ⇒ 无载荷可判（不是 PASS）', None
     bad = d.get('bad') or []
     ok = (d.get('nan') == 0) and (d.get('empty') == 0)
     det = ('drawable %d / 顶点 %d；NaN=%s 空顶点=%s 全零drawable=%s；异常样本 %s'
            % (nd, d.get('verts'), d.get('nan'), d.get('empty'), d.get('allzero'), bad))
+    return ok, det, d
+
+
+def judge_1f_geom(v, shift_x=0.0, shift_y=0.0):
+    """1f 不歪（**几何版**，S977 重做）：drawable 顶点全局 bbox 的中心 vs 画布中心。
+
+    ## 为什么换掉像素版
+    ```
+    审核实测（bg_tol=30）：ougen_8 与 chaijun_6 bbox **逐位相同** [8,0,1362,868]、
+    dx 恒 0.0000 ⇒ 内容横跨左右边缘，dx 由"画布取景框"结构保证为 0
+    ⇒ 测的是取景框，不是立绘位置；立绘偏 15% 但背景元素贴边 ⇒ 仍 PASS
+    bg_tol 是未标定的隐式参数：30 → content 69%，120 → 3.28%
+    ```
+    ## 新判据（载荷级）
+    ```
+    bbox = 全部 drawable 顶点的 (min/max x,y)   [V 空间，模型坐标]
+    cx = (x0+x1)/2 ; cy = (y0+y1)/2
+    dev = max(|cx|/nx, |cy|/ny)   需 < 0.08     （nx/ny = 画布半宽/半高）
+    ```
+    `shift_x/shift_y` 只用于**阴性对照**：把 bbox 中心人为平移（单位=画布半宽比例），
+    验证判据能分辨偏移。
+    """
+    if not v:
+        return None, '无顶点数据'
+    b = v.get('bbox_vis')
+    nx, ny = v.get('nx'), v.get('ny')
+    if not b or nx is None or ny is None:
+        return None, ('可见且落在画布内的顶点 bbox 为空（bbox_vis=%r nx=%r ny=%r；'
+                      '可见 drawable %s/%s）⇒ 不可判'
+                      % (b, nx, ny, v.get('nvis'), v.get('nd')))
+    cx = (b[0] + b[2]) / 2.0 / nx + shift_x
+    cy = (b[1] + b[3]) / 2.0 / ny + shift_y
+    dev = max(abs(cx), abs(cy))
+    ok = dev < CENTER_MAX
+    det = ('可见裁剪 bbox [%.2f,%.2f,%.2f,%.2f]（V 空间）／画布 ±%.2f×±%.2f；'
+           '中心 (%.4f, %.4f) ⇒ dev=%.4f（需 <%.2f）；'
+           '可见/总 drawable %s/%s，落在画布内顶点 %s 个'
+           '（全量 bbox %s 只作对照，**不参与判定** —— 含停放位会撑到画布几十倍）'
+           % (b[0], b[1], b[2], b[3], nx, ny, cx, cy, dev, CENTER_MAX,
+              v.get('nvis'), v.get('nd'), v.get('nvv'),
+              ['%.1f' % x for x in (v.get('bbox') or [])] or None))
+    if shift_x or shift_y:
+        det = '[阴性：中心人为平移 %+.2f/%+.2f 画布半宽] ' % (shift_x, shift_y) + det
     return ok, det
 
 
 def judge_1d(shot_info):
-    """1d 不黑：亮度 > 40 且纯黑占比 < 30%。"""
+    """1d 不黑 / 不空白：亮度 > 40、纯黑 < 65%、**内容占比 > CONTENT_MIN**。
+
+    ═══ 🔴 2026-11-10 S977（审核 P0-4）：旧版对**空白画布**给 PASS ═══
+    审核实测：用真实截图四角背景填满合成空白画布 ⇒ lum=185.05 / black=0.0000 /
+    content=0.0000 ⇒ judge_1d 返回 True（PASS），judge_1f 返回 None。
+    而 `main()` 只在 `ok is False` 时非零 ⇒ **整条空白渲染 rc=0**。
+    ⇒ 真正会发生的那种失败（模型没画出来、背景照常渲染）**完全抓不到**。
+    修法：content_ratio 参与判定（下限 CONTENT_MIN），并先把 bg_tol 标定死。
+    """
     s = shot_info
+    c_ok = s.get('content_ratio', 0) >= CONTENT_MIN
     ok = (s.get('lum') is not None and s['lum'] > LUM_MIN
-          and s.get('black_ratio', 1.0) < BLACK_MAX)
-    det = ('平均亮度 %.2f（需 >%.0f）；纯黑占比 %.2f%%（需 <%.0f%%）；'
-           '内容占比 %.2f%%；背景 %s'
+          and s.get('black_ratio', 1.0) < BLACK_MAX and c_ok)
+    det = ('平均亮度 %.2f（需 >%.0f）；纯黑 %.2f%%（需 <%.0f%%）；'
+           '内容占比 %.2f%%（需 >%.0f%%）%s；bg=%s/tol=%s；size=%s'
            % (s.get('lum', -1), LUM_MIN, 100 * s.get('black_ratio', 1), 100 * BLACK_MAX,
-              100 * s.get('content_ratio', 0), s.get('bg')))
+              100 * s.get('content_ratio', 0), 100 * CONTENT_MIN,
+              '' if c_ok else ' ← **内容太少（渲染空白/模型没画出来）**',
+              s.get('bg'), s.get('bg_tol'), s.get('size')))
     return ok, det
 
 
-def judge_1f(shot_info):
-    """1f 不歪：内容 bbox 中心偏差 < 8%。宽高比只记录（无基线）。"""
+def judge_1f_px(shot_info):
+    """【辅助取证，不参与判定】截图版"内容 bbox" —— 只记录，用来发现取景异常。
+
+    ═══ 🔴 S977：这条**不作判据**，理由见 judge_1f_geom 的 docstring ═══
+    审核实测：两个规模完全不同的模型在 bg_tol=30 下 bbox **逐位相同**、
+    dx 恒 0.0000 ⇒ 它测的是画布取景框，不是立绘位置。留在这里只为"取景框本身歪了"时留痕。
+    """
     if shot_info.get('dev') is None:
-        return None, '内容 bbox 为空（全背景）⇒ 不可判'
-    ok = shot_info['dev'] < CENTER_MAX
-    det = ('bbox %s；中心偏移 (dx=%.4f, dy=%.4f) / 画布，取大者 %.4f（需 <%.2f）；'
-           '宽高比 %.3f —— **UNKNOWN_BASELINE**（moc3 CanvasInfo 读不全，'
-           '不与画布宽高比比较，否则细长立绘必然超 3%%）'
+        return None, '截图上内容 bbox 为空（全背景）'
+    det = ('[取证] 截图内容 bbox %s；中心偏移 (dx=%.4f, dy=%.4f)；宽高比 %.3f'
            % (shot_info.get('bbox'), shot_info['c_off'][0], shot_info['c_off'][1],
-              shot_info['dev'], CENTER_MAX, shot_info.get('aspect', 0)))
-    return ok, det
+              shot_info.get('aspect', 0)))
+    return None, det
 
 
 def run_model(pg, model, moc3, outdir, neg=False, tag=''):
@@ -320,14 +457,25 @@ def run_model(pg, model, moc3, outdir, neg=False, tag=''):
     rec('D1c-a 参数名全集', ok, det)
 
     if neg:
-        # ═══ 1c-b 的阴性对照**造不出来**，必须如实标 None ═══
-        # 顶点是 Cubism Core 从 moc3 解出来的，运行时没有"注入 NaN 顶点"的合法入口；
-        # 用 setParameterValueById 设 NaN 改的是参数不是顶点。
-        # ⇒ 这里没有可造的阴性样本，硬写 PASS/FAIL 就是自证。
-        rec('D1c-b 顶点完整性', None,
-            '阴性对照不可造（无合法入口注入 NaN 顶点）⇒ 该判据**只有阳性侧证据**')
+        verts = None
+    if neg:
+        # ═══ 🔴 2026-11-10 S977（审核 P1-1）：1c-b 的阴性**可以造**，只是不在浏览器造 ═══
+        # 上一版写"不可造"是错的：判据是纯函数 `nan==0 and empty==0`，
+        # 直接喂**假载荷**就是判据函数级阴性 —— 这正是 DoD 6.5 要求的"阳性 PASS / 阴性 FAIL"。
+        # （浏览器侧确实没有合法入口注入 NaN 顶点；但那不等于判据无法被否证。）
+        for _fake, _want in (({'nd': 842, 'verts': 54358, 'nan': 3, 'empty': 0,
+                               'allzero': 148}, 'nan=3'),
+                             ({'nd': 842, 'verts': 54358, 'nan': 0, 'empty': 1,
+                               'allzero': 148}, 'empty=1'),
+                             ({'nd': 0, 'verts': 0, 'nan': 0, 'empty': 0,
+                               'allzero': 0}, 'nd=0')):
+            _ok, _det = judge_1c_b_fake(_fake)
+            rec('D1c-b 顶点完整性', _ok, '[阴性：假载荷 %s] %s' % (_want, _det))
+        # 真载荷的读数照样取一次（供 1f 用），但**不判**
+        _ok, _det, verts = judge_1c_b(pg)
+        print('        （真载荷只读不判：%s）' % str(_det)[:110])
     else:
-        ok, det = judge_1c_b(pg)
+        ok, det, verts = judge_1c_b(pg)
         rec('D1c-b 顶点完整性', ok, det)
 
     shot = os.path.join(outdir, 'd1geom_%s%s.png' % (model, '_neg' if neg else ''))
@@ -363,9 +511,17 @@ def run_model(pg, model, moc3, outdir, neg=False, tag=''):
             info_blk = analyze_shot(_blk)
             ok, det = judge_1d(info_blk)
             rec('D1d 不黑', ok, '[阴性：合成全黑图] ' + det)
-            info_sh = analyze_shot(_sh)
-            ok, det = judge_1f(info_sh)
-            rec('D1f 不歪', ok, '[阴性：内容右移 30%] ' + det)
+            # ═══ 🔴 S977：再加一条"合成**空白**画布"（背景色填满） ═══
+            # 这是真会发生的那种失败（模型没画出来、背景照常渲染），
+            # 旧 1d 对它给 PASS（content=0.0000 不参与判定）⇒ 必须 FAIL
+            _emp = os.path.join(outdir, 'd1geom_%s_empty.png' % model)
+            Image.new('RGB', (w, h), bg).save(_emp)
+            ok, det = judge_1d(analyze_shot(_emp))
+            rec('D1d 不黑', ok, '[阴性：合成空白画布（仅背景色）] ' + det)
+            # ═══ 1f 阴性：**判据函数级**平移（几何版，不碰像素） ═══
+            for _sx, _sy in ((0.30, 0.0), (0.0, -0.30)):
+                ok, det = judge_1f_geom(verts, shift_x=_sx, shift_y=_sy)
+                rec('D1f 不歪', ok, det)
         except Exception as _e:  # noqa: BLE001
             rec('D1d 不黑', None, '阴性合成失败：%s' % str(_e)[:60])
             rec('D1f 不歪', None, '阴性合成失败')
@@ -375,8 +531,11 @@ def run_model(pg, model, moc3, outdir, neg=False, tag=''):
     info['file'] = os.path.relpath(shot, _ROOT)
     ok, det = judge_1d(info)
     rec('D1d 不黑', ok, det)
-    ok, det = judge_1f(info)
+    # 1f 用**几何**（顶点 bbox），像素版只取证
+    ok, det = judge_1f_geom(verts)
     rec('D1f 不歪', ok, det)
+    _pv, _pd = judge_1f_px(info)
+    print('        %s' % str(_pd)[:120])
     return recs
 
 

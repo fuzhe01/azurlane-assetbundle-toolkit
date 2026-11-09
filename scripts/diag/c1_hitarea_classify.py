@@ -134,6 +134,38 @@ def main():
     stat = Counter()
     warns = []
 
+    # ═══ 🔴🔴 2026-11-10 S976：全库动作组名并集（判「param 装的是组名还是参数名」）═══
+    # ## 缺陷（审核 6-6 实证）
+    # ```
+    # 530 个 parameter 型里 **393 个的 param 是动作组名**（touch_drag13 / touch_drag14…），
+    # 只有 137 个是真参数名。而下面 :219 的判法只用**本模型**的 grps：
+    #     if prm in grps:  → action
+    #     else:            → parameter, param=prm
+    # ⇒ 当真源说「点它播 touch_drag13」而**该模型的 motion 目录里没有这个组**时，
+    #   prm 不在本模型 grps ⇒ 落到 parameter 型 ⇒ param='touch_drag13'
+    # ```
+    # ## 后果（比"分类不准"严重得多）
+    # ```
+    # verify_d2_realclick.py 的 2d 判据对 parameter 型要求 `str(param) in __l2PinsOf()`
+    # ⇒ 'touch_drag13' 永远不在 pins 里 ⇒ **直接判 FAIL**
+    # ⇒ 393 条假红（审核实测口径 495 含 drag 全部）
+    # ⇒ 而它们真实语义是「真源指定了动作，但该模型没这个动作资源」
+    #   —— 既不是产品的参数缺陷，也不该算进 2d 的分母
+    # ```
+    # ## 判法
+    # ```
+    # param 值出现在**全库任何模型**的 motion 组集合里 ⇒ 它是**组名**，不是参数名
+    #   （参数名形如 Param26 / MB_xxx / Param_Angle_…，不会与组名撞车）
+    # ⇒ 单立 kind='action-missing'：真源指定了组、该模型没有该组 ⇒ 出分母、单列
+    # ```
+    _all_groups = set()
+    for _m in truth:
+        try:
+            _all_groups |= groups_of(_m)
+        except Exception:  # noqa: BLE001
+            pass
+    print('[全库动作组名] %d 个（用于区分 param 装的是组名还是参数名）' % len(_all_groups))
+
     for model, t in sorted(truth.items()):
         areas = t.get("areas") or []
         grps = groups_of(model)
@@ -222,11 +254,18 @@ def main():
                     rec["warnings"].append(
                         "parameter 字段装的是动作组名（已在导出器 override）")
                 else:
-                    rec.update(kind="parameter", param=prm,
-                               evidence="顶层 parameter")
-                    if e.get("ignore_action") == 0:
+                    # ═══ S976：param 在本模型没有该组，但**全库有** ⇒ 它是组名，不是参数名 ═══
+                    if prm in _all_groups:
+                        rec.update(kind="action-missing", action=prm,
+                                   evidence="parameter 装的是动作组名（本模型无该组）")
                         rec["warnings"].append(
-                            "ignore_action=0（该播动作）但只有 parameter")
+                            "真源指定动作 %r，但该模型 motion 目录里没有该组" % prm)
+                    else:
+                        rec.update(kind="parameter", param=prm,
+                                   evidence="顶层 parameter")
+                        if e.get("ignore_action") == 0:
+                            rec["warnings"].append(
+                                "ignore_action=0（该播动作）但只有 parameter")
             else:
                 rec.update(kind="none", evidence="全部行为字段为空")
 
