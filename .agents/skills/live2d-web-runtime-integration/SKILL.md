@@ -1,7 +1,7 @@
 ---
 name: live2d-web-runtime-integration
 description: 在网页里集成 Live2D Cubism Web 运行时做模型渲染与动作播放（pixi 6.5.2 + live2dcubismcore 5.1.0 + pixi-live2d-display 0.4.0 组合），覆盖 model3.json 加载、动作触发（startMotion 传参陷阱）、按部位点击触发（HitAreas 命中判定）、模型尺寸与 fit 基准、交互层反模式、内存销毁与无头 CDP 验证判据，**以及"点模型说话 + 台词字幕"层（§9：语音被下一条动作 dispose、首播竞态、按皮肤序号取词、正文与音频同源、字幕要在全屏目标内、开关验收要反向证据、"这一格没声"要先分清是没接上还是上游没下发）**，**以及逐帧探针的仪器体检前置（§25：十三条仪器 bug，含「手动 `im.update` 步进不能代替自然播放」与「冻结后首帧 extract 仍会推进一次，必须先丢弃一帧」、出帧源解耦、采样点挂 `coreModel.update` 入口、保活必须周期重发、坐标只许用页面出口、`stringify` 丢 undefined 键、pins 对比须先让渡）**，**以及「模型少了一个部件」的定性流程（§27：不透明度绑定反查必须带阳性对照、几何镜像配对区分「有件但关着」与「真的缺件」、真实播放态不冻结审计回答观感、像素差分不能当缺件证据、canvas rect 只许问页面、`getParameterId` 不存在、`getParameterIndex` 越界返回 count）**。当需要让 .moc3/.model3 模型在浏览器里"真的动起来"、或反馈"模型不动/乱抖/点不出动作/显示不全/少一只鞋少一条腿/某个部位消失"、或要在国内网络下载 Live2D 运行时库时使用。触发词：Live2D 网页播放、Cubism 运行时、pixi-live2d-display、Live2DModel 动作、模型点不动、idle 不播、HitAreas 点击、播完动作就卡死、判定区全丢、参数残留复位、模型画面是碎片堆、部件乱叠在一起、贴图错绑、Textures 顺序、加载成功但画面错乱、话没说完就被掐、一点声音都没有、台词字幕、点立绘出声、全屏没字幕、有声没字幕、audio 播放器看不见、逐帧探针、出帧源、1Hz 节流、fps 假绿、探针仪器坏了、部位消失、少一只鞋、少一条腿、部件是不是丢了、参数反查、不透明度绑定、镜像配对、参数效果测量、冻眨眼、相对阈值、整模重建。不适用于 Live2D 模型文件的 AssetBundle 逆向还原（那是 unity-assetbundle-painting-restore）与纯截图导出（headless-chrome-cdp-batch-export）。
-version: 1.10.50
+version: 1.10.51
 ---
 
 # Live2D 网页运行时集成
@@ -2654,3 +2654,96 @@ C 阴性对照     不触发时该参数停在基线 ⇒ 证明不是"无脑写�
 D 结构不变式   key 集必须一一对应（本项目 state_sets ↔ state_modes 59/59，
                 且条目分布 {1:83, 2:85}）
 ```
+
+---
+
+## §28.23 「取峰值」类判据在有动画曲线时必然假红/假绿（2026-11-09）
+
+**症状**：某个 state 类规格，期望值 X，观测到 Y≠X，判 FAIL。你怀疑 pins 残留 / 采样太早 / 平滑没跑完。
+
+### 30 秒判死法（零浏览器成本）
+```bash
+# 读该触发组自己那条参数曲线的关键点
+py -3 - <<'EOF'
+import json
+d = json.load(open('Output/Live2D/<model>/motion/<trigger>.motion3.json'))
+for c in d['Curves']:
+    if c.get('Target') == 'Parameter' and c.get('Id') == '<param>':
+        print(c['Segments'][:12])     # 看首值 / 末值 / 值域
+EOF
+```
+```
+观测值 == 曲线 t=0 首值   ⇒ 采到曲线初值，与 pin 无关
+观测值 ∈ 曲线值域         ⇒ 曲线可解释，与 pin 无关
+该组根本没有这条曲线      ⇒ 才轮到 pin / 曲线让路
+```
+
+**本项目实测**：7 条 FAIL **7/7** 全部能被触发组自己的曲线解释（5 条精确等于曲线首值）。
+因此「清 pins」的 A/B 对照 80 条跑完**零迁移** —— 归因从一开始就是错的。
+
+### 三条一般化判据
+```
+① 一个断言若其「期望值」落在被测驱动源（曲线）的值域内，它就**没有区分力**
+② 「取峰值 / 取极值」类判据天然会被任何有变化的曲线满足
+   ⇒ 只配用于「该组曲线不驱动该参数」或「曲线是 const」的参数
+③ PASS 侧同样要查：本项目 35 条 PASS 里 6 条的期望值落在曲线值域内（假绿）
+   ⇒ 只看通过率会漏掉一半问题
+```
+
+### 正确做法：按曲线性质三分流（数据都在离线表里）
+```
+nature == 'anim'      ⇒ NO_DISCRIMINATION（结构上不可判，单列，不进 PASS/FAIL）
+nature == 'const'     ⇒ 判据有效（曲线是定值，pin 赢）
+曲线不含该参数         ⇒ 判据最有效（观测只能来自 pin）
+表里查不到             ⇒ **ERROR**（仪器问题），**不要**与 anim 混成一档
+                         否则等于用可修的数据缺陷冒充"结构性不可判" ⇒ 新的分母造假
+```
+数据源：`Output/gallery_v2/motion_curve_sets.json`（`{模型:{组:[参数]}}`）+
+`Output/gallery_v2/curve_nature.json`（`{models:{模型:{组:{参数:'anim'|'const'}}}}`，注意 `models` 包裹层）。
+
+---
+
+## §28.24 `rc` 非零且判据里出现「没看到 / 读不到 / 值不对」⇒ 先查观测方式，不是查产品（2026-11-09）
+
+本项目一轮内 **5 次 `rc` 非零，5 次全是判据问题、0 次产品问题**：
+
+```
+现象                                     真因
+三口径探针结论说"采样更早"                T1 等了 4s，而曲线 2.25s 早已播完（改了自己的会话状态）
+清 pins 后 80 条判决零迁移                用已被否证的手段当修法
+selftest 报 currentGroup='idle2'          瞬时轮询抓 1.5s 窗口，而 fallback_idle=2（**正确回落**）
+阴性对照没判红                            取样挑到了 nature='anim' 的条目（尺子本身没刻度）
+```
+
+### 三条硬判据
+```
+① 短窗口事件一律用「页面内变化日志」，不读瞬时值
+   动作时长 < 2s 的全部适用（本项目 action_trigger 218 条里 43 条 = 19.7%，
+   最短 0.68s ⇒ 轮询 0.08s + CDP 往返只够采 3~5 点，大概率一个都撞不上）
+```
+```js
+// play/fire 之前 arm
+window.__l2GL=[]; const t0=performance.now();
+window.__l2GLTimer=setInterval(()=>{
+  try{
+    const s=window.__l2StateData&&window.__l2StateData();
+    const g=String((s&&s.actionName)||'');
+    const L=window.__l2GL;
+    if(!L.length || L[L.length-1].g!==g) L.push({g:g,t:Math.round(performance.now()-t0)});
+  }catch(e){}
+},16);
+// 判据：日志里出现过目标组（帧率再低也不漏）
+```
+```
+② 阴性对照的取样条件里必须含「该条判据有效」
+   否则是用一把已知没刻度的尺子去校准尺子 ⇒ 必然报"裁判没有区分力"
+   但**不要**因此放宽「阴性对照没判红 ⇒ 通过率作废」这条闸门，那是裁判自证的根
+③ 「装好了没接线」比"写错了"更危险
+   本项目实证：一个带完整注释、返回四态、看着很像用上了的判据函数，
+   全文只有 `def` 那一行、**零调用点**，而文档已按它写了结论。
+   ⇒ 落地检查必须 grep 调用次数，不是 grep 定义是否存在
+```
+
+### 一处改动治三处
+`selftest` + `run_action` + 400 条的可复现性，都是同一个病：**用瞬时轮询抓短窗口事件**。
+换成 recorder 一次解决，且顺带满足「'未观测到' ≠ '不存在'」。
