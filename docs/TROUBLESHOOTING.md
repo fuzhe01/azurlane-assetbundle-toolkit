@@ -12301,7 +12301,9 @@ map 146 / 目录 264 / hitarea_class 264
 ### ④ 26 个 `_hx` 画法变体全部无 map 条目
 ```
 其中只有 7 个的基础名在 map 里（aijier_3_hx 等 19 个连基础名都没有）
-技能 §9.3：画法变体不是另一张皮肤，应直接继承本皮肤
+🔴 **原引「技能 §9.3」是错的（不存在）**，正确出处见 D1-D5_可执行判据.md 的 S967 更正：
+unity-assetbundle-painting-restore 第 4.8 步 + safe-pipeline-fix-targeted-rerun 分支 F/B7
+结构证据：7 组 base↔hx 的 HitArea 集合 6/7 完全相同且顺序一致；逐文件 sha256 显示 _hx 是美术重烤+moc3 微调
 ⇒ 前端零继承逻辑（grep `_hx` in index.html = 1 处，是 prefab 注释）
 ⇒ 那 7 个 `_hx` 本该继承基础皮肤的交互配置，目前是**静默空配置**
 ⇒ 修法：在 build_ship_l2d_map.py 里对 key.endswith('_hx') 复制基础名条目，
@@ -13194,4 +13196,75 @@ map：146 → **153 模型** / 4050 → **4124 条**
 ① wuqi_3_hx 的 map 行数 == 34（实测，不是盲拷的 34 里哪些被砍）
 ② 重跑分类器后 no-entry ≈ 134~135
 ③ 继承不能凭空给 _hx 造出基础名没有的 draw
+```### S966-S969 / 第六轮：GEOM 三档 + 2e 阳性对照 + NO_BASE 独立成桶
+
+#### S966 / `UNREACHABLE` 三档（`HITLIVE` 零新增出口）
+```
+不在 HITGEOM               ⇒ UNREACHABLE_GEOM       出分母（顶点缺失/面积 0）
+有几何但不在 HITLIVE        ⇒ UNREACHABLE_INVISIBLE  出分母（真源 renderer.enabled=false 同样不可点）
+有几何 + 有 vis 却没赢       ⇒ UNREACHABLE_POOL       **真产品问题，进分母**
+```
+判据来源：`__L2_HITLIVE`（index.html:6297，`!!geomOf(h)&&visOf(h.idx)`）已存在。
+**仍未做**：`UNREACHABLE_GEOM` 的判据还是「不在 HITGEOM」，**不含"出画"**
+（geomOf 刻意不做画布求交）—— S925 的对照判据（Touch* bbox vs 最大美术件 bbox）仍未实现。
+
+#### S967 / 修正虚构引用（审核 6-1 指出的方法论违规）
+```
+原写：「技能 §9.3：画法变体不是另一张皮肤，应直接继承本皮肤」
+🔴 **全库 16 个技能里没有 §9.3，这句不存在**
+正确出处两条：
+  1. unity-assetbundle-painting-restore 第 4.8 步（SKILL.md:207-208）
+     「和谐版（_hx）的遮挡条去掉后不会泄内容 —— 和谐处理本来就烤在 _hx 的底图里」
+  2. safe-pipeline-fix-targeted-rerun 分支 F（L705）「剥**已承认的**画法后缀再命中」
+     + B7（L340）「画法后缀确实会被单独立行」
+结构证据（可复核）：
+  7 组 base↔hx 的 HitArea 集合 6/7 完全相同且顺序一致，xinnong_3 是 8 vs 5
+    （缺 TouchDrag2/3/4，而其 motion 目录确实没有这三组 ⇒ 不是丢件）
+  逐文件 sha256：xinnong_3 18 文件全同；wuqi_3 39 同/10 个 motion3 小幅不同
+    aijier_3 texture_00.png +101KB（美术重烤）；moc3 摘要 26/26 全不同
+  ⇒ _hx = **同一皮肤的和谐版（美术重烤 + moc3 微调）**，不是另一张皮肤
+```
+**教训**：用不可核对的出处（不存在的技能小节）给结论背书，即使结论对也算违规 ——
+它阻断了复核。**引用必须能被 grep 到。**
+
+#### S968 / 2e 的 PASS 挂到「同模型阳性对照」上（审核 6-1 第六节）
+```
+问题：修完 _hx 后 no-entry = 135，其中 130 区是「该 draw 名在真源无条目」
+      它们的**期望本身就是"点了不该响应"**
+      ⇒ 一个"什么都不响应"的实现同样 100% PASS ⇒ **无条件真绿**
+      ⇒ 与 S960 撤回 GATE_PASS 是同一种病（期望值与被测系统常态重合）
+修法：model_positive_control(pg, areas)
+      同模型内点一个 kind=action 且有 action 的区 ⇒ 组必须变成该 action
+      阳性对照未 PASS ⇒ 该模型所有 no-entry 的 PASS **降级为 UNMEASURABLE**
+      前置：点击前已停在 want ⇒ 阳性对照不可判（无区分力）
+```
+
+#### S969 / `NO_BASE` 独立成 `INSTRUMENT_NO_BASE`（审核 6-2 硬反证）
+```
+反证（chaijun_6 的产物）：
+  12 区里 **9 个 TouchDrag* 全是 why=NO_BASE**，其中 6 个 kind=action（本该由 2b/2c 判）
+  旧版把它们记成 UNREACHABLE_GEOM ⇒ 整批"出分母"
+  ⇒ 该模型最有信息量的动作区全消失、2b/2c 分母归零、零 FAIL
+  ⇒ **读起来像"通过"** —— 高级假绿
+修法：NO_BASE / NO_BOX / EXC ⇒ INSTRUMENT_NO_BASE，**既不进 GEOM 也不出分母**
+实跑（chaijun_6 --max-areas 12，已落盘）：
+  areas_total = 12
+  分区判定   = {PASS: 3, UNREACHABLE_GEOM: 9}
+  2g 排序单列 = {ORDER_NOOVERLAP: 3, INSTRUMENT_NO_BASE: 9}   ← 仪器故障已独立
+```
+
+#### 本轮补上的 DoD 6.5 证据
+```
+S947（summary 改 areas_total）与 S962/S963（同义两桶 + 归桶按 kind）此前**无修后落盘产物**，
+审核 6-2 指出"只能写已改未验"。本次 chaijun_6 落盘产物首次同时出现：
+  areas_total=12 / 分区判定 / 2g 排序单列 三块 ⇒ 这三条现在有实跑证据
+```
+
+#### 仍未修
+```
+① UNREACHABLE_GEOM 判据不含"出画"（S925 的对照判据未实现）
+② 2e 的阴阳样本仍为 0（阳性对照已接线，需跑含 no-entry 的模型验证）
+③ 2g 仍零 ORDER_PASS / ORDER_FAIL 样本
+④ drag 型 207 区未单立档
+⑤ _inAct（10 模型）/ check_page_js（node 假绿）
 ```

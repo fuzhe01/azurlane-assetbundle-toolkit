@@ -484,6 +484,48 @@ def gate_test(pg, areas, idle_set):
             % (playing, tgt['name'], _own, before, after, _own_seen, _seq[:4]))
 
 
+def model_positive_control(pg, areas):
+    """2e 的**同模型阳性对照**（审核 6-1 第六节，最关键的一条）。
+
+    ## 为什么必须有
+    ```
+    修完 _hx 后 no-entry 从 205 降到 135，其中 130 区是「该 draw 名在真源无条目」
+    它们的**期望本身就是"点了不该响应"**
+    ⇒ 一个"什么都不响应"的实现同样 100% PASS
+    ⇒ 2e 的 PASS 是**无条件真绿**
+    这与 S960 撤回 GATE_PASS 是同一种病（期望值与被测系统常态重合 ⇒ 判据恒真）
+    ```
+    ## 判据
+    ```
+    同模型内点一个 **kind=action 且有 action** 的区 ⇒ 组必须变成该 action
+    阳性对照 PASS ⇒ 该模型的 2e PASS 才可信
+    阳性对照 FAIL/不可建 ⇒ 该模型所有 no-entry 的 PASS 降级为 UNMEASURABLE
+    ```
+    """
+    cand = None
+    for a in areas:
+        if a.get('kind') == 'action' and a.get('action'):
+            cand = a
+            break
+    if not cand:
+        return None, '同模型无 action 区 ⇒ 阳性对照不可建'
+    so = jload(pg.ev(JS_SCREENOF % cand['name']), {})
+    if not so or so.get('cx') is None:
+        return None, '%s 不可达 ⇒ 阳性对照不可建' % cand['name']
+    want = str(cand.get('action'))
+    before = jload(pg.ev(JS_STATE), {}).get('group', '')
+    if str(before) == want:
+        # 点击前已停在 want（残留）⇒ 无区分力
+        return None, '标注前已停在 %r ⇒ 阳性对照不可判' % want
+    real_click(pg, so['cx'], so['cy'])
+    time.sleep(1.8)
+    after = jload(pg.ev(JS_STATE), {}).get('group', '')
+    ok = (after == want)
+    return ('PASS' if ok else 'FAIL'), (
+        '同模型阳性对照：点 %s（action=%r）⇒ 组应变 %r；实得 before=%r after=%r'
+        % (cand['name'], want, want, before, after))
+
+
 def gate_positive_control(pg, areas, playing):
     """2f 的**阳性对照**（审核 5-3 ① 第 2 步）。
 
@@ -654,10 +696,18 @@ def main():
                         print('✗ 重叠取样器抛异常 ⇒ 仪器问题，退出')
                         return 2
                     else:
-                        cnt['UNREACHABLE_GEOM'] += 1
+                        # ═══ 🔴 2026-11-09 S969：NO_BASE/NO_BOX 是**仪器故障**，不是几何不可用 ═══
+                        # 审核 6-2 反证：chaijun_6 的 12 区里 9 个 TouchDrag* 全是 why=NO_BASE
+                        #   其中 6 个 kind=action（本该由 2b/2c 判）
+                        #   旧版把它们记成 UNREACHABLE_GEOM ⇒ 整批"出分母"
+                        #   ⇒ 该模型最有信息量的动作区全消失、2b/2c 分母归零、零 FAIL
+                        #   ⇒ 读起来像"通过" —— 这是**高级假绿**
+                        # 正确：仪器故障独立成 INSTRUMENT_NO_BASE，既不进 GEOM 也不出分母
+                        cnt['INSTRUMENT_NO_BASE'] += 1
                         rows.append({'model': model, 'area': ar['name'],
-                                     'kind': '2g-order', 'verdict': 'UNREACHABLE_GEOM',
-                                     'detail': '取样器前置失败 why=%s' % _why})
+                                     'kind': '2g-order', 'verdict': 'INSTRUMENT_NO_BASE',
+                                     'detail': '取样器前置失败 why=%s（**仪器故障，不是几何不可用**）'
+                                               % _why})
                 else:
                     _ovok = _ovp['ok']
                     _ovp = _ovok
@@ -735,6 +785,31 @@ def main():
                     print('   %s [2f 门控] %s' % ({'PASS': '✅', 'FAIL': '❌'}.get(gv, '·'), gd[:110]))
                 else:
                     print('   ⊘ [2f 门控] %s' % gd)
+            # ═══ 🔴 2026-11-09 S968：2e 的 PASS 只有在同模型阳性对照通过时才可信 ═══
+            _noent = [r for r in rows
+                      if r.get('model') == model and r.get('kind') == 'no-entry'
+                      and r.get('verdict') == 'PASS']
+            if _noent:
+                _mv, _md = model_positive_control(pg, areas)
+                rows.append({'model': model, 'area': '(model-ctrl)',
+                             'kind': 'no-entry-ctrl',
+                             'verdict': ('MODEL_CTRL_' + _mv) if _mv else 'MODEL_CTRL_NA',
+                             'detail': _md})
+                print('   %s [2e 阳性] %s' % (
+                    '✅' if _mv == 'PASS' else ('⊘' if not _mv else '❌'), _md[:105]))
+                if _mv != 'PASS':
+                    _n = 0
+                    for _r in _noent:
+                        _r['verdict'] = 'UNMEASURABLE'
+                        _r['detail'] = ('[降级] 同模型阳性对照未通过（%s）'
+                                        '⇒ 「点了不响应」无法证明是真源无配置'
+                                        % (_mv or 'NA'))
+                        _n += 1
+                    cnt['PASS'] -= _n
+                    cnt['UNMEASURABLE'] += _n
+                    print('   ⚠️ %d 条 no-entry PASS 已降级为 UNMEASURABLE'
+                          '（否则就是"什么都不响应"也全绿）' % _n)
+
             print('   → %s' % dict(cnt))
     finally:
         try:
