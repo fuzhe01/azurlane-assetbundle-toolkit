@@ -6102,6 +6102,26 @@ async function renderLive2D(s, sk){
        __L2_HIT    = 单次随机选取结果；__L2_HITUSE = 可用（非退化）框清单，供可视化对齐。
        真实点击路径仍走下面的 pointerdown→hitAt，探针不许绕过它（WF-16 规则）。 */
     window.__L2_HIT=(x,y)=>hitAt(x,y);
+    /* ═══ 🔴 2026-11-09 S931：`__l2PinsOf` **全库零赋值**（只有读取处 :9239）═══
+       ## 缺陷（审核 4-11）
+       ```
+       探针 JS_STATE 里 `window.__l2PinsOf?window.__l2PinsOf():null`
+       ⇒ 恒 null ⇒ pins={} ⇒ 2d 的 `str(param) in pins` 恒 False
+       ⇒ parameter 型全判 FAIL，但那是**仪器缺失**，不是产品缺陷
+       （"装好了没接线"第 7 次，这次是探针依赖一个不存在的出口）
+       ```
+       ## 判据：三态读，不许合成一档
+       ```
+       pins 出口不存在        ⇒ PRECONDITION_MISSING（不进 PASS/FAIL）
+       pins 存在但无该键       ⇒ FAIL
+       键存在且值相对点击前变化 ⇒ PASS（D1-D5：变化 >= 1 ULP）
+       ```
+       出口返回**新对象**（不暴露内部 dict 让探针改到产品状态）。
+    */
+    window.__l2PinsOf=()=>{ try{
+        if(typeof pins==='object' && pins) return Object.assign({}, pins);
+        return {};
+      }catch(e){ return {}; } };
     window.__L2_HITALL=(x,y)=>hitAll(x,y).map(o=>o.name);
     /* ═══ 🔴 2026-11-09 S917：坐标系陷阱 —— 补两个**吃屏幕坐标**的出口 ═══
        ## 缺陷（实测 aersasi_3 67 区全"不可达"）

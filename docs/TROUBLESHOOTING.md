@@ -12705,4 +12705,100 @@ ANIM_STATE[key].loops 含 touch_* 的模型 10 个（aierdeliqi_4 / aimierbeierd
    不许读"离线算出的期望值是否非空"（2g 恒绿的根因）
 ③ 同一份文件里名字解析必须**只有一个入口**（`_cls_of` 与 `cls.get` 并存 ⇒ 两套口径）
    修名字断层时，要 grep **每一个消费该名字的入口**，不是只修被报的那一处
+```## S931-S935. 审核 4-11/4-12 的三条硬问题（两条已修，一条待做）
+
+### S931 / `__l2PinsOf` 全库零赋值 —— 已修（改为诚实三态）
+```
+$ grep window.__l2PinsOf gallery_src/index.html
+9239:  const _pf=window.__l2PinsOf;      ← 只有**读**，全库**零赋值**
+
+⇒ 探针 JS_STATE 恒拿 null ⇒ pins={} ⇒ 2d 的 `str(param) in pins` 恒 False
+⇒ parameter 型全判 FAIL，但那是**仪器缺失**，不是产品缺陷
+  （"装好了没接线"第 7 次，这次是探针依赖一个不存在的出口）
+```
+**修法**：补 `window.__l2PinsOf=()=>Object.assign({}, pins)` + 2d 改三态
+```
+pins 出口不存在/为空  ⇒ PRECONDITION_MISSING（**不进 PASS/FAIL**）
+pins 有键但值未变     ⇒ FAIL
+值相对点击前变化      ⇒ PASS（D1-D5：变化 >= 1 ULP）
+```
+**实跑验证**：`PRECONDITION_MISSING: 1`（此前是假 FAIL）✅
+
+### S932 / 就绪判据把「有配置行」当成「模型就绪」 —— 已修
+```
+旧：return !!(c && m && window.__l2Rows && window.__l2Rows().length)
+而 z46_3 等 **127 个无 map 模型** rows 恒 0 ⇒ 永远 MODEL_NOT_READY ⇒ 被跳过
+⇒ 覆盖率分母再一次塌陷
+新：return !!(c && m && (c.getDrawableCount?c.getDrawableCount():1)>0)
+   rows 另作数据判据，不再兼任就绪判据
+```
+
+### S933 / `check_order` 仍用原始 `cls` —— 已修
+```
+S924 只修了「构造 areas」那一路；check_order 内部 `cls.get(best)` 仍是原始键
+⇒ 补区（小写名 touchdrag21）恒 miss ⇒ exp=None ⇒ ORDER_NOEXP 全落空
+新：check_order 收 `cls_of` 可调用对象，与 areas 共用**同一个查表入口**
+```
+
+### S934 / 2g 取样点用错出口（`ORDER_SINGLE` 的根因）—— 待做
+```
+__L2_SCREENOF 的内部实现是：
+  网格采样 → mask → 距离变换 → 取「**自身地盘内离边缘最远**」的点
+⇒ 它刻意避开边缘，正是为 2b/2e「点这个区就只点这个区」
+⇒ 拿它当 2g 的取样点 = **拿一个被设计成"无竞争"的点去测竞争** ⇒ 必然 SINGLE
+
+实跑证据：ougen_8 ORDER_SINGLE = 3/6，ORDER_EMPTY = 1
+
+⇒ 一个出口被两种相反用途共用：
+   2b/2e 要「无干扰点」→ SCREENOF
+   2g   要「重叠点」   → 需要**新增**取样器（不要改 SCREENOF，会污染 2b/2e）
+```
+
+**正确做法（审核 4-12 给的实现路径）**
+```
+新增 __L2_SCREENOF_OVERLAP(name)：
+  ① 用 SCREENOF(name) 返回的 box（屏幕坐标）做网格，**向外扩 10~15px**（邻区边界在那里）
+  ② 每个点 p：all = __L2_LOCALHITALL(p.x,p.y)
+     best = argmax(dp[nm] for nm in all if nm in dp)
+  ③ 先取 all.length 最大的点（重叠最多的地方），看那里 argmax 是不是它
+  ④ 若整块地盘上 argmax 恒不为它 ⇒ UNREACHABLE_DOMINATED（真源同样点不到）
+  ⑤ 找到点后点击 ⇒ 实际组必须 == cls[name].action ⇒ 这才是 2g
+采样步长 4~6px。
+```
+
+### S935 / `UNREACHABLE` 必须拆三档（否则 2a 覆盖率永不可能 100%）
+```
+UNREACHABLE_DOMINATED  几何在画布内，但任何点上都败给更大 dp 的区
+                       ⇒ **真源 GetDragPart 是 argmax，那里同样点不到** ⇒ 出分母
+UNREACHABLE_GEOM       几何退化/顶点全部出画 ⇒ 出分母（但须给美术件对照，见 S925）
+UNREACHABLE_POOL       几何可用、dp 也不小，但 6px 网格从未赢 ⇒ **产品 bug** ⇒ 必须进分母
+
+判据：DOMINATED 可离线算 —— 取该区 box 内采样点，
+     用 __L2_LOCALHITALL 看每点 argmax 是否恒不为它；全不为它 ⇒ dominated
+```
+**注意**：`TouchDrag1`（ougen_8 下标 4）几乎必然 DOMINATED
+（真源 argmax ⇒ 最早注册的区总被后继覆盖）⇒ 它 UNREACHABLE 不是缺陷。
+
+### 三条判据的分工（写清，避免再次复用错出口）
+```
+2b  点「无干扰点」(SCREENOF)  ⇒ 判该区自己的 action        ← 已跑，3 条 PASS 是真的
+2e  点「无干扰点」(SCREENOF)  ⇒ 判 no-entry 不变           ← 同源，可信
+2g  点「重叠点」(OVERLAP)     ⇒ 判 argmax 是否与离线 dp 一致 ← 尚未真正执行过
+```
+
+### 本轮唯一一条硬证据（必须记住）
+```
+ougen_8 的三个标准区，真实指针事件下：
+  seq=['idle','touch_head']   after='touch_head'
+  seq=['idle','touch_body']   after='touch_body'
+  seq=['idle','touch_special'] after='touch_special'
+⇒ 这条链是真的通了（不是 __l2FireTrigger）
+⇒ 且同时在证 S914 的 dp 表生效（Body 赢过 Head，符合 Special=1<Head=2<Body=3）
+```
+
+### 现在**不能**说 D2 有任何产品的红或绿（除上述 3 条标准区）
+```
+FAIL 1 条（旧 pins）→ 已证是仪器缺失
+UNREACHABLE 2 条     → 多数属 DOMINATED 或 geometry，待三档拆分确认
+ORDER_* 全部          → 取样点用错出口，尚未产生有效判据
 ```

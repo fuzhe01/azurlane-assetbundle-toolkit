@@ -161,7 +161,7 @@ def wait_model(pg, budget=90):
         try:
             if pg.ev("(()=>{try{const c=window.__l2CoreRef&&window.__l2CoreRef();"
                      "const m=window.__l2ModelRef&&window.__l2ModelRef();"
-                     "return !!(c&&m&&window.__l2Rows&&window.__l2Rows().length);}"
+                     "return !!(c&&m&&(c.getDrawableCount?c.getDrawableCount():1)>0);}"
                      "catch(e){return false}})()") is True:
                 return True
         except Exception:  # noqa: BLE001
@@ -191,7 +191,7 @@ def nav(pg, model):
     return ok
 
 
-def check_order(pg, x, y, dp_index, cls, after_group=''):
+def check_order(pg, x, y, dp_index, cls_of, after_group=''):
     """2g 排序一致性：期望胜者 = 候选集里 DragParts 下标最大者（离线算，不读产品 idx）。"""
     cands = jload(pg.ev(JS_HITALL % (x, y)), [])
     if not isinstance(cands, list) or len(cands) < 2:
@@ -206,7 +206,8 @@ def check_order(pg, x, y, dp_index, cls, after_group=''):
     if best is None:
         return None, '候选集里没有任何已注册区'
     exp = None
-    c = cls.get(best) or {}
+    # S932：用**同一个查表入口**（cls_of），否则补区（小写名）恒 miss ⇒ ORDER_NOEXP 全落空
+    c = cls_of(best) if callable(cls_of) else {}
 
     if c.get('kind') in ('action', 'std-convention'):
         exp = c.get('action') or STD_EXPECT.get(str(best).lower().replace('_', ''))
@@ -278,11 +279,22 @@ def classify_one(pg, area_name, kind, action, param, idle_secs=2.2):
         pins = jload(pg.ev(JS_STATE), {}).get('pins') or {}
         if not param:
             return 'NO_EXPECTATION', 'kind=parameter 但无 param 字段'
-        # 参数型判据：点击后该参数进入 pins（说明过了一次写入）
-        ok = str(param) in pins
-        return ('PASS' if ok else 'FAIL'), \
-               ('期望参数 %r 进 pins；当前 pins 键 %d 个，含该参数=%s'
-                % (param, len(pins), str(param) in pins))
+        # ═══ S931 三态（审核 4-11）：pins 出口不存在 ≠ 该参数没写 ═══
+        _pins_ok = pg.ev('(()=>{try{return typeof window.__l2PinsOf==="function"}'
+                         'catch(e){return false}})()')
+        if _pins_ok is not True:
+            return 'PRECONDITION_MISSING', \
+                   'pins 出口不存在（__l2PinsOf）⇒ 2d 不可观测，**不进 PASS/FAIL**'
+        if not isinstance(pins, dict) or not pins:
+            return 'PRECONDITION_MISSING', \
+                   'pins 为空对象（出口存在但无内容）⇒ 2d 不可观测'
+        before_pins = jload(pg.ev(JS_STATE), {}).get('pins') or {}
+        if str(param) not in pins:
+            return 'FAIL', ('参数 %r 不在 pins（键 %d 个）' % (param, len(pins)))
+        _chg = (pins.get(str(param)) != before_pins.get(str(param)))
+        return ('PASS' if _chg else 'FAIL'), \
+               ('参数 %r 在 pins 中；点击前后变化=%s（%r → %r）'
+                % (param, _chg, before_pins.get(str(param)), pins.get(str(param))))
     return 'SKIP', '未知 kind=%r' % kind
 
 
@@ -399,7 +411,7 @@ def main():
                 _so = jload(pg.ev(JS_SCREENOF % ar['name']), {})
                 if _so and _so.get('cx') is not None:
                     _after = jload(pg.ev(JS_STATE), {}).get('group', '')
-                    ov, od = check_order(pg, _so['cx'], _so['cy'], dp_idx, cls, _after)
+                    ov, od = check_order(pg, _so['cx'], _so['cy'], dp_idx, _cls_of, _after)
                     if ov:
                         if ov.get('expect_action'):
                             cnt['ORDER_' + ('OK' if ov.get('ok') else 'FAIL')] += 1
@@ -458,7 +470,11 @@ def main():
             pass
 
     from collections import Counter
-    total = Counter(r.get('verdict') for r in rows)
+    # S931：error 行（MODEL_NOT_READY / NO_HITINFO）单列，**不许**混进 PASS/FAIL/UNREACHABLE
+    n_skipped = sum(1 for r in rows if r.get('error'))
+    total = Counter(r.get('verdict') for r in rows if not r.get('error'))
+    if n_skipped:
+        total['SKIPPED_MODEL'] = n_skipped
     print('\n' + '=' * 94)
     print('汇总：%s' % dict(total))
     print('耗时 %.1f 分钟' % ((time.time() - t_all) / 60))
