@@ -1,50 +1,43 @@
 # 碧蓝航线 AssetBundles 解包项目 — 进度总结
 
-**生成时间**：2026-11-10（本会话：S970-S1001 —— JS_HITGEOM 根因 + __L2_SCREENIN + D2 分母定稿 816 + 分类器与导出器对齐 + 全量 D2 99.8%（FAIL 1）
+**生成时间**：2026-11-10（本会话：S970-S1006 —— JS_HITGEOM 根因 + __L2_SCREENIN + D2 分母定稿 816 + 分类器与导出器对齐 + offset 手感 bug + 全量 D2 99.8%（FAIL 1）
 
 > **🎯 权威方案：`docs/PLAN_gallery_v3_2026-11-06.md`**（建立画廊的完整方案·重定版·已并入外部经验，2026-11-06 原文逐字落库）。**执行以它为准**：目标定义 D1–D5、三阶段顺序、停止条件三条。`docs/PLAN_live2d_v2_2026-11-04.md`（阶段 A–F）作为**补充**：它的阶段 C（判定区 C1/C3/C4）是权威方案的盲区。⚠️ 停止条件三条**当前都是 0**（见权威方案附录 A/C 段），不得据阶段工作项打勾就声称「完善」。
-> **📊 D2 验收现状（2026-11-10 S1001 定稿）**：>
-> **分母定稿，全量 D2 四批跑完，判据①②③④ 全满足。**>
-> ```>
-> 分母审计（263 模型）：total 4499 | OFFCANVAS 3380 (75.1%) | INVISIBLE 181 | NO_GEOM 122>
->                       **JUDGABLE 816 (18.14%)**>
->>
-> 全量 D2（4 批 / 215 模型 / 816 区，.diag/d2j_b1..b4.json + d2j_merged.json）：>
->   PASS 525 (64.3%) | PARAM_GROUP_CONFLICT 101 | DOMINATED 70 | OFFCANVAS 65>
->   DRAG_TIME_NOT_CLICK 23 | SKIP 12 | PM 12 | EGM 3 | UNMEASURABLE 3 | 其余 <=3>
->   **FAIL 1 (0.1%)** | UNREACHABLE_POOL 0>
->   出分母 263 | 可判 **526** | 通过率 **99.8%**>
->   2g 单列：可判 119 | **83.2%**>
-> ```>
-> 三条必须连带说：>
-> 1. 99.8% 的分母 526 **不含** 263 出分母 + 27 不可观测 + 71 DOMINATED>
->    => 与上一版 96.1%（分母 544）**不可直接比**（口径与分母基数都变了）>
-> 2. **8 个 drag 区（wuqi_3_hx TD2/3/6/7、wuqi_3 TD6/TD7、xinzexi_3 TD4/TD5）在真源里无可观测行为**>
->    —— 三重独立证据（S1005/S1006 审核第九轮）：>
->    ① 8/8 行 `action_trigger=""`、`relation_parameter=""`、`listener_data=""`>
->       ⇒ live2ddrag.lua:983 `updateTrigger` 的 type 比较全 false ⇒ `checkClickAction` 一次都不被调用>
->    ② `startDrag`(:235-254) / `stopDrag`(:256-280) / `updateDrag`(:688-712) 都没有播放入口；>
->       `updateDrag` 的 `slot1=nil` ⇒ `:706 if slot1` 永不执行，`offset_*` 只供 relation / DRAG_RELATION_XY，>
->       而这两个字段这 8 区都空 ⇒ **offset_* 零消费者，主参数从未被该行写过**>
->    ③ 页面 `index.html:12564` `if(dragDown){ … return }` 在 onUp 第一分支 return>
->       ⇒ `isDrag` / `dragGroupOf` / `play` 对 drag 区静态不可达>
->    ⇒ **「拖动不播」是正确行为**；上一版写的「产品少做一步 ⇒ 必须单列为独立缺陷」**已撤回**>
->    ⇒ 同时撤回 `index.html:12552` 这个过期行号（S1002 撤回后已变为 :12564）>
->    ④ 但页面有一个**实锤手感 bug**（唯一有真源依据的点）：>
->       `:12267-12268` 的 `offset_x>0 / offset_y>0` 把**负 offset 全判无效、兜底 200**，>
->       而真源 `:698-703` 是 `~= 0` 判非零、除数取原值 ⇒ TD7(offset_y=-2, range=±180) **灵敏度差 100 倍**>
->       => 已修（S1006，`>0` 改 `!==0`）；方向语义（y-up vs y-down）另案，未动>
-> 3. FAIL 1 个 = xiafei_4/TouchDrag30（detail 显示得到 touch_head）=> 命中错区/几何，非动作播错>
->>
-> 分类器（S1001 与导出器逐条同序）：action 2865 / std 792 / param-group-conflict 463 />
->   parameter 147 / no-entry 135 / none 59 / action-missing 30 / relation 41 / event 30 = 4491>
->>
-> 全部作废：4491/4499（非可判分母）、1649/205/135/375/393/155/404、314/207/428/260、>
-> 16/20/44/218/227/239/240、92.2%/565、91.5%/564、96.1%/544、99.62%/520、FAIL 48/44/21/2。>
-> 当前唯一可用：**816 / 526 / 99.8% / 83.2% / FAIL 1 / PGC 101 / action 2865 / pgc 463**。>
->>
-> **D1**：1a/1b/1c-a/1c-b/1d 已真判并有阴阳样本；**1f 降为 H 级**（四种取样口径全失效）。>
-> **D3/D4/D5**：缺 **D3c / D4d / D4e / D5b / D5d** 五条 => 停止条件3仍不成立。>
+> **📊 D2 验收现状（2026-11-10 S1006 定稿）**：
+> **分母定稿，全量 D2 四批跑完，判据 1-4 全满足。**
+> ```
+> 分母审计（263 模型）：total 4499 | OFFCANVAS 3380 (75.1%) | INVISIBLE 181 | NO_GEOM 122
+>                       **JUDGABLE 816 (18.14%)**
+>
+> 全量 D2（4 批 / 215 模型 / 816 区，.diag/d2n_b1..b4.json + d2n_merged.json）：
+>   PASS 521 (63.8%) | PARAM_GROUP_CONFLICT 101 | DOMINATED 70 | OFFCANVAS 65
+>   DRAG_TIME_NOT_CLICK 23 | SKIP 12 | PM 12 | EGM 3 | UNMEASURABLE 3 | 其余 <=2
+>   **FAIL 1 (0.1%)** | NO_ENTRY_DOMINATED 1 | UNREACHABLE_POOL 0
+>   出分母 194 | 可判 **522** | 通过率 **99.8%**
+>   2g 单列：可判 117 | **85.5%**
+> ```
+> 三条必须连带说：
+> 1. 99.8% 的分母 522 **不含** 194 出分母 + 27 不可观测 + 71 DOMINATED
+>    => 与历次版本（96.1%/544、91.5%/564、99.62%/520）**不可直接比**（口径与分母基数都变）
+> 2. **8 个 drag 区在真源里无可观测行为**（S1005/S1006 审核第九轮，三重证据）：
+>    8/8 行 action_trigger 空串 => updateTrigger 早退 => checkClickAction 一次不被调用；
+>    updateDrag 的 slot1=nil => offset_* 零消费者；页面 onUp 第一分支 return => 静态不可达
+>    => 「拖动不播」是**正确行为**；上一版「产品少做一步 => 必须单列缺陷」**已撤回**
+>    但页面有一个**实锤手感 bug 已修**（S1006）：offset 的 `>0` 判据把负值全兜底 200，
+>    真源是 ~=0 判非零 => TD7(offset_y=-2, range=±180) 灵敏度差 100 倍 => 用户"拖不动"
+> 3. 最后一个 FAIL = jinjiang_2/TouchBody：std-convention 但该 draw 在 ship_l2d 无任何配置行
+>    => 配置侧问题，不是动作播错；未定性完
+>
+> 分类器（S1001 与导出器逐条同序）：action 2865 / std 792 / param-group-conflict 463 /
+>   parameter 147 / no-entry 135 / none 59 / action-missing 30 / relation 41 / event 30 = 4491
+>   （⚠️ 463 是**全库 4491 区**口径；D2 的 816 区里同类是 **101** -- 引用时必须标分母）
+>
+> 全部作废：4491/4499（非可判分母）、1649/205/135/375/393/155/404、314/207/428/260、
+> 16/20/44/218/227/239/240、92.2%/565、91.5%/564、96.1%/544、99.62%/520、FAIL 48/44/21/2。
+> 当前唯一可用：**816 / 522 / 99.8% / 85.5% / FAIL 1 / PGC 101(816口径) | 463(4491口径)**。
+>
+> **D1**：1a/1b/1c-a/1c-b/1d 已真判并有阴阳样本；**1f 降为 H 级**（四种取样口径全失效）。
+> **D3/D4/D5**：缺 **D3c / D4d / D4e / D5b / D5d** 五条 => 停止条件 3 仍不成立。
 > **环境安装（换机器复刻先做）**：
 >   1. 装 Python **3.15**（2026-10-23 起本机约定；UnityPy 1.25.4 无 cp315 预编译轮子，需源码编译，见 §2 Python 行）。⚠️ 本机同时装着 3.14，`py -3` 指向谁由 `%APPDATA%\py.ini` 决定（现固定 3.15），**跑之前先 `py -3 scripts/diag/check_env.py`** 确认实际解释器与依赖
 >   2. 仓库根 `py -3 -m pip install -r requirements-v2.txt`（3.15 上必须走阿里云/腾讯云源，清华源连 sdist 都没有；需 MSVC BuildTools 编译 UnityPy + lz4）
