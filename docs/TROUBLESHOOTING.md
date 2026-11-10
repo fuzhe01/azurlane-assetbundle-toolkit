@@ -14843,3 +14843,50 @@ TROUBLESHOOTING S1006 写的「已修（S1006，>0 改 !==0）；方向语义另
 新增：**该修复的效果实测未通过** —— TD7 Δ=0
 PROJECT_STATUS 里不得出现"拖不动已修好"
 ```
+
+
+### 🔴🔴 S1008｜`offset` 修复**仍无法验证**；而且发现更根本的门：`dragDown` 可能根本没建
+
+#### 本轮先按审核 P0 改了探针（三条）
+```
+P0-1  TD7 改**向下拖 +20**（原来向上，起始 180=上限 ⇒ 被 range 夹回 ⇒ 无效测量）
+P0-2  三项仪器自检：① 按下后组名必须 /^idle\d*$/ ② 首帧移动后 Δ 必须 >=1e-6
+      ③ 产物记 dir / note / group_after_down
+P0-3  删掉 TD5（它的真实数据是 offset_x=150 / dragAxis='x'，我用垂直拖 ⇒ off=dx=0 ⇒ 张冠李戴；
+      且**全库 kind='drag' 里两轴皆空 0 行、offset 恰为 0 的 0 行 ⇒ 200 兜底当前不可达**）
+      换成 xinzexi_3/TouchDrag8（offset_x=10，水平拖）
+```
+
+#### 实测（`.diag/offset_fix2.json`，带仪器自检）
+```
+wuqi_3_hx/TouchDrag7   按下后组名='idle' OK；**首帧 Δ=0.000000 ⇒ dragDown 未建** ✗
+                       touch_drag7 180.000 → 180.000  Δ=0.000
+xinzexi_3/TouchDrag4   按下后组名='idle' OK；首帧 Δ=0.005669 ⇒ dragDown 已建 OK
+                       touch_drag4   0.000 →   0.089  Δ=0.089   ← **唯一有效读数**
+xinzexi_3/TouchDrag8   按下后组名='idle' OK；**首帧 Δ=0.000000 ⇒ dragDown 未建** ✗
+                       touch_drag8   0.000 →   0.000  Δ=0.000
+```
+
+#### 结论（三条）
+```
+① `offset` 修复（S1006 的 `>0 → !==0`）**仍无可判读数** —— 两个负/无 offset 样本
+   连 dragDown 都没建，测的不是 `off0`
+② **TD4 能拖**（Δ=0.089）⇒ 拖动链本身是通的 ⇒ 差别在"哪些区能建 dragDown"
+③ **更根本的门在 `index.html:12065-12097`**：
+     `if(dg && !stateFind(nm)){ … _pick … if(_pick){ dragDown = {...} } }`
+   ⇒ `dg` 为空 或 `stateFind(nm)` 为真 或 `_pick` 为 null ⇒ **不建 dragDown ⇒ 后面全不可达**
+   ⇒ 只有命中这三条之一的区才会"拖不动"，与 offset 判据无关
+```
+#### 措辞（按审核 P1-2）
+```
+TROUBLESHOOTING S1007 里「问题在方向不在 off0 判据」「下一步翻 :12265 符号」**撤回**，
+改为：**探针无效、待重做**；符号不一致降级为**待验假设**
+（静态事实仍在：12204-12208 的 circle 用 y-up、12265 的 drag 用 y-down 原值 ——
+ 但仓库里没有 live2ddrag.lua:698-703 的逐字片段，盲翻符号会在 180 处照样夹住）
+```
+
+#### 影响面更正（审核 P1-3）
+```
+不是「8 个区」—— 全库 `kind='drag'` 里 **offset_y<0 的 drag 行 69 行**
+（两轴皆空 / offset 恰为 0 的行都是 **0 行** ⇒ 页面那个 200 兜底**当前不可达**）
+```
