@@ -14268,3 +14268,60 @@ aijier_3/TouchDrag1  action_for=null ⇒ **NO_ACTION_CONFIG**（配置侧，点�
 ```
 ⚠️ 另：`index.html` 里**没有 `__l2Gate` 这个出口**（只有 `__l2GateDbg`，见 :4155-4161）
 ⇒ 审核建议的第二个判据需要先在页面里新建出口，否则调用只会 `NO_EXIT`。
+
+
+### 🎯 S995–S998｜21 个 FAIL **全部定性**：`ACTION_MAP` 里没有这些区 ⇒ 根因是 map 的 `param` 装了动作组名
+
+#### 六次失败之后终于拿到可用的判据：页面自己的 `pill` 文字
+```
+index.html:8550-8556  __l2FireDbg={name,t,amType,act,num,prm, ok, pill}
+                      pill = document.getElementById('l2Hit').textContent
+                      —— **页面自己在动作没播时写给用户看的提示文字**，不是我们推断的
+```
+首次实测（aijier_3）：
+```
+TouchIdle  ok=false  pill="部位 TouchIdle → touch_idle（type=1 参数 Paramtouch_idle=0.00
+                      偏离 10 超过 ±2.50，不播）"
+```
+⇒ `type=1` 的区在 `fireTrigger` 里有**参数门**，要求参数值在 `num±2.5` 才播 ⇒ 单击必然不播
+⇒ 这与 S993 的 `DRAG_TIME_ACTION` 结论一致，但这次是**产品自己说的**。
+
+顺带查实：**`__l2IgnoreProbe` 根本不存在**（`typeof === 'undefined'`，S995 实测）
+⇒ 前面五轮里凡用它做判据的诊断全部无效（源码 :12062 的定义在某个条件块内，多数模型走不到）。
+
+#### 全部 21 个 FAIL 的定性（`scripts/diag/classify_fail_with_pill.py`）
+```
+NO_AM                   21  100.0%   ← `__l2FireTrigger(区名)` 返回 {noAm:true}
+守恒：Σ 21 == 输入 21 ⇒ OK
+```
+⇒ **不是派发链断**：`__l2ActionFor(区名)` 返回 null ⇒ 页面 ACTION_MAP 里没有这个区
+⇒ 所以点击时 `fireTrigger` 根本不会被调用（`onUp` 拿不到 am）⇒ 点了什么都不发生
+
+#### 根因：map 里 `kind=circle/drag` 的行的 `param` 装的是**动作组名**
+```
+ship_l2d_map.json 全库统计：
+  kind ∈ (circle, drag) 且 param 在**全库动作组名集合**里 ⇒ **504 行**（drag 208 + circle 296）
+  其中落在 816 可判区：**104 个**
+    verdict 分布：EXPECTED_GROUP_MISSING 80 / **FAIL 19** / OFFCANVAS 4 / SKIP 1
+  ⇒ **21 个 FAIL 里 19 个属这一类**（另 2 个是 wuqi_3/_hx 的 TouchDrag7 等，同上机制）
+样例（`wuqi_3`）：
+  {"draw":"TouchDrag4", "kind":"**circle**", "param":"**touch_drag4**", "type":2, "at":{"circle":true,"target":1,"type":2}}
+  {"draw":"TouchDrag6", "kind":"**drag**",   "param":"**touch_drag6**"}
+```
+**机制**
+```
+页面按 map 的 kind 走：circle ⇒ 切参数、drag ⇒ 拖参数
+而 param='touch_drag4' 是**动作组名**，不是参数名
+⇒ 写入一个不存在的参数 ⇒ 无效 ⇒ 组名不变 ⇒ 判据判 FAIL（而实际是"点了确实没反应"）
+```
+**⇒ 这是**真缺陷**（点这些区确实没反应），但**根因在数据管线**，不在派发链。
+
+#### 修法（涉及产品数据，需单独决策，本轮**未动**）
+```
+build_ship_l2d_map.py 的 kind 判定：`param` 在**全库动作组名集合**里时
+  ⇒ kind 应为 'action'，action=该组名，param=None（与 S978 对 parameter 型的处理同一条规则）
+影响面：504 行（其中 104 在 816 可判区里）
+风险：改 map 会直接改页面行为（这些区从"切参数"变成"播动作"）⇒ 必须先小规模验证
+```
+⚠️ 与 S978 的区别：S978 处理的是**该模型没有该组**（⇒ action-missing，出分母）；
+本条是**组存在但 kind 写成了 circle/drag**（⇒ 应该播动作，是真缺陷）。
