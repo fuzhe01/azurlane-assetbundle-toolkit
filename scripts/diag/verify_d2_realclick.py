@@ -340,7 +340,7 @@ def check_order(pg, x, y, dp_index, cls_of, after_group='', cands=None):
 
 
 def classify_one(pg, area_name, kind, action, param, idle_secs=2.2, cnt=None,
-                 action_list=None):
+                 action_list=None, atype=None):
     """点一次，返回 (verdict, detail)。"""
     # ═══ 🔴 2026-11-09 S949：回 idle 加**短路** + 检返回值（审核 4-5b）═══
     # 缺陷：
@@ -597,6 +597,21 @@ def classify_one(pg, area_name, kind, action, param, idle_secs=2.2, cnt=None,
                ('真源指定动作 %r，但该模型 motion 目录里没有这个组 ⇒ '
                 '**真源与资源不一致**，出分母、单列（不是产品缺陷，也不能算通过）'
                 % (action,))
+    # ═══ 🔴🔴 2026-11-10 S992：type=1（ON_ACTION_PLAY）是 **listener**，不是 click ═══
+    # 真源通道语义（index.html:2591-2594 / :2873-2875）：
+    #   ON_ACTION_PLAY(1) → 触发键 = **action**（动作名）
+    #   ON_ACTION_DRAG_CLICK(2) → 触发键 = **draw_able_name**（区名）
+    # ⇒ type=1 的条目语义是「**当动作 X 被播放时**这条 listener 触发」，与"点击该区"无关。
+    # 数据：816 里 type=1 且 kind=action 的 23 个区 **100% FAIL**（其它 type 只有零星 FAIL）。
+    # 实测（diag_fail_noaction.py，阳性对照通过）：
+    #   aijier_3/TouchIdle direct.changed=True（能播）但 click 'idle'→'idle'（不派发）
+    # ⇒ 出分母、单列；不许当成"点了该播动作"判 FAIL。
+    if kind in ('action', 'std-convention') and atype == 1:
+        return 'LISTENER_NOT_CLICK', \
+               ('type=1（ON_ACTION_PLAY）⇒ 该条目的触发键是**动作名**，不是区名 ⇒ '
+                '它是"动作 X 播放时触发"的 listener，**与点击无关** ⇒ 出分母、单列\n'
+                '               （动作 %r；若想验它，应在 play(%r) 之后读 listener 的响应）'
+                % (action, action))
     if kind in ('action', 'std-convention'):
         exp = action
         if kind == 'std-convention':
@@ -942,7 +957,8 @@ def main():
             for i, ar in enumerate(todo, 1):
                 v, d = classify_one(pg, ar['name'], ar['kind'], ar['action'],
                                      ar['param'], cnt=cnt,
-                                     action_list=ar.get('action_list'))
+                                     action_list=ar.get('action_list'),
+                                     atype=ar.get('type'))
                 cnt[v] += 1
                 # ═══ 🔴 2026-11-09 S945：2g 三修（审核 5-1 指出 DoD 6.5 对 2g 完全没达成）═══
                 # ① 取样点：SCREENOF 刻意选"离边缘最远"的无竞争点 ⇒ 必然 SINGLE
@@ -1221,6 +1237,7 @@ def main():
               # 比 PASS(5) 更松 ⇒ 同一区既有 PASS 又有 EGM 时会"取最严"取到 PASS。
               # 与 S976 修过的"_order 缺新桶"完全同型，所以这次一并补死。
               'EXPECTED_GROUP_MISSING': 2,    # 出分母（真源与资源不一致）
+              'LISTENER_NOT_CLICK': 2,        # 出分母（type=1 是 listener，不是 click）
               'ORDER_NOEXP': 2, 'ORDER_NA': 2, 'ORDER_NOOVERLAP': 2,
               'INSTRUMENT_EXC': 3,            # 不进分母（仪器故障）
               'INSTRUMENT_NO_EXIT': 3, 'INSTRUMENT_HITGEOM_ERR': 3,

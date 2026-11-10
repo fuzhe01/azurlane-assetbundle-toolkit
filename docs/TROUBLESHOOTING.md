@@ -14149,3 +14149,58 @@ aijier_3/TouchIdle1 FAIL  detail「期望 'touch_idle1'；实得 seq=['idle'] af
 ```
 **⇒ B 桶 43 条的状态不变：未定位。** 下一次要做的三件事仍是 S990 列的那三条，
 且必须先把 `diag_fail_noaction.py` 的 nav 真正改掉（当前盘上仍是 `location.href` 版本）。
+
+
+### 🎯 S991/S992｜B 桶主因定位：`type=1`（ON_ACTION_PLAY）是 **listener，不是 click**
+
+#### 诊断工具重写（S991）—— 前四次失败的三处根因全部对齐 verify
+```
+① nav 改用 `cdp_wait.wait_ready(..., flag='window.GALLERY')`（v3 只等 core）
+② state 字段用 `s.actionName`（v2 用了不存在的 `s.group`）
+③ 点击前 `play('idle')` 并轮询到真的进入待机组（v1 没做）
+④ 加**阳性对照**：同模型 TouchHead 必须读出 `idle → touch_head`；
+   不通过则本模型所有区标 CONTROL_FAILED，**不进任何判定桶**
+⑤ 加 `__l2IgnoreProbe` 读数，区分"没派发"与"派发了被门拦"
+```
+**首次可信结果**（`.diag/fail_diag_aijier3.json`，阳性对照 ✅）：
+```
+[阳性对照] aijier_3/TouchHead  ✅  'idle' → 'touch_head'
+aijier_3/TouchIdle   direct.changed=True   click 'idle'→'idle'  ⇒ NOT_DISPATCHED
+aijier_3/TouchIdle1  direct.changed=True   click 'idle'→'idle'  ⇒ NOT_DISPATCHED
+```
+
+#### 根因：`type=1` 的触发键是**动作名**，不是区名
+页面 `index.html:2591-2594` / `:2873-2875` 早就写清真源通道语义：
+```
+ON_ACTION_PLAY        = 1  → 触发键 = **action**（动作名）
+ON_ACTION_DRAG_CLICK  = 2  → 触发键 = **draw_able_name**（区名）
+```
+⇒ `type=1` 的条目语义是「**当动作 X 被播放时**这条 listener 触发」，**与点击该区无关**。
+分类器把 `action_trigger.action`（type=1）当成"点它播该动作" ⇒ 判据期望本身就错。
+
+`__l2ActionFor` 的返回也印证 listener 语义：
+```
+{"action":"touch_idle1","type":1,"enable":["touch_idle","idle"],"ignore_action":1}
+—— `enable` = 哪些动作播放时启用，不是"点了播什么"
+```
+
+#### 数据（决定性）
+```
+816 里 kind=action 的 type 分布：type2 **149** / type1 **23** / type4 1 / None 8
+type=1 且 kind=action 的 23 个区在 816 里：**FAIL 23 / 其它 0**（100%）
+FAIL 48 条的 type 分布：type1 **23** / None 10 / type2 14 / type4 1
+⇒ 48 条里 **23 条（48%）是 type=1 的语义误判**
+```
+
+#### 修法
+```
+classify_one 在 action 分支**之前**插一档：
+  kind ∈ (action, std-convention) 且 atype == 1 ⇒ `LISTENER_NOT_CLICK`（出分母、单列）
+summarize 的 EXCLUDED 与 _order 同步加这一类
+```
+**小规模实测**（aijier_3 / dafeng_6 / chuyue_2）：
+```
+分区判定 = {'PASS': 13, 'EXPECTED_GROUP_MISSING': 7, 'LISTENER_NOT_CLICK': 7}
+⇒ 这 3 个模型的 7 个 type=1 区不再是 FAIL
+```
+**剩余 FAIL 从 48 降到 ~25**（type=None 10 / type2 14 / type4 1），后续需单独定性。
