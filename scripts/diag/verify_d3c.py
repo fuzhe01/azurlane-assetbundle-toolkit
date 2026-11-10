@@ -125,6 +125,9 @@ def analyze(trace, exclude):
     tot = 0
     jump = 0
     worst = []
+    per_min = 1.0          # ★ 每参数不跳比例的最小值（P0-A：判据用它，不用全局比例）
+    per_min_param = None
+    per_list = []
     for j in range(n):
         if ids[j] in exclude:
             continue
@@ -148,16 +151,32 @@ def analyze(trace, exclude):
         thr = 0.2 * amp
         # ⚠️ 从第 3 帧开始算：前 2-3 帧是**启动瞬态**（play(idle) 后参数从旧值跳到新动作首帧值，
         #    实测 adaerbote_3 的 `hjts` 在第 2/3 帧 delta=0.49/0.51、amp=1 ⇒ 把热身算进判据会假 FAIL）
+        _p_tot = 0
+        _p_jump = 0
         for i in range(3, len(vals)):
             tot += 1
+            _p_tot += 1
             d = abs(vals[i] - vals[i - 1])
             if d >= thr:
                 jump += 1
+                _p_jump += 1
                 if len(worst) < 5:
                     worst.append({'param': ids[j], 'frame': i,
                                   'delta': round(d, 4), 'amp': round(amp, 4)})
+        # ★ 按参数算（与全局分母规模无关）—— 单参数闪一帧 ⇒ 1-1/(frames-3)=0.9885 < 0.99
+        if _p_tot >= 10:
+            _r = 1.0 - _p_jump / _p_tot
+            per_list.append((ids[j], round(_r, 4), _p_jump, _p_tot))
+            if _r < per_min:
+                per_min = _r
+                per_min_param = ids[j]
+    per_list.sort(key=lambda x: x[1])
     return {'n_pairs': tot, 'n_jump': jump,
             'ratio': (1.0 - jump / tot) if tot else None,
+            'per_param_min': per_min if per_list else None,
+            'per_param_min_name': per_min_param,
+            'per_param_n': len(per_list),
+            'per_param_worst': per_list[:5],
             'worst': worst,
             'inject': {k: trace[k] for k in
                        ('injectIdx', 'injectBefore', 'injectAfter', 'injectErr')
@@ -172,9 +191,10 @@ def _selftest():
     smooth = [[math.sin(i / 20.0)] for i in range(90)]
     tr_ok = {'ids': [ID], 'frames': smooth}
     r_ok = analyze(tr_ok, set())
-    print('阳性（平滑正弦 90 帧）：比例 %s ⇒ %s'
-          % (('%.4f' % r_ok['ratio']) if r_ok['ratio'] is not None else 'None',
-             'OK（应 >0.99）' if (r_ok['ratio'] or 0) > 0.99 else '✗ **判据把平滑判成跳**'))
+    _pm_ok = r_ok.get('per_param_min')
+    print('阳性（平滑正弦 90 帧）：逐参数min %s ⇒ %s'
+          % (('%.4f' % _pm_ok) if _pm_ok is not None else 'None',
+             'OK（应 >0.99）' if (_pm_ok or 0) > 0.99 else '✗ **判据把平滑判成跳**'))
     # 阴性：中途一次大跳（15% → 85%，delta 70% 幅度）
     jump = [[0.15 if i < 45 else 0.85] for i in range(90)]
     tr_bad = {'ids': [ID], 'frames': jump}
@@ -195,12 +215,39 @@ def _selftest():
         vals.append(prev + 0.001)
     tr_bad2 = {'ids': [ID], 'frames': [[v] for v in vals]}
     r_bad2 = analyze(tr_bad2, set())
-    ratio2 = r_bad2['ratio']
-    print('阴性 B（连续但中途一次大跳）：比例 %s ⇒ %s'
-          % (('%.4f' % ratio2) if ratio2 is not None else 'None',
-             'OK（应 <0.99）' if (ratio2 is not None and ratio2 < 0.99) else '✗ **没抓到跳变**'))
-    ok = ((r_ok['ratio'] or 0) > 0.99
-          and ratio2 is not None and ratio2 < 0.99)
+    pm2 = r_bad2.get('per_param_min')
+    print('阴性 B（连续但中途一次大跳，87 对）：逐参数min %s ⇒ %s'
+          % (('%.4f' % pm2) if pm2 is not None else 'None',
+             'OK（应 <0.99）' if (pm2 is not None and pm2 < 0.99) else '✗ **没抓到跳变**'))
+
+    # ═══ 阴性 C（★ 真实分母规模，审核 P0-A 的复核条件）═══
+    # 26 个参数 × 90 帧 ≈ 2262 对；其中**只有 1 个参数**在第 50 帧闪一帧
+    N_PARAM = 26
+    frames_c = []
+    for f in range(90):
+        row = []
+        for p in range(N_PARAM):
+            if p == 0 and f == 50:
+                row.append(-0.4)         # ← 唯一的一次跳（远离正弦值域 0.1~0.9，delta≈0.4 > 0.2*amp）
+            else:
+                row.append(0.5 + 0.4 * math.sin(f / 25.0 + p))
+        frames_c.append(row)
+    ids_c = ['P%d' % i for i in range(N_PARAM)]
+    r_bad3 = analyze({'ids': ids_c, 'frames': frames_c}, set())
+    g3 = r_bad3.get('ratio')
+    pm3 = r_bad3.get('per_param_min')
+    print('阴性 C（真实规模 %d 参数×90 帧≈%d 对，仅 1 个参数闪 1 帧）：'
+          % (N_PARAM, r_bad3['n_pairs']))
+    print('        全局比例 %s ⇒ 旧判据 %s'
+          % (('%.6f' % g3) if g3 is not None else 'None',
+             '**PASS（抓不到）**' if (g3 or 0) > 0.99 else 'FAIL'))
+    print('        逐参数min %s ⇒ 新判据 %s'
+          % (('%.4f' % pm3) if pm3 is not None else 'None',
+             '**FAIL（抓到了）**' if (pm3 is not None and pm3 < 0.99) else 'PASS（仍抓不到）'))
+    ok = ((_pm_ok or 0) > 0.99
+          and pm2 is not None and pm2 < 0.99
+          and pm3 is not None and pm3 < 0.99
+          and (g3 or 0) > 0.99)          # 阴性 C 必须满足「全局抓不到、逐参数抓到」
     print('\n纯函数级自检：%s' % ('PASS（有区分力）' if ok else 'FAIL（无区分力）'))
     return 0 if ok else 1
 
@@ -283,17 +330,24 @@ def main():
                 continue
             res = analyze(trace, set(by_model.get(m) or []))
             ratio = res.get('ratio')
-            verdict = ('PASS' if (ratio is not None and ratio > 0.99)
-                       else ('FAIL' if ratio is not None else 'NO_DATA'))
-            print('[%2d/%d] %-16s %3d 帧 %4d 对  不跳比例 %s  %s%s'
+            pmin = res.get('per_param_min')
+            # ★ P0-A：判据用**每参数最小值**（与分母规模无关），全局比例只作诊断列
+            verdict = ('PASS' if (pmin is not None and pmin > 0.99)
+                       else ('FAIL' if pmin is not None else 'NO_DATA'))
+            print('[%2d/%d] %-16s %3d帧 %4d对  逐参数min=%-7s(%s)  全局=%s  %s'
                   % (i, len(ms), m, len(trace['frames']), res['n_pairs'],
-                     ('%.4f' % ratio) if ratio is not None else 'None', verdict,
-                     ('  worst=%s' % str(res['worst'][:2])) if verdict == 'FAIL' else ''))
+                     ('%.4f' % pmin) if pmin is not None else 'None',
+                     res.get('per_param_min_name') or '-',
+                     ('%.4f' % ratio) if ratio is not None else 'None', verdict))
             rows.append({'model': m, 'frames': len(trace['frames']),
                          'n_param': len(trace.get('ids') or []),
                          'excluded': len(by_model.get(m) or []),
                          'n_pairs': res['n_pairs'], 'n_jump': res['n_jump'],
                          'ratio': ratio, 'verdict': verdict,
+                         'per_param_min': pmin,
+                         'per_param_min_name': res.get('per_param_min_name'),
+                         'per_param_n': res.get('per_param_n'),
+                         'per_param_worst': res.get('per_param_worst'),
                          'worst': res['worst'], 'inject': bool(a.inject),
                          'inject_info': res.get('inject')})
     finally:
@@ -302,7 +356,7 @@ def main():
         except Exception:  # noqa: BLE001
             pass
 
-    ok = [r for r in rows if 'skip' not in r and r.get('ratio') is not None]
+    ok = [r for r in rows if 'skip' not in r and r.get('per_param_min') is not None]
     print('\n' + '=' * 92)
     if a.inject:
         print('  ⚠️ 本轮是**阴性对照** ⇒ 期望出现 FAIL；若全 PASS 则判据无区分力')
@@ -317,9 +371,13 @@ def main():
     print('D3c 汇总：可判 %d / %d ｜ PASS %d ｜ FAIL %d'
           % (len(ok), len(ms), npass, len(ok) - npass))
     if ok:
-        rs = sorted(x['ratio'] for x in ok)
-        print('  不跳比例：min %.4f / 中位 %.4f / max %.4f'
+        rs = sorted(x['per_param_min'] for x in ok)
+        gs = sorted(x['ratio'] for x in ok if x.get('ratio') is not None)
+        print('  **逐参数 min**：min %.4f / 中位 %.4f / max %.4f  ← 判据用这个'
               % (rs[0], rs[len(rs) // 2], rs[-1]))
+        if gs:
+            print('  全局比例（仅诊断，不判定）：min %.4f / 中位 %.4f / max %.4f'
+                  % (gs[0], gs[len(gs) // 2], gs[-1]))
     print('=' * 92)
     json.dump({'ran_at': time.strftime('%Y-%m-%dT%H:%M:%S'),
                'inject_jump': bool(a.inject), 'frames': a.frames, 'rows': rows},
