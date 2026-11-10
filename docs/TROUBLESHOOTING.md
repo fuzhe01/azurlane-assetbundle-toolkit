@@ -14031,3 +14031,52 @@ action:         PASS 97→94,  FAIL 43→46
 ```
 ⇒ **单次全量跑的分区表有约 ±1% 的噪声**，说"通过率是 91.5%"必须连带说"±1%"。
 ⇒ 要得到稳定结论，需要对同一批区跑 2~3 次取交集（未做）。
+
+
+### S989｜48 个 FAIL 的根因归类 + `action_list` 多候选判据（3 条假红已闭）
+
+#### 根因分桶（按 detail 结构，脚本可复跑）
+```
+B 点了没播（after 是待机组）  43  89.6%   ← 主因，**未定位**
+C 播了别的动作                4   8.3%   ← 已定位并修复（见下）
+E 其它                        1   2.1%   （xiafei_4/TouchDrag30 的 no-entry 跑成 touch_head）
+```
+
+#### C 桶的真因：真源 `action_trigger.action` 是**列表**，不是单个组名
+```
+hitarea_class 里这些区带着 action_list：
+  nabulesi_2/TouchDrag1  action=touch_drag1  action_list=[touch_drag1 … touch_drag9]（9 个）
+  xinzexi_3/TouchDrag6   action=touch_drag5  action_list=[touch_drag5, touch_drag6, touch_drag7]
+  fengyun_4/TouchDrag3   action=touch_drag3  action_list=[touch_drag3, touch_drag4]
+分类器只把**列表第一个**写进 action，判据又只比 action
+⇒ 播了列表里任何其它一个都判 FAIL
+```
+统计：`action_list` 长度 >1 的区 **16 个**，落在 816 可判区里的 **4 个** —— 恰好等于 C 桶。
+
+**修法**：`classify_one` 的 action 分支改为「实际播放的组 ∈ action_list」，
+detail 写明「多候选 N 个，命中第 k 个」。
+⚠️ 真源用无种子的 `math.random` 选组（PLAN 第十三节已列"物理做不到"）
+⇒ 只能判"落在候选集内"，不能判"等于第一个"。
+
+**实测**（`.diag/d2_multi2.json`，4 模型）：多候选分支确实生效
+```
+[dbg] fengyun_4/TouchDrag3  action_list=['touch_drag3','touch_drag4'] len=2
+[dbg] nabulesi_2/TouchDrag1 action_list=[9 个] len=9
+[dbg] xinzexi_3/TouchDrag6  action_list=['touch_drag5','touch_drag6','touch_drag7'] len=3
+⇒ 这三条不再 FAIL
+```
+**但同一批里 `chaijun_5` 的 TouchDrag1/2/4/5 出现新的 4 条 FAIL**，`[dbg] action_list=[] len=0`
+⇒ 那些区的真源 `action` 本来就是单值（无列表）⇒ 它们的 FAIL 属 B 桶（点了没播），不是多候选问题。
+
+#### B 桶 43 条：已归类，**根因未定位**（不许说已修）
+```
+共同特征：detail 全是「期望 X；实得 seq=['idle'] after='idle'」
+  ⇒ 点击后**组名一次都没变**（连错误组都没播）
+已排除：不是 action_list 问题（这些区 action_list 为空或不适用）
+已知反例：aijier_3/TouchIdle 期望 touch_idle，S954 注释里曾记录
+          「被点区 action == 正在播的组」⇒ 那次 PASS 是零区分力
+下一步（未做）：
+  ① 点前读 __l2IgnoreProbe，看 fireTrigger 是否被调用（区分"没派发"与"派发了但没播"）
+  ② 若派发了：看 ACTION_MAP 里该区的 kind/参数，`__l2ActionFor(区名)` 返回什么
+  ③ 若没派发：看 hitAt 的 argmax 是否选了别的区（但 seq 无任何组 ⇒ 更像没派发）
+```

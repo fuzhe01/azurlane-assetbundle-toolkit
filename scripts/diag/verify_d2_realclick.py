@@ -339,7 +339,8 @@ def check_order(pg, x, y, dp_index, cls_of, after_group='', cands=None):
            % (cands, best, best_i, exp, after_group, '一致' if ok else '不一致')
 
 
-def classify_one(pg, area_name, kind, action, param, idle_secs=2.2, cnt=None):
+def classify_one(pg, area_name, kind, action, param, idle_secs=2.2, cnt=None,
+                 action_list=None):
     """点一次，返回 (verdict, detail)。"""
     # ═══ 🔴 2026-11-09 S949：回 idle 加**短路** + 检返回值（审核 4-5b）═══
     # 缺陷：
@@ -602,6 +603,21 @@ def classify_one(pg, area_name, kind, action, param, idle_secs=2.2, cnt=None):
             exp = STD_EXPECT.get(str(area_name).lower().replace('_', ''), action)
         if not exp:
             return 'NO_EXPECTATION', 'kind=%s 但无 action 字段' % kind
+        # ═══ 🔴 2026-11-10 S989：`action_list` 多候选 ⇒ 判"落在候选集内" ═══
+        # 真源 `action_trigger.action` 是**列表**（如 nabulesi_2/TouchDrag1 有 9 个候选），
+        # 游戏用无种子的 math.random 选一个 ⇒ 单次结果不可复现。
+        # 只判 == 第一个，等于要求"随机数每次落在第一个" ⇒ 必 FAIL（假红）。
+        # 实测：16 个多候选区里 4 个落在 816，**正好等于全部 4 条 C 桶 FAIL**。
+        _al = [str(x) for x in (action_list or []) if x]
+        if len(_al) > 1:
+            _hit = [g for g in _al if g in seq]
+            _ok = bool(_hit) or (str(after) in _al)
+            _idx = (_al.index(_hit[0]) + 1) if _hit else (_al.index(str(after)) + 1
+                                                            if str(after) in _al else 0)
+            return ('PASS' if _ok else 'FAIL'), \
+                   ('多候选 %d 个 %r；命中第 %d 个（%r）⇒ %s；seq=%r after=%r（before=%r）'
+                    % (len(_al), _al[:3], _idx, (_hit[0] if _hit else after),
+                       'PASS' if _ok else 'FAIL', seq[:5], after, before))
         ok = exp in seq or after == exp
         return ('PASS' if ok else 'FAIL'), \
                ('期望 %r；实得 seq=%r after=%r（before=%r）' % (exp, seq[:5], after, before))
@@ -912,7 +928,8 @@ def main():
                 areas.append({'name': nm, 'kind': c.get('kind'),
                               'action': c.get('action'), 'param': c.get('param'),
                               'ignore_action': c.get('ignore_action'),
-                              'type': c.get('type'), 'box': _cv})
+                              'type': c.get('type'), 'box': _cv,
+                              'action_list': c.get('action_list')})
             todo = areas[:a.max_areas] if a.max_areas else areas
             # ═══ S976：judgable 白名单过滤（只测真分母内的区）═══
             if _jw:
@@ -923,7 +940,9 @@ def main():
             from collections import Counter
             cnt = Counter()
             for i, ar in enumerate(todo, 1):
-                v, d = classify_one(pg, ar['name'], ar['kind'], ar['action'], ar['param'], cnt=cnt)
+                v, d = classify_one(pg, ar['name'], ar['kind'], ar['action'],
+                                     ar['param'], cnt=cnt,
+                                     action_list=ar.get('action_list'))
                 cnt[v] += 1
                 # ═══ 🔴 2026-11-09 S945：2g 三修（审核 5-1 指出 DoD 6.5 对 2g 完全没达成）═══
                 # ① 取样点：SCREENOF 刻意选"离边缘最远"的无竞争点 ⇒ 必然 SINGLE
