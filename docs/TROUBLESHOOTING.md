@@ -14763,3 +14763,39 @@ A：拖动路径**本来就不播**（对有 drag 行的区）—— `dragDown` 
 ```
 8 个 drag 区仍是 param-group-conflict（出分母）⇒ 816/525/1/99.8% **不变**
 ```
+
+
+### 🔴 S1005/S1006｜审核第九轮：拖动不播**是正确行为**；但揪出一个真手感 bug
+
+#### 拖动不播的三重独立证据（A，更强版）
+```
+① 8/8 行真源 action_trigger="" / relation_parameter="" / listener_data=""
+   （39904202/03/06/08、1051724/1051725）
+   ⇒ live2ddrag.lua:983 `updateTrigger` 的 type 比较全 false
+   ⇒ `checkClickAction`（含那两条 30px/0.5s 判据）**这 8 区一次都不被调用**
+② 比"不播"更彻底：真源 `updateDrag:688-712` 里 `slot1=nil` ⇒ `:706 if slot1` 永不执行；
+   `offsetDrag*` 只供 `updateRelationValue:852` 与 `updateTrigger` 的 DRAG_RELATION_XY:1077，
+   而这 8 区 relation/type 全空 ⇒ **offset_* 零消费者，主参数从未被该行写过**
+③ 页面 `index.html:12564`（S1002 撤回后原 :12552 +12 行）`if(dragDown){ … return }`
+   在 onUp **第一分支** return ⇒ `isDrag`(:12628) / `dragGroupOf`(:12881) / `play`(:13032)
+   对 drag 区**静态不可达**
+⇒ **「拖动不播」= 正确行为**；S1003 的 dragGroupOf 修复对 drag 区**调用次数 0**
+   （它影响的是 :12880 兜底 —— 非 drag 区被拖动/点击时的组解析）
+⇒ PROJECT_STATUS 里「产品少做一步 ⇒ 必须单列为独立缺陷」**已撤回**（与 S1002 同型：把"结构存在"当"结构可达"）
+```
+
+#### 真 bug：`offset` 的 `>0` 判据让负值全兜底 200（`index.html:12267-12268`）
+```js
+旧：const off0=(…c.offset_x>0)?c.offset_x :(…c.offset_y>0?c.offset_y:200);
+真源 live2ddrag.lua:698-703：`if offsetX and offsetX ~= 0 then … / offsetX`（判非零、不看正负、除数取原值）
+```
+**实测影响**
+```
+8 区 offset_y：-150 / -150 / -10 / -2 / -10 / -2 / 100 / None ⇒ 除最后一条全走兜底 200
+TD7（offset_y=-2, range=[-180,180]）：真源除 2、页面除 200 ⇒ **灵敏度差 100 倍**
+  拖 20px 参数只动 0.1（相对 ±180 是 0.03%）⇒ 就是用户说的"拖不动"
+TD2/TD3 差 1.5× ；TD6 差 20×
+```
+**修**：只把 `>0` 换成 `!==0`（除数取原值，符号不动）。
+⚠️ y 轴符号（Unity y-up vs 页面 clientY y-down）**未动** —— 它与 `offset_y` 取负是一对补偿，
+   改一处必须改另一处，属方向语义，需单独对照实测。本轮只修判据。

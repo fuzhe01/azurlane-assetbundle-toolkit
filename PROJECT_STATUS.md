@@ -19,10 +19,21 @@
 > 三条必须连带说：>
 > 1. 99.8% 的分母 526 **不含** 263 出分母 + 27 不可观测 + 71 DOMINATED>
 >    => 与上一版 96.1%（分母 544）**不可直接比**（口径与分母基数都变了）>
-> 2. **8 个 drag 区的真偏差从账面消失**：wuqi_3_hx TD2/3/6/7、wuqi_3 TD6/TD7、>
->    xinzexi_3 TD4/TD5 全部是 param-group-conflict（出分母，既不算 PASS 也不算 FAIL），>
->    而 index.html:12552 `if(dragDown){ return }` 早退**未修、也未列入缺陷清单**>
->    => 真源要求"按住位移<30px 且时长<0.5s 算点击"，产品少做这一步 => **必须单列为独立缺陷**>
+> 2. **8 个 drag 区（wuqi_3_hx TD2/3/6/7、wuqi_3 TD6/TD7、xinzexi_3 TD4/TD5）在真源里无可观测行为**>
+>    —— 三重独立证据（S1005/S1006 审核第九轮）：>
+>    ① 8/8 行 `action_trigger=""`、`relation_parameter=""`、`listener_data=""`>
+>       ⇒ live2ddrag.lua:983 `updateTrigger` 的 type 比较全 false ⇒ `checkClickAction` 一次都不被调用>
+>    ② `startDrag`(:235-254) / `stopDrag`(:256-280) / `updateDrag`(:688-712) 都没有播放入口；>
+>       `updateDrag` 的 `slot1=nil` ⇒ `:706 if slot1` 永不执行，`offset_*` 只供 relation / DRAG_RELATION_XY，>
+>       而这两个字段这 8 区都空 ⇒ **offset_* 零消费者，主参数从未被该行写过**>
+>    ③ 页面 `index.html:12564` `if(dragDown){ … return }` 在 onUp 第一分支 return>
+>       ⇒ `isDrag` / `dragGroupOf` / `play` 对 drag 区静态不可达>
+>    ⇒ **「拖动不播」是正确行为**；上一版写的「产品少做一步 ⇒ 必须单列为独立缺陷」**已撤回**>
+>    ⇒ 同时撤回 `index.html:12552` 这个过期行号（S1002 撤回后已变为 :12564）>
+>    ④ 但页面有一个**实锤手感 bug**（唯一有真源依据的点）：>
+>       `:12267-12268` 的 `offset_x>0 / offset_y>0` 把**负 offset 全判无效、兜底 200**，>
+>       而真源 `:698-703` 是 `~= 0` 判非零、除数取原值 ⇒ TD7(offset_y=-2, range=±180) **灵敏度差 100 倍**>
+>       => 已修（S1006，`>0` 改 `!==0`）；方向语义（y-up vs y-down）另案，未动>
 > 3. FAIL 1 个 = xiafei_4/TouchDrag30（detail 显示得到 touch_head）=> 命中错区/几何，非动作播错>
 >>
 > 分类器（S1001 与导出器逐条同序）：action 2865 / std 792 / param-group-conflict 463 />

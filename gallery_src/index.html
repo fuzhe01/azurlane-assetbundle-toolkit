@@ -12264,8 +12264,14 @@ async function renderLive2D(s, sk){
         /* 灵敏度轴：`dragAxis` 优先（由 offset_x/offset_y 推出），否则按 offset 大小 */
         let off=(c.dragAxis==='y')?(e.clientY-dragDown.startY):dx;
         if(off || moved){
-          const off0=(typeof c.offset_x==='number'&&c.offset_x>0)?c.offset_x
-                    :(typeof c.offset_y==='number'&&c.offset_y>0?c.offset_y:200);
+          /* === 2026-11-10 S1006（审核 P0-2）：`>0` 把负 offset 全判无效、兜底 200 ===
+             真源 live2ddrag.lua:698-703 `if offsetX and offsetX ~= 0 then ... / offsetX`
+             ⇒ 判**非零**、不看正负、除数取原值。
+             现状 `>0` ⇒ 8 个 drag 区 offset_y=-150/-150/-10/-2/-10/-2 全走兜底 200
+             ⇒ TD7（offset_y=-2, range=[-180,180]）灵敏度差 **100 倍** ⇒ 用户"拖不动"。
+             修：只把 `>0` 换成 `!==0`，除数取原值（符号不动 —— 方向语义另案，需单独验收）。 */
+          const off0=(typeof c.offset_x==='number'&&c.offset_x!==0)?c.offset_x
+                    :(typeof c.offset_y==='number'&&c.offset_y!==0?c.offset_y:200);
           const rg=(c.range&&c.range.length===2)?c.range:[-1,1];
           let raw=dragDown.base + off/off0;
           /* ★ 真源 :907-925 逐字等价：符号约束 → abs → range 夹紧 */

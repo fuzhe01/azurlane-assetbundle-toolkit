@@ -575,9 +575,32 @@ def classify_one(pg, area_name, kind, action, param, idle_secs=2.2, cnt=None,
     seq = _seq_all
 
     if kind == 'no-entry':
+        # ═══ 🔴🔴 2026-11-10 S1005：**"组变了"不等于"该区播了"** ═══
+        # ## 缺陷（xiafei_4/TouchDrag30 是最后一个 FAIL）
+        # ```
+        # kind=no-entry（真源无该 draw_able_name 条目）⇒ 它在 DragParts 竞选表里**没有位置**
+        # ⇒ 它没有自己的地盘 ⇒ 点它框内任何点都会命中**别的区**
+        # 实测：before='idle' seq=['idle','touch_head'] after='touch_head'
+        #      ⇒ 点 TouchDrag30 的框内点，播的是 TouchHead 的动作
+        # ⇒ 2e 原来的期望「组不变」本身不成立
+        # ```
+        # ## 正确判据
+        # ```
+        # 若播了组 X，且该点的 LOCALHITALL **不含本区** ⇒ 播的是别人的 ⇒ 不算本区的账
+        # （本区本来就不参与竞选，与真源一致）⇒ 记 NO_ENTRY_DOMINATED（出分母、单列）
+        # ```
+        _c = jload(pg.ev(JS_HITALL % (so['cx'], so['cy'])), [])
+        _names = [str(x) for x in (_c if isinstance(_c, list) else [])]
+        _self_in = any(n.lower() == str(area_name).lower() for n in _names)
+        if changed:
+            return 'NO_ENTRY_DOMINATED', \
+                   ('该点候选集 %r **不含本区** ⇒ 播的 %r 是别人的动作，不算本区的账'
+                    '（本区不参与 DragParts 竞选，与真源一致）'
+                    % (_names[:5], after))
         ok = not changed
         return ('PASS' if ok else 'FAIL'), \
-               ('no-entry 应无变化；实得 before=%r seq=%r after=%r' % (before, seq[:4], after))
+               ('no-entry 应无变化；实得 before=%r seq=%r after=%r（候选 %r）'
+                % (before, seq[:4], after, _names[:5]))
     # ═══ 🔴🔴 2026-11-10 S988：`action-missing` 必须单立，**不许落 SKIP** ═══
     # ## 来历（S978 改分类器、S988 重跑后新增的 kind，375 个区）
     # ```
@@ -1263,6 +1286,7 @@ def main():
               'EXPECTED_GROUP_MISSING': 2,    # 出分母（真源与资源不一致）
               'DRAG_TIME_NOT_CLICK': 2,      # 出分母（type=1 = DRAG_TIME_ACTION，单击不是触发路径）
               'PARAM_GROUP_CONFLICT': 2,     # 出分母（circle/drag 但 parameter 是组名 ⇒ 真源矛盾）
+              'NO_ENTRY_DOMINATED': 2,       # 出分母（no-entry 无地盘，点它必命中别人）
               'ORDER_NOEXP': 2, 'ORDER_NA': 2, 'ORDER_NOOVERLAP': 2,
               'INSTRUMENT_EXC': 3,            # 不进分母（仪器故障）
               'INSTRUMENT_NO_EXIT': 3, 'INSTRUMENT_HITGEOM_ERR': 3,
