@@ -14507,3 +14507,84 @@ verify_d1_d5.py        : 守恒桶加 'param-group-conflict'
 ```
 **环境事故（本轮）**：本地服务器 8778 中途挂掉（`Get-NetTCPConnection` 无监听、请求被拒）
 ⇒ D2 批1 报「页面就绪失败 240.5s」⇒ 重启服务器后恢复。**这不是产品问题**。
+
+
+### 🔴🔴 S1001｜分类器 kind 优先级**与导出器反序** —— 31 个真 action 区被误出分母（审核 P0-A）
+
+#### 审核实锤
+```
+导出器 build_ship_l2d_map.py 真实顺序：
+  :421 circle（非 override） → :426 at.action → :451 action_list
+  → :468 override → :477 type7 → :500 offset_circle → :508 (offset + **param非空**) → drag
+S999c 我写的：
+  `if act_list and _is_param_zone: → param-group-conflict`  ← **抢在 at.action 之前**
+  `_is_drag = bool(offset_x or offset_y)`                    ← **缺 param 非空前置**
+⇒ 方向对反：action 本该在 drag 之前，我把它压到后面
+```
+**6 条硬样本（真源 + map 都指 action，只有分类器说"矛盾"）**
+| 区 | 真源 `action_trigger` | `parameter` | map.kind | 旧 verdict | S999c 误判 |
+|---|---|---|---|---|---|
+| fengyun_4/TouchDrag3 | `{"action":["touch_drag3","touch_drag4"],"num":[21,25],"type":4}` | **`''` 空** | action | **PASS** | pgc |
+| jinluhao_2/TouchIdle | `{"action":"touch_idle","num":1,"type":2}` | `Paramtouch_idle` | action | **PASS** | pgc |
+| jinluhao_2/TouchIdle1 | 同上 | `Paramtouch_idle1` | action | **PASS** | pgc |
+| qiye_10/TouchIdle1 | `{"action":"touch_idle1","type":2}` | `touchIdle1` | action | **PASS** | pgc |
+| yingxianzuo_3/TouchIdle2 | `{"action":"touch_idle2","num":1,"type":2}` | `Paramtouch_idle2` | action | **PASS** | pgc |
+| weizhang_3/TouchDrag1 | `{"action":"touch_drag1","circle":true,...}` | `touch_drag1` | **circle** | FAIL | pgc |
+`fengyun_4/TouchDrag3` 是双重错：`param=''` 空 ⇒ 导出器 `:508` 根本不判 drag，分类器却 `_is_drag=True`。
+
+#### 修法（与导出器逐条同序）
+```
+1. circle（at.circle==true）              ⇒ 参数区（pgc / parameter）
+2. at.action / at.action_list             ⇒ action
+3. (offset_x or offset_y) **且 param非空** ⇒ 参数区（pgc / parameter）
+4. 其余                                    ⇒ action / parameter / action-missing
++ `_is_circle` / `_is_drag` / `_is_param_zone` 三个定义**上移到所有分支之前**
+  （S1001 第一版把它们留在后面 ⇒ `:250 if _is_circle` 先用到 ⇒ NameError 崩了）
+```
+
+#### 三版分类结果（4491 区）
+```
+kind                     S988  S999c(错)  S1001(修)
+action                   2922     2762      **2865**
+param-group-conflict        0      548       **463**
+parameter                 126      126       **147**
+action-missing            404       16        **30**
+none                       41       41        **59**
+std-convention / no-entry / relation / event  不变
+```
+**6 条硬样本复验**
+```
+fengyun_4/TouchDrag3      → action ✓（原来错判 pgc）
+jinluhao_2/TouchIdle      → action ✓
+qiye_10/TouchIdle1        → action ✓
+weizhang_3/TouchDrag1     → param-group-conflict（circle 在 action 之前，与导出器一致）
+wuqi_3/TouchDrag4/6       → param-group-conflict ✓（真参数区）
+```
+
+#### 审核 P0-B：`FAIL 21→2` **是判据改动，不是修好**（必须这么写）
+```
+判据改动前（d2g，同批 816 区）：PASS 523 / FAIL 21 / 分母 544 / 通过率 96.14%
+S999c 口径（错）            ：PASS 518 / FAIL 2  / 分母 520 / 通过率 99.62%
+   其中 49 个 action→pgc 被移出分母（19 FAIL + **5 PASS**）—— 那 5 个 PASS 我上一轮**没解释**
+⇒ 99.62% 不可与 96.14% 直接比：分母基数变了
+```
+**⚠️ 更严重的一条：8 个 drag 区的真偏差从账面上消失了**
+```
+第六轮审核的代码级结论：index.html:12552 `if(dragDown){ … return }` 无条件早退
+  ⇒ 纯点击（moved<6px）**必不播**，而真源 live2ddrag.lua:1413-1414 的点击分支
+    是在 startDrag **之后独立结算**的（按住位移<30px 且时长<0.5s 即算点击）
+  ⇒ 这是"产品少做一步"的实质偏差（8 个区：wuqi_3 TD6/TD7、wuqi_3_hx TD2/3/6/7、
+     xinzexi_3 TD4/TD5）
+⇒ 这 8 个区现在是 param-group-conflict（出分母）⇒ **既不算 PASS 也不算 FAIL**
+⇒ 若下轮只读汇总表，会得出"FAIL 只剩 2 个"，而这 8 个仍原样存在
+⇒ **必须把它作为独立缺陷项列出，不许让它在分母外静默**
+```
+
+#### 审核 P1-C：P0-a 的"真调用取证"**没有产物**（我那次只在终端打印）
+```
+git show 834d418 --stat = 只改 docs + py 一行，无 artifact
+⇒ 措辞应改回"未取证"；或补跑 diag_fail_noaction.py --out 并提交产物
+```
+**顺带更正**：`probe='NO_EXIT'` 不是"读到了、出口不存在"，
+真因是 `__l2IgnoreProbe` 只在 `pointerdown` 且该区有 drag 行时才装（index.html:12053-12062）
+⇒ **纯点击区结构性永远没有它** ⇒ 该探针对本用例不适用，不得当"已可用"证据。

@@ -225,47 +225,47 @@ def main():
             rel = e.get("relation_parameter")
             ld = e.get("listener_data")
             prm = e.get("parameter")
-
-            # ═══ 🔴🔴 2026-11-10 S999（审核 P0-3）：circle/drag 是**参数区**，不许判 action ═══
-            # ## 反证
-            # ```
-            # 21 个 FAIL 里 19 个的 map 行**没有 action 字段**：
-            #   wuqi_3/TouchDrag4 {"kind":"circle","param":"touch_drag4","target":1}
-            #   wuqi_3/TouchDrag6 {"kind":"drag","param":"touch_drag6","dragAxis":"y"}
-            # ⇒ 真源里它们是参数区，点击本就不播动作组
-            # ⇒ 期望值 `action=touch_drag4` 是**分类器自己加的**
-            # ```
-            # ## 两边已经不一致：导出器是对的
-            # ```
-            # build_ship_l2d_map.py:117-163  「真源 circle==true 时**不得 override**」
-            #   （circle=true 是游戏自己标的"参数切档"; 实测 28 行撞组名）
-            # c1_hitarea_classify.py 这里 `if act_list: → action` **忽略 at.circle**
-            # ⇒ 同一个真源字段，导出器判 circle、分类器判 action ⇒ 打架
-            # ```
-            # ## 修法
-            # ```
-            # circle==true 且 action 值是**全库动作组名** ⇒ 'param-group-conflict'
-            #   （真源标了参数切档，但"参数名"是组名 ⇒ 数据本身矛盾 ⇒ 出分母、单列）
-            # circle==true 且不是组名 ⇒ 原样 'parameter'（param=该值）
-            # ```
+            # ═══ 🔴🔴 2026-11-10 S1001b：三个判定量必须在**所有分支之前**定义 ═══
+            # 崩因：`if _is_circle and act_list`（:250）先用到，而定义在 :257 之后
+            #      ⇒ NameError: name '_is_circle' is not defined
+            # ## 与导出器同序的两个判定（build_ship_l2d_map.py）
+            #   :421 circle（非 override）→ :426 at.action → :508 (offset + **param 非空**) → drag
             _is_circle = isinstance(at, dict) and at.get('circle') is True
-            # ═══ 🔴 2026-11-10 S999c：drag 型（offset_x/offset_y + parameter）也是参数区 ═══
-            # 权威判据在导出器 build_ship_l2d_map.py:508-510：
-            #   `if (row.get('offset_x') or row.get('offset_y')) and param:  return 'drag'`
-            # 分类器此前完全不看这两个字段 ⇒ parameter 撞组名就被判 action
-            # 实测 wuqi_3/TouchDrag6：map 是 kind=drag，分类器是 kind=action
-            _is_drag = bool(e.get('offset_x') or e.get('offset_y'))
+            _is_drag = (bool(e.get('offset_x') or e.get('offset_y'))
+                        and str(prm or '') not in ('', 'empty'))
             _is_param_zone = _is_circle or _is_drag
-            if act_list and _is_param_zone:
+
+            # ═══ 🔴🔴 2026-11-10 S1001（审核 P0-A）：与导出器**逐条同序** ═══
+            # ## 导出器真实顺序（build_ship_l2d_map.py）
+            # ```
+            # :421  circle（非 override）              → 'circle'
+            # :426  at.action                          → 'action'
+            # :451  at.action_list                     → 'action'
+            # :468  override（parameter 撞组名）        → 'action'
+            # :500  offset_circle + param非空           → 'circle'
+            # :508  (offset_x or offset_y) + param非空   → 'drag'
+            # ```
+            # ## S999c 错在哪
+            # ```
+            # `if act_list and _is_param_zone: → pgc` **抢在了 at.action 之前**
+            # ⇒ 31 个真源明写 at.action 的区被推进分母外（其中 5 个旧 PASS、1 个旧 FAIL）
+            # ```
+            # ## 正确顺序（与导出器一致）
+            # ```
+            # 1. circle            ⇒ 参数区
+            # 2. at.action/list    ⇒ action
+            # 3. offset + param非空 ⇒ 参数区（drag）
+            # ```
+            if _is_circle and act_list:
                 _p0 = str(act_list[0])
                 if _p0 in _all_groups or _norm(_p0) in _all_groups_norm:
                     rec.update(kind="param-group-conflict", param=_p0,
-                               evidence="action_trigger.circle（参数切档）但参数名是动作组名")
-                    rec["warnings"].append(
-                        "真源标了 circle（参数切档），但给的参数名 %r 是动作组名 ⇒ 数据矛盾" % _p0)
+                               evidence="action_trigger.circle 但 action 是动作组名")
                 else:
                     rec.update(kind="parameter", param=_p0,
                                evidence="action_trigger.circle（参数切档）")
+                if len(act_list) > 1:
+                    rec["action_list"] = act_list
             elif act_list:
                 rec.update(kind="action", action=act_list[0], evidence="action_trigger.action")
                 if len(act_list) > 1:
@@ -273,34 +273,6 @@ def main():
                 for a in act_list:
                     if isinstance(a, str) and a not in grps and grps:
                         rec["warnings"].append(f"动作组 {a} 不存在于该模型")
-# ═══ 🔴 2026-11-09 S901 修：这条判据错了，不是矛盾 ═══
-# 此前判法（错，已废）：
-#     if e.get("ignore_action") == 1:
-#         warnings.append("本身 ignore_action=1 却配了 action（真源矛盾）")
-#     ⇒ 报了 1524~1559 条"矛盾"，占 action 型 97%
-# 为什么错（真源原文 live2ddrag.lua）：
-#     :48    slot0.ignoreAction = slot1.ignore_action == 1
-#     :235   slot0.startDrag = function(slot0, slot1)
-#     :236       if slot0.ignoreAction and slot0.l2dIsPlaying then
-#     :237           return
-#     :238       end
-#   ⇒ ignore_action=1 的语义是「**动作播放中**，该 drag 不响应按下」
-#     它在 startDrag 里，不是"该不该播"的决策点
-#   ⇒ ignore_action=1 + action=xxx 完全正常：
-#     空闲时点它播 xxx；动作播放中再点它不响应（避免打断）
-# 数据印证（scripts/diag/c1_semantics_check.py）：
-#     ignore_action=1 共 2318 条，其中 1735 条有 action（74.8%）
-#     若真是矛盾 ⇒ 近四分之三的数据都是坏的 ⇒ 不可能
-# ⇒ 正确判法：两者共存是**正常**，不放进 warnings
-#   （否则 warnings 池被假警报淹没，真缺口看不见）
-            elif isinstance(rel, (dict, list)) and rel:
-                rec.update(kind="relation", evidence="relation_parameter")
-                if prm:
-                    rec["param"] = prm
-            elif isinstance(ld, dict) and ld.get("change"):
-                rec.update(kind="event", evidence="listener_data.change")
-                if prm:
-                    rec["param"] = prm
             elif prm and prm != "empty":
                 # ═══ 🔴🔴 2026-11-10 S999b：`at.circle` 分支**也必须**在这里生效 ═══
                 # ## 缺陷（19 个 FAIL 的最后缺口）
@@ -321,7 +293,7 @@ def main():
                 if _is_param_zone:
                     if prm in grps or prm in _all_groups or _norm(prm) in _all_groups_norm:
                         rec.update(kind="param-group-conflict", param=prm,
-                                   evidence="参数区（circle/drag）但 parameter 是动作组名")
+                                   evidence="参数区（circle/drag，无 at.action）但 parameter 是动作组名")
                         rec["warnings"].append(
                             "circle 区（参数切档）的 parameter %r 是动作组名 ⇒ 真源矛盾" % prm)
                     else:
