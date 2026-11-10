@@ -14130,3 +14130,22 @@ aijier_3/TouchIdle1 FAIL  detail「期望 'touch_idle1'；实得 seq=['idle'] af
    —— 若读不出，说明工具仍坏，结论不许用
 ```
 **⏸ 在此之前，B 桶 43 条既不是"已确认的产品缺陷"，也不是"假红"。**
+
+
+### S990b｜第四次诊断同样失败：**patch 自己没应用**（工具链自证失败的闭环）
+
+```
+打算做的三件事（nav 同路径 / 复用 verify 的 JS_STATE / 加阳性对照）
+实际结果：patch 脚本在 `assert OLD_NAV in s` 处 AssertionError ⇒ **一行都没改**
+          而同一命令里后面的 `py -3 diag_fail_noaction.py` 照旧跑了起来
+          ⇒ 产物 .diag/fail_noaction5.json 与 fail_noaction4.json 的结论完全一样
+          ⇒ 如果只看"跑出结果了"，会以为改过了
+```
+**这是本轮第 4 次「工具问题被读成产品问题」，也是第 2 次「patch 没应用但继续往下跑」**。
+教训（并入 AGENTS DoD 6.5 的延伸）：
+```
+改脚本的 patch 必须 **assert 成功 + 立刻用 AST 或 grep 复核被改的那一行**，
+一旦 assert 失败就**不要继续执行后续命令**（shell 复合命令里的 `;` 会吞掉失败）。
+```
+**⇒ B 桶 43 条的状态不变：未定位。** 下一次要做的三件事仍是 S990 列的那三条，
+且必须先把 `diag_fail_noaction.py` 的 nav 真正改掉（当前盘上仍是 `location.href` 版本）。
