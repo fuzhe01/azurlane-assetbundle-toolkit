@@ -577,6 +577,25 @@ def classify_one(pg, area_name, kind, action, param, idle_secs=2.2, cnt=None):
         ok = not changed
         return ('PASS' if ok else 'FAIL'), \
                ('no-entry 应无变化；实得 before=%r seq=%r after=%r' % (before, seq[:4], after))
+    # ═══ 🔴🔴 2026-11-10 S988：`action-missing` 必须单立，**不许落 SKIP** ═══
+    # ## 来历（S978 改分类器、S988 重跑后新增的 kind，375 个区）
+    # ```
+    # 真源说「点它播 touch_dragN」，但**该模型的 motion 目录里没有这个组**
+    # 旧分类器用**本模型**的 grps 判 ⇒ 落 parameter、param='touch_dragN'
+    # ⇒ 2d 判据要求 `param in __l2PinsOf()` ⇒ 永远不在 ⇒ **393~375 条假红**
+    # 新分类器用**全库**组名并集判 ⇒ 单立 action-missing（action=组名、param=None）
+    # ```
+    # ## 为什么落 SKIP 是错的
+    # ```
+    # SKIP 是"未知 kind"的兜底 ⇒ 与"真源指定了动作但资源缺失"混在一起
+    # ⇒ 375 个区既不算通过也不算失败，也不会让人看到"资源缺失"这个事实
+    # ⇒ 正确：EXPECTED_GROUP_MISSING —— **出分母、单列**（这不是产品缺陷，是真源与资源不一致）
+    # ```
+    if kind == 'action-missing':
+        return 'EXPECTED_GROUP_MISSING', \
+               ('真源指定动作 %r，但该模型 motion 目录里没有这个组 ⇒ '
+                '**真源与资源不一致**，出分母、单列（不是产品缺陷，也不能算通过）'
+                % (action,))
     if kind in ('action', 'std-convention'):
         exp = action
         if kind == 'std-convention':
@@ -1179,6 +1198,10 @@ def main():
               'UNREACHABLE_GEOM': 2,          # 出分母
               'UNREACHABLE_OFFCANVAS': 2,     # 出分母
               'UNREACHABLE_INVISIBLE': 2,     # 出分母
+              # ═══ 🔴 2026-11-10 S988（审核 P1-3）：新 kind 的桶**默认值是 9**，
+              # 比 PASS(5) 更松 ⇒ 同一区既有 PASS 又有 EGM 时会"取最严"取到 PASS。
+              # 与 S976 修过的"_order 缺新桶"完全同型，所以这次一并补死。
+              'EXPECTED_GROUP_MISSING': 2,    # 出分母（真源与资源不一致）
               'ORDER_NOEXP': 2, 'ORDER_NA': 2, 'ORDER_NOOVERLAP': 2,
               'INSTRUMENT_EXC': 3,            # 不进分母（仪器故障）
               'INSTRUMENT_NO_EXIT': 3, 'INSTRUMENT_HITGEOM_ERR': 3,

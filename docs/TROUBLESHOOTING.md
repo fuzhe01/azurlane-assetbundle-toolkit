@@ -13970,3 +13970,64 @@ D4c 切待机不崩：连播 13 个待机组（不足则按实际数量，**分�
 真正的缺口是 D3c / D4d / D4e / D5b / D5d 五条。
 另：1f 已降为 H 级（S985），D2-正文字段分布是统计不是判据。
 ```
+
+
+### 🔴🔴 S988｜分类器归一化 + 三处"新 kind 静默消失"修复 + **重跑不是受控 A/B**
+
+#### ① 分类器精确匹配太严（审核 P1-4）
+```
+`prm in _all_groups` 只做精确串匹配 ⇒ 29 条归一化即命中却仍留 parameter：
+  touchdrag1   → 全库组名 touch_drag1   （缺下划线）
+  Touch_drag14 → 全库组名 touch_drag14  （大小写）
+其中 7 条落在 816 可判区里（gaoxiong_7/TouchDrag14、liekexingdunii_2 的 TouchDrag1/2/3/21、
+  mingji_2 的 TouchDrag3/6）⇒ 继续走 2d（pins）⇒ 继续造 FAIL/PM **假红**
+修：比对前 `lower()` + 去下划线归一（与 __L2_SCREENIN / _cls_of 用同一口径）
+
+重跑分类器实测：
+  parameter 530 → **126**（-404）
+  action-missing 0 → **404**（+404 = 375 精确 + 29 归一化）
+  action 仍 2922（**不是 3297** —— 3297 是"action 语义合计"，不是 kind 计数）
+  区键 4491 == 4491，漏 0 多 0
+```
+
+#### ② 三处新 kind 静默消失（审核 P0-1 / P1-2 / P1-3）
+```
+P0-1 verify_d1_d5.py：n_action(3714) / n_param(197) / n_entry(135) 三桶都不含 404 个
+     action-missing，而 :81 只校验 tot==4491 ⇒ 报告全绿但 404 区无归属
+     修：单列 n_missing + **逐桶守恒判据**（各桶之和必须 == tot）
+P1-2 summarize_d2_batches.py：`denom` 算了**从不使用**、`bad` 不含守恒
+     ⇒ 判据④只写在 docstring 里，任何新 verdict 都会静默漏出且打印「✓ 全部满足」
+     修：`bad` 加三条 —— Σ(分区)==区数、可判分母算式==PASS+FAIL、桶归属完备
+P1-3 verify_d2_realclick.py 的 `_order` 缺 ACTION_MISSING 档
+     ⇒ 默认 9 **比 PASS(5) 更松**（与 S976 修过的"高级假绿"同型）⇒ 补 'EXPECTED_GROUP_MISSING': 2
+```
+
+#### ③ 新守恒判据的**否定验证**（DoD 6.5）
+```
+第一版用 EXPECTED_GROUP_MISSING 当"坏输入"是错的 —— 它**已经在 EXCLUDED 里**，
+被正确归入出分母档 ⇒ 未归属 0 ⇒ 判据 OK。这不是判据恒真，是坏输入选错了。
+真正的坏输入必须是**一个不在任何桶里的新 verdict**：
+  BRAND_NEW_VERDICT_X ⇒ 未归属 **1** 个 ⇒ ✗ ✓（rc=1）
+  UNREACHABLE_OFFCANVAS（已归档）⇒ 未归属 0 ⇒ ✓（rc=0）
+⇒ 阴阳两侧都成立，判据有区分力
+```
+
+#### ④ 🔴 重跑**不是受控 A/B**：PASS/FAIL 有 ±5 漂移（必须记）
+```
+               旧（d2r，精确匹配）   新（d2f，归一化）   差
+PASS              521                516              -5
+FAIL               44                 48              +4
+PRECONDITION_MISSING 95                12             -83
+EXPECTED_GROUP_MISSING 0               83             +83
+通过率           92.2% (521/565)    91.5% (516/564)   -0.7pp
+2g               100/125 = 80.0%   101/126 = 80.2%   +0.2pp
+```
+**PM→EGM 的 -83/+83 是分类器改动**（可归因）；**PASS/FAIL 的 -5/+4 不是**：
+几何（顶点位置 + 当帧 vis）每次跑都重算，同一区可能这次 PASS 下次 FAIL。
+按 kind 拆能看出漂移来源：
+```
+std-convention: PASS 424→422, FAIL 0→1
+action:         PASS 97→94,  FAIL 43→46
+```
+⇒ **单次全量跑的分区表有约 ±1% 的噪声**，说"通过率是 91.5%"必须连带说"±1%"。
+⇒ 要得到稳定结论，需要对同一批区跑 2~3 次取交集（未做）。

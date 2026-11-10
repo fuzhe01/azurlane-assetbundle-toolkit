@@ -28,7 +28,10 @@ _ROOT = os.path.abspath(os.path.join(_HERE, '..', '..'))
 sys.stdout.reconfigure(encoding='utf-8')
 
 # 出分母的桶（不进通过率分母）
-EXCLUDED = ('UNREACHABLE_OFFCANVAS', 'UNREACHABLE_GEOM', 'UNREACHABLE_INVISIBLE')
+EXCLUDED = ('UNREACHABLE_OFFCANVAS', 'UNREACHABLE_GEOM', 'UNREACHABLE_INVISIBLE',
+            # 2026-11-10 S988：action-missing 是真源与资源不一致 ⇒ 出分母、单列
+            # （不是产品缺陷、也不是通过；混进 NOT_JUDGED 会让人看不到这 375 个）
+            'EXPECTED_GROUP_MISSING')
 # 不进分母也不出分母：仪器故障 / 不可观测
 NOT_JUDGED = ('PRECONDITION_MISSING', 'SKIP', 'NO_EXPECTATION',
               'INSTRUMENT_NO_EXIT', 'INSTRUMENT_HITGEOM_ERR', 'INSTRUMENT_HITLIVE_ERR',
@@ -103,6 +106,7 @@ def main():
     # ── ④ 分区判定（每区取最严；只算非 2g 行）──
     _order = {'FAIL': 0, 'UNREACHABLE_POOL': 1,
               'UNREACHABLE_GEOM': 2, 'UNREACHABLE_OFFCANVAS': 2, 'UNREACHABLE_INVISIBLE': 2,
+              'EXPECTED_GROUP_MISSING': 2,
               'ORDER_NOEXP': 3, 'ORDER_NA': 3, 'ORDER_NOOVERLAP': 3,
               'GATE_UNVERIFIED': 3, 'GATE_CTRL_FAIL': 3,
               'INSTRUMENT_EXC': 4, 'INSTRUMENT_NO_EXIT': 4, 'INSTRUMENT_HITGEOM_ERR': 4,
@@ -131,10 +135,21 @@ def main():
     n_pass = total.get('PASS', 0) + total.get('GATE_PASS', 0) + total.get('GATE_CTRL_PASS', 0)
     n_fail = total.get('FAIL', 0)
     n_pool = total.get('UNREACHABLE_POOL', 0)
+    # ═══ 🔴🔴 2026-11-10 S988（审核 P1-2）：这两个等式必须**真的被断言** ═══
+    # ## 缺陷
+    # ```
+    # `denom` 算了**从不使用**；`bad` 只查 (missing / conflicts / n_judged==0)
+    # ⇒ 判据④「分区 Σ == 区数」只写在 docstring 里，代码没有
+    # ⇒ 任何下一个新 verdict（本轮就是 EXPECTED_GROUP_MISSING）都会静默漏出，
+    #   而脚本仍打印「✓ ①②③④ 全部满足」—— 与 S980 的假绿同型
+    # ```
+    # 修：① Σ(total) 必须 == n_area  ② denom 必须 == n_judged（且参与 bad）
     denom = n_area - n_excl - n_notj - n_pool
-    # ⚠️ POOL 是产品问题 ⇒ 应进分母但要算 FAIL 侧；这里单列，
-    #    所以"通过率分母" = 可判区里除 POOL 之外的那些（PASS + FAIL + GATE_*）
     n_judged = n_pass + n_fail
+    _sum_total = sum(total.values())
+    # 桶归属完备：出分母 + 不进分母 + POOL + PASS + FAIL == 区数
+    _covered = n_excl + n_notj + n_pool + n_pass + n_fail
+    _unattributed = _sum_total - _covered
 
     print('=' * 96)
     print('全量 D2 汇总（%d 批 / %d 行）' % (len(paths), len(rows)))
@@ -184,7 +199,20 @@ def main():
     for k, c in sorted(by_kind.items(), key=lambda x: -sum(x[1].values())):
         print('  %-16s %s' % (k, dict(c)))
 
-    bad = (missing or conflicts or n_judged == 0)
+    # ═══ S988：判据④ 之前只是 docstring 里的口头承诺 ⇒ 现在真的算 ═══
+    _c4_sum = (_sum_total == n_area)
+    _c4_denom = (denom == n_judged)
+    _c4_cover = (_unattributed == 0)
+    print('\n【判据 ④ 分区守恒（S988 新增，此前只写在 docstring 里）】')
+    print('  ① Σ(分区计数) %d == 区数 %d ？ %s' % (_sum_total, n_area, 'OK' if _c4_sum else '✗'))
+    print('  ② 可判分母算式 %d == PASS+FAIL %d ？ %s'
+          % (denom, n_judged, 'OK' if _c4_denom else '✗'))
+    print('  ③ 桶归属完备：出分母 %d + 不进分母 %d + POOL %d + PASS %d + FAIL %d = %d'
+          '（区数 %d）⇒ 未归属 **%d** 个 %s'
+          % (n_excl, n_notj, n_pool, n_pass, n_fail, _covered, n_area,
+             _unattributed, 'OK' if _c4_cover else '✗ **有 verdict 不在任何桶里**'))
+    bad = (missing or conflicts or n_judged == 0
+           or not _c4_sum or not _c4_denom or not _c4_cover)
     print('\n' + ('✗ 有判据不满足 ⇒ 结论不可引用' if bad else '✓ ①②③④ 全部满足'))
     print('=' * 96)
 

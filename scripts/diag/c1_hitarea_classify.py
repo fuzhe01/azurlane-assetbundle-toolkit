@@ -164,7 +164,22 @@ def main():
             _all_groups |= groups_of(_m)
         except Exception:  # noqa: BLE001
             pass
-    print('[全库动作组名] %d 个（用于区分 param 装的是组名还是参数名）' % len(_all_groups))
+    # ═══ 🔴🔴 2026-11-10 S988b（审核 P1-4）：精确串匹配**太严**，漏 29 条 ═══
+    # ## 缺陷
+    # ```
+    # 只用 `prm in _all_groups` 精确比对 ⇒ 下列写法漏判、仍留 parameter：
+    #   touchdrag1      → 全库组名是 touch_drag1      （缺下划线）
+    #   Touch_drag14    → 全库组名是 touch_drag14     （大小写）
+    # 共 **29 条**，其中 **7 条落在 816 可判区里**（gaoxiong_7/TouchDrag14、
+    #   liekexingdunii_2 的 TouchDrag1/2/3/21、mingji_2 的 TouchDrag3/6）
+    # ⇒ 它们继续走 2d（pins 判据）⇒ 继续造 FAIL/PRECONDITION_MISSING **假红**
+    # ```
+    # 修：比对前做 `lower()` + 去下划线归一（与页面 `__L2_SCREENIN` / `_cls_of`
+    #     用的同一套归一化口径，避免"三处各有一套"）
+    _norm = lambda s: str(s or '').lower().replace('_', '')
+    _all_groups_norm = {_norm(x) for x in _all_groups}
+    print('[全库动作组名] %d 个（精确）／%d 个（归一化后；用于区分 param 装的是组名还是参数名）'
+          % (len(_all_groups), len(_all_groups_norm)))
 
     for model, t in sorted(truth.items()):
         areas = t.get("areas") or []
@@ -255,7 +270,7 @@ def main():
                         "parameter 字段装的是动作组名（已在导出器 override）")
                 else:
                     # ═══ S976：param 在本模型没有该组，但**全库有** ⇒ 它是组名，不是参数名 ═══
-                    if prm in _all_groups:
+                    if prm in _all_groups or _norm(prm) in _all_groups_norm:
                         rec.update(kind="action-missing", action=prm,
                                    evidence="parameter 装的是动作组名（本模型无该组）")
                         rec["warnings"].append(

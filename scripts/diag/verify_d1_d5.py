@@ -82,14 +82,43 @@ def offline_d2_gap():
     n_entry = kinds.get('no-entry', 0)
     n_action = kinds.get('action', 0) + kinds.get('std-convention', 0)
     n_param = kinds.get('parameter', 0) + kinds.get('relation', 0) + kinds.get('event', 0)
+    # ═══ 🔴🔴 2026-11-10 S988（审核 P0-1）：`action-missing` 两个桶都不进 ⇒ 静默消失 ═══
+    # ## 缺陷
+    # ```
+    # n_action = action+std-convention        （2922 + 792 = 3714，不含 375）
+    # n_param  = parameter+relation+event      （155 + 41 + 30 = 226，原 601）
+    # n_entry  = no-entry                      （135）
+    # ⇒ 375 个 action-missing 在三个桶里**都没有归属**
+    # ⇒ 而 :81 只校验 `tot == 4491` ⇒ 这条守恒仍成立 ⇒ D1-D5 报告照样全绿
+    # ⇒ 报告与本轮 D2 汇总（那 375 区是 EXPECTED_GROUP_MISSING）**互相矛盾**
+    # ```
+    # 修：单列 n_missing + 加**逐桶守恒**（各桶之和必须等于 tot）
+    n_missing = kinds.get('action-missing', 0)
+    n_none = kinds.get('none', 0) + kinds.get(None, 0)
     print('\n  kind 分布：')
     for k, v in kinds.most_common():
         print('    %-18s %4d  (%.1f%%)' % (k, v, 100.0 * v / max(tot, 1)))
+    # 守恒：每一类都要有归属，不许有"不在任何桶里"的 kind
+    _buckets = {
+        'action/std-convention': n_action,
+        'parameter/relation/event': n_param,
+        'no-entry': n_entry,
+        'action-missing': n_missing,
+        'none/未分类': n_none,
+    }
+    _sum_b = sum(_buckets.values())
+    rec('D2-按 kind 守恒', 'M', _sum_b == tot,
+        '%s = %d（区总数 %d）%s'
+        % (' + '.join('%s %d' % (k, v) for k, v in _buckets.items()), _sum_b, tot,
+           '' if _sum_b == tot else ' ⇒ **有 kind 不在任何桶里**'))
 
     rec('D2-正常(可播动作)', 'M', None,
         '%d 区（action+std-convention）= 可判' % n_action)
     rec('D2-正常(参数型)', 'M', None,
         '%d 区（parameter+relation+event）= 可判' % n_param)
+    rec('D2-真源指定但资源缺失', 'M', None,
+        '%d 区（action-missing）⇒ 真源要播的动作该模型没有 ⇒ **出分母、单列**'
+        '（既不是通过也不是缺陷）' % n_missing)
     rec('D2-no-entry', 'M', None,
         '%d 区（%.1f%%）点了没反应 ⇒ 需分清真缺口 vs 游戏本来如此'
         % (n_entry, 100.0 * n_entry / max(tot, 1)))
