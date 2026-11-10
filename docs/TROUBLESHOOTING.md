@@ -15088,3 +15088,56 @@ scripts/diag/gallery_ui_shots.py:313-323  Page.cmd 的实现：
 | D4d 不残留 | **口径错**：`listener_data.change` 给的是触发组名，参数在 `r.param`/`r.action`；`start_value` 取 drag 行还是 moc3 默认值未定 | ⚠️ 先定义 |
 | D5b 文本逐字 | **基准会假绿/假红**：raw `ship_skin_words.json` 与页面字幕隔着 4 道（m join 4166 / `{namecode:}` 展开 942 行 / `main` 的 `\|` 拆分 2561 行 / 别名 `touch_body→touch_1`） | ⚠️ 先定基准 |
 | D5d 音字同步 | **字面不可测**：`index.html:1541-1544` 明确「字幕不自动消失」（无定时器），`Audio.duration` 无出口（`_vEl` 是闭包局部） | ❌ 需改产品或改定义 |
+
+
+### S1013｜D3c「不跳(参数)」**已实现，但阴性对照失败 ⇒ 判据无区分力，不算补齐**
+
+#### 做了什么
+```
+① 导出 physics3 驱动参数名单（scripts/diag/export_physics_params.py）
+   264 个物理文件 / 262 个模型有物理参数 / 参数并集 4544 个
+   ⚠️ 字段是 `Source.Id` / `Destination.Id`，**不是 `.Target`**
+       —— `.Target` 恒为字符串 "Parameter"（Cubism 类型标签）
+       第一版读 .Target ⇒ 并集只有 1 个值 'Parameter'（一眼假，已修）
+② D3c 探针（scripts/diag/verify_d3c.py）
+   页面内 requestAnimationFrame 逐帧读全部参数值（与渲染同帧，不另起定时器）
+   相邻帧同参数差 < 幅度 20% 的比例 > 99% ⇒ PASS
+   排除 physics3 参数
+```
+
+#### 跑了三轮，修了两个自己的 bug
+```
+第一轮：参数 id 用 `getParameterId(i)` ⇒ 抛错 ⇒ 全成 '#63' ⇒ 排除名单匹配不上 ⇒ 假 FAIL
+  修：优先 `core._parameterIds` ⇒ `core._model.parameters.ids` ⇒ 才退回 getParameterId
+第二轮：`hjts` 在第 2/3 帧 delta=0.49/0.51、amp=1 ⇒ 把**启动瞬态**算进判据
+  修：从第 3 帧开始算
+第三轮：`hjts` 仍稳定 FAIL ⇒ 它是**离散/二态参数**（0↔1 切换是正确行为）
+  修：跳过取值种类 <= 3 的参数
+  ⚠️ **修了但仍 FAIL** ⇒ 它的取值种类 > 3（不是简单二态），排除条件没覆盖
+```
+
+#### 🔴 阴性对照**失败**（这是本节最重要的结论）
+```
+py -3 scripts/diag/verify_d3c.py --model adaerbote_2 --frames 90 --inject-jump
+  ⇒ 不跳比例 1.0000  **PASS**
+  ⇒ 但期望是 FAIL（第 60 帧猛改了参数 0）
+根因：注入到 `f[0]`（参数索引 0），而参数 0 很可能**全程不变**（amp<1e-6 ⇒ `continue` 跳过）
+⇒ **判据对本轮注入无感知** ⇒ 不能证明它有区分力
+```
+⇒ **D3c 不算补齐**（DoD 6.5：没有阴性对照就不能声称判据成立）
+
+#### 剩下要做的两件（都明确）
+```
+① 阴性对照改为注入到一个**已知连续**参数（取 trace 里第一个 amp>0.1 的索引）
+② `hjts` 这类"取值多但离散"的参数要按**跳变的目标是档位边界**排除
+   —— 或把判据改成「相邻帧差 < 幅度 20% **或** 两侧值都在 {0,1} 类档位上」
+```
+
+#### 五条判据当前状态
+| 判据 | 状态 |
+|---|---|
+| **D4e 无 404** | ✅ **补齐并验证**（全量 215/215 PASS + 阴性对照 3/3 FAIL） |
+| D3c 不跳(参数) | ⚠️ 已实现，**阴性对照失败** ⇒ 不算补齐 |
+| D4d 不残留 | ⛔ 口径错（`listener_data.change` 是触发组名不是参数名）⇒ 需先定义 |
+| D5b 文本逐字 | ⛔ 基准会假（raw 与页面字幕隔 4 道转换）⇒ 需先定基准 |
+| D5d 音字同步 | ⛔ 字面不可测（字幕不自动消失、`Audio.duration` 无出口）⇒ 需改产品或改定义 |
