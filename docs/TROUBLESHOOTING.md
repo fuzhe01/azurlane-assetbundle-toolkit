@@ -14717,3 +14717,49 @@ Copy-Item .diag\index.html.bak_s1002 gallery_src\index.html
 8 个区仍是 `param-group-conflict`（出分母）⇒ 816/525/1/99.8% **不变**
 ⇒ 不得写"修好"；S1002 的措辞已撤回
 ```
+
+
+### S1004｜拖动为什么没播：**`dragDown` 早退拦住它，而真源里这些区本来也不播**（一致）
+
+#### 代码链（逐行可核）
+```
+:12850-12862  `am = __l2ActionFor(name) || actionFor(sk.key,name)`
+              `if(am && am.action) return fireTrigger(am,name,isDrag)`
+              ⇒ drag 行的 kind=drag ⇒ **不在 ACTION_MAP**（:1659/:1678 只索引 kind==='action'）
+              ⇒ am = null ⇒ 往下走兜底
+
+:12880-12882  `const g = groups.includes(name) ? name
+                    : (groups.find(ci) || dragGroupOf(name))`
+              ⇒ dragGroupOf 修好后这里应得同名组
+
+:13030-13033  `if(play(g)){ sel.value=g; … isDrag?'（拖动）':'' }`
+              注释原文：「拖动（位移 ≥6px）与点击走同一条播放入口；isDrag 只用来区分文案」
+              ⇒ **拖动确实会走到这里并 play(g)**
+
+:12552       `if(dragDown){ … l2dRevertStart(c); if(moved>=6) vm.touch(); return; }`
+              ⇒ **有 drag 行的区，onUp 在这里就 return** ⇒ 走不到 :13030
+```
+#### 结论（A 还是 B）
+```
+A：拖动路径**本来就不播**（对有 drag 行的区）—— `dragDown` 早退拦住
+  而真源这 8 行 `action_trigger` 是空串 ⇒ **真源拖动也只推参数、不播动作**
+  ⇒ 两边一致，**不是缺陷**
+
+⇒ `:13030-13033` 那段（`play(g)` + `（拖动）` 文案）**对有 drag 行的区是死代码**
+  （对没有 drag 行的 circle 区才生效）—— 这又是一处「注释与实现不一致」，但**不是 bug**
+```
+
+#### `dragGroupOf` 的归一化修复（S1003）到底影响谁
+```
+✅ 影响 `:12880` 的兜底路径（点击时 am 为 null 且 name 是 TouchDragN）
+   —— 典型是 **circle 区**（无 drag 行 ⇒ onUp 不早退）
+❌ 不影响拖动路径（被 :12552 早退拦住）
+⚠️ **未获实测支持**：本轮要重跑 `_verify1003.py` 时发现它已被
+   `check_diag_hygiene.py --archive` 归档（.diag 顶层不留唯一副本代码）⇒ 未重跑
+⇒ 归一化修复**代码可核、效果未实测**，不许写"修好"
+```
+
+#### 数字影响
+```
+8 个 drag 区仍是 param-group-conflict（出分母）⇒ 816/525/1/99.8% **不变**
+```
