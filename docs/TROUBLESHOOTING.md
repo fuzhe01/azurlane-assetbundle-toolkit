@@ -14799,3 +14799,47 @@ TD2/TD3 差 1.5× ；TD6 差 20×
 **修**：只把 `>0` 换成 `!==0`（除数取原值，符号不动）。
 ⚠️ y 轴符号（Unity y-up vs 页面 clientY y-down）**未动** —— 它与 `offset_y` 取负是一对补偿，
    改一处必须改另一处，属方向语义，需单独对照实测。本轮只修判据。
+
+
+### 🔴 S1007｜`offset` 修复的**实测未通过**（如实记，不许写"修好"）
+
+#### 验证方法（按审核第九轮 P2-1 的教训：读参数，不读组名）
+```
+scripts/diag/verify_offset_fix.py（新脚本，入库）
+  ① 读 core.getParameterValueById(param) 的 before / during（拖动中）
+  ② 按住 → 沿 y 移动 20px（**两个方向都试**，因为 offset_y 的符号会翻转方向）→ 抬起
+  ③ 三个 case：负 offset(TD7 -2) / 正 offset(TD4 100) / 无 offset(TD5 None)
+```
+
+#### 实测结果（`.diag/offset_fix.json`）
+```
+wuqi_3_hx/TouchDrag7  touch_drag7  180.000 → 180.000  Δ=0.000   (range -180..180)
+xinzexi_3/TouchDrag4  touch_drag4    0.000 →   0.106  Δ=0.106   (range 0..1)
+xinzexi_3/TouchDrag5  touch_drag5    0.000 →   0.000  Δ=0.000   (range 0..1)
+```
+#### 三条结论
+```
+① **TD7（负 offset）Δ=0** ⇒ `>0 → !==0` 的修复**没有让它动起来**
+   ⇒ 要么修复未生效（除数仍是 200），要么 TD7 上另有门
+② **TD4（正 offset=100）Δ=0.106** ⇒ **拖动路径本身是通的**
+   ⇒ 期望值约 0.2（20/100）；实得 0.106 ⇒ 量级合理（拖动中读的是中间态，不是松手值）
+③ **TD5（无 offset，兜底 200）Δ=0** ⇒ 也不动
+   ⇒ 与①同型：负 offset 与"无 offset"都不动，只有正 offset 动
+   ⇒ 强烈提示：**问题在 `off` 的符号/方向，不在 `off0` 的判据**
+      （正 offset 时 off/off0 与直觉同向；负 offset 时方向翻转 ⇒ 顶死在边界）
+```
+#### 与用户观感的关系
+```
+用户说「拖不动」的正是负 offset 那批（offset_y = -150/-150/-10/-2/-10/-2）
+⇒ 本轮的实测**复现了该现象**，但**修法（只改 >0 → !==0）未解决它**
+⇒ 真正原因很可能是方向：真源 Unity `mouse.y` 向上、页面 `clientY` 向下（差一个负号），
+  而 `offset_y` 取负正是为 y-up 做的补偿 —— 单改 off0 不动 off 的符号 ⇒ 仍然顶死
+⇒ 下一步要动的是 `:12265` 的 `off=(c.dragAxis==='y')?(e.clientY-dragDown.startY):dx`
+  （翻符号，或改为 `-(e.clientY-startY)`），与 off0 一起改才可能对上
+```
+#### 状态措辞（必须一致）
+```
+TROUBLESHOOTING S1006 写的「已修（S1006，>0 改 !==0）；方向语义另案，未动」**保留**
+新增：**该修复的效果实测未通过** —— TD7 Δ=0
+PROJECT_STATUS 里不得出现"拖不动已修好"
+```
