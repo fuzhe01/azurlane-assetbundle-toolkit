@@ -14325,3 +14325,70 @@ build_ship_l2d_map.py 的 kind 判定：`param` 在**全库动作组名集合**�
 ```
 ⚠️ 与 S978 的区别：S978 处理的是**该模型没有该组**（⇒ action-missing，出分母）；
 本条是**组存在但 kind 写成了 circle/drag**（⇒ 应该播动作，是真缺陷）。
+
+
+### 🔴 S999｜审核三条 P0 全部命中，其中一条**推翻了我 S998 的"真缺陷"结论**
+
+#### P0-1 `__l2Gate` 出口早就在盘上，但**语义不是我要的那个门**
+```
+index.html:4236  window.__l2Gate=(target)=>({enable,ignore,blocked,why})
+                 读的是 `_gateEnable/_gateIgnore`（:4226 `_gateBlocked`）
+                 = 真源 live2d.lua:190/196 的**动作组白/黑名单**，参数是**动作名**（:8161）
+我要定性的门是另一处：:8145-8155 的 `ignore_action` **点击门**
+⇒ 直接调 __l2Gate(区名)：① 区名不是动作名，参数就错
+   ② `_gateEnable` 在待机组被置 null（:4686）⇒ blocked 恒 false ⇒ 得出 "allowed"
+   ⇒ 把本该 GATED 的判成产品缺陷（**前几轮复发形态 b：判据读错字段/参数**）
+```
+⇒ 我上一轮汇报里写"审核建议的 `__l2Gate` 需要先在页面新建出口"**是错的**：出口存在，但语义不对。
+需要的是**第三个**语义出口（click-gate），入参用区名，且必须回读 `am.ignore_action` +
+"点前是否在非待机"。
+
+#### P0-2 `JS_PROBE` 全 None 的**真根因**（与 `__l2IgnoreProbe` 无关）
+```
+diag_fail_noaction.py:80   errLog:(window.__l2ErrLog?window.__l2ErrLog():null)
+index.html:13065           window.__l2ErrLog=[]      ← **它是数组**
+index.html:13066           window.__l2ErrRec         ← 记录函数是这个
+⇒ 数组真值 ⇒ 进 __l2ErrLog() ⇒ TypeError: not a function
+⇒ 被 :81 的 catch 吞成 {"err":...} ⇒ probe/gate/hasFireTrigger **三个全 null**
+⇒ 只修 probe 那半边，下一次照样全 null
+```
+**已修**：`errLog:(window.__l2ErrRec?window.__l2ErrRec():null)`。
+⚠️ 这一条解释了 S993b 第 6 次失败，而**我当时把它归因给了 `__l2IgnoreProbe`**。
+
+#### P0-3 我诊断的 3 个区**一个都不在当前 21 FAIL 里**
+```
+21 FAIL 全集：jinjiang_2/TouchBody(std-convention)、xiafei_4/TouchDrag30(no-entry)
+             其余 19 个全是 kind=action 的 TouchDrag*：
+             suweiaitongmeng_3 ×3 / tiancheng_cv_2 ×2 / weizhang_3 ×1
+             wuqi_3 ×4 / wuqi_3_hx ×7 / xinzexi_3 ×2
+fail_diag_v2 跑的是 aijier_3/TouchIdle、TouchIdle1、TouchDrag1
+  ⇒ 现在分别是 LISTENER_NOT_CLICK / LISTENER_NOT_CLICK / EXPECTED_GROUP_MISSING
+  ⇒ 来源是 fail_buckets.json（n_fail:48，旧口径）⇒ **覆盖 0/21**
+```
+⇒ 我拿旧口径的样本去验新口径的 FAIL，**覆盖面为零**。
+
+#### 我 S998 的"真缺陷"结论被推翻（方向对、性质错）
+```
+审核给的数据：19 个 drag FAIL 的配置行**没有 action 字段**
+  wuqi_3/TouchDrag4  {"kind":"circle","param":"touch_drag4","target":1,"range":[0,1]}
+  wuqi_3/TouchDrag6  {"kind":"drag","param":"touch_drag6","dragAxis":"y"}
+⇒ 真源里它们是**参数区**，点击本就不播动作组
+⇒ 而 verify 只对 kind∈(action,std-convention) 走期望组判据，STD_EXPECT 里没有 touchdrag
+⇒ 期望值 `action=touch_drag4` **是分类器自己加的**
+```
+**两边已经不一致，而导出器是对的**：
+```
+build_ship_l2d_map.py:117-163  「真源 circle==true 时**不得 override**」（实测 28 行撞组名）
+c1_hitarea_classify.py:229     `if act_list: → action` **忽略 at.circle** ⇒ 两边打架
+```
+
+#### 已修：分类器加 `circle` 分流
+```
+circle==true 且 action 值是全库动作组名 ⇒ kind='param-group-conflict'
+   语义：真源标了"参数切档"，但给的"参数名"是动作组名 ⇒ 数据本身矛盾 ⇒ 出分母、单列
+circle==true 且不是组名 ⇒ 原样 kind='parameter'
+重跑分类器实测：action 2922 → **2916**（-6），param-group-conflict 0 → **6**
+```
+⚠️ **只影响 6 个区，不是 19 个** ⇒ 那 19 个 drag 型的 `at` 里**没有 `circle` 标记**，
+   `at.action` 却非空 ⇒ 导出器与分类器对同一 draw 取到了**不同条目**（同一 draw 多行）。
+   **这条尚未定位**，是 19 个 FAIL 的最后缺口。

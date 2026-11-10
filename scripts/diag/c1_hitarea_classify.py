@@ -226,7 +226,40 @@ def main():
             ld = e.get("listener_data")
             prm = e.get("parameter")
 
-            if act_list:
+            # ═══ 🔴🔴 2026-11-10 S999（审核 P0-3）：circle/drag 是**参数区**，不许判 action ═══
+            # ## 反证
+            # ```
+            # 21 个 FAIL 里 19 个的 map 行**没有 action 字段**：
+            #   wuqi_3/TouchDrag4 {"kind":"circle","param":"touch_drag4","target":1}
+            #   wuqi_3/TouchDrag6 {"kind":"drag","param":"touch_drag6","dragAxis":"y"}
+            # ⇒ 真源里它们是参数区，点击本就不播动作组
+            # ⇒ 期望值 `action=touch_drag4` 是**分类器自己加的**
+            # ```
+            # ## 两边已经不一致：导出器是对的
+            # ```
+            # build_ship_l2d_map.py:117-163  「真源 circle==true 时**不得 override**」
+            #   （circle=true 是游戏自己标的"参数切档"; 实测 28 行撞组名）
+            # c1_hitarea_classify.py 这里 `if act_list: → action` **忽略 at.circle**
+            # ⇒ 同一个真源字段，导出器判 circle、分类器判 action ⇒ 打架
+            # ```
+            # ## 修法
+            # ```
+            # circle==true 且 action 值是**全库动作组名** ⇒ 'param-group-conflict'
+            #   （真源标了参数切档，但"参数名"是组名 ⇒ 数据本身矛盾 ⇒ 出分母、单列）
+            # circle==true 且不是组名 ⇒ 原样 'parameter'（param=该值）
+            # ```
+            _is_circle = isinstance(at, dict) and at.get('circle') is True
+            if act_list and _is_circle:
+                _p0 = str(act_list[0])
+                if _p0 in _all_groups or _norm(_p0) in _all_groups_norm:
+                    rec.update(kind="param-group-conflict", param=_p0,
+                               evidence="action_trigger.circle（参数切档）但参数名是动作组名")
+                    rec["warnings"].append(
+                        "真源标了 circle（参数切档），但给的参数名 %r 是动作组名 ⇒ 数据矛盾" % _p0)
+                else:
+                    rec.update(kind="parameter", param=_p0,
+                               evidence="action_trigger.circle（参数切档）")
+            elif act_list:
                 rec.update(kind="action", action=act_list[0], evidence="action_trigger.action")
                 if len(act_list) > 1:
                     rec["action_list"] = act_list
