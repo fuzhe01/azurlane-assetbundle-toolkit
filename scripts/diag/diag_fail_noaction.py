@@ -80,7 +80,7 @@ JS_PROBE = r"""(()=>{try{
     // 审核 P0-2：__l2ErrLog 是**数组**（index.html:13065），记录函数叫 __l2ErrRec
     // 旧写法 `window.__l2ErrLog()` ⇒ 数组真值 ⇒ TypeError ⇒ 整个 JS_PROBE 被 catch
     // ⇒ probe/gate/hasFireTrigger 三个全 null（这就是前几次全 None 的真根因）
-    errLog:(window.__l2ErrRec?window.__l2ErrRec():null)});
+    errLog:(Array.isArray(window.__l2ErrLog)?window.__l2ErrLog.slice(-4):null)});
 }catch(e){return JSON.stringify({err:String(e)})}})()"""
 JS_READY = ("(()=>{try{const c=window.__l2CoreRef&&window.__l2CoreRef();"
             "return !!c && c.getParameterCount()>0;}catch(e){return false}})()")

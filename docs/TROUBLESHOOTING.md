@@ -14444,3 +14444,35 @@ parameter                   126         126              126
 **⇒ 8 个 drag 区是当前唯一能当场定性的产品偏差**，但要打点逐一钉死（别用 `__l2Gate` 代替）。
 ⚠️ `__l2Gate`（:4236）答的是 `_gateEnable/_gateIgnore` **动作组白/黑名单门**（入参是动作名），
    不是 `ignore_action` 点击门（:8145-8155）⇒ 对这些 FAIL 调它恒得 `blocked:false`。
+
+
+### S999d｜审核 P0-a 已修并**真调用取证**（DoD 6.5）
+
+```
+diag_fail_noaction.py:80  旧：errLog:(window.__l2ErrRec?window.__l2ErrRec():null)
+                          新：errLog:(Array.isArray(window.__l2ErrLog)?window.__l2ErrLog.slice(-4):null)
+```
+**实跑产物**（`.diag/errlog_check.json`，aijier_3）：
+```
+TouchHead   probe='NO_EXIT'   gate={'enable':None,'ignore':None,'blocked':False,'why':'allowed'}   errlog=[]
+```
+⇒ 三个字段**不再全 null**（`probe` 是 `'NO_EXIT'`，那是"读到了、出口不存在"，与"读不到"是两件事）。
+
+#### 顺带印证审核 P0-1（`__l2Gate` 答的不是我要的门）
+```
+__l2Gate('TouchHead') → {enable:None, ignore:None, blocked:False, why:'allowed'}
+```
+⇒ 待机组下 `_gateEnable/_gateIgnore` 都是 null ⇒ **blocked 恒 false**
+⇒ 它对 21 个 FAIL（全部 `before='idle'`）**永远给 allowed**
+⇒ 用它会把这批全判成"产品缺陷"，而实际是判据读不到门 —— 审核的否证成立。
+
+#### 21 个 FAIL 的新归类（分类器修好后，同一批 816 区）
+```
+原 21 个 FAIL 按新 kind：
+  param-group-conflict  19   ← 全部由"两张派生表打架"造成，修好分类器后不再判 FAIL
+  std-convention         1   jinjiang_2/TouchBody（该 draw **无任何配置行**）
+  no-entry               1   xiafei_4/TouchDrag30（detail 显示得到 touch_head ⇒ 命中错区/几何）
+⇒ 真 FAIL 从 21 降到 **2**，且这 2 个都是"该 draw 无配置行 / 命中错区"，不是动作播错
+```
+**⇒ 21 个 FAIL 的定性：19 个是分类器口径错（不是产品缺陷）；2 个待查（命中/几何）。**
+⚠️ 但这是一次"重跑才会有的数字"，必须重跑 D2 四批确认，本节只是 kind 映射的预测。
