@@ -15041,3 +15041,50 @@ _smoothMs / _tau 只是逼近速率（阻尼），TD4 实测到 49%（0.0989/0.2
 其中 drag_direct=0 且 offset_y<0 的 35 行
 ⇒ 若整条 dd=0 路径都不写，受影响 118 行（接近一半）
 ```
+
+
+---
+
+## ✅ S1012｜D4e「无 404」**从占位变成真实现**（5 条里第 1 条补齐）
+
+### 为什么不用 CDP `Network.responseReceived`（审核第十二轮 P1-2 建议的路线）
+```
+scripts/diag/gallery_ui_shots.py:313-323  Page.cmd 的实现：
+  while True: r=json.loads(self.ws.recv()); if r.get('id')==mid: return r.get('result',{})
+⇒ **事件（没有 id）会被直接丢弃** ⇒ 走 cmd 订阅事件这条路不通（要另开 websocket）
+```
+### 改用 Resource Timing 的 `responseStatus`（Chrome 109+，W3C RT Level 3）
+```
+一次 Runtime.evaluate 就读到全部资源状态码，不需要事件订阅：
+  performance.getEntriesByType('resource').map(e=>e.responseStatus)
+```
+### 判据（与 docs/D1-D5_可执行判据.md:187「严格」一致）
+```
+排除 favicon.ico（浏览器自动请求，不属产品资源）
+其余 responseStatus >= 400 的数量必须为 0
+```
+### 验证（三件都做了，DoD 6.5 满足）
+```
+① 探针自测（.diag/_probe_d4e.py）：
+   首页 29 资源 / 29 有状态码 / bad=1（favicon.ico 404）
+   人为造 /gallery_v2/__nope_404__.json ⇒ bad=2 ⇒ **能抓到**
+② **阴性对照**（`--inject-404`，.diag/d4e_negctrl.json）：
+   3/3 模型 **FAIL**，bad=1，失败资源 `__nope_404__.json`
+   ⇒ **判据有区分力**（不是恒绿）
+③ **全量**（`--all`，.diag/d4e_all.json）：
+   **测到 215 / 215 ｜ PASS 215 ｜ FAIL 0**
+```
+### 顺带修的两处（本轮自己的 bug）
+```
+· `d2den_summary.json` 的结构是 `{aggregate, models_ok, rows:[{model,...,JUDGABLE,...}]}`，
+  不是 `{judgable:{...}}` —— 我按名字猜了两次（第一次 0 个模型，第二次字段名大小写错）
+  ⇒ 记一笔：**不许按文件名/字段名猜结构，先读一份**
+```
+
+### 剩下 4 条的状态（审核第十二轮判定，本轮未动）
+| 判据 | 挡住的是什么 | 能否写脚本解决 |
+|---|---|---|
+| D3c 不跳(参数) | 逐帧参数快照探针（core 能力齐备）+ **physics3 参数名单未导出** | ✅（名单要先导） |
+| D4d 不残留 | **口径错**：`listener_data.change` 给的是触发组名，参数在 `r.param`/`r.action`；`start_value` 取 drag 行还是 moc3 默认值未定 | ⚠️ 先定义 |
+| D5b 文本逐字 | **基准会假绿/假红**：raw `ship_skin_words.json` 与页面字幕隔着 4 道（m join 4166 / `{namecode:}` 展开 942 行 / `main` 的 `\|` 拆分 2561 行 / 别名 `touch_body→touch_1`） | ⚠️ 先定基准 |
+| D5d 音字同步 | **字面不可测**：`index.html:1541-1544` 明确「字幕不自动消失」（无定时器），`Audio.duration` 无出口（`_vEl` 是闭包局部） | ❌ 需改产品或改定义 |
