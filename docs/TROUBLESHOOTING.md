@@ -14935,3 +14935,57 @@ B. **我的探针可能读错了源**（第 N 次"判据读错字段"）：
 · TD8 存在**第四道门**，三道门都解释不了它 —— 这是本轮最重要的负面结论
 · 因此「offset 修复是否生效」**仍然没有可判读数**，也没法拿 TD8 当阴性对照
 ```
+
+
+### 🎯 S1010｜**第四道门找到了：`drag_direct=0` 的区不写参数**（`__l2DragState` 硬证据）
+
+#### 按审核第十一轮的替换判据重测（一条用例定案）
+```
+① 播 idle 后冻结
+② P = __L2_SCREENOF(区)
+③ 按下**之前**断言 __L2_LOCALHIT(P.cx,P.cy) === 该区名
+   ⚠️ 必须用 `__L2_LOCALHIT`（吃**屏幕坐标**，:6205→localHit）
+      不能用 `__L2_HIT`（:6135 = hitAt，吃 **V 空间 ±40**）—— 这是 S926 修过的坑
+④ press → 50ms 读 `__l2DragState()` → {dragging, hasDragDown, cfgDraw}（:11432，产品自带出口）
+⑤ 10 步移动 → 读 core.getParameterValueById
+```
+#### 实测（`.diag/dragdown_gate.json`）
+```
+xinzexi_3/TouchDrag4  __L2_LOCALHIT=TouchDrag4 OK  hasDragDown=**true**  Δ=0.0989  ⇒ OK_WRITTEN
+wuqi_3_hx/TouchDrag7  __L2_LOCALHIT=TouchDrag7 OK  hasDragDown=**true**  Δ=0.0000  ⇒ **FOURTH_GATE_WRITE**
+xinzexi_3/TouchDrag8  __L2_LOCALHIT=TouchDrag8 OK  hasDragDown=**true**  Δ=0.0000  ⇒ **FOURTH_GATE_WRITE**
+```
+⇒ **三道门全过**（取样点在区内、dragDown 真的建了）⇒ 真门在**写入/夹紧**
+
+#### 真门：`drag_direct`
+```
+TD4  drag_direct=**1**  offset_y=100  range_abs=1  range=[0,1]     ⇒ 写得进去
+TD7  drag_direct=**0**  offset_y=-2   range_abs=0  range=[-180,180] ⇒ Δ=0
+TD8  drag_direct=**0**  offset_x=10   range_abs=0  range=[-10,10]   ⇒ Δ=0
+```
+**影响面**（`ship_l2d_map.json` 全量统计，kind=drag 共 260 行）
+```
+drag_direct：0 → **118** / 1 → 115 / 2 → 27
+其中 drag_direct=0 且 offset_y<0 的：**35**
+```
+⇒ 若 `drag_direct=0` 整条路径都不写参数，**受影响的是 118/260 行**（不是之前说的 8 区）
+
+#### 撤回与更正（审核第十一轮）
+```
+① S1009 的 B 条「我的探针读错了源，actionName ≠ mm.state.currentGroup」**撤回**
+   —— 审核已证同源：index.html:8873 注释 + :8880 实读，`actionName` 就是 `mm.state.currentGroup`
+② S1009 的 ② 理由改写：`stateFind` 的 STOGS **不是"只装手写装扮区"**，
+   它由 `ensureStateToggles` 把**每个模型所有 kind==='circle' 行**灌入（:1900-1923），
+   手写只有 ougen_8/aersasi_2（:1619-1626）
+   ⇒ 实数据：wuqi_3_hx 的 circle 行 = TouchDrag1/4/5/**8**/11 ⇒ `touchdrag8` 在 STOGS
+     （所以若在 wuqi_3_hx 测 TD8 会被 ② 合法拦）；xinzexi_3 无 circle 行 ⇒ STOGS 空
+③ S1008/S1009 里「dragDown 未建/已建」的措辞**降级为「Δ=0（dragDown 未测量）」**；
+   `verify_offset_fix2.py` 的字段名 `check_dragdown` 实为 `abs(Δ)>=1e-6` ⇒ 改名 `delta_ge_1e6`
+```
+
+#### offset 修复（S1006）现在的正确状态
+```
+`>0 → !==0` 代码正确、与真源一致，但**仍无可判读数** ——
+两个负 offset 样本卡在更后面的 `drag_direct=0` 路径上，量不到 off0
+⇒ 修 `drag_direct=0` 之后才能回头量它
+```

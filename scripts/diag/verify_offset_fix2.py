@@ -157,7 +157,7 @@ def main():
             c_a = bool(_g) and (_g == 'idle' or _g.startswith('idle'))
             c_b = (d1 is not None) and (abs(d1) >= 1e-6)
             print('  按下后组名=%r ⇒ 待机？%s' % (_g, 'OK' if c_a else '✗ **动作在播 ⇒ dragDown 不建**'))
-            print('  第一帧移动后 Δ=%.6f ⇒ dragDown 已建立？%s'
+            print('  第一帧移动后 Δ=%.6f ⇒ 首帧 Δ>=1e-6？%s'
                   % (d1 if d1 is not None else 0, 'OK' if c_b else '✗'))
             print('  %s  %8.3f → %8.3f  Δ=%s  (range %s..%s)'
                   % (prm, r['before'], r['after_moves'],
@@ -167,7 +167,7 @@ def main():
                          'first_move_delta': d1, 'delta': d,
                          'lo': r['lo'], 'hi': r['hi'], 'at': r['at'],
                          'group_after_down': _g,
-                         'check_idle': c_a, 'check_dragdown': c_b,
+                         'check_idle': c_a, 'delta_ge_1e6': c_b,
                          'dir': [dx, dy], 'note': note})
             pg.ev(JS_PLAY % 'idle')
             time.sleep(0.8)
@@ -182,7 +182,7 @@ def main():
         if r.get('error'):
             print('  %-24s ⊘ %s' % (r['area'], r['error']))
             continue
-        ok_inst = r['check_idle'] and r['check_dragdown']
+        ok_inst = r['check_idle'] and r['delta_ge_1e6']
         print('  %-14s %-12s Δ=%8.3f  仪器=%s%s'
               % (r['model'], r['area'], r.get('delta') or 0,
                  'OK' if ok_inst else '✗ 不可用',
