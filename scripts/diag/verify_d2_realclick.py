@@ -597,21 +597,32 @@ def classify_one(pg, area_name, kind, action, param, idle_secs=2.2, cnt=None,
                ('真源指定动作 %r，但该模型 motion 目录里没有这个组 ⇒ '
                 '**真源与资源不一致**，出分母、单列（不是产品缺陷，也不能算通过）'
                 % (action,))
-    # ═══ 🔴🔴 2026-11-10 S992：type=1（ON_ACTION_PLAY）是 **listener**，不是 click ═══
-    # 真源通道语义（index.html:2591-2594 / :2873-2875）：
-    #   ON_ACTION_PLAY(1) → 触发键 = **action**（动作名）
-    #   ON_ACTION_DRAG_CLICK(2) → 触发键 = **draw_able_name**（区名）
-    # ⇒ type=1 的条目语义是「**当动作 X 被播放时**这条 listener 触发」，与"点击该区"无关。
-    # 数据：816 里 type=1 且 kind=action 的 23 个区 **100% FAIL**（其它 type 只有零星 FAIL）。
-    # 实测（diag_fail_noaction.py，阳性对照通过）：
-    #   aijier_3/TouchIdle direct.changed=True（能播）但 click 'idle'→'idle'（不派发）
-    # ⇒ 出分母、单列；不许当成"点了该播动作"判 FAIL。
+    # ═══ 🔴🔴 2026-11-10 S993（审核 P0-2 更正 S992 的机制错误）：type=1 = DRAG_TIME_ACTION ═══
+    # ## 两个枚举表**不能混用**（S992 混了，命名与理由都错）
+    # ```
+    # listener_data 的通道：ON_ACTION_PLAY=1 / ON_ACTION_DRAG_CLICK=2 / ON_ACTION_CHANGE_IDLE=3
+    # action_trigger.type ：1 = **DRAG_TIME_ACTION** / 2 = DRAG_CLICK / 4 = …（拖拽族）
+    # ```
+    # 行里的 `type` 来自 **action_trigger.type**：
+    #   build_ship_l2d_map.py:96-99  `t = at.get('type'); extra['type'] = t`
+    #   （listener 的通道 type 另存 `state_type`，同文件 :320-321）
+    # 页面自己的实现：
+    #   index.html:8326     `### type=1 DRAG_TIME_ACTION（live2ddrag.lua:1006-1021，74 条）`
+    #   index.html:8406-8423 `param` 落在 `num ± 25%` 才播
+    # ⇒ **真源要求「按住(_active) + 持续 time 秒 + 参数在 num±25%」**，
+    #   单击本来就不是它的触发路径 ⇒ 不该用"点一次看组变没变"判它对错。
+    # ## 数据
+    # ```
+    # 816 里 type=1 且 kind∈(action,std-convention) 的 **23 个区：FAIL 23 / 其它 0**
+    # FAIL 48 条里 type1 23 / None 10 / type2 14 / type4 1
+    # ```
     if kind in ('action', 'std-convention') and atype == 1:
-        return 'LISTENER_NOT_CLICK', \
-               ('type=1（ON_ACTION_PLAY）⇒ 该条目的触发键是**动作名**，不是区名 ⇒ '
-                '它是"动作 X 播放时触发"的 listener，**与点击无关** ⇒ 出分母、单列\n'
-                '               （动作 %r；若想验它，应在 play(%r) 之后读 listener 的响应）'
-                % (action, action))
+        return 'DRAG_TIME_NOT_CLICK', \
+               ('type=1 = **DRAG_TIME_ACTION**（action_trigger.type，不是 listener 通道）⇒ '
+                '真源 live2ddrag.lua:1006-1021 要求「按住 _active + 持续 time 秒 + '
+                '参数落在 num±25%%」，**单击不是它的触发路径** ⇒ 出分母、单列\n'
+                '               （动作 %r；要验它得按真源做按住+计时，见 index.html:8406-8423）'
+                % (action,))
     if kind in ('action', 'std-convention'):
         exp = action
         if kind == 'std-convention':
@@ -656,6 +667,9 @@ def classify_one(pg, area_name, kind, action, param, idle_secs=2.2, cnt=None,
                ('参数 %r 在 pins 中；点击前后变化=%s（%r → %r）'
                 % (param, _chg, before_pins.get(str(param)), pins.get(str(param))))
     return 'SKIP', '未知 kind=%r' % kind
+
+
+_GATE_PLAYING = ['']      # gate_test 播的那条组名（供阳性对照直接读，不解析 detail）
 
 
 def gate_test(pg, areas, idle_set):
@@ -730,6 +744,8 @@ def gate_test(pg, areas, idle_set):
                 ' ⇒ 点击生效、门**未拦**（真缺陷；旧标签 NO_EFFECT 会逃过闸门）'
                 % (playing, tgt['name'], _own))
     ok = (after == before) and not _own_seen
+    # 审核 P1-2：返回值里**直接带 playing**，让调用方不再从 detail 文本里正则刮
+    _GATE_PLAYING[0] = str(playing)
     return ('PASS' if ok else 'FAIL'), \
            ('播放中(%r) 点 ignore_action=1 的 %s（action=%r）⇒ 应整下不响应；'
             '实得 before=%r after=%r 自己的action在seq=%s seq=%r'
@@ -1099,9 +1115,8 @@ def main():
                 # 缺陷：gate_positive_control 定义了但零调用点
                 #   ⇒ gate_test 的 PASS 仍只证明"点了没反应"，不证明"通路通、是门拦住"
                 try:
-                    import re as _re
-                    _m = _re.search(r"播放中\('([^']+)'\)", str(gd or ''))
-                    _pl = _m.group(1) if _m else ''
+                    # S993c（审核 P1-2）：不解析 detail 文本，直接读 gate_test 记下的组名
+                    _pl = str(_GATE_PLAYING[0] or '')
                     _pv, _pd = gate_positive_control(pg, areas, _pl)
                     if _pv == 'PASS':
                         cnt['GATE_CTRL_PASS'] += 1
@@ -1237,7 +1252,7 @@ def main():
               # 比 PASS(5) 更松 ⇒ 同一区既有 PASS 又有 EGM 时会"取最严"取到 PASS。
               # 与 S976 修过的"_order 缺新桶"完全同型，所以这次一并补死。
               'EXPECTED_GROUP_MISSING': 2,    # 出分母（真源与资源不一致）
-              'LISTENER_NOT_CLICK': 2,        # 出分母（type=1 是 listener，不是 click）
+              'DRAG_TIME_NOT_CLICK': 2,      # 出分母（type=1 = DRAG_TIME_ACTION，单击不是触发路径）
               'ORDER_NOEXP': 2, 'ORDER_NA': 2, 'ORDER_NOOVERLAP': 2,
               'INSTRUMENT_EXC': 3,            # 不进分母（仪器故障）
               'INSTRUMENT_NO_EXIT': 3, 'INSTRUMENT_HITGEOM_ERR': 3,

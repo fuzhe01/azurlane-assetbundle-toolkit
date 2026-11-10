@@ -71,8 +71,13 @@ JS_ACTION = r"""(()=>{try{
   return JSON.stringify(window.__l2ActionFor('%s')||null);}catch(e){return JSON.stringify({err:String(e)})}})()"""
 JS_PROBE = r"""(()=>{try{
   const f=window.__l2IgnoreProbe;
-  return JSON.stringify({probe:(typeof f==='function')?(f()||null):'NO_EXIT',
-                         errLog:(window.__l2ErrLog?window.__l2ErrLog():null)});
+  const g=window.__l2Gate;
+  const ft=window.__l2FireTrigger;
+  return JSON.stringify({
+    probe:(typeof f==='function')?(f('%s')||null):'NO_EXIT',
+    gate:(typeof g==='function')?(g('%s')||null):'NO_EXIT',
+    hasFireTrigger:(typeof ft==='function'),
+    errLog:(window.__l2ErrLog?window.__l2ErrLog():null)});
 }catch(e){return JSON.stringify({err:String(e)})}})()"""
 JS_READY = ("(()=>{try{const c=window.__l2CoreRef&&window.__l2CoreRef();"
             "return !!c && c.getParameterCount()>0;}catch(e){return false}})()")
@@ -175,7 +180,7 @@ def diag_one(pg, model, area):
         out['direct'] = {'ret': None, 'after': None, 'changed': None}
 
     # ── ② 派发侧：真实点击 + 读 __l2IgnoreProbe ──
-    p0 = jload(pg.ev(JS_PROBE), {})
+    p0 = jload(pg.ev(JS_PROBE % (area, area)), {})
     so = jload(pg.ev(JS_SCREENOF % area), {})
     if so == 'NO_EXIT' or not isinstance(so, dict) or so.get('cx') is None:
         out['click'] = {'skip': 'SCREENOF 无点'}
@@ -185,29 +190,41 @@ def diag_one(pg, model, area):
     click_at(pg, so['cx'], so['cy'])
     time.sleep(1.8)
     post = group_now(pg)
-    p1 = jload(pg.ev(JS_PROBE), {})
+    p1 = jload(pg.ev(JS_PROBE % (area, area)), {})
     out['click'] = {'at': [so['cx'], so['cy']], 'before': pre, 'after': post,
                     'changed': (pre != post),
                     'probe_before': (p0 or {}).get('probe'),
                     'probe_after': (p1 or {}).get('probe'),
+                    'gate_before': (p0 or {}).get('gate'),
+                    'gate_after': (p1 or {}).get('gate'),
+                    'has_fire_trigger': (p1 or {}).get('hasFireTrigger'),
                     'errlog_tail': ((p1 or {}).get('errLog') or [])[-4:]}
     to_idle(pg)
 
-    # ── ③ 五类互斥判定 ──
-    if out['direct'].get('changed') is False:
+    # ── ③ 判定链（S993b 按审核 P0-1/P1-3 重写）──
+    _ga = (am or {}).get('ignore_action') if isinstance(am, dict) else None
+    _gate = (out['click'].get('gate_after') or {}) if isinstance(out['click'], dict) else {}
+    if not am:
+        # 配置侧：ACTION_MAP 里没有动作 ⇒ 点击本来就不该播（不是派发缺陷）
+        out['verdict'] = 'NO_ACTION_CONFIG'
+    elif out['direct'].get('changed') is False:
         out['verdict'] = 'MISSING_GROUP'
-    elif out['click']['changed']:
+    elif out['click'].get('changed'):
         out['verdict'] = 'DISPATCH_OK'
+    elif isinstance(_gate, dict) and _gate.get('blocked') is True:
+        out['verdict'] = 'GATED'
+        out['gate_why'] = _gate.get('why')
+    elif _ga == 1 and not (str(pre).startswith('idle') or pre in IDLE_LIKE):
+        out['verdict'] = 'GATED'
+        out['gate_why'] = 'ignore_action 且点前不在待机'
     else:
-        _pb = json.dumps((out['click'].get('probe_before')), ensure_ascii=False, sort_keys=True)
-        _pa = json.dumps((out['click'].get('probe_after')), ensure_ascii=False, sort_keys=True)
-        _ga = (am or {}).get('ignore_action') if isinstance(am, dict) else None
-        if _ga == 1 and not (str(pre).startswith('idle') or pre in IDLE_LIKE):
-            out['verdict'] = 'GATED'
-        elif _pb != _pa:
-            out['verdict'] = 'DISPATCH_ATTEMPTED_NO_PLAY'
+        # gate 明确 allowed 但没播 ⇒ 派发到达、内部失败（最接近产品缺陷的一类）
+        _pb = out['click'].get('probe_before')
+        _pa = out['click'].get('probe_after')
+        if _pb is None and _pa is None and not (isinstance(_gate, dict) and _gate.get('why')):
+            out['verdict'] = 'UNMEASURABLE'   # 探针与 gate 都读不到 ⇒ 不许猜
         else:
-            out['verdict'] = 'NOT_DISPATCHED'
+            out['verdict'] = 'DISPATCH_ATTEMPTED_NO_PLAY'
     return out
 
 
@@ -250,6 +267,7 @@ def main():
             print('首个模型未就绪')
             return 2
         cur = None
+        _ctrl_ok = {}       # model -> True/False/None
         for m, ar in pairs:
             if m != cur:
                 if not nav(pg, m):
@@ -264,14 +282,15 @@ def main():
                 mark = '✅' if c.get('ok') else ('⊘' if c.get('ok') is None else '❌')
                 print('\n[阳性对照] %s/TouchHead  %s  %r → %r'
                       % (m, mark, c.get('before'), c.get('after')))
+                _ctrl_ok[m] = c.get('ok')
                 if c.get('ok') is not True:
                     print('  ⇒ 对照未通过，本模型所有区标 CONTROL_FAILED（**不进任何判定桶**）')
-                    for mm, aa in [x for x in pairs if x[0] == m]:
-                        res.append({'model': mm, 'area': aa,
-                                    'verdict': 'CONTROL_FAILED'})
-                    continue
-            if cur != m:
-                continue          # 该模型对照失败，已跳过
+            if _ctrl_ok.get(m) is not True:
+                # 审核 P1-1：这里原来写的是 `if cur != m: continue`（死代码）
+                # ⇒ 对照失败后同模型的第 2 个及以后的区照样被判定
+                res.append({'model': m, 'area': ar, 'verdict': 'CONTROL_FAILED'})
+                print('  %-14s %-14s ⊘ CONTROL_FAILED' % (m, ar))
+                continue
             r = diag_one(pg, m, ar)
             res.append(r)
             d = r.get('direct') or {}
@@ -295,8 +314,9 @@ def main():
     _ctl = [r for r in res if r.get('control')]
     print('  ① 阳性对照通过 %d / %d'
           % (sum(1 for r in _ctl if r.get('ok') is True), len(_ctl)))
-    print('  ② 守恒：Σ %d == 输入 %d ⇒ %s'
-          % (sum(c.values()), len(real), 'OK' if sum(c.values()) == len(real) else '✗'))
+    _allv = sum(c.values())
+    print('  ② 守恒：Σ verdicts %d == 输入区数 %d ⇒ %s'
+          % (_allv, len(pairs), 'OK' if _allv == len(pairs) else '✗ **有区没被判定或重复判定**'))
     print('=' * 94)
     json.dump({'ran_at': time.strftime('%Y-%m-%dT%H:%M:%S'), 'rows': res,
                'verdicts': dict(c)},

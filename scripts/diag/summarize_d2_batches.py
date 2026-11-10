@@ -32,7 +32,11 @@ EXCLUDED = ('UNREACHABLE_OFFCANVAS', 'UNREACHABLE_GEOM', 'UNREACHABLE_INVISIBLE'
             # 2026-11-10 S988：action-missing 是真源与资源不一致 ⇒ 出分母、单列
             # （不是产品缺陷、也不是通过；混进 NOT_JUDGED 会让人看不到这 375 个）
             'EXPECTED_GROUP_MISSING',
-            # 2026-11-10 S992：type=1（ON_ACTION_PLAY）是 listener，不是 click ⇒ 出分母
+            # 2026-11-10 S993：type=1 = DRAG_TIME_ACTION（action_trigger.type，非 listener 通道）
+            # 真源要求按住+计时，单击不是触发路径 ⇒ 出分母
+            'DRAG_TIME_NOT_CLICK',
+            # 旧名别名：批1/批2 产物（S993 之前跑的）里叫 LISTENER_NOT_CLICK，
+            # judge 行为完全一致 ⇒ 汇总时视作同一类，不重跑那两批
             'LISTENER_NOT_CLICK')
 # 不进分母也不出分母：仪器故障 / 不可观测
 NOT_JUDGED = ('PRECONDITION_MISSING', 'SKIP', 'NO_EXPECTATION',
@@ -108,7 +112,8 @@ def main():
     # ── ④ 分区判定（每区取最严；只算非 2g 行）──
     _order = {'FAIL': 0, 'UNREACHABLE_POOL': 1,
               'UNREACHABLE_GEOM': 2, 'UNREACHABLE_OFFCANVAS': 2, 'UNREACHABLE_INVISIBLE': 2,
-              'EXPECTED_GROUP_MISSING': 2, 'LISTENER_NOT_CLICK': 2,
+              'EXPECTED_GROUP_MISSING': 2,
+              'DRAG_TIME_NOT_CLICK': 2, 'LISTENER_NOT_CLICK': 2,
               'ORDER_NOEXP': 3, 'ORDER_NA': 3, 'ORDER_NOOVERLAP': 3,
               'GATE_UNVERIFIED': 3, 'GATE_CTRL_FAIL': 3,
               'INSTRUMENT_EXC': 4, 'INSTRUMENT_NO_EXIT': 4, 'INSTRUMENT_HITGEOM_ERR': 4,

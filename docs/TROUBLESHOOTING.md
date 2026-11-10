@@ -14204,3 +14204,67 @@ summarize 的 EXCLUDED 与 _order 同步加这一类
 ⇒ 这 3 个模型的 7 个 type=1 区不再是 FAIL
 ```
 **剩余 FAIL 从 48 降到 ~25**（type=None 10 / type2 14 / type4 1），后续需单独定性。
+
+
+### S993｜`type=1` 的机制结论**用错了枚举表**（审核 P0-2 反证，命名与理由全部更正）
+
+**我 S992 写的（错）**
+```
+type=1 = ON_ACTION_PLAY(listener) ⇒ 触发键是动作名 ⇒ 与点击无关
+```
+
+**真相（两条独立证据链）**
+```
+① 行里的 `type` 来自 **action_trigger.type**，不是 listener 的通道：
+   build_ship_l2d_map.py:96-99   `t = at.get('type'); extra['type'] = t`
+   （listener 的通道 type 另存 `state_type`，同文件 :320-321）
+② 页面自己的实现把它当 **DRAG_TIME_ACTION**：
+   index.html:8326        `### type=1 DRAG_TIME_ACTION（live2ddrag.lua:1006-1021，74 条）`
+   index.html:8406-8423   `param` 落在 `num ± 25%` 才播
+```
+**⇒ 两个枚举表被我混用了**
+```
+listener_data 的通道：ON_ACTION_PLAY=1 / ON_ACTION_DRAG_CLICK=2 / ON_ACTION_CHANGE_IDLE=3
+action_trigger.type ：1 = DRAG_TIME_ACTION / 2 = DRAG_CLICK / 4 = …（拖拽族）
+```
+**处置**
+```
+verdict 改名：LISTENER_NOT_CLICK → **DRAG_TIME_NOT_CLICK**
+文案改写真源语义（要求按住 _active + 持续 time 秒 + 参数在 num±25%）
+出分母的**数值不变**（23 个区），但命名的理由必须对 —— 否则下游会按"play 之后读 listener"
+去验一条根本没有 listener 的数据行（永远测不到）
+summarize 加旧名别名：批1/批2 产物里叫 LISTENER_NOT_CLICK，judge 行为一致，不重跑
+```
+**顺带记一条真源偏差**（审核新增）：`index.html:8406-8423` 用**一次性**参数判定替代
+真源的 `_active` + 计时 ⇒ 拖满后单击会播、真源不会。属已知偏差，未修。
+
+
+### S993b｜B 桶诊断的 5 次失败全记录（**仍未定位**）
+
+| 次 | 犯错点 | 形态 |
+|---|---|---|
+| 1 | 没先 `play('idle')` ⇒ group 读空 | 判据读错时机 |
+| 2 | 字段名 `s.group`（实际是 `s.actionName`） | 判据读错字段 |
+| 3 | nav 只等 core、没等 `window.GALLERY` | 就绪判据太弱 |
+| 4 | patch 的 `assert` 失败后复合命令继续跑旧脚本 | 改了没落盘 |
+| 5 | `__l2IgnoreProbe` **无参调用** ⇒ 恒 `null` ⇒ `DISPATCH_ATTEMPTED_NO_PLAY` 死类、`NOT_DISPATCHED` 恒出 | 判别器不可用却照出结论 |
+| 6 | 改用 `__l2IgnoreProbe(区名)` + `__l2Gate(区名)` 后，`JS_PROBE` 整体报错 ⇒ `probe/gate/hasFireTrigger` 全是 `None` | 又一次工具故障 |
+
+**第 6 次的实测产物**（`.diag/fail_diag_v2.json`）：
+```
+aijier_3/TouchIdle   probe=None gate=None hasFT=None ⇒ **UNMEASURABLE**
+aijier_3/TouchIdle1  同上
+aijier_3/TouchDrag1  action_for=null ⇒ **NO_ACTION_CONFIG**（配置侧，点击本就不该播）
+```
+⇒ 好的一面：**不再给 `NOT_DISPATCHED`**（探针不可用时落 `UNMEASURABLE`，这是审核 P0-1 第 3 条要求的）
+⇒ 坏的一面：B 桶 20 条（type=2 11 / 无 type 8 / guanadao_2 1）**仍然没有定性**
+
+**下一次的最低证据门槛（审核给的）**
+```
+① `__l2FireTrigger(区名)` 返回 true 且组名变化，而同一坐标的真实点击不播
+   ⇒ 派发链在 onUp/hitAt 之前断
+② `__l2Gate(该区 action)` 返回 blocked:false ⇒ 不是门拦
+两条同时成立才叫产品缺陷。现在一条都没有。
+```
+⚠️ 另：`index.html` 里**没有 `__l2Gate` 这个出口**（只有 `__l2GateDbg`，见 :4155-4161）
+⇒ 审核建议的第二个判据需要先在页面里新建出口，否则调用只会 `NO_EXIT`。
