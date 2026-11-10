@@ -14989,3 +14989,55 @@ drag_direct：0 → **118** / 1 → 115 / 2 → 27
 两个负 offset 样本卡在更后面的 `drag_direct=0` 路径上，量不到 off0
 ⇒ 修 `drag_direct=0` 之后才能回头量它
 ```
+
+
+### S1011｜第四道门进一步收窄：`drag_direct=0` 是唯一剩余差异，但代码路径上看不出分支
+
+#### 实测数据（`__l2CoreRef()` 直读 + map 对照）
+```
+wuqi_3_hx  touch_drag7 {v:180, lo:-180, hi:180}   ← **已在上限**
+           touch_drag8 {v:0,   lo:0,    hi:10}
+xinzexi_3  touch_drag7 {v:0,   lo:0,    hi:1}
+           touch_drag8 {v:0,   lo:-10,  hi:10}
+           touch_drag4 {v:0,   lo:0,    hi:1}
+
+map:
+wuqi_3_hx/TD7  range=[-180,180]  start_value=180  range_abs=0  drag_direct=**0**  offset_y=-2
+xinzexi_3/TD8  range=[-10,10]    start_value=0    range_abs=0  drag_direct=**0**  offset_x=10
+xinzexi_3/TD4  range=[0,1]       start_value=0    range_abs=0  drag_direct=**1**  offset_y=100
+```
+#### 手算验证（TD7 应该能动，实测不动）
+```
+off  = clientY - startY = +20（向下）
+off0 = -2（offset_y，S1006 已改成 !==0）
+raw  = 180 + 20/(-2) = **170**
+isAbs = (range_abs===0) ⇒ else 分支 ⇒ plo/phi 取 core = -180/180
+_relFix(170, {dd:0, range_abs:0, range:[-180,180]}) ⇒ **170**（在范围内，不夹）
+⇒ **应得 Δ = -10**，实测 Δ = 0
+```
+#### `_relFix`（index.html:9632-9643）对 `drag_direct` 只处理 1 和 2
+```js
+if(v<0 && dd===1) v=0;        /* 仅正向 */
+else if(v>0 && dd===2) v=0;   /* 仅负向 */
+```
+⇒ **`dd===0` 没有任何特殊处理** ⇒ 它不是 `_relFix` 层的开关
+#### 平滑层（:12365-12390）也是通的
+```
+_smoothMs / _tau 只是逼近速率（阻尼），TD4 实测到 49%（0.0989/0.2）⇒ 平滑正常
+⇒ TD7/TD8 的 0% 只能解释为 **`vOut` 从未被写入** ⇒ 在 :12266-:12365 之间就 return 了
+```
+#### 结论（不含猜测）
+```
+· 三条门（dg / stateFind / _pick）已用 __l2DragState().hasDragDown=true **实测排除**
+· core 值域与 map range 一致，手算 raw=170 不会被夹
+· 唯一剩余差异是 drag_direct（TD4=1 能写，TD7/TD8=0 不写），但 _relFix 与 onMove 里
+  都看不出 dd===0 的分支 ⇒ **它不是当前可见代码能解释的**
+· ⇒ 下一步必须**逐帧打断点**（在 :12266 / :12300 / :12365 / :12425 各读一次 v/raw/vOut），
+  而不是继续静态读代码
+```
+#### 影响面（不变）
+```
+全库 kind=drag 260 行：drag_direct 0→118 / 1→115 / 2→27
+其中 drag_direct=0 且 offset_y<0 的 35 行
+⇒ 若整条 dd=0 路径都不写，受影响 118 行（接近一半）
+```
