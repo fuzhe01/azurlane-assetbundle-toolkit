@@ -14890,3 +14890,48 @@ TROUBLESHOOTING S1007 里「问题在方向不在 off0 判据」「下一步翻 
 不是「8 个区」—— 全库 `kind='drag'` 里 **offset_y<0 的 drag 行 69 行**
 （两轴皆空 / offset 恰为 0 的行都是 **0 行** ⇒ 页面那个 200 兜底**当前不可达**）
 ```
+
+
+### S1009｜dragDown 三道门的静态排查：**TD7 可能是 ③，TD8 是第四道门**
+
+#### 静态数据（`ship_l2d_map.json` 实读）
+```
+wuqi_3_hx/TouchDrag7  kind=drag  param=touch_drag7  dragAxis=y  offset_y=-2   **ignore_action=1**
+wuqi_3_hx/TouchDrag2  kind=drag  param=touch_drag2  dragAxis=y  offset_y=-150 **ignore_action=1**
+xinzexi_3/TouchDrag4  kind=drag  param=touch_drag4  dragAxis=y  offset_y=100  ignore_action=None
+xinzexi_3/TouchDrag8  kind=drag  param=touch_drag8  dragAxis=x  offset_x=10   ignore_action=None
+```
+#### 三道门逐条排除
+```
+① `dg` 空 —— **排除**：四条都 kind==='drag' 且 param 非空
+   `DRAG_MAP` 构建条件 index.html:1845 `if(r.kind!=='drag' || !r.draw || !r.param) continue`
+   ⇒ 全部命中；且同一 draw 多条目时存数组（:1850-1852），不漏
+② `stateFind(nm)` 为真 —— **排除**：index.html:7833
+   `const stateFind=n=>{ const h=normHit(n); return STOGS.find(t=>t.trigger===h)||null; }`
+   STOGS 只装装扮状态区（ShoseOff 一类），TouchDragN 不在其中
+③ `_pick === null`（`ignore_action===1 && _inActionNow`）
+   · TD7 **ignore_action=1** ⇒ 若按下时 `_inActionNow` 为真 ⇒ 被拦 ⇒ **可能成立**
+   · TD8 ignore_action=None ⇒ 不该被拦 ⇒ **③ 解释不了 TD8**
+   · TD4 ignore_action=None ⇒ 实测能建 ⇒ 与 TD8 同条件却不同结果
+```
+
+#### 🔴 由此暴露两个问题
+```
+A. **TD8 是第四道门**（未定位）：同模型、ignore_action=None、kind=drag 且 param 非空、
+   stateFind 不命中 ⇒ 三道门全过 ⇒ 却仍然"首帧 Δ=0"
+   ⇒ 要么 `onMove` 的 x 轴分支没写参数，要么我的"首帧 Δ"判据本身有问题
+
+B. **我的探针可能读错了源**（第 N 次"判据读错字段"）：
+   `_inActionNow` 用的是 `mm.state.currentGroup`（index.html:12061）
+   而我探针读的是 `__l2StateData().actionName`（S1008 的 JS_STATE）
+   ⇒ **两个可能不是同一个量** ⇒ 所以"按下后组名='idle' ⇒ 不该拦"这条推断**不成立**
+   ⇒ TD7 的 ③ 需要改用 `mm.state.currentGroup` 同源的读数才能定
+```
+
+#### 结论（不含猜测）
+```
+· ① 和 ② 已用静态代码 + 数据**排除**（证据见上）
+· TD7 卡在 ③ 是**唯一剩下的解释**，但**未取证**（探针读错源，需换成 mm.state.currentGroup）
+· TD8 存在**第四道门**，三道门都解释不了它 —— 这是本轮最重要的负面结论
+· 因此「offset 修复是否生效」**仍然没有可判读数**，也没法拿 TD8 当阴性对照
+```
