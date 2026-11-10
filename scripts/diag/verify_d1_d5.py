@@ -94,6 +94,7 @@ def offline_d2_gap():
     # ```
     # 修：单列 n_missing + 加**逐桶守恒**（各桶之和必须等于 tot）
     n_missing = kinds.get('action-missing', 0)
+    n_pgc = kinds.get('param-group-conflict', 0)   # S1000：circle/drag 但 param 是组名
     n_none = kinds.get('none', 0) + kinds.get(None, 0)
     print('\n  kind 分布：')
     for k, v in kinds.most_common():
@@ -104,6 +105,7 @@ def offline_d2_gap():
         'parameter/relation/event': n_param,
         'no-entry': n_entry,
         'action-missing': n_missing,
+        'param-group-conflict': n_pgc,
         'none/未分类': n_none,
     }
     _sum_b = sum(_buckets.values())

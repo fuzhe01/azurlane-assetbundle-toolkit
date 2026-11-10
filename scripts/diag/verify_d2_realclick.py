@@ -592,6 +592,15 @@ def classify_one(pg, area_name, kind, action, param, idle_secs=2.2, cnt=None,
     # ⇒ 375 个区既不算通过也不算失败，也不会让人看到"资源缺失"这个事实
     # ⇒ 正确：EXPECTED_GROUP_MISSING —— **出分母、单列**（这不是产品缺陷，是真源与资源不一致）
     # ```
+    # ═══ 🔴🔴 2026-11-10 S1000：`param-group-conflict` 必须单立，不许落 SKIP ═══
+    # 这与 S988（EXPECTED_GROUP_MISSING 漏进 EXCLUDED）、S992（LISTENER_NOT_CLICK 漏进 _order）
+    # 是同一形态：**加新 kind 必须同时改三处** —— classify_one 分支 / summarize EXCLUDED / _order。
+    # 实测：不加分支时 d2h_b1 里出现 SKIP 21（21 个区静默无归属）
+    if kind == 'param-group-conflict':
+        return 'PARAM_GROUP_CONFLICT', \
+               ('真源标了"参数切档"（circle/drag），但给的参数名 %r 是**动作组名** ⇒ '
+                '真源数据本身矛盾（既不是"该播这个动作"也不是"该切这个参数"）⇒ 出分母、单列'
+                % (param,))
     if kind == 'action-missing':
         return 'EXPECTED_GROUP_MISSING', \
                ('真源指定动作 %r，但该模型 motion 目录里没有这个组 ⇒ '
@@ -1253,6 +1262,7 @@ def main():
               # 与 S976 修过的"_order 缺新桶"完全同型，所以这次一并补死。
               'EXPECTED_GROUP_MISSING': 2,    # 出分母（真源与资源不一致）
               'DRAG_TIME_NOT_CLICK': 2,      # 出分母（type=1 = DRAG_TIME_ACTION，单击不是触发路径）
+              'PARAM_GROUP_CONFLICT': 2,     # 出分母（circle/drag 但 parameter 是组名 ⇒ 真源矛盾）
               'ORDER_NOEXP': 2, 'ORDER_NA': 2, 'ORDER_NOOVERLAP': 2,
               'INSTRUMENT_EXC': 3,            # 不进分母（仪器故障）
               'INSTRUMENT_NO_EXIT': 3, 'INSTRUMENT_HITGEOM_ERR': 3,

@@ -14476,3 +14476,34 @@ __l2Gate('TouchHead') → {enable:None, ignore:None, blocked:False, why:'allowed
 ```
 **⇒ 21 个 FAIL 的定性：19 个是分类器口径错（不是产品缺陷）；2 个待查（命中/几何）。**
 ⚠️ 但这是一次"重跑才会有的数字"，必须重跑 D2 四批确认，本节只是 kind 映射的预测。
+
+
+### S1000｜`param-group-conflict` 落到 SKIP —— **第 3 次"加新 kind 漏改三处"**
+
+**实测**（`.diag/d2h_b1.json`，分类器修好后第一次跑）
+```
+分区判定里出现 **SKIP: 21**
+⇒ classify_one 没有 `param-group-conflict` 的分支 ⇒ 走最后的 `return 'SKIP', '未知 kind=%r'`
+⇒ 21 个区静默无归属
+```
+**形态统计（三次同型）**
+```
+S988  EXPECTED_GROUP_MISSING  → 漏了 summarize 的 EXCLUDED
+S992  LISTENER_NOT_CLICK      → 漏了 verify 的 _order
+S1000 param-group-conflict    → 漏了 classify_one 的分支
+⇒ **加新 kind 必须同时改三处**：classify_one 分支 / summarize EXCLUDED / _order
+   （第四处：verify_d1_d5 的按 kind 守恒桶，否则又是"不在任何桶里"）
+```
+**修法**（四处一起改，已落盘并自检）
+```
+verify_d2_realclick.py : classify_one 加分支 + _order 加 'PARAM_GROUP_CONFLICT': 2
+summarize_d2_batches.py: EXCLUDED 加 'PARAM_GROUP_CONFLICT' + _order 同步
+verify_d1_d5.py        : 守恒桶加 'param-group-conflict'
+```
+**小规模实测**（wuqi_3，`.diag/d2_pgc_probe.json`）
+```
+分区判定 = {'PASS': 7, 'PARAM_GROUP_CONFLICT': 9, 'UNREACHABLE_OFFCANVAS': 18, 'UNREACHABLE_POOL': 2}
+⇒ 9 个区正确落 PARAM_GROUP_CONFLICT，不再进 SKIP
+```
+**环境事故（本轮）**：本地服务器 8778 中途挂掉（`Get-NetTCPConnection` 无监听、请求被拒）
+⇒ D2 批1 报「页面就绪失败 240.5s」⇒ 重启服务器后恢复。**这不是产品问题**。
