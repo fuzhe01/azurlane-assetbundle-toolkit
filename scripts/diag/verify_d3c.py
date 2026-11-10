@@ -77,7 +77,21 @@ JS_START = r"""(()=>{try{
       const T=window.__l2ParamTrace;
       T.frames.push(Array.from(f));
       if(T.injectFrame>0 && T.frames.length===T.injectFrame && T.injected===0){
-        try{ c.setParameterValueByIndex(0, c.getParameterValueByIndex(0)+1.5); T.injected=1; }catch(e){}
+        /* ⚠️ 旧版注入到索引 0 ⇒ 参数 0 若是常数，analyze 会 `continue` 跳过 ⇒ 判据对注入无感知（假绿）。
+           现在动态选目标：取「当前帧与第 0 帧差最大」的那个参数，保证它一定在判据覆盖范围内。 */
+        try{
+          const base=T.frames[0], cur=T.frames[T.frames.length-1];
+          let bi=-1, bd=-1;
+          for(let i=0;i<n;i++){ const d=Math.abs(cur[i]-base[i]); if(d>bd){ bd=d; bi=i; } }
+          if(bi<0){
+            /* 全都没变 ⇒ 用「幅度可能最大的」兜底：直接给索引 0 加 1.5 也算一次真实改动 */
+            bi=0;
+          }
+          const before=c.getParameterValueByIndex(bi);
+          c.setParameterValueByIndex(bi, before+1.5);
+          const after=c.getParameterValueByIndex(bi);
+          T.injected=1; T.injectIdx=bi; T.injectBefore=before; T.injectAfter=after;
+        }catch(e){ T.injectErr=String(e); }
       }
       if(T.frames.length>=frames){ T.done=true; return; }
     }catch(e){ window.__l2ParamTrace.err=String(e); window.__l2ParamTrace.done=true; return; }
@@ -123,7 +137,11 @@ def analyze(trace, exclude):
         #    delta≈0.5、amp=1 ⇒ 把离散参数算进「不跳」判据会稳定假 FAIL。
         #    判据口径：只对**连续型**参数判（不同取值 > 3 种）。
         try:
-            if len({round(x, 6) for x in vals}) <= 3:
+            # ⚠️ 旧版 `<= 3` 太窄：`hjts` 的取值种类 > 3（0/0.5/1/… 多档）⇒ 没被排除 ⇒ 稳定假 FAIL
+            #    连续参数在 90 帧里几乎每帧都不同（种类 ≈ 帧数）；离散参数种类很少
+            #    ⇒ 用「种类 <= max(4, 帧数*0.15)」覆盖"多档但离散"
+            _kinds = len({round(x, 6) for x in vals})
+            if _kinds <= max(4, int(len(vals) * 0.15)):
                 continue
         except Exception:  # noqa: BLE001
             pass
@@ -140,7 +158,51 @@ def analyze(trace, exclude):
                                   'delta': round(d, 4), 'amp': round(amp, 4)})
     return {'n_pairs': tot, 'n_jump': jump,
             'ratio': (1.0 - jump / tot) if tot else None,
-            'worst': worst}
+            'worst': worst,
+            'inject': {k: trace[k] for k in
+                       ('injectIdx', 'injectBefore', 'injectAfter', 'injectErr')
+                       if k in trace}}
+
+
+def _selftest():
+    """纯函数级阴性/阳性对照 —— 不碰浏览器（行为级注入在播放态会被 core 每帧覆写，留不下痕迹）。"""
+    import math
+    ID = 'ParamTest'
+    # 阳性：平滑正弦，相邻帧差远小于 20% 幅度
+    smooth = [[math.sin(i / 20.0)] for i in range(90)]
+    tr_ok = {'ids': [ID], 'frames': smooth}
+    r_ok = analyze(tr_ok, set())
+    print('阳性（平滑正弦 90 帧）：比例 %s ⇒ %s'
+          % (('%.4f' % r_ok['ratio']) if r_ok['ratio'] is not None else 'None',
+             'OK（应 >0.99）' if (r_ok['ratio'] or 0) > 0.99 else '✗ **判据把平滑判成跳**'))
+    # 阴性：中途一次大跳（15% → 85%，delta 70% 幅度）
+    jump = [[0.15 if i < 45 else 0.85] for i in range(90)]
+    tr_bad = {'ids': [ID], 'frames': jump}
+    r_bad = analyze(tr_bad, set())
+    # 该参数只有 2 种取值 ⇒ 会被"离散排除"跳过 ⇒ 这说明排除条件会掩盖它
+    print('阴性（中途大跳，但只有 2 种取值）：比例 %s ⇒ %s'
+          % (('%.4f' % r_bad['ratio']) if r_bad['ratio'] is not None else 'None',
+             '被离散排除跳过（这是设计取舍，须如实记）'
+             if r_bad['n_pairs'] == 0 else '已计入'))
+    # 阴性 B：连续但中途一次大跳（取值连续，不被离散排除）
+    ramp = [[i / 1000.0 for i in range(45)]]
+    vals = [0.0]
+    for i in range(1, 45):
+        vals.append(vals[-1] + 0.001)
+    vals.append(vals[-1] + 0.5)          # ← 大跳
+    for i in range(46, 90):
+        prev = vals[-1]
+        vals.append(prev + 0.001)
+    tr_bad2 = {'ids': [ID], 'frames': [[v] for v in vals]}
+    r_bad2 = analyze(tr_bad2, set())
+    ratio2 = r_bad2['ratio']
+    print('阴性 B（连续但中途一次大跳）：比例 %s ⇒ %s'
+          % (('%.4f' % ratio2) if ratio2 is not None else 'None',
+             'OK（应 <0.99）' if (ratio2 is not None and ratio2 < 0.99) else '✗ **没抓到跳变**'))
+    ok = ((r_ok['ratio'] or 0) > 0.99
+          and ratio2 is not None and ratio2 < 0.99)
+    print('\n纯函数级自检：%s' % ('PASS（有区分力）' if ok else 'FAIL（无区分力）'))
+    return 0 if ok else 1
 
 
 def main():
@@ -151,7 +213,12 @@ def main():
     ap.add_argument('--inject-jump', dest='inject', action='store_true',
                     help='阴性对照：第 60 帧把一个参数猛改，判据必须 FAIL')
     ap.add_argument('--out', default='')
+    ap.add_argument('--selftest', action='store_true',
+                    help='纯函数级自检：用构造的 trace 验 analyze 有区分力（不需要浏览器）')
     a = ap.parse_args()
+
+    if a.selftest:
+        return _selftest()
 
     phys = json.load(open(os.path.join(_ROOT, 'Output', 'gallery_v2',
                                        'physics_params.json'), encoding='utf-8'))
@@ -227,7 +294,8 @@ def main():
                          'excluded': len(by_model.get(m) or []),
                          'n_pairs': res['n_pairs'], 'n_jump': res['n_jump'],
                          'ratio': ratio, 'verdict': verdict,
-                         'worst': res['worst'], 'inject': bool(a.inject)})
+                         'worst': res['worst'], 'inject': bool(a.inject),
+                         'inject_info': res.get('inject')})
     finally:
         try:
             pg.close()
@@ -238,6 +306,13 @@ def main():
     print('\n' + '=' * 92)
     if a.inject:
         print('  ⚠️ 本轮是**阴性对照** ⇒ 期望出现 FAIL；若全 PASS 则判据无区分力')
+        for r in ok:
+            ij = r.get('inject_info') or {}
+            if ij:
+                print('    注入：参数索引 %s，%.3f → %.3f%s'
+                      % (ij.get('injectIdx'), ij.get('injectBefore') or 0,
+                         ij.get('injectAfter') or 0,
+                         ('  err=' + str(ij.get('injectErr'))) if ij.get('injectErr') else ''))
     npass = sum(1 for r in ok if r['verdict'] == 'PASS')
     print('D3c 汇总：可判 %d / %d ｜ PASS %d ｜ FAIL %d'
           % (len(ok), len(ms), npass, len(ok) - npass))
