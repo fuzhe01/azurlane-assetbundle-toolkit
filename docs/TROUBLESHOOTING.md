@@ -14588,3 +14588,77 @@ git show 834d418 --stat = 只改 docs + py 一行，无 artifact
 **顺带更正**：`probe='NO_EXIT'` 不是"读到了、出口不存在"，
 真因是 `__l2IgnoreProbe` 只在 `pointerdown` 且该区有 drag 行时才装（index.html:12053-12062）
 ⇒ **纯点击区结构性永远没有它** ⇒ 该探针对本用例不适用，不得当"已可用"证据。
+
+
+### 🎯 S1002｜修掉 `onUp` 的 `if(dragDown) return` 早退 —— 8 个 drag 区**从"点了没反应"变成"会派发"**
+
+#### 真源依据（`live2ddrag.lua:1412-1423` 的 `checkClickAction` 的 `firstStop` 分支）
+```lua
+elseif slot0.firstStop then
+    slot1 = math.abs(up.x - down.x) < 30 and math.abs(up.y - down.y) < 30
+    slot2 = upTime - downTime < 0.5
+    if not slot0.actionTrigger.down and slot1 and slot2 then
+        slot0.clickTriggerTime = now + 0.1     -- **算点击**
+    else
+        slot0:setAbleWithFlag(false)            -- 算拖动
+    end
+```
+⇒ **两轴位移都<30 且 时长<0.5s 且 非 down 型 ⇒ 算点击**（这是对所有 drag 行都适用的）
+
+#### 页面的真实缺陷（比"缺判据"更精确）
+```
+index.html:12600-12604  **已经**显式记录了真源的 30px 与 0.5s，并保留已验收的 6px：
+  「6px 与 30px 的差异会让「小幅拖动」在两边被归到不同类型。这里保留 6px（已验收）」
+:12611-12612          const isClick = moved < 6 && (!downAt || heldMs < 500);
+⇒ **点击判据本身早就实现了**，不是缺失
+
+缺的是**可达性**：
+:12552  if(dragDown){ … l2dRevertStart(c); if(moved>=6) vm.touch(); return; }
+⇒ 只要该区在 pointerdown 时进了 drag 分支（有 drag 行），onUp **无条件 return**
+⇒ 后面那整段点击派发（isClick / clickArmed / stateFind / costumeToggle / fireTrigger）
+   对这类区**永远不可达**
+```
+
+#### 修法（最小改动，只动 dragDown 分支的收尾）
+```js
+{ const _heldMs=downAt?(performance.now()-downAt):0;
+  const _wasClick=(moved<6)&&(!downAt||_heldMs<500);
+  if(!_wasClick) return;      // 真拖动 ⇒ 到此为止（原行为不变）
+  dragging=true;              // 让下面 if(!dragging) return 通过；那行会立刻置回 false
+}
+```
+⚠️ 沿用本页已验收的 **6px**（与 `:12612` 的 `isClick` 同一口径），不另立 30px ——
+   `:12600-12604` 已把 30px 记为已知差异，改阈值需单独验收。
+
+#### 实测（`.diag/s1002_verify.json`，8 个区逐个真实点击）
+```
+wuqi_3_hx/TouchDrag2  'idle' → 'touch_drag10'  changed=True   rule=null（时序）
+wuqi_3_hx/TouchDrag3  'idle' → 'touch_drag11'  changed=True   isClick:true heldMs=142ms
+wuqi_3_hx/TouchDrag6  'idle' → 'idle3'         changed=True   isClick:true heldMs=77ms
+wuqi_3_hx/TouchDrag7  'idle' → 'touch_drag4'   changed=True   isClick:true heldMs=65ms
+wuqi_3/TouchDrag6     'idle' → 'idle3'         changed=True
+wuqi_3/TouchDrag7     'idle' → 'touch_drag4'   changed=True   isClick:true heldMs=93ms
+xinzexi_3/TouchDrag4  'idle' → 'touch_drag5'   changed=True
+xinzexi_3/TouchDrag5  'idle' → 'touch_drag6'   changed=True   isClick:true heldMs=216ms
+⇒ **8/8 组名都变化**（改动前这 8 个区是"点了什么都不发生"）
+⇒ `err=[]`（页面无异常）
+```
+**回归**（`wuqi_3` + `wuqi_3_hx` 全量）：
+```
+分区判定 = {'PASS': 14, 'PARAM_GROUP_CONFLICT': 14, 'UNREACHABLE_OFFCANVAS': 40, 'UNREACHABLE_POOL': 4}
+⇒ 14 个 PASS **保持**，没有被这次改动破坏
+```
+
+#### 🔴 新发现（本轮不修，如实记）
+```
+8 个区虽然"会派发"了，但**播的组名与期望不符**：
+  TD2 → touch_drag10（期望 touch_drag2）  TD3 → touch_drag11（期望 touch_drag3）
+  TD6 → idle3（期望 touch_drag6）         TD7 → touch_drag4（期望 touch_drag7）
+  xinzexi_3 TD4 → touch_drag5（期望 touch_drag4）
+⇒ 这批区是**参数拖动区**（kind=drag，parameter 撞组名），真源里它们点击触发的是
+  「参数切换/拖动收尾」而不是"播同名动作组"
+⇒ 播出的 touch_drag10/11、idle3 等很可能是**点击命中了相邻区**（SCREENOF 的点与该区
+  实际地盘不一致），或 drag 行触发的参数联动导致动作切换
+⇒ 这与 xiafei_4/TouchDrag30「得到 touch_head」是同一类（命中错区）
+⇒ **下一步要查**：点击坐标 → localHit 返回哪个区 → 为什么不是被点区
+```
