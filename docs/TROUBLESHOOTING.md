@@ -14662,3 +14662,58 @@ xinzexi_3/TouchDrag5  'idle' → 'touch_drag6'   changed=True   isClick:true hel
 ⇒ 这与 xiafei_4/TouchDrag30「得到 touch_head」是同一类（命中错区）
 ⇒ **下一步要查**：点击坐标 → localHit 返回哪个区 → 为什么不是被点区
 ```
+
+
+### 🔴🔴 S1002 撤回 + S1003｜审核证明「drag 早退是产品偏差」这个前提**不成立**
+
+#### 撤回理由（审核第八轮，三条硬证据）
+```
+① 真源这 8 行的 `action_trigger` 是**空串**（inputs/azdata/ship_l2d.json:
+   39904202/03/06/08、1051724/1051725）
+   ⇒ live2ddrag.lua:983-986 `updateTrigger` 首句 `if not isActionTriggerAble() then return`
+   ⇒ :1332-1335 `actionTrigger.type == nil ⇒ false`
+   ⇒ `checkClickAction` **结构不可达**（它只被 type∈{2,6,9,11,15} 的分支调用）
+   ⇒ **真源点一下只推参数、不派发动作** ⇒ 页面早退与真源一致，不是缺陷
+② 真源"点什么都有反应"走的是**另一条通道**：mainlive2dpainting.lua:214-234
+   `GetTouchPart()==0 ⇒ GetIdleEvents()` 随机播 idle 事件
+   页面 index.html:12927-12931 **早就知道**并刻意只对 `name===null` 生效（注释写明"先不做"）
+   ⇒ 这是**已记录的保守取舍**，不是漏做一步
+③ 我实测到的 `touch_drag10/11/4/5/6` 不是"命中错区"，
+   而是 `dragGroupOf` 的**编号环转**（6/8 条算术精确吻合）
+```
+
+#### 已做的动作
+```
+Copy-Item .diag\index.html.bak_s1002 gallery_src\index.html
+⇒ 正本与运行目录都不再含 `const _wasClick`；`l2dRevertStart(c); if(moved>=6) vm.touch(); return;` 已复原
+⇒ deploy_gallery.py --check：6/6 同 inode、漂移 0
+```
+
+#### S1003：修 `dragGroupOf` 的归一化（审核 P0-3，**独立既有缺陷**）
+```
+修前 index.html:11807-11815
+  const _alt=n.replace(/^touchdrag(\d+)$/,'touch_drag$1');   ← **大小写敏感**
+  ⇒ `TouchDrag2` 不匹配 ⇒ _alt 原样 ⇒ 落环转
+  ⇒ wuqi_3_hx 的 ds=[touch_drag1,10,11,12,2,3,4,5,6,7,8,9]，k=2 得 **touch_drag10**
+  ⇒ 而 `touch_drag2` 明明就在该模型 Motions 里
+修后
+  { const m=String(n||'').match(/^touch_?drag_?(\d+)$/i);   ← i 标志 + 下划线可缺
+    if(m){ const _cand='touch_drag'+m[1]; if(groups.includes(_cand)) return _cand;
+           const _ci=groups.find(g=>String(g).toLowerCase()===_cand.toLowerCase());
+           if(_ci) return _ci; } }
+  环转逻辑**保留**（确有区没有同名组）
+```
+**⚠️ 实测未看到效果（如实记）**
+```
+.diag/_verify1003.py：对 wuqi_3_hx 的 TouchDrag2/3/7 做**真实拖动**（按下 → 移动 20px → 抬起）
+⇒ 三个区组名全是 'idle' → 'idle'（**都没播**）
+⇒ 说明拖动路径上还有别的门（不是 dragGroupOf 一处）
+⇒ 归一化修复本身是正确的（代码可核），但**"拖动能播同名组"这个结论未获实测支持**
+⇒ 下一步：查 :12607 附近的拖动派发条件（`if(moved>=6)` 之外还有什么）
+```
+
+#### 数字影响
+```
+8 个区仍是 `param-group-conflict`（出分母）⇒ 816/525/1/99.8% **不变**
+⇒ 不得写"修好"；S1002 的措辞已撤回
+```

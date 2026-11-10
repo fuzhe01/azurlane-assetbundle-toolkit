@@ -11805,12 +11805,24 @@ async function renderLive2D(s, sk){
     /* 拖拽区→动作组的编号映射（点击路径仍在用：点 TouchDragN 补区时找同名 touch_drag 组）。
        拖动方向没分组时按编号轮转到现有的 touch_drag1..N，避免有区点不出动作。 */
     const dragGroupOf=n=>{ if(groups.includes(n)) return n;
-      const _alt=n.replace(/^touchdrag(\d+)$/,'touch_drag$1');
-      if(groups.includes(_alt)) return _alt;
-      const k=parseInt((n.match(/(\d+)$/)||[])[1]||'1',10);
+      /* === 🔴🔴 2026-11-10 S1003（审核 P0-3）：正则缺 i 标志 ⇒ 一直走环转 ===
+         缺陷：`n.replace(/^touchdrag(\d+)$/,'touch_drag$1')` 对 `TouchDrag2`（大写 T/D）
+               **不匹配** ⇒ `_alt` 原样 ⇒ `groups.includes('TouchDrag2')` false ⇒ 落到环转
+               ⇒ wuqi_3_hx 的 ds=[touch_drag1,10,11,12,2,3,4,5,6,7,8,9]，k=2 得 **touch_drag10**
+               而 `touch_drag2` 明明就在该模型 Motions 里
+         ⇒ 审核用环转算术验证 6/8 条与实测完全吻合（TD2→drag10 / TD3→drag11 / TD7→drag4 /
+           xinzexi_3 TD4→drag5 / TD5→drag6）
+         ⇒ 这条独立于 onUp 的 dragDown 早退；**拖动路径也一直在播环转组**
+         修：先归一（大小写 + 下划线可缺）再找同名组；找不到才环转（环转保留，确有区无同名组） */
+      { const m=String(n||'').match(/^touch_?drag_?(\d+)$/i);
+        if(m){ const _cand='touch_drag'+m[1];
+          if(groups.includes(_cand)) return _cand;
+          const _ci=groups.find(g=>String(g).toLowerCase()===_cand.toLowerCase());
+          if(_ci) return _ci; } }
+      const k=parseInt((String(n||'').match(/(\d+)$/)||[])[1]||'1',10);
       // TouchDragN 只是拖拽标记，不是 idleN（脱鞋由玩家拖动完成，不能改成播 idle6）。
       // 有 touch_dragN 用同名组；没有则轮转到现有 drag 组。
-      const ds=groups.filter(g=>/^touch_drag\d+$/.test(g));
+      const ds=groups.filter(g=>/^touch_drag\d+$/i.test(g));
       if(!ds.length) return null;
       return ds[(k-1)%ds.length]; };
     /* ═══ 2026-11-05 新增：真源 `checkClickAction` 四态状态机（§259/§261）═══
@@ -12567,28 +12579,7 @@ async function renderLive2D(s, sk){
            这里只负责「松手后触发一次」。详见 `l2dRevertStart` 上方的长注释。 */
         l2dRevertStart(c);
         if(moved>=6) vm.touch();
-        /* === 2026-11-10 S1002: 真源 checkClickAction 的 firstStop 分支 ===
-           真源 live2ddrag.lua:1412-1423
-             elseif slot0.firstStop then
-                 slot1 = math.abs(up.x-down.x) < 30 and math.abs(up.y-down.y) < 30
-                 slot2 = upTime - downTime < 0.5
-                 if not slot0.actionTrigger.down and slot1 and slot2 then
-                     slot0.clickTriggerTime = now + 0.1     -- 算点击
-                 else
-                     slot0:setAbleWithFlag(false)           -- 算拖动
-                 end
-           缺陷：这里**无条件 return** ⇒ 只要该区在 pointerdown 时进了 drag 分支（有 drag 行），
-                 onUp 就永远走不到下面的点击派发（isClick / clickArmed / stateFind /
-                 costumeToggle / fireTrigger）⇒ 有 drag 行的区「点一下」什么都不发生。
-           本页阈值：:12600-12604 已显式记录「真源 30px，本页保留已验收的 6px」，
-                 这里沿用 6px（与 isClick 同一口径），不另立一套。
-           只影响"点击"：纯拖动（moved>=6）仍在 if(!_wasClick) return 处返回，行为不变。 */
-        { const _heldMs=downAt?(performance.now()-downAt):0;
-          const _wasClick=(moved<6)&&(!downAt||_heldMs<500);
-          if(!_wasClick) return;
-          dragging=true;   /* 让下面 if(!dragging) return 通过；那行会立刻置回 false */
-        }
-      }
+        return; }
       if(splitDown){ const st=splitDown; splitDown=null; dragging=false;
         /* 分屏线：拖动中已实时写入；松手保持当前值（不回弹）。
            位移 < 6 px 视为点击——分屏线没有「点击语义」，忽略即可。 */
