@@ -14392,3 +14392,55 @@ circle==true 且不是组名 ⇒ 原样 kind='parameter'
 ⚠️ **只影响 6 个区，不是 19 个** ⇒ 那 19 个 drag 型的 `at` 里**没有 `circle` 标记**，
    `at.action` 却非空 ⇒ 导出器与分类器对同一 draw 取到了**不同条目**（同一 draw 多行）。
    **这条尚未定位**，是 19 个 FAIL 的最后缺口。
+
+
+### 🔴 S999b/S999c｜分类器与导出器终于对齐：`param-group-conflict` 6 → **548**
+
+#### 两处漏改（都导致"分类器判 action、导出器判 circle/drag"）
+```
+漏改 1（S999b）：`elif prm and prm != "empty": if prm in grps: → action`
+   —— S978 只改了 `prm in _all_groups` 那条，这条没改
+   ⇒ parameter 恰好等于**该模型**动作组名时仍判 action，忽略 at.circle
+
+漏改 2（S999c）：分类器完全没看 `offset_x` / `offset_y`
+   —— 导出器的 drag 判据是 build_ship_l2d_map.py:508-510：
+      `if (offset_x or offset_y) and param: return 'drag'`
+   ⇒ drag 型（参数拖动区）的 parameter 撞组名时仍判 action
+```
+
+#### 修法：把 `_is_param_zone = at.circle==true OR offset_x/offset_y 非空`
+```
+_is_param_zone 且 param 撞组名 ⇒ 'param-group-conflict'（真源矛盾，出分母）
+_is_param_zone 且 不撞     ⇒ 'parameter'（参数切档，走 2d）
+```
+
+#### 三版分类结果（同一 4491 区）
+```
+kind                      S988前   S999(仅circle)  S999c(circle+drag)
+action                     2922        2916             **2762**
+param-group-conflict          0           6             **548**
+action-missing             404         173             **16**
+std-convention              792         792              792
+parameter                   126         126              126
+其余（no-entry/relation/none/event）   135/41/41/30 不变
+```
+⇒ **`action-missing` 404 → 16**：原先 404 里绝大多数其实是**参数区的 parameter 撞组名**，
+   不是"该模型没这个动作组"（S978 的判据只看"组在不在全库"，没看"这行是不是参数区"）。
+   ⇒ S978 的 `action-missing=404` 这个数字**本身也是分类器口径错的产物**。
+⚠️ **分母会大幅变化**：548 个区进 `param-group-conflict`（出分母）⇒ D2 可判分母将从 544 明显下降。
+   必须重跑 D2 四批才能给新数字，**不许拿 544 / 96.1% 继续引用**。
+
+#### 审核第六轮的另一条代码级结论（值得单独记）
+```
+21 个 FAIL 按"配置行长什么样"分三层，机理不同、不能用一个出口概括：
+  8 个  kind='drag'   → index.html:12552 `if(dragDown){ … return }` **无条件早退**
+                        ⇒ 纯点击（moved<6px）**必不播** fireTrigger 永不执行
+                        ⇒ 而真源 live2ddrag.lua:1413-1414 的点击分支是在 startDrag **之后独立结算**的
+                          （按住位移<30px 且时长<0.5s 即算点击）
+                        ⇒ **这是"产品少做一步"的实质偏差**（8 个区，代码级确定）
+ 11 个 kind='circle'  → 无 dragDown；须在 onUp 的 5 个 return 前打点才能定性
+  2 个 该 draw 无任何行 → jinjiang_2/TouchBody / xiafei_4/TouchDrag30（命中/几何问题）
+```
+**⇒ 8 个 drag 区是当前唯一能当场定性的产品偏差**，但要打点逐一钉死（别用 `__l2Gate` 代替）。
+⚠️ `__l2Gate`（:4236）答的是 `_gateEnable/_gateIgnore` **动作组白/黑名单门**（入参是动作名），
+   不是 `ignore_action` 点击门（:8145-8155）⇒ 对这些 FAIL 调它恒得 `blocked:false`。

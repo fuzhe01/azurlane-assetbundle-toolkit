@@ -249,7 +249,14 @@ def main():
             # circle==true 且不是组名 ⇒ 原样 'parameter'（param=该值）
             # ```
             _is_circle = isinstance(at, dict) and at.get('circle') is True
-            if act_list and _is_circle:
+            # ═══ 🔴 2026-11-10 S999c：drag 型（offset_x/offset_y + parameter）也是参数区 ═══
+            # 权威判据在导出器 build_ship_l2d_map.py:508-510：
+            #   `if (row.get('offset_x') or row.get('offset_y')) and param:  return 'drag'`
+            # 分类器此前完全不看这两个字段 ⇒ parameter 撞组名就被判 action
+            # 实测 wuqi_3/TouchDrag6：map 是 kind=drag，分类器是 kind=action
+            _is_drag = bool(e.get('offset_x') or e.get('offset_y'))
+            _is_param_zone = _is_circle or _is_drag
+            if act_list and _is_param_zone:
                 _p0 = str(act_list[0])
                 if _p0 in _all_groups or _norm(_p0) in _all_groups_norm:
                     rec.update(kind="param-group-conflict", param=_p0,
@@ -295,8 +302,33 @@ def main():
                 if prm:
                     rec["param"] = prm
             elif prm and prm != "empty":
+                # ═══ 🔴🔴 2026-11-10 S999b：`at.circle` 分支**也必须**在这里生效 ═══
+                # ## 缺陷（19 个 FAIL 的最后缺口）
+                # ```
+                # map      wuqi_3/TouchDrag4 {"kind":"circle","param":"touch_drag4",
+                #                              "at":{"circle":true,"target":1}}
+                # 分类器   同样条目 {'kind':'action','action':'touch_drag4',
+                #                    evidence:'parameter 实为动作组名'}
+                # ⇒ 分类器走的是这条 `prm in grps → action`，**忽略 at.circle**
+                # ⇒ 导出器按 circle 判、分类器按组名判 ⇒ 两边打架
+                # ```
+                # ## 修法
+                # ```
+                # at.circle==true 时 `parameter` 就是**参数名**，不论撞不撞组名：
+                #   撞组名 ⇒ 'param-group-conflict'（真源矛盾，出分母）
+                #   不撞   ⇒ 'parameter'（参数切档，走 2d）
+                # ```
+                if _is_param_zone:
+                    if prm in grps or prm in _all_groups or _norm(prm) in _all_groups_norm:
+                        rec.update(kind="param-group-conflict", param=prm,
+                                   evidence="参数区（circle/drag）但 parameter 是动作组名")
+                        rec["warnings"].append(
+                            "circle 区（参数切档）的 parameter %r 是动作组名 ⇒ 真源矛盾" % prm)
+                    else:
+                        rec.update(kind="parameter", param=prm,
+                                   evidence="action_trigger.circle（参数切档）")
                 # parameter 值可能是动作组名（qiershazhi_2 那类）
-                if prm in grps:
+                elif prm in grps:
                     rec.update(kind="action", action=prm,
                                evidence="parameter 实为动作组名")
                     rec["warnings"].append(
