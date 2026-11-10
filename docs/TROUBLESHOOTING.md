@@ -14080,3 +14080,53 @@ detail 写明「多候选 N 个，命中第 k 个」。
   ② 若派发了：看 ACTION_MAP 里该区的 kind/参数，`__l2ActionFor(区名)` 返回什么
   ③ 若没派发：看 hitAt 的 argmax 是否选了别的区（但 seq 无任何组 ⇒ 更像没派发）
 ```
+
+
+### S990｜B 桶（43 条「点了没播」）**仍未定位** —— 三次诊断全栽在诊断工具自己身上
+
+**这不是产品结论，是工具事故的完整记录**（写清是为了下次不再重走）。
+
+#### 三次诊断各自错在哪（全部是"仪器问题被读成产品问题"）
+```
+v1 诊断脚本直接读 __l2StateData() ⇒ 4/5 个样本 group=''
+   错因：没先 play('idle') + 等，动作管理器还没有状态
+v2 加了 play('idle') + 等 1.8s ⇒ 仍然 group=''
+   错因：**读错字段**。verify_d2_realclick 的 JS_STATE 用 `s.actionName`，
+        诊断脚本用了 `s.group`（该字段不存在）⇒ 恒空
+v3 字段改成 s.actionName ⇒ 仍然空
+   错因：导航用 `location.href` + `wait_model`（只等 core 就绪），
+        而 verify 用 `cdp_wait.wait_ready(..., flag='window.GALLERY')`
+        ⇒ 模型还没真正进入时就读状态
+```
+⇒ 三次结论都是「资源侧：连直接播都不变组名」——**这个结论不可用**。
+
+#### 反证：同一模型在 verify 里 group 是可读的
+```
+aijier_3/TouchHead  PASS  detail「期望 'touch_head'；实得 seq=['idle', 'touch_head'] after='touch_head'（before='idle'）」
+aijier_3/TouchIdle1 FAIL  detail「期望 'touch_idle1'；实得 seq=['idle'] after='idle'」
+⇒ 同一模型、同一批跑，group 读得到 ⇒ 诊断脚本的 group='' 是工具问题
+```
+
+#### B 桶现在的**已知事实**（只有这些）
+```
+43 条 detail 全是「期望 X；实得 seq=['idle'] after='idle'」
+  ⇒ 点击后组名一次都没变（连错误组都没播）
+它们的 __l2ActionFor 返回**完整对象**（action 非空）：
+  aijier_3/TouchIdle1 → {"action":"touch_idle1","type":1,"num":10,
+                         "parameter":"Paramtouch_idle1","enable":["touch_idle","idle"],
+                         "ignore_action":1,"fallback_idle":...}
+  aijier_3/TouchIdle  → {"action":"touch_idle","type":1,"ignore":["touch_idle"],"ignore_action":1}
+共同点：`ignore_action: 1` 且 `type: 1`
+  ⇒ 若点击时被门拦住（要求"在播非待机"），before='idle' 本该放行
+  ⇒ 所以**要么门判反了，要么 fireTrigger 没被调用** —— 尚未区分
+```
+
+#### 下一步（必须在**同一路径**上做，否则又是工具事故）
+```
+① `diag_fail_noaction.py` 的 nav 改成 `cdp_wait.wait_ready(flag='window.GALLERY')`
+② 复用 verify 的 JS_STATE（`s.actionName`），不要自己另写一份
+③ 加 `__l2IgnoreProbe` 读数：点前/点后各一次，区分"没派发"与"派发了被门拦"
+④ 阳性对照：同一模型的 TouchHead（已知 PASS）走同一套读数，必须读出 'idle'→'touch_head'
+   —— 若读不出，说明工具仍坏，结论不许用
+```
+**⏸ 在此之前，B 桶 43 条既不是"已确认的产品缺陷"，也不是"假红"。**
