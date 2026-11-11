@@ -16567,3 +16567,57 @@ ref 变化: {"changed":true, "has0":true, "has1":true}
 (5) B 件 D5d           ✅ 完成
 (6) C 件 D4d           ✅ 完成（四项全有结论）
 ```
+
+
+---
+
+## ✅ S1072-S1073｜停止条件② 的 checkpoint 修好 + 首份**可信通过率 85.1%**（242 条）
+
+### checkpoint（审核第二十三/二十五轮 P1-6）
+```
+问题：`json.dump` 只在结尾一次 ⇒ 2410 条 × ~3.5s ≈ **2.4 小时**，断在中途全失，
+     且**无法三分法判定**（真跑完 / 崩了 / 被截断）
+修：`--ckpt-every N`（默认 50，0=关）
+    每 N 条写 `<out>.ckpt.json`（**完整 rows**，不只计数）+ `<out>.progress`（一行文本）
+    正常完成后**删除**这两个 ⇒ 三分法判据成立：
+      · 正常完成 = 无 .ckpt.json
+      · 断在中途 = 有 .ckpt.json 且 done < of
+实测：跑 20 条，中途 ckpt 35219 B + progress "20/20 {"PASS": 20}"
+      正常完成后只剩 spec_ck2.json，ckpt/progress 已清 ✓
+meta 补 `spec_total` / `evaluated` / `filters`（此前只看 meta 无法判断"样本还是全量"）
+```
+
+### 242 条样本：**首份通过闸门②③ 的可信通过率**
+```
+--types action_trigger,circle_toggle,costume_map,state_set,no_param_write --limit 60
+闸门② 六类覆盖全集：PASS 206 + FAIL 7 + CONF 29 + ERR 0 + ND 0 + SKIP 0 = 242 ✓
+闸门③ 无 SKIP / 无 ND ✓
+**真通过率 85.1%（206/242）**  分母含 CONFOUNDED（PLAN:282）
+
+按类型：
+  action_trigger PASS 57 / FAIL 0 / CONF  3
+  circle_toggle  PASS 60 / FAIL 0 / CONF  0
+  costume_map    PASS 60 / FAIL 0 / CONF  0
+  no_param_write PASS  2 / FAIL 0 / CONF  0
+  state_set      PASS 27 / FAIL **7** / CONF 26
+
+7 条真缺口（全在 state_set）：
+  B-STATESET-040 baifeng_2              观测 8.9253 ≠ 期望 0.0000
+  B-STATESET-065 ougen_8                 观测 9.0335 ≠ 期望 12.0000
+  B-STATESET-066 ougen_8                 观测 2.9499 ≠ 期望 0.0000
+  B-STATESET-070 ougen_8                 观测 6.9710 ≠ 期望 0.0000
+  B-STATESET-044 / 045 / 058 suweiaitongmeng_3   观测 1.0000 ≠ 期望 0.0000
+```
+⚠️ **这是「242 条样本」不是全量**（`filters` 里如实记着 `--limit=60`），
+   不得表述为"全库通过率"
+
+### 全量已 detach 启动
+```
+py -3 scripts/diag/run_detached.py --log .diag\spec_full.log --
+  py -3 scripts/diag/eval_behavior_spec.py --spec docs/spec/behavior_spec_multi.json \
+    --exclude-types state_set_by_zone --state-wait natural --state-timeout 20 \
+    --ckpt-every 40 --out .diag/spec_full.json
+pid 32624（活着）/ 日志 4 行无 err / python 子进程 CPU 在涨
+⇒ 分母 **2388**（2410 − 22 条 state_set_by_zone）
+   脚本已自动打印「PLAN:283：排除项必须单列，本轮数字是分项通过率，不是全库通过率」
+```

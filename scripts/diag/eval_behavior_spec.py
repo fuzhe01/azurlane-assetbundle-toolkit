@@ -1112,6 +1112,9 @@ def main():
     ap.add_argument('--state-timeout', type=float, default=30.0)
     ap.add_argument('--out', default=OUT_JSON)
     ap.add_argument('--no-negctl', action='store_true')
+    ap.add_argument('--ckpt-every', type=int, default=50,
+                    help='每 N 条落一次 checkpoint（0=关闭）；'
+                         '断在中途可用 <out>.ckpt.json 判定跑到第几条')
     ap.add_argument('--exclude-types', default='',
                     help='逗号分隔：本轮**显式排除**的结构性不可判类型'
                          '（PLAN:283 分项报告模式；排除项必须单列，不得冒充全库）')
@@ -1290,6 +1293,28 @@ def main():
                     r['verdict'] = 'KNOWN_UNIMPL'
             r.update(pref)
             results.append(r)
+            # ★ S1072：每 N 条落一次 checkpoint（长跑断在中途可判定跑到第几条）
+            _ckpt_n = int(getattr(a, "ckpt_every", 50) or 0)
+            if _ckpt_n and (len(results) % _ckpt_n == 0):
+                try:
+                    _ck = {}
+                    for _r in results:
+                        _v = _r.get("verdict", "?")
+                        _ck[_v] = _ck.get(_v, 0) + 1
+                    _p = os.path.abspath(a.out) + ".ckpt.json"
+                    _tmp = _p + ".tmp"
+                    with open(_tmp, "w", encoding="utf-8") as _f:
+                        json.dump({"at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                                   "done": len(results), "of": len(specs),
+                                   "counts": _ck, "rows": results},
+                                  _f, ensure_ascii=False)
+                    os.replace(_tmp, _p)
+                    with open(os.path.abspath(a.out) + ".progress", "w",
+                              encoding="utf-8") as _f2:
+                        _f2.write("%d/%d %s\n" % (len(results), len(specs),
+                                                 json.dumps(_ck, ensure_ascii=False)))
+                except Exception:
+                    pass
             print('  %3d/%3d %-18s %-10s %s' % (k, len(specs), s['id'], r['verdict'],
                                                 (r.get('why') or '')[:110]))
 
@@ -1460,7 +1485,10 @@ def main():
         rep = {
             '_doc': ['本文件由 eval_behavior_spec.py 生成：真源规格 → 产品入口 → 观测 → 判决。',
                      'PASS/FAIL 计入通过率；CONFOUNDED/ERROR 单列，不许静默算成通过。'],
-            'meta': {'spec_file': a.spec, 'url': a.url, 'model': doc.get('meta', {}).get('model'),
+            'meta': {
+            'spec_total': _spec_total,
+            'evaluated': len(results),
+            'filters': _flags,'spec_file': a.spec, 'url': a.url, 'model': doc.get('meta', {}).get('model'),
                      'ran_at': time.strftime('%Y-%m-%dT%H:%M:%S'), 'state_wait': a.state_wait,
                      'fps': round(fps, 1), 'idle_set': idle_set,
                      'elapsed_s': round(time.time() - t0, 1)},
@@ -1485,6 +1513,13 @@ def main():
         os.makedirs(os.path.dirname(a.out), exist_ok=True)
         json.dump(rep, open(a.out, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
         print('\n→ %s（%.1fs）' % (a.out, time.time() - t0))
+        # ★ S1073：正常完成 ⇒ 删 ckpt/progress
+        #   三分法判据：正常完成 = 无 .ckpt.json；断在中途 = 有 .ckpt.json 且 done < of
+        for _suf in (".ckpt.json", ".progress"):
+            try:
+                os.remove(os.path.abspath(a.out) + _suf)
+            except Exception:
+                pass
         # ★ S1061（审核 P0-4）：**ERROR 不许当绿**
     #   `.diag/spec_zone22.json`（22 条全 ERROR）曾得到 gate.ok=true / rc=0
     #   ⇒ 仪器全坏也能过闸门 = 判据恒绿
