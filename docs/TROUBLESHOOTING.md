@@ -16722,18 +16722,49 @@ run3 2388/2388 跑完但 2333 条 WinError —— Chrome 中途死，脚本无�
 
 ### 关于外部优化建议的核对结论（本轮的另一半产出）
 ```
-A. **pose3 / exp3 完全不存在 = 数据源问题，不是管线漏提取**
-   原始源包 files/AssetBundles/live2d/ougen_8（26 MB）用 UnityPy 列全部对象：
-     TextAsset(49) 只有 1 个 = ougen_8.physics3
-     **没有 pose3、没有 exp3**
-   MonoBehaviour(115) 清单里**完全没有 CubismPoseController**
-     （只有 EyeBlink / Mouth / Look / Physics / Mask / Raycastable）
-   ⇒ 碧蓝航线**不用 Cubism 标准的 pose3.json 做部件互斥**
-   ⇒ 建议 §2.1「接 pose3 修部位缺失」对本项目**不适用**
+A. **pose3 / exp3 数据缺失 = 数据源问题，不是管线漏提取**（结论对，但**理由已更正**）
+
+   ### 🔴 更正 1（S1078）：我上一轮写「源包完全没有 CubismPoseController」—— **错了**
+   ```
+   我只看了 ougen_8 一个包就外推全库。实测 264 包全量（我 + 两个审核独立复核）：
+     CubismPoseController         155~156 / 264   ← **存在**
+     CubismExpressionController   155~156 / 264   ← **存在**
+     CubismFadeController         155~156 / 264
+   ougen_8 恰好属于**没有**的那 ~108 个
+   ⇒ 这是「单一样本外推全库」，复发形态 i / v 的反向变体
+   ```
+
+   ### 正确的理由：**组件壳在、数据不在**
+   ```
+   CubismPoseController 的 typetree 全部字段 =
+     {m_GameObject, m_Enabled, m_Script, m_Name, defaultPoseIndex}
+     raw 36 字节，全 156 个 defaultPoseIndex = 0，**无任何 pose 组数据字段**
+   探针池 FadeInTime/Groups/PoseData/_pose/PoseList/PartId/IdList 全库命中 = 0
+   CubismExpressionController.ExpressionsList PPtr：
+     264/264 = {m_FileID:0, m_PathID:0}   ← 空引用
+   TextAsset 全库名称：只有 {*.physics3: 264} 一种
+   【阳性对照】physics3 TextAsset 长度 42550，含 "Meta"/"PhysicsSettings" 为 True
+            ⇒ 探测器能看见真数据，不是瞎扫
+   ```
+   ⇒ pose3/exp3 **数据源确实缺失**，但**不是"组件都没有"**
+
+   ### 🔴 更正 2（S1078）：「没有 pose3」≠「没有互斥机制」
+   ```
+   互斥由 **motion3 的 PartOpacity 曲线**承担，铁证：
+     aimierbeierding_3/motion/idle.motion3.json
+       Id=PartPoseStand    Segments=[0, 0, 0, 11.983, 0]   ← 恒 0
+       Id=PartPoseDefault  Segments=[0, 1, 0, 11.983, 1]   ← 恒 1
+     home/login 里两者反过来
+   ⇒ Id 名直接写着 PartPoseStand / PartPoseDefault，这就是 pose 语义
+   同类：beierfasite_2 的 PartArmXingliL/R vs PartArmDefaultL/R、
+        aierdeliqi_5 的 PartAhogeIdle / PartAhogeZhiXiang
+   ```
+   ⇒ 建议 §2.1「接 pose3」仍**不适用**（数据没有），
+     但真正该修的是**PartOpacity 曲线通路**（见 B）
 
 B. **PartOpacity 曲线是真问题，但根因是 vendor 的一个默认开关**
    motion3 的 Target：Parameter 2,718,773 / **PartOpacity 85,774** / Model 2,585
-   含 PartOpacity 曲线的模型：**194 个**
+   含 PartOpacity 曲线的模型：**127 个**（🔴 S1078 更正：194 是「含 PartOpacity **或 Model**」的口径，我混用了两个口径）
    vendor doUpdateParameters 的 PartOpacity 分支：
      if (CubismConfig.setOpacityFromMotion) { setPartOpacityById(...) }   ← 真正改透明度
      else { setParameterValueById(...) }                                  ← 退化成写同名参数
@@ -16747,4 +16778,81 @@ C. **建议里有些条本项目其实已做**（不能当待做）
    · hitTest：页面 `hitTest` 出现 **0 次** ⇒ 用的是自建几何判定（`__L2_LOCALHITALL`），
      不是 vendor 的 bbox 兜底 ⇒ 建议 §2.6.1/§2.6.3 的修法**不适用**（已是自建实现）
    · FadeIn/Out：页面有 fadeIn 1 处 / FadeIn 6 处
+```
+
+
+---
+
+## 🔴 S1078｜更正我上一轮写错的两处结论（两个审核独立反证）
+
+### 错①「源包完全没有 CubismPoseController」—— **我错了**
+```
+我写这句时只看了 ougen_8 **一个**包就外推全库。
+实测 264 包全量（我 + 两个审核各自独立复核）：
+  CubismPoseController        **155~156 / 264**   ← 存在
+  CubismExpressionController  **155~156 / 264**   ← 存在
+  CubismFadeController         155~156 / 264
+ougen_8 恰好属于**没有**的那 ~108 个
+⇒ 这是「单一样本外推全库」——复发形态 i（单一判据承担多个假设）/ v 的反向变体
+```
+
+### 正确理由：**组件壳在、数据不在**
+```
+CubismPoseController typetree 全部字段 = {m_GameObject, m_Enabled, m_Script, m_Name, defaultPoseIndex}
+  raw 36 字节，156 个 defaultPoseIndex 全 0，**无任何 pose 组数据字段**
+探针池 FadeInTime/Groups/PoseData/_pose/PoseList/PartId/IdList 全库命中 = 0
+CubismExpressionController.ExpressionsList PPtr：264/264 = {m_FileID:0, m_PathID:0}（空引用）
+TextAsset 全库名称：只有 {*.physics3: 264} 一种
+【阳性对照】physics3 TextAsset 长 42550，含 "Meta"/"PhysicsSettings" 为 True ⇒ 探测器能看见真数据
+⇒ pose3/exp3 **数据源确实缺失**，但不是"组件都没有"
+```
+
+### 错②「没有 pose3 ⇒ 没有部件互斥机制」—— **方向也错了**
+```
+互斥由 **motion3 的 PartOpacity 曲线**承担，铁证：
+  aimierbeierding_3/motion/idle.motion3.json
+    Id=PartPoseStand    Segments=[0, 0, 0, 11.983, 0]   ← 恒 0
+    Id=PartPoseDefault  Segments=[0, 1, 0, 11.983, 1]   ← 恒 1
+  home/login 里两者反过来
+  ⇒ Id 名直接写着 PartPoseStand / PartPoseDefault = 标准 pose 语义
+同类：beierfasite_2 的 PartArmXingliL/R vs PartArmDefaultL/R、aierdeliqi_5 的 PartAhogeIdle/PartAhogeZhiXiang
+```
+
+### 错③「含 PartOpacity 曲线的模型 194 个」→ 实测 **127**
+```
+194 是「含 PartOpacity **或 Model**」的口径；纯 PartOpacity 是 127/264
+⇒ 口径混用（形态 l），已在文档标明两个口径
+```
+
+### 顺带确认 B⑥：PartOpacity 曲线是**完全丢弃**，不是"写同名参数"
+```
+我的原话：「else 分支退化成写同名参数」——不准确
+实际：`parameterIndex = getParameterIndex("Part17")` → **-1** → `continue`
+自查（85774 条曲线 / 127 模型）：Id 命中**参数**名空间的 = **0 条 (0.00%)**
+⇒ 100% 走 continue 被丢弃，**连写都没写**
+```
+
+### 附录：外部建议的三分类（两个审核一致）
+```
+【不适用】
+  §2.1 接 pose3         —— 数据源没有（组件在、数据不在）
+  §2.3 两个 motion 分段  —— 8270 个 motion3 已全量导出、Meta 10 字段齐
+  §2.4 Cubism 2/3 混用   —— .moc = 0（严判据），无需双 runtime
+  §2.5 贴图页不全        —— 声明 vs 磁盘不一致 = 0/264
+  §2.6.4 add_hitareas.py —— 本项目无此脚本；HitAreas 由 extract_hitareas.py 生成且已做存在性校验
+  §5.3 ship_skin_expression.lua —— inputs/ 里没有该文件
+  §9 数据源清单          —— 全指向外部仓库，与本项目 inputs/ 不对应（张冠李戴）
+【已做过（且部分超越）】
+  §2.6.1/2.6.3 hitTest  —— 页面 hitTest 调用 0 次，用自建 triIn 三角形内含（:5911）+ visOf（:6028/6558）
+  §3.1 FadeIn/Out        —— 已实现；extract_motions.py:590 刻意写 0.0（注释 :585-589 说明）
+  §3.2 priority/分层     —— MotionPriority :2524 / MP.IDLE :3656
+  §3.3 回随机 idle       —— :3652 Math.random，且已接 chain.best 真源
+  §3.4 physics3          —— 264/264，vendor 自动读 FileReferences.Physics，另有口径纠正器 :10920
+  §4.1 update 顺序       —— vendor :5440 单点负责，页面靠 beforeModelUpdate 插桩
+【该采纳（唯一，且有前置门槛）】
+  §2.2 setOpacityFromMotion = true
+    ⇒ 能救 85774 条曲线，但 **loadParameters() 不恢复 part opacity**（vendor :1166-1178 只存 parameters）
+    ⇒ 214 个 motion 有强残留风险（Id 集不全 + 末值<0.99）
+    ⇒ 32 个模型有「全程恒 0」part，开启后会真的消失
+    ⇒ **必须先写复位器**，再从 aimierbeierding_3（2 个 part）单模型灰度
 ```
