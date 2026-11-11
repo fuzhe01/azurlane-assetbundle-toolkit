@@ -15459,3 +15459,82 @@ scripts/diag/verify_d5b.py：
 ```
 原 28 条里 5 条捏造已标 DEPRECATED；offline 汇总"通过 7 → 6"
 ```
+
+
+### 🔴🔴🔴 S1026｜审核第十五轮：**D2 的 99.8% 是虚的 —— 81% 的 PASS 来自一条自证判据**
+
+#### 决定性证据（主代理独立复核，与审核一致）
+```
+Output/gallery_v2/hitarea_class.json：std-convention 共 **792 条**
+  与 ship_l2d_map.json join（按 draw 名归一后比）⇒ **在 map 里能找到同名 draw 的：0 条**
+  抽样：
+    abeikelongbi_3/TouchHead    action='touch_head'     evidence=Cubism 标准命名（TouchHead→touch_head）
+    abeikelongbi_3/TouchBody    action='touch_body'     evidence=Cubism 标准命名
+    abeikelongbi_3/TouchSpecial action='touch_special'  evidence=Cubism 标准命名
+⇒ **`action` 字段是分类器自己写进去的**（证据就是它自己那句"标准命名"）
+```
+
+#### 为什么这是自证（三条同源）
+```
+① 分类器写：`kind=std-convention, action=touch_head`
+② 验证器期望：`verify_d2_realclick.py:226-228` 硬编码 `'touchhead':'touch_head'`
+③ 页面实现：`gallery_src/index.html:12869-12885` 同一张表 `_std={head:'touch_head',...}` + `play(hit)`
+⇒ 页面按约定播 ⇒ 验证器按同一约定期望 ⇒ **恒绿**
+```
+
+#### 真源怎么看（这才是判据该有的样子）
+```
+live2d.lua:585-604  onPointDown 只遍历 `drags`（:523-524 由**配置行**建表）
+⇒ 没有配置行 ⇒ 没有 drag 对象 ⇒ **不播 touch_head**
+⇒ 真源支持 `no-entry`（无行=不响应），**不支持** std-convention
+touch_head 只在 `spinepaintingconst.lua:194-197` 作为 **Spine** 的显式配置出现
+⇒ Live2D 路径里**没有任何名字变换**
+
+⇒ 页面 `_std` 兜底是**产品比真源多做了一步**（真源不播，页面播）
+⇒ 这本身是个**产品偏差**，而不是"符合约定"
+⇒ 正确判据应是「页面不该为无配置行的区造出动作」，而不是"页面与约定一致"
+```
+
+#### 🔴 重算 D2 的真实数字
+```
+.diag/d2n_merged.json by_kind：
+  std-convention   PASS 423   ← **自证，全部不计**
+  action           PASS  98   ← 唯一有真源依据的一类
+  其余（PGC 101 / DOMINATED 70 / OFFCANVAS 65 / DRAG_TIME 23 / PM 12 / SKIP 12）  出分母或不可判
+
+旧报：PASS 521 / 分母 522 / 通过率 **99.8%**
+重算：**剔除 std-convention 的 423 条** ⇒ PASS 98 / 分母 99 / 通过率 **98.98%**
+⇒ **真实的 D2 覆盖面只有 99 个区**（不是 522）
+⇒ 那 423 条"通过"只能表述为「页面符合本项目自己写下的 Cubism 约定」，与游戏行为**无因果关系**
+```
+
+#### 另外 7 条（审核给出，主代理复核同意）
+```
+❌ `verify_d1_d5.py:84` `tot > 0`      —— S1021 的"修复"把一个自证常量换成了"文件非空"，**仍恒真**
+❌ `:238` `D5-阴性样本` 探针名 `touch_idle99` 是**编造的**，永远不在表里 ⇒ 恒真
+❌ `:652` `D5c 阴性` 播一个**不存在的动作** ⇒ 无事件 ⇒ 字幕必然空 ⇒ **阴性对照不可执行**
+❌ `:223` `D5-动作可映射数 > 0`        —— 只证存在（实测 28 个）
+❌ `:408` `D3e 无异常` 声称 CDP console，实读页内 `__l2ErrLog`（只挂 onerror/unhandledrejection，
+   无 `console.error` 钩子）⇒ **warning 维度结构上恒 0**
+❌ `:337` `D1c "无基线"` 依据错：moc3 是 **v5** 不是 v2，py-moc3 直接给 `Art Meshes: 842`
+❌ `:192` `D2-click 门"未实现"` 事实过期：`index.html:8145-8156` **已实现**点击门
+   （探针 `__l2IgnoreProbe` 只走 dragForAll 才缺 blockedClick ⇒ **探针缺字段 ≠ 产品缺门**）
+```
+
+#### doc 里 6 处行号落到别的东西上（审核实核）
+```
+doc 引 index.html:11613    → 实际是 `splitCalib` 画布边界
+doc 引 :11751              → `let t=(cx-xa)/(xb-xa)`
+doc 引 :11573-11591        → 参数取值+拖动界限
+doc 引 :6004               → '## 我今天还犯了两个附加错误'
+doc 引 :5964-5975          → `geomOf` 退化框守卫（:5974 明写画布求交**已回滚**）
+doc 引 :1541-1544（字幕）   → 真位置是 **:1550-1551**
+```
+
+#### 新增两种捏造形态（补进清单）
+```
+g. **期望值与被测实现共用同一张硬编码表**（std-convention ↔ `_std` ↔ `STD_EXPECT`）
+   ⇒ 两边都改一次就永远绿，改早了还会两边同错
+h. **阴性样本本身不可触发**（D5c 播不存在的动作）
+   ⇒ 阴性侧的"空"来自前提不成立，不是判据有区分力
+```
