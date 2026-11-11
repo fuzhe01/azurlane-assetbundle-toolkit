@@ -711,24 +711,57 @@ def run_state_set(ob, sp, idle_set, state_wait='natural', max_wait=30.0,
         time.sleep(0.6)
         after = ob.param(pid)
     elif _is_state_set:
-        _trace = []
-        _t0 = time.time()
-        _best = None
-        while time.time() - _t0 < min(max_wait, 12.0):
-            _v = ob.param(pid)
-            if isinstance(_v, (int, float)):
-                _trace.append(round(float(_v), 4))
-                if _best is None or abs(float(_v) - float(baseline)) > \
-                        abs(float(_best) - float(baseline)):
-                    _best = _v
-            _g = ob.group()
-            if (is_idle_group(_g, idle_set) and _best is not None
-                    and abs(float(_best) - float(baseline)) > _tol_early):
-                break
-            time.sleep(0.4)
-        after = _best
-        print('    [S815] state_set 播放期间轨迹(末10): %s ⇒ 取峰值 %s'
-              % (_trace[-10:], after))
+        # ═══ 🔴🔴 2026-11-12 S1075（审核第二十七轮 P0-2）：按 spec 自己的 observe_after 分流 ═══
+        # ## 旧实现的错
+        # ```
+        # 一律「**播放期取峰值**」，理由写的是"change 是事件驱动一次性写入，
+        # 只在事件发生→被覆盖之前可见"。
+        # 但 60 条 state_set 的 `expect.observe_after` **全部写着**
+        #   「动作播完并回落待机之后」，而该字段在全文**零消费点**。
+        # 实测 7/7 FAIL 的观测值都恰好是**触发组曲线的首值或中途值**：
+        #   曲线 首9→末0 / 期望0 / 观测8.9253；首1→末0 / 期望0 / 观测1.0000；…
+        # ⇒ 不是产品缺口，是判据在错误的窗口采样（形态 o）
+        # ```
+        # ## 新实现
+        # ```
+        # 读 `observe_after`：含「回落 / 之后 / 待机」⇒ 等回 idle 且等 ≥ smooth_ms 再读
+        # 缺省 ⇒ 保留播放期取峰值（兼容），但**打印用了哪个窗口**
+        # ```
+        _obs_after = str((e or {}).get('observe_after') or '')
+        _want_idle = any(k in _obs_after for k in ('回落', '之后', '待机'))
+        _smooth = 0
+        try:
+            _smooth = int((sp.get('confounder') or {}).get('smooth_ms')
+                          or sp.get('smooth_ms') or 0)
+        except Exception:  # noqa: BLE001
+            _smooth = 0
+        if _want_idle:
+            # ① 等回待机
+            wait_until(ob.group, lambda x: is_idle_group(x, idle_set), timeout=max_wait)
+            # ② 等 tween 走完（smooth_ms 缺省按 800ms 兜底；上限 3.5s）
+            time.sleep(min(3.5, max(0.4, (_smooth or 800) / 1000.0 + 0.3)))
+            after = ob.param(pid)
+            print('    [S1075] observe_after=%r ⇒ **回落后**采样，smooth=%dms，after=%s'
+                  % (_obs_after[:24], _smooth, after))
+        else:
+            _trace = []
+            _t0 = time.time()
+            _best = None
+            while time.time() - _t0 < min(max_wait, 12.0):
+                _v = ob.param(pid)
+                if isinstance(_v, (int, float)):
+                    _trace.append(round(float(_v), 4))
+                    if _best is None or abs(float(_v) - float(baseline)) > \
+                            abs(float(_best) - float(baseline)):
+                        _best = _v
+                _g = ob.group()
+                if (is_idle_group(_g, idle_set) and _best is not None
+                        and abs(float(_best) - float(baseline)) > _tol_early):
+                    break
+                time.sleep(0.4)
+            after = _best
+            print('    [S815] state_set 播放期间轨迹(末10): %s ⇒ 取峰值 %s'
+                  % (_trace[-10:], after))
     else:
         # 真源语义：pin 在**动作播放期间让路**（前端优先级表；真源 `:820-830` 同义），
         # 所以必须在「动作结束 / 回落待机」之后才观测。
@@ -1112,6 +1145,10 @@ def main():
     ap.add_argument('--state-timeout', type=float, default=30.0)
     ap.add_argument('--out', default=OUT_JSON)
     ap.add_argument('--no-negctl', action='store_true')
+    ap.add_argument('--skip', type=int, default=0,
+                    help='跳过过滤后的前 N 条（分段跑/续跑用）')
+    ap.add_argument('--resume', action='store_true',
+                    help='读 <out>.ckpt.json 的 done 自动续跑')
     ap.add_argument('--ckpt-every', type=int, default=50,
                     help='每 N 条落一次 checkpoint（0=关闭）；'
                          '断在中途可用 <out>.ckpt.json 判定跑到第几条')
@@ -1126,11 +1163,14 @@ def main():
         raise SystemExit('规格表不存在：%s（先跑 build_behavior_spec.py）' % a.spec)
     doc = json.load(open(a.spec, encoding='utf-8'))
     specs = doc['specs']
+    _excluded_types, _n_excluded = [], 0
     if getattr(a, 'exclude_types', ''):
         _ex = {x.strip() for x in a.exclude_types.split(',') if x.strip()}
         _before = len(specs)
         specs = [x for x in specs if x.get('type') not in _ex]
         _cut = _before - len(specs)
+        _excluded_types = sorted(_ex)
+        _n_excluded = _cut
         print('[分项报告] **显式排除** %d 条（类型 %s）'
               % (_cut, sorted(_ex)))
         print('  ⚠️ PLAN:283：排除项必须单列，本轮数字是「分项通过率」，不是「全库通过率」')
@@ -1145,6 +1185,22 @@ def main():
             if seen[k] <= a.limit:
                 picked.append(s)
         specs = picked
+
+    # ★ S1074：分段续跑（在 types/limit/exclude 之后，保证顺序稳定可复现）
+    _skip = int(getattr(a, 'skip', 0) or 0)
+    if getattr(a, 'resume', False):
+        try:
+            _ckp = os.path.abspath(a.out) + '.ckpt.json'
+            _d = json.load(open(_ckp, encoding='utf-8'))
+            _skip = max(_skip, int(_d.get('done') or 0))
+            print('[续跑] 读 %s ⇒ done=%d，从第 %d 条继续'
+                  % (os.path.basename(_ckp), int(_d.get('done') or 0), _skip + 1))
+        except Exception:  # noqa: BLE001
+            print('[续跑] 无可用 ckpt，从第 1 条开始')
+    if _skip:
+        _n0 = len(specs)
+        specs = specs[_skip:]
+        print('[分段] 跳过前 %d 条 ⇒ 本轮 %d / %d 条' % (_skip, len(specs), _n0))
 
     # ── 起页面（**必须**走 chrome_tree.launch，见 AGENTS.md 的强杀泄漏规则）──
     import cdp_helper
@@ -1211,6 +1267,21 @@ def main():
         # S571 carry 表：同一 (model,row,param) 的 state_set 连做时沿用上一条 after
         _s571_carry = {}
         print('\n[规格判决]')
+        # ★ S1076（审核 P0-1）：**进循环前先钉一个 done=0 的 ckpt**
+        #   否则死在第 N 条之前（N = --ckpt-every）会留下零产物，
+        #   与「正常完成」不可区分（run1 实测：死在第 33 条、N=40 ⇒ 什么都没留）
+        _CKTMP = os.path.abspath(a.out) + '.ckpt.json'
+        try:
+            with open(_CKTMP, 'w', encoding='utf-8') as _f0:
+                json.dump({'at': time.strftime('%Y-%m-%dT%H:%M:%S'),
+                           'done': _skip, 'of': _skip + len(specs),
+                           'counts': {}, 'rows': [], 'boot': True}, _f0,
+                          ensure_ascii=False)
+            with open(os.path.abspath(a.out) + '.progress', 'w',
+                      encoding='utf-8') as _f1:
+                _f1.write('BOOT %d/%d\n' % (_skip, _skip + len(specs)))
+        except Exception:
+            pass
         for k, s in enumerate(specs, 1):
             fn = RUNNERS.get(s['type'])
             if not fn:
@@ -1305,7 +1376,7 @@ def main():
                     _tmp = _p + ".tmp"
                     with open(_tmp, "w", encoding="utf-8") as _f:
                         json.dump({"at": time.strftime("%Y-%m-%dT%H:%M:%S"),
-                                   "done": len(results), "of": len(specs),
+                                   "done": _skip + len(results), "of": _skip + len(specs),
                                    "counts": _ck, "rows": results},
                                   _f, ensure_ascii=False)
                     os.replace(_tmp, _p)
@@ -1445,8 +1516,15 @@ def main():
             print('   仅列出可判部分：PASS %d / FAIL %d / CONFOUNDED %d / ERROR %d'
                   % (len(passed), len(failed), len(conf), len(errs)))
         else:
-            print('**真通过率 %.1f%%（%d/%d）** —— 分母只含 PASS+FAIL（不含 KNOWN_UNIMPL*）'
-                  % (rate, len(passed), len(judged)))
+            _is_full = (len(results) == _spec_total)
+            print('**%s通过率 %.1f%%（%d/%d）** —— 分母 = PASS+FAIL+CONFOUNDED+ERROR'
+                  '（不含 KNOWN_UNIMPL）'
+                  % ('全库' if _is_full else '分项⚠️',
+                     rate, len(passed), len(judged)))
+            if not _is_full:
+                print('   ⚠️ **这不是全库数字**：本轮 %d / 全库 %d 条；过滤：%s'
+                      % (len(results), _spec_total, _flags or '无'))
+                print('   ⚠️ 引用时必须带这三项，否则读者会当成全库')
         n_ku = len(ku_pass) + len(ku_fail) + len(ku_other)
         if n_ku:
             print('⚠️ 另有 %d 条测的是**未实现功能**（单列，不计入通过率）：' % n_ku)
@@ -1486,9 +1564,13 @@ def main():
             '_doc': ['本文件由 eval_behavior_spec.py 生成：真源规格 → 产品入口 → 观测 → 判决。',
                      'PASS/FAIL 计入通过率；CONFOUNDED/ERROR 单列，不许静默算成通过。'],
             'meta': {
-            'spec_total': _spec_total,
-            'evaluated': len(results),
-            'filters': _flags,'spec_file': a.spec, 'url': a.url, 'model': doc.get('meta', {}).get('model'),
+                     'spec_total': _spec_total,
+                     'evaluated': len(results),
+                     'filters': _flags,
+                     'excluded_types': _excluded_types,
+                     'n_excluded': _n_excluded,
+                     'spec_file': a.spec, 'url': a.url,
+                     'model': doc.get('meta', {}).get('model'),
                      'ran_at': time.strftime('%Y-%m-%dT%H:%M:%S'), 'state_wait': a.state_wait,
                      'fps': round(fps, 1), 'idle_set': idle_set,
                      'elapsed_s': round(time.time() - t0, 1)},
@@ -1506,6 +1588,8 @@ def main():
                                             'spec_total': _spec_total,
                                             'evaluated': len(results),
                                             'filters': _flags,
+            'excluded_types': sorted(_ex) if '_ex' in dir() else [],
+            'n_excluded': _cut if '_cut' in dir() else 0,
                                            'n_total': len(results)},
                         'by_type': by},
             'results': results,

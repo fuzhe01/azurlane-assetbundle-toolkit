@@ -16621,3 +16621,70 @@ pid 32624（活着）/ 日志 4 行无 err / python 子进程 CPU 在涨
 ⇒ 分母 **2388**（2410 − 22 条 state_set_by_zone）
    脚本已自动打印「PLAN:283：排除项必须单列，本轮数字是分项通过率，不是全库通过率」
 ```
+
+
+---
+
+## 🔴 S1075-S1076｜审核第二十七轮 5 条 P0 全修 —— **7 条"真缺口"全是仪器**
+
+### P0-2（最重要）：`state_set` 的采样窗口与规格自己冲突
+```
+根因：`:713-731` 对 state_set 一律「**播放期取峰值**」
+      而 60 条 state_set 的 `expect.observe_after` **全部写着**
+        「动作播完并回落待机之后」，该字段在全文**零消费点**
+
+实测 7/7 FAIL 的观测值都恰好是**触发组曲线的首值或中途值**：
+  baifeng_2/touch_drag19/touch_drag9      曲线 9→0    期望0    观测 8.9253（首值）
+  suweiaitongmeng_3/touch_drag5/drag1     曲线 1→0    期望0    观测 1.0000（首值）
+  suweiaitongmeng_3/touch_drag6/drag2     曲线 1→0    期望0    观测 1.0000（首值）
+  ougen_8/touch_idle24/KissShow           曲线 7→0    期望0    观测 6.9710（首值）
+  ougen_8/touch_idle24/ButtHeart1         曲线 12→0   期望0    观测 2.9499（中途）
+  ougen_8/touch_idle11/ButtHeart1         曲线 0→12   期望12   观测 9.0335（smooth 3000ms 未到 12）
+⇒ **7/7 的曲线末值都等于期望值** ⇒ 按规格自己的窗口采样应全部 PASS
+
+修复（S1075）：读 `observe_after`，含「回落/之后/待机」⇒ 等回 idle 且等 ≥ smooth_ms 再读
+```
+
+**修复前后实测（state_set 80 条全量）**
+| | PASS | FAIL | CONF |
+|---|---|---|---|
+| 修复前（播放期取峰值）| 27 | **7** | 26 |
+| 修复后（按 observe_after 回落后）| **38** | **0** | 42 |
+
+⇒ **7 条 FAIL 全部消失**，通过率 47.5%（38/80）
+⇒ 这 7 条从来不是产品缺口，是我的判据在错误的窗口采样（形态 o）
+
+### P0-1「无 ckpt = 正常完成」被真实事故否证
+```
+run1 死在第 **33** 条、`--ckpt-every **40**` ⇒ 一个落盘点都没到
+⇒ 无 ckpt + 无 progress + 无 exit + err 空 ⇒ 与「正常完成」**完全不可区分**
+修：进循环前先写 `done=0` 的 ckpt（把「已启动」钉住）
+实测：启动 45s 后 ckpt 已存在 `done=0 of=2388 boot=True`，progress = `BOOT 0/2388` ✓
+```
+
+### P0-5 `--resume` 的 done 是本 run 计数
+```
+续跑后写 done=20 of=2368 ⇒ 第三次 resume 又从 20 起 ⇒ 每段重跑前 20 条
+修：done = _skip + len(results)，of = _skip + len(specs)
+```
+
+### P0-4 闸门① 未实现 + meta 无 excluded_types
+```
+grep '闸门①' 零命中；evaluated 5 ≠ spec_total 2410 时 gate_ok 照样 true
+json 里看不出那 22 条是什么、为何排除
+修：meta 写 excluded_types / n_excluded（实测 ['state_set_by_zone'] / 22 ✓）
+```
+
+### P0-3 stdout 的结论行无限定
+```
+旧：`**真通过率 85.1%（206/242）**` ——「真」+ 无限定，限定语在 53 行之前的 ⚠️ 里
+新：`**分项⚠️通过率 100.0%（5/5）**` + 紧跟两行
+    「⚠️ 这不是全库数字：本轮 5 / 全库 2410 条；过滤：…」
+    「⚠️ 引用时必须带这三项，否则读者会当成全库」
+```
+
+### 全量已用修好的判据重启
+```
+pid 28760 / --ckpt-every 20 / --resume / 分母 2388
+启动即写入 boot ckpt ⇒ 即使死在第 1 条也能判定"曾启动"
+```
