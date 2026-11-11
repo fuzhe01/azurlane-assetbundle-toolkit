@@ -1355,6 +1355,20 @@ def main():
         print('[PLAN 修正 2 闸门]')
         # 闸门 ②：五类必须覆盖全集（SKIP 单列，不许静默消失）
         _total_covered = _sum4 + len(skips) + len(nd) + _n_ku
+        # ★ S1062（审核 P0-3）：还要跟**读盘全量** `doc['specs']` 比 ——
+        #    否则 `--limit / --types / --exclude-types` 都能缩 results，
+        #    闸门② 仍印"✓ 覆盖全集"（分母造假防线被任何过滤开关绕过）
+        _spec_total = len(doc['specs'])
+        _flags = []
+        if getattr(a, 'types', ''):
+            _flags.append('--types=%s' % a.types)
+        if getattr(a, 'limit', 0):
+            _flags.append('--limit=%s' % a.limit)
+        if getattr(a, 'exclude_types', ''):
+            _flags.append('--exclude-types=%s' % a.exclude_types)
+        if len(results) != _spec_total:
+            print('  ⚠️ 本轮只评估了 %d / %d 条（过滤生效：%s）⇒ **这不是全库数字**'
+                  % (len(results), _spec_total, _flags or '无'))
         if _total_covered != len(results):
             # S862 失败分支也必须把 nd 列出来
             # （否则看日志会以为"五类数目对不上"，实际是忘了把 nd 加进并集）
@@ -1434,7 +1448,11 @@ def main():
             print('\n不可归因（CONFOUNDED，**不计入通过率**）：')
             for r in conf:
                 print('  %-18s %s' % (r['id'], r['why'][:140]))
+        # ★ S1062（审核 P0-4）：**ERROR 不许当绿**
+        #   `.diag/spec_zone22.json`（22 条全 ERROR）曾得 gate.ok=true / rc=0
+        #   ⇒ 仪器全坏也能过闸门（判据恒绿）
         if errs:
+            gate_ok = False
             print('\n前置条件未建立（ERROR，同样不计入）：')
             for r in errs:
                 print('  %-18s %s' % (r['id'], r['why'][:140]))
@@ -1457,6 +1475,9 @@ def main():
                         # 不许落一个看起来正常的数字
                         'pass_rate': (round(rate, 1) if rate is not None else None),
                         'gate_plan_fix2': {'ok': gate_ok, 'n_skip': len(skips),
+                                            'spec_total': _spec_total,
+                                            'evaluated': len(results),
+                                            'filters': _flags,
                                            'n_total': len(results)},
                         'by_type': by},
             'results': results,

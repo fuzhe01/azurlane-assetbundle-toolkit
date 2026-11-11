@@ -110,13 +110,14 @@ NAMECODE = re.compile(r'\{namecode:(\d+)\}')
 # ★ P0-1：slot 名单**只此一份**，build_expect 与实测**共用**
 #   值 = 页面动作组名（`__l2MotionGroups()` 的键空间），不是 raw 字段名
 EXP_SOURCE = {}      # ★ P0-2：{(skin,slot): 'skin'|'brow'}，由 build_expect 填
+_stat_global = {}    # ★ S1063：build_expect 的 _stat 提出来，供 json.dump 用
 SLOTS = ('main_1', 'main_2', 'main_3', 'main_4', 'main_5', 'main_6',
          'touch_body', 'touch_special', 'touch_head', 'login', 'home',
          'feeling1', 'detail', 'mission', 'mail', 'upgrade',
          'wedding', 'win_mvp', 'lose', 'skill', 'complete')
 
 
-def build_expect(skin_to_id=None, use_voice_names=True):
+def build_expect(skin_to_id=None, use_voice_names=True, use_own_tier=True):
     """返回 {(skin_name, slot_name): expected_text}
 
     `skin_to_id`：全量 id → [皮肤名...]，来自 `extract_cv_voice.load_skin_rows()`
@@ -218,6 +219,8 @@ def build_expect(skin_to_id=None, use_voice_names=True):
     def _own_tier(e):
         """本皮肤档**自己录了音**的槽位（这些不许回退本体行）。"""
         ot = set()
+        if not use_own_tier:
+            return ot          # ★ S1064：阴性对照（门置空）
         if not e.get('idx'):
             return ot
         for l in (e.get('lines') or []):
@@ -252,6 +255,7 @@ def build_expect(skin_to_id=None, use_voice_names=True):
             id2name[str(_sid)] = str(_nms[0])
     out = {}
     _source_map = {}          # ★ P0-2：{(skin,slot): 'skin'|'brow'}
+    _blocked_keys = []        # ★ S1064：被 own_tier 拦掉的 (skin,slot)
     _stat = {'skin_hit': 0, 'brow_fallback': 0, 'own_tier_block': 0, 'both_empty': 0}
     if use_voice_names and _voice:
         # ★ 按**音频清单**走（照 build()），不是按 raw 走
@@ -295,14 +299,17 @@ def build_expect(skin_to_id=None, use_voice_names=True):
                         _src = 'brow'
                 elif n in ot:
                     _stat['own_tier_block'] += 1
+                    _blocked_keys.append((str(skin), n))
                 if t:
                     out[(str(skin), n)] = t
                     _source_map[(str(skin), n)] = _src
         print('期望生成统计：皮肤行命中 %d / 本体回退 %d / own_tier 拦 %d / 两边都无 %d'
               % (_stat['skin_hit'], _stat['brow_fallback'],
                  _stat['own_tier_block'], _stat['both_empty']))
-        global EXP_SOURCE
+        global EXP_SOURCE, _stat_global
         EXP_SOURCE = _source_map
+        _stat_global = dict(_stat)
+        _stat_global['blocked_keys'] = list(_blocked_keys)[:200]
         return out, len(alias), len(nc)
 
     for skin_id, row in raw.items():
@@ -324,6 +331,8 @@ def main():
     ap.add_argument('--start', type=int, default=0,
                     help='跳过候选列表前 N 个（有些模型 __l2Rows() 恒空 ⇒ NO_ROWS）')
     ap.add_argument('--selftest', action='store_true')
+    ap.add_argument('--no-own-tier', dest='no_own_tier', action='store_true',
+                    help='阴性对照：把 own_tier 门置空 ⇒ exp_map 应新增被拦掉的键')
     ap.add_argument('--mutate', action='store_true',
                     help='阴性对照：把期望改一个字，页面实得仍应等原期望 ⇒ 必须 FAIL')
     ap.add_argument('--out', default='')
@@ -346,7 +355,8 @@ def main():
               % (len(skin_to_id_best), len(id2paintings)))
     except Exception as _e:  # noqa: BLE001
         print('⊘ m 表构建失败：%s' % _e)
-    exp_map, n_alias, n_nc = build_expect(id2paintings)
+    exp_map, n_alias, n_nc = build_expect(
+        id2paintings, use_own_tier=not bool(getattr(a, 'no_own_tier', False)))
     print('期望值：%d 条（别名 %d 个 / namecode %d 个）' % (len(exp_map), n_alias, n_nc))
     if not exp_map:
         print('⊘ 期望值为空 ⇒ 分母为 0，判据不可判')
@@ -537,7 +547,18 @@ def main():
     if _skips:
         print('  跳过分类：%s' % _skips)
     print('=' * 92)
-    json.dump({'ran_at': time.strftime('%Y-%m-%dT%H:%M:%S'), 'rows': rows},
+    # ★ S1063（审核 P0-A1）：`_stat` / `cnt` 此前只 print 不落盘 ⇒ 产物无法复核
+    _bsrc = {}
+    for _k, _v in (EXP_SOURCE or {}).items():
+        _bsrc[_v] = _bsrc.get(_v, 0) + 1
+    json.dump({'ran_at': time.strftime('%Y-%m-%dT%H:%M:%S'),
+               'rows': rows,
+               'build_stat': dict(_stat_global or {}),
+               'gate_cnt': dict(cnt or {}),
+               'exp_total': len(exp_map),
+               'exp_by_source': _bsrc,
+               'params': {'limit': a.limit, 'start': a.start,
+                          'mutate': bool(a.mutate)}},
               open(os.path.join(_ROOT, out), 'w', encoding='utf-8'),
               ensure_ascii=False, indent=1)
     print('落盘: %s' % out)

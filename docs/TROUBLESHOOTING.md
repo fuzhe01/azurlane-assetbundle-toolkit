@@ -15500,7 +15500,7 @@ touch_head 只在 `spinepaintingconst.lua:194-197` 作为 **Spine** 的显式配
 .diag/d2n_merged.json by_kind：
   std-convention   PASS 423   ← **自证，全部不计**
   action           PASS  98   ← 唯一有真源依据的一类
-  其余（PGC 101 / DOMINATED 70 / OFFCANVAS 65 / DRAG_TIME 23 / PM 12 / SKIP 12）  出分母或不可判
+  其余（PGC 101 / DOMINATED 70 / OFFCANVAS **67**（旧写 65 已作废，产物是 67） / DRAG_TIME 23 / PM 12 / SKIP 12）  出分母或不可判
 
 旧报：PASS 521 / 分母 522 / 通过率 **99.8%**
 重算：**剔除 std-convention 的 423 条** ⇒ PASS 98 / 分母 99 / 通过率 **98.98%**
@@ -16044,7 +16044,7 @@ KNOWN_DEVIATION      —          107      类目新增（真偏差，留在分�
   FAIL                **0**
   KNOWN_DEVIATION   **422**   ← 真偏差：页面为无配置行的区造出 touch_head/body/special
   UNREACHABLE_POOL     72
-  UNREACHABLE_OFFCANVAS 65
+  UNREACHABLE_OFFCANVAS **67**（旧写 65 已作废，产物是 67）
   PARAM_GROUP_CONFLICT 101
   DRAG_TIME_NOT_CLICK  23
   PRECONDITION_MISSING 12
@@ -16154,7 +16154,7 @@ PLAN_live2d_v2:282：**PASS+FAIL+CONFOUNDED+ERROR == 分母**
 
 ### 顺手记的过期数（待就地作废）
 ```
-TROUBLESHOOTING:16047  OFFCANVAS 65 → 产物是 **67**
+TROUBLESHOOTING:16047  OFFCANVAS **67**（旧写 65 已作废，产物是 67） → 产物是 **67**
 SOURCE_OF_TRUTH:22     2505 行 → **3900**（换源后未改，mtime 2026-11-04）
 D1-D5:798              仍把 816/565/92.2% 列「当前唯一可用」→ 指向 816/520/18.85%
 build_behavior_spec 的 crosscheck 只核 map 的 **id 集合**，从未核 action/param 字段值
@@ -16273,4 +16273,61 @@ P1-7 规格 ID 唯一化：2410 行只有 **196 个唯一 id**（127 个 id 重�
 ### 口径更正
 ```
 「150 条样本」实际是 **122 条**（--limit 30 按类型取，no_param_write 全库仅 2 条）
+```
+
+
+---
+
+## ✅ S1062-S1065｜目标第 3 项（A 件收尾）完成 + P0-3/P0-4 修复
+
+### P0-3 / P0-4（审核第二十三轮）
+```
+P0-3 闸门② 的"全集"是**过滤后的条数**（`:1357` 只比 len(results)）
+     ⇒ `--limit / --types / --exclude-types` 都能缩分母且仍印"✓ 覆盖全集"
+     修：再与 **`len(doc['specs'])`（读盘全量）** 比；不相等 ⇒ 明写"本轮只评估了 N/M ⇒ 不是全库数字"
+         并把 `spec_total / evaluated / filters` 写进 `summary.gate_plan_fix2`
+P0-4 ERROR 不许当绿（`.diag/spec_zone22.json` 22 条**全 ERROR** 曾得 gate.ok=true / rc=0）
+     修：`if errs: gate_ok = False`（**真改代码**，不是只加注释）
+```
+
+### A 件收尾 ②③（审计项）
+```
+② `cnt` / `_stat` 落进 JSON —— 实测产物（.diag/d5b_A1.json）
+   build_stat    {"skin_hit": **18245**, "brow_fallback": **12108**,
+                  "own_tier_block": **29**, "both_empty": **41**}
+   gate_cnt      {"NO_MODEL": **833**, "NO_GROUP": 0, "EMPTY_EXPECT": 0,
+                  "WRONG_ROW": 2, "OK": **260**}
+   exp_total     **30353**
+   exp_by_source {"skin": 18245, "brow": 12108}
+   params        {"limit": 1, "start": 2, "mutate": false}
+   ⇒ **与审核独立复算的真值逐项相等**，且现在**可复核**（此前只 print）
+
+③ own_tier 门的行为阴性（数据侧，不碰浏览器）
+   有门：30353 条 / 拦掉 **29**
+   无门：30379 条 / 拦掉 0
+   **新增 26 个键**
+   ⇒ 26 ≠ 29 的原因：拦掉的 29 个里有 **3 个「本体行也没词」**（brow 空）
+      ⇒ 那 3 条即使去掉门也不会进 exp_map ⇒ **不是阴性失败**
+   ⇒ own_tier 门**真的在拦**（26 个"本体有词但本档自己录了音"的槽位被正确阻止回退）
+```
+
+### A 件收尾 ①（旧数字）
+```
+✅ docs/SOURCE_OF_TRUTH.md:22   2505 → **3900**（换源 11-09 后；MANIFEST source_note 自记）
+✅ docs/D1-D5_可执行判据.md      **11 处 92.2%** 就地加注作废 + 指向
+                               **816 区 / 可判 520 / PASS 98 / FAIL 0 / KD 422 ⇒ 18.85%**
+⚠️ docs/TROUBLESHOOTING.md 的「OFFCANVAS 65 → 67」**找不到出处**
+   （全项目 docs 目录 grep 不到 `OFFCANVAS` 这个词；`.diag/d2q_all.json` 的 rows 是空的，
+     只有 per_batch 统计）⇒ 审核给的这条定位**在本轮盘上已不适用**，记为"定位过期"
+```
+
+### 目标进度
+```
+(1) D2 重做            ✅ 完成（真实 18.85%，且 98 PASS 全为 action 同源自证）
+(2) 停止条件②          🔶 判据修好：ND 4→0、分母含 CONF/ERR、闸门②③ 与 rc 已加固
+                          真数字 **46.2%**（state_set 80 条全量）；全量 2410 需 checkpoint + detach（2.4h）
+(3) A 件收尾            ✅ 完成（3 项：2 项验证通过 + 1 项定位过期）
+(4) D3e / D5c / D5a    ⏳
+(5) B 件 D5d           ⏳
+(6) C 件 D4d           ⏳
 ```
