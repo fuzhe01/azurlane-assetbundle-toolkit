@@ -65,16 +65,64 @@ JS_PV = ("(()=>{try{const c=window.__l2CoreRef();const i=c.getParameterIndex('%s
          "return JSON.stringify({v:c.getParameterValueByIndex(i)});}"
          "catch(e){return JSON.stringify({err:String(e)})}})()")
 # 三重身份证据
+# ⚠️ `c.getParameterCount`（不带括号）是**方法引用**，`JSON.stringify` 会把它丢掉
+#    ⇒ JSON 里没有 nParam 键 ⇒ 判据恒 False（审核第十八轮 P0-A）
 JS_ID = ("(()=>{try{const c=window.__l2CoreRef?window.__l2CoreRef():null;"
          "const r=window.__l2Rows?window.__l2Rows():null;"
          "const sig=(r&&r.length)?String((r[0]||{}).draw||'')+'@'+r.length:'';"
-         "return JSON.stringify({nParam:(c&&c.getParameterCount)||0,"
-         "nRows:(r&&r.length)||0, rowSig:sig, mark:(window.__d4dMark||0)});}"
+         "const np=(c&&typeof c.getParameterCount==='function')?c.getParameterCount():0;"
+         "return JSON.stringify({nParam:np,"
+         "nRows:(r&&r.length)||0, rowSig:sig, mark:(window.__d4dMark||0),"
+         "coreSame:(window.__l2CoreRef&&window.__d4dCoreA)?(window.__l2CoreRef()===window.__d4dCoreA):null});}"
          "catch(e){return JSON.stringify({err:String(e)})}})()")
+# 切走前钉一个 core 指针，切回后断言它**变了**（core 真的重建）
+JS_CORE_PIN = ("(()=>{try{window.__d4dCoreA=window.__l2CoreRef();"
+               "window.__d4dM_ref0=(window.__l2ModelRef?window.__l2ModelRef():null);"
+               "return 'OK'}catch(e){return 'EXC'}})()")
+JS_REF_CHG = ("(()=>{try{const r1=(window.__l2ModelRef?window.__l2ModelRef():null);"
+              "return JSON.stringify({changed:(r1!==window.__d4dM_ref0),"
+              "has0:!!window.__d4dM_ref0, has1:!!r1});}"
+              "catch(e){return JSON.stringify({err:String(e)})}})()")
+JS_SHIP_ID = ("(()=>{try{return (typeof curShip!=='undefined'&&curShip)"
+              "?String(curShip.id||''):'';}catch(e){return ''}})()")
+JS_SHIP = JS_SHIP_ID
+JS_SKIN_CHK = ("(()=>{try{return (typeof curSkin!=='undefined'&&curSkin)"
+               "?String(curSkin.key||''):'';}catch(e){return ''}})()")
+# ★ P0-5 三读数
+JS_PERSIST = ("(()=>{try{return JSON.stringify({""applied:(typeof window.__l2PersistApplied==='function')?window.__l2PersistApplied():null,""pending:(typeof window.__l2PersistPending==='function')?window.__l2PersistPending():null});}""catch(e){return JSON.stringify({err:String(e)})}})()")
+JS_GROUP = ("(()=>{try{const s=window.__l2StateData?window.__l2StateData():null;""return String((s&&s.actionName)||'');}catch(e){return ''}})()")
+JS_LS_KEY = ("(()=>{try{const k=%r;return localStorage.getItem(k);}""catch(e){return null}})()")
+# ⚠️ `COSTUME_DEFAULT_ON = {}`（:1953）⇒ 桶**天然永远空**
+#    ⇒ 只读 keys 的判据等于"从没被行使"；必须先用产品入口造出非空桶
 JS_PINS = ("(()=>{try{const p=window.__l2PinsOf?window.__l2PinsOf():{};"
-           "const ks=Object.keys(p||{});"
-           "return JSON.stringify({n:ks.length,keys:ks.slice(0,8)});}"
+           "const ks=Object.keys(p||{}).sort();"
+           "return JSON.stringify({n:ks.length,keys:ks.slice(0,8),"
+           "digest:ks.map(k=>k+'='+JSON.stringify(p[k])).join('|').slice(0,400)});}"
            "catch(e){return JSON.stringify({err:String(e)})}})()")
+# 用产品入口 `__l2CostumeById(id)` 造桶（内部调 costumeToggle）
+# ★ 造桶时**必须排除被测参数本身**，否则 `__l2CostumeById` 会把它的值覆盖成 max
+#   （实测 COSTUME[aerbien_3] 前 3 项里就有 touch_drag1）
+JS_COSTUME_MAKE = """(()=>{try{
+  const excl=String(%r||'').toLowerCase();
+  const b=window.__l2CostumeBoxes?window.__l2CostumeBoxes():null;
+  let list=null;
+  if(Array.isArray(b)) list=b;
+  else if(b&&Array.isArray(b.items)) list=b.items;
+  else if(b&&b.rows) list=b.rows;
+  if(!list||!list.length) return 'NO_ITEMS';
+  const made=[]; let tried=0;
+  for(const it0 of list){
+    if(tried>=3) break;
+    const id=(it0&&(it0.id||it0.key))||null;
+    if(!id) continue;
+    if(String(id).toLowerCase()===excl) continue;     /* ★ 排除被测参数 */
+    tried++;
+    try{ const r=window.__l2CostumeById(id);
+         if(r&&r.ok) made.push({id:id, ret:r.ret, pin:r.pin}); }catch(e){}
+  }
+  return JSON.stringify({tried:tried, made:made});
+}catch(e){return 'EXC '+e}})()"""
+# 阴性对照：把哨兵写进**当前皮肤**的桶（不是别的皮肤）
 JS_SKINS = ("(()=>{try{const ks=(typeof curShip!=='undefined'&&curShip&&curShip.skins)"
             "?curShip.skins.map(x=>x.key):[];"
             "const cur=(typeof curSkin!=='undefined'&&curSkin)?curSkin.key:null;"
@@ -84,28 +132,8 @@ JS_INJECT = ("(()=>{try{const c=window.__l2CoreRef();const i=c.getParameterIndex
              "if(i<0) return 'NO_PARAM';c.setParameterValueByIndex(i,0.7);"
              "return String(c.getParameterValueByIndex(i));}catch(e){return 'EXC '+e}})()")
 # 阴性对照：pins 桶塞一个别的模型键
-JS_PIN_INJECT = ("(()=>{try{const b=window.__costumePinsByModel;"
-                 "if(!b) return 'NO_MAP';"
-                 "const cur=(typeof curSkin!=='undefined'&&curSkin)?curSkin.key:'?';"
-                 "const other=(typeof curShip!=='undefined'&&curShip&&curShip.skins)"
-                 "?curShip.skins.map(x=>x.key).find(k=>k!==cur):null;"
-                 "if(!other) return 'NO_OTHER';"
-                 "b[other]=b[other]||{};b[other]['__d4d_inject__']=1;"
-                 "return 'OK';}catch(e){return 'EXC '+e}})()")
+# （重复定义已删，保留第一份）
 
-
-# ★ C：同页换**船**（openShip）—— setSkin 只换同船皮肤，参数集相同 ⇒ 测不到跨模型残留
-JS_SHIP_ID = ("(()=>{try{return (typeof curShip!=='undefined'&&curShip)"
-              "?String(curShip.id||''):'';}catch(e){return ''}})()")
-JS_SWITCH_OTHER = """(()=>{try{
-  const g=window.GALLERY; if(!g||!g.ships) return 'NO_SHIPS';
-  if(typeof openShip!=='function') return 'NO_FN';
-  const cur=(typeof curShip!=='undefined'&&curShip)?String(curShip.id||''):'';
-  const other=g.ships.find(s=>String(s.id||'')!==cur&&(s.live2dSkins||[]).length);
-  if(!other) return 'NO_OTHER';
-  openShip(other);
-  return 'OK:'+String(other.id||'');
-}catch(e){return 'EXC '+e}})()"""
 # ⚠️ openShip(s) = `curShip=s; setSkin(defSkin(s))`（:951）
 #    ⇒ **切回后皮肤会变回默认**（原皮肤 key 变了 ⇒ localStorage 键不匹配 ⇒ 读到 0）
 #    ⇒ 必须**再把皮肤切回原值**，否则测的是"另一个皮肤的存档"
@@ -126,6 +154,24 @@ JS_SWITCH_BACK = """(()=>{try{
 JS_SKIN = ("(()=>{try{return (typeof curSkin!=='undefined'&&curSkin)"
            "?String(curSkin.key||''):'';}catch(e){return ''}})()")
 
+
+JS_SWITCH_OTHER = """(()=>{try{
+  const g=window.GALLERY; if(!g||!g.ships) return 'NO_SHIPS';
+  if(typeof openShip!=='function') return 'NO_FN';
+  const cur=(typeof curShip!=='undefined'&&curShip)?String(curShip.id||''):'';
+  const other=g.ships.find(s=>String(s.id||'')!==cur&&(s.live2dSkins||[]).length);
+  if(!other) return 'NO_OTHER';
+  openShip(other);
+  return 'OK:'+String(other.id||'');
+}catch(e){return 'EXC '+e}})()"""
+JS_PIN_INJECT = """(()=>{try{
+  const b=window.__costumePinsByModel;
+  if(!b) return 'NO_MAP';
+  const cur=(typeof curSkin!=='undefined'&&curSkin)?String(curSkin.key||''):'?';
+  b[cur]=b[cur]||{};
+  b[cur]['__d4d_sentinel__']=1;
+  return 'OK:'+cur;
+}catch(e){return 'EXC '+e}})()"""
 
 def jl(raw, d=None):
     try:
@@ -274,7 +320,7 @@ def main():
                         _dirs = [(0, 30)]
                     else:
                         _dirs = [(30, 0), (0, 30)]
-                    at, p1 = None, None
+                    at, p1, _ls_after = None, None, None
                     for _dx, _dy in _dirs:
                         _at = drag(pg, c['area'], _dx, _dy)
                         _v1 = jl(pg.ev(JS_PV % c['param']), {}).get('v')
@@ -284,10 +330,30 @@ def main():
                         time.sleep(0.5)
                         if abs((_v1 or 0) - (p0 or 0)) > TOL:
                             break
+                    # ★ P0-5a：拖完立刻读存档键（键名 = l2d_drag_<id|param>_<sk.key>_<ship.id>_target）
+                    _shipid = str(pg.ev("(()=>{try{const g=window.GALLERY;"
+                                        "const cur=(typeof curShip!=='undefined'&&curShip)?curShip:null;"
+                                        "return cur?String(cur.id||''):''}catch(e){return ''}})()") or '')
+                    _sk_now = str(pg.ev(JS_SKIN_CHK) or '')
+                    _row = {}
+                    for _r in (json.load(open(os.path.join(_ROOT, 'Output', 'gallery_v2',
+                                                           'ship_l2d_map.json'),
+                                              encoding='utf-8')).get(m) or []):
+                        if str(_r.get('draw') or '') == str(c.get('area')):
+                            _row = _r
+                            break
+                    _ls_key = 'l2d_drag_%s_%s_%s_target' % (
+                        str(_row.get('id') or c.get('param')), _sk_now, _shipid)
+                    _ls_after = pg.ev(JS_LS_KEY % _ls_key)
+                    _grp = str(pg.ev(JS_GROUP) or '')
                     id0 = jl(pg.ev(JS_ID), {})
-                    pins0 = jl(pg.ev(JS_PINS), {})
                     # ★ C：同页换**船**（不是换皮肤）
                     _cur_id = str(pg.ev(JS_SHIP_ID) or '')
+                    _cur_skin0 = str(pg.ev(JS_SKIN_CHK) or '')
+                    _made = pg.ev(JS_COSTUME_MAKE % str(c.get('param') or ''))  # ★ 造桶（排除被测参数）
+                    time.sleep(0.4)
+                    pins0 = jl(pg.ev(JS_PINS), {})
+                    pg.ev(JS_CORE_PIN)                  # ★ P0-A 钉 core 指针
                     pg.ev("(()=>{try{window.__d4dMark=Date.now();return 1}catch(e){return 0}})()")
                     mk0 = pg.ev("(()=>{try{return window.__d4dMark||0}catch(e){return 0}})()")
                     r1 = pg.ev(JS_SWITCH_OTHER)
@@ -296,12 +362,25 @@ def main():
                     if a.inject:
                         pg.ev(JS_PIN_INJECT)
                         time.sleep(0.3)
-                    _cur_skin = str(pg.ev(JS_SKIN) or '')
+                    # ⚠️ 必须用**切走前**读到的那个皮肤
+                    #    旧写法在切走**之后**读、得到的是别的皮肤（kubo_2）
+                    _cur_skin = _cur_skin0
                     r2 = pg.ev(JS_SWITCH_BACK % (_cur_id, _cur_skin))
                     time.sleep(3.5)
+                    _back_skin = str(pg.ev(JS_SKIN_CHK) or '')
+                    if _cur_skin and _back_skin and _back_skin != _cur_skin:
+                        rows.append({'model': m, 'kind': kind,
+                                     'skip': 'BACK_SKIN_MISMATCH',
+                                     'case': c, 'from_skin': _cur_skin,
+                                     'back_skin': _back_skin})
+                        print('  %-16s [%-6s] ⊘ 切回皮肤不一致 %r→%r'
+                              % (m, kind, _cur_skin, _back_skin))
+                        continue
                     id1 = jl(pg.ev(JS_ID), {})
                     p2 = jl(pg.ev(JS_PV % c['param']), {}).get('v')
                     pins1 = jl(pg.ev(JS_PINS), {})
+                    _persist = jl(pg.ev(JS_PERSIST), {})
+                    _grp_back = str(pg.ev(JS_GROUP) or '')
                     if a.inject:
                         pg.ev(JS_INJECT % c['param'])
                         time.sleep(0.3)
@@ -312,10 +391,17 @@ def main():
                     ev_mark = (mk0 and mk0 == id1.get('mark'))
                     # ⚠️ 不能用「参数数不同」判 core 换没换 —— 同船兄弟皮肤参数数相同（都是 467）
                     #    改用**行内容**（`__l2Rows()[0].draw`）或参数数一起看
-                    ev_core = (id_mid.get('nParam') not in (None, id0.get('nParam'))
-                               or id_mid.get('rowSig') != id0.get('rowSig'))
-                    ev_rows = (id1.get('nRows') == id0.get('nRows')
-                               and (id0.get('nRows') or 0) > 0)
+                    # ★ P0-2（审核第十九轮）：**合取**，不是 OR
+                    #   `__l2CoreRef=()=>core`（index.html:9500）是**每次 renderLive2D 重新注册的新闭包**
+                    #   ⇒ `coreSame is False` **恒真**（只要重渲染过）⇒ 单独的指针断言恒绿
+                    #   正确判据：切走后行内容变了 AND 切回后行内容回到原样 AND 指针确实换了
+                    _sig0 = id0.get('rowSig') or ''
+                    _sig_mid = id_mid.get('rowSig') or ''
+                    _sig1 = id1.get('rowSig') or ''
+                    ev_core = (_sig_mid != _sig0) and (_sig1 == _sig0) \
+                        and bool(id1.get('coreSame') is False)
+                    # ⚠️ 只比 `nRows` 长度不够（两条船可能行数相同）⇒ 比行内容签名
+                    ev_rows = ((_sig1 == _sig0) and (id0.get('nRows') or 0) > 0)
                     # 判定
                     if p2 is None or p1 is None:
                         v = 'NO_DATA'
@@ -326,23 +412,47 @@ def main():
                     else:
                         sv = c.get('start_value')
                         v = 'PASS' if ((sv is None) or (abs(p2 - sv) <= max(TOL, 0.02))) else 'FAIL'
-                    pin_ok = (pins1.get('keys') or []) == (pins0.get('keys') or [])
-                    if v != 'NO_DATA' and not pin_ok:
+                    # ★ 2/3/5：pins 判据**独立**（只比键全集；值另记）
+                    _pk0 = sorted(pins0.get('keys') or [])
+                    _pk1 = sorted(pins1.get('keys') or [])
+                    _pin_n = pins0.get('n') or 0
+                    if _pin_n < 1:
+                        pins_v = 'SKIP_PINS'          # 桶空 ⇒ 判据没被行使，不进分母
+                    else:
+                        pins_v = 'PASS' if _pk0 == _pk1 else 'FAIL'
+                    # ★ 4：切回后必须真的回到待机，否则本次用例无效
+                    if _grp_back and not (_grp_back == 'idle'
+                                          or _grp_back.startswith('idle')):
+                        v = 'CASE_INVALID'
+                    _evall = ev_mark and ev_core and ev_rows
+                    # ★ P0-6：证据不全 ⇒ EVIDENCE_GAP（不进 PASS/FAIL 分母）
+                    if v in ('PASS', 'FAIL') and not _evall:
+                        v = 'EVIDENCE_GAP'
+                    # ★ 5：pins 腿**只**作用于"参数腿已判出 PASS/FAIL"的用例，不改写 NO_DELTA
+                    if v in ('PASS', 'FAIL') and pins_v == 'FAIL':
                         v = 'FAIL'
-                    print('  %-16s [%-6s] %-12s p0=%.3f 拖后=%.3f 切回=%.3f ⇒ %-5s '
-                          'mark=%s core=%s rows=%s pins=%s→%s'
+                    print('    [三读数] ls=%r grp=%r persist=%s'
+                          % (_ls_after, _grp, _persist))
+                    print('  %-16s [%-6s] %-12s p0=%.3f 拖后=%.3f 切回=%.3f ⇒ %-13s '
+                          'mark=%s core=%s rows=%s pins=%s→%s(%s)'
                           % (m, kind, c['area'], p0, p1, p2, v,
                              'OK' if ev_mark else '✗',
                              'OK' if ev_core else '✗',
                              'OK' if ev_rows else '✗',
-                             pins0.get('n'), pins1.get('n')))
+                             pins0.get('n'), pins1.get('n'), pins_v))
                     rows.append({'model': m, 'kind': kind, 'case': c,
                                  'p0': p0, 'after_drag': p1, 'after_switch': p2,
-                                 'verdict': v, 'at': at,
+                                 'verdict': v, 'param_verdict': v,
+                                 'pins_verdict': pins_v, 'at': at,
                                  'evidence': {'mark': ev_mark, 'core': ev_core,
                                               'rows': ev_rows},
                                  'pins0': pins0, 'pins1': pins1,
-                                 'from_ship': _cur_id, 'from_skin': _cur_skin, 'switch': [r1, r2]})
+                                 'from_ship': _cur_id, 'from_skin': _cur_skin,
+                                 'switch': [r1, r2],
+                                 'diag3': {'ls_key': _ls_key, 'ls_value': _ls_after,
+                                           'group_after_drag': _grp,
+                                           'group_after_back': _grp_back,
+                                           'persist': _persist}})
                     pg.ev(JS_PLAY % 'idle')
                     time.sleep(0.8)
     finally:
@@ -376,7 +486,12 @@ def main():
                'rows': rows}, open(os.path.join(_ROOT, out), 'w', encoding='utf-8'),
               ensure_ascii=False, indent=1)
     print('落盘: %s' % out)
-    return 0 if _d else 3
+    # ★ P1-3：有 FAIL / EVIDENCE_GAP / 可判 0 ⇒ 非 0
+    _nf = sum(1 for r in rows if r.get('verdict') == 'FAIL')
+    _ng = sum(1 for r in rows if r.get('verdict') == 'EVIDENCE_GAP')
+    if not _d:
+        return 3
+    return 0 if (_nf == 0 and _ng == 0) else 4
 
 
 if __name__ == '__main__':

@@ -15794,3 +15794,69 @@ S1032 说「_vEl 恒 null ⇒ 音频元素从未创建」——**很可能是仪
   且 S1032 用 sleep(2.0) 后读 —— `ended` 监听（:1519）也会置 null
 ⇒ 下一步：先读状态 → 强制开 voice → **带手势 + ≤50ms 内读**
 ```
+
+
+---
+
+## 🔶 S1041-S1046(C 件收口)｜**仪器修好了 3 处，但用例本身跑不出来**
+
+### 已修好的（可复核）
+```
+① `ev_core`：原 `nParam:(c&&c.getParameterCount)` 取的是**方法引用**
+   ⇒ `JSON.stringify` 丢函数值属性 ⇒ JSON 无 nParam 键 ⇒ 判据恒 False（审核第十八轮 P0-A）
+   修：加括号 + 改**合取**（切走后 rowSig 变 AND 切回后 rowSig 复原 AND 指针确实换）
+   ⚠️ 不能只用 `coreSame is False`：`__l2CoreRef` 是每次 renderLive2D 重新注册的新闭包 ⇒ 恒真
+② `pins` 判据：`COSTUME_DEFAULT_ON = {}`（:1953）⇒ 桶天然空 ⇒ 原判据从没被行使
+   修：用 `__l2CostumeById(id)` 造非空桶（**排除被测参数本身**，否则会把 0.415 覆盖成 10）
+   + `param_verdict` / `pins_verdict` 分离 + `pins0.n>=1` 才判
+   实测：**pins 4→4 / 3→3 PASS**（判据终于被行使）
+③ `JS_PIN_INJECT` 双定义（后覆盖前 ⇒ 阴性对照恒绿）已删
+④ `NO_DELTA` 不再被 pins 腿升格成 FAIL
+⑤ `_cur_skin` 改在**切走前**读（原在切走后读，传错皮肤 ⇒ `OK_NO_SKIN` 误报）
+```
+
+### 三重证据现在是真的
+```
+mark 6/6 ｜ core 6/6 ｜ rows 6/6
+（core 用行内容签名 + 指针合取，不再是单判据）
+```
+
+### 🔴 但用例本身跑不出来（这是当前真障碍）
+```
+实测（.diag/d4d_v4_pos.json）：memory 可判 1（FAIL 1）｜ revert 可判 0
+跳过：NO_CASE 5
+
+独立探针（.diag/_probe_ls3.py）实读 aerbien_3/TouchDrag1 的行：
+  {kind:'drag', param:'touch_drag1', dragAxis:'y', range:[0,10], offset_y:-40,
+   revert:-1, **ignore_action:true**, start_value:0, id:20607201, range_abs:1}
+  ⇒ 拖前 ls n=0，拖后 ls **n=0**，`__L2_SCREENOF('TouchDrag1')` 返回 **null** ⇒ **没拖成功**
+```
+
+**两条叠加障碍**
+```
+① **取样点不可达**：`__L2_SCREENOF` 对该区常返 null（可见性动态）
+   ⇒ 探针"拖前/拖后"都是空拖 ⇒ `ls=0` 不能证明"存档没写"
+② **`ignore_action: true`**：按下时若正在播非待机动作 ⇒ 被真源门拦住 ⇒ 不建 dragDown
+   ⇒ 拖不动（这与 S1009 的结论一致）
+```
+
+### 按审核的定性表，`memory` FAIL **仍未闭合**
+| ls_value | persist.applied | 定性 |
+|---|---|---|
+| null | — | save 未写 ⇒ 真缺陷 |
+| ≈0.415 | 0 | load 被跳过 ⇒ 真缺陷 |
+| ≈0.415 | >0 且 p2=0 | 读回后被覆盖 ⇒ 真缺陷 |
+| ≈0.415 | >0 且 p2≈0.415 | **无缺陷**，FAIL 是仪器 |
+
+⇒ 我这一轮拿到的 `ls=None` 来自**一次空拖** ⇒ 落在第一行"看似真缺陷"，但**前提不成立**（没拖成功）
+⇒ **不能据此定缺陷**
+
+### B 件：本轮**一次没跑**（审核指出）
+```
+`.diag` 无 d5d/hasEl/gesture 产物；`verify_d5_live2d.py` mtime 仍是 2026-11-07 18:10:46
+审核给的可行判法（不改产品）：
+  用 `__l2VoiceLevel()` 当 hasEl 的等价代理
+  `Runtime.evaluate(userGesture:true)` 触发后 **0/16/32ms 各读一次** `{lv, subOn, subText}`
+  `lv>0` 至少一次 ⇒ `_vEl` 存在且在播 ⇒ D5d 可做
+  ⚠️ D5d 两条定义必须**同一个 evaluate 内**取（`_vEl` 会被 ended/play().catch 清空）
+```
