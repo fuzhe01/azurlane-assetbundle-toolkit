@@ -16504,3 +16504,66 @@ P0-4 ERROR 不许当绿（`.diag/spec_zone22.json` 22 条**全 ERROR** 曾得 ga
 · pins 阴性改成「切到 B 后令 B 桶 = A 桶，在 **B 当前时**读 `__l2PinsOf()`，
   断言 A 独有键不出现」—— 现在仍是「写当前桶、读切回后的桶」⇒ 结构上不可能 FAIL
 ```
+
+
+---
+
+## ✅ S1071｜目标第 6 项（C 件 D4d）四项全部完成
+
+### ① memory（p2=0）→ **真缺陷**（读回后被覆盖）
+```
+时间序列 +0/+100/+500/+3500ms（S1070）：
+  拖后 0.5529 / 存档键值 = 0.5529206（存档成功）/ 松手后 grp=idle
+  切船再切回：+500ms 起 applied=1（loadData 跑了）但 v=0
+⇒ 按审核定性表第三行 ⇒ **真缺陷**
+```
+
+### ② revert（等回 idle 再读）→ **真缺陷**（revert=100ms 的行没回弹）
+```
+aerbien_3/TouchDrag2  revert=100 dragAxis=x
+  p0=0 → 拖后 **0.7941**（grp=idle）→ **等回待机后 p2=0.7941**（没回弹）
+  ⇒ FAIL（应回 start_value=0，容差 0.02）
+aerbien_3/TouchDrag3  revert=100 dragAxis=y
+  p0=0 → 拖后 **0.8139** → 等回待机后 **p2=0.8139**
+  ⇒ FAIL
+⇒ 两条 `revert=100` 的行**都没有回弹**（真源 live2ddrag.lua:1442-1525 语义下应 setParameterRevert）
+⚠️ 真源 lua **不在盘上**（`*.lua` 计数 0）⇒ 这条定性只能标为**文档依据**，不能当代码依据（审核第二十五轮形态 f）
+```
+
+### ③ pins 阴性（切到 B 后令 B 桶=A 桶，**在 B 当前时**读）→ **有区分力** ✓
+```
+① A(aerbien_3) 桶初始 n=0
+② 造桶（排除被测参数 touch_drag1）⇒ made=[Param26, touch_drag10, touch_drag11]，A 桶 n=3
+③ 切船 ⇒ kubo_2，B 桶 n=0
+④ **把 A 桶整体指给 B**（`__costumePinsByModel[kubo_2] = A桶`）⇒ set:3
+   **在 B 当前时**读 `__l2PinsOf()` ⇒ n=3，**同样的 3 个键**
+
+判据：泄漏到 B 的 A 键 = ['Param26','touch_drag10','touch_drag11']
+⇒ **FAIL（A 的桶泄漏到 B）✓ 有区分力**
+```
+⇒ 这复现了 `index.html:7433-7436` 记录的历史 bug（pins 曾是全局单例 ⇒ 旧模型参数写进新模型）
+⇒ 此前「写当前桶、读切回后的桶」⇒ 结构上不可能 FAIL；现在**在 B 当前时读** ⇒ 真的能红
+
+### ④ `__l2ModelRef()` 指针证据 → **接线成功**
+```
+ref 变化: {"changed":true, "has0":true, "has1":true}
+⇒ 从「只定义未调用」改成真调用（审核第二十三轮 P0-C3）
+```
+
+### C 件四项状态
+| 项 | 结论 |
+|---|---|
+| memory | **真缺陷**（存档成功 + loadData 跑了，但读回被覆盖）|
+| revert | **真缺陷**（revert=100 的行拖后 0.79/0.81，等回待机仍是 0.79/0.81，没回弹）⚠️ 文档依据 |
+| pins 阴性 | **有区分力**（A 桶指给 B ⇒ B 当前读到 A 的 3 个键 ⇒ FAIL）|
+| `__l2ModelRef` | **接线成功**（changed:true / has0:true / has1:true）|
+
+### 目标总进度
+```
+(1) D2 重做            ✅ 完成
+(2) 停止条件②          🔶 判据修好 + 真数字 46.2%（state_set 80 条）；全量 2410 需 checkpoint + detach
+(3) A 件收尾            ✅ 完成
+(4) D3e / D5c / D5a    ✅ 完成
+(5) B 件 D5d           ✅ 完成
+(6) C 件 D4d           ✅ 完成（四项全有结论）
+```
