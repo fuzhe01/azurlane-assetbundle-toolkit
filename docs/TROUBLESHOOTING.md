@@ -15408,3 +15408,54 @@ P0-8  `_vEl` 是列 0 的 `let`，可能 eval 直接可读 ⇒ **先探一次再
 · D4d 真正的残留载体是 **pins** 不是 core 参数（`index.html:7433-7436` 记着实锤历史 bug：
   pins 曾是全局单例 ⇒ 切模型后旧模型参数写进新模型）；只读出口 `__l2PinsOf()`（`:6172`）
 ```
+
+
+---
+
+## ✅ S1022｜D5b 期望值生成器（部分完成）+ 三个字段坑
+
+### 做成的部分
+```
+scripts/diag/verify_d5b.py：
+  期望 = 数据管线规则（expand / alias / main 的 | 拆分）**现场从 raw 生成**
+  实得 = **页面 DOM `#mSub` 的 textContent**（不读 __l2LineText，避免自证）
+  阴性对照：改一个字的期望 ≠ 原期望 ⇒ PASS（能检出）
+```
+**实测**
+```
+期望值 22447 条（别名 28 个 / namecode **456** 个）
+含 {namecode} 未展开的条目：**0**   ← 与审核的"4348 处展开、0 未解析"方向一致
+```
+
+### 踩的三个字段坑（都记下来，都是"按名字猜结构"）
+```
+① namecode 表：**权威文件是 `inputs/gamecfg/name_code.json`**（build_skin_words.py:55）
+   格式 `{code: {"name": "..."}}` —— **不是**扁平 `{code: "name"}`
+   第一版按名字猜了 `namecode.json` / `ship_namecode.json` ⇒ 都不存在
+   ⇒ 展开数 0 ⇒ 期望里全是 `{namecode:435}` ⇒ 与 DOM 比会大面积假红
+② slot 名要用**运行时名** `main_1..main_6`（由 alias 映射到 cv 的 key `main1`）
+   第一版直接写 `main1` ⇒ alias 里查不到 ⇒ 期望为空
+③ **`ship_skin_words.json` 的键是数字串皮肤行 id（首键 '100000'），不是皮肤名**
+   `raw.get('adaerbote_2')` ⇒ **None**
+```
+
+### 还差的一步（明确，不是"不知道"）
+```
+「数字 id → 皮肤名」需要 **m 表**，而 `inputs/gamecfg/` 里**没有**这个映射
+它由 `build_skin_words.py:290-291` 的
+  `E.load_skin_rows()` + `E.gallery_keys()`（scripts/extract_cv_voice.py，读游戏配置 ship_skin_template.json）
+现算出来
+⇒ 下一步：在 verify_d5b.py 里 import 这两个函数建 m 表（约 30 分钟）
+```
+
+### 五条判据当前真实状态
+| 判据 | 状态 |
+|---|---|
+| D4e 无 404 | ✅ 补齐（215/215 + 阴性 3/3 FAIL）|
+| **D4d 不残留** | ✅ **重写为三态并实测两个方向**（memory 保持 / revert 回弹）<br>⚠️ 但用的是整页重载不是同页切换（审核 P0-2），且残留载体还应含 pins 桶 |
+| **D5b 文本逐字** | ⚠️ **期望生成器已通**（22447 条 / namecode 0 未展开）<br>差 m 表 join（下一步） |
+| D5d 音字同步 | ⛔ 未做（定义要改成"起播同步 / 播满"两条）|
+| D3c 不跳(参数) | ❌ 已废（真源无此概念）|
+```
+原 28 条里 5 条捏造已标 DEPRECATED；offline 汇总"通过 7 → 6"
+```
