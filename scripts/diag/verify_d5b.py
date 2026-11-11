@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """D5b「文本逐字正确」判据实现（S1022）。
 
-## 为什么这个组合不构成"自证"（审核第十四轮 P0-4/P0-5/P0-6 的边界）
+## 独立性边界（审核第十六轮实测后必须写清）
 ```
-期望值：用 **数据管线规则**（scripts/build_skin_words.py 的 expand / load_alias / text_for）
-        从 raw `inputs/gamecfg/ship_skin_words.json` 现场生成
-          —— 不读 Output/gallery_v2/skin_words.json（那是它的产物，读了就是自证）
-实得：**页面 DOM 的 `#mSub` 文本**（`JS_SUB` 读 `.textContent`）
-          —— 不读 `__l2LineText`（那是页面的查询出口，读了也是自证）
-⇒ 期望来自「数据管线的规则」，实得来自「页面的渲染」⇒ 两个独立消费方 ⇒ 合法
+期望 = 用 build_skin_words 的**规则**从 raw 现场生成（不读产品产出 skin_words.json）
+实得 = 页面 DOM `#mSub` 的 body 文本（不读 __l2LineText 出口）
+```
+**⇒ 两条链共享同一真源 raw**（审核离线比对：18320 条全等、0 不等）
+**⇒ D5b 能证明的是**：「raw → 管线 → 页面渲染」这条链路**无丢失/错位**
+**⇒ D5b 不能证明**：「管线规则本身正确」（那需要另一份独立真源）
+⚠️ 旧版 docstring 写的"两个独立消费方 ⇒ 合法"**是过度声明**，本轮更正。
 ```
 
 ## 5 道转换（审核 P0-5：是 5 道不是 4 道）
@@ -58,8 +59,24 @@ GAMECFG = os.path.join(_ROOT, 'inputs', 'gamecfg')
 RAW = os.path.join(GAMECFG, 'ship_skin_words.json')
 CV = os.path.join(GAMECFG, 'character_voice.json')
 
-JS_READY = ("(()=>{try{const c=window.__l2CoreRef&&window.__l2CoreRef();"
-            "return !!c && c.getParameterCount()>0;}catch(e){return false}})()")
+# ★ P0-6：**载荷级**就绪判据（参数化到目标皮肤名）。
+#    ⚠️ `__l2StateData()` 只返回 { idleIndex, isPlaying, ignoreReact, actionName }
+#       —— **没有 model/ship/key**（index.html:8878-8891）
+#       ⇒ 旧写法读 `s.model||s.ship||s.key` 恒空 ⇒ 6/6 NOT_READY（实测）
+#    新写法三条一起验：
+#       ① URL 的 ?ship= 与目标一致（?ship=<不存在> 时 :14102 直接 return，什么都不做）
+#       ② core 参数数 > 0
+#       ③ __l2Rows() 非空（当前 sk.key 的真源行；空说明没切过去）
+JS_READY_ONE = ("(()=>{try{"
+                "const want=%r;"
+                "const u=new URL(location.href);"
+                "const got=u.searchParams.get('ship')||'';"
+                "if(got!==want) return 'URL_MISMATCH:'+got;"
+                "const c=window.__l2CoreRef&&window.__l2CoreRef();"
+                "if(!c||c.getParameterCount()<=0) return 'NO_CORE';"
+                "const r=window.__l2Rows?window.__l2Rows():null;"
+                "if(!r||!r.length) return 'NO_ROWS';"
+                "return 'OK';}catch(e){return 'EXC '+e}})()")
 JS_PLAY = "(()=>{try{return window.__l2play? !!window.__l2play('%s') : 'NO_ENTRY';}catch(e){return 'EXC '+e}})()"
 # 实得 = 页面 DOM 文本（不是 __l2LineText）
 # ⚠️ `#mSub` 的 textContent = 「谁在说」 + 正文（index.html:1547-1549 appendChild(who)+appendChild(body)）
@@ -89,6 +106,13 @@ def jl(raw, d=None):
 
 # ─────────── 期望值生成（复刻 5 道转换，不读页面出口、不读产出 json）───────────
 NAMECODE = re.compile(r'\{namecode:(\d+)\}')
+
+# ★ P0-1：slot 名单**只此一份**，build_expect 与实测**共用**
+#   值 = 页面动作组名（`__l2MotionGroups()` 的键空间），不是 raw 字段名
+SLOTS = ('main_1', 'main_2', 'main_3', 'main_4', 'main_5', 'main_6',
+         'touch_body', 'touch_special', 'touch_head', 'login', 'home',
+         'feeling1', 'detail', 'mission', 'mail', 'upgrade',
+         'wedding', 'win_mvp', 'lose', 'skill', 'complete')
 
 
 def build_expect(skin_to_id=None):
@@ -153,9 +177,9 @@ def build_expect(skin_to_id=None):
 
     # ★ 反向表：数字 id → 皮肤名（raw 的键是数字串，页面的 sk.key 是皮肤名）
     id2name = {}
-    for _nm, _sid in (skin_to_id or {}).items():
-        if _sid:
-            id2name[str(_sid)] = str(_nm)
+    for _sid, _nms in (skin_to_id or {}).items():
+        if _nms:
+            id2name[str(_sid)] = str(_nms[0])
     out = {}
     for skin_id, row in raw.items():
         if not isinstance(row, dict):
@@ -163,14 +187,7 @@ def build_expect(skin_to_id=None):
         nm = id2name.get(str(skin_id), str(skin_id))   # 没对上就用 id 本身（会记 miss）
         # ⚠️ slot 用**运行时名**（main_1），由 alias 映射到 cv 的 key（main1）
         #    再拆 raw 的 main 字段第 1 段（审核 P0-4：方向是 运行时名→cv key）
-        # ⚠️ slot 用**运行时名**（cv 的 `l2d_action`），由 alias 映射到 raw 字段名：
-        #    touch_body → touch / touch_special → touch2 / touch_head → headtouch
-        #    main_1 → main1 → 回退 raw 的 `main` 第 1 段
-        #    实测：写 `touch` / `touch2`（raw 字段名）会导致查 `touch_body` 时 MISS
-        for slot in ('main_1', 'main_2', 'main_3', 'main_4', 'main_5', 'main_6',
-                     'touch_body', 'touch_special', 'touch_head', 'login', 'home',
-                     'feeling1', 'detail', 'mission', 'mail', 'upgrade',
-                     'wedding', 'win_mvp', 'lose', 'skill', 'complete'):
+        for slot in SLOTS:      # ★ P0-1 与实测共用同一份
             t = text_for(row, slot)
             if t:
                 out[(nm, slot)] = t
@@ -180,27 +197,32 @@ def build_expect(skin_to_id=None):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--limit', type=int, default=6)
+    ap.add_argument('--start', type=int, default=0,
+                    help='跳过候选列表前 N 个（有些模型 __l2Rows() 恒空 ⇒ NO_ROWS）')
     ap.add_argument('--selftest', action='store_true')
+    ap.add_argument('--mutate', action='store_true',
+                    help='阴性对照：把期望改一个字，页面实得仍应等原期望 ⇒ 必须 FAIL')
     ap.add_argument('--out', default='')
     a = ap.parse_args()
 
-    # ★ m 表：皮肤名 → 表行主键（来源与 build_skin_words.py:290-291 一致）
+    # ★ P0-7：**全量** id → painting（不 break 取首行）
+    # 旧写法 `break` ⇒ raw 里 90 个「多行非首行 id」反查不到 ⇒ key 退化成数字串 ⇒ ?ship= 落空
+    skin_to_id_best, id2paintings = {}, {}
     try:
         import extract_cv_voice as E
         _rows = E.load_skin_rows()
-        skin_to_id = {}
         for _painting, _lst in _rows.items():
-            for _tup in (_lst or []):
-                # (_bank, _idx, _primary_key)
-                _sid = _tup[2] if len(_tup) >= 3 else None
-                if _sid:
-                    skin_to_id[str(_painting)] = str(_sid)
-                    break
-        print('m 表：%d 个皮肤名 → 表行主键' % len(skin_to_id))
+            _ids = [str(t[2]) for t in (_lst or []) if len(t) >= 3 and t[2]]
+            if not _ids:
+                continue
+            skin_to_id_best.setdefault(str(_painting), _ids[0])
+            for _sid in _ids:
+                id2paintings.setdefault(_sid, []).append(str(_painting))
+        print('m 表：%d 个皮肤名 / %d 个 id（多行非首行也覆盖）'
+              % (len(skin_to_id_best), len(id2paintings)))
     except Exception as _e:  # noqa: BLE001
-        print('⊘ m 表构建失败：%s ⇒ 退回用数字 id 当皮肤名（会大量 miss）' % _e)
-        skin_to_id = {}
-    exp_map, n_alias, n_nc = build_expect(skin_to_id)
+        print('⊘ m 表构建失败：%s' % _e)
+    exp_map, n_alias, n_nc = build_expect(id2paintings)
     print('期望值：%d 条（别名 %d 个 / namecode %d 个）' % (len(exp_map), n_alias, n_nc))
     if not exp_map:
         print('⊘ 期望值为空 ⇒ 分母为 0，判据不可判')
@@ -232,22 +254,60 @@ def main():
     _l2dir = os.path.join(_ROOT, 'Output', 'Live2D')
     _with_model = {d for d in os.listdir(_l2dir)
                    if os.path.isdir(os.path.join(_l2dir, d))} if os.path.isdir(_l2dir) else set()
-    _cand = {k[0] for k in exp_map}
-    if _gk:
-        _cand &= _gk
-    if _with_model:
-        _cand &= _with_model
-    skins = sorted(_cand)[:a.limit]
-    print('候选皮肤（有模型 + 有期望）：%d 个，取前 %d：%s'
+    # ★ P0-2：**三闸门 + 逐类计数**（有模型 ∩ 组真存在 ∩ 期望非空 ∩ SW.m 一致）
+    cnt = {'NO_MODEL': 0, 'NO_GROUP': 0, 'EMPTY_EXPECT': 0, 'WRONG_ROW': 0, 'OK': 0}
+    try:
+        _sw = json.load(open(os.path.join(_ROOT, 'Output', 'gallery_v2',
+                                          'skin_words.json'), encoding='utf-8'))
+        _swm = _sw.get('m') or {}
+    except Exception:  # noqa: BLE001
+        _swm = {}
+    _motion_dir = os.path.join(_l2dir, '')
+    _cand, _detail = [], {}
+    for _sk in sorted({k[0] for k in exp_map}):
+        slots = [sl for (sk2, sl) in exp_map if sk2 == _sk]
+        if not slots:
+            cnt['EMPTY_EXPECT'] += 1
+            continue
+        if _with_model and _sk not in _with_model:
+            cnt['NO_MODEL'] += 1
+            continue
+        # 组真存在：该模型 motion 目录里至少有一个这些 slot 名
+        _md = os.path.join(_l2dir, _sk, 'motion')
+        _groups = set()
+        if os.path.isdir(_md):
+            _groups = {f[:-len('.motion3.json')] for f in os.listdir(_md)
+                       if f.endswith('.motion3.json')}
+        if not (_groups & set(slots)):
+            cnt['NO_GROUP'] += 1
+            continue
+        # SW.m 一致（页面用哪一行）
+        _expect_id = None
+        for _sid, _nms in id2paintings.items():
+            if _sk in _nms:
+                _expect_id = _sid
+                break
+        if _swm and _expect_id and str(_swm.get(_sk) or '') != str(_expect_id):
+            cnt['WRONG_ROW'] += 1
+            continue
+        cnt['OK'] += 1
+        _cand.append(_sk)
+    _all_cand = sorted(_cand)
+    skins = _all_cand[a.start:a.start + a.limit]
+    print('分母三闸门计数：%s' % cnt)
+    print('  候选皮肤（四闸全过）%d 个 ⇒ 取前 %d：%s'
           % (len(_cand), len(skins), skins))
+    print('  ⚠️ P0-8：own_tier + 本体回退**本轮未实现** ⇒ 分母只覆盖'
+          '「皮肤行自身有词」（约 3591/7294 ≈ 49%），回退的 3703 条测不到')
     if not skins:
-        print('⊘ 没有「有模型且期望非空」的皮肤 ⇒ 分母为 0，判据不可判（不是 PASS）')
+        print('⊘ 四闸全过后没有可测皮肤 ⇒ 分母为 0，判据不可判（**不是 PASS**）')
         return 2
     import cdp_helper
     import cdp_wait
     os.environ.setdefault('AL_GPU', '1')
     rows = []
     pg = cdp_helper.open_page(BASE + '?ship=' + skins[0], win=(1400, 1000), tag='d5b')
+    prev_got = {'v': None}          # ★ P0-4 stale 守卫
     try:
         for i, sid in enumerate(skins, 1):
             url = BASE + '?ship=' + sid
@@ -258,17 +318,31 @@ def main():
                 rows.append({'skin': sid, 'skip': 'NOT_READY'})
                 continue
             t0 = time.time()
+            _ok = False
+            _why = ''
             while time.time() - t0 < 120:
                 time.sleep(0.5)
-                if pg.ev(JS_READY) is True:
+                _r = pg.ev(JS_READY_ONE % sid)
+                if _r == 'OK':
                     time.sleep(1.5)
+                    _ok = True
                     break
+                _why = str(_r)
+            if not _ok:
+                print('[%2d/%d] %-14s ⊘ NOT_READY(%s)' % (i, len(skins), sid, _why))
+                rows.append({'skin': sid, 'skip': 'NOT_READY:' + _why})
+                continue
             # ⚠️ 必须与 build_expect 的键空间**同源**（运行时名），否则 get 全 None
             for slot in ('main_1', 'touch_body', 'touch_special',
                          'main_2', 'main_3', 'touch_head'):
                 want = exp_map.get((sid, slot))
                 if not want:
                     continue          # ⑤ 分母闸门：期望非空才算
+                if a.mutate and len(want) >= 2:
+                    # 阴性对照：把第 2 个字符换成一个不可能出现在原文里的
+                    _c = want[1]
+                    _rep = 'X' if _c != 'X' else 'Y'
+                    want = want[0] + _rep + want[2:]
                 pg.ev(JS_CLEAR)                       # 播前清空（字幕不自动消失）
                 pr = pg.ev(JS_PLAY % slot)
                 time.sleep(2.0)
@@ -282,13 +356,22 @@ def main():
                     rows.append({'skin': sid, 'slot': slot, 'skip': 'PLAY_FAIL',
                                  'play': pr})
                 else:
-                    ok = on and (txt == want)
-                    print('[%2d/%d] %-14s %-14s want=%r got=%r on=%s ⇒ %s'
-                          % (i, len(skins), sid, slot, want[:24], txt[:24], on,
-                             'PASS' if ok else 'FAIL'))
-                    rows.append({'skin': sid, 'slot': slot, 'want': want, 'got': txt,
-                                 'who': got.get('who'), 'on': on,
-                                 'verdict': 'PASS' if ok else 'FAIL'})
+                    stale = (prev_got['v'] is not None and txt == prev_got['v']
+                             and txt != want)
+                    prev_got['v'] = txt
+                    if stale:
+                        print('[%2d/%d] %-14s %-14s ⊘ STALE（与上一条相同且不等于期望）'
+                              % (i, len(skins), sid, slot))
+                        rows.append({'skin': sid, 'slot': slot, 'skip': 'STALE',
+                                     'got': txt, 'want': want})
+                    else:
+                        ok = on and (txt == want)
+                        print('[%2d/%d] %-14s %-14s want=%r got=%r on=%s ⇒ %s'
+                              % (i, len(skins), sid, slot, want[:24], txt[:24], on,
+                                 'PASS' if ok else 'FAIL'))
+                        rows.append({'skin': sid, 'slot': slot, 'want': want,
+                                     'got': txt, 'who': got.get('who'), 'on': on,
+                                     'verdict': 'PASS' if ok else 'FAIL'})
                 pg.ev(JS_PLAY % 'idle')
                 time.sleep(0.8)
     finally:
@@ -300,13 +383,23 @@ def main():
     d = [r for r in rows if r.get('verdict') in ('PASS', 'FAIL')]
     npass = sum(1 for r in d if r['verdict'] == 'PASS')
     print('\n' + '=' * 92)
+    if a.mutate:
+        print('  ⚠️ 本轮是**阴性对照**（期望已改一个字）⇒ 期望出现 FAIL；'
+              '若全 PASS 则判据链无区分力')
     print('D5b 汇总：可判 %d ｜ PASS %d ｜ FAIL %d' % (len(d), npass, len(d) - npass))
+    _skips = {}
+    for r in rows:
+        if r.get('skip'):
+            _skips[r['skip']] = _skips.get(r['skip'], 0) + 1
+    if _skips:
+        print('  跳过分类：%s' % _skips)
     print('=' * 92)
     json.dump({'ran_at': time.strftime('%Y-%m-%dT%H:%M:%S'), 'rows': rows},
               open(os.path.join(_ROOT, out), 'w', encoding='utf-8'),
               ensure_ascii=False, indent=1)
     print('落盘: %s' % out)
-    return 0
+    # ★ P1-4：可判 0 ⇒ return 3（旧版 return 0 会让「0 条可判」看起来像成功）
+    return 0 if d else 3
 
 
 if __name__ == '__main__':

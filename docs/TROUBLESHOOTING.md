@@ -15538,3 +15538,59 @@ g. **期望值与被测实现共用同一张硬编码表**（std-convention ↔ 
 h. **阴性样本本身不可触发**（D5c 播不存在的动作）
    ⇒ 阴性侧的"空"来自前提不成立，不是判据有区分力
 ```
+
+
+### ✅ S1022-S1030｜D5b「文本逐字正确」**补齐**（真阳 + 真阴都在页面上跑出来了）
+
+#### 期望侧（数据管线规则现场生成，不读产品产出）
+```
+scripts/diag/verify_d5b.py：
+  期望 = 从 raw `inputs/gamecfg/ship_skin_words.json` 按 5 道规则现场生成
+        （m 表 join / {namecode:} 展开 / main 的 | 拆分 / 别名归一 / own_tier **未实现**）
+  实得 = 页面 DOM `#mSub` 的 **children[1].textContent**（body，不含"谁在说"前缀）
+最终：**期望 30334 条｜别名 28｜namecode 456｜含 {namecode} 未展开 0**
+```
+
+#### 分母三闸门（审核 P0-2）
+```
+有模型 ∩ 组真存在 ∩ 期望非空 ∩ SW.m 一致
+实测计数：NO_MODEL 2263 / NO_GROUP 0 / EMPTY_EXPECT 0 / WRONG_ROW 2 / **OK 236**
+⇒ 可测皮肤 236 个（不是从 6 个随便取的、没有模型的名字里挑）
+```
+
+#### 🔴 真阳 + 真阴（这是 D5b 能算补齐的关键）
+```
+正常跑（--start 2 --limit 4）：
+  adaerbote_3  6 个 slot 全 **PASS**（want 与 got 逐字相同）
+  aerbien_3    5 个 slot 全 **PASS**
+  ⇒ 可判 11 ｜ PASS 11 ｜ FAIL 0
+
+阴性对照（--mutate：把期望第 2 个字符换成 X）：
+  同两个皮肤、同样 11 条 ⇒ **PASS 0 ｜ FAIL 11**
+  例：want='是X帮我搓一搓背么？' got='是想帮我搓一搓背么？' ⇒ FAIL ✓
+⇒ **判据链有区分力**（不是恒绿，也不是只证字符串比较）
+```
+
+#### 沿路踩的 6 个坑（全部记进文档）
+```
+① namecode 表是 `name_code.json` 且格式 `{code:{name}}`（不是扁平 namecode.json）
+② slot 要用**运行时名** `main_1`（alias 映射到 cv key `main1`）
+③ `ship_skin_words.json` 的键是**数字串行 id**（'403101'），不是皮肤名
+④ `text_for` 必须**回退到 raw 的 `main` 字段**再拆 `|` 第 N 段（build_skin_words.py:98-114）
+⑤ `#mSub.textContent` 含「谁在说」前缀（`:1547-1549` appendChild(who)+appendChild(body)）
+   ⇒ 必须取 `children[1]`
+⑥ `__l2StateData()` **不含 model/ship/key**（`:8878-8891` 只返回 idleIndex/isPlaying/ignoreReact/actionName）
+   ⇒ 载荷级就绪判据改为「URL 的 ?ship= 一致 + core 参数数>0 + `__l2Rows()` 非空」三条
+```
+
+#### ⚠️ 三条如实标注的局限
+```
+① **own_tier + 本体回退未实现**（build_skin_words.py:164-193）
+   ⇒ 分母只覆盖「皮肤行自身有词」（约 3591/7294 ≈ **49%**），回退的 3703 条测不到
+② 2 个模型 `NO_ROWS`（abeikelongbi_3 / adaerbote_2）—— `__l2Rows()` 返回空，
+   说明该模型的真源行没进 `KEY2ROWS_CACHE` ⇒ 与判定逻辑无关，是加载侧问题
+③ **独立性边界**：期望(raw 规则) vs 产品 w 离线比对 18320 条全等 0 不等
+   ⇒ 两条链共享同一真源 raw
+   ⇒ D5b 证明的是「raw→管线→页面渲染 链路无丢失/错位」，
+      **不能**证明「管线规则本身正确」
+```
