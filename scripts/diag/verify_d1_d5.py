@@ -333,10 +333,24 @@ def browser_d1(pg, model):
     else:
         rec('D1b 参数数量', 'M', False, 'moc3_params.json 缺失')
 
-    # 1c drawable 数（只有 84 模型有 param_drawables，但 getDrawableCount 可以直接读）
-    rec('D1c drawable 数', 'M', None,
-        'runtime=%s（moc3 声明数需从二进制读，本脚本未实现）' % d.get('nDraw'),
-        '限制：无 drawable 声明基线 ⇒ 只能记录，不能判')
+    # 1c drawable 数 —— ★ S1048：基线**可得**（旧注释说"moc3 是 v2"是错的，实测 v5）
+    #    `scripts/diag/export_moc3_drawables.py` 用 py-moc3 的 `counts[4]`（ART_MESHES）
+    #    导出 264 模型 0 失败 ⇒ 期望 = moc3 声明数，实测 = 运行时 getDrawableCount
+    _md = G('moc3_drawables.json')
+    if os.path.isfile(_md):
+        try:
+            _mdd = json.load(open(_md, encoding='utf-8')).get('by_model') or {}
+        except Exception:  # noqa: BLE001
+            _mdd = {}
+        _exp_d = (_mdd.get(model) or {}).get('drawables')
+        _got_d = d.get('nDraw')
+        rec('D1c drawable 数', 'M',
+            (_exp_d == _got_d) if _exp_d else None,
+            'runtime=%s / moc3声明=%s' % (_got_d, _exp_d),
+            '' if _exp_d else '该模型不在 moc3_drawables')
+    else:
+        rec('D1c drawable 数', 'M', False, 'moc3_drawables.json 缺失'
+            '（跑 scripts/diag/export_moc3_drawables.py 生成）')
 
     # 1d 不黑：截图亮度（用 CDP captureScreenshot + 本地分析）
     try:

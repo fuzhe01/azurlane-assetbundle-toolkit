@@ -15860,3 +15860,37 @@ mark 6/6 ｜ core 6/6 ｜ rows 6/6
   `lv>0` 至少一次 ⇒ `_vEl` 存在且在播 ⇒ D5d 可做
   ⚠️ D5d 两条定义必须**同一个 evaluate 内**取（`_vEl` 会被 ended/play().catch 清空）
 ```
+
+
+---
+
+## 📊 S1047-S1049｜D1c 从「不可判」改成**真判**；A 件的旧文案/旧数字已清
+
+### D1c（审核第十五轮 ❌8 的处置）
+```
+旧：`verify_d1_d5.py:337` rec('D1c drawable 数', 'M', None,
+                            '…moc3 是 v2、offset 表不在 0x08')  ⇒ **理由被证伪**
+实证：ougen_8.moc3 头 `4d4f4333 05000000` ⇒ **version=5**
+     py-moc3 `counts[4]` = ART_MESHES = **842**（summary 也逐行给出）
+     `Moc3.from_file()` 直接可读，`CountIdx.ART_MESHES=4 / PARAMETERS=5`
+修：`scripts/diag/export_moc3_drawables.py` 导出 264 模型（**0 失败**）⇒
+    `Output/gallery_v2/moc3_drawables.json`
+    `verify_d1_d5.py` 的 D1c 改用它当基线，与运行时 `getDrawableCount()` 比
+```
+
+### A 件旧口径已清（审核 P0-A1）
+```
+`verify_d5b.py:424-425` 的「own_tier+本体回退**本轮未实现** / 3591/7294≈49%」
+⇒ 与实现直接矛盾（patch 想删但静默没匹配到）⇒ **已替换**为三个正确口径：
+    · 1136 全量：期望 30353（皮肤行 18245 / 回退 12108 / own_tier 29 / 都无 41）
+    · 264 可测模型全 names：7294/8209 = **88.8%**
+    · 实际测的 motion slot：3384/3392 = **99.8%**
+复核：文件里已无「49%」「本轮未实现」，含「88.8%」
+```
+
+### 审核第十七轮终稿的判定（三件各自）
+| 件 | 数据侧 | 整件 | 缺口 |
+|---|---|---|---|
+| **A（D5b own_tier+回退）** | ✅ 30353 与参考**逐字相等** | ⚠️ 不算 | 旧数字（2263/236、22453/9880…）仍散在文档；`cnt/_stat` 只 print 不入库；own_tier 缺阴性 |
+| **B（D5d）** | — | ❌ 不算 | **0 行实现**；`_vEl` 需 `userGesture`+同栈采样才能排除仪器嫌疑 |
+| **C（D4d）** | — | ❌ 不算 | `p2=0` 未定性（需时间序列 +0/+100/+500/+3500ms）；revert 无有效用例（被 `main_1` 污染）；pins 阴性形状不对且从未跑；`__l2ModelRef` 指针证据**只定义未调用** |
