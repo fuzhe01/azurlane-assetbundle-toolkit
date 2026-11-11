@@ -115,10 +115,12 @@ SLOTS = ('main_1', 'main_2', 'main_3', 'main_4', 'main_5', 'main_6',
          'wedding', 'win_mvp', 'lose', 'skill', 'complete')
 
 
-def build_expect(skin_to_id=None):
+def build_expect(skin_to_id=None, use_voice_names=True):
     """返回 {(skin_name, slot_name): expected_text}
 
-    `skin_to_id`：m 表（皮肤名 → 数字串表行主键），来自 `extract_cv_voice.load_skin_rows()`
+    `skin_to_id`：全量 id → [皮肤名...]，来自 `extract_cv_voice.load_skin_rows()`
+    `use_voice_names`：True ⇒ 分母用 `skin_voice.json` 里**真录了音**的槽位（照 build 的 names）
+                       False ⇒ 退回"21 个 SLOTS 全试"（旧行为，会虚增分母）
     """
     raw = json.load(open(RAW, encoding='utf-8'))
     cv = json.load(open(CV, encoding='utf-8'))
@@ -175,12 +177,106 @@ def build_expect(skin_to_id=None):
                         out = parts[idx]
         return expand(out)
 
+    # ★ A：加载音频清单（决定「哪些槽位真录了音」）+ 本体行回退所需工具
+    _voice, _E, _rows_by_painting = {}, None, None
+    if use_voice_names:
+        try:
+            import extract_cv_voice as _E2
+            _E = _E2
+            _voice = json.load(open(os.path.join(_ROOT, 'Output', 'gallery_v2',
+                                                 'skin_voice.json'), encoding='utf-8'))
+            _rows_by_painting = _E.load_skin_rows()
+            print('音频清单：%d 个皮肤（决定分母 = 真录了音的槽位）' % len(_voice))
+        except Exception as _e:  # noqa: BLE001
+            print('⊘ 音频清单加载失败：%s ⇒ 退回 21 个 SLOTS 全试' % _e)
+            _voice = {}
+
+    def _names_of(e):
+        cats = {l.get('cat') for l in (e.get('lines') or []) if l.get('cat')}
+        return cats | set(e.get('l2d') or {}) | set(e.get('tap') or {})
+
+    def _cue_tier(path):
+        try:
+            return _E.split_cue(os.path.splitext(os.path.basename(path))[0])[1]
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _own_tier(e):
+        """本皮肤档**自己录了音**的槽位（这些不许回退本体行）。"""
+        ot = set()
+        if not e.get('idx'):
+            return ot
+        for l in (e.get('lines') or []):
+            if not l.get('ev') and _cue_tier(l.get('f') or '') == e['idx']:
+                ot.add(l.get('cat'))
+        for g, ps in (e.get('l2d') or {}).items():
+            if any(_cue_tier(p) == e['idx'] for p in (ps or [])):
+                ot.add(g)
+        ot |= {g for g, p in (e.get('tap') or {}).items() if _cue_tier(p) == e['idx']}
+        return {x for x in ot if x}
+
+    def _brow_of(skin, e):
+        """本体行（黑化版不回退）。"""
+        if not _E:
+            return None
+        try:
+            if _E.HEI_SUF.search(_E.art_chain(str(skin).lower())[-1]):
+                return None
+            base = _E.row_id_for(_E.ship_stem(str(skin).lower()),
+                                 _rows_by_painting, e.get('cv'))
+            sid = (_voice.get(skin) or {}).get('_sid')
+            if base is not None and str(base) != str(sid):
+                return raw.get(str(base))
+        except Exception:  # noqa: BLE001
+            return None
+        return None
+
     # ★ 反向表：数字 id → 皮肤名（raw 的键是数字串，页面的 sk.key 是皮肤名）
     id2name = {}
     for _sid, _nms in (skin_to_id or {}).items():
         if _nms:
             id2name[str(_sid)] = str(_nms[0])
     out = {}
+    _stat = {'skin_hit': 0, 'brow_fallback': 0, 'own_tier_block': 0, 'both_empty': 0}
+    if use_voice_names and _voice:
+        # ★ 按**音频清单**走（照 build()），不是按 raw 走
+        for skin, e in _voice.items():
+            if not isinstance(e, dict):
+                continue
+            # 该皮肤的行 id
+            sid = None
+            for _i, _nms in (skin_to_id or {}).items():
+                if skin in _nms:
+                    sid = str(_i)
+                    break
+            row = raw.get(sid) if sid else None
+            try:
+                e['_sid'] = sid
+            except Exception:  # noqa: BLE001
+                pass
+            brow = _brow_of(skin, e)
+            if not row and not brow:
+                _stat['both_empty'] += 1
+                continue
+            names = _names_of(e) if _names_of(e) else set(SLOTS)
+            ot = _own_tier(e)
+            for n in names:
+                t = text_for(row, n) if row else ''
+                if t:
+                    _stat['skin_hit'] += 1
+                elif brow and n not in ot:
+                    t = text_for(brow, n)
+                    if t:
+                        _stat['brow_fallback'] += 1
+                elif n in ot:
+                    _stat['own_tier_block'] += 1
+                if t:
+                    out[(str(skin), n)] = t
+        print('期望生成统计：皮肤行命中 %d / 本体回退 %d / own_tier 拦 %d / 两边都无 %d'
+              % (_stat['skin_hit'], _stat['brow_fallback'],
+                 _stat['own_tier_block'], _stat['both_empty']))
+        return out, len(alias), len(nc)
+
     for skin_id, row in raw.items():
         if not isinstance(row, dict):
             continue

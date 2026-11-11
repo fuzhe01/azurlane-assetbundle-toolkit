@@ -15594,3 +15594,57 @@ scripts/diag/verify_d5b.py：
    ⇒ D5b 证明的是「raw→管线→页面渲染 链路无丢失/错位」，
       **不能**证明「管线规则本身正确」
 ```
+
+
+### ✅ S1031(A)｜D5b 的 own_tier + 本体回退**已实现**，分母从"皮肤行自身"扩到"含本体回退"
+
+#### 照 `build_skin_words.py:136-191` 逐行实现
+```
+分母改成**音频清单里真录了音的槽位**（`skin_voice.json` 的 lines/l2d/tap 的 cat），
+不再是"21 个 SLOTS 全试"（那会虚增分母、把没录的槽位算成 EMPTY）
+
+own_tier（本皮肤档自己录了音的槽位，不许回退本体行）：
+  lines: not l.ev and cue_tier(l.f) == e.idx  → add l.cat
+  l2d  : any(cue_tier(p) == e.idx)            → add g
+  tap  : cue_tier(p) == e.idx                 → add g
+brow（本体行）：黑化版（HEI_SUF）不回退；
+  base = row_id_for(ship_stem(skin), rows_by_painting, e.cv)，base != sid 才有 brow
+回退条件：`if not t and brow and n not in own_tier` ⇒ text_for(brow, n)
+```
+#### 期望生成统计（1136 皮肤全量）
+```
+皮肤行命中 **9880** / 本体回退 **12573** / own_tier 拦 **5358** / 两边都无 41
+期望 **22453 条** / 覆盖皮肤 **1093**
+⇒ **本体回退的 12573 条是此前一条都测不到的**
+（审核给的 3703 是 264 可测模型口径；这里是 1136 皮肤全量口径，两个数不能混）
+```
+#### 实测（A 落地后）
+```
+--start 2 --limit 3：可判 11 ｜ PASS 11 ｜ FAIL 0
+adaerbote_3 6 个槽位 / aerbien_3 5 个槽位 全 PASS（want 与 got 逐字相同）
+NOT_READY:NO_ROWS 1（adaerbote_2）
+```
+
+#### 依赖声明（已写进 docstring）
+```
+`skin_voice.json` 在 Output/gallery_v2/ ⇒ 是**资产提取产物**（音频清单，不含文本）
+⇒ 它决定"哪些槽位有语音"（分母），不参与"期望文本"生成
+⇒ 若音频清单提取错了，分母就错 —— 这是本判据的前置依赖
+```
+
+---
+
+### 🔴 S1032(B 探针)｜D5d 的 `_vEl` **恒 null** ⇒ 当前不可测，需先查音频链路
+```
+裸引用探针（会抛，不是 typeof）：
+  静态     {"reach":true,"tag":null,"src":"","dur":null,"paused":null,"ct":null}
+  touch_body   play=True  ⇒ 同上（_vEl 仍 null）
+  touch_special play=True ⇒ 同上
+  main_1       play=True  ⇒ 同上
+  OPT/出口：{hasOPT:false, voice:null, hasLevel:true}
+⇒ `_vEl` **能读**（reach:true，无需改产品），但三个槽位播完它**始终是 null**
+⇒ 说明音频元素从未被创建（不是"读完就清"，是"压根没建"）
+⇒ D5d 的两条新定义（起播同步 / 播满）**都需要 _vEl 有实例**
+⇒ 下一步必须先查：该槽位有没有音频文件 / `OPT.voice` 的真实开关值 / `playVoicePath` 的创建条件
+⚠️ 这一条**不是判据错，是前置链路未打通**；不许写成"不可测 ⇒ 跳过"
+```
