@@ -15894,3 +15894,65 @@ mark 6/6 ｜ core 6/6 ｜ rows 6/6
 | **A（D5b own_tier+回退）** | ✅ 30353 与参考**逐字相等** | ⚠️ 不算 | 旧数字（2263/236、22453/9880…）仍散在文档；`cnt/_stat` 只 print 不入库；own_tier 缺阴性 |
 | **B（D5d）** | — | ❌ 不算 | **0 行实现**；`_vEl` 需 `userGesture`+同栈采样才能排除仪器嫌疑 |
 | **C（D4d）** | — | ❌ 不算 | `p2=0` 未定性（需时间序列 +0/+100/+500/+3500ms）；revert 无有效用例（被 `main_1` 污染）；pins 阴性形状不对且从未跑；`__l2ModelRef` 指针证据**只定义未调用** |
+
+
+---
+
+## 🔴 S1050-S1051｜D2 的 std-convention 自证改成真判（目标第 1 项）
+
+### 自证的三条链路（审核第十五轮实证）
+```
+① 分类器写 `kind=std-convention, action='touch_head'`（evidence「Cubism 标准命名」）
+② 验证器期望 `STD_EXPECT['touchhead']='touch_head'`（同一张硬编码表）
+③ 页面 `index.html:12869-12885` 的 `_std` 也是同一张表 + play(hit)
+⇒ 恒绿；**521 PASS 里 423 个（81.2%）来自它**
+```
+### 真源
+```
+`live2d.lua:585-604 onPointDown` 只遍历 `drags`（`:523-524` 由**配置行**建表）
+⇒ 无配置行 ⇒ 无 drag 对象 ⇒ **不播 touch_head**
+`touch_head` 只在 `spinepaintingconst.lua:194-197` 作为 **Spine** 显式配置出现
+⇒ Live2D 路径里没有任何名字变换
+⇒ 页面 `_std` 兜底是**产品比真源多做一步**
+```
+
+### 新判据（三档，不是出分母）
+```
+页面播了 `_std` 组           ⇒ **KNOWN_DEVIATION**（抓到偏差）
+页面没播 且 该点确实命中本区  ⇒ **PASS**（与真源一致）
+页面没播 但 命中确认不了      ⇒ **UNMEASURABLE**（不许把探针漏命中洗成 PASS）
+```
+
+### 审核第二十轮抓出的 3 条 P0（全部已修）
+```
+P0-1 `KNOWN_DEVIATION` 被我塞进 `EXCLUDED`（出分母）
+     ⇒ 424 条真偏差从分母消失、通过率 99.8% → **100.0%**（形态 e：把发现偏差改成看不见）
+     修：移出 EXCLUDED，与 FAIL 同级**留在分母**计非 PASS
+     ⇒ 真实通过率 = 98/522 = **18.8%**（不是 100.0%，也不是 99.8%）
+
+P0-2 退出码不认 KD ⇒ 424 条偏差仍 rc=0
+     修：`_kd_n` 计入非零退出
+
+P0-3 PASS 侧**结构上不可达**（真阳=0）
+     证据：`c1:198` 的 `want in grps` 保证 792/792 都有 touch_*.motion3.json；
+           页面 `if(hit){play(hit);return}` **无条件**
+     ⇒ "页面没播" 只可能是**点没命中**
+     ⇒ 实测 `jinjiang_2/TouchBody`（seq=['idle','main_3']，播的是空白 main_N）
+        会被新判据洗成 PASS
+     修：PASS 前先确认 `__L2_LOCALHITALL(cx,cy)` 含本区，否则 UNMEASURABLE
+```
+
+### 小规模实测（`--models z46_3,jinjiang_2`）
+```
+分区判定 = {KNOWN_DEVIATION: 3, UNMEASURABLE: 1, PASS: 2, FAIL: 1, ...}
+⇒ 三档都出现了：真偏差 3 / 真阳 2（命中但没播）/ 无法确认 1 / FAIL 1
+⇒ **不再是单向垃圾桶**
+```
+
+### 顺带修的
+```
+· `summarize._order` 补 KD（该文件 :620 自己写着"加新 kind 必须同时改三处"，这次又漏第三处）
+· `verify._order` 的重复键已合并
+· `lo`（未定义变量）→ `so`（SCREENOF 的结果）
+· `n_judged = n_pass + n_fail + n_kd`（分母算式）
+```

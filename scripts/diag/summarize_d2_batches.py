@@ -146,6 +146,8 @@ def main():
     n_notj = sum(total[x] for x in NOT_JUDGED)
     n_pass = total.get('PASS', 0) + total.get('GATE_PASS', 0) + total.get('GATE_CTRL_PASS', 0)
     n_fail = total.get('FAIL', 0)
+    # ★ S1051：真偏差（KNOWN_DEVIATION）与 FAIL 同级计非 PASS
+    n_kd = cnts.get('KNOWN_DEVIATION', 0)
     n_pool = total.get('UNREACHABLE_POOL', 0)
     # ═══ 🔴🔴 2026-11-10 S988（审核 P1-2）：这两个等式必须**真的被断言** ═══
     # ## 缺陷
@@ -157,10 +159,10 @@ def main():
     # ```
     # 修：① Σ(total) 必须 == n_area  ② denom 必须 == n_judged（且参与 bad）
     denom = n_area - n_excl - n_notj - n_pool
-    n_judged = n_pass + n_fail
+    n_judged = n_pass + n_fail + n_kd
     _sum_total = sum(total.values())
     # 桶归属完备：出分母 + 不进分母 + POOL + PASS + FAIL == 区数
-    _covered = n_excl + n_notj + n_pool + n_pass + n_fail
+    _covered = n_excl + n_notj + n_pool + n_pass + n_fail + n_kd
     _unattributed = _sum_total - _covered
 
     print('=' * 96)
@@ -189,7 +191,8 @@ def main():
     print('\n  Σ = %d ｜ 出分母 %d ｜ 不进分母(仪器/不可观测) %d ｜ 产品桶 POOL %d'
           % (n_area, n_excl, n_notj, n_pool))
     print('\n【通过率（分母 = 可判区中除 POOL/出分母/仪器之外）】')
-    print('  可判分母 = %d ；PASS %d ；FAIL %d' % (n_judged, n_pass, n_fail))
+    print('  可判分母 = %d ；PASS %d ；FAIL %d ；KNOWN_DEVIATION %d'
+      % (n_judged, n_pass, n_fail, n_kd))
     if n_judged:
         print('  ⇒ 通过率 = %.1f%%' % (100.0 * n_pass / n_judged))
     else:
@@ -233,7 +236,7 @@ def main():
                'conflicts': [[list(k), v] for k, v in conflicts[:20]],
                'area_total': n_area, 'area_verdict': dict(total),
                'excluded': n_excl, 'not_judged': n_notj, 'pool': n_pool,
-               'judged_denom': n_judged, 'pass': n_pass, 'fail': n_fail,
+               'judged_denom': n_judged, 'pass': n_pass, 'fail': n_fail, 'kd': n_kd,
                'pass_rate': (100.0 * n_pass / n_judged) if n_judged else None,
                'order': dict(order_cnt),
                'order_pass_rate': (100.0 * _gp / (_gp + _gf)) if (_gp + _gf) else None,

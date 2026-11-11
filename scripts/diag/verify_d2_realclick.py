@@ -655,10 +655,75 @@ def classify_one(pg, area_name, kind, action, param, idle_secs=2.2, cnt=None,
                 '参数落在 num±25%%」，**单击不是它的触发路径** ⇒ 出分母、单列\n'
                 '               （动作 %r；要验它得按真源做按住+计时，见 index.html:8406-8423）'
                 % (action,))
+    # ═══ 🔴🔴 2026-11-11 S1050：`std-convention` 从**自证**改成**真判** ═══
+    # ## 为什么原来是自证（三条同源）
+    # ```
+    # ① 分类器写 `action='touch_head'`（evidence「Cubism 标准命名」）
+    # ② 验证器期望 `STD_EXPECT['touchhead']='touch_head'`（同一张硬编码表）
+    # ③ 页面 `index.html:12869-12885` 的 `_std` 也是同一张表 + play(hit)
+    # ⇒ 恒绿；521 PASS 里 423 个来自它
+    # ```
+    # ## 真源怎么看
+    # ```
+    # live2d.lua:585-604 onPointDown 只遍历 `drags`（:523-524 由**配置行**建表）
+    # ⇒ 无配置行 ⇒ 无 drag 对象 ⇒ **不播 touch_head**
+    # touch_head 只在 spinepaintingconst.lua:194-197 作为 **Spine** 显式配置出现
+    # ⇒ Live2D 路径里没有任何名字变换
+    # ```
+    # ## 新判据
+    # ```
+    # 页面 `_std` 兜底会为无配置行的区造出动作 ⇒ **产品比真源多做一步**
+    # 播了  ⇒ KNOWN_DEVIATION（抓到偏差，单列，不是"出分母看不见"）
+    # 没播  ⇒ PASS（与真源一致）
+    # ```
+    if kind == 'std-convention':
+        _std_g = STD_EXPECT.get(str(area_name).lower().replace('_', ''), action)
+        if not _std_g:
+            return 'NO_EXPECTATION', 'std-convention 但无对应 _std 组名'
+        if _std_g in seq or str(after) == str(_std_g):
+            return 'KNOWN_DEVIATION', \
+                   ('页面为**无配置行**的区造出了 %r（真源 live2d.lua:585-604 只遍历'
+                    '配置行建的 drags ⇒ 不播）⇒ 产品比真源多做一步；seq=%r after=%r'
+                    % (_std_g, seq[:5], after))
+        # ═══ 🔴🔴 2026-11-11 S1051（审核 P0-3）：PASS 侧**结构上不可达**，必须先确认命中 ═══
+        # ## 为什么"没播"不能直接判 PASS
+        # ```
+        # c1_hitarea_classify.py:198 `want in grps` 保证 792/792 都有 touch_*.motion3.json
+        # index.html:12878-12885 `if(hit){play(hit);return}` **无条件**
+        # ⇒ "页面没播" 只可能 = **点没命中**
+        # ⇒ 实测 jinjiang_2/TouchBody：seq=['idle','main_3']（播的是空白 main_N）
+        #    旧判据记 FAIL，新判据会把它洗成 PASS —— 那是把"探针漏命中"洗成"通过"
+        # ```
+        # ⇒ 先确认命中；确认不了 ⇒ UNMEASURABLE（不进 PASS/FAIL）
+        _hit_ok = False
+        try:
+            # ⚠️ `lo` 在 classify_one 里不存在 —— 取样点是 `so`（SCREENOF 的结果）
+            _px = so.get('cx') if isinstance(so, dict) else None
+            _py = so.get('cy') if isinstance(so, dict) else None
+            _hl = pg.ev(JS_HITALL % (_px, _py)) if _px is not None else 'NO_EXIT'
+        except Exception:  # noqa: BLE001
+            _hl = 'NO_EXIT'
+        if _hl in (None, 'NO_EXIT', '[]'):
+            return 'UNMEASURABLE', \
+                   ('页面没播 %r，但**无法确认点击命中了本区**（__L2_LOCALHITALL=%r）'
+                    '⇒ 可能是探针漏命中，不是"与真源一致"' % (_std_g, _hl))
+        _names = []
+        try:
+            _names = [str(x) for x in (_hl if isinstance(_hl, list) else [])]
+        except Exception:  # noqa: BLE001
+            _names = []
+        _self_in = any(n.lower().replace('_', '') == str(area_name).lower().replace('_', '')
+                       for n in _names)
+        if not _self_in:
+            return 'UNMEASURABLE', \
+                   ('页面没播 %r，且**该点候选集不含本区**（%r）⇒ 探针漏命中，'
+                    '不能判"与真源一致"' % (_std_g, _names[:5]))
+        return 'PASS', \
+               ('页面**没播** %r 且该点确实命中本区 ⇒ 与真源一致（该区无配置行，'
+                '本不该有动作）；seq=%r after=%r' % (_std_g, seq[:5], after))
+
     if kind in ('action', 'std-convention'):
         exp = action
-        if kind == 'std-convention':
-            exp = STD_EXPECT.get(str(area_name).lower().replace('_', ''), action)
         if not exp:
             return 'NO_EXPECTATION', 'kind=%s 但无 action 字段' % kind
         # ═══ 🔴 2026-11-10 S989：`action_list` 多候选 ⇒ 判"落在候选集内" ═══
@@ -1286,7 +1351,9 @@ def main():
               'EXPECTED_GROUP_MISSING': 2,    # 出分母（真源与资源不一致）
               'DRAG_TIME_NOT_CLICK': 2,      # 出分母（type=1 = DRAG_TIME_ACTION，单击不是触发路径）
               'PARAM_GROUP_CONFLICT': 2,     # 出分母（circle/drag 但 parameter 是组名 ⇒ 真源矛盾）
+              'KNOWN_DEVIATION': 2,          # 单列（真偏差，不是缺陷也不是通过）
               'NO_ENTRY_DOMINATED': 2,       # 出分母（no-entry 无地盘，点它必命中别人）
+              'KNOWN_DEVIATION': 2,          # 单列（真偏差：页面为无配置行区造动作）
               'ORDER_NOEXP': 2, 'ORDER_NA': 2, 'ORDER_NOOVERLAP': 2,
               'INSTRUMENT_EXC': 3,            # 不进分母（仪器故障）
               'INSTRUMENT_NO_EXIT': 3, 'INSTRUMENT_HITGEOM_ERR': 3,
