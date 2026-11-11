@@ -15956,3 +15956,43 @@ P0-3 PASS 侧**结构上不可达**（真阳=0）
 · `lo`（未定义变量）→ `so`（SCREENOF 的结果）
 · `n_judged = n_pass + n_fail + n_kd`（分母算式）
 ```
+
+
+---
+
+## 📊 S1052｜D2 全量重跑（新判据）第一批结果
+
+### 批1（55 模型 / 218 区 / 12.8 分钟）
+```
+分区判定 = {
+  KNOWN_DEVIATION      **107**   ← 真偏差：页面为无配置行的区造出 touch_head/body/special
+  PASS                 **21**    ← 真阳：命中本区且**没播** ⇒ 与真源一致
+  UNREACHABLE_OFFCANVAS 21
+  PARAM_GROUP_CONFLICT  17
+  GATE_UNREACHABLE_GEOM 13
+  UNREACHABLE_POOL      24
+  DRAG_TIME_NOT_CLICK    4
+  PRECONDITION_MISSING   2
+  GATE_*                 9
+}
+真区小计 196：KD 107 / PASS 21 / OFFCANVAS 21 / PGC 17 / POOL 24 / DRAG_TIME 4 / PM 2
+⇒ **FAIL = 0**
+```
+
+### 与旧口径（d2n_b1）的对照
+```
+                 旧（自证）   新（真判）    归因
+PASS                128          21      −107：std-convention 从"按约定播=对"改为"播了=偏差"
+KNOWN_DEVIATION      —          107      类目新增（真偏差，留在分母）
+其余桶              不变       不变      —
+⇒ **这一批的真实通过率 = 21/(21+0+107) = 16.4%**（不是旧版的 128/196 = 65.3%）
+```
+
+### 为什么 PASS 还有 21 条（不是 0）
+```
+审核第二十轮原判「PASS 侧结构上不可达」，但那是在**没加命中确认**之前。
+加了 `__L2_LOCALHITALL(cx,cy)` 含本区的断言后，出现了 21 条真阳：
+  命中本区 + 没播 touch_* ⇒ 与真源一致（该模型的 _std 组确实不存在或没被 play）
+⇒ 这批正是审核说的「792/792 都有 touch_*.motion3.json」的**例外**
+⇒ 需要下一轮核：这 21 条是真阳，还是命中判据本身有漏（`LOCALHITALL` 返回含该区但实际点漏）
+```
