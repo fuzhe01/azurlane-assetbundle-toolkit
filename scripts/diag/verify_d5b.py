@@ -109,6 +109,7 @@ NAMECODE = re.compile(r'\{namecode:(\d+)\}')
 
 # ★ P0-1：slot 名单**只此一份**，build_expect 与实测**共用**
 #   值 = 页面动作组名（`__l2MotionGroups()` 的键空间），不是 raw 字段名
+EXP_SOURCE = {}      # ★ P0-2：{(skin,slot): 'skin'|'brow'}，由 build_expect 填
 SLOTS = ('main_1', 'main_2', 'main_3', 'main_4', 'main_5', 'main_6',
          'touch_body', 'touch_special', 'touch_head', 'login', 'home',
          'feeling1', 'detail', 'mission', 'mail', 'upgrade',
@@ -124,12 +125,25 @@ def build_expect(skin_to_id=None, use_voice_names=True):
     """
     raw = json.load(open(RAW, encoding='utf-8'))
     cv = json.load(open(CV, encoding='utf-8'))
-    # ④ 别名（运行时名 → cv 的 key）
-    alias = {}
-    for key, ent in cv.items():
-        la = str((ent or {}).get('l2d_action') or '')
-        if la and la not in alias:
-            alias[la] = key
+    # ④ 别名（运行时名 → cv 的 key）—— **两半都要建**
+    #    build_skin_words.py:79-87 load_alias：
+    #      for rk in ('resource_key', 'l2d_action'):
+    #          name = ent.get(rk); if name: by_name[name].add(key)
+    #    ⚠️ 只收 l2d_action ⇒ `lines[].cat`（= resource_key：task→mission / warcry→battle /
+    #       mvp→win_mvp / touch_1→touch / main_7→main7 …）全部 miss ⇒ 少 ~7900 条期望
+    import collections as _C
+    _by = _C.defaultdict(set)
+    for _key, _ent in cv.items():
+        for _rk in ('resource_key', 'l2d_action'):
+            _nm = str((_ent or {}).get(_rk) or '').strip()
+            if _nm:
+                _by[_nm].add(_key)
+    _conflict = {n: sorted(ks) for n, ks in _by.items() if len(ks) > 1}
+    if _conflict:
+        print('⚠️ character_voice 有二义运行时名（%d 个）：%s'
+              % (len(_conflict), list(_conflict)[:4]))
+    alias = {n: next(iter(ks)) for n, ks in _by.items()}
+    print('别名表：%d 个运行时名（resource_key + l2d_action 两半）' % len(alias))
     # ② namecode 表：**权威文件是 `name_code.json`**（build_skin_words.py:55 DEF_NAMECODE）
     #    格式 `{code: {"name": "..."}}` —— 不是扁平 `{code: "name"}`
     #    ⚠️ 第一版按名字猜了 `namecode.json` / `ship_namecode.json` ⇒ 都不存在 ⇒
@@ -237,18 +251,27 @@ def build_expect(skin_to_id=None, use_voice_names=True):
         if _nms:
             id2name[str(_sid)] = str(_nms[0])
     out = {}
+    _source_map = {}          # ★ P0-2：{(skin,slot): 'skin'|'brow'}
     _stat = {'skin_hit': 0, 'brow_fallback': 0, 'own_tier_block': 0, 'both_empty': 0}
     if use_voice_names and _voice:
         # ★ 按**音频清单**走（照 build()），不是按 raw 走
         for skin, e in _voice.items():
             if not isinstance(e, dict):
                 continue
-            # 该皮肤的行 id
+            # ★ P0（审核第十七轮）：**权威是 E.row_id_for**，不是"在 id2paintings 里精确出现"
+            #    参照 build_skin_words.py:143-147：
+            #      auth = E.row_id_for(skin.lower(), rows_by_painting, e['cv'])
+            #    它会把 `_n` / `_hx` / `2b_2_n` 这类后缀剥掉解析到真行
+            #    旧写法漏 335 个皮肤 ⇒ row=None ⇒ 全部落到 own_tier ⇒ 虚增 blocked 3520（真值 29）
             sid = None
-            for _i, _nms in (skin_to_id or {}).items():
-                if skin in _nms:
-                    sid = str(_i)
-                    break
+            try:
+                if _E and _rows_by_painting is not None:
+                    _auth = _E.row_id_for(str(skin).lower(), _rows_by_painting,
+                                          e.get('cv'))
+                    if _auth is not None:
+                        sid = str(_auth)
+            except Exception:  # noqa: BLE001
+                sid = None
             row = raw.get(sid) if sid else None
             try:
                 e['_sid'] = sid
@@ -262,19 +285,24 @@ def build_expect(skin_to_id=None, use_voice_names=True):
             ot = _own_tier(e)
             for n in names:
                 t = text_for(row, n) if row else ''
+                _src = 'skin'
                 if t:
                     _stat['skin_hit'] += 1
                 elif brow and n not in ot:
                     t = text_for(brow, n)
                     if t:
                         _stat['brow_fallback'] += 1
+                        _src = 'brow'
                 elif n in ot:
                     _stat['own_tier_block'] += 1
                 if t:
                     out[(str(skin), n)] = t
+                    _source_map[(str(skin), n)] = _src
         print('期望生成统计：皮肤行命中 %d / 本体回退 %d / own_tier 拦 %d / 两边都无 %d'
               % (_stat['skin_hit'], _stat['brow_fallback'],
                  _stat['own_tier_block'], _stat['both_empty']))
+        global EXP_SOURCE
+        EXP_SOURCE = _source_map
         return out, len(alias), len(nc)
 
     for skin_id, row in raw.items():
@@ -428,9 +456,16 @@ def main():
                 print('[%2d/%d] %-14s ⊘ NOT_READY(%s)' % (i, len(skins), sid, _why))
                 rows.append({'skin': sid, 'skip': 'NOT_READY:' + _why})
                 continue
-            # ⚠️ 必须与 build_expect 的键空间**同源**（运行时名），否则 get 全 None
-            for slot in ('main_1', 'touch_body', 'touch_special',
-                         'main_2', 'main_3', 'touch_head'):
+            # ★ P0-2：按**期望来源**选槽位（优先 brow，否则真阳永远证明不了回退路径）
+            _all_slots = [sl for (sk2, sl) in exp_map if sk2 == sid]
+            _brow_slots = [sl for sl in _all_slots
+                           if (EXP_SOURCE or {}).get((sid, sl)) == 'brow']
+            _skin_slots = [sl for sl in _all_slots
+                           if (EXP_SOURCE or {}).get((sid, sl)) == 'skin']
+            _pick = _brow_slots[:2] + _skin_slots[:2]
+            if not _pick:
+                _pick = _all_slots[:4]
+            for slot in _pick:
                 want = exp_map.get((sid, slot))
                 if not want:
                     continue          # ⑤ 分母闸门：期望非空才算
@@ -467,6 +502,7 @@ def main():
                                  'PASS' if ok else 'FAIL'))
                         rows.append({'skin': sid, 'slot': slot, 'want': want,
                                      'got': txt, 'who': got.get('who'), 'on': on,
+                                     'source': EXP_SOURCE.get((sid, slot), '?'),
                                      'verdict': 'PASS' if ok else 'FAIL'})
                 pg.ev(JS_PLAY % 'idle')
                 time.sleep(0.8)
@@ -482,7 +518,16 @@ def main():
     if a.mutate:
         print('  ⚠️ 本轮是**阴性对照**（期望已改一个字）⇒ 期望出现 FAIL；'
               '若全 PASS 则判据链无区分力')
-    print('D5b 汇总：可判 %d ｜ PASS %d ｜ FAIL %d' % (len(d), npass, len(d) - npass))
+    _bysrc = {}
+    for r in d:
+        _bysrc.setdefault(r.get('source') or '?', [0, 0])
+        _bysrc[r.get('source') or '?'][0] += 1
+        if r['verdict'] == 'PASS':
+            _bysrc[r.get('source') or '?'][1] += 1
+    print('D5b 汇总：可判 %d ｜ PASS %d ｜ FAIL %d'
+          % (len(d), npass, len(d) - npass))
+    print('  按期望来源：%s（[总数, PASS]）'
+          % {k: v for k, v in sorted(_bysrc.items())})
     _skips = {}
     for r in rows:
         if r.get('skip'):

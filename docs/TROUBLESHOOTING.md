@@ -15648,3 +15648,58 @@ NOT_READY:NO_ROWS 1（adaerbote_2）
 ⇒ 下一步必须先查：该槽位有没有音频文件 / `OPT.voice` 的真实开关值 / `playVoicePath` 的创建条件
 ⚠️ 这一条**不是判据错，是前置链路未打通**；不许写成"不可测 ⇒ 跳过"
 ```
+
+
+### ✅ S1034-S1036｜D5b 的 A 件**数据侧完全对上真值**（审核第十七轮两轮修正后）
+
+#### 两处阻断（都已修）
+```
+P0-1 别名表只建了一半
+  旧：只收 `l2d_action`（28 个）
+  新：照 build_skin_words.py:79-87 的 `for rk in ('resource_key','l2d_action')` **两半都建**（93 个）
+  为什么关键：`lines[].cat` 用的是 **resource_key**（task→mission / warcry→battle / mvp→win_mvp /
+  touch_1→touch / main_7→main7 …）⇒ 只建一半会让这些槽位**静默 miss**
+
+P0-2 `sid` 查找用错方法
+  旧：「皮肤名在 id2paintings 里精确出现」
+  新：`auth = E.row_id_for(skin.lower(), rows_by_painting, e['cv'])`（build_skin_words.py:143-147）
+  为什么关键：**335 个 voice 皮肤**（`_n` / `_hx` / `2b_2_n` …）精确名不在 id2paintings 里，
+  row_id_for 会剥后缀解析到真行 ⇒ 旧写法 `row=None` ⇒ 全部落到 own_tier ⇒ 虚增 blocked 3520（真值 29）
+```
+
+#### 数据侧现在与真值**逐项相等**
+```
+皮肤行命中 **18245** / 本体回退 **12108** / own_tier 拦 **29** / 两边都无 **41**
+期望 **30353** 条 ← 与 `build_skin_words.py --report` 的「正文字条 30353」**逐字相等**
+来源分布：{'skin': 18245, 'brow': 12108}
+```
+
+#### 真阳 / 真阴（**两个来源都覆盖**）
+```
+真阳（--start 2 --limit 3）：
+  adaerbote_3/wedding      want='这个的意思是，我们是关系非常非常好的朋友对吧！…' ⇒ PASS
+  aerbien_3/wedding        want='誓约…之戒？我，我可没向指挥官讨要戒指……' ⇒ PASS
+  adaerbote_3/touch_body   ⇒ PASS
+  aerbien_3/touch_body     ⇒ PASS
+  按期望来源：**{'brow': [2, 2], 'skin': [2, 2]}**   ← 本体回退路径有真阳了
+
+真阴（--mutate 改一字）：同 4 条 **PASS 0 ｜ FAIL 4**，来源同样 brow 2 + skin 2
+⇒ 判据链有区分力，且覆盖新路径
+```
+
+#### 如实记录的跳过项
+```
+NOT_READY:NO_ROWS 1（adaerbote_2 —— 该模型 __l2Rows() 恒空，加载侧问题）
+PLAY_FAIL 4（present_like / task / detail / touch_2 / mission_complete 等）
+  ⇒ 这些槽位在页面上**没有对应动作组**（页面 motion 里没这个组）
+  ⇒ 不是判据错，是"该槽位无法通过播放验证" ⇒ 应归入 NO_GROUP 类，本轮记在跳过里
+```
+
+#### 口径必须并列（审核反复强调）
+```
+1136 全量：皮肤行命中 18245 / 回退 12108 / own_tier 29 / 两边都无 41 ⇒ 期望 30353
+264 可测模型（有 Live2D 目录）：皮肤行 3591 / 回退 3703 / 本体也无 893 / own_tier 2 / 无 brow 20
+  ⇒ A 后覆盖 7294/(7294+893+2+20) = **88.8%**（不是 100%）
+D5b 实际测的 6 个 slot（motion 组门控）：3384/3392 = **99.8%**
+⇒ 三组数**不能互相换算**，报告里必须标口径
+```
