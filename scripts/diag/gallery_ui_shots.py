@@ -310,6 +310,14 @@ class Page:
             except Exception:
                 return
 
+    # ★ 2026-11-11 S1054（审核 P0-1）：**总时限**。`settimeout` 只作用于单次 recv，
+    #   而 `Network.enable`/`Runtime.enable` 全程开着 ⇒ 任何**无 id 的 CDP 事件**都会让
+    #   recv 立刻返回并**重置** 180s 窗口 ⇒ 某次命令应答丢失/迟到时这个循环**永不退出**
+    #   （CPU≈0、Chrome 活着、零输出）= 本项目"长进程卡死"的唯一代码级解释。
+    #   实测：批2 的 55 模型分两片（27+28）各 ~7.8 分钟全跑完、204 区 0 error
+    #        ⇒ 不是环境、不是某个模型。
+    CALL_TIMEOUT = 300.0        # 一次 cmd 从发出到拿到应答的**总**预算（秒）
+
     def cmd(self, m, p=None):
         # 心跳线程与主线程共用一条 websocket；`self._id` 的递增与 recv 匹配必须原子，
         # 否则两边的响应会互相吞掉（表现为某次 cmd 永远等不到自己的 id）。
@@ -317,7 +325,13 @@ class Page:
             self._id += 1; mid = self._id
             self.ws.send(json.dumps({'id': mid, 'method': m, 'params': p or {}}))
             self.ws.settimeout(180)
+            _t0 = time.monotonic()
             while True:
+                if (time.monotonic() - _t0) > self.CALL_TIMEOUT:
+                    raise RuntimeError(
+                        'CDP cmd(%s) 超过总时限 %.0fs 未收到 id=%d 的应答'
+                        '（事件流仍在 ⇒ 无界等待；见 gallery_ui_shots.cmd 的 S1054 注释）'
+                        % (m, self.CALL_TIMEOUT, mid))
                 r = json.loads(self.ws.recv())
                 if r.get('id') == mid:
                     return r.get('result', {})

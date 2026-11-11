@@ -16015,3 +16015,74 @@ KNOWN_DEVIATION      —          107      类目新增（真偏差，留在分�
 把批2 拆成 5 组 × 11 模型，逐组跑，找出崩的那一组再二分
 或直接用 `--models <单个>` 逐个试（55 次 × ~30 秒）
 ```
+
+
+---
+
+## 🎯 S1055｜D2 全量重跑**完成**（7 片 / 816 区 / 新判据）
+
+### 卡死根因（审核第二十一轮，**不是环境、不是某个模型**）
+```
+`.diag/chrome_d2rc_9627` / `_9638` 两个 profile 目录残留（正常退出的 _9608 已按预期删除）
+⇒ 说明那两次是**被外部强杀/硬崩，finally 没跑**
+⇒ 「Chrome 进程 0」是 `chrome_tree` 的 `KILL_ON_JOB_CLOSE` 在父进程死后的**下游结果**，不是原因
+⇒ 「无输出」= 没走 `run_detached.py`（它才设 PYTHONUNBUFFERED）+ 管道块缓冲 4-8KB
+⇒ 「无产物」= `:1391` 只在**全跑完** dump 一次
+
+**唯一能真做成无限等待的代码行**：`gallery_ui_shots.py:320`
+  `ws.settimeout(180)` 是**每次 recv** 的窗口；`Network.enable`/`Runtime.enable` 全程开着
+  ⇒ 任何**无 id 的 CDP 事件**都会让 recv 立刻返回并**重置** 180s 窗口
+  ⇒ 某次命令应答丢失/迟到时这个循环**永不退出**（CPU≈0、Chrome 活着、零输出）
+  ⇒ 解释了「55 模型单进程死、27 模型切片活」（上千次 CDP 调用才攒得出一次机会）
+⇒ 已修：`CALL_TIMEOUT = 300s` **总时限**（monotonic 累计，超时抛）
+```
+
+### 全量结果（7 片：b1 218 / b2a 109 / b2b 95 / b3a 112 / b3b 127 / b4a 134 / b4b 104）
+```
+816 区
+  PASS                **98**
+  FAIL                **0**
+  KNOWN_DEVIATION   **422**   ← 真偏差：页面为无配置行的区造出 touch_head/body/special
+  UNREACHABLE_POOL     72
+  UNREACHABLE_OFFCANVAS 65
+  PARAM_GROUP_CONFLICT 101
+  DRAG_TIME_NOT_CLICK  23
+  PRECONDITION_MISSING 12
+  SKIP                 12
+  UNMEASURABLE / GEOM / INVISIBLE / 其余  ≤3
+
+可判分母 = **520**（PASS 98 + FAIL 0 + KD 422）
+⇒ **真实通过率 = 98/520 = 18.85%**
+
+守恒三条：① Σ 816 == 816 ✓ ② 520 == 98+0+422 ✓ ③ 197+27+72+98+0+422 = 816、未归属 0 ✓
+```
+
+### 按 kind 拆（**这是最重要的口径**）
+```
+std-convention     KD 422 / POOL 72 / OFFCANVAS 11  = 505
+  ⇒ **独立通过 0/422**（页面 792/792 都会播 touch_*，真源不该播）
+action             PASS 98 / OFFCANVAS 40 / DRAG_TIME 23 = 161
+  ⇒ **但审核指出：action 的期望来自 `ship_l2d_map.json`，
+     页面 `ACTION_MAP` 也运行时 fetch 同一份文件（index.html:1884/:1658）
+     ⇒ 与 std-convention 同型的**同源自证** ⇒ 不能说"与真源一致"**
+```
+
+### 🔴 必须连带写的三条
+```
+① 18.85% 是 **kind 混合比**，不是产品质量：
+   std-convention 独立 0/422（真偏差）、action 98/98（同源自证，恒绿唯一方式是导出器读错字段）
+   ⇒ 「与真源一致」的实际通过数 = **0**
+② FAIL = 0 必须附注 **2g 排序 FAIL 17**（kebensi_2/TouchBody 应播 touch_body 实播 touch_special；
+   feiteliekaer_4/TouchIdle43 应播 touch_idle43 实播 touch_drag22 …）
+③ 「D2 通过率 99.8%」这个旧数字**彻底作废**：那是 423 条自证撑起来的
+```
+
+### 本轮修的三条 P0（审核第二十一轮）
+```
+P0-1 `cmd()` 无总时限 ⇒ 加 CALL_TIMEOUT=300s（卡死根因）
+P0-2 `:703` 的 `_hl = pg.ev(...)` 是**字符串**，`:712 isinstance(_hl, list)` 恒 False
+     ⇒ PASS 分支**结构上不可达**、恒 UNMEASURABLE
+     修：`jload` 解包 + 候选落 detail
+P0-3 rc **缺 `_kd_n`**（我上一轮说"已加"，全库 grep 0 命中）
+     修：`if _fail_n or _kd_n or ...`
+```

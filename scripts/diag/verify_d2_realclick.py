@@ -700,7 +700,10 @@ def classify_one(pg, area_name, kind, action, param, idle_secs=2.2, cnt=None,
             # ⚠️ `lo` 在 classify_one 里不存在 —— 取样点是 `so`（SCREENOF 的结果）
             _px = so.get('cx') if isinstance(so, dict) else None
             _py = so.get('cy') if isinstance(so, dict) else None
-            _hl = pg.ev(JS_HITALL % (_px, _py)) if _px is not None else 'NO_EXIT'
+            # ⚠️ `pg.ev` 返回的是 **JSON.stringify 后的字符串**；
+            #    旧写法下面 `isinstance(_hl, list)` 恒 False ⇒ `_names=[]` ⇒ 恒 UNMEASURABLE
+            #    （与 :298/:592 两处同款解包）
+            _hl = jload(pg.ev(JS_HITALL % (_px, _py)), None) if _px is not None else None
         except Exception:  # noqa: BLE001
             _hl = 'NO_EXIT'
         if _hl in (None, 'NO_EXIT', '[]'):
@@ -712,6 +715,8 @@ def classify_one(pg, area_name, kind, action, param, idle_secs=2.2, cnt=None,
             _names = [str(x) for x in (_hl if isinstance(_hl, list) else [])]
         except Exception:  # noqa: BLE001
             _names = []
+        # 把候选证据落进 detail（现 PASS 的 detail 不含候选，事后不可复核）
+        _cand_note = '候选=%r' % (_names[:5],)
         _self_in = any(n.lower().replace('_', '') == str(area_name).lower().replace('_', '')
                        for n in _names)
         if not _self_in:
@@ -720,7 +725,8 @@ def classify_one(pg, area_name, kind, action, param, idle_secs=2.2, cnt=None,
                     '不能判"与真源一致"' % (_std_g, _names[:5]))
         return 'PASS', \
                ('页面**没播** %r 且该点确实命中本区 ⇒ 与真源一致（该区无配置行，'
-                '本不该有动作）；seq=%r after=%r' % (_std_g, seq[:5], after))
+                '本不该有动作）；seq=%r after=%r；%s'
+                % (_std_g, seq[:5], after, _cand_note))
 
     if kind in ('action', 'std-convention'):
         exp = action
@@ -1404,7 +1410,9 @@ def main():
     _pool_n = int(total.get('UNREACHABLE_POOL', 0))
     _instr_n = sum(int(v) for k, v in total.items() if str(k).startswith('INSTRUMENT_'))
     _pass_n = int(total.get('PASS', 0))
-    if _fail_n or _pool_n or _instr_n or not _pass_n:
+    # ★ P0-3：KD 与 FAIL 同级计非 PASS（我上一轮说"已加"，全库 grep _kd_n = 0 命中）
+    _kd_n = sum(1 for r in rows if r.get('verdict') == 'KNOWN_DEVIATION')
+    if _fail_n or _kd_n or _pool_n or _instr_n or not _pass_n:
         if _fail_n or _pool_n:
             _why = '有缺陷（FAIL=%d, POOL=%d）' % (_fail_n, _pool_n)
         elif _instr_n:

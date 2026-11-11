@@ -147,7 +147,7 @@ def main():
     n_pass = total.get('PASS', 0) + total.get('GATE_PASS', 0) + total.get('GATE_CTRL_PASS', 0)
     n_fail = total.get('FAIL', 0)
     # ★ S1051：真偏差（KNOWN_DEVIATION）与 FAIL 同级计非 PASS
-    n_kd = cnts.get('KNOWN_DEVIATION', 0)
+    n_kd = total.get('KNOWN_DEVIATION', 0)
     n_pool = total.get('UNREACHABLE_POOL', 0)
     # ═══ 🔴🔴 2026-11-10 S988（审核 P1-2）：这两个等式必须**真的被断言** ═══
     # ## 缺陷
@@ -220,11 +220,11 @@ def main():
     _c4_cover = (_unattributed == 0)
     print('\n【判据 ④ 分区守恒（S988 新增，此前只写在 docstring 里）】')
     print('  ① Σ(分区计数) %d == 区数 %d ？ %s' % (_sum_total, n_area, 'OK' if _c4_sum else '✗'))
-    print('  ② 可判分母算式 %d == PASS+FAIL %d ？ %s'
+    print('  ② 可判分母算式 %d == PASS+FAIL+KNOWN_DEVIATION %d ？ %s'
           % (denom, n_judged, 'OK' if _c4_denom else '✗'))
-    print('  ③ 桶归属完备：出分母 %d + 不进分母 %d + POOL %d + PASS %d + FAIL %d = %d'
+    print('  ③ 桶归属完备：出分母 %d + 不进分母 %d + POOL %d + PASS %d + FAIL %d + KNOWN_DEVIATION %d = %d'
           '（区数 %d）⇒ 未归属 **%d** 个 %s'
-          % (n_excl, n_notj, n_pool, n_pass, n_fail, _covered, n_area,
+          % (n_excl, n_notj, n_pool, n_pass, n_fail, n_kd, _covered, n_area,
              _unattributed, 'OK' if _c4_cover else '✗ **有 verdict 不在任何桶里**'))
     bad = (missing or conflicts or n_judged == 0
            or not _c4_sum or not _c4_denom or not _c4_cover)
