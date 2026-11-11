@@ -265,13 +265,18 @@ JS_SUB = r"""(()=>{try{
     text:(body&&body.textContent)||'', who:(who&&who.textContent)||''});
 }catch(e){return 'EXC '+e}})()"""
 
+# ⚠️ S1068：页面**没有** `console.error/warn` 钩子（全文件 grep `console.error=` = 0）
+#    ⇒ 本探针只覆盖 `window.onerror` + `unhandledrejection`，
+#       **不含 console.warn / console.error**（判据文案必须如实这么写）
+#    ⚠️ 且 `Array.isArray(__l2ErrLog)` 为假时返回 `ok:false`
+#       —— 旧写法 `if(!e) return {n:0}` 会让"探针缺失"判成 PASS（形态 j）
 JS_ERR = r"""(()=>{try{
   const e=window.__l2ErrLog;
-  if(!e) return JSON.stringify({n:0, keys:[]});
-  const keys=Array.isArray(e)? e.map(x=>String(x).slice(0,60))
-                            : Object.keys(e||{});
-  return JSON.stringify({n:keys.length, keys:keys.slice(0,8)});
-}catch(x){return 'EXC '+x}})()"""
+  const present = Array.isArray(e);
+  if(!present) return JSON.stringify({ok:false, n:0, keys:[], why:'__l2ErrLog 不是数组（探针缺失）'});
+  const keys=e.map(x=>String(x).slice(0,60));
+  return JSON.stringify({ok:true, n:keys.length, keys:keys.slice(0,8)});
+}catch(x){return JSON.stringify({ok:false, n:0, keys:[], why:'EXC '+x})}})()"""
 
 JS_IDLE = r"""(()=>{try{return JSON.stringify(window.__l2IdleSet?window.__l2IdleSet():[]);}
 catch(e){return '[]'}})()"""
@@ -419,8 +424,16 @@ def browser_d3(pg, model, idle_secs=10.0):
         e = json.loads(raw) if isinstance(raw, str) else {}
     except Exception:  # noqa: BLE001
         e = {}
-    rec('D3e 无异常', 'M', (e.get('n') or 0) == 0,
-        '__l2ErrLog %d 条 %s' % (e.get('n') or 0, (e.get('keys') or [])[:3]))
+    # ★ S1068：探针缺失（ok:false）⇒ 不可判（None），**不许判 PASS**
+    if e.get('ok') is False:
+        rec('D3e 页面错误日志 0 条', 'M', None,
+            '不可判：%s' % (e.get('why') or '探针缺失'))
+    else:
+        rec('D3e 页面错误日志 0 条（不含 console.warn/error）', 'M',
+            (e.get('n') or 0) == 0,
+            '__l2ErrLog %d 条 %s（该日志只覆盖 window.onerror + unhandledrejection；'
+            '页面**没有** console.error/warn 钩子 ⇒ 本判据**不覆盖 console 输出**）'
+            % (e.get('n') or 0, (e.get('keys') or [])[:3]))
 
     # ═══ 🔴 2026-11-11 S1020/S1021：**真源里没有"参数不允许跳变"这个概念** ═══
     # 证据：motion3.json 的曲线里就有 `Step 1→0`（bola_2 LegLWater1Move，17ms 硬切）
@@ -630,51 +643,147 @@ def _pick_sibling_skins(model, n=10):
 
 
 def browser_d5(pg, model, actions, neg_actions):
-    """D5 字幕：有语音出字 + 文本非空 + 阴性不出。"""
-    print('\n【D5 字幕】model=%s' % model)
-    # 先回待机
-    pg.ev(JS_PLAY % 'idle')
-    time.sleep(1.2)
-    hits = 0
-    for a in actions:
-        pg.ev(JS_PLAY % a)
-        time.sleep(2.2)
-        raw = pg.ev(JS_SUB)
-        try:
-            s = json.loads(raw) if isinstance(raw, str) else {}
-        except Exception:  # noqa: BLE001
-            s = {}
-        ok = bool(s.get('on')) and bool((s.get('text') or '').strip())
-        if ok:
-            hits += 1
-        print('    %-20s sub=on%-5s text=%r' % (a, s.get('on'), (s.get('text') or '')[:40]))
-        pg.ev(JS_PLAY % 'idle')
-        time.sleep(1.0)
-    rec('D5a 有语音出字幕', 'M', hits > 0,
-        '%d/%d 个动作出了非空字幕' % (hits, len(actions)),
-        '' if hits else '若全 0：可能这些动作不在 character_voice 里')
+    """D5 字幕：**逐条与 skin_words 正文比** + 阴性用「一条序列」证明清空是该动作做的。
 
-    for a in neg_actions:
-        pg.ev(JS_PLAY % a)
-        time.sleep(1.6)
-        raw = pg.ev(JS_SUB)
+    ## S1067（审核第二十五轮 P0-1/P0-3/P1-1）
+    ```
+    ① D5a 旧写法 `hits > 0` + 固定 sleep(2.2) + 分母是**全库 28 个 l2d_action**
+       ⇒ 只证"至少一条出字幕"、分母跨模型混用（ougen_8 只有 13/28 存在）、时序不可判
+       修：分母 = model3.Motions ∩ skin_voice.l2d ∩ skin_words 正文非空
+          判据 = 逐条 `text == skin_words.w[skin_id][group]`，任一不符即 FAIL
+    ② D5c 旧写法：阴性循环前后都插 `play('idle')`
+       ⇒ 清空是**上一步 idle** 干的，被测动作什么都没做也 PASS
+       ⇒ 且 `JS_PLAY` 返回值被丢弃 ⇒「动作不存在」与「动作无词」同结果
+       修：一条序列同时覆盖两个假设
+          播有语音动作 → 断言 on && text 非空 → **不 reset** → 直接播无语音动作
+          → 断言 (1) play 返回 True（或 actionName == 该组）(2) 1.0s 内 on==False && text==""
+    ```
+    """
+    print('\n【D5 字幕】model=%s' % model)
+
+    # ── 载入三张表：正文期望 / 语音表 / 该模型真实动作组 ──
+    _sw, _sv = {}, {}
+    try:
+        _sw = json.load(open(os.path.join(_ROOT, 'Output', 'gallery_v2',
+                                          'skin_words.json'), encoding='utf-8'))
+    except Exception:  # noqa: BLE001
+        _sw = {}
+    try:
+        _sv = json.load(open(os.path.join(_ROOT, 'Output', 'gallery_v2',
+                                          'skin_voice.json'), encoding='utf-8'))
+    except Exception:  # noqa: BLE001
+        _sv = {}
+    _sid = str((_sw.get('m') or {}).get(model) or '')
+    _wrow = (_sw.get('w') or {}).get(_sid) or {}
+    _e = _sv.get(model) or {}
+    _l2d = {g: ps for g, ps in (_e.get('l2d') or {}).items()
+            if isinstance(ps, list) and ps}
+    _groups = set()
+    _md = os.path.join(_ROOT, 'Output', 'Live2D', model, 'motion')
+    if os.path.isdir(_md):
+        _groups = {f[:-len('.motion3.json')] for f in os.listdir(_md)
+                   if f.endswith('.motion3.json')}
+
+    # ★ 分母：三张表求交（模型真实有组 ∩ 语音表有词 ∩ 正文非空）
+    _den = sorted(g for g in _groups if g in _l2d and (_wrow.get(g) or '').strip())
+    print('    [分母] 动作组 %d ∩ 语音 %d ∩ 正文非空 ⇒ **%d 条**：%s'
+          % (len(_groups), len(_l2d), len(_den), _den[:8]))
+    if not _den:
+        rec('D5a 有语音出字幕', 'M', None,
+            '分母为 0（该模型没有「有组+有词+有正文」的动作）⇒ 不可判，**不是通过**')
+
+    def _read_sub():
         try:
-            s = json.loads(raw) if isinstance(raw, str) else {}
+            raw = pg.ev(JS_SUB)
+            return json.loads(raw) if isinstance(raw, str) else {}
         except Exception:  # noqa: BLE001
-            s = {}
-        ok = not (s.get('on') and (s.get('text') or '').strip())
-        rec('D5c 阴性 %s' % a, 'M', ok,
-            'on=%s text=%r' % (s.get('on'), (s.get('text') or '')[:30]))
+            return {}
+
+    # ── ① D5a：逐条与正文比（轮询，不固定 2.2s）──
+    _rows, _bad = [], []
+    for g in _den:
+        _want = (_wrow.get(g) or '').strip()
+        _r = pg.ev(JS_PLAY % g)
+        _got, _on = '', False
+        _t0 = time.time()
+        while time.time() - _t0 < 8.0:
+            time.sleep(0.3)
+            s = _read_sub()
+            _on = bool(s.get('on'))
+            _got = (s.get('text') or '').strip()
+            if _on and _got:
+                break
+        ok = bool(_r is True) and _on and (_got == _want)
+        _rows.append({'group': g, 'play': _r, 'on': _on,
+                      'want': _want, 'got': _got, 'ok': ok})
+        if not ok:
+            _bad.append(g)
+        print('    %-16s play=%-5s on=%-5s want=%r got=%r ⇒ %s'
+              % (g, _r, _on, _want[:20], _got[:20], 'PASS' if ok else 'FAIL'))
+        pg.ev(JS_PLAY % 'idle')
+        time.sleep(0.6)
+
+    if _den:
+        rec('D5a 有语音出字幕(逐字)', 'M', (not _bad),
+            '%d/%d 条与 skin_words 正文逐字相同%s'
+            % (len(_den) - len(_bad), len(_den),
+               ('（不符：%s）' % _bad[:4]) if _bad else ''))
+
+    # ── ② D5c：**一条序列**（播有语音 → 确认有字 → 不 reset → 播无语音 → 断言变空）──
+    _novoice = sorted(g for g in _groups if g not in _l2d)
+    print('    [D5c] 真实存在但没语音的动作（页面有组、语音表无词）：%s' % _novoice[:6])
+    _this_ok = False
+    if not _den or not _novoice:
+        rec('D5c 阴性(真动作无语音)', 'M', None,
+            '缺「有语音的正样本」或「无语音的负样本」⇒ 不可判，**不是通过**')
+    else:
+        _pos = _den[0]
+        _neg = _novoice[0]
+        # 第一步：播正样本，确认真有字幕（且**不 reset**）
+        _r1 = pg.ev(JS_PLAY % _pos)
+        _s1 = {}
+        _t0 = time.time()
+        while time.time() - _t0 < 8.0:
+            time.sleep(0.3)
+            _s1 = _read_sub()
+            if _s1.get('on') and (_s1.get('text') or '').strip():
+                break
+        _pos_ok = bool(_r1 is True) and bool(_s1.get('on')) and \
+            bool((_s1.get('text') or '').strip())
+        print('    [D5c] 前置：播 %r play=%r on=%s text=%r ⇒ %s'
+              % (_pos, _r1, _s1.get('on'), (_s1.get('text') or '')[:20],
+                 '有字幕' if _pos_ok else '**前置失败**'))
+        if not _pos_ok:
+            rec('D5c 阴性(真动作无语音)', 'M', None,
+                '前置「播有语音动作应出字幕」失败 ⇒ 本判据不可判（**不是通过**）')
+        else:
+            # 第二步：**不 reset**，直接播无语音动作
+            _r2 = pg.ev(JS_PLAY % _neg)
+            _cleared = False
+            _t0 = time.time()
+            while time.time() - _t0 < 1.0:
+                time.sleep(0.1)
+                _s2 = _read_sub()
+                if (not _s2.get('on')) and not (_s2.get('text') or '').strip():
+                    _cleared = True
+                    break
+            _s2 = _read_sub()
+            # ★ 两个断言缺一不可：
+            #   (1) 动作**真的播了**（play 返回 True）—— 否则"动作不存在"与"动作无词"同结果
+            #   (2) 1.0s 内字幕**变空** —— 且是在**没有 reset** 的前提下变空
+            ok = (_r2 is True) and _cleared
+            rec('D5c 阴性(真动作无语音，无 reset)', 'M', ok,
+                '播 %r play=%r ⇒ 1.0s 内 on=%s text=%r%s'
+                % (_neg, _r2, _s2.get('on'), (_s2.get('text') or '')[:20],
+                   '' if ok else
+                   ('（play 未成功 ⇒ 动作没播，前提不成立）' if _r2 is not True
+                    else '（有字幕残留 ⇒ 清空失败）')))
         pg.ev(JS_PLAY % 'idle')
         time.sleep(0.8)
 
-    rec('D5b 文本逐字正确', 'M', None,
-        '需已知正确文本做基准（本脚本只验非空）')
-    # ═══ 🔴 2026-11-11 S1020/S1021：真源与页面都**没有"字幕显示时长"这个量** ═══
-    # index.html:1541-1544 明确「字幕不自动消失」（挂定时器会让长语音没播完字幕先没了）
-    # ⇒ 被比较的两个量之一不存在 ⇒ 捏造（形态 d）
+    # ── ③ D5d 仍标已废（真源与页面都没有"字幕显示时长"这个量）──
     rec('D5d 音字同步', 'M', None,
-        '[已废 DEPRECATED] 页面字幕不自动消失（index.html:1541-1544）⇒ "显示时长"不存在')
+        '[已废 DEPRECATED] 页面字幕不自动消失（index.html:1550-1551）⇒ "显示时长"不存在')
 
 
 def main():

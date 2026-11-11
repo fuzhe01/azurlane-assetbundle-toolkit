@@ -16331,3 +16331,68 @@ P0-4 ERROR 不许当绿（`.diag/spec_zone22.json` 22 条**全 ERROR** 曾得 ga
 (5) B 件 D5d           ⏳
 (6) C 件 D4d           ⏳
 ```
+
+
+---
+
+## ✅ S1066-S1068｜目标第 4 项完成（D3e / D5c / D5a 三项全补齐）
+
+### 三项实测（`--browser --model ougen_8`，`.diag/d1d5_d3e.json`）
+```
+✅ D3e 页面错误日志 0 条（不含 console.warn/error）  __l2ErrLog 0 条
+✅ D5a 有语音出字幕(逐字)  **13/13** 条与 skin_words 正文逐字相同
+✅ D5c 阴性(真动作无语音，无 reset)
+      前置：播 'complete' play=True on=True text='委托完成了吗…' ⇒ 有字幕
+      然后**不 reset** 直接播 'effect' play=True ⇒ **1.0s 内 on=False text=''**
+汇总（只统计 M 级）：**通过 11 / 失败 0 / 未实现 5（总 16）**
+```
+
+### D5a 加强（审核 P0-3）
+```
+旧：`hits > 0` + 固定 sleep(2.2) + 分母是**全库 28 个 l2d_action**
+    ⇒ 只证"至少一条出字幕"、分母跨模型混用（ougen_8 只有 13/28 存在）、时序不可判
+新：分母 = **model3.Motions(55) ∩ skin_voice.l2d(20) ∩ skin_words 正文非空** ⇒ **13 条**
+    判据 = 逐条 `text == skin_words.w[skin_id][group]`，任一不符即 FAIL
+    采样 = 轮询（≤8s，不固定 2.2s）
+实测：13/13 PASS，例 complete/home/login/mail/main_1..3/mission/mission_complete/
+      touch_body/touch_head/touch_special/wedding
+```
+
+### D5c 改用「一条序列」（审核 P0-1，两次同型失败后才对）
+```
+第一次（S1066）：把 neg 从 `touch_idle99`（不存在）换成页面真实的 effect/idle
+  ⇒ **仍然恒绿**：阴性循环前后插 `play('idle')`，而 `playVoice(g)` 对**任何** in-defs 组都会调用
+     无词组 ⇒ lineText='' ⇒ showSub 走 !text 分支清空
+     ⇒ **清空是上一步 idle 干的**，被测动作什么都没做也 PASS
+第二次（S1067）：**一条序列**
+  ① 播有语音动作 'complete' → 断言 on && text 非空（**不 reset**）
+  ② 直接播无语音动作 'effect' → 断言 (a) play 返回 **True**（动作真的播了）
+                                  (b) **1.0s 内** on==False && text==""
+⇒ 这才证明"清空是该动作做的"，且「动作不存在」与「动作无词」不再同结果
+实测：前置有字幕 ✓ / effect play=True ✓ / 1.0s 内变空 ✓
+```
+
+### D3e 改文案 + 加守卫（审核 P0-2 的"改文案"分支）
+```
+旧：文档与判据声称「**CDP console 采集**，0 条 error/warning」
+实况：读页面 `__l2ErrLog`，页面只挂 window.onerror + unhandledrejection，
+      **没有任何 console.error=/console.warn= 钩子**（全文件 grep = 0）
+      ⇒ warning 维度结构上恒 0、console.error 也不进这个日志
+且 `:270 if(!e) return {n:0}` ⇒ **探针缺失也判 PASS**（形态 j）
+
+新：
+① JS_ERR 加 `ok` 字段（`Array.isArray(__l2ErrLog)` 为假 ⇒ ok:false）
+② 判据：ok:false ⇒ record **None**（不可判，不计通过）
+③ 文案：「D3e 页面错误日志 0 条（**不含 console.warn/error**）」
+④ 文档同步：`docs/D1-D5_可执行判据.md` 的「CDP console 采集」已改
+```
+
+### 目标进度
+```
+(1) D2 重做            ✅
+(2) 停止条件②          🔶 判据修好，真数字 46.2%（state_set 80 条），全量 2410 待跑
+(3) A 件收尾            ✅
+(4) D3e / D5c / D5a    ✅ **本轮完成**
+(5) B 件 D5d           ⏳（需先排除 _vEl 的仪器嫌疑）
+(6) C 件 D4d           ⏳
+```
