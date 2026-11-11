@@ -15703,3 +15703,46 @@ PLAY_FAIL 4（present_like / task / detail / touch_2 / mission_complete 等）
 D5b 实际测的 6 个 slot（motion 组门控）：3384/3392 = **99.8%**
 ⇒ 三组数**不能互相换算**，报告里必须标口径
 ```
+
+
+### 🔶 S1037-S1038(C)｜D4d 改成**同页换船**，跑出 1 条 memory FAIL（待定性）
+
+#### 试过两条路，第一条不够
+```
+① setSkin（换同船兄弟皮肤，adaerbote_2 ↔ adaerbote_3）
+   实测「三重证据」里 **core=✗**：getParameterCount() 切走前后都是 467
+   ⇒ 同船不同皮肤**共用同一套参数** ⇒ **测不到跨模型残留**
+② openShip（换**船**，index.html:941）—— 船的标识字段是 **`id`** 不是 `key`
+   GALLERY.ships[0] = {id:'kubo', name, skins, live2dSkins, voiceCount, …}
+   ⇒ 已改用它
+```
+
+#### 实测（`--limit 4`，`.diag/d4d_c2.json`）
+```
+memory  可判 1 ｜ PASS 0 ｜ **FAIL 1**
+  aerbien_3/TouchDrag1  p0=0.000 拖后=0.414 切回=0.000 ⇒ **FAIL**（记忆没生效）
+revert  可判 1 ｜ PASS 1 ｜ FAIL 0
+  aerbien_3/TouchDrag2  p0=0.000 拖后=0.821 切回=0.000 ⇒ PASS（回弹生效）
+三重证据：mark **6/6** / core **0/6** / rows 5/6
+跳过：NO_CASE 5（这几个模型没有 revert=-1 的 drag 区）
+```
+
+#### 🔴 两条待定性（**不许当结论**）
+```
+① **core=0/6**：换船后 `getParameterCount()` 仍不变
+   ⇒ 要么两条船参数数恰好相同（467），要么 core 没真换
+   ⇒ 需用 `__l2Rows()[0].draw` 之类的**行内容**对比才能定
+② **memory 1 条 FAIL**：换船后参数从 0.414 掉回 0
+   ⇒ 可能是**真缺陷**（换船没走真源的 saveData/loadData），
+     也可能是判据读了**新船的同名参数**（touch_drag1 两条船都有）
+   ⇒ 真源确实只在 `stopDrag`（:278）与换皮肤（live2d.lua:946）调 saveData
+     ⇒ **"换船是否保存"本身是需要查的问题**，不是既定事实
+```
+
+#### 已成立的
+```
+· 同页换船可行（mark 6/6：切走切回后 window.__d4dMark 仍在 ⇒ 没 reload）
+· revert 态判定正确（回弹到 start_value）
+· 纯函数级 selftest PASS（保持 0.414 ⇒ True / 回 0 ⇒ False；回 0 ⇒ True / 停在 0.83 ⇒ False）
+· pins 桶可读（6 条全 0→0，无跨模型键）
+```

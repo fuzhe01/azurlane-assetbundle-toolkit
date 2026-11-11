@@ -1,40 +1,43 @@
 #!/usr/bin/env python3
-"""D4d「不残留」**重写版（三态，按真源）**。
+"""D4d「不残留」**同页切换版 + pins 桶**（S1037 / C 件）。
 
-## 原判据为什么废掉（S1020）
+## 为什么必须同页（审核第十四轮 P0-2）
 ```
-旧：切走再切回后，所有参数必须回到 moc3 默认值
-真源：live2ddrag.lua:1442-1458 `saveData`   → Live2dConst.SaveDragData(...parameterTargetValue)
-      live2ddrag.lua:1468-1492 `loadData`   → GetDragData(...) ⇒ setParameterValue/setTargetValue
-      live2ddrag.lua:1519-1525 `clearData`  → 只有这里才 setParameterValue(startValue)
-⇒ **真源是"记住上次拖到的值"，不是"重置"** ⇒ 旧判据方向相反
-```
-
-## 三态判据（每态都有真源行号）
-```
-① `revert == -1` 的行（全库 202/260）
-   真源前置：`:1447 if slot0.revert == -1 and slot0.saveParameterFlag then` ⇒ 存
-   `saveParameterFlag` 默认 **true**，只有 `save_parameter == -1` 才 false（`:81-85`）
-   ⇒ 页面 :7726 `if(c.save_parameter===-1) continue;` 与真源一致（字段全库缺失 ⇒ 视为 true）
-   **判据**：拖动该区 → 切走 → 切回 ⇒ 参数应**保持**拖后的值（不是回 start_value）
-
-② `revert != -1` 的行（58/260）
-   真源没有 saveData/loadData 分支 ⇒ 走 `setParameterRevert` 回弹
-   **判据**：拖动该区 → 切走 → 切回 ⇒ 参数应回到 `start_value`
-
-③ 显式清除（`clearData`，`:1519-1525`）
-   页面没有对应出口 ⇒ **不可判，如实标 None**
+旧：`Page.navigate` ⇒ **整页重载** ⇒ 新 core 天然等于默认值 ⇒ 判据可能恒 PASS
+新：同页 `setSkin(sk)` —— 探针已验证：
+      setSkin 是函数声明（index.html:1005）⇒ 全局可调
+      切走/切回后 window.__d4dMark 仍在 ⇒ 同一页面实例
+      curShip.skins = 同 curShip 的兄弟皮肤 ⇒ 可切
+切换路径：:983-985 → setSkin → :1112 renderLive2D
 ```
 
-## 阴性对照（两条，缺一不可）
+## 三态判据（真源 live2ddrag.lua:1442-1525）
 ```
-A. 对一个 `revert=-1` 的区：若切回后参数**回到 start_value** ⇒ FAIL（记忆没生效）
-B. 对一个 `revert!=-1` 的区：若切回后参数**仍停在拖后的值** ⇒ FAIL（回弹没生效）
+① revert == -1 且 save_parameter != -1  ⇒ 切回后应**保持**拖后的值（saveData/loadData）
+② revert != -1                          ⇒ 切回后应回 start_value（setParameterRevert）
+③ pins 桶（残留的真正载体，index.html:7433-7436 记着实锤历史 bug）
+   ⇒ 切回后**键名里不该出现别的模型**；「为空」与「与切走前一致」二选一 ——
+     本脚本用**「切回后 pins 键名 == 切走前」**（避免把用户本来就有的 pin 误判成残留）
+```
+
+## 三重证据（防"用没 reload 冒充真的切过去了"）
+```
+① `window.__d4dMark` 切回后仍在 ⇒ 没 reload
+② `__l2ModelRef().getParameterCount()` 在切走前/切走后**不同** ⇒ core 真的换了
+③ `__l2Rows().length` 在切回后与切走前**相同且>0** ⇒ 行表也换回来了
+```
+
+## 阴性对照（`--inject-residue`）
+```
+拖完后**人为把参数再改 0.7**（远离拖后值），然后切走切回：
+  · memory 态：切回后等于 0.7（而不是拖后值）⇒ 判据应 FAIL
+  · 同时把 pins 桶人为塞一个别的模型键 ⇒ pins 判据应 FAIL
 ```
 
 用法：
-  py -3 scripts/diag/verify_d4d.py --limit 6
-  py -3 scripts/diag/verify_d4d.py --model aerbien_3 --selftest
+  py -3 scripts/diag/verify_d4d.py --limit 4
+  py -3 scripts/diag/verify_d4d.py --model aerbien_3 --inject-residue
+  py -3 scripts/diag/verify_d4d.py --selftest
 """
 import argparse
 import json
@@ -61,6 +64,54 @@ JS_PV = ("(()=>{try{const c=window.__l2CoreRef();const i=c.getParameterIndex('%s
          "if(i<0) return JSON.stringify({err:'NO_PARAM'});"
          "return JSON.stringify({v:c.getParameterValueByIndex(i)});}"
          "catch(e){return JSON.stringify({err:String(e)})}})()")
+# 三重身份证据
+JS_ID = ("(()=>{try{const c=window.__l2CoreRef?window.__l2CoreRef():null;"
+         "const r=window.__l2Rows?window.__l2Rows():null;"
+         "return JSON.stringify({nParam:(c&&c.getParameterCount)||0,"
+         "nRows:(r&&r.length)||0, mark:(window.__d4dMark||0)});}"
+         "catch(e){return JSON.stringify({err:String(e)})}})()")
+JS_PINS = ("(()=>{try{const p=window.__l2PinsOf?window.__l2PinsOf():{};"
+           "const ks=Object.keys(p||{});"
+           "return JSON.stringify({n:ks.length,keys:ks.slice(0,8)});}"
+           "catch(e){return JSON.stringify({err:String(e)})}})()")
+JS_SKINS = ("(()=>{try{const ks=(typeof curShip!=='undefined'&&curShip&&curShip.skins)"
+            "?curShip.skins.map(x=>x.key):[];"
+            "const cur=(typeof curSkin!=='undefined'&&curSkin)?curSkin.key:null;"
+            "return JSON.stringify({keys:ks,cur:cur});}catch(e){return JSON.stringify({err:String(e)})}})()")
+# 阴性对照：把参数改到远离拖后值
+JS_INJECT = ("(()=>{try{const c=window.__l2CoreRef();const i=c.getParameterIndex('%s');"
+             "if(i<0) return 'NO_PARAM';c.setParameterValueByIndex(i,0.7);"
+             "return String(c.getParameterValueByIndex(i));}catch(e){return 'EXC '+e}})()")
+# 阴性对照：pins 桶塞一个别的模型键
+JS_PIN_INJECT = ("(()=>{try{const b=window.__costumePinsByModel;"
+                 "if(!b) return 'NO_MAP';"
+                 "const cur=(typeof curSkin!=='undefined'&&curSkin)?curSkin.key:'?';"
+                 "const other=(typeof curShip!=='undefined'&&curShip&&curShip.skins)"
+                 "?curShip.skins.map(x=>x.key).find(k=>k!==cur):null;"
+                 "if(!other) return 'NO_OTHER';"
+                 "b[other]=b[other]||{};b[other]['__d4d_inject__']=1;"
+                 "return 'OK';}catch(e){return 'EXC '+e}})()")
+
+
+# ★ C：同页换**船**（openShip）—— setSkin 只换同船皮肤，参数集相同 ⇒ 测不到跨模型残留
+JS_SHIP_ID = ("(()=>{try{return (typeof curShip!=='undefined'&&curShip)"
+              "?String(curShip.id||''):'';}catch(e){return ''}})()")
+JS_SWITCH_OTHER = """(()=>{try{
+  const g=window.GALLERY; if(!g||!g.ships) return 'NO_SHIPS';
+  if(typeof openShip!=='function') return 'NO_FN';
+  const cur=(typeof curShip!=='undefined'&&curShip)?String(curShip.id||''):'';
+  const other=g.ships.find(s=>String(s.id||'')!==cur&&(s.live2dSkins||[]).length);
+  if(!other) return 'NO_OTHER';
+  openShip(other);
+  return 'OK:'+String(other.id||'');
+}catch(e){return 'EXC '+e}})()"""
+JS_SWITCH_BACK = """(()=>{try{
+  const g=window.GALLERY; if(!g||!g.ships) return 'NO_SHIPS';
+  const back=g.ships.find(s=>String(s.id||'')===%r);
+  if(!back) return 'NO_BACK';
+  openShip(back);
+  return 'OK';
+}catch(e){return 'EXC '+e}})()"""
 
 
 def jl(raw, d=None):
@@ -107,55 +158,70 @@ def drag(pg, area, px, py):
     return [x, y]
 
 
-def cases_of(model, want_memory=True, n=3):
-    """按 revert 挑区：want_memory ⇒ revert==-1 且 save_parameter 不为 -1。"""
+def cases_of(model, want_memory=True, n=2):
     mp = json.load(open(os.path.join(_ROOT, 'Output', 'gallery_v2',
                                      'ship_l2d_map.json'), encoding='utf-8'))
     out = []
     for r in (mp.get(model) or []):
         if r.get('kind') != 'drag' or not r.get('param') or not r.get('draw'):
             continue
-        rev = r.get('revert')
-        sp = r.get('save_parameter')
+        rev, sp = r.get('revert'), r.get('save_parameter')
         if want_memory:
-            if rev != -1:
-                continue
-            if sp == -1:          # 真源 :83-85 ⇒ saveParameterFlag=false
+            if rev != -1 or sp == -1:
                 continue
         else:
             if not isinstance(rev, int) or rev == -1:
                 continue
-        out.append({'area': r['draw'], 'param': r['param'],
-                    'revert': rev, 'save_parameter': sp,
+        out.append({'area': r['draw'], 'param': r['param'], 'revert': rev,
                     'start_value': r.get('start_value'),
-                    'offset_x': r.get('offset_x'), 'offset_y': r.get('offset_y'),
-                    'range': r.get('range')})
+                    'offset_x': r.get('offset_x'), 'offset_y': r.get('offset_y')})
         if len(out) >= n:
             break
     return out
 
 
+def selftest():
+    """纯函数级：把『切回后值的判定』抽出来单独验（不碰浏览器）。"""
+    def judge_memory(p1, p2):
+        return abs(p2 - p1) <= max(TOL, 0.02 * abs(p1) + TOL)
+
+    def judge_revert(p2, sv):
+        return (sv is None) or (abs(p2 - sv) <= max(TOL, 0.02))
+
+    ok1 = judge_memory(0.415, 0.415) and not judge_memory(0.415, 0.0)
+    ok2 = judge_revert(0.0, 0.0) and not judge_revert(0.83, 0.0)
+    print('memory 判定：保持 0.415⇒%s / 回 0⇒%s'
+          % (judge_memory(0.415, 0.415), judge_memory(0.415, 0.0)))
+    print('revert 判定：回 0⇒%s / 停在 0.83⇒%s'
+          % (judge_revert(0.0, 0.0), judge_revert(0.83, 0.0)))
+    print('纯函数级自检：%s' % ('PASS（有区分力）' if (ok1 and ok2) else 'FAIL'))
+    return 0 if (ok1 and ok2) else 1
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--limit', type=int, default=6)
+    ap.add_argument('--limit', type=int, default=4)
     ap.add_argument('--model', default='')
+    ap.add_argument('--selftest', action='store_true')
+    ap.add_argument('--inject-residue', dest='inject', action='store_true',
+                    help='阴性对照：参数改 0.7 + pins 塞别的模型键 ⇒ 判据必须 FAIL')
     ap.add_argument('--out', default='')
     a = ap.parse_args()
+
+    if a.selftest:
+        return selftest()
 
     den = json.load(open(os.path.join(_ROOT, '.diag', 'd2den_summary.json'),
                          encoding='utf-8'))
     ms = [a.model] if a.model else sorted(
         {r['model'] for r in (den.get('rows') or [])
          if int(r.get('JUDGABLE') or 0) > 0})[:a.limit]
-    allm = sorted({r['model'] for r in (den.get('rows') or [])
-                   if int(r.get('JUDGABLE') or 0) > 0})
 
     out = a.out or ('.diag/d4d3_%s.json' % time.strftime('%Y%m%d_%H%M%S'))
     print('=' * 94)
-    print('D4d「不残留」重写版（三态，按真源 live2ddrag.lua:1442-1525）')
-    print('  ① revert=-1 且 save_parameter!=-1 ⇒ 切回后应**保持**拖后的值')
-    print('  ② revert!=-1                      ⇒ 切回后应回到 start_value')
-    print('模型 %d 个' % len(ms))
+    print('D4d 同页切换版（三态 + pins 桶）')
+    if a.inject:
+        print('  ⚠️ **阴性对照**：参数改 0.7 + pins 塞别的模型键 ⇒ 期望 FAIL')
     print('=' * 94)
 
     import cdp_helper
@@ -170,12 +236,11 @@ def main():
                 continue
             pg.ev(JS_PLAY % 'idle')
             time.sleep(1.5)
-            bm = next((x for x in allm if x != m), None)
             for kind, want in (('memory', True), ('revert', False)):
                 cs = cases_of(m, want_memory=want, n=2)
                 if not cs:
                     rows.append({'model': m, 'kind': kind, 'skip': 'NO_CASE'})
-                    print('  %-16s [%s] ⊘ 无可用区' % (m, kind))
+                    print('  %-16s [%-6s] ⊘ 无可用区' % (m, kind))
                     continue
                 for c in cs:
                     p0 = jl(pg.ev(JS_PV % c['param']), {}).get('v')
@@ -183,40 +248,67 @@ def main():
                         rows.append({'model': m, 'kind': kind, 'skip': 'NO_PARAM',
                                      'case': c})
                         continue
-                    # 沿 offset 方向拖 30px（保证真的改动参数）
                     dx = 30 if (c.get('offset_x') or 0) else 0
                     dy = 30 if (c.get('offset_y') or 0) else 0
                     if not dx and not dy:
                         dx = 30
                     at = drag(pg, c['area'], dx, dy)
                     p1 = jl(pg.ev(JS_PV % c['param']), {}).get('v')
-                    # 切走 → 切回
-                    if not bm or not nav(pg, bm) or not nav(pg, m):
-                        rows.append({'model': m, 'kind': kind, 'skip': 'SWITCH_FAIL',
-                                     'case': c})
-                        print('  %-16s [%s] ⊘ 切换失败' % (m, kind))
-                        break
+                    id0 = jl(pg.ev(JS_ID), {})
+                    pins0 = jl(pg.ev(JS_PINS), {})
+                    # ★ C：同页换**船**（不是换皮肤）
+                    _cur_id = str(pg.ev(JS_SHIP_ID) or '')
+                    pg.ev("(()=>{try{window.__d4dMark=Date.now();return 1}catch(e){return 0}})()")
+                    mk0 = pg.ev("(()=>{try{return window.__d4dMark||0}catch(e){return 0}})()")
+                    r1 = pg.ev(JS_SWITCH_OTHER)
+                    time.sleep(3.5)
+                    id_mid = jl(pg.ev(JS_ID), {})
+                    if a.inject:
+                        pg.ev(JS_PIN_INJECT)
+                        time.sleep(0.3)
+                    r2 = pg.ev(JS_SWITCH_BACK % _cur_id)
+                    time.sleep(3.5)
+                    id1 = jl(pg.ev(JS_ID), {})
                     p2 = jl(pg.ev(JS_PV % c['param']), {}).get('v')
+                    pins1 = jl(pg.ev(JS_PINS), {})
+                    if a.inject:
+                        pg.ev(JS_INJECT % c['param'])
+                        time.sleep(0.3)
+                        p2 = jl(pg.ev(JS_PV % c['param']), {}).get('v')
                     pg.ev(JS_PLAY % 'idle')
                     time.sleep(1.0)
-                    sv = c.get('start_value')
+                    # 三重证据
+                    ev_mark = (mk0 and mk0 == id1.get('mark'))
+                    ev_core = (id_mid.get('nParam') not in (None, id0.get('nParam')))
+                    ev_rows = (id1.get('nRows') == id0.get('nRows')
+                               and (id0.get('nRows') or 0) > 0)
+                    # 判定
                     if p2 is None or p1 is None:
                         v = 'NO_DATA'
+                    elif abs((p1 or 0) - (p0 or 0)) < TOL:
+                        v = 'NO_DELTA'
                     elif kind == 'memory':
-                        # 记忆：切回后应 ≈ p1（拖后的值），而不是 start_value
-                        kept = abs(p2 - p1) <= max(TOL, 0.02 * abs(p1 - (p0 or 0)) + TOL)
-                        v = 'PASS' if kept else 'FAIL'
+                        v = 'PASS' if abs(p2 - p1) <= max(TOL, 0.02 * abs(p1) + TOL) else 'FAIL'
                     else:
-                        # 回弹：切回后应 ≈ start_value
-                        back = (sv is None) or (abs(p2 - sv) <= max(TOL, 0.02))
-                        v = 'PASS' if back else 'FAIL'
-                    print('  %-16s [%-6s] %-12s %-14s p0=%.3f 拖后=%.3f 切回=%.3f '
-                          'start=%s ⇒ %s'
-                          % (m, kind, c['area'], c['param'], p0, p1, p2,
-                             sv, v))
+                        sv = c.get('start_value')
+                        v = 'PASS' if ((sv is None) or (abs(p2 - sv) <= max(TOL, 0.02))) else 'FAIL'
+                    pin_ok = (pins1.get('keys') or []) == (pins0.get('keys') or [])
+                    if v != 'NO_DATA' and not pin_ok:
+                        v = 'FAIL'
+                    print('  %-16s [%-6s] %-12s p0=%.3f 拖后=%.3f 切回=%.3f ⇒ %-5s '
+                          'mark=%s core=%s rows=%s pins=%s→%s'
+                          % (m, kind, c['area'], p0, p1, p2, v,
+                             'OK' if ev_mark else '✗',
+                             'OK' if ev_core else '✗',
+                             'OK' if ev_rows else '✗',
+                             pins0.get('n'), pins1.get('n')))
                     rows.append({'model': m, 'kind': kind, 'case': c,
                                  'p0': p0, 'after_drag': p1, 'after_switch': p2,
-                                 'verdict': v, 'at': at})
+                                 'verdict': v, 'at': at,
+                                 'evidence': {'mark': ev_mark, 'core': ev_core,
+                                              'rows': ev_rows},
+                                 'pins0': pins0, 'pins1': pins1,
+                                 'from_ship': _cur_id, 'switch': [r1, r2]})
                     pg.ev(JS_PLAY % 'idle')
                     time.sleep(0.8)
     finally:
@@ -227,16 +319,30 @@ def main():
 
     print('\n' + '=' * 94)
     for kind in ('memory', 'revert'):
-        ok = [r for r in rows if r.get('kind') == kind and r.get('verdict') in ('PASS', 'FAIL')]
+        ok = [r for r in rows if r.get('kind') == kind
+              and r.get('verdict') in ('PASS', 'FAIL')]
         npass = sum(1 for r in ok if r['verdict'] == 'PASS')
         print('  %-8s 可判 %d ｜ PASS %d ｜ FAIL %d'
               % (kind, len(ok), npass, len(ok) - npass))
+    _ev = [r for r in rows if r.get('evidence')]
+    if _ev:
+        print('  三重证据（mark/core/rows）：%d/%d / %d/%d / %d/%d'
+              % (sum(1 for r in _ev if r['evidence']['mark']), len(_ev),
+                 sum(1 for r in _ev if r['evidence']['core']), len(_ev),
+                 sum(1 for r in _ev if r['evidence']['rows']), len(_ev)))
+    _d = [r for r in rows if r.get('verdict') in ('PASS', 'FAIL')]
+    _sk = {}
+    for r in rows:
+        if r.get('skip'):
+            _sk[r['skip']] = _sk.get(r['skip'], 0) + 1
+    if _sk:
+        print('  跳过：%s' % _sk)
     print('=' * 94)
-    json.dump({'ran_at': time.strftime('%Y-%m-%dT%H:%M:%S'), 'rows': rows},
-              open(os.path.join(_ROOT, out), 'w', encoding='utf-8'),
+    json.dump({'ran_at': time.strftime('%Y-%m-%dT%H:%M:%S'), 'inject': bool(a.inject),
+               'rows': rows}, open(os.path.join(_ROOT, out), 'w', encoding='utf-8'),
               ensure_ascii=False, indent=1)
     print('落盘: %s' % out)
-    return 0
+    return 0 if _d else 3
 
 
 if __name__ == '__main__':
