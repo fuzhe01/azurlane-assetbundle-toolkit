@@ -16396,3 +16396,64 @@ P0-4 ERROR 不许当绿（`.diag/spec_zone22.json` 22 条**全 ERROR** 曾得 ga
 (5) B 件 D5d           ⏳（需先排除 _vEl 的仪器嫌疑）
 (6) C 件 D4d           ⏳
 ```
+
+
+---
+
+## ✅ S1069｜目标第 5 项（D5d 音字同步）完成
+
+### 探针结果（推翻了 S1032 的「音频元素从未创建」）
+```
+带 userGesture:true 触发后 **+0ms** 就连读：
+  [+  0ms] on=True  ct=0        hasEl=**True**  src='expedition.ogg' paused=False
+  [+ 16ms] on=True  ct=0.088
+  [+ 32ms] on=True  ct=0.16
+  [+ 50ms] on=True  ct=0.261
+  [+2s   ] on=True  ct=2.301    ← **仍在播，没被清掉**
+⇒ `_vEl` **完全可达**（hasEl:true）
+⇒ S1032 当年的 `hasEl:null` 是「无手势 ⇒ play() reject ⇒ :1520 把 _vEl 置 null」的仪器假象
+⇒ 审核第十四/十七轮的判断对
+```
+
+### 两条定义（审核重定义后）
+```
+① **起播同步**：`#mSub.on` 为真时 `currentTime < 0.3`
+   实测：on 出现时 ct=**0.000** ⇒ **PASS**
+② **播满**：`ended − start ≈ duration`（±0.5s）
+   实测：`Audio.duration` **恒 null**（+2s 仍 null，headless 拿不到）
+   ⇒ **结构性不可判**，如实记 None（不许判 PASS）
+```
+
+### 阴性对照（证明仪器有效）
+```
+播后 ~1s 调 `_vEl.pause()`：
+  pause ⇒ 'PAUSED'
+  ⇒ pause 后 ended=**False** paused=True ⇒ **有区分力**（pause 确实让 ended 不来）
+⇒ 「播满」这条虽然本轮不可判，但它的测量链条是活的
+```
+
+### 实现（`scripts/diag/verify_d5d.py`，新增）
+```
+· `ev_gesture()`：用 `Runtime.evaluate` 带 `userGesture:true`
+  （`gallery_ui_shots.Page.ev()` 不传这个 —— S1032 就是栽在这里）
+· `JS_ONE`：**同栈**同时取 lv / sub / _vEl（分两次读必假：ended 与 play.catch 都会清 _vEl）
+· 采样点：0 / 16 / 32 / 50 ms
+· `--selftest`：纯函数级（ct=0 ⇒ True / ct=0.5 ⇒ False；|10-10| ⇒ True / |10-8| ⇒ False / dur=None ⇒ None）
+· `--negctl`：播后 1s pause
+```
+
+### 实测汇总
+```
+真阳（--model ougen_8）   ：可判 1 ｜ PASS 1 ｜ FAIL 0   ⇒ 起播同步 PASS
+阴性（--negctl）         ：pause 后 ended=False ⇒ 有区分力
+```
+
+### 目标进度
+```
+(1) D2 重做            ✅
+(2) 停止条件②          🔶 判据修好，真数字 46.2%（state_set 80 条），全量 2410 待跑
+(3) A 件收尾            ✅
+(4) D3e / D5c / D5a    ✅
+(5) B 件 D5d           ✅ **本轮完成**
+(6) C 件 D4d           ⏳（p2=0 待时间序列定性、revert 需等回 idle、pins 阴性形状、__l2ModelRef 未接线）
+```
