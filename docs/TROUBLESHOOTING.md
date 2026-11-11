@@ -16206,3 +16206,71 @@ state_set_by_zone 的触发 = **点区名**（input.zone_names）
    ② 修 ND 4（基线==期望、曲线也能产出该值）
    ③ 跑全量 2410 条（150 条约 9 分钟 ⇒ 全量约 **2.4 小时**）
 ```
+
+
+---
+
+## 🔴🔴🔴 S1060-S1061｜**ND 是判据自己制造的** —— 删短路后 ND 4→0，还暴露出 7 条真 FAIL
+
+### 审核第二十三轮的裁决（逐条核实无误）
+```
+ND 4 条的原文 why：「触发组曲线对 param 是 anim ⇒ 产品按 §346「anim 让路」在播放期不写 pin
+                    ⇒ **播放期**采样必然采到曲线值，结构上不可判」
+但**这 4 条 spec 自己写**：
+  expect.observe_after = 「**动作播完并回落待机之后**」
+  decidable_rule ①②③ 全按「回落后 + 差分」设计
+⇒ 判据换了一个**规格没要求**的采样窗口，再宣布不可判
+⇒ **ND 是判据自己制造的**，不是产品/规格的问题
+
+且 ND 是**零观测**：`:590-603` 查到 nature 直接 return
+  ⇒ `nav_to_model` / `play` / 采样全在 `:604` 之后
+  ⇒ 4 条 observed 里只有 nature/trigger/model，**没有 baseline/after**
+⇒ 按 PLAN 语义属「未评估」⇒ 闸门③ 必须拦
+```
+
+### 修法（删短路，不新增档、不移出分母）
+```
+删掉 `_nat == 'anim'` 短路（原 :598-603）
+⇒ 4 条按 spec 自己的 decidable_rule 判：
+     观测值 ≠ 期望 ⇒ FAIL
+     == 期望 且 基线 ≠ 期望 ⇒ PASS
+     == 期望 且 基线 == 期望 ⇒ **CONFOUNDED**（PLAN 已认可的第 3 档，计入分母）
+⇒ 采样窗口必须对齐 `observe_after`：用 `--state-wait natural`
+  （quick 是播放期单点读，在 smooth_ms=800/3000 的行上会读到 tween 中途 ⇒ 假红）
+```
+
+### 🔴 实测结果（`state_set` 全量 80 条，`.diag/spec_stateset80.json`）
+```
+PASS 37 / FAIL **7** / CONFOUNDED 36 / **NO_DISCRIMINATION 0** / SKIP 0 / ERROR 0
+⇒ 闸门③ **通过**（ND=0 / SKIP=0）
+⇒ 真实通过率 **46.2%**（37/80）
+
+**ND 从 4 变成 0**，且**7 条真 FAIL 被暴露出来** —— 它们此前被 ND 短路藏掉了
+```
+
+### 我上一轮的两处错（审核判死）
+```
+① `--allow-nd`（把 ND 从分母踢掉 + gate_ok=True + return 0）
+   ⇒ 直接违反 PLAN:283「任一条未评估 ⇒ rc=3，**不输出任何通过率数字**」
+   ⇒ 已**移除**，闸门③ 恢复"一律拦"
+② 我在 S1057 里把 22 条 zone 叫「结构性不可判」—— 定性错了
+   审核核实：**可实现**（页面有 `__l2FireTrigger` :8545 / `__L2_SCREENOF` :6312 /
+   `__L2_SCREENIN` :6378 / `__L2_LOCALHITALL` :6207；22/22 区名在
+   hitarea_class + hitarea_order 全部登记）
+   ⇒ 正确说法是「**runner 未实现**（触发方式不同，不许用 run_state_set 冒充）」
+```
+
+### 仍待修（审核 P0-3 / P1）
+```
+P0-3 闸门② 的"全集"是**过滤后的条数**（`:1349` 只比 len(results)，从不比 len(doc['specs'])）
+     ⇒ --limit / --types / --exclude-types 都能缩分母且仍印"✓ 覆盖全集"（防线可绕）—— 未落盘
+P0-4 ERROR 不许当绿（22 条全 ERROR 曾得 gate.ok=true / rc=0）—— 只加了注释锚点
+P1-6 全量前必须加 checkpoint（现在 json.dump 只在结尾）+ 走 run_detached.py
+P1-7 规格 ID 唯一化：2410 行只有 **196 个唯一 id**（127 个 id 重复覆盖 2341 行）
+     ⇒ 闸门只 print id ⇒ "哪条 FAIL"永远查不到
+```
+
+### 口径更正
+```
+「150 条样本」实际是 **122 条**（--limit 30 按类型取，no_param_write 全库仅 2 条）
+```

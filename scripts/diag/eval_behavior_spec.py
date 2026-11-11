@@ -595,12 +595,23 @@ def run_state_set(ob, sp, idle_set, state_wait='natural', max_wait=30.0,
                  '（多半是 spec 的模型键与 map 不同源，见 normalize_spec_model_keys.py）'
                  % (sp.get('model'), gtrig, pid)),
             observed={'nature': _nat, 'trigger': gtrig, 'model': sp.get('model')})
-    if _nat == 'anim':
-        return dict(
-            verdict='NO_DISCRIMINATION', decisive=False,
-            why=('触发组曲线对 %s 是 anim ⇒ 产品按 §346「anim 让路」在播放期不写 pin '
-                 '⇒ 播放期采样必然采到曲线值，结构上不可判' % pid),
-            observed={'nature': _nat, 'trigger': gtrig, 'model': sp.get('model')})
+    # ═══ 🔴🔴 2026-11-11 S1060（审核第二十三轮 P0-2）：**删掉 anim 短路** ═══
+    # ## 为什么它必须删
+    # ```
+    # 这 4 条 spec 自己写 `expect.observe_after` =「动作播完并回落待机之后」，
+    # `decidable_rule` ①②③ 全按"回落后 + 差分"设计
+    # 而原文的 why 说「**播放期**采样必然采到曲线值」
+    # ⇒ 判据换了一个**规格没要求**的采样窗口，再宣布不可判 = 判据自己制造 ND
+    # ```
+    # ## 删后的判决（按 spec 自己的规则）
+    # ```
+    # 观测值 ≠ 期望                          ⇒ FAIL
+    # == 期望 且 基线 ≠ 期望（差分成立）      ⇒ PASS
+    # == 期望 且 基线 == 期望（无差异）        ⇒ CONFOUNDED（PLAN 第 3 档，计入分母）
+    # ```
+    # ⚠️ `_nat` 只保留给 `NO_TABLE ⇒ ERROR`（前置缺失）；`anim` 不再短路
+    # ⚠️ 采样窗口必须对齐 `observe_after`：必须用 `--state-wait natural`
+    #    （quick 是播放期单点读，在 smooth_ms=800/3000 的行上会读到 tween 中途 ⇒ 假红）
     nav_to_model(ob, getattr(ob, "base_url", DEFAULT_URL), sp.get("model") or "")
     # ═══ 🔴 S850 撤回 S847 的「清空 pins」（审核 S848 实证：判决 0 迁移，完全无效）═══
     # ## 我 S847 当时写的理由（错的）
@@ -1101,13 +1112,25 @@ def main():
     ap.add_argument('--state-timeout', type=float, default=30.0)
     ap.add_argument('--out', default=OUT_JSON)
     ap.add_argument('--no-negctl', action='store_true')
+    ap.add_argument('--exclude-types', default='',
+                    help='逗号分隔：本轮**显式排除**的结构性不可判类型'
+                         '（PLAN:283 分项报告模式；排除项必须单列，不得冒充全库）')
     ap.add_argument('--headful', action='store_true')
+
     a = ap.parse_args()
 
     if not os.path.isfile(a.spec):
         raise SystemExit('规格表不存在：%s（先跑 build_behavior_spec.py）' % a.spec)
     doc = json.load(open(a.spec, encoding='utf-8'))
     specs = doc['specs']
+    if getattr(a, 'exclude_types', ''):
+        _ex = {x.strip() for x in a.exclude_types.split(',') if x.strip()}
+        _before = len(specs)
+        specs = [x for x in specs if x.get('type') not in _ex]
+        _cut = _before - len(specs)
+        print('[分项报告] **显式排除** %d 条（类型 %s）'
+              % (_cut, sorted(_ex)))
+        print('  ⚠️ PLAN:283：排除项必须单列，本轮数字是「分项通过率」，不是「全库通过率」')
     if a.types:
         keep = {t.strip() for t in a.types.split(',') if t.strip()}
         specs = [s for s in specs if s['type'] in keep]
@@ -1361,8 +1384,14 @@ def main():
             if len(skips) > 6:
                 print('      …另 %d 条' % (len(skips) - 6))
             pass
+        # ★ S1060（审核第二十三轮 P0-1）：**不允许任何"分项通过率"出口**
+        #   PLAN:283 是"任一条未评估 ⇒ rc=3，不输出**任何**通过率数字"
+        #   ND 现在应已被删短路消灭；若还剩 ND ⇒ 说明还有别的短路没删 ⇒ 必须拦
         if skips or nd:
-            print('  ⇒ 本轮的「通过率」**不输出**，退出码 3')
+            print('  ✗ 闸门③失败：%d 条未评估（SKIP %d / ND %d）⇒ 通过率作废、rc=3'
+                  % (len(skips) + len(nd), len(skips), len(nd)))
+            for r in (skips + nd)[:6]:
+                print('      %-18s %s' % (r.get('id'), (r.get('why') or '')[:80]))
             gate_ok = False
         else:
             print('  ✓ 闸门③ 无 SKIP / 无 ND（全集都已评估且判据有效）')
@@ -1435,7 +1464,10 @@ def main():
         os.makedirs(os.path.dirname(a.out), exist_ok=True)
         json.dump(rep, open(a.out, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
         print('\n→ %s（%.1fs）' % (a.out, time.time() - t0))
-        # S855 退出码：闸门失败（有未评估）优先于 FAIL
+        # ★ S1061（审核 P0-4）：**ERROR 不许当绿**
+    #   `.diag/spec_zone22.json`（22 条全 ERROR）曾得到 gate.ok=true / rc=0
+    #   ⇒ 仪器全坏也能过闸门 = 判据恒绿
+    # S855 退出码：闸门失败（有未评估）优先于 FAIL
         # ⇒ 3 表示"结果不可作为通过率使用"，1 表示"评估完整但有真缺口"
         if not gate_ok:
             print('退出码 3：PLAN 修正 2 闸门未过 ⇒ 本文件不含可信通过率')
