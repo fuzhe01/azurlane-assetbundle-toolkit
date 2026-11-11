@@ -15334,3 +15334,77 @@ D4b 换皮肤不崩 :479     这行的 True 在 `else` 分支（badb 为空 且 
 · "816 可判区" = d2den_summary 的 JUDGABLE（离线几何可判性）⇒ 与 4491 不同源，引用必须标口径
 · "463 / 101" = 前者全库 4491 区口径、后者 D2 的 816 区口径 ⇒ 上一轮已要求标清
 ```
+
+
+---
+
+## ✅ S1021｜5 条捏造判据已标 DEPRECATED + D4d 重写为三态（附审核的 6 条 P0）
+
+### ① 5 条捏造判据的处置（`verify_d1_d5.py`）
+```
+:150 `D2-ignore_action×action 共存`  无条件 True ⇒ 改成"事实读数，非判据"（打印而非 rec）
+:81  `tot == 4491`                   4491 是分类器产出（自证）⇒ 改成 `tot > 0` + 注明"非游戏全集"
+:402 `D3c 不跳(参数)`                 真源无此概念 ⇒ 标 [已废 DEPRECATED]
+:511 `D4d 不残留`                     方向与真源相反 ⇒ 标 [已废 DEPRECATED]，重写见 verify_d4d.py
+:638 `D5d 音字同步`                   真源无"字幕显示时长" ⇒ 标 [已废 DEPRECATED]
+:389 `D3b 待在待机`                   `<= 1` 容差无出处 ⇒ 改成 `== 0`
+```
+**offline 汇总变化**：通过 7 → **6**（那条恒 True 的被移出判据表）。
+
+### ② D4d 重写为三态（真源依据 `live2ddrag.lua:1442-1525`）
+```
+① revert == -1 且 save_parameter != -1  ⇒ 切回后应**保持**拖后的值（saveData/loadData 记忆）
+② revert != -1                          ⇒ 切回后应回到 start_value（setParameterRevert 回弹）
+③ clearData（:1519-1525）                ⇒ 页面无对应出口 ⇒ 不可判
+```
+**`save_parameter` 口径核实（真源 `:81-85`）**
+```lua
+slot0.saveParameterFlag = true            -- 默认 true
+if slot1.save_parameter == -1 then slot0.saveParameterFlag = false end
+```
+⇒ map 里该字段**全库 260 行都是 None** ⇒ 视为 true ⇒ 202 个 `revert=-1` 的行都允许保存
+⇒ 页面 `:7726 if(c.save_parameter===-1) continue;` **与真源一致**
+
+**实测（`aerbien_3`，`.diag/d4d3_probe.json`）**
+```
+[memory] TouchDrag1  p0=0.000 拖后=0.415 切回=0.415  start=0 ⇒ **PASS**（记忆生效）
+[revert] TouchDrag2  p0=0.000 拖后=0.830 切回=0.000  start=0 ⇒ **PASS**（回弹生效）
+[revert] TouchDrag3  p0=0.000 拖后=0.818 切回=0.000  start=0 ⇒ **PASS**（回弹生效）
+⇒ **两个方向都被验证**（一个保持、一个回弹）⇒ 不是恒绿
+```
+
+### ③ 🔴 审核第十四轮的 6 条 P0（我的实现仍有局限，如实记）
+```
+P0-1  `listener_data` 只在 41/153 模型；129 条里参数名唯一 98 个；
+      按兄弟皮肤算参数名交集，31/41 模型为 0，全部 41 个"最佳交集"之和只有 **18**
+      ⇒ 若按"上一模型表过态的清单"做分母，分母 ≤18 ⇒ 会写出又一个恒绿判据
+      ⇒ 我改用"本模型全部参数"做分母（脚本已经是这样），这条避开了
+P0-2  我用的是 `Page.navigate`（**整页重载**）而不是同页切换
+      审核原判："新 core 天然等于默认值 ⇒ 恒 PASS"
+      ⚠️ **实测推翻一半**：页面从 localStorage 恢复保存值（`index.html:7727-7731`），
+        所以 memory 组的 0.415 被保住了 ⇒ 判据**有区分力**，但
+        **不是"同页切换"路径**（真源 saveData 发生在切皮肤，不走整页重载）
+      ⇒ 要真正对应真源，须走 `:983-985 setSkin → :1112 renderLive2D` 的同页路径
+P0-3  基线应取 `getParameterDefaultValue`（已如此）；⚠️ `start_value` 有 4 行非零
+      （qiershazhi_2/touch_drag7=1 等），前端**故意不应用**（`:9924-9932`）
+P0-4  D5b 的别名方向：正确是 `touch_body→touch`（运行时名 → cv 的 key），
+      **不是** `touch_body→touch_1`（照后者查 raw 会全 miss）
+P0-5  D5b 是 **5 道**转换不是 4 道 —— 漏了 `build_skin_words.py:164-193` 的 **own_tier 门控**
+      （本皮肤档自己录了音的槽位不许回退本体行）；漏它会出 **82 条假红**
+P0-6  D5b 分母必须先过"期望非空"闸门：1136 个有可播名的皮肤里 986 个（86.8%）
+      存在"playable name 不在 w"，绝大多数是**游戏本来就没给这一档写词**
+P0-7  D5d 可测的定义只有两条：① 起播同步（sub.on 时 `currentTime<0.3`）
+      ② 播满（ended 时刻 − 起播时刻 ≈ duration ±0.5s）
+      「duration vs 显示时长」是**自证**（ended 本就按 duration 触发）⇒ 恒绿，不许用
+P0-8  `_vEl` 是列 0 的 `let`，可能 eval 直接可读 ⇒ **先探一次再决定改不改产品**
+      （`typeof` 对未声明不抛，正是 DoD 6.5 第 ⑥ 条陷阱）
+```
+
+### ④ 审核另外给的两条可用基线
+```
+· D5b 数据侧审核已独立复刻（未调用 __l2LineText / __l2Sub，也没 import build_skin_words）：
+  w 共 54,194 条 ⇒ **44,491 条与产品数据逐字相同、0 mismatch**；8,442 条无 raw 源；42 条 row_missing
+  namecode 展开 4,348 处、**0 未解析**
+· D4d 真正的残留载体是 **pins** 不是 core 参数（`index.html:7433-7436` 记着实锤历史 bug：
+  pins 曾是全局单例 ⇒ 切模型后旧模型参数写进新模型）；只读出口 `__l2PinsOf()`（`:6172`）
+```

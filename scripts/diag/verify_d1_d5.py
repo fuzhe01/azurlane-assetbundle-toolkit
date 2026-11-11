@@ -78,7 +78,11 @@ def offline_d2_gap():
             for w in (info.get('warnings') or []):
                 warn_kind[str(w)[:40]] += 1
 
-    rec('D2-区总数', 'M', tot == 4491, '%d（方案要求 4491）' % tot)
+    # ═══ 🔴 2026-11-11 S1020/S1021：4491 不是"方案要求"，是**分类器自己产出的行数** ═══
+    # 旧写 `tot == 4491` ⇒ 自证：分类器不变就恒 True，分类器一改就报 False，与游戏对不对无关
+    # 改成只证"产出非空"；真正的分母口径见 .diag/d2den_summary.json（离线几何可判性）
+    rec('D2-区总数', 'M', tot > 0,
+        '%d（**分类器产出数**，非游戏全集；4491 是某一版的产出值，不能当"要求"）' % tot)
     n_entry = kinds.get('no-entry', 0)
     n_action = kinds.get('action', 0) + kinds.get('std-convention', 0)
     n_param = kinds.get('parameter', 0) + kinds.get('relation', 0) + kinds.get('event', 0)
@@ -147,9 +151,12 @@ def offline_d2_gap():
         for _n, _inf in _area.items():
             if _inf.get('ignore_action') == 1 and _inf.get('action'):
                 n_ign_act += 1
-    rec('D2-ignore_action×action 共存', 'M', True,
-        '%d 区（**正常语义**，非矛盾：真源 live2ddrag.lua:235-238 在 startDrag 里）'
-        % n_ign_act)
+    # ═══ 🔴 2026-11-11 S1020/S1021：这条**不是判据**，撤销 ═══
+    # 旧写：`rec('D2-ignore_action×action 共存', 'M', True, ...)` —— **无条件 True**
+    # ⇒ 从构造上不可能失败 ⇒ 捏造（形态 a：判据恒为 True）
+    # 它本质是"数了多少个区"这个**事实读数**，被包装成了判据
+    print('    [事实读数，非判据] ignore_action=1 且配有 action 的区：%d 个'
+          '（正常语义：真源 live2ddrag.lua:235-238 在 startDrag 里判）' % n_ign_act)
 
     # ③ 代码层：点击路径是否也拦 ignore_action
     # ═══ 🔴 2026-11-09 S904 修：上一版这条判据是**假绿灯**，必须重写 ═══
@@ -386,7 +393,9 @@ def browser_d3(pg, model, idle_secs=10.0):
     groups = [x.get('g') for x in log if isinstance(x, dict)]
     off_idle = [x for x in groups
                 if not (isinstance(x, str) and (x in idle or x.startswith('idle')))]
-    rec('D3b 待在待机', 'M', len(off_idle) <= 1,
+    # ═══ 2026-11-11 S1021：容差 `<= 1` 无出处 ⇒ 改成 `== 0` ═══
+    # 真源待机态不该切到非待机组（`live2d.lua` 的 idle 循环只有 idle 组）
+    rec('D3b 待在待机', 'M', len(off_idle) == 0,
         '%.0fs 内 %d 次变化，越界 %d 次 %r'
         % (idle_secs, len(groups), len(off_idle), off_idle[:3]))
 
@@ -399,8 +408,12 @@ def browser_d3(pg, model, idle_secs=10.0):
     rec('D3e 无异常', 'M', (e.get('n') or 0) == 0,
         '__l2ErrLog %d 条 %s' % (e.get('n') or 0, (e.get('keys') or [])[:3]))
 
+    # ═══ 🔴 2026-11-11 S1020/S1021：**真源里没有"参数不允许跳变"这个概念** ═══
+    # 证据：motion3.json 的曲线里就有 `Step 1→0`（bola_2 LegLWater1Move，17ms 硬切）
+    #       —— 那是**设计**，不是缺陷。判据凭"应该平滑"定 ⇒ 捏造（形态 d）
+    # 实测（scripts/diag/verify_d3c.py）：不排除 motion ⇒ 16/40 全误报；排除 ⇒ 分母 0
     rec('D3c 不跳(参数)', 'M', None,
-        '需逐帧参数快照（本脚本未实现；建议用 A3 基线快照的差分代替）')
+        '[已废 DEPRECATED] 真源无此概念（曲线阶跃是设计）⇒ 不计入"未实现"，也不计入"通过"')
     rec('D3d 不闪(视觉)', 'H', None, '需连续截图 diff，人看预警')
 
 
@@ -508,7 +521,15 @@ def browser_d4(pg, models):
     else:
         rec('D4c 切待机不崩', 'M', None, '该模型无待机组 ⇒ 不可判（不是 PASS）')
 
-    rec('D4d 不残留', 'M', None, '需按上一模型 listener_data 表态清单逐参数查（本脚本未实现）')
+    # ═══ 🔴 2026-11-11 S1020/S1021：原判据**方向与真源相反** ═══
+    # 真源：live2ddrag.lua:1442-1458 `saveData`（存 SaveDragData）
+    #       :1468-1492 `loadData`（读 GetDragData 恢复）⇒ **是记住，不是重置**
+    #       :1519-1525 `clearData` 才回 startValue
+    # 旧判据要求"全部回到默认值" ⇒ 捏造（形态 d）
+    # 重写版见 scripts/diag/verify_d4d.py（三态：记忆 / 回弹 / 清除）
+    rec('D4d 不残留', 'M', None,
+        '[已废 DEPRECATED] 原判据与真源相反（真源是记忆，只有 clearData 才回默认）'
+        ' ⇒ 重写版见 verify_d4d.py（三态）')
     rec('D4e 无 404', 'M', None, '需 CDP Network 采集（本脚本未实现）')
 
 
@@ -635,7 +656,11 @@ def browser_d5(pg, model, actions, neg_actions):
 
     rec('D5b 文本逐字正确', 'M', None,
         '需已知正确文本做基准（本脚本只验非空）')
-    rec('D5d 音字同步', 'M', None, '需 Audio.duration 采集（本脚本未实现）')
+    # ═══ 🔴 2026-11-11 S1020/S1021：真源与页面都**没有"字幕显示时长"这个量** ═══
+    # index.html:1541-1544 明确「字幕不自动消失」（挂定时器会让长语音没播完字幕先没了）
+    # ⇒ 被比较的两个量之一不存在 ⇒ 捏造（形态 d）
+    rec('D5d 音字同步', 'M', None,
+        '[已废 DEPRECATED] 页面字幕不自动消失（index.html:1541-1544）⇒ "显示时长"不存在')
 
 
 def main():

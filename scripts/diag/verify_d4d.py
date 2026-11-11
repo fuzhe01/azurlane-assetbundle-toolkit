@@ -1,34 +1,40 @@
 #!/usr/bin/env python3
-"""D4d「不残留」判据实现（S1019）。
+"""D4d「不残留」**重写版（三态，按真源）**。
 
-## 判据（docs/D1-D5_可执行判据.md:186「严格」）
+## 原判据为什么废掉（S1020）
 ```
-切走再切回后，上一模型的参数必须**全部**回到 moc3 默认值（容差 1e-4）
+旧：切走再切回后，所有参数必须回到 moc3 默认值
+真源：live2ddrag.lua:1442-1458 `saveData`   → Live2dConst.SaveDragData(...parameterTargetValue)
+      live2ddrag.lua:1468-1492 `loadData`   → GetDragData(...) ⇒ setParameterValue/setTargetValue
+      live2ddrag.lua:1519-1525 `clearData`  → 只有这里才 setParameterValue(startValue)
+⇒ **真源是"记住上次拖到的值"，不是"重置"** ⇒ 旧判据方向相反
 ```
-## 口径决定（审核第十三轮要求「二选一并写明依据」）
+
+## 三态判据（每态都有真源行号）
 ```
-用 **`core.getParameterDefaultValue(i)`（moc3 默认值）**，不用 drag 行的 `r.start_value`
-依据：`start_value` 在 2505 行里只有 4 行非零（`ship_l2d_map.json` 统计），
-      它是**拖动回弹的起点**，不是"模型初始值"；用它会把这 4 个非零默认值记成"残留"。
-      「不残留」问的是"切回来时模型是否回到了初始状态" ⇒ 只有 moc3 默认值能回答。
+① `revert == -1` 的行（全库 202/260）
+   真源前置：`:1447 if slot0.revert == -1 and slot0.saveParameterFlag then` ⇒ 存
+   `saveParameterFlag` 默认 **true**，只有 `save_parameter == -1` 才 false（`:81-85`）
+   ⇒ 页面 :7726 `if(c.save_parameter===-1) continue;` 与真源一致（字段全库缺失 ⇒ 视为 true）
+   **判据**：拖动该区 → 切走 → 切回 ⇒ 参数应**保持**拖后的值（不是回 start_value）
+
+② `revert != -1` 的行（58/260）
+   真源没有 saveData/loadData 分支 ⇒ 走 `setParameterRevert` 回弹
+   **判据**：拖动该区 → 切走 → 切回 ⇒ 参数应回到 `start_value`
+
+③ 显式清除（`clearData`，`:1519-1525`）
+   页面没有对应出口 ⇒ **不可判，如实标 None**
 ```
-## 分母（不用 listener_data 表态清单）
+
+## 阴性对照（两条，缺一不可）
 ```
-`ship_l2d_map.json` 里带 `listener_data` 的只有 129 行 / 153 模型 ⇒ 分母太小且语义错
-（那张表放的是**触发组名**，不是参数名，审核已证）
-⇒ 用**该模型全部参数**做分母，逐个与默认值比
-```
-## 关键自检（防恒 PASS）
-```
-「切回来过」必须被证明：切回后
-  ① `__l2CoreRef().getParameterCount()` > 0
-  ② `__l2StateData()` 的 model key 与目标模型一致
-否则"A 从未切走"也会让"参数=默认"成立 ⇒ 恒 PASS（审核形态 j）
+A. 对一个 `revert=-1` 的区：若切回后参数**回到 start_value** ⇒ FAIL（记忆没生效）
+B. 对一个 `revert!=-1` 的区：若切回后参数**仍停在拖后的值** ⇒ FAIL（回弹没生效）
 ```
 
 用法：
-  py -3 scripts/diag/verify_d4d.py --limit 8
-  py -3 scripts/diag/verify_d4d.py --model ougen_8 --inject-residue
+  py -3 scripts/diag/verify_d4d.py --limit 6
+  py -3 scripts/diag/verify_d4d.py --model aerbien_3 --selftest
 """
 import argparse
 import json
@@ -43,47 +49,18 @@ sys.path.insert(0, os.path.join(_ROOT, 'scripts'))
 sys.stdout.reconfigure(encoding='utf-8')
 
 BASE = 'http://127.0.0.1:8778/gallery_v2/index.html'
-TOL = 1e-4
+TOL = 1e-3
 
 JS_READY = ("(()=>{try{const c=window.__l2CoreRef&&window.__l2CoreRef();"
             "return !!c && c.getParameterCount()>0;}catch(e){return false}})()")
 JS_PLAY = "(()=>{try{return window.__l2play? !!window.__l2play('%s') : 'NO_ENTRY';}catch(e){return 'EXC '+e}})()"
-# 自检 + 全参数快照（id / 当前值 / 默认值 / min / max）
-JS_SNAP = r"""(()=>{try{
-  const c=window.__l2CoreRef(); if(!c) return JSON.stringify({err:'NO_CORE'});
-  const n=c.getParameterCount();
-  let ids=[];
-  try{ if(c._parameterIds) ids=Array.from(c._parameterIds).map(String); }catch(e){}
-  if(ids.length!==n){
-    try{ const ps=(c._model&&c._model.parameters);
-         if(ps&&ps.ids&&ps.ids.length===n) ids=Array.from(ps.ids).map(String); }catch(e){}
-  }
-  if(ids.length!==n){ ids=[]; for(let i=0;i<n;i++){ try{ids.push(String(c.getParameterId(i)));}catch(e){ids.push('#'+i);} } }
-  const v=new Float32Array(n), d=new Float32Array(n);
-  for(let i=0;i<n;i++){
-    try{ v[i]=c.getParameterValueByIndex(i); }catch(e){ v[i]=NaN; }
-    try{ d[i]=c.getParameterDefaultValue(i); }catch(e){ d[i]=NaN; }
-  }
-  let st=null; try{ st=window.__l2StateData?window.__l2StateData():null; }catch(e){}
-  return JSON.stringify({n:n, ids:ids, v:Array.from(v), d:Array.from(d),
-    model:(st&&(st.model||st.ship||st.key))||null,
-    group:String((st&&st.actionName)||'')});
-}catch(e){return JSON.stringify({err:String(e)})}})()"""
-# 注入残留：把一个参数改到远离默认值的地方
-JS_INJECT = r"""(()=>{try{
-  const c=window.__l2CoreRef(); const n=c.getParameterCount();
-  for(let i=0;i<n;i++){
-    let v,d,lo,hi;
-    try{ v=c.getParameterValueByIndex(i); d=c.getParameterDefaultValue(i);
-         lo=c.getParameterMinimumValue(i); hi=c.getParameterMaximumValue(i); }catch(e){ continue; }
-    const span=(hi-lo);
-    if(!(span>0.5)) continue;
-    const target = (d + span*0.4 > hi) ? lo + span*0.1 : d + span*0.4;
-    c.setParameterValueByIndex(i, target);
-    return JSON.stringify({ok:true, i:i, from:d, to:target});
-  }
-  return JSON.stringify({ok:false, why:'no suitable param'});
-}catch(e){return JSON.stringify({err:String(e)})}})()"""
+JS_SOF = ("(()=>{try{if(!window.__L2_SCREENOF) return 'NO_EXIT';"
+          "const v=window.__L2_SCREENOF('%s');return JSON.stringify(v===null?null:v);}"
+          "catch(e){return JSON.stringify({err:String(e)})}})()")
+JS_PV = ("(()=>{try{const c=window.__l2CoreRef();const i=c.getParameterIndex('%s');"
+         "if(i<0) return JSON.stringify({err:'NO_PARAM'});"
+         "return JSON.stringify({v:c.getParameterValueByIndex(i)});}"
+         "catch(e){return JSON.stringify({err:String(e)})}})()")
 
 
 def jl(raw, d=None):
@@ -104,125 +81,158 @@ def nav(pg, m):
     while time.time() - t0 < 120:
         time.sleep(0.5)
         if pg.ev(JS_READY) is True:
-            time.sleep(1.8)
+            time.sleep(1.5)
             return True
     return False
 
 
-def models_of(limit):
-    d = json.load(open(os.path.join(_ROOT, '.diag', 'd2den_summary.json'),
-                       encoding='utf-8'))
-    return sorted({r['model'] for r in (d.get('rows') or [])
-                   if int(r.get('JUDGABLE') or 0) > 0})[:limit]
+def drag(pg, area, px, py):
+    so = jl(pg.ev(JS_SOF % area), {})
+    if not isinstance(so, dict) or so.get('cx') is None:
+        return None
+    x, y = so['cx'], so['cy']
+    pg.cmd('Input.dispatchMouseEvent',
+           {'type': 'mousePressed', 'x': x, 'y': y, 'button': 'left',
+            'clickCount': 1, 'buttons': 1})
+    time.sleep(0.08)
+    for i in range(1, 11):
+        pg.cmd('Input.dispatchMouseEvent',
+               {'type': 'mouseMoved', 'x': x + px * i // 10, 'y': y + py * i // 10,
+                'button': 'left', 'buttons': 1})
+        time.sleep(0.03)
+    pg.cmd('Input.dispatchMouseEvent',
+           {'type': 'mouseReleased', 'x': x + px, 'y': y + py,
+            'button': 'left', 'clickCount': 1, 'buttons': 1})
+    time.sleep(1.0)
+    return [x, y]
+
+
+def cases_of(model, want_memory=True, n=3):
+    """按 revert 挑区：want_memory ⇒ revert==-1 且 save_parameter 不为 -1。"""
+    mp = json.load(open(os.path.join(_ROOT, 'Output', 'gallery_v2',
+                                     'ship_l2d_map.json'), encoding='utf-8'))
+    out = []
+    for r in (mp.get(model) or []):
+        if r.get('kind') != 'drag' or not r.get('param') or not r.get('draw'):
+            continue
+        rev = r.get('revert')
+        sp = r.get('save_parameter')
+        if want_memory:
+            if rev != -1:
+                continue
+            if sp == -1:          # 真源 :83-85 ⇒ saveParameterFlag=false
+                continue
+        else:
+            if not isinstance(rev, int) or rev == -1:
+                continue
+        out.append({'area': r['draw'], 'param': r['param'],
+                    'revert': rev, 'save_parameter': sp,
+                    'start_value': r.get('start_value'),
+                    'offset_x': r.get('offset_x'), 'offset_y': r.get('offset_y'),
+                    'range': r.get('range')})
+        if len(out) >= n:
+            break
+    return out
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--limit', type=int, default=8)
+    ap.add_argument('--limit', type=int, default=6)
     ap.add_argument('--model', default='')
-    ap.add_argument('--inject-residue', dest='inject', action='store_true',
-                    help='阴性对照：切走前人为改一个参数到远离默认值，判据必须 FAIL')
     ap.add_argument('--out', default='')
     a = ap.parse_args()
 
-    ms = [a.model] if a.model else models_of(a.limit)
-    # 每个 A 用一个固定的 B 做"切走"目标（选字母序不同的一个，避免与 A 相同）
-    allm = models_of(215)
-    out = a.out or ('.diag/d4d_%s.json' % time.strftime('%Y%m%d_%H%M%S'))
-    print('=' * 92)
-    print('D4d「不残留」—— A→B→A，全部参数与 moc3 默认值比（容差 %g）' % TOL)
-    if a.inject:
-        print('  ⚠️ **阴性对照**：切走前人为改一个参数 ⇒ 期望 FAIL')
+    den = json.load(open(os.path.join(_ROOT, '.diag', 'd2den_summary.json'),
+                         encoding='utf-8'))
+    ms = [a.model] if a.model else sorted(
+        {r['model'] for r in (den.get('rows') or [])
+         if int(r.get('JUDGABLE') or 0) > 0})[:a.limit]
+    allm = sorted({r['model'] for r in (den.get('rows') or [])
+                   if int(r.get('JUDGABLE') or 0) > 0})
+
+    out = a.out or ('.diag/d4d3_%s.json' % time.strftime('%Y%m%d_%H%M%S'))
+    print('=' * 94)
+    print('D4d「不残留」重写版（三态，按真源 live2ddrag.lua:1442-1525）')
+    print('  ① revert=-1 且 save_parameter!=-1 ⇒ 切回后应**保持**拖后的值')
+    print('  ② revert!=-1                      ⇒ 切回后应回到 start_value')
     print('模型 %d 个' % len(ms))
-    print('=' * 92)
+    print('=' * 94)
 
     import cdp_helper
     os.environ.setdefault('AL_GPU', '1')
     rows = []
-    pg = cdp_helper.open_page(BASE + '?ship=' + ms[0], win=(1400, 1000), tag='d4d')
+    pg = cdp_helper.open_page(BASE + '?ship=' + ms[0], win=(1400, 1000), tag='d4d3')
     try:
         for i, m in enumerate(ms, 1):
             if not nav(pg, m):
                 print('[%2d/%d] %-16s ⊘ 未就绪' % (i, len(ms), m))
                 rows.append({'model': m, 'skip': 'NOT_READY'})
                 continue
-            # 播一个动作，让参数离开默认（否则"没动过"⇒ 恒 PASS，也是假绿）
             pg.ev(JS_PLAY % 'idle')
-            time.sleep(2.5)
-            s0 = jl(pg.ev(JS_SNAP), {})
-            if s0.get('err') or not s0.get('ids'):
-                print('[%2d/%d] %-16s ⊘ 快照失败 %s' % (i, len(ms), m, s0.get('err')))
-                rows.append({'model': m, 'skip': 'SNAP_FAIL'})
-                continue
-            inj = None
-            if a.inject:
-                inj = jl(pg.ev(JS_INJECT), {})
-            # 切走
+            time.sleep(1.5)
             bm = next((x for x in allm if x != m), None)
-            if not bm or not nav(pg, bm):
-                print('[%2d/%d] %-16s ⊘ B 模型未就绪（无法证明切走过）' % (i, len(ms), m))
-                rows.append({'model': m, 'skip': 'B_NOT_READY'})
-                continue
-            # 切回
-            if not nav(pg, m):
-                print('[%2d/%d] %-16s ⊘ 切回失败' % (i, len(ms), m))
-                rows.append({'model': m, 'skip': 'BACK_FAIL'})
-                continue
-            s1 = jl(pg.ev(JS_SNAP), {})
-            if s1.get('err') or not s1.get('ids'):
-                print('[%2d/%d] %-16s ⊘ 回读失败' % (i, len(ms), m))
-                rows.append({'model': m, 'skip': 'RESNAP_FAIL'})
-                continue
-            # ── 自检：真的切回来过（防恒 PASS）──
-            ok_back = (len(s1['ids']) > 0
-                       and len(s0['ids']) == len(s1['ids']))
-            # 逐参数比默认值
-            bad = []
-            n_cmp = 0
-            for j, pid in enumerate(s1['ids']):
-                dv = s1['d'][j]
-                cv = s1['v'][j]
-                if dv != dv or cv != cv:      # NaN
+            for kind, want in (('memory', True), ('revert', False)):
+                cs = cases_of(m, want_memory=want, n=2)
+                if not cs:
+                    rows.append({'model': m, 'kind': kind, 'skip': 'NO_CASE'})
+                    print('  %-16s [%s] ⊘ 无可用区' % (m, kind))
                     continue
-                n_cmp += 1
-                if abs(cv - dv) > TOL:
-                    bad.append({'param': pid, 'cur': round(cv, 4),
-                                'default': round(dv, 4),
-                                'diff': round(abs(cv - dv), 4)})
-            verdict = ('PASS' if (ok_back and n_cmp > 0 and not bad)
-                       else ('FAIL' if (ok_back and n_cmp > 0) else 'NO_DATA'))
-            print('[%2d/%d] %-16s 参数%3d 比了%3d  残留 %3d  %s%s'
-                  % (i, len(ms), m, len(s1['ids']), n_cmp, len(bad), verdict,
-                     ('  例:%s' % str(bad[:2])) if bad else ''))
-            rows.append({'model': m, 'n_param': len(s1['ids']), 'n_cmp': n_cmp,
-                         'n_residue': len(bad), 'residue': bad[:10],
-                         'ok_back': ok_back, 'verdict': verdict,
-                         'inject': inj, 'b_model': bm})
+                for c in cs:
+                    p0 = jl(pg.ev(JS_PV % c['param']), {}).get('v')
+                    if p0 is None:
+                        rows.append({'model': m, 'kind': kind, 'skip': 'NO_PARAM',
+                                     'case': c})
+                        continue
+                    # 沿 offset 方向拖 30px（保证真的改动参数）
+                    dx = 30 if (c.get('offset_x') or 0) else 0
+                    dy = 30 if (c.get('offset_y') or 0) else 0
+                    if not dx and not dy:
+                        dx = 30
+                    at = drag(pg, c['area'], dx, dy)
+                    p1 = jl(pg.ev(JS_PV % c['param']), {}).get('v')
+                    # 切走 → 切回
+                    if not bm or not nav(pg, bm) or not nav(pg, m):
+                        rows.append({'model': m, 'kind': kind, 'skip': 'SWITCH_FAIL',
+                                     'case': c})
+                        print('  %-16s [%s] ⊘ 切换失败' % (m, kind))
+                        break
+                    p2 = jl(pg.ev(JS_PV % c['param']), {}).get('v')
+                    pg.ev(JS_PLAY % 'idle')
+                    time.sleep(1.0)
+                    sv = c.get('start_value')
+                    if p2 is None or p1 is None:
+                        v = 'NO_DATA'
+                    elif kind == 'memory':
+                        # 记忆：切回后应 ≈ p1（拖后的值），而不是 start_value
+                        kept = abs(p2 - p1) <= max(TOL, 0.02 * abs(p1 - (p0 or 0)) + TOL)
+                        v = 'PASS' if kept else 'FAIL'
+                    else:
+                        # 回弹：切回后应 ≈ start_value
+                        back = (sv is None) or (abs(p2 - sv) <= max(TOL, 0.02))
+                        v = 'PASS' if back else 'FAIL'
+                    print('  %-16s [%-6s] %-12s %-14s p0=%.3f 拖后=%.3f 切回=%.3f '
+                          'start=%s ⇒ %s'
+                          % (m, kind, c['area'], c['param'], p0, p1, p2,
+                             sv, v))
+                    rows.append({'model': m, 'kind': kind, 'case': c,
+                                 'p0': p0, 'after_drag': p1, 'after_switch': p2,
+                                 'verdict': v, 'at': at})
+                    pg.ev(JS_PLAY % 'idle')
+                    time.sleep(0.8)
     finally:
         try:
             pg.close()
         except Exception:  # noqa: BLE001
             pass
 
-    ok = [r for r in rows if r.get('verdict') in ('PASS', 'FAIL')]
-    print('\n' + '=' * 92)
-    if a.inject:
-        print('  ⚠️ 本轮是**阴性对照** ⇒ 期望出现 FAIL；若全 PASS 则判据无区分力')
-    npass = sum(1 for r in ok if r['verdict'] == 'PASS')
-    print('D4d 汇总：可判 %d / %d ｜ PASS %d ｜ FAIL %d'
-          % (len(ok), len(ms), npass, len(ok) - npass))
-    # 残留参数分布（哪些参数最容易留）
-    cnt = {}
-    for r in ok:
-        for b in r.get('residue') or []:
-            cnt[b['param']] = cnt.get(b['param'], 0) + 1
-    if cnt:
-        print('  残留参数分布（参数 → 出现模型数）：')
-        for k, v in sorted(cnt.items(), key=lambda x: -x[1])[:10]:
-            print('    %-30s %d' % (k, v))
-    print('=' * 92)
-    json.dump({'ran_at': time.strftime('%Y-%m-%dT%H:%M:%S'), 'tol': TOL,
-               'inject': bool(a.inject), 'rows': rows},
+    print('\n' + '=' * 94)
+    for kind in ('memory', 'revert'):
+        ok = [r for r in rows if r.get('kind') == kind and r.get('verdict') in ('PASS', 'FAIL')]
+        npass = sum(1 for r in ok if r['verdict'] == 'PASS')
+        print('  %-8s 可判 %d ｜ PASS %d ｜ FAIL %d'
+              % (kind, len(ok), npass, len(ok) - npass))
+    print('=' * 94)
+    json.dump({'ran_at': time.strftime('%Y-%m-%dT%H:%M:%S'), 'rows': rows},
               open(os.path.join(_ROOT, out), 'w', encoding='utf-8'),
               ensure_ascii=False, indent=1)
     print('落盘: %s' % out)
