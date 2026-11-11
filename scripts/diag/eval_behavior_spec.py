@@ -836,11 +836,36 @@ def run_costume_map(ob, sp, idle_set):
                 decisive=True, observed={'want': e, 'got': got})
 
 
+# ★ S1057：`state_set_by_zone` 与 `state_set` 判据语义逐字相同（差别只在触发方式）
+#   实测规格：两者都有 input.param / expect.param / expect.value / expect.op_kind，
+#   `state_set_by_zone` 额外有 input.zone_names（点击区名）
+#   ⇒ 若该 spec **没有** input.action（只有 zone_names）⇒ 触发方式不同 ⇒ 记 SKIP，
+#     不许用 `run_state_set` 以错误方式跑出 PASS（那是把"没实现"洗成"通过"）
+def run_state_set_by_zone(ob, sp, idle_set, **kw):
+    # ⚠️ 签名必须是 (ob, sp, idle_set, ...) —— 与其余 runner 一致
+    #    第一版写成 (spec, ob, **kw) ⇒ 报 "takes 2 positional arguments but 3 were given"
+    #    （22 条全 ERROR 就是它；这是 DoD 6.5 的"装了没接线"同型）
+    inp = sp.get('input') or {}
+    has_action = bool(inp.get('action') or inp.get('action_list')
+                      or sp.get('action'))
+    if not has_action:
+        # ⚠️ 返回格式必须是 **dict**（其余 runner 都是 dict(...)）；
+        #    第一版返回 tuple ⇒ 主流程 `r.update(pref)` 报
+        #    "AttributeError: 'tuple' object has no attribute 'update'"（22 条全崩）
+        return dict(verdict='SKIP',
+                    why='state_set_by_zone 的触发是**按区名点**（zone_names=%r），'
+                        'runner 只支持动作触发 ⇒ 本类型未实现（不许用 run_state_set 冒充）'
+                        % ((inp.get('zone_names') or [])[:3],),
+                    decisive=False, observed={})
+    return run_state_set(ob, sp, idle_set, **kw)
+
+
 RUNNERS = {
     'circle_toggle': run_circle,
     'costume_map': run_costume_map,
     'action_trigger': run_action,
     'state_set': run_state_set,
+    'state_set_by_zone': run_state_set_by_zone,   # ★ S1057：补上（22 条）
     'no_param_write': run_no_param_write,
 }
 

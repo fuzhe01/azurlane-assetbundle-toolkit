@@ -16159,3 +16159,50 @@ SOURCE_OF_TRUTH:22     2505 行 → **3900**（换源后未改，mtime 2026-11-0
 D1-D5:798              仍把 816/565/92.2% 列「当前唯一可用」→ 指向 816/520/18.85%
 build_behavior_spec 的 crosscheck 只核 map 的 **id 集合**，从未核 action/param 字段值
 ```
+
+
+---
+
+## S1057｜`state_set_by_zone` runner 已补（诚实地记 SKIP，不冒充通过）
+
+### 三次失败（都是"装了没接线"同型，全程 15 分钟）
+```
+① 第一版签名 `run_state_set_by_zone(spec, ob, **kw)`
+   ⇒ 主流程按 `(ob, sp, idle_set, ...)` 调用 ⇒ **22 条全 ERROR**
+     "takes 2 positional arguments but 3 were given"
+② 改成 `(ob, sp, idle_set, **kw)` 后：返回 `('SKIP', ...)` **tuple**
+   ⇒ 主流程 `r.update(pref)` ⇒ **22 条全崩**
+     "AttributeError: 'tuple' object has no attribute 'update'"
+③ 改成 `dict(verdict='SKIP', why=..., decisive=False, observed={})` ⇒ **行为正确**
+```
+
+### 现在的行为（正确但不完整）
+```
+闸门② 六类覆盖全集：PASS 0 + FAIL 0 + CONF 0 + ERR 0 + ND 0 + **SKIP 22** + KU 0 = 22
+✗ 闸门③ 失败：22 条未评估（SKIP）⇒ 通过率作废、rc=3
+
+SKIP 的理由（写进 why）：
+  「state_set_by_zone 的触发是**按区名点**（zone_names=['TouchDrag9']），
+    runner 只支持动作触发 ⇒ 本类型未实现（不许用 run_state_set 冒充）」
+```
+
+### 为什么**不许**用 `run_state_set` 冒充
+```
+state_set 的触发 = 播动作（按 action）
+state_set_by_zone 的触发 = **点区名**（input.zone_names）
+⇒ 用 run_state_set 跑 = 换了触发方式 ⇒ 观测到的不是"按区名点"的行为
+⇒ 出来的 PASS 会把"没实现"洗成"通过"（形态 e）
+⇒ 所以宁记 SKIP，让闸门③ 拦住
+```
+
+### 停止条件② 现在的真实状态
+```
+✅ 口径已纠正：规格表 = `behavior_spec*.json`（2410 条），不是 map 4124 / hitarea 4491
+✅ 分母算式已修（PASS+FAIL+CONFOUNDED+ERROR，此前漏 CONF/ERR 能差 1.8 倍）
+✅ 150 条样本：PASS 109 / FAIL 0 / CONF 9 / ND 4 ⇒ 可判 118 里 **92.4%**
+   ⇒ 但闸门③ 因 **ND 4**（NO_DISCRIMINATION）不输出 ⇒ 不能当"≥95%"引用
+❌ 要真出数字还差两步：
+   ① 实现"按区名点"触发（22 条 state_set_by_zone）
+   ② 修 ND 4（基线==期望、曲线也能产出该值）
+   ③ 跑全量 2410 条（150 条约 9 分钟 ⇒ 全量约 **2.4 小时**）
+```
