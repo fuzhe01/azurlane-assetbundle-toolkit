@@ -16688,3 +16688,63 @@ json 里看不出那 22 条是什么、为何排除
 pid 28760 / --ckpt-every 20 / --resume / 分母 2388
 启动即写入 boot ckpt ⇒ 即使死在第 1 条也能判定"曾启动"
 ```
+
+
+---
+
+## 🔴 S1077｜全量第三次：**Chrome 在第 56 条死掉，空转 2333 条**
+
+### 事故实测（`.diag/spec_r1.json`）
+```
+前 55 条：全部 PASS（PPPP…P）
+第 56 条起：**连续 2333 条 ERROR**，其中 **2332 条是 [WinError 10054]**（远程主机强迫关闭连接）
+⇒ Chrome 在第 56 条处死掉，之后每条都在连一个死连接
+⇒ 白跑 449.5 秒，产出 2388 条结果里 2333 条是垃圾
+⇒ summary: pass 55 / error 2333 / pass_rate **2.3%** / gate.ok **false**
+```
+
+### 修法：连续失败熔断（`--max-consec-err`，默认 8）
+```
+连续 8 条 ERROR ⇒ 立即中止 + 打印熔断位置 + 明确说"这不是产品结论，请 --resume 续跑"
+⇒ 同样的故障从"空转 2333 条"变成"8 条后停"
+实测：4 条正常样本不会误触发（PASS 4 / FAIL 0，闸门②③ 全过）
+```
+
+### 三次全量的失败模式汇总（都是仪器，不是判据）
+```
+run1 33/2388 死  —— 无 ckpt（N=40 未到）⇒ 当时无法判定
+run2 29/2388 死  —— 有 ckpt 20 行（ckpt 生效）
+run3 2388/2388 跑完但 2333 条 WinError —— Chrome 中途死，脚本无熔断
+⇒ 三次都指向同一件事：**Chrome/CDP 在长跑中不稳**
+⇒ 候选原因（审核提出，未证）：`.diag` 配额回收删掉 Chrome profile
+   （chrome_tree.py 的 DIAG_MAX_PROFILE_GB=3.0 / DIAG_KEEP_RECENT=5，会删 chrome_*/tmp*）
+```
+
+### 关于外部优化建议的核对结论（本轮的另一半产出）
+```
+A. **pose3 / exp3 完全不存在 = 数据源问题，不是管线漏提取**
+   原始源包 files/AssetBundles/live2d/ougen_8（26 MB）用 UnityPy 列全部对象：
+     TextAsset(49) 只有 1 个 = ougen_8.physics3
+     **没有 pose3、没有 exp3**
+   MonoBehaviour(115) 清单里**完全没有 CubismPoseController**
+     （只有 EyeBlink / Mouth / Look / Physics / Mask / Raycastable）
+   ⇒ 碧蓝航线**不用 Cubism 标准的 pose3.json 做部件互斥**
+   ⇒ 建议 §2.1「接 pose3 修部位缺失」对本项目**不适用**
+
+B. **PartOpacity 曲线是真问题，但根因是 vendor 的一个默认开关**
+   motion3 的 Target：Parameter 2,718,773 / **PartOpacity 85,774** / Model 2,585
+   含 PartOpacity 曲线的模型：**194 个**
+   vendor doUpdateParameters 的 PartOpacity 分支：
+     if (CubismConfig.setOpacityFromMotion) { setPartOpacityById(...) }   ← 真正改透明度
+     else { setParameterValueById(...) }                                  ← 退化成写同名参数
+   `CubismConfig.setOpacityFromMotion = **false**`（默认）
+   页面里 `setOpacityFromMotion` 出现 **0 次** ⇒ 从未设置
+   ⇒ 85774 条 PartOpacity 曲线没有真正改部件透明度
+   ⚠️ 改这一行的**副作用待审核确认**（不再"写同名参数"可能让某些模型状态变化）
+
+C. **建议里有些条本项目其实已做**（不能当待做）
+   · physics3：264/264 都有文件，且 vendor 会读 `FileReferences.Physics` 自动加载
+   · hitTest：页面 `hitTest` 出现 **0 次** ⇒ 用的是自建几何判定（`__L2_LOCALHITALL`），
+     不是 vendor 的 bbox 兜底 ⇒ 建议 §2.6.1/§2.6.3 的修法**不适用**（已是自建实现）
+   · FadeIn/Out：页面有 fadeIn 1 处 / FadeIn 6 处
+```

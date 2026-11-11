@@ -1149,6 +1149,8 @@ def main():
                     help='跳过过滤后的前 N 条（分段跑/续跑用）')
     ap.add_argument('--resume', action='store_true',
                     help='读 <out>.ckpt.json 的 done 自动续跑')
+    ap.add_argument('--max-consec-err', type=int, default=8,
+                    help='连续 N 条 ERROR 即熔断（Chrome 死掉时避免空转），0=关闭')
     ap.add_argument('--ckpt-every', type=int, default=50,
                     help='每 N 条落一次 checkpoint（0=关闭）；'
                          '断在中途可用 <out>.ckpt.json 判定跑到第几条')
@@ -1270,6 +1272,8 @@ def main():
         # ★ S1076（审核 P0-1）：**进循环前先钉一个 done=0 的 ckpt**
         #   否则死在第 N 条之前（N = --ckpt-every）会留下零产物，
         #   与「正常完成」不可区分（run1 实测：死在第 33 条、N=40 ⇒ 什么都没留）
+        _consec = 0
+        _fuse = False
         _CKTMP = os.path.abspath(a.out) + '.ckpt.json'
         try:
             with open(_CKTMP, 'w', encoding='utf-8') as _f0:
@@ -1364,6 +1368,21 @@ def main():
                     r['verdict'] = 'KNOWN_UNIMPL'
             r.update(pref)
             results.append(r)
+            if _fuse:
+                break
+            # ★ S1077：连续失败熔断 —— 实测 Chrome 在第 56 条死后空转了 2333 条
+            _mce = int(getattr(a, "max_consec_err", 8) or 0)
+            if _mce and r.get("verdict") == "ERROR":
+                _consec += 1
+                if _consec >= _mce:
+                    print("\n[熔断] 连续 %d 条 ERROR ⇒ 判定为仪器失效（Chrome/CDP 死）"
+                          "，在第 %d / %d 条处中止（最后错误：%s）"
+                          % (_consec, len(results), _skip + len(specs),
+                             (r.get("why") or "")[:80]))
+                    print("[熔断] 这不是产品结论；请检查 Chrome 存活后 --resume 续跑")
+                    _fuse = True
+            else:
+                _consec = 0
             # ★ S1072：每 N 条落一次 checkpoint（长跑断在中途可判定跑到第几条）
             _ckpt_n = int(getattr(a, "ckpt_every", 50) or 0)
             if _ckpt_n and (len(results) % _ckpt_n == 0):
