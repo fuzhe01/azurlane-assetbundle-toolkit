@@ -67,8 +67,9 @@ JS_PV = ("(()=>{try{const c=window.__l2CoreRef();const i=c.getParameterIndex('%s
 # 三重身份证据
 JS_ID = ("(()=>{try{const c=window.__l2CoreRef?window.__l2CoreRef():null;"
          "const r=window.__l2Rows?window.__l2Rows():null;"
+         "const sig=(r&&r.length)?String((r[0]||{}).draw||'')+'@'+r.length:'';"
          "return JSON.stringify({nParam:(c&&c.getParameterCount)||0,"
-         "nRows:(r&&r.length)||0, mark:(window.__d4dMark||0)});}"
+         "nRows:(r&&r.length)||0, rowSig:sig, mark:(window.__d4dMark||0)});}"
          "catch(e){return JSON.stringify({err:String(e)})}})()")
 JS_PINS = ("(()=>{try{const p=window.__l2PinsOf?window.__l2PinsOf():{};"
            "const ks=Object.keys(p||{});"
@@ -105,13 +106,25 @@ JS_SWITCH_OTHER = """(()=>{try{
   openShip(other);
   return 'OK:'+String(other.id||'');
 }catch(e){return 'EXC '+e}})()"""
+# ⚠️ openShip(s) = `curShip=s; setSkin(defSkin(s))`（:951）
+#    ⇒ **切回后皮肤会变回默认**（原皮肤 key 变了 ⇒ localStorage 键不匹配 ⇒ 读到 0）
+#    ⇒ 必须**再把皮肤切回原值**，否则测的是"另一个皮肤的存档"
 JS_SWITCH_BACK = """(()=>{try{
   const g=window.GALLERY; if(!g||!g.ships) return 'NO_SHIPS';
   const back=g.ships.find(s=>String(s.id||'')===%r);
   if(!back) return 'NO_BACK';
   openShip(back);
+  const want=%r;
+  if(want && typeof setSkin==='function'){
+    const sk=(back.skins||[]).find(x=>x.key===want);
+    if(sk){ setSkin(sk); return 'OK+setSkin'; }
+    return 'OK_NO_SKIN';
+  }
   return 'OK';
 }catch(e){return 'EXC '+e}})()"""
+
+JS_SKIN = ("(()=>{try{return (typeof curSkin!=='undefined'&&curSkin)"
+           "?String(curSkin.key||''):'';}catch(e){return ''}})()")
 
 
 def jl(raw, d=None):
@@ -174,7 +187,8 @@ def cases_of(model, want_memory=True, n=2):
                 continue
         out.append({'area': r['draw'], 'param': r['param'], 'revert': rev,
                     'start_value': r.get('start_value'),
-                    'offset_x': r.get('offset_x'), 'offset_y': r.get('offset_y')})
+                    'offset_x': r.get('offset_x'), 'offset_y': r.get('offset_y'),
+                    'dragAxis': r.get('dragAxis')})
         if len(out) >= n:
             break
     return out
@@ -248,12 +262,28 @@ def main():
                         rows.append({'model': m, 'kind': kind, 'skip': 'NO_PARAM',
                                      'case': c})
                         continue
-                    dx = 30 if (c.get('offset_x') or 0) else 0
-                    dy = 30 if (c.get('offset_y') or 0) else 0
-                    if not dx and not dy:
-                        dx = 30
-                    at = drag(pg, c['area'], dx, dy)
-                    p1 = jl(pg.ev(JS_PV % c['param']), {}).get('v')
+                    # ★ 按轴选（`dragAxis` 优先；都缺则两轴各试一次取 |Δ| 大的）
+                    _ax = str(c.get('dragAxis') or '')
+                    if _ax == 'y':
+                        _dirs = [(0, 30)]
+                    elif _ax == 'x':
+                        _dirs = [(30, 0)]
+                    elif (c.get('offset_x') or 0) and not (c.get('offset_y') or 0):
+                        _dirs = [(30, 0)]
+                    elif (c.get('offset_y') or 0) and not (c.get('offset_x') or 0):
+                        _dirs = [(0, 30)]
+                    else:
+                        _dirs = [(30, 0), (0, 30)]
+                    at, p1 = None, None
+                    for _dx, _dy in _dirs:
+                        _at = drag(pg, c['area'], _dx, _dy)
+                        _v1 = jl(pg.ev(JS_PV % c['param']), {}).get('v')
+                        if p1 is None or abs((_v1 or 0) - (p0 or 0)) > abs((p1 or 0) - (p0 or 0)):
+                            p1, at = _v1, _at
+                        pg.ev(JS_PLAY % 'idle')
+                        time.sleep(0.5)
+                        if abs((_v1 or 0) - (p0 or 0)) > TOL:
+                            break
                     id0 = jl(pg.ev(JS_ID), {})
                     pins0 = jl(pg.ev(JS_PINS), {})
                     # ★ C：同页换**船**（不是换皮肤）
@@ -266,7 +296,8 @@ def main():
                     if a.inject:
                         pg.ev(JS_PIN_INJECT)
                         time.sleep(0.3)
-                    r2 = pg.ev(JS_SWITCH_BACK % _cur_id)
+                    _cur_skin = str(pg.ev(JS_SKIN) or '')
+                    r2 = pg.ev(JS_SWITCH_BACK % (_cur_id, _cur_skin))
                     time.sleep(3.5)
                     id1 = jl(pg.ev(JS_ID), {})
                     p2 = jl(pg.ev(JS_PV % c['param']), {}).get('v')
@@ -279,7 +310,10 @@ def main():
                     time.sleep(1.0)
                     # 三重证据
                     ev_mark = (mk0 and mk0 == id1.get('mark'))
-                    ev_core = (id_mid.get('nParam') not in (None, id0.get('nParam')))
+                    # ⚠️ 不能用「参数数不同」判 core 换没换 —— 同船兄弟皮肤参数数相同（都是 467）
+                    #    改用**行内容**（`__l2Rows()[0].draw`）或参数数一起看
+                    ev_core = (id_mid.get('nParam') not in (None, id0.get('nParam'))
+                               or id_mid.get('rowSig') != id0.get('rowSig'))
                     ev_rows = (id1.get('nRows') == id0.get('nRows')
                                and (id0.get('nRows') or 0) > 0)
                     # 判定
@@ -308,7 +342,7 @@ def main():
                                  'evidence': {'mark': ev_mark, 'core': ev_core,
                                               'rows': ev_rows},
                                  'pins0': pins0, 'pins1': pins1,
-                                 'from_ship': _cur_id, 'switch': [r1, r2]})
+                                 'from_ship': _cur_id, 'from_skin': _cur_skin, 'switch': [r1, r2]})
                     pg.ev(JS_PLAY % 'idle')
                     time.sleep(0.8)
     finally:

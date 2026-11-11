@@ -15746,3 +15746,51 @@ revert  可判 1 ｜ PASS 1 ｜ FAIL 0
 · 纯函数级 selftest PASS（保持 0.414 ⇒ True / 回 0 ⇒ False；回 0 ⇒ True / 停在 0.83 ⇒ False）
 · pins 桶可读（6 条全 0→0，无跨模型键）
 ```
+
+
+### 🔶 S1039-S1040(C 收口)｜三重证据全通过；`memory` 1 条 FAIL **仍待最终定性**
+
+#### 已修的两处判据错（都是我自己）
+```
+① core 是否真换：原来比 `getParameterCount()` —— 同船兄弟皮肤参数数相同（都 467）
+   ⇒ 改用**行内容**（`__l2Rows()[0].draw` + 行数）⇒ 现在 **core 6/6 OK**
+   实测换船：aerbien(759 参数 / 30 行) → kubo(**197 参数 / 0 行 / 无 touch_drag1**) ⇒ 确实换了
+
+② 切回后皮肤变默认：`openShip(s)` = `curShip=s; setSkin(defSkin(s))`（:951）
+   ⇒ 原皮肤 aerbien_3 变回 aerbien_2 ⇒ localStorage 键（含 `sk.key`）不匹配
+   ⇒ 切回时补一次 `setSkin(原皮肤)`
+
+③ 拖动轴选错：`TouchDrag1` 只有 `offset_y`，我原来默认水平拖 ⇒ 参数 0→0（没变）
+   ⇒ 改用 `dragAxis` 优先；两轴都缺则**两轴各试一次取 |Δ| 大**
+```
+
+#### 实测（`.diag/d4d_c4.json`）
+```
+memory  TouchDrag1  dragAxis=y  off_y=-40  p0=0 拖后=**0.415** 切回=**0** ⇒ FAIL
+memory  TouchDrag8  dragAxis=x  off_x=20   p0=0 拖后=0     切回=0 ⇒ NO_DELTA（拖不动，无区分力）
+revert  TouchDrag2  dragAxis=x  off_x=20   p0=0 拖后=0.968 切回=0 ⇒ **PASS**（回弹正确）
+revert  TouchDrag3  dragAxis=y  off_y=20   p0=0 拖后=0.829 切回=0 ⇒ **PASS**（回弹正确）
+三重证据：mark **6/6** ｜ core **6/6** ｜ rows 5/6
+汇总：memory 可判 1（PASS 0 / FAIL 1）｜ revert 可判 2（PASS 2 / FAIL 0）
+```
+
+#### `memory` FAIL 的两种解释（差最后一步取证）
+```
+A. **真缺陷**：`_saveDragTargets`（:8697-8715）没把值写进 localStorage
+   判据：`revert===-1 && save_parameter!==-1`（TouchDrag1 的 save_parameter 是 **null** ⇒ 条件成立）
+   ⇒ 应该写 `l2d_drag_<id>_<sk.key>_<shipId>_target`
+   实测探针：拖动后 localStorage `n=0`（**但那次探针的取样点是 None，没真拖成功**）
+B. **判据问题**：切回后读到的仍是另一个上下文的值
+   ⇒ 已补 setSkin 原皮肤，仍 FAIL ⇒ 这条解释变弱，但未排除
+⇒ **不许当结论**；下一步要用「能拿到取样点的模型」重跑 localStorage 探针
+   （`aerbien_3/TouchDrag1` 的 `__L2_SCREENOF` 有时返回 null —— 可见性动态）
+```
+
+#### B 件的状态（审核已推翻我的结论）
+```
+S1032 说「_vEl 恒 null ⇒ 音频元素从未创建」——**很可能是仪器**
+  index.html:1514-1521：`_vEl=el` 后 `el.play().catch(()=>{_vEl=null})`
+  headless Chrome 默认禁有声自动播放 + Page.ev 未传 `userGesture:true` ⇒ play() reject
+  且 S1032 用 sleep(2.0) 后读 —— `ended` 监听（:1519）也会置 null
+⇒ 下一步：先读状态 → 强制开 voice → **带手势 + ≤50ms 内读**
+```
