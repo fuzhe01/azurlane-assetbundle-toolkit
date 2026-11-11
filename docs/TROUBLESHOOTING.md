@@ -16457,3 +16457,50 @@ P0-4 ERROR 不许当绿（`.diag/spec_zone22.json` 22 条**全 ERROR** 曾得 ga
 (5) B 件 D5d           ✅ **本轮完成**
 (6) C 件 D4d           ⏳（p2=0 待时间序列定性、revert 需等回 idle、pins 阴性形状、__l2ModelRef 未接线）
 ```
+
+
+---
+
+## 🔴 S1070｜D4d 定性完成：`memory FAIL` 是**真缺陷**（读回后被覆盖）
+
+### 时间序列实测（`.diag/_probe_d4d_ts.py`，aerbien_3/TouchDrag1）
+```
+② 拖后 p1 = **0.5529**
+   松手后 grp = 'idle'（已回待机 ✓）
+   localStorage = {"l2d_drag_20607201_aerbien_3_aerbien_target": "0.5529206395149231"}
+   ⇒ **存档成功**（键名与期望完全一致，值 = p1）
+
+③ 切船 ⇒ OK:kubo（kubo_2）
+④ 切回 ⇒ OK+setSkin（aerbien_3，皮肤也回来了）
+
+时间序列：
+   [+   0ms] v=None   grp=''      persist={applied:0, pending:0}   ← 新模型还没就绪
+   [+ 100ms] v=None   grp=''      persist={applied:0, pending:0}
+   [+ 500ms] v=**0**  grp='idle'  persist={applied:**1**, pending:1}  ← loadData 跑了
+   [+3500ms] v=**0**  grp='idle'  persist={applied:1, pending:1}
+   ref 变化: {"changed":**true**, has0:true, has1:true}   ← __l2ModelRef 指针确实变了
+```
+
+### 按审核给的定性表 ⇒ **第三行：读回后被覆盖 ⇒ 真缺陷**
+| ls_value | persist.applied | 结论 |
+|---|---|---|
+| null | — | save 未写 ⇒ 真缺陷 |
+| ≈0.5529 | 0 | load 被跳过 ⇒ 真缺陷 |
+| **≈0.5529** | **>0 且 p2=0** | **读回后被覆盖 ⇒ 真缺陷** ← **本轮命中这一行** |
+| ≈0.5529 | >0 且 p2≈0.5529 | 无缺陷（仪器） |
+
+⇒ 结论：**产品在「切船再切回」后丢失了拖动记忆** —— 存档成功、`loadData` 也执行了（applied=1），但参数随即被 `stateApply`/base 覆盖回 0
+
+### 已顺带验成的两条
+```
+· `__l2ModelRef()` 指针证据：`changed:true / has0:true / has1:true` ⇒ **接线成功**
+  （此前只定义未调用 —— 审核第二十三轮 P0-C3 指出）
+· 松手后 `grp='idle'`（不是 main_1）⇒ 本次用例的 revert/memory 观测窗口**没有**被动作污染
+```
+
+### 仍欠的两条（C 件未完成项）
+```
+· revert 用例需「等回 idle 再读」（本次 memory 用例已回 idle，但 revert 专项未跑）
+· pins 阴性改成「切到 B 后令 B 桶 = A 桶，在 **B 当前时**读 `__l2PinsOf()`，
+  断言 A 独有键不出现」—— 现在仍是「写当前桶、读切回后的桶」⇒ 结构上不可能 FAIL
+```
