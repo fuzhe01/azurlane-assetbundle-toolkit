@@ -1246,11 +1246,20 @@ def main():
                                                 (r.get('why') or '')[:110]))
 
         # ── 汇总 ────────────────────────────────────────────────────
-        judged = [r for r in results if r['verdict'] in ('PASS', 'FAIL')]
-        passed = [r for r in judged if r['verdict'] == 'PASS']
-        failed = [r for r in judged if r['verdict'] == 'FAIL']
+        # ═══ 🔴🔴 2026-11-11 S1056（审核第二十二轮 P0-3）：分母必须含 CONFOUNDED/ERROR ═══
+        # ## 缺陷
+        # ```
+        # PLAN_live2d_v2:282 修正 2②：PASS+FAIL+CONFOUNDED+ERROR == 分母
+        # 而旧代码 `judged = [PASS, FAIL]` ⇒ CONFOUNDED/ERROR **被排除出分母**
+        # ⇒ 一份 90% CONFOUNDED 的表能报到 100%
+        # ⇒ 实测差 1.8 倍：报 65.9%(29/44) vs 诚实 36.3%(29/80)
+        # ```
         conf = [r for r in results if r['verdict'] == 'CONFOUNDED']
         errs = [r for r in results if r['verdict'] == 'ERROR']
+        judged = [r for r in results
+                  if r['verdict'] in ('PASS', 'FAIL', 'CONFOUNDED', 'ERROR')]
+        passed = [r for r in judged if r['verdict'] == 'PASS']
+        failed = [r for r in judged if r['verdict'] == 'FAIL']
         # ═══ 🔴 S605 依赖「未实现功能」的条目单列，不进通过率 ═══
         # ## 为什么（审核裁决）
         # ```

@@ -16086,3 +16086,76 @@ P0-2 `:703` 的 `_hl = pg.ev(...)` 是**字符串**，`:712 isinstance(_hl, list
 P0-3 rc **缺 `_kd_n`**（我上一轮说"已加"，全库 grep 0 命中）
      修：`if _fail_n or _kd_n or ...`
 ```
+
+
+---
+
+## 🎯 S1056｜停止条件② **口径纠正 + 分母修复 + 首份可判数字**
+
+### 审核第二十二轮：**我把"规格表"认错表了**
+```
+PLAN 原文（:223）：「② 规格表通过率 ≥ 95%（全库 2505 行自动判）」
+PLAN 阶段 4（:167-176）：
+  build_behavior_spec.py  只读 azdata + lua + 曲线表，**绝不读我们的前端**
+                          ⇒ 全库自动生成规格表
+  eval_behavior_spec.py   拿规格表判前端
+⇒ **「规格表」= `behavior_spec*.json`**，不是 `ship_l2d_map`（4124 行）也不是 `hitarea_class`（4491 区）
+⇒ 目标第 2 项原文把 4124/4491 挂 ② 上是**口径混用**（我转述时的错）
+```
+
+### ② **能真判，不是同源自证**（审核澄清）
+```
+sharecfg/ship_l2d.lua         4.08MB / 实测 **3900 个括号键**  ← 在盘上
+view/ship/{live2ddrag,live2d,painting,const,extend}.lua  五件齐 ← 在盘上
+build_behavior_spec.py:107-124  有**运行时自查**：禁止出现 index.html / gallery_src 字面量
+⇒ 期望源独立于前端
+⇒ 「没有 sharecfg 就只能同源」这个前提**本身是错的**
+```
+
+### 数字全部重定（三处过期）
+```
+2505 行  ⇒ **已过期**（inputs/azdata/MANIFEST.json 自记：2026-11-09 S908 换源后 **3900 行**）
+规格表   ⇒ `behavior_spec_multi.json` **2410 条**
+          （action_trigger 1577 / circle_toggle 486 / costume_map 243 / state_set 80 /
+            state_set_by_zone 22 / no_param_write 2）
+覆盖     ⇒ 3900 配置行里只有 **1863 行**产出规格 ⇒ **2057 行（52.5%）零规格**，无分层清单
+```
+
+### 修了 P0-3（分母违反 PLAN 修正 2②）
+```
+PLAN_live2d_v2:282：**PASS+FAIL+CONFOUNDED+ERROR == 分母**
+旧代码：`:1249 judged = [PASS, FAIL]` ⇒ CONFOUNDED/ERROR **被排除出分母**
+        ⇒ 一份 90% CONFOUNDED 的表能报到 100%
+        ⇒ 实测差 **1.8 倍**：报 65.9%(29/44) vs 诚实 36.3%(29/80)
+修：judged 含 POASS/FAIL/CONFOUNDED/ERROR 四档
+```
+
+### 首份可判数字（150 条样本，`.diag/spec_v2_150.json`）
+```
+闸门② 六类覆盖全集：PASS 109 + FAIL 0 + CONF 9 + ERR 0 + **ND 4** + SKIP 0 + KU 0 = 122
+按类型：
+  action_trigger  PASS 30 / FAIL 0 / CONF 0
+  circle_toggle   PASS 30 / FAIL 0 / CONF 0
+  costume_map     PASS 30 / FAIL 0 / CONF 0
+  no_param_write  PASS  2 / FAIL 0 / CONF 0
+  state_set       PASS 17 / FAIL 0 / CONF 9
+
+⇒ 可判 118 条里 **PASS 109 = 92.4%**（分母含 CONF 9）
+⇒ 但**闸门③ 因 ND 4（NO_DISCRIMINATION）不通过** ⇒ 脚本**拒绝输出通过率**、rc=3
+⇒ 所以这个 92.4% **不能当"通过率 ≥95%"引用**
+```
+
+### ② 仍差三步（明确）
+```
+① 补 `state_set_by_zone` 的 runner（22 条，`RUNNERS` 里缺）⇒ 否则全量必 SKIP ⇒ 永远 rc=3
+② 修 ND 4（NO_DISCRIMINATION = 不可判：基线 == 期望、曲线也能产出该值）
+③ 跑全量 2410 条（150 条约 9 分钟 ⇒ 全量约 **2.4 小时**）
+```
+
+### 顺手记的过期数（待就地作废）
+```
+TROUBLESHOOTING:16047  OFFCANVAS 65 → 产物是 **67**
+SOURCE_OF_TRUTH:22     2505 行 → **3900**（换源后未改，mtime 2026-11-04）
+D1-D5:798              仍把 816/565/92.2% 列「当前唯一可用」→ 指向 816/520/18.85%
+build_behavior_spec 的 crosscheck 只核 map 的 **id 集合**，从未核 action/param 字段值
+```
