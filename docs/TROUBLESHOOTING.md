@@ -19617,3 +19617,54 @@ S1152 说"95 个标记件在画布外、轨迹不经过画布"——
    · 用 PARAM_DRAWABLES 查影响集
    · 逐个设 0/1 看哪些 drawable 变化
 ```
+
+
+---
+
+## 🔴 S1155｜TD23/24「切换电视内容」真相：机制是 `state_sets` 组合，页面只写参数没产生画面
+
+### 用户判据（权威）
+```
+「idle1 下点 TD23、TD24 的效果不对，正确效果是**切换电视里的内容**」
+```
+
+### 实测证据链
+
+**① `touch_drag23/24` 完全不影响任何 drawable**
+```
+全模型 1651 个 drawable，设 touch_drag23 = 0 vs 1 ⇒ **变化 0 个**
+                     设 touch_drag24 = 0 vs 1 ⇒ 变化 1 个（ArtMesh370 位移 0.01 = 呼吸噪声）
+⇒ 这两个参数是**孤立参数**，moc3 里没有任何曲线绑定它们
+```
+
+**② 它们也不联动 DIANHU（电视）参数**
+```
+设 touch_drag23=1 ⇒ 只有 touch_drag23 自己变；DIANHU2..12 全部纹丝不动
+设 touch_drag24=1 ⇒ 同理
+```
+
+**③ 真正的机制在 `type7` 行的 `state_sets` 里（这是关键发现）**
+```
+touch_drag27: state_sets {TouchDrag23: 1, TouchDrag24: **-1**}   ← 负值！
+touch_drag26: state_sets {TouchDrag23: 1, TouchDrag24: 1,
+                          TouchIdle2: 0, TouchIdle5: 0, TouchIdle8: 0, TouchIdle12: 0}
+```
+⇒ **电视内容 = `touch_drag23/24` 与一批 `TouchIdle*` 的组合状态**
+⇒ 由 `type7` 的动作去 `state_sets` 写入这些组合
+⇒ 而 `TouchDrag23/24` 这两个区只是**给用户手动切换组合**的入口
+
+**④ 为什么画面不变**
+```
+touch_drag23/24 是孤立参数（①）⇒ 写它不会改变任何可见部件
+真正的画面变化应该由 `TouchIdle2/5/8/12` 这些参数驱动
+⇒ 用户手动点 TD23/24 时，只写了孤立参数，没触发组合生效
+⇒ 需要查：`state_type=2` / `state_modes` 的语义是否被正确执行
+```
+
+### 待查（明确）
+```
+① `state_sets` 里写 `TouchDrag23: -1`（负值）—— 页面支持负值吗？
+   `TouchDrag23` 对应参数 touch_drag23 的 range 是 [0,1]，-1 越界
+② `state_type=2` / `state_modes` 的语义（真源在哪个函数里）
+③ 电视画面的可见部件由哪些参数驱动 —— 查 TouchIdle2/5/8/12 的影响集
+```
