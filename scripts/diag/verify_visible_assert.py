@@ -279,13 +279,36 @@ def main():
     # 轮询：每 0.7s 读一次（>= 2×帧间隔），直到 |v - base| > 1.0
     #       上限 25 秒（远超实测需求）；超时则按最后值判（会红，但带完整轨迹）
     # ```
+    # ★ 2026-11-13：轮询改为**持续采样到参数稳定**，不再"一离开基线就 break"。
+    # ## 根因（wf16 第 9 件实测）
+    # ```
+    # 旧条件：|v - base| > 1.0 就 break
+    # 实测：headless 帧稀疏 + 每次 snap 要一次 CDP 往返（~0.7s）
+    #   ⇒ 第 1 次读到 12 就满足 → break ⇒ _qtrace = [12]（只有 1 条）
+    # ⇒ 后面 `had_mid = any(0 < v < 12)` 用的样本里**永远是终值**
+    #   ⇒ `曾出现中间值=False` ⇒ 判据"曲线在驱动"假红
+    # ```
+    # ## 新条件
+    # ```
+    # 继续轮询直到：① 已离开基线 且 ② 连续 2 次读数差值 < 0.05（已稳定）
+    # 或上限 25 秒。这样 _qtrace 里会留下 0 → … → 12 的完整推进轨迹。
+    # ```
     _tq = time.time()
     _qtrace = []
+    _prev_v = None
+    _stable_n = 0
     while time.time() - _tq < 25.0:
         _m2, _v2, _pv2 = snap(f'{a.trigger} 轮询')
         _qtrace.append(_pv2)
-        if (isinstance(base_pv, (int, float)) and isinstance(_pv2, (int, float))
-                and abs(_pv2 - base_pv) > 1.0):
+        moved = (isinstance(base_pv, (int, float)) and isinstance(_pv2, (int, float))
+                 and abs(_pv2 - base_pv) > 1.0)
+        if isinstance(_prev_v, (int, float)) and isinstance(_pv2, (int, float)) \
+                and abs(_pv2 - _prev_v) < 0.05:
+            _stable_n += 1
+        else:
+            _stable_n = 0
+        _prev_v = _pv2
+        if moved and _stable_n >= 2:      # 已离开基线且稳定下来 ⇒ 轨迹已完整
             break
         time.sleep(0.7)
     print('  （S781 轮询 %d 次 %.1fs，轨迹末6=%s）'
@@ -354,7 +377,9 @@ def main():
     # S809b 用现成变量（trig_vals / late_vals 都是 snap 返回的逐 drawable 值）
     #   ⚠️ 注意：这里要看的是**参数值**轨迹，不是 drawable 的 opacity 轨迹
     #   ⇒ 用 param 的采样点：trig_pv / late_pv + wake 期间的 probe 值（若有）
-    _samples_all = [v for v in (list(_ptrace or []) + [trig_pv, late_pv])
+    # ★ 2026-11-13：`_qtrace`（触发期间的轮询轨迹）才是"曲线在推进"的证据，
+    # 必须纳入样本；只靠 trig_pv/late_pv 两个端点永远采不到中间值。
+    _samples_all = [v for v in (list(_qtrace or []) + list(_ptrace or []) + [trig_pv, late_pv])
                     if isinstance(v, (int, float))]
     _span_hi = max(_samples_all) if _samples_all else None
     _had_mid = any(0 < v < (_span_hi or 0) for v in _samples_all)

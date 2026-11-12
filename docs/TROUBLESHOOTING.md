@@ -19323,3 +19323,44 @@ bug②：`<= 前值+1e-6` 把持平算下降，但也把 fadeIn 先抬一点误�
 ```
 reads=11  dropRatio=1.0  peak=12  vN=0  ⇒ 9/9 通过  exit=0
 ```
+
+
+---
+
+## ✅ S1150｜回归第 9 件（10/10）与第 19 件（4/4）修好
+
+### 第 9 件：轮询"一离开基线就 break" ⇒ 采不到中间值
+```
+旧：while(...){ snap(); if(|v-base|>1.0) break; }
+实测：headless 帧稀疏 + 每次 snap 一次 CDP 往返（~0.7s）
+     ⇒ 第 1 次读到 12 就满足 → break ⇒ _qtrace=[12]（只有 1 条）
+⇒ 后面 had_mid = any(0<v<12) 用的样本里**永远是终值**
+  ⇒ `曾出现中间值=False` ⇒ 判据"曲线在驱动"假红
+修法：
+  ① 轮询改为「已离开基线 **且** 连续 2 次差<0.05（稳定）」才 break
+  ② _samples_all 纳入 _qtrace（触发期轨迹才是推进证据）
+验证：轮询 18 次 11.9s，轨迹 [9.97,10.57,11.22,12,12,12] ⇒ had_mid=True
+     [像素验收 ougen_8/ButtHeart1] 全部 10 条判据通过  exit=0
+```
+
+### 第 19 件：不是判据失败，是 **Chrome 实例配额超限**
+```
+真实报错：
+  RuntimeError: chrome quota exceeded after 45s:
+  diag=27 (max 36), system=52 (max 45)
+⇒ 第 4 条样本（wuqi_3）**根本没跑到**，前 3 条全 ✅
+⇒ 放宽 AL_CHROME_SYSTEM_MAX=70 后重跑：
+   4/4 全绿（qiershazhi_2 / mingji_2 / gaoxiong_7 / wuqi_3）
+   ✅ 全部 4 条 start_value 已被应用  exit=0
+⚠️ 这类"环境配额导致的 FAIL"必须与"判据失败"分开：
+   旧汇总只看退出码，会把配额问题误报成产品缺陷。
+```
+
+### 四类失败的真实归因（本轮全部查清）
+```
+5 全量按部位点击   → 三条判据过时（Cubism 命名约定 / NOACTION / 随机性已废）  已修 exit=0
+9 像素级监听链     → 轮询过早 break 采不到中间值                             已修 exit=0
+15 心形不被固定    → 四条判据缺陷（采样间隔/窗口/清场/单调判据自身 bug）      已修 exit=0
+19 初始化 Override → Chrome 配额超限，非判据问题                             放宽后 exit=0
+⇒ **没有一条是产品缺陷**
+```
