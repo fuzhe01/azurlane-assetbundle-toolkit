@@ -18834,3 +18834,50 @@ _meshRenderer = gameObject.AddComponent<MeshRenderer>();   // Unity 默认 enabl
               若本次 true ⇒ _visLatched[i] = true
    命中判据用 _visLatched 而非当帧 vis
 ```
+
+
+---
+
+## ✅ S1139｜`visOf` 改为 SDK 的 enabled 锁存语义（用户拍板 A）
+
+### 实现（`gallery_src/index.html`）
+```
+_visLatch[idx] 初始 true（= AddComponent<MeshRenderer>() 默认 enabled）
+vis 未变      ⇒ 不改       （= IsVisibilityDirty false，不分发）
+true→false   ⇒ 锁存 false  （= DidBecomeInvisible）
+false→true   ⇒ 锁存 true   （= DidBecomeVisible）
+hitAll 用锁存值判命中（两处分支统一）
+```
+
+### 三版演进（为什么不保留前两版）
+```
+旧    ：当帧 vis 一票否决 ⇒ 过严（idle9 的 TD15 vis=false 但从没变过，实际 enabled=true）
+S1128 ：完全不用 vis      ⇒ 过宽（曾可见后隐藏的件也能点）
+S1139 ：锁存值            ⇒ 与官方 SDK 完全等价
+```
+
+### 验证（DoD 6.5，读载荷）
+```
+实测 A（加载 → login → 切 idle9）：
+  login 时  TD15 vis=true / TD16 vis=false
+  切 idle9  TD15 vis=false / TD16 vis=false
+  idle9 下 TD15 中心命中 = ["TouchDrag15"]  ✅ **仍可点**
+⇒ 锁存语义没有误杀，符合用户判据
+
+实测 B（先 idle 再 idle9，同一会话内）：
+  idle 时 TD15 vis=true ⇒ 切 idle9 vis=false = 真实"可见→不可见"变化
+  ⇒ 锁存 false ⇒ TD15 点不到
+⇒ **这正是 SDK 的真实行为**（IsVisibilityDirty 那一帧会真的把 enabled 置 false）
+
+实测 C（旁证，锁存机制确实在工作）：
+  idle11 / main_1：所有件 vis 都是 false，但 TouchBody/TouchDrag16/TouchIdle1 **仍命中**
+  ⇒ 因为它们从没"可见→不可见"过（首帧就 false ⇒ 锁存恒 true）
+```
+
+### 遗留事实（不是缺陷，是 SDK 语义）
+```
+同一个 idle9，从 login 进 vs 从 idle 进，TD15 的可点性可能不同
+—— 因为"可见性变化历史"不同，而 SDK 的 enabled 是根据变化历史锁存的
+⇒ 与游戏一致的就是这个行为（游戏同样有历史依赖）
+⚠️ 若用户在游戏里观察到 idle9 恒可点，需再核对游戏侧是否有额外重置 enabled 的调用
+```

@@ -6276,11 +6276,53 @@ async function renderLive2D(s, sk){
           `vis` 每帧都变（实测 idle3 有 11 个区翻转）⇒ 只有命中那一刻读才是对的。
           为什么不缓存 vis：用户原话「判定区在某些动作中可以点击，在另一些动作中无法点击，
           由游戏数据决定」⇒ 它就是动态量，静止态快照会把画面永远固定在 idle 那批区。 */
+    /* ★ S1139（2026-11-12）：`visOf` 复刻官方 SDK 的 **MeshRenderer.enabled 锁存语义**。
+       ## 真源（Cubism Unity SDK，已拉源码逐行确认；游戏符号表路径一致 ⇒ 同一套 SDK）
+       ```csharp
+       // CubismRenderController.OnDynamicDrawableData（每帧）
+       if (data[i].IsVisibilityDirty)                       // 只有可见性**变化过**才分发
+           renderers[i].OnDrawableVisiblityDidChange(data[i].IsVisible);
+
+       // CubismRenderer.UpdateVisibility()
+       if (LastSwap.DidBecomeVisible)        MeshRenderer.enabled = true;
+       else if (LastSwap.DidBecomeInvisible) MeshRenderer.enabled = false;
+       // 两个标志都 false ⇒ **什么都不做**，enabled 保持原值
+
+       // CubismRenderer.TryInitializeMeshRenderer()
+       _meshRenderer = gameObject.AddComponent<MeshRenderer>();   // Unity 默认 enabled = true
+       // 全文件 grep `enabled =`：只有 UpdateVisibility 那两行
+       ```
+       ## 等价实现
+       ```
+       _visLatch[idx] 初始 true（= AddComponent 默认）
+       vis 未变 ⇒ 不改       （= IsVisibilityDirty false，不分发）
+       true→false ⇒ 锁 false （= DidBecomeInvisible）
+       false→true ⇒ 锁 true  （= DidBecomeVisible）
+       命中判据用锁存值，不用当帧 vis
+       ```
+       ## 三版演进（为什么不是前两版）
+       ```
+       旧   ：当帧 vis 一票否决 ⇒ 过严：idle9 的 TD15 vis=false 但从没变化过，实际 enabled=true
+       S1128：完全不用 vis      ⇒ 过宽：曾可见后隐藏的件也能点
+       本版 ：锁存值            ⇒ 与 SDK 完全等价
+       ```
+       ⚠️ 读不到 vis 时**不改锁存值**（等价于"这一帧不脏"），并在首次见到时按 true 处理。 */
+    const _visLatch=Object.create(null), _visLast=Object.create(null);
     const visOf=(idx)=>{
       try{
-        if(core.getDrawableDynamicFlagIsVisible) return !!core.getDrawableDynamicFlagIsVisible(idx);
-      }catch(e){}
-      return true;   /* 读不到时放行（宁可多可点，也不要静默禁用整批区） */
+        if(!core.getDrawableDynamicFlagIsVisible) return true;   /* 无此 API ⇒ 放行 */
+        const cur=!!core.getDrawableDynamicFlagIsVisible(idx);
+        const k=String(idx);
+        if(!(k in _visLatch)){ _visLatch[k]=true; _visLast[k]=cur;
+          /* 首帧：SDK 的 enabled 这时是 AddComponent 的默认 true；
+             只有当首帧 vis 与上次记载不同才算 "变化"，而首帧无上次值 ⇒ 不视为变化 */
+          return true; }
+        if(_visLast[k] !== cur){                                  /* 可见性变化 ⇒ 分发 */
+          _visLatch[k] = cur;                                     /* BecomeVisible/Invisible */
+          _visLast[k] = cur;
+        }
+        return _visLatch[k];
+      }catch(e){ return true; }
     };
     /* ★ S1128（2026-11-12，用户权威判据）：**不再用 vis 一票否决**
        ## 用户实测（权威）
@@ -6301,16 +6343,23 @@ async function renderLive2D(s, sk){
        ⇒ 几何有效即可点；`vis` 仍透出到 out 里供 hitAt 平票参考
        ⚠️ 回退：把两行 `if(!visOf(ha.idx)) continue;` 加回即可。 */
     const hitAll=(mx,my)=>{ const out=[];
+      /* ★ S1139（2026-11-12）：命中判据用 `visOf` 的**锁存值**
+         （= 官方 SDK 的 MeshRenderer.enabled 语义，见 visOf 定义处注释）。
+         · 锁存 true（初始 / 当前可见）⇒ 参与命中
+         · 锁存 false（曾从可见变不可见）⇒ 不参与命中
+         ⇒ 既不做"当帧 vis 一票否决"（过严），也不做"完全不判"（过宽）。 */
       for(const ha of hitAreas){ const g=geomOf(ha); if(!g) continue;
         /* 包围盒预筛，容差 2%：只吸收派发事件间隙几十毫秒的呼吸/物理位移 */
         const hw=Math.max(1e-6,(g.x1-g.x0)/2), hh=Math.max(1e-6,(g.y1-g.y0)/2);
         if(mx<g.x0-hw*0.02||mx>g.x1+hw*0.02||my<g.y0-hh*0.02||my>g.y1+hh*0.02) continue;
         if(g.quad){ const v=g.quad.v;
           if(!triIn(mx,my,v[0],v[1],v[2])&&!triIn(mx,my,v[1],v[3],v[2])) continue;
-          /* S1128: vis 不再一票否决（见 hitAll 顶部说明） */
-          out.push({name:ha.name, area:g.quad.area, idx:ha.idx, vis:visOf(ha.idx)}); }
-        else { if(!visOf(ha.idx)) continue;
-          out.push({name:ha.name, area:(g.x1-g.x0)*(g.y1-g.y0), idx:ha.idx, vis:visOf(ha.idx)}); } }
+          const _v=visOf(ha.idx);
+          if(!_v) continue;
+          out.push({name:ha.name, area:g.quad.area, idx:ha.idx, vis:_v}); }
+        else { const _v=visOf(ha.idx);
+          if(!_v) continue;
+          out.push({name:ha.name, area:(g.x1-g.x0)*(g.y1-g.y0), idx:ha.idx, vis:_v}); } }
       return out; };
     /* ── 2026-11-04 改：多命中时的选取规则换成**真源的「下标最大者胜」** ──
 
