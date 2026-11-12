@@ -19364,3 +19364,45 @@ reads=11  dropRatio=1.0  peak=12  vN=0  ⇒ 9/9 通过  exit=0
 19 初始化 Override → Chrome 配额超限，非判据问题                             放宽后 exit=0
 ⇒ **没有一条是产品缺陷**
 ```
+
+
+---
+
+## ✅ S1151｜回归第 4 件 `headClick` 失败：探针时序竞态（30 秒空闲定时器），非产品缺陷
+
+### 决定性对比
+```
+全量回归（三模型连跑）：ougen_8  headClick 失败
+  played="main_1"  pill="放置 30s → main_1"  waited=12350
+单独跑 ougen_8      ：✓ 全部通过   played="touch_head"  pill="部位 TouchHead → touch_head"
+⇒ **同一份代码、同一个模型，连跑才红，单跑绿** ⇒ 时序问题，不是接线断了
+```
+
+### 根因
+```
+产品的空闲定时器 IDLE_AUTO_MS=30000（真源 :256 字面量 30 秒，gallery_src/index.html:2304）
+连跑 benningdun_2 → aersasi_2 → ougen_8，到第三个时距上次"聊天事件"已接近 30 秒
+⇒ 点击那一刻/之后不久定时器触发 ⇒ 播 main_1 ⇒ 把 touch_head 顶掉
+⇒ assert.playedOk=false，看着像产品缺陷
+```
+
+### 修法（探针侧）
+```
+点击前调产品出口 `window.__l2ArmIdleAuto()`（重新计时，把空闲触发推后 30 秒）
+出口不存在则跳过（不引入新失败）
+```
+### 验证
+```
+INTV_MODELS=benningdun_2,aersasi_2,ougen_8 （三模型连跑，复现原失败条件）
+  ===== benningdun_2  ✓ 全部通过
+  ===== aersasi_2     ✓ 全部通过
+  ===== ougen_8       ✓ 全部通过
+  总判定: ALL PASS   exit=0
+```
+
+### 教训（可复用）
+```
+「连跑红、单跑绿」几乎总是**跨样本累积状态**（定时器/队列/帧率/缓存）造成的，
+不是产品缺陷。定位方法：把失败样本**单独重跑**；单跑绿就说明判据受了前序样本影响。
+本轮是第 3 个样本才红 —— 正好卡在 30 秒空闲触发点上。
+```

@@ -356,6 +356,19 @@ JS = r"""(async(key)=>{ try{
               +'产品 __costumeToggle 已单独实测正常）')};
       return JSON.stringify(out);
     }
+    /* ★ 2026-11-13：**点击前重置 30 秒空闲定时器**。
+       ## 根因（全量回归实测，单独跑反而通过）
+       ```
+       连跑 benningdun_2 → aersasi_2 → ougen_8，第三个模型时距离上次"聊天事件"
+       已接近 30 秒 ⇒ 点击那一刻/之后不久，产品的空闲定时器触发
+       ⇒ pill 显示「放置 30s → main_1」，played 变成 main_1，把 touch_head 顶掉
+       ⇒ assert.playedOk=false，看着像"产品接线断了"，实际是**探针自己把时间耗掉了**
+       单独跑 ougen_8 时全部通过（played="touch_head"，✓ 全部通过）
+       ```
+       ## 修法
+       点击前调产品的 `__l2ArmIdleAuto()`（重新计时），把空闲触发推后 30 秒；
+       出口不存在就跳过（不引入新失败）。 */
+    try{ window.__l2ArmIdleAuto && window.__l2ArmIdleAuto(); }catch(e){}
     const e2={bubbles:true,cancelable:true,pointerId:10,
               clientX:rect.left+g.x,clientY:rect.top+g.y,button:0};
     wrap.dispatchEvent(new PointerEvent('pointerdown',e2));
