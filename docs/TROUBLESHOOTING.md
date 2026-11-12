@@ -17510,3 +17510,48 @@ ougen_8（直接命中）    候选 ["ougen_8","ougen"] / 清单 10 个
 写反后"全无图"也会显示 ✅ ⇒ 判据恒绿（形态 j）
 ⇒ 判据的方向性必须自己先跑一遍已知阳性样本确认
 ```
+
+
+---
+
+## ✅ S1092｜PartOpacity 曲线通路打通（+ `**…**/` 注释坑与 Chrome 语法终判）
+
+### 问题定位链（全部实测，.diag/_probe_po_*.py）
+```
+① 碧蓝航线**没有** pose3（数据层 0/264 + perfare 原文网查）——不是"替代"问题
+② 部件互斥唯一通道 = motion3 的 PartOpacity 曲线（85774 条 / 127 模型）
+③ 该通道当前 100% 被丢弃：vendor setOpacityFromMotion=false（默认）+ Id 不在参数命名空间
+   ⇒ getParameterIndex→-1→continue（连写都没写）
+④ 运行时开 vendor 开关：PartPoseStand=**0**/PartPoseDefault=**1** 互斥立即正确（aimierbeierding_3）
+⑤ 残留实验：login(4 part→0) → effect(不含) ⇒ 四值卡住（aierdeliqi_5）
+⑥ 语义推理修正：游戏 effect 同样不写 ⇒ Cubism part opacity 语义 = 保持上次值
+   ⇒ 「保持」**与游戏一致**（忠实还原）⇒ 复位器**不随主开关联动**（独立实验选项，默认关）
+```
+
+### 落盘改动（`gallery_src/index.html`，默认关 = 与旧行为一致）
+```
+① 曲线收集（createMotion 处）：PartOpacity → Id 字符串集合 → __l2POSetCur
+   ⚠️ createMotion 作用域**无 core**（实测 ReferenceError 被吞）⇒ 只存字符串，
+      复位器消费时再 getPartIndex 转换
+② vendor 开关绑定：OPT.l2dPartOpacity=true ⇒ setOpacityFromMotion=true
+③ 复位器拆独立开关 OPT.l2dPOReset（默认关）——e2e 实证它会把 vendor 刚写的 0 抹回 1
+   （beforeModelUpdate 在曲线写之后执行 ⇒ 对抗曲线写入）
+```
+
+### 端到端证据（aierdeliqi_5，DoD 6.5 载荷）
+```
+① 默认：vendor=false / PartTrigger=1（现状，曲线被丢弃）
+② 开 OPT：vendor=**true** / wrote=**72**（收集生效）/ 
+   PartTrigger=**0** / PartCube=**0** / PartWave=**0**（**曲线真正写入**）
+```
+
+### 🔴 事故与自检工具：`**…**/` 注释坑
+```
+S1092 注释里写 Markdown 强调 `Stand=**0**/Default=**1**`
+⇒ `**0**/` 中的 `*/` = /* */ 注释终止符 ⇒ 注释提前结束 ⇒ 剩余文本变代码
+⇒ `Unexpected token '**'` ⇒ **主脚本整块死亡**
+症状难排查：hasPIXI=false / 页面出口全空 / readyState 卡 interactive（长度核对完全发现不了）
+排查工具（已入库）：scripts/diag/check_html_js_syntax.py
+  —— 逐内联 <script> 用 new Function 编译，精确报块号+错误；**这是语法唯一终判**
+流程红线：改 index.html 的 patch 落盘后必须立即跑它（长度核对 ≠ 语法正确）
+```

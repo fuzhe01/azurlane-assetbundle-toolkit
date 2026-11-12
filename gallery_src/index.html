@@ -3717,7 +3717,16 @@ async function renderLive2D(s, sk){
       if(idleSet.has(group)&&json&&json.Meta&&json.Meta.Loop&&m.setIsLoop){
         m.setIsLoop(true); if(m.setIsLoopFadeIn) m.setIsLoopFadeIn(false); }
       try{ if(json&&json.Curves){ const s=paramSets[group]||(paramSets[group]=new Set());
-          for(const c of json.Curves) if(c.Target==='Parameter'){ const id=curveId(c); if(id) s.add(id); } } }catch(e){}
+          for(const c of json.Curves) if(c.Target==='Parameter'){ const id=curveId(c); if(id) s.add(id); }
+          /* ★ S1092：同时收集 PartOpacity 的 part 索引（85774 条/127 模型；
+             供复位器 __l2POSetCur 消费——只读收集，收集本身无副作用） */
+          try{ if(json&&json.Curves){ const _po=new Set();
+            for(const c of json.Curves) if(c.Target==='PartOpacity'){
+              /* ★ S1092c：createMotion 作用域无 core（实测 ReferenceError 被吞）
+                 ⇒ 只存 Id 字符串，复位器消费时再转 index */
+              _po.add(String(c.Id)); }
+            if(_po.size&&window.__l2POSetCur) window.__l2POSetCur(_po);
+          } }catch(e){} } }catch(e){}
       /* 🔴 呼吸层判定的正确时机就在**这里**（2026-11-02）。
          `paramSets[group]` 刚登记完，此时才能准确回答「这条待机自己有没有呼吸通道」。
          为什么不能放在 play()/回落里调 startMotion 之后：那是 async，
@@ -5651,14 +5660,17 @@ async function renderLive2D(s, sk){
         }catch(e){}
         const _poReset = () => {
           try{
-            if(!(OPT && OPT.l2dPartOpacity)) return;
+            /* ★ S1092d：复位器独立开关（实验性，默认关）。
+               实测它与曲线写入对抗（beforeModelUpdate 在曲线写之后 ⇒ 抹回 1），
+               且「保持」才与游戏一致 ⇒ 不随 OPT.l2dPartOpacity 联动 */
+            if(!(OPT && OPT.l2dPOReset)) return;
             const cm=(im&&im.coreModel)?im.coreModel:null;
             if(!cm||typeof cm.setPartOpacityByIndex!=='function') return;
             const st=window.__l2POState; if(!st||!st.wrote||!st.wrote.size) return;
             const cur=st.cur; let n2=0;
-            for(const idx of st.wrote){
-              if(cur&&cur.has(idx)) continue;
-              try{ cm.setPartOpacityByIndex(idx,1.0); n2++; }catch(e){}
+            for(const pid of st.wrote){
+              try{ const pi=cm.getPartIndex(String(pid));
+                if(pi>=0){ cm.setPartOpacityByIndex(pi,1.0); n2++; } }catch(e){}
             }
             if(n2){ window.__l2POStats.reset+=n2; window.__l2POStats.last=['reset:'+n2]; }
           }catch(e){}
@@ -5759,6 +5771,31 @@ async function renderLive2D(s, sk){
             return Object.keys(window.__L2_EXPR||{}).length;
           }catch(e){ return 0; }
         })();
+      }
+    }catch(e){}
+
+    /* ═══ 2026-11-12 S1092：PartOpacity 曲线通路开关（默认 false = 与旧行为一致） ═══
+       ## 为什么开（实验证据，.diag/_probe_po_trial.py）
+       ```
+       基线：PartPoseStand=1/PartPoseDefault=1（互斥失效，两件同显）
+       开 setOpacityFromMotion=true：Stand=0 / Default=1（互斥立即正确）
+       85774 条曲线（127/264 模型）此前 100% 走 vendor 的 continue 被丢弃
+       ```
+       ## 为什么复位器默认【不】开（残留实验 + 游戏语义推理）
+       ```
+       残留实测：login(4 part→0) → effect(不含) ⇒ 四值卡住不变（aierdeliqi_5）
+       但游戏 effect 同样不写这些 part ⇒ Cubism part opacity 语义 = 保持上次值
+       ⇒ 「保持」很可能【与游戏一致】（忠实还原），复位反而造成不一致
+       ⇒ 定性需对照游戏画面；在此之前保持 vendor 原生行为（不复位）
+       ```
+       ## 两级开关
+       ```
+       OPT.l2dPartOpacity（本开关，默认 false）：true 才设 vendor 的 setOpacityFromMotion
+       ``` */
+    try{
+      if(OPT && OPT.l2dPartOpacity && window.PIXI && PIXI.live2d
+         && PIXI.live2d.CubismConfig){
+        PIXI.live2d.CubismConfig.setOpacityFromMotion = true;
       }
     }catch(e){}
 
