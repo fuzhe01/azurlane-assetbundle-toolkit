@@ -19025,3 +19025,34 @@ idle 稳态（91 帧）：
    「游戏实测恒可点 ⇒ 该 enabled 从未被写 false ⇒ 等价于不判 vis」
 ⚠️ 但这是**推断出的等价**，不是直接观测到游戏的 enabled 值
 ```
+
+
+---
+
+## 🔬 S1144｜反编译游戏验证（进行中）：元数据层已确证，原生层待 Kuna 导出
+
+### 已确证（IL2CPP 元数据，证据 ev_2fef0f98…）
+```
+global-metadata.dat  v31  17,422 类 / 151,015 方法
+二进制 libil2cpp.so  ELF x86_64  121,950,296 字节
+SHA256 183d696f… 与元数据 code_gen_modules 结构一致
+
+① Live2D.Cubism.Rendering.CubismRenderController  类型索引 13943，52 个方法
+   方法清单里**有** `OnDynamicDrawableData`（方法索引 128680，原生地址 **0x59d769f**）
+   方法清单里**有** `LateUpdate`（128679，0x59d75c4）、`TryInitializeRenderers`（128670，0x59d64db）
+   方法清单里**没有** `UpdateVisibility`（那是 CubismRenderer 的方法，符合官方 SDK 分层）
+
+② Live2D.Cubism.Rendering.CubismRenderer  类型索引 13945，92 个方法
+
+⇒ **游戏确实编译进了官方 Cubism SDK 的渲染层**，
+   且 `OnDynamicDrawableData` / `TryInitializeRenderers` 都存在（不是被裁剪）
+⇒ 剩余问题只剩：`OnDynamicDrawableData` 的**实现体**里是否调
+   `OnDrawableVisiblityDidChange`（即 visibility dirty 是否真的传到 enabled）
+```
+
+### 待完成（原生反汇编）
+```
+目标：0x59d769f（OnDynamicDrawableData）
+方法：rea decompile --provider kuna
+状态：Kuna 首次整程序导出中（116 MB 二进制，已等 120s 无输出）
+```
