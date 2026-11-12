@@ -18772,3 +18772,65 @@ TD16 在画面内时，**本来就能正确点到**（修改前后无差异）
    ⇒ 测交互成功率必须先**等几何稳定**（连续两次采样 bb 相同）再点，
      或者直接请用户手测（用户的判据优先级最高）。
 ```
+
+
+---
+
+## ✅ S1138｜补证完成：`vis` ≠ `enabled`，但**不能完全删 visOf**（官方 SDK 源码逐行确认）
+
+### 补证材料（官方 Cubism Unity SDK 源码，经镜像拉取）
+```
+CubismRenderer.cs          23,013 字节
+CubismRenderController.cs  17,168 字节
+来源：github.com/TP-113/CubismUnityComponents（Live2D 官方仓库镜像，develop 分支）
+路径：Assets/Live2D/Cubism/Rendering/
+```
+⚠️ 该路径与游戏符号表里的 `Assets\Libraries\Live2D\Cubism\Rendering\CubismRenderer.cs`
+   **完全对应** ⇒ 游戏用的就是这套官方 SDK，源码即真源。
+
+### 三段关键代码（逐行）
+
+**① 每帧分发（CubismRenderController.OnDynamicDrawableData）**
+```csharp
+renderers[i].UpdateVisibility();              // 每帧都调
+if (!data[i].IsAnyDirty) continue;            // 不脏就跳过
+if (data[i].IsVisibilityDirty)                // ★ 只有可见性**变化过**才：
+    renderers[i].OnDrawableVisiblityDidChange(data[i].IsVisible);
+```
+
+**② enabled 的写入（CubismRenderer.UpdateVisibility）**
+```csharp
+public void UpdateVisibility()
+{
+    if (LastSwap.DidBecomeVisible)        MeshRenderer.enabled = true;
+    else if (LastSwap.DidBecomeInvisible) MeshRenderer.enabled = false;
+    // ★ 两个标志都 false ⇒ **什么都不做**，enabled 保持原值
+    ResetVisibilityFlags();
+}
+```
+
+**③ 初始值（CubismRenderer.TryInitializeMeshRenderer）**
+```csharp
+_meshRenderer = gameObject.AddComponent<MeshRenderer>();   // Unity 默认 enabled = true
+// 全文件 grep `enabled =`：只有 UpdateVisibility 里的那两行，初始化流程不碰它
+```
+
+### 结论（比我原推断更精确）
+```
+✅ 成立：enabled 初始 true，只有「可见性从 true 变 false」那一帧才被设 false
+✅ 成立：静止态 vis=false 但从未变化过 ⇒ enabled 仍 true ⇒ **仍然可点**
+⚠️ 我原推断漏了一半：若件**曾经可见、后来变不可见**，enabled 会真的变 false ⇒ 确实点不到
+⇒ 所以 `visOf` **不该完全删除**，正确做法是复刻 enabled 的**锁存语义**：
+   跟踪每个 drawable 的可见性变化，只有"从可见变为不可见"之后才判不可点。
+   （初始状态视为 enabled=true）
+```
+
+### 当前代码状态与待办
+```
+现状（S1128）：hitAll 完全不用 visOf ⇒ 偏宽（曾可见后隐藏的件也能点）
+应改为：enabled 等价实现 ——
+   _visLatched[i] = true（初始）
+   每次读 vis：若上次 true 且本次 false ⇒ _visLatched[i] = false（真的不可点）
+              若本次 true ⇒ _visLatched[i] = true
+   命中判据用 _visLatched 而非当帧 vis
+```
