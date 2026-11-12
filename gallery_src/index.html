@@ -6935,8 +6935,25 @@ async function renderLive2D(s, sk){
           if(vx<g.x0-hw*0.02||vx>g.x1+hw*0.02||vy<g.y0-hh*0.02||vy>g.y1+hh*0.02) continue;
           cands.push(b); }
         if(!cands.length) return null;
-        /* 两遍：先可见件，再幽灵件。两遍共用同一套裁决（渲染序 → 透明度 → 面积 → id）。 */
-        for(const passVis of [true,false]){
+        /* ★ S1105（用户拍板 2026-11-12）：**去掉幽灵区第二遍**，对齐游戏的「不可见不参与」。
+           ## 真源
+           ```
+           CubismRaycaster.Raycast: if (!renderer.enabled) continue;   → 本项目注释 :6103
+           ```
+           ## 旧实现与为何删除
+           ```
+           旧：for(const passVis of [true,false]) —— pass2 让**不可见部件**也参与命中，
+               理由是「Paramring（戒指）/NeckMoney 待机态 vis=false ⇒ 第一遍 0 点
+               ⇒ 用户关掉一次戒指就再也点不回来」
+           ⇒ 代价是「看不见的地方也能点」，与真源不符，用户明确要求修掉
+           ⇒ 戒指等隐藏项改由「参数·部件」面板控制（本来就能），不再依赖点击幽灵区
+           ```
+           ## 影响面（预期）
+           ```
+           vis=false 的热区：从「可点」变「不可点」= 真源行为
+           回归判据：可见热区的可点率不得下降；不可见热区必须 0 命中
+           ``` */
+        for(const passVis of [true]){
           let best=null;
           for(const b of cands){
             if(passVis&&!b.nVis) continue;
