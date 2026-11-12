@@ -1,0 +1,1698 @@
+{
+ "generated": "2026-11-13",
+ "models": 153,
+ "rows": 4124,
+ "fields": {
+  "draw": {
+   "rows": 4124,
+   "valueTypes": {
+    "string": 4124
+   },
+   "objKeyShapes": {},
+   "arrayLens": {},
+   "arrayElemTypes": {},
+   "strShapes": {
+    "area-name": 3856,
+    "other": 267,
+    "param-name": 1
+   },
+   "suspicious": [],
+   "samples": [
+    {
+     "adaerbote_3": "TouchIdle1"
+    },
+    {
+     "adaerbote_3": "TouchIdle2"
+    }
+   ]
+  },
+  "kind": {
+   "rows": 4124,
+   "valueTypes": {
+    "string": 4124
+   },
+   "objKeyShapes": {},
+   "arrayLens": {},
+   "arrayElemTypes": {},
+   "strShapes": {
+    "other": 4124
+   },
+   "suspicious": [],
+   "samples": [
+    {
+     "adaerbote_3": "action"
+    },
+    {
+     "adaerbote_3": "action"
+    }
+   ]
+  },
+  "range": {
+   "rows": 4124,
+   "valueTypes": {
+    "array": 4124
+   },
+   "objKeyShapes": {},
+   "arrayLens": {
+    "2": 4124
+   },
+   "arrayElemTypes": {
+    "number": 8248
+   },
+   "strShapes": {},
+   "suspicious": [],
+   "samples": [
+    {
+     "adaerbote_3": [
+      0,
+      10
+     ]
+    },
+    {
+     "adaerbote_3": [
+      0,
+      10
+     ]
+    }
+   ]
+  },
+  "mode": {
+   "rows": 4124,
+   "valueTypes": {
+    "number": 4124
+   },
+   "objKeyShapes": {},
+   "arrayLens": {},
+   "arrayElemTypes": {},
+   "strShapes": {},
+   "suspicious": [],
+   "samples": [
+    {
+     "adaerbote_3": 1
+    },
+    {
+     "adaerbote_3": 1
+    }
+   ]
+  },
+  "start_value": {
+   "rows": 4124,
+   "valueTypes": {
+    "number": 4124
+   },
+   "objKeyShapes": {},
+   "arrayLens": {},
+   "arrayElemTypes": {},
+   "strShapes": {},
+   "suspicious": [],
+   "samples": [
+    {
+     "adaerbote_3": 0
+    },
+    {
+     "adaerbote_3": 0
+    }
+   ]
+  },
+  "id": {
+   "rows": 4124,
+   "valueTypes": {
+    "number": 4124
+   },
+   "objKeyShapes": {},
+   "arrayLens": {},
+   "arrayElemTypes": {},
+   "strShapes": {},
+   "suspicious": [],
+   "samples": [
+    {
+     "adaerbote_3": 40310201
+    },
+    {
+     "adaerbote_3": 40310202
+    }
+   ]
+  },
+  "drag_direct": {
+   "rows": 4124,
+   "valueTypes": {
+    "number": 4124
+   },
+   "objKeyShapes": {},
+   "arrayLens": {},
+   "arrayElemTypes": {},
+   "strShapes": {},
+   "suspicious": [],
+   "samples": [
+    {
+     "adaerbote_3": 0
+    },
+    {
+     "adaerbote_3": 0
+    }
+   ]
+  },
+  "range_abs": {
+   "rows": 4124,
+   "valueTypes": {
+    "number": 4124
+   },
+   "objKeyShapes": {},
+   "arrayLens": {},
+   "arrayElemTypes": {},
+   "strShapes": {},
+   "suspicious": [],
+   "samples": [
+    {
+     "adaerbote_3": 1
+    },
+    {
+     "adaerbote_3": 1
+    }
+   ]
+  },
+  "smooth": {
+   "rows": 4118,
+   "valueTypes": {
+    "number": 4118
+   },
+   "objKeyShapes": {},
+   "arrayLens": {},
+   "arrayElemTypes": {},
+   "strShapes": {},
+   "suspicious": [],
+   "samples": [
+    {
+     "adaerbote_3": 100
+    },
+    {
+     "adaerbote_3": 100
+    }
+   ]
+  },
+  "revert": {
+   "rows": 4075,
+   "valueTypes": {
+    "number": 4075
+   },
+   "objKeyShapes": {},
+   "arrayLens": {},
+   "arrayElemTypes": {},
+   "strShapes": {},
+   "suspicious": [],
+   "samples": [
+    {
+     "adaerbote_3": 100
+    },
+    {
+     "adaerbote_3": 100
+    }
+   ]
+  },
+  "revert_smooth": {
+   "rows": 4025,
+   "valueTypes": {
+    "number": 4025
+   },
+   "objKeyShapes": {},
+   "arrayLens": {},
+   "arrayElemTypes": {},
+   "strShapes": {},
+   "suspicious": [],
+   "samples": [
+    {
+     "adaerbote_3": 100
+    },
+    {
+     "adaerbote_3": 100
+    }
+   ]
+  },
+  "ignore_react": {
+   "rows": 3962,
+   "valueTypes": {
+    "number": 3962
+   },
+   "objKeyShapes": {},
+   "arrayLens": {},
+   "arrayElemTypes": {},
+   "strShapes": {},
+   "suspicious": [],
+   "samples": [
+    {
+     "adaerbote_3": 1
+    },
+    {
+     "adaerbote_3": 1
+    }
+   ]
+  },
+  "ignore_action": {
+   "rows": 3874,
+   "valueTypes": {
+    "number": 3874
+   },
+   "objKeyShapes": {},
+   "arrayLens": {},
+   "arrayElemTypes": {},
+   "strShapes": {},
+   "suspicious": [],
+   "samples": [
+    {
+     "adaerbote_3": 1
+    },
+    {
+     "adaerbote_3": 1
+    }
+   ]
+  },
+  "type": {
+   "rows": 3689,
+   "valueTypes": {
+    "number": 3689
+   },
+   "objKeyShapes": {},
+   "arrayLens": {},
+   "arrayElemTypes": {},
+   "strShapes": {},
+   "suspicious": [],
+   "samples": [
+    {
+     "adaerbote_3": 2
+    },
+    {
+     "adaerbote_3": 2
+    }
+   ]
+  },
+  "at": {
+   "rows": 3689,
+   "valueTypes": {
+    "object": 3689
+   },
+   "objKeyShapes": {
+    "action|num|time|type": 376,
+    "circle|target|type": 412,
+    "action_list|type": 27,
+    "action|type": 2317,
+    "action|target|type": 179,
+    "action|down|focus|type": 70,
+    "action|circle|target|type": 7,
+    "const_fit|remove_com_list|type": 1,
+    "action|trigger_index|trigger_name|trigger_rate|type": 23,
+    "action|num|parameter|type": 53,
+    "target|trigger_index|trigger_name|trigger_rate|type": 1,
+    "num|parameter|type": 24,
+    "type": 94,
+    "target|type": 10,
+    "target|time|type": 1,
+    "parameter|rate|type": 1,
+    "circle|target|time|type": 4,
+    "action_list|reset_index_action|type": 3,
+    "action_list|focus|last|type": 4,
+    "action|num|reset|time|type": 2,
+    "action|num|target|type": 2,
+    "action|num|target|time|type": 42,
+    "circle|reset_index_action|target|type": 4,
+    "down|target|type": 2,
+    "click_cd|down|target|type": 2,
+    "action|parameter_range|trigger_index|trigger_name|trigger_rate|type": 4,
+    "action|num|parameter|rate|type": 6,
+    "action|target|target_focus|type": 2,
+    "index|type": 9,
+    "action|type|win": 2,
+    "delta|type": 1,
+    "action_list|time|type": 4
+   },
+   "arrayLens": {},
+   "arrayElemTypes": {},
+   "strShapes": {},
+   "suspicious": [
+    "键集有32种形态"
+   ],
+   "samples": [
+    {
+     "adaerbote_3": {
+      "action": "touch_idle1",
+      "num": 1,
+      "time": 0,
+      "type": 2
+     }
+    },
+    {
+     "adaerbote_3": {
+      "action": "touch_idle2",
+      "num": 1,
+      "time": 0,
+      "type": 2
+     }
+    }
+   ]
+  },
+  "limit_time": {
+   "rows": 3528,
+   "valueTypes": {
+    "number": 3528
+   },
+   "objKeyShapes": {},
+   "arrayLens": {},
+   "arrayElemTypes": {},
+   "strShapes": {},
+   "suspicious": [],
+   "samples": [
+    {
+     "aerbien_3": 1
+    },
+    {
+     "aerbien_3": 1
+    }
+   ]
+  },
+  "action": {
+   "rows": 3095,
+   "valueTypes": {
+    "string": 3079,
+    "array": 16
+   },
+   "objKeyShapes": {},
+   "arrayLens": {
+    "3": 5,
+    "2": 9,
+    "9": 1,
+    "16": 1
+   },
+   "arrayElemTypes": {
+    "string": 39
+   },
+   "strShapes": {
+    "action-name": 3063,
+    "other": 16
+   },
+   "suspicious": [
+    "多值类型:string/array"
+   ],
+   "samples": [
+    {
+     "adaerbote_3": "touch_idle1"
+    },
+    {
+     "adaerbote_3": "touch_idle2"
+    }
+   ]
+  },
+  "fallback_idle": {
+   "rows": 2452,
+   "valueTypes": {
+    "number": 2452
+   },
+   "objKeyShapes": {},
+   "arrayLens": {},
+   "arrayElemTypes": {},
+   "strShapes": {},
+   "suspicious": [],
+   "samples": [
+    {
+     "adaerbote_3": 1
+    },
+    {
+     "adaerbote_3": 0
+    }
+   ]
+  },
+  "param": {
+   "rows": 1914,
+   "valueTypes": {
+    "string": 1914
+   },
+   "objKeyShapes": {},
+   "arrayLens": {},
+   "arrayElemTypes": {},
+   "strShapes": {
+    "action-name": 707,
+    "param-name": 939,
+    "other": 143,
+    "area-name": 125
+   },
+   "suspicious": [
+    "字符串语义分叉:action-name/area-name"
+   ],
+   "samples": [
+    {
+     "aerbien_3": "touch_drag1"
+    },
+    {
+     "aerbien_3": "touch_drag2"
+    }
+   ]
+  },
+  "ignore": {
+   "rows": 1400,
+   "valueTypes": {
+    "array": 1400
+   },
+   "objKeyShapes": {},
+   "arrayLens": {
+    "13": 480,
+    "1": 20,
+    "16": 2,
+    "15": 23,
+    "12": 819,
+    "14": 20,
+    "11": 24,
+    "6": 3,
+    "3": 3,
+    "2": 1,
+    "8": 5
+   },
+   "arrayElemTypes": {
+    "string": 4159
+   },
+   "strShapes": {},
+   "suspicious": [],
+   "samples": [
+    {
+     "aersasi_3": [
+      "idle",
+      "main_1",
+      "main_2",
+      "main_3",
+      "main_4",
+      "mission",
+      "mission_complete",
+      "complete",
+      "login",
+      "home",
+      "mail",
+      "touch_body",
+      "touch_head"
+     ]
+    },
+    {
+     "aersasi_3": [
+      "idle",
+      "main_1",
+      "main_2",
+      "main_3",
+      "main_4",
+      "mission",
+      "mission_complete",
+      "complete",
+      "login",
+      "home",
+      "mail",
+      "touch_body",
+      "touch_head"
+     ]
+    }
+   ]
+  },
+  "enable": {
+   "rows": 571,
+   "valueTypes": {
+    "array": 571
+   },
+   "objKeyShapes": {},
+   "arrayLens": {
+    "44": 22,
+    "43": 2,
+    "46": 8,
+    "48": 128,
+    "2": 15,
+    "49": 14,
+    "50": 4,
+    "42": 1,
+    "54": 68,
+    "57": 124,
+    "21": 5,
+    "22": 1,
+    "53": 31,
+    "61": 6,
+    "52": 2,
+    "47": 3,
+    "3": 12,
+    "23": 5,
+    "9": 5,
+    "16": 14,
+    "29": 22,
+    "38": 11,
+    "15": 12,
+    "27": 5,
+    "13": 6,
+    "58": 3,
+    "17": 8,
+    "51": 8,
+    "7": 1,
+    "1": 6,
+    "8": 14,
+    "10": 3,
+    "6": 1,
+    "55": 1
+   },
+   "arrayElemTypes": {
+    "string": 1686
+   },
+   "strShapes": {},
+   "suspicious": [],
+   "samples": [
+    {
+     "adaerbote_3": [
+      "touch_idle1",
+      "touch_idle2",
+      "touch_idle3",
+      "touch_idle4",
+      "touch_idle5",
+      "touch_idle6",
+      "touch_idle7",
+      "touch_idle8",
+      "touch_idle9",
+      "touch_idle10",
+      "touch_idle11",
+      "touch_idle12",
+      "touch_idle13",
+      "touch_idle14",
+      "touch_idle15",
+      "touch_idle16",
+      "touch_idle17",
+      "touch_idle18",
+      "touch_idle19",
+      "idle1",
+      "idle2",
+      "idle3",
+      "idle4",
+      "idle5",
+      "idle6",
+      "idle7",
+      "idle8",
+      "idle9",
+      "idle10",
+      "idle11",
+      "idle12",
+      "idle13",
+      "idle14",
+      "idle15",
+      "idle16",
+      "idle17",
+      "touch_drag1",
+      "touch_drag2",
+      "touch_drag3",
+      "touch_drag4",
+      "touch_drag5",
+      "touch_drag6",
+      "touch_drag7",
+      "touch_drag8"
+     ]
+    },
+    {
+     "adaerbote_3": [
+      "touch_idle1",
+      "touch_idle2",
+      "touch_idle3",
+      "touch_idle4",
+      "touch_idle5",
+      "touch_idle6",
+      "touch_idle7",
+      "touch_idle8",
+      "touch_idle9",
+      "touch_idle10",
+      "touch_idle11",
+      "touch_idle12",
+      "touch_idle13",
+      "touch_idle14",
+      "touch_idle15",
+      "touch_idle16",
+      "touch_idle17",
+      "touch_idle18",
+      "touch_idle19",
+      "idle1",
+      "idle2",
+      "idle3",
+      "idle4",
+      "idle5",
+      "idle6",
+      "idle7",
+      "idle8",
+      "idle9",
+      "idle10",
+      "idle11",
+      "idle12",
+      "idle13",
+      "idle14",
+      "idle15",
+      "idle16",
+      "idle17",
+      "touch_drag1",
+      "touch_drag2",
+      "touch_drag3",
+      "touch_drag4",
+      "touch_drag5",
+      "touch_drag6",
+      "touch_drag7",
+      "touch_drag8"
+     ]
+    }
+   ]
+  },
+  "target": {
+   "rows": 501,
+   "valueTypes": {
+    "number": 501
+   },
+   "objKeyShapes": {},
+   "arrayLens": {},
+   "arrayElemTypes": {},
+   "strShapes": {},
+   "suspicious": [],
+   "samples": [
+    {
+     "aerbien_3": 10
+    },
+    {
+     "aerbien_3": 10
+    }
+   ]
+  },
+  "num": {
+   "rows": 479,
+   "valueTypes": {
+    "number": 430,
+    "array": 49
+   },
+   "objKeyShapes": {},
+   "arrayLens": {
+    "2": 49
+   },
+   "arrayElemTypes": {
+    "number": 98
+   },
+   "strShapes": {},
+   "suspicious": [
+    "多值类型:number/array"
+   ],
+   "samples": [
+    {
+     "adaerbote_3": 1
+    },
+    {
+     "adaerbote_3": 1
+    }
+   ]
+  },
+  "param_was_action": {
+   "rows": 459,
+   "valueTypes": {
+    "bool": 459
+   },
+   "objKeyShapes": {},
+   "arrayLens": {},
+   "arrayElemTypes": {},
+   "strShapes": {},
+   "suspicious": [],
+   "samples": [
+    {
+     "adaerbote_3": true
+    },
+    {
+     "adaerbote_3": true
+    }
+   ]
+  },
+  "circle": {
+   "rows": 427,
+   "valueTypes": {
+    "bool": 427
+   },
+   "objKeyShapes": {},
+   "arrayLens": {},
+   "arrayElemTypes": {},
+   "strShapes": {},
+   "suspicious": [],
+   "samples": [
+    {
+     "aerbien_3": true
+    },
+    {
+     "aerbien_3": true
+    }
+   ]
+  },
+  "offset_y": {
+   "rows": 276,
+   "valueTypes": {
+    "number": 276
+   },
+   "objKeyShapes": {},
+   "arrayLens": {},
+   "arrayElemTypes": {},
+   "strShapes": {},
+   "suspicious": [],
+   "samples": [
+    {
+     "aerbien_3": -40
+    },
+    {
+     "aerbien_3": 20
+    }
+   ]
+  },
+  "dragAxis": {
+   "rows": 260,
+   "valueTypes": {
+    "string": 260
+   },
+   "objKeyShapes": {},
+   "arrayLens": {},
+   "arrayElemTypes": {},
+   "strShapes": {
+    "other": 260
+   },
+   "suspicious": [],
+   "samples": [
+    {
+     "aerbien_3": "y"
+    },
+    {
+     "aerbien_3": "x"
+    }
+   ]
+  },
+  "time": {
+   "rows": 189,
+   "valueTypes": {
+    "number": 189
+   },
+   "objKeyShapes": {},
+   "arrayLens": {},
+   "arrayElemTypes": {},
+   "strShapes": {},
+   "suspicious": [],
+   "samples": [
+    {
+     "aersasi_2": 0.1
+    },
+    {
+     "aersasi_2": 0.1
+    }
+   ]
+  },
+  "offset_x": {
+   "rows": 182,
+   "valueTypes": {
+    "number": 182
+   },
+   "objKeyShapes": {},
+   "arrayLens": {},
+   "arrayElemTypes": {},
+   "strShapes": {},
+   "suspicious": [],
+   "samples": [
+    {
+     "aerbien_3": 20
+    },
+    {
+     "aerbien_3": 20
+    }
+   ]
+  },
+  "listener_data": {
+   "rows": 129,
+   "valueTypes": {
+    "object": 129
+   },
+   "objKeyShapes": {
+    "change|type": 128,
+    "apply|change|type": 1
+   },
+   "arrayLens": {},
+   "arrayElemTypes": {},
+   "strShapes": {},
+   "suspicious": [
+    "键集有2种形态"
+   ],
+   "samples": [
+    {
+     "aersasi_3": {
+      "change": [
+       [
+        2,
+        [
+         "touch_idle30"
+        ],
+        0
+       ],
+       [
+        2,
+        [
+         "touch_idle22"
+        ],
+        0
+       ]
+      ],
+      "type": 1
+     }
+    },
+    {
+     "aersasi_3": {
+      "change": [
+       [
+        1,
+        [
+         "touch_drag1"
+        ],
+        1
+       ]
+      ],
+      "type": 1
+     }
+    }
+   ]
+  },
+  "state_sets": {
+   "rows": 128,
+   "valueTypes": {
+    "object": 128
+   },
+   "objKeyShapes": {
+    "touch_idle22|touch_idle30": 1,
+    "touch_drag1": 1,
+    "TouchDrag9": 1,
+    "TouchDrag8": 2,
+    "touch_idle14": 1,
+    "touch_idle1|touch_idle3|touch_idle8|touch_idle9": 2,
+    "touch_drag10|touch_drag11|touch_drag12|touch_drag19|touch_idle12": 1,
+    "1": 3,
+    "TouchDrag3|TouchIdle9": 1,
+    "touch_drag3|touch_idle18": 1,
+    "touch_drag11|touch_drag12|touch_drag13|touch_drag47": 1,
+    "TouchIdle27|TouchIdle37": 1,
+    "TouchDrag28": 1,
+    "touch_drag4|touch_drag5|touch_drag6|touch_drag7|touch_idle24|touch_idle25|touch_idle31|touch_idle33": 1,
+    "TouchIdle21|TouchIdle22|TouchIdle28|TouchIdle29|TouchIdle33|TouchIdle34|TouchIdle43|TouchIdle44": 2,
+    "TouchDrag2|TouchDrag3|TouchDrag4|TouchIdle21|TouchIdle22|TouchIdle28|TouchIdle29|TouchIdle33|TouchIdle34|TouchIdle43|TouchIdle44": 1,
+    "TouchDrag11|TouchDrag12|TouchDrag13|TouchDrag14|TouchDrag15|TouchDrag16|TouchIdle21|TouchIdle22|TouchIdle24|TouchIdle26|TouchIdle28|TouchIdle29|TouchIdle33|TouchIdle34|TouchIdle43|TouchIdle44|TouchIdle8|TouchIdle9": 1,
+    "TouchDrag22|TouchIdle21|TouchIdle22|TouchIdle28|TouchIdle29|TouchIdle33|TouchIdle34|TouchIdle43|TouchIdle44": 1,
+    "TouchDrag23|TouchIdle21|TouchIdle22|TouchIdle28|TouchIdle29|TouchIdle33|TouchIdle34|TouchIdle43|TouchIdle44": 1,
+    "TouchDrag18": 1,
+    "TouchDrag19": 1,
+    "TouchDrag26|TouchIdle21|TouchIdle22|TouchIdle28|TouchIdle29|TouchIdle33|TouchIdle34|TouchIdle43|TouchIdle44|TouchIdle56|TouchIdle57": 1,
+    "Touchdrag30|touch_drag2|touch_drag3": 1,
+    "TouchDrag23|TouchDrag24": 1,
+    "TouchDrag23|TouchDrag24|TouchIdle12|TouchIdle2|TouchIdle5|TouchIdle8": 1,
+    "TouchIdle23|TouchIdle36": 1,
+    "TouchIdle30|TouchIdle35|TouchIdle40": 1,
+    "TouchDrag4|TouchDrag5|TouchIdle19": 1,
+    "TouchDrag6|TouchDrag7|TouchDrag8|TouchIdle22|TouchIdle32|TouchIdle49": 1,
+    "touch_drag11|touch_drag12|touch_idle41": 1,
+    "TouchDrag13|TouchIdle45": 1,
+    "TouchIdle23|TouchIdle24|TouchIdle25|TouchIdle26|TouchIdle27|TouchIdle28|TouchIdle29|TouchIdle31|TouchIdle47|TouchIdle49": 1,
+    "TouchDrag6|TouchIdle22|TouchIdle32|TouchIdle37": 1,
+    "TouchDrag7|TouchIdle22|TouchIdle32|TouchIdle37": 1,
+    "TouchDrag8|TouchIdle22|TouchIdle32|TouchIdle37": 1,
+    "TouchDrag2": 1,
+    "TouchDrag4|TouchDrag5|TouchDrag6": 1,
+    "TouchDrag10|TouchDrag11|TouchDrag12|TouchDrag13|TouchDrag9": 1,
+    "TouchDrag15": 2,
+    "TouchDrag17": 1,
+    "TouchDrag22|TouchDrag23|TouchDrag24": 1,
+    "touch_idle10": 1,
+    "touch_drag1|touch_drag2|touch_drag3|touch_drag4|touch_drag5|touch_drag6|touch_drag7|touch_drag8|touch_drag9": 1,
+    "0": 2,
+    "TouchIdle37|TouchIdle42": 1,
+    "TouchIdle1|TouchIdle17|TouchIdle22|TouchIdle30|TouchIdle31|TouchIdle32|TouchIdle33|TouchIdle34|TouchIdle35|TouchIdle36|TouchIdle37|TouchIdle4|TouchIdle41": 1,
+    "TouchIdle23": 3,
+    "TouchDrag2|TouchDrag3|TouchIdle41": 1,
+    "TouchDrag5|TouchIdle15": 6,
+    "TouchDrag10|TouchDrag7|TouchDrag8|TouchDrag9|TouchIdle17": 1,
+    "TouchDrag16|TouchDrag17|TouchDrag18|TouchIdle42": 1,
+    "touch_idle22|touch_idle8|touch_idle9": 1,
+    "touch_drag1|touch_idle6": 1,
+    "TouchDrag10|TouchDrag11|TouchDrag12|TouchDrag13": 1,
+    "TouchDrag11|TouchDrag12|TouchDrag13|TouchDrag14|TouchDrag15|TouchDrag29": 1,
+    "touch_drag1|touch_drag11|touch_drag12|touch_drag13|touch_drag14|touch_drag15|touch_drag16|touch_drag17|touch_drag18|touch_drag19|touch_drag2|touch_drag20|touch_drag21|touch_drag22|touch_drag23|touch_drag24|touch_drag25|touch_drag26|touch_drag3|touch_drag4|touch_drag5|touch_drag6|touch_drag7|touch_drag8|touch_drag9|touch_idle10|touch_idle11|touch_idle12|touch_idle4|touch_idle6|touch_idle8": 1,
+    "touch_idle11|touch_idle24": 1,
+    "touch_idle12|touch_idle24": 1,
+    "TouchDrag2|TouchDrag3": 1,
+    "TouchDrag21|TouchDrag4": 1,
+    "touch_drag5": 4,
+    "TouchIdle10|TouchIdle15|TouchIdle40|TouchIdle42|TouchIdle43|TouchIdle58|TouchIdle59|TouchIdle60|TouchIdle7": 1,
+    "touch_drag1|touch_idle26": 2,
+    "touch_drag2|touch_idle26": 2,
+    "touch_drag3|touch_idle26": 3,
+    "touch_drag1|touch_drag2|touch_drag3|touch_idle26": 1,
+    "TouchDrag10|TouchDrag11|TouchDrag12|TouchDrag13|TouchDrag14|TouchDrag15|TouchDrag16|TouchDrag17|TouchDrag32|TouchDrag9|TouchIdle13": 1,
+    "TouchDrag28|TouchDrag31": 1,
+    "TouchDrag18|TouchDrag19|TouchDrag20|TouchDrag21|TouchDrag22|TouchDrag23|TouchDrag24|TouchDrag25|TouchDrag26|TouchDrag33": 1,
+    "TouchDrag19|TouchIdle45": 1,
+    "TouchDrag20|TouchIdle45": 1,
+    "TouchDrag21|TouchIdle45": 1,
+    "TouchDrag10|TouchDrag11|TouchDrag12|TouchDrag13|TouchDrag14": 1,
+    "TouchDrag10|TouchDrag11|TouchDrag12|TouchIdle16|TouchIdle17|TouchIdle19|TouchIdle21|TouchIdle27|TouchIdle50": 1,
+    "TouchDrag13": 1,
+    "TouchDrag16": 1,
+    "touch_drag3|touch_drag5": 1,
+    "touch_drag4|touch_drag5": 1,
+    "7": 1,
+    "10": 1,
+    "touch_idle10|touch_idle8": 10,
+    "touch_drag6|touch_idle16|touch_idle17|touch_idle18|touch_idle19": 1,
+    "touch_drag6|touch_idle17|touch_idle18|touch_idle19": 1,
+    "touch_drag6|touch_idle18|touch_idle19": 1,
+    "touch_drag6|touch_idle19": 1,
+    "touch_body|touch_drag12|touch_drag13|touch_head|touch_idle1|touch_idle2|touch_idle3|touch_idle4|touch_idle5|touch_idle6|touch_idle7|touch_idle8|touch_idle9|touch_idle99|touch_special": 1,
+    "TouchDrag1": 1,
+    "TouchDrag7": 1,
+    "touch_idle9": 1,
+    "touch_drag3|touch_drag4|touch_idle30": 1,
+    "touch_drag5|touch_drag6|touch_idle29": 1,
+    "touch_drag1|touch_idle24": 1,
+    "touch_drag2|touch_idle24": 1,
+    "touch_idle6|touch_idle8": 1,
+    "TouchDrag21": 1,
+    "TouchIdle11|TouchIdle9": 3
+   },
+   "arrayLens": {},
+   "arrayElemTypes": {},
+   "strShapes": {},
+   "suspicious": [
+    "键集有96种形态"
+   ],
+   "samples": [
+    {
+     "aersasi_3": {
+      "touch_idle30": 0,
+      "touch_idle22": 0
+     }
+    },
+    {
+     "aersasi_3": {
+      "touch_drag1": 1
+     }
+    }
+   ]
+  },
+  "state_modes": {
+   "rows": 128,
+   "valueTypes": {
+    "object": 128
+   },
+   "objKeyShapes": {
+    "touch_idle22|touch_idle30": 1,
+    "touch_drag1": 1,
+    "TouchDrag9": 1,
+    "TouchDrag8": 2,
+    "touch_idle14": 1,
+    "touch_idle1|touch_idle3|touch_idle8|touch_idle9": 2,
+    "touch_drag10|touch_drag11|touch_drag12|touch_drag19|touch_idle12": 1,
+    "1": 3,
+    "TouchDrag3|TouchIdle9": 1,
+    "touch_drag3|touch_idle18": 1,
+    "touch_drag11|touch_drag12|touch_drag13|touch_drag47": 1,
+    "TouchIdle27|TouchIdle37": 1,
+    "TouchDrag28": 1,
+    "touch_drag4|touch_drag5|touch_drag6|touch_drag7|touch_idle24|touch_idle25|touch_idle31|touch_idle33": 1,
+    "TouchIdle21|TouchIdle22|TouchIdle28|TouchIdle29|TouchIdle33|TouchIdle34|TouchIdle43|TouchIdle44": 2,
+    "TouchDrag2|TouchDrag3|TouchDrag4|TouchIdle21|TouchIdle22|TouchIdle28|TouchIdle29|TouchIdle33|TouchIdle34|TouchIdle43|TouchIdle44": 1,
+    "TouchDrag11|TouchDrag12|TouchDrag13|TouchDrag14|TouchDrag15|TouchDrag16|TouchIdle21|TouchIdle22|TouchIdle24|TouchIdle26|TouchIdle28|TouchIdle29|TouchIdle33|TouchIdle34|TouchIdle43|TouchIdle44|TouchIdle8|TouchIdle9": 1,
+    "TouchDrag22|TouchIdle21|TouchIdle22|TouchIdle28|TouchIdle29|TouchIdle33|TouchIdle34|TouchIdle43|TouchIdle44": 1,
+    "TouchDrag23|TouchIdle21|TouchIdle22|TouchIdle28|TouchIdle29|TouchIdle33|TouchIdle34|TouchIdle43|TouchIdle44": 1,
+    "TouchDrag18": 1,
+    "TouchDrag19": 1,
+    "TouchDrag26|TouchIdle21|TouchIdle22|TouchIdle28|TouchIdle29|TouchIdle33|TouchIdle34|TouchIdle43|TouchIdle44|TouchIdle56|TouchIdle57": 1,
+    "Touchdrag30|touch_drag2|touch_drag3": 1,
+    "TouchDrag23|TouchDrag24": 1,
+    "TouchDrag23|TouchDrag24|TouchIdle12|TouchIdle2|TouchIdle5|TouchIdle8": 1,
+    "TouchIdle23|TouchIdle36": 1,
+    "TouchIdle30|TouchIdle35|TouchIdle40": 1,
+    "TouchDrag4|TouchDrag5|TouchIdle19": 1,
+    "TouchDrag6|TouchDrag7|TouchDrag8|TouchIdle22|TouchIdle32|TouchIdle49": 1,
+    "touch_drag11|touch_drag12|touch_idle41": 1,
+    "TouchDrag13|TouchIdle45": 1,
+    "TouchIdle23|TouchIdle24|TouchIdle25|TouchIdle26|TouchIdle27|TouchIdle28|TouchIdle29|TouchIdle31|TouchIdle47|TouchIdle49": 1,
+    "TouchDrag6|TouchIdle22|TouchIdle32|TouchIdle37": 1,
+    "TouchDrag7|TouchIdle22|TouchIdle32|TouchIdle37": 1,
+    "TouchDrag8|TouchIdle22|TouchIdle32|TouchIdle37": 1,
+    "TouchDrag2": 1,
+    "TouchDrag4|TouchDrag5|TouchDrag6": 1,
+    "TouchDrag10|TouchDrag11|TouchDrag12|TouchDrag13|TouchDrag9": 1,
+    "TouchDrag15": 2,
+    "TouchDrag17": 1,
+    "TouchDrag22|TouchDrag23|TouchDrag24": 1,
+    "touch_idle10": 1,
+    "touch_drag1|touch_drag2|touch_drag3|touch_drag4|touch_drag5|touch_drag6|touch_drag7|touch_drag8|touch_drag9": 1,
+    "0": 2,
+    "TouchIdle37|TouchIdle42": 1,
+    "TouchIdle1|TouchIdle17|TouchIdle22|TouchIdle30|TouchIdle31|TouchIdle32|TouchIdle33|TouchIdle34|TouchIdle35|TouchIdle36|TouchIdle37|TouchIdle4|TouchIdle41": 1,
+    "TouchIdle23": 3,
+    "TouchDrag2|TouchDrag3|TouchIdle41": 1,
+    "TouchDrag5|TouchIdle15": 6,
+    "TouchDrag10|TouchDrag7|TouchDrag8|TouchDrag9|TouchIdle17": 1,
+    "TouchDrag16|TouchDrag17|TouchDrag18|TouchIdle42": 1,
+    "touch_idle22|touch_idle8|touch_idle9": 1,
+    "touch_drag1|touch_idle6": 1,
+    "TouchDrag10|TouchDrag11|TouchDrag12|TouchDrag13": 1,
+    "TouchDrag11|TouchDrag12|TouchDrag13|TouchDrag14|TouchDrag15|TouchDrag29": 1,
+    "touch_drag1|touch_drag11|touch_drag12|touch_drag13|touch_drag14|touch_drag15|touch_drag16|touch_drag17|touch_drag18|touch_drag19|touch_drag2|touch_drag20|touch_drag21|touch_drag22|touch_drag23|touch_drag24|touch_drag25|touch_drag26|touch_drag3|touch_drag4|touch_drag5|touch_drag6|touch_drag7|touch_drag8|touch_drag9|touch_idle10|touch_idle11|touch_idle12|touch_idle4|touch_idle6|touch_idle8": 1,
+    "touch_idle11|touch_idle24": 1,
+    "touch_idle12|touch_idle24": 1,
+    "TouchDrag2|TouchDrag3": 1,
+    "TouchDrag21|TouchDrag4": 1,
+    "touch_drag5": 4,
+    "TouchIdle10|TouchIdle15|TouchIdle40|TouchIdle42|TouchIdle43|TouchIdle58|TouchIdle59|TouchIdle60|TouchIdle7": 1,
+    "touch_drag1|touch_idle26": 2,
+    "touch_drag2|touch_idle26": 2,
+    "touch_drag3|touch_idle26": 3,
+    "touch_drag1|touch_drag2|touch_drag3|touch_idle26": 1,
+    "TouchDrag10|TouchDrag11|TouchDrag12|TouchDrag13|TouchDrag14|TouchDrag15|TouchDrag16|TouchDrag17|TouchDrag32|TouchDrag9|TouchIdle13": 1,
+    "TouchDrag28|TouchDrag31": 1,
+    "TouchDrag18|TouchDrag19|TouchDrag20|TouchDrag21|TouchDrag22|TouchDrag23|TouchDrag24|TouchDrag25|TouchDrag26|TouchDrag33": 1,
+    "TouchDrag19|TouchIdle45": 1,
+    "TouchDrag20|TouchIdle45": 1,
+    "TouchDrag21|TouchIdle45": 1,
+    "TouchDrag10|TouchDrag11|TouchDrag12|TouchDrag13|TouchDrag14": 1,
+    "TouchDrag10|TouchDrag11|TouchDrag12|TouchIdle16|TouchIdle17|TouchIdle19|TouchIdle21|TouchIdle27|TouchIdle50": 1,
+    "TouchDrag13": 1,
+    "TouchDrag16": 1,
+    "touch_drag3|touch_drag5": 1,
+    "touch_drag4|touch_drag5": 1,
+    "7": 1,
+    "10": 1,
+    "touch_idle10|touch_idle8": 10,
+    "touch_drag6|touch_idle16|touch_idle17|touch_idle18|touch_idle19": 1,
+    "touch_drag6|touch_idle17|touch_idle18|touch_idle19": 1,
+    "touch_drag6|touch_idle18|touch_idle19": 1,
+    "touch_drag6|touch_idle19": 1,
+    "touch_body|touch_drag12|touch_drag13|touch_head|touch_idle1|touch_idle2|touch_idle3|touch_idle4|touch_idle5|touch_idle6|touch_idle7|touch_idle8|touch_idle9|touch_idle99|touch_special": 1,
+    "TouchDrag1": 1,
+    "TouchDrag7": 1,
+    "touch_idle9": 1,
+    "touch_drag3|touch_drag4|touch_idle30": 1,
+    "touch_drag5|touch_drag6|touch_idle29": 1,
+    "touch_drag1|touch_idle24": 1,
+    "touch_drag2|touch_idle24": 1,
+    "touch_idle6|touch_idle8": 1,
+    "TouchDrag21": 1,
+    "TouchIdle11|TouchIdle9": 3
+   },
+   "arrayLens": {},
+   "arrayElemTypes": {},
+   "strShapes": {},
+   "suspicious": [
+    "键集有96种形态"
+   ],
+   "samples": [
+    {
+     "aersasi_3": {
+      "touch_idle30": 2,
+      "touch_idle22": 2
+     }
+    },
+    {
+     "aersasi_3": {
+      "touch_drag1": 1
+     }
+    }
+   ]
+  },
+  "state_type": {
+   "rows": 128,
+   "valueTypes": {
+    "number": 128
+   },
+   "objKeyShapes": {},
+   "arrayLens": {},
+   "arrayElemTypes": {},
+   "strShapes": {},
+   "suspicious": [],
+   "samples": [
+    {
+     "aersasi_3": 1
+    },
+    {
+     "aersasi_3": 1
+    }
+   ]
+  },
+  "revert_idle_index": {
+   "rows": 123,
+   "valueTypes": {
+    "string": 122,
+    "array": 1
+   },
+   "objKeyShapes": {},
+   "arrayLens": {
+    "1": 1
+   },
+   "arrayElemTypes": {
+    "number": 1
+   },
+   "strShapes": {
+    "other": 122
+   },
+   "suspicious": [
+    "多值类型:string/array"
+   ],
+   "samples": [
+    {
+     "aerbien_3": "1"
+    },
+    {
+     "aerbien_3": "1"
+    }
+   ]
+  },
+  "parts_data": {
+   "rows": 111,
+   "valueTypes": {
+    "object": 111
+   },
+   "objKeyShapes": {
+    "parts": 110,
+    "parts|type": 1
+   },
+   "arrayLens": {},
+   "arrayElemTypes": {},
+   "strShapes": {},
+   "suspicious": [
+    "键集有2种形态"
+   ],
+   "samples": [
+    {
+     "aerbien_3": {
+      "parts": [
+       0,
+       2.4,
+       5,
+       6.6,
+       8,
+       10
+      ]
+     }
+    },
+    {
+     "aerbien_3": {
+      "parts": [
+       0,
+       2.5,
+       5,
+       7.5,
+       10
+      ]
+     }
+    }
+   ]
+  },
+  "react_pos_x": {
+   "rows": 77,
+   "valueTypes": {
+    "number": 77
+   },
+   "objKeyShapes": {},
+   "arrayLens": {},
+   "arrayElemTypes": {},
+   "strShapes": {},
+   "suspicious": [],
+   "samples": [
+    {
+     "aerbien_3": 10
+    },
+    {
+     "aersasi_2": 10
+    }
+   ]
+  },
+  "down": {
+   "rows": 70,
+   "valueTypes": {
+    "number": 70
+   },
+   "objKeyShapes": {},
+   "arrayLens": {},
+   "arrayElemTypes": {},
+   "strShapes": {},
+   "suspicious": [],
+   "samples": [
+    {
+     "aersasi_3": 1
+    },
+    {
+     "anninvwang_2": 1
+    }
+   ]
+  },
+  "focus": {
+   "rows": 70,
+   "valueTypes": {
+    "number": 70
+   },
+   "objKeyShapes": {},
+   "arrayLens": {},
+   "arrayElemTypes": {},
+   "strShapes": {},
+   "suspicious": [],
+   "samples": [
+    {
+     "aersasi_3": 1
+    },
+    {
+     "anninvwang_2": 1
+    }
+   ]
+  },
+  "relation": {
+   "rows": 69,
+   "valueTypes": {
+    "object": 69
+   },
+   "objKeyShapes": {
+    "map": 24,
+    "xy": 36,
+    "delayed": 9
+   },
+   "arrayLens": {},
+   "arrayElemTypes": {},
+   "strShapes": {},
+   "suspicious": [
+    "键集有3种形态"
+   ],
+   "samples": [
+    {
+     "ankeleiqi_4": {
+      "map": {
+       "range": [
+        0,
+        10
+       ],
+       "values": [
+        0,
+        3,
+        6,
+        10
+       ],
+       "drag_direct": 0,
+       "mode": 1
+      }
+     }
+    },
+    {
+     "anninvwang_2": {
+      "xy": {
+       "x": "touchdrag4",
+       "y": "touchdrag5"
+      }
+     }
+    }
+   ]
+  },
+  "react": {
+   "rows": 60,
+   "valueTypes": {
+    "object": 60
+   },
+   "objKeyShapes": {
+    "idle_on": 57,
+    "idle_off": 2,
+    "idle_off|idle_on": 1
+   },
+   "arrayLens": {},
+   "arrayElemTypes": {},
+   "strShapes": {},
+   "suspicious": [
+    "键集有3种形态"
+   ],
+   "samples": [
+    {
+     "aersasi_3": {
+      "idle_on": [
+       0
+      ]
+     }
+    },
+    {
+     "ankeleiqi_4": {
+      "idle_on": [
+       0
+      ]
+     }
+    }
+   ]
+  },
+  "parameter": {
+   "rows": 59,
+   "valueTypes": {
+    "string": 59
+   },
+   "objKeyShapes": {},
+   "arrayLens": {},
+   "arrayElemTypes": {},
+   "strShapes": {
+    "param-name": 28,
+    "action-name": 31
+   },
+   "suspicious": [],
+   "samples": [
+    {
+     "ankeleiqi_4": "Paramtouch_idle6"
+    },
+    {
+     "ankeleiqi_4": "Paramtouch_idle6"
+    }
+   ]
+  },
+  "revert_action_index": {
+   "rows": 46,
+   "valueTypes": {
+    "number": 46
+   },
+   "objKeyShapes": {},
+   "arrayLens": {},
+   "arrayElemTypes": {},
+   "strShapes": {},
+   "suspicious": [],
+   "samples": [
+    {
+     "aersasi_3": 1
+    },
+    {
+     "aersasi_3": 1
+    }
+   ]
+  },
+  "react_pos_y": {
+   "rows": 42,
+   "valueTypes": {
+    "number": 42
+   },
+   "objKeyShapes": {},
+   "arrayLens": {},
+   "arrayElemTypes": {},
+   "strShapes": {},
+   "suspicious": [],
+   "samples": [
+    {
+     "aersasi_3": 15
+    },
+    {
+     "feiteliekaer_3": 6
+    }
+   ]
+  },
+  "action_list": {
+   "rows": 38,
+   "valueTypes": {
+    "array": 38
+   },
+   "objKeyShapes": {},
+   "arrayLens": {
+    "2": 11,
+    "4": 11,
+    "1": 4,
+    "3": 3,
+    "11": 1,
+    "5": 1,
+    "8": 2,
+    "10": 2,
+    "6": 3
+   },
+   "arrayElemTypes": {
+    "object": 95
+   },
+   "strShapes": {},
+   "suspicious": [],
+   "samples": [
+    {
+     "aerbien_3": [
+      {
+       "action": "touch_drag1",
+       "time": 1
+      },
+      {
+       "action": "touch_drag2",
+       "time": 3
+      }
+     ]
+    },
+    {
+     "ankeleiqi_4": [
+      {
+       "action": ""
+      },
+      {
+       "action": ""
+      },
+      {
+       "action": ""
+      },
+      {
+       "action": ""
+      }
+     ]
+    }
+   ]
+  },
+  "trigger_index": {
+   "rows": 28,
+   "valueTypes": {
+    "number": 28
+   },
+   "objKeyShapes": {},
+   "arrayLens": {},
+   "arrayElemTypes": {},
+   "strShapes": {},
+   "suspicious": [],
+   "samples": [
+    {
+     "ankeleiqi_4": 6
+    },
+    {
+     "ankeleiqi_4": 13
+    }
+   ]
+  },
+  "trigger_name": {
+   "rows": 28,
+   "valueTypes": {
+    "string": 28
+   },
+   "objKeyShapes": {},
+   "arrayLens": {},
+   "arrayElemTypes": {},
+   "strShapes": {
+    "action-name": 28
+   },
+   "suspicious": [],
+   "samples": [
+    {
+     "ankeleiqi_4": "idle"
+    },
+    {
+     "ankeleiqi_4": "touch_drag5"
+    }
+   ]
+  },
+  "trigger_rate": {
+   "rows": 28,
+   "valueTypes": {
+    "number": 28
+   },
+   "objKeyShapes": {},
+   "arrayLens": {},
+   "arrayElemTypes": {},
+   "strShapes": {},
+   "suspicious": [],
+   "samples": [
+    {
+     "ankeleiqi_4": 0.85
+    },
+    {
+     "ankeleiqi_4": 0.22
+    }
+   ]
+  },
+  "rate": {
+   "rows": 6,
+   "valueTypes": {
+    "number": 6
+   },
+   "objKeyShapes": {},
+   "arrayLens": {},
+   "arrayElemTypes": {},
+   "strShapes": {},
+   "suspicious": [],
+   "samples": [
+    {
+     "qiye_10": 0.4
+    },
+    {
+     "qiye_10": 0.4
+    }
+   ]
+  },
+  "save_parameter": {
+   "rows": 5,
+   "valueTypes": {
+    "number": 5
+   },
+   "objKeyShapes": {},
+   "arrayLens": {},
+   "arrayElemTypes": {},
+   "strShapes": {},
+   "suspicious": [],
+   "samples": [
+    {
+     "shengluyisi_5": -1
+    },
+    {
+     "shengluyisi_5": -1
+    }
+   ]
+  },
+  "parameter_range": {
+   "rows": 4,
+   "valueTypes": {
+    "array": 4
+   },
+   "objKeyShapes": {},
+   "arrayLens": {
+    "2": 4
+   },
+   "arrayElemTypes": {
+    "string": 4,
+    "array": 4
+   },
+   "strShapes": {},
+   "suspicious": [
+    "数组元素类型不一致:string/array"
+   ],
+   "samples": [
+    {
+     "mojiaduoer_3": [
+      "touch_idle12",
+      [
+       120,
+       201
+      ]
+     ]
+    },
+    {
+     "mojiaduoer_3": [
+      "touch_idle12",
+      [
+       0,
+       120
+      ]
+     ]
+    }
+   ]
+  },
+  "offset_circle": {
+   "rows": 1,
+   "valueTypes": {
+    "object": 1
+   },
+   "objKeyShapes": {
+    "pos|start": 1
+   },
+   "arrayLens": {},
+   "arrayElemTypes": {},
+   "strShapes": {},
+   "suspicious": [],
+   "samples": [
+    {
+     "bisimai_4": {
+      "pos": [
+       4.95,
+       3.4,
+       0
+      ],
+      "start": 0
+     }
+    }
+   ]
+  }
+ },
+ "suspicious": [
+  {
+   "field": "at",
+   "rows": 3689,
+   "flags": [
+    "键集有32种形态"
+   ]
+  },
+  {
+   "field": "action",
+   "rows": 3095,
+   "flags": [
+    "多值类型:string/array"
+   ]
+  },
+  {
+   "field": "param",
+   "rows": 1914,
+   "flags": [
+    "字符串语义分叉:action-name/area-name"
+   ]
+  },
+  {
+   "field": "num",
+   "rows": 479,
+   "flags": [
+    "多值类型:number/array"
+   ]
+  },
+  {
+   "field": "listener_data",
+   "rows": 129,
+   "flags": [
+    "键集有2种形态"
+   ]
+  },
+  {
+   "field": "state_sets",
+   "rows": 128,
+   "flags": [
+    "键集有96种形态"
+   ]
+  },
+  {
+   "field": "state_modes",
+   "rows": 128,
+   "flags": [
+    "键集有96种形态"
+   ]
+  },
+  {
+   "field": "revert_idle_index",
+   "rows": 123,
+   "flags": [
+    "多值类型:string/array"
+   ]
+  },
+  {
+   "field": "parts_data",
+   "rows": 111,
+   "flags": [
+    "键集有2种形态"
+   ]
+  },
+  {
+   "field": "relation",
+   "rows": 69,
+   "flags": [
+    "键集有3种形态"
+   ]
+  },
+  {
+   "field": "react",
+   "rows": 60,
+   "flags": [
+    "键集有3种形态"
+   ]
+  },
+  {
+   "field": "parameter_range",
+   "rows": 4,
+   "flags": [
+    "数组元素类型不一致:string/array"
+   ]
+  }
+ ]
+}
