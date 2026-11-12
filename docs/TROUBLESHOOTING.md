@@ -18881,3 +18881,65 @@ S1139 ：锁存值            ⇒ 与官方 SDK 完全等价
 ⇒ 与游戏一致的就是这个行为（游戏同样有历史依赖）
 ⚠️ 若用户在游戏里观察到 idle9 恒可点，需再核对游戏侧是否有额外重置 enabled 的调用
 ```
+
+
+---
+
+## 🔴 S1140｜补证第二轮：Raycast 确实读 `MeshRenderer.enabled`，但**与"游戏恒可点"矛盾** ⇒ 定位到矛盾点
+
+### 官方 SDK 源码（`CubismRaycaster.cs`，7,389 字节，已拉取核对）
+```csharp
+for (var i = 0; i < Raycastables.Length; i++)
+{
+    var raycastable = Raycastables[i];
+    // Skip inactive raycastables.
+    if (!raycastable.MeshRenderer.enabled)   // ★ 确实是读 MeshRenderer.enabled
+    {
+        continue;
+    }
+    var bounds = raycastable.Mesh.bounds;
+    ...
+```
+⇒ **我的 S1138 结论在"读 enabled"这一点上是对的。**
+
+### 但用户权威判据与之矛盾
+```
+用户：「游戏里恒可点」（idle9 下 TD15/TD16 无论怎么进入都可点）
+⇒ 游戏里这些件的 MeshRenderer.enabled 必须恒为 true
+⇒ 那么 enabled 就不能被 DidBecomeInvisible 置过 false
+⇒ 那么 IsVisibilityDirty 对它们就没触发过
+⇒ 那么游戏里这些件的 IsVisible **从未变化**
+```
+
+### 决定性实测（页面侧，采样 118 帧 / 100ms 间隔）
+```
+依次播 idle → idle9 → idle11 → main_1 → idle
+
+所有 Touch 件的 vis 变化次数**完全一致**：
+  TouchDrag15   变化 2 次   T→F@1.71s | F→T@8.8s
+  TouchDrag16   变化 2 次   T→F@1.71s | F→T@8.8s
+  TouchIdle1    变化 2 次   T→F@1.71s | F→T@8.8s
+  TouchBody     变化 2 次   T→F@1.71s | F→T@8.8s
+```
+**四个完全不同的件，变化时刻和次数一模一样** ⇒ 这**不可能**是"各自的绘制可见性"
+⇒ 强烈提示：web 侧的 `getDrawableDynamicFlagIsVisible()` 读到的**不是** Unity 侧
+   `CubismDynamicDrawableData.IsVisible`（后者 = `Flags.HasIsVisibleFlag()`）
+
+### 矛盾定位
+```
+① 游戏 Raycast 读 MeshRenderer.enabled（源码确凿）
+② enabled 由 IsVisibilityDirty 驱动的 DidBecomeInvisible 才会置 false（源码确凿）
+③ 用户：游戏恒可点 ⇒ 该件 enabled 恒 true ⇒ IsVisible 从未变化
+④ 页面：该件 vis 变化 2 次，且与其它件同步 ⇒ **页面读到的量与 ③ 不是同一个量**
+⇒ 结论：**web 侧不该用 `getDrawableDynamicFlagIsVisible` 模拟 enabled**
+   应改为「不判 vis」（= S1128 的做法），或找到真正的等价物
+```
+
+### 待验证的最后一问（需要游戏侧观测，或第三方真源）
+```
+web 的 getDrawableDynamicFlagIsVisible 对应 Cubism Core 的 csmGetDrawableDynamicFlags bit0
+Unity 的 Flags.HasIsVisibleFlag() 也来自同一处 core
+⇒ 理论上应当是同一个量，但实测"四个件同步变化"说明页面的读取有问题
+⇒ 可能：① 页面读的 idx 不是该件的 idx；② core 版本差异；③ 我把 Flags 语义搞错了
+⚠️ 本轮不再猜 —— 上面三条都需要实测才能定
+```
