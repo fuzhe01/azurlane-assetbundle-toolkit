@@ -18311,3 +18311,52 @@ S1111  修 actionFor 的 core 取值（确实是个真缺陷）—— 但仍未�
 ```
 ⚠️ 本轮**没有**声称 B 完成。S1110/S1111 的改动留在代码里（不改变现有行为：
    轮转未生效，core 取值修复是无害改进），但**不能算修好了 17 条 FAIL**。
+
+
+---
+
+## 🔴 S1115｜17 条 FAIL 的机制**终于查清**：不是轮转，是「同区多实例 + 参数开关」
+
+### 决定性证据链（打桩 + 真源逐行）
+```
+① 打桩 __l2ActionFor，记录点击实际调用的区名：
+     arg='TouchDrag1' → ret={action:'touch_idle1', type:2}      ← **我点的是 TouchDrag1，不是 TouchIdle1**
+   ⇒ 此前三轮"轮转不生效"的测试**全部点错了对象**
+     TouchDrag1 只有 1 行配置（action=touch_idle1），本来就该播这个 ⇒ 行为一直正确
+
+② TouchIdle1 的 6 行真源配置（.diag 数据）：
+     action=touch_idle3  param=touch_drag3   type=2  range=[0,1] mode=1
+     action=touch_idle6  param=touch_drag6   …
+     action=touch_idle9  param=touch_drag9   …
+     action=touch_idle12 param=touch_drag12  …
+     action=touch_idle15 param=touch_drag15  …
+     action=touch_idle18 param=touch_drag18  …
+   ⇒ **每行带自己的 param**，是 6 个**独立开关**，不是 action_list 数组
+
+③ 真源机制（live2ddrag.lua，逐个实例）
+     :1022  elseif type == DRAG_CLICK_ACTION then
+     :1023      if slot0:checkClickAction() then
+     :1024          onEventCallback(EVENT_ACTION_APPLY)   -- 播**自己那条** action
+     :1332  isActionTriggerAble(): 冷却(nextTriggerTime) / 正在触发(isTriggerAtion) 两个闸门
+   ⇒ 游戏里「一个区多行」= **多个独立实例对象**，各自判断、各自播自己的 action
+   ⇒ **不存在"连点轮转"**：轮转（actionListIndex）只用于 action_list 字段，
+      而这 6 行**都没有 action_list**
+```
+
+### 我的三轮错误（全部方向错，留痕）
+```
+S1100  在 actionFor 的「非条件条目」加轮转 —— 前提「多条 = 轮转」错误
+S1110  在 __l2ActionFor 的 action_list 分支加轮转 —— 这 6 行没有 action_list 字段
+S1111  修 actionFor 的 core 取值 —— 是真缺陷，但与 17 条 FAIL 无关
+S1115  测试对象错（点成 TouchDrag1）—— 三轮验证全部无效
+```
+
+### 正确的实现方向（下一轮）
+```
+同区多行（type=2 且每行带 param）⇒ 按**参数开关状态**选动作：
+  读各行 param 的当前值；命中 range=[0,1] 的那一行就是该播的
+  若多个都为 1 ⇒ 按真源「实例遍历顺序 + 冷却 + 正在触发」裁决（:1332/:1023）
+若全部为 0 ⇒ 无行满足 ⇒ 不播（或按真源 fallback_idle）
+⇒ 这与"轮转"完全不同：**是状态选择，不是顺序推进**
+```
+⚠️ 本轮**不声称**修好 17 条 FAIL。S1110/S1111 的代码留在树上（无害但不解决问题）。
