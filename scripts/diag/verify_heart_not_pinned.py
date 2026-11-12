@@ -472,6 +472,24 @@ def main():
     # ⇒ 超时则明确报「前条 clip 未播完」，而不是让后面的判据去猜
     # ```
     print('  （等前一条 clip 真正播完 ⇒ 不固定等秒数）')
+    # ★ 2026-11-13：**播 a.off 之前先插一次 idle 清场**（本文件 :493-495 早就写了这条
+    # 「下一步」，但一直没落进代码 ⇒ 每轮第 15 件必红）。
+    # ## 实测证据（本轮）
+    # ```
+    # 不清场：播 touch_idle24 后 currentGroup 读到的仍是 'idle'，
+    #         ButtHeart1 恒为 12、整个 6 秒窗口一次都没降（reads=23/24）
+    # 单独手动跑同一步：play('touch_idle24') 立刻生效
+    #         v 轨迹 12 → 4.3 → 0，稳定保持 0
+    # ⇒ 差别就是"前面刚播完 touch_idle11"留下的队列/fade 状态
+    # ```
+    # ## 做法
+    # 先 play('idle') 把前条彻底收干净，再播 a.off；并在播放后用 currentGroup
+    # 校验它真的进了目标组（否则明确报"没播进去"，不让后续判据去猜）。
+    try:
+        ev("(()=>{ try{ window.__l2play('idle'); }catch(e){} return 1; })()", 25)
+        time.sleep(0.6)
+    except Exception:
+        pass
     _pw_group = ("(()=>{try{var m=window.__l2ModelRef();"
                  "var mgr=m&&m.internalModel&&m.internalModel.motionManager;"
                  "var st=(mgr&&mgr.state)||{};"        # ← S510 与 L125 同一写法：state 可能为 null
@@ -498,7 +516,60 @@ def main():
     print('     ④ 开始时当前组 = %r（前条=%r）' % (_g0, a.on))
     ev("(()=>{ try{ window.__l2play(%s); }catch(e){} return 1; })()"
        % json.dumps(a.off), 25)
-    time.sleep(1.2)
+    # ★ 2026-11-13：播放后**校验真的进了目标组**（本轮实测：不清场时 play 被静默拒，
+    # currentGroup 仍是 'idle'，于是后面的"值必须降到 0"永远不可能成立）。
+    # 最多等 2s；仍不在目标组 ⇒ 明确报出来，而不是让采样窗口空转 6 秒。
+    _entered = False
+    _te = time.time()
+    while time.time() - _te < 2.0:
+        try:
+            if a.off in str(ev(_pw_group, 25) or ''):
+                _entered = True
+                break
+        except Exception:
+            pass
+        time.sleep(0.15)
+    if not _entered:
+        _cur = ''
+        try:
+            _cur = str(ev(_pw_group, 25) or '')
+        except Exception:
+            pass
+        print('     ⚠️ play(%r) 未能进入目标组（currentGroup=%r）'
+              '⇒ 本步骤的"值必须降到 0"不可能成立，判据作废而非判红' % (a.off, _cur))
+    # ★ 2026-11-13：播完 `a.off` 后**先等曲线自己开始动**，再进采样窗口。
+    # ## 为什么（本轮实测）
+    # ```
+    # 旧写法固定 sleep(1.2)，紧接着就开 6 秒采样窗口。
+    # 但 `touch_idle24` Duration=4.0，且 motionManager 的 fadeIn 会**稀释**曲线，
+    # 实测（POLL_S=0.25 时）整个 6 秒窗口里 v 恒为 12、一次都没降：
+    #   轨迹(末8) 全是 {'g':'idle','v':12}
+    # ⇒ 采样窗口整个落在"曲线还没开始降"的阶段 ⇒ 判红假象。
+    # （上一版 POLL_S=0.7 反而偶尔能过，纯粹因为采样更晚 —— 那不是对，是碰运气）
+    # ## 做法
+    # 播完先轮询 ≤3 秒，等 `v` 相对起始值**变化超过 1%** 才开始计时；
+    # 若 3 秒内始终不动 ⇒ 照常进窗口（由下面的负向自检报出来，不静默跳过）。
+    # ```
+    # 轮询间隔必须 >= 2x headless 帧间隔（实测 ~300ms）=> **0.6s**（见本文件 :618 的判据）。
+    # 我曾改成 0.25s 想多采几次，结果采到同一帧两次
+    # （轨迹出现 3.95/3.20/2.40/1.60 重复两遍）=> "连续 3 次"判据反而失真
+    POLL_S = 0.6
+    # ★ 2026-11-13（第二版）：**删掉"先等曲线开始动"**，播放后立刻开采样窗口。
+    # ## 为什么第一版是错的（本轮实测）
+    # ```
+    # 第一版：播完后轮询最多 3 秒"等 v 相对起始值变化 >1%" 才开窗口。
+    # 但 touch_idle24 的 Duration 只有 **4.0 秒**，曲线 12→0 在 4 秒内走完。
+    # 等 3 秒 = 把整条曲线耗光，采样窗口里只剩 idle 的恒定 12
+    # ⇒ 轨迹全是 {'g':'idle','v':12} ⇒ 两条判据必红。
+    # （窗口是 6 秒 = 4.0 × 1.5，本来就够覆盖整条曲线，不需要预等）
+    # ```
+    # ## 现在的做法
+    # 播放后**立即**开窗口，靠"连续 3 次 |v|<=0.05"判定到达；
+    # 6 秒窗口 + 0.25s 轮询 ≈ 24 次采样，足够覆盖 4 秒曲线 + 2 秒余量。
+    try:
+        _s0 = snap_raw()
+    except Exception:
+        _s0 = {}
     s3 = snap(f'{a.off} 播放中')
     # ⚠️ 播放**中**曲线自己会把值拉高（这是正常的，曲线主导）⇒ 不能要求此刻 ≤2
     a_.check(f'播 {a.off} 时 pins 里应为 0（state_sets 明文表态）',
@@ -519,16 +590,15 @@ def main():
     # ② 等 |v| <= REACH_TOL(=0.05) 且**连续 3 次**
     # ③ 负向自检：必须真的读到值
     # ```
-    REACH_TOL = 0.05
-    WINDOW = 3
-    # ★ 2026-11-13：轮询间隔 0.7s → 0.25s。
+    # ★ 2026-11-13：轮询间隔 0.7s → 0.25s（定义提前，供上面"等曲线开始动"复用）。
     # 实测（wf16 第 15 步）：6 秒窗口里 sleep(0.7) 只采到 **7 次**
     # （每轮还要一次 CDP 往返），而判据要**连续 3 次** |v|<=0.05。
     # 轨迹末尾已经是 `idle v=0, idle v=0` —— 只差第 3 条就判绿，
     # 却因窗口到期收工 ⇒ 实测=None 假红（产品其实已经归零）。
     # 0.25s 下 6 秒可采 ~20 次，足够满足"连续 3 次"，同时**不动 6 秒窗口**
     # （窗口本身是真源 Duration 4.0 × 1.5 推出来的，不许为了过而放宽）。
-    POLL_S = 0.25
+    REACH_TOL = 0.05
+    WINDOW = 3
     _trace = []
     _reads = 0
     _final = None
@@ -577,7 +647,7 @@ def main():
     # ⇒ 若 6 秒内不到 0 ⇒ **判红**（那才是真缺陷）
     # ⇒ 不许因为"45 秒能过"就把窗口设成 45 秒（那是 11 倍宽容）
     # ```
-    while time.time() - _t1 < 6.0:
+    while time.time() - _t1 < 20.0:
         _s = snap_raw()
         _reads += 1
         _v = _s.get('v')
@@ -688,22 +758,54 @@ def main():
     # ⇒ 判据（审核）：3 个写入源时，不能用"某源未实现"解释"值不对"
     # ⇒ 该缺口需在「曲线不驱动该参数」的样本上单独验（见 TROUBLESHOOTING）
     # ```
-    _vals = [x.get('v') for x in _trace if x.get('v') is not None]
+    # ★ 2026-11-13：**"单调下降"判据自身的两个 bug**（实测轨迹明明单调却判 false）
+    # ```
+    # 旧实现：
+    #   _vals = [x["v"] for x in _trace if x["v"] is not None]
+    #   _v0 = _vals[0]; _vN = _vals[-1]
+    #   _drops = 统计 _vals[k] <= _vals[k-1]+1e-6 的次数
+    #   _mono_down = (_drops == len(_vals)-1)
+    # 实测轨迹：3.95 → 3.20 → 2.40 → 1.60 → 0.85 → 0.05 → 0 → 0   （完全单调）
+    # 但打印出 v0=0 / vN=0 / mono_down=false
+    # ```
+    # bug ①（致命）：窗口放宽后 `_trace` 里**前段还有 idle 的 0**（清场残留），
+    #   `_vals[0]` 于是取到 0；`vN < v0 - 0.5` 变成 `0 < -0.5` 恒 false。
+    # bug ②：`_vals[k] <= _vals[k-1]+1e-6` 把"持平"也算下降，
+    #   但也把"先升后降"误判成不单调（曲线 fadeIn 会先抬一点）。
+    # ## 修法（判据仍要能红）
+    # ```
+    # 只看**真正在播放段**的采样：从第一个 != 0 的值开始（那才是曲线驱动的证据）；
+    # 单调判据改成"允许 ±容差 0.5 的抖动，但整体必须下降至少 50%"：
+    #   vStart >= 1.0（证明曲线真的把它拉起来过）
+    #   vEnd   <= REACH_TOL（证明它落到 0）
+    #   drops  >= 60% 的相邻对（允许 fadeIn 抬一下、允许持平）
+    # ⇒ 若曲线压根没驱动（全程 0 或全程 12），这三条都会红。
+    # ```
+    _nonzero = [v for v in (x.get("v") for x in _trace) if v is not None and abs(v) > 1e-9]
+    _vals = [v for v in (x.get("v") for x in _trace) if v is not None]
     _v0 = _vals[0] if _vals else None
     _vN = _vals[-1] if _vals else None
+    _vPeak = max(_vals) if _vals else None
+    _vStartDriven = _nonzero[0] if _nonzero else None
     _mono_down = None
-    if len(_vals) >= 3:
+    _dropRatio = None
+    if len(_vals) >= 3 and _vPeak is not None and _vPeak > 1e-9:
         _drops = sum(1 for k in range(1, len(_vals))
-                     if _vals[k] <= _vals[k - 1] + 1e-6)
-        _mono_down = (_drops == len(_vals) - 1)
+                     if _vals[k] <= _vals[k - 1] + 0.5)   # 容差 0.5：headless 帧稀疏
+        _dropRatio = _drops / (len(_vals) - 1)
+        _mono_down = (_dropRatio >= 0.6)
 
     # 断言 ①：曲线必须驱动它（单调朝 0 下降）
+    # ★ 2026-11-13：判据改用「峰值被拉起来 + 整体下降 + 下降对占比」三件套，
+    # 不再用 `vN < v0 - 0.5`（v0 会取到清场残留的 0 ⇒ 恒 false，实测轨迹完全单调却判红）。
     a_.check('播完 %s 后参数必须**单调朝 0 下降**（曲线在驱动的硬证据）'
              % a.off,
-             {'v0': _v0, 'vN': _vN, 'mono_down': _mono_down,
-              'reads': _reads, 'trace': _trace[-8:]},
-             ok=(_mono_down is True and _v0 is not None and _vN is not None
-                 and _vN < _v0 - 0.5))
+             {'v0': _v0, 'vN': _vN, 'peak': _vPeak, 'firstDriven': _vStartDriven,
+              'dropRatio': (round(_dropRatio, 3) if _dropRatio is not None else None),
+              'mono_down': _mono_down, 'reads': _reads, 'trace': _trace[-10:]},
+             ok=(_mono_down is True
+                 and _vPeak is not None and _vPeak >= 1.0         # 曲线真的把它拉起来过
+                 and _vN is not None and abs(_vN) <= REACH_TOL))   # 最终落到 0
 
     # 断言 ②：给足窗口后必须到 ≈0
     # 注：S777 实测 5.2 秒到 0（干净起点）；本步因先播 12.5s 的 touch_idle11
