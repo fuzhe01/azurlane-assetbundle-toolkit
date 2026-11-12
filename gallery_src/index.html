@@ -12080,12 +12080,28 @@ async function renderLive2D(s, sk){
           if(groups.includes(_cand)) return _cand;
           const _ci=groups.find(g=>String(g).toLowerCase()===_cand.toLowerCase());
           if(_ci) return _ci; } }
-      const k=parseInt((String(n||'').match(/(\d+)$/)||[])[1]||'1',10);
-      // TouchDragN 只是拖拽标记，不是 idleN（脱鞋由玩家拖动完成，不能改成播 idle6）。
-      // 有 touch_dragN 用同名组；没有则轮转到现有 drag 组。
-      const ds=groups.filter(g=>/^touch_drag\d+$/i.test(g));
-      if(!ds.length) return null;
-      return ds[(k-1)%ds.length]; };
+      /* ★ S1109（用户拍板 B，2026-11-12）：**删除编号轮转兜底**，对齐真源「查不到就不播」。
+         ## A 的统计结果（.diag/drag_rotate_impact.json）
+         ```
+         97 个区 / 24 个模型会走到这里
+           79 个：轮转猜到一个**存在但不相干**的组 ⇒ 点了静默播错动作
+               例：wuqi_3_hx 点 TouchDrag2 → 播 touch_drag10（该模型无 touch_drag2）
+           18 个：猜不到 ⇒ 本就返回 null
+         ```
+         ## 真源（live2d.lua onPointDown）
+         ```lua
+         if #slot0.drags > 0 and slot0.liveCom:GetDragPart() > 0 then
+             slot3 = slot0.dragParts[slot2]   -- 只认 dragParts 表登记过的区
+             slot8:startDrag(slot1)
+         end
+         -- 命中不到 ⇒ 什么都不做
+         ```
+         ## 保留
+         前两段（groups.includes(n) / 归一化同名 touch_drag<N>）是字符串同名匹配，
+         有据可依，保留；它们覆盖绝大多数正常区。
+         ## 回退点
+         git revert 本提交，或把下面 return null 改回轮转表达式。 */
+      return null; };
     /* ═══ 2026-11-05 新增：真源 `checkClickAction` 四态状态机（§259/§261）═══
 
        ## 真源逐字（`live2ddrag.lua:1401-1440`）

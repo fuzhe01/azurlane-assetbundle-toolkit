@@ -18230,3 +18230,48 @@ costumeHitV 入口前置 `if(!window.__costumeClickEnabled) return null;`（默�
   · 拆分屏：用「屏幕窄带」当拖动区（游戏是 offsetX/offsetY 按位移算）
 ⇒ 判据：凡是「真源查不到 ⇒ 我猜一个」的兜底，都要当作**嫌疑点**逐个核对
 ```
+
+
+---
+
+## ✅ S1109｜A 统计 + B 修复：删除 dragGroupOf 编号轮转兜底
+
+### A 的统计（`scripts/diag/scan_drag_rotate_impact.py`，已入库）
+```
+扫描 264 模型（判据三条：有 TouchDragN 标记件 / ship_l2d_map 查不到该区 / 同名与归一化都不中）
+⇒ **97 个区 / 24 个模型**会走轮转兜底
+   · 79 个「猜到一个**存在但不相干**的组」⇒ 点了静默播错动作
+     例：wuqi_3_hx 点 TouchDrag2 → 播 touch_drag10（该模型无 touch_drag2）
+         gangyishawa_3 点 TouchDrag30 → touch_drag22 / TouchDrag7 → touch_drag16
+         jinshi_2 点 TouchDrag13 → touch_drag12 / TouchDrag14 → touch_drag2 …
+   · 18 个「猜不到」⇒ 返回 null（本就等同不播）
+```
+
+### B 的改动（`gallery_src/index.html` dragGroupOf）
+```
+删除第三段：
+  旧  const ds=groups.filter(...); if(!ds.length) return null;
+      return ds[(k-1)%ds.length];
+  新  return null;
+保留前两段（groups.includes(n) / 归一化同名 touch_drag<N>）—— 字符串同名匹配，有据可依
+```
+
+### 双向验证（DoD 6.5）
+```
+① 曾走轮转的区（wuqi_3_hx）：
+   TouchDrag2 点[835,385] → group idle→idle  ✅ 不再猜动作
+   TouchDrag3 点[835,414] → group idle→idle  ✅
+② 真源表齐全的区（ougen_8 对照）：
+   TouchHead  点[835,300] → idle→**touch_head**  ✅ 照常播
+   TouchBody  点[727,442] → idle→**touch_body**  ✅ 未误伤
+```
+
+### 真源依据
+```lua
+-- live2d.lua onPointDown
+if #slot0.drags > 0 and slot0.liveCom:GetDragPart() > 0 then
+    slot3 = slot0.dragParts[slot2]   -- 只认 dragParts 表登记过的区
+    slot8:startDrag(slot1)
+end
+-- 命中不到 ⇒ 什么都不做
+```
