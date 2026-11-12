@@ -19119,3 +19119,38 @@ web 侧 `getDrawableDynamicFlagIsVisible` 读的是 core 的 dynamicFlags bit0
 ⇒ S1139 的"锁存语义"是**错的**（它模拟了一条游戏根本没用上的链）
 ⇒ 应回滚到 S1128 状态
 ```
+
+
+---
+
+## ✅ S1146｜按反编译铁证落地：`hitAll` 不再用 vis 判可点
+
+### 改动
+```
+删除 hitAll 两个分支的 `if(!_v) continue;`（vis 不再一票否决）
+visOf 保留（诊断出口仍在用），out 里仍带 vis 字段（仅诊断，不参与裁决）
+```
+
+### 验证（DoD 6.5，读载荷）
+```
+=== idle9（用户报的问题态）===
+  TD15 bb=[2.3,-1.5,4.7,0.9]  画布内  vis=False  中心命中=TouchDrag15
+  屏幕可点网格 **12 个**  ✅ 已可点
+
+=== idle11（对照：件在画布外）===
+  TD15/TD16 bb=[-231.2,…] 画布外  vis=False
+  屏幕可点网格 **0 个**   ✅ 几何把住了，没有误开
+
+=== idle（对照）===
+  TD15 画布内 vis=True  网格 12 个
+  TD16 画布外          网格 0 个
+```
+⇒ **vis 不再一票否决，几何仍然把关**：画布内的能点、画布外的点不到。
+
+### 三版最终定论
+```
+S1122 当帧 vis 一票否决 ：过严（模拟一条游戏没接的链）
+S1139 锁存语义          ：同错（把不存在的链模拟得更精致）
+S1146 完全不判 vis      ：正确（游戏 enabled 恒 true，等价于不判）
+证据：S1145 反汇编 —— 游戏 OnDynamicDrawableData 不调 OnDrawableVisiblityDidChange
+```

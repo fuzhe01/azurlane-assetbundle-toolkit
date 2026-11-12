@@ -6343,23 +6343,42 @@ async function renderLive2D(s, sk){
        ⇒ 几何有效即可点；`vis` 仍透出到 out 里供 hitAt 平票参考
        ⚠️ 回退：把两行 `if(!visOf(ha.idx)) continue;` 加回即可。 */
     const hitAll=(mx,my)=>{ const out=[];
-      /* ★ S1139（2026-11-12）：命中判据用 `visOf` 的**锁存值**
-         （= 官方 SDK 的 MeshRenderer.enabled 语义，见 visOf 定义处注释）。
-         · 锁存 true（初始 / 当前可见）⇒ 参与命中
-         · 锁存 false（曾从可见变不可见）⇒ 不参与命中
-         ⇒ 既不做"当帧 vis 一票否决"（过严），也不做"完全不判"（过宽）。 */
+      /* ★ S1146（2026-11-12）：**不判 vis** —— 反编译铁证支撑。
+         ## 铁证（S1145，kuna 反汇编 libil2cpp.so）
+         ```
+         游戏 CubismRenderController.OnDynamicDrawableData（0x59d769f）
+         400 条指令的完整 CALL 清单：
+           ✅ 0x59d7768 → UpdateVisibility (0x59d7f3d)
+           ✅ OnDrawableVertexPositionsDidChange / SwapMeshes / ApplySorting / ApplyVertexColors
+           ❌ OnDrawableVisiblityDidChange (0x59d8003) —— **一次都没调用**
+         官方 SDK 的同一函数会调它；游戏的实现把它删了。
+         ```
+         ## 推论（每环有据）
+         ```
+         不调 OnDrawableVisiblityDidChange
+           ⇒ DidBecomeInvisible 永不置位
+           ⇒ UpdateVisibility 两个分支都不进
+           ⇒ MeshRenderer.enabled 保持 AddComponent 默认 true
+           ⇒ CubismRaycaster 的 if(!enabled) continue 永不触发
+           ⇒ **判定区恒可点**（与用户实测一致）
+         ```
+         ## 为什么前两版都错
+         ```
+         旧（当帧 vis 一票否决）：模拟一条**游戏没接的链** ⇒ 过严，idle9 的 TD15 点不到
+         S1139（锁存语义）：同一条不存在的链，只是模拟得更精致
+         本版（完全不判）：与"enabled 恒 true"等价 ⇒ 正确
+         ```
+         ⚠️ `vis` 仍写进 out（诊断用途），但不参与裁决。
+         ⚠️ 回退：在下面两个分支各加 `if(!visOf(ha.idx)) continue;`。 */
       for(const ha of hitAreas){ const g=geomOf(ha); if(!g) continue;
         /* 包围盒预筛，容差 2%：只吸收派发事件间隙几十毫秒的呼吸/物理位移 */
         const hw=Math.max(1e-6,(g.x1-g.x0)/2), hh=Math.max(1e-6,(g.y1-g.y0)/2);
         if(mx<g.x0-hw*0.02||mx>g.x1+hw*0.02||my<g.y0-hh*0.02||my>g.y1+hh*0.02) continue;
         if(g.quad){ const v=g.quad.v;
           if(!triIn(mx,my,v[0],v[1],v[2])&&!triIn(mx,my,v[1],v[3],v[2])) continue;
-          const _v=visOf(ha.idx);
-          if(!_v) continue;
-          out.push({name:ha.name, area:g.quad.area, idx:ha.idx, vis:_v}); }
-        else { const _v=visOf(ha.idx);
-          if(!_v) continue;
-          out.push({name:ha.name, area:(g.x1-g.x0)*(g.y1-g.y0), idx:ha.idx, vis:_v}); } }
+          out.push({name:ha.name, area:g.quad.area, idx:ha.idx, vis:visOf(ha.idx)}); }
+        else { out.push({name:ha.name, area:(g.x1-g.x0)*(g.y1-g.y0), idx:ha.idx,
+                         vis:visOf(ha.idx)}); } }
       return out; };
     /* ── 2026-11-04 改：多命中时的选取规则换成**真源的「下标最大者胜」** ──
 
