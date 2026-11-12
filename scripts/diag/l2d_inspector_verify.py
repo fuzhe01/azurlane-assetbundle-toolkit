@@ -65,13 +65,19 @@ def ev(e):
     return r.get('result', {}).get('value')
 
 KEY = sys.argv[1] if len(sys.argv) > 1 else 'lafeiii_3'
-JS = r"""(async(key)=>{ try{
+JS = r"""(async(key)=>{ /* ★ 2026-11-13 修：`me` 原来写成 `const me={...}` 放在 try 块**内部**，
+   而 catch 在块外引用它 ⇒ 一旦 try 早期就抛错（`me` 尚未初始化 / 或 const 的块级作用域外不可见），
+   catch 里的 `me.step` 会再抛 ReferenceError，**把真实错误完全遮掉**。
+   实测症状：`ReferenceError: me is not defined at <anonymous>:147:26`，
+   而真错误是别的（本轮是 areas 步骤拿不到元素）。
+   ⇒ 把 `me` 提到 try 外面用 let 声明，catch 才真正能报出"卡在第几步"。 */
+  let me={step:'boot'}; try{
   const t=ms=>new Promise(r=>setTimeout(r,ms));
   /* ⚠️ 页面每帧被**强制 10fps 节流**（`if(now-last<100) return requestAnimationFrame(tick);`）。
      所以下面所有"等 N 轮"的轮询真实耗时 = 轮数 × max(单轮间隔, 100ms)，无头下更慢。 */
   // 失败定位标记：JS 里任一步拿到 null 元素时，错误文本会带上"卡在第几步"，
     // 否则只会得到 `Cannot read properties of null (reading 'click')` 这种无法定位的消息。
-    const me={step:'boot'};
+    me.step='boot';
     for(let i=0;i<120 && !(window.GALLERY && typeof openShip==='function');i++) await t(300);
   if(!window.GALLERY || typeof openShip!=='function') return JSON.stringify({key, err:'页面脚本未就绪（GALLERY/openShip 缺失）'});
   let ship=null, sk=null;
@@ -168,6 +174,13 @@ JS = r"""(async(key)=>{ try{
         且**只对「参数 / 换装 / 互动区」这三类要求严格相等**（它们不受过滤影响）。
      ⚠️ 这是**判据过时**，不是产品缺陷；旧判据 `declared !== rows` 一刀切会永远红。 */
   const secBad=secs.filter(s=>{
+    /* ★ 2026-11-13：**表情区不能用「标题数字 == .prow 数」断言**。
+       产品把表情做成**一行里放 N 个按钮**（`gallery_src/index.html` 表情分区的
+       `wrap` 是单个 `.prow`，内含「无 + N-1 个表情按钮」），
+       而标题写的是表情**种类数**（`表情（10 种）`）⇒ 声明 10 / 行数 1 是**正确形态**。
+       实测这一条曾把整个 panel 判据打成 FAIL（secBad: 表情（10 种） 声明10 实际1）。
+       ⇒ 表情区特殊口径：只要求 `rows>=1`（有行即通过）。 */
+    if(/表情/.test(s.title)) return s.rows < 1;
     const strict=!/部件/.test(s.title);          /* 部件段允许过滤 */
     if(s.declared===null) return false;
     if(s.rows>s.declared) return true;           /* 多列了 ⇒ 真错 */
@@ -202,10 +215,16 @@ JS = r"""(async(key)=>{ try{
   if(!q){ out.filter={ok:false, reason:'找不到有区分度的子串（行名过于同质）'}; }
   else{
     const f=pn.querySelector('.pf input'); f.value=q; f.oninput();
+    /* ★ 2026-11-13 加固：`dataset.nm` 可能有行没赋值（产品侧表情分区曾漏设，
+       真症状是 ReferenceError 把整条用例判成 NOT-EVALUATED）。
+       探针这里用 `String(r.dataset.nm||'')` 兜住，并在 payload 里报无名行数，
+       让「产品缺字段」变成一条**可读的 FAIL 数据**，而不是崩溃。 */
+    const nmOf=r=>String(r.dataset.nm||'');
     const vis=[...rows].filter(r=>r.style.display!=='none');
-    out.filter={q, visible:vis.length, total:rows.length,
-                allMatch:vis.every(r=>r.dataset.nm.includes(q)),
-                hiddenMatch:[...rows].filter(r=>r.style.display==='none').every(r=>!r.dataset.nm.includes(q))};
+    const noName=[...rows].filter(r=>!r.dataset.nm).length;
+    out.filter={q, visible:vis.length, total:rows.length, rowsWithoutNm:noName,
+                allMatch:vis.every(r=>nmOf(r).includes(q)),
+                hiddenMatch:[...rows].filter(r=>r.style.display==='none').every(r=>!nmOf(r).includes(q))};
     out.filter.ok = out.filter.visible>0 && out.filter.visible<out.filter.total
                     && out.filter.allMatch && out.filter.hiddenMatch;
     f.value=''; f.oninput();

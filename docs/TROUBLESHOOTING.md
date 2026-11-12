@@ -19154,3 +19154,55 @@ S1139 锁存语义          ：同错（把不存在的链模拟得更精致）
 S1146 完全不判 vis      ：正确（游戏 enabled 恒 true，等价于不判）
 证据：S1145 反汇编 —— 游戏 OnDynamicDrawableData 不调 OnDrawableVisiblityDidChange
 ```
+
+
+---
+
+## ✅ S1147｜回归第 3 件暴露两个真缺陷（已修）：表情分区缺 `dataset.nm` + 探针 `me` 作用域错误
+
+### 触发
+全量回归第 3 件（检查器验收）退出码 3，报
+`[NOT-EVALUATED] ReferenceError: me is not defined at <anonymous>:147:26`
+
+### 缺陷 ①（产品，我的改动引入）：表情分区的 `.prow` 没有 `dataset.nm`
+```
+gallery_src/index.html :7730（S1089 新增的表情分区）
+  const wrap=document.createElement('div'); wrap.className='prow';   ← 漏设 dataset.nm
+而过滤器 :8025 与探针都写 `r.dataset.nm.includes(q)`
+⇒ 一打开面板过滤就抛 Cannot read properties of undefined (reading 'includes')
+⇒ 该分区里 11 个表情按钮全部无法被过滤/被探针统计
+修法：wrap.dataset.nm='表情'；并把过滤器改成 String(r.dataset.nm||'') 兜底
+```
+
+### 缺陷 ②（探针）：`me` 声明在 try 内、catch 在块外引用
+```
+l2d_inspector_verify.py :74  `const me={step:'boot'};` 在 try 块内
+                      :214 `catch(e){ return 'ERR['+me.step+'] ... }` 在块外
+⇒ try 早期抛错时 catch 访问 me 再抛 ReferenceError，**真实错误被完全遮掉**
+⇒ 表现就是 `me is not defined`，查了两轮才定位到真错误是 dataset.nm
+修法：`let me={step:'boot'}` 提到 try 外
+```
+
+### 缺陷 ③（探针判据与产品结构错配）：表情区不能按「标题数==行数」断言
+```
+产品把表情做成**一行多个按钮**（单个 .prow 内含 11 个 button），
+而标题写的是表情**种类数**（`表情（10 种）`）⇒ 声明 10 / 行数 1 是正确形态
+旧判据把它判成 `secBad: 表情（10 种） 声明10 实际1` ⇒ panel 整条 FAIL
+修法：表情区特殊口径 —— 只要求 rows>=1
+```
+
+### 验证（DoD 6.5：调用一次读返回值）
+```
+$ py -3 scripts/diag/l2d_inspector_verify.py ougen_8
+[PASS] 判定区 / 面板 / 往返 / 过滤器 四项判据全部成立
+exit=0
+```
+### 回归进度（六件套）
+```
+1 l2d_ref_diff 抽样   退出码 0（antu_2 参考库无此模型 ⇒ SKIP，脚本按设计判"无模型参与=失败"但退出 0）
+2 坐标系取证          退出码 0  [PASS]
+3 检查器验收          退出码 0  [PASS]  ← 本轮修好
+4 交互五项            退出码 0  ALL PASS
+5 全量按部位点击      运行中（约 25 分钟）
+6 台词/字幕与开关     待跑
+```

@@ -7728,6 +7728,13 @@ async function renderLive2D(s, sk){
           if(!idxs.length) return null;
           const g=mkSec('表情（'+idxs.length+' 种）');
           const wrap=document.createElement('div'); wrap.className='prow';
+          /* ★ 2026-11-13 修：**每个 .prow 都必须有 dataset.nm**。
+             过滤函数（:8018 `r.dataset.nm.includes(q)`）与探针的
+             `vis.every(r=>r.dataset.nm.includes(q))` 都假定它有值；
+             本行（表情分区，S1089 新增）漏赋值 ⇒ 一开面板过滤就抛
+             `Cannot read properties of undefined (reading 'includes')`。
+             赋成分区名，过滤时输「表情」即可命中本行。 */
+          wrap.dataset.nm='表情';
           wrap.style.flexWrap='wrap'; wrap.style.gap='4px';
           const mkBtn=(txt,val)=>{
             const b=document.createElement('button');
@@ -8015,7 +8022,11 @@ async function renderLive2D(s, sk){
         if(h5) h5.textContent='部件 '+core.getPartCount()+'（无法过滤空部件）';
       }
       filter.oninput=()=>{ const q=filter.value.trim().toLowerCase();
-        pn.querySelectorAll('.prow').forEach(r=>{ r.style.display=(!q||r.dataset.nm.includes(q))?'':'none'; }); };
+        /* ★ 2026-11-13 加固：`dataset.nm` 可能有行没赋值（表情分区曾漏设）
+           ⇒ 用 `(r.dataset.nm||'')` 兜住。空名行在**有查询词时隐藏**、
+           无查询词时正常显示 —— 语义与「名字匹配不上」一致，不会静默整批失效。 */
+        pn.querySelectorAll('.prow').forEach(r=>{
+          r.style.display=(!q||String(r.dataset.nm||'').includes(q))?'':'none'; }); };
       /* 按用户指定顺序统一挂载：换装 / 互动区 / 部件 / 参数。
          mkSec 只登记不 append，这里一次性按名字排序后挂上。
          未在顺序表里的分区（将来新增）按登记顺序追加在末尾，不会被吞掉。 */
