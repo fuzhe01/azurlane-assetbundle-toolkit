@@ -17039,3 +17039,54 @@ run3/run4：有收尾行 + 大量 10054
 pid 见 .diag/spec_f3.log.pid / 分母 2388 / ckpt-every 50 / max-consec-err 8
 按新速度 2.28 s/条估算 ⇒ 约 **90 分钟**
 ```
+
+
+---
+
+## ✅ S1082｜PartOpacity 复位器（`setOpacityFromMotion` 的前置条件）
+
+### 为什么必须有（审核第二十八/二十九轮量化）
+```
+vendor 的 PartOpacity 分支：
+  if (CubismConfig.setOpacityFromMotion) { model.setPartOpacityById(id, value) }
+  else { getParameterIndex(id) → -1 → **continue** }   ← 现在一直走这里
+
+实证：85774 条 PartOpacity 曲线（**127/264** 模型），
+      Id 命中参数名空间 = **0 条 (0.00%)** ⇒ **100% 被静默丢弃**
+（⚠️ 我此前写「194 个模型」是「含 PartOpacity **或 Model**」的口径，已更正为 127）
+```
+
+### 开启后的三个副作用（都已量化，所以不能直接改）
+```
+① **部件永久卡死**：`loadParameters()` 只恢复 parameter，**不恢复 part opacity**
+   （vendor :1166-1178 只存 parameters；:1178 `this._partOpacities = this._model.parts.opacities`
+     直接引用 Core 数组，无快照）
+   ⇒ `setPartOpacityById` 写进 Core 后**没有任何复位通路**
+② **214 个 motion 强残留风险**（PartOpacity Id 集不全 + 末值 < 0.99）
+③ **32/127 模型有「全程恒 0」part**，开启后会真的消失（对错必须截图对游戏，不能推理）
+```
+
+### 复位器实现（`gallery_src/index.html`，插在 `_lookApply` 之前）
+```
+· 开关 `OPT.l2dPartOpacity` **默认 false** ⇒ 关闭时零开销、零行为变化
+· `_poReset` 挂在 `im.on('beforeModelUpdate', ...)`：
+    本帧若某 part 不在当前 motion 的 PartOpacity 曲线里、但上一帧写过
+    ⇒ 复位到 1.0（可见）
+· 旁路出口：`window.__l2POStats = {wrote, reset, last}`（只读，验收用）
+· `window.__l2POResetRef` 导出，便于探针直接调
+```
+
+### 当前状态
+```
+✅ 复位器代码已插入、硬链 6/6 同步
+✅ 因为默认关闭 ⇒ **不影响正在跑的全量**（零行为变化）
+⚠️ `__l2POCurrent`（当前 motion 驱动的 part 集合）的填充点**尚未接**：
+   第一次尝试插在曲线收集处，误插进了注释区（行号漂移），已完整删除
+   ⇒ 复位器目前只能靠 `_poWrote` 工作，需要下一步把 PartOpacity 曲线的 part 索引喂进来
+```
+
+### 全量进度（同时进行）
+```
+1850/2388（77%）/ PASS 1664 / CONFOUNDED 156 / FAIL 25 / ERROR 5
+日志 1939 行 / 无熔断 / 硬链 6/6
+```
