@@ -11789,7 +11789,7 @@ async function renderLive2D(s, sk){
     const sliderEnd=t=>{ if(t&&t._sl){ t._sl=null; } };
     /* `panMode`：本次拖动是「平移画面」还是「拖动互动」，在 pointerdown 那一刻由修饰键定死。
        裸左键拖 = 拖动互动；Ctrl/⌘+左键拖 = 平移画面（与「裸滚轮滚页面 / Ctrl+滚轮缩放」对称）。 */
-    let dragging=false,px=0,py=0,moved=0,stateDown=null,cosDown=null,panMode=false,splitDown=null,downFired=null,dragDown=null;
+    let dragging=false,px=0,py=0,moved=0,stateDown=null,cosDown=null,panMode=false,splitDown=null,downFired=null,dragDown=null,hitDown=null;
     /* ★ 2026-11-05：`downFired` 只存**动作名**，而真源 `checkResetTriggerTime`
        （`live2ddrag.lua:293-307`）要用**区名**去查 `actionTrigger.type` / `at.last`
        ⇒ 必须同时记住区名，否则 onUp 里拿不到那一行。 */
@@ -12378,6 +12378,26 @@ async function renderLive2D(s, sk){
             状态开关优先（§132 的既有优先级不能被这条新逻辑打乱）。
             这里只做「按下时立即播」，状态开关的判定仍在 onUp（它靠 toggleState，与播放互斥）。 */
       downFired=null;
+      /* ★ S1136（2026-11-12）：**按下那一刻锁定判定区命中**，抬手时直接用锁定的结果。
+         ## 问题（用户实测复现）
+         ```
+         ougen_8 idle9：TD15/TD16 是随呼吸/物理不断移动的小标记件
+         （实测 10 次采样：t16 bb 在 [-424,-421] 区间内外来回跳）
+         抬手的 localHit 常判到空 ⇒ 用户表现「点 TD16 时灵时不灵」
+         ```
+         ## 已有先例（同一份代码 :12363-12369 对装扮热区的注释）
+         ```
+         「装扮热区在**按下那一刻**定命中。为什么不能等 pointerup 再判：
+           pointerdown→pointerup 实测相隔 80–160 ms，件面积小时
+           呼吸+物理足够把它挪出那个屏幕点 ⇒ 按下确实点上、抬手判不到」
+         ```
+         ⇒ 判定区此前没有这个保护，是同类缺陷的另一半。
+         ## 实现
+         `hitDown` 记录按下时的命中（名字 + 屏幕点）；onUp 优先用它，
+         按下时未命中则仍走抬手的实时判定（保持旧行为，不静默禁用）。
+         ⚠️ 只在「位移 < 6px 的点击」语义下使用，拖动路径不受影响。 */
+      hitDown=null;
+      if(!panMode){ try{ hitDown=localHit(e.clientX,e.clientY); }catch(err){ hitDown=null; } }
       if(!panMode){
         try{
           const nm=localHit(e.clientX,e.clientY);
@@ -13037,7 +13057,23 @@ async function renderLive2D(s, sk){
              note:"真源 30px/0.5s；本页保留已验收的 6px，新增 0.5s"}; }catch(e){}
       const isDrag=!isClick;
       downAt=0;
-      const name=localHit(e.clientX,e.clientY);
+      /* ★ S1136（2026-11-12）：**点击优先用「按下那一刻」锁定的命中**。
+         ## 为什么
+         ```
+         ougen_8 的 TD15/TD16 是随呼吸/物理移动的小标记件
+         （实测 t16 bb 在 [-424,-421] 内外来回跳）
+         pointerdown→pointerup 相隔 80–160 ms，足够让它挪出那个屏幕点
+         ⇒ 抬手再判 localHit 常判到空 ⇒ 用户表现「点了没反应、时灵时不灵」
+         ```
+         ## 与装扮热区同源（:12363-12369 的注释）
+         ```
+         「装扮热区在按下那一刻定命中……不能等 pointerup 再判」
+         ```
+         ⇒ 判定区此前缺这半边保护。现在：点击语义下优先用 hitDown；
+            按下时未命中（hitDown=null）仍走抬手的实时判定（保持旧行为）。
+         ⚠️ 拖动（isDrag）不受影响 —— 拖动过程中件本来就在动，用实时值才对。 */
+      const name=(isClick && hitDown) ? hitDown : localHit(e.clientX,e.clientY);
+      hitDown=null;
       /* ★ 2026-11-05 接真源四态机的 ②/③/④ 段（`checkClickAction` firstStop）
          `clickArmed` 在**动作区**上判：`fire===false` ⇒ 这一下不触发（真源 `return false`）；
          `deferMs>0`   ⇒ 真源会 `clickTriggerTime = now+0.1`，我们把**播放**排到定时器。
