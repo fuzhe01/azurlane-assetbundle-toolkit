@@ -18042,3 +18042,62 @@ extract_l2d_runtime_meta.py --ship ougen_8 **覆盖全量文件**（1,631,063 B 
 ⇒ 已从 .diag/backup_ougen8_20261112 恢复，回读 264 模型 ✅
 ⇒ 规则：该脚本 --ship 只写单模型，单模型重跑前必须备份全量
 ```
+
+
+---
+
+## 🎯 S1104｜找到"点领带改 Cloth3"的真实路径：**装扮热区 costumeHit**（不是 hitAreas）
+
+### 两条并存的判定路径（此前只查了第一条）
+```
+① hitAreas / hitAll（判定区）      —— 我在 S1096-S1101 查的全是这条，与用户现象无关
+② costumeBoxes / costumeHitV（装扮热区）—— **用户点击实际走这条**
+   入口：costumeHitV(vx,vy) :6928，出口：__costumeHit / __costumeScreenOf / __costumeBoxes
+```
+
+### 用户现象已完全复现（无头环境）
+```
+Cloth3 热区屏幕几何：cx=906~908, cy=409, box=[882,361,966,457], edge=4
+点实际中心：920,411 → cloth3 0→1 ✅
+再点 943,452      → cloth3 1→0 ✅
+第三次 917,410    → cloth3 0→1 ✅
+⇒ 用户底部截图「衣服 · Cloth3 → 1 / → 0」的现象**完全成立**
+⇒ 而用户红圈位置（画面 53%×40% ≈ 851,374）在**我的构图**下不命中——
+   因为热区比我眼睛看到的领带**偏右下约 60px**（用户按视觉点的位置差异）
+```
+
+### 装扮热区清单（ougen_8，15 个）与覆盖密度
+```
+BondMouth/ChestMoney/L2dPlusShowStar/ShowStar/BondEyes/NeckMoney  area=2.06（同一盒）
+Param26 area=47.65 / Stock1 76.69 / Stock2 130.48 / ShoseOff 73.27
+Cloth1 12.81 / Cloth2 29.05 / **Cloth3 26.57** / Paramring 1.0 / ParamEyeSmile 1.25
+⚠️ 6 个热区共用**完全相同的盒** [5.4,-3.2,7.2,-2.1] ⇒ 该处点击会按 prio/_i 决胜，
+   用户感知为"点一处触发别的开关"
+```
+
+### 覆盖密度实测（20×20 = 400 点网格）
+```
+命中 Cloth3 的点 = **2 个**（892,398 / 942,398）
+而其 bbox 是 84×96 像素（8064 px²）⇒ 多边形覆盖仅占 bbox 极小部分
+⇒ **几何本身已经相当严格**（不是"整块矩形都算"）
+⇒ 用户感到"不该有的地方也有反应"，更可能是：
+   a) 热区位置与视觉领带**偏移**（cx=906 vs 视觉约 851，差 55px）
+   b) 6 个热区共用同一盒 ⇒ 点同一处可能切到 BondMouth/ChestMoney 等其他项
+```
+
+### 与真源语义的对应（costumeHitV :6939 两遍）
+```
+pass1 可见件三角形（= 真源 CubismRaycaster，Precision=Triangles）
+pass2 **幽灵区**（:6919-6924 注释）：不可见部件也参与，「这一遍是必需的，不是保险」
+   —— 为的是「关了戒指还能点回来」
+⇒ pass2 会把**看不见的部件**算作可点 ⇒ 这正是「幽灵区有反应」的来源，
+   也是真源没有的行为（真源 Raycast 有 `if(!renderer.enabled) continue`）
+```
+
+### 下一步（明确）
+```
+A. 对 `__costumeHit` 做网格扫描，统计**每个热区的实际覆盖点**，
+   与「该热区可见部件的真实三角形投影」对比，找出 pass2 幽灵区贡献的点
+B. 若 pass2 贡献显著 ⇒ 按真源加 `renderer.enabled` 等价门控（vis=false 不参与）——
+   但要先确认「关了戒指还能点回来」这个需求由什么保证（真源用什么机制）
+```
