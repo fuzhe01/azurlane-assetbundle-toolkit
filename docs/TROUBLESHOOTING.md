@@ -16856,3 +16856,65 @@ TextAsset 全库名称：只有 {*.physics3: 264} 一种
     ⇒ 32 个模型有「全程恒 0」part，开启后会真的消失
     ⇒ **必须先写复位器**，再从 aimierbeierding_3（2 个 part）单模型灰度
 ```
+
+
+---
+
+## 🔍 S1079｜全量第 4 次失败根因排查（实测，非推测）
+
+### run4 结果（熔断生效，止损成功）
+```
+257/2388 停（原计划 2388）
+PASS 229 / FAIL 0 / CONFOUNDED 19 / **ERROR 9** / 耗时 1165.6s
+gate.ok = false ⇒ 不输出通过率（正确行为）
+前 248 条全正常，第 249 条起连续 WinError 10054 ⇒ **熔断在 8 条后中止**
+⇒ 熔断按设计工作：从 run3 的「空转 2333 条」变成「8 条后停」
+```
+
+### 断线位置：`anninvwang_2` 的 B-ACTION-031
+```
+[247] PASS       B-ACTION-029  anninvwang_2
+[248] CONFOUNDED B-ACTION-030  anninvwang_2
+[249] ERROR      B-ACTION-031  anninvwang_2  ← "进不了待机态（EVAL_EXC WinError 10054）"
+[250+] ERROR 全部同一错误
+```
+
+### 已排除的三个假设（都实测过）
+```
+❌ 假设 1：模型资源太大导致崩
+   anninvwang_2：moc3 9.73 MB / texture_00 **16.25 MB** / 40 motion 12.73 MB
+   单独跑（GPU 与 CPU 各 10 次播放）：**ready=True，失败 0**
+   GPU heap 353→411 MB 持续增长；CPU 101→263 MB 稳定；limit 4396 MB
+   ⇒ 单独跑不崩，不是"这个模型有毒"
+
+❌ 假设 2：切模型导致 JS heap 泄漏
+   复刻 eval 的 nav_to_model（Page.navigate 整页重载）：
+   跑 3 轮 × 10 模型：heap 305 → 786 → 212 → 632 MB
+   ⇒ **整页重载会正常回收，没有单调增长**
+
+❌ 假设 3：`.diag` 配额回收删掉活跃 profile
+   读 chrome_tree.py:637/649：
+     :637 删 kept[5:]（旧的）
+     :649 删 kept[1:5]「至少留 1 个」——但保留的是 **kept[0]（mtime 最新）**，不一定是活跃的那个
+   **但** `enforce_quota('launch')` 只在 :769 的 launch() 时调用
+   `eval_behavior_spec.py` 只在 :1212 `open_page` **一次**（tag 固定 'behspec'）
+   ⇒ 长跑期间 **不会中途触发配额回收** ⇒ 不是这条
+   ⚠️ 但这是个**潜伏隐患**：若同时跑两个脚本，:649 会删掉非最新的活跃 profile
+```
+
+### 已确认的事实
+```
+✅ 无 crashpad dump（Crashpad/reports 空，0 个 .dmp）⇒ Chrome 不是自己崩的
+✅ 磁盘充足（D 盘剩 157.10 GB）⇒ 不是磁盘满
+✅ eval_behavior_spec.py **没有任何重连机制**（reattach/reconnect 全 0 次）
+   ⇒ 一旦某个 cmd 失败，之后所有 evaluate 全失败 ⇒ 连续 ERROR
+✅ 心跳线程每 8s 调 `Page.bringToFront`，与主线程**共用同一把锁和同一条 ws**
+   （gallery_ui_shots.py:301-311）
+```
+
+### 尚未排除（下一步要查）
+```
+· CDP websocket 被对端关闭的真实诱因（Chrome 主动断？还是 ws 层的 idle timeout？）
+· 心跳线程与主线程争锁是否会在长时间运行后进入坏状态
+· Chrome 是否有 renderer 进程被 OOM killer 杀掉（但无 dump 与之矛盾）
+```
