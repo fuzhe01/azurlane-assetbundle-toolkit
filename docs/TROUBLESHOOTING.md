@@ -18427,3 +18427,52 @@ elseif slot0.firstStop then ...
   · 页面当前播第一条，至少行为稳定可预期
   · 要严格复刻需逆向 uv1 的接受规则，成本远高于收益
 ```
+
+
+---
+
+## 🔴 S1117｜答案：一个判定区 6 个动作 = **配置表导出方式**，游戏里 6 个实例是**互斥**的
+
+### 用户问：「为什么一个判定区会对应 6 个动作？」
+### 完整答案（真源逐层查证）
+
+```
+① ship_l2d 的**数据组织**：同 drawable 名的多行 = 多条独立配置行
+   shengluyisi_5 的 TouchIdle1 有 6 行：
+     action=touch_idle3  param=touch_drag3
+     action=touch_idle6  param=touch_drag6
+     …（9/12/15/18）
+   这 6 行除了 action 与 param，**其它字段完全相同**（idle_on/down/focus/react_condition 全 null）
+
+② 游戏运行时：这 6 行 = **6 个独立 drags 实例对象**
+   live2d.lua onPointDown :597-601
+     for slot7, slot8 in ipairs(slot0.drags) do
+         if slot8.drawAbleName == slot3 then slot8:startDrag(slot1) end
+   ⇒ 6 个实例**都**收到 startDrag
+
+③ 但真正播放有 isPlaying 闸门（**这是关键**）
+   live2d.lua :222   if not slot0.isPlaying or slot2 then
+   live2d.lua :226-235
+       SetAction(...)
+       if slot1 == "idle" then live2dActionChange(false)   -- idle ⇒ isPlaying=false
+       else live2dActionChange(true)                        -- 非 idle ⇒ isPlaying=**true**
+   ⇒ 第 1 个实例播 touch_idle3 ⇒ isPlaying=true
+   ⇒ 第 2~6 个实例在 :222 处 **return false 被拒**
+
+④ 所以：**游戏永远只播第一条（touch_idle3）**，不会同时播 6 个
+
+⑤ 附带发现（死代码）：live2ddrag.lua :1299
+     if not false then return slot2, slot2 end
+   ⇒ 后面 :1303-1311 的 enable/ignore 白名单检查**永远执行不到**
+   ⇒ 页面对着 enable 做的门控，在游戏里其实是**死代码**（数据存在但从不生效）
+```
+
+### 结论：17 条 FAIL 是**规格表错误**，产品没问题
+```
+规格表期望：点 TouchIdle1 应播 touch_idle6/9/12/15/18（各条一条）
+游戏实际  ：只播 touch_idle3（第一条），其余被 isPlaying 拒绝
+画页实际  ：也播 touch_idle3 ⇒ **与游戏一致**
+
+⇒ 那 17 条"FAIL"是规格表假设了错误的期望值，不是产品缺陷
+⇒ 正确做法：把规格生成器改成「同区多行 ⇒ 期望 = 第一条」，并把已判 FAIL 改判
+```
