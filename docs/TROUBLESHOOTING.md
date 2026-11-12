@@ -19488,3 +19488,69 @@ feiteliekaer_4 103 区 / 画布内  8 个  = **7.8%**   ← 明显偏低
   · 若指"画布外那 95 个" ⇒ 与游戏一致（游戏里它们也点不到）
   · 若指"画布内的 8 个里某个点不到" ⇒ 那是真 bug，需单独查
 ```
+
+
+---
+
+## 🎯 S1153｜用户给出精确复现步骤 → 两类问题真相（**都不是页面缺陷**）
+
+### 用户报告
+```
+「idle 中点击判定区 touchdrag20/21，idle1 中点击 23/24 无效果」
+```
+
+### 实测（DoD：读载荷）
+
+#### TD20 / TD21（idle 下点）—— **真源死配置**
+```
+几何：中心 [5.6,4.7] / [0.2,4]  画布内=True（能点到）
+hit：TouchDrag20 / TouchDrag21（命中自己）
+af：{action:touch_drag20, type:1, ignore_action:1}
+页面 pill：「部位 TouchDrag20 → touch_drag20（type=1：缺参数或 num，不播）」
+
+真源 DRAG_TIME_ACTION = 1（live2dpainting.lua:44），实现 :1006-1021：
+  if _active then
+      if num and |parameterValue - num| < |num|*0.25 then
+          triggerActionTime += dt
+          if time < triggerActionTime and not playing then → 播
+⇒ 是「**按住 + 参数接近 num + 持续 time 秒**」才触发，不是点击
+
+数据对不上：
+  配置 num=1、time=0、start_value=0、param=**null**
+  ⇒ parameterValue 取 parameterName（也为 null）⇒ 源头就是空
+  ⇒ 且 **touch_drag20 / touch_drag21 在 moc3 参数表里根本不存在**
+  ⇒ 即便有参数，|0-1|=1.0 也不满足 < |1|*0.25=0.25
+⇒ **游戏里同样不会播** —— 这是上游数据的死配置，页面拒绝播放是正确行为
+```
+
+#### TD23 / TD24（idle1 下点）—— **其实是生效的，只是不播动作**
+```
+几何：中心 [7.9,-0.6] / [2.2,-1.3]  画布内=True
+af.action = **None**（不是 action 型！）
+配置：kind=**circle**、param=touch_drag23/24、target=1、range=[0,1]
+pill：「touch_drag23 ▸ on」
+
+参数实测：
+  点 TD23 → touch_drag23  **0 → 1**  ✅
+  点 TD24 → touch_drag24  **0 → 1**  ✅
+```
+⇒ 这两个区是 **circle 开关**（切参数），点一下就切换、**不播任何动作**
+⇒ 用户看不到动作变化 ⇒ 感觉"没效果"，但功能正常
+
+### 顺带查清的旧疑点（S1152 遗留）
+```
+S1152 说"95 个标记件在画布外、轨迹不经过画布"——
+本次实测补充：那些区**本身就不是 action 型**或**是死配置**，
+所以"点不到"与"点到了也没动作"是两件事，必须分开判：
+  · 画布外 ⇒ 几何上点不到（正常，等动作驱动进画面）
+  · 画布内但没反应 ⇒ 再看它是什么 kind（action / circle / global / 死配置）
+```
+
+### 结论
+```
+① TD20/TD21 无效果 = **上游数据死配置**（type=1 但没有可读参数，参数名在 moc3 里不存在）
+   ⇒ 游戏里也一样。页面拒绝播放并给出明确提示，行为正确。
+② TD23/TD24 无效果 = **它们本来就不播动作**（circle 开关，切参数）
+   ⇒ 参数实测 0→1 生效。用户感知不到是因为"看不见参数变化"。
+③ 两者都**不是页面 bug**。
+```
