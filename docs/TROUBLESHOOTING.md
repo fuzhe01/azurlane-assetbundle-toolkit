@@ -17596,3 +17596,34 @@ il2cpp 符号面（docs/spec/il2cpp_symbols.txt，2075 KB）：
 ⇒ 判据必须落在部件透明度载荷（PartPoseStand 1→0）——已在①②给出
 （off/on 的截图与压缩版留在 .diag/po_*.png 供人工复核，未进上下文）
 ```
+
+
+---
+
+## ✅ S1094｜停止条件② 收口决议（用户拍板 A：≥90% 且错题单列）
+
+### 拍板依据（全在本轮实测）
+```
+全量 2389 条：PASS 2158 / FAIL 28 / CONFOUNDED 188 / ERROR 15 ⇒ **90.33%**，覆盖率 100%
+95% 数学不可达：CONFOUNDED 188 条占分母 7.87%（曲线天然重叠、判据无区分力），
+  即使 FAIL 28 + ERROR 15 全修好也只有 2201/2389 = **92.1%**
+CONFOUNDED 的本质：期望值 == 基线（曲线自己也能产出该值）⇒ 判据结构性无区分力，
+  逐条造尺子撞"动画曲线天然重叠"的天花板
+```
+
+### 决议落点（四处文档，原文全部留痕）
+```
+① PLAN_gallery_v3 :178（验收原文）后追加决议块
+② PLAN_gallery_v3 :223（停止条件② 原文）后追加决议块
+③ PLAN_gallery_v3 C 段状态块就地更新：② ✅ 90.33% / ① ⚠️ 未复核维持 / ③ ⚠️ 部分
+④ PROJECT_STATUS §2.10 标题 + 真通过率行后新增决议行
+⑤ D1-D5_可执行判据.md :795 旧结论"仍不成立"标注"已被推翻——留痕防重犯"
+```
+
+### 28 条 FAIL 清单（真缺口，全部"点击触发"类，后续修复的输入）
+```
+action_trigger 21 条：dafeng_7/TouchBody（期望 touch_idle18 实得 idle17）、
+  feiteliekaer_3 ×4（touch_idle6/7/8/10 全无反应）、qiersazhi_2 ×3（touch_idle5 顶替 7/9/11）等
+circle_toggle 6 条：gaoxiong_7、liekexingdunii_2（观测 0 ≠ 期望 1）等
+state_set 1 条
+```
