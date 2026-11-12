@@ -1,7 +1,7 @@
 ---
 name: live2d-web-runtime-integration
 description: 在网页里集成 Live2D Cubism Web 运行时做模型渲染与动作播放（pixi 6.5.2 + live2dcubismcore 5.1.0 + pixi-live2d-display 0.4.0 组合），覆盖 model3.json 加载、动作触发（startMotion 传参陷阱）、按部位点击触发（HitAreas 命中判定）、模型尺寸与 fit 基准、交互层反模式、内存销毁与无头 CDP 验证判据，**以及"点模型说话 + 台词字幕"层（§9：语音被下一条动作 dispose、首播竞态、按皮肤序号取词、正文与音频同源、字幕要在全屏目标内、开关验收要反向证据、"这一格没声"要先分清是没接上还是上游没下发）**，**以及逐帧探针的仪器体检前置（§25：十三条仪器 bug，含「手动 `im.update` 步进不能代替自然播放」与「冻结后首帧 extract 仍会推进一次，必须先丢弃一帧」、出帧源解耦、采样点挂 `coreModel.update` 入口、保活必须周期重发、坐标只许用页面出口、`stringify` 丢 undefined 键、pins 对比须先让渡）**，**以及「模型少了一个部件」的定性流程（§27：不透明度绑定反查必须带阳性对照、几何镜像配对区分「有件但关着」与「真的缺件」、真实播放态不冻结审计回答观感、像素差分不能当缺件证据、canvas rect 只许问页面、`getParameterId` 不存在、`getParameterIndex` 越界返回 count）**。当需要让 .moc3/.model3 模型在浏览器里"真的动起来"、或反馈"模型不动/乱抖/点不出动作/显示不全/少一只鞋少一条腿/某个部位消失"、或要在国内网络下载 Live2D 运行时库时使用。触发词：Live2D 网页播放、Cubism 运行时、pixi-live2d-display、Live2DModel 动作、模型点不动、idle 不播、HitAreas 点击、播完动作就卡死、判定区全丢、参数残留复位、模型画面是碎片堆、部件乱叠在一起、贴图错绑、Textures 顺序、加载成功但画面错乱、话没说完就被掐、一点声音都没有、台词字幕、点立绘出声、全屏没字幕、有声没字幕、audio 播放器看不见、逐帧探针、出帧源、1Hz 节流、fps 假绿、探针仪器坏了、部位消失、少一只鞋、少一条腿、部件是不是丢了、参数反查、不透明度绑定、镜像配对、参数效果测量、冻眨眼、相对阈值、整模重建。不适用于 Live2D 模型文件的 AssetBundle 逆向还原（那是 unity-assetbundle-painting-restore）与纯截图导出（headless-chrome-cdp-batch-export）。
-version: 1.10.51
+version: 1.10.52
 ---
 
 # Live2D 网页运行时集成
@@ -2759,3 +2759,67 @@ window.__l2GLTimer=setInterval(()=>{
 ### 一处改动治三处
 `selftest` + `run_action` + 400 条的可复现性，都是同一个病：**用瞬时轮询抓短窗口事件**。
 换成 recorder 一次解决，且顺带满足「'未观测到' ≠ '不存在'」。
+
+---
+
+## §28.25 表情层：**它不是 Live2D 参数，是 2D 贴图**（2026-11-12，version 1.10.52）
+
+### 为什么单开一节
+直觉设计是「表情面板 = 一组参数滑杆」。这个直觉是**错的**，按它做会得到一堆切了没反应的滑杆。
+
+### 真源决定了实现形态（`view/helper/shipexpressionhelper.lua`）
+```lua
+:117  setImageSprite(..., GetSpriteFromAtlas("paintingface/" .. name, idx))
+```
+`GetSpriteFromATLAS` 取的是**图集里的 sprite**，不是写 core 参数
+⇒ 页面上必须做成 **overlay 贴图**（绝对定位 `<img>` 覆盖在模型容器上）
+⇒ **判据也必须落在「图片真的解码了」**（`naturalWidth > 0`），
+  而不是「函数返回 true」——后者是状态标签，恒绿。
+
+### `idx` 的语义（两处空白值，含义不同）
+```lua
+:101  idx 为空 **且** DefaultFaceless(name) ⇒ 用该皮肤的 default
+:105  idx 仍为空 ⇒ setActive(false)          -- 隐藏
+```
+⇒ 实现里「空索引」不是异常，是**隐藏指令**，别当错误处理。
+
+### 命名空间三层错位（实测踩到，清单恒空）
+```
+`curSkin.key`       = `dunkeerke_2`                （页面 skin key）
+`expression` 表键   = `dunkeerke` / `dunkeerke_3`  ← **不是同一命名空间**
+`paintingface` 文件 = `dunkeerke_1.png` / `dunkeerke_2.png` / `dunkeerke_3_1.png`
+
+直接拿 key 查 ⇒ 清单恒空（实测 list=[]，看着像"这个皮肤没表情"）
+```
+**修法：三级回退（候选依次试，命中即停）**
+```
+① painting（真源字段，最权威）
+② key
+③ 去掉尾部 `_<数字>` 的前缀（dunkeerke_2 → dunkeerke）
+图片文件名同样按候选试：`onerror` 里换下一个候选，全试完才移除元素
+```
+
+### 静态资源路径：注意页面所在的子目录
+```
+服务器根是 `Output/`，而页面在 `/gallery_v2/` 下
+⇒ 相对路径 `paintingface/...` 会解析成 `/gallery_v2/paintingface/...` ⇒ **404**
+⇒ 必须用绝对路径 `/Paintingface/...`（实测 HTTP 200）
+```
+判据：`GetSpriteFromAtlas` 的取法在网页里对应「绝对路径 + 候选回退」，
+不是「相对路径直接拿」——页面挂载深度和资源根不一致时必然踩。
+
+### 数据规模参考（碧蓝航线实测）
+```
+表情表：2094 条目（键 = painting 名）
+贴图  ：13910 个 PNG / 1.5 GB，命名 `<painting>_<索引>.png`
+命名验证：42312 命中 / 121 未命中 = **99.7%**（后者多为下架皮肤，正常）
+```
+
+### 附带一条判据方向性的教训
+```
+第一版探针把"阳性"写成 `ok = (返回值 == 'NO_IMG')` —— 方向反了，
+「全无图」也会显示 ✅ ⇒ **判据恒绿**。
+⇒ 任何判据写完先对**已知阳性样本**跑一遍确认它给 PASS，
+  再对**已知阴性样本**跑一遍确认它给 FAIL。缺任一条 = 无区分力。
+```
+

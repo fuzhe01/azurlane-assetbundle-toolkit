@@ -5674,6 +5674,94 @@ async function renderLive2D(s, sk){
         try{ window.__l2LookApplyRef=()=>_lookApply; }catch(e){}
       }
     }catch(e){}
+    /* ═══ 2026-11-12 S1090：表情 overlay（真源 shipexpressionhelper.lua:117） ═══
+       ## 真源语义
+       ```
+       :101  idx 为空 且 DefaultFaceless(name) ⇒ 用 default
+       :105  idx 仍为空 ⇒ setActive(false) 隐藏
+       :117  setImageSprite(..., GetSpriteFromAtlas("paintingface/"..name, idx))
+       ```
+       ## 画廊实现
+       表情不是 Live2D 参数，是 `paintingface/<painting>_<idx>.png` 的 2D 贴图
+       ⇒ 用一张绝对定位的 <img> 覆盖在模型容器上，与模型同框
+       ## 数据
+       `__L2_EXPR` 由 `inputs/gamecfg/ship_skin_expression.json` 载入（2094 条目，键=painting）
+       ## 只读探针
+       `__l2ExprList()` / `__l2ExprCur()` / `__l2ExprSet(idx)` */
+    try{
+      if(!window.__L2_EXPR){ window.__L2_EXPR={}; }
+      if(!window.__l2ExprState){ window.__l2ExprState={cur:'', el:null}; }
+      /* ★ S1091：三级候选（真源 painting 字段最权威）
+         实测 `curSkin.key='dunkeerke_2'` 而 expression 表的键是 `dunkeerke`/`dunkeerke_3`
+         ⇒ 直接拿 key 查会**恒空** */
+      window.__l2ExprKeys=()=>{
+        const out=[];
+        const add=(v)=>{ const t=String(v||'').trim(); if(t&&out.indexOf(t)<0) out.push(t); };
+        add(curSkin&&curSkin.painting);
+        add(curSkin&&curSkin.key);
+        const k=String((curSkin&&curSkin.key)||'');
+        const m=/^(.+?)_\d+$/.exec(k);
+        if(m) add(m[1]);
+        const m2=/^(.+?)_(hx|n)$/.exec(k);
+        if(m2) add(m2[1]);
+        return out;
+      };
+      window.__l2ExprList=()=>{
+        try{
+          for(const pk of window.__l2ExprKeys()){
+            const M=(window.__L2_EXPR||{})[pk]||null;
+            if(!M) continue;
+            const idxs=Array.from(new Set(Object.keys(M)
+              .filter(k=>k!=='painting'&&k!=='default')
+              .map(k=>String(M[k]||'')).filter(Boolean))).sort();
+            if(idxs.length) return idxs;
+          }
+          return [];
+        }catch(e){ return []; }
+      };
+      window.__l2ExprCur=()=>String((window.__l2ExprState||{}).cur||'');
+      window.__l2ExprSet=(idx)=>{
+        try{
+          const st=window.__l2ExprState;
+          if(!st) return false;
+          if(st.el){ try{ st.el.remove(); }catch(e){} st.el=null; }
+          st.cur=String(idx||'');
+          if(!st.cur) return true;                       /* 真源 :105 隐藏 */
+          const host=wrap||document.getElementById('mView');
+          if(!host) return false;
+          const im=document.createElement('img');
+          /* ★ S1091：按候选依次试（painting → key → 去尾号前缀），命中即停 */
+          const _pks=window.__l2ExprKeys?window.__l2ExprKeys():[];
+          const _try=_pks.length?_pks:[String((curSkin&&curSkin.key)||'')];
+          st.cand=_try; st.ci=0;
+          im.onerror=()=>{
+            try{
+              st.ci++;
+              if(st.ci<_try.length){ im.src='/Paintingface/'+_try[st.ci]+'_'+st.cur+'.png'; }
+              else { try{ im.remove(); }catch(e){} st.el=null; }
+            }catch(e){}
+          };
+          im.src='/Paintingface/'+_try[0]+'_'+st.cur+'.png';
+          im.style.cssText='position:absolute;left:0;top:0;width:100%;height:100%;'
+                          +'object-fit:contain;pointer-events:none;z-index:5';
+          host.style.position=host.style.position||'relative';
+          host.appendChild(im);
+          st.el=im;
+          return true;
+        }catch(e){ return false; }
+      };
+      /* 异步载入表情表（失败不阻塞） */
+      if(!window.__l2ExprLoad){
+        window.__l2ExprLoad=(async()=>{
+          try{
+            const r=await fetch('ship_skin_expression.json');
+            if(r.ok){ window.__L2_EXPR=await r.json(); }
+            return Object.keys(window.__L2_EXPR||{}).length;
+          }catch(e){ return 0; }
+        })();
+      }
+    }catch(e){}
+
     /* react_pos 推进器：即使 OPT.eye 关闭也要跑（点击反应与跟随是两个独立特性） */
     try{ window.__l2StepReact=(now)=>{
       try{ return stepReactPos(now); }catch(e){ return false; } }; }catch(e){}
@@ -7373,6 +7461,38 @@ async function renderLive2D(s, sk){
         const rec={title:title, h:h, g:g};
         _secs.push(rec);
         return g; };
+      /* ═══ 2026-11-12 S1089：表情分区（建议 §5.3） ═══
+         ## 真源（view/helper/shipexpressionhelper.lua）
+         ```
+         :117  setImageSprite(..., GetSpriteFromAtlas("paintingface/" .. name, idx))
+         ```
+         ## 关键：表情**不是 Live2D 参数**
+         它是 `paintingface/<painting>_<idx>.png` 的 2D 贴图，贴在 face 层
+         ⇒ 画廊用 overlay 叠加实现，不碰 core
+         ## 数据（已就绪）
+         `inputs/gamecfg/ship_skin_expression.json` 2094 条目（键=painting 名）
+         `Output/Paintingface/` 13910 个 PNG；命名 `painting_<索引>.png`，实测 99.7% 命中 */
+      const mkExprSec=()=>{
+        try{
+          const idxs=(window.__l2ExprList?window.__l2ExprList():[]);
+          if(!idxs.length) return null;
+          const g=mkSec('表情（'+idxs.length+' 种）');
+          const wrap=document.createElement('div'); wrap.className='prow';
+          wrap.style.flexWrap='wrap'; wrap.style.gap='4px';
+          const mkBtn=(txt,val)=>{
+            const b=document.createElement('button');
+            b.textContent=txt; b.style.minWidth='38px';
+            b.onclick=()=>{ try{ window.__l2ExprSet(val); }catch(e){} };
+            return b;
+          };
+          wrap.appendChild(mkBtn('无',''));
+          idxs.forEach(v=>wrap.appendChild(mkBtn(v,v)));
+          g.appendChild(wrap);
+          return g;
+        }catch(e){ return null; }
+      };
+      try{ mkExprSec(); }catch(e){}
+
       const mkRow=(nm,min,max,def,get,set,label)=>{ const r=document.createElement('div'); r.className='prow'; r.dataset.nm=nm.toLowerCase();
         /* 🔴 2026-11-03：显示官方中文名（真源 CubismDisplayInfoParameterName），
            内部 ID 留在 title 与 dataset 里供过滤/探针使用。

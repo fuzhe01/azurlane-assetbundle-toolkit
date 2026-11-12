@@ -76,6 +76,18 @@
       "source": ".diag/sharecfg_re/lua_json/secretary_special_ship.json"
     },
     {
+      "path": "ship_skin_expression.json",
+      "bytes": 772669,
+      "sha256": "c8b1d84814c43e7916722386bc279d09a59724285552529ec16b4d15bdbb968f",
+      "rows": 2094,
+      "role": "**painting 名** → 各动作字段的表情索引（2094 条目）。⚠️ 键是 painting 名（`dunkeerke` / `A2_2`），**不是数字行 id**；图片在 `Output/Paintingface/<painting>_<索引>.png`（13910 个）。真源语义：`shipexpressionhelper.lua:117` `GetSpriteFromAtlas(\"paintingface/\"..name, idx)` —— **表情是 2D 贴图，不是 Live2D 参数**",
+      "consumers": [
+        "gallery_src/index.html（overlay 实现）",
+        "scripts/diag/verify_l2d_expression.py"
+      ],
+      "source": "D:\\AzurLaneLuaScripts\\CN\\sharecfg\\ship_skin_expression.lua（经 scripts/import_lua_words_extra.py 转换）"
+    },
+    {
       "path": "ship_skin_template.json",
       "bytes": 3464103,
       "sha256": "602193a2e271a542951bb4a4276ec4e6ce2447136054b67a22e8f0ffa7830df1",
@@ -100,6 +112,17 @@
       "source": ".diag/sharecfg_re/cfg_json/ship_skin_words.json"
     },
     {
+      "path": "ship_skin_words_extra.json",
+      "bytes": 730237,
+      "sha256": "b8fb4c59082a015c7e0a58d64864bf832e596e0a642f4d7b5dbbdef07cd33b4f",
+      "rows": 478,
+      "role": "皮肤行 id → 各台词字段的**好感度追加**条目 `[[阈值,\"台词\"],…]`（478 条目 / 3937 条；阈值实测只有 100 与 1100）。真源语义：`shipwordhelper.lua:313-331` `GetMainSceneWordCnt` 的池上限 = `#split(main,\"|\")` + `getCount(extra)`",
+      "consumers": [
+        "scripts/build_skin_words.py"
+      ],
+      "source": "D:\\AzurLaneLuaScripts\\CN\\sharecfg\\ship_skin_words_extra.lua（经 scripts/import_lua_words_extra.py 转换）"
+    },
+    {
       "path": "voice_actor_cn.json",
       "bytes": 10827,
       "sha256": "6d7db92c70a4626fc33f765185cd508c59559cd504ca7236f41463bed64e5cf1",
@@ -110,5 +133,12 @@
       ],
       "source": ".diag/sharecfg_re/lua_json/voice_actor_cn.json"
     }
-  ]
+  ],
+  "publish_to_gallery": {
+    "note": "这两张表由页面 fetch，必须同时投放到运行目录 Output/gallery_v2/ 下同名文件",
+    "files": [
+      "ship_skin_expression.json"
+    ],
+    "landed_at": "2026-11-12"
+  }
 }

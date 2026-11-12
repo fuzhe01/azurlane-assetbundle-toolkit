@@ -17443,3 +17443,70 @@ intimacy=1100（满）    **32292**   **2039**
 spec_g 续跑：400/521
 PASS 375 / CONFOUNDED 23 / FAIL 1 / ERROR 1
 ```
+
+
+---
+
+## ✅ S1089-S1091｜表情面板落地（建议 §5.3）——含一个命名空间错位坑
+
+### 真源语义（`view/helper/shipexpressionhelper.lua`）
+```lua
+:66   GetExpression(name, kind, favor, isMain):
+        slot5 = base[kind]                              -- 基础表（无阈值）
+        if favor and (_ex[name]) then slot5 = slot6     -- _ex 表按好感度覆盖
+:94   UpdateExpression(name, idx):
+        :101  idx 为空 且 DefaultFaceless(name) ⇒ 用 default
+        :105  idx 仍为空 ⇒ setActive(false)          -- 隐藏
+        :117  **setImageSprite(..., GetSpriteFromAtlas("paintingface/"..name, idx))**
+```
+
+### 🔴 决定性结论：表情**不是 Live2D 参数**
+```
+:117 是 GetSpriteFromATLAS —— 它取的是 **2D 图集里的 sprite**，不是写 core 参数
+⇒ 画廊里必须做成「overlay 贴图」：绝对定位的 <img> 覆盖在模型上
+⇒ 判据也必须落在「**图片真的解码了**」（naturalWidth>0），而不是"函数返回 true"
+```
+**该结论推翻了"表情面板 = 参数控制面板"这个直觉设计。**
+
+### 🐛 命名空间错位（S1091，实测踩到）
+```
+`curSkin.key`        = `dunkeerke_2`                （页面 skin key）
+`expression` 表键    = `dunkeerke` / `dunkeerke_3`  ← **不是同一命名空间**
+`Paintingface` 文件  = `dunkeerke_1.png` / `dunkeerke_2.png` / `dunkeerke_3_1.png`
+
+第一次直接拿 key 查 ⇒ 清单恒空（实测 list=[]）
+⇒ 必须**三级回退**：① painting（真源字段）→ ② key → ③ 去尾部 `_<数字>` 前缀
+   图片文件名同样按候选依次试（`onerror` 继续回退）
+```
+
+### 另一处实测踩坑：服务器路径
+```
+页面在 `/gallery_v2/` 下，而服务器根是 `Output/`
+⇒ 相对路径 `Paintingface/...` 解析成 `/gallery_v2/Paintingface/...` ⇒ **404**
+⇒ 必须用绝对路径 `/Paintingface/...`（实测 HTTP 200 / 48201 B）
+```
+
+### 数据规模（已导入）
+```
+inputs/gamecfg/ship_skin_expression.json      2094 条目（键 = painting 名）  772,669 B
+inputs/gamecfg/ship_skin_expression_ex.json   待导入（带好感度阈值的覆盖表，344,816 B 源）
+Output/Paintingface/                          13910 个 PNG / 1502.8 MB
+命名验证：`painting_<索引>.png`，实测 **42312 命中 / 121 未命中（99.7%）**
+```
+
+### 验证（`scripts/diag/verify_l2d_expression.py`，已入库）
+```
+dunkeerke（三级回退）  候选 ["dunkeerke_2","dunkeerke"] / 清单 ["1","2"]
+                       阳性 set('1')→dunkeerke_1.png(w=150) / set('2')→dunkeerke_2.png(w=150)
+                       阴性 set('99')→NO_IMG（被移除）/ set('')→NO_IMG（真源 :105 隐藏）  ⇒ 6/6
+ougen_8（直接命中）    候选 ["ougen_8","ougen"] / 清单 10 个
+                       阳性出图 336px / 阴性同样正确                                   ⇒ 6/6
+```
+**两个样本都同时有阳性载荷与阴性区分力**（DoD 6.5 要求）。
+
+### 附：把判据写反的一次教训
+```
+我第一版探针把"阳性"标成 `'✅' if r == 'NO_IMG'` —— 阳性应该要求**有图**，
+写反后"全无图"也会显示 ✅ ⇒ 判据恒绿（形态 j）
+⇒ 判据的方向性必须自己先跑一遍已知阳性样本确认
+```

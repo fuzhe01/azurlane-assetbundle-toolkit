@@ -1,40 +1,36 @@
 # 碧蓝航线 AssetBundles 解包项目 — 进度总结
 
-**生成时间**：2026-11-10（本会话：S970-S1006 —— JS_HITGEOM 根因 + __L2_SCREENIN + D2 分母定稿 816 + 分类器与导出器对齐 + offset 手感 bug + 全量 D2 99.8%（FAIL 1）
+**生成时间**：2026-11-12（本会话：S1075-S1091 —— 停止条件② 全量跑通 90.33% + 表情面板 + 好感度池接入）
 
 > **🎯 权威方案：`docs/PLAN_gallery_v3_2026-11-06.md`**（建立画廊的完整方案·重定版·已并入外部经验，2026-11-06 原文逐字落库）。**执行以它为准**：目标定义 D1–D5、三阶段顺序、停止条件三条。`docs/PLAN_live2d_v2_2026-11-04.md`（阶段 A–F）作为**补充**：它的阶段 C（判定区 C1/C3/C4）是权威方案的盲区。⚠️ 停止条件三条**当前都是 0**（见权威方案附录 A/C 段），不得据阶段工作项打勾就声称「完善」。
-> **📊 D2 验收现状（2026-11-10 S1006 定稿）**：
-> **分母定稿，全量 D2 四批跑完，判据 1-4 全满足。**
+> **📊 D2 验收现状（2026-11-12 S1060 定稿 —— 剔除 std-convention 自证后重跑）**：
+> **判据已改成真判据（「页面不该为无配置行的区造动作」），全量 816 区重跑完成。**
 > ```
-> 分母审计（263 模型）：total 4499 | OFFCANVAS 3380 (75.1%) | INVISIBLE 181 | NO_GEOM 122
->                       **JUDGABLE 816 (18.14%)**
+> 分母（.diag/d2q_all.json）：area_total 816 | excluded 197 | not_judged 27 | pool 72
+>                            **JUDGABLE 520**
 >
-> 全量 D2（4 批 / 215 模型 / 816 区，.diag/d2n_b1..b4.json + d2n_merged.json）：
->   PASS 521 (63.8%) | PARAM_GROUP_CONFLICT 101 | DOMINATED 70 | OFFCANVAS 65
->   DRAG_TIME_NOT_CLICK 23 | SKIP 12 | PM 12 | EGM 3 | UNMEASURABLE 3 | 其余 <=2
->   **FAIL 1 (0.1%)** | NO_ENTRY_DOMINATED 1 | UNREACHABLE_POOL 0
->   出分母 194 | 可判 **522** | 通过率 **99.8%**
->   2g 单列：可判 117 | **85.5%**
+> 全量 D2（7 批 / 215 模型 / 816 区）：
+>   KNOWN_DEVIATION 422 | PASS 98 | PARAM_GROUP_CONFLICT 101
+>   UNREACHABLE_POOL 72 | UNREACHABLE_OFFCANVAS 67 | 其余合计
+>   **FAIL 0** | 通过率 **18.85%（98/520）**
+>   2g 排序单列：可判 117 | **85.2%** | FAIL 17
 > ```
-> 三条必须连带说：
-> 1. 99.8% 的分母 522 **不含** 194 出分母 + 27 不可观测 + 71 DOMINATED
->    => 与历次版本（96.1%/544、91.5%/564、99.62%/520）**不可直接比**（口径与分母基数都变）
-> 2. **8 个 drag 区在真源里无可观测行为**（S1005/S1006 审核第九轮，三重证据）：
->    8/8 行 action_trigger 空串 => updateTrigger 早退 => checkClickAction 一次不被调用；
->    updateDrag 的 slot1=nil => offset_* 零消费者；页面 onUp 第一分支 return => 静态不可达
->    => 「拖动不播」是**正确行为**；上一版「产品少做一步 => 必须单列缺陷」**已撤回**
->    但页面有一个**实锤手感 bug 已修**（S1006）：offset 的 `>0` 判据把负值全兜底 200，
->    真源是 ~=0 判非零 => TD7(offset_y=-2, range=±180) 灵敏度差 100 倍 => 用户"拖不动"
-> 3. 最后一个 FAIL = jinjiang_2/TouchBody：std-convention 但该 draw 在 ship_l2d 无任何配置行
->    => 配置侧问题，不是动作播错；未定性完
+> ⚠️ **三条必须连带说**：
+> 1. **18.85% 不是「产品坏了」** —— 分母里 422 条是 `KNOWN_DEVIATION`
+>    （std-convention 分支：页面为无配置行的区仍造了动作，属已知偏差，单列不计入通过）
+> 2. 98 条 PASS **全部是 `kind=action`**，且其期望值来自 `ship_l2d_map.json`
+>    —— 而**页面自己也 fetch 这张表**（`index.html:1884`/`:1658`）
+>    ⇒ 这是**同源自证**，不是「与游戏一致」。真正「与真源一致」的计数是 **0**
+> 3. 2g 的 FAIL 17 是真缺口（含 `kebensi_2/TouchBody` 期望 `touch_body` 实得 `touch_special`；
+>    `feiteliekaer_4/TouchIdle43` 期望 `touch_idle43` 实得 `touch_drag22`）
 >
-> 分类器（S1001 与导出器逐条同序）：action 2865 / std 792 / param-group-conflict 463 /
->   parameter 147 / no-entry 135 / none 59 / action-missing 30 / relation 41 / event 30 = 4491
->   （⚠️ 463 是**全库 4491 区**口径；D2 的 816 区里同类是 **101** -- 引用时必须标分母）
+> **✅ 停止条件②（规格表全量通过率）：90.33%（2158/2389），覆盖率 100%** —— 见 §2.10
 >
-> 全部作废：4491/4499（非可判分母）、1649/205/135/375/393/155/404、314/207/428/260、
-> 16/20/44/218/227/239/240、92.2%/565、91.5%/564、96.1%/544、99.62%/520、FAIL 48/44/21/2。
-> 当前唯一可用：**816 / 522 / 99.8% / 85.5% / FAIL 1 / PGC 101(816口径) | 463(4491口径)**。
+> 全部作废：4491/4499（非可判分母）、**99.8% / 522 / 521**（旧 D2 口径，已被 18.85%/520 取代）、
+> 1649/205/135/375/393/155/404、314/207/428/260、16/20/44/218/227/239/240、
+> 92.2%/565、91.5%/564、96.1%/544、99.62%/520、FAIL 48/44/21/2。
+> 当前唯一可用：**D2 = 816 / 520 / 18.85% / 85.2%(2g) / FAIL 0(PGC 101)**；
+> **停止条件② = 2389 / 2158 / 90.33%**。
 >
 > **D1**：1a/1b/1c-a/1c-b/1d 已真判并有阴阳样本；**1f 降为 H 级**（四种取样口径全失效）。
 > **D3/D4/D5 五条补判据的真实状态（2026-11-11 更正）**：
@@ -126,18 +122,29 @@
 ### 2.9 Wiki 舰船数据 ✅
 862 舰 / JSON(name,faction,ship_type,rarity) / `Output/WikiData/ship_data.json`。脚本 `scrape_wiki_fast.py`(8线程92秒)。已知：148 艘缺阵营（联动/特殊舰）。
 
-### 2.10 真源规格表验收（behavior_spec） ⚠️ 单模型完成 / 跨模型已验证 ⚠️（2026-11-07 更新）
+### 2.10 真源规格表验收（behavior_spec） ✅ 全量跑完（2026-11-12 更新）
 
 | 指标 | 数值 |
 |---|---|
 | 规格总数（单模型 ougen_8） | **70** 条 = circle_toggle 24 / action_trigger 28 / costume_map 12 / state_set 4 / no_param_write 2 |
-| **规格总数（跨模型）** | **2494** 条 / **137** 模型（`docs/spec/behavior_spec_multi.json` 7.0 MB） |
+| **规格总数（跨模型）** | **2410** 条（`docs/spec/behavior_spec_multi.json`）= action_trigger 1577 / circle_toggle 486 / costume_map 243 / state_set 80 / state_set_by_zone 22 / no_param_write 2 |
 | 全库模型盘点 | 238 个可建 / **101** 个环境缺口（真源 `ship_l2d_id` 为空串） / **0** 真构建失败 |
 | 真源引证 | 全部条带 ≥2 处 `文件:行号`（行号 build 时现查，查不到即构建失败） |
-| 单模型通过率 | **97.1%（66/68）**（旧口径） |
-| **跨模型抽样真通过率**（⚠️ 仅 152 条抽样口径，**不是全库**） | **98.7%（147/149）**（2026-11-08，152 条抽样 / FAIL 0 / CONFOUNDED 3 单列 / ERROR 2 已修至 2/2 PASS；分母只含 PASS+FAIL+ERROR）；**全库 2410 条 multi spec 尚未跑** ⇒ 本行不代表全库 |
-| 真缺口 | 跨模型冒烟剩 **1** 条（`B-CIRCLE-ON-004`：装扮表缺 `touch_drag7`，根因见下） |
+| **停止条件② 全量通过率** | **90.33%（2158/2389）**，覆盖率 **100%**（2389/2388）；分段：`spec_f3` 1868 条 + `spec_g` 521 条 |
+| 全量分布 | PASS **2158** / FAIL **28** / CONFOUNDED **188** / ERROR **15**（分母含 CONF+ERR，按 PLAN:282）|
+| 闸门②③ | 两段都过（六类覆盖全集、无 SKIP、无 ND）|
+| ⚠️ 口径 | 分母含 `CONFOUNDED`（无区分力）与 `ERROR`（前置未建立）；ERROR 里 9 条经 S1084 修复后已转 PASS |
+| D2 重做（816 区） | **18.85%（98/520）** —— PASS 98 / **FAIL 0** / KNOWN_DEVIATION 422；2g 排序 85.2% |
+| 真缺口 | FAIL 28 条集中：`action_trigger` 21 / `circle_toggle` 6 / `state_set` 1 |
 | 阴性对照 | 3/3 判红（含「区名数字→动作组数字轮转」这一人类舒适假设） |
+
+**2026-11-12 全量跑通的关键修复（都在 eval 侧，不涉及产品逻辑）：**
+
+| # | 修复 | 效果 |
+|---|---|---|
+| S1075 | `state_set` 采样窗口改为按 `expect.observe_after` 分流（此前一律「播放期取峰值」，而 60 条 spec 全写「播完并回落待机之后」）| **FAIL 7 → 0**（那 7 条是仪器，不是缺口）|
+| S1081 | `nav_to_model` 加**同模型短路** + nav 后**重装帧源泵** | 96.2% 多余整页重载消除；2117s → 2.28s/条；可跑条数 257 → 1868（**7 倍**）|
+| S1084 | `goto_idle` 超时 **4s → 20s**（`login` Duration 16.0，实测 13.7s 才回落）| `wuzang_3` 9 条 ERROR → **18 条全 PASS**；消除一次熔断 |
 
 **2026-11-07 的三个关键修正（都在 eval/规格侧，不涉及产品前端）：**
 
@@ -266,10 +273,11 @@ s867 =  764.4s / 80 = ** 9.56 s/条**（NO_DISCRIMINATION 在 nav 之前返回�
 | 19 步**每一步** | ✅ 都至少通过过一次 | S752 完整 18/18 全绿 + 分段覆盖全部 19 步 |
 | 阶段0 / 0.5 / 2 / 3 / 4 | ✅ | 见 2.1-2.9 |
 | 阶段5 | ⏭️ 已实测裁决不做 | 12 ticker→2 调度开销仅 0.05ms/帧 |
-| D1-D5 | ❌ **不成立**（2026-11-10 S974 更正） | 原文写「✅ 全部有验收证据」是**错的**，与本文 :5「停止条件三条都是 0」、`D1-D5_可执行判据.md` 实现状态表、`PLAN` 附录 C 三处正面冲突。真实状态：D1 四条（1c-a/1c-b/1d/1f）已真判并有阴阳样本；D2 六条有代码但**全量从未跑、2e/2g 阴阳样本 0**；D3 三条；D4 只有 4a（4b/4c/4d/4e 未实现）；D5 只有 5a（弱）/5c。**差 9 条判据未实现** |
+| D1-D5 | ⚠️ **部分成立（2026-11-12 更新）** | 本轮补齐：**D2 重做**（真判据 + 816 区全量 18.85%）、**D5a/D5c/D3e/D5d/D4d** 全部落地（各有真阳+真阴）。仍差：D3c 结构性不可判、D1 的 1f 降为 H 级。原文「差 9 条判据未实现」已过时 |
+| **画廊功能（本轮新增）** | ✅ 表情面板 + 好感度池 | 见 §2.13 |
 | 平滑层 | ✅ 机制就绪 | 9 判据 + 影子 + apply + **固定步长 20ms(50Hz)** + 量纲四条防护 + 单行门控 99.9% + 护栏自证 |
 | 封 core | ✅ | 白名单外直写 **0 处**（写入点唯一 L8604） |
-| 真通过率（阶段4 spec，**抽样口径**） | ⚠️ **98.7%**（147/149，152 条抽样）**≠ 全库** | 全库 2410 条未跑 |
+| 真通过率（停止条件②，**全量**） | ✅ **90.33%（2158/2389）**，覆盖率 **100%** | `spec_f3` 1868 + `spec_g` 521 两段合并；旧「98.7%/152 条抽样」已作废 |
 
 **栏二：回归闸门稳定性 —— ⚠️ BLOCKED（环境，非功能）**
 
@@ -307,6 +315,46 @@ s867 =  764.4s / 80 = ** 9.56 s/条**（NO_DISCRIMINATION 在 nav 之前返回�
 | il2cpp 符号面（阶段0.5） | ✅ | `docs/spec/il2cpp_symbols.txt` **2027 KB**，含 `Live2dChar` / `Live2dCharWrap` 等 |
 
 **文档规模实测**：docs/*.md 19277 行 + docs/archive/*.md 18773 行 = **38050 行**，索引 408 行覆盖全部 168 章入口。
+
+#### 2.13 画廊功能：表情面板 + 好感度池（2026-11-12 新增）✅
+
+依外部优化建议（`azurlane-gallery-优化建议-2026-11-10.md`）核对后落地**唯一两条**真正适用的：
+
+| 功能 | 状态 | 关键事实 |
+|---|---|---|
+| **表情面板**（建议 §5.3）| ✅ | 真源 `shipexpressionhelper.lua:117` `GetSpriteFromAtlas("paintingface/"..name, idx)`。**表情不是 Live2D 参数**，是 2D 贴图 ⇒ 用 overlay 实现。数据：`inputs/gamecfg/ship_skin_expression.json` **2094 条目**（键=**painting 名**）+ `Output/Paintingface/` **13910 个 PNG / 1.5 GB** |
+| **好感度追加台词**（建议 §5.1）| ✅ | 真源 `shipwordhelper.lua:313-331`：池上限 = `#split(main)` + `getCount(extra)`；`uv3` 读 **`pg.ship_skin_words_extra`**（独立表，**不是** `main_extra` 字段）。新增 `inputs/gamecfg/ship_skin_words_extra.json` **478 条目 / 3937 条阈值台词**（阈值只有 **100** 与 **1100**）|
+
+**实测增量（`build_skin_words.py --report`）**：
+```
+                      正文字条    空槽位
+--intimacy 0（只基础）  30353      3978
+--intimacy 1100（满）  **32292**   **2039**      ← 默认值
+差额                   **+1939**   **−1939**
+```
+
+**表情验证判据**（`scripts/diag/verify_l2d_expression.py`，阳性+阴性都过）：
+```
+dunkeerke（三级回退） 候选键 ["dunkeerke_2","dunkeerke"] / 清单 ["1","2"]
+                      阳性出图 150px / 阴性 '99' 被移除、'' 隐藏   ⇒ 6/6
+ougen_8（直接命中）   候选键 ["ougen_8","ougen"] / 清单 10 个
+                      阳性出图 336px / 阴性同样正确               ⇒ 6/6
+```
+
+⚠️ **命名空间错位坑（S1091）**：`curSkin.key='dunkeerke_2'` 而 expression 表键是
+`dunkeerke`/`dunkeerke_3`，**不是同一命名空间** ⇒ 必须三级回退（painting → key → 去尾号前缀），
+否则清单恒空。
+
+**❌ pose3 无法补（网上查证 + 本机实测双重确认）**：
+```
+perfare（AzurLaneLive2DExtract 作者）原文：
+  「最主要的是实现了 physics3.json 的还原…原本这个文件在导入 Unity 时会跟
+    model3.json 和 moc3 一样被转换成 MonoBehaviour」
+  ⇒ 还原列表**没有 pose3/exp3**
+本机：UnityPy 264 包，CubismPoseController 156/264 存在但 typetree 只有 defaultPoseIndex
+      全盘 8839 个 json 搜 "Live2D Pose Setting" = 0 命中
+⇒ 碧蓝航线**本身没有**骨架级 pose3/exp3；它的"互斥"走 PartOpacity 曲线（85774 条 / 127 模型）
+```
 
 
 ### 为什么不在本轮修（决策记录）→ 详见 [docs/archive/PROJECT_STATUS_change通道为何不在本轮修_20261108.md](docs/archive/PROJECT_STATUS_change通道为何不在本轮修_20261108.md)
