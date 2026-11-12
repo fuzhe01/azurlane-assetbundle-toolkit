@@ -17386,3 +17386,60 @@ UnityPy 264 包：CubismPoseController 156/264 存在，但 typetree 只有 defa
 spec_g（--skip 1867 续跑 521 条）：50/521
 PASS 48 / CONFOUNDED 2 / FAIL 0 / ERROR 0
 ```
+
+
+---
+
+## ✅ S1088｜好感度追加台词已接入产品（真源依据 + 实测增量）
+
+### 真源依据（`view/helper/shipwordhelper.lua:313-331`）
+```lua
+GetMainSceneWordCnt(skinId, intimacy):
+    slot3 = 0
+    if main 非空:  slot3 = #split(main, "|")        -- 基础
+    slot4, slot5 = uv3(skinId, intimacy)            -- 好感度追加
+    if slot4:  slot3 = slot3 + getCount(slot5)
+```
+
+### 实测数据（S1087 导入的 `words_extra`）
+```
+478 条目 / 3937 条阈值台词
+阈值只有两个：**100（23 条）** 与 **1100（3914 条）**
+带阈值的字段分布：login 461 / touch2 442 / **main_extra 411** / feeling5 379 / home 354 / touch 353
+main 字段阈值分布：100→4、1100→73
+```
+
+### 接线改动（`scripts/build_skin_words.py`）
+```
+① `DEF_WORDS_EXTRA` 常量（inputs/gamecfg/ship_skin_words_extra.json）
+② `_th_text(we, field, intimacy)`：取满足 阈值<=intimacy 的台词，多条用 `|` 拼
+③ `text_for(..., we=None, intimacy=1100)`：基础没有时才查 `main_extra`
+   优先级与真源同序（基础在前、追加在后）
+④ `build(..., we_map=None, intimacy=1100)`：签名与内部 3 处调用全部透传
+⑤ `main()` 加载 we_map 并打印条数
+⑥ **新增 `--intimacy` 参数（默认 1100 = 满好感度）**
+```
+
+### 🔴 实测增量（`--report` 对比）
+```
+                      正文字条    空槽位
+intimacy=0（只基础）    30353      3978
+intimacy=1100（满）    **32292**   **2039**
+差额                   **+1939**   **−1939**
+```
+⇒ 此前"丢失的 3914 条追加台词"里，**真正能补上 1939 条**
+⇒ 这就是不建好感度机制的实际代价，现在已补回
+
+### 设计说明：为什么默认 1100 而不是 0
+```
+真源的池上限随 intimacy 增长；画廊没有好感度系统
+⇒ 用参数显式声明"按哪个好感度出词"
+⇒ 默认 **1100（满）** = 不去掉可玩内容（符合建议 §7「摒弃不自由玩法」的本意）
+   `--intimacy 0` 可退回"只出基础"，用于对照
+```
+
+### B 件进度（同时进行）
+```
+spec_g 续跑：400/521
+PASS 375 / CONFOUNDED 23 / FAIL 1 / ERROR 1
+```

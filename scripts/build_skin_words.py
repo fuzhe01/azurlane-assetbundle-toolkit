@@ -53,6 +53,8 @@ NOT_LINE = {'drop_descrip'}
 # 游戏配置里的台词自带实体占位符，运行时才换名字；不展开就直接把 `{namecode:98}` 端给用户看
 NAMECODE = re.compile(r'\{namecode:(\d+)\}')
 DEF_NAMECODE = os.path.join(GAMECFG, 'name_code.json')
+# ★ S1088：好感度追加台词（真源 shipwordhelper.lua:4 pg.ship_skin_words_extra）
+DEF_WORDS_EXTRA = os.path.join(GAMECFG, 'ship_skin_words_extra.json')
 
 
 def expand(text, nc, st):
@@ -95,8 +97,28 @@ def load_alias():
     return field, group2cat
 
 
-def text_for(row, name, alias, nc=None, st=None):
-    """运行时名 → 该行正文；`main_N` 缺字段时回退到 `main` 的 `|` 分隔第 N 条。"""
+def _th_text(we, field, intimacy):
+    """从 words_extra 里取满足 阈值<=intimacy 的台词（多条用 | 拼）。
+
+    真源结构：{字段: [[阈值, "台词"], ...]}，阈值实测只有 100 与 1100。
+    """
+    if not we:
+        return ''
+    arr = we.get(field)
+    if not isinstance(arr, list):
+        return ''
+    parts = [t for th, t in arr if isinstance(th, int) and th <= intimacy and t]
+    return '|'.join(parts)
+
+
+def text_for(row, name, alias, nc=None, st=None, we=None, intimacy=1100):
+    """运行时名 → 该行正文；main_N 缺字段时回退到 main 的 | 分隔第 N 条。
+
+    ★ S1088：接好感度追加（真源 shipwordhelper.lua:313-331）
+      基础：row['main'] 的 | 第 N 段
+      追加：we['main_extra'] 里 阈值<=intimacy 的台词（实测 411 条，阈值 1100）
+    优先级：基础在前、追加在后（与真源 slot3=split(main) 然后 += getCount(extra) 同序）
+    """
     field = alias.get(name, name)
     v = row.get(field)
     out = ''
@@ -106,13 +128,26 @@ def text_for(row, name, alias, nc=None, st=None):
         m = MAIN_SEQ.match(field or '')
         if m:
             merged = row.get('main')
+            base = ''
+            nbase = 0
             if merged:
-                parts = [p.strip() for p in merged.split('|') if p.strip()]
+                parts0 = [p.strip() for p in merged.split('|') if p.strip()]
+                nbase = len(parts0)
                 i = int(m.group(1)) - 1
-                if 0 <= i < len(parts):
-                    out = parts[i]
+                if 0 <= i < nbase:
+                    base = parts0[i]
+            if not base:
+                ex = _th_text(we, 'main_extra', intimacy)
+                if ex:
+                    parts = [p for p in ex.split('|') if p]
+                    i = int(m.group(1)) - 1 - nbase
+                    base = parts[i] if 0 <= i < len(parts) else ''
+            out = base
+    if not out and we:
+        ex = _th_text(we, field, intimacy)
+        if ex:
+            out = ex.split('|')[0]
     return expand(out, nc, st) if (out and nc is not None) else out
-
 
 def field_lines(row, cv_tbl, labels, nc=None, st=None):
     """无音频皮肤的一行 → {字段名: 正文}；中文类别名顺着 character_voice 取，非台词字段排除。"""
@@ -133,7 +168,7 @@ def field_lines(row, cv_tbl, labels, nc=None, st=None):
     return ent
 
 
-def build(voice, words, alias, group2cat, cv_tbl, rows_by_painting, gallery_keys, nc):
+def build(voice, words, alias, group2cat, cv_tbl, rows_by_painting, gallery_keys, nc, we_map=None, intimacy=1100):
     """→ (m: 皮肤→行id, w: 行id→{运行时名: 正文}, L: 运行时名→中文类别名, 统计, 钥匙改派清单)"""
     m, w, labels = {}, {}, {}
     audit = []
@@ -181,9 +216,10 @@ def build(voice, words, alias, group2cat, cv_tbl, rows_by_painting, gallery_keys
                 labels.setdefault(l['cat'], l['label'])
         ent = w.setdefault(sid, {})
         for n in names:
-            t = text_for(row, n, alias, nc, st) if row else ''
+            _we = (we_map or {}).get(sid) or {}
+            t = text_for(row, n, alias, nc, st, _we, intimacy) if row else ''
             if not t and brow and n not in own_tier:
-                t = text_for(brow, n, alias, nc, st)
+                t = text_for(brow, n, alias, nc, st, (we_map or {}).get(str(base)) or {}, intimacy)
                 if t:
                     st['船级类别·取自本体行'] += 1
             if not t:
@@ -279,6 +315,9 @@ def main():
     ap.add_argument('--words', default=DEF_WORDS)
     ap.add_argument('--out', default=DEF_OUT)
     ap.add_argument('--report', action='store_true', help='只统计不写盘')
+    ap.add_argument('--intimacy', type=int, default=1100,
+                    help='好感度等级（真源 GetMainSceneWordCnt；默认 1100=满，'
+                         '会包含 3914 条追加台词；0=只出基础）')
     ap.add_argument('--audit', default='', help='把钥匙改派清单写到这个路径（对照表用）')
     a = ap.parse_args()
     voice = json.load(open(a.voice, encoding='utf-8'))
@@ -286,10 +325,19 @@ def main():
     alias, group2cat = load_alias()
     cv_tbl = json.load(open(DEF_ALIAS, encoding='utf-8'))
     nc = json.load(open(DEF_NAMECODE, encoding='utf-8'))
+    # ★ S1088：好感度追加台词表（真源 pg.ship_skin_words_extra）
+    try:
+        we_map = json.load(open(DEF_WORDS_EXTRA, encoding='utf-8'))
+        print('好感度追加台词：%d 个皮肤行（阈值分布见 docs）' % len(we_map))
+    except Exception as _e:
+        we_map = {}
+        print('⚠️ 未找到 %s（%s）⇒ 只出基础台词' % (DEF_WORDS_EXTRA, _e))
     import extract_cv_voice as E          # 皮肤表→包号/序号 这条 join 只允许有一份实现
     rows = E.load_skin_rows()
     keys = E.gallery_keys()
-    m, w, labels, st, audit = build(voice, words, alias, group2cat, cv_tbl, rows, keys, nc)
+    m, w, labels, st, audit = build(voice, words, alias, group2cat, cv_tbl,
+                                     rows, keys, nc, we_map,
+                                     int(getattr(a, 'intimacy', 1100)))
     left = sum(1 for ent in w.values() for t in ent.values() if '{namecode' in t)
     if st['占位符未展开'] or left:
         raise SystemExit('台词里还有 %d 处 {namecode} 没展开（%d 行受影响）——'
