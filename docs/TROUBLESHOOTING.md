@@ -18563,3 +18563,66 @@ trace 里每次点击是「3 次 read + 1 次 advance」，职责清晰
 而 idle 下 TouchIdle1 顶点在 y=151~176（画布外）⇒ 点不到
 ⇒ 这不是轮转失效，是"可点性依赖待机变体"（已记录 S1118）
 ```
+
+
+---
+
+## 🔍 S1127｜idle9 下 TouchDrag15/16 点不到 — 诊断完成，需要用户裁定
+
+### 用户报告
+```
+「删掉装扮热区后，出现了一个问题：ougen_8 的 idle9 动作中判定区 touchdrag15/16 点击无效」
+```
+
+### 实测数据（DoD：读载荷）
+```
+=== idle（对照，能点）===
+  TD15: vis=true  op=1  box=[-3.8,0.5,-1.6,2.8]   可点网格 12 个  ✅
+  TD16: vis=true  op=1  box=[-411,-1.1,-410.7,-0.6]（画布外）0 个
+
+=== idle9（用户报的问题态）===
+  TD15: vis=false op=0  box=[2.21,-1.51,4.64,0.87] ← **几何完全在画布内**，4 顶点有效
+  TD16: vis=false op=0  box=[-424.3,...]（画布外）
+  ⇒ 两者可点网格均 0
+```
+
+### 用户的因果判断**部分正确**
+```
+✅「删掉装扮热区后出现」——方向对：
+   · 判定区路径（hitAll + visOf）从 **2026-11-04** 起就有 vis 门控（提交 0411ce3，非今日改动）
+     ⇒ idle9 下 TD15 vis=false 时，判定区路径**一直点不到**
+   · 但此前 **costumeHitV 的 pass2「幽灵区」**（不可见部件也参与命中）在兜底
+     ⇒ 用户点 TD15 实际走的是装扮热区 → 能切 Stock1
+   · S1105 删除 pass2 + S1106 禁用装扮热区点击 ⇒ **兜底没了** ⇒ 用户感知"变坏了"
+```
+
+### 今日改动是否碰过判定区路径 —— **没有**
+```
+git log -S 'if(!visOf(ha.idx)) continue;' ⇒ 唯一来源 0411ce3（2026-11-04）
+S1105 diff：+21/−2，只改 costumeHitV
+S1106 diff：+18，只改 costumeHitV 入口
+⇒ 判定区行为今天零变化，问题是「兜底被撤」暴露出来的
+```
+
+### 核心歧义（需要用户裁定）
+```
+真源证据（§218-§222，反汇编）：
+  Raycast: if(!renderer.enabled) continue;
+  enabled 由 OnDrawableVisiblityDidChange 写入，**只在 HasVisibilityDidChangeFlag（变化帧）触发**
+  ⇒ 静止态 `getDrawableDynamicFlagIsVisible()==false` **不等于** `enabled==false`
+     （若该 drawable 的可见性从未变化过，enabled 保持初始值 true）
+
+两种可能：
+  A) 游戏里 idle9 下 TD15 其实**能点**（enabled 保持 true，vis=false 只是"不渲染"）
+     ⇒ 我们的 visOf 门控过严，应放宽（例如：几何有效即参与，vis 只影响排序）
+  B) 游戏里 idle9 下 TD15 **确实点不到**（美术有意隐藏该标记件）
+     ⇒ 我们行为正确，用户的旧体验来自幽灵区兜底（本就偏离真源）
+```
+
+### 已确认的硬事实
+```
+· TD15 在 idle9 下几何有效且完全在画布内（box 2.21~4.64, -1.51~0.87）
+· vis=false + op=0（美术数据如此）
+· 判定区路径 2026-11-04 起即如此，与今日改动无关
+· 此前能点靠的是 costumeHitV 的 pass2 幽灵区（S1105 已删）
+```
