@@ -19554,3 +19554,66 @@ S1152 说"95 个标记件在画布外、轨迹不经过画布"——
    ⇒ 参数实测 0→1 生效。用户感知不到是因为"看不见参数变化"。
 ③ 两者都**不是页面 bug**。
 ```
+
+
+---
+
+## 🔴 S1154｜用户纠正了我两条判断，其中一条是**真缺口**
+
+### 用户反馈（权威）
+```
+① 「idle 中点击判定区 touchdrag20/21 是会**随机播某几个动作**的」
+② 「idle1 下点 TD23、TD24 的效果不对，正确效果是**切换电视里的内容**」
+```
+
+### 我的两条判断都被纠正
+
+**① TD20/TD21 —— 我说「上游死配置」是错的**
+```
+我上轮的错误：只看了 {action, type:1, num:1, param:null} 就下结论
+实际完整配置还有：
+  kind=global  relation:{xy:{x:"touch_drag44", y:"touch_drag45"}}  offset_x:50 offset_y:25
+  kind=action  type:1  at:{action:"touch_drag20", num:1, time:**0.3**, type:1}
+  → `time` 不是缺省 0，是 **0.3 秒**！（我上轮说"缺省"是错的）
+  → 且带 relation.xy / offset_x / offset_y ⇒ 这是**拖动关系型**
+
+真源 :1006-1021（DRAG_TIME_ACTION=1）：
+  if _active then
+      if num and |parameterValue - num| < |num|*0.25 then
+          triggerActionTime += deltaTime
+          if time < triggerActionTime and not playing then → 播
+真源 :1077-1096（DRAG_RELATION_XY=4）：拖动 X/Y 达到目标并持续 time 秒 → 播
+真源 :699（offsetDragX）：
+  offsetDragX = offsetDragTargetX + (mouse.x - mouseInputDown.x) / offsetX
+```
+
+**页面侧现状（诚实标注在 :8917-8939）**
+```
+「type=4 DRAG_RELATION_XY **未接**」
+理由写的是：offsetDragX/Y 只在「按住并移动」时存在，画廊是点击 ⇒ 位移恒 0
+⇒ 判定永远不成立，接上也只会「未到位」
+⇒ 整段移除，记入已知缺口（8 条，需要「按住拖动」交互才能复现）
+```
+**但用户实测：游戏里点击就会随机播动作** ⇒ 说明游戏里有另一条路径（可能是
+`revert_action_index` / `drag_direct` / 或点击时把 `offsetDrag` 当作已到位）。
+⇒ **这是一个真实缺口，我之前的"死配置"结论必须撤回。**
+
+**② TD23/TD24 —— 我说「circle 开关生效」是不完整的**
+```
+我上轮只测了参数 0→1，就说"生效"
+用户判据：正确效果是**切换电视里的内容**
+⇒ 参数变了但**画面没换** ⇒ 参数没接到可见部件，或缺一步刷新
+⇒ 这不是"生效"，是**接了参数但没产生应有视觉结果**
+实测补充：拖动 70px 无任何参数变化（circle 拖动未实现？只有点击能切）
+```
+
+### 待查（下一轮）
+```
+① TD20/TD21：游戏里"点击随机播动作"的真实机制
+   · 是否有 revert_action_index=1 让点击也算"到位"
+   · 或 drag_direct=1 改变了判定方向
+   · 必须先查清楚，不能再猜
+② TD23/TD24：touch_drag23/24 参数驱动哪些 drawable？画面为何不变？
+   · 用 PARAM_DRAWABLES 查影响集
+   · 逐个设 0/1 看哪些 drawable 变化
+```
