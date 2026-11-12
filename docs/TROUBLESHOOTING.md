@@ -18476,3 +18476,46 @@ elseif slot0.firstStop then ...
 ⇒ 那 17 条"FAIL"是规格表假设了错误的期望值，不是产品缺陷
 ⇒ 正确做法：把规格生成器改成「同区多行 ⇒ 期望 = 第一条」，并把已判 FAIL 改判
 ```
+
+
+---
+
+## 🔴 S1118｜目视取证推翻 S1117 结论：**不是"只播第一条"，是按状态选行**
+
+### 用户要求：先让我目视只播出的第一条
+### 实测结果：**播的不是第一条**
+```
+场景：shengluyisi_5，先播 idle2（此时 TouchIdle1 进入画布，可点位置 [485,62]）
+点击 TouchIdle1 ⇒ 实测 group = **touch_idle9**（不是第一条 touch_idle3）
+  动作队列 queueLen=0（motionManager._motions 空），playing=true
+  底部 pill：部位 TouchIdle1 → touch_idle9
+  截图：.diag/touchidle1_idle2_0.png（画面是 idle2 对应的泳池俯视镜头）
+```
+
+### 这直接推翻 S1117 的"isPlaying 只播第一条"
+```
+S1117 我的推理：
+  6 个实例都 startDrag → 第 1 个播 touch_idle3 ⇒ isPlaying=true ⇒ 其余被拒
+实测：
+  播的是 touch_idle9（第 3 条）
+⇒ "实例遍历顺序 + isPlaying" 不是决定因素
+⇒ 真正的选择条件在别处（与 6 行各自的 param / 当前待机号 / 参数状态有关）
+```
+
+### 已确认的新事实
+```
+① TouchIdle1 的可点性**依赖当前待机变体**：
+     idle/idle1/idle3/idle5/idle7/idle9/idle11：顶点 box y=151~176（画布外，不可点）
+     idle2/idle4/idle6/idle8/idle10/idle12：box 在 -15~18（画布内，可点）
+② 在 idle2 下点击 ⇒ 播 touch_idle9
+③ 说明 6 行之间存在**选择逻辑**，且与当前状态相关
+```
+
+### 下一步（明确）
+```
+对比不同待机变体下点击 TouchIdle1 分别播哪一条：
+  idle2 / idle4 / idle6 / idle8 / idle10 / idle12 各点一次，记录播出的 action
+⇒ 若每个变体固定对应一条 ⇒ 选择依据 = 待机号（可能是 idle_on 之类未导出的字段）
+⇒ 若随机或恒定 ⇒ 另找条件
+⚠️ 不要再从代码猜，直接测出映射表
+```
