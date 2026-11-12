@@ -16918,3 +16918,55 @@ gate.ok = false ⇒ 不输出通过率（正确行为）
 · 心跳线程与主线程争锁是否会在长时间运行后进入坏状态
 · Chrome 是否有 renderer 进程被 OOM killer 杀掉（但无 dump 与之矛盾）
 ```
+
+
+---
+
+## 🔍 S1080｜全量崩溃根因收敛：**物理内存 15.7 GB 是硬约束**
+
+### 关键新证据（系统层面）
+```
+本机物理内存：**15.7 GB**（Commit 上限 42.7 GB）
+run4 断线时刻 ≈ 01:56:36（= ran_at 01:57:12 − 1165.4s × (257−249)/257）
+系统事件日志 01:56:**27**（断线前 9 秒），PID 23740:
+  "[23740:35468:1112/015627.588:INFO:chrome\browser\extensions\
+   extension_garbage_collector.cc:212] Garbage collection for extensions on file thread is complete."
+⇒ 不是崩溃日志（只是 GC 正常信息），但**同一 PID 证明进程当时还活着**
+⇒ 断线发生在 GC 之后 9 秒内
+```
+
+### 审核第二轮的更正（我接受，我之前把两类故障混为一谈）
+```
+run1/run2：日志里 **0 条 ERROR、0 条 WinError 10054**，也没有收尾行
+  ⇒ Python 进程被外部强杀（.err 0 字节 = 无 traceback；run2 ckpt done=20）
+run3/run4：有收尾行、有大量 WinError 10054
+  ⇒ Chrome/CDP 断，Python 活着
+⇒ **这是两类完全不同的故障**，我上一轮写"4 次都同一错误"是错的
+```
+
+### 审核指出的代码缺陷（确凿，但**不是本次的触发原因**）
+```
+chrome_tree.py:731-756 `_purge_all_diag_soft()`：
+  mine = set(_JOBS.keys())        # 只有主进程 pid（写入点仅 :476/:786，都是 proc.pid）
+  keep = {p for p in pids if p in mine}
+  kill_pids = [p for p in pids if p not in keep]   # ← 本实例自己的 renderer/gpu/utility！
+  Stop-Process -Id $_ -Force
+⇒ 会把本实例自己的 renderer 全杀光，主进程活着 ⇒ 正是 WinError 10054 的形态
+
+⚠️ **但时序对不上**（我实测反驳）：
+  · `_purge_all_diag_soft` 只在 `enforce_quota()` 的 else 分支（:723-726）调用
+  · `enforce_quota` 只在 `launch()` 里调用（:769）
+  · `Page.__init__:97` 调 `chrome_tree.launch` **一次**
+  · `eval_behavior_spec.py` 只在 :1212 `open_page` **一次**（全脚本 launch/open_page 各 1 次）
+  · run4 日志第 4 行就是 `[chrome_tree] .diag 配额回收：删 16 个旧临时目录，释放 0.00 GB`
+    ⇒ 配额/软清发生在**启动瞬间**，而断线在 **1129 秒后**（第 249 条）
+⇒ **这个缺陷是真的（潜伏），但不是 run3/run4 断线的直接原因**
+```
+
+### 真正的约束：内存
+```
+物理内存 15.7 GB；Chrome 单 profile 磁盘 3.10 GB；运行期 JS heap 355-786 MB
+单模型测试：anninvwang_2 (texture 16.25 MB) GPU 与 CPU 各 10 次播放均 0 失败
+切模型测试：Page.navigate 整页重载 3 轮 × 10 模型，heap 305→786→212→632 MB（无单调增长）
+⇒ 页面侧无泄漏，但**整页重载 + 逐条 fetch motion 在 15.7 GB 机器上长跑会累积系统级压力**
+```
