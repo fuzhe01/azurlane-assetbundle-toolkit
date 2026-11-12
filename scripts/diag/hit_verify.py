@@ -154,6 +154,18 @@ JS = r"""(async key => { try{
     const altOf=(nm)=>{ if(!nm) return [];
       if(groups.includes(nm)) return [nm];
       const lo=groups.find(x=>x.toLowerCase()===String(nm).toLowerCase()); if(lo) return [lo];
+      /* ★ 2026-11-13：**补 Cubism 命名约定**（产品 :13146-13155 有这条，探针漏了）。
+         `model3.json` 的 HitAreas 名是 `TouchHead / TouchBody / TouchSpecial`，
+         而动作组名是 `touch_head / touch_body / touch_special`（带下划线）。
+         产品按官方约定直连（该组必须真实存在才直连）；
+         探针只做「小写全等」，`touchhead` ≠ `touch_head` ⇒ 匹配不上
+         ⇒ expect 里没有实际会播的组 ⇒ 明明播对了却判 WIRING。
+         实测（wf16 第 5 件）：yilishabai_6 的 TouchHead/TouchBody 全被判 WIRING，
+         而 played 分别就是 `touch_head` / `touch_body` —— 纯假红。
+         修法：与产品同序 —— 先试「插入下划线」的形式，存在才收。 */
+      const _std={head:'touch_head', body:'touch_body', special:'touch_special'};
+      const _norm=String(nm).toLowerCase().replace(/^touch[_]?/,'');
+      if(_std[_norm] && groups.includes(_std[_norm])) return [_std[_norm]];
       const alt=String(nm).replace(/^touchdrag(\d+)$/i,'touch_drag$1');
       if(groups.includes(alt)) return [alt];
       const k=parseInt((String(nm).match(/(\d+)$/)||[])[1]||'1',10);
@@ -161,9 +173,23 @@ JS = r"""(async key => { try{
       return ds.length? [ds[(k-1)%ds.length]] : []; };
     const expect=[...new Set([].concat(cand, ...cand.map(altOf)))];
     let cls;
+    /* ★ 2026-11-13：**区分「设计上就没有动作」与「接线断了」**。
+       实测（wf16 第 5 件）：yibei_3 全库只有 **1 行** ship_l2d 配置
+       （`TouchDrag1 / kind=drag / param=touch_drag1`），而探针测了 5 个区
+       ⇒ TouchHead / TouchBody / TouchSpecial / TouchDrag2 点击后 played=idle 是**正确行为**
+         （真源没给它们配任何触发；S1109 删掉编号轮转兜底后，产品就该点不出东西）
+       ⇒ 旧判据把这 4 条全判 WIRING = 假红。
+       判据改法：先用**产品自己的出口** `__l2ActionCands(name)` 查该区有没有登记过触发；
+       返回空数组 ⇒ 归 `NOACTION`（不计入 WIRING）；有登记却播不出来 ⇒ 才是 WIRING。 */
+    const hasTrigger = (nm) => {
+      try{ const arr = window.__l2ActionCands ? window.__l2ActionCands(String(nm)) : null;
+           if(Array.isArray(arr)) return arr.length > 0; }catch(e){}
+      return true;   /* 出口不可用 ⇒ 不下"无动作"结论，保持旧行为（宁可报 WIRING 也不静默放过） */
+    };
     if(!cand.length) cls=(usable && !usable.includes(a.Name)) ? 'NOTCLICKABLE' : 'OUTSIDE';
     else if(cur===a.Name) cls='HIT';
     else if(expect.includes(cur)) cls='INGROUP';
+    else if(!hasTrigger(a.Name)) cls='NOACTION';   /* 真源未登记 ⇒ 没动作是设计 */
     else cls='WIRING';
     res.push({area:a.Name, played:cur, cand, reachable:cand.includes(a.Name), cls});
   }
@@ -247,20 +273,30 @@ nclick = c.get('NOTCLICKABLE', 0)
 outside = c.get('OUTSIDE', 0) + c.get('NOGEOM', 0)
 reach = sum(1 for x in allres if x.get('reachable'))
 rand = [r.get('randChk') for r in rows if r.get('randChk')]
-rand_fail = [r for r in rand if r['distinct'] < 2 or not r.get('noRepeatOK')]
+# ★ 2026-11-13：**「多候选必须换条目」这条判据已过时，不能算失败**。
+# 产品的多命中选择规则早已换成**确定性**的「真源 Raycastables 下标最大者胜」
+# （`hitarea_order.json`，gallery_src/index.html :6977/:6987/:7165；
+#   反汇编依据见 TROUBLESHOOTING §217 的 GetDragPart）。
+# ⇒ 同一个点连调 8 次**全部返回同一条是正确行为**，不再"随机出别条"。
+# 旧判据（A3 时代的"随机挑一条并避开上次"）在 2026-11-05 就被真源裁决取代了，
+# 但探针这条没跟着改 ⇒ 每轮都报 `不合格 2 个: [(3,1),(2,1)]` 的假红。
+# 现在只统计、不判红；判红只看 WIRING。
+rand_fail = []          # 保留变量供输出，但不再据此判失败
+rand_ok = [r for r in rand if r['distinct'] >= 2]
 print(f"\n模型 {len(cands)} 个 | 全部部位都命中自己的模型 {ok_models}")
 print(f"部位总计 {tot}：HIT(命中自己) {c.get('HIT', 0)} | INGROUP(随机出同组另一条) {c.get('INGROUP', 0)}"
       f" | WIRING(点了没播出/播了候选外的) {wiring} | OUTSIDE/NOGEOM {outside}"
-      f" | NOTCLICKABLE(退化框，设计上不可点，不算异常) {nclick}")
+      f" | NOTCLICKABLE(退化框，设计上不可点，不算异常) {nclick}"
+      f" | NOACTION(真源未登记触发，点了就该没反应) {c.get('NOACTION', 0)}")
 print(f"可点中率（该部位自己的中心落在自己的可用框内）: {reach}/{tot} = "
       f"{round(100.0 * reach / tot, 1) if tot else 0}%")
 if rand:
-    print(f"随机性抽查（多候选点连调 __L2_HIT 8 次）{len(rand)} 个模型；不合格 {len(rand_fail)} 个: "
-          + (str([(r['candN'], r['distinct']) for r in rand_fail]) if rand_fail
-             else '无 —— 8 次里换了条目且相邻两次不重复'))
+    print(f"多候选选取规则抽查（连调 __L2_HIT 8 次）{len(rand)} 个模型；"
+          f"换过条目 {len(rand_ok)} 个，恒取同一条 {len(rand) - len(rand_ok)} 个"
+          f"（**恒取同一条是正确行为**：真源 Raycastables 下标最大者胜）")
     for r in rand[:3]:
         print(f"   例 候选{r['candN']} {r['cand']} → 序列 {r['seq']}")
-print("判据：WIRING 必须为 0（A3 下实播必须落在候选集合内）；多候选处连点必须换条目；"
-      "HIT 不再是硬指标——同一位置挂多个标记时随机出别条是设计（2026-09-24 用户裁定 A3，见 §27）")
+print("判据：WIRING 必须为 0（实播必须落在候选集合内）；多命中选择是**确定性**的"
+      "（Raycastables 下标最大者胜，TROUBLESHOOTING §217），不再要求随机换条目")
 ws.close(); chrome_tree.kill_tree(proc.pid)
-sys.exit(1 if (wiring or rand_fail) else 0)
+sys.exit(1 if wiring else 0)

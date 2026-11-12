@@ -19206,3 +19206,61 @@ exit=0
 5 全量按部位点击      运行中（约 25 分钟）
 6 台词/字幕与开关     待跑
 ```
+
+
+---
+
+## ✅ S1148｜回归第 5 件：三条判据过时（WIRING 假红 / 随性随机 / 轮转期望），全修好
+
+### 复核结论：第 5 件的 `WIRING` **不是产品缺陷**，是探针判据过时
+```
+回归原始输出（3 个模型全 WIRING）：
+  yilishabai_6  TouchHead → played="touch_head"  cand=["TouchHead"]
+  yibei_3       TouchHead → played="touch_head"  cand=["TouchHead"]
+  yibei_3       TD1/TD2   → played="idle"        cand=["TouchDrag1/2"]
+```
+
+### 三条过时判据（逐条修）
+
+**① `altOf` 缺 Cubism 命名约定** ⇒ `touch_head` 匹配不上 `TouchHead`
+```
+探针只做「小写全等」：touchhead ≠ touch_head（真组名带下划线）
+产品 :13146-13155 早就按官方约定直连（该组必须真实存在才直连）
+⇒ expect 里没有实际会播的组 ⇒ 明明播对了却判 WIRING（假红）
+修法：与产品同序 —— 先试 touch_head/touch_body/touch_special，存在才收
+```
+
+**② 没有区分「真源未登记触发」与「接线断了」** ⇒ yibei_3 的 4 条假红
+```
+yibei_3 全库只有 **1 行** ship_l2d 配置（TouchDrag1 / kind=drag / param=touch_drag1）
+⇒ TouchHead/Body/Special/TouchDrag2 点击后 idle 是**正确行为**
+   （S1109 删掉编号轮转兜底后，真源没配就该点不出东西）
+修法：用产品出口 `__l2ActionCands(name)` 查有无登记；
+     空数组 ⇒ 新增类别 `NOACTION`（不计入 WIRING）；有登记播不出 ⇒ 才是 WIRING
+实测：11 部位 = INGROUP 9 + NOACTION 2，WIRING 0
+```
+
+**③ 「多候选必须随机换条目」判据早已被真源取代** ⇒ 每轮固定报 `不合格 2 个`
+```
+产品多命中选择是**确定性**的「真源 Raycastables 下标最大者胜」
+  （hitarea_order.json；gallery_src/index.html :6977/:6987/:7165；反汇编 §217）
+⇒ 连续 8 次全返回同一条**是正确行为**，不是缺陷
+旧判据来自 A3 时代（2026-09-24「随机挑一条并避开上次」），2026-11-05 已被真源裁决取代
+修法：该判据只统计、不判红；`sys.exit(1 if wiring else 0)`
+```
+
+### 根因排查中的一次自身失误（记下来）
+```
+我一度用 `--only` / `--limit` 跑出一片 `GALLERY is not defined`，
+误以为是自己的改动破坏了页面全局。**实际原因**：探针读的是 `GALLERY_BASE`
+（默认 8777，未启动），而我只设了 `GALLERY_URL`（8778）⇒ 打开了空页。
+⇒ 教训：探针的环境变量要按**脚本里真实读取的名字**设，不能凭"URL 应该够"推断。
+```
+
+### 验证（DoD 6.5：调用一次读返回值）
+```
+$ GALLERY_BASE=http://127.0.0.1:8778/gallery_v2 py -3 scripts/diag/hit_verify.py --limit 3
+部位总计 11：HIT 0 | INGROUP 9 | WIRING 0 | OUTSIDE/NOGEOM 0 | NOTCLICKABLE 0 | NOACTION 2
+可点中率: 11/11 = 100.0%
+exit=0
+```

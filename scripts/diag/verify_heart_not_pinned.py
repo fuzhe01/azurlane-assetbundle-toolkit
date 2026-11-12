@@ -521,6 +521,14 @@ def main():
     # ```
     REACH_TOL = 0.05
     WINDOW = 3
+    # ★ 2026-11-13：轮询间隔 0.7s → 0.25s。
+    # 实测（wf16 第 15 步）：6 秒窗口里 sleep(0.7) 只采到 **7 次**
+    # （每轮还要一次 CDP 往返），而判据要**连续 3 次** |v|<=0.05。
+    # 轨迹末尾已经是 `idle v=0, idle v=0` —— 只差第 3 条就判绿，
+    # 却因窗口到期收工 ⇒ 实测=None 假红（产品其实已经归零）。
+    # 0.25s 下 6 秒可采 ~20 次，足够满足"连续 3 次"，同时**不动 6 秒窗口**
+    # （窗口本身是真源 Duration 4.0 × 1.5 推出来的，不许为了过而放宽）。
+    POLL_S = 0.25
     _trace = []
     _reads = 0
     _final = None
@@ -575,7 +583,7 @@ def main():
         _v = _s.get('v')
         _trace.append({'g': _s.get('cur'), 'v': _v})
         if _v is None:
-            time.sleep(0.7)
+            time.sleep(POLL_S)
             continue
         if abs(_v) <= REACH_TOL:
             _steady += 1
@@ -584,7 +592,7 @@ def main():
                 break
         else:
             _steady = 0
-        time.sleep(0.7)
+        time.sleep(POLL_S)
     # 负向自检：必须真的读到过值（否则轮询静默空转）
     if _reads == 0 or not any(x.get('v') is not None for x in _trace):
         print('     ❌ 负向自检失败：一次有效读数都没有 ⇒ 判据作废')

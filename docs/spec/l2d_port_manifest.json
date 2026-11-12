@@ -207,7 +207,7 @@
    },
    "startDrag": {
     "status": "port",
-    "why": "等价实现：本页 `onDown`（内联实现：onDown 里建 dragDown 并置 active（真源同名机制））"
+    "why": "JS 已有同名实现"
    },
    "stepParameter": {
     "status": "port",
@@ -219,7 +219,7 @@
    },
    "triggerAction": {
     "status": "port",
-    "why": "等价实现：本页 `_coolMark`（触发标记（nextTriggerTime））"
+    "why": "JS 已有同名实现"
    },
    "updateActiveState": {
     "status": "port",
