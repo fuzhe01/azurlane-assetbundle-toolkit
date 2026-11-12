@@ -19056,3 +19056,66 @@ SHA256 183d696f… 与元数据 code_gen_modules 结构一致
 方法：rea decompile --provider kuna
 状态：Kuna 首次整程序导出中（116 MB 二进制，已等 120s 无输出）
 ```
+
+
+---
+
+## ✅ S1145｜**反编译完成，铁证**：游戏把可见性同步整条链裁掉了 ⇒ `enabled` 恒 true ⇒ 判定区恒可点
+
+### 反编译材料
+```
+二进制：files/il2cpp/libil2cpp.so  ELF x86_64 121,950,296 B
+        sha256 183d696fcb78246f7bb1dc8d982a85038023dfb61c0a5bbd52c814ae905065b5
+元数据：files/il2cpp/Metadata/global-metadata.dat  v31  sha256 eb67672c…
+工具  ：kuna 1.992 `disassemble`（不写临时文件，绕开 Windows 权限问题）
+```
+
+### 地址（来自 IL2CPP 元数据 method_addresses，可复现）
+```
+CubismRenderController.OnDynamicDrawableData   方法索引 128680 → 0x59d769f
+CubismRenderer.UpdateVisibility                方法索引 128738 → 0x59d7f3d  ✅ 与 §219 记的一致
+CubismRenderer.OnDrawableVisiblityDidChange    方法索引 128747 → 0x59d8003  ✅ 与 §219 记的一致
+CubismRenderer.OnDrawableRenderOrderDidChange  方法索引 128745 → 0x59d804f
+CubismRenderer.OnDrawableOpacityDidChange      方法索引 128744 → 0x59d807f
+CubismRenderer.OnDrawableVertexPositionsDidChange 方法索引 128746 → 0x59d808c
+CubismRenderer.SwapMeshes                      方法索引 128737 → 0x59d80ea
+```
+
+### 🔴 决定性证据：`OnDynamicDrawableData` 的完整调用清单（400 条指令逐个解析）
+```
+✅ 0x59d7768 → 0x59d7f3d  UpdateVisibility                      ← 被调用
+✅ 0x59d77a4 → 0x59d81c5  ApplySorting
+✅ 0x59d7997 → 0x59d8330  ApplyVertexColors
+✅ 0x59d79f7 → 0x59d808c  OnDrawableVertexPositionsDidChange
+✅ 0x59d7a1c → 0x59d80ea  SwapMeshes
+❌ 0x59d8003  OnDrawableVisiblityDidChange     **一次都没有出现**
+❌ 0x59d804f  OnDrawableRenderOrderDidChange   **一次都没有出现**
+❌ 0x59d807f  OnDrawableOpacityDidChange       **一次都没有出现**
+```
+
+### 推论链（全部有据）
+```
+① 官方 SDK 的 OnDynamicDrawableData 会调 OnDrawableVisiblityDidChange（已读源码确认）
+② **游戏的实现把它删了**（反汇编确认：0x59d8003 不在任何 CALL 里）
+③ ⇒ DidBecomeInvisible / DidBecomeVisible 永不置位
+④ ⇒ UpdateVisibility() 里 `if(DidBecomeVisible)...else if(DidBecomeInvisible)...` 两个分支都不进
+⑤ ⇒ **MeshRenderer.enabled 保持 AddComponent 时的默认 true，永不改变**
+⑥ ⇒ CubismRaycaster.Raycast 的 `if(!enabled) continue` **永不触发**
+⑦ ⇒ **判定区恒可点** —— 与用户实测完全一致 ✅
+```
+
+### 为什么我们的页面会出问题
+```
+web 侧 `getDrawableDynamicFlagIsVisible` 读的是 core 的 dynamicFlags bit0
+⇒ 那是**渲染可见性**，会随动作变化（实测 idle→idle9 变了一次）
+⇒ 我们误以为它能代表 Unity 的 `enabled`，于是拿它做门控
+⇒ 但游戏根本不用这个量做可点判据
+```
+
+### 结论：**S1128 的做法才是对的，现在有了铁证**
+```
+正确实现 = **完全不判 vis**（对齐"游戏 enabled 恒 true"）
+依据 = 反编译证据链 ①-⑦，每一环都有地址或源码
+⇒ S1139 的"锁存语义"是**错的**（它模拟了一条游戏根本没用上的链）
+⇒ 应回滚到 S1128 状态
+```
