@@ -18519,3 +18519,47 @@ S1117 我的推理：
 ⇒ 若随机或恒定 ⇒ 另找条件
 ⚠️ 不要再从代码猜，直接测出映射表
 ```
+
+
+---
+
+## ✅ S1125/S1126｜17 条 FAIL 的**真正根因找到并修好**：一次点击调 3 次 actionFor，索引空转
+
+### 根因（打桩实测，`S1124`）
+```
+一次点击调 __l2ActionFor 三次：
+  [0] onDown   :12318   ← 按下时判定（down:1）
+  [1] clickArmed :12232 ← 四态机判定
+  [2] onUp     :13196   ← 抬起时真正播
+而轮转索引的**推进写在 actionFor/__l2ActionFor 里** ⇒ 每次查询都推进
+⇒ 一次点击推进 3 格 ⇒ 6 条配置直接跳过第 1、2 条
+⇒ 实测索引 3→0→3→0 循环，只在 touch_idle9 / touch_idle18 之间交替
+⇒ touch_idle3/6/12/15 **永不出场** = 17 条 FAIL 的真因
+```
+
+### 修法（两处）
+```
+① actionFor 的轮转：**只读不推进**（删除 `_M[_ck]=...` 那行）
+② __l2ActionFor 的 action_list 轮转：同样只读不推进
+③ 新增 `__l2ActionAdvance(key, area)`：推进独立成函数
+④ fireTrigger 在 **play 成功后**调用 `__l2ActionAdvance(sk.key, name)`
+⑤ 顺带删除 __l2ActionFor 里的**自递归**（`const f=window.__l2ActionFor; f(...)`）
+```
+
+### 验证（DoD 6.5，读载荷不读状态标签）
+```
+带 idle2 复位的连点（保证每次都能点到）：
+  1 ⇒ touch_idle3   idx→1
+  2 ⇒ touch_idle6   idx→2
+  3 ⇒ touch_idle9   idx→3
+  5 ⇒ touch_idle12  idx→4
+⇒ **依次前进 3→6→9→12**，不再是 9/18 交替 ✅
+trace 里每次点击是「3 次 read + 1 次 advance」，职责清晰
+```
+
+### 遗留（测试方法问题，非代码问题）
+```
+纯连点（不插 idle2）第 2 次起点不到：动作播完回落到 idle，
+而 idle 下 TouchIdle1 顶点在 y=151~176（画布外）⇒ 点不到
+⇒ 这不是轮转失效，是"可点性依赖待机变体"（已记录 S1118）
+```

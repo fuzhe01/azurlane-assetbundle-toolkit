@@ -1769,7 +1769,7 @@ function actionFor(key, areaName){
        **正确做法：先遍历所有条件条目，命中就返回；没有命中的条件条目之后，
        才考虑「无条件条目」作为兜底。** 两个 pass。 */
   }
-  /* ★ S1100（真源 live2ddrag.lua:101/461-466）：多条非条件条目 = actionList 轮转
+  /* ★ S1100/S1125（真源 live2ddrag.lua:101/461-466）：多条非条件条目 = actionList 轮转
      ## 真源
      ```
      :101  actionListIndex = 1
@@ -1778,9 +1778,23 @@ function actionFor(key, areaName){
      ```
      ## 页面旧行为（缺陷）
      pass2 对非条件条目**恒取第一条** ⇒ TouchIdle1 的 6 行（touch_idle3/6/9/12/15/18）
-     永远只播 touch_idle3 ⇒ 17 条 FAIL 的同源根因。
-     ## 本实现
-     非条件条目 >1 时按 window.__l2ActionListIdx[key|area] 轮转（0-based，到头回 0） */
+     永远只播 touch_idle3。
+     ## 🔴 S1125（2026-11-12）**关键修正：查询不推进，只在播完推进**
+     ### 实测事故
+     ```
+     一次点击调了 3 次 __l2ActionFor：
+       [0] onDown :12318      按下时判定
+       [1] clickArmed :12232  四态机判定
+       [2] onUp :13196        抬起时真正播
+     ⇒ 三家都在"查询"，而本函数每次都推进索引 ⇒ 一次点击推进 3 格
+     ⇒ 6 条配置推进 3 格 = 播第 3 条或第 6 条（touch_idle9 / touch_idle18）交替
+     ⇒ 实测索引 3→0→3→0 循环，touch_idle3/6/12/15 永不出场
+     ```
+     ### 修法
+     ```
+     本函数只**读** `_M[_ck]` 并返回该条，**不写回**；
+     推进交给 `__l2ActionAdvance(key, area)`，由 fireTrigger 在真正 play 成功后调用。
+     ``` */
   const _uncond=hit.filter(r=>r.type!==11 && r.type!==9 && r.type!==1);
   if(_uncond.length>1){
     try{
@@ -1789,9 +1803,8 @@ function actionFor(key, areaName){
       let _i=_M[_ck]|0;
       if(!(_i>=0 && _i<_uncond.length)) _i=0;
       const _rec=_uncond[_i];
-      _M[_ck]=(_i+1>=_uncond.length)?0:_i+1;
       try{ window.__l2ActionListTrace=(window.__l2ActionListTrace||[]).concat(
-             [[_ck,_i,_uncond.length,_rec&&_rec.action]]).slice(-20); }catch(e){}
+             [[_ck,_i,_uncond.length,_rec&&_rec.action,'read']]).slice(-20); }catch(e){}
       return _rec;
     }catch(e){}
   }
@@ -1801,6 +1814,39 @@ function actionFor(key, areaName){
     if(t!==11 && t!==9 && t!==1) return rec;
   }
   return null;   /* ★ 有条件条目但全不匹配，且无兜底 ⇒ 不该播（真源语义） */
+}
+/* ★ S1125（2026-11-12）：**轮转推进必须单独调用**，只在真正播放成功后执行。
+   ## 为什么不能放在 actionFor 里
+   ```
+   实测一次点击调 actionFor 三次（onDown / clickArmed / onUp）
+   ⇒ 每次推进 3 格 ⇒ 6 条配置直接跳过第 1、2 条，落到第 3 或第 6 条
+   ⇒ 实测索引 3→0→3→0，touch_idle3/6/12/15 永不出场
+   ```
+   ## 真源对应
+   ```
+   live2ddrag.lua:461-466  actionListIndex 的推进发生在 action_list 被**消费**之后
+   （即 triggerAction 真正执行那一次），不是每次读取配置时
+   ```
+   ## 用法
+   `fireTrigger` 在 play 成功后调用：`__l2ActionAdvance(sk.key, name)`
+   ⚠️ 只在「该区确实是多条非条件条目」时推进；否则空转无害（长度 1 时回 0）。 */
+function __l2ActionAdvance(key, areaName){
+  try{
+    const idx = ACTION_MAP && ACTION_MAP[key];
+    if(!idx || !areaName) return 0;
+    const hit = idx[String(areaName).toLowerCase()];
+    if(!Array.isArray(hit) || hit.length < 2) return 0;
+    const _uncond = hit.filter(r=>r.type!==11 && r.type!==9 && r.type!==1);
+    if(_uncond.length < 2) return 0;
+    const _ck = String(key)+'|'+String(areaName).toLowerCase();
+    const _M = (window.__l2ActionListIdx = window.__l2ActionListIdx || Object.create(null));
+    let _i = _M[_ck]|0;
+    if(!(_i >= 0 && _i < _uncond.length)) _i = 0;
+    _M[_ck] = (_i + 1 >= _uncond.length) ? 0 : (_i + 1);
+    try{ window.__l2ActionListTrace = (window.__l2ActionListTrace || []).concat(
+           [[_ck, _i, _uncond.length, _uncond[_i] && _uncond[_i].action, 'advance']]).slice(-20); }catch(e){}
+    return _uncond.length;
+  }catch(e){ return 0; }
 }
 /* ---------- 动画状态机真源（anim_state.json，2026-11-02）----------
    由 scripts/extract_anim_state.py 从 **AnimatorController** 解析出来，含：
@@ -8248,11 +8294,26 @@ async function renderLive2D(s, sk){
       };
       window.__l2ActionFor=(drawName)=>{
         try{
+          /* ★ S1123（2026-11-12）：**删除自递归** —— 这是 17 条 FAIL 的真正根因。
+             ## 原代码（错）
+             ```js
+             try{ const f=window.__l2ActionFor;                 // ← 拿到自己
+                  if(typeof f==='function'){ const r=f(...) } } // ← 调自己 ⇒ 无限递归
+             try{ return actionFor(sk.key, drawName); }        // ← 递归被 catch 吞掉后再走这里
+             ```
+             ## 后果（实测）
+             ```
+             每次调用 __l2ActionFor ⇒ 递归一次（推进 1 格轮转索引）
+                                   ⇒ 被 catch 吞掉
+                                   ⇒ 再走 actionFor 又推进 1 格
+             ⇒ **一次调用推进 2 格**
+             实测 6 次点击后 __l2ActionListIdx 走 3→0→3→0 循环（不是 1→2→3→4→5→0）
+             表现：TouchIdle1 只在 touch_idle9 / touch_idle18 之间交替，3/6/12/15 永不出场
+             ```
+             ## 修法
+             出口只调 `actionFor`（内部已处理 key），不再回看自己。
+             ⚠️ S702 那条「sk.key 取不到」的问题，由 `actionFor` 内部自己兜底，出口无需再绕。 */
           const r=(function(){
-        /* S702 `actionFor(sk.key,...)` 在某些作用域 sk.key 取不到 ⇒ 恒 null。
-           统一改为「出口优先（内部处理 key）+ 老口径回退」。 */
-        try{ const f=window.__l2ActionFor;
-             if(typeof f==='function'){ const r=f(String(drawName)); if(r&&r.action) return r; } }catch(e){}
         try{ return actionFor(sk.key, drawName); }catch(e){ return null; }
       })();
           if(!r) return null;          /* 🔴 2026-11-05 补导出 `focus`/`down`/`action_list` 等字段。
@@ -8285,9 +8346,11 @@ async function renderLive2D(s, sk){
               if(!(_i >= 0 && _i < _al.length)) _i = 0;
               const _rec = _al[_i];
               if(_rec && _rec.action) _alAct = _rec.action;
-              _M[_k] = (_i + 1 >= _al.length) ? 0 : (_i + 1);
+              /* ★ S1125：**只读不推进**。推进由 fireTrigger 播放成功后调 __l2ActionAdvance。
+                 原实现在这里写回 `_M[_k]`，而本出口一次点击会被调 3 次（onDown/clickArmed/onUp）
+                 ⇒ 索引每次点击跳 3 格 ⇒ 6 条配置只落到第 3/6 条，实测 3→0→3→0 循环。 */
               try{ window.__l2ActionListTrace = (window.__l2ActionListTrace || []).concat(
-                    [[_k, _i, _al.length, _alAct]]).slice(-24); }catch(e){}
+                    [[_k, _i, _al.length, _alAct, 'read_al']]).slice(-24); }catch(e){}
             }
           }catch(e){}
           return {action:_alAct, type:r.type, num:r.num,
@@ -8835,6 +8898,10 @@ async function renderLive2D(s, sk){
       // 其余（含 2 = 点击播动作）：有 action 就播
       if(am.action && play(am.action)){
         _coolMark(name, am.limit_time);          // 真源冷却（仅游戏模式生效）
+        /* ★ S1125：**播成功后**才推进轮转（真源 :461-466 语义：消费后才前进）。
+           此前推进放在 actionFor 里 ⇒ 一次点击被 3 处查询各推 1 格 ⇒ 索引空转。
+           现在只有真正播出去这一次才前进。 */
+        try{ if(typeof __l2ActionAdvance==='function') __l2ActionAdvance(sk.key, name); }catch(e){}
         sel.value=am.action; say(am.action+(isDrag?'（拖动）':'')); return true;
       }
       return false;
