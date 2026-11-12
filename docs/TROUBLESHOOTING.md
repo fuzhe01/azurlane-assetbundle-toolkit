@@ -17876,3 +17876,48 @@ kind=typed   + enable=False     4 行
    A2 circle + drag 都禁点击（只留 action 类 + 标准三部位）
    A3 保持现状（与游戏一致）
 ```
+
+
+---
+
+## 🔶 S1100｜actionList 轮转已落盘，但**端到端验证未通过**（待续）
+
+### 真源语义（live2ddrag.lua，逐字）
+```lua
+:101   actionListIndex = 1
+:461   if actionListIndex == #action_list then actionListIndex = 1
+:466   else actionListIndex = actionListIndex + 1
+```
+
+### 页面原缺陷（已确认）
+```
+actionFor(key, areaName) 多条时：
+  pass1 按参数条件挑（type 11 区间 / 9,1 值）
+  pass2 无条件条目兜底 → **恒取第一条**
+⇒ TouchIdle1 的 6 行（touch_idle3/6/9/12/15/18）恒播 touch_idle3
+⇒ 17 条 FAIL（qiershazhi_2 / shengluyisi_5 / zengkehaijunshangjiang_2 / dafeng_7）同源
+```
+
+### 已落盘改动（`actionFor` 的 pass2 之前插入轮转）
+```
+无条件条目 >1 时按 window.__l2ActionListIdx[key|area] 轮转（0-based，到头回 0）
+旁路日志 window.__l2ActionListTrace 记录 [key, index, len, action]
+语法终判通过；deploy 同步 0（硬链）
+```
+
+### ❌ 验证未通过（诚实记录）
+```
+shengluyisi_5 连点 (701,366) 六次：
+  实测 group 序列 = [touch_idle1 × 6]     ← 不是期望的 touch_idle3/6/9/12/15/18
+  __l2ActionListTrace = **[]（空）** ⇒ 轮转代码**从未被调用**
+⇒ 该点击走的是**另一条 fallback**（把区名 norm 成动作组直接播 touch_idle1），不进 actionFor
+⇒ 与 S1098 场景 A（pill 显示「部位 TouchIdle1 → touch_idle3」）路径不同，需下一轮定位
+   差异变量：场景 A 先播 idle2（TouchDrag1 白名单内），本次先播 idle
+```
+
+### 下一步（明确入口）
+```
+1. 在 actionFor 入口打桩（记录每次调用的 key/areaName/返回值），确认点击时是否调用
+2. 若未调用 ⇒ 定位 fallback 分支（:13041-13066 一带「actionFor 恒 null」的修补处）
+3. 修好后再跑六连点验证（期望 3/6/9/12/15/18）
+```

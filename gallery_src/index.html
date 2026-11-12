@@ -1758,6 +1758,32 @@ function actionFor(key, areaName){
        **正确做法：先遍历所有条件条目，命中就返回；没有命中的条件条目之后，
        才考虑「无条件条目」作为兜底。** 两个 pass。 */
   }
+  /* ★ S1100（真源 live2ddrag.lua:101/461-466）：多条非条件条目 = actionList 轮转
+     ## 真源
+     ```
+     :101  actionListIndex = 1
+     :461  if actionListIndex == #action_list then actionListIndex = 1
+     :466  else actionListIndex = actionListIndex + 1
+     ```
+     ## 页面旧行为（缺陷）
+     pass2 对非条件条目**恒取第一条** ⇒ TouchIdle1 的 6 行（touch_idle3/6/9/12/15/18）
+     永远只播 touch_idle3 ⇒ 17 条 FAIL 的同源根因。
+     ## 本实现
+     非条件条目 >1 时按 window.__l2ActionListIdx[key|area] 轮转（0-based，到头回 0） */
+  const _uncond=hit.filter(r=>r.type!==11 && r.type!==9 && r.type!==1);
+  if(_uncond.length>1){
+    try{
+      const _ck=String(key)+'|'+String(areaName).toLowerCase();
+      const _M=(window.__l2ActionListIdx=window.__l2ActionListIdx||{});
+      let _i=_M[_ck]|0;
+      if(!(_i>=0 && _i<_uncond.length)) _i=0;
+      const _rec=_uncond[_i];
+      _M[_ck]=(_i+1>=_uncond.length)?0:_i+1;
+      try{ window.__l2ActionListTrace=(window.__l2ActionListTrace||[]).concat(
+             [[_ck,_i,_uncond.length,_rec&&_rec.action]]).slice(-20); }catch(e){}
+      return _rec;
+    }catch(e){}
+  }
   /* pass 2：没有任何条件条目命中 ⇒ 退回「非条件条目」（保持旧行为，不静默禁用） */
   for(const rec of hit){
     const t=rec.type;
