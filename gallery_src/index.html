@@ -6925,8 +6925,26 @@ async function renderLive2D(s, sk){
        ④ 兜底：两遍都无命中（顶点快照迟到 / 图元退化）时，回退到盒预筛集合上的
           「内嵌必胜」语义，避免用户报「一点都点不到」。
        性能：842 个图元逐三角会太慢，先盒预筛只测少数几个热区的三角；几何每 4 帧刷一次。 */
+    /* ★ S1106（用户拍板 2026-11-12）：**禁用装扮热区点击**，参数面板保留。
+       ## 为什么（真源实测，用户质疑「游戏中有装扮热区吗？应该是没有的」驱动）
+       ```
+       游戏没有独立装扮热区：live2ddrag.lua:235 唯一入口 startDrag(drawable)，
+       live2d.lua onPointDown：先 GetDragPart() 命中哪个 drawable，再找该区配置：
+           if #slot0.drags > 0 and slot0.liveCom:GetDragPart() > 0 then
+               slot3 = slot0.dragParts[slot2];  slot8:startDrag(slot1)
+       ⇒ 只有「区命中」一条路，命中后按该区 kind 分派（action / circle / drag）
+       ⇒ 我们的 costumeBoxes/costumeHitV 是自造第二层，几何还取自「参数影响集」
+          （PARAM_DRAWABLES，本用于参数面板预览）⇒ 与真源天然不一致
+       ## 开关
+       ```
+       window.__costumeClickEnabled 默认 false ⇒ 点击不再命中装扮热区
+       面板路径（costumeToggle(id) / pins / __costumeToggle）**不走本函数** ⇒ 完全保留
+       诊断出口（__costumeBoxes/__costumeScreenOf/__costumeHitAll）照旧可用
+       ```
+       ⚠️ 想恢复旧行为：`window.__costumeClickEnabled=true`（或改默认值），无需改其它代码 */
     const costumeHitV=(vx,vy,geoIn)=>{
       try{
+        if(!window.__costumeClickEnabled) return null;
         const geo=geoIn||(window.__costumeGeoByModel||{})[sk.key]; if(!geo||!geo.length) return null;
         const cands=[];
         for(const b of geo){

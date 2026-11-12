@@ -18143,3 +18143,45 @@ B. 若 pass2 贡献显著 ⇒ 按真源加 `renderer.enabled` 等价门控（vis
   · costumeBoxes/costumeHitV ← **装扮热区（用户实际走的这条）**
 ⇒ 以后遇到"点了有反应但查不到"，第一步先问"走哪条路径"，再查几何
 ```
+
+
+---
+
+## ✅ S1106｜禁用装扮热区点击，参数面板保留（用户拍板）
+
+### 用户决定
+```
+「删掉装扮热区，装扮热区不该能点击，但是对应的参数面板应该保留」
+```
+
+### 依据（用户质疑「游戏中有装扮热区吗？应该是没有的」驱动 —— **用户判断正确**）
+```
+真源只有一条路：按 drawable 命中 → 找该区配置 → 按 kind 分派
+  live2ddrag.lua:235  startDrag(slot1)          ← 唯一入口
+  live2d.lua onPointDown（本项目注释 :12929 逐字引）：
+      if #slot0.drags > 0 and slot0.liveCom:GetDragPart() > 0 then
+          slot3 = slot0.dragParts[slot2]        ← 先命中哪个 drawable
+          slot8:startDrag(slot1)
+  live2ddrag.lua:714/729  updateCircleDrag：circle 是**拖拽**按 atan2 算参数
+  :437/:478  circle 再点一次 target == parameterTargetValue ⇒ 回 startValue
+⇒ **游戏没有独立的装扮热区系统**
+⇒ 我们的 costumeBoxes/costumeHitV 是自造的第二层，几何还取自「参数影响集」
+   （PARAM_DRAWABLES，本为参数面板预览）⇒ 与真源天然不一致
+```
+
+### 改动（最小侵入）
+```
+costumeHitV 入口前置 `if(!window.__costumeClickEnabled) return null;`（默认 false）
+  · 点击路径（pointerdown :12209 / pointerup :12926）⇒ 恒 null ⇒ 装扮热区不再响应
+  · 面板路径（__costumeToggle(id) / costumeToggle(id) / pins）**不经过它** ⇒ 完全保留
+  · 诊断出口 __costumeBoxes 照旧（15 区含可见件数/面积/V 空间盒）
+  ⚠️ 副作用：__costumeScreenOf 内部依赖命中函数，现返回 null（诊断出口，不影响产品）
+  ⚠️ 想恢复旧行为：window.__costumeClickEnabled=true
+```
+
+### 双向验证（DoD 6.5）
+```
+① 开关生效：flag=false；热区数据仍在（Cloth3 nVis=8/n=8/area=27.07 box=[0.7,-3.19,7.23,0.96]）
+② 点击三个原可点位置 (920,411)/(943,452)/(917,410) ⇒ Cloth3 恒 0 **无反应** ✅
+③ 面板路径 __costumeToggle('Cloth3') ⇒ 返回 true，Cloth3 **0→1** ✅ 面板可用
+```
