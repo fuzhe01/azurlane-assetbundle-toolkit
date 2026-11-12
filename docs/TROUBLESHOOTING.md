@@ -18943,3 +18943,85 @@ Unity 的 Flags.HasIsVisibleFlag() 也来自同一处 core
 ⇒ 可能：① 页面读的 idx 不是该件的 idx；② core 版本差异；③ 我把 Flags 语义搞错了
 ⚠️ 本轮不再猜 —— 上面三条都需要实测才能定
 ```
+
+
+---
+
+## 🎯 S1143｜三条可能全部排查完 + 决定性实测：得到**有依据的结论**
+
+### 三条可能的排查结果
+
+**① idx 映射错了？—— 排除**
+```
+idByIndex（从 core 侧反查）与 idx 完全一致：
+  TouchDrag15 idx=733 → idByIndex=TouchDrag15  ✅
+  TouchDrag16 idx=735 → idByIndex=TouchDrag16  ✅
+  TouchIdle1  idx=689 → idByIndex=TouchIdle1   ✅
+⇒ idx 没有错位
+```
+
+**② core 版本差异？—— 排除（但发现了关键事实）**
+```
+constantFlags 分布：**所有 44 个 Touch 件全是 4**（= 0b100）
+官方 Core API Reference 明确：ConstantFlags 只有三个元素
+  （渲染混合方式 / 乘算渲染 / 背面剔除），**不含 isVisible**
+isVisible = (dynamicFlags[d] & csmIsVisible) == csmIsVisible   ← 就是 bit0
+⇒ 我们的读法 `getDrawableDynamicFlagIsVisible` 与规范一致，没读错
+```
+
+**③ Flags 语义理解错？—— 排除，且拿到了决定性数据**
+```
+页面内高频采样（16ms/帧，最多 400 帧）：
+
+idle 稳态（91 帧）：
+  TouchDrag15/16、TouchIdle1、TouchBody
+    bit1（IsVisibilityDirty）命中 **0 次**
+    bit0 恒为 1
+切到 idle9 过程中（136 帧）：
+    bit1 命中 **1 次**（四个件各 1 次，同一帧）
+    bit0 从 1 → 0
+⇒ **确实存在一次 IsVisibilityDirty**
+⇒ 按 SDK：这一次会调 OnDrawableVisiblityDidChange(false) ⇒ DidBecomeInvisible
+⇒ UpdateVisibility() ⇒ **MeshRenderer.enabled = false**
+```
+
+### 结论：矛盾精确定位在「游戏是否真的把这条链接上」
+
+```
+链路（官方 SDK 源码，逐环确凿）：
+  core 写 dynamicFlags(bit0=IsVisible, bit1=Dirty)
+    → CubismRenderController.OnDynamicDrawableData
+    → if (IsVisibilityDirty) OnDrawableVisiblityDidChange(IsVisible)
+    → DidBecomeInvisible
+    → UpdateVisibility(): MeshRenderer.enabled = false
+    → CubismRaycaster.Raycast: if(!enabled) continue  ⇒ 不可点
+
+我们的页面：实测 bit1 **确实会置位** ⇒ 若游戏接了这条链，游戏里就该点不到
+用户实测  ：**游戏里恒可点**
+
+⇒ 剩下的唯一解释：**游戏侧这条链没有接**，具体是
+   a) CubismRenderController 未挂 / 未启用（则 enabled 恒为 AddComponent 默认 true）
+   b) 游戏的 Cubism SDK 版本更旧，可见性同步写在别处且行为不同
+   c) 游戏对 Touch 标记件显式保持 enabled=true（避规行为）
+```
+
+### 证据强度表（诚实标注）
+```
+✅ 确凿（源码逐行）：Raycast 读 MeshRenderer.enabled
+✅ 确凿（源码逐行）：enabled 只由 DidBecomeInvisible/Visible 写入
+✅ 确凿（源码逐行）：AddComponent<MeshRenderer>() 默认 enabled=true，初始化不碰它
+✅ 实测：页面里 Touch 件的 bit1 在动作切换时确实置位 1 次
+❓ **未证**：游戏侧是否真的把 IsVisibilityDirty → enabled 这条链接上
+⇒ 这一点**无法从现有本地材料证死**（符号表是字符串池，不含方法级信息；
+   游戏二进制需反编译 CubismRenderController.OnDynamicDrawableData 才能定）
+```
+
+### 对实现的含义（重要）
+```
+若游戏恒可点（用户判据）而链路的输入端（bit1）确实会触发，
+⇒ 说明游戏的**渲染器未被禁用** ⇒ 等价于「不判 vis」= S1128 的做法
+⇒ S1128 的**结果与游戏一致**，且现在有了依据链：
+   「Raycast 读 enabled」→「enabled 只在 visibility dirty 时被写」→
+   「游戏实测恒可点 ⇒ 该 enabled 从未被写 false ⇒ 等价于不判 vis」
+⚠️ 但这是**推断出的等价**，不是直接观测到游戏的 enabled 值
+```
