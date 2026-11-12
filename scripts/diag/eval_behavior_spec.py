@@ -226,7 +226,7 @@ def nav_to_model(ob, base_url, model, budget=90.0):
     if _last == str(model):
         # 同模型：不重载，只回待机（省下 96.2% 的重载）
         try:
-            goto_idle(ob, ob.idle_set() or [], timeout=4.0)
+            goto_idle(ob, ob.idle_set() or [])
         except Exception:  # noqa: BLE001
             pass
         return target
@@ -272,10 +272,24 @@ def is_idle_group(g, idle_set):
     return g.startswith('idle')
 
 
-def goto_idle(ob, idle_set, timeout=4.0):
+def goto_idle(ob, idle_set, timeout=20.0):
     """回待机态。**这样做不是为了「干净」** —— 真源 `startDrag` 里
     `if ignoreAction and l2dIsPlaying then return` ⇒ 动作播放中的点击会被丢弃，
-    不先回待机就会把「产品按规则丢弃」误判成「点了没反应」。"""
+    不先回待机就会把「产品按规则丢弃」误判成「点了没反应」。
+
+    ═══ 🔴 2026-11-12 S1084：超时从 **4.0 → 20.0** ═══
+    ## 依据（实测）
+    ```
+    `login.motion3.json` 的 `Meta.Duration = 16.0`（264/264 模型都有这个动作）
+    页面只对 **idle 组** `setIsLoop(true)`（index.html:3717），login 不设 ⇒ 播完才回 idle
+    实测：wuzang_3 的 login → **13.7s** 才回 idle；ougen_8 → 10.4s
+    ⇒ 旧 4s 窗口必然超时 ⇒ 被判「进不了待机」⇒ ERROR
+    ```
+    ## 影响面（spec_f3+f4 合并）
+    ```
+    15 条 ERROR 里 6 条「进不了待机」+ 3 条「装扮表不可用」全是 wuzang_3
+    且它连续 8 条 ERROR **触发熔断**，把全量从 1868 截断
+    ```"""
     ob.play('idle')
     ok, g = wait_until(ob.group, lambda x: is_idle_group(x, idle_set), timeout)
     return ok, g

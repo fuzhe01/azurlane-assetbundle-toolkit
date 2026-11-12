@@ -5635,6 +5635,40 @@ async function renderLive2D(s, sk){
           }catch(e){}
         };
         /* §338：具名以便 my.off 能摘（原为匿名内联箭头 ⇒ 引用不到 ⇒ 每次换肤多一个泄漏） */
+        /* ═══ 2026-11-12 S1085：PartOpacity 复位器（setOpacityFromMotion 的前置） ═══
+           vendor：if(CubismConfig.setOpacityFromMotion){ setPartOpacityById(id,v) }
+                   else { getParameterIndex(id) -1 continue }   <- 现在一直走这里
+           实证：85774 条 PartOpacity 曲线（127/264 模型），Id 命中参数名空间 0 条 => 100% 丢弃
+           副作用：loadParameters() 只恢复 parameter，不恢复 part opacity（vendor :1166-1178）
+                   => setPartOpacityById 写进 Core 后无复位通路 => 部件永久卡死
+           量化：214 个 motion 强残留；32/127 模型有「全程恒 0」part
+           本复位器：开关 OPT.l2dPartOpacity 默认 false（零行为变化，可单模型灰度） */
+        try{
+          if(typeof window.__l2POState==='undefined'){
+            window.__l2POState={cur:null, wrote:null};
+            window.__l2POStats={wrote:0, reset:0, cur:0, last:[]};
+          }
+        }catch(e){}
+        const _poReset = () => {
+          try{
+            if(!(OPT && OPT.l2dPartOpacity)) return;
+            const cm=(im&&im.coreModel)?im.coreModel:null;
+            if(!cm||typeof cm.setPartOpacityByIndex!=='function') return;
+            const st=window.__l2POState; if(!st||!st.wrote||!st.wrote.size) return;
+            const cur=st.cur; let n2=0;
+            for(const idx of st.wrote){
+              if(cur&&cur.has(idx)) continue;
+              try{ cm.setPartOpacityByIndex(idx,1.0); n2++; }catch(e){}
+            }
+            if(n2){ window.__l2POStats.reset+=n2; window.__l2POStats.last=['reset:'+n2]; }
+          }catch(e){}
+        };
+        try{ im.on('beforeModelUpdate', _poReset); }catch(e){}
+        try{ window.__l2POResetRef=()=>_poReset; }catch(e){}
+        try{ window.__l2POSetCur=(set)=>{ const st=window.__l2POState; if(!st) return;
+               st.cur=set; if(set&&set.size){ st.wrote=st.wrote||new Set();
+                 set.forEach(x=>st.wrote.add(x)); window.__l2POStats.wrote+=set.size; } }; }catch(e){}
+        try{ window.__l2POGetStats=()=>Object.assign({},window.__l2POStats||{}); }catch(e){}
         try{ im.on('beforeModelUpdate', _lookApply); }catch(e){}
         _lookApplyOuter=_lookApply;   /* §339：导出到函数级，供 my.off 摘除 */
         try{ window.__l2LookApplyRef=()=>_lookApply; }catch(e){}

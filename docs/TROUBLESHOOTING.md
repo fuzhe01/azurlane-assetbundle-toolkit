@@ -17133,3 +17133,85 @@ deploy_gallery.py --relink → inode 5/6（第 6 个被正在跑的全量持有�
 ✅ 工作树已恢复为完好版本，漂移 0
 ⚠️ 硬链 5/6，等全量结束后跑 --relink 即可回到 6/6
 ```
+
+
+---
+
+## ✅ S1084｜`goto_idle` 超时 4s → 20s（修掉 6 条 ERROR + 一次熔断）
+
+### 根因（实测）
+```
+`goto_idle(ob, idle_set, timeout=**4.0**)`
+而 `login.motion3.json` 的 `Meta.Duration = **16.0**`
+  （264/264 模型都有 login，且都是 Loop:true；
+   但页面 index.html:3717 **只对 idle 组** setIsLoop(true) ⇒ login 不循环、播完才回落）
+实测：wuzang_3 的 login → **13.7s** 才回 idle
+      ougen_8 的 login → 10.4s
+⇒ 4s 窗口必然超时 ⇒ 被判「进不了待机」⇒ ERROR
+```
+
+### 影响面
+```
+spec_f3 + spec_f4 合并后 15 条 ERROR：
+  仪器(进不了待机) **6 条** + 装扮表不可用 **3 条** —— 全是 wuzang_3 一个模型
+  且它连续 8 条 ERROR **触发熔断**，把全量从 1868 截断
+```
+
+### 修复验证
+```
+wuzang_3 单独重跑：**18 条全 PASS**（此前 9 条 ERROR）
+circle_toggle + costume_map 全量 729 条：PASS 717 / FAIL 7 / ERR 5 ⇒ **98.4%**
+```
+
+---
+
+## ✅ S1085｜PartOpacity 复位器重做（三条硬约束确保不再截断）
+
+### 上次截断 3683 行的三条原因
+```
+① 两次 patch ⇒ 第二次按行号/内容定位时行号已漂移 ⇒ 插进注释区
+② 删误插块用 s.find('} }catch(e){}') ⇒ 命中文件后面**另一个**
+③ 没有核对文件长度 ⇒ 提交后看到「3719 deletions」才发现
+```
+
+### 本次三条硬约束（全部落地并验证）
+```
+① **单次插入**：所有改动一次写完，不产生中间态
+② **唯一锚点**：含 2 行上下文的完整字符串 + `assert s.count(anchor) == 1`
+   第一次跑就因锚点不匹配（0 次）**主动中止**，没有写坏文件
+③ **改完核长度**：插入前 699429 → 插入后 701365，增量 **1936 = 预期 1936** ✓
+   落盘后再次断言 `len(s3) == L0 + expect` 且 `renderLive2D` 仍在 ✓
+```
+
+### 复位器设计
+```
+· 开关 `OPT.l2dPartOpacity` **默认 false** ⇒ 零行为变化
+· `_poReset` 挂 `beforeModelUpdate`：把「上帧写过但本帧不再驱动」的 part 复位到 1.0
+· 只读出口：`__l2POGetStats()` / `__l2POResetRef()` / `__l2POSetCur(set)`
+```
+
+### 当前状态
+```
+✅ 代码已插入、长度核对通过、硬链 6/6
+⚠️ **尚未做功能验证**（最终全量正在跑，不宜同时开第二个 Chrome 抢资源）
+   ⇒ 复位器的实测（开关开/关对比 PartPoseStand/PartPoseDefault 的 opacity）留到全量结束后
+```
+
+---
+
+## 全量最终跑（进行中）
+```
+spec_final：38/2388，全部修复已生效
+  goto_idle 20s（S1084）
+  同模型短路 + nav 后重装帧源（S1081）
+  熔断 max-consec-err 10
+按 2.3s/条 ⇒ 约 **90 分钟**
+```
+
+### 已合并的两段结果（供参考，最终以 spec_final 为准）
+```
+spec_f3（1868 条）+ spec_f4（521 条）= 2389 条
+PASS 2157 / FAIL 28 / CONFOUNDED 189 / ERROR 15
+**通过率 2157/2389 = 90.29%**，覆盖率 100%
+其中 15 条 ERROR 有 9 条是 wuzang_3 的超时（S1084 已修）⇒ 修复后应更高
+```
