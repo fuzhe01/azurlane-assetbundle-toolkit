@@ -203,64 +203,7 @@
    且 S806 补上了对外可读的 target 出口（此前语义存在但不可读 ⇒ 无法判定）
 ```
 
-#### 2.10.5 `listener_data.change` 通道：四层缺陷已全修，相对语义 ✅（S810-S833）
-
-**① 四层缺陷与修复（每层都由拦截 `put` 实测判定，详见 TROUBLESHOOTING §S810-S815 / §S830-S833）**
-
-| 层 | 缺陷 | 修法 | 判据证据 |
-|---|---|---|---|
-| L1 | `execL(tgt,v,prio)` 把 paramExec **对象当函数调** ⇒ `TypeError` 被空 catch 吞 ⇒ 计数恒 0 ⇒ **60 行从未写入** | 改 `execL.put(...)` + 失败走 `__l2ErrRec` | S810 计数 0→递增 |
-| L2 | `state_sets` 用 **norm 后的键** 查 **原始键**表 ⇒ 永远 `undefined` ⇒ 目标参数名解析失败 | 遍历键 + norm 比较（三级 fallback） | S812 `hitsN:1 / writesN:0` → 能解析 |
-| L3 | 通道 1（`ON_ACTION_PLAY`）被 `if(idleSet.has(g))` 包住 ⇒ 只有播待机组才发 ⇒ **42 行 type=1 收不到事件** | 移到 idleSet 判断之外；通道 3 保留在内 | S814 手动调 ret:true 但 play 后计数仍 0 → 定位到分支 |
-| L4 | ①`getParameterValueByIndex(tgt)` **传名称不传索引** ⇒ `NaN` ⇒ 读 0 ⇒ 所有 `mode=1` 退化成绝对；②导出丢 `mode`（33% 条目）；③两个写者互相打架 | ①传索引 `i`；②导出 `state_modes`；③`mode=1` 不进 pins、由 `_listenerApplyFor` 写回解算值 | S828 put 实参 `v=0`→`v=7`；S830 put 213 次中正确值仅 1 次；S833 A 类 4/4 |
-
-**② 验收数字（2026-11-09，`scripts/diag/verify_s832_relative.py`）**
-```
-A 相对语义     4/4 ✅  yuanchou_3/ZD1→1  nabulesi_2/touch_drag10→50
-                        ankeleiqi_4/touch_drag9→10  beilaosenlin_2/dxbz4→1
-B 绝对回归     1/2     ButtHeart1→0 ✅；→12 ❌ **非缺陷**（touch_idle11 与 idle
-                        的曲线都驱动它 ⇒ §312「曲线驱动就让路」是设计行为，修前 put 也是 2 次）
-C 阴性对照     ✅      不触发时 ZD1 停在 0（非无条件写死）
-D 数据结构     ✅      59 行 state_modes 与 state_sets 键集完全一致；mode {1:83, 2:85}
-```
-
-**③ 全库 spec 通过率（如实口径，不接受合并成一个数）**
-```
-仅「原 80 条 known_unimplemented」子集（**唯一可用口径**，`.diag/s867_ku80.json`）：
-```
-PASS 29 / FAIL 0 / CONFOUNDED 36 / NO_DISCRIMINATION 15 / ERROR 0 / SKIP 0   （total 80）
-pass_rate = **null**（闸门③：有 NO_DISCRIMINATION ⇒ 不输出合并百分比）
-
-★ 判据有效的条目上 **FAIL = 0**（产品 0 缺陷）
-★ 7 条原 FAIL 全部归入 NO_DISCRIMINATION（触发组曲线 nature=anim ⇒ 结构上不可判）
-★ 6 条原 PASS 也同桶（假绿），故 PASS 从 35 降到 29
-⚠️ 不输出 83.3%（旧 35/42，分母混进 13 条不可判 + 6 假绿 + 7 假红），
-   也不输出 29/29=100%（只覆盖 judgeable 子集，且 36 条 CONFOUNDED 从未判别）
-⚠️ 旧产物 s835(59.5) / s844(83.3) / s848(83.3) 的 pass_rate **全部作废**，勿引用
-```
-
-**耗时实测（替换旧的「~4s/条 ⇒ 2.7 小时」估算）**：
-```
-s844 = 1391.9s / 80 = **17.40 s/条**
-s848 = 1327.7s / 80 = **16.60 s/条**
-s867 =  764.4s / 80 = ** 9.56 s/条**（NO_DISCRIMINATION 在 nav 之前返回，省 15 次导航+模型加载）
-⇒ 全库 2410 条：按 **s867 实测 9.56 s/条 = 6.4 小时**（当前代码口径）
-⇒ 但 80 条只跨 21 个模型，全库跨 90 个 ⇒ 导航开销上升
-⇒ **6.4 小时是下限，估计 8–9 小时**
-⚠️ 先前用 s844 的 17.4 s/条外推得 11.6 小时，**已撤回**
-```
-  ⇒ 在跑完前不得再声称任何「全库通过率」
-⚠️ S832 之后 A 类 4 条已转为 PASS，该子集真实数字需重跑才能更新（估 ~74%）
-```
-
-**④ 已排除的假设（下个会话不要重跑）**
-```
-❌ 「评估器窗口太短」—— `__l2SmoothCfg={on:false}`，平滑层未启用，smooth 不参与
-❌ 「S829 是回归」—— S829 修的是传名不传索引，修完 v 从 0 变回正确值
-❌ 「清空 actionStatePins 能证明因果」—— 清空后 `play()` 内部又写回 pins，A/B 结果相同
-❌ 「state_sets 补 parameter 名」—— **用户明确否决**：游戏只执行它配置里写的东西，
-   凭空补参数名 = 编造游戏没有的行为，违反「与游戏对齐」。此路永久封闭
-```
+#### 2.10.5 `listener_data.change` 通道：四层缺陷已全修，相对语义 ✅（S810-S833）→ 详见 [docs/archive/PROJECT_STATUS_2.10.5_change通道_20261112.md](docs/archive/PROJECT_STATUS_2.10.5_change通道_20261112.md)（2026-11-12 逐字外迁）
 
 #### 2.10.6 平滑层（机制已就绪）→ 详见 [docs/archive/PROJECT_STATUS_2.10.6_平滑层_20261108.md](docs/archive/PROJECT_STATUS_2.10.6_平滑层_20261108.md)
 
@@ -281,26 +224,7 @@ s867 =  764.4s / 80 = ** 9.56 s/条**（NO_DISCRIMINATION 在 nav 之前返回�
 
 **栏二：回归闸门稳定性 —— ⚠️ BLOCKED（环境，非功能）**
 
-```
-现象：完整 WF-16 间歇中断（跑到第 4/8 步被终止）
-根因链（已定位四层）：
-  ① ConnectionReset 杀裸 http.server（已修：serve_robust.py）
-  ② Start-Process 被父进程带走（已修：DETACHED）
-  ③ Job Object 内核级杀（未脱离，BREAKAWAY 被拒 WinError 5）
-  ④ 清理动作互杀（已修：AL_NO_PURGE，A/B 证实第 4 步真凶）
-放大器（已修，关键）：`_ensure_server` 原先只在 main 开头调 1 次
-  ⇒ 服务器中途死 ⇒ 后续全失败
-  ⇒ S769 改为**每步 re-check + 不可达则孤儿拉起 + 仍不可达归 rc=2**
-  ⇒ 实测生效 1 次（服务器死过但被拉起，其余步骤正常）
-
-已排除六个假设：
-  单线程服务器 / ConnectionReset / 父进程带走 / 清理互杀 / 内存不足 / Chrome 残留
-未排除：Job Object 内核级杀（日志为空是这层特征）
-
-⇒ 处置：记为 BLOCKED，不阻塞功能判定
-  达成「连续 3 次完整全绿」需要：服务器寿命 > WF-16 所需（约 350s）
-  现有手段做不到 ⇒ 用分段验收替代（已验 6/9 段全绿，失败段全是中断）
-```
+> ▸ 排查细节（六层根因链 + 已排除六假设 + 处置）已逐字外迁：`docs/archive/PROJECT_STATUS_wf16-blocked_20261112.md`（原第 227-246 行）。结论：**BLOCKED（环境，非功能），不阻塞功能判定**；服务器寿命做不到 WF-16 全程 ⇒ 分段验收替代（已验 6/9 段全绿，失败段全是中断）。
 
 
 #### 2.12 阶段0/0.5 逐项核对（2026-11-09）
@@ -419,25 +343,8 @@ perfare（AzurLaneLive2DExtract 作者）原文：
 **✅ T1 已解决（2026-11-06，§316）**：真因**不是** motion3 数据层的定值曲线（§308 当时的定性错了），而是**主裁决点落错** —— `stateApply` 写在 `beforeModelUpdate`，值不进快照、帧末被 `loadParameters` 覆回。挪到 `afterMotionUpdate`（§311）后，`touch_drag3` 播放中 `Stock1/Stock2` 均保住 1，判据 `verify_t1_silk2.py` **10/10**。｜**✅ T2 已解决（§311/§320）**：`ShoseOff` 一个参数就控制两只鞋（不需要联动 `Param352`，旧结论已推翻，见 §306/§316）；§320 又修掉 `_wdvSkipIdx.add` 导致的「快照永久冻住、读回值 stale」（连点往返 7/7 → **0/8**）。｜🔴 仍待办：T3 播非 `idle8/9` 待机时被「臀部特写件」遮挡（疑似 §191 副作用）｜T4 系统性映射审计（`_partIds[0]='Part406'` ≠ `Part0`，部件名已连错两轮）｜T5 `ougen_8` 部分动作手掌消失（`mail` 最明显，**先读 `.diag/find_hand_*.py` 交叉核对**）。⚠️ 执行前必读该文件末段「已确认的坑」6 条。
 
 
-### ★ 2026-09-29 画廊视觉（Q 轮）已定稿并刷进正本（新会话先读这条）
-
-**已定（别再回头问）**：背景 = CPU 波动方程 + WebGL 着色的**水面**（静止一帧都不画，
-划过才起浪，着色器里没有 noise/fbm/curl）；样板页**已刷进正本**（回滚锚点 = 换入前 `ee931aa`，
-4/4 同 inode、探针打正本 24 条 `EXIT=0`）；底部 76px 空带**已删**（卡片改透玻璃悬空）；
-§6.18 五条真缺陷全部关闭（含 ④`:focus-visible` 键盘焦点环、⑤开关用 LED 与瞬时动作区分）；
-**不要**跟着鼠标发光、**不许**回弹/压扁（有回弹=果冻，只有亮度变化=iOS）、
-弹层三个原生下拉不换自绘。做法与判据见 **WF-16 追加（2026-09-29）**，踩坑见 **§62**。
-
-**待办（按序）**
-1. ✅ **WF-16 全量回归六件套已过**（2026-09-29 串行 runner `wf16_regression.py`，六件退出码全 0；全库 269 模型 / 3309 部位 **WIRING=0 / OUTSIDE=0**、可点中率 97.1%，与 §27 基线差在抖动量级、总数不变）—— 流水外迁 **A21 段**。
-2. ✅ **元数据兜底顺序已换成"配置优先"并换入**（原记"112 组"是错的：实测 84 组两名不同、其中 **49 组配置名属另一实体**、被零回退不变式自动挡下，最终换入 **64 组 = 45 真换名 + 10 去尾空格 + 9 占位符回落**，`with_cn` 984→975；占位垃圾按"像不像真名"写判据挡掉、不开例外名单）—— 全过程 `docs/name_review_20260929.md`，闸门 `--expect` 按值钉死，流水外迁 **A21 段**。
-3. ✅ **`.diag/` 已清 + 那笔散落代码债已还**（2026-09-29：删 49 个 profile / **释放 4.42 GiB**；67 个代码文件里 10 个零损失直删、57 个独有的打包，顶层散落代码现 **0**）。⚠️ `.diag` 在 `.gitignore` 里 ⇒ **删了没有 git 兜底**，而那份 zip 也住在 `.diag/` —— 只保证能反悔一次，**不是永久备份**；要长留某个探针只能移进 `scripts/diag/` 入库。防复发闸门 `py -3 scripts/diag/check_diag_hygiene.py`（AGENTS.md 收尾第 4 条），流水外迁 **A21 段**。　（2026-10-17 再清 `chrome_*/ab_*/_old_*` 29 目录 / **11.3GB**，`.diag` 降至 0.76GB；`sharecfg_re` 因含唯一源 `scripts64.full.ab` + 完整 name_code 而保留，判据见 **WF-28**）
-4. ✅ **本文档体量红线**：红线以 `wc -l` 实测为准（>400 触发）。⚠️ **"写得更省"压不住**——那一轮净增 3 行，只有整段逐字外迁才回到阈值内；溢出内容按轮次搬家（A15/A20/A21 段），工具 `py -3 scripts/diag/doc_verbatim_archive.py`（四条核对它自己跑）。
-5. 若视觉再被否：**要外部参照物**（参考站/录屏）逐帧对齐，不要自己猜第 7 版。
-6. ✅ **服务器"半死"已取证到底并堵掉一条无界泄漏**（已证死 `socketserver.handle_error` 往 stderr 打 traceback 时**每次客户端取消永久楔死一个 handler 线程**：2600 次掐断 ⇒ 线程 5→2605；修法落 `_gallery_server.py` 并配对照组证明没咽掉真异常，预检红路径已桩测）。**剩余靠现场不靠赌**：预检判红时会打一行进程外部 `pid/threads/handles/parentAlive`。两条否证 + 剂量学在 **§63**，流水外迁 **A21 段**。
-7. ✅ **无头浏览器泄漏已从机制上堵掉**（2026-10-28，§159 / WF-49）—— 完整取证已逐字外迁 `docs/archive/PROJECT_STATUS_chrome-leak_2026-10-30.md`（原第 183 行）。**接手要点**：新探针一律 `chrome_tree.launch()`、不许自己写 `Popen`；收尾必跑 WF-49 的固定自检，非空即泄漏。
+### ★ 2026-09-29 画廊视觉（Q 轮）已定稿并刷进正本 → 详见 [docs/archive/PROJECT_STATUS_q-round-visual_20261112.md](docs/archive/PROJECT_STATUS_q-round-visual_20261112.md)（2026-11-12 逐字外迁）
 > 诊断产物/缓存均在 `.diag/`（不入库，本机可继续用）。画廊前端**直接改 `gallery_src/` 里的正本即生效**（与 `Output/gallery_v2/` 已硬链，2026-09-26 起 4/4）；`py -3 scripts/deploy_gallery.py --check` 查有没有静默断链，`--relink` 补链，默认模式是断链后的 copy 回退。换机器/清过 `Output/` 后先 `py -3 scripts/fetch_gallery_vendor.py` 补运行时库（只双击 `Output\gallery_v2\` 里的 bat）。
-
 
 ### 既有待办 → 详见 [docs/archive/PROJECT_STATUS_既有待办_20261108.md](docs/archive/PROJECT_STATUS_既有待办_20261108.md)
 
@@ -475,14 +382,7 @@ perfare（AzurLaneLive2DExtract 作者）原文：
 ## 10. 本地资产浏览平台 `Output/gallery_v2` ✅（2026-09-15）
 
 > ▸ 画廊**形态描述**（本地网页 / 数据规模 / 参照对象）已外迁（逐字）：`docs/archive/PROJECT_STATUS_gallery-shape_2026-10-29.md`（原第 377 行）。
-- **数据**：`build_gallery_index.py`（合并四类 + `ship_name_map` 拼音→中文 812 条 → `index.json/js`；Spine 皮肤附 `cg` 字段指向 `CG_v2/`）+ `make_thumbs.py`（Paintings_v2 + CG_v2 → 380px WebP，CG 缩略图 `<stem>_cg.webp`）。结果 954 船 / 4489 皮肤 / spine 235 / CG 235 / live2d 262 / 语音 268。⚠️ **2026-10-17 重建**：静态立绘全量 4452/4452 重渲换入（`Paintings_v2`）、`ship_meta.json` 4458 条、`skin_words.json` 5.9MB、单体内 `index.js`（spine 235 / live2d 262）、CG_v2 全量 235/235（233 新 + 2 样本）——索引从中残留样条翻新为完整版。
-- **前端** `index.html`：网格懒加载 + 搜索/阵营/舰种/稀有度筛选 + **类别分段（全部/舰船/剧情角色/剧情剪影 四档，主网格按 `category` 分区渲染各带小标题计数；「剧情剪影」是 2026-10-03 加的第 4 档，`_hei` 已不进皮肤区也不进主网格，见 §90）**；详情四标签。「静态立绘」对 Spine 皮肤默认展示全屏 CG（可切换回 painting 原件），支持**滚轮缩放(光标锚点)/拖拽平移/双击100%/全屏浏览/复位**；Spine 标签 `vendor/spine/spine-all.js`(3.8) 分层 WebGL 播放（相机视口/动画过滤已修，**支持全屏**）。服务器统一响应 `Cache-Control: no-cache`，改版后浏览器不再吃旧缓存。
-> ▸ **取景与视角记忆**、**画质 2x·DPR 校正**、**视觉语言定稿**、**源码硬链治理**、**5 样本预览线**、**画廊形态**等已闭环内容均逐字外迁至 `docs/archive/`；原始行号见各归档文件首行注释。
-> ▸ 画廊**视觉语言定稿**（水面背景 + 玻璃拟态 + iOS 丝滑，含 24 条验收判据与踩坑 §62）已外迁（逐字）：`docs/archive/PROJECT_STATUS_gallery-visual_2026-09-29.md`（原第 381-385 行）。
-> ▸ 画廊**源码正本与运行目录的硬链治理**（`gallery_src/` 为唯一权威、`Output/gallery_v2/` 为运行目录、两边硬链、收尾必跑 `deploy_gallery.py --check`）已外迁（逐字）：`docs/archive/PROJECT_STATUS_gallery-srcauth_2026-10-29.md`（原第 386 行）。
-- **运行**：`启动资产浏览器.bat`（→ `_gallery_server.py`：8777 端口 + `allow_reuse_address` + 端口占用即复用 + 结尾 `pause`，杜绝闪退）。file:// 下立绘/语音可看，Spine `fetch` 被 CORS 拦需走 .bat。
-> ▸ **2026-10-24「动作数据补全 + 播完回落」的完整取证**（ConstantClip 曲线全丢 / 播完不回 idle / 旧画廊数据不能抄 / 「部件消失」已取证为源模型特性）已外迁（逐字）：`docs/archive/PROJECT_STATUS_motion-clips_2026-10-24.md`（原第 393-406 行）。
-
+> ▸ 画廊**数据/前端功能清单**与 **11 项权威输入恢复（2026-10-23）**、**Live2D 动作数据补全 + 播完回落（2026-10-24）**已逐字外迁：`docs/archive/PROJECT_STATUS_gallery-detail_20261112.md`（原第 385-392 行）。
 > ▸ 画廊**运行方式 / 运行时库台账 / 5 样本预览线**等运维细节已外迁（逐字）：`docs/archive/PROJECT_STATUS_gallery-ops_2026-10-29.md`（原第 388-389 行）。
 > ▸ **5 样本 Live2D 预览线**、**画质 2x·DPR 校正**、**取景与视角记忆**三节的完整取证均已在 `docs/archive/` 下（逐字）；原始行号见各归档文件首行注释。`docs/archive/PROJECT_STATUS_gallery-5sample_2026-10-29.md`（原第 393 行）。
 - **✅ 11 项权威输入已恢复（2026-10-23，游戏版本 9.7.385 → 9.7.395）**：新 clone 后 `check_inputs.py` 从 11 项缺失转为 **2 个台账全部一致、exit 0**。重建链路 `34 → 35 → 41 → 37 --scalar-all → 42 / 45 / 46 / 47 / 48`（azdata 另走 `publish_azdata_local.py`），原始数据取自本机 `files/AssetBundles/sharecfgdata`（32 表 / 113.4 MB）与 `files/AssetBundles/scripts64`。
