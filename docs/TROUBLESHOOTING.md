@@ -17627,3 +17627,45 @@ action_trigger 21 条：dafeng_7/TouchBody（期望 touch_idle18 实得 idle17�
 circle_toggle 6 条：gaoxiong_7、liekexingdunii_2（观测 0 ≠ 期望 1）等
 state_set 1 条
 ```
+
+
+---
+
+## ✅ S1095｜main_* 自动播收紧为「仅默认待机」（用户拍板）+ 问题3 实锤取证
+
+### 用户报的两个机制与新问题
+```
+机制本身在真源：30s 定时（mainbasepainting.lua:246 TriggerNextEventAuto）+ 点空白播 main
+画廊两个放行点把【特写变体】（idle2/idle9 等）也放行了 ⇒ 停在臀部特写被打断
+```
+
+### 两处收紧（gallery_src/index.html，S1095）
+```
+① 30s 定时器 :2257：旧 `/^idle\d*$/` 放行变体 → 改【变体明确不放行】；
+   catch 从「保守放行」改「保守不放行」
+② 点空白 :13208：旧 `idleSet.has(_cgB)`（含变体）→ 改仅 `_cgB==='idle'||'login'`
+```
+
+### ⚠️ 与真源关系的如实留痕（不冒充"对齐修正"）
+```
+真源 live2dpainting.lua:240 `if not slot0.isPlaying or slot2 then` —— 只看 isPlaying 不分变体
+停在 idle9 = 动作已播完 = isPlaying=false ⇒ 真源在变体停留时点空白/等 30s 同样播 main
+⇒ 画廊旧行为其实与真源一致；本次收紧是【产品决策】（用户拍板：特写不许被打断）
+回退点：S1095 注释 + git revert
+```
+
+### 验证（载荷，DoD 6.5）
+```
+场景 A（修复）：shengluyisi_5 停在 idle9（臀部特写）→ armIdleAuto → 等 31s
+  ⇒ __l2IdleAutoWhy = "action:idle9"（新闸门拦截）+ group 保持 idle9 ✅
+场景 B（机制保留）：回默认 idle → 点空白 → main 播出 —— **未直接复现**：
+  两处空白坐标（322,209 / 1257,70）都命中了 circle 开关 touch_drag28 ⇒ 没走到空白分支
+  ⇒ 该现象同时是【问题3 的实锤】（见下）
+```
+
+### 🔴 问题3 实锤（用户报"不该有互动的地方有互动"）
+```
+画布左缘 (322,209) 与右上角 (1257,70) 点击均命中 touch_drag28 的 circle 开关
+⇒ 判定区几何覆盖远超模型本体（wrap=[292,45,1049,823]，两点都在模型轮廓外）
+下一步取证：读 touch_drag28 判定区多边形/bbox + 对照真源 Raycastables 精度字段
+```

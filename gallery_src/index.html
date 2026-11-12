@@ -2253,8 +2253,13 @@ async function renderLive2D(s, sk){
                语义等价：原集合 = _asLoops 派生的 idle* 组；这里用 definitions 里的 /^idle\d*$/ 重建。 */
             let _isIdle=false;
             try{
+              /* ★ S1095（用户拍板 2026-11-12，产品决策）：main 自动播只在【默认待机】触发。
+                 实测痛点：停在 idle2/idle9 等特写变体时被 main 打断。
+                 旧判定 /^idle\d*$/ 把变体也放行 ⇒ 收紧为仅 'idle'。
+                 ⚠️ 真源 live2dpainting.lua:240 只看 isPlaying 不分变体——旧行为其实与真源一致，
+                 本次收紧是体验决策不是对齐修正；回退点=本注释+git revert。 */
               if(cur==='idle'||cur==='main'||cur==='home') _isIdle=true;
-              else if(/^idle\d*$/.test(cur)) _isIdle=true;
+              else if(/^idle\d*$/.test(cur)) _isIdle=false;   /* 【变体】：不自动播 main */
               else if(cur){
                 const _m2=(window.__l2ModelRef?window.__l2ModelRef():null);   /* §330：删 ||mdl */
                 const _dk2=Object.keys((_m2&&_m2.internalModel&&_m2.internalModel.motionManager
@@ -2264,7 +2269,7 @@ async function renderLive2D(s, sk){
                   _isIdle=false;
                 }
               }
-            }catch(e){ _isIdle=true; }   /* 现取失败 ⇒ 保守放行（宁可播，不要静默不播） */
+            }catch(e){ _isIdle=false; }   /* ★ S1095：现取失败 ⇒ 保守不放行（打断特写比不播更糟） */
             if(cur && !_isIdle && cur!=='login'){ window.__l2IdleAutoWhy='action:'+cur; return; }
             const pool=mainIdleGroups();
             if(!pool.length){ window.__l2IdleAutoWhy='emptypool'; return; }   /* ⚠️ 真源这里会崩 */
@@ -13205,7 +13210,8 @@ async function renderLive2D(s, sk){
           /* ② 前置门：正在播非待机动作 ⇒ 丢弃（真源 force=nil） */
           let _cgB='';
           try{ _cgB=String((mm.state&&mm.state.currentGroup)||''); }catch(e){}
-          if(_cgB && !idleSet.has(_cgB) && _cgB!=='login'){
+          /* ★ S1095（用户拍板）：仅【默认 idle】放行点空白 main——特写变体（idleSet 其余成员）丢弃 */
+          if(_cgB && _cgB!=='idle' && _cgB!=='login'){
             try{
               const pill=document.getElementById('l2Hit');
               if(pill) pill.textContent='空白（'+_cgB+' 播放中 → 丢弃，真源 force=nil）';
