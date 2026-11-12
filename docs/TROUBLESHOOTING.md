@@ -17968,3 +17968,39 @@ __L2_HITALL / __L2_HIT 是**纯 V 空间几何求交，不检查画布边界**
 ⇒ 需要用户提供：哪张截图/屏幕坐标/是点模型画面还是右侧参数面板
 ⇒ 已提供现成工具：判定区可视化（__L2_HITSHOW / areaViz）让用户直接看到方框位置
 ```
+
+
+---
+
+## ✅ S1102｜按要求重新生成 ougen_8 及其判定区（结果：数据本身无问题）
+
+### 执行记录
+```
+备份：.diag/backup_ougen8_20261112/（模型全目录 + 6 个数据表）
+① 重新提取模型：reconstruct_live2d.py --name ougen_8  ⇒ 成功 1 / 失败 0
+   对比前后：**60 文件，0 内容变化**（提取确定性，无漂移）
+② 真源交互区校验：extract_hitareas.py --check
+   ⇒ 模型 264 / **交互区 4491** / 解析失败 0 / 零交互区 0 / ✓ 全部对齐
+③ model3.json 实际登记：ougen_8 的 HitAreas **44 条**（TouchHead/Body/Special + TouchDrag1/11/12/13/14…）
+   ⇒ 真源区**已完整登记**，页面"补区"逻辑对 ougen_8 无额外补充
+④ 事故与恢复：extract_l2d_runtime_meta.py --ship ougen_8 **覆盖了全量文件**
+   （1,631,063 B → 24.2 KB，只剩单模型）⇒ 已从备份恢复，回读 264 模型 ✅
+   ⚠️ 该脚本 --ship 模式是"只写单模型"，覆盖全量文件；以后单模型重跑要先备份
+```
+
+### 顺带查清的三件事（都证明当前实现正确）
+```
+① 缓存不是问题：ASSET_VER = String(Date.now()) + 16 处 fetch cache:'no-store'
+② 可视化与点击**同源**：drawAreas 与 hitAll 共用同一个 geomOf（实时读顶点）
+   且 drawAreas 挂在 app.ticker 上**每帧重绘** ⇒ 方框与可点区在代码层面必然一致
+③ 判定区数据六表齐全（各表 ougen_8 均在）：ship_l2d_map 153 / hitarea_class 264 /
+   hitarea_order 248 / param_drawables 84 / l2d_runtime_meta 264 / costume_params 264
+```
+
+### 结论
+```
+数据层与实现层全部复核通过，**未发现任何不一致**。
+用户描述的两个现象（点领带改 Cloth3 / 标记件移动后原位仍可点）在重新生成后依然无法复现。
+⇒ 需要用户提供可对齐的锚点（截图 / 屏幕坐标 / 是模型画面还是参数面板），
+   否则无法定位——已连续 5 个假设被自己的实测推翻，不再盲猜。
+```
