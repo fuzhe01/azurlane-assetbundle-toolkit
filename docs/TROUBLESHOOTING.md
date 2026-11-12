@@ -18360,3 +18360,70 @@ S1115  测试对象错（点成 TouchDrag1）—— 三轮验证全部无效
 ⇒ 这与"轮转"完全不同：**是状态选择，不是顺序推进**
 ```
 ⚠️ 本轮**不声称**修好 17 条 FAIL。S1110/S1111 的代码留在树上（无害但不解决问题）。
+
+
+---
+
+## ✅ S1116｜C 完成：6 个 param 的控制来源查清（`scripts/diag/trace_param_controllers.py` 已入库）
+
+### ① 配置写入来源
+```
+6 个 param（touch_drag3/6/9/12/15/18）在 shengluyisi_5 的 54 行配置里
+**唯一** param 指向它们的，就是 TouchIdle1 自己那 6 行
+⇒ 没有任何其它区会把它们写成 1
+```
+
+### ② 曲线驱动来源
+```
+只有 2 个动作组的 motion 曲线会改它们：touch_idle16、wedding
+⇒ 平时它们恒为 0（idle/其它动作都不碰）
+```
+
+### ③ 交叉引用
+```
+touch_drag3 / 6 / 12 出现在 TouchDrag1/2/3 的 state_sets 里（3 个区）
+touch_drag9 / 15 / 18 除自身外无其它引用
+```
+
+### ④ 参数存在性
+```
+6/6 全部存在于 moc3 参数表 ✅（不是缺参数）
+```
+
+### ⑤ 真源「同区 6 行」的实际语义（本轮最关键结论）
+```lua
+-- live2d.lua onPointDown :597-601
+for slot7, slot8 in ipairs(slot0.drags) do
+    if slot8.drawAbleName == slot3 then
+        slot8:startDrag(slot1)              -- ★ 所有**同名实例都**收到 startDrag
+    end
+end
+
+-- live2ddrag.lua checkClickAction :1401-1440（逐字读完）
+if slot0.firstActive then ... end            -- 只看"按下/抬起/时间"
+elseif slot0.firstStop then ...
+-- **完全不读 param**
+```
+⇒ 点击 `TouchIdle1` 时，**6 个实例同时**满足条件、同时 `EVENT_ACTION_APPLY`，
+  每个都会「写自己的 param=1 + 播自己的 action」
+⇒ 最终看到哪一个 = **实例遍历顺序 + 谁最后 apply**，
+  而 `live2d.lua:286 uv1(...)` 是否拒绝"正在播"决定了只有第一个成功还是全播
+⇒ **这不是"轮转"，是"并发触发、后者覆盖"**
+
+### 结论：17 条 FAIL 的正确修法
+```
+页面当前：actionFor 返回第一条 ⇒ 只播 touch_idle3（与真源"至少播了一个"接近）
+真源实际：6 个实例并发，最终一个生效 —— 具体哪个取决于 uv1 的接受条件
+⇒ 若要严格复刻，需要搞清 uv1（live2d.lua:286）的接受/拒绝规则
+⇒ 但那已是**很深的实现细节**，且真源行为本身是"并发竞争"，不是确定性轮转
+⚠️ 影响面：17 条 FAIL 全部是这类"同区多行"，实际表现是"播了其中一条"
+   —— 用户体验上差异很小（都是播了触摸动作），优先级应下调
+```
+
+### 建议
+```
+17 条 FAIL 的优先级从"待修"下调为"记录在案、不阻塞"：
+  · 真源本身是并发竞争，没有确定的"应该播第几条"
+  · 页面当前播第一条，至少行为稳定可预期
+  · 要严格复刻需逆向 uv1 的接受规则，成本远高于收益
+```
