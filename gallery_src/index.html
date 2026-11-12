@@ -668,7 +668,11 @@ const RM = matchMedia('(prefers-reduced-motion: reduce)');   // 动效总开关�
    没有"需要关掉的花哨"，所以那颗按钮按用户要求删掉了（2026-09-28）。
    老用户 localStorage 里残留的 `bgfx:false` 会被 Object.assign 塞进来，但没人再读它——
    不清理是故意的：清它要写迁移代码，而那个键无害。 */
-let OPT = {voice:true, lines:true, remember:true, eye:true, login:true, gameMode:false};
+let OPT = {voice:true, lines:true, remember:true, eye:true, login:true, gameMode:false,
+           /* ★ S1093：默认对齐游戏引擎——Unity 侧 PartOpacity 曲线无条件应用
+              （il2cpp 符号面 setOpacityFromMotion 0 命中 = Web 库私有概念），
+              且游戏 Pose 框架数据为空 ⇒ 曲线是唯一互斥通道（85774 条/127 模型）。 */
+           l2dPartOpacity:true};
 try{ Object.assign(OPT, JSON.parse(localStorage.getItem(OPT_KEY) || '{}')); }catch(e){}
 function saveOpt(){ try{ localStorage.setItem(OPT_KEY, JSON.stringify(OPT)); }catch(e){} }
 function paintOpt(){ document.querySelectorAll('#gOpt button')

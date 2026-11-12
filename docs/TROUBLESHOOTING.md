@@ -17555,3 +17555,44 @@ S1092 注释里写 Markdown 强调 `Stand=**0**/Default=**1**`
   —— 逐内联 <script> 用 new Function 编译，精确报块号+错误；**这是语法唯一终判**
 流程红线：改 index.html 的 patch 落盘后必须立即跑它（长度核对 ≠ 语法正确）
 ```
+
+
+---
+
+## ✅ S1093｜PartOpacity 默认打开（对齐游戏引擎）+ 像素 diff 的噪声基线教训
+
+### 决定性依据（用户问"游戏中没有相关设置吗"引出的查证）
+```
+il2cpp 符号面（docs/spec/il2cpp_symbols.txt，2075 KB）：
+  setOpacityFromMotion   **0 命中**   ← Web 库（pixi-live2d-display）自创概念，Unity 引擎不存在
+  CubismPoseController    3 处（Live2D.Cubism.Framework.Pose）
+  CubismPoseData          3 处
+⇒ 游戏 = Cubism SDK for Unity：PartOpacity 曲线**无条件直接应用**（无开关）
+⇒ Pose 框架编译进了游戏但数据为空（defaultPoseIndex only）⇒ 互斥只靠曲线一条路
+⇒ Web 侧 vendor 默认 false 才是**偏离游戏**的一方；开 true = 消除偏差
+```
+
+### 改动
+```
+`let OPT = {..., gameMode:false}` → 增加 `l2dPartOpacity:true`（S1093 注释写明依据）
+⇒ 页面加载即经 S1092 绑定把 vendor 的 setOpacityFromMotion 置 true
+```
+
+### 验证（载荷，DoD 6.5）
+```
+新开页面 +2s：opt=true / vendor=true / core=true
+动作驱动翻转（aimierbeierding_3 的 PartPoseStand/PartPoseDefault）：
+  login（+2s）：stand=1, dflt=0   ← login 曲线用站姿件
+  idle （+6s）：stand=0, dflt=1   ← idle 曲线切默认姿势件
+同一对部件随动作翻转 = 曲线真正按动作驱动（比恒值更有说服力）
+```
+
+### ⚠️ 像素 diff 的噪声基线教训（判据方向）
+```
+三模型 off/on 截图 diff：aimierbeierding_3 6.30% / aierdeliqi_5 5.48% / ougen_8 3.43%
+疑点：ougen_8（无曲线模型）怎么也有 3.43%？
+补对照（同开关、间隔同 2.5s 的两张）：**4.55%** —— 纯 idle 循环动画的相位噪声
+⇒ 像素 diff 在"动画在播"的场景下信噪比不足，**不可作判据**
+⇒ 判据必须落在部件透明度载荷（PartPoseStand 1→0）——已在①②给出
+（off/on 的截图与压缩版留在 .diag/po_*.png 供人工复核，未进上下文）
+```

@@ -246,6 +246,7 @@
 
 | 功能 | 状态 | 关键事实 |
 |---|---|---|
+| **PartOpacity 通路默认打开**（S1093）| ✅ | 对齐游戏引擎（il2cpp 证实 Unity 无此开关、无条件应用曲线）；互斥实测正确（login: stand=1→idle: stand=0 翻转）；像素 diff 有 4.55% 动画噪声基线不可作判据 |
 | **表情面板**（建议 §5.3）| ✅ | 真源 `shipexpressionhelper.lua:117` `GetSpriteFromAtlas("paintingface/"..name, idx)`。**表情不是 Live2D 参数**，是 2D 贴图 ⇒ 用 overlay 实现。数据：`inputs/gamecfg/ship_skin_expression.json` **2094 条目**（键=**painting 名**）+ `Output/Paintingface/` **13910 个 PNG / 1.5 GB** |
 | **好感度追加台词**（建议 §5.1）| ✅ | 真源 `shipwordhelper.lua:313-331`：池上限 = `#split(main)` + `getCount(extra)`；`uv3` 读 **`pg.ship_skin_words_extra`**（独立表，**不是** `main_extra` 字段）。新增 `inputs/gamecfg/ship_skin_words_extra.json` **478 条目 / 3937 条阈值台词**（阈值只有 **100** 与 **1100**）|
 
