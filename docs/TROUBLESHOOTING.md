@@ -17215,3 +17215,104 @@ PASS 2157 / FAIL 28 / CONFOUNDED 189 / ERROR 15
 **通过率 2157/2389 = 90.29%**，覆盖率 100%
 其中 15 条 ERROR 有 9 条是 wuzang_3 的超时（S1084 已修）⇒ 修复后应更高
 ```
+
+
+---
+
+## 🔍 S1086｜三问深查：好感度机制 / pose3 / 表情表 / 数据源清单
+
+### ① 为什么不建立好感度机制？—— **因为真源的正主是 `ship_skin_words_extra`，而项目里缺这张表**
+
+**真源实现（`view/helper/shipwordhelper.lua:313-331`，逐字已核）**
+```lua
+GetMainSceneWordCnt(skinId, intimacy):
+    slot3 = 0
+    if main 字段非空:  slot3 = #string.split(main, "|")     -- 基础：正文段数
+    slot4, slot5 = uv3(skinId, intimacy)                     -- ★ 好感度追加
+    if slot4:  slot3 = slot3 + table.getCount(slot5)         -- 追加条数
+    return slot3
+```
+
+**`uv3` 的数据源（`shipwordhelper.lua:4`）**
+```lua
+slot3 = pg.ship_skin_words_extra        ← **独立的表**，不是 main_extra 字段
+```
+
+**这张表本机有、但项目 `inputs/` 里没有**
+```
+D:\AzurLaneLuaScripts\CN\sharecfg\ship_skin_words_extra.lua   **882 KB / 517893 字符**
+  · 条目数（按皮肤行 id）：**478**
+  · 结构：pg.base.ship_skin_words_extra[<id>] = { main_extra="", main={ {阈值,"台词"} }, ... }
+  · 好感度门槛分布：**1100 → 3914 条**、100 → 23 条
+  · 含 threshold 的 main 条目：**77**
+  · `main_extra` 字段：总 67 个，**非空 0**（该字段实际不用）
+```
+
+**所以「不建立好感度机制」的真实原因是：**
+```
+✅ 不是"设计上不要"，而是**数据没进项目**
+   inputs/gamecfg/ 只有 ship_skin_words.json（基础台词），没有 words_extra
+   inputs/sharecfg/ 只有 MANIFEST.json（空目录）
+⇒ 我此前说"等价于好感度=0 的基础池"是对的，
+  但那是因为**没数据**，不是"故意去掉好感度锁"
+```
+
+### ② pose3 / 表情表数据深查 —— **确认真缺失，且是"组件在、数据不在"**
+
+**pose3**
+```
+UnityPy 全量（264 包，MonoBehaviour=114 实例）：
+  CubismPoseController 出现 **156/264**
+  其 typetree 字段只有 5 个：
+    m_Enabled / m_GameObject / m_Name / m_Script / **defaultPoseIndex**
+  ⇒ **没有 Groups / PoseData / _partGroups 任何组数据字段**
+全盘按内容扫描 8839 个 json：
+  "Live2D Pose Setting" 命中 **0**
+  "Live2D Expression Setting" 命中 **0**
+⇒ pose3 数据在本机**完全不存在**（不是提取漏了）
+```
+
+**表情表**
+```
+D:\AzurLaneLuaScripts\CN\sharecfg\ship_skin_expression.lua  **2,294,600 B** ← 本机有！
+但本项目 inputs/sharecfg/ 只有 MANIFEST.json ⇒ **没导入**
+⇒ 表情表**可以补**，只是还没进项目
+```
+
+### ③ 数据源清单是否可借鉴 —— **可借鉴，而且本机全都有**
+
+**建议 §9 列的 11 项，本机实测可用性：**
+```
+✅ D:\AzurLaneLuaScripts\CN\  （CN/EN/JP/KR/TW 五语言齐全）
+   sharecfg\ship_skin_expression.lua   2,294,600 B   ← 表情全量表（项目缺）
+   sharecfg\ship_skin_words.lua          131,723 B
+   sharecfg\ship_skin_template.lua       233,675 B
+   sharecfg\l2dhx.lua                        990 B
+   sharecfg\ship_l2d.lua               4,085,824 B   ← 规格表真源
+   gamecfg\assistantinfo.lua              39,448 B   ← 事件表
+   view\ship\live2d.lua                   39,179 B   ← 播放器调度（最值得读）
+   view\ship\live2ddrag.lua               45,848 B
+➕ 建议没提但同样关键：
+   sharecfg\ship_skin_words_extra.lua    882,408 B   ← **好感度追加台词**
+   view\helper\shipwordhelper.lua                     ← 池容量真源
+✅ D:\AzurLaneData\ 也在（另一份数据源）
+⚠️ 建议提到的 GitHub 外部仓库（Dimbreath/AzurLaneData、Azure-Gravure、Chaoray）
+   ⇒ **本机已有等价物，不需要联网下载**
+```
+
+**所以「数据源清单」这一条应当从「不适用」改为「已具备，只是没接入管线」——这是我上一轮判断错的地方。**
+
+### 结论：三项可补数据
+| 数据 | 本机有？ | 项目已接入？ | 价值 |
+|---|---|---|---|
+| `ship_skin_expression.lua`（表情）| ✅ 2.29 MB | ❌ | 表情面板 + 自动表情（建议 §5.3）|
+| `ship_skin_words_extra.lua`（好感度台词）| ✅ 882 KB | ❌ | **真正的"满好感度"池**（建议 §5.1）|
+| pose3 | ❌ 数据根本没有 | — | 无法补，只能靠 PartOpacity 曲线 |
+
+### 全量状态（又一次被 Chrome 截断）
+```
+spec_final：793/2388（第 3 次在长跑中段断连）
+  PASS 696 / FAIL 6 / CONFOUNDED 80 / ERROR 11
+  最后一次错误仍是 WinError 10054
+⇒ 用 **spec_f3 + spec_f4 合并（2389 条 / 90.29%）** 作为停止条件② 的结论更可靠
+```
