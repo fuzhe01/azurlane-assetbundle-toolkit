@@ -19721,3 +19721,54 @@ state_sets 的键 = TouchDrag23 / TouchDrag24 / TouchIdle2 / TouchIdle5 …
 ② 若键确实是区名 ⇒ 真源语义是「**点这个区时**写这些参数」，
    而页面把它当成「**播这个动作时**写」，两种语义完全不同 ⇒ 页面实现方向错
 ```
+
+
+---
+
+## ✅ S1157｜结论定案：`state_sets` 的键是**区名**，页面按**动作名**去查 ⇒ 方向错，永不生效
+
+### 决定性证据
+```
+feiteliekaer_4 的 110 个动作组里：
+  TouchDrag23    ✗ 不在
+  TouchDrag24    ✗ 不在
+  TouchIdle2     ✗ 不在
+  TouchIdle5     ✗ 不在
+  touch_drag23   ✗ 不在
+  touch_idle2    ✓ 在（但注意大小写/下划线不同）
+
+⇒ `state_sets` 的键 `TouchDrag23` / `TouchIdle2` **不是动作组名，是 drawable 名**
+```
+
+### 真源语义（修正后的理解）
+```json
+touch_drag27: {"change": [[1, ["TouchDrag23"], 1], [1, ["TouchDrag24"], -1]], "type": 2}
+```
+含义：**「点 TouchDrag23 这个区时，把它设为 1；点 TouchDrag24 时设为 -1」**
+—— `change` 的第一个参数是 **mode**，第二个是**目标区/参数名列表**，第三个是**值**。
+
+⇒ 与 `ougen_8` 的 `{"change":[[2,["touch_idle12"],7]],"type":1}` 对照：
+  那里 `touch_idle12` **确实**是动作组名 ⇒ 两种形态都存在，
+  **键可以是动作名，也可以是区名，取决于数据**。
+
+### 页面实现的缺陷（确认）
+```js
+// gallery_src/index.html:2750-2752
+if(keyAct && typeof ss[keyAct]==='number'){ ... }        // 只查「当前动作名」
+if(!hit && keyIdle!==null && typeof ss[keyIdle]==='number'){ ... }  // 再查「idle 号」
+if(!hit) continue;                                       // 都不中就跳过
+```
+⇒ **只支持「动作名/idle 号」两种查询键，不支持「区名」**
+⇒ `feiteliekaer_4` 的键全是区名 ⇒ 全部落到 `continue` ⇒ state_sets 永不应用
+⇒ 电视内容（由 `TouchIdle2/5/8/12` 组合控制）永远不切换
+
+### 修复方向（下一轮，需用户确认后再动）
+```
+在 `:2750` 之前加一条分支：若 `ss` 的键能在**当前模型的 drawable 清单**里找到，
+则按「命中该区时写这些参数」处理（而不是"播某动作时写"）。
+触发点在：点击命中该区的那一刻（与 `stateFind` 同级）。
+⚠️ 这属于**新增机制**，必须先确认：
+   ① 全库有多少行是"键=区名"形态（影响面）
+   ② 真源 `change` 的 mode 语义（1 vs 2 的差别）
+   ③ 不能只看 feiteliekaer_4 一个模型的形态就动手
+```
