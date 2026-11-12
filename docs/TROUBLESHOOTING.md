@@ -16970,3 +16970,72 @@ chrome_tree.py:731-756 `_purge_all_diag_soft()`：
 切模型测试：Page.navigate 整页重载 3 轮 × 10 模型，heap 305→786→212→632 MB（无单调增长）
 ⇒ 页面侧无泄漏，但**整页重载 + 逐条 fetch motion 在 15.7 GB 机器上长跑会累积系统级压力**
 ```
+
+
+---
+
+## ✅ S1081｜找到并修掉真正的根因（审核第三十轮，全部实测确认）
+
+### 根因 1：每条 spec 整页 `Page.navigate` —— **96.2% 是多余的**
+```
+`nav_to_model` 有 5 个调用点（:352/:397/:615/:811/:845），每条 spec 都调
+2388 条只有 **90 个模型** ⇒ **2298 次多余重载**
+单模型资产 21–47 MB ⇒ 全量约 **81.6 GB 重复流量**
+叠加 `Network.setCacheDisabled(True)` ⇒ 连 moc3 都不缓存
+⇒ 实测 4.53 s/条 ⇒ 全量 3.0 小时
+```
+
+### 根因 2：`detach_frames` 只装一次，但每条 nav 都销毁 JS 上下文
+```
+`:1224 pg.detach_frames(fps=60)` 全文**只出现 1 次**（主循环之外）
+
+我实测（.diag/_probe_pump.py）：
+  ① 启动后          pump=false
+  ② detach 后       pump=true
+  ③ 播 main_1       group 'main_1' → 'main_1'  **未推进**
+  ④ Page.navigate 后 pump=**false**  group 未推进  **帧源泵死了**
+⇒ 从第 2 条起帧源泵就是死的，`fps=43.5` 只是启动读数
+⇒ **这解释了为什么 run3 在长跑后出现大规模异常**
+```
+
+### 修法（`nav_to_model` 一处改动解决两条）
+```
+① 同模型短路：`_nav_last_model == model` ⇒ 只 goto_idle，**不 navigate**
+② 真发生 navigate 时，**立即重装帧源泵**（detach_frames + require_frames）
+```
+
+### 实测验证（修复后）
+```
+40 条（单模型）：61.6s ⇒ 1.54 s/条（此前 4.53 s/条，快 2.9 倍）
+242 条 / 26 模型：550.6s ⇒ 2.28 s/条，**ERR 0**
+  PASS 212 / CONFOUNDED 30 / FAIL 0 ⇒ **87.6%**
+  闸门②③ 全过（PASS 212 + CONF 30 = 242）
+⇒ **同样是 242 条附近，run4 崩了，这次 0 错误跑完**
+```
+
+### 审核同时撤回了他自己上一轮的两条 P0（我接受）
+```
+① `_purge_all_diag_soft` 杀 renderer → **撤回**
+   launch() 行序是 enforce_quota(:769) → clean_profile(:773) → Popen(:778)
+   软清在 Popen **之前**跑，那时 `_JOBS` 是空集 ⇒ 杀的是别的会话，不是自己刚起的
+   且杀 renderer 不会产生 10054（主进程还活，CDP 命令照常返回）
+   ⇒ **10054 只能来自 ws 对端进程整个消失**
+② 「配额回收删活跃 profile」→ 机制上不可能（且配额本身已失效但无害）
+   `.diag` 候选 17 目录 / 3.10 GB > 3.0 GB 上限，但唯一的 chrome_* 就是 kept[0]，
+   两段删除循环都取不到；能删的 16 个全是 0.00 GB ⇒ 与日志「释放 0.00 GB」逐字吻合
+```
+
+### 我的另一处错（审核指出）
+```
+我写「4 次都同一错误（WinError 10054）」—— **前提不成立**
+run1/run2：日志里 **0 条 ERROR、0 条 10054、无收尾行**
+  ⇒ Python 进程被外部强杀（run2 的 profile 仍留盘上，证明 kill_tree 没执行）
+run3/run4：有收尾行 + 大量 10054
+⇒ **两类完全不同的故障**，不能用同一个补丁覆盖
+```
+
+### 全量已重启
+```
+pid 见 .diag/spec_f3.log.pid / 分母 2388 / ckpt-every 50 / max-consec-err 8
+按新速度 2.28 s/条估算 ⇒ 约 **90 分钟**
+```

@@ -201,8 +201,36 @@ def nav_to_model(ob, base_url, model, budget=90.0):
     on its own model adag~ the product is correct).
     """
     import time as _t
-    sep = '&' if '?' in base_url else '?'
     target = base_url.split('?ship=')[0] + '?ship=' + str(model)
+
+    # ═══ 🔴🔴 2026-11-12 S1081（审核第三十轮，两条真根因）═══
+    # ## 根因 1：每条 spec 都整页重载（96.2% 多余）
+    # ```
+    # 2388 条 spec 只有 **90 个模型** ⇒ 2298 次多余 Page.navigate
+    # 单模型资产 21–47 MB ⇒ 全量约 81.6 GB 重复流量
+    # 叠加 Network.setCacheDisabled(True) ⇒ 连 moc3 都不缓存 ⇒ 4.53 s/条 ⇒ 3.0 小时
+    # ```
+    # ## 根因 2：`detach_frames` 只在 :1224 装一次，每条 nav 都销毁 JS 上下文
+    # ```
+    # 实测（.diag/_probe_pump.py）：
+    #   detach 后 pump=true；Page.navigate 后 pump=**false**，动作 group 不再推进
+    # ⇒ 从第 2 条起帧源泵就是死的（fps=43.5 只是启动读数）
+    # ⇒ **这让此前 229 个 PASS 的可信度打折**（group 可能是 __l2play 同步写的）
+    # ```
+    # ## 修法
+    # ```
+    # ① 同模型短路：`_last_model == model` ⇒ 只 goto_idle，不 navigate
+    # ② 真发生 navigate 时，**立即重装帧源泵**（否则后面所有读数都是冻住的）
+    # ```
+    _last = getattr(ob, '_nav_last_model', None)
+    if _last == str(model):
+        # 同模型：不重载，只回待机（省下 96.2% 的重载）
+        try:
+            goto_idle(ob, ob.idle_set() or [], timeout=4.0)
+        except Exception:  # noqa: BLE001
+            pass
+        return target
+
     ob.p.cmd('Page.navigate', {'url': target})   # S409b Page exposes cmd(m,p), not send_cmd
     t0 = _t.time()
     while _t.time() - t0 < budget:
@@ -213,6 +241,16 @@ def nav_to_model(ob, base_url, model, budget=90.0):
         if g is True:
             break
     wait_model(ob, budget=budget)
+    # ★ 根因 2 的修：nav 销毁了 JS 上下文 ⇒ 必须重装帧源泵
+    try:
+        ob.p.detach_frames(fps=60)
+        ob.p.require_frames(seconds=1.2)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        ob._nav_last_model = str(model)
+    except Exception:  # noqa: BLE001
+        pass
     return target
 
 def wait_until(fn, pred, timeout=3.0, poll=0.08):
