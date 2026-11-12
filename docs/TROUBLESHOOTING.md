@@ -17834,3 +17834,45 @@ S1096「TouchDrag25 走 bbox 分支」→ 实为 4 顶点 quad（真实形状）
 TouchIdle1 的真源配置是**一个区 6 行 action**（touch_idle3/6/9/12/15/18，各带 at.num）
 ⇒ 连点该区应轮转；画廊恒播第一行 touch_idle3 = 17 条 FAIL 的根因（轮转链未实现）
 ```
+
+
+---
+
+## 🔴 S1099｜问题3 收底：几何与真源等价，A 方向四个假设全部被推翻
+
+### 四次假设的生命周期（全部实测推翻，留痕防重犯）
+```
+假设1（S1095）画布边缘命中 circle 开关 ⇒ 判定区过大
+  → 实为点在**面板 UI** 上（pill 文案属面板条目模板 :11964）
+假设2（S1096）TouchDrag25 走 bbox 分支（无 quad）
+  → 实为 verts=4 ⇒ 走 quad 分支（真实形状）
+假设3（S1098）touch_drag33 是参数级伪区（不在 ship_l2d_map）
+  → 实为真源区 **TouchDrag22** 的参数（kind=drag, param=touch_drag33）
+假设4（S1099）quad 硬编码对角线与 mesh indices 不同 ⇒ 覆盖差异
+  → 实测四区（TouchHead/TouchIdle1/TouchDrag22/TouchDrag25）
+    真实 indices 与硬编码**只是对角线不同**，而四者都是**凸四边形**
+    ⇒ 两种划分覆盖完全相同 ⇒ 无差异
+```
+
+### enable 白名单的真实分布（决定性数据）
+```
+kind=action  + enable=True    **13 行**   ← 只有 action 类有白名单
+kind=action  + enable=False     8 行
+kind=circle  + enable=False    **10 行**   ← circle 全部无 enable
+kind=drag    + enable=False    **16 行**   ← drag 全部无 enable
+kind=global  + enable=False     3 行
+kind=typed   + enable=False     4 行
+⇒ 真源里 circle/drag 类**任何时候都可点**（数据事实，不是实现缺陷）
+```
+
+### 结论
+```
+✅ 画廊判定几何与真源**等价**（4 顶点标记件，凸四边形，对角线无关）
+✅ 门控四层全部实现（visible / enable / ignore / ignore_action+react）
+✅ 选择规则对齐（dragParts 下标最大者胜、未注册不参与）
+⇒ 用户报的「隐形换装区点了不该有反应」**比游戏更严格**，是产品策略需求，
+  不是缺陷修复。可选项（需用户拍板范围）：
+   A1 只禁 circle 类点击（保留 drag 拖动模型）
+   A2 circle + drag 都禁点击（只留 action 类 + 标准三部位）
+   A3 保持现状（与游戏一致）
+```
