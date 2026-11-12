@@ -17780,3 +17780,57 @@ S1096 我写：「TouchDrag25 走 else 分支 = 纯 bbox，零形状检验 ⇒ �
 ⇒ 教训：修"行为不一致"类问题，第一步必须是**用真源配置 + 产品实测并排对照**，
   而不是从实现代码猜根因。本轮第三次才做这件事（ship_l2d_map vs 页面实测），一次就对上。
 ```
+
+
+---
+
+## ✅ S1098｜判定区"能不能点"的完整机制（用户问"机制都不清楚吗"）+ 真缺陷定位
+
+### 真源四层门控（逐层实测/查证）
+```
+① drawable dynamicFlags bit0 = IsVisible
+   实测包装函数 getDrawableDynamicFlagIsVisible 读数 = bit0，**读得对**
+   shengluyisi_5：Touch 区 40 个里 34 个常开、6 个静态隐藏（raw=32, bit0=0）
+   ⚠️ 30 个触区在 idle/touch_head/idle9/main_1 **四动作下 bit0 恒 true**
+   变的是 bit2/bit5/bit6（属性变化标志），不是可点性
+② enable 白名单（真源 live2d.lua:190-200，ship_l2d_map 的 enable 字段）
+   shengluyisi_5 40 个区里 **13 个带 enable**，如
+     TouchDrag1 → enable ["touch_idle2","touch_idle4","idle2","idle3","touch_drag1"...]
+   ⇒ **这就是用户说的「只有某些动作中这些区才该有反应」**
+③ ignore 黑名单（同源，页面 :4230-4231 实现）
+④ ignore_action / ignore_react（该区被点时是否播动作/产生反应）
+   51/54 行带 ignore_action:1
+```
+
+### 🐛 真缺陷：非白名单动作下，点击落到「另一个候选」而不是「无反应」
+```
+同一坐标 (701,366)，shengluyisi_5：
+【A】播 idle2（TouchDrag1 的白名单内）→ 命中 TouchIdle1 → 播 touch_idle3 ✓
+【B】播 main_5（不在白名单）→ 命中 **touch_drag33 的 circle 开关** → 切参数（pill
+     "circle 开关 · touch_drag33 → 1"）
+⇒ 真源语义应是「无反应」，页面却把这次点击**分配给了另一个候选区**
+⇒ 用户报的"很多不该有互动的地方有互动"= 这个机制：多候选里总有一个能接住点击
+```
+
+### circle 开关的两条触发路径（一条对、一条错）
+```
+✅ 真源区路径：{"draw":"TouchDrag25","kind":"circle","param":"touch_drag29"}
+   —— circle 绑定在**具体区**上，点该区的 drawable 才切参数（真源语义）
+❓ 待查路径：touch_drag33 在 ship_l2d_map 里**查不到该区**，但页面能触发它
+   ⇒ 它来自参数级 circle（costume_params.json），几何可能来自 PARAM_DRAWABLES 影响集
+   ⇒ 若成立，则同一参数**既是"区触发"又是"参数影响集触发"**，后者不是真源语义
+   下一步：查 TouchDrag33 的真实区名/归属，确认 circle 是否双路径
+```
+
+### 本轮两次自我纠正（留痕）
+```
+S1095「画布边缘点中 circle 开关 ⇒ 判定区过大」→ 实为点在面板 UI 上（pill 归属读错）
+S1096「TouchDrag25 走 bbox 分支」→ 实为 4 顶点 quad（真实形状），且 idle 下它 bit0=true
+⇒ 教训：判定类问题必须**真源配置 + 产品实测并排对照**，不要从实现代码推断
+```
+
+### 问题1（28 条 FAIL）的同源发现
+```
+TouchIdle1 的真源配置是**一个区 6 行 action**（touch_idle3/6/9/12/15/18，各带 at.num）
+⇒ 连点该区应轮转；画廊恒播第一行 touch_idle3 = 17 条 FAIL 的根因（轮转链未实现）
+```
