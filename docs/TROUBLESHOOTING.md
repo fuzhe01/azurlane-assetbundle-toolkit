@@ -19668,3 +19668,56 @@ touch_drag23/24 是孤立参数（①）⇒ 写它不会改变任何可见部件
 ② `state_type=2` / `state_modes` 的语义（真源在哪个函数里）
 ③ 电视画面的可见部件由哪些参数驱动 —— 查 TouchIdle2/5/8/12 的影响集
 ```
+
+
+---
+
+## 🔴 S1156｜根因锁定：`listener_data.change` 的键是**动作名**，但 `feiteliekaer_4` 用的是**区名** ⇒ 页面永不命中
+
+### 真源数据结构（`ship_l2d` 的 `listener_data`）
+```json
+touch_drag27: {"change": [[1, ["TouchDrag23"], 1], [1, ["TouchDrag24"], -1]], "type": 2}
+touch_drag26: {"change": [[1, ["TouchDrag23"], 1], [1, ["TouchDrag24"], 1],
+                          [2, ["TouchIdle2","TouchIdle5","TouchIdle8","TouchIdle12"], 0]], "type": 2}
+格式：change = [mode, [**触发条件名列表**], 值]
+```
+对照 `ougen_8` 的已知正确形态：
+```json
+{"param":"KissShow","type":7,
+ "state_sets":{"touch_idle12":7,"touch_idle24":0},
+ "listener_data":{"change":[[2,["touch_idle12"],7],[2,["touch_idle24"],0]],"type":1}}
+⇒ 语义：「动作 touch_idle12 播放时，把参数 KissShow 设为 7」
+   **触发条件 = touch_idle12（动作名），被写的参数 = KissShow（本行 param）**
+```
+
+### 页面实现（`gallery_src/index.html:2750-2752`）
+```js
+if(keyAct && typeof ss[keyAct]==='number'){ v=ss[keyAct]; ... hit=true; }   // keyAct = 当前动作名
+if(!hit && keyIdle!==null && typeof ss[keyIdle]==='number'){ ... hit=true; }
+if(!hit) continue;    // ← 查不到就跳过
+```
+
+### `feiteliekaer_4` 的矛盾（本轮实测确认）
+```
+state_sets 的键 = TouchDrag23 / TouchDrag24 / TouchIdle2 / TouchIdle5 …
+页面用 keyAct（当前动作名，如 'touch_drag27'）或 keyIdle（idle 号）去查
+⇒ 键名是**区名/参数名**，与动作名**不匹配** ⇒ `if(!hit) continue` ⇒ **永不生效**
+```
+### 补充实测（证明这就是画面不变的原因）
+```
+· touch_drag23 / touch_drag24 是**孤立参数**：
+  全模型 1651 个 drawable，设 0 vs 设 1 **变化 0 个**（td24 那 1 个是 0.01 呼吸噪声）
+· 设 touch_drag23=1 也不联动 DIANHU2..12（电视参数族）⇒ 只是自己变
+⇒ 电视内容的真正载体是 `TouchIdle2/5/8/12` 等一批参数（由 state_sets 组合控制）
+  而 state_sets 永不生效 ⇒ **画面当然不变**
+```
+
+### 待确认（下一步，不再猜）
+```
+① `state_sets` 的键在 `feiteliekaer_4` 里到底是「区名」还是「参数名」？
+   它名字形如 TouchDrag23（区名风格），但 TouchDrag23 同时也可能是动作名的变体
+   ⇒ 需查 `TouchDrag23` 是否存在于该模型的**动作组**里
+   （若存在同名动作组，则该键是动作名，页面逻辑对，只是大小写/下划线不匹配）
+② 若键确实是区名 ⇒ 真源语义是「**点这个区时**写这些参数」，
+   而页面把它当成「**播这个动作时**写」，两种语义完全不同 ⇒ 页面实现方向错
+```
