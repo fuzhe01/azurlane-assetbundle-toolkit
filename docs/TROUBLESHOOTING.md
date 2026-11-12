@@ -17316,3 +17316,73 @@ spec_final：793/2388（第 3 次在长跑中段断连）
   最后一次错误仍是 WinError 10054
 ⇒ 用 **spec_f3 + spec_f4 合并（2389 条 / 90.29%）** 作为停止条件② 的结论更可靠
 ```
+
+
+---
+
+## ✅ S1087｜A 件完成：两张缺失表已从 lua 真源导入
+
+### 新增 `scripts/import_lua_words_extra.py`
+```
+从 D:\AzurLaneLuaScripts\CN\sharecfg\ 解析两张表 → inputs/gamecfg/*.json
+
+ship_skin_words_extra.json   **478 条目 / 3937 条阈值台词** / 730,237 B
+  结构：{皮肤行id: {字段: [[好感度阈值, "台词"], ...]}}
+  阈值取值实测只有两个：**100** 与 **1100**
+  样例 999010: [100, "「勾起嘴角」…了解。是这样吗…？…|判定——主人的状态属于「偷懒」…"]
+
+ship_skin_expression.json    **2094 条目（按 painting 名）** / 772,669 B
+  结构：{painting名: {字段: "表情索引"}}，只存非空字段
+  样例 dunkeerke: {touch:"2", touch2:"1", home:"1", propose:"2", ...}
+```
+
+### 🔴 一个必须记住的结构坑
+```
+expression 的键是 **painting 名**（`dunkeerke` / `A2_2` / `I13_3`），**不是数字 id**
+第一次按 `[<数字>]` 解析 ⇒ **0 条目**
+⇒ 这正是建议 §5.3 说的「必须按 painting 名查，不能全局统一」
+```
+
+---
+
+## 🌐 pose3 数据来源：网上查证结论
+
+### 决定性证据（perfare 原文，AzurLaneLive2DExtract 作者）
+> 「程序在原本 AzurLaneLive2DExtract 基础上…**最主要的是实现了 physics3.json 的还原**，这样其他游戏的 Live2D 也都可以提取了，**原本这个文件在导入 Unity 时会跟 model3.json 和 moc3 一样被转换成 MonoBehaviour**」
+
+⇒ 工具作者明确说：**physics3 需要专门还原**，还原列表里**没有 pose3 / exp3**。
+
+### 提取流程的实测输出（[zhouxuebin 博文](http://www.zhouxuebin.club/blog/posts/azurlane-live2d/1a99be85/)）
+> 「点开 aidang_2，里面会有 aidang_2.moc3、aidang_2.model3.json 和 aidang_2.physics3.json，以及 motions 和 textures 两个文件夹」
+
+⇒ 标准提取产物**只有三类 + 两个目录**，没有 pose3/exp3。
+
+### 与本机实测完全一致
+```
+UnityPy 264 包：CubismPoseController 156/264 存在，但 typetree 只有 defaultPoseIndex
+全盘 8839 个 json：'Live2D Pose Setting' / 'Live2D Expression Setting' 各 0 命中
+```
+
+### 结论
+```
+❌ 碧蓝航线**没有**骨架级 pose3/exp3 资源文件
+✅ 它的"表情"走的是 lua 表（ship_skin_expression，**已导入**）
+✅ 它的"部件互斥"走 PartOpacity 曲线（85774 条，127 模型）
+✅ 它的"pose 控制器"组件在，但只序列化了 defaultPoseIndex（无组数据）
+⇒ **pose3 无法获取**，网上也不存在——不是提取工具的问题，是游戏本身不用这套
+```
+
+### 参考链接
+- [perfare/AzurLaneLive2DExtract](https://github.com/Perfare/AzurLaneLive2DExtract) — 官方提取器（已停止维护）
+- [碧蓝航线的 Live2D 提取与播放](http://www.zhouxuebin.club/blog/posts/azurlane-live2d/1a99be85/) — 提取流程与产物清单
+- [bungaku-moe/Azure-Gravure](https://github.com/bungaku-moe/Azure-Gravure) — 交互参考（建议 §9 引用）
+- [nobbyfix/AzurLaneSourceJson](https://github.com/nobbyfix/AzurLaneSourceJson) — lua 转 json（与本轮做法同路）
+- [Live2D 官方 Pose 文档](https://docs.live2d.com/en/cubism-sdk-manual/pose-ue/) — 说明 pose3 是可选配置
+
+---
+
+## B 件进度
+```
+spec_g（--skip 1867 续跑 521 条）：50/521
+PASS 48 / CONFOUNDED 2 / FAIL 0 / ERROR 0
+```
