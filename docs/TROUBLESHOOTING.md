@@ -18185,3 +18185,48 @@ costumeHitV 入口前置 `if(!window.__costumeClickEnabled) return null;`（默�
 ② 点击三个原可点位置 (920,411)/(943,452)/(917,410) ⇒ Cloth3 恒 0 **无反应** ✅
 ③ 面板路径 __costumeToggle('Cloth3') ⇒ 返回 true，Cloth3 **0→1** ✅ 面板可用
 ```
+
+
+---
+
+## 🔍 S1108｜系统性排查「还有没有同类问题」（自造层 + 数据源误用）
+
+### 排查方法
+```
+按「同一语义是否存在多套实现」分组扫描 index.html，再逐条与真源对照：
+  【命中/点击】hitAll / hitAt / localHit / costumeHitAt / costumeHitV / splitHitAt / areaViz
+  【动作选择】actionFor / actionListIndex / dragGroupOf / animDispatch / fillterAction
+  【参数写入】stateApply / paramExec / listenerApply / costumeToggle / setTargetValue
+```
+
+### 🔴 找到 1 处**仍在生效**的同类问题
+```
+`dragGroupOf(name)` —— **按编号轮转猜动作组**（:12068），兜底在 :13147-13149 仍生效
+  逻辑：`groups.includes(name) ? name : (find 忽略大小写 || dragGroupOf(name))`
+  注释自证（:13135）：「再落到 dragGroupOf('TouchHead') → 按编号轮转 → touch_drag1 ❌」
+  :1635 亦注明「只在碰巧对上时成立」
+真源：`live2d.lua onPointDown` 只有 `GetDragPart()` 命中 dragParts 才 startDrag，
+      命中不到就**什么都不做**（:12934 `if #slot0.drags > 0 and GetDragPart() > 0 then`）
+⇒ 当 ship_l2d_map 没有该区条目时，页面会「猜一个动作播」，真源是「不播」
+⇒ 与装扮热区同族缺陷：**用启发式补真源没有的行为**
+```
+
+### ✅ 查过没问题的（不是同类问题）
+```
+· animDispatch —— 真源 AnimatorController 的 AnyState→idleN 条件（:3583 已逐字对照），不是自造
+· splitHitAt / COSTUME_DRAG —— **2026-11-02 用户已裁定取消启用**，表清空为 {}（:2088-2099）
+  且当时就记录了同样的理由「分屏线与判定区空间重合会抢点击」—— 与本轮发现同源，说明这个模式早有先例
+· costumeBoxes/costumeHitV —— 本轮已按用户决定禁用点击（S1106，开关关闭可逆）
+· hitAll/hitAt/localHit —— 真源路径（按 drawable 顶点求交），与游戏一致
+· stateApply/paramExec —— 参数写入管线，已有多轮真源对照（§311/§316）
+```
+
+### 同类问题的**共同模式**（这是可复用的判据）
+```
+症状：某个交互「时灵时不灵」或「在不该有反应的地方有反应」
+根因模式：**用启发式/影响集补真源没有的行为**
+  · 装扮热区：用「参数影响集」当可点区域（游戏只有 drawable 命中）
+  · dragGroupOf：用「编号轮转」猜动作组（游戏只有 dragParts 表命中）
+  · 拆分屏：用「屏幕窄带」当拖动区（游戏是 offsetX/offsetY 按位移算）
+⇒ 判据：凡是「真源查不到 ⇒ 我猜一个」的兜底，都要当作**嫌疑点**逐个核对
+```
