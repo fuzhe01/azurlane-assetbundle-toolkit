@@ -19855,3 +19855,73 @@ feiteliekaer_4    ：state_sets 的键形态不同 ⇒ 一直静默失效
 而且当前回归判据**没有任何一条能发现它**。
 要根治不能逐条补，得先补一条"全库 state_sets 生效性"的判据。
 ```
+
+
+---
+
+## 📋 S1159｜回答「L2D 互动还会有其它吗」——**穷举清单**（不再靠猜）
+
+### ① 真源只有 16 种触发类型（`live2dpainting.lua` 的 `DRAG_*` 常量）
+```
+ 1 DRAG_TIME_ACTION        按住 + 参数到位 + 持续 time 秒     95 行 / 40 模型
+ 2 DRAG_CLICK_ACTION       点击播动作                      3329 行 / 126 模型
+ 3 DRAG_DOWN_ACTION        按下即播                          14 行 / 10 模型
+ 4 DRAG_RELATION_XY        拖动 X/Y 达到目标并持续            8 行 /  5 模型
+ 5 DRAG_RELATION_IDLE      idle 状态关联                      1 行 /  1 模型
+ 6 DRAG_CLICK_MANY         多次点击推进                      24 行 / 18 模型
+ 7 DRAG_LISTENER_EVENT     监听事件触发                      94 行 / 32 模型
+ 8 DRAG_DOWN_TOUCH         按下触摸                           1 行 /  1 模型
+ 9 DRAG_CLICK_PARAMETER    参数条件点击                      12 行 /  1 模型
+10 DRAG_ANIMATION_PLAY     动画播放                          28 行 / 14 模型
+11 DRAG_CLICK_RANGE        参数区间点击                      41 行 /  9 模型
+12 DRAG_EXTEND_ACTION_RULE 扩展动作规则                      24 行 / 17 模型
+13 DRAG_WITH_PARAMETER_MOVE 带参数移动                        7 行 /  2 模型
+14 DRAG_MOVE_DOWN_UP       下-上移动                          **0 行 / 0 模型**（全库无）
+15 DRAG_GAME_XIAQI         游戏下棋                           9 行 /  1 模型
+16 DRAG_GAME_XIAQI_RESULT  下棋结果                           2 行 /  1 模型
+```
+⇒ **互动机制的全集就是这 16 种，没有第 17 种。**
+   （type=14 全库 0 行 ⇒ 无需实现）
+
+### ② 但「type」只是**一层**。完整机制是 4 层组合
+```
+层 1  触发方式  ：上述 16 种 type
+层 2  数据载体  ：kind（action 3138 / circle 428 / drag 260 / global 145 /
+                        type7 84 / typed 35 / none 34）
+层 3  参数联动  ：relation（69 行）、listener_data（129 行）、state_sets（128 行）、
+                  action_list（38 行）、parameter_range（4 行）、offset_circle（1 行）
+层 4  门控      ：enable(571) / ignore(1400) / ignore_action(3874) / ignore_react(3962)
+                  / limit_time(3528) / focus(70) / down(70) / trigger_rate(28)
+⇒ **"还会有其它吗"的答案是：不会有新的 type，但层 2~4 的组合形态可能还没覆盖全**
+   （本轮 TD23/24 就是层 3 的 `state_sets` 有两种键形态，不是新 type）
+```
+
+### ③ 32 个字段 = 32 个可能没接的机制点
+```
+核心：draw/kind/type/at/action/param/target/num/time/range/mode/start_value
+联动：relation / listener_data / state_sets / action_list / parameter_range
+     / parts_data(111 行) / offset_circle / relation_parameter
+门控：enable / ignore / ignore_action / ignore_react / limit_time / focus / down
+     / trigger_rate / rate / fallback_idle / trigger_index / trigger_name
+其它：offset_x / offset_y / dragAxis / drag_direct / range_abs / smooth / revert
+     / revert_smooth / revert_action_index / react / react_pos_x / react_pos_y
+     / save_parameter / param_was_action / circle / draw
+```
+
+### ④ 页面自己标注的缺口（13 处，见 S1158）
+```
+type=4 DRAG_RELATION_XY  未接（8 行 / 5 模型）
+action_list 逐格推进      未实现（38 行）
+SetTouchParts            从未实现
+state_sets 键=区名形态    未支持（265 条 / 20 模型）
+COSTUME_DRAG（分屏线）     不接线（0 行，表已清空）
+```
+
+### 直接回答
+```
+「L2D 互动还会有其它吗？」
+⇒ **type 层面不会有新的了**（16 种穷举完毕，14 号全库 0 行）。
+⇒ 但**层 3（参数联动）的形态**还有未覆盖的，本轮已发现 265 条 state_sets。
+⇒ 未知的是：relation / parts_data / offset_circle 这些字段的**全部形态**是否都覆盖了
+   —— 这需要逐字段扫一遍全库，不是靠 type 清单能回答的。
+```
