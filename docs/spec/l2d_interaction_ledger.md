@@ -120,7 +120,7 @@
 |---|---|---|---|
 | 1 | `state_sets(键=区名)` | 265 | 页面只支持「动作名/idle 号」查询键，不支持**区名**形态 ⇒ 265 条从未生效 |
 | 2 | `at.time` | 189 | type=1/4 需「按住 + 参数到位 + 持续 time 秒」；页面按一次性判定 |
-| 3 | `parts_data(111) / relation.delayed(9) / offset_circle(1)` | 121 | 覆盖情况未核实（本轮只做了形态统计） |
+| 3 | `parts_data` / `relation.delayed` / `offset_circle` | ~~121~~ | **✅ 已核实：三个都已实现**（见第六节核验记录） |
 | 4 | `action_list 逐格推进` | 38 | S1115 已查清：真源是「多实例并发、isPlaying 只让第一个播」，非轮转 |
 | 5 | `at.index / at.reset_index_action / at.reset` | 18 | 三个键页面完全未读取 |
 | 6 | `at.click_cd / at.target_focus / at.win / at.const_fit / at.remove_com_list / at.delta` | 9 | 六个键页面完全未读取（量小但都是独立语义） |
@@ -179,3 +179,28 @@
 ③ 覆盖表：16 种 type × 全部形态，每种至少 1 个正向样本 + 1 个阴性对照
 ④ 判据不得只读"状态标签"，必须读载荷（参数值 / 播放组 / drawable 变化）
 ```
+
+
+---
+
+## 六、G7 核验记录（2026-11-13）
+
+本轮逐个读源码确认，**这三个字段都已实现**，不是缺口：
+
+| 字段 | 行数 | 实现位置 | 证据 |
+|---|---|---|---|
+| `parts_data` | 111 | `index.html:8735` `firePartStep` | `const prs=_partStepRows(name); for(const r of prs){ firePartStep(r, name); }` |
+| `relation.delayed`（type=104） | 9 | `index.html:10954` | 注释写明「补 relation.delayed（type=104 延时联动）」，并引真源 `live2ddrag.lua:857-879` |
+| `offset_circle` | 1 | `index.html:9404` 导出 + `:12657` 消费 | 出口透出 + `offsetCircle` 分支 |
+
+⇒ **修复队列从 7 项缩减为 6 项，总缺口行数从 648 降为 527。**
+
+### 更新后的队列（按影响行数）
+| 序 | 缺口 | 影响行数 |
+|---|---|---|
+| 1 | `state_sets`(键=区名) | 265 |
+| 2 | `at.time` | 189 |
+| 3 | `action_list` 逐格推进 | 38 |
+| 4 | `at.index` / `at.reset_index_action` / `at.reset` | 18 |
+| 5 | `at.click_cd` / `target_focus` / `win` / `const_fit` / `remove_com_list` / `delta` | 9 |
+| 6 | `relation.xy`（type=4） | 8 |

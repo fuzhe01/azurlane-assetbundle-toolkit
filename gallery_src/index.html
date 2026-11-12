@@ -13147,6 +13147,34 @@ async function renderLive2D(s, sk){
         }
       }
       /* 状态切换区（§132）：点击=切状态，不播动作 */
+      /* ★ 2026-11-13（G1）：**`_zoneStateFor` 必须在 toggleState 之前应用**。
+         ## 为什么（本轮实测定位）
+         ```
+         ship_l2d 里所有 kind=circle 的条目会被**自动并入 STATE_TOGGLES**（:1979-2011）
+         ⇒ TouchDrag23/24 这类 circle 区被当成「状态开关」
+         ⇒ 下面 `if(st){ toggleState(st,false); return; }` 命中后**直接 return**
+         ⇒ 我原来插在 :13378（fireTrigger 前）的 _zoneStateFor 调用**永远执行不到**
+         ⇒ 现象：点击有 pill「touch_drag23 ▸ on」，但 type=2 的 state_sets 永不生效
+         ```
+         ## 真源
+         ```lua
+         -- live2ddrag.lua:121-137 onListenerEvent
+         onListenerEvent(slot1, slot2):
+             onListenerTrigger(slot1, slot2)   -- ★ 先于一切
+             if listenerType == slot1 then ... -- 再做 listenerChange 的匹配
+         -- :215-232 getChangeCheckName: ON_ACTION_DRAG_CLICK(2) → draw_able_name
+         ```
+         ⇒ 监听事件是**独立于**「这个区是不是状态开关」的一条路，必须**先**执行。
+         ## 写法
+         写进 `actionStatePinsByModel`，由 stateApply 每帧重申；然后照常走 toggleState
+         （两者可以叠加：既切开关，又按 state_sets 联动别的参数）。 */
+      try{
+        const _zs1=_zoneStateFor(name);
+        if(_zs1){
+          const as1=(window.__actionStatePinsByModel||{})[sk.key];
+          if(as1){ for(const k in _zs1){ as1[k]=_zs1[k]; } }
+        }
+      }catch(e){}
       { const st=stateFind(name); if(st){ toggleState(st,false); return; } }
       /* 参数型互动区（2026-10-24 需求 3）：手工配置的 STATE_TOGGLES 优先，其次这里，最后才是动作。
          判在 stateFind 之后、动作触发之前——顺序不能反：热区覆盖更广（自动生成的参数热区可能盖住
@@ -13348,6 +13376,33 @@ async function renderLive2D(s, sk){
         }catch(e){}
         try{ return actionFor(sk.key, name); }catch(e){ return null; }
       })();
+      /* ★ 2026-11-13（G1 修复）：**type=2 的 state_sets 必须在所有分支之前应用**。
+         ## 为什么（本轮实测定位）
+         ```
+         `_zoneStateFor`（:2879，type=2 区名匹配）原本只挂在 fireTrigger 内部（:8662），
+         而下面第一行就是 `if(am && am.action) return fireTrigger(...)`。
+         ⇒ **没有 action 的区**（circle 型，如 feiteliekaer_4 的 TouchDrag23/24）
+           永远走不到那里 ⇒ type=2 的 state_sets（68 行 / 20 模型）全部失效。
+         ⇒ 用户可见现象：点电视切换区，画面不变。
+         ```
+         ## 真源（live2ddrag.lua:121-137 + :215-232）
+         ```lua
+         onListenerEvent(slot1, slot2):
+             if listenerType == slot1 then
+                 if listenerChange and getChangeCheckName(slot1, slot2) then ...
+         getChangeCheckName: ON_ACTION_DRAG_CLICK(2) → return slot2.draw_able_name
+         -- ⇒ 「点击命中该区」这个事件，与「该区有没有 action」无关
+         ```
+         ## 写法
+         写进 `actionStatePinsByModel`（与 fireTrigger 内那次同一路径，幂等）。
+         ⚠️ 不 return —— 让后续分支照常执行（一个区可以既切参数又播动作）。 */
+      try{
+        const _zs0=_zoneStateFor(name);
+        if(_zs0){
+          const as0=(window.__actionStatePinsByModel||{})[sk.key];
+          if(as0){ for(const k in _zs0){ as0[k]=_zs0[k]; } }
+        }
+      }catch(e){}
       if(am && am.action) return fireTrigger(am, name, isDrag);
       /* 🔴 2026-11-04 新增：`TouchHead / TouchBody / TouchSpecial` 按 **Cubism 命名约定**直连。
          用户报「点 touch_head 却播 touch_drag1」的真因：
