@@ -6282,6 +6282,24 @@ async function renderLive2D(s, sk){
       }catch(e){}
       return true;   /* 读不到时放行（宁可多可点，也不要静默禁用整批区） */
     };
+    /* ★ S1128（2026-11-12，用户权威判据）：**不再用 vis 一票否决**
+       ## 用户实测（权威）
+       `` 游戏里 idle9（臀部特写呼吸层）下 TD15/TD16 都能点 ``
+       而 idle9 下 TD15 vis=false、opacity=0，几何却完全有效
+       （bb=[2.34,-1.5,4.75,0.86]，4 顶点非退化）。
+       ## 真源依据（§219 反汇编）
+       `` Raycast: if(!renderer.enabled) continue;
+          enabled 由 OnDrawableVisiblityDidChange 写入，
+          只在 HasVisibilityDidChangeFlag（可见性变化帧）触发
+          ⇒ 可见性从未变化过则保持初始 true
+          ⇒ 静止态 vis=false ≠ enabled=false ``
+       ## 过宽风险评估（实测 ougen_8 五个动作）
+       `` idle9：vis=false 但几何有效 = 2 个（TouchDrag15 / TouchDrag17）
+          idle / idle11 / touch_head / main_1 ：0 个 ``
+       ## 现在的判据
+       `geomOf` 已挡掉退化框（顶点<4 / 面积<1e-6 / 全在画布外）
+       ⇒ 几何有效即可点；`vis` 仍透出到 out 里供 hitAt 平票参考
+       ⚠️ 回退：把两行 `if(!visOf(ha.idx)) continue;` 加回即可。 */
     const hitAll=(mx,my)=>{ const out=[];
       for(const ha of hitAreas){ const g=geomOf(ha); if(!g) continue;
         /* 包围盒预筛，容差 2%：只吸收派发事件间隙几十毫秒的呼吸/物理位移 */
@@ -6289,10 +6307,10 @@ async function renderLive2D(s, sk){
         if(mx<g.x0-hw*0.02||mx>g.x1+hw*0.02||my<g.y0-hh*0.02||my>g.y1+hh*0.02) continue;
         if(g.quad){ const v=g.quad.v;
           if(!triIn(mx,my,v[0],v[1],v[2])&&!triIn(mx,my,v[1],v[3],v[2])) continue;
-          if(!visOf(ha.idx)) continue;
-          out.push({name:ha.name, area:g.quad.area, idx:ha.idx}); }
+          /* S1128: vis 不再一票否决（见 hitAll 顶部说明） */
+          out.push({name:ha.name, area:g.quad.area, idx:ha.idx, vis:visOf(ha.idx)}); }
         else { if(!visOf(ha.idx)) continue;
-          out.push({name:ha.name, area:(g.x1-g.x0)*(g.y1-g.y0), idx:ha.idx}); } }
+          out.push({name:ha.name, area:(g.x1-g.x0)*(g.y1-g.y0), idx:ha.idx, vis:visOf(ha.idx)}); } }
       return out; };
     /* ── 2026-11-04 改：多命中时的选取规则换成**真源的「下标最大者胜」** ──
 
