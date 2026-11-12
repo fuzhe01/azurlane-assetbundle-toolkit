@@ -1719,11 +1719,22 @@ function actionFor(key, areaName){
   if(!Array.isArray(hit)) return hit;
   /* 多条：按参数区间挑 */
   let core=null;
-  try{
-    const st=(typeof l2State!=='undefined')?l2State:null;
-    const mdl=st&&st.app&&st.app.stage&&st.app.stage.children&&st.app.stage.children[0];
-    core=mdl&&mdl.internalModel?mdl.internalModel.coreModel:null;
-  }catch(e){ core=null; }
+  /* ★ S1111（2026-11-12）：core 取值优先走**官方出口**。
+     ## 旧路径的缺陷
+     `l2State.app.stage.children[0]` 是早期结构假设；取不到时下面的 `return hit[0]`
+     会把**所有轮转/条件判定整段跳过** ⇒ 多条区恒播第一条
+     = 17 条 FAIL 的直接原因（S1100/S1110 的轮转因此从未生效）
+     ## 实测依据
+     点击 TouchIdle1 七次，__l2ActionListTrace 只出现 1 条（来自 __l2ActionFor 出口），
+     actionFor 内的轮转日志**一条都没有** ⇒ 走的就是 `return hit[0]` 这条早退。 */
+  try{ const f=window.__l2CoreRef; if(typeof f==='function') core=f()||null; }catch(e){ core=null; }
+  if(!core){
+    try{
+      const st=(typeof l2State!=='undefined')?l2State:null;
+      const mdl=st&&st.app&&st.app.stage&&st.app.stage.children&&st.app.stage.children[0];
+      core=mdl&&mdl.internalModel?mdl.internalModel.coreModel:null;
+    }catch(e){ core=null; }
+  }
   if(!core) return hit[0];
   const readP=(pn)=>{
     if(!pn) return null;
@@ -8248,7 +8259,38 @@ async function renderLive2D(s, sk){
              缺了它们，验收四态机的探针会把 `focus` 读成 `false`
              ⇒ 误判「四态机没被走到」（本轮就是这么误判的）。
              `rec` 本身一直有这些字段（`:1505`），只是这个出口没透出来。 */
-          return {action:r.action||null, type:r.type, num:r.num,
+          /* ★ S1110（用户拍板 B，2026-11-12）：**action_list 逐格推进**（真源 actionListIndex）
+             ## 真源（live2ddrag.lua:101/446/461-466）
+             ```lua
+             actionListIndex = 1                       -- 初始 1
+             slot5 = fillterAction(action_list[actionListIndex].action)
+             if actionListIndex == #action_list then actionListIndex = 1
+             else actionListIndex = actionListIndex + 1 end
+             ```
+             ⇒ 连点依次前进、到头回第 1 条
+             ## 页面此前
+             `` `fireTrigger` 恒用 r.action（= action_list 第一条）⇒ 恒播同一条 ``
+             本项目 :9982 注释自证：「action_list 逐格推进未实现」
+             ⇒ 17 条 FAIL 的根因（TouchIdle1 的 6 行 touch_idle3/6/9/12/15/18 只播第一条）
+             ## 实现
+             命中一条 action_list ⇒ 按 `__l2ActionListIdx[drawName]` 取该条并推进指针
+             ⚠️ 只在**点击取动作**时推进（本出口即点击路径），拖拽/探针不影响 */
+          let _alAct = r.action || null;
+          try{
+            const _al = r.action_list;
+            if(Array.isArray(_al) && _al.length > 1){
+              const _M = (window.__l2ActionListIdx = window.__l2ActionListIdx || Object.create(null));
+              const _k = String(drawName || '').toLowerCase();
+              let _i = _M[_k] | 0;
+              if(!(_i >= 0 && _i < _al.length)) _i = 0;
+              const _rec = _al[_i];
+              if(_rec && _rec.action) _alAct = _rec.action;
+              _M[_k] = (_i + 1 >= _al.length) ? 0 : (_i + 1);
+              try{ window.__l2ActionListTrace = (window.__l2ActionListTrace || []).concat(
+                    [[_k, _i, _al.length, _alAct]]).slice(-24); }catch(e){}
+            }
+          }catch(e){}
+          return {action:_alAct, type:r.type, num:r.num,
                   parameter:r.parameter||r.param||null,
                   focus:!!r.focus, down:!!r.down,
                   action_list:r.action_list||null,

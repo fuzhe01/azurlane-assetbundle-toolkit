@@ -18275,3 +18275,39 @@ if #slot0.drags > 0 and slot0.liveCom:GetDragPart() > 0 then
 end
 -- 命中不到 ⇒ 什么都不做
 ```
+
+
+---
+
+## 🔬 S1112｜B 未完成：诊断出「点击 → 动作用哪条路径」仍未定位（诚实记录）
+
+### 已确认的事实链
+```
+① `TouchIdle1` 的真源配置是 **6 个独立行**（不是 action_list 数组）：
+     touch_idle3 / touch_idle6 / touch_idle9 / touch_idle12 / touch_idle15 / touch_idle18
+     每行有自己的 param（touch_drag3/6/9/12/15/18）、type=2（= DRAG_CLICK_ACTION）
+② 点击实测播的是 `touch_idle1`（组清单里真实存在），**不是配置里的任何 action**
+   ⇒ 说明点击走的是「区名 → 同名组」直连，**没读配置表**
+③ 我加的轮转（S1100 在 actionFor / S1110 在 __l2ActionFor 出口）**都只被调用过一次**
+   日志 `["shengluyisi_5|touchidle1",0,6,"touch_idle3"]` 只有 1 条
+④ 诊断探针里 `localHit` 返回 `NO_FN`（该上下文不可达）
+   ⇒ 我前几轮用 `localHit` 做的"命中扫描"**可能一直在测另一个函数**
+```
+
+### 三次修复都未生效的原因（逐条）
+```
+S1100  轮转加在 actionFor 的「非条件条目」分支 —— 但点击没走 actionFor
+S1110  轮转加在 __l2ActionFor 出口的 action_list 分支 —— 但 r.action_list 是空数组
+       （6 行是 6 个独立记录，ACTION_MAP 里 idx[key] 是数组，不是 action_list 字段）
+S1111  修 actionFor 的 core 取值（确实是个真缺陷）—— 但仍未走到轮转
+```
+
+### 结论：**必须先定位"点击 → play"的真实调用链**
+```
+已知：点击后 group = touch_idle1（= 区名同名组）
+待查：这条「区名 → 组名」的直连在哪里？(可能在 pointerup 的某个早退分支，
+      或 localHit 的另一个实现，或 stateToggle 路径)
+方法：在 play() 入口打桩，记录每次调用的 caller（Error().stack），一次就能定位
+```
+⚠️ 本轮**没有**声称 B 完成。S1110/S1111 的改动留在代码里（不改变现有行为：
+   轮转未生效，core 取值修复是无害改进），但**不能算修好了 17 条 FAIL**。
