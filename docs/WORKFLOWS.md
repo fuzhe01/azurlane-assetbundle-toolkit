@@ -4676,3 +4676,39 @@ WF-16（回归六件套）、§177。
 ### 涉及文件
 
 `scripts/diag/build_behavior_spec.py`、`scripts/diag/eval_behavior_spec.py`、`docs/spec/behavior_spec.json`、`docs/spec/behavior_eval.json`；真源 `inputs/azdata/ship_l2d.json` / `ship_skin_template.json` / `Output/Live2D/**/motion3.json` / `D:\AzurLaneLuaScripts\CN\view\ship\*.lua`。
+
+
+### WF-65: L2D 互动机制全覆盖 —— 逐字段扫描 + 总账 + 逐项验证（2026-11-13）
+
+**何时用**：需要回答「L2D 互动还会有其它吗」「哪些字段/形态没接」，或要给一个覆盖矩阵
+并证明「已覆盖」不是靠字段名猜的时候。
+
+**判据（三段，缺一即假绿）**
+1. **逐字段扫全库形态**：`py -3 scripts/diag/scan_l2d_field_shapes.py`
+   → `docs/spec/l2d_field_shapes.json`。统计每个字段的值类型分布、对象键集、数组元素形态。
+   同字段 ≥2 种值类型 / 对象 ≥2 种键集 ⇒ 标「可疑」。本库 51 字段 / 12 多形态 / `at` 32 种键集。
+2. **总账由 probe 实测驱动**：`py -3 scripts/diag/render_l2d_ledger.py`
+   → `docs/spec/l2d_interaction_ledger.md`。每个机制点注册 `probes`（源码正则，
+   必须落在真的读了字段的实现形态），`must_absent` 反向判缺口，`no_gap` 标无宿主。
+   **rows 与状态都不写字面量**——手写队列会随代码漂移，而总账正是用来发现漂移的。
+3. **每项验证读载荷**：阳性样本 + 阴性对照 + 消融对照（`verify_g1_zone_state.py` 10/10、
+   `verify_click_cd_target_focus.py` 17/17）。判据不许读「函数存在/字段有值」，
+   必须读返回值/参数值/播放组。
+
+**踩坑记录**
+- 分次往同一函数插代码块会累积括号错位（`Unexpected token 'catch'`）。增量修补越修越乱 ⇒
+  按 HEAD 原文**整段重建**入口，再用 `check_html_js_syntax.py` 验。
+- `check_html_js_syntax.py` 默认从 URL 取页面：服务没起时 `rows=[]` ⇒ `bad=[]` ⇒ **假绿报通过**。
+  已补闸门：内联块 < 5 即判 FAIL(rc=2)。改前端必先 `ensure_servers.py --new` + `deploy_gallery.py`。
+- `__MOC3_PARAMS` 是 `Object.defineProperty` 的 getter，直接赋值 `{}` 不生效 ⇒ 消融必须用
+  `Object.defineProperty` 覆写再恢复，否则「清表后回退仍生效」会被误读成硬放行。
+- WF-16 全量回归在 Chrome 配额紧张时，`hit_verify`/type=1/type=3 三步会**并发时序假红**：
+  日志特征 = 无汇总行 / `hitOK:0` 全 0 / `step:"playing"`。**不要据此改产品代码**，
+  先 `run_detached.py` 隔离重跑该单脚本（本轮 20/21 步隔离重跑 8/8 + 5/5 全绿）。
+- 极小面机制（1-2 行）若真源语义无确凿摘录：只验「数据链可达」（`verify_at_minor_keys.py`），
+  **不臆造消费实现**，在总账如实标注「消费层语义待真源摘录」。
+
+**涉及文件**
+`scripts/diag/{scan_l2d_field_shapes,render_l2d_ledger,verify_g1_zone_state,verify_click_cd_target_focus,verify_at_minor_keys,check_html_js_syntax}.py`、
+`docs/spec/{l2d_field_shapes.json,l2d_interaction_ledger.md}`、`PROJECT_STATUS.md` §2.11、
+`docs/TROUBLESHOOTING.md` §574。

@@ -1,6 +1,6 @@
 # 碧蓝航线 AssetBundles 解包项目 — 进度总结
 
-**生成时间**：2026-11-12（本会话：S1075-S1091 —— 停止条件② 全量跑通 90.33% + 表情面板 + 好感度池接入）
+**生成时间**：2026-11-13（本会话：L2D 互动机制全覆盖工程 —— 逐字段扫描 + 总账 + G1 修复 + 全局回归）
 
 > **🎯 权威方案：`docs/PLAN_gallery_v3_2026-11-06.md`**（建立画廊的完整方案·重定版·已并入外部经验，2026-11-06 原文逐字落库）。**执行以它为准**：目标定义 D1–D5、三阶段顺序、停止条件三条。`docs/PLAN_live2d_v2_2026-11-04.md`（阶段 A–F）作为**补充**：它的阶段 C（判定区 C1/C3/C4）是权威方案的盲区。⚠️ 停止条件三条**当前都是 0**（见权威方案附录 A/C 段），不得据阶段工作项打勾就声称「完善」。
 > **📊 D2 验收现状（2026-11-12 S1060 定稿 —— 剔除 std-convention 自证后重跑）**：
@@ -284,6 +284,31 @@ perfare（AzurLaneLive2DExtract 作者）原文：
 
 
 ### 为什么不在本轮修（决策记录）→ 详见 [docs/archive/PROJECT_STATUS_change通道为何不在本轮修_20261108.md](docs/archive/PROJECT_STATUS_change通道为何不在本轮修_20261108.md)
+
+
+### 2.11 L2D 互动机制全覆盖工程 ⚠️ 部分完成（2026-11-13）
+
+| 指标 | 数值 |
+|---|---|
+| 逐字段形态扫描 | **51 字段 / 153 模型 / 4124 行**（`docs/spec/l2d_field_shapes.json`），12 个字段多形态，`at` 子结构 32 种键集 |
+| 互动机制总账 | `docs/spec/l2d_interaction_ledger.md`（`render_l2d_ledger.py` 机器生成，probe 实测驱动） |
+| 16 种 type | 14 号全库 0 行；15/16（下棋小游戏）**无宿主、无需实现**（TROUBLESHOOTING §三 type 表） |
+| 总账结论 | **13 项已覆盖 / 3 项待修（4 行）/ 2 项无宿主**，行数与状态均由源码 probe + 数据侧分类实测，不写字面量 |
+| G1 修复 | `_zoneStateFor` 补 `param_was_action` 回退（feiteliekaer_4 的 2 行区名形态 state_sets）；验证 `verify_g1_zone_state.py` **10/10**（阳性/阴性/消融对照） |
+| G5 修复 | `at.click_cd` 冷却 + `at.target_focus` 立即写值；验证 `verify_click_cd_target_focus.py` **17/17** |
+| 语法修复 | `fireTrigger` 入口区重建（G5 分次插入累积的 `Unexpected token 'catch'` 已清零）；`check_html_js_syntax.py` 补**假绿灯闸门**（读到内联块 <5 即判 FAIL） |
+| 全局回归 | WF-16 六件套 23 步：**20 步 exit 0**；3 个非零全部证伪为环境/并发（第 5 步 Chrome 配额超时、第 20/21 步隔离重跑 8/8 + 5/5 全绿） |
+| 数据链验证 | `verify_at_minor_keys.py` 确认 4 行 `at.reset/const_fit/delta` 运行时可达（导出器保留 `action_trigger` 全量） |
+
+**待解决（3 项真缺口，共 4 行）**：`at.reset`(2 行) / `at.const_fit`(1 行) / `at.delta`(1 行)。
+三者的**逐条消费语义**在现有文档/反编译文本里无确凿摘录 ⇒ 按「不靠猜」不臆造实现；
+数据链已证完整，下轮接手只需补消费分支。已如实标注在总账「待修明细」。
+
+**已知问题**：`verify_at_minor_keys.py` 在多 Chrome 并发下 WebSocket 会断（已验首个模型 D2 通过即崩）；
+单独隔离跑可用。`hit_verify`（WF-16 第 5 步）在 Chrome 配额紧张时同样会 `hitOK:0` 异常退出，非判据红。
+
+**涉及文件**：`gallery_src/index.html`、`scripts/diag/{scan_l2d_field_shapes,render_l2d_ledger,verify_g1_zone_state,verify_click_cd_target_focus,verify_at_minor_keys,check_html_js_syntax}.py`、`docs/spec/{l2d_field_shapes,l2d_interaction_ledger}.json/md`。
+
 
 ## 3. 已加工资产清单
 

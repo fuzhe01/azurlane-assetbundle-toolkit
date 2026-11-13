@@ -19925,3 +19925,41 @@ COSTUME_DRAG（分屏线）     不接线（0 行，表已清空）
 ⇒ 未知的是：relation / parts_data / offset_circle 这些字段的**全部形态**是否都覆盖了
    —— 这需要逐字段扫一遍全库，不是靠 type 清单能回答的。
 ```
+
+
+## §574. L2D 互动机制总账：手写队列变成 probe 实测（2026-11-13）
+
+### 问题
+`render_l2d_ledger.py` 初版的「修复队列」是**硬编码**数字与描述：
+`G1 265 行 / G7 121 行覆盖情况未核实 / G5 六个键完全未读取`。
+跑完扫描才发现三处错：
+1. G1 的 265 是上一轮推断值，数据侧逐行实测是 **54 行 / 23 模型**（其中 43 行本来就通，真缺口只有 2 行）；
+2. G7（parts_data / relation.delayed / offset_circle）源码里**确有消费点**，被误列成「未核实」；
+3. G5（click_cd / target_focus）已 17/17 通过，仍被写成「页面从未读取」。
+
+⇒ 总账不是账：手写状态会随代码漂移，而它正是用来发现漂移的。
+
+### 修法
+每个机制点注册 `probes`（源码正则，必须落在「真的读了该字段」的实现形态上）：
+- 全部命中 ⇒ DONE
+- `must_absent` 反向判据命中 ⇒ 缺口仍在（例：`out[_tp]=ss[k]` 不存在说明 G1 回退没接）
+- `no_gap=True` ⇒ 已核查「无宿主/无需实现」（type=15/16 下棋、type=12 空占位）
+`rows` 由 `ship_l2d_map.json` 现算，不写字面量。G4b/G5c 从「4 键绑一组」拆成逐键，
+避免一个键命中就被整组判绿/判红的假信号。
+
+### 判据（DoD 6.5）
+- 阳性：`__l2ZoneStateFor('TouchDrag7')` 返回 `{touch_drag49:1, ...}`（载荷，不是状态标签）
+- 阴性：未知区名返回 `null`；既有 `e.param` 行仍返回原参数
+- 消融：`__MOC3_PARAMS` 是 `Object.defineProperty` 的 **getter**，直接赋值 `{}` 无效 ⇒
+  必须 `Object.defineProperty` 临时覆写，回退行才消失。第一版消融写成赋值，得到假绿。
+
+### 已排除的假设
+- 「G7 未接」——否：`parts_data`(:12348/:12465)、`relation.delayed`(:10706/:11696)、`offset_circle`(:13455) 均有消费点。
+- 「`at.index`/`at.win` 是真缺口」——否：全库分别 9 行/2 行，全是 type=15/16 下棋小游戏，
+  TROUBLESHOOTING §三 type 表明确标 skip（画廊无宿主演小游戏）。
+- 「`at.reset`/`const_fit`/`delta` 可以凭字段名推语义」——否：穷搜 TROUBLESHOOTING/WORKFLOWS/
+  archive/spec/port_manifest 无逐条 lua 消费摘录 ⇒ 只验数据链可达，不臆造实现。
+
+### 涉及文件
+`scripts/diag/render_l2d_ledger.py`、`docs/spec/l2d_interaction_ledger.md`、
+`scripts/diag/verify_g1_zone_state.py`、`PROJECT_STATUS.md` §2.11。

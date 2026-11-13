@@ -1,7 +1,7 @@
 ---
 name: live2d-web-runtime-integration
 description: 在网页里集成 Live2D Cubism Web 运行时做模型渲染与动作播放（pixi 6.5.2 + live2dcubismcore 5.1.0 + pixi-live2d-display 0.4.0 组合），覆盖 model3.json 加载、动作触发（startMotion 传参陷阱）、按部位点击触发（HitAreas 命中判定）、模型尺寸与 fit 基准、交互层反模式、内存销毁与无头 CDP 验证判据，**以及"点模型说话 + 台词字幕"层（§9：语音被下一条动作 dispose、首播竞态、按皮肤序号取词、正文与音频同源、字幕要在全屏目标内、开关验收要反向证据、"这一格没声"要先分清是没接上还是上游没下发）**，**以及逐帧探针的仪器体检前置（§25：十三条仪器 bug，含「手动 `im.update` 步进不能代替自然播放」与「冻结后首帧 extract 仍会推进一次，必须先丢弃一帧」、出帧源解耦、采样点挂 `coreModel.update` 入口、保活必须周期重发、坐标只许用页面出口、`stringify` 丢 undefined 键、pins 对比须先让渡）**，**以及「模型少了一个部件」的定性流程（§27：不透明度绑定反查必须带阳性对照、几何镜像配对区分「有件但关着」与「真的缺件」、真实播放态不冻结审计回答观感、像素差分不能当缺件证据、canvas rect 只许问页面、`getParameterId` 不存在、`getParameterIndex` 越界返回 count）**。当需要让 .moc3/.model3 模型在浏览器里"真的动起来"、或反馈"模型不动/乱抖/点不出动作/显示不全/少一只鞋少一条腿/某个部位消失"、或要在国内网络下载 Live2D 运行时库时使用。触发词：Live2D 网页播放、Cubism 运行时、pixi-live2d-display、Live2DModel 动作、模型点不动、idle 不播、HitAreas 点击、播完动作就卡死、判定区全丢、参数残留复位、模型画面是碎片堆、部件乱叠在一起、贴图错绑、Textures 顺序、加载成功但画面错乱、话没说完就被掐、一点声音都没有、台词字幕、点立绘出声、全屏没字幕、有声没字幕、audio 播放器看不见、逐帧探针、出帧源、1Hz 节流、fps 假绿、探针仪器坏了、部位消失、少一只鞋、少一条腿、部件是不是丢了、参数反查、不透明度绑定、镜像配对、参数效果测量、冻眨眼、相对阈值、整模重建。不适用于 Live2D 模型文件的 AssetBundle 逆向还原（那是 unity-assetbundle-painting-restore）与纯截图导出（headless-chrome-cdp-batch-export）。
-version: 1.10.53
+version: 1.10.54
 ---
 
 # Live2D 网页运行时集成
@@ -2859,3 +2859,44 @@ vendor 写 part opacity（doUpdateParameters）在 beforeModelUpdate **之前**�
      这是语法唯一终判——长度核对（S1083 证伪）与括号计数（本坑证伪）都不可靠。
 ```
 
+
+
+## §29. 互动机制全覆盖：总账必须由 probe 实测驱动（2026-11-13）
+
+**适用**：要回答「互动还会有其它吗」「哪些字段/形态没接」，或需要一份覆盖矩阵，
+且要证明「已覆盖」不是靠字段名/注释猜的时候。
+
+### 三段流程
+1. **逐字段扫全库形态**：对每个字段统计值类型分布、对象键集、数组元素形态；
+   同字段 ≥2 种值类型 / 对象 ≥2 种键集 ⇒ 标可疑。
+   （本项目实测：51 字段 / 12 多形态 / `at` 子结构 32 种键集。）
+2. **总账由 probe 实测驱动**：每个机制点注册 `probes`（源码正则，必须落在
+   「真的读了该字段」的实现形态，如 `out[_tp]=ss[k]`、`_clickCdUntil`），
+   `must_absent` 反向判缺口，`no_gap` 标「无宿主/无需实现」。
+   **行数与状态都不写字面量**——手写队列会随代码漂移，而总账正是用来发现漂移的。
+   本项目初版手写 `G1 265 行` 被数据侧逐行实测纠正为 54 行（真缺口仅 2 行）；
+   `parts_data/relation.delayed/offset_circle` 被误列「未核实」但源码确有消费点。
+3. **每项验证读载荷**：阳性 + 阴性 + 消融三对照，判据读返回值/参数值/播放组，
+   不读「函数存在 / 字段有值」这类状态标签。
+
+### 三个必记的坑
+- **分次往同一函数插代码块会累积括号错位**（`Unexpected token 'catch'`）。
+  增量修补越修越乱 ⇒ 按 HEAD 原文整段重建入口，再跑逐块编译自检。
+- **语法自检器本身会假绿**：从 URL 取页面时服务没起 ⇒ `rows=[]` ⇒ `bad=[]` ⇒ 报「全部通过」。
+  必须补闸门：读到的内联块数 < 期望值（本项目 5）即判 FAIL(rc=2)，且改前端前先 ensure server + deploy。
+- **消融遇到 getter 会假绿**：`__MOC3_PARAMS` 是 `Object.defineProperty` 定义的 getter，
+  直接 `window.__MOC3_PARAMS={}` 是无效赋值 ⇒ 「清表后回退仍生效」会被误读成硬放行。
+  必须 `Object.defineProperty` 临时覆写成 `{}`，跑完恢复原 `get`。
+
+### 回归时的并发假红
+全量回归（六件套）在 Chrome 配额紧张时，`hit_verify` / type=1 / type=3 三步会假红：
+日志特征 = 无汇总行 / `hitOK:0` 全 0 / `step:"playing"`（上一动作未播完）。
+**不要据此改产品代码**：先脱离宿主隔离重跑该单脚本（本项目 20/21 步隔离重跑 8/8 + 5/5 全绿）。
+
+### 极小面机制（1-2 行）
+若真源消费语义无确凿摘录：只验「数据链可达」（导出器是否保留 action_trigger 全量、
+页面出口是否透传 `at`），**不臆造消费实现**，在总账如实标注「消费层语义待真源摘录」。
+本项目 `at.reset/const_fit/delta` 共 4 行按此处置。
+
+**涉及**：`scan_l2d_field_shapes.py` / `render_l2d_ledger.py` / `verify_g1_zone_state.py` /
+`verify_click_cd_target_focus.py` / `check_html_js_syntax.py`；项目档 WF-65、§574。

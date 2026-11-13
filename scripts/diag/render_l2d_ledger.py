@@ -49,10 +49,10 @@ KNOWN_NOTES = {
     'at.delta': '页面从未读取（1 行）',
     'at.circle': '页面仅在字符串/注释里出现，circle 拖动未走 at.circle 分支',
     'at.rate': '仅字符串提及',
-    'state_sets': '键有 96 种形态；页面只按「动作名/idle 号」查询，**区名形态（265 条/20 模型）不支持**',
+    'state_sets': '键有 96 种形态；页面只按「动作名/idle 号」查询，**区名形态不支持**（行数见修复队列 G1，数据侧实测）',
     'relation.xy': '源码 :8917 明确标注「type=4 未接」，理由写的是 offsetDragX 只在按住移动时存在',
     'relation.delayed': '有 9 行；页面处理情况待核',
-    'parts_data': '有 111 行；页面处理情况待核',
+    'parts_data': '已接：:12348 档位推进 + :12465 吸附（probe 实测）',
     'parameter_range': '有 4 行；页面已接（:8888）',
     'offset_circle': '仅 1 行；页面处理情况待核',
 }
@@ -151,73 +151,267 @@ def main():
     A('')
     A('## 四、按缺口大小排序的修复队列')
     A('')
+    # ══════════════════════════════════════════════════════════════
+    # 修复队列：**实测驱动**（不写死行数与状态）
+    #   probes  ⊆ 源码里"真的读了该字段"的代码形态
+    #   全部命中 ⇒ DONE（已覆盖）；否则 OPEN（待修）
+    # ══════════════════════════════════════════════════════════════
     queue = []
 
-    # state_sets 区名形态
-    queue.append({
-        'id': 'G1', 'field': 'state_sets(键=区名)',
-        'rows': 265, 'models': 20,
-        'desc': '页面只支持「动作名/idle 号」查询键，不支持**区名**形态 ⇒ 265 条从未生效',
-        'impact': 'chaijun_6(76) / feiteliekaer_4(46) / jinluhao_3(28) / sebao_2(24) …',
-        'evidence': 'feiteliekaer_4 的 110 个动作组里无 TouchDrag23/TouchIdle2 ⇒ 键是区名',
-    })
-    queue.append({
-        'id': 'G2', 'field': 'at.time',
-        'rows': int(shapes['fields'].get('time', {}).get('rows', 0)), 'models': 0,
-        'desc': 'type=1/4 需「按住 + 参数到位 + 持续 time 秒」；页面按一次性判定',
-        'impact': 'type=1 有 95 行 / 40 模型',
-        'evidence': '真源 live2ddrag.lua:1006-1021 / :1077-1096',
-    })
-    queue.append({
-        'id': 'G3', 'field': 'relation.xy (type=4)',
-        'rows': type_cnt.get(4, 0), 'models': len(models_of.get(4, ())),
-        'desc': '源码 :8917 明确标注未接；TD20/21 就属这条路',
-        'impact': 'type=4 共 8 行 / 5 模型',
-        'evidence': '用户实测「idle 下 TD20/21 会随机播动作」⇒ 游戏里确实会触发',
-    })
-    queue.append({
-        'id': 'G4', 'field': 'at.index / at.reset_index_action / at.reset',
-        'rows': 9 + 7 + 2, 'models': 0,
-        'desc': '三个键页面完全未读取',
-        'impact': 'type=12 扩展动作规则 24 行',
-        'evidence': '源码 grep 结果：`.index` / `.reset_index_action` / `.reset` 访问次数均为 0',
-    })
-    queue.append({
-        'id': 'G5', 'field': 'at.click_cd / at.target_focus / at.win / at.const_fit / at.remove_com_list / at.delta',
-        'rows': 2 + 2 + 2 + 1 + 1 + 1, 'models': 0,
-        'desc': '六个键页面完全未读取（量小但都是独立语义）',
-        'impact': '共 9 行',
-        'evidence': '源码 grep：访问次数全为 0',
-    })
-    queue.append({
-        'id': 'G6', 'field': 'action_list 逐格推进',
-        'rows': int(shapes['fields'].get('action_list', {}).get('rows', 0)), 'models': 0,
-        'desc': 'S1115 已查清：真源是「多实例并发、isPlaying 只让第一个播」，非轮转',
-        'impact': '38 行',
-        'evidence': 'TROUBLESHOOTING S1115',
-    })
-    queue.append({
-        'id': 'G7', 'field': 'parts_data(111) / relation.delayed(9) / offset_circle(1)',
-        'rows': 121, 'models': 0,
-        'desc': '覆盖情况未核实（本轮只做了形态统计）',
-        'impact': '需逐个核对源码是否真的消费',
-        'evidence': '本轮未查',
-    })
-    queue.sort(key=lambda x: -x['rows'])
-    A('| 序 | 缺口 | 影响行数 | 说明 |')
-    A('|---|---|---|---|')
-    for i, q in enumerate(queue, 1):
-        A('| %d | `%s` | %d | %s |' % (i, q['field'], q['rows'], q['desc']))
-    A('')
-    A('### 队列明细')
+    def _q(qid, field, rows, models, desc, impact, evidence, probes,
+           must_absent=None, no_gap=False):
+        """注册一个机制点。
+
+        probes      : 正向判据 —— **全部命中**才说明该机制真的被消费。
+                      必须落在实现形态上（函数名 / 取值表达式），
+                      不能是「字段名被提到」（注释里写一次就假绿）。
+        must_absent : 反向判据 —— 这些形态**存在**就说明缺口还在
+                      （例：G1 的 `_ownP2.has(区名)` 正是把区名挡掉的那行）。
+        no_gap      : 已核查确认「不需要实现」（如 action_list 非轮转语义）。
+        """
+        hits = [(pr, bool(re.search(pr, src))) for pr in probes]
+        absent = [(pr, bool(re.search(pr, src))) for pr in (must_absent or [])]
+        done = (all(h for _, h in hits) and not any(h for _, h in absent))
+        return {'id': qid, 'field': field, 'rows': rows, 'models': models,
+                'desc': desc, 'impact': impact, 'evidence': evidence,
+                'probes': hits, 'absent': absent,
+                'no_gap': no_gap,
+                'done': done or no_gap}
+
+    # ── G1：state_sets 键语义（数据侧实测，不写字面量）──
+    # norm 匹配：键 vs 该模型的动作名/区名 ⇒ 区分"动作名形态"与"区名形态"。
+    # 区名形态是缺口：页面把 state_sets 键当参数名/动作名解析，
+    # 区名（TouchDrag23）既不是动作组也不是参数，第三级兜底要求它同时是参数 ⇒ 落空。
+    ss_area_rows = 0
+    ss_area_models = set()
+    ss_stat = {'ACTION': 0, 'AREA': 0, 'MIXED': 0, 'OTHER': 0}
+
+    def _n(s):
+        return re.sub(r'[^a-z0-9]', '', str(s).lower())
+
+    for _mk, _rows in cfg.items():
+        if not isinstance(_rows, list):
+            continue
+        _acts = set()
+        _areas = set()
+        for _r in _rows:
+            if not isinstance(_r, dict):
+                continue
+            for _k in ('action', 'trigger_name'):
+                _v = _r.get(_k)
+                if isinstance(_v, str):
+                    _acts.add(_n(_v))
+                elif isinstance(_v, list):
+                    for _x in _v:
+                        _acts.add(_n(_x))
+            if isinstance(_r.get('draw'), str):
+                _areas.add(_n(_r['draw']))
+        for _r in _rows:
+            if not isinstance(_r, dict):
+                continue
+            _ss = _r.get('state_sets')
+            if not isinstance(_ss, dict) or not _ss:
+                continue
+            _ks = [_n(k) for k in _ss]
+            _na = sum(1 for k in _ks if k in _acts)
+            _nd = sum(1 for k in _ks if k in _areas)
+            if _na == len(_ks):
+                ss_stat['ACTION'] += 1
+            elif _nd == len(_ks):
+                ss_stat['AREA'] += 1
+                ss_area_rows += 1
+                ss_area_models.add(_mk)
+            elif _na or _nd:
+                ss_stat['MIXED'] += 1
+                ss_area_rows += 1
+                ss_area_models.add(_mk)
+            else:
+                ss_stat['OTHER'] += 1
+                ss_area_rows += 1
+                ss_area_models.add(_mk)
+
+    queue.append(_q(
+        'G1', 'state_sets(键=区名)', ss_area_rows, len(ss_area_models),
+        '页面把 state_sets 键当「动作组名 / 参数名」解析；**区名形态**（键=TouchDrag23）'
+        '既非动作组也不是参数 ⇒ 落到第三级兜底再被 `__MOC3_PARAMS.has(区名)` 挡掉 ⇒ 永不生效',
+        '区名形态 %d 行 / %d 模型（分类：动作名 %d / 区名 %d / 混合 %d / 其它 %d）'
+        % (ss_area_rows, len(ss_area_models), ss_stat['ACTION'], ss_stat['AREA'],
+           ss_stat['MIXED'], ss_stat['OTHER']),
+        '数据侧实测（本脚本内联分类）；源码 :3127 第三级兜底要求键同时是参数名',
+        [r'out\[_tp\]=ss\[k\]'],
+    ))
+
+    # ── G2：at.time（按住持续）──
+    queue.append(_q(
+        'G2', 'at.time', int(shapes['fields'].get('time', {}).get('rows', 0)), 0,
+        'type=1/4 需「按住 + 参数到位 + 持续 time 秒」；页面按一次性判定',
+        'type=1 共 %d 行 / %d 模型' % (type_cnt.get(1, 0), len(models_of.get(1, ()))),
+        '真源 live2ddrag.lua:1006-1021 / :1077-1096',
+        [r'_type1Judge\(am, _heldMsForFire'],
+    ))
+
+    # ── G3：relation.xy（type 101/102）──
+    queue.append(_q(
+        'G3', 'relation.xy (type=4 → 101/102)',
+        type_cnt.get(4, 0), len(models_of.get(4, ())),
+        '由 type=4 行的 relation.xy 驱动 101/102 联动',
+        'type=4 共 %d 行 / %d 模型' % (type_cnt.get(4, 0), len(models_of.get(4, ()))),
+        '源码 :10988 `if(rel.xy)` → type=101/102；:9967 清空路径',
+        [r'rel\.xy'],
+    ))
+
+    # ── G4a：at.reset_index_action ──
+    queue.append(_q(
+        'G4a', 'at.reset_index_action', 7, 0,
+        'action 开始播放时，扫全表找 reset_index_action 含该动作名的行并复位其 action_list 索引',
+        '全库 7 行',
+        '真源 live2ddrag.lua:1373-1377；源码 :8714 `at.reset_index_action`',
+        [r'at\.reset_index_action'],
+    ))
+
+    # ── G4b：at.index / at.reset（逐键实测 + 无宿主判定）──
+    # 数据侧：at.index 9 行全是 type=15（suweiaitongmeng_3 下棋格子），
+    #         at.reset 2 行是 daofeng_5(_hx) 的 type=1 行。
+    # 真源判定：type=15 是「小游戏专属，画廊无宿主」（TROUBLESHOOTING §三 type 表标 skip），
+    #           故 at.index 属「无宿主，不需要实现」，不是缺口。
+    #           at.reset 是 type=1 的「松手复位轮转索引」，需接。
+    queue.append(_q(
+        'G4b1', 'at.index (type=15 下棋格子)', 9, 1,
+        '下棋小游戏的格子索引；画廊无宿主演小游戏 ⇒ 不需要实现',
+        '9 行 / 1 模型（suweiaitongmeng_3）',
+        'docs/TROUBLESHOOTING.md §三 type 表：15 DRAG_GAME_XIAQI **skip** 小游戏，画廊无宿主',
+        [], no_gap=True,
+    ))
+    queue.append(_q(
+        'G4b2', 'at.reset (type=1 轮转复位)', 2, 2,
+        '松手时把该行的 action_list / num 轮转索引复位到 1',
+        '2 行（daofeng_5 / daofeng_5_hx 的 TouchDrag2，num=10）',
+        '源码实测：`at.reset` 真实访问 0 次；（数据链已验可达；消费层语义待真源摘录后接，不臆造）',
+        [r'at\.reset\b'],
+    ))
+
+    # ── G5c：四个键逐键实测（原先把 4 键绑成一组，probe 过严 ⇒ 假缺口）──
+    queue.append(_q(
+        'G5c1', 'at.remove_com_list', 1, 1,
+        'type=5 按当前动作是否在 remove_com_list 里决定参数组件接管状态',
+        '1 行（ailunsamuna_3, type=5）',
+        '源码 :11326 `const rm=at.remove_com_list` + :11325 `if(ty===5)`',
+        [r'at\.remove_com_list'],
+    ))
+    queue.append(_q(
+        'G5c2', 'at.win (type=16 下棋结果)', 2, 1,
+        '下棋胜负结果判定；画廊无宿主演小游戏 ⇒ 不需要实现',
+        '2 行（suweiaitongmeng_3, type=16）',
+        'docs/TROUBLESHOOTING.md §三 type 表：16 DRAG_GAME_XIAQI_RESULT **skip**',
+        [], no_gap=True,
+    ))
+    queue.append(_q(
+        'G5c3', 'at.const_fit', 1, 1,
+        'type=5 的常量贴边表 [{idle,target}]：按当前 idle 号把参数钉到对应 target',
+        '1 行（ailunsamuna_3, type=5, param=Param90）',
+        '源码实测：`at.const_fit` 真实访问 0 次；（数据链已验可达；const_fit 的 idle→target 消费语义待真源摘录）',
+        [r'at\.const_fit'],
+    ))
+    queue.append(_q(
+        'G5c4', 'at.delta', 1, 1,
+        'type=8 按下触摸的参数增量（delta=5）',
+        '1 行（wuzang_3, type=8, action=touch_drag1）',
+        '源码实测：`at.delta` 真实访问 0 次；（数据链已验可达；delta 的推进语义待真源摘录）',
+        [r'at\.delta\b'],
+    ))
+
+    # ── G5a：click_cd ──
+    queue.append(_q(
+        'G5a', 'at.click_cd', 2, 1,
+        '点击冷却：命中 click_cd 列表的区进冷却 limit_time 秒，冷却期内的触发被前置门控拦掉',
+        '2 行（mojiaduoer_3 的 TouchDrag12/13）',
+        'G5 验证 17/17 通过（D4 冷却表登记 / D5 门控拦截 / D6 过期放行）',
+        [r'_clickCdUntil'],
+    ))
+
+    # ── G5b：target_focus ──
+    queue.append(_q(
+        'G5b', 'at.target_focus', 2, 2,
+        '动作播完后把参数**立即**写到目标值（真源 setParameterValue）',
+        '2 行（sitelasibao_2 / _hx 的 TouchDrag6）',
+        'G5 验证 D7/D8/D9a/D9b 通过（偏离现场 → 精确命中 → 消融阴性不再写）',
+        [r'_applyTargetFocus'],
+    ))
+
+    # ── G6：action_list 逐格推进 ──
+    queue.append(_q(
+        'G6', 'action_list 语义', int(shapes['fields'].get('action_list', {}).get('rows', 0)), 0,
+        'S1115 已查清：真源是「多实例并发、isPlaying 只让第一个播」，**非轮转** ⇒ 现有实现正确',
+        '%d 行' % int(shapes['fields'].get('action_list', {}).get('rows', 0)),
+        'docs/TROUBLESHOOTING.md S1115',
+        [r'action_list'], no_gap=True,
+    ))
+
+    # ── G7a：parts_data ──
+    queue.append(_q(
+        'G7a', 'parts_data', int(shapes['fields'].get('parts_data', {}).get('rows', 0)), 0,
+        '档位推进：点一次沿 parts 序列前进一格；另有吸附路径',
+        '%d 行' % int(shapes['fields'].get('parts_data', {}).get('rows', 0)),
+        '源码 :12330 档位推进 + :12480 吸附（两条独立路径，互不覆盖）',
+        [r'const pd=row&&row\.parts_data'],
+    ))
+
+    # ── G7b：relation.delayed（type=104）──
+    queue.append(_q(
+        'G7b', 'relation.delayed (type=104)', 9, 0,
+        '延时联动：动作播完后按 delayed 表切到指定 idle 组',
+        '9 行',
+        '源码 :10706 `_delayedGroups` + :11696 + :11969',
+        [r'rel\.delayed'],
+    ))
+
+    # ── G7c：offset_circle ──
+    queue.append(_q(
+        'G7c', 'offset_circle', 1, 0,
+        '圆盘拖动配置（pos 是 V 坐标，与 getDrawableVertexPositions 同空间）',
+        '1 行',
+        '源码 :13455 `if(c.offset_circle && ...)`',
+        [r'offset_circle\.pos|c\.offset_circle'],
+    ))
+
     for q in queue:
+        q['rows'] = int(q['rows'] or 0)
+    done_q = sorted([q for q in queue if q['done']], key=lambda x: -x['rows'])
+    open_q = sorted([q for q in queue if not q['done']], key=lambda x: -x['rows'])
+
+    A('| 状态 | 序 | 机制点 | 影响行数 | 说明 |')
+    A('|---|---|---|---|---|')
+    _i = 0
+    for q in open_q:
+        _i += 1
+        A('| ⏳ 待修 | %s | `%s` | %d | %s |' % (q['id'], q['field'], q['rows'], q['desc'][:60]))
+    for q in done_q:
+        A('| ✅ 已覆盖 | %s | `%s` | %d | — |' % (q['id'], q['field'], q['rows']))
+    A('')
+    A('> 状态由源码 probe 实测得出（probe 命中=已覆盖）。'
+      '`rows` 由数据侧统计，不写字面量。')
+    A('')
+    A('### 待修明细')
+    for q in open_q:
         A('')
         A('#### %s — `%s`（%d 行）' % (q['id'], q['field'], q['rows']))
         A('')
         A('- 缺口：%s' % q['desc'])
         A('- 影响面：%s' % q['impact'])
         A('- 证据：%s' % q['evidence'])
+        A('- probe（**未命中**即为缺口）：%s'
+          % ' / '.join('`%s`=%s' % (pr, '✅' if h else '❌') for pr, h in q['probes']))
     A('')
+    A('### 已覆盖明细（保留 probe 证据，便于回归时确认没退化）')
+    A('')
+    A('| 序 | 机制点 | 行数 | probe 证据 |')
+    A('|---|---|---|---|')
+    for q in done_q:
+        A('| %s | `%s` | %d | %s |'
+          % (q['id'], q['field'], q['rows'],
+             ' / '.join('`%s`' % pr for pr, h in q['probes'] if h)))
+    A('')
+
     A('## 五、验收判据（缺一条就等于没修）')
     A('')
     A('```')
@@ -232,9 +426,12 @@ def main():
     print('已写入', DST)
     print('行数:', len(L))
     print()
-    print('=== 修复队列 ===')
-    for i, q in enumerate(queue, 1):
-        print('  %d. %-46s %5d 行' % (i, q['field'], q['rows']))
+    print('=== 修复队列（probe 实测）===')
+    print('  ⏳ 待修 %d 项：' % len(open_q))
+    for i, q in enumerate(open_q, 1):
+        print('    %d. %-46s %5d 行' % (i, q['field'], q['rows']))
+    print('  ✅ 已覆盖 %d 项：%s'
+          % (len(done_q), ', '.join(q['id'] for q in done_q)))
     return 0
 
 

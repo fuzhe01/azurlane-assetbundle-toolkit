@@ -38,6 +38,8 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, '..', '..'))
 
 DEFAULT_URL = 'http://127.0.0.1:8778/gallery_v2/index.html'
+# 页面正本实有 6 个内联块；少于这个数说明没读到真页面
+EXPECTED_MIN_INLINE = 5
 
 CHECK = r"""(()=>{try{
   const out=[];
@@ -76,6 +78,15 @@ def main():
     bad = [r for r in inline if not r.get('ok')]
     print('script 块总数 %d（内联 %d / 外链 %d）'
           % (len(rows), len(inline), len(rows) - len(inline)))
+    # ══ 假绿灯闸门 ══
+    # 拿不到页面时 `rows` 为空 ⇒ `bad` 也为空 ⇒ 旧代码直接报"全部通过"。
+    # 2026-11-13 实测踩到：8778 没起，本脚本仍然 exit 0 报通过。
+    # 判据必须落在"真的读到了 script 块"这个载荷上，而不是"没有坏块"。
+    if len(inline) < EXPECTED_MIN_INLINE:
+        print('\n[FAIL] 只读到 %d 个内联块（期望 ≥%d）—— 页面没拿到或读取失败，'
+              '不能据此判定语法正确' % (len(inline), EXPECTED_MIN_INLINE))
+        print('结论: 读取失败（不是语法通过）')
+        return 2
     if bad:
         for b in bad:
             print('  ⛔ 块#%s  %r' % (b.get('i'), b.get('head')))

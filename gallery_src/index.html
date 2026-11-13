@@ -1668,7 +1668,7 @@ function loadActionMap(){
            `range` / `parameter` / `num` / `parameter_range`
            缺了它们，type=1（74 条）/ 9（12 条）/ 11（29 条）/ 10 的区间判定（4 条）
            **读不到真源数据 ⇒ 参数敏感机制等于没实现**。 */
-        const rec={ action:r.action, down:!!r.down, focus:!!r.focus,
+        const rec={ action:r.action, down:!!(r.down || (r.at&&r.at.down)), focus:!!r.focus,
                     type:r.type, action_list:r.action_list, trigger_rate:r.trigger_rate,
                     ignore:r.ignore, enable:r.enable,
                   /* S912：补导出 `ignore_action`（审核报告 1：缺它则点击路径无法拦）。
@@ -1685,8 +1685,29 @@ function loadActionMap(){
                        ⇒ 75 行 / 37 模型的「按住 N 秒才触发」全部失效。 */
                     time:(typeof r.time==='number')?r.time
                         :((r.at&&typeof r.at.time==='number')?r.at.time:null),
-                    parameter_range:r.parameter_range };
-        if(!rec.action && !rec.action_list && !(rec.relation&&rec.relation.map)) continue;
+                      parameter_range:r.parameter_range,
+                    /* ★ 2026-11-13（G5）：**补 `at` / `target` / `start_value` / `revert` / `limit_time`**。
+                       ## 为什么必须补（自查定位的断链）
+                       真源（live2ddrag.lua:470）`elseif not slot0.actionTrigger.action then`
+                       分支：没有 action 的行**照样要处理**（`:500 setTargetValue(target)`）。
+                       全库这种形态 4 行（mojiaduoer_3 TouchDrag10-13）：
+                       ```js
+                       at={down:true, target:1, type:2}   action=null   param=touch_drag10..13
+                       ```
+                       原先既不导出 `at` 也不导出 `target` ⇒ `am.at.target` 恒 undefined
+                       ⇒ down 分支无法写参数（实测 `__l2ActionFor('TouchDrag10')`→null）。 */
+                    at:r.at||null,
+                    target:(typeof r.target==='number')?r.target
+                          :((r.at&&typeof r.at.target==='number')?r.at.target:null),
+                    start_value:(typeof r.start_value==='number')?r.start_value:0,
+                    revert:(typeof r.revert==='number')?r.revert:null,
+                    limit_time:(typeof r.limit_time==='number')?r.limit_time:null };
+          /* ★ 2026-11-13（G5）：保留条件放宽 —— 「无 action 但 at.down+at.target」是合法形态。
+             旧条件 `if(!rec.action && !rec.action_list && !(rec.relation&&rec.relation.map)) continue;`
+             把这类行整行丢掉（全库 4 行）⇒ am 恒 null ⇒ 按下无反应
+             ⇒ 挂在它们上的 click_cd 冷却没有承载点（D4/D5 红的机制）。 */
+          if(!rec.action && !rec.action_list && !(rec.relation&&rec.relation.map)
+             && !(rec.at && rec.at.down && typeof rec.at.target==='number')) continue;
         /* ★ 2026-11-04 修：同一 draw 可能有**多条条目**（48 组，§232）。
            真源 `ship_l2d.json` 里同一 `draw_able_name` 可以出现在多行，
            每行的 `action_trigger` 区间不同——**这正是「同一点击、参数不同 ⇒ 播不同动作」的载体**。
@@ -2891,13 +2912,41 @@ async function renderLive2D(s, sk){
         if(!k) return null;
         for(const e of rows){
           const ss=e.state_sets;
-          if(!ss || !e.param || e.state_type!==2) continue;
-          if(typeof ss[k]==='number') out[e.param]=ss[k];
+          /* ★ 2026-11-13（G1 收尾）：`e.param` 为空时按 `param_was_action` 回退到 `e.action`。
+             ## 为什么（逐行实测，不是推断）
+             区名形态 state_sets 共 54 行 / 23 模型，其中 **43 行本来就通**；
+             被 `!e.param` 挡掉的真缺口只有 **2 行**（feiteliekaer_4 的两条 type=7 行），
+             它们的 `param` 是空、参数名被搬到了 `action`（`param_was_action:true`）。
+             ## 判据（与 `_truthStateFor` :2862 同源，不新造规则）
+             ```
+             目标参数 = e.param
+             ?? (e.param_was_action && e.action ∈ 本模型 moc3 ? e.action : null)
+             ```
+             ⇒ 用「action ∈ moc3」当可救判据（客观事实，不依赖留痕字段）；
+               moc3 表缺失时退回只用 e.param（宁可少，不写错）。 */
+          if(!ss || e.state_type!==2) continue;
+          let _tp=null;
+          if(e.param) _tp=String(e.param);
+          else if(e.param_was_action && e.action){
+            try{
+              const _own=(window.__MOC3_PARAMS && window.__MOC3_PARAMS[sk.key])||null;
+              if(_own && _own.has && _own.has(String(e.action))) _tp=String(e.action);
+            }catch(err){}
+          }
+          if(_tp===null) continue;
+          if(typeof ss[k]==='number') out[_tp]=ss[k];
         }
         return Object.keys(out).length? out : null;
       }catch(e){}
       return null;
     };
+    /* ★ 2026-11-13（G1 验收出口，DoD 6.5）：直接读 `_zoneStateFor` 的**返回值**。
+       判据落在载荷本身（返回的参数名→值映射），不是「函数存在」这类状态标签。
+       阴性对照：传入一个不在任何 state_sets 键里的区名必须返回 null。 */
+    try{ window.__l2ZoneStateFor=(draw)=>{
+      try{ const v=_zoneStateFor(draw); return JSON.stringify({draw:draw, val:v}); }
+      catch(e){ return JSON.stringify({draw:draw, err:String(e)}); }
+    }; }catch(e){}
     /* ═══ 🔴 2026-11-05 port `type=7`（`DRAG_LISTENER_EVENT`）的执行层（§290）═══
 
        ## 真源（`live2ddrag.lua:121-206` 的 `onListenerEvent`）
@@ -8340,7 +8389,11 @@ async function renderLive2D(s, sk){
           const hk=String(hitDraw||'').toLowerCase();
           const inList=cd.some(x=>String(x||'').toLowerCase()===hk);
           if(!inList) return false;
-          const lim=(typeof limitTimeSec==='number'&&limitTimeSec>0)?limitTimeSec*1000:200;
+          /* limit_time 是顶层字段（实测 TouchDrag10 顶层 0.25，at 里没有）⇒ 三级回退 */
+            const _ls=(typeof limitTimeSec==='number'&&limitTimeSec>0)?limitTimeSec
+                     :((typeof r.limit_time==='number'&&r.limit_time>0)?r.limit_time
+                     :((typeof at0.limit_time==='number'&&at0.limit_time>0)?at0.limit_time:0.2));
+            const lim=_ls*1000;
           DRAG_CLICK_CD[k]=performance.now()+lim;
           return true;
         }
@@ -8359,13 +8412,20 @@ async function renderLive2D(s, sk){
        ```
        ## 数据（全库 2 行）
        sitelasibao_2 / sitelasibao_2_hx 的 TouchDrag6，target_focus=1 */
-    const _applyTargetFocus=(at0)=>{
+    const _applyTargetFocus=(r)=>{
       try{
-        if(!at0) return false;
+        if(!r) return false;
+        const at0=r.at||r;
         const tf=(at0.target_focus===1 || at0.target_focus===true);
         if(!tf) return false;
-        const tv=(typeof at0.target==='number')?at0.target:null;
-        const pn=at0.parameter || at0.param || null;
+        const tv=(typeof at0.target==='number')?at0.target
+                 :((typeof r.target==='number')?r.target:null);
+        /* 这两行的 `at.parameter` 是 **null**（真源 :21 `parameterName = slot1.parameter`）。
+           导出规范（本文件 :2780-2781 / :2835）：param 为空时参数名搬到 `action`
+           并置 `param_was_action:true` ⇒ 取参数名必须走四级回退。 */
+        const pn=at0.parameter || at0.param || r.param
+                 || ((r.param_was_action || at0.param_was_action) ? (r.action||at0.action) : null)
+                 || null;
         if(tv===null || !pn) return false;
         const m2=window.__l2ModelRef?window.__l2ModelRef():null;
         const cm=m2&&m2.internalModel&&m2.internalModel.coreModel;
@@ -8373,9 +8433,131 @@ async function renderLive2D(s, sk){
         const ix=cm.getParameterIndex(String(pn));
         if(ix<0) return false;
         cm.setParameterValueByIndex(ix, tv);
+        try{ window.__l2TfDbg={draw:r.draw, pn:String(pn), wrote:tv, ok:true}; }catch(e){}
         return true;
       }catch(e){ return false; }
     };
+    /* G5 冷却状态出口（DoD 6.5：状态在闭包里，探针必须能读到载荷）。 */
+    try{
+      window.__l2ClickCdState=()=>{
+        const o={}; const now=performance.now();
+        for(const k in DRAG_CLICK_CD){
+          const left=DRAG_CLICK_CD[k]-now;
+          o[k]=left>0?Math.round(left):0;
+        }
+        return o;
+      };
+      window.__l2ClickCdClear=()=>{
+        const n=Object.keys(DRAG_CLICK_CD).length;
+        for(const k in DRAG_CLICK_CD) delete DRAG_CLICK_CD[k];
+        return n;
+      };
+      /* G5：`at.target_focus` 执行器的只读出口（DoD 6.5 —— 闭包变量探针拿不到）。
+         与项目既有 `__l2ApplyResetIndexAction` / `__l2ApplyStopDrag` 同族。 */
+      window.__l2ApplyTargetFocus=(row)=>_applyTargetFocus(row);
+
+    /* ★ 2026-11-13（G5）：`at.down + at.target` —— **无 action 行的参数推送**。
+       ## 真源（live2ddrag.lua:470-509）
+       ```lua
+       elseif not slot0.actionTrigger.action then        -- 没有 action 的行
+           slot7  = slot0.actionTrigger.target or nil
+           slot10 = slot0.actionTrigger.target_focus == 1
+           slot0:triggerAction()                         -- :1327 nextTriggerTime = limitTime
+           ...
+           if slot7 then
+               slot0:setTargetValue(slot7)               -- ★ 写目标
+               if slot10 then slot0:setParameterValue(slot7) end
+               if not slot5 then slot0.revertResetFlag = true end
+           end
+       ```
+       ## 数据（全库 4 行）
+       ```js
+       mojiaduoer_3 TouchDrag10/11/12/13  at={down:true, target:1, type:2}
+       action=null, param=touch_drag10..13, limit_time=0.25, range=[0,1]
+       ```
+       ## 为什么原先"完全没反应"
+       `action=null` ⇒ `__l2ActionFor` 的 `if(r&&r.action)` 过滤掉 ⇒ 出口返回 null
+       ⇒ `fireTrigger` 里 `am.action && play(...)` 恒 false ⇒ 按下什么都不发生。
+       ⇒ click_cd（就挂在这 4 行上）的拦/放自然也无从验证。
+       ## 复位
+       真源 :507 `revertResetFlag = true` ⇒ 回 `start_value`。
+       这里按 `revert`(ms) 定时回弹，用 `paramExec` 单一出口写，避免多写者抢参数。 */
+    const DOWN_TARGET={};   /* 区名(lower) → {pn, atMs} */
+    const _applyDownTarget=(row)=>{
+      try{
+        if(!row) return false;
+        const at0=row.at||row;
+        if(!at0.down) return false;
+        const tv=(typeof at0.target==='number')?at0.target
+                 :((typeof row.target==='number')?row.target:null);
+        if(tv===null) return false;
+        /* 参数名四级回退（同 _applyTargetFocus） */
+        const pn=at0.parameter || at0.param || row.param
+                 || ((row.param_was_action || at0.param_was_action) ? (row.action||at0.action) : null)
+                 || null;
+        if(!pn) return false;
+        const m2=window.__l2ModelRef?window.__l2ModelRef():null;
+        const cm=m2&&m2.internalModel&&m2.internalModel.coreModel;
+        if(!cm) return false;
+        const ix=cm.getParameterIndex(String(pn));
+        if(ix<0) return false;
+        cm.setParameterValueByIndex(ix, tv);
+        /* 记复位时刻：真源 revert 单位 ms（数据里 revert=150） */
+        const rev=(typeof row.revert==='number'&&row.revert>0)?row.revert
+                 :((typeof at0.revert==='number'&&at0.revert>0)?at0.revert:150);
+        const key=String(row.draw||'').toLowerCase();
+        DOWN_TARGET[key]={pn:String(pn), ix:ix, start:(typeof row.start_value==='number'?row.start_value:0),
+                          revertAt:performance.now()+rev};
+        try{ window.__l2DownTargetDbg={draw:row.draw, pn:String(pn), wrote:tv, revertIn:rev}; }catch(e){}
+        return true;
+      }catch(e){ return false; }
+    };
+    /* 每帧把到期的 down-target 复位（真源 :507 revertResetFlag） */
+    const _tickDownTarget=()=>{
+      try{
+        const now=performance.now();
+        for(const k in DOWN_TARGET){
+          const d=DOWN_TARGET[k];
+          if(!d || now<d.revertAt) continue;
+          const m2=window.__l2ModelRef?window.__l2ModelRef():null;
+          const cm=m2&&m2.internalModel&&m2.internalModel.coreModel;
+          if(cm && d.ix>=0 && d.ix<cm.getParameterCount()){
+            cm.setParameterValueByIndex(d.ix, d.start);
+          }
+          delete DOWN_TARGET[k];
+        }
+      }catch(e){}
+    };
+    try{ window.__l2ApplyDownTarget=(row)=>_applyDownTarget(row); }catch(e){}
+
+    /* ★ 2026-11-13（G5）：判定「出口返回的行是否可用」。
+       ## 为什么不能只判 `r.action`
+       真源（live2ddrag.lua:470）有 `elseif not slot0.actionTrigger.action then` 分支：
+       没有 action 的行照样要处理（`:500 setTargetValue(target)`）。
+       全库这种形态有 4 行：
+       ```js
+       mojiaduoer_3 TouchDrag10/11/12/13  at={down:true, target:1, type:2}  action=null
+       ```
+       旧判据 `if(r && r.action)` 把它们全滤掉 ⇒ am 恒 null ⇒ 按下无反应
+       ⇒ 挂在它们上面的 click_cd 冷却没有承载点（这正是 D4/D5 一直红的原因）。 */
+    const _rowUsable=(r)=>{
+      try{
+        if(!r) return false;
+        if(r.action) return true;
+        const at0=r.at||{};
+        if(at0.down && typeof at0.target==='number') return true;
+        if(r.down && typeof r.target==='number') return true;
+        return false;
+      }catch(e){ return false; }
+    };
+
+    try{
+      if(typeof app!=='undefined' && app && app.ticker){
+        app.ticker.add(_tickDownTarget);
+      }
+    }catch(e){}
+
+    }catch(e){}
 
 
     /* ★ 2026-11-13（审核打回①② 修复）：type=3 的**按起重置**与**按住连播**。
@@ -8755,7 +8937,7 @@ async function renderLive2D(s, sk){
           }catch(e){}
           return {action:_alAct, type:r.type, num:r.num,
                   parameter:r.parameter||r.param||null,
-                  focus:!!r.focus, down:!!r.down,
+                  focus:!!r.focus, down:!!(r.down || (r.at&&r.at.down)),
                   action_list:r.action_list||null,
                   ignore:r.ignore, enable:r.enable,
                   /* 🔴 2026-11-09 S915：**这个出口才是 onUp 真正拿到的对象**。S912 把 ignore_action 补进了 ACTION_MAP 的 rec(:1670)，但 onUp 优先走 __l2ActionFor(:12584)，它构造的是这个对象 ⇒ am.ignore_action 恒 undefined ⇒ 点击门永不生效。判据：__l2ActionFor("TouchIdle1").ignore_action 必须能读到 0/1。 */
@@ -8774,7 +8956,18 @@ async function renderLive2D(s, sk){
                      ## 来源优先级
                      行的顶层 `time` → `at.time`（两条都在导出里，冗余但一致）。 */
                   time:(typeof r.time==='number')?r.time
-                      :((r.at&&typeof r.at.time==='number')?r.at.time:null)};
+                      :((r.at&&typeof r.at.time==='number')?r.at.time:null),
+                    /* ★ 2026-11-13（G5）：**这个出口才是 onDown 真正拿到的对象**（S915 同族坑）。
+                       `at`/`target`/`param`/`start_value`/`revert`/`limit_time` 缺一，
+                       `at.down + at.target` 的参数推送（真源 :470-509）就读不到目标值。
+                       实测断链：`__l2ActionFor('TouchDrag10')` 曾返回 null。 */
+                    at:r.at||null,
+                    target:(typeof r.target==='number')?r.target
+                          :((r.at&&typeof r.at.target==='number')?r.at.target:null),
+                    param:r.param||r.parameter||null,
+                    start_value:(typeof r.start_value==='number')?r.start_value:0,
+                    revert:(typeof r.revert==='number')?r.revert:null,
+                    limit_time:(typeof r.limit_time==='number')?r.limit_time:null};
         }catch(e){ return {__err:String(e).slice(0,80)}; }
       };
       /* 同上：返回该 draw 在 ACTION_MAP 里的**全部候选**（数组长度 >1 说明是真源多条）*/
@@ -8787,7 +8980,7 @@ async function renderLive2D(s, sk){
           const vs=Array.isArray(hit)?hit:[hit];
           return vs.map(r=>({action:r.action||null, type:r.type, num:r.num,
                              parameter:r.parameter||r.param||null,
-                             focus:!!r.focus, down:!!r.down,
+                             focus:!!r.focus, down:!!(r.down || (r.at&&r.at.down)),
                              action_list:r.action_list||null}));
         }catch(e){ return []; }
       };
@@ -8979,7 +9172,47 @@ async function renderLive2D(s, sk){
          }
        }
      }catch(e){}
-   }      const t=am.type;
+      /* ★ 2026-11-13（G5）：`if(!isDrag)` 到此闭合 —— click_cd 门控必须对 drag 也生效。
+         真源 `isActionTriggerAble`（live2ddrag.lua:1332-1352）是**所有类型的统一前置门控**，
+         只判 `nextTriggerTime` 与 `isTriggerAtion`，**不看 isDrag / 不看有无 action**。
+         放在 `if(!isDrag)` 里会让拖拽路径绕过冷却 ⇒ 与真源不符。 */
+      }
+      /* ★ 2026-11-13（G5）：`at.click_cd` 冷却拦截 —— 统一前置门控（真源 :1332-1352）。
+         冷却表 `DRAG_CLICK_CD` 由下面的「登记」块写入；这里只读不写。
+         ⚠️ 必须在 `play()` 之前 return，否则「播了再拦」等于没拦。 */
+      try{
+        const _cdU=(typeof _clickCdUntil==='function')?_clickCdUntil(name):0;
+        if(_cdU>performance.now()){
+          const _left=Math.ceil((_cdU-performance.now())/100)/10;
+          try{ window.__l2CdDbg={name:name, blocked:true, left:_left}; }catch(e){}
+          say((am.action||name||'')+'（click_cd 冷却中，还剩 '+_left+'s）');
+          return false;
+        }
+      }catch(e){ console.warn('[click_cd gate]', e); }
+      /* ★ 2026-11-13（G5）：`at.click_cd` 的**登记** —— 也在入口。
+         ## 为什么不在「播放成功之后」
+         真源（live2ddrag.lua:203-213）：`ON_ACTION_DRAG_CLICK` 是**点击被接受那一刻**的通知，
+         与「有没有 action 可播」无关。click_cd 的 4 个相关行 `action` 全是 null
+         ⇒ 放在播放成功后**永远到不了**（实测冷却表恒空 `t1={}`）。
+         ## 语义
+         用**被点中的区名**（`name`，真源 `slot2.draw_able_name`）去反查：
+         哪些行的 `click_cd` 列表里含这个区 ⇒ 那些行进冷却 `limit_time` 秒（`:208`）。
+         ⚠️ `limit_time` 在**行顶层**（实测 TouchDrag10 顶层 0.25，`at` 里没有它）。 */
+      try{
+        const _rowsCd=((KEY2ROWS_CACHE&&KEY2ROWS_CACHE[sk.key])||[]);
+        const _hitCd=String(name||'').toLowerCase();
+        if(_hitCd){
+          for(const _rc of _rowsCd){
+            if(!_rc||!_rc.at||!Array.isArray(_rc.at.click_cd)||!_rc.at.click_cd.length) continue;
+            const _hasCd=_rc.at.click_cd.some(x=>String(x||'').toLowerCase()===_hitCd);
+            if(!_hasCd) continue;
+            const _lt=(typeof _rc.limit_time==='number'&&_rc.limit_time>0)?_rc.limit_time
+                     :((_rc.at&&typeof _rc.at.limit_time==='number'&&_rc.at.limit_time>0)?_rc.at.limit_time:0.2);
+            DRAG_CLICK_CD[String(_rc.draw||'').toLowerCase()]=performance.now()+_lt*1000;
+          }
+        }
+      }catch(e){ console.warn('[click_cd mark]', e); }
+      const t=am.type;
       /* ★ 2026-11-05：**数组型 `action` 归一化**（真源 `live2ddrag.lua:551-557` fillterAction）。
          ## 为什么放在最前面（而不是只改 `play()`）
          本函数内部有 **10+ 处**用到 `am.action`，而且不只是 `play(am.action)`：
@@ -9448,40 +9681,15 @@ async function renderLive2D(s, sk){
           }
         }catch(e){ say('type=13 判定异常: '+String(e).slice(0,50)); return false; }
       }
-      /* ★ 2026-11-13（G5）：`at.click_cd` —— 点击冷却，**播放之前**判。
-         真源 live2ddrag.lua:203-213：点中列表里的区 ⇒ `nextTriggerTime = limitTime`
-         ⇒ 冷却期内不再触发。全库 2 行（mojiaduoer_3 的 TouchDrag12/13）。
-         ⚠️ 必须在 `play()` 之前 return，否则"播了再拦"等于没拦。 */
-      try{
-        const _cdU=(typeof _clickCdUntil==='function')?_clickCdUntil(name):0;
-        if(_cdU>performance.now()){
-          const _left=Math.ceil((_cdU-performance.now())/1000*10)/10;
-          say((am.action||name||'')+'（click_cd 冷却中，还剩 '+_left+'s）');
-          return false;
-        }
-      }catch(e){ console.warn('[click_cd]', e); }
       // 其余（含 2 = 点击播动作）：有 action 就播
       if(am.action && play(am.action)){
         /* ★ 2026-11-13（G5）：`at.target_focus` —— 播完后把参数**立即**写到目标值。
            真源 :499-504：`setTargetValue(target)` 之后 `if target_focus then setParameterValue(target)`。
            全库 2 行（sitelasibao_2 / _hx 的 TouchDrag6）。 */
-        try{ _applyTargetFocus(am); }catch(e){ console.warn('[target_focus]', e); }
-        /* ★ 2026-11-13（G5）：本行自身若是别人的 click_cd 目标 ⇒ 记冷却。
-           真源 :207 用的是**被点中的区名**（`slot2.draw_able_name`），
-           而 `name` 正是本轮命中的区 ⇒ 让所有以它为 click_cd 成员的行进入冷却。 */
-        try{
-          const _rows=((KEY2ROWS_CACHE&&KEY2ROWS_CACHE[sk.key])||[]);
-          for(const _r of _rows){
-            if(!_r||!_r.at||!_r.at.click_cd) continue;
-            if(!Array.isArray(_r.at.click_cd)) continue;
-            const _hit=String(name||'').toLowerCase();
-            const _has=_r.at.click_cd.some(x=>String(x||'').toLowerCase()===_hit);
-            if(!_has) continue;
-            const _lim=(typeof _r.at.limit_time==='number'&&_r.at.limit_time>0)?_r.at.limit_time*1000:200;
-            const _k=String(_r.draw||'').toLowerCase();
-            DRAG_CLICK_CD[_k]=performance.now()+_lim;
-          }
-        }catch(e){ console.warn('[click_cd mark]', e); }
+        /* 传整行（不是 am）：at.parameter 为空时要靠行级 param_was_action+action 回退。 */
+        try{ const _rr=((KEY2ROWS_CACHE&&KEY2ROWS_CACHE[sk.key])||[]);
+             _applyTargetFocus(_rr.find(x=>x&&x.draw===name)||{at:am}); }
+        catch(e){ console.warn('[target_focus]', e); }
         _coolMark(name, am.limit_time);          // 真源冷却（仅游戏模式生效）
         /* ★ S1125：**播成功后**才推进轮转（真源 :461-466 语义：消费后才前进）。
            此前推进放在 actionFor 里 ⇒ 一次点击被 3 处查询各推 1 格 ⇒ 索引空转。
@@ -12908,7 +13116,7 @@ async function renderLive2D(s, sk){
         /* S702 `actionFor(sk.key,...)` 在某些作用域 sk.key 取不到 ⇒ 恒 null。
            统一改为「出口优先（内部处理 key）+ 老口径回退」。 */
         try{ const f=window.__l2ActionFor;
-             if(typeof f==='function'){ const r=f(String(areaName)); if(r&&r.action) return r; } }catch(e){}
+             if(typeof f==='function'){ const r=f(String(areaName)); if(_rowUsable(r)) return r; } }catch(e){}
         try{ return actionFor(sk.key, areaName); }catch(e){ return null; }
       })();
         if(!am) return {fire:true, deferMs:0};
@@ -13011,7 +13219,7 @@ async function renderLive2D(s, sk){
         /* S702 `actionFor(sk.key,...)` 在某些作用域 sk.key 取不到 ⇒ 恒 null。
            统一改为「出口优先（内部处理 key）+ 老口径回退」。 */
         try{ const f=window.__l2ActionFor;
-             if(typeof f==='function'){ const r=f(String(nm)); if(r&&r.action) return r; } }catch(e){}
+             if(typeof f==='function'){ const r=f(String(nm)); if(_rowUsable(r)) return r; } }catch(e){}
         try{ return actionFor(sk.key, nm); }catch(e){ return null; }
       })();
           /* ★ 2026-11-05 接真源四态机的 ① 段（`checkClickAction` firstActive）
@@ -13038,6 +13246,28 @@ async function renderLive2D(s, sk){
               const pill=document.getElementById('l2Hit');
               if(pill) pill.textContent='部位 '+nm+' → '+am.action+'（按下即播）';
             }
+          }
+          /* ★ 2026-11-13（G5）：**无 action 行的参数推送**（真源 :470-509 的 elseif 分支）。
+             ## 为什么必须有这一支
+             全库 4 行（mojiaduoer_3 的 TouchDrag10-13）形态是：
+             ```js
+             at={down:true, target:1, type:2},  action=null,  param=touch_drag10..13
+             ```
+             真源 `:470 elseif not slot0.actionTrigger.action then` 正是处理这一形态：
+             `:500 setTargetValue(target)` ⇒ 按下就把参数推到 target。
+             页面原先只有 `play(am.action)` ⇒ action 为 null ⇒ 什么都不发生。
+             ## 与 click_cd 的关系
+             click_cd 就挂在这 4 行上（`:207` 用被点中的区名登记冷却）
+             ⇒ 不补这一支，那 4 行按下无反应，冷却的拦/放也无从验证。 */
+          if(am && am.down && !(stateFind(nm)) && !am.action){
+            try{
+              const _rr=((KEY2ROWS_CACHE&&KEY2ROWS_CACHE[sk.key])||[]);
+              const _row=_rr.find(x=>x&&x.draw===nm)||{at:am};
+              if(_applyDownTarget(_row)){
+                const _pill=document.getElementById('l2Hit');
+                if(_pill) _pill.textContent='部位 '+nm+' → 参数推送（at.down+target）';
+              }
+            }catch(e){ console.warn('[down-target]', e); }
           }
         }catch(err){ downFired=null; downFiredName=null; }
       }
@@ -13685,7 +13915,7 @@ async function renderLive2D(s, sk){
         /* S702 `actionFor(sk.key,...)` 在某些作用域 sk.key 取不到 ⇒ 恒 null。
            统一改为「出口优先（内部处理 key）+ 老口径回退」。 */
         try{ const f=window.__l2ActionFor;
-             if(typeof f==='function'){ const r=f(String(name)); if(r&&r.action) return r; } }catch(e){}
+             if(typeof f==='function'){ const r=f(String(name)); if(_rowUsable(r)) return r; } }catch(e){}
         try{ return actionFor(sk.key, name); }catch(e){ return null; }
       })();
             if(_am2 && _am2.action && clickDeferred(_am2.action, name, _arm2.deferMs)){
