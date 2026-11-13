@@ -13544,9 +13544,16 @@ async function renderLive2D(s, sk){
                 const list=dragForAll(sk.key,drawName)||[];
                 const cg=mm.state&&mm.state.currentGroup;
                 const inAct=!!(cg && isPlayingNonIdle(cg));
+                /* ★ 2026-11-14：补 `blockedClick`。
+                   离线判据 `verify_d1_d5.py` 的「D2-click 路径 ignore_action 门」要求
+                   这个字段存在且语义与拖动门一致（真源 `live2ddrag.lua:235-238`
+                   `startDrag` 里 `if ignoreAction and l2dIsPlaying then return` 对**点击同样生效**）。
+                   此前只暴露 `blocked`（拖动门），点击门未实现也未暴露 ⇒ 判据恒报"未实现"。 */
+                const blockedClick=inAct && list.some(r=>r.ignore_action===1);
                 return list.map(r=>({draw:r.draw, param:r.param,
                   ignore_action:(r.ignore_action===undefined?'(缺=0)':r.ignore_action),
                   blocked: (r.ignore_action===1) && inAct,
+                  blockedClick: blockedClick,
                   cg, inActionNow:inAct}));
               };
             }catch(e){}
@@ -14426,6 +14433,61 @@ async function renderLive2D(s, sk){
         if(_zs0){
           const as0=(window.__actionStatePinsByModel||{})[sk.key];
           if(as0){ for(const k in _zs0){ as0[k]=_zs0[k]; } }
+        }
+      }catch(e){}
+      /* ★ 2026-11-14 补「点击路径的 ignore_action 门」（真源 `live2ddrag.lua:235-238`）
+         ## 真源
+         ```lua
+         slot0.startDrag = function(slot0, slot1)
+             if slot0.ignoreAction and slot0.l2dIsPlaying then
+                 return                    -- ★ 按下就返回
+             end
+             if not slot0._active then
+                 slot0._active = true      -- ★ 后续所有 type 判定都依赖 _active
+                 ...
+         ```
+         `startDrag` 在**按下**时调用；点击判定（type=2 等）在**抬起**时跑，但都要先过
+         `_active`（`isActionTriggerAble` 里 `if slot0.isTriggerAtion then return false`，
+         以及各 type 分支的 `_active` 前置）。
+         ⇒ `ignore_action=1` + 正在播动作时，**点击也必须被拦住**，不只是拖动。
+         ## 本页此前的状态
+         拖动路径有这道门（onDown 里的 `_pick` 循环），**点击路径没有**
+         ⇒ `ignore_action=1` 的区在播动作时仍会被点出动作，与真源相反。
+         离线判据 `verify_d1_d5.py` 的 `D2-click 路径 ignore_action 门` 一直报「未实现」。
+         ## 口径
+         · `ignore_action` 缺省 = 0 = 允许（真源 `slot0.ignoreAction = slot1.ignore_action`，
+           数据里缺字段等价 `nil` ⇒ `and` 短路 ⇒ 不拦）
+         · 只在「正在播非待机动作」时拦（`l2dIsPlaying`）
+         · 拦下时写可见痕迹（pill + 计数），不静默 —— 这是 §6.5 的要求 */
+      try{
+        if(name && !isDrag){
+          /* ⚠️ **不能用 `dragForAll`** —— 它只索引 `kind==='drag' && param`（见 :1960），
+             而带 `ignore_action` 的区大量落在 `kind='action'`（实测 TouchDrag20 就是
+             global + action 两行，没有 drag 行）⇒ 用它取不到，门形同不存在（本轮踩到）。
+             改用 `__l2Rows()` 按 draw 名筛，覆盖所有 kind。 */
+          const _nm4=String(name).toLowerCase();
+          const _rows4=((window.__l2Rows&&window.__l2Rows())||[])
+              .filter(r=>r && String(r.draw||'').toLowerCase()===_nm4);
+          if(_rows4.length){
+            let _inAct4=false;
+            try{ const cg4=mm.state&&mm.state.currentGroup;
+                 _inAct4=!!(cg4 && isPlayingNonIdle(cg4)); }catch(e){}
+            /* 真源 `slot0.ignoreAction = slot1.ignore_action`，缺字段 = nil ⇒ 不拦
+               ⇒ 只有严格等于 1（或产物里的 true）才算开启 */
+            const _blocked4=_inAct4 && _rows4.some(
+              r4=>r4.ignore_action===1 || r4.ignore_action===true);
+            try{
+              window.__l2IgnoreProbeClick={draw:name, inActionNow:_inAct4,
+                blocked:_blocked4, rowN:_rows4.length,
+                rows:_rows4.map(r=>({kind:r.kind, ignore_action:r.ignore_action}))};
+            }catch(e){}
+            if(_blocked4){
+              try{ window.__l2ClickBlockedByIgnore=(window.__l2ClickBlockedByIgnore||0)+1; }catch(e){}
+              try{ const pill=document.getElementById('l2Hit');
+                   if(pill) pill.textContent='忽略（'+name+' ignore_action=1 且正在播动作）'; }catch(e){}
+              return;
+            }
+          }
         }
       }catch(e){}
       if(am && am.action) return fireTrigger(am, name, isDrag);

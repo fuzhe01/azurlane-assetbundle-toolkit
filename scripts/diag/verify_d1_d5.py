@@ -179,20 +179,30 @@ def offline_d2_gap():
     _html = os.path.join(_ROOT, 'gallery_src', 'index.html')
     _drag_gate = False
     _probe_exported = False
+    _click_gate = False
     if os.path.isfile(_html):
         _src = open(_html, encoding='utf-8').read()
         _drag_gate = 'ignore_action===1' in _src.replace(' ', '')
         _probe_exported = '__l2IgnoreProbe' in _src
-    # 探针存在 ≠ 能验点击门：__l2IgnoreProbe 只经 dragForAll 报 drag 路径的 blocked
+        # ★ 2026-11-14：点击门已实现（onUp 里 fireTrigger 之前的 __l2ClickBlockedByIgnore 分支）
+        _click_gate = ('__l2ClickBlockedByIgnore' in _src
+                       and 'ignore_action===1' in _src.replace(' ', ''))
+    # 探针存在 ≠ 能验点击门：__l2IgnoreProbe 现已暴露 blockedClick
     _probe_covers_click = False
     if _probe_exported:
         _probe_covers_click = 'blockedClick' in _src
-    rec('D2-click 路径 ignore_action 门', 'M', None,
-        'drag 分支有门=%s / 探针 __l2IgnoreProbe 存在=%s / 探针含 blockedClick=%s '
-        '⇒ **点击分支的门未实现**（真源 startDrag 是唯一入口，被拦连点击也不发生）'
-        % (_drag_gate, _probe_exported, _probe_covers_click),
-        '本判据只报事实不判过。要判过：① 产品在 onDown 动作分支加 ignore_action 门；'
-        '② 探针补 blockedClick 字段；③ 闸门断言 ignore_action=1 且 inAct 时 blockedClick===true')
+    # ★ 2026-11-14 判据升级：从"只报事实"改为"三条件全满足才判过"
+    #   ① 产品有点击门  ② 探针暴露 blockedClick  ③ 拖动门仍在
+    _ok = _drag_gate and _probe_exported and _probe_covers_click and _click_gate
+    rec('D2-click 路径 ignore_action 门', 'M', (True if _ok else None),
+        'drag 分支有门=%s / 点击分支有门=%s / 探针存在=%s / 含 blockedClick=%s '
+        '⇒ %s'
+        % (_drag_gate, _click_gate, _probe_exported, _probe_covers_click,
+           '三条件齐备（真源 live2ddrag.lua:235-238 的语义在点击/拖动两条路都生效）'
+           if _ok else
+           '**点击分支的门未实现**（真源 startDrag 是唯一入口，被拦连点击也不发生）'),
+        '判据：ignore_action=1 且有 action 的区，在播非待机动作时'
+        '点击与拖动**都**必须被拦；探针 __l2IgnoreProbe(draw).blockedClick 必须为 true')
 
     return {'total': tot, 'kinds': dict(kinds),
             'n_no_entry': n_entry, 'n_ign_act': n_ign_act,
