@@ -8240,6 +8240,29 @@ async function renderLive2D(s, sk){
           try{ l2dCore.setParameterValueById(c.param, v); _applied++; }catch(e){}
           /* 目标值：登记 pending，由 stateApply 首帧消费（避开 paramExec 的 TDZ） */
           _pendMap[c.param]=v; _pend++;
+          /* ★ 2026-11-14（D4d 根因修复）：**目标值必须持久**，不能只写一次。
+             ## 实测缺陷（逐帧 hook 取证）
+             ```
+             t=6016  setParameterValueById    v=0.75   ← 本行写入成功
+             t=6016  setParameterValueByIndex v=0.75   ← pending 消费，也成功
+             t=6022  setParameterValueByIndex v=0      ← ★ 6ms 后被 idle 曲线抹掉
+             t=6060+ 每帧持续写 v=0                    ← 之后稳态回 0
+             对照：手动 setParameterValueByIndex(3,0.75) ⇒ 0.8s 后仍是 0.75
+             ```
+             ⇒ 写入本身没问题，是**没有每帧重申** ⇒ 被动作曲线覆盖。
+             ## 真源依据（`live2ddrag.lua`）
+             ```lua
+             :573-577  setTargetValue：parameterTargetValue = slot1   -- ★ 目标值"活着"
+             :820-830  updateParameterValue：每帧朝 parameterTargetValue 收敛
+             ```
+             ⇒ 真源的目标值是**持久字段**，页面必须等价地「每帧重申」，否则语义不等价。
+             ## 做法
+             同时写进 `actionStatePins`（页面已有的每帧重申通道，走 P_STATE=30）。
+             ⚠️ 与 `_pendMap` 并存：pending 负责首帧立刻生效，pins 负责后续保持。 */
+          try{
+            const _pins=(window.__actionStatePinsByModel||{})[sk.key];
+            if(_pins) _pins[c.param]=v;
+          }catch(e){}
         }
         try{ window.__l2PersistApplied=()=>_applied; }catch(e){}
         try{ window.__l2PersistPending=()=>_pend; }catch(e){}

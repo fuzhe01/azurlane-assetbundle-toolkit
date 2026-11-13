@@ -439,8 +439,16 @@ def browser_d3(pg, model, idle_secs=10.0):
     # 证据：motion3.json 的曲线里就有 `Step 1→0`（bola_2 LegLWater1Move，17ms 硬切）
     #       —— 那是**设计**，不是缺陷。判据凭"应该平滑"定 ⇒ 捏造（形态 d）
     # 实测（scripts/diag/verify_d3c.py）：不排除 motion ⇒ 16/40 全误报；排除 ⇒ 分母 0
+    #
+    # ★ 2026-11-13（审核后补精确真源）：不是"真源没有这个**概念**"，
+    #   而是真源**显式允许**跳变 —— live2ddrag.lua:820-830 `updateParameterValue`：
+    #     :821-822  |parameterValue - parameterTargetValue| < 0.05 ⇒ setParameterValue(target) 直接到位
+    #     :827-828  parameterSmoothTime <= 0                        ⇒ setParameterValue(target, 0) 瞬间到位
+    #   ⇒ 「不许跳变」与本意相反。替代方案（smooth 线性判据）已由
+    #     verify_smooth_algo.py(9 条)/verify_smooth_layer.py/verify_smooth_e2e.py 覆盖 ⇒ 不新增。
     rec('D3c 不跳(参数)', 'M', None,
-        '[已废 DEPRECATED] 真源无此概念（曲线阶跃是设计）⇒ 不计入"未实现"，也不计入"通过"')
+        '[已废 DEPRECATED] 真源 :821/:828 **显式允许**瞬间到位（与本判据相反）；'
+        '替代与 verify_smooth_* 三件套重复 ⇒ 不计入"未实现"，也不计入"通过"')
     rec('D3d 不闪(视觉)', 'H', None, '需连续截图 diff，人看预警')
 
 

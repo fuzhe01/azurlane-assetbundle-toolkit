@@ -174,36 +174,62 @@ def main():
         rows.append({'kind': 'start_sync', 'verdict': v_start, 'why': _why,
                      'samples': _samples, 'play_ret': _ret})
 
-        # ② 播满：需要 duration 可用
-        d0 = jl(pg.ev(JS_ONE), {})
-        _dur = d0.get('dur')
+        # ★ 2026-11-13（审核）：① 起播同步**必须补动态阴性对照**。
+        #   做法：先让语音播 1.2s（越过 START_TOL），**再**把字幕点亮
+        #   ⇒ 此时 on=True 但 currentTime 已 > START_TOL ⇒ 判据必须给 FAIL。
+        #   若仍 PASS ⇒ 判据无区分力（会把"字幕晚上 1.2s"也判成同步）。
         if a.negctl:
-            # 阴性：播后 ~1s pause ⇒ ended 不该来
+            try:
+                ev_gesture(pg, JS_PLAY % act)
+                time.sleep(1.2)                     # 故意拖过阈值
+                pg.ev("(()=>{const s=document.getElementById('mSub');"
+                      "if(s){s.hidden=false;s.style.display='';}return true})()")
+                _n = jl(pg.ev(JS_ONE), {})
+                _ctn = _n.get('ct')
+                _v_neg = 'FAIL' if (isinstance(_ctn, (int, float))
+                                    and _ctn >= START_TOL) else 'PASS'
+                _whyn = ('延迟 1.2s 后点亮字幕：on=%s ct=%.3fs（阈值 <%.1fs）⇒ %s'
+                         % (_n.get('on'), _ctn or 0, START_TOL,
+                            '判据有区分力（抓到不同步）' if _v_neg == 'FAIL'
+                            else '**判据无区分力**（不同步也判 PASS）'))
+                print('  ⇒ ① 起播同步(阴性)：%s  %s' % (_v_neg, _whyn))
+                rows.append({'kind': 'start_sync_negctl', 'verdict': _v_neg,
+                             'why': _whyn, 'after_delay': _n})
+            except Exception as e:  # noqa: BLE001
+                print('  ⇒ ① 起播同步(阴性)：无法执行 %r' % (e,))
+                rows.append({'kind': 'start_sync_negctl', 'verdict': None,
+                             'why': '阴性对照执行失败：%r' % (e,)})
+
+        # ② 播满 —— ⛔ 2026-11-13 已废弃，不再实现，也不再输出 verdict
+        #
+        #    ## 为什么废弃（真源 + 自证两重理由）
+        #    ① **真源没有这个量**：live2d 业务层只有
+        #       `stopVoice()`(:1470) / `playL2dVoice()`(:1484) / `playCueSheetVoice()`(:1491)，
+        #       `:1493` 虽有 `print("播放的语音长度为 = "..slot0:GetLength())`，
+        #       但**只 print、不消费** ⇒ 真源不存在「字幕应显示多久」的约束。
+        #       字幕属游戏 UI 层，不在本业务层。
+        #    ② **判据本身是自证恒绿**：浏览器 `ended` 事件本就按 `duration` 触发，
+        #       用「ended 时刻 − 起播时刻 ≈ duration」去比对 ⇒ 恒成立，零区分力。
+        #
+        #    ⇒ 保留阴性对照（pause 后 ended 不该来）仅作为**仪器自检**，不产出 verdict。
+        if a.negctl:
             time.sleep(0.4)
             _p = ev_gesture(pg, JS_PAUSE)
             print('   [阴性] pause ⇒ %r' % _p)
             time.sleep(1.2)
             d1 = jl(pg.ev(JS_ONE), {})
-            # 期望：ended 没来（paused=True 或 ended=False）
-            _v_full = 'FAIL' if d1.get('ended') else None
             _why2 = ('pause 后 ended=%s paused=%s ⇒ %s'
                      % (d1.get('ended'), d1.get('paused'),
-                        '**有区分力**（pause 确实让 ended 不来）' if not d1.get('ended')
-                        else '**无区分力**（pause 后 ended 仍为真 ⇒ 仪器无效）'))
-            print('  ⇒ ② 播满(阴性)：%s  %s' % (_v_full, _why2))
-            rows.append({'kind': 'full_negctl', 'verdict': _v_full, 'why': _why2,
-                         'after_pause': d1})
-        elif not isinstance(_dur, (int, float)) or not _dur:
-            _v_full = None
-            _why2 = ('duration=%r（headless 下 Audio.duration 常为 null，+2s 仍 null）'
-                     '⇒ 播满**结构性不可判**' % (_dur,))
-            print('  ⇒ ② 播满：None  %s' % _why2)
-            rows.append({'kind': 'full', 'verdict': None, 'why': _why2})
+                        '仪器有效（pause 确实让 ended 不来）' if not d1.get('ended')
+                        else '仪器无效（pause 后 ended 仍为真）'))
+            print('  ⇒ ② 播满（已废弃，仅仪器自检）：%s' % _why2)
+            rows.append({'kind': 'full_negctl_instrument_only', 'verdict': None,
+                         'why': _why2, 'after_pause': d1})
         else:
-            _v_full = None
-            _why2 = 'duration=%.3fs 可用，但本轮未等到 ended（未实现）' % _dur
-            print('  ⇒ ② 播满：None  %s' % _why2)
-            rows.append({'kind': 'full', 'verdict': None, 'why': _why2})
+            print('  ⇒ ② 播满：DEPRECATED（真源无此量 + 自证恒绿，见 2026-11-13 方案）')
+            rows.append({'kind': 'full', 'verdict': None,
+                         'why': 'DEPRECATED：真源无「字幕时长」概念（:1493 GetLength 仅 print）；'
+                                '且 duration-vs-ended 自证恒绿'})
     finally:
         try:
             pg.close()

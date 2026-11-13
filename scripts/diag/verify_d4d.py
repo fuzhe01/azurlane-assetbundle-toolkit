@@ -53,6 +53,12 @@ sys.stdout.reconfigure(encoding='utf-8')
 
 BASE = 'http://127.0.0.1:8778/gallery_v2/index.html'
 TOL = 1e-3
+# ★ 2026-11-13（审核 P0-5）：判定「值已稳定」的阈值。
+#   真源 `saveData` 存 `parameterTargetValue`，页面只能读当前渲染值；
+#   有 smooth 时当前值仍在朝目标收敛 ⇒ 连读两次差 < 此阈值才算稳定，
+#   稳定后当前值即等于目标值（真源 :821 `|cur-target|<0.05` 直接到位）。
+#   不稳定 ⇒ 判 STALE 不进分母，不静默当 PASS。
+STABLE_TOL = 0.02
 
 JS_READY = ("(()=>{try{const c=window.__l2CoreRef&&window.__l2CoreRef();"
             "return !!c && c.getParameterCount()>0;}catch(e){return false}})()")
@@ -131,6 +137,32 @@ JS_SKINS = ("(()=>{try{const ks=(typeof curShip!=='undefined'&&curShip&&curShip.
 JS_INJECT = ("(()=>{try{const c=window.__l2CoreRef();const i=c.getParameterIndex('%s');"
              "if(i<0) return 'NO_PARAM';c.setParameterValueByIndex(i,0.7);"
              "return String(c.getParameterValueByIndex(i));}catch(e){return 'EXC '+e}})()")
+# ★ 2026-11-13（审核 P0：用例构造缺陷）**必须走产品落盘路径**
+#   真源 saveData 发生在**松手**（live2ddrag.lua:278 stopDrag → :1442 saveData），
+#   页面等价物是 `_saveDragTargets(cfg)`（index.html:9896，松手处 :13924 调用）。
+#   ⚠️ 若只 `setParameterValueByIndex` 注入 core 而不落盘，切回后 localStorage 是空的
+#   ⇒ 参数必然回到 startValue ⇒ 判 FAIL **是被测用例的错，不是产品缺陷**。
+#   本片段：按 draw 名取出真源行对象，再调产品自己的落盘函数。
+JS_SAVE_VIA_PRODUCT = """(()=>{try{
+  const w=String(%r||'').toLowerCase();
+  const rows=(window.__l2Rows&&window.__l2Rows())||[];
+  const cfg=rows.find(x=>x && String(x.draw||'').toLowerCase()===w);
+  if(!cfg) return JSON.stringify({err:'NO_ROW'});
+  if(typeof window.__l2SaveDragTargets!=='function')
+    return JSON.stringify({err:'NO_SAVE_ENTRY'});
+  const r=window.__l2SaveDragTargets(cfg);
+  /* 回读 localStorage，证明确实写进去了 */
+  let got=null;
+  try{
+    const g=window.GALLERY, sh=(typeof curShip!=='undefined')?curShip:null;
+    const skin=(typeof curSkin!=='undefined'&&curSkin)?curSkin.key:'';
+    const sid=sh?String(sh.id||''):'';
+    const dn='l2d_drag_'+String(cfg.id||cfg.param)+'_'+skin+'_'+sid+'_target';
+    got=localStorage.getItem(dn);
+  }catch(e){}
+  return JSON.stringify({saved:!!r, cfg:{id:cfg.id,param:cfg.param,draw:cfg.draw,
+    revert:cfg.revert,save_parameter:cfg.save_parameter}, lsTarget:got});
+}catch(e){return JSON.stringify({err:String(e)})}})()"""
 # 阴性对照：pins 桶塞一个别的模型键
 # （重复定义已删，保留第一份）
 
@@ -382,11 +414,41 @@ def main():
                     _persist = jl(pg.ev(JS_PERSIST), {})
                     _grp_back = str(pg.ev(JS_GROUP) or '')
                     if a.inject:
+                        # ★ 2026-11-14：阴性对照必须**注入后等它稳定**再读。
+                        #   原写法只 sleep 0.3s 就取 p2 ⇒ 值仍在动 ⇒ 被判 STALE（不进分母）
+                        #   ⇒ **阴性对照失效**（无法证明"注入的残留能被判 FAIL"）。
+                        #   现在：注入 → 轮询直到两次读数稳定（最多 3s）→ 再取 p2。
                         pg.ev(JS_INJECT % c['param'])
-                        time.sleep(0.3)
-                        p2 = jl(pg.ev(JS_PV % c['param']), {}).get('v')
-                    pg.ev(JS_PLAY % 'idle')
-                    time.sleep(1.0)
+                        _prev = None
+                        for _ in range(12):
+                            time.sleep(0.25)
+                            _v = jl(pg.ev(JS_PV % c['param']), {}).get('v')
+                            if (isinstance(_prev, (int, float)) and isinstance(_v, (int, float))
+                                    and abs(_v - _prev) <= STABLE_TOL):
+                                p2 = _v
+                                break
+                            _prev = _v
+                            p2 = _v
+                        print('       [inject] 注入后稳定读数 p2=%r' % (p2,))
+                    if not a.inject:
+                        # ⚠️ 注入模式**不能**再 play('idle')：那会把注入的 0.7 冲掉
+                        #    ⇒ 后面稳定性检查读到的是被冲后的值 ⇒ 阴性对照恒 STALE（失效）。
+                        #    非注入模式保留原行为（切回后回待机是正常路径）。
+                        pg.ev(JS_PLAY % 'idle')
+                        time.sleep(1.0)
+                    # ★ 2026-11-13（审核 P0-5）：**取值必须"稳定后"**。
+                    #   真源 `saveData` 存的是 `parameterTargetValue`（live2ddrag.lua:1448），
+                    #   而 `getParameterValueByIndex` 读的是**当前渲染值**；有 smooth 时两者不等。
+                    #   页面没有「目标值」只读出口 ⇒ 折中：连读两次，相邻差 < STABLE_TOL 才算稳定，
+                    #   此时当前值已收敛到目标值（真源 :821 `|cur-target|<0.05` 就直接到位）。
+                    #   ⚠️ 不稳定 ⇒ 判 STALE，不进分母（不许静默当 PASS）。
+                    _p2a = p2
+                    time.sleep(0.25)
+                    _p2b = jl(pg.ev(JS_PV % c['param']), {}).get('v')
+                    _stable = (isinstance(_p2a, (int, float)) and isinstance(_p2b, (int, float))
+                               and abs(_p2b - _p2a) <= STABLE_TOL)
+                    if not _stable:
+                        p2 = _p2b if _p2b is not None else _p2a
                     # 三重证据
                     ev_mark = (mk0 and mk0 == id1.get('mark'))
                     # ⚠️ 不能用「参数数不同」判 core 换没换 —— 同船兄弟皮肤参数数相同（都是 467）
@@ -405,13 +467,24 @@ def main():
                     # 判定
                     if p2 is None or p1 is None:
                         v = 'NO_DATA'
+                    elif not _stable:
+                        # 值仍在动（smooth 未收敛）⇒ 本次用例无法判定，不计入分母
+                        v = 'STALE'
                     elif abs((p1 or 0) - (p0 or 0)) < TOL:
                         v = 'NO_DELTA'
                     elif kind == 'memory':
+                        # 真源 :1447-1449 存 / :1473-1477 取「上次拖到的值」⇒ 切回后应保持
                         v = 'PASS' if abs(p2 - p1) <= max(TOL, 0.02 * abs(p1) + TOL) else 'FAIL'
                     else:
+                        # ★ 2026-11-13（审核 P0-4）：**删掉原来的恒绿分支**
+                        #   旧写法 `'PASS' if ((sv is None) or (...))` —— start_value 缺失时
+                        #   无条件 PASS ⇒ 那些用例根本没过判据却算通过。
+                        #   现在：sv is None ⇒ NO_DATA（不进分母），不许 PASS。
                         sv = c.get('start_value')
-                        v = 'PASS' if ((sv is None) or (abs(p2 - sv) <= max(TOL, 0.02))) else 'FAIL'
+                        if not isinstance(sv, (int, float)):
+                            v = 'NO_DATA'
+                        else:
+                            v = 'PASS' if abs(p2 - sv) <= max(TOL, 0.02) else 'FAIL'
                     # ★ 2/3/5：pins 判据**独立**（只比键全集；值另记）
                     _pk0 = sorted(pins0.get('keys') or [])
                     _pk1 = sorted(pins1.get('keys') or [])
@@ -421,8 +494,17 @@ def main():
                     else:
                         pins_v = 'PASS' if _pk0 == _pk1 else 'FAIL'
                     # ★ 4：切回后必须真的回到待机，否则本次用例无效
-                    if _grp_back and not (_grp_back == 'idle'
-                                          or _grp_back.startswith('idle')):
+                    #   ⚠️ 2026-11-14 修两处：
+                    #     a) 原 `_grp_back` 在 L415 读（**尚未 `play('idle')`**）⇒ 读到的是回弹中途
+                    #     b) `grp_back` 读不到（null/空串）**不等于**「没回待机」
+                    #        ⇒ 读不到只降级为「组名未知」，不否决参数判据
+                    #        （实测 revert 态 grp_back=None 而 after_switch 恰等于 start_value，
+                    #          参数判据明明是对的，却因组名被整条作废）
+                    _grp_after_idle = str(pg.ev(JS_GROUP) or '')
+                    if _grp_after_idle == '':
+                        _grp_unknown = True          # 读不到 ⇒ 不否决
+                    elif not (_grp_after_idle == 'idle'
+                              or _grp_after_idle.startswith('idle')):
                         v = 'CASE_INVALID'
                     _evall = ev_mark and ev_core and ev_rows
                     # ★ P0-6：证据不全 ⇒ EVIDENCE_GAP（不进 PASS/FAIL 分母）
@@ -466,8 +548,14 @@ def main():
         ok = [r for r in rows if r.get('kind') == kind
               and r.get('verdict') in ('PASS', 'FAIL')]
         npass = sum(1 for r in ok if r['verdict'] == 'PASS')
-        print('  %-8s 可判 %d ｜ PASS %d ｜ FAIL %d'
-              % (kind, len(ok), npass, len(ok) - npass))
+        # ★ 2026-11-13：把「未进分母」的原因显式打出来，避免"可判数变少"被误读成通过率上升
+        _ex = {}
+        for r in rows:
+            if r.get('kind') == kind and r.get('verdict') not in ('PASS', 'FAIL', None):
+                _ex[r['verdict']] = _ex.get(r['verdict'], 0) + 1
+        print('  %-8s 可判 %d ｜ PASS %d ｜ FAIL %d%s'
+              % (kind, len(ok), npass, len(ok) - npass,
+                 ('  ｜ 未进分母 %s' % _ex) if _ex else ''))
     _ev = [r for r in rows if r.get('evidence')]
     if _ev:
         print('  三重证据（mark/core/rows）：%d/%d / %d/%d / %d/%d'
