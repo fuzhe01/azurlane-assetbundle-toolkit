@@ -6,6 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>碧蓝航线资产浏览器 · Azur Lane Asset Browser</title>
 <script>/* 先定主题再渲染，否则刷新会闪一下默认色 */try{document.documentElement.dataset.theme=localStorage.getItem('gallery.theme')||'light'}catch(e){document.documentElement.dataset.theme='light'}</script>
+<style>
 /* ================================ 分段导航 ================================
    本块**只是导航注释**，不改任何行为、不改任何逻辑行。下表行号 = 含本块之后的真实行号。
 
@@ -48,7 +49,6 @@
    ⚠️ **本块修改长度时必须同步改上表所有行号**（本块共 42 行，插入后原文整体 +42）。
       表里行号与实际差 1 行，下次按表跳转会落到隔壁函数上 —— 那比没有导航更坏。
    =========================================================================== */
-<style>
 @import 'theme.css';
 *{margin:0;padding:0;box-sizing:border-box}
 /* 主题切换时给配色加过渡：只在 .theming 期间生效，平时不干扰下面的 hover 弹性 */
