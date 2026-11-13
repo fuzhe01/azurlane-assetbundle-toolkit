@@ -20033,3 +20033,60 @@ D3 消融 / D4 松手不写；另有 C0b 出口可调用（放打开模型后）
 `gallery_src/index.html`（stateApply 每帧钩子 + `__l2DragInject` 精确 draw 匹配）、
 `scripts/diag/verify_g5c_constfit_delta.py`、`scripts/diag/render_l2d_ledger.py`、
 `docs/spec/l2d_interaction_ledger.md`、PROJECT_STATUS §2.11。
+
+
+## §576. 权限不足时 `Get-ChildItem` 静默返回空 —— 别据此判「空目录」（2026-11-13）
+
+### 症状
+清理 `.diag` 时发现 16 个 `tmp*` 目录，用 `Get-ChildItem -Recurse -Force` 读取返回 **0 项**，
+于是判定为「空目录，占用 0 MB，删不掉也不影响」，并写进了交接文档。
+提权后一看：**每个目录 1~138 项，合计 1,161 文件 / 1.22 GB**，全是 CV 音频中间产物
+（`in.acb` + `detail*.wav` + `expedition.wav` + `wav/`）。
+
+### 根因
+这些目录由 `extract_cv_voice.py` 的 `tempfile.TemporaryDirectory(dir=DIAG)` 创建，
+进程被强杀时清理逻辑不执行 ⇒ 残留；叠加探针 Chrome 崩溃留下的**显式非继承 ACE**
+⇒ 普通用户连 ACL 都读不到（`icacls` 直接报 `Access is denied`，`takeown` 也失败）。
+
+⚠️ 关键陷阱：**`Get-ChildItem` 在权限不足时不抛错，而是静默返回空集合**。
+于是「读不到」与「真的空」在输出上完全一样。
+
+### 判据（区分「空」与「读不到」）
+```powershell
+# ① 先验证能不能读到 ACL —— 读不到就不是「空」，是「无权」
+icacls "<dir>"                    # Access is denied ⇒ 非空的可能性未知
+# ② 提权后再数
+#    以管理员运行，Get-ChildItem -Recurse -Force 的结果才可信
+# ③ 交叉验证：删除时若报 Access denied，说明之前的「空」是假的
+```
+⇒ **`Get-ChildItem` 返回空 + 删除报 Access denied = 权限不足，不是空目录。**
+
+### 修法与工具
+`scripts/diag/purge_diag_tmp_dirs.ps1`（需管理员）：
+先 `takeown` + `icacls /grant`，再**按内容白名单**删除
+（只允许 `*.acb` / `*.wav` / `wav/`，遇到其它文件一律跳过并打印样名）——
+不用「必须为空」当判据，因为那正是被权限骗过的地方。
+
+### 顺带记两个 PowerShell 坑
+1. **全角标点会炸双引号字符串**：`Write-Host "完成。"` 在 GBK 环境下
+   `。` 被当成字节截断 ⇒ 报 `The string is missing the terminator: '.`
+   且错误位置指向**毫无关系的行**（实测指向 `if (-not $isAdmin)`）。
+   ⇒ 脚本内提示一律用 ASCII，中文只放注释。
+2. **多行方法调用会被解析器断开**：
+   ```powershell
+   if (-not ([Security.Principal.WindowsPrincipal][...]::GetCurrent()
+           ).IsInRole(...)) { }        # 报 Missing closing '}'
+   ```
+   ⇒ 先赋给变量再判断（`$isAdmin = (...).IsInRole(...)`）。
+3. `Start-Process -Verb RunAs` **不能**与 `-RedirectStandardOutput` 同用（参数集冲突）
+   ⇒ 提权脚本自己写日志（`Start-Transcript`）。
+
+### 已排除的假设
+- 「这 16 个是空目录」——否，1.22 GB 数据。`Get-ChildItem` 静默返回空骗过了判据。
+- 「`takeown` 失败说明权限彻底没救」——否，只是普通用户跑 `takeown` 无效；提权后正常。
+- 「`.diag` 里 `tmp*` 都是垃圾」——**部分是**：本次确认全是 CV 音频中间产物（可重建），
+  但白名单校验仍必要（防未来真垃圾与真数据混在一起）。
+
+### 涉及文件
+`scripts/diag/purge_diag_tmp_dirs.ps1`（新增，可复用）、
+`docs/HANDOVER_换目录交接_20261113.md` §6.9。
