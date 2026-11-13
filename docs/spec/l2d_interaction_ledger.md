@@ -119,7 +119,7 @@
 | 序 | 缺口 | 影响行数 | 说明 |
 |---|---|---|---|
 | 1 | `state_sets(键=区名)` | 265 | 页面只支持「动作名/idle 号」查询键，不支持**区名**形态 ⇒ 265 条从未生效 |
-| 2 | `at.time` | 189 | type=1/4 需「按住 + 参数到位 + 持续 time 秒」；页面按一次性判定 |
+| 2 | `at.time`(type=1 的 75 行) | ~~189~~ → **75** | ✅ **已修**（type2 的 106 行是冗余字段；type4 的 8 行并入 G6） |
 | 3 | `parts_data` / `relation.delayed` / `offset_circle` | ~~121~~ | **✅ 已核实：三个都已实现**（见第六节核验记录） |
 | 4 | `action_list 逐格推进` | 38 | S1115 已查清：真源是「多实例并发、isPlaying 只让第一个播」，非轮转 |
 | 5 | `at.index / at.reset_index_action / at.reset` | 18 | 三个键页面完全未读取 |
@@ -204,3 +204,131 @@
 | 4 | `at.index` / `at.reset_index_action` / `at.reset` | 18 |
 | 5 | `at.click_cd` / `target_focus` / `win` / `const_fit` / `remove_com_list` / `delta` | 9 |
 | 6 | `relation.xy`（type=4） | 8 |
+
+
+---
+
+## 七、G2 完成记录（2026-11-13）—— `at.time` / type=1 按住累积
+
+### 精确核算（修正了总账原来的 189 行口径）
+```
+真源只有三处消费 time（slot3）：
+  :1011  type=1 DRAG_TIME_ACTION   → 页面未用 time（简化为一次性判定）  **真缺口 75 行 / 37 模型**
+  :1049  type=3 DRAG_DOWN_ACTION   → 页面 :8909 已用 action_list[i].time  ✅ 已实现
+  :1086  type=4 DRAG_RELATION_XY   → 整段未接（并入 G6）                **8 行**
+⇒ type=2 的 106 行 time **不参与任何判定**（真源 DRAG_CLICK_ACTION 分支不读 slot3）
+⇒ 真实缺口 = 75 + 8 = **83 行**，其中 type=1 的 75 行本轮已修
+```
+
+### 修复内容（两处，缺一不可）
+```
+① 语义层：type=1 分支补 ③④「按住时长 >= time」
+   gallery_src/index.html 的 t===1 分支
+   新增闭包变量 _heldMsForFire（onUp 写、fireTrigger 读）
+
+② 出口层（**与 S915 完全同类的坑**）：
+   ACTION_MAP 的 rec 早就该带 time，但 onUp 优先走 __l2ActionFor(:8460)，
+   它构造的对象**没有 time** ⇒ am.time 恒 undefined ⇒ 判据退化成 `>= 0ms`
+   ⇒ 两处都补：rec(:1688) 与 __l2ActionFor(:8460)
+```
+
+### 验证（DoD 6.5：已知阳性 + 已知阴性两条都要贴）
+```
+样本：aersasi_2 / TouchIdle1（type=1, num=10, time=0.1, param=Paramtouch_idle1）
+前置：把 Paramtouch_idle1 注入到 10（否则会先被「参数偏离」判据拦掉，测不到 time）
+
+阴性（快击 33ms < 100ms）：
+  cur='idle'  pill='type=1 参数 Paramtouch_idle1 已到位，但按住 33ms < 需要 100ms，不播'
+  ⇒ 判据① PASS（新行为；旧实现会播）
+
+阳性（按住 401ms >= 100ms）：
+  cur='touch_idle1'  pill='... 近 10 ±2.50，按住 401ms >= 100ms'
+  ⇒ 判据② PASS
+```
+
+### 出口直读（DoD 6.5 第二种证据）
+```
+__l2ActionFor('TouchIdle1') → {"action":"touch_idle1","type":1,"num":10,...,"time":0.1}
+hasTime: true   timeVal: 0.1
+```
+
+
+---
+
+## 八、G2 出口层修复 + 回归判据（2026-11-13）
+
+### 两条防线，缺一即失效
+```
+① 语义层：type=1 的 `t===1` 分支补 ③④「按住时长 >= time」
+② 出口层：`__l2ActionFor`（:8460）构造的对象**必须带 `time`**
+   ## 这是与 S915 `ignore_action` 完全同类的坑（本项目第 N 次）
+   ```
+   ACTION_MAP 的 rec(:1688) 已带 time，
+   但 onUp 优先走 __l2ActionFor(:8460)，它构造的对象没有 time
+   ⇒ am.time 恒 undefined ⇒ 判据退化成 `>= 0ms` ⇒ 一点就播
+   判据：__l2ActionFor('TouchIdle1').time 必须能读到 0.1（修复前 hasTime=false）
+   ```
+```
+
+### 抽成共用纯函数 + 只读出口
+```
+`_type1Judge(am2, heldMs, getParam)` —— 判定逻辑只有一份
+  · 产品路径（fireTrigger 内）传 `_getParam`
+  · 只读出口 `__l2Type1Judge(name, heldMs)` 自己传一个读同一 core 的最小读取器
+⇒ 回归测出口 == 测产品判据（不会分叉）
+```
+
+### 踩到的三个作用域/时序坑
+```
+① 出口写在 `fireTrigger` **函数体内** ⇒ 只有第一次触发后才注册
+   ⇒ 回归在页面刚加载时读到 `missing:true`
+   ⇒ 修：把 `_type1Judge` + 出口一起搬到 `fireTrigger` 之前
+
+② 搬出来后 `_getParam` 取不到（它定义在另一个 `try{}` 块内）
+   ⇒ 修：判定函数接受读取器参数，两个调用方各自传
+
+③ `Assert.finish()` 全通过时返回 **True**，`sys.exit(True)` 等价 `sys.exit(1)`
+   ⇒ 7 条判据全 ✅ 但 exit=1（假红）
+   ⇒ 修：`sys.exit(0 if main() is True else 1)`
+```
+
+### 回归判据（WF-16 第 20 步）
+```
+样本动态挑（不写死模型名，§298 教训）
+T1 出口 __l2ActionFor(区).time 必须是 number
+T2 阴性：参数注入到 num + 按住 30ms < time 100ms ⇒ ok=false, why='按住时长不足'
+T3 阳性：参数注入到 num + 按住 400ms >= time 100ms ⇒ ok=true
+T4 反向：参数推到 far=0（值域 0..10，num=10）+ 按住 400ms ⇒ ok=false, why='参数偏离超过容差'
+         —— 防「只要按住就播」的退化实现
+实测：7/7 通过，exit=0
+```
+
+### T4 的两条实测教训
+```
+① **不能只写一次**：页面 paramExec / 曲线 / pin 每帧覆盖
+   单写 far 后立刻读回仍是 num ⇒ 必须持续 pin（setInterval 16ms）
+② **far 必须落在参数值域内**：Paramtouch_idle1 值域 [0,10]，num=10 正好上限
+   往大处推会被 clamp 回 10（永远在容差内）⇒ 往小处推（min=0）
+```
+
+### 探针层遗留缺陷（已记录，未修）
+```
+`__L2_SCREENOF` 与 `__l2LocalHitAll` 给出的**屏幕坐标点不中任何判定区**：
+  · 试过 CDP `Input.dispatchMouseEvent`（mousePressed/Released）
+  · 试过 DOM `PointerEvent` 派发（与 interact_verify.py 同一路径）
+  · pill 恒为初始文案「点击角色部位可触发对应动作」
+对照：`__L2_HIT` 在**模型空间**完全正常（TouchIdle1 有 609 个命中采样点）
+⇒ 坐标换算环节有系统性偏移，属探针层缺陷，与 type=1 / state_sets 语义无关。
+  影响：任何依赖「模拟点击某个判定区」的回归步骤都会假红。
+  处置：本步骤改用只读出口；其余步骤若也遇到，按同样方式处理。
+```
+
+### 附带核实
+```
+`mView` 与 `l2wrap`/`canvas` 的 rect **不一致**：
+  mView   [292, 45, 1049, 823]
+  l2wrap  [292, 45, 1049, 779]     ← 高度差 44px
+`localHit` 内部用 `wrap.getBoundingClientRect()`（=l2wrap），
+而探针若用 mView 的 rect 换算 y 就会被拉伸 5.6% ⇒ 这是偏移的一个已知来源。
+（但改用 l2wrap rect 后仍未点中，说明还有其它环节，未查完。）
+```

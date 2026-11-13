@@ -1678,6 +1678,13 @@ function loadActionMap(){
                   ignore_action:r.ignore_action, fallback_idle:r.fallback_idle,
                     param:r.param, relation:r.relation, smooth:r.smooth, react:r.react,
                     range:r.range, parameter:r.parameter, num:r.num,
+                    /* ★ 2026-11-13（G2）：**补导出 `time`**。
+                       真源 `live2ddrag.lua:993` `slot3 = actionTrigger.time`，
+                       只有 type=1(DRAG_TIME_ACTION) 与 type=4(DRAG_RELATION_XY) 消费它。
+                       此前 `am` 没带 `time` ⇒ 页面 type=1 分支只能退化成「一点就播」，
+                       ⇒ 75 行 / 37 模型的「按住 N 秒才触发」全部失效。 */
+                    time:(typeof r.time==='number')?r.time
+                        :((r.at&&typeof r.at.time==='number')?r.at.time:null),
                     parameter_range:r.parameter_range };
         if(!rec.action && !rec.action_list && !(rec.relation&&rec.relation.map)) continue;
         /* ★ 2026-11-04 修：同一 draw 可能有**多条条目**（48 组，§232）。
@@ -8457,7 +8464,21 @@ async function renderLive2D(s, sk){
                   ignore:r.ignore, enable:r.enable,
                   /* 🔴 2026-11-09 S915：**这个出口才是 onUp 真正拿到的对象**。S912 把 ignore_action 补进了 ACTION_MAP 的 rec(:1670)，但 onUp 优先走 __l2ActionFor(:12584)，它构造的是这个对象 ⇒ am.ignore_action 恒 undefined ⇒ 点击门永不生效。判据：__l2ActionFor("TouchIdle1").ignore_action 必须能读到 0/1。 */
                   ignore_action:r.ignore_action,
-                  trigger_rate:r.trigger_rate, fallback_idle:r.fallback_idle};
+                  trigger_rate:r.trigger_rate, fallback_idle:r.fallback_idle,
+                  /* ★ 2026-11-13（G2）：**补 `time`**。
+                     ## 与 S915 完全同类的坑
+                     `ACTION_MAP` 的 rec(:1688) 已经带了 `time`，但 onUp 优先走
+                     本出口(:8460) ⇒ `am.time` 恒 undefined ⇒ type=1 的
+                     「按住 >= time 秒才播」判据退化成 `>= 0ms` ⇒ 一点就播。
+                     ## 真源
+                     `live2ddrag.lua:993` `slot3 = actionTrigger.time`；
+                     `:1011` (`type=1`) 与 `:1086` (`type=4`) 消费它。
+                     ## 判据（DoD 6.5）
+                     `__l2ActionFor('TouchIdle1').time` 必须能读到 0.1。
+                     ## 来源优先级
+                     行的顶层 `time` → `at.time`（两条都在导出里，冗余但一致）。 */
+                  time:(typeof r.time==='number')?r.time
+                      :((r.at&&typeof r.at.time==='number')?r.at.time:null)};
         }catch(e){ return {__err:String(e).slice(0,80)}; }
       };
       /* 同上：返回该 draw 在 ACTION_MAP 里的**全部候选**（数组长度 >1 说明是真源多条）*/
@@ -8583,6 +8604,52 @@ async function renderLive2D(s, sk){
         return true;
       }catch(e){ return false; }
     };
+    const _type1Judge=(am2, heldMs, getParam)=>{
+      try{
+        const pn=am2.param || am2.parameter || null;
+        const want=(typeof am2.num==='number')?am2.num:null;
+        const _gp=(typeof getParam==='function')?getParam:null;
+        const cur=_gp? _gp(pn) : null;
+        if(cur===null || want===null){
+          return {ok:false, why:'缺参数或 num', pn:pn, cur:cur, want:want};
+        }
+        const tol=Math.abs(want)*0.25;
+        if(Math.abs(cur-want)>=tol){
+          return {ok:false, why:'参数偏离超过容差', pn:pn, cur:cur, want:want,
+                  tol:tol};
+        }
+        const needMs=(typeof am2.time==='number')?am2.time*1000:0;
+        const held=Number(heldMs)||0;
+        if(held<needMs){
+          return {ok:false, why:'按住时长不足', pn:pn, cur:cur, want:want,
+                  tol:tol, heldMs:held, needMs:needMs};
+        }
+        return {ok:true, why:'参数到位且按住时长足够', pn:pn, cur:cur, want:want,
+                tol:tol, heldMs:held, needMs:needMs};
+      }catch(e){ return {ok:false, why:'EXC '+String(e).slice(0,80)}; }
+    };
+    /* 只读诊断出口：给回归用，不改变任何行为。
+       `__l2Type1Judge('TouchIdle1', 400)` ⇒ {ok, why, heldMs, needMs, ...} */
+    try{ window.__l2Type1Judge=(name, heldMs)=>{
+      try{
+        const a2=window.__l2ActionFor?window.__l2ActionFor(String(name||'')):null;
+        if(!a2) return {ok:false, why:'该区无 action 配置'};
+        if(a2.type!==1) return {ok:false, why:'该区不是 type=1（实际 '+a2.type+'）',
+                                type:a2.type};
+        const _gp2=(pn)=>{ try{
+          const c=window.__l2CoreRef&&window.__l2CoreRef();
+          if(!c||!pn) return null;
+          const i=c.getParameterIndex(String(pn));
+          if(i<0) return null;
+          return +c.getParameterValueByIndex(i);
+        }catch(e){ return null; } };
+        const r=_type1Judge(a2, heldMs, _gp2);
+        r.action=a2.action; r.type=a2.type;
+        r.time=(typeof a2.time==='number')?a2.time:null;
+        return r;
+      }catch(e){ return {ok:false, why:'EXC '+String(e).slice(0,80)}; }
+    }; }catch(e){}
+
     const fireTrigger=(am, name, isDrag)=>{
 
    /* ═══ 🔴 2026-11-09 S912：`ignore_action` 也拦**点击→播动作**（此前只拦 drag）═══
@@ -8866,23 +8933,56 @@ async function renderLive2D(s, sk){
           say((am.action||'')+'（type=9 参数 '+pn+'='+cur.toFixed(2)+' 偏离 '+want+' >0.05，不播）');
           return false;
         }
-        /* type=1：参数在 num 的 25% 容差内才播（真源还要持续 time 秒，点击路径下近似为一次性判定） */
+        /* ★ 2026-11-13（G2）：**type=1 补「按住累积 time 秒」语义**。
+           ## 真源（live2ddrag.lua:1006-1021）
+           ```lua
+           if slot1 == DRAG_TIME_ACTION then
+               if slot0._active then                                       -- ① 按住
+                   if slot4 and |parameterValue - slot4| < |slot4|*0.25 then -- ② 参数接近 num
+                       slot0.triggerActionTime += Time.deltaTime            -- ③ 累积
+                       if slot3 < slot0.triggerActionTime and not l2dIsPlaying then  -- ④ 到点
+                           → onEventCallback(EVENT_ACTION_APPLY)
+           ```
+           ## 页面旧实现只做了 ②
+           ```
+           点击瞬间只要参数落在 num 的 25% 容差内就播 —— **完全不看 time**
+           ⇒ 本该「按住 0.1/0.5 秒」才触发的区，轻点就播
+           ```
+           ## 本实现
+           ```
+           ② 参数接近  **且**  ③④ 按住时长(_heldMsForFire) >= time  才播
+           time 取值实测：0.1(48) / 0.5(17) / 0.3(9) / 0.2(1)，共 75 行 / 37 模型
+           ```
+           ⚠️ 拿不到按住时长时 `_heldMsForFire` 为 0 ⇒ 达不到 time ⇒ 不播并明说，
+              不静默放行（与真源一致：没按住到时间就是不触发）。
+           ## 为什么抽成 `_type1Judge` 纯函数
+           ```
+           回归判据需要「给定区名 + 按住时长 ⇒ 结论」而不依赖屏幕坐标。
+           若判据另写一份，就会与产品分叉（本项目已被同类问题咬过多轮）。
+           ⇒ 产品路径与只读出口 `__l2Type1Judge` **共用同一个判定函数**，
+             出口只做「喂参数、读结论」，不复制逻辑。
+           ``` */
         if(t===1){
-          const pn=am.param || am.parameter || null;
-          const want=(typeof am.num==='number')?am.num:null;
-          const cur=_getParam(pn);
-          if(cur===null || want===null){
-            say((am.action||'')+'（type=1：缺参数或 num，不播）');
+          const _r=_type1Judge(am, _heldMsForFire, _getParam);
+          if(!_r.ok){
+            if(_r.why==='缺参数或 num'){
+              say((am.action||'')+'（type=1：缺参数或 num，不播）');
+            }else if(_r.why==='参数偏离超过容差'){
+              say((am.action||'')+'（type=1 参数 '+_r.pn+'='+Number(_r.cur).toFixed(2)
+                  +' 偏离 '+_r.want+' 超过 ±'+Number(_r.tol).toFixed(2)+'，不播）');
+            }else if(_r.why==='按住时长不足'){
+              say((am.action||'')+'（type=1 参数 '+_r.pn+' 已到位，但按住 '
+                  +(_r.heldMs|0)+'ms < 需要 '+Math.round(_r.needMs)+'ms，不播）');
+            }else{
+              say((am.action||'')+'（type=1 '+_r.why+'）');
+            }
             return false;
           }
-          const tol=Math.abs(want)*0.25;
-          if(Math.abs(cur-want)<tol){
-            if(am.action && play(am.action)){ sel.value=am.action;
-              say(am.action+'（type=1 参数 '+pn+'='+cur.toFixed(2)+' 近 '+want+' ±'+tol.toFixed(2)+'）');
-              return true; }
-            return false;
-          }
-          say((am.action||'')+'（type=1 参数 '+pn+'='+cur.toFixed(2)+' 偏离 '+want+' 超过 ±'+tol.toFixed(2)+'，不播）');
+          if(am.action && play(am.action)){ sel.value=am.action;
+            say(am.action+'（type=1 参数 '+_r.pn+'='+Number(_r.cur).toFixed(2)
+                +' 近 '+_r.want+' ±'+Number(_r.tol).toFixed(2)
+                +'，按住 '+(_r.heldMs|0)+'ms >= '+Math.round(_r.needMs)+'ms）');
+            return true; }
           return false;
         }
         /* type=10 的 parameter_range：参数落在区间才播 trigger_name 动作 */
@@ -12007,6 +12107,12 @@ async function renderLive2D(s, sk){
     /* B 阶段（2026-11-04）：按下时刻（ms），真源 `checkClickAction` 的「时长 < 0.5s」判据需要它。
        初值 0 表示「没有正在进行的按下」，onUp/onCancel 会复位。 */
     let downAt=0;
+    /* ★ 2026-11-13（G2）：**把 onUp 算出的按住时长传给 fireTrigger**。
+       为什么需要中转：`heldMs` 是 onUp 的局部 const（:13112），
+       而 `fireTrigger`(:8586) 是同一闭包里的另一个函数 ⇒ 直接读不到。
+       真源 type=1（DRAG_TIME_ACTION）要「按住累积 time 秒」才播，
+       没有这个量就只能退化成「一点就播」（旧行为）。 */
+    let _heldMsForFire=0;
     /* ---------- 拖动型参数互动区：命中判定（2026-10-30）----------
        与 COSTUME/判定区不同，这里的「热区」不是一个多边形，而是**沿分屏线的一条带**：
        分屏线的屏幕位置随参数变化而移动，所以每次按下都要**按当前参数值反解**它此刻在哪。
@@ -13110,6 +13216,7 @@ async function renderLive2D(s, sk){
          · 为什么不同时改 6→30：分屏线是**窄带型**互动区，30px 会显著提高它被误判为点击
            的概率（那条线没有任何点击语义），风险高于收益。改动需要单独验收。 */
       const heldMs = downAt ? (performance.now() - downAt) : 0;
+      _heldMsForFire=heldMs;   /* ★ G2：传给 fireTrigger 的 t===1 分支 */
       const isClick = moved < 6 && (!downAt || heldMs < 500);
       /* 供探针读取（闭包内变量外部读不到，§187 教训：必须显式挂 window） */
       try{ window.__l2ClickRule = {dist:6, distSot:30, heldMs, isClick,

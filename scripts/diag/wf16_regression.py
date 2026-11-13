@@ -107,6 +107,17 @@ STEPS = [
         ('18 阶段1.3·叠加等价', ['verify_blend_equivalence.py'], False),
         # S466b 初始化 Override 端到端：4 行 start_value（1/1/2/180）必须真的被应用
         ('19 初始化 Override·start_value', ['verify_init_override.py'], False),
+        # 🔴 2026-11-13（G2）新增：**type=1 的「按住累积 time 秒」**
+        #   用户报「feiteliekaer_4 判定区无效」→ 排查确认 `at.time` 是 75 行 / 37 模型
+        #   的核心机制，而页面此前简化成「一点就播」；更隐蔽的是 `__l2ActionFor` 出口
+        #   **根本没带 `time`**（与 S915 `ignore_action` 完全同类的坑）。
+        #   判据四条：T1 出口带 time / T2 按住不足不播（阴性）/ T3 按足则播（阳性）
+        #            / T4 参数未到位时按再久也不播（防"只要按住就播"的退化实现）。
+        #   ⚠️ 走只读出口 `__l2Type1Judge`（与产品共用同一个 `_type1Judge` 纯函数）：
+        #      实测 `__L2_SCREENOF` / `__l2LocalHitAll` 给的屏幕坐标点不中判定区
+        #      （CDP 鼠标事件与 DOM PointerEvent 都试过），那是探针层的坐标缺陷，
+        #      与 type=1 语义无关，单独记录。
+        ('20 type=1 按住累积 time', ['verify_type1_hold_time.py'], False),
 ]
 
 
