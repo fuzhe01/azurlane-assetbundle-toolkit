@@ -201,7 +201,7 @@
 | 1 | `state_sets`(键=区名) | 265 |
 | 2 | `at.time` | 189 |
 | 3 | `action_list`(type=3 的 14 行) | ~~38~~ → **14** | ✅ **已修**（type=6 的 24 行走 relation.map，本就正确） |
-| 4 | `at.index` / `at.reset_index_action` / `at.reset` | 18 |
+| 4 | `reset_index_action`（7 行）| ~~18~~ → **7** | ✅ **已修**（`at.reset` 真源 0 处读取=冗余；`at.index` 属整块下棋小游戏未实现） |
 | 5 | `at.click_cd` / `target_focus` / `win` / `const_fit` / `remove_com_list` / `delta` | 9 |
 | 6 | `relation.xy`（type=4） | 8 |
 
@@ -402,4 +402,162 @@ else actionListIndex = actionListIndex + 1 end
 pill 曾出现重复前缀「部位 TouchDrag17 → 部位 TouchDrag17 → touch_drag1」
 原因：`fireTrigger` 进来的 name 已有前缀，type=3 的 say 里又拼了一次
 ⇒ 去掉重复拼接
+```
+
+
+---
+
+## 十、G4 完成记录（2026-11-13）—— `reset_index_action` + 两个"不是缺口"的澄清
+
+### G4 拆成三件事，只有一件是真缺口
+| 字段 | 行数 | 结论 |
+|---|---|---|
+| `at.reset` | 2 | **不是缺口**：真源全文 **0 处读取**，是冗余字段 |
+| `at.index` | 9 | **不是字段缺口**：属 type=15/16 下棋小游戏（`live2dextend.lua:150` 收集），**整个小游戏页面未实现** |
+| `reset_index_action` | 7 | **真缺口**，本轮已修 |
+
+### 真源（live2ddrag.lua:1373-1377）
+```lua
+slot0.lastActionIndex = slot0.actionListIndex
+if slot1.isPlaying and slot0.actionTrigger.reset_index_action
+   and slot1.actionName
+   and table.contains(slot0.actionTrigger.reset_index_action, slot1.actionName) then
+    slot0.actionListIndex = 1        -- ★ 指定动作正在播放 ⇒ 重置到第 1 格
+end
+```
+
+### 关键细节：一个索引被拆成两个
+真源里 `actionListIndex` 是**一个**索引，被三处共用：
+```
+:446   action_list[actionListIndex]          -- type=3 的 action_list 环
+:855   slot10 = slot8[actionListIndex] or 0  -- ★ type=6 的 relation.map 档位
+:1376  actionListIndex = 1                   -- reset
+```
+页面把它拆成 `actionListIdx`（type=3，G3 新加）与 `clickChainIndex`（type=6，既有）
+⇒ `reset_index_action` 必须**两个都重置**。7 行里 3 行是 type=6，
+只重置一个等于**一条都不生效**。
+
+### 实现（复用 play() 里已验证的延迟出口模式）
+```
+① 在 actionListIdx 定义处注册 window.__l2ApplyResetIndexAction(actionName)
+   （不能直接在 play() 里引用 —— TDZ，本项目踩过一次且被 typeof 守卫变成静默空转）
+② play() 成功后紧跟 __l2ApplyStopDrag 之后调该出口
+③ 只读出口 __l2IdxState() 同时暴露两个索引，供回归读载荷
+```
+
+### 判据（WF-16 第 23 步，4/4 exit=0）
+```
+R1 出口可用：__l2IdxState() 返回两个索引对象
+R4 前置：先把 clickChainIndex 推到非 0（3）—— **0→0 看不出重置**
+R2 正向：对 reset 列表里的 touch_idle44 调出口 ⇒ n==1，索引 3 → **0**
+R3 反向：对不在列表的动作调出口 ⇒ n==0，索引 3 → **3**（前置重新推到非 0，保证独立性）
+```
+
+### 本轮踩到的 2 个自造陷阱
+```
+① 出口先读 `ACTION_MAP` 的 rec —— 但 rec 构造里**没有 `at` 字段**
+   ⇒ `r.at.reset_index_action` 恒 undefined ⇒ n=0（假阴性，看着像"没实现"）
+   修：改读 `KEY2ROWS_CACHE[sk.key]`（原始行表）
+   （这是本项目第 N 次「字段只补一处、另一处没有」）
+② R3 反向对照最初与 R2 共享前置（索引已被重置为 0）
+   ⇒ 「0→0」既可能是"正确未重置"也可能是"根本没读到"，丧失独立性
+   修：R3 前重新推 3 次，并断言 before 必须非 0
+```
+
+### 遗留（明确记录，不在本轮范围）
+```
+type=15/16（下棋小游戏）：9 + 2 行，1 个模型（suweiaitongmeng_3）
+  真源在 `live2dextend.lua`（GetXiaQiDrags / CheckXiaQiFirst / CheckXiaQiFinish /
+  GetXiaQiMatchsIndex …）+ `live2d.lua:359-390`
+  页面**完全没有实现**（只在注释 :8280 提了一句「15/16 小游戏」）
+  实现它需要：棋盘状态机、落子判定、胜负判定 —— 是一个独立功能，不是"字段接线"
+```
+
+
+---
+
+## 十一、审核打回后的更正（2026-11-13）
+
+本轮两个独立审核子代理各打回一处实质问题，均已修复。**保留原始错误结论以免下轮重犯。**
+
+### 🔴 更正 1：G1 覆盖数虚高 —— 265 → 实际 **247**
+```
+文档与 commit 此前都写「265 条全部生效」，实测**只有 247 条可应用**，18 条落空：
+  · param 为空：17 条   ← `_zoneStateFor` 的 `!e.param` 前置把它们挡掉
+    分布：feiteliekaer_4 8 条、sailimiye_2 9 条
+    ⚠️ sailimiye_2 的那 9 条 = **该模型全部 state_sets**，一条都用不上
+  · state_type != 2：1 条（feiteliedadi_4 键 Touchdrag30，state_type=1）
+⇒ 正确表述：「state_sets 键=区名共 265 条，其中 **247 条已生效**，
+   18 条受上游 `param`/`state_type` 缺口限制（不是本项目能单方面修的）」
+```
+
+### 🔴 更正 2（严重）：G3 的 `type=3` 语义**做反了**
+```
+## 我原来写的（错）
+「每次按压播一格，**索引跨点击保留**，到头回 1」
+影响面：n>=2 的 10 行 / 6 模型
+
+## 真源（live2ddrag.lua）
+```lua
+:16-18   uv0 = { Live2DPainting.DRAG_DOWN_ACTION }        -- 只含 type=3
+:242-250 startDrag:
+         if not _active then
+             _active = true; mouseInputDownTime = Time.time; triggerActionTime = 0
+             if table.contains(uv0, actionTrigger.type) then
+                 actionListIndex = 1                       -- ★ 每次按下回第 1 格
+             end
+:1049    if slot3 <= Time.time - mouseInputDownTime and not l2dIsPlaying then
+:1052        → 播当前格
+:1064        mouseInputDownTime = Time.time                 -- 重置计时 ⇒ 按住可连播多格
+:1066    elseif actionTrigger.last and actionListIndex ~= 1 then  -- last 特例：跳末格
+:1074    else setAbleWithFlag(false)                         -- 松手不播
+:1451/1484  Set/GetDragActionIndex 只对 type=6 ⇒ type=3 索引**不持久化**
+```
+⇒ 真行为：**每次按下回第 1 格** + **按住期间每 time 秒连播一格** + **松手不播**。
+   玩家连点两次：游戏播 1、1；我原来的实现播 1、2 —— 正好相反。
+
+## 为什么初版判据没发现
+初版只测「连续触发时索引推进」，**没有测「第二次按下又从第 1 格起」**；
+样本筛选 `all(isinstance(t,(int,float)))` 又把 `at.time` 优先的 4 行结构性排除。
+```
+
+### 🔴 更正 3：`at.time` 优先级（真源 :992-996）
+```
+顶层 `at.time` **优先**，`action_list[i].time` 只是兜底。
+实测 4 行受影响：xiafei_4 的 TouchIdle5/10/15/20（`at.time=0.5`、元素 `time=null`）
+⇒ 原实现只读元素 time ⇒ needMs=0 ⇒ 一点就播（真源要 500ms）。
+```
+
+### 修复后的实现结构
+```
+按下  onDown → _type3DownStart(nm)：actionListIdx[draw]=0 + 记起点（真源 :242-250）
+按住  每帧   _type3HoldTick()：elapsed >= 当前格 need ⇒ 播一格 + 推进 + 重置计时
+                              need = at.time 优先，cell.time 兜底（:990-996）
+松手  onUp → _type3DownEnd()：清状态
+      t===3 分支：普通松手**不播**（真源 :1074），只处理 `at.last` 特例（:1066）
+```
+
+### 判据（WF-16 第 21/22 步，重写后）
+```
+21 动态 5/5：L1 出口 / L2 门槛阴性(heldMs=0 不播) / L3 阳性(播第1格且idx→1)
+             / **L4 ★ 第二次按下必须又从第 1 格起**（初版漏掉的那条）
+             / L5 顶层 time 优先（needMs == at.time*1000，用 xiafei_4 样本）
+22 静态 9/9：全部改成**语句形态断言**（初版 S2/S3 只数标识符，把写入换成注释仍 PASS）
+             S1 松手分支无 setTimeout / S2 按起重置写入 / S3 门槛比较
+             / S4 索引推进写入 / S5 顶层 time 优先（位置比较）
+```
+
+### 🟡 编号更正
+```
+原「G3」既指 `action_list(type=3)` 又指 `relation.xy(type=4)` ⇒ 下轮会误以为 type=4 已完成。
+现约定：G3 = relation.xy(type=4)；本轮做的 type=3 记作 **G8**。
+```
+
+### 🟡 其他更正
+```
+· `ledger` 旧文写「type=3 → ✅ 已实现」被本轮推翻，见更正 2
+· `docs/TROUBLESHOOTING.md` 里 `DRAG_DOWN_ACTION(8)` 应为 **(3)**
+  （8 是 DRAG_DOWN_TOUCH，见 live2dpainting.lua:46/51）
+· `__l2FireTrigger(name, heldMs)` 原先会**改写产品闭包变量** `_heldMsForFire` 且不恢复
+  ⇒ 已改为调用前存原值、返回后恢复（诊断出口不留副作用）
 ```

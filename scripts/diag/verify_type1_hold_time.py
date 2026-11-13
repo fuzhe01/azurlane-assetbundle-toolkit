@@ -111,6 +111,39 @@ AF = r"""(()=>{try{
 }catch(e){return JSON.stringify({exc:String(e).slice(0,120)})}})()"""
 
 
+FIRE = r"""(()=>{try{
+  const f=window.__l2FireTrigger;
+  if(typeof f!=='function') return JSON.stringify({missing:true});
+  const raw=f(%r, %r);
+  let ok=null, err=null;
+  try{ const j=JSON.parse(raw); if(j){ ok=(j.ok===undefined?null:!!j.ok); err=j.err||null; } }
+  catch(e){ err='unparsable'; }
+  const m=window.__l2ModelRef&&window.__l2ModelRef();
+  const mgr=m&&m.internalModel&&m.internalModel.motionManager;
+  const cg=String((mgr&&mgr.state&&mgr.state.currentGroup)||'');
+  const pill=document.getElementById('l2Hit');
+  return JSON.stringify({ok:ok, err:err, cur:cg,
+    pill:pill?pill.textContent.slice(0,160):null});
+}catch(e){return JSON.stringify({exc:String(e).slice(0,140)})}})()"""
+
+CUR = """(()=>{try{
+  const m=window.__l2ModelRef&&window.__l2ModelRef();
+  const mgr=m&&m.internalModel&&m.internalModel.motionManager;
+  return String((mgr&&mgr.state&&mgr.state.currentGroup)||'');
+}catch(e){return ''}})()"""
+
+
+def to_idle(pg, limit_s=8.0):
+    pg.ev("(()=>{try{return !!window.__l2play('idle')}catch(e){return 0}})()")
+    t0 = time.time()
+    while time.time() - t0 < limit_s:
+        cg = str(pg.ev(CUR) or '')
+        if cg and cg.lower().startswith('idle'):
+            return True
+        time.sleep(0.4)
+    return False
+
+
 def main():
     a = assertkit.Assert('type=1 按住累积 time')
     S = pick_sample()
@@ -214,6 +247,33 @@ def main():
             a.check('T4 反向：参数远离 num（%s）+ 按住 %dms ⇒ ok=false 且 why=参数偏离超过容差'
                     % (far, hold), {'far': far, 'res': d4},
                     ok=(d4.get('ok') is False and d4.get('why') == '参数偏离超过容差'))
+        # ── T5（审核 R3）：验 `_heldMsForFire` 真的被 type=1 分支消费 ──
+        #   ⚠️ 用 __l2FireTrigger(draw, heldMs) 传两个极端值。
+        #      若 onUp 的 `_heldMsForFire=heldMs;` 或分支里的第 2 参被删，
+        #      两次都会「不播」（heldMs 恒 0）⇒ T5 红。
+        #   前置：① 参数要到位（否则先被"参数偏离"拦）② 先回 idle（ignore_action）
+        # ★ 顺序必须是「先 to_idle 再 pin」：
+        #   play('idle') 的曲线会把参数驱回曲线值(0)，若先 pin 后 idle，
+        #   fireTrigger 读到 0 ⇒ 被"参数偏离"拦住 ⇒ 假红（实测踩到）。
+        to_idle(pg)
+        pg.ev("(()=>{try{ if(window.__g2pin) clearInterval(window.__g2pin);"
+              "window.__g2pin=setInterval(()=>{try{const c=window.__l2CoreRef&&window.__l2CoreRef();"
+              "if(!c)return; const i=c.getParameterIndex(%r);"
+              "if(i>=0) c.setParameterValueByIndex(i, %r);}catch(e){}},16);"
+              "return 'ok';}catch(e){return 'EXC'}})()" % (S['param'], S['num']))
+        time.sleep(0.7)
+        f_small = json.loads(pg.ev(FIRE % (S['draw'], 1)) or '{}')
+        time.sleep(0.6)
+        to_idle(pg)
+        f_big = json.loads(pg.ev(FIRE % (S['draw'], 99999)) or '{}')
+        played_small = bool(f_small.get('ok'))
+        played_big = bool(f_big.get('ok'))
+        a.check('T5 `_heldMsForFire` 传递链：heldMs=1 必须**不播**、'
+                'heldMs=99999 必须**播**（证明产品分支真的读了它）',
+                {'small': f_small, 'big': f_big,
+                 'playedSmall': played_small, 'playedBig': played_big},
+                ok=(played_small is False and played_big is True))
+
     finally:
         try:
             pg.ev("(()=>{try{if(window.__g2pin)clearInterval(window.__g2pin);"

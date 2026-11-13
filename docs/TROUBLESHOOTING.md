@@ -495,7 +495,7 @@ end
 ```lua
 checkResetTriggerTime():
     slot1 = false
-    if actionTrigger.type == DRAG_DOWN_ACTION(8) and actionTrigger.last then slot1 = true end
+    if actionTrigger.type == DRAG_DOWN_ACTION(3) and actionTrigger.last then slot1 = true end
     if slot1 then resetNextTriggerTime() end
 resetNextTriggerTime(): nextTriggerTime = 0    -- ★ 立刻解除冷却
 ```

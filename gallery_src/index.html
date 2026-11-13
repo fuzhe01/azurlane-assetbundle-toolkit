@@ -4619,6 +4619,14 @@ async function renderLive2D(s, sk){
               window.__l2ApplyStopDrag(g);
             }
           }catch(e){}
+          /* ★ 2026-11-13（G4）：`reset_index_action`（真源 live2ddrag.lua:1373-1377）
+             「指定动作开始播放 ⇒ 把该行的 actionListIndex 重置为 1」。
+             同样走延迟出口（理由见 actionListIdx 定义处那段注释）。 */
+          try{
+            if(typeof window.__l2ApplyResetIndexAction==='function'){
+              window.__l2ApplyResetIndexAction(g);
+            }
+          }catch(e){}
         }catch(e){}
         if(!idleSet.has(g)){ played.add(g); playedAt[g]=performance.now(); }
         /* 记录「进入本动作前所在的待机组」：无 ata 的动作播完要回到这里
@@ -8295,6 +8303,217 @@ async function renderLive2D(s, sk){
     /* ★ 2026-11-13（G3）：type=3 的 action_list 环推进索引（按 draw 名）。
        真源 `live2ddrag.lua:461-467`：播完一格后 index+1，到头回 1。 */
     const actionListIdx=Object.create(null);
+
+    /* ★ 2026-11-13（审核打回①② 修复）：type=3 的**按起重置**与**按住连播**。
+       ## 真源
+       ```lua
+       :242-250  startDrag: if type in {DRAG_DOWN_ACTION} then actionListIndex = 1 end
+       :1049     if slot3 <= Time.time - mouseInputDownTime and not l2dIsPlaying then
+       :1052         → 播当前格
+       :1064         mouseInputDownTime = Time.time    -- 重置计时 ⇒ 按住可连播多格
+       ```
+       ## 状态
+       `_t3Hold` = { draw, base }：draw 是当前按住的 type=3 区名，base 是累计起点(ms)
+       ## 判据
+       · 按下 ⇒ base = now，且 actionListIdx[draw] 归 0
+       · 每帧：now - base >= 当前格 time ⇒ 播该格并推进，base = now
+       · 松手 ⇒ _t3Hold = null（真源 `_active` 结束）
+       ⚠️ 不走 `fireTrigger`（那条只在 onUp 跑一次），这是**独立的按住通道**。 */
+    let _t3Hold=null;
+    const _type3RowsOf=(drawName)=>{
+      try{
+        const rows0=(KEY2ROWS_CACHE&&KEY2ROWS_CACHE[sk.key])||null;
+        if(!rows0) return null;
+        const k=String(drawName||'').toLowerCase();
+        for(const r of rows0){
+          if(!r) continue;
+          if(String(r.draw||'').toLowerCase()!==k) continue;
+          const at=r.at||{};
+          if(at.type!==3) continue;
+          if(!Array.isArray(r.action_list)||!r.action_list.length) continue;
+          return {row:r, at:at, list:r.action_list};
+        }
+        return null;
+      }catch(e){ return null; }
+    };
+    const _type3NeedMs=(at, cell)=>{
+      /* ★ 审核打回③：真源 :992-996 **顶层 time 优先**，action_list[i].time 兜底 */
+      if(at && typeof at.time==='number') return at.time*1000;
+      if(cell && typeof cell.time==='number') return cell.time*1000;
+      return 0;
+    };
+    /* 按下时调用：重置索引 + 记起点 */
+    const _type3DownStart=(drawName)=>{
+      const h=_type3RowsOf(drawName);
+      if(!h){ _t3Hold=null; return; }
+      actionListIdx[String(drawName||'').toLowerCase()]=0;   /* 真源 :249 */
+      _t3Hold={draw:String(drawName||'').toLowerCase(), base:performance.now()};
+    };
+    /* 松手时调用 */
+    const _type3DownEnd=()=>{ _t3Hold=null; };
+    /* 每帧调用：按住期间够了就播一格并推进（真源 :1049-1064） */
+    const _type3HoldTick=()=>{
+      const _dbg={step:'enter'};
+      try{ window.__l2T3Dbg=_dbg; }catch(e){}
+      try{
+        if(!_t3Hold){ _dbg.step='no-hold'; return; }
+        _dbg.draw=_t3Hold.draw;
+        const h=_type3RowsOf(_t3Hold.draw);
+        if(!h){ _dbg.step='no-rows'; _t3Hold=null; return; }
+        const k=_t3Hold.draw;
+        const n=h.list.length;
+        let i=(actionListIdx[k]|0); if(!(i>=0&&i<n)) i=0;
+        const cell=h.list[i]||{};
+        const need=_type3NeedMs(h.at, cell);
+        const now=performance.now();
+        const _el=now-_t3Hold.base;
+        _dbg.i=i; _dbg.n=n; _dbg.need=need; _dbg.elapsed=_el;
+        if(_el < need){ _dbg.step='insufficient'; return; }
+        /* ⚠️ **不能用 `say` / `mm`**：`say` 定义在更后面的 fireTrigger 内（L8893），
+           本作用域取不到 ⇒ ReferenceError 被 try/catch 吞掉 ⇒ 静默空转
+           （本项目已记过同族形态，见 play() 里 __l2ApplyStopDrag 的注释）。
+           ⇒ pill 直接写 DOM；当前播放组走 window 出口。 */
+        let cg='';
+        try{
+          const m2=window.__l2ModelRef?window.__l2ModelRef():null;
+          const mgr=m2&&m2.internalModel&&m2.internalModel.motionManager;
+          cg=String((mgr&&mgr.state&&mgr.state.currentGroup)||'');
+        }catch(e){}
+        _dbg.cg=cg;
+        try{ if(cg && isPlayingNonIdle(cg)){ _dbg.step='playing'; return; } }catch(e){ _dbg.errCg=String(e).slice(0,80); }
+        const act=cell.action;
+        _dbg.act=act;
+        if(!act){ actionListIdx[k]=(i===n-1)?0:(i+1); _t3Hold.base=now; _dbg.step='no-action'; return; }
+        let _played=false;
+        try{ _played=!!play(act); }catch(e){ _dbg.errPlay=String(e).slice(0,120); }
+        _dbg.played=_played;
+        if(_played){
+          try{ sel.value=act; }catch(e){}
+          actionListIdx[k]=(i===n-1)?0:(i+1);
+          _t3Hold.base=now;                       /* 真源 :1064 重置计时 */
+          try{
+            const pill=document.getElementById('l2Hit');
+            if(pill) pill.textContent=act+'（type=3 按住连播 第 '+(i+1)+'/'+n+' 格）';
+          }catch(e){}
+          _dbg.step='fired';
+        }else{ _dbg.step='play-false'; }
+      }catch(e){ _dbg.step='EXC'; _dbg.exc=String(e).slice(0,140); }
+    };
+    try{ app.ticker.add(_type3HoldTick); }catch(e){}
+
+    /* ★ 2026-11-13：只读+受控诊断出口 —— 驱动**产品自己的**按住通道。
+       `__l2Type3HoldTest(draw, heldMs)`：
+         ① 调 `_type3DownStart(draw)`（等价按下：索引归 0 + 记起点）
+         ② 把 `_t3Hold.base` 往前推 heldMs（模拟"已按住这么久"）
+         ③ 调产品自己的 `_type3HoldTick()`
+       ⇒ 测的是真实按住逻辑，不是另写一份。返回 {idx, n, played}
+       ⚠️ `played` 从 pill 里取（产品 say() 输出），不是探针另算。 */
+    try{ window.__l2Type3HoldTest=(drawName, heldMs)=>{
+      try{
+        const d=String(drawName||'');
+        const ms=(typeof heldMs==='number')?heldMs:0;
+        _type3DownStart(d);
+        const h=_type3RowsOf(d);
+        if(!h) return {ok:false, why:'该区不是 type=3 或不在原始行表里'};
+        if(_t3Hold&&typeof _t3Hold.base==='number'){
+          _t3Hold.base = performance.now() - ms;
+        }
+        const k=d.toLowerCase();
+        /* 播之前先记下**当前格**的门槛（推进后索引已变，会读到下一格的） */
+        let i0=(actionListIdx[k]|0); if(!(i0>=0&&i0<h.list.length)) i0=0;
+        const cell0=h.list[i0]||{};
+        const needBefore=_type3NeedMs(h.at, cell0);
+        try{ window.__l2T3Dbg=null; }catch(e){}
+        _type3HoldTick();
+        /* ★ 2026-11-13：**不能靠 pill 前后比对**。同一格重复播时文案完全相同
+           ⇒ after===before ⇒ 误判"没播"（实测 L4 踩到）。
+           改读产品 tick 自己的决策记录：step==='fired' 才算播了，act 是播的动作。 */
+        const _d3=(window.__l2T3Dbg||{});
+        const _after_txt=String((document.getElementById('l2Hit')||{}).textContent||'');
+        let i=(actionListIdx[k]|0); if(!(i>=0&&i<h.list.length)) i=0;
+        /* ★ 结束时**松手**：否则 `_t3Hold` 残留，后台 ticker 会在两次调用之间
+           继续累积并提前播掉一格 ⇒ 下一次调用读到「正在播放」被正确拦住（假红）。 */
+        _type3DownEnd();
+        return {ok:true, idx:i, n:h.list.length,
+                played:(_d3.step==='fired' ? String(_d3.act||'') : null),
+                step:(_d3.step||null),
+                pillAfter:_after_txt.slice(0,120),
+                needMs:needBefore,
+                atTime:(typeof h.at.time==='number')?h.at.time:null,
+                cellTime:(cell0&&typeof cell0.time==='number')?cell0.time:null,
+                dbg:(window.__l2T3Dbg||null)};
+      }catch(e){ return {ok:false, why:'EXC '+String(e).slice(0,100)}; }
+    }; }catch(e){}
+
+
+    /* ★ 2026-11-13（G4）：`reset_index_action` 的延迟出口。
+       ## 真源（live2ddrag.lua:1373-1377）
+       ```lua
+       slot0.lastActionIndex = slot0.actionListIndex
+       if slot1.isPlaying and slot0.actionTrigger.reset_index_action
+          and slot1.actionName
+          and table.contains(slot0.actionTrigger.reset_index_action, slot1.actionName) then
+           slot0.actionListIndex = 1        -- ★ 指定动作正在播 ⇒ 重置到第 1 格
+       end
+       ```
+       ## 为什么做成延迟出口
+       `play()` 定义在本文件更早的位置（:4429），而 `actionListIdx` / `ACTION_MAP`
+       在更后面初始化。直接在 `play()` 里引用会踩 TDZ —— 本项目已踩过一次
+       （`dragDown` 那次，`typeof` 守卫把它变成**静默空转**，比抛异常更隐蔽，
+       见 play() 里 `__l2ApplyStopDrag` 的注释）。⇒ 同一解法：定义处注册出口。
+       ## 语义
+       当 `action` 开始播放时，扫全表找 `reset_index_action` 含该动作名的行，
+       把它们的 `actionListIdx` 重置为 0（内部 0-based，等价真源的 1）。
+       ## 覆盖（全库 7 行 / 3 模型）
+       chaijun_6/TouchDrag30 ["touch_idle44"]
+       dewenjun_2/TouchDrag2 ["touch_drag7","touch_drag8"]
+       kewei_4/TouchDrag2|3 ["touch_idle4"] */
+    try{ window.__l2ApplyResetIndexAction=(actionName)=>{
+      try{
+        const want=String(actionName||'').toLowerCase();
+        if(!want) return 0;
+        /* ★ 2026-11-13：**必须读原始行表**，不能读 ACTION_MAP 的 rec。
+           实测 `ACTION_MAP` 的 rec 构造里没有 `at` 字段 ⇒ `r.at.reset_index_action`
+           恒 undefined ⇒ 出口返回 n=0（假阴性，看着像"没实现"）。
+           `KEY2ROWS_CACHE[sk.key]` 才有真实的 `at.reset_index_action`。 */
+        const rows0=(KEY2ROWS_CACHE&&KEY2ROWS_CACHE[sk.key])||null;
+        if(!rows0) return 0;
+        let n=0;
+        for(const r of rows0){
+          if(!r) continue;
+          {
+            const at=r.at||{};
+            const list=at.reset_index_action||r.reset_index_action;
+            if(!Array.isArray(list)) continue;
+            if(!list.some(x=>String(x).toLowerCase()===want)) continue;
+            /* ★ 必须**两个索引都重置**：真源只有一个 `actionListIndex`（:855 让
+               type=6 的 relation.map 也读它），页面拆成了 actionListIdx(type=3)
+               与 clickChainIndex(type=6) 两个 ⇒ 只重置一个会漏掉另一类。
+               实测 7 行里 3 行是 type=6，漏了等于一条都不生效。 */
+            const _d=String(r.draw||'').toLowerCase();
+            actionListIdx[_d]=0;
+            try{
+              /* type=6 的键在 fireClickMany 里是 `param || action || name` */
+              const _ck=String(r.param||r.action||r.draw||'');
+              if(clickChainIndex && typeof clickChainIndex==='object') clickChainIndex[_ck]=0;
+            }catch(e){}
+            n++;
+          }
+        }
+        if(n){ try{ window.__l2ResetIdxDbg={action:actionName, n:n}; }catch(e){} }
+        return n;
+      }catch(e){ return 0; }
+    }; }catch(e){}
+
+    /* ★ 2026-11-13（G4）：只读出口 —— 同时暴露两个索引的当前值。
+       为什么两个：真源只有一个 `actionListIndex`（:855 让 type=6 的 relation.map
+       也读它），页面拆成了 actionListIdx(type=3) 与 clickChainIndex(type=6)。
+       `reset_index_action` 的判据必须看到**两者都被重置**才算忠实。 */
+    try{ window.__l2IdxState=()=>({
+      actionListIdx:Object.assign({}, actionListIdx),
+      clickChainIndex:Object.assign({}, clickChainIndex||{})
+    }); }catch(e){}
+
     /* 参数平滑写入（真源 `smooth`，2026-11-02 接入）。
        `ship_l2d.json` 每行都有 `smooth`（2496/2502 条非空），语义 = **参数从旧值过渡到
        新值的时长(ms)**。实测分布：100 占 2221 条（默认）、150/200/250/300/400/500 各有若干，
@@ -9033,31 +9252,46 @@ async function renderLive2D(s, sk){
          · `time` 作为按住门槛复用 `_heldMsForFire`（与 type=1 同一判据源）
          · 不用 setTimeout —— 那正是要修掉的错误行为
          ``` */
+      /* ★ 2026-11-13（审核打回②修复 第二步）：**type=3 在松手路径不再播放**。
+         ## 真源（live2ddrag.lua）
+         ```lua
+         :1045-1065  DRAG_DOWN_ACTION：播放只发生在 `_active` **按住期间**
+                     （:1049 每帧判定 + :1064 播完重置计时）
+         :1066       elseif actionTrigger.last and actionListIndex ~= 1 then
+                         actionListIndex = #action_list    -- `last` 特例：跳末格
+         :1074       else setAbleWithFlag(false)            -- 松手什么都不播
+         ```
+         ⇒ `onUp` 对 type=3 **不应播**，否则与按住通道（`_type3HoldTick`）重复。
+         ## 现在 type=3 的两条通道
+         ```
+         按下  onDown → _type3DownStart(nm)：索引归 0 + 记起点（真源 :242-250）
+         按住  每帧 _type3HoldTick：够了就播一格 + 推进 + 重置计时（:1049-1064）
+         松手  onUp → _type3DownEnd()：清状态；本分支只处理 `at.last` 特例（:1066）
+         ```
+         ## 判据（可观测）
+         · 松手时不播（除非 `at.last`）⇒ 连点两次都应播**第 1 格**（游戏里是 1、1）
+         · 按住 >= 当前格 time ⇒ 播该格并推进 ⇒ 长按可连播多格 */
       if(t===3 && Array.isArray(am.action_list) && am.action_list.length){
         const list=am.action_list;
         const _k3=String(name||am.param||'?').toLowerCase();
-        let _i3=(actionListIdx[_k3]|0);
-        if(!(_i3>=0 && _i3<list.length)) _i3=0;
-        const _cur3=list[_i3]||{};
-        const _act3=_cur3.action;
-        if(!_act3){
-          say((am.action||'')+'（type=3：第 '+(_i3+1)+'/'+list.length+' 格无 action，跳过）');
-          return false;
+        /* `at.last` 特例（真源 :1066-1073）：松手且 index!=1 且标了 last ⇒ 跳末格播一次 */
+        const _last3=(am.last===true || am.last===1);
+        if(_last3){
+          let _iL=(actionListIdx[_k3]|0);
+          if(!(_iL>=0 && _iL<list.length)) _iL=0;
+          if(_iL!==0){
+            const cellL=list[list.length-1]||{};
+            actionListIdx[_k3]=list.length-1;
+            if(cellL.action && play(cellL.action)){
+              sel.value=cellL.action;
+              say(cellL.action+'（type=3 at.last 跳末格 '+list.length+'/'+list.length+'）');
+              return true;
+            }
+          }
         }
-        const _need3=(typeof _cur3.time==='number')?_cur3.time*1000:0;
-        const _held3=Number(_heldMsForFire)||0;
-        if(_held3<_need3){
-          say((am.action||_act3)+'（type=3 按住 '+(_held3|0)+'ms < 需要 '
-              +Math.round(_need3)+'ms，不播）');
-          return false;
-        }
-        if(play(_act3)){
-          sel.value=_act3;
-          actionListIdx[_k3]=(_i3===list.length-1)?0:(_i3+1);
-          say(_act3+'（type=3 第 '+(_i3+1)+'/'+list.length
-              +' 格，按住 '+(_held3|0)+'ms）');
-          return true;
-        }
+        /* 普通松手：不播（真源 :1074）。按住通道已经播过了。 */
+        say((am.action||'')+'（type=3 松手不播；播放由按住通道 _type3HoldTick 负责，'
+            +'真源 live2ddrag.lua:1049）');
         return false;
       }
       /* 6 = DRAG_CLICK_MANY：多次点击推进参数（真源 relation.map，见上方注释） */
@@ -9168,8 +9402,13 @@ async function renderLive2D(s, sk){
            为什么需要：type=3 的 action_list[i].time 是 1/3 秒这种大值，
            _heldMsForFire 恒 0 ⇒ 一次都播不出来 ⇒ 回归无法验「环推进」。
            只影响 type=1 / type=3 的按住门槛，不改其它分支。 */
+        /* ★ 2026-11-13（M3）：诊断出口**不得留下副作用**。
+           调用前存原值，fireTrigger 返回后恢复 —— 否则污染会留到
+           下一次真实 onUp 覆盖为止，等于出口改了产品状态。 */
+        const _prevHeldMsForFire=_heldMsForFire;
         if(typeof heldMs==='number' && isFinite(heldMs)){ _heldMsForFire=heldMs; }
         const ok=fireTrigger(am, name, false);
+        _heldMsForFire=_prevHeldMsForFire;   /* ★ M3：恢复，不留副作用 */
         window.__l2FireDbg.ok=ok;
         window.__l2FireDbg.pill=(document.getElementById('l2Hit')||{}).textContent||'';
         return JSON.stringify({ok, am:{action:am.action, type:am.type,
@@ -12645,6 +12884,19 @@ async function renderLive2D(s, sk){
       if(!panMode){
         try{
           const nm=localHit(e.clientX,e.clientY);
+        /* ★ 2026-11-13（审核打回① 修复）：**type=3 每次按下必须把索引重置为 1**。
+           ## 真源（live2ddrag.lua）
+           ```lua
+           :16-18   uv0 = { Live2DPainting.DRAG_DOWN_ACTION }   -- 只含 type=3
+           :242-250 startDrag: if table.contains(uv0, actionTrigger.type) then
+                        slot0.actionListIndex = 1           -- ★ 每次按下回第 1 格
+           :1451/:1484  Set/GetDragActionIndex 只对 type=6 ⇒ type=3 索引**不持久化**
+           ```
+           ## 我原来错在哪
+           把「索引跨点击保留」当事实 ⇒ 连点两次播 1、2；游戏里是 1、1。
+           影响 n>=2 的 **10 行 / 6 模型**。
+           ## 同时记下按住起点，供 per-frame「按住连播」用（真源 :1049 + :1064） */
+        try{ if(nm && typeof _type3DownStart==='function'){ _type3DownStart(nm); } }catch(e){}
           const am=(function(){
         /* S702 `actionFor(sk.key,...)` 在某些作用域 sk.key 取不到 ⇒ 恒 null。
            统一改为「出口优先（内部处理 key）+ 老口径回退」。 */
@@ -13295,6 +13547,7 @@ async function renderLive2D(s, sk){
          · 为什么不同时改 6→30：分屏线是**窄带型**互动区，30px 会显著提高它被误判为点击
            的概率（那条线没有任何点击语义），风险高于收益。改动需要单独验收。 */
       const heldMs = downAt ? (performance.now() - downAt) : 0;
+      try{ if(typeof _type3DownEnd==='function') _type3DownEnd(); }catch(e){}
       _heldMsForFire=heldMs;   /* ★ G2：传给 fireTrigger 的 t===1 分支 */
       const isClick = moved < 6 && (!downAt || heldMs < 500);
       /* 供探针读取（闭包内变量外部读不到，§187 教训：必须显式挂 window） */

@@ -118,20 +118,41 @@ STEPS = [
         #      （CDP 鼠标事件与 DOM PointerEvent 都试过），那是探针层的坐标缺陷，
         #      与 type=1 语义无关，单独记录。
         ('20 type=1 按住累积 time', ['verify_type1_hold_time.py'], False),
-        # 🔴 2026-11-13（G3）新增两步：**type=3 的 action_list 环推进**
-        #   排查用户报的"判定区无效"时，逐个核对全库 16 种 type 发现：
-        #   type=3（14 行 / 10 模型）页面实现成「一次点击用 setTimeout 把整条 time 轴播完」，
-        #   而真源是「每次按压播一格，索引跨点击保留、到头回 1」(live2ddrag.lua:1045-1065 + :445-467)。
-        #   这类偏差不报错、不崩，只是"点了不对" ⇒ 必须靠判据守着。
-        #   ⚠️ 动态判据的一个已知前置：样本 `ignore_action=1`，播放中会被真源同款门控
-        #      (:235-238) 正确拦住 ⇒ 触发前必须先切 idle，否则假红。
-        #   ⚠️ 播放记录读 pill（产品 say() 输出）+ reservedGroup，不读 currentGroup
-        #      —— 后者是异步滞后量，被下一次 play 覆盖会假红。
-        ('21 type=3 action_list 环推进', ['verify_type3_action_list_ring.py'], False),
-        # 静态审计（不启动浏览器）：防止旧实现被复制回来。
-        # 阴性对照已验：旧版该分支 setTimeout=1 / actionListIdx=0 / _heldMsForFire=0
-        # ⇒ S1/S2/S3 三条全红，说明判据有区分力（不是恒绿）。
-        ('22 type=3 不得批量播放（静态）', ['verify_type3_no_batch_play.py'], False),
+        # 🔴 2026-11-13（G8 = type=3）新增两步：**DRAG_DOWN_ACTION 的 action_list**
+        #   ## 真源（live2ddrag.lua）
+        #   ```
+        #   :16-18   uv0 = { DRAG_DOWN_ACTION }              -- 只含 type=3
+        #   :242-250 startDrag: if type in uv0 then actionListIndex = 1 end
+        #            ⇒ **每次按下回第 1 格**（不是"跨点击保留"）
+        #   :1049    if slot3 <= now - mouseInputDownTime and not playing then 播当前格
+        #   :1064        mouseInputDownTime = now             ⇒ 按住可连播多格
+        #   :990-996 slot3 = actionTrigger.time 优先，action_list[i].time 兜底
+        #   :1066    at.last 特例：松手跳末格
+        #   :1074    else 松手不播
+        #   ```
+        #   ## 本轮踩过的坑（都被判据补上了）
+        #   ① 初版做成"索引跨点击保留"⇒ 连点两次播 1、2；游戏是 1、1（**语义做反**）
+        #   ② 漏顶层 `at.time` 优先 ⇒ xiafei_4 的 4 行门槛恒 0
+        #   ③ 初版判据没测"第二次按下又从第 1 格起"，样本筛选还把 ② 的 4 行排除
+        #   ## 判据
+        #   第 21 步动态 5/5：L1 出口 / L2 门槛阴性 / L3 阳性 / **L4 第二次按下回第 1 格**
+        #                     / L5 顶层 time 优先
+        #   第 22 步静态 9/9：全部**语句形态断言**（初版只数标识符，把写入换成注释仍 PASS）
+        #   ⚠️ 编号：本轮做的 type=3 记作 **G8**；G3 保留给 `relation.xy(type=4)`，避免撞号
+        ('21 G8 type=3 按下重置+按住连播', ['verify_type3_action_list_ring.py'], False),
+        ('22 G8 type=3 静态审计', ['verify_type3_no_batch_play.py'], False),
+        # 🔴 2026-11-13（G4）新增：**`reset_index_action`**（全库 7 行 / 3 模型）
+        #   真源 `live2ddrag.lua:1373-1377`：指定动作开始播放 ⇒ 该行 actionListIndex 重置为 1。
+        #   ## 关键细节（容易做错，本轮实测两次才正）
+        #   真源里 `actionListIndex` 是**一个**索引，被三处共用：
+        #     :446 (type=3 的 action_list) / :855 (type=6 的 relation.map) / :1376 (reset)
+        #   而页面拆成两个：`actionListIdx`(type=3) + `clickChainIndex`(type=6)
+        #   ⇒ 必须**两个都重置**；7 行里 3 行是 type=6，只重置一个等于一条都不生效。
+        #   ## 判据
+        #   R1 出口可用 / R2 正向（推到非0后重置为0, n>=1）
+        #   / R3 反向（不在列表的动作 n==0 且索引不变，**前置须重新推到非0**）
+        #   / R4 前置（0→0 看不出重置，必须先推到非0）
+        ('23 reset_index_action', ['verify_reset_index_action.py'], False),
 ]
 
 
