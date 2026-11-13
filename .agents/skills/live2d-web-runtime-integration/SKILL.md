@@ -1,7 +1,7 @@
 ---
 name: live2d-web-runtime-integration
 description: 在网页里集成 Live2D Cubism Web 运行时做模型渲染与动作播放（pixi 6.5.2 + live2dcubismcore 5.1.0 + pixi-live2d-display 0.4.0 组合），覆盖 model3.json 加载、动作触发（startMotion 传参陷阱）、按部位点击触发（HitAreas 命中判定）、模型尺寸与 fit 基准、交互层反模式、内存销毁与无头 CDP 验证判据，**以及"点模型说话 + 台词字幕"层（§9：语音被下一条动作 dispose、首播竞态、按皮肤序号取词、正文与音频同源、字幕要在全屏目标内、开关验收要反向证据、"这一格没声"要先分清是没接上还是上游没下发）**，**以及逐帧探针的仪器体检前置（§25：十三条仪器 bug，含「手动 `im.update` 步进不能代替自然播放」与「冻结后首帧 extract 仍会推进一次，必须先丢弃一帧」、出帧源解耦、采样点挂 `coreModel.update` 入口、保活必须周期重发、坐标只许用页面出口、`stringify` 丢 undefined 键、pins 对比须先让渡）**，**以及「模型少了一个部件」的定性流程（§27：不透明度绑定反查必须带阳性对照、几何镜像配对区分「有件但关着」与「真的缺件」、真实播放态不冻结审计回答观感、像素差分不能当缺件证据、canvas rect 只许问页面、`getParameterId` 不存在、`getParameterIndex` 越界返回 count）**。当需要让 .moc3/.model3 模型在浏览器里"真的动起来"、或反馈"模型不动/乱抖/点不出动作/显示不全/少一只鞋少一条腿/某个部位消失"、或要在国内网络下载 Live2D 运行时库时使用。触发词：Live2D 网页播放、Cubism 运行时、pixi-live2d-display、Live2DModel 动作、模型点不动、idle 不播、HitAreas 点击、播完动作就卡死、判定区全丢、参数残留复位、模型画面是碎片堆、部件乱叠在一起、贴图错绑、Textures 顺序、加载成功但画面错乱、话没说完就被掐、一点声音都没有、台词字幕、点立绘出声、全屏没字幕、有声没字幕、audio 播放器看不见、逐帧探针、出帧源、1Hz 节流、fps 假绿、探针仪器坏了、部位消失、少一只鞋、少一条腿、部件是不是丢了、参数反查、不透明度绑定、镜像配对、参数效果测量、冻眨眼、相对阈值、整模重建。不适用于 Live2D 模型文件的 AssetBundle 逆向还原（那是 unity-assetbundle-painting-restore）与纯截图导出（headless-chrome-cdp-batch-export）。
-version: 1.10.55
+version: 1.10.56
 ---
 
 # Live2D 网页运行时集成
@@ -2913,3 +2913,55 @@ vendor 写 part opacity（doUpdateParameters）在 beforeModelUpdate **之前**�
 **涉及**：`scan_l2d_field_shapes.py` / `render_l2d_ledger.py` / `verify_g1_zone_state.py` /
 `verify_g5c_constfit_delta.py` /
 `verify_click_cd_target_focus.py` / `check_html_js_syntax.py`；项目档 WF-65、§574。
+
+
+## §28 IL2CPP 接口语义查询：把「猜语义」变成「查语义」
+
+### 问题形态
+Lua 反编译产物里 `<obj>:Xxx()` **只有签名、实现不可见**（实现在 C#/IL2CPP 侧）。
+按直觉猜语义 ⇒ 错误实现会**静默生效**（无报错、探针全绿），只在用户目视时暴露。
+
+真实案例：`GetTouchPart()` 被实现成「三个部位 drawable 是否可见就返回下标」，
+而真源是 **498 字节 / 16 次调用 / 13 次 `cmp`** 的遍历判定
+⇒ 画布任意位置恒返回 1 ⇒ 空白分支恒被拦 ⇒ 「点空白播 main_*」失效数月。
+
+### 判据：先查「有没有驱动源」，再谈实现
+按这个顺序，**任何一步命中就停**：
+```
+① ship_l2d.json 配置里有没有对应字段
+② Lua 全文有没有引用它（注意：真源可能跨 4 个目录）
+③ IL2CPP metadata 字符串池（全部程序集名字）有没有
+④ libil2cpp.so 全文（字节级）有没有
+```
+**③④ 都没有 ⇒ 不是"漏实现"，是"无可驱动源"**，不该写代码。
+实例：`Param75`/`ParamBox`/`ParamBox2` 在 116 MB binary + 2.27 MB 字符串池里均不存在
+⇒ 分屏线不是缺陷（只存在于 moc3，属 Cubism 运行时自管理族）。
+
+### 有驱动源 ⇒ 查「形态」，形态能否掉大部分错误假设
+```
+il2cpp_api.py probe <类型> <方法>
+```
+判据表（实测标定）：
+| 形态 | 典型尺寸 | call | 含义 |
+|---|---|---|---|
+| 纯访问器 | **19-85 B** | **0-2** | 只写字段，无逻辑 |
+| 有逻辑（中） | 100-250 B | 4-9 | 单次判定/转发 |
+| 遍历判定 | **430-800 B** | **15-29** | 数组遍历 + 多次比较 |
+
+「看可见性」只可能是纯访问器形态（<100 B / ≤2 call）；
+**看到 498 B / 16 call 就该立刻否掉「简单 getter」这个假设**。
+
+### 坑
+- **静态特征必须按指令精确统计，不能用字节模式粗判**
+  （`\xf3\x0f` 判「含 comiss」是假阳性；实际 `comiss` = 0 次，只有 1 次 `movss`）
+- 方法边界由「元数据顺序 + 相邻差值」推 ⇒ `bytes` 是**上限**；
+  结论只能依赖**量级与 call 数**，不能依赖精确边界
+- **先确认名字在哪一侧**：`Live2DPainting`/`Live2DExtend`/`Live2dConst`/`AssistantInfo`
+  是**纯 Lua 类**，不在 C# 程序集里 ⇒ 那些要读 Lua，不用反汇编
+- 搜文件范围没列全就下结论 = 没搜。本项目 IL2CPP 产物在 `files/il2cpp/`，
+  一度只搜 `inputs/` 就断言「本机没有」⇒ 错了一整轮
+
+### 涉及
+`scripts/diag/il2cpp_api.py`（type/disasm/probe/find/buildmap/selftest）/
+`scripts/diag/b2_api_semantics.py` / `scripts/diag/parse_il2cpp_meta.py`；
+项目档 `docs/WORKFLOW_il2cpp_api_20261114.md`、`docs/TROUBLESHOOTING.md` §578。

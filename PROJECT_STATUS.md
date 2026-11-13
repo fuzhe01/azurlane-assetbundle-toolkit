@@ -1,6 +1,6 @@
 # 碧蓝航线 AssetBundles 解包项目 — 进度总结
 
-**生成时间**：2026-11-14（本会话：T17 修复 + 四条判据处置 + 点空白播 main_* 缺陷修复）
+**生成时间**：2026-11-14（本会话：T17 + 四条判据 + 点空白 main_* 修复 + IL2CPP 反汇编基建）
 
 > **🎯 权威方案：`docs/PLAN_gallery_v3_2026-11-06.md`**（建立画廊的完整方案·重定版·已并入外部经验，2026-11-06 原文逐字落库）。**执行以它为准**：目标定义 D1–D5、三阶段顺序、停止条件三条。`docs/PLAN_live2d_v2_2026-11-04.md`（阶段 A–F）作为**补充**：它的阶段 C（判定区 C1/C3/C4）是权威方案的盲区。⚠️ 停止条件三条**当前都是 0**（见权威方案附录 A/C 段），不得据阶段工作项打勾就声称「完善」。
 > **📊 D2 验收现状（2026-11-12 S1060 定稿 —— 剔除 std-convention 自证后重跑）**：
@@ -33,7 +33,23 @@
 > **停止条件② = 2389 / 2158 / 90.33%**。
 >
 > **D1**：1a/1b/1c-a/1c-b/1d 已真判并有阴阳样本；**1f 降为 H 级**（四种取样口径全失效）。
-> **🆕 2026-11-14 修复：点空白播 main_* 恒不生效（`GetTouchPart()` 语义错）**：
+> **🆕 2026-11-14 新能力：IL2CPP 接口语义可查（治「Lua 只有签名、语义只能猜」）**：
+> **发现项目自带完整 IL2CPP 产物**（此前只搜 `inputs/` 漏掉了）：
+> `files/il2cpp/Metadata/global-metadata.dat`（v31）+ `files/il2cpp/libil2cpp.so`（116 MB, x86-64）。
+> **新建 `scripts/diag/il2cpp_api.py`**：`type` / `disasm` / `probe` / `find` / `buildmap` / `selftest`。
+> 结构常量由权威计数反推校验（M_SIZE=36, TD_SIZE=0x58；`方法[13943]=Live2dChar.GetTouchPart` 自检 PASS）。
+> **首批 17 个接口语义特征已产出**：`GetTouchPart` 498B/16 call/13 cmp = 遍历判定；
+> `SetTouchParts` 19B/0 call = 纯 setter。⇒ 印证本轮修的 bug 与真源形态不符。
+> `CubismModel`(14103)/`CubismParameter`(14104) 也在程序集内；
+> `Live2DPainting`/`Live2DExtend`/`Live2dConst`/`AssistantInfo` 是纯 Lua 类，不在 C# 侧。
+> 详见 `docs/WORKFLOW_il2cpp_api_20261114.md`。
+>
+> **分屏线（`idle17` 可拖分屏）结论：不是我们漏实现**。`Param75`/`ParamBox`/`ParamBox2`/`l2d_hx`
+> 在 **116 MB binary 全文 + metadata 字符串池（2.27 MB）** 里均不存在，
+> `Live2dChar` 40 个方法也不引用 ⇒ **没有代码驱动源**，只存在于 moc3 内部（478 参数里 462 个未被
+> `ship_l2d` 使用，属 Cubism 运行时自管理族）。详见 `docs/DIAG_A_split_params_20261114.md`。
+
+**🆕 2026-11-14 修复：点空白播 main_* 恒不生效（`GetTouchPart()` 语义错）**：
 > **根因**：`GetTouchPart()` 旧实现只看「TouchSpecial/Head/Body 三个 drawable 是否**可见**」，
 > 完全不看点击坐标 ⇒ `feiteliekaer_4` 上画布任意位置都返回 **1**
 > ⇒ 空白分支 `if(_isTouchPart) return;` 恒拦 ⇒ **点空白永远播不出 main_***

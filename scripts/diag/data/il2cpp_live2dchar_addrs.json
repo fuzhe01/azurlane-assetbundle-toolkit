@@ -1,0 +1,242 @@
+{
+ "13926": {
+  "name": "get_Sources",
+  "address": 62401494,
+  "end": 62401499,
+  "size": 5
+ },
+ "13927": {
+  "name": "set_Sources",
+  "address": 62401499,
+  "end": 62401512,
+  "size": 13
+ },
+ "13928": {
+  "name": "get_Destinations",
+  "address": 62401512,
+  "end": 62401517,
+  "size": 5
+ },
+ "13929": {
+  "name": "set_Destinations",
+  "address": 62401517,
+  "end": 62401530,
+  "size": 13
+ },
+ "13930": {
+  "name": "Awake",
+  "address": 62401530,
+  "end": 62402111,
+  "size": 581
+ },
+ "13939": {
+  "name": "AutoSetCamera",
+  "address": 62402111,
+  "end": 62402250,
+  "size": 139
+ },
+ "13931": {
+  "name": "Start",
+  "address": 62402250,
+  "end": 62402305,
+  "size": 55
+ },
+ "13932": {
+  "name": "SetReactMotions",
+  "address": 62402305,
+  "end": 62402526,
+  "size": 221
+ },
+ "13933": {
+  "name": "OnFinishAnim",
+  "address": 62402526,
+  "end": 62402553,
+  "size": 27
+ },
+ "13934": {
+  "name": "OnAnimEvent",
+  "address": 62402553,
+  "end": 62402580,
+  "size": 27
+ },
+ "13935": {
+  "name": "SetAction",
+  "address": 62402580,
+  "end": 62402740,
+  "size": 160
+ },
+ "13936": {
+  "name": "LoadPics",
+  "address": 62402740,
+  "end": 62402741,
+  "size": 1
+ },
+ "13937": {
+  "name": "ClearPics",
+  "address": 62402741,
+  "end": 62402742,
+  "size": 1
+ },
+ "13938": {
+  "name": "OnTransformParentChanged",
+  "address": 62402742,
+  "end": 62402747,
+  "size": 5
+ },
+ "13940": {
+  "name": "SetCenterPart",
+  "address": 62402747,
+  "end": 62403178,
+  "size": 431
+ },
+ "13941": {
+  "name": "SetTouchParts",
+  "address": 62403178,
+  "end": 62403197,
+  "size": 19
+ },
+ "13942": {
+  "name": "SetDragParts",
+  "address": 62403197,
+  "end": 62403216,
+  "size": 19
+ },
+ "13943": {
+  "name": "GetTouchPart",
+  "address": 62403216,
+  "end": 62403714,
+  "size": 498
+ },
+ "13944": {
+  "name": "GetDragPart",
+  "address": 62403714,
+  "end": 62404184,
+  "size": 470
+ },
+ "13945": {
+  "name": "SetParaRange",
+  "address": 62404184,
+  "end": 62404269,
+  "size": 85
+ },
+ "13946": {
+  "name": "Update",
+  "address": 62404269,
+  "end": 62404909,
+  "size": 640
+ },
+ "13947": {
+  "name": "SetMouseInputActions",
+  "address": 62404909,
+  "end": 62404970,
+  "size": 61
+ },
+ "13948": {
+  "name": "GetCubismParameter",
+  "address": 62404970,
+  "end": 62405128,
+  "size": 158
+ },
+ "13949": {
+  "name": "GetDrawablePart",
+  "address": 62405128,
+  "end": 62405229,
+  "size": 101
+ },
+ "13950": {
+  "name": "SetParameterValue",
+  "address": 62405229,
+  "end": 62405249,
+  "size": 20
+ },
+ "13951": {
+  "name": "LateUpdate",
+  "address": 62405249,
+  "end": 62406039,
+  "size": 790
+ },
+ "13952": {
+  "name": "FixedReactRange",
+  "address": 62406039,
+  "end": 62406385,
+  "size": 346
+ },
+ "13953": {
+  "name": "IgonreReactPos",
+  "address": 62406385,
+  "end": 62406393,
+  "size": 8
+ },
+ "13954": {
+  "name": "AddParameterValue",
+  "address": 62406393,
+  "end": 62406535,
+  "size": 142
+ },
+ "13955": {
+  "name": "AddParameterValue",
+  "address": 62406535,
+  "end": 62406830,
+  "size": 295
+ },
+ "13965": {
+  "name": "?",
+  "address": 62406830,
+  "end": 62406872,
+  "size": 42
+ },
+ "13956": {
+  "name": "removeParameterValue",
+  "address": 62406872,
+  "end": 62407058,
+  "size": 186
+ },
+ "13957": {
+  "name": "ChangeParameterData",
+  "address": 62407058,
+  "end": 62407207,
+  "size": 149
+ },
+ "13958": {
+  "name": "OnDestroy",
+  "address": 62407207,
+  "end": 62407326,
+  "size": 119
+ },
+ "13959": {
+  "name": ".ctor",
+  "address": 62407326,
+  "end": 62407690,
+  "size": 364
+ },
+ "13960": {
+  "name": ".cctor",
+  "address": 62407690,
+  "end": 62407744,
+  "size": 54
+ },
+ "13961": {
+  "name": "?",
+  "address": 62407744,
+  "end": 62407750,
+  "size": 6
+ },
+ "13962": {
+  "name": "?",
+  "address": 62407750,
+  "end": 62407756,
+  "size": 6
+ },
+ "13963": {
+  "name": "?",
+  "address": 62407756,
+  "end": 62407760,
+  "size": 4
+ },
+ "13964": {
+  "name": "?",
+  "address": 62407760,
+  "end": 62408784,
+  "size": 1024
+ }
+}

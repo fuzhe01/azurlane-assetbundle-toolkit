@@ -20199,3 +20199,58 @@ icacls "<dir>"                    # Access is denied ⇒ 非空的可能性未�
 ### 涉及文件
 `gallery_src/index.html`（L9-L51）、`scripts/diag/verify_t17_header_comment.py`、
 `scripts/diag/t17_locate_nav.py`、`scripts/diag/t17_dump_header.py`、`docs/TODO_live2d_2026-11-03.md` T17。
+
+## §578 「Lua 只有签名、语义只能猜」导致静默失效 —— IL2CPP 反汇编正解（2026-11-14）
+
+### 现象
+`feiteliekaer_4` 点空白永远播不出 `main_*`，而 `__l2IdleAutoDiag().pool` = `["main_2","main_1","main_3"]` 非空。
+pill 显示「空白 → main_3」，组名却是 idle（后查明是探针读晚了，动作已播完）。
+
+### 根因链
+```
+Lua: live2d.lua:1027-1029  GetTouchPart() = liveCom:GetTouchPart()
+                            ↑ 只有签名，实现不在 Lua 里
+我:  按"三个部位 drawable 是否可见"实现 ⇒ 画布任意位置恒返回 1
+⇒    index.html 空白分支 if(_isTouchPart) return; 恒拦
+⇒    点空白永远不播 main_*，且**无任何报错**（静默）
+```
+真源 `GetTouchPart` 是 C# 侧 **498 字节 / 16 次调用 / 13 次 cmp** 的遍历判定；
+对照 `SetTouchParts` 只有 19 字节 / 0 次调用。**形态差异极其明显** —— 如果当初能查，绝不会猜成"看可见性"。
+
+### 关键教训
+**这类错误的共同点不是"代码没按我写的跑"，而是"我理解错了，代码忠实地实现了错误理解"。**
+项目里 141 个 `verify_*.py` 全都在验证前者，所以全都绿灯，而 bug 照样存在。
+
+### 正解：三条
+1. **先查有没有驱动源，再谈实现**
+   `py -3 scripts/diag/il2cpp_api.py find <名字>` 四层搜索
+   （`ship_l2d.json` / `view` lua / metadata 字符串池 / binary 全文）。
+   全都没有 ⇒ 不是"漏实现"，是"无可驱动源"（分屏线 `Param75` 就是这种）。
+2. **有驱动源 ⇒ 查它的形态**
+   `il2cpp_api.py probe <类型> <方法>` 给出 `字节数 / call 数 / cmp 数 / 浮点比较数 / 字符串引用`。
+   `19B + 0 call` ⇒ 纯 setter；`498B + 16 call + 13 cmp` ⇒ 遍历判定。
+   **形态就能否掉大部分错误假设**（"看可见性"不可能需要 16 次调用）。
+3. **静态特征必须精确统计，不能用字节模式粗判**
+   我第一版用 `\xf3\x0f` 判断"含 comiss"⇒ 假阳性。
+   后按指令统计：`comiss/cmpps` = **0 次**，只有 1 次 `movss`。
+   ⇒ 与「判据必须读载荷、不能读状态标签」是同一条原则。
+
+### 涉及文件
+```
+files/il2cpp/Metadata/global-metadata.dat   17.40 MB  v31（项目自带，非外部下载）
+files/il2cpp/libil2cpp.so                  116.30 MB  ELF x86-64
+scripts/diag/il2cpp_api.py                 查询器（type/disasm/probe/find/buildmap/selftest）
+scripts/diag/b2_api_semantics.py           批量产出 17 个接口的语义特征
+scripts/diag/parse_il2cpp_meta.py          结构解析（M_SIZE=36 / TD_SIZE=0x58）
+docs/WORKFLOW_il2cpp_api_20261114.md       工具用法与限制
+docs/DIAG_A_split_params_20261114.md       分屏线判定结论
+```
+
+### 已排除的假设
+- ❌「本机没有游戏 DLL/IL2CPP」——**错**。文件在 `files/il2cpp/`，
+  之前只搜 `inputs/` 就下结论。**教训：搜索范围没列全就下结论，等于没搜。**
+- ❌「`GetTouchPart` 是简单 getter，只需看可见性」
+- ❌「`Param75` 由 C# 驱动分屏」——116 MB 全文无此字符串
+- ❌「自动调用图分析能找出该读哪些文件」——实测 5754 文件噪音爆炸
+  （`IsLoaded`/`random`/`gsub` 全命中），upvalue 被改名成 `uv0` 无法静态确定
+
