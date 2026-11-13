@@ -8304,6 +8304,80 @@ async function renderLive2D(s, sk){
        真源 `live2ddrag.lua:461-467`：播完一格后 index+1，到头回 1。 */
     const actionListIdx=Object.create(null);
 
+    /* ★ 2026-11-13（G5）：`at.click_cd` —— 点击冷却（区名黑名单）。
+       ## 真源（live2ddrag.lua:203-213）
+       ```lua
+       onListenerTrigger = function(_, slot1, slot2)
+           if slot1 == ON_ACTION_DRAG_CLICK then
+               if actionTrigger.click_cd and table.contains(click_cd, slot2.draw_able_name) then
+                   slot0.nextTriggerTime = slot0.limitTime
+       ```
+       ⇒ 点中列表里的区 ⇒ 该区进入冷却。
+       ## 数据（全库 2 行）
+       ```js
+       mojiaduoer_3 TouchDrag12  click_cd=["TouchDrag10","TouchDrag11","TouchDrag13"]
+       mojiaduoer_3 TouchDrag13  click_cd=["TouchDrag10","TouchDrag11","TouchDrag12"]
+       ```
+       ## 单位
+       lua 的 Time.time 是秒，页面统一 ms；换算在比较处做。 */
+    const DRAG_CLICK_CD=Object.create(null);
+    const _clickCdUntil=(drawName)=>{
+      const k=String(drawName||'').toLowerCase();
+      const tv=DRAG_CLICK_CD[k];
+      return (typeof tv==='number') ? tv : 0;
+    };
+    const _clickCdApply=(selfDraw, hitDraw, limitTimeSec)=>{
+      try{
+        const k=String(selfDraw||'').toLowerCase();
+        const rows0=(KEY2ROWS_CACHE&&KEY2ROWS_CACHE[sk.key])||null;
+        if(!rows0) return false;
+        for(const r of rows0){
+          if(!r) continue;
+          if(String(r.draw||'').toLowerCase()!==k) continue;
+          const at0=r.at||{};
+          const cd=at0.click_cd;
+          if(!Array.isArray(cd) || !cd.length) return false;
+          const hk=String(hitDraw||'').toLowerCase();
+          const inList=cd.some(x=>String(x||'').toLowerCase()===hk);
+          if(!inList) return false;
+          const lim=(typeof limitTimeSec==='number'&&limitTimeSec>0)?limitTimeSec*1000:200;
+          DRAG_CLICK_CD[k]=performance.now()+lim;
+          return true;
+        }
+        return false;
+      }catch(e){ return false; }
+    };
+
+    /* ★ 2026-11-13（G5）：`at.target_focus` —— 设目标值后**立刻写入**（跳过平滑）。
+       ## 真源（live2ddrag.lua:433-435 + :499-504）
+       ```lua
+       slot7  = actionTrigger.target or nil
+       slot10 = actionTrigger.target_focus == 1
+       if slot7 then
+           slot0:setTargetValue(slot7)
+           if slot10 then slot0:setParameterValue(slot7) end
+       ```
+       ## 数据（全库 2 行）
+       sitelasibao_2 / sitelasibao_2_hx 的 TouchDrag6，target_focus=1 */
+    const _applyTargetFocus=(at0)=>{
+      try{
+        if(!at0) return false;
+        const tf=(at0.target_focus===1 || at0.target_focus===true);
+        if(!tf) return false;
+        const tv=(typeof at0.target==='number')?at0.target:null;
+        const pn=at0.parameter || at0.param || null;
+        if(tv===null || !pn) return false;
+        const m2=window.__l2ModelRef?window.__l2ModelRef():null;
+        const cm=m2&&m2.internalModel&&m2.internalModel.coreModel;
+        if(!cm) return false;
+        const ix=cm.getParameterIndex(String(pn));
+        if(ix<0) return false;
+        cm.setParameterValueByIndex(ix, tv);
+        return true;
+      }catch(e){ return false; }
+    };
+
+
     /* ★ 2026-11-13（审核打回①② 修复）：type=3 的**按起重置**与**按住连播**。
        ## 真源
        ```lua
@@ -9374,8 +9448,40 @@ async function renderLive2D(s, sk){
           }
         }catch(e){ say('type=13 判定异常: '+String(e).slice(0,50)); return false; }
       }
+      /* ★ 2026-11-13（G5）：`at.click_cd` —— 点击冷却，**播放之前**判。
+         真源 live2ddrag.lua:203-213：点中列表里的区 ⇒ `nextTriggerTime = limitTime`
+         ⇒ 冷却期内不再触发。全库 2 行（mojiaduoer_3 的 TouchDrag12/13）。
+         ⚠️ 必须在 `play()` 之前 return，否则"播了再拦"等于没拦。 */
+      try{
+        const _cdU=(typeof _clickCdUntil==='function')?_clickCdUntil(name):0;
+        if(_cdU>performance.now()){
+          const _left=Math.ceil((_cdU-performance.now())/1000*10)/10;
+          say((am.action||name||'')+'（click_cd 冷却中，还剩 '+_left+'s）');
+          return false;
+        }
+      }catch(e){ console.warn('[click_cd]', e); }
       // 其余（含 2 = 点击播动作）：有 action 就播
       if(am.action && play(am.action)){
+        /* ★ 2026-11-13（G5）：`at.target_focus` —— 播完后把参数**立即**写到目标值。
+           真源 :499-504：`setTargetValue(target)` 之后 `if target_focus then setParameterValue(target)`。
+           全库 2 行（sitelasibao_2 / _hx 的 TouchDrag6）。 */
+        try{ _applyTargetFocus(am); }catch(e){ console.warn('[target_focus]', e); }
+        /* ★ 2026-11-13（G5）：本行自身若是别人的 click_cd 目标 ⇒ 记冷却。
+           真源 :207 用的是**被点中的区名**（`slot2.draw_able_name`），
+           而 `name` 正是本轮命中的区 ⇒ 让所有以它为 click_cd 成员的行进入冷却。 */
+        try{
+          const _rows=((KEY2ROWS_CACHE&&KEY2ROWS_CACHE[sk.key])||[]);
+          for(const _r of _rows){
+            if(!_r||!_r.at||!_r.at.click_cd) continue;
+            if(!Array.isArray(_r.at.click_cd)) continue;
+            const _hit=String(name||'').toLowerCase();
+            const _has=_r.at.click_cd.some(x=>String(x||'').toLowerCase()===_hit);
+            if(!_has) continue;
+            const _lim=(typeof _r.at.limit_time==='number'&&_r.at.limit_time>0)?_r.at.limit_time*1000:200;
+            const _k=String(_r.draw||'').toLowerCase();
+            DRAG_CLICK_CD[_k]=performance.now()+_lim;
+          }
+        }catch(e){ console.warn('[click_cd mark]', e); }
         _coolMark(name, am.limit_time);          // 真源冷却（仅游戏模式生效）
         /* ★ S1125：**播成功后**才推进轮转（真源 :461-466 语义：消费后才前进）。
            此前推进放在 actionFor 里 ⇒ 一次点击被 3 处查询各推 1 格 ⇒ 索引空转。
@@ -12896,7 +13002,11 @@ async function renderLive2D(s, sk){
            把「索引跨点击保留」当事实 ⇒ 连点两次播 1、2；游戏里是 1、1。
            影响 n>=2 的 **10 行 / 6 模型**。
            ## 同时记下按住起点，供 per-frame「按住连播」用（真源 :1049 + :1064） */
-        try{ if(nm && typeof _type3DownStart==='function'){ _type3DownStart(nm); } }catch(e){}
+        /* ⚠️ 不用 `typeof ... === 'function'` 守卫：
+      DoD 6.5 第⑥条 —— `typeof 未声明标识符` **不抛错、直接返回 'undefined'**，
+      设成条件就是恒 false ⇒ 按下重置索引**静默失效**，而动态判据走直接调用仍全绿。
+      静态已验证作用域可达（L8346 定义，缩进 4，与 onDown 同层）⇒ 直接调用。 */
+      try{ if(nm) _type3DownStart(nm); }catch(e){ console.warn('[type3] downStart', e); }
           const am=(function(){
         /* S702 `actionFor(sk.key,...)` 在某些作用域 sk.key 取不到 ⇒ 恒 null。
            统一改为「出口优先（内部处理 key）+ 老口径回退」。 */
@@ -13547,7 +13657,7 @@ async function renderLive2D(s, sk){
          · 为什么不同时改 6→30：分屏线是**窄带型**互动区，30px 会显著提高它被误判为点击
            的概率（那条线没有任何点击语义），风险高于收益。改动需要单独验收。 */
       const heldMs = downAt ? (performance.now() - downAt) : 0;
-      try{ if(typeof _type3DownEnd==='function') _type3DownEnd(); }catch(e){}
+      try{ _type3DownEnd(); }catch(e){ console.warn('[type3] downEnd', e); }
       _heldMsForFire=heldMs;   /* ★ G2：传给 fireTrigger 的 t===1 分支 */
       const isClick = moved < 6 && (!downAt || heldMs < 500);
       /* 供探针读取（闭包内变量外部读不到，§187 教训：必须显式挂 window） */

@@ -87,10 +87,25 @@ def ev(e, t=120):
 # 就绪等待必须真的等：旧写法 `for(let i=0;i<80 && !window.GALLERY;i++){}` 是同步空转，
 # 微秒级就跑完等于没等，且只查 GALLERY 不查 stopLive2D -> 前若干模型必报
 # "GALLERY is not defined" / "stopLive2D is not defined"（2026-09-23 实测冷启动必现）。
-ev("(async()=>{ for(let i=0;i<200 && !(window.GALLERY && typeof openShip==='function'"
-   " && typeof stopLive2D==='function' && typeof renderLive2D==='function');i++)"
-   " await new Promise(r=>setTimeout(r,300));"
-   " return (typeof GALLERY!=='undefined' && typeof stopLive2D==='function')?'ready':'NOT READY'; })()")
+# ⚠️ 2026-11-13：这里原先**丢弃了返回值**，所以"NOT READY"被静默忽略，
+#    后面每个模型都各自报 "GALLERY is not defined"（真因被埋成 200 条假失败）。
+#    现在把返回值打印出来，并在失败时直接给出页面现场。
+_rdy = ev("(async()=>{ for(let i=0;i<200 && !(window.GALLERY && typeof openShip==='function'"
+          " && typeof stopLive2D==='function' && typeof renderLive2D==='function');i++)"
+          " await new Promise(r=>setTimeout(r,300));"
+          " return (typeof GALLERY!=='undefined' && typeof stopLive2D==='function')?'ready':'NOT READY'; })()")
+if _rdy != 'ready':
+    _diag = ev("""JSON.stringify({
+      hasGallery:(typeof window.GALLERY!=='undefined'),
+      ships:(window.GALLERY&&window.GALLERY.ships)?window.GALLERY.ships.length:null,
+      openShip:(typeof window.openShip), stopLive2D:(typeof window.stopLive2D),
+      renderLive2D:(typeof window.renderLive2D),
+      ready:document.readyState, url:location.href,
+      scripts:Array.from(document.scripts).map(s=>s.src?s.src.split('/').pop():'inline').slice(-6)})""")
+    print(f'🔴 页面未就绪（{GBASE}/{page}）: {_diag}')
+    print('   ⇒ 后续每个模型都会报 "GALLERY is not defined"，这是探针前置失败，不是命中判定失败。')
+    sys.exit(1)
+print(f'页面就绪: {_rdy}  ({GBASE}/{page})')
 JS = r"""(async key => { try{
   const t=ms=>new Promise(r=>setTimeout(r,ms));
   let ship=null, sk=null;
