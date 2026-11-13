@@ -373,6 +373,17 @@ perfare（AzurLaneLive2DExtract 作者）原文：
 
 ### 既有待办 → 详见 [docs/archive/PROJECT_STATUS_既有待办_20261108.md](docs/archive/PROJECT_STATUS_既有待办_20261108.md)
 
+## 6.5 换工作目录 / 换机器 → **先读 [docs/HANDOVER_换目录交接_20261113.md](docs/HANDOVER_换目录交接_20261113.md)**
+
+> 2026-11-13 新增。要点：
+> · **38 GB 的 `files/` + `Output/` 不在 git**（gitignore），换目录要么整盘拷、要么按管线重建
+> · 唯一「丢了不可复原」的是 **`inputs/azdata/*.json`**（台账 `MANIFEST.json`，游戏版本 9.7.429）⇒ 先单独备份
+> · 换目录后必跑四件：`check_env.py` / `deploy_gallery.py --check`（跨盘拷贝**必然断硬链**）/ `install_git_hooks.py --check` / 设 `AL_*` 环境变量
+> · ⚠️ `check_paths.py` 报 **720 个文件写死绝对路径**（含本轮新增 5 个）⇒ 换目录后这些脚本会因路径不存在报错，
+>   需专门排一轮改用 `scripts.paths`（批量改造，不宜在换目录当口做）
+
+---
+
 ## 7. 新会话对接指南
 
 新会话发送：
