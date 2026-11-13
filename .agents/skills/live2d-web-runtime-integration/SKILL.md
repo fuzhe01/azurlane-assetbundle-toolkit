@@ -1,7 +1,7 @@
 ---
 name: live2d-web-runtime-integration
 description: 在网页里集成 Live2D Cubism Web 运行时做模型渲染与动作播放（pixi 6.5.2 + live2dcubismcore 5.1.0 + pixi-live2d-display 0.4.0 组合），覆盖 model3.json 加载、动作触发（startMotion 传参陷阱）、按部位点击触发（HitAreas 命中判定）、模型尺寸与 fit 基准、交互层反模式、内存销毁与无头 CDP 验证判据，**以及"点模型说话 + 台词字幕"层（§9：语音被下一条动作 dispose、首播竞态、按皮肤序号取词、正文与音频同源、字幕要在全屏目标内、开关验收要反向证据、"这一格没声"要先分清是没接上还是上游没下发）**，**以及逐帧探针的仪器体检前置（§25：十三条仪器 bug，含「手动 `im.update` 步进不能代替自然播放」与「冻结后首帧 extract 仍会推进一次，必须先丢弃一帧」、出帧源解耦、采样点挂 `coreModel.update` 入口、保活必须周期重发、坐标只许用页面出口、`stringify` 丢 undefined 键、pins 对比须先让渡）**，**以及「模型少了一个部件」的定性流程（§27：不透明度绑定反查必须带阳性对照、几何镜像配对区分「有件但关着」与「真的缺件」、真实播放态不冻结审计回答观感、像素差分不能当缺件证据、canvas rect 只许问页面、`getParameterId` 不存在、`getParameterIndex` 越界返回 count）**。当需要让 .moc3/.model3 模型在浏览器里"真的动起来"、或反馈"模型不动/乱抖/点不出动作/显示不全/少一只鞋少一条腿/某个部位消失"、或要在国内网络下载 Live2D 运行时库时使用。触发词：Live2D 网页播放、Cubism 运行时、pixi-live2d-display、Live2DModel 动作、模型点不动、idle 不播、HitAreas 点击、播完动作就卡死、判定区全丢、参数残留复位、模型画面是碎片堆、部件乱叠在一起、贴图错绑、Textures 顺序、加载成功但画面错乱、话没说完就被掐、一点声音都没有、台词字幕、点立绘出声、全屏没字幕、有声没字幕、audio 播放器看不见、逐帧探针、出帧源、1Hz 节流、fps 假绿、探针仪器坏了、部位消失、少一只鞋、少一条腿、部件是不是丢了、参数反查、不透明度绑定、镜像配对、参数效果测量、冻眨眼、相对阈值、整模重建。不适用于 Live2D 模型文件的 AssetBundle 逆向还原（那是 unity-assetbundle-painting-restore）与纯截图导出（headless-chrome-cdp-batch-export）。
-version: 1.10.56
+version: 1.10.57
 ---
 
 # Live2D 网页运行时集成
@@ -2965,3 +2965,34 @@ il2cpp_api.py probe <类型> <方法>
 `scripts/diag/il2cpp_api.py`（type/disasm/probe/find/buildmap/selftest）/
 `scripts/diag/b2_api_semantics.py` / `scripts/diag/parse_il2cpp_meta.py`；
 项目档 `docs/WORKFLOW_il2cpp_api_20261114.md`、`docs/TROUBLESHOOTING.md` §578。
+
+### §28-补 「帧后写入」的时机判据（2026-11-14，分屏线 `TouchDrag28` 拖不动）
+
+**症状**：某参数拖动后立即复原到 `defaultValue`，但计算、写入都正常（写后立刻读是新值）。
+
+**根因**：`core.update()` 内部跑 `loadParameters()`，用 `_savedParameters` 覆盖参数。
+写入若在 `beforeModelUpdate` 阶段（早于 `model.update`）⇒ 下一帧就被抹掉。
+
+**时机实测（同一参数写 -20 后读）**
+| 写入时机 | 结果 |
+|---|---|
+| 直接写 core（拖动路径原位置）| 0.05s 后复原 |
+| 改 `_savedParameters` 再写 | 同样复原 |
+| 包 `im.update`，在返回值处写 | 仍复原 |
+| `requestAnimationFrame` 递归 flush | 仍复原（与 pixi ticker 同队列且**顺序在前**）|
+| **`setTimeout(0)` + 每帧重申** | **保持** ✅ |
+
+**三条判据**
+1. 不能用 `afterModelUpdate` 事件 —— 本版 pixi-live2d-display(0.4.0) **该事件 0 次触发**
+   （`beforeModelUpdate`/`beforeMotionUpdate`/`afterMotionUpdate` 各 90 次/1.5s，
+   `afterModelUpdate` 0 次；`im.on()` 对任意名字静默接受，**注册成功 ≠ 会触发**）
+2. flush **不能 delete 队列** —— `core.update()` 每帧复原，写一次不够，必须每帧重申
+3. flush 里取 coreModel **必须走 `__l2ModelRef()`** —— 闭包捕获的 `im.coreModel`
+   在换模型/重渲染后指向旧对象（写进旧 core，当前渲染读不到）
+
+**为什么只有部分拖动区表现出症状**
+参数在动作曲线里有真实关键帧的（如 `touch_drag1`），曲线每帧写值会盖住复原；
+无有效曲线的（如 `touch_drag28` 的 `Segments:[0,0,0,10.667,0]`，首帧权重 0）
+完全依赖外部写入 ⇒ 一复原就回默认值。
+
+---
