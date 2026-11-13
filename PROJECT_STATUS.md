@@ -1,6 +1,6 @@
 # 碧蓝航线 AssetBundles 解包项目 — 进度总结
 
-**生成时间**：2026-11-14（本会话：T17 修复 + D3c/D4d/D5b/D5d 四条判据处置）
+**生成时间**：2026-11-14（本会话：T17 修复 + 四条判据处置 + 点空白播 main_* 缺陷修复）
 
 > **🎯 权威方案：`docs/PLAN_gallery_v3_2026-11-06.md`**（建立画廊的完整方案·重定版·已并入外部经验，2026-11-06 原文逐字落库）。**执行以它为准**：目标定义 D1–D5、三阶段顺序、停止条件三条。`docs/PLAN_live2d_v2_2026-11-04.md`（阶段 A–F）作为**补充**：它的阶段 C（判定区 C1/C3/C4）是权威方案的盲区。⚠️ 停止条件三条**当前都是 0**（见权威方案附录 A/C 段），不得据阶段工作项打勾就声称「完善」。
 > **📊 D2 验收现状（2026-11-12 S1060 定稿 —— 剔除 std-convention 自证后重跑）**：
@@ -33,7 +33,23 @@
 > **停止条件② = 2389 / 2158 / 90.33%**。
 >
 > **D1**：1a/1b/1c-a/1c-b/1d 已真判并有阴阳样本；**1f 降为 H 级**（四种取样口径全失效）。
-> **D3/D4/D5 五条补判据的真实状态（2026-11-14 更新：D4d 已修好）**：
+> **🆕 2026-11-14 修复：点空白播 main_* 恒不生效（`GetTouchPart()` 语义错）**：
+> **根因**：`GetTouchPart()` 旧实现只看「TouchSpecial/Head/Body 三个 drawable 是否**可见**」，
+> 完全不看点击坐标 ⇒ `feiteliekaer_4` 上画布任意位置都返回 **1**
+> ⇒ 空白分支 `if(_isTouchPart) return;` 恒拦 ⇒ **点空白永远播不出 main_***
+> （`__l2IdleAutoDiag().pool` 明明是 `["main_2","main_1","main_3"]`）。
+> 真源 `live2d.lua:1027-1029` 是 C# 侧按**鼠标位置**做命中，未命中返回 0。
+> **修复**：新增 `_lastPointer`（onDown/onMove/onUp 更新），`GetTouchPart()` 改用
+> `localHit(x,y)` 判命中名 ∈ 三部位。另加出口 `__l2SetPointer`。
+> **验证**（`verify_touchpart_negctl.py`）：6 个空白点全播 main_1/main_2 且随机有效；
+> GetTouchPart 空白=0 / 正中=1（有区分）；**FAIL 0**。既有回归 6 个非 idle 动作 0 个被误切。
+> 详见 `docs/DIAG_feiteliekaer_4_20261114.md`。
+>
+> **TD20/21 的真实身份**（用户澄清）：不是普通判定区，是「点空白播 main_*」那套机制在数据侧的
+> 残留行（`parameter="empty"`、`type=1` 但 `|0-1|>0.25` 不成立，真源自身也不播）。
+> 真机制在 `mainlive2dpainting.lua:214-234` 的 `OnClick` **else 分支**。
+
+**D3/D4/D5 五条补判据的真实状态（2026-11-14 更新：D4d 已修好）**：
 > 🆕 **D4d「不残留」根因已定位并修复**（`docs/PLAN_D3c_D4d_D5b_D5d_20261113.md` §七/§八）：
 > 读档值（`localStorage l2d_drag_*`）成功写入 core，但 **6ms 后被 idle 曲线抹回 0**
 > ⇒ 真源 `live2ddrag.lua:573-577` 的「`parameterTargetValue` 持久」在页面缺失。

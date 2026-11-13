@@ -9095,6 +9095,41 @@ async function renderLive2D(s, sk){
              都是 `liveCom:SetTouchParts(uv0.assistantTouchParts)`，来源即上述数组。）
            返回 **1-based 下标**（真源 `GetTouchPart()` 返回值：0 = 未命中）。 */
         const arr=['TouchSpecial','TouchHead','TouchBody'];
+        /* ═══ 🔴🔴 2026-11-14 语义修正：**必须按"点击点是否落在该部位上"判，不能只看"可见"** ═══
+           ## 缺陷（feiteliekaer_4 点空白播 main_* 失效的根因）
+           旧实现只遍历三个 drawable，**只要某个可见就 `return i+1`** —— 完全不看坐标：
+           ```js
+           if(core.getDrawableDynamicFlagIsVisible(di)) return i+1;   // ← 恒真
+           ```
+           实测：`feiteliekaer_4` 上 `__l2GetTouchPart()` 在画布**任意位置**（左上/正中/右下）
+           都返回 **1**（这三个部位默认可见）。
+           ⇒ `index.html:14430 if(_isTouchPart) return;` 必然 return
+           ⇒ **点空白永远进不了播 `main_*` 的分支**（池子里明明有 main_1/2/3）。
+           ## 真源语义
+           `live2d.lua:1027-1029` 的 `GetTouchPart()` 是 **C# `Live2dChar` 侧**实现，
+           它按**当前鼠标/触摸位置**与 `TouchParts` 数组做命中，未命中返回 0。
+           ⇒ 等价实现必须带坐标（或读"当前指针命中了哪个部位"）。
+           ## 本页做法
+           用已有的 `localHit(cx,cy)`（它已经过验收，返回命中的 draw 名）判：
+           命中名 ∈ 三个部位 ⇒ 返回其 1-based 下标；否则 0。
+           ⚠️ 无坐标可传时（老调用点）退回旧行为，保持向后兼容。 */
+        const _tpOfName=(nm)=>{
+          if(!nm) return 0;
+          const k=String(nm).toLowerCase();
+          for(let i=0;i<arr.length;i++){
+            if(arr[i].toLowerCase()===k) return i+1;
+          }
+          return 0;
+        };
+        /* 新路径：按点击/指针坐标判（与 onUp 同一命中函数，口径不漂移） */
+        if(typeof localHit==='function' && typeof _lastPointer==='object' && _lastPointer){
+          try{
+            const hit=localHit(_lastPointer.x, _lastPointer.y);
+            return _tpOfName(hit);
+          }catch(e){}
+        }
+        /* 兜底（无指针坐标）：保持旧行为，但**要求该 drawable 可见且顶点有效**，
+           避免在"部位不可见"时也误判为命中。 */
         for(let i=0;i<arr.length;i++){
           const di=(typeof core.getDrawableIndex==='function')? core.getDrawableIndex(arr[i]) : -1;
           if(di>=0){
@@ -12844,6 +12879,14 @@ async function renderLive2D(s, sk){
     /* B 阶段（2026-11-04）：按下时刻（ms），真源 `checkClickAction` 的「时长 < 0.5s」判据需要它。
        初值 0 表示「没有正在进行的按下」，onUp/onCancel 会复位。 */
     let downAt=0;
+    /* ★ 2026-11-14：**最近一次指针位置**（供 `GetTouchPart()` 按坐标判定）。
+       为什么需要：真源 `GetTouchPart()` 是 C# 侧按**当前鼠标位置**做命中，
+       而本页旧实现只看「三个部位 drawable 是否可见」⇒ `feiteliekaer_4` 上恒返回 1
+       ⇒ `index.html:14430 if(_isTouchPart) return;` 恒成立
+       ⇒ **点空白永远播不出 main_*`（池子里明明有 main_1/2/3，实测 pool 非空）。
+       现在在 onDown/onUp/onMove 更新它，`GetTouchPart()` 优先按它做坐标判定。 */
+    let _lastPointer=null;
+    try{ window.__l2SetPointer=(x,y)=>{ _lastPointer={x:x,y:y}; return true; }; }catch(e){}
     /* ★ 2026-11-13（G2）：**把 onUp 算出的按住时长传给 fireTrigger**。
        为什么需要中转：`heldMs` 是 onUp 的局部 const（:13112），
        而 `fireTrigger`(:8586) 是同一闭包里的另一个函数 ⇒ 直接读不到。
@@ -13255,6 +13298,8 @@ async function renderLive2D(s, sk){
       }catch(e){ return false; }
     };
     const onDown=e=>{ if(e.button!==0) return; moved=0; px=e.clientX; py=e.clientY;
+      /* ★ 2026-11-14：记下按下点，供 `GetTouchPart()` 按坐标判「是不是三个触摸部位」 */
+      try{ _lastPointer={x:e.clientX, y:e.clientY}; }catch(err){}
       /* ── B 阶段：记录按下时刻（真源 `checkClickAction` 需要「时长 < 0.5s」判据）──
          真源出处：`live2ddrag.lua:1413-1414`
            ```lua
@@ -13495,6 +13540,8 @@ async function renderLive2D(s, sk){
             「本行主参数拖动」与「relation 联动」，两者都要推进。
          ⚠️ 不做 `moved` 阈值判断：真源 `updateDrag` 只看 `_active`，没有位移门槛。 */
       if(relDown) { try{ relMove(relDown.rows, e.clientX, e.clientY); }catch(err){} }
+      /* ★ 2026-11-14：跟踪指针位置（`GetTouchPart()` 要按坐标判「是不是三个触摸部位」） */
+      try{ _lastPointer={x:e.clientX, y:e.clientY}; }catch(err){}
       /* drag 型（2026-11-02）：横向位移 / offset_x → 参数值，夹在 range 内。
          `offset_x` 是「拖多少像素对应 1 个参数单位」，权威表实测 TouchDrag20 为 200。
          `revert=-1` 表示松手不回弹（保持当前值）；其它值才会回弹。 */
@@ -13828,6 +13875,9 @@ async function renderLive2D(s, sk){
       if(panMode){ ox+=dx; oy+=dy; clampPan(); apply(); }
       px=e.clientX; py=e.clientY; };
     const onUp=e=>{ const cd=cosDown; cosDown=null; const wasPan=panMode; panMode=false;
+      /* ★ 2026-11-14：抬起点也要记进 `_lastPointer` —— `GetTouchPart()` 按它判
+         「是不是三个触摸部位」，空白分支（播 main_*）依赖该判定返回 0。 */
+      try{ _lastPointer={x:e.clientX, y:e.clientY}; }catch(err){}
       /* ★ 2026-11-05：relation 联动松手（真源 `stopDrag` + `setParameterRevert`）
          ⚠️ 必须放在**所有提前 return 之前**：`downFired`（down:1 按下即播）那条会在
             第二行就 `return`，`splitDown`/`stateDown`/`wasPan` 各有自己的 return。
