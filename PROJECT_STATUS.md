@@ -97,9 +97,19 @@
 1,897 张（bg 1,302 + helpbg 364 + commonbg 111 + loadingbg 50 + loadingbg_hx 13 + newshipbg 14 + worldhelpbg 29 + lotterybg 12 + backyardbg 2）。输出 `Output/Raw/{bg,commonbg,loadingbg,helpbg,...}/`。
 > 2026-09-16 随源包更新全量重导 1897/1897；修复 `export_assets.py` 漏设 `FALLBACK_UNITY_VERSION` 导致较新包加载失败的问题。⚠️ **`Output/Raw/`（2.02 GB，1,964 png）不是 `files/` 的副本，是 09-16 那轮的冻结导出层**：当前 5 档管线不写不读它、前端索引引用 0 处、唯一读者 `organize.py` 至今未跑（§2.8），可由源包确定性重导。取证 **§111**。
 
-### 2.4 音频导出 ✅（2026-10-19 重建 BGM）
-`Output/Audio/BGM_flac/` = **561 首 `.flac` / 7.10 GB / 19.84 小时**；`Output/Audio/CV2/` = 20,760 文件 / 1.25 GB。BGM 的 561 个 wav（12.20 GB）在 `--verify-only` 561/561 全绿后已删。脚本 `export_cue_audio.py` / `transcode_bgm.py` / `build_bgm_index.py`（本轮把前两个的硬编码 KLLM 路径与 ffprobe 拼接修正，见 §126 / WF-39）。
-✅ **音乐库可用**：`gallery_v2/bgm.json` 561 首；`bgm_page_probe.py` 全 PASS（播放在走、Range 拖动、筛选/搜索、两套主题截图）。归属：377 首有出处、413 有用途、40 首官方中文名（10 张专辑）、17 首连舰名。⚠️ 换格式必须重跑播放验收（`.flac` 默认 MIME 是 `audio/x-flac`）；无损靠 `--verify-only` 的 md5+整条解码证明，不能靠格式名字。取证 **§112 / §113 / §126**。
+### 2.4 音频导出 ⚠️ **BGM 文件当前缺失**（2026-11-13 盘点发现；CV2 正常）
+
+> 🔴 **2026-11-13 清理时发现**：`Output/Audio/BGM_flac/` **目录不存在**（全盘搜 `bgm-bsm-1.flac` 也为 0 命中），
+> 但 `gallery_v2/bgm.json`（561 条索引）仍在引用 `../Audio/BGM_flac/*.flac`
+> ⇒ **BGM 播放目前是断的**（索引有、文件无）。
+> **不是本轮清理造成的**——本轮只删了 `.diag/chrome_*`、`.diag` 备份、`gallery_src/index.html.bak-s471`、
+> `Output/gallery_v2/{_ship_l2d_map.old,hitarea_class.preS978}.json`，未触碰 `Output/Audio`。
+> **恢复方式**：BGM 是**可从源包确定性重建**的产物（非承重数据）：
+> `export_cue_audio.py`（导 wav）→ `transcode_bgm.py`（转 flac）→ `build_bgm_index.py`（建索引）。
+> ⚠️ `build_bgm_index.py` 依赖 `.diag/sharecfg_re/lua_json/`（官方中文曲名/专辑名），该目录**仍在**、未删。
+
+`Output/Audio/CV2/` = 20,760 文件 / 1.25 GB **（现存，正常）**。历史记录：BGM 曾为 **561 首 `.flac` / 7.10 GB / 19.84 小时**；其 561 个 wav（12.20 GB）在 `--verify-only` 561/561 全绿后已删。脚本 `export_cue_audio.py` / `transcode_bgm.py` / `build_bgm_index.py`（见 §126 / WF-39）。
+✅ **音乐库索引与元数据完好**：`gallery_v2/bgm.json` 561 首；归属 377 首有出处、413 有用途、40 首官方中文名（10 张专辑）、17 首连舰名。⚠️ 换格式必须重跑播放验收（`.flac` 默认 MIME 是 `audio/x-flac`）；无损靠 `--verify-only` 的 md5+整条解码证明，不能靠格式名字。取证 **§112 / §113 / §126**。
 
 ### 2.5 Live2D 模型还原 ✅（详细历史见 [docs/archive/PROJECT_STATUS_2.5_Live2D还原_20261108.md](docs/archive/PROJECT_STATUS_2.5_Live2D还原_20261108.md)）
 
@@ -315,7 +325,7 @@ perfare（AzurLaneLive2DExtract 作者）原文：
 | Paintings_v2 | 4,452 | 16.07 GB | v2 静态立绘（当前正式产物） |
 | Spine_v2 | 235 目录 | 3.64 GB | v2 Spine 提取 |
 | Live2D | 262 | 5.31 GB | Live2D 模型 |
-| Audio | 21,321 | 8.35 GB | BGM_flac 561 + CV2 20,760 |
+| Audio | 20,914 | **1.27 GB** | ⚠️ 仅 CV2 20,914；**BGM_flac 561 首已缺失**（见 §2.4，可从源包重建） |
 | CG_v2 | 235 | 0.89 GB | 已进画廊索引（`skin.cg`） |
 | gallery_v2 | 4,705 | ~0.19 GB | 本地浏览平台 |
 | files/AssetBundles | 56,520 | 27.67 GB | 源数据（只读） |
