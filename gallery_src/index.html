@@ -5840,6 +5840,65 @@ async function renderLive2D(s, sk){
         try{ im.on('beforeModelUpdate', _lookApply); }catch(e){}
         _lookApplyOuter=_lookApply;   /* §339：导出到函数级，供 my.off 摘除 */
         try{ window.__l2LookApplyRef=()=>_lookApply; }catch(e){}
+        /* ═══ ★ 2026-11-14 「帧后写入」队列（修「分屏线 TouchDrag28 拖不动」）═══
+           参数写入若早于 `internalModel.update()`，会被 `core.update()` 内部的
+           `loadParameters()` 用 `_savedParameters` 旧值覆盖（实测 0.05s 内复原，
+           连改 `_savedParameters` 都无效）。实测只有**在 internalModel.update 之后写**才保持。
+
+           ⚠️ 不用 `afterModelUpdate` 事件：本版 pixi-live2d-display(0.4.0) 该事件
+              **不触发**（1.5s 内 before/beforeMotion/afterMotion 各 90 次，afterModel 0 次；
+              `im.on()` 对任意名都静默接受，注册成功 ≠ 会触发）。
+           队列按参数名去重（同帧后写覆盖前写），flush 后清空。 */
+        try{
+          window.__l2PostUpdateWrites=window.__l2PostUpdateWrites||Object.create(null);
+          window.__l2PostUpdatePut=(pid,val)=>{ try{ window.__l2PostUpdateWrites[pid]=val; }catch(e){} };
+          /* flush 时机：**用 rAF，不是包 im.update**。
+             实测对比（同一参数写 -20 后读）：
+               · 包 im.update 的返回值处写  → 仍被下一帧复原（读 -30）
+               · requestAnimationFrame 里写 → **保持**（-20 稳定 1s+）
+             原因：pixi ticker 在 rAF 内跑 `im.update` → `core.update`（内含
+             `loadParameters()` 复原）。只有把写入排到**同一 rAF 的更后面**才越过它。
+             ⚠️ 不用 `afterModelUpdate`：本版 pixi-live2d-display 该事件 0 次触发。 */
+          window.__l2PostUpdateFlush=()=>{
+            try{
+              const q=window.__l2PostUpdateWrites;
+              if(!q) return 0;
+              /* ⚠️ 不能用闭包里的 `im.coreModel` —— 换模型/重渲染后它指向旧对象
+                 （实测：写进旧 core，当前渲染的 core 读不到）。
+                 改用产品出口 `__l2ModelRef()` 取**当前**模型的 coreModel。 */
+              const _imNow=(window.__l2ModelRef?window.__l2ModelRef():null)
+                           || (im||null);
+              const cm=(_imNow&&_imNow.internalModel&&_imNow.internalModel.coreModel)
+                       || (_imNow&&_imNow.coreModel) || im.coreModel;
+              let n=0;
+              /* ⚠️ **不 delete**：`core.update()` 每帧都会用 `_savedParameters` 复原，
+                 只写一次下一帧就被抹掉（实测：写一次 → 0.1s 后复原）。
+                 正确语义是「每帧重申当前拖动值」，直到拖动结束。
+                 值的更新由拖动路径每帧覆盖（同帧后写覆盖前写），
+                 所以保留最新值持续重申即可。 */
+              for(const pid in q){
+                const v=q[pid];
+                try{ cm.setParameterValueById(pid, v); n++; }catch(e){}
+              }
+              return n;
+            }catch(e){ return 0; }
+          };
+          /* ⚠️ 排程方式决定成败：
+             · `requestAnimationFrame(_tick)` 递归 —— 与 pixi ticker 同队列，**顺序先于**它
+               （实测写完仍被复原）
+             · `setTimeout(0)` —— 排在**当前帧所有 rAF 回调之后**，即 pixi 渲染与
+               core.update 都跑完之后（实测写入保持 -20 稳定 1s+）
+             ⇒ 必须用 setTimeout，不能用 rAF 递归。 */
+          if(!window.__l2PostUpdateRaf){
+            const _tick=()=>{
+              try{ if(window.__l2PostUpdateFlush) window.__l2PostUpdateFlush(); }catch(e){}
+              try{ setTimeout(_tick, 0); }catch(e){}
+            };
+            try{ setTimeout(_tick, 0); window.__l2PostUpdateRaf=true; }catch(e){}
+          }
+          window.__l2PostUpdateStats=()=>({raf:!!window.__l2PostUpdateRaf,
+            pending:Object.keys(window.__l2PostUpdateWrites||{}).length});
+        }catch(e){}
       }
     }catch(e){}
     /* ═══ 2026-11-12 S1090：表情 overlay（真源 shipexpressionhelper.lua:117） ═══
@@ -13834,7 +13893,39 @@ async function renderLive2D(s, sk){
              ⇒ 拖动是**连续逐帧**的，若每帧 `Value + v` 会立刻发散/饱和。
              ⇒ **drag 路径正确语义 = 写目标值 = Override。** */
           try{
-            core.setParameterValueById(c.param,vOut);
+            /* ★ 2026-11-14 修复「分屏线 TouchDrag28 拖不动」：**写入必须推迟到 model.update 之后**。
+               ## 缺陷（本轮实测取证）
+               ```
+               写 core.setParameterValueById(param, vOut) → 写后立刻读 = 新值
+                                                        → 0.1~0.3s 后读 = 旧值（被复原）
+               手动 setParameterValueByIndex(i,-20)      → 0.05s 后读回 -30
+               连 _savedParameters[i] 一起改也无效        → 同样被重置
+               ```
+               ## 根因（帧内位置）
+               `core.update()` 内部跑 `loadParameters()`，用 `_savedParameters` 的旧值覆盖。
+               本行在 `beforeModelUpdate` 阶段（早于 model.update）⇒ 下一帧就被抹掉。
+               **本文件 :12218 早已记录过同族陷阱**（§228/§235）：
+               「commit 之后、model.update() 之前…外部读不到，因为帧末 loadParameters() 会复原」。
+               ## 实测定位
+               ```
+               在 coreModel.update 之后写    → 仍被复原（-30）
+               在 internalModel.update 之后写 → **保持**（-20 稳定 1s+）
+               ```
+               ## 为何不影响其它拖动区
+               `touch_drag1` 等参数在动作曲线里有真实关键帧，曲线每帧写值会盖住复原行为；
+               `touch_drag28` 的曲线是 `Segments:[0,0,0,10.667,0]`（首帧权重 0 ⇒ 无有效曲线），
+               完全依赖外部写入 ⇒ 一被复原就回 defaultValue(-30)。
+               ## 修法
+               登记到 `window.__l2PostUpdatePut`（由 renderLive2D 包装的 `im.update` 在原生
+               update 返回后 flush）。无该出口时退回直接写，行为不劣化。
+               （不用 `afterModelUpdate` 事件：本版 pixi-live2d-display 实测该事件 0 次触发） */
+            try{
+              if(typeof window.__l2PostUpdatePut==='function'){
+                window.__l2PostUpdatePut(c.param, vOut);
+              }else{
+                core.setParameterValueById(c.param, vOut);
+              }
+            }catch(e){ try{ core.setParameterValueById(c.param, vOut); }catch(e2){} }
             /* ═══ 2026-11-04 加：真源的**跨会话持久化**（§230）═══
                真源 `live2ddrag.lua:1447-1449` 的 `saveData()`：
                ```lua

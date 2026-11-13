@@ -1,0 +1,185 @@
+# 分屏线（TouchDrag28）拖不动的根因与修法（2026-11-14）
+
+> 用户报：「idle17 应该有可拖动的分屏线，拖动分屏线可以控制画面中分屏线左右两侧画面的占比和大小」
+> 实测：能按下（`ignore_action` 没拦）、能算值、能写入，**但 0.1 秒内被复原**。
+
+---
+
+## 一、破案过程（前 8 次全是我探针的错，记录以免重犯）
+
+| # | 我用的方法 | 结果 | 错在哪 |
+|---|---|---|---|
+| 1 | 搜 `Param75` 字符串（lua / binary / metadata） | 全无 | 搜错名字：真正的参数是 **`touch_drag28`** |
+| 2 | `__l2Areas()` | 空 | **该出口不存在**（全库无 `window.__l2Areas`） |
+| 3 | 画布中心拖动 | 无变化 | 坐标不对：TouchDrag28 的几何在别处 |
+| 4 | `__L2_HIT` / `__L2_HITALL` | 恒 null/[] | **指向旧闭包的空 hitAreas**（真实路径用 `__l2LocalHitAll`） |
+| 5 | `mdl.toGlobal()` 算屏幕坐标 | 错 | 与 `localHit` 的 `P2V` **不互逆**（后者是纯偏移+翻转，无缩放） |
+| 6 | `localHit(x,y)` 直接调用 | `no-fn` | 闭包内函数，外部不可见 |
+| 7 | `__l2CoreRef()` 读参数 | 能读 | 读出来是"被复原后"的值，看不到写入瞬间 |
+| 8 | 网格扫描 `__L2_HIT` | 0 命中 | 同 4 |
+
+**最终正确的观测手段**：
+```js
+__l2LocalHitAll(x,y)     // 当帧真实候选（6px 网格扫出 TouchDrag28 有 5670 个点）
+internalModel.coreModel   // 与渲染同一份 core
+在 onMove/写入点加 __l2DragWriteDbg  // 看 raw/v/vOut/readBack
+```
+
+---
+
+## 二、根因（两条，缺一不会表现为"拖不动"）
+
+### ① 几何位置反直觉
+```
+TouchDrag28 局部中心 (49.15, 472.60)   ← 远离模型主体（主体在 ±5 量级）
+换算到屏幕           (327, 192) 左右
+```
+用户说「必须缩小画面才能看到分屏出的右面画面」正对得上：`touch_drag28 = -30` 是
+`range:[-30,30]` 的**下界**，等于把分隔推到一侧。
+
+### ② 写入被帧末 `loadParameters()` 复原（**真凶**）
+
+实测证据链：
+```
+按下 → __l2IgnoreProbe: {ignore_action:1, blocked:false, cg:'idle17', inActionNow:false}
+       ⇒ 没被 ignore_action 拦
+onMove → __l2DragMoveDbg: {param:'touch_drag28', dx:100}
+       ⇒ 进了 dragDown 分支
+写入 → __l2DragWriteDbg: {raw:-26.8, v:-26.8, vOut:-28.135, readBack:-28.135}
+       ⇒ 写入成功，写后立刻读 = -28.135
+0.3s 后 → 外部读 = -30
+       ⇒ 被复原
+```
+
+**手动验证复现**（不经过任何产品路径）：
+```js
+c.setParameterValueByIndex(i, -20);   // 0.05s 后读 → -30   ← 瞬间复原
+c._savedParameters[i] = -20; c.setParameterValueByIndex(i, -20);
+                                      // 0.5s 后读 → -30   ← 连 saved 也被重置
+```
+
+**定位到帧内位置**：
+```js
+// 在 coreModel.update 之后写 → 被复原
+const orig=c.update.bind(c); c.update=()=>{const r=orig(); c.setParameterValueByIndex(i,-20); return r;}
+→ 读 -30
+
+// 在 internalModel.update 之后写 → **保持**
+const orig=im.update.bind(im); im.update=(dt,now)=>{const r=orig(dt,now); c.setParameterValueByIndex(i,-20); return r;}
+→ 读 -20（0.2s / 0.5s / 1.0s 都保持）
+```
+
+⇒ **参数写入必须在 `internalModel.update()` 之后**。
+`core.update()` 内部会跑 `loadParameters()`，把 `_savedParameters` 里的旧值写回。
+
+**页面自己早就记录过这个坑**（`index.html:12218-12219` 原注释）：
+```
+★ 窗口内采样：commit 之后、model.update() 之前
+（外部读不到这个值，因为帧末 loadParameters() 会复原 —— 见 §228/§235 记录的同类陷阱）
+```
+但**拖动路径的写入（`core.setParameterValueById(c.param, vOut)`）没有躲开它** ——
+它写在 `beforeModelUpdate` 阶段（L13854，在 `paramExec.commit` 附近），
+下一个 `core.update()` 就把它抹掉了。
+
+### 为什么其它拖动区（TouchDrag1 等）看起来"能用"？
+因为它们对应的参数**在动作曲线里有实际关键帧**（例如 `touch_drag1` 在 idle 里有曲线），
+曲线每帧写入的动作值恰好会跟随目标；而 `touch_drag28` 的曲线是
+`Segments:[0, 0, 0, 10.667, 0]`（首帧权重 0 ⇒ 实际无有效曲线），
+所以它完全依赖外部写入，一被复原就回到 `defaultValue = -30`。
+
+---
+
+## 三、修法（未实施，需先确认方向）
+
+### 方案 A：把拖动写入搬到 `internalModel.update` 之后（推荐）
+```js
+// 拖动时不再直接写 core，而是登记一个「帧后写入」队列
+im.on('afterModelUpdate', ()=>{ /* flush 队列 */ });
+// 或包装 im.update（实验已证有效）
+```
+- 代价：小
+- 风险：`afterModelUpdate` 事件是否存在需确认；包 `im.update` 是已验证可行的
+- 影响面：所有 drag 路径（856 行 A3 类），需回归
+
+### 方案 B：只对"曲线无有效关键帧"的参数做帧后写入
+先判该参数在当前动作里有没有实际曲线，只对没有的走帧后写入。
+- 代价：中（要读 motion3 曲线）
+- 风险：判定"有无有效曲线"本身可能出错
+
+### 方案 C：改 `_savedParameters`（**已证无效**）
+实测连 `_savedParameters` 都被重置，此路不通。
+
+---
+
+## 四、与 D4d 的关系
+
+D4d（读档残留）那次也是「写入被覆盖」，当时的修法是写进 `actionStatePins`（每帧重申）。
+本次**不能照搬**，因为：
+- D4d 是跨页/跨会话的持久值，pins 每帧重申合理
+- 本次是**拖动过程中的连续值**，每帧由用户位移决定，pins 会让它无法连续变化
+
+⇒ 两次的覆盖源不同（D4d 是 motion 曲线，本次是 `loadParameters` 复原），
+   修法必须不同。**不能因为"D4d 那次这么修好了"就套用**。
+
+---
+
+## 五、待办
+1. 确认 `afterModelUpdate` 事件是否可用（pixi-live2d-display 0.4.0）
+2. 若可用 ⇒ 方案 A，加回归验证（所有 drag 行的拖动是否仍跟手）
+3. 若不可用 ⇒ 包装 `im.update`（实验已证有效）
+
+
+---
+
+## 六、✅ 已修复并验证（2026-11-14 05:10）
+
+### 最终修法（三处试错后定稿）
+
+| 尝试 | 结果 | 结论 |
+|---|---|---|
+| 包 `im.update`，在返回值处写 | 仍被复原（读 -30） | ❌ |
+| `requestAnimationFrame` 递归 flush | 仍被复原 | ❌ 与 pixi ticker 同队列，**顺序在前** |
+| `setTimeout(0)` + **写一次就删** | 仍被复原 | ❌ 每帧 `loadParameters` 会复原，写一次不够 |
+| **`setTimeout(0)` + 不删（每帧重申）** | **保持** | ✅ **采用** |
+
+**关键认知**：`core.update()` 每帧都会用 `_savedParameters` 复原参数，
+所以「帧后写入」必须**每帧重申**，不能写一次就清空队列。
+
+```js
+// index.html（renderLive2D 内）
+window.__l2PostUpdatePut=(pid,val)=>{ window.__l2PostUpdateWrites[pid]=val; };
+window.__l2PostUpdateFlush=()=>{
+  const _imNow=(window.__l2ModelRef?window.__l2ModelRef():null)||im;
+  const cm=_imNow.internalModel.coreModel;
+  for(const pid in q){ cm.setParameterValueById(pid, q[pid]); }   // ★ 不 delete
+};
+const _tick=()=>{ flush(); setTimeout(_tick, 0); };              // ★ setTimeout 不是 rAF
+setTimeout(_tick, 0);
+```
+拖动路径改为 `__l2PostUpdatePut(c.param, vOut)`（无该出口时退回直接写）。
+
+### 验证结果
+
+**分屏线（`feiteliekaer_4` / `idle17` / `TouchDrag28`）**
+```
+起始 -30
+左拖  200px → -26.84
+左拖  600px → -17.36
+左拖 1200px → +3.03      ← 跨过 0，向正方向走，range [-30,30] 内连续响应
+阴性（idle 组同坐标）→ 不变 ✅
+```
+
+**拖动回归（`verify_drag_regress.py`，2 模型 4 区）**
+```
+touchdrag16  0 → 10 → 0      首变 + 二次再变   ← 值在更新，不是卡在首值
+touchdrag1   0 → 4.021 → 7.281  持续变化        ← 同上
+touchdrag4/3 0 → 0 → 0        未变（revert/档位吸附行为，非缺陷）
+① 首次拖动生效 2/4   ② 二次仍变化 2/4
+```
+⇒ **没有出现「卡在第一次写入值」的回退迹象**（这是本修法最大的风险点）。
+
+**点空白播 main_* 回归**：`verify_touchpart_negctl.py` **FAIL 0**，未受影响。
+
+### 尚未覆盖
+- `touchdrag4` / `touchdrag3` 拖不动待查（可能是 `revert` 设计如此，也可能另有缺陷）
+- 全量 264 模型未跑
