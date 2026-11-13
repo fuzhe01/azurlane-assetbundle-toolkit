@@ -789,9 +789,30 @@ def browser_d5(pg, model, actions, neg_actions):
         pg.ev(JS_PLAY % 'idle')
         time.sleep(0.8)
 
-    # ── ③ D5d 仍标已废（真源与页面都没有"字幕显示时长"这个量）──
+    # ── ③ D5d 已废（2026-11-14 更正理由：不是"真源没有"，是"产品主动不实现"）──
+    #
+    # ⚠️ 旧注释写「真源与页面都没有『字幕显示时长』这个量」—— **这句话是错的**。
+    #    真源确实有完整链条（2026-11-14 核实，在 newmain/view/painting/ 下，
+    #    不在 ship/live2d*.lua 里，当初只读了后者就下了结论）：
+    #    ```lua
+    #    maincvloader.lua:44       uv1(slot0:GetLength() * 0.001)   -- 语音秒数回传上层
+    #    mainbasepainting.lua:372  slot4 = slot1 > 0 and slot1 or 3 -- 时长兜底 3s
+    #    mainbasepainting.lua:386  AddCharTimer(cb, slot3 * 3 + slot4)  -- 0.9s + 时长 后收字幕
+    #    ```
+    #    ⇒ 真源有「语音时长 → 字幕展示时长」的量化约定。
+    #
+    #    页面 `index.html:1554-1555` **主动选择**「字幕不自动消失」，
+    #    理由是「挂定时器的话用户在长语音播完前它就没了」（产品体验权衡，不是缺陷）。
+    #
+    # ⇒ 本判据废弃的性质是「产品需求未提出」，**不是**「真源无依据」。
+    #   用户 2026-11-14 明确："字幕不自动消失的影响不大，虽然游戏中肯定有相关判据，先不管"
+    #   ⇒ 保持弃用；若将来要对齐真源，改法是给字幕挂
+    #     `0.9 + audio.duration` 的隐藏定时器。
     rec('D5d 音字同步', 'M', None,
-        '[已废 DEPRECATED] 页面字幕不自动消失（index.html:1550-1551）⇒ "显示时长"不存在')
+        '[已弃用·用户裁定] 真源有「0.9+语音时长后收字幕」的约定'
+        '（maincvloader.lua:44 → mainbasepainting.lua:372/386）；'
+        '页面主动选择「字幕不自动消失」（index.html:1554-1555，产品权衡）。'
+        '用户 2026-11-14 裁定"影响不大，先不管" ⇒ 不作判据')
 
 
 def main():
