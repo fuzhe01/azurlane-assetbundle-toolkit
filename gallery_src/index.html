@@ -8292,6 +8292,9 @@ async function renderLive2D(s, sk){
        ⇒ 每点一次，索引 +1 走到下一个值；越界回到 0（往返表本身就是设计好的循环）。
        这解释了大量「点了没反应」的区：它们既不播动作、参数也没被推。 */
     const clickChainIndex=Object.create(null);   /* 每条区的当前步进索引，按 draw 名隔离 */
+    /* ★ 2026-11-13（G3）：type=3 的 action_list 环推进索引（按 draw 名）。
+       真源 `live2ddrag.lua:461-467`：播完一格后 index+1，到头回 1。 */
+    const actionListIdx=Object.create(null);
     /* 参数平滑写入（真源 `smooth`，2026-11-02 接入）。
        `ship_l2d.json` 每行都有 `smooth`（2496/2502 条非空），语义 = **参数从旧值过渡到
        新值的时长(ms)**。实测分布：100 占 2221 条（默认）、150/200/250/300/400/500 各有若干，
@@ -9003,14 +9006,59 @@ async function renderLive2D(s, sk){
           }
         }
       }catch(e){ say('参数敏感判定异常: '+String(e).slice(0,60)); return false; }
-      // 3 = 按下播时间轴：按 action_list 的 time 依次播
+      /* ★ 2026-11-13（G3）：**type=3 从「一次播整条时间轴」改成真源的「桶式环推进」**。
+         ## 真源（live2ddrag.lua）
+         ```lua
+         -- :1045-1065  DRAG_DOWN_ACTION
+         if slot3 <= Time.time - slot0.mouseInputDownTime and not l2dIsPlaying then
+             → onEventNotice(ON_ACTION_DOWN)        -- 播 action_list[actionListIndex]
+             mouseInputDownTime = Time.time          -- 重置计时
+         -- :445-467  triggerAction 对 action_list 的推进
+         slot5 = fillterAction(action_list[actionListIndex].action)
+         if slot5 and #slot5 > 0 then triggerAction() end
+         if actionListIndex == #action_list then actionListIndex = 1   -- 环
+         else actionListIndex = actionListIndex + 1 end
+         ```
+         ## 页面旧实现（本轮改掉）
+         ```
+         一次点击用 setTimeout 把整条 time 轴播完。
+         问题：① 真源是「每次按压播一格」，不是「一次播全部」；
+              ② 真源的索引**跨点击保留**，连按 N 次应依次播 1,2,3… 格并循环；
+              ③ 旧实现完全没用 action_list[i].time 当「按住够多久」的门槛。
+         ```
+         ## 本实现
+         ```
+         · `actionListIdx[draw]` 记录当前格（与 type=6 的 clickChainIndex 同构）
+         · 满足条件只播**一格**，播完 +1，到头回 1
+         · `time` 作为按住门槛复用 `_heldMsForFire`（与 type=1 同一判据源）
+         · 不用 setTimeout —— 那正是要修掉的错误行为
+         ``` */
       if(t===3 && Array.isArray(am.action_list) && am.action_list.length){
-        const list=am.action_list;        list.forEach((a,i)=>{
-          const ms=(typeof a.time==='number'?a.time:i+1)*1000;
-          setTimeout(()=>{ if(a.action && play(a.action)) sel.value=a.action; }, ms);
-        });
-        say(list.map(a=>a.action).join(' → ')+'（时间轴）');
-        return true;
+        const list=am.action_list;
+        const _k3=String(name||am.param||'?').toLowerCase();
+        let _i3=(actionListIdx[_k3]|0);
+        if(!(_i3>=0 && _i3<list.length)) _i3=0;
+        const _cur3=list[_i3]||{};
+        const _act3=_cur3.action;
+        if(!_act3){
+          say((am.action||'')+'（type=3：第 '+(_i3+1)+'/'+list.length+' 格无 action，跳过）');
+          return false;
+        }
+        const _need3=(typeof _cur3.time==='number')?_cur3.time*1000:0;
+        const _held3=Number(_heldMsForFire)||0;
+        if(_held3<_need3){
+          say((am.action||_act3)+'（type=3 按住 '+(_held3|0)+'ms < 需要 '
+              +Math.round(_need3)+'ms，不播）');
+          return false;
+        }
+        if(play(_act3)){
+          sel.value=_act3;
+          actionListIdx[_k3]=(_i3===list.length-1)?0:(_i3+1);
+          say(_act3+'（type=3 第 '+(_i3+1)+'/'+list.length
+              +' 格，按住 '+(_held3|0)+'ms）');
+          return true;
+        }
+        return false;
       }
       /* 6 = DRAG_CLICK_MANY：多次点击推进参数（真源 relation.map，见上方注释） */
       if(t===6){ if(fireClickMany(am,name)) return true; }
@@ -9109,13 +9157,18 @@ async function renderLive2D(s, sk){
           上一版拿 `__l2ActionFor` 验 type=13，到位/远离都返回同一结果，
           因为没有覆盖到真正的判定分支。这与 §237「探针绕过产品入口 = 假阴性」同族。
        ⚠️ 这个出口仍走完整门控链（冷却/ignore/react/gate），结果反映真实行为。 */
-    try{ window.__l2FireTrigger=(name)=>{
+    try{ window.__l2FireTrigger=(name, heldMs)=>{
       try{
         const am=window.__l2ActionFor?window.__l2ActionFor(name):null;
         if(!am) return JSON.stringify({noAm:true});
         /* ★ 诊断：暴露 fireTrigger 看到的 t 与 am 关键字段（2026-11-04）*/
-        window.__l2FireDbg={name, t:am.type, amType:am.type,
+        window.__l2FireDbg={name, heldMs:Number(_heldMsForFire)||0, t:am.type, amType:am.type,
                             act:am.action, num:am.num, prm:am.parameter};
+        /* ★ 2026-11-13（G3）：**可选按住时长**（不传 = 沿用当前 _heldMsForFire，与既有调用点等价）。
+           为什么需要：type=3 的 action_list[i].time 是 1/3 秒这种大值，
+           _heldMsForFire 恒 0 ⇒ 一次都播不出来 ⇒ 回归无法验「环推进」。
+           只影响 type=1 / type=3 的按住门槛，不改其它分支。 */
+        if(typeof heldMs==='number' && isFinite(heldMs)){ _heldMsForFire=heldMs; }
         const ok=fireTrigger(am, name, false);
         window.__l2FireDbg.ok=ok;
         window.__l2FireDbg.pill=(document.getElementById('l2Hit')||{}).textContent||'';
@@ -9261,6 +9314,32 @@ async function renderLive2D(s, sk){
        ⇒ 真源明确禁止保存的 **5 行**（`10213433/34/35/13447/13448`，全 `ship_skin_id=102134`）
          会被错误落盘。修它同样要导出器补字段。
        **本页当前用「同样的判据写法」保持与真源同构** —— 等导出器补上字段即自动正确。 */
+    /* ★ 2026-11-13（G3）：**只读诊断出口**（给回归读载荷，不改行为）。
+       `__l2ActionListState('TouchDrag17')` ⇒ {idx, n, acts, next}
+       · idx  : 当前格（0-based，内部 actionListIdx 用的也是 0-based）
+       · n    : action_list 长度
+       · acts : 全部格的动作名
+       · next : 下一次会播第几格
+       ⚠️ 只读 —— 不推进索引、不播动作。 */
+    try{ window.__l2ActionListState=(drawName)=>{
+      try{
+        const idx0=ACTION_MAP&&ACTION_MAP[sk.key];
+        if(!idx0) return {err:'NO_MAP'};
+        const hit=idx0[String(drawName||'').toLowerCase()];
+        if(!hit) return {err:'NO_ROW'};
+        const vs=Array.isArray(hit)?hit:[hit];
+        const r=vs.find(x=>x && x.type===3 && Array.isArray(x.action_list));
+        if(!r) return {err:'NOT_TYPE3'};
+        const k=String(drawName||'').toLowerCase();
+        const n=r.action_list.length;
+        let i=(actionListIdx[k]|0); if(!(i>=0&&i<n)) i=0;
+        return {idx:i, n:n, next:(i===n-1)?0:(i+1),
+                acts:r.action_list.map(a=>(a&&a.action)||null),
+                times:r.action_list.map(a=>(a&&typeof a.time==='number')?a.time:null)};
+      }catch(e){ return {err:'EXC '+String(e).slice(0,80)}; }
+    }; }catch(e){}
+
+
     const _saveDragTargets=(cfg)=>{
       try{
         if(!cfg || !cfg.param) return false;

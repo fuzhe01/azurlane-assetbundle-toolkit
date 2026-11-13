@@ -118,6 +118,20 @@ STEPS = [
         #      （CDP 鼠标事件与 DOM PointerEvent 都试过），那是探针层的坐标缺陷，
         #      与 type=1 语义无关，单独记录。
         ('20 type=1 按住累积 time', ['verify_type1_hold_time.py'], False),
+        # 🔴 2026-11-13（G3）新增两步：**type=3 的 action_list 环推进**
+        #   排查用户报的"判定区无效"时，逐个核对全库 16 种 type 发现：
+        #   type=3（14 行 / 10 模型）页面实现成「一次点击用 setTimeout 把整条 time 轴播完」，
+        #   而真源是「每次按压播一格，索引跨点击保留、到头回 1」(live2ddrag.lua:1045-1065 + :445-467)。
+        #   这类偏差不报错、不崩，只是"点了不对" ⇒ 必须靠判据守着。
+        #   ⚠️ 动态判据的一个已知前置：样本 `ignore_action=1`，播放中会被真源同款门控
+        #      (:235-238) 正确拦住 ⇒ 触发前必须先切 idle，否则假红。
+        #   ⚠️ 播放记录读 pill（产品 say() 输出）+ reservedGroup，不读 currentGroup
+        #      —— 后者是异步滞后量，被下一次 play 覆盖会假红。
+        ('21 type=3 action_list 环推进', ['verify_type3_action_list_ring.py'], False),
+        # 静态审计（不启动浏览器）：防止旧实现被复制回来。
+        # 阴性对照已验：旧版该分支 setTimeout=1 / actionListIdx=0 / _heldMsForFire=0
+        # ⇒ S1/S2/S3 三条全红，说明判据有区分力（不是恒绿）。
+        ('22 type=3 不得批量播放（静态）', ['verify_type3_no_batch_play.py'], False),
 ]
 
 

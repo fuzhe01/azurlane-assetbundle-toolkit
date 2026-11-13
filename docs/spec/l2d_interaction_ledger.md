@@ -200,7 +200,7 @@
 |---|---|---|
 | 1 | `state_sets`(键=区名) | 265 |
 | 2 | `at.time` | 189 |
-| 3 | `action_list` 逐格推进 | 38 |
+| 3 | `action_list`(type=3 的 14 行) | ~~38~~ → **14** | ✅ **已修**（type=6 的 24 行走 relation.map，本就正确） |
 | 4 | `at.index` / `at.reset_index_action` / `at.reset` | 18 |
 | 5 | `at.click_cd` / `target_focus` / `win` / `const_fit` / `remove_com_list` / `delta` | 9 |
 | 6 | `relation.xy`（type=4） | 8 |
@@ -331,4 +331,75 @@ T4 反向：参数推到 far=0（值域 0..10，num=10）+ 按住 400ms ⇒ ok=f
 `localHit` 内部用 `wrap.getBoundingClientRect()`（=l2wrap），
 而探针若用 mView 的 rect 换算 y 就会被拉伸 5.6% ⇒ 这是偏移的一个已知来源。
 （但改用 l2wrap rect 后仍未点中，说明还有其它环节，未查完。）
+```
+
+
+---
+
+## 九、G3 完成记录（2026-11-13）—— `type=3` 的 `action_list` 环推进
+
+### 缺口界定（精确到行为差异）
+```
+type=6（24 行）：action_list 里 21/24 全空，且 24/24 都带 relation.map
+⇒ 走 fireClickMany（relation.map 环式取值）是**正确的**，不是缺口
+
+type=3（14 行 / 10 模型）：action_list 里 14/14 有非空 action，0 带 relation.map
+⇒ 页面实现成「一次点击用 setTimeout 把整条 time 轴播完」
+   真源是「每次按压播一格，索引跨点击保留、到头回 1」
+⇒ **语义完全不同，是真缺口**
+```
+
+### 真源（live2ddrag.lua）
+```lua
+-- :1045-1065  DRAG_DOWN_ACTION
+if slot3 <= Time.time - slot0.mouseInputDownTime and not l2dIsPlaying then
+    → onEventNotice(ON_ACTION_DOWN)        -- 播 action_list[actionListIndex]
+    mouseInputDownTime = Time.time          -- 重置计时
+-- :445-467  triggerAction 对 action_list 的推进
+slot5 = fillterAction(action_list[actionListIndex].action)
+if slot5 and #slot5 > 0 then triggerAction() end
+if actionListIndex == #action_list then actionListIndex = 1   -- 环
+else actionListIndex = actionListIndex + 1 end
+```
+
+### 实现
+```
+· 新增 actionListIdx[draw]（0-based 环索引，与 type=6 的 clickChainIndex 同构）
+· t===3 分支重写：只播**一格**，播完 +1，末格回 0
+· action_list[i].time 作为按住门槛，复用 `_heldMsForFire`（与 type=1 同一判据源）
+· 彻底删除 setTimeout/forEach 批量播放
+· 只读出口 __l2ActionListState(draw) 返回 {idx,n,next,acts,times} 供回归读载荷
+· __l2FireTrigger 增加可选 heldMs 参数（不传 = 沿用当前值，与既有调用点等价）
+```
+
+### 判据（WF-16 第 21、22 步）
+```
+21 动态：L1 出口可用 / L2 一次一格（播 acts[i0] 且 idx 前进）/ L3 环推进（n 次后回起点）
+        / L3b 播出序列 == acts 循环 / L4 按住门槛由第 20 步覆盖（显式委派，不重复计数）
+        实测 6/6 通过，exit=0
+        证据：idx 0→1→0→1；pill 记录 touch_drag1 / touch_drag2；reserved 同
+22 静态：S1 t===3 分支不得出现 setTimeout / S2 必须用 actionListIdx / S3 必须用 _heldMsForFire
+        实测 4/4 通过
+        阴性对照（用 git show 1bf7908 的旧版）：setTimeout=1 / actionListIdx=0 /
+        _heldMsForFire=0 ⇒ 三条全红 ⇒ **判据有区分力**
+```
+
+### 本轮踩到的 4 个测量陷阱（都是我自己造的，不是产品缺陷）
+```
+① 没传 heldMs ⇒ _heldMsForFire=0 ⇒ 被 time 门槛拦住 ⇒ 一次都播不出来
+② `!!r` 测 __l2FireTrigger 返回值 —— 它返回 **JSON 字符串**（恒真）⇒ 无区分力
+   修：解析内层 JSON 取 `ok`
+③ 样本 `ignore_action=1`，页面打开时 currentGroup='login'（登录动画）
+   ⇒ 被真源同款门控（:235-238）**正确**拦住 ⇒ ok=false 且 say() 一次不调
+   ⇒ 探针误判"type=3 没实现"
+   修：触发前先 __l2play('idle')
+④ 用 `currentGroup` 当播放记录 —— 它是**异步滞后量**，被下一次 play 覆盖会假红
+   修：读 pill（产品 say() 输出）+ reservedGroup
+```
+
+### 顺带修掉的小瑕疵
+```
+pill 曾出现重复前缀「部位 TouchDrag17 → 部位 TouchDrag17 → touch_drag1」
+原因：`fireTrigger` 进来的 name 已有前缀，type=3 的 say 里又拼了一次
+⇒ 去掉重复拼接
 ```
