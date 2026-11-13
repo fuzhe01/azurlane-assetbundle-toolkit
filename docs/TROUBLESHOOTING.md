@@ -19963,3 +19963,73 @@ COSTUME_DRAG（分屏线）     不接线（0 行，表已清空）
 ### 涉及文件
 `scripts/diag/render_l2d_ledger.py`、`docs/spec/l2d_interaction_ledger.md`、
 `scripts/diag/verify_g1_zone_state.py`、`PROJECT_STATUS.md` §2.11。
+
+
+## §575. 极小面互动机制：真源 Lua 全文定位 + 死配置裁决（2026-11-13）
+
+### 问题
+上轮把 `at.reset` / `at.const_fit` / `at.delta` 列为「消费层语义待真源摘录」，
+穷搜了项目内 TROUBLESHOOTING / WORKFLOWS / archive / spec / port_manifest 都没找到逐条摘录。
+
+### 根因：搜错了地方
+真源反编译 Lua **不在项目内**，在 `D:\AzurLaneLuaScripts\CN\view\ship\`
+（`docs/LUA_MECHANISMS_2026-11-04.md` 第 3 行早就写明了来源，但上轮没读这份文档）。
+`live2ddrag.lua` 全文 1546 行，一次性定位到：
+
+```lua
+-- :1097-1104  DRAG_RELATION_IDLE(5)  const_fit
+elseif slot1 == Live2DPainting.DRAG_RELATION_IDLE then
+    if slot0.actionTrigger.const_fit then
+        for slot8 = 1, #slot0.actionTrigger.const_fit do
+            if slot0.l2dIdleIndex == slot0.actionTrigger.const_fit[slot8].idle
+               and not slot0.l2dIsPlaying then
+                slot0:setTargetValue(slot9.target)   -- slot9 是反编译变量错位 = const_fit[slot8]
+            end
+        end
+    end
+-- :1113-1118  DRAG_DOWN_TOUCH(8)  delta
+elseif slot1 == Live2DPainting.DRAG_DOWN_TOUCH then
+    slot0:setAbleWithFlag(slot0._active)
+    if slot0._active then
+        slot0:setTargetValue(slot0:fixParameterTargetValue(
+            slot0.parameterTargetValue + Time.deltaTime / slot0.actionTrigger.delta,
+            slot0.range, slot0.rangeAbs, slot0.dragDirect))
+    end
+```
+⇒ 两者都是 `updateTrigger` **每帧**分支，不是点击时一次性 ⇒ 必须挂 `stateApply` 的
+`paramExec.commit(core)` 之前，走 `paramExec.put(pid, v, P_STATE)`。
+
+### 死配置裁决（at.reset）
+全文 grep `actionTrigger.reset` **零命中**；`reset` 只出现在函数名
+`resetNextTriggerTime` / `reset_index_action`（后者另有 7 行已实现）。
+全 CN 目录 `.reset` 命中均为无关的小游戏/科技树成员方法。
+⇒ `at.reset`（daofeng_5/_hx 共 2 行）是**死配置**，与 type=12 空占位同类，
+判 `no_gap` 而不是待修。**接了也没有任何可见效果。**
+
+### 三个必记的坑
+1. **出口检查顺序**：`__l2G5cDbg` / `__l2FireTrigger` / `__l2ZoneStateFor` 都定义在
+   `renderLive2D` **内部**，页面刚加载（未打开模型）时全是 undefined。
+   验证脚本在 D0「页面就绪」后立刻查出口 ⇒ 假红；必须放到打开模型之后。
+2. **消融不许改产品数据对象**：`__l2Rows()` 返回 `.map()` 副本，改它不影响
+   `KEY2ROWS_CACHE`；而 `KEY2ROWS_CACHE` 是闭包变量，探针拿不到。
+   ⇒ 产品自带 `__l2G5cDisable` 总开关，判据读「关掉后真的不再 put」。
+3. **总开关的出口会被无条件出口覆盖**：disable 分支里另设一个
+   `window.__l2G5cDbg=()=>({...disabled:true})`，会被块外那行无条件赋值盖掉。
+   ⇒ 把 `disabled` 写进 `_g5cDbg` 本身，出口只保留一处。
+
+### 判据（DoD 6.5，13/13 全过）
+`verify_g5c_constfit_delta.py`：C1 idle1→Param90=1 / C2 idle0→0 / C3 总开关消融 /
+C4 非待机动作期间不写 / D1 未按住不写 / D2 按住 val>0 / D2b 两帧单调增 /
+D3 消融 / D4 松手不写；另有 C0b 出口可调用（放打开模型后）。
+
+### 已排除的假设
+- 「`slot9.target` 另有来源」——否：反编译变量错位，同文件 :1100 的
+  `const_fit[slot8].idle` 用法证明 `slot9` 就是循环元素。
+- 「`delta` 行的 param 是 None 所以没法写」——否：导出器 L629 因
+  `param_was_action=true` 把 param 清空，真源 `parameter='touch_drag1'` 就是产物
+  `action` 字段；用与 `_truthStateFor`(:2862) 同源的 `param||action` 回退即可。
+
+### 涉及文件
+`gallery_src/index.html`（stateApply 每帧钩子 + `__l2DragInject` 精确 draw 匹配）、
+`scripts/diag/verify_g5c_constfit_delta.py`、`scripts/diag/render_l2d_ledger.py`、
+`docs/spec/l2d_interaction_ledger.md`、PROJECT_STATUS §2.11。

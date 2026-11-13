@@ -4708,7 +4708,21 @@ WF-16（回归六件套）、§177。
 - 极小面机制（1-2 行）若真源语义无确凿摘录：只验「数据链可达」（`verify_at_minor_keys.py`），
   **不臆造消费实现**，在总账如实标注「消费层语义待真源摘录」。
 
+**追加（2026-11-13 第二轮）：真源不在项目内**
+- 极小面机制的逐条 lua 消费语义，要读 `D:\AzurLaneLuaScripts\CN\view\ship\live2ddrag.lua`
+  （来源写在 `docs/LUA_MECHANISMS_2026-11-04.md` 第 3 行）。上轮穷搜项目内文档无果，
+  是**搜错了地方**，不是「无确凿摘录」。type=5 const_fit 在 :1097-1104、type=8 delta 在 :1113-1118，
+  都是 `updateTrigger` 每帧分支 ⇒ 挂 `stateApply` 的 `paramExec.commit` 之前。
+- `at.reset` 真源全文 `actionTrigger.reset` 零消费点 ⇒ **死配置**，判 `no_gap` 而非待修。
+- **出口检查顺序**：`__l2G5cDbg` 等定义在 `renderLive2D` 内部，页面刚加载时 undefined；
+  验证脚本必须**打开模型之后**才查出口，否则假红。
+- **消融不许改产品数据对象**：`__l2Rows()` 是 `.map()` 副本，`KEY2ROWS_CACHE` 是闭包变量；
+  用产品自带的 `__l2G5cDisable` 总开关，判据读「关掉后真的不再 put」。
+- **总开关出口只留一处**：disable 分支另设 `window.__l2G5cDbg=...` 会被块外无条件赋值覆盖；
+  把 `disabled` 写进 `_g5cDbg` 本身。
+- 验证：`verify_g5c_constfit_delta.py` **13/13**；总账 `待修 0 项 / 16 项已覆盖或无宿主`。
+
 **涉及文件**
-`scripts/diag/{scan_l2d_field_shapes,render_l2d_ledger,verify_g1_zone_state,verify_click_cd_target_focus,verify_at_minor_keys,check_html_js_syntax}.py`、
+`scripts/diag/{scan_l2d_field_shapes,render_l2d_ledger,verify_g1_zone_state,verify_click_cd_target_focus,verify_g5c_constfit_delta,verify_at_minor_keys,check_html_js_syntax}.py`、
 `docs/spec/{l2d_field_shapes.json,l2d_interaction_ledger.md}`、`PROJECT_STATUS.md` §2.11、
 `docs/TROUBLESHOOTING.md` §574。

@@ -283,11 +283,13 @@ def main():
         [], no_gap=True,
     ))
     queue.append(_q(
-        'G4b2', 'at.reset (type=1 轮转复位)', 2, 2,
-        '松手时把该行的 action_list / num 轮转索引复位到 1',
+        'G4b2', 'at.reset (type=1 行上的死配置)', 2, 2,
+        '真源 Lua 全文**零消费点** ⇒ 死配置，不需要实现（与 type=12 空占位同类）',
         '2 行（daofeng_5 / daofeng_5_hx 的 TouchDrag2，num=10）',
-        '源码实测：`at.reset` 真实访问 0 次；（数据链已验可达；消费层语义待真源摘录后接，不臆造）',
-        [r'at\.reset\b'],
+        'D:\\AzurLaneLuaScripts\\CN\\view\\ship\\live2ddrag.lua 全文 grep `actionTrigger.reset` '
+        '仅命中 `reset_index_action` / `resetNextTriggerTime`（函数名），无 `actionTrigger.reset`；'
+        '全 CN 目录 `.reset` 命中均为无关小游戏/科技树的成员方法',
+        [], no_gap=True,
     ))
 
     # ── G5c：四个键逐键实测（原先把 4 键绑成一组，probe 过严 ⇒ 假缺口）──
@@ -307,17 +309,19 @@ def main():
     ))
     queue.append(_q(
         'G5c3', 'at.const_fit', 1, 1,
-        'type=5 的常量贴边表 [{idle,target}]：按当前 idle 号把参数钉到对应 target',
+        'type=5：l2dIdleIndex==cf[i].idle && !l2dIsPlaying ⇒ setTargetValue(cf[i].target)',
         '1 行（ailunsamuna_3, type=5, param=Param90）',
-        '源码实测：`at.const_fit` 真实访问 0 次；（数据链已验可达；const_fit 的 idle→target 消费语义待真源摘录）',
-        [r'at\.const_fit'],
+        '真源 live2ddrag.lua:1097-1104；页面 stateApply 每帧 put(P_STATE)；'
+        'verify_g5c_constfit_delta.py C1/C2/C3/C4 = 4/4（含消融/反向）',
+        [r'_g5cDbg\.cf=\{hit:true', r'const _cf=\(_r\.at&&_r\.at\.const_fit\)'],
     ))
     queue.append(_q(
         'G5c4', 'at.delta', 1, 1,
-        'type=8 按下触摸的参数增量（delta=5）',
-        '1 行（wuzang_3, type=8, action=touch_drag1）',
-        '源码实测：`at.delta` 真实访问 0 次；（数据链已验可达；delta 的推进语义待真源摘录）',
-        [r'at\.delta\b'],
+        'type=8：_active 期间每帧 target += dt/delta，再 fixParameterTargetValue',
+        '1 行（wuzang_3, type=8, param 回退到 action=touch_drag1）',
+        '真源 live2ddrag.lua:1113-1118；页面 stateApply 每帧 put(P_STATE)；'
+        'verify_g5c_constfit_delta.py D1/D2/D2b/D3/D4 = 5/5（含消融/松手）',
+        [r'_g5cDbg\.dl=\{hit:true', r'const _d=\(_r\.at&&_r\.at\.delta\)'],
     ))
 
     # ── G5a：click_cd ──

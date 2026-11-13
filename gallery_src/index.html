@@ -12068,6 +12068,81 @@ async function renderLive2D(s, sk){
         window.__l2CommitCurveSet=(_cgForCurve && typeof _curveSetOf==='function')
           ? _curveSetOf(_cgForCurve) : null;
       }catch(e){ try{ window.__l2CommitCurveSet=null; }catch(_){} }
+      /* ══════════════════════════════════════════════════════════════════
+         ★ 2026-11-13（G5c3 / G5c4）：真源 `updateTrigger` 的两个每帧分支。
+         真源文件：D:\AzurLaneLuaScripts\CN\view\ship\live2ddrag.lua
+         · :1097-1104  DRAG_RELATION_IDLE(5)  `const_fit` 按 idle 号钉 target
+         · :1113-1118  DRAG_DOWN_TOUCH(8)    `_active` 期间每帧 target += dt/delta
+         ⇒ 都是 **每帧** 语义（不是点击时一次性）⇒ 挂在 `paramExec.commit` 之前。
+         ⇒ 都走 `paramExec.put(pid, v, P_STATE)`（真源 `setTargetValue` 的等价物）。
+      ══════════════════════════════════════════════════════════════════ */
+      let _g5cDbg={cf:{hit:false,put:null,why:''}, dl:{hit:false,put:null,why:''}};
+      /* ★ 验收专用总开关（默认 off）：把两个机制整段关掉，用于消融对照。
+         ⚠️ 探针不许自己改产品数据对象（§237）；这是产品自己提供的可控门，
+         判据落在「关掉后真的不再 put」，不是「字段被删了」这种状态标签。 */
+      if(window.__l2G5cDisable){
+        _g5cDbg.disabled=true;
+        _g5cDbg.cf={hit:false,put:null,why:''};
+        _g5cDbg.dl={hit:false,put:null,why:''};
+      } else try{
+        const _rowsG5c=(KEY2ROWS_CACHE[sk.key])||[];
+        const _cgG5c=String((mm.state&&mm.state.currentGroup)||'');
+        const _vnoG5c=_idleVariantNo(_cgG5c);
+        const _inActG5c=!!_cgG5c && !idleSet.has(_cgG5c);   /* not l2dIsPlaying */
+        /* ── ① const_fit（type=5）──
+           真源 :1098-1103：`l2dIdleIndex == cf[i].idle and not l2dIsPlaying`
+           ⇒ setTargetValue(cf[i].target)。注意 `slot9.target` 是反编译变量错位，
+           语义明确是 `const_fit[slot8].target`（对比同文件 :1100 的 l2dIdleIndex 用法）。 */
+        for(const _r of _rowsG5c){
+          if(!_r || _r.type!==5) continue;
+          const _cf=(_r.at&&_r.at.const_fit)||_r.const_fit;
+          if(!Array.isArray(_cf)||!_cf.length) continue;
+          const _pn=_r.param||(_r.param_was_action&&_r.action)||null;
+          if(!_pn||_pn==='empty') continue;
+          if(_inActG5c) continue;                       /* 真源 `not l2dIsPlaying` */
+          let _to=null;
+          for(const _e of _cf){
+            if(_e && Number(_e.idle)===Number(_vnoG5c) && typeof _e.target==='number'){ _to=_e.target; break; }
+          }
+          if(_to===null) continue;
+          try{ paramExec.put(_pn, _to, P_STATE);
+               _g5cDbg.cf={hit:true,put:{pid:_pn,val:_to,idle:_vnoG5c},why:''}; }
+          catch(e){ _g5cDbg.cf.why=String(e).slice(0,80); }
+        }
+        /* ── ② delta（type=8）──
+           真源 :1116-1117：`_active` 期间每帧
+             `parameterTargetValue += Time.deltaTime / actionTrigger.delta`
+           然后 `fixParameterTargetValue(..., range, rangeAbs, dragDirect)`。
+           ⚠️ 页面 `param` 被导出器清空（该行 param_was_action=true，真源 parameter
+           恰等于 action 名 touch_drag1）⇒ 用与 `_truthStateFor`(:2862) 同源的回退。
+           ⚠️ dt 用 performance.now() 帧差；真源 Time.deltaTime 也是帧间隔。 */
+        const _nowG5c=performance.now();
+        for(const _r of _rowsG5c){
+          if(!_r || _r.type!==8) continue;
+          const _d=(_r.at&&_r.at.delta)||_r.delta;
+          if(!(typeof _d==='number' && _d>0)) continue;
+          const _pn=_r.param||(_r.param_was_action&&_r.action)||null;
+          if(!_pn||_pn==='empty') continue;
+          if(!(dragging && dragDown)){ _g5cDbg.dl.why='not-active'; continue; }   /* _active */
+          if(String(dragDown.cfg&&dragDown.cfg.draw||'')!==String(_r.draw||'')) continue;
+          let _cur=0;
+          try{ const _ci=core.getParameterIndex(_pn);
+               if(_ci>=0) _cur=+core.getParameterValueByIndex(_ci); }catch(e){}
+          const _prevT=window.__l2G5cPrevT||_nowG5c;
+          let _dt=(_nowG5c-_prevT)/1000;
+          if(!isFinite(_dt)||_dt<0) _dt=0;
+          if(_dt>0.25) _dt=0.25;                       /* 防切后台后跳变 */
+          const _next=_relFix(_cur+_dt/_d, _r);        /* 真源 fixParameterTargetValue */
+          try{ paramExec.put(_pn, _next, P_STATE);
+               _g5cDbg.dl={hit:true,put:{pid:_pn,val:+_next.toFixed(5),dt:+_dt.toFixed(4),delta:_d},why:''}; }
+          catch(e){ _g5cDbg.dl.why=String(e).slice(0,80); }
+        }
+        window.__l2G5cPrevT=_nowG5c;
+      }catch(e){ _g5cDbg.err=String(e).slice(0,120); }
+      /* 只读出口（DoD 6.5）：无条件定义，读「这一帧真的 put 了什么」而不是状态标签。
+         ⚠️ `disabled` 由总开关分支写进 `_g5cDbg` 本身（不是另设一个出口），
+         否则这行无条件赋值会覆盖掉 disable 分支的出口（实测踩到）。 */
+      try{ window.__l2G5cDbg=()=>JSON.parse(JSON.stringify(_g5cDbg)); }catch(e){}
       paramExec.commit(core);
       /* ★ 窗口内采样：commit 之后、model.update() 之前（外部读不到这个值，
          因为帧末 loadParameters() 会复原 —— 见 §228/§235 记录的同类陷阱）。 */
@@ -12643,7 +12718,14 @@ async function renderLive2D(s, sk){
              （实测 `bisimai_4` 注入 `TouchDrag6` 却拿到 `TouchDrag9`），
              导致 circle 分支永远测不到。 */
           const okKind=(k)=>k==='drag'||k==='circle';
-          const cfg=rows.find(r=>r && okKind(r.kind) && String(r.draw||'').toLowerCase()===w)
+          /* ★ 2026-11-13（G5c4）：**精确 draw 名匹配必须覆盖所有 kind**。
+             `type=8`（DRAG_DOWN_TOUCH）的行是 `kind='action'`（wuzang_3/TouchDrag2），
+             真源 :1113-1118 里它同样走 `_active` 按住拖动。旧版只认 drag/circle
+             ⇒ 注入 TouchDrag2 会 fallback 到 TouchDrag5 ⇒ cfg.draw 不匹配 ⇒ delta 永不生效。
+             按 draw 名精确命中优先，kind 过滤只留给「无 draw 名」的 fallback。 */
+          const _exact=rows.find(r=>r && String(r.draw||'').toLowerCase()===w);
+          const cfg=_exact
+                   || rows.find(r=>r && okKind(r.kind) && String(r.draw||'').toLowerCase()===w)
                    || rows.find(r=>r && okKind(r.kind) && (r.param||r.offset_circle));
           if(!cfg) return false;
           dragDown={cfg, startX:0, startY:0, base:(typeof cfg.start_value==='number')?cfg.start_value:0,

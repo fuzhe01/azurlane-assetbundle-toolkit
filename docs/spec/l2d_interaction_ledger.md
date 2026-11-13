@@ -72,7 +72,7 @@
 
 | 键 | 覆盖 | .访问次数 | 字符串提及 | 备注 |
 |---|---|---|---|---|
-| `action` | FULL | 129 | 12 |  |
+| `action` | FULL | 129 | 13 |  |
 | `num` | FULL | 16 | 4 |  |
 | `time` | FULL | 15 | 0 | 真源 type=1/4 需要「按住持续 time 秒」；页面按一次性判定（:8869 注释自证） |
 | `target` | FULL | 27 | 0 |  |
@@ -92,9 +92,9 @@
 | `click_cd` | FULL | 6 | 0 | 页面从未读取；点击冷却（2 行） |
 | `target_focus` | FULL | 3 | 0 | 页面从未读取（2 行） |
 | `win` | NONE | 0 | 0 | 页面从未读取；下棋结果判定（2 行） |
-| `const_fit` | NONE | 0 | 0 | 页面从未读取（1 行） |
+| `const_fit` | FULL | 1 | 0 | 页面从未读取（1 行） |
 | `remove_com_list` | FULL | 1 | 0 | 页面从未读取（1 行） |
-| `delta` | NONE | 0 | 0 | 页面从未读取（1 行） |
+| `delta` | FULL | 1 | 0 | 页面从未读取（1 行） |
 | `parameter_range` | FULL | 5 | 0 |  |
 
 ## 三、多形态可疑字段（12 个）
@@ -118,9 +118,6 @@
 
 | 状态 | 序 | 机制点 | 影响行数 | 说明 |
 |---|---|---|---|---|
-| ⏳ 待修 | G4b2 | `at.reset (type=1 轮转复位)` | 2 | 松手时把该行的 action_list / num 轮转索引复位到 1 |
-| ⏳ 待修 | G5c3 | `at.const_fit` | 1 | type=5 的常量贴边表 [{idle,target}]：按当前 idle 号把参数钉到对应 target |
-| ⏳ 待修 | G5c4 | `at.delta` | 1 | type=8 按下触摸的参数增量（delta=5） |
 | ✅ 已覆盖 | G2 | `at.time` | 189 | — |
 | ✅ 已覆盖 | G7a | `parts_data` | 111 | — |
 | ✅ 已覆盖 | G1 | `state_sets(键=区名)` | 54 | — |
@@ -129,36 +126,18 @@
 | ✅ 已覆盖 | G7b | `relation.delayed (type=104)` | 9 | — |
 | ✅ 已覆盖 | G3 | `relation.xy (type=4 → 101/102)` | 8 | — |
 | ✅ 已覆盖 | G4a | `at.reset_index_action` | 7 | — |
+| ✅ 已覆盖 | G4b2 | `at.reset (type=1 行上的死配置)` | 2 | — |
 | ✅ 已覆盖 | G5c2 | `at.win (type=16 下棋结果)` | 2 | — |
 | ✅ 已覆盖 | G5a | `at.click_cd` | 2 | — |
 | ✅ 已覆盖 | G5b | `at.target_focus` | 2 | — |
 | ✅ 已覆盖 | G5c1 | `at.remove_com_list` | 1 | — |
+| ✅ 已覆盖 | G5c3 | `at.const_fit` | 1 | — |
+| ✅ 已覆盖 | G5c4 | `at.delta` | 1 | — |
 | ✅ 已覆盖 | G7c | `offset_circle` | 1 | — |
 
 > 状态由源码 probe 实测得出（probe 命中=已覆盖）。`rows` 由数据侧统计，不写字面量。
 
 ### 待修明细
-
-#### G4b2 — `at.reset (type=1 轮转复位)`（2 行）
-
-- 缺口：松手时把该行的 action_list / num 轮转索引复位到 1
-- 影响面：2 行（daofeng_5 / daofeng_5_hx 的 TouchDrag2，num=10）
-- 证据：源码实测：`at.reset` 真实访问 0 次；（数据链已验可达；消费层语义待真源摘录后接，不臆造）
-- probe（**未命中**即为缺口）：`at\.reset\b`=❌
-
-#### G5c3 — `at.const_fit`（1 行）
-
-- 缺口：type=5 的常量贴边表 [{idle,target}]：按当前 idle 号把参数钉到对应 target
-- 影响面：1 行（ailunsamuna_3, type=5, param=Param90）
-- 证据：源码实测：`at.const_fit` 真实访问 0 次；（数据链已验可达；const_fit 的 idle→target 消费语义待真源摘录）
-- probe（**未命中**即为缺口）：`at\.const_fit`=❌
-
-#### G5c4 — `at.delta`（1 行）
-
-- 缺口：type=8 按下触摸的参数增量（delta=5）
-- 影响面：1 行（wuzang_3, type=8, action=touch_drag1）
-- 证据：源码实测：`at.delta` 真实访问 0 次；（数据链已验可达；delta 的推进语义待真源摘录）
-- probe（**未命中**即为缺口）：`at\.delta\b`=❌
 
 ### 已覆盖明细（保留 probe 证据，便于回归时确认没退化）
 
@@ -172,10 +151,13 @@
 | G7b | `relation.delayed (type=104)` | 9 | `rel\.delayed` |
 | G3 | `relation.xy (type=4 → 101/102)` | 8 | `rel\.xy` |
 | G4a | `at.reset_index_action` | 7 | `at\.reset_index_action` |
+| G4b2 | `at.reset (type=1 行上的死配置)` | 2 |  |
 | G5c2 | `at.win (type=16 下棋结果)` | 2 |  |
 | G5a | `at.click_cd` | 2 | `_clickCdUntil` |
 | G5b | `at.target_focus` | 2 | `_applyTargetFocus` |
 | G5c1 | `at.remove_com_list` | 1 | `at\.remove_com_list` |
+| G5c3 | `at.const_fit` | 1 | `_g5cDbg\.cf=\{hit:true` / `const _cf=\(_r\.at&&_r\.at\.const_fit\)` |
+| G5c4 | `at.delta` | 1 | `_g5cDbg\.dl=\{hit:true` / `const _d=\(_r\.at&&_r\.at\.delta\)` |
 | G7c | `offset_circle` | 1 | `offset_circle\.pos|c\.offset_circle` |
 
 ## 五、验收判据（缺一条就等于没修）

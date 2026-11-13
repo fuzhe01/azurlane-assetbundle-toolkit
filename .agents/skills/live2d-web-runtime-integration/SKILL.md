@@ -1,7 +1,7 @@
 ---
 name: live2d-web-runtime-integration
 description: 在网页里集成 Live2D Cubism Web 运行时做模型渲染与动作播放（pixi 6.5.2 + live2dcubismcore 5.1.0 + pixi-live2d-display 0.4.0 组合），覆盖 model3.json 加载、动作触发（startMotion 传参陷阱）、按部位点击触发（HitAreas 命中判定）、模型尺寸与 fit 基准、交互层反模式、内存销毁与无头 CDP 验证判据，**以及"点模型说话 + 台词字幕"层（§9：语音被下一条动作 dispose、首播竞态、按皮肤序号取词、正文与音频同源、字幕要在全屏目标内、开关验收要反向证据、"这一格没声"要先分清是没接上还是上游没下发）**，**以及逐帧探针的仪器体检前置（§25：十三条仪器 bug，含「手动 `im.update` 步进不能代替自然播放」与「冻结后首帧 extract 仍会推进一次，必须先丢弃一帧」、出帧源解耦、采样点挂 `coreModel.update` 入口、保活必须周期重发、坐标只许用页面出口、`stringify` 丢 undefined 键、pins 对比须先让渡）**，**以及「模型少了一个部件」的定性流程（§27：不透明度绑定反查必须带阳性对照、几何镜像配对区分「有件但关着」与「真的缺件」、真实播放态不冻结审计回答观感、像素差分不能当缺件证据、canvas rect 只许问页面、`getParameterId` 不存在、`getParameterIndex` 越界返回 count）**。当需要让 .moc3/.model3 模型在浏览器里"真的动起来"、或反馈"模型不动/乱抖/点不出动作/显示不全/少一只鞋少一条腿/某个部位消失"、或要在国内网络下载 Live2D 运行时库时使用。触发词：Live2D 网页播放、Cubism 运行时、pixi-live2d-display、Live2DModel 动作、模型点不动、idle 不播、HitAreas 点击、播完动作就卡死、判定区全丢、参数残留复位、模型画面是碎片堆、部件乱叠在一起、贴图错绑、Textures 顺序、加载成功但画面错乱、话没说完就被掐、一点声音都没有、台词字幕、点立绘出声、全屏没字幕、有声没字幕、audio 播放器看不见、逐帧探针、出帧源、1Hz 节流、fps 假绿、探针仪器坏了、部位消失、少一只鞋、少一条腿、部件是不是丢了、参数反查、不透明度绑定、镜像配对、参数效果测量、冻眨眼、相对阈值、整模重建。不适用于 Live2D 模型文件的 AssetBundle 逆向还原（那是 unity-assetbundle-painting-restore）与纯截图导出（headless-chrome-cdp-batch-export）。
-version: 1.10.54
+version: 1.10.55
 ---
 
 # Live2D 网页运行时集成
@@ -2898,5 +2898,18 @@ vendor 写 part opacity（doUpdateParameters）在 beforeModelUpdate **之前**�
 页面出口是否透传 `at`），**不臆造消费实现**，在总账如实标注「消费层语义待真源摘录」。
 本项目 `at.reset/const_fit/delta` 共 4 行按此处置。
 
+**追加（2026-11-13 第二轮）：真源在项目外 + 出口顺序**
+- 极小面机制（1-2 行）若「项目内文档查不到语义」，先找**真源反编译 Lua 全文**，
+  它常在外部目录（本项目 `D:\AzurLaneLuaScripts\CN\view\ship\live2ddrag.lua`），
+  来源写在 `docs/LUA_MECHANISMS_2026-11-04.md` 第 3 行。type=5/8 都是
+  `updateTrigger` 每帧分支 ⇒ 挂 `stateApply` 的 `paramExec.commit` 之前，不是点击时一次性。
+- 真源全文 `actionTrigger.reset` 零消费点 ⇒ 该字段是**死配置**，判 `no_gap`，接了也无行为。
+- **出口检查顺序**：`renderLive2D` 内部定义的诊断出口，页面刚加载时 undefined；
+  验证脚本必须在**打开模型之后**再查 `typeof`，否则假红。
+- **消融用产品总开关**：`__l2Rows()` 返回副本、`KEY2ROWS_CACHE` 是闭包变量，
+  探针改不到原数据；让产品自带 `__l2G5cDisable`，判据读「关掉后真的不再 put」。
+  总开关的 `disabled` 要写进 dbg 对象本身，别另设一个出口（会被无条件出口覆盖）。
+
 **涉及**：`scan_l2d_field_shapes.py` / `render_l2d_ledger.py` / `verify_g1_zone_state.py` /
+`verify_g5c_constfit_delta.py` /
 `verify_click_cd_target_focus.py` / `check_html_js_syntax.py`；项目档 WF-65、§574。
