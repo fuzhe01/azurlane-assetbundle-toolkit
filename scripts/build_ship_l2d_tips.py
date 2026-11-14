@@ -1,6 +1,28 @@
 #!/usr/bin/env python3
 """从真源 `ship_l2d_tips.lua` 提取「交互提示」配置 → `Output/gallery_v2/ship_l2d_tips.json`。
 
+# ⚠️⚠️ 2026-11-14 20:50 用户裁定：**链接已撤回，本脚本仅作数据资产保留**。
+#
+# 撤回理由（实测，不是推测）：
+# ```
+# model3.json 的 HitAreas（drawAreas 的数据源）= 103 个
+# 本表 ship_l2d_tips                 =  91 个
+# 交集 = 91 （本表的 91 个**全部**在 HitAreas 里）
+# 只在 HitAreas = 12（TouchHead / TouchBody / TouchSpecial / TouchDrag29,38-44,48 …）
+# 只在本表    =  0
+# ```
+# ⇒ 本表是 `drawAreas` 的**严格子集**。页面里另建一层 `drawTips` 只能提供
+#   「图标分组」（l2dui / l2dui_5…），而图标资源 `ui/l2dui*` 在 UI AssetBundle 里未导出
+#   ⇒ 唯一差异也失效 ⇒ `drawTips` + `#l2TipsBtn` 已删。
+#
+# 保留本脚本的理由：若将来导出了 `ui/l2dui*` 图标资源、要做真正的
+#   「换装道具图标分组」，数据已经提取好，不用重做取证。
+#
+# 另：本表与好感度**无关**——`affection/favor/intimacy/好感/亲密度/mood`
+#   在表里各出现 0 次；也不包含 TouchHead/Body/Special
+#   （那三个是部位，本来就在角色身上看得见，不需要提示图标）。
+ 提取「交互提示」配置 → `Output/gallery_v2/ship_l2d_tips.json`。
+
 ## 真源（2026-11-14 查证，此前完全未实现）
 ```
 sharecfg/ship_l2d_tips.lua

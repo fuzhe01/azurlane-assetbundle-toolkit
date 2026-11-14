@@ -1389,15 +1389,6 @@ function loadL2dShift(){ return _l2dShiftP||(_l2dShiftP=(async()=>{
       const j=await r.json(); return (j&&j.by_model)?j.by_model:{}; }catch(e){ return {}; }
   })().then(j=>{ L2D_SHIFT=j; return j; })); }
 
-/* ═══ ★ 2026-11-14 交互提示表（真源 `sharecfg/ship_l2d_tips.lua`，62 皮肤）═══
-   by_model 结构：{ icon_of: {drawable→icon名}, offset, scale, idle_black, anim_white }
-   默认图标 `pg.gameset.l2d_tips_default_icon = "L2DUI"`。 */
-let _l2dTipsP=null, L2D_TIPS=null;
-try{ Object.defineProperty(window,'L2D_TIPS',{get:()=>L2D_TIPS,configurable:true}); }catch(e){}
-function loadL2dTips(){ return _l2dTipsP||(_l2dTipsP=(async()=>{
-    try{ const r=await fetch('./ship_l2d_tips.json?v='+ASSET_VER,{cache:'no-store'}); if(!r.ok) return {};
-      const j=await r.json(); return (j&&j.by_model)?j.by_model:{}; }catch(e){ return {}; }
-  })().then(j=>{ L2D_TIPS=j; return j; })); }
 /* 取当前模型的 shift（无则 null）。页面统一走这里，不要各自查表。 */
 function shiftOf(key){
   try{
@@ -2373,7 +2364,6 @@ async function renderLive2D(s, sk){
        若此时表还没加载完会拿不到，导致该皮肤的偏移不生效（且无报错）。
        这是一个小文件（78KB），await 它的代价可忽略。 */
     try{ await loadL2dShift(); }catch(e){}
-    try{ await loadL2dTips(); }catch(e){}
     /* ★★ 2026-11-14 第八轮补（同类缺陷第 4 例）：**换模型必须清空目标值表**
        `window.__l2DragTarget` 是 window 级（跨模型共享），而参数名在模型间重复
        （大量 `touch_dragN` 同名）。不清 ⇒ 上一模型拖动后的目标值会带进新模型
@@ -6252,7 +6242,7 @@ async function renderLive2D(s, sk){
       if(!OPT.eye){ try{ stepReactPos(performance.now()); }catch(e){} }
     }, null, (PIXI.UPDATE_PRIORITY && PIXI.UPDATE_PRIORITY.LOW) || -25);
     const bar=document.getElementById('l2bar');
-    bar.innerHTML=`<label>动作</label><select id="l2Motion"></select><button id="l2Replay">重播</button><button id="l2SeqAll" title="从当前组开始逐个播完全部动作，每组约 6 秒（305 组约半小时一轮）；再点一次或手动选动作即停">▶ 全部</button><button id="l2Fit">复位</button><button id="l2Full">全屏</button><button id="l2AreasBtn" class="tg">判定区</button><button id="l2TipsBtn" class="tg" title="交互提示：在可交互部位显示提示框（真源 ship_l2d_tips，默认关闭）">提示</button><button id="l2PanelBtn" class="tg">参数·部件</button><span class="progwrap" title="动作播放进度：拖动可定位，⏸ 暂停/继续"><input type="range" id="l2Prog" min="0" max="1000" value="0"><button id="l2Pause" title="暂停 / 继续">⏸</button></span><span class="pill" id="l2Hit">点击角色部位可触发对应动作</span><span class="pill">${groups.length} 组动作</span><span class="pill" id="l2Voice">语音加载中…</span><span class="pill" id="l2Curr">—</span><span class="pill" id="l2Look" title="三层鼠标跟随的实时值：头/身/眼。鼠标在画布内移动时这三个数字会变；全为 0 表示未触发（鼠标不在画布内或开关关闭）">跟随 —</span><span class="hint">点头部/身体等部位=对应反应（同游戏） · 拖拽=拖动互动 · <b>Ctrl+拖拽</b>平移 · <b>Ctrl+滚轮</b>缩放 · 双击复位</span>`;
+    bar.innerHTML=`<label>动作</label><select id="l2Motion"></select><button id="l2Replay">重播</button><button id="l2SeqAll" title="从当前组开始逐个播完全部动作，每组约 6 秒（305 组约半小时一轮）；再点一次或手动选动作即停">▶ 全部</button><button id="l2Fit">复位</button><button id="l2Full">全屏</button><button id="l2AreasBtn" class="tg">判定区</button><button id="l2PanelBtn" class="tg">参数·部件</button><span class="progwrap" title="动作播放进度：拖动可定位，⏸ 暂停/继续"><input type="range" id="l2Prog" min="0" max="1000" value="0"><button id="l2Pause" title="暂停 / 继续">⏸</button></span><span class="pill" id="l2Hit">点击角色部位可触发对应动作</span><span class="pill">${groups.length} 组动作</span><span class="pill" id="l2Voice">语音加载中…</span><span class="pill" id="l2Curr">—</span><span class="pill" id="l2Look" title="三层鼠标跟随的实时值：头/身/眼。鼠标在画布内移动时这三个数字会变；全为 0 表示未触发（鼠标不在画布内或开关关闭）">跟随 —</span><span class="hint">点头部/身体等部位=对应反应（同游戏） · 拖拽=拖动互动 · <b>Ctrl+拖拽</b>平移 · <b>Ctrl+滚轮</b>缩放 · 双击复位</span>`;
     const sel=document.getElementById('l2Motion');
     /* 进度条控件刚由上面 innerHTML 建出 ⇒ 此刻才能绑定（见 initProgressBar 的注释） */
     try{ initProgressBar(); }catch(e){}
@@ -7924,7 +7914,7 @@ async function renderLive2D(s, sk){
       return {n:n, cx:xa+bi*step, cy:ya+bj*step, box:[x0,y0,x1,y1], edge:bd};
     };
     /* 数据是异步来的（本地小文件）：提前点一次把表拉进缓存，避免用户第一次点击时还没到 */
-    loadCostumeMap(); loadParamDrawables(); loadL2dShift(); loadL2dTips();
+    loadCostumeMap(); loadParamDrawables(); loadL2dShift();
     /* 运行时元数据（三层跟随 / 拖拽手感 / 官方中文名）——同样提前拉，缺失时各处自回落 */
     loadL2dMeta();
     /* 🔴 2026-11-07（S430）**两个大曲线表改为「打开模型时才加载」**
@@ -8053,108 +8043,12 @@ async function renderLive2D(s, sk){
         if(!inView(r)){ tx.visible=false; return; }
         tx.text=ha.name; tx.style.fill=col;
         _placeLabel(tx,r); }); };
-    /* ══════════════════════════════════════════════════════════════════
-       ★ 2026-11-14 交互提示层（真源 `ship_l2d_tips` + `L2dBoundsUI`，此前完全未实现）
-       ## 真源行为
-       ```
-       Live2dConst.l2d_bound_open=false              -- 默认关，玩家手动开
-       mainl2dboundbtn.lua:FlushL2d                  -- 只有 pg.ship_l2d_tips[id] 存在
-                                                        -- 且当前是 L2D 且 ship_l2d_id 非空 才显示按钮
-       l2dboundsui.lua:step()  -- 30fps
-           for each drag drawable:
-               取 MeshRenderer.bounds → 屏幕矩形 → 画框
-               框内图标按 tips_icon 分组（l2dui / l2dui_2 / l2dui_3 / l2dui_5 / l2dui_6）
-               位置 = tips_offset，缩放 = tips_scale
-               显示条件：isPlaying 时只显示 anim_white_list；
-                        待机时隐藏 idle_black_list；屏幕外隐藏
-       ```
-       ## 本实现
-       复用 `drawAreas` 的坐标系（`toStage` / `inView`），数据换成 tips 表：
-       **框 = 该 drawable 的实时包围盒**，颜色按 icon 分组区分。
-       图标资源（`ui/l2dui*`）在 UI AssetBundle 里，暂不导出 ⇒ 用颜色+描边代替，
-       功能等价（能看见「哪里能点」），视觉与原版不同。
-       ## 为什么它重要
-       实测 `feiteliekaer_4` 的 tips 引用 91 个 drawable，其中
-       `TouchDrag26/27/30-35` **无 action/param 却在这张表里** —— 它们不是「无载体」，
-       是**交互提示锚点**。没有这一层，玩家只能乱点。 */
-    const tipsG=new PIXI.Graphics(); tipsG.visible=false; app.stage.addChild(tipsG);
-    /* 图标分组配色（真源是不同 UI prefab，这里用颜色区分同类语义） */
-    const TIP_COL={ l2dui:0x63b8ff, l2dui_2:0xffb74d, l2dui_3:0x81c784,
-                    l2dui_5:0xe57373, l2dui_6:0xba68c8 };
-    let tipsOn=false, _tipsLastN=0;
-    const tipConf=()=>{ try{ const t=window.L2D_TIPS;
-      return (t&&t[String(sk.key||'')])||null; }catch(e){ return null; } };
-    const drawTips=()=>{
-      tipsG.clear(); _tipsLastN=0;
-      const cf=tipConf(); if(!cf||!cf.icon_of) return 0;
-      const cm=im.coreModel;
-      /* 显示条件（真源 `l2dboundsui.lua:83-91`） */
-      /* ⚠️ **必须用产品自己的 `isPlayingNonIdle`**，不能自算 `!idleSet.has(cg)`：
-         实测 `idleSet` 只含基础组（`idle`），不含 `idle17` 这类变体组
-         ⇒ 自算会把「正在待机」误判成「正在播动作」⇒ 全部走 `anim_white` 过滤 ⇒ 一个框都不画
-         （本轮踩到：绘制框数恒 0，而数据层 6/6 都有合法包围盒）。 */
-      let playing=false, actName='';
-      try{ const st=im.motionManager&&im.motionManager.state;
-           actName=String((st&&st.currentGroup)||'');
-           playing=!!actName && isPlayingNonIdle(actName); }catch(e){}
-      const isBlack=(nm)=>{
-        for(const b of (cf.idle_black||[])){
-          if((b.drawable||[]).indexOf(nm)>=0 && (b.idle||[]).indexOf(Number(idleIdx))>=0) return true;
-        } return false; };
-      const inWhite=(nm)=>{
-        for(const w of (cf.anim_white||[])){
-          if((w.drawable||[]).indexOf(nm)>=0 && (w.white_list||[]).indexOf(actName)>=0) return true;
-        } return false; };
-      for(const nm in cf.icon_of){
-        if(playing){ if(!inWhite(nm)) continue; }
-        else { if(isBlack(nm)) continue; }
-        let ix=-1; try{ ix=cm.getDrawableIndex(nm); }catch(e){}
-        if(ix===undefined||ix<0) continue;
-        let op=1; try{ op=cm.getDrawableOpacity(ix); }catch(e){}
-        if(op<=0.01) continue;
-        let v=null; try{ v=cm.getDrawableVertexPositions(ix); }catch(e){}
-        if(!v||v.length<8) continue;
-        let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;
-        for(let k=0;k+1<v.length;k+=2){
-          if(v[k]<x0)x0=v[k]; if(v[k]>x1)x1=v[k];
-          if(v[k+1]<y0)y0=v[k+1]; if(v[k+1]>y1)y1=v[k+1]; }
-        const p0=toStage(x0,y0), p1=toStage(x1,y1);
-        const sx0=Math.min(p0[0],p1[0]), sx1=Math.max(p0[0],p1[0]);
-        const sy0=Math.min(p0[1],p1[1]), sy1=Math.max(p0[1],p1[1]);
-        if(!inView({x0:sx0,x1:sx1,y0:sy0,y1:sy1})) continue;
-        const col=TIP_COL[cf.icon_of[nm]]||0x63b8ff;
-        tipsG.lineStyle(1.5,col,0.95).beginFill(col,0.08)
-          .drawRect(sx0,sy0,Math.max(3,sx1-sx0),Math.max(3,sy1-sy0)).endFill();
-        _tipsLastN++;
-      }
-      return _tipsLastN;
-    };
-    /* 30fps 更新（真源 Timer 0.0333s）；只在开启时跑 */
-    setInterval(()=>{ if(tipsOn){ try{ drawTips(); }catch(e){} } }, 33);
-    const setTips=(on)=>{ tipsOn=!!on; tipsG.visible=tipsOn;
-      try{ const b=document.getElementById('l2TipsBtn'); if(b) b.classList.toggle('on',tipsOn); }catch(e){}
-      if(tipsOn) drawTips(); else { tipsG.clear(); _tipsLastN=0; }  /* 关闭时计数也要归零，否则判据读到的是上次的值 */
-      return tipsOn; };
-    try{
-      window.__l2TipsToggle=()=>setTips(!tipsOn);
-      window.__l2TipsSet=setTips;
-      window.__l2TipsCount=()=>_tipsLastN;
-      window.__l2TipsConf=()=>{ const c=tipConf(); return c?{n:Object.keys(c.icon_of||{}).length,
-        icons:Array.from(new Set(Object.values(c.icon_of||{})))}:null; };
-    }catch(e){}
     /* 「此刻画得出标签」的清单——与 drawAreas 走同一组判据，探针不许自己复算（§27 同源规则）。
        注意它与 __L2_HITUSE 的分工：USE=可点清单（退化框已被 geomOf 挡掉），
        SHOW=USE 里此刻与视口相交的那批，多边形按 USE 画、标签按 SHOW 画。 */
     window.__L2_HITSHOW=()=>hitAreas.filter(h=>{ const g=geomOf(h);
       return !!g && inView(rectOf(ptsOf(g))); }).map(h=>h.name);
     let areaViz=false;
-    /* ★ 2026-11-14 交互提示开关（真源 `Live2dConst.l2d_bound_open`，默认 false）。
-       真源里按钮本身的显示条件是 `pg.ship_l2d_tips[skinId]` 存在 且 当前是 L2D
-       且 `ship_l2d_id` 非空；本页在切换模型时按 tips 表有没有该模型来 enable/disable。 */
-    try{
-      const _tb=document.getElementById('l2TipsBtn');
-      if(_tb) _tb.onclick=()=>{ try{ window.__l2TipsToggle&&window.__l2TipsToggle(); }catch(e){} };
-    }catch(e){}
     document.getElementById('l2AreasBtn').onclick=()=>{ areaViz=!areaViz;
       document.getElementById('l2AreasBtn').classList.toggle('on',areaViz);
       areaG.visible=areaViz; if(!areaViz) areaTs.forEach(t=>t.visible=false); else drawAreas(); };

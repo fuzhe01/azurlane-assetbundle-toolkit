@@ -755,3 +755,76 @@ FIT_PAD=1.00 ⇒ 屏幕 13..1036 / 94..685                gap={l:13,r:13,t:0,b:0
 保持性 H1/H2/H3 3/0
 点空白         FAIL 0
 ```
+
+
+---
+
+## 十五、「交互提示层」已撤回（2026-11-14 20:50，用户裁定）
+
+### 撤回的决定性数据（一行对比就能看出来）
+```
+model3.json 的 HitAreas（drawAreas 的数据源） = 103 个
+  ['TouchHead', 'TouchBody', 'TouchSpecial', 'TouchDrag1'..'TouchDrag50' ...]
+
+[ship_l2d_tips.lua]（drawTips 的数据源）      =  91 个
+  ['TouchDrag1'..'TouchDrag50' ...]
+
+交集          = 91   ← 本表的 91 个**全部**在 HitAreas 里
+只在 HitAreas = 12   ← TouchHead / TouchBody / TouchSpecial / TouchDrag29,38-44,48 …
+只在本表      =  0
+```
+
+**⇒ `drawTips` 是 `drawAreas` 的严格子集。**
+
+### 为什么它没有独立价值
+```
+drawAreas ← model3.json 的 HitAreas      「点这算不算命中」
+drawTips  ← ship_l2d_tips（运营表）        「命中后显示什么图标」
+
+两者指向**同一批 drawable**。drawTips 唯一能新增的是「图标分组」
+（l2dui 点击类 / l2dui_5 拖拽类 / l2dui_6 …），
+但那必须配合 `ui/l2dui*` 资源 —— 资源在 UI AssetBundle 里未导出，
+我用颜色代替 ⇒ **唯一差异也失效** ⇒ 纯重复。
+```
+
+### 关于「TouchHead/Body/Special 没显示」
+```
+它们在 HitAreas 里（drawAreas 会画）
+它们**不在** ship_l2d_tips 里（drawTips 不画）
+```
+**设计如此**：这三个是角色本体部位，玩家看得见，不需要提示图标；
+tips 只管「换装道具按钮」（那批 `TouchDragN`，静止态停在画布外几万像素处）。
+
+**与好感度无关**：`affection/favor/intimacy/好感/亲密度/mood` 在表里**各出现 0 次**。
+
+### 已删除（-106 行）
+```
+· #l2TipsBtn（HTML 按钮）
+· tipsG / TIP_COL / tipConf / drawTips / setTips / setInterval(33ms)
+· window.__l2TipsToggle / __l2TipsSet / __l2TipsCount / __l2TipsConf
+· loadL2dTips() 加载器 + 预热调用 + renderLive2D 里的 await
+```
+**保留**：
+```
+· scripts/build_ship_l2d_tips.py + ship_l2d_tips.json（数据资产；将来若导出 ui/l2dui* 可复用，脚本头已标注「链接已撤回」）
+· docs/ 本篇（调查记录）
+```
+
+### 删除后验证
+```
+零残留引用（12 个标识符全查，0 命中）
+语法 5/5 内联块通过
+页面：rows=function / tipsBtn=false / areasBtn=true / models=1
+      tipsOut=undefined / areasOut=function / hitUse=**103**（与 model3.json 一致）
+点「判定区」按钮 → 正常
+回归：保持性 3/0 · 点空白 FAIL 0 · 分屏线 2/0
+```
+
+### 教训（写下来）
+```
+「真源里有」≠「画廊需要」。
+本次取证链每一步都对（WIKI → 数据表 → L2dBoundsUI → 62 皮肤），
+但**没先问「它解决什么问题、画廊是否已有等价物」** ⇒ 做了一个重复功能。
+
+而这个对比（91 ⊂ 103）**一行就能算**，如果放在实现之前，本功能不会被写出来。
+⇒ 新增任何「可视化/提示」类功能前，必须先与已有图层做集合对比。
