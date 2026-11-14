@@ -1169,6 +1169,121 @@ l2dScale = 1 的 233/238
 ✓ 下一步可实施 L1 第 3 项（替换 baseK）
 ```
 
+## 十二、L1 第 3 项实施完成（2026-11-15）
+
+### 12.1 实施内容
+
+**从「UI 高度」推出「`mdl.scale`」（推导干净，cuy 被消掉）**
+
+```
+natH = im.height = cuy × ppu                       （模型画布像素高）
+需要 mdl.scale 使命中：cuy × scale = natH × k / _sp
+⇒ k = (cuy × scale) / natH × _sp
+    = (cuy × scale) / (cuy × ppu) × _sp
+    = **scale / ppu × _sp**                        ★ cuy 消掉
+_sp = 视口宽 / 1920（CanvasScaler 参考分辨率）
+```
+
+**代码改动（`gallery_src/index.html`）**
+```js
+function refit(preserve){
+  const sr=subRect();
+  const k0=baseK;
+  if(window.__l2FitLegacy){                    // 消融
+    baseK=Math.min(sr.w/fw, sr.h/fh);
+  }else{
+    const _sc=offsetScaleOf(sk.key);           // live2d_offset[4]，缺省 52
+    const _ppu=(im&&im.pixelsPerUnit)||1;
+    const _sp=sr.ar? (sr.w/CANVAS_W) : 1;
+    baseK=(_sc/_ppu)*_sp;                      // ★ 真源口径
+  }
+  ...
+}
+```
+
+**新增 `offsetScaleOf`（`gallery_src/index.html:1425`）**
+```js
+const DEFAULT_OFFSET_SCALE=52.0;               // live2dpainting.lua:119 兜底
+function offsetScaleOf(key){
+  const v = L2D_SHIFT ? L2D_SHIFT[String(key||'')] : null;
+  if(v && isFinite(v.offsetScale) && v.offsetScale>0) return v.offsetScale;
+  return DEFAULT_OFFSET_SCALE;
+}
+```
+
+**数据补入（`scripts/build_l2d_shift.py`）**
+```
+· by_model 每条加 `offsetScale`（= live2d_offset[4]，缺省 52）
+· **取消「默认值不入表」的优化** —— dx=0 是合法值；
+  「不在表里」才是「无配置」。236 → 2882 条全量入表（327.6 KB）
+· 原因：`ship_skin_template.json` 在 inputs/azdata/ 不部署，页面读不到
+```
+
+### 12.2 逐项审查
+
+**第 3 项：运行时渲染高度 vs 真源期望**
+
+| 模型 | offsetScale | cuy | 渲染高(UI) | 期望 | 偏差 |
+|---|---|---|---|---|---|
+| feiteliekaer_4 | 47.6 | 20 | 952.00 | 952.00 | **+0.00** ✅ |
+| ougen_8 | 59.6 | 16.4643 | 981.27 | 981.27 | **−0.00** ✅ |
+| jinjiang_2 | 1015 | 1 | 1015.00 | 1015.00 | **+0.00** ✅ |
+| guandao_3 | 108.3 | 11.6667 | 1263.50 | 1263.50 | **−0.00** ✅ |
+| benningdun_2 | 26.8 | 27 | 723.60 | 723.60 | **+0.00** ✅ |
+
+**5/5 精确匹配。**
+
+**全量判据（`scripts/diag/verify_l1_conformance.py`）**
+```
+C1-1  渲染高(UI) == cuy × offsetScale × l2dScale
+C1-2  中心 == (skin-145, skin_y-10) + l2dScale×(l2d-skin)
+C1-3  偏差分布（正确 ⇒ 精确 0，不是"方差小"）
+N1    __l2FitLegacy=1 ⇒ 必须**不等于**（证明判据有区分力）
+
+小样本 14/14：通过 14 / 失败 0 / 异常 0
+              偏差 max=0.001 mean=0.000，<0.01 的占 14/14 = 100%
+```
+
+### 12.3 实施中发现的**新缺陷**：9 个模型大小写不一致
+
+```
+painting=Z46_2            → 目录 z46_2
+painting=lafeiII_3        → 目录 lafeiii_3
+painting=beianpudunII_2   → 目录 beianpudunii_2
+painting=yuekechengII_3   → 目录 yuekechengii_3
+painting=liekexingdunII_2 → 目录 liekexingdunii_2
+painting=Aimierbeierding_2→ 目录 aimierbeierding_2
+painting=Dunkeerke_2      → 目录 dunkeerke_2
+（+Z46_3, Z46_4）
+共 9 个
+```
+
+**实测影响**：`ship=Z46_2` → `__l2ModelRef` undefined（打不开）；
+`ship=z46_2` → 正常。
+
+**已处理**：判据自动归一为目录名。**页面侧是否也需要容错，待查**（见 GAPS G-18）。
+
+### 12.4 判据适配（尺寸变化导致）
+
+L1 第 3 项让模型按真源尺寸渲染（`feiteliekaer_4` 从 fit 的 482px 变成 952px UI），
+分屏线的 y 范围随之变化，`verify_split_follow.py` 原来固定扫描 `y=108` 扫不到。
+
+**已改为自适应取行**：全图扫出命中行，取中位行。
+```python
+def find_row(pg):
+    # 每 12px 扫一行，找命中该 drawable 的行，取中位数
+```
+
+修后：`自适应取行 y=376`，判据恢复 **2/0（N/A 2）**，F2 可反复拖 2/2 PASS。
+
+### 12.5 回归
+
+```
+保持性 H1/H2/H3   3 / 0
+点空白            FAIL 0
+分屏线            2 / 0（N/A 2）· F2 可反复拖 2/2
+```
+
 ## 五、待读清单
 
 ```

@@ -1421,6 +1421,27 @@ function shiftOf(key){
   }catch(e){ return null; }
 }
 try{ window.__l2ShiftOf=shiftOf; }catch(e){}
+
+/* ★★ 2026-11-15 L1第3项：`live2d_offset[4]`（模型每 V 单位多少 UI 像素）
+   ## 真源
+   ```
+   live2dpainting.lua:119
+     scale = (用户offset) and (皮胴 live2d_offset[4]) and Vector3(52,52,52)   -- 三级回退
+   ⇒ 模型渲染高(UI) = cuy × scale × l2d_shift[3]
+   ```
+   ## 为何放在 shift.json 而不单独开文件
+   页面只能读 `Output/gallery_v2/`；`ship_skin_template.json` 在 `inputs/azdata/` 不部署。
+   ## 缺失时的回退 = 52（与真源兑底值一致） */
+const DEFAULT_OFFSET_SCALE=52.0;
+function offsetScaleOf(key){
+  try{
+    const t=L2D_SHIFT;
+    const v=t? t[String(key||'')] : null;
+    if(v && isFinite(v.offsetScale) && v.offsetScale>0) return v.offsetScale;
+    return DEFAULT_OFFSET_SCALE;
+  }catch(e){ return DEFAULT_OFFSET_SCALE; }
+}
+try{ window.__l2OffsetScaleOf=offsetScaleOf; }catch(e){}
 let _touchP=null, TOUCHAREAS=null;
 try{ Object.defineProperty(window,'TOUCHAREAS',{get:()=>TOUCHAREAS,configurable:true}); }catch(e){}function loadTouchAreaMap(){ return _touchP||(_touchP=(async()=>{
     try{ const r=await fetch('./touchareas.json?v='+ASSET_VER,{cache:'no-store'}); if(!r.ok) return {};
@@ -2915,9 +2936,47 @@ async function renderLive2D(s, sk){
       /* preserve=true：只按新视口重算基准缩放，保留用户当前的 z 与偏移（偏移随 baseK 同比换算，
          视觉上位置不动）。全屏进出、窗口 resize 走这条 —— 以前 resize 会把缩放和位移一并抹掉。
          preserve=false：回到默认取景（复位按钮 / 双击）。 */
+      /* ★★★ 2026-11-15 L1 第 3 项：**用真源尺寸替代 `baseK = min(sr.w/fw, sr.h/fh)`**
+         ## 真源（见规格书 §十一，U1 已解决）
+         ```
+         模型渲染高度(UI) = cuy × live2d_offset[4] × l2d_shift[3]
+           cuy = im.height / pixelsPerUnit
+           live2d_offset[4] 缺省 **52**（live2dpainting.lua:119 三级 and 回退的兑底）
+         ```
+         ## 从「UI 高度」推「`mdl.scale`」
+         ```
+         natH = im.height = cuy × ppu                 （模型画布像素高）
+         需要的 mdl.scale 寿命 = (cuy × scale) / natH × _sp
+                              = (cuy × scale) / (cuy × ppu) × _sp
+                              = **scale / ppu × _sp**        ← cuy 被消掉
+         _sp = 视口宽 / 1920（CanvasScaler 参考分辨率）
+         ```
+         ## 为何不能用 fw/fh fit
+         ```
+         旧：baseK = min(sr.w/natW, sr.h/natH)   —— 按视口算，浮动
+         新：baseK = scale/ppu × _sp              —— 读数据，固定比例
+         两者数值可能接近（都≈「填满画布」），但机制不同：
+         旧会随视口变，新不会。真源是后者。
+         ## 取值来源（不猜）
+         ```
+         scale：`__l2OffsetScaleOf(sk.key)`（页面内查 live2d_offset[4]，缺省 52）
+         ppu  ：`im.pixelsPerUnit`（模型自带）
+         l2dScale：`l2d_shift[3]`（已在「真源口径」内）
+         ```
+         ## 消融
+         `window.__l2FitLegacy = 1` ⇒ 回到旧的 min(sr.w/fw, sr.h/fh) */
       function refit(preserve){
         const sr=subRect();
-        const k0=baseK; baseK=Math.min(sr.w/fw, sr.h/fh);
+        const k0=baseK;
+        if(window.__l2FitLegacy){
+          baseK=Math.min(sr.w/fw, sr.h/fh);
+        }else{
+          /* 真源口径：mdl.scale = scale/ppu × _sp */
+          const _sc=offsetScaleOf(sk.key);
+          const _ppu=(im&&im.pixelsPerUnit)||1;
+          const _sp=sr.ar? (sr.w/CANVAS_W) : 1;
+          baseK=(_sc/_ppu)*_sp;
+        }
         if(!preserve){ z=1; ox=0; oy=0; }
         else if(k0){ ox=ox/k0*baseK; oy=oy/k0*baseK; }
         apply(); }

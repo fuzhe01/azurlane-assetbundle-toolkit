@@ -149,6 +149,16 @@
 | 验证 | 3/0 全 PASS：H1 松手 4.0464→3s 后 4.0464；H2 切档 1.0→3s 后 1.0（handoff=1）；H3 峰值 5.9331→3s 后回 0.0 |
 | 技能 | `live2d-web-runtime-integration` §33 |
 
+### G-18 9 个模型 `painting` 与目录名大小写不一致 — `待查页面容错`
+| 项 | 内容 |
+|---|---|
+| 现象 | `ship_skin_template.json` 的 `painting` 字段与 `Output/Live2D/<dir>` 大小写不同 |
+| 清单 | `Z46_2/3/4`→`z46_2/3/4` · `lafeiII_3`→`lafeiii_3` · `beianpudunII_2`→`beianpudunii_2` · `yuekechengII_3`→`yuekechengii_3` · `liekexingdunII_2`→`liekexingdunii_2` · `Aimierbeierding_2`→`aimierbeierding_2` · `Dunkeerke_2`→`dunkeerke_2` |
+| 实测影响 | `?ship=Z46_2` → `__l2ModelRef` undefined（模型打不开）；`?ship=z46_2` → 正常 |
+| 判据侧 | 已自动归一为目录名（`verify_l1_conformance.py`）|
+| 页面侧 | **未处理** —— 若索引/列表用 `painting` 生成链接，这 9 个会打不开 |
+| 待办 | 查页面 `ship=` 的来源；若是 painting，需要补大小写回退查找 |
+
 ### G-09 全库批量回归 — `GAP`
 | 项 | 内容 |
 |---|---|

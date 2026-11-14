@@ -193,6 +193,14 @@ def main():
     # ── 建 painting(模型名) → shift 的映射（前端按 `sk.key` 查，不必自己算 skinId）
     #    `ship_skin_template.json` 的 `painting` 就是模型目录名（如 `aerbien_3`），
     #    `id` 就是 `ship_l2d_shift` 的 key。2882 行有 painting。
+    # ★ 2026-11-15 L1第3项：补入 `offsetScale`（= live2d_offset[4]，模型每 V 单位多少 UI 像素）
+    #   ## 为什么放在这里而不是单独一个文件
+    #   页面只能读 `Output/gallery_v2/` 下的文件，而 `ship_skin_template.json`
+    #   在 `inputs/azdata/`（不部署）。合并进已有的 shift.json 最省。
+    #   ## 为什么取消「默认值不入表」
+    #   `dx=0` 是合法值（不是「无配置」）；「不在表里」才是无配置。
+    #   而且 `offsetScale` 必须对每个模型都可查（缺失时页面回退 52）。
+    DEFAULT_OFFSET_SCALE = 52.0          # live2dpainting.lua:119 兑底
     by_model = {}
     try:
         skin = json.load(io.open(SKIN, encoding='utf-8'))
@@ -203,15 +211,22 @@ def main():
             sid = v.get('id') or k
             if not pt or sid is None:
                 continue
-            e = res['ships'].get(str(sid))
-            if not e:
-                continue
-            if (e['dx'], e['dy'], e['scale']) == (0.0, 0.0, 1.0):
-                continue                     # 默认值不入表（省体积）
-            by_model[str(pt)] = {'dx': e['dx'], 'dy': e['dy'], 'scale': e['scale']}
+            lo = v.get('live2d_offset')
+            osc = DEFAULT_OFFSET_SCALE
+            if isinstance(lo, list) and len(lo) >= 4 and lo[3]:
+                osc = float(lo[3])
+            e = res['ships'].get(str(sid)) or {}
+            entry = {
+                'offsetScale': round(osc, 3),
+                'dx': e.get('dx', 0.0),
+                'dy': e.get('dy', -10.0),
+                'scale': e.get('scale', 1.0),
+            }
+            by_model[str(pt)] = entry
     except Exception as ex:
         print('⚠️ 建模型名映射失败: %s' % ex)
     res['by_model'] = by_model
+    print('按模型名索引: %d 个（全量，含 offsetScale）' % len(by_model))
     print('按模型名索引（非默认）: %d 个' % len(by_model))
     for m, v in list(by_model.items())[:6]:
         print('   %-18s dx=%-7s dy=%-7s scale=%s' % (m, v['dx'], v['dy'], v['scale']))

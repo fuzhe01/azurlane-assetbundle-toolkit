@@ -68,6 +68,28 @@ def pv(pg):
         return None
 
 
+def find_row(pg, want=None):
+    """自适应找一个命中该 drawable 的 y行。
+    ⚠️ 2026-11-15 L1第3项后，模型按真源尺寸渲染（变大），
+       分屏线的 y 范围也跟着变；固定 y=108 会扫不到。"""
+    js = ("""(()=>{const w=document.querySelector('#l2wrap');
+      const r=w.getBoundingClientRect();const ys=[];
+      for(let y=r.top+4;y<r.top+r.height;y+=12){
+        let hit=false;
+        for(let x=r.left+3;x<r.left+r.width;x+=8){
+          const L=window.__l2LocalHitAll(x,y)||[];
+          if(L.some(o=>String(o.name).toLowerCase()==='%s')){hit=true;break;}
+        }
+        if(hit) ys.push(Math.round(y-r.top));
+      }
+      return ys.length? String(ys[Math.floor(ys.length/2)]) : '';})()""")
+    v = pg.ev(js % DRAW.lower())
+    try:
+        return int(v)
+    except Exception:
+        return None
+
+
 def line_at(pg, y):
     s = pg.ev(FIND_LINE % (y, DRAW.lower()))
     return json.loads(s) if s and s != 'null' else None
@@ -104,11 +126,15 @@ def main():
         pg.ev("window.__l2play&&window.__l2play('idle17')")
         time.sleep(1.6)
 
-        ln = line_at(pg, 108)
-        if not ln:
-            rec('F1 跟手', None, '当前组看不到分屏线')
+        y = find_row(pg)
+        if y is None:
+            rec('F1 跟手', None, '当前组看不到分屏线（已自适应扫描全图）')
             return 1
-        y = 108
+        ln = line_at(pg, y)
+        if not ln:
+            rec('F1 跟手', None, '找到了 y=%d 但取不到 x 范围' % y)
+            return 1
+        print('  自适应取行 y=%d' % y)
         print('  线初始 x=%d..%d 中心 %d；参数 %s' % (ln['lo'], ln['hi'], ln['cx'], pv(pg)))
 
         # ── F1/F3：第一次拖 200px
