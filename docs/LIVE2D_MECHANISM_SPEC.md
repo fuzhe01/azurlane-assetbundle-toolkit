@@ -1,0 +1,440 @@
+# 碧蓝航线 Live2D 机制规格书
+
+> **用途**：这是「照搬」的依据，不是「参考」。
+> 每条都标真源行号，画廊实现按此**逐条核对**：一致 / 不一致 / 未实现。
+> 不再靠「读一段猜一段」。
+
+**真源根**：`D:\AzurLaneLuaScripts\CN`
+**状态**：进行中（`live2ddrag.lua` 67 个函数**已读 22**）
+
+---
+
+## 一、`live2ddrag.lua` — 交互核心
+
+### 1.1 Ctor（L11-115）— 所有字段的唯一权威
+
+| 字段 | 来源 | 单位/值域 | 备注 |
+|---|---|---|---|
+| `data` / `live2dData` / `commonData` | 构造入参 | — | |
+| `frameRate` | `Application.targetFrameRate or 60` | — | |
+| `id` | `data.id` | — | 行 id（如 `40314328`）|
+| `drawAbleName` | `data.draw_able_name or ""` | — | |
+| `parameterName` | `data.parameter` | — | |
+| `mode` | `data.mode≠0 ? mode : 1` | — | **0 视为 1** |
+| `startValue` | `data.start_value or 0` | — | 回弹/吸附的基准 |
+| `range` | `data.range`（空串视为 `{0,0}`）| — | |
+| `offsetX` | `data.offset_x` | 像素/单位 | **`==0` ⇒ 置 nil** |
+| `offsetY` | `data.offset_y` | 同上 | **`==0` ⇒ 置 nil** |
+| `smooth` | `data.smooth / 1000` | **秒** | |
+| `smoothRevert` | `data.revert_smooth / 1000` | 秒 | |
+| `revert` | `data.revert` | **毫秒原值** | `>0` 才回弹 |
+| `ignoreReact` | `data.ignore_react == 1` | bool | |
+| `gyro` / `gyroX/Y/Z` | `data.gyro*` | bool | 陀螺仪 |
+| `ignoreAction` | `data.ignore_action == 1` | bool | |
+| `dragDirect` | `data.drag_direct` | 1/2/nil | **符号约束**（见 1.9）|
+| `rangeAbs` | `data.range_abs == 1` | bool | 取绝对值 |
+| `partsData` | `data.parts_data` | `{parts:[...], type}` | 档位序列 |
+| `actionTrigger` | `data.action_trigger` | 表 | |
+| `reactX/Y` | `data.react_pos_x/y ≠0` | — | |
+| `actionTriggerActive` | `data.action_trigger_active` | — | |
+| `relationParameter` | `data.relation_parameter` | `{parts, list, xy, map}` | |
+| `limitTime` | `limit_time>0 ? : uv1` | — | |
+| `offsetCircle` | `data.offset_circle or ""` | — | ★ **默认空串不是 nil** |
+| `offsetCirclePos` | `offsetCircle.pos or nil` | — | |
+| `offsetCircleStart` | `offsetCircle.start or nil` | — | |
+| `listenerData/Type/Change/Apply` | `data.listener_data.*` | — | |
+| `reactCondition` | `data.react_condition` | — | |
+| `idleOn` / `idleOff` | `reactCondition.idle_on/off or {}` | — | |
+
+**`revertIdleIndex` 的解析（L69-79）—— 三种形态**
+```lua
+local v = false
+if #data.revert_idle_index > 0 then
+    if type(data.revert_idle_index) == "table" then
+        v = data.revert_idle_index                       -- ① 表
+    elseif tonumber(data.revert_idle_index) and tonumber(...) >= 0 then
+        v = tonumber(...) == 1 and true or false         -- ② true / false
+    end
+end
+revertIdleIndex = v
+```
+
+**`saveParameterFlag`（L81-85）**
+```lua
+saveParameterFlag = true
+if data.save_parameter == -1 then saveParameterFlag = false end
+```
+
+**运行时初始值（L87-109）**
+```
+parameterValue        = startValue
+parameterStartValue   = startValue
+parameterTargetValue  = startValue
+parameterSmooth       = 0
+parameterSmoothTime   = smooth
+offsetDragX           = startValue      ← ★ 与 target 分开的两个字段
+offsetDragY           = startValue
+offsetDragTargetX     = startValue
+offsetDragTargetY     = startValue
+rangeOffset           = range[2] - range[1]
+sensitive             = 4                ← ★ 常量，不是 offset_x
+l2dIdleIndex          = 0
+actionListIndex       = 1
+ableFlag / extendActionFlag / _relationFlag = false
+```
+
+---
+
+### 1.2 startDrag（L235-254）— 按下
+
+```lua
+startDrag():
+    if ignoreAction and l2dIsPlaying then return end     -- ★ 只拦「正在播动作」
+    if not _active then
+        _active = true
+        mouseInputDown = Input.mousePosition              -- ★ 拖动基准
+        mouseInputDownTime = Time.time
+        triggerActionTime = 0
+        if actionTrigger.type ∈ {DRAG_DOWN_ACTION(3)} then
+            actionListIndex = 1                           -- ★ type=3 按下重置游标
+        end
+        parameterSmoothTime = smooth
+    end
+```
+
+### 1.3 stopDrag（L256-280）— 松手
+
+```lua
+stopDrag():
+    if _active then
+        _active = false
+        setParameterRevert()                              -- ① 只有 revert>0 才排回弹
+        if offsetDragX then offsetDragTargetX = fix(offsetDragX, ...) end   -- ② ★ 固化
+        if offsetDragY then offsetDragTargetY = fix(offsetDragY, ...) end
+        checkResetTriggerTime()
+        mouseInputUp = Input.mousePosition
+        mouseInputUpTime = Time.time
+        mouseWorld = nil; circleDragWorld = nil
+        updatePartsParameter()                            -- ③ ★ 吸附到最近档位
+        saveData()                                        -- ④ 最后落盘
+    end
+```
+
+**★ 关键**：② 只在 `offsetDragX` 非 nil 时执行；`offsetX==0` 的行 `offsetX=nil` ⇒ **不进入 ②**。
+
+### 1.4 setParameterRevert（L282-287）
+
+```lua
+if revert > 0 then
+    parameterToStart    = revert / 1000                   -- 秒
+    parameterSmoothTime = smoothRevert
+end
+```
+**`revert <= 0` ⇒ 什么都不做 ⇒ 永不回弹。**
+
+### 1.5 updateDrag（L688-712）— 拖动中算偏移
+
+```lua
+if not offsetX and not offsetY then return end
+if _active then
+    if offsetX ~= 0 then offsetDragX = offsetDragTargetX + (mouse.x - mouseInputDown.x) / offsetX end
+    if offsetY ~= 0 then offsetDragY = offsetDragTargetY + (mouse.y - mouseInputDown.y) / offsetY end
+end
+_parameterUpdateFlag = true
+```
+**★ 基准是 `offsetDragTargetX`（松手固化的那个），不是 `startValue`。**
+
+### 1.6 updateParameterValue（L803-831）— 三段式写值
+
+```lua
+if delayTargetTime > 0 then 倒计时; return end            -- 延迟期间冻结
+if prepareTargetValue and not l2dIsPlaying then setTargetValue(prepare); prepare=nil end
+if _parameterUpdateFlag and parameterValue ~= parameterTargetValue then
+    if |value − target| < 0.05 then setParameterValue(target)          -- ① 收敛门
+    elseif parameterSmoothTime > 0 then CustomSmoothValue(start, ...)  -- ② 平滑
+    else setParameterValue(target, 0) end                             -- ③ 瞬变
+end
+```
+**`0.05` 是硬门 —— 差小于 0.05 直接到位。**
+
+### 1.7 setTargetValue（L573-577）
+
+```lua
+parameterSmooth      = 0
+parameterStartValue  = parameterTargetValue      -- ★ 旧 target 变成新起点
+parameterTargetValue = 新值
+```
+
+### 1.8 updatePartsParameter（L309-363）— 松手吸附
+
+```lua
+if type(partsData) == "table" then
+    parts = partsData.parts; typ = partsData.type
+    -- 只有拖动类才吸附
+    ok = (offsetX or offsetY) or
+         (actionTrigger.type == DRAG_DOWN_TOUCH) or
+         (offsetCirclePos)
+    if ok then
+        v = parameterTargetValue
+        for each part:
+            d = |v − part|
+            if typ == nil 或者 typ == 就近    → 取 d 最小
+            elseif typ == 向下               → 且 part <= v 取 d 最小
+            elseif typ == 向上               → 且 v <= part 取 d 最小
+        if 命中 then
+            offsetDragTargetX/Y = part
+            setTargetValue(part)
+        end
+    end
+end
+```
+
+**★ 这是「拖一点看起来没反应」的原因**：`parts=[-30,0,30]` ⇒ 中点 `-15`；拖到 `-27` 松手 ⇒ 吸附回 `-30`。
+
+### 1.9 fixParameterTargetValue（L907-925）
+
+```lua
+if v < 0 and dragDirect == 1 then v = 0
+elseif v > 0 and dragDirect == 2 then v = 0 end     -- ★ 符号约束
+if rangeAbs then v = math.abs(v) or v end
+if v < range[1] then v = range[1]
+elseif range[2] < v then v = range[2] end
+```
+
+### 1.10 checkReset（L927-955）— 回弹倒计时
+
+```lua
+if not _active and parameterToStart then
+    if parameterToStart > 0 then parameterToStart -= deltaTime end
+    if parameterToStart <= 0 then
+        setTargetValue(startValue)                       -- ★ 回数据表的 start_value
+        parameterToStart = nil
+        if revertResetFlag then setTriggerActionFlag(false); revertResetFlag=false end
+        if offsetDragX then offsetDragX = startValue; offsetDragTargetX = startValue end
+        if offsetDragY then offsetDragY = startValue; offsetDragTargetY = startValue end
+    end
+end
+```
+
+### 1.11 updateStateData（L1354-1399）— 待机组驱动
+
+```lua
+if l2dIdleIndex ~= 新idleIndex then
+    if revertIdleIndex == true then 复位(targetValue + 4 个 offsetDrag*)
+    elseif type(revertIdleIndex)=="table" and contains(revertIdleIndex, 新idleIndex) then 同上 end
+end
+lastActionIndex = actionListIndex
+if isPlaying and actionTrigger.reset_index_action
+   and actionName ∈ reset_index_action then actionListIndex = 1 end   -- ★ 播放时也重置
+if revertActionIndex and lastActionIndex ~= actionListIndex then setTargetValue(startValue) end
+l2dIdleIndex = 新idleIndex; l2dIsPlaying = isPlaying
+l2dIgnoreReact = ignoreReact; l2dPlayActionName = actionName
+if not isPlaying and isTriggerAtion then setTriggerActionFlag(false) end
+if idleOn非空  then reactConditionFlag = not contains(idleOn,  idleIndex) end
+if idleOff非空 then reactConditionFlag =     contains(idleOff, idleIndex) end   -- ★ 后执行的覆盖
+```
+
+
+### 1.16 updateParameterUpdateFlag（L631-665）— ★ 每帧是否写参数的总开关
+
+```lua
+if type == DRAG_CLICK_ACTION then        _parameterUpdateFlag = true
+elseif type == DRAG_RELATION_IDLE then
+    -- 动态：
+    --   不在播放                              → true
+    --   在播放但 actionName ∉ remove_com_list → true
+    --   在播放且 actionName ∈ remove_com_list → **false**（并 changeParameComAble(false)）
+elseif type ∈ { DRAG_DOWN_TOUCH, DRAG_LISTENER_EVENT, DRAG_ANIMATION_PLAY,
+                DRAG_WITH_PARAMETER_MOVE, DRAG_MOVE_DOWN_UP, DRAG_GAME_XIAQI } then
+    _parameterUpdateFlag = true
+else
+    _parameterUpdateFlag = **false**
+end
+```
+
+**合并 `updateDrag`（L711）后，完整规则：**
+```
+拖动态                → true（updateDrag 无条件置）
+非拖动 + 特定 type    → true
+非拖动 + 其余 type    → **false ⇒ 参数不写 ⇒ 交给 motion**
+```
+
+**⚠️ 注意 `updateDrag` 的早退**：`if not offsetX and not offsetY then return end`（L689-691）
+⇒ **没有 offset 的行，连拖动时都不置 true** ⇒ 参数始终交给 motion。
+
+### 1.17 updateParameterValue 依赖 `_parameterUpdateFlag`
+见 1.6 —— `_parameterUpdateFlag == false` 时整段不执行，参数**一帧都不写**。
+
+### 1.18 updateRelationValue（L841-901）— 联动
+
+```lua
+for each item in _relationParameterList:
+    -- ① 按 type 求原始值 v，并给 enable
+    drag_x        → v = offsetDragX or item.start or startValue;  enable = true
+    drag_y        → v = offsetDragY or ...;                        enable = true
+    action_index  → v = relation_value[actionListIndex] or 0;      enable = true
+    idle          → 三条件：idle 号匹配 + relationActive（刚播过 actionTrigger.action）
+                    + 从播完起过 item.time 秒       ⇒ enable = true
+    其他          → v = parameterTargetValue;                      enable = false
+
+    -- ② 求平滑值
+    if item.target then                        → out = item.target
+    elseif |fix(v) − item.value| <= **0.01**   → out = fix(v)          -- 吸附门
+    else                                       → out, smooth = SmoothDamp(...)
+
+    -- ③ 回写（每条独立状态）
+    item.target = v; item.value = out
+    item.parameterSmooth = smooth; item.enable = enable; item.comId = self.id
+end
+```
+
+**★ 每条 relation 有**自己**的 `target/value/parameterSmooth/enable`，不是全局共享。**
+
+### 1.19 收敛门一览（★ 三处，不要混）
+```
+updateParameterValue  : 0.05   （主参数）
+updateRelationValue   : 0.01   （联动）
+updatePartsParameter  : 0.05   （只用于"是否需要打印吸附 log"，不是门）
+```
+
+### 1.12 saveData（L1442-1458）
+
+```lua
+if revert == -1 and saveParameterFlag then
+    SaveDragData(id, skinId, shipId, parameterTargetValue)      -- ★ 存**目标值**
+end
+if actionTrigger.type == DRAG_CLICK_MANY then
+    SetDragActionIndex(id, skinId, shipId, actionListIndex)
+end
+if _relationFlag then SetRelationData(id, skinId, shipId, getRelationSaveData()) end
+```
+**★ 条件严格是 `revert == -1`**（不是 `<=0`）。
+
+### 1.13 loadData（L1468-1492）
+
+```lua
+if revert == -1 and saveParameterFlag then
+    if GetDragData(id, skinId, shipId) 有值 then
+        setParameterValue(v)            -- ★ 同时设当前值
+        setTargetValue(v)               -- ★ 和目标值
+    end
+    if v == startValue and #_relationParameterList > 0 then clearRelationValue() end
+end
+if actionTrigger.type == DRAG_CLICK_MANY then actionListIndex = GetDragActionIndex(...) end
+if _relationFlag then
+    offsetDragX = GetRelationData(...).drag_x or startValue
+    offsetDragY = ...
+end
+```
+
+### 1.14 checkUpdateParameterNum（L833-838）— 仅 circle
+
+```lua
+if offsetCirclePos and |v1 − v2| >= rangeOffset/2 then
+    v1 = (v2 < v1) ? v1 − rangeOffset : v1 + rangeOffset     -- 跨 0/360 边界
+end
+```
+
+### 1.15 getParameToTargetFlag（L593-602）
+
+```lua
+if parameterValue ~= parameterTargetValue then return true end
+if parameterToStart and parameterToStart > 0 then return true end
+return false
+```
+
+---
+
+## 二、三层数据流（★ 这是照搬的核心结构）
+
+```
+鼠标 Δ
+  │ updateDrag
+  ▼
+offsetDragX = offsetDragTargetX + Δ/offsetX
+  │ （松手时）offsetDragTargetX = fix(offsetDragX)
+  │ updatePartsParameter：offsetDragTargetX = 最近档位
+  ▼
+setTargetValue(v)
+    parameterStartValue  = 旧 parameterTargetValue
+    parameterTargetValue = v
+  │ updateParameterValue
+  ▼
+if |value − target| < 0.05  → value = target
+elseif smoothTime > 0       → value = CustomSmoothValue(start, target)
+else                        → value = target
+  │ setParameterValue
+  ▼
+core.setParameterValueById
+```
+
+**三个字段不可合并：**
+- `parameterStartValue` = 平滑**起点**（旧 target，不是数据表 start_value）
+- `parameterTargetValue` = **目标**（拖动/吸附/回弹都改它）
+- `parameterValue` = **当前显示**（每帧逼近 target）
+
+---
+
+## 三、画廊实现对照（已确认的差异）
+
+| # | 真源机制 | 画廊现状 | 影响 |
+|---|---|---|---|
+| D1 | `parameterStartValue` = **旧 target** | 无此概念（`__l2DragTarget` 只有一层）| 平滑起点错，过渡跳变 |
+| D2 | `smoothTime` 驱动平滑（拖动也有）| 只有 `_smoothTw`（**仅点击链**）| **拖动无平滑** |
+| D3 | **0.05 收敛门** | 无 | 长时间微调/抖动 |
+| D4 | **`updatePartsParameter` 松手吸附** | **完全未实现** | **「拖一点没反应」的主因** |
+| D5 | `saveData` 存 `parameterTargetValue` | 存「core 当前值」 | 平滑未到位时存错 |
+| D6 | 条件 `revert == -1` | `revert === -1` ✅ 一致 | — |
+| D7 | `checkReset` 到期清 4 个 `offsetDrag*` | 只清 `__l2DragTarget` | 反复拖手感 |
+| D8 | `sensitive = 4` 常量 | 用 `offset_x` 当灵敏度 | 语义混淆 |
+| D9 | `checkUpdateParameterNum`（circle 跨边界）| 无 | 圆盘 0/360 跳变 |
+| D10 | `offsetCircle` 默认 `""` 非 `nil` | 按 nil 判断 | 分支走错 |
+| D11 | `revertIdleIndex` 三种形态 | 当数字 1 | 解析分支错 |
+| D12 | `reset_index_action`（播放时重置游标）| 无 | actionList 轮转错 |
+| **D13** | **`type=nil` 的行不拖动时 `_parameterUpdateFlag=false` ⇒ 不写参数** | **每帧重申**（`__l2DragTarget` + `_initOvHold`）| **与 motion 打架；`touch_drag28` 被钉在 -30** |
+| D14 | 无 offset 的行，`updateDrag` 早退 ⇒ 拖动时也不置 true | 无此区分 | 该交给 motion 的被强行写 |
+| D15 | 联动收敛门 **0.01** | 用 0.01 ✅（但主参数缺 0.05）| — |
+| D16 | 联动用 **SmoothDamp** | 指数低通 | 曲线形状不同 |
+| D17 | 每条 relation 独立 `enable/target/value/smooth` | 部分共享 | 多条联动互相干扰 |
+
+---
+
+## 四、待确认的假设（未验证，不能当结论）
+
+**H1（已升级为强怀疑）：遮罩（clipping mask）没生效 + D13 与 motion 打架**
+```
+参数值 -30 在游戏与画廊相同（updateStateData 已证明 revert_idle_index 缺失 ⇒ 待机号变化不复位）
+⇒ 「两个画面并存」的差异不在参数，在渲染
+⇒ 假设：pixi-live2d-display 的 Cubism 遮罩没生效
+判据：对比同一参数值下「遮罩件是否参与 clipping」
+```
+
+**H2：玩家视觉上的分屏线 = 哪个物件**
+```
+实测：TouchDrag28 判定区 屏幕 834..1162
+      ArtMesh26 顶点   屏幕 224..521
+差 610px。但有遮罩时"视觉分屏线"应由**遮罩裁切边界**决定
+⇒ 若遮罩未生效，用户看到的根本不是分屏线，而是「两块都画出来」
+```
+
+---
+
+## 五、待读清单
+
+```
+live2ddrag.lua   67 个函数，已读 22，余 45：
+  核心：updateRelationValue(841) · fixRelationParameter(903) · changeParameComAble(667)
+        updateParameterUpdateFlag(631) · checkClickAction(1401)
+        updateTrigger(983) · triggerAction(1326) · isApplyStopDrag(543)
+        clearData(1519) · clearRelationValue(1501) · getRelationSaveData(1494)
+        onListenerEvent(121) · onListenerTrigger(205) · setAbleWithFlag(1316)
+  其余：getter/setter/dispose
+
+live2d.lua                 模型/参数/动作/GetDragBounds
+mainlive2dpainting.lua     秘书舰容器/构图
+mainpaintingview.lua       构图基准
+live2dconst.lua            常量（含 DRAG_* 枚举值）
+shipwordhelper.lua         语音
+```
+
+**读完后把「对照表」逐条变成代码改动，而不是继续猜。**
