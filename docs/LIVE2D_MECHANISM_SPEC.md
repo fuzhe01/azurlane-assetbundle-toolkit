@@ -1875,6 +1875,120 @@ L6 遮罩/分屏: **blocked**（需游戏基准）
   若不一致       ⇒ 可定位到遮罩尺寸或参数→屏幕映射错在哪一步
 ```
 
+## 十九、L4 `type=12 DRAG_EXTEND_ACTION_RULE` 实施完成 4/4（2026-11-15）
+
+### 19.1 真源
+
+```lua
+-- live2ddrag.lua:1175-1178
+elseif type == DRAG_EXTEND_ACTION_RULE(12) then
+    if not extendActionFlag then extendActionFlag = true end     -- 只置标志，无其他副作用
+
+-- live2ddrag.lua:1281-1314  checkActionInExtendFlag
+if not extendActionFlag then return false, false end
+ignoreList = actionTriggerActive.ignore
+enableList = actionTriggerActive.enable
+if ignoreList 含 actionName then 忽略 = true end
+if enableList 含 actionName then 必播 = true end
+
+-- live2dpainting.lua:194-205  消费点（播放动作前遍历所有 drag）
+for each drag:
+    if drag:getExtendAction() then
+        ignore, allow = drag:checkActionInExtendFlag(actionName)
+        if ignore then return false end      -- 黑名单 ⇒ 不播
+        elseif allow then return true end    -- 白名单 ⇒ 必播（跳过后续所有检查）
+    end
+```
+
+### 19.2 本项目数据（24 行）
+
+```
+全部 24 行：action 为空 · enable 为空 · **ignore 非空**
+ignore 内容如 ['main_1','main_2',...,'login','home','mail','touch_body','touch_head']
+at.num = 参数区间（如 [0.01, 10]）
+```
+
+### 19.3 实现
+
+`_gateSets(g)` 已是「动作名 → enable/ignore 并集」的**唯一入口**；
+type=12 的语义恰好是「额外的黑名单来源」⇒ **并进去**，不建第二条通道
+（与本项目反复强调的「单一写入源」一致）。
+
+```js
+// _gateSets() 内，按 action===g 收集完 enable/ignore 之后
+for(const _e12 of rows){
+  if(Number((_e12.at||{}).type)!==12) continue;
+  const _ig=_e12.ignore;
+  if(Array.isArray(_ig)&&_ig.length){ ig=ig||new Set(); for(const _x of _ig) ig.add(_x); }
+}
+```
+
+**出口**：`window.__l2ExtendN`（合并次数，用于判据）。
+
+### 19.4 判据（`scripts/diag/verify_l4_extend.py`）—— 4/4
+
+样本 `anninvwang_2`（全模型无 enable，门控完全由 ignore 决定）：
+
+```
+E1  type=12 合并分支执行        __l2ExtendN=2                        ✅
+E2  ignore 里的动作被拦         probe=main_1  blocked=True
+                                **why=in-ignore**                    ✅ ★
+E4  阴性（不在 ignore 的不拦）  probe=__definitely_not_in_ignore__
+                                blocked=False  why=allowed           ✅ ★
+E3  阴性（无 type=12 的模型）   __l2ExtendN=0                        ✅ ★
+```
+
+**E2 的 `why=in-ignore` 是决定性证据**：它证明命中的是 ignore 通道，
+不是 enable 白名单（第一版样本 `ankeleiqi_4` 给出的是 `not-in-enable`，
+说明那个判据测的是白名单而不是 type=12）。
+
+### 19.5 ★ 判据第一版的错（第六次同类）
+
+```
+第一版选 ankeleiqi_4 → 它的 touch_idle1 行带 enable 白名单（四十多个动作）
+  ⇒ 任何不在白名单的动作都被 not-in-enable 拦下
+  ⇒ E2 虽绿，但测的是白名单不是 type=12
+  ⇒ E4 阴性反而被白名单弄成假失败
+修正：必须挑「整个模型 enable 全空」的样本，门控才完全由 ignore 决定
+```
+
+**这是本轮第六个「判据没测到它声称在测的东西」**。共同识别方法：
+**看 `why` 字段** —— 它直接告诉你是哪条分支命中。
+`blocked=True` 只是布尔，`why=in-ignore` 才是证据。
+
+### 19.6 统一回归扩到 7 层
+
+```
+✅ L2 参数写入   PASS  22.4s
+✅ L3 拖动吸附   PASS  16.5s
+✅ L4 点击判定   PASS  12.3s
+✅ L4 type12    PASS  21.7s   ← 本次新增
+✅ L5 联动       PASS  90.6s
+✅ 附加 保持性   PASS  48.5s
+✅ 附加 分屏线   PASS  18.8s
+```
+
+### 19.7 L4 的 16 个 type 最终覆盖
+
+| type | 名称 | 行数 | 状态 |
+|---|---|---|---|
+| 1 | TIME | — | ✅ |
+| 2 | CLICK | 1915 | ✅（§十四 判据 6/0）|
+| 3 | DOWN_ACTION | — | ✅ |
+| 4 | RELATION_XY | — | ✅ |
+| 5 | RELATION_IDLE | — | ✅ |
+| 6 | CLICK_MANY | 19 | ✅ |
+| 7 | LISTENER | — | ✅ |
+| 8 | DOWN_TOUCH | — | ✅ |
+| 9 | CLICK_PARAM | — | ✅ |
+| 10 | ANIM | — | ✅ |
+| 11 | CLICK_RANGE | 29 | ✅ |
+| **12** | **EXTEND** | **24** | ✅ **本次实现** |
+| 13 | WITH_PARAM_MOVE | — | ✅ |
+| 14 | MOVE_DOWN_UP | 0 | ✅（无数据）|
+| 15 | XIAQI | — | ✅ |
+| 16 | XIAQI_RESULT | 2 | ⚠️ 仅 2 行，未实现（见 GAPS G-20）|
+
 ## 五、待读清单
 
 ```

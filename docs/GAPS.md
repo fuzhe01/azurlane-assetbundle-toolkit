@@ -172,6 +172,16 @@
 | 若不一致 | 则可定位到具体差在哪一步（遮罩尺寸/参数到屏幕的映射）<br> |
 | 处理 | **不猜、不改代码**；已标记 blocked |
 
+### G-20 L4 `type=16 XIAQI_RESULT` 未实现 — `低优先级`
+| 项 | 内容 |
+|---|---|
+| 现象 | `action_trigger.type == 16`（`DRAG_GAME_XIAQI_RESULT`）页面无对应分支 |
+| 全库行数 | **2 行**（`suweiaitongmeng_3 / TouchDrag14`）|
+| 数据 | `at = {action:"touch_idle6", type:16, win:1}` |
+| 真源 | `live2ddrag.lua` 中 `DRAG_GAME_XIAQI_RESULT` 仅在 `updateParameterUpdateFlag` 的 true 分支里出现（与 15 并列），无独立处理段 |
+| 影响 | 2 行 / 4124 = 0.05%；且该模型（五月艾丽同盟）的这个区属于「夏活动」玩法，画廊没有对应入口 |
+| 处理 | **不实现**（性价比不成立，且需要夏活动玩法上下文）。若将来要做夏活动回放再议 |
+
 ### G-09 全库批量回归 — `GAP`
 | 项 | 内容 |
 |---|---|

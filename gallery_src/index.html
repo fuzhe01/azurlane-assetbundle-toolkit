@@ -4688,6 +4688,47 @@ async function renderLive2D(s, sk){
           if(Array.isArray(e1)&&e1.length){ en=en||new Set(); for(const x of e1) en.add(x); }
           if(Array.isArray(i1)&&i1.length){ ig=ig||new Set(); for(const x of i1) ig.add(x); }
         }
+          /* ★★★ 2026-11-15 L4：**接入 `type=12 DRAG_EXTEND_ACTION_RULE`**
+             ## 真源（live2ddrag.lua:1175-1178 + :1281-1314）
+             ```lua
+             elseif type == DRAG_EXTEND_ACTION_RULE(12) then
+                 if not extendActionFlag then extendActionFlag = true end   -- 只置标志
+             ```
+             `checkActionInExtendFlag`（:1303-1311）：
+             ```lua
+             ignoreList = actionTriggerActive.ignore
+             enableList = actionTriggerActive.enable
+             if contains(ignoreList, actionName) then 忽略 = true end
+             if contains(enableList, actionName) then 必播 = true end
+             ```
+             消费点 `live2dpainting.lua:194-205`：播放前遍历所有 drag，
+             `getExtendAction()` 为真就拿它的 ignore/enable 判当前动作。
+             ## 本项目数据（24 行）
+             ```
+             全部 24 行：action 为空、enable 为空、**ignore 非空**
+             ignore 内容如 ['main_1','main_2','main_3',...] 或 ['idle','main_1',...]
+             at.num = 参数区间（如 [0.01, 10]）
+             ```
+             ## 为什么这里合并而不是单独建一条通道
+             `_gateSets` 已经是「动作名 → enable/ignore 并集」的唯一入口；
+             type=12 的语义恰好就是「额外的黑名单来源」⇒ 并进去即可，
+             不需要第二个判定点（与本项目反复强调的「单一写入源」一致）。
+             ## 注意
+             `_gateSets(g)` 的 `g` 是当前要播的动作名；
+             type=12 的 ignore 是「哪些动作不该被这个区响应」，
+             所以应当**并入黑名单**（与当前 g 无关，它是常驻规则）。 */
+          try{
+            for(const _e12 of rows){
+              const _at=_e12.at||{};
+              if(Number(_at.type)!==12) continue;
+              const _ig=_e12.ignore;
+              if(Array.isArray(_ig)&&_ig.length){
+                ig=ig||new Set();
+                for(const _x of _ig) ig.add(_x);
+                window.__l2ExtendN=(window.__l2ExtendN||0)+1;
+              }
+            }
+          }catch(e){}
         /* ★ 只读诊断出口（2026-11-04 加，2026-11-05 修形态）：
            暴露「看到了什么」，用于区分「缓存为空」vs「g 不匹配」vs「数据本身没 enable」。
            🔴 **旧写法是 IIFE，不是函数**：

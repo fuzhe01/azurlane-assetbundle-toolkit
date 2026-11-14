@@ -11,6 +11,7 @@ L1 构图       verify_l1_conformance.py    238 模型 × 渲染高/中心/偏�
 L2 参数写入   verify_l2_params.py         重申集合划分 + 0.4 收敛门 + 三字段
 L3 拖动吸附   verify_l3_snap.py           未过中点回原档 / 过中点进下一档
 L4 点击判定   verify_l4_click.py          30px/0.5s/单次位移（6 条）
+L4 type=12    verify_l4_extend.py         EXTEND_ACTION_RULE 黑名单并入门控（4 条）
 L5 联动       verify_l5_relation.py       101/102/103/104 四类
 L6 遮罩       —— blocked（无游戏基准，不跑）
 附加          verify_param_handoff.py     保持性 H1/H2/H3
@@ -58,6 +59,7 @@ LAYERS = [
                                                   'PARAM': 'touch_drag28',
                                                   'GROUP': 'idle17'},      True),
     ('L4 点击判定',  'verify_l4_click.py',       {'SHIP': 'feiteliekaer_4'}, True),
+    ('L4 type12',    'verify_l4_extend.py',     {},                       True),
     ('L5 联动',      'verify_l5_relation.py',    {},                       True),
     ('附加 保持性',  'verify_param_handoff.py',  {},                       True),
     ('附加 分屏线',  'verify_split_follow.py',   {},                       True),
