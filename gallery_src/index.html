@@ -1409,7 +1409,14 @@ function shiftOf(key){
     const t=L2D_SHIFT; if(!t) return null;
     const v=t[String(key||'')];
     if(!v) return null;
-    if(!v.dx && !v.dy && (v.scale===1||v.scale===undefined)) return null;
+      /* ★★ 2026-11-14 L1：**去掉「零值返回 null」的优化**。
+         ## 为什么
+         现在 `dy` 恒带常量 `-10`（真源 `meshImageShift.y = -10`），
+         若某模型恰好 dx=0 且 dy=0，会被这行判成「无偏移」⇒ 页面用默认值
+         ⇒ 丢掉 -10。而且「不在表里」才是真正的「无配置」，应由 apply() 用 else 分支的 (0,-10)。
+         ## 新语义
+         在表里   → 返回实际值（哪怕是 0）
+         不在表里 → null → apply() 用默认 (dx=0, dy=-10) */
     return v;
   }catch(e){ return null; }
 }
@@ -2879,21 +2886,32 @@ async function renderLive2D(s, sk){
       };
       try{ window.__l2SubRect=()=>{ const s=subRect(); return {w:+s.w.toFixed(1),h:+s.h.toFixed(1),
         ox:+s.ox.toFixed(1),oy:+s.oy.toFixed(1),ar:s.ar}; }; }catch(e){}
-      const apply=()=>{
-        const sh=shiftOf(sk.key);
-        const shS=(sh&&isFinite(sh.scale)&&sh.scale>0)? sh.scale : 1;
-        const shDx=(sh&&isFinite(sh.dx))? sh.dx : 0;
-        const shDy=(sh&&isFinite(sh.dy))? sh.dy : 0;
-        const sr=subRect();
-        const k=baseK*shS*z; mdl.scale.set(k);
-        /* shift 换算：子矩形 = 16:9 画布（1920 基准）⇒ shift_px = shift × sr.w/1920 */
-        const _sp = sr.ar? (sr.w/CANVAS_W) : 1;
-        /* `__l2ShiftBias`：全局微调（像素，正=右）。默认 0。
-           用途：`l2d_shift` 的换算口径有三版（l2d-skin / l2d-145 / l2d），
-           定稿用第三版，但基准的绝对对齐仍可能有几像素误差 ——
-           给一个不动数据的实时微调口，避免每次都要重跑提取脚本。 */
-        mdl.x = sr.ox + sr.w/2 - fx*k + ox + shDx*shS*_sp + (window.__l2ShiftBias||0);
-        mdl.y = sr.oy + sr.h/2 - fy*k + oy - shDy*shS*_sp; };
+        const apply=()=>{
+          const sh=shiftOf(sk.key);
+          /* ★★ 2026-11-14 L1 第 2 项：修正两个错误
+             ## 错误一：重复乘缩放
+             旧：`shDx*shS`  —— `shDx`已含 `l2dScale`（JSON 里算好了），再乘 `shS` = 乘两次
+             新：`shDx` 直接用（JSON 里已含 l2dScale）
+             ## 错误二：默认分支丢了 y 偏移
+             真源无配置时 `meshImageShift.y = -10`（newmainmellowtheme.lua:91/95）
+             旧：`sh` 为 null 时 `shDy=0` ⇒ 少了 -10
+             新：默认 `dy = -10`（与无配置分支对齐）
+             ## 错误三：y 方向符号
+             旧：`... - shDy*_sp`（取反）
+             真源：`l2dContainer.localPosition` 是 Unity UI 坐标，**y 向上**；
+                   知识点：`mdl.y` 是屏幕坐标 **y 向下** ⇒ 须取反
+             `dy` 现在 = l2d_y - 10，在 Unity 里 y 越大越上；屏幕里 y 越大越下
+             ⇒ **保留取反**（与旧行为一致，但现在 dy 含 -10 常量会正确上移 10px） */
+          const shS=(sh&&isFinite(sh.scale)&&sh.scale>0)? sh.scale : 1;
+          const shDx=(sh&&isFinite(sh.dx))? sh.dx : 0;
+          const shDy=(sh&&isFinite(sh.dy))? sh.dy : -10;
+          const sr=subRect();
+          const k=baseK*shS*z; mdl.scale.set(k);
+          /* shift 换算：子矩形 = 16:9 画布（1920 基准）⇒ shift_px = shift × sr.w/1920 */
+          const _sp = sr.ar? (sr.w/CANVAS_W) : 1;
+          /* `__l2ShiftBias`：全局微调（像素，正=右）。默认 0。用于验证基准的绝对对齐。 */
+          mdl.x = sr.ox + sr.w/2 - fx*k + ox + shDx*_sp + (window.__l2ShiftBias||0);
+          mdl.y = sr.oy + sr.h/2 - fy*k + oy - shDy*_sp; };
       /* preserve=true：只按新视口重算基准缩放，保留用户当前的 z 与偏移（偏移随 baseK 同比换算，
          视觉上位置不动）。全屏进出、窗口 resize 走这条 —— 以前 resize 会把缩放和位移一并抹掉。
          preserve=false：回到默认取景（复位按钮 / 双击）。 */

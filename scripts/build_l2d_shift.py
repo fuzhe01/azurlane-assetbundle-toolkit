@@ -38,6 +38,7 @@ import json
 import os
 import re
 import sys
+from math import isfinite
 
 LUA = r'D:\AzurLaneLuaScripts\CN'
 ROOT = r'D:\azurlane-assetbundle-toolkit'
@@ -124,26 +125,57 @@ def main():
         # 206072 aerbien_3      : l2d_x=-50   → dx=-195.0  （明显左）
         # 无配置（多数皮肤）      : l2d_x=145   → dx=   0    （居中）
         # ```
-        # ## 第三版（定稿）：**直接用 `l2d_shift[0]`，不减任何基准**
+        # ## 第四版（最终定稿）：`l2d_shift − (145, 10)`
         #
-        # 决定性数据：`l2d_shift[0]` 的分布
-        # ```
-        #   0.0    → 185 个皮肤（78%）
-        #   145.0  → **0 个**（没有皮肤恰好等于无配置的默认值）
-        #   其余    → 分散的个别值
-        # ```
-        # ⇒ **0 才是「居中」**；145 只是「无配置时那次布局用的值」，
-        #   不应被当作基准去减（第二版 `-145` 会让 185 个皮肤集体左移 79px，那是错的）。
+        # ## 真源（`newmainmellowtheme.lua:89-104` + `mainpaintingshift.lua:4-6`）
+        # ```lua
+        # -- 无配置分支
+        # MainPaintingShift.New({ -145, -10,    -- slot1[1], slot1[2] = meshImageShift
+        #                          145,   0,     -- slot1[3], slot1[4] = l2dShift
+        #                          145,   0, 1,1,1 })
+        # -- 有配置分支
+        # MainPaintingShift.New(GetConfigShift(skin), Vector3(-145, -10, 0))
         #
-        # ## 三版对照（feiteliekaer_4，l2d_x=190.4）
+        # -- mainpaintingshift.lua
+        # meshImageShift = Vector3(slot1[1], slot1[2], 0) + (slot2 or 0)   -- ★ 加 (-145,-10)
+        # l2dShift       = Vector3(slot1[3], slot1[4], 0)                  -- 不加 slot2
         # ```
-        # ① l2d - skin = 380.8  ⇒ 视口 208px  用户报「偏右」❌
-        # ② l2d - 145  =  45.4  ⇒ 视口  25px  （基于错误基准）
-        # ③ l2d        = 190.4  ⇒ 视口 104px  ✅ 定稿
+        #
+        # ## 推导
         # ```
-        e['dx'] = round(_l2[0], 3)
-        e['dy'] = round(_l2[1], 3)
-        e['scale'] = _l2[3]
+        # 无配置: meshImageShift=(-145,-10)  l2dShift=(145,0)  ⇒ 总位置=(0,-10)
+        # 有配置: meshImageShift=(skin-145, skin_y-10)
+        #         l2dShift      =(l2d-skin, l2d_y-skin_y)
+        #         ⇒ 总位置 = (l2d_x-145, l2d_y-10)
+        # ```
+        # ⇒ **dx = l2d_shift[1] - 145 ； dy = l2d_shift[2] - 10**
+        #   （无配置时 l2d_shift 应为 (145,0,0,1)，正好得 (0,-10)，自洽）
+        #
+        # ## 前三版错在哪
+        # ```
+        # ① l2d - skin  = 380.8  漏了父容器 meshImageShift
+        # ② l2d - 145   =  45.4  x 对，但漏了 y 的 -10
+        # ③ l2d         = 190.4  漏了 -145（本次修正）
+        # ```
+        # ⚠️ ② 的 x 是对的 —— 当初因「185 个皮肤集体左移 79px 看起来不对」而放弃，
+        #    那是因为 185 个皮肤的 `l2d_shift[0]==0` 本就是「比无配置基准偏左 145」，
+        #    **它们确实该左移**。（实测 skin_shift[0] 在 l2d=0 时分布为 0/-70/-30/-50/...，
+        #    说明这 185 个是各自独立配置的，不是默认值。）
+        # ## 第五版（含 l2dScale 修正）
+        #
+        # 上面得到 `l2d_y=0 时 dx=l2d_x-145` 只是 **l2dScale==1** 的特例。
+        # 真源完整式（三层嵌套，l2dContainer 是 _tf 的子对象，父缩放会乘下来）：
+        # ```
+        # 总位置 = (skin_shift - (145,10)) + l2dScale × (l2d_shift - skin_shift)
+        # ```
+        # 231/236 的 l2dScale == 1 ⇒ 退化为 l2d_shift - (145,10)
+        # 5 个 l2dScale != 1 必须用完整式（实测这 5 个里 3 个会差 6~60）
+        MESH_OFF_X = 145.0
+        MESH_OFF_Y = 10.0
+        _s = _l2[3] if (_l2[3] and isfinite(_l2[3])) else 1.0
+        e['dx'] = round((_sk[0] - MESH_OFF_X) + _s * (_l2[0] - _sk[0]), 3)
+        e['dy'] = round((_sk[1] - MESH_OFF_Y) + _s * (_l2[1] - _sk[1]), 3)
+        e['scale'] = _s
         res['ships'][sid] = e
 
     print('解析条目: %d' % len(res['ships']))
