@@ -1,0 +1,191 @@
+#!/usr/bin/env python3
+"""Live2D 全层回归（L1–L5）—— 一条命令跑完六层判据。
+
+## 为什么需要它
+本轮反复出现「改了 A 坏了 B」，根因是没有一条**可重复、可一键**的全量回归。
+每次都是零散跑几个脚本，看不全。
+
+## 覆盖
+```
+L1 构图       verify_l1_conformance.py    238 模型 × 渲染高/中心/偏差
+L2 参数写入   verify_l2_params.py         重申集合划分 + 0.4 收敛门 + 三字段
+L3 拖动吸附   verify_l3_snap.py           未过中点回原档 / 过中点进下一档
+L4 点击判定   verify_l4_click.py          30px/0.5s/单次位移（6 条）
+L5 联动       verify_l5_relation.py       101/102/103/104 四类
+L6 遮罩       —— blocked（无游戏基准，不跑）
+附加          verify_param_handoff.py     保持性 H1/H2/H3
+              verify_split_follow.py      分屏线可反复拖
+```
+
+## 用法
+```
+py -3 scripts/diag/run_live2d_regression.py            # 全跑（约 40~60 分钟）
+py -3 scripts/diag/run_live2d_regression.py --quick    # 只跑快层（L2~L5 + 附件，跳过 L1 全量）
+py -3 scripts/diag/run_live2d_regression.py --only L3,L4
+py -3 scripts/diag/run_live2d_regression.py --l1-limit 40   # L1 只跑前 40 个
+```
+
+## 退出码
+```
+0  全部通过
+1  有失败
+2  有失败且其中包含「真缺陷」（非 N/A）
+```
+
+## 每层的判定口径
+取子脚本**自己的**退出码，不重新解释它的输出 ——
+「不替被测对象说话」是本轮反复强调的纪律。
+"""
+import io
+import json
+import os
+import subprocess
+import sys
+import time
+
+ROOT = r'D:\azurlane-assetbundle-toolkit'
+DIAG = os.path.join(ROOT, 'scripts', 'diag')
+sys.stdout.reconfigure(encoding='utf-8')
+
+BASE = os.environ.get('GALLERY_BASE', 'http://127.0.0.1:8778/gallery_v2')
+
+# (层名, 脚本, 附加环境变量, 是否属于 --quick 跳过)
+LAYERS = [
+    ('L1 构图',      'verify_l1_conformance.py', {},                       False),
+    ('L2 参数写入',  'verify_l2_params.py',      {},                       True),
+    ('L3 拖动吸附',  'verify_l3_snap.py',        {'SHIP': 'feiteliekaer_4',
+                                                  'DRAW': 'TouchDrag28',
+                                                  'PARAM': 'touch_drag28',
+                                                  'GROUP': 'idle17'},      True),
+    ('L4 点击判定',  'verify_l4_click.py',       {'SHIP': 'feiteliekaer_4'}, True),
+    ('L5 联动',      'verify_l5_relation.py',    {},                       True),
+    ('附加 保持性',  'verify_param_handoff.py',  {},                       True),
+    ('附加 分屏线',  'verify_split_follow.py',   {},                       True),
+]
+
+
+def run_one(name, script, extra_env, l1_limit, timeout_s=3600):
+    path = os.path.join(DIAG, script)
+    if not os.path.isfile(path):
+        return {'name': name, 'script': script, 'status': 'MISSING',
+                'rc': None, 'tail': '脚本不存在'}
+    env = dict(os.environ)
+    env['GALLERY_BASE'] = BASE
+    env['PYTHONPATH'] = os.pathsep.join(
+        [os.path.join(ROOT, 'scripts'), DIAG, env.get('PYTHONPATH', '')])
+    env['AL_NO_PURGE'] = '1'
+    env.update(extra_env)
+    if l1_limit and script.startswith('verify_l1'):
+        env['LIMIT'] = str(l1_limit)
+
+    t0 = time.time()
+    try:
+        r = subprocess.run([sys.executable, path], cwd=ROOT, env=env,
+                           capture_output=True, text=True, timeout=timeout_s,
+                           encoding='utf-8', errors='replace')
+        out = (r.stdout or '') + (r.stderr or '')
+        rc = r.returncode
+    except subprocess.TimeoutExpired as e:
+        out = ((e.stdout or '') if isinstance(e.stdout, str) else '') + '\n[TIMEOUT]'
+        rc = 'TIMEOUT'
+        r = None
+    dur = time.time() - t0
+    tail = '\n'.join([ln for ln in out.strip().split('\n') if ln.strip()][-12:])
+    status = 'PASS' if rc == 0 else ('TIMEOUT' if rc == 'TIMEOUT' else 'FAIL')
+    return {'name': name, 'script': script, 'status': status,
+            'rc': rc, 'dur': round(dur, 1), 'tail': tail, 'out': out}
+
+
+def parse_counts(out):
+    """从子脚本输出里抓「通过 N / 失败 M / N/A K」这类汇总行（仅用于展示）。"""
+    import re
+    for ln in out.split('\n'):
+        m = re.search(r'通过\s*(\d+)\s*[/／]\s*失败\s*(\d+)', ln)
+        if m:
+            return int(m.group(1)), int(m.group(2))
+        m = re.search(r'%\s*通过\s*(\d+)\s*/\s*失败\s*(\d+)', ln)
+        if m:
+            return int(m.group(1)), int(m.group(2))
+    # L1 用 "C1-1 通过 N / 失败 M / 异常 K"
+    for ln in out.split('\n'):
+        if 'C1-1' in ln and '通过' in ln:
+            import re as _re
+            m = _re.search(r'通过\s*(\d+).*?失败\s*(\d+)', ln)
+            if m:
+                return int(m.group(1)), int(m.group(2))
+    return None, None
+
+
+def main():
+    args = sys.argv[1:]
+    quick = '--quick' in args
+    only = None
+    l1_limit = 0
+    for i, a in enumerate(args):
+        if a == '--only' and i + 1 < len(args):
+            only = set(x.strip().upper() for x in args[i + 1].split(','))
+        if a == '--l1-limit' and i + 1 < len(args):
+            try:
+                l1_limit = int(args[i + 1])
+            except Exception:
+                l1_limit = 0
+
+    print('=' * 78)
+    print('Live2D 全层回归   BASE=%s' % BASE)
+    print('模式: %s' % ('quick（跳过 L1 全量）' if quick else 'full'))
+    if only:
+        print('只跑: %s' % ','.join(sorted(only)))
+    if l1_limit:
+        print('L1 限制: 前 %d 个模型' % l1_limit)
+    print('=' * 78)
+    print()
+
+    rows = []
+    for name, script, extra, quick_ok in LAYERS:
+        tag = name.split()[0]
+        if only and tag not in only and name.split()[0] not in only:
+            continue
+        if quick and not quick_ok:
+            print('— 跳过 %-12s（quick 模式）' % name)
+            continue
+        print('▶ %-12s %s' % (name, script))
+        r = run_one(name, script, extra, l1_limit)
+        ok, bad = parse_counts(r.get('out', ''))
+        r['ok_n'], r['bad_n'] = ok, bad
+        rows.append(r)
+        sym = {'PASS': '✅', 'FAIL': '❌', 'TIMEOUT': '⏱', 'MISSING': '∅'}[r['status']]
+        extra_s = ''
+        if ok is not None:
+            extra_s = '  通过 %s / 失败 %s' % (ok, bad)
+        print('  %s %-8s %6.1fs%s' % (sym, r['status'], r.get('dur', 0), extra_s))
+        if r['status'] != 'PASS':
+            for ln in r['tail'].split('\n'):
+                if ln.strip():
+                    print('     %s' % ln[:110])
+        print()
+
+    print('=' * 78)
+    n_pass = sum(1 for r in rows if r['status'] == 'PASS')
+    n_fail = sum(1 for r in rows if r['status'] not in ('PASS',))
+    print('  层汇总: 通过 %d / 未通过 %d（共 %d 层）' % (n_pass, n_fail, len(rows)))
+    for r in rows:
+        sym = {'PASS': '✅', 'FAIL': '❌', 'TIMEOUT': '⏱', 'MISSING': '∅'}[r['status']]
+        print('    %s %-12s %-8s %6.1fs' % (sym, r['name'], r['status'], r.get('dur', 0)))
+    print()
+    print('  L6 遮罩/分屏: **blocked** —— 需游戏基准（见 docs/LIVE2D_MECHANISM_SPEC.md §七/§九）')
+    out = os.path.join(ROOT, '.diag', 'live2d_regression.json')
+    io.open(out, 'w', encoding='utf-8').write(json.dumps(
+        [{k: v for k, v in r.items() if k != 'out'} for r in rows],
+        ensure_ascii=False, indent=1))
+    print('  落盘: %s' % out)
+
+    # 退出码：FAIL 且 ok_n 存在且有失败项 ⇒ 2（真缺陷）；否则 1
+    if n_fail == 0:
+        return 0
+    real = any(r['status'] == 'FAIL' and isinstance(r.get('bad_n'), int) and r['bad_n'] > 0
+               for r in rows)
+    return 2 if real else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

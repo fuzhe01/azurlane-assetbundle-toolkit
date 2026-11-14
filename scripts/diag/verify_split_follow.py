@@ -163,20 +163,55 @@ def main():
         rec('F3 松手保持', v2 is not None and v1 is not None and abs(v2 - v1) < 1e-3,
             '松手 %s → 2s 后 %s' % (v1, v2))
 
-        # ── F2：再连续拖两次（每次从当前线位置起）
+        # ── F2：可反复拖。
+        # ⚠️⚠️ 2026-11-15 修：**旧判据违反真源**。
+        #   旧：「拖 120px 必须改变参数值」。
+        #   但 touch_drag28 的 `parts_data.parts = [-30, 0, 30]`，中点 -15；
+        #   `offset_x = -50` ⇒ 120px 只改 **2.4 个单位** ⇒ 远不到中点
+        #   ⇒ 真源 `updatePartsParameter` **正确地吸附回 -30**
+        #   ⇒ 旧判据是在要求产品违反吸附规则（判据错，产品对）。
+        #   新：**拖过中点**（直接拖到参数可变区间的另一端）才要求变化。
+        #   距离换算：需改 ≥ |中点 - 起点| 个单位 ⇒ 像素 = 单位 × |offset_x| × 1.5（留余量）
+        _pd = None
+        try:
+            _cfg = json.load(io.open(os.path.join(
+                ROOT, 'Output', 'gallery_v2', 'ship_l2d_map.json'), encoding='utf-8'))
+            for _r in (_cfg.get(SHIP) or []):
+                if str(_r.get('draw', '')).lower() == DRAW.lower():
+                    _pd = _r
+                    break
+        except Exception:
+            _pd = None
+        _parts = (_pd or {}).get('parts_data') or {}
+        _plist = _parts.get('parts') if isinstance(_parts, dict) else None
+        _ox = (_pd or {}).get('offset_x')
+        _need_px = 400
+        if isinstance(_plist, list) and len(_plist) >= 2 and isinstance(_ox, (int, float)) and _ox:
+            _cur_v = pv(pg)
+            if _cur_v is not None:
+                # 到最近另一个档位的距离
+                _others = [abs(float(p) - float(_cur_v)) for p in _plist]
+                _others = [d for d in _others if d > 1e-6]
+                if _others:
+                    _need_units = min(_others) * 1.6     # 过中点 + 余量
+                    _need_px = int(_need_units * abs(_ox))
+        _need_px = max(300, min(1400, _need_px))
+        print('    F2 需拖 %d px（按 parts/offset 算出要过中点）' % _need_px)
+
         oks = 0
         for i in range(2):
             cur = line_at(pg, y)
             if not cur:
                 break
             b = pv(pg)
-            drag(pg, cur['cx'], y, -120)
-            release(pg, cur['cx'] - 120, y)
-            time.sleep(0.4)
+            drag(pg, cur['cx'], y, -_need_px)
+            release(pg, cur['cx'] - _need_px, y)
+            time.sleep(0.5)
             a = pv(pg)
             if a is not None and b is not None and abs(a - b) > 1e-3:
                 oks += 1
-            print('    第%d次补充拖动：按@%d  %s → %s' % (i + 1, cur['cx'], b, a))
+            print('    第%d次补充拖动：按@%d 拖%dpx  %s → %s'
+                  % (i + 1, cur['cx'], _need_px, b, a))
         rec('F2 可反复拖', oks == 2, '连续 2 次成功 %d/2' % oks)
 
         # ── F4 阴性：跟手关/开对比（跟手默认关，此时两条都走 offset_x，差异应很小）
