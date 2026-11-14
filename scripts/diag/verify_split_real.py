@@ -44,11 +44,11 @@ def jl(s, d=None):
         return d
 
 
-def pv(pg):
-    # 从当前 model 拿 coreModel（与渲染/命中同一份）；表达式单独一行避免拼接出错
+def pv(pg, param=None):
+    p = param or PARAM
     js = ("(()=>{try{const m=window.__l2ModelRef();"
           "const c=m.internalModel.coreModel;"
-          "const i=c.getParameterIndex('" + PARAM + "');"
+          "const i=c.getParameterIndex('" + p + "');"
           "return JSON.stringify({v:i<0?null:+c.getParameterValueByIndex(i).toFixed(3)})}"
           "catch(e){return JSON.stringify({err:String(e)})}})()")
     return jl(pg.ev(js), {}).get('v')
@@ -70,7 +70,11 @@ def find_points(pg, draw, step=6, want=40):
                   % (want, step, want, step, draw.lower())), [])
 
 
-def drag(pg, x, y, dx, dy=0, steps=24):
+def drag(pg, x, y, dx, dy=0, steps=24, param=None):
+    """拖到中途读值再松手。
+    ⚠️ 必须读**拖动过程中**的值：`touch_drag28` 有 `revert_idle_index:"1"`，
+       松手后会被钉回 start_value ⇒ 只读松手后永远看不到变化（本轮踩到）。
+    """
     pg.cmd('Input.dispatchMouseEvent',
            {'type': 'mousePressed', 'x': x, 'y': y, 'button': 'left',
             'clickCount': 1, 'buttons': 1})
@@ -80,10 +84,13 @@ def drag(pg, x, y, dx, dy=0, steps=24):
                {'type': 'mouseMoved', 'x': x + dx * k // steps, 'y': y + dy * k // steps,
                 'button': 'left', 'buttons': 1})
         time.sleep(0.02)
+    time.sleep(0.25)                      # 让 commit 写一帧
+    mid = pv(pg, param) if param else None
     pg.cmd('Input.dispatchMouseEvent',
            {'type': 'mouseReleased', 'x': x + dx, 'y': y + dy, 'button': 'left',
             'clickCount': 1, 'buttons': 1})
-    time.sleep(0.9)
+    time.sleep(0.6)
+    return mid
 
 
 def main():
@@ -109,8 +116,7 @@ def main():
             print('  选用 (%d,%d)' % (x, y))
             for label, dx in (('右+150', 150), ('左-150', -150)):
                 b = pv(pg)
-                drag(pg, x, y, dx)
-                a = pv(pg)
+                a = drag(pg, x, y, dx, param=PARAM)   # 拖中值
                 ch = (isinstance(b, (int, float)) and isinstance(a, (int, float))
                       and abs(a - b) > 1e-3)
                 print('  %-8s %s → %s  %s' % (label, b, a, '★ 变了' if ch else '没变'))

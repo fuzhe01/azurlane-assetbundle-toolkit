@@ -1,7 +1,7 @@
 ---
 name: live2d-web-runtime-integration
 description: 在网页里集成 Live2D Cubism Web 运行时做模型渲染与动作播放（pixi 6.5.2 + live2dcubismcore 5.1.0 + pixi-live2d-display 0.4.0 组合），覆盖 model3.json 加载、动作触发（startMotion 传参陷阱）、按部位点击触发（HitAreas 命中判定）、模型尺寸与 fit 基准、交互层反模式、内存销毁与无头 CDP 验证判据，**以及"点模型说话 + 台词字幕"层（§9：语音被下一条动作 dispose、首播竞态、按皮肤序号取词、正文与音频同源、字幕要在全屏目标内、开关验收要反向证据、"这一格没声"要先分清是没接上还是上游没下发）**，**以及逐帧探针的仪器体检前置（§25：十三条仪器 bug，含「手动 `im.update` 步进不能代替自然播放」与「冻结后首帧 extract 仍会推进一次，必须先丢弃一帧」、出帧源解耦、采样点挂 `coreModel.update` 入口、保活必须周期重发、坐标只许用页面出口、`stringify` 丢 undefined 键、pins 对比须先让渡）**，**以及「模型少了一个部件」的定性流程（§27：不透明度绑定反查必须带阳性对照、几何镜像配对区分「有件但关着」与「真的缺件」、真实播放态不冻结审计回答观感、像素差分不能当缺件证据、canvas rect 只许问页面、`getParameterId` 不存在、`getParameterIndex` 越界返回 count）**。当需要让 .moc3/.model3 模型在浏览器里"真的动起来"、或反馈"模型不动/乱抖/点不出动作/显示不全/少一只鞋少一条腿/某个部位消失"、或要在国内网络下载 Live2D 运行时库时使用。触发词：Live2D 网页播放、Cubism 运行时、pixi-live2d-display、Live2DModel 动作、模型点不动、idle 不播、HitAreas 点击、播完动作就卡死、判定区全丢、参数残留复位、模型画面是碎片堆、部件乱叠在一起、贴图错绑、Textures 顺序、加载成功但画面错乱、话没说完就被掐、一点声音都没有、台词字幕、点立绘出声、全屏没字幕、有声没字幕、audio 播放器看不见、逐帧探针、出帧源、1Hz 节流、fps 假绿、探针仪器坏了、部位消失、少一只鞋、少一条腿、部件是不是丢了、参数反查、不透明度绑定、镜像配对、参数效果测量、冻眨眼、相对阈值、整模重建。不适用于 Live2D 模型文件的 AssetBundle 逆向还原（那是 unity-assetbundle-painting-restore）与纯截图导出（headless-chrome-cdp-batch-export）。
-version: 1.10.58
+version: 1.10.59
 ---
 
 # Live2D 网页运行时集成
@@ -3030,5 +3030,41 @@ __L2_HIT      → 指向旧闭包的空 hitAreas（真实路径用 __l2LocalHitA
                 GetL2dSoundEffect 仅 3/2887 行有值
                 ⇒ 判"该不该实现"必须先查数据分布
 ```
+
+---
+
+### §28-补三 「帧后写入」的正解：`afterMotionUpdate`，不是 `setTimeout`（2026-11-14 第三轮）
+
+**上一版我做错了**：为了绕过"参数写了被复原"，加了 `setTimeout(0)` + 每帧重申的队列。
+它能工作但是**补丁**：每帧全量重写、依赖浏览器调度顺序、队列永不清理。
+
+**正确落点由 vendor 帧序决定**（`pixi-live2d-display-cubism4.min.js:5433-5453`）：
+```
+emit(afterMotionUpdate)     ← L5441  ★ 写这里
+coreModel.saveParameters()  ← L5442  存快照（紧跟其后）
+...expression/eyeBlink/focus/physics/pose...
+emit(beforeModelUpdate)     ← L5451
+coreModel.update()          ← L5452
+coreModel.loadParameters()  ← L5453  恢复快照
+```
+⇒ 在 `afterMotionUpdate` 写 ⇒ 立刻进快照 ⇒ 恢复出来的就是我们的值 ⇒ **零补丁**。
+
+**真源同构**：`live2ddrag.lua:576` 的 `parameterTargetValue` 是常驻字段，
+`:820-830` 每帧朝它收敛；本页 `paramExec.cells` 就是那张表。
+
+**三层缺陷链（逐层排除才找到）**
+```
+① 落点错：写在 commit 之后 ⇒ 被下一帧 loadParameters 复原
+② 优先级被拒：改 paramExec.put(pid,v,P_REL=26) 仍无效
+   —— cells 里该参数恒 prio:30（P_STATE）
+   `put` 裁决 `if(!cur || prio>=cur.prio)`（:10528）⇒ 26<30 **静默拒绝**
+③ 时序竞态：改 prio=31 后 putOk 增长、无异常，commit 采样仍 prio:30
+   —— onMove 之后、commit 之前还有后写者
+⇒ 解法：onMove 里照常 put(31) + 把值挂 `dragDown.curV`；
+        stateApply 里**紧贴 commit 之前**用 999 最后压一次（只压当前拖动的那一个参数）
+```
+
+**判据坑**：有 `revert_idle_index` 的参数，**松手后会被钉回 start_value**
+⇒ 判据必须读「拖动过程中」的值，读松手后永远看不到变化。
 
 ---

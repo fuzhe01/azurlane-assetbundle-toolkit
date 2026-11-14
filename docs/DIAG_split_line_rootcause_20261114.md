@@ -183,3 +183,78 @@ touchdrag4/3 0 → 0 → 0        未变（revert/档位吸附行为，非缺陷
 ### 尚未覆盖
 - `touchdrag4` / `touchdrag3` 拖不动待查（可能是 `revert` 设计如此，也可能另有缺陷）
 - 全量 264 模型未跑
+
+
+---
+
+## 七、🔴 第三轮定稿：改成与真源同构，**删掉 setTimeout 补丁**（2026-11-14 12:50）
+
+### 用户的质疑（完全正确）
+> 「setTimeout(0) + 每帧重申的机制是游戏中的吗？为什么要这么设置？」
+
+**答：不是游戏里的，是我为绕过错误落点加的补丁。**
+
+### 真源对照
+| | 游戏 | 网页运行时 |
+|---|---|---|
+| 目标值存哪 | `parameterTargetValue` **常驻字段**（`live2ddrag.lua:576`） | `paramExec.cells` 表（语义同构） |
+| 每帧推进 | `updateParameterValue` 朝目标收敛（`:820-830`） | `commit(core)` 在 `afterMotionUpdate` 里写 |
+| 是否有 save/load | **没有**（Unity 侧 `Live2dChar` 不用这套） | vendor 每帧 `saveParameters`→`loadParameters` |
+
+### vendor 帧序（决定性）
+```
+pixi-live2d-display-cubism4.min.js:5433-5453
+  emit(afterMotionUpdate)     ← L5441  ★ 正确落点（stateApply/commit 在这里）
+  coreModel.saveParameters()  ← L5442  存快照 ← 紧跟在我们之后
+  ...expression/eyeBlink/focus/physics/pose...
+  emit(beforeModelUpdate)     ← L5451
+  coreModel.update()          ← L5452
+  coreModel.loadParameters()  ← L5453  恢复快照
+```
+⇒ 在 `afterMotionUpdate` 写 ⇒ 立刻进快照 ⇒ `loadParameters` 恢复出来的就是我们的值
+⇒ **不需要任何补丁**。
+
+### 为什么第一版 `setTimeout(0)` 能work但错
+它在 `loadParameters` 之后强行覆盖。代价：
+① 每帧全量重写 ② 依赖浏览器调度顺序 ③ 队列永不清理。
+**已删除**（`__l2PostUpdate*` 全部清除，grep 残留 0）。
+
+### 完整的真缺陷链（三层，逐层排除得出）
+```
+① 落点错：写入在 commit 之后 ⇒ 被下一帧 loadParameters 复原
+② 优先级被拒：改走 paramExec.put(26) 后仍无效
+   ——因为 cells 里该参数恒为 prio:30（P_STATE）
+   `put` 的裁决是 `if(!cur || prio>=cur.prio)`（:10528）⇒ 26 < 30 被静默拒绝
+③ 时序竞态：改 prio=31 后 putOk 增长、无异常，但 commit 采样仍是 prio:30
+   ——本帧在 onMove 之后、commit 之前，stateApply 内还有后写者以 prio>=31 写它
+```
+
+### 最终修法（两处配合）
+```js
+// 1) onMove 里照常入队 + 把本帧值挂到 dragDown 上
+paramExec.put(c.param, vOut, 31);
+dragDown.curV = vOut;
+
+// 2) stateApply 里，**紧贴 commit 之前**用 999 最后压一次
+if(dragDown && dragDown.cfg && dragDown.cfg.param && dragDown.curV!==undefined){
+  paramExec.put(dragDown.cfg.param, dragDown.curV, 999);
+}
+paramExec.commit(core);
+```
+**语义**：拖动是玩家当帧的显式操作，本帧以它为准；只覆盖**当前正在拖的那一个参数**，
+不碰其它（避免污染状态机）；松手后 `dragDown` 失效，覆盖层自然停止。
+
+### 实测（`feiteliekaer_4` / `idle17` / `TouchDrag28`）
+```
+起始 -30
+左拖  200px → -27.10
+左拖  600px → -21.28
+左拖 1200px → -12.56        ← 连续响应，方向正确
+松手后 → -30                 ← revert_idle_index:"1" 的复位行为（符合配置）
+```
+`__l2DragOverrideN` = 50（覆盖层执行 50 次），`commitSeen: {prio:999, val:-28.1359}`。
+
+### 判据修正（重要）
+**必须读「拖动过程中」的值**：`touch_drag28` 有 `revert_idle_index:"1"`，
+松手后会被钉回 `start_value` ⇒ 只读松手后永远看不到变化。
+`verify_split_real.py` / `check_f4_selfheal.py` 已改为拖中采样。

@@ -66,7 +66,7 @@ def click(pg, x, y):
     time.sleep(0.75)
 
 
-def drag(pg, x, y, dx, steps=30):
+def drag(pg, x, y, dx, steps=30, param=None):
     pg.cmd('Input.dispatchMouseEvent',
            {'type': 'mousePressed', 'x': x, 'y': y, 'button': 'left',
             'clickCount': 1, 'buttons': 1})
@@ -76,10 +76,13 @@ def drag(pg, x, y, dx, steps=30):
                {'type': 'mouseMoved', 'x': x + dx * k // steps, 'y': y,
                 'button': 'left', 'buttons': 1})
         time.sleep(0.02)
+    time.sleep(0.25)                     # 让 commit 写一帧
+    _mid = pv(pg, param) if param else None
     pg.cmd('Input.dispatchMouseEvent',
            {'type': 'mouseReleased', 'x': x + dx, 'y': y, 'button': 'left',
             'clickCount': 1, 'buttons': 1})
     time.sleep(0.8)
+    return _mid
 
 
 def snap_opacity(pg):
@@ -189,13 +192,11 @@ def main():
             time.sleep(1.5)
             b = pv(pg, 'touch_drag28')
             # ⚠️ `offset_x = -50`（负） ⇒ 向左拖才使值增大；单向右拖会撞 range 下界(-30) 不动
-            drag(pg, x, y, -200)
-            a1 = pv(pg, 'touch_drag28')
+            a1 = drag(pg, x, y, -200, param='touch_drag28')
             if not (isinstance(b, (int, float)) and isinstance(a1, (int, float))):
                 continue
             if abs(a1 - b) > 1e-3:
-                drag(pg, x, y, -900)
-                a2 = pv(pg, 'touch_drag28')
+                a2 = drag(pg, x, y, -900, param='touch_drag28')
                 print('  用点(%d,%d)：起始 %s → 左拖200px %s → 再左拖900px %s'
                       % (x, y, b, a1, a2))
                 sp.update({'before': b, 'after200': a1, 'after1100': a2,
