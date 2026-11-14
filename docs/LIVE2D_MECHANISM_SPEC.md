@@ -896,7 +896,7 @@ ship_l2d_map.json 总行数 4124
 | 层 | 影响面 | 真源证据 | 现状 | 判定 |
 |---|---|---|---|---|
 | **L1 构图** | **全部 264 模型** | ★★★ 完整（§六+§八三层嵌套公式）| 用 fit 估算，**未用 live2d_offset** | **可动手，最高优先** |
-| **L2 参数写入** | 435 行 type=None + 全部 | ★★★ 完整（D13 stepParameter 11步）| 每帧重申 vs 真源按 type 决定 | **可动手** |
+| **L2 参数写入** | ~~435~~ → 实际 171 行 | ★★★ 完整 | **已核实与真源一致**（见 §十五，D13 是误判）| ✅ 完成 |
 | **L3 拖动吸附** | 111 行 parts_data | ★★★ 完整（D4 updatePartsParameter）| **完全未实现** | **可动手** |
 | **L4 交互触发** | type 2/3/8/9/11/13/14/15 | ★★★ 完整（updateTrigger 全 16 分支已读）| 部分实现 | 可动手，量大 |
 | **L5 联动/listener** | 129 listener + 36 relation.xy + 24 relation.map | ★★☆ 主体已读，listener 细节未验证 | 部分实现 | 需再查 |
@@ -1470,6 +1470,95 @@ C6  若用 moved ⇒ **必红**（moved=106 远超 6）
 L3 吸附   3 / 0
 保持性     3 / 0
 ```
+
+## 十五、L2 参数写入层核实完成 5/5（2026-11-15）
+
+### 15.1 ★ 重要更正：D13 不是缺陷，我当初判错了
+
+**§九 曾写**：「`type=nil` 时不写参数，而画廊每帧重申 ⇒ D13，435 行受影响」
+
+**实际**：漏了 `updateDrag` 的第二条路径。
+
+```
+真源 stepParameter 顺序（live2ddrag.lua:608-622）
+    L612  updateParameterUpdateFlag()   ← 先跑，可能置 false
+    L614  updateDrag()                  ← 后跑，L711 **无条件置 true**
+
+updateDrag 的早退条件（:689）
+    if not offsetX and not offsetY then return end
+    ⇒ 只要该行有 offset_x / offset_y（Ctor 里 ==0 已被置 nil），
+      就会走到 :711 把 flag 覆盖成 true
+```
+
+**⇒ 完整规则是两条路径取并集**
+
+```
+需每帧重申  =  type ∈ {2,5,7,8,10,13,14,15}   （路径 A）
+            ∪  有 offset_x / offset_y ≠ 0      （路径 B，updateDrag 覆盖）
+```
+
+### 15.2 全库真实影响面（重算）
+
+```
+有 param 的行 1914
+  需每帧重申  1743
+  不需重申     171   ← 这才是 D13 的真实影响面（原以为 435）
+      type=None  143
+      type=6      20   （CLICK_MANY，无 offset）
+      type=3       8   （DOWN_ACTION，无 offset）
+```
+
+### 15.3 页面实现已与真源一致
+
+```js
+// gallery_src/index.html:11689-11692
+const _T_REPEAT = [2,5,7,8,10,13,14,15];      // 路径 A
+const _hasOffset = (offset_x≠0) || (offset_y≠0);  // 路径 B
+const _needRepeat = _T_REPEAT.indexOf(Number(_r.type)) >= 0 || _hasOffset;
+```
+
+**`_T_REPEAT` 与真源 8 个 true 分支逐条对上**：
+`CLICK_ACTION(2) RELATION_IDLE(5) LISTENER(7) DOWN_TOUCH(8) ANIM_PLAY(10) WITH_PARAM_MOVE(13) MOVE_DOWN_UP(14) XIAQI(15)`
+
+页面注释（`:11674-11688`）本身已完整分析过双路径 —— **是更早版本的注释写对了，
+但 §九 汇总时没读到它，导致我把已正确的实现登记成了缺陷。**
+
+### 15.4 其余三项核对
+
+```
+0.05 收敛门   L9895 / L12226 / L14409 三处实现，与真源 :821-822 一致
+三字段分离    _smoothTw{from,to}（起点/目标）+ __l2DragTarget（目标值）+ core 当前值
+              —— 三者独立，与真源 parameterStartValue / parameterTargetValue / parameterValue 对应
+11 步顺序     页面用 paramExec 单一执行器（commit 每帧一次）+ stateApply，语义等价
+```
+
+### 15.5 判据（`scripts/diag/verify_l2_params.py`）—— 5/5
+
+```
+A1  重申集合划分   全库 1914 行 ⇒ 需重申 1743 / 不需 171（矛盾 0）      ✅
+A1b _T_REPEAT 与真源一致  8 个 true 分支全部对上                      ✅
+A4  不需重申的行不被写                                               ✅
+    样本 mingji_2 / ParamBox（start_value=1）
+    手动置 probe=0.5 ⇒ 3 次读数 [0,0,0]，**未被拉回 start_value=1**
+    ⇒ 证明没有每帧重申
+A2  0.05 收敛门存在                                                 ✅
+A3  三字段可观测                                                    ✅
+```
+
+### 15.6 A4 判据的两次自我纠错（值得记）
+
+```
+第一次错：直接读参数 3 次，恰逢正在播的动作把参数写成 start_value
+          ⇒ 把「motion 驱动」误判成「被页面钉住」（touch_drag45 读到 7）
+          ⇒ 修法：先 stopAllMotions() 再验
+
+第二次错：样本选了 aerbien_3/ParamBodyAngleZ（start_value=0）
+          手动置 0.5 后被 motion 曲线归零 ⇒ 与「页面重申」无法区分（假失败）
+          ⇒ 修法：必须选 start_value 非 0 的样本（mingji_2/ParamBox sv=1）
+```
+
+**两次都是「测的动作干扰了被测对象」** —— 这正是本轮反复出现的模式。
+判据必须让被测对象处在**可区分**的状态下。
 
 ## 五、待读清单
 
