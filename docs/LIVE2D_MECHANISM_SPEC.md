@@ -2408,6 +2408,52 @@ mdl.scale = live2d_offset[4] / ppu × (视口宽 / 1920)
 **其中 `l2dScale = l2d_shift[3]`（0-based）**，`ppu = pixelsPerUnit`。
 `cuy` 在 `mdl.scale` 的推导中被消掉（§十二 12.1）。
 
+### 23.8 新发现：`MainPaintingShift` 是**另一层**偏移机制（此前未记录）
+
+**文件位置**（目标里写的路径不对，实际在 newmain 下）：
+```
+view/newmain/theme/mainpaintingshift.lua          1.00 KB  ← 本次新读
+view/newmain/view/mainpaintingview.lua           11.10 KB
+view/newmain/view/painting/mainlive2dpainting.lua 9.80 KB
+```
+（`view/ship/` 下没有 `mainlive2dpainting.lua` / `mainpaintingview.lua`）
+
+**`MainPaintingShift.Ctor` 逐字**：
+```lua
+Ctor(slot1, slot2):
+    meshImageShift = Vector3(slot1[1], slot1[2], 0) + (slot2 or Vector3.zero)
+    l2dShift       = Vector3(slot1[3], slot1[4], 0)     -- ★ L2D 偏移
+    spineShift     = Vector3(slot1[5], slot1[6], 0)
+    scale          = Vector3(slot1[7], slot1[7], 1)
+    l2dScale       = Vector3(slot1[8], slot1[8], 1)     -- ★ L2D 缩放
+    spineScale     = Vector3(slot1[9], slot1[9], 1)
+
+GetL2dShift() ⇒ (l2dShift, l2dScale)
+```
+
+**9 元组语义**（`newmainclassictheme.lua:55-65` 逐字）：
+```lua
+{ -600, -10,     -- [1][2] meshImageShift（静态立绘）
+   170,   0,     -- [3][4] l2dShift        ★
+   170,   0,     -- [5][6] spineShift
+     1,           -- [7]    scale
+     1,           -- [8]    l2dScale       ★
+     1 }          -- [9]    spineScale
+```
+
+**三个调用方**：`newmainclassictheme` / `newmainmellowtheme` / `newmainscenebasetheme`
+
+**与规格书公式的关系**：
+```
+MainPaintingShift  = 主页面的**全局**偏移（主题级常量，与具体皮肤无关）
+规格书 §六 三层嵌套 = 秘书舰位的**皮肤级**偏移（l2d_shift + live2d_offset）
+```
+**两套是不同层**，不冲突。画廊做的是秘书舰位，所以用后者；
+`MainPaintingShift` 只影响主界面主题布局，不属于本次还原范围。
+
+**⚠️ 这条纠正了目标描述里的路径**：`mainpaintingview.lua` 与 `mainlive2dpainting.lua`
+不在 `view/ship/` 而在 `view/newmain/`。此前按错误路径读不到，本次才定位到。
+
 ## 五、待读清单
 
 ```
