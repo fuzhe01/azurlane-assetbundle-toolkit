@@ -12116,8 +12116,28 @@ async function renderLive2D(s, sk){
         let v;
         if(Math.abs(cur-tw.to)<0.05){ v=tw.to; }
         else{ v=tw.from+(tw.to-tw.from)*k; tw._cur=v; }
-        paramExec.put(pid, v, P_SMOOTH);
-        if(k>=1 || v===tw.to) delete _smoothTw[pid];
+          /* ★★ 2026-11-14 第八轮：**到位后把目标值交给常驻表**（同类缺陷第 3 例）
+             ## 问题
+             `_smoothTw` 只是「过渡动画」，到位后 `delete` ⇒ **下一帧没人再写这个参数**
+             ⇒ 回落 default。而 `fireClickMany`（点击链，`relation.map.values` 逐格）
+             与 `firePartStep`（部位档位，`parts_data.parts`）都走这条 ⇒ 点一下切档，
+             过渡完就弹回。
+             ## 实测影响面
+             全库有点击链/档位的行 **131**，其中 **129 行 `start_value==0`**
+             （不在 `_initOvHold` 里、没有别的通道顶着）⇒ 全部受影响。
+             ## 修法
+             到位后把 `tw.to` 写进 `__l2DragTarget`（常驻目标表），
+             由 `_initOvHold` 的独立遍历每帧消费 → 停在目标档位。
+             ⚠️ 与 `revert` 无关：点击链/档位是「离散切档」，真源也不回弹。 */
+          paramExec.put(pid, v, P_SMOOTH);
+          if(k>=1 || v===tw.to){
+            delete _smoothTw[pid];
+            try{
+              window.__l2DragTarget=window.__l2DragTarget||Object.create(null);
+              window.__l2DragTarget[pid]=tw.to;
+              window.__l2SmoothHandoffN=(window.__l2SmoothHandoffN||0)+1;
+            }catch(e){}
+          }
       }
       /* ═══ 2026-11-04 补 `relation.delayed`（`type=104` 延时联动）═══
 
@@ -14067,12 +14087,20 @@ async function renderLive2D(s, sk){
                 const twsC=window.__costumeTweens&&window.__costumeTweens[sk.key];
                 if(twsC && twsC[c.param]) delete twsC[c.param];
               }catch(e){}
-              try{
-                paramExec.put(c.param, vOutC, P_REL);
-                window.__l2CircleDbg={param:c.param, vx:+vC.x.toFixed(4), vy:+vC.y.toFixed(4),
-                  cx:cxV, cy:cyV, deg:+deg.toFixed(2), ang:+ang.toFixed(2),
-                  out:+vOutC.toFixed(4), span:spanC, at:performance.now()};
-              }catch(e){}
+                try{
+                  paramExec.put(c.param, vOutC, P_REL);
+                  /* ★ 2026-11-14 第八轮补：**circle 也要写目标值表**（同类缺陷第 2 例）
+                     `paramExec.cells` 每帧 `commit` 后清空 ⇒ 只写 cells 的值活不过一帧。
+                     drag 分支早已改走 `__l2DragTarget`（由独立遍历每帧消费），circle 漏了
+                     ⇒ 松手后没人重申 ⇒ 回落 default。
+                     全库只有 1 行有 `offset_circle`（`bisimai_4/TouchDrag6`，revert=-1），
+                     影响面小但语义与 drag 同类，必须一致。revert 分流在 onUp 统一处理。 */
+                  window.__l2DragTarget=window.__l2DragTarget||Object.create(null);
+                  window.__l2DragTarget[c.param]=vOutC;
+                  window.__l2CircleDbg={param:c.param, vx:+vC.x.toFixed(4), vy:+vC.y.toFixed(4),
+                    cx:cxV, cy:cyV, deg:+deg.toFixed(2), ang:+ang.toFixed(2),
+                    out:+vOutC.toFixed(4), span:spanC, at:performance.now()};
+                }catch(e){}
               try{ core.update(); }catch(e){}
               moved+=Math.abs(e.clientX-px)+Math.abs(e.clientY-py);
               px=e.clientX; py=e.clientY; return;

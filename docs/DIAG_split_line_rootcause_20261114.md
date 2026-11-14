@@ -767,3 +767,55 @@ if(_rv4 > 0){
 ### 连带影响：`l2d_shift` 的可达性变了
 之前判断「启用 shift 后分屏线完全出画 ⇒ 不可用」，是在**松手会回弹**的前提下。
 现在松手能停在任意位置 ⇒ 用户拖一次即可把分屏线移到视口内 ⇒ 出画问题有了可操作的解法。
+
+
+---
+
+## 十六、同类缺陷系统排查（2026-11-14 17:55）
+
+### 排查方法
+按「**值写进 `paramExec.cells` 但活不过一帧**」这条线索，逐个查所有写入通道：
+```
+paramExec.cells 每帧 commit 后**清空** ⇒ 只写 cells 的东西必须有人每帧重申，
+否则松手/到位后立刻回落。
+有常驻驱动源的：STOGS(P_STATE) · relation(st.vx) · _initOvHold · __l2DragTarget
+无常驻驱动源的：← 就是缺陷
+```
+
+### 结论
+
+| 通道 | 状态 |
+|---|---|
+| `drag` 松手 | 🔴 **缺陷 1（用户报的，已修）** 无条件清 `__l2DragTarget` ⇒ 回落 start_value |
+| `circle` 拖动 | 🔴 **缺陷 2（已修）** L14071 只写 `paramExec.put`，**没写 `__l2DragTarget`**。全库仅 1 行（`bisimai_4/TouchDrag6`）|
+| `_smoothTw` 到位 | 🔴 **缺陷 3（已修）** 到位后 `delete` ⇒ 没人再写 ⇒ 回落。影响 **129/131 行**（点击链 `relation.map.values` + 部位档位 `parts_data.parts`）|
+| `relation` 联动 | ✅ 无问题 —— L12469 每帧 `paramExec.put(pidX, st.vx, P_REL)`，`st.vx` 是常驻状态 |
+| 滑块 `stateDown` | ✅ 无问题 —— 走 STOGS `P_STATE`，每帧重申 |
+| 平移 `pan`（Ctrl+拖） | ✅ 无问题 —— 实测 `m.x` 29.7 → -330.3，松手后 0.3/1.3/3.3s 全部保持 |
+| `revert>0` 回弹 | ✅ 无问题 —— 三条判据 PASS（延迟窗口/朝 start 走/最终到位）|
+
+### 修复 3 的细节（影响面最大）
+```js
+paramExec.put(pid, v, P_SMOOTH);
+if(k>=1 || v===tw.to){
+  delete _smoothTw[pid];
+  // ★ 到位后把目标值交给常驻表，否则下一帧没人写 ⇒ 回落
+  window.__l2DragTarget = window.__l2DragTarget || Object.create(null);
+  window.__l2DragTarget[pid] = tw.to;
+  window.__l2SmoothHandoffN++;
+}
+```
+
+### 回归（修 3 处后）
+```
+分屏线   -30 → -27.983（1/2）   阴性 1/1
+点空白   FAIL 0
+circle   （1 行，逻辑已对齐 drag）
+```
+
+### 这一类的共同模式（写下来防再次）
+```
+「数据写进一个每帧清空的队列」+「没有常驻驱动源」= 静默回落
+新加写入通道时，必须回答：**下一帧谁重申它？**
+若答案不是「有个常驻状态/表」，那就是缺陷。
+```
