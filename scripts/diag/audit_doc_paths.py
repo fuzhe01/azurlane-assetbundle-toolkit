@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""文档路径引用体检 —— 实现技能 §39 的「抽出所有路径逐个核对」检查法。
+
+## 为什么需要它（2026-11-15）
+目标里写着「已通读 `mainpaintingview.lua`、`mainlive2dpainting.lua` 30/30」，
+但这两个文件**根本不在 `view/ship/` 下**（实际在 `view/newmain/view/`）。
+⇒ 按错误路径读不到 ⇒ 28 + 30 个函数**从未被读过**，「已通读」是假的。
+
+**这个错误持续了多轮没被发现**，因为没人去核路径本身。
+
+## 检什么
+```
+P1 docs/*.md 里出现的 `xxx.lua` 文件名，必须在真源目录里存在
+P2 带目录前缀的路径（view/... / sharecfg/... / support/...）必须整体可解析
+P3 形如 `file.lua:NNN` 的行号引用不得越界
+```
+排除：`view.lua` 这类被正则截断的碎片、带 `错：` / `不存在` 标记的**故意反例**。
+
+## 退出码
+0 全部通过 / 1 有问题
+"""
+import io
+import os
+import re
+import sys
+
+ROOT = r'D:\azurlane-assetbundle-toolkit'
+LUA = r'D:\AzurLaneLuaScripts\CN'
+DOCS = os.path.join(ROOT, 'docs')
+sys.stdout.reconfigure(encoding='utf-8')
+
+# 故意写成"不存在"的反例行 —— 这些不算错
+EXEMPT_MARKERS = ('不存在', '错：', '错:', '旧路径', '路径是错的',
+                  '缺文件', '缺 |', '缺少', '不存在于')
+# 项目自己的流程步骤名（不是 lua 文件）
+NOT_A_FILE = {'cfg.lua'}
+
+
+def build_index():
+    idx = {}
+    for root, dirs, files in os.walk(LUA):
+        for f in files:
+            if f.endswith('.lua'):
+                idx.setdefault(f.lower(), []).append(os.path.join(root, f))
+    return idx
+
+
+def main():
+    if not os.path.isdir(LUA):
+        print('真源目录不存在: %s' % LUA)
+        return 1
+    idx = build_index()
+    print('真源 lua 文件数: %d' % len(idx))
+
+    bad_name, bad_path, bad_line = [], [], []
+    scanned = 0
+    for fn in sorted(os.listdir(DOCS)):
+        if not fn.endswith('.md'):
+            continue
+        p = os.path.join(DOCS, fn)
+        try:
+            s = io.open(p, encoding='utf-8', errors='replace').read()
+        except Exception:
+            continue
+        scanned += 1
+        for ln, line in enumerate(s.split('\n'), 1):
+            exempt = any(mk in line for mk in EXEMPT_MARKERS)
+
+            # P1：文件名级
+            for m in re.finditer(r'([A-Za-z_][\w]*\.lua)', line):
+                name = m.group(1)
+                if name.lower() in {x.lower() for x in NOT_A_FILE}:
+                    continue
+                if name.lower() not in idx:
+                    if not exempt:
+                        bad_name.append((fn, ln, name, line.strip()[:80]))
+
+            # P2：带目录前缀的完整路径
+            for m in re.finditer(r'((?:view|sharecfg|support)[\w/\\]*\.lua)', line):
+                rel = m.group(1).replace('/', os.sep).replace('\\', os.sep)
+                full = os.path.join(LUA, rel)
+                if not os.path.exists(full):
+                    # 排除被正则从更长文件名里截出来的碎片
+                    base = os.path.basename(rel).lower()
+                    if base == 'view.lua':
+                        continue
+                    if not exempt:
+                        bad_path.append((fn, ln, m.group(1), line.strip()[:80]))
+
+            # P3：行号越界
+            for m in re.finditer(r'([A-Za-z_][\w]*\.lua)[:](\d+)(?:-(\d+))?', line):
+                name, a, b = m.group(1).lower(), int(m.group(2)), m.group(3)
+                if name not in idx:
+                    continue
+                # ⚠️ 2026-11-15：**同名文件可能有多个**（`event.lua` 有 3 个：
+                #   framework/event / framework/notify / framework/tolua）。
+                #   旧写法取 `idx[name][0]` ⇒ 取到 13 行的那个 ⇒ 判行号越界（假失败）。
+                #   改为取**行数最多的**（最可能是文档引用的主文件）。
+                best = 0
+                for _p in idx[name]:
+                    try:
+                        _n = len(io.open(_p, encoding='utf-8',
+                                         errors='replace').read().split('\n'))
+                    except Exception:
+                        continue
+                    if _n > best:
+                        best = _n
+                n = best
+                if n == 0:
+                    continue
+                hi = int(b) if b else a
+                if hi > n and not exempt:
+                    bad_line.append((fn, ln, '%s:%s' % (m.group(1), hi),
+                                     '文件只有 %d 行' % n))
+
+    print('扫描 md 文件: %d' % scanned)
+    print()
+
+    def show(title, rows, ok):
+        print('%s %-30s %s' % ('✅' if ok else '❌', title,
+                               ('问题 %d 条' % len(rows)) if rows else '无'))
+        for r in rows[:12]:
+            print('     %s:%s  %s  |  %s' % r)
+        if len(rows) > 12:
+            print('     ... 另有 %d 条' % (len(rows) - 12))
+
+    show('P1 文件名可解析', bad_name, not bad_name)
+    show('P2 完整路径可解析', bad_path, not bad_path)
+    show('P3 行号不越界', bad_line, not bad_line)
+
+    total = len(bad_name) + len(bad_path) + len(bad_line)
+    print()
+    print('=' * 74)
+    print('  合计问题 %d 条' % total)
+    return 0 if total == 0 else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

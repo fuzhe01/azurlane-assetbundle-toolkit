@@ -4726,3 +4726,38 @@ WF-16（回归六件套）、§177。
 `scripts/diag/{scan_l2d_field_shapes,render_l2d_ledger,verify_g1_zone_state,verify_click_cd_target_focus,verify_g5c_constfit_delta,verify_at_minor_keys,check_html_js_syntax}.py`、
 `docs/spec/{l2d_field_shapes.json,l2d_interaction_ledger.md}`、`PROJECT_STATUS.md` §2.11、
 `docs/TROUBLESHOOTING.md` §574。
+
+### WF-66 文档路径引用体检（`scripts/diag/audit_doc_paths.py`）
+
+**判据**：`docs/*.md` 里出现的每个 `.lua` 文件名 / 路径 / 行号，都必须能在真源目录里解析。
+
+```
+P1  文件名级      xxx.lua 必须在 AzurLaneLuaScripts 里存在
+P2  完整路径级    view/... / sharecfg/... / support/... 必须整体可解析
+P3  行号级        file.lua:NNN 不得超出该文件行数
+```
+
+**排除项**：
+- 带 `不存在` / `错：` / `缺文件` 等标记的**故意反例**（如规格书 §24.1 保留的错误路径对照）
+- 项目自己的流程步骤名（`cfg.lua`）
+- 被正则从长文件名截出的碎片（`view.lua` ← `MainPaintingView.lua`）
+- 同名多文件时**取行数最多的那个**（`event.lua` 有 3 个，取 13 行的会误判越界）
+
+**为什么需要**（2026-11-15 事故）：
+目标里写「已通读 `mainpaintingview.lua`、`mainlive2dpainting.lua` 30/30」，
+但这两个文件**不在 `view/ship/` 下**（实际在 `view/newmain/view/`）。
+⇒ 按错路径读不到 ⇒ 28 + 30 个函数**从未被读过**，「已通读」是假的。
+**这个错误持续多轮没被发现，因为没人核路径本身。**
+
+**阴性对照**（判据必须有区分力）：
+```
+造一个含「假路径 / 假文件名 / 行号 99999」的 md  => 三条全红、退出码 1
+真 docs/ 32 个 md                                => 0 问题、退出码 0
+```
+
+**踩坑**：第一版取 `idx[name][0]` 导致 `event.lua:223` 被误判越界
+（取了 13 行的 `framework/tolua/event.lua`，而文档引的是 1547 行级的那个）。
+
+**本次实跑结果**：真源 lua 47116 个，扫 docs 32 个 md，**0 问题**。
+
+
