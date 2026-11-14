@@ -642,7 +642,9 @@ core.setParameterValueById
 
 ## 四、待确认的假设（未验证，不能当结论）
 
-**H1（已升级为强怀疑）：遮罩（clipping mask）没生效 + D13 与 motion 打架**
+**H1 —— ❌ 已被证伪（2026-11-14 21:45）**：遮罩系统完整工作（见 §七）。
+
+**H1 原文（保留作记录）：遮罩没生效 + D13 与 motion 打架**
 
 **补强证据（L1097-1104）**：待机组驱动参数的唯一机制是 `DRAG_RELATION_IDLE(5)` 的 `const_fit`
 （`idle 号 → target`）。而 `touch_drag28` 的 `type = None`（不是 5）⇒ **没有 const_fit**
@@ -738,6 +740,69 @@ IslimitYPos() 的肤色（biaoqiang/z23/lafei/lingbo/mingshi/xuefeng）：
 
 **⚠️ 未确认**：模型在 `l2dContainer` 内的原始尺寸/锚点由 Unity prefab 决定，Lua 层看不到。
 ⇒ 当前实现用「模型画布尺寸」当作容器尺寸，这是**假设**，需要用 `ougen_8`（用户说"正好填满"）反证。
+
+## 七、遮罩系统核实（2026-11-14 21:45）— ★ 含两个自我更正
+
+### 7.1 更正一：遮罩**是生效的**（原假设 H1 错误）
+
+**我之前的错误**：查 `internalModel._clippingManager` → 不存在 → 判定"遮罩没生效"。
+
+**实际位置**：`internalModel.renderer._clippingManager`（CoreModel 的 renderer 上）。
+
+**实测（`feiteliekaer_4` / idle17）**
+```json
+{
+  "isUsingMasking": true,
+  "maskPtr": { "total": 1651, "withMask": 122 },
+  "rHasClipMgr": true,
+  "rKeys": ["_clippingContextBufferForMask","_clippingContextBufferForDraw","_clippingManager"],
+  "mgrKeys": ["_maskRenderTexture","_colorBuffer","_clippingMaskBufferSize",
+              "_clippingContextListForMask","_clippingContextListForDraw",
+              "_channelColors","_tmpBoundsOnModel","_maskTexture", ...],
+  "maskTextures": "有纹理",
+  "bufSize": 2048,
+  "glLost": false
+}
+```
+⇒ **遮罩管理器存在、遮罩纹理已生成、GL 正常。**
+
+### 7.2 更正二：`ArtMesh26` **确实是遮罩**（我上一版探针写反了）
+
+**第一次查**（写反方向）：查"ArtMesh26 把谁当遮罩" ⇒ 0 ⇒ 误判"它不是遮罩"。
+**正确查法**：查"谁把 ArtMesh26 当遮罩"（fan-in）。
+
+**稳定态实测（做任何参数干扰后重新加载）**
+```
+fan-in 排行：
+  ArtMesh    (idx 0)   被 94 个 drawable 使用   ← 全屏遮罩
+  ArtMesh26  (idx 845) 被 10 个 drawable 使用   ← 分屏遮罩
+  ArtMesh583 (idx 297) 被  9 个
+  ArtMesh101 (idx 49)  被  7 个
+  ArtMesh120 (idx 63)  被  7 个
+遮罩件总数：5
+```
+
+**⚠️ 踩坑记录**：来回 `setParameterValue` 会改变遮罩结构，两次测得 `ArtMesh26` fan-in 分别为 10 和 0。
+**必须在稳定态（刚加载 / 播完动作）测，中途不能改参数。**
+
+### 7.3 因此「两个画面并存」的原因仍未确定
+
+已排除：
+```
+✗ 遮罩没生效      （遮罩系统完整工作）
+✗ 参数值错        （-30 与真源一致；DragTarget 为空，是 motion 自己写的）
+✗ 每帧重申抢写权   （DragTarget {} 空，_initOvHold 未登记该参数）
+✗ 缺少父容器偏移   （那是构图问题，不影响遮罩裁切）
+```
+
+**剩下唯一未查的方向**：`ArtMesh26` 在 `-30` 时的几何位置（屏幕 x 221..519）
+是否**本就该**裁到画布中心 —— 若游戏里也是这样，那「两个画面并存」就是**用户对参数的记忆有偏差**，
+或游戏里有额外的时序（如 `idle17` 开场动画）把它先推到别的值。
+
+**需要游戏基准才能定论，纯代码推不出来。**
+
+### 7.4 已确认的构图公式（不受本节影响）
+见 §六：`位置 = l2d_shift − 145`（l2dScale==1 时）。此项**独立成立**。
 
 ## 五、待读清单
 
