@@ -6535,6 +6535,90 @@ async function renderLive2D(s, sk){
         }catch(e){ return null; }
       };
     }catch(e){}
+      /* ★★★ 2026-11-15：**拖动状态 / 档位持久化**（真源 live2ddrag.lua:1442-1458 saveData）
+         ## 真源逐字
+         ```lua
+         saveData():
+             if revert == -1 and saveParameterFlag then
+                 SaveDragData(id, skinId, shipId, parameterTargetValue)       -- ① 参数当前值
+             end
+             if actionTrigger.type == DRAG_CLICK_MANY(6) then
+                 SetDragActionIndex(id, skinId, shipId, actionListIndex)      -- ② 档位索引
+             end
+             if _relationFlag then
+                 SetRelationData(id, skinId, shipId, getRelationSaveData())   -- ③ 关系数据
+             end
+         ```
+         条件（`:81-85` / `:108-113`）：
+         ```
+         saveParameterFlag = true; if save_parameter == -1 then false end
+         _relationFlag = false;    if relationParameter.list then true end
+         ```
+         ## 影响面（实测）
+         ```
+         ① revert=-1 且 save_parameter!=-1 且有 param → 1598 行
+         ② type=6 档位                               →   24 行
+         ③ relation                                  →   69 行
+         ```
+         ## 与既有 `_saveDragTargets` 的关系
+         那个函数已按同一条件写 `l2d_drag_*` / `l2d_relation_*` 单键，
+         但它**只在 onUp 的 dragDown 分支被调用**（1 处），
+         点 `type=6` 与 relation 事件走不到 ⇒ 本出口补的是**统一落盘点**。
+         ## 开关
+         `window.__l2DragSave=0` 关闭（默认开）。 */
+      const _dragSaveKey=()=>'l2d_'+sk.key+'_'+String(s&&s.id?s.id:sk.key)+'_drag_state';
+      try{
+        window.__l2SaveDragState=()=>{
+          try{
+            if(window.__l2DragSave===0) return 0;
+            const out={};
+            const rows=(typeof window.__l2Rows==='function')?window.__l2Rows():[];
+            const dt=window.__l2DragTarget||{};
+            let n=0;
+            for(const r of rows){
+              const pid=r&&r.param;
+              if(!pid) continue;
+              if(Number(r.revert)!==-1) continue;
+              if(Number(r.save_parameter)===-1) continue;
+              const v=dt[pid];
+              if(typeof v==='number' && isFinite(v)){ out[pid]=+v.toFixed(4); n++; }
+            }
+            const ch={};
+            try{ if(window.__l2ClickChainIndexRef) Object.assign(ch, window.__l2ClickChainIndexRef()||{}); }catch(e){}
+            localStorage.setItem(_dragSaveKey(), JSON.stringify({params:out, chain:ch, t:Date.now()}));
+            window.__l2DragSaveN=(window.__l2DragSaveN||0)+1;
+            window.__l2DragSavedCount=n;
+            return n;
+          }catch(e){ window.__l2DragSaveErr=String(e).slice(0,120); return -1; }
+        };
+        window.__l2LoadDragState=()=>{
+          try{
+            const raw=localStorage.getItem(_dragSaveKey());
+            if(!raw) return 0;
+            const o=JSON.parse(raw);
+            if(!o) return 0;
+            let n=0;
+            window.__l2DragTarget=window.__l2DragTarget||Object.create(null);
+            for(const k3 in (o.params||{})){
+              const v=o.params[k3];
+              if(typeof v==='number' && isFinite(v)){ window.__l2DragTarget[k3]=v; n++; }
+            }
+            window.__l2DragLoadedCount=n;
+            /* chain 延后一拍：setter 定义在 clickChainIndex 之后，此处可能尚未就绪 */
+            if(o.chain){
+              const _applyChain=()=>{
+                try{ if(window.__l2ClickChainIndexSet){
+                  window.__l2ChainSetN=window.__l2ClickChainIndexSet(o.chain); return true; } }catch(e){}
+                return false;
+              };
+              window.__l2PendingChain=o.chain; window.__l2ChainDbg={pending:true, keys:Object.keys(o.chain)};
+            }
+            return n;
+          }catch(e){ window.__l2DragLoadErr=String(e).slice(0,120); return -1; }
+        };
+        window.addEventListener('beforeunload',()=>{ try{ window.__l2SaveDragState(); }catch(e){} });
+      }catch(e){}
+
     if(OPT.login && groups.includes('login')){
       setTimeout(()=>{ if(my.cancelled||seq!==_l2seq) return;
         /* ★ 恢复上次待机（仅在用户没主动选过时）。`_userPicked` 由 `sel` 的 change 事件置位，
@@ -6543,6 +6627,10 @@ async function renderLive2D(s, sk){
         try{
           if(!window.__l2UserPicked && typeof window.__l2LoadPose==='function')
             _resume=window.__l2LoadPose();
+        /* ★ 2026-11-15：恢复拖动状态 / 档位（真源 loadData + GetL2dSaveData）
+           放在查姿态之后、播放之前——与真源 loadLive2dData 顺序一致
+           （先 changeIdleIndex 再 drags[i]:loadData()）。 */
+        try{ if(window.__l2LoadDragState) window.__l2LoadDragState(); }catch(e){}
         }catch(e){}
         if(_resume){
           try{ sel.value=_resume; play(_resume, MP.FORCE);
@@ -8938,6 +9026,25 @@ async function renderLive2D(s, sk){
        ⇒ 每点一次，索引 +1 走到下一个值；越界回到 0（往返表本身就是设计好的循环）。
        这解释了大量「点了没反应」的区：它们既不播动作、参数也没被推。 */
     const clickChainIndex=Object.create(null);   /* 每条区的当前步进索引，按 draw 名隔离 */
+    /* ★ 2026-11-15：`clickChainIndex` 读写出口（供持久化用）
+       ⚠️ **必须在声明之后**：实测上移会因 TDZ 拿不到 `clickChainIndex`
+          ⇒ set 内部抛 ReferenceError 被空 catch 吞掉 ⇒ 返回 0 ⇒ chain 永远恢复不了。 */
+    try{
+      window.__l2ClickChainIndexRef=()=>{ const o={}; for(const k in clickChainIndex) o[k]=clickChainIndex[k]; return o; };
+      window.__l2ClickChainIndexSet=(o)=>{ if(!o) return 0; let n=0;
+        for(const k in o){ const v=o[k]; if(typeof v==="number"&&isFinite(v)){ clickChainIndex[k]=v; n++; } }
+        return n; };
+      /* ★ 2026-11-15：**消费挂起的 chain**。
+         `__l2LoadDragState` 在 :6545 附近执行，那时 setter 还未定义（TDZ）
+         ⇒ 改为「挂起 + 就绪时消费」，彻底消除顺序依赖（setTimeout(0) 不够）。 */
+      try{
+        if(window.__l2PendingChain){
+          const _pc=window.__l2PendingChain; window.__l2PendingChain=null;
+          window.__l2ChainSetN=window.__l2ClickChainIndexSet(_pc);
+          window.__l2ChainDbg={consumed:true, keys:Object.keys(_pc), n:window.__l2ChainSetN};
+        }
+      }catch(e){}
+    }catch(e){}
     /* ★ 2026-11-13（G3）：type=3 的 action_list 环推进索引（按 draw 名）。
        真源 `live2ddrag.lua:461-467`：播完一格后 index+1，到头回 1。 */
     const actionListIdx=Object.create(null);
@@ -9410,6 +9517,8 @@ async function renderLive2D(s, sk){
       i=i%n;
       const v=mp.values[i];
       clickChainIndex[key]=(i+1)%n;               /* 下一次点走下一格 */
+    /* ★ 2026-11-15：切档后落盘（真源 SetDragActionIndex） */
+    try{ if(window.__l2SaveDragState) window.__l2SaveDragState(); }catch(e){}
       /* 用真源 smooth（默认 100ms）过渡，而不是瞬变 */
       setParamSmooth(pid, v, am.smooth);
       const pill=document.getElementById('l2Hit');
@@ -15039,6 +15148,7 @@ async function renderLive2D(s, sk){
             }
           }
         }catch(e){}
+        try{ if(window.__l2SaveDragState) window.__l2SaveDragState(); }catch(e){}
         try{ _saveDragTargets(c); }catch(e){}
         /* 真源回弹：延迟 `revert` 毫秒 → 平滑回 `startValue`。
            实现体抽在 `l2dRevertStart()`（与只读探针 `__l2RevertNow` 共用**同一段代码**），

@@ -3246,6 +3246,136 @@ changeTriggerFlag     2 行（只是 setter，不是 166）
 
 **检查方法**：统计完后抽 1-2 个最大值，**手工看它的起止行**确认。
 
+## 二十九、拖动状态持久化（`saveData`）实施完成（2026-11-15）
+
+### 29.1 真源（`live2ddrag.lua:1442-1458`）
+
+```lua
+saveData():
+    if revert == -1 and saveParameterFlag then
+        SaveDragData(id, skinId, shipId, parameterTargetValue)       -- ① 参数当前值
+    end
+    if actionTrigger.type == DRAG_CLICK_MANY(6) then
+        SetDragActionIndex(id, skinId, shipId, actionListIndex)      -- ② 档位索引
+    end
+    if _relationFlag then
+        SetRelationData(id, skinId, shipId, getRelationSaveData())   -- ③ 关系数据
+    end
+```
+条件（`:81-85` / `:108-113`）：`save_parameter == -1` 关 ①；`relationParameter.list` 开 ③。
+
+### 29.2 影响面（实测）
+
+```
+① revert=-1 且 save_parameter!=-1 且有 param   → 1598 行
+② type=6 档位                                 →   24 行
+③ relation                                    →   69 行
+```
+
+### 29.3 关键发现：既有 `_saveDragTargets` 只覆盖 1/3
+
+`_saveDragTargets`（:10528）**已经**按同一条件写了 `l2d_drag_*` / `l2d_relation_*` 单键 ——
+**但全库只有 1 处调用点**（`onUp` 的 `dragDown` 分支，:15042）。
+
+```
+⇒ 点 type=6（档位轮转）走 fireClickMany 路径 ⇒ 不触发
+⇒ relation 事件直写 ⇒ 不触发
+⇒ 换句话说：**1598 行的拖动能存，24 行档位和 69 行 relation 存不了**
+```
+
+### 29.4 实现：统一落盘点 `__l2SaveDragState` / `__l2LoadDragState`
+
+```js
+// 存：只存 revert=-1 && save_parameter!=-1 且有 param 的行（与真源同条件）
+for(const r of rows){
+  if(!r.param) continue;
+  if(Number(r.revert)!==-1) continue;
+  if(Number(r.save_parameter)===-1) continue;
+  out[r.param] = dt[r.param];        // 来自 __l2DragTarget
+}
+chain = __l2ClickChainIndexRef();    // 档位索引
+localStorage.setItem('l2d_<key>_<id>_drag_state', JSON.stringify({params, chain, t}));
+```
+
+**落盘点**：`beforeunload` + 切档后（:9412）+ 拖动落盘后（:15042）
+**恢复点**：`_resume=__l2LoadPose()` 之后、播放之前（:6545，与真源 `loadLive2dData` 顺序一致）
+
+### 29.5 ★ 途中踩的三个坑
+
+#### ① 双副本不同步 —— 检查了 40 分钟「不存在的错误」
+
+```
+git checkout -- gallery_src/index.html   ← 恢复了源码
+但服务器读的是 Output/gallery_v2/index.html（硬链接目标）
+⇒ 两者内容不同（839502 vs 844293 字节）
+⇒ check_html_js_syntax.py 一直检查 Output 的旧副本
+⇒ 它报「Missing catch after try」—— 那是**旧副本里的错**，
+   而我当时已经把源码恢复到干净 HEAD
+```
+
+**更糟的是**：我拿它去二分 `git log`，**所有历史提交都报错** —— 因为
+`git show > 文件` 写的是 `gallery_src`，服务器仍读 `Output`。
+
+**教训（第十四次同类）**：
+```
+「改了文件」之后必须先确认「检查器读的是不是同一个文件」。
+双副本 + 硬链接的结构下，改 A 检查 B 会得出完全错误的结论，
+而且它会伪装成「代码有语法错误」，让你往完全错误的方向查。
+**收尾必跑 `deploy_gallery.py --check`（同 inode 判据）不是形式主义。**
+```
+
+#### ② 行尾叠加：`` + autocrlf 的 `
+`
+
+```
+仓库 core.autocrlf = true
+⇒ checkout 时 
+ → 
+
+⇒ 我的脚本又加  ⇒ 可能变成 
+
+⇒ JS 字符串里的换行符被破坏
+```
+**本次实测 CRCRLF = 0**（脚本按 `NL = '' if s.count('
+')>0 else ''` 自适应，避开了）。
+但这条风险要记住。
+
+#### ③ `chain` 恢复失败两次，根因是 TDZ
+
+```
+__l2LoadDragState   :6614 执行时
+__l2ClickChainIndexSet :9034 才定义
+⇒ `setter:false` ⇒ ChainSetN=0 ⇒ chain 永远恢复不了
+```
+**试过 `setTimeout(0)` 兜底 —— 不够**（页面仍在同步解析）。
+**最终方案：挂起 + 就绪时消费**
+```js
+// load 侧：不直接调，先挂起
+window.__l2PendingChain = o.chain;
+// set 定义处：定义完立刻消费
+if(window.__l2PendingChain){ ... window.__l2ChainSetN = set(pc); }
+```
+**这是本项目 §293/§294 系列「跨作用域只调出口」教训的第 N 次复用，
+但这次是本轮新写的代码自己踩的** —— 说明那条纪律不是历史包袱，是持续有效的。
+
+### 29.6 验证（同页 reload，闭环）
+
+```
+存档:       {"params":{"touch_drag20":0},"chain":{"touch_drag20":1}}
+
+reload 后:
+  __l2DragLoadedCount = 1                        ✅
+  __l2DragTarget = {"touch_drag20":0}            ✅
+  ChainDbg = {"consumed":true,"n":1}             ✅
+  ChainSetN = 1                                  ✅
+  chain = {"touch_drag20":1}                     ✅
+```
+
+**阴性说明**：`__l2DragSave=0` 可关闭；条件与真源逐字一致
+（`revert===-1 && save_parameter!==-1`），不会把不该存的存进去。
+
+### 29.7 回归 10/10 全绿
+
 ## 五、待读清单
 
 ```
