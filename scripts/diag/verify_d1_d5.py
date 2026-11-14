@@ -137,9 +137,30 @@ def offline_d2_gap():
     rec('D2-真源指定但资源缺失', 'M', None,
         ('%d 区（action-missing）⇒ 真源要播的动作该模型没有 ⇒ **出分母、单列**'
          '（既不是通过也不是缺陷）' % n_missing), kind='fact', layer='数据层')
-    rec('D2-no-entry', 'M', None,
-        '%d 区（%.1f%%）点了没反应 ⇒ 需分清真缺口 vs 游戏本来如此'
-        % (n_entry, 100.0 * n_entry / max(tot, 1)), layer='数据层')
+    # ★ 2026-11-14：`D2-no-entry` 从「只报数字」升级为**真判据**。
+    #   旧版只报 135 区 / 3.0%，没人分清真缺口还是游戏本来如此 —— 等于没判。
+    #   现在由 `verify_no_entry_triage.py` 逐条核对真源的**皮肤表引用关系**：
+    #     ① 该皮肤无此 draw_able_name        ⇒ 非缺陷
+    #     ② 有定义但 ship_l2d_id 未引用（孤儿行）⇒ 非缺陷（游戏也不加载）
+    #     ③ 皮肤 ship_l2d_id 为空            ⇒ 该皮肤本来无 l2d 配置（假阳性）
+    #     ④ 有定义 + 被引用 + 产物缺失        ⇒ **真缺陷**
+    _tri = os.path.join(_ROOT, '.diag', 'no_entry_triage.json')
+    if os.path.isfile(_tri):
+        _t = json.load(open(_tri, encoding='utf-8'))
+        _real = len(_t.get('real_missing') or [])
+        rec('D2-no-entry', 'M', _real == 0,
+            '%d 区 / 非缺陷 %d / 判不了 %d / **真缺陷 %d**'
+            % (_t.get('total', 0), _t.get('by_design', 0),
+               len(_t.get('noskin') or []), _real),
+            '逐条核对真源皮肤表 ship_l2d_id 引用关系；'
+            '真缺陷 = 有定义+被引用+产物缺失。'
+            '⚠️ 只查「定义是否存在」会误判孤儿行为漏行（见 docs/GAPS.md G-10）',
+            layer='数据层')
+    else:
+        rec('D2-no-entry', 'M', None,
+            '%d 区（%.1f%%）未分类 —— 请先跑 scripts/diag/verify_no_entry_triage.py'
+            % (n_entry, 100.0 * n_entry / max(tot, 1)),
+            layer='数据层')
     # ═══ 🔴 2026-11-09 S903 修：原 2f 判据读的是**已被删掉的 warning 文本** ═══
     # ## 缺陷（审核报告指出，属「判据读状态标签」而非载荷）
     # ```
