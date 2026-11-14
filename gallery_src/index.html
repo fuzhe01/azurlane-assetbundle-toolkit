@@ -2783,10 +2783,47 @@ async function renderLive2D(s, sk){
           if(b[2]<=b[0]||b[3]<=b[1]) continue;
           r=r?[Math.min(r[0],b[0]),Math.min(r[1],b[1]),Math.max(r[2],b[2]),Math.max(r[3],b[3])]:b; n++; }
         return (r&&n>=3)?r:null; }catch(e){ return null; } }
-    const cbox=contentBox();
-    const fw=(cbox?Math.max(cbox[2]-cbox[0],1):natW)*FIT_PAD;
-    const fh=(cbox?Math.max(cbox[3]-cbox[1],1):natH)*FIT_PAD;
-    const fx=cbox?(cbox[0]+cbox[2])/2:natW/2, fy=cbox?(cbox[1]+cbox[3])/2:natH/2;
+    /* ★★★ 2026-11-14 同构修正：**fit 基准改为「模型画布」而不是「内容框」**
+       ## 为什么要改（用户报「画面在画布上位置不对，应该左移」）
+       实测 `feiteliekaer_4` 在 idle17 下（排除 Touch* 交互区，只看角色本体）：
+       ```
+       本体包围盒 = [358, -48, 1735, 859]   画布宽 1049
+       ⇒ 本体中心偏右 **522**，右边缘超出画布 686
+       ⇒ 本体高 907，而子矩形高只有 590（高 1.54 倍）
+       ```
+       ## 根因
+       `contentBox()` 只在**模型加载那一刻**算一次，之后 `fx/fy/fw/fh` 就固定了。
+       但加载时很多 drawable 的 opacity 还是 0（动作没开始），内容框比实际小得多；
+       播 `idle17` 之后分布完全变了 ⇒ **fit 基准从一开始就是错的**。
+       ## 真源对照
+       游戏**不做内容框 fit** —— 模型按自身画布尺寸（V 空间 `cux×cuy`）
+       放在 1920×1080 的 UI 画布上，位置由 `localPosition`(=l2d_shift) 决定。
+       ⇒ 本页也必须按**模型画布** fit，才与游戏同构、且不随动作漂移。
+       ## 实现
+       ```
+       fw = cux*ppu, fh = cuy*ppu      -- 模型画布像素尺寸（恒定）
+       fx = fw/2,    fy = fh/2         -- 画布中心（不再用内容中心）
+       ```
+       `FIT_PAD` 仍保留（留一点边），但基准不再变。
+       ## 消融
+       `window.__l2FitByContent = 1` ⇒ 回到旧的「按内容框 fit」（对照用）。 */
+    /* ⚠️ `cux`/`cuy`/`ppu` 是 `contentBox()` 的**局部变量**（L2769-2770），
+       函数外引用会 ReferenceError（本轮踩到：页面整段脚本中断、`__l2Rows` 变 undefined）。
+       而且 `cux*ppu === im.width === natW` ⇒ 直接用外层已有的 `natW/natH` 即可。 */
+    const _fitByContent = !!window.__l2FitByContent;
+    const cbox = _fitByContent ? contentBox() : null;
+    const fw = _fitByContent
+      ? ((cbox?Math.max(cbox[2]-cbox[0],1):natW)*FIT_PAD)
+      : (natW*FIT_PAD);
+    const fh = _fitByContent
+      ? ((cbox?Math.max(cbox[3]-cbox[1],1):natH)*FIT_PAD)
+      : (natH*FIT_PAD);
+    const fx = _fitByContent
+      ? (cbox?(cbox[0]+cbox[2])/2:natW/2)
+      : (natW/2);
+    const fy = _fitByContent
+      ? (cbox?(cbox[1]+cbox[3])/2:natH/2)
+      : (natH/2);
     /* ★ 2026-11-14：套用 `ship_l2d_shift` 的构图像素偏移/缩放（真源 localPosition）。
        `sh` 在模型加载时就固定（按 sk.key 查一次），不随帧变。
        · dx/dy：Unity UI 的 localPosition ⇒ 屏幕像素；Unity y 向上、`mdl.y` 向下 ⇒ dy 取反
@@ -2842,7 +2879,11 @@ async function renderLive2D(s, sk){
         const k=baseK*shS*z; mdl.scale.set(k);
         /* shift 换算：子矩形 = 16:9 画布（1920 基准）⇒ shift_px = shift × sr.w/1920 */
         const _sp = sr.ar? (sr.w/CANVAS_W) : 1;
-        mdl.x = sr.ox + sr.w/2 - fx*k + ox + shDx*shS*_sp;
+        /* `__l2ShiftBias`：全局微调（像素，正=右）。默认 0。
+           用途：`l2d_shift` 的换算口径有三版（l2d-skin / l2d-145 / l2d），
+           定稿用第三版，但基准的绝对对齐仍可能有几像素误差 ——
+           给一个不动数据的实时微调口，避免每次都要重跑提取脚本。 */
+        mdl.x = sr.ox + sr.w/2 - fx*k + ox + shDx*shS*_sp + (window.__l2ShiftBias||0);
         mdl.y = sr.oy + sr.h/2 - fy*k + oy - shDy*shS*_sp; };
       /* preserve=true：只按新视口重算基准缩放，保留用户当前的 z 与偏移（偏移随 baseK 同比换算，
          视觉上位置不动）。全屏进出、窗口 resize 走这条 —— 以前 resize 会把缩放和位移一并抹掉。
