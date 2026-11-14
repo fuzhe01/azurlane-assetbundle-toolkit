@@ -5,7 +5,7 @@
 > 不再靠「读一段猜一段」。
 
 **真源根**：`D:\AzurLaneLuaScripts\CN`
-**状态**：进行中（`live2ddrag.lua` 67 个函数**已读 22**）
+**状态**：进行中（`live2ddrag.lua` 67 个函数**已读 28**）
 
 ---
 
@@ -297,6 +297,83 @@ updateRelationValue   : 0.01   （联动）
 updatePartsParameter  : 0.05   （只用于"是否需要打印吸附 log"，不是门）
 ```
 
+### 1.20 枚举表（`live2dpainting.lua` L44-97）
+
+```
+actionTrigger.type:
+  1  DRAG_TIME_ACTION        按住 + 参数≈num(25%容差) + 超 time 秒 → 触发
+  2  DRAG_CLICK_ACTION       点击 → 触发
+  3  DRAG_DOWN_ACTION        ★ **按住 time 秒** → 触发（不是按下即播）
+  4  DRAG_RELATION_XY        拖到指定 XY + 保持 time 秒 → 触发（不写参数）
+  5  DRAG_RELATION_IDLE      const_fit 表：idle 号 → target（★ 待机组驱动参数）
+  6  DRAG_CLICK_MANY         点击 → 档位轮转
+  7  DRAG_LISTENER_EVENT     _listenerTrigger → 触发
+  8  DRAG_DOWN_TOUCH         按住时参数**持续增长**（deltaTime/offsetX）
+  9  DRAG_CLICK_PARAMETER    点击 + 参数≈num(0.05) → 触发
+  10 DRAG_ANIMATION_PLAY     trigger_name/idle+index + trigger_rate → 触发
+  11 DRAG_CLICK_RANGE        点击 + 参数 ∈ [range) → 触发
+  12 DRAG_EXTEND_ACTION_RULE 只置 extendActionFlag
+  13 DRAG_WITH_PARAMETER_MOVE
+  14 DRAG_MOVE_DOWN_UP
+  15 DRAG_GAME_XIAQI
+  16 DRAG_GAME_XIAQI_RESULT
+
+relation 内部 type（`relation_parameter.list[].type`）:
+  101 drag_x · 102 drag_y · 103 action_index · 104 idle
+```
+
+**★ `_parameterUpdateFlag = true` 的 actionTrigger.type 只有：2, 8, 7, 10, 13, 14, 15（5 动态）**
+**⇒ 3 / 4 / 6 / 9 / 11 / 12 / 16 / nil **都不写参数**。**
+
+### 1.21 checkClickAction（L1401-1439）— 点击判定状态机
+
+```lua
+firstActive（刚按下）:
+    if actionTrigger.down then                       -- ★ down:1 才是「按下即播」
+        if focus==1 and playing then return true
+        elseif not playing then return true end
+    else setAbleWithFlag(true) end
+firstStop（刚松手）:
+    clicked = |up.x−down.x| < **30** and |up.y−down.y| < **30**
+    quick   = upTime − downTime < **0.5**
+    if not down and clicked and quick then
+        若 focus 条件满足 → clickTriggerTime = now + 0.1
+    else setAbleWithFlag(false) end
+clickTriggerTime 到期（+0.1s）:
+    setAbleWithFlag(false)
+    if now − clickTriggerTime <= 0.1 then return true（执行）end
+```
+
+**★ 点击 = 位移 < 30px **且** 时长 < 0.5s。**
+
+### 1.22 清理类
+
+```lua
+clearData（L1519）:
+    if revert == -1 then
+        actionListIndex = 1; delayTargetTime = nil
+        setParameterValue(startValue); setTargetValue(startValue)
+        clearRelationValue()
+    end
+
+clearRelationValue（L1501）:
+    for each item in _relationParameterList:
+        if item.type ∈ {101,102} then item.value = item.start or startValue; item.enable = true end
+        offsetDragX = startValue; offsetDragY = startValue      -- 注意：在循环内
+
+getRelationSaveData（L1494）: { drag_x = offsetDragX, drag_y = offsetDragY }
+
+loadL2dFinal（L1515）: loadL2dStep = true    -- 供 relation_type_idle 判「加载完成」
+```
+
+### 1.23 updateTrigger 按 type 的分支（L983-1269）
+见 1.20 表；要点：
+- `3`：按住 `time` 秒触发；松手时若 `actionListIndex ≠ 1` 且 `actionTrigger.last` ⇒ 跳到最后一格
+- `4`：双轴都进 `num` 范围且保持 `time` 秒 ⇒ 触发
+- `5`：`const_fit` 命中 `idle` 号 ⇒ `setTargetValue(target)`
+- `8`：按住时 `setTargetValue(parameterTargetValue + deltaTime/offsetX...)` 持续增长
+- `10`：`trigger_name`(`idle`+`trigger_index`) 匹配 `stateInfo:IsName` + `trigger_rate <= normalTime`
+
 ### 1.12 saveData（L1442-1458）
 
 ```lua
@@ -396,12 +473,22 @@ core.setParameterValueById
 | D15 | 联动收敛门 **0.01** | 用 0.01 ✅（但主参数缺 0.05）| — |
 | D16 | 联动用 **SmoothDamp** | 指数低通 | 曲线形状不同 |
 | D17 | 每条 relation 独立 `enable/target/value/smooth` | 部分共享 | 多条联动互相干扰 |
+| **D18** | 点击 = 位移 < **30px** 且时长 < **0.5s** | 用 `moved>=6` | **拖 10px 就被判成拖动，点击不触发** |
+| D19 | `type=3` = **按住 time 秒**才触发 | 当「按下即播」 | 按压类动作触发时机错 |
+| D20 | `type=8` 按住时参数**持续增长** | 未实现 | 长按类交互缺失 |
+| D21 | `type=5` 有 `const_fit`（idle→target）| 未实现 | 待机组驱动的参数缺失 |
+| D22 | `loadL2dStep` 标志（加载完成门）| 无 | relation_idle 时机错 |
+| D23 | `clearData` 只在 `revert==-1` 清 | 无此函数 | — |
 
 ---
 
 ## 四、待确认的假设（未验证，不能当结论）
 
 **H1（已升级为强怀疑）：遮罩（clipping mask）没生效 + D13 与 motion 打架**
+
+**补强证据（L1097-1104）**：待机组驱动参数的唯一机制是 `DRAG_RELATION_IDLE(5)` 的 `const_fit`
+（`idle 号 → target`）。而 `touch_drag28` 的 `type = None`（不是 5）⇒ **没有 const_fit**
+⇒ **idle17 下它就该是默认 -30** ⇒ 参数值没错 ⇒ 差异只能在渲染（遮罩）。
 ```
 参数值 -30 在游戏与画廊相同（updateStateData 已证明 revert_idle_index 缺失 ⇒ 待机号变化不复位）
 ⇒ 「两个画面并存」的差异不在参数，在渲染
@@ -422,7 +509,7 @@ core.setParameterValueById
 ## 五、待读清单
 
 ```
-live2ddrag.lua   67 个函数，已读 22，余 45：
+live2ddrag.lua   67 个函数，已读 28，余 39：
   核心：updateRelationValue(841) · fixRelationParameter(903) · changeParameComAble(667)
         updateParameterUpdateFlag(631) · checkClickAction(1401)
         updateTrigger(983) · triggerAction(1326) · isApplyStopDrag(543)
