@@ -4760,4 +4760,40 @@ P3  行号级        file.lua:NNN 不得超出该文件行数
 
 **本次实跑结果**：真源 lua 47116 个，扫 docs 32 个 md，**0 问题**。
 
+### WF-67 `deploy_gallery.py --check` 的三态区分力（2026-11-15 实证）
+
+**背景事故**：`gallery_src/index.html` 与 `Output/gallery_v2/index.html` 是硬链接同 inode，
+服务器读 `Output/`。任何「写临时文件+改名」的保存都会断链。
+一轮里我用 `git checkout -- gallery_src/index.html` 恢复了源码，但**服务器仍读 `Output/` 的旧副本**，
+于是 `check_html_js_syntax.py`（通过 HTTP 读 `Output/`）一直报 `Missing catch after try`。
+**我拿这份「错副本的报错」去二分 git log，所有历史提交都报错 —— 整整 40 分钟在追一个源码里已不存在的错误。**
+
+**三态区分（已用故意制造的不一致实测）**
+```
+正常                → "同 inode 6/6，内容漂移 0 个"   退出 0
+断链但内容相同       → "同 inode 5/6，内容漂移 0 个"   退出 1
+断链且内容不同       → "同 inode 5/6，内容漂移 1 个"   退出 1  ← 最危险态
+```
+
+**两种非零态的含义不同**
+```
+漂移 0 ⇒ 只是链断了，数据还是一份（--relink 即可）
+漂移 >0 ⇒ **两份数据不同**，你改的和跑的不是同一份（先 deploy 刷平，再 relink）
+```
+
+**固定处置顺序（硬性）**
+```
+① py -3 scripts/deploy_gallery.py            用正本刷平运行目录
+② git commit
+③ py -3 scripts/deploy_gallery.py --relink   重建硬链
+④ py -3 scripts/deploy_gallery.py --check    要求 6/6 同 inode
+```
+
+**识别信号**（出现任一，先查副本再查代码）
+```
+· 「明显改对了」的修复，检查器仍报同样的错
+· 同一份代码在 git 历史里所有版本都报同一个错（现实中不可能）
+· 报错位置与你刚改的地方无关
+```
+
 
