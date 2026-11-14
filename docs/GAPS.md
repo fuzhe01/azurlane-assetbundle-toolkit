@@ -182,6 +182,18 @@
 | 影响 | 2 行 / 4124 = 0.05%；且该模型（五月艾丽同盟）的这个区属于「夏活动」玩法，画廊没有对应入口 |
 | 处理 | **不实现**（性价比不成立，且需要夏活动玩法上下文）。若将来要做夏活动回放再议 |
 
+### G-21 `listener_data.apply` 全库 1 行，但**该行未绑定参数** — `数据层不可执行`
+| 项 | 内容 |
+|---|---|
+| 数据 | `guanghui_7 / TouchDrag8`（`id=20703701`, `ship_skin_id=207037）|
+| 关键字段 | 真源 `parameter = ""`、`offset_y = 0`、`ignore_action = 1`、`action_trigger.type = 7` |
+| `apply` 内容 | `[1, [[-1,0,8], [0,1,0], [1,2,9]]]` —— 参数值 → 待机号的区间映射 |
+| 真源语义 | `live2ddrag.lua:178-190`：`slot12 = parameterTargetValue` ⇒ **必须有参数**才能取值 |
+| 矛盾 | `parameter=""` ⇒ `parameterTargetValue` 无从建立 ⇒ **该行的 `apply` 在真源里也是空转** |
+| 实现状态 | 已实现 `_idleApplyFor`（`gallery_src/index.html`，出口 `__l2IdleApply` / `__l2IdleApplied` / `__l2IdleLast`），遵从真源：**无 `param` 时跳过** |
+| 实测 | `guanghui_7` 上手动调 `__l2IdleApply(1/2/3)` 均 `ret=false` —— **符合预期**（无参数可取） |
+| 处理 | **不再追查**。实现保留（一旦将来出现带参数的 `apply` 行即可生效），不造假数据去“验证”它 |
+
 ### G-09 全库批量回归 — `GAP`
 | 项 | 内容 |
 |---|---|

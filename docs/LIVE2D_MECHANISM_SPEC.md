@@ -2107,6 +2107,85 @@ K4  值精确              -10 vs -10.0                                   ✅
 | `relation.delayed`（104）| 9 行（36 条）| R3 | ✅ |
 | **`listener_data`** | **129 行** | **K1-K4** | ✅ **本次核实** |
 
+## 二十一、L5 `listener_data.apply` 核实（2026-11-15）
+
+### 21.1 真源（`live2ddrag.lua:175-200`）
+
+```lua
+if listenerApply and #listenerApply > 0 then
+    tbl = listenerApply[2]                         -- 区间表 [[lo, hi, idleNum], ...]
+    if listenerApply[1] == uv2 and slot9 then      -- 通道匹配 + 本次命中过
+        v = parameterTargetValue
+        if prepareTargetValue ~= nil then v = prepareTargetValue end
+        idleNum = nil
+        for i: if tbl[i][1] <= v and v < tbl[i][2] then idleNum = tbl[i][3] end
+        if idleNum and l2dIdleIndex ~= idleNum then
+            onEventCallback(EVENT_CHANGE_IDLE_INDEX, {id, idle=idleNum, activeData})
+        end
+    end
+end
+```
+
+**语义**：参数值落在哪个区间 ⇒ 切到哪个待机组。
+
+### 21.2 全库数据：只有 1 行，而它**不可执行**
+
+```
+guanghui_7 / TouchDrag8
+  id = 20703701, ship_skin_id = 207037
+  真源字段：parameter = ""  ·  offset_y = 0  ·  ignore_action = 1  ·  action_trigger.type = 7
+  apply  = [1, [[-1,0,8], [0,1,0], [1,2,9]]]
+  change = [[1,["touch_drag1","touch_drag5","touch_drag9"], 0],
+            [1,["touch_drag2","touch_drag6","touch_drag7"], 1],
+            [1,["touch_drag3","touch_drag4","touch_drag8"],-1]]
+```
+
+**矛盾点**：
+```
+真源 `slot12 = parameterTargetValue`  ⇒ 必须有参数才能取值
+而 `parameter = ""`                 ⇒ parameterTargetValue 无从建立
+⇒ **该行的 apply 在真源里也是空转**
+```
+
+### 21.3 实现（已落地，遵循真源：无 param 时跳过）
+
+```js
+const _idleApplyFor=(ch, ctx)=>{
+  if(window.__l2IdleApply===0) return false;
+  for(const r of rows){
+    const ld=r.listener_data;
+    if(!ld||!ld.apply) continue;
+    if(Number(ld.type)!==chN) continue;          // 通道必须匹配
+    if(Number(ap[0])!==chN) continue;            // apply[1] 也要匹配
+    let v=null;
+    if(typeof r.param==='string'&&r.param){      // ★ 无 param ⇒ 跳过（真源等价）
+      const _ix=core.getParameterIndex(r.param);
+      if(_ix>=0) v=+core.getParameterValueByIndex(_ix);
+    }
+    if(v===null||!isFinite(v)) continue;
+    for(const seg of tbl){ if(seg[0]<=v && v<seg[1]) idleNum=seg[2]; }
+    const grp=(idleNum===0)?'idle':('idle'+idleNum);
+    window.__l2play(grp);
+  }
+};
+```
+
+**出口**：`__l2IdleApply(ch, ctx)` / `__l2IdleApplied`（计数）/ `__l2IdleLast`（{v,idle,group,ch}）
+**开关**：`__l2IdleApply=0`
+
+### 21.4 实测
+
+```
+guanghui_7 上手动调 __l2IdleApply(1/2/3) ⇒ 全部 ret=false
+```
+
+**这不是失败，是符合预期**：该行 `parameter=""` ⇒ 无参数可取 ⇒ 真源同样不会切组。
+
+**因此不造假日数据去"验证"它** —— 那只会得到一个没有意义的绿灯。
+实现保留：一旦将来出现**带参数**的 `apply` 行即可生效。
+
+对应 `docs/GAPS.md` **G-21**（数据层不可执行，不再追查）。
+
 ## 五、待读清单
 
 ```

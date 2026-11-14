@@ -3652,6 +3652,77 @@ async function renderLive2D(s, sk){
       }catch(e){ return false; }
     };
     try{ window.__l2ListenerApply=_listenerApplyFor; }catch(e){}
+      /* ★★★ 2026-11-15 L5：**接入 `listener_data.apply`**（`EVENT_CHANGE_IDLE_INDEX` 的唯一来源）
+         ## 真源（live2ddrag.lua:175-200）
+         ```lua
+         if slot0.listenerApply and #slot0.listenerApply > 0 then
+             slot11 = slot0.listenerApply[2]                     -- 区间表 [[lo,hi,idleNum], ...]
+             if slot0.listenerApply[1] == uv2 and slot9 then     -- 通道号匹配 + 本次命中过
+                 slot12 = parameterTargetValue
+                 if prepareTargetValue ~= nil then slot12 = prepareTargetValue end
+                 for i: if slot11[i][1] <= slot12 and slot12 < slot11[i][2] then
+                           slot13 = slot11[i][3]                 -- 命中区间 ⇒ 目标 idle 号
+                 if slot13 and l2dIdleIndex ~= slot13 then
+                     onEventCallback(EVENT_CHANGE_IDLE_INDEX, {id, idle=slot13, activeData})
+         ```
+         ## 本项目数据（全库 1 行）
+         ```
+         guanghui_7 / TouchDrag8  (at.type=7 LISTENER, param=None)
+           apply  = [1, [[-1,0,8], [0,1,0], [1,2,9]]]
+           change = [[1,["touch_drag1","touch_drag5","touch_drag9"], 0],
+                     [1,["touch_drag2","touch_drag6","touch_drag7"], 1],
+                     [1,["touch_drag3","touch_drag4","touch_drag8"], -1]]
+         ```
+         读法：参数值 -1≤v<0 ⇒ idle8；0≤v<1 ⇒ idle0；1≤v<2 ⇒ idle9。
+         `uv2` 是通道号（反编译丢失了赋值，按数据只能是 1）。
+         ## 为什么独立成函数而不并进 `_listenerApplyFor`
+         `_listenerApplyFor` 的输出是「写哪个参数」；
+         `apply` 的输出是「切哪个待机组」—— 两者消费者不同，
+         强行合并会让一个函数做两件不同的事（本项目反复强调的——单一职责）。
+         ## 开关
+         `window.__l2IdleApply=0` 关闭。 */
+      const _idleApplyFor=(ch, ctx)=>{
+        try{
+          if(window.__l2IdleApply===0) return false;
+          const rows=((KEY2ROWS_CACHE[sk.key])||[]);
+          const chN=Number(ch);
+          let hit=false;
+          for(const r of rows){
+            const ld=r&&r.listener_data;
+            if(!ld||!ld.apply) continue;
+            if(Number(ld.type)!==chN) continue;          /* 通道必须匹配 */
+            const ap=ld.apply;
+            if(!Array.isArray(ap)||ap.length<2) continue;
+            if(Number(ap[0])!==chN) continue;            /* apply[1] 也要匹配 */
+            const tbl=ap[1];
+            if(!Array.isArray(tbl)) continue;
+            /* 取待判定的参数值：优先 prepareTargetValue，否则 core 当前值 */
+            let v=null;
+            try{ if(typeof r.param==='string'&&r.param){
+              const _ix=core.getParameterIndex(r.param);
+              if(_ix>=0) v=+core.getParameterValueByIndex(_ix);
+            } }catch(e){}
+            if(v===null||!isFinite(v)) continue;
+            let idleNum=null;
+            for(const seg of tbl){
+              if(!Array.isArray(seg)||seg.length<3) continue;
+              const lo=+seg[0], hi=+seg[1], n=+seg[2];
+              if(isFinite(lo)&&isFinite(hi)&&lo<=v&&v<hi){ idleNum=n; break; }
+            }
+            if(idleNum===null||!isFinite(idleNum)) continue;
+            /* 与当前 idle 号相同就不切（真源 `l2dIdleIndex ~= slot13`） */
+            const curIdle=(typeof _idleNumOf==='function')? _idleNumOf(String(_cur3idle||'')) : null;
+            if(curIdle!==null && Number(curIdle)===Number(idleNum)) continue;
+            const grp=(idleNum===0)?'idle':('idle'+idleNum);
+            try{ if(typeof window.__l2play==='function') window.__l2play(grp); }catch(e){}
+            window.__l2IdleApplied=(window.__l2IdleApplied||0)+1;
+            window.__l2IdleLast={v:+v.toFixed(4), idle:idleNum, group:grp, ch:chN};
+            hit=true;
+          }
+          return hit;
+        }catch(e){ try{ window.__l2IdleApplyErr=String(e).slice(0,160); }catch(_){} return false; }
+      };
+      try{ window.__l2IdleApply=_idleApplyFor; }catch(e){}
     /* ---------- 哪些参数才能「跨动作保留」：**只认真源表态过的** ----------
        🔴 2026-11-02 根因级修正（这是「从 idle9 切 idle5 卡在臀部特写」的答案）。
 
