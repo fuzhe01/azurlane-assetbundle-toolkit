@@ -1401,6 +1401,15 @@ function loadL2dTips(){ return _l2dTipsP||(_l2dTipsP=(async()=>{
 /* 取当前模型的 shift（无则 null）。页面统一走这里，不要各自查表。 */
 function shiftOf(key){
   try{
+    /* ⚠️⚠️ 2026-11-14 **默认不启用**（见下方长注释）。
+       实测 `feiteliekaer_4`（dx=380.8）启用后 `TouchDrag28` 的 stage 坐标变成
+       x=1109..1432，而视口宽仅 1049 ⇒ **整个分屏线被推出视口**，拖动回归 0/0。
+       原因：真源 `live2dContainer.localPosition` 是 **Canvas 单位**，
+       由 CanvasScaler 换算到屏幕；本页没有等价的 scaler，
+       直接当像素加到已经 fit 居中的模型上 = **重复偏移**。
+       ⇒ 需要先确认 CanvasScaler 的 referenceResolution 才能正确换算。
+       在此之前：数据已提取（`ship_l2d_shift.json`），开关默认关。 */
+    if(!window.__l2ShiftOn) return null;
     if(window.__l2ShiftOff) return null;
     const t=L2D_SHIFT; if(!t) return null;
     const v=t[String(key||'')];
@@ -7986,7 +7995,8 @@ async function renderLive2D(s, sk){
     setInterval(()=>{ if(tipsOn){ try{ drawTips(); }catch(e){} } }, 33);
     const setTips=(on)=>{ tipsOn=!!on; tipsG.visible=tipsOn;
       try{ const b=document.getElementById('l2TipsBtn'); if(b) b.classList.toggle('on',tipsOn); }catch(e){}
-      if(tipsOn) drawTips(); else tipsG.clear(); return tipsOn; };
+      if(tipsOn) drawTips(); else { tipsG.clear(); _tipsLastN=0; }  /* 关闭时计数也要归零，否则判据读到的是上次的值 */
+      return tipsOn; };
     try{
       window.__l2TipsToggle=()=>setTips(!tipsOn);
       window.__l2TipsSet=setTips;

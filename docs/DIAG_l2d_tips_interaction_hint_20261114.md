@@ -388,3 +388,47 @@ window.__l2TipsCount()   当前画出的框数
 window.__l2TipsConf()    当前皮肤的 tips 摘要
 window.L2D_TIPS          整表只读
 ```
+
+
+---
+
+## 十、🔴 `l2d_shift` 应用**已回滚为默认关闭**（2026-11-14 16:30）
+
+### 触发回滚的实测
+启用后 `feiteliekaer_4`（`dx=380.8`）的 `TouchDrag28` stage 坐标变成：
+```
+x: 1109 .. 1432        视口宽仅 1049
+⇒ 整个分屏线被推出视口 ⇒ 拖动回归 0/0
+```
+
+### 根因：单位语义没搞对
+```
+真源  live2dContainer.localPosition = l2dShift     -- Canvas 单位
+      Canvas 由 CanvasScaler 换算到屏幕（referenceResolution × scaleFactor）
+本页  没有等价的 scaler；模型已经被 contentBox + fit 居中，
+      再按 1:1 像素加 380 ⇒ **重复偏移**
+```
+⇒ 要先确认 `CanvasScaler.referenceResolution` 才能正确换算。
+在此之前不能启用 —— 引入回归比缺功能更糟。
+
+### 当前状态
+```
+数据:   ship_l2d_shift.json 已提取（236 皮肤，by_model 176 个）
+代码:   shiftOf() 默认返回 null；需显式 window.__l2ShiftOn=1 才生效
+        （保留 __l2ShiftOff 做消融对照）
+回归:   分屏线 -30 → -27.983 恢复正常
+tips:   不受影响（idle 下 5 个框）
+```
+
+### 顺带修掉的小 bug
+`__l2TipsCount()` 在 `__l2TipsSet(0)` 后仍返回上次的计数（判据读到陈旧值）。
+⇒ 关闭时同时 `_tipsLastN=0`。实测 `开=5 关=0 PASS`。
+
+### 待确认（下次做 shift 前必须先解决）
+```
+1. CanvasScaler 的 referenceResolution 是多少？
+   —— 搜 `CanvasScaler` / `referenceResolution` 在真源 UI 初始化里
+2. referenceMatch 是 width / height / expand / shrink？（决定 scaleFactor 算法）
+3. 本页的 wrap 尺寸与游戏画布的对应关系
+4. 换算公式应该是 shift_px = shift * scaleFactor，而不是 shift 直接用
+```

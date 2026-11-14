@@ -122,6 +122,17 @@
    ⇒ 分屏线在游戏里是独立一类交互、有专属图标；我们实现了拖动但没给任何视觉提示
 ```
 
+### G-16 `l2d_shift` 构图偏移的单位换算未定 — `GAP`（已提取数据，应用默认关）
+| 项 | 内容 |
+|---|---|
+| 真源 | `live2dContainer.localPosition = l2dShift`（`mainlive2dpainting.lua:176`），`l2dShift = l2d_shift - skin_shift`（`newmainmellowtheme.lua:107`）|
+| 数据 | 已提取 `ship_l2d_shift.json`（236 皮肤 / by_model 176 个非默认）|
+| 问题 | `localPosition` 是 **Canvas 单位**，由 CanvasScaler 换算到屏幕。本页无等价 scaler，模型已 fit 居中，再按 1:1 像素加 ⇒ **重复偏移** |
+| 实测后果 | 启用后 `feiteliekaer_4`（dx=380.8）的 `TouchDrag28` stage x=1109..1432，视口宽 1049 ⇒ **分屏线被推出视口**，拖动回归 0/0 |
+| 当前 | `shiftOf()` 默认返回 null，需 `window.__l2ShiftOn=1` 才生效 |
+| 待解决 | ① CanvasScaler.referenceResolution ② referenceMatch 算法 ③ wrap 与画布的对应 ④ 换算公式 `shift_px = shift * scaleFactor` |
+| 详见 | `docs/DIAG_l2d_tips_interaction_hint_20261114.md` 第十节 |
+
 ### G-09 全库批量回归 — `GAP`
 | 项 | 内容 |
 |---|---|
