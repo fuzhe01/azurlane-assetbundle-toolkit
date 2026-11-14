@@ -356,3 +356,79 @@ initOvHoldN: 1        ← 仍在重申（保住 start_value）
 原因：`onMove` 里的 `put(31)` 发生在**本帧 commit 之后** ⇒ 下帧才生效，
 而下帧又会被新一轮写入覆盖。兜底层的作用是**把本帧拖动值在 commit 前最后一刻写进去**，
 这是结构上必需的（事件回调与渲染帧的固有错位），已降为 31（与拖动同档），不再需要特殊高优先级。
+
+
+---
+
+## 十、🔴 第五轮定稿：判据必须是**真源双路径取并集**（2026-11-14 13:25）
+
+> 用户的质疑："『两类都重申但分优先级』是否与游戏一致？"
+> **答：不一致。我第四轮的修法仍然错。**
+
+### 第四轮错在哪
+我按 `ignore_action + 可拖性` 分两类，**两类都重申**（只是优先级不同）。
+查真源后发现：`ignore_action` 与"要不要重申"**完全无关**，这个分类整个是臆造的。
+
+### 真源判据（两条路径，必须取并集）
+
+**路径 A — `live2ddrag.lua:631-665` `updateParameterUpdateFlag`**
+```lua
+if type == DRAG_CLICK_ACTION(2)          then _parameterUpdateFlag = true
+elseif type == DRAG_RELATION_IDLE(5)     then …（按 remove_com_list 动态挂摘）
+elseif type == DRAG_DOWN_TOUCH(8)        then true
+elseif type == DRAG_LISTENER_EVENT(7)    then true
+elseif type == DRAG_ANIMATION_PLAY(10)   then true
+elseif type == DRAG_WITH_PARAMETER_MOVE(13) then true
+elseif type == DRAG_MOVE_DOWN_UP(14)     then true
+elseif type == DRAG_GAME_XIAQI(15)       then true
+else                                          false      ← 含 type=nil
+```
+
+**路径 B — `live2ddrag.lua:688-712` `updateDrag`（我第四轮漏了这条）**
+```lua
+updateDrag():
+    if not offsetX and not offsetY then return end      -- :689 有 offset 才继续
+    if _active then
+        if offsetX and offsetX ~= 0 then offsetDragX = offsetDragTargetX + (mouse.x - down.x)/offsetX end
+        if offsetY and offsetY ~= 0 then offsetDragY = offsetDragTargetY + (mouse.y - down.y)/offsetY end
+        setTargetValue(fixParameterTargetValue(...))
+    end
+    _parameterUpdateFlag = true                          -- ★ :711 **无条件置 true**
+```
+
+**执行顺序（`stepParameter`，`:608-622`）**：
+```
+:612 updateParameterUpdateFlag()   ← 路径 A（先）
+:614 updateDrag()                  ← 路径 B（后）⇒ 它的 true 覆盖 A 的结果
+:617 updateParameterValue()        ← 消费 flag
+```
+⇒ **只要该行有 `offset_x` 或 `offset_y`，flag 恒为 true ⇒ 每帧重申**。
+
+### 对本轮 case
+`touch_drag28` 有 `offset_x:-50` ⇒ 走路径 B ⇒ **真源确实每帧重申**。
+我第四轮"只按 type 判"会导致 `type=nil` 时不重申 ⇒ `start_value` 被曲线抹成 0
+⇒ 实测 `t28` 起始变 0、几何位置改变、连可点坐标都算不出来。
+
+### 最终判据
+```js
+const _T_REPEAT = [2,5,7,8,10,13,14,15];                    // 路径 A
+const _hasOffset = (typeof _r.offset_x==='number' && _r.offset_x!==0)
+                || (typeof _r.offset_y==='number' && _r.offset_y!==0);
+const _needRepeat = _T_REPEAT.indexOf(Number(_r.type)) >= 0 || _hasOffset;   // A ∪ B
+```
+
+### 验证
+```
+起始 t28: -30            ← start_value 正确保持
+左拖 150px → -27.984     ← 拖动生效
+f4 自愈 ①②③④ 全通过
+点空白播 main FAIL 0
+ignore_action 门 双阴性 PASS
+```
+
+### 三轮判据演变（记下来，避免再绕）
+| 轮次 | 判据 | 状态 |
+|---|---|---|
+| 原代码 | `ignore_action` ⇒ 每帧重申 | ❌ 臆造，压死拖动 |
+| 第四轮（我） | `ignore_action` + 可拖性，两类都重申、分优先级 | ❌ 仍然臆造，只是把错压轻了 |
+| **第五轮（定稿）** | **`type ∈ 集合` ∪ `有 offset_x/offset_y`** | ✅ 真源双路径，逐行核过 |

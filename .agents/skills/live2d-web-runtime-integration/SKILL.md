@@ -1,7 +1,7 @@
 ---
 name: live2d-web-runtime-integration
 description: 在网页里集成 Live2D Cubism Web 运行时做模型渲染与动作播放（pixi 6.5.2 + live2dcubismcore 5.1.0 + pixi-live2d-display 0.4.0 组合），覆盖 model3.json 加载、动作触发（startMotion 传参陷阱）、按部位点击触发（HitAreas 命中判定）、模型尺寸与 fit 基准、交互层反模式、内存销毁与无头 CDP 验证判据，**以及"点模型说话 + 台词字幕"层（§9：语音被下一条动作 dispose、首播竞态、按皮肤序号取词、正文与音频同源、字幕要在全屏目标内、开关验收要反向证据、"这一格没声"要先分清是没接上还是上游没下发）**，**以及逐帧探针的仪器体检前置（§25：十三条仪器 bug，含「手动 `im.update` 步进不能代替自然播放」与「冻结后首帧 extract 仍会推进一次，必须先丢弃一帧」、出帧源解耦、采样点挂 `coreModel.update` 入口、保活必须周期重发、坐标只许用页面出口、`stringify` 丢 undefined 键、pins 对比须先让渡）**，**以及「模型少了一个部件」的定性流程（§27：不透明度绑定反查必须带阳性对照、几何镜像配对区分「有件但关着」与「真的缺件」、真实播放态不冻结审计回答观感、像素差分不能当缺件证据、canvas rect 只许问页面、`getParameterId` 不存在、`getParameterIndex` 越界返回 count）**。当需要让 .moc3/.model3 模型在浏览器里"真的动起来"、或反馈"模型不动/乱抖/点不出动作/显示不全/少一只鞋少一条腿/某个部位消失"、或要在国内网络下载 Live2D 运行时库时使用。触发词：Live2D 网页播放、Cubism 运行时、pixi-live2d-display、Live2DModel 动作、模型点不动、idle 不播、HitAreas 点击、播完动作就卡死、判定区全丢、参数残留复位、模型画面是碎片堆、部件乱叠在一起、贴图错绑、Textures 顺序、加载成功但画面错乱、话没说完就被掐、一点声音都没有、台词字幕、点立绘出声、全屏没字幕、有声没字幕、audio 播放器看不见、逐帧探针、出帧源、1Hz 节流、fps 假绿、探针仪器坏了、部位消失、少一只鞋、少一条腿、部件是不是丢了、参数反查、不透明度绑定、镜像配对、参数效果测量、冻眨眼、相对阈值、整模重建。不适用于 Live2D 模型文件的 AssetBundle 逆向还原（那是 unity-assetbundle-painting-restore）与纯截图导出（headless-chrome-cdp-batch-export）。
-version: 1.10.60
+version: 1.10.61
 ---
 
 # Live2D 网页运行时集成
@@ -3104,5 +3104,49 @@ _initOvHold.set(pid, {v:sv, prio: _isDraggable ? P_BASE(10) : P_STATE(30)});
 原因：`onMove` 的 `put` 在本帧 `commit` **之后**，下帧才生效，而下帧又被新写入覆盖。
 ⇒ 「本帧拖动值在 commit 前最后一刻写一次」是**事件回调与渲染帧固有错位**的结构性必需，
 不是绕过 bug 的临时手段。
+
+---
+
+### §28-补五 判「参数要不要每帧重申」：真源有**两条**置 flag 的路径，必须取并集
+
+**踩坑史**：这个问题我判错了三轮。
+| 轮次 | 判据 | 结果 |
+|---|---|---|
+| 原代码 | `ignore_action ⇒ 每帧重申` | ❌ 臆造，压死拖动 |
+| 第2轮 | `ignore_action` + 可拖性分两类都重申 | ❌ 仍然臆造 |
+| **定稿** | **`type ∈ 集合` ∪ `有 offset_x/offset_y`** | ✅ 真源双路径 |
+
+**真源两条路径（`live2ddrag.lua`）**
+```
+路径A :631-665  updateParameterUpdateFlag
+        type ∈ {2,5,7,8,10,13,14,15} ⇒ _parameterUpdateFlag = true
+        else（含 type=nil）          ⇒ false
+
+路径B :688-712  updateDrag          ← **容易漏掉这条**
+        :689  if not offsetX and not offsetY then return end
+        :711  _parameterUpdateFlag = true        ← 无条件置 true
+```
+**执行顺序（`stepParameter` :608-622）**：
+```
+:612 updateParameterUpdateFlag()  ← A 先
+:614 updateDrag()                 ← B 后 ⇒ 它的 true 覆盖 A
+:617 updateParameterValue()       ← 消费 flag
+```
+⇒ **只要有 `offset_x`/`offset_y`，flag 恒 true ⇒ 每帧重申**。
+
+**判据**
+```js
+const _needRepeat = [2,5,7,8,10,13,14,15].includes(Number(r.type))
+                 || (typeof r.offset_x==='number' && r.offset_x!==0)
+                 || (typeof r.offset_y==='number' && r.offset_y!==0);
+```
+
+**错判的代价（可观测）**：`type=nil` 但 `offset_x` 非 0 的行若不重申，
+`start_value` 被动作曲线抹成 moc3 默认值 ⇒ **几何位置改变** ⇒ 连可点坐标都算不出来
+（实测 `touch_drag28` 从 -30 变 0 后，原来能命中的坐标全部失效）。
+
+**教训**：查"某字段是否影响行为"时，**必须搜该字段的全部消费点**，
+不能只看到一个函数就下结论。`ignoreAction` 全库只有 2 处消费（`:48`/`:236`），
+而真正决定 flag 的是 `updateDrag` 的**无条件赋值**——两者完全无关。
 
 ---
