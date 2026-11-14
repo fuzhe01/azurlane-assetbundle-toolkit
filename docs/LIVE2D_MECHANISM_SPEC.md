@@ -3069,6 +3069,73 @@ if not painting:IslimitYPos() then slot2.enabled = true end   -- PinchZoom 仅�
 
 **判定依据**：不是「难做」，而是**输入方式本身不存在**。
 
+## 二十八、核对目标里的「67/67」等分母（2026-11-15）
+
+### 28.1 四个文件的分母全部核实
+
+| 文件 | 行数 | 函数数 | 目标声称 | 结论 |
+|---|---|---|---|---|
+| `live2ddrag.lua` | 1547 | **67** | 67/67 | ✅ 对得上（两种正则交叉核对，无重名）|
+| `mainlive2dpainting.lua` | 453 | **30** | 30/30 | ✅ 对得上 |
+| `mainpaintingview.lua` | 419 | 28 | （未声明）| — |
+| `live2dpainting.lua` | 1595 | **62** | 「关键段」 | ⚠️ 只读了关键段 |
+| `live2d.lua` | 1525 | **62** | 「遮罩段」 | ⚠️ 只读了遮罩段 |
+
+**两个声明属实。** 但 `live2dpainting.lua` 的 62 个函数里，6 个大型函数此前没读过：
+```
+GenerateData        318 行   ← 构造入口
+getDragCommonData   168 行
+changeTriggerFlag   166 行
+Dispose              81 行
+applyActiveData      80 行
+loadLive2dData       68 行
+```
+
+### 28.2 读 `GenerateData`（318 行）发现 5 个配置字段
+
+```lua
+L120  gyro            = skin.gyro
+L131  l2dDragRate     = skin.l2d_drag_rate
+L160  lip_sync_gain   （CubismCriSrcMouthInput.Gain）
+L164  lip_smoothing   （同上 .Smoothing）
+L170  l2d_para_range  （liveCom:SetParaRange）
+```
+
+**页面引用次数**：`gyro` 27 次 ✅ / 其余四个 **各 0 次**。
+
+### 28.3 但核实后四个字段**全属 B 类（不实现）**
+
+| 字段 | 数据影响面 | 为什么不做 |
+|---|---|---|
+| `lip_sync_gain` | **2887 条全是 0** | `if gain ~= 0` 恒假 ⇒ 无影响 |
+| `lip_smoothing` | **2887 条全是 0** | 同上 |
+| `l2d_drag_rate` | 49 条非空（`[0.5,0.5,0.5]` ×21 / `[0.5,1,1]` ×5 / `[0.33,...]` ×4）| **乘数基准 `uv3/uv4/uv5` 在反编译产物里丢失** |
+| `l2d_para_range` | 95 条，值是**参数名字符串** | 缺 `range` 值（该字段只存参数名，不存范围）|
+
+**`l2d_drag_rate` 为什么不猜**：
+```
+真源：liveCom.DragRateX = rate[1] * uv3
+      liveCom 是 Cubism 官方「拖拽跟随」组件（默认 DragRateX/Y 通常为 1）
+本页：自己算的 —— 归一化坐标 × CubismLookParameter.Factor（30/10/1）
+⇒ **两条不同的数据通路**，不能直接对应
+⇒ 且 uv3/uv4/uv5 无赋值点（全库搜 DragRateX 只 8 处，
+   其中 2 处是 `DampingTime = 0.3` 的 SetCenterPart 复位，不是乘数基准）
+⇒ 缺信息，不猜
+```
+
+### 28.4 这一步的价值：把「以为覆盖了」变成「知道覆盖到哪」
+
+```
+目标声称 67/67 + 30/30  → 核实为真
+但 live2dpainting.lua 62 个函数只读了「关键段」
+  → 补读 6 个大型函数
+  → 发现 5 个字段
+  → 核实后 4 个属 B 类、1 个（gyro）页面已用
+⇒ **净新增实现 0，但「未覆盖区域」从「不知道多大」变成「已知剩哪些」**
+```
+
+**这就是 §39 的 B 类判定的实际用法**：不是不查，而是查完给出**可复核的不做理由**。
+
 ## 五、待读清单
 
 ```

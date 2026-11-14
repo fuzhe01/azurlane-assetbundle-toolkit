@@ -216,6 +216,32 @@
 | **③ `actionWaiting`** | 真源用它防重入（`if actionWaiting then return end`）。<br>本项目已有等价机制：`__l2play` 内部判组存在 + `_fallbackOnce` 的 `_fbFor` 去重<br>⇒ **语义已词达，无需另建** |
 | 处理 | ❍ 不实现。三条都不是「漏做」：① 数据不存在 ② 架构不需要 ③ 语义已覆盖 |
 
+### G-24 `l2d_drag_rate` / `lip_sync_gain` / `lip_smoothing` / `l2d_para_range` — `核定结论（不实现）`
+| 字段 | 数据影响面 | 真源消费点 | 结论 |
+|---|---|---|---|
+| `lip_sync_gain` | **全库 2887 条全是 0** | `if gain and gain ~= 0 then ...Gain = gain` | **B 类**：条件恒假 ⇒ 无影响 |
+| `lip_smoothing` | **全库 2887 条全是 0** | `if smoothing and smoothing ~= 0 then ...` | **B 类**：同上 |
+| `l2d_drag_rate` | 49 条非空（如 `[0.5,0.5,0.5]` 21 条 / `[0.5,1,1]` 5 条 / `[0.33,0.33,0.33]` 4 条）| `liveCom.DragRateX/Y/DampingTime = rate[i] * uv3/uv4/uv5` | **B 类**：乘数基准 `uv3/uv4/uv5` 在反编译产物里**丢失**，无法确定绝对值 |
+| `l2d_para_range` | 95 条指定单参数名（如 `"ParamEyeBallY"`）| `liveCom:SetParaRange(name, range)` | **B 类**：`range` 值本身不在该字段里（字段只存参数名），需另一张表 |
+| `gyro` | 27 处页面已用 | — | ✅ 已实现 |
+
+**`l2d_drag_rate` 为什么不猜**：
+```
+真源是 liveCom.DragRateX = rate[1] * uv3
+       其中 liveCom 是 Cubism 官方的「拖拽跟随」组件（默认 DragRateX/Y 通常为 1）
+而本页的跟随是**自己算的**：归一化坐标 × CubismLookParameter.Factor（30/10/1）
+⇒ 两条是不同的数据通路，不能直接对应
+⇒ 而 uv3/uv4/uv5 的值在反编译产物里没有赋值点（已全库搜 `DragRateX` 只找到 8 处，
+   其中 2 处是 DampingTime=0.3 的 SetCenterPart 复位，不是乘数基准）
+⇒ **缺信息，不猜。** 若要做，需先拿到 Cubism 组件的默认值或一张游戏截图做参照
+```
+
+**`l2d_para_range` 为什么不做**：字段值是**参数名字符串**（`"ParamEyeBallY"`），
+而 `SetParaRange(name, range)` 还需要一个 `range`——那个值**不在这个字段里**。
+
+**归类依据（（技能 §39）**：四个字段全部属 **B 类（本项目不存在该问题路径 / 信息不足）**，
+不是 A 类（数据有 + 页面错）—— 因为它们要么条件恒假、要么缺乘数基准、要么缺 range 值。
+
 ### G-09 全库批量回归 — `GAP`
 | 项 | 内容 |
 |---|---|
