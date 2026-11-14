@@ -234,3 +234,76 @@ JSON 结构：
 
 **结论：外部项目没有可直接抄的「交互提示」实现**，但真源本身已经给了完整规格，
 按上面 6 步自建即可。
+
+
+---
+
+## 八、附：同轮扫出的第二张表 `ship_skin_newmainui_shift`（已实现）
+
+系统扫 `sharecfg` 634 个文件，内容含 `l2d`/`live2d` 的共 **10 个**：
+
+| 表 | 状态 |
+|---|---|
+| `ship_l2d.lua` | 已处理（核心交互配置）|
+| **`ship_l2d_tips.lua`** | **G-15，本轮发现** |
+| **`ship_skin_newmainui_shift.lua`** | **本轮发现并已实现** |
+| `character_voice.lua` | 已处理（`l2d_action`）|
+| `l2dhx.lua` | 已核对：26 白名单 = 26 目录，**零差异**，无需动作 |
+| `gametip.lua` | 无需动作（提示文案）|
+| `gameset.lua` | `l2d_tips_default_icon="L2DUI"`（供 G-15 用）|
+| `settings_other_template.lua` | `LIVE2D_STATUS_SAVE`：代码 `GetInt(...,1)` **默认 1=开启**，我们已实现的持久化正确 |
+| `pay_data_display.lua` / `activity_template.lua` | 不相关（礼包/活动）|
+
+### `l2d_shift` 的真实语义（第一版我理解错了）
+
+真源 `mainpaintingshift.lua` 里是 **9 元素扁平数组**，不是每名字一个 4 元组：
+```lua
+meshImageShift = Vector3(slot1[1], slot1[2], 0)
+l2dShift       = Vector3(slot1[3], slot1[4], 0)   -- ★ L2D x,y
+spineShift     = Vector3(slot1[5], slot1[6], 0)
+scale          = Vector3(slot1[7], slot1[7], 1)
+l2dScale       = Vector3(slot1[8], slot1[8], 1)   -- ★ L2D 缩放
+spineScale     = Vector3(slot1[9], slot1[9], 1)
+```
+而 `newmainmellowtheme.lua:107 GetConfigShift` 拼这个 9 元数组时用的是**差值**：
+```lua
+l2d x = l2d_shift[1] - skin_shift[1]
+l2d y = l2d_shift[2] - skin_shift[2]
+l2dScale = l2d_shift[4]
+```
+消费点 `mainlive2dpainting.lua:176/185`：`live2dContainer.localPosition = l2dShift`
+⇒ **直接当 UI 像素偏移**。
+
+**按差值口径重算，影响面从 55 涨到 176 / 236**（dx 165 · dy 48 · scale 5）。
+
+### 已实现（`gallery_src/index.html`）
+```js
+// apply() 内部**实时**求值（不能提到外面做闭包常量，否则消融/切皮肤都不生效）
+const apply=()=>{
+  const sh=shiftOf(sk.key);
+  const shS=(sh&&isFinite(sh.scale)&&sh.scale>0)? sh.scale : 1;
+  const shDx=(sh&&isFinite(sh.dx))? sh.dx : 0;
+  const shDy=(sh&&isFinite(sh.dy))? sh.dy : 0;
+  const k=baseK*shS*z; mdl.scale.set(k);
+  mdl.x=wrap.clientWidth/2-fx*k+ox+shDx*shS;
+  mdl.y=wrap.clientHeight/2-fy*k+oy-shDy*shS; };   // Unity y 向上 ⇒ dy 取反
+```
+
+### 消融对照（决定性）
+新增测试出口 `window.__l2RefitNow()`（只重算取景、不改视口，
+否则 refit 抖动会污染对照 —— 实测会让默认模型假性偏移 28.4px）。
+
+```
+feiteliekaer_4  shift={dx:380.8}   开 x=410.49   关 x=29.69   差 **380.80** ← 精确等于 dx
+aerbien_3       shift=null         开=关=157.05                 ← 不受影响
+ankeleiqi_2     shift=null         开=关=52.06                  ← 不受影响
+```
+
+⇒ **`feiteliekaer_4` 此前在画廊里一直偏 380 像素**（用户反复测的正是它）。
+`aerbien_3` 是默认值 —— 这就是为什么只测 `aerbien_3` 时看不出问题。
+
+### 产出
+```
+scripts/build_l2d_shift.py            → Output/gallery_v2/ship_l2d_shift.json (78.0 KB)
+  by_model: 176 个模型（非默认才入表，省体积）
+```

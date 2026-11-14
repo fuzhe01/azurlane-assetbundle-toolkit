@@ -1,7 +1,7 @@
 ---
 name: live2d-web-runtime-integration
 description: 在网页里集成 Live2D Cubism Web 运行时做模型渲染与动作播放（pixi 6.5.2 + live2dcubismcore 5.1.0 + pixi-live2d-display 0.4.0 组合），覆盖 model3.json 加载、动作触发（startMotion 传参陷阱）、按部位点击触发（HitAreas 命中判定）、模型尺寸与 fit 基准、交互层反模式、内存销毁与无头 CDP 验证判据，**以及"点模型说话 + 台词字幕"层（§9：语音被下一条动作 dispose、首播竞态、按皮肤序号取词、正文与音频同源、字幕要在全屏目标内、开关验收要反向证据、"这一格没声"要先分清是没接上还是上游没下发）**，**以及逐帧探针的仪器体检前置（§25：十三条仪器 bug，含「手动 `im.update` 步进不能代替自然播放」与「冻结后首帧 extract 仍会推进一次，必须先丢弃一帧」、出帧源解耦、采样点挂 `coreModel.update` 入口、保活必须周期重发、坐标只许用页面出口、`stringify` 丢 undefined 键、pins 对比须先让渡）**，**以及「模型少了一个部件」的定性流程（§27：不透明度绑定反查必须带阳性对照、几何镜像配对区分「有件但关着」与「真的缺件」、真实播放态不冻结审计回答观感、像素差分不能当缺件证据、canvas rect 只许问页面、`getParameterId` 不存在、`getParameterIndex` 越界返回 count）**。当需要让 .moc3/.model3 模型在浏览器里"真的动起来"、或反馈"模型不动/乱抖/点不出动作/显示不全/少一只鞋少一条腿/某个部位消失"、或要在国内网络下载 Live2D 运行时库时使用。触发词：Live2D 网页播放、Cubism 运行时、pixi-live2d-display、Live2DModel 动作、模型点不动、idle 不播、HitAreas 点击、播完动作就卡死、判定区全丢、参数残留复位、模型画面是碎片堆、部件乱叠在一起、贴图错绑、Textures 顺序、加载成功但画面错乱、话没说完就被掐、一点声音都没有、台词字幕、点立绘出声、全屏没字幕、有声没字幕、audio 播放器看不见、逐帧探针、出帧源、1Hz 节流、fps 假绿、探针仪器坏了、部位消失、少一只鞋、少一条腿、部件是不是丢了、参数反查、不透明度绑定、镜像配对、参数效果测量、冻眨眼、相对阈值、整模重建。不适用于 Live2D 模型文件的 AssetBundle 逆向还原（那是 unity-assetbundle-painting-restore）与纯截图导出（headless-chrome-cdp-batch-export）。
-version: 1.10.67
+version: 1.10.68
 ---
 
 # Live2D 网页运行时集成
@@ -3442,5 +3442,59 @@ rec('D2-no-entry', 'M', real_defect == 0,
 **附带收获**：这轮 135 个 no-entry 里，130 个是「该皮肤本来就没这个 draw 名」、
 4 个是「皮肤 `ship_l2d_id` 为空」（分类器把 moc3 所有 drawable 都当候选 ⇒ 假阳性）、
 1 个孤儿行。**真缺陷 0。**
+
+---
+
+### §31 构图偏移 `l2d_shift`：每张皮肤的 localPosition，别用统一 fit 了事
+
+**真源链**
+```
+sharecfg/ship_skin_newmainui_shift.lua          236 皮肤，每皮肤 4 个 4 元组
+  skin_shift / l2d_shift / spine_shift          各 { x, y, ?, scale }
+
+view/newmain/theme/mainpaintingshift.lua        拼成 9 元扁平数组
+  l2dShift = Vector3(slot1[3], slot1[4], 0)     ← 下标 3,4（Lua 1-based）
+  l2dScale = Vector3(slot1[8], slot1[8], 1)
+
+view/newmain/theme/newmainmellowtheme.lua:107 GetConfigShift   ★ 用的是**差值**
+  l2d x = l2d_shift[1] - skin_shift[1]
+  l2d y = l2d_shift[2] - skin_shift[2]
+  l2dScale = l2d_shift[4]
+
+view/newmain/view/painting/mainlive2dpainting.lua:176/185
+  live2dContainer.localPosition = l2dShift      ← 直接当 UI 像素偏移
+```
+
+**两个坑（都栽过）**
+```
+① 别假设 `l2d_shift = {x,y,z,scale}` 就直接用 l2d_shift[0..3]
+   —— 真实是 4 元组但**只有 [1][2][4] 有用**，且要和 skin_shift 求差。
+   按"直接用"口径算出 55/236 非默认；按"差值"口径是 **176/236**。
+
+② `apply()` 里的 shift **必须实时求值**，不能 `const _sh=shiftOf(key)` 提到外面：
+   提到外面 ⇒ 消融开关和运行时切皮肤都不生效（实测三次位置完全不变）。
+```
+
+**应用口径**
+```js
+const sh = shiftOf(sk.key);
+const k  = baseK * (sh.scale||1) * z;
+mdl.scale.set(k);
+mdl.x = wrap.clientWidth/2 - fx*k + ox + sh.dx;
+mdl.y = wrap.clientHeight/2 - fy*k + oy - sh.dy;   // Unity y 向上 ⇒ dy 取反
+```
+
+**消融对照的正确做法**
+改窗口尺寸触发 ResizeObserver 会连带改 `baseK`，
+把「shift 的影响」和「refit 的抖动」混在一起（实测默认模型也假性偏 28.4px）。
+⇒ 必须加一个「只重算取景、不动视口」的出口（本项目 `window.__l2RefitNow()`）。
+
+实测（差值口径）：
+```
+feiteliekaer_4 dx=380.8  开 x=410.49 / 关 x=29.69  差 380.80 ← 精确等于 dx
+aerbien_3      默认      开=关=157.05              ← 不受影响
+```
+⇒ **`feiteliekaer_4` 此前一直偏 380 像素**；而 `aerbien_3` 恰好是默认值，
+  这就是「只测一个模型看不出问题」的典型 —— 抽样必须覆盖「有非默认值的样本」。
 
 ---
