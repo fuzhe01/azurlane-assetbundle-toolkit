@@ -294,3 +294,65 @@ f4 自愈 ①              main_1/main_2/main_3（3 种）
 f4 自愈 ③              -30 → -16.538
 点空白播 main           FAIL 0
 ```
+
+
+---
+
+## 九、🔴 第④层真凶：`_initOvHold` 的 `ignore_action` 分类错（2026-11-14 13:10）
+
+### 真凶
+`stateApply` 里有一段「初始化 Override」，按 `ignore_action` 分类：
+```js
+const _ignoreAct = !!_r.ignore_action;
+if(_ignoreAct){
+    _initOvHold.set(_pid, _sv);          // 进"每帧重申"名单
+}
+// 每帧：
+_initOvHold.forEach((_sv2,_pid2) => paramExec.put(_pid2, Number(_sv2), P_STATE));
+```
+`TouchDrag28` 有 `ignore_action:1` + `start_value:-30`
+⇒ 每帧被 `put(-30, P_STATE=30)` ⇒ **拖动的 31/999 都被顶掉**。这就是第③层"后写者"。
+
+### 原分类为什么错（真源铁证）
+真源 `ignoreAction` **全库只有 2 处**：
+```lua
+live2ddrag.lua:48   slot0.ignoreAction = slot1.ignore_action == 1
+live2ddrag.lua:236  if slot0.ignoreAction and slot0.l2dIsPlaying then return end
+                    ↑ 只拦「动作播放中不许起拖」，**从不阻止参数被改写**
+```
+⇒ 原注释写的「ignore_action ⇒ 动作不该动它 ⇒ 每帧重申初值」是**我们的推断，不是真源语义**。
+
+`TouchDrag28` 恰好同时满足「`ignore_action:1`」和「`kind:'drag'` + `param` + `offset_x` + `revert:-1`」，
+原代码二选一 ⇒ 被归进"每帧重申" ⇒ 拖动被完全压死。
+
+### 修法：两类都重申，但用**不同优先级**
+```js
+const _isDraggable = (_r.kind==='drag' || _r.kind==='circle'
+                      || typeof _r.offset_x==='number' || typeof _r.offset_y==='number');
+_initOvHold.set(String(_pid), {v:_sv, prio:(_isDraggable ? P_BASE : P_STATE)});
+```
+- **必须重申**（不能只写一次）：本页 `paramExec` 写的是 core 参数，动作曲线每帧覆盖；
+  真源 `live2d.lua:506` 的 `AddParameterValue` 写的是 `liveCom` **组件级参数**，
+  那条通道不受 motion 曲线管辖 —— 这是本页与真源的**结构性差异**，必须用重申补偿。
+- **可拖行用 `P_BASE(10)`**：高于动作曲线、低于拖动(31)与装扮(40) ⇒ 玩家操作永远赢。
+
+### 验证
+```
+initOvHoldN: 1        ← 仍在重申（保住 start_value）
+起始 t28: -30          ← 初始值正确
+左拖 200px → -27.10
+左拖 600px → -21.28
+左拖 1200px → -9.00    ← 连续响应
+```
+
+### 关于 `prio 999` 兜底层的结论（消融实验）
+**它不是补丁，是必要的。** 消融（加 `__l2NoOverrideLayer` 开关关掉它）：
+```
+兜底层已关  起始 t28: -30
+  左拖 200px 拖中=-30     ← 完全失效
+  左拖 600px 拖中=-30
+  左拖1200px 拖中=-30
+```
+原因：`onMove` 里的 `put(31)` 发生在**本帧 commit 之后** ⇒ 下帧才生效，
+而下帧又会被新一轮写入覆盖。兜底层的作用是**把本帧拖动值在 commit 前最后一刻写进去**，
+这是结构上必需的（事件回调与渲染帧的固有错位），已降为 31（与拖动同档），不再需要特殊高优先级。

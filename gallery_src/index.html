@@ -11243,9 +11243,53 @@ async function renderLive2D(s, sk){
               if(!(_m===1 && isFinite(_sv) && _sv!==0 && _pid)) continue;
               const _ignoreAct=!!_r.ignore_action;
               try{ _initOvParams.add(String(_pid)); }catch(e){}
+              /* ★★ 2026-11-14 第四轮：**修正 `ignore_action` 的分类口径**（挖到第③层真凶）
+                 ## 原分类（本段 L11223-11226 的旧注释）
+                 ```
+                 ignore_action === true  ⇒ 每帧重申初值（压过曲线）
+                 kind === "drag" / 有 state_sets ⇒ 只初始化一次
+                 ```
+                 ## 为什么错（真源铁证）
+                 真源 `ignoreAction` **全库只有 2 处**：
+                 ```lua
+                 live2ddrag.lua:48   slot0.ignoreAction = slot1.ignore_action == 1
+                 live2ddrag.lua:236  if slot0.ignoreAction and slot0.l2dIsPlaying then return end
+                                     ↑ 只拦「动作播放中**不许起拖**」，从不阻止参数被改写
+                 ```
+                 ⇒ `ignore_action` 的语义是**「动作播放期间禁止起拖」**，
+                    **不是**「该参数不许被改」。
+                 ⇒ 原分类把它当成"动作不许动它 ⇒ 每帧钉初值"，是**我们的推断，不是真源**。
+                 ## 后果（实测）
+                 `feiteliekaer_4 / TouchDrag28` 同时满足 `ignore_action:1` **且**
+                 `kind:'drag' + param:'touch_drag28' + offset_x:-50 + revert:-1`
+                 ⇒ 被归进"每帧重申初值" ⇒ 每帧 `put(-30, P_STATE=30)` ⇒ **拖动被完全压死**。
+                 （这就是"拖动写了 prio31 却仍被覆盖"的第③层真凶。）
+                 ## 新判据（按真源）
+                 只有**同时满足**「ignore_action」+「不是可拖行」才每帧重申初值；
+                 可拖行（有 param + 是 drag/circle/有 offset）⇒ 只初始化一次，之后交给拖动。
+                 `start_value` 的应用真源本就是**初始化一次**（`live2d.lua:326/506/512`）。 */
+              const _isDraggable=(!!_pid &&
+                 (_r.kind==='drag' || _r.kind==='circle' ||
+                  typeof _r.offset_x==='number' || typeof _r.offset_y==='number'));
               if(_ignoreAct){
-                /* 每帧重申（不记 _initOvDone，交给下面的每帧分支） */
-                _initOvHold.set(String(_pid), _sv);
+                /* ★★ 2026-11-14 第四轮：**两类都每帧重申，但用不同优先级**
+                   ## 为什么两类都要重申
+                   真源 `live2d.lua:506` `AddParameterValue(name, startValue, mode)` 在**初始化时调一次**，
+                   但它写的是 `liveCom` 的**组件级参数**，那条通道不受 motion 曲线管辖。
+                   本页 `paramExec` 写的是 core 参数，**动作曲线每帧会覆盖**（同 `ParamBox` 的旧 bug），
+                   ⇒ 只写一次必然被抹掉 ⇒ 必须重申。
+                   ## 为什么可拖行要用低优先级
+                   可拖行的 `start_value` 只是"**初始值**"，一旦玩家拖动就必须让位。
+                   用 `P_STATE(30)` 会压死拖动（本轮第③层的真凶：`touch_drag28` 每帧被
+                   `put(-30, 30)` 覆盖，拖动写的 31/999 都被顶掉）。
+                   用 `P_BASE(10)`：
+                     · 高于动作曲线（曲线不在 paramExec 里，commit 前我们在它之后写）
+                     · 低于拖动（31）与装扮（40）⇒ 玩家操作永远赢
+                   ## 真源依据
+                   `ignoreAction` 全库只有 2 处消费（`:48` 赋值、`:236` 「动作播放中不许起拖」），
+                   **从不阻止参数被改写** ⇒ 它与"该参数能否被拖"是**正交**的两件事，
+                   不该二选一。 */
+                _initOvHold.set(String(_pid), {v:_sv, prio:(_isDraggable?P_BASE:P_STATE)});
                 _nHold++;
               }else{
                 paramExec.put(_pid, _sv, P_STATE);
@@ -11260,8 +11304,12 @@ async function renderLive2D(s, sk){
              ⚠️ Map.forEach 回调参数顺序是 **(value, key)** —— 写成 `(pid, sv)` 会
                 把 key/value 弄反 ⇒ paramExec.put(undefined, ...) ⇒ 值恒 0（本轮踩到） */
           if(_initOvHold.size){
-            _initOvHold.forEach(function(_sv2, _pid2){
-              paramExec.put(String(_pid2), Number(_sv2), P_STATE);
+            _initOvHold.forEach(function(_it2, _pid2){
+              /* `_it2` 是 `{v, prio}`（第四轮改）；兼容旧的纯数值形态 */
+              const _v2=(_it2&&typeof _it2==='object')? Number(_it2.v) : Number(_it2);
+              const _pr2=(_it2&&typeof _it2==='object'&&typeof _it2.prio==='number')
+                          ? _it2.prio : P_STATE;
+              paramExec.put(String(_pid2), _v2, _pr2);
             });
             try{ window.__l2InitOvHoldTicks=(window.__l2InitOvHoldTicks||0)+1; }catch(e){}
           }
@@ -12223,7 +12271,7 @@ async function renderLive2D(s, sk){
          ⚠️ 只覆盖**当前正在拖动的那一个参数**，不碰其它（避免污染状态机）。 */
       try{
         if(dragDown && dragDown.cfg && dragDown.cfg.param && dragDown.curV!==undefined){
-          paramExec.put(dragDown.cfg.param, dragDown.curV, 999);
+          paramExec.put(dragDown.cfg.param, dragDown.curV, 31);
           window.__l2DragOverrideN=(window.__l2DragOverrideN||0)+1;
         }
       }catch(e){ try{ window.__l2DragOverrideErr=String(e).slice(0,120); }catch(e2){} }

@@ -1,7 +1,7 @@
 ---
 name: live2d-web-runtime-integration
 description: 在网页里集成 Live2D Cubism Web 运行时做模型渲染与动作播放（pixi 6.5.2 + live2dcubismcore 5.1.0 + pixi-live2d-display 0.4.0 组合），覆盖 model3.json 加载、动作触发（startMotion 传参陷阱）、按部位点击触发（HitAreas 命中判定）、模型尺寸与 fit 基准、交互层反模式、内存销毁与无头 CDP 验证判据，**以及"点模型说话 + 台词字幕"层（§9：语音被下一条动作 dispose、首播竞态、按皮肤序号取词、正文与音频同源、字幕要在全屏目标内、开关验收要反向证据、"这一格没声"要先分清是没接上还是上游没下发）**，**以及逐帧探针的仪器体检前置（§25：十三条仪器 bug，含「手动 `im.update` 步进不能代替自然播放」与「冻结后首帧 extract 仍会推进一次，必须先丢弃一帧」、出帧源解耦、采样点挂 `coreModel.update` 入口、保活必须周期重发、坐标只许用页面出口、`stringify` 丢 undefined 键、pins 对比须先让渡）**，**以及「模型少了一个部件」的定性流程（§27：不透明度绑定反查必须带阳性对照、几何镜像配对区分「有件但关着」与「真的缺件」、真实播放态不冻结审计回答观感、像素差分不能当缺件证据、canvas rect 只许问页面、`getParameterId` 不存在、`getParameterIndex` 越界返回 count）**。当需要让 .moc3/.model3 模型在浏览器里"真的动起来"、或反馈"模型不动/乱抖/点不出动作/显示不全/少一只鞋少一条腿/某个部位消失"、或要在国内网络下载 Live2D 运行时库时使用。触发词：Live2D 网页播放、Cubism 运行时、pixi-live2d-display、Live2DModel 动作、模型点不动、idle 不播、HitAreas 点击、播完动作就卡死、判定区全丢、参数残留复位、模型画面是碎片堆、部件乱叠在一起、贴图错绑、Textures 顺序、加载成功但画面错乱、话没说完就被掐、一点声音都没有、台词字幕、点立绘出声、全屏没字幕、有声没字幕、audio 播放器看不见、逐帧探针、出帧源、1Hz 节流、fps 假绿、探针仪器坏了、部位消失、少一只鞋、少一条腿、部件是不是丢了、参数反查、不透明度绑定、镜像配对、参数效果测量、冻眨眼、相对阈值、整模重建。不适用于 Live2D 模型文件的 AssetBundle 逆向还原（那是 unity-assetbundle-painting-restore）与纯截图导出（headless-chrome-cdp-batch-export）。
-version: 1.10.59
+version: 1.10.60
 ---
 
 # Live2D 网页运行时集成
@@ -3066,5 +3066,43 @@ coreModel.loadParameters()  ← L5453  恢复快照
 
 **判据坑**：有 `revert_idle_index` 的参数，**松手后会被钉回 start_value**
 ⇒ 判据必须读「拖动过程中」的值，读松手后永远看不到变化。
+
+---
+
+### §28-补四 `ignore_action` 的真源语义：只管「不许起拖」，不管「不许改值」（2026-11-14 第四层）
+
+**症状**：某可拖参数每帧被钉回 `start_value`，拖动怎么写都被覆盖，
+而代码里明明"把优先级提到最高"也没用。
+
+**真源铁证**：`ignoreAction` 全库**只有 2 处**
+```lua
+live2ddrag.lua:48   slot0.ignoreAction = slot1.ignore_action == 1
+live2ddrag.lua:236  if slot0.ignoreAction and slot0.l2dIsPlaying then return end
+                    ↑ 只拦「动作播放中不许起拖」
+```
+⇒ 它与「该参数能否被拖动改写」是**正交**的两件事。
+
+**真实 bug**：初始化 Override 段按 `ignore_action` 二选一分类：
+```js
+if(ignore_action) → 每帧重申初值（P_STATE=30）   ← 把拖动一起压死了
+else             → 只写一次
+```
+`ignore_action:1` **且** `kind:'drag'`（如 `TouchDrag28`）落在左边 ⇒ 拖动永远无效。
+
+**正解：两类都重申，但分优先级**
+```js
+const _isDraggable = (kind==='drag'||kind==='circle'||有 offset_x/offset_y);
+_initOvHold.set(pid, {v:sv, prio: _isDraggable ? P_BASE(10) : P_STATE(30)});
+```
+- **必须重申**：本页 `paramExec` 写 core 参数，动作曲线每帧覆盖；
+  真源 `live2d.lua:506` 的 `AddParameterValue` 写的是 `liveCom` **组件级参数**，
+  那条通道不受 motion 曲线管辖 —— 这是网页与真源的**结构性差异**，只能靠重申补偿。
+- **可拖行用低优先级**：高于曲线、低于拖动/装扮 ⇒ 玩家操作永远是赢家。
+
+**顺便得到一个结论：`commit` 前的覆盖层不是补丁**
+消融实验（关掉它）：拖动**完全失效**（`-30` 纹丝不动）。
+原因：`onMove` 的 `put` 在本帧 `commit` **之后**，下帧才生效，而下帧又被新写入覆盖。
+⇒ 「本帧拖动值在 commit 前最后一刻写一次」是**事件回调与渲染帧固有错位**的结构性必需，
+不是绕过 bug 的临时手段。
 
 ---
