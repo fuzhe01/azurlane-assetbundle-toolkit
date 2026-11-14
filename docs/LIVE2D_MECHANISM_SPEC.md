@@ -2255,6 +2255,48 @@ touch_drag2 : [0.0, 6.0, 11.0, 16.0, 0.0, 6.0]
 
 **如果判据自己模拟点击，这个缺陷会永远藏着。**
 
+### 22.5 ★★ 第一次修 `__l2ClickMany` 时自己引入了回归（H2 抓到）
+
+**症状**：全量回归 8/9，`附加 保持性` 的 H2 报 `click=NO_AM/NO_AM`。
+
+**根因**：改 `for` 循环时，`return null` 留在了**循环体内**：
+```js
+for(const k of Object.keys(idx)){
+  const r=idx[k];
+  if(r.type!==6) continue;
+  if(r.param===pid) return r;
+  ...
+  return null;          // ← 错：第一次迭代就返回，后面全不查了
+}
+```
+
+**这对 `shengluyisi_5/touch_drag20`（正常行）也生效** —— 第一个 key 不是它就 `return null`
+⇒ 出口对**所有**参数返回 `NO_AM` ⇒ H2 红。
+
+**修法**：把 `return null` 移到循环外
+```js
+for(const k of Object.keys(idx)){ ... }
+return null;            // ← 正确位置
+```
+
+**修复后两侧都正常**：
+```
+shengluyisi_5 / touch_drag20 : OK → 0, 1, 0, 1        ← 原有功能恢复
+dewenjun_2    / touch_drag2  : OK → 0, 6, 11, 16, 0   ← 新功能生效
+```
+
+### 22.6 这条值得单独记：**改循环结构必须检查 `return` 的归属**
+
+```
+症状：改了「加一条 continue 条件」，看似局部
+实际：顺手把 return 挪进了循环体 ⇒ 循环只跑一次 ⇒ 所有调用方一起坏
+发现：不是靠肉眼，是靠一条**已有的回归判据**（H2 读的是"切档后 3s 值还在不在"）
+```
+
+**判据覆盖的价值就在这**：我改的是 `dewenjun_2` 的空 param 行，
+理论上与 `shengluyisi_5` 无关；但循环结构共享 ⇒ 一起坏。
+**只有跨模型的既有判据才能抓到这种"看似无关"的回归。**
+
 ## 五、待读清单
 
 ```
