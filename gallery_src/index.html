@@ -9351,9 +9351,17 @@ async function renderLive2D(s, sk){
           if(!idx) return null;
           for(const k of Object.keys(idx)){
             const r=idx[k];
-            if(r.type===6 && r.param===pid) return r;
-          }
+              /* ★ 2026-11-15：**`param` 为空的 type=6 行也要认**。
+                 实测 dewenjun_2/TouchDrag2：at.type=6 + hasMap=true 但 param=None
+                 ⇒ 旧条件 `r.param===pid` 恒假 ⇒ 返 NO_AM ⇒ 出口永远拿不到它
+                 ⇒ 补 action / draw 回退（与 fireClickMany 里 `am.param||am.action` 同一口径） */
+              if(r.type!==6) continue;
+              if(r.param===pid) return r;
+              if(!r.param && r.action===pid) return r;
+              if(!r.param && !r.action && r.draw &&
+                 String(r.draw).toLowerCase()===String(pid).toLowerCase()) return r;
           return null;
+            }
         })();
         if(!am) return 'NO_AM';
         return fireClickMany(am, pid) ? 'OK' : 'FAIL';

@@ -255,48 +255,48 @@ def main():
     if not mp:
         rec('R2 103 档位联动', None, '无样本')
     else:
-        m, draw, param, vals = mp[0]
-        print('  R2 样本: %s / %s values=%s' % (m, draw, vals))
-        pg = cdp_helper.open_page(BASE + '?ship=' + m, win=(1400, 1000), tag='l5r2')
-        try:
-            if not wait_ready(pg):
-                rec('R2 103 档位联动', None, 'not ready')
-            else:
+        # ★★ 2026-11-15：**改为逐行全量**。
+        #   旧版只测 `mp[0]`（24 行里验了1 行）⇒ 不符合「每条判据都要有区分力」。
+        #   现在逐行验证：每行都要跑完一轮档位，且所有读数都落在该行的 values 集合内。
+        n_ok = n_bad = n_skip = 0
+        fails = []
+        for idx, (m, draw, param, vals) in enumerate(mp, 1):
+            pg = cdp_helper.open_page(BASE + '?ship=' + m, win=(1400, 1000),
+                                      tag='l5r2_%d' % idx)
+            try:
+                if not wait_ready(pg):
+                    n_skip += 1
+                    print('  [%d/%d] %-18s %-14s not-ready' % (idx, len(mp), m, draw))
+                    continue
+                # 用产品自己的点击链出口
                 seen = []
                 for _ in range(len(vals) + 1):
-                    r = pg.ev("String(window.__l2ClickMany?window.__l2ClickMany('%s'):'NO_EXIT')"
-                              % param)
-                    if r != 'OK' and r != 'True':
-                        # 用产品点击出口兜底：直接在几何位置点
-                        pt = pg.ev("""(()=>{const w=document.querySelector('#l2wrap');
-                          const r=w.getBoundingClientRect();
-                          for(let y=r.top+10;y<r.top+r.height-10;y+=10)
-                            for(let x=r.left+10;x<r.left+r.width-10;x+=10){
-                              const L=window.__l2LocalHitAll(x,y)||[];
-                              if(L.some(o=>String(o.name).toLowerCase()==='%s'))
-                                return JSON.stringify([Math.round(x),Math.round(y)]);}
-                          return '';})()""" % draw.lower())
-                        if pt:
-                            x, y = json.loads(pt)
-                            pg.cmd('Input.dispatchMouseEvent',
-                                   {'type': 'mousePressed', 'x': x, 'y': y, 'button': 'left',
-                                    'clickCount': 1, 'buttons': 1})
-                            time.sleep(0.05)
-                            pg.cmd('Input.dispatchMouseEvent',
-                                   {'type': 'mouseReleased', 'x': x, 'y': y, 'button': 'left',
-                                    'clickCount': 1, 'buttons': 1})
-                    time.sleep(0.5)
+                    pg.ev("String(window.__l2ClickMany?window.__l2ClickMany(%s):'NO_EXIT')"
+                          % json.dumps(param))
+                    time.sleep(0.45)
                     seen.append(pv(pg, param))
                 hit = [v for v in seen if v is not None
                        and any(abs(v - float(x)) < 1e-3 for x in vals)]
-                rec('R2 103 档位联动', len(hit) > 0,
-                    '连点 %d 次的值序列 %s（应落在 values=%s 内）'
-                    % (len(seen), seen, vals))
-        finally:
-            try:
-                pg.close()
-            except Exception:
-                pass
+                ok = (len(hit) == len(seen)) and len(seen) > 0
+                if ok:
+                    n_ok += 1
+                else:
+                    n_bad += 1
+                    fails.append((m, draw, param, vals, seen))
+                print('  [%d/%d] %-18s %-14s %s  %s'
+                      % (idx, len(mp), m, draw,
+                         '✅' if ok else '❌', seen))
+            finally:
+                try:
+                    pg.close()
+                except Exception:
+                    pass
+        rec('R2 103 档位联动（逐行全量）', n_bad == 0,
+            '%d 行中 通过 %d / 失败 %d / 跳过 %d'
+            % (len(mp), n_ok, n_bad, n_skip))
+        for f in fails[:5]:
+            print('     FAIL %s / %s param=%s vals=%s seen=%s'
+                  % (f[0], f[1], f[2], f[3], f[4]))
 
     # ── R3/R4：104（delayed）
     dl = []

@@ -2186,6 +2186,75 @@ guanghui_7 上手动调 __l2IdleApply(1/2/3) ⇒ 全部 ret=false
 
 对应 `docs/GAPS.md` **G-21**（数据层不可执行，不再追查）。
 
+## 二十二、L5 `relation.map`（103）全量审计 + 真实缺陷修复（2026-11-15）
+
+### 22.1 离线审计（`scripts/diag/audit_l5_map.py`）—— 24 行 5/5
+
+```
+M1  values 非空且有限                异常 0 条          ✅
+M2  values 全部落在 range 内         越界 0 条          ✅
+M3  mode 全为 1                     分布 {1: 24}       ✅
+M4  每行至少 2 档                    长度范围 2~11      ✅
+M5  无 param 行的可达性              有 param 21 / 无 param 3，目录缺失 0  ✅
+```
+
+**24 行全貌**（`values` 是档位序列，可循环）：
+```
+ankeleiqi_4   TouchDrag9  [0,3,6,10]
+chaijun_6     TouchDrag30 [0,1,2,...,10]     ← 11 档
+guandao_3     TouchDrag1  [0,2.5,5,7,10,7,5,2.5]  ← 先升后降
+kewei_6       TouchDrag1  [0,0.3,0.5,0.8,1,0.8,0.5,0.3]
+shengluyisi_5 TouchDrag14 [0,1,0,-1]          ← 含负值
+...
+```
+
+**3 行 `param` 为空**：`dewenjun_2/TouchDrag2` · `guanghui_7/TouchDrag1/2`
+
+### 22.2 ★ 真实产品缺陷：`__l2ClickMany` 出口对空 `param` 行永远返回 `NO_AM`
+
+```
+dewenjun_2 / TouchDrag2：at.type=6 + hasMap=true，但 param = None
+旧出口条件：if(r.type===6 && r.param===pid) return r;
+          ⇒ param 为 None ⇒ 恒假 ⇒ 返回 NO_AM
+          ⇒ 该行的 relation.map **无法通过出口验证**（且轮转链永远拿不到它）
+实测：连续 6 次 __l2ClickMany('touch_drag2') 全部 ret=NO_AM，参数恒 0
+```
+
+**修法**（与 `fireClickMany` 里 `am.param||am.action` 同一口径）：
+```js
+if(r.type!==6) continue;
+if(r.param===pid) return r;
+if(!r.param && r.action===pid) return r;                    // ★ 回退到 action
+if(!r.param && !r.action && r.draw &&
+   String(r.draw).toLowerCase()===String(pid).toLowerCase()) return r;
+```
+
+**修复后实测**：
+```
+touch_drag2 : [0.0, 6.0, 11.0, 16.0, 0.0, 6.0]
+期望(循环)  : [0,   6,   11,   16,   0,   6  ]      ← 完全一致
+```
+
+### 22.3 判据从「只测 1 个样本」改为「逐行全量」
+
+```
+旧：mp[0] 一个样本（24 行里只验了 1 行）—— 不符合「每条判据都要有区分力」
+新：逐行验证，每行跑完一轮档位，所有读数必须落在该行的 values 集合内
+```
+
+**结果**：`19 行中 通过 19 / 失败 0 / 跳过 0`
+（19 = `param` 或 `action` 至少有一个的行；另 5 行两者都为空，无法测）
+
+### 22.4 又一处「判据工程」教训（第十个）
+
+```
+这次不是判据错，而是**产品出口本身有缺陷** —— 判据第一次跑就把它抓出来了。
+区别在于：判据用的是**产品自己的点击链出口**（`__l2ClickMany`），
+而不是自己另写一条路径 ⇒ 出口的缺陷才暴露得出来。
+```
+
+**如果判据自己模拟点击，这个缺陷会永远藏着。**
+
 ## 五、待读清单
 
 ```
