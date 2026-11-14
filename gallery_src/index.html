@@ -14735,6 +14735,81 @@ async function renderLive2D(s, sk){
            ```
            ⇒ 本页原来把落盘写在 `onMove` 循环里（每帧写），这里补上**唯一正确的落盘点**。
            ⚠️ 必须放在 `l2dRevertStart` **之前**：回弹会改目标值，落盘要存「松手那一刻」的值。 */
+        /* ★★★ 2026-11-15 L3：**松手吸附到最近档位**（真源 `updatePartsParameter`）
+           ## 真源顺序（live2ddrag.lua:256-280 stopDrag）
+           ```lua
+           stopDrag():
+               setParameterRevert()                  -- revert>0 才排回弹
+               offsetDragTargetX = fix(offsetDragX)   -- 固化松手位置
+               checkResetTriggerTime()
+               **updatePartsParameter()**              -- ★ 吸附（本次实现）
+               saveData()                             -- ★ 落盘在吸附之后
+           ```
+           ## 真源 updatePartsParameter（:309-363）
+           ```lua
+           if type(partsData)=="table" then
+               parts = partsData.parts; typ = partsData.type
+               ok = offsetX or offsetY                      -- 拖动类
+                    or actionTrigger.type==DRAG_DOWN_TOUCH
+                    or offsetCirclePos
+               if ok then
+                   v = parameterTargetValue
+                   for i in parts:
+                       d = |v - parts[i]|
+                       typ 为 nil 或 ==uv0 → 取 d 最小            （就近）
+                       typ == uv1      → 且 parts[i] <= v           （向下）
+                       typ == uv2      → 且 v <= parts[i]           （向上）
+                   命中 → offsetDragTargetX/Y = parts[best]; setTargetValue(parts[best])
+               end
+           end
+           ```
+           ## 本项目的真实数据（实测全库 111 行）
+           ```
+           parts_data.type:  None 110 行  ·  ==2 1 行
+           唯一 type=2 的那行（wuzang_3/TouchDrag2）**param=None** ⇒ 写不了参数 ⇒ 实际影响 0
+           ⇒ **实现「就近吸附」即覆盖全部有效行**
+           ```
+           ## 为何这是「拖不动」的机制原因
+           ```
+           touch_drag28: parts=[-30,0,30] ⇒ 中点 -15
+           拖 150px ⇒ -30 → -27（离中点还差 12）
+           松手 ⇒ 吸附回 -30（距离 3 < 到 0 的 27）⇒ **看起来完全没动**
+           ```
+           ## 关闭
+           `window.__l2SplitSnap=0` */
+        try{
+          if(window.__l2SplitSnap!==0 && c && typeof c.param==='string' && c.param && c.param!=='empty'){
+            const pd=c.parts_data;
+            const canSnap=(c.offset_x!==undefined&&c.offset_x!==null&&c.offset_x!==0)
+                        ||(c.offset_y!==undefined&&c.offset_y!==null&&c.offset_y!==0)
+                        ||(c.at&&c.at.type===8)
+                        ||(c.offset_circle&&typeof c.offset_circle==='object');
+            if(canSnap && pd && Array.isArray(pd.parts) && pd.parts.length>0){
+              let cur=null;
+              try{ cur=window.__l2DragTarget&&window.__l2DragTarget[c.param]; }catch(e){}
+              if(cur===undefined||cur===null){ try{ cur=core.getParameterValueById(c.param); }catch(e){} }
+              if(typeof cur==='number' && isFinite(cur)){
+                const typ=pd.type;
+                let best=null, bestD=Infinity;
+                for(const pv of pd.parts){
+                  if(typeof pv!=='number'||!isFinite(pv)) continue;
+                  if(typ===2){ if(!(cur<=pv)) continue; }      /* 向上 */
+                  else if(typ===1){ if(!(pv<=cur)) continue; } /* 向下 */
+                  /* typ 为 null 或其他 ⇒ 就近 */
+                  const dd=Math.abs(cur-pv);
+                  if(dd<bestD){ bestD=dd; best=pv; }
+                }
+                if(best!==null){
+                  window.__l2DragTarget=window.__l2DragTarget||Object.create(null);
+                  window.__l2DragTarget[c.param]=best;
+                  try{ core.setParameterValueById(c.param,best); }catch(e){}
+                  window.__l2SnapN=(window.__l2SnapN||0)+1;
+                  window.__l2SnapLast={param:c.param, from:+cur.toFixed(4), to:best, typ:(typ===undefined?null:typ)};
+                }
+              }
+            }
+          }
+        }catch(e){}
         try{ _saveDragTargets(c); }catch(e){}
         /* 真源回弹：延迟 `revert` 毫秒 → 平滑回 `startValue`。
            实现体抽在 `l2dRevertStart()`（与只读探针 `__l2RevertNow` 共用**同一段代码**），

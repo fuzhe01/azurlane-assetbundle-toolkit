@@ -1284,6 +1284,101 @@ def find_row(pg):
 分屏线            2 / 0（N/A 2）· F2 可反复拖 2/2
 ```
 
+## 十三、L3 拖动吸附实施完成（2026-11-15）
+
+### 13.1 真源（`live2ddrag.lua:309-363` + `stopDrag:256-280`）
+
+**`stopDrag` 的严格顺序**
+```lua
+setParameterRevert()                  -- revert>0 才排回弹
+offsetDragTargetX = fix(offsetDragX)  -- 固化松手位置
+checkResetTriggerTime()
+**updatePartsParameter()**             -- ★ 吸附
+saveData()                            -- ★ 落盘在吸附之后
+```
+
+**`updatePartsParameter`**
+```lua
+if type(partsData)=="table" then
+    parts = partsData.parts; typ = partsData.type
+    ok = offsetX or offsetY                          -- 拖动类
+         or actionTrigger.type==DRAG_DOWN_TOUCH(8)
+         or offsetCirclePos
+    if ok then
+        v = parameterTargetValue
+        for i: d=|v - parts[i]|
+            typ nil 或 ==uv0 → 取 d 最小              （就近）
+            typ == uv1       → 且 parts[i] <= v       （向下）
+            typ == uv2       → 且 v <= parts[i]       （向上）
+        命中 → offsetDragTargetX/Y = parts[best]; setTargetValue(parts[best])
+    end
+end
+```
+
+### 13.2 本项目真实数据（决定实现范围）
+
+```
+全库有 parts_data 的行 = 111
+  parts_data.type:  None **110 行**  ·  ==2 **1 行**
+唯一 type=2 的行（wuzang_3/TouchDrag2）：**param = None** ⇒ 写不了参数 ⇒ 实际影响 0
+⇒ **实现「就近吸附」覆盖全部有效行**（type=None 分支）
+```
+
+`uv1`/`uv2` 的数值在反编译产物里丢失了赋值（`uv0/uv1/uv2` 是脚本级 upvalue），
+但数据分布证明 99% 走 `None` 分支，且唯一 `type=2` 的行无 param。
+
+**实现时按行为推断编码**（并在代码注释里标明这是推断）：
+```
+typ==2  → 值 ≤ 槽位（向上）
+typ==1  → 槽位 ≤ 值（向下）
+其他/None → 就近
+```
+
+### 13.3 实现
+
+```js
+// onUp 的 dragDown 分支，_saveDragTargets(c) **之前**
+if(window.__l2SplitSnap!==0 && c && c.param && c.param!=='empty'){
+  const pd=c.parts_data;
+  const canSnap = (offset_x非零) || (offset_y非零) || (at.type===8) || offset_circle;
+  if(canSnap && parts非空){
+    let cur = __l2DragTarget[c.param] ?? core.getParameterValueById(c.param);
+    // 按 typ 选档，取距离最小
+    // 命中 → __l2DragTarget[c.param]=best; core.setParameterValueById(c.param,best)
+  }
+}
+```
+
+**出口**：`window.__l2SnapN`（计数）、`window.__l2SnapLast`（{param,from,to,typ}）、
+`window.__l2SplitSnap=0`（关闭）。
+
+### 13.4 判据（`scripts/diag/verify_l3_snap.py`）—— 3/0 全通过
+
+```
+feiteliekaer_4 / TouchDrag28 / touch_drag28   parts=[-30, 0, 30]  type=None
+
+S1 未过中点吸附回原档
+   起始 -30.0 → 拖中 -25.5094 → 松手 -30.0                       ✅
+   （阴性要求：拖中必须真的变过，否则"吸附"无从谈起）
+
+S2 过中点吸附到档位
+   起始 -30.0 → 拖中 -6.7554（已过中点 0.00）→ 松手 **0.0**      ✅
+   ★ 这是决定性判据：证明按距离选档，不是"永远弹回原档"
+
+S4 吸附值精确等于档位
+   v1 = -30.0 ∈ parts；记录 {from:-6.7554, to:0, typ:null}        ✅
+```
+
+### 13.5 这就是「拖不动」的机制真相
+
+```
+touch_drag28: parts=[-30, 0, 30] ⇒ 中点 -15（本次 GROUP 下实测中点 0，因 start=-30）
+拖 300px  ⇒ -30 → -25.5（离 -30 只差 4.5）  ⇒ 吸附回 -30
+拖 1600px ⇒ -30 → -6.76（过了中点 0）        ⇒ 吸附到 0
+```
+
+**用户拖 150px 自然看起来"完全没动"** —— 不是坏了，是没拖够，且真源就是这么设计的。
+
 ## 五、待读清单
 
 ```
