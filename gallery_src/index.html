@@ -9148,7 +9148,18 @@ async function renderLive2D(s, sk){
       try{
         const cfg=(window.__skinCfgOf? window.__skinCfgOf(sk.key) : null) || null;
         if(!(cfg && cfg.l2d_ignore_drag===1)) return false;   /* 真源同款前置条件 */
-        if(typeof dragDown!=='undefined' && dragDown){ dragDown=null; dragging=false; }
+        if(typeof dragDown!=='undefined' && dragDown){
+          /* ★ 第七轮：松手时清掉该参数的「拖动目标值」，让 `_initOvHold` 回落到 start_value。
+             真源对应 `checkReset`（`live2ddrag.lua:927-955`）/ `revert_idle_index` 的复位。
+             ⚠️ 只清**这一个**参数，别的参数可能在同时被拖。 */
+          try{
+            const _dp=dragDown.cfg&&dragDown.cfg.param;
+            if(_dp && window.__l2DragTarget && window.__l2DragTarget[_dp]!==undefined){
+              delete window.__l2DragTarget[_dp];
+            }
+          }catch(e){}
+          dragDown=null; dragging=false;
+        }
         return true;
       }catch(e){ return false; }
     };
@@ -11322,11 +11333,22 @@ async function renderLive2D(s, sk){
                 把 key/value 弄反 ⇒ paramExec.put(undefined, ...) ⇒ 值恒 0（本轮踩到） */
           if(_initOvHold.size){
             _initOvHold.forEach(function(_it2, _pid2){
-              /* `_it2` 是 `{v, prio}`（第四轮改）；兼容旧的纯数值形态 */
-              const _v2=(_it2&&typeof _it2==='object')? Number(_it2.v) : Number(_it2);
-              const _pr2=(_it2&&typeof _it2==='object'&&typeof _it2.prio==='number')
-                          ? _it2.prio : P_STATE;
-              paramExec.put(String(_pid2), _v2, _pr2);
+              const _key2=String(_pid2);
+              /* ★★ 第七轮：**拖动值优先于初始值 —— 二者本是同一个字段**
+                 真源只有一个 `parameterTargetValue`（`live2ddrag.lua:92`）：
+                 拖动时 `updateDrag` 用 `setTargetValue(fixParameterTargetValue(...))` 改它；
+                 未拖动时它就是构造时写入的 `startValue`。**没有两个字段互相竞争**。
+                 本页曾做成两个写入源（`_initOvHold` 每帧 put start_value、拖动另 put 一次）
+                 ⇒ 只能靠优先级数字决定谁赢，是结构性错位。
+                 ⇒ 合并：拖这个参数时，这里消费的就换成拖动目标值。 */
+              const _dv2=(window.__l2DragTarget&&window.__l2DragTarget[_key2]);
+              const _useDrag2=(typeof _dv2==='number' && isFinite(_dv2));
+              const _v2=_useDrag2? _dv2
+                        : ((_it2&&typeof _it2==='object')? Number(_it2.v) : Number(_it2));
+              const _pr2=_useDrag2? P_REL
+                        : ((_it2&&typeof _it2==='object'&&typeof _it2.prio==='number')
+                            ? _it2.prio : P_STATE);
+              paramExec.put(_key2, _v2, _pr2);
             });
             try{ window.__l2InitOvHoldTicks=(window.__l2InitOvHoldTicks||0)+1; }catch(e){}
           }
@@ -12286,12 +12308,10 @@ async function renderLive2D(s, sk){
          拖动是玩家当帧的显式操作，本帧必须以它为准；下一帧若无人再拖，
          `dragDown` 仍在（拖动持续中）所以继续重申；松手后该层自然不再写。
          ⚠️ 只覆盖**当前正在拖动的那一个参数**，不碰其它（避免污染状态机）。 */
-      try{
-        if(dragDown && dragDown.cfg && dragDown.cfg.param && dragDown.curV!==undefined){
-          paramExec.put(dragDown.cfg.param, dragDown.curV, 31);
-          window.__l2DragOverrideN=(window.__l2DragOverrideN||0)+1;
-        }
-      }catch(e){ try{ window.__l2DragOverrideErr=String(e).slice(0,120); }catch(e2){} }
+      /* ★ 第七轮：拖动值不再单独写一次 —— 已并入 `_initOvHold` 的消费逻辑
+         （那里按 `__l2DragTarget` 优先取拖动值）。这样「每帧重申」与「拖动」
+         共用**同一个写入源**，即真源的 `parameterTargetValue` 单一字段，
+         不再靠优先级数字对抗。 */
       paramExec.commit(core);
       /* ★ 窗口内采样：commit 之后、model.update() 之前（外部读不到这个值，
          因为帧末 loadParameters() 会复原 —— 见 §228/§235 记录的同类陷阱）。 */
@@ -13996,7 +14016,13 @@ async function renderLive2D(s, sk){
                  「拖动覆盖层」（commit 之前、prio 999）最后写一次。
                  为什么需要第二道：实测本帧 put(31) 成功后，commit 采样到的仍是
                  prio:30 / -30（stateApply 内有后写者）⇒ 必须在 commit 紧前面再压一次。 */
-              try{ dragDown.curV=vOut; }catch(e){}
+              try{
+                dragDown.curV=vOut;
+                /* 同步到「当前拖动目标值」表 —— 它就是真源的 `parameterTargetValue`。
+                   `_initOvHold` 消费时优先取它（见那段注释），从而全页只有**一个**写入源。 */
+                window.__l2DragTarget=window.__l2DragTarget||Object.create(null);
+                window.__l2DragTarget[c.param]=vOut;
+              }catch(e){}
               try{ window.__l2PutOk=(window.__l2PutOk||0)+1;
                    window.__l2PutLast={pid:c.param, v:+vOut.toFixed(3)}; }catch(e){}
             }catch(e){

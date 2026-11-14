@@ -432,3 +432,64 @@ ignore_action 门 双阴性 PASS
 | 原代码 | `ignore_action` ⇒ 每帧重申 | ❌ 臆造，压死拖动 |
 | 第四轮（我） | `ignore_action` + 可拖性，两类都重申、分优先级 | ❌ 仍然臆造，只是把错压轻了 |
 | **第五轮（定稿）** | **`type ∈ 集合` ∪ `有 offset_x/offset_y`** | ✅ 真源双路径，逐行核过 |
+
+
+---
+
+## 十一、🔴 第七轮定稿：**合并成单一写入源**（2026-11-14 13:40）
+
+> 用户继续追问"是否与游戏一致"，第五轮只解决了「要不要重申」，
+> 但**重申与拖动仍是两个互相竞争的写入源**，靠优先级数字决胜负 —— 这不是同构。
+
+### 结构性错位
+真源只有**一个** `parameterTargetValue`（`live2ddrag.lua:92`）：
+```lua
+-- 构造
+parameterTargetValue = startValue
+-- 拖动中（updateDrag :695-708）
+if _active then ... setTargetValue(fixParameterTargetValue(...)) end
+-- 未拖动：它就是 startValue，updateParameterValue 每帧写它
+```
+**没有两个字段抢同一个参数。**
+
+本页却做成了两个写入源：
+```
+_initOvHold 每帧 put(start_value, P_STATE=30)
+拖动      另 put(vOut, 31 或 999)
+⇒ 谁赢取决于优先级数字 ⇒ 无论怎么调都是在"对抗"，不是同构
+```
+
+### 合并方案
+```js
+// onMove：只写目标值表（= 真源的 parameterTargetValue）
+window.__l2DragTarget[c.param] = vOut;
+
+// _initOvHold 消费：优先取目标值，没有再回落到 start_value
+const _dv2 = window.__l2DragTarget && window.__l2DragTarget[key];
+const _useDrag2 = (typeof _dv2 === 'number' && isFinite(_dv2));
+const _v2  = _useDrag2 ? _dv2 : Number(_it2.v);
+const _pr2 = _useDrag2 ? P_REL : _it2.prio;
+paramExec.put(key, _v2, _pr2);
+
+// 松手：清掉该参数的目标值，自动回落到 start_value
+delete window.__l2DragTarget[param];
+```
+
+### 效果
+- **全页只有一个参数写入源**（`_initOvHold` 的消费点）
+- 优先级不再承担"谁赢"的裁决职责，只是表达"玩家 vs 系统"的语义档位
+- `onMove` 里的 `put` 已删除（冗余的第二写点）
+- 独立的"commit 前覆盖层"已删除（其职责由合并后的单一消费点承担）
+
+### 验证
+```
+分屏线       -30 → -27.983（拖中）
+f4 自愈 ③    -30 → -13.989
+点空白播 main  FAIL 0
+ignore_action 门  双阴性 PASS
+```
+
+### 顺带修掉的环境问题
+`http.server` 因大文件（38MB `motion_curve_sets.json`）客户端断连而**整个进程退出**
+⇒ 所有后续探针报 `chrome-error`。改用 `scripts/diag/serve_robust.py`（捕获
+`ConnectionResetError`，绝不因断连退出）。
