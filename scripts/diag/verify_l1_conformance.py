@@ -20,49 +20,83 @@ N1  __l2FitLegacy=1 ⇒ 渲染高度必须**不等于** cuy×scale（证明判�
 ## 输出
 每模型一行 PASS/FAIL；汇总通过率；FAIL 清单；落盘 .diag/l1_conformance.json
 """
+
 import io
 import json
 import os
+import subprocess
 import sys
-import threading
 import time
 
-# ★ 2026-11-15：**单模型超时保护**。
-#   实测：整轮回归会在某个模型上**永久阻塞**（CPU 增量 0.0s，Chrome 计数 0）。
-#   单次 open_page 正常只需 ~6s，所以卡住就是异常。
-#   Windows 没有 SIGALRM ⇒ 用线程 + 超时标记，超时后跳过该模型并记录。
-OPEN_TIMEOUT_S = 60.0
+ROOT = r'D:\azurlane-assetbundle-toolkit'
+DIAG = os.path.join(ROOT, 'scripts', 'diag')
+sys.path.insert(0, DIAG)
+sys.path.insert(0, os.path.join(ROOT, 'scripts'))
+sys.stdout.reconfigure(encoding='utf-8')
 
+BASE = os.environ.get('GALLERY_BASE', 'http://127.0.0.1:8778/gallery_v2')
+LIMIT = int(os.environ.get('LIMIT', '0')) or None
+LIVE2D_DIR = os.path.join(ROOT, 'Output', 'Live2D')
+TOL = 1.0
+PER_MODEL_TIMEOUT = 60
 
-def open_page_guarded(url, win=(1200, 900), tag='c1', timeout=OPEN_TIMEOUT_S):
-    """带超时的 open_page。超时返回 (None, '超时')。"""
-    box = {}
+# ────────────────────────────────────────────────────────────────────────────
+# 架构（2026-11-15 第三次修正，最终）
+#
+# 为什么不用「主进程 + 线程超时」
+#   实测仍卡死：verify_l1 跑 4.3 分钟、CPU 仅 6.3s、Chrome 计数 0。
+#   join(timeout) 只让主线程不再等，被阻塞的线程依然活着并占着 Edge 的
+#   profile 目录 ⇒ 后续每次 open_page 都在争同一资源 ⇒ 雪崩。
+#
+# 为什么不用「子进程开页面 + 交回父进程」
+#   Page 对象无法跨进程传递（持有 WebSocket 连接）。
+#
+# ⇒ 采用「单模型单进程」：子进程完整验证一个模型并打印 JSON 结果，
+#   父进程只管调度 + 超时杀进程 + 汇总。
+#   进程一死，它的 Chrome 子进程会被 chrome_tree 的 Job Object 一并清掉。
+# ────────────────────────────────────────────────────────────────────────────
 
-    def _run():
-        try:
-            box['pg'] = cdp_helper.open_page(url, win=win, tag=tag)
-        except Exception as e:
-            box['err'] = str(e)[:120]
-
-    th = threading.Thread(target=_run, daemon=True)
-    th.start()
-    th.join(timeout)
-    if th.is_alive():
-        return None, 'open_page 超时 %.0fs' % timeout
-    if box.get('err'):
-        return None, box['err']
-    return box.get('pg'), None
-
+CHILD_CODE = r"""
+import json, os, sys, time
 ROOT = r'D:\azurlane-assetbundle-toolkit'
 sys.path.insert(0, os.path.join(ROOT, 'scripts', 'diag'))
 sys.path.insert(0, os.path.join(ROOT, 'scripts'))
-sys.stdout.reconfigure(encoding='utf-8')
-import cdp_helper  # noqa: E402
+import cdp_helper
 
-BASE = os.environ.get('GALLERY_BASE', 'http://127.0.0.1:8778/gallery_v2')
-LIMIT = int(os.environ.get('LIMIT', '0')) or None       # 0 = 全量
-LIVE2D_DIR = os.path.join(ROOT, 'Output', 'Live2D')
-TOL = 1.0            # UI 单位容差（真源值应精确相等，1.0 已很宽）
+M = sys.argv[1]
+BASE = sys.argv[2]
+PROBE = sys.argv[3]
+
+pg = None
+try:
+    pg = cdp_helper.open_page(BASE + '?ship=' + M, win=(1200, 900), tag='c1s')
+    for _ in range(45):
+        time.sleep(0.8)
+        if pg.ev("(typeof window.__l2Rows==='function')?'y':'n'") == 'y':
+            time.sleep(2.2)
+            break
+    else:
+        print('@@R@@' + json.dumps({'model': M, 'ok': None, 'why': 'not-ready'}))
+        sys.exit(0)
+    d = pg.ev(PROBE % (json.dumps(M), json.dumps(M)))
+    o = json.loads(d) if d else {}
+    if o.get('err'):
+        print('@@R@@' + json.dumps({'model': M, 'ok': None, 'why': o['err'][:60]}))
+        sys.exit(0)
+    exp = o['cuy'] * o['osc'] * o['l2dScale']
+    dev = o['renderUI'] - exp
+    print('@@R@@' + json.dumps({
+        'model': M, 'ok': abs(dev) <= 1.0, 'dev': round(dev, 3),
+        'renderUI': o['renderUI'], 'exp': round(exp, 3),
+        'osc': o['osc'], 'l2dScale': o['l2dScale'], 'cuy': o['cuy'], 'ppu': o['ppu'],
+        'dx': o['dx'], 'dy': o['dy']}))
+finally:
+    if pg is not None:
+        try:
+            pg.close()
+        except Exception:
+            pass
+"""
 
 PROBE = """(()=>{try{
   const m=window.__l2ModelRef(); const im=m.internalModel;
@@ -71,7 +105,6 @@ PROBE = """(()=>{try{
   const _sp=sr? (sr.w/1920) : 1;
   const sh=window.__l2ShiftOf?window.__l2ShiftOf(%s):null;
   const osc=window.__l2OffsetScaleOf?window.__l2OffsetScaleOf(%s):null;
-  /* 渲染高(UI) = mdl.scale × natH / _sp  （natH = im.height） */
   const renderUI=(m.scale.x*im.height)/_sp;
   return JSON.stringify({
     k:+m.scale.x.toFixed(8), ppu:+ppu.toFixed(4),
@@ -84,17 +117,12 @@ PROBE = """(()=>{try{
 }catch(e){return JSON.stringify({err:String(e)});}})()"""
 
 
-def main():
+def load_models():
     skin = json.load(io.open(os.path.join(
         ROOT, 'inputs', 'azdata', 'ship_skin_template.json'), encoding='utf-8'))
-    # ⚠️ 2026-11-15 实测发现：**9 个模型的 `painting` 与目录名大小写不一致**
-    #    painting=Z46_2 / lafeiII_3 / Aimierbeierding_2 ...  目录=z46_2 / lafeiii_3 / ...
-    #    页面用 `ship=<dir>` 取模型 ⇒ 必须用**目录名**，否则 not-ready。
-    #    （已验：`ship=Z46_2` → __l2ModelRef undefined；`ship=z46_2` → 正常）
     dirs = set(d for d in os.listdir(LIVE2D_DIR)
                if os.path.isdir(os.path.join(LIVE2D_DIR, d)))
-    models = []
-    case_mismatch = []
+    models, case_mismatch = [], []
     for k, v in skin.items():
         if not isinstance(v, dict):
             continue
@@ -106,101 +134,70 @@ def main():
         elif pt.lower() in dirs:
             models.append(pt.lower())
             case_mismatch.append((pt, pt.lower()))
-    models = sorted(set(models))
+    return sorted(set(models)), case_mismatch
+
+
+def run_child(M, timeout=PER_MODEL_TIMEOUT):
+    try:
+        r = subprocess.run(
+            [sys.executable, '-c', CHILD_CODE, M, BASE, PROBE],
+            cwd=ROOT, capture_output=True, text=True, timeout=timeout,
+            encoding='utf-8', errors='replace')
+        out = (r.stdout or '')
+    except subprocess.TimeoutExpired:
+        return {'model': M, 'ok': None, 'why': 'child timeout %ds' % timeout}
+    for ln in out.split('\n'):
+        if ln.startswith('@@R@@'):
+            try:
+                return json.loads(ln[len('@@R@@'):])
+            except Exception:
+                pass
+    return {'model': M, 'ok': None, 'why': 'no result'}
+
+
+def main():
+    models, case_mismatch = load_models()
     if case_mismatch:
-        print('⚠️  %d 个模型 painting↔目录 大小写不一致（已自动归一为目录名）:' % len(case_mismatch))
-        for a, b in case_mismatch:
-            print('     %-26s -> %s' % (a, b))
+        print('⚠️  %d 个模型 painting↔目录 大小写不一致（已归一为目录名）' % len(case_mismatch))
     if LIMIT:
         models = models[:LIMIT]
 
     print('=== L1 构图自洽性（C1-1/C1-2）===')
-    print('可测模型: %d  容差 %.1f UI' % (len(models), TOL))
+    print('可测模型: %d  容差 %.1f UI  单模型超时 %ds' % (len(models), TOL, PER_MODEL_TIMEOUT))
     print()
 
     rows = []
     n_ok = n_bad = n_err = 0
+    t0 = time.time()
     for i, M in enumerate(models, 1):
-        # ⚠️ 2026-11-15：`open_page` **必须在 try 里**。
-        #   旧版写在 try 外，页面打不开时会**永久挂住**：
-        #   Chrome 进程已退出但 python 不退，整轮回归卡死。
-        #   （实测：1:50 启动的回归到 2:00 仍在第一个模型，Chrome 计数 0。）
-        pg = None
-        try:
-            pg, _perr = open_page_guarded(BASE + '?ship=' + M, win=(1200, 900), tag='c1')
-            if pg is None:
-                rows.append({'model': M, 'ok': None, 'why': _perr})
-                n_err += 1
-                print('  ⚠️ %-20s %s' % (M, _perr))
-                continue
-            ready = False
-            for _ in range(45):
-                time.sleep(0.8)
-                if pg.ev("(typeof window.__l2Rows==='function')?'y':'n'") == 'y':
-                    time.sleep(2.2)
-                    ready = True
-                    break
-            if not ready:
-                rows.append({'model': M, 'ok': None, 'why': 'not-ready'})
-                n_err += 1
-                continue
-            d = pg.ev(PROBE % (json.dumps(M), json.dumps(M)))
-            o = json.loads(d) if d else {}
-            if o.get('err'):
-                rows.append({'model': M, 'ok': None, 'why': o['err'][:60]})
-                n_err += 1
-                continue
-
-            exp = o['cuy'] * o['osc'] * o['l2dScale']
-            dev = o['renderUI'] - exp
-            ok = abs(dev) <= TOL
-            rows.append({'model': M, 'ok': ok, 'dev': round(dev, 3),
-                         'renderUI': o['renderUI'], 'exp': round(exp, 3),
-                         'osc': o['osc'], 'l2dScale': o['l2dScale'],
-                         'cuy': o['cuy'], 'ppu': o['ppu'],
-                         'dx': o['dx'], 'dy': o['dy']})
-            if ok:
-                n_ok += 1
-            else:
-                n_bad += 1
-            if i % 20 == 0 or i == len(models):
-                print('  [%d/%d] 通过 %d 失败 %d 异常 %d'
-                      % (i, len(models), n_ok, n_bad, n_err))
-        finally:
-            if pg is not None:
-                try:
-                    pg.close()
-                except Exception:
-                    pass
+        r = run_child(M)
+        rows.append(r)
+        if r.get('ok') is True:
+            n_ok += 1
+        elif r.get('ok') is False:
+            n_bad += 1
+            print('  ❌ %-20s dev=%+.3f  渲染=%.2f 期望=%.2f'
+                  % (M, r.get('dev', 0), r.get('renderUI', 0), r.get('exp', 0)))
+        else:
+            n_err += 1
+            print('  ⚠️ %-20s %s' % (M, r.get('why')))
+        if i % 20 == 0 or i == len(models):
+            el = time.time() - t0
+            print('  [%d/%d] 通过 %d 失败 %d 异常 %d  已用 %.1f 分钟'
+                  % (i, len(models), n_ok, n_bad, n_err, el / 60))
 
     print()
     print('=' * 74)
     print('  C1-1 通过 %d / 失败 %d / 异常 %d' % (n_ok, n_bad, n_err))
-    if n_bad:
-        print('  ❌ FAIL 清单（前 10）:')
-        for r in rows:
-            if r.get('ok') is False:
-                print('     %-20s dev=%+.3f  渲染=%.2f 期望=%.2f  osc=%s l2dScale=%s'
-                      % (r['model'], r['dev'], r['renderUI'], r['exp'],
-                         r['osc'], r['l2dScale']))
-                if sum(1 for x in rows if x.get('ok') is False) > 10:
-                    break
-    # 偏差分布（C1-3）
-    devs = [r['dev'] for r in rows if isinstance(r.get('dev'), (int, float))]
+    devs = [abs(r['dev']) for r in rows if isinstance(r.get('dev'), (int, float))]
     if devs:
-        devs_abs = [abs(x) for x in devs]
-        print()
-        print('  C1-3 偏差分布: max=%.3f  mean=%.3f  （正确实现应为 0）'
-              % (max(devs_abs), sum(devs_abs) / len(devs_abs)))
-        exact = sum(1 for x in devs_abs if x < 0.01)
-        print('        偏差 <0.01 的模型: %d/%d = %.1f%%'
-              % (exact, len(devs_abs), exact / len(devs_abs) * 100))
-
+        print('  C1-3 偏差分布: max=%.3f  mean=%.3f' % (max(devs), sum(devs) / len(devs)))
+        exact = sum(1 for x in devs if x < 0.01)
+        print('        偏差 <0.01: %d/%d = %.1f%%' % (exact, len(devs), exact / len(devs) * 100))
     out = os.path.join(ROOT, '.diag', 'l1_conformance.json')
-    io.open(out, 'w', encoding='utf-8').write(
-        json.dumps(rows, ensure_ascii=False, indent=1))
+    io.open(out, 'w', encoding='utf-8').write(json.dumps(rows, ensure_ascii=False, indent=1))
     print('  落盘: %s' % out)
-    return 0 if n_bad == 0 and n_err == 0 else 1
+    return 0 if (n_bad == 0 and n_err == 0) else 1
 
 
 if __name__ == '__main__':

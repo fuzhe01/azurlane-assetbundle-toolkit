@@ -158,6 +158,17 @@
 | 结论 | `?ship=Z46_2` 打不开是**探针传错参数**（应传目录名 `z46_2`），不是页面缺陷 |
 | 已处理 | 判据 `verify_l1_conformance.py` 自动把 `painting` 归一为目录名后再测 |
 | 备注 | 保留记录：若将来有脚本用 `painting` 拼 URL，会踩这个坑 |
+### G-19 L6 遮罩/分屏 — `BLOCKED`（等游戏基准）
+| 项 | 内容 |
+|---|---|
+| 现象 | `feiteliekaer_4` idle17 下「两个画面并存」（游戏里初始只有左边画面） |
+| 已排除（都有实测证据） | ①遮罩没生效——证伪（isUsingMasking=true、renderer._clippingManager 存在、_maskRenderTexture 有纹理、bufSize=2048、glLost=false）<br>②参数值错——touch_drag28=-30 与真源一致<br>③每帧重申抢写权——__l2DragTarget 为空<br>④缺父容器偏移——那是构图问题（已在 L1 修），不影响遮罩裁切 |
+| 已确认的遮罩结构 | fan-in：`ArtMesh`(idx0) 被 94 件使用 · `ArtMesh26`(idx845) 被 10 件 使用 · 遮罩件共 5 个<br>`ArtMesh26` 在 -30 时屏幕 x=221..519 |
+| **唯一未验证项** | 游戏里 `ArtMesh26` 在 -30 时是否也裁在画布中心（x≈524）？ |
+| 为何不能推 | 纯代码侧无法区分「游戏就是这样」与「我们渲染错了」——两者在代码上完全等价 |
+| 解阻条件 | 一张游戏截图或录屏（`feiteliekaer_4` / idle17，含拖动分屏线前后对比） |
+| 处理 | **不猜、不改代码**；已标记 blocked |
+
 ### G-09 全库批量回归 — `GAP`
 | 项 | 内容 |
 |---|---|
