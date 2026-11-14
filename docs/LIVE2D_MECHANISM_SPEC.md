@@ -2892,6 +2892,105 @@ character_voice.json 85 条键中含 `_ex` 的：**0**
 
 见 §25.9：判据里的 JS `try` 未闭合 —— 那是**真实修掉的**（判据从 4/6 到 6/6）。
 
+## 二十七、L4 补开场动作优先级 `change_in > login` 3/3（2026-11-15）
+
+### 27.1 真源（`mainlive2dpainting.lua:314-326`）
+
+```lua
+PlayChangeSkinActionIn():
+    if live2dChar:IsLoaded() then
+        if live2dChar:checkActionExist("change_in") then
+            TriggerEvent("event_change_in")       -- ★ 优先级高
+        else
+            TriggerEvent("event_login")
+        end
+    else
+        _initTriggerAction = {"event_change_in", "event_login"}   -- 未加载完：排队
+    end
+```
+
+**与 `OnLoad` 的配合（`:52-64`）**：
+```lua
+if _initTriggerAction then
+    for ev in _initTriggerAction do
+        if checkActionExist(AssistantInfo.GetAssistantEvents(ev).action) then
+            TriggerAction(...); _initTriggerAction = nil; break     -- 只播第一个存在的
+        end
+    end
+end
+```
+
+### 27.2 本项目数据（实测）
+
+```
+264 个 model3.json：
+  含 change_in 动作组：**7 个**
+    antu_2 · feiteliedadi_4 · jinluhao_3 · mojiaduoer_4 · siwanshi_3 · suweiaitongmeng_3 等
+  含 login 动作组   ：**264 个**（全部）
+```
+
+**页面此前无条件 `play('login')` ⇒ 那 7 个模型的开场动作是错的。**
+
+### 27.3 实现
+
+```js
+let _opening = 'login';
+if(window.__l2ChangeIn!==0){
+  const defs = mdl.internalModel.motionManager.definitions || {};
+  if(defs['change_in']) _opening = 'change_in';
+  window.__l2OpeningPicked = _opening;
+}
+play(_opening, MP.FORCE);
+```
+
+**保留了原有的 `__l2UserPicked` 保护**（S786 的修正：用户 300ms 内选动作不能被覆盖）—— 那是独立的正确修复，不动它。
+
+**开关**：`window.__l2ChangeIn=0` 回到无条件 login。
+
+### 27.4 判据（`scripts/diag/verify_l4_opening.py`）—— 3/3
+
+```
+O1  含 change_in 的模型 antu_2          currentGroup=**change_in**   ✅
+O3  出口与实况一致                      picked=change_in == group   ✅
+O2  阴性 不含的 abeikelongbi_3          currentGroup=**login**       ✅
+```
+
+**O2 是区分力所在**：
+```
+若实现成「一律播 change_in」⇒ O2 会红
+若实现成「一律播 login」    ⇒ O1 会红
+```
+一正一负同时绿，才证明这条分支真的按数据走。
+
+### 27.5 统一回归扩到 10 层
+
+```
+✅ L1 LimitYPos  PASS  42.0s
+✅ L2 参数写入    PASS  21.8s
+✅ L3 拖动吸附    PASS  15.1s
+✅ L4 点击判定    PASS  12.3s
+✅ L4 type12     PASS  20.4s
+✅ L4 开场动作    PASS  18.9s   ← 本次新增
+✅ L5 联动        PASS  293.6s
+✅ L5 listener   PASS  10.9s
+✅ 附加 保持性    PASS  43.1s
+✅ 附加 分屏线    PASS  19.2s
+```
+
+### 27.6 这一轮与上一轮的关系
+
+```
+上一轮：`_TriggerEvent` 三条机制 → 核定「都不需要写」
+本轮  ：`OnLoad` / `PlayChangeSkinActionIn` → 找到一条真的漏了
+```
+
+**区别在于证据**：
+- 上轮的 `pretriggerEvent`：本项目**没有那条丢失路径** ⇒ 不写
+- 本轮的 `change_in`：数据里**确实有 7 个模型**，且页面确实无条件播 login ⇒ 写
+
+**同一个 `mainlive2dpainting.lua` 文件里，两条机制一个要写一个不要写** ——
+判据都是「它解决的那个问题在本项目存在吗」，答案不同。
+
 ## 五、待读清单
 
 ```

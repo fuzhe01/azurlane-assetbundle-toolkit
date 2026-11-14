@@ -6570,7 +6570,41 @@ async function renderLive2D(s, sk){
            不能只在"决定读什么"时检查一次。
            ``` */
         if(window.__l2UserPicked) return;
-        try{ sel.value='login'; play('login', MP.FORCE); }catch(e){} }, 300);
+          /* ★★★ 2026-11-15：**开场动作优先级 `change_in` > `login`**
+             真源（mainlive2dpainting.lua:314-326 PlayChangeSkinActionIn，逐字）：
+             ```lua
+             if live2dChar:IsLoaded() then
+                 if live2dChar:checkActionExist("change_in") then
+                     TriggerEvent("event_change_in")     -- ★ 优先级高
+                 else
+                     TriggerEvent("event_login")
+                 end
+             else
+                 _initTriggerAction = {"event_change_in", "event_login"}   -- 未加载完：排队
+             end
+             ```
+             ⇒ **有 `change_in` 动作组就走它，否则才是 `login`**。
+             实测本项目：264 个 model3 中 **7 个含 `change_in`**
+             （antu_2 / feiteliedadi_4 / jinluhao_3 / mojiaduoer_4 / siwanshi_3 / suweiaitongmeng_3 等），
+             其余 257 个只有 `login`。
+             页面此前无条件 `play('login')` ⇒ 那 7 个模型的开场动作错了。
+             ⚠️ 保留原有的 `__l2UserPicked` 保护（S786）—— 它是独立的正确修正。
+             开关：`window.__l2ChangeIn=0` 关闭（回到无条件 login）。 */
+          let _opening = 'login';
+          try{
+            if(window.__l2ChangeIn!==0){
+              const _defs=(mdl&&mdl.internalModel&&mdl.internalModel.motionManager
+                           &&mdl.internalModel.motionManager.definitions)||{};
+              if(_defs && _defs['change_in']){
+                _opening='change_in';
+                window.__l2OpeningPicked='change_in';
+              }else{
+                window.__l2OpeningPicked='login';
+              }
+            }
+          }catch(e){}
+          try{ if(sel.options) { for(const o of sel.options) o.selected=(o.value===_opening); }
+               else sel.value=_opening; play(_opening, MP.FORCE); }catch(e){} }, 300);
     }
     /* 表是异步来的（本地小文件），回填后只刷新下拉标签与语音计数，不阻塞模型加载主流程。
        计数只算「模型里真的有的组」，否则会把表里其它类别（战斗/强化…）算进来说话数虚高。 */
