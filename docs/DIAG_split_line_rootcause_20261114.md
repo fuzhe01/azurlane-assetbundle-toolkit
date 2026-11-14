@@ -258,3 +258,39 @@ paramExec.commit(core);
 **必须读「拖动过程中」的值**：`touch_drag28` 有 `revert_idle_index:"1"`，
 松手后会被钉回 `start_value` ⇒ 只读松手后永远看不到变化。
 `verify_split_real.py` / `check_f4_selfheal.py` 已改为拖中采样。
+
+
+---
+
+## 八、清理：`setTimeout` 队列代码彻底移除（2026-11-14 13:00）
+
+第七节把**落点**改对了（`afterMotionUpdate` + `commit` 前 prio 999 覆盖），
+但旧队列的**代码**还在（`__l2PostUpdateWrites/Put/Flush/Raf/Stats`）。
+它们是死代码：`__l2PostUpdatePut` 已无人调用。
+
+### 为什么需要专用脚本
+手工按行删除**把 JS 结构改坏过两次**：
+```
+第一次：删多 -> try{}catch 结构不完整 -> SyntaxError: Unexpected token 'catch'
+        页面白屏，__l2Rows = undefined
+第二次：同样错误复现（行号偏移导致多删）
+```
+
+⇒ 新建 `scripts/diag/safe_remove_queue.py`：
+```
+① 备份原文件
+② 按**括号配对**定位完整 try{...}catch{} 块（不是按行猜）
+③ 写回后立刻 node --check
+④ 不通过自动恢复备份并报错
+```
+实测：`改前 node --check OK` → 删除 3071 字符 → `删除后 node --check OK` → 写回。
+
+### 验证（删除后功能不得回退）
+```
+node --check            OK
+__l2PostUpdate 残留      0
+分屏线（拖中采样）       -30 → -27.978        ← 仍生效
+f4 自愈 ①              main_1/main_2/main_3（3 种）
+f4 自愈 ③              -30 → -16.538
+点空白播 main           FAIL 0
+```
