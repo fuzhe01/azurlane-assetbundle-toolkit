@@ -1,7 +1,7 @@
 ---
 name: live2d-web-runtime-integration
 description: 在网页里集成 Live2D Cubism Web 运行时做模型渲染与动作播放（pixi 6.5.2 + live2dcubismcore 5.1.0 + pixi-live2d-display 0.4.0 组合），覆盖 model3.json 加载、动作触发（startMotion 传参陷阱）、按部位点击触发（HitAreas 命中判定）、模型尺寸与 fit 基准、交互层反模式、内存销毁与无头 CDP 验证判据，**以及"点模型说话 + 台词字幕"层（§9：语音被下一条动作 dispose、首播竞态、按皮肤序号取词、正文与音频同源、字幕要在全屏目标内、开关验收要反向证据、"这一格没声"要先分清是没接上还是上游没下发）**，**以及逐帧探针的仪器体检前置（§25：十三条仪器 bug，含「手动 `im.update` 步进不能代替自然播放」与「冻结后首帧 extract 仍会推进一次，必须先丢弃一帧」、出帧源解耦、采样点挂 `coreModel.update` 入口、保活必须周期重发、坐标只许用页面出口、`stringify` 丢 undefined 键、pins 对比须先让渡）**，**以及「模型少了一个部件」的定性流程（§27：不透明度绑定反查必须带阳性对照、几何镜像配对区分「有件但关着」与「真的缺件」、真实播放态不冻结审计回答观感、像素差分不能当缺件证据、canvas rect 只许问页面、`getParameterId` 不存在、`getParameterIndex` 越界返回 count）**。当需要让 .moc3/.model3 模型在浏览器里"真的动起来"、或反馈"模型不动/乱抖/点不出动作/显示不全/少一只鞋少一条腿/某个部位消失"、或要在国内网络下载 Live2D 运行时库时使用。触发词：Live2D 网页播放、Cubism 运行时、pixi-live2d-display、Live2DModel 动作、模型点不动、idle 不播、HitAreas 点击、播完动作就卡死、判定区全丢、参数残留复位、模型画面是碎片堆、部件乱叠在一起、贴图错绑、Textures 顺序、加载成功但画面错乱、话没说完就被掐、一点声音都没有、台词字幕、点立绘出声、全屏没字幕、有声没字幕、audio 播放器看不见、逐帧探针、出帧源、1Hz 节流、fps 假绿、探针仪器坏了、部位消失、少一只鞋、少一条腿、部件是不是丢了、参数反查、不透明度绑定、镜像配对、参数效果测量、冻眨眼、相对阈值、整模重建。不适用于 Live2D 模型文件的 AssetBundle 逆向还原（那是 unity-assetbundle-painting-restore）与纯截图导出（headless-chrome-cdp-batch-export）。
-version: 1.10.69
+version: 1.10.70
 ---
 
 # Live2D 网页运行时集成
@@ -3541,5 +3541,57 @@ live2d.lua:1308 GetDragBounds
 
 **实现建议**：复用页面已有的「判定区可视化」坐标系（`toStage`/`inView`），
 只换数据源即可，不要另建一套变换（有两套就一定会不一致）。
+
+---
+
+### §33 「写进每帧清空的队列」= 必须回答「下一帧谁重申」（一天内连中 3 次）
+
+**模式**
+```
+paramExec.cells 每帧 commit 后清空
+⇒ 「值写进 cells」+「没有常驻驱动源」= 静默回落（不报错、不白屏）
+```
+
+**2026-11-14 一天内连中三次**
+| # | 通道 | 症状 | 影响面 |
+|---|---|---|---|
+| 1 | `drag` 松手 | 无条件清 `__l2DragTarget` ⇒ 回落 `start_value` | 用户报的（分屏线）|
+| 2 | `circle` 拖动 | 只写 `paramExec.put`，没写 `__l2DragTarget` | 全库 1 行 |
+| 3 | `_smoothTw` 到位 | `delete` 后无人再写 ⇒ 点击链/档位切完回落 | **129/131 行** |
+
+**判定方法（两条工具，都入库）**
+```
+① 运行时保持性判据  scripts/diag/verify_param_handoff.py
+   H1 drag 不回弹：拖→松→3s→值必须仍在
+   H2 click-chain ：__l2ClickMany 切档→3s→值必须仍是该档
+   H3 回弹型（反向对照）：revert>0 拖→松→必须回到起始
+   —— H3 是关键：只有两类都验，才证明「按 revert 分流」真的分流了
+
+② 静态审查清单  scripts/diag/audit_param_writers.py
+   扫出所有 paramExec.put 调用点，标注：
+     在 stateApply 内 ⇒ 每帧，自身即驱动源 ✅
+     在事件回调内  ⇒ 一次性写 ⇒ **必须**有常驻驱动源，否则回落 ⚠️
+   每个 ⚠️ 人工回答「下一帧谁重申」
+```
+
+**新加任何写入通道时的强制自问**
+```
+这个值写进去之后，下一帧谁来重申它？
+  · STOGS 条目（每帧遍历）              → 可以
+  · relation 的 st.vx/st.vy（常驻状态）  → 可以
+  · _initOvHold / __l2DragTarget（每帧消费）→ 可以
+  · 只是 paramExec.put 一次            → **不可以**（cells 会清）
+```
+
+**同类根因（第三次了，必须记）**
+```
+用「看起来合理的语义」代替「真源逐字核对」，
+而验证恰好只覆盖了「我想到的那一半」。
+```
+本次正确的做法是读 `live2ddrag.lua:256-280 stopDrag`：
+```lua
+setParameterRevert()                 -- 只有 revert>0 才排回弹
+offsetDragTargetX = fix(offsetDragX) -- ★ revert<=0 ⇒ 目标值固化为松手位置
+```
 
 ---

@@ -137,6 +137,15 @@
 | 若要真正同构 | 需把 fit 基准从「内容框」改成「16:9 虚拟画布」+ letterbox —— 架构级改动，影响 264 模型，**不在可见问题清零前做** |
 | 详见 | `docs/DIAG_l2d_tips_interaction_hint_20261114.md` 第十节 |
 
+### G-17 参数「保持性」缺系统性判据 — `已关闭`（2026-11-14）
+| 项 | 内容 |
+|---|---|
+| 问题 | 一天内连中 3 次同类缺陷（drag/circle/_smoothTw）：值写进 `paramExec.cells` 但无每帧重申 ⇒ 静默回落 |
+| 根因 | 判据只覆盖「拖动期间」，没覆盖「松手/到位后是否保持」 |
+| 修法 | ① 运行时判据 `scripts/diag/verify_param_handoff.py`（H1 drag / H2 click-chain / **H3 回弹型反向对照**）② 静态审查清单 `scripts/diag/audit_param_writers.py`（44 个写入点，区分每帧 vs 一次性）|
+| 验证 | 3/0 全 PASS：H1 松手 4.0464→3s 后 4.0464；H2 切档 1.0→3s 后 1.0（handoff=1）；H3 峰值 5.9331→3s 后回 0.0 |
+| 技能 | `live2d-web-runtime-integration` §33 |
+
 ### G-09 全库批量回归 — `GAP`
 | 项 | 内容 |
 |---|---|
