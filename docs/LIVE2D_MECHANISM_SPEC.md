@@ -804,11 +804,83 @@ fan-in 排行：
 ### 7.4 已确认的构图公式（不受本节影响）
 见 §六：`位置 = l2d_shift − 145`（l2dScale==1 时）。此项**独立成立**。
 
+## 八、★★★ `live2d_offset` —— 模型定位与缩放的真正来源（此前完全未使用）
+
+### 8.1 数据（`ship_skin_template.json`，2887/2887 行都有）
+```
+feiteliekaer_4  live2d_offset = [ -61.5, -21.5, 0, **47.6** ]   l2d_drag_rate=[0.4,0.4,0.4]
+ougen_8         live2d_offset = [  85,   0,    0, **59.6** ]   l2d_drag_rate=（空）
+gin             live2d_offset = [   0,   0,    0 ]
+```
+
+### 8.2 应用链（`live2dpainting.lua`）
+```lua
+-- L109-130 GenerateData.SetData
+local off = GetShipSkinConfig().live2d_offset
+scale    = Vector3(off[4], off[4], off[4])          -- ★ 模型自身缩放
+position = Vector3(0,0,0) + BuildVector3(off[1..3]) -- ★ 模型自身位置
+
+-- L678-679 加载完成时
+_tf:SetParent(live2dData.parent, true)              -- 父 = live2dContainer
+_tf.localScale    = live2dData.scale
+_tf.localPosition = live2dData.position
+
+-- L1130-1145 购买预览时可临时覆盖（purchase_offset）
+if purchase_offset and #>=4 then _tf.localScale = Vector3(p[4],p[4],p[4]) end
+```
+
+### 8.3 完整构图公式（三层嵌套）
+
+```
+① _tf（主容器）
+     anchoredPosition = meshImageShift = skin_shift − 145
+     localScale       = l2dScale = l2d_shift[3]
+  ② └── live2dContainer
+     anchoredPosition = l2dShift = l2d_shift − skin_shift
+  ③     └── 模型 _tf
+           localPosition = live2d_offset[1..3]
+           localScale    = live2d_offset[4]          ← ★ 决定模型多大
+
+⇒ 模型中心的屏幕位置 =
+     (skin_shift − 145)
+   + l2dScale × ( (l2d_shift − skin_shift)
+                  + live2d_offset[4] × live2d_offset[1..3] )
+
+⇒ 模型的有效缩放 =
+     l2dScale × live2d_offset[4]
+```
+
+### 8.4 我此前的错误
+
+```
+❌ 用「模型画布尺寸 fit 到视口」当模型大小
+   ⇒ ougen_8 实际 live2d_offset[4] = 59.6，我完全没用
+   ⇒ 所以「ougen_8 正好填满画布」这个要求，靠调 FIT_PAD 永远调不准
+      （真实尺寸由 59.6 决定，不是由 fit 系数决定）
+
+❌ 用内容框/画布框当取景基准
+   ⇒ 真源根本不做内容框 fit，模型按 live2d_offset[4] 缩放后
+     由父容器 meshImageShift + l2dScale 定位
+```
+
+### 8.5 由此得出的正确实现方向
+```
+1. 模型自身 scale     = live2d_offset[4]（读数据，不再 fit）
+2. 模型自身 position  = live2d_offset[1..3]（数据）
+3. live2dContainer    = l2d_shift − skin_shift
+4. 父容器             = skin_shift − 145，scale = l2d_shift[3]
+5. 最后整体按 1920×1080 → 视口做一次 letterbox 缩放（不再用 FIT_PAD 微调）
+```
+
+**这才是「照搬」。此前所有「fit 基准 / FIT_PAD / 内容框」的纠结都是因为漏了 `live2d_offset`。**
+
 ## 五、待读清单
 
 ```
 live2ddrag.lua   **67 / 67 全部读完** ✔
-mainpaintingview.lua  构图核心已读（AdjustPosition/GetPositionAndScale）→ **定稿公式见 §六**
+mainpaintingview.lua  构图核心已读 → §六
+mainlive2dpainting.lua **30/30 全读完** ✔ → §八
+live2dpainting.lua    scale/遮罩/offset 关键段已读 → **§八 发现 live2d_offset**
   其余：getter/setter/dispose
 
 live2d.lua                 模型/参数/动作/GetDragBounds
