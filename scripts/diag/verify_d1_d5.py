@@ -48,10 +48,22 @@ IN = lambda *p: os.path.join(_ROOT, 'inputs', *p)
 RESULTS = []
 
 
-def rec(item, level, ok, detail, limit=''):
+def rec(item, level, ok, detail, limit='', kind=None, layer=None):
+    """登记一条判据/读数。
+
+    ⚠️ `kind` 决定 `ok=None` 时的**性质**（2026-11-14 立，见 docs/GAPS.md）：
+    ```
+      None      → 真缺口（GAP）—— 该做没做，必须能在汇总里单独看到
+      'fact'    → 事实读数（报个数字给人看，本身不是判据）
+      'nodata'  → 判不了（环境不满足，如"该模型无待机组"）
+    ```
+    旧版把所有 `None` 混成「未实现」，导致**「我主动决定不做」和「我该做但没做」
+    在报告里长得一样**——字幕时长就是这么消失的。
+    """
     RESULTS.append({'item': item, 'level': level, 'ok': ok,
-                    'detail': detail, 'limit': limit})
-    mark = {True: '✅', False: '❌', None: '⏸'}[ok]
+                    'detail': detail, 'limit': limit, 'kind': kind,
+                    'layer': layer or '业务行为'})
+    mark = {True: '✅', False: '❌', None: ('⏸' if kind in ('fact', 'nodata') else '🔲')}[ok]
     print('  %s [%s] %-28s %s' % (mark, level, item, str(detail)[:88]))
     if limit:
         print('       限制: %s' % limit[:88])
@@ -65,7 +77,7 @@ def offline_d2_gap():
     print('\n【D2 缺口分类（离线）】')
     p = G('hitarea_class.json')
     if not os.path.isfile(p):
-        rec('D2 缺口分类', 'M', False, 'hitarea_class.json 缺失')
+        rec('D2 缺口分类', 'M', False, 'hitarea_class.json 缺失', layer='数据层')
         return
     d = json.load(open(p, encoding='utf-8'))
     tot = 0
@@ -82,7 +94,7 @@ def offline_d2_gap():
     # 旧写 `tot == 4491` ⇒ 自证：分类器不变就恒 True，分类器一改就报 False，与游戏对不对无关
     # 改成只证"产出非空"；真正的分母口径见 .diag/d2den_summary.json（离线几何可判性）
     rec('D2-区总数', 'M', tot > 0,
-        '%d（**分类器产出数**，非游戏全集；4491 是某一版的产出值，不能当"要求"）' % tot)
+        '%d（**分类器产出数**，非游戏全集；4491 是某一版的产出值，不能当"要求"）' % tot, layer='数据层')
     n_entry = kinds.get('no-entry', 0)
     n_action = kinds.get('action', 0) + kinds.get('std-convention', 0)
     n_param = kinds.get('parameter', 0) + kinds.get('relation', 0) + kinds.get('event', 0)
@@ -116,23 +128,23 @@ def offline_d2_gap():
     rec('D2-按 kind 守恒', 'M', _sum_b == tot,
         '%s = %d（区总数 %d）%s'
         % (' + '.join('%s %d' % (k, v) for k, v in _buckets.items()), _sum_b, tot,
-           '' if _sum_b == tot else ' ⇒ **有 kind 不在任何桶里**'))
+           '' if _sum_b == tot else ' ⇒ **有 kind 不在任何桶里**'), layer='数据层')
 
     rec('D2-正常(可播动作)', 'M', None,
-        '%d 区（action+std-convention）= 可判' % n_action)
+        '%d 区（action+std-convention）= 可判' % n_action, kind='fact', layer='数据层')
     rec('D2-正常(参数型)', 'M', None,
-        '%d 区（parameter+relation+event）= 可判' % n_param)
+        '%d 区（parameter+relation+event）= 可判' % n_param, kind='fact', layer='数据层')
     rec('D2-真源指定但资源缺失', 'M', None,
-        '%d 区（action-missing）⇒ 真源要播的动作该模型没有 ⇒ **出分母、单列**'
-        '（既不是通过也不是缺陷）' % n_missing)
+        ('%d 区（action-missing）⇒ 真源要播的动作该模型没有 ⇒ **出分母、单列**'
+         '（既不是通过也不是缺陷）' % n_missing), kind='fact', layer='数据层')
     rec('D2-no-entry', 'M', None,
         '%d 区（%.1f%%）点了没反应 ⇒ 需分清真缺口 vs 游戏本来如此'
-        % (n_entry, 100.0 * n_entry / max(tot, 1)))
+        % (n_entry, 100.0 * n_entry / max(tot, 1)), layer='数据层')
     # ═══ 🔴 2026-11-09 S903 修：原 2f 判据读的是**已被删掉的 warning 文本** ═══
     # ## 缺陷（审核报告指出，属「判据读状态标签」而非载荷）
     # ```
     # 原：n_conflict = warn_kind.get('本身 ignore_action=1 却配了 action（真源矛盾）', 0)
-    #     rec('D2-真源矛盾','M', False, ...)
+    #     rec('D2-真源矛盾','M', False, ..., layer='数据层')
     # S901 已把那条 warning 从分类器删掉（因为它本是假警报）
     # ⇒ n_conflict 恒 0 ⇒ 这条 **从"阻塞"变成"永远失败"**，与事实无关
     # ⇒ 这是本项目教训 2 的现成复现：判据与数据不同源
@@ -202,7 +214,7 @@ def offline_d2_gap():
            if _ok else
            '**点击分支的门未实现**（真源 startDrag 是唯一入口，被拦连点击也不发生）'),
         '判据：ignore_action=1 且有 action 的区，在播非待机动作时'
-        '点击与拖动**都**必须被拦；探针 __l2IgnoreProbe(draw).blockedClick 必须为 true')
+        '点击与拖动**都**必须被拦；探针 __l2IgnoreProbe(draw).blockedClick 必须为 true', layer='时序/优先级')
 
     return {'total': tot, 'kinds': dict(kinds),
             'n_no_entry': n_entry, 'n_ign_act': n_ign_act,
@@ -224,13 +236,13 @@ def offline_d5_chain():
     with_act = {k: v for k, v in cv.items()
                 if isinstance(v, dict) and v.get('l2d_action')}
     rec('D5-character_voice', 'M', len(cv) == 85,
-        '%d 条，其中带 l2d_action 的 %d 条' % (len(cv), len(with_act)))
+        '%d 条，其中带 l2d_action 的 %d 条' % (len(cv), len(with_act)), layer='数据层')
     rec('D5-ship_skin_words', 'M', len(sw) > 2000,
-        '%d 条（%d 个皮肤有正文）' % (len(sw), len(sw)))
+        '%d 条（%d 个皮肤有正文）' % (len(sw), len(sw)), layer='数据层')
 
     # 抽样：每个 l2d_action 能否找到至少一个皮肤有该字段正文
     acts = sorted(set(str(v['l2d_action']) for v in with_act.values()))
-    rec('D5-动作可映射数', 'M', len(acts) > 0, '%d 个不同动作有语音' % len(acts))
+    rec('D5-动作可映射数', 'M', len(acts) > 0, '%d 个不同动作有语音' % len(acts), layer='数据层')
 
     # 验证：字的字段名（cat）在 ship_skin_words 里是否普遍存在
     cats = Counter()
@@ -240,13 +252,13 @@ def offline_d5_chain():
                 cats[f] += 1
     top = cats.most_common(8)
     rec('D5-正文字段分布', 'M', None,
-        '前 8: ' + ', '.join('%s=%d' % (k, v) for k, v in top))
+        ('前 8: ' + ', '.join('%s=%d' % (k, v) for k, v in top)), kind='fact', layer='数据层')
 
     # 阴性：必有一个动作在 character_voice 里查不到
     have = set(acts)
     probe = 'touch_idle99'
     rec('D5-阴性样本', 'M', probe not in have,
-        '%r 不在语音表 ⇒ 播它应**不出字幕**（阴性对照）' % probe)
+        '%r 不在语音表 ⇒ 播它应**不出字幕**（阴性对照）' % probe, layer='数据层')
     return {'n_cv': len(cv), 'n_with_action': len(with_act),
             'n_actions': len(acts), 'n_words': len(sw)}
 
@@ -334,7 +346,7 @@ def browser_d1(pg, model):
         d = {}
     ok_open = bool(d.get('hasCore') and d.get('hasModel') and (d.get('rows') or 0) > 0)
     rec('D1a 能打开', 'M', ok_open,
-        'core=%s model=%s rows=%s' % (d.get('hasCore'), d.get('hasModel'), d.get('rows')))
+        'core=%s model=%s rows=%s' % (d.get('hasCore'), d.get('hasModel'), d.get('rows')), layer='业务行为')
 
     # 1b 参数数 vs moc3 声明
     mp = G('moc3_params.json')
@@ -344,9 +356,9 @@ def browser_d1(pg, model):
         got = d.get('nParam')
         rec('D1b 参数数量', 'M', (exp == got) if exp else None,
             'runtime=%s / moc3=%s' % (got, exp),
-            '' if exp else '该模型不在 moc3_params')
+            '' if exp else '该模型不在 moc3_params', layer='业务行为')
     else:
-        rec('D1b 参数数量', 'M', False, 'moc3_params.json 缺失')
+        rec('D1b 参数数量', 'M', False, 'moc3_params.json 缺失', layer='业务行为')
 
     # 1c drawable 数 —— ★ S1048：基线**可得**（旧注释说"moc3 是 v2"是错的，实测 v5）
     #    `scripts/diag/export_moc3_drawables.py` 用 py-moc3 的 `counts[4]`（ART_MESHES）
@@ -362,10 +374,10 @@ def browser_d1(pg, model):
         rec('D1c drawable 数', 'M',
             (_exp_d == _got_d) if _exp_d else None,
             'runtime=%s / moc3声明=%s' % (_got_d, _exp_d),
-            '' if _exp_d else '该模型不在 moc3_drawables')
+            '' if _exp_d else '该模型不在 moc3_drawables', layer='业务行为')
     else:
         rec('D1c drawable 数', 'M', False, 'moc3_drawables.json 缺失'
-            '（跑 scripts/diag/export_moc3_drawables.py 生成）')
+            '（跑 scripts/diag/export_moc3_drawables.py 生成）', layer='业务行为')
 
     # 1d 不黑：截图亮度（用 CDP captureScreenshot + 本地分析）
     try:
@@ -378,13 +390,13 @@ def browser_d1(pg, model):
             open(out, 'wb').write(png)
             rec('D1d 不黑', 'M', None,
                 '截图已存 %s ⇒ 用 shot_budget.py --text-only 分析亮度'
-                % os.path.basename(out), '本步只取证，判定交给 shot_budget')
+                % os.path.basename(out), '本步只取证，判定交给 shot_budget', kind='fact', layer='业务行为')
         else:
-            rec('D1d 不黑', 'M', False, '截图失败')
+            rec('D1d 不黑', 'M', False, '截图失败', layer='业务行为')
     except Exception as e:  # noqa: BLE001
-        rec('D1d 不黑', 'M', False, '截图异常: %s' % str(e)[:60])
+        rec('D1d 不黑', 'M', False, '截图异常: %s' % str(e)[:60], layer='业务行为')
 
-    rec('D1e 不糊', 'H', None, '需人看截图（机器只给图）')
+    rec('D1e 不糊', 'H', None, kind='nodata', layer='业务行为')
     return d
 
 
@@ -409,7 +421,7 @@ def browser_d3(pg, model, idle_secs=10.0):
         if g in idle or (isinstance(g, str) and g.startswith('idle')):
             break
     ok_enter = isinstance(g, str) and (g in idle or g.startswith('idle'))
-    rec('D3a 能进待机', 'M', ok_enter, 'play(idle)→%r（idle 集 %d 个）' % (g, len(idle)))
+    rec('D3a 能进待机', 'M', ok_enter, 'play(idle)→%r（idle 集 %d 个）' % (g, len(idle)), layer='业务行为')
 
     # 3b 待得住
     pg.ev(JS_ARM)
@@ -426,7 +438,7 @@ def browser_d3(pg, model, idle_secs=10.0):
     # 真源待机态不该切到非待机组（`live2d.lua` 的 idle 循环只有 idle 组）
     rec('D3b 待在待机', 'M', len(off_idle) == 0,
         '%.0fs 内 %d 次变化，越界 %d 次 %r'
-        % (idle_secs, len(groups), len(off_idle), off_idle[:3]))
+        % (idle_secs, len(groups), len(off_idle), off_idle[:3]), layer='业务行为')
 
     # 3e console error
     raw = pg.ev(JS_ERR)
@@ -437,13 +449,13 @@ def browser_d3(pg, model, idle_secs=10.0):
     # ★ S1068：探针缺失（ok:false）⇒ 不可判（None），**不许判 PASS**
     if e.get('ok') is False:
         rec('D3e 页面错误日志 0 条', 'M', None,
-            '不可判：%s' % (e.get('why') or '探针缺失'))
+            '不可判：%s' % (e.get('why') or '探针缺失'), layer='业务行为')
     else:
         rec('D3e 页面错误日志 0 条（不含 console.warn/error）', 'M',
             (e.get('n') or 0) == 0,
             '__l2ErrLog %d 条 %s（该日志只覆盖 window.onerror + unhandledrejection；'
             '页面**没有** console.error/warn 钩子 ⇒ 本判据**不覆盖 console 输出**）'
-            % (e.get('n') or 0, (e.get('keys') or [])[:3]))
+            % (e.get('n') or 0, (e.get('keys') or [])[:3]), layer='业务行为')
 
     # ═══ 🔴 2026-11-11 S1020/S1021：**真源里没有"参数不允许跳变"这个概念** ═══
     # 证据：motion3.json 的曲线里就有 `Step 1→0`（bola_2 LegLWater1Move，17ms 硬切）
@@ -458,8 +470,8 @@ def browser_d3(pg, model, idle_secs=10.0):
     #     verify_smooth_algo.py(9 条)/verify_smooth_layer.py/verify_smooth_e2e.py 覆盖 ⇒ 不新增。
     rec('D3c 不跳(参数)', 'M', None,
         '[已废 DEPRECATED] 真源 :821/:828 **显式允许**瞬间到位（与本判据相反）；'
-        '替代与 verify_smooth_* 三件套重复 ⇒ 不计入"未实现"，也不计入"通过"')
-    rec('D3d 不闪(视觉)', 'H', None, '需连续截图 diff，人看预警')
+        '替代与 verify_smooth_* 三件套重复 ⇒ 不计入"未实现"，也不计入"通过"', layer='时序/优先级')
+    rec('D3d 不闪(视觉)', 'H', None, kind='nodata', layer='业务行为')
 
 
 def browser_d4(pg, models):
@@ -529,16 +541,16 @@ def browser_d4(pg, models):
         if badb:
             rec('D4b 换皮肤不崩', 'M', False,
                 '%d/%d 崩了 %s；另有 %d 个超时不可判'
-                % (_judged - len(badb), _judged, badb[:3], len(slowb)))
+                % (_judged - len(badb), _judged, badb[:3], len(slowb)), layer='业务行为')
         elif _judged == 0:
             rec('D4b 换皮肤不崩', 'M', None,
-                '全部 %d 个候选都超时未就绪 ⇒ **不可判**（不是 PASS，也不是 FAIL）' % len(slowb))
+                '全部 %d 个候选都超时未就绪 ⇒ **不可判**（不是 PASS，也不是 FAIL）' % len(slowb), layer='业务行为')
         else:
             rec('D4b 换皮肤不崩', 'M', True,
                 '%d/%d 通过（另 %d 个超时不可判）' % (_judged, _judged, len(slowb)),
-                ('超时：%s' % slowb) if slowb else '')
+                ('超时：%s' % slowb) if slowb else '', layer='业务行为')
     else:
-        rec('D4b 换皮肤不崩', 'M', None, '找不到同角色兄弟皮肤 ⇒ 不可判（不是 PASS）')
+        rec('D4b 换皮肤不崩', 'M', None, '找不到同角色兄弟皮肤 ⇒ 不可判（不是 PASS）', layer='业务行为')
 
     # D4c 切待机 13/13：连续播 13 个待机组（不足则按实际数量，且**报出分母**）
     idle_all = jload(pg.ev(JS_IDLE), [])
@@ -562,9 +574,9 @@ def browser_d4(pg, models):
     if idle_try:
         rec('D4c 切待机不崩', 'M', not badc,
             '%d/%d 通过 %s' % (len(idle_try) - len(badc), len(idle_try), badc[:3]),
-            '' if len(idle_try) == 13 else '该模型只有 %d 个待机组（分母已如实报出）' % len(idle_try))
+            '' if len(idle_try) == 13 else '该模型只有 %d 个待机组（分母已如实报出）' % len(idle_try), layer='业务行为')
     else:
-        rec('D4c 切待机不崩', 'M', None, '该模型无待机组 ⇒ 不可判（不是 PASS）')
+        rec('D4c 切待机不崩', 'M', None, kind='nodata', layer='业务行为')
 
     # ═══ 🔴 2026-11-11 S1020/S1021：原判据**方向与真源相反** ═══
     # 真源：live2ddrag.lua:1442-1458 `saveData`（存 SaveDragData）
@@ -818,11 +830,10 @@ def browser_d5(pg, model, actions, neg_actions):
     #   用户 2026-11-14 明确："字幕不自动消失的影响不大，虽然游戏中肯定有相关判据，先不管"
     #   ⇒ 保持弃用；若将来要对齐真源，改法是给字幕挂
     #     `0.9 + audio.duration` 的隐藏定时器。
-    rec('D5d 音字同步', 'M', None,
-        '[已弃用·用户裁定] 真源有「0.9+语音时长后收字幕」的约定'
-        '（maincvloader.lua:44 → mainbasepainting.lua:372/386）；'
-        '页面主动选择「字幕不自动消失」（index.html:1554-1555，产品权衡）。'
-        '用户 2026-11-14 裁定"影响不大，先不管" ⇒ 不作判据')
+    # ★ 2026-11-14：D5d **不再以「已弃用」形式出现在判据列表里**（见 docs/GAPS.md 规则）
+    #   「已弃用」和「未实现」都是 None，在汇总里无法区分 ⇒ 放弃的形式本身有害。
+    #   该缺口已实现并关闭（G-01），判据在 scripts/diag/verify_sub_duration.py。
+
 
 
 def main():
@@ -900,20 +911,35 @@ def main():
                 pass
 
     # 汇总
+    # 汇总
     m = [r for r in RESULTS if r['level'] == 'M']
     ok = [r for r in m if r['ok'] is True]
     fail = [r for r in m if r['ok'] is False]
-    skip = [r for r in m if r['ok'] is None]
+    # ★ 2026-11-14：`ok=None` 必须**按性质分组**（见 docs/GAPS.md）
+    #   旧版把三类混成「未实现」，导致「我主动决定不做」与「我该做没做」长得一样 ——
+    #   字幕时长（G-01）就是这么在视野里消失的。
+    _none = [r for r in m if r['ok'] is None]
+    fact = [r for r in _none if r.get('kind') == 'fact']
+    nodata = [r for r in _none if r.get('kind') == 'nodata']
+    gap = [r for r in _none if r.get('kind') not in ('fact', 'nodata')]
     print('\n' + '=' * 92)
-    print('汇总（只统计 M 级）：通过 %d / 失败 %d / 未实现 %d（总 %d）'
-          % (len(ok), len(fail), len(skip), len(m)))
+    print('汇总（只统计 M 级）：通过 %d / 失败 %d / 真缺口 %d / 事实读数 %d / 判不了 %d（总 %d）'
+          % (len(ok), len(fail), len(gap), len(fact), len(nodata), len(m)))
     if fail:
         print('\n❌ 失败项：')
         for r in fail:
             print('   %-28s %s' % (r['item'], str(r['detail'])[:80]))
-    if skip:
-        print('\n⏸ 未实现判据（如实列出，不算过）：')
-        for r in skip:
+    if gap:
+        print('\n🔲 真缺口（该做没做，需登记 docs/GAPS.md）：')
+        for r in gap:
+            print('   %-28s %s' % (r['item'], str(r['detail'])[:70]))
+    if fact:
+        print('\n📊 事实读数（报数字，本身不是判据）：')
+        for r in fact:
+            print('   %-28s %s' % (r['item'], str(r['detail'])[:70]))
+    if nodata:
+        print('\n⏸ 判不了（环境不满足，不是结论）：')
+        for r in nodata:
             print('   %-28s %s' % (r['item'], str(r['detail'])[:70]))
     print('=' * 92)
 
@@ -921,8 +947,36 @@ def main():
     json.dump({'ran_at': time.strftime('%Y-%m-%dT%H:%M:%S'),
                'elapsed_s': round(time.time() - t0, 1),
                'model': a.model, 'results': RESULTS,
-               'summary': {'M_pass': len(ok), 'M_fail': len(fail), 'M_unimpl': len(skip)}},
+               'summary': {'M_pass': len(ok), 'M_fail': len(fail),
+                             'M_gap': len(gap), 'M_fact': len(fact),
+                             'M_nodata': len(nodata)}},
               open(out, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+    # ★ 2026-11-14（C）：按**覆盖维度**分层报告
+    #   为什么需要：现在「通过 7 条」看不出底层有没有盲区。
+    #   真实事故：141 个 verify_* 全落在「业务行为」层，
+    #   而服务器缺 HTTP Range / Content-Type 为空这类**传输层**缺陷，
+    #   一条判据都没有覆盖到 ⇒ 字幕时长悄悄退化了一整天。
+    from collections import defaultdict
+    _by_layer = defaultdict(lambda: {'pass': 0, 'fail': 0, 'gap': 0})
+    for r in m:
+        L_ = r.get('layer') or '业务行为'
+        if r['ok'] is True:
+            _by_layer[L_]['pass'] += 1
+        elif r['ok'] is False:
+            _by_layer[L_]['fail'] += 1
+        elif r.get('kind') not in ('fact', 'nodata'):
+            _by_layer[L_]['gap'] += 1
+    print('\n按覆盖维度：')
+    for L_ in sorted(_by_layer):
+        d = _by_layer[L_]
+        print('   %-12s 通过 %-3d 失败 %-3d 缺口 %d'
+              % (L_, d['pass'], d['fail'], d['gap']))
+    _known = set(_by_layer.keys())
+    for _need in ('传输层',):
+        if _need not in _known:
+            print('   %-12s ⚠️ **本文件没有这一层的判据** '
+                  '⇒ 见 scripts/diag/verify_transport.py' % _need)
+    print('  ★ 真缺口请登记 docs/GAPS.md（这是唯一需要跟进的类别）')
     print('落盘: %s' % out)
     return 0 if not fail else 1
 

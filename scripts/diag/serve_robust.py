@@ -62,13 +62,57 @@ def _log(msg):
         pass
 
 
+# ═══ 2026-11-14：Content-Type 表（补 mimetypes 不认识的后缀）═══
+#
+# 实测 Python 3.15 `mimetypes.guess_type('x.ogg')` 返回 **None**，.moc3 也一样。
+# 没有 Content-Type 时浏览器全靠 sniffing，音频解码器选择不稳定，
+# 且 `SimpleHTTPRequestHandler.guess_type` 会把未知类型当 `application/octet-stream`
+# 或干脆不发 —— 传输层判据 T2/T3 会判失败。
+_EXTRA_CTYPE = {
+    '.ogg': 'audio/ogg',
+    '.mp3': 'audio/mpeg',
+    '.m4a': 'audio/mp4',
+    '.wav': 'audio/wav',
+    '.moc3': 'application/octet-stream',
+    '.motion3.json': 'application/json',
+    '.model3.json': 'application/json',
+    '.physics3.json': 'application/json',
+    '.pose3.json': 'application/json',
+    '.json': 'application/json',
+    '.js': 'text/javascript; charset=utf-8',
+    '.css': 'text/css; charset=utf-8',
+    '.html': 'text/html; charset=utf-8',
+    '.txt': 'text/plain; charset=utf-8',
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.webp': 'image/webp',
+}
+
+
+def _ctype_for(path):
+    """按后缀给 Content-Type。先查自建表（含 .motion3.json 这类复合后缀），
+    再退回标准库。找不到返回 None（不硬塞 octet-stream，让嗅探兜底）。"""
+    import mimetypes
+    import os as _os
+    p = str(path).split('?')[0].split('#')[0].lower()
+    for suf in ('.motion3.json', '.model3.json', '.physics3.json', '.pose3.json'):
+        if p.endswith(suf):
+            return _EXTRA_CTYPE[suf]
+    ext = _os.path.splitext(p)[1]
+    if ext in _EXTRA_CTYPE:
+        return _EXTRA_CTYPE[ext]
+    ct, _ = mimetypes.guess_type(p)
+    return ct
+
+
 class RobustHandler(http.server.SimpleHTTPRequestHandler):
 
     # ═══ 2026-11-14：给**所有**响应补 `Accept-Ranges: bytes` ═══
     # 为什么钩在 end_headers：`SimpleHTTPRequestHandler.send_head()` 内部就调用了
     # `end_headers()`，在它返回之后再 `send_header` 一律发不出去
     # （实测：外部补的 Accept-Ranges 恒为空 ⇒ ogg 的 duration 恒 null）。
-    _sent_ranges = False
+    # ⚠️ 必须是**实例属性**：写成类属性会跨请求污染（一个请求发过 Range header，
+    #   后面的请求就再也不补了 —— 实测第一版就是类属性，导致只有第一次生效）。
 
     def send_header(self, keyword, value):
         if str(keyword).lower() == 'accept-ranges':
@@ -76,12 +120,24 @@ class RobustHandler(http.server.SimpleHTTPRequestHandler):
         return super().send_header(keyword, value)
 
     def end_headers(self):
-        if not self._sent_ranges:
-            try:
+        try:
+            if not getattr(self, '_sent_ranges', False):
                 super().send_header('Accept-Ranges', 'bytes')
                 self._sent_ranges = True
-            except Exception:
-                pass
+            # ═══ 2026-11-14：补 Content-Type ═══
+            # ## 为什么必须补
+            # `mimetypes` 认识 .json，但**不认识 .ogg / .moc3 / .motion3.json 之外的
+            # 自定义后缀**，而 Python 3.15 的 guess_type 对 .ogg 也返回 None（实测）。
+            # 结果：所有响应 `Content-Type` 为空 ⇒ 浏览器靠 sniffing 猜 ⇒
+            #   ① 音频解码器选择不稳定  ② `.moc3` 可能被当文本  ③ 缓存行为的启发式全乱。
+            # 传输层体检 `verify_transport.py` 的 T2/T3 会抓这个（业务判据永远抓不到）。
+            if not getattr(self, '_sent_ctype', False):
+                ct = _ctype_for(getattr(self, 'path', '') or '')
+                if ct:
+                    super().send_header('Content-Type', ct)
+                    self._sent_ctype = True
+        except Exception:
+            pass
         return super().end_headers()
     def log_message(self, fmt, *args):
         pass                      # 静默（WF-16 跑 19 步时日志会撑爆）
