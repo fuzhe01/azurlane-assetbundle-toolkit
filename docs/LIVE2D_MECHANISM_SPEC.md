@@ -2991,6 +2991,84 @@ O2  阴性 不含的 abeikelongbi_3          currentGroup=**login**       ✅
 **同一个 `mainlive2dpainting.lua` 文件里，两条机制一个要写一个不要写** ——
 判据都是「它解决的那个问题在本项目存在吗」，答案不同。
 
+### 27.7 `IsLimitYPos` 的第 3 个消费点：`AddScreenChangeTimer`（已由架构隐含覆盖）
+
+**真源（`mainlive2dpainting.lua:133-151`）**：
+```lua
+AddScreenChangeTimer():
+    if not IslimitYPos() then return end            -- 非 limit 模型不装定时器
+    screenTimer = Timer.New(function()
+        if Screen.width ~= currentWidth or Screen.height ~= currentHeight then
+            currentWidth = Screen.width; currentHeight = Screen.height
+            ResetContainerPosition()
+            UpdateContainerPosition()               -- ★ 重算半身 Y 偏移
+        end
+    end, 0.5, -1)                                   -- 每 0.5 秒轮询
+```
+
+**为什么需要**：`GetHalfBodyOffsetY = rect.height * -0.5 + 325 * localScale.y`
+依赖 `rect.height` ⇒ 窗口尺寸变化后必须重算。
+
+**本项目的实现方式不同，但语义等价**：
+```
+页面已有 `ResizeObserver(()=>refit(true))`（:6652）
+  ⇒ 尺寸变化触发 refit
+  ⇒ refit 内部调 apply()
+  ⇒ apply 里的 IsLimitYPos 分支用 `sr.h` **自然重算**
+```
+
+**实测（改视口 → 观察）**：
+```
+初始     : y=113.76  k=0.0916  视口 857×683    applied=2
+缩小后   : y=129.28  k=0.0639  视口 598×582    applied=3   ← 重算了
+放大后   : y=152.84  k=0.1152  视口 1078×870   applied=4   ← 又重算
+```
+
+**⇒ 不需要另写 0.5s 轮询定时器。** 这是**第二个「架构差异导致不需要单独实现」的例子**
+（第一个是 §26.2 的 `pretriggerEvent`）。
+
+**判据 Y7**（已加入 `verify_l1_limitypos.py`）：
+```
+改视口后 __l2LimitYApplied 必须递增（证明真的重算了）且 y 随之变化
+实测：y 113.76→129.28，applied 2→3   ✅
+```
+
+### 27.8 `IsLimitYPos` 判据最终 7/7
+
+```
+Y1  名单内生效              applied=2                          ✅
+Y4  hit 诊断                base=lingbo hit=True               ✅
+Y3  阴性 关开关              applied=0                          ✅
+Y2  阴性 名单外              applied=0                          ✅
+Y5  名单内拖拽锁 y           x +Δ90.0 · y Δ0.0                  ✅
+Y6  阴性 名单外两轴都动        y +Δ90.0                          ✅
+Y7  resize 后重算            y 113.76→129.28  applied 2→3      ✅
+```
+
+**四个消费点全部覆盖**：
+```
+① 构图（apply 的 y 覆盖）        → Y1/Y3/Y4
+② 拖拽平移（锁 y）               → Y5/Y6
+③ resize 重算                    → Y7
+④ PinchZoom 禁用                 → 不适用（页面用滚轮缩放，非捏合手势）
+```
+
+### 27.9 关于第 4 个消费点（PinchZoom）的判定
+
+真源 `mainpaintingview.lua:369-371`：
+```lua
+if not painting:IslimitYPos() then slot2.enabled = true end   -- PinchZoom 仅非 limit 启用
+```
+
+**本项目不适用**：页面用**滚轮**缩放（`wheel` 事件），不是**双指捏合**（PinchZoom 组件）。
+```
+真源 PinchZoom 是移动端双指手势组件
+桌面浏览器没有 PinchZoom 概念，滚轮缩放是另一条输入路径
+⇒ 该条无对应物，不需要「禁用」
+```
+
+**判定依据**：不是「难做」，而是**输入方式本身不存在**。
+
 ## 五、待读清单
 
 ```

@@ -228,6 +228,42 @@ def main():
         except Exception:
             pass
 
+    # ── Y7：resize 后半身偏移重算（真源 AddScreenChangeTimer:133-151）
+    #   真源靠 0.5s 轮询 Screen.width/height 变化后 Reset/UpdateContainerPosition；
+    #   本页靠 `ResizeObserver(()=>refit(true))` 事件驱动 ⇒ refit 内调 apply ⇒ 重算。
+    #   判据：改视口后 __l2LimitYApplied 必须递增（证明真的重算了）且 y 随之变化。
+    pg = cdp_helper.open_page(BASE + '?ship=' + m_in, win=(1200, 900), tag='ly7')
+    try:
+        if wait_ready(pg):
+            def st():
+                r = pg.ev("(()=>{try{const m=window.__l2ModelRef();"
+                          "return JSON.stringify({y:+m.y.toFixed(2),"
+                          "applied:window.__l2LimitYApplied||0});"
+                          "}catch(e){return ''}})()")
+                try:
+                    return json.loads(r) if r else None
+                except Exception:
+                    return None
+            s0 = st()
+            pg.cmd('Emulation.setDeviceMetricsOverride',
+                   {'width': 900, 'height': 700, 'deviceScaleFactor': 1, 'mobile': False})
+            time.sleep(1.5)
+            s1 = st()
+            pg.cmd('Emulation.clearDeviceMetricsOverride')
+            time.sleep(1.0)
+            if not s0 or not s1:
+                rec('Y7 resize 后重算半身偏移', None, '取不到状态')
+            else:
+                rec('Y7 resize 后重算半身偏移',
+                    s1['applied'] > s0['applied'] and abs(s1['y'] - s0['y']) > 0.5,
+                    'y %s→%s  applied %s→%s'
+                    % (s0['y'], s1['y'], s0['applied'], s1['applied']))
+    finally:
+        try:
+            pg.close()
+        except Exception:
+            pass
+
     print()
     print('=' * 74)
     n_ok = sum(1 for r in ROWS if r['ok'] is True)
