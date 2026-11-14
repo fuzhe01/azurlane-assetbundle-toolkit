@@ -194,6 +194,18 @@
 | 实测 | `guanghui_7` 上手动调 `__l2IdleApply(1/2/3)` 均 `ret=false` —— **符合预期**（无参数可取） |
 | 处理 | **不再追查**。实现保留（一旦将来出现带参数的 `apply` 行即可生效），不造假数据去“验证”它 |
 
+### G-22 L1 判据只覆盖 238/264 模型 — `已修（2026-11-15）`
+| 项 | 内容 |
+|---|---|
+| 现象 | L1 判据一直报「238 个模型全过」，而 `Output/Live2D` 有 **264** 个目录 |
+| 根因 | 旧口径只收 `ship_skin_template.painting` 字段 ⇒ 238 个；差的 26 个**全是 `_hx` 后缀** |
+| 实核 | `_hx` 在画廊索引里是**独立的 `skins[i].key`**（不在 `painting` 字段，也不在 `variants` 里） |
+| 影响 | 这 26 个在画廊里**能打开**，但构图判据从未测它们 ⇒ **假绿覆盖率** |
+| 补充发现 | `ship_l2d_shift.by_model` 里只有 **1** 个 `_hx`（`dahuangfeng_hx`）⇒ 其余 25 个走默认值（dx=0, dy=-10, scale=1, offsetScale=52）|
+| 修法 | 收集口径改为**画廊索引优先**（`skins[].key` + `live2dBase` + `variants[].key`），再并上 `painting` |
+| 修后 | **264 个**（含 26 个 `_hx`），大小写不一致 9 个仍自动归一 |
+| 判据位置 | `scripts/diag/verify_l1_conformance.py` 的 `load_models()` |
+
 ### G-09 全库批量回归 — `GAP`
 | 项 | 内容 |
 |---|---|

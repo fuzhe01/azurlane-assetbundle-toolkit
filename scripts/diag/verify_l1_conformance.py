@@ -118,11 +118,45 @@ PROBE = """(()=>{try{
 
 
 def load_models():
-    skin = json.load(io.open(os.path.join(
-        ROOT, 'inputs', 'azdata', 'ship_skin_template.json'), encoding='utf-8'))
+    """收集要测的模型。
+
+    ★★ 2026-11-15 修：**改为以画廊索引为准 + 补 ship_skin_template**。
+      旧版只收 `ship_skin_template.painting` ⇒ **238 个**，
+      而目录里有 **264 个**，差的 26 个全是 `_hx` 后缀。
+      实核：`_hx` 在画廊索引里是独立的 `skins[i].key`（**不在 `painting` 字段，也不在 variants 里**）
+      ⇒ 它们在画廊里**能打开** 但 L1 判据一直没测（假绿覆盖率）。
+      ⇒ 收集口径改为：画廊索引的全部 skins.key + variants.key ∩ 目录，
+        再并上 `painting` 字段（防将来索引漏收）。
+    """
     dirs = set(d for d in os.listdir(LIVE2D_DIR)
                if os.path.isdir(os.path.join(LIVE2D_DIR, d)))
-    models, case_mismatch = [], []
+    models, case_mismatch = set(), []
+
+    # ① 画廊索引（权威：“能不能在画廊里打开”）
+    idx_p = os.path.join(ROOT, 'Output', 'gallery_v2', 'index.json')
+    if os.path.isfile(idx_p):
+        G = json.load(io.open(idx_p, encoding='utf-8'))
+        for s in (G.get('ships') or []):
+            for z in (s.get('skins') or []):
+                if not isinstance(z, dict):
+                    continue
+                for cand in (z.get('key'), z.get('live2dBase')):
+                    if isinstance(cand, str) and cand:
+                        if cand in dirs:
+                            models.add(cand)
+                        elif cand.lower() in dirs:
+                            models.add(cand.lower())
+                for v in (z.get('variants') or []):
+                    kk = v.get('key') if isinstance(v, dict) else None
+                    if isinstance(kk, str) and kk:
+                        if kk in dirs:
+                            models.add(kk)
+                        elif kk.lower() in dirs:
+                            models.add(kk.lower())
+
+    # ② ship_skin_template.painting（旧口径，保留以防索引漏收）
+    skin = json.load(io.open(os.path.join(
+        ROOT, 'inputs', 'azdata', 'ship_skin_template.json'), encoding='utf-8'))
     for k, v in skin.items():
         if not isinstance(v, dict):
             continue
@@ -130,11 +164,11 @@ def load_models():
         if not pt:
             continue
         if pt in dirs:
-            models.append(pt)
+            models.add(pt)
         elif pt.lower() in dirs:
-            models.append(pt.lower())
+            models.add(pt.lower())
             case_mismatch.append((pt, pt.lower()))
-    return sorted(set(models)), case_mismatch
+    return sorted(models), case_mismatch
 
 
 def run_child(M, timeout=PER_MODEL_TIMEOUT):
