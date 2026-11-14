@@ -204,6 +204,7 @@
 | 补充发现 | `ship_l2d_shift.by_model` 里只有 **1** 个 `_hx`（`dahuangfeng_hx`）⇒ 其余 25 个走默认值（dx=0, dy=-10, scale=1, offsetScale=52）|
 | 修法 | 收集口径改为**画廊索引优先**（`skins[].key` + `live2dBase` + `variants[].key`），再并上 `painting` |
 | 修后 | **264 个**（含 26 个 `_hx`），大小写不一致 9 个仍自动归一 |
+| **验证结果** | **264/264 全部通过**，偏差 max=0.001 mean=0.000，<0.01 占 100%（39.8 分钟）。其中 26 个 `_hx` 全部 `dev=0.0000`，走默认 `offsetScale=52`，证明公式在兜底分支同样成立 |
 | 判据位置 | `scripts/diag/verify_l1_conformance.py` 的 `load_models()` |
 
 ### G-09 全库批量回归 — `GAP`
