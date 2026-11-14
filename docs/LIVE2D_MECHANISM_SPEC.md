@@ -2365,6 +2365,49 @@ ship_l2d_shift.by_model 共 2715 条，其中 _hx 只有 **1** 条（dahuangfeng
 
 **这一条此前从未被检查过**，因为「238/238」这个结果本身看起来无懈可击。
 
+### 23.6 `l2d_shift` 与 `live2d_offset` 的真源出处（逐字核对）
+
+**两个字段来自完全不同的表**，这是 §六 三层嵌套公式的数据基础：
+
+```
+① live2d_offset   ← sharecfg/ship_skin_template.lua
+   pg.base.ship_skin_template[<skinId>].live2d_offset = {x, y, z, **scale**}
+   例：feiteliekaer_4（skin 403143）= [-61.5, -21.5, 0, **47.6**]
+   ⇒ live2d_offset[4] = 每 V 单位多少 UI 像素（§十一 U1）
+
+② l2d_shift       ← sharecfg/ship_skin_newmainui_shift.lua
+   pg.base.ship_skin_newmainui_shift[<skinId>].l2d_shift = {x, y, z, **scale**}
+   例：skin 403101 = {0, 0, 0, **1.3**}
+   ⇒ l2d_shift[4] = 该皮肤的额外缩放（Lua 1-based 4 ↔ JS 0-based 3）
+
+同一张皮肤还有 5 个兄弟字段（都同构）：
+   skin_shift / spine_shift / battle_result_display_shift
+   skin_shop_shift / formation_shift
+```
+
+**实测规模**：`ship_skin_newmainui_shift` 共 236 条，其中 **55 条非默认** `[0,0,0,1]`：
+```
+206072 (aerbien_3)   [-50, 0, 0, 1.0]     x 左偏 50
+403101               [0, 0, 0, 1.3]       放大 1.3
+101451               [90, 20, 0, 0.85]    右偏 90、下偏 20、缩小
+406012               [0, 65, 0, 0.75]     上偏 65、缩小
+```
+
+**⇒ 这 55 张若用统一 fit 逻辑，入院构图必然与游戏不一致。** 这正是 §十一 L1 第 3 项要修的东西。
+
+### 23.7 三层嵌套公式的数据流（最终形态）
+
+```
+总位置 = (skin_shift − 145, skin_shift_y − 10)
+       + l2dScale × ((l2d_shift − skin_shift) + live2d_offset[4] × live2d_offset[1..3])
+
+有效缩放 = l2d_shift[3] × live2d_offset[4]
+mdl.scale = live2d_offset[4] / ppu × (视口宽 / 1920)
+```
+
+**其中 `l2dScale = l2d_shift[3]`（0-based）**，`ppu = pixelsPerUnit`。
+`cuy` 在 `mdl.scale` 的推导中被消掉（§十二 12.1）。
+
 ## 五、待读清单
 
 ```
