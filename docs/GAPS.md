@@ -130,7 +130,11 @@
 | 问题 | `localPosition` 是 **Canvas 单位**，由 CanvasScaler 换算到屏幕。本页无等价 scaler，模型已 fit 居中，再按 1:1 像素加 ⇒ **重复偏移** |
 | 实测后果 | 启用后 `feiteliekaer_4`（dx=380.8）的 `TouchDrag28` stage x=1109..1432，视口宽 1049 ⇒ **分屏线被推出视口**，拖动回归 0/0 |
 | 当前 | `shiftOf()` 默认返回 null，需 `window.__l2ShiftOn=1` 才生效 |
-| 待解决 | ① CanvasScaler.referenceResolution ② referenceMatch 算法 ③ wrap 与画布的对应 ④ 换算公式 `shift_px = shift * scaleFactor` |
+| 换算链（已查清）| `camerafixmgr.lua` 强制 **16:9**；默认参考分辨率 **1920×1080**；`scaleFactor = 视口宽/1920`（本页 1049 ⇒ 0.546）；`MESH_POSITION_X_OFFSET=145` 只影响 mesh 不影响 l2d；`l2dShift` 默认 **+145**，`feiteliekaer_4` 为 **380.8** |
+| 换算结果 | `380.8 × 0.546 = 208 像素` |
+| 为何仍不启用 | 分屏线当前在 x=1023..1043（视口 1049，**勉强可见**）；加 208 ⇒ 1231..1251 **完全出画**。游戏里（1920 画布）模型 fit 后 1832px + 380.8 ⇒ 右边缘 2256 > 1920，**右侧切掉约 17%** ⇒ 游戏里也靠"平移画面"才能操作 |
+| 性质 | **构图取舍，不是 bug**。当前「居中可见」比游戏「切边」好用，但不一致 |
+| 若要真正同构 | 需把 fit 基准从「内容框」改成「16:9 虚拟画布」+ letterbox —— 架构级改动，影响 264 模型，**不在可见问题清零前做** |
 | 详见 | `docs/DIAG_l2d_tips_interaction_hint_20261114.md` 第十节 |
 
 ### G-09 全库批量回归 — `GAP`

@@ -432,3 +432,100 @@ tips:   不受影响（idle 下 5 个框）
 3. 本页的 wrap 尺寸与游戏画布的对应关系
 4. 换算公式应该是 shift_px = shift * scaleFactor，而不是 shift 直接用
 ```
+
+
+---
+
+## 十一、`l2d_shift` 单位换算查清（2026-11-14 17:10）
+
+### 真源换算链（完整打通）
+
+```lua
+-- mgr/fix/camerafixmgr.lua:6-11
+targetRatio = 1.7777777777777777        -- ★ 游戏强制 16:9
+
+-- mgr/fix/camerafixmgr.lua:118-148
+默认参考分辨率 = 1920 × 1080
+sw = 屏幕宽 / refW,  sh = 屏幕高 / refH
+MatchWidthOrHeight: scaleFactor = 2^(log2(sw) + (log2(sh)-log2(sw)) × match)
+Shrink:             scaleFactor = max(sw, sh)
+其他(Expand):        scaleFactor = min(sw, sh)
+
+-- view/newmain/view/mainpaintingview.lua:8
+MESH_POSITION_X_OFFSET = 145
+
+-- view/newmain/theme/newmainmellowtheme.lua:89-104 GetPaintingOffset
+有配置: MainPaintingShift.New(GetConfigShift(skin), Vector3(-145, ...))
+无配置: MainPaintingShift.New({ -145, -10,    -- mesh x,y
+                                  145,   0,    -- ★ l2d x,y 默认 +145
+                                  145,   0,    -- spine x,y
+                                    1,   1, 1 })
+
+-- view/newmain/theme/mainpaintingshift.lua:4-10
+meshImageShift = Vector3(slot1[1], slot1[2], 0) + slot2   -- ★ slot2 只影响 mesh
+l2dShift       = Vector3(slot1[3], slot1[4], 0)           -- ★ l2d 不受 slot2 影响
+
+-- view/newmain/view/painting/mainlive2dpainting.lua:176/185
+live2dContainer.localPosition = l2dShift
+```
+
+### feiteliekaer_4 的实算
+```
+l2d_shift  = [190.4, 0, 0, 1.0]
+skin_shift = [-190.4, 0, 0, 1.0]
+GetConfigShift → slot1[3] = 190.4 - (-190.4) = 380.8      ← l2d x
+默认（无配置）              = 145
+
+⇒ 该皮肤比常规右移 380.8 - 145 = 235.8（1920 画布单位）
+```
+
+### 换算到本页视口
+```
+视口 1049 × 779（比例 1.347，**不是 16:9**）
+scaleFactor（16:9 基准）= 1049 / 1920 = 0.546
+shift_px = 380.8 × 0.546 = **208 像素**
+```
+
+### 为什么启用后分屏线消失 —— 决定性数据
+```
+当前（不加 shift）：m.x=29.7, s=0.10473
+TouchDrag28 顶点在 x=1023..1043，视口宽 1049 ⇒ **恰好在右边缘、部分可见**
+扫描命中 189 点，拖动可用（-30 → -27.983）
+
+加 shift 208：x = 1231..1251 ⇒ **完全出画、一点都看不到**
+```
+
+### 结论：这是**构图取舍**，不是 bug
+```
+游戏（1920×1080 画布）：模型 fit 后约 95% 宽 = 1832px，
+                        l2d x=380.8 ⇒ 右边缘 2256 > 1920 ⇒ **右侧切掉约 17%**
+                        ⇒ 游戏里分屏线也在画面右边缘外，
+                          玩家需要先「平移画面」（mainbasepainting 有 EnableOrDisableMove）
+
+本页（1049×779）：模型 fit 后 990px，l2d x=0（居中）
+                  ⇒ 分屏线在 1023/1049，**勉强可见**
+                  ⇒ 比游戏「更好用」，但与游戏构图不一致
+```
+
+### 最终决定
+**保持默认关闭**，理由：
+1. 启用后分屏线完全不可见，用户会认为"又坏了"（而它其实与游戏一致）
+2. 本页已有 `ox/oy` 平移（鼠标拖画面），理论上开启后平移即可 ——
+   但这增加操作步骤，且用户不一定知道要这么做
+3. 数据已提取完备，随时可开
+
+**开关**
+```js
+window.__l2ShiftOn = 1; location.reload();   // 启用
+window.__l2ShiftOff = 1;                     // 消融对照
+```
+
+### 若要「真正同构」（将来）
+必须把 fit 基准从「内容框」改成「16:9 虚拟画布」，并给画面加 letterbox：
+```
+1. 视口内取 16:9 子矩形（letterbox/pillarbox）
+2. 模型按 1920×1080 基准 fit 该子矩形
+3. 应用 shift（此时 1:1 对应，不需额外比例）
+4. 结果：构图与游戏完全一致，但分屏线同样在边缘外
+```
+**这是架构级改动（影响 264 个模型），不建议在「可见问题未清零」前做。**
