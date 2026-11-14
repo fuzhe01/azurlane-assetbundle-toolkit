@@ -242,6 +242,18 @@
 **归类依据（（技能 §39）**：四个字段全部属 **B 类（本项目不存在该问题路径 / 信息不足）**，
 不是 A 类（数据有 + 页面错）—— 因为它们要么条件恒假、要么缺乘数基准、要么缺 range 值。
 
+### G-25 `idle_enable` / `idle_ignore` / `repeatFlag` — `导出缺口，但实际不可达`
+| 项 | 内容 |
+|---|---|
+| 真源（`applyActiveData` 1199-1277，80 行）| `idle_enable` / `idle_ignore` 是**按待机号分档**的 enable/ignore：<br>`for e in idle_enable do if e[1]==idle then setEnableActions(e[2]) end end`<br>`repeatFlag` 控制从 idle 列表随机选时是否允许重复当前 |
+| 真源数据量 | `idle_enable` **1 次** / `idle_ignore` **1 次** / `repeat_flag` **1 次**（全库各 1）|
+| 页面数据 | 提取器 `build_ship_l2d_map.py:183` 只处理 `('enable','ignore')`，**不含 `idle_enable`/`idle_ignore`** ⇒ 页面 4124 行中该字段 **0 次** |
+| 唯一命中行 | `guanghui_7 / TouchDrag8`（`id=20703701`，就是带 `apply` 的那一行）|
+| **为何实际不可达** | 该行的 `apply` 因 真源字段 `parameter=""` 而**空转**（见 G-21）<br>⇒ 等待机号从不变化 ⇒ `if e[1]==idle` 也就不会切到其他档 |
+| 影响面 | **1 行 / 4124 = 0.024%**，且实际不会触发 |
+| 处理 | **不实现**。若将来出现「带参数的 `apply`」使 idle 真的会变，再一并实现 |
+| 归类 | **A 类（真缺口）但不可达** —— 与 G-21 同因：数据层本身不成立 |
+
 ### G-09 全库批量回归 — `GAP`
 | 项 | 内容 |
 |---|---|

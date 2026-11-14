@@ -3081,15 +3081,27 @@ if not painting:IslimitYPos() then slot2.enabled = true end   -- PinchZoom 仅�
 | `live2dpainting.lua` | 1595 | **62** | 「关键段」 | ⚠️ 只读了关键段 |
 | `live2d.lua` | 1525 | **62** | 「遮罩段」 | ⚠️ 只读了遮罩段 |
 
-**两个声明属实。** 但 `live2dpainting.lua` 的 62 个函数里，6 个大型函数此前没读过：
+**两个声明属实。** 但 `live2dpainting.lua` 的 62 个成员函数里，最大的几个此前没读过。
+
+> ⚠️ **2026-11-15 自我更正**：上一版写的「GenerateData 318 行 / getDragCommonData 168 行 /
+> changeTriggerFlag 166 行」**是错的**。原因：我的正则只匹配 `slot0.X = function`，
+> **漏了 `slotNN = function`（局部函数，本文件有 11 个）**，
+> 于是把两个成员函数之间的全部内容都算进了前一个。
+>
+> **修正后的真实行数**（两类函数一起排序）：
+
 ```
-GenerateData        318 行   ← 构造入口
-getDragCommonData   168 行
-changeTriggerFlag   166 行
-Dispose              81 行
+Dispose              81 行   ← 本文件最大
 applyActiveData      80 行
 loadLive2dData       68 行
+GenerateData         **52 行**（不是 318）
+SetVisible           47 行
+saveLive2dData       38 行
+changeTriggerFlag    **2 行**（只是 setter，不是 166）
 ```
+
+**上一轮从 GenerateData 里提取的 5 个字段结论仍然成立**
+（`gyro` / `l2dDragRate` / `lip_sync_gain` / `lip_smoothing` / `l2d_para_range` 确实在 L104-154 内）。
 
 ### 28.2 读 `GenerateData`（318 行）发现 5 个配置字段
 
@@ -3135,6 +3147,104 @@ L170  l2d_para_range  （liveCom:SetParaRange）
 ```
 
 **这就是 §39 的 B 类判定的实际用法**：不是不查，而是查完给出**可复核的不做理由**。
+
+### 28.5 补读 `applyActiveData`（80 行）：`idle_enable` / `idle_ignore`
+
+**真源（`live2dpainting.lua:1199-1277`）**
+```lua
+applyActiveData(ev):
+    ad = ev.activeData
+    enable, idle_enable, idle_ignore, ignore = ad.enable, ad.idle_enable, ad.idle_ignore, ad.ignore
+    idle = ad.idle or ev.idle
+    repeatFlag = ad.repeatFlag
+
+    -- ★ 两套写法二选一
+    if enable and #enable >= 0 then
+        setEnableActions(enable)                      -- 平铺
+    elseif idle_enable and #idle_enable > 0 then
+        for e in idle_enable do
+            if e[1] == idle then setEnableActions(e[2]) end   -- ★ 按待机号分档
+        end
+    end
+    -- ignore / idle_ignore 同构
+
+    if idle and idle ~= indexIndex then saveActionAbleId = ev.id else ... end
+    if idle then
+        -- idle 是 table 时：
+        local pool = {}
+        for x in idle do
+            if x == idleIndex then
+                if repeatFlag then table.insert(pool, x) end   -- repeatFlag 控制是否允许重复当前
+            else table.insert(pool, x) end
+        end
+        changeIdleIndex(pool[math.random(1, #pool)])
+        saveLive2dData()
+    end
+    if fold ~= nil then foldAble = true; HIDE_PANEL(flag=fold) end
+```
+
+**这段每帧执行**（调用点 `:315` / `:318` / `:354`）。
+
+### 28.6 但 `idle_enable` 全库只有 1 条，且实际不可达
+
+```
+真源 ship_l2d.lua：idle_enable 1 次 / idle_ignore 1 次 / repeat_flag 1 次
+页面数据：这三个字段 0 次（提取器 build_ship_l2d_map.py:183 只处理 ('enable','ignore')）
+唯一命中：guanghui_7 / TouchDrag8（id=20703701，就是带 apply 的那一行）
+```
+
+**为什么实际不可达**：
+```
+该行的 `apply` 因真源字段 parameter="" 而空转（见 §21.2 / G-21）
+  ⇒ 等待机号从不变
+  ⇒ `if e[1] == idle` 也就永远切不到 idle8 那一档
+```
+
+**影响面 1 行 / 4124 = 0.024%，且不会触发。** 记 G-25，不实现。
+
+**归类**：A 类（真缺口）但**不可达** —— 与 G-21 同因：数据层本身不成立。
+
+### 28.7 ★ 本轮自我更正：函数行数统计错误
+
+**上一版写的「GenerateData 318 行 / getDragCommonData 168 行 / changeTriggerFlag 166 行」是错的。**
+
+**原因**：
+```python
+# 我的正则只匹配成员函数
+re.search(r"slot0\.(\w+)\s*=\s*function", l)
+# ↓ 漏了局部函数，本文件有 11 个
+slot9 = function(slot0) ... 
+slot19 = function(slot0, slot1) ...
+```
+**于是把两个成员函数之间的全部内容（含局部函数）都算进了前一个。**
+
+**修正后的真实行数**（两类函数一起排序）：
+```
+Dispose              81 行   ← 本文件最大
+applyActiveData      80 行
+loadLive2dData       68 行
+GenerateData         52 行（不是 318）
+SetVisible           47 行
+saveLive2dData       38 行
+changeTriggerFlag     2 行（只是 setter，不是 166）
+```
+
+**这个错误的影响**：
+```
+① 我把 GenerateData 当成「318 行的大函数」去读，实际只读了它真正的 52 行
+   ⇒ 但 5 个字段的提取结论仍然成立（它们确实在 L104-154 内）
+② 「6 个大型函数没读」这个说法不准确 —— 真实是 3 个真正大的
+   （Dispose 81 / applyActiveData 80 / loadLive2dData 68）
+```
+
+**教训（第十三次同类）**：
+```
+用正则统计函数边界时，必须**同时匹配所有函数定义形式**。
+只匹配一种形式 ⇒ 把另一种形式包围的内容误算进邻居 ⇒
+「这个函数有多大」这个数字本身就是错的，而它会直接决定「先读哪个」。
+```
+
+**检查方法**：统计完后抽 1-2 个最大值，**手工看它的起止行**确认。
 
 ## 五、待读清单
 
