@@ -5,7 +5,7 @@
 > 不再靠「读一段猜一段」。
 
 **真源根**：`D:\AzurLaneLuaScripts\CN`
-**状态**：进行中（`live2ddrag.lua` 67 个函数**已读 28**）
+**状态**：进行中（`live2ddrag.lua` 67 个函数**已读 33**，交互核心已全读完）
 
 ---
 
@@ -374,6 +374,54 @@ loadL2dFinal（L1515）: loadL2dStep = true    -- 供 relation_type_idle 判「�
 - `8`：按住时 `setTargetValue(parameterTargetValue + deltaTime/offsetX...)` 持续增长
 - `10`：`trigger_name`(`idle`+`trigger_index`) 匹配 `stateInfo:IsName` + `trigger_rate <= normalTime`
 
+### 1.24 setParameterValue（L957-965）
+```lua
+setParameterValue(v, smooth):
+    if v then parameterValue = v end
+    if smooth then parameterSmooth = smooth end
+```
+**★ 只记内部字段，不写 core。** 真正写 core 在事件回调（`EVENT_ADD_PARAMETER_COM` / `EVENT_ACTION_APPLY`）里。
+
+### 1.25 updateActiveState（L967-981）— 边沿检测
+```lua
+firstActive = (not lastFrameActive) and _active          -- 上升沿（只在按下那一帧）
+firstStop   = lastFrameActive and (not _active)          -- 下降沿（只在松手那一帧）
+lastFrameActive = _active
+```
+**★ `checkClickAction` 依赖这两个边沿标志，不是每帧都判。**
+
+### 1.26 isActionTriggerAble（L1332-1352）— 触发总门
+```lua
+if actionTrigger.type == nil then return false end        -- ★ type=nil ⇒ 永不触发
+if not actionTrigger or actionTrigger == "" then return false end
+if nextTriggerTime - deltaTime >= 0 then
+    nextTriggerTime = nextTriggerTime - deltaTime         -- 冷却倒计时
+    return false
+end
+if isTriggerAtion then return false end
+return true
+```
+
+### 1.27 setAbleWithFlag / triggerAction（L1316-1330）
+```lua
+setAbleWithFlag(v):
+    if ableFlag ~= v then ableFlag = v; onEventCallback(EVENT_ACTION_ABLE, {ableFlag=v}) end
+    -- ★ 只在变化时发事件
+
+triggerAction():
+    nextTriggerTime = limitTime      -- 重置冷却
+    setTriggerActionFlag(true)
+```
+
+### 1.28 updateTrigger 剩余 type（L1180-1266）
+```
+13 DRAG_WITH_PARAMETER_MOVE : 参数≈num(10%容差) ⇒ 触发；
+                              否则每 10 帧查参数是否变化，变化则累加
+14 DRAG_MOVE_DOWN_UP        : 拖入 range(active=1) ⇒ 触发；松手(active=0) 且参数在 range ⇒ 触发
+15 DRAG_GAME_XIAQI          : 点击 ⇒ EVENT_GAME_XIAQI(parameter_value) ⇒ 用返回 target 设目标
+16 DRAG_GAME_XIAQI_RESULT   : commonData 有结果 ⇒ 触发并清 COMMON_XIAQI_RESULT
+```
+
 ### 1.12 saveData（L1442-1458）
 
 ```lua
@@ -479,6 +527,12 @@ core.setParameterValueById
 | D21 | `type=5` 有 `const_fit`（idle→target）| 未实现 | 待机组驱动的参数缺失 |
 | D22 | `loadL2dStep` 标志（加载完成门）| 无 | relation_idle 时机错 |
 | D23 | `clearData` 只在 `revert==-1` 清 | 无此函数 | — |
+| D24 | `type=13` 参数≈num(10%) 或每10帧查变化后累加 | 未实现 | — |
+| D25 | `type=14` 拖入/松手双时机触发 | 未实现 | — |
+| D26 | `type=15/16` GAME_XIAQI 联动 | 未实现 | — |
+| **D27** | `firstActive` / `firstStop` **边沿检测** | 用每帧条件 | 按下/松手只该判一次 |
+| D28 | 触发冷却 `nextTriggerTime = limitTime` | 部分实现 | 连点保护 |
+| D29 | `setParameterValue` **不写 core**（只记值）| 直接写 core | 写入语义混淆 |
 
 ---
 
@@ -509,12 +563,16 @@ core.setParameterValueById
 ## 五、待读清单
 
 ```
-live2ddrag.lua   67 个函数，已读 28，余 39：
-  核心：updateRelationValue(841) · fixRelationParameter(903) · changeParameComAble(667)
-        updateParameterUpdateFlag(631) · checkClickAction(1401)
-        updateTrigger(983) · triggerAction(1326) · isApplyStopDrag(543)
-        clearData(1519) · clearRelationValue(1501) · getRelationSaveData(1494)
-        onListenerEvent(121) · onListenerTrigger(205) · setAbleWithFlag(1316)
+live2ddrag.lua   67 个函数，已读 33，余 34（交互核心已全部读完）：
+  已读完核心：updateTrigger(983) · checkClickAction(1401) · setParameterValue(957)
+              updateActiveState(967) · isActionTriggerAble(1332) · triggerAction(1326)
+              setAbleWithFlag(1316) · clearData/clearRelationValue/getRelationSaveData/loadL2dFinal
+              updateRelationValue · updateParameterUpdateFlag · updatePartsParameter · checkReset
+  余 34 主要是外围：onListenerEvent(121) · onListenerTrigger(205) · getChangeCheckName(215)
+              updateGyro(737) · updateReactValue(778) · stepParameter(608) · updateStepData(624)
+              isApplyStopDrag(543) · fillterAction(551) · setCommonData(1273)
+              getExtendAction(1277) · checkActionInExtendFlag(1281) · dispose(1534)
+              ＋ 一批 getter/setter
   其余：getter/setter/dispose
 
 live2d.lua                 模型/参数/动作/GetDragBounds
