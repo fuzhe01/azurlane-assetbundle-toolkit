@@ -15506,11 +15506,31 @@ async function renderLive2D(s, sk){
               （`live2dpainting.lua:240` 的 force 参数为空 ⇒ 未 force ⇒ 必须等）
               ⇒ 本页判据：当前组 ∉ 待机组 且 ≠ 'login'（开场）⇒ 丢弃
            ```
-           ⚠️ **随机不复刻真源的越界 bug**
-           ```
-           真源 `math.random(0,N)+1` 会取到 N+1（nil）⇒ 约 1/(N+1) 概率静默不播。
-           本页用 `Math.floor(Math.random()*pool.length)` + 判空 ⇒ 行为更稳。
-           ```
+            ✅ **随机取法与真源一致（旧注释误判「越界 bug」，2026-11-15 更正）**
+            ```
+            旧注释写：「真源 math.random(0,N)+1 会取到 N+1（nil）⇒ 约 1/(N+1) 概率静默不播」
+            实核结论：**这个判断是错的**。
+
+            真源用的不是 `math.random` 而是 `math.Random`，定义在
+            `support/helpers/mathssupport.lua:118-120`：
+            ```lua
+            math.Random = function(slot0, slot1)
+                return math.random() * (slot1 - slot0) + slot0      -- 返回**浮点**
+            end
+            ```
+            ⇒ `math.Random(0, N)` 返回 `[0, N)` 的浮点（`math.random()` 给 `[0,1)`）
+            ⇒ `math.floor(...)` = `[0, N-1]`，`+1` = **`[1, N]`** —— **完全正确，没有越界。**
+
+            同样地，`GetTouchEvent` 那条 `math.ceil(math.random(#pool))` 也是正确的
+            （`math.random(N)` 返回 `[1,N]` 整数）。
+
+            本页用 `Math.floor(Math.random()*pool.length)` 行为等价，但
+            **不应再把真源描述成「有 bug」** —— 那会让后来人
+            误以为可以随意偏离。
+
+            ⚠️ 仍保留判空：若将来 pool 为空（台词表缺失），
+            本页不播而不是报错。那是**防御性写法**，不是复刻 bug。
+            ```
            ⚠️ **池 = main_1..N，N 用台词表条数（真源 `GetMainSceneWordCnt`）**
            ```
            真源：N = #split(ship_skin_words[skin].main, "|") + count(main_extra ≤ intimacy)

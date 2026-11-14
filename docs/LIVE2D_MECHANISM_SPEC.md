@@ -2610,6 +2610,103 @@ Y2  阴性 名单外 kubo_2        applied=0                     ✅
 ✅ 附加 分屏线    PASS  18.3s
 ```
 
+## 二十五、规格书引用与真源的交叉核验（2026-11-15）
+
+### 25.1 引用完整性核对
+
+```
+规格书里引用的 lua 文件：17 个   → 全部可定位      ✅
+行号级引用：19 条                → 越界 0 条        ✅
+```
+
+### 25.2 关键行号内容抽验（4 条全中）
+
+| 引用 | 期望内容 | 实际 | 结论 |
+|---|---|---|---|
+| `live2ddrag.lua:711` | `_parameterUpdateFlag = true` | `slot0._parameterUpdateFlag = true` | ✅ |
+| `live2ddrag.lua:612` | `updateParameterUpdateFlag()` | 同 | ✅ |
+| `live2ddrag.lua:614` | `updateDrag()` | 同 | ✅ |
+| `live2dpainting.lua:119` | 含 `52, 52, 52` | 含 | ✅ |
+| `live2ddrag.lua:1413` | `< 30` 判定 | `math.abs(...) < 30 and math.abs(...)` | ✅ |
+
+**这五条是 D13 更正、U1 兜底、L4 阈值的全部依据 —— 都可复现。**
+
+### 25.3 ★ 又发现一条错误注释（页面把真源当成「有 bug」）
+
+**页面原注释**（`gallery_src/index.html` 原 L15509-15513）：
+```
+⚠️ **随机不复刻真源的越界 bug**
+真源 `math.random(0,N)+1` 会取到 N+1（nil）⇒ 约 1/(N+1) 概率静默不播。
+本页用 `Math.floor(Math.random()*pool.length)` + 判空 ⇒ 行为更稳。
+```
+
+**实核结论：这个判断是错的。**
+
+```lua
+-- 真源用的是 math.Random（大写 R），不是 math.random
+-- support/helpers/mathssupport.lua:118-120
+math.Random = function(slot0, slot1)
+    return math.random() * (slot1 - slot0) + slot0      -- 返回**浮点**
+end
+```
+
+推理链：
+```
+math.random()          → [0, 1)   浮点
+math.Random(0, N)      → [0, N)   浮点
+math.floor(...)        → {0, 1, ..., N-1}   整数
++ 1                    → {1, 2, ..., N}     ★ 完全正确，没有越界
+```
+
+同样地 `GetTouchEvent` 那条 `math.ceil(math.random(#pool))` 也正确
+（`math.random(N)` 返回 `[1,N]` 整数）。
+
+**已更正注释**，并明确写：
+> 本页用 `Math.floor(Math.random()*pool.length)` 行为等价，
+> 但**不应再把真源描述成「有 bug」** —— 那会让后来人误以为可以随意偏离。
+
+**判空仍保留**，但定性为「防御性写法」，不是「复刻 bug」。
+
+### 25.4 为什么这条错误注释值得单独修
+
+```
+「真源有 bug，所以我这样写更稳」
+这是一个**极其危险**的注释形态：
+  ① 它把「偏离真源」正当化了
+  ② 后来人看到它，会以为可以继续偏离
+  ③ 而它成立的前提（真源越界）根本不存在
+```
+
+**检查方法**：看到「真源有 bug / 真源写错了」这类注释，
+**必须回真源核实那个 bug 是否真的存在** —— 尤其是涉及 `math` 库这类
+容易混淆大小写（`math.random` vs `math.Random`）的地方。
+
+### 25.5 `OnClick` 与「点空白播 main_N」的完整核对
+
+真源（`mainlive2dpainting.lua:214-234`）：
+```lua
+OnClick():
+    if state==STATE_INITED and not ignoreReact then
+        if GetTouchPart() > 0 then
+            ev = GetTouchEvent(part)[ceil(random(#))]          -- 命中部位
+        else
+            ev = GetIdleEvents()[floor(Random(0,#))+1]         -- 点空白
+        end
+    end
+    if ev then TriggerEvent(ev) end
+```
+
+**页面实现已核对**（`gallery_src/index.html`）：
+```
+✅ GetTouchPart()==0 才算空白（只认 TouchSpecial/TouchHead/TouchBody）
+✅ 通过 window.__l2GetTouchPart 出口调用（避免跨作用域 TDZ）
+✅ 池 = main_1..N，N 用台词表条数
+✅ 随机取法与真源等价
+✅ 前置门：__l2Paused / 正在播动作时丢弃
+```
+
+**结论：这个机制已经正确实现，无需改动。** 本次只是更正了它的错误注释。
+
 ## 五、待读清单
 
 ```
