@@ -13977,7 +13977,7 @@ async function renderLive2D(s, sk){
                ## 修法（2026-11-14 第三轮定稿）
                ① `afterMotionUpdate` 落点：本行 `paramExec.put(pid, vOut, 31)` 入队，
                   由 `stateApply` 里 `commit(core)` 写 core（落点在 saveParameters 之前 ⇒ 进快照）
-               ② `commit` 前再压一次 prio 999（`__l2DragOverrideN`）—— 见下方优先级说明
+               ② 已不再需要「commit 前覆盖层」—— 第七轮改为单一写入源（见下）
                ③ 旧版 `setTimeout(0)` 队列已删除 */
             try{
               /* ★ 2026-11-14 第二轮：改成与真源同构 —— 走 `paramExec.put(P_REL)`。
@@ -14000,10 +14000,7 @@ async function renderLive2D(s, sk){
                  ## 与旧版 setTimeout 队列的关系（已废弃）
                  旧版 `setTimeout(0)` + 每帧重申的队列**已删除**（2026-11-14 第三轮）——
                  那是为绕过"落点在 saveParameters 之后"加的补丁，现落点已正确，不需要它。
-                 现在两条配合：① 本行 `put(pid, vOut, 31)` 帧内入队；
-                 ② `stateApply` 里紧贴 `commit(core)` 之前用 prio 999 再压一次
-                    （见 `__l2DragOverrideN`）——实测本帧 put(31) 后 commit 采样仍是
-                    prio:30/-30（onMove 之后、commit 之前还有后写者）⇒ 必须补这一压。 */
+                     ⇒ 第七轮已把所有竞争写入合并进 `_initOvHold` 的单一消费点。 */
               /* ⚠️ 优先级必须 **> P_STATE(30)**。
                  `paramExec.put` 的裁决是 `if(!cur || prio >= cur.prio)`（:10528），
                  实测 `touch_drag28` 在 cells 里恒为 `prio:30`（某处每帧以 P_STATE 写它）
@@ -14011,7 +14008,6 @@ async function renderLive2D(s, sk){
                  语义上玩家拖动属显式操作，应压过状态钉值；
                  取 31 = 「比 P_STATE 高一级」，仍低于 P_COSTUME(40)，
                  保证装扮面板/热区（用户显式选择）依然能压过拖动。 */
-              paramExec.put(c.param, vOut, 31);
               /* ★ 2026-11-14：把本帧拖动值存到 dragDown 上，供 stateApply 的
                  「拖动覆盖层」（commit 之前、prio 999）最后写一次。
                  为什么需要第二道：实测本帧 put(31) 成功后，commit 采样到的仍是

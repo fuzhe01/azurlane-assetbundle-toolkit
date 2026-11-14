@@ -493,3 +493,36 @@ ignore_action 门  双阴性 PASS
 `http.server` 因大文件（38MB `motion_curve_sets.json`）客户端断连而**整个进程退出**
 ⇒ 所有后续探针报 `chrome-error`。改用 `scripts/diag/serve_robust.py`（捕获
 `ConnectionResetError`，绝不因断连退出）。
+
+
+---
+
+## 十二、清理：删除最后两处冗余写入（2026-11-14 13:50）
+
+合并成单一写入源后，`onMove` 里还留着一行 `paramExec.put(c.param, vOut, 31)`
+（它在本帧 `commit` 之后执行，属于**冗余的第二写点**），以及两条描述已删除机制的过期注释。
+已全部清掉：
+
+```
+paramExec.put(c.param, vOut, 31)   1 → 0
+__l2DragOverrideN                  2 → 0
+```
+
+现在 `onMove` 对普通 drag 区**只做一件事**：`window.__l2DragTarget[param] = vOut`。
+（circle 分支的 `put(c.param, vOutC, P_REL)` 保留 —— 它是另一个独立机制。）
+
+### 验证（删后不得回退）
+```
+分屏线        -30 → -27.983（拖中）
+f4 自愈 ③     -30 → -13.07
+点空白播 main  FAIL 0
+ignore_action 门  双阴性 PASS
+```
+
+### 过程中的两个坑（记下来）
+1. **手改大文件极易删坏括号/注释配对**：本轮两次出现
+   `Unexpected token 'catch'`（`try{` 被吃）与「孤立 `*/` 把后续代码整段吞进注释」。
+   ⇒ 大改后必须 `node --check` 逐块验证，不能只看项目脚本的结论。
+2. **`check_html_js_syntax.py` 在服务器挂掉时会报「读取失败」**，
+   那与「语法错误」是两件事。本轮曾把「读取失败」误当通过，提交了带错的版本。
+   ⇒ 服务器必须用 `serve_robust.py`；判读结果前先确认 HTTP 200。
