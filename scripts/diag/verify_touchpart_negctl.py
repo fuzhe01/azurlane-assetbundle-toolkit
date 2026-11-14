@@ -164,15 +164,40 @@ def main():
         print()
         print('=== ③ 阴性B：GetTouchPart 按坐标区分（不得恒同值）===')
         vals = {}
-        probes = [('左上空白', int(box['l'] + 10), int(box['t'] + 10)),
-                  ('正中', int(box['l'] + box['w'] * 0.5), int(box['t'] + box['h'] * 0.5)),
-                  ('下部', int(box['l'] + box['w'] * 0.5), int(box['t'] + box['h'] * 0.85))]
+        # ⚠️ 2026-11-14：**必须用 16:9 子矩形取点**，不能用整个视口比例。
+        #    同构模式（letterbox）下视口 1049×779 里内容只占 1049×590（上下各 94.5 黑边），
+        #    `h*0.85` 会落在**下黑边** ⇒ localHit=None ⇒ 恒同值 ⇒ 误报 FAIL。
+        #    （这同时反证了 letterbox 真的生效。）
+        _sr = jl(pg.ev("JSON.stringify(window.__l2SubRect?window.__l2SubRect():null)"), None)
+        if _sr and _sr.get('h'):
+            _ox, _oy = _sr.get('ox', 0), _sr.get('oy', 0)
+            _w, _h = _sr['w'], _sr['h']
+        else:
+            _ox, _oy, _w, _h = 0, 0, box['w'], box['h']
+        # 「非空白」样本必须是**真的命中了三个触摸部位**的点，否则这条判据退化成
+        # 「三个空白点都返回 0」——那是恒同值，测不出区分力。
+        _hits = jl(pg.ev("""(()=>{const w=document.querySelector('#l2wrap');
+          const r=w.getBoundingClientRect();const out=[];
+          for(let y=r.top+3;y<r.top+r.height&&out.length<2;y+=8)
+            for(let x=r.left+3;x<r.left+r.width&&out.length<2;x+=8){
+              const L=window.__l2LocalHitAll(x,y)||[];
+              if(L.some(o=>['touchhead','touchbody','touchspecial']
+                            .includes(String(o.name).toLowerCase())))
+                out.push([Math.round(x),Math.round(y)]);}
+          return JSON.stringify(out)})()"""), [])
+        probes = [('左上空白', int(box['l'] + _ox + 10), int(box['t'] + _oy + 10))]
+        for i, hp in enumerate(_hits[:2]):
+            probes.append(('命中部位%d' % (i+1), hp[0], hp[1]))
         for nm, x, y in probes:
             click(pg, x, y, hold=0.02)
             v = pg.ev("(()=>{try{return String(window.__l2GetTouchPart"
                       "?window.__l2GetTouchPart():'no-fn')}catch(e){return 'ERR'}})()")
-            lh = jl(pg.ev("(()=>{const r=(typeof localHit==='function')?localHit(%d,%d):null;"
-                          "return JSON.stringify({hit:r})}catch(e){return JSON.stringify({err:String(e)})}})()"
+            # ⚠️ 不能用裸 `localHit` —— 它是 renderLive2D 内的闭包，页面作用域不可见
+            #    （`typeof localHit` ⇒ 'undefined' ⇒ 恒 null，本轮踩到）。
+            #    用能工作的出口 `__l2LocalHitAll`，取第一个名字作为命中结果。
+            lh = jl(pg.ev("(()=>{try{const L=window.__l2LocalHitAll(%d,%d)||[];"
+                          "return JSON.stringify({hit:(L[0]&&L[0].name)||null,n:L.length})}"
+                          "catch(e){return JSON.stringify({err:String(e)})}})()"
                          % (x, y)), {})
             vals[nm] = str(v)
             print('  %-8s → GetTouchPart=%-4s localHit=%s' % (nm, str(v), lh.get('hit')))

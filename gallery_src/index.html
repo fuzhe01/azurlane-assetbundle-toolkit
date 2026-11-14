@@ -1409,7 +1409,11 @@ function shiftOf(key){
        直接当像素加到已经 fit 居中的模型上 = **重复偏移**。
        ⇒ 需要先确认 CanvasScaler 的 referenceResolution 才能正确换算。
        在此之前：数据已提取（`ship_l2d_shift.json`），开关默认关。 */
-    if(!window.__l2ShiftOn) return null;
+    /* ★ 2026-11-14 同构模式：**默认启用**（改为 `=== 0` 才关）。
+       之前默认关是因为「按 1:1 加会把模型推出视口」——
+       现在取景已改成 16:9 虚拟画布（`subRect`），shift 按 `sr.w/1920` 换算，
+       与游戏 1:1 对应，不再溢出。 */
+    if(window.__l2ShiftOn===0) return null;
     if(window.__l2ShiftOff) return null;
     const t=L2D_SHIFT; if(!t) return null;
     const v=t[String(key||'')];
@@ -2357,6 +2361,13 @@ async function renderLive2D(s, sk){
        这是一个小文件（78KB），await 它的代价可忽略。 */
     try{ await loadL2dShift(); }catch(e){}
     try{ await loadL2dTips(); }catch(e){}
+    /* ★★ 2026-11-14 第八轮补（同类缺陷第 4 例）：**换模型必须清空目标值表**
+       `window.__l2DragTarget` 是 window 级（跨模型共享），而参数名在模型间重复
+       （大量 `touch_dragN` 同名）。不清 ⇒ 上一模型拖动后的目标值会带进新模型
+       ⇒ 新模型一进去就是「上次那个位置」，与真源「每模型独立 parameterTargetValue」不符。
+       `_initOvHold` 是 renderLive2D 内的、每次重建所以自动重置；只有这张表需要显式清。
+       ⚠️ 只清**目标值表**，不动视角记忆（`vmemCommitter` 按 sk.key 分开存，本来就不串）。 */
+    try{ window.__l2DragTarget=Object.create(null); }catch(e){}
   /* 🔴 2026-11-07（S433）**在这里兜底触发两个大曲线表的加载**
      ## 为什么 openShip 里的那次没生效（实测）
      ```
@@ -2783,22 +2794,65 @@ async function renderLive2D(s, sk){
     /* ⚠️ **必须在 `apply()` 内部实时求值**，不能提到外面做闭包常量：
        第一版写成 `const _sh=shiftOf(...)` 提到外面 ⇒ 消融开关（`__l2ShiftOff`）
        和运行时切皮肤都不生效（实测开关三次位置完全不变 410.5/97.8）。 */
-    const apply=()=>{
-      const sh=shiftOf(sk.key);
-      const shS=(sh&&isFinite(sh.scale)&&sh.scale>0)? sh.scale : 1;
-      const shDx=(sh&&isFinite(sh.dx))? sh.dx : 0;
-      const shDy=(sh&&isFinite(sh.dy))? sh.dy : 0;
-      const k=baseK*shS*z; mdl.scale.set(k);
-      mdl.x=wrap.clientWidth/2-fx*k+ox+shDx*shS;
-      mdl.y=wrap.clientHeight/2-fy*k+oy-shDy*shS; };
-    /* preserve=true：只按新视口重算基准缩放，保留用户当前的 z 与偏移（偏移随 baseK 同比换算，
-       视觉上位置不动）。全屏进出、窗口 resize 走这条 —— 以前 resize 会把缩放和位移一并抹掉。
-       preserve=false：回到默认取景（复位按钮 / 双击）。 */
-    function refit(preserve){ const cw=wrap.clientWidth||1, ch=wrap.clientHeight||1;
-      const k0=baseK; baseK=Math.min(cw/fw, ch/fh);
-      if(!preserve){ z=1; ox=0; oy=0; }
-      else if(k0){ ox=ox/k0*baseK; oy=oy/k0*baseK; }
-      apply(); }
+      /* ══════════════════════════════════════════════════════════════════
+         ★★ 2026-11-14 **同构模式**：按游戏 16:9 虚拟画布取景 + 应用 `l2d_shift`
+         ## 真源依据
+         ```lua
+         camerafixmgr.lua:6      targetRatio = 1.7777777777777777   -- 强制 16:9
+         camerafixmgr.lua:118    referenceResolution 默认 1920×1080
+         mainpaintingview.lua:8  MESH_POSITION_X_OFFSET = 145
+         newmainmellowtheme.lua  l2d x 默认 +145；feiteliekaer_4 = 380.8
+         mainlive2dpainting.lua:176  live2dContainer.localPosition = l2dShift
+         ```
+         ⇒ 游戏把模型按 `localPosition` 摆在 1920×1080 画布上，再整体缩放到屏幕
+           （非 16:9 屏幕加黑边）。本页原来「内容框直接铺满视口」，基准不同，
+           所以 `l2d_shift` 无处安放（按 1:1 加会把模型推出视口）。
+         ## 本实现
+         ```
+         ① 视口内取最大 16:9 子矩形（letterbox/pillarbox）
+         ② 模型按内容框 fit 到**子矩形**，而不是整个视口
+         ③ shift 按 `子矩形宽 / 1920` 换算后加上（此时与游戏 1:1 对应）
+         ④ 用户平移 ox/oy 不受影响（画面可拖，松手保持）
+         ```
+         ## 消融开关（验收用）
+         ```
+         window.__l2Canvas16x9 = 0   ⇒ 回到旧的「铺满视口」
+         window.__l2ShiftOn    = 0   ⇒ 只关 shift，保留 16:9 取景
+         ```
+         ## 取舍（用户已知并接受）
+         非 16:9 视口会出现黑边 —— 这是与游戏一致的表现。
+         启用 shift 后 `feiteliekaer_4` 的分屏线在画布右缘外（**游戏里也如此**），
+         需先用鼠标拖画面把它移进来；拖动分屏线松手后**保持**（第⑧轮已修）。 */
+      const CANVAS_AR = 16/9, CANVAS_W = 1920;
+      const subRect=()=>{
+        const cw=wrap.clientWidth||1, ch=wrap.clientHeight||1;
+        if(window.__l2Canvas16x9===0) return {w:cw,h:ch,ox:0,oy:0,cw,ch,ar:false};
+        let w=cw, h=ch;
+        if(cw/ch > CANVAS_AR) w = ch*CANVAS_AR; else h = cw/CANVAS_AR;
+        return {w, h, ox:(cw-w)/2, oy:(ch-h)/2, cw, ch, ar:true};
+      };
+      try{ window.__l2SubRect=()=>{ const s=subRect(); return {w:+s.w.toFixed(1),h:+s.h.toFixed(1),
+        ox:+s.ox.toFixed(1),oy:+s.oy.toFixed(1),ar:s.ar}; }; }catch(e){}
+      const apply=()=>{
+        const sh=shiftOf(sk.key);
+        const shS=(sh&&isFinite(sh.scale)&&sh.scale>0)? sh.scale : 1;
+        const shDx=(sh&&isFinite(sh.dx))? sh.dx : 0;
+        const shDy=(sh&&isFinite(sh.dy))? sh.dy : 0;
+        const sr=subRect();
+        const k=baseK*shS*z; mdl.scale.set(k);
+        /* shift 换算：子矩形 = 16:9 画布（1920 基准）⇒ shift_px = shift × sr.w/1920 */
+        const _sp = sr.ar? (sr.w/CANVAS_W) : 1;
+        mdl.x = sr.ox + sr.w/2 - fx*k + ox + shDx*shS*_sp;
+        mdl.y = sr.oy + sr.h/2 - fy*k + oy - shDy*shS*_sp; };
+      /* preserve=true：只按新视口重算基准缩放，保留用户当前的 z 与偏移（偏移随 baseK 同比换算，
+         视觉上位置不动）。全屏进出、窗口 resize 走这条 —— 以前 resize 会把缩放和位移一并抹掉。
+         preserve=false：回到默认取景（复位按钮 / 双击）。 */
+      function refit(preserve){
+        const sr=subRect();
+        const k0=baseK; baseK=Math.min(sr.w/fw, sr.h/fh);
+        if(!preserve){ z=1; ox=0; oy=0; }
+        else if(k0){ ox=ox/k0*baseK; oy=oy/k0*baseK; }
+        apply(); }
     /* ---------- 视角记忆：偏移存 ox/baseK（模型本地像素），z 无量纲 ⇒ 与视口尺寸无关 ---------- */
     const vkey=sk.key+'|live2d';
     const vm=vmemCommitter(vkey, ()=>({z:+z.toFixed(4),

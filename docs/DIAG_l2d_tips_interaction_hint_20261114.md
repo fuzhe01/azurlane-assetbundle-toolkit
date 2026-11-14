@@ -529,3 +529,84 @@ window.__l2ShiftOff = 1;                     // 消融对照
 4. 结果：构图与游戏完全一致，但分屏线同样在边缘外
 ```
 **这是架构级改动（影响 264 个模型），不建议在「可见问题未清零」前做。**
+
+
+---
+
+## 十二、★ 同构模式实现完成（2026-11-14 18:40）
+
+### 实现（三处）
+```js
+// ① 16:9 虚拟画布取景（真源 camerafixmgr.lua:6 targetRatio=1.7777）
+const CANVAS_AR = 16/9, CANVAS_W = 1920;
+const subRect=()=>{
+  if(window.__l2Canvas16x9===0) return {w:cw,h:ch,ox:0,oy:0,ar:false};   // 消融
+  let w=cw,h=ch;
+  if(cw/ch > CANVAS_AR) w = ch*CANVAS_AR; else h = cw/CANVAS_AR;         // letterbox
+  return {w,h,ox:(cw-w)/2,oy:(ch-h)/2,ar:true};
+};
+
+// ② fit 到子矩形（不是整个视口）
+function refit(preserve){
+  const sr=subRect();
+  baseK = Math.min(sr.w/fw, sr.h/fh);
+  ...
+}
+
+// ③ shift 按 1920 基准换算
+const apply=()=>{
+  const sr=subRect(), k=baseK*shS*z;
+  const _sp = sr.ar? (sr.w/CANVAS_W) : 1;
+  mdl.x = sr.ox + sr.w/2 - fx*k + ox + shDx*shS*_sp;
+  mdl.y = sr.oy + sr.h/2 - fy*k + oy - shDy*shS*_sp;
+};
+```
+
+### 验证（全部读载荷）
+```
+取景      视口 1049×779 → 子矩形 1049×590.1 (16:9=1.778) 上下黑边各 94.5
+shift 消融 开 x=260.39 / 关 x=52.34 ⇒ 差 208.05
+          期望 380.8 × 1049/1920 = 208.1                        ✅ 精确
+分屏线    可点坐标 **2100 个**（旧 fit 下只有 189）
+          位置 x=927..945（视口 1049，**在视口内**且更好点）
+拖动      -30 → -26.47，松手 +0.5s/+2.0s/+4.0s 全部 -26.47      ✅ 保持
+```
+
+**意外收获**：改成 16:9 取景后，模型整体缩小（`s` 0.10473 → 0.09994），
+shift 加上去**反而正好**——分屏线落在视口内、可点坐标从 189 涨到 2100。
+之前「shift 会把分屏线推出视口」的结论只在**旧 fit（铺满视口）**下成立。
+
+### 第四个同类缺陷（本轮同构中一并发现）
+```
+`window.__l2DragTarget` 是 **window 级**（跨模型共享），
+而参数名在模型间大量重复（`touch_dragN`）。
+不清 ⇒ 上一模型拖动后的目标值带进新模型 ⇒ 新模型一进去就是「上次那个位置」。
+`_initOvHold` 是 renderLive2D 内的、每次重建所以自动重置；只有这张表要显式清。
+
+修：renderLive2D 开头 `window.__l2DragTarget = Object.create(null)`。
+验证：注入 1 条 → 切模型 → 0 条（已清空）✅
+```
+
+### 判据脚本适配 16:9（两处）
+```
+verify_touchpart_negctl.py
+  ① probe 点改用 `__l2SubRect()` 的子矩形（原来是整视口比例，`h*0.85` 落在下黑边）
+  ② `localHit` 裸变量改成能工作的 `__l2LocalHitAll`（裸的那个是闭包，页面不可见 ⇒ 恒 null）
+  ⇒ FAIL 0 恢复
+```
+
+### 保底开关
+```
+window.__l2Canvas16x9 = 0   → 回到旧的「铺满视口」
+window.__l2ShiftOn    = 0   → 只关 shift，保留 16:9 取景
+window.__l2SubRect()        → 读当前子矩形
+```
+
+### 最终回归
+```
+保持性 H1/H2/H3            3/0 PASS
+点空白                     FAIL 0
+传输层                     11/0
+分屏线                     1/2（阴性 1/1）
+部署                       6/6 同 inode
+```
