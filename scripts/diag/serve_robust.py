@@ -63,6 +63,26 @@ def _log(msg):
 
 
 class RobustHandler(http.server.SimpleHTTPRequestHandler):
+
+    # ═══ 2026-11-14：给**所有**响应补 `Accept-Ranges: bytes` ═══
+    # 为什么钩在 end_headers：`SimpleHTTPRequestHandler.send_head()` 内部就调用了
+    # `end_headers()`，在它返回之后再 `send_header` 一律发不出去
+    # （实测：外部补的 Accept-Ranges 恒为空 ⇒ ogg 的 duration 恒 null）。
+    _sent_ranges = False
+
+    def send_header(self, keyword, value):
+        if str(keyword).lower() == 'accept-ranges':
+            self._sent_ranges = True
+        return super().send_header(keyword, value)
+
+    def end_headers(self):
+        if not self._sent_ranges:
+            try:
+                super().send_header('Accept-Ranges', 'bytes')
+                self._sent_ranges = True
+            except Exception:
+                pass
+        return super().end_headers()
     def log_message(self, fmt, *args):
         pass                      # 静默（WF-16 跑 19 步时日志会撑爆）
 
@@ -84,6 +104,85 @@ class RobustHandler(http.server.SimpleHTTPRequestHandler):
         except BaseException as e:
             _log('copyfile-err %s: %s' % (type(e).__name__, str(e)[:120]))
             raise
+
+    # ═══ 2026-11-14：**补 HTTP Range 支持**（Python 3.15 的 SimpleHTTPRequestHandler 不含）═══
+    #
+    # ## 为什么必须补
+    # 没有 Range 响应头时，Chromium 对 ogg/vorbis **无法 seek** ⇒ `audio.duration` 返回
+    # `null`/`Infinity` ⇒ 页面拿不到字幕时长（真源 `maincvloader.lua:44` 的 `GetLength()`
+    # 就是靠这个）。实测：`readyState=4` 但 `duration=null`，`Accept-Ranges` 为空。
+    #
+    # ## 附带收益
+    # 音频 seek、大文件流式加载、`<video>` 拖动进度都依赖它。
+    #
+    # ## 实现口径（只处理单区间，够用且不引入复杂边界）
+    # · 支持 `bytes=start-end` / `bytes=start-` / `bytes=-suffix`
+    # · 非法或不支持 ⇒ 回 200 全量（与无 Range 时行为一致，不会更差）
+    # · 响应必须带 `Accept-Ranges: bytes`，否则浏览器仍可能不 seek
+    def send_head(self):
+        rng = self.headers.get('Range')
+        if not rng:
+            # 无 Range：沿用父类。⚠️ 不能在这里 send_header —— 父类 send_head 内部
+            # 已经 end_headers()，事后补的 header 发不出去（实测 Accept-Ranges 恒空）。
+            # 改由 end_headers 钩子统一补（见下面 send_header/end_headers 覆写）。
+            return super().send_head()
+        import os as _os
+        import re as _re
+        path = self.translate_path(self.path)
+        if _os.path.isdir(path):
+            return super().send_head()
+        try:
+            size = _os.path.getsize(path)
+        except OSError:
+            return super().send_head()
+        m = _re.match(r'bytes=\s*(\d*)\s*-\s*(\d*)\s*$', rng)
+        if not m or (not m.group(1) and not m.group(2)):
+            return super().send_head()
+        if m.group(1):
+            start = int(m.group(1))
+            end = int(m.group(2)) if m.group(2) else size - 1
+        else:
+            suffix = int(m.group(2))
+            start = max(0, size - suffix)
+            end = size - 1
+        if start >= size or start > end:
+            self.send_response(416)
+            self.send_header('Content-Range', 'bytes */%d' % size)
+            self.end_headers()
+            return None
+        end = min(end, size - 1)
+        length = end - start + 1
+        try:
+            f = open(path, 'rb')
+        except OSError:
+            return super().send_head()
+        try:
+            f.seek(start)
+        except Exception:
+            f.close()
+            return super().send_head()
+        self.send_response(206)
+        self.send_header('Content-Type', self.guess_type(path))
+        self.send_header('Accept-Ranges', 'bytes')
+        self.send_header('Content-Range', 'bytes %d-%d/%d' % (start, end, size))
+        self.send_header('Content-Length', str(length))
+        self.end_headers()
+        # 只回这一段：用包装限制读取长度
+        class _Sliced:
+            def __init__(self, fp, n):
+                self.fp = fp; self.left = n
+            def read(self, amt=-1):
+                if self.left <= 0: return b''
+                if amt is None or amt < 0 or amt > self.left: amt = self.left
+                d = self.fp.read(amt)
+                self.left -= len(d)
+                return d
+            def close(self):
+                try: self.fp.close()
+                except Exception: pass
+        self._ranged_file = _Sliced(f, length)
+        return self._ranged_file
+
 
     def finish(self):
         try:

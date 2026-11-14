@@ -1,7 +1,7 @@
 ---
 name: live2d-web-runtime-integration
 description: 在网页里集成 Live2D Cubism Web 运行时做模型渲染与动作播放（pixi 6.5.2 + live2dcubismcore 5.1.0 + pixi-live2d-display 0.4.0 组合），覆盖 model3.json 加载、动作触发（startMotion 传参陷阱）、按部位点击触发（HitAreas 命中判定）、模型尺寸与 fit 基准、交互层反模式、内存销毁与无头 CDP 验证判据，**以及"点模型说话 + 台词字幕"层（§9：语音被下一条动作 dispose、首播竞态、按皮肤序号取词、正文与音频同源、字幕要在全屏目标内、开关验收要反向证据、"这一格没声"要先分清是没接上还是上游没下发）**，**以及逐帧探针的仪器体检前置（§25：十三条仪器 bug，含「手动 `im.update` 步进不能代替自然播放」与「冻结后首帧 extract 仍会推进一次，必须先丢弃一帧」、出帧源解耦、采样点挂 `coreModel.update` 入口、保活必须周期重发、坐标只许用页面出口、`stringify` 丢 undefined 键、pins 对比须先让渡）**，**以及「模型少了一个部件」的定性流程（§27：不透明度绑定反查必须带阳性对照、几何镜像配对区分「有件但关着」与「真的缺件」、真实播放态不冻结审计回答观感、像素差分不能当缺件证据、canvas rect 只许问页面、`getParameterId` 不存在、`getParameterIndex` 越界返回 count）**。当需要让 .moc3/.model3 模型在浏览器里"真的动起来"、或反馈"模型不动/乱抖/点不出动作/显示不全/少一只鞋少一条腿/某个部位消失"、或要在国内网络下载 Live2D 运行时库时使用。触发词：Live2D 网页播放、Cubism 运行时、pixi-live2d-display、Live2DModel 动作、模型点不动、idle 不播、HitAreas 点击、播完动作就卡死、判定区全丢、参数残留复位、模型画面是碎片堆、部件乱叠在一起、贴图错绑、Textures 顺序、加载成功但画面错乱、话没说完就被掐、一点声音都没有、台词字幕、点立绘出声、全屏没字幕、有声没字幕、audio 播放器看不见、逐帧探针、出帧源、1Hz 节流、fps 假绿、探针仪器坏了、部位消失、少一只鞋、少一条腿、部件是不是丢了、参数反查、不透明度绑定、镜像配对、参数效果测量、冻眨眼、相对阈值、整模重建。不适用于 Live2D 模型文件的 AssetBundle 逆向还原（那是 unity-assetbundle-painting-restore）与纯截图导出（headless-chrome-cdp-batch-export）。
-version: 1.10.64
+version: 1.10.65
 ---
 
 # Live2D 网页运行时集成
@@ -3289,5 +3289,58 @@ acts = [x for x in r['action_list'] if x.get('action')]
 
 `action_list` 的游标重置只在 `type ∈ {DRAG_DOWN_ACTION(3)}` 时发生（`live2ddrag.lua:16-17`+`:248-250`）。
 ⇒ 单击式反复点击永远播第 1 格是**真源行为**。没查这个就动手会改出错误。
+
+---
+
+### §9-补 字幕时长 = `0.9s + audio.duration`（真源有量化约定，别当"没有这个概念"）
+
+**真源三段**
+```
+maincvloader.lua:44       uv1(GetLength() * 0.001)              -- 播成功后回调真实时长(秒)
+mainbasepainting.lua:372  slot4 = slot1 > 0 and slot1 or 3      -- 取不到 ⇒ 兜底 3 秒
+mainbasepainting.lua:386  AddCharTimer(cb, slot3*3 + slot4)     -- slot3=0.3 ⇒ 0.9 + 时长
+mainbasepainting.lua:389  AddCharTimer 先 RemoveChatTimer       -- 新说话 ⇒ 重排
+```
+⇒ 字幕展示 **0.9s + 语音真实时长**；无语音 **3.9s**。
+
+**实现要点**
+```js
+// 1) 播放函数必须**返回 audio 元素**（只 return true 就拿不到 duration）
+function playVoicePath(path){ ...; return el; }
+
+// 2) 取时长：readyState>=1 直读，否则等 loadedmetadata；必须配超时守卫
+if(el.readyState>=1 && isFinite(el.duration) && el.duration>0) grab();
+else el.addEventListener('loadedmetadata', grab, {once:true});
+setTimeout(()=>{ if(!armed) grab(); }, 1200);   // 守卫：否则"永不过期"会悄悄回来
+
+// 3) 隐藏定时器（不是清 DOM）—— 截图取证在有效期内仍能读到文本
+_subHideTimer = setTimeout(()=>el.classList.remove('on'), ms);   // 只去样式
+```
+**先 clear 再排 = 真源 `RemoveChatTimer`**，新说话必须重排而非沿用上次剩余。
+
+### 🔴 基础设施坑：静态服务器不支持 HTTP Range ⇒ `audio.duration` 恒 null
+
+**判死证据**
+```
+裸 Audio: readyState=4  但 duration=null
+响应头  : Accept-Ranges 为空
+⇒ Chromium 对 ogg/vorbis 无法 seek ⇒ 拿不到时长
+```
+`Python 3.15` 的 `SimpleHTTPRequestHandler` **本身不含 Range**（`inspect.getsource` 可核）。
+
+**两个必踩的坑**
+```
+① 只在 send_head 里补 header 不管用：
+   SimpleHTTPRequestHandler.send_head() 内部已经 end_headers()
+   ⇒ 外部再 send_header 一律发不出去（实测 Accept-Ranges 恒空）
+   ✅ 正解：覆写 end_headers，在父类 end_headers() 之前补
+
+② 别用 `new URL(P+'...', location.href)` 自测——
+   页面 URL 带 ?query 时会解析成畸形路径（实测得到 `/.1:8778/Audio/...`），
+   要用页面自己的 vsrc() 出口
+```
+
+**这两条是同一个教训**：判"拿不到数据"前，先确认**传输层**给了没有（响应头/状态码），
+再去怀疑业务代码。
 
 ---

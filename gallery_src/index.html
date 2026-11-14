@@ -1515,14 +1515,19 @@ function voiceLevel(){
 }
 try{ window.__l2VoiceLevel=voiceLevel; }catch(e){}
 function stopSkinVoice(){ if(_vEl){ try{_vEl.pause();}catch(e){} _vEl=null; } _vMouth=0; hideSub(); }
-function playVoicePath(path){ if(!path) return false;
+function playVoicePath(path){ if(!path) return null;
   stopSkinVoice();
   const el=new Audio(path); _vEl=el;
   try{ el.crossOrigin='anonymous'; }catch(e){}
   ensureVoiceAudioGraph(el);
   el.addEventListener('ended',()=>{ if(_vEl===el){ _vEl=null; _vMouth=0; } });
   el.play().catch(()=>{ if(_vEl===el){ _vEl=null; _vMouth=0; } });   // 非用户手势时浏览器会拒，静默降级
-  return true; }
+  /* ★ 2026-11-14：**返回 audio 元素**（原来是 `return true`）。
+     字幕时长要对齐真源 `GetLength()`，必须拿到这个元素去读 `duration`
+     （真源 `maincvloader.lua:44` 的 `GetLength()*0.001` 与 `HTMLAudio.duration` 同义）。
+     ⚠️ 只改返回值，不改播放行为 —— 旧调用方只看真假，`null`/元素 都是 truthy 之外的真值，
+       但为稳妥，调用方已全部检查 `if(el)`。 */
+  return el; }
 function skinTap(key){ const e=(SV||{})[key]; return (e&&e.tap)||null; }
 /* 表里存的是相对 Output/ 的路径，页面在 /gallery_v2/ 下，必须经 P('../') 解析后再喂给 Audio */
 function vsrc(p){ return p?new URL(P+p,location.href).href:''; }
@@ -1531,7 +1536,93 @@ const TAP_ORDER=['touch_body','touch_special','touch_head'];
 function tapSlot(t, which){ if(!t) return ''; if(t[which]) return which;
   return TAP_ORDER.find(k=>t[k]) || Object.keys(t)[0] || ''; }
 /* 一次「说话」= 同一个槽位的音频 + 正文，再按两个全局开关各自决定出不出声、上不上字幕 */
-function speak(key, name, path){ if(OPT.voice && path) playVoicePath(path); showSub(name, lineText(key,name)); }
+/* ═══ ★ 2026-11-14 字幕时长对齐真源：`0.9 + 语音真实时长` ═══
+   ## 真源三段（逐字核过）
+   ```
+   maincvloader.lua:44       uv1(GetLength() * 0.001)             -- 播成功后回调真实时长(秒)
+   mainbasepainting.lua:371  slot3 = 0.3                          -- 打字机步进
+   mainbasepainting.lua:372  slot4 = slot1 > 0 and slot1 or 3     -- 取不到 ⇒ 兜底 3 秒
+   mainbasepainting.lua:386  AddCharTimer(cb, slot3 * 3 + slot4)  -- = 0.9 + 时长
+   mainbasepainting.lua:385  cb → uv1()                           -- 收字幕
+   ```
+   ⇒ 字幕展示时长 = **0.9s + 语音真实时长**；无语音/取不到时长 = **0.9 + 3 = 3.9s**。
+   ## 旧行为（刻意偏离，本次按用户要求改掉）
+   `:1554` 原注释写「字幕**不自动消失**」，理由是「怕长语音播完前它就没了，
+   截图取证撞上刚好消失的竞态」。那是产品取舍，不是真源。
+   ## 截图竞态的新解法（不靠"永不过期"）
+   **隐藏定时器**：到时只移除 `.on` 样式，DOM 与文本都留着；
+   同时导出 `window.__l2SubUntil()` 供判据读「还剩多少毫秒 / 是否仍 on」。
+   ## 与真源的一处**有意差异**
+   真源 `AddCharTimer` 是**一次性 Timer**，中途再说话会 `RemoveChatTimer` 重排
+   （`mainbasepainting.lua:389-395`）；本实现同样是重排（`_subArm` 先 clearTimeout），
+   语义一致。 */
+let _subHideTimer=null, _subShownAt=0, _subUntil=0;
+function _subArm(ms){
+  try{ if(_subHideTimer){ clearTimeout(_subHideTimer); _subHideTimer=null; } }catch(e){}
+  _subShownAt=performance.now();
+  _subUntil=_subShownAt+Math.max(0,ms);
+  try{
+    _subHideTimer=setTimeout(()=>{
+      _subHideTimer=null;
+      const el=document.getElementById('mSub');
+      if(el) el.classList.remove('on');     /* 只去样式，不清内容 */
+    }, Math.max(0,ms));
+  }catch(e){}
+}
+try{
+  window.__l2SubUntil=()=>{
+    const el=document.getElementById('mSub');
+    return {shownAt:_subShownAt, until:_subUntil,
+      left:Math.max(0,_subUntil-performance.now()),
+      on:!!(el&&el.classList.contains('on')),
+      text:(el?el.textContent:'').slice(0,60)};
+  };
+}catch(e){}
+const SUB_FALLBACK_SEC=3;    /* 真源 `mainbasepainting.lua:372` 的 `or 3` */
+const SUB_LEAD_MS=900;       /* 真源 `:386` 的 `slot3 * 3`，slot3 = 0.3 */
+function speak(key, name, path){
+  const text=lineText(key,name);
+  if(OPT.voice && path){
+    let el=null;
+    try{ el=playVoicePath(path); }catch(e){ el=null; }
+    if(el){
+      /* 真源在**播放成功回调**里拿时长；HTMLAudio 对应 `loadedmetadata`。
+         取不到 ⇒ 走兜底，与真源 `slot1 > 0 and slot1 or 3` 同构。 */
+      let armed=false;
+      const grab=()=>{
+        if(armed) return; armed=true;
+        let d=0;
+        try{ d=+el.duration; }catch(e){ d=0; }
+        if(!(isFinite(d)&&d>0)) d=0;
+        showSub(name, text);
+        _subArm(SUB_LEAD_MS + (d>0? d: SUB_FALLBACK_SEC)*1000);
+        try{ window.__l2SubDur=d; }catch(e){}
+      };
+      try{
+        if(el.readyState>=1 && isFinite(el.duration) && el.duration>0) grab();
+        else el.addEventListener('loadedmetadata',grab,{once:true});
+      }catch(e){}
+      /* 守卫：metadata 一直不来（文件缺失/被拒）也必须收字幕，
+         否则"永不过期"会悄悄回来。用兜底时长排程。 */
+      setTimeout(()=>{ if(!armed) grab(); }, 1200);
+      return;
+    }
+  }
+  /* 无语音：真源 `slot4 = slot1 > 0 and slot1 or 3` ⇒ 兜底 3 秒 */
+  showSub(name, text);
+  _subArm(SUB_LEAD_MS + SUB_FALLBACK_SEC*1000);
+}
+
+/* ★ 2026-11-14：**定义处注册出口**（本项目第 N 次踩「跨作用域取不到」）。
+   判据要触发「说话」并读字幕状态，必须走产品自己的入口，不能另写一遍 ——
+   另写会绕过 `speak()` 内部的时间链，得到假绿（§237 的教训）。 */
+try{ window.__l2PlayTap=(k,w)=>{ try{ return playTap(k,w); }catch(e){ return 'ERR '+e; } }; }catch(e){}
+try{ window.__l2SkinTapOf=()=>{ try{ return skinTap((curSkin&&curSkin.key)||''); }catch(e){ return null; } }; }catch(e){}
+/* 判据专用：走 `speak()` 的**无语音分支**（path 为空 ⇒ 真源 `slot4 = ... or 3` ⇒ 0.9+3=3.9s）。
+   ⚠️ 它调的就是产品自己的 `speak`，不是另写一遍排程逻辑（§237）。 */
+try{ window.__l2SpeakNoVoice=(nm)=>{ try{ speak((curSkin&&curSkin.key)||'', nm||'touch_head', ''); return true; }catch(e){ return 'ERR '+e; } }; }catch(e){}
+/* 清字幕（供判据在用例之间复位；产品路径用的是 hideSub） */
+try{ window.__l2HideSub=()=>{ try{ hideSub(); return true; }catch(e){ return false; } }; }catch(e){}
 function playTap(key, which){ const t=skinTap(key); if(!t) return false;
   const s=tapSlot(t, which); if(!s) return false;
   speak(key, s, vsrc(t[s])); return true; }

@@ -618,3 +618,78 @@ revert=1ms smooth=500ms  起始 0.0  松手前 5.3622
 
 **顺带清理**：`index.html:10985` 的「本页无 actionListIndex（action_list 逐格推进未实现）」
 是**过期注释**（功能早已实现），已更正。
+
+
+---
+
+## 十四、字幕时长对齐真源（2026-11-14 14:25）
+
+### 真源三段（逐字核过）
+```
+maincvloader.lua:44       uv1(GetLength() * 0.001)              -- 播放成功后回调真实时长(秒)
+mainbasepainting.lua:371  slot3 = 0.3                           -- 打字机步进
+mainbasepainting.lua:372  slot4 = slot1 > 0 and slot1 or 3      -- 取不到时长 ⇒ 兜底 3 秒
+mainbasepainting.lua:386  AddCharTimer(cb, slot3 * 3 + slot4)   -- = 0.9 + 时长
+mainbasepainting.lua:385  cb → uv1() → 收字幕
+mainbasepainting.lua:389  AddCharTimer 先 RemoveChatTimer       -- 中途再说话 ⇒ 重排
+```
+⇒ **字幕展示时长 = 0.9s + 语音真实时长**；无语音/取不到时长 = 0.9 + 3 = **3.9s**。
+
+### 旧行为（刻意偏离，本次按要求改掉）
+`index.html:1554` 原注释：「字幕**不自动消失**……挂个定时器的话，用户在长语音播完前
+它就没了，截图取证也会撞上"刚好消失"的竞态」。
+那是**产品取舍，不是真源**。
+
+### 改法（隐藏定时器，不是"永不过期"）
+```js
+let _subHideTimer=null, _subShownAt=0, _subUntil=0;
+function _subArm(ms){
+  clearTimeout(_subHideTimer);                       // ★ 重排（真源 RemoveChatTimer）
+  _subShownAt=performance.now(); _subUntil=_subShownAt+ms;
+  _subHideTimer=setTimeout(()=>{
+    _subHideTimer=null;
+    el.classList.remove('on');                       // ★ 只去样式，不清内容（截图仍可读到）
+  }, ms);
+}
+const SUB_FALLBACK_SEC=3;   // 真源 `or 3`
+const SUB_LEAD_MS=900;      // 真源 `slot3*3`，slot3=0.3
+```
+`speak()` 改为：
+1. `playVoicePath(path)` —— 返回值从 `true` 改为**audio 元素**（原来拿不到元素就读不到 duration）
+2. 拿 `el.duration`（对应真源 `GetLength()*0.001`）
+   · `readyState>=1` 直接读；否则等 `loadedmetadata`
+   · 1.2s 守卫：metadata 一直不来也要排程，否则"永不过期"会悄悄回来
+3. `_subArm(900 + (dur>0 ? dur : 3) * 1000)`
+
+### 🔴 挖出的基础设施缺陷：服务器不支持 HTTP Range
+**决定性证据**：
+```
+裸 Audio: readyState=4  但 duration=null
+响应头  : Accept-Ranges 为空
+⇒ Chromium 对 ogg/vorbis 无法 seek ⇒ duration 恒 null
+```
+`Python 3.15` 的 `SimpleHTTPRequestHandler` **本身不含 Range 实现**（`inspect.getsource` 核实）。
+
+修 `scripts/diag/serve_robust.py`：
+- 补 `send_head` 的 Range 分支（206 / `Content-Range` / 单区间 `bytes=start-end`）
+- **坑**：`SimpleHTTPRequestHandler.send_head()` 内部已调 `end_headers()`，
+  外部再 `send_header` 一律发不出去（实测 `Accept-Ranges` 恒空）
+  ⇒ 必须覆写 `end_headers` 钩子，在父类 `end_headers()` 之前补 header
+- 附带收益：音频 seek、大文件流式加载、`<video>` 拖进度都依赖它
+
+修完 `Accept-Ranges: bytes` ✅，`duration` 可读 ✅。
+
+### 验证（`scripts/diag/verify_sub_duration.py`）
+```
+① 有语音   __l2SubDur=8.655s → 期望 9555ms / 实测 9745ms      PASS
+② 无语音   兜底 3900ms（0.9+3），实测剩余 3498ms（已过 400ms） PASS
+③ 重排     第一句剩余 9074ms → 第二句后 9424ms                PASS
+```
+另导出 `window.__l2SubUntil()` 供判据读「还剩多少 ms / 是否仍 on / 当前文本」。
+
+### 与真源的一处**有意差异**（要记下来）
+真源 `AddCharTimer` 是一次性 Timer；本实现同样是"新说话先 clear 再排"，
+语义一致。**但**：真源的计时在**服务端音频句柄**上，即使浏览器标签切后台也照走；
+本页用 `setTimeout`，后台标签会被节流。`revert` 那条链早已改用 `performance.now()`
+判到期（见 §五），字幕这里**没做**——若将来发现"切后台回来字幕立刻消失"，
+原因是这个，改法是把 `setTimeout` 换成每帧检查 `_subUntil`。
