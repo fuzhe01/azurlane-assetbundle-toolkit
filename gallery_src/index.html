@@ -2335,6 +2335,19 @@ const COSTUME_FOLLOW = {
    若将来重开，必须先做「重合检测」：对每个 drag 条目，扫其 band 覆盖范围内有多少判定区中心点，
    有交集的必须定优先级并在文档里写明，不能默认 prio 高。 */
 const COSTUME_DRAG = {
+    /* ★ 2026-11-14 第九轮：**恢复一条**（仅 feiteliekaer_4的分屏线）
+       ## 为什么现在能恢复
+       2026-11-02 取消的理由是「抢走状态开关/判定区的点击」。
+       本轮把它改成**几何落空时才兜底**（见 `hitAt`）：
+       有任何几何命中就优先几何 ⇒ `TouchIdle20` 的 224 个重合点**不会被抢**。
+       ## 要解决的问题
+       `touch_drag28`（offset_x=-50, range=[-30,30]）拖 150px 只改 ~3 个单位，
+       线在屏幕上只移 ~54px ⇒ 松手后原位置几何上已不命中 ⇒ 「定死」。
+       兜底后：原位置按下能精确命中到线（band 窄带）⇒ 可反复拖。
+       ## band 为何取 18
+       实测线宽约 225px（x=1114..1339），18px 只覆盖线中心附近 ⇒ 误抓面最小。 */
+    'feiteliekaer_4': [{ id:'touch_drag28', label:'分屏占比', dir:'x',
+                         lo:-30, hi:30, band:18, prio:9 }],
   /* 已清空（2026-11-02）。取证见上，恢复时把下面这行填回：
      'ougen_8': [{ id:'Param373', label:'分屏占比', dir:'x', lo:0, hi:20, band:26, prio:9 }] */
 };
@@ -2764,7 +2777,13 @@ async function renderLive2D(s, sk){
        默认构图；被裁掉的部分滚轮/拖拽仍能看到，FIT_PAD 留了余量。
        fx/fy 是内容框中心（模型本地像素，与 natW 同空间）；取不到内容框时退回画布中心，
        此时下面的 apply() 与改动前逐字等价。 */
-    const FIT_PAD=1.06, CORE_MAX=4;
+    /* ★ 2026-11-14 用户要求：**内容正好贴画布边缘**（以 ougen_8 为准）。
+       原 1.06 是为「邀 6% 余量」的保守取法；要求贴边 ⇒ 1.0。
+       实测 ougen_8（内容框 = 整个画布 8000×4610）：
+         FIT_PAD=1.06 ⇒ 屏幕 41..1008 / 111..668（左右各 41、上下各 16）
+         FIT_PAD=1.0  ⇒ 上下贴边，左右各 ~12px（宽高比不同）
+       `window.__l2FitPad` 可实时覆盖（回旧行为设 1.06）。 */
+    const FIT_PAD=((typeof window.__l2FitPad==='number'&&window.__l2FitPad>0)?window.__l2FitPad:1.0), CORE_MAX=4;
     function contentBox(){ try{
         const cm=im.coreModel, ppu=im.pixelsPerUnit||1;
         const cux=im.width/ppu, cuy=im.height/ppu;   // V 空间：画布中心原点、y 向上
@@ -6787,6 +6806,30 @@ async function renderLive2D(s, sk){
     };
 
     const hitAt=(mx,my)=>{ const cands=hitAll(mx,my);
+      /* ★★ 2026-11-14 第九轮：**几何落空时的分屏线兜底**
+         ## 为什么
+         分屏线拖完线会移动（`offset_x=-50` 手感 ≠ 1:1），
+         鼠标停在原处时几何上已不再命中 ⇒ 用户感觉「松手就被定死」。
+         ## 为什么不直接提高优先级
+         实测 `touchdrag28` 与 `TouchIdle20` 有 **224 个重合点**，
+         提高优先级会抢它的点击（2026-11-02 取消 `COSTUME_DRAG` 的原因）。
+         ⇒ **只在几何完全落空时**才兜底；有任何几何命中一律优先几何。
+         ## 取名方式
+         `__splitHitAt` 返回的 `it.id` 是**参数名**（`touch_drag28`），
+         而 `hitAt` 的调用方需要 **drawable 名** ⇒ 用 `KEY2ROWS_CACHE` 反查。 */
+      if(!cands.length){
+        try{
+          const sp=(typeof window.__splitHitAt==='function')? window.__splitHitAt(mx,my) : null;
+          if(sp && sp.it && sp.it.id){
+            const rows=(KEY2ROWS_CACHE&&KEY2ROWS_CACHE[sk.key])||[];
+            const pid=String(sp.it.id);
+            for(const o of rows){
+              if(String(o&&o.param||'')===pid && o.draw) return String(o.draw);
+            }
+          }
+        }catch(e){}
+        return null;
+      }
       if(!cands.length) return null;
       /* 下标最大者胜（真源 `GetDragPart`）；同下标（理论上不会有两个同名）取第一个 */
       /* S914：优先序 = 真源 dragParts 下标；**未注册的区不参与竞选**
@@ -13427,6 +13470,10 @@ async function renderLive2D(s, sk){
        标定后按 v 插值出顶点，再在目标 y 处对**左边界那两点**插值。 */
     const _splitCal=Object.create(null);
     const splitCalib=(item)=>{
+        /* ★ 2026-11-14 第九轮：同样补齐 `cux`/`cuy`/`ppu`（原为未定义外层标识符）。 */
+        let ppu=1, cux=1, cuy=1;
+        try{ const _im=mdl.internalModel; ppu=_im.pixelsPerUnit||1;
+             cux=_im.width/ppu; cuy=_im.height/ppu; }catch(e){}
       const ck=sk.key+'|'+item.id;
       if(_splitCal[ck]) return _splitCal[ck];
       const idx=splitMaskOf(item.id);
@@ -13493,6 +13540,15 @@ async function renderLive2D(s, sk){
     };
     const splitScreenX=(item, val, clientY)=>{
       try{
+          /* ★★ 2026-11-14 第九轮：补齐**本函数依赖的三个量**。
+             它们原本是未定义的外层标识符 ⇒ `V2S`/`Y2V` 抛 ReferenceError
+             ⇒ `splitScreenX` 恒返 null ⇒ `splitHitAt` 恒 null ⇒ `splitDown` 恒 null
+             ⇒ **分屏线专用路径（跟手 + 界限夹取）从来没生效**，
+                实测拖动走的是普通 `dragDown` 分支。
+             相同问题也在 `splitCalib`（用 `cux` 算 margin）与 `splitMove` 里 —— 三处一起修。 */
+          let ppu=1, cux=1, cuy=1;
+          try{ const _im=mdl.internalModel; ppu=_im.pixelsPerUnit||1;
+               cux=_im.width/ppu; cuy=_im.height/ppu; }catch(e){}
         const cal=splitCalib(item); if(!cal) return null;
         const t=(cal.hi-cal.lo)<1e-9 ? 0 : Math.max(0,Math.min(1,(val-cal.lo)/(cal.hi-cal.lo)));
         const r=wrap.getBoundingClientRect();
@@ -13582,7 +13638,26 @@ async function renderLive2D(s, sk){
       _splitMaskCache[ck]=best; return best;
     };
     /* 按下时定目标：命中哪条分屏线、当时的参数值、指针 x */
+      /* ★ 诊断出口：分屏线专用路径哪一环返回了 null */
+      try{ window.__l2SplitDbg=(cy)=>{
+        const out=[];
+        let cfg=null; try{ cfg=splitCfg(); }catch(e){ out.push({stage:'splitCfg',err:String(e)}); return out; }
+        out.push({stage:'cfg', n:(cfg||[]).length});
+        for(const it of (cfg||[])){
+          const row={id:it.id, band:it.band};
+          try{ row.cur=+core.getParameterValueById(it.id); }catch(e){ row.curErr=String(e); }
+          try{ const cal=splitCalib(it);
+               row.calOk=!!cal;
+               if(cal){ row.lo=cal.lo; row.hi=cal.hi; row.la=cal.la; row.lb=cal.lb; } }
+          catch(e){ row.calErr=String(e); }
+          try{ row.sx=splitScreenX(it, row.cur, cy||300); }catch(e){ row.sxErr=String(e); }
+          try{ row.mask=splitMaskOf(it.id); }catch(e){ row.maskErr=String(e); }
+          out.push(row);
+        }
+        return JSON.parse(JSON.stringify(out));
+      }; }catch(e){}
     const splitHitAt=(cx,cy)=>{
+        /* splitScreenX 已自带局部定义，这里不需要 cux/ppu */
       for(const it of splitCfg()){
         let cur=null;
         try{ cur=+core.getParameterValueById(it.id); }catch(e){ cur=null; }
@@ -13601,6 +13676,10 @@ async function renderLive2D(s, sk){
        求使 x(v)=clientX 的 v —— 线性插值，与 `splitScreenX` 严格互逆。
        ⇒ 拖动时线始终贴着指针走，参数值与视觉位置一一对应。 */
     const splitMove=(st, cx, cy)=>{
+        /* ★ 2026-11-14 第九轮：同样补齐 `cux`/`cuy`/`ppu`（原为未定义外层标识符）。 */
+        let ppu=1, cux=1, cuy=1;
+        try{ const _im=mdl.internalModel; ppu=_im.pixelsPerUnit||1;
+             cux=_im.width/ppu; cuy=_im.height/ppu; }catch(e){}
       const it=st.it;
       const cal=splitCalib(it);
       if(!cal) return null;
@@ -14068,7 +14147,40 @@ async function renderLive2D(s, sk){
          `offset_x` 是「拖多少像素对应 1 个参数单位」，权威表实测 TouchDrag20 为 200。
          `revert=-1` 表示松手不回弹（保持当前值）；其它值才会回弹。 */
       if(dragDown){
-        const c=dragDown.cfg, dx=e.clientX-dragDown.startX;
+          const c=dragDown.cfg;
+          /* ★★ 2026-11-14 第九轮：**分屏线类参数改为「跟手」**
+             ## 问题（用户报：拖动松手后就被定死无法拖动）
+             ```
+             `touch_drag28` 的 offset_x = -50、range = [-30,30]
+             ⇒ 鼠标拖 150px 只改 ~3 个参数单位
+             ⇒ 屏幕上线只移动 ~54px，而鼠标在 150px 外
+             ⇒ 松手后原位置几何上已不再命中该区 ⇒ **再拓抓不回来**
+               （实测：起点 1117 拖到 967 松手，967 处 __l2LocalHitAll 返回空）
+             ```
+             ## 为什么不改命中路径（COSTUME_DRAG 那条）
+             重合检测（本轮实测）：`touchdrag28` 命中区 x=822..1047，
+             附近有 **`TouchIdle20` 224 个点重合** ⇒ 正是 2026-11-02 用户裁定取消的那个理由。
+             ## 本方案
+             只改**拖动映射**：屏幕位置 → 参数值（用 `splitMove` 的精确反解），
+             让线**贴着鼠标走** ⇒ 松手后线就在鼠标位置 ⇒ 下次直接能抓。
+             命中判定、状态开关、判定区全部**不动** ⇒ 不会抢 `TouchIdle20` 的点击。
+             条件：有 `parts_data.parts` 且 `range` 跨度 ≥ 20（宽行程 = 分屏线类）。
+             关闭：`window.__l2SplitFollow = 0`。 */
+          try{
+            if(c && c.param && c.parts_data && Array.isArray(c.range)
+               && (c.range[1]-c.range[0])>=20 && window.__l2SplitFollow===1){
+              const _it={id:c.param, lo:c.range[0], hi:c.range[1]};
+              const _v=splitMove({it:_it}, e.clientX, e.clientY);
+              if(_v!==null && isFinite(_v)){
+                window.__l2DragTarget=window.__l2DragTarget||Object.create(null);
+                window.__l2DragTarget[c.param]=_v;
+                window.__l2FollowN=(window.__l2FollowN||0)+1;
+                moved+=Math.abs(e.clientX-px)+Math.abs(e.clientY-py);
+                px=e.clientX; py=e.clientY; return;
+              }
+            }
+          }catch(e){}
+          const dx=e.clientX-dragDown.startX;
         /* ═══ 🔴 2026-11-05 port 真源 `fixParameterTargetValue`（`live2ddrag.lua:907-925`）═══
            ```lua
            fixParameterTargetValue(slot1, slot2, slot3, slot4):
