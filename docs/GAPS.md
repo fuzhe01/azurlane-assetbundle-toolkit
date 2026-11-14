@@ -207,6 +207,15 @@
 | **验证结果** | **264/264 全部通过**，偏差 max=0.001 mean=0.000，<0.01 占 100%（39.8 分钟）。其中 26 个 `_hx` 全部 `dev=0.0000`，走默认 `offsetScale=52`，证明公式在兜底分支同样成立 |
 | 判据位置 | `scripts/diag/verify_l1_conformance.py` 的 `load_models()` |
 
+### G-23 `_TriggerEvent` 三条机制的核定结论 — `两条不需实现，一条已词native`）`
+| 项 | 内容 |
+|---|---|
+| 真源位置 | `mainlive2dpainting.lua:236-290`（`_TriggerEvent`，56 行）|
+| **① `_ex` 后缀** | 条件四重：`ship.propose` + `character_voice[键]` + `VoiceReplayCodition` + **`checkActionExist(action.."_ex")`**<br>实测本项目：**264 个 model3 中含 `_ex` 动作组的 = 0**；`character_voice.json` 85 条键中含 `_ex` = 0<br>⇒ 第四条件恒假 ⇒ **该分支在本项目永不执行** ⇒ 不实现 |
+| **② `pretriggerEvent`** | 真源：`if not cvLoaded then pretriggerEvent = ev; return end`，加载完后补播。<br>实测本项目：页面用 **Web Audio**（`audioTags=0`），且 **`__l2play` 在语音未就绪时仍返回 `true` 并正常播放**<br>⇒ 动作播放与语音就绪**解耦** ⇒ 不存在丢事件路径 ⇒ **架构差异，不是缺陷** |
+| **③ `actionWaiting`** | 真源用它防重入（`if actionWaiting then return end`）。<br>本项目已有等价机制：`__l2play` 内部判组存在 + `_fallbackOnce` 的 `_fbFor` 去重<br>⇒ **语义已词达，无需另建** |
+| 处理 | ❍ 不实现。三条都不是「漏做」：① 数据不存在 ② 架构不需要 ③ 语义已覆盖 |
+
 ### G-09 全库批量回归 — `GAP`
 | 项 | 内容 |
 |---|---|

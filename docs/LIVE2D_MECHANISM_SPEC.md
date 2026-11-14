@@ -2786,6 +2786,112 @@ Y5  名单内拖拽锁 y      x +Δ90.0 · y Δ0.0                     ✅ ★
 Y6  阴性 名单外两轴都动  y +Δ90.0                              ✅ ★
 ```
 
+## 二十六、`_TriggerEvent` 三条机制的核定（2026-11-15）
+
+### 26.1 真源（`mainlive2dpainting.lua:236-290`，56 行）
+
+```lua
+_TriggerEvent(ev):
+    if not cvLoaded then
+        pretriggerEvent = ev          -- ① 语音未就绪 ⇒ 暂存，不播
+        return
+    end
+    if not ev then return end
+    if actionWaiting then return end   -- ③ 防重入
+
+    cfg = GetEventConfig(ev)
+    cvData = ShipWordHelper.GetCvDataForShip(ship, cfg.dialog)
+    action = cfg.action
+    dialogKey = gsub(cfg.dialog, "main_", "main")
+
+    -- ② 誓约 _ex 后缀（四重条件，见下）
+    if ship.propose
+       and pg.character_voice[dialogKey]
+       and shipGroup and shipGroup:VoiceReplayCodition(pg.character_voice[dialogKey])
+       and live2dChar:checkActionExist(action .. "_ex") then
+        action = action .. "_ex"
+    end
+
+    if not hasVoice then
+        actionWaiting = true
+        cb(live2dChar:TriggerAction(action))
+    else
+        actionWaiting = true
+        if no-cv-data then actionWaiting = false; cb(true) end
+        if not live2dChar:TriggerAction(action, nil, nil, cb) then
+            actionWaiting = false
+        end
+    end
+```
+
+### 26.2 三条机制的核定结论：**两条不需要实现，一条语义已表达**
+
+#### ① `pretriggerEvent`（语音未就绪暂存）—— 架构差异，不适用
+
+**真源为什么需要它**：`TriggerAction(action, nil, nil, cb)` 把**播动作**和**播语音**
+绑在同一个回调链里 —— 语音没就绪 ⇒ 整个 `_TriggerEvent` 提前 return ⇒ **动作也不播 ⇒ 事件丢失**。
+
+**本项目实测**：
+```
+① 页面用 Web Audio（`document.querySelectorAll('audio').length = 0`），
+   语音是异步 fetch + decode，与动作播放**不同一条链**
+② `__l2play('touch_idle1')` 在语音未就绪时**仍返回 true 并正常播放**：
+
+   播放前组: login
+   __l2play 返回: true   播放后组: touch_idle1
+```
+
+**⇒ 页面不存在「语音未就绪导致事件丢失」这条路径。** 不需要 `pretriggerEvent`。
+
+#### ② `_ex` 誓约后缀 —— 数据不存在，永不可达
+
+**四重条件**：
+```lua
+ship.propose
+and pg.character_voice[dialogKey]
+and shipGroup:VoiceReplayCodition(pg.character_voice[dialogKey])
+and live2dChar:checkActionExist(action .. "_ex")      -- ★ 关键
+```
+
+**实测本项目**：
+```
+264 个 model3.json 中含 `_ex` 动作组的模型：**0**
+character_voice.json 85 条键中含 `_ex` 的：**0**
+```
+
+**⇒ 第四条件 `checkActionExist(action.."_ex")` 恒假 ⇒ 该分支在本项目永不执行。**
+
+（页面里搜到的 13 处 `_ex` 全是 `_exact` / `__L2_EXPR` / `ship_skin_expression`
+这类偶然子串匹配，**没有一处是实现誓约后缀的**。）
+
+#### ③ `actionWaiting`（防重入）—— 语义已由既有机制表达
+
+真源用 `if actionWaiting then return end` 防止同一事件被重复触发。
+本项目已有等价物：
+```
+`__l2play` 内部判组存在 + `_fallbackOnce` 的 `_fbFor` 去重
+⇒ 同一动作不会重复入队
+```
+
+### 26.3 为什么这一轮「没有产出代码」
+
+**因为核实后发现三条都不需要写代码** —— 而上两轮各产出了真实修复。
+
+**这本身就是有价值的结果**：
+```
+如果为了「显得有产出」去硬写 pretriggerEvent：
+  ① 它在本项目永远不被触发（没有那条丢失路径）
+  ② 会多一条每帧判空的死代码
+  ③ 后来人会以为「这里有机制」而去维护它
+```
+
+**判据**：**「真源有这段代码」不等于「本项目要复刻这段代码」**。
+先问「它解决的那个问题在本项目存在吗」，再决定写不写。
+
+### 26.4 但这一轮确实补出了一个隐蔽错误
+
+见 §25.9：判据里的 JS `try` 未闭合 —— 那是**真实修掉的**（判据从 4/6 到 6/6）。
+
 ## 五、待读清单
 
 ```
