@@ -526,3 +526,95 @@ ignore_action 门  双阴性 PASS
 2. **`check_html_js_syntax.py` 在服务器挂掉时会报「读取失败」**，
    那与「语法错误」是两件事。本轮曾把「读取失败」误当通过，提交了带错的版本。
    ⇒ 服务器必须用 `serve_robust.py`；判读结果前先确认 HTTP 200。
+
+
+---
+
+## 十三、三项真源同构检查（2026-11-14 14:05）
+
+### ✅ 1. `_relFix` 与真源 `fixParameterTargetValue` 逐值等价
+
+**新增判据** `scripts/diag/verify_relfix_equiv.py` —— 本轮唯一做到 **100% 覆盖**的判据。
+
+真源（`live2ddrag.lua:907-925`）：
+```lua
+if v < 0 and dragDirect == 1 then v = 0
+elseif v > 0 and dragDirect == 2 then v = 0 end
+if rangeAbs then v = math.abs(v) end
+if v < range[1] then v = range[1]
+elseif range[2] < v then v = range[2] end
+```
+
+判据：**穷举 273,504 个用例**（v 407 值 × range 56 种真实取值 × drag_direct 4 × range_abs 3），
+直接调产品在用的 `window.__l2RelFix`，与 Python 侧真源转写逐值比对。
+
+```
+不一致 0
+阴性对照：故意漏掉 drag_direct 门的实现在 56,548/273,504 用例上给出不同结果
+⇒ 判据有区分力，_relFix 与真源逐值等价 ✅
+```
+
+### ✅ 2. `revert` 延迟 + 平滑回弹（修了 2 个真缺陷）
+
+**真源**
+```lua
+setParameterRevert():    parameterToStart = revert/1000    -- 延迟（秒）
+                         parameterSmoothTime = smoothRevert
+checkReset():            parameterToStart -= Time.deltaTime
+                         if parameterToStart <= 0 then setTargetValue(startValue) end
+```
+
+**判据** `scripts/diag/verify_revert_delay.py`：逐帧采样整条回弹轨迹（2548 个采样点），
+分三段判：① 延迟窗口内不动 ② 延迟后朝 start 走 ③ 最终到位。
+
+#### 挖出的缺陷 A：`l2dRevertStart` 用 `cfg.id` 而非 `cfg.param`
+```js
+const pid = String(cfg.id||cfg.param);   // ❌ cfg.id = 数字行 id（1990312）
+```
+`paramExec` 的 key 是**参数名**，写 `put('1990312', v)` 会落进一个不存在的参数槽。
+实测：`__l2RevertTween` 里有值 `5.701`，**core 却恒 7.388 不动** —— 回弹静默失效。
+⇒ 改为 `String(cfg.param||cfg.id||'')`。真源 `setTargetValue` 改的是 `parameterTargetValue`，
+那是**按参数**索引的字段，同样与行 id 无关。
+
+#### 挖出的缺陷 B：`__l2DragTarget` 松手不清（第七轮引入的回归）
+合并成单一写入源后，我在 `CheckStopDrag`（有 `l2d_ignore_drag===1` 前置条件）里插了清理，
+**插错了函数** ⇒ 一般拖动走不到那里 ⇒ `__l2DragTarget` 永远保留旧值 ⇒
+每帧重申 ⇒ **回弹完全不发生**（实测值恒 5.3614）。
+⇒ 移到 `onUp` 的**所有提前 return 之前**（那里已有同样要求的 6 个钩子）。
+
+#### 顺带修掉的回归 C：`start_value=0` 的可拖参数全部失效
+`_initOvHold` 只登记 `mode===1 && start_value!==0` 的行，
+而我把"消费拖动目标值"寄生在它的 forEach 里 ⇒ `touch_drag2`（`start_value=0`）的
+拖动值进了 `__l2DragTarget` 却**没人消费**（`execDump` 恒 null，core 恒 0）。
+⇒ 拖动目标值**独立遍历**，与 `_initOvHold` 是否登记无关。
+（这也更贴近真源：`parameterTargetValue` 是每个 `Live2dDrag` 对象各自的字段。）
+
+**最终验证**
+```
+revert=1ms smooth=500ms  起始 0.0  松手前 5.3622
+① 延迟窗口内不动 (0.5ms = 5.3622)   PASS
+② 延迟后朝 start 走 (41.0ms = 4.9515) PASS
+③ 最终到位 (751ms = 0.0)            PASS
+```
+
+### ✅ 3. `action_list` 逐格推进 —— **已实现，无需修改**
+
+数据：38 行含 `action_list`，其中**有效**（至少一条非空 action）**17 行 / 27 模型**，
+分 `type=3`（按住连播）与 `type=6`（`DRAG_CLICK_MANY`，带游标持久化）。
+
+页面实现已存在：`actionListIdx`（`:8378`）+ `type=3` 的 `:8645-8679` + `type=6` 的 `:8703-8713`。
+
+**实测**（`aerbien_3 / TouchDrag17`，`action_list=['touch_drag1','touch_drag2']`，按住不松手）：
+```
+按住 1s → 组=idle
+按住 2s → 组=touch_drag1   pill='touch_drag1（type=3 按住连播 第 1/2 格）'
+按住 6s → 组=touch_drag2   pill='touch_drag2（type=3 按住连播 第 2/2 格）'
+```
+⇒ 游标正确推进、循环、计时重置。
+
+**顺带纠正一个真源细节**：`actionListIndex` 的按下重置只在 `type ∈ {DRAG_DOWN_ACTION(3)}`
+时发生（`live2ddrag.lua:16-17` 的 `uv0` 集合 + `:248-250`）。
+所以「单击式」反复点击永远播第 1 格是**真源行为**，不是缺陷 —— 必须先分清这个再判。
+
+**顺带清理**：`index.html:10985` 的「本页无 actionListIndex（action_list 逐格推进未实现）」
+是**过期注释**（功能早已实现），已更正。

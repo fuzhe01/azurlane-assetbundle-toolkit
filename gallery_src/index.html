@@ -9148,18 +9148,7 @@ async function renderLive2D(s, sk){
       try{
         const cfg=(window.__skinCfgOf? window.__skinCfgOf(sk.key) : null) || null;
         if(!(cfg && cfg.l2d_ignore_drag===1)) return false;   /* 真源同款前置条件 */
-        if(typeof dragDown!=='undefined' && dragDown){
-          /* ★ 第七轮：松手时清掉该参数的「拖动目标值」，让 `_initOvHold` 回落到 start_value。
-             真源对应 `checkReset`（`live2ddrag.lua:927-955`）/ `revert_idle_index` 的复位。
-             ⚠️ 只清**这一个**参数，别的参数可能在同时被拖。 */
-          try{
-            const _dp=dragDown.cfg&&dragDown.cfg.param;
-            if(_dp && window.__l2DragTarget && window.__l2DragTarget[_dp]!==undefined){
-              delete window.__l2DragTarget[_dp];
-            }
-          }catch(e){}
-          dragDown=null; dragging=false;
-        }
+          if(typeof dragDown!=='undefined' && dragDown){ dragDown=null; dragging=false; }
         return true;
       }catch(e){ return false; }
     };
@@ -10088,7 +10077,12 @@ async function renderLive2D(s, sk){
     try{ window.__l2ClearLive2dSave=clearLive2dSave; }catch(e){}
     const l2dRevertStart=(cfg)=>{
       try{
-        const pid=String(cfg.id||cfg.param);
+          /* ⚠️ **必须用 `cfg.param`（参数名），不能用 `cfg.id`（数字行 id）**
+             —— `paramExec` 的 key 是参数名，写 `put('1990312', v)` 会写进一个不存在的
+             参数槽 ⇒ 回弹静默失效（实测：`__l2RevertTween` 有值 5.701，core 恒 7.388 不动）
+             真源 `setTargetValue(startValue)` 改的是 `parameterTargetValue`，
+             那是**按参数**索引的字段，同样与行 id 无关。 */
+          const pid=String(cfg.param||cfg.id||'');
         const rv=(typeof cfg.revert==='number')? cfg.revert
                  : ((cfg.revert!==undefined && cfg.revert!==null)? Number(cfg.revert) : -1);
         if(!(typeof rv==='number' && isFinite(rv) && rv>0)) return false;   /* 真源：revert>0 才回弹 */
@@ -10988,7 +10982,7 @@ async function renderLive2D(s, sk){
        ```
        **语义 = 「把这条 drag 复位到初始」**，五件事：
        ```
-       ① actionListIndex = 1          ↔ 本页无 actionListIndex（action_list 逐格推进未实现）⇒ 跳过并标注
+        ① actionListIndex = 1          ↔ 本页 `actionListIdx`（:8378），按下时归 0（真源 :249，仅 type=3）
        ② delayTargetTime = nil        ↔ 本页 `_delay` 有该键则删
        ③ setParameterValue(startValue) ↔ paramExec.put(pid, start_value, P_STATE)（当前值）
        ④ setTargetValue(startValue)    ↔ 同上（本页只有「目标值」一个概念，一次写即两件事）
@@ -11352,6 +11346,30 @@ async function renderLive2D(s, sk){
             });
             try{ window.__l2InitOvHoldTicks=(window.__l2InitOvHoldTicks||0)+1; }catch(e){}
           }
+          /* ★★ 第七轮补（本轮修回归）：**拖动目标值要独立遍历，不能寄生在 `_initOvHold` 里**
+             ## 漏洞
+             `_initOvHold` 只登记 `mode===1 && start_value!==0` 的行。
+             `touch_drag2`（`ankeleiqi_2`）的 `start_value=0` ⇒ **不登记** ⇒ 没人消费它的拖动值
+             ⇒ `__l2DragTarget` 里明明有 7.239，core 却恒 0（实测）。
+             上一轮只验了 `touch_drag28`（`start_value=-30`，恰好被登记）⇒ **假绿灯**。
+             ## 修法
+             拖动目标值单独遍历：只要 `__l2DragTarget` 里有该参数，就以 `P_REL` 写它，
+             与 `_initOvHold` 是否登记无关。
+             ## 与真源的一致性
+             真源 `parameterTargetValue` 是**每个 Live2dDrag 对象各自的字段**，
+             本来就和「有没有非零 start_value」无关 —— 这样反而更贴近真源。 */
+          try{
+            const _dt3=window.__l2DragTarget;
+            if(_dt3){
+              for(const _k3 in _dt3){
+                const _v3=_dt3[_k3];
+                if(typeof _v3==='number' && isFinite(_v3)){
+                  paramExec.put(_k3, _v3, P_REL);
+                }
+              }
+              window.__l2DragTargetTicks=(window.__l2DragTargetTicks||0)+1;
+            }
+          }catch(e){ try{ window.__l2DragTargetErr=String(e).slice(0,120); }catch(e2){} }
         }
       }catch(e){ try{ window.__l2InitOverrideErr=String(e).slice(0,140); }catch(e2){} }
       const cg0=mm.state&&mm.state.currentGroup;
@@ -14079,6 +14097,26 @@ async function renderLive2D(s, sk){
          downFired / dragDown / splitDown / slider / toggleState / !dragging / wasPan
          （L10884 给 relRelease 写过同样判据，我这次漏了） */
       try{ window.__l2ArmIdleAuto&&window.__l2ArmIdleAuto(); }catch(e){}
+       /* ★★ 2026-11-14 第七轮补：**松手时清掉该参数的拖动目标值**
+          让 `_initOvHold` / 独立遍历都停止重申，参数交回给 `l2dRevertStart`（revert>0 的行）
+          或直接停在当前值（revert<=0 的行）。
+          ## 为什么必须在所有提前 return 之前
+          `onUp` 有 6 条提前 return（downFired / dragDown / splitDown / slider /
+          toggleState / wasPan）。漏在任一条里 ⇒ `__l2DragTarget` 永远不清
+          ⇒ 每帧重申旧值 ⇒ **回弹完全不发生**（本轮实测：值恒 5.3614 不动）。
+          ## 真源对照
+          `checkReset:927-955` 在 `not _active` 时把 `parameterToStart` 递减到 0 后
+          `setTargetValue(startValue)` —— 前提正是「拖动已结束」。
+          ⚠️ 只清**这一个**参数，别的参数可能正在被拖。 */
+       try{
+         if(typeof dragDown!=='undefined' && dragDown){
+           const _dp4=dragDown.cfg&&dragDown.cfg.param;
+           if(_dp4 && window.__l2DragTarget && window.__l2DragTarget[_dp4]!==undefined){
+             delete window.__l2DragTarget[_dp4];
+             window.__l2DragTargetClearN=(window.__l2DragTargetClearN||0)+1;
+           }
+         }
+       }catch(e){}
       if(relDown){ const _rd=relDown; relDown=null; try{ relRelease(_rd.rows); }catch(err){} }
       /* `down:1` 已在按下时播过（2026-11-02）：抬手不要再触发同一条，
          否则按住→松手会连播两次（表现是动作被自己打断、看着像"闪一下"）。 */

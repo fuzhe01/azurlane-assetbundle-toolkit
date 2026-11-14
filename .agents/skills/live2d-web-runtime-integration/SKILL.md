@@ -1,7 +1,7 @@
 ---
 name: live2d-web-runtime-integration
 description: 在网页里集成 Live2D Cubism Web 运行时做模型渲染与动作播放（pixi 6.5.2 + live2dcubismcore 5.1.0 + pixi-live2d-display 0.4.0 组合），覆盖 model3.json 加载、动作触发（startMotion 传参陷阱）、按部位点击触发（HitAreas 命中判定）、模型尺寸与 fit 基准、交互层反模式、内存销毁与无头 CDP 验证判据，**以及"点模型说话 + 台词字幕"层（§9：语音被下一条动作 dispose、首播竞态、按皮肤序号取词、正文与音频同源、字幕要在全屏目标内、开关验收要反向证据、"这一格没声"要先分清是没接上还是上游没下发）**，**以及逐帧探针的仪器体检前置（§25：十三条仪器 bug，含「手动 `im.update` 步进不能代替自然播放」与「冻结后首帧 extract 仍会推进一次，必须先丢弃一帧」、出帧源解耦、采样点挂 `coreModel.update` 入口、保活必须周期重发、坐标只许用页面出口、`stringify` 丢 undefined 键、pins 对比须先让渡）**，**以及「模型少了一个部件」的定性流程（§27：不透明度绑定反查必须带阳性对照、几何镜像配对区分「有件但关着」与「真的缺件」、真实播放态不冻结审计回答观感、像素差分不能当缺件证据、canvas rect 只许问页面、`getParameterId` 不存在、`getParameterIndex` 越界返回 count）**。当需要让 .moc3/.model3 模型在浏览器里"真的动起来"、或反馈"模型不动/乱抖/点不出动作/显示不全/少一只鞋少一条腿/某个部位消失"、或要在国内网络下载 Live2D 运行时库时使用。触发词：Live2D 网页播放、Cubism 运行时、pixi-live2d-display、Live2DModel 动作、模型点不动、idle 不播、HitAreas 点击、播完动作就卡死、判定区全丢、参数残留复位、模型画面是碎片堆、部件乱叠在一起、贴图错绑、Textures 顺序、加载成功但画面错乱、话没说完就被掐、一点声音都没有、台词字幕、点立绘出声、全屏没字幕、有声没字幕、audio 播放器看不见、逐帧探针、出帧源、1Hz 节流、fps 假绿、探针仪器坏了、部位消失、少一只鞋、少一条腿、部件是不是丢了、参数反查、不透明度绑定、镜像配对、参数效果测量、冻眨眼、相对阈值、整模重建。不适用于 Live2D 模型文件的 AssetBundle 逆向还原（那是 unity-assetbundle-painting-restore）与纯截图导出（headless-chrome-cdp-batch-export）。
-version: 1.10.63
+version: 1.10.64
 ---
 
 # Live2D 网页运行时集成
@@ -3229,5 +3229,65 @@ __l2ModelRef is not a function、#l2wrap 为 null
 ```
 
 **判读纪律**：「读取失败」≠「语法通过」≠「页面可用」，三者必须分别确认。
+
+---
+
+### §28-补八 三条「判真源同构」的硬判据（纯函数 / 轨迹 / 数据规模）
+
+本轮把「某功能是否与真源一致」拆成三类可执行的判据，按**可靠性从高到低**：
+
+**① 纯函数 ⇒ 穷举逐值（最可靠，能做到 100% 覆盖）**
+`fixParameterTargetValue` 这类无副作用函数，直接穷举入参组合比对：
+```python
+# 真源转写成 python oracle
+def truth(v, rg, range_abs, dd):
+    if v < 0 and dd == 1: v = 0
+    elif v > 0 and dd == 2: v = 0
+    if range_abs: v = abs(v)
+    if v < rg[0]: v = rg[0]
+    elif rg[1] < v: v = rg[1]
+    return v
+# 页面侧调产品自己在用的出口（不是另写一遍），逐值比
+got = page.ev("cases.map(c => __l2RelFix(c[0], c[1]))")
+```
+实测 273,504 用例（v×range×drag_direct×range_abs）0 不一致。
+**必须配阴性对照**：故意漏一个分支的实现在 56,548 用例上应被抓到。
+
+**② 时序行为 ⇒ 逐帧采样整条轨迹（不要只读几个固定时刻）**
+`revert` 的「延迟 + 平滑」用 CDP 连续轮询（自然 5~10ms 间隔），记录 2500+ 采样点，
+再分三段判：延迟窗口内不动 / 延迟后朝目标走 / 最终到位。
+
+⚠️ **采样粒度坑**：`revert=1ms` 时"延迟后 1.5×revert = 1.5ms"这个点，
+CDP 往返本身就是 5~10ms ⇒ **抓不到**，会误报 FAIL。
+判据要用 `max(3×revert, revert+40ms)` 这种留出采样余量的时刻。
+
+**③ 功能存在性 ⇒ 先查数据规模，再判要不要做**
+```python
+# 先数「有效」行（不是"有字段"，是"有实际内容"）
+acts = [x for x in r['action_list'] if x.get('action')]
+```
+38 行有 `action_list`，但只有 **17 行**真的有动作 —— 直接按 38 判会高估影响面。
+
+### 三个反模式（本轮都栽过）
+
+```
+1. 用行 id 当参数名：
+   String(cfg.id||cfg.param)   ❌  cfg.id = 1990312（数字行 id）
+   ⇒ paramExec.put('1990312', v) 落进不存在的槽 ⇒ 静默失效
+   实测：__l2RevertTween 有值 5.701，core 恒 7.388 不动
+
+2. 把清理逻辑插进带前置条件的函数：
+   插进 CheckStopDrag（有 l2d_ignore_drag===1 前置）⇒ 一般拖动走不到 ⇒ 旧值永存
+
+3. 让新机制"寄生"在旧机制的条件里：
+   "消费拖动目标值"写进 _initOvHold.forEach（只登记 start_value!==0 的行）
+   ⇒ start_value=0 的可拖参数全部失效
+   ✅ 正解：独立遍历，与旧机制是否登记无关
+```
+
+### 判「是不是真缺陷」之前先查清真源触发条件
+
+`action_list` 的游标重置只在 `type ∈ {DRAG_DOWN_ACTION(3)}` 时发生（`live2ddrag.lua:16-17`+`:248-250`）。
+⇒ 单击式反复点击永远播第 1 格是**真源行为**。没查这个就动手会改出错误。
 
 ---
