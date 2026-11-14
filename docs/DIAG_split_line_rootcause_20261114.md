@@ -693,3 +693,77 @@ const SUB_LEAD_MS=900;      // 真源 `slot3*3`，slot3=0.3
 本页用 `setTimeout`，后台标签会被节流。`revert` 那条链早已改用 `performance.now()`
 判到期（见 §五），字幕这里**没做**——若将来发现"切后台回来字幕立刻消失"，
 原因是这个，改法是把 `setTimeout` 换成每帧检查 `_subUntil`。
+
+
+---
+
+## 十五、🔴 第⑧轮：松手无条件清目标值 —— `revert<=0` 的行被错误复位（2026-11-14 17:30）
+
+### 用户报的症状
+> 「通过拖动画面可以把右侧画面移动过来，但是松开拖动后右侧画面又被隐藏，这与游戏中内容不符」
+
+### 真因（不是 l2d_shift，是松手清理）
+第七轮合并成单一写入源时，在 `onUp` 写了：
+```js
+if(_dp4 && window.__l2DragTarget && window.__l2DragTarget[_dp4]!==undefined){
+    delete window.__l2DragTarget[_dp4];      // ← 无条件清
+}
+```
+清掉后 `_initOvHold` 回落到 `start_value` ⇒ **无条件复位**。
+
+实测（修前）：
+```
+feiteliekaer_4 / TouchDrag28（revert:-1）
+  起始 -30 → 拖中 -26.6 → 松手 → **-30**（右侧分屏画面被重新遮住）
+```
+
+### 真源（`live2ddrag.lua:256-280 stopDrag`，逐字）
+```lua
+stopDrag():
+    slot0._active = false
+    slot0:setParameterRevert()                 -- :283 只有 revert>0 才设 parameterToStart
+    if slot0.offsetDragX then
+        slot0.offsetDragTargetX =
+            slot0:fixParameterTargetValue(slot0.offsetDragX, ...)   -- ★ 目标值**固化**为松手位置
+    end
+    if slot0.offsetDragY then ... end
+```
+⇒ **`revert <= 0` ⇒ 目标值固化为松手位置 ⇒ 永不回弹。**
+
+### 修法
+```js
+const _rv4 = (dragDown.cfg && typeof dragDown.cfg.revert==='number')
+             ? dragDown.cfg.revert : -1;
+if(_rv4 > 0){
+    delete window.__l2DragTarget[_dp4];        // 回弹型：清掉 → l2dRevertStart 延迟+平滑
+    window.__l2DragTargetClearN++;
+}else{
+    window.__l2DragTargetKeepN++;              // 不回弹型：**保留** → 停在松手位置
+}
+```
+
+### 验证（两类都覆盖）
+```
+不回弹型 feiteliekaer_4/touch_drag28（revert:-1）
+  起始 -30 → 拖中 -26.6 → 松手 +0.3s/-1.0s/-2.5s 全部 -26.6      ✅ 保持
+回弹型   ankelelqi_2/touch_drag2（revert:1）
+  ① 延迟窗口内不动 PASS  ② 延迟后朝 start 走 PASS  ③ 最终到位 PASS  ✅ 未破坏
+```
+
+### 为什么会出现（根因归类）
+```
+① 直接：清理没按 revert 分流
+② 方法：注释引用了 checkReset / revert_idle_index 作为"松手应复位"的依据，
+        但没核查它们的前提（前者要 parameterToStart，后者要 idleIndex 变化），
+        且**根本没读**真正管松手的 stopDrag（在 setParameterRevert 就停下了）
+③ 验证：判据只覆盖「拖动期间」，「松手后」用一句「符合配置」解释掉了
+④ 结构：**把「清空覆盖值」和「恢复初始值」当成同一件事**
+        —— 在单一写入源模型里它们是两件事：清空=停止覆盖，恢复初始值=_initOvHold 用 start_value 接着写
+```
+
+**这是同一类错误的第三次**：`ignore_action` 分类、`_initOvHold` 判据、本次松手复位。
+共同点：**用「看起来合理的语义」代替「真源逐字核对」，且验证恰好只覆盖了想到的那部分。**
+
+### 连带影响：`l2d_shift` 的可达性变了
+之前判断「启用 shift 后分屏线完全出画 ⇒ 不可用」，是在**松手会回弹**的前提下。
+现在松手能停在任意位置 ⇒ 用户拖一次即可把分屏线移到视口内 ⇒ 出画问题有了可操作的解法。

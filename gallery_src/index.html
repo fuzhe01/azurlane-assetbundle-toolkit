@@ -14379,12 +14379,48 @@ async function renderLive2D(s, sk){
           `checkReset:927-955` 在 `not _active` 时把 `parameterToStart` 递减到 0 后
           `setTargetValue(startValue)` —— 前提正是「拖动已结束」。
           ⚠️ 只清**这一个**参数，别的参数可能正在被拖。 */
+       /* ★★★ 2026-11-14 第八轮：**松手按 `revert` 分流**（这是用户报的「松开后又被遮住」的真因）
+          ## 真源 `live2ddrag.lua:256-280 stopDrag`（逐字）
+          ```lua
+          stopDrag():
+              slot0._active = false
+              slot0:setParameterRevert()                 -- 只有 revert>0 才排回弹
+              if slot0.offsetDragX then
+                  slot0.offsetDragTargetX =
+                      slot0:fixParameterTargetValue(slot0.offsetDragX, ...)   -- ★ 目标值**固化**为松手位置
+              end
+              if slot0.offsetDragY then ... end
+          ```
+          `setParameterRevert():282-287`：
+          ```lua
+          if slot0.revert > 0 then
+              slot0.parameterToStart = slot0.revert / 1000
+              slot0.parameterSmoothTime = slot0.smoothRevert
+          end
+          ```
+          ⇒ **`revert <= 0` ⇒ 目标值固化为松手位置⇒ 永不回弹**。
+          ## 我们的错
+          松手**一律**清 `__l2DragTarget` ⇒ `_initOvHold` 回落到 `start_value`
+          ⇒ **无条件复位**。`feiteliekaer_4/TouchDrag28`（`revert:-1`）实测：
+             左拖 200px → -27.10，松手 → **-30**（右侧分屏画面又被遮住）
+          ## 修法
+          按 revert 分流：`revert<=0` 保留目标值；`revert>0` 才清（交给 `l2dRevertStart`）。
+          ⚠️ 只处理**这一个**参数，别的参数可能正在被拖。 */
        try{
          if(typeof dragDown!=='undefined' && dragDown){
            const _dp4=dragDown.cfg&&dragDown.cfg.param;
+           const _rv4=(dragDown.cfg&&typeof dragDown.cfg.revert==='number')
+                      ? dragDown.cfg.revert : -1;
            if(_dp4 && window.__l2DragTarget && window.__l2DragTarget[_dp4]!==undefined){
-             delete window.__l2DragTarget[_dp4];
-             window.__l2DragTargetClearN=(window.__l2DragTargetClearN||0)+1;
+             if(_rv4>0){
+               /* 回弹型：清掉 ⇒ 回落 start_value ⇒ 由 `l2dRevertStart` 走延迟+平滑 */
+               delete window.__l2DragTarget[_dp4];
+               window.__l2DragTargetClearN=(window.__l2DragTargetClearN||0)+1;
+             }else{
+               /* 不回弹型：**保留** ⇒ `_initOvHold` 继续用这个值 ⇒ 停在松手位置
+                  （对应真源 `offsetDragTargetX = fix(offsetDragX)`） */
+               window.__l2DragTargetKeepN=(window.__l2DragTargetKeepN||0)+1;
+             }
            }
          }
        }catch(e){}
