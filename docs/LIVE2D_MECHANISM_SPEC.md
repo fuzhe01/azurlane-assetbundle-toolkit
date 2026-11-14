@@ -1989,6 +1989,124 @@ E3  阴性（无 type=12 的模型）   __l2ExtendN=0                        ✅
 | 15 | XIAQI | — | ✅ |
 | 16 | XIAQI_RESULT | 2 | ⚠️ 仅 2 行，未实现（见 GAPS G-20）|
 
+## 二十、L5 `listener_data` 核实完成 4/4（2026-11-15）
+
+### 20.1 真源（`live2ddrag.lua:121-203`）
+
+```lua
+onListenerEvent(ch, ev):
+    if listenerType == ch then                        -- 通道匹配
+        if getChangeCheckName(ch, ev) then
+            for ent in listenerChange:                -- ent = [mode, [names], value]
+                if table.contains(ent[2], 匹配名) then
+                    if ent[1] == uv0 then v = 本行.parameterTargetValue + ent[3]  -- 相对
+                    elseif ent[1] == uv1 then v = ent[3] end                    -- 绝对
+                    v = fixParameterTargetValue(v, 本行.range, ...)
+                    **slot0:setTargetValue(v)**        -- ★ 写**本行自己的参数**
+                end
+            end
+        end
+    end
+
+-- live2ddrag.lua:215-233
+getChangeCheckName(ch, ev):
+    ch==1 ON_ACTION_PLAY        ⇒ ev.action           动作名
+    ch==2 ON_ACTION_DRAG_CLICK  ⇒ ev.draw_able_name   区名
+    ch==3 ON_ACTION_CHANGE_IDLE ⇒ ev.idle             idle 号
+    其他（4/5/6/7）             ⇒ nil
+```
+
+### 20.2 ★★ 最容易搞反的一点（本轮踩了整整一轮）
+
+```
+change[i] = [mode, [names], value]
+                ↑       ↑       ↑
+            写入模式  触发条件  写入值
+
+「names」是**匹配名**（什么时候触发），**不是写入目标**。
+写入目标永远是**本行自己的 `param`**（真源 `slot0:setTargetValue`）。
+```
+
+**实例**：`yuekechengii_3 / TouchDrag6`
+```json
+{"type":1, "change":[[1, ["touch_drag1"], 0.35], [2, ["touch_idle24"], 0]]}
+```
+读法：
+```
+当通道1（动作播放）的事件名 ∈ {"touch_drag1"} 时
+  ⇒ 把**本行 param = zppaxz3** 设为 0.35（mode=1 相对）
+```
+
+**我一开始一直测 `touch_drag1`，那是触发条件不是写入目标** ⇒ 结论一度是「listener 坏了」。
+实测正确对象 `zppaxz3` 后：`0.3499999940395355`，**精确命中且稳定保持 1.25 秒**。
+
+### 20.3 数据（129 行）
+
+```
+type:  1 (ON_ACTION_PLAY)     42 行
+       2 (ON_ACTION_DRAG_CLICK) 11 行
+       3 (ON_ACTION_CHANGE_IDLE) 7 行
+       （其余为 type=7 等其他组合）
+
+change[i] 的 mode：  1 = 相对（parameterTargetValue + value）
+                    2 = 绝对（= value）
+```
+
+### 20.4 判据（`scripts/diag/verify_l5_listener.py`）—— 4/4
+
+样本 `bunao_3 / TouchDrag26`（`listener.type=2`，`param=L2D_D`，`change=[2,["TouchIdle37"],-10]`）：
+
+```
+K1  通道匹配 + 名命中   ret=true  L2D_D=**-10**（精确等于 change 值）  ✅
+K2  阴性 通道不匹配     未写该参数                                     ✅
+K3  阴性 名不命中       ret=false                                      ✅
+K4  值精确              -10 vs -10.0                                   ✅
+```
+
+### 20.5 ★ 判据侧又踩三个坑（第七、八、九个）
+
+```
+⑦ 样本 value=0.0
+   aersasi_3 的 change 值是 0 ⇒ 写 0 与「没写」完全无法区分
+   （探针读到 None 也分不清是没记录还是写了 0）
+   ⇒ 选取条件加：|value| > 0.05 且与 start_value 相差 > 0.05
+
+⑧ 用 `__l2CommitLast` 观测写入值
+   它是页面自己的采样集，从外部设 `__l2CommitWatch` 后并不保证下一帧就被读
+   实测反复为 None（与产品无关，是读数时机问题）
+   ⇒ 改为**劫持 `paramExec.put` 记录实参** —— 看到的就是产品真正传的东西
+
+⑨ 把「匹配名」当成「写入目标」
+   这是本节 20.2 的核心误解，整整一轮都在测错对象
+```
+
+**⑦⑧⑨ 的共同点**：**判据没有测到它声称在测的东西**。
+- ⑦ 测的值不可区分
+- ⑧ 测的通道读不到
+- ⑨ 测的对象根本不对
+
+### 20.6 统一回归扩到 8 层
+
+```
+✅ L2 参数写入   PASS  21.8s
+✅ L3 拖动吸附   PASS  15.8s
+✅ L4 点击判定   PASS  12.2s
+✅ L4 type12    PASS  21.6s
+✅ L5 联动       PASS  90.9s
+✅ L5 listener  PASS  11.3s   ← 本次新增
+✅ 附加 保持性   PASS  44.9s
+✅ 附加 分屏线   PASS  19.6s
+```
+
+### 20.7 L5 的完整覆盖
+
+| 数据 | 行数 | 判据 | 结果 |
+|---|---|---|---|
+| `relation.xy`（101/102）| 36 行 | R1 | ✅ |
+| `relation.map`（103）| 24 行 | R2 | ✅ |
+| `relation.delayed`（104）| 9 行（36 条）| R3 | ✅ |
+| **`listener_data`** | **129 行** | **K1-K4** | ✅ **本次核实** |
+
 ## 五、待读清单
 
 ```

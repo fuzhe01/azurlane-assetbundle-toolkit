@@ -13,6 +13,7 @@ L3 拖动吸附   verify_l3_snap.py           未过中点回原档 / 过中点�
 L4 点击判定   verify_l4_click.py          30px/0.5s/单次位移（6 条）
 L4 type=12    verify_l4_extend.py         EXTEND_ACTION_RULE 黑名单并入门控（4 条）
 L5 联动       verify_l5_relation.py       101/102/103/104 四类
+L5 listener    verify_l5_listener.py       listener_data 四通道（4 条）
 L6 遮罩       —— blocked（无游戏基准，不跑）
 附加          verify_param_handoff.py     保持性 H1/H2/H3
               verify_split_follow.py      分屏线可反复拖
@@ -61,6 +62,7 @@ LAYERS = [
     ('L4 点击判定',  'verify_l4_click.py',       {'SHIP': 'feiteliekaer_4'}, True),
     ('L4 type12',    'verify_l4_extend.py',     {},                       True),
     ('L5 联动',      'verify_l5_relation.py',    {},                       True),
+    ('L5 listener',  'verify_l5_listener.py',  {},                       True),
     ('附加 保持性',  'verify_param_handoff.py',  {},                       True),
     ('附加 分屏线',  'verify_split_follow.py',   {},                       True),
 ]
