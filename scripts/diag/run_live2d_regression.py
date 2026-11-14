@@ -54,6 +54,7 @@ BASE = os.environ.get('GALLERY_BASE', 'http://127.0.0.1:8778/gallery_v2')
 # (层名, 脚本, 附加环境变量, 是否属于 --quick 跳过)
 LAYERS = [
     ('L1 构图',      'verify_l1_conformance.py', {},                       False),
+    ('L1 LimitYPos','verify_l1_limitypos.py', {},                       True),
     ('L2 参数写入',  'verify_l2_params.py',      {},                       True),
     ('L3 拖动吸附',  'verify_l3_snap.py',        {'SHIP': 'feiteliekaer_4',
                                                   'DRAW': 'TouchDrag28',

@@ -2493,6 +2493,123 @@ mdl.scale = offsetScale / ppu × _sp
 
 **结论**：238/238 与 264/264 都是零失败，但只有后者对得上「264 模型」这个口径。
 
+## 二十四、L1 补第 4 项：`IsLimitYPos` 半身偏移 4/4（2026-11-15）
+
+### 24.1 为什么这一项此前完全没做
+
+**因为目标里两个文件的路径是错的**（§23.8 已纠正）：
+```
+错：view/ship/mainlive2dpainting.lua            ← 不存在
+实：view/newmain/view/painting/mainlive2dpainting.lua   9.80 KB / 453 行 / **30 个函数**
+   view/newmain/view/mainpaintingview.lua              11.10 KB / 419 行 / 28 个函数
+```
+`IsLimitYPos` 就在这两个文件里 —— 按错路径读不到，所以从没进过视野。
+
+### 24.2 真源逐字
+
+```lua
+-- mainlive2dpainting.lua:22-28
+GetHalfBodyOffsetY():
+    if not IslimitYPos() then return 0 end          -- 非名单 ⇒ 0，完全无影响
+    return MainPaintingShift.GetHalfBodyOffsetY(container.parent, live2dContainer)
+
+-- mainpaintingshift.lua:31-33
+GetHalfBodyOffsetY(slot0, slot1):
+    return slot0.rect.height * -0.5 + 325 * slot1.localScale.y
+
+-- mainlive2dpainting.lua:161-170  UpdateContainerPosition
+    pos = _shift:GetL2dShift()
+    if IslimitYPos() then pos.y = GetHalfBodyOffsetY() end      -- ★ 覆盖 y
+
+-- mainpaintingshift.lua:27-29  IsLimitYPos
+    slot0 == "biaoqiang" or "z23" or "lafei" or "lingbo" or "mingshi" or "xuefeng"
+```
+
+**语义**：这 6 个名字的形象是「半身」裁切，**不能用常规 `l2dShift.y` 定位**，
+必须换成 `rect.height * -0.5 + 325 * localScale.y`。非名单模型 `return 0`，零影响。
+
+### 24.3 影响面（实测）
+
+```
+画廊里命中 10 个 skin（5 个 base）：
+  lingbo_10 · lafei_4 · biaoqiang_3 · xuefeng_3 · z23_hx 等
+（`mingshi` 不在画廊中）
+
+页面此前对 IsLimitYPos / biaoqiang / xuefeng 的出现次数 = **0**
+⇒ 这 10 个 skin 的 Y 位置与游戏不一致
+```
+
+### 24.4 实现
+
+```js
+const LIMIT_YPOS=new Set(['biaoqiang','z23','lafei','lingbo','mingshi','xuefeng']);
+const isLimitYPosModel=()=>{
+  const k=String((sk&&sk.key)||'').toLowerCase();
+  if(!k) return false;
+  return LIMIT_YPOS.has(k.split('_')[0]);           // xuefeng_3 ⇒ xuefeng
+};
+
+// apply() 内，mdl.y 的常规赋值之后：
+if(window.__l2LimitYPos!==0 && isLimitYPosModel()){
+  mdl.y = sr.oy + sr.h*0.5 + (-sr.h*0.5 + 325*k*_sp);   // 真源公式
+}
+```
+
+**口径**：`rect.height → sr.h`、`localScale.y → k`、`325 × _sp` 换算到当前视口。
+
+### 24.5 ★ 插入位置踩的坑（值得记）
+
+**第一次插入失败了，`applied` 恒为 0，但没有任何报错**：
+
+```js
+// 我插在了这里：
+mdl.y = sr.oy + sr.h/2 - fy*k + oy - shDy*_sp; };    ← 这行末尾的 }; 就是 apply 的结束
+/* 我插入的代码在这里 —— 已经在函数体外 */
+```
+
+**函数体外的 `sr` / `k` / `_sp` 全部不可用 ⇒ ReferenceError ⇒ 被外层 `catch(e){}` 静默吞掉。**
+
+诊断过程（三步，都靠**读出口**而不是读代码）：
+```
+① 加 __l2LYP 诊断出口 ⇒ 看到 {key:'xuefeng_3', base:'xuefeng', hit:true}
+   ⇒ 证明 isLimitYPosModel() 被调用且命中
+② 但 __l2LimitYApplied 仍为 0 ⇒ 说明 try 块内抛了异常
+③ 把 catch 从 catch(e){} 改成 catch(e){ window.__l2LimitYErr=... }
+   ⇒ 立刻可见根因（若当时就写 err 出口就不用绕三步）
+```
+
+**教训（第十一次同类）**：
+```
+往既有函数里插代码，必须确认插入点在**函数体闭合括号之内**。
+`...; };` 这种「一行结尾 + 闭合」的写法最容易误判。
+更稳的做法：插入后立刻加一个只写的诊断出口，跑一次看它有没有被设置。
+```
+
+### 24.6 判据（`scripts/diag/verify_l1_limitypos.py`）—— 4/4
+
+```
+Y1  名单内 lingbo_10    applied=2                          ✅
+Y4  hit 诊断            base=lingbo hit=True               ✅
+Y3  阴性 关 __l2LimitYPos 后  applied=0                     ✅
+Y2  阴性 名单外 kubo_2        applied=0                     ✅
+```
+
+**Y2/Y3 是区分力所在**：只有「该生效的生效、不该生效的不生效」才能证明这条分支真的按名单走。
+
+### 24.7 统一回归扩到 9 层
+
+```
+✅ L1 LimitYPos  PASS  17.5s   ← 本次新增
+✅ L2 参数写入    PASS  21.9s
+✅ L3 拖动吸附    PASS  15.8s
+✅ L4 点击判定    PASS  11.3s
+✅ L4 type12     PASS  20.4s
+✅ L5 联动        PASS  300.5s
+✅ L5 listener   PASS  10.6s
+✅ 附加 保持性    PASS  43.3s
+✅ 附加 分屏线    PASS  18.3s
+```
+
 ## 五、待读清单
 
 ```
