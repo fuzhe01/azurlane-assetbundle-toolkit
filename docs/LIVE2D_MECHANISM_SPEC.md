@@ -1560,6 +1560,95 @@ A3  三字段可观测                                                    ✅
 **两次都是「测的动作干扰了被测对象」** —— 这正是本轮反复出现的模式。
 判据必须让被测对象处在**可区分**的状态下。
 
+## 十六、L5 联动层核实完成 3/3（2026-11-15）
+
+### 16.1 真源结构（`ship_l2d.lua` 原文）
+
+```lua
+relation_parameter = {
+    list = {
+        { type = 101, name = "touch_drag7" },   -- relation_type_drag_x
+        { type = 102, name = "touch_drag8" },   -- relation_type_drag_y
+    }
+}
+```
+
+**全库 type 分布（按 list 条目计）**
+
+| type | 含义 | 条数 |
+|---|---|---|
+| 101 | `relation_type_drag_x` | 35 |
+| 102 | `relation_type_drag_y` | 35 |
+| 103 | `relation_type_action_index` | 23 |
+| 104 | `relation_type_idle` | 36 |
+| | **合计** | **129** |
+
+**页面数据形态（已转换，等价）**
+```
+relation.xy      36 行（含 101+102）   → {x:"touchdrag4", y:"touchdrag5"}
+relation.map     24 行（103）          → {range, values, drag_direct, mode}
+relation.delayed  9 行（104）          → [{idle, target, name, time, mode}, ...]
+```
+**数量对得上**（delayed 每条含多条，36 条分布在 9 行）。
+
+### 16.2 页面实现核对（全部与真源一致）
+
+```
+101/102  index.html:12570-12608  每帧推进，收敛门 **0.01**，P_REL，恒 enable
+103      fireClickMany → _smoothTw(P_SMOOTH)，档位轮转
+104      _delayedGroups(P_STATE)，三条件（idle号 + relationActive + 过 time 秒）
+驱动源   relStart/relMove/relRelease（独立于 dragDown，因为 relation 行 param 常为空）
+门控     relStart 前先过 `ignore_action && isPlayingNonIdle` —— 与真源 startDrag:236 一致
+```
+
+### 16.3 判据（`scripts/diag/verify_l5_relation.py`）—— 3/3
+
+```
+R1  101/102  fengyun_4/TouchDrag3 → touch_drag3
+    拖动前 0.0 → 拖中 **29.5707**（range [0,30] 内精确随动）      ✅
+R2  103      ankeleiqi_4/TouchDrag9  values=[0,3,6,10]
+    连点 5 次 → [0.0, 3.0, 6.0, 10.0, 0.0]（精确命中档位）        ✅
+R3  104      feiteliedadi_3/TouchDrag1  idle=4，4 条 target
+    touch_drag15 1.0→0.0 · 16 0.0→1.0 · 17 0.0→1.0 · 18 0.0→0.0  ✅ 全部精确
+```
+
+### 16.4 ★ 判据侧踩了 5 个坑（全部是探针用法错，**产品实现正确**）
+
+```
+① `__l2Areas` 不存在 ⇒ 读到 undefined ⇒ 误判「hitAreas 构建失败」
+② `__l2DpRows` 恒 0 ⇒ 误判「dpIndexOf 从未执行」
+   实际：dpIndexOf 是**懒执行**，只有真走进 hitAt 才设置它；
+        探针没走到那里 ≠ 产品没建索引
+   验证：用真实 V 坐标喂 `__L2_HIT` ⇒ hit="TouchDrag3"、dpRows=6、nParts=7 全正常
+③ `__L2_HIT(x,y)` 吃的是 **V 空间坐标**（模型坐标，量级 ±40），**不是屏幕坐标**
+   传屏幕坐标 (806,559) ⇒ 越界 ⇒ 立即 return null ⇒ 根本不进 dpIndexOf
+   正确用法：`__L2_HITINFO()` 拿 `canvas.cx/cy`
+④ 样本 `range=[0,30]` 却向左拖 ⇒ offX=-25 ⇒ `_relFix` **正确**夹到 rg[0]=0
+   ⇒ 目标恒 0 ⇒ 假失败（真源 :918-922 也是这么夹的）
+⑤ 页面刚打开在播 `login`（非 idle），而 relation 行多为 `ignore_action=1`
+   ⇒ 真源 `startDrag:236` 正在播动作时不启动拖动 ⇒ 恒「拖不动」
+   ⇒ 必须先 `__l2play('idle')`
+```
+
+**第 ②③⑤ 条是本轮最贵的三个坑**：它们都让「产品正确」表现成「完全坏掉」。
+共同点是**被测对象没处在可被观测的状态**：
+```
+② 懒执行的出口 → 观测不到
+③ 坐标空间错   → 输入无效，函数提前返回
+⑤ 动作门控     → 正确的业务拒绝被当成故障
+```
+
+### 16.5 五层进度
+
+```
+L1 构图       238/238 全量    ✅
+L2 参数写入     5/0  （核实：已一致）✅
+L3 拖动吸附     3/0           ✅
+L4 点击判定     6/0           ✅
+L5 联动         3/0           ✅
+L6 遮罩/分屏    blocked（等游戏基准）
+```
+
 ## 五、待读清单
 
 ```
