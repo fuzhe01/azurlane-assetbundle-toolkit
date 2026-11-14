@@ -1379,6 +1379,98 @@ touch_drag28: parts=[-30, 0, 30] ⇒ 中点 -15（本次 GROUP 下实测中点 0
 
 **用户拖 150px 自然看起来"完全没动"** —— 不是坏了，是没拖够，且真源就是这么设计的。
 
+## 十四、L4 点击判定实施完成 6/6（2026-11-15）
+
+### 14.1 真源（`live2ddrag.lua:1412-1426`，`checkClickAction` 的 `firstStop` 分支）
+
+```lua
+elseif slot0.firstStop then
+    slot1 = math.abs(up.x - down.x) < 30 and math.abs(up.y - down.y) < 30
+    slot2 = upTime - downTime < 0.5
+    if not actionTrigger.down and slot1 and slot2 then
+        ... clickTriggerTime = now + 0.1 ...
+    else
+        setAbleWithFlag(false)
+    end
+```
+
+**★ `slot1` 是「X 和 Y 各自 < 30」，不是欧氏距离。**
+
+### 14.2 本页旧实现的两个偏差
+
+```
+① 阈值 6px（真源 30px）⇒ 严格 5 倍
+   拖 10~29px：真源算点击、本页算拖动 ⇒ 点击不触发
+
+② 用 `moved`（Σ|dx|+|dy| 累计路径）而不是 |up − down|（单次位移）
+   绕圈 10 次 ×5px ⇒ moved 累成 50 ⇒ 误判成拖动
+```
+
+**旧注释里有一个担心**：
+> 「分屏线是窄带型互动区，30px 会显著提高它被误判为点击的概率」
+
+**本轮核对：这个担心不成立。**
+```
+分屏线 touch_drag28 的 actionTrigger.type = None
+⇒ clickArmed(name) 里 actionFor 返回 null ⇒ return {fire:true, deferMs:0}
+⇒ 后续入口全部走「无 action」分支 ⇒ 不会触发任何动作
+⇒ 改 6→30 对分屏线无任何副作用
+```
+（`gallery_src/index.html` `clickArmed` 的 `if(!am) return {fire:true,deferMs:0}`）
+
+### 14.3 实现
+
+```js
+// onDown：记下按下坐标（真源 mouseInputDown）
+clickDownX=e.clientX; clickDownY=e.clientY;
+
+// onUp：改为真源口径
+const _cdx=Math.abs(e.clientX-clickDownX), _cdy=Math.abs(e.clientY-clickDownY);
+const isClick = _cdx < 30 && _cdy < 30 && heldMs < 500;
+```
+
+`moved` 仍保留给「是否曾拖动」判断（`vm.touch()` 等用途），**不再用于点击**。
+
+**出口**：`window.__l2ClickRule = {dx, dy, moved, heldMs, isClick}`
+
+### 14.4 判据（`scripts/diag/verify_l4_click.py`）—— 6/6 全通过
+
+| 用例 | dx | dy | moved | held | isClick | 真源期望 |
+|---|---|---|---|---|---|---|
+| C1 位移 0 | 0 | 0 | 0 | 65ms | **true** | true ✅ |
+| C2 位移 29 | 29 | 0 | 0 | 61ms | **true** | true（<30）✅ |
+| C3 位移 31 | 31 | 0 | 0 | 52ms | **false** | false（≥30）✅ |
+| C4 dx20+dy20 | 20 | 20 | 0 | 51ms | **true** | true ★ |
+| C5 按住 0.6s | 0 | 0 | 0 | 602ms | **false** | false ✅ |
+| C6 绕圈 | 0 | 0 | **106** | 354ms | **true** | true ★ |
+
+**三条有区分力的判据**：
+```
+C3  改回 6px ⇒ C2 会红（29px 被判 False）
+C4  若用欧氏距离 ⇒ 会红（√(20²+20²)=28.3 侥幸通过，但 dx=25,dy=25 就会红）
+C6  若用 moved ⇒ **必红**（moved=106 远超 6）
+```
+**C6 是决定性的一条**：实测 `moved=106` 但 `dx=dy=0`，判为点击 —— 证明走的是单次位移。
+
+### 14.5 L1 全量验证完成（238/238）
+
+```
+批次1   40/40
+批次2   90/90
+批次3  108/108
+──────────────────
+合计   238/238   零失败 · 零异常 · 偏差 max=0.001
+```
+
+**这是本轮第一次「全量」而非抽样。**
+
+### 14.6 回归
+
+```
+L3 吸附   3 / 0
+保持性     3 / 0
+```
+
 ## 五、待读清单
 
 ```

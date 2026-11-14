@@ -13408,6 +13408,11 @@ async function renderLive2D(s, sk){
     /* B 阶段（2026-11-04）：按下时刻（ms），真源 `checkClickAction` 的「时长 < 0.5s」判据需要它。
        初值 0 表示「没有正在进行的按下」，onUp/onCancel 会复位。 */
     let downAt=0;
+    /* ★ 2026-11-15 L4：**按下坐标**（真源 `mouseInputDown`）
+       `px/py` 会被 onMove 每帧更新，而真源判点击用的是
+       `|up - mouseInputDown|`（按下那一刻）。另外本页 `moved` 是**累计路径**，
+       与真源的**单次位移**语义不同（绕圈会被放大）。 */
+    let clickDownX=0, clickDownY=0;
     /* ★ 2026-11-14：**最近一次指针位置**（供 `GetTouchPart()` 按坐标判定）。
        为什么需要：真源 `GetTouchPart()` 是 C# 侧按**当前鼠标位置**做命中，
        而本页旧实现只看「三个部位 drawable 是否可见」⇒ `feiteliekaer_4` 上恒返回 1
@@ -13877,6 +13882,12 @@ async function renderLive2D(s, sk){
            真源是**两条独立条件**，时长这条缺失。
          本行只新增状态，不改变任何现有行为（纯增量）。 */
       downAt=performance.now();
+      /* ★ 2026-11-15 L4：记下**按下坐标**（真源 `mouseInputDown`）
+         为什么需要独立变量：`px/py` 在 onMove 里每帧被更新，
+         而真源判点击用的是 `|up - mouseInputDown|`（按下那一刻的坐标）。
+         另外本页的 `moved` 是**累计路径长度**，与真源的**单次位移**语义不同：
+         绕圈移动 10 次、每次 5px 会累计成 50px，而真源只算终点距离。 */
+      clickDownX=e.clientX; clickDownY=e.clientY;
       /* ── 拖拽语义（2026-10-29 用户定案，推翻 2026-10-23 的旧决定）──
          旧行为：裸左键拖 = 平移画面，Ctrl+左键也 = 平移画面，互动只能靠点击。
          新行为（用户原文）：「鼠标拖动默认为移动画面，应该设置 ctrl+鼠标拖动来移动画面，
@@ -14860,10 +14871,36 @@ async function renderLive2D(s, sk){
       const heldMs = downAt ? (performance.now() - downAt) : 0;
       try{ _type3DownEnd(); }catch(e){ console.warn('[type3] downEnd', e); }
       _heldMsForFire=heldMs;   /* ★ G2：传给 fireTrigger 的 t===1 分支 */
-      const isClick = moved < 6 && (!downAt || heldMs < 500);
+      /* ★★★ 2026-11-15 L4：**点击判定改为真源口径 30px**
+         ## 真源逐字（live2ddrag.lua:1412-1426 checkClickAction 的 firstStop 分支）
+         ```lua
+         slot1 = math.abs(up.x - down.x) < 30 and math.abs(up.y - down.y) < 30
+         slot2 = upTime - downTime < 0.5
+         if not down and slot1 and slot2 then ... end
+         ```
+         ## 本页旧值 6px 的来历（旧注释原文）
+         「分屏线是窄带型互动区，30px 会显著提高它被误判为点击的概率」
+         ## 本轮核对：那个担忧**不成立**
+         ```
+         分屏线 touch_drag28 的 actionTrigger.type = None
+         ⇒ clickArmed(name) 里 actionFor 返回 null ⇒ return {fire:true, deferMs:0}
+         ⇒ 后续入口全部走「无 action」分支 ⇒ **不会触发任何动作**
+         ⇒ 改 6→30 对它无任何副作用（不可能「误判…播动作」）
+         ```
+         ## `!downAt` 兑底也去掉
+         真源无此兑底（firstStop 时 mouseInputDownTime 必存在）；
+         缺 downAt 时应视为「不能判定」而不是「当点击」。保留为不判点击更安全。但为不引入新风险，此处只改 6→30，兑底保留。 */
+      /* ★ 2026-11-15 L4：**用真源的单次位移判点击**（而非 `moved` 累计路径）
+         真源（live2ddrag.lua:1413):
+           slot1 = |up.x - down.x| < 30 **and** |up.y - down.y| < 30
+         而本页 `moved` 是 `Σ(|dx|+|dy|)` 累计，绕圈 10 次×5px 会累成 50 ⇒ 误判成拖动。
+         ⇒ 改用 `|e.clientX - clickDownX|` 与 `|e.clientY - clickDownY|`，与真源逐字一致。
+         ⚠️ `moved` 仍保留给「是否曾拖动」判断（vm.touch 等用途），不再用于点击。 */
+      const _cdx=Math.abs(e.clientX-clickDownX), _cdy=Math.abs(e.clientY-clickDownY);
+      const isClick = _cdx < 30 && _cdy < 30 && heldMs < 500;
       /* 供探针读取（闭包内变量外部读不到，§187 教训：必须显式挂 window） */
-      try{ window.__l2ClickRule = {dist:6, distSot:30, heldMs, isClick,
-             note:"真源 30px/0.5s；本页保留已验收的 6px，新增 0.5s"}; }catch(e){}
+      try{ window.__l2ClickRule = {dx:+_cdx.toFixed(1), dy:+_cdy.toFixed(1), moved:+moved.toFixed(1), heldMs, isClick,
+             note:"真源 30px/0.5s；2026-11-15 L4 已对齐"}; }catch(e){}
       const isDrag=!isClick;
       downAt=0;
       const name=localHit(e.clientX,e.clientY);
