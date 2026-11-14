@@ -2707,6 +2707,85 @@ OnClick():
 
 **结论：这个机制已经正确实现，无需改动。** 本次只是更正了它的错误注释。
 
+### 25.6 ★ `IsLimitYPos` 还有两个消费点（上一轮只做了构图那一个）
+
+**通读 `mainpaintingview.lua` 的 28 个函数（目标声称已通读，实际此前从未读过）时发现：**
+
+`EnableDragAndZoom()`（57 行，全文件最大的函数）里有两处：
+
+```lua
+-- mainpaintingview.lua:362-363  AddDragFunc 内
+uv3._tf.localPosition = uv3.painting:IslimitYPos()
+    and Vector3(slot2.x, uv3._tf.localPosition.y, 0) + ...   -- ★ y 保持不变
+    or  完整移动
+
+-- mainpaintingview.lua:369-371
+if not slot0.painting:IslimitYPos() then
+    slot2.enabled = true        -- PinchZoom 仅对非 limit 模型启用
+end
+```
+
+**⇒ 这 5 个半身模型：禁止纵向平移 + 禁止捏合缩放。**
+
+### 25.7 实现与判据（几何位置真实触发）
+
+```js
+// L14730 平移路径
+if(panMode){
+  if(window.__l2LimitYPos!==0 && isLimitYPosModel()){
+    ox+=dx;                    // ★ 只横向
+  }else{
+    ox+=dx; oy+=dy;
+  }
+  clampPan(); apply();
+}
+```
+
+**实测（Ctrl+拖 90px，x/y 各 90）：**
+```
+lingbo_10（limit）: x 80.3 → 170.3 (+Δ90.0)   y 113.8 → 113.8 (Δ0.0)   ✅
+kubo_2  （普通）  : x 242.8→ 332.8 (+Δ90.0)   y 160.3 → 250.3 (+Δ90.0) ✅
+```
+
+### 25.8 ★ 判据里的 JS 字符串又踩一个坑（`try` 未闭合）
+
+```python
+# 错误写法（我第一版）
+r = pg.ev("(()=>{try{const m=...;"
+          "return JSON.stringify(...);"          # ← try 块缺 }
+          "catch(e){return ''}})()")
+```
+返回 `EXC SyntaxError: Unexpected token 'catch'`，
+而它被外层 `try{...}catch(e){return ''}` 包着 ⇒ **返回空字符串** ⇒ `pos()` 返回 `None`。
+
+**表象**：判据报「取不到模型坐标」，**看不出是探针自己写错了**。
+
+三步才定位：
+```
+① 独立脚本复刻同一表达式 ⇒ 直接看到 "EXC SyntaxError: Unexpected token 'catch'"
+② 才意识到 try 少了 }
+③ 修 `return ...;` → `return ...;}` 即通
+```
+
+**教训（第十二次同类）**：
+```
+嵌在 Python 字符串里的 JS，必须**单独跑一次看返回**。
+JS 的语法错误不会让 Python 报错 —— 它会变成"返回空值"这种看不出来源的现象。
+更简单的做法：让 JS 自己 try 住并返回错误文本（`catch(e){return 'EXC '+e}`），
+而不是让 Python 侧 try —— 否则错误被吞。
+```
+
+### 25.9 判据 6/6
+
+```
+Y1  名单内 lingbo_10    applied=2                            ✅
+Y4  hit 诊断            base=lingbo hit=True                 ✅
+Y3  阴性 关 __l2LimitYPos 后 applied=0                        ✅
+Y2  阴性 名单外 kubo_2        applied=0                       ✅
+Y5  名单内拖拽锁 y      x +Δ90.0 · y Δ0.0                     ✅ ★
+Y6  阴性 名单外两轴都动  y +Δ90.0                              ✅ ★
+```
+
 ## 五、待读清单
 
 ```

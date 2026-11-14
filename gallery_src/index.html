@@ -14727,7 +14727,32 @@ async function renderLive2D(s, sk){
         splitMove(splitDown, e.clientX, e.clientY); px=e.clientX; py=e.clientY; return; }
       if(!dragging)return; const dx=e.clientX-px,dy=e.clientY-py; moved+=Math.abs(dx)+Math.abs(dy);
       /* 只有 Ctrl/⌘ 按下时才平移画面；裸拖留给互动（体积参数走 slider；其它互动在 onUp 结算） */
-      if(panMode){ ox+=dx; oy+=dy; clampPan(); apply(); }
+        if(panMode){
+          /* ★★ 2026-11-15：**`IslimitYPos` 模型不允许纵向平移**
+             真源（mainpaintingview.lua:362-363，逐字）：
+             ```lua
+             slot3:AddDragFunc(function(...)
+                 slot2 = Screen2Local(parent, position)
+                 uv3._tf.localPosition = uv3.painting:IslimitYPos()
+                     and Vector3(slot2.x, uv3._tf.localPosition.y, 0) + ...   -- ★ y 保持不变
+                     or  完整移动
+                 uv3._bgTf.localPosition = uv3.bgOffset + uv3._tf.localPosition
+             end)
+             ```
+             同一函数 :369-371 还有一条：
+             ```lua
+             if not slot0.painting:IslimitYPos() then slot2.enabled = true end   -- PinchZoom 仅非 limit 启用
+             ```
+             ⇒ 这 5 个半身模型：**禁止纵向平移 + 禁止捷合缩放**。
+             本页对应：`ox` 可动、`oy` 锁住；z 轴缩放仍允许（页面用滚轮，不是捷合）。
+             开关：`window.__l2LimitYPos=0` 关闭（与构图那处共用）。 */
+          if(window.__l2LimitYPos!==0 && isLimitYPosModel()){
+            ox+=dx;                     /* 只横向 */
+            window.__l2LimitYPan=(window.__l2LimitYPan||0)+1;
+          }else{
+            ox+=dx; oy+=dy;
+          }
+          clampPan(); apply(); }
       px=e.clientX; py=e.clientY; };
     const onUp=e=>{ const cd=cosDown; cosDown=null; const wasPan=panMode; panMode=false;
       /* ★ 2026-11-14：抬起点也要记进 `_lastPointer` —— `GetTouchPart()` 按它判

@@ -150,6 +150,84 @@ def main():
         except Exception:
             pass
 
+    # ── Y5/Y6：拖拽平移的 y 锁定（真源 mainpaintingview.lua:362-363）
+    #   ```lua
+    #   uv3._tf.localPosition = uv3.painting:IslimitYPos()
+    #       and Vector3(slot2.x, uv3._tf.localPosition.y, 0)   -- y 保持不变
+    #       or 完整移动
+    #   ```
+    def drag_pan(pg, dx, dy):
+        """Ctrl+拖 = 平移画面（页面自己的语义）。"""
+        def pos():
+            # ⚠️ 2026-11-15：**try 快必须有闭合的 }**。
+            #   旧写法 `try{...; return ...;` 直接接 `catch` ⇒ SyntaxError: Unexpected token 'catch'
+            #   而它被 `try{...}catch(e){return ''}` 包着 ⇒ 返回空字符串 ⇒ `pos()` 返 None
+            #   表现就是「取不到模型坐标」，看不出是探针自己写错了。
+            r = pg.ev("(()=>{try{const m=window.__l2ModelRef();"
+                      "return JSON.stringify({x:+m.x.toFixed(1),y:+m.y.toFixed(1)});"
+                      "}catch(e){return ''}})()")
+            try:
+                return json.loads(r) if r else None
+            except Exception:
+                return None
+        b = pos()
+        for _ in range(8):
+            if b: break
+            time.sleep(0.4); b = pos()
+        if not b: return None, None
+        pg.cmd('Input.dispatchMouseEvent',
+               {'type': 'mousePressed', 'x': 600, 'y': 450, 'button': 'left',
+                'clickCount': 1, 'buttons': 1, 'modifiers': 2})
+        time.sleep(0.1)
+        for k in range(1, 16):
+            pg.cmd('Input.dispatchMouseEvent',
+                   {'type': 'mouseMoved', 'x': 600 + dx * k // 15,
+                    'y': 450 + dy * k // 15, 'button': 'left', 'buttons': 1,
+                    'modifiers': 2})
+            time.sleep(0.02)
+        pg.cmd('Input.dispatchMouseEvent',
+               {'type': 'mouseReleased', 'x': 600 + dx, 'y': 450 + dy,
+                'button': 'left', 'clickCount': 1, 'buttons': 1, 'modifiers': 2})
+        time.sleep(0.4)
+        return b, pos()
+
+    pg = cdp_helper.open_page(BASE + '?ship=' + m_in, win=(1200, 900), tag='ly5')
+    try:
+        _rdy = wait_ready(pg)
+        print('  [dbg] Y5 wait_ready=%s' % _rdy)
+        if _rdy:
+            b, a = drag_pan(pg, 90, 90)
+            if not b or not a:
+                rec('Y5 名单内拖拽锁 y', None, '取不到模型坐标')
+            else:
+              dy_moved = abs(a['y'] - b['y']); dx_moved = abs(a['x'] - b['x'])
+              rec('Y5 名单内拖拽锁 y', dy_moved < 0.5 and dx_moved > 10,
+                '%s x %s→%s (+Δ%.1f)  y %s→%s (Δ%.1f，应≈0)'
+                % (m_in, b['x'], a['x'], dx_moved, b['y'], a['y'], dy_moved))
+    finally:
+        try:
+            pg.close()
+        except Exception:
+            pass
+
+    pg = cdp_helper.open_page(BASE + '?ship=' + m_out, win=(1200, 900), tag='ly6')
+    try:
+        _rdy2 = wait_ready(pg)
+        print('  [dbg] Y6 wait_ready=%s' % _rdy2)
+        if _rdy2:
+            b, a = drag_pan(pg, 90, 90)
+            if not b or not a:
+                rec('Y6 阴性(名单外两轴都动)', None, '取不到模型坐标')
+            else:
+              dy_moved = abs(a['y'] - b['y'])
+              rec('Y6 阴性(名单外两轴都动)', dy_moved > 10,
+                '%s y %s→%s (Δ%.1f，应>10)' % (m_out, b['y'], a['y'], dy_moved))
+    finally:
+        try:
+            pg.close()
+        except Exception:
+            pass
+
     print()
     print('=' * 74)
     n_ok = sum(1 for r in ROWS if r['ok'] is True)
