@@ -24,7 +24,34 @@ import io
 import json
 import os
 import sys
+import threading
 import time
+
+# ★ 2026-11-15：**单模型超时保护**。
+#   实测：整轮回归会在某个模型上**永久阻塞**（CPU 增量 0.0s，Chrome 计数 0）。
+#   单次 open_page 正常只需 ~6s，所以卡住就是异常。
+#   Windows 没有 SIGALRM ⇒ 用线程 + 超时标记，超时后跳过该模型并记录。
+OPEN_TIMEOUT_S = 60.0
+
+
+def open_page_guarded(url, win=(1200, 900), tag='c1', timeout=OPEN_TIMEOUT_S):
+    """带超时的 open_page。超时返回 (None, '超时')。"""
+    box = {}
+
+    def _run():
+        try:
+            box['pg'] = cdp_helper.open_page(url, win=win, tag=tag)
+        except Exception as e:
+            box['err'] = str(e)[:120]
+
+    th = threading.Thread(target=_run, daemon=True)
+    th.start()
+    th.join(timeout)
+    if th.is_alive():
+        return None, 'open_page 超时 %.0fs' % timeout
+    if box.get('err'):
+        return None, box['err']
+    return box.get('pg'), None
 
 ROOT = r'D:\azurlane-assetbundle-toolkit'
 sys.path.insert(0, os.path.join(ROOT, 'scripts', 'diag'))
@@ -94,8 +121,18 @@ def main():
     rows = []
     n_ok = n_bad = n_err = 0
     for i, M in enumerate(models, 1):
-        pg = cdp_helper.open_page(BASE + '?ship=' + M, win=(1200, 900), tag='c1')
+        # ⚠️ 2026-11-15：`open_page` **必须在 try 里**。
+        #   旧版写在 try 外，页面打不开时会**永久挂住**：
+        #   Chrome 进程已退出但 python 不退，整轮回归卡死。
+        #   （实测：1:50 启动的回归到 2:00 仍在第一个模型，Chrome 计数 0。）
+        pg = None
         try:
+            pg, _perr = open_page_guarded(BASE + '?ship=' + M, win=(1200, 900), tag='c1')
+            if pg is None:
+                rows.append({'model': M, 'ok': None, 'why': _perr})
+                n_err += 1
+                print('  ⚠️ %-20s %s' % (M, _perr))
+                continue
             ready = False
             for _ in range(45):
                 time.sleep(0.8)
@@ -130,10 +167,11 @@ def main():
                 print('  [%d/%d] 通过 %d 失败 %d 异常 %d'
                       % (i, len(models), n_ok, n_bad, n_err))
         finally:
-            try:
-                pg.close()
-            except Exception:
-                pass
+            if pg is not None:
+                try:
+                    pg.close()
+                except Exception:
+                    pass
 
     print()
     print('=' * 74)

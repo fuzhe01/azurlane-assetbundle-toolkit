@@ -1716,6 +1716,58 @@ L6 遮罩/分屏：blocked（需游戏基准，不跑）
 
 **并且它第一次跑就抓到了判据本身的错** —— 这正是加它的理由。
 
+### 17.5 全量回归第一次跑：卡死 10 分钟（判据工程缺陷）
+
+**症状**
+```
+Chrome 进程数 = 0        （浏览器已退出）
+python 进程存活          （不退出）
+CPU 累计 5.8s，45s 增量 0.0s   ⇒ 阻塞等待，不是计算
+```
+
+**根因**
+```python
+# 旧代码
+for i, M in enumerate(models, 1):
+    pg = cdp_helper.open_page(...)     # ← 在 try **外面**
+    try:
+        ...
+    finally:
+        pg.close()
+```
+`open_page` 卡住时**无人能中断**，整轮回归永久挂起。
+单次 `open_page` 实测只需 ~6s ⇒ 卡住即异常。
+
+**修法（两层）**
+```python
+# ① open_page 移进 try + pg=None 保护
+pg = None
+try:
+    pg = open_page_guarded(...)
+    ...
+
+# ② 单模型 60s 超时（Windows 无 SIGALRM ⇒ 线程 + join）
+def open_page_guarded(url, win, tag, timeout=60.0):
+    box = {}
+    def _run(): box['pg'] = cdp_helper.open_page(url, win=win, tag=tag)
+    th = threading.Thread(target=_run, daemon=True)
+    th.start(); th.join(timeout)
+    if th.is_alive():
+        return None, 'open_page 超时 %.0fs' % timeout
+    return box.get('pg'), None
+```
+
+**验证（阳性 + 阴性）**
+```
+阳性：小样本 10/10 通过，退出码 0
+阴性：传入必然打不开的 URL（http://127.0.0.1:9）
+      ⇒ 8s 超时返回 (None, 'open_page 超时 8s')，实测**精确 8.0s** 触发
+      ⇒ 证明超时分支真的生效，不是摆设
+```
+
+**这条为什么必须补阴性**：阳性（10/10 通过）只证明"没卡住"，
+**不证明"卡住时会被中断"** —— 而后者才是这次修的东西。
+
 ## 五、待读清单
 
 ```
