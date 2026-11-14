@@ -874,6 +874,121 @@ if purchase_offset and #>=4 then _tf.localScale = Vector3(p[4],p[4],p[4]) end
 
 **这才是「照搬」。此前所有「fit 基准 / FIT_PAD / 内容框」的纠结都是因为漏了 `live2d_offset`。**
 
+## 九、全库问题层分级（2026-11-14 22:15，基于 4124 行统计）
+
+### 9.1 统计基数
+
+```
+ship_l2d_map.json 总行数 4124
+按 kind:  action 3138 · circle 428 · drag 260 · global 145 · type7 84 · typed 35 · none 34
+按 type:  2(CLICK) 3329 · None 435 · 1(TIME) 95 · 7(LISTENER) 94 · 11(CLICK_RANGE) 41
+          10(ANIM) 28 · 6(CLICK_MANY) 24 · 12(EXTEND) 24 · 3(DOWN) 14 · 9(CLICK_PARAM) 12
+          15(XIAQI) 9 · 4(RELATION_XY) 8 · 13(WITH_PARAM_MOVE) 7 · 16 2 · 5(RELATION_IDLE) 1 · 8(DOWN_TOUCH) 1
+按特性:  target 668 · listener_data 129 · react_pos 119 · parts_data 111 · action_list 38
+        relation.xy 36 · relation.map 24 · const_fit 1 · offset_circle 1
+```
+
+**`live2d_offset` 覆盖：53/2887 皮肤有非默认值（1.8%），
+其中 26 个与 `l2d_shift` 非默认重叠、27 个只在 offset、29 个只在 shift。**
+
+### 9.2 六个问题层，按「影响面 × 证据完整度」排序
+
+| 层 | 影响面 | 真源证据 | 现状 | 判定 |
+|---|---|---|---|---|
+| **L1 构图** | **全部 264 模型** | ★★★ 完整（§六+§八三层嵌套公式）| 用 fit 估算，**未用 live2d_offset** | **可动手，最高优先** |
+| **L2 参数写入** | 435 行 type=None + 全部 | ★★★ 完整（D13 stepParameter 11步）| 每帧重申 vs 真源按 type 决定 | **可动手** |
+| **L3 拖动吸附** | 111 行 parts_data | ★★★ 完整（D4 updatePartsParameter）| **完全未实现** | **可动手** |
+| **L4 交互触发** | type 2/3/8/9/11/13/14/15 | ★★★ 完整（updateTrigger 全 16 分支已读）| 部分实现 | 可动手，量大 |
+| **L5 联动/listener** | 129 listener + 36 relation.xy + 24 relation.map | ★★☆ 主体已读，listener 细节未验证 | 部分实现 | 需再查 |
+| **L6 遮罩/分屏** | 1 个模型可见问题 | ★☆☆ **缺游戏基准** | 遮罩系统正常，现象未解释 | **不可动手** |
+
+### 9.3 L1 构图层（最高优先）— 为什么是它
+
+```
+错的地方：模型大小/位置由「模型画布 fit 到视口」估算
+真源是对的：三层嵌套
+    ① _tf             pos = skin_shift − 145,      scale = l2d_shift[3]
+    ② live2dContainer pos = l2d_shift − skin_shift
+    ③ 模型 _tf        pos = live2d_offset[1..3],   scale = live2d_offset[4]
+
+⇒ 有效缩放 = l2d_shift[3] × live2d_offset[4]
+⇒ 中心位置 = (skin_shift − 145) + l2dScale × ((l2d_shift − skin_shift)
+                                              + live2d_offset[4] × live2d_offset[1..3])
+```
+
+**为什么优先做**：
+```
+· 影响全部 264 个模型（不是个别）
+· 证据完整（两个文件逐字读过）
+· 不依赖游戏基准
+· 是「用户看到的东西对不对」的第一层
+```
+
+**风险**：改动面最大。但**因为公式是确定的，不像之前靠试**。
+
+### 9.4 L2 参数写入层 — 435 行的根因
+
+```
+真源 updateParameterUpdateFlag（§1.16）：
+  type ∈ {2,5(动态),7,8,10,13,14,15}   → 写
+  其他（含 None / 3 / 4 / 6 / 9 / 11 / 12 / 16） → **不写，交给 motion**
+
+画廊：__l2DragTarget + _initOvHold 无条件每帧重申
+⇒ 435 行 type=None 的「不写」被违反（虽然实测 DragTarget 当前为空，
+   但一旦用户拖过一次，那个参数就永久被钉住）
+```
+
+**这是「拖一次之后行为就变了」的机制层原因。**
+
+### 9.5 L3 拖动吸附层 — 111 行
+
+```
+真源 updatePartsParameter：松手时吸附到 parts 里最近档位
+画廊：完全未实现
+⇒ parts=[-30,0,30] 的行，拖一点点松手就弹回，看起来「拖不动」
+```
+
+**注意**：`parts_data` 只有 111 行（不是全部 drag），但其中就包含
+`feiteliekaer_4/TouchDrag28` 和 `ougen_8` 的分屏线 —— **正是用户报的两个**。
+
+### 9.6 L4 交互触发层 — 量大但规则清楚
+
+```
+3329 行 type=2(CLICK)  ← 最大头，规则明确（30px/0.5s，D18）
+  95 行 type=1(TIME)   ← 按住 time 秒 + 参数≈num(25%)
+  94 行 type=7(LISTENER)
+  41 行 type=11(CLICK_RANGE)
+  24 行 type=6(CLICK_MANY) 28 行 type=10(ANIM) 24 行 type=12(EXTEND)
+  14 行 type=3(DOWN)   ← 按住 time 秒（不是按下即播，D19）
+  12 行 type=9  9 行 type=15  8 行 type=4  7 行 type=13  2 行 type=16
+   1 行 type=5(NO, D21)  1 行 type=8(D20)
+```
+
+**type=2 占 3329/4124 = 80.7%** ⇒ 光把点击判定改对（30px/0.5s），
+覆盖八成交互。
+
+### 9.7 L6 遮罩/分屏层 — 明确标记「不可动手」
+
+```
+已排除：遮罩没生效（证伪）· 参数值错（-30 与真源一致）· 每帧重申抢写权（DragTarget 空）
+剩唯一方向：ArtMesh26 在 -30 时裁到画布中心（屏幕 221..519）是否与游戏一致
+⇒ **需要游戏截图/录屏**，纯代码推不出来
+⇒ 明确列为「等基准」，不参与本轮改动
+```
+
+### 9.8 建议执行顺序（依赖关系）
+
+```
+① L1 构图（公式确定，影响全部）
+② L3 拖动吸附（111 行，含用户报的两个模型）
+③ L4 交互触发，先做 type=2（3329 行，80.7%）
+④ L2 参数写入（435 行，与 ③ 有耦合，一起改）
+⑤ L5 联动/listener（129+60 行，需再查细节）
+⑥ L6 遮罩/分屏（等游戏基准）
+```
+
+**L1 先行**，因为它改变所有模型的视觉基准；后续层的验证都要在正确构图上做。
+
 ## 五、待读清单
 
 ```
