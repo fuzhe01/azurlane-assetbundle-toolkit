@@ -50,8 +50,9 @@ import re
 import sys
 
 LUA = r'D:\AzurLaneLuaScripts\CN'
-SRC = os.path.join(LUA, 'sharecfg', 'ship_l2d_tips.lua')
 ROOT = r'D:\azurlane-assetbundle-toolkit'
+SRC = os.path.join(LUA, 'sharecfg', 'ship_l2d_tips.lua')
+SKIN = os.path.join(ROOT, 'inputs', 'azdata', 'ship_skin_template.json')
 OUT = os.path.join(ROOT, 'Output', 'gallery_v2', 'ship_l2d_tips.json')
 
 
@@ -198,6 +199,41 @@ def main():
             print('    %-14s %s' % (t, '在' if t in names else '**不在**'))
         print('  tips_offset 组: %d   tips_scale 组: %d'
               % (len(fk['tips_offset']), len(fk['tips_scale'])))
+
+    # ── 建 painting(模型名) → tips 的映射（前端按 `sk.key` 查，不必自己算 skinId）
+    by_model = {}
+    try:
+        skin = json.load(io.open(SKIN, encoding='utf-8'))
+        for k, v in skin.items():
+            if not isinstance(v, dict):
+                continue
+            pt = v.get('painting')
+            sid = v.get('id') or k
+            if not pt or sid is None:
+                continue
+            e = res['ships'].get(str(sid))
+            if not e:
+                continue
+            # drawable → 图标名 的扁平表（前端最常用，省得每次线性扫分组）
+            icon_of = {}
+            for g in e['tips_icon']:
+                for d in g['drawable']:
+                    icon_of[d] = g['icon']
+            if not icon_of:
+                continue
+            by_model[str(pt)] = {
+                'icon_of': icon_of,
+                'offset': {x['drawable'][0]: x['offset'] for x in e['tips_offset']
+                           if x.get('drawable')},
+                'scale': {x['drawable'][0]: x['scale'] for x in e['tips_scale']
+                          if x.get('drawable')},
+                'idle_black': e['idle_black_list'],
+                'anim_white': e['anim_white_list'],
+            }
+    except Exception as ex:
+        print('⚠️ 建模型名映射失败: %s' % ex)
+    res['by_model'] = by_model
+    print('按模型名索引: %d 个模型' % len(by_model))
 
     io.open(OUT, 'w', encoding='utf-8').write(
         json.dumps(res, ensure_ascii=False, indent=1))

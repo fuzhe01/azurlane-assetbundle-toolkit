@@ -307,3 +307,84 @@ ankeleiqi_2     shift=null         开=关=52.06                  ← 不受影�
 scripts/build_l2d_shift.py            → Output/gallery_v2/ship_l2d_shift.json (78.0 KB)
   by_model: 176 个模型（非默认才入表，省体积）
 ```
+
+
+---
+
+## 九、已实现：交互提示层（2026-11-14 16:20）
+
+### 数据
+```
+scripts/build_ship_l2d_tips.py            → 解析 lua
+Output/gallery_v2/ship_l2d_tips.json      → 239.0 KB
+   all:      62 皮肤
+   ships:    { <skinId>: { tips_icon, tips_offset, tips_scale,
+                           idle_black_list, anim_white_list } }
+   by_model: { <模型名>: { icon_of: {drawable→icon}, offset, scale,
+                           idle_black, anim_white } }   ← 前端按 sk.key 直接查
+```
+
+### 实现（`gallery_src/index.html`）
+```
+复用 drawAreas 的坐标系（toStage / inView），数据换成 tips 表：
+  tipsG = new PIXI.Graphics()（挂 app.stage）
+  setInterval(33ms) 更新（真源 Timer 0.0333s 同频）
+  每个 tips drawable：
+     getDrawableVertexPositions → 模型坐标包围盒
+     toStage → stage 像素矩形
+     屏幕外 / opacity<=0.01 → 跳过（真源 l2dboundsui.lua:89 同款）
+     颜色按 icon 分组：l2dui 蓝 / l2dui_2 橙 / l2dui_3 绿 / l2dui_5 红 / l2dui_6 紫
+  显示条件（真源 :83-91）：
+     播动作时 ⇒ 只显示 anim_white 里点名的
+     待机时   ⇒ 隐藏 idle_black 里点名的
+开关按钮 `#l2TipsBtn`（默认关，与 `Live2dConst.l2d_bound_open=false` 一致）
+```
+
+### 两个实现坑（都栽过）
+```
+① `playing` 判据不能自算 `!idleSet.has(cg)`
+   —— 实测 `idleSet` 只含基础组 `idle`，不含 `idle17` 这类变体组
+   ⇒ 待机被误判成"播动作" ⇒ 全部走 anim_white 过滤 ⇒ **一个框都不画**
+   ✅ 必须用产品自己的 `isPlayingNonIdle(cg)`
+
+② 框数少不代表坏
+   实测 `feiteliekaer_4` 91 个 tips drawable 里：
+     opacity<=0.01 (不可见)  20 个
+     画布外                   70 个（如 TouchDrag1 在 y=-35779，画布上方 3.5 万像素）
+     视口内                    1 个
+   ⇒ 这是**真源设计**：`TouchDragN` 多为换装按钮，挂在会动的道具上，
+     静止态停在画布外，播对应动作才进画面（`index.html:7892` 早有同款注释）。
+```
+
+### 实测
+```
+feiteliekaer_4   tips 91 个 / 图标 [l2dui, l2dui_2, l2dui_6]
+  idle      → 5 个框
+  idle17    → 1 个框          ← 不同待机组显示不同（视口内差异）
+  播 touch_drag1 → 0 个框     ← anim_white 为空 ⇒ 播动作时全隐藏（真源行为）
+
+gangyishawa_3    tips 41 / 图标 [l2dui]，视口内 2 个
+  当前在播 login → 0 个框     ← 同上
+weiyan_6         tips 无配置  ← 该皮肤 ship_l2d_id 为空（与 G-10 结论一致）
+```
+
+全库 `anim_white` 非空仅 **7/62**，`idle_black` 非空 **13/62**
+⇒ 绝大多数皮肤在播动作时提示全部隐藏，这是真源口径，不是 bug。
+
+### 未做（明确记录）
+```
+· 图标资源 `ui/l2dui*`：在 UI AssetBundle 里，未导出 ⇒ 现在用颜色+描边区分
+  （功能等价：能看见「哪里能点」，视觉与原版不同）
+· tips_offset / tips_scale 已提取进 JSON，但渲染层暂未应用（当前轴对齐包围盒够用）
+· 框本身不可点击 —— 真源框带 EventTriggerListener，点了触发对应交互。
+  本页仍走「点画面 → hit test」，功能上等价（点框区域也会命中同一 drawable）
+```
+
+### 出口
+```
+window.__l2TipsToggle()  切换
+window.__l2TipsSet(on)   显式开关
+window.__l2TipsCount()   当前画出的框数
+window.__l2TipsConf()    当前皮肤的 tips 摘要
+window.L2D_TIPS          整表只读
+```
