@@ -5,7 +5,7 @@
 > 不再靠「读一段猜一段」。
 
 **真源根**：`D:\AzurLaneLuaScripts\CN`
-**状态**：进行中（`live2ddrag.lua` 67 个函数**已读 33**，交互核心已全读完）
+**状态**：`live2ddrag.lua` **67/67 全部读完**（2026-11-14 21:20）
 
 ---
 
@@ -422,6 +422,103 @@ triggerAction():
 16 DRAG_GAME_XIAQI_RESULT   : commonData 有结果 ⇒ 触发并清 COMMON_XIAQI_RESULT
 ```
 
+### 1.29 stepParameter（L608-622）— ★ 每帧固定顺序（此前完全没有对齐依据）
+
+```lua
+stepParameter(state):
+  updateStepData(state)            -- ① reactPos / normalTime / stateInfo
+  updateActiveState()              -- ② firstActive / firstStop 边沿
+  updateTrigger()                  -- ③ 触发判定
+  updateParameterUpdateFlag()      -- ④ 决定是否写参数
+  updateGyro()                     -- ⑤ 陀螺仪
+  updateDrag()                     -- ⑥ 拖动偏移（内部会置 flag=true）
+  updateCircleDrag()               -- ⑦ 圆盘
+  updateReactValue()               -- ⑧ react_pos
+  updateParameterValue()           -- ⑨ 平滑写值
+  updateRelationValue()            -- ⑩ 联动
+  checkReset()                     -- ⑪ 回弹倒计时
+  loadL2dStep = false              -- ⑫ 清加载标志
+end
+```
+
+**顺序不能乱**：④ 在 ⑥ 前（flag 先定、拖动再置 true）；⑥ 在 ⑨ 前（偏移先算再写值）；⑪ 最后。
+
+### 1.30 onEventCallback（L416-541）— 事件总汇
+
+```lua
+EVENT_ACTION_APPLY:
+  三分支：action / action_list / 无 action
+  共同前置：
+    action   = fillterAction(actionTrigger.action)     -- table ⇒ 随机
+    active   = actionTriggerActive
+    focus    = actionTrigger.focus == 1
+    target   = actionTrigger.target or nil
+    targetFocus = actionTrigger.target_focus == 1
+    react    = actionTrigger.react or nil
+    ★ circle 特判：若 circle 且 target == parameterTargetValue ⇒ target = startValue
+  triggerAction()
+  ★ if isApplyStopDrag() then stopDrag() end            -- 播动作前停拖
+  ★ idle 门控：activeData.idle 匹配当前 l2dIdleIndex 且非 repeat_flag ⇒ return（不执行）
+  if target then setTargetValue(target)
+                  if targetFocus then setParameterValue(target) end
+                  if not action then revertResetFlag = true end end
+  if focus then setTriggerActionFlag(false) end
+  action_list 分支：播完最后一格 ⇒ index=1；否则 +1
+  最后统一 _eventCallback(event, payload)  ← ★ 参数真正写 core 由外部回调做
+
+其他事件：ACTION_ABLE / CHANGE_IDLE_INDEX / GET_PARAMETER / GET_DRAG_PARAMETER /
+          GET_WORLD_POSITION / GAME_XIAQI —— 主要挂 callback
+```
+
+### 1.31 isApplyStopDrag / fillterAction（L543-557）
+```lua
+isApplyStopDrag(): type == DRAG_MOVE_DOWN_UP(14) ? false : **true**
+fillterAction(v): type(v)=="table" ? v[math.random(1,#v)] : v      -- ★ 动作池随机
+```
+
+### 1.32 updateGyro（L737-775）
+```lua
+if not gyro then return end
+if not Input.gyro.enabled then setTargetValue(0); flag=true; return end
+att = Input.gyro.attitude
+axis = gyroX ? att.y : gyroY ? att.x : gyroZ ? att.z : 0
+v = Clamp(axis * **sensitive(4)**, -0.5, 0.5)
+setTargetValue((v + 0.5) * (range[2]-range[1]) + range[1])
+flag = true
+```
+
+### 1.33 updateReactValue（L778-803）
+```lua
+if not reactX and not reactY then return end
+if l2dIgnoreReact then v = parameterTargetValue
+elseif reactX then v = reactPos.x * reactX
+else v = reactPos.y * reactY end
+... 写入
+```
+
+### 1.34 IsTouchAble / dispose（L1269-1271, L1534-1544）
+```lua
+IsTouchAble(): return **true**        -- ★ 恒 true（与 kuna 反汇编「判定区恒可点」一致）
+dispose():
+    _active=false; _parameterCom=nil
+    parameterValue = startValue
+    parameterTargetValue = **0**       -- ★ 注意：0 不是 startValue
+    parameterSmooth = 0
+    mouseInputDown = Vector2(0,0)
+    data/live2dData/commonData = nil
+```
+
+### 1.35 fixRelationParameter / checkActionInExtendFlag / getActionTriggerType
+```lua
+fixRelationParameter(v, item) = fixParameterTargetValue(v, item.range or range,
+                                   item.rangeAbs and item.rangeAbs, ...)
+checkActionInExtendFlag(name): extendActionFlag 时，查 range 与 ignore/enable 列表
+getActionTriggerType(): actionTrigger.type or nil
+setTriggerActionFlag(b): isTriggerAtion = b
+setCommonData(k,v): commonData[k] = v
+getExtendAction(): extendActionFlag
+```
+
 ### 1.12 saveData（L1442-1458）
 
 ```lua
@@ -533,6 +630,13 @@ core.setParameterValueById
 | **D27** | `firstActive` / `firstStop` **边沿检测** | 用每帧条件 | 按下/松手只该判一次 |
 | D28 | 触发冷却 `nextTriggerTime = limitTime` | 部分实现 | 连点保护 |
 | D29 | `setParameterValue` **不写 core**（只记值）| 直接写 core | 写入语义混淆 |
+| **D30** | `listenerChange` / `listenerApply` 链式联动（监听他区→改自己→切待机组，可选「等动作结束」）| 未实现 | 区与区之间的联动缺失 |
+| **D31** | `stepParameter` 每帧 **11 步固定顺序** | 无统一顺序 | 时序错（flag/偏移/写值/回弹的先后）|
+| D32 | `fillterAction` 对 table **随机选** | 未实现 | 动作池随机缺失 |
+| D33 | `isApplyStopDrag` ⇒ 播动作前 **stopDrag** | 未实现 | 拖动中被动作打断时状态残留 |
+| D34 | `updateGyro`（sensitive=4，±0.5 映射 range）| 未实现 | 陀螺仪缺失（桌面不适用）|
+| D35 | `idle` 门控：待机组不匹配 ⇒ 不执行 | 部分实现 | 动作在错误待机组下播放 |
+| D36 | `dispose` 里 `parameterTargetValue = 0`（非 startValue）| — | 销毁语义 |
 
 ---
 
@@ -563,16 +667,7 @@ core.setParameterValueById
 ## 五、待读清单
 
 ```
-live2ddrag.lua   67 个函数，已读 33，余 34（交互核心已全部读完）：
-  已读完核心：updateTrigger(983) · checkClickAction(1401) · setParameterValue(957)
-              updateActiveState(967) · isActionTriggerAble(1332) · triggerAction(1326)
-              setAbleWithFlag(1316) · clearData/clearRelationValue/getRelationSaveData/loadL2dFinal
-              updateRelationValue · updateParameterUpdateFlag · updatePartsParameter · checkReset
-  余 34 主要是外围：onListenerEvent(121) · onListenerTrigger(205) · getChangeCheckName(215)
-              updateGyro(737) · updateReactValue(778) · stepParameter(608) · updateStepData(624)
-              isApplyStopDrag(543) · fillterAction(551) · setCommonData(1273)
-              getExtendAction(1277) · checkActionInExtendFlag(1281) · dispose(1534)
-              ＋ 一批 getter/setter
+live2ddrag.lua   **67 / 67 全部读完** ✔
   其余：getter/setter/dispose
 
 live2d.lua                 模型/参数/动作/GetDragBounds
