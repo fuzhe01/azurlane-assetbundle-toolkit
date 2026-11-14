@@ -664,10 +664,86 @@ core.setParameterValueById
 
 ---
 
+## 六、构图公式（`mainpaintingview.lua` L231-273）— ★ 定稿
+
+### 6.1 真源层级（`AdjustPosition`）
+```lua
+pos, scale = GetPositionAndScale(id)          -- 无用户设置时 = shift:GetMeshImageShift()
+_tf.anchoredPosition   = pos                  -- ★ 父容器
+_bgTf.anchoredPosition = pos
+
+l2dPos, l2dScale = shift:GetL2dShift()        -- = (l2d_shift − skin_shift, l2d_shift[3])
+l2dContainer.anchoredPosition = l2dPos         -- ★ 子容器（相对父容器）
+
+-- 缩放（STATE_L2D 分支）
+_tf.localScale = _bgTf.localScale = **l2dScale**
+```
+
+对象树：
+```
+_tf  (anchoredPosition = meshImageShift, localScale = l2dScale)
+  ├── l2dContainer (anchoredPosition = l2dShift)
+  │     └── 模型
+  ├── spineContainer (anchoredPosition = spineShift)
+  └── _bgTf (同 _tf)
+```
+
+### 6.2 推导（★ 定稿公式）
+```
+屏幕位置 = meshImageShift + l2dScale × l2dShift
+
+meshImageShift = skin_shift + (−MESH_POSITION_X_OFFSET)      [mainpaintingshift.lua:6]
+               = skin_shift − 145
+l2dShift       = l2d_shift − skin_shift                       [newmainmellowtheme.lua:115]
+l2dScale       = l2d_shift[3]
+
+⇒ 位置 = (skin_shift − 145) + l2dScale × (l2d_shift − skin_shift)
+
+l2dScale == 1 时： 位置 = **l2d_shift − 145**
+```
+
+### 6.3 三版公式的最终裁决
+| 版本 | 公式 | feiteliekaer_4（1920）| 视口 | 结论 |
+|---|---|---|---|---|
+| ① | `l2d_shift − skin_shift` | 380.8 | 208px | ❌ 少了父容器 |
+| ② | `l2d_shift − 145` | **45.4** | **24.8px** | ✅ **定稿** |
+| ③ | `l2d_shift` | 190.4 | 104px | ❌ 少了 MESH_OFFSET |
+
+**③ 比 ② 多右移 79px —— 正是用户说的「应该左移」的量。**
+
+### 6.4 影响面（185 个皮肤 vs 51 个）
+```
+l2d_shift[0] = 0   的 185 个皮肤 ⇒ 位置 = −145 ⇒ 视口 −79px（全部左移）
+l2d_shift[0] ≠ 0   的  51 个皮肤 ⇒ 位置 = l2d_shift[0] − 145
+```
+**第二轮我因「185 个皮肤集体左移 79px 看起来不对」而放弃② —— 真源证明它们确实都该左移。**
+
+### 6.5 其余构图要点
+```lua
+GetPositionAndScale(id):
+    if 用户自定义 skinPos 存在 then return 用户设置（位置+缩放）
+    else return shift:GetMeshImageShift()
+    -- ⇒ 用户拖过的皮肤，构图用用户的，不用配置
+
+AdjustPosition 的缩放优先级：
+    ① 用户 skinPos 缩放（最高）
+    ② STATE_L2D        → l2dScale
+    ③ STATE_SPINE      → spineScale
+    ④ 其他             → meshScale
+
+IslimitYPos() 的肤色（biaoqiang/z23/lafei/lingbo/mingshi/xuefeng）：
+    l2dPos.y = GetHalfBodyOffsetY() = rect.height * (−0.5) + 325 * localScale.y
+    ⇒ 这 6 个模型的 Y 被强制覆盖（半身构图）
+```
+
+**⚠️ 未确认**：模型在 `l2dContainer` 内的原始尺寸/锚点由 Unity prefab 决定，Lua 层看不到。
+⇒ 当前实现用「模型画布尺寸」当作容器尺寸，这是**假设**，需要用 `ougen_8`（用户说"正好填满"）反证。
+
 ## 五、待读清单
 
 ```
 live2ddrag.lua   **67 / 67 全部读完** ✔
+mainpaintingview.lua  构图核心已读（AdjustPosition/GetPositionAndScale）→ **定稿公式见 §六**
   其余：getter/setter/dispose
 
 live2d.lua                 模型/参数/动作/GetDragBounds
