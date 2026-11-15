@@ -256,6 +256,16 @@
 | 处理 | **不实现**。若将来出现「带参数的 `apply`」使 idle 真的会变，再一并实现 |
 | 归类 | **A 类（真缺口）但不可达** —— 与 G-21 同因：数据层本身不成立 |
 
+### G-26 `type=10` 的 `trigger_name` 匹配与真源 `stateInfo` 语义差异 — `已定位，待修`
+| 项 | 内容 |
+|---|---|
+| 已修部分 | `_dragging` / `seqAllOn` 跨作用域引用导致 `ReferenceError` 被 catch 吞掉 ⇒ 整块从未执行。已用 `typeof` 安全探测修复（§32.16）|
+| 未修部分 | 真源 `stateInfo:IsName(name)` 读的是 **Animator 状态名**；<br>页面用 `motionManager.state.currentGroup`，它在「idle 组内播动作」时直接变成动作名 |
+| 实测 | 修复后探针：进入 1 次时 `_cgAnim='idle6'`（条件全 true），<br>之后 group 恒为 `'touch_idle16'` ⇒ `idle6 !== touch_idle16` ⇒ 不再进入 |
+| 影响面 | `type=10` 共 **28 行** |
+| 为何不当场修 | 需要一个「当前处于哪个待机变体」的独立状态源。<br>页面已有 `_idleVariantNo()`，但它从**组名**反推 ⇒ 组名变了就反推不出来。<br>需先确定「在 idle6 里播 touch_idle16 时，应当认为当前待机号是 6 还是无」——这是需要游戏基准才能定的语义 |
+| 分类 | **A 类（真缺口）**，但下一步需要游戏录屏或一张截图确认语义 |
+
 ### G-09 全库批量回归 — `GAP`
 | 项 | 内容 |
 |---|---|

@@ -4062,6 +4062,75 @@ gallery_src:9863  window.__l2Type1Judge(name, heldMs)
 ```
 **这正是 WF-16 判据规则要求的形态** —— 判据直接调产品函数，结构上不可能分叉。
 
+### 32.16 ★★ 抓到一个真实产品缺陷：`type=10` 整块因 ReferenceError 从未执行
+
+**这是本会话第一个「真代码错误」而非「误以为缺口」。**
+
+#### 症状链
+```
+type=10 判据连续两次 J3 失败（nt 已超 trigger_rate，applied 始终 null）
+  ⇒ 加探针到 `if` 内部：进入 0 次
+  ⇒ 加探针到 `stateApply` 首行：每秒 60 次（153→209）⇒ 函数在跑
+  ⇒ 加探针到 `if` **之前**：进入 147 次 ⇒ 这一行在执行
+  ⇒ ⇒ **矛盾：前一行为什么不执行？**
+```
+
+#### 根因（探针分离 try 才暴露）
+```js
+// 旧代码
+if(_isIdleGrp && !seqAllOn && !_dragging){
+
+// 探针输出
+{ i:false, s:false, d:"UNDEF:ReferenceError: _dragging is not defined" }
+```
+
+**`_dragging` 定义在 `:5470`，`seqAllOn` 定义在 `:6714`，
+而这段代码在 `stateApply`（`:11817`）内 —— 三个不同的函数作用域。**
+
+⇒ `if(...&& !_dragging)` 求值时抛 `ReferenceError`
+⇒ 被外层 `catch(e){}` 吞掉
+⇒ **`type=10` 整块（含前面已经通过的组名比对）从未执行过**
+
+#### 页面注释里的错误依据（这是关键）
+
+```
+gallery_src:12762
+  ⚠️ 两者都在同一闭包（`seqAllOn`@3785 / `_dragging`@3180），可直接读。
+```
+**注释给的行号（3785 / 3180）与实际定义行（6714 / 5470）都不符，且实际上不同作用域。**
+**这句注释让「直接引用」看起来安全，从而制造了一个静默失效。**
+
+#### 修法
+```js
+const _seqAllS=(typeof seqAllOn!=='undefined')?seqAllOn:false;
+const _dragS =(typeof _dragging!=='undefined')?_dragging:false;
+if(_isIdleGrp && !_seqAllS && !_dragS){
+```
+未定义时视为 `false`（不屏蔽），而不是让整个块抛错消失。
+
+#### 影响面
+```
+type=10 共 28 行 / 264 模型中的一部分
+修复后：判据 J2 仍通过（nt < rate 不播），说明改动没有过度触发
+回归 17/17 全绿
+```
+
+### 32.17 ★ 剩余未解：`currentGroup` 与真源 `stateInfo` 语义差异
+
+修复 `_dragging` 后探针显示：
+```
+进入 1 次（_cgAnim='idle6'，条件全 true）
+之后 group 一直是 'touch_idle16'   ← 页面用「当前播放动作组」当状态
+```
+
+**真源 `stateInfo:IsName(name)`** 读的是 **Animator 状态**：
+播 `touch_idle16` 时如果哪个状态是 `idle6`，`stateInfo` 仍是 `idle6`。
+页面的 `motionManager.state.currentGroup` 直接变成了动作名。
+
+⇒ **`trigger_name` 匹配在「idle 组内播放动作」时会失效。**
+
+这是**已定位、尚未修**的一处语义差异，记入 GAPS。
+
 ## 五、待读清单
 
 ```

@@ -12759,7 +12759,14 @@ async function renderLive2D(s, sk){
              拖动会直接改 `_startTimeSeconds ⇒ elapsed` 跳变 ⇒ 拖过阈值会**立刻**触发。
              语义上「拖到 85% 等于播到 85%」是对的，但拖动期间触发会让人意外 ⇒ 拖动时跳过。
            ⚠️ 两者都在同一闭包（`seqAllOn`@3785 / `_dragging`@3180），可直接读。 */
-        if(_isIdleGrp && !seqAllOn && !_dragging){
+        /* ⚠️ 2026-11-15 修：`_dragging` / `seqAllOn` 不在本作用域。
+           `_dragging` 定义在 :5470（另一个函数），`stateApply` 在 :11817
+           ⇒ 直接引用抛 ReferenceError ⇒ 被外层 `catch(e){}` 吞掉
+           ⇒ **type=10 整块从未执行**（实测：探针进入 0 次）。
+           修法：用 `typeof` 安全探测，未定义时视为 false（不屏蔽）。 */
+        const _seqAllS=(typeof seqAllOn!=='undefined')?seqAllOn:false;
+        const _dragS=(typeof _dragging!=='undefined')?_dragging:false;
+        if(_isIdleGrp && !_seqAllS && !_dragS){
           const _vnoAnim=_idleVariantNo(_cgAnim);
           const _rowsAnim=(KEY2ROWS_CACHE[sk.key])||[];
           for(const _r of _rowsAnim){
