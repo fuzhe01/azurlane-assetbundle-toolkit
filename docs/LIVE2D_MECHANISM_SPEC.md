@@ -4300,6 +4300,74 @@ P4  阴性：hi=5 边界          ⇒ touch_idle8（证明是半开 [lo,hi)，�
 ```
 这与 type=10 那轮「瞬态帧不该用轮询抓」是同族：**观测点必须落在产品真正读值的那一刻**。
 
+### 33.8 逐项审查续：`updateTrigger` 剩余分支（type=13 / 5 判据；4/8/15 如实标注）
+
+#### 真源逐字
+```lua
+-- type=13 DRAG_WITH_PARAMETER_MOVE  :1179-1223
+if not l2dIsPlaying then
+    if num then d = |parameterValue - num|; tol = |num| * 0.1 end
+    if num and d <= tol and not parameterMoveTrigger then
+        parameterMoveTrigger = true; ACTION_APPLY
+    else ... 10 帧轮询 parameterMove ... end
+end
+-- type=5 DRAG_RELATION_IDLE          :1097-1104
+for cf in const_fit do
+    if l2dIdleIndex == cf.idle and not l2dIsPlaying then setTargetValue(cf.target) end
+end
+```
+
+#### 页面实现
+```
+type=13 :10398  |cur-num| <= |num|*0.1（简化：点击瞬间判，非每帧状态机）
+type=5  :12974  const_fit 按 idle 号 put(pid,target,P_STATE)
+         诊断出口 __l2G5cDbg() / 消融开关 __l2G5cDisable
+```
+
+#### 判据 4/4（`verify_l4_type13_5.py`）
+```
+R1  type=13 容差：1.0→播 / 0.95(|Δ|.05)→播 / 0.8(|Δ|.2)→不播 / 0.5→不播
+R2  阴性：开场 login 未结束时 ignore_action=1 应拦下（真源 :235-238）
+R3  type=5 const_fit：idle(号0)→put Param90=0 ; idle1(号1)→put=1
+R4  阴性：__l2G5cDisable=true ⇒ put=null, disabled=true
+```
+
+#### ★ 本轮三次「假失败」（判据自身，非产品缺陷，逐条留档）
+```
+① fireTrigger 恒 ok:false
+   ⇒ __l2GateDbg={blocked:'ignore_action',cg:'login'}
+   ⇒ 开场动作未结束，真源要求「动作播放中整下不响应」⇒ 正确行为
+   ⇒ 先 play('idle') 放开门控。这条反而变成了 R2 的阴性对照。
+② 读 window.KEY2ROWS_CACHE 得 total=0，以为 type=8 行没装载
+   ⇒ 它是**闭包变量**不是全局；用 __l2Rows() 读到 33 行含 1 行 type=8。
+③ type=13 容差选点连续踩两个坑：
+   · 1.1-1=0.10000000000000009 > 0.1（IEEE754 边界漂移，上次 True 这次 False）
+   · 设 1.2 被 core clamp 成 1（touch_drag4 range=[-1,1]）⇒ 判定自然通过
+   ⇒ 正解：全部选点在值域内且远离浮点边界（1.0 / 0.95 / 0.8 / 0.5）。
+   另有一次把返回值写成 String({cur,out}) ⇒ "[object Object]" ⇒ 全 False（判据自身 bug）。
+```
+
+#### 未做假判据的分支（如实标注，不假装覆盖）
+```
+type=4   8 行：页面 :10347 明确标「未接（诚实标注）」；依赖 offsetDragX/Y 运行时量，
+         画廊点击模型无「按住移动」路径 ⇒ GAPS 记录，不猜
+type=8   1 行：机制已实现（:12994 delta 每帧累加），但该行 kind='action' 无几何区，
+         __L2_SCREENOF 找不到可点位置 ⇒ 无法做几何判据；
+         仅记录 dl.why='not-active'（未按动时不累加）这一正确语义
+type=15  9 行：井字棋小游戏，依赖玩法上下文 ⇒ 已在 G-20 记 C 类
+type=16  2 行：XIAQI_RESULT 依赖井字棋结果 ⇒ G-20 / G-25 已记 C 类
+```
+
+#### `updateTrigger` 16 分支最终覆盖状态
+```
+有判据：1,2,3,5,6,7,9,10,11,12,13  （11 个）
+C 类不实现：15,16                  （2 个，有可复核理由）
+全库 0 行：14                      （1 个）
+诚实标注未接：4                    （1 个，GAPS）
+机制已实现但无几何触发路径：8      （1 个，如实标注）
+⇒ 16 个分支全部有明确结论，无「未审查」项
+```
+
 ## 五、待读清单
 
 ```
