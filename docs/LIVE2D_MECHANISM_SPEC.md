@@ -3999,6 +3999,69 @@ Y3  参数偏离(2.5 vs want=10, tol=2.5) 且 held=1600ms ⇒ ok=false     ✅
 
 修正：在 `[lo, hi]` 内找离 `num` 至少 `2*tol` 的点（本例 `2.5`）。
 
+### 32.13 ★ 抓到一个真实的判据时序竞态（L4 开场动作由红变绿）
+
+**现象**：加了 type=1 层之后，`L4 开场动作` 由 PASS 变 FAIL：
+```
+❌ O1  antu_2 currentGroup=**idle**（期望 change_in）
+   O3  picked=change_in 但实况是 idle   ← 出口记录对，实况不符
+```
+**单独跑它又通过** ⇒ 典型的时序竞态。
+
+**实测动作真实寿命（antu_2，每 0.25s 采样）**：
+```
+0.02s → change_in
+3.81s → change_in
+4.06s → **idle**        ← 回落点
+```
+
+**旧判据 `time.sleep(3.5)` 正好卡在边界上**：
+```
+模型加载快 ⇒ 采样时已回落 idle ⇒ 假失败
+模型加载慢 ⇒ 采样时还在 change_in ⇒ 通过
+```
+
+**这不是产品缺陷**——`change_in` 播完回落 `idle` 正是真源行为
+（`mainlive2dpainting.lua` 的 `_TriggerEvent` 播完即回待机）。
+
+**修法**：不固定 sleep，改为**轮询到开场组出现即判定**。
+```python
+for _ in range(60):
+    time.sleep(0.25)
+    if rows not ready: continue
+    g = currentGroup()
+    if g in ('change_in', 'login'): break
+```
+
+### 32.14 本轮的三个判据坑（都不是产品缺陷）
+
+```
+① Y3 参数值域夹紧被误判成「动作覆盖」
+   我写 far=30，实测读回 10 ⇒ 以为是动作每帧覆盖
+   真相：Paramtouch_idle1 range=[0,10]，core 自动 clamp
+   识别方法：**先查该参数的 min/max，再怀疑写入源**
+
+② 开场动作判据固定 sleep 3.5s 卡在动作寿命边界（见 32.13）
+
+③ 调用不存在的小写出口（__L2LocalHitAll / __l2LocalHit）
+   typeof 对未声明标识符返回 'undefined' 且不抛错
+```
+
+### 32.15 一条正面样本：页面的 `_type1Judge` 做法
+
+页面把 type=1 判定抽成纯函数，**产品路径与只读出口共用同一个判定函数**：
+```
+gallery_src:9837  _type1Judge(am, heldMs, getParam)
+gallery_src:9863  window.__l2Type1Judge(name, heldMs)
+```
+页面自己的理由：
+```
+回归判据需要「给定区名 + 按住时长 ⇒ 结论」而不依赖屏幕坐标。
+若判据另写一份，就会与产品分叉（本项目已被同类问题咬过多轮）。
+⇒ 出口只做「喂参数、读结论」，不复制逻辑。
+```
+**这正是 WF-16 判据规则要求的形态** —— 判据直接调产品函数，结构上不可能分叉。
+
 ## 五、待读清单
 
 ```

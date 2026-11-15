@@ -91,11 +91,18 @@ def pick():
 def probe(model):
     pg = cdp_helper.open_page(BASE + '?ship=' + model, win=(1200, 900), tag='open')
     try:
+        # ★★ 2026-11-15 修：**不能固定 sleep 3.5s**。
+        #   实测（antu_2）：change_in 从 0.02s 持续到 ~3.8s，**4.06s 落回 idle**。
+        #   旧写法 sleep(3.5) 正好在边界上 ⇒ 模型加载快就采到 idle（假失败）、慢就采到 change_in。
+        #   ⇒ 改为**轮询直到开场组出现**（不依赖绝对时间）。
         ok = False
-        for _ in range(40):
-            time.sleep(0.8)
-            if pg.ev("(typeof window.__l2Rows==='function')?'y':'n'") == 'y':
-                time.sleep(3.5)      # 等 300ms 的自动开场完成
+        for _ in range(60):
+            time.sleep(0.25)
+            if pg.ev("(typeof window.__l2Rows==='function')?'y':'n'") != 'y':
+                continue
+            g = pg.ev("""(()=>{try{const s=window.__l2ModelRef().internalModel.motionManager.state;
+              return String((s&&s.currentGroup)||'');}catch(e){return ''}})()""")
+            if g in ('change_in', 'login'):
                 ok = True
                 break
         if not ok:
