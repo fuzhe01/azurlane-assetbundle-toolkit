@@ -1,6 +1,6 @@
 # 碧蓝航线 AssetBundles 解包项目 — 进度总结
 
-**生成时间**: 2026-11-15（本会话：Live2D 六层真源还原 L1/L2/L3/L4/L5 全部成稿 + 统一回归 8 层）
+**生成时间**: 2026-11-15（本会话：Live2D 六层真源还原 L1/L2/L3/L4/L5 全部成稿 + 统一回归 **13 层**）
 
 > **🎯 权威方案：`docs/PLAN_gallery_v3_2026-11-06.md`**（建立画廊的完整方案·重定版·已并入外部经验，2026-11-06 原文逐字落库）。**执行以它为准**：目标定义 D1–D5、三阶段顺序、停止条件三条。`docs/PLAN_live2d_v2_2026-11-04.md`（阶段 A–F）作为**补充**：它的阶段 C（判定区 C1/C3/C4）是权威方案的盲区。⚠️ 停止条件三条**当前都是 0**（见权威方案附录 A/C 段），不得据阶段工作项打勾就声称「完善」。
 > **📊 D2 验收现状（2026-11-12 S1060 定稿 —— 剔除 std-convention 自证后重跑）**：
@@ -230,14 +230,16 @@
 
 | 指标 | 数值 |
 |---|---|
-| 真源规格 | `docs/LIVE2D_MECHANISM_SPEC.md` §一～§二十二（`live2ddrag.lua` 67/67 函数通读）|
+| 真源规格 | `docs/LIVE2D_MECHANISM_SPEC.md` **§一～§三十一**（`live2ddrag.lua` 67/67、`mainlive2dpainting.lua` 30/30、`mainpaintingview.lua` 28/28 函数通读）|
 | L1 构图 | **264/264 模型**逐条核对（渲染高 / 中心 / 偏差），偏差 max=0.001、<0.01 占 100%；含 26 个 `_hx`（旧口径只测 238，属假绿覆盖率，已修 G-22）|
-| L2 参数写入 | 5/0；★ 更正早期误判：D13 不是缺陷（`updateDrag` 会覆盖 flag），真实影响面 171 行非 435 |
+| L2 参数写入 | **5/0 + 不重申 4/0 + 物理 4/0 + gyro 3/0**；★ 更正早期误判：D13 不是缺陷（`updateDrag` 会覆盖 flag），真实影响面 **171 行非 435**<br>★ 171 行的驱动源：**不是动作曲线**（全部候选命中 0），而是 Cubism vendor `focusController`；物理实测 58 采样零差值、阳性对照 `ParamQianFa*` 58/58 改变 |
 | L3 拖动吸附 | 3/0；`updatePartsParameter` 松手吸附，S2「过中点进下一档」为决定性判据 |
-| L4 点击判定 | 6/0；30px/0.5s + **单次位移**（原用 `moved` 累计路径）；type=12 另 4/0 |
+| L4 交互触发 | **16 个 type 全覆盖表**（§三十）：仅 type=14（全库 0 行）与 type=16（C 类，依赖井字棋玩法）未实现<br>6/0；30px/0.5s + **单次位移**；type=12 另 4/0；开场动作 `change_in > login` 另 3/0（3 个真缺口之一）|
 | L5 联动 | relation 3/0（103 已扩到 **19 行全量**）+ listener **4/0**（129 行四通道）|
 | L6 遮罩/分屏 | **`blocked`** — 需游戏基准截图（`GAPS.md` G-19 含 3 张取证清单）|
-| 统一回归 | `scripts/diag/run_live2d_regression.py` — quick **8/8**，full 含 L1 全量约 40 分钟 |
+| 统一回归 | `scripts/diag/run_live2d_regression.py` — quick **13/13**，full 含 L1 全量约 40 分钟 |
+| 本轮新增实现 | ①`IsLimitYPos` 补两个消费点（拖拽锁 y / 判据 7/7）②`change_in > login` 开场优先级（3/0）③拖动状态持久化（补 type=6 档位与 relation 的统一落盘点）|
+| 三次「误以为缺口」 | `_saveDragTargets` / `physics_overrides` / `gyro` —— 页面均已用另一种命名实现过；**下次先搜页面关键词再读真源** |
 | 真实缺陷修复 | ①`__l2ClickMany` 对空 `param` 行恒返 `NO_AM`（`dewenjun_2` 等 3 行）②L1 判据 `open_page` 在 try 外导致整轮挂死 |
 | 判据工程 | 三轮架构才稳定：「单模型单进程 + 超时杀进程」；线程超时**不管用**（只让调用方返回，资源不释放）|
 
