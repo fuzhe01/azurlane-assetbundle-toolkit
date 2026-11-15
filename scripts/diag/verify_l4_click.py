@@ -68,16 +68,21 @@ def do(pg, x, y, dx, dy, hold=0.05, circle=False):
             'clickCount': 1, 'buttons': 1})
     time.sleep(hold)
     if circle:
-        # 绕圈：每次位移小，但累计路径大
+        # 绕圈：每次位移小，但累计路径大。
+        # ★ 2026-11-15 修：旧版 16 次 × sleep(0.01) 名义 160ms，
+        #   但**每次 CDP dispatch 本身有开销**，实测累计 533ms
+        #   ⇒ 超过真源「时长 < 0.5s」门槛 ⇒ C6 被时长条件先拦掉，
+        #   「验证位移语义（不用累计路径）」的意图根本没被检验（假失败）。
+        #   修：hold=0 + 8 次小圈 + 无 sleep，确保总时长稳定在门槛内；
+        #   同时在主判据里**显式断言 held<500**，否则用例自证不成立。
         import math
-        for k in range(1, 17):
-            a = k * math.pi / 8
+        for k in range(1, 9):
+            a = k * math.pi / 4
             pg.cmd('Input.dispatchMouseEvent',
                    {'type': 'mouseMoved',
                     'x': int(x + 12 * math.cos(a)),
                     'y': int(y + 12 * math.sin(a)),
                     'button': 'left', 'buttons': 1})
-            time.sleep(0.01)
         pg.cmd('Input.dispatchMouseEvent',
                {'type': 'mouseReleased', 'x': x, 'y': y, 'button': 'left',
                 'clickCount': 1, 'buttons': 1})
@@ -113,15 +118,25 @@ def main():
             ('C3 位移31(>=30)', 31,  0,  0.05, False, False),
             ('C4 dx20+dy20',    20,  20, 0.05, False, True),
             ('C5 按住0.6s',     0,   0,  0.60, False, False),
-            ('C6 绕圈(单次位移小)', 0, 0, 0.05, True, True),
+            # C6 的 hold 必须是 0：绕圈本身就是耗时项，再叠加 hold 会顶破 0.5s
+            ('C6 绕圈(单次位移小)', 0, 0, 0.0, True, True),
         ]
         for name, dx, dy, hold, circ, expect in cases:
             r = do(pg, x, y, dx, dy, hold, circ)
             got = r.get('isClick')
+            held = r.get('heldMs')
             ok = (got == expect)
-            rec(name, ok, 'dx=%s dy=%s moved=%s held=%s isClick=%s （期望 %s）'
+            # ★ 2026-11-15：**用例自证前置** —— 期望「算点击」的用例，
+            #   其时长必须先满足真源「< 0.5s」，否则它测的是时长条件而不是
+            #   想验证的那一维（C6 旧版 held=533ms ⇒ 位移语义根本没被检验）。
+            if expect is True and isinstance(held, (int, float)) and held >= 500:
+                ok = None
+                note = '（用例自证失败: held=%.0fms>=500，测的是时长条件）' % held
+            else:
+                note = ''
+            rec(name, ok, 'dx=%s dy=%s moved=%s held=%s isClick=%s （期望 %s）%s'
                 % (r.get('dx'), r.get('dy'), r.get('moved'),
-                   r.get('heldMs'), got, expect))
+                   held, got, expect, note))
     finally:
         try:
             pg.close()
