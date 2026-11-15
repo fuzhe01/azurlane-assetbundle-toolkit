@@ -82,6 +82,7 @@ LAYERS = [
     ('附加 分屏线',  'verify_split_follow.py',   {},                       True),
     ('附加 消融对照','verify_ablation.py',       {},                       True),
     ('附加 判据审计','audit_judge_claims.py',   {},                       True),
+    ('附加 数字核验','audit_spec_numbers.py',   {},                       True),
 ]
 
 
