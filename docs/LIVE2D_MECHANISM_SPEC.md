@@ -3873,6 +3873,75 @@ v4  改用 `__l2SetOpt('gameMode', true)`
 
 ### 32.7 回归扩到 15 层
 
+### 32.8 补 `updateTrigger` 首个分支：`type=3 DRAG_DOWN_ACTION`（判据 3/3）
+
+**真源（`live2ddrag.lua:1045-1076`）**
+```lua
+elseif type == DRAG_DOWN_ACTION then
+    if _active then
+        setAbleWithFlag(true)
+        if time <= Time.time - mouseInputDownTime and not l2dIsPlaying then
+            setAbleWithFlag(false)
+            onEventCallback(ACTION_APPLY)              -- 播 action_list[actionListIndex]
+            if actionListIndex ~= 1 then setTriggerActionFlag(false) end
+            setAbleWithFlag(true)
+            mouseInputDownTime = Time.time              -- 重置计时 ⇒ 按住可连播多格
+        end
+    elseif actionTrigger.last and actionListIndex ~= 1 then
+        actionListIndex = #action_list                  -- 松手：跳末格
+        resetNextTriggerTime()                          -- 清冷却（可连按）
+        setTriggerActionFlag(false)
+    else
+        setAbleWithFlag(false)                          -- 松手：什么都不播
+    end
+```
+
+**关键语义**：`time` 是**按住时长阈值**（不是播放时长）；播放**只在按住期间**发生。
+
+### 判据 3/3
+
+```
+K1  快点松手不播            tap1=idle  tap2=idle                     ✅
+K2  按住 ≥ time 播一格      hold(long)=touch_drag1                  ✅
+K3  按住 < time 不播        hold(short)=idle                        ✅
+```
+
+**K2/K3 是有效对照**：同一位置，只改按压时长，结果从 `idle` 变成 `touch_drag1`。
+
+### 第六次「误以为缺口」
+
+页面 `gallery_src:10276-10344` 已完整实现，且注释里记录了**一次审核打回后的重构**：
+```
+按下 onDown → _type3DownStart(nm)   索引归 0 + 记起点（真源 :242-250）
+按住 每帧 _type3HoldTick            够了就播一格 + 推进 + 重置计时（:1049-1064）
+松手 onUp → _type3DownEnd()         清状态；只处理 at.last 特例（:1066）
+```
+**它甚至预先写好了两条可观测判据（L10319-10321），只是从未自动化。**
+
+### 32.9 ★ 本轮判据写了四版（前两版把返回结构搞错）
+
+```
+v1  screenpt 用「画布中心」固定点   ⇒ 没落到目标 draw 上，落到 login/idle
+v2  改用 __L2_SCREENOF(V_x, V_y)   ⇒ 返回 null（签名是 (name)，不是坐标转换器）
+v3  用 __L2_SCREENOF(draw) 但取值 p[0]/p[1]
+    ⇒ 它返回的是**对象** {n,cx,cy,box,edge}，不是数组 ⇒ 得 undefined
+v4  取 p.cx / p.cy                  ✅
+```
+
+**外加两次调用不存在的小写出口**（`__L2LocalHitAll` / `__l2LocalHit`），
+都是 `typeof` 对未声明标识符返回 `'undefined'` 且不抛错（§35 第 ⑥ 类）。
+
+### 32.10 ★ K1 的判据语义写反了（最重要的一条）
+
+```
+我第一版写：快点两次 ⇒ 两次都应是 cell0
+真源实际    ：松手什么都不播（:1074 else setAbleWithFlag(false)）
+              ⇒ 快点两次都应该**不是** cell0/cell1
+```
+
+**这不是探针 bug，是判据把真源语义理解反了。**
+识别信号：**产品行为与判据冲突时，先怀疑判据**（§35 第 ⑤ 类的同族）。
+
 ## 五、待读清单
 
 ```
