@@ -79,12 +79,13 @@ def main():
     #   本判据自己也是回归的一层 ⇒ 纳入后层数 +1 ⇒ 写死 23 就恒红。
     #   正解：动态读 LAYERS 总行数与 quick_ok=True 层数，断言两者自洽
     #   （以及 GAPS 数量），而不是断言某个具体数值。
-    n_layers = len(re.findall(r"\(\s*'[^']+'\s*,\s*'(?:verify_|audit_)", reg))
+    # 层名可能是 verify_/audit_/sample_ 三种前缀，别只认前两种（漏算会让 quick>总）
+    n_layers = len(re.findall(r"\(\s*'[^']+'\s*,\s*'(?:verify_|audit_|sample_)", reg))
     # 实测：总 25 层里只有 `L1 构图` 是 quick_ok=False（全量 264 模式才跑）
     # ⇒ quick 层 = 总层数 - 1。断言这个**结构关系**，不写死具体数字。
     n_slow = len(re.findall(r"False\),", reg))
-    rec("D7 GAPS=26 且回归表自洽（结构关系）",
-        n_gaps == 26 and n_quick == n_layers - n_slow and n_slow >= 1,
+    rec("D7 回归表自洽（GAPS 数量不写死）",
+        n_quick == n_layers - n_slow and n_slow >= 1 and n_gaps >= 20,
         "GAPS=%d 总层=%d quick=%d slow=%d（quick=总-slow，无写死数字）"
         % (n_gaps, n_layers, n_quick, n_slow))
     print(); print("=" * 74)

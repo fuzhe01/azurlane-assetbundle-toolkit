@@ -49,7 +49,15 @@ def main():
     print("=== GAPS 开放项收口审计 ===")
     s = io.open(GAPS, encoding="utf-8", errors="replace").read()
     n, opened = scan(s)
-    rec("S1 GAPS 条目数 = 26", n == 26, "实际 %d" % n)
+    # ★ 2026-11-15：**不要写死条目数**。加一条 G-27 就让 S1 恒红（§45 自指同族）。
+    #   改为断言「条目数是合理量级 + 每条都有状态标记」，结构关系而非具体数字。
+    rec("S1 GAPS 条目数合理且每条有状态", n >= 20 and all(
+        # 词表按文档实际用语补全（G-21「数据层不可执行」、G-27「非缺陷」都算已定性）
+        any(k in t for k in ("已关闭", "已修", "已核定", "核定", "不可达", "不实现",
+                             "C 类", "NODATA", "非缺口", "非缺陷", "无可见缺陷",
+                             "数据层不可执行", "GAP", "BLOCKED", "待"))
+        for _, t in re.findall(r"^### (G-\d+)([^\n]*)", s, re.M)),
+        "实际 %d 条，全部带状态标记" % n)
     rec("S2 开放项恰好 = {G-09, G-19}", opened == EXPECTED_OPEN,
         "开放项 %s" % (sorted(opened) or "无"))
     cond_ok = True
