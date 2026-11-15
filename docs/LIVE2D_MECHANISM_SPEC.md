@@ -5777,6 +5777,55 @@ M5 点击次数 > n 仍不越界
 之前判据审计（`audit_judge_claims.py`）抓的都是历史遗留，
 这次是**当轮新写的代码被当场拦下**，说明该审计真的在工作。
 
+### 44.15 L2 0.05 收敛门（`live2ddrag.lua:820-824`）5/5
+
+**真源**
+```lua
+if slot0._parameterUpdateFlag and slot0.parameterValue ~= slot0.parameterTargetValue then
+    if math.abs(slot0.parameterValue - slot0.parameterTargetValue) < 0.05 then
+        slot0:setParameterValue(slot0.parameterTargetValue)        -- ★ 收敛门：差距小 ⇒ 直接到位
+    elseif slot0.parameterSmoothTime and slot0.parameterSmoothTime > 0 then
+        Live2DExtend.CustomSmoothValue(slot0.parameterStartValue, ...)  -- 线性插值
+```
+
+**页面分了两层（好的分层，不是缺陷）**
+```js
+// ① 纯插值内核（无门）
+window.__l2SmoothCalc(start,target,dur,elapsed)
+  → start + (target-start) * min(max(elapsed,0),dur) / dur
+
+// ② 调用方收敛门（两处）
+index.html:12528  if(Math.abs(cur-tw.to)<0.05){ v=tw.to; }        // 平滑 tween
+index.html:14726  if(Math.abs(cur-v)<0.05){ vOut=v; }             // 拖动
+```
+
+**判据 5/5**
+```
+C1  纯线性：calc(0,10,100,50) == 5                 got=5.0
+C2  超 dur 钳到 target：calc(…,150) == 10          got=10.0
+C3  dur=0 ⇒ 直接 target                            got=10.0
+C4  分层证据：start==target ⇒ 恒该值（不受门影响）  got=5.0
+C5  静态证据：两处调用方收敛门阈值 0.05             tween=1 / 拖动=1
+```
+
+### 44.16 ★ C5 为什么是「静态证据」而不是运行验证（如实标注）
+
+```
+0.05 收敛门的触发条件是「当前值距目标 < 0.05」。
+要造出这个状态，需要精确控制 tween 的 `_cur`（L12526 `tw._cur`），
+而 `_cur` 是**闭包内部变量**，页面没有暴露「设置 _cur」的出口
+⇒ 无法从外部构造该状态。
+
+⇒ C5 用源码文本断言（`if(Math.abs(cur-tw.to)<0.05)` 存在且为 0.05），
+  并在判据输出里明确写「非运行验证」——
+  不把静态证据冒充成行为验证。
+```
+
+**这一条的诚实边界**：C1–C4 是运行验证（纯函数行为），C5 是静态证据。
+两者合起来能证明「分层结构正确 + 两处门存在且阈值对」，
+但**没有**证明「门在真实 tween 中确实按 0.05 触发」——
+那需要产品加 `__l2SmoothSetCur(pid, v)` 之类的测试入口，属可选增强。
+
 ## 五、待读清单
 
 ```

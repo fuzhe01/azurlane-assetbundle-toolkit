@@ -65,6 +65,7 @@ LAYERS = [
     ('L2 写入名单','verify_l2_write_list.py',   {'SHIP':'shi_2'},          True),
     ('L2 step11顺序','verify_l2_step11.py',     {},                       True),
     ('L2 三字段','verify_l2_three_fields.py',{'SHIP':'feiteliekaer_4'},  True),
+    ('L2 收敛门0.05','verify_l2_converge05.py', {'SHIP': 'ankeleiqi_4'},      True),
     ('L2 物理',      'verify_l2_physics.py',     {},                       True),
     ('L2 gyro',     'verify_l2_gyro.py',        {},                       True),
     ('L3 拖动吸附',  'verify_l3_snap.py',        {'SHIP': 'feiteliekaer_4',
