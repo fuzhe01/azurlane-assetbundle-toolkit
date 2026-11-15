@@ -69,6 +69,7 @@ LAYERS = [
                                                   'PARAM': 'touch_drag28',
                                                   'GROUP': 'idle17'},      True),
     ('L4 点击判定',  'verify_l4_click.py',       {'SHIP': 'feiteliekaer_4'}, True),
+    ('L4 type2抽样','sample_l4_click_models.py',{'MODELS_N':'5'},        True),
     ('L4 type12',    'verify_l4_extend.py',     {},                       True),
     ('L4 开场动作',  'verify_l4_opening.py',    {},                       True),
     ('L4 触摸部位',  'verify_l4_touchpart.py',   {},                       True),
