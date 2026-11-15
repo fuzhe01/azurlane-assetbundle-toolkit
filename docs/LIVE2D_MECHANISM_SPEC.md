@@ -4235,6 +4235,71 @@ type=10（轮询抓瞬态帧）两次栽在同一条上。
 · L6 遮罩/分屏：**blocked**，需 3 张 feiteliekaer_4 游戏截图
 ```
 
+### 33.7 逐项审查续：补 `type=9` / `type=11` 两个参数敏感分支
+
+**真源逐字**（两者不可合并）
+```lua
+-- :1119-1136  type=9 DRAG_CLICK_PARAMETER
+if checkClickAction() then
+    GET_PARAMETER(actionTrigger.parameter, function(v)
+        if math.abs(uv0 - v) <= 0.05 then ACTION_APPLY end   -- uv0 = num，点值容差含等号
+    end)
+end
+-- :1028-1044  type=11 DRAG_CLICK_RANGE
+if checkClickAction() then
+    GET_PARAMETER(name, function(v)
+        if uv1[1] <= v and v < uv1[2] then ACTION_APPLY end   -- 半开区间 [lo,hi)
+    end)
+end
+```
+
+#### ★ 审查挖出的第 4 个真实缺陷：`num=0` 被导出器当「无设置」丢掉
+
+```python
+# scripts/build_ship_l2d_map.py（修前，L448 / L472 两处）
+for k in ('down','focus','target','num','time','rate', ...):
+    if at.get(k) not in (None, '', 0):   # ← 数值 0 也被过滤
+        extra[k] = at[k]
+```
+
+**`num = 0` 是合法判定值**，真源 `wuzang_3` 两组各 6 条里各有一条明确写了它
+（`touch_drag3` / `touch_drag9`）。被过滤后：
+```
+产物 r.num = None
+⇒ 前端 type=9 分支 `want===null` ⇒ return false
+⇒ 参数=0 时该区**完全不响应**
+```
+**修**：只对 `num` 放行 0，其它字段的 0 仍等于「无设置」（避免误伤）。
+
+#### WF-15 零回退比对（换入前）
+```
+模型数 153→153，无 lost / gained
+4124 行里**只有 2 行变化**：
+  wuzang_3[3].num : None → 0
+  wuzang_3[9].num : None → 0
+其余逐字段完全一致
+```
+
+#### 判据 4/4（`verify_l4_type9_11.py`）
+
+```
+P1  type=9  num=0 参数=0   ⇒ touch_drag3 (num=0)   ← 修复点，回归防护
+P2  type=9  容差含等号      0.19→命中 / 0.25→命中 / 0.26→不命中
+P3  type=11 区间翻转        参数2→[0,5) touch_drag9 ; 参数7→[5,10) touch_idle8
+P4  阴性：hi=5 边界          ⇒ touch_idle8（证明是半开 [lo,hi)，不是闭区间）
+```
+
+**P1/P2/P3/P4 都只改「参数值」一个自变量，结论翻转。**
+
+#### 观测口径的一个坑（判据写法）
+
+```
+跨帧写入参数会被 stateApply 每帧覆盖成 0（实测设 2 或 7 后读回都是 0）
+⇒ 必须在**同一次 CDP ev 里**「写参数 + 立刻读 __l2ActionFor」
+⇒ 用 __l2FireTrigger 走完整门控链反而读不到（门控链 + 覆盖交织）
+```
+这与 type=10 那轮「瞬态帧不该用轮询抓」是同族：**观测点必须落在产品真正读值的那一刻**。
+
 ## 五、待读清单
 
 ```

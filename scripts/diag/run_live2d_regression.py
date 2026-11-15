@@ -73,6 +73,7 @@ LAYERS = [
     ('L4 type3按住', 'verify_l4_type3.py',       {},                       True),
     ('L4 type1双门', 'verify_l4_type1.py',       {},                       True),
     ('L4 type10进度','verify_l4_type10.py',       {},                       True),
+    ('L4 type9/11','verify_l4_type9_11.py',   {},                       True),
     ('L5 联动',      'verify_l5_relation.py',    {},                       True),
     ('L5 listener',  'verify_l5_listener.py',  {},                       True),
     ('附加 保持性',  'verify_param_handoff.py',  {},                       True),

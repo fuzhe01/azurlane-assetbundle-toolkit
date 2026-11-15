@@ -445,8 +445,18 @@ def classify(row):
         for k in ('down', 'focus', 'target', 'num', 'time', 'rate',
                   'parameter', 'trigger_index', 'trigger_name', 'trigger_rate',
                   'parameter_range'):
-            if at.get(k) not in (None, '', 0):
-                extra[k] = at[k]
+            # ★ 2026-11-15 逐项审查修复：**`num=0` 是合法判定值，不能当「无设置」丢掉**。
+            #   真源 `live2ddrag.lua:1119-1136` type=9 用 `|num - 参数值| <= 0.05` 裁决；
+            #   `wuzang_3` 两组各 6 条里各有 1 条明确写 `num = 0`（touch_drag3 / touch_drag9）。
+            #   旧写法 `not in (None,'',0)` 把它过滤 ⇒ 产物里 r.num=None
+            #   ⇒ 前端 `want===null` ⇒ 参数=0 时该区**完全不响应**（实测 __l2ActionFor 返回 null）。
+            #   ⚠️ 只对 `num` 放行 0；其它字段（down/focus/target/time/rate…）的 0 仍等于无设置。
+            v = at.get(k)
+            if k == 'num':
+                if v is not None and v != '':
+                    extra[k] = v
+            elif v not in (None, '', 0):
+                extra[k] = v
         return 'action', extra
     if at.get('action_list'):
         extra['action_list'] = at['action_list']
@@ -469,8 +479,13 @@ def classify(row):
         for k in ('target', 'down', 'focus', 'num', 'time', 'rate',
                   'parameter', 'trigger_index', 'trigger_name', 'trigger_rate',
                   'parameter_range'):
-            if at.get(k) not in (None, '', 0):
-                extra[k] = at[k]
+            # 同上：`num=0` 合法，只对它放行 0（2026-11-15 逐项审查）
+            v = at.get(k)
+            if k == 'num':
+                if v is not None and v != '':
+                    extra[k] = v
+            elif v not in (None, '', 0):
+                extra[k] = v
         return 'action', extra
     # type 7 = DRAG_LISTENER_EVENT（无 action 的纯事件）
     if t == 7:
