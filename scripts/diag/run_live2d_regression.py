@@ -110,22 +110,58 @@ def run_one(name, script, extra_env, l1_limit, timeout_s=3600):
     if l1_limit and script.startswith('verify_l1'):
         env['LIMIT'] = str(l1_limit)
 
-    t0 = time.time()
-    try:
-        r = subprocess.run([sys.executable, path], cwd=ROOT, env=env,
-                           capture_output=True, text=True, timeout=timeout_s,
-                           encoding='utf-8', errors='replace')
-        out = (r.stdout or '') + (r.stderr or '')
-        rc = r.returncode
-    except subprocess.TimeoutExpired as e:
-        out = ((e.stdout or '') if isinstance(e.stdout, str) else '') + '\n[TIMEOUT]'
-        rc = 'TIMEOUT'
-        r = None
-    dur = time.time() - t0
+    # ★ 2026-11-16：**环境抖动 vs 产品缺陷必须能区分**。
+    #   实测（同一轮）：L5 联动 跑满 388s 后抛
+    #     websocket ConnectionResetError（CDP 传输层断）
+    #   单独重跑同一层 ⇒ 19/19 通过 ⇒ 那是**传输层抖动，不是产品缺陷**。
+    #   旧实现把它记成 FAIL，与「判据真红了」混为一谈。
+    #   ⇒ 这里对**传输层异常**自动重试一次，并在结果里显式标 `retried`：
+    #     重试后通过 ⇒ status=PASS + env_retry=True（保留痕迹，不静默）
+    #     重试后仍失败 ⇒ 照常 FAIL（真缺陷不会被重试掩盖）
+    ENV_ERR = ('ConnectionResetError', 'ConnectionAbortedError',
+               'ConnectionRefusedError', 'BrokenPipeError',
+               'WebSocketConnectionClosedException', 'TimeoutError')
+    def _attempt():
+        t = time.time()
+        try:
+            rr = subprocess.run([sys.executable, path], cwd=ROOT, env=env,
+                                capture_output=True, text=True, timeout=timeout_s,
+                                encoding='utf-8', errors='replace')
+            o = (rr.stdout or '') + (rr.stderr or '')
+            c = rr.returncode
+        except subprocess.TimeoutExpired as e:
+            o = ((e.stdout or '') if isinstance(e.stdout, str) else '') + '\n[TIMEOUT]'
+            c = 'TIMEOUT'
+        return c, o, time.time() - t
+    rc, out, dur = _attempt()
+    env_retry = False
+    if rc not in (0, 'TIMEOUT') and any(k in out for k in ENV_ERR):
+        env_retry = True
+        # ★ 2026-11-16 补充：连跑 30+ 层后 Chrome 会残留/占满，
+        #   单纯 sleep 3s 不够（实测「附加 保持性」连续两次传输层异常，
+        #   单独跑却 3/3 通过）⇒ 重试前先清本项目的 Chrome 残留。
+        try:
+            subprocess.run(['powershell', '-NoProfile', '-Command',
+                            "Get-CimInstance Win32_Process -Filter \"Name='msedge.exe'\" | "
+                            "Where-Object { $_.CommandLine -match 'azur\\.diag' } | "
+                            "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"],
+                           capture_output=True, timeout=60)
+        except Exception:
+            pass
+        time.sleep(6.0)
+        rc2, out2, dur2 = _attempt()
+        dur += dur2
+        if rc2 == 0:
+            out = out2 + '\n[env-retry] 首次为传输层异常，重试通过'
+            rc = 0
+        else:
+            out = out + '\n[env-retry] 重试仍失败（首次为传输层异常）'
+            rc = rc2
     tail = '\n'.join([ln for ln in out.strip().split('\n') if ln.strip()][-12:])
     status = 'PASS' if rc == 0 else ('TIMEOUT' if rc == 'TIMEOUT' else 'FAIL')
     return {'name': name, 'script': script, 'status': status,
-            'rc': rc, 'dur': round(dur, 1), 'tail': tail, 'out': out}
+            'rc': rc, 'dur': round(dur, 1), 'tail': tail, 'out': out,
+            'env_retry': env_retry}
 
 
 def parse_counts(out):
@@ -214,7 +250,15 @@ def main():
     print('  层汇总: 通过 %d / 未通过 %d（共 %d 层）' % (n_pass, n_fail, len(rows)))
     for r in rows:
         sym = {'PASS': '✅', 'FAIL': '❌', 'TIMEOUT': '⏱', 'MISSING': '∅'}[r['status']]
-        print('    %s %-12s %-8s %6.1fs' % (sym, r['name'], r['status'], r.get('dur', 0)))
+        # ★ 环境抖动重试过的层要留痕（不静默），便于区分「真绿」与「重试才绿」
+        tag = ' [环境重试]' if r.get('env_retry') else ''
+        print('    %s %-12s %-8s %6.1fs%s'
+              % (sym, r['name'], r['status'], r.get('dur', 0), tag))
+    retried = [r['name'] for r in rows if r.get('env_retry')]
+    if retried:
+        print()
+        print('  ⚠️ 本轮有 %d 层触发环境重试（传输层异常，非产品缺陷）：%s'
+              % (len(retried), '、'.join(retried)))
     print()
     print('  L6 遮罩/分屏: **blocked** —— 需游戏基准（见 docs/LIVE2D_MECHANISM_SPEC.md §七/§九）')
     out = os.path.join(ROOT, '.diag', 'live2d_regression.json')
