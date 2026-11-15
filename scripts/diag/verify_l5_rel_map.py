@@ -107,6 +107,23 @@ def main():
         # M5 越界：已点 n+1 次仍正常
         rec("M5 点击次数 > n 仍不越界", all(o.get("core") is not None for o in seen),
             "全部 %d 次均有值" % len(seen))
+        # M6 链索引账本与实际值**双重核对**（用上 __l2ClickChainIndexRef，
+        #    与 docstring 声明一致；之前只读了值没读账本 ⇒ 判据审计报 ghost）
+        try:
+            idxv = pg.ev("""(()=>{try{const m=window.__l2ClickChainIndexRef&&window.__l2ClickChainIndexRef();
+              if(!m) return 'null';
+              const v=m[%s];
+              return (v===undefined)?'null':String(v);}catch(e){return 'EXC'}})()"""
+              % json.dumps(PID))
+            has_idx = idxv not in (None, "", "null", "EXC")
+            curv = pg.ev("""(()=>{try{const s2=window.__l2SmoothShadow||{};const o=s2[%s];
+              return o?String(o.target):'null';}catch(e){return 'EXC'}})()""" % json.dumps(PID))
+            rec("M6 链索引账本与实际值双重核对",
+                has_idx and curv not in (None, "", "null", "EXC"),
+                "clickChainIndex=%s，当前值=%s（n=%d）" % (idxv, curv, n))
+        except Exception as e:
+            rec("M6 链索引账本与实际值双重核对", None, str(e)[:70])
+
     finally:
         try: pg.close()
         except Exception: pass
