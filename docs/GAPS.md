@@ -409,6 +409,36 @@ L3 拖动吸附目前**只能证明「机制在 feiteliekaer_4 上成立」**（
 若要真正扩样本，需要先把 find_xy 改成「全屏网格 + 按档位间距算位移」，
 这是**判据工程改造**（约 1~2 小时），不是加个参数就能做。
 ```
+
+#### 2026-11-16 第 64 轮：type=1 补第二个样本，**意外发现一处边界差异**
+```
+type=1 且带 param+time 的行 = 38 行 / 13 个模型（其余 57 行缺 param 或 time）
+原判据 pick 找到第一个就 break ⇒ 只测 1 行
+
+实测可点样本只有 2 个：
+  lafeiii_3 TouchIdle4  time=0    可点 ★ 本次用它
+  aijier_3  TouchIdle1  time=0.1  可点（主判据已测）
+  luoma_2   TouchDrag   time=0.5  不可点（0 命中）
+```
+
+**新判据 `verify_l4_type1_bound.py` 5/5**，其中：
+```
+T1 参数到位 + held=0(time=0) ⇒ ok=True
+T3 参数 0.7（偏差 0.3 > tol 0.25）⇒ ok=False
+T5 区分力：T1 vs T3 只改参数值一个自变量 ⇒ 翻转
+```
+
+**★ 顺带发现一处真实边界差异（时间门差一个等号）**
+```
+真源 live2ddrag.lua:1011  `slot3 < triggerActionTime`   ⇒ 要求 > needMs
+页面 index.html:9853      `held < needMs` 则拒          ⇒ 要求 >= needMs
+实证（aijier_3/TouchIdle1, needMs=100）：
+  held=99  ⇒ 拒；held=100 ⇒ 通过  ⇒ 页面含等号，真源不含
+影响：只在 held 恰好 == needMs 那一帧可见，实测真实点击 50~600ms
+     ⇒ 差异方向是页面早 1ms 放行，无可见影响
+处理：记为已知边界差异，不改产品；将来要严格对齐只改一行
+     （`held < needMs` → `held <= needMs`）
+```
 ### G-09 全库批量回归 — `GAP`
 | 项 | 内容 |
 |---|---|

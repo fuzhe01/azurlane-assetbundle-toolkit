@@ -77,6 +77,7 @@ LAYERS = [
     ('L4 触发门控',  'verify_l4_gate.py',        {},                       True),
     ('L4 type3按住', 'verify_l4_type3.py',       {},                       True),
     ('L4 type1双门', 'verify_l4_type1.py',       {},                       True),
+    ('L4 type1边界','verify_l4_type1_bound.py', {},                       True),
     ('L4 type10进度','verify_l4_type10.py',       {},                       True),
     ('L4 type9/11','verify_l4_type9_11.py',   {},                       True),
     ('L4 type13/5','verify_l4_type13_5.py',   {},                       True),

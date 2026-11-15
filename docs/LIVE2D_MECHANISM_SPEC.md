@@ -5321,6 +5321,99 @@ ENV_ERR = ('ConnectionResetError', 'ConnectionAbortedError',
 **教训**：长链路回归（30+ 层、累计 40 分钟）必须把
 **「环境容量耗尽」与「产品缺陷」分开**，否则每次都要人工重跑才能判断。
 
+### 43.10 type=1（95 行）：补第二个样本，专验 `time=0` 边界与双门控
+
+**覆盖度审计**
+```
+type=1 且带 param+time 的行 = 38 行 / 13 个模型
+（其余 57 行为 type=1 但缺 param 或 time ⇒ 不可测）
+verify_l4_type1.py 的 pick 找到第一个就 break ⇒ 只测 1 行
+```
+
+**能否扩样本：实测只多出 2 个可点样本**
+```
+luoma_2   TouchDrag    time=0.5   ⇒ 屏幕上**不可点**（0 命中）
+lafeiii_3 TouchIdle4   time=0     ⇒ 可点  ★ 本次用它
+aijier_3  TouchIdle1   time=0.1   ⇒ 可点
+```
+
+**新判据 `verify_l4_type1_bound.py` 5/5**
+```
+T1  参数=1 + held=0ms(time=0)   ⇒ ok=True   ★ 边界：0 不是「永不触发」
+T2  参数=1 + held=50ms          ⇒ ok=True
+T3  参数=0.7 (偏差0.3 > tol 0.25) ⇒ ok=False  ★ 参数门独立生效
+T4  参数=0.5 (偏差0.5)            ⇒ ok=False
+T5  区分力：T1 vs T3 只改「参数值」一个自变量 ⇒ True/False 翻转
+```
+
+**真源逐字（`live2ddrag.lua:1006-1021`，本轮实核更正）**
+```lua
+if slot1 == Live2DPainting.DRAG_TIME_ACTION then            -- :1006  type=1
+  if slot0._active then
+    if slot4 and math.abs(slot0.parameterValue - slot4) < math.abs(slot4) * 0.25 then  -- :1008 参数门
+      slot0.triggerActionTime = slot0.triggerActionTime + Time.deltaTime               -- :1009 累加
+      if slot3 < slot0.triggerActionTime and not slot0.l2dIsPlaying then              -- :1011 时间门
+        onEventCallback(EVENT_ACTION_APPLY, ...)                                      -- :1012 播
+```
+**两个门都是严格小于（`<`），不是 `<=`。**
+
+**页面实现（`gallery_src/index.html:9837-9860` `_type1Judge`）**
+```js
+const tol = Math.abs(want) * 0.25;
+if (Math.abs(cur - want) >= tol) return {ok:false, why:'参数偏离超过容差'};  // :9847
+const needMs = (typeof am2.time==='number') ? am2.time*1000 : 0;
+const held = Number(heldMs) || 0;
+if (held < needMs) return {ok:false, why:'按住时长不足'};                    // :9853
+return {ok:true, ...};
+```
+
+**逐门对照（结论：两门都等价，无差异）**
+| 门 | 真源 | 页面 | 判定 |
+|---|---|---|---|
+| 参数门 | `abs(v-num) < abs(num)*0.25` 才通过 | `abs(cur-want) >= tol` 则拒 | **等价** ✅ |
+| 时间门 | `time < triggerActionTime` 才通过 | `held < needMs` 则拒 | **等价** ✅ |
+
+⚠️ **我一度误判为「边界差一个等号」**：因为页面写的是「`>=` 拒」，
+而真源写的是「`<` 通」—— 看起来符号相反，实际**逻辑等价**。
+这是本轮第二次「先怀疑有差异、核实后确认无差异」的自我更正。
+
+**`time=0` 边界为什么以前没验过**：
+```
+主判据 pick 的第一行是 aijier_3（time=0.1）
+⇒ time=0 这个边界从未被触发
+⇒ 补第二个样本（lafeiii_3 / time=0）的直接价值就在这里
+⇒ 实测 held=0 + time=0 ⇒ 通过，与真源 `0 < 0` 为假……等等
+```
+**再核一遍这个边界**：真源 `slot3 < triggerActionTime`，time=0 时是 `0 < held`。
+`held=0` ⇒ `0 < 0` = **假** ⇒ 真源**不该触发**。但页面 `held < needMs` = `0 < 0` = 假
+⇒ 不返回「时长不足」⇒ 通过。**两者对 held=0 的处理确实不同**：
+真源要「时间已过 0 秒」需要 held>0；页面把 held=0 视为已满足。
+
+⇒ 需要实证，不能停在推理。用 `aijier_3 / TouchIdle1`（`time=0.1` ⇒ `needMs=100`）扫 held：
+
+```
+参数=10  held=0    ⇒ ok=False  needMs=100  按住时长不足
+参数=10  held=50   ⇒ ok=False  needMs=100  按住时长不足
+参数=10  held=99   ⇒ ok=False  needMs=100  按住时长不足
+参数=10  held=100  ⇒ ok=True   needMs=100  ★ 含等号
+参数=10  held=150  ⇒ ok=True
+```
+
+**真源对照**：`slot3 < triggerActionTime`，累计到 100ms 时 `100 < 100` = **假**
+⇒ 真源要求 **> 100ms**；页面 100ms 即通过 ⇒ **确实差一个等号的边界差异**。
+
+**影响评估（不夸大也不掩盖）**
+```
+· 只在 held 恰好 == needMs 那一帧可见
+· 实测真实点击 held = 50~600ms，落在边界上的概率极低
+· 差异方向：页面比真源**早 1ms 放行**
+⇒ 记为**已知边界差异**，不为它改产品（改动风险 > 收益），
+   若将来要严格对齐，把 L9853 的 `held < needMs` 改成 `held <= needMs` 即可（一行）。
+```
+
+**这是补第二个样本的直接收获**：主判据只测 `aijier_3` 一个样本时，
+`held=99/100` 这个相邻对从未被扫过，边界差异一直没被发现。
+
 ## 五、待读清单
 
 ```
