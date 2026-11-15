@@ -1,7 +1,7 @@
 ---
 name: live2d-web-runtime-integration
 description: 在网页里集成 Live2D Cubism Web 运行时做模型渲染与动作播放（pixi 6.5.2 + live2dcubismcore 5.1.0 + pixi-live2d-display 0.4.0 组合），覆盖 model3.json 加载、动作触发（startMotion 传参陷阱）、按部位点击触发（HitAreas 命中判定）、模型尺寸与 fit 基准、交互层反模式、内存销毁与无头 CDP 验证判据，**以及"点模型说话 + 台词字幕"层（§9：语音被下一条动作 dispose、首播竞态、按皮肤序号取词、正文与音频同源、字幕要在全屏目标内、开关验收要反向证据、"这一格没声"要先分清是没接上还是上游没下发）**，**以及逐帧探针的仪器体检前置（§25：十三条仪器 bug，含「手动 `im.update` 步进不能代替自然播放」与「冻结后首帧 extract 仍会推进一次，必须先丢弃一帧」、出帧源解耦、采样点挂 `coreModel.update` 入口、保活必须周期重发、坐标只许用页面出口、`stringify` 丢 undefined 键、pins 对比须先让渡）**，**以及「模型少了一个部件」的定性流程（§27：不透明度绑定反查必须带阳性对照、几何镜像配对区分「有件但关着」与「真的缺件」、真实播放态不冻结审计回答观感、像素差分不能当缺件证据、canvas rect 只许问页面、`getParameterId` 不存在、`getParameterIndex` 越界返回 count）**。当需要让 .moc3/.model3 模型在浏览器里"真的动起来"、或反馈"模型不动/乱抖/点不出动作/显示不全/少一只鞋少一条腿/某个部位消失"、或要在国内网络下载 Live2D 运行时库时使用。触发词：Live2D 网页播放、Cubism 运行时、pixi-live2d-display、Live2DModel 动作、模型点不动、idle 不播、HitAreas 点击、播完动作就卡死、判定区全丢、参数残留复位、模型画面是碎片堆、部件乱叠在一起、贴图错绑、Textures 顺序、加载成功但画面错乱、话没说完就被掐、一点声音都没有、台词字幕、点立绘出声、全屏没字幕、有声没字幕、audio 播放器看不见、逐帧探针、出帧源、1Hz 节流、fps 假绿、探针仪器坏了、部位消失、少一只鞋、少一条腿、部件是不是丢了、参数反查、不透明度绑定、镜像配对、参数效果测量、冻眨眼、相对阈值、整模重建。不适用于 Live2D 模型文件的 AssetBundle 逆向还原（那是 unity-assetbundle-painting-restore）与纯截图导出（headless-chrome-cdp-batch-export）。
-version: 1.10.84
+version: 1.10.85
 ---
 
 # Live2D 网页运行时集成
@@ -3879,6 +3879,37 @@ for k in (..., 'num', 'time', ...):
 · 要区分「全局不存在」「闭包内存在」「大小写不同」「坐标空间不同」
 · 优先用产品自己提供的只读出口，而不是猜 window.X
 ```
+
+### §51 说「对象没暴露 X」之前，回到源码把 return 语句找全
+
+**2026-11-16 实证（`paramExec.cells`）**
+```
+第 61 轮结论：「paramExec 未暴露 cells」⇒ 判定「读本帧写入名单」这条路不通
+第 62 轮实核：return 是 `{put, commit, cells, snap, getLast:()=>lastSnap}`
+             ⇒ cells 就在里面，且页面早有只读出口 __l2ExecDump()
+为什么看错：只搜了 IIFE 里 `return` 之后 400 字 —— 那段是一大段注释，
+           真正的 return 在 2 万字符的末尾
+```
+
+**这是 §43「出口/变量不存在的结论本身要核」的直接复发**，但形态更具体：
+```
+不是「没搜」，而是「搜到了注释里的 return，以为那就是全部」。
+```
+
+**硬动作**：
+```
+判断「某对象有没有暴露成员」时，不许用「return 之后 N 字」这种窗口，
+必须：
+  ① 定位 IIFE / 函数的**真实结束位置**（配对的 }); ），只看它之前的最后一段
+  ② 或用 rfind('return') 取最后一个
+  ③ 更直接：运行时真的去点一下那个成员（typeof pe.cells / pe.cells.size），
+     一次调用胜过十次读源码
+```
+
+**附带**：成员存在 ≠ 成员可用。
+`cells` 静置时是空的（`commit` 末尾 `cells.clear()`），
+要在**每帧快照**里读 —— 页面已有 `__l2ExecDump()` 做这件事，
+优先用它而不是自己去碰 `cells`。
 
 ### §50 「值恒定」类判据几乎总是没有区分力
 

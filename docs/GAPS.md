@@ -341,8 +341,13 @@ G-19 / 规格书 L1868-1871：**遮罩裁切边界** 221..519（-30 档）
    ⇒ byParam 能给出「某参数被写多少次」（实测 shi_2/Param26 被写 188 次）
    ⇒ 但 byCaller 是**全参数聚合**，不按参数分 ⇒ 无法回答「是谁写了 Param26」
    ⇒ 不足以下结论
-② window.__l2ParamExecRef() 读 paramExec 的 cells Map
-   ⇒ 该对象未对外暴露 cells（只有 put/commit 等），拿不到「本帧将写哪些参数」
+② ~~window.__l2ParamExecRef() 读 paramExec 的 cells Map
+   ⇒ 该对象未对外暴露 cells~~ ← **本条已被推翻（2026-11-16 第 62 轮实核）**
+   paramExec 的 return 是 `{put, commit, cells, snap, getLast}`，
+   **cells 就在里面**；且页面早有只读出口 `window.__l2ExecDump()`（L11434）
+   = `paramExec.getLast()` = 上一帧 commit 前对 cells 的快照。
+   上一轮看错的原因：只搜了 IIFE 里 `return` 后 400 字，那段是注释，
+   真正的 return 在 2 万字符末尾 ⇒ 又一次「结论要回源码核实」。
 ③ 强制写入偏离值看是否被覆盖
    ⇒ 实测 Param26 与 ParamAngleX 都写 25 后被覆盖回 0
    ⇒ **两者表现相同** ⇒ 没有区分力（core 只在 update 时读值，外部写入本就不持久）
@@ -356,6 +361,20 @@ L2「不需重申」这条目前**只能证明机制在代表模型上成立**�
   （例如 __l2ParamExecDump() 返回 cells 的 key 列表）。这是**产品侧改动**，
   不在「等游戏基准」范围内，属于可选增强，需用户决定是否做。
 ```
+
+#### 2026-11-16 第 62 轮：已用 `__l2ExecDump()` 做出**有区分力**的判据
+```
+verify_l2_write_list.py 5/5：
+  X1 阳性 ParamAngleX 在名单(prio=17 视线)
+  X2 阳性 Param26 在名单(prio=16 react_pos)
+  X3 阴性 不存在的参数不在名单  ← 证明不是恒返回全集
+  X4 值独立性 21 个 val=0 仍被写 ← 第61轮否决版的盲区，本判据能区分
+```
+**同时发现一个口径缺口**：「不需重申 171 行」的统计只按 `at.type`/`offset` 判定，
+未计入四类每帧写入源（视线17/gyro14/react16/口型18）
+⇒ `shi_2` 的 13 个「不需重申」参数实际每帧都被写。
+**本意（drag 目标值不重申）仍成立，但表述应改为「drag 目标值不重申」**，
+避免被读成「完全不写」。
 ### G-09 全库批量回归 — `GAP`
 | 项 | 内容 |
 |---|---|

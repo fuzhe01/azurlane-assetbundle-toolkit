@@ -62,6 +62,7 @@ LAYERS = [
     ('L1 C1-2抽样','sample_l1_c12.py',        {'SAMPLE_N':'19'},         True),
     ('L2 参数写入',  'verify_l2_params.py',      {},                       True),
     ('L2 不重申',    'verify_l2_no_repeat.py',   {},                       True),
+    ('L2 写入名单','verify_l2_write_list.py',   {'SHIP':'shi_2'},          True),
     ('L2 物理',      'verify_l2_physics.py',     {},                       True),
     ('L2 gyro',     'verify_l2_gyro.py',        {},                       True),
     ('L3 拖动吸附',  'verify_l3_snap.py',        {'SHIP': 'feiteliekaer_4',
