@@ -12825,6 +12825,14 @@ async function renderLive2D(s, sk){
             const _keyA=_cgAnim+'|'+String(_r.action);
             if(_nt>=_rate && window.__l2AnimApplied!==_keyA){
               window.__l2AnimApplied=_keyA;
+              /* ★ 2026-11-15 审查：持久触发出口（只读）。
+                 复位逻辑（下方）用 currentGroup 前缀判断，而 play() 之后
+                 currentGroup 立刻变成动作名 ⇒ 下一帧就把 __l2AnimApplied 清掉
+                 ⇒ 探针永远读不到。这里额外记一个单调递增的触发序列，
+                 让判据能观测「本轮是否真的触发过」，不受复位影响。 */
+              try{ window.__l2AnimFireN=(window.__l2AnimFireN||0)+1;
+                   window.__l2AnimFireLast={group:_cgAnim, action:String(_r.action),
+                                            nt:+_nt.toFixed(3), rate:_rate}; }catch(e){}
               const _act=Array.isArray(_r.action)? pickAction(_r.action) : _r.action;
               if(_act) try{ play(_act); }catch(e){}
             }

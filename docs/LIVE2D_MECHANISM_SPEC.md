@@ -4131,6 +4131,110 @@ type=10 共 28 行 / 264 模型中的一部分
 
 这是**已定位、尚未修**的一处语义差异，记入 GAPS。
 
+## 三十三、逐项审查（用户要求「每项修改都要逐项审查」，2026-11-15）
+
+### 33.1 审查方法
+
+对每一处产品代码改动，强制还原五段证据链，缺一段即不通过：
+```
+① 真源依据（文件:行号，逐字）
+② 实现位置（gallery_src/index.html 行号）
+③ 判据脚本（scripts/diag/verify_*.py）
+④ 阴性对照（改一个自变量，结论必须翻转）
+⑤ 最新实测（本次真跑，不引用历史结论）
+```
+
+### 33.2 逐项结论表
+
+| # | 改动点 | 真源依据 | 实现 | 判据 | 阴性对照 | 本次实测 |
+|---|---|---|---|---|---|---|
+| 1 | L1 三层嵌套构图 | `live2dpainting.lua` + `ship_skin_template` | `baseK=(_sc/_ppu)*_sp` | `verify_l1_conformance.py` | 26 个 `_hx` 走默认 52 偏差 0 | 全量 264/264（历史），quick 跳过 |
+| 2 | `IsLimitYPos` 四消费点 | `mainlive2dpainting.lua:22-28` / `mainpaintingview.lua:362` | `isLimitYPosModel()` | `verify_l1_limitypos.py` | Y2 名单外 / Y3 关开关 / Y6 两轴都动 / Y7 resize | **7/7** ✅ |
+| 3 | L2 参数写入 | `live2ddrag.lua:631-666,803-832` | `_parameterUpdateFlag` 口径 | `verify_l2_params.py` | 5 条含边界 | **5/0** ✅ |
+| 4 | L2 不重申 171 行 | 同上 + 实测曲线 0 命中 | — | `verify_l2_no_repeat.py` | N2 无驱动参数恒定 | **4/0** ✅ |
+| 5 | L2 物理层 | `physics3.json` | vendor `CubismPhysics` | `verify_l2_physics.py` | H4 阳性 `ParamQianFa*` 58/58 | **4/0** ✅ |
+| 6 | L2 gyro | `live2ddrag.lua:737-776` | `gyroTable()` :5985 | `verify_l2_gyro.py` | G3 无 gyro 模型 touchX 恒 0 | **3/0** ✅ |
+| 7 | L3 吸附 | `updatePartsParameter:309-364` | `onUp` dragDown 分支 | `verify_l3_snap.py` | S2 过中点进下一档 | **3/0** ✅ |
+| 8 | L4 点击 30px/0.5s | `checkClickAction:1412-1426` | `_cdx/_cdy` 单次位移 | `verify_l4_click.py` | C3(31px) C5(0.6s) C6(绕圈) | **6/0** ✅ 本次真跑 |
+| 9 | L4 type=12 | `checkActionInExtendFlag:1281` | `_gateSets()` 并入 ignore | `verify_l4_extend.py` | 4 条 | **4/0** ✅ |
+| 10 | L4 开场 `change_in>login` | `mainlive2dpainting:314-326` | `__l2OpeningPicked` | `verify_l4_opening.py` | O2 不含组仍播 login | **3/0** ✅ |
+| 11 | L4 触摸部位 | `live2dpainting:616-634` | `dpIndexOf/hitAt` | `verify_l4_touchpart.py` | T3 头单点（本次缺，N/A） | 3/0 + 1 N/A ✅ |
+| 12 | L4 触发门控 | `isActionTriggerAble:1332-1352` | `_coolBlocked` :4638 | `verify_l4_gate.py` | W3 gameMode OFF 不拦 | **3/0** ✅ |
+| 13 | L4 type=3 按住 | `updateTrigger:1045-1076` | `_type3HoldTick` | `verify_l4_type3.py` | K3 按住不足不播 | 3/0 + 1 N/A ✅ |
+| 14 | L4 type=1 双门 | `updateTrigger:1006-1021` | `_type1Judge` :9837 | `verify_l4_type1.py` | Y3 参数偏离压过时长 | **4/0** ✅ |
+| 15 | **L4 type=10** | `updateTrigger:1137-1174` | :12769 `_seqAllS/_dragS` + :12826 `__l2AnimFireN` | `verify_l4_type10.py` | **J2 不匹配组 / J3 匹配组** | **5/0** ✅ 本轮修判据后 |
+| 16 | L5 联动 | `updateRelationValue:841-902` | relation 写入链 | `verify_l5_relation.py` | R2 19 行全量 | **19/0** ✅ |
+| 17 | L5 listener | `listenerChange/Apply` | `_idleApplyFor` | `verify_l5_listener.py` | 4 条四通道 | **4/0** ✅ |
+| 18 | 拖动状态持久化 | `live2ddrag.lua:1442-1458` | `__l2SaveDragState` | 手动 reload 闭环 | 关 `__l2DragSave=0` | 已验 ✅ |
+| 19 | 保持性 / 分屏线 | — | — | `verify_param_handoff.py` / `verify_split_follow.py` | 各含阴性 | 3/0 · 2/0 ✅ |
+
+### 33.3 审查发现的三个真实问题（均已修）
+
+#### 问题① 回归 `parse_counts` 不认英文汇总行
+```
+6 个后期判据输出 `pass N / fail M / N/A K`，旧正则只认中文
+⇒ ok_n/bad_n 恒 None
+⇒ main() L200 的 `real` 判定（要求 isinstance(bad_n,int)）失效
+⇒ 这几层即使全红，退出码从 2（真缺陷）降成 1（环境/其它）
+⇒ 「真缺陷」与「环境问题」无法区分
+```
+**修**：`parse_counts` 增 `\bpass\s+(\d+)\s*/\s*fail\s+(\d+)` 分支。
+**验证**：6 用例（中文通过/失败、英文通过/失败、百分号、无关行）全过；
+阴性对照 `bad_n=None ⇒ real=False` vs `bad_n=3 ⇒ real=True` ✅。
+
+#### 问题② `verify_l4_type10.py` 从未纳入回归表，且本身是红的
+```
+上一轮声称「修复 type=10」并报 17/17 全绿，但：
+  · 该判据输出 `pass 3 / fail 1`（J3 红）
+  · 它不在 run_live2d_regression.py 的 LAYERS 里 ⇒ 回归根本没跑它
+⇒ 上一轮的「17/17」不含这一项，属于漏验
+```
+**修**：判据改写成对照版并纳入回归表（现 19 层定义）。
+
+#### 问题③ `type=10` 触发标记被复位逻辑立刻清掉
+```
+L12858: if(__l2AnimApplied && !String(...).startsWith(_cgAnim+'|')) __l2AnimApplied=null
+触发时写 key=`idle6|touch_idle16`，但 play() 后 currentGroup 变成 `touch_idle16`
+⇒ 下一帧前缀不匹配 ⇒ 立刻清成 null ⇒ 探针永远读不到（假失败）
+```
+**修**：产品补持久只读出口 `__l2AnimFireN`（单调递增）+ `__l2AnimFireLast`，不受复位影响。
+
+### 33.4 type=10 判据三版才稳定（审查过程如实记录）
+
+```
+v1 读 __l2Type10Dbg().applied           ⇒ 被复位清 null，恒读不到（假失败）
+v2 读 __l2AnimFireN 但 0.12s 轮询抓「进度越阈值帧」
+   ⇒ 触发在 play 后第一帧，轮询采不到 ⇒ nt 恒 None（假失败）
+v3 「不匹配组 / 匹配组」二选一对照，不逐帧采样
+   A 播 idle12(不匹配): fireN=0
+   B 播 idle6  (匹配)  : fireN=1, fireLast.nt=1 >= rate=0.85
+   ⇒ 只切换「组是否匹配」一个自变量，结果翻转 ⇒ 有区分力
+```
+**教训**：**瞬态帧不该用轮询抓**；判据要「改一个自变量、看结论翻转」，
+而不是「等一个瞬间出现」。本会话已在开场动作（固定 sleep 卡动作寿命边界）、
+type=10（轮询抓瞬态帧）两次栽在同一条上。
+
+### 33.5 自我更正：`__l2LocalHitAll` 确实存在
+```
+本会话中期我曾判断「该出口不存在」，并据此写了几轮探针修正。
+逐项审查实测：
+  L14013  window.__l2LocalHitAll=(cx,cy)=>(localHitAll(cx,cy)||[]).map(...)
+  L7262   window.__L2_LOCALHITALL=(x,y)=>...
+  L7235   window.__L2_HITALL=(x,y)=>hitAll(x,y).map(o=>o.name)
+⇒ 三者都定义；区别是**坐标空间与返回结构**，不是「存在/不存在」。
+   verify_l4_click.py 用的小写出口是有效的（本次实测 6/6 真跑）。
+```
+**教训**：「出口不存在」这个结论本身也要逐项核，不能凭一次 `typeof` 静默就定案。
+
+### 33.6 审查未覆盖 / 待确认项（如实标注，不假装完成）
+```
+· L1 全量 264/264 是历史结论，本轮 quick 模式跳过，未重跑
+· L4 触摸部位 T3（只命中 TouchHead 的单点）找不到 ⇒ N/A，非通过
+· L4 type=3 的 at.last 样本 chaijun_6 屏幕不可见 ⇒ N/A
+· G-26（currentGroup vs 真源 stateInfo 语义）仍需游戏截图确认
+· L6 遮罩/分屏：**blocked**，需 3 张 feiteliekaer_4 游戏截图
+```
+
 ## 五、待读清单
 
 ```

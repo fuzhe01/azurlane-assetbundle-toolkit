@@ -72,6 +72,7 @@ LAYERS = [
     ('L4 触发门控',  'verify_l4_gate.py',        {},                       True),
     ('L4 type3按住', 'verify_l4_type3.py',       {},                       True),
     ('L4 type1双门', 'verify_l4_type1.py',       {},                       True),
+    ('L4 type10进度','verify_l4_type10.py',       {},                       True),
     ('L5 联动',      'verify_l5_relation.py',    {},                       True),
     ('L5 listener',  'verify_l5_listener.py',  {},                       True),
     ('附加 保持性',  'verify_param_handoff.py',  {},                       True),
@@ -112,13 +113,25 @@ def run_one(name, script, extra_env, l1_limit, timeout_s=3600):
 
 
 def parse_counts(out):
-    """从子脚本输出里抓「通过 N / 失败 M / N/A K」这类汇总行（仅用于展示）。"""
+    """从子脚本输出里抓「通过 N / 失败 M / N/A K」这类汇总行（仅用于展示）。
+
+    ★ 2026-11-15 审查修复：6 个后期判据（l2_physics / l2_gyro / l4_gate /
+      l4_touchpart / l4_type3 / l4_type1 / l4_type10）输出的是**英文**汇总
+      `pass N / fail M / N/A K`，旧正则只认中文 ⇒ `ok_n/bad_n` 恒 None
+      ⇒ main() 的 `real` 判定（L200，要求 isinstance(bad_n,int)）失效
+      ⇒ 这几层即使真的全红，退出码也从 2（真缺陷）降成 1（环境/其它）。
+      这会让「真缺陷」与「环境问题」无法区分，属判据工程缺陷。
+    """
     import re
     for ln in out.split('\n'):
         m = re.search(r'通过\s*(\d+)\s*[/／]\s*失败\s*(\d+)', ln)
         if m:
             return int(m.group(1)), int(m.group(2))
         m = re.search(r'%\s*通过\s*(\d+)\s*/\s*失败\s*(\d+)', ln)
+        if m:
+            return int(m.group(1)), int(m.group(2))
+        # 英文汇总行：`  pass 3 / fail 0 / N/A 1`
+        m = re.search(r'\bpass\s+(\d+)\s*/\s*fail\s+(\d+)', ln, re.I)
         if m:
             return int(m.group(1)), int(m.group(2))
     # L1 用 "C1-1 通过 N / 失败 M / 异常 K"
