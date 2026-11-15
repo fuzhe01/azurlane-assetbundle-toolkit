@@ -1,0 +1,79 @@
+"""GAPS 开放项收口审计：只允许「等游戏基准」和「等用户确认」两类仍开放。
+
+## 起因（2026-11-15 逐项审查）
+GAPS.md 26 条里长期有 4 条标「GAP / 待修」，逐条核后发现：
+```
+G-15 交互提示层 → f6a604c 已用决定性数据撤回（drawTips 是 drawAreas 的严格子集）
+                   且页面 drawAreas 已实现 103 个判定区 ⇒ 「渲染层未实现」过期
+G-16 l2d_shift  → 正文结论早已是「构图取舍，不是 bug」，
+                   L1 第3项已定稿三层嵌套公式 264/264 通过 ⇒ 「单位换算未定」过期
+G-25 idle_enable→ 正文已判定「导出缺口但实际不可达，不实现」⇒ 应算闭环
+G-26 已在第 48 轮更正为「无可见缺陷」
+```
+⇒ 真正仍开放的只有 G-19（游戏截图）与 G-09（用户确认）。
+
+## 判据
+```
+S1  GAPS 条目数 = 26
+S2  标题明确标 GAP/BLOCKED/待 的开放项 = 恰好 {G-09, G-19}
+S3  两条都有「等游戏基准 / 用户确认」的明确条件（不是「还没查」）
+S4  NEGATIVE：往文档里插一条伪造的「G-99 待查」⇒ 判据必须变红
+```
+S4 用临时副本做，不改原文件。
+"""
+import io, os, re, sys, tempfile
+ROOT = r"D:\azurlane-assetbundle-toolkit"
+sys.stdout.reconfigure(encoding="utf-8")
+GAPS = os.path.join(ROOT, "docs", "GAPS.md")
+EXPECTED_OPEN = {"G-09", "G-19"}
+OPEN_MARKS = ("GAP", "BLOCKED", "待修", "待确认", "待定", "未定 — ")
+
+def scan(text):
+    """返回 (条目数, 开放项集合)。"""
+    blocks = re.findall(r"^### (G-\d+)([^\n]*)", text, re.M)
+    opened = set()
+    for gid, title in blocks:
+        # 已关闭/已核定/已修/不可达/C类/NODATA 一律不算开放
+        if any(k in title for k in ("已关闭", "已修", "已核定", "核定", "已定位",
+                                    "不可达", "不实现", "C 类", "NODATA", "非缺口",
+                                    "无可见缺陷", "已词")):
+            continue
+        if any(k in title for k in OPEN_MARKS):
+            opened.add(gid)
+    return len(blocks), opened
+ROWS = []
+def rec(name, ok, detail):
+    ROWS.append({"name": name, "ok": ok, "detail": detail})
+    print("%s %-46s %s" % ({True: "\u2705", False: "\u274c", None: "\u00b7"}.get(ok, "\u00b7"), name, detail))
+def main():
+    print("=== GAPS 开放项收口审计 ===")
+    s = io.open(GAPS, encoding="utf-8", errors="replace").read()
+    n, opened = scan(s)
+    rec("S1 GAPS 条目数 = 26", n == 26, "实际 %d" % n)
+    rec("S2 开放项恰好 = {G-09, G-19}", opened == EXPECTED_OPEN,
+        "开放项 %s" % (sorted(opened) or "无"))
+    cond_ok = True
+    for gid in EXPECTED_OPEN:
+        m = re.search(r"^### " + gid + r"[^\n]*\n(.*?)(?=^### |\Z)", s, re.M|re.S)
+        body = m.group(1) if m else ""
+        ok = any(k in body for k in ("游戏基准", "游戏截图", "用户", "确认", "裁定", "留到最后"))
+        cond_ok &= ok
+        rec("S3 %s 有明确的等待条件" % gid, ok,
+            "条件关键词命中" if ok else "正文没有说明在等什么")
+    # S4 阴性对照：临时插一条伪造开放项
+    fake = s + "\n### G-99 伪造待查项 — `GAP`\n| 项 | 内容 |\n|---|---|\n| 状态 | 还没查 |\n"
+    _n, opened_fake = scan(fake)
+    rec("S4 阴性: 插入伪造开放项会变红", "G-99" in opened_fake,
+        "伪造后开放项 %s（应含 G-99）" % sorted(opened_fake))
+    print(); print("=" * 74)
+    n_ok = sum(1 for x in ROWS if x["ok"] is True)
+    n_bad = sum(1 for x in ROWS if x["ok"] is False)
+    n_na = sum(1 for x in ROWS if x["ok"] is None)
+    print("  pass %d / fail %d / N/A %d" % (n_ok, n_bad, n_na))
+    import json
+    out = os.path.join(ROOT, ".diag", "gaps_audit.json")
+    io.open(out,"w",encoding="utf-8").write(json.dumps(ROWS, ensure_ascii=False, indent=1))
+    print("  saved: %s" % out)
+    return 0 if n_bad == 0 else 1
+if __name__ == "__main__":
+    sys.exit(main())

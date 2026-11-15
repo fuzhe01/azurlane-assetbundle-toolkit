@@ -103,29 +103,32 @@
 | 修法 | ① `rec()` 加 `kind`（fact/nodata/None=gap）与 `layer`（数据层/业务行为/时序优先级）②「已弃用」项**从判据列表移除**，只进本台账 ③ 汇总分五类输出 |
 | 验证 | `verify_d1_d5 --offline` 现在报「通过 7 / 失败 0 / **真缺口 1** / 事实读数 4 / 判不了 0」，`D2-no-entry` 作为唯一真缺口明确可见 |
 
-### G-15 交互提示层（`ship_l2d_tips` + `L2dBoundsUI`）完全未实现 — `GAP`
+### G-15 Live2D 交互提示层 — `已关闭（非缺口，2026-11-14 撤回；2026-11-15 逐项审查更正）`
+
 | 项 | 内容 |
 |---|---|
-| 发现 | 2026-11-14 用户要求「再查有没有可借鉴的画廊」→ 查 WIKI 看到「Live2D交互提示」→ 回真源查证 |
-| 真源 | 数据 `sharecfg/ship_l2d_tips.lua`（62 皮肤 / 2148 drawable）· 开关 `Live2dConst.l2d_bound_open` · 渲染 `view/ship/l2dboundsui.lua`（30fps）· 包围盒 `live2d.lua:1308 GetDragBounds`（MeshRenderer.bounds）|
-| 游戏行为 | 🔎 按钮开启后，在**每个可交互 drawable** 上画一个**可点击的框** + 图标（`l2dui`/`l2dui_2`/`l2dui_3`/`l2dui_5`/`l2dui_6`，点击类与拖拽类图标不同） |
-| 当前画廊 | **完全没有**。交互入口是「点画面 → hit test 反查」，没有任何引导 |
-| 影响 | 「不知道点哪 / 点了没反应」的体验问题根源 |
-| 已产出 | `scripts/build_ship_l2d_tips.py` → `Output/gallery_v2/ship_l2d_tips.json`（159.2 KB）|
-| 详见 | `docs/DIAG_l2d_tips_interaction_hint_20261114.md` |
-| 状态 | 数据已就绪，**渲染层未实现** |
+| 原始记录 | 2026-11-14 查 WIKI 看到「Live2D交互提示」→ 回真源查证，一度记为「渲染层未实现」 |
+| 真源 | 数据 `sharecfg/ship_l2d_tips.lua`（62 皮肤 / 2148 drawable）· 开关 `Live2dConst.l2d_bound_open` · 渲染 `view/ship/l2dboundsui.lua`（30fps）· 包围盒 `live2d.lua:1308 GetDragBounds` |
+| 游戏行为 | 按钮开启后在每个可交互 drawable 上画框 + 图标（`l2dui` / `l2dui_5` / `l2dui_6` 等，点击类与拖拽类图标不同）|
+| ★ 撤回依据（决定性数据，提交 `f6a604c`） | `model3.json` 的 HitAreas（页面 `drawAreas` 数据源）= **103 个**；`ship_l2d_tips`（`drawTips` 数据源）= **91 个**；交集 **91（全部落在 HitAreas 内）**，只在本表 = **0** ⇒ `drawTips` 是 `drawAreas` 的**严格子集**，无独立价值 |
+| 图标差异为何也不成立 | `l2dui*` 图标资源在 UI AssetBundle 里未导出，只能用颜色代替 ⇒ 唯一差异也失效 |
+| 当前画廊 | `drawAreas` 判定区可视化已实现（103 个，与 model3.json 一致），由 `#l2AreasBtn` 控制；不是「完全没有」 |
+| 已删除 | `#l2TipsBtn` / `tipsG` / `drawTips` / `setTips` / 四个 `__l2Tips*` 出口 / `loadL2dTips` 等共 **-106 行**，删后 12 个标识符零残留 |
+| 保留 | `scripts/build_ship_l2d_tips.py` + `ship_l2d_tips.json`（数据资产，脚本头已标「链接已撤回」）+ 调查记录 |
+| ★ 状态更正原因 | 本条长期停留在「渲染层未实现」，与 `f6a604c` 的实际结论矛盾。逐项审查按**代码现状 + 决定性数据**更正为「已关闭（非缺口）」，不是漏做 |
+| 详见 | `docs/DIAG_l2d_tips_interaction_hint_20261114.md`；`docs/LIVE2D_MECHANISM_SPEC.md` §32 |
 
-**同时推翻了此前两个判定**
+**同时更正过的两个判定**（保留留痕，免重犯）
 ```
 ① TouchDrag26/27/30-35 曾记为「8/8 无载体 = 非缺陷」
-   ⇒ 真相：它们无 action/param（点了不播动作），但**是交互提示的锚点**（在 tips 表里）
-   ⇒ 应改为「无动作载体，但有提示锚点」
-
-② TouchDrag28（分屏线）是 403143 里**唯一**用 l2dui_6 的 drawable
-   ⇒ 分屏线在游戏里是独立一类交互、有专属图标；我们实现了拖动但没给任何视觉提示
+   ⇒ 真相：无 action/param（点了不播动作），但在 tips 表里是提示锚点
+   ⇒ 应为「无动作载体，但有提示锚点」
+② TouchDrag28（分屏线）是 403143 里唯一用 l2dui_6 的 drawable
+   ⇒ 分屏线在游戏里是独立一类交互、有专属图标；我们实现了拖动但没给专属视觉提示
+   （注：图标资源未导出，故无法复刻该视觉差异；**不属本目标 L1-L5 六层范围**）
 ```
 
-### G-16 `l2d_shift` 构图偏移的单位换算未定 — `GAP`（已提取数据，应用默认关）
+### G-16 `l2d_shift` 构图偏移 — `已核定：构图取舍，非缺陷`（2026-11-15 逐项审查更正）
 | 项 | 内容 |
 |---|---|
 | 真源 | `live2dContainer.localPosition = l2dShift`（`mainlive2dpainting.lua:176`），`l2dShift = l2d_shift - skin_shift`（`newmainmellowtheme.lua:107`）|
@@ -244,7 +247,7 @@
 **归类依据（（技能 §39）**：四个字段全部属 **B 类（本项目不存在该问题路径 / 信息不足）**，
 不是 A 类（数据有 + 页面错）—— 因为它们要么条件恒假、要么缺乘数基准、要么缺 range 值。
 
-### G-25 `idle_enable` / `idle_ignore` / `repeatFlag` — `导出缺口，但实际不可达`
+### G-25 `idle_enable` / `idle_ignore` / `repeatFlag` — `已关闭（导出缺口，但实际不可达）`
 | 项 | 内容 |
 |---|---|
 | 真源（`applyActiveData` 1199-1277，80 行）| `idle_enable` / `idle_ignore` 是**按待机号分档**的 enable/ignore：<br>`for e in idle_enable do if e[1]==idle then setEnableActions(e[2]) end end`<br>`repeatFlag` 控制从 idle 列表随机选时是否允许重复当前 |
