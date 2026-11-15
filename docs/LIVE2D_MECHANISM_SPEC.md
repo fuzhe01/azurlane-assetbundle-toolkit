@@ -3376,6 +3376,87 @@ reload 后:
 
 ### 29.7 回归 10/10 全绿
 
+## 三十、L4 十六个 `actionTrigger.type` 的完整覆盖表（2026-11-15）
+
+### 30.1 全库统计（4124 行）
+
+| type | 名称 | 行数 | 实现 | 判据 |
+|---|---|---|---|---|
+| 1 | `DRAG_TIME` | 95 | ✅ | — |
+| **2** | `DRAG_CLICK_ACTION` | **3329**（80.7%）| ✅ | `verify_l4_click.py` 6/0 |
+| 3 | `DRAG_DOWN_ACTION` | 14 | ✅ | — |
+| 4 | `DRAG_RELATION_XY` | 8 | ✅ | `verify_l5_relation.py` R1 |
+| 5 | `DRAG_RELATION_IDLE` | 1 | ✅ | — |
+| 6 | `DRAG_CLICK_MANY` | 24 | ✅ | `verify_l5_relation.py` R2（19 行全量）|
+| 7 | `DRAG_LISTENER_EVENT` | 94 | ✅ | `verify_l4_extend.py` + `verify_l5_listener.py` |
+| 8 | `DRAG_DOWN_TOUCH` | 1 | ✅ | — |
+| 9 | `DRAG_CLICK_PARAM` | 12 | ✅ | — |
+| 10 | `DRAG_ANIMATION_PLAY` | 28 | ✅ | — |
+| 11 | `DRAG_CLICK_RANGE` | 41 | ✅ | — |
+| **12** | `DRAG_EXTEND_ACTION_RULE` | **24** | ✅ **2026-11-15 实现** | `verify_l4_extend.py` 4/0 |
+| 13 | `DRAG_WITH_PARAMETER_MOVE` | 7 | ✅ | — |
+| **14** | `DRAG_MOVE_DOWN_UP` | **0** | — | 全库无数据 |
+| 15 | `DRAG_GAME_XIAQI` | 9 | ⚠️ 数据在，玩法不在 | 见 G-20 |
+| **16** | `DRAG_GAME_XIAQI_RESULT` | **2** | ❌ **C 类** | 见 G-20 |
+| — | （`type = None`）| 435 | 按 §十五 双路径规则处理 | `verify_l2_params.py` |
+
+**合计 4124 行。**
+
+### 30.2 只有两个 type 未实现，理由都在文档里
+
+```
+type=14 (MOVE_DOWN_UP)   : 全库 0 行  ⇒ 无可实现对象
+type=16 (XIAQI_RESULT)   : 2 行，但依赖完整的井字棋小游戏上下文
+```
+
+### 30.3 `type=16` 为什么是 C 类（不是「难做」）
+
+**真源消费点**（`live2ddrag.lua:1259-1266`）：
+```lua
+elseif type == DRAG_GAME_XIAQI_RESULT(16) and commonData[COMMON_XIAQI_RESULT] then
+    onEventCallback(EVENT_ACTION_APPLY, nil, function(result)
+        if result then
+            setTriggerActionFlag(false)              -- 释放动作锁
+            setCommonData(COMMON_XIAQI_RESULT, nil)  -- 清共享数据
+        end
+    end)
+end
+```
+**它自己什么都不做** —— 只在下棋动作播完后清理状态。
+
+**数据侧的完整依赖链**（实测 `suweiaitongmeng_3`）：
+```
+9 个 type=15：a1 a2 a3 b1 b2 b3 c1 c2 c3（index 1..9，3×3 井字棋坐标）
+2 个 type=16：同一 draw 上 win=1 → touch_idle6（胜）、win=0 → touch_idle9（负）
+live2dextend.lua 167 行 = 完整井字棋引擎：
+  L2-43  八条连线表 {{1,2,3},{4,5,6},{7,8,9},{1,4,7},{2,5,8},{3,6,9},{1,5,9},{3,5,7}}
+  GetXiaQiDrags    收集所有 type=15 拖拽项
+  GetXiaQiState    统计 1 / -1 个数
+  CheckXiaQiFinish 八线判胜
+  CheckXiaQiFirst/Last  轮流判定
+  GetXiaQiLastDrag 随机选空格（电脑落子）
+```
+
+**要让它工作，必须先实现**：
+```
+① 9 个 type=15 落子互斥（同一格不能两次）
+② 下棋方每次落子后自动响应（GetXiaQiLastDrag 的等价）
+③ 八线判胜
+④ 胜负各播 touch_idle6 / touch_idle9
+```
+
+**这是「夏活动小游戏」，画廊是装试工具，没有也不该有这套流程。**
+影响面 2 行 / 4124 = 0.048%。
+
+### 30.4 与 G-21 / G-25 的同类性
+
+```
+G-20 type=16        依赖井字棋玩法上下文     → 不存在
+G-21 listener.apply 依赖 parameter=""（空）   → 数据层不成立
+G-25 idle_enable    依赖 apply 生效改变 idle  → 上游不成立
+```
+**三者都是「机制存在，但依赖的上游不存在」** —— 不是「漏做」，也不是「难做」。
+
 ## 五、待读清单
 
 ```

@@ -172,15 +172,17 @@
 | 若不一致 | 则可定位到具体差在哪一步（遮罩尺寸/参数到屏幕的映射）<br> |
 | 处理 | **不猜、不改代码**；已标记 blocked |
 
-### G-20 L4 `type=16 XIAQI_RESULT` 未实现 — `低优先级`
+### G-20 L4 `type=16 XIAQI_RESULT` 未实现 — `C 类（需游戏上下文）`
 | 项 | 内容 |
 |---|---|
-| 现象 | `action_trigger.type == 16`（`DRAG_GAME_XIAQI_RESULT`）页面无对应分支 |
-| 全库行数 | **2 行**（`suweiaitongmeng_3 / TouchDrag14`）|
-| 数据 | `at = {action:"touch_idle6", type:16, win:1}` |
-| 真源 | `live2ddrag.lua` 中 `DRAG_GAME_XIAQI_RESULT` 仅在 `updateParameterUpdateFlag` 的 true 分支里出现（与 15 并列），无独立处理段 |
-| 影响 | 2 行 / 4124 = 0.05%；且该模型（五月艾丽同盟）的这个区属于「夏活动」玩法，画廊没有对应入口 |
-| 处理 | **不实现**（性价比不成立，且需要夏活动玩法上下文）。若将来要做夏活动回放再议 |
+| 真源消费点 | `live2ddrag.lua:1259-1266` |
+| 真源逐字 | `elseif type==DRAG_GAME_XIAQI_RESULT(16) and commonData[COMMON_XIAQI_RESULT] then`<br>`onEventCallback(EVENT_ACTION_APPLY, nil, function(result)`<br>`  if result then setTriggerActionFlag(false); setCommonData(COMMON_XIAQI_RESULT, nil) end`<br>`end)`<br>⇒ 作用：**下棋动作播完后清理状态**，不能单独存在 |
+| 数据（实测） | `suweiaitongmeng_3`：**9 个 type=15**（`a1..c3`，`index` 1..9，正是 3×3 坐标）<br>+ **2 个 type=16**（同一 draw：`win=1 → touch_idle6` 、`win=0 → touch_idle9`）|
+| 完整依赖链 | `live2dextend.lua`（167 行）= **井字棋引擎**：<br>· L2-43：八条连线表 `{{1,2,3},{4,5,6},{7,8,9},{1,4,7},...}`<br>· `GetXiaQiDrags` 收集所有 type=15 拖拽项<br>· `GetXiaQiState` 统计 1 / -1 个数<br>· `CheckXiaQiFinish` 八线判胜<br>· `CheckXiaQiFirst` / `CheckXiaQiLast` 轮流判定<br>· `GetXiaQiLastDrag` 随机选空格（电脑落子）|
+| 归类（技能 §39） | **C 类**：不是「难做」，而是需要**夏活动玩法上下文**（轮流、落子、判胜、AI 落子）<br>画廊是装试工具，没有也不应有这套流程 |
+| 影响面 | **2 行 / 4124 = 0.048%**，且仅 1 个模型 |
+| 处理 | **不实现**。若将来要做「夏活动回放」，需先实现：<br>① 9 个 type=15 落子互斥（同一格不能两次）<br>② 下棋方每次落子后自动响应（`GetXiaQiLastDrag` 的等价）<br>③ 八线判胜（`live2dextend.lua` 的表）<br>④ 胜负各播 `touch_idle6` / `touch_idle9` |
+| 对比 | 与 G-21 (`listener_data.apply`)、G-25 (`idle_enable`) 同类：**机制存在但依赖的上游不存在** |
 
 ### G-21 `listener_data.apply` 全库 1 行，但**该行未绑定参数** — `数据层不可执行`
 | 项 | 内容 |
