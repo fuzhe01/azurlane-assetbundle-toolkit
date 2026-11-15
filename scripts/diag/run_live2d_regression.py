@@ -9,6 +9,7 @@
 ```
 L1 构图       verify_l1_conformance.py    238 模型 × 渲染高/中心/偏差
 L2 参数写入   verify_l2_params.py         重申集合划分 + 0.4 收敛门 + 三字段
+L2 不重申     verify_l2_no_repeat.py      171 行不被每帧写（视线/物理驱动）（4 条）
 L3 拖动吸附   verify_l3_snap.py           未过中点回原档 / 过中点进下一档
 L4 点击判定   verify_l4_click.py          30px/0.5s/单次位移（6 条）
 L4 type=12    verify_l4_extend.py         EXTEND_ACTION_RULE 黑名单并入门控（4 条）
@@ -57,6 +58,7 @@ LAYERS = [
     ('L1 构图',      'verify_l1_conformance.py', {},                       False),
     ('L1 LimitYPos','verify_l1_limitypos.py', {},                       True),
     ('L2 参数写入',  'verify_l2_params.py',      {},                       True),
+    ('L2 不重申',    'verify_l2_no_repeat.py',   {},                       True),
     ('L3 拖动吸附',  'verify_l3_snap.py',        {'SHIP': 'feiteliekaer_4',
                                                   'DRAW': 'TouchDrag28',
                                                   'PARAM': 'touch_drag28',

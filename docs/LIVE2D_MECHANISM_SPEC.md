@@ -3457,6 +3457,82 @@ G-25 idle_enable    依赖 apply 生效改变 idle  → 上游不成立
 ```
 **三者都是「机制存在，但依赖的上游不存在」** —— 不是「漏做」，也不是「难做」。
 
+### 30.5 ★ 复查「不需重申的 171 行」：它们不是靠动作曲线驱动的
+
+**目标里写的「435 行 `type=None` 不写参数」已核实为 171 行**（§十五），
+本轮补做页面实测，发现一件此前没记录的事：
+
+#### 实测：171 行里**没有一行**被动作曲线驱动
+
+```
+扫描全部候选（57 个模型 × 各自的 motion3 文件）
+  对每个「不需重申」的 param，统计它在 model3 的 Curves 里出现次数
+  ⇒ **命中 0**
+```
+
+#### 那它们的值为什么不是死的？—— 参数名分类给出答案
+
+```
+touch_drag              22
+ParamBodyAngleX         14
+Param                   13      ← 泛指
+ParamAngleX             13
+ParamAngleZ             12
+ParamAngleY             11
+ParamBodyAngleY         10
+ParamBodyAngleZ          6
+ParamNeckZ               6
+ParamEyeBallX/Y          8
+ParamLowerBodyX/Y        5
+ParamBox / touchX / touchY  12
+```
+
+**几乎全是 Cubism 标准姿态参数**（头部 / 身体 / 眼球 / 颈部 / 下半身）。
+
+#### 决定性实测：视线跟随确实在写它们
+
+页面 `aerbien_3`（`ParamBodyAngleZ` 是 171 行之一）：
+
+```
+鼠标 x=200  →  ParamAngleX = 0.0        ParamBodyAngleZ = 0.0
+鼠标 x=900  →  ParamAngleX = 12.8187    ParamBodyAngleZ = 4.2729
+鼠标 x=550  →  ParamAngleX = -11.6854   ParamBodyAngleZ = -3.8951
+```
+
+**两者都随鼠标变化，且符号相反**（各走各的跟随逻辑）。
+
+#### 关键澄清：`ParamBodyAngleZ` 不在页面 `LOOK_DEFAULT` 里，却仍在变
+
+页面只显式写六个参数：
+```js
+LOOK_DEFAULT = [ParamAngleX(30), ParamAngleY(30),
+                ParamBodyAngleX(10), ParamBodyAngleY(10),
+                ParamEyeBallX(1), ParamEyeBallY(1)]
+```
+`ParamBodyAngleZ` / `ParamAngleZ` / `ParamNeckZ` / `ParamLowerBody*` **不在这张表里**，
+它们的值来自 **moc3 自带的 Physics 设置**（`CubismPhysicsController` 的等价物，
+pixi-live2d-display 里是 `internalModel.physics`）。
+
+#### 真源里也找不到这些参数名的硬编码
+
+```
+全库搜 ParamBodyAngleZ / ParamAngleZ（排除 sharecfg）⇒ 0 处
+⇒ 它们不是 Lua 配置，而是 **moc3 内嵌的物理设置 + Cubism 内置组件**
+```
+
+#### 所以 §十五 的结论要补一句话
+
+```
+原结论：这 171 行 type=None 且无 offset ⇒ flag=false ⇒ 不写参数（交给曲线）
+补充  ：它们的驱动源**不是动作曲线**，而是
+         ① moc3 内嵌 Physics（AngleZ / NeckZ / LowerBody* 等）
+         ② 页面的三层视线跟随（AngleX/Y / BodyAngleX/Y / EyeBallX/Y）
+⇒ 「不重申」是**正确**的：一旦每帧写死，物理与视线就全被压住
+```
+
+**这一条把「为什么不能重申」从「真源 flag=false」升级为「重申会破坏物理与视线」** ——
+后者是可直接观察的现象，比引用代码更硬。
+
 ## 五、待读清单
 
 ```
