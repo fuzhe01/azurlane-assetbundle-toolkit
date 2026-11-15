@@ -5826,6 +5826,50 @@ C5  静态证据：两处调用方收敛门阈值 0.05             tween=1 / 拖
 但**没有**证明「门在真实 tween 中确实按 0.05 触发」——
 那需要产品加 `__l2SmoothSetCur(pid, v)` 之类的测试入口，属可选增强。
 
+### 44.17 L5 `listener_data`（129 行 / 41 模型）三通道语义 6/6
+
+**数据实况（实算）**
+```
+listener_data 行数 129 / 模型 41
+type 分布：1(PLAY) 54 / 2(DRAG_CLICK) 68 / 3(CHANGE_IDLE) 7
+change 通道分布：1 → 88 条 / 2 → 160 条
+```
+
+**真源（`live2ddrag.lua` `getChangeCheckName:215-233`）**
+```lua
+if ch == ON_ACTION_PLAY(1)           then return ev.action           -- 动作名
+elseif ch == ON_ACTION_DRAG_CLICK(2) then return ev.draw_able_name   -- 区名
+elseif ch == ON_ACTION_CHANGE_IDLE(3)then return ev.idle             -- idle **号**
+end
+return nil                                                            -- 4/5/6/7 恒 nil
+```
+
+**★ 页面 ctx 字段名与真源不同（易踩，本轮踩过一次）**
+```js
+ch===1 → ctx.actionName   ← 不是 ctx.action
+ch===2 → ctx.draw         ← 不是 ctx.draw_able_name
+ch===3 → ctx.idle         ← idle 号字符串
+其他   → 直接 return false
+```
+第一次我用 `{action:...}` / `{draw_able_name:...}` 传参 ⇒ 全部返回 false，
+**看起来像「机制没实现」，实际是探针字段名错**。
+
+**判据 6/6**（`aersasi_3`，该行 `listener_data.type=1`）
+```
+N0 出口可用
+N1 ch=1 匹配 actionName ⇒ 命中        ret=true
+N5 命中时目标参数实际被写              touch_drag1 = 1（change 期望值 1）★
+N2 ch=1 不匹配 ⇒ 不命中                ret=false
+N3 ch=2 但该行 type=1 ⇒ 不命中         ret=false                      ★
+N4 ch=99 非法通道 ⇒ false              ret=false（真源 4/5/6/7 恒 nil）
+```
+
+**N3 是核心**：证明「通道必须与 `listener_data.type` 一致」，
+不是「任何通道都能命中」——这正是真源 `listenerType == slot1`（`:128`）的语义。
+
+**N5 是真证据**：不只看 `ret=true`，还读 core 里目标参数的实际值
+（`touch_drag1 = 1`，与 `change: [[1,["touch_drag1"],1]]` 的期望值完全一致）。
+
 ## 五、待读清单
 
 ```
