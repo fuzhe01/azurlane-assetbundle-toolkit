@@ -3674,6 +3674,88 @@ G3  阴性 abeikelongbi_3（无 gyro）/ touchX 恒 0.0                ✅
 **共同原因**：我是从「真源有这段代码」出发去找，而页面**用另一种命名/结构实现过**。
 **⇒ 下次先搜页面关键词，再读真源。** 这条已写进技能 §39 检查清单。
 
+### 31.7 补审 `live2dpainting.lua` 三个触摸入口（51 行）
+
+**真源（`live2dpainting.lua:616-665`）**：
+```lua
+onPointDown(pos):
+    mouseInputDown = true
+    if #drags > 0 and liveCom:GetDragPart() > 0 then
+        part = GetDragPart()              -- 引擎给的部位号
+        name = dragParts[part]            -- 映射成部件名
+        for d in drags do
+            if d.drawAbleName == name then d:startDrag(pos) end    -- ★ 只启动命中的那个
+        end
+    end
+
+onPointUp(pos):   for d in drags do d:stopDrag(pos) end            -- 全部
+onPointDrag(pos): for d in drags do d:onDrag(pos)   end            -- 全部
+```
+
+**注意这三者的不对称**：`down` 只启动**命中的那一个**，`up`/`drag` 遍历**全部**
+（每个 `drag` 内部自检是否处于活动态）。
+
+### 31.8 ★ 第四次「误以为缺口」：`dragParts` 页面早已完整实现
+
+```
+gallery_src:6823-6855  §S902/S914 段（含两个偏差的修正记录）
+gallery_src:7108-7146  dpIndexOf()（含 S923 缓存过早缺陷的修复）
+gallery_src:7148-7185  hitAt()（下标最大者胜）
+```
+
+**页面文档里记录的判据与我本轮独立实测完全一致**：
+```
+· ougen_8 的 dragParts 长度 == 44（3 标准 + 41 条去重 draw，47 行去重后 41）
+· z46_3 的 Body∩Special 重叠处必须选 TouchBody（dragParts 序）
+```
+
+### 31.9 补判据：4/4
+
+```
+T1  重叠点命中三个区          z46_3: 4 个点，如 (-0.6526, 1.8452)      ✅
+T2  重叠处 ⇒ **TouchBody**    （special=1 < head=2 < body=3）           ✅
+T4  z46_3 dragParts=3（0 行数据）                                        ✅
+T4b aerbien_3 dragParts=28 = 3 + 25 去重（30 行 - 5 重复）              ✅
+T3  阴性：只命中 TouchHead 的点                                        （找不到 —— 该区被完全覆盖）
+```
+
+### 31.10 ★ 这一轮踩的探针坑（§35 第 ② / ⑥ 类的双重复发）
+
+**坑① 出口名大小写**：
+```
+页面同时存在：
+  __L2_LOCALHITALL  （全大写）—— 真实出口
+  __l2LocalHitAll   （小写 l）—— 存在但不是函数
+typeof 对未声明标识符返回 'undefined' 且**不抛错** ⇒ 我的判据恒得空数组
+⇒ 表象是「重叠点 0 个」，看不出是名字写错
+```
+
+**坑② 两个 hit 出口语义不同**：
+```
+__L2_LOCALHITALL(x,y)  ⇒ 恒返回空数组（语义不是命中判定）
+__L2_HITALL(x,y)       ⇒ ["TouchHead","TouchBody"]（**字符串数组**，不是对象）
+⇒ 用 `o.name` 取会得 null
+```
+
+**坑③ `dpIndexOf()` 的调用前提**：
+```
+hitAt() 开头 `if(!cands.length){ ...; return null; }` 会**提前返回**
+⇒ 传一个落空点（如 (0,0)）根本走不到 dpIndexOf
+⇒ __l2DragParts 恒 0
+正解：先用 __L2_HITINFO 找一个**真实命中**点的 cx/cy 再调
+```
+
+**坑④ 扫描范围**：
+```
+第一版只扫 TouchHead 包围盒内的 12×12 网格 ⇒ 重叠点 0 个
+实际重叠区在该包围盒之外（手动全画布扫是 146 个）
+正解：三个区 canvas 的**并集**再外扩 30%
+```
+
+**这四条都不是产品缺陷，全是探针用法。** 记在此处以免重跑。
+
+### 31.11 回归扩到 14 层
+
 ## 五、待读清单
 
 ```

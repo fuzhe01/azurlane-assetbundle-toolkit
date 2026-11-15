@@ -68,6 +68,7 @@ LAYERS = [
     ('L4 点击判定',  'verify_l4_click.py',       {'SHIP': 'feiteliekaer_4'}, True),
     ('L4 type12',    'verify_l4_extend.py',     {},                       True),
     ('L4 开场动作',  'verify_l4_opening.py',    {},                       True),
+    ('L4 触摸部位',  'verify_l4_touchpart.py',   {},                       True),
     ('L5 联动',      'verify_l5_relation.py',    {},                       True),
     ('L5 listener',  'verify_l5_listener.py',  {},                       True),
     ('附加 保持性',  'verify_param_handoff.py',  {},                       True),
