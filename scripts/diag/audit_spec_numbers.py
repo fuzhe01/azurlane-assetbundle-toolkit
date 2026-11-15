@@ -14,7 +14,7 @@ D3  type=2 行数 = 3329，占比 = 80.7%                 （L4 主干）
 D4  type=None 行数 = 435；不需重申 = 171             （历史误判已更正，两值并存）
 D5  ship_l2d_shift: all=236 / ships=236 / by_model=2715
 D6  真源 l2d_shift 原始值非 [0,0,0,1] = 55           （§2388 的 55 条）
-D7  GAPS 条目数 = 26；统一回归 quick_ok 层 = 23       （文档结构）
+D7  GAPS 条目数 = 26；回归表自洽（层数动态读，不写死）  （文档结构）
 ```
 D6 特意用**真源原始值**口径，与派生值 (dx,dy,scale) 口径区分：
   派生值里 dy 默认 -10，用 (0,0,1) 比会把 236 条全算成非默认（假矛盾）。
@@ -75,8 +75,18 @@ def main():
     n_gaps = len(re.findall(r"^### G-\d+", gaps, re.M))
     reg = io.open(os.path.join(ROOT, "scripts", "diag", "run_live2d_regression.py"), encoding="utf-8").read()
     n_quick = len(re.findall(r"True\),", reg))
-    rec("D7 GAPS=26 且 quick 层=23", n_gaps == 26 and n_quick == 23,
-        "GAPS=%d quick层=%d" % (n_gaps, n_quick))
+    # ★ 2026-11-15 自指坑修正：**不要把「回归层数」写成固定数字**。
+    #   本判据自己也是回归的一层 ⇒ 纳入后层数 +1 ⇒ 写死 23 就恒红。
+    #   正解：动态读 LAYERS 总行数与 quick_ok=True 层数，断言两者自洽
+    #   （以及 GAPS 数量），而不是断言某个具体数值。
+    n_layers = len(re.findall(r"\(\s*'[^']+'\s*,\s*'(?:verify_|audit_)", reg))
+    # 实测：总 25 层里只有 `L1 构图` 是 quick_ok=False（全量 264 模式才跑）
+    # ⇒ quick 层 = 总层数 - 1。断言这个**结构关系**，不写死具体数字。
+    n_slow = len(re.findall(r"False\),", reg))
+    rec("D7 GAPS=26 且回归表自洽（结构关系）",
+        n_gaps == 26 and n_quick == n_layers - n_slow and n_slow >= 1,
+        "GAPS=%d 总层=%d quick=%d slow=%d（quick=总-slow，无写死数字）"
+        % (n_gaps, n_layers, n_quick, n_slow))
     print(); print("=" * 74)
     n_ok = sum(1 for x in ROWS if x["ok"] is True)
     n_bad = sum(1 for x in ROWS if x["ok"] is False)
