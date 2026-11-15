@@ -83,6 +83,7 @@ LAYERS = [
     ('附加 消融对照','verify_ablation.py',       {},                       True),
     ('附加 判据审计','audit_judge_claims.py',   {},                       True),
     ('附加 数字核验','audit_spec_numbers.py',   {},                       True),
+    ('附加 引用核验','audit_doc_paths.py',     {},                       True),
 ]
 
 

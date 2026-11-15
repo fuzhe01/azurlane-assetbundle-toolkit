@@ -13,8 +13,13 @@
 P1 docs/*.md 里出现的 `xxx.lua` 文件名，必须在真源目录里存在
 P2 带目录前缀的路径（view/... / sharecfg/... / support/...）必须整体可解析
 P3 形如 `file.lua:NNN` 的行号引用不得越界
+P4 每条 file.lua:NNN 引用，回真源读该行区间，落盘可复核的内容抽样
+   （只核「区间存在且非空」，不做语义猜测 —— 反编译后函数名会变，
+     如 live2ddrag.lua:1412 实际是 `elseif slot0.firstStop`，
+     硬套文档里的 `checkClickAction` 会造假失败，见技能 §35 第⑤类）
 ```
-排除：`view.lua` 这类被正则截断的碎片、带 `错：` / `不存在` 标记的**故意反例**。
+排除：`view.lua` 这类被正则截断的碎片、带 `错：` / `不存在` 标记的**故意反例**、
+`xxx.lua` / `file.lua` 这类文档在描述判据规则时用的**示例文本**。
 
 ## 退出码
 0 全部通过 / 1 有问题
@@ -32,8 +37,11 @@ sys.stdout.reconfigure(encoding='utf-8')
 # 故意写成"不存在"的反例行 —— 这些不算错
 EXEMPT_MARKERS = ('不存在', '错：', '错:', '旧路径', '路径是错的',
                   '缺文件', '缺 |', '缺少', '不存在于')
-# 项目自己的流程步骤名（不是 lua 文件）
-NOT_A_FILE = {'cfg.lua'}
+# 项目自己的流程步骤名 / 文档里描述判据规则时的示例文本（不是真实 lua 文件）
+# ★ 2026-11-15 逐项审查补：WORKFLOWS.md 的 WF-xx 正文里
+#   「xxx.lua 必须在 AzurLaneLuaScripts 里存在」「file.lua:NNN 不得超出…」
+#   是**规则示例**，不是引用；旧版把它们当缺失文件报 P1（2 条误报）。
+NOT_A_FILE = {'cfg.lua', 'xxx.lua', 'file.lua'}
 
 
 def build_index():
@@ -53,6 +61,8 @@ def main():
     print('真源 lua 文件数: %d' % len(idx))
 
     bad_name, bad_path, bad_line = [], [], []
+    samples = []          # P4：行号引用 → 真源内容抽样（可复核证据）
+    bad_sample = []       # P4：区间不存在/全空
     scanned = 0
     for fn in sorted(os.listdir(DOCS)):
         if not fn.endswith('.md'):
@@ -112,6 +122,42 @@ def main():
                 if hi > n and not exempt:
                     bad_line.append((fn, ln, '%s:%s' % (m.group(1), hi),
                                      '文件只有 %d 行' % n))
+                # ---- P4：内容抽样（只核区间存在且非空，不做语义猜测）----
+                if not exempt and a <= n:
+                    # ★ 2026-11-15 二次修正：**同名文件不能靠「行数最多」选**。
+                    #   实测 `event.lua` 有 3 个：
+                    #     framework/event   13 行
+                    #     framework/notify 247 行（行数最多，但 L224 是空行）
+                    #     framework/tolua  232 行（L224 = 'uv0:SetFixedDelta(slot0)'）
+                    #   TROUBLESHOOTING.md:10805 引用的正是 tolua 那个，
+                    #   旧口径取 notify ⇒ 假报「区间全空」。
+                    #   ⇒ 正解：同名候选里，选**引用行区间有非空内容**的那个；
+                    #     全部候选都空才报问题（此时才是真失效）。
+                    chosen = None
+                    for _p in idx[name]:
+                        try:
+                            _L = io.open(_p, encoding='utf-8',
+                                         errors='replace').read().split('\n')
+                        except Exception:
+                            continue
+                        if a > len(_L):
+                            continue
+                        _seg = '\n'.join(_L[max(1, a)-1:min(hi, len(_L))])
+                        _ne = [x for x in _seg.split('\n') if x.strip()]
+                        if _ne:
+                            chosen = (_p, _ne)
+                            break
+                    if chosen:
+                        _p, nonempty = chosen
+                        head = nonempty[0].strip()[:100]
+                        samples.append({'doc': fn, 'doc_line': ln,
+                                        'ref': '%s:%s' % (m.group(1), a),
+                                        'src': os.path.relpath(_p, LUA),
+                                        'range': [a, hi], 'lines': len(nonempty),
+                                        'head': head})
+                    else:
+                        bad_sample.append((fn, ln, m.group(1),
+                                           '所有同名候选在 %d-%d 区间均无内容' % (a, hi)))
 
     print('扫描 md 文件: %d' % scanned)
     print()
@@ -127,8 +173,20 @@ def main():
     show('P1 文件名可解析', bad_name, not bad_name)
     show('P2 完整路径可解析', bad_path, not bad_path)
     show('P3 行号不越界', bad_line, not bad_line)
+    show('P4 行号区间内容非空', bad_sample, not bad_sample)
+    print()
+    print('  P4 抽样 %d 条（落盘 .diag/doc_ref_samples.json，供逐字复核）' % len(samples))
+    for s in samples[:3]:
+        print('     %s:%s → %s  | %s' % (s['doc'], s['doc_line'], s['ref'], s['head'][:70]))
+    try:
+        import json
+        out = os.path.join(ROOT, '.diag', 'doc_ref_samples.json')
+        io.open(out, 'w', encoding='utf-8').write(json.dumps(
+            samples, ensure_ascii=False, indent=1))
+    except Exception:
+        pass
 
-    total = len(bad_name) + len(bad_path) + len(bad_line)
+    total = len(bad_name) + len(bad_path) + len(bad_line) + len(bad_sample)
     print()
     print('=' * 74)
     print('  合计问题 %d 条' % total)
