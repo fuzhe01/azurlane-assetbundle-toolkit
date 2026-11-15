@@ -3756,6 +3756,123 @@ hitAt() 开头 `if(!cands.length){ ...; return null; }` 会**提前返回**
 
 ### 31.11 回归扩到 14 层
 
+## 三十二、覆盖率审计（硬数字）+ 补 L4 触发门控判据（2026-11-15）
+
+### 32.1 四文件 113 个实质函数的判据覆盖率
+
+```
+文件                    行数   成员  >=8行  覆盖行数
+live2ddrag.lua          1547    67     41     1414
+live2dpainting.lua      1595    62     34      775
+mainlive2dpainting.lua   453    30     23      421
+mainpaintingview.lua     419    28     15      350
+合计                          187    113     2960
+```
+
+**15 个判据脚本里被点名的函数：27 个 / 113 = 23.9%**
+**未被任何判据提到的：86 个（2246 行）**
+
+### 32.2 未覆盖的前 10（按行数）
+
+```
+286  live2ddrag          updateTrigger       ← L4 总调度，16 个 type 都在它内部
+127  live2ddrag          onEventCallback
+110  live2ddrag          Ctor
+ 81  live2dpainting      Dispose
+ 80  live2dpainting      applyActiveData     （第 29 轮已读，但无判据）
+ 71  mainpaintingview    Register
+ 68  live2dpainting      loadLive2dData
+ 57  mainpaintingview    EnableDragAndZoom   （第 26 轮已读）
+ 57  mainlive2dpainting  OnLoad              （第 25 轮已读）
+ 56  mainlive2dpainting  _TriggerEvent       （第 24 轮已读）
+```
+
+**注意**：已读 ≠ 有判据。`updateTrigger`（286 行）是唯一**既没通读、也没判据**的大函数。
+
+### 32.3 补 `updateTrigger` 入口：`isActionTriggerAble` 的四道门
+
+**真源（`live2ddrag.lua:1332-1352`，逐字）**
+```lua
+isActionTriggerAble():
+    if actionTrigger.type == nil then return false end                 -- G1 无 type
+    if not actionTrigger or actionTrigger == "" then return false end   -- G2 空
+    if nextTriggerTime - deltaTime >= 0 then                           -- G3 冷却
+        nextTriggerTime = nextTriggerTime - deltaTime
+        return false
+    end
+    if isTriggerAtion then return false end                            -- G4 单发锁
+    return true
+```
+
+### 32.4 第五次「误以为缺口」：页面已完整实现，且记录了一条产品边界
+
+```
+gallery_src:4624  _coolUntil / _trigLock
+gallery_src:4629  _coolTick    （真源 Time.deltaTime 递减的等价）
+gallery_src:4638  _coolBlocked （① 冷却未走完 ② isTriggerAtion 互斥）
+gallery_src:4647  _coolMark    （limit_time 缺省 4 秒）
+gallery_src:4661  _coolRelease
+```
+
+**页面文档记录的边界（L4616-4618）**：
+```
+⚠️ 只在**游戏模式**生效（画廊模式零影响）
+画廊用户是快速扫览，冷却会表现成「点了没反应」⇒ OPT.gameMode 为假时全部放行。
+**这是画廊独有机制的边界，必须守住**（用户明确要求保留画廊更好的机制）。
+```
+
+**这是刻意的产品决策，不是缺陷。但此前没有任何判据验证过它存在。**
+
+### 32.5 判据 3/3，W2/W3 组成完整区分力
+
+```
+W0  __l2SetOpt 出口存在                    type=function              ✅
+W2  gameMode ON  ⇒ blocked=**true**        TouchDrag1 limit_time=0.1  ✅
+W3  gameMode OFF ⇒ blocked=**false**       同一行、同一时刻            ✅
+```
+
+**同一行、同一时刻、只切换 `gameMode`，结果相反** —— 这才叫区分力。
+
+### 32.6 ★ 判据写了三版才有区分力（本轮最大教训）
+
+```
+v1  用 `__l2PlayedN` 当计数器
+    ⇒ 该标识符在页面里 **0 次定义** ⇒ 恒 0 ⇒ 两种模式都"0" ⇒ 无区分力
+    （§35 第 ⑥ 类：typeof 未声明标识符不抛错）
+
+v2  比较两次点击后的动作组
+    ⇒ gameMode ON  : 'touch_body|3' / 'touch_body|3'
+       gameMode OFF : 'touch_body|3' / 'touch_body|3'
+    ⇒ **两种模式结果完全一样** ⇒ 无区分力
+    （原因：那个点恰好不产生可区分的动作组变化）
+
+v3  直读产品门控出口 `__l2CoolBlocked(draw)`
+    但设 gameMode 用 `window.OPT.gameMode = true`
+    ⇒ `window.OPT` 是 **undefined**（`OPT` 是闭包变量）
+    ⇒ gameMode 恒 false ⇒ W2 恒红（假失败）
+    ⚠️ 而页面 L4720-4727 早就为此提供了 `__l2SetOpt(k,v)`，并写了同样的理由
+
+v4  改用 `__l2SetOpt('gameMode', true)`
+    ⇒ ON=true / OFF=false  ✅
+```
+
+**教训（第十六次同类，但这次是「判据无区分力」而非「探针写错」）**：
+```
+一个判据跑出「全绿」或「全红」，都不等于它测到了东西。
+必须能指出：**改哪一个变量会让结论翻转**。
+本轮 v1/v2 都是绿的，但改 gameMode 不翻转 ⇒ 它们什么也没测。
+只有 v3/v4（同一行、同一时刻、只切 gameMode）才有区分力。
+```
+
+**识别信号**：
+```
+· 判据对「已知应不同的两种配置」给出相同结果
+· 判据依赖的标识符在源码里搜不到定义
+· 想改的变量挂在 `window.X` 上但源码里 `X` 是 `let/const`
+```
+
+### 32.7 回归扩到 15 层
+
 ## 五、待读清单
 
 ```
