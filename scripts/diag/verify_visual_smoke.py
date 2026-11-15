@@ -94,8 +94,39 @@ def shot(pg, tag):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--limit", type=int, default=3)
+    ap.add_argument("--preset-risk", action="store_true",
+                    help="从历史出过问题的类别自动挑样本（半身偏移/_hx/分屏线/type10/16）")
     a = ap.parse_args()
-    models = ["feiteliekaer_4", "aerbien_3", "ougen_8", "antu_2", "z46_3"][:a.limit]
+    if a.preset_risk or os.environ.get("PRESET_RISK") == "1":
+        # ★ 2026-11-15：从**实际目录**动态挑，不写死模型名（清单会过期）。
+        LD = os.path.join(ROOT, "Output", "Live2D")
+        dirs = {d.lower(): d for d in os.listdir(LD) if os.path.isdir(os.path.join(LD, d))}
+        models, why = [], {}
+
+        def pick(key, reason, want=None):
+            """按 key 前缀/包含挑一个真实存在的目录；want 优先精确名。"""
+            cands = []
+            if want and want.lower() in dirs:
+                cands.append(dirs[want.lower()])
+            cands += [v for k, v in dirs.items() if key.lower() in k]
+            for c in cands:
+                if c not in models:
+                    models.append(c); why[c] = reason; return True
+            return False
+        pick("lingbo", "IsLimitYPos 半身偏移名单")
+        pick("_hx", "_hx 后缀（历史 26 个漏测）")
+        pick("z46", "大小写不一致")
+        pick("feiteliekaer_4", "分屏线 / L6 相关")
+        pick("ankeleiqi_4", "type=10 进度触发")
+        pick("suweiaitongmeng_3", "type=16 井字棋（C 类）")
+        if os.environ.get("LIMIT"):
+            a.limit = int(os.environ["LIMIT"])
+        models = models[:a.limit]
+        print("=== 可见问题体检【历史风险类别】%d 个样本 ===" % len(models))
+        for m in models:
+            print("     %-24s ← %s" % (m, why.get(m, "常规")))
+    else:
+        models = ["feiteliekaer_4", "aerbien_3", "ougen_8", "antu_2", "z46_3"][:a.limit]
     print("=== 可见问题快速体检（%d 个样本，纯文字指标）===" % len(models))
     for M in models:
         pg = cdp_helper.open_page(BASE + "?ship=" + M, win=(1200, 900), tag="vs")
