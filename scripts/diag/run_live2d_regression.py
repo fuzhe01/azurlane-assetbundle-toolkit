@@ -58,6 +58,7 @@ LAYERS = [
     ('L1 构图',      'verify_l1_conformance.py', {},                       False),
     ('L1 LimitYPos','verify_l1_limitypos.py', {},                       True),
     ('L1 N1阴性',  'verify_l1_n1.py',          {},                       True),
+    ('L1 三条判据','verify_l1_three_criteria.py',{'SHIP':'feiteliekaer_4'},  True),
     ('L2 参数写入',  'verify_l2_params.py',      {},                       True),
     ('L2 不重申',    'verify_l2_no_repeat.py',   {},                       True),
     ('L2 物理',      'verify_l2_physics.py',     {},                       True),
