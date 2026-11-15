@@ -5712,6 +5712,49 @@ L5  所有 value 为有限数
 via 标明通道：'rel'=101/102 本簇 / 'map'=103 / 'delayed'=104
 ```
 
+### 44.12 L5 `relation.map`（24 行 / 18 模型）逐格推进活体判据 6/6
+
+**出口**（`index.html:9530`，只读语义、不绕过产品路径）
+```js
+window.__l2ClickMany(pid)        // 按参数名走同一条点击链
+window.__l2ClickChainIndexRef()  // 读 clickChainIndex 账本
+```
+
+**页面实现**（`index.html:9510-9527`）
+```js
+let i = clickChainIndex[key]||0;
+const n = mp.values.length;
+i = i % n;
+const v = mp.values[i];
+clickChainIndex[key] = (i+1)%n;      // 下一次走下一格
+setParamSmooth(pid, v, am.smooth);   // 用真源 smooth 过渡（非瞬变）
+```
+
+**判据 6/6**（`ankeleiqi_4 / touch_drag9`，`values=[0,3,6,10]`）
+```
+M0 数据层找到该行                 values=[0,3,6,10]（4 档）
+M1 出口可用
+M2 连续 5 次点击均返回 OK
+M3 实际序列 == values 的某个旋转   实际 [0,3,6,10,0] / values [0,3,6,10]  ★
+M4 阴性：不存在的 pid 不返回 OK    返回 NO_AM                              ★
+M5 点击次数 > n 仍不越界
+```
+
+**M3 是真证据**：不只读链索引，而是读**实际写入 core 的参数值**，
+逐项核对它构成 `values` 的连续循环。
+
+### 44.13 ★ M3 第一版是「假失败」（期望值算式写错）
+
+```
+首版期望 `vals[(k+1)%n]` ⇒ 断言 [0,3,6,10,0] 不等于 [3,6,10,0,3] ⇒ 判红
+真相：进入页面时 clickChainIndex 初值可能不是 0
+      ⇒ 正确判据是「实际序列必须是 values 的**某个旋转**且逐项连续」，
+        不是「从固定位置开始」
+修后 6/6。
+```
+**教训**：这类「逐格推进」判据，**起点由运行时状态决定**，
+不能假设从 index 0 开始；要判「是否构成循环」，不是「是否等于某个固定序列」。
+
 ## 五、待读清单
 
 ```
