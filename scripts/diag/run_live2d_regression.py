@@ -57,6 +57,7 @@ BASE = os.environ.get('GALLERY_BASE', 'http://127.0.0.1:8778/gallery_v2')
 LAYERS = [
     ('L1 构图',      'verify_l1_conformance.py', {},                       False),
     ('L1 LimitYPos','verify_l1_limitypos.py', {},                       True),
+    ('L1 N1阴性',  'verify_l1_n1.py',          {},                       True),
     ('L2 参数写入',  'verify_l2_params.py',      {},                       True),
     ('L2 不重申',    'verify_l2_no_repeat.py',   {},                       True),
     ('L2 物理',      'verify_l2_physics.py',     {},                       True),
