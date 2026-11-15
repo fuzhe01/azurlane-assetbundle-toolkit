@@ -3489,6 +3489,21 @@ ParamBox / touchX / touchY  12
 
 **几乎全是 Cubism 标准姿态参数**（头部 / 身体 / 眼球 / 颈部 / 下半身）。
 
+> ⚠️ **2026-11-15 二次自我更正**：
+> ① 我先写了「它们由 moc3 物理驱动」——**错的**。
+> ② 然后写了「由 moc3 物理 + 页面视线跟随驱动」——**仍是错的**。
+>
+> **正确结论**（三条实测合围）：
+> ```
+> ① 不动鼠标：BZ 恒为 0                    ⇒ 不是物理/呼吸（那两个与鼠标无关）
+> ② 动鼠标  ：BZ = ParamAngleX / 3          ⇒ 与视线输入强相关
+> ③ 物理 evaluate 45 次调用，前后差值全 0   ⇒ **物理完全不改它**
+> ④ 全库 263 个 look 表，无一含 Z 轴参数    ⇒ 不是页面的 lookTable
+> ⇒ 只能是 **Cubism vendor 的 `focusController.update()`**（它内部的跟随参数集
+>    比页面显式的 6 条更大，`BodyAngleZ` 系数由 vendor 定为 1/3）
+> ```
+> **这三条实测形成完整排除：**物理排除、页面 look 表排除、呼吸排除（呼吸与鼠标无关）。
+
 #### 决定性实测：视线跟随确实在写它们
 
 页面 `aerbien_3`（`ParamBodyAngleZ` 是 171 行之一）：
@@ -3525,13 +3540,66 @@ pixi-live2d-display 里是 `internalModel.physics`）。
 ```
 原结论：这 171 行 type=None 且无 offset ⇒ flag=false ⇒ 不写参数（交给曲线）
 补充  ：它们的驱动源**不是动作曲线**，而是
-         ① moc3 内嵌 Physics（AngleZ / NeckZ / LowerBody* 等）
+         ① Cubism vendor 的 focusController（内部跟随参数集比页面显式的 6 条更大）
          ② 页面的三层视线跟随（AngleX/Y / BodyAngleX/Y / EyeBallX/Y）
 ⇒ 「不重申」是**正确**的：一旦每帧写死，物理与视线就全被压住
 ```
 
 **这一条把「为什么不能重申」从「真源 flag=false」升级为「重申会破坏物理与视线」** ——
 后者是可直接观察的现象，比引用代码更硬。
+
+### 30.6 物理层核实：`physics.evaluate` 到底改哪些参数（4/4，含阳性对照）
+
+**判据**（`scripts/diag/verify_l2_physics.py`）：
+```
+H1  physics 组件存在
+H2  physics.evaluate 每秒被调用（证明在跑，不是被禁用）
+H3  evaluate 前后目标参数差值必须为 0
+H4  阳性对照：至少一个参数被物理改过（证明 H3 的 0 不是"物理根本没工作"）
+```
+
+**结果（`aerbien_3` / `ParamBodyAngleZ`）**：
+```
+✅ H1  type=CubismPhysics  settings=7
+✅ H2  57 次/秒
+✅ H3  ParamBodyAngleZ：58 次采样中非零差值 **0** 次
+✅ H4  ParamQianFa1_1..1_4 / 2_1..2_2 全部 **58/58** 次改变
+```
+
+**H4 的 58/58 是关键**：物理**每个参数每帧都在推**（头发物理），
+所以 H3 的「0 非零」是**真结论**，不是「物理没跑」。
+
+**物理的输出是头发**（`aerbien_3.physics3.json`）：
+```
+PhysicsSetting1..3  Input: Paramwuli, ParamAngleX
+                    Output: ParamQianFa1_1..4 / ParamQianFa2_1..4 / ParamQianFa3_1..4
+PhysicsSetting4     胸Y       PhysicsSetting5/7  左右眼
+PhysicsSetting6     手链
+```
+**没有一条输出 `ParamBodyAngleZ`。**
+
+### 30.7 三次更正后的最终结论
+
+```
+ParamBodyAngleZ 的真实来源 = **Cubism vendor 的 focusController.update()**
+
+排除链（每条都有实测）：
+  ① 不动鼠标 ⇒ BZ 恒 0                    排除物理与呼吸（二者与鼠标无关）
+  ② 动鼠标   ⇒ BZ = ParamAngleX / 3        证明与视线输入强相关
+  ③ 物理 58 次采样差值全 0 + H4 阳性 58/58  ⇒ **物理完全不改它**（决定性）
+  ④ 全库 263 个 look 表无一含 Z 轴          ⇒ 不是页面的 lookTable
+```
+
+**我在这条上错了两次**（先说 moc3 物理，再说物理+视线），
+两次都是**凭"哪层看着像就归给哪层"**，而不是实测。
+
+**教训（第十五次同类）**：
+```
+「某参数由 X 驱动」这个判断，必须有**排除其它候选**的证据。
+只看到"它变了"不够 —— 要能说出"为什么不是 Y、不是 Z"。
+本轮的 H4 阳性对照就是为此设计：它让"没改"变得可信，
+否则"0 差值"永远无法区分「真的没改」和「压根没跑」。
+```
 
 ## 五、待读清单
 
