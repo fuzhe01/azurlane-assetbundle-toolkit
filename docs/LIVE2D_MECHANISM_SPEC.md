@@ -3942,6 +3942,63 @@ v4  取 p.cx / p.cy                  ✅
 **这不是探针 bug，是判据把真源语义理解反了。**
 识别信号：**产品行为与判据冲突时，先怀疑判据**（§35 第 ⑤ 类的同族）。
 
+### 32.11 补 `type=1 DRAG_TIME_ACTION`：双门槛（判据 4/4）
+
+**真源（`live2ddrag.lua:1006-1021`）**
+```lua
+if type == DRAG_TIME_ACTION then
+    if _active then
+        if num and |parameterValue - num| < |num| * 0.25 then  -- G1 参数逼近 num（±25%）
+            triggerActionTime += deltaTime
+            if time < triggerActionTime and not l2dIsPlaying then  -- G2 累计时长超 time
+                onEventCallback(ACTION_APPLY)
+            end
+        else
+            print("config id = " .. id .. " missing num")       -- G1 不成立 ⇒ 不累计
+        end
+    end
+end
+```
+
+**双门槛是 `type=1` 独有**：参数必须先进到 `num ±25%`，**再**持续 `time` 秒才触发。
+
+### 判据 4/4
+
+```
+Y1  held=40ms  < 100ms ⇒ ok=false why='按住时长不足'                 ✅
+Y2  held=320ms ≥ 100ms ⇒ ok=true                                    ✅
+Y3  参数偏离(2.5 vs want=10, tol=2.5) 且 held=1600ms ⇒ ok=false     ✅
+    ⇒ **G1 优先于 G2**：参数不对，按多久都不触发
+```
+
+### 第七次「误以为缺口」，但这次页面的做法值得记
+
+页面 `gallery_src:10206-10234` 不仅实现了双门槛，还做了两件对的事：
+```
+① 抽成纯函数 `_type1Judge(am, heldMs, getParam)`
+② 只读出口 `__l2Type1Judge(name, heldMs)` **与产品路径共用同一个判定函数**
+```
+页面自己的理由（L10228-10234）：
+```
+回归判据需要「给定区名 + 按住时长 ⇒ 结论」而不依赖屏幕坐标。
+若判据另写一份，就会与产品分叉（本项目已被同类问题咬过多轮）。
+⇒ 产品路径与只读出口共用同一个判定函数，出口只做「喂参数、读结论」，不复制逻辑。
+```
+**这正是 WF-16 判据规则的正面样本** —— 判据直接调产品函数，不可能分叉。
+
+### 32.12 ★ Y3 第一版失败：值域夹紧被误判成「动作覆盖」
+
+```
+我写：far = num + max(1.0, |num|*2.0) = 30
+实测：设 30 后立刻读回 **10**
+我的第一反应：动作每帧覆盖（§35 第 ④ 类）
+真相：`Paramtouch_idle1` range = [0, 10] ⇒ core **自动 clamp** 到 10
+```
+**两者现象相同（写入无效），根因完全不同。**
+识别方法：**先查该参数的 min/max**，再怀疑写入源。
+
+修正：在 `[lo, hi]` 内找离 `num` 至少 `2*tol` 的点（本例 `2.5`）。
+
 ## 五、待读清单
 
 ```
