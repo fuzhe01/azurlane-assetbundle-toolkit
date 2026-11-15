@@ -79,6 +79,7 @@ LAYERS = [
     ('L5 listener',  'verify_l5_listener.py',  {},                       True),
     ('附加 保持性',  'verify_param_handoff.py',  {},                       True),
     ('附加 分屏线',  'verify_split_follow.py',   {},                       True),
+    ('附加 消融对照','verify_ablation.py',       {},                       True),
 ]
 
 
