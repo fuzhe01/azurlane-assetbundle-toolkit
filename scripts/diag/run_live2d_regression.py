@@ -86,6 +86,7 @@ LAYERS = [
     ('L4 type13/5','verify_l4_type13_5.py',   {},                       True),
     ('L5 联动',      'verify_l5_relation.py',    {},                       True),
     ('L5 listener',  'verify_l5_listener.py',  {},                       True),
+    ('L5 联动活体','verify_l5_rel_live.py',  {'SHIP': 'baifeng_2'},      True),
     ('附加 保持性',  'verify_param_handoff.py',  {},                       True),
     ('附加 分屏线',  'verify_split_follow.py',   {},                       True),
     ('附加 消融对照','verify_ablation.py',       {},                       True),

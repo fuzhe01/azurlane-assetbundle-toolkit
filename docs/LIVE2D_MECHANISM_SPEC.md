@@ -5675,6 +5675,43 @@ P5  TOL 外 ⇒ null（与真源 L359 无条件吸附的差异）
 ⇒ **这是已知且有意偏离真源的设计决策**，不是缺陷。
 已按「已验证的行为」记录，未按真源字面判红，也**没有擅自改产品**。
 
+### 44.10 出口全盘点：294 个 window 出口与六层验证需求对账
+
+上一轮学到「先找现成出口」，本轮把出口**系统性枚举**了一遍：
+`gallery_src/index.html` 里共 **294 个** `window.__l2*` / `window.__L2_*` 出口。
+
+**对账后新用上的高价值出口**
+| 出口 | 用途 | 对应层 |
+|---|---|---|
+| `__l2RelLive()` | relation 全部项的实时值（com/draw/type/via/value/enable/ox/oy/target）| **L5** |
+| `__l2SmoothStateOf(pid)` | 单参数平滑状态 | L2 |
+| `__l2ReachedOf(pid)` | 是否已到达目标 | L2 |
+| `__l2TargetOf(pid)` | 当前目标值 | L2 |
+| `__updatePartsParameter(cfg,from,out)` | 吸附纯函数（第 69 轮已用）| L3 |
+
+### 44.11 L5 relation 联动活体判据 6/6（`verify_l5_rel_live.py`）
+
+**为什么这是新证据**：`verify_l5_relation.py`（19 项）验的是**数据层 + 部分几何**，
+本判据验的是**运行时 relation 状态机**，且零几何依赖。
+
+```
+L0  出口可读                        2 条 relation 项
+L1  同一 draw 下 101+102 成对        TouchDrag17
+L2  com 与数据层关系一致             x=touch_drag17(101) y=touch_drag18(102)
+L3  via 标为 'rel'（走 101/102 本簇）via 集合 = ['rel']
+L4  阴性：列表 draw 数 == 数据层有 relation 的 draw 数（1 == 1）★
+L5  所有 value 为有限数
+```
+
+**L4 是关键阴性对照**：证明出口不是「恒返回全集」，
+只列出真正带 relation 的行。
+
+**出口字段与真源同名**（`index.html:11753-11756` 注释）：
+```
+字段 com/value/enable 与真源 `_relationParameterList` 的 {com,value,enable} 同名
+via 标明通道：'rel'=101/102 本簇 / 'map'=103 / 'delayed'=104
+```
+
 ## 五、待读清单
 
 ```
