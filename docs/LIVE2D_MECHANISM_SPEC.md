@@ -5461,6 +5461,56 @@ return {ok:true, ...};
 ⇒ **逐字一致，两轴独立**（2026-11-15 已从旧的 6px 改为 30px，注释 L15217 有记录）
 ```
 
+### 44.1 `stepParameter` 11 步顺序：真源 vs 页面 prio 架构
+
+**真源（`live2ddrag.lua:608-622`，逐字核实）**
+```lua
+stepParameter = function(self, slot1)
+    self:updateStepData(slot1)          -- 1
+    self:updateActiveState()            -- 2
+    self:updateTrigger()                -- 3
+    self:updateParameterUpdateFlag()    -- 4
+    self:updateGyro()                   -- 5
+    self:updateDrag()                   -- 6
+    self:updateCircleDrag()             -- 7
+    self:updateReactValue()             -- 8
+    self:updateParameterValue()         -- 9  ★ 写 parameterValue（0.05 收敛门 L821）
+    self:updateRelationValue()          -- 10 ★ 后写，可覆盖目标
+    self:checkReset()                   -- 11
+end
+```
+**11 步顺序固定**，第 10 步在第 9 步之后 ⇒ 联动能覆盖参数。
+
+**页面是另一套架构**：没有 11 步顺序，而是把各类写入按 **prio** 交给
+`paramExec.commit` 统一裁决（`index.html:10542-10555`）：
+```
+P_COSTUME 40 > P_STATE 30 > P_REL 26 > P_REVERT 25 > P_SMOOTH 20 > P_BASE 10
+```
+看起来方向相反：真源「后写覆盖 ⇒ 联动赢」，页面 `P_STATE(30) > P_REL(26)` ⇒ 参数赢。
+
+### 44.2 实测判定（`verify_l2_step11.py` 3/3）
+
+```
+R1 relation.xy 的 X/Y 都以 P_REL(26) 进入**每帧写入名单**
+   baifeng_2: x={"val":0,"prio":26} y={"val":0,"prio":26}     ✅
+R3 未拖动时 X/Y 恒 0（无可驱动量），3 帧 [0,0]/[0,0]/[0,0]     ✅
+R2 手动以 P_REL 写 (3,-2) ⇒ 下一帧被 relation 自己的计算覆盖回 0  ✅
+```
+**R2 是关键**：证明 relation 通道**每帧都在重算**，不是配了没接、也不是一次性。
+
+**结论（不过度断言）**
+```
+· 联动通道确实每帧活跃（R1+R2 证明）
+· 「谁赢」取决于同期是否有 P_STATE 写入 —— 那部分由
+  verify_l5_relation.py 的 19 项单独覆盖，本判据不重复断言
+· 页面的 prio 架构 ≠ 真源的顺序架构，但在 relation 单通道上行为等价
+```
+
+**诚实的边界**：本轮只证明了 **relation 通道自身**每帧活跃；
+没有证明「11 步里每一步的先后依赖在页面都被等价还原」——
+那需要逐步构造「A 写后 B 覆盖」的场景，属更大的工作量，
+不在本轮范围，**如实标注为未覆盖**。
+
 ## 五、待读清单
 
 ```
