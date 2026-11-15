@@ -92,11 +92,36 @@ try:
         sys.exit(0)
     exp = o['cuy'] * o['osc'] * o['l2dScale']
     dev = o['renderUI'] - exp
+    # ═══ ★ 2026-11-15 逐项审查：补 C1-2（模型中心坐标）═══
+    # ## 为什么必须补
+    #   本脚本 docstring 从第 1 版就声称 C1-1/C1-2/C1-3 三条判据，
+    #   但此前 CHILD_CODE **只算了 C1-1（渲染高度）**，
+    #   C1-2（模型中心）从未实测 ⇒ 历史「264/264」只证明高度对。
+    # ## 为什么用 bias 对照而不是复算期望值
+    #   页面 `mdl.x = sr.ox + sr.w/2 - fx*k + ox + shDx*_sp + __l2ShiftBias`
+    #   要复算就得重写 fx/k 等中间量，容易写出「假精确」判据。
+    #   改为：**同一次加载内**改一个可控加项，看 mdl.x 是否精确 1:1 跟随。
+    #   ⇒ 用 `__l2RefitNow()`（页面自己的 refit(true)）触发，不 resize，
+    #     避免 resize 首帧过渡值（§41.3 踩过的坑）。
+    c12_ok, c12_delta, c12_why = None, None, ''
+    try:
+        x0 = float(pg.ev("String(+window.__l2ModelRef().x.toFixed(4))"))
+        pg.ev("window.__l2ShiftBias=100")
+        pg.ev("(window.__l2RefitNow&&window.__l2RefitNow())||0")
+        time.sleep(0.35)                      # 等 refit 落定，只取稳态
+        x1 = float(pg.ev("String(+window.__l2ModelRef().x.toFixed(4))"))
+        c12_delta = round(x1 - x0, 4)
+        c12_ok = abs(c12_delta - 100.0) <= 0.5
+        if not c12_ok:
+            c12_why = 'bias+100 但 x 只跟随 %+.3f' % c12_delta
+    except Exception as e:
+        c12_why = ('C1-2 probe err: %s' % str(e))[:70]
     print('@@R@@' + json.dumps({
         'model': M, 'ok': abs(dev) <= 1.0, 'dev': round(dev, 3),
         'renderUI': o['renderUI'], 'exp': round(exp, 3),
         'osc': o['osc'], 'l2dScale': o['l2dScale'], 'cuy': o['cuy'], 'ppu': o['ppu'],
-        'dx': o['dx'], 'dy': o['dy']}))
+        'dx': o['dx'], 'dy': o['dy'],
+        'c12_ok': c12_ok, 'c12_delta': c12_delta, 'c12_why': c12_why}))
 finally:
     if pg is not None:
         try:
@@ -230,6 +255,17 @@ def main():
     print()
     print('=' * 74)
     print('  C1-1 通过 %d / 失败 %d / 异常 %d' % (n_ok, n_bad, n_err))
+    # ★ 2026-11-15：C1-2（模型中心坐标）此前从未测过，本轮接进全量判据。
+    #   判据：同一次加载内 __l2ShiftBias +100 ⇒ mdl.x 精确 +100（容差 0.5）。
+    c12_ok = sum(1 for r in rows if r.get('c12_ok') is True)
+    c12_bad = [r for r in rows if r.get('c12_ok') is False]
+    c12_na = sum(1 for r in rows if r.get('c12_ok') is None)
+    print('  C1-2 中心坐标 通过 %d / 失败 %d / N-A %d' % (c12_ok, len(c12_bad), c12_na))
+    for r in c12_bad[:10]:
+        print('    ❌ %-20s %s (delta=%s)' % (r.get('model'), r.get('c12_why') or '',
+                                            r.get('c12_delta')))
+    if len(c12_bad) > 10:
+        print('    ... 另有 %d 条' % (len(c12_bad) - 10))
     devs = [abs(r['dev']) for r in rows if isinstance(r.get('dev'), (int, float))]
     if devs:
         print('  C1-3 偏差分布: max=%.3f  mean=%.3f' % (max(devs), sum(devs) / len(devs)))
@@ -238,7 +274,8 @@ def main():
     out = os.path.join(ROOT, '.diag', 'l1_conformance.json')
     io.open(out, 'w', encoding='utf-8').write(json.dumps(rows, ensure_ascii=False, indent=1))
     print('  落盘: %s' % out)
-    return 0 if (n_bad == 0 and n_err == 0) else 1
+    # 退出码：C1-1 与 C1-2 任一失败即非零（C1-2 的 N/A 不算失败，但要显式计数）
+    return 0 if (n_bad == 0 and n_err == 0 and not c12_bad) else 1
 
 
 if __name__ == '__main__':
