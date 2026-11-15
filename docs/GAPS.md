@@ -256,15 +256,17 @@
 | 处理 | **不实现**。若将来出现「带参数的 `apply`」使 idle 真的会变，再一并实现 |
 | 归类 | **A 类（真缺口）但不可达** —— 与 G-21 同因：数据层本身不成立 |
 
-### G-26 `type=10` 的 `trigger_name` 匹配与真源 `stateInfo` 语义差异 — `已定位，待修`
+### G-26 `type=10` 的 `currentGroup` 与真源 `stateInfo` 语义差异 — `核定：无可见缺陷`
+
 | 项 | 内容 |
 |---|---|
-| 已修部分 | `_dragging` / `seqAllOn` 跨作用域引用导致 `ReferenceError` 被 catch 吞掉 ⇒ 整块从未执行。已用 `typeof` 安全探测修复（§32.16）|
-| 未修部分 | 真源 `stateInfo:IsName(name)` 读的是 **Animator 状态名**；<br>页面用 `motionManager.state.currentGroup`，它在「idle 组内播动作」时直接变成动作名 |
-| 实测 | 修复后探针：进入 1 次时 `_cgAnim='idle6'`（条件全 true），<br>之后 group 恒为 `'touch_idle16'` ⇒ `idle6 !== touch_idle16` ⇒ 不再进入 |
-| 影响面 | `type=10` 共 **28 行** |
-| 为何不当场修 | 需要一个「当前处于哪个待机变体」的独立状态源。<br>页面已有 `_idleVariantNo()`，但它从**组名**反推 ⇒ 组名变了就反推不出来。<br>需先确定「在 idle6 里播 touch_idle16 时，应当认为当前待机号是 6 还是无」——这是需要游戏基准才能定的语义 |
-| 分类 | **A 类（真缺口）**，但下一步需要游戏录屏或一张截图确认语义 |
+| 已修（第 40 轮） | `_dragging` / `seqAllOn` 跨作用域引用导致 `ReferenceError` 被空 catch 吞掉 ⇒ `type=10` 整块从未执行。已用 `typeof` 安全探测修复（§32.16）|
+| 连带修复（第 43 轮） | 触发标记 `__l2AnimApplied` 在 `play()` 后因 `currentGroup` 变成动作名被复位逻辑**立刻清成 null** ⇒ 探针永远读不到（假失败）。产品补持久只读出口 `__l2AnimFireN` / `__l2AnimFireLast`，一次触发写一次、不受复位影响 |
+| 语义差异（仍存在） | 真源 `stateInfo:IsName(name)` 读 **Animator 状态名**；页面用 `motionManager.state.currentGroup`，在「idle 组内播动作」时变成动作名 |
+| **★ 但实测无可见缺陷** | 第 43 轮对照判据（`verify_l4_type10.py` 5/5）：<br>`A 播不匹配组 idle12 ⇒ fireN=0`；`B 播匹配组 idle6 ⇒ fireN=1, fireLast={group:'idle6',action:'touch_idle16',nt:1,rate:0.85}`<br>⇒ **触发发生在 `currentGroup` 变化之前**，产品行为完全正确；`__l2Type10Dbg` 读不到标记只是**观测口径**问题，不是机制失效 |
+| 影响面 | `type=10` 共 28 行；判据已纳入统一回归（L4 type10进度，22 层之一）|
+| 结论 | **不再需要游戏截图来判定此条**。语义差异确实存在，但不产生可见行为差异；已通过「改一个自变量看结论翻转」的对照判据证明 |
+| 原「待修」判断为何撤回 | 当时只看到「之后 group 恒为 touch_idle16 ⇒ 不再进入」，误以为机制失效；<br>实际是**单次触发锁**的正常表现（真源 `animationPlayApply` 本就要求一次状态内只触发一次）|
 
 ### G-09 全库批量回归 — `GAP`
 | 项 | 内容 |
