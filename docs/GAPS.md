@@ -460,7 +460,12 @@ relation.xy 的 X/Y 都以 P_REL(26) 每帧进入写入名单
 ⇒ 记为**部分覆盖**，不冒充「11 步顺序已验证」。
 ```
 
-#### 2026-11-16 第 67 轮：三字段独立性 —— 结构已证，活体样本拿不到
+#### ~~2026-11-16 第 67 轮：三字段独立性 —— 结构已证，活体样本拿不到~~
+**★ 本条已被第 68 轮推翻**：不是拿不到，是当时只查了 `_smoothTw` 这条窄路径。
+真实存在更主流的 `_smSt` 路径（commit :11336-11362），**每个参数都走**，
+只要 `__l2SmoothCfg.on=true` 就有样本，无需任何几何触发。
+第 68 轮判据 `verify_l2_three_fields.py` 4/4 通过（含精确数值
+`val = start + k*(target-start)`），已进回归表。旧结论保留以免重犯。
 ```
 真源 live2ddrag.lua:90-92 三字段各有独立读写点：
   L90 parameterValue = startValue      （当前值，逐帧逼近）
@@ -477,7 +482,20 @@ __l2SmoothDbg() → [{pid, from, to, dur, k, cur}]  ← 三项同帧可读（:94
 ```
 **未能完成的原因（如实记录，不硬凑）**
 ```
-平滑 tween 只由 setParamSmooth 产生，调用点：
+平滑 tween 只由 setParamSmooth 产
+#### 2026-11-16 第 68 轮：三字段独立性 **已验证**（4/4，已进回归）
+```
+verify_l2_three_fields.py 4/4：
+  K0 出口可读（__l2SmoothShadow，4 个参数）
+  K1 start != target（touch_drag28: start=0, target=-30）
+  K2 val == start + k*(target-start) 精确成立
+  K3 阴性：关 __l2SmoothCfg.on ⇒ 影子不再推进
+⇒ 「三字段不可合并」这一条**结论是页面确实分开实现**，有活体证据。
+```
+**方法论修正**：第 67 轮判定「验不了」过强 —— 底层不是没有观测手段，
+是本轮找到的是**另一条路径**（每个参数都走的主路径 vs 点击专用窄路径）。
+⇒ 教训改为：换路径再找一次，别急着下「验不了」的结论。
+生，调用点：
   fireClickMany(L9523, 需 relation.map) / firePartStep(L13364, 需 parts_data)
 实测这些 drawable 在屏幕上不可点：
   ankelelqi_4/TouchDrag9（relation.map）→ 0 命中

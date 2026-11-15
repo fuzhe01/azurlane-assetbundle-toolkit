@@ -5567,6 +5567,56 @@ L3 吸附        —— 需要几何拖动，而多数 drawable 屏幕不可点
 后续若要突破，需要产品侧增加更细的只读出口（如 `__l2SmoothStep(pid)` 暴露单帧 k/cur），
 那属可选增强，不擅自改。
 
+### 44.5 ★ 更正第 67 轮：「三字段活体样本拿不到」是错的
+
+> **更正**：第 67 轮写「平滑 tween 的 drawable 屏幕不可点 ⇒ 拿不到活体样本」。
+> 本轮发现**存在另一条更主流的路径**，不需要点任何东西。
+> 旧结论保留在 §44.3 以免重犯。
+
+**为什么上一轮会漏**
+```
+67 轮只找了 `_smoothTw`（由 fireClickMany / firePartStep 填充，需 relation.map / parts_data）
+⇒ 那些 drawable 屏幕不可点 ⇒ 判定「拿不到」
+
+真实情况：commit 里还有一条 `_smSt` 路径（:11336-11362），**每个参数都走**
+  只要 `window.__l2SmoothCfg.on = true`
+  ⇒ 任意参数都会进平滑影子，并挂到
+    `window.__l2SmoothShadow[pid] = {val, start, target, dur, elapsed, k}`
+  ⇒ 不需要任何几何触发
+```
+
+**`verify_l2_three_fields.py` 4/4（有精确数值）**
+```
+K0 出口可读                          4 个参数有影子
+K1 存在 start != target 的样本        touch_drag28: start=0, target=-30
+K2 val == start + k*(target-start)   -30.0000 == 0 + 1.000*(-30 - 0) = -30.0000  ★
+K3 阴性：关 __l2SmoothCfg.on ⇒ 影子不再推进（elapsed 全部未变）
+```
+
+**K2 是核心**：`val` 由 `start`、`target`、`k` **三者共同算出**，
+证明「当前值」不是「起点」也不是「目标」的别名 —— 三字段确实独立。
+
+### 44.6 真源「起点 = 旧目标」语义也已被代码对齐
+
+```
+真源 live2ddrag.lua:574-576  setTargetValue：起点 = **旧目标**（不是当前渲染值）
+页面 index.html:11340-11343
+  }else if(_st.target!==v){
+     _st.start=_st.target; _st.target=v;   // ★ start 取旧 target
+```
+⇒ 连「会产生跳变」这个副作用也一致（注释 :11342 明确写了这是真源行为）。
+
+### 44.7 修正 §44.4 的结构性结论
+
+§44.4 说「底层缺观测手段 ⇒ 验收能力有硬边界」——
+**方向对，但结论过强**。本轮证明：
+```
+底层也不是全无手段，只是**需要找到对的那条路径**。
+67 轮失败是因为只查了 `_smoothTw`（窄路径），
+没查到 `_smSt`（每条参数都走的主路径）。
+⇒ 正确的教训不是「验不了」，而是「**换路径再找一次**」。
+```
+
 ## 五、待读清单
 
 ```
