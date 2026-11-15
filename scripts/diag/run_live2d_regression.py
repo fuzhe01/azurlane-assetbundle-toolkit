@@ -88,6 +88,7 @@ LAYERS = [
     ('附加 GAPS审计','audit_gaps_open.py',      {},                       True),
     ('附加 交付审计','audit_delivery.py',       {},                       True),
     ('附加 L6就绪','audit_l6_readiness.py',  {},                       True),
+    ('附加 全量就绪','audit_full_run_readiness.py',{},              True),
 ]
 
 
