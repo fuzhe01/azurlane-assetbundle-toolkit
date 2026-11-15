@@ -53,6 +53,11 @@ def build_index():
     return idx
 
 
+def total_issues(*groups):
+    """有问题的检查项数（P1/P2/P3/P4 各算 1 项），用于汇总行。"""
+    return sum(1 for g in groups if g)
+
+
 def main():
     if not os.path.isdir(LUA):
         print('真源目录不存在: %s' % LUA)
@@ -190,6 +195,10 @@ def main():
     print()
     print('=' * 74)
     print('  合计问题 %d 条' % total)
+    # ★ 2026-11-15：统一回归的 parse_counts 认「通过 N / 失败 M」汇总行。
+    #   本脚本原来只输出「合计问题 N 条」⇒ ok_n/bad_n 恒 None（第 42 轮同类坑）。
+    n_ok = 4 - total_issues(bad_name, bad_path, bad_line, bad_sample)
+    print('  通过 %d / 失败 %d / N/A 0' % (n_ok, 4 - n_ok))
     return 0 if total == 0 else 1
 
 
