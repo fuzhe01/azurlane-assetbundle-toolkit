@@ -60,6 +60,7 @@ LAYERS = [
     ('L2 参数写入',  'verify_l2_params.py',      {},                       True),
     ('L2 不重申',    'verify_l2_no_repeat.py',   {},                       True),
     ('L2 物理',      'verify_l2_physics.py',     {},                       True),
+    ('L2 gyro',     'verify_l2_gyro.py',        {},                       True),
     ('L3 拖动吸附',  'verify_l3_snap.py',        {'SHIP': 'feiteliekaer_4',
                                                   'DRAW': 'TouchDrag28',
                                                   'PARAM': 'touch_drag28',

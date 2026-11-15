@@ -3601,6 +3601,79 @@ ParamBodyAngleZ 的真实来源 = **Cubism vendor 的 focusController.update()**
 否则"0 差值"永远无法区分「真的没改」和「压根没跑」。
 ```
 
+## 三十一、覆盖度审计：`live2ddrag` 41 个实质函数 vs 已有判据（2026-11-15）
+
+### 31.1 审计方法
+
+67 个成员函数中 **41 个有实质逻辑（≥8 行）**，逐个对照「哪一层判据覆盖它」。
+
+### 31.2 唯一被发现未覆盖的：`updateGyro`（41 行）
+
+```lua
+-- live2ddrag.lua:737-776，逐字
+updateGyro():
+    if not gyro then return end
+    if not Input.gyro.enabled then
+        setTargetValue(0)                    -- 无设备 ⇒ 归零
+        _parameterUpdateFlag = true           -- ★ 但仍每帧写
+        return
+    end
+    attitude = Input.gyro.attitude
+    if     gyroX and !isnan(attitude.y) then v = Clamp(attitude.y * sensitive, -0.5, 0.5)
+    elseif gyroY and !isnan(attitude.x) then v = Clamp(attitude.x * sensitive, -0.5, 0.5)
+    elseif gyroZ and !isnan(attitude.z) then v = Clamp(attitude.z * sensitive, -0.5, 0.5) end
+    setTargetValue((v + 0.5) * (range[2] - range[1]) + range[1])
+    _parameterUpdateFlag = true
+```
+
+### 31.3 数据影响面（实测）
+
+```
+真源 ship_l2d.lua：
+  gyro    = 1  →  **14 行**（0 × 3886）
+  gyro_x  = 1  →  **6 行**（0 × 3894）
+  gyro_y  = 1  →  **6 行**
+命中模型（6）：aijier_3 / fengyun_4 / qianwei_2 / tiancheng_3 / wuerlixi_2 / yilishabai_6
+```
+
+### 31.4 ★ 但页面**早已实现**（第三次「误以为缺口」）
+
+```
+gallery_src/index.html:5973-5993
+  /* gyro 伪造：鼠标位置映射（2026-11-03）
+     真源 gyro/gyro_x/gyro_y：全库只有 14 行 / 6 个模型
+     语义 = 手机端由设备倾斜驱动（背景视差 BGX/BGY、触摸点 touchX/touchY 等）
+     桌面端没有陀螺仪 —— 但**这从来都是被伪造的输入**：
+     MuMu 模拟器同样用「G 传感器」把鼠标/按键增量翻成传感器读数。
+     这里用同一思路：把指针在画布内的归一化位置 [-1,1] 映射到各参数的 range。*/
+  const gyroTable=()=>{ ... M[sk.key].gyro ... };
+```
+
+**它记录的口径（14 行 / 6 模型）与我本轮独立实测完全一致。**
+`l2d_runtime_meta.json` 里 6 个模型都带完整 `gyro` 表（param / axis / range）。
+
+### 31.5 补判据：3/3，阴性对照有区分力
+
+```
+G1  6 个模型有 gyro 表 / 264 总数                              ✅
+G2  aijier_3 / touchX 随指针变化 [-7.3957, -0.3945, 0.0, 7.7735]  ✅
+G3  阴性 abeikelongbi_3（无 gyro）/ touchX 恒 0.0                ✅
+```
+
+**G3 是核心**：**同一个参数名 `touchX`**，有 gyro 表就随指针变，没有就恒 0
+⇒ 证明这些写入是 **gyro 专属**，不是某个全局 touch 处理器顺带写的。
+
+### 31.6 三次「误以为缺口」的清单
+
+```
+① _saveDragTargets（第 30 轮）  已有实现，只是调用点只有 1 处 → 我补的是统一落盘点
+② physics_overrides（第 34 轮） 已完整实现（含 beforeModelUpdate 复写）
+③ gyro（本轮）                  已完整实现（含 6 模型数据表）
+```
+
+**共同原因**：我是从「真源有这段代码」出发去找，而页面**用另一种命名/结构实现过**。
+**⇒ 下次先搜页面关键词，再读真源。** 这条已写进技能 §39 检查清单。
+
 ## 五、待读清单
 
 ```
