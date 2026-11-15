@@ -5617,6 +5617,64 @@ K3 阴性：关 __l2SmoothCfg.on ⇒ 影子不再推进（elapsed 全部未变�
 ⇒ 正确的教训不是「验不了」，而是「**换路径再找一次**」。
 ```
 
+### 44.8 ★ 推翻第 63 轮：L3 吸附「补不动」已被纯函数出口解决
+
+> **更正**：第 63 轮写「几何可触发样本极少 ⇒ L3 样本量补不动」。
+> 本轮发现页面早就暴露了**纯函数出口**，零几何依赖。
+> 旧结论保留在 §43.8 以免重犯。
+
+**出口（`index.html:13517`）**
+```js
+window.__updatePartsParameter=(cfg,from,out)=>updatePartsParameter(cfg,from,out);
+```
+传任意 `cfg`（含 `parts_data`）与 `from`/`out` 即可验证三分支吸附逻辑。
+
+**真源（`live2ddrag.lua:309-363`，逐字核实）**
+```lua
+slot4 = slot0.parameterTargetValue
+for i = 1, #parts do
+  slot12 = math.abs(slot4 - parts[i])
+  if type == uv0 or not type then            -- nearest：无条件取最近
+  elseif type == uv1 then                    -- floor：parts[i] <= target
+  elseif type == uv2 and slot4 <= parts[i] then  -- ceil：target <= parts[i]
+end
+if idx then
+  if math.abs(target - parts[idx]) >= 0.05 then print(...) end  -- ← 仅日志
+  setTargetValue(parts[idx])                                     -- ← 无条件吸附
+end
+```
+
+**判据 7/7**
+```
+P0  纯函数出口可用
+P1  nearest 贴档 5.03 ⇒ 5
+P2  nearest 9.99 ⇒ 10（跨档取最近）
+P3  floor(type=1) 5.03 ⇒ 5
+P4  ceil 受 TOL 拦截 ⇒ null（已知有意偏离真源）
+P4b ceil 贴档 6.60 ⇒ 6.6（分支本身正常）
+P5  TOL 外 ⇒ null（与真源 L359 无条件吸附的差异）
+```
+
+### 44.9 ★ 发现一处「有意偏离真源」的设计（已核实，非缺陷）
+
+```
+真源 L359：setTargetValue(parts[idx])  —— 无条件吸附到最近档
+页面 L13504：if(|from-best| > PART_SNAP_TOL) return null;  —— TOL=0.05
+
+影响面（实算）：
+  有 parts_data 且 ≥2 档的行 = 111 行
+  type 分布：nearest 110 / ceil 1 / floor 0
+  相邻档位最小间距 = 0.20（无一对 ≤0.1）
+  ⇒ 值落在档位 ±0.05 外就 null ⇒ 相邻档之间约 75% 区间不吸附
+
+为什么页面这样做（index.html:13425-13429 原文）：
+  「0.05 在真源里只是『值得记一条日志』的门限，不是吸附半径；
+    本页改成吸附半径是**有意为之** —— 任务验收判据 ② 要求
+    『拖到远离所有档位（差>0.05）⇒ 不吸附、值保持连续』。」
+```
+⇒ **这是已知且有意偏离真源的设计决策**，不是缺陷。
+已按「已验证的行为」记录，未按真源字面判红，也**没有擅自改产品**。
+
 ## 五、待读清单
 
 ```

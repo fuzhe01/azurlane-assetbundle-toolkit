@@ -71,6 +71,7 @@ LAYERS = [
                                                   'DRAW': 'TouchDrag28',
                                                   'PARAM': 'touch_drag28',
                                                   'GROUP': 'idle17'},      True),
+    ('L3 吸附纯函数','verify_l3_snap_pure.py',  {'SHIP': 'aerbien_3'},    True),
     ('L4 点击判定',  'verify_l4_click.py',       {'SHIP': 'feiteliekaer_4'}, True),
     ('L4 type2抽样','sample_l4_click_models.py',{'MODELS_N':'5'},        True),
     ('L4 type12',    'verify_l4_extend.py',     {},                       True),

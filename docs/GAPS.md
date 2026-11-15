@@ -503,6 +503,23 @@ verify_l2_three_fields.py 4/4：
 ⇒ 拿不到「from≠to 且 cur 中途介于两者之间」的活体样本
 ⇒ 探针保留作结构证据，**不进回归表**
 ```
+
+#### 2026-11-16 第 69 轮：L3 吸附「补不动」已被**推翻**（有纯函数出口）
+```
+63 轮：38 行候选只 3 个 drawable 可点 ⇒ 判定补不动
+69 轮：页面早已暴露纯函数出口 window.__updatePartsParameter(cfg,from,out)
+       index.html:13517 ⇒ 传任意 cfg/from/out 即可验，零几何依赖
+verify_l3_snap_pure.py 7/7 通过并进回归表
+```
+**同时查清一处「有意偏离真源」的设计**
+```
+真源 L359 setTargetValue(parts[idx]) 无条件吸附
+页面 L13504 若 |from-best| > PART_SNAP_TOL(0.05) ⇒ return null
+影响面：111 行（nearest 110 / ceil 1 / floor 0），相邻档最小间距 0.20
+       ⇒ 相邻档之间约 75% 区间不吸附
+页面注释 :13425-13429 明说这是**有意为之**（验收判据②要求「拖远离档位时不吸附」）
+⇒ 非缺陷，未改产品
+```
 ### G-09 全库批量回归 — `GAP`
 | 项 | 内容 |
 |---|---|
