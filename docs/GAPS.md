@@ -459,6 +459,32 @@ relation.xy 的 X/Y 都以 P_REL(26) 每帧进入写入名单
 需逐步构造「A 写后 B 覆盖」的场景，属更大工作量。
 ⇒ 记为**部分覆盖**，不冒充「11 步顺序已验证」。
 ```
+
+#### 2026-11-16 第 67 轮：三字段独立性 —— 结构已证，活体样本拿不到
+```
+真源 live2ddrag.lua:90-92 三字段各有独立读写点：
+  L90 parameterValue = startValue      （当前值，逐帧逼近）
+  L91 parameterStartValue = startValue （平滑起点）
+  L92 parameterTargetValue = startValue（目标值）
+L820-824：`|cur-target| < 0.05` 走阶跃，否则 CustomSmoothValue(start, target) 平滑
+⇒ 三字段合并则平滑与收敛门全部失效
+```
+**页面结构（已证）**
+```
+_smoothTw[pid] = {from, to, t0, dur}          ← from/to 分开存（index.html:9486）
+from = core.getParameterValueByIndex(i)       ← 起点独立读当前值（:9484）
+__l2SmoothDbg() → [{pid, from, to, dur, k, cur}]  ← 三项同帧可读（:9493）
+```
+**未能完成的原因（如实记录，不硬凑）**
+```
+平滑 tween 只由 setParamSmooth 产生，调用点：
+  fireClickMany(L9523, 需 relation.map) / firePartStep(L13364, 需 parts_data)
+实测这些 drawable 在屏幕上不可点：
+  ankelelqi_4/TouchDrag9（relation.map）→ 0 命中
+  qiye_10 点击（type=13）→ 走即时判定，不产生 tween
+⇒ 拿不到「from≠to 且 cur 中途介于两者之间」的活体样本
+⇒ 探针保留作结构证据，**不进回归表**
+```
 ### G-09 全库批量回归 — `GAP`
 | 项 | 内容 |
 |---|---|

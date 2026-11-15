@@ -5511,6 +5511,62 @@ R2 手动以 P_REL 写 (3,-2) ⇒ 下一帧被 relation 自己的计算覆盖回
 那需要逐步构造「A 写后 B 覆盖」的场景，属更大的工作量，
 不在本轮范围，**如实标注为未覆盖**。
 
+### 44.3 三字段不可合并：结构已证，活体样本拿不到（第三次自我否决）
+
+**真源（`live2ddrag.lua:90-92` + `:820-824`）**
+```lua
+slot0.parameterValue       = slot0.startValue   -- L90 当前值（逐帧逼近）
+slot0.parameterStartValue  = slot0.startValue   -- L91 平滑起点
+slot0.parameterTargetValue = slot0.startValue   -- L92 目标值
+
+if math.abs(slot0.parameterValue - slot0.parameterTargetValue) < 0.05 then   -- L821 阶跃
+    slot0:setParameterValue(slot0.parameterTargetValue)
+elseif slot0.parameterSmoothTime and slot0.parameterSmoothTime > 0 then
+    Live2DExtend.CustomSmoothValue(slot0.parameterStartValue, ...)           -- L824 平滑
+```
+**三字段合并的后果**：`cur ~= target` 恒 false ⇒ 整段不执行；`|cur-target|` 恒 0 ⇒ 平滑被跳过。
+
+**页面结构（已证，有代码证据）**
+```js
+_smoothTw[pid] = {from, to, t0, dur};           // :9486  from/to 分开存
+from = core.getParameterValueByIndex(i);        // :9484  起点独立读当前值
+window.__l2SmoothDbg() → [{pid, from, to, dur, k, cur}]   // :9493 三项同帧可读
+```
+⇒ **三字段在页面是三个独立载体，没有合并。**
+
+**为什么仍未进回归表（如实标注）**
+```
+平滑 tween 只由 setParamSmooth 产生，调用点两个：
+  fireClickMany(:9523, 需 relation.map)
+  firePartStep(:13664, 需 parts_data)
+实测这些 drawable 在屏幕上**不可点**：
+  ankelelqi_4/TouchDrag9（relation.map） → 0 命中
+  qiye_10 点击（type=13）                → 走即时判定，不产生 tween
+⇒ 拿不到「from≠to 且 cur 中途介于两者之间」的活体样本
+⇒ 探针保留作结构证据，不进回归表
+```
+
+### 44.4 ★ 第三次「补不了」——这已是结构性结论
+
+| 轮次 | 想补什么 | 结果 |
+|---|---|---|
+| 61 | L2 不需重申 171 行的多模型验证 | 判据无区分力 ⇒ 否决 |
+| 63 | L3 拖动吸附 102 行多模型 | 几何可触发样本极少 ⇒ 否决 |
+| 67 | L2 三字段独立性的活体验证 | 平滑路径的 drawable 不可点 ⇒ 否决 |
+
+**共同根因（不是懒，是产品的可观测面有限）**
+```
+L1 构图        —— 有 __l2ShiftOf/__l2OffsetScaleOf/__l2ModelRef ⇒ 可全量验
+L4 交互触发    —— 有 __l2Type1Judge/__l2ClickRule/__l2ActionFor ⇒ 可验
+L2 写入/平滑   —— 只有"值"和"本帧名单"，缺「逐步依赖」「平滑中途态」
+L3 吸附        —— 需要几何拖动，而多数 drawable 屏幕不可点
+⇒ **越靠底层（写入/时序），产品暴露的可观测接口越少**
+```
+
+**这不是缺陷，是验收能力的边界**。已全部如实记入 G-27，
+后续若要突破，需要产品侧增加更细的只读出口（如 `__l2SmoothStep(pid)` 暴露单帧 k/cur），
+那属可选增强，不擅自改。
+
 ## 五、待读清单
 
 ```
