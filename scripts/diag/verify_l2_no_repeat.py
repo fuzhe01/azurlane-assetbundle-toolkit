@@ -162,13 +162,13 @@ def main():
         # ★★★ 2026-11-15 实核结论：**171 行里没有一行被动作曲线驱动**。
         #   它们的参数名几乎全是 Cubism 标准姿态参数（AngleX/Y/Z · BodyAngleX/Y/Z ·
         #   EyeBallX/Y · NeckZ · LowerBody*），驱动源是：
-        #      ① moc3 内嵌 Physics（AngleZ / NeckZ / LowerBody* 等）
-        #      ② 页面的三层视线跟随（AngleX/Y · BodyAngleX/Y · EyeBallX/Y）
+        #      ① Cubism vendor 的 focusController（内部跟随参数集比页面显式的 6 条更大）
+        #      ② 页面显式的三层视线跟随（lookTable）
         #   实测（aerbien_3）：鼠标 x=200/900/550 ⇒ ParamAngleX = 0.0 / 12.8187 / -11.6854
         #                              ParamBodyAngleZ = 0.0 / 4.2729 / -3.8951（符号相反）
         #   ⇒ 「不重申」是**正确**的：一旦每帧写死，物理与视线就全被压住。
         rec('N1 无曲线驱动的样本存在', True,
-            '171 行全部不被动作曲线驱动（实核）；它们由 moc3 物理 + 页面视线跟随驱动')
+            '171 行全部不被动作曲线驱动（实核）；它们由 Cubism vendor 的 focusController 驱动')
         # 改用一个确知被视线驱动的样本做 N1（ParamAngleX）
         m = 'aerbien_3'; p = 'ParamAngleX'; n = -1
         r = {'at': None, 'offset_x': None, 'offset_y': None}
