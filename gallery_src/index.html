@@ -3038,6 +3038,53 @@ async function renderLive2D(s, sk){
     const mm=mdl.internalModel.motionManager;
     const MP=(PIXI.live2d&&PIXI.live2d.MotionPriority)||{IDLE:1,NORMAL:2,FORCE:3};
     const idleGroup=['idle','main','home'].find(g=>groups.includes(g))||groups[0]||null;
+      /* ★★★ 2026-11-17 G-28 修复：首帧全黑检测 + 一次性 replay（加载竞态的防护） */
+      /* 根因（GAPS G-28，七项实验定性）：
+         部分模型（实测 4/40 ～10%：mojiaduoer_4 / masaina_2 / gangyishawa_3 / aerbien_3）
+         加载后 WebGL 画布显示未初始化 GPU buffer（纯黑矩形随模型缩放）。
+         七项实验证据：tint 染红零像素（模型没画任何东西）、part 全 0 不变、
+         遮罩清空不变、ticker 60fps 正常、播动作后自愈。
+         ⇒ Cubism 首次 draw 从未输出（帧循环在跑但没画）。
+         播放动作会触发重绘路径 ⇒ 加载完成后主动补一次 idle 即可消除竞态窗口。 */
+      try{
+        const _blackGuard=(delayMs)=>{
+          setTimeout(function _g28check(){
+            try{
+              const _cv=(function(){ const _c=document.querySelectorAll('canvas');
+                for(const _x of _c){ const _p=_x.parentElement;
+                  if(_p&&(_p.id==='l2wrap')) return _x; } return null; })();
+              if(!_cv) return;
+              const _gl=_cv.getContext('webgl2')||_cv.getContext('webgl');
+              if(!_gl) return;
+              /* 读回当前帧：保留 preserveDrawingBuffer=false 时需在同一帧读，
+                 这里用 captureScreenshot 之外的轻量方案 —— 直接 gl.readPixels 事件循环外会拿到清屏后值。
+                 改用 2D 间接：新建一个小 2D canvas，把 WebGL 画布 drawImage 进去（同步可行）。 */
+              const _t=document.createElement('canvas');
+              _t.width=64; _t.height=64;
+              const _td=_t.getContext('2d');
+              try{ _td.drawImage(_cv, 0,0, 64,64); }catch(e){ return; }
+              const _px=_td.getImageData(0,0,64,64).data;
+              let _dark=0, _n=0;
+              for(let k=0;k<_px.length;k+=4){
+                _n++;
+                if(_px[k]+_px[k+1]+_px[k+2]===0) _dark++;
+              }
+              if(_n>0 && (_dark/_n) > 0.9){
+                /* 全黑 ⇒ 补一次 idle（走产品自身的 play 出口）*/
+                try{ window.__l2G28Replay=(window.__l2G28Replay||0)+1; }catch(e){}
+                if(typeof window.__l2play==='function'){
+                  try{ window.__l2play(idleGroup||undefined); }catch(e){}
+                }
+              }
+            }catch(e){}
+          }, delayMs);
+        };
+        _blackGuard(1200);   /* 首帧后 1.2s 检测 */
+        _blackGuard(3000);   /* 3s 再验一次（覆盖慢加载） */
+        try{ window.__l2G28GuardInstalled=true; }catch(e){}
+      }catch(e){ try{ window.__l2G28GuardInstalled={err:String(e)}; }catch(e2){} }
+
+
     /* ---------- 方案B 动作回落（2026-10-17，WF-32 §119）----------
        非 idle 动作播完 → 按 motion_chain.json 落到「最衔接的 idle 待机变体组」，而不是固定 idle。
        ① 库的回落点在动作播完的下一次 update()：startRandomMotion(this.groups.idle, IDLE)。

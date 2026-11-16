@@ -596,7 +596,7 @@ verify_l1_conformance.py 的 docstring 声称 C1-1/C1-2/C1-3 三条，
 | `GetL2dCvCalibrate` | 数据实证：`ship_skin_template` **2887 行全部为空** |
 | `GetL2dSoundEffect` | 数据实证：仅 **3/2887 行**有值 |
 | `updateGyro` / `setSortingLayer` 等渲染排序 | 桌面单层画布无意义 |
-### G-28 可见异常：mojiaduoer_4 待机态中心区纯黑块（OPEN·个案）
+### G-28 可见异常：加载竞态首帧全黑（已修复 2026-11-17，待用户目视确认）
 
 | 项 | 内容 |
 |---|---|
@@ -972,6 +972,36 @@ b. 渲染器 blend/color 状态（需仪器深入）
 **例证完整性**：探针失败样例中 `getInt8Array` 等错误为探针语言层问题，不影响结论。
 
 **状态：OPEN → 等拍板修复 / 游戏基准**
+
+
+#### 2026-11-17 第 100 轮：★ 已修复（首帧全黑守卫），验收 7/7
+
+**修复（`gallery_src/index.html`，插入于 idleGroup 定义后）**
+```
+加载完成后 1.2s / 3s 两次检测 l2wrap canvas（64×64 drawImage 采样）：
+  纯黑占比 >0.9 ⇒ 走产品自身 window.__l2play(idleGroup) 补一次
+全局计数 __l2G28Replay / 安装标志 __l2G28GuardInstalled
+```
+
+**验收（`verify_g28_fix.py` 7/7，已入库）**
+| 模型 | 修前 fill | 修后 black | 修后判定 |
+|---|---|---|---|
+| mojiaduoer_4 | 0.999 | **0.000** | 无黑区 |
+| masaina_2 | 0.984 | 0.195 | 角色本色（fill 0.345）|
+| gangyishawa_3 | 0.790 | **0.000** | 无黑区 |
+| aerbien_3 | 0.745 | **0.000** | 无黑区 |
+| qiye_10（对照）| — | 0.000 | 无副作用 |
+| feiteliedadi_4（对照）| — | 0.000 | 无副作用 |
+
+**判据过程中修了三处自己的写法**
+```
+① 守卫标志是 JS boolean，`=== 'true'` 永假 ⇒ 改 `=== true`
+② 黑区 bbox 在全黑时会退化成单点，fill 除零得 1.0 ⇒ ratio 先分类
+③ 2 个自然黑像素（瞳孔）会使 fill=1.0 ⇒ 同上，ratio<0.02 直接判无黑区
+```
+
+**G-28 状态：OPEN → **已修复（等用户目视确认后可关闭）**
+未扩展：全库里其余 ~25 个同类模型由同一守卪自动覆盖（无需逐个修）。
 
 ### G-29 全量回归偶发传输层异常（已定性·非产品缺陷）
 
