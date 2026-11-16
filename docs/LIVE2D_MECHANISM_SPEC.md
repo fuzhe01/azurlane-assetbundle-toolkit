@@ -5909,6 +5909,67 @@ B 组：aijier_4  / TouchDrag8 （type=2, change=[[2,["TouchDrag9"],0]]）
 C 组：baifeng_2 / TouchDrag16（type=3, change=[[2,[1],0]]）
 ```
 
+### 44.19 L2 `updateParameterUpdateFlag` 分支表逐条核对 5/5
+
+**真源（`live2ddrag.lua:631-665`，逐字）**
+```lua
+if type == DRAG_CLICK_ACTION(2)          then flag = true        -- :632
+elseif type == DRAG_RELATION_IDLE(5)     then                    -- :634 ★ 条件分支
+    if not flag then
+        if not l2dIsPlaying then flag = true                     -- :636
+        elseif not contains(remove_com_list, playAction) then flag = true  -- :640
+    elseif flag and l2dIsPlaying and contains(remove_com_list, playAction) then
+        flag = false                                             -- :645
+elseif type == DRAG_DOWN_TOUCH(8)        then flag = true        -- :650
+elseif type == DRAG_LISTENER_EVENT(7)    then flag = true        -- :652
+elseif type == DRAG_ANIMATION_PLAY(10)   then flag = true        -- :654
+elseif type == DRAG_WITH_PARAMETER_MOVE(13) then flag = true     -- :656
+elseif type == DRAG_MOVE_DOWN_UP(14)     then flag = true        -- :658
+elseif type == DRAG_GAME_XIAQI(15)       then flag = true        -- :660
+else                         flag = false                        -- :662
+end
+```
+
+**页面（`index.html:12169-12178`，逐字）**
+```js
+if(ty===2) return true;
+if(ty===7||ty===8||ty===10||ty===13||ty===14||ty===15) return true;
+if(ty===5){
+  const rm=at.remove_com_list;
+  const cur=(mm.state&&mm.state.currentGroup)||'';
+  if(!inAction) return true;                        // 真源 :636
+  return !(Array.isArray(rm) && rm.includes(cur));  // 真源 :640/:645
+}
+return false;                                       // 真源 :662
+```
+
+**判据 5/5**
+```
+F1  真源 true 分支 type 集合 = [2,5,7,8,10,13,14,15]       ✅
+F2  type=5 条件分支（!inAction / remove_com_list）齐全      ✅
+F3  _T_REPEAT 仅用于初始化路径，与每帧条件分支并存          ✅
+F4  数据侧 type=5 仅 1 行（ailunsamuna_3）                  ✅
+F5  路径 B（updateDrag 无条件 true）用 _hasOffset 实现      ✅
+```
+
+### 44.20 ★ `_T_REPEAT` 与每帧分支「双层结构」的澄清
+
+```
+_T_REPEAT = [2,5,7,8,10,13,14,15]   ← 含 5，用于**初始化路径**（:11991-11994）
+每帧分支  :12172 ty===5 走 remove_com_list 条件            ← 用于**每帧重申路径**
+
+两者不矛盾：
+  初始化时 type=5 保守地先登记一次 P_STATE；
+  每帧由条件分支决定当前是否该重申（动作播放中且命中 remove_com_list ⇒ 不写）。
+⇒ 与真源 `:634-649` 的双向逻辑（置 true / 置 false）一致。
+```
+
+**路径 B 也核对过**（真源 `:688-712` `updateDrag` 无条件 `flag = true`）：
+```
+页面用 _hasOffset（有 offset_x/y ⇒ 恒 true）实现，与真源一致。
+注释 :11982-11990 明确记录「touch_drag28 有 offset_x:-50 ⇒ 真源是会每帧重申的」。
+```
+
 ## 五、待读清单
 
 ```
