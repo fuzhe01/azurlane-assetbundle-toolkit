@@ -5870,6 +5870,45 @@ N4 ch=99 非法通道 ⇒ false              ret=false（真源 4/5/6/7 恒 nil�
 **N5 是真证据**：不只看 `ret=true`，还读 core 里目标参数的实际值
 （`touch_drag1 = 1`，与 `change: [[1,["touch_drag1"],1]]` 的期望值完全一致）。
 
+### 44.18 L5 listener 三通道全覆盖 9/9（type=1/2/3）
+
+上一轮只验 `type=1`，本轮补齐 `type=2`（68 行）与 `type=3`（7 行）。
+
+**三通道的匹配名「类型」不同（最容易误实现处）**
+```
+type=1 (PLAY)        names = 动作名字符串    e.g. ["touch_drag1"]
+type=2 (DRAG_CLICK)  names = 区名字符串      e.g. ["TouchDrag9"]
+type=3 (CHANGE_IDLE) names = **idle 号数字**  e.g. [1] / [0] / [7]   ← 数字不是名
+```
+真源 `getChangeCheckName:215-233`：ch3 → `return ev.idle`（**号**）。
+
+**判据 9/9**
+| # | 类型 | 场景 | 期望 | 实测 |
+|---|---|---|---|---|
+| A1 | type=1 | ch1 正确动作名 | 命中 | ✅ true |
+| A2 | type=1 | ch1 错误名 | 不命中 | ✅ false |
+| **A3** | type=1 | **ch2 用动作名当区名** | 不命中 | ✅ false |
+| B1 | type=2 | ch2 正确区名 | 命中 | ✅ true |
+| B2 | type=2 | ch2 错误区名 | 不命中 | ✅ false |
+| **B3** | type=2 | **ch1 用区名当动作名** | 不命中 | ✅ false |
+| C1 | type=3 | ch3 正确 idle 号 | 命中 | ✅ true |
+| C2 | type=3 | ch3 错误 idle 号 | 不命中 | ✅ false |
+| **C3** | type=3 | **ch2 用 idle 号当区名** | 不命中 | ✅ false |
+
+**A3/B3/C3 是核心区分力**：
+```
+若实现把「动作名 / 区名 / idle 号 / 参数名」四种候选混着试
+（这正是 index.html:3423-3425 注释记录的历史 bug），
+这三条会全部**误命中** ⇒ 判据立刻变红。
+```
+
+**样本**
+```
+A 组：aersasi_3 / TouchDrag18（type=1, change=[[1,["touch_drag1"],1]]）
+B 组：aijier_4  / TouchDrag8 （type=2, change=[[2,["TouchDrag9"],0]]）
+C 组：baifeng_2 / TouchDrag16（type=3, change=[[2,[1],0]]）
+```
+
 ## 五、待读清单
 
 ```

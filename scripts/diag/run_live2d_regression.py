@@ -88,6 +88,7 @@ LAYERS = [
     ('L5 联动',      'verify_l5_relation.py',    {},                       True),
     ('L5 listener',  'verify_l5_listener.py',  {},                       True),
     ('L5 listener通道','verify_l5_listener_ch.py',{'SHIP': 'aersasi_3'},     True),
+    ('L5 listener三型','verify_l5_listener_all.py',{},                       True),
     ('L5 联动活体','verify_l5_rel_live.py',  {'SHIP': 'baifeng_2'},      True),
     ('L5 map推进','verify_l5_rel_map.py',   {'SHIP': 'ankeleiqi_4', 'PID': 'touch_drag9'}, True),
     ('附加 保持性',  'verify_param_handoff.py',  {},                       True),
