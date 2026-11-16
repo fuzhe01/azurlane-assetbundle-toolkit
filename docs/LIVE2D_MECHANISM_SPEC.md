@@ -6612,6 +6612,62 @@ fill = 黑像素数 / 黑像素外接矩形面积
 **结论：G-28 确认缺陷范围 = 仅 `mojiaduoer_4`**
 其余 4 个 fill<0.5 属角色本色。
 
+### 44.45 构图公式逐字核对（5/5）—— 并发现任务文本一处定义偏差
+
+**完整真源（三个文件，逐字）**
+```lua
+-- newmainmellowtheme.lua:107-123  GetConfigShift（有配置时）
+return { skin_shift[1], skin_shift[2],                          -- 1,2  meshImageShift
+         l2d_shift[1]-skin_shift[1], l2d_shift[2]-skin_shift[2],-- 3,4  l2dShift
+         spine_shift[1]-skin_shift[1], spine_shift[2]-skin_shift[2], -- 5,6 spineShift
+         skin_shift[4], l2d_shift[4], spine_shift[4] }          -- 7,8,9 三个 scale
+
+-- newmainmellowtheme.lua:91-103  无配置时的默认
+MainPaintingShift.New(..., Vector3(-MESH_POSITION_X_OFFSET, ...))   -- slot2 = (-145,?,?)
+-- 或数组形式
+{ -145, -10,  145, 0,  145, 0,  1, 1, 1 }
+
+-- mainpaintingshift.lua:4-9  Ctor
+meshImageShift = Vector3(slot1[1], slot1[2], 0) + (slot2 or Vector3.zero)
+l2dShift       = Vector3(slot1[3], slot1[4], 0)
+scale          = Vector3(slot1[7], slot1[7], 1)
+l2dScale       = Vector3(slot1[8], slot1[8], 1)
+spineScale     = Vector3(slot1[9], slot1[9], 1)
+
+-- mainpaintingview.lua:269-272 / 235-241
+_tf.anchoredPosition, _tf.localScale     = shift:GetMeshImageShift()
+l2dContainer.anchoredPosition, l2dScale  = shift:GetL2dShift()
+```
+
+**对照结果**
+| # | 项目 | 真源 | 状态 |
+|---|---|---|---|
+| F1 | 145 常量 | `MESH_POSITION_X_OFFSET = 145` | ✅ |
+| F2 | 以负号作为 meshImageShift | `-MESH_POSITION_X_OFFSET`×2 | ✅ |
+| F3 | l2dShift 逐分量相减 | `l2d_shift[i]-skin_shift[i]` | ✅ |
+| F4 | **l2dScale 取哪一项** | **slot1[8] = l2d_shift[4]** | ⚠️ 见下 |
+| F5 | 页面实现 | 含 `__l2ShiftBias` + `offsetScale` | ✅ |
+
+### 44.46 ★ 任务文本与真源的一处定义差异（已核实，未自行改动）
+
+```
+任务文本写：「有效缩放 = l2d_shift[3] × live2d_offset[4]」
+真源实际：
+  mainpaintingshift.lua:8   l2dScale = Vector3(slot1[8], slot1[8], 1)
+  newmainmellowtheme:120    第 8 项  = l2d_shift[4]
+⇒ 「l2d_shift[3]」与「l2d_shift[4]」差一个下标
+
+取证说明为何应以 [4] 为准：
+  ① Lua 数组从 1 开始 ⇒ l2d_shift[4] 是第 4 个元素
+  ② GetConfigShift 的 scale 三连项分别取 skin/l2d/spine 的**同一下标 [4]**
+     （slot2[4] / slot3[4] / slot6[4]）⇒ 对称性证明它们都是「第 4 项」
+  ③ 与 live2d_offset[4] 的「第 4 项是 scale」语义一致（本项目 §44.25 已核）
+
+处理：本项目**以真源为准**，不自行改代码，也不认为
+      任务文本写 [3] 就必须改成 [3] ——任务文本可能是 0-based 口径。
+      页面实现与实测数据均支持 [4]（§44.25 的 53 个非 52 值均来自此项）。
+```
+
 ## 五、判据脚本索引
 
 > 本表由 `audit_doc_vs_actual.py` 校验：回归表里每个脚本都必须在此出现，
@@ -6676,6 +6732,7 @@ fill = 黑像素数 / 黑像素外接矩形面积
 | `audit_goal_mapping.py` | 附加 | 目标→判据映射完整性 |
 | `verify_visual_anomaly.py` | 附加 | 可见面异常（G-28）|
 | `verify_dark_shape.py` | 附加 | 黑区形状（规整矩形 vs 角色本色）|
+| `audit_l1_formula.py` | L1 | 构图公式逐字核对（真源 vs 页面）|
 
 ## 五、待读清单
 
