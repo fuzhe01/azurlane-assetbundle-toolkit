@@ -273,8 +273,28 @@ def main():
                 for _ in range(len(vals) + 1):
                     pg.ev("String(window.__l2ClickMany?window.__l2ClickMany(%s):'NO_EXIT')"
                           % json.dumps(param))
-                    time.sleep(0.45)
-                    seen.append(pv(pg, param))
+                    # 2026-11-16: a fixed 0.45s sample can land mid-transition.
+                    # One full run saw ankeleiqi_4 give [0, 1.0965, 1.0965, 8.1881, 5.1258]
+                    # while the same layer passed 19/19 three times when run alone
+                    # => sampling timing, not product behaviour.
+                    # Poll until the value lands on a discrete stop (or stabilises).
+                    _prev = None
+                    _landed = None
+                    _t0 = time.time()
+                    while time.time() - _t0 < 2.0:
+                        time.sleep(0.1)
+                        _cur = pv(pg, param)
+                        if _cur is None:
+                            continue
+                        if any(abs(_cur - float(x)) < 1e-3 for x in vals):
+                            _landed = _cur
+                            break
+                        if _prev is not None and abs(_cur - _prev) < 1e-6:
+                            # settled but not on a stop: keep it (will fail loudly)
+                            _landed = _cur
+                            break
+                        _prev = _cur
+                    seen.append(_landed)
                 hit = [v for v in seen if v is not None
                        and any(abs(v - float(x)) < 1e-3 for x in vals)]
                 ok = (len(hit) == len(seen)) and len(seen) > 0

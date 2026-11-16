@@ -62,6 +62,13 @@ REVIEWED = {
     ("verify_param_handoff.py", 254): "SAFE: margin before drag reset in the retry loop",
     ("verify_talk_timing2.py", 99): "SAFE: poll interval inside a probe loop (not in table)",
     ("verify_visual_smoke.py", 137): "SAFE: fixed wait inside readiness loop before screenshot",
+    # 2026-11-16: verify_visual_anomaly.py waits for the frame to settle before sampling
+    # colour statistics. These are settle margins, not assertions on an animating value
+    # (the assertion is on the resulting colour count / all-black flag).
+    ("verify_visual_anomaly.py", 52): "SAFE: settle margin before first colour sample",
+    ("verify_visual_anomaly.py", 59): "SAFE: settle margin after hiding the model",
+    ("verify_visual_anomaly.py", 67): "SAFE: settle margin after playing idle",
+    ("verify_visual_anomaly.py", 81): "SAFE: settle margin for the control model",
 }
 # \u5c5e\u4e8e\u300c\u7b49\u5c31\u7eea\u300d\u7684\u5faa\u73af\u5f62\u6001\uff08\u4e0d\u662f\u5bf9\u52a8\u753b\u53d6\u6837\uff09
 READY_PAT = re.compile(r"\bsleep\((2\.5|2\.0|1\.5|1\.2|1\.0)\)")
