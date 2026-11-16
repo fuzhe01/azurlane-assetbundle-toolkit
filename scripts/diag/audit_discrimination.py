@@ -37,7 +37,7 @@ STATIC_ONLY = {
     "audit_delivery.py", "audit_doc_vs_actual.py", "audit_timing_health.py",
     "audit_judge_claims.py", "audit_pipeline_truthy.py", "audit_gate_operators.py",
     "audit_l2_flag_branches.py", "audit_l4_trigger16.py", "audit_l5_relation_types.py",
-    "audit_full_run_readiness.py",
+    "audit_full_run_readiness.py", "audit_na_semantics.py",
 }
 # B \u7c7b\uff1a\u5df2\u542b\u53d8\u91cf\u6270\u52a8\u81ea\u68c0
 SELFTEST = {"audit_spec_numbers.py", "audit_l5_map.py"}

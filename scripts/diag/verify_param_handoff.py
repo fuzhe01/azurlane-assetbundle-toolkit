@@ -48,7 +48,7 @@ ROWS = []
 
 def rec(name, ok, detail):
     ROWS.append({'name': name, 'ok': ok, 'detail': detail})
-    print('%s %-26s %s' % ({True: '✅', False: '❌'}[ok], name, detail))
+    print('%s %-26s %s' % ({True: '✅', False: '❌'}.get(ok, '·'), name, detail))
 
 
 def jl(s, d=None):

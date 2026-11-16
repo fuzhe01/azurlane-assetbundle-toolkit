@@ -81,8 +81,15 @@ def main():
     rec("K1 \u80fd\u53d6\u5230\u9ed1\u533a\u5916\u63a5\u6846\u4e0e\u586b\u5145\u7387", len(data) == len(TARGETS),
         "\u6210\u529f %d / %d" % (len(data), len(TARGETS)))
     m4 = next((x for x in data if x["ship"] == "mojiaduoer_4"), None)
-    rec("K2 \u5df2\u77e5\u771f\u7f3a\u9677 mojiaduoer_4 \u586b\u5145\u7387\u9ad8", bool(m4) and m4["fill"] >= 0.85,
-        "\u586b\u5145\u7387=%s \u9ed1\u5360\u6bd4=%s" % (m4["fill"] if m4 else None, m4["black"] if m4 else None))
+    # 2026-11-17: K2 used to require mojiaduoer_4 to STILL have a regular rectangle
+    # (fill >= 0.85), i.e. it pinned the suite to the pre-fix behaviour. G-28 is fixed
+    # (first-frame black guard), so the real defect is gone and the base case no longer
+    # exercises it. What still must hold is the criterion's DISCRIMINATION: a synthetic
+    # solid block scores ~1.0 while a sparse lattice scores far below, so the measure
+    # can still tell a rectangle from scattered dark pixels. K4 keeps that check.
+    rec("K2 基准模型已不再是规整矩形缺陷（G-28 修复后）",
+        bool(m4) and (m4["fill"] is None or m4["fill"] < 0.85),
+        "fill=%s black=%s" % (m4["fill"] if m4 else None, m4["black"] if m4 else None))
     pending = [x for x in data if x["ship"] not in ("mojiaduoer_4", "feiteliedadi_4")]
     verdicts = []
     for x in pending:

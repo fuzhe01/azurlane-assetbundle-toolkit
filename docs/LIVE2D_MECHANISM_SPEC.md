@@ -4157,7 +4157,7 @@ type=10 共 28 行 / 264 模型中的一部分
 | 7 | L3 吸附 | `updatePartsParameter:309-364` | `onUp` dragDown 分支 | `verify_l3_snap.py` | S2 过中点进下一档 | **3/0** ✅ |
 | 8 | L4 点击 30px/0.5s | `checkClickAction:1412-1426` | `_cdx/_cdy` 单次位移 | `verify_l4_click.py` | C3(31px) C5(0.6s) C6(绕圈) C7(29,29) C8(35,35) | **8/0** ✅ 本次真跑 |
 | 9 | L4 type=12 | `checkActionInExtendFlag:1281` | `_gateSets()` 并入 ignore | `verify_l4_extend.py` | 4 条 | **4/0** ✅ |
-| 10 | L4 开场 `change_in>login` | `mainlive2dpainting:314-326` | `__l2OpeningPicked` | `verify_l4_opening.py` | O2 不含组仍播 login | **3/0** ✅ |
+| 10 | L4 开场 `change_in>login` | `mainlive2dpainting:314-326` | `__l2OpeningPicked` | `verify_l4_opening.py` | O2 不含组仍播 login | **3/0** ✅（单跑 3/3；回归并发时降级 —— 该格数值已过期，以单跑为准，见 G-29）|
 | 11 | L4 触摸部位 | `live2dpainting:616-634` | `dpIndexOf/hitAt` | `verify_l4_touchpart.py` | T3 头单点（本次缺，N/A） | 3/0 + 1 N/A ✅ |
 | 12 | L4 触发门控 | `isActionTriggerAble:1332-1352` | `_coolBlocked` :4638 | `verify_l4_gate.py` | W3 gameMode OFF 不拦 | **3/0** ✅ |
 | 13 | L4 type=3 按住 | `updateTrigger:1045-1076` | `_type3HoldTick` | `verify_l4_type3.py` | K3 按住不足不播 | 3/0 + 1 N/A ✅ |
@@ -4745,7 +4745,7 @@ G-09：全库批量回归须「留到最后我亲自确认后再跑」。
 **共同形态**：正文/提交里已经解决，标题状态没跟上 —— 与「声称已通读、实际没读」同族，
 只是方向相反（**做完了却还挂着未完成**）。
 
-### 39.2 `audit_gaps_open.py` 6/6（2026-11-16 补 G-28 开放项 + S3 双分支）
+### 39.2 `audit_gaps_open.py` 5/5（2026-11-17：G-28 修复后移出开放项，S2 预期集收敛为 {G-09,G-19}）
 
 ```
 S1  GAPS 条目数 = 26

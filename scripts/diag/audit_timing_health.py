@@ -45,7 +45,16 @@ REVIEWED = {
     ("verify_l5_listener.py", 179): "SAFE: setParamSmooth write is synchronous for this path",
     ("verify_l2_three_fields.py", 53): "SAFE: reads a state registry, not an animation",
     ("verify_l2_step_order.py", 75): "SAFE: relation re-assert happens next frame (<16ms)",
-    ("verify_l2_step_order.py", 105): "SAFE: same as above",
+    ("verify_l2_step_order.py", 104): "SAFE: same as above (line moved 105->104 in the 2026-11-17 O2 v3 rewrite)",
+    # 2026-11-17: R2 now drives login explicitly before measuring the gate, so the 0.6s
+    # wait is for the motion to actually start (state wait), not for an animation to settle.
+    ("verify_l4_type13_5.py", 87): "SAFE: waits for the login motion to start before reading the gate",
+    # The three below wait for the RENDERED FRAME to settle after hiding the model or
+    # starting a motion. The assertion is on a screenshot statistic (colour count), so a
+    # short fixed wait is the right instrument; polling would not make it more accurate.
+    ("verify_visual_anomaly.py", 63): "SAFE: waits for the hidden frame to render",
+    ("verify_visual_anomaly.py", 71): "SAFE: waits for the idle motion frame to render",
+    ("verify_visual_anomaly.py", 85): "SAFE: waits for the post-idle frame to render",
     ("verify_l2_physics.py", 79): "SAFE: counts calls over a window, not a value",
     ("verify_heart_not_pinned.py", 214): "SAFE: baseline snapshot after settle, 0.4s is margin",
     ("verify_l1_limitypos.py", 125): "SAFE: switch off + resize are synchronous; 0.8s is margin",

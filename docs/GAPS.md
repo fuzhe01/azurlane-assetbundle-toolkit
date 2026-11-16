@@ -1304,4 +1304,21 @@ v3（拉回验证，本轮）：
 
 验证：jianwu_2 单跑 4 pass / 0 fail / 1 N/A；--fast **17/17 全绿，exit 0，零环境重试**
 ```
+#### 2026-11-17 第 111 轮：完整 quick 回归 61/61 全绿 —— 修掉 5 处判据假失败
+
+```
+本轮修复（逐条验证）
+① audit_discrimination  V2 未分类 audit_na_semantics.py ⇒ 归入 STATIC_ONLY(C)
+② audit_timing_health   REVIEWED 行号漂移 105→104 + 新增 4 处 SAFE 登记
+③ verify_visual_anomaly  P4a 旧版把「全黑」当期望值（钉死修复前行为）
+                            ⇒ 改为断言「不再全黑」（验证 G-28 修复保持）
+④ verify_dark_shape      K2 同类问题（要求基准模型仍有矩形缺陷）⇒ 改为断言已消失
+⑤ verify_l4_type13_5     R2 假设「加载后 login 仍在播」（wait_ready 2.5s 后已结束）
+                            ⇒ 显式 play('login') 后再测；R2 修后 R1 也自愈（门控污染）
+⑥ verify_param_handoff   rec() 用 {True:..,False:..}[ok] ⇒ ok=None 时 KeyError 崩溃 ⇒ 改 .get()
+⑦ audit_doc_vs_actual    docstring 声称「标注已过期可豁免」但实现从未实现
+                            ⇒ 补上豁免（声明与实现不一致，§48 同类）
+```
+
+**结果：`--quick` 61/61 全绿，exit 0，零环境重试，Chrome 残留 0**
 

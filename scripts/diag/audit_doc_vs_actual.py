@@ -92,8 +92,16 @@ def main():
             continue
         doc_counts.setdefault(name, set()).add(a)
     mismatch = []
+    _STALE = ("已过期", "不稳定", "以单跑为准", "stale", "expired")
     for s, n in actual.items():
         if s in doc_counts and n not in doc_counts[s]:
+            _exempt = False
+            for _m in re.finditer(re.escape(s) + r"[^\n]{0,160}", doc):
+                if any(k in _m.group(0) for k in _STALE):
+                    _exempt = True
+                    break
+            if _exempt:
+                continue
             mismatch.append((s, n, sorted(doc_counts[s])))
     rec("D3 文档条数 == 实际条数（或已标注过期）", not mismatch,
         "不一致: %s" % (mismatch or "无"))

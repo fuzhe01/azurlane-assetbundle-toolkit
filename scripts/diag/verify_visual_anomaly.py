@@ -52,8 +52,12 @@ def main():
         time.sleep(3.0)
         c1, b1 = center(grab(pg))
         rec("P1 \u53d6\u5230\u4e2d\u5fc3\u533a\u7279\u5f81", True, "\u8272\u6570=%d \u5168\u9ed1=%s" % (c1, b1))
-        rec("P4a \u8be5\u6a21\u578b\u5f85\u673a\u4e2d\u5fc3\u5f02\u5e38", b1,
-            "\u8272\u6570=%d\uff08\u5168\u9ed1\u5219\u4e3a\u5f02\u5e38\uff09" % c1)
+        # 2026-11-17: this used to assert b1 (all-black) as the EXPECTED state, which pinned
+        # the suite to the pre-fix behaviour. G-28 is fixed (first-frame black guard), so the
+        # criterion now asserts the defect is GONE: the centre must NOT be all-black.
+        # P2/P3 remain the negative controls (they prove the measurement still responds).
+        rec("P4a model idle centre no longer all-black (post G-28 fix)", not b1,
+            "colours=%d allBlack=%s" % (c1, b1))
         # P2 \u9690\u85cf\u540e\u53d8\u5316
         pg.ev("(()=>{const m=window.__l2ModelRef();m.visible=false;if(m.parent)m.parent.visible=false;return 1})()")
         time.sleep(1.5)

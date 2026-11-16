@@ -79,12 +79,23 @@ def main():
         if not wait_ready(pg):
             rec("R1 ready", None, "not ready"); return 1
         pg.ev("String(window.__l2SetOpt?window.__l2SetOpt('gameMode',false):'x')")
-        # R2 阴性：开场 login 未结束，ignore_action=1 ⇒ 应被拦
-        before = pg.ev("""(()=>{try{const c=window.__l2CoreRef();c.setParameterValueById('touch_drag4',1);
-          return String(window.__l2FireTrigger('TouchDrag4',0.05));}catch(e){return String(e)}})()""")
-        gate = pg.ev("JSON.stringify(window.__l2GateDbg||null)")
-        rec("R2 阴性: login 播放中 ignore_action 拦下", '"ok":false' in str(before),
-            "fire=%s gate=%s" % (str(before)[:80], str(gate)[:110]))
+        # 2026-11-17: the old version assumed "login is still playing right after load".
+        # wait_ready sleeps 2.5s, by which time login has usually finished, so the
+        # ignore_action gate is already released and fire.ok=true is CORRECT - the
+        # criterion was measuring its own timing assumption, not the product.
+        pg.ev("String(window.__l2play?window.__l2play('login'):'no-play')")
+        time.sleep(0.6)
+        gate0 = pg.ev("JSON.stringify(window.__l2GateDbg||null)")
+        if not ("ignore_action" in str(gate0) or "login" in str(gate0)):
+            rec("R2 negative: ignore_action blocks during login playback", None,
+                "cannot enter login-playing state => N/A (gate=%s)" % str(gate0)[:90])
+        else:
+            before = pg.ev("""(()=>{try{const c=window.__l2CoreRef();c.setParameterValueById('touch_drag4',1);
+              return String(window.__l2FireTrigger('TouchDrag4',0.05));}catch(e){return String(e)}})()""")
+            gate = pg.ev("JSON.stringify(window.__l2GateDbg||null)")
+            rec("R2 negative: ignore_action blocks during login playback",
+                '"ok":false' in str(before),
+                "fire=%s gate=%s" % (str(before)[:80], str(gate)[:110]))
         # 放开门控
         pg.ev("window.__l2play&&window.__l2play('idle')"); time.sleep(1.5)
         # ★ 2026-11-15 审查修正（两次选点坑合并）：

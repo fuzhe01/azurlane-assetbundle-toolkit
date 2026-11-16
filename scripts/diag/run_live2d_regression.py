@@ -140,7 +140,7 @@ LAYERS = [
     ('附加 交付审计','audit_delivery.py',       {},                       True),
     ('附加 truthy扫描','audit_pipeline_truthy.py',{},                    True),
     ('附加 文档一致','audit_doc_vs_actual.py', {},                       True),
-    ('附加 判据语义','audit_na_semantics.py', {},                       False),
+    ('附加 判据语义','audit_na_semantics.py', {},                       True),
     ('附加 时序健康','audit_timing_health.py',{},                       True),
     ('附加 区分力','audit_discrimination.py', {},                       True),
     ('附加 目标映射','audit_goal_mapping.py', {},                       True),
