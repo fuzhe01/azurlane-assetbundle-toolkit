@@ -1267,4 +1267,15 @@ R3  「立刻读」+ 相等断言（不可证伪类）
 ```
 
 **保护措施**：`audit_na_semantics.py` 已入库，新增判据时可跑一次防同类问题。
+#### 2026-11-17 第 110 轮附：修 audit_spec_numbers.py 的 D7 解析缺陷
+
+```
+D7「回归表自洽」之前用单行正则统计 quick/slow 层，
+但层元组可跨行定义（`L3 拖动吸附` 的 4 键 dict 占了 4 行）
+⇒ quick 少算 1（59 vs 实际 60）⇒ 假红
+
+修法：按「),
+」切分 LAYERS 块后逐块分类（允许跨行）
+现在 chunks=62 quick=60 slow=2 自洽；audit_spec_numbers 8/8 全过
+```
 

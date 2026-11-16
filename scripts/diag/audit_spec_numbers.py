@@ -74,7 +74,18 @@ def main():
     gaps = io.open(os.path.join(ROOT, "docs", "GAPS.md"), encoding="utf-8").read()
     n_gaps = len(re.findall(r"^### G-\d+", gaps, re.M))
     reg = io.open(os.path.join(ROOT, "scripts", "diag", "run_live2d_regression.py"), encoding="utf-8").read()
-    n_quick = len(re.findall(r"True\),", reg))
+    # 2026-11-17: counting bare "True)," over-matches (it caught a stray occurrence
+    # elsewhere in the file), which made quick=60 while layers=62/slow=3 => 60 != 59.
+    # Count only lines that look like a layer tuple.
+    # 2026-11-17: layer tuples may span MULTIPLE LINES (e.g. L3 拖动吸附 has a
+    # 4-key dict spread over four lines), so a per-line regex under-counted quick
+    # layers (59 vs the real 60) and D7 went red. Parse whole tuples instead:
+    # split the LAYERS block on "),\n" and classify each chunk.
+    _m = re.search(r"LAYERS\s*=\s*\[(.*?)\n\]", reg, re.S)
+    _body = _m.group(1) if _m else ""
+    _chunks = [c for c in _body.split("),") if re.search(r"'(?:verify_|audit_|sample_)", c)]
+    n_quick = sum(1 for c in _chunks if re.search(r"True\s*$", c.strip()))
+    n_slow = sum(1 for c in _chunks if re.search(r"False\s*$", c.strip()))
     # ★ 2026-11-15 自指坑修正：**不要把「回归层数」写成固定数字**。
     #   本判据自己也是回归的一层 ⇒ 纳入后层数 +1 ⇒ 写死 23 就恒红。
     #   正解：动态读 LAYERS 总行数与 quick_ok=True 层数，断言两者自洽
@@ -83,7 +94,7 @@ def main():
     n_layers = len(re.findall(r"\(\s*'[^']+'\s*,\s*'(?:verify_|audit_|sample_)", reg))
     # 实测：总 25 层里只有 `L1 构图` 是 quick_ok=False（全量 264 模式才跑）
     # ⇒ quick 层 = 总层数 - 1。断言这个**结构关系**，不写死具体数字。
-    n_slow = len(re.findall(r"False\),", reg))
+
     rec("D7 回归表自洽（GAPS 数量不写死）",
         n_quick == n_layers - n_slow and n_slow >= 1 and n_gaps >= 20,
         "GAPS=%d 总层=%d quick=%d slow=%d（quick=总-slow，无写死数字）"
