@@ -132,6 +132,7 @@ LAYERS = [
     ('附加 引用核验','audit_doc_paths.py',     {},                       True),
     ('附加 可见体检','verify_visual_smoke.py',  {'PRESET_RISK':'1','LIMIT':'6'},            True),
     ('附加 可见异常','verify_visual_anomaly.py', {},                       True),
+    ('附加 黑区形状','verify_dark_shape.py',   {},                       True),
     ('附加 GAPS审计','audit_gaps_open.py',      {},                       True),
     ('附加 交付审计','audit_delivery.py',       {},                       True),
     ('附加 truthy扫描','audit_pipeline_truthy.py',{},                    True),
