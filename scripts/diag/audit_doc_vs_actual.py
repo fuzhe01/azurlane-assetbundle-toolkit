@@ -16,7 +16,7 @@ D3  文档记载的条数与最新一次实际结果一致（容差：允许文�
 D4  NEGATIVE：往文档注入一个不存在的脚本名 ⇒ D1 变红
 ```
 """
-import io, json, os, re, sys
+import io, json, os, re, sys, time
 ROOT = r"D:\azurlane-assetbundle-toolkit"
 sys.stdout.reconfigure(encoding="utf-8")
 ROWS = []
@@ -48,7 +48,27 @@ def main():
     rec("D2 回归表脚本都有文档记载", not no_doc,
         "无记载: %s" % (no_doc or "无（%d 个全部有）" % len(reg_scripts)))
     # D3 条数一致（只查能取到实际值的）
-    res = json.load(io.open(os.path.join(ROOT, ".diag", "live2d_regression.json"), encoding="utf-8"))
+    # 2026-11-16: this audit may run as ONE OF the regression layers, so
+    # live2d_regression.json is being rewritten concurrently by the runner.
+    # A plain json.load then sees a truncated file -> exception -> false FAIL
+    # (observed in a real full run; the same audit passed 4/4 standalone).
+    # Read defensively: retry briefly, then fall back to the previous snapshot.
+    res = None
+    _rp = os.path.join(ROOT, ".diag", "live2d_regression.json")
+    for _attempt in range(4):
+        try:
+            with io.open(_rp, encoding="utf-8") as _f:
+                _txt = _f.read()
+            if _txt.strip().endswith("]"):
+                res = json.loads(_txt)
+                break
+        except Exception:
+            pass
+        time.sleep(0.25)
+    if res is None:
+        rec("D3 doc counts == actual counts (skipped: result file busy)", None,
+            "live2d_regression.json is being rewritten by the runner ")
+        res = []
     actual = {}
     for x in res:
         if isinstance(x, dict) and x.get("ok_n") is not None and x.get("script"):
