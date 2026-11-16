@@ -1103,4 +1103,23 @@ suweiaitongmeng_3  全程 0.000              ⇒ 无黑区（之前 fill=1.00 �
 实验手段本身可能在目标路径上无效（tint 绕过自定义 shader）。
 隔离对照（隐藏模型）仍是最可靠判据。
 ```
+#### 2026-11-17 第 104 轮：L2 None 行探针的重要发现（非缺陷，是双管线语义澄清）
+
+```
+探针：type=None 且无 offset 的行（143 行/43 模型）是否被页面写入？
+初判：ParamBodyAngleZ 出现在 census（361 次）⇒ 似似违规
+深查（hook paramExec.put 追栈）：
+  写入者 = stateApply:11901，prio=16（P_REACT）
+  数据源 = 该行的 react_pos_x=10（真源视线跟随配置）
+⇒ 写入来自 **react（视线跟随）管线**，与 None 行的 flag 无关：
+  真源 _parameterUpdateFlag 管的是「拖动/点击写参数」管线；
+  react 是独立的观感层通道（鼠标跟随），不受该 flag 管。
+⇒ 两管线并存是正确语义，非缺陷。
+
+判据修正（verify_l2_none_rows.py）：
+  ① census 需 ?census=1 才装载（URL 拼接还要用 & 不是 ?）
+  ② census 是对象不是函数（当函数调用会抛异常被吞⇒空对空假通过）
+  ③ None 参数若有 react_pos 字段则应该被写（react 管线），不算违规
+  ④ 修后 3/3：ParamBodyAngleZ 有 react_pos_x → 合法写入；其余 None 参数不在 census
+```
 

@@ -6733,6 +6733,37 @@ D 需游戏上下文：15,16（井字棋，共 11 行）
 但目前数据层没有「未实现 type + 有 action」的行，兜底实际不触发。
 若未来数据变化出现此类行，需补兜底行为判据。
 
+### 44.49 L2 `type=None` 行为判据 3/3 ＋ 双管线语义澄清
+
+**数据分层（398 行 type=None 且有 param）**
+```
+255 行有 offset_x/y → 走 updateDrag（flag=true）；
+143 行无 offset → flag=false ⇒ 完全不该被页面写入 ← 本判据验证对象
+```
+
+**探针过程的三个假结果（全部已识别修正）**
+```
+① census 未装载：__l2WriteCensus 需 ?census=1；URL 拼接后还要用 &（用 ? 会丢）
+② census 是对象：当函数调用抛异常被吞 ⇒ 空对空假通过
+③ ParamBodyAngleZ 在 census（361 次）⇒ 似似违规
+```
+
+**真相（hook 追栈）：双管线语义**
+```
+写入者 = stateApply:11901, prio=16（P_REACT）
+数据源 = 该行 react_pos_x=10（真源视线跟随配置）
+⇒ None 行的 flag 只管「拖动/点击写参数」管线；
+   react（视线跟随）是独立观感层通道，不受该 flag 管
+⇒ 双管线并存 = 正确语义，非缺陷
+```
+
+**修正后判据 3/3**
+```
+X1 样本：43 模型 / 143 行
+X2 census 可读（键数 3，真实负载）
+X3 None 参数不在写入表（react_pos 参数合法例外）
+```
+
 ## 五、判据脚本索引
 
 > 本表由 `audit_doc_vs_actual.py` 校验：回归表里每个脚本都必须在此出现，
@@ -6754,6 +6785,7 @@ D 需游戏上下文：15,16（井字棋，共 11 行）
 | `verify_l2_step_order.py` | L2 | 11 步逐步依赖（A 写后 B 覆盖）|
 | `verify_l2_three_fields.py` | L2 | 三字段独立性 |
 | `verify_l2_converge05.py` | L2 | 0.05 收敛门 |
+| `verify_l2_none_rows.py` | L2 | type=None 行不被页面写入（react 豁免）|
 | `verify_l2_physics.py` | L2 | 物理层 |
 | `verify_l2_gyro.py` | L2 | gyro |
 | `verify_l3_snap.py` | L3 | 拖动吸附（几何）|
