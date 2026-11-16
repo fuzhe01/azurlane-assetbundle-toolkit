@@ -1046,3 +1046,61 @@ audit_gaps_open.py 里两处用词表：
 ⇒ 改任一处词表必须同步另一处（脚本里已加维护警告）。
 ```
 
+
+#### 2026-11-17 第 103 轮补充：B 型不止 feiteliekaer_4 一个；「3 纹理」假设被反例否证
+
+```
+多纹理（>=3）模型全库 7 个：
+  feiteliekaer_4 / suweiaitongmeng_3 / jinluhao_3 / wuzang_4 / benningdun_2 / weizhang_3 / shi_3
+fill 分类：
+  suweiaitongmeng_3 fill=1.00 → **缺陷**（新发现）；tint 验证 = B 型（守卪无效）
+  jinluhao_3 0.39 / wuzang_4 0.43 / benningdun_2 0.00 / weizhang_3 0.01 / shi_3 0.15
+  ⇒ 角色本色，渲染正常
+⇒ 「纹理>=3 → B 型」被 jinluhao_3 等反例否证；纹理数不是分型标志
+```
+
+**缺陷清单更新（5 个）**
+```
+A 型（守卪有效，已修）：无（之前 4 个全部修好）
+B 型（守卪无效，待 vendor 调试）：
+  mojiaduoer_4（tint 验证零响应，与 feiteliekaer_4 同）★ 之前误判为 A 型
+  feiteliekaer_4 / suweiaitongmeng_3
+  ⇒ 第 100 轮修复后测得 mojiaduoer_4 black=0.000 —— 需复核（可能是守卪
+     replay 后短暂恢复又复发，或测量时机问题）
+```
+
+**待办**：① 复测 mojiaduoer_4 的病型归属 ② 全库 fill 扫描定清单 ③ vendor 调试
+
+
+#### 2026-11-17 第 103 轮续：★ tint 判据力被推翻 ⇒ G-30 下修，7.3 恢复原判
+
+**悖论发现**
+```
+mojiaduoer_4：black=0.000（画面正常）但 tint 红=0.000（「无绘制」）
+⇒ 两证据矛盾 ⇒ 唯一自洽解释：**tint 对该渲染路径无效**
+   （模型可能用自定义 shader / 过滤器，绕过 PIXI tint）
+⇒ tint 零响应 ≠「未绘制」，第 99 轮的关键证据之一被推翻
+```
+
+**用隐藏对照（可靠判据）重判**
+```
+feiteliekaer_4     可见 0.085 / 隐藏 0.000  ⇒ 模型在画（有内容）
+suweiaitongmeng_3  全程 0.000              ⇒ 无黑区（之前 fill=1.00 是少量黑点退化，同 aerbien_3）
+```
+
+**更正后的结论**
+```
+① G-30 「B 型不绘制」下修 —— feiteliekaer_4 模型在画，7.3 恢复原判（等游戏截图）
+② 缺陷清单回到 4 个：mojiaduoer_4 / masaina_2 / gangyishawa_3 / aerbien_3
+   （suweiaitongmeng_3 移出：无黑区）
+③ 缺陷根因回到 §44.39/44.47 的定性：加载竞态、tint 路径无效不影响守卪
+   （守卪的检测用的是黑像素采样而非 tint，故守卪仍有效）
+```
+
+**教训（同类第三次）**
+```
+单一实验的零响应不能直接当「未发生」证据 ——
+实验手段本身可能在目标路径上无效（tint 绕过自定义 shader）。
+隔离对照（隐藏模型）仍是最可靠判据。
+```
+
