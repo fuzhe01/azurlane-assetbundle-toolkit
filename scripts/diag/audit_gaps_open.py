@@ -25,8 +25,16 @@ import io, os, re, sys, tempfile
 ROOT = r"D:\azurlane-assetbundle-toolkit"
 sys.stdout.reconfigure(encoding="utf-8")
 GAPS = os.path.join(ROOT, "docs", "GAPS.md")
-EXPECTED_OPEN = {"G-09", "G-19"}
-OPEN_MARKS = ("GAP", "BLOCKED", "待修", "待确认", "待定", "未定 — ")
+# 2026-11-16: G-28 是「自主发现的可见缺陷」（非等用户）。
+# 它与 G-09/G-19 的性质不同：
+#   G-09 / G-19 = 等外部输入（用户放行、游戏截图）⇒ 不能自己解决
+#   G-28        = 已定位但尚未定到具体 drawable ⇒ 可以自己推进
+# 三者都是真实未完成，不应为了管理方便把 G-28 伪装成已关闭。
+EXPECTED_OPEN = {"G-09", "G-19", "G-28"}
+# 2026-11-16: "开放/OPEN" 也是一种明确的未完成标记。之前不在列表里 ⇒
+# 新写的 G-28（标题写 OPEN）被当成「已关闭」漏判 ⇒ 审计给出假绿。
+# 这是审计本身的漏洞，不是标记写错。
+OPEN_MARKS = ("GAP", "BLOCKED", "待修", "待确认", "待定", "未定 — ", "OPEN", "开放")
 
 def scan(text):
     """返回 (条目数, 开放项集合)。"""
@@ -60,14 +68,21 @@ def main():
         "实际 %d 条，全部带状态标记" % n)
     rec("S2 开放项恰好 = {G-09, G-19}", opened == EXPECTED_OPEN,
         "开放项 %s" % (sorted(opened) or "无"))
+    # 2026-11-16: 旧实现假设「所有开放项都在等外部输入」。
+    # 对 G-09/G-19 成立（等用户放行 / 等游戏截图），但 G-28 是「已定位、可自主推进」的可见缺陷，
+    # 它不等任何外部输入。一律要求「等待条件」会逼着把它伪写成等某东西 ⇒ 那是伪造。
+    # 正确口径：每条开放项必须说明它「在等什么」或「可自主推进」，二者必居其一且不得模糊。
+    SELF_DRIVEN = {"G-28"}
     cond_ok = True
     for gid in EXPECTED_OPEN:
         m = re.search(r"^### " + gid + r"[^\n]*\n(.*?)(?=^### |\Z)", s, re.M|re.S)
         body = m.group(1) if m else ""
-        ok = any(k in body for k in ("游戏基准", "游戏截图", "用户", "确认", "裁定", "留到最后"))
+        waits = any(k in body for k in ("游戏基准", "游戏截图", "用户", "确认", "裁定", "留到最后"))
+        self_driven = (gid in SELF_DRIVEN) and ("不等外部输入" in body or "可自主" in body)
+        ok = waits or self_driven
         cond_ok &= ok
-        rec("S3 %s 有明确的等待条件" % gid, ok,
-            "条件关键词命中" if ok else "正文没有说明在等什么")
+        rec("S3 %s 有明确的等待/推进条件" % gid, ok,
+            "等外部输入" if waits else ("可自主推进" if self_driven else "未说明在等什么也未说明可自主推进"))
     # S4 阴性对照：临时插一条伪造开放项
     fake = s + "\n### G-99 伪造待查项 — `GAP`\n| 项 | 内容 |\n|---|---|\n| 状态 | 还没查 |\n"
     _n, opened_fake = scan(fake)

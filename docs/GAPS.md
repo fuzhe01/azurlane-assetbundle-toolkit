@@ -587,3 +587,17 @@ verify_l1_conformance.py 的 docstring 声称 C1-1/C1-2/C1-3 三条，
 | `GetL2dCvCalibrate` | 数据实证：`ship_skin_template` **2887 行全部为空** |
 | `GetL2dSoundEffect` | 数据实证：仅 **3/2887 行**有值 |
 | `updateGyro` / `setSortingLayer` 等渲染排序 | 桌面单层画布无意义 |
+### G-28 可见异常：mojiaduoer_4 待机态中心区纯黑块（OPEN·个案）
+
+| 项 | 内容 |
+|---|---|
+| 现象 | 打开该模型，屏幕中心区域是一块**纯黑**（RGB 全 0） |
+| 稳定性 | 等 6 秒、两种窗口尺寸（1400×1000 / 1000×760）均复现 |
+| 归因实测 | ① 隐藏模型后中心变正常 ⇒ 黑块由**模型自己画出**<br>② 播 idle 动作后中心变正常（色数 1→106）⇒ **仅默认待机态**<br>③ 纹理正常（纯黑仅 1.8% / 0.1%，4096×4096 均 valid）⇒ 不是素材缺失<br>④ 418 个可见 drawable、opacity 正常 ⇒ 不是全部隐藏 |
+| 面 | 抽样 30 + 24 个模型均无此现象 ⇒ **个案，非普遍缺陷** |
+| 触控 | 中心点 `__L2_LOCALHITALL` 返回空 ⇒ 中心不在任何触控区 |
+| 判据 | `verify_visual_anomaly.py` 5/5（P1 取特征 / P2 隐藏阴性 / P3 播动作 / P4a 异常 / P4b 对照正常） |
+| 状态 | **OPEN** —— 已定位到「默认待机态下某个 drawable 画成纯黑」，尚未定到具体 drawable |
+| 下一步 | 逐个 toggle drawable 的 visible 定位具体那一个（约 1543 个，需二分或分组）；定位后对照眞源看是否为 part_opacity 初值问题 |
+| 在等什么 | **不等外部输入** —— 可自主推进（下一步即是定位具体 drawable）；与 G-09/G-19 性质不同 |
+
