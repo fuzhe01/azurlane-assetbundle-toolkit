@@ -1292,4 +1292,16 @@ v3（拉回验证，本轮）：
 验证：baifeng_2 4/0/1 N/A、jianwu_2 4/0/1 N/A、anninvwang_2 4/0/1 N/A
       阴性 leigensibao_2（无 relation）⇒ O1 N/A，exit 0
 ```
+#### 2026-11-17 第 110 轮（三）：自己引入的 URL 拼接缺陷（&与?）—— 修后 fast 17/17 全绿
+
+```
+脉络：
+  ① O2 v2 需 ?census=1 ⇒ BASE 改成 "...?census=1"，open_page 改用 "&ship="
+  ② O2 v3 不需 census ⇒ BASE 去掉 "?census=1"
+  ③ 但 "&ship=" 没跟着改 ⇒ URL 变成 /gallery_v2&ship=jianwu_2
+     服务器当作路径 ⇒ 页面永不 ready ⇒ O0 not-ready 假 FAIL
+⇒ 修法：自适应分隔符 `_sep = "&" if "?" in BASE else "?"`
+
+验证：jianwu_2 单跑 4 pass / 0 fail / 1 N/A；--fast **17/17 全绿，exit 0，零环境重试**
+```
 

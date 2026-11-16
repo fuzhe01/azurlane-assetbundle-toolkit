@@ -39,9 +39,12 @@ sys.path.insert(0, os.path.join(ROOT, "scripts", "diag"))
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
 sys.stdout.reconfigure(encoding="utf-8")
 import cdp_helper
-# 2026-11-17: O2 needs the write census, which is only installed with ?census=1
-# (index.html:6797). Without it every count reads -1 and O2 could never pass.
-BASE = os.environ.get("GALLERY_BASE", "http://127.0.0.1:8778/gallery_v2?census=1")
+# 2026-11-17: O2 no longer needs the write census. v1 could not read a hand-written
+# value back, v2 watched the census but the page skips redundant writes so a constant
+# parameter never reaches core (census stayed 0). v3 pulls the value away and requires
+# the relation channel to pull it back, which needs no instrumentation - so we drop
+# ?census=1 and load the page normally (census also slowed first frame by ~1s).
+BASE = os.environ.get("GALLERY_BASE", "http://127.0.0.1:8778/gallery_v2")
 SHIP = os.environ.get("SHIP", "baifeng_2")
 ROWS = []
 def rec(name, ok, detail):
@@ -49,7 +52,11 @@ def rec(name, ok, detail):
     print("%s %-46s %s" % ({True: "\u2705", False: "\u274c", None: "\u00b7"}.get(ok, "\u00b7"), name, detail))
 def main():
     print("=== L2 11 \u6b65\u9010\u6b65\u4f9d\u8d56\uff1aA \u5199\u540e B \u8986\u76d6\uff08%s\uff09===" % SHIP)
-    pg = cdp_helper.open_page(BASE + "&ship=" + SHIP, win=(1400, 1000), tag="l2ord")
+    # 2026-11-17: build the query string adaptively. Joining with a hard-coded "&" only
+    # works when BASE already carries "?census=1"; after dropping census the URL became
+    # /gallery_v2&ship=... which the server treats as a path => page never became ready.
+    _sep = "&" if "?" in BASE else "?"
+    pg = cdp_helper.open_page(BASE + _sep + "ship=" + SHIP, win=(1400, 1000), tag="l2ord")
     try:
         for _ in range(45):
             time.sleep(1.0)
