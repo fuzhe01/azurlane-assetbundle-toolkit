@@ -1601,7 +1601,7 @@ relation.delayed  9 行（104）          → [{idle, target, name, time, mode},
 门控     relStart 前先过 `ignore_action && isPlayingNonIdle` —— 与真源 startDrag:236 一致
 ```
 
-### 16.3 判据（`scripts/diag/verify_l5_relation.py`）—— 3/3
+### 16.3 判据（`scripts/diag/verify_l5_relation.py`）—— 19/19（本行原写 3/3 已过期，2026-11-16 更正）
 
 ```
 R1  101/102  fengyun_4/TouchDrag3 → touch_drag3
@@ -6167,6 +6167,65 @@ T2  抽出 6 个候选（非空跑）
 T3  6 个全部有核定理由
 T4  阴性：注入伪造候选 ⇒ T3 变红
 ```
+
+## 五、判据脚本索引
+
+> 本表由 `audit_doc_vs_actual.py` 校验：回归表里每个脚本都必须在此出现，
+> 且字段与最新一次实际结果一致。**新增判据时必须同时登记到本表**。
+
+| 判据脚本 | 层 | 备注 |
+|---|---|---|
+| `verify_l1_conformance.py` | L1 | 全量构图（full-only，quick 跳过）|
+| `verify_l1_limitypos.py` | L1 | 半身偏移名单 |
+| `verify_l1_n1.py` | L1 | N1 阴性对照 |
+| `verify_l1_three_criteria.py` | L1 | C1-1/C1-2/C1-3 三条 |
+| `verify_l1_offset_scale.py` | L1 | `live2d_offset[4]` / 兜底 52 |
+| `sample_l1_c12.py` | L1 | C1-2 分层抽样 19 个 |
+| `verify_l2_params.py` | L2 | 参数写入 |
+| `verify_l2_no_repeat.py` | L2 | 不需重申 171 行 |
+| `audit_l2_flag_branches.py` | L2 | `_parameterUpdateFlag` 分支表 |
+| `verify_l2_write_list.py` | L2 | 本帧写入名单 |
+| `verify_l2_step11.py` | L2 | `stepParameter` 11 步等价性 |
+| `verify_l2_three_fields.py` | L2 | 三字段独立性 |
+| `verify_l2_converge05.py` | L2 | 0.05 收敛门 |
+| `verify_l2_physics.py` | L2 | 物理层 |
+| `verify_l2_gyro.py` | L2 | gyro |
+| `verify_l3_snap.py` | L3 | 拖动吸附（几何）|
+| `verify_l3_snap_pure.py` | L3 | 吸附纯函数 |
+| `verify_l4_click.py` | L4 | 点击判定 30px/0.5s |
+| `sample_l4_click_models.py` | L4 | type=2 多模型抽样 |
+| `verify_l4_type1.py` / `verify_l4_type1_bound.py` | L4 | type=1 双门控 |
+| `verify_l4_type3.py` | L4 | type=3 按住 |
+| `verify_l4_type9_11.py` | L4 | type=9 / 11 |
+| `verify_l4_type10.py` | L4 | type=10 进度 |
+| `verify_l4_type13_5.py` | L4 | type=13 / 5 |
+| `audit_l4_trigger16.py` | L4 | 16 分支覆盖 |
+| `verify_l4_extend.py` | L4 | type=12 扩展规则 |
+| `verify_l4_opening.py` | L4 | 开场动作 |
+| `verify_l4_touchpart.py` | L4 | 触摸部位 |
+| `verify_l4_gate.py` | L4 | 触发门控 |
+| `verify_l5_relation.py` | L5 | 联动 19 项 |
+| `audit_l5_relation_types.py` | L5 | relation 四类编号 |
+| `audit_l5_map.py` | L5 | relation.map 离线审计 |
+| `verify_l5_rel_live.py` | L5 | relation 运行时活体 |
+| `verify_l5_rel_map.py` | L5 | relation.map 逐格推进 |
+| `verify_l5_listener.py` | L5 | listener 基本 |
+| `verify_l5_listener_ch.py` | L5 | listener 通道语义 |
+| `verify_l5_listener_all.py` | L5 | listener 三类型全覆盖 |
+| `verify_param_handoff.py` | 附加 | 保持性 |
+| `verify_split_follow.py` | 附加 | 分屏线 |
+| `verify_ablation.py` | 附加 | 消融对照 |
+| `audit_judge_claims.py` | 附加 | 空头判据审计 |
+| `audit_spec_numbers.py` | 附加 | 数字核验 |
+| `audit_gate_operators.py` | 附加 | 门控比较符 |
+| `audit_doc_paths.py` | 附加 | 引用核验 |
+| `verify_visual_smoke.py` | 附加 | 可见体检 |
+| `audit_gaps_open.py` | 附加 | GAPS 收口 |
+| `audit_delivery.py` | 附加 | 交付完整性 |
+| `audit_l6_readiness.py` | 附加 | L6 解阻就绪 |
+| `audit_full_run_readiness.py` | 附加 | 全量就绪 |
+| `audit_pipeline_truthy.py` | 附加 | truthy 陷阱扫描 |
+| `audit_doc_vs_actual.py` | 附加 | 本表自身的一致性 |
 
 ## 五、待读清单
 

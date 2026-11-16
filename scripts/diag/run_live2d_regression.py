@@ -66,6 +66,7 @@ LAYERS = [
     ('L2 flag分支表','audit_l2_flag_branches.py', {},                       True),
     ('L4 16分支覆盖','audit_l4_trigger16.py',  {},                       True),
     ('L5 relation四类','audit_l5_relation_types.py',{},                    True),
+    ('L5 map离线审计','audit_l5_map.py',        {},                       True),
     ('L2 写入名单','verify_l2_write_list.py',   {'SHIP':'shi_2'},          True),
     ('L2 step11顺序','verify_l2_step11.py',     {},                       True),
     ('L2 三字段','verify_l2_three_fields.py',{'SHIP':'feiteliekaer_4'},  True),
@@ -106,6 +107,7 @@ LAYERS = [
     ('附加 GAPS审计','audit_gaps_open.py',      {},                       True),
     ('附加 交付审计','audit_delivery.py',       {},                       True),
     ('附加 truthy扫描','audit_pipeline_truthy.py',{},                    True),
+    ('附加 文档一致','audit_doc_vs_actual.py', {},                       True),
     ('附加 L6就绪','audit_l6_readiness.py',  {},                       True),
     ('附加 全量就绪','audit_full_run_readiness.py',{},              True),
 ]
