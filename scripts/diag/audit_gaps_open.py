@@ -69,7 +69,7 @@ def main():
         any(k in t for k in ("已关闭", "已修", "已核定", "核定", "不可达", "不实现",
                              "C 类", "NODATA", "非缺口", "非缺陷", "无可见缺陷",
                                "已定性",
-                             "数据层不可执行", "GAP", "BLOCKED", "待", "OPEN", "开放"))
+                             "数据层不可执行", "GAP", "BLOCKED", "待", "OPEN", "开放", "撤销", "已撤"))  # 与 scan OPEN_MARKS 及「撤销/已撤」同步
         # ★维护警告：本词表与 scan() 的 OPEN_MARKS 必须同步维护（两处是一份语义的两份拷贝，
         #   第 97 轮只改 scan 漏了 S1 ⇒ 假 FAIL；改任一处必须同步另一处）
         for _, t in re.findall(r"^### (G-\d+)([^\n]*)", s, re.M)),
