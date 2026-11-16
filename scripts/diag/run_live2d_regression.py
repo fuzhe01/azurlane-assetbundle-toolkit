@@ -63,6 +63,7 @@ LAYERS = [
     ('L2 参数写入',  'verify_l2_params.py',      {},                       True),
     ('L2 不重申',    'verify_l2_no_repeat.py',   {},                       True),
     ('L2 flag分支表','audit_l2_flag_branches.py', {},                       True),
+    ('L4 16分支覆盖','audit_l4_trigger16.py',  {},                       True),
     ('L2 写入名单','verify_l2_write_list.py',   {'SHIP':'shi_2'},          True),
     ('L2 step11顺序','verify_l2_step11.py',     {},                       True),
     ('L2 三字段','verify_l2_three_fields.py',{'SHIP':'feiteliekaer_4'},  True),

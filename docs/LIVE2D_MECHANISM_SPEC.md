@@ -5970,6 +5970,47 @@ _T_REPEAT = [2,5,7,8,10,13,14,15]   ← 含 5，用于**初始化路径**（:119
 注释 :11982-11990 明确记录「touch_drag28 有 offset_x:-50 ⇒ 真源是会每帧重申的」。
 ```
 
+### 44.21 L4 `updateTrigger` 16 分支覆盖审计 4/4
+
+**真源常量必须从 `live2dpainting.lua` 取，不能按 `live2ddrag.lua` 的出现顺序编号**
+```
+1  TIME_ACTION          2  CLICK_ACTION       3  **DOWN_ACTION**     4  RELATION_XY
+5  RELATION_IDLE        6  **CLICK_MANY**     7  LISTENER_EVENT      8  **DOWN_TOUCH**
+9  **CLICK_PARAMETER**  10 **ANIMATION_PLAY** 11 **CLICK_RANGE**     12 EXTEND_ACTION_RULE
+13 WITH_PARAMETER_MOVE  14 MOVE_DOWN_UP      15 GAME_XIAQI          16 XIAQI_RESULT
+```
+
+**★ 本轮先写错了映射，靠「行数对不上常见事实」发现**
+```
+第一版按 live2ddrag.lua 里 `slot1 ==` 的**出现顺序**编号：
+  3=CLICK_RANGE / 6=RELATION_IDLE / 9=DOWN_TOUCH / 10=CLICK_PARAMETER / 11=ANIMATION_PLAY
+⇒ 统计出 type=7 只有 1 行、type=6 有 94 行 —— 与已知事实（LISTENER 94 行、CLICK_MANY 24 行）矛盾
+⇒ 回查 live2dpainting.lua 常量表才发现错了 5 个
+```
+
+**「落地」的四种合法形态（不能只看 `t===N`）**
+| 形态 | 含义 | type |
+|---|---|---|
+| A 显式分支 | 代码里有 `t===N` | 1,2,3,6,9,10,11,12,13 |
+| B flag 分支表 | 只在 `_T_REPEAT`/每帧 flag 分支 | 5,7,8,14,15 |
+| C 专用通道 | 由 relation/listener/extend 子系统处理 | 4 |
+| D 如实不实现 | C 类需游戏上下文 | 16 |
+
+**判据 4/4**
+```
+V1  16 个 type 行数已统计（0 行也是合法状态）  type=14 全库 0 行，显式标注
+V2  每个 type 都有明确归类                     未分类：无
+V3  D 类均有可复核理由                          type=16（2 行，需井字棋上下文）
+V4  阴性：伪造 type=99 ⇒ 落进未分类            ✅
+```
+
+**行数分布与已知事实全部吻合**（修正映射后）：
+```
+type=2 CLICK 3329 / type=7 LISTENER 94 / type=1 TIME 95
+type=11 CLICK_RANGE 41 / type=10 ANIM 28 / type=6 CLICK_MANY 24
+type=12 EXTEND 24 / type=3 DOWN_ACTION 14 / type=9 CLICK_PARAM 12
+```
+
 ## 五、待读清单
 
 ```
