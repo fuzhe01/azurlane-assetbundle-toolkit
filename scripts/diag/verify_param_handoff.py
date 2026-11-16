@@ -69,26 +69,31 @@ def pv(pg, param):
         return None
 
 
-def wait_settle(pg, param, settle=3.0, max_extra=6.0, eps=2e-3):
-    """2026-11-16: fixed sleep was too short for slow-revert rows.
+def wait_settle(pg, param, settle=3.0, max_extra=5.0, target=None, tol=None):
+    """Wait for a value to reach `target` (revert) rather than merely "stop changing".
 
-    Observed in a full run: touch_drag2 peak 7.06 -> after 3.0s still 6.69
-    (revert animation had only just started). Re-running the same layer alone
-    3/3 gave 0.0002 / 0.0 / 0.0, so it is timing sensitivity in the criterion,
-    NOT a product defect. Wait the base settle, then keep polling until the
-    value stops changing (or max_extra elapses).
+    2026-11-16: the previous version waited for the value to STOP CHANGING.
+    That is wrong for a revert: ground truth checkReset (live2ddrag.lua:927-955) is a
+    DELAY timer -- while the delay counts down the value is CONSTANT, so
+    "unchanged" fires immediately at a mid-revert plateau and the assertion fails.
+    Measured real behaviour: peak 5.3958 -> already 0.0 at +0.5s, so once the
+    revert actually starts it is fast.
+
+    Now: poll until |value-target| <= tol (with settle as the minimum wait), and
+    fall back to the last sample on timeout so the caller still reports a value.
     """
     time.sleep(settle)
     last = pv(pg, param)
     t0 = time.time()
     while time.time() - t0 < max_extra:
-        time.sleep(0.4)
+        if target is not None and last is not None:
+            _tol = tol if tol is not None else max(5e-3, abs(target) * 0.02 + 0.05)
+            if abs(last - target) <= _tol:
+                return last
+        time.sleep(0.3)
         cur = pv(pg, param)
-        if cur is None:
-            break
-        if last is not None and abs(cur - last) < eps:
-            return cur
-        last = cur
+        if cur is not None:
+            last = cur
     return last
 
 
@@ -250,7 +255,7 @@ def main():
                 if peak is None or sv is None or abs(peak - sv) <= 1e-3:
                     rec('H3 回弹型', None, '拖不动，无法判')
                 else:
-                    after = wait_settle(pg, 'touch_drag2', SETTLE)
+                    after = wait_settle(pg, 'touch_drag2', SETTLE, target=sv)
                     ok = (after is not None and abs(after - sv) < max(5e-3, abs(sv) * 0.02 + 0.05))
                     rec('H3 回弹型', ok,
                         '起始 %s 峰值 %s → %.1fs 后 %s（应回到起始）' % (sv, peak, SETTLE, after))

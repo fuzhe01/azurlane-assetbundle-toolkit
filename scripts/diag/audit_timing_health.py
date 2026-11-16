@@ -33,6 +33,9 @@ def rec(name, ok, detail):
     print("%s %-46s %s" % ({True: "\u2705", False: "\u274c", None: "\u00b7"}.get(ok, "\u00b7"), name, detail))
 
 # \u5df2\u8bc4\u4f30\u5b8c\u6bd5\u7684\u4f4d\u7f6e\uff08\u6587\u4ef6, \u884c\u53f7\uff09\u53ca\u7ed3\u8bba
+# NOTE 2026-11-16: keys are (file, line). Editing a file shifts these and this
+# audit then reports already-vetted spots as unreviewed. When that happens,
+# update the numbers here (same commit as the edit) -- do not delete entries.
 REVIEWED = {
     ("verify_l4_type10.py", 141): "FIXED: poll window for negative (must watch whole window)",
     ("verify_l4_type10.py", 149): "FIXED: poll until fired (was fixed 5.0s, now ~0.3s)",
@@ -53,10 +56,10 @@ REVIEWED = {
     ("verify_l5_listener.py", 191): "SAFE: listener write is same-frame visible; 0.3s margin",
     ("verify_l5_listener.py", 199): "SAFE: same as above",
     ("verify_l5_listener_ch.py", 67): "SAFE: same as above",
-    ("verify_param_handoff.py", 143): "SAFE: margin after play(idle) before locating hit points",
-    ("verify_param_handoff.py", 172): "SAFE: margin before drag reset, not a value assert",
-    ("verify_param_handoff.py", 222): "SAFE: same as 143",
-    ("verify_param_handoff.py", 249): "SAFE: margin before drag reset in the retry loop",
+    ("verify_param_handoff.py", 148): "SAFE: margin after play(idle) before locating hit points",
+    ("verify_param_handoff.py", 177): "SAFE: margin before drag reset, not a value assert",
+    ("verify_param_handoff.py", 227): "SAFE: same as 143",
+    ("verify_param_handoff.py", 254): "SAFE: margin before drag reset in the retry loop",
     ("verify_talk_timing2.py", 99): "SAFE: poll interval inside a probe loop (not in table)",
     ("verify_visual_smoke.py", 137): "SAFE: fixed wait inside readiness loop before screenshot",
 }

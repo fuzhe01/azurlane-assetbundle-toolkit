@@ -146,8 +146,23 @@ def main():
                 "3x3 不同色=%d" % m["distinct"])
             # V4 阴性：隐藏模型
             pg.ev("(()=>{try{const m=window.__l2ModelRef();if(m){m.visible=false;window.__vsHidden=true;}}catch(e){}})()")
-            time.sleep(0.6)
-            b2 = shot(pg, M + "_off")
+            # 2026-11-16: 0.6s was not always enough -- a full run showed V4 failing
+            # with an IDENTICAL centre-region hash (model still on screen), while
+            # setting visible=false/alpha=0 demonstrably works (verified directly:
+            # screenshot 433KB -> 134KB after hide). So it is capture timing, not
+            # a broken negative control. Wait until two consecutive captures match.
+            b2 = None
+            _prev = None
+            _t0 = time.time()
+            while time.time() - _t0 < 4.0:
+                time.sleep(0.45)
+                _cur = shot(pg, M + "_off")
+                if _cur and _prev and _cur == _prev:
+                    b2 = _cur
+                    break
+                _prev = _cur
+            if b2 is None:
+                b2 = _prev
             if b2:
                 m2 = metrics(b2)
                 # ★ 用中心区像素哈希 + 平均色差（而不是全局分块）做判据
