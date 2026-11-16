@@ -6668,6 +6668,49 @@ l2dContainer.anchoredPosition, l2dScale  = shift:GetL2dShift()
       页面实现与实测数据均支持 [4]（§44.25 的 53 个非 52 值均来自此项）。
 ```
 
+### 44.47 尺度字段口径定死：`l2d_shift[4]` 不是 `[3]`（4/4，有铁证）
+
+**真源铁证（`sharecfg/ship_skin_newmainui_shift.lua`）**
+```lua
+pg.base.ship_skin_newmainui_shift[403101] = {
+    skin        = 403101,
+    skin_shift  = { -200, 0, 0, 1 },    -- [4]=缩放
+    l2d_shift   = {    0, 0, 0, 1.3 },  -- [4]=1.3 缩放 ★
+    spine_shift = {    0, 0, 0, 1 },
+}
+```
+
+**全量统计（236 个条目）**
+| 项 | 结果 |
+|---|---|
+| `l2d_shift` 数组长度 | **恒为 4** |
+| 第 4 项非 0 | **236 / 236** ← 缩放值 |
+| 第 3 项非 0 | **0 / 236** ← 恒为 0 |
+
+**消费链逐字**
+```lua
+newmainmellowtheme.lua:109  slot3 = slot1.l2d_shift
+newmainmellowtheme.lua:120  slot3[4]                          -- 取第 4 项
+mainpaintingshift.lua:8     l2dScale = Vector3(slot1[8],...)  -- 第 8 项 = slot3[4]
+```
+
+### ★ 任务文本一处笔误（已定死）
+```
+任务文本：有效缩放 = l2d_shift[3] × live2d_offset[4]
+正确写法：有效缩放 = l2d_shift[4] × live2d_offset[4]
+
+阴性证据：若取 [3]，236 个条目全部得 0 ⇒ 模型缩放为 0 ⇒ 不可能。
+```
+
+**这也解释了 §44.25 的数据**：
+53 个非 52 的 `offsetScale` 值（60.0 / 82.0 / 26.8 …）正是来自 `live2d_offset[4]`，
+与 `l2d_shift[4]` 是**两个独立的尺度源**：
+```
+l2d_shift[4]       = 模型自身的缩放（来自 newmainui_shift 配置，236 条）
+live2d_offset[4]   = 偏移基准（来自 ship_skin_template，53 条非默认）
+⇒ 两者相乘 =「有效缩放」
+```
+
 ## 五、判据脚本索引
 
 > 本表由 `audit_doc_vs_actual.py` 校验：回归表里每个脚本都必须在此出现，
@@ -6733,6 +6776,7 @@ l2dContainer.anchoredPosition, l2dScale  = shift:GetL2dShift()
 | `verify_visual_anomaly.py` | 附加 | 可见面异常（G-28）|
 | `verify_dark_shape.py` | 附加 | 黑区形状（规整矩形 vs 角色本色）|
 | `audit_l1_formula.py` | L1 | 构图公式逐字核对（真源 vs 页面）|
+| `audit_scale_index.py` | L1 | 尺度字段口径（l2d_shift[4]=scale）|
 
 ## 五、待读清单
 

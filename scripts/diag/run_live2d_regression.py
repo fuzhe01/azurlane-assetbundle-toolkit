@@ -87,6 +87,7 @@ LAYERS = [
     ('L1 三条判据','verify_l1_three_criteria.py',{'SHIP':'feiteliekaer_4'},  True),
     ('L1 offsetScale','verify_l1_offset_scale.py',{},                       True),
     ('L1 构图公式','audit_l1_formula.py',     {},                       True),
+    ('L1 尺度口径','audit_scale_index.py',    {},                       True),
     ('L1 C1-2抽样','sample_l1_c12.py',        {'SAMPLE_N':'19'},         True),
     ('L2 参数写入',  'verify_l2_params.py',      {},                       True),
     ('L2 不重申',    'verify_l2_no_repeat.py',   {},                       True),
