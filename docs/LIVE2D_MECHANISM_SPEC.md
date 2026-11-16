@@ -6517,6 +6517,51 @@ ankeleiqi_4 / TouchDrag9  vals=[0,3,6,10]  seen=[0.0, 1.0965, 1.0965, 8.1881, 5.
 **同类已三次**：C6 绕圈、H3 回弹、R2 档位——都是「固定等待后取一次样」。
 这一次后该层已全面改为轮询。
 
+### 44.42 L6 `clearMaskTexture` 真源核对：Unity GPU 回收，Web 端无对应物
+
+**真源（`live2d.lua:1415-1436`，逐字）**
+```lua
+slot0.clearMaskTexture = function(slot0, slot1)
+    if not slot1 then return end
+    if GetComponent(slot1, "CubismMaskController") and RefGetProperty(..., "RenderTextures") then
+        for i = 0, RefGetProperty(..., "RenderTextures").Length - 1 do
+            slot9 = slot4[i]
+            slot9:Release()
+            Object.DestroyImmediate(slot9)      -- 释放 + 销毁每张遮罩 RT
+        end
+        RefSetProperty(..., "RenderTextures", nil)
+        slot5 = RefGetProperty(..., "RenderTexture")
+        slot5:Release()
+        Object.DestroyImmediate(slot5)
+        RefSetProperty(..., "RenderTexture", nil)
+    end
+end
+```
+
+**语义判定**
+```
+这是 **Unity 特有的 GPU RenderTexture 回收**：
+  遍历渲染目标数组 → 逐个 Release + DestroyImmediate → 属性置 nil
+⇒ Web 端（pixi-live2d-display / Cubism Web）用 WebGL framebuffer，由 JS GC 管理，
+  **没有「手动 Release 遮罩 RT」这个概念**，也不需要它
+⇒ 属**运行环境差异**，不是实现缺陷
+```
+
+**页面侧 L6 实际实现（已有，本轮核对而非新增）**
+```js
+splitCfg()        // 分屏配置（COSTUME_DRAG）
+splitScreenX()    // 参数值 → 屏幕 x（分屏线位置）
+splitMaskOf(pid)  // 用 **fan-in** 识别该参数对应的遮罩件
+__l2SubRect() / __l2SubUntil() / __L2_SCREENOF 等只读出口
+```
+
+**为何 L6 仍需标 BLOCKED**
+```
+代码在不在 ⇒ 已核对：在（上述出口与函数均存在）
+分屏线的**形状/边界是否与游戏一致** ⇒ 需 3 张游戏截图（G-19）
+⇒ 「有实现」不等于「对齐了真源」，标 blocked 是对的
+```
+
 ## 五、判据脚本索引
 
 > 本表由 `audit_doc_vs_actual.py` 校验：回归表里每个脚本都必须在此出现，
