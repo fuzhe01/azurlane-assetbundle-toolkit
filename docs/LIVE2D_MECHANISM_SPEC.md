@@ -1433,7 +1433,7 @@ const isClick = _cdx < 30 && _cdy < 30 && heldMs < 500;
 
 **出口**：`window.__l2ClickRule = {dx, dy, moved, heldMs, isClick}`
 
-### 14.4 判据（`scripts/diag/verify_l4_click.py`）—— 6/6 全通过
+### 14.4 判据（`scripts/diag/verify_l4_click.py`）—— 8/8 全通过（2026-11-16 补 C7/C8）
 
 | 用例 | dx | dy | moved | held | isClick | 真源期望 |
 |---|---|---|---|---|---|---|
@@ -3383,7 +3383,7 @@ reload 后:
 | type | 名称 | 行数 | 实现 | 判据 |
 |---|---|---|---|---|
 | 1 | `DRAG_TIME` | 95 | ✅ | — |
-| **2** | `DRAG_CLICK_ACTION` | **3329**（80.7%）| ✅ | `verify_l4_click.py` 6/0 |
+| **2** | `DRAG_CLICK_ACTION` | **3329**（80.7%）| ✅ | `verify_l4_click.py` 8/0 |
 | 3 | `DRAG_DOWN_ACTION` | 14 | ✅ | — |
 | 4 | `DRAG_RELATION_XY` | 8 | ✅ | `verify_l5_relation.py` R1 |
 | 5 | `DRAG_RELATION_IDLE` | 1 | ✅ | — |
@@ -4155,7 +4155,7 @@ type=10 共 28 行 / 264 模型中的一部分
 | 5 | L2 物理层 | `physics3.json` | vendor `CubismPhysics` | `verify_l2_physics.py` | H4 阳性 `ParamQianFa*` 58/58 | **4/0** ✅ |
 | 6 | L2 gyro | `live2ddrag.lua:737-776` | `gyroTable()` :5985 | `verify_l2_gyro.py` | G3 无 gyro 模型 touchX 恒 0 | **3/0** ✅ |
 | 7 | L3 吸附 | `updatePartsParameter:309-364` | `onUp` dragDown 分支 | `verify_l3_snap.py` | S2 过中点进下一档 | **3/0** ✅ |
-| 8 | L4 点击 30px/0.5s | `checkClickAction:1412-1426` | `_cdx/_cdy` 单次位移 | `verify_l4_click.py` | C3(31px) C5(0.6s) C6(绕圈) | **6/0** ✅ 本次真跑 |
+| 8 | L4 点击 30px/0.5s | `checkClickAction:1412-1426` | `_cdx/_cdy` 单次位移 | `verify_l4_click.py` | C3(31px) C5(0.6s) C6(绕圈) C7(29,29) C8(35,35) | **8/0** ✅ 本次真跑 |
 | 9 | L4 type=12 | `checkActionInExtendFlag:1281` | `_gateSets()` 并入 ignore | `verify_l4_extend.py` | 4 条 | **4/0** ✅ |
 | 10 | L4 开场 `change_in>login` | `mainlive2dpainting:314-326` | `__l2OpeningPicked` | `verify_l4_opening.py` | O2 不含组仍播 login | **3/0** ✅ |
 | 11 | L4 触摸部位 | `live2dpainting:616-634` | `dpIndexOf/hitAt` | `verify_l4_touchpart.py` | T3 头单点（本次缺，N/A） | 3/0 + 1 N/A ✅ |
@@ -4222,7 +4222,7 @@ type=10（轮询抓瞬态帧）两次栽在同一条上。
   L7262   window.__L2_LOCALHITALL=(x,y)=>...
   L7235   window.__L2_HITALL=(x,y)=>hitAll(x,y).map(o=>o.name)
 ⇒ 三者都定义；区别是**坐标空间与返回结构**，不是「存在/不存在」。
-   verify_l4_click.py 用的小写出口是有效的（本次实测 6/6 真跑）。
+   verify_l4_click.py 用的小写出口是有效的（本次实测 8/8 真跑）。
 ```
 **教训**：「出口不存在」这个结论本身也要逐项核，不能凭一次 `typeof` 静默就定案。
 
