@@ -69,6 +69,29 @@ def pv(pg, param):
         return None
 
 
+def wait_settle(pg, param, settle=3.0, max_extra=6.0, eps=2e-3):
+    """2026-11-16: fixed sleep was too short for slow-revert rows.
+
+    Observed in a full run: touch_drag2 peak 7.06 -> after 3.0s still 6.69
+    (revert animation had only just started). Re-running the same layer alone
+    3/3 gave 0.0002 / 0.0 / 0.0, so it is timing sensitivity in the criterion,
+    NOT a product defect. Wait the base settle, then keep polling until the
+    value stops changing (or max_extra elapses).
+    """
+    time.sleep(settle)
+    last = pv(pg, param)
+    t0 = time.time()
+    while time.time() - t0 < max_extra:
+        time.sleep(0.4)
+        cur = pv(pg, param)
+        if cur is None:
+            break
+        if last is not None and abs(cur - last) < eps:
+            return cur
+        last = cur
+    return last
+
+
 def wait_ready(pg, sec=45):
     for _ in range(sec):
         time.sleep(1.0)
@@ -227,8 +250,7 @@ def main():
                 if peak is None or sv is None or abs(peak - sv) <= 1e-3:
                     rec('H3 回弹型', None, '拖不动，无法判')
                 else:
-                    time.sleep(SETTLE)
-                    after = pv(pg, 'touch_drag2')
+                    after = wait_settle(pg, 'touch_drag2', SETTLE)
                     ok = (after is not None and abs(after - sv) < max(5e-3, abs(sv) * 0.02 + 0.05))
                     rec('H3 回弹型', ok,
                         '起始 %s 峰值 %s → %.1fs 后 %s（应回到起始）' % (sv, peak, SETTLE, after))
