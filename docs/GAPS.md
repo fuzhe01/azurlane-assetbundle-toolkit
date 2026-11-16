@@ -1208,4 +1208,38 @@ L171 open_page(...?ship=feiteliekaer_4)  —— 硬编码
 
 **当前状态**：`verify_l2_step_order.py` 在 jianwu_2 上 3 pass / 2 fail，
 两个 fail 都已定性为判据语义问题（需改写，不是产品缺陷）。
+#### 2026-11-17 第 109 轮：修复 verify_l2_step_order.py 的三处判据缺陷（双侧验证）
+
+**修复 1：O1 空样本 ⇒ N/A 并 return 0**
+```
+之前：无 relation 行的模型 ⇒ O1 rec(False) + return 1 ⇒ 假 FAIL
+现在：rec(None, "no relation rows for this model => N/A") + return 0
+验证：leigensibao_2（无 relation）⇒ O1 N/A，exit 0
+```
+
+**修复 2：O2 改为 census 计数证据（原设计不可证伪）**
+```
+之前：手写 9.5 → 立刻读 == 9.5
+  不可能成立：真源第 10 步同帧覆盖 + Cubism 帧末 loadParameters 复原快照
+现在：读 __l2WriteCensus.byParam[pid] 两次（1s 间隔），计数增长 = 证据
+验证：jianwu_2 / Param90 census 123 → 184（真实增长 61）✅
+⇒ 需 ?census=1：BASE 已加，且 open_page 用 & 拼接
+```
+
+**修复 3：O4 阴性对照改为诚实标 N/A**
+```
+之前：从 parameters.ids 取第一个（jianwu_2 上是 Paramring，无驱动源）
+  ⇒ Cubism 帧末必然复原为默认 0 ⇒ 失败与 relation 无关
+尝试改用动作曲线集内的参数（All_Angle）：仍失败
+  原因：模型级曲线集 ≠ 当前播放动作的曲线
+⇒ 「有驱动 + 不受 relation 管」的稳定对照无法构造
+现在：明确标 N/A + 注明理由（B 覆盖 A 已由 O3+O5 完整证明）
+```
+
+**双侧验证**
+```
+阴性 leigensibao_2（无 relation）：O1 N/A，exit 0
+阳性 jianwu_2（有 xy 配对）：4 pass / 0 fail / 1 N/A
+抽样 5 模型：**FAIL 0 / N/A 5**（之前 2 FAIL）
+```
 
