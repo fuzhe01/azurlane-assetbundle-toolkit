@@ -6011,6 +6011,57 @@ type=11 CLICK_RANGE 41 / type=10 ANIM 28 / type=6 CLICK_MANY 24
 type=12 EXTEND 24 / type=3 DOWN_ACTION 14 / type=9 CLICK_PARAM 12
 ```
 
+### 44.22 L5 relation 四类编号审计 6/6（含量分布交叉校验）
+
+**真源常量（`live2dpainting.lua`，逐字 —— 必须取定义处）**
+```lua
+relation_type_drag_x         = 101
+relation_type_drag_y         = 102
+relation_type_action_index   = 103
+relation_type_idle           = 104
+```
+
+**数据侧三类实测（行数交叉校验）**
+| relation 子键 | 行数 | 对应 type | 目标文档记载 |
+|---|---|---|---|
+| `relation.xy` | **36** | 101 + 102（严格成对） | 36 ✅ |
+| `relation.map` | **24** | 103 | 24 ✅ |
+| `relation.delayed` | **9** | 104 | **未列** ← 本轮首次统计到 |
+
+**判据 6/6**
+```
+R1  真源常量 101/102/103/104 齐全                       ✅
+R2  relation.xy 行数 == 101 数 == 102 数（严格成对）     xy=36 ⇒ 101=36, 102=36
+R3  relation.map 行数 == 103 数                          map=24 ⇒ 103=24
+R4  relation.delayed == 104（本轮首次统计）              delayed=9 ⇒ 104=9
+R6  行数与目标文档记载一致                               实测 36 / 24 ✅
+R5  成对校验不能区分数值对错（限制声明）                  见下
+```
+
+### 44.23 ★ R5 记录一个判据的**能力边界**（已如实声明）
+
+```
+R2「xy 行数 == 101 数 == 102 数」只能证明**成对**，
+不能证明「x 对应 101、y 对应 102」——
+如果把 101 与 102 的语义交换，R2 照样通过。
+
+⇒ 数值到语义的正确性必须另核：
+  verify_l5_rel_live.py（第 70 轮）用 `__l2RelLive()` 的 type 字段直接读，
+  实测 x=touch_drag17(101) / y=touch_drag18(102) ⇒ 语义正确。
+⇒ 两个判据合起来才完整：本审计管「数量与配对」，那条管「语义与方向」。
+```
+
+### 44.24 新发现：`relation.delayed` 9 行此前未在目标文档列出
+
+```
+目标原文：「relation.xy 36 行 + relation.map 24 行 + listener_data 129 行」
+实测还有第四类：relation.delayed 9 行（对应 type=104 relation_type_idle）
+
+页面已有实现（index.html:8923 注释「读回的延迟联动（type=104）」），
+⇒ 属**已实现但未在这句统计里列出**，不是缺口。
+⇒ 本审计把它纳入统计，避免以后误判为「漏做」。
+```
+
 ## 五、待读清单
 
 ```
