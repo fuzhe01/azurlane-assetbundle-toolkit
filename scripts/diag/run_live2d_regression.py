@@ -135,6 +135,7 @@ LAYERS = [
     ('附加 交付审计','audit_delivery.py',       {},                       True),
     ('附加 truthy扫描','audit_pipeline_truthy.py',{},                    True),
     ('附加 文档一致','audit_doc_vs_actual.py', {},                       True),
+    ('附加 时序健康','audit_timing_health.py',{},                       True),
     ('附加 L6就绪','audit_l6_readiness.py',  {},                       True),
     ('附加 全量就绪','audit_full_run_readiness.py',{},              True),
 ]

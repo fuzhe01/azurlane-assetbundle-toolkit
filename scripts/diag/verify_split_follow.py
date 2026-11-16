@@ -158,10 +158,33 @@ def main():
                 '鼠标落点 %d，线中心 %d（差 %d）值 %s→%s' % (tgt, ln2['cx'], off, v0, vm))
         else:
             rec('F1 跟手', False, '松手后线消失')
-        time.sleep(2.0)
+        # 2026-11-16: 'hold' means the value must NOT drift. Waiting a fixed 2.0s and
+        # reading once is fine for the assertion, but a slow drift needs observation
+        # over the window rather than a single sample -- and if the value is already
+        # stable we can stop early instead of always burning 2s.
         v2 = pv(pg)
+        _t0 = time.time()
+        _stable_since = None
+        _worst = v2
+        while time.time() - _t0 < 2.0:
+            time.sleep(0.25)
+            _cur = pv(pg)
+            if _cur is None:
+                v2 = None
+                break
+            if v1 is not None and abs(_cur - v1) > abs(_worst - v1 if _worst is not None else 0):
+                _worst = _cur
+            if v1 is not None and abs(_cur - v1) < 1e-3:
+                if _stable_since is None:
+                    _stable_since = time.time()
+                if time.time() - _stable_since >= 0.9:
+                    v2 = _cur
+                    break
+            else:
+                _stable_since = None
+            v2 = _cur
         rec('F3 松手保持', v2 is not None and v1 is not None and abs(v2 - v1) < 1e-3,
-            '松手 %s → 2s 后 %s' % (v1, v2))
+            '松手 %s → 窗口末 %s（宽容 %.1fs）' % (v1, v2, time.time() - _t0))
 
         # ── F2：可反复拖。
         # ⚠️⚠️ 2026-11-15 修：**旧判据违反真源**。

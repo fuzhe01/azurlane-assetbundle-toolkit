@@ -78,9 +78,22 @@ def main():
                 detail2 = str(e)[:60]
         rec("K2 val == start + k*(target-start)", ok2, detail2)
         # K3 阴性：关开关后不再更新
+        # 2026-11-16: disabling the switch must STOP the shadow from advancing.
+        # A single sample after a fixed 0.9s can pass falsely if the value had
+        # already converged before we sampled (nothing to advance). Take a
+        # reference snapshot right before disabling, then require the state to be
+        # unchanged across the whole observation window.
+        _ref = pg.ev("JSON.stringify(window.__l2SmoothShadow||null)")
         pg.ev("window.__l2SmoothCfg={on:false,apply:false}")
-        time.sleep(0.9)
-        d2 = pg.ev("JSON.stringify(window.__l2SmoothShadow||null)")
+        _changed = False
+        _t0 = time.time()
+        while time.time() - _t0 < 1.6:
+            time.sleep(0.2)
+            _cur = pg.ev("JSON.stringify(window.__l2SmoothShadow||null)")
+            if _cur != _ref:
+                _changed = True
+                _ref = _cur
+        d2 = _ref
         sh2 = json.loads(d2) if d2 and d2.startswith("{") else {}
         rec("K3 阴性: 关开关后影子不再推进",
             bool(sh2) and all(

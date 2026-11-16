@@ -138,16 +138,30 @@ def main():
         # J2 阴性：不匹配组
         reset()
         pg.ev("window.__l2play&&window.__l2play(%s)" % json.dumps(other))
-        time.sleep(2.2)
-        n_neg = fire_n()
+        # 2026-11-16: fixed sleep is wrong in BOTH directions here.
+        # For a NEGATIVE we must watch the whole window (a trigger firing later
+        # would still be a real leak); for a POSITIVE (J3) we must wait until
+        # the event actually happens instead of a guessed duration.
+        n_neg = 0
+        _t0 = time.time()
+        while time.time() - _t0 < 2.4:
+            time.sleep(0.25)
+            n_neg = fire_n()
+            if n_neg > 0:
+                break
         rec("J2 阴性: 不匹配 trigger_name 的组不触发", n_neg == 0,
             "播 %s ⇒ fireN=%s（期望 0）" % (other, n_neg))
 
         # J3 阳性：匹配组，等到跨过 rate（该 idle 组时长通常 3~5s）
         reset()
         pg.ev("window.__l2play&&window.__l2play(%s)" % json.dumps(match_grp))
-        time.sleep(5.0)
-        n_pos = fire_n()
+        n_pos = 0
+        _t1 = time.time()
+        while time.time() - _t1 < 8.0:
+            time.sleep(0.3)
+            n_pos = fire_n()
+            if n_pos > 0:
+                break
         fl = fire_last()
         rec("J3 阳性: 匹配组跨过 rate 触发", n_pos > 0,
             "播 %s ⇒ fireN=%s fireLast=%s" % (match_grp, n_pos, fl))
