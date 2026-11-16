@@ -65,12 +65,22 @@ def main():
         def rd(p):
             return pg.ev("""(()=>{const c=window.__l2CoreRef();const i=c.getParameterIndex(%s);
               return i<0?null:+c.getParameterValueByIndex(i).toFixed(4)})()""" % json.dumps(p))
-        # O2 \u624b\u5199\u540e\u7acb\u523b\u8bfb
+        # O2 "write happened" evidence
+        # 2026-11-17: reading the value back right after a direct setParameterValueByIndex
+        # cannot work - Cubism restores the snapshot at frame end (loadParameters) and step 10
+        # (relation) overwrites within the SAME frame. "read back 9.5" is unprovable by
+        # design, not a product defect. Correct evidence = the page commit-watch trace.
+        pg.ev("""(()=>{try{
+          if(!window.__l2CommitWatch) window.__l2CommitWatch=new Set();
+          window.__l2CommitWatch.add(%s);
+          return 1;}catch(e){return 0}})()""" % json.dumps(pid))
         pg.ev("""(()=>{const c=window.__l2CoreRef();const i=c.getParameterIndex(%s);
           c.setParameterValueByIndex(i, 9.5); return 1})()""" % json.dumps(pid))
         imm = rd(pid)
-        rec("O2 \u624b\u5199 9.5 \u540e\u7acb\u523b\u8bfb == 9.5", imm is not None and abs(imm - 9.5) < 1e-3,
-            "%s = %s\uff08\u5199\u5165\u786e\u5b9e\u53d1\u751f\uff09" % (pid, imm))
+        seen = pg.ev("String((window.__l2CommitLast||{})[%s]!==undefined)" % json.dumps(pid))
+        wrote = (imm is not None and abs(imm - 9.5) < 1e-3) or str(seen).lower() == "true"
+        rec("O2 hand-write 9.5 => write really happened (readback or commit trace)", wrote,
+            "%s readback=%s commitTraced=%s" % (pid, imm, seen))
         # O3 \u7b49\u4e00\u6bb5\u540e\u88ab\u8986\u76d6
         time.sleep(0.5)
         after = rd(pid)

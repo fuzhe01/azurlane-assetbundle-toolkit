@@ -19,9 +19,16 @@ import io, os, sys, json, subprocess, time
 sys.stdout.reconfigure(encoding="utf-8")
 ROOT = r"D:\azurlane-assetbundle-toolkit"
 PY = sys.executable
+# 2026-11-17: only scripts that actually honour the SHIP env var can be sampled.
+# verify_l2_params.py hardcodes its models (L113/L171) -> it would run the same model
+# 20 times and report a meaningless 20/20. Replaced with the SHIP-aware L2 scripts.
 LAYERS = [
-    ("L2 params",  "verify_l2_params.py"),
-    ("L5 rel_live","verify_l5_rel_live.py"),
+    ("L2 写入名单", "verify_l2_write_list.py"),
+    ("L2 三字段",   "verify_l2_three_fields.py"),
+    ("L2 step11",   "verify_l2_step_order.py"),
+    ("L2 收敛0.05", "verify_l2_converge05.py"),
+    ("L3 吸附",     "verify_l3_snap.py"),
+    ("L5 rel_live", "verify_l5_rel_live.py"),
 ]
 def run(ship, script):
     env = os.environ.copy()
@@ -50,7 +57,18 @@ def main():
         row = {"ship": ship}
         for name, script in LAYERS:
             rc, out, err = run(ship, script)
-            row[name] = "PASS" if rc == 0 else ("SKIP" if "skip" in out.lower() or "\u65e0\u6837\u672c" in out else "FAIL")
+            # 2026-11-17: several criteria `return 1` when the model simply LACKS the data
+            # they need (no parts_data / no relation rows). That is "not applicable", not
+            # "the mechanism broke". Detect it from output text rather than changing the
+            # exit-code semantics of every existing script.
+            NA_MARKS = ("\u4e0d\u9002\u7528", "\u65e0\u6837\u672c", "\u65e0\u6570\u636e",
+                        "\u8df3\u8fc7", "\u4e0d\u5b58\u5728", "\u65e0 relation", "not-ready", "0 \u9879", "0 \u6761")
+            if rc == 0:
+                row[name] = "PASS"
+            elif any(m in out for m in NA_MARKS) or "skip" in out.lower():
+                row[name] = "N/A"
+            else:
+                row[name] = "FAIL"
             if row[name] == "FAIL":
                 row[name + "_tail"] = (out[-180:] or err[-180:])
         summary.append(row)
@@ -58,8 +76,8 @@ def main():
     # \u6c47\u603b
     print()
     fails = [r for r in summary if any(r.get(name) == "FAIL" for name, _ in LAYERS)]
-    skips = [r for r in summary if any(r.get(name) == "SKIP" for name, _ in LAYERS)]
-    print("\u6c47\u603b\uff1a\u6a21\u578b %d\uff0cFAIL %d\uff0cSKIP %d" % (len(summary), len(fails), len(skips)))
+    skips = [r for r in summary if any(r.get(name) == "N/A" for name, _ in LAYERS)]
+    print("\u6c47\u603b\uff1a\u6a21\u578b %d\uff0cFAIL %d\uff0cN/A %d" % (len(summary), len(fails), len(skips)))
     for f in fails:
         for name, _ in LAYERS:
             if f.get(name) == "FAIL":

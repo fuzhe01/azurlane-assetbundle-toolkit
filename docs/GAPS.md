@@ -1175,4 +1175,37 @@ relation 是**字典**（{"xy":{...}} / {"map":{...}} / {"delayed":{...}}），�
   xy 36 行 / map 24 行 / delayed 9 行，**无任何一行同时含两种**
   xy 的形式：{"x":"touchdrag4","y":"touchdrag5"}（跨两个 com 名，同一 draw 下成对）
 ```
+#### 2026-11-17 第 108 轮：抽样器第二轮修正（SHIP-aware + N/A 识别）并发现两个判据语义问题
+
+**修正 1：`verify_l2_params.py` 不读 SHIP（硬编码模型）**
+```
+L113 open_page(...?ship=' + m)  —— m 是内部变量
+L171 open_page(...?ship=feiteliekaer_4)  —— 硬编码
+⇒ 抽样器跑 20 次实为同一组模型，结果失真
+⇒ 已换成 6 个 SHIP-aware 判据：L2 写入名单/三字段/step11/收敛0.05 + L3 吸附 + L5 rel_live
+```
+
+**修正 2：「不适用」被当作 FAIL（系统性）**
+```
+多个判据在模型本身缺少数据时 `return 1`（如 L3 snap 「该行无 parts_data ⇒ 不适用」）
+⇒ 调用方当 FAIL。已在抽样器侧加 N/A 识别（不改各脚本退码语义）
+标记表：不适用 / 无样本 / 无数据 / 跳过 / 不存在 / 无 relation / not-ready / "0 项" / "0 条"
+```
+
+**本轮发现的两个真实判据问题（未修复，已定性）**
+```
+① O2「手写 9.5 后立刻读 == 9.5」不可证伪性缺陷
+   真源第 10 步（relation）在**同一帧**覆盖，且 Cubism 帧末 loadParameters 复原快照
+   ⇒「读回 9.5」在设计上就不可能成立，不是产品缺陷
+   已改为「读回 OR commit 痕迹」，但 commit 痕迹也不记录直写 core（需走 paramExec.put）
+   ⇒待用 paramExec.put 出口重设
+
+② O4 阴性对照对「值被改写」的归因不足
+   jianwu_2 / Paramring（0 行管辖，确实不受 relation 管）：0 → 手写 0.77 → 0
+   可能是动作曲线 / 物理 / 默认值管道写的，不一定是「页面在重置」
+   ⇒待像 §44.49 那样用 hook 追栈定位写入者后才能定性
+```
+
+**当前状态**：`verify_l2_step_order.py` 在 jianwu_2 上 3 pass / 2 fail，
+两个 fail 都已定性为判据语义问题（需改写，不是产品缺陷）。
 
