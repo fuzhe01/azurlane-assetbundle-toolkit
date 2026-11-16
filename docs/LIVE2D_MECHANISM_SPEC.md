@@ -6107,6 +6107,29 @@ build_l2d_shift.py:216  `if isinstance(lo, list) and len(lo) >= 4 and lo[3]:`
    若将来要防，把条件改成 `lo[3] is not None` 即可。
 ```
 
+### 44.28 修复 `lo[3]==0` 隐患（防御性，零行为变化）
+
+**修法（`build_l2d_shift.py:216`）**
+```python
+# old: if isinstance(lo, list) and len(lo) >= 4 and lo[3]:
+# new: if isinstance(lo, list) and len(lo) >= 4 and lo[3] is not None:
+```
+
+**WF-15 零回退比对**：按新逻辑重算 vs 当前产物，差异 0 处
+=> 修复前后产物完全一致（当前 0 个 lo[3]==0），属防御性修复。
+
+**区分力实证**
+| case | old | new | diff |
+|---|---|---|---|
+| lo[3]==0 | 52.0 | 0.0 | 唯一不同 |
+| lo[3]==65 | 65.0 | 65.0 | 一致 |
+| lo[3]==None | 52.0 | 52.0 | 一致 |
+| 无 live2d_offset | 52.0 | 52.0 | 一致 |
+| 长度<4 | 52.0 | 52.0 | 一致 |
+
+**同类坑第三次出现**：num=0 被 truthy 过滤 / start_value=0 被当无设置 / live2d_offset[4]=0 被当假值
+=> 数据管线里「0 是合法值」要逐字段判断，不能用统一 truthy 规则。
+
 ## 五、待读清单
 
 ```

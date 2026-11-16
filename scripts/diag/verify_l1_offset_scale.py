@@ -68,8 +68,28 @@ def main():
         lo = v.get("live2d_offset")
         if isinstance(lo, list) and len(lo) >= 4 and lo[3] == 0:
             zero += 1
-    rec("S5 隐患：lo[3]==0 被当假值（当前 0 个触发）", zero == 0,
-        "实测 %d 个 lo[3]==0 ⇒ 当前不触发，属潜在坑非缺陷" % zero)
+    # S5 ★ 2026-11-16 已修：`and lo[3]` → `lo[3] is not None`
+    src = io.open(os.path.join(ROOT, "scripts", "build_l2d_shift.py"),
+                  encoding="utf-8", errors="replace").read()
+    fixed = "lo[3] is not None" in src and "and lo[3]:" not in src
+    rec("S5 隐患已修：lo[3]==0 不再被当假值", fixed,
+        "build_l2d_shift.py 用 `lo[3] is not None`；当前数据 %d 个 lo[3]==0" % zero)
+    # S6 区分力实证：只有 lo[3]==0 时新旧逻辑不同
+    def old_calc(v):
+        lo = v.get("live2d_offset")
+        return float(lo[3]) if isinstance(lo, list) and len(lo) >= 4 and lo[3] else 52.0
+    def new_calc(v):
+        lo = v.get("live2d_offset")
+        return float(lo[3]) if isinstance(lo, list) and len(lo) >= 4 and lo[3] is not None else 52.0
+    cases = [({"live2d_offset": [0,0,0,0]}, True),      # 唯一应不同
+             ({"live2d_offset": [0,0,0,65]}, False),
+             ({"live2d_offset": [0,0,0,None]}, False),
+             ({}, False),
+             ({"live2d_offset": [1,2,3]}, False)]
+    diffs = [old_calc(v) != new_calc(v) for v, _ in cases]
+    expect = [e for _, e in cases]
+    rec("S6 修复区分力：仅 lo[3]==0 时新旧不同", diffs == expect,
+        "实测不同项 %s / 期望 %s（lo[3]=0→52 vs 0；其余全一致）" % (diffs, expect))
     print(); print("=" * 78)
     n_ok = sum(1 for x in ROWS if x["ok"] is True)
     n_bad = sum(1 for x in ROWS if x["ok"] is False)

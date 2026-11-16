@@ -213,7 +213,12 @@ def main():
                 continue
             lo = v.get('live2d_offset')
             osc = DEFAULT_OFFSET_SCALE
-            if isinstance(lo, list) and len(lo) >= 4 and lo[3]:
+            # ★ 2026-11-16：**`lo[3] == 0` 是合法值，不能当假值**。
+            #   旧写法 `and lo[3]` 会让 `live2d_offset[4] == 0` 的行静默退回默认 52。
+            #   当前数据实测 0 个触发（53 个有配置的皮肤里无 lo[3]==0），
+            #   但这是潜在坑：未来数据若出现会让缩放悄悄错掉。
+            #   同一类坑在本项目已出现过（num=0 被 truthy 过滤，§G-27）。
+            if isinstance(lo, list) and len(lo) >= 4 and lo[3] is not None:
                 osc = float(lo[3])
             e = res['ships'].get(str(sid)) or {}
             entry = {
