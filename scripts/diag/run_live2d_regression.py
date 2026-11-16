@@ -63,6 +63,7 @@ BASE = os.environ.get('GALLERY_BASE', 'http://127.0.0.1:8778/gallery_v2')
 FAST_CORE = {
     'L1 LimitYPos',        # L1 geometry (cjk offset list)
     'L1 offsetScale',      # L1 live2d_offset[4] chain
+    'L2 逐步依赖',        # L2 11-step order: A writes, B overrides
     'L2 参数写入',          # L2 param write
     'L2 不重申',            # L2 repeat-flag semantics
     'L2 三字段',            # L2 three-field independence
@@ -94,6 +95,7 @@ LAYERS = [
     ('L5 map离线审计','audit_l5_map.py',        {},                       True),
     ('L2 写入名单','verify_l2_write_list.py',   {'SHIP':'shi_2'},          True),
     ('L2 step11顺序','verify_l2_step11.py',     {},                       True),
+    ('L2 逐步依赖','verify_l2_step_order.py', {'SHIP': 'baifeng_2'},      True),
     ('L2 三字段','verify_l2_three_fields.py',{'SHIP':'feiteliekaer_4'},  True),
     ('L2 收敛门0.05','verify_l2_converge05.py', {'SHIP': 'ankeleiqi_4'},      True),
     ('L2 物理',      'verify_l2_physics.py',     {},                       True),

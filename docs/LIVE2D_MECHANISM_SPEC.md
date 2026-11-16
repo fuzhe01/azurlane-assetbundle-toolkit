@@ -6168,6 +6168,41 @@ T3  6 个全部有核定理由
 T4  阴性：注入伪造候选 ⇒ T3 变红
 ```
 
+### 44.30 L2 11 步逐步依赖：构造「A 写后 B 覆盖」5/5
+
+**此前的缺口**：`verify_l2_step11.py` 只证明「单通道每帧活跃」，
+**没构造「A 写后 B 覆盖」**——即「两步之间真的有依赖」。
+
+**真源（`live2ddrag.lua:608-622`）**
+```lua
+updateParameterValue()   --  9  ← 写入参数值
+updateRelationValue()    -- 10  ← **覆盖前一步**
+```
+消费端 `live2d.lua:451-455`：每帧、仅 `enable` 为真 ⇒ `ChangeParameterData(com, value)`
+⇒ **即使第 9 步写了参数，第 10 步在同一帧把 enable 的 relation 项覆盖回去**
+
+**判据 5/5**（`baifeng_2`）
+```
+O1  relation 项可读                    2 项（touch_drag17 / touch_drag18）
+O2  手写 9.5 后立刻读 == 9.5         touch_drag17 = 9.5（写入确实发生）
+O3  等 0.5s 后被覆盖回 relation 值   = 0（relation 值 0）★
+O5  覆盖后值 == relation 项 value     0 == 0
+O4  阴性：非 touch 参数不被重置         shop_hx: 0 → 手写 0.77 → 0.77★
+```
+
+**O4 是本判据的区分力**：若页面每帧把**所有**参数重置，
+O3 同样会通过，但 O4 会失败。
+
+### 44.31 ★ O4 第一版选错了参数（自己发现并修正）
+```
+首选 touch_drag1 作为「非 relation」参数 ⇒ 它也被拉回 0 ⇒ O4 判红
+查数据发现：touch_drag1 有 `offset_x: -150` ⇒ 走 updateDrag
+  真源 :711 `_parameterUpdateFlag = true` （无条件）⇒ 本来就是每帧重申的
+⇒ 被拉回 0 是**正确行为**，是我选错了对照对象
+⇒ baifeng_2 里「无 at / 无 relation / 无 offset」的 touch_* 参数 = **0 个**
+⇒ 改用页面基础参数（非 touch_* 前缀）：shop_hx 实测保持手写值
+```
+
 ## 五、判据脚本索引
 
 > 本表由 `audit_doc_vs_actual.py` 校验：回归表里每个脚本都必须在此出现，
@@ -6186,6 +6221,7 @@ T4  阴性：注入伪造候选 ⇒ T3 变红
 | `audit_l2_flag_branches.py` | L2 | `_parameterUpdateFlag` 分支表 |
 | `verify_l2_write_list.py` | L2 | 本帧写入名单 |
 | `verify_l2_step11.py` | L2 | `stepParameter` 11 步等价性 |
+| `verify_l2_step_order.py` | L2 | 11 步逐步依赖（A 写后 B 覆盖）|
 | `verify_l2_three_fields.py` | L2 | 三字段独立性 |
 | `verify_l2_converge05.py` | L2 | 0.05 收敛门 |
 | `verify_l2_physics.py` | L2 | 物理层 |
