@@ -30,7 +30,10 @@ GAPS = os.path.join(ROOT, "docs", "GAPS.md")
 #   G-09 / G-19 = 等外部输入（用户放行、游戏截图）⇒ 不能自己解决
 #   G-28        = 已定位但尚未定到具体 drawable ⇒ 可以自己推进
 # 三者都是真实未完成，不应为了管理方便把 G-28 伪装成已关闭。
-EXPECTED_OPEN = {"G-09", "G-19", "G-28"}
+# 2026-11-17: G-28 FIXED (first-frame black guard, acceptance 7/7).
+# Open items now only those waiting on external input:
+#   G-09 (user go-ahead for the full sweep) / G-19 (3 game screenshots).
+EXPECTED_OPEN = {"G-09", "G-19"}
 # 2026-11-16: "开放/OPEN" 也是一种明确的未完成标记。之前不在列表里 ⇒
 # 新写的 G-28（标题写 OPEN）被当成「已关闭」漏判 ⇒ 审计给出假绿。
 # 这是审计本身的漏洞，不是标记写错。
