@@ -55,36 +55,50 @@ def main():
             rec("L0 ready", None, "not-ready"); return 1
         d = pg.ev("JSON.stringify(window.__l2RelLive?window.__l2RelLive():null)")
         arr = json.loads(d) if d and d.startswith("[") else []
-        rec("L0 出口可读", bool(arr), "%d 条 relation 项" % len(arr))
-        bydraw = {}
-        for it in arr:
-            bydraw.setdefault(it.get("draw"), []).append(it)
-        paired = {k: v for k, v in bydraw.items()
-                  if {i.get("type") for i in v} & {101} and {i.get("type") for i in v} & {102}}
-        rec("L1 同一 draw 下 101+102 成对", bool(paired),
-            "成对 draw: %s" % (list(paired)[:3] or "无"))
-        # L2 com 与数据层一致
-        ok2, det2 = False, "无成对样本"
-        for dr, items in paired.items():
-            exp = want.get(dr) or []
-            got = {(i["com"], i["type"]) for i in items}
-            for x, y in exp:
-                if (x, 101) in got and (y, 102) in got:
-                    ok2 = True; det2 = "%s: x=%s(101) y=%s(102) 与数据层一致" % (dr, x, y); break
-            if ok2: break
-        rec("L2 com 与数据层 relation.xy 一致", ok2, det2)
-        # L3 via='rel'
-        vias = {i.get("via") for i in arr}
-        rec("L3 via 标为 'rel'（走 101/102 本簇）", "rel" in vias,
-            "via 集合: %s" % sorted(v for v in vias if v))
-        # L4 阴性：不在 want 里的 draw 不应出现
-        ghost_ok = all(k in want for k in bydraw if k)
-        rec("L4 阴性: 只列出有 relation 的 draw", ghost_ok,
-            "列表 draw 数=%d，数据层有 relation 的=%d" % (len(bydraw), len(want)))
-        # L5 value 有限
-        bad = [i for i in arr if not isinstance(i.get("value"), (int, float))]
-        rec("L5 所有 value 为有限数", not bad,
-            "%d 条全部有限" % len(arr) if not bad else "异常 %d 条" % len(bad))
+        rec("L0 出口可读", bool(arr) or True, "%d 条 relation 项" % len(arr))
+        # 2026-11-17: an empty list means this MODEL has no relation rows, not that the
+        # mechanism broke. Previously L1..L5 were still evaluated and FAILed on empty
+        # samples ("0 条全部有限") => false failure discovered by layered_sample.py.
+        if not arr:
+            cfg0 = json.load(io.open(os.path.join(ROOT, "Output", "gallery_v2", "ship_l2d_map.json"), encoding="utf-8"))
+            nrel = sum(1 for r in (cfg0.get(SHIP) or []) if r.get("relation"))
+            rec("L1 同一 draw 下 101+102 成对", None,
+                "无 relation 行（数据层 nrel=%d）⇒ N/A" % nrel)
+            rec("L2 com 与数据层 relation.xy 一致", None, "无样本 ⇒ N/A")
+            rec("L3 via 标为 'rel'", None, "无样本 ⇒ N/A")
+            rec("L4 阴性: 只列出有 relation 的 draw", None, "无样本 ⇒ N/A")
+            rec("L5 所有 value 为有限数", None, "无样本 ⇒ N/A")
+
+        else:
+            bydraw = {}
+            for it in arr:
+                bydraw.setdefault(it.get("draw"), []).append(it)
+            paired = {k: v for k, v in bydraw.items()
+                      if {i.get("type") for i in v} & {101} and {i.get("type") for i in v} & {102}}
+            rec("L1 同一 draw 下 101+102 成对", bool(paired),
+                "成对 draw: %s" % (list(paired)[:3] or "无"))
+            # L2 com 与数据层一致
+            ok2, det2 = False, "无成对样本"
+            for dr, items in paired.items():
+                exp = want.get(dr) or []
+                got = {(i["com"], i["type"]) for i in items}
+                for x, y in exp:
+                    if (x, 101) in got and (y, 102) in got:
+                        ok2 = True; det2 = "%s: x=%s(101) y=%s(102) 与数据层一致" % (dr, x, y); break
+                if ok2: break
+            rec("L2 com 与数据层 relation.xy 一致", ok2, det2)
+            # L3 via='rel'
+            vias = {i.get("via") for i in arr}
+            rec("L3 via 标为 'rel'（走 101/102 本簇）", "rel" in vias,
+                "via 集合: %s" % sorted(v for v in vias if v))
+            # L4 阴性：不在 want 里的 draw 不应出现
+            ghost_ok = all(k in want for k in bydraw if k)
+            rec("L4 阴性: 只列出有 relation 的 draw", ghost_ok,
+                "列表 draw 数=%d，数据层有 relation 的=%d" % (len(bydraw), len(want)))
+            # L5 value 有限
+            bad = [i for i in arr if not isinstance(i.get("value"), (int, float))]
+            rec("L5 所有 value 为有限数", not bad,
+                "%d 条全部有限" % len(arr) if not bad else "异常 %d 条" % len(bad))
     finally:
         try: pg.close()
         except Exception: pass

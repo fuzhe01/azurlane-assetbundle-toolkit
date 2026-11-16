@@ -1147,4 +1147,32 @@ suweiaitongmeng_3  全程 0.000              ⇒ 无黑区（之前 fill=1.00 �
   ③ None 参数若有 react_pos 字段则应该被写（react 管线），不算违规
   ④ 修后 3/3：ParamBodyAngleZ 有 react_pos_x → 合法写入；其余 None 参数不在 census
 ```
+#### 2026-11-17 第 107 轮：分层抽样器发现 L5 判据的空样本假 FAIL
+
+**发现**
+```
+layered_sample.py 对 20 模型 × (L2 params, L5 rel_live) 跑分层抽样，
+多个模型报 L5 FAIL，详情都是「0 条全部有限」
+```
+
+**根因**
+```
+verify_l5_rel_live.py：arr 为空（该模型本来没有 relation 行）时，
+L1~L5 仍被评估 ⇒ 全部 FAIL（实为「无样本」，不是「机制坏了」）
+⇒ 假 FAIL，已修：arr 为空时 L1~L5 标 N/A + 报「无 relation 行（数据层 nrel=%d）」
+```
+
+**同时核实判据有区分力（阴阳两侧都跑了）**
+```
+阳性 anninvwang_2（真有 xy 配对）：6/6 全过
+  L1 成对 draw=['TouchDrag4']；L2 x=touchdrag4(101) y=touchdrag5(102) 与数据层一致
+阴性 leigensibao_2（无 relation）：pass 1 / fail 0 / **N/A 5**（正确标 N/A）
+```
+
+**数据层事实（顺带持正一个错误历史）**
+```
+relation 是**字典**（{"xy":{...}} / {"map":{...}} / {"delayed":{...}}），不是列表
+  xy 36 行 / map 24 行 / delayed 9 行，**无任何一行同时含两种**
+  xy 的形式：{"x":"touchdrag4","y":"touchdrag5"}（跨两个 com 名，同一 draw 下成对）
+```
 
