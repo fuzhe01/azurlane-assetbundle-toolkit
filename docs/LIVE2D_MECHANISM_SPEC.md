@@ -6062,6 +6062,51 @@ R2「xy 行数 == 101 数 == 102 数」只能证明**成对**，
 ⇒ 本审计把它纳入统计，避免以后误判为「漏做」。
 ```
 
+### 44.25 L1 `live2d_offset[4]`（offsetScale）核实 5/5
+
+**真源（`live2dpainting.lua:119` 与 `live2d.lua:106`，两处逐字相同）**
+```lua
+slot0.scale = (not slot1.offset or #slot2 < 4 or Vector3(slot2[4], slot2[4], slot2[4]))
+          and (not slot3 or #slot3 < 4 or Vector3(slot3[4], slot3[4], slot3[4]))
+          and Vector3(52, 52, 52)
+```
+
+### 44.26 ★ 反编译 `and` 链的陷阱：按字面读会得出「scale 恒为 52」
+
+```
+若按字面理解 Lua 的 and 链：
+  a and b and c ⇒ a、b 为真时返回 c
+  ⇒ 无论 a、b 是 true 还是 Vector3（Lua 里对象都 truthy）⇒ 结果恒为 Vector3(52,52,52)
+  ⇒ 结论会是「所有模型的 offsetScale 都是 52」
+
+★ 但这与数据侧实测矛盾：
+  by_model 的 offsetScale 分布（2715 条）：
+    52.0  : 2662 条（98.0%）
+    非 52 :   53 条  ← 60.0×4 / 82.0×2 / 26.8×2 / 27.0×2 / 73.0×2 / 42.8×1 …
+  ⇒ 若真源恒为 52，不可能出现 53 个不同值
+  ⇒ **反编译的 and 链是失真产物**，真实语义是「按优先级取值：slot2[4] → slot3[4] → 52」
+  ⇒ 页面 `offsetScaleOf`（有配置就用、无则 52）**是正确的**
+```
+
+**判据 5/5**
+```
+S1  兜底 52 与真源字面一致            页面 52.0 / 真源 Vector3(52,52,52)
+S2  lo[3]（0-based）= live2d_offset[4]  build_l2d_shift.py 索引换算正确
+S3  数据侧存在非 52 值                  53 个非 52 ⇒ 取值链真的生效
+S4  阴性：若全 52 ⇒ S3 失败             判据有区分力
+S5  隐患：lo[3]==0 被当假值             实测 0 个触发 ⇒ 潜在坑非缺陷
+```
+
+### 44.27 记录一个未触发的潜在坑
+
+```
+build_l2d_shift.py:216  `if isinstance(lo, list) and len(lo) >= 4 and lo[3]:`
+                                                        ^^^^^^^ lo[3]==0 会被当假值
+当前数据：53 个有配置的皮肤里 lo[3]==0 的有 **0 个** ⇒ 不触发
+⇒ 属**潜在坑**（未来数据若出现 lo[3]==0 会静默退回 52），不是当前缺陷。
+   若将来要防，把条件改成 `lo[3] is not None` 即可。
+```
+
 ## 五、待读清单
 
 ```
