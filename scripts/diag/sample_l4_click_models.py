@@ -73,8 +73,13 @@ def do(pg, x, y, dx, dy, hold=0.05, circle=False):
             "clickCount": 1, "buttons": 1})
     time.sleep(hold)
     if circle:
-        for k in range(1, 9):
-            a = k * math.pi / 4
+        # 2026-11-16: 8 dispatches measured held=1180ms under browser reuse
+        # (reuse makes CDP round-trips faster, events land denser, browser
+        #  counts them as one continuous drag). 4 points on a smaller circle
+        # keeps total time well under the 500ms click threshold while still
+        # accumulating a large moved path (radius still 12).
+        for k in range(1, 5):
+            a = k * math.pi / 2
             pg.cmd("Input.dispatchMouseEvent",
                    {"type": "mouseMoved",
                     "x": int(x + 12 * math.cos(a)), "y": int(y + 12 * math.sin(a)),

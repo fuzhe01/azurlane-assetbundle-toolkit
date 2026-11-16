@@ -54,6 +54,31 @@ sys.stdout.reconfigure(encoding='utf-8')
 BASE = os.environ.get('GALLERY_BASE', 'http://127.0.0.1:8778/gallery_v2')
 
 # (层名, 脚本, 附加环境变量, 是否属于 --quick 跳过)
+# ===== fast tier (2026-11-16) =====
+# --fast runs ONLY this subset: one representative per mechanism layer (L1~L5)
+# plus every zero-cost static audit (they take <2s each and catch doc/code drift).
+# Rationale: full suite = 49 layers / ~26 min; most of it is browser startup.
+# --fast targets ~8 min while still touching all six layers.
+# Full run stays the release gate.
+FAST_CORE = {
+    'L1 LimitYPos',        # L1 geometry (cjk offset list)
+    'L1 offsetScale',      # L1 live2d_offset[4] chain
+    'L2 参数写入',          # L2 param write
+    'L2 不重申',            # L2 repeat-flag semantics
+    'L2 三字段',            # L2 three-field independence
+    'L3 吸附纯函数',        # L3 snap (pure fn, no geometry)
+    'L4 点击判定',          # L4 click 30px/0.5s
+    'L4 type1双门',         # L4 type=1 double gate
+    'L4 type10进度',        # L4 type=10 progress
+    'L5 listener三型',      # L5 listener 3 channels
+    'L5 map推进',           # L5 relation.map stepping
+    '附加 消融对照',         # ablation: prove criteria are not always-green
+    '附加 判据审计',         # judge claims (ghost declarations)
+    '附加 数字核验',         # spec numbers
+    '附加 文档一致',         # doc vs actual
+    '附加 truthy扫描',       # pipeline truthy traps
+}
+
 LAYERS = [
     ('L1 构图',      'verify_l1_conformance.py', {},                       False),
     ('L1 LimitYPos','verify_l1_limitypos.py', {},                       True),
@@ -216,6 +241,7 @@ def parse_counts(out):
 def main():
     args = sys.argv[1:]
     quick = '--quick' in args
+    fast = '--fast' in args
     only = None
     l1_limit = 0
     for i, a in enumerate(args):
@@ -241,6 +267,8 @@ def main():
     for name, script, extra, quick_ok in LAYERS:
         tag = name.split()[0]
         if only and tag not in only and name.split()[0] not in only:
+            continue
+        if fast and name not in FAST_CORE:
             continue
         if quick and not quick_ok:
             print('— 跳过 %-12s（quick 模式）' % name)

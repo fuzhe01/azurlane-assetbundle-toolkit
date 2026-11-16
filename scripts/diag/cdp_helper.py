@@ -53,6 +53,83 @@ def kill_stale(port=None):
         return 0
 
 
+# ===== browser reuse pool (2026-11-16, regression speedup) =====
+# Verified: Page.navigate to a different ?ship= URL works on the SAME browser
+#   first load 7.4s -> navigate 4.6s (saves ~2.8s per layer).
+# Earlier attempt failed because it relayed through about:blank and polled
+#   document.readyState with pg.ev during navigation; that blocking CDP read
+#   hangs (CALL_TIMEOUT is large and `except` cannot rescue a blocking recv).
+#   => Here we navigate DIRECTLY and never poll; caller's own wait_ready does.
+# Enable with AL_REUSE_BROWSER=1. Default 0 keeps legacy behavior (negative control).
+_POOL = []
+
+
+def _pool_enabled():
+    # 2026-11-16: default ON (measured full-suite 25.6min -> 19.2min, fast 7.0->4.1min)
+    # Set AL_REUSE_BROWSER=0 to fall back to legacy one-browser-per-layer behavior.
+    return os.environ.get('AL_REUSE_BROWSER', '1') not in ('0', 'false', 'False', '')
+
+
+def _nav(pg, url):
+    try:
+        pg.cmd('Page.navigate', {'url': url})
+    except Exception:
+        return False
+    time.sleep(0.8)
+    return True
+
+
+def release_page(pg):
+    if pg is None:
+        return
+    if not _pool_enabled():
+        try:
+            pg.close()
+        except Exception:
+            pass
+        return
+    if pg not in _POOL:
+        _POOL.append(pg)
+        return
+    try:
+        pg.close()
+    except Exception:
+        pass
+
+
+def _atexit_close_all():
+    while _POOL:
+        pg = _POOL.pop()
+        try:
+            pg._orig_close() if hasattr(pg, '_orig_close') else pg.close()
+        except Exception:
+            pass
+
+
+import atexit as _atexit
+_atexit.register(_atexit_close_all)
+
+
+def _reuse_page(url):
+    while _POOL:
+        pg = _POOL.pop()
+        try:
+            pg.ev('1')
+        except Exception:
+            try:
+                pg._orig_close() if hasattr(pg, '_orig_close') else pg.close()
+            except Exception:
+                pass
+            continue
+        if _nav(pg, url):
+            return pg
+        try:
+            pg._orig_close() if hasattr(pg, '_orig_close') else pg.close()
+        except Exception:
+            pass
+    return None
+
+
 def open_page(url, win=(1400, 1000), tries=3, tag='cdp', gpu=None):
     """打开一个可用的 CDP 页面；失败自动换端口重试。
 
@@ -72,12 +149,19 @@ def open_page(url, win=(1400, 1000), tries=3, tag='cdp', gpu=None):
     last_err = None
     if gpu is None:
         gpu = os.environ.get('AL_GPU', '1') not in ('0', 'false', 'False')
+    if _pool_enabled():
+        _rp = _reuse_page(url)
+        if _rp is not None:
+            return _rp
     for i in range(tries):
         port = random.randint(9510, 9899)
         kill_stale(port)
         profile = os.path.join(ROOT, '.diag', 'chrome_%s_%d' % (tag, port))
         try:
             pg = Page(port, profile, url, win, gpu=gpu)
+            if _pool_enabled():
+                pg._orig_close = pg.close
+                pg.close = (lambda p=pg: release_page(p))
             return pg
         except Exception as e:  # noqa: BLE001
             last_err = e

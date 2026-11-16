@@ -4797,3 +4797,53 @@ P3  行号级        file.lua:NNN 不得超出该文件行数
 ```
 
 
+
+### WF-68: 浏览器复用与快慢分档的回归提速（Live2D 回归套）
+
+**日期**: 2026-11-16
+**适用**: 多个独立无头浏览器判据脚本串行跑的回归套。
+
+**实测效果（51 层）**
+| 配置 | 耗时 | 相对 |
+|---|---|---|
+| 全量 · 每层新浏览器 | 25.6 min | 基准 |
+| 全量 · 复用 | **16.1 min** | −37% |
+| 快档 · 每层新浏览器 | 7.0 min | 快档基准 |
+| 快档 · 复用 | **4.1 min** | −41% |
+
+**一、浏览器复用（`AL_REUSE_BROWSER` 默认开）**
+```
+cdp_helper.py:
+  open_page(url) -> 从池取 Page，Page.navigate 到新 url
+  pg.close()     -> 不真关，归还池（判据脚本零改动）
+  atexit         -> 进程退出时真关
+```
+**踩坑（第一版直接把整跑卡死）**
+```
+✗ 中转 about:blank + 轮询 document.readyState
+  ⇒ 导航期间 pg.ev **阻塞在 CDP recv**
+  ⇒ CALL_TIMEOUT 很大，`except` 救不了阻塞的 socket 读
+  ⇒ 实测 10+ 分钟不返回
+✓ 直接 Page.navigate 到目标 url，**不轮询**，就绪交给判据原有 wait_ready
+```
+实测：首次 7.5s → 同浏览器再导航 3.0s / 3.7s。
+
+**二、快慢分档（`--fast`）**
+```
+FAST_CORE = 六层各一代表 + 全部零成本静态审计
+日常改动 -> --fast；发布前 -> --quick（全量）
+```
+
+**三、复用带来的真副作用（必须知道）**
+```
+复用下 CDP 往返更快 ⇒ 鼠标事件落得更密
+⇒ L4 type2抽样 C6绕圈（8 dispatch）累计 held=1180ms（阈值 500ms）
+⇒ 被「用例自证」判据拦下，没变成假绿
+⇒ 修法：8 点→ 4 点（半径不变），两种模式均 5/5
+```
+
+**四、强制阴性对照**
+改完必须跑一次 `AL_REUSE_BROWSER=0`，证明提速未改变判据行为。
+
+**涉及文件**: `scripts/diag/cdp_helper.py`、`scripts/diag/run_live2d_regression.py`、`scripts/diag/sample_l4_click_models.py`
+
