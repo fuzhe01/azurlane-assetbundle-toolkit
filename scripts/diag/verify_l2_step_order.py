@@ -71,23 +71,28 @@ def main():
         def rd(p):
             return pg.ev("""(()=>{const c=window.__l2CoreRef();const i=c.getParameterIndex(%s);
               return i<0?null:+c.getParameterValueByIndex(i).toFixed(4)})()""" % json.dumps(p))
-        # O2 (2026-11-17 rewrite): prove step 10 (relation) is actually WRITING every
-        # frame. The old version hand-wrote 9.5 and expected to read it back, which is
-        # unprovable by construction: step 10 overwrites within the same frame and Cubism
-        # restores the snapshot at frame end (loadParameters). Instead use the page write
-        # census: a monotonically increasing counter for this parameter is direct,
-        # falsifiable evidence that the relation channel writes it every frame.
-        c0 = pg.ev("""(()=>{try{const c=window.__l2WriteCensus;
-          return c?String(c.byParam[%s]||0):"-1";}catch(e){return "-1"}})()""" % json.dumps(pid))
-        time.sleep(1.0)
-        c1 = pg.ev("""(()=>{try{const c=window.__l2WriteCensus;
-          return c?String(c.byParam[%s]||0):"-1";}catch(e){return "-1"}})()""" % json.dumps(pid))
-        try:
-            n0 = int(c0); n1 = int(c1)
-        except Exception:
-            n0 = n1 = -1
-        rec("O2 relation writes every frame (census grows)", n0 >= 0 and n1 > n0,
-            "%s census %s -> %s (census needs ?census=1)" % (pid, c0, c1))
+        # O2 (2026-11-17, third revision): prove the relation channel is ACTIVE.
+        #  - v1 read a hand-written value back: unprovable (same-frame overwrite +
+        #    Cubism loadParameters restore).
+        #  - v2 watched __l2WriteCensus grow: only counts writes that reach
+        #    core.setParameterValueById, but the page skips redundant writes when the
+        #    value already equals the target (baifeng_2/touch_drag17 stays 0 -> 0).
+        #  - v3 (this one): hold the parameter AWAY from its relation value and require
+        #    the page to pull it back within a few frames. That is exactly what step 10
+        #    does, and it is observable without any instrumentation.
+        alt = float(relv) + 5.0
+        pg.ev("""(()=>{const c=window.__l2CoreRef();const i=c.getParameterIndex(%s);
+          c.setParameterValueByIndex(i, %s); return 1})()""" % (json.dumps(pid), json.dumps(alt)))
+        pulled_back = False
+        for _ in range(15):
+            time.sleep(0.1)
+            _v = rd(pid)
+            if _v is not None and abs(_v - float(relv)) < 1e-3:
+                pulled_back = True
+                break
+        rec("O2 relation channel active (value pulled back to relation value)", pulled_back,
+            "%s pushed to %s, pulled back to relation value %s: %s"
+            % (pid, alt, relv, "yes" if pulled_back else "no"))
         # O3 \u7b49\u4e00\u6bb5\u540e\u88ab\u8986\u76d6
         time.sleep(0.5)
         after = rd(pid)

@@ -1278,4 +1278,18 @@ D7「回归表自洽」之前用单行正则统计 quick/slow 层，
 」切分 LAYERS 块后逐块分类（允许跨行）
 现在 chunks=62 quick=60 slow=2 自洽；audit_spec_numbers 8/8 全过
 ```
+#### 2026-11-17 第 110 轮（二）：O2 判据第三版（拉回验证）—— census 方案有盲区
+
+```
+v2（census 增长）在 baifeng_2 / touch_drag17 上失败：census 0 → 0
+原因：census 挂在 core.setParameterValueById，
+      页面对「值已等于目标」的写入会跳过（冗余优化）
+      ⇒ 该参数恒为 0 时永远不写 core ⇒ census 恒 0 ⇒ 假红
+
+v3（拉回验证，本轮）：
+  将参数推离 relation 值 +5.0 → 轮询 1.5s 内是否被拉回 relation 值
+  ⇒ 直接观测第 10 步的行为，不需任何仪器
+验证：baifeng_2 4/0/1 N/A、jianwu_2 4/0/1 N/A、anninvwang_2 4/0/1 N/A
+      阴性 leigensibao_2（无 relation）⇒ O1 N/A，exit 0
+```
 
