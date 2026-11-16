@@ -63,7 +63,7 @@ CAT = {
     12:("A","__l2ExtendN 出口；verify_l4_extend.py 4/0"),
     13:("A","t===13 显式分支；verify_l4_type13_5.py 4/4"),
     14:("B","flag 分支表 + type===14 收尾逻辑；audit_l2_flag_branches.py"),
-    15:("B","flag 分支表；audit_l2_flag_branches.py 5/5"),
+    15:("D","2026-11-17 更正：9 行全 action=None（井字棋格位 a1/c3）=> 兜底无 action 可播，需游戏上下文（同 16）"),
     16:("D","C 类：需游戏井字棋上下文（G-20 已记）"),
 }
 def main():
