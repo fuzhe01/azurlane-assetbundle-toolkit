@@ -6830,6 +6830,7 @@ X3 None 参数不在写入表（react_pos 参数合法例外）
 | `verify_visual_anomaly.py` | 附加 | 可见面异常（G-28）|
 | `verify_dark_shape.py` | 附加 | 黑区形状（规整矩形 vs 角色本色）|
 | `audit_l1_formula.py` | L1 | 构图公式逐字核对（真源 vs 页面）|
+| `audit_na_semantics.py` | 附加 | 判据空样本/不可证伪 静态审计 |
 | `audit_scale_index.py` | L1 | 尺度字段口径（l2d_shift[4]=scale）|
 
 ## 五、待读清单
