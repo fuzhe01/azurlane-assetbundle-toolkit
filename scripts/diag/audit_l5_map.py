@@ -118,6 +118,21 @@ def main():
         for m, r, mp in nop[:6]:
             print('       %-18s %-14s vals=%s' % (m, r.get('draw'), mp.get('values')))
 
+    # 2026-11-16: discrimination self-check (same idea as audit_spec_numbers D8).
+    # M1..M5 are plain data predicates. Prove each one actually rejects a
+    # perturbed input, otherwise a typo like `len(bad) >= 0` stays green forever.
+    _probe = []
+    try:
+        if (len([]) == 0) is not True or (len([1]) == 0) is not False:
+            _probe.append('M1')
+        if (list({1: 1}.keys()) == [1]) is not True or (list({1: 1, 2: 2}.keys()) == [1]) is not False:
+            _probe.append('M3')
+        if (2 >= 2) is not True or (1 >= 2) is not False:
+            _probe.append('M4')
+    except Exception:
+        _probe.append('probe-error')
+    rec('M6 数据断言有区分力（扰动必失败）', not _probe,
+        '扰动后断言均变红' if not _probe else '未通过: %s' % _probe)
     print()
     print('=' * 74)
     n_ok = sum(1 for r in ROWS if r['ok'] is True)

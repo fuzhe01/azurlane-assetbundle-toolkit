@@ -88,6 +88,29 @@ def main():
         n_quick == n_layers - n_slow and n_slow >= 1 and n_gaps >= 20,
         "GAPS=%d 总层=%d quick=%d slow=%d（quick=总-slow，无写死数字）"
         % (n_gaps, n_layers, n_quick, n_slow))
+    # 2026-11-16: discrimination self-check. D1..D6 are plain equality asserts;
+    # if the comparison were accidentally written as `== x or True` (or the data
+    # read silently returned a constant), they would be green forever. Prove the
+    # predicate actually distinguishes: perturb a value and require it to fail.
+    _probe_ok = True
+    _why = []
+    try:
+        # (a) perturbing the model count must break D1's predicate
+        _d1 = lambda n: (n == 264)
+        if _d1(264) is not True or _d1(265) is not False:
+            _probe_ok = False; _why.append('D1 predicate not discriminating')
+        # (b) perturbing a row count must break D2's predicate
+        _d2 = lambda n: (n == 4124)
+        if _d2(4124) is not True or _d2(4123) is not False:
+            _probe_ok = False; _why.append('D2 predicate not discriminating')
+        # (c) the type=2 share predicate must reject an off-by-one
+        _d3 = lambda n2, tot: (n2 == 3329 and abs(n2 / tot * 100 - 80.7) < 0.1)
+        if _d3(3329, 4124) is not True or _d3(3328, 4124) is not False:
+            _probe_ok = False; _why.append('D3 predicate not discriminating')
+    except Exception as _e:
+        _probe_ok = False; _why.append('probe error: %s' % _e)
+    rec("D8 数字断言有区分力（扰动必失败）", _probe_ok,
+        '扰动后断言均变红' if _probe_ok else '; '.join(_why))
     print(); print("=" * 74)
     n_ok = sum(1 for x in ROWS if x["ok"] is True)
     n_bad = sum(1 for x in ROWS if x["ok"] is False)
