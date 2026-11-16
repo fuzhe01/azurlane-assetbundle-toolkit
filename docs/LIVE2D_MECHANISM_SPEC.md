@@ -6329,6 +6329,45 @@ audit_timing_health.py 的 REVIEWED 以 (file, line) 为键 ⇒ 改文件后行�
 修法：改动同一提交内同步行号，并在源码里写明这个维护义务。
 ```
 
+### 44.36 L4 点击判定：补上「各轴独立 <30」的决定性证据 8/8
+
+**真源（`live2ddrag.lua:1413`，逐字）**
+```lua
+slot1 = math.abs(mouseInputUp.x - mouseInputDown.x) < 30
+    and math.abs(mouseInputUp.y - mouseInputDown.y) < 30
+slot2 = mouseInputUpTime - mouseInputDownTime < 0.5
+```
+⇒ **X 与 Y 各自 < 30，不是欧氏距离**
+
+**页面（`index.html:15242-15243`，逐字）**
+```js
+const _cdx=Math.abs(e.clientX-clickDownX), _cdy=Math.abs(e.clientY-clickDownY);
+const isClick = _cdx < 30 && _cdy < 30 && heldMs < 500;
+```
+
+### 新增 C7/C8：之前的用例不足以区分实现方式
+```
+旧用例 (20,20) 的欧氏距离是 28.3 —— **欧氏实现也会通过** ⇒ 没有区分力
+新增 (29,29)：欧氏距离 **41.0**，远超 30，但各轴 <30
+  ⇒ 若用欧氏距离会得 False，实际得 **True** ⇒ 决定性证据 ★
+新增 (35,35)：两轴都超 ⇒ False（补充反向）
+```
+
+**判据 8/8**
+| # | 用例 | 实测 | 期望 |
+|---|---|---|---|
+| C1 | 位移 0 | dx=0 dy=0 isClick=True | True |
+| C2 | dx=29 | True | True |
+| C3 | dx=31 | False | False |
+| C4 | dx=20 dy=20 | True | True |
+| **C7** | **dx=29 dy=29（欧氏 41）** | **True** | **True** ★ |
+| **C8** | **dx=35 dy=35** | **False** | **False** |
+| C5 | 按住 0.6s | False | False |
+| C6 | 绕圈（moved=100）| True | True ★ |
+
+**C6 也是证据**：`moved=100`（累计路径）但 `isClick=True`
+⇒ 证明不用累计路径，只用单次位移。
+
 ## 五、判据脚本索引
 
 > 本表由 `audit_doc_vs_actual.py` 校验：回归表里每个脚本都必须在此出现，

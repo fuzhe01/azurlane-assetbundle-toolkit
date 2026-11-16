@@ -117,6 +117,13 @@ def main():
             ('C2 位移29(<30)',  29,  0,  0.05, False, True),
             ('C3 位移31(>=30)', 31,  0,  0.05, False, False),
             ('C4 dx20+dy20',    20,  20, 0.05, False, True),
+            # 2026-11-16: (29,29) is the strongest discriminator for 'per-axis < 30'.
+            # Euclidean distance is 41.0 -- far beyond 30 -- yet ground truth :1413
+            # tests each axis independently, so this MUST count as a click.
+            # (20,20) only gives 28.3, which a euclidean implementation would also pass.
+            ('C7 dx29+dy29(欧氏41)', 29, 29, 0.05, False, True),
+            # and the complement: both axes just over the line => NOT a click
+            ('C8 dx35+dy35(两轴都超)', 35, 35, 0.05, False, False),
             ('C5 按住0.6s',     0,   0,  0.60, False, False),
             # C6 的 hold 必须是 0：绕圈本身就是耗时项，再叠加 hold 会顶破 0.5s
             ('C6 绕圈(单次位移小)', 0, 0, 0.0, True, True),
