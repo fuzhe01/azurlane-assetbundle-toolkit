@@ -239,7 +239,7 @@
 | L6 遮罩/分屏 | **`blocked`** — 需游戏基准截图（`GAPS.md` G-19 含 3 张取证清单）|
 | 统一回归 | `scripts/diag/run_live2d_regression.py` — **回归提速：全量 16.1 min（原 25.6）/ --fast 4.1 min（原 7.0）**
 
-quick **56/56 全绿**（回归表登记 58 层，其中 `L1 构图` 为 full-only，quick 跳过）；56 层 `ok_n` 全有值、`bad=0`。full 模式含 L1 全量 264 模型约 50 分钟 |
+quick **56/56 全绿**（回归表登记 59 层，其中 `L1 构图` 为 full-only，quick 跳过）；56 层 `ok_n` 全有值、`bad=0`。full 模式含 L1 全量 264 模型约 50 分钟 |
 | GAPS 状态 | 27 条：25 条已闭环，仅 **G-19（等 3 张游戏截图）/ G-09（等全库放行）** 两条仍开放；另有 G-27 为样本量观察项（非缺陷）|
 | 本轮新增实现 | ①`IsLimitYPos` 补两个消费点（拖拽锁 y / 判据 7/7）②`change_in > login` 开场优先级（3/0）③拖动状态持久化（补 type=6 档位与 relation 的统一落盘点）|
 | 三次「误以为缺口」 | `_saveDragTargets` / `physics_overrides` / `gyro` —— 页面均已用另一种命名实现过；**下次先搜页面关键词再读真源** |
