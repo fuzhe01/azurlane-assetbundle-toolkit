@@ -6130,6 +6130,44 @@ build_l2d_shift.py:216  `if isinstance(lo, list) and len(lo) >= 4 and lo[3]:`
 **同类坑第三次出现**：num=0 被 truthy 过滤 / start_value=0 被当无设置 / live2d_offset[4]=0 被当假值
 => 数据管线里「0 是合法值」要逐字段判断，不能用统一 truthy 规则。
 
+### 44.29 数据管线 truthy 陷阱全库扫描 4/4
+
+**起因**：同类坑已三次（num=0 / start_value=0 / live2d_offset[4]=0），做一次系统性扫描。
+
+**扫描器第一版有漏检（重要）**
+```
+旧正则只认 `if <var>:` 一种形态 ⇒ 抽出 0 个候选
+但 3 种真实形态抓不到（含 2 个历史真坑）：
+  ✗ if X.get('num') not in (None,'',0):   ← 坑#1 的形态
+  ✗ if ... and lo[3]:                     ← 坑#3 的形态
+  ✗ if v['num']:                          ← 下标访问
+⇒ 0 候选不代表没问题，是扫描器太窄。扩宽后抽出 6 个。
+```
+
+**6 个候选逐个定性（全部误报）**
+| 文件 | 字段 | 实际形态 | 结论 |
+|---|---|---|---|
+| build_curve_nature.py:103 | hi | `if hi - lo < EPS:` | 数值比较式，误报 |
+| build_motion_chain_map.py:320 | target | `if target != model:` | 相等比较，误报 |
+| build_param_drawables.py:157 | time | `if time.time() - t0 > timeout:` | 耗时比较，误报 |
+| build_ship_l2d_tips.py:155 | idle | `if names and idle:` | **idle 是列表**，判非空，正确 |
+| extract_anim_state.py:165 | idle | `if idle is not None:` | 已是正确写法 |
+| extract_motions.py:544 | duration | `if duration <= 0:` | 数值比较，误报 |
+
+**结论**
+```
+25 个 build/extract/import 脚本里，**没有**新的「数值 0 被 truthy 误判」地方。
+已知 3 处坑都已修/已记录（num / start_value / live2d_offset[4]）。
+```
+
+**判据 4/4**
+```
+T1  枚举 25 个脚本
+T2  抽出 6 个候选（非空跑）
+T3  6 个全部有核定理由
+T4  阴性：注入伪造候选 ⇒ T3 变红
+```
+
 ## 五、待读清单
 
 ```
