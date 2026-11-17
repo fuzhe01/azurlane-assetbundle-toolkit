@@ -1,4 +1,10 @@
 
+**G-33 已修复（2026-11-17）**：`revert_action_index` 实现（动作索引变化 ⇒ 参数回到 start_value）。
+
+- 两层缺失：① `__l2Rows()` 从未透出该字段（注释声称补了、实际没补）② 无 revert 逻辑
+- 四项判据含阴阳双测；消融开关 `window.__l2NoRevertIdx=1`
+- 样本 `kewei_4`/`TouchDrag13`（全库唯一同时有该字段与 action_list 的行）
+
 **G-31 已根治（2026-11-17）**：`ignore_action=1` 的行改为每帧重申（全库 13 行 / 10 模型）。
 
 - 用户实机确认：`mojiaduoer_4` 黑幕消失；`feiteliekaer_4` 的 `touch_idle1` 首次点击恢复正常。
