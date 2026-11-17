@@ -1380,3 +1380,18 @@ L6 遮罩分屏 —— blocked（目标允许：无游戏基准时明确标 bloc
 | 验证 | 修正后重测：wuqi_3 fill=0.654 / wuqi_3_hx 0.775 / baifeng_3 0.480 / bunao_3 0.284 / mojiaduoer_4 0.000 ⇒ 全部正常 |
 | 教训 | 深色场景与纯黑矩形必须用形状（填充率）区分，不能用面积占比 |
 
+
+### G-33 `revert_action_index` 字段未实现（OPEN，影响轻微）
+
+| 项 | 内容 |
+|---|---|
+| 现象 | 数据层 46 行标 `revert_action_index=1`，**页面逻辑引用 0 次** |
+| 发现方式 | G-31 同类审计：把 49 个字段逐个对照「数据行数 vs 页面逻辑引用数」 |
+| 真源语义 | `live2ddrag.lua:80` `revertActionIndex = revert_action_index==1`<br>`:1373-1381`：记录 `lastActionIndex`；当 `lastActionIndex ~= actionListIndex` 时 `setTargetValue(startValue)` |
+| 含义 | 「切换到不同动作时，该参数自动回到 start_value」 |
+| 影响面 | 46 行，但**全部 `start_value=0`**（mode: 35 为 1 / 11 为 2）<br>⇒ 回退目标就是默认值 0，只有「拖动后切动作」时才会见到差异 |
+| 严重度 | **轻微**（不会全屏黑，不会崩，只是拖过的参数不回位） |
+| 为何不立即修 | 页面已有 `lastGroup`（动作组名），但真源用的是 `actionListIndex`（动作列表索引）<br>两者的映射关系尚未核实（`action_list` 非空的只有 1 行）<br>⇒ 直接接 `lastGroup` 会引入未验证的行为变化 |
+| 在等什么 | **不等外部输入**；需先确认 `lastGroup` → `actionListIndex` 的映射，再决定接法 |
+| 备注 | 同次审计确认：全库 49 个字段中，**只有这 1 个**存在「有数据、无逻辑消费」<br>`reset_index_action` 数据 0 行（仓库里没有这个字段），但页面有 7 处引用 —— 无害 |
+
