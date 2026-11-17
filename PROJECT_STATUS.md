@@ -259,7 +259,7 @@ quick **61/61 全绿**；full 模式含 L1 全量约 50 分钟 |
 | 接入回归 | BASELINE=17 / 15；阳性出 0、基线压低出 14 ✅ |
 
 详见 `docs/DIAG_l2d_interaction_scan_20261118.md`。待拍板：`jianye_4` 的 `ParanShoulder*Stretch` 是源表笔误（moc3 里为 `ParamShoulder*Stretch`）——修则偏离游戏，不修则忠于游戏。
-未定案：`feiteliekaer_4` 灰块（`DIAG_feiteliekaer_4_ghost_20261118.md`，已否证 7 条假设）、`ougen_8` 分屏线（`DIAG_ougen_8_split_20261118.md`，真因是配置被有意注释；重合检测因坐标反解失效无法执行）。
+**已定案（2026-11-18 二轮）**：`feiteliekaer_4` 灰块 = `Param68`(0..30) 线性映射到 drawable `856`/`857` 的 opacity（`=Param68/30`），实测运行时 73% 时间停在 20~30 ⇒ 持续半透明灰斑；`Param68` 在 `ship_l2d` 表 **0 行**（纯 motion 自管参数，不适用 G-31）⇒ **原始设计**，需游戏截图才能判定"游戏是否也这样"。`ougen_8` 分屏线 = **维持不恢复**（4 条理由见 `DIAG_ougen_8_split_20261118.md` §七，标 `BLOCKED` 等动态实测）。
 
 ---
 
