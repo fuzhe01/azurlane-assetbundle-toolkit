@@ -1,6 +1,6 @@
 # 碧蓝航线 AssetBundles 解包项目 — 进度总结
 
-**生成时间**: 2026-11-17（本会话：G-31 黑幕根治 + G-33 revert_action_index 实现，均含阴阳双测；PROJECT_STATUS 归档至 396 行）
+**生成时间**: 2026-11-18（本会话：互动/渲染异常离线扫描器两件接入回归；feiteliekaer_4 灰块与 ougen_8 分屏线取证未定案，见 docs/DIAG_*_20261118.md）
 
 > **🎯 权威方案：`docs/PLAN_gallery_v3_2026-11-06.md`**（建立画廊的完整方案·重定版·已并入外部经验，2026-11-06 原文逐字落库）。**执行以它为准**：目标定义 D1–D5、三阶段顺序、停止条件三条。`docs/PLAN_live2d_v2_2026-11-04.md`（阶段 A–F）作为**补充**：它的阶段 C（判定区 C1/C3/C4）是权威方案的盲区。⚠️ 停止条件三条**当前都是 0**（见权威方案附录 A/C 段），不得据阶段工作项打勾就声称「完善」。
 > **📊 D2 验收现状（2026-11-12 S1060 定稿 —— 剔除 std-convention 自证后重跑）**：
@@ -239,24 +239,29 @@
 | L6 遮罩/分屏 | **`blocked`** — 需游戏基准截图（`GAPS.md` G-19 含 3 张取证清单）|
 | 统一回归 | `scripts/diag/run_live2d_regression.py` — **回归提速：全量 16.1 min（原 25.6）/ --fast 4.1 min（原 7.0）**
 
-**可见问题清零（守卪修复后 153 模型普查，规整矩形缺陷=0）**
-
-**L1 全量里程碑：264/264 模型构图全绿（2026-11-16/17）**
-
-quick **61/61 全绿**（回归表登记 61 层，其中 `L1 构图` 为 full-only，quick 跳过）；56 层 `ok_n` 全有值、`bad=0`。full 模式含 L1 全量 264 模型约 50 分钟 |
+**可见问题清零**（守卪修复后 153 模型普查，规整矩形缺陷=0）；**L1 全量 264/264 构图全绿**；
+quick **61/61 全绿**；full 模式含 L1 全量约 50 分钟 |
 | GAPS 状态 | 27 条：25 条已闭环，仅 **G-19（等 3 张游戏截图）/ G-09（等全库放行）** 两条仍开放；另有 G-27 为样本量观察项（非缺陷）|
 | 本轮新增实现 | ①`IsLimitYPos` 补两个消费点（拖拽锁 y / 判据 7/7）②`change_in > login` 开场优先级（3/0）③拖动状态持久化（补 type=6 档位与 relation 的统一落盘点）|
 | 三次「误以为缺口」 | `_saveDragTargets` / `physics_overrides` / `gyro` —— 页面均已用另一种命名实现过；**下次先搜页面关键词再读真源** |
 | 真实缺陷修复 | ①`__l2ClickMany` 对空 `param` 行恒返 `NO_AM`（`dewenjun_2` 等 3 行）②L1 判据 `open_page` 在 try 外导致整轮挂死 |
 | 判据工程 | 三轮架构才稳定：「单模型单进程 + 超时杀进程」；线程超时**不管用**（只让调用方返回，资源不释放）|
 
-**已排除的假设（本轮证伪，勿重跑）**：
-- 「D13 每帧重申是缺陷」→ `updateDrag:711` 无条件置 `true`，`type=None` 且有 `offset` 的行本就该重申
-- 「L6 遮罩没生效」→ `internalModel.renderer._clippingManager` 实测 `isUsingMasking:true`、有纹理、`bufSize:2048`
-- 「`__l2DpRows` 恒 0 说明索引没建」→ `dpIndexOf` 是懒执行，用真实 V 坐标喂 `__L2_HIT` 即得 `dpRows=6`
-- 「type=12 是空占位」→ 24 行且 `ignore` 非空，见 §2.11 更正
+**已排除的假设（勿重跑）**：D13 每帧重申（`updateDrag:711` 无条件置 true，本就该重申）· L6 遮罩没生效
+（`isUsingMasking:true`/有纹理/`bufSize:2048`）· `__l2DpRows` 恒 0（`dpIndexOf` 懒执行）· type=12 空占位（24 行且 ignore 非空）
 
-**已知问题**：L6 唯一未验证项 = 游戏里 `ArtMesh26` 在 -30 档是否也裁在画布中心；需 3 张游戏截图才能解封。
+**已知问题**：L6 唯一未验证项 = 游戏里 `ArtMesh26` 在 -30 档是否也裁在画布中心（需 3 张游戏截图）。
+## 2.13 互动/渲染异常离线扫描（2026-11-18）✅ 工具落地，缺陷待拍板
+| 指标 | 数值 |
+|---|---|
+| `l2d_interaction_scan.py` / `scan_render_anomaly.py` 真缺陷 | **17 行 / 11 模型** · **15 行**（各含动作组缺失） |
+| A2「参数名写不进 moc3」207 行 | **非缺陷**：`GetCubismParameter` 用 `StringComparison.Ordinal`，游戏侧同样失效 |
+| 接入回归 | BASELINE=17 / 15；阳性出 0、基线压低出 14 ✅ |
+
+详见 `docs/DIAG_l2d_interaction_scan_20261118.md`。待拍板：`jianye_4` 的 `ParanShoulder*Stretch` 是源表笔误（moc3 里为 `ParamShoulder*Stretch`）——修则偏离游戏，不修则忠于游戏。
+未定案：`feiteliekaer_4` 灰块（`DIAG_feiteliekaer_4_ghost_20261118.md`，已否证 7 条假设）、`ougen_8` 分屏线（`DIAG_ougen_8_split_20261118.md`，真因是配置被有意注释；重合检测因坐标反解失效无法执行）。
+
+---
 
 ## 3. 已加工资产清单
 

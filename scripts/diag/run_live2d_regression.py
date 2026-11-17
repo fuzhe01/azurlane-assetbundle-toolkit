@@ -142,6 +142,8 @@ LAYERS = [
     ('附加 文档一致','audit_doc_vs_actual.py', {},                       True),
     ('附加 判据语义','audit_na_semantics.py', {},                       True),
     ('附加 字段消费','audit_field_consumption.py', {},                True),
+    ('附加 互动对账','l2d_interaction_scan.py', {'BASELINE':'17'},          True),
+    ('附加 渲染静态','scan_render_anomaly.py',   {'BASELINE':'15'},         True),
     ('G-33 revert_idx','verify_g33_revert_idx.py', {},                     True),
     ('附加 时序健康','audit_timing_health.py',{},                       True),
     ('附加 区分力','audit_discrimination.py', {},                       True),
