@@ -9110,7 +9110,54 @@ async function renderLive2D(s, sk){
     }catch(e){}
     /* ★ 2026-11-13（G3）：type=3 的 action_list 环推进索引（按 draw 名）。
        真源 `live2ddrag.lua:461-467`：播完一格后 index+1，到头回 1。 */
-    const actionListIdx=Object.create(null);
+      const actionListIdx=Object.create(null);
+      /* ★★ 2026-11-17 G-33：`revert_action_index` —— 动作索引变化时参数回到 start_value
+         ## 真源（`live2ddrag.lua`）
+         ```lua
+         :80    revertActionIndex = revert_action_index == 1
+         :1373  lastActionIndex = actionListIndex
+         :1379  if revertActionIndex and lastActionIndex ~= actionListIndex then
+                    setTargetValue(startValue)
+         ```
+         ## 语义
+         同一判定区内的 action_list 游标推进（或被 reset_index_action 重置）时，
+         把该行的 `param` 拉回 `start_value`。
+         ## 为什么要走延迟出口
+         ```
+         `actionListIdx` 定义在 L9113（本处），而 `paramExec` 定义在 L10973。
+         直接引用会撞 TDZ（Cannot access 'paramExec' before initialization）。
+         项目已有全局出口 `window.__l2ParamExecPut`（L11512 注册），优先用它；
+         它尚未就绪时用 setTimeout(0) 兑底（同样能避开 TDZ）。
+         ```
+         ## 影响面（全库实测）
+         ```
+         46 行标 revert_action_index=1，但**全部 start_value=0**
+         且只有 1 行（kewei_4/TouchDrag13）同时有 action_list（其 action 全为空）
+         ⇒ 对其余 45 行：index 恒为 0 ⇒ 永不触发 ⇒ 本实现对它们无影响
+         ⇒ 实际只影响 kewei_4 那一行
+         ```
+         消融开关：`window.__l2NoRevertIdx=1` ⇒ 回到旧行为。 */
+      const _revertIdxOnRow = (drawName) => {
+        try{
+          if(typeof window !== 'undefined' && window.__l2NoRevertIdx) return;
+          const rows=(typeof window.__l2Rows==='function')?window.__l2Rows():null;
+          if(!rows||!rows.length) return;
+          const k=String(drawName||'').toLowerCase();
+          if(!k) return;
+          for(const r of rows){
+            if(String(r.draw||'').toLowerCase()!==k) continue;
+            if(!r.revert_action_index) continue;
+            const pid=String(r.param||r.parameter||'');
+            if(!pid) continue;
+            const sv=(typeof r.start_value==='number')?r.start_value:0;
+            const put=(typeof window.__l2ParamExecPut==='function')
+              ? window.__l2ParamExecPut
+              : (p,v,pr)=>{ setTimeout(()=>{ try{ window.__l2ParamExecPut&&window.__l2ParamExecPut(p,v,pr); }catch(e){} },0); };
+            try{ put(pid, sv, 30); }catch(e){}
+            try{ window.__l2RevertIdxDbg={draw:k, pid:pid, sv:sv, t:performance.now()}; }catch(e){}
+          }
+        }catch(e){}
+      };
 
     /* ★ 2026-11-13（G5）：`at.click_cd` —— 点击冷却（区名黑名单）。
        ## 真源（live2ddrag.lua:203-213）
@@ -9398,13 +9445,13 @@ async function renderLive2D(s, sk){
         try{ if(cg && isPlayingNonIdle(cg)){ _dbg.step='playing'; return; } }catch(e){ _dbg.errCg=String(e).slice(0,80); }
         const act=cell.action;
         _dbg.act=act;
-        if(!act){ actionListIdx[k]=(i===n-1)?0:(i+1); _t3Hold.base=now; _dbg.step='no-action'; return; }
+        if(!act){ actionListIdx[k]=(i===n-1)?0:(i+1); _t3Hold.base=now; _revertIdxOnRow(k); _dbg.step='no-action'; return; }
         let _played=false;
         try{ _played=!!play(act); }catch(e){ _dbg.errPlay=String(e).slice(0,120); }
         _dbg.played=_played;
         if(_played){
           try{ sel.value=act; }catch(e){}
-          actionListIdx[k]=(i===n-1)?0:(i+1);
+          actionListIdx[k]=(i===n-1)?0:(i+1); _revertIdxOnRow(k);
           _t3Hold.base=now;                       /* 真源 :1064 重置计时 */
           try{
             const pill=document.getElementById('l2Hit');
@@ -9506,7 +9553,7 @@ async function renderLive2D(s, sk){
                与 clickChainIndex(type=6) 两个 ⇒ 只重置一个会漏掉另一类。
                实测 7 行里 3 行是 type=6，漏了等于一条都不生效。 */
             const _d=String(r.draw||'').toLowerCase();
-            actionListIdx[_d]=0;
+            actionListIdx[_d]=0; try{ _revertIdxOnRow(_d); }catch(e){}
             try{
               /* type=6 的键在 fireClickMany 里是 `param || action || name` */
               const _ck=String(r.param||r.action||r.draw||'');
@@ -10940,7 +10987,12 @@ async function renderLive2D(s, sk){
            —— 子代理验收 `l2dIgnoreReact` 聚合时要读 `ignore_react` 找目标行，
            而此前出口没透出来 ⇒ 报「no ignore_react row」的假阴性。 */
         ignore_react:!!r.ignore_react,
-        ignore_action:!!r.ignore_action,
+          ignore_action:!!r.ignore_action,
+          /* ★ 2026-11-17 G-33：补上 `revert_action_index`。
+             上面 L10986 那段注释宣称「补了 reset_index_action / revert_action_index」，
+             但实际只补了 ignore_react / ignore_action 两个 ⇒ 字段永远读不到。
+             这正是「数据有、页面逻辑 0 引用」的真因。 */
+          revert_action_index:!!r.revert_action_index,
         react:r.react||null,
         /* ★ 2026-11-05（§287）补 `id` / `save_parameter` / `offset_circle`：
            导出器已补这三个字段，但**出口不全会让验收报假阴性**

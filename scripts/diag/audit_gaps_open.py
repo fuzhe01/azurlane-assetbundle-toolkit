@@ -36,7 +36,7 @@ GAPS = os.path.join(ROOT, "docs", "GAPS.md")
 # 2026-11-17: + G-30 (type-B no-render on feiteliekaer_4, vendor-level debugging needed;
 #   possibly the true cause behind spec 7.3 "dual picture"). Self-drivable but heavy.
 # 2026-11-17: + G-33 (revert_action_index 字段未实现，46 行但全部 start_value=0，影响轻微)
-EXPECTED_OPEN = {"G-09", "G-19", "G-33"}
+EXPECTED_OPEN = {"G-09", "G-19"}
 # 2026-11-16: "开放/OPEN" 也是一种明确的未完成标记。之前不在列表里 ⇒
 # 新写的 G-28（标题写 OPEN）被当成「已关闭」漏判 ⇒ 审计给出假绿。
 # 这是审计本身的漏洞，不是标记写错。
@@ -50,7 +50,7 @@ def scan(text):
         # 已关闭/已核定/已修/不可达/C类/NODATA 一律不算开放
         if any(k in title for k in ("已关闭", "已修", "已核定", "核定", "已定位",
                                     "不可达", "不实现", "C 类", "NODATA", "非缺口",
-                                    "无可见缺陷", "已词")):
+                                    "无可见缺陷", "已词", "已实现")):  # 2026-11-17: +已实现
             continue
         if any(k in title for k in OPEN_MARKS):
             opened.add(gid)
@@ -70,7 +70,7 @@ def main():
         any(k in t for k in ("已关闭", "已修", "已核定", "核定", "不可达", "不实现",
                              "C 类", "NODATA", "非缺口", "非缺陷", "无可见缺陷",
                                "已定性",
-                             "数据层不可执行", "GAP", "BLOCKED", "待", "OPEN", "开放", "撤销", "已撤", "已根治", "已纠正"))  # 2026-11-17: +已根治/已纠正（G-31/G-32 用语）  # 与 scan OPEN_MARKS 及「撤销/已撤」同步
+                             "数据层不可执行", "GAP", "BLOCKED", "待", "OPEN", "开放", "撤销", "已撤", "已根治", "已纠正", "已实现"))  # 2026-11-17: +已根治/已纠正（G-31/G-32 用语）  # 与 scan OPEN_MARKS 及「撤销/已撤」同步
         # ★维护警告：本词表与 scan() 的 OPEN_MARKS 必须同步维护（两处是一份语义的两份拷贝，
         #   第 97 轮只改 scan 漏了 S1 ⇒ 假 FAIL；改任一处必须同步另一处）
         for _, t in re.findall(r"^### (G-\d+)([^\n]*)", s, re.M)),

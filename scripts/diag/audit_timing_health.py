@@ -55,6 +55,11 @@ REVIEWED = {
     ("verify_visual_anomaly.py", 63): "SAFE: waits for the hidden frame to render",
     ("verify_visual_anomaly.py", 71): "SAFE: waits for the idle motion frame to render",
     ("verify_visual_anomaly.py", 85): "SAFE: waits for the post-idle frame to render",
+    # G-33: the revert write goes through the deferred exit (__l2ParamExecPut, which
+    # lands in paramExec and is committed on the next frame). 0.5s is one commit plus
+    # margin, not an animation wait.
+    ("verify_g33_revert_idx.py", 87): "SAFE: waits one commit frame for the deferred revert write",
+    ("verify_g33_revert_idx.py", 102): "SAFE: same as above (negative-control branch)",
     ("verify_l2_physics.py", 79): "SAFE: counts calls over a window, not a value",
     ("verify_heart_not_pinned.py", 214): "SAFE: baseline snapshot after settle, 0.4s is margin",
     ("verify_l1_limitypos.py", 125): "SAFE: switch off + resize are synchronous; 0.8s is margin",

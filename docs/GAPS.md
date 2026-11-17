@@ -1381,7 +1381,7 @@ L6 遮罩分屏 —— blocked（目标允许：无游戏基准时明确标 bloc
 | 教训 | 深色场景与纯黑矩形必须用形状（填充率）区分，不能用面积占比 |
 
 
-### G-33 `revert_action_index` 字段未实现（OPEN，影响轻微）
+### G-33 `revert_action_index` 已实现（2026-11-17 修复，四项判据含阴阳双测）
 
 | 项 | 内容 |
 |---|---|
@@ -1394,4 +1394,29 @@ L6 遮罩分屏 —— blocked（目标允许：无游戏基准时明确标 bloc
 | 为何不立即修 | 页面已有 `lastGroup`（动作组名），但真源用的是 `actionListIndex`（动作列表索引）<br>两者的映射关系尚未核实（`action_list` 非空的只有 1 行）<br>⇒ 直接接 `lastGroup` 会引入未验证的行为变化 |
 | 在等什么 | **不等外部输入**；需先确认 `lastGroup` → `actionListIndex` 的映射，再决定接法 |
 | 备注 | 同次审计确认：全库 49 个字段中，**只有这 1 个**存在「有数据、无逻辑消费」<br>`reset_index_action` 数据 0 行（仓库里没有这个字段），但页面有 7 处引用 —— 无害 |
+
+
+#### 2026-11-17 修复记录
+
+**修复内容**
+```
+① __l2Rows() 补上 revert_action_index 字段透出
+   （原 L10986 注释声称「补了 reset_index_action / revert_action_index」，
+     实际只补了 ignore_react / ignore_action ⇒ 字段永远读不到）
+② 新增 _revertIdxOnRow(drawName) 辅助函数（L9113 附近）
+   走 window.__l2ParamExecPut（延迟出口，避 TDZ），初值为空时 setTimeout(0) 兑底
+③ 三处索引变化点接上调用：L9448（no-action 推进）/ L9454（播放成功推进）/ L9556（reset_index_action）
+```
+
+**四项判据（`verify_g33_revert_idx.py`）**
+| # | 判据 | 结果 |
+|---|---|---|
+| R1 | 数据层有 `revert_action_index=1` 的行 | ✅ 全库 46 行，kewei_4 占 1 行 |
+| R2 | 字段能通过 `__l2Rows()` 读到 | ✅ `rai:true`（修复前为 undefined） |
+| R3 | **正向**：索引变化 ⇒ 参数拉回 start_value | ✅ 设 3 → reset → 值 **0**，dbg 完整 |
+| R4 | **阴性**：`__l2NoRevertIdx=1` ⇒ 值停在手动值 | ✅ 设 3 → reset → 值 **3** |
+
+**消融开关**：`window.__l2NoRevertIdx=1` ⇒ 回到旧行为。
+**样本**：`kewei_4` / `TouchDrag13`（全库唯一同时有 revert_action_index 与 action_list 的行）
+**状态**：已修复，已注册为回归层 `G-33 revert_idx`。
 
