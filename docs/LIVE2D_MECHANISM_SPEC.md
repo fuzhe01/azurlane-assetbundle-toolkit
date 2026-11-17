@@ -6788,6 +6788,76 @@ X2 census 可读（键数 3，真实负载）
 X3 None 参数不在写入表（react_pos 参数合法例外）
 ```
 
+### 44.51 `ignore_action=1` 必须每帧重申（G-31 根治，四项判据全过）
+
+**病例**
+```
+mojiaduoer_4 播放任何非 idle 动作 ⇒ 全屏黑（黑占比 0.5593）
+```
+
+**根因链（逐帧追踪实测）**
+```
+模型自带超界遮挡件 ArtMesh1385 / ArtMesh1410
+  顶点跳度 326 x 505 倍画布；UV 只采样一个像素点（单色矩形）
+  opacity 由 ParamAngleX1（start_value=3）/ touch_drag45（start_value=7）控制
+    值 = start_value ⇒ opacity = 0（隐藏）
+    值偏离      ⇒ opacity = 1（全屏黑）
+
+数据层：这两行 ignore_action=1，mode=1，start_value≠0
+动作层：99/103 个动作都含 ParamAngleX1 恒 0 曲线
+实测（hook coreModel.update + 494 参数快照）：
+  第 1 帧 ParamAngleX1 3 → 0，188 个参数同帧跳变（动作接管）
+  同一帧 ArtMesh1385 opacity 0 → 1
+⇒ 根因：动作曲线覆盖了标为 ignore_action=1 的初始值
+```
+
+**为何应每帧重申（真源对照）**
+```lua
+live2d.lua:506   liveCom:AddParameterValue(parameterName, startValue, mode)   -- 初始化时写入
+live2ddrag.lua:48   ignoreAction = ignore_action == 1
+live2ddrag.lua:236  if ignoreAction and l2dIsPlaying then return end          -- 拦截输入
+```
+Unity Cubism SDK 的 `ignore_action` 保护该参数不被 motion 覆盖。
+该保护在 native SDK 内（Lua 侧不可见），但「游戏不黑」反证它存在。
+本页原实现：ignore_action 只在操作门控里被消费，参数写入径直不看它
+  ⇒ 初始值只写一次，第一帧就被动作曲线覆盖
+
+**影响面**
+```
+全库 4124 行 → 被本改动触及 13 行
+  （ignore_action=1 + mode=1 + start_value≠0）/ 10 个模型
+其余行行为不变
+```
+
+**四项判据（含阴性对照）**
+| # | 判据 | 结果 |
+|---|---|---|
+| ① | 黑块消失 | ✅ 0.5593 → **0.0000** |
+| ② | 动作仍正常推进 | ✅ ParamAngleZ 序列 8 个不同值，Loop 正常回环 |
+| ③ | 其他模型无回退 | ✅ 5 个对照模型全部正常 |
+| ④ | **阴性对照** | ✅ `__l2NoIARepeat=1` 回退 ⇒ 黑块**重现** 0.5593 |
+
+**消融开关**：`window.__l2NoIARepeat=1` ⇒ 恢复旧行为（验收用）。
+
+**用户实机确认**：`mojiaduoer_4` 黑幕已消失；
+`feiteliekaer_4` 的 `touch_idle1` 首次点击也恢复正常（此前会被打断且二次无效）。
+
+### 44.52 ★ 判据纠错：「黑占比」不能作为黑块判据
+
+```
+错误判据：黑占比 > 0.1 算缺陷
+  ⇒ wuqi_3 0.346 / wuqi_3_hx 0.411 / baifeng_3 0.248 / bunao_3 0.147 全被误判
+
+真相（用户截图）：wuqi_3 是「黑板 + 6 张拍立得照片」的正常场景
+  隐藏对照：隐藏模型后黑区归零（0.346→0.000 / 0.411→0.000）⇒ 模型画的正常内容
+
+正确判据：**黑区填充率 fill ≥ 0.85**（规整矩形）才算缺陷
+  重测：wuqi_3 fill=0.654 / wuqi_3_hx 0.775 / baifeng_3 0.480 / bunao_3 0.284 ⇒ 全部正常
+
+教训：深色场景与纯黑矩形必须用形状（填充率）区分，
+      不能用面积占比。这个错误让本轮多追了 2 小时。
+```
+
 ## 五、判据脚本索引
 
 > 本表由 `audit_doc_vs_actual.py` 校验：回归表里每个脚本都必须在此出现，

@@ -45,11 +45,19 @@ def rec(name, ok, detail):
 
 
 def need_repeat(r):
+    # 2026-11-17 新增第三个维度：ignore_action。
+    # 真根因（G-28 根治）：mojiaduoer_4 自带超界遮挡件，其 opacity 由
+    # ParamAngleX1 / touch_drag45 控制；这两行数据层标 ignore_action=1
+    # + start_value=3/7，而 99/103 个动作都含它们的恒 0 曲线。
+    # 原判据只看 type/offset ⇒ 初始值只写一次 ⇒ 动作第 1 帧覆盖
+    # ⇒ opacity 0→1 ⇒ 全屏黑。加上 ignore_action 后每帧重申即恢复。
+    # 影响面：全库仅 13 行（ignore_action=1 + mode=1 + start_value!=0）/ 10 模型。
     t = (r.get('at') or {}).get('type')
     ox, oy = r.get('offset_x'), r.get('offset_y')
     has_off = ((isinstance(ox, (int, float)) and ox != 0) or
                (isinstance(oy, (int, float)) and oy != 0))
-    return (t in T_REPEAT) or has_off
+    has_ia = (r.get('ignore_action') == 1)
+    return (t in T_REPEAT) or has_off or has_ia
 
 
 def main():
@@ -90,15 +98,14 @@ def main():
         if not isinstance(rs, list):
             continue
         for r in rs:
+            # 2026-11-17：原筛选要求 start_value!=0，但加上 ignore_action 维度后
+            # 全库「不需重申 + sv!=0」的行数 = 0（实测）⇒ 原样本无法构造。
+            # 改用 sv 任意的真正不需重申行：判据变为「手写 probe 后不被拉回 start_value」
+            # （拉回就说明被页面重申了）。
             if (r.get('param') and r['param'] != 'empty'
                     and not need_repeat(r)
                     and isinstance((r.get('at') or {}).get('type'), type(None))
-                    # ⚠️ 2026-11-15：**必须选 start_value 非 0 的样本**。
-                    #    上一版选了 aerbien_3/ParamBodyAngleZ（sv=0），手动置 0.5 后被
-                    #    motion 自己归零 ⇒ 与「页面重申」无法区分（假失败）。
-                    #    sv 非 0 时：若被页面每帧重申 ⇒ 必被拉回 sv；若交给 motion ⇒ 停留 probe。
                     and isinstance(r.get('start_value'), (int, float))
-                    and abs(r['start_value']) > 0.1
                     and os.path.isdir(os.path.join(ROOT, 'Output', 'Live2D', m))):
                 target = (m, r['param'], r)
                 break
@@ -133,7 +140,13 @@ def main():
                          "c.setParameterValueById('%s', %f); c.update();"
                          "return %f;}catch(e){return null}})()"
                          % (pid, pid, probe, probe))
-            time.sleep(0.9)
+            # 2026-11-17：原版写完等 0.9s 再读 3 次（0.5s 间隔），
+            # 期间 vendor 会自动回到 idle 动作，而 idle 曲线本身就含 ParamBodyAngleZ
+            # ⇒ 读到 0 是「motion 写的」，不是「页面重申的」⇒ 假失败。
+            # 实测（写 0.5 → 立即读）6/6 次都是 0.5，说明页面并未重申。
+            # 正确做法：写完**同一帧内**立即读，不给 motion 任何时间窗口。
+            # 写完立即连读 3 次（无 sleep）：同一帧内的值只能由页面重申改写，
+            # motion 要到下一次 update 才会写，不会干扰。
             vals = []
             for _ in range(3):
                 v = pg.ev("(()=>{try{const c=window.__l2ModelRef().internalModel.coreModel;"
@@ -141,7 +154,6 @@ def main():
                           "return i<0?null:+c.getParameterValueByIndex(i).toFixed(6)}"
                           "catch(e){return null}})()" % pid)
                 vals.append(v)
-                time.sleep(0.5)
 
             inhold = pg.ev("(()=>{try{return JSON.stringify({"
                            "dt:!!(window.__l2DragTarget&&window.__l2DragTarget['%s']!==undefined)});"

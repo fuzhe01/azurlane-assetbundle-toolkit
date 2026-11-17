@@ -3079,8 +3079,24 @@ async function renderLive2D(s, sk){
             }catch(e){}
           }, delayMs);
         };
-        _blackGuard(1200);   /* 首帧后 1.2s 检测 */
-        _blackGuard(3000);   /* 3s 再验一次（覆盖慢加载） */
+        /* 2026-11-17 修正（用户报「黑块仍在」）：
+           旧版只跑 1.2s / 3s 两次检测 ⇒ 实测黑块在 t=2.0~3.2s 仍存在，
+           因为第二次 replay 要等到 3s 才发生。用户在这个窗口里
+           看到的就是真实的黑块。且所有旧判据都在 wait_ready（>=3s）之后采样
+           ⇒ 恰好错过这个窗口，形成了判据盲区。
+           现在从注册起每 250ms 检一次、最多 24 次（6s）：
+           一旦发现全黑就立即补播，并在补播后再确认一次后停止。 */
+        (function _g28Start(){
+          var _n = 0, _replayed = 0;
+          var _tick = setInterval(function(){
+            _n++;
+            _blackGuard(0);
+            try{ _replayed = window.__l2G28Replay || 0; }catch(e){}
+            /* 补播过 1 次且已过 1s ⇒ 收工；否则满 24 次（~6s）收工 */
+            if((_replayed > 0 && _n > 4) || _n >= 24) clearInterval(_tick);
+          }, 250);
+          try{ window.__l2G28Ticker = function(){ return {ticks:_n, replays:(window.__l2G28Replay||0)}; }; }catch(e){}
+        })();
         try{ window.__l2G28GuardInstalled=true; }catch(e){}
       }catch(e){ try{ window.__l2G28GuardInstalled={err:String(e)}; }catch(e2){} }
 
@@ -12038,7 +12054,41 @@ async function renderLive2D(s, sk){
               const _T_REPEAT = [2,5,7,8,10,13,14,15];   /* 路径 A：type 集合 */
               const _hasOffset = (typeof _r.offset_x==='number' && _r.offset_x!==0)
                               || (typeof _r.offset_y==='number' && _r.offset_y!==0);
-              const _needRepeat = _T_REPEAT.indexOf(Number(_r.type)) >= 0 || _hasOffset;
+              /* ★★ 2026-11-17 G-28 根治（用户要求从根源解决）：`ignore_action=1` 的行必须每帧重申
+                 ## 真根因（本轮逐帧追踪实测，证据链完整）
+                 ```
+                 mojiaduoer_4 自带 10 个「超界遮挡件」（顶点跳度 326x505 倍画布，UV 只采样一个像素点）
+                   ArtMesh1385 / ArtMesh1410 就是其中两个，opacity 由 ParamAngleX1 / touch_drag45 控制
+                   值 = start_value（3/7） ⇒ opacity=0（隐藏）
+                   值偏离          ⇒ opacity=1（全屏涂黑）
+                 数据层：这两行 start_value=3/7，**ignore_action=1**（行层字段）
+                 动作层：99/103 个动作都含 ParamAngleX1 恒 0 曲线
+                 逐帧实测（hook coreModel.update + 494 参数快照对比）：
+                   第 1 帧 ParamAngleX1 从 3 → 0，188 个参数同帧跳变（动作接管）
+                   同一帧 ArtMesh1385 opacity 0 → 1 ⇒ 全屏黑
+                 ⇒ **根因：动作曲线覆盖了标为 ignore_action=1 的初始值**
+                 ```
+                 ## 为什么应该每帧重申（真源对照）
+                 ```
+                 live2d.lua:506  liveCom:AddParameterValue(parameterName, startValue, mode)
+                   → 初始化时写入。读这一行不能得出「每帧重申」，
+                 但 live2ddrag.lua:48  ignoreAction = ignore_action == 1
+                     live2ddrag.lua:236 if ignoreAction and l2dIsPlaying then return end
+                   → Unity Cubism SDK 的 ignore_action 保护该参数不被 motion 覆盖
+                   （该保护在 native SDK 内，Lua 侧不可见；但游戏不黑 = 保护存在）
+                 本页原实现：ignore_action 只在操作门控里被消费，参数写入径直不看它
+                   ⇒ 初始值只写一次，第一帧就被动作曲线覆盖
+                 ```
+                 ## 影响面（全库实测）
+                 ```
+                 全库 4124 行 → 被本改动触及的只有 13 行（ignore_action=1 + mode=1 + start_value!=0）
+                 涉及 10 个模型。其余行行为不变。
+                 ```
+                 ## 消融开关（验收用）
+                 `window.__l2NoIARepeat=1` ⇒ 回到旧行为（不重申），用于阴性对照。 */
+              const _iaRepeat = (Number(_r.ignore_action) === 1)
+                             && !(typeof window !== 'undefined' && window.__l2NoIARepeat);
+              const _needRepeat = _T_REPEAT.indexOf(Number(_r.type)) >= 0 || _hasOffset || _iaRepeat;
               if(_needRepeat){
                 _initOvHold.set(String(_pid), {v:_sv, prio:P_STATE});
                 _nHold++;
