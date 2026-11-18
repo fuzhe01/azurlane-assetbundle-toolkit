@@ -2367,16 +2367,19 @@ const COSTUME_DRAG = {
        实测线宽约 225px（x=1114..1339），18px 只覆盖线中心附近 ⇒ 误抓面最小。 */
     'feiteliekaer_4': [{ id:'touch_drag28', label:'分屏占比', dir:'x',
                          lo:-30, hi:30, band:18, prio:9 }],
-  /* ★★ 2026-11-18 用户裁定：**游戏里 ougen_8 分屏线本来就能拖**，恢复。
-     ## 为什么之前判断"拖不动"是错的
-     2026-11-02 注释掉时给的证据是「633(FanMeng) 不可见 ⇒ 取不到四边形」。
-     但 `Param373` 驱动的是 **4 个** drawable：[632, 633, 816, 817]，
-     其中 **632 恒定 vis=true / op=1**（模型坐标 7.3 x 27.2，就是画面上那条分屏线本体），
-     633 才是遮罩源（遮罩源 vis=false 是**正常形态**，不该拿它当定位基准）。
-     ⇒ 用 632 的四边形定位，可行。
-     ## band 取值
-     632 的屏幕宽度实测约 1~2px（细线），band=26 是"手指容差"，沿用 2026-11-02 的取值。 */
-  'ougen_8': [{ id:'Param373', label:'分屏占比', dir:'x', lo:0, hi:20, band:26, prio:9 }],
+  /* ★★ 2026-11-18 定案：ougen_8 分屏参数 = **Param162**（不是 Param373 / MoveCamera）
+     ## 判据（用户给的铁律）：真分屏 = 左右两块是**不同视角**，不是「同一画面 + 一条黑线」
+     逐参数全值域截图（`ougen8_camera_sweep.py`）：
+       Param162=-30/+30 → 画面按斜线切成**两种视角**（左俯视特写 / 右平视角色）★ 真分屏
+       Param373=4/8/12  → 同一平视画面 + 一条黑线（遮罩边界）✗ 假分屏
+       Param147/148/149 → 整幅画面缩放/位移（相机参数，不产生分屏）
+     ## 为什么不是真源的 MoveCamera
+     PoC（官方 framework 5-r.3）里 MoveCamera 驱动 600 件产生真分屏；
+     但 pixi vendor 里同名 idx=63 的参数不响应 keyform（设值顶点 0 变化，全 842 件扫描确认）。
+     Param162 是**同一分屏效果在 Web 运行时的实际载体**——它才是本页该用的参数。
+     ## 接线
+     Param162 range=[-30,30]（core min/max 实测）；拖它即切换两视角占比。 */
+  'ougen_8': [{ id:'Param162', label:'分屏占比', dir:'x', lo:-30, hi:30, band:26, prio:9 }],
 };
 let l2State = null;
 function stopLive2D(){ if(l2State){ l2State.cancelled=true; if(l2State.off)try{l2State.off()}catch(e){}
@@ -5693,6 +5696,54 @@ async function renderLive2D(s, sk){
       const a=l2State&&l2State.app;
       const m=a&&a.stage&&a.stage.children&&a.stage.children[0];
       return (m&&m.internalModel)?m:null; }; }catch(e){}
+    /* ═══ 标尺导出（只读，2026-11-18）：把「当前模型的全参数 + 全 drawable 顶点」吐成
+       Unity+Cubism SDK 5-r.4 那边的同结构 JSON，供 compare_with_gallery.py 比对。
+
+       为什么必须有它：项目里已有的出口都是**单点诊断**（__l2SnapLast 只给一个参数、
+       __l2DrawInfo 只给一个 drawable），而标尺比对要的是**同一时刻的全量快照**——
+       逐个参数去点 582 次既慢又跨帧，采到的根本不是同一时刻的状态。
+
+       判据纪律（照 AGENTS.md DoD 6.5）：
+         · 只读，不写任何参数，不干扰 playback
+         · 载荷直出（值本身），不含"是否成功"这类状态标签
+         · 参数 ID 来源用 core._model.parameters.ids —— 高层 getParameterId(Index)
+           实测不存在（L13375/L17057 已记录），别去猜别的 API。
+
+       用法：await window.__l2DumpAll()  →  返回对象；或 __l2DumpAllStr() 取字符串 */
+    try{
+      window.__l2DumpAll=()=>{
+        const mdl=window.__l2ModelRef&&window.__l2ModelRef();
+        if(!mdl||!mdl.internalModel) return {ok:false,err:'no-model'};
+        const im=mdl.internalModel, core=im.coreModel;
+        if(!core) return {ok:false,err:'no-core'};
+
+        const ids=(core._model&&core._model.parameters&&core._model.parameters.ids)||[];
+        const n=val=>{
+          /* 参数值统一保留 4 位，避免浮点噪声把比对搞成假红 */
+          const v=+(+val).toFixed(4);
+          return isFinite(v)?v:null;
+        };
+
+        const params={};
+        for(let i=0;i<ids.length;i++){
+          try{ params[String(ids[i])]=n(core.getParameterValueByIndex(i)); }catch(e){}
+        }
+
+        const drawables=[];
+        const dc=(typeof core.getDrawableCount==='function')?core.getDrawableCount():0;
+        const dids=(core._model&&core._model.drawables&&core._model.drawables.ids)||[];
+        for(let i=0;i<dc;i++){
+          let op=null, v=null;
+          try{ op=(typeof core.getDrawableOpacityByIndex==='function')?+core.getDrawableOpacityByIndex(i).toFixed(4):null; }catch(e){}
+          try{ const p=core.getDrawableVertexPositions(i); if(p&&p.length){ v=[]; for(let k=0;k<p.length;k++) v.push(+p[k].toFixed(4)); } }catch(e){}
+          drawables.push({i:i, id:String(dids[i]||('#'+i)), op:op, v:v});
+        }
+
+        const cg=(im.motionManager&&im.motionManager.state&&im.motionManager.state.currentGroup)||null;
+        return {ok:true, model:mdl.name||null, group:cg, params:params, drawables:drawables};
+      };
+      window.__l2DumpAllStr=()=>{ try{ return JSON.stringify(window.__l2DumpAll()); }catch(e){ return '{"ok":false,"err":"'+String(e)+'"}'; } };
+    }catch(e){}
     /* ticker 存活探针（只读，2026-10-28）。
        为什么需要：本页面所有「逐帧」行为（pins 重申 / tween 推进 / 动作回落）都跑在
        `l2State.app.ticker` 上。headless 下 rAF 可能被浏览器节流甚至停摆，

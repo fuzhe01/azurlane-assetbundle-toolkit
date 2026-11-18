@@ -20254,3 +20254,64 @@ docs/DIAG_A_split_params_20261114.md       分屏线判定结论
 - ❌「自动调用图分析能找出该读哪些文件」——实测 5754 文件噪音爆炸
   （`IsLoaded`/`random`/`gsub` 全命中），upvalue 被改名成 `uv0` 无法静态确定
 
+
+
+## §579 判「某功能有没有加载」不能搜文件名字面量——`physics3` 的两次误判
+
+**病型**：想确认 vendor bundle 有没有加载 `physics3.json`，就在 bundle 里搜字符串 `"physics3"`，
+得到 **0 次**，于是断言「网页端根本没加载物理」。
+
+**这是错的，而且连续错了两轮**（2026-11-18）。
+
+### 根因：加载路径不需要这个名字
+
+`model3.json` 里的 `FileReferences.Physics` 字段值是**完整文件名**（如 `antu_2.physics3.json`），
+代码直接拿这个字符串去 fetch，**完全不需要硬编码 `physics3` 这个词**。搜字面量必然 0 命中。
+
+正确判据是找**加载路径**：
+```js
+if (settings.physics) {
+  tasks.push(Live2DLoader.load({ settings, url: settings.physics, type: "json", target: internalModel })
+    .then((data) => {
+      internalModel.physics = runtime.createPhysics(internalModel.coreModel, data);
+      context.live2dModel.emit("physicsLoaded", internalModel.physics);
+    }))
+}
+```
+以及 `update(dt, now)` 里的 `this.physics?.evaluate(model, dt)`。
+
+### 第二次误判：换栈收益
+
+在同一轮里我还断言「换到官方 Cubism Web Framework 能补上物理」。这也是错的：
+`pixi-live2d-display-cubism4` **本身就是官方 FW 的移植**。两边同名类 **40 个**：
+```
+CubismPhysics(73 次)  CubismPhysicsRig  CubismPhysicsParticle  CubismPhysicsInput/Output/SubRig
+CubismPose  CubismRenderer_WebGL  CubismShader_WebGL  CubismClippingManager_WebGL
+CubismExpressionMotion  CubismMotionManager  CubismMotion  CubismMoc  CubismModel ...
+```
+⇒ physics / pose / motion / renderer / shader 全是同一份代码，**换栈零算法收益**。
+
+### 判断方法（可复用）
+
+```
+□ 「X 有没有被加载」→ 找 load/create 调用点，不要搜 X 的文件名字面量
+□ 「换实现能不能修 Y」→ 先比对两边**导出类名集合**，同名多 = 同一份代码，换栈＝白换
+□ 项目里已有的验证脚本 + 状态文档先读：
+   verify_l2_physics.py 判过「物理 4/0」；PROJECT_STATUS.md §2.12 记着这件事；
+   index.html L13255-13294 有一整章 physics 白名单复写，明确写着
+   `vendor 帧序：physics.evaluate → pose → emit(beforeModelUpdate) → model.update`
+```
+
+**最后那一条最讽刺**：正确答案就写在我自己的项目注释里，我却在外部分析中推翻了它。
+
+### 已排除的假设
+
+- ❌ 「vendor bundle 未加载 physics3」——**假**，见上。
+- ❌ 「官方 Web Framework 有独立物理实现可补」——**假**，是同一份移植。
+- ❌ 「264 个模型缺 pose3 是缺陷」——**假**，264/264 都没有 pose3，碧蓝根本不产出。
+
+### 涉及文件
+
+`gallery_src/vendor/live2d/pixi-live2d-display-cubism4-patched.js`、
+`gallery_src/index.html`（L13255-13294）、`scripts/diag/verify_l2_physics.py`、
+`.diag/cubism_fw/fw/src/physics/*.ts`（官方 FW 对照）

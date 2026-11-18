@@ -4847,3 +4847,72 @@ FAST_CORE = 六层各一代表 + 全部零成本静态审计
 
 **涉及文件**: `scripts/diag/cdp_helper.py`、`scripts/diag/run_live2d_regression.py`、`scripts/diag/sample_l4_click_models.py`
 
+
+
+## WF-69: 用 Unity + Cubism SDK 5-r.4 做渲染标尺（对拍网页端）
+
+**用途**：当网页端（pixi-live2d-display）与「游戏里到底长什么样」存在争议时，
+用 Unity + 官方 Cubism SDK 生成**真值参照**（PNG + 全参数/顶点快照 JSON），
+再与画廊侧同结构快照逐字段比对。
+
+**为什么需要这条**：本项目的 D2 PASS 98 条全部来自 `ship_l2d_map.json`，
+而页面自己也读这张表 ⇒ **同源自证**，真正「与真源一致」的计数是 **0**。
+要打破同源自证，必须引入**不经过被测映射**的外部实现。
+
+### 关键事实（2026-11-18 实测，勿再重跑）
+
+1. **pixi-live2d-display 就是官方 Cubism Web Framework 的移植**，不是独立重写。
+   两边**同名类 40 个**，含 `CubismPhysics`(73 次)/`CubismPhysicsRig`/`CubismPhysicsParticle`
+   /`CubismRenderer_WebGL`/`CubismShader_WebGL`/`CubismClippingManager_WebGL`/`CubismPose`。
+   ⇒ **「换栈到官方 Web Framework」没有任何算法收益**，physics/pose/motion/renderer 是同一份代码。
+   （判据：比对 `CubismWebFramework/src/**/*.ts` 的 `export class` 名 与 vendor bundle 的 `class` 声明）
+
+2. **vendor bundle 确实加载 physics3**。判据不能搜 `"physics3"` 字面量（出现 0 次是正常的，
+   文件名来自 `model3.json` 的 `FileReferences.Physics` 字段值）。正确判据是找加载路径：
+   `if (settings.physics) { Live2DLoader.load({ url: settings.physics ... })
+   .then(d => internalModel.physics = runtime.createPhysics(...)) }`，
+   以及 `update(dt,now)` 里的 `this.physics?.evaluate(model, dt)`。
+
+3. **本库 264/264 模型有 physics3.json，但 0/264 有 pose3.json**。
+   ⇒ 「网页端不消费 pose3」不是缺陷（没有 pose3 可消费）；
+   `CubismPose3Json.LoadFrom(null)` 返回 null 是安全的。
+
+### 判据（缺一不可）
+
+- 采样必须**逐帧推进**，不能 `clip.SampleAnimation()` 一步到位：
+  SampleAnimation 只写曲线，**不驱动 CubismPhysics / CubismPose** ⇒ 采到的是「没有物理」的状态，
+  标尺意义归零。改法：按 1/60s 步长 `anim[name].time = acc+dt` + `SampleAnimation` + 手动推
+  `ICubismUpdatable.OnLateUpdate()`（按 `CubismUpdateExecutionOrder` 排序）+ `model.ForceUpdateNow()`。
+- 必须显式挂 `CubismUpdateController`，否则各 controller 各自在自己 LateUpdate 里跑，
+  执行顺序靠组件注册顺序碰运气。官方顺序：
+  `Fade(100) → Pose(200) → Expression(300) → EyeBlink(400) → Mouth(500) → Look(700) → Physics(800) → Render(10000)`。
+- 相机底色用品红而不是黑：黑底会让「没渲染出东西」和「模型是黑的」分不清。
+- Unity 侧与画廊侧必须**同一时刻**取快照：画廊侧用只读出口 `__l2DumpAll()` 一次性吐
+  全参数 + 全 drawable 顶点，不要逐点采集（逐点会跨帧）。
+
+### 踩坑记录
+
+- **`.meta` 必须一起拷**：`Live2D.Cubism.Editor.asmdef` 靠 GUID
+  `b2b60b59554a33b41b16ef821fecbac2` 引用主程序集，只拷 `.cs` 会断引用。
+  用 `robocopy /E` 而不是逐文件 `Copy-Item`。
+- **`CubismDrawable` 没有 `Opacity` / `IsVisible`**：二者在 `CubismPart` 上。
+  `VertexPositions` 是 `Vector3[]`（不是 `Vector2[]`），z 恒 0。
+- **官方 Unity SDK 的 GitHub 仓库不含 native 二进制**（`CubismUnityComponents-5-r.4.zip` 里
+  `*.dll` 为 0 个，只有 C# wrapper）；但 `Azure-Gravure` 仓库**自带**
+  `Assets/Live2D/Cubism/Plugins/Windows/x86_64/Live2DCubismCore.dll`（235 KB 真实二进制，
+  非 LFS 指针）⇒ 不需要登录 Live2D 官网取 SDK。
+- **Unity 安装包官方 CDN 单连接被限速 ~95-141 KB/s**，但**支持 Range**（各偏移均 206 +
+  正确 `Content-Range`）。本机有 HTTP 代理 `127.0.0.1:7890`，**代理会剥掉 Range 头返回 200 全量**
+  ⇒ 必须 `--noproxy '*'` 或清空 `http_proxy/https_proxy`。12 路并发实测 1.2~1.9 MB/s（约 19 倍）。
+- **`Azure-Gravure` 的物理是注释掉的**（原文「Physics Rig is somehow became null after the
+  initialization, disable the Physics for now」），但 `CubismModel3Json.ToModel()` L632-648
+  **本来就会自动挂** `CubismPhysicsController` 并 `Initialize(physics3Json.ToRig())`
+  ⇒ 注释掉那行 AddComponent **并没有关掉物理**，那段注释是错的。不可直接当基准照抄。
+
+### 涉及文件
+
+- `.diag/unity_l2d/`（Unity 工程，不入库）：`Assets/Live2D/Cubism/`（SDK 5-r.4）、
+  `Assets/Scripts/AlLive2DModelLoader.cs`、`Assets/Scripts/AlLive2DDriver.cs`、
+  `Assets/Editor/AlRulerBatch.cs`
+- `.diag/unity_l2d/compare_with_gallery.py`（对拍脚本，应迁入 `scripts/diag/`）
+- `gallery_src/index.html`：`__l2DumpAll()` / `__l2DumpAllStr()`（只读导出）
