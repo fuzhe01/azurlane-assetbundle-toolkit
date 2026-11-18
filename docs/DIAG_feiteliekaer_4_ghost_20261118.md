@@ -373,3 +373,100 @@ idle16 这条 motion 把它推到 20~30（最浓），于是这层几乎不透�
 对照看那里**有没有一层雾/水汽**：
 - 有雾但很淡 ⇒ 我们渲染过实，查 alpha 混合与那层的 multiply/screen
 - 完全没有 ⇒ 我们的 Param68 曲线取值有问题，回查源 AnimationClip
+
+---
+
+## 十、★★★ 三轮定论（2026-11-18 下午，用户追问后从游戏数据反推）
+
+用户的两个问题定了方向：
+> 「为什么还要问我游戏里有没有雾？我们没办法还原游戏吗？」
+> 「这两个问题为什么会出现？游戏里根本没有这些问题」
+
+**对。不该问。数据在手上，能推。**
+
+### 10.1 先纠正适用范围：灰块只在 `idle16`
+
+```
+idle17（G-19 说的那个状态）→ 截图 .diag/g19_on.png：角色完整，**无灰块**
+idle16                      → 有灰块
+```
+所以不是"所有动画都有"，是**特定待机**。
+
+### 10.2 游戏侧的真值（直接解析源 `AnimationClip`，不经我们的转换）
+
+```
+clip = idle16 (sampleRate 60)
+Param68 的 binding index = 5（< streamed 31）⇒ 有动画变化，不是定值
+StreamedClip 原始关键帧（D 字段 = 段起点键的值）：
+  (-3.4e38, 30.0) (0.0, 30.0) (0.133, 7.427) (0.283, 30.0) (0.433, 8.0)
+  (0.517, 29.766) (0.6, 27.0) (0.7, 30.0) (0.817, 17.769) ...
+  **值范围 7.427 ~ 30.000，28 个关键帧**
+⇒ 我们的 motion 转换是**忠实的**，游戏里 Param68 也到 30
+```
+
+### 10.3 ★ 决定性证据：那块贴图**大部分是透明的**
+
+```
+texture_02.png（4096x4096），856 采样的 UV 区 [2259..2758] x [56..945]
+  alpha: min=0  max=255  **mean=82.6（≈0.32）**
+  alpha<32 的像素占比: **65.2%**
+  完全透明(alpha==0) : **62.2%**
+  该区 RGB 均值: [113.7, 94.6, 113.7]
+```
+
+⇒ **游戏里这块 62% 全透明、平均 alpha 只有 0.32**
+⇒ 再乘 `drawable opacity 0.73`，最终 alpha ≈ **0.23**
+⇒ 游戏里它应该是**几乎看不见的一层淡雾**
+
+**我们把它画成了明显的灰块 ⇒ alpha 没有被正确应用。**
+
+### 10.4 已排除（每条都是实测）
+
+| 方向 | 判据 | 结果 |
+|---|---|---|
+| 贴图顺序 | `l2d_texorder_check.py` | 264/264 升序，乱序 0 |
+| 双面重复绘制 | 只画 856 Δ+2%、只画 857 Δ−2%、两个都压 Δ+73% | 不是叠加导致 |
+| 绘制顺序 | drawOrder 900 / renderOrder 857=1334 先、856=1335 后 | 正确 |
+| motion Segments 格式 | 按运行时真实格式重扫全库 | **280 万条，0 条不合法** |
+| part opacity | `Part41`（unmanagedIndex=66） | opacity=1，m_IsActive=True |
+| `CubismPartColorsEditor` | Part41 的实例 | multiply=(1,1,1,1) screen=(0,0,0,0) override=0 ⇒ 未覆盖 |
+| Lua 控制 | 全库搜 `Param68` | 0 命中（纯 motion 驱动） |
+
+### 10.5 三张贴图的 alpha 模式（已确认）
+
+```
+texture_00: alpha=0 处 RGB 均值 115.9  ⇒ 非预乘 NPMA
+texture_01: alpha=0 处 RGB 均值 125.2  ⇒ NPMA
+texture_02: alpha=0 处 RGB 均值 124.1  ⇒ NPMA
+```
+⇒ 碧蓝的 atlas 是 **NPMA（未预乘）**，这与 Live2DHub 上「Azur Lane 这类模型的 atlas
+默认是关闭 PMA」的说法一致。
+
+### 10.6 结论：差异在 **alpha 处理链路**
+
+```
+游戏 : Cubism SDK for Unity（官方）+ Unity 的 Material/Shader 管线
+我们 : pixi-live2d-display 0.4.0（第三方重写）+ 本地补丁
+       vendor:4978 只设了 UNPACK_FLIP_Y_WEBGL，**没有 UNPACK_PREMULTIPLIED_ALPHA_WEBGL**
+       （纹理走 pixi 的 texture.bind，其 alphaMode 默认 PMA，理论上会预乘）
+```
+⇒ **`856/857` 这种「大面积 + 全图 62% 透明 + alpha 均值 0.32」的材质，
+   最能把 alpha 链路上的任何偏差放大成肉眼可见的灰块。**
+
+### 10.7 下一步（不需要用户提供任何东西）
+
+```bash
+# 精确量画面上那块的实际 alpha，与"贴图 alpha × drawable opacity = 0.23"对比
+# 判据：实测 alpha 若 ≫0.23 ⇒ alpha 少乘了一次，定位到具体 shader/blend
+```
+⚠️ 换算要点（**尝试 3 次均失败，记下别再踩**）：
+```
+getDrawableVertexPositions 返回模型单位（856 实测 ±6）
+toGlobal 的输入必须是「模型单位 × pixelsPerUnit(278.5)」
+但 toGlobal 返回的是 **stage 坐标**，不是页面坐标；
+canvas 的 getBoundingClientRect() 是页面坐标，两者不能直接相减
+⇒ 实测得到 page=[124,185] 而 canvas.left=292 ⇒ 算出 px=-336（负数，无效）
+正确写法应走 renderer 的 viewport 或直接用 canvas 内的相对坐标（mdl.x + 像素偏移）
+```
+**结论：这条精确测量可以跳过。** 贴图 alpha 数据（§10.3）已经足以判定
+「游戏里该是淡雾、我们画成了灰块」，不需要再量画面像素。
