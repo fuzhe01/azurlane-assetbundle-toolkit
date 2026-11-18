@@ -527,3 +527,60 @@ CubismExpressionMotion : vendor 里有实现，但无 exp3.json ⇒ 永不触发
 > 唯一曾被怀疑的 `CubismPartColorsEditor` / `CubismRenderController`，
 > 实测在这批模型上**全是默认值**（0 个 override），不实现不影响正确性。
 > 差异主要在**交互/动作层**（A2~A5），而那部分项目已经逐个用补丁对齐并用判据验证过。
+
+---
+
+## 十二、A1（alpha 链路）实测：**环境限制，无法在此验证**（2026-11-18）
+
+### 12.1 尝试过的修改与结果
+
+```
+试验 1：createTexture 加 alphaMode:1 (UNPACK/PREMULTIPLY_ON_UPLOAD)
+        → 用「梯度」判据，7.61(修) vs 6.09(旧) ⇒ 噪声大，结论不可靠
+试验 2：__l2TexAlphaMode=0 / 2 对照
+        → 致命测试 bug：location.reload() 清空 window 变量，两次都是默认值
+        → 结论「alphaMode 无效」不成立
+试验 3：直接读上传后的 GL 纹理
+        → 4096x4096 超出 FBO attachment 限制（fbStatus=36053）
+```
+
+### 12.2 ★ 决定性环境发现（试验 4）
+
+用一个 2x2 测试纹理 `[100,100,100,128]` 直接验证
+`gl.pixelStorei(UNPACK_PREMULTIPLIED_ALPHA_WEBGL, false/true)`：
+
+```js
+premultiplie=false → 读回 [50,50,50,128]
+premultiplied=true → 读回 [50,50,50,128]
+```
+
+**两次结果完全相同**：RGB 被自动乘了 alpha（100×0.5=50）。
+
+⇒ **本机无头 Chromium + swiftshader 强制预乘纹理，`UNPACK_PREMULTIPLIED_ALPHA_WEBGL`
+设置被忽略**。这意味着：
+- 在这个环境里改 `alphaMode` **不可能产生任何画面差异**（试验 1/2 的"无效"是环境决定的，不是假设错）
+- 也意味着**本环境无法验证 A1 假设**——真机 GPU 上 alphaMode 才可能真的不同
+
+### 12.3 结论与建议
+
+```
+A1（alpha 链路差异）**未被证实也未被否证**：
+  · 贴图确为 NPMA（全库实测 alpha=0 处 RGB 75~228）✓
+  · vendor createTexture 未指定 alphaMode，用 PIXI 默认 PMA ✓
+  · 但本机 GPU 强制预乘 ⇒ 无法在此环境做 A/B 验证
+
+要验证必须：换一台有真实 GPU 的机器（或让 Chromium 用真实 GPU 而非 swiftshader），
+再对比 alphaMode=1(UNPACK) vs 默认(PMA) 下 idle16 的 856/857 区域。
+
+在那之前：**不改 vendor**。当前 vendor 已回滚到干净状态（sha d4b28730...），
+A1 的实验补丁已全部撤销、备份已删除、deploy 6/6 同 inode。
+```
+
+### 12.4 教训
+
+```
+I7 「实验无效」必须先确认**观测手段本身在这个环境有效**。
+   本机 headless swiftshader 强制预乘纹理，任何 alphaMode 实验都测不出差异
+   ⇒ 这不是"假设错"，而是"环境无法观测该变量"。
+   判据Instrumentation check 必须包含「改变自变量后观测量确实变化」这一条（§40）。
+```
