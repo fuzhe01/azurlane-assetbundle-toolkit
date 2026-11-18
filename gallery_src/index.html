@@ -5740,7 +5740,12 @@ async function renderLive2D(s, sk){
         }
 
         const cg=(im.motionManager&&im.motionManager.state&&im.motionManager.state.currentGroup)||null;
-        return {ok:true, model:mdl.name||null, group:cg, params:params, drawables:drawables};
+        /* 模型名有两个来源，mdl.name 实测为空，必须用 settings.name（值就是目录名，如 antu_2）。
+           settings.url 可给完整路径做二次核对。 */
+        const mname=(im.settings&&im.settings.name)||mdl.name||null;
+        return {ok:true, model:mname,
+                url:(im.settings&&im.settings.url)||null,
+                group:cg, params:params, drawables:drawables};
       };
       window.__l2DumpAllStr=()=>{ try{ return JSON.stringify(window.__l2DumpAll()); }catch(e){ return '{"ok":false,"err":"'+String(e)+'"}'; } };
     }catch(e){}

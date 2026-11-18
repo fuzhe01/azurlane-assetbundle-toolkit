@@ -20315,3 +20315,26 @@ CubismExpressionMotion  CubismMotionManager  CubismMotion  CubismMoc  CubismMode
 `gallery_src/vendor/live2d/pixi-live2d-display-cubism4-patched.js`、
 `gallery_src/index.html`（L13255-13294）、`scripts/diag/verify_l2_physics.py`、
 `.diag/cubism_fw/fw/src/physics/*.ts`（官方 FW 对照）
+
+
+### §579 补充：`Live2DModel.name` 是空的，模型名在 `internalModel.settings.name`
+
+写 `__l2DumpAll()` 时用 `mdl.name` 取模型名，得到空字符串。
+实测两个来源：
+```
+window.__l2ModelRef().name                                    -> ""（空）
+window.__l2ModelRef().internalModel.settings.name            -> "antu_2"
+window.__l2ModelRef().internalModel.settings.url             -> "../Live2D/antu_2/antu_2.model3.json"
+```
+⇒ 模型名必须取 `internalModel.settings.name`（就是目录名），
+`settings.url` 可给完整路径做二次核对。
+
+**影响**：同结构快照里模型名不可信 ⇒ 标尺比对无法确认两边比的是同一份数据。
+这类「字段存在但值为空」的坑，比「字段不存在」更难发现——后者会抛错，前者静默。
+
+**通用判据**：
+```
+凡是要拿一个标识（模型名/参数名/动作组名）当比对键，
+先打印一次真实值，确认非空且语义正确；
+不要因为"这个字段显然该有名字"就跳过验证。
+```
