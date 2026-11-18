@@ -14,14 +14,18 @@ import sys
 import time
 from pathlib import Path
 
-ROOT = Path(r"D:\azurlane-assetbundle-toolkit")
+# 路径唯一出口（AGENTS.md：不许写死绝对路径，AL_ASSETS_ROOT 可覆盖）
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import paths  # noqa: E402
+
+ROOT = Path(paths.ROOT)
 sys.path.insert(0, str(ROOT / "scripts" / "diag"))
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import cdp_helper  # noqa: E402
 
 BASE = "http://127.0.0.1:8778/gallery_v2/index.html"
-
 EV_DUMP = "(function(){ try{ return window.__l2DumpAllStr() }catch(e){ return 'ERR:'+e } })()"
 
 
