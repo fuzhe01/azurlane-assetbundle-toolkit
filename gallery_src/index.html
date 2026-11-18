@@ -2367,8 +2367,16 @@ const COSTUME_DRAG = {
        实测线宽约 225px（x=1114..1339），18px 只覆盖线中心附近 ⇒ 误抓面最小。 */
     'feiteliekaer_4': [{ id:'touch_drag28', label:'分屏占比', dir:'x',
                          lo:-30, hi:30, band:18, prio:9 }],
-  /* 已清空（2026-11-02）。取证见上，恢复时把下面这行填回：
-     'ougen_8': [{ id:'Param373', label:'分屏占比', dir:'x', lo:0, hi:20, band:26, prio:9 }] */
+  /* ★★ 2026-11-18 用户裁定：**游戏里 ougen_8 分屏线本来就能拖**，恢复。
+     ## 为什么之前判断"拖不动"是错的
+     2026-11-02 注释掉时给的证据是「633(FanMeng) 不可见 ⇒ 取不到四边形」。
+     但 `Param373` 驱动的是 **4 个** drawable：[632, 633, 816, 817]，
+     其中 **632 恒定 vis=true / op=1**（模型坐标 7.3 x 27.2，就是画面上那条分屏线本体），
+     633 才是遮罩源（遮罩源 vis=false 是**正常形态**，不该拿它当定位基准）。
+     ⇒ 用 632 的四边形定位，可行。
+     ## band 取值
+     632 的屏幕宽度实测约 1~2px（细线），band=26 是"手指容差"，沿用 2026-11-02 的取值。 */
+  'ougen_8': [{ id:'Param373', label:'分屏占比', dir:'x', lo:0, hi:20, band:26, prio:9 }],
 };
 let l2State = null;
 function stopLive2D(){ if(l2State){ l2State.cancelled=true; if(l2State.off)try{l2State.off()}catch(e){}

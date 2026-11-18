@@ -196,3 +196,98 @@ I7  `PIXI.toGlobal` 的输入是**模型像素**（模型单位 × pixelsPerUnit
 I8  「压制某个参数」如果只设一次，会被 `loadParameters` 每帧覆回；
     必须在冻结帧里设 + 手动重绘，或用 ticker 高优先级每帧重申。
 ```
+
+---
+
+## 七、★★ 二轮更正（2026-11-18 下午，用户纠正）
+
+> 用户明确指出：**「feiteliekaer_4 的灰块也不该存在」**。
+> 所以第三节「原始设计」的判定**被推翻** —— 游戏里没有这个东西，那就是我们渲染错了。
+> 下面是新的结构性发现。
+
+### 7.1 856 / 857 是「同一网格的正反两面」（决定性结构证据）
+
+```
+idx=856: 顶点数 61  constFlags=4  culling=False  叉积符号 cross = -70.30
+idx=857: 顶点数 61  constFlags=4  culling=False  叉积符号 cross = +69.62
+```
+**两者顶点集合完全相同，只是顶点顺序不同（绕序相反）。**
+
+`constFlags = 4` 正是 Cubism 的 `csmIsDoubleSided`（双面标志，
+位定义 `1<<2`：`csmIsBlendAdditive=1, csmIsBlendMultiplicative=2, csmIsDoubleSided=4`）。
+
+⇒ **制作方把一块几何拆成了「正面 + 背面」两个独立 drawable，两者坐标完全重合。**
+⇒ 两个都画 = **同一处被绘制两遍**。
+⇒ 若各自 opacity 0.78，叠加后 `1-(1-0.78)^2 = 0.95`，且两次采样同一贴图区域
+   ⇒ 视觉上比单层更"实"、更"糊"，这与用户看到的"灰色噪点块"一致。
+
+### 7.2 而且 UV 被严重压缩
+
+```
+模型尺寸  : 10.8 x 6.4 模型单位（宽高比 1.69）
+UV 采样区 : 499 x 889 像素（宽高比 0.56）
+屏幕尺寸  : ≈350 x 207 px（模型单位 × ppu × mdl.scale）
+⇒ 889 行的图源被压到 207 行（23%），细节严重丢失
+```
+⇒ 即便只画一遍也是模糊的；画两遍更糊。
+
+### 7.3 待验证的修复方向（按可信度排序）
+
+```
+方向 A（最可能）：856/857 应**只画一面**
+   依据：双面件拆成两个 drawable 且绕序相反，这在 Cubism 里通常是
+        「配合背面剔除」的做法；而两者 culling 都是 False（不剔除），
+        若游戏侧对这类件有其它剔除判据，就会出现"我们画两遍、游戏画一遍"。
+   验证：压制其中一个（只画 856 或只画 857），看画面是否变成"清晰单层"。
+
+方向 B：multiplyColor 未生效
+   依据：G-31 记录过 multiply=[0,0,0] 的阴影层被画成原色（虚影）。
+        但 856/857 实测 multiply=[1,1,1]（无压缩），此方向可能性低。
+
+方向 C：Param68 在游戏里映射到别的属性（不是 opacity）
+   依据：映射关系 opacity = Param68/30 是**我们运行时读出来的**，
+        不能排除是"我们这样算"而不是"游戏这样算"。
+```
+
+### 7.4 下一步（给下个会话，可直接执行）
+
+```bash
+# 只画 856（压制 857），看画面是否变清晰
+py -3 scripts/diag/diag_rect_ghost.py --ship feiteliekaer_4 --clip idle16
+# 然后在页面里：
+#   PIXI.Ticker.shared.stop(); window.__t0=performance.now();
+#   把 857 的 opacity 每帧压 0；PIXI.Ticker.shared.update(window.__t0)
+# 对比截图：若灰块消失且露出清晰画面 ⇒ 方向 A 成立
+```
+
+⚠️ 冻结的正确写法（`__l2AppRef` 不存在）：
+```js
+PIXI.Ticker.shared.stop();  window.__t0 = performance.now();
+// 之后每次重绘：PIXI.Ticker.shared.update(window.__t0)   ← dt=0 可重复
+```
+
+---
+
+## 八、★ 关于「游戏源表笔误」的更正
+
+我在上一版写「`jianye_4` 的 `ParanShoulder*Stretch` 是源表笔误」，
+**这个措辞不成立**。可确认的只有两条事实：
+
+```
+事实 1  `inputs/azdata/ship_l2d.json` 的 3190143/3190144 两行，
+        `parameter` 字段确实写 `ParanShoulderLStretch` / `ParanShoulderRStretch`
+事实 2  `jianye_4` 的 moc3 参数表里是 `ParamShoulderLStretch` / `ParamShoulderRStretch`，
+        全库**没有任何**以 `Paran` 开头的参数名
+```
+
+但「为什么」我**不知道**，也不该断言是开发者笔误。可能的解释至少有三种：
+
+```
+① 开发者确实写错，游戏里这两个 react 参数也无效（玩家感知不到，因为是视线微跟随）
+② 游戏侧的参数查找有容错/别名机制（我们反汇编看到的 Ordinal 匹配可能不是唯一路径）
+③ 这是某个历史版本的遗留字段，对应参数已被重命名
+```
+
+**在拿到游戏侧实际行为证据之前，不应改这条数据**（改了可能偏离游戏）。
+`scan_render_anomaly.py` 把它归入 `R2d-dead` 是**事实陈述（查不到就是查不到）**，
+不是"这是 bug"的判定 —— 文档里已按此措辞记录。
