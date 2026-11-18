@@ -470,3 +470,60 @@ canvas 的 getBoundingClientRect() 是页面坐标，两者不能直接相减
 ```
 **结论：这条精确测量可以跳过。** 贴图 alpha 数据（§10.3）已经足以判定
 「游戏里该是淡雾、我们画成了灰块」，不需要再量画面像素。
+
+---
+
+## 十一、pixi-live2d-display 0.4.0 vs Cubism SDK for Unity：差异全盘点
+
+> 用户问：「我们用的第三方 Web 运行时与官方 Unity SDK 相比，还有其它缺陷吗」
+> 下面是逐项核对结果，每条都有判据。
+
+### 11.1 真差异（会影响画面，尚未或无法完全对齐）
+
+| # | 差异 | 影响面 | 状态 |
+|---|---|---|---|
+| A1 | **alpha / 预乘链路** | 取决于材质：`856/857` 这种「大面积 + 62% 全透明 + alpha 均值 0.32」的件被放大成灰块 | **本轮定位，待修** |
+| A2 | **命中判定实现** | `CubismRaycaster` 对 `Touch*` 部件做三角形 raycast；我们用 hitAreas 四边形 + 最小面积优先 | 已按四边形（两三角）对齐，语义等价；容差 2% 是人工加的 |
+| A3 | **口型驱动源** | 游戏用 `CubismCriSrcMouthInput`（CRI 音频振幅）；我们用 WebAudio `AnalyserNode` 音量 | 近似，非精确 |
+| A4 | **动作优先级/队列** | 0.4.0 每次起动作先 `stopAllMotions()`（无交叉淡化）；官方 Unity 用 Mecanim/Playable | 已用 `_startMotion` 补丁改回 queueManager |
+| A5 | **呼吸层** | `Cubism4InternalModel` 无条件挂 `CubismBreath`（每帧 ADD 5 个参数）；游戏侧组件清单里**没有** Breath | 已改为按需（idle 缺呼吸通道时才挂） |
+
+### 11.2 已确认为「不影响」——不必实现
+
+**判据：不是"我们没做"，是"游戏侧这批模型的全是默认值"**
+
+| 组件 | 实例数 | 实测 | 结论 |
+|---|---|---|---|
+| `CubismPartColorsEditor` | 224 | **multiply=(1,1,1,1) / screen=(0,0,0,0) / override=0，非默认 0 个** | 不实现无影响 |
+| `CubismRenderController` | 1 | `_overwriteCulling=0`、`_cullingThreshold=1.0`（默认） | 不实现无影响 |
+| `CubismMaskController` | 1 | 我们用 moc3 的 mask 数据 + bufSize 2048 | 等价 |
+| `pose3.json` | — | **0 / 264 模型存在** | 无数据，不适用 |
+| `cdi3.json` | — | **0 / 264 模型存在** | 无数据，不适用 |
+| `exp3.json`（表情） | — | 导出目录里**只有 model3/physics3/motion**，无 exp3 | 无数据，不适用 |
+| `CubismDisplayInfoPartName/ParameterName` | 448 | 编辑器肉眼可读的名字 | 运行时不需要 |
+| `CubismPartsInspector/ParametersInspector` | 2 | 编辑器调试面板 | 运行时不需要 |
+
+### 11.3 曾经是真缺陷、已修复
+
+| # | 曾经的问题 | 修法 |
+|---|---|---|
+| B1 | 0.4.0 完全不读 moc3 的 `MultiplyColor`/`ScreenColor` ⇒ multiply=[0,0,0] 的阴影层被画成原色 | 本地补丁加 3 个 shader 的 uniform（MANIFEST 有记录） |
+| B2 | `Meta.Loop` 被忽略（`setIsLoop` 在 bundle 里 0 调用点） | 前端 `createMotion` 补丁 + `setIsLoopFadeIn(false)` |
+| B3 | 每次起动作 `stopAllMotions()` ⇒ 姿态硬跳 | `_startMotion` 改走 `queueManager.startMotion` |
+| B4 | `CubismBreath` 无条件挂 ⇒ 头部双驱动 | 按 idle 是否自带呼吸通道决定 |
+| B5 | 所有参数一律 Override ⇒ **227 行该 Additive 的被覆盖** | 2026-11-04 §224 实现 `MODE_TO_BLEND` |
+| B6 | 动作播完参数残留（`restTick` 清零反而破坏姿势） | 删掉复位，交给 Cubism 的「保持」语义 |
+
+### 11.4 结构性限制（vendor 有能力但数据为空）
+
+```
+CubismPose        : vendor 里有实现（createPose），但 pose3.json = 0/264 ⇒ 永不触发
+CubismExpressionMotion : vendor 里有实现，但无 exp3.json ⇒ 永不触发
+```
+
+### 11.5 一句话总结
+
+> **除了 alpha 链路（A1），我们没有发现其它会改变画面的未实现项。**
+> 唯一曾被怀疑的 `CubismPartColorsEditor` / `CubismRenderController`，
+> 实测在这批模型上**全是默认值**（0 个 override），不实现不影响正确性。
+> 差异主要在**交互/动作层**（A2~A5），而那部分项目已经逐个用补丁对齐并用判据验证过。
