@@ -2,6 +2,34 @@
 
 **生成时间**: 2026-11-18（本会话：两件离线扫描器接入回归；ougen_8 分屏线已修复；feiteliekaer_4 灰块机制查清待游戏对照）
 
+> **🆕 2026-11-18 晚：渲染标尺基建（WF-69）**
+> 为打破「D2 PASS 98 条全部同源自证」这个结构性缺口，引入**不经过被测映射**的外部实现：
+> Unity + 官方 Cubism SDK 5-r.4。定位是**标尺**（出基准 PNG + 全参数/顶点快照），不是替代画廊。
+>
+> | 项 | 状态 |
+> |---|---|
+> | Unity Editor 2022.3.39f1 | 下载中（见 `.diag/cubism_unity/fetch.log`） |
+> | Cubism Unity SDK 5-r.4 + native `Live2DCubismCore.dll` | ✅ 就位（515 文件 / 4.46 MB） |
+> | 工程骨架 + 加载器 + 标尺批处理 | ✅ 已写（`.diag/unity_l2d/`） |
+> | 画廊侧同结构快照出口 `__l2DumpAll()` | ✅ 已接并**真调用验证 PASS** |
+> | 对拍脚本 `scripts/diag/compare_with_gallery.py` | ✅ 已入库 |
+>
+> **已真调用验证（DoD 6.5）**：`__l2DumpAll()` → antu_2 得 425 参数 / 701 带顶点 drawable；
+> feiteliekaer_4 得 478 参数；两者签名不同 ⇒ 有区分力。见 `scripts/diag/verify_dumpall.py`。
+>
+> **⚠️ 两条必须连带说（本轮推翻的旧判断，见 TROUBLESHOOTING §579）**：
+> 1. **「网页端没加载 physics3」是错的**。判据不能搜 `"physics3"` 字面量（0 次命中是正常的，
+>    文件名来自 `FileReferences.Physics` 字段值）。vendor bundle 里有完整加载路径 +
+>    `physics?.evaluate(model, dt)`，且 `verify_l2_physics.py` 早已判过「物理 4/0」。
+> 2. **「换栈到官方 Web Framework 能补物理」也是错的**。pixi-live2d-display 本身就是官方 FW 的移植，
+>    两边**同名类 40 个**（`CubismPhysics` 73 次 / `CubismRenderer_WebGL` / `CubismPose` …）
+>    ⇒ 换栈零算法收益，而代价是 129 行依赖「FW 没有的机制」（`mm.state.currentGroup` 40 行、
+>    ticker 优先级 25 行等）+ 14 处时序重验。**不建议整栈换。**
+>
+> **本库两条硬事实（勿再重跑）**：`physics3.json` **264/264 全有**；`pose3.json` **0/264**
+> ⇒ 「不消费 pose3」不是缺陷（没有 pose3 可消费）。
+
+
 > **🎯 权威方案：`docs/PLAN_gallery_v3_2026-11-06.md`**（建立画廊的完整方案·重定版·已并入外部经验，2026-11-06 原文逐字落库）。**执行以它为准**：目标定义 D1–D5、三阶段顺序、停止条件三条。`docs/PLAN_live2d_v2_2026-11-04.md`（阶段 A–F）作为**补充**：它的阶段 C（判定区 C1/C3/C4）是权威方案的盲区。⚠️ 停止条件三条**当前都是 0**（见权威方案附录 A/C 段），不得据阶段工作项打勾就声称「完善」。
 > **📊 D2 验收现状（2026-11-12 S1060 定稿 —— 剔除 std-convention 自证后重跑）**：
 > **判据已改成真判据（「页面不该为无配置行的区造动作」），全量 816 区重跑完成。**
