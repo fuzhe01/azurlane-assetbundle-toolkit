@@ -1,7 +1,7 @@
 ---
 name: live2d-web-runtime-integration
 description: 在网页里集成 Live2D Cubism Web 运行时做模型渲染与动作播放（pixi 6.5.2 + live2dcubismcore 5.1.0 + pixi-live2d-display 0.4.0 组合），覆盖 model3.json 加载、动作触发（startMotion 传参陷阱）、按部位点击触发（HitAreas 命中判定）、模型尺寸与 fit 基准、交互层反模式、内存销毁与无头 CDP 验证判据，**以及"点模型说话 + 台词字幕"层（§9：语音被下一条动作 dispose、首播竞态、按皮肤序号取词、正文与音频同源、字幕要在全屏目标内、开关验收要反向证据、"这一格没声"要先分清是没接上还是上游没下发）**，**以及逐帧探针的仪器体检前置（§25：十三条仪器 bug，含「手动 `im.update` 步进不能代替自然播放」与「冻结后首帧 extract 仍会推进一次，必须先丢弃一帧」、出帧源解耦、采样点挂 `coreModel.update` 入口、保活必须周期重发、坐标只许用页面出口、`stringify` 丢 undefined 键、pins 对比须先让渡）**，**以及「模型少了一个部件」的定性流程（§27：不透明度绑定反查必须带阳性对照、几何镜像配对区分「有件但关着」与「真的缺件」、真实播放态不冻结审计回答观感、像素差分不能当缺件证据、canvas rect 只许问页面、`getParameterId` 不存在、`getParameterIndex` 越界返回 count）**。当需要让 .moc3/.model3 模型在浏览器里"真的动起来"、或反馈"模型不动/乱抖/点不出动作/显示不全/少一只鞋少一条腿/某个部位消失"、或要在国内网络下载 Live2D 运行时库时使用。触发词：Live2D 网页播放、Cubism 运行时、pixi-live2d-display、Live2DModel 动作、模型点不动、idle 不播、HitAreas 点击、播完动作就卡死、判定区全丢、参数残留复位、模型画面是碎片堆、部件乱叠在一起、贴图错绑、Textures 顺序、加载成功但画面错乱、话没说完就被掐、一点声音都没有、台词字幕、点立绘出声、全屏没字幕、有声没字幕、audio 播放器看不见、逐帧探针、出帧源、1Hz 节流、fps 假绿、探针仪器坏了、部位消失、少一只鞋、少一条腿、部件是不是丢了、参数反查、不透明度绑定、镜像配对、参数效果测量、冻眨眼、相对阈值、整模重建。不适用于 Live2D 模型文件的 AssetBundle 逆向还原（那是 unity-assetbundle-painting-restore）与纯截图导出（headless-chrome-cdp-batch-export）。
-version: 1.10.97
+version: 1.10.98
 ---
 
 # Live2D 网页运行时集成
@@ -4722,5 +4722,84 @@ mainpaintingview.lua / mainlive2dpainting.lua 写在 view/ship/ 下（不存在�
 （MoveCamera 在前者驱动 600 件、后者 0 件）。PoC 只能做**参考**，
 判"我们的渲染对不对"必须回到产品自己的运行时。
 另外用它做参数扫描时必须先 freeze 更新链，否则动作曲线每帧覆盖写入 → 全假数据。
+
+---
+
+## 64. 官方 Cubism Web Framework 作为**第二条渲染分支**接入（2026-11-19，version 1.10.98）
+
+> **何时该走这条**：某个模型用 pixi-live2d-display 怎么调参数都不对，
+> 而同模型在官方 framework 下正确。此时**换参数无用，要换运行时**。
+
+### 64.1 判据：确认是运行时差异，而不是参数选错
+
+同一个 moc3、同一个 core 二进制、同一个参数名、参数值确实写进 core，
+但 pixi 下 `core.update()` 后**全 drawable 顶点 0 变化**，官方 framework 下 600 件动：
+
+```
+# 在页面里扫全 drawable（不只看目标件）
+设参数 lo → core.update() → 记录每件顶点中心
+设参数 hi → core.update() → 再记录
+比较：0 件变化 ⇒ 该参数在本运行时不可消费
+```
+排除清单（这些相同才说明是运行时差异）：moc3 SHA、core SHA、参数名表、
+参数值（api + 内部数组 + 快照）、写入时机（`afterMotionUpdate`）、
+`CubismModel.update()` 实现（两边都是 `_model.update() + resetDynamicFlags()`）。
+
+### 64.2 接入形态：独立 iframe 查看器（最小侵入）
+
+```
+Output/gallery_v2/vendor/cubismfw/
+  viewer.html    独立查看器（core 复用 ../live2d/live2dcubismcore.min.js）
+  framework.js   官方 framework bundle，/Resources/ 改成 window.__L2D_RES_ROOT
+  MANIFEST.json  来源/版本/sha
+模型资源用相对路径 ../../../Live2D/<model>/（不复制）
+```
+主页面只在目标模型上分流：
+```js
+if(sk.key==='ougen_8'){ renderOugen8Official(viewEl); return; }   // 其它模型零改动
+```
+⚠️ **不要**把官方 framework 塞进已有 pixi 页面同一 canvas —— 两套 WebGL 上下文与
+ticker 会互相干扰，且等于重写整个交互层。
+
+### 64.3 分屏/静态构图类需求的「钉住」机制（关键）
+
+自然播放下 motion/物理每帧覆盖参数，直接 `set` 无效。正确做法：
+
+```ts
+// LAppModel.update()
+if (this.__frozen) {                    // 冻结态：跳过动作/物理/眨眼
+  const pin = window.__L2D_PIN;
+  if (pin && isFinite(pin.id) && isFinite(pin.v))
+    this._model.setParameterValueByIndex(pin.id, pin.v);
+  this._model.update();                 // 仍要算顶点，draw 由主循环照常调用
+  return;
+}
+```
+```
+freeze 后**必须手动 render 一次**（否则 canvas 停在上一帧 → 全黑）
+stepDraw(pid,v): 设 __L2D_PIN + cm.update() + subdelegate.getView().render()
+```
+
+### 64.4 六个必踩的坑（本项目实测）
+
+```
+1  getParameterIndex(name) 找不到时返回 count（越界），不是 -1
+   ⇒ 必须校验 idx < count，再自遍历 getParameterId(i).getString().s 兜底
+2  boot 判据不能用 state==='loaded'（会被 freeze 等写脏）
+   ⇒ 看 modelDbg.step.indexOf('CompleteSetup')===0 && textureCount>0
+3  每轮 tick 都调 goto 会重置加载链 ⇒ 只在 model 不匹配时 goto
+4  freeze 后不 render ⇒ 全黑（不是"透明"，是没画）
+5  bundle 里资源根是反引号普通串 ` /Resources/ `，
+   替换表达式时不能塞 ${}（会变字面量），要整串替换成 (window.X||"path")
+6  iframe 里 viewer 在 vendor/cubismfw/，到 Output/Live2D 是 ../../../（三级）
+```
+
+### 64.5 可复用的目录/契约
+
+```
+构建：py -3 scripts/deploy_cubismfw_viewer.py   （从 PoC dist 部署）
+查看器契约：__L2D_SET_SPLIT(v) / __L2D_STATE() / 派发 'l2d-ready' 事件
+扩展更多模型：ModelDir 加名字 + URL ?model=<key>
+```
 
 ---

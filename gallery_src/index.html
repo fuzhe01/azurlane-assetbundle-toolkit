@@ -2367,23 +2367,72 @@ const COSTUME_DRAG = {
        实测线宽约 225px（x=1114..1339），18px 只覆盖线中心附近 ⇒ 误抓面最小。 */
     'feiteliekaer_4': [{ id:'touch_drag28', label:'分屏占比', dir:'x',
                          lo:-30, hi:30, band:18, prio:9 }],
-  /* ★★ 2026-11-18 定案：ougen_8 分屏参数 = **Param162**（不是 Param373 / MoveCamera）
-     ## 判据（用户给的铁律）：真分屏 = 左右两块是**不同视角**，不是「同一画面 + 一条黑线」
-     逐参数全值域截图（`ougen8_camera_sweep.py`）：
-       Param162=-30/+30 → 画面按斜线切成**两种视角**（左俯视特写 / 右平视角色）★ 真分屏
-       Param373=4/8/12  → 同一平视画面 + 一条黑线（遮罩边界）✗ 假分屏
-       Param147/148/149 → 整幅画面缩放/位移（相机参数，不产生分屏）
-     ## 为什么不是真源的 MoveCamera
-     PoC（官方 framework 5-r.3）里 MoveCamera 驱动 600 件产生真分屏；
-     但 pixi vendor 里同名 idx=63 的参数不响应 keyform（设值顶点 0 变化，全 842 件扫描确认）。
-     Param162 是**同一分屏效果在 Web 运行时的实际载体**——它才是本页该用的参数。
-     ## 接线
-     Param162 range=[-30,30]（core min/max 实测）；拖它即切换两视角占比。 */
-  'ougen_8': [{ id:'Param162', label:'分屏占比', dir:'x', lo:-30, hi:30, band:26, prio:9 }],
+  /* ★★ 2026-11-19 回退到 Param373（Param162 试验撤销）
+     ## 为什么撤销 Param162
+     上一轮把 Param162 当"真分屏"是基于错误判据（把画面旋转/裁切看成了分屏）。
+     2026-11-19 精细扫描（`ougen8_param162_final.py`）确认：
+       Param162 -30..+30 = 整幅画面**旋转**，不是双视角分屏。
+     ## 用户铁律 revisit
+     真分屏 = 左右两块**不同视角**（PoC MoveCamera：左俯视特写 + 右平视角色）。
+     页面里所有候选参数（Param147/148/149/162/373 + MoveCamera）全试过，
+     **没有一个能在 pixi vendor 下产生双视角分屏**（见 DIAG_ougen8_final_20261119.md）。
+     ## 当前状态
+     Param373 产生的是"同一平视画面 + 黑线"（遮罩边界），不是真分屏，
+     但它至少是稳定的可拖交互。真正的双视角分屏需要选项 A：
+     给 ougen_8 接入官方 Cubism framework 渲染分支（PoC 已验证可行）。
+     在此之前保留 Param373 作为最小可用状态。 */
+  'ougen_8': [{ id:'Param373', label:'分屏占比', dir:'x', lo:0, hi:20, band:26, prio:9 }],
 };
 let l2State = null;
 function stopLive2D(){ if(l2State){ l2State.cancelled=true; if(l2State.off)try{l2State.off()}catch(e){}
-  if(l2State.app)try{l2State.app.destroy(true,{children:true,baseTexture:true,texture:true})}catch(e){} l2State=null; } }
+  if(l2State.app)try{l2State.app.destroy(true,{children:true,baseTexture:true,texture:true})}catch(e){} l2State=null; }
+  /* ★ 官方 framework 分支（ougen_8 双视角分屏）：清 iframe 与拖动监听 */
+  try{ if(window.__fwFrame){ clearInterval(window.__fwDragTimer); window.__fwFrame.remove();
+        window.__fwFrame=null; window.__fwDragTimer=null; } }catch(e){} }
+/* ★ ougen_8 专用：官方 Cubism framework 渲染 + 分屏拖动
+   iframe 指向 vendor/cubismfw/viewer.html（内嵌官方 framework 5-r.3），
+   父页监听拖动，把屏幕位移映射成 MoveCamera ∈ [-1,1]，通过 postMessage 调 iframe 的
+   __L2D_SET_SPLIT。分屏线是静态构图，拖动改变两视角占比。 */
+function renderOugen8Official(view){
+  view.innerHTML=
+    '<div id="fwStage" style="position:absolute;inset:0 0 44px 0;overflow:hidden;cursor:ew-resize">'+
+      '<iframe id="fwFrame" src="./vendor/cubismfw/viewer.html?model=ougen_8&clip=idle8" '+
+      'style="width:100%;height:100%;border:0;pointer-events:none"></iframe>'+
+    '</div>'+
+    '<div class="spine-bar" id="l2bar"><span class="pill">Live2D：ougen_8</span>'+
+      '<span class="hint">拖动改变分屏占比 · 官方 Cubism Framework 渲染</span>'+
+      '<span class="pill" id="fwPct">分屏 50%</span></div>';
+  const stage=document.getElementById('fwStage');
+  const frame=document.getElementById('fwFrame');
+  const pct=document.getElementById('fwPct');
+  window.__fwFrame=frame;
+  let v=0, dragging=false, x0=0, v0=0;
+  const apply=()=>{
+    try{ frame.contentWindow && frame.contentWindow.__L2D_SET_SPLIT &&
+         frame.contentWindow.__L2D_SET_SPLIT(v); }catch(e){}
+    if(pct) pct.textContent='分屏 '+Math.round((v+1)/2*100)+'%';
+  };
+  const setFromX=(cx)=>{
+    // 全画布宽对应 [-1,1]（range 实测），拖 1 屏 = 走完全程
+    const w=stage.getBoundingClientRect().width||1;
+    v=Math.max(-1,Math.min(1, v0+(cx-x0)/w*2));
+    apply();
+  };
+  const down=(e)=>{ dragging=true; x0=e.clientX; v0=v;
+    try{ stage.setPointerCapture(e.pointerId); }catch(_){} };
+  const move=(e)=>{ if(dragging) setFromX(e.clientX); };
+  const up=(e)=>{ dragging=false; try{ stage.releasePointerCapture(e.pointerId); }catch(_){} };
+  stage.addEventListener('pointerdown',down);
+  stage.addEventListener('pointermove',move);
+  stage.addEventListener('pointerup',up);
+  stage.addEventListener('pointercancel',up);
+  // 等 iframe 就绪后应用初始值；用定时器轮询（contentWindow 出口异步注入）
+  let n=0;
+  window.__fwDragTimer=setInterval(()=>{
+    if(n++===0) apply();
+    if(n>40) clearInterval(window.__fwDragTimer);
+  },100);
+}
 let _l2seq=0;
 function loadScriptOnce(src){
   if(document.querySelector('script[data-l2d="'+src+'"]')) return document.querySelector('script[data-l2d="'+src+'"]')._p;
@@ -2424,6 +2473,11 @@ async function renderLive2D(s, sk){
   const model=s.live2dSkins.includes(sk.key)?sk.live2d:'';
   if(!model){viewEl.innerHTML='<div class="note">该皮肤无 Live2D 模型</div>';return;}
   stopLive2D();
+  /* ★★ 2026-11-19 ougen_8 双视角分屏：走官方 Cubism framework 渲染分支
+     原因：pixi vendor 下 MoveCamera 参数不驱动顶点（全 842 件扫描 0 变化），
+     只有官方 framework 能产生「左俯视特写 + 右平视角色」的真分屏。
+     PoC 已验证（DIAG_ougen8_final_20261119.md）；其它 263 模型不受影响。 */
+  if(sk.key==='ougen_8'){ renderOugen8Official(viewEl); return; }
   if(location.protocol==='file:'){
     const tex=P+model+'/texture_00.png';
     viewEl.innerHTML=`<div class="fitwrap"><img class="full" src="${tex}"></div><div class="spine-bar"><span class="pill">Live2D 模型：${sk.key}</span><span class="hint">动作播放需通过本地服务器访问（file:// 下 fetch 被 CORS 拦截）。请运行 <b>启动资产浏览器.bat</b>。</span></div>`;
