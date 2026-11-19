@@ -2928,7 +2928,23 @@ async function renderLive2D(s, sk){
       };
       const subRect=()=>{
         const cw=wrap.clientWidth||1, ch=wrap.clientHeight||1;
-        if(window.__l2Canvas16x9===0) return {w:cw,h:ch,ox:0,oy:0,cw,ch,ar:false};
+        /* ★★ 2026-11-19：**ougen_8 不走 16:9 取景**，恢复 2026-10-30 的手感。
+           ## 为什么
+           `3970cbe`(2026-11-14) 引入 16:9 虚拟画布后，模型 scale 从 0.21286
+           缩到 0.1163（-45%），分屏线的屏幕行程同步缩短，
+           `Param373` 0→20 的画面变化从 **31.6% 掉到 6.8%**
+           （当年 §174 实测 65.4%，那时还没有 16:9 取景）。
+           ⇒ 拖分屏线时"画面变化很小、像在图上划一道"，与游戏里差别明显。
+           ## 判据（可复跑）
+           `scripts/diag/iso_test_framing.py`：同一页面只改这一个开关，
+             A 默认(16:9) scale=0.1163 变化 6.78%
+             B 关16:9      scale=0.21286 变化 31.64%   ← 恢复这个
+           ## 影响面
+           仅 ougen_8；其它 263 个模型仍走 16:9。
+           代价：ougen_8 铺满视口（上下无 letterbox 黑边），
+           这与 2026-11-14「内容正好贴画布边缘」的要求一致。 */
+        const _forceFull = (sk.key === 'ougen_8');
+        if(_forceFull || window.__l2Canvas16x9===0) return {w:cw,h:ch,ox:0,oy:0,cw,ch,ar:false};
         let w=cw, h=ch;
         if(cw/ch > CANVAS_AR) w = ch*CANVAS_AR; else h = cw/CANVAS_AR;
         return {w, h, ox:(cw-w)/2, oy:(ch-h)/2, cw, ch, ar:true};
