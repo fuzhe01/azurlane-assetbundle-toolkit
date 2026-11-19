@@ -20424,3 +20424,43 @@ Start-Process cmd -ArgumentList "/c","start `"`" `"$cb`"" -Verb RunAs -Wait -Win
 - `CubismUpdateController` 等类型在 `Live2D.Cubism.Framework` 根命名空间；无 asmdef 的 Editor 脚本里
   写全限定名要加 `global::`，否则被解析成 `AzurLane.Live2D.Cubism`（命名空间歧义）。
 - `CubismDrawable` 没有 `Opacity`（在 Part 上）——本轮又踩一次。
+
+
+### §582 最终定位补充（2026-11-19 晚）：不是取景/遮罩，是主体纹理 texture_00 没渲染
+
+**新证据（把上面所有"还说不准"收敛到一个方向）**：
+
+1. **Play Mode（真实帧循环）也是同样的碎片** ⇒ 推翻"批处理模式缺帧循环"假设。
+   探针 `probe_state.txt`：`playing=True model=True params=425 drawables=701 camMain=True frame=19560`。
+2. **白底 + 深色模型验证**：碎片是真碎片，不是"完整但太暗"。
+3. **mesh 顶点 vs 原生顶点算出的相机包围盒完全相同（ortho 都是 166.50）**
+   ⇒ 推翻"顶点坐标系不同导致取景错"。
+4. **决定性**：解析参数快照里每个 drawable 的顶点包围盒，按尺寸排序后发现
+   **所有大 drawable（>50 单位）的纹理索引都是 `tex=1`**：
+   ```
+   yanwu_ALD28  (烟幕特效) 110×172 tex=1
+   ArtMesh414   164×107 tex=1
+   ArtMesh408   168×95  tex=1
+   ArtMesh412/413 ...     tex=1
+   ```
+   截图里那块深色碎片 = texture_01（烟雾/特效层）。
+   ⇒ **texture_00（主体角色立绘）整个没渲染出来**。
+
+**根因方向（收敛但未最终修）**：模型是走磁盘 `LoadAssetAtPath` 回调加载的，
+回调里用 `new Texture2D(2,2).LoadImage(png)` 造纹理，
+但 `ToModel(CubismBuiltinPickers.MaterialPicker, CubismBuiltinPickers.TexturePicker)` 的
+内置 picker 期望的是 **AssetDatabase 里的材质/纹理资源**，与磁盘造的 Texture2D 不匹配 ⇒
+主体材质槽绑不上，只剩部分层用默认材质渲染出来了。
+
+**下一步（唯一值得试的）**：别用 `CubismBuiltinPickers`，改传自定义 picker：
+- Material 用 `Shader.Find("Live2D/Cubism/Unlit")` 现场 `new Material(...)`；
+- Texture 直接返回 `LoadImage` 出来的 Texture2D；
+- 让 `ToModel` 用这两个自定义回调建 renderer。
+或：把模型/纹理先导入 Unity 工程的 Assets 下，走标准 AssetDatabase 流程（最省事但要多一步导入）。
+
+**产物**：Play Mode 截图 `.diag/unity_l2d/preview_white.png` / `preview_meshfit.png`（53312 字节，均为碎片），
+参数真值 `.diag/unity_l2d/ruler_out/antu_2/idle_f0.json`（420720 字节，正确可用）。
+
+**教训（写进方法论）**：判断"渲染对不对"要先按**纹理/材质索引分组统计可见 drawable**，
+而不是盯着画面猜相机/遮罩/朝向——本轮先猜了 6 个方向全错，最后靠数据分组一次定位到 tex=1。
+这正是"读载荷、别猜表象"的又一次验证。

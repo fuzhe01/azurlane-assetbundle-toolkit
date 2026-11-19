@@ -11,7 +11,7 @@
 > | Unity Editor 2022.3.39f1 | ✅ 已装 `D:\Unity 2022.3.39f1`（rev `4e1b0f82c39a` 精确匹配）；安装包两次下载 SHA 不同 → 旧的断点续传副本**已证实损坏**（服务器裁决 6 点新 6/6 旧 2/6），换 fresh 副本装成 |
 > | Unity 许可证 | ✅ 免费 Personal 已激活。OAuth 卡"正在登录"根因＝**提权 Hub(High) 与浏览器(Medium) 完整性级别隔离**，用提权进程把 `unityhub://` 回调喂回 Hub 即成功 |
 > | 工程编译 | ✅ batchmode exit 0、全部脚本编译通过（修掉 4 类编译错：UniTask 未装→去 async、using 缺 Framework、命名空间歧义加 `global::`） |
-> | 标尺批处理 `AlRulerBatch` | ⚠️ 能跑通并出 PNG + 全参数/顶点快照，但**画面只剩一小块扭曲碎片**（模型未完整渲染）——根因指向 **BatchMode 下 Cubism 的遮罩/渲染链未初始化**，尚未解决 |
+> | 标尺批处理 `AlRulerBatch` | ⚠️ 能跑通并出 PNG + 全参数/顶点快照，但**画面只剩一小块碎片**。最终定位：所有大 drawable 都是 `tex=1`（烟雾层），**主体 texture_00 没渲染**——内置 picker 与磁盘加载的 Texture2D 不匹配。Play Mode 同样碎片，排除批处理因素。待改自定义材质/纹理 picker（见 §582） |
 > | 画廊侧同结构快照出口 `__l2DumpAll()` | ✅ 已接并**真调用验证 PASS** |
 > | 对拍脚本 `scripts/diag/compare_with_gallery.py` | ✅ 已入库；**因标尺 PNG 不可用，尚未做真值对拍** |
 >
