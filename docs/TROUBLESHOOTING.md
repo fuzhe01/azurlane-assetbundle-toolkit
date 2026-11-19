@@ -20338,3 +20338,89 @@ window.__l2ModelRef().internalModel.settings.url             -> "../Live2D/antu_
 先打印一次真实值，确认非空且语义正确；
 不要因为"这个字段显然该有名字"就跳过验证。
 ```
+
+
+## §580 Unity 2022 安装包"完整性校验失败" = 断点续传副本局部损坏，抽样测不出来
+
+**现象**：UnitySetup64-2022.3.39f1.exe 大小精确 3,450,231,480、PE 头有效，NSIS 安装却报
+"Installer integrity check has failed. Common causes include incomplete download and damaged media."
+
+### 无效判据（本轮踩过，勿再重跑）
+
+- ❌ **搜文件里 MZ 头数量**：3.4GB 随机数据里 "MZ" 两字节出现 3095 次是概率必然（3.4G/65536≈5万），
+  "多个 MZ 头 = 损坏" 是错的。
+- ❌ **抽样 30 个点逐字节比对服务器全 OK 就断定文件完好**：覆盖率仅 0.06%，损坏躲在两个 48MB 分片里。
+
+### 有效判据（唯一可靠的）
+
+**下第二份完整副本，两份全文件逐块比对**，再用服务器原始数据裁决差异区间：
+```
+旧 fresh SHA 不同：A218197B... vs 5880EFC5...
+全文件 4MB 块比对 → 差异集中在两段连续 48MB 区（2296-2348MB、2920-2972MB）
+从服务器取这 6 个点裁决 → 新 6/6 匹配、旧 2/6 ⇒ 旧的断点续传副本坏了
+```
+根因：最初 `Invoke-WebRequest` 下到 1.4GB EOF + `curl -C -` 续传，衔接处某分片写错区间。
+**教训**：大安装包不要用"续传拼接"当可信副本；要么一次下完，要么全文件哈希比对后再用。
+
+### 顺带（Windows 下载环境）
+
+- 本机代理 `127.0.0.1:7890` 会**剥掉 curl 的 Range 头返回 200 全量** ⇒ 下载必须 `--noproxy '*'` 并
+  清空 `http_proxy/https_proxy`。绕过代理后服务器 Range 正常（各偏移 206 + 正确 Content-Range）。
+- 12 路并发分段下载 ~8MB/s（单连接 ~95-141KB/s，快 ~19 倍）。
+
+## §581 Unity Hub 登录永远"正在登录" = 提权 Hub(High) 与浏览器(Medium) 完整性隔离
+
+**现象**：Unity Hub 点登录 → 跳 Edge → Google 授权成功 → Hub 卡在"正在登录…"转圈。
+日志里 `unityhub://login/?code=...` 回调被处理 2 次，accounts.db 始终无账号。
+
+**根因**：本机 Hub 只能**提权启动**（非提权 Start-Process 立即 exit=0、0 进程，原因未定）；
+提权进程是 High 完整性，Edge 是 Medium，OAuth 回调从 Medium 跨不过 UAC 边界送不到 High 的 Hub。
+
+**修法（已验证成功）**：从 Hub 日志提取最新完整回调 URL，用**提权进程**触发协议：
+```powershell
+# 从 %APPDATA%\UnityHub\logs\info-log.json 取 code/state
+$cb = "unityhub://login/?code=<CODE>&state=<STATE>&locale=zh"
+Start-Process cmd -ArgumentList "/c","start `"`" `"$cb`"" -Verb RunAs -Wait -WindowStyle Hidden
+```
+日志随即出现 `Exchanged a fresh Unity token` + `Successfully activated all entitlement based licenses: UnityPersonal`。
+
+### 附带结论
+
+- 许可证缓存在 `%LOCALAPPDATA%\Unity\licenses\UnityEntitlementLicense.xml`（5864 字节），
+  激活后即使 Hub 全关，batchmode 也能用。
+- batchmode 若连不上许可证（"Connection Refused" channel LicenseClient），是**提权 Hub 的许可证服务
+  跑在 High、batchmode 在 Medium** ⇒ 先杀光所有 Unity Hub / Licensing.Client 进程再跑 batchmode。
+- ⚠️ 目录属主被提权运行改成 BUILTIN\Administrators 不是根因（takeown 修复后非提权仍起不来），
+  别在这条上浪费时间。
+
+## §582 标尺 BatchMode 渲染只剩扭曲碎片 = 未解决（当前停在遮罩/渲染链）
+
+**现象**：`AlRulerBatch.Run` 出图 `ok:true`，但 PNG 整屏品红底、模型只占中心约 0.11% 像素，
+且是一块旋转的纹理碎片。参数快照正确（2 帧 94 个参数变化、物理 425 参数），说明
+**参数/物理链对，渲染链不对**。
+
+### 已排除（都有判据，勿重跑）
+
+| 假设 | 排除判据 |
+|---|---|
+| 相机用 CanvasInformation 定位错（orthoSize=4080） | 改成按 drawable 顶点包围盒后相机对，但画面仍碎片 |
+| 相机朝背面 | 移到 +Z 并 LookAt 后仍碎片 |
+| 没设 `CubismRenderController.CameraToFace` | 设了仍碎片 |
+| `ForceUpdateNow()` 只调一次漏刷 mesh | 源码确认单次已走完整链；调两次反而因重复置 WasJustEnabled 早退 |
+| mesh 顶点没刷新 | 诊断 `drawable0 meshVerts=4, nativeVerts=4` —— 该 drawable 本就是 4 顶点矩形，mesh 正常 |
+| `-nographics` | `cam.Render()` 原生崩溃（RenderMultipleMeshes），必须 `-force-d3d11` |
+
+### 还说不准（下一步验）
+
+- **最可能：遮罩（mask）链未初始化**。Cubism 大部分部件依赖 `CubismMaskController` + mask texture，
+  batchmode 下若 mask 渲染目标没建，需遮罩的部件全被裁掉 ⇒ 只剩少数无遮罩部件（碎片）。
+  验证：给模型显式挂/初始化 `CubismMaskController`，或对比有/无遮罩 drawable 的渲染结果。
+- 备选：在真实 Play Mode（非 batchmode）里跑一帧，让 Unity 自己驱动完整 LateUpdate 链，
+  再从 Editor 存图 —— 绕开 batchmode 缺帧循环的问题。
+
+### 复用坑（已修复在代码里）
+
+- 脚本用 `Cysharp.Threading.Tasks`/UniTask 但工程没装 ⇒ 改成同步（Initialize 里根本没有 await）。
+- `CubismUpdateController` 等类型在 `Live2D.Cubism.Framework` 根命名空间；无 asmdef 的 Editor 脚本里
+  写全限定名要加 `global::`，否则被解析成 `AzurLane.Live2D.Cubism`（命名空间歧义）。
+- `CubismDrawable` 没有 `Opacity`（在 Part 上）——本轮又踩一次。

@@ -1,18 +1,24 @@
 # 碧蓝航线 AssetBundles 解包项目 — 进度总结
 
-**生成时间**: 2026-11-18（本会话：两件离线扫描器接入回归；ougen_8 分屏线已修复；feiteliekaer_4 灰块机制查清待游戏对照）
+**生成时间**: 2026-11-19（渲染标尺：Unity+Cubism SDK 编译跑通、许可证激活、标尺出图仍卡在遮罩/渲染；本行之前的状态见下方 WF-69 段）
 
-> **🆕 2026-11-18 晚：渲染标尺基建（WF-69）**
+> **🆕 2026-11-18 晚起：渲染标尺基建（WF-69）**
 > 为打破「D2 PASS 98 条全部同源自证」这个结构性缺口，引入**不经过被测映射**的外部实现：
 > Unity + 官方 Cubism SDK 5-r.4。定位是**标尺**（出基准 PNG + 全参数/顶点快照），不是替代画廊。
 >
-> | 项 | 状态 |
+> | 项 | 状态 (2026-11-19) |
 > |---|---|
-> | Unity Editor 2022.3.39f1 | 下载中（见 `.diag/cubism_unity/fetch.log`） |
-> | Cubism Unity SDK 5-r.4 + native `Live2DCubismCore.dll` | ✅ 就位（515 文件 / 4.46 MB） |
-> | 工程骨架 + 加载器 + 标尺批处理 | ✅ 已写（`.diag/unity_l2d/`） |
+> | Unity Editor 2022.3.39f1 | ✅ 已装 `D:\Unity 2022.3.39f1`（rev `4e1b0f82c39a` 精确匹配）；安装包两次下载 SHA 不同 → 旧的断点续传副本**已证实损坏**（服务器裁决 6 点新 6/6 旧 2/6），换 fresh 副本装成 |
+> | Unity 许可证 | ✅ 免费 Personal 已激活。OAuth 卡"正在登录"根因＝**提权 Hub(High) 与浏览器(Medium) 完整性级别隔离**，用提权进程把 `unityhub://` 回调喂回 Hub 即成功 |
+> | 工程编译 | ✅ batchmode exit 0、全部脚本编译通过（修掉 4 类编译错：UniTask 未装→去 async、using 缺 Framework、命名空间歧义加 `global::`） |
+> | 标尺批处理 `AlRulerBatch` | ⚠️ 能跑通并出 PNG + 全参数/顶点快照，但**画面只剩一小块扭曲碎片**（模型未完整渲染）——根因指向 **BatchMode 下 Cubism 的遮罩/渲染链未初始化**，尚未解决 |
 > | 画廊侧同结构快照出口 `__l2DumpAll()` | ✅ 已接并**真调用验证 PASS** |
-> | 对拍脚本 `scripts/diag/compare_with_gallery.py` | ✅ 已入库 |
+> | 对拍脚本 `scripts/diag/compare_with_gallery.py` | ✅ 已入库；**因标尺 PNG 不可用，尚未做真值对拍** |
+>
+> **标尺当前可用产物（`ok:true` 但画面不合格）**：antu_2 → 425 参数 / 701 drawable / 109 part /
+> physics=true (425 参数) / 104 动作；2 帧间 94 个参数变化 ⇒ **参数+物理链路正确**。
+> 不可用的只是 PNG：整屏品红底、模型仅占中心约 0.11% 像素。已排除的取景/朝向/双重 ForceUpdate
+> 假设见 TROUBLESHOOTING 新增条目。`-nographics` 会在 `cam.Render()` 原生崩溃，必须用 `-force-d3d11`。
 >
 > **已真调用验证（DoD 6.5）**：`__l2DumpAll()` → antu_2 得 425 参数 / 701 带顶点 drawable；
 > feiteliekaer_4 得 478 参数；两者签名不同 ⇒ 有区分力。见 `scripts/diag/verify_dumpall.py`。
