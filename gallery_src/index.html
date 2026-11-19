@@ -2367,19 +2367,21 @@ const COSTUME_DRAG = {
        实测线宽约 225px（x=1114..1339），18px 只覆盖线中心附近 ⇒ 误抓面最小。 */
     'feiteliekaer_4': [{ id:'touch_drag28', label:'分屏占比', dir:'x',
                          lo:-30, hi:30, band:18, prio:9 }],
-  /* ★★ 2026-11-18 定案：ougen_8 分屏参数 = **Param162**（不是 Param373 / MoveCamera）
-     ## 判据（用户给的铁律）：真分屏 = 左右两块是**不同视角**，不是「同一画面 + 一条黑线」
-     逐参数全值域截图（`ougen8_camera_sweep.py`）：
-       Param162=-30/+30 → 画面按斜线切成**两种视角**（左俯视特写 / 右平视角色）★ 真分屏
-       Param373=4/8/12  → 同一平视画面 + 一条黑线（遮罩边界）✗ 假分屏
-       Param147/148/149 → 整幅画面缩放/位移（相机参数，不产生分屏）
-     ## 为什么不是真源的 MoveCamera
-     PoC（官方 framework 5-r.3）里 MoveCamera 驱动 600 件产生真分屏；
-     但 pixi vendor 里同名 idx=63 的参数不响应 keyform（设值顶点 0 变化，全 842 件扫描确认）。
-     Param162 是**同一分屏效果在 Web 运行时的实际载体**——它才是本页该用的参数。
-     ## 接线
-     Param162 range=[-30,30]（core min/max 实测）；拖它即切换两视角占比。 */
-  'ougen_8': [{ id:'Param162', label:'分屏占比', dir:'x', lo:-30, hi:30, band:26, prio:9 }],
+  /* ★★ 2026-11-19 **回退到最初正确实现**（`c47cf59`），撤销 2026-11-18~19 的两次误改
+     ## 正确配置（`git show c47cf59` 原文，此前实测可拖、可改画面）
+     `Param373` 是分屏线唯一驱动参数：只驱动遮罩 `FanMeng` 一件。
+     lo:0 / hi:20 是 core 实测值域；band:26 手指容差。
+     ## 两次误改（都已撤销，勿重犯）
+     ① Param162 —— 被当成"真分屏"，实测是**整幅画面旋转**，不是分屏。
+     ② 官方 Cubism framework iframe 分支 —— 渲染对了但把整个 Live2D 面板
+        降级成单一 idle8 查看器，动作/判定区/交互全丢，用户明确否决。
+     ## 历史里已写明的排除项（`c47cf59` 注释原文）
+     `Param149` 驱动 667 件，是**整模级相机参数**，拖动会整模提亮 ⇒ 不能用。
+     `Param147/148/149/162` 同属这一类。
+     ## 教训
+     遇到"某参数像分屏"时，先 `git log -S` 查历史是否已定案过，
+     不要从零重推——本项目在这一点上已误判三轮。 */
+  'ougen_8': [{ id:'Param373', label:'分屏占比', dir:'x', lo:0, hi:20, band:26, prio:9 }],
 };
 let l2State = null;
 function stopLive2D(){ if(l2State){ l2State.cancelled=true; if(l2State.off)try{l2State.off()}catch(e){}
