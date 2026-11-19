@@ -20503,3 +20503,50 @@ ReadPixels 时坐标错位**，或 mesh 的 world bounds 与 GPU 实际绘制位
 
 **产物**：`.diag/unity_l2d/prefab_screen2.png`（26625 字节，局部色块）、
 `prefab_probe.txt`（相机/bounds 诊断）、`Assets/Models/antu_2/`（官方导入的模型）。
+
+
+## §584 「用自己项目的产物验证自己」是自证 —— 数据可信度必须分层
+
+**事故形态**（2026-11-20，本轮真实发生）：Unity 标尺里做"点击判定区→播动作"，
+我拿 `Output/gallery_v2/touchareas.json` 的 `group` 字段当判据，得出
+"TouchDrag11 无对应动作，不该播"。用户当场指出：**我们自己项目就没完美还原游戏，
+不该用本身项目数据**。核对 `scripts/extract_hitareas.py` 文档原文：
+
+```
+`groups` 是「交互区 → 动作组」的映射，来源优先级：
+  ① GameObject 上挂着 CubismMotionController 的动画列表（尚未接，留空）；
+  ② 该区同名/近名的动作组（`touch_idle6` / `idle6`）；
+  ③ 空 ⇒ 前端按「进入动作前的 idle」回落（既有语义，不再猜编号）。
+```
+
+⇒ `group` 是**按名字推测**的，不是游戏数据。用它验证 Unity 是否还原 = 自证。
+这与 `PROJECT_STATUS` 里"D2 PASS 98 条全部来自 ship_l2d_map.json，而同源自证，
+真正与真源一致的计数是 0"是同一个错误。
+
+### 数据可信度分层（本项目必须遵守）
+
+| 类别 | 文件 | 能否当判据 |
+|---|---|---|
+| **游戏原始资产** | `moc3` / `model3.json` / `motion3.json` / `physics3.json` / `texture_*.png` | ✅ 真源 |
+| **游戏原始资产** | `anim_state.json`（从游戏 AnimatorController 解析：`m_DefaultState` / `m_Loop` / `m_ConditionConstantArray`） | ✅ 真源 |
+| **游戏原始资产** | HitAreas 的**区域列表**（游戏里 `CubismRaycastable` MonoBehaviour 组件，`extract_hitareas.py` 从 AB 直接读） | ✅ 真源 |
+| **我们项目推断** | `touchareas.json` 的 `group` 字段、`motion_chain.json`（启发式打分）、`ship_l2d_map.json` | ❌ 自证，不可用于验收 |
+
+### 判据写法（可复用）
+
+```
+做"我们是否还原正确"的验证时，判据必须来自被测层之外的原始数据。
+若判据本身来自我们产出的映射表，则该验证无效 —— 哪怕它全绿。
+```
+
+**具体到本次**：Unity 标尺判据改成
+`_clips.ContainsKey(state)`（clip 来自 `model3.json` 的 `FileReferences.Motions`，游戏原始）
++ `_stateSet.Contains(state)`（state 来自 `anim_state.json`，游戏原始），
+彻底不碰 `touchareas.json`。结论随之改变但方向一致：`touch_drag11` / `touch_idle6`
+**在游戏状态机里存在、但没有动作文件** ⇒ 点了不播动作，与游戏行为一致。
+
+### 关于 Azure-Gravure（澄清）
+
+本项目用的 `bungaku-moe/Azure-Gravure` 只取了它搬运的**官方 Cubism SDK 5-r.4**
+（C# 代码 + `Live2DCubismCore.dll`），**不包含**它的任何"还原结果数据"或判定逻辑。
+SDK 本身属于 Live2D 官方实现，可以作为标尺；它的示例场景/映射表一律不用。

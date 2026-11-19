@@ -4916,3 +4916,104 @@ FAST_CORE = 六层各一代表 + 全部零成本静态审计
   `Assets/Editor/AlRulerBatch.cs`
 - `.diag/unity_l2d/compare_with_gallery.py`（对拍脚本，应迁入 `scripts/diag/`）
 - `gallery_src/index.html`：`__l2DumpAll()` / `__l2DumpAllStr()`（只读导出）
+
+
+## WF-70: Unity + Cubism SDK 做 Live2D 标尺 + 动画状态机（完整可复现流程）
+
+**定位**：用 Live2D **官方 SDK**（不经过本项目任何推断表）加载游戏原始资产，
+得到"游戏里应该是什么样"的独立标尺；同时可作可交互 viewer。
+与 WF-69 的关系：WF-69 是初版探索，本条是**跑通后的完整流程**，冲突时以本条为准。
+
+### 环境（一次性）
+
+| 项 | 值 |
+|---|---|
+| Unity Editor | 2022.3.39f1，装在 `D:\Unity 2022.3.39f1`（rev `4e1b0f82c39a`） |
+| SDK | Cubism SDK for Unity 5-r.4（含 native `Live2DCubismCore.dll`） |
+| 工程 | `.diag/unity_l2d`（csc.rsp 加 `-unsafe`） |
+| 许可证 | 免费 Personal，缓存在 `%LOCALAPPDATA%\Unity\licenses\UnityEntitlementLicense.xml` |
+
+**安装包要点**：官方 CDN 单连接被限速 ~100KB/s 但支持 Range；本机代理 `127.0.0.1:7890`
+会剥掉 Range 头返回 200 全量 ⇒ 必须 `--noproxy '*'` 并清空 `http_proxy/https_proxy`。
+12 路并发约 8MB/s。**下完必须全文件哈希比对**（断点续传副本可能局部损坏，
+NSIS 会报 "integrity check has failed"，抽样 30 点也测不出来）。
+
+**许可证激活**：Hub 只能提权启动（High 完整性），浏览器是 Medium，
+OAuth 回调跨不过 UAC 边界 ⇒ 卡"正在登录"。解法：从
+`%APPDATA%\UnityHub\logs\info-log.json` 取最新 `unityhub://login/?code=...&state=...`，
+用**提权进程**触发该协议：
+```powershell
+Start-Process cmd -ArgumentList "/c","start `"`" `"$callback`"" -Verb RunAs -Wait -WindowStyle Hidden
+```
+日志出现 `Exchanged a fresh Unity token` + `Successfully activated ... UnityPersonal` 即成功。
+
+### 加载方式：走官方导入器，不要运行时 ToModel
+
+```
+① 把 Output/Live2D/<模型>/ 整个目录复制到 Assets/Models/<模型>/
+② Unity 自动导入 → CubismImporter 生成 <模型>.prefab（含材质/渲染/物理/mask 全配置）
+③ 场景里 PrefabUtility.InstantiatePrefab 实例化
+```
+运行时 `CubismModel3Json.ToModel(CubismBuiltinPickers...)` 也能加载，
+但材质/mask 绑定与导入器不同（实测主体贴图不显示），**标尺必须用官方 prefab**。
+
+### 相机（关键坑）
+
+- **Live2D 模型正面朝 -Z**，相机必须在 **-Z 侧朝 +Z 看**（`rotation=(0,180,0)`、`z≈-20`）。
+  放在 +Z 会拍到背面 ⇒ 只剩零散碎片。
+- **不能用 `renderer.bounds` 取景**：Live2D 的 mesh bounds 与实际 GPU 绘制位置不同源
+  （实测 bounds 报 center=(-21.89,-84.43) size=88×243，而真实模型在原点附近 ±2）。
+  正确做法：在 Play Mode 里用 `GameObject.Find("PrefabCamera")` 手动对准，
+  或用 `SceneView.lastActiveSceneView.camera` 复制 Scene 视图相机（反射访问，见
+  `AlInteractive.CopySceneCamera()`）。
+- **播放模式禁止保存场景**（`InvalidOperationException: This cannot be used during play mode`）。
+  相机参数只能写文件，停止播放后由 Editor 脚本（`AlCameraPersist`）写回场景。
+
+### 动画状态机（按游戏真源）
+
+游戏侧就是 **Unity AnimatorController**，`Output/gallery_v2/anim_state.json`
+（由 `scripts/extract_anim_state.py` 从游戏 AnimatorController 解析）提供：
+
+| 字段 | 来源 | 用途 |
+|---|---|---|
+| `default` | `m_StateMachineConstant.m_DefaultState` | 默认/回落状态 |
+| `loops` | `m_StateConstant.m_Loop` | 哪些状态循环（不用猜） |
+| `states` | `m_TOS` 平铺清单 | 合法状态全集 |
+| `transitions` | `m_TransitionConstantArray` | 386 条转移 |
+| `dispatch.actionid` | `m_ConditionConstantArray` | `ActionId=12 → touch_head` 等 |
+
+**转移判据（全部真源，不碰推断表）**：
+```
+点击 drawable "TouchHead"
+  → 驼峰转下划线 → "touch_head"
+  → 必须在 states 里（游戏状态机存在该状态）
+  → 且 model3.json 的 Motions 里有该动作组
+  → 播；loops 里的循环，其余播完回 default
+  → 状态存在但无动作文件（touch_drag11 / touch_idle6）→ 不播，只记日志
+```
+
+### 踩坑清单（都已踩过，勿重跑）
+
+- `CubismMotionController.LayerCount` **不能在 Start() 里改大**：内部 `_motionLayers`
+  数组在它自己的 `Start()` 按当时 LayerCount 建好，改大会 `IndexOutOfRangeException`
+  （现象：点击"没反应"，但射线日志显示命中成功）。
+- `CubismDrawable` 没有 `Opacity`（在 `CubismPart` 上）；`VertexPositions` 是 `Vector3[]`。
+- `CubismUpdateController` 等类型在 `Live2D.Cubism.Framework` 根命名空间；
+  无 asmdef 的 Editor 脚本里写全限定名要加 `global::`，否则被解析成 `AzurLane.Live2D.Cubism`。
+- 脚本在 `Assets/Editor` 目录**不能 AddComponent 到场景对象**（"editor script needs to be
+  outside the Editor folder"）⇒ 运行时组件放 `Assets/Scripts`。
+- `ScreenCapture` 在独立模块 `UnityEngine.ScreenCaptureModule`，asmdef 要显式引用；
+  且非交互会话下拍不到 Live2D。
+- **截图三法对比**：`RenderTexture + cam.Render` 拍到空/局部（拍不到 CommandBuffer 遮罩）；
+  `ScreenCapture` 反射调用静默失败；**`协程 WaitForEndOfFrame + ReadPixels` 能拍到真实 Game 视图**。
+  但最可靠的仍是**让用户肉眼看 Unity 窗口**。
+- 自动播放用 **flag 文件 + `EditorApplication.update` 轮询**，不要用 `EditorPrefs`
+  （时序不可靠）或嵌套 `delayCall` 设 `isPlaying`（可能被忽略）。
+
+### 涉及文件
+
+- `.diag/unity_l2d/Assets/Scripts/AlInteractive.cs` — 真源状态机 + 点击 + 相机按钮
+- `.diag/unity_l2d/Assets/Editor/AlPrefabScene.cs` — 建场景 + 注入 anim_state 真源
+- `.diag/unity_l2d/Assets/Editor/AlCameraPersist.cs` — 停播后写回相机参数
+- `.diag/unity_l2d/Assets/Scripts/AlPrefabProbe.cs` — 只读诊断（绝不改相机）
+- 真源：`Output/gallery_v2/anim_state.json`、`Output/Live2D/<模型>/`
