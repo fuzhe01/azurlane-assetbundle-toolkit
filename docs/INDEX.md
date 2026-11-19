@@ -19,7 +19,6 @@
 | [PLAN_live2d_v2_2026-11-04.md](PLAN_live2d_v2_2026-11-04.md) | 313 | 17.1 KB | — |
 | [SHIP_L2D_COVERAGE_2026-11-04.md](SHIP_L2D_COVERAGE_2026-11-04.md) | 169 | 7.0 KB | — |
 | [SOURCE_OF_TRUTH.md](SOURCE_OF_TRUTH.md) | 314 | 23.4 KB | 真源对照（Lua 机制 ↔ 本页实现） |
-| [TODO_live2d_2026-11-03.md](TODO_live2d_2026-11-03.md) | 540 | 28.6 KB | Live2D 待办（历史） |
 | [TROUBLESHOOTING.md](TROUBLESHOOTING.md) | 11948 | 558.4 KB | 问题 → 根因 → 修法（只追加，全部历史判据） |
 | [TRUTH_COVERAGE_AND_GLOBALITY_2026-11-04.md](TRUTH_COVERAGE_AND_GLOBALITY_2026-11-04.md) | 248 | 12.9 KB | — |
 | [WORKFLOWS.md](WORKFLOWS.md) | 4679 | 393.3 KB | 可复用流程（WF-n，含判据/踩坑/涉及文件） |

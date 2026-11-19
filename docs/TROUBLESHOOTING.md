@@ -20198,7 +20198,7 @@ icacls "<dir>"                    # Access is denied ⇒ 非空的可能性未�
 
 ### 涉及文件
 `gallery_src/index.html`（L9-L51）、`scripts/diag/verify_t17_header_comment.py`、
-`scripts/diag/t17_locate_nav.py`、`scripts/diag/t17_dump_header.py`、`docs/TODO_live2d_2026-11-03.md` T17。
+`scripts/diag/t17_locate_nav.py`、`scripts/diag/t17_dump_header.py`、T17。
 
 ## §578 「Lua 只有签名、语义只能猜」导致静默失效 —— IL2CPP 反汇编正解（2026-11-14）
 
