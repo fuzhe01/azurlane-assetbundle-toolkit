@@ -20464,3 +20464,42 @@ Start-Process cmd -ArgumentList "/c","start `"`" `"$cb`"" -Verb RunAs -Wait -Win
 **教训（写进方法论）**：判断"渲染对不对"要先按**纹理/材质索引分组统计可见 drawable**，
 而不是盯着画面猜相机/遮罩/朝向——本轮先猜了 6 个方向全错，最后靠数据分组一次定位到 tex=1。
 这正是"读载荷、别猜表象"的又一次验证。
+
+
+### §583  Unity 官方 prefab 路径验证 + 最终结论（2026-11-19 晚）
+
+**做法**：不用运行时 ToModel，把 antu_2 整个目录（109 文件/43.8MB）复制进
+`Assets/Models/antu_2/`，走官方 CubismImporter 生成 prefab（3.5MB），
+场景直接 `PrefabUtility.InstantiatePrefab`。这是 100% 官方路径，排除我运行时建模型的所有差异。
+
+**成果（工具链层面全部打通）**：
+- 官方导入成功生成 prefab；Play Mode 里 701 个 renderer、352 开启，模型数据完整。
+- 建了一套可靠的自动出图链：flag 文件控制自动播放 + `AlPrefabProbe` 每 30 帧写状态 +
+  `AlScreenShot` 用协程 `WaitForEndOfFrame` + `ReadPixels` 截真实 Game 视图背缓冲
+  （RenderTexture + cam.Render 和 ScreenCapture 反射在 Editor 非交互会话都拍不到 Live2D）。
+- 动态相机取景（Play Mode 里按 mesh bounds 设 ortho/pos/lookAt）成功：
+  `cam pos=(-21.89,-84.43,10) ortho=133.5 dir=(0,0,-1)` 对准模型中心。
+- 截图 `prefab_screen2.png`（26625 字节）终于拍到内容。
+
+**但效果仍不是完整立绘**：截图里是左上角一块倾斜的深色块（约 80×100 px），
+不是角色全身。而且 **probe 读到的 mesh bounds（center=-21.89,-84.43 size=88×243）
+与画面里模型实际位置（左上角小色块）不一致** —— 相机对准了 bounds 中心，
+画面里模型却不在中心。这说明 **Live2D 的 CommandBuffer 遮罩/渲染在 Editor Game 视图
+ReadPixels 时坐标错位**，或 mesh 的 world bounds 与 GPU 实际绘制位置不同源。
+
+**当前判断（诚实）**：
+- ✅ 数据层：Unity + 官方 SDK 能完整加载模型（参数/物理/动作/贴图/材质全对）。
+- ✅ 工具链：自动出图链打通，能稳定产图。
+- ❌ 出图正确性：**尚未得到一张能证明"Unity 完美还原游戏"的完整立绘图**。
+  每条路径（运行时 ToModel / 官方 prefab / batchmode / Play Mode / RenderTexture /
+  ScreenCapture / ReadPixels）都只拿到局部色块或空白。
+
+**下一步若继续**（按优先级）：
+1. 直接在**用户可见的 Unity 编辑器屏幕**上看（不靠 ReadPixels）——当前会话的截屏 API
+   `CopyFromScreen` 句柄失效（非交互会话），但**用户自己能看到 Unity 窗口**。
+   让用户打开 Unity（已停在 PrefabPreviewScene 的 Play Mode）肉眼确认真实效果。
+2. 若用户看到完整角色 → 说明只是我的截图方法有问题，标尺改用用户目视/用户截图。
+3. 若用户也只看到色块 → 才是真的渲染配置问题（可能 Game 视图分辨率/遮罩材质）。
+
+**产物**：`.diag/unity_l2d/prefab_screen2.png`（26625 字节，局部色块）、
+`prefab_probe.txt`（相机/bounds 诊断）、`Assets/Models/antu_2/`（官方导入的模型）。
