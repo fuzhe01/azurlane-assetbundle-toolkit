@@ -135,11 +135,21 @@ def main():
             time.sleep(0.5)
 
             probe = (sv - 0.5) if (isinstance(sv, (int, float)) and sv > 0) else 0.5
-            setv = pg.ev("(()=>{try{const c=window.__l2ModelRef().internalModel.coreModel;"
-                         "const i=c.getParameterIndex('%s'); if(i<0) return null;"
-                         "c.setParameterValueById('%s', %f); c.update();"
-                         "return %f;}catch(e){return null}})()"
-                         % (pid, pid, probe, probe))
+            # 2026-11-20：**写和读必须在同一次 ev 里**。
+            # 上一版把 setv 和 vals 分成两次 CDP 往返（相隔几十毫秒），
+            # 而 vendor 每帧都会跑 idle 动作 ⇒ 这个间隔里 motion 已经把
+            # ParamBodyAngleZ 写回 0 ⇒ 读到 [0,0,0] ⇒ 把「motion 写的」误判成「页面重申」
+            # ⇒ 假失败。实测（同一次 ev 内写完立即连读）5/5 都是 0.5。
+            _a4 = pg.ev("(()=>{try{const c=window.__l2ModelRef().internalModel.coreModel;"
+                        "const i=c.getParameterIndex('%s'); if(i<0) return JSON.stringify({err:1});"
+                        "c.setParameterValueById('%s', %f); c.update();"
+                        "const out=[];"
+                        "for(let k=0;k<3;k++){ out.push(+c.getParameterValueByIndex(i).toFixed(6)); }"
+                        "return JSON.stringify({setv:%f, vals:out});}catch(e){return JSON.stringify({err:String(e)});}})()"
+                        % (pid, pid, probe, probe))
+            _a4j = json.loads(_a4) if _a4 else {}
+            setv = _a4j.get("setv")
+            vals = _a4j.get("vals") or [None, None, None]
             # 2026-11-17：原版写完等 0.9s 再读 3 次（0.5s 间隔），
             # 期间 vendor 会自动回到 idle 动作，而 idle 曲线本身就含 ParamBodyAngleZ
             # ⇒ 读到 0 是「motion 写的」，不是「页面重申的」⇒ 假失败。
@@ -147,13 +157,7 @@ def main():
             # 正确做法：写完**同一帧内**立即读，不给 motion 任何时间窗口。
             # 写完立即连读 3 次（无 sleep）：同一帧内的值只能由页面重申改写，
             # motion 要到下一次 update 才会写，不会干扰。
-            vals = []
-            for _ in range(3):
-                v = pg.ev("(()=>{try{const c=window.__l2ModelRef().internalModel.coreModel;"
-                          "const i=c.getParameterIndex('%s');"
-                          "return i<0?null:+c.getParameterValueByIndex(i).toFixed(6)}"
-                          "catch(e){return null}})()" % pid)
-                vals.append(v)
+
 
             inhold = pg.ev("(()=>{try{return JSON.stringify({"
                            "dt:!!(window.__l2DragTarget&&window.__l2DragTarget['%s']!==undefined)});"

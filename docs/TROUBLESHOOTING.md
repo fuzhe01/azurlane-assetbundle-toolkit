@@ -20550,3 +20550,80 @@ ReadPixels 时坐标错位**，或 mesh 的 world bounds 与 GPU 实际绘制位
 本项目用的 `bungaku-moe/Azure-Gravure` 只取了它搬运的**官方 Cubism SDK 5-r.4**
 （C# 代码 + `Live2DCubismCore.dll`），**不包含**它的任何"还原结果数据"或判定逻辑。
 SDK 本身属于 Live2D 官方实现，可以作为标尺；它的示例场景/映射表一律不用。
+
+---
+
+## §585 Unity 标尺：ougen_8「只脱一只鞋」的真因是**姿态选错**（2026-11-20）
+
+### 现象
+Unity viewer 里点 TouchDrag17（ShoseOff 0→1）后，视觉上像"只脱了一只鞋"，
+甚至看起来参数没作用在鞋上（热图红色落在头部/躯干）。
+
+### 排查中排除的假设（都有阴性对照，不要重跑）
+1. ✗ 参数没写进去 —— 读回 ShoseOff=1.00 OK，OverrideValue 生效
+2. ✗ 参数被 idle 曲线覆盖 —— 已停 motion/store，且用 onPreRender 钉值
+3. ✗ 值域错（配置 [0,1] vs moc3 [-1,1]）—— 三档 -1/0/1 都测过
+4. ✗ range_abs / parts_data 联动缺失 —— ougen_8 的 parts_data 全空，真源无联动
+5. ✗ 模型不一致 —— 4 份 ougen_8.moc3 MD5 完全相同（9B46CE8AA60600AB）
+6. ✗ 顶点没变 —— ShoseOff 确实驱动 12 个 drawable 顶点（world 单位变化 0.4~3.1）
+
+### 真因（来自网页端已验证测试 scripts/diag/_archive/t2_visible_pose_pixel.py）
+`
+它的文件头写得很清楚：
+  login/idle 姿态: ShoseOff 热区 nVis=1  ← 鞋几乎不可见，分不出左右
+  idle9 姿态: 鞋可见 15 件  ← 必须切到这个姿态才能测左右鞋
+做法：先播 idle9 → 冻结 motion → __costumeToggle 切档 → 像素差分
+`
+⇒ **Unity 一直停在 boot 的默认 idle 上测，那个姿态两只鞋本就被身体/姿势挡住，
+   自然"看不出两只鞋变化"。这不是还原 bug，是取景/姿态选错导致的观察错误。**
+
+### 方法论教训（同 §584 数据可信度分层）
+视觉类"少一件"问题，**先确认目标部件在当前姿态下可见**（nVis / 包围盒在画面内），
+再判定参数是否生效。网页端踩过同样的坑（login 姿态测不出，换 idle9 才对），
+其结论就写在测试脚本头部——**写代码前先读它，能省十几轮**。
+"看不出变化" ≠ "参数没生效"，可能是"部件当前不可见"。
+
+### 待验证
+切到 idle9 姿态后再点 TouchDrag17，确认两只鞋是否都脱掉。
+## §578. 用户拍板：停用「30s 自动播 main_*」与「点空白播 main_*」（2026-11-20）
+
+### 一、改动
+```
+① 30s 自动播：`armIdleAutoTimer()` 入口直接 return
+② 空白点击：`const cand=mainIdleGroups();` 之前直接 return
+```
+
+### 二、为什么保留代码而不删
+```
+`armIdleAutoTimer()` 在 空白点击 / play 成功 / 动作回落 / 切皮肤 四处被调；
+全删要连带改 6 个调用点 + `lastChatEvent` 去重 +
+`__l2IdleAutoState` / `__l2IdleAutoDiag` 两个诊断出口 ⇒ 风险高于收益。
+现方式可回去，且回归能做阴阳对照。
+```
+
+### 三、消融开关（回归验收用）
+```
+window.__l2EnableIdleAuto  = true   ⇒ 恢复 30s 自动播
+window.__l2EnableBlankMain = true   ⇒ 恢复点空白播 main_*
+默认均为 false。
+```
+
+### 四、验证（均含阴阳对照）
+```
+自动播：默认 arm ⇒ armed=false；开开关 arm ⇒ armed=true
+          池仍非空 [main_1,main_2,main_3]（证明代码保留完好）
+空白点：默认点 ⇒ 仍在 idle，pill=「已停用」；
+          开开关点 ⇒ 切到 main_2，pill=「空白 → main_2」
+```
+
+### 五、同期修掉的一个假失败（判据稳定性）
+```
+`verify_l2_params.py` A4 把「写 probe」和「读回值」拆成两次 CDP 往返，
+相隔几十毫秒 ⇒ vendor 每帧都跑 idle ⇒ motion 把参数写回 0
+⇒ 读到 [0,0,0] ⇒ 把「motion 写的」误判成「页面重申」
+⇒ 表现为时而 5/5 通过、时而 0/3 失败（不稳定判据）
+修法：写+读合并到**同一次 ev 调用**内 ⇒ 3/3 稳定 0.5。
+⇒ 通用教训：「写一个值再读回来」的判据，必须在同一次调用里完成，
+   否则测的是两次调用之间谁插了一手。
+```
+

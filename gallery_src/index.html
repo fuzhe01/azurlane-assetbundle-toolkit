@@ -2542,7 +2542,15 @@ async function renderLive2D(s, sk){
        现在「暂停恢复 ⇒ 重排」改在 `setPaused(on)` 内部（该处有天然边沿门 `if(_paused===on) return`）。 */
     let lastChatEvent=null;
     const IDLE_AUTO_MS=30000;                 /* 真源 `:256` 的字面量 30（秒） */
-    function armIdleAutoTimer(){
+      function armIdleAutoTimer(){
+        /* ★★ 2026-11-20 用户拍板：**停用「放置 30 秒自动播 main_*」**。
+           真源依据仍在下方（live2dpainting.lua:256 的 30s），代码全部保留，
+           只是它不再被激活 ⇒ 想恢复把下面那行 return 删掉即可。
+           消融开关：`window.__l2EnableIdleAuto = true` ⇒ 恢复原行为（回归验收用）。
+           为什么保留而不删：它连着 `lastChatEvent` 去重、`__l2IdleAutoState`
+           诊断出口，且 `armIdleAutoTimer()` 在空白点击 / play 成功 / 动作回落 /
+           切皮肤 四处被调；全删会连带改动 6 个调用点（风险高于收益）。 */
+        try{ if(!window.__l2EnableIdleAuto) return; }catch(e){ return; }
       try{
         if(_idleAutoTimer){ clearTimeout(_idleAutoTimer); _idleAutoTimer=null; }
         if(window.__l2Paused) return;         /* 真源 `:247 isPuase` */
@@ -15994,6 +16002,17 @@ async function renderLive2D(s, sk){
           }
 
           /* ③ 池 + 随机（不复刻真源越界） */
+          /* ★★ 2026-11-20 用户拍板：**停用「点击空白处播 main_*」**。
+             空白点击仍走完整门链（触摸部位判定 / 正在播非待机动作 丢弃），
+             只在「选动作」这一步直接返回 ⇒ 不播任何 main_N。
+             消融开关：`window.__l2EnableBlankMain = true` ⇒ 恢复原行为。
+             为什么保留：池选择 / lastChatEvent 去重 / sel 回写是真源
+             `live2dpainting.lua` 的完整实现，删掉会丢失对照性。 */
+          if(!(function(){ try{ return !!window.__l2EnableBlankMain; }catch(e){ return false; } })()){
+            try{ const _pill=document.getElementById('l2Hit');
+                 if(_pill) _pill.textContent='空白（点击空白播 main_* 已停用）'; }catch(e){}
+            return;
+          }
           const cand=mainIdleGroups();
           if(cand.length){
             const h=cand[Math.floor(Math.random()*cand.length)];
