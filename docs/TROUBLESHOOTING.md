@@ -20627,3 +20627,92 @@ window.__l2EnableBlankMain = true   ⇒ 恢复点空白播 main_*
    否则测的是两次调用之间谁插了一手。
 ```
 
+
+---
+
+## §586 「一只鞋 / 参数被动作曲线抹掉」的**唯一真因：执行时机**（2026-11-21）
+
+### 一句话
+参数写入必须发生在 SaveParameters **之前**，否则值进不了快照，帧末 RestoreParameters 又把它
+恢复成旧值 —— 表现为"参数读回对、顶点却在动、但视觉看不出变化 / 只改一半"。
+
+### 真源（网页端另一个对话已先解决，Unity 端同源）
+pixi-live2d-display 的真实每帧顺序：
+`js
+update(dt, now) {
+    emit("beforeMotionUpdate");
+    motionManager.update(coreModel, now);   // 动作曲线写参数（idle 的 ShoseOff 恒 0 在这里写）
+    emit("afterMotionUpdate");              // ★ 正确落点
+    model.saveParameters();                 // ★★ 快照在这里
+    emit("beforeModelUpdate");              // ← 错误落点（太晚，快照已存完）
+    model.update();
+    model.loadParameters();                 // ★★ 帧末恢复成快照
+}
+`
+- eforeModelUpdate：save 已跑完 ⇒ 我们的值进不了快照 ⇒ 帧末被 load 抹掉 ⇒ 只能每帧无条件重写兜底
+- fterMotionUpdate：紧接 save ⇒ 值进快照 ⇒ 帧末恢复后仍是我们设的值
+
+网页端修法（一行）：on('beforeModelUpdate', stateApply) → on('afterMotionUpdate', stateApply)，
+一次解决三个问题：①一只鞋 ②丝袜 ③92.3% 多余写。
+
+### Unity 端的等价修法
+CubismUpdateController.LateUpdate()（order=0）里跑整条链：
+`
+motion曲线 → SaveParameters(order=150) → Pose/Physics... → 帧末 RestoreParameters
+`
+AlInteractive 原来是 [DefaultExecutionOrder(30000)] —— 在整条链**之后**才写，值进不了快照。
+改为 [DefaultExecutionOrder(-1000)] —— 在 save 之前写，值进快照。
+
+### 验证判据（有区分力，勿用 ParamShot）
+⚠️ **ParamShot 不适用**：它会主动 store.enabled=false 并自己钉值，绕过了 AlInteractive 的执行顺序，
+   对"order 修复"零区分力 —— 别拿它的图当证据（我在这上面浪费了三轮）。
+
+正确探针 AlShoseStick：不动 store / motion / AlInteractive，走正常 ia.TestClick("TouchDrag17")，
+用 DefaultExecutionOrder(20000)（在 Restore 之后）逐帧读 ShoseOff.Value：
+`
+点击后 60 帧 Value=1.000  ⇒ PASS（值站住了，进了快照）
+`
+若值回落到 0 ⇒ FAIL（被抹掉）。这才是能判死的证据。
+
+### 方法论
+① "参数读回对" **不等于** "视觉生效"：必须读**帧末 Restore 之后**的值，或看**目标部件顶点**。
+② 排查类问题先问"我改的东西进没进快照 / 在不在正确的执行点"，比反复调参数值有效。
+③ 网页端与 Unity 端即使 SDK 不同，只要都是"Cubism 帧循环 + 快照/恢复"模型，根因等价。
+
+---
+
+## §587 探路结论：碧蓝原版有**现成的 Live2D 播放逻辑**(IL2CPP C# 层)（2026-11-29）
+
+### 问题
+星陨 Unity 画廊为何点开即用、我们为何做不到？探路碧蓝原版有没有可复用的播放逻辑。
+
+### 结论
+**碧蓝原版是 IL2CPP 构建，C# 层有完整的 Live2dChar 组件（35 个方法），
+我们此前反推的 Lua 层只是它的上层。** 星陨是 Mono + Spine(无 Live2D)，两者不可比；
+但碧蓝自己就有原生 Live2D 实现，可直接反汇编取语义，不用猜。
+
+### 证据
+- iles/il2cpp/libil2cpp.so(116MB) + global-metadata.dat(v31,17MB)，**项目自带**
+- py -3 scripts/diag/il2cpp_api.py type Live2dChar → index 738，35 方法：
+  - LateUpdate @0x3b83a81 **790B**：遍历参数数组逐个写值(反汇编见 [rax+0x18] 循环 +
+     x59ddeeb 写入调用) —— 这正是我们花几十轮才搞清的"参数应用"核心
+  - SetParameterValue @0x3b83a6d(20B)、AddParameterValue(2个重载)、ChangeParameterData(149B)
+  - SetParaRange @0x3b83658(85B)、GetTouchPart @0x3b83290(498B)、GetDragPart @0x3b83482(470B)
+  - SetCenterPart @0x3b830bb(431B)、FixedReactRange @0x3b83d97(346B)
+- Live2dCharWrap(ToLua 包装)暴露 **9 个参数写入接口 + 1 个官方快照刷新**
+  RefreshParameterStore —— 直接印证我们 §586 的"快照时机"问题原版早有官方解法。
+- 现成产物：docs/spec/csharp_vs_ours.md(原版接口 vs 我们实现的对照表：have 7/partial 6/none 3/unknown 1)、
+  docs/spec/live2dchar_wrap.md、docs/spec/l2d_* 一系列、scripts/diag/il2cpp_api.py
+  （	ype/disasm/probe/ind/uildmap/selftest，结构常量已自检 PASS）。
+
+### 意义（探路成功）
+我们不需要"从零复刻"，而是**已有一份原版 C# 接口对照表**：
+- csharp_vs_ours.md 里 3 个 
+one(SetParaRange / SetCenterPart / FixedReactRange)
+  和 6 个 partial(AddParameterValue / ChangeParameterData / RefreshParameterStore 等)
+  就是**明确的缺口清单** —— 比靠目视找问题可靠得多。
+- 今后遇到"某交互不对"，先查这张表 + il2cpp_api.py probe，直接看真源语义，不再猜。
+
+### 边界（别误读）
+- 原版逻辑是 IL2CPP 机器码，只能**反汇编取语义**，不能像 Mono 那样直接反编译出 C# 源码。
+- 完整重做成"跑原版"不现实(需整套游戏运行时)；价值在于**用原版语义校验我们的重建**。

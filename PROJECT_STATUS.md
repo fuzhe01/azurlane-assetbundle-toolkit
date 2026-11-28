@@ -1,6 +1,18 @@
 # 碧蓝航线 AssetBundles 解包项目 — 进度总结
 
-**生成时间**: 2026-11-19（渲染标尺：Unity+Cubism SDK 编译跑通、许可证激活、标尺出图仍卡在遮罩/渲染；本行之前的状态见下方 WF-69 段）
+**生成时间**: 2026-11-29（Unity 标尺交互链路全部对齐真源：回落 28/28、参数快照时机修复；IL2CPP 探路完成、过期接口对照表已复核。本行之前的状态见下方 WF-69 段）
+
+> **🆕 2026-11-29 收尾：Unity 标尺交互真源对齐 + IL2CPP 探路**
+> - **回落回归修复**：`_beforeAction` 只记录循环待机态（不再记录上一个动作）；动作结束改用渲染层
+>   `CubismMotionController.IsPlayingAnimation()` 而非 `clip.length` 估算；拖拽松手清 `active`。
+>   静态审计 `scripts/diag/audit_l2d_logic.py`（秒级、不占 Unity）：28 动作 + 13 参数全通过；
+>   运行时审计 `AlFallbackAudit` 严格判据（循环待机态）28/28 PASS。详见 §585/§586。
+> - **"一只鞋"真因 = 执行时机**（同网页端 `afterMotionUpdate`）：`AlInteractive` 执行顺序
+>   `30000 → -1000`，让参数在 `SaveParameters` 之前写入快照。`AlShoseStick` 探针读帧末值
+>   60 帧稳定 1.000 ⇒ PASS。详见 §586。**Unity 标尺已恢复干净状态（探针全关、交互正常）**。
+> - **IL2CPP 探路**：确认碧蓝原版自带 `Live2dChar`(35 方法) 原生 Live2D 逻辑，项目自带
+>   `il2cpp_api.py` 可反汇编取语义。复核发现 `csharp_vs_ours.md` 旧"缺口表"已过期——
+>   3 none/6 partial 全部有等价实现，真正未实现的被调用缺口 = 0。详见 §587。
 
 > **🆕 2026-11-18 晚起：渲染标尺基建（WF-69）**
 > 为打破「D2 PASS 98 条全部同源自证」这个结构性缺口，引入**不经过被测映射**的外部实现：
