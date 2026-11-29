@@ -20830,3 +20830,27 @@ AlListenerProbe（真实点击路径，非目视）：
 日志：[AL listener] 动作 'touch_idle11' → ButtHeart1: 0.00 → 12.00 (op=2)
 `
 最终视觉以用户目视为准（§585 判据归属）。
+
+---
+
+## §591 ougen_8 分屏线锯齿阶梯虚影 — MSAA 2x→8x 解决（2026-11-29 用户目视确认）
+
+### 问题与解决
+Unity 画廊 ougen_8 的分屏线（Param373 遮罩边）有**锯齿阶梯状虚影**。
+网页端经验（WF L3110-3112）：artmesh 硬 alpha 边缘露出黑色画布底色，
+mask 提分辨率只能让阶梯变细、不能消除；blur 0.55px 可消但软化整体。
+Unity 端对应修法：**ProjectSettings/QualitySettings.asset 当前 quality level 5 的
+ntiAliasing: 2 → 8**（相机 m_AllowMSAA 已为 1）。
+用户目视确认：虚影消失。
+
+### 观察手段（验证完必须恢复）
+分屏线默认 Param373=0 在画布外看不到，观察时用 AlSplitLineShow/AlSplitPin
+临时把 Param373 pin 到 10 让线进入画面。**验证完已关闭探针、重建场景恢复默认 0。**
+MSAA 8x 是永久修复，保留。
+
+### 与灰块残影的区分（用户明确，勿混）
+- **本条**：分屏线锯齿阶梯虚影，ougen_8，Param373，MSAA 已解决。
+- **另一条**：feiteliekaer_4 idle16 灰块残影（Param68 淡雾），
+  可能是浏览器画廊特有的 alpha 链路问题，Unity 原生 SDK 可能不存在 ⇒
+  **需导入 feiteliekaer_4 让用户在 Unity 画廊目视确认是否存在**，再决定是否修。
+  详见 DIAG_feiteliekaer_4_ghost_20261118.md（但该文件结论多基于 Web 端）。
