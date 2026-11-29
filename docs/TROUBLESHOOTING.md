@@ -20785,3 +20785,48 @@ Unity：LateUpdate 用 dt = Time.deltaTime（真实帧间隔）。
 
 ### 状态
 Unity 标尺已恢复干净场景（所有探针关闭），存档测试键已清，用户从穿鞋态开始验证。
+
+---
+
+## §590 listener_data 遗漏：心型口红印记播完不保留（2026-11-29）
+
+### 为什么遗漏（用户问）
+前面审计只覆盖了**点击→参数/动作**的正向链（存档/回弹/快照时机/点击判据），
+漏掉了**动作播放事件反过来驱动参数**的反向链（listener），因为它不在点击路径上。
+ougen_8 有 3 条 type=7 listener（ButtHeart1/KissShow/无名），正好是"印记"这类效果。
+
+### 真源（live2ddrag.lua:121-203 onListenerEvent + live2d.lua:288 触发）
+`
+listener_data = {"change": [[2,["touch_idle11"],12], [2,["touch_idle24"],0]], "type": 1}
+  type=1 ⇒ 监听 ON_ACTION_PLAY（动作播放时，live2d.lua:288 带 action=动作名）
+  change = [op, [动作名...], 值]；op=2 绝对赋值，op=1 相对加（S830-S833 实测）
+setTargetValue(值) ⇒ 存进持久 target，每帧朝它收敛 ⇒ 盖过 idle 曲线
+`
+ougen_8 具体：	ouch_idle11 曲线把 ButtHeart1 0→12 画出印记，
+但 idle 曲线也有 ButtHeart1=[0,0,0,8,0] ⇒ 回 idle 后会把印记写回 0。
+listener 的 	ouch_idle11→12 持久层就是用来盖过 idle 曲线、让印记保留。
+⚠️ 网页端 S833 曾把这条判成"让路给曲线、非缺陷"——用户目视证明**是缺陷**，以此为准。
+
+### 修法（Unity）
+- AlInteractive 加 AL2DGlobal[] Globals（导出 JSON 的 global 段）+
+  嵌套 ALListenerData{type, change[]} + ALListenerChange{op,actions,value}。
+- PlayState 里 FireListener(state) 分发 ON_ACTION_PLAY。
+- listener 参数独立容器 _listeners，LateUpdate 里**在判定区参数之后**施加 ⇒ 盖过曲线；
+  平滑同样用 fixedDeltaTime + CustomSmoothValue（smooth=6750ms）。
+- listener 参数也存档（revert==-1），Start 读回。
+
+### 两个踩坑（都带阴性对照，别重跑）
+1. **JsonUtility 不能把嵌套数组反序列化成对象字段**：
+   [[2,["touch_idle11"],12]] → op=0,value=0,actions=空（诊断日志证实）。
+   修法：scripts/diag/expand_listener_change.py 把 change 展开成
+   [{"op":2,"actions":[...],"value":12}]。展开前后各验一次结构。
+2. **等待时间必须 > 动作时长 + smooth**：touch_idle11 clip=12.5s、smooth=6.75s；
+   第一版判据只等 4s 就测"播完"，读到 4.13（动作曲线还在画），假 FAIL。
+
+### 验证
+AlListenerProbe（真实点击路径，非目视）：
+`
+① idle 基线 0.00 → ②播完 touch_idle11 12.00 → ③再等5秒仍 12.00 → ④存档 12.00 ⇒ PASS
+日志：[AL listener] 动作 'touch_idle11' → ButtHeart1: 0.00 → 12.00 (op=2)
+`
+最终视觉以用户目视为准（§585 判据归属）。

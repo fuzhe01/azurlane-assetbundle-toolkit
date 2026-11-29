@@ -1,6 +1,12 @@
 # 碧蓝航线 AssetBundles 解包项目 — 进度总结
 
-**生成时间**: 2026-11-29（Unity 标尺交互链路全部对齐真源：回落 28/28、参数快照时机、一只鞋目视确认修复；参数保留三机制按真源补齐并验证；IL2CPP 探路完成、过期接口对照表已复核。本行之前的状态见下方 WF-69 段）
+**生成时间**: 2026-11-29（Unity 标尺交互链路全部对齐真源：回落 28/28、参数快照时机、一只鞋目视确认修复；参数保留三机制 + listener（心型印记）按真源补齐并验证；IL2CPP 探路完成、过期接口对照表已复核。本行之前的状态见下方 WF-69 段）
+
+> **🆕 2026-11-29 listener 机制补齐（§590）**
+> - 补 `listener_data`（反向链：动作播放→改参数，ougen_8 心型口红印记），
+>   `AlListenerProbe` 验证：点 touch_idle11 → ButtHeart1 0→12 → 回 idle 后仍 12 → 存档 12，PASS。
+> - 关键坑：JsonUtility 不能把嵌套数组 `[[2,["touch_idle11"],12]]` 反序列化成对象字段，
+>   须 `scripts/diag/expand_listener_change.py` 展开成对象数组。
 
 > **🆕 2026-11-29 参数保留三机制修复（§588/§589）**
 > - P1 存档：`AlInteractive` 实现真源 `l2d_drag_<id>_<skin>_<ship>_target` 存档键，
