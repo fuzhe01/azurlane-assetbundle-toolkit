@@ -20716,3 +20716,45 @@ one(SetParaRange / SetCenterPart / FixedReactRange)
 ### 边界（别误读）
 - 原版逻辑是 IL2CPP 机器码，只能**反汇编取语义**，不能像 Mono 那样直接反编译出 C# 源码。
 - 完整重做成"跑原版"不现实(需整套游戏运行时)；价值在于**用原版语义校验我们的重建**。
+
+---
+
+## §588 参数保留三机制审计（2026-11-29）——不按现象单点修，按真源逐机制核
+
+### 机制1：存档恢复（revert==-1 跨会话保留）——**Unity 未实现**
+真源（live2ddrag.lua）：
+`
+L81-85   saveParameterFlag = (save_parameter != -1)
+L1442-49 saveData(): if revert==-1 and saveParameterFlag → SaveDragData(id,skin,ship,parameterTargetValue)
+L1468-82 loadData(): 若有存档 → setParameterValue(v) + setTargetValue(v)；
+                     v==startValue 且有 relation → clearRelationValue()
+L278     stopDrag 里**无条件**调 saveData()
+`
+Unity 现状：AlInteractive 无任何 SaveDragData/GetDragData/PlayerPrefs，拖拽结束/点击都**没存档**。
+⇒ **差距**：换了动作、重进、重开 Unity 后，装扮状态（脱的鞋/丝袜）不保留。
+网页端有部分（S461/S536 localStorage _initOvDone），但不是完整 SaveDragData 语义。
+ougen_8 的 save_parameter 值需核（若全 0 则该模型本就该存）。
+
+### 机制2：回弹（revert>0 松手回 start_value）——**基本一致，1 处语义不精确**
+真源：setParameterRevert() **只在 stopDrag(L260) 调一次**；checkReset(L928) 仅 
+ot _active 时递减。
+Unity：ApplyRevert() 在 OnClick(L277)+stopDrag(L252)+拖拽结束(L200) 三处调用。
+⇒ **差距**：ougen_8 的 revert 全为 -1（ApplyRevert 内 evert>0 不成立）⇒ 当前无实际副作用；
+   但语义不精确，遇到 revert>0 的模型会出现"点击也触发回弹"的真源外行为。
+
+### 机制3：快照时机（参数进快照不被曲线抹掉）——**主修复到位，1 处数值 bug**
+真源：CustomSmoothValue 用 Time.fixedDeltaTime（固定常量），每帧只加一次，
+低帧率会变慢是**用户可见的真源行为**（网页端 §759 已证）。
+Unity：LateUpdate 用 dt = Time.deltaTime（真实帧间隔）。
+⇒ **差距**：低帧率时 Unity 参数过渡比游戏快，行为不一致。应改为固定步长。
+   （DefaultExecutionOrder(-1000) 让值在 SaveParameters 之前写入，这部分正确，
+    AlShoseStick 60 帧读回稳定 1.000 已证。）
+
+### 三处差距汇总（按影响排序）
+1. **P1 机制1存档缺失**：装扮状态跨动作/重进不保留（用户报的"参数保留"很可能就是这个）
+2. **P2 机制3 dt 用错**：低帧率过渡偏快（对高帧率无感）
+3. **P3 机制2 多调**：revert>0 模型会有真源外回弹（ougen_8 不受影响）
+
+### 方法论（用户要求，写在这里）
+**不通过一个现象单独修独立问题**——三处都从真源逐条核，列全差距再决定改哪处。
+参数类问题至少这三机制，遇到新现象先对照本表，不要只修眼前那一个。
