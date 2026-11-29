@@ -20854,3 +20854,30 @@ MSAA 8x 是永久修复，保留。
   可能是浏览器画廊特有的 alpha 链路问题，Unity 原生 SDK 可能不存在 ⇒
   **需导入 feiteliekaer_4 让用户在 Unity 画廊目视确认是否存在**，再决定是否修。
   详见 DIAG_feiteliekaer_4_ghost_20261118.md（但该文件结论多基于 Web 端）。
+
+---
+
+## §592 为什么连续漏机制 + 全库机制审计工具（2026-11-29）
+
+### 用户问「为什么会遗漏」
+根因：我按**遇到的现象**逐个查（这个 bug 修这个、那个现象修那个），
+没有按**真源全集枚举**。看到 listener_data 有 type:1 就只实现了 type=1，
+没查全库分布（实际 1:53 / 2:68 / 3:7）⇒ type=2（区名触发，电视画面切换）整类漏掉；
+同样 revert_idle_index / revert_action_index 两类回落机制也没实现。
+
+### 建立可复用审计：scripts/diag/audit_l2d_mechanisms.py
+一次性枚举真源全集（15 种 action_trigger.type、3 种 listener type、全部字段），
+对照 AlInteractive.cs 的消费点，输出 GAP 清单，exit 1 表示有缺口。
+**导入任何新 Live2D 模型前必须跑到 exit 0 或缺口已判定不适用。**
+
+本次审计结果（收敛后）：
+- 已补：listener type=2（电视）、revert_idle_index（待机重置）、revert_action_index（动作重置）
+- 剩余判定为低价值/不适用：gyro 14（手机硬件）、shop_action 91（商店展示）、
+  offset_circle 1、react_condition 57 / react_pos_x/y 75/44（待评估）、listener type=3 7（未知）
+
+### 防遗漏清单
+docs/WORKFLOW_import_new_l2d_model_20261129.md（WF-71）：导入步骤 + 审计 + 4 条踩坑。
+
+### 方法论（写死）
+新模型的机制完整性 = **真源全集枚举** − **C# 消费点**，不是"遇到问题再补"。
+缺口的"不适用"判定必须有依据（如 gyro 是手机硬件），不能默认跳过。
