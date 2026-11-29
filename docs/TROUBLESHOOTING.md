@@ -20758,3 +20758,30 @@ Unity：LateUpdate 用 dt = Time.deltaTime（真实帧间隔）。
 ### 方法论（用户要求，写在这里）
 **不通过一个现象单独修独立问题**——三处都从真源逐条核，列全差距再决定改哪处。
 参数类问题至少这三机制，遇到新现象先对照本表，不要只修眼前那一个。
+
+---
+
+## §589 三处参数保留机制已修（§588 的落地，2026-11-29）
+
+### 修改（全部按真源，非按现象）
+1. **P1 存档**：AlInteractive 加 ShipId/SettingsSkin，实现
+   DragSaveKey = l2d_drag_<id>_<skin>_<ship>_target（真源 live2dconst.lua:35-37）、
+   TryLoadDrag（Start 读，revert==-1 且 saveParameter!=-1 时同时设当前值+目标值）、
+   SaveDrag（OnClick/stopDrag 后写，revert==-1 前置）。
+2. **P2 固定步长**：LateUpdate 的 dt 从 Time.deltaTime 改 Time.fixedDeltaTime
+   （真源 CustomSmoothValue 传 fixedDeltaTime 常量，低帧率变慢是用户可见行为）。
+3. **P3 回弹调用点**：移除 OnClick 里的 ApplyRevert，只在 stopDrag/拖拽结束调
+   （真源 setParameterRevert 仅 L260 stopDrag 调一次）。
+
+### 验证（机器判据，不靠目视）
+- scripts/diag/audit_l2d_3fix.py：P1 六项 + P2 两项 + P3 两项**全过**，exit 0。
+  - ⚠️ 判据自身踩坑：初版把注释里的 "ApplyRevert" 当真调用 ⇒ P3 假 FAIL。
+    加 strip_comments 后更正。这是"判据读注释不读代码"的同类坑（与 §585 同源）。
+- P1 运行时往返：AlSaveRoundTrip 读 ①HasKey=True/GetFloat=-999（手动污染）→ 点后 ②1.000；
+  清污染 + Unity 自写值后，**干净重启读回 1.00** ⇒ 存档闭环 PASS。
+  - 假故障记录：曾用 eg add /t REG_DWORD 手动写 0x3F800000 想模拟 float 1.0，
+    Unity 读回 0.00；原因是手动值与 Unity PlayerPrefs float 编码不符，**非代码 bug**。
+    真实写入侧（PlayerPrefs.SetFloat）读写一致，已证。
+
+### 状态
+Unity 标尺已恢复干净场景（所有探针关闭），存档测试键已清，用户从穿鞋态开始验证。
