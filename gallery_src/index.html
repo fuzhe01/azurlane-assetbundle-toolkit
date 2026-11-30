@@ -2640,6 +2640,10 @@ async function renderLive2D(s, sk){
        和 shift 表同理——构图/提示都依赖它，必须在使用前到。
        内部 loaded 标志保证只拉一次；失败静默（无提示层不影响主渲染）。 */
     try{ await loadL2Tips(); }catch(e){}
+    /* P1-1：氛围层曲线（effect 组）。数据缺失静默降级，不影响主渲染。
+       ⚠️ 这里有和图标层同样的坑：renderLive2D 内多处 `return` 会跳过后续语句。
+       ⇒ 只起「挂载意图」标记，真正加载交给模块级看门狗（见 l2AmbientWatchdog）。 */
+    try{ window.__l2AmbientWant = sk.key; }catch(e){}
     /* ★★ 2026-11-14 第八轮补（同类缺陷第 4 例）：**换模型必须清空目标值表**
        `window.__l2DragTarget` 是 window 级（跨模型共享），而参数名在模型间重复
        （大量 `touch_dragN` 同名）。不清 ⇒ 上一模型拖动后的目标值会带进新模型
@@ -11957,6 +11961,140 @@ async function renderLive2D(s, sk){
       let lastSnap={};
       return {put, commit, cells, snap, getLast:()=>lastSnap};
     })();
+    /* ══════════════════════════════════════════════════════════════════════════
+       P1-1 氛围层（ambient / effect 组常驻叠加）  2026-11-30
+       ── 为什么必须有 ──
+       `effect` 组是游戏里**永远循环播放的叠加动画**（垂发、扶手布微摆等），
+       它不是「某个动作」，而是**始终在跑的背景层**。
+       pixi-live2d-display 的动作队列**一次只能播一支动作**，无法天然叠加两支
+       ⇒ 必须自己按 motion3 曲线逐帧采样，直写参数。
+       ── 真源依据 ──
+       · SIREN `l2d/fx/ambient.js` 头注释：逐帧采样后直写参数，盖在主动作之上
+       · 数据：262/264 模型有 effect 状态，228 个有 effect.motion3.json（Loop=true）
+       · 写入时机：`afterMotionUpdate`（动作求值之后、saveParameters 之前）
+         —— 与 §311 主裁决点同位，值能进快照、不被帧末 loadParameters 抹掉
+       ── 我们的数据（实测）──
+       组名有 4 种变体：effect / effect_hx / effect_shophx / effect_shop_hx
+       ── 开关 ──
+       `window.__l2AmbientOn = false` 可整体关闭（消融对照用）；默认开。
+       ══════════════════════════════════════════════════════════════════════════ */
+    const L2AMBIENT = { groups: null, curves: null, model: null, failed: false };
+
+    /** 该模型有哪些 effect 组（按 anim_state 的 states 判定） */
+    function l2AmbientGroupsOf(modelKey){
+      try{
+        const st = (ANIM_STATE && ANIM_STATE[modelKey]) || null;
+        const states = (st && st.states) || [];
+        const g = states.filter(s => /^effect/i.test(String(s)));
+        return g.length ? g : null;
+      }catch(e){ return null; }
+    }
+
+    /** 加载 effect.motion3.json（每个组一个文件），返回 [{group, curves}] */
+    async function l2LoadAmbientCurves(modelKey, groups){
+      const out = [];
+      for(const g of groups){
+        try{
+          /* 真实资源根：页面在 Output/gallery_v2/，模型在 Output/Live2D/<model>/
+             ⇒ 相对路径是 '../Live2D/'（与页面既有 `P='../'` 约定一致，别写成 './'）。 */
+          const url = '../Live2D/' + encodeURIComponent(modelKey) + '/motion/' + encodeURIComponent(g) + '.motion3.json';
+          const r = await fetch(url + '?v=' + ASSET_VER, {cache:'no-store'});
+          if(!r.ok) continue;
+          const j = await r.json();
+          if(j && j.Curves && j.Curves.length){
+            out.push({ group: g, curves: j.Curves, dur: (j.Meta && j.Meta.Duration) || 0 });
+          }
+        }catch(e){}
+      }
+      return out.length ? out : null;
+    }
+
+    /* 三次贝塞尔 B(s)，与 SIREN ambient.js 同式 */
+    function _l2bez(a,b,c,d,s){ const u=1-s; return u*u*u*a + 3*u*u*s*b + 3*u*s*s*c + s*s*s*d; }
+
+    /* 单条曲线在 t 时刻的值（段类型 0线性 / 1贝塞尔 / 2阶跃 / 3反阶跃） */
+    function _l2SampleCurve(seg, t){
+      let time = seg[0], value = seg[1];
+      for(let i=2;i<seg.length;){
+        const type = seg[i];
+        if(type === 1){
+          const t1 = seg[i+5], v1 = seg[i+6];
+          if(t <= t1){
+            /* 二分求 x(s)=t 的 s，再取 y(s) */
+            let lo=0, hi=1;
+            for(let k=0;k<24;k++){
+              const s=(lo+hi)/2;
+              if(_l2bez(time, seg[i+1], seg[i+3], t1, s) < t) lo=s; else hi=s;
+            }
+            const s=(lo+hi)/2;
+            return _l2bez(value, seg[i+2], seg[i+4], v1, s);
+          }
+          time=t1; value=v1; i+=7;
+        }else{
+          const t1=seg[i+1], v1=seg[i+2];
+          if(t <= t1){
+            if(type===0) return (t1===time) ? v1 : value + ((v1-value)*(t-time))/(t1-time);
+            return (type===3) ? v1 : value;
+          }
+          time=t1; value=v1; i+=3;
+        }
+      }
+      return value;
+    }
+
+    /** 每帧推进氛围层：按时间采样所有 effect 曲线，put 进 paramExec */
+    function l2AmbientTick(core, nowMs){
+      try{
+        if(window.__l2AmbientOn === false) return;
+        const set = L2AMBIENT.curves;
+        if(!set || !set.length) return;
+        for(const ent of set){
+          const dur = ent.dur > 0 ? ent.dur : 0;
+          const t = dur > 0 ? (nowMs / 1000) % dur : 0;   /* Loop 组：按总时长取模 */
+          for(const c of ent.curves){
+            if(c.Target !== 'Parameter') continue;
+            const pid = c.Id;
+            if(!pid) continue;
+            let v;
+            try{ v = _l2SampleCurve(c.Segments, t); }catch(e){ continue; }
+            if(!isFinite(v)) continue;
+            /* P_BASE=10 之下；让路判据与 paramExec 现有三分门一致（曲线驱动 ⇒ 不抢）
+               这里本身就是「曲线值」，用 9 低于一切显式状态，避免压过玩家操作。 */
+            try{ paramExec.put(pid, v, 9); }catch(e){}
+          }
+        }
+      }catch(e){}
+    }
+
+    /** 挂载氛围层（跟随模型切换重建）；由 renderLive2D 调用 */
+    async function l2MountAmbient(modelKey){
+      try{
+        L2AMBIENT.curves = null; L2AMBIENT.failed = false;
+        const groups = l2AmbientGroupsOf(modelKey);
+        if(!groups){ return; }
+        const curves = await l2LoadAmbientCurves(modelKey, groups);
+        if(curves){ L2AMBIENT.curves = curves; }
+        try{ window.__l2AmbientDbg={model:modelKey, groups, loaded:!!curves,
+              curveN: curves ? curves.reduce((a,b)=>a+b.curves.length,0) : 0}; }catch(e){}
+      }catch(e){ L2AMBIENT.failed = true; }
+    }
+    try{ window.__l2AmbientMount=l2MountAmbient; window.__l2AmbientTick=l2AmbientTick; }catch(e){}
+    /* P1-1 看门狗：与图标层同思路 —— renderLive2D 内多处 return 会跳过挂载语句，
+       这里每秒检查「有挂载意图但还没加载」就补一次。@see 图标层 __l2IconWatchdog 的教训。 */
+    if(!window.__l2AmbientWatchdog){
+      window.__l2AmbientWatchdog = setInterval(()=>{
+        try{
+          const want = window.__l2AmbientWant;
+          if(!want) return;
+          if(window.__l2AmbientLoadedFor === want) return;   /* 已加载过 */
+          const im = (window.__l2ModelRef && window.__l2ModelRef() || {}).internalModel;
+          if(!im || !im.coreModel) return;                    /* 模型还没就绪 */
+          window.__l2AmbientLoadedFor = want;                 /* 先占位，防重入 */
+          l2MountAmbient(want).catch(()=>{});
+        }catch(e){}
+      }, 1000);
+    }
+
     /* 探针出口：`__l2ModeToBlend` 已在 2197 行挂载（那里验证会执行）。
        本处**不要重复挂载**：缺少 `MODE_TO_BLEND` 的引用会抛 ReferenceError
        （它定义在 2191 行，本块若执行不到则此处的引用同样无效，且易混淆）。 */
@@ -13659,6 +13797,17 @@ async function renderLive2D(s, sk){
        ⚠️ 中间 4 环节不覆盖玩家参数：搜 `setParameterValue` 与 `addParameterValue` 零命中；
           updateFocus 只写 ParamAngleX/Y/Z + ParamEyeBallX/Y（引擎级，与开关参数不冲突）。
        ⚠️ 必须与 1.2（_wdvSkipIdx 快照摘除）同批做：进快照 = 不想写的帧会留旧快照值。 */
+    /* ═══ P1-1 氛围层接线（2026-11-30）═══
+       必须在 `stateApply` **之后**、`saveParameters` **之前**跑：
+       先让 stateApply 走完主裁决（动作/状态/穿戴），再让氛围层按曲线补 effect 组参数。
+       顺序反了会让主裁决用 P_STATE=30 压掉氛围层（氛围层用 9，故意低于一切显式状态）。
+       用包装而不是再注册一个 listener —— 保证同一次 emit 内顺序确定。 */
+    mdl.internalModel.on('afterMotionUpdate', function(){
+      try{
+        const _t = (typeof performance!=='undefined' && performance.now) ? performance.now() : Date.now();
+        if(typeof l2AmbientTick==='function') l2AmbientTick(core, _t);
+      }catch(e){}
+    });
     mdl.internalModel.on('afterMotionUpdate', stateApply);
     /* ═══ 🔴 2026-11-06（§332）**physics 白名单复写** ═══
        ## 问题（审核的机制级证据）

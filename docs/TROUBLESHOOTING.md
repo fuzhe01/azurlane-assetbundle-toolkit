@@ -21010,3 +21010,37 @@ TouchIdle2  顶点(7.91, -0.62) → stage(231, 81)        画布内
 ⇒ 这也解释了为什么 SIREN 的 HUD 有「出画」这一分类读数。
 
 **教训**：数字小不等于有 bug。先确认数据本身的分布，再判代码对错。
+
+---
+
+## §596 P1-1 氛围层（effect 组常驻叠加）实现（2026-11-30）
+
+### 为什么是"真缺口"
+`effect` 组是游戏里**永远循环播放的叠加动画**（垂发、扶手布微摆）。
+pixi-live2d-display 的动作队列**一次只能播一支动作**，无法叠加
+⇒ 必须自己按 motion3 曲线逐帧采样后直写参数。我们此前**完全没有**（0 处命中）。
+
+### 真源与实现
+```
+数据：anim_state 里 262/264 模型有 effect 状态；228 个有 effect.motion3.json（Loop=true）
+组名 4 种：effect / effect_hx / effect_shophx / effect_shop_hx
+实现：l2MountAmbient（加载曲线）+ l2AmbientTick（每帧采样写 paramExec）
+落点：afterMotionUpdate，且**在 stateApply 之后**（先主裁决、后氛围补）
+优先级：P_BASE 之下用 9（故意低于一切显式状态，不抢玩家操作）
+开关：window.__l2AmbientOn=false 整体关闭（消融对照）
+```
+
+### 三个坑（都实测踩过）
+1. **资源 URL**：页面在 Output/gallery_v2/、模型在 Output/Live2D/
+   ⇒ 必须是 ../Live2D/<model>/motion/，写成 ./<model>/ 会 404（loaded:false）。
+2. **renderLive2D 多处 return 会跳过挂载**（与图标层同源缺陷）
+   ⇒ 改为模块级看门狗 __l2AmbientWatchdog 每秒检查补挂。
+3. **顺序**：氛围层 listener 必须注册在 stateApply **之前**，
+   否则 stateApply 的 P_STATE=30 会压掉氛围层的 9。
+
+### 判据（scripts/diag/verify_p1_ambient.py，5/5 PASS）
+```
+ambient dbg: groups=["effect"] loaded=true curveN=10
+采样：Param108 2.1167→7.95→9.255→3.3025（在变）
+阴性：__l2AmbientOn=false 后停止变化
+```
