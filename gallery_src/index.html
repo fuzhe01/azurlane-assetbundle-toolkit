@@ -2644,6 +2644,8 @@ async function renderLive2D(s, sk){
        ⚠️ 这里有和图标层同样的坑：renderLive2D 内多处 `return` 会跳过后续语句。
        ⇒ 只起「挂载意图」标记，真正加载交给模块级看门狗（见 l2AmbientWatchdog）。 */
     try{ window.__l2AmbientWant = sk.key; }catch(e){}
+    /* P2-1：interaction.json（carry 数据）也交给看门狗，避免 return 跳过 */
+    try{ window.__l2CarryWant = sk.key; }catch(e){}
     /* ★★ 2026-11-14 第八轮补（同类缺陷第 4 例）：**换模型必须清空目标值表**
        `window.__l2DragTarget` 是 window 级（跨模型共享），而参数名在模型间重复
        （大量 `touch_dragN` 同名）。不清 ⇒ 上一模型拖动后的目标值会带进新模型
@@ -4518,6 +4520,11 @@ async function renderLive2D(s, sk){
          ⚠️ 只在 gameMode 生效（`_coolRelease` 内部已判），画廊模式零影响。 */
       try{ _releaseGroup(lg); }catch(e){}
       captureActionState(lg);                       /* 离开动作前，把它的「明确表态」钉进 pin 表 */
+      /* P2-1：连续摆位（carry）落账 —— 把该 clip 的 carry 末值写进 paramExec，
+         实现「菜单摊开后场景位移跨动作保持」（我们此前 0 处处理，全库 65,361 项数据未用）。
+         放在 captureActionState 之后：先落「明确表态」，再落「连续摆位」，
+         两者优先级不同（P_STATE=30 > P_REL=26），顺序不影响结果但语义更清。 */
+      try{ if(typeof l2CarryApply==='function') l2CarryApply(lg); }catch(e){}
 
       /* ================= 回落目标：**只走游戏数据，零打分零猜测** =================
          🔴 2026-11-02 定稿。之前这里有 4 套启发式叠加，每加一层就引一次新 bug：
@@ -12172,6 +12179,65 @@ async function renderLive2D(s, sk){
       }catch(e){}
     }
     try{ window.__l2ClickFxBurst=l2ClickFxBurst; window.__l2ClickFxInit=l2ClickFxInit; }catch(e){}
+    /* ══════════════════════════════════════════════════════════════════════════
+       P2-1 连续摆位层（carry / 场景位移跨动作保留）  2026-11-30
+       ── 真源 ──
+       SIREN `interaction/runtime.js`：状态机把参数分三类
+         · state  开关状态（菜单/眼睛/道具），复位时要跳过
+         · carry  连续摆位（All_X/All_Y/All_Size/All_Angle = 菜单摊开时的场景位移）
+                  —— 跨动作持续保留，**不许被复位抹掉**
+         · pending 已起播未落账的动作
+       ── 我们缺什么 ──
+       实测我们代码里 `All_X/All_Y/All_Size/All_Angle/carry` **全部 0 处命中**
+       ⇒ 连续摆位参数没有任何保留机制。全库 carry 数据 65,361 项（前 50 模型）。
+       后果：动作结束回待机时，场景位移类参数被复位 ⇒ 画面「弹回原位」，
+       与游戏里「菜单摊开后位置保持」不一致。
+       ── 实现（最小改动，不动现有 pins 机制）──
+       新数据：`Output/gallery_v2/interaction/<model>.interaction.json`（本轮烘焙，264 模型）
+               结构 {clips:{clip:{duration,events,state,carry}}}
+       做法：动作结束时（IsFinished），把该 clip 的 carry 末值写进 paramExec（P_REL=26，
+             高于曲线 P_BASE、低于玩家显式状态），实现跨动作保留。
+       ── 开关 ──
+       `window.__l2CarryOn = false` 关闭（消融对照）。
+       ══════════════════════════════════════════════════════════════════════════ */
+    const L2CARRY = { data: null, model: null, applied: null };
+
+    async function l2CarryLoad(modelKey){
+      try{
+        if(L2CARRY.model === modelKey && L2CARRY.data) return L2CARRY.data;
+        const url = './interaction/' + encodeURIComponent(modelKey) + '.interaction.json';
+        const r = await fetch(url + '?v=' + ASSET_VER, {cache:'no-store'});
+        if(!r.ok){ L2CARRY.data = null; L2CARRY.model = modelKey; return null; }
+        const j = await r.json();
+        L2CARRY.data = (j && j.clips) ? j : null;
+        L2CARRY.model = modelKey;
+        try{ window.__l2CarryDbg={model:modelKey, clips:Object.keys((j&&j.clips)||{}).length}; }catch(e){}
+        return L2CARRY.data;
+      }catch(e){ return null; }
+    }
+    try{ window.__l2CarryLoad=l2CarryLoad; }catch(e){}
+
+    /** 动作结束：把该 clip 的 carry 末值落账（跨动作保留） */
+    function l2CarryApply(clipName){
+      try{
+        if(window.__l2CarryOn === false) return 0;
+        const d = L2CARRY.data;
+        if(!d || !d.clips) return 0;
+        const c = d.clips[clipName];
+        if(!c || !c.carry) return 0;
+        let n = 0;
+        for(const pid in c.carry){
+          const ends = c.carry[pid];
+          if(!ends || ends.length < 2) continue;
+          const v = +ends[1];
+          if(!isFinite(v)) continue;
+          try{ paramExec.put(pid, v, (window.__l2PREL||26)); n++; }catch(e){}
+        }
+        if(n){ try{ window.__l2CarryApplied=(window.__l2CarryApplied||0)+n; }catch(e){} }
+        return n;
+      }catch(e){ return 0; }
+    }
+    try{ window.__l2CarryApply=l2CarryApply; }catch(e){}
     /* P1-1 看门狗：与图标层同思路 —— renderLive2D 内多处 return 会跳过挂载语句，
        这里每秒检查「有挂载意图但还没加载」就补一次。@see 图标层 __l2IconWatchdog 的教训。 */
     if(!window.__l2AmbientWatchdog){
@@ -12184,6 +12250,20 @@ async function renderLive2D(s, sk){
           if(!im || !im.coreModel) return;                    /* 模型还没就绪 */
           window.__l2AmbientLoadedFor = want;                 /* 先占位，防重入 */
           l2MountAmbient(want).catch(()=>{});
+        }catch(e){}
+      }, 1000);
+    }
+    /* P2-1 看门狗：interaction.json（carry）同理 */
+    if(!window.__l2CarryWatchdog){
+      window.__l2CarryWatchdog = setInterval(()=>{
+        try{
+          const want = window.__l2CarryWant;
+          if(!want) return;
+          if(window.__l2CarryLoadedFor === want) return;
+          const im = (window.__l2ModelRef && window.__l2ModelRef() || {}).internalModel;
+          if(!im || !im.coreModel) return;
+          window.__l2CarryLoadedFor = want;
+          l2CarryLoad(want).catch(()=>{});
         }catch(e){}
       }, 1000);
     }

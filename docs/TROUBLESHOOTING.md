@@ -21112,3 +21112,54 @@ burst 后粒子数 5 → 0.9s 后 0（自然消失）
 | P1-2 调色板 | ✅ **非缺口**（渲染链本就通，§597） |
 | P1-3 点击涟漪 | ✅ 已实现（本条） |
 | P1-4 誓约戒指 | ✅ 已实现（§597） |
+
+---
+
+## §599 P2-1 连续摆位层（carry）—— 交互状态机的数据层落地（2026-11-30）
+
+### 为什么是"真缺口"（实测）
+`
+我们代码里 All_X / All_Y / All_Size / All_Angle / carry  **全部 0 处命中**
+但全库 carry 数据 **65,361 项**（前 50 模型就有这么多）
+⇒ 连续摆位参数（菜单摊开时的场景位移）没有任何跨动作保留机制
+⇒ 动作结束回待机时会被复位 ⇒ 画面「弹回原位」，与游戏「位置保持」不一致
+`
+真源（SIREN interaction/runtime.js）：状态机把参数分三类
+state（开关）/ carry（连续摆位）/ pending（已起播未落账）。
+
+### 数据层：自己烘焙 interaction.json（SIREN 同构）
+scripts/diag/build_interaction_json.py：从 motion3 曲线的**首末值**生成
+{clips:{clip:{duration,events,state,carry}}}。
+
+**质量验证（ougen_8 vs SIREN 产物）**：
+`
+clips 数 55 = 55
+touch_idle8 的 state 交集 265 项，**值 100% 一致**
+仅 SIREN 多 5 项：ParamAngleX/Y/Z、ParamBodyAngleX/Z（姿态参数，我们 motion3 无对应曲线）
+`
+全量：264 模型、57.3 MB、100 秒。
+
+### 两个实现坑
+1. **不要滤掉恒值曲线**：初版滤了「首末相同」的，state 只剩 8 项；
+   SIREN 保留全部（含 ParamEyeLOpen:[1,1] 这类）——恒值对「状态前置判断」有意义。
+2. **Python 构建脚本不能用 C 风格 /* */ 注释**（我写错一次，SyntaxError）。
+
+### 运行时：增量接入，不动现有 pins
+`
+l2CarryLoad(modelKey)  加载 interaction.json（看门狗补挂，避免 renderLive2D 的 return 跳过）
+l2CarryApply(clipName) 把 carry 末值写进 paramExec（P_REL=26，高于曲线、低于玩家显式状态）
+落点：_fallbackOnce 里 captureActionState(lg) 之后
+开关：window.__l2CarryOn=false
+`
+
+### 判据（scripts/diag/verify_p2_carry.py，4/4 PASS）
+`
+interaction clips 55 = motion3 文件 55
+阳性 apply(touch_idle8) → 7 项；阴性（关开关）→ 0 项
+`
+
+### P2 的边界（重要）
+**没有整体替换现有的 stateApply / pins 机制**。理由：stateApply 69 处引用、
+_truthStateFor 27 处，且已验收的行为（一只鞋/心型印记/电视切换）全依赖它
+⇒ 整体重构风险极高。P2 只做「增量补缺」（carry 层），后续可按需逐个补齐
+state/pending 的语义，每次都有判据与开关。
