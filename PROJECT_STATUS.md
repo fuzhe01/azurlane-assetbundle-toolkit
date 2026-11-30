@@ -1,6 +1,15 @@
 # 碧蓝航线 AssetBundles 解包项目 — 进度总结
 
-**生成时间**: 2026-11-29（Unity 标尺交互链路全部对齐真源：回落 28/28、参数快照时机、一只鞋目视确认修复；参数保留三机制 + listener（心型印记）按真源补齐并验证；IL2CPP 探路完成、过期接口对照表已复核。本行之前的状态见下方 WF-69 段）
+**生成时间**: 2026-11-30（**Unity 画廊放弃**——问题太多，转回网页端。用 SIREN 当标尺对照，补了真缺的逐动作转场时长；对照清单 5 项复核后只剩 1 项真缺。本行之前的状态见下方历史段）
+
+> **🆕 2026-11-30 转回网页端 + SIREN 对照（§593 / audit_siren_vs_ours_20261130.md）**
+> - **Unity 画廊放弃**（用户裁定）：连续暴露多类机制遗漏，不再投入。
+> - **SIREN 对照**：拉源码 `.diag/ref_siren`（只读），28 项机制对照，
+>   初判 5 缺口 → 复核只剩 1 真缺（type3/apply 已由 state_sets 覆盖、去钳位存疑、click_cd 2行冷门）。
+> - **逐动作转场时长修复**：从 Animator `m_TransitionDuration` 提真值（0.5/0.25/0s），
+>   写进 motion3 Meta + 前端 createMotion 主动 setFadeInTime。264 模型 fades 零回退、
+>   7720 motion 抽检零回退、headless 验 idle=0.5/touch_idle21=0.25 PASS。脚本 `verify_motion_fades.py`。
+> - **教训**：导出格式的默认值 ≠ 真源；对照清单 ≠ 施工清单（必须验语义等价）。
 
 > **🆕 2026-11-29 listener 机制补齐（§590）**
 > - 补 `listener_data`（反向链：动作播放→改参数，ougen_8 心型口红印记），

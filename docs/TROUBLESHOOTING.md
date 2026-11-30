@@ -20881,3 +20881,32 @@ docs/WORKFLOW_import_new_l2d_model_20261129.md（WF-71）：导入步骤 + 审�
 ### 方法论（写死）
 新模型的机制完整性 = **真源全集枚举** − **C# 消费点**，不是"遇到问题再补"。
 缺口的"不适用"判定必须有依据（如 gyro 是手机硬件），不能默认跳过。
+
+---
+
+## §593 SIREN 对照后的缺口①修复：逐动作转场时长（2026-11-30）
+
+### 现象与根因
+我们所有 motion3.json 的 FadeInTime/FadeOutTime 被全局写死 0（xtract_motions.py L585-590），
+理由 written："官方 motion3.json 这两个字段恒 0.0（硬切）"。
+**错在把导出格式的样子当真源**：游戏真值在 AnimatorController 的 m_TransitionDuration
+（ougen_8 实测 0.5s×79 / 0.25s×109 / 0s×5，与 SIREN 文档一致）。
+
+### 修法（三段）
+1. scripts/extract_anim_state.py 加 _build_fades()：从 AnyState transition 提 m_TransitionDuration，
+   按 clip 名导出 ades:{default,transitions} 并入 anim_state.json。264 模型全量，
+   除 fades 外字段零变化（已验）。
+2. scripts/diag/apply_motion_fades.py：幂等后处理，把真值写进 motion3.json 的 Meta
+   （不改 extract_motions.py 的曲线逻辑）。7720 个 motion 改动，抽检零回退。
+3. gallery_src/index.html 的 mm.createMotion 包装：主动 m.setFadeInTime(metaIn)。
+   ⚠️ 必须主动设——vendor createMotion 只在 FadeInTime===undefined 时才设，
+   我们写了真值反而不走那条支，CubismMotion._fadeInSeconds 保持 -1 = 硬切。
+
+### 验证
+scripts/diag/verify_motion_fades.py（headless，读**对象实际值**非标签）：
+idle objIn=0.5、touch_idle21 objIn=0.25，全 PASS。
+
+### 认知更正（重要）
+初判 5 个缺口，复核后只剩 1 个真缺：listener type3/apply 已由 state_sets 统一抽象覆盖，
+去钳位存疑（引擎自带钳位 + 本库无参数越界实证），click_cd 2 行冷门暂缓。
+**教训：对照清单不是施工清单，"别人有 X 我们没有同名 X"不等于缺口，必须验语义等价。** 详见 audit_siren_vs_ours_20261130.md §三-bis。

@@ -171,6 +171,60 @@ def _build_dispatch(ctrl, c, clips):
     return out
 
 
+def _build_fades(ctrl, c, clips):
+    """从 Animator 的 AnyState 转移提取**逐动作转场时长**（真源，SIREN fades.json 同源）。
+
+    游戏把 fade 放在 AnimatorController 的 `m_TransitionDuration`，不在 motion3.json——
+    这解释了为什么官方 motion3 的 FadeInTime 恒 0 却不是硬切（我们此前据此全局写死 0，
+    见 extract_motions.py L585 注释）。
+
+    m_HasFixedDuration=True ⇒ 绝对秒；False 且非 0 ⇒ 归一化比例，无法折秒 ⇒ 跳过。
+    同一 clip 多条转移时长冲突时保留先值（与 SIREN animatorFades 一致）。
+    返回 {"default": 众数秒, "transitions": {clip: 秒}}。
+    """
+    import collections
+    out = {'default': None, 'transitions': {}}
+    if not c.m_StateMachineArray:
+        return out
+    sm = c.m_StateMachineArray[0].data
+    states = sm.m_StateConstantArray
+
+    def clip_name_of(state):
+        try:
+            if not state.m_BlendTreeConstantArray:
+                return None
+            nodes = state.m_BlendTreeConstantArray[0].data.m_NodeArray
+            if not nodes:
+                return None
+            cid = nodes[0].data.m_ClipID
+            cl = ctrl.m_AnimationClips
+            if cid is None or not (0 <= cid < len(cl)):
+                return None
+            return clips.get(cl[cid].path_id)
+        except Exception:
+            return None
+
+    durations = []
+    for tref in (sm.m_AnyStateTransitionConstantArray or []):
+        t = tref.data
+        dest = t.m_DestinationState
+        if not (0 <= dest < len(states)):
+            continue
+        name = clip_name_of(states[dest].data)
+        if not name:
+            continue
+        d = float(getattr(t, 'm_TransitionDuration', 0))
+        fixed = getattr(t, 'm_HasFixedDuration', True)
+        if not fixed and d != 0:
+            continue  # 归一化比例，无法折秒
+        durations.append(d)
+        out['transitions'].setdefault(name, round(d, 3))
+
+    if durations:
+        out['default'] = round(collections.Counter(durations).most_common(1)[0][0], 3)
+    return out
+
+
 def parse_model(bundle_path):
     ctrl, clips = _load_controller(bundle_path)
     if ctrl is None:
@@ -239,6 +293,7 @@ def parse_model(bundle_path):
     out['loops'] = sorted(set(loops))
     out['transitions'] = trans
     out['dispatch'] = _build_dispatch(ctrl, c, clips)
+    out['fades'] = _build_fades(ctrl, c, clips)
     return out
 
 

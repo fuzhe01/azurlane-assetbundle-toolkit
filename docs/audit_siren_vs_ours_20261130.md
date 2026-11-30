@@ -70,6 +70,23 @@
 - 小游戏 type13/15/16 是否真实现（37 处命中多为常量定义）
 - CubismBreath 是否真的移除（我们只有 1 处提及）
 
+## 三-bis、实施后的认知更正（2026-11-30 当日复核）
+
+> 上面第二节的缺口清单是**初判**。实施时逐项核实，发现 5 个缺口里只有 1 个真缺——
+> 这正是"照搬 SIREN 清单而不验证自己是否适用"的教训，与 Unity 阶段的错误同源。
+
+| 初判缺口 | 复核结论 | 证据 |
+|---|---|---|
+| ①转场时长 | ✅ **真缺，已修** | anim_state 提取 264 模型 fade（0.5/0.25/0s），写进 motion3 Meta，前端 createMotion 包装主动 setFadeInTime；端到端验 idle=0.5 / touch_idle21=0.25 |
+| ②去钳位 | ⚠️ **存疑，未改** | 引擎写参数自带钳位（vendor L1048）；项目历史"越界"全是顶点越界、非参数越界；SIREN 的小臂 55>30 案例本库无实证 ⇒ 不盲改，待数据验证 |
+| ③listener type=3 | ❌ **非缺口**（已覆盖） | 7 条 param 全非空、state_sets 键是数字 idle 号；网页端 `keyIdle=String(idleNum)` 匹配、`_tp=e.param` 取目标参数 ⇒ state_sets 统一通道已消费 |
+| ④listener apply | ❌ **非缺口**（已覆盖） | 唯一 1 行（guanghui_7/touch_drag8）已展开成 9 个 state_sets 写入，网页端消费 |
+| ⑤click_cd | ⚠️ 真缺但极小（2 行） | 已记 index.html L1883 无承载点，冷门皮肤 901072，暂延后 |
+
+**关键认知**：网页端用 `state_sets` 统一抽象消费 listener（type 1/2/3 全部展开成 `{key:value}`），
+比 SIREN 的"按 type 分支"更强。**"SIREN 有某机制而我们没有同名实现" ≠ 缺口**——
+必须验证语义是否已被等价覆盖，否则就是照抄。
+
 ## 四、方法论收获（写进文档防重犯）
 
 1. **第三方参照的价值**：SIREN 的 `.agent/*.md` 是"实测事实"级文档，
@@ -78,3 +95,11 @@
    遗漏了 type=2；源码 `machineTrigger.js L165-169` 才是完整语义（1=action/2=draw_able_name/3=idle）。
 3. **影响面定量决定优先级**：type3 只 7 行、apply 1 行、click_cd 2 行 → 低优先；
    fades 影响每个动作切换 → 高优先。不要平均用力。
+4. **★ 对照清单不是施工清单**：SIREN 有 `listener_data.type` 分支、有 `fades.json`，
+   我们没同名实现——但前 3 项（type1/2/3 + apply）已被 `state_sets` 统一抽象覆盖，
+   只有 fades 真缺。**"别人有 X 而我们没有叫 X 的东西"必须再验一层语义等价**，
+   否则会像 Unity 阶段那样"照搬机制、越修越乱"。本轮 5 个初判缺口复核后只剩 1 个真缺，
+   就是这条救回来的。
+5. **文件格式的"样子"不等于真源**：官方 motion3.json 的 FadeInTime 恒 0，
+   我们据此认定游戏硬切、全局写死 0（extract_motions.py L585 原注释）。
+   但真值在 Animator 层——**导出格式的默认值是"没有该机制"，不是"机制取默认值"**。
