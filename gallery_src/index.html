@@ -3808,6 +3808,32 @@ async function renderLive2D(s, sk){
         else if(ch===3) matchName=(ctx.idle!==undefined&&ctx.idle!==null)? String(ctx.idle) : null;
         else return false;                      /* 通道 4/5/6/7 真源恒 nil ⇒ 不做任何事 */
         if(!matchName) return false;
+        /* ═══ 🔴 2026-11-30（P3-1）**click_cd 冷却是 click 事件的副作用，先于 listener 匹配** ═══
+           真源 `live2ddrag.lua:205-213 onListenerTrigger`：
+           ```lua
+           if ch == ON_ACTION_DRAG_CLICK(2) then
+             if self.actionTrigger.click_cd and
+                table.contains(self.actionTrigger.click_cd, ev.draw_able_name) then
+               self.nextTriggerTime = self.limitTime        -- ★ 给自己上冷却
+             end
+           ```
+           ⇒ 每次点击，**遍历所有 drag**，谁的 click_cd 名单含被点区，谁就自封 limitTime 冷却。
+           ## 我们此前的问题（本条修的就是它）
+           `_clickCdApply` 写好了、`_clickCdUntil` 也接在点击入口查询了，
+           但 **`_clickCdApply` 从没被调用** ⇒ 冷却表永远空 ⇒ 名单机制形同虚设
+           （TROUBLESHOOTING L1883 那句「没有承载点」就是这个，后来 G5 只补了查询没补写入）。
+           ⚠️ 只在通道 2（DRAG_CLICK）执行，与真源一致。 */
+        if(ch===2 && typeof _clickCdApply==='function'){
+          try{
+            const rowsC=(KEY2ROWS_CACHE&&KEY2ROWS_CACHE[sk.key])||[];
+            for(const r of rowsC){
+              if(!r) continue;
+              const selfDraw=(typeof r.draw==='string')?r.draw:(r.param||null);
+              if(!selfDraw) continue;
+              _clickCdApply(selfDraw, ctx.draw, (typeof r.limit_time==='number')?r.limit_time:undefined);
+            }
+          }catch(e){}
+        }
         const cands=[matchName];
         /* 候选里也放「去下划线的形式」，兼容 `touch_drag3` vs `touchdrag3` 两种写法 */
         const norm=(s)=>String(s).toLowerCase().replace(/_/g,'');
@@ -4646,7 +4672,41 @@ async function renderLive2D(s, sk){
         if(mm.state){ mm.state.currentPriority=0; mm.state.reservePriority=0; }
         mm.currentPriority=0; mm.reservePriority=0;
       }catch(e){}
-      const idx=Math.floor(Math.random()*defs.length);
+      /* ═══ 🔴 2026-11-30（A2）**回落选支改确定性：不再随机** ═══
+         ## 真源（`live2ddrag.lua:1354-1384 updateStateData` + `live2d.lua`）
+         动作结束由控制层显式播 `idle`，并用**当前 `idleIndex`** 解析对应子状态：
+         ```lua
+         setTargetValue / changeIdleIndex(目标 idle 号)
+         l2dIdleIndex = slot1.idleIndex        -- 维护状态，不是每次重抽
+         ```
+         ⇒ **确定性**：回到「状态机当前维护的那个待机变体」。
+         ## 我们原来的行为（错）
+         `Math.floor(Math.random()*defs.length)`：同一动作播完每次都随机回不同待机
+         ⇒ 与 SIREN/游戏对不上（用户目视：「部分动作和 siren 不一样」）。
+         ## 判据
+         同一触发序列连做 5 次，回落的目标组必须**每次都相同**（旧行为会散开）。
+         ## 保底
+         维护值取不到（首轮/idleIndex 未建立）时才退回随机，绝不因此回退不了。
+         ## 开关
+         `window.__l2DetFallback = false` 可退回旧随机行为（消融对照）。 */
+      let idx;
+      try{
+        if(window.__l2DetFallback === false){
+          idx = Math.floor(Math.random()*defs.length);
+        }else{
+          const _ii = (window.__l2IdleIdx !== undefined && window.__l2IdleIdx !== null)
+                      ? Number(window.__l2IdleIdx) : null;
+          if(_ii !== null && isFinite(_ii) && _ii >= 0 && _ii < defs.length){
+            idx = Math.floor(_ii);
+            try{ window.__l2DetFbHits=(window.__l2DetFbHits||0)+1; }catch(e){}
+          }else{
+            idx = Math.floor(Math.random()*defs.length);
+            try{ window.__l2DetFbMiss=(window.__l2DetFbMiss||0)+1; }catch(e){}
+          }
+        }
+        try{ window.__l2DetFbLast={group:dst, idx:idx, defs:defs.length,
+              reason:(window.__l2DetFallback===false?'random':'deterministic')}; }catch(e){}
+      }catch(e){ idx = Math.floor(Math.random()*defs.length); }
       _fbFor=lg;
       _inFb=true;                                   /* 回落目标不覆盖 lastGroup */
       let p=null;
@@ -5643,6 +5703,14 @@ async function renderLive2D(s, sk){
             const _idleChange=(_prevIdle!==g) || (_newVno!==_oldVno);
             window.__l2IdleChange={idle:_newVno, idle_change:_idleChange,
                                    from:_prevIdle, to:g, at:performance.now()};
+            /* ═══ A2：维护「当前待机变体号」= 真源的 `l2dIdleIndex` ═══
+               回落用它做确定性选支（见 _fallbackOnce 里 A2 那段）。
+               真源 `updateStateData:1383` 就是把 slot1.idleIndex 存进 l2dIdleIndex，
+               动作播完按它解析子状态，**不是每次随机重抽**。
+               ⚠️ 这里用变体号（_newVno），不是组名 —— 与真源的数值语义一致。 */
+            if(_newVno !== null && _newVno !== undefined){
+              try{ window.__l2IdleIdx = _newVno; }catch(e){}
+            }
             if(_idleChange){
               try{
                 const _truth=_truthStateFor(g);

@@ -21163,3 +21163,35 @@ interaction clips 55 = motion3 文件 55
 _truthStateFor 27 处，且已验收的行为（一只鞋/心型印记/电视切换）全依赖它
 ⇒ 整体重构风险极高。P2 只做「增量补缺」（carry 层），后续可按需逐个补齐
 state/pending 的语义，每次都有判据与开关。
+
+---
+
+## §600 A2 待机回落改确定性 + P3-1 click_cd 接线（2026-11-30）
+
+### A2：部分动作与 SIREN 不一样的根因
+``` 
+原实现 gap（L4675）：const idx=Math.floor(Math.random()*defs.length)
+⇒ 同一动作播完，每次随机回不同待机变体，与 SIREN/游戏对不上
+```
+真源 live2ddrag.lua:1354-1384 updateStateData：动作结束显式播 idle，
+用**当前 idleIndex** 解析子状态（l2dIdleIndex = slot1.idleIndex，维护值非重抽）⇒ 确定性。
+
+修法：① play() 的 idle 分支维护 __l2IdleIdx ② _fallbackOnce 按它取（越界才退回随机）③ __l2DetFallback=false 消融。
+判据 verify_a2_det_fallback.py 4/4 PASS（3 次全 deterministic、关开关变 random）。
+
+### 好感度排查：否证（避免下轮重跑）
+```
+· live2ddrag/live2d/live2dextend/live2dconst 里 intimacy/好感 **0 处**
+· 好感度存在（assistantinfo.lua GetShipMainEvents 接 getCVIntimacy），
+  但影响的是 main_* 池的**数量**（GetMainSceneWordCnt），不是哪些动作
+· 实测我们 main 池 = [main_1,main_3,main_2] **与 SIREN 完全一致**
+⇒ 差异不是好感度，是 A2 随机选支
+```
+
+### P3-1：click_cd 写入一直为空
+``` 
+_clickCdApply 写好了、_clickCdUntil 也接了查询，但 **_clickCdApply 从未被调用**
+⇒ DRAG_CLICK_CD 恒空 ⇒ 名单机制形同虚设（L1883 那句「没有承载点」就是它）
+修法：_listenerApplyFor 通道 2 前加「遍历 row，谁的 click_cd 含被点区谁自封冷却」，
+      对应真源 live2ddrag.lua:205-213 onListenerTrigger。
+```
