@@ -21365,3 +21365,27 @@ touch_drag11~14 是 ±1 双向色轴，Core 关键帧色经 colorPatches 落渲�
 开关 __l2PaletteOn=false。
 判据 verify_palette.py 4/4 PASS：wuzang_3 挂载 4 轴+BANZI，序列 1→-1→0→1。
 ```
+
+---
+
+## §606 carry 落账时机修正（对齐 SIREN trackMotionStart，2026-11-30）
+
+### 真源（DIFF_motion_state_20261130.md 判定）
+```
+SIREN interaction/runtime.js:107-111 trackMotionStart：起播新动作时**先结算被顶掉的**
+挂起动作（applyEnd(pending)），再挂起新动作。carry（连续摆位）按结束值落账。
+我们原来只在 _fallbackOnce（自然播完回落）落账，缺「动作 A 播一半被 B 顶掉」路径。
+```
+
+### 修法
+```
+play() 的 startMotion **之前**：若当前在播非 idle 动作（即将被顶掉），先 l2CarryApply(旧组)。
+与 _fallbackOnce 那处互斥（同一动作不会既被顶替又自然播完）。
+开关沿用 __l2CarryOn；计数器 __l2CarryPreempt。
+```
+
+### 判据（verify_carry_timing.py 2/2 PASS）
+```
+阳性：播 touch_idle1（轮询确认进入）后 touch_idle2 顶替 → preempt=1
+阴性：稳定到 idle 后 idle→idle1 → preempt=0（循环动作不结算）
+```

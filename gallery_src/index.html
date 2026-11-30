@@ -5721,6 +5721,26 @@ async function renderLive2D(s, sk){
         /* 开场 login 用 FORCE 才压得过初始 idle；用户一动手先把它标 complete，否则同级 priority
            会让动作被 reserve 拒掉（实测 FORCE 才能在 currentGroup 里看到 login）。 */
         try{ if(g!=='login' && mm.state && mm.state.currentGroup==='login' && mm.state.complete) mm.state.complete(); }catch(e){}
+        /* ═══ D 修 carry 落账时机（对齐 SIREN trackMotionStart，2026-11-30）═══
+           ## 真源（SIREN interaction/runtime.js:107-111）
+           `trackMotionStart`：起播新动作时**先结算被顶掉的挂起动作**（applyEnd(pending)），
+           再挂起新动作。 ⇒ 场景位移类 carry 值在新动作顶上来之前就落账。
+           ## 我们原来缺的
+           `l2CarryApply` 只在 `_fallbackOnce`（动作播完回落 idle）落账 —— 那只覆盖
+           "自然播完"路径；「动作 A 播到一半被动作 B 顶掉」时 A 的 carry 没结算
+           ⇒ 场景位移停在半路（DIFF_motion_state_20261130.md 的判定）。
+           ## 修法
+           在 startMotion **之前**，若当前在播的是非 idle 动作（即将被顶掉），
+           先按 SIREN 语义落它的 carry 末值。_idle_ 组不结算（循环动作，永不 finish）。
+           ⚠️ 与 `_fallbackOnce` 里那处不冲突：那里是自然播完路径，这里是中途顶替路径，
+              两者互斥（同一动作不会既被顶替又自然播完）。 */
+        try{
+          const _preGroup=(mm.state&&mm.state.currentGroup)||'';
+          if(_preGroup && !idleSet.has(_preGroup) && typeof l2CarryApply==='function'){
+            l2CarryApply(_preGroup);
+            try{ window.__l2CarryPreempt=(window.__l2CarryPreempt||0)+1; }catch(e){}
+          }
+        }catch(e){}
         /* ⚠️ 「进入前的待机组」必须在 startMotion **之前**采：startMotion 一调用
            `mm.state.currentGroup` 就变成新动作名，之后读到的不是"进入前"。 */
         const _prevIdle=(()=>{
