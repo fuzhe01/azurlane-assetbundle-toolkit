@@ -20992,3 +20992,21 @@ stage点 = mdl.worldTransform.apply( 顶点 × pixelsPerUnit )
 可见只有 3 个 —— 大部分交互区 drawable 是 is=false 或在画布外。
 说明**用 drawable 顶点定位图标这条路本身覆盖不足**，需看 SIREN 的 hints 是否另有定位源
 （它的 geometry.js / labels.js 可能用 hitTest 网格而非 drawable 顶点）。
+
+### P0-3 补充定案：只有 3 个可见是**正确**的（2026-11-30）
+
+修正 vis 检查后仍只有 3 个可见，进一步实测顶点坐标：
+
+`
+TouchDrag1  顶点(-707, -363) → stage(-20081, -10233)  远在画布外（停放标记件）
+TouchDrag23 无对应 drawable（本模型无此件）
+TouchIdle1  顶点(2.95, -4.11) → stage(90, -18)        画布内
+TouchIdle2  顶点(7.91, -0.62) → stage(231, 81)        画布内
+`
+
+⇒ **大部分交互区物理上就在画布外**（游戏里的「泊位标记」），
+与 SIREN hints/index.js:109 的「出画（泊位上的标记，物理上点不到）」完全一致。
+⇒ 「挂 91 只显示 3 个」不是缺陷，是**真实分布**。
+⇒ 这也解释了为什么 SIREN 的 HUD 有「出画」这一分类读数。
+
+**教训**：数字小不等于有 bug。先确认数据本身的分布，再判代码对错。

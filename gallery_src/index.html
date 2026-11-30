@@ -2540,8 +2540,18 @@ function initL2IconLayer(mdl, sk){
         if(idx < 0){ el.style.display = 'none'; continue; }
         try{
           const vp = core.getDrawableVertexPositions(idx);
-          const vis = core.getDrawableDynamicFlagIsVisible(idx);
-          if(!vp || !vp.length || !vis){ el.style.display = 'none'; continue; }
+          /* ═══ 🔴 2026-11-30（P0-3）**有交互配置的区不看可见性** ═══
+             ## 真源（SIREN interaction/hints/index.js:122-126 原文注释）
+             「不可交互一律不画：**机器分区不按透明度跳过**（游戏路由是纯几何射线，
+               隐藏但在位的标记照样可触发），无机器分区才按隐藏网格跳过」
+             ## 依据（SIREN gestures.js:36 + C# GetDragPart 反汇编）
+             命中是 `meshHitTest` 纯几何射线，遍历 raycast 命中后按 DragParts 名单序取名次，
+             **与 drawable 是否可见、渲染序、射线距离都无关**。
+             ## 我们的错误
+             原来 `if(!vis) hide` ⇒ 把大量「隐藏但可触发」的区全漏了
+             （实测 feiteliekaer_4 挂 91 个只显示 3 个）。
+             ⇒ 图标层代表「这里能交互」，应当以**有交互配置**为准，不以 vis 为准。 */
+          if(!vp || !vp.length){ el.style.display = 'none'; continue; }
           /* 顶点中心（模型局部坐标，量纲极小，如 4.68 / -1.29） */
           let mx=0, my=0, vn=0;
           for(let i=0;i<vp.length;i+=2){ mx+=vp[i]; my+=vp[i+1]; vn++; }
