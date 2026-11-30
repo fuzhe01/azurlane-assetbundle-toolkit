@@ -21044,3 +21044,33 @@ ambient dbg: groups=["effect"] loaded=true curveN=10
 采样：Param108 2.1167→7.95→9.255→3.3025（在变）
 阴性：__l2AmbientOn=false 后停止变化
 ```
+
+---
+
+## §597 P1-2 调色板复核（非缺口）+ P1-4 誓约戒指实现（2026-11-30）
+
+### P1-2 调色板：**渲染链本来就已经通了**（推翻目标文档的「真缺口」初判）
+`
+① vendor 已含 Cubism 4.2 色 uniform：
+   u_multiplyColor(7次) / u_screenColor(10次) / multiplyColors(1次)
+   ⇒ 我们的 pixi-live2d-display 已是打过色补丁的版本，**不需要 SIREN 那套 shader 替换**
+② Core 在算颜色：wuzang_3 实测 1018 件里 296 件 multiplyColors 非默认(1,1,1)
+③ 端到端验证：点 TouchDrag11 → colorSum 3215.525 → 3272.525（**变色成功**）
+`
+⇒ 调色板通过「动作曲线驱动色轴 → Core 算 multiplyColors → vendor 渲染」这条链**已在工作**。
+⇒ 目标文档里「0 处命中」是关键词搜不到（我们没写 palette 代码，因为不需要）。
+
+### P1-4 誓约戒指：**真缺口，已修**
+`
+138 个模型有 Paramring 参数，但没有任何开关 ⇒ 恒 0 ⇒ 戒指永不显示
+`
+真源（SIREN ring.js）：游戏用 liveCom 覆盖层每帧重放 Paramring，
+查看器没有存档侧 propose ⇒ 改为**外置开关**。
+
+实现：window.__l2RingOn → l2RingTick 在 afterMotionUpdate 逐帧写 Paramring。
+判据 erify_p1_ring.py 3/3 PASS：默认 0 → 开启 1 → 关闭 0。
+
+### 教训
+「关键词 0 命中 ≠ 功能缺失」。调色板就是这样：我们没写同名代码，
+因为底层链路（vendor + Core）本来就支持，只需动作曲线驱动。
+**判缺口必须做端到端行为验证，不能只数关键词。**

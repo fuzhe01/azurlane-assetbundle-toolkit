@@ -12079,6 +12079,28 @@ async function renderLive2D(s, sk){
       }catch(e){ L2AMBIENT.failed = true; }
     }
     try{ window.__l2AmbientMount=l2MountAmbient; window.__l2AmbientTick=l2AmbientTick; }catch(e){}
+    /* ══════════════════════════════════════════════════════════════════════════
+       P1-4 誓约戒指（Paramring 覆盖层）  2026-11-30
+       ── 真源 ──
+       SIREN `l2d/fx/ring.js`：游戏 live2d.lua 在 init/updateShip 把 `Paramring`
+       登记进 liveCom 覆盖层（C# AddParameterValue/removeParameterValue 配对注册），
+       每帧在动作求值后重放；皮肤内无名指戒指贴图的 keyform 由它点亮。
+       动作把 Paramring 键成常量 0 的烘焙副本（导出快照），覆盖层逐帧赢过它。
+       ── 我们为什么缺 ──
+       138 个模型有 Paramring 参数，但**没有任何开关**能点亮它 ⇒ 恒 0 ⇒ 戒指永不显示。
+       ── 实现 ──
+       查看器没有存档侧的 propose，改为**外置开关**（`window.__l2RingOn`，UI 可切）：
+       在 afterMotionUpdate（动作求值后、saveParameters 前）逐帧写开关值 —— 与游戏覆盖层同位。
+       ══════════════════════════════════════════════════════════════════════════ */
+    function l2RingTick(core){
+      try{
+        if(window.__l2RingOn === undefined) return;      /* 未启用不介入 */
+        const idx = core.getParameterIndex('Paramring');
+        if(idx < 0) return;
+        core.setParameterValueByIndex(idx, window.__l2RingOn ? 1 : 0);
+      }catch(e){}
+    }
+    try{ window.__l2RingTick=l2RingTick; }catch(e){}
     /* P1-1 看门狗：与图标层同思路 —— renderLive2D 内多处 return 会跳过挂载语句，
        这里每秒检查「有挂载意图但还没加载」就补一次。@see 图标层 __l2IconWatchdog 的教训。 */
     if(!window.__l2AmbientWatchdog){
@@ -13806,6 +13828,7 @@ async function renderLive2D(s, sk){
       try{
         const _t = (typeof performance!=='undefined' && performance.now) ? performance.now() : Date.now();
         if(typeof l2AmbientTick==='function') l2AmbientTick(core, _t);
+        if(typeof l2RingTick==='function') l2RingTick(core);   /* P1-4 誓约戒指开关 */
       }catch(e){}
     });
     mdl.internalModel.on('afterMotionUpdate', stateApply);

@@ -27,8 +27,8 @@ SIREN 是公开项目里互动还原度最高的（用户目视确认「比我�
 | 逐动作转场时长 fades | `actions.js` | ✅ 本轮已补 | 已具备 |
 | **氛围层（effect 组常驻叠加）** | `l2d/fx/ambient.js` 4.6KB | ❌ **0 处** | **真缺口** |
 | **点击涟漪（三层粒子）** | `l2d/fx/clickEffect.js` 7.6KB | ❌ **1 处（近似无）** | **真缺口** |
-| **调色板（colorPatches 染色）** | `l2d/fx/palette.js` 3.8KB | ❌ **0 处** | **真缺口** |
-| 誓约戒指 Paramring | `l2d/fx/ring.js` 1.5KB | ⚠️ 3 处（疑为占位） | 待核 |
+| 调色板（colorPatches 染色） | `l2d/fx/palette.js` 3.8KB | ✅ **渲染链已通**（见 §597） | **非缺口** |
+| 誓约戒指 Paramring | `l2d/fx/ring.js` 1.5KB | ❌ 参数存在(138模型)但恒 0，无开关 | **真缺口** |
 | **交互状态机（有向图）** | `interaction/runtime.js` 24.3KB | ❌ **0 处** | **真缺口** |
 | 双形态 changeskin | `l2d/spine/changeskin.js` | ✅ 2 处 | 已具备 |
 | 提示图标 l2dui | `interaction/hints/` | 🟡 本轮做了框架（资源+映射+挂载） | 进行中 |
