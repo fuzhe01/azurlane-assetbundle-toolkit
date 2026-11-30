@@ -87,7 +87,15 @@ SIREN 是公开项目里互动还原度最高的（用户目视确认「比我�
         P0 之前：图标资源/映射表/A1 电视 listener/fades 转场时长
 进行中  P2 交互状态机 —— 数据层已落地（interaction.json 264 模型，§599）
         运行时已补 carry（连续摆位）层；state/pending 语义仍走现有 pins
-待开始  P3 小项：click_cd（2行）/ 下棋 type15-16 / type13 从动轮
+本轮追加（2026-11-30 晚，全量源码对比 DIFF_* 三份 + A/C/D）：
+        ✅ A 撤回臆造的「相机任意处拖」（SIREN gestures.js:88-98 必须命中 drawable）§605
+        ✅ C 补 palette 调色板控制层（BANZI + touch_drag11~14 三态）§605
+        ✅ D 修 carry 落账时机（起播新动作先结算被顶掉的）§606
+        ✅ 4x MSAA 软化分屏阶梯（我们独有，SIREN 无；用户目视待确认）§604
+        📋 全量对比：docs/DIFF_hittest_drag / DIFF_motion_state / DIFF_render_camera 20261130.md
+        遗留真实缺口：同点多机器并行 startDrag / dragScale / fades 复位同窗 / Breath 有意偏离
+待开始  P3 剩余：下棋 type15-16 / type13 从动轮（click_cd 已修）
+        分屏正确机制（须先拿 SIREN 运行时 meshHitTest 证据，不再猜）
 ```
 
 ## 六、验证入口（可复用）
