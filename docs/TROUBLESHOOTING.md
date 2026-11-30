@@ -21195,3 +21195,57 @@ _clickCdApply 写好了、_clickCdUntil 也接了查询，但 **_clickCdApply �
 修法：_listenerApplyFor 通道 2 前加「遍历 row，谁的 click_cd 含被点区谁自封冷却」，
       对应真源 live2ddrag.lua:205-213 onListenerTrigger。
 ```
+
+---
+
+## §601 LipSync 组导致动作嘴部曲线全丢 + ?ship= 竞态（2026-11-30）
+
+### 现象（用户目视，SIREN 对比）
+``` 
+feiteliekaer_4 的 touch_idle3：SIREN 角色张嘴，我们不动。用户怀疑被和谐。
+```
+
+### 结论：**不是和谐，是 model3.json 多了 LipSync 组**
+``` 
+① 我们的 motion3 曲线数据与 SIREN **关键帧时间点逐个相同**（9 个 t 值完全一致），
+   曲线本身有张嘴值（0.5~1.0），不存在数据缺失
+② 但 model3.json 的 Groups 里我们多了 LipSync -> ['ParamMouthOpenY']（fix_model3.py 硬编码），
+   **SIREN 的产物没有这个组**
+③ 库据此调 motion.setEffectIds(eyeBlinkIds, lipSyncIds)，
+   Cubism Core 把该参数**从动作曲线求值中排除** ⇒ 永远不写
+④ 实测（probe_curve_effective.py 拦截 setParameterValueById）：
+   播放 touch_idle3 期间 58 种参数被写 148~150 次，**Mouth 两个一次都没写**
+```
+
+### 修法（两步缺一不可）
+``` 
+A. 移除 model3.json 的 LipSync 组（全库 256/264 有）
+   → scripts/diag/strip_lipsync_group.py --apply（带 .bak-lipsync 可 --restore）
+B. **同时清 motion 缓存**
+   → motionGroups[g][i] = null
+   为什么：createMotion 时就把 effectIds 固化进 motion 实例，实例被缓存复用
+   ⇒ 只改配置不清缓存，旧实例仍带旧 _lipSyncParameterIds
+```
+
+### 判据
+``` 
+修复前：touch_idle3 播放中 ParamMouthOpenY 恒 0
+修复后：采样 0.55 -> 0.5 -> 0.67 -> 0.98 -> 1（张嘴）
+全库复查：含 LipSync 组的模型 0 / 264
+```
+
+### 附带修的严重 bug：?ship=<皮肤key> 被吞
+``` 
+故障：打开 ?ship=feiteliekaer_4，实际加载 feiteliekaer_3
+根因：openShip(s) 内部会 setSkin(第一个皮肤)，与紧随的 setSkin(sk) 竞态
+影响：**所有按 ?ship= 的探针全部测错模型**（本轮的嘴部排查因此绕了一大圈）
+修法：setSkin 轮询确认（__l2ShipParamOk / __l2ShipParamFail），上限 40 次
+```
+
+### 否证记录（避免下轮重跑）
+``` 
+· 不是和谐：曲线数据与 SIREN 逐点相同
+· 不是 pin/stateApply 覆盖：拦截写入显示无人写该参数
+· 不是 lipSync=false 不够：还必须清 motion 缓存
+· 不是 motion 数据加载失败：curveCount=443、points=1529、segments=952 全部解析成功
+```

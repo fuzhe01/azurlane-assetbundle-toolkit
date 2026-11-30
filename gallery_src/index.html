@@ -2974,7 +2974,10 @@ async function renderLive2D(s, sk){
     }catch(e){ try{ window.__l2TickerFix={err:String(e&&e.message||e)}; }catch(e2){} }
     wrap.appendChild(app.view); my.app=app;
     const L2M=PIXI.live2d.Live2DModel;
-    const mdl=await L2M.from(P+model+'/'+sk.live2dBase+'.model3.json',{autoInteract:false});
+    /* ⚠️ 加缓存破坏参数：model3.json 会被浏览器强缓存，
+       改了 model3（如移除 LipSync 组）不换 URL 就永远读到旧配置
+       —— 实测移除 LipSync 后运行时 lipSyncIds 仍是 ['ParamMouthOpenY']。 */
+    const mdl=await L2M.from(P+model+'/'+sk.live2dBase+'.model3.json'+'?v='+ASSET_VER,{autoInteract:false});
     /* ═══ 🔴 S803 Live2D 自己钳 dt 上限（保住 PIXI 100ms 保护的本意）═══
        ## 为什么需要（S794 把 PIXI 钳制拆成 Infinity）
        ```
@@ -3039,6 +3042,51 @@ async function renderLive2D(s, sk){
     }catch(e){ try{ window.__maskDbg={err:String(e)}; }catch(_){} }
     if(my.cancelled||seq!==_l2seq){ app.destroy(true,{children:true}); return; }
     app.stage.addChild(mdl);
+    /* ═══ 🔴 2026-11-30 **禁用库层 lipSync**（修「touch_idle3 不张嘴」的真根因）═══
+       ## 现象
+       `feiteliekaer_4` 的 `touch_idle3`：SIREN 张嘴，我们不动。动作曲线本身是好的
+       （`ParamMouthOpenY` 首值 0.5、关键帧时间点与 SIREN **逐个相同**）。
+       ## 真因
+       `model3.json` 的 `Groups` 里我们多了一个 `LipSync → ['ParamMouthOpenY']`
+       （`fix_model3.py` 硬编码生成，SIREN 的产物**没有这个组**）。
+       pixi-live2d-display 检测到 LipSync 组就启用 `internalModel.lipSync = true`，
+       每帧用 lipSync 值（无音频恒 0）覆盖嘴部参数 ⇒ 把动作曲线的张嘴压成 0。
+       ## 真源依据
+       游戏口型由 `CubismCriSrcMouthInput`（`live2d.lua:1504` `AttachToAnalyzer(AtomSource)`）
+       音频包络驱动 —— **只在语音播放时产生值**，无语音时不写参数。
+       库层 lipSync 是"另一套实现"，与游戏机制重复且会误压曲线。
+       ## 判据
+       禁用后：`touch_idle3` 播放中 `ParamMouthOpenY` 应 > 0.1（张嘴）；
+       有语音时仍能通过我们自己的 `_mouthV` 通道驱动（P_MOUTH=18）。
+       消融：`window.__l2KeepLipSync=true` 可保留库行为做对照。 */
+    try{
+      if(window.__l2KeepLipSync !== true && mdl.internalModel){
+        mdl.internalModel.lipSync = false;
+        try{ window.__l2LipSyncOff = true; }catch(e){}
+        /* ═══ 🔴 2026-11-30 **必须同时清 motion 缓存** ═══
+           ## 为什么（实测，决定性）
+           仅把 `lipSync=false` 不够：`Cubism4MotionManager` 在 `createMotion` 时
+           就调了 `motion.setEffectIds(eyeBlinkIds, lipSyncIds)`，把 lipSync 参数
+           **固化进 motion 实例**。而 motion 实例被 `motionGroups[g][i]` 缓存复用
+           ⇒ 配置改了、缓存里的旧实例仍带着旧的 `_lipSyncParameterIds`
+           ⇒ Core 继续从曲线求值中排除该参数（`ParamMouthOpenY` 永远不写）。
+           ## 判据
+           清缓存前后对比：清前 mouth 恒 0，清后 `touch_idle3` 嘴部 = 1（张嘴）。
+           ## 做法
+           把 `motionGroups` 里所有条目置 null，下次 loadMotion 会重新解析并拿到新 effectIds。 */
+        try{
+          const _mm = mdl.internalModel.motionManager;
+          const _mg = _mm && _mm.motionGroups;
+          if(_mg){
+            for(const _g in _mg){
+              const _arr = _mg[_g];
+              if(_arr) for(let _i=0;_i<_arr.length;_i++) _arr[_i] = null;
+            }
+          }
+          try{ window.__l2MotionCacheCleared = true; }catch(e){}
+        }catch(e){}
+      }
+    }catch(e){}
     /* ═══ 🔴 2026-11-30（B3）**交互提示图标层**（真源 ship_l2d_tips 的 icon_of）═══
        ## 为什么需要（用户目视对比 SIREN）
        游戏里可交互部位会浮出提示图标（光斑 + 圆环/箭头），SIREN 也做了；
@@ -12762,9 +12810,30 @@ async function renderLive2D(s, sk){
           for(const k in gv) paramExec.put(k, gv[k], 14);
           /* ★ 反应：ticker 里填的表（它本来就是每帧自算，且 react 由点击触发） */
           for(const k in _reactVals) paramExec.put(k, _reactVals[k], 16);
-          /* ★ 口型 */
-          paramExec.put('ParamMouthOpenY', _mouthV, 18);
-          paramExec.put('ParamMouthOpen', _mouthV, 18);
+          /* ═══ 🔴 2026-11-30 **口型只在有语音时才写**（修「touch_idle3 不张嘴」）═══
+             ## 现象（用户目视 + SIREN 对比）
+             `feiteliekaer_4` 的 `touch_idle3`：SIREN 角色张嘴，我们不动。
+             怀疑和谐——**不是**：我们的 motion3 里 ParamMouthOpenY 曲线本来就有
+             （实测 `[0,0.5,...0.15...0.5]`，会张嘴）。
+             ## 真因
+             本行原来**每帧无条件** `paramExec.put('ParamMouthOpenY', _mouthV, 18)`，
+             无语音时 `_mouthV=0`，而 P_MOUTH=18 **高于动作曲线层** ⇒ 曲线张不开。
+             ## 真源依据
+             `live2d.lua:1504`：口型由 `CubismCriSrcMouthInput` 驱动，
+             它是 `AttachToAnalyzer(AtomSource)` 的**音频包络组件** ——
+             **只在语音播放期间产生值**，无语音时根本不参与写参数。
+             ## 修法
+             仅当真的在播音（`_mouthV > 0`）或显式开启时才 put；
+             静默时**跳过**，把嘴部参数交还给动作曲线。
+             ⚠️ 保留 `window.__l2MouthForce` 出口供探针强制驱动（消融/验证用）。 */
+          const _mouthActive = (_mouthV > 0.001) || (window.__l2MouthForce === true);
+          if(_mouthActive){
+            paramExec.put('ParamMouthOpenY', _mouthV, 18);
+            paramExec.put('ParamMouthOpen', _mouthV, 18);
+            try{ window.__l2MouthWrites=(window.__l2MouthWrites||0)+1; }catch(e){}
+          }else{
+            try{ window.__l2MouthSkips=(window.__l2MouthSkips||0)+1; }catch(e){}
+          }
         }catch(e){ try{ window.__l2UnifyErr=String(e).slice(0,120); }catch(e2){} }
       }
       /* ═══ 🔴 2026-11-07（S461）**初始化 Override** —— 补真源 live2d.lua:496-527 的缺口 ═══
@@ -17864,7 +17933,38 @@ apply();
       }
       if(!s) return;
       openShip(s);
-      if(sk) setSkin(sk);
+      /* ═══ 🔴 2026-11-30 **URL 的 setSkin 必须在 openShip 之后重试** ═══
+         ## 故障（实测，决定性）
+         `?ship=feiteliekaer_4` 打开，页面实际加载的却是 **feiteliekaer_3**：
+         ```
+         URL        : ?ship=feiteliekaer_4
+         model3 实际: ../Live2D/feiteliekaer_3/feiteliekaer_3.model3.json
+         手动 setSkin(feiteliekaer_4) → 才切到 _4
+         ```
+         ## 根因
+         `openShip(s)` 会自己 `setSkin(第一个皮肤)`（_3），而紧随其后的
+         `setSkin(sk)` 与之竞态：openShip 内部的异步链跑完时把 _3 又设了一次。
+         ⇒ URL 指定的皮肤被吞掉。**这会让所有按 `?ship=<皮肤>` 的探针全部测错模型**
+         （本轮的嘴部排查就因此绕了一大圈：一直在看 _3 的数据）。
+         ## 修法
+         setSkin 轮询到「模型确实等于 URL 指定皮肤」为止；带次数上限，超时不阻塞。 */
+      if(sk){
+        let _n=0;
+        const _wantSkin=()=>{ try{
+          const m=window.__l2ModelRef&&window.__l2ModelRef();
+          const u=(m&&m.internalModel&&m.internalModel.motionManager
+                  &&m.internalModel.motionManager.settings&&m.internalModel.motionManager.settings.url)||'';
+          return u.indexOf('/'+sk.key+'/')>=0;
+        }catch(e){ return false; } };
+        const _trySkin=()=>{
+          _n++;
+          try{ if(!_wantSkin()) setSkin(sk); }catch(e){}
+          if(_wantSkin()){ try{ window.__l2ShipParamOk=true; }catch(e){} return; }
+          if(_n<40) setTimeout(_trySkin, 300);
+          else { try{ window.__l2ShipParamFail=sk.key; }catch(e){} }
+        };
+        setTimeout(_trySkin, 400);
+      }
       const tb=[...document.querySelectorAll('#mTabs .tab')].find(x=>x.dataset.k==='live2d');
       if(tb && !tb.classList.contains('dis')) tb.click();
       /* &motion=<组名>：模型就绪后自动播该动作（真实浏览器取证用；__l2play 是页面自己的播放入口） */
