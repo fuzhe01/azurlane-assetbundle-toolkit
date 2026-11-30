@@ -94,8 +94,10 @@ SIREN 是公开项目里互动还原度最高的（用户目视确认「比我�
         ✅ 4x MSAA 软化分屏阶梯（我们独有，SIREN 无；用户目视待确认）§604
         📋 全量对比：docs/DIFF_hittest_drag / DIFF_motion_state / DIFF_render_camera 20261130.md
         遗留真实缺口：同点多机器并行 startDrag / dragScale / fades 复位同窗 / Breath 有意偏离
-待开始  P3 剩余：下棋 type15-16 / type13 从动轮（click_cd 已修）
-        分屏正确机制（须先拿 SIREN 运行时 meshHitTest 证据，不再猜）
+✅ P3 全部完成：click_cd / type13 从动轮（§607）/ 下棋 type15-16（§608）
+剩余方向性事项（非目标内，已记录）：
+        分屏正确机制 —— 用户目视「拖拽有效果但不对」，已暂挂（§603）
+        须先拿 SIREN 运行时 meshHitTest 证据，不再猜
 ```
 
 ## 六、验证入口（可复用）
