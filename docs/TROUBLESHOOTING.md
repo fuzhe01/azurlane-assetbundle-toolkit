@@ -20950,3 +20950,45 @@ TouchDrag23/24 顶点 y≈700（正常角色区 y≈-5~5），vis=false，两者
 scripts/diag/audit_unclamp_need.py：修正 segment 解析后（[段数, op, x, y...]），
 全库 70949 条曲线、**0 例越界** ⇒ **去钳位不适用，关闭该项**。
 （上一版报 42423 是解析 bug：把段数/时间 x 当成了值 y。）
+
+---
+
+## §595 P0 修正：提示图标只画可见区（2026-11-30）
+
+### 两个错误（都有实测）
+**错误 1：把出屏区钳到边缘**
+`
+原实现：px = Math.max(24, Math.min(hr.width-24, cx))
+⇒ 电视区 TouchDrag23/24（顶点 y≈700、vis=false、投影 x=-126）等出屏区
+  全被画到左上角 24px，挤成一堆 ← 用户截图看到的就是这个
+`
+SIREN interaction/hints/index.js:173 原文：
+「出屏分区**游戏里物理上点不到**（C# GetDragPart 的射线恒过 Input.mousePosition，
+屏幕内坐标），画布内采不到落脚点则**藏点与标签**」
+⇒ 修法：中心落在画布外就 display:none，绝不钳制。
+
+**错误 2：坐标换算量纲错（决定性）**
+`
+实测 TouchIdle1：顶点 (4.68,-1.29)，mdl.toGlobal 返回 (7,98) ≈ mdl.pos(6,99)
+⇒ 等于把「Cubism 模型局部坐标」当像素直接平移，完全没缩放
+⇒ 图标全挤在模型原点附近
+`
+正确换算链：
+`
+stage点 = mdl.worldTransform.apply( 顶点 × pixelsPerUnit )
+  ppu 实测 152.29，mdl.scale 0.187
+再 × (canvasCSS / stageScreen) 落到画布 CSS 像素
+  （实测 stage 994×592 ≠ canvas CSS 1049×779）
+`
+
+### 判据（scripts/diag/verify_p0_icon_visible_only.py，4/4 PASS）
+`
+画布 1049×779，挂载 91，可见 3，隐藏 88
+① 有可见图标 ② 可见坐标全在画布内
+③ 隐藏数>可见数（出屏区占多数）④ 无图标卡在左上 24px
+`
+
+### 遗留（下一轮）
+可见只有 3 个 —— 大部分交互区 drawable 是 is=false 或在画布外。
+说明**用 drawable 顶点定位图标这条路本身覆盖不足**，需看 SIREN 的 hints 是否另有定位源
+（它的 geometry.js / labels.js 可能用 hitTest 网格而非 drawable 顶点）。

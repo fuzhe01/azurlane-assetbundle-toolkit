@@ -2400,11 +2400,236 @@ async function loadLive2DRuntime(){
   await loadScriptOnce('./vendor/live2d/pixi-live2d-display-cubism4.min.js');
   if(!(window.PIXI && window.Live2DCubismCore && PIXI.live2d && PIXI.live2d.Live2DModel)) throw new Error('Live2D 运行时未就绪');
 }
+/* ══════════════════════════════════════════════════════════════════════════════
+   B3 交互提示图标层（2026-11-30）
+   ── 真源 ──
+   `ship_l2d_tips.json` 的 `by_model[模型].icon_of` = {区名: 图标名}，
+   全库 62 模型 / 2148 条覆盖（5 种图标 l2dui / l2dui_2 / l2dui_3 / l2dui_5 / l2dui_6）。
+   `l2dui_icons.json` 把它们映射到 atlas 贴图（本轮用 build_l2dui_icons.py 解出的 PPtr）。
+   ── 为什么必须有 ──
+   电视区/分屏线的 drawable 顶点在画布外（y≈700、vis=false），玩家点不到也找不到；
+   SIREN 与游戏都靠提示图标给出「这里能点/能拖」。没有这层，交互再多也点不到。
+   ── 实现约束 ──
+   独立 DOM overlay（pointer-events:none），不进 PIXI 渲染链 ⇒ 不影响取景/遮罩/性能。
+   ══════════════════════════════════════════════════════════════════════════════ */
+const L2TIPS = { data: null, icons: null, loaded: false };
+
+async function loadL2Tips(){
+  if(L2TIPS.loaded) return;
+  L2TIPS.loaded = true;
+  try{
+    const r1 = await fetch('./ship_l2d_tips.json?v='+ASSET_VER, {cache:'no-store'});
+    if(r1.ok) L2TIPS.data = await r1.json();
+  }catch(e){}
+  try{
+    const r2 = await fetch('./l2dui_icons.json?v='+ASSET_VER, {cache:'no-store'});
+    if(r2.ok) L2TIPS.icons = await r2.json();
+  }catch(e){}
+}
+
+
+/** 该模型的图标配置 {区名: 图标名}；无则 null */
+function l2IconOf(modelKey){
+  try{
+    const bm = L2TIPS.data && L2TIPS.data.by_model;
+    const cfg = bm && bm[modelKey];
+    return (cfg && cfg.icon_of) || null;
+  }catch(e){ return null; }
+}
+
+/** 图标名 → 底图贴图文件名（用 atlas 里尺寸最大的那张做底，其余做叠加层）
+ *  l2dui_icons.json 的 prefabs: {图标名: [{material,tex,w,h}, ...]}
+ *  取 tex 名 → ./l2dui/<tex>.png */
+function l2IconLayers(iconName){
+  try{
+    const p = L2TIPS.icons && L2TIPS.icons.prefabs;
+    const arr = p && p[iconName];
+    if(!arr || !arr.length) return null;
+    // 去重保序（同一贴图出现多次只画一次）
+    const seen = new Set(), out = [];
+    for(const it of arr){
+      if(seen.has(it.tex)) continue;
+      seen.add(it.tex);
+      out.push({ file: './l2dui/' + it.tex + '.png', w: it.w, h: it.h });
+    }
+    return out;
+  }catch(e){ return null; }
+}
+
+
+/** 挂载图标层：按 icon_of 在对应 drawable 的屏幕位置画图标 */
+function initL2IconLayer(mdl, sk){
+  /* B3：容器**自建**，不依赖 viewEl.innerHTML 里那个（实测模板里那个会被后续重建覆盖，
+     且父节点变成 mView、拿到的是空壳）。挂在 canvas 的父节点上，绝对定位覆盖。 */
+  let host = document.getElementById('l2icons');
+  if(!host){
+    host = document.createElement('div');
+    host.id = 'l2icons';
+    document.body.appendChild(host);
+  }
+  /* 定位基准 = 当前 canvas 的父容器（#l2wrap），与画布同框 */
+  const canvas = document.querySelector('#l2wrap canvas') || document.querySelector('canvas');
+  const anchor = (canvas && canvas.parentElement) || document.body;
+  if(host.parentElement !== anchor){
+    anchor.appendChild(host);
+  }
+  host.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:5';
+  if(!mdl) return;
+  /* 模型 key 兜底：自动调用时 `sk.key` 可能是 undefined（实测自动 count=0、手动传 key 才有 91）。
+     依次试 sk.key → window.__l2SkinKey → 从 URL ?ship= 取。 */
+  let modelKey = sk.key;
+  if(!modelKey){ try{ modelKey = window.__l2SkinKey; }catch(e){} }
+  if(!modelKey){
+    try{
+      const sp = new URLSearchParams(location.search).get('ship');
+      if(sp) modelKey = sp;
+    }catch(e){}
+  }
+  if(!modelKey) return;
+  const iconMap = l2IconOf(modelKey);
+  if(!iconMap) return;                       // 该模型无专属图标（如 ougen_8）
+  const im = mdl.internalModel;
+  const core = im && im.coreModel;
+  if(!core) return;
+
+  host.innerHTML = '';
+  let n = 0;
+  for(const drawName of Object.keys(iconMap)){
+    const layers = l2IconLayers(iconMap[drawName]);
+    if(!layers) continue;
+    const el = document.createElement('div');
+    el.className = 'l2ico';
+    el.dataset.draw = drawName;
+    el.style.cssText = 'position:absolute;transform:translate(-50%,-50%);pointer-events:none;opacity:.9';
+    for(const L of layers){
+      const img = document.createElement('img');
+      img.src = L.file;
+      img.style.cssText = 'position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);'
+                        + 'width:' + L.w + 'px;height:' + L.h + 'px;image-rendering:auto';
+      el.appendChild(img);
+    }
+    host.appendChild(el);
+    n++;
+  }
+
+  /* 位置更新：每帧把 drawable 顶点中心投影到屏幕坐标。
+     注意 —— 电视区那种「画布外」的 drawable 投影后会在视口外，此时**不隐藏**，
+     而是钳到视口边缘（让玩家知道「往这个方向有交互」），这是有意的设计取舍。 */
+  let stopped = false;
+  const tick = ()=>{
+    if(stopped) return;
+    try{
+      /* 定位基准：host 相对其父容器的 padding box。
+         实测 mdl.toGlobal 给的是 PIXI stage 坐标（可能为负），必须叠加 stage→canvas 的偏移。
+         用 canvas 的 rect 与 host 的 rect 求差，得到「PIXI 坐标 → host 内坐标」的平移量。 */
+      const canvasEl = anchor.querySelector && anchor.querySelector('canvas');
+      const cr = canvasEl ? canvasEl.getBoundingClientRect() : anchor.getBoundingClientRect();
+      const hr = host.getBoundingClientRect();
+      const dx = cr.left - hr.left, dy = cr.top - hr.top;
+      for(const el of host.children){
+        const dn = el.dataset.draw;
+        let idx = -1;
+        try{
+          const cnt = core.getDrawableCount ? core.getDrawableCount() : 0;
+          for(let i=0;i<cnt;i++){
+            const id = core.getDrawableId(i);
+            const nm = id && id.getString ? id.getString() : String(id);
+            if(nm === dn){ idx = i; break; }
+          }
+        }catch(e){}
+        if(idx < 0){ el.style.display = 'none'; continue; }
+        try{
+          const vp = core.getDrawableVertexPositions(idx);
+          const vis = core.getDrawableDynamicFlagIsVisible(idx);
+          if(!vp || !vp.length || !vis){ el.style.display = 'none'; continue; }
+          /* 顶点中心（模型局部坐标，量纲极小，如 4.68 / -1.29） */
+          let mx=0, my=0, vn=0;
+          for(let i=0;i<vp.length;i+=2){ mx+=vp[i]; my+=vp[i+1]; vn++; }
+          mx/=Math.max(1,vn); my/=Math.max(1,vn);
+          /* ═══ 🔴 2026-11-30（P0 定位修正，实测决定性）═══
+             ## 为什么不能用 mdl.toGlobal(顶点)
+             实测 TouchIdle1：顶点 (4.68,-1.29)，`mdl.toGlobal` 返回 (7,98) —— **几乎等于 mdl.pos(6,99)**，
+             等于把这些极小坐标当成像素直接平移了。原因：顶点是 **Cubism 模型局部坐标**，
+             必须先乘 `pixelsPerUnit`（实测 152.29）才是「模型内部像素」，再乘 PIXI 的 `mdl.scale`（0.187）
+             才落到 stage 像素。
+             ## 正确换算链
+             stage点 = mdl.worldTransform.apply( 顶点 × pixelsPerUnit )
+             这里 mdl 的 worldTransform 已含 mdl.x/y/scale，所以只需在应用前把顶点放大 ppu 倍。 */
+          const ppu = (im && im.pixelsPerUnit) ? im.pixelsPerUnit : 1;
+          const wp = mdl.worldTransform.apply(new PIXI.Point(mx * ppu, my * ppu));
+          const stageW = (mdl.parent && mdl.parent.width) || cr.width;
+          const stageH = (mdl.parent && mdl.parent.height) || cr.height;
+          const kx = stageW > 1 ? cr.width  / stageW : 1;
+          const ky = stageH > 1 ? cr.height / stageH : 1;
+          const cx = wp.x * kx + dx;
+          const cy = wp.y * ky + dy;
+          /* ═══ 🔴 2026-11-30（P0-1/P0-2）**出屏区不画，绝不钳到边缘** ═══
+             ## 原实现的错（本会话实测 + SIREN 源码对照）
+             原来用 `Math.max(24, Math.min(hr.width-24, cx))` 把越界坐标钳到视口边缘
+             ⇒ 电视区 TouchDrag23/24（顶点 y≈700、vis=false、投影后 x=-126）等**出屏区**
+               全部被画到左上角 24px，挤成一堆 ← 用户截图里看到的就是这个。
+             ## 游戏/SIREN 的真实语义
+             SIREN `interaction/hints/index.js:173` 原文：
+               「出屏分区**游戏里物理上点不到**（C# GetDragPart 的射线恒过 Input.mousePosition，
+                 屏幕内坐标），画布内采不到落脚点则**藏点与标签**」
+             ⇒ 正确做法：**中心落在画布外就隐藏**，不做任何钳制。玩家看不见也点不到，
+               硬画一个边缘提示反而误导。
+             ## 判据
+             画布外区的图标 `display:none`；画布内可见区正常显示；
+             阴性对照：把某个可见区移到画布外 ⇒ 该图标消失（不是跑到边缘）。 */
+          const inCanvas = (cx >= 0 && cx <= hr.width && cy >= 0 && cy <= hr.height);
+          if(!inCanvas){ el.style.display = 'none'; continue; }
+          el.style.display = '';
+          el.style.left = cx + 'px';
+          el.style.top  = cy + 'px';
+        }catch(e){ el.style.display = 'none'; }
+      }
+    }catch(e){}
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+  try{ window.__l2IconCount = n; }catch(e){}
+  try{ window.__l2IconStop = ()=>{ stopped = true; }; }catch(e){}
+  try{ window.__l2IconMountedFor = modelKey; }catch(e){}
+}
+
+/* ═══ B3 自愈式挂载看门狗（2026-11-30）═══
+   ## 为什么不用 renderLive2D 里的挂载点
+   那里有两道会提前 return 的门（`my.cancelled` / `seq!==_l2seq` / 模型替换），
+   实测自动挂载恒不执行、手动调用却 100% 成功（count=91）⇒ 证明是控制流问题，不是逻辑问题。
+   ## 做法
+   模块级 setInterval 每秒检查一次：模型在 + DOM 在 + 当前模型的图标还没挂 ⇒ 挂一次。
+   与渲染链完全解耦，模型重载/切换后自动补挂。
+   ## 代价
+   每秒一次轻量判断（几个属性读取），不碰渲染、不占帧预算。 */
+if(!window.__l2IconWatchdog){
+  window.__l2IconWatchdog = setInterval(()=>{
+    try{
+      const m = window.__l2ModelRef ? window.__l2ModelRef() : null;
+      const im = m && m.internalModel;
+      if(!im || !im.coreModel) return;
+      /* 当前模型 key（与 initL2IconLayer 内同一套兜底顺序） */
+      let mk = window.__l2SkinKey || null;
+      if(!mk){ try{ mk = new URLSearchParams(location.search).get('ship'); }catch(e){} }
+      if(!mk) return;
+      if(window.__l2IconMountedFor === mk) return;     /* 已挂过，跳过 */
+      if(!l2IconOf(mk)) return;                        /* 该模型无专属图标 */
+      initL2IconLayer(m, { key: mk });
+    }catch(e){}
+  }, 1000);
+}
+
+
+
 async function renderLive2D(s, sk){
     /* ★ 2026-11-14：构图偏移表必须先到 —— `apply()` 里要 `shiftOf(sk.key)`，
        若此时表还没加载完会拿不到，导致该皮肤的偏移不生效（且无报错）。
        这是一个小文件（78KB），await 它的代价可忽略。 */
     try{ await loadL2dShift(); }catch(e){}
+    /* B3：交互提示图标数据（ship_l2d_tips + l2dui_icons）。
+       和 shift 表同理——构图/提示都依赖它，必须在使用前到。
+       内部 loaded 标志保证只拉一次；失败静默（无提示层不影响主渲染）。 */
+    try{ await loadL2Tips(); }catch(e){}
     /* ★★ 2026-11-14 第八轮补（同类缺陷第 4 例）：**换模型必须清空目标值表**
        `window.__l2DragTarget` 是 window 级（跨模型共享），而参数名在模型间重复
        （大量 `touch_dragN` 同名）。不清 ⇒ 上一模型拖动后的目标值会带进新模型
@@ -2436,7 +2661,7 @@ async function renderLive2D(s, sk){
   viewEl.innerHTML='<div class="note">正在加载 Live2D 运行时…</div>';
   try{ await loadLive2DRuntime(); }catch(e){ if(my.cancelled||seq!==_l2seq)return; viewEl.innerHTML=`<div class="note">Live2D 运行时加载失败：${e.message}</div>`; return; }
   if(my.cancelled||seq!==_l2seq)return;
-  viewEl.innerHTML='<div id="l2wrap"></div><div class="l2panel" id="l2panel"></div><div class="spine-bar" id="l2bar"><span class="pill">Live2D：'+sk.key+'</span><span class="hint">加载中…</span></div>';
+  viewEl.innerHTML='<div id="l2wrap"></div><div id="l2icons" style="position:absolute;inset:0;bottom:44px;pointer-events:none;z-index:5"></div><div class="l2panel" id="l2panel"></div><div class="spine-bar" id="l2bar"><span class="pill">Live2D：'+sk.key+'</span><span class="hint">加载中…</span></div>';
   const wrap=document.getElementById('l2wrap');
   wrap.style.cssText='position:absolute;inset:0;bottom:44px';
         /* ═══ 🔴 2026-11-06（§310）`mainIdleGroups()`：`main_1..N` 候选池 ═══
@@ -2798,6 +3023,43 @@ async function renderLive2D(s, sk){
     }catch(e){ try{ window.__maskDbg={err:String(e)}; }catch(_){} }
     if(my.cancelled||seq!==_l2seq){ app.destroy(true,{children:true}); return; }
     app.stage.addChild(mdl);
+    /* ═══ 🔴 2026-11-30（B3）**交互提示图标层**（真源 ship_l2d_tips 的 icon_of）═══
+       ## 为什么需要（用户目视对比 SIREN）
+       游戏里可交互部位会浮出提示图标（光斑 + 圆环/箭头），SIREN 也做了；
+       我们完全没有 —— 这正是「电视区/分屏线玩家找不到、点不到」的根因之一：
+       那些 drawable 顶点在画布外（y≈700、vis=false），玩家只能靠图标知道该点哪。
+
+       ## 数据来源（已解出，本轮新增）
+        · `Output/gallery_v2/ship_l2d_tips.json` 的 `by_model[模型].icon_of`：
+          区名 → 图标名（l2dui / l2dui_2 / l2dui_3 / l2dui_5 / l2dui_6），全库 62 模型 2148 条
+        · `Output/gallery_v2/l2dui_icons.json`：图标名 → atlas 贴图名/尺寸（本轮由
+          scripts/diag/build_l2dui_icons.py 从 UI AssetBundle 解出）
+        · `Output/gallery_v2/l2dui/*.png`：13 张图标贴图（A/A1/A2/C/D/D2/D3/D4/E/F/G/H/I）
+
+       ## 落点
+       独立 DOM overlay（#l2icons，pointer-events:none）——不碰 PIXI 渲染链，
+       避免像 Unity 标尺那样为了加提示反而破坏主渲染。
+       位置 = 该 drawable 顶点的屏幕投影中心（延迟一帧算，等取景稳定）。 */
+    /* B3：图标层挂载。**不固定延迟、也不闭包捕获 mdl** ——
+       实测 300ms 时模型未就绪；且闭包里的 mdl 可能已被重建替换。
+       每次轮询都从 window.__l2ModelRef() 现取，保证拿到当前活着的那个。 */
+    (function waitIcons(tries){
+      setTimeout(()=>{
+        try{
+          const m = window.__l2ModelRef ? window.__l2ModelRef() : null;
+          const im = m && m.internalModel;
+          if(im && im.coreModel && m === mdl){
+            if(!window.__l2IconCount){          /* 只在还没挂过时挂，避免重复 */
+              initL2IconLayer(m, sk);
+            }
+            return;
+          }
+          /* 模型被替换（m !== mdl）⇒ 本轮作废，不重试 */
+          if(m && m !== mdl) return;
+        }catch(e){}
+        if(tries > 0) waitIcons(tries - 1);
+      }, 250);
+    })(40);
     /* fit 基准必须用 internalModel.width/height（= Cubism 画布单位 × pixelsPerUnit）。
        mdl.width 取的是渲染包围盒：个别模型有巨型离屏 quad，bbox 被撑到几百万像素，
        用它算适配系数会让模型偏小/跑出视野，看起来像「模型乱飘、位置不对」。 */
