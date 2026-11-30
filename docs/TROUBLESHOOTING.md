@@ -21287,3 +21287,55 @@ B. **同时清 motion 缓存**
 ⇒ onDown 根本没触发（__l2CamReached/__l2CamCfgDbg/__l2CameraDrag 全 undefined）
 **判据前必须先读 canvas.getBoundingClientRect() 算中心**，不能硬编码。
 ```
+
+---
+
+## §603 分屏拖拽「有效果但不对」——用户判定，暂挂（2026-11-30）
+
+用户目视确认：ougen_8 现在拖动画面**有效果了**，但**效果不对**，先放下并记下。
+
+已验证事实（§602）：
+- 拖动确实让 MoveCamera 变化（0 -> 0.156）
+- 但用户认为这不是游戏里「分屏线可拖」的正确表现
+
+可能方向（待下次验证）：
+① 真源的游戏侧分屏可能是 C++/渲染层，不是 simple MoveCamera 平移
+② 也许游戏里拖的是某个我们还没找到的参数（C# liveCom 覆盖层）
+③ 或者拖拽的映射系数/方向错了（offset_x=200 的语义）
+
+**本次不动**：保留当前实现（有开关 __l2CameraDragOn 可关），等用户进一步描述正确表现。
+
+---
+
+## §604 mask RT 4x MSAA 落地（2026-11-30）
+
+
+### 依据（DIAG_split_alias_20261130.md 实测）
+```
+分屏线阶梯根因 = mask RT 单采样 + 9 context 共用 2048² 纹理
+（FanMeng 只分到 1024x2048，upscale 2.05x，边缘二值 0<->255）
+antialias/quality 开关被彻底证伪（0 变化，SIREN 开了也没用）
+4x MSAA：中间灰度行 0% -> 76.7%，maxStep 255 -> 191，
+FPS -0.5%，显存 +64MB；8x 与 4x maxStep 相同（191 是 resolve 下限）
+```
+
+### 实现
+```
+从 probe_split_alias_msaa.py 移植（纯运行时包装，不改 vendor）：
+① getMaskRenderTexture() 返回 MS FBO（renderbufferStorageMultisample 4x）
+② 拦 bindFramebuffer，从 MS FBO 切走时 blitFramebuffer resolve
+开关 __l2MaskMsaaOn=false；非 WebGL2/FBO 不完整/异常均静默降级
+看门狗按模型 key 重装（避开 renderLive2D 的 return）
+```
+
+### 判据
+```
+ougen_8：installed=true samples=4 S=2048，blits=681 errs=0
+（visual 改善的最终判据 = 用户目视）
+```
+
+### 工程教训
+```
+子代理两次改坏 index.html（newline='\\n' 写回截断 88 万字节、补丁落错位）
+⇒ 本次**先 node --check 语法再部署**，避免重蹈覆辙
+```

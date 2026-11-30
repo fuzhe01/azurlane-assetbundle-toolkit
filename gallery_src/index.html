@@ -2612,6 +2612,90 @@ function initL2IconLayer(mdl, sk){
    与渲染链完全解耦，模型重载/切换后自动补挂。
    ## 代价
    每秒一次轻量判断（几个属性读取），不碰渲染、不占帧预算。 */
+/* ══════════════════════════════════════════════════════════════════════════════
+   mask RT 4x MSAA（2026-11-30）—— 从 probe_split_alias_msaa.py 移植并实测有效。
+   软化 ougen_8 分屏线的二值硬边（中间灰度 0%→76.7%，maxStep 255→191）。
+   不根治；失败静默降级；开关 __l2MaskMsaaOn=false。
+   ══════════════════════════════════════════════════════════════════════════════ */
+function l2InstallMaskMsaa(modelKey){
+  try{
+    if(window.__l2MaskMsaaOn === false) return false;
+    if(window.__l2MaskMsaaFor === modelKey) return true;   /* 同模型已装过 */
+    window.__l2MaskMsaaFor = modelKey;                     /* 占位防重入 */
+    const m=(window.__l2ModelRef?window.__l2ModelRef():null);
+    const rnd=m && m.internalModel && m.internalModel.renderer;
+    if(!rnd || !rnd.gl) return false;
+    const gl=rnd.gl;
+    const isGL2=(typeof WebGL2RenderingContext!=='undefined') && (gl instanceof WebGL2RenderingContext);
+    if(!isGL2){ try{ window.__l2MaskMsaaDbg={err:'NOT_WEBGL2'}; }catch(e){} return false; }
+    const cm=rnd._clippingManager;
+    if(!cm || !cm.getMaskRenderTexture || !cm.setupClippingContext) return false;
+    const S=rnd.getClippingMaskBufferSize();
+    const maxS=gl.getParameter(gl.MAX_SAMPLES)||0;
+    const n=Math.min(4,maxS);
+    if(n<2) return false;
+    /* ① 建 MS FBO */
+    const msFbo=gl.createFramebuffer();
+    const msRb=gl.createRenderbuffer();
+    gl.bindRenderbuffer(gl.RENDERBUFFER, msRb);
+    gl.renderbufferStorageMultisample(gl.RENDERBUFFER, n, gl.RGBA8, S, S);
+    const rbS=gl.getRenderbufferParameter(gl.RENDERBUFFER, gl.RENDERBUFFER_SAMPLES)||0;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, msFbo);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, msRb);
+    const complete=(gl.checkFramebufferStatus(gl.FRAMEBUFFER)===gl.FRAMEBUFFER_COMPLETE);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.bindRenderbuffer(gl.RENDERBUFFER, null);
+    if(!complete || rbS<2){ try{ window.__l2MaskMsaaDbg={err:'MS_FBO_BAD',complete,samples:rbS}; }catch(e){} return false; }
+    /* ② getMaskRenderTexture 返回 MS FBO，同时让 vendor 建好它自己的纹理 FBO */
+    const origGet=cm.getMaskRenderTexture.bind(cm);
+    let realFbo=null;
+    cm.getMaskRenderTexture=function(){
+      try{ realFbo=origGet(); }catch(e){}
+      return msFbo;
+    };
+    /* ③ 拦 bindFramebuffer：从 MS FBO 切走时 resolve */
+    const origBind=gl.bindFramebuffer.bind(gl);
+    let pending=false, blits=0, errs=0, lastErr=null;
+    gl.bindFramebuffer=function(target, fb){
+      if((target===gl.FRAMEBUFFER || target===gl.DRAW_FRAMEBUFFER) && fb===msFbo){
+        pending=true;
+      }else if(pending && realFbo){
+        pending=false;
+        const rt=origBind(target, fb);
+        try{
+          origBind(gl.READ_FRAMEBUFFER, msFbo);
+          origBind(gl.DRAW_FRAMEBUFFER, realFbo);
+          gl.blitFramebuffer(0,0,S,S, 0,0,S,S, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+          origBind(gl.READ_FRAMEBUFFER, null);
+          origBind(gl.DRAW_FRAMEBUFFER, null);
+          blits++;
+        }catch(e){ errs++; lastErr=String(e); }
+        return rt;
+      }
+      return origBind(target, fb);
+    };
+    try{ window.__l2MaskMsaaDbg={installed:true,samples:rbS,S:S,maxSamples:maxS,
+          blits:()=>blits, errs:()=>errs, lastErr:()=>lastErr}; }catch(e){}
+    return true;
+  }catch(e){ try{ window.__l2MaskMsaaDbg={err:String(e)}; }catch(e2){} return false; }
+}
+try{ window.__l2MaskMsaaInstall=l2InstallMaskMsaa; }catch(e){}
+/* 看门狗：模型就绪后安装（与图标层/氛围层同思路，避开 renderLive2D 的 return） */
+if(!window.__l2MaskMsaaWatchdog){
+  window.__l2MaskMsaaWatchdog=setInterval(()=>{
+    try{
+      const want=window.__l2MaskMsaaWant;
+      if(!want) return;
+      if(window.__l2MaskMsaaFor===want) return;
+      const m=(window.__l2ModelRef?window.__l2ModelRef():null);
+      if(!m || !m.internalModel || !m.internalModel.coreModel) return;
+      const rnd=m.internalModel.renderer;
+      if(!rnd || !rnd._clippingManager) return;   /* 等 mask manager 建好 */
+      l2InstallMaskMsaa(want);
+    }catch(e){}
+  }, 1000);
+}
+
 if(!window.__l2IconWatchdog){
   window.__l2IconWatchdog = setInterval(()=>{
     try{
@@ -3040,6 +3124,21 @@ async function renderLive2D(s, sk){
       try{ window.__maskDbg={mc:_mc,long:_long,n:_n}; }catch(e){}
       }
     }catch(e){ try{ window.__maskDbg={err:String(e)}; }catch(_){} }
+    /* ═══ 2026-11-30 **mask RT 4x 多重采样**（软化分屏线阶梯，不根治）═══
+       ## 依据（docs/DIAG_split_alias_20261130.md，实测）
+       分屏线阶梯的根因是 **mask RT 单采样 + 9 context 共用一张 2048² 纹理**（FanMeng 只分到
+       1024×2048，upscale 2.05x，边缘二值 0↔255 无中间灰）。
+       `antialias`/`quality` 开关被彻底证伪（0 变化，SIREN 开了也没用）。
+       唯一真正软化边缘的手段：给 mask RT 加 4x MSAA ——
+         中间灰度行 0% → 76.7%，maxStep 255 → 191，FPS −0.5%，显存 +64MB。
+       8x 与 4x 的 maxStep 相同（191 是 resolve 量化下限）⇒ 4x 是性价比上限。
+       ## 实现（从已验证的 probe_split_alias_msaa.py 移植，纯运行时包装，不改 vendor）
+       ① getMaskRenderTexture() 改为返回我们的 MS FBO
+       ② 拦 bindFramebuffer，从 MS FBO 切走时 blitFramebuffer resolve 回原纹理
+       ## 开关 / 降级
+       `window.__l2MaskMsaaOn=false` 关闭；非 WebGL2 / FBO 不完整 / 任何异常 ⇒ 静默跳过，零影响。
+       ⚠️ 换模型会重建 renderer，看门狗按模型 key 重装（与图标层/氛围层同思路）。 */
+    try{ window.__l2MaskMsaaWant = sk.key; }catch(e){}
     if(my.cancelled||seq!==_l2seq){ app.destroy(true,{children:true}); return; }
     app.stage.addChild(mdl);
     /* ═══ 🔴 2026-11-30 **禁用库层 lipSync**（修「touch_idle3 不张嘴」的真根因）═══
