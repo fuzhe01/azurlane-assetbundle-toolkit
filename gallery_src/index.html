@@ -12101,6 +12101,77 @@ async function renderLive2D(s, sk){
       }catch(e){}
     }
     try{ window.__l2RingTick=l2RingTick; }catch(e){}
+    /* ══════════════════════════════════════════════════════════════════════════
+       P1-3 点击涟漪（触点反馈）  2026-11-30
+       ── 真源与素材 ──
+       SIREN `l2d/fx/clickEffect.js`：三层粒子（菱环扩张 / 辉光弹出 / 菱形飞散），
+       按下出现、跟随指针、抬起消散，**与交互判定无关**，纯触摸反馈。
+       素材：本项目的游戏原版贴图已从 UI 包导出（`Output/gallery_v2/fx/`）：
+         vfx_ui_ring01_1 / vfx_ui_ring02（256×256 圆环）
+         vfx_ring02（128×128）/ vfx_ui_fangkuai01_1 / vfx_ui_fangkuai03（64×64 方块）
+       ── 实现取舍 ──
+       用 DOM overlay（与图标层同思路）而不是 PIXI Container：
+       不碰渲染链、不影响取景/遮罩，且粒子数量小（每次点击 3-6 个 div）。
+       ── 开关 ──
+       `window.__l2ClickFxOn = false` 关闭；默认开。
+       ══════════════════════════════════════════════════════════════════════════ */
+    const L2CLICKFX = { host: null, on: true, pool: [] };
+
+    function l2ClickFxInit(wrapEl){
+      try{
+        if(L2CLICKFX.host) return;
+        if(!wrapEl) return;
+        const h = document.createElement('div');
+        h.id = 'l2clickfx';
+        h.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;'
+                        + 'pointer-events:none;z-index:6;overflow:hidden';
+        wrapEl.appendChild(h);
+        L2CLICKFX.host = h;
+      }catch(e){}
+    }
+
+    /** 在 (x,y) 处炸一组粒子。x/y 是相对 host 的像素。 */
+    function l2ClickFxBurst(x, y){
+      try{
+        if(window.__l2ClickFxOn === false) return;
+        const host = L2CLICKFX.host;
+        if(!host) return;
+        const RING = './fx/vfx_ui_ring01_1.png';
+        const RING2 = './fx/vfx_ui_ring02.png';
+        const GEM = './fx/vfx_ui_fangkuai01_1.png';
+        /* 三层：菱环扩张 / 辉光 / 菱形飞散 —— 与 SIREN 的 BURSTS 同层次 */
+        const parts = [
+          { src: RING,  from: 12, to: 86, dur: 480, op: [0.85, 0] },
+          { src: RING2, from: 6,  to: 54, dur: 620, op: [0.6, 0] },
+        ];
+        for(let k=0;k<3;k++){
+          parts.push({ src: GEM, from: 10, to: 30, dur: 520 + k*60, op: [0.9, 0],
+                       dx: (Math.random()-0.5)*70, dy: (Math.random()-0.5)*70 });
+        }
+        for(const p of parts){
+          const el = document.createElement('img');
+          el.src = p.src;
+          el.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none;'
+                           + 'will-change:transform,opacity';
+          host.appendChild(el);
+          const t0 = performance.now();
+          const step = (now)=>{
+            const k = Math.min(1, (now - t0) / p.dur);
+            const size = p.from + (p.to - p.from) * k;
+            const ox = (p.dx || 0) * k, oy = (p.dy || 0) * k;
+            const op = p.op[0] + (p.op[1] - p.op[0]) * k;
+            el.style.transform = 'translate(' + (x + ox - size/2) + 'px,' + (y + oy - size/2)
+                                + 'px) scale(1)';
+            el.style.width = size + 'px'; el.style.height = size + 'px';
+            el.style.opacity = op;
+            if(k < 1) requestAnimationFrame(step);
+            else { try{ el.remove(); }catch(e){} }
+          };
+          requestAnimationFrame(step);
+        }
+      }catch(e){}
+    }
+    try{ window.__l2ClickFxBurst=l2ClickFxBurst; window.__l2ClickFxInit=l2ClickFxInit; }catch(e){}
     /* P1-1 看门狗：与图标层同思路 —— renderLive2D 内多处 return 会跳过挂载语句，
        这里每秒检查「有挂载意图但还没加载」就补一次。@see 图标层 __l2IconWatchdog 的教训。 */
     if(!window.__l2AmbientWatchdog){
@@ -14475,6 +14546,36 @@ async function renderLive2D(s, sk){
        现在在 onDown/onUp/onMove 更新它，`GetTouchPart()` 优先按它做坐标判定。 */
     let _lastPointer=null;
     try{ window.__l2SetPointer=(x,y)=>{ _lastPointer={x:x,y:y}; return true; }; }catch(e){}
+    /* ═══ P1-3 点击涟漪接线（2026-11-30）═══
+       在画布上挂一次 pointerdown（原生事件，与判定链无关 —— 涟漪是纯触摸反馈）。
+       用 canvas 的 rect 把 clientX/Y 换成相对 #l2clickfx 的像素。 */
+    try{
+      const _bindClickFx = ()=>{
+        const cv = document.querySelector('#l2wrap canvas') || document.querySelector('canvas');
+        if(!cv || cv.__l2fxBound) return !!cv;
+        const wrapEl = cv.parentElement;
+        if(!wrapEl) return false;
+        if(typeof l2ClickFxInit==='function') l2ClickFxInit(wrapEl);
+        cv.addEventListener('pointerdown', (ev)=>{
+          try{
+            if(window.__l2ClickFxOn === false) return;
+            const host = document.getElementById('l2clickfx');
+            if(!host) return;
+            const hr = host.getBoundingClientRect();
+            const x = ev.clientX - hr.left, y = ev.clientY - hr.top;
+            if(x < 0 || y < 0 || x > hr.width || y > hr.height) return;
+            if(typeof l2ClickFxBurst==='function') l2ClickFxBurst(x, y);
+          }catch(e){}
+        });
+        cv.__l2fxBound = true;
+        return true;
+      };
+      /* 画布可能还没建：轮询到绑上为止（同图标层/氛围层的教训） */
+      if(!_bindClickFx()){
+        let _tries = 40;
+        const _iv = setInterval(()=>{ if(_bindClickFx() || --_tries <= 0) clearInterval(_iv); }, 250);
+      }
+    }catch(e){}
     /* ★ 2026-11-13（G2）：**把 onUp 算出的按住时长传给 fireTrigger**。
        为什么需要中转：`heldMs` 是 onUp 的局部 const（:13112），
        而 `fireTrigger`(:8586) 是同一闭包里的另一个函数 ⇒ 直接读不到。

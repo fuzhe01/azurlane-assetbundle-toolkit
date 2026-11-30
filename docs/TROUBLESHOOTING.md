@@ -21074,3 +21074,41 @@ ambient dbg: groups=["effect"] loaded=true curveN=10
 「关键词 0 命中 ≠ 功能缺失」。调色板就是这样：我们没写同名代码，
 因为底层链路（vendor + Core）本来就支持，只需动作曲线驱动。
 **判缺口必须做端到端行为验证，不能只数关键词。**
+
+---
+
+## §598 P1-3 点击涟漪实现（2026-11-30）—— P1 特效层收尾
+
+### 素材来源（自己解，不用第三方）
+游戏 UI 包里就有现成特效贴图，从 iles/AssetBundles/ui/clickeffectdorm 解出 5 张：
+`
+vfx_ui_ring01_1 / vfx_ui_ring02  (256×256 圆环)
+vfx_ring02                       (128×128)
+vfx_ui_fangkuai01_1 / 03         (64×64 方块)
+`
+全部导出到 Output/gallery_v2/fx/。
+
+### 实现
+`
+三层粒子（对齐 SIREN BURSTS 的层次）：
+  ring  扩张菱环 12→86px / 480ms / 透明度 0.85→0
+  ring2 辉光     6→54px  / 620ms / 0.6→0
+  gem ×3 菱形飞散 10→30px / 520-640ms / 0.9→0，各带随机位移
+落点：canvas 的 pointerdown（原生事件，与判定链无关 —— 涟漪是纯触摸反馈）
+容器：DOM overlay #l2clickfx（不进 PIXI 链，同图标层思路）
+开关：window.__l2ClickFxOn=false
+`
+
+### 判据（scripts/diag/verify_p1_clickfx.py，5/5 PASS）
+`
+burst 后粒子数 5 → 0.9s 后 0（自然消失）
+关闭开关后触发 0（阴性对照）
+`
+
+### P1 特效层完成状态
+| 项 | 结论 |
+|---|---|
+| P1-1 氛围层 effect | ✅ 已实现（§596） |
+| P1-2 调色板 | ✅ **非缺口**（渲染链本就通，§597） |
+| P1-3 点击涟漪 | ✅ 已实现（本条） |
+| P1-4 誓约戒指 | ✅ 已实现（§597） |
