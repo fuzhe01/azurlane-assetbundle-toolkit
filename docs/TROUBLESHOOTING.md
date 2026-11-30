@@ -21249,3 +21249,41 @@ B. **同时清 motion 缓存**
 · 不是 lipSync=false 不够：还必须清 motion 缓存
 · 不是 motion 数据加载失败：curveCount=443、points=1529、segments=952 全部解析成功
 ```
+
+---
+
+## §602 ougen_8「分屏可拖」真相 = MoveCamera 拖动画面（2026-11-30）
+
+### 用户前提：SIREN 能拖、游戏能拖、我们不能。
+### 结论：SIREN 拖的是 MoveCamera（整幅画面平移），不是 Param373
+```
+① 数据层：SIREN l2d.json 里 ougen_8 有 47 entries，**唯一 drag 行 =
+   TouchDrag20 -> MoveCamera**（range[-1,1], offset_x=200），与我们导出逐字段一致
+   原始 sharecfg/ship_l2d.lua 47 行 vs 我们 47 行 ⇒ **一行不漏**
+② Param373：被 38 个动作驱动，仅 idle8 非零（9.42），其余全 const 0
+   ⇒ 它是 idle8 的固定构图参数，不是可拖参数
+③ 实测：MoveCamera 0 -> ArtMesh1 顶点 x=7.11；-1 -> x=4.92；1 -> x=13.78（整模平移）
+   Param373 设值顶点完全不动（被 idle8 曲线每帧锁死）
+④ SIREN 源码里 Param373 / MoveCamera **零硬编码** ⇒ 纯数据驱动通用拖拽机
+```
+
+### 我们为什么不能拖：TouchDrag20 drawable 屏幕 x≈-15274（画布宽 1049）
+```
+顶点模型坐标 x≈-407，换算到画布外 15000px ⇒ localHit 永远命中不到
+⇒「分屏拖不动」= 拖不到 MoveCamera 的命中区，不是拖拽机本身坏
+```
+
+### 修法：相机类参数的「画面级拖拽」
+```
+无更具体判定区（stateDown/cosDown/splitDown/relDown 全空）时接管拖动画面
+开关 __l2CameraDragOn=false；判据 verify_camera_drag.py 3/3 PASS
+   阳性 0 -> 0.156；阴性（关开关）0.156 -> 0.156
+```
+
+### ★ 本轮最大的探针坑（记死，避免重跑）
+```
+所有「拖了没反应」的早期验证都是**点了错误坐标**：
+硬编码 (380,280) 落在页面左侧 SELECT 面板，canvas 真实中心是 (667,339)
+⇒ onDown 根本没触发（__l2CamReached/__l2CamCfgDbg/__l2CameraDrag 全 undefined）
+**判据前必须先读 canvas.getBoundingClientRect() 算中心**，不能硬编码。
+```

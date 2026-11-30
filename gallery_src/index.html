@@ -15463,6 +15463,54 @@ async function renderLive2D(s, sk){
           }
         }catch(err){ dragDown=null; }
       }
+      /* ===== 相机类参数的「画面级拖拽」（2026-11-30，对照 SIREN 定案）=====
+         真因：ougen_8 唯一的拖拽行是 TouchDrag20 -> MoveCamera，但它的 drawable
+         顶点在屏幕坐标 x≈-15274（画布宽仅 1049）=> localHit 永远命中不到。
+         实测 SIREN 的「分屏可拖」就是拖 MoveCamera（整幅画面平移）：
+           MoveCamera=0 -> ArtMesh1 顶点 x=7.11
+           MoveCamera=-1 -> x=4.92（整个模型左移）
+           MoveCamera=1 -> x=13.78（整个模型右移）
+         而 Param373 设值顶点完全不动（它被 idle8 曲线每帧锁在 9.42，本就是固定构图值）。
+         SIREN 的 l2d.json 里 ougen_8 也只有 TouchDrag20 -> MoveCamera 一条（47 行对 47 行）。
+         做法：没有更具体的判定区赢下这次按下时，让相机类参数接管「拖画面」。
+         开关：window.__l2CameraDragOn=false 关闭。
+         判据：画布内任意处按下横移 => MoveCamera 连续变化；关开关后不接管。 */
+      if(!panMode && !dragDown && window.__l2CameraDragOn !== false){
+        try{
+          var _camCfg=null;
+          try{
+            if(window.__l2CamCfgCache && window.__l2CamCfgCache.key===sk.key){
+              _camCfg=window.__l2CamCfgCache.cfg;
+            }else{
+              /* 不走「遍历 1651 个 drawable 逐个调 dragForAll」——
+                 实测那条路开销大且拿不到结果（`__l2CamCfgDbg` 恒 undefined）。
+                 改为直接扫本模型的权威行表 `KEY2ROWS_CACHE[sk.key]`（同作用域可见），
+                 一次线性扫描，命中 cache 名类参数就收。 */
+              var _rowsAll=(KEY2ROWS_CACHE&&KEY2ROWS_CACHE[sk.key])||[];
+              for(var _ri=0;_ri<_rowsAll.length;_ri++){
+                var _rr2=_rowsAll[_ri];
+                if(_rr2 && _rr2.kind==='drag' && _rr2.param
+                   && /camera/i.test(String(_rr2.param))){ _camCfg=_rr2; break; }
+              }
+              window.__l2CamCfgCache={key:sk.key, cfg:_camCfg};
+              try{ window.__l2CamCfgDbg={key:sk.key, rowsN:_rowsAll.length,
+                    found:!!_camCfg, param:_camCfg?_camCfg.param:null}; }catch(e){}
+            }
+          }catch(e){ _camCfg=null; }
+          if(_camCfg){
+            /* 判据：这次按下没有被更具体的区接管（stateDown/cosDown/splitDown/relDown 全空）。
+               不许用 localHit —— 它在 onDown 作用域未定义（会抛 ReferenceError 被吞）。 */
+            if(!stateDown && !cosDown && !splitDown && !relDown){
+              dragDown={cfg:_camCfg, startX:e.clientX, startY:e.clientY,
+                        base:+core.getParameterValueById(_camCfg.param),
+                        lastT:performance.now(), sm:+core.getParameterValueById(_camCfg.param)};
+              try{ window.__l2CameraDrag=(window.__l2CameraDrag||0)+1; }catch(e){}
+              var _cp=document.getElementById('l2Hit');
+              if(_cp) _cp.textContent='拖动画面（'+_camCfg.param+'）';
+            }
+          }
+        }catch(e){}
+      }
       /* ── ★ 2026-11-05：relation 联动区的按下（真源 `startDrag`）──
          为什么要**独立于**上面的 `dragDown`：`dragForAll` 只索引 `kind==='drag'` 且 `param` 非空的行，
          而 relation 行大多落在 `kind==='global'`（13 条）或 `kind==='action'`（17 条）、且
