@@ -21339,3 +21339,29 @@ ougen_8：installed=true samples=4 S=2048，blits=681 errs=0
 子代理两次改坏 index.html（newline='\\n' 写回截断 88 万字节、补丁落错位）
 ⇒ 本次**先 node --check 语法再部署**，避免重蹈覆辙
 ```
+
+---
+
+## §605 撤回相机任意处拖 + 补 palette 调色板层（2026-11-30）
+
+### A：撤回我臆造的「相机任意处拖」
+```
+全量源码对比 DIFF_hittest_drag_20261130.md 定案：
+SIREN 唯一入口 gestures.js:88-98 **要求 zones.length>0（命中 drawable）才开机器**，
+**没有「画布任意处拖相机」这条路径**。我之前注释里「实测 SIREN 拖的就是 MoveCamera」
+缺乏 SIREN 侧证据，是我用我们侧数据外推的猜测 ⇒ 已整段撤回（48 行）。
+⇒ 用户说「分屏拖拽有效果但不对」的根因就是这是臆造实现。
+下一次做分屏必须先看 SIREN 运行时 TouchDrag20 的 meshHitTest 结果，不许再猜。
+```
+
+### C：补 palette 调色板控制层（SIREN 有我们完全没有）
+```
+真源链路：touch_drag8 完结 → idle8 → BANZI=1 → 8 个 texture_01 补丁件点亮面板；
+touch_drag11~14 是 ±1 双向色轴，Core 关键帧色经 colorPatches 落渲染（vendor 已自带色 uniform）。
+实现（对齐 SIREN palette.js）：
+· 4 轴三态循环 0→max(1)→min(-1)→0（__l2PaletteCycle）
+· 面板开合由 BANZI>0.5 决定；无 BANZI/无色轴则整层旁路
+· afterMotionUpdate 落笔，跳过在播曲线驱动的轴（避免盖掉动作值）
+开关 __l2PaletteOn=false。
+判据 verify_palette.py 4/4 PASS：wuzang_3 挂载 4 轴+BANZI，序列 1→-1→0→1。
+```
