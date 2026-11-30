@@ -21389,3 +21389,28 @@ play() 的 startMotion **之前**：若当前在播非 idle 动作（即将被�
 阳性：播 touch_idle1（轮询确认进入）后 touch_idle2 顶替 → preempt=1
 阴性：稳定到 idle 后 idle→idle1 → preempt=0（循环动作不结算）
 ```
+
+---
+
+## §607 P3-1 type13 参数从动轮可达性修复（2026-11-30）
+
+### 真源与缺陷
+```
+qiye_10 的 TouchDrag4~9 同时有 kind:'drag' 行和 kind:'action',type:13 行。
+type13 = DRAG_WITH_PARAMETER_MOVE：拖完松手按 |cur-num|<=|num|*0.1 判是否播动作。
+audit_6items #5 判定：我们 onUp 的 if(dragDown) 无条件 return（L16461），
+永远到不了 fireTrigger（L16901）⇒ type13 判定形同不存在。
+```
+
+### 修法
+```
+dragDown 松手时：若 moved<6 且该 draw 有 type13 action 行 ⇒ 不 return，落到 fireTrigger。
+大幅拖动（>=6）仍按 drag 处理保持手感。开关 __l2Type13Reach=false 退回旧行为。
+```
+
+### 判据（verify_type13_logic.py 3/3 PASS）
+```
+qiye_10/TouchDrag4：参数 touch_drag4=1（到位）→ fireTrigger ok:true 播 touch_idle4；
+设 51（远离）→ ok:false。判据走产品入口 __l2FireTrigger。
+（TouchDrag4 在画布外，真实点击不可达 —— 与游戏一致，故用产品判定入口验证语义）
+```

@@ -16458,7 +16458,34 @@ async function renderLive2D(s, sk){
            这里只负责「松手后触发一次」。详见 `l2dRevertStart` 上方的长注释。 */
         l2dRevertStart(c);
         if(moved>=6) vm.touch();
-        return; }
+        /* ═══ 🔴 2026-11-30（P3-1）**type13 参数从动轮不能被 drag 吞掉** ═══
+           ## 真源（qiye_10 实测）：TouchDrag4~9 同时有 `kind:'drag'` 行和
+           `kind:'action', type:13` 行。type13 = DRAG_WITH_PARAMETER_MOVE：
+           拖动本身是「参数从动轮」，松手还要按 |cur-num|<=|num|*0.1 判是否播动作。
+           ## 缺陷（audit_6items_20261130.md #5）
+           本分支原来无条件 `return` ⇒ 永远到不了 `fireTrigger`（L16901）
+           ⇒ type13 那 7 行的判定形同不存在。
+           ## 修法
+           若本 draw 有 type13 的 action 行且**松手位移较小**（<6，即点击/微调而非大幅拖动），
+           不 return，落到后面的 fireTrigger 走 type13 判定。
+           ⚠️ 大幅拖动（>=6）仍按 drag 处理并 return —— 保持拖拽手感不变。
+           开关：`window.__l2Type13Reach=false` 可退回旧行为（消融对照）。 */
+        try{
+          if(moved<6 && window.__l2Type13Reach!==false){
+            const _dn=String(c.draw||'');
+            const _rr=((KEY2ROWS_CACHE&&KEY2ROWS_CACHE[sk.key])||[]);
+            const _has13=_rr.some(r=>r && String(r.draw||'').toLowerCase()===_dn.toLowerCase()
+                              && r.kind==='action' && r.at && Number(r.at.type)===13);
+            if(_has13){
+              try{ window.__l2Type13Pass=(window.__l2Type13Pass||0)+1; }catch(e){}
+              /* 不 return：让 onUp 继续走到 fireTrigger 的 type13 分支 */
+            }else{
+              return;
+            }
+          }else{
+            return;
+          }
+        }catch(e){ return; } }
       if(splitDown){ const st=splitDown; splitDown=null; dragging=false;
         /* 分屏线：拖动中已实时写入；松手保持当前值（不回弹）。
            位移 < 6 px 视为点击——分屏线没有「点击语义」，忽略即可。 */
