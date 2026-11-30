@@ -3474,11 +3474,23 @@ async function renderLive2D(s, sk){
         if(window.__l2FitLegacy){
           baseK=Math.min(sr.w/fw, sr.h/fh);
         }else{
+          /* ═══ B 对齐 SIREN 取景（2026-11-30，开关默认关）═══
+             SIREN camera.js:76-80：pxPerPt = ppu/rootScale；scale = viewW/(1334×pxPerPt)×fill×zoom。
+             fill=1 时 = viewW×rootScale/(1334×ppu)。我们原公式缺 viewW/1334 因子。
+             实测 ougen_8（viewW=1250）：SIREN 0.19945，我们 0.21286（差 1334/1250）。
+             开关 __l2SirenFit=1 启用；默认关，不影响已验收模型。 */
+          if(window.__l2SirenFit===1){
+            const _sc=offsetScaleOf(sk.key);
+            const _ppu=(im&&im.pixelsPerUnit)||1;
+            const _vw=(app&&app.screen&&app.screen.width)||sr.w;
+            baseK=(_vw*_sc)/(1334*_ppu);
+          }else{
           /* 真源口径：mdl.scale = scale/ppu × _sp */
           const _sc=offsetScaleOf(sk.key);
           const _ppu=(im&&im.pixelsPerUnit)||1;
           const _sp=sr.ar? (sr.w/CANVAS_W) : 1;
           baseK=(_sc/_ppu)*_sp;
+          }
         }
         if(!preserve){ z=1; ox=0; oy=0; }
         else if(k0){ ox=ox/k0*baseK; oy=oy/k0*baseK; }

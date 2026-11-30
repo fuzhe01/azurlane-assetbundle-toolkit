@@ -21441,3 +21441,25 @@ AI 空格随机落-1(0.2s 显形) → 再查终局 → 终局 0.5s 写结果动�
 点 a1：棋盘 0,0,0... → 1,0,0,...,-1（玩家+1 / AI-1）
 1s 限频内再点无效；__l2Xiaqi=false 不落子。
 ```
+
+---
+
+## §609 B 对齐 SIREN 取景（开关版，2026-11-30）
+
+### 公式差异（实测）
+```
+SIREN camera.js:76-80：
+  pxPerPt = ppu / rootScale(59.6)
+  scale   = viewW / (1334 × pxPerPt) × fill × zoom
+          = viewW × rootScale / (1334 × ppu)     [fill=1, zoom=1]
+  实测 ougen_8 viewW=1250 -> scale=0.19945（与公式逐位吻合）
+
+我们原公式：scale = rootScale / ppu = 0.21286 —— 缺 viewW/1334 因子
+```
+### 修法（默认关，不影响已验收的 264 模型）
+`window.__l2SirenFit=1` 走 SIREN 公式：`baseK = app.screen.width × offsetScale / (1334 × ppu)`。
+默认仍用原公式。位置对齐（live2d_offset + mainui_shift）另属 apply() 逻辑，本次先只对齐 scale。
+
+### 状态
+开关已落地、语法通过、已部署。**验证被环境中断**（CDP 连接重置），
+待用户目视确认 scale 是否从 0.21286 变成 0.19945、画面是否与 SIREN 一致。
