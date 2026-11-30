@@ -21463,3 +21463,35 @@ SIREN camera.js:76-80：
 ### 状态
 开关已落地、语法通过、已部署。**验证被环境中断**（CDP 连接重置），
 待用户目视确认 scale 是否从 0.21286 变成 0.19945、画面是否与 SIREN 一致。
+---
+
+## §610 ③-1 补 dragScale（拖拽坐标换算，对齐 SIREN）
+
+### 真源
+```
+SIREN camera.js:82   ctx.dragScale = DRAG_REF_WIDTH(1920) / (viewW × fill)
+SIREN gestures.js:30 dragPos(p) = { x: p.x × dragScale, y: p.y × dragScale }
+```
+`ship_l2d` 的 `offset_x/offset_y` 按游戏 `Input.mousePosition`（1920 宽屏像素）标定
+（SIREN camera.js:24-27 注释）。我们直接用 CSS px 喂参数机 ⇒ 灵敏度差 1920/viewW 倍
+（viewW=761 时差 2.52 倍，手感明显偏钝）。
+
+### 修法
+`onMove` 的拖拽位移统一乘 `_dragK`（dx + 3 处 dy），`_dragK` 由单点出口
+`__l2DragScaleNow()` 提供。开关 `__l2DragScaleOff=1` 退回纯 CSS px。
+
+### ⚠️ 一个坑：不能用 app.screen.width
+`autoDensity` 下 PIXI 的 `app.screen.width` 是**逻辑宽**（实测 640），
+用它算 `dragScale × width = 1615 ≠ 1920`（实测 FAIL）。
+必须用 **canvas 的 CSS 宽**（`getBoundingClientRect().width`，实测 761）
+⇒ `2.523 × 761 = 1920.0` 精确吻合。
+
+### 判据（scripts/diag/verify_dragscale.py，4/4 PASS）
+```
+dragScale(开) = 2.5229960578186597   screen CSS width = 761.0
+2.523 × 761.0 = 1920.0               ← 公式正确
+dragScale(关) = 1                    ← 阴性对照
+```
+
+### 待验证
+实际拖拽手感是否与 SIREN 一致（需用户目视；判据只证明换算系数正确）。

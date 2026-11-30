@@ -15019,6 +15019,21 @@ async function renderLive2D(s, sk){
         }catch(e){ return false; }
       };
       window.__l2DragClear=()=>{ try{ dragDown=null; dragging=false; return true; }catch(e){ return false; } };
+      /* ③-1 只读出口：暴露当前 dragScale 计算值（与 onMove 内同一公式），供判据读载荷。
+         不依赖拖动，纯公式验证：1920/app.screen.width；__l2DragScaleOff=1 时恒 1。 */
+      window.__l2DragScaleNow=()=>{
+        try{
+          if(window.__l2DragScaleOff===1) return 1;
+          /* ⚠️ 必须用 canvas 的 **CSS 宽**，不能用 app.screen.width：
+             autoDensity 下 app.screen.width 是 PIXI 逻辑宽（实测 640），
+             而 SIREN 的 app.screen.width 在它自己的 resolution 设置下≈CSS 宽（实测 1250）。
+             用错会让 dragScale × width ≠ 1920（实测 1615），拖拽灵敏度偏差。 */
+          const cv=document.querySelector('#l2wrap canvas')||document.querySelector('canvas');
+          const w=(cv&&cv.getBoundingClientRect().width)
+                  ||(app&&app.screen&&app.screen.width)||900;
+          return 1920/Math.max(1,w);
+        }catch(e){ return -1; }
+      };
       /* ═══ 🔴 2026-11-05 port `isApplyStopDrag`：**在定义处注册的延迟出口** ═══
          ## 真源（`live2ddrag.lua:543-549` + 调用点 :424-428）
          ```lua
@@ -15889,7 +15904,22 @@ async function renderLive2D(s, sk){
               }
             }
           }catch(e){}
-          const dx=e.clientX-dragDown.startX;
+          /* ═══ ③-1 补 dragScale（对齐 SIREN gestures.js:28-30，2026-12-01）═══
+             ## 真源
+             SIREN `camera.js:82`：`ctx.dragScale = DRAG_REF_WIDTH(1920) / (viewW × fill)`
+             SIREN `gestures.js:30`：`dragPos(p) = { x: p.x × dragScale, y: p.y × dragScale }`
+             ⇒ 喂给参数机的**不是视口 CSS 像素，而是"游戏屏幕像素"（1920 宽基准）**。
+             ## 为什么必须换算
+             `ship_l2d` 的 `offset_x/offset_y` 是按游戏 `Input.mousePosition`（1920 宽屏像素）
+             标定的（SIREN camera.js:24-27 注释）。我们直接用 CSS px ⇒
+             拖拽灵敏度差 `1920/viewW` 倍（viewW=905 时差 2.12 倍，手感明显偏钝）。
+             ## 开关
+             `window.__l2DragScaleOff=1` 关闭（退回纯 CSS px，消融对照）。 */
+          const _dragK=(typeof window.__l2DragScaleNow==='function')
+            ? window.__l2DragScaleNow()
+            : 1;
+          try{ window.__l2DragScale=_dragK; }catch(e){};
+          const dx=(e.clientX-dragDown.startX)*_dragK;
         /* ═══ 🔴 2026-11-05 port 真源 `fixParameterTargetValue`（`live2ddrag.lua:907-925`）═══
            ```lua
            fixParameterTargetValue(slot1, slot2, slot3, slot4):
@@ -15905,8 +15935,8 @@ async function renderLive2D(s, sk){
            ```js
            const dd=(typeof c.drag_direct==='number')?c.drag_direct:-1;
            if(dd===1) off=dx;                                  // ← 把 dd 当**轴选择**
-           else if(dd===2) off=(e.clientY-dragDown.startY);    // ← 同上
-           else off=(c.dragAxis==='y')?(e.clientY-dragDown.startY):dx;
+           else if(dd===2) off=((e.clientY-dragDown.startY)*_dragK);    // ← 同上
+           else off=(c.dragAxis==='y')?((e.clientY-dragDown.startY)*_dragK):dx;
            ```
            **真源里 `dragDirect` 只用来「把反向的位移压成 0」**（908-912），
            **从不决定读哪个轴**。读哪个轴由 `offset_x`/`offset_y` 决定（那是灵敏度所在轴）。
@@ -16025,7 +16055,7 @@ async function renderLive2D(s, sk){
         }
         const dd=(typeof c.drag_direct==='number')?c.drag_direct:0;
         /* 灵敏度轴：`dragAxis` 优先（由 offset_x/offset_y 推出），否则按 offset 大小 */
-        let off=(c.dragAxis==='y')?(e.clientY-dragDown.startY):dx;
+        let off=(c.dragAxis==='y')?((e.clientY-dragDown.startY)*_dragK):dx;
         if(off || moved){
           /* === 2026-11-10 S1006（审核 P0-2）：`>0` 把负 offset 全判无效、兜底 200 ===
              真源 live2ddrag.lua:698-703 `if offsetX and offsetX ~= 0 then ... / offsetX`
