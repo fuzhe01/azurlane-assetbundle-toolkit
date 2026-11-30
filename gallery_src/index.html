@@ -11170,6 +11170,116 @@ async function renderLive2D(s, sk){
           }
         }catch(e){ say('type=13 判定异常: '+String(e).slice(0,50)); return false; }
       }
+      /* ═══ 🔴 2026-11-30（P3-2）**下棋小游戏 type15/16**（对齐 SIREN xiaqi.js）═══
+         ## 真源（live2d.lua:359-398 EVENT_GAME_XIAQI + live2dextend.lua XiaQi 系列）
+         `suweiaitongmeng_3` 有 9 个 type15 格（TouchDrag14~22 / a1..c3，参数名即格坐标）
+         和 2 个 type16 结果动作（touch_idle6=win1 / touch_idle9=win0）。
+         流程：1s 限频 → 玩家回合(p<=a)且空格 → 落 +1 → 查终局 → AI 应手(空格随机 -1，0.2s 显形)
+         → 再查终局。终局 = 井字棋 8 连线或满盘；终局后 0.5s 写 result 动作。
+         清盘走 listener_data（既有行为）。
+         ## 实现
+         开关 __l2Xiaqi=false 关闭。棋盘状态存在 __l2XiaqiBoard（参数 target 值）。
+         ⚠️ 只处理 type15 点击；type16 结果由终局调度写，不由点击触发。 */
+      if(t===15 || (function(){
+        /* type15 格与 type16 结果共用同一 draw（TouchDrag14 既有 type15 格也有 type16 结果）。
+           `actionFor` 只返回一条（实测优先给了 type16），导致 type15 分支进不来
+           ⇒ 从权威行表补查：本 draw 若有 type15 行就强制进入下棋逻辑。 */
+        try{
+          const rs=(KEY2ROWS_CACHE&&KEY2ROWS_CACHE[sk.key])||[];
+          return rs.some(r=>r && String(r.draw||'').toLowerCase()===String(name||'').toLowerCase()
+                         && (r.kind==='typed'||r.kind==='action') && r.at && Number(r.at.type)===15);
+        }catch(e){ return false; }
+      })() && window.__l2Xiaqi!==false){
+        try{
+          /* 从权威行表取 type15 的 index（actionFor 可能给的是 type16 的 am） */
+          let _cellAm=am;
+          try{
+            const rs=(KEY2ROWS_CACHE&&KEY2ROWS_CACHE[sk.key])||[];
+            const r15=rs.find(r=>r && String(r.draw||'').toLowerCase()===String(name||'').toLowerCase()
+                              && (r.kind==='typed'||r.kind==='action') && r.at && Number(r.at.type)===15);
+            if(r15) _cellAm=Object.assign({},am,{type:15,index:r15.at.index,parameter:r15.param||r15.at.parameter||name});
+          }catch(e){}
+          const _now=(typeof performance!=='undefined'&&performance.now)?performance.now()/1000:Date.now()/1000;
+          if(window.__l2XiaqiLimit!=null && _now-window.__l2XiaqiLimit<=1){
+            say('下棋：限频中'); return true;      /* 无效点击也消耗窗口（真源语义） */
+          }
+          window.__l2XiaqiLimit=_now;
+          /* 九格状态：从 core 参数现值读（0空/+1玩家/-1角色） */
+          const _imX=(window.__l2ModelRef&&window.__l2ModelRef())||null;
+          const _cmX=_imX&&_imX.internalModel&&_imX.internalModel.coreModel;
+          if(!_cmX) return false;
+          const cellNames=['a1','a2','a3','b1','b2','b3','c1','c2','c3'];
+          const idxOf={}; cellNames.forEach((nm,i)=>{ idxOf[nm]=i+1; });
+          const cellPid=cellNames.map(nm=>_cmX.getParameterIndex(nm));
+          const getV=(i)=>{
+            const nm=cellNames[i];
+            try{
+              const t=window.__l2DragTarget&&window.__l2DragTarget[nm];
+              if(typeof t==='number'&&isFinite(t)) return t;
+            }catch(e){}
+            return cellPid[i]>=0?+_cmX.getParameterValueByIndex(cellPid[i]):0;
+          };
+          const setV=(i,v)=>{
+            if(cellPid[i]<0) return;
+            const nm=cellNames[i];
+            /* ⚠️ 不能直写 core（帧末 loadParameters 会恢复成 0）——
+               走项目既有的持久目标表 __l2DragTarget，由 _initOvHold 每帧消费写进 paramExec。 */
+            try{
+              window.__l2DragTarget=window.__l2DragTarget||Object.create(null);
+              window.__l2DragTarget[nm]=v;
+            }catch(e){}
+            try{ _cmX.setParameterValueByIndex(cellPid[i],v); }catch(e){}
+          };
+          let p=0,a=0;
+          for(let i=0;i<9;i++){ const v=getV(i); if(v>0.5)p++; else if(v<-0.5)a++; }
+          /* 玩家回合：p<=a 且所点格为空 */
+          const _cellIdx=idxOf[String(name||'').toLowerCase()];
+          const _myIdx=(typeof _cellAm.index==='number')?_cellAm.index:_cellIdx;
+          if(_myIdx>=1 && _myIdx<=9 && p<=a && Math.abs(getV(_myIdx-1))<0.5){
+            setV(_myIdx-1, 1);
+            try{ window.__l2XiaqiMoves=(window.__l2XiaqiMoves||0)+1; }catch(e){}
+          }
+          /* 终局判定（8 连线 + 满盘） */
+          const LINES=[[1,2,3],[4,5,6],[7,8,9],[1,4,7],[2,5,8],[3,6,9],[1,5,9],[3,5,7]];
+          const check=()=>{
+            const mine=[],theirs=[]; let pc=0,ac=0;
+            for(let i=0;i<9;i++){ const v=getV(i); if(v>0.5){pc++;mine.push(i+1);} else if(v<-0.5){ac++;theirs.push(i+1);} }
+            for(const L of LINES){
+              if(L.every(k=>mine.includes(k))) return [true,1];
+              if(L.every(k=>theirs.includes(k))) return [true,0];
+            }
+            return [pc+ac>=9?true:false,1];
+          };
+          let [done,win]=check();
+          if(done){
+            const act=win? 'touch_idle6':'touch_idle9';
+            setTimeout(()=>{ try{ play(act); }catch(e){} }, 500);
+            try{ window.__l2XiaqiResult={win:win, at:Date.now()}; }catch(e){}
+            say('下棋终局：'+(win?'胜':'负')+' → '+act);
+            return true;
+          }
+          /* AI 应手：重新计数，a<p 时随机空格落 -1（0.2s 显形用 setTimeout 模拟） */
+          p=0;a=0;
+          for(let i=0;i<9;i++){ const v=getV(i); if(v>0.5)p++; else if(v<-0.5)a++; }
+          if(a<p){
+            const empties=[];
+            for(let i=0;i<9;i++) if(Math.abs(getV(i))<0.5) empties.push(i);
+            if(empties.length){
+              const pick=empties[Math.floor(Math.random()*empties.length)];
+              setTimeout(()=>{ setV(pick,-1); }, 200);
+              try{ window.__l2XiaqiAI=(window.__l2XiaqiAI||0)+1; }catch(e){}
+            }
+          }
+          [done,win]=check();
+          if(done){
+            const act=win?'touch_idle6':'touch_idle9';
+            setTimeout(()=>{ try{ play(act); }catch(e){} }, 500);
+            try{ window.__l2XiaqiResult={win:win, at:Date.now()}; }catch(e){}
+          }
+          say('下棋：落子 '+name+'（玩家'+p+' / 角色'+a+'）');
+          return true;
+        }catch(e){ say('下棋异常：'+String(e).slice(0,50)); return false; }
+      }
       // 其余（含 2 = 点击播动作）：有 action 就播
       if(am.action && play(am.action)){
         /* ★ 2026-11-13（G5）：`at.target_focus` —— 播完后把参数**立即**写到目标值。

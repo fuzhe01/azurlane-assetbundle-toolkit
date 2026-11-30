@@ -21414,3 +21414,30 @@ qiye_10/TouchDrag4：参数 touch_drag4=1（到位）→ fireTrigger ok:true 播
 设 51（远离）→ ok:false。判据走产品入口 __l2FireTrigger。
 （TouchDrag4 在画布外，真实点击不可达 —— 与游戏一致，故用产品判定入口验证语义）
 ```
+
+---
+
+## §608 P3-2 下棋小游戏 type15/16（2026-11-30）
+
+### 真源（SIREN xiaqi.js + live2d.lua:359-398）
+```
+suweiaitongmeng_3：9 个 type15 格（TouchDrag14~22 / a1..c3，kind:'typed'）+
+2 个 type16 结果动作（touch_idle6=win / touch_idle9=lose）。
+流程：1s 限频 → 玩家回合(p<=a)空格落+1 → 查终局(8连线/满盘) →
+AI 空格随机落-1(0.2s 显形) → 再查终局 → 终局 0.5s 写结果动作。
+```
+
+### 三个坑（都实测踩过）
+```
+① type15 行 kind='typed'（不是 'action'）⇒ audit_6 #6 说的「既不进 DRAG_MAP 也不进
+   ACTION_MAP」，我的 IIFE 判 kind==='action' 恒 false ⇒ 改判 'typed'||'action'。
+② actionFor 对 TouchDrag14 优先返回 type16 结果行（不是 type15 格）⇒ 从权威行表补查 type15 的 index。
+③ setV 直写 core 会被帧末 loadParameters 恢复成 0 ⇒ 改走 __l2DragTarget 持久表
+   （由 _initOvHold 每帧消费写 paramExec），getV 也优先读该表。
+```
+
+### 判据（verify_xiaqi.py 5/5 PASS）
+```
+点 a1：棋盘 0,0,0... → 1,0,0,...,-1（玩家+1 / AI-1）
+1s 限频内再点无效；__l2Xiaqi=false 不落子。
+```
