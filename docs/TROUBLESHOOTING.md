@@ -20910,3 +20910,43 @@ idle objIn=0.5、touch_idle21 objIn=0.25，全 PASS。
 初判 5 个缺口，复核后只剩 1 个真缺：listener type3/apply 已由 state_sets 统一抽象覆盖，
 去钳位存疑（引擎自带钳位 + 本库无参数越界实证），click_cd 2 行冷门暂缓。
 **教训：对照清单不是施工清单，"别人有 X 我们没有同名 X"不等于缺口，必须验语义等价。** 详见 audit_siren_vs_ours_20261130.md §三-bis。
+
+---
+
+## §594 A1 电视区「只能点一次」根因定案（2026-11-30）
+
+### 现象（用户目视 + SIREN 对比）
+网页端电视左右切换只有 2 个画面、来回切；SIREN 有 3 个画面、能循环、连点多次还会触发动作。
+
+### 根因两层（都有实测）
+**第一层（已修）**：无 action 的区**不广播 listener**。
+`
+TouchDrag23/24 的 action_trigger = {circle:true, target:1, type:2}，**没有 action 字段**
+⇒ __l2ActionFor 返回 null ⇒ fireTrigger 在 if(!am) return 提前返回
+⇒ 真正写 state_sets 的 or(const _ch of [2,1,3]) _listenerApplyFor(...)（L10270）永不执行
+⇒ 点击后 touch_drag26/27 当帧变、下一帧被 const 曲线压回 0 ⇒ 看起来「只能点一次」
+`
+判据：直接调 __l2ListenerApply(2,{draw:'TouchDrag23'}) 六次 ⇒ 26 正常 1→5；
+走 __l2FireTrigger 修前恒 0、修后 1→2→3→4。probe_a1_crossframe.py 复现。
+
+修法：__l2FireTrigger 与真实点击路径（if(am && am.action) return fireTrigger(...) 之前）
+各加一段「!am || !am.action 时广播 _listenerApplyFor(2, {draw:name, ...})」。
+⚠️ 两处必须同改；且只在无 action 时广播，有 action 的由 fireTrigger 内部统一广播（避免重复累加）。
+
+**第二层（未修，转 B）**：电视区 drawable **在画布外、点不到**。
+`
+TouchDrag23/24 顶点 y≈700（正常角色区 y≈-5~5），vis=false，两者坐标完全相同
+⇒ 玩家实际点的不是这个 drawable
+⇒ SIREN 用网格 hitTest + 专属图标（l2dui）定位可点位置
+`
+⇒ 这正好是 C 阶段「专属图标系统」要解决的问题（全库 62 模型 / 2148 条 icon_of 映射）。
+
+### 已排除
+- ❌ 累加机制坏：实测正常（mode=1 相对累加、range 钳制都对）
+- ❌ pin 每帧覆回：修前 pin 表本来就是空（因为根本没写）
+- ❌ 曲线驱动让路导致：	ouch_drag26/27 在 41 个动作里全 const 0，按三分判据本就该 pin 赢
+
+### 附带确认（去钳位，原"存疑"项定案）
+scripts/diag/audit_unclamp_need.py：修正 segment 解析后（[段数, op, x, y...]），
+全库 70949 条曲线、**0 例越界** ⇒ **去钳位不适用，关闭该项**。
+（上一版报 42423 是解析 bug：把段数/时间 x 当成了值 y。）
