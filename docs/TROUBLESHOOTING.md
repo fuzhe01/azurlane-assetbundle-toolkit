@@ -21648,3 +21648,29 @@ beginSmoothReset(duration, clip):
 
 ### 状态
 **暂不实现**。③ 的三个明确缺口（dragScale / 多机并行 / fadeOut）已完成；本项是方向性冲突，需用户判据。
+---
+
+## §617 Meta.Loop 全组 vs 仅 idle：库差异导致的必要偏离（非缺口）
+
+### 数据实测
+8270 个 motion3 **全部** `Meta.Loop=true`，其中 6537 个是非 idle 组
+（complete/home/login/mail/main_*/mission…）。
+
+### SIREN 做法（patches.js:79-82）
+对所有 `Meta.Loop=true` 的组 `motion.setIsLoop(true)`。
+它的编排器靠 `playAction('idle')` 显式控制非 idle 动作起停
+（playRoute.js:147：循环动作永不 isFinished、不产生 motionFinish）。
+
+### 我们只给 idle 设 loop（index.html:4974-4978）——理由
+vendored pixi-live2d-display 0.4.0 的库语义：
+**loop 组永不触发 finish 回调** ⇒ 若给 main_1 设 loop，就永远不会播 main_2。
+我们靠 finish/complete 驱动动作链（下一支 main / 回落 idle），
+所以只给 idle 组设 loop，其它组播完由 complete→回落。
+
+### 结论：**不是缺口**
+两边都是"尊重 Meta.Loop"和"库机制适配"的权衡，方向不同但各自自洽。
+SIREN 有显式编排器兜底，我们没有 ⇒ 必须靠库的 finish 事件 ⇒ 只能给 idle 设 loop。
+⚠️ 若未来把编排器移植过来，才能全组设 loop。
+
+### 状态
+不修改。DIFF_motion_state 的 "Meta.Loop 未判定项" 就此定案。
