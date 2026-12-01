@@ -21705,3 +21705,32 @@ touch_drag20 → 0 次
 "区名 : 参数名"，L104/L235），**不是可交互对象**。
 「SIREN 分屏线可拖」这个前提经三层验证（数据/静态源码/运行时 sweep）不成立。
 目标 ② 无法按原描述实现——需用户重新描述实际操作现象。
+---
+
+## §619 第四层验证：直接复刻 SIREN meshHitTest，drag20 仍 0 命中
+
+### 为什么还要这层
+`orch.onDown` 只收到 `machineZonesAt(...)[0]`（胜出 zone）。
+若 drag20 被命中但被更高 order 的区压过，前面的 sweep 看不到它 —— 这是判据盲区。
+
+### 方法（scripts/diag/siren_mesh_direct.py）
+逐字复刻 `hitTest.js:23-60`：25×25 画布采样点 → `model.toModelPosition(p,p)`
+→ 对目标 drawable 的**每个三角形**做 `pointInTri`。不经过 zoneOrder 过滤。
+
+### 结果（ougen_8，画布 1250×705）
+```
+touch_drag20 : idx=817, nTris=2, hitCount=0      ← 直接网格点测也 0
+touch_drag11 : idx=687, nTris=2, hitCount=28
+touch_drag15 : idx=733, nTris=2, hitCount=15
+```
+
+### 四层验证汇总（全部一致）
+1. 数据：817 屏幕 x≈-22223（画布 1250），全参数归默认仍出画，`canBring817InView=0`
+2. 静态源码：hints/index.js:173「整网格出画则藏点与标签」
+3. 事件 sweep：121 点派发 → drag20 0 命中（能命中的都是 circle 开关区）
+4. 直接 mesh 算法：drag20 hitCount=0
+
+### 定案
+「SIREN 分屏线可拖 = drag20 被拖」**不成立**（四层验证）。
+HUD 的「drag20 : MoveCamera」只是文字标签（hints/labels:104/235 显示"区名:参数名"）。
+目标 ② 需用户重新描述实际操作现象，否则无法按原描述实现。
