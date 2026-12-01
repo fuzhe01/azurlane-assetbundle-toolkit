@@ -1,6 +1,6 @@
 # 碧蓝航线 AssetBundles 解包项目 — 进度总结
 
-**生成时间**: 2026-11-30 晚（**转回网页端并按 SIREN 标尺推进**：补了逐动作转场时长；A1 电视点击根因定案并修好第一层；去钳位经数据验证判定不适用；专属图标系统确认覆盖 62 模型 2148 条映射，下一步做。本行之前的状态见下方历史段）
+**生成时间**: 2026-12-02（**过期产物与文档数字治理**：`Output/` 实测 7.80 GB（旧记 48.5 GB），全仓 ~36 GB（旧记 70 GB）；`Paintings_v2`/`Spine_v2`/`CG_v2`/`Raw`/`asset_manifest.json`/`dependency_manifest.json` 已不在盘上，§1/§2.1/§2.3/§2.4/§2.6/§3/§5/§6.5 及 README 已按实测更新并标注可重建方式。本行之前的状态见下方历史段）
 
 > **🆕 2026-11-30 晚 A1~C 阶段（§594）**
 > - **A1 电视「只能点一次」根因定案**：无 action 的区**不广播 listener**
@@ -193,7 +193,7 @@
 ## 1. 项目概览
 
 - 对碧蓝航线 Unity AssetBundle 解包、分类、导出、还原。
-- 源路径 `D:\Azur Lane Assets\files\AssetBundles`，**196 类目 / 71,393 文件 / 21.89 GB**（2026-10-06 按类目清理：删 dorm3d/island/char/ui 共 **21,286 个源包 / 7.53 GB**，删除与登记同时落 `ledger/pruned.json` ⇒ `mumu_sync` 不再把它们报成"新增"；清理前 240 类 / 92,679 文件 / 29.42 GB。判据与过程 **§111 / WF-28**）；产物侧 `Output/` 48.5 GB，全仓约 **70 GB**（口径统一 = `scripts/diag/check_disk_footprint.py`，GiB）。
+- 源路径 `D:\Azur Lane Assets\files\AssetBundles`，**196 类目 / 71,393 文件 / 21.89 GB**（2026-10-06 按类目清理：删 dorm3d/island/char/ui 共 **21,286 个源包 / 7.53 GB**，删除与登记同时落 `ledger/pruned.json` ⇒ `mumu_sync` 不再把它们报成"新增"；清理前 240 类 / 92,679 文件 / 29.42 GB。判据与过程 **§111 / WF-28**）；产物侧 `Output/` **7.80 GB**（44,907 文件），全仓约 **36 GB**（`files/` 27.99 GB + `Output/` 7.80 GB + `tools/` ~0；口径统一 = `scripts/diag/check_disk_footprint.py`，GiB。**2026-12-01 实测**，旧记 48.5 GB / 70 GB 已作废，见 §3 产物清单现状）。
 - **当前主线 = v2 数据驱动管线**（见 §9）：零猜测、零手调，已全量收官。
 
 ### 仓库治理 ✅
@@ -220,15 +220,15 @@
 ## 2. 各部分进度
 
 ### 2.1 目录扫描 ✅
-**71,393 文件 / 21.89 GB / 111 类**；输出 `asset_manifest.json`(20MB)。脚本 `scripts/scan_assets.py`。
+**71,393 文件 / 21.89 GB / 111 类**；输出 `asset_manifest.json`(20MB)。⛔ **`asset_manifest.json` 已不在盘上（2026-12-01 实测）**，可由 `scripts/scan_assets.py` 重建。脚本 `scripts/scan_assets.py`。
 > ✅ 2026-10-06 重建：上一份停在 06-19 的 86,849 / 26.62 GB（三个月没跑，且那批数里含已按类目删除的 dorm3d/island/char/ui）。新数与 `scripts/diag/check_disk_footprint.py` 独立量出的 71,393 **逐位吻合**（两套工具同一结论才算数）。⚠️ 顺带否掉我上一轮的一句话：这份 manifest **没有**"只扫一层"的缺陷（它的 `path` 用反斜杠，最深 9 层，20,407 条是嵌套包）——那条误判来自我用 `/` 数层级，属判据自身写错，见 §112。
 
 ### 2.2 立绘导出 ✅
 43,520 导出 / 0 失败。脚本 `scripts/export_assets.py`（UnityPy）。（v1 合成产物已被 v2 取代，见 §9.2。）
 
 ### 2.3 背景导出 ✅
-1,897 张（bg 1,302 + helpbg 364 + commonbg 111 + loadingbg 50 + loadingbg_hx 13 + newshipbg 14 + worldhelpbg 29 + lotterybg 12 + backyardbg 2）。输出 `Output/Raw/{bg,commonbg,loadingbg,helpbg,...}/`。
-> 2026-09-16 随源包更新全量重导 1897/1897；修复 `export_assets.py` 漏设 `FALLBACK_UNITY_VERSION` 导致较新包加载失败的问题。⚠️ **`Output/Raw/`（2.02 GB，1,964 png）不是 `files/` 的副本，是 09-16 那轮的冻结导出层**：当前 5 档管线不写不读它、前端索引引用 0 处、唯一读者 `organize.py` 至今未跑（§2.8），可由源包确定性重导。取证 **§111**。
+1,897 张（bg 1,302 + helpbg 364 + commonbg 111 + loadingbg 50 + loadingbg_hx 13 + newshipbg 14 + worldhelpbg 29 + lotterybg 12 + backyardbg 2）。输出原为 `Output/Raw/{bg,commonbg,loadingbg,helpbg,...}/`。
+> 2026-09-16 随源包更新全量重导 1897/1897；修复 `export_assets.py` 漏设 `FALLBACK_UNITY_VERSION` 导致较新包加载失败的问题。⚠️ **`Output/Raw/`（2.02 GB，1,964 png）⛔ 已不在盘上（2026-12-01 实测）**：原为 09-16 那轮的冻结导出层，当前 5 档管线不写不读它、前端索引引用 0 处、唯一读者 `organize.py` 至今未跑（§2.8），可由源包确定性重导。取证 **§111**。
 
 ### 2.4 音频导出 ⚠️ **BGM 文件当前缺失**（2026-11-13 盘点发现；CV2 正常）
 
@@ -241,7 +241,7 @@
 > `export_cue_audio.py`（导 wav）→ `transcode_bgm.py`（转 flac）→ `build_bgm_index.py`（建索引）。
 > ⚠️ `build_bgm_index.py` 依赖 `.diag/sharecfg_re/lua_json/`（官方中文曲名/专辑名），该目录**仍在**、未删。
 
-`Output/Audio/CV2/` = 20,760 文件 / 1.25 GB **（现存，正常）**。历史记录：BGM 曾为 **561 首 `.flac` / 7.10 GB / 19.84 小时**；其 561 个 wav（12.20 GB）在 `--verify-only` 561/561 全绿后已删。脚本 `export_cue_audio.py` / `transcode_bgm.py` / `build_bgm_index.py`（见 §126 / WF-39）。
+`Output/Audio/CV2/` = 20,914 文件 / 1.27 GB **（现存，正常，2026-12-01 实测）**。历史记录：BGM 曾为 **561 首 `.flac` / 7.10 GB / 19.84 小时**；其 561 个 wav（12.20 GB）在 `--verify-only` 561/561 全绿后已删。脚本 `export_cue_audio.py` / `transcode_bgm.py` / `build_bgm_index.py`（见 §126 / WF-39）。
 ✅ **音乐库索引与元数据完好**：`gallery_v2/bgm.json` 561 首；归属 377 首有出处、413 有用途、40 首官方中文名（10 张专辑）、17 首连舰名。⚠️ 换格式必须重跑播放验收（`.flac` 默认 MIME 是 `audio/x-flac`）；无损靠 `--verify-only` 的 md5+整条解码证明，不能靠格式名字。取证 **§112 / §113 / §126**。
 
 ### 2.5 Live2D 模型还原 ✅（详细历史见 [docs/archive/PROJECT_STATUS_2.5_Live2D还原_20261108.md](docs/archive/PROJECT_STATUS_2.5_Live2D还原_20261108.md)）
@@ -251,7 +251,7 @@
 > `SkeletonGraphic` 节点落盘（层名 + `localScale` + `startingAnimation` + `initialSkinName` + 位移），
 > 索引与 viewer 与 `cg_export.html` **都只读它**，缺文件非零退出不回落 glob。
 > 修掉 30 个目录多画 / 15 对本体与和谐版逐像素相同的 CG。做法 **WF-14 追加**、踩坑 **§64**。
-`scripts/extract_spine_v2.py` 双结构兼容提取到 `Output/Spine_v2/`，232 主包。gallery 内 `spine-all.js`(3.8) 分层实时播放。**2026-09-19 三修复**：①相机视口（`SceneRenderer.resize()` 不更新 viewport → 比例怪）②`my` 变量遮蔽 TDZ（假「N 层失败」+ 取消失效）③过滤 0 秒空占位动画、默认播 `normal`、缺动画层回落 normal；另支持 JSON 骨架（beierfasite_g）。**全屏 CG 导出**：`cg_export.html` 渲染 setup pose 批量落盘 `Output/CG_v2/` **231/231 成功**（含二次像素包围盒构图修正）。
+`scripts/extract_spine_v2.py` 双结构兼容提取到 `Output/Spine_v2/`，232 主包。⛔ **`Output/Spine_v2/` 已不在盘上（2026-12-01 实测）**，可由 `extract_spine_v2.py` 从源包重建。gallery 内 `spine-all.js`(3.8) 分层实时播放。**2026-09-19 三修复**：①相机视口（`SceneRenderer.resize()` 不更新 viewport → 比例怪）②`my` 变量遮蔽 TDZ（假「N 层失败」+ 取消失效）③过滤 0 秒空占位动画、默认播 `normal`、缺动画层回落 normal；另支持 JSON 骨架（beierfasite_g）。**全屏 CG 导出**：`cg_export.html` 渲染 setup pose 批量落盘 `Output/CG_v2/` **231/231 成功**（含二次像素包围盒构图修正）。⛔ **`Output/CG_v2/` 同样已不在盘上（2026-12-01 实测）**，可由 `cg_export.html` 重建。
 > ✅ **2026-09-26 Spine 三修**（补 `setSkin`｜CG 按 `animFrame` 全量重导｜弹窗取景 `boundsOf` 不再把"挂了附件"当成"会画出来"）结论与判据在 **§42 / §45 / §46** 与 WF-14 追加，流水外迁 A15 段。两条承重事实：**设 skin 前后画面大小不变、只是腿回来了**；**光加 `setSkin` 对 CG 导出无效**（CG 渲 setup pose，腿是动画第 0 帧的 AttachmentTimeline 挂上去的）。
 > ▸ **取景遗留问题**处理史已外迁：`docs/archive/PROJECT_STATUS_framing-legacy_2026-10-29.md`（原第 110 行）。
 
@@ -345,15 +345,17 @@ quick **61/61 全绿**；full 模式含 L1 全量约 50 分钟 |
 
 | 类别 | 文件数 | 大小 | 说明 |
 |---|---|---|---|
-| Paintings_v2 | 4,452 | 16.07 GB | v2 静态立绘（当前正式产物） |
-| Spine_v2 | 235 目录 | 3.64 GB | v2 Spine 提取 |
-| Live2D | 262 | 5.31 GB | Live2D 模型 |
+| Paintings_v2 | 4,452 | 16.07 GB | ⛔ **已不在盘上**（2026-12-01 实测 `Output/Paintings_v2` 不存在）。v2 静态立绘，可由 `compose_paintings_v2.py` 从源包重建 |
+| Spine_v2 | 235 目录 | 3.64 GB | ⛔ **已不在盘上**（2026-12-01 实测 `Output/Spine_v2` 不存在）。v2 Spine 提取，可由 `extract_spine_v2.py` 重建 |
+| Live2D | 9,691 | **4.68 GB** | ✅ 现存。Live2D 模型（文档旧记 262 模型 / 5.31 GB，实测文件数 9,691 / 4.68 GB） |
 | Audio | 20,914 | **1.27 GB** | ⚠️ 仅 CV2 20,914；**BGM_flac 561 首已缺失**（见 §2.4，可从源包重建） |
-| CG_v2 | 235 | 0.89 GB | 已进画廊索引（`skin.cg`） |
-| gallery_v2 | 4,705 | ~0.19 GB | 本地浏览平台 |
-| files/AssetBundles | 56,520 | 27.67 GB | 源数据（只读） |
+| CG_v2 | 235 | 0.89 GB | ⛔ **已不在盘上**（2026-12-01 实测 `Output/CG_v2` 不存在）。Spine setup pose 全屏 CG，可由 `cg_export.html` 重建 |
+| gallery_v2 | 340 | ~0.19 GB | ✅ 现存（文档旧记 4,705 文件，实测 340 文件——缩略图等结构已变；硬链 5 个文件与 `gallery_src/` 正本共享） |
+| gv_HEAD / gv_c47cf59 | 各 25 | 各 ~0.13 GB | ⚠️ SIREN 差分用画廊快照副本，24/25 文件逐字节相同（仅 `index.html` 不同），可硬链去重省 ~0.13 GB |
+| Paintingface | 13,910 | **1.40 GB** | ✅ 现存（文档旧未单列） |
+| files/AssetBundles | 57,067 | **27.99 GB** | 源数据（只读）。文档旧记 56,520 / 27.67 GB，实测略增（源包增量同步） |
 
-（v1 旧产物与历次调试目录已清理；**2026-09-20 磁盘清理 126 项/7.3GB 与硬链接去重 531 文件/~358MB 的完整流水**（含"重复资产被画廊按文件名引用故不能删"的判据）见归档 A3 段与 `windows-hardlink-dedup-verify` 技能。）
+（v1 旧产物与历次调试目录已清理；**2026-09-20 磁盘清理 126 项/7.3GB 与硬链接去重 531 文件/~358MB 的完整流水**（含"重复资产被画廊按文件名引用故不能删"的判据）见归档 A3 段与 `windows-hardlink-dedup-verify` 技能。**2026-12-01 实测**：`Output/` 由旧记 48.5 GB 降至 **7.80 GB**，主因是 `Paintings_v2`(16.07 GB)、`Spine_v2`(3.64 GB)、`CG_v2`(0.89 GB)、`Raw`(2.02 GB) 等大产物目录已不在盘上；全仓由 70 GB 降至 **~36 GB**。上述产物均可由源包经对应脚本确定性重建，非承重数据。）
 
 ---
 
@@ -389,7 +391,7 @@ quick **61/61 全绿**；full 模式含 L1 全量约 50 分钟 |
 - **项目技能库 `.agents/skills/`**（16 个，入库；具体以目录为准）：`live2d-web-runtime-integration`、`live2d-motion-extraction-audit`、`unity-assetbundle-painting-restore`、`spine-web-runtime-integration`、`headless-chrome-cdp-batch-export`、`safe-pipeline-fix-targeted-rerun`、`windows-hardlink-dedup-verify`、`windows-local-server-launcher`、`windows-long-running-batch-detach`、`cn-blocked-resource-mirror-fetch`、`project-doc-governance`、`shared-worktree-takeover-commit`、`enforce-project-rule-as-git-hook`、`decision-brief`、`binary-container-vs-crypto`、`llm-relay-channel-alias-triage`(★2026-10-31 新建：中转层通道排障 + 别名链单点)——做同类任务前先查这里，别从零摸索
 - `docs/archive/` 历史归档（含 `PROJECT_STATUS_历史归档.md`、旧目录审计报告、旧 Spine 交接）
 
-**数据**：`asset_manifest.json`、`Output/dependency_manifest.json`(86,398 条官方依赖表)、`Output/WikiData/ship_data.json`、`Output/gallery_v2/index.json`。
+**数据**：`asset_manifest.json` ⛔ **已不在盘上**（2026-12-01 实测，可由 `scan_assets.py` 重建）、`Output/dependency_manifest.json` ⛔ **已不在盘上**（2026-12-01 实测，86,398 条官方依赖表，可由 `export_dependency_manifest.py` 重建）、`Output/WikiData/ship_data.json` ✅ 现存、`Output/gallery_v2/index.json` ✅ 现存、`Output/paintingface_mapping.json` ✅ 现存。
 
 ---
 
@@ -419,7 +421,7 @@ quick **61/61 全绿**；full 模式含 L1 全量约 50 分钟 |
 ## 6.5 换工作目录 / 换机器 → **先读 [docs/HANDOVER_换目录交接_20261113.md](docs/HANDOVER_换目录交接_20261113.md)**
 
 > 2026-11-13 新增。要点：
-> · **38 GB 的 `files/` + `Output/` 不在 git**（gitignore），换目录要么整盘拷、要么按管线重建
+> · **36 GB 的 `files/` + `Output/` 不在 git**（gitignore，`files/` 28.13 GB + `Output/` 7.80 GB，2026-12-01 实测），换目录要么整盘拷、要么按管线重建
 > · 唯一「丢了不可复原」的是 **`inputs/azdata/*.json`**（台账 `MANIFEST.json`，游戏版本 9.7.429）⇒ 先单独备份
 > · 换目录后必跑四件：`check_env.py` / `deploy_gallery.py --check`（跨盘拷贝**必然断硬链**）/ `install_git_hooks.py --check` / 设 `AL_*` 环境变量
 > · ⚠️ `check_paths.py` 报 **720 个文件写死绝对路径**（含本轮新增 5 个）⇒ 换目录后这些脚本会因路径不存在报错，

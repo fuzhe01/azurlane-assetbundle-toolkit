@@ -17,12 +17,12 @@
 
 | 资产 | 数量 | 说明 |
 |---|---|---|
-| 静态立绘 | 4,496 张 | v2 数据驱动合成，零手调（2026-10-06 全量重渲换入） |
-| Spine 动态立绘 | 232 主包（234 目录） | 多部件骨骼分层 |
-| 全屏 CG | 234 张 | Spine setup pose 浏览器端批量导出（长边 2400，`Output/CG_v2`；2026-09-26 按 `animFrame=1` 全量重导） |
-| Live2D | 269 模型 | 纹理/物理/motion，全库 HitAreas 已补登真判定区 |
-| 音频 | 4,370 条 | BGM 536 已转 FLAC 无损（省 41.5%），其余 CV/Other/SE 为 WAV |
-| 背景族 | ~1,900 张 | bg/helpbg/commonbg/loadingbg 等 |
+| 静态立绘 | 4,496 张 | v2 数据驱动合成，零手调（2026-10-06 全量重渲换入）。⛔ 产物目录 `Output/Paintings_v2/` 已不在盘上（2026-12-01 实测），可由 `compose_paintings_v2.py` 重建 |
+| Spine 动态立绘 | 232 主包（234 目录） | 多部件骨骼分层。⛔ 产物目录 `Output/Spine_v2/` 已不在盘上（2026-12-01 实测），可由 `extract_spine_v2.py` 重建 |
+| 全屏 CG | 234 张 | Spine setup pose 浏览器端批量导出（长边 2400，`Output/CG_v2`；2026-09-26 按 `animFrame=1` 全量重导）。⛔ 产物目录已不在盘上（2026-12-01 实测），可由 `cg_export.html` 重建 |
+| Live2D | 269 模型 | 纹理/物理/motion，全库 HitAreas 已补登真判定区。✅ `Output/Live2D/` 现存（4.68 GB / 9,691 文件，2026-12-01 实测） |
+| 音频 | 4,370 条 | BGM 536 已转 FLAC 无损（省 41.5%），其余 CV/Other/SE 为 WAV。⚠️ BGM_flac 561 首当前缺失（可从源包重建），CV2 20,914 现存 |
+| 背景族 | ~1,900 张 | bg/helpbg/commonbg/loadingbg 等。⛔ 冻结导出层 `Output/Raw/` 已不在盘上（2026-12-01 实测），可由源包重建 |
 
 > 上表的权威口径与逐项取证都在 [`PROJECT_STATUS.md`](PROJECT_STATUS.md) 的 `### 2.X` 各节，本表只是门面摘要；两处不一致时以状态文档为准。
 
