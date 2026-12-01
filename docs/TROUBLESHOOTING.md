@@ -21674,3 +21674,34 @@ SIREN 有显式编排器兜底，我们没有 ⇒ 必须靠库的 finish 事件 
 
 ### 状态
 不修改。DIFF_motion_state 的 "Meta.Loop 未判定项" 就此定案。
+---
+
+## §618 sweep 判据自检 + drag20 最终定案
+
+### 判据自检（DoD 6.5：仪器先体检）
+`scripts/diag/siren_zone_sweep.py` 初版用 `ctx.view || document.querySelector('canvas')`
+派发事件 —— 可能派错目标。修正版 `siren_sweep_fixed.py`：
+- 确认 `ctx.view === ctx.app.view === 唯一 canvas`（实测 same:true, canvasCount:1）
+- 在 canvas 上装自己的 listener 确认事件到达：**121 次派发，evCount=121**（100% 到达）
+- 劫持 `orch.onDown` 记录 zone
+
+### 修正后结果（一致）
+```
+121 点 sweep → onDown 触发 34 次
+touch_drag11×12  touch_drag17×4  touch_idle14×4  touch_idle20×4
+touch_drag16×3   touch_idle1×3   touch_drag15×2  touch_idle7×2
+touch_drag20 → 0 次
+```
+能命中的 4 个 drag 区全是 **circle 开关**（Stock1/Stock2/ShoseOff/ShowStar），
+不是拖动参数机。
+
+### SIREN 源码最终佐证（hints/index.js:173）
+「出屏分区**游戏里物理上点不到**（C# GetDragPart 射线恒过 Input.mousePosition），
+画布内采不到落脚点（整网格出画…）则**藏点与标签**」
+⇒ `touch_drag20` 整网格出画 ⇒ SIREN 自己也藏点不画 ⇒ **用户根本点不到它**。
+
+### 最终定案
+用户看到的「drag20 : MoveCamera」是 **HUD 的提示标签文字**（hints/labels 层显示
+"区名 : 参数名"，L104/L235），**不是可交互对象**。
+「SIREN 分屏线可拖」这个前提经三层验证（数据/静态源码/运行时 sweep）不成立。
+目标 ② 无法按原描述实现——需用户重新描述实际操作现象。
