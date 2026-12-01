@@ -21611,3 +21611,40 @@ dragScale 全部 = 2.887（同视口一致）
    ⇒ 必须轮询就绪 + 再等几秒收齐其它看门狗。
 2. **MSAA 不能当硬失败条件**：它设计上失败静默降级（非 WebGL2 / FBO 不完整就跳过），
    偶发时序未到位 ≠ 缺陷。只作报告项。
+---
+
+## §616 ③-4（暂停调研）SIREN beginSmoothReset vs 我们的 restTick 删除
+
+### SIREN 做法（interaction/runtime.js:332-362）
+动作起播时，对**所有非 state/carry/非本动作驱动**的参数，
+从当前值**平滑缓动到 moc3 默认值**，时长 = fadeIn duration（0.5s）：
+```
+beginSmoothReset(duration, clip):
+  exempt = drivenIdxOf(clip)                  // 本动作曲线驱动的参数豁免
+  for each param:
+    if preserveIdx.has(i) || exempt.has(i): skip
+    entries.push({idx, from:current, target:default})
+  _resetTween = { start, duration, entries }   // 每帧 step 推进
+```
+
+### 我们的做法（已验收）
+`restTick`（非待机播完后主动把无曲线参数清零）**已删除**（L6446/6620-6623），
+理由：删除后姿态自然衔接，pose_keep 成为冗余；加回会让"姿态被拽/弹回"。
+这是**用户目视确认过的实用偏离**。
+
+### 为什么暂不实现 smoothReset
+两个机制方向相反：
+- SIREN：动作起播 → 0.5s 内把非状态参数**拉回默认**（画面会"归位"）
+- 我们：动作结束后**不主动清零**（姿态自然保持）
+
+我们此前加 restTick 时踩过一系列 bug（心形残留、姿态弹回、一只鞋消失等），
+删除后才稳定。贸然加 smoothReset 会重新引入同类风险。
+
+### 要补需要的证据（用户目视）
+在 SIREN 里播一个动作（如 touch_idle11）后回 idle，观察：
+- 动作摆出的姿态（如手/发的位置）是**平滑回到默认**还是**保持**？
+- 若确实"平滑归位"，再按 SIREN 语义做（带开关、逐模型回归）；
+- 若"保持"，则我们的做法更对，不需要补。
+
+### 状态
+**暂不实现**。③ 的三个明确缺口（dragScale / 多机并行 / fadeOut）已完成；本项是方向性冲突，需用户判据。
