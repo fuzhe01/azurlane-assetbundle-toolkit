@@ -21734,3 +21734,23 @@ touch_drag15 : idx=733, nTris=2, hitCount=15
 「SIREN 分屏线可拖 = drag20 被拖」**不成立**（四层验证）。
 HUD 的「drag20 : MoveCamera」只是文字标签（hints/labels:104/235 显示"区名:参数名"）。
 目标 ② 需用户重新描述实际操作现象，否则无法按原描述实现。
+---
+
+## §620 MoveCamera 来源排查（第五层）：无曲线驱动、无 listener 联动
+
+为排除「拖分时 MoveCamera 变化是别的机制造成的」：
+1. **listener_data**：ougen_8 的 47 entries 里没有任何 listener 指向 MoveCamera/Param373
+   ⇒ 不是 circle 区联动改的
+2. **动作曲线**：20 个动作驱动 MoveCamera，**全部** `[0,0,0,N,0]` const 0
+   （home/idle/login/mail/touch_idle10/13/16/18/19/20/21…）
+   ⇒ 曲线从不让它动，唯一来源是 drag20 参数机
+
+### 五层验证汇总（全部一致）
+1. 数据：817 出画 x≈-22223，canBring817InView=0
+2. 源码：hints/index.js:173 整网格出画则藏点
+3. 事件 sweep：121 点 → drag20 0 命中
+4. 直接 mesh：drag20 hitCount=0（drag11=28、drag15=15）
+5. 联动/曲线：无 listener 联动、20 条曲线全 const 0
+
+⇒ `touch_drag20 → MoveCamera` 是**配置上存在但画布上不可达**的通道。
+目标 ② 在用户给出新的操作描述前无法继续。
