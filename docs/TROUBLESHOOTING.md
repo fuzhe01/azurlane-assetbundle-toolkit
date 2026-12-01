@@ -21564,3 +21564,27 @@ qiershazhi_2/touchidle2   : touch_drag6X/6Y（2 条）
 全部在画布外（stage x≈-11099），12×12 画布采样点测 hitCount=0
 ⇒ **「网格穿过画布所以能采样到落脚点」这条假设被否证**，
 SIREN 的 hints 采样机制对本模型不适用（见 §DIAG_drag20_truth_20261201）。
+---
+
+## §614 SIREN 画布内 zone 命中实测：touch_drag20 0 命中（决定性）
+
+`scripts/diag/siren_zone_sweep.py`：劫持 `ctx.orch.onDown`，在 SIREN 画布内 64 点派发
+真实 `pointerdown/up`，记录实际被命中的 zone：
+
+```
+派发 64 点 → onDown 触发 13 次
+touch_drag11×3  touch_drag15×2  touch_idle14×2  touch_idle7×2
+touch_idle20×2  touch_drag16×1  touch_idle1×1
+touch_drag20 → **False（0 命中）**
+```
+
+### 结论
+**SIREN 里画布上根本点不到 `touch_drag20`。** 与静态数据完全一致（817 屏幕 x≈-22223、
+`canBring817InView=0`、12×12 采样 0 命中）。
+
+⇒ 用户看到的「drag20 : MoveCamera」是 **HUD 提示标签文字**，不代表该 zone 可点。
+
+### 影响
+目标 ② 的前提（"SIREN 里能拖 drag20"）被实测推翻。
+需用户澄清：拖分屏线时**按在画布哪个位置**、**画面发生什么**，
+或看 HUD「交互点」面板里**拖动瞬间哪个 zone 由暗变亮**。
