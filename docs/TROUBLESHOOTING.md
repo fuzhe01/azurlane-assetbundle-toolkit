@@ -21556,3 +21556,11 @@ qiershazhi_2/touchidle2   : touch_drag6X/6Y（2 条）
 
 ### 待验证
 动作收尾姿态是否与 SIREN 一致（需目视）。
+---
+
+## §613 探针入库：probe_route_landing（采样落脚点否证）
+
+`scripts/diag/probe_route_landing.py` 证明 TouchDrag20 只有 4 顶点 / 2 三角形，
+全部在画布外（stage x≈-11099），12×12 画布采样点测 hitCount=0
+⇒ **「网格穿过画布所以能采样到落脚点」这条假设被否证**，
+SIREN 的 hints 采样机制对本模型不适用（见 §DIAG_drag20_truth_20261201）。
