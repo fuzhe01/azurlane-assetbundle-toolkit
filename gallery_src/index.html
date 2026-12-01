@@ -4942,14 +4942,28 @@ async function renderLive2D(s, sk){
         const _fi=json&&json.Meta&&json.Meta.FadeInTime;
         const _fo=json&&json.Meta&&json.Meta.FadeOutTime;
         if(typeof _fi==='number' && m.setFadeInTime) m.setFadeInTime(_fi);
-        if(typeof _fo==='number' && m.setFadeOutTime) m.setFadeOutTime(_fo);
+        /* ═══ ③-3 fadeOut 归零（对齐 SIREN patches.js:83-94，2026-12-01）═══
+           ## SIREN 原文注释
+           「fadeOut 归零：出场由下一支动作的 fadeIn 承担（游戏转场语义同此——
+             旧状态保持满权重直到新状态渐入），库对旧动作本来就是硬杀，
+             **fadeOut 只会在自然收尾时侵蚀最后一段姿态**」
+           ## 我们的错
+           烘焙时把 `FadeOutTime` 设成与 `FadeInTime` 相同（实测 1858 个 motion
+           全是 0.5/0.5 成对）⇒ 每个动作自然收尾的最后 0.5 秒姿态被逐渐淡化侵蚀，
+           与游戏观感不符。
+           ## 修法
+           `setFadeOutTime(0)`。开关 `__l2FadeOutKeep=1` 保留烘焙值（消融对照）。 */
+        const _foUse=((window.__l2FadeOutKeep===1
+                       || /[?&]fadeoutkeep=1/.test(location.search))
+                      && typeof _fo==='number') ? _fo : 0;
+        if(m.setFadeOutTime) m.setFadeOutTime(_foUse);
         /* 验收出口：读回 motion 对象**实际**的 fade（不是 meta、不是标签），
            供 headless 探针验证「真值确实设进了对象」——定义处即挂载，避免 TDZ 静默失败。 */
         try{
           window.__l2MotionFade=window.__l2MotionFade||{};
           if(String(group||'')){
             window.__l2MotionFade[String(group)]={
-              metaIn:_fi, metaOut:_fo,
+              metaIn:_fi, metaOut:_fo, outUsed:_foUse,
               objIn:(m.getFadeInTime?m.getFadeInTime():null),
               objOut:(m.getFadeOutTime?m.getFadeOutTime():null)
             };

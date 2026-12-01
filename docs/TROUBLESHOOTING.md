@@ -21529,3 +21529,30 @@ qiershazhi_2/touchidle2   : touch_drag6X/6Y（2 条）
 ### 状态
 代码已落地、语法通过、已部署、开关可关。**机器判据无法覆盖**，
 留待：① 后续若实现"出画区提示圈/落脚点"机制时可一并验证；② 用户目视。
+---
+
+## §612 ③-3 fadeOut 归零（对齐 SIREN patches.js:83-94）
+
+### SIREN 原文注释
+「fadeOut 归零：出场由下一支动作的 fadeIn 承担（游戏转场语义同此——旧状态保持满权重
+直到新状态渐入），库对旧动作本来就是硬杀，**fadeOut 只会在自然收尾时侵蚀最后一段姿态**」
+
+### 我们的错
+烘焙时 `FadeOutTime` 与 `FadeInTime` 相同（扫描 2000 个 motion3：1858 个成对 0.5/0.5）
+⇒ 每个动作自然收尾的最后 0.5 秒姿态被逐渐淡化，与游戏不符。
+
+### 修法
+`setFadeOutTime(0)`；`fadeIn` 保持烘焙值。开关 `__l2FadeOutKeep=1` 或 URL `&fadeoutkeep=1`
+保留烘焙值（消融对照）。
+
+### 判据（verify_fadeout.py 4/4 PASS）
+```
+阳性 touch_idle1: {metaIn:0.5, metaOut:0.5, outUsed:0,   objIn:0.5, objOut:0}
+阴性(fadeoutkeep=1): {metaIn:0.5, metaOut:0.5, outUsed:0.5, objIn:0.5, objOut:0.5}
+```
+读的是 motion 对象的真实 `getFadeOutTime()`，不是 meta 标签。
+⚠️ 阴性对照必须走 reload + URL 参数：`__l2FadeOutKeep` 在 `createMotion` 时读取，
+清 motionGroups 后重播不会重新执行 createMotion（实测 objOut 保持旧值）。
+
+### 待验证
+动作收尾姿态是否与 SIREN 一致（需目视）。
