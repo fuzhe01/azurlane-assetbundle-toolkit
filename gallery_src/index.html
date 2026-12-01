@@ -15825,10 +15825,25 @@ async function renderLive2D(s, sk){
                  拖动方向**完全不跟手**，值恒等于 range[0]（touch_drag5 恒 -1、touch_drag7 恒 -2…）。
                  这类「y 轴拖动失效」在界面上表现为「这块拖不动 / 一拖就到底」，
                  而 x 轴拖动（`dragAxis!=='y'`）一直是正常的 ⇒ 长期没被发现。
-                 ⇒ 与 `startX` 同理，按下那一刻把 Y 也记下来。 */
-              dragDown={cfg:_pick, startX:e.clientX, startY:e.clientY,
+                 ⇒ 与 `startX` 同理，按下那一刻把 Y 也记下来。
+
+                 ═══ ③-2 同点多机器并行（对齐 SIREN orchestrator.js:148-154，2026-12-01）═══
+                 ## 真源（SIREN 原文注释）
+                 「startDrag 广播给该分区的**全部**机器（游戏 onPointDown 遍历 drags 匹配
+                   drawAbleName，非只第一台）—— wuzang_3 的 TouchDrag2 上充能条…」
+                 ## 我们原来的错
+                 只取 `_pick`（第一条允许拖的行）⇒ 同一个 drawable 上其它 drag 行全被忽略。
+                 例：某区既有「主参数拖动」又有「充能条」两条 drag 行，只有一条生效。
+                 ## 修法
+                 `dragDown.cfgs` 存**全部**通过门控的行，onMove 对每条都算位移写值。
+                 开关 `__l2MultiDragOff=1` 退回单机（消融对照）。 */
+              const _pickAll=(window.__l2MultiDragOff===1)?[_pick]:dgs.filter(r=>{
+                try{ return !((r.ignore_action===1) && _inActionNow); }catch(e){ return false; }
+              });
+              dragDown={cfgs:_pickAll, cfg:_pick, startX:e.clientX, startY:e.clientY,
                         base:+core.getParameterValueById(_pick.param),
                         lastT:performance.now(), sm:+core.getParameterValueById(_pick.param)};
+              try{ window.__l2DragMachines=_pickAll.length; }catch(e){}
             }
           }
         }catch(err){ dragDown=null; }
@@ -15867,6 +15882,44 @@ async function renderLive2D(s, sk){
       if(relDown) { try{ relMove(relDown.rows, e.clientX, e.clientY); }catch(err){} }
       /* ★ 2026-11-14：跟踪指针位置（`GetTouchPart()` 要按坐标判「是不是三个触摸部位」） */
       try{ _lastPointer={x:e.clientX, y:e.clientY}; }catch(err){}
+      /* ═══ ③-2 同点多机器并行（对齐 SIREN orchestrator.js:148-154，2026-12-01）═══
+         ## 真源（SIREN 原文注释逐字）
+         「按下命中分区：startDrag 广播给该分区的**全部**机器（游戏 onPointDown 遍历 drags
+           匹配 drawAbleName，非只第一台）—— wuzang_3 的 TouchDrag2 上充能条…」
+         ## 我们原来的错
+         `dragDown.cfg` 只存第一条通过门控的行 ⇒ 同一 drawable 上其它 drag 行全被忽略。
+         实测影响面：**8 个模型 / 18 个 drawable / 40 条 drag 行**（aerbien_3 的 touchdrag9
+         有 4 条 touch_drag9/10/11/12；qiershazhi_2 的 touchidle2 有 X/Y 两条）。
+         ## 本段职责
+         主 cfg（第一条）仍走下面原有完整逻辑（smooth/吸附/落盘全保留）。
+         **这一段只负责其余 cfgs**：各自 dragAxis 算位移、`_relFix` 夹紧、
+         写 `__l2DragTarget` 持久层（stateApply 的 initOvHold 每帧消费）。
+         ⚠️ 不重复 smooth/吸附（那是主 cfg 的机制；副参数按目标值直写与真源等价）。
+         开关：`__l2MultiDragOff=1` 跳过本段。 */
+      if(dragDown && dragDown.cfgs && dragDown.cfgs.length>1 && window.__l2MultiDragOff!==1){
+        try{
+          const _mk2=(typeof window.__l2DragScaleNow==='function')?window.__l2DragScaleNow():1;
+          const _mdx2=(e.clientX-dragDown.startX)*_mk2;
+          const _mdy2=(e.clientY-dragDown.startY)*_mk2;
+          let _mn2=0;
+          for(let _mi=1;_mi<dragDown.cfgs.length;_mi++){
+            const _mc2=dragDown.cfgs[_mi];
+            if(!_mc2 || !_mc2.param) continue;
+            const _moff2=(_mc2.dragAxis==='y')? _mdy2 : _mdx2;
+            const _mox2=(typeof _mc2.offset_x==='number' && _mc2.offset_x!==0)? _mc2.offset_x
+                      : ((typeof _mc2.offset_y==='number' && _mc2.offset_y!==0)? _mc2.offset_y : 200);
+            let _mv2=(typeof _mc2.start_value==='number'?_mc2.start_value:0) + _moff2/_mox2;
+            try{ if(typeof _relFix==='function') _mv2=_relFix(_mv2,_mc2); }catch(err2){}
+            try{
+              window.__l2DragTarget=window.__l2DragTarget||Object.create(null);
+              window.__l2DragTarget[String(_mc2.param)]=_mv2;
+            }catch(err2){}
+            try{ core.setParameterValueById(_mc2.param,_mv2); }catch(err2){}
+            _mn2++;
+          }
+          try{ window.__l2MultiDragApplied=(window.__l2MultiDragApplied||0)+_mn2; }catch(err2){}
+        }catch(err2){}
+      }
       /* drag 型（2026-11-02）：横向位移 / offset_x → 参数值，夹在 range 内。
          `offset_x` 是「拖多少像素对应 1 个参数单位」，权威表实测 TouchDrag20 为 200。
          `revert=-1` 表示松手不回弹（保持当前值）；其它值才会回弹。 */

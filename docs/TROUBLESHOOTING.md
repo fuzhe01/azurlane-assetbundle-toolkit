@@ -21495,3 +21495,37 @@ dragScale(关) = 1                    ← 阴性对照
 
 ### 待验证
 实际拖拽手感是否与 SIREN 一致（需用户目视；判据只证明换算系数正确）。
+---
+
+## §611 ③-2 同点多机器并行 startDrag（对齐 SIREN orchestrator.js:148-154）
+
+### 真源（SIREN 原文注释逐字）
+「按下命中分区：startDrag 广播给该分区的**全部**机器（游戏 onPointDown 遍历 drags
+匹配 drawAbleName，非只第一台）—— wuzang_3 的 TouchDrag2 上充能条…」
+
+### 我们原来的错
+`dragDown.cfg` 只存第一条通过门控的行 ⇒ 同一 drawable 上其它 drag 行全被忽略。
+
+### 影响面（实测）
+**8 个模型 / 18 个 drawable / 40 条 drag 行**：
+```
+aerbien_3/touchdrag9   : touch_drag9/10/11/12（4 条）
+dewenjun_2/touchdrag11 : touch_drag11/12/13/14（4 条）
+ankeleiqi_3/touchdrag2 : touch_drag2/3（2 条）
+ankeleiqi_3/touchdrag4 : touch_drag4/5（2 条）
+feiteliekaer_3/touchdrag8 : touch_drag5/6（2 条）
+qiershazhi_2/touchidle2   : touch_drag6X/6Y（2 条）
+```
+
+### 修法
+`dragDown.cfgs` 存全部通过门控的行。主 cfg（第一条）走原有完整逻辑
+（smooth/吸附/落盘全保留）；其余 cfgs 由新增段落处理：各自 dragAxis 算位移、
+`_relFix` 夹紧、写 `__l2DragTarget` 持久层。开关 `__l2MultiDragOff=1`。
+
+### ⚠️ 判据受阻（重要发现）
+**这 6 个多行区全部不在画布内**（用 `__l2LocalHitAll` 逐点扫描 5 个模型确认）
+⇒ 无法用真实坐标拖动验证。这与 drag20 是同一类问题（出画区）。
+
+### 状态
+代码已落地、语法通过、已部署、开关可关。**机器判据无法覆盖**，
+留待：① 后续若实现"出画区提示圈/落脚点"机制时可一并验证；② 用户目视。
