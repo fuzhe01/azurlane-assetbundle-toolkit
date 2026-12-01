@@ -21754,3 +21754,27 @@ HUD 的「drag20 : MoveCamera」只是文字标签（hints/labels:104/235 显示
 
 ⇒ `touch_drag20 → MoveCamera` 是**配置上存在但画布上不可达**的通道。
 目标 ② 在用户给出新的操作描述前无法继续。
+---
+
+## §621 读 SIREN 差分面板必须用**用户的浏览器**（之前的根本错误）
+
+### 错误经过
+多次"采样 SIREN 差分面板"结果全是 `idle`（不是用户实际操作的 idle8），
+且从没捕获到拖动变化。根因：
+`cdp_helper.open_page()` 起的是**我们自己的独立无头浏览器**，
+用户在自己的 Edge 里操作 ⇒ 两个实例互不相干，永远读不到用户的状态。
+
+### 正确做法（已固化，可复用）
+1. 用户双击 `open_siren_cdp.bat`：打开带 `--remote-debugging-port=9222` 的**独立 Edge 窗口**
+   （用独立 user-data-dir，不影响用户现有窗口）
+2. 用户在该窗口里操作 SIREN（选皮肤、切 idle8、打开 HUD「调试信息」→ 差分面板）
+3. `py -3 scripts/diag/siren_diff_user.py` 直接连 CDP 9222 的**用户页面**，
+   列出页面确认 → 按回车开始采样 → 用户拖动 → 脚本读面板文字
+
+### 关键判据
+开始前脚本先打印差分面板首行；**必须是用户当前的 clip（如 idle8）**，
+若是 `idle` 则说明连错了实例，立即停止。
+
+### 注意
+- HUD「调试信息」开关是 Vue ref（L2dStage.vue:32），不在 localStorage，必须点 Toolbar 按钮
+- 差分面板 = PlaybackGroup.vue:36 `GroupSection(title="差分", group-key="diff")`
