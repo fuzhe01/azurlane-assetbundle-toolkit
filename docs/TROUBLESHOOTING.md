@@ -21588,3 +21588,26 @@ touch_drag20 → **False（0 命中）**
 目标 ② 的前提（"SIREN 里能拖 drag20"）被实测推翻。
 需用户澄清：拖分屏线时**按在画布哪个位置**、**画面发生什么**，
 或看 HUD「交互点」面板里**拖动瞬间哪个 zone 由暗变亮**。
+---
+
+## §615 综合回归 smoke（这几轮改动叠加后的副作用检查）
+
+`scripts/diag/smoke_regression.py` 依次加载 5 个代表模型，检查
+无 JS 错误 / 模型真加载 / 无 NaN 参数 / 各功能出口就绪。
+
+### 结果（2026-12-01）
+```
+feiteliekaer_4  bootErr=None shipOk=True paramCount=478 nan=0  icon=91 msaa=ok palette=ok ambient=ok fade=1
+ougen_8         bootErr=None shipOk=True paramCount=582 nan=0  icon=0  msaa=ok palette=ok ambient=ok fade=1
+wuzang_3        bootErr=None shipOk=True paramCount=417 nan=0  icon=20 msaa=ok palette=ok ambient=ok fade=1
+aersasi_2       bootErr=None shipOk=True paramCount=478 nan=0  icon=5  msaa=ok palette=ok ambient=ok fade=1
+suweiaitongmeng_3 bootErr=None shipOk=True paramCount=322 nan=0 icon=0  msaa=ok palette=ok ambient=ok fade=1
+dragScale 全部 = 2.887（同视口一致）
+```
+
+### ⚠️ 两个判据陷阱（都会造成假阴性）
+1. **固定等待不够**：看门狗每秒跑一次，`sleep(12)` 时 MSAA/palette 可能还没装完
+   （实测 aersasi_2 首轮报 msaa=None，单独测确认 `installed:true`）。
+   ⇒ 必须轮询就绪 + 再等几秒收齐其它看门狗。
+2. **MSAA 不能当硬失败条件**：它设计上失败静默降级（非 WebGL2 / FBO 不完整就跳过），
+   偶发时序未到位 ≠ 缺陷。只作报告项。
