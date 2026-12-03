@@ -22076,3 +22076,61 @@ l2d_drag_<rowId>_<skin>_<ship>_target   ← ★ 每行单键，真正让分屏�
 用 `location.reload()` 时若当前 URL 恰好被截断成 `?ship`（缺 `=ougen_8`），
 页面会加载但 UI 不建（`#l2bar` 不存在、`__l2ShipParamOk` undefined）。
 **验证 UI 前先断言 `#l2bar` 存在 + `__l2ShipParamOk===true`**，否则会误判成"代码坏了"。
+---
+
+## §628 提示图标层为什么对 ougen_8 完全不显示：游戏数据缺口（2026-12-03）
+
+### 用户问
+「你还记得之前说的提示图标层？」——问的是 P0 那轮做的 `initL2IconLayer`。
+
+### 实测现状
+```
+__l2IconCount: undefined      ← 一个图标都没挂
+#l2icons 子元素数: 0
+（但 #l2icons 容器本身存在，父节点 = #l2wrap，样式正常）
+```
+⇒ 容器建了，图标列表构建被提前 return。
+
+### 真因：`iconMap` 为 null，游戏原数据里就没有
+```js
+// index.html:2489
+const iconMap = l2IconOf(modelKey);
+if(!iconMap) return;          // ← 这里返回了
+```
+链路：
+```
+l2IconOf(modelKey)
+  → L2TIPS.data.by_model[modelKey].icon_of
+    → ship_l2d_tips.json（由 build_ship_l2d_tips.py 生成）
+      → inputs/azdata/ship_skin_template.json（painting=ougen_8 → id=403037）
+        → sharecfg/ship_l2d_tips.lua[403037]   ← ★ 不存在
+```
+
+**原始游戏数据核验**：
+```
+sharecfg/ship_l2d_tips.lua 条目总数 = 62（游戏原样，不是解析遗漏）
+403037（ougen_8）不在其中
+```
+
+### 覆盖缺口量化
+```
+全部模型:        153
+有图标配置:       62
+缺图标:           92
+ougen 系列: ougen_6 / ougen_6_hx / ougen_8 —— 三个都无图标配置
+```
+
+### 结论：**不是代码 bug，是游戏数据本身没有**
+游戏只为 62 个皮肤配了「点击提示图标」（`tips_icon` 分组）。
+ougen_8 不在名单 ⇒ SIREN 同样显示不出图标（它读同一份数据）。
+
+### 如果真要给缺图标的模型加提示，只有两条路
+1. **改用 drawable 自身几何画提示框**（不依赖 `tips_icon`）——
+   即 SIREN 的 hints 那套 `resolveRoute` 采样落脚点。
+   本项目已有 `docs/DIAG_siren_hints_mechanism_20261130.md` 的分析。
+2. **自己造图标配置**（给 92 个模型逐个指定 icon_of）—— 工作量大且无真源依据。
+
+### 当前行为是否可接受
+可以。真源语义是「游戏里没有提示图标的皮肤，玩家也不会看到图标提示」，
+行为一致比"强行画点什么"更忠实。若要加，应作为**独立的增强特性**并带开关，
+不能冒充"修复"。
