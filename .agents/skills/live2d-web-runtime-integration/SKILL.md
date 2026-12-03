@@ -1,7 +1,7 @@
 ---
 name: live2d-web-runtime-integration
 description: 在网页里集成 Live2D Cubism Web 运行时做模型渲染与动作播放（pixi 6.5.2 + live2dcubismcore 5.1.0 + pixi-live2d-display 0.4.0 组合），覆盖 model3.json 加载、动作触发（startMotion 传参陷阱）、按部位点击触发（HitAreas 命中判定）、模型尺寸与 fit 基准、交互层反模式、内存销毁与无头 CDP 验证判据，**以及"点模型说话 + 台词字幕"层（§9：语音被下一条动作 dispose、首播竞态、按皮肤序号取词、正文与音频同源、字幕要在全屏目标内、开关验收要反向证据、"这一格没声"要先分清是没接上还是上游没下发）**，**以及逐帧探针的仪器体检前置（§25：十三条仪器 bug，含「手动 `im.update` 步进不能代替自然播放」与「冻结后首帧 extract 仍会推进一次，必须先丢弃一帧」、出帧源解耦、采样点挂 `coreModel.update` 入口、保活必须周期重发、坐标只许用页面出口、`stringify` 丢 undefined 键、pins 对比须先让渡）**，**以及「模型少了一个部件」的定性流程（§27：不透明度绑定反查必须带阳性对照、几何镜像配对区分「有件但关着」与「真的缺件」、真实播放态不冻结审计回答观感、像素差分不能当缺件证据、canvas rect 只许问页面、`getParameterId` 不存在、`getParameterIndex` 越界返回 count）**。当需要让 .moc3/.model3 模型在浏览器里"真的动起来"、或反馈"模型不动/乱抖/点不出动作/显示不全/少一只鞋少一条腿/某个部位消失"、或要在国内网络下载 Live2D 运行时库时使用。触发词：Live2D 网页播放、Cubism 运行时、pixi-live2d-display、Live2DModel 动作、模型点不动、idle 不播、HitAreas 点击、播完动作就卡死、判定区全丢、参数残留复位、模型画面是碎片堆、部件乱叠在一起、贴图错绑、Textures 顺序、加载成功但画面错乱、话没说完就被掐、一点声音都没有、台词字幕、点立绘出声、全屏没字幕、有声没字幕、audio 播放器看不见、逐帧探针、出帧源、1Hz 节流、fps 假绿、探针仪器坏了、部位消失、少一只鞋、少一条腿、部件是不是丢了、参数反查、不透明度绑定、镜像配对、参数效果测量、冻眨眼、相对阈值、整模重建。不适用于 Live2D 模型文件的 AssetBundle 逆向还原（那是 unity-assetbundle-painting-restore）与纯截图导出（headless-chrome-cdp-batch-export）。
-version: 1.10.104
+version: 1.10.105
 ---
 
 # Live2D 网页运行时集成
@@ -5162,3 +5162,60 @@ if(core.getParameterIndex(k) < 0){ delete tbl[k]; continue; }
 ② 探针挂错位置 —— stateApply 是闭包函数注册在 internalModel.on('afterMotionUpdate')，
    不是原型/实例方法。挂原型上永远数不到。
 ```
+## §34. 游戏 UI prefab 数据驱动复刻：把 prefab 当数据而非图片（2026-12-04，version 1.10.105）
+
+> 场景：游戏里的提示图标是 UI prefab（层+动画+粒子），不是静态图。
+> 需求：在网页端"行为等价"复刻。核心结论——**参数齐了就能精确复刻，不要预设"只能近似"**。
+
+### 先别急着说"做不到"（本轮教训）
+用户质疑"既然解读出机制，为什么 CSS 无法完全还原"——用户是对的。
+先解析 ParticleSystem 全部参数再判断：
+```
+用 UnityPy 读 ParticleSystem 的大写模块字段：
+  InitialModule / EmissionModule / ShapeModule / ColorModule / SizeModule / lengthInSec / looping
+  （小写字段名 startLifetime 等是 InitialModule 的属性，直接 getattr(ps,'startLifetime') 恒 None）
+坑：ShapeModule.radius 是 MultiModeParameter 对象，float() 会抛 ⇒ 取 .value 再转
+坑：UnityPy 生成的类是 __slots__ 风格，没 __dict__ ⇒ 用 dir()+getattr，别用 __dict__
+```
+结论：这些粒子**无噪声/碰撞/力场**（模块全 disabled），只有 burst 数量 + size/color
+over lifetime 曲线 ⇒ 属于"给定输入可逐帧重算"型，网页端能行为等价复刻。
+
+### prefab → JSON 导出（scripts/diag/export_l2dui_prefabs.py 为范本）
+必须导出四件套：
+```
+① GameObject + RectTransform（anchorMin/Max, anchoredPosition, sizeDelta, pivot, localScale）
+② Image.m_Sprite → 贴图名：
+   ⚠️ 关键坑：m_Sprite 是 **Sprite pathID**（在 atlas AB 里），
+      而散图映射表按 **Texture2D pathID** 索引 ⇒ 两级映射：
+      Sprite pathID → Sprite.m_Name → atlas[贴图名]
+      直接拿 Sprite pathID 查 atlas 恒空（本轮踩过）
+③ AnimationClip 曲线：path（绑定目标，如 "Image/Image_3"）+ attribute（m_SizeDelta.y 等）+ keyframe
+④ ParticleSystem：duration/burstCount/sizeOverLifetime/colorOverLifetime
+```
+
+### 网页端播放器（行为等价，非近似）
+```
+- 层：按 RectTransform.anchoredPosition 绝对定位 <img>
+  ⚠️ Unity y 向上、屏幕 y 向下 ⇒ ap.y 取反
+  sizeDelta 决定层宽高；sprite name → ./l2dui/<name>.png
+- 动画：requestAnimationFrame 按 keyframe 线性插值
+  m_Alpha / m_Color.a → opacity；m_SizeDelta.y → scaleY（相对 baseH）
+- 时间：t = (performance.now()/1000) % cycle（keyframe 时间是秒）
+- 粒子：按 burstCount + sizeOverLifetime 生成 DOM 粒子（本轮未接，参数已备）
+```
+
+### 关键判据（读载荷，不读标签）
+```
+① 图标全部 prefab 化：querySelectorAll('.l2ico-prefab').length === iconCount
+   且旧散图 .l2ico 数量 === 0
+② 层构成与导出一致：首个 l2dui 应有 8 层（A.png + C×多条 + D.png）
+③ 动画在跑：连续 3 次取样层的 opacity / scaleY 必须**不同**
+   （本轮 A.png 0.87→0.93→0.98、C.png scaleY 0.52→0.97→0.45）
+④ Position 精确：A=0px、C=+39.6/-38.5px、D=-0.7px（RectTransform 映射）
+⑤ 窗口必须 visible + rAF 正常（§30/§33），否则动画取样恒相同是假阴性
+```
+
+### 数据文件位置
+导出产物在 Output/（gitignore，可再生）；**导出脚本必须入库**，
+否则换机器后无重建路径（回退成静态散图）。加载处加 fetch 失败回退，
+但要有出口能读出"prefab 数据是否到齐"。
