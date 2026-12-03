@@ -21892,3 +21892,68 @@ L13940 装扮 pin 写入前校验：**参数必须在 COSTUME 表（本模型）
 `ResizeObserver` 首次回调早于模型挂载 ⇒ `apply()` 里 `mdl.scale.set()` 抛
 `TypeError: Cannot read properties of null (reading 'scale')` ⇒ 整条渲染链断掉、模型不出现。
 修法：`apply()` 入口 try 守卫 + ResizeObserver 回调前置判断（`mdl` 是 const，TDZ 阶段必须用 try 而非 `if(!mdl)`）。
+---
+
+## §624 分屏线拖不动：两个叠加的真 bug（2026-12-03）
+
+用户报「刷新后分屏线无法拖动」。查到最后是**两个独立缺陷叠加**，都不是我此前怀疑的
+"仪器问题"——那时窗口是 visible、rAF=73，一切正常。
+
+### bug ①：commit 写入没同步 `_savedParameters` ⇒ 拖动值活不过一帧
+```js
+loadParameters:  before=0.8 → after=0    ← 每帧把拖出来的值抹回 0
+saveParameters:  valAtSave=0.8 → stored=0 ← 存档里竟然是 0
+```
+- **机制**：`commit()` 在 `afterMotionUpdate` 时刻写 core，
+  但 `saveParameters()` 在那**之前**已把动作曲线的值（这里是 0）存进快照。
+  commit 只改 core 当前值，没改快照 ⇒ 帧末 `loadParameters()` 用旧快照复原。
+- **为什么多数参数没暴露**：它们的曲线值接近拖动目标；`MoveCamera` 曲线恒 0 而
+  目标任意，差得最明显。
+- **修法**：commit 写完立刻 `_savedParameters[i]=v`（快照 = 本帧最终值）。
+  实测手写快照后 MC 从 0 → 0.8 且跨帧保持。
+- **开关**：`window.__l2CommitNoSnapshotFix=1`
+
+### bug ②：`MoveCamera` 被写进「动作状态 pin」表，P_STATE(30) 压死拖动 P_REL(26)
+```js
+window.__actionStatePinsByModel.ougen_8 = { MoveCamera: -0.0879 }
+```
+- **为什么不该**：`stateParams`（motion_chain.json 的 `state_params`）只有 4 个——
+  `BoobHeart / ButtHeart1 / ButtHeart2 / KissShow`，全是跨动作保留的**用户状态**
+  （唇印/心形）。`MoveCamera` 是分屏构图参数，只该由曲线 + 拖动驱动。
+- **修法（三道）**：
+  1. 写入端 `captureActionState` / `_ownTruth` / `_truth` 三处都加 stateParams 过滤
+  2. 消费端 stateApply 主动清扫表里不属于 stateParams 的历史残留（`__l2StatePinSwept` 计数）
+  3. 开关 `window.__l2StatePinSweepOff=1`（消融对照）
+- **为什么必须清扫**：写入端过滤只管"以后不再写"，**已存在的残留不会被清**，
+  它照样每帧重申。
+
+### 定位手法（可复用，比读代码快得多）
+```js
+// ① 读优先级归属，一眼看出谁写的
+window.__l2ExecDump().MoveCamera    // → { val: -0.088, prio: 30 }  ← 30 = P_STATE
+// ② 拦截底层写入，拿调用栈
+const c = model.internalModel.coreModel;
+const orig = c.setParameterValueById.bind(c);
+c.setParameterValueById = (pid,v,w)=>{ if(pid==='MoveCamera') console.log(new Error().stack); return orig(pid,v,w); };
+// ③ 拦截 saveParameters / loadParameters，看存档值与恢复值
+//    before/after 不一致 ⇒ 快照同步问题（bug ①）
+// ④ 手写一次目标值 + 快照，看能否跨帧保持 ⇒ 区分「写不进」和「被抹掉」
+```
+
+### 判据（最终验证）
+```
+刷新后: bootErr=null, p373=9.42, pins={} (swept:1 清掉残留)
+拖动:   MC 0.681 → 0.94 → 松手保持 0.94
+分屏线: x=905（跟随 MoveCamera）
+```
+
+### 优先级总表（写入通道）
+```
+P_COSTUME 40  装扮 pin    ← §623 已加归属校验
+P_STATE   30  动作状态 pin ← 本节已加 stateParams 校验 + 清扫
+P_REL     26  拖动目标
+P_REVERT  25  回弹
+P_SMOOTH  20
+P_BASE    10  动作曲线
+```
+**凡是 > P_BASE 的通道，都能摁死动作曲线** ⇒ 每个通道都必须校验"该参数是否属于本通道"。

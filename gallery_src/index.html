@@ -4375,7 +4375,24 @@ async function renderLive2D(s, sk){
     const captureActionState=(g)=>{
       const truth=_truthStateFor(g);
       if(truth){
-        for(const k in truth){ actionStatePins[k]=truth[k]; }
+        /* ═══ 🔴 2026-12-03 加固：只允许 `stateParams` 登记的「真状态参数」入 pin ═══
+           ## 事故（用户报「刷新后分屏线拖不动」）
+           `__actionStatePinsByModel.ougen_8` 里出现 `MoveCamera: -0.088`，
+           以 P_STATE(30) 每帧重申，**压过拖动目标 P_REL(26)** ⇒ 拖不动。
+           ## 为什么 MoveCamera 不该是「状态」
+           `stateParams`（来自 motion_chain.json 的 `state_params`）只有 4 个：
+           BoobHeart / ButtHeart1 / ButtHeart2 / KissShow —— 全是**跨动作保留的用户状态**
+           （唇印/心形）。`MoveCamera` 是**分屏构图**参数，只该由动作曲线 + 拖动驱动。
+           ## 修法
+           写入前用 `stateParams` 过滤：不在集合里的参数一律不 pin。
+           `stateParams` 为空（数据缺失）时放行，避免误杀真状态参数。 */
+        for(const k in truth){
+          if(stateParams.size && !stateParams.has(String(k))) {
+            try{ window.__l2StatePinDropped=(window.__l2StatePinDropped||0)+1; }catch(e){}
+            continue;
+          }
+          actionStatePins[k]=truth[k];
+        }
       }
       /* 真源没表态 ⇒ 什么都不钉（不再拿 inferred 的形态开关去 pin） */
     };
@@ -5757,7 +5774,7 @@ async function renderLive2D(s, sk){
               与 `captureActionState` 的判据完全一致，不会把形态开关粘住。 */
         try{
           const _ownTruth=_truthStateFor(g);
-          if(_ownTruth){ for(const k in _ownTruth){ actionStatePins[k]=_ownTruth[k]; } }
+          if(_ownTruth){ for(const k in _ownTruth){ if(stateParams.size && !stateParams.has(String(k))) continue; actionStatePins[k]=_ownTruth[k]; } }
         }catch(e){}
         playVoice(g);
         /* 动作状态不在这里预写：动作内部要自己完成 0→非零的局部过渡；
@@ -5929,7 +5946,7 @@ async function renderLive2D(s, sk){
             if(_idleChange){
               try{
                 const _truth=_truthStateFor(g);
-                if(_truth){ for(const k in _truth){ actionStatePins[k]=_truth[k]; } }
+                if(_truth){ for(const k in _truth){ if(stateParams.size && !stateParams.has(String(k))) continue; actionStatePins[k]=_truth[k]; } }
               }catch(e){}
             }
             /* ═══ 🔴 2026-11-05 发 `ON_ACTION_PLAY`（=1）通道（§290）═══
@@ -12396,6 +12413,32 @@ async function renderLive2D(s, sk){
               }
             }
             core.setParameterValueById(pid, v);
+            /* ═══ 🔴 2026-12-03 修：commit 写入必须同步 `_savedParameters` ═══
+               ## 事故（用户报「刷新后分屏线拖不动」）
+               ```js
+               loadParameters: before=0.8 → after=0        ← 每帧把拖出来的值抹回 0
+               saveParameters: valAtSave=0.8 → stored=0    ← 存档里竟然是 0
+               ```
+               根因：`commit()` 在 `afterMotionUpdate` 时刻写 core，但 `saveParameters()`
+               在那之前已把**动作曲线刚写完的值**存进快照；commit 的写入只改 core 当前值，
+               没改快照 ⇒ 帧末 `loadParameters()` 用旧快照复原 ⇒ **拖动值活不过一帧**。
+               ## 为什么多数参数没暴露
+               它们的曲线值本身就接近拖动目标；`MoveCamera` 曲线恒 0 而目标任意，差得最明显。
+               ## 修法
+               commit 写完立刻把同一值写进 `_savedParameters[i]`（快照 = 本帧最终值）。
+               实测：手写快照后 MC 从 0 → 0.8 且跨帧保持。
+               ## 开关
+               `window.__l2CommitNoSnapshotFix=1` 关闭（消融对照）。 */
+            if(window.__l2CommitNoSnapshotFix!==1){
+              try{
+                const _sp=core._savedParameters;
+                if(_sp){
+                  const _ix=core.getParameterIndex?core.getParameterIndex(pid):-1;
+                  if(_ix>=0 && _ix<_sp.length) _sp[_ix]=v;
+                }
+                window.__l2SnapSyncN=(window.__l2SnapSyncN||0)+1;
+              }catch(e){ try{ window.__l2SnapSyncErr=String(e).slice(0,100); }catch(e2){} }
+            }
             /* ★ 2026-11-04：**写入瞬间**采样（最可信的观测点）
                `stateApply` 里那份采样不可靠：`play()` 之后 `_rvPending` 已消费，
                下一帧 `applied` 仍是上一次的值 ⇒ 采样点会跨帧错位。
@@ -13711,6 +13754,25 @@ async function renderLive2D(s, sk){
       {
         const as=(window.__actionStatePinsByModel||{})[sk.key];
         if(as){
+          /* ═══ 🔴 2026-12-03：消费端主动清扫「不属于 stateParams」的污染项 ═══
+             ## 为什么需要
+             写入端已加 stateParams 过滤，但**历史残留不会被清**（来自更早会话）。
+             残留项 P_STATE(30) > 拖动 P_REL(26) ⇒ 参数每帧被重申成旧值 ⇒ 拖不动。
+             ## 事故实例
+             `as.MoveCamera = -0.0879` 把分屏线锁死，用户报「刷新后拖不动」。
+             ## 判据
+             只清 `stateParams` 里没有的键；`stateParams` 为空时不清（避免误杀）。
+             ## 开关
+             `window.__l2StatePinSweepOff=1` 关闭（消融对照）。 */
+          if(stateParams.size && window.__l2StatePinSweepOff!==1){
+            try{
+              let _sw=0;
+              for(const _sk2 in as){
+                if(!stateParams.has(String(_sk2))){ delete as[_sk2]; _sw++; }
+              }
+              if(_sw) try{ window.__l2StatePinSwept=(window.__l2StatePinSwept||0)+_sw; }catch(e){}
+            }catch(e){}
+          }
           const _curGroup=(()=>{ try{ return (mm.state&&mm.state.currentGroup)||''; }
                                  catch(e){ return ''; } })();
           const _own=_truthStateFor(_curGroup) || {};
