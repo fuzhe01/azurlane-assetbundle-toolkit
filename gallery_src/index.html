@@ -3406,7 +3406,27 @@ async function renderLive2D(s, sk){
           const shDx=(sh&&isFinite(sh.dx))? sh.dx : 0;
           const shDy=(sh&&isFinite(sh.dy))? sh.dy : -10;
           const sr=subRect();
-          const k=baseK*shS*z; mdl.scale.set(k);
+          /* ═══ 🔴 2026-12-03 修：`ResizeObserver` 在模型就绪前触发 refit ⇒ mdl 不可用
+             ## 事故
+             刷新页面后报 `Uncaught TypeError: Cannot read properties of null (reading 'scale')`
+             栈：apply(:3409) ← refit(:3497) ← ResizeObserver(:7467)
+             ⇒ `mdl` 还不可用时就执行 `mdl.scale.set()`，整条渲染链断掉，
+               模型永远不出现（用户观感：「刷新后分屏线效果又不对了」）。
+             ## 为什么现在才炸
+             ResizeObserver 的首次回调早于模型挂载完成；本轮 refit 分支改动后时序变了，
+             把它暴露出来。
+             ## 修法
+             ⚠️ `mdl` 是 `const`（L3066，await 之后），初始化前访问是 **TDZ ReferenceError**
+                而非 null ⇒ 不能只写 `if(!mdl)`，必须用 try 包住。
+             ⇒ 入口 try：mdl 尚未就绪就整体跳过，模型挂载后的首次 apply 会补上。 */
+          let _k;
+          try{
+            if(!mdl || !mdl.scale || !mdl.scale.set) return;
+            _k=baseK*shS*z;
+            mdl.scale.set(_k);
+          }catch(e){ return; }   /* TDZ / 未就绪 ⇒ 跳过本次 refit */
+          const k=_k;
+          if(mdl.scale && mdl.scale.set) mdl.scale.set(k);
           /* shift 换算：子矩形 = 16:9 画布（1920 基准）⇒ shift_px = shift × sr.w/1920 */
           const _sp = sr.ar? (sr.w/CANVAS_W) : 1;
           /* `__l2ShiftBias`：全局微调（像素，正=右）。默认 0。用于验证基准的绝对对齐。 */
@@ -7197,7 +7217,7 @@ async function renderLive2D(s, sk){
       if(!OPT.eye){ try{ stepReactPos(performance.now()); }catch(e){} }
     }, null, (PIXI.UPDATE_PRIORITY && PIXI.UPDATE_PRIORITY.LOW) || -25);
     const bar=document.getElementById('l2bar');
-    bar.innerHTML=`<label>动作</label><select id="l2Motion"></select><button id="l2Replay">重播</button><button id="l2SeqAll" title="从当前组开始逐个播完全部动作，每组约 6 秒（305 组约半小时一轮）；再点一次或手动选动作即停">▶ 全部</button><button id="l2Fit">复位</button><button id="l2Full">全屏</button><button id="l2AreasBtn" class="tg">判定区</button><button id="l2PanelBtn" class="tg">参数·部件</button><span class="progwrap" title="动作播放进度：拖动可定位，⏸ 暂停/继续"><input type="range" id="l2Prog" min="0" max="1000" value="0"><button id="l2Pause" title="暂停 / 继续">⏸</button></span><span class="pill" id="l2Hit">点击角色部位可触发对应动作</span><span class="pill">${groups.length} 组动作</span><span class="pill" id="l2Voice">语音加载中…</span><span class="pill" id="l2Curr">—</span><span class="pill" id="l2Look" title="三层鼠标跟随的实时值：头/身/眼。鼠标在画布内移动时这三个数字会变；全为 0 表示未触发（鼠标不在画布内或开关关闭）">跟随 —</span><span class="hint">点头部/身体等部位=对应反应（同游戏） · 拖拽=拖动互动 · <b>Ctrl+拖拽</b>平移 · <b>Ctrl+滚轮</b>缩放 · 双击复位</span>`;
+    bar.innerHTML=`<label>动作</label><select id="l2Motion"></select><button id="l2Replay">重播</button><button id="l2SeqAll" title="从当前组开始逐个播完全部动作，每组约 6 秒（305 组约半小时一轮）；再点一次或手动选动作即停">▶ 全部</button><button id="l2Fit">复位</button><button id="l2ResetInter" title="清空本皮肤的拖动存档（真源 ClearLive2dSave）：把所有 drag 行的目标值恢复到 start_value，分屏线/MoveCamera 等回到初始位置">清存档</button><button id="l2Full">全屏</button><button id="l2AreasBtn" class="tg">判定区</button><button id="l2PanelBtn" class="tg">参数·部件</button><span class="progwrap" title="动作播放进度：拖动可定位，⏸ 暂停/继续"><input type="range" id="l2Prog" min="0" max="1000" value="0"><button id="l2Pause" title="暂停 / 继续">⏸</button></span><span class="pill" id="l2Hit">点击角色部位可触发对应动作</span><span class="pill">${groups.length} 组动作</span><span class="pill" id="l2Voice">语音加载中…</span><span class="pill" id="l2Curr">—</span><span class="pill" id="l2Look" title="三层鼠标跟随的实时值：头/身/眼。鼠标在画布内移动时这三个数字会变；全为 0 表示未触发（鼠标不在画布内或开关关闭）">跟随 —</span><span class="hint">点头部/身体等部位=对应反应（同游戏） · 拖拽=拖动互动 · <b>Ctrl+拖拽</b>平移 · <b>Ctrl+滚轮</b>缩放 · 双击复位</span>`;
     const sel=document.getElementById('l2Motion');
     /* 进度条控件刚由上面 innerHTML 建出 ⇒ 此刻才能绑定（见 initProgressBar 的注释） */
     try{ initProgressBar(); }catch(e){}
@@ -7463,8 +7483,68 @@ async function renderLive2D(s, sk){
       play(sel.value); };
     document.getElementById('l2Replay').onclick=()=>{ play(sel.value); };
     document.getElementById('l2Fit').onclick=resetFraming;
+    /* ═══ 🔴 2026-12-03「清存档」按钮（对齐真源 ClearLive2dSave）═══
+       ## 用户现象
+       「刷新页面后分屏线效果又不对了」——拖过分屏线后 `MoveCamera` 被存档
+       （`save_parameter=0` ⇒ 允许保存，真源语义正确），刷新后 `__l2LoadDragState`
+       恢复成 0.4286，分屏线就停在画布外。
+       ## 真源对应
+       `live2ddrag.lua` 的 ClearLive2dSave：清本皮肤存档 + 机器回 startValue。
+       SIREN `orchestrator.js:267 resetAll()` 同名实现（把每个机器 id 的存档写 null）。
+       ## 本按钮做的事
+       ① 删本皮肤的 `_dragSaveKey()` 存档键
+       ② 清 `__l2DragTarget` 全部条目
+       ③ 写 paramExec 把受影响参数拉回 start_value（下一帧生效） */
+    const _resetInter=()=>{
+      try{
+        const saved=[];
+        // ① 清 localStorage 存档
+        try{
+          if(typeof _dragSaveKey==='function'){
+            const k=_dragSaveKey();
+            if(k) localStorage.removeItem(k);
+            saved.push('localStorage:'+k);
+          }
+        }catch(e){}
+        // ② 清运行时目标表，并把参数拉回 start_value
+        try{
+          const dt=window.__l2DragTarget;
+          if(dt){ for(const k in dt){ delete dt[k]; } }
+          saved.push('dragTarget cleared');
+        }catch(e){}
+        // ③ 复位 core 参数到 moc 默认
+        try{
+          const core2=mdl.internalModel.coreModel;
+          const n=core2.getParameterCount();
+          for(let i=0;i<n;i++){
+            try{ core2.setParameterValueByIndex(i, core2.getParameterDefaultValue(i)); }catch(e){}
+          }
+          saved.push('params reset:'+n);
+        }catch(e){}
+        const pill=document.getElementById('l2Hit');
+        if(pill) pill.textContent='已清存档 → '+ (saved.join(' | ')||'（无）');
+        try{ window.__l2ResetInterN=(window.__l2ResetInterN||0)+1; }catch(e){}
+        return saved;
+      }catch(e){
+        const pill=document.getElementById('l2Hit');
+        if(pill) pill.textContent='清存档失败: '+String(e).slice(0,60);
+        return null;
+      }
+    };
+    try{ window.__l2ResetInter=_resetInter; }catch(e){}
+    const _riBtn=document.getElementById('l2ResetInter');
+    if(_riBtn) _riBtn.onclick=_resetInter;
     document.getElementById('l2Full').onclick=()=>{ if(document.fullscreenElement) document.exitFullscreen(); else viewEl.requestFullscreen().catch(()=>{}); };
-    const ro=new ResizeObserver(()=>refit(true)); ro.observe(wrap);
+    /* ═══ 🔴 2026-12-03：ResizeObserver 首次回调早于模型挂载 ⇒ refit 在 mdl 未就绪时被调用。
+       之前直接 `()=>refit(true)`，靠 apply() 里的守卫兜底；这里再加一层，
+       把「模型没挂好」的 resize 彻底挡在外面（观感事故：刷新后模型完全不出现）。 */
+    const ro=new ResizeObserver(()=>{
+      try{
+        if(typeof mdl==='undefined') return;
+        if(!mdl) return;
+        refit(true);
+      }catch(e){ /* mdl 仍在 TDZ ⇒ 等挂载后的首次 apply */ }
+    }); ro.observe(wrap);
     /* 部位命中：model3.json 的 HitAreas[].Name 就是动作组名（全库 768/768 精确匹配）。
        用「点击瞬间实时读取的部件包围盒」而不是加载时算好的三角面：框会随呼吸/物理位移动，缓存坐标会点空。
        判定形状 = 部件的**真实四边形**（两三角），不是它的轴对齐包围盒：
@@ -13857,9 +13937,49 @@ async function renderLive2D(s, sk){
           }
         }
       }
-      /* ⑤ 装扮 pin：最高优先，始终生效 */
+      /* ⑤ 装扮 pin：最高优先，始终生效
+         ═══ 🔴 2026-12-03 加固：只允许**真属装扮表**的参数以 P_COSTUME 写入 ═══
+         ## 事故（用户报「能拖但效果不对」）
+         `__costumePinsByModel['ougen_8']` 里被塞进了 `Param373: 9.615`，
+         它每帧以 P_COSTUME=40 写回，**压过 idle8 曲线的 9.42**
+         ⇒ 分屏线停在 9.615 对应的位置（画布外/偏右），且拖动后又被拉回。
+         ## 为什么 Param373 不该在 pin 表里
+         `Param373` 是「分屏占比」构图参数（COSTUME_FOLLOW/COSTUME_DEFAULT_ON
+         里都没有它，COSTUME 表也没有），它只能由**动作曲线**驱动。
+         把它当装扮 pin ⇒ 每帧重申 ⇒ 动作永远改不动它。
+         ## 修法
+         写入前校验：该参数必须在 COSTUME 表（本模型）里出现过，才允许 pin。
+         ⚠️ 用容错取值：COSTUME 可能尚未加载完（`COSTUME===null`）⇒ 此时放行，
+            等表到了再收窄（避免初始化阶段误杀真装扮参数）。 */
       const cs=(window.__costumePinsByModel||{})[sk.key];
-      if(cs) for(const k in cs) paramExec.put(k, cs[k], P_COSTUME);
+      if(cs){
+        /* 允许集：本模型 COSTUME 表里出现过的参数 id（小写，容错比对） */
+        let _allow=null;
+        try{
+          const _rows=(COSTUME&&COSTUME[sk.key])||null;
+          if(_rows&&_rows.length){
+            _allow=Object.create(null);
+            for(const _it of _rows){ if(_it&&_it.id) _allow[String(_it.id).toLowerCase()]=1; }
+            /* COSTUME_DEFAULT_ON 里的也允许（它是产品层默认档） */
+            const _d=COSTUME_DEFAULT_ON&&COSTUME_DEFAULT_ON[sk.key];
+            if(_d) for(const _k2 in _d) _allow[String(_k2).toLowerCase()]=1;
+          }
+          /* COSTUME_FOLLOW 的子参数同样允许 */
+          const _f=COSTUME_FOLLOW&&COSTUME_FOLLOW[sk.key];
+          if(_f&&_allow) for(const _k3 in _f) _allow[String(_k3).toLowerCase()]=1;
+        }catch(e){ _allow=null; }
+        let _dropped=0;
+        for(const k in cs){
+          if(_allow && !_allow[String(k).toLowerCase()]){
+            /* 不属于装扮表 ⇒ 拒绝 pin，并把残留条目删掉（否则每帧都来一遍） */
+            _dropped++;
+            try{ delete cs[k]; }catch(e){}
+            continue;
+          }
+          paramExec.put(k, cs[k], P_COSTUME);
+        }
+        try{ window.__l2CostumePinDropped=(window.__l2CostumePinDropped||0)+_dropped; }catch(e){}
+      }
       /* ★ 2026-11-05 新增 ⑤-b：**真源回弹通道**（`P_REVERT=25`）
          由 `onUp` 的 drag 收尾写入 `__l2RevertTween[pid] = {v}`（见该处长注释）。
          优先级刻意**低于** `P_STATE(30)` / `P_COSTUME(40)` ⇒

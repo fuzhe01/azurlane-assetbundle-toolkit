@@ -21842,3 +21842,53 @@ assert int(pg.ev('String(window.__T)')) > 60, '仪器不可用：rAF 被节流'
 ### 正确做法（已固化）
 用**外置带 CDP 的独立 Edge**（`open_siren_cdp.bat` / 直接命令行），
 脚本先做仪器断言，再跑验证。见 `docs/DIAG_split_final_20261203.md`。
+---
+
+## §623 刷新后分屏线「能拖但效果不对」：Param373 被误当装扮 pin 每帧重申（2026-12-03）
+
+### 用户现象
+刷新页面后两种情况交替出现：① 能拖但效果不对 ② 不能拖。
+
+### 根因（实测定位）
+```js
+window.__costumePinsByModel.ougen_8 = { Param373: 9.615267172160944 }
+```
+装扮 pin 表里被塞进了 `Param373`，而 **P_COSTUME=40 是最高优先级**
+（40 > P_REL 26 > P_BASE 10）⇒ 每帧把它写回 9.615，
+**压过 idle8 曲线的 9.42**。
+
+实证链：
+```
+ExecDump Param373 = { val: 8.194, prio: 40 }   ← prio 40 = P_COSTUME
+清掉 pin 后 → p373 = 9.42（正确，分屏线回到画面中央）
+等 2 秒 → pin 仍空、p373 仍 9.42（不是自动重生成，是残留）
+刷新页面 → pins = {}（不持久化，来自本次会话的某次操作）
+```
+
+### 为什么 Param373 不该被 pin
+- 它是「分屏占比」构图参数，只该由**动作曲线**驱动
+- `COSTUME` / `COSTUME_DEFAULT_ON` / `COSTUME_FOLLOW` 三张表里**都没有它**
+- 一旦被 pin，动作就永远改不动它 ⇒ 分屏线卡在错误位置且拖动无效
+
+### 修法
+L13940 装扮 pin 写入前校验：**参数必须在 COSTUME 表（本模型）里出现过**，
+否则拒绝 pin 并删除残留条目。容错：`COSTUME===null`（表未加载）时放行，
+避免初始化阶段误杀真装扮参数。
+
+### 判据（阴阳对照，均通过）
+```
+阳性（应拦）：注入 pins.Param373=15
+  → pins 被立即清空、__l2CostumePinDropped +1、p373 保持未被污染
+阴性（应放）：注入 pins.ShoseOff=1（真装扮参数）
+  → 保留 {ShoseOff:1}、dropped 不变、ShoseOff 实际值 = 1
+```
+
+### 附带交付：清存档按钮
+`l2bar` 新增「清存档」（对齐真源 ClearLive2dSave / SIREN `resetAll`）：
+删 `_dragSaveKey()` 存档键 + 清 `__l2DragTarget` + 参数复位到 moc 默认。
+实测 pill 输出：`已清存档 → localStorage:..._drag_state | dragTarget cleared | params reset:582`
+
+### ⚠️ 同期修的另一个真 bug
+`ResizeObserver` 首次回调早于模型挂载 ⇒ `apply()` 里 `mdl.scale.set()` 抛
+`TypeError: Cannot read properties of null (reading 'scale')` ⇒ 整条渲染链断掉、模型不出现。
+修法：`apply()` 入口 try 守卫 + ResizeObserver 回调前置判断（`mdl` 是 const，TDZ 阶段必须用 try 而非 `if(!mdl)`）。
