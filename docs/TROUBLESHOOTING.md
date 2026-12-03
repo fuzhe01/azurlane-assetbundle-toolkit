@@ -21778,3 +21778,67 @@ HUD 的「drag20 : MoveCamera」只是文字标签（hints/labels:104/235 显示
 ### 注意
 - HUD「调试信息」开关是 Vue ref（L2dStage.vue:32），不在 localStorage，必须点 Toolbar 按钮
 - 差分面板 = PlaybackGroup.vue:36 `GroupSection(title="差分", group-key="diff")`
+---
+
+## §622 🔴 仪器陷阱：窗口 hidden 导致 rAF 节流，把「功能正常」误判成「功能失效」（2026-12-03）
+
+### 现象（连续多轮误判）
+多次通过 CDP 驱动 SIREN / 画廊做交互验证，结论反复是：
+- "drag20 永远在画布外，物理不可达"
+- "drag20 命中数 = 0"
+- "MoveCamera 设 -1/0/1 顶点不动"
+- "paramExec 对 MoveCamera 无效"
+- "HUD 的 drag20:MoveCamera 只是文字标签"
+
+**以上全部错误。**
+
+### 真根因
+```js
+document.visibilityState === 'hidden'
+// 实测：1.5 秒内 requestAnimationFrame 只跑 1 次（正常 91~145 次）
+```
+浏览器对后台标签页节流 rAF 与 setInterval ⇒
+`paramExec.commit()` 不执行 ⇒ 拖动算出的 target 永远写不进 coreModel
+⇒ 一切"拖动无效"，且 `core.update()` 调用也是空转。
+
+### 修法
+```powershell
+# 1) Win32 把 Edge 窗口恢复并置前（Page.bringToFront 在窗口非前台时无效）
+Add-Type @"
+using System; using System.Runtime.InteropServices;
+public class WF {
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+}
+"@
+$ps = Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" | Where-Object { $_.CommandLine -match 'edge_cdp' }
+foreach ($pr in $ps) {
+  $p = Get-Process -Id $pr.ProcessId -ErrorAction SilentlyContinue
+  if ($p -and $p.MainWindowHandle -ne 0 -and $p.MainWindowTitle) {
+    [WF]::ShowWindow($p.MainWindowHandle, 9) | Out-Null
+    [WF]::SetForegroundWindow($p.MainWindowHandle) | Out-Null
+  }
+}
+```
+```js
+// 2) 再 Page.bringToFront，然后断言
+document.visibilityState === 'visible'
+```
+
+### 🔴 硬判据（任何 CDP 交互验证脚本开头必须写）
+```python
+ins = json.loads(pg.ev("JSON.stringify({v:document.visibilityState})"))
+assert ins['v'] == 'visible', '仪器不可用：窗口不可见，结果无效'
+pg.ev('window.__T=0;(function l(){window.__T++;requestAnimationFrame(l)})();1')
+time.sleep(1.5)
+assert int(pg.ev('String(window.__T)')) > 60, '仪器不可用：rAF 被节流'
+```
+
+### 同类陷阱（本会话共踩到 3 次）
+1. 无头 cdp_helper 起独立浏览器 → 用户操作在另一个实例，永远读不到
+2. DSH 侧边栏浏览器无对外 CDP；`computer_use` 拒绝操作 DSH 宿主窗口（HOST_INPUT_DENIED）
+3. **窗口 hidden → rAF 节流**（本条，最隐蔽，把"正常"读成"失效"）
+
+### 正确做法（已固化）
+用**外置带 CDP 的独立 Edge**（`open_siren_cdp.bat` / 直接命令行），
+脚本先做仪器断言，再跑验证。见 `docs/DIAG_split_final_20261203.md`。
