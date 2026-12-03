@@ -22040,3 +22040,39 @@ l2d_drag_<rowId>_<skin>_<ship>_target   ← ★ 每行单键，真正让分屏�
 
 ### 出口
 `window.__l2ResetInterLog` = 本次清理的明细数组（供探针读取，不读 pill 文本）。
+---
+
+## §627 清存档改名「重置」+ 回到初始待机（2026-12-03）
+
+### 用户要求
+1. 「清存档」改名「重置」
+2. 点击后还应回到**初始待机**
+
+### 实现（在原四项基础上加第 ⑤ 项）
+```
+① 清本皮肤全部 `l2d_drag_*` 键 + 聚合存档键
+② 清 `__l2DragTarget` + `__l2PendingTargets[sk]`
+③ 清 `__actionStatePinsByModel[sk]` + `__costumePinsByModel[sk]`
+④ 复位 core 参数到 moc 默认 + **同步 `_savedParameters`**
+⑤ 回到初始待机（本节新增）：
+   · 删 `l2d_<skin>_<ship>_idle_index` 存档（否则刷新又是上次那个待机）
+   · 清内存 `__l2IdleIdx`
+   · 真的播一次初始待机组 `idleGroup`（= ['idle','main','home'] 里第一个存在的）
+   · 同步下拉框与 `#l2Curr` 显示（否则 UI 还停在旧动作名）
+```
+
+### 判据（实测）
+```
+重置前: 当前组 = idle2（播过 touch_idle1 后漂移）
+点重置: "localStorage 删除 2 键 | 目标表已清 | pin 表清除 0 | 参数复位 582 | 回到待机 idle"
+重置后: 当前组 = idle、下拉框 = idle、Param373 = 0（分屏线回默认）
+```
+
+### 出口
+`window.__l2ResetInterLog` = 明细数组（`["localStorage 删除 2 键","目标表已清",
+"pin 表清除 0","参数复位 582","回到待机 idle"]`），供探针读，不读 pill 文本。
+
+### ⚠️ 一个测试操作陷阱
+用 `location.reload()` 时若当前 URL 恰好被截断成 `?ship`（缺 `=ougen_8`），
+页面会加载但 UI 不建（`#l2bar` 不存在、`__l2ShipParamOk` undefined）。
+**验证 UI 前先断言 `#l2bar` 存在 + `__l2ShipParamOk===true`**，否则会误判成"代码坏了"。

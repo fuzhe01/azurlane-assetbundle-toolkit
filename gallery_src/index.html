@@ -7234,7 +7234,7 @@ async function renderLive2D(s, sk){
       if(!OPT.eye){ try{ stepReactPos(performance.now()); }catch(e){} }
     }, null, (PIXI.UPDATE_PRIORITY && PIXI.UPDATE_PRIORITY.LOW) || -25);
     const bar=document.getElementById('l2bar');
-    bar.innerHTML=`<label>动作</label><select id="l2Motion"></select><button id="l2Replay">重播</button><button id="l2SeqAll" title="从当前组开始逐个播完全部动作，每组约 6 秒（305 组约半小时一轮）；再点一次或手动选动作即停">▶ 全部</button><button id="l2Fit">复位</button><button id="l2ResetInter" title="清空本皮肤的拖动存档（真源 ClearLive2dSave）：把所有 drag 行的目标值恢复到 start_value，分屏线/MoveCamera 等回到初始位置">清存档</button><button id="l2Full">全屏</button><button id="l2AreasBtn" class="tg">判定区</button><button id="l2PanelBtn" class="tg">参数·部件</button><span class="progwrap" title="动作播放进度：拖动可定位，⏸ 暂停/继续"><input type="range" id="l2Prog" min="0" max="1000" value="0"><button id="l2Pause" title="暂停 / 继续">⏸</button></span><span class="pill" id="l2Hit">点击角色部位可触发对应动作</span><span class="pill">${groups.length} 组动作</span><span class="pill" id="l2Voice">语音加载中…</span><span class="pill" id="l2Curr">—</span><span class="pill" id="l2Look" title="三层鼠标跟随的实时值：头/身/眼。鼠标在画布内移动时这三个数字会变；全为 0 表示未触发（鼠标不在画布内或开关关闭）">跟随 —</span><span class="hint">点头部/身体等部位=对应反应（同游戏） · 拖拽=拖动互动 · <b>Ctrl+拖拽</b>平移 · <b>Ctrl+滚轮</b>缩放 · 双击复位</span>`;
+    bar.innerHTML=`<label>动作</label><select id="l2Motion"></select><button id="l2Replay">重播</button><button id="l2SeqAll" title="从当前组开始逐个播完全部动作，每组约 6 秒（305 组约半小时一轮）；再点一次或手动选动作即停">▶ 全部</button><button id="l2Fit">复位</button><button id="l2ResetInter" title="重置本皮肤的全部交互状态（真源 ClearLive2dSave）：清拖动存档、复位被拖过的参数、清状态/装扮 pin，并回到初始待机">重置</button><button id="l2Full">全屏</button><button id="l2AreasBtn" class="tg">判定区</button><button id="l2PanelBtn" class="tg">参数·部件</button><span class="progwrap" title="动作播放进度：拖动可定位，⏸ 暂停/继续"><input type="range" id="l2Prog" min="0" max="1000" value="0"><button id="l2Pause" title="暂停 / 继续">⏸</button></span><span class="pill" id="l2Hit">点击角色部位可触发对应动作</span><span class="pill">${groups.length} 组动作</span><span class="pill" id="l2Voice">语音加载中…</span><span class="pill" id="l2Curr">—</span><span class="pill" id="l2Look" title="三层鼠标跟随的实时值：头/身/眼。鼠标在画布内移动时这三个数字会变；全为 0 表示未触发（鼠标不在画布内或开关关闭）">跟随 —</span><span class="hint">点头部/身体等部位=对应反应（同游戏） · 拖拽=拖动互动 · <b>Ctrl+拖拽</b>平移 · <b>Ctrl+滚轮</b>缩放 · 双击复位</span>`;
     const sel=document.getElementById('l2Motion');
     /* 进度条控件刚由上面 innerHTML 建出 ⇒ 此刻才能绑定（见 initProgressBar 的注释） */
     try{ initProgressBar(); }catch(e){}
@@ -7578,14 +7578,41 @@ async function renderLive2D(s, sk){
           }
           saved.push('参数复位 '+n);
         }catch(e){}
+        /* ⑤ 回到初始待机（用户要求：重置 = 一切回到刚进来的样子）
+           ## 真源对应
+           `ClearLive2dSave` 清完存档后机器回 startValue，待机由控制器按 `l2dIdleIndex`
+           重放；游戏里这就是「重置交互」的效果。
+           ## 三件事都要做，缺一都回不到初始
+           ① 清 `idle_index` 存档（否则刷新又是上次那个待机）
+           ② 清 `__l2IdleIdx`（内存里的待机号）
+           ③ 真的播一次**初始待机组**（`idleGroup` = ['idle','main','home'] 里第一个存在的） */
+        try{
+          const _shipId=String((s&&s.id)?s.id:((sk&&sk.key)||''));
+          try{ localStorage.removeItem('l2d_'+_sk+'_'+_shipId+'_idle_index'); }catch(e){}
+          try{ localStorage.removeItem('l2d_idle_'+_sk+'_'+_shipId+'_idle_index'); }catch(e){}
+          try{ window.__l2IdleIdx=null; }catch(e){}
+          const _ig=(typeof idleGroup!=='undefined' && idleGroup)? idleGroup : null;
+          if(_ig && typeof play==='function'){
+            try{ play(_ig,null); saved.push('回到待机 '+_ig); }catch(e){ saved.push('待机播放失败'); }
+          }else{
+            saved.push('无初始待机组');
+          }
+          /* 选中下拉框同步（否则 UI 还显示旧动作名） */
+          try{
+            const _sel2=document.getElementById('l2Motion');
+            if(_sel2 && _ig) _sel2.value=_ig;
+            const _pill2=document.getElementById('l2Curr');
+            if(_pill2 && _ig) _pill2.textContent=_ig;
+          }catch(e){}
+        }catch(e){}
         const pill=document.getElementById('l2Hit');
-        if(pill) pill.textContent='已清存档 → '+ (saved.join(' | ')||'（无）');
+        if(pill) pill.textContent='已重置 → '+ (saved.join(' | ')||'（无）');
         try{ window.__l2ResetInterN=(window.__l2ResetInterN||0)+1; }catch(e){}
         try{ window.__l2ResetInterLog=saved; }catch(e){}
         return saved;
       }catch(e){
         const pill=document.getElementById('l2Hit');
-        if(pill) pill.textContent='清存档失败: '+String(e).slice(0,60);
+        if(pill) pill.textContent='重置失败: '+String(e).slice(0,60);
         return null;
       }
     };
