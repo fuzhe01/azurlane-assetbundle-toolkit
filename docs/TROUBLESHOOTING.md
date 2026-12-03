@@ -22004,3 +22004,39 @@ if(_initOvHold.size){          // ← 只登记 mode===1 && start_value!==0 的�
 本轮多次出现 `ticks=undefined`，一开始误判为"代码没执行"，实际是
 `document.visibilityState==='hidden'` ⇒ rAF 被节流 ⇒ `afterMotionUpdate` 不触发。
 **凡是用"计数器不增长"当判据的地方，必须先断言窗口可见 + rAF 正常**（§622）。
+---
+
+## §626 修「清存档无效」：漏清每行单键存档（2026-12-03）
+
+### 用户现象
+点「清存档」后分屏线位置不变，刷新后依旧错位。
+
+### 真因（实测）
+真源有**两类**存档键，旧实现只清了第一类：
+```
+l2d_<skin>_<ship>_drag_state            ← 聚合存档（_dragSaveKey 返回的那个）
+l2d_drag_<rowId>_<skin>_<ship>_target   ← ★ 每行单键，真正让分屏线卡住的是它
+```
+实测：点按钮后 `l2d_drag_40303713_ougen_8_ougen_target` **仍在**
+⇒ 刷新时 `loadSaved` 又恢复它 ⇒ 看起来"没生效"。
+
+### 修法（四项，缺一都会看起来失败）
+```
+① 按前缀清扫本皮肤全部 `l2d_drag_*` + 聚合存档键
+   ⚠️ 不能无差别清所有 l2d_*：`l2d_<skin>_<ship>_idle_index` 是待机记忆，
+      与拖动无关，清掉会让用户每次都要重选待机
+② 清运行时目标表：`__l2DragTarget` + `__l2PendingTargets[sk]`
+③ 清 pin 表污染项：`__actionStatePinsByModel[sk]` + `__costumePinsByModel[sk]`
+④ 复位 core 参数到 moc 默认，**并且同步 `_savedParameters`**
+   （否则帧末 loadParameters 用旧快照复原，表现为"复位了又弹回"，§624 bug①）
+```
+
+### 判据（阴阳对照）
+```
+拖一下:  MC=0.518, localStorage=[l2d_drag_40303713_ougen_8_ougen_target]
+点按钮:  "localStorage 删除 2 键 | 目标表已清 | pin 表清除 0 | 参数复位 582"
+清后:    localStorage=[], MC=0, 分屏线回到默认位置
+```
+
+### 出口
+`window.__l2ResetInterLog` = 本次清理的明细数组（供探针读取，不读 pill 文本）。

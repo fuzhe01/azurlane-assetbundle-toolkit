@@ -7515,32 +7515,73 @@ async function renderLive2D(s, sk){
     const _resetInter=()=>{
       try{
         const saved=[];
-        // ① 清 localStorage 存档
+        /* ═══ 🔴 2026-12-03 修「清存档无效」══════════════════════════════
+           ## 用户现象
+           点「清存档」后分屏线位置不变，刷新后依旧错位。
+           ## 真因（实测）
+           真源有两类存档键，原来只清了第一类：
+           ```
+           l2d_<skin>_<ship>_drag_state          ← 聚合存档（_dragSaveKey）
+           l2d_drag_<rowId>_<skin>_<ship>_target ← ★ 每行单键，真正让分屏线卡住的是它
+           ```
+           实测点按钮后 `l2d_drag_40303713_ougen_8_ougen_target` **仍在**
+           ⇒ 刷新时 `loadSaved` 又把它恢复 ⇒ 看起来"没生效"。
+           ## 修法
+           按前缀清扫本皮肤的全部 `l2d_drag_*` 键 + 聚合存档键。
+           匹配规则：包含 sk.key 且以 `l2d_drag_` 开头 / 是 `_dragSaveKey()` 那一个。
+           ⚠️ 不能无差别清所有 `l2d_*`：`l2d_<skin>_<ship>_idle_index` 是待机记忆，
+              与拖动无关，清掉会让用户每次都要重新选待机。
+           ═══════════════════════════════════════════════════════════════ */
+        const _sk=String((sk&&sk.key)||'');
+        let _lsN=0;
         try{
-          if(typeof _dragSaveKey==='function'){
-            const k=_dragSaveKey();
-            if(k) localStorage.removeItem(k);
-            saved.push('localStorage:'+k);
+          const del=[];
+          for(let i=0;i<localStorage.length;i++){
+            const k=localStorage.key(i);
+            if(!k) continue;
+            const isDragKey=(k.indexOf('l2d_drag_')===0) && (_sk ? k.indexOf('_'+_sk+'_')>=0 : true);
+            const isAgg=(typeof _dragSaveKey==='function' && k===_dragSaveKey());
+            if(isDragKey || isAgg) del.push(k);
           }
-        }catch(e){}
-        // ② 清运行时目标表，并把参数拉回 start_value
+          for(const k of del){ try{ localStorage.removeItem(k); _lsN++; }catch(e){} }
+          saved.push('localStorage 删除 '+_lsN+' 键');
+        }catch(e){ saved.push('localStorage ERR'); }
+        // ② 清运行时目标表（拖动目标 + pending 目标）
         try{
           const dt=window.__l2DragTarget;
           if(dt){ for(const k in dt){ delete dt[k]; } }
-          saved.push('dragTarget cleared');
+          const pt=window.__l2PendingTargets&&window.__l2PendingTargets[_sk];
+          if(pt){ for(const k in pt){ delete pt[k]; } }
+          saved.push('目标表已清');
         }catch(e){}
-        // ③ 复位 core 参数到 moc 默认
+        // ③ 清动作状态 pin / 装扮 pin 里的污染项（§623/§624 同族）
+        try{
+          let _p=0;
+          const as=(window.__actionStatePinsByModel||{})[_sk];
+          if(as){ for(const k in as){ delete as[k]; _p++; } }
+          const cs=(window.__costumePinsByModel||{})[_sk];
+          if(cs){ for(const k in cs){ delete cs[k]; _p++; } }
+          saved.push('pin 表清除 '+_p);
+        }catch(e){}
+        /* ④ 复位 core 参数到 moc 默认
+           ⚠️ 必须**同时写 `_savedParameters`**（§624 bug①）：
+              否则帧末 loadParameters 用旧快照复原，看起来"复位了又弹回去"。 */
         try{
           const core2=mdl.internalModel.coreModel;
           const n=core2.getParameterCount();
+          const sp=core2._savedParameters;
           for(let i=0;i<n;i++){
-            try{ core2.setParameterValueByIndex(i, core2.getParameterDefaultValue(i)); }catch(e){}
+            let d=0;
+            try{ d=core2.getParameterDefaultValue(i); }catch(e){ d=0; }
+            try{ core2.setParameterValueByIndex(i, d); }catch(e){}
+            try{ if(sp && i<sp.length) sp[i]=d; }catch(e){}
           }
-          saved.push('params reset:'+n);
+          saved.push('参数复位 '+n);
         }catch(e){}
         const pill=document.getElementById('l2Hit');
         if(pill) pill.textContent='已清存档 → '+ (saved.join(' | ')||'（无）');
         try{ window.__l2ResetInterN=(window.__l2ResetInterN||0)+1; }catch(e){}
+        try{ window.__l2ResetInterLog=saved; }catch(e){}
         return saved;
       }catch(e){
         const pill=document.getElementById('l2Hit');
