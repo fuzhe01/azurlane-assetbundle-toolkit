@@ -21957,3 +21957,50 @@ P_SMOOTH  20
 P_BASE    10  动作曲线
 ```
 **凡是 > P_BASE 的通道，都能摁死动作曲线** ⇒ 每个通道都必须校验"该参数是否属于本通道"。
+---
+
+## §625 审计：高优先级写入通道的归属校验（2026-12-03）
+
+> 起因：用户问「还会有其它类似的问题吗」。按 §624 的教训逐通道审计。
+> 结论：**又找到 3 处，其中 1 处是结构性的（整段代码从不执行）**。
+
+### 发现 ③（最严重，结构性）：拖动目标遍历寄生在 `_initOvHold` 块内
+```js
+if(_initOvHold.size){          // ← 只登记 mode===1 && start_value!==0 的行
+   ...
+   /* 拖动目标单独遍历 */      // ← 写死在这里面
+   for(const _k3 in __l2DragTarget) paramExec.put(_k3, _v3, P_REL);
+}
+```
+- **后果**：本模型没有 `start_value≠0` 的行时，`_initOvHold.size===0`
+  ⇒ **整段从不执行** ⇒ `__l2DragTarget` 里的拖动值永远不被消费 ⇒ 「拖了没反应」。
+- **为什么长期没暴露**：多数模型恰好有 `start_value≠0` 的行（`touch_drag28` 是 -30），
+  块被执行，拖动"碰巧"有效。`ougen_8` 的 `TouchDrag20` **start_value=0**
+  ⇒ 正好命中这个空洞。
+- **判据**：`window.__l2DragTargetTicks` 本该每帧递增，实测恒 `undefined`。
+- **修法**：把该段**提到 `_initOvHold` 块外**（同级），无条件每帧执行。
+  修后 `__l2DragTargetTicks` = 369（2 秒内），正常。
+
+### 发现 ④：`__l2DragTarget` 遍历无参数存在性校验
+`__l2DragTarget` 是 window 级、跨模型共享。清理不当时上一模型的参数名会落到新模型，
+被 `P_REL(26)` 每帧写入。
+**修法**：`core.getParameterIndex(k) < 0` ⇒ 删除该条并计数 `__l2DragTargetDropped`。
+
+### 发现 ⑤：`__l2PendingTargets` 同样无校验（且优先级更高 P_STATE=30）
+**修法**：同上，`getParameterIndex<0` ⇒ 丢弃并计 `__l2PendingDropped`。
+
+### 审计结论表（全部高优先级通道）
+| 通道 | 优先级 | 归属校验 | 状态 |
+|---|---|---|---|
+| `__costumePinsByModel` | P_COSTUME 40 | COSTUME 表 | ✅ §623 |
+| `__actionStatePinsByModel` | P_STATE 30 | stateParams | ✅ §624（含消费端清扫）|
+| `__l2PendingTargets` | P_STATE 30 | 参数存在性 | ✅ 本节 ⑤ |
+| `__l2DragTarget` | P_REL 26 | 参数存在性 | ✅ 本节 ③④ |
+| `__l2RevertTween` | P_REVERT 25 | 由 onUp 写入，来源受控 | ✅ 无需 |
+| `_smSt`（平滑影子） | P_SMOOTH 20 | 由 paramExec 裁决值派生 | ✅ 无需 |
+| 动作曲线 | P_BASE 10 | —— | 基线层 |
+
+### ⚠️ 一个反复踩的坑：`window.__xxxTicks` 必须先确认窗口可见
+本轮多次出现 `ticks=undefined`，一开始误判为"代码没执行"，实际是
+`document.visibilityState==='hidden'` ⇒ rAF 被节流 ⇒ `afterMotionUpdate` 不触发。
+**凡是用"计数器不增长"当判据的地方，必须先断言窗口可见 + rAF 正常**（§622）。

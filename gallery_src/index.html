@@ -13532,31 +13532,36 @@ async function renderLive2D(s, sk){
             });
             try{ window.__l2InitOvHoldTicks=(window.__l2InitOvHoldTicks||0)+1; }catch(e){}
           }
-          /* ★★ 第七轮补（本轮修回归）：**拖动目标值要独立遍历，不能寄生在 `_initOvHold` 里**
-             ## 漏洞
-             `_initOvHold` 只登记 `mode===1 && start_value!==0` 的行。
-             `touch_drag2`（`ankeleiqi_2`）的 `start_value=0` ⇒ **不登记** ⇒ 没人消费它的拖动值
-             ⇒ `__l2DragTarget` 里明明有 7.239，core 却恒 0（实测）。
-             上一轮只验了 `touch_drag28`（`start_value=-30`，恰好被登记）⇒ **假绿灯**。
-             ## 修法
-             拖动目标值单独遍历：只要 `__l2DragTarget` 里有该参数，就以 `P_REL` 写它，
-             与 `_initOvHold` 是否登记无关。
-             ## 与真源的一致性
-             真源 `parameterTargetValue` 是**每个 Live2dDrag 对象各自的字段**，
-             本来就和「有没有非零 start_value」无关 —— 这样反而更贴近真源。 */
-          try{
-            const _dt3=window.__l2DragTarget;
-            if(_dt3){
-              for(const _k3 in _dt3){
-                const _v3=_dt3[_k3];
-                if(typeof _v3==='number' && isFinite(_v3)){
-                  paramExec.put(_k3, _v3, P_REL);
-                }
-              }
-              window.__l2DragTargetTicks=(window.__l2DragTargetTicks||0)+1;
-            }
-          }catch(e){ try{ window.__l2DragTargetErr=String(e).slice(0,120); }catch(e2){} }
         }
+        /* ═══ 🔴 2026-12-03 结构修正：拖动目标遍历**必须独立于 _initOvHold** ═══
+           ## 真缺陷（本轮踩到，`__l2DragTargetTicks` 恒 undefined 暴露）
+           上面那段「拖动目标单独遍历」原本写死在 `if(_initOvHold.size){...}` 里面。
+           `_initOvHold` 只登记 `mode===1 && start_value!==0` 的行 ⇒
+           本模型没有这类行时**整段不执行** ⇒ `__l2DragTarget` 里的拖动值
+           从来不被消费 ⇒ 表象就是「拖了没反应」。
+           ## 为什么之前"看起来能用"
+           部分模型恰好有 start_value≠0 的行，块被执行，拖动"碰巧"有效。
+           `ougen_8` 的 TouchDrag20 start_value=0 ⇒ 正好命中这个空洞。
+           ## 修法
+           把这段提到 `_initOvHold` 块**外面**（同级），无条件每帧执行。 */
+        try{
+          const _dt3=window.__l2DragTarget;
+          if(_dt3){
+            const _core4=(mdl&&mdl.internalModel&&mdl.internalModel.coreModel)||null;
+            let _dtBad=0;
+            for(const _k3 in _dt3){
+              const _v3=_dt3[_k3];
+              if(typeof _v3!=='number' || !isFinite(_v3)) continue;
+              if(_core4 && _core4.getParameterIndex
+                 && _core4.getParameterIndex(String(_k3))<0){
+                delete _dt3[_k3]; _dtBad++; continue;
+              }
+              paramExec.put(_k3, _v3, P_REL);
+            }
+            if(_dtBad) try{ window.__l2DragTargetDropped=(window.__l2DragTargetDropped||0)+_dtBad; }catch(e){}
+            window.__l2DragTargetTicks=(window.__l2DragTargetTicks||0)+1;
+          }
+        }catch(e){ try{ window.__l2DragTargetErr=String(e).slice(0,120); }catch(e2){} }
       }catch(e){ try{ window.__l2InitOverrideErr=String(e).slice(0,140); }catch(e2){} }
       const cg0=mm.state&&mm.state.currentGroup;
       const inAction=cg0&&isPlayingNonIdle(cg0);           /* 非待机 = 动作在播 */
@@ -13581,10 +13586,19 @@ async function renderLive2D(s, sk){
         const _pt=window.__l2PendingTargets&&window.__l2PendingTargets[sk.key];
         if(_pt){
           let _n=0;
+          /* ═══ 🔴 2026-12-03 加固：pending 目标也要校验参数存在于本模型 ═══
+             与 `__l2DragTarget` 同理（跨模型共享 + P_STATE=30 更高优先级，
+             污染后果更重）。`getParameterIndex<0` ⇒ 本模型没这个参数 ⇒ 丢弃。 */
+          const _core5=(mdl&&mdl.internalModel&&mdl.internalModel.coreModel)||null;
           for(const p in _pt){
             const v=_pt[p];
             delete _pt[p];
             if(!isFinite(v)) continue;
+            if(_core5 && _core5.getParameterIndex
+               && _core5.getParameterIndex(String(p))<0){
+              try{ window.__l2PendingDropped=(window.__l2PendingDropped||0)+1; }catch(e){}
+              continue;
+            }
             try{ paramExec.put(p, v, P_STATE); _n++; }catch(e){}
           }
           if(_n) try{ window.__l2PendingDone=(window.__l2PendingDone||0)+_n; }catch(e){}
