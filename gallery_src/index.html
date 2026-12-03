@@ -2564,25 +2564,30 @@ function initL2IconLayer(mdl, sk){
              （实测 feiteliekaer_4 挂 91 个只显示 3 个）。
              ⇒ 图标层代表「这里能交互」，应当以**有交互配置**为准，不以 vis 为准。 */
           if(!vp || !vp.length){ el.style.display = 'none'; continue; }
-          /* 顶点中心（模型局部坐标，量纲极小，如 4.68 / -1.29） */
-          let mx=0, my=0, vn=0;
-          for(let i=0;i<vp.length;i+=2){ mx+=vp[i]; my+=vp[i+1]; vn++; }
-          mx/=Math.max(1,vn); my/=Math.max(1,vn);
-          /* ═══ 🔴 2026-11-30（P0 定位修正，实测决定性）═══
-             ## 为什么不能用 mdl.toGlobal(顶点)
-             实测 TouchIdle1：顶点 (4.68,-1.29)，`mdl.toGlobal` 返回 (7,98) —— **几乎等于 mdl.pos(6,99)**，
-             等于把这些极小坐标当成像素直接平移了。原因：顶点是 **Cubism 模型局部坐标**，
-             必须先乘 `pixelsPerUnit`（实测 152.29）才是「模型内部像素」，再乘 PIXI 的 `mdl.scale`（0.187）
-             才落到 stage 像素。
-             ## 正确换算链
-             stage点 = mdl.worldTransform.apply( 顶点 × pixelsPerUnit )
-             这里 mdl 的 worldTransform 已含 mdl.x/y/scale，所以只需在应用前把顶点放大 ppu 倍。 */
+          /* ═══ 🔴 2026-12-03（修①）世界包围盒中心，替代顶点质心 ═══
+             ## 真源（view/ship/l2dboundsui.lua:96-104）
+             光球位置 = MeshRenderer.bounds 的**包围盒中心**，不是顶点质心：
+               slot15 = clamp(bounds.min, 屏幕左下); slot16 = clamp(bounds.max, 屏幕右上)
+               position = (slot15 + slot16) / 2;  sizeDelta = 包围盒尺寸×缩放 - 10
+             bounds 每帧从形变后顶点算 ⇒ **随呼吸/动作轻微移动**（用户实测正确）。
+             ## 等价算法
+             逐顶点投影到屏幕空间，取 min/max 中点（= 世界包围盒中心）；
+             凹形 mesh 的质心 ≠ 包围盒中心，这就是"位置不对"的根因。 */
           const ppu = (im && im.pixelsPerUnit) ? im.pixelsPerUnit : 1;
-          const wp = mdl.worldTransform.apply(new PIXI.Point(mx * ppu, my * ppu));
           const stageW = (mdl.parent && mdl.parent.width) || cr.width;
           const stageH = (mdl.parent && mdl.parent.height) || cr.height;
           const kx = stageW > 1 ? cr.width  / stageW : 1;
           const ky = stageH > 1 ? cr.height / stageH : 1;
+          let bx0=1e9,by0=1e9,bx1=-1e9,by1=-1e9;
+          for(let i=0;i<vp.length;i+=2){
+            const w=mdl.worldTransform.apply(new PIXI.Point(vp[i]*ppu,vp[i+1]*ppu));
+            const sx=w.x*kx, sy=w.y*ky;
+            if(sx<bx0)bx0=sx; if(sx>bx1)bx1=sx;
+            if(sy<by0)by0=sy; if(sy>by1)by1=sy;
+          }
+          const mx=(bx0+bx1)/2, my=(by0+by1)/2;   /* 包围盒中心 */
+          const bboxW=Math.max(0,bx1-bx0), bboxH=Math.max(0,by1-by0);
+          const wp={x:mx, y:my};
           /* ═══ 🔴 2026-12-03（B）应用 tips_offset / tips_scale ═══
        真源 `l2dboundsui.lua` 图标位置 = GetOffset(drawableName)、
        大小 = GetScale(drawableName)。数据早已提取（ship_l2d_tips.json）但从未应用。
@@ -2598,11 +2603,18 @@ function initL2IconLayer(mdl, sk){
             if(Array.isArray(_of)){ _ox=+_of[0]||0; _oy=+_of[1]||0; }
             if(Array.isArray(_sc)){ _sx=+_sc[0]||1; _sy=+_sc[1]||1; }
           }catch(e){}
-          const cx = wp.x * kx + dx + _ox*kx;
-          const cy = wp.y * ky + dy + _oy*ky;
-          if(_sx!==1 || _sy!==1){
-            el.style.transform='translate(-50%,-50%) scale('+_sx+','+_sy+')';
-          }
+          /* wp 已是屏幕空间包围盒中心（修①），不再乘 kx/ky */
+          const cx = wp.x + dx + _ox*kx;
+          const cy = wp.y + dy + _oy*ky;
+          /* ═══ 🔴 2026-12-03（修②）sizeDelta ≈ 包围盒尺寸×缩放 - 10 ═══
+             真源 `sizeDelta = Vector2(bboxW*scaleX - 10, bboxH*scaleY - 10)`。
+             光球应随 drawable 包围盒变化（呼吸形变、近大远小）。
+             我们的图标基准尺寸约 55px（l2dui prefab），用包围盒尺寸相对一个
+             参考尺度(64px)做比例，夹在 [0.4, 3]，避免包得过小时缩成一点。 */
+          const _bw=Math.max(6, bboxW*_sx-10), _bh=Math.max(6, bboxH*_sy-10);
+          const _kw=Math.min(3, Math.max(0.4, _bw/64));
+          const _kh=Math.min(3, Math.max(0.4, _bh/64));
+          el.style.transform='translate(-50%,-50%) scale('+_kw+','+_kh+')';
           /* ═══ 🔴 2026-11-30（P0-1/P0-2）**出屏区不画，绝不钳到边缘** ═══
              ## 原实现的错（本会话实测 + SIREN 源码对照）
              原来用 `Math.max(24, Math.min(hr.width-24, cx))` 把越界坐标钳到视口边缘
@@ -7264,7 +7276,7 @@ async function renderLive2D(s, sk){
       if(!OPT.eye){ try{ stepReactPos(performance.now()); }catch(e){} }
     }, null, (PIXI.UPDATE_PRIORITY && PIXI.UPDATE_PRIORITY.LOW) || -25);
     const bar=document.getElementById('l2bar');
-    bar.innerHTML=`<label>动作</label><select id="l2Motion"></select><button id="l2Replay">重播</button><button id="l2SeqAll" title="从当前组开始逐个播完全部动作，每组约 6 秒（305 组约半小时一轮）；再点一次或手动选动作即停">▶ 全部</button><button id="l2Fit">复位</button><button id="l2IconsBtn" title="显示/隐藏互动提示光球（游戏默认关闭）：光球只提示哪里能互动，不影响实际互动能力">提示光球</button><button id="l2ResetInter" title="重置本皮肤的全部交互状态（真源 ClearLive2dSave）：清拖动存档、复位被拖过的参数、清状态/装扮 pin，并回到初始待机">重置</button><button id="l2Full">全屏</button><button id="l2AreasBtn" class="tg">判定区</button><button id="l2PanelBtn" class="tg">参数·部件</button><span class="progwrap" title="动作播放进度：拖动可定位，⏸ 暂停/继续"><input type="range" id="l2Prog" min="0" max="1000" value="0"><button id="l2Pause" title="暂停 / 继续">⏸</button></span><span class="pill" id="l2Hit">点击角色部位可触发对应动作</span><span class="pill">${groups.length} 组动作</span><span class="pill" id="l2Voice">语音加载中…</span><span class="pill" id="l2Curr">—</span><span class="pill" id="l2Look" title="三层鼠标跟随的实时值：头/身/眼。鼠标在画布内移动时这三个数字会变；全为 0 表示未触发（鼠标不在画布内或开关关闭）">跟随 —</span><span class="hint">点头部/身体等部位=对应反应（同游戏） · 拖拽=拖动互动 · <b>Ctrl+拖拽</b>平移 · <b>Ctrl+滚轮</b>缩放 · 双击复位</span>`;
+    bar.innerHTML=`<label>动作</label><select id="l2Motion"></select><button id="l2Replay">重播</button><button id="l2SeqAll" title="从当前组开始逐个播完全部动作，每组约 6 秒（305 组约半小时一轮）；再点一次或手动选动作即停">▶ 全部</button><button id="l2Fit">复位</button><button id="l2IconsBtn" title="显示/隐藏互动提示光球（游戏默认关闭）：光球位置随呼吸变化，只提示哪里能互动，不影响实际互动能力">提示光球</button><button id="l2ResetInter" title="重置本皮肤的全部交互状态（真源 ClearLive2dSave）：清拖动存档、复位被拖过的参数、清状态/装扮 pin，并回到初始待机">重置</button><button id="l2Full">全屏</button><button id="l2AreasBtn" class="tg">判定区</button><button id="l2PanelBtn" class="tg">参数·部件</button><span class="progwrap" title="动作播放进度：拖动可定位，⏸ 暂停/继续"><input type="range" id="l2Prog" min="0" max="1000" value="0"><button id="l2Pause" title="暂停 / 继续">⏸</button></span><span class="pill" id="l2Hit">点击角色部位可触发对应动作</span><span class="pill">${groups.length} 组动作</span><span class="pill" id="l2Voice">语音加载中…</span><span class="pill" id="l2Curr">—</span><span class="pill" id="l2Look" title="三层鼠标跟随的实时值：头/身/眼。鼠标在画布内移动时这三个数字会变；全为 0 表示未触发（鼠标不在画布内或开关关闭）">跟随 —</span><span class="hint">点头部/身体等部位=对应反应（同游戏） · 拖拽=拖动互动 · <b>Ctrl+拖拽</b>平移 · <b>Ctrl+滚轮</b>缩放 · 双击复位</span>`;
     const sel=document.getElementById('l2Motion');
     /* 进度条控件刚由上面 innerHTML 建出 ⇒ 此刻才能绑定（见 initProgressBar 的注释） */
     try{ initProgressBar(); }catch(e){}
@@ -7649,15 +7661,29 @@ async function renderLive2D(s, sk){
     try{ window.__l2ResetInter=_resetInter; }catch(e){}
     const _riBtn=document.getElementById('l2ResetInter');
     if(_riBtn) _riBtn.onclick=_resetInter;
-    /* 「提示光球」开关：默认关（对齐真源 l2d_bound_open=false）*/
+    /* ═══ 提示光球开关（语义对齐真源 MainL2dBoundBtn 的 l2d_bound_open）═══
+       真源 mainl2dboundbtn.lua:30-37：
+       按钮仅当 pg.ship_l2d_tips[skinId] 存在时才显示；点击 toggle l2d_bound_open。
+       用户 2026-12-03 决定不用放大镜图标，保留「提示光球」文字按钮，
+       但保留"只对有 tips 的皮肤显示 + 默认关 + on/off 态"的真源语义。 */
     try{ window.__l2IconsOn=false; }catch(e){}
     const _ib=document.getElementById('l2IconsBtn');
-    if(_ib) _ib.onclick=()=>{
-      window.__l2IconsOn=!window.__l2IconsOn;
-      _ib.classList.toggle('on', window.__l2IconsOn);
-      const pill=document.getElementById('l2Hit');
-      if(pill) pill.textContent = window.__l2IconsOn ? '提示光球：开' : '提示光球：关';
-    };
+    if(_ib){
+      /* 只对配置了 tips 的皮肤显示（真源 FlushL2d 的显示条件） */
+      try{
+        const _hasTips=!!(L2TIPS.data && L2TIPS.data.by_model
+                          && L2TIPS.data.by_model[sk.key]
+                          && L2TIPS.data.by_model[sk.key].icon_of);
+        _ib.hidden=!_hasTips;
+      }catch(e){ _ib.hidden=true; }
+      _ib.onclick=()=>{
+        window.__l2IconsOn=!window.__l2IconsOn;
+        _ib.classList.toggle('on', window.__l2IconsOn);
+        const pill=document.getElementById('l2Hit');
+        if(pill) pill.textContent = window.__l2IconsOn
+          ? '提示光球：开（位置随呼吸变化）' : '提示光球：关';
+      };
+    }
     document.getElementById('l2Full').onclick=()=>{ if(document.fullscreenElement) document.exitFullscreen(); else viewEl.requestFullscreen().catch(()=>{}); };
     /* ═══ 🔴 2026-12-03：ResizeObserver 首次回调早于模型挂载 ⇒ refit 在 mdl 未就绪时被调用。
        之前直接 `()=>refit(true)`，靠 apply() 里的守卫兜底；这里再加一层，

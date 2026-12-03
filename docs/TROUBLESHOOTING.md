@@ -22184,3 +22184,54 @@ feiteliekaer_4: l2dui×86 / l2dui_2×4 / l2dui_6×1
 真源 `l2dboundsui.lua` 每个 drawable 一个带 EventTrigger 的可点击 UI 框，
 但那是**游戏主界面 UI 的实现方式**，不是互动能力本身。
 本画廊 hitAt 已具备互动能力；光球做成可点只是视觉层的重复实现。用户判定不需要。
+---
+
+## §630 提示光球位置算法对齐真源：包围盒中心 + 随呼吸移动 + sizeDelta（2026-12-03）
+
+> 用户观察：光球位置/图标不对，应该有一份映射表；游戏中光球位置随呼吸轻微移动；
+> 想过复刻放大镜 UI，最后决定保留「提示光球」文字按钮。
+
+### 真源位置算法（view/ship/l2dboundsui.lua:63-105，逐行取证）
+```lua
+slot1 = UICamera; slot2 = ScreenToWorldPoint(0,0); slot3 = ScreenToWorldPoint(W,H)
+for each bound (MeshRenderer):
+  slot12 = bound.bounds.min; slot13 = bound.bounds.max
+  -- 可见性: !visible / (isPlaying && !MatchPlayingList) / (!isPlaying && MatchIdleBlackList) / 屏幕外
+  slot15 = clamp(bounds.min, 屏幕左下); slot16 = clamp(bounds.max, 屏幕右上)
+  UI.position  = Vector3(slot15.x + (slot16.x-slot15.x)/2, slot15.y + (slot16.y-slot15.y)/2)
+  UI.sizeDelta = Vector2(bboxW*scaleX - 10, bboxH*scaleY - 10)
+```
+关键：**光球位置 = 世界包围盒中心**（不是顶点质心）；包围盒来自 `MeshRenderer.bounds`，
+每帧从形变后顶点算 ⇒ **随呼吸/动作轻微移动**（用户实测正确）。
+
+### 我们原实现为什么位置不对
+```
+原: mx = 顶点质心（凹形 mesh 的质心 ≠ 包围盒中心）
+新: 逐顶点投影到屏幕空间 → min/max → 中心 = (min+max)/2
+```
+顶点质心对呼吸形变不敏感，且不规则 mesh 偏差大 ⇒ 光球画在错误位置。
+
+### 三项修正（本轮实施）
+1. **修①位置**：顶点质心 → 屏幕空间包围盒中心
+2. **修②大小**：sizeDelta ≈ bbox尺寸×scale - 10（相对 64px 基准，夹 [0.4,3]）
+3. **修③呼吸**：修①每帧重算自动获得（包围盒随形变顶点变）
+
+### 实测（feiteliekaer_4，窗口 visible）
+```
+TouchDrag19: t0=(149.3,650.3) → t1=(140.4,646.7) → t2=(149.3,650.3)  ← 随呼吸移动 ✅
+TouchIdle43: t0=(211.0,561.9) → t1=(206.4,565.5) → t2=(211.0,561.9)  ← 随呼吸移动 ✅
+scale: (0.708,1.3x) → (0.697,1.3x) → (0.708,1.3x)                   ← 大小随包围盒 ✅
+```
+
+### 放大镜 UI：查证后按用户决定放弃复刻
+```
+真源 mainl2dboundbtn.lua: MainL2dBoundBtn，有 on/off 两子对象，
+按钮仅当 pg.ship_l2d_tips[skinId] 存在时显示（ougen_8 无 tips ⇒ 不显示按钮）。
+sprite 在 UI AssetBundle，本地未导出。
+用户决定：保留「提示光球」文字按钮（不改成放大镜图标）。
+保留真源语义：只对有 tips 的皮肤显示 + 默认关 + on/off 态；ougen_8 实测 button.hidden=true。
+```
+
+### ⚠️ 未做（需用户拍板）
+出屏区处理：真源 clamp 到屏幕边缘（l2dboundsui.lua:97-100），
+我们当前按 P0 结论隐藏（对齐 SIREN）。两者语义相反，本轮未改（避免推翻用户之前确认的 P0）。
