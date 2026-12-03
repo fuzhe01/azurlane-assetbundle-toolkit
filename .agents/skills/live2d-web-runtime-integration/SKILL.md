@@ -1,7 +1,7 @@
 ---
 name: live2d-web-runtime-integration
 description: 在网页里集成 Live2D Cubism Web 运行时做模型渲染与动作播放（pixi 6.5.2 + live2dcubismcore 5.1.0 + pixi-live2d-display 0.4.0 组合），覆盖 model3.json 加载、动作触发（startMotion 传参陷阱）、按部位点击触发（HitAreas 命中判定）、模型尺寸与 fit 基准、交互层反模式、内存销毁与无头 CDP 验证判据，**以及"点模型说话 + 台词字幕"层（§9：语音被下一条动作 dispose、首播竞态、按皮肤序号取词、正文与音频同源、字幕要在全屏目标内、开关验收要反向证据、"这一格没声"要先分清是没接上还是上游没下发）**，**以及逐帧探针的仪器体检前置（§25：十三条仪器 bug，含「手动 `im.update` 步进不能代替自然播放」与「冻结后首帧 extract 仍会推进一次，必须先丢弃一帧」、出帧源解耦、采样点挂 `coreModel.update` 入口、保活必须周期重发、坐标只许用页面出口、`stringify` 丢 undefined 键、pins 对比须先让渡）**，**以及「模型少了一个部件」的定性流程（§27：不透明度绑定反查必须带阳性对照、几何镜像配对区分「有件但关着」与「真的缺件」、真实播放态不冻结审计回答观感、像素差分不能当缺件证据、canvas rect 只许问页面、`getParameterId` 不存在、`getParameterIndex` 越界返回 count）**。当需要让 .moc3/.model3 模型在浏览器里"真的动起来"、或反馈"模型不动/乱抖/点不出动作/显示不全/少一只鞋少一条腿/某个部位消失"、或要在国内网络下载 Live2D 运行时库时使用。触发词：Live2D 网页播放、Cubism 运行时、pixi-live2d-display、Live2DModel 动作、模型点不动、idle 不播、HitAreas 点击、播完动作就卡死、判定区全丢、参数残留复位、模型画面是碎片堆、部件乱叠在一起、贴图错绑、Textures 顺序、加载成功但画面错乱、话没说完就被掐、一点声音都没有、台词字幕、点立绘出声、全屏没字幕、有声没字幕、audio 播放器看不见、逐帧探针、出帧源、1Hz 节流、fps 假绿、探针仪器坏了、部位消失、少一只鞋、少一条腿、部件是不是丢了、参数反查、不透明度绑定、镜像配对、参数效果测量、冻眨眼、相对阈值、整模重建。不适用于 Live2D 模型文件的 AssetBundle 逆向还原（那是 unity-assetbundle-painting-restore）与纯截图导出（headless-chrome-cdp-batch-export）。
-version: 1.10.100
+version: 1.10.101
 ---
 
 # Live2D 网页运行时集成
@@ -4892,3 +4892,77 @@ if(_forceFull || window.__l2Canvas16x9===0) return {w:cw,h:ch,ox:0,oy:0,cw,cw,ar
 ```
 
 ---
+
+## §30. CDP 交互验证的仪器体检：`visibilityState` 与 rAF 节流（2026-12-03，version 1.10.101）
+
+> 与 §28.24 的区别：§28.24 是「采样窗口太短」，本节是「**整个渲染循环被浏览器节流**」——
+> 后者更隐蔽，因为它让所有页面出口"看起来正常"，只是**全部空转**。
+
+### 现象：功能被判死，实际完全正常
+
+一轮内连续得出 5 个错误结论，全部指向"功能不存在"：
+```
+"drag20 永远在画布外，物理不可达"
+"drag20 命中数 = 0"
+"MoveCamera 设 -1/0/1 顶点不动"
+"paramExec 对 MoveCamera 无效"
+"HUD 的 drag20:MoveCamera 只是文字标签"
+```
+实际：功能完整可用，实测拖动后 `MoveCamera 0 → 0.804`、分屏线位移 187px。
+
+### 真根因
+```js
+document.visibilityState === 'hidden'
+// 1.5 秒内 requestAnimationFrame 只跑 1 次（正常 91~145 次）
+```
+后台标签页/被遮挡窗口 ⇒ 浏览器节流 rAF 与 setInterval ⇒
+`paramExec.commit()` 不执行 ⇒ 拖动算出的 target 永远写不进 coreModel ⇒
+`core.update()` 也是空转（改了参数立刻被帧末还原）。
+**关键误导点**：所有 page 出口照常返回数值，不报错、不抛异常。
+
+### 🔴 硬判据：任何 CDP 交互验证脚本开头必须写
+```python
+ins = json.loads(pg.ev("JSON.stringify({v:document.visibilityState,h:document.hidden})"))
+assert ins['v'] == 'visible', '仪器不可用：窗口不可见'
+pg.ev('window.__T=0;(function l(){window.__T++;requestAnimationFrame(l)})();1')
+time.sleep(1.5)
+assert int(pg.ev('String(window.__T)')) > 60, '仪器不可用：rAF 被节流'
+```
+
+### 修法：Win32 置前（`Page.bringToFront` 在窗口非前台时**无效**）
+```powershell
+Add-Type @"
+using System; using System.Runtime.InteropServices;
+public class WF {
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+}
+"@
+Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" |
+  Where-Object { $_.CommandLine -match 'edge_cdp' } | ForEach-Object {
+    $p = Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue
+    if ($p -and $p.MainWindowHandle -ne 0 -and $p.MainWindowTitle) {
+      [WF]::ShowWindow($p.MainWindowHandle, 9) | Out-Null
+      [WF]::SetForegroundWindow($p.MainWindowHandle) | Out-Null
+    }
+  }
+```
+
+### 三种"读不到用户操作"的通道（本项目全踩过）
+```
+① cdp_helper.open_page 起无头浏览器  → 用户操作在另一个实例，永远读不到
+② DSH 侧边栏浏览器                  → 无对外 CDP；computer_use 拒绝 DSH 宿主窗口
+                                      （HOST_INPUT_DENIED）
+③ 外置 CDP Edge 但窗口 hidden        → rAF 节流，出口正常返回但全部空转（本节）
+```
+**正解**：外置带 `--remote-debugging-port` 的独立 Edge + Win32 置前 + 仪器断言。
+
+### 涉及文件
+```
+scripts/diag/siren_cdp_ctl.py            CDP 控制外置 Edge
+scripts/diag/verify_split_draggable.py   端到端对照（含置前 + 断言）
+scripts/diag/compare_split_parity.py     两边机制并排对比
+open_siren_cdp.bat                       启动带 CDP 的独立 Edge
+docs/DIAG_split_final_20261203.md        定案文档
+docs/TROUBLESHOOTING.md §622             仪器陷阱硬判据
+```
