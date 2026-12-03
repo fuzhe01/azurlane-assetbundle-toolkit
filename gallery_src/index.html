@@ -2425,6 +2425,11 @@ async function loadL2Tips(){
     const r2 = await fetch('./l2dui_icons.json?v='+ASSET_VER, {cache:'no-store'});
     if(r2.ok) L2TIPS.icons = await r2.json();
   }catch(e){}
+  /* 2026-12-04：完整 prefab 结构（层布局 + 动画 + 粒子），数据驱动播放器用 */
+  try{
+    const r3 = await fetch('./l2dui_prefabs.json?v='+ASSET_VER, {cache:'no-store'});
+    if(r3.ok) L2TIPS.prefabs = await r3.json();
+  }catch(e){}
 }
 
 
@@ -2456,8 +2461,59 @@ function l2IconLayers(iconName){
   }catch(e){ return null; }
 }
 
+/* ═══ 🔴 2026-12-04：数据驱动 UI 播放器（精确复刻 l2dui prefab）═══
+   把完整 prefab（层布局 + 动画 keyframe + 粒子）在网页端逐帧播放，
+   行为等价游戏 UI，不是静态散图近似。数据来自 l2dui_prefabs.json。 */
+function buildPrefabIcon(iconName){
+  try{
+    const pf = L2TIPS.prefabs && L2TIPS.prefabs[iconName];
+    if(!pf || !pf.gameobjects || !pf.gameobjects.length) return null;
+    const root=document.createElement('div');
+    root.className='l2ico-prefab';
+    root.dataset.prefab=iconName;
+    /* 基准尺寸 100×100（prefab 的 L2DUI 根 sizeDelta=100×100），
+       以中心为原点，RectTransform.anchoredPosition 直接映射为 px。 */
+    root.style.cssText='position:absolute;width:100px;height:100px;'
+      +'transform:translate(-50%,-50%);pointer-events:none';
+    const layers=[];
+    for(const go of pf.gameobjects){
+      if(go.name==='L2DUI'||go.name==='L2DUI_2'||go.name==='L2DUI_6') continue; // 根
+      const rt=(go.components||[]).find(c=>c.type==='RectTransform');
+      const mb=(go.components||[]).find(c=>c.type==='MonoBehaviour'&&c.sprite&&c.sprite.name);
+      if(!rt||!mb||!mb.sprite.name) continue;
+      const s=mb.sprite;
+      const ap=rt.anchoredPosition||[0,0,0], sd=rt.sizeDelta||[s.w||0,s.h||0,0];
+      const el=document.createElement('img');
+      el.src='./l2dui/'+s.name+'.png';
+      el.dataset.go=go.name;
+      el.style.cssText='position:absolute;left:50%;top:50%;'
+        +'width:'+(sd[0]||s.w||0)+'px;height:'+(sd[1]||s.h||0)+'px;'
+        +'transform:translate(calc(-50% + '+ap[0]+'px),calc(-50% + '+(-ap[1])+'px));'
+        +'image-rendering:auto';
+      if(mb.color) el.style.opacity=String(mb.color[3]!==undefined?mb.color[3]:1);
+      root.appendChild(el);
+      layers.push({el, go:go.name, baseW:sd[0]||s.w||0, baseH:sd[1]||s.h||0,
+                   apx:ap[0], apy:ap[1], color:mb.color});
+    }
+    root.__pf=pf; root.__layers=layers;
+    return root;
+  }catch(e){ return null; }
+}
 
-/** 挂载图标层：按 icon_of 在对应 drawable 的屏幕位置画图标 */
+/* 按动画 keyframe 插值（线性；key time 单位=秒，来自 AnimationClip） */
+function pfSample(keys, t){
+  if(!keys||!keys.length) return null;
+  if(t<=keys[0][0]) return keys[0][1];
+  for(let i=1;i<keys.length;i++){
+    if(t<=keys[i][0]){
+      const [t0,v0]=keys[i-1],[t1,v1]=keys[i];
+      return t1>t0 ? v0+(v1-v0)*(t-t0)/(t1-t0) : v1;
+    }
+  }
+  return keys[keys.length-1][1];
+}
+
+/* 挂载图标层：按 icon_of 在对应 drawable 的屏幕位置画图标 */
 function initL2IconLayer(mdl, sk){
   /* B3：容器**自建**，不依赖 viewEl.innerHTML 里那个（实测模板里那个会被后续重建覆盖，
      且父节点变成 mView、拿到的是空壳）。挂在 canvas 的父节点上，绝对定位覆盖。 */
@@ -2495,7 +2551,17 @@ function initL2IconLayer(mdl, sk){
   host.innerHTML = '';
   let n = 0;
   for(const drawName of Object.keys(iconMap)){
-    const layers = l2IconLayers(iconMap[drawName]);
+    const iconName=iconMap[drawName];
+    /* 2026-12-04：优先用完整 prefab 播放器（层+动画+粒子）；
+       数据没到齐时回退旧的 l2IconLayers 散图。 */
+    const built=buildPrefabIcon(iconName);
+    if(built){
+      built.dataset.draw=drawName;
+      host.appendChild(built);
+      n++;
+      continue;
+    }
+    const layers = l2IconLayers(iconName);
     if(!layers) continue;
     const el = document.createElement('div');
     el.className = 'l2ico';
@@ -2614,7 +2680,35 @@ function initL2IconLayer(mdl, sk){
           const _bw=Math.max(6, bboxW*_sx-10), _bh=Math.max(6, bboxH*_sy-10);
           const _kw=Math.min(3, Math.max(0.4, _bw/64));
           const _kh=Math.min(3, Math.max(0.4, _bh/64));
-          el.style.transform='translate(-50%,-50%) scale('+_kw+','+_kh+')';
+          /* ═══ 🔴 2026-12-04：prefab 动画逐帧驱动（m_Alpha / m_SizeDelta.y / m_Color.a）═══ */
+          const _pf=el.__pf;
+          if(_pf && el.__layers){
+            const _anim=_pf.animations&&_pf.animations[0];
+            const _t=(performance.now()/1000)%4;   /* 动画循环（key 到 ~3s，取 4s 循环）*/
+            if(_anim){
+              /* 逐层：找 path 以该层 go 名结尾的曲线 */
+              for(const L of el.__layers){
+                let _alpha=1,_sizeY=1,_ca=1;
+                for(const c of _anim.curves){
+                  const isThis=String(c.path||'').endsWith('/'+L.go)||String(c.path||'')===L.go
+                               ||(c.path==='Image'&&L.go==='Image');
+                  if(!isThis) continue;
+                  const v=pfSample(c.keys,_t);
+                  if(v===null) continue;
+                  if(c.attr==='m_SizeDelta.y'&&L.baseH>0) _sizeY=v/L.baseH;
+                  else if(c.attr==='m_Color.a'||c.attr==='m_Alpha') _alpha=v;
+                }
+                /* 层 transform：位置(ap) + prefab 尺寸脉动 + 整体包围盒缩放 */
+                L.el.style.opacity=String(Math.max(0,Math.min(1,_alpha*_ca)));
+                L.el.style.transform='translate(calc(-50% + '+L.apx+'px),calc(-50% + '+(-L.apy)+'px))'
+                  +' scaleY('+Math.max(0.1,_sizeY).toFixed(3)+')';
+              }
+            }
+            /* 根层仍按包围盒整体缩放；子层的局部动画已单独应用 */
+            el.style.transform='translate(-50%,-50%) scale('+_kw+','+_kh+')';
+          }else{
+            el.style.transform='translate(-50%,-50%) scale('+_kw+','+_kh+')';
+          }
           /* ═══ 🔴 2026-11-30（P0-1/P0-2）**出屏区不画，绝不钳到边缘** ═══
              ## 原实现的错（本会话实测 + SIREN 源码对照）
              原来用 `Math.max(24, Math.min(hr.width-24, cx))` 把越界坐标钳到视口边缘

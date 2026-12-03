@@ -22235,3 +22235,54 @@ sprite 在 UI AssetBundle，本地未导出。
 ### ⚠️ 未做（需用户拍板）
 出屏区处理：真源 clamp 到屏幕边缘（l2dboundsui.lua:97-100），
 我们当前按 P0 结论隐藏（对齐 SIREN）。两者语义相反，本轮未改（避免推翻用户之前确认的 P0）。
+---
+
+## §631 提示光球：数据驱动 prefab 播放器（精确复刻，2026-12-04）
+
+### 背景
+用户质疑「既然解读出机制，为什么 CSS 只能近似」——正确。解出 ParticleSystem 全部参数后
+证明可精确复刻（见 DIAG_light_orb_exact_repro_20261204.md）。
+
+### 数据链（本轮产出）
+```
+scripts/diag/export_l2dui_prefabs.py → Output/gallery_v2/l2dui_prefabs.json (72KB)
+  每个 prefab 完整结构：
+  - 11/10/6/9 个 GameObject 的 RectTransform（anchor/position/size/pivot）
+  - Image.m_Sprite pathID → Sprite m_Name → atlas 贴图（A/D/C/H…）
+  - AnimationClip 全部曲线（path + attr + keyframe，如 Image/Image_3 m_SizeDelta.y）
+  - ParticleSystem 参数（duration/burstCount/sizeOverLifetime）
+  ⚠️ 关键坑：Image.m_Sprite 引用的是 **Sprite pathID**（atlas AB 里），
+     而 l2dui_icons.json 的 atlas 按 Texture2D pathID 索引 ⇒ 必须经
+     「Sprite pathID → Sprite m_Name → atlas 贴图名」两步映射，直接查 pathID 恒空。
+```
+
+### 网页端播放器（gallery_src/index.html）
+```
+loadL2Tips() 增加 fetch('./l2dui_prefabs.json') → L2TIPS.prefabs
+buildPrefabIcon(iconName):
+  - 按 RectTransform.anchoredPosition 摆 <img>（ap.y 取反：Unity y 上，屏幕 y 下）
+  - sizeDelta 决定层宽高
+  - sprite name → ./l2dui/<name>.png
+创建循环：优先 buildPrefabIcon，失败才回退旧 l2IconLayers 散图
+tick 动画：pfSample(keys,t) 线性插值
+  - m_Alpha / m_Color.a → opacity
+  - m_SizeDelta.y → scaleY（相对 baseH）
+  - t = (performance.now()/1000) % 4（动画循环）
+光球本体位置/大小仍用 §630 包围盒中心 + sizeDelta（随呼吸）
+```
+
+### 判据（实测）
+```
+91 个图标全部 prefab 化（prefab图标=91，旧散图=0）
+首个 l2dui: 8 层 A.png+C×+D.png（与导出结构一致）
+动画逐帧（三层取样）：
+  A.png(主图)  opacity 0.87→0.93→0.98       m_Color.a 淡入脉冲
+  C.png(装饰)  scaleY 0.52→0.97→0.45         m_SizeDelta.y 脉动
+  D.png(光晕)  opacity 0.05→0.21→0.12        glow 闪烁
+位置: A=0px, C=+39.6/-38.5px, D=-0.7px       RectTransform 精确映射
+bootErr=null, shipOk=true
+```
+
+### 未做（增量）
+ParticleSystem 的 DOM 粒子播放（burstCount + sizeOverLifetime），
+参数已解出但尚未接入 tick。核心形态（层+动画+位置）已完成。
