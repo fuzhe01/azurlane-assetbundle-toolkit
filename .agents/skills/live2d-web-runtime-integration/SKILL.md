@@ -1,7 +1,7 @@
 ---
 name: live2d-web-runtime-integration
 description: 在网页里集成 Live2D Cubism Web 运行时做模型渲染与动作播放（pixi 6.5.2 + live2dcubismcore 5.1.0 + pixi-live2d-display 0.4.0 组合），覆盖 model3.json 加载、动作触发（startMotion 传参陷阱）、按部位点击触发（HitAreas 命中判定）、模型尺寸与 fit 基准、交互层反模式、内存销毁与无头 CDP 验证判据，**以及"点模型说话 + 台词字幕"层（§9：语音被下一条动作 dispose、首播竞态、按皮肤序号取词、正文与音频同源、字幕要在全屏目标内、开关验收要反向证据、"这一格没声"要先分清是没接上还是上游没下发）**，**以及逐帧探针的仪器体检前置（§25：十三条仪器 bug，含「手动 `im.update` 步进不能代替自然播放」与「冻结后首帧 extract 仍会推进一次，必须先丢弃一帧」、出帧源解耦、采样点挂 `coreModel.update` 入口、保活必须周期重发、坐标只许用页面出口、`stringify` 丢 undefined 键、pins 对比须先让渡）**，**以及「模型少了一个部件」的定性流程（§27：不透明度绑定反查必须带阳性对照、几何镜像配对区分「有件但关着」与「真的缺件」、真实播放态不冻结审计回答观感、像素差分不能当缺件证据、canvas rect 只许问页面、`getParameterId` 不存在、`getParameterIndex` 越界返回 count）**。当需要让 .moc3/.model3 模型在浏览器里"真的动起来"、或反馈"模型不动/乱抖/点不出动作/显示不全/少一只鞋少一条腿/某个部位消失"、或要在国内网络下载 Live2D 运行时库时使用。触发词：Live2D 网页播放、Cubism 运行时、pixi-live2d-display、Live2DModel 动作、模型点不动、idle 不播、HitAreas 点击、播完动作就卡死、判定区全丢、参数残留复位、模型画面是碎片堆、部件乱叠在一起、贴图错绑、Textures 顺序、加载成功但画面错乱、话没说完就被掐、一点声音都没有、台词字幕、点立绘出声、全屏没字幕、有声没字幕、audio 播放器看不见、逐帧探针、出帧源、1Hz 节流、fps 假绿、探针仪器坏了、部位消失、少一只鞋、少一条腿、部件是不是丢了、参数反查、不透明度绑定、镜像配对、参数效果测量、冻眨眼、相对阈值、整模重建。不适用于 Live2D 模型文件的 AssetBundle 逆向还原（那是 unity-assetbundle-painting-restore）与纯截图导出（headless-chrome-cdp-batch-export）。
-version: 1.10.101
+version: 1.10.102
 ---
 
 # Live2D 网页运行时集成
@@ -4966,3 +4966,70 @@ open_siren_cdp.bat                       启动带 CDP 的独立 Edge
 docs/DIAG_split_final_20261203.md        定案文档
 docs/TROUBLESHOOTING.md §622             仪器陷阱硬判据
 ```
+## §31. 装扮 pin 必须校验归属表，否则会按最高优先级把动作参数摁死（2026-12-03，version 1.10.102）
+
+### 现象
+用户报「刷新后分屏线效果不对」，且两种情况交替：能拖但效果不对 / 不能拖。
+
+### 真因
+```js
+window.__costumePinsByModel.ougen_8 = { Param373: 9.615 }
+```
+`Param373` 是「分屏占比」构图参数，被误塞进**装扮 pin 表**。
+而装扮 pin 用 `P_COSTUME=40`（优先级最高：40 > P_REL 26 > P_BASE 10）
+⇒ 每帧把它写回 9.615 ⇒ **压过 idle8 曲线的 9.42** ⇒ 分屏线卡在画布外。
+
+### 定位手法（可复用）
+```js
+// ① 读优先级归属，一眼看出谁写的
+window.__l2ExecDump().Param373   // → { val: 8.194, prio: 40 }  ← 40 = P_COSTUME
+// ② 验证是否残留（清掉看是否自动重生成）
+delete window.__costumePinsByModel['<model>']['Param373'];
+// 清后 p373 立刻回 9.42；2 秒后仍 9.42 ⇒ 残留，不是自动生成
+// ③ 刷新后 pins={} ⇒ 不持久化，来自本次会话某次操作
+```
+
+### 修法：写入前校验归属
+```js
+// 只允许「本模型 COSTUME / COSTUME_DEFAULT_ON / COSTUME_FOLLOW」里出现过的参数被 pin
+let _allow=null;
+const _rows=(COSTUME&&COSTUME[sk.key])||null;
+if(_rows&&_rows.length){
+  _allow=Object.create(null);
+  for(const _it of _rows) if(_it&&_it.id) _allow[String(_it.id).toLowerCase()]=1;
+  const _d=COSTUME_DEFAULT_ON&&COSTUME_DEFAULT_ON[sk.key];
+  if(_d) for(const _k in _d) _allow[String(_k).toLowerCase()]=1;
+  const _f=COSTUME_FOLLOW&&COSTUME_FOLLOW[sk.key];
+  if(_f) for(const _k in _f) _allow[String(_k).toLowerCase()]=1;
+}
+for(const k in cs){
+  if(_allow && !_allow[String(k).toLowerCase()]){ delete cs[k]; continue; }  // 拒绝并清残留
+  paramExec.put(k, cs[k], P_COSTUME);
+}
+```
+⚠️ `COSTUME===null`（表未加载）时**放行**，否则会误杀初始化阶段的真装扮参数。
+
+### 判据（必须阴阳对照）
+```
+阳性（应拦）：塞 pins.Param373=15
+  ⇒ pins 被清空、__l2CostumePinDropped +1、参数值未被污染
+阴性（应放）：塞 pins.ShoseOff=1（真装扮参数）
+  ⇒ 保留、dropped 不变、参数实际值 = 1
+```
+
+### 同类风险点（任何高优先级写入通道都要问一句）
+```
+P_COSTUME 40  装扮 pin        ← 本节
+P_STATE   30  状态开关
+P_REL     26  拖动目标
+P_REVERT  25  回弹
+P_SMOOTH  20
+P_BASE    10  动作曲线
+```
+**优先级 > P_BASE 的通道都能摁死动作曲线** ⇒ 写入前必须校验「该参数是否属于本通道的合法集合」。
+
+### 顺带修的崩溃
+`ResizeObserver` 首次回调早于模型挂载 ⇒ `apply()` 里 `mdl.scale.set()` 抛
+`TypeError: Cannot read properties of null (reading 'scale')` ⇒ 渲染链断、模型不出现。
+⚠️ `mdl` 是 `const`（await 之后）⇒ 初始化前访问是 **TDZ ReferenceError 而非 null**，
+守卫必须用 `try{}catch{return}`，写成 `if(!mdl)` 自己在 TDZ 阶段就会抛。
