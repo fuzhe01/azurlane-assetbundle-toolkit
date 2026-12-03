@@ -22134,3 +22134,53 @@ ougen_8 不在名单 ⇒ SIREN 同样显示不出图标（它读同一份数据�
 可以。真源语义是「游戏里没有提示图标的皮肤，玩家也不会看到图标提示」，
 行为一致比"强行画点什么"更忠实。若要加，应作为**独立的增强特性**并带开关，
 不能冒充"修复"。
+---
+
+## §629 交互提示光球：补回默认开关（A）+ 应用 offset/scale（B）（2026-12-03）
+
+> 用户确认：光球只是「提示层」，**有没有光球该位置都能互动**（与判定区一致），
+> 光球的意义在于更直观显示互动方式（点击/长按/拖动，不同图标不同）。
+> 用户拍板：**A → B**；C（光球可点击）撤回——那是把游戏 UI 实现细节误当功能复刻。
+
+### 用户补发记录的核心认知（已实证核对）
+```
+图标语义（prefab 层展开实证，l2dui_icons.json）：
+  l2dui     = A1(圆环) + D(光斑)     → 基础点击
+  l2dui_2   = H×4 + A1 + D           → 四向箭头（拖拽/多方向）
+  l2dui_3/4 = A2(圆环) + D           → 另一类点击
+  l2dui_5/6 = H×2 + D                → 左右箭头（切换类）
+feiteliekaer_4: l2dui×86 / l2dui_2×4 / l2dui_6×1
+```
+⚠️ 更正一次误判：先前只看每个图标第一个 img 以为"全是 A1.png、分类丢失"，
+   实际 `l2IconLayers` 去重保序展开是**正确**的。
+
+### A：默认开关（真源 l2d_bound_open=false）
+```
+真源:  游戏里光球按需开启（玩家点放大镜），默认 false
+历史:  596f988 初版有 #l2TipsBtn 默认关；P0 重写时开关丢失
+修法:  window.__l2IconsOn 默认 false + 控制条「提示光球」按钮
+       tick 开头:if(!on){host.style.display='none'; return;}
+       ⚠️ 不影响交互能力：命中走 hitAt，光球纯视觉提示
+```
+
+### B：应用 tips_offset / tips_scale
+真源 `l2dboundsui.lua` 图标位置=GetOffset(drawable)、大小=GetScale(drawable)。
+数据早已提取（`ship_l2d_tips.json`）但从未应用。
+```
+修法: 定位时  cx += offset[0]*kx, cy += offset[1]*ky
+       el.style.transform = scale(sx,sy)
+```
+**实证**：全库 offset/scale **全是默认值**（offset=[0,0]、scale=[1,1,1]），
+⇒ B 逻辑正确但当前无可见差异；属于"为未来数据预留的正确性修复"。
+
+### 判据（实测）
+```
+默认: __l2IconsOn=false、host.display='none'、挂载数 91（DOM 还在，只是不显示）
+点开: __l2IconsOn=true、host.display=''、按钮 on 态、可见光球 4
+再关: host.display='none'
+```
+
+### 撤回 C（光球可点击）
+真源 `l2dboundsui.lua` 每个 drawable 一个带 EventTrigger 的可点击 UI 框，
+但那是**游戏主界面 UI 的实现方式**，不是互动能力本身。
+本画廊 hitAt 已具备互动能力；光球做成可点只是视觉层的重复实现。用户判定不需要。
