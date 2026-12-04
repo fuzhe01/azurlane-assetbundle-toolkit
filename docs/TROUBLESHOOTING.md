@@ -22650,3 +22650,90 @@ carry          272     272    100%
   实现时必须用独立的 `stateOnlyParams`，**不能复用 stateParams ∪ carryParams**。
 - 全库 264 个模型的 `clip_state_carry` 尚未生成（当前只有 feiteliekaer_4）。
 
+---
+
+## §637 参数前置门控（gatedPids）：照搬 SIREN 会锁死所有待机动作
+
+**日期**：2026-12-04  **接**：§636（跨动作 state/carry）
+
+### 一、机制
+
+SIREN `runtime.js:306-322 canPlay`：动作的 `state` 表里**起播值 = 1** 的参数表示
+"我需要这个图层/道具已经摊开"。播放前若该参数当前值 ≠ 1，点击**不响应**。
+
+与"节点值"比对而非实时值（SIREN 注释：「实时值受逐帧曲线与眨眼/呼吸扰动」）。
+我们的对应物是 `actionStatePinsByModel[sk.key]`（离开动作时钉末帧值）。
+
+### 二、gatedPids 推导（`compute_gated`，三步）
+
+```
+① 存在 clip: state[pid] = [start, end] 且 end === 1 且 start !== 1  ⇒ 候选
+② moc 默认值 === 1 的 statePids 也加入
+③ 统一剔除 moc 默认值 !== 1 的
+```
+
+第 ③ 步理由（SIREN 原文）：「默认值给不出的"=1 起播"是动作曲线自己驱动的姿态值
+而非前置 —— 曲线起播即把它带到位，循环 idle 的回收段再把结束值吸收回去；
+按前置处理会让该分支永远不可达。」
+
+### 三、🔴 致命坑：SIREN 的判据不排除每帧动画参数
+
+**照搬后果（实测）**：
+```
+feiteliekaer_4 gatedPids = 6 个
+  Param65 / ParamAngleY3 / ParamEyeLOpen / ParamEyeLSmile / ParamEyeROpen / ParamEyeRSmile
+且 idle / idle1 / idle10 / ... 共 **109 个 clip 全部带门控前置**
+```
+
+`ParamEyeLOpen` / `ParamEyeROpen` 是**眼睛开合**，moc 默认 = 1（睁眼）。
+`eyeBlink` 每帧把它们拉到 0 ⇒ **用户眨一下眼，所有待机动作立刻全被拦 ⇒ 角色彻底点不动**。
+
+**SIREN 为什么中招**：判据只看「moc 默认 == 1 且 某 clip 里 end==1 && start!=1」，
+**不排除每帧姿态参数**。眼睛/口型/头部角度这类恰好满足：默认 1、某些 clip 里从 0 收到 1。
+
+**正确做法**：复用项目 `scripts/infer_state_params.py` 早有的 NEVER 表（判据④
+「不在 NEVER 表里（眨眼/眼动/口型/头部角度/呼吸）」）。前置开关是"图层/道具状态"，
+不是每帧姿态量。已在 `build_clip_state_carry.py` 的 `GATE_EXCLUDE` 落表，
+并在前端 `_GATE_NEVER` 加第二道保险（数据侧漏了也不拦）。
+
+**修正后**：feiteliekaer_4 gatedPids 6 → **2**（`Param65` / `ParamAngleY3`）。
+全库门控参数 2468 → **1942**（剔除 526 个每帧参数），**0 个模型含误收**。
+
+### 四、修正后的诚实结论
+
+`Param65` 与 `ParamAngleY3` 在 feiteliekaer_4 的**全部 109 个 clip 里都是常量 `[1.0, 1.0]`**
+⇒ 前置恒定满足 ⇒ **该模型的门控实际不起作用**。
+
+这不是 bug，是数据事实：该模型没有"道具未摊开时应拦住"的分支。
+门控在 `kelifulan_3`（61 个）、`kewei_4`（52 个）、`ankeleiqi_3`（45 个）
+这类有大量图层开关的模型上才有实际作用。
+
+### 五、验证（区分力必须双向证明）
+
+| 对照 | 结果 |
+|---|---|
+| **阴性** pins 为空 | `blocked_count: 0`（全放行）✅ |
+| **阳性** pins 里 Param65=0 / ParamAngleY3=0 | `blocked_count: 203`（正确拦截）✅ |
+
+页面出口（只读，供探针）：`window.__l2GateInfo()` → `{gated, carry, state, clips}`；
+`window.__l2ChainModel()` → 本模型 chain 数据快照（`chainModel` 是闭包局部变量，
+不暴露探针拿不到）。关闭开关：`?paramgate=0` 或 `window.__l2ParamGateOff=1`。
+
+### 六、副作用：motion_chain.json 体积
+
+```
+5 MB → 65.7 MB（全库 264 个模型的 clip_state_carry + gated_params）
+```
+
+首次加载会多解析约 60 MB JSON。若实测首屏变慢，可选优化：按模型拆成
+`clip_state/<model>.json` 懒加载，或只保留 statePids/carryPids 的**并集**
+（每模型两组字符串，约 1/50 体积）—— 但逐 clip 明细是门控判据
+（`clip_state_carry[clip].state`）的唯一来源，删了门控就做不了。
+
+### 七、涉及文件
+
+- `scripts/build_clip_state_carry.py` — `compute_gated()` + `GATE_EXCLUDE`
+- `gallery_src/index.html` — fireTrigger 内门控 + `_GATE_NEVER` 第二道保险 + 两个只读出口
+- `Output/gallery_v2/motion_chain.json` — 新增 `gated_params`（264 模型，218 个非空）
+- `Output/gallery_v2/moc3_param_ranges.json` — 全库 264 模型量程（4.4 MB）
+

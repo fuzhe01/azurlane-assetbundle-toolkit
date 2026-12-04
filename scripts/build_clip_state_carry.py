@@ -47,6 +47,32 @@ TOL = 0.02          # 贴 0/±1 的容差（SIREN 同值）
 EPS = 1e-4          # carry 的"非零"阈值（SIREN 同值）
 SPAN_MAX = 1.25     # boundarySwitchLike 的量程宽上限
 
+# ═══ 门控排除表（2026-12-04 实测踩坑后新增，SIREN 没有这个）═══
+# ## 症状
+# 照搬 SIREN 的 gatedPids 后，feiteliekaer_4 的 `idle` / `idle1` / `idle10` 等
+# **109 个 clip 全部带门控前置**，且前置是 `ParamEyeLOpen` / `ParamEyeROpen`
+# （眼睛开合，moc 默认 = 1）。
+# ⇒ 用户眨一下眼（运行时 eyeBlink 把 ParamEyeLOpen 拉到 0），
+#   所有待机动作都会被拦 ⇒ **角色彻底点不动**。
+# ## 为什么 SIREN 会中这个坑
+# 它的 gatedPids 判据只看「moc 默认 == 1 且 某 clip 里 end==1 && start!=1」，
+# **不排除每帧动画参数**。眼睛/口型/头部角度这类参数：
+#   · moc 默认恰好是 1（睁眼）
+#   · 某些 clip 里从 0 收到 1（闭→睁）
+#   ⇒ 被误判成"前置开关"。
+# ## 正确做法
+# 项目 `scripts/infer_state_params.py` 早有一张 NEVER 表专门排这类参数
+# （判据④「不在 NEVER 表里（眨眼/眼动/口型/头部角度/呼吸）」）。
+# 门控推导必须复用同一张表 —— 前置开关是「图层/道具状态」，不是每帧姿态量。
+GATE_EXCLUDE = {
+    'ParamEyeLOpen', 'ParamEyeROpen', 'ParamEyeBallX', 'ParamEyeBallY',
+    'ParamAngleX', 'ParamAngleY', 'ParamAngleZ', 'ParamMouthOpenY',
+    'ParamMouthForm', 'ParamBreath', 'ParamBodyAngleX', 'ParamBodyAngleY',
+    'ParamBodyAngleZ', 'ParamHairFront', 'ParamHairBack', 'ParamHairSide',
+    # 眼笑（同样每帧驱动、默认可能为 1）
+    'ParamEyeLSmile', 'ParamEyeRSmile',
+}
+
 
 def switch_like(v):
     """值是否贴着 0 / +1 / -1（容差 TOL）"""
@@ -194,6 +220,63 @@ def build_model(model):
     return clips
 
 
+def compute_gated(clips, ranges):
+    """推导 gatedPids —— 参数前置门控集（SIREN runtime.js:54-65 逐字复现）。
+
+    ## 判据（三步，顺序不能变）
+    ```js
+    // ① 起播值 !== 1 且 结束值 === 1 的参数 ⇒ 候选
+    gated = { pid | 存在 clip: state[pid] = [start, end], end === 1 && start !== 1 }
+    // ② moc 默认值 === 1 的 statePids 也加入（默认即满足，构成真前置）
+    for (pid of statePids) if (paramDefault(pid) === 1) gated.add(pid)
+    // ③ 最后**统一剔除** moc 默认 !== 1 的（默认给不出的"=1 起播"是动作自己驱动的姿态，不是前置）
+    for (pid of gated) if (paramDefault(pid) !== 1) gated.delete(pid)
+    ```
+
+    ## 为什么第 ③ 步要统一剔除
+    SIREN 注释原文：「前置还必须从 moc 默认即满足：游戏干净态的白名单为空、命中反应全放行，
+    默认值给不出的"=1 起播"是动作曲线自己驱动的姿态值而非前置 —— 曲线起播即把它带到位，
+    循环 idle 的回收段再把结束值吸收回去；按前置处理会让该分支永远不可达。」
+
+    ## 为什么第 ① 步要排除 start === 1
+    「排除自要求自供给的死锁：若一个分支以自身才是唯一 end=1 产出者的参数起播，
+      算可产出会让该分支从 t0 起永久不可达。」
+
+    ## 返回值
+    { pid: default } —— 只含最终通过的，default 恒为 1（供前端断言）
+    """
+    # ① end===1 且 start!==1
+    gated = set()
+    for c in clips.values():
+        for pid, v in (c.get('state') or {}).items():
+            if not (isinstance(v, list) and len(v) >= 2):
+                continue
+            start, end = v[0], v[1]
+            if end == 1 and start != 1:
+                gated.add(pid)
+    # statePids（起播 != 0）
+    state_pids = set()
+    for c in clips.values():
+        for pid, v in (c.get('state') or {}).items():
+            if isinstance(v, list) and v and v[0] != 0:
+                state_pids.add(pid)
+    # ② 默认值 == 1 的 statePids 也加入
+    for pid in state_pids:
+        r = ranges.get(pid)
+        if r and r.get('default') == 1:
+            gated.add(pid)
+    # ③ 统一剔除默认值 != 1
+    # ④ 剔除每帧动画参数（GATE_EXCLUDE）—— 关键，否则眨一次眼就锁死所有待机
+    out = {}
+    for pid in gated:
+        if pid in GATE_EXCLUDE:
+            continue
+        r = ranges.get(pid)
+        if r and r.get('default') == 1:
+            out[pid] = 1
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--name', help='单模型')
@@ -249,13 +332,19 @@ def main():
         d = json.load(io.open(mcp, encoding='utf-8'))
         models_d = d.setdefault('models', {})
         n = 0
+        n_gated = 0
         for m, clips in result.items():
             e = models_d.setdefault(m, {})
             e['clip_state_carry'] = clips
+            # gatedPids 一并预计算（前端只读，不重复推导）
+            g = compute_gated(clips, load_ranges(m))
+            e['gated_params'] = g
+            n_gated += len(g)
             n += 1
         io.open(mcp, 'w', encoding='utf-8', newline='\n').write(
             json.dumps(d, ensure_ascii=False, separators=(',', ':')))
-        print('\n已写回 %d 个模型的 clip_state_carry → %s' % (n, mcp))
+        print('\n已写回 %d 个模型的 clip_state_carry + gated_params（门控参数合计 %d 个）→ %s'
+              % (n, n_gated, mcp))
 
 
 if __name__ == '__main__':

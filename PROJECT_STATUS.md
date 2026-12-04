@@ -272,7 +272,10 @@
 > 新脚本 scripts/build_clip_state_carry.py + scripts/build_moc3_param_ranges.py，
 > 产物写 motion_chain.json 的 clip_state_carry（**state_params 未动**），
 > 前端已把 carry 并入复位豁免（实测 carryParams.size=272）。
-> 详 **§636**。⏳ **待办**：① 参数前置门控（gatedPids）未实现；② 其余 263 个模型的 clip_state_carry 未生成。
+> 详 **§636 / §637**。
+> ✅ **2026-12-04 全库已完成**：clip_state_carry 264/264、gated_params 218/264（合计 1942 个）、moc3_param_ranges.json 264 模型。参数前置门控已实现并双向验证（阴性 pins 空 ⇒ 放行 0；阳性 Param65=0 ⇒ 拦 203）。
+> ⚠️ 门控判据**必须排除每帧动画参数**（GATE_EXCLUDE / _GATE_NEVER）—— 照搬 SIREN 会把 ParamEyeLOpen 当前置，眨一次眼就锁死所有待机动作（详见 §637 三）。
+> ⚠️ 副作用：motion_chain.json 5 MB → **65.7 MB**（逐 clip 明细）。若首屏变慢，可改按模型懒加载或只留 statePids/carryPids 并集（但后者会让门控失效）。
 
 ### 2.6 Spine 动态立绘 ✅（v2 提取 + 全屏 CG 导出 + viewer 修复，2026-09-19）
 > ✅ **2026-09-29 分层改认权威清单**：每个 `Output/Spine_v2/<目录>/parts.json` 由 prefab 的

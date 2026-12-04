@@ -3393,6 +3393,17 @@ try{
 }catch(e){ try{ window.__l2CarryErr=String(e).slice(0,120); }catch(e2){} }
 for(const _p of carryParams) stateParams.add(_p);
 try{ window.__l2CarryN=carryParams.size; window.__l2StateN=stateParams.size; }catch(e){}
+/* 验收出口（只读）：暴露本模型的 chain 数据快照，供探针核对
+   （`chainModel` 是闭包局部变量，没有它探针拿不到 gated_params / clip_state_carry） */
+try{
+  window.__l2ChainModel=()=>chainModel;
+  window.__l2GateInfo=()=>({
+    gated:Object.keys((chainModel&&chainModel.gated_params)||{}).length,
+    carry:carryParams.size,
+    state:stateParams.size,
+    clips:Object.keys((chainModel&&chainModel.clip_state_carry)||{}).length
+  });
+}catch(e){}
     const stateSetByGroup=(chainModel&&chainModel.state_set_by_group)||Object.create(null);
     const actionStateByModel=(window.__actionStatePinsByModel=
       window.__actionStatePinsByModel||Object.create(null));
@@ -10720,6 +10731,80 @@ try{ window.__l2CarryN=carryParams.size; window.__l2StateN=stateParams.size; }ca
           if(picked){ am.action=picked; }
         }
       }catch(e){}
+      /* ═══ 🔴 2026-12-04：参数前置门控（gatedPids，SIREN runtime.js:306-322 canPlay）═══
+## 语义
+一个动作若要播放，它依赖的「图层/道具已展开」这类前置开关必须已经满足。
+真源是游戏 C# 的 `checkClickAction`：动作的 `state` 表里**起播值 = 1** 的参数，
+表示"我需要这个道具已经摊开"。播放前若该参数当前值 ≠ 1，这一下点击**不响应**。
+
+## 为什么按「节点值」判而不是实时参数值
+SIREN 注释原文：「与跟踪节点比对而非实时参数（实时值受逐帧曲线与眨眼/呼吸扰动）」。
+我们的对应物是 `actionStatePinsByModel[sk.key]` —— 它在离开动作那一刻钉的是
+**末帧值**（见 L3368 那段注释），不是中间态，正好是"协议态"。
+
+## gatedPids 的推导（build_clip_state_carry.py compute_gated，与 SIREN 逐字一致）
+```
+① 存在 clip: state[pid] = [start, end] 且 end === 1 且 start !== 1  ⇒ 候选
+② moc 默认值 === 1 的 statePids 也加入
+③ 统一剔除 moc 默认值 !== 1 的
+```
+第 ③ 步是关键：「默认值给不出的 '=1 起播' 是动作自己驱动的姿态而非前置 ——
+曲线起播即把它带到位，循环 idle 的回收段再把结束值吸收回去；按前置处理会让该分支永远不可达」。
+feiteliekaer_4 实测 gatedPids = 6 个（Param65 / ParamAngleY3 / ParamEyeL-Smile 等），与 SIREN 100% 一致。
+
+## 只对 state 生效，不用 carry
+carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关语义。
+
+## 判据与出口
+· 命中门控 ⇒ return false（这一下不播），并记 `__l2GatedDbg`
+· 阴性（gated_params 缺失 / 参数未钉住）⇒ 放行，行为与改前完全一致
+· 关闭开关：`?paramgate=0` 或 `window.__l2ParamGateOff=1` */
+      if(!(window.__l2ParamGateOff===1 || /[?&]paramgate=0/.test(location.search))){
+        try{
+          /* 🔴 2026-12-04 第二道保险：每帧动画参数**永不**参与门控。
+             数据侧（build_clip_state_carry.py GATE_EXCLUDE）已剔除，这里再挡一次 ——
+             因为这些参数被运行时每帧改写（eyeBlink / lipSync / breath / physics），
+             把它们当前置会让"眨一次眼就锁死所有待机动作"。
+             与 scripts/infer_state_params.py 的 NEVER 表同源。 */
+          const _GATE_NEVER={
+            ParamEyeLOpen:1, ParamEyeROpen:1, ParamEyeBallX:1, ParamEyeBallY:1,
+            ParamAngleX:1, ParamAngleY:1, ParamAngleZ:1, ParamMouthOpenY:1,
+            ParamMouthForm:1, ParamBreath:1, ParamBodyAngleX:1, ParamBodyAngleY:1,
+            ParamBodyAngleZ:1, ParamHairFront:1, ParamHairBack:1, ParamHairSide:1,
+            ParamEyeLSmile:1, ParamEyeRSmile:1
+          };
+          const _gp=(chainModel&&chainModel.gated_params)||null;
+          if(_gp && typeof _gp==='object'){
+            const _cell=(am&&am.action)? String(am.action) : String(name||'');
+            const _clipSt=((chainModel.clip_state_carry||{})[_cell]||{}).state||null;
+            const _pins=(window.__actionStatePinsByModel||{})[sk.key]||null;
+            const _EPS=0.05;
+            if(_clipSt && _pins){
+              for(const _pid in _clipSt){
+                if(!Object.prototype.hasOwnProperty.call(_gp,_pid)) continue;
+                if(_GATE_NEVER[_pid]===1) continue;            /* ← 第二道保险 */
+                const _v=_clipSt[_pid];
+                if(!Array.isArray(_v)||_v.length<2) continue;
+                if(_v[0]!==1) continue;                    /* 起播值=1 才是前置 */
+                const _have=_pins[_pid];
+                if(_have===undefined||_have===null) continue;  /* 未钉住 ⇒ 放行（阴性） */
+                if(Math.abs(Number(_have)-1)>_EPS){
+                  try{ window.__l2GatedDbg={clip:_cell, pid:_pid, want:1, got:_have}; }catch(e){};
+                  /* ⚠️ 不能用 `say(...)` —— 它在下面 L10723 才用 const 定义，
+                     此处引用会踩 TDZ（ReferenceError，被 catch 静默吞掉 ⇒ 看起来"门控没生效"）。
+                     直接写 pill 文本，与 say 等价。 */
+                  try{
+                    const _pill=document.getElementById('l2Hit');
+                    if(_pill) _pill.textContent=(name?('部位 '+name+' → '):'')
+                      +'前置未满足（'+_pid+'='+Number(_have).toFixed(2)+'）';
+                  }catch(e){}
+                  return false;
+                }
+              }
+            }
+          }
+        }catch(e){ try{ window.__l2GatedErr=String(e).slice(0,140); }catch(e2){} }
+      }
       const say=(txt)=>{ const pill=document.getElementById('l2Hit');
         if(pill) pill.textContent=(name?('部位 '+name+' → '):'')+txt; };
       /* ═══ 2026-11-05 全局修：应用 `type=2`（ON_ACTION_DRAG_CLICK）的区域状态 ═══
