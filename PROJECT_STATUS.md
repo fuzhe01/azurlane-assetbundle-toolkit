@@ -1,6 +1,28 @@
 # 碧蓝航线 AssetBundles 解包项目 — 进度总结
 
-**生成时间**: 2026-12-02（**过期产物与文档数字治理**：`Output/` 实测 7.80 GB（旧记 48.5 GB），全仓 ~36 GB（旧记 70 GB）；`Paintings_v2`/`Spine_v2`/`CG_v2`/`Raw`/`asset_manifest.json`/`dependency_manifest.json` 已不在盘上，§1/§2.1/§2.3/§2.4/§2.6/§3/§5/§6.5 及 README 已按实测更新并标注可重建方式。本行之前的状态见下方历史段）
+**生成时间**: 2026-12-04（**全库冗余清理**：`.diag` 17.63 GB → **7.70 GB**（释放 9.93 GB）；A 级删 3 份重复 Unity 安装包 9.88 GB；`.diag` 顶层散落代码归零；`scripts/diag` 622 个严格零引用脚本已归档 zip + `git rm`（978 剩余）。详见 §2.14。此前数字治理见下方历史段）
+
+> **🆕 2026-12-04 全库冗余清理（§2.14）**
+> - **A 级（零风险，9.88 GB）**：`.diag/cubism_unity/` 下 3 份 `UnitySetup64-2022.3.39f1*.exe`
+>   抽样哈希**完全相同**（头/中/尾各 16 MB，`95588C23|1A04BF1E|C9A5EA99`），Unity 已装好在
+>   `D:\Unity 2022.3.39f1`（`Unity.exe -version` → `2022.3.39f1`，许可证在
+>   `%LOCALAPPDATA%\Unity\licenses\UnityEntitlementLicense.xml`）⇒ 安装包无保留价值。
+>   另删 `.tmp` 续传残渣 48 MB、UnityHub 安装包 184 MB、`CubismUnityComponents-5-r.4.zip` 14 MB。
+> - **297 个 Unity batchmode 编译日志**（55.3 MB）→ 打包 `unity_compile_logs_20261204.zip`
+>   （3.6 MB，297/297 条目回读校验）后删除；文档/脚本引用数 **0/297**。
+> - **`.diag` 顶层散落代码**：`check_diag_hygiene.py --archive` → `orphans_20261204_5.zip`，复查 `[PASS]`。
+> - **`scripts/diag` 零引用脚本**：⚠️ **判据复核推翻首轮结论**——初版索引（按 basename 全库子串）
+>   报 753 个零引用，复核发现有 131 个是**假阴性**（`wf16_regression.py` 等编排器用字符串列表
+>   引用脚本名，不是 import）。修正后**严格零引用 622 个 / 1600**，已打包
+>   `.diag/cleanup/diag_zero_ref_scripts_20261204.zip`（622/622 md5+长度回读校验）后 `git rm`。
+> - **`check_paths` 基线本就是红的**：`git stash` 对照实测，清理前 **985** 个违规 → 清理后 **418** 个
+>   （删除让违规数**减少 567**）。⚠️ 该闸门当前状态为 FAIL 属**既有基线漂移**，不是本轮引入。
+>   `check_doc_numbering`（exit=2）同样在基线态复现。
+>
+> **未处理，等裁定**：`chrome_*/edge_cdp` profile 3.97 GB（14 个，含 168 MB/个的重复 `.ort`）、
+> `Output/gv_HEAD`+`gv_c47cf59` 269 MB（实测 24/25 逐字节相同、前端引用 0）、
+> `.diag/ref_siren/siren_main.zip` 404 MB（与已解压目录重复）、`docs/` 9 篇 `DIAG_ougen8_*`
+> + 6 篇 `DIAG_split_*`（全部 0 引用）、`story_review.md` 29.8 KB（根目录散落，0 引用）。
 
 > **🆕 2026-11-30 晚 A1~C 阶段（§594）**
 > - **A1 电视「只能点一次」根因定案**：无 action 的区**不广播 listener**
@@ -338,6 +360,87 @@ quick **61/61 全绿**；full 模式含 L1 全量约 50 分钟 |
 **2026-11-18 下午（用户纠正后重做）**：`ougen_8` 分屏线 = **已恢复并验证能拖**（5/5 判据全过，含阴性/横向对照）。错因三条：把"配置被注释"当"做不到"、拿遮罩源 633 当定位基准、在 `idle`（线在画布外）下测。详 `DIAG_ougen_8_split_20261118.md` §七。
 · `feiteliekaer_4` 灰块 = 机制已查清、根因待游戏对照。载体 `856`/`857`（同一网格正反两面，`constFlags=4`=`csmIsDoubleSided`），驱动 `Param68`(0..30)→`opacity=Param68/30`，父部件 `Part41`。`Param68=0` 时该区露出清晰角色特写 ⇒ 856/857 是覆盖其上的**半透明雾层**，`idle16` 把浓度推到 20~30。已排除：贴图顺序(264/264)、双面重复(±2%)、绘制顺序、**motion Segments 格式(全库 0 条不合法)**。待验证：游戏里同一待机有没有这层雾。详 `DIAG_feiteliekaer_4_ghost_20261118.md` §七/§九。
 · **措辞更正**：「游戏源表笔误」不成立。只能确认源表写 `Paran`、moc3 是 `Param`，原因未知，拿不到游戏侧证据前不改数据。
+
+---
+
+## 2.14 全库冗余清理（2026-12-04）✅
+
+| 指标 | 清理前 | 清理后 | 释放 |
+|---|---|---|---|
+| `.diag` 总体积 | 17.63 GB / 57,291 文件 | **7.70 GB / 57,002 文件** | **9.93 GB** |
+| `.diag/cubism_unity` | 10.03 GB | 0.004 GB（13 文件） | 9.99 GB |
+| `scripts/diag` 脚本数 | 1,600 | **978** | -622 |
+| `.diag` 顶层散落代码 | 1（`skill_add.py`） | **0** | — |
+
+### A 级：确定可删（9.88 GB，零风险）
+
+| 项 | 大小 | 判据 |
+|---|---|---|
+| `UnitySetup64-2022.3.39f1-CORRUPT.exe` | 3.29 GB | 三份**抽样哈希完全相同**（头/中/尾各 16 MB：`95588C23…\|1A04BF1E…\|C9A5EA99…`），仅文件名不同 |
+| `UnitySetup64-2022.3.39f1-fresh.exe` | 3.29 GB | 同上 |
+| `UnitySetup64-2022.3.39f1.exe` | 3.29 GB | 同上 |
+| `…-fresh.exe.tmp` | 48 MB | 断点续传残渣 |
+| `UnityHubSetup-x64.exe` + `UnityHubSetup.exe` | 184 MB | Hub 已装 |
+| `CubismUnityComponents-5-r.4.zip` | 14 MB | 已解压到 `.diag/unity_l2d/Library/PackageCache` |
+| `*.log` ×297 | 55.3 MB | batchmode 编译日志，文档/脚本引用 **0/297** |
+
+**删除前置验证（必须留档）**：`D:\Unity 2022.3.39f1\Editor\Unity.exe -version` → `2022.3.39f1`（0.4 s）；
+许可证 `%LOCALAPPDATA%\Unity\licenses\UnityEntitlementLicense.xml`（5.7 KB, 2026-11-20）。
+**297 个 log 未直接删**：先打包 `unity_compile_logs_20261204.zip`（3.6 MB），
+`ZipFile.OpenRead` 回读条目数 **297/297** 后才删。
+
+### B 级：`scripts/diag` 零引用脚本归档（622 个 / 2.91 MB）
+
+⚠️ **判据复核推翻首轮结论 —— 这是本轮最重要的教训**：
+
+| 口径 | 零引用数 | 问题 |
+|---|---|---|
+| 初版索引（读入 2317 文本 / 50.2 MB，按 basename 全库子串计数，自身算 1 次） | 753 | **假阴性 131 个** |
+| 修正后（全库 2207 个源文本，排除自身后精确计数） | **622** | 采用此值 |
+
+**假阴性来源**：`wf16_regression.py` 等编排器用**字符串列表**引用被测脚本
+（`('20 type=1 按住累积 time', ['verify_type1_hold_time.py'], False)`），
+不是 `import` ⇒ 「零 import」不等于「零调用」。抽样 3 个被抓回：
+`verify_type1_hold_time` / `verify_reset_index_action` / `verify_type3_no_batch_play`。
+
+**处置链（每一步都有回读判据）**：
+1. 索引存 `.diag/diag_ref_strict.json`
+2. 打包 `.diag/cleanup/diag_zero_ref_scripts_20261204.zip` + `.manifest.json`
+3. **回读校验 622/622 md5 + 长度全部一致**（不复核就删是禁区）
+4. `git rm` 分批 100 个执行 → 622/622 成功，磁盘剩余 0
+5. 校验脚本自身不删：剩余 978 个含全部闸门与核心工具（`chrome_tree` 1283 refs、`probe_guard` 1123、`cdp_helper` 562）
+
+### C 级：闸门基线漂移（**本轮未引入，但必须记录**）
+
+用 `git stash` 做**基线对照**，证明三道闸门的红不是清理造成的：
+
+| 闸门 | 基线态 | 清理后 | 结论 |
+|---|---|---|---|
+| `check_paths` | **FAIL 985 个**违规 | **FAIL 418 个** | 清理让违规**减少 567**；红是既有漂移 |
+| `check_doc_numbering` | FAIL exit=2（§6 扫不到条目） | FAIL exit=2 | 同一原因，与本轮无关 |
+| `check_merge_numbering` | — | FAIL（不在合并态，需显式 `--theirs`） | **用法问题**，非缺陷 |
+| `check_lint_baseline` | PASS | **PASS** | ✅ |
+| `check_diag_hygiene` | FAIL（1 个散落） | **PASS** | ✅ 本轮修好 |
+
+### 已排除的假设
+
+- 「`check_paths` 的 418 个报错是本轮删脚本引起」→ **否**。stash 对照实测基线 985 个，
+  且报错文件 `verify_write_census`/`verify_xiaqi`/`who_writes` 均**不在** 622 删除名单内、均在 HEAD 中。
+- 「753 个零引用」→ **否**，见上表，实际 622。
+
+### 未处理（需用户裁定，合计约 4.7 GB）
+
+| 项 | 体积 | 障碍 |
+|---|---|---|
+| 14 个 `chrome_*/edge_cdp` profile | 3.97 GB | 每个含 168 MB 重复 `vti-b-p32-visual.quant.ort` + 155 MB crx 缓存，纯冗余；但 `edge_cdp` 当前被占用 |
+| `Output/gv_HEAD` + `gv_c47cf59` | 269 MB | 实测 24/25 逐字节相同、仅 `index.html` 不同、**前端引用 0** |
+| `.diag/ref_siren/siren_main.zip` | 404 MB | 与已解压 `SIREN-main/` 重复 |
+| `docs/` 9 篇 `DIAG_ougen8_*` + 6 篇 `DIAG_split_*` | ~110 KB | 全部 0 引用，同题多篇，需合并 |
+| `story_review.md` | 29.8 KB | 根目录散落，0 引用。是 158 条剧情角色人工复核清单（含未勾选项），**有业务价值** |
+| `gallery_src/__pycache__/` | 14.7 KB | `.gitignore` **未忽略 `__pycache__`**（应补规则） |
+
+**涉及文件**：`.diag/cleanup/{orphans_20261204_5.zip, diag_zero_ref_scripts_20261204.zip(+manifest)}`、
+`.diag/cubism_unity/unity_compile_logs_20261204.zip`、`.diag/diag_ref_strict.json`、`PROJECT_STATUS.md`。
 
 ---
 
