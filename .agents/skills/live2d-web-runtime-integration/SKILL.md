@@ -1,7 +1,7 @@
 ---
 name: live2d-web-runtime-integration
 description: 在网页里集成 Live2D Cubism Web 运行时做模型渲染与动作播放（pixi 6.5.2 + live2dcubismcore 5.1.0 + pixi-live2d-display 0.4.0 组合），覆盖 model3.json 加载、动作触发（startMotion 传参陷阱）、按部位点击触发（HitAreas 命中判定）、模型尺寸与 fit 基准、交互层反模式、内存销毁与无头 CDP 验证判据，**以及"点模型说话 + 台词字幕"层（§9：语音被下一条动作 dispose、首播竞态、按皮肤序号取词、正文与音频同源、字幕要在全屏目标内、开关验收要反向证据、"这一格没声"要先分清是没接上还是上游没下发）**，**以及逐帧探针的仪器体检前置（§25：十三条仪器 bug，含「手动 `im.update` 步进不能代替自然播放」与「冻结后首帧 extract 仍会推进一次，必须先丢弃一帧」、出帧源解耦、采样点挂 `coreModel.update` 入口、保活必须周期重发、坐标只许用页面出口、`stringify` 丢 undefined 键、pins 对比须先让渡）**，**以及「模型少了一个部件」的定性流程（§27：不透明度绑定反查必须带阳性对照、几何镜像配对区分「有件但关着」与「真的缺件」、真实播放态不冻结审计回答观感、像素差分不能当缺件证据、canvas rect 只许问页面、`getParameterId` 不存在、`getParameterIndex` 越界返回 count）**。当需要让 .moc3/.model3 模型在浏览器里"真的动起来"、或反馈"模型不动/乱抖/点不出动作/显示不全/少一只鞋少一条腿/某个部位消失"、或要在国内网络下载 Live2D 运行时库时使用。触发词：Live2D 网页播放、Cubism 运行时、pixi-live2d-display、Live2DModel 动作、模型点不动、idle 不播、HitAreas 点击、播完动作就卡死、判定区全丢、参数残留复位、模型画面是碎片堆、部件乱叠在一起、贴图错绑、Textures 顺序、加载成功但画面错乱、话没说完就被掐、一点声音都没有、台词字幕、点立绘出声、全屏没字幕、有声没字幕、audio 播放器看不见、逐帧探针、出帧源、1Hz 节流、fps 假绿、探针仪器坏了、部位消失、少一只鞋、少一条腿、部件是不是丢了、参数反查、不透明度绑定、镜像配对、参数效果测量、冻眨眼、相对阈值、整模重建。不适用于 Live2D 模型文件的 AssetBundle 逆向还原（那是 unity-assetbundle-painting-restore）与纯截图导出（headless-chrome-cdp-batch-export）。
-version: 1.10.105
+version: 1.10.106
 ---
 
 # Live2D 网页运行时集成
@@ -5219,3 +5219,18 @@ over lifetime 曲线 ⇒ 属于"给定输入可逐帧重算"型，网页端能�
 导出产物在 Output/（gitignore，可再生）；**导出脚本必须入库**，
 否则换机器后无重建路径（回退成静态散图）。加载处加 fetch 失败回退，
 但要有出口能读出"prefab 数据是否到齐"。
+### §34 补充：粒子接入（2026-12-04）
+```
+粒子贴图来源链：ParticleSystemRenderer.m_Materials[0] → Material →
+  m_SavedProperties.m_TexEnvs 是 [(key, UnityTexEnv)] 元组（不是 dict！）
+  key='_MainTex' 的 m_Texture.m_PathID → atlas 贴图（本例 A1.png）
+发射器位置：ParticleSystem.m_GameObject → GameObject → RectTransform.anchoredPosition
+导出时必须把粒子和它的 GameObject/位置关联，否则网页端不知道往哪发射。
+
+DOM 粒子播放（无物理系统时的确定性做法）：
+- 每组一个 slot，按 emitterPos 摆位（y 取反）
+- burstCount 个 <img>，Circle 发射器按角度均分
+- 逐帧按 alphaKeys / sizeOverLifetime 线性插值 opacity/size
+- loop 组按 duration 取模重新爆发，非 loop 播完清空
+判据：连续两次取样粒子的 opacity/size/位置必须不同（读 DOM style，不读标签）。
+```
