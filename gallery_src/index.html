@@ -4695,8 +4695,47 @@ async function renderLive2D(s, sk){
     /* 循环接管：idle 组按 Meta.Loop 循环。
        （原 forcedLoop 用于「Ctrl 拖拽按住期间强制 loop」，该功能已于 2026-10-23 按用户要求移除） */
     const curveId=(c)=>{ const i=c&&c.Id; return typeof i==='string'? i : (i&&i.string)||null; };
+    /* ═══ 🔴 2026-12-04（SIREN 对照缺口 P0-1）：曲线按 Target 分组排序 ═══
+       ## SIREN patches.js:13-40 原文
+       「内核求值循环按曲线类型顺序遍历（Model→Parameter→PartOpacity 三段各一个循环，
+         遇类型切换即停），曲线数组里目标混排时其后所有同型曲线整体失去求值
+         （官方 motion3 约定按目标分组排序，extract.js 已保证）」
+       ## 我们的实测缺口（全库审计）
+       8270 个 motion3 里 **1808 个（21.9%）未按 Target 排序**，涉及 167 个模型。
+       最严重：gaoxiong_7 88 个、gezi_2 57 个、kebensi_2 49 个。
+       Target 组合分布：Model+Parameter 705 / Model+Parameter+PartOpacity 1037 / Parameter+PartOpacity 66
+       ⇒ 这些文件里"类型切换之后"的同型曲线**从未生效**：
+         动作看起来在播，但部分部件不动（尤其 PartOpacity/换装类）。
+       ## 修法
+       在交给 vendor 解析**之前**就地排序（稳定排序，同目标内相对次序不变）。
+       只在 createMotion 里做一次，不在每帧路径，零性能影响。
+       ⚠️ Meta.Curves 是同一数组的镜像，必须同步替换，否则文件内两份表不一致。 */
+    const TARGET_ORDER={Model:0,Parameter:1,PartOpacity:2};
+    const normalizeCurveTargetOrder=(data)=>{
+      try{
+        const curves=data&&data.Curves;
+        if(!curves||!curves.length) return data;
+        let lastRank=-1, needSort=false;
+        for(const curve of curves){
+          const rank=TARGET_ORDER[curve.Target]!==undefined?TARGET_ORDER[curve.Target]:TARGET_ORDER.Parameter;
+          if(rank<lastRank){ needSort=true; break; }
+          lastRank=rank;
+        }
+        if(!needSort) return data;                      /* 已分组 ⇒ 原样返回，不动数据 */
+        const sorted=[...curves].sort((a,b)=>{
+          const ra=TARGET_ORDER[a.Target]!==undefined?TARGET_ORDER[a.Target]:TARGET_ORDER.Parameter;
+          const rb=TARGET_ORDER[b.Target]!==undefined?TARGET_ORDER[b.Target]:TARGET_ORDER.Parameter;
+          return ra-rb;
+        });
+        data.Curves=sorted;
+        if(Array.isArray(data.Meta&&data.Meta.Curves)) data.Meta.Curves=sorted;
+        try{ window.__l2CurveReordered=(window.__l2CurveReordered||0)+1; }catch(e){}
+      }catch(e){}
+      return data;
+    };
+    try{ window.__l2CurveReorderCount=()=>window.__l2CurveReordered||0; }catch(e){}
     const origCreateMotion=mm.createMotion.bind(mm);
-    mm.createMotion=(json,group,def)=>{ const m=origCreateMotion(json,group,def);
+    mm.createMotion=(json,group,def)=>{ const m=origCreateMotion(normalizeCurveTargetOrder(json),group,def);
       /* ═══ 2026-11-30（SIREN 对照缺口①）：逐动作转场时长 ═══
          ## 真源：转场时长在 Animator 的 m_TransitionDuration，不在 motion3.json。
             官方 motion3 的 FadeInTime 恒 0（硬切）只是"导出格式的样子"，
