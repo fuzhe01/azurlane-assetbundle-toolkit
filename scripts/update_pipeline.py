@@ -832,6 +832,29 @@ def st_live2d(full, approved):
     ENV['L2D_OUT_DIR'] = tgt
     log(f'  ⚠️ fix_model3 无 argv 通道，注入 L2D_OUT_DIR={tgt}（env 在脱离进程下不可复现，故必须回读确认）')
     rc3, so3, _ = run([PY, 'scripts/fix_model3.py'], timeout=1800)
+
+    # ---- 动作转场时长回写（2026-12-04 新增）----
+    # 🔴 为什么必须有：`extract_motions.py` 把 Meta.FadeInTime/FadeOutTime 全局写死 0
+    #    （官方 motion3 的"格式样子"），游戏真实转场时长在 Animator 的
+    #    m_TransitionDuration，由 extract_anim_state 落到 anim_state.json[model].fades。
+    #    **没人写回 motion3 ⇒ 全部动作硬切**，观感 = "动作衔接不丝滑"。
+    # ⚠️ 该脚本的读取目录必须显式给 `--src`：只给 `--out` 时它按 in-place 语义
+    #    读同一目录，而这里写的是临时区 tgt —— 不给 --src 会读到正式区旧产物、
+    #    判定"无需修改"而空转（历史假绿，见 apply_motion_fades.py docstring）。
+    # ⚠️ 依赖 anim_state.json 已存在；不存在时该脚本 --all 会因读不到文件报错，
+    #    这里按"可选步骤"处理：失败只记日志，不算判红（它不改曲线，只改两个 Meta 字段）。
+    anim_state_p = os.path.join(ROOT, 'Output', 'gallery_v2', 'anim_state.json')
+    if os.path.isfile(anim_state_p):
+        rc_f, so_f, _ = run(
+            [PY, 'scripts/diag/apply_motion_fades.py', '--all', '--src', tgt, '--out', tgt],
+            timeout=1800, echo=['改', '总计'])
+        log(f'  转场时长回写 rc={rc_f}')
+        for ln in (so_f or '').strip().splitlines()[-2:]:
+            if ln.strip():
+                log(f'    {ln.strip()}')
+    else:
+        log(f'  ⚠️ 跳过转场时长回写：{anim_state_p} 不存在（先跑 extract_anim_state）')
+
     gates = {}
     for name, argv in (('texorder', ['scripts/diag/l2d_texorder_check.py']),
                        ('tex_completeness', ['scripts/diag/l2d_tex_completeness.py']),

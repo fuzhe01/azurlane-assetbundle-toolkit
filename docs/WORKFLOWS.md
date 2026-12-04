@@ -5425,3 +5425,101 @@ Cubism 内核求值循环**遇类型切换即停**，切换点之后的同型曲
 **路径与环境**
 - `scripts/paths.py` — 全部路径常量与环境变量覆盖
 - `docs/WORKFLOWS.md` WF-15「承重文件白名单」— 清理磁盘前必读
+
+---
+
+## WF-73 三条重建管线的分工（2026-12-04 收敛，禁止再新增第四条）
+
+> **背景**：项目里曾有**三条** Live2D 生成路径，且动作提取用了两种不同实现，
+> 导致同一个库里出现两种插值精度（实测 `ougen_8/idle` 的 Bezier 段占 62%，
+> 而 `shuixinghao_2/idle16` 只占 9%）。用户裁定"不该存在三条管线"。
+>
+> 收敛结论：**保留三条但严格分工**，并把动作提取统一到 `extract_motions.py`。
+
+### 一、三条管线的唯一职责
+
+| 管线 | 场景 | 覆盖范围 | 入口 |
+|---|---|---|---|
+| **A `bootstrap_rebuild.py`** | **换设备 / 新机器首次重建** | 全部 9 类产物（spine/paintings/live2d/audio/cg/index/vendor/deps/scan） | `一键重建画廊.bat` |
+| **B `update_pipeline.py`** | **日常增量更新**（游戏版本更新后） | 17 阶段的增量链路，含 staged/live 分档与硬链扫描 | 资产更新控制台 |
+| **C `rebuild_live2d_full.py`** | **只修 Live2D**（局部返工/调试） | 仅 Live2D 的 7 步 | 命令行 |
+
+**选择规则（一句话）**：
+```
+换机器 → A；游戏更新 → B；Live2D 有问题 → C
+```
+
+### 二、三者不重叠的部分
+
+| 能力 | A | B | C |
+|---|---|---|---|
+| Spine 提取 | ✅ | ✅ | ❌ |
+| 静态立绘合成 | ✅ | ✅ | ❌ |
+| 语音 / CG | ✅ | ✅ | ❌ |
+| 索引 / 部署 | ✅ | ✅（derive） | ❌ |
+| 增量范围检测（affected.txt） | ❌ | ✅ | ❌ |
+| staged/live 签字机制 | ❌ | ✅ | ❌ |
+| `--limit` 单模型调试 | ❌ | ❌ | ✅ |
+| move 备份回滚 | ✅ | ✅ | ✅ |
+
+**A 是"一次性全量"，B 是"增量"，C 是"局部返工"** —— 三者场景不重叠。
+
+### 三、Live2D 的 7 步在三条管线里必须一致
+
+这是本次收敛的核心。**三条管线都必须按同样顺序跑这 7 步**：
+
+```
+① reconstruct_live2d       → model3/moc3/physics3/textures
+② extract_motions          → 动作（权威 genericBindings 映射 + 曲线 Target 排序）
+③ fix_model3               → HitAreas / EyeBlink / LipSync
+④ extract_anim_state       → anim_state.json（回落目标 / 循环 / fades 真源）
+⑤ apply_motion_fades       → 转场时长写回 motion3（不做则全部硬切）
+⑥ build_ship_l2d_map       → 回落 fallback_idle / 门控 / 联动真源
+⑦ infer_state_params       → 跨状态量推断兜底
+```
+
+**⚠️ 第 ⑤ 步是最容易漏的**：
+`extract_motions` 把 `Meta.FadeInTime` 全局写死 `0`（这是官方格式的样子），
+游戏真实转场时长在 Animator 的 `m_TransitionDuration`，由第 ④ 步落到
+`anim_state.json[model].fades`。**没有人写回 motion3 ⇒ 所有动作硬切**，
+观感是"动作衔接不丝滑"。2026-12-04 之前 A 和 C 都漏了这一步。
+
+### 四、已修复的缺陷（本轮）
+
+| 缺陷 | 影响 | 修复 |
+|---|---|---|
+| A 的 live2d 只有 3 步 | 换设备重建缺 anim_state/fades/l2d_map/state_params ⇒ 动作硬切、交互配置缺失 | 补齐为 7 步 |
+| C 用 AssetStudio 提动作 | 产物段类型与 A/B 不同源 ⇒ 同库两种精度 | 改用 `extract_motions.py` |
+| C 没有 fades 步骤 | 同 A | 补为第 4.5 步 |
+| B 的 `st_live2d` 没有 fades | 增量更新后动作硬切 | 补在 `fix_model3` 之后 |
+| `apply_motion_fades --out` 空转 | 跨目录跑时读正式区旧产物 ⇒ 报"改 0 个"假绿 | 新增 `--src` 参数 |
+
+### 五、判据（换设备后逐条过）
+
+```powershell
+# ① 三条管线的 Live2D 步骤数都对得上（各 7 步）
+py -3 scripts/bootstrap_rebuild.py --plan | Select-String "live2d" -Context 0,8
+# ② 转场时长真的写进去了（不是 0）
+py -3 -c "import json;print(json.load(open(r'Output/Live2D/ougen_8/motion/idle.motion3.json',encoding='utf-8'))['Meta']['FadeInTime'])"
+# ③ 曲线 Target 已排序（extract_motions 产出即为排序态）
+# ④ 画廊能开、模型能播、点击有反应
+```
+
+### 六、禁止事项
+
+```
+❌ 新增第四条 Live2D 生成路径
+❌ 用 AssetStudio 之类的黑盒外部工具提动作（顺序/格式不可控，无法加排序与修正）
+❌ 在管线里省略 `apply_motion_fades`（结果就是全部硬切）
+❌ 给 `apply_motion_fades` 只传 `--out` 不传 `--src`（会读到另一批产物而空转）
+```
+
+### 七、涉及文件
+
+- `scripts/bootstrap_rebuild.py` — A 线（9 步，live2d 子步骤已补齐 7 步）
+- `scripts/update_pipeline.py` — B 线（17 阶段，`st_live2d` 已补 fades）
+- `scripts/rebuild_live2d_full.py` — C 线（7 步，已从 AssetStudio 改为 extract_motions）
+- `scripts/extract_motions.py` — 唯一动作提取实现（含曲线 Target 排序）
+- `scripts/diag/apply_motion_fades.py` — 转场时长回写（含 `--src`）
+- `一键重建画廊.bat` — A 线双击入口
+
