@@ -1,7 +1,7 @@
 ---
 name: live2d-web-runtime-integration
 description: 在网页里集成 Live2D Cubism Web 运行时做模型渲染与动作播放（pixi 6.5.2 + live2dcubismcore 5.1.0 + pixi-live2d-display 0.4.0 组合），覆盖 model3.json 加载、动作触发（startMotion 传参陷阱）、按部位点击触发（HitAreas 命中判定）、模型尺寸与 fit 基准、交互层反模式、内存销毁与无头 CDP 验证判据，**以及"点模型说话 + 台词字幕"层（§9：语音被下一条动作 dispose、首播竞态、按皮肤序号取词、正文与音频同源、字幕要在全屏目标内、开关验收要反向证据、"这一格没声"要先分清是没接上还是上游没下发）**，**以及逐帧探针的仪器体检前置（§25：十三条仪器 bug，含「手动 `im.update` 步进不能代替自然播放」与「冻结后首帧 extract 仍会推进一次，必须先丢弃一帧」、出帧源解耦、采样点挂 `coreModel.update` 入口、保活必须周期重发、坐标只许用页面出口、`stringify` 丢 undefined 键、pins 对比须先让渡）**，**以及「模型少了一个部件」的定性流程（§27：不透明度绑定反查必须带阳性对照、几何镜像配对区分「有件但关着」与「真的缺件」、真实播放态不冻结审计回答观感、像素差分不能当缺件证据、canvas rect 只许问页面、`getParameterId` 不存在、`getParameterIndex` 越界返回 count）**。当需要让 .moc3/.model3 模型在浏览器里"真的动起来"、或反馈"模型不动/乱抖/点不出动作/显示不全/少一只鞋少一条腿/某个部位消失"、或要在国内网络下载 Live2D 运行时库时使用。触发词：Live2D 网页播放、Cubism 运行时、pixi-live2d-display、Live2DModel 动作、模型点不动、idle 不播、HitAreas 点击、播完动作就卡死、判定区全丢、参数残留复位、模型画面是碎片堆、部件乱叠在一起、贴图错绑、Textures 顺序、加载成功但画面错乱、话没说完就被掐、一点声音都没有、台词字幕、点立绘出声、全屏没字幕、有声没字幕、audio 播放器看不见、逐帧探针、出帧源、1Hz 节流、fps 假绿、探针仪器坏了、部位消失、少一只鞋、少一条腿、部件是不是丢了、参数反查、不透明度绑定、镜像配对、参数效果测量、冻眨眼、相对阈值、整模重建。不适用于 Live2D 模型文件的 AssetBundle 逆向还原（那是 unity-assetbundle-painting-restore）与纯截图导出（headless-chrome-cdp-batch-export）。
-version: 1.10.108
+version: 1.10.109
 ---
 
 # Live2D 网页运行时集成
@@ -5276,3 +5276,90 @@ l2dboundsui.lua:103-104
   · 数据/脚本一起删，但先扫「谁引用了它」——包括审计脚本里的**声明字典**
     （不是 import，但删了数据就成悬空条目）
 ```
+
+## §35. motion3 曲线必须按 Target 分组排序，否则切换点之后的曲线全部失效（2026-12-04，version 1.10.109）
+
+> **这是本技能里最隐蔽的一个缺口**：动作看起来在播、参数在动、结构校验全绿，
+> 但**部分部件纹丝不动**，而且和"模型本身没这个部件"极难区分。
+
+### 机制（来自 SIREN `l2d/motion/patches.js:13-40` 原文）
+
+```
+内核求值循环按曲线类型顺序遍历（Model→Parameter→PartOpacity 三段各一个循环），
+遇类型切换即停。曲线数组里目标混排时，其后所有同型曲线整体失去求值。
+```
+
+举例 `Model + Parameter + PartOpacity` 混排：
+```
+[Model, Model, Parameter, Parameter, ..., Model, Parameter, PartOpacity]
+                                    ↑ 再次遇到 Model ⇒ 之后的 Parameter/PartOpacity 全部不参与求值
+```
+
+### 全库实测规模（碧蓝 8270 个 motion3）
+
+```
+未按 Target 排序:     1808 (21.9%)
+受影响模型:           167 / 264
+其中 idle 类未排序:   79 个模型   ← 待机时就在丢曲线
+最严重: gaoxiong_7 88 个 / gezi_2 57 个 / kebensi_2 49 个
+组合分布: Model+Parameter 705
+          Model+Parameter+PartOpacity 1037   ← PartOpacity 全在末尾，切换后全丢
+          Parameter+PartOpacity 66
+```
+
+### 症状辨识（与其他故障的区分）
+
+| 现象 | 是不是本缺口 |
+|---|---|
+| 动作在播、`state.currentGroup` 正常、参数有变化 | ✅ 可能，且**只有部分**部件不动 |
+| 整只模型不动 | ❌ 不是（查动作是否真的播、breath 是否覆盖） |
+| 某部件"消失了" | ✅ 高度可疑（PartOpacity 曲线被丢 → 不透明度停在默认） |
+| 换装/显隐类功能失灵 | ✅ PartOpacity 是重灾区 |
+
+### 修法（运行期兜底，三行核心）
+
+```js
+const TARGET_ORDER={Model:0,Parameter:1,PartOpacity:2};
+const normalizeCurveTargetOrder=(data)=>{
+  const curves=data&&data.Curves;
+  if(!curves||!curves.length) return data;
+  let lastRank=-1, needSort=false;
+  for(const c of curves){
+    const rank=TARGET_ORDER[c.Target]!==undefined?TARGET_ORDER[c.Target]:TARGET_ORDER.Parameter;
+    if(rank<lastRank){ needSort=true; break; }
+    lastRank=rank;
+  }
+  if(!needSort) return data;                     // 已分组 ⇒ 原样返回，不动数据
+  const sorted=[...curves].sort((a,b)=>rank(a)-rank(b));
+  data.Curves=sorted;
+  if(Array.isArray(data.Meta&&data.Meta.Curves)) data.Meta.Curves=sorted;   // ⚠️ 镜像必须同步
+  return data;
+};
+// 必须在交给 vendor 解析**之前**，即包在 createMotion 外层
+const orig = mm.createMotion.bind(mm);
+mm.createMotion=(json,g,d)=>orig(normalizeCurveTargetOrder(json), g, d);
+```
+
+⚠️ **`Meta.Curves` 是 `Curves` 的镜像数组**，只改一个会导致同一份文件里两张表不一致。
+
+### 判据（必须读载荷，不能只读"函数被调用"）
+
+```
+① 计数出口：window.__l2CurveReorderCount() —— 首次加载未排序动作时 +1
+② 按需触发：播"已知未排序"的动作 → 计数增加
+            播"已知已排序"的动作 → 计数不变（阴性对照，证明不是每次都动）
+③ 窗口 visible + rAF > 60/1.5s —— 否则 rAF 节流会让一切取样相同（§30）
+④ state.currentGroup 确认动作真的在播（不是"以为在播"）
+```
+
+### 根治方向
+运行期排序只是兜底（每次加载都要扫一遍数组）。**导出侧就排好序**才是根治：
+在生成 motion3.json 时按 `Model→Parameter→PartOpacity` 分组写出。
+
+### 顺带：一套可复用的"结构审计"手法
+这个缺口能查出来，靠的是**不看代码、只看数据**：
+```
+扫全库 motion3 的 Curves 数组 → 检查 Target 秩单调性 → 统计违规文件与模型
+```
+同类可查的还有：曲线 Id 是否存在、Segments 长度与 op 是否自洽、
+KeyCount 与数组长度是否匹配。**数据层审计往往比读代码更快发现系统性缺陷。**
