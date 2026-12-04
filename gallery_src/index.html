@@ -5532,7 +5532,48 @@ try{
       return a;
     };
     const play=(g,pr)=>{
-      /* ① 数组 ⇒ 随机取一格（真源 `fillterAction` 等价） */
+
+      /* ═══ 🔴 2026-12-04：绘制层「播放中必须等」—— 放在 **play() 入口** ═══
+      ## 为什么必须放在这里（上一版放错位置的教训）
+      上一版把门控加在 `fireTrigger` 入口，但 `TouchHead/TouchBody/TouchSpecial`
+      **根本不走 fireTrigger** —— 它们在 L17412 用 `play(hit)` 直连（真源 SDK 契约：
+      这三个是标准身体分区，不靠配置表）。⇒ 门控对这三个区完全无效，
+      用户实测「点 touch_head 打断 touch_idle16」照旧发生。
+      `play()` 是所有动作播放的唯一汇聚点 ⇒ 放这里才真的覆盖全部路径。
+      ## 真源（`live2dpainting.lua:240`）
+      ```lua
+      if not slot0.isPlaying or slot2 then      -- 只有「没在播」才允许切
+      ```
+      `slot2` = `changeActionIdle` 显式传的 force，普通点击恒 nil。
+      ## 🔴 不受 `OPT.gameMode` 控制（用户裁定：动作完整性 ≠ 游戏限制）
+      游戏模式那 4 条（冷却/互斥/反应门控/ignore_react）才是"不自由限制"，
+      画廊模式该放宽；但「动作播到一半被打断」是**坏掉**不是"更自由"，必须永远拦。
+      ## 豁免条件（三条，任一满足即放行）
+      ① `pr === MP.FORCE(3)` —— `play()` 第二参就是 MotionPriority（L3267）。
+         FORCE 是内部强制路径：开场 login / 恢复存档 / 动作链（L7304/7363）。
+         真源 `slot2=force` 正是这个语义。
+      ② 目标组 === 当前组 —— 同一动作重播不算打断。
+      ③ `window.__l2PlayingGateOff=1` 或 `?playinggate=0` —— 消融对照开关。
+      ## 判据
+      「在播」用 `isPlayingNonIdle(g)`（/^idle\d*$/ + main/home 豁免）。
+      ⚠️ **不要手写 `{idle, login}`** —— 本页有 32 个待机组（idle / idle1 / idle16 / idle50…），
+      手写会把 idle16 等变体误判成"在播" ⇒ 停在变体上所有点击全失效
+      （这正是第一版「一些判定区点击无效」的根因）。 */
+      if(!(window.__l2PlayingGateOff===1 || /[?&]playinggate=0/.test(location.search))){
+        try{
+          const _pg=String((mm.state&&mm.state.currentGroup)||'');
+          const _tgt=String(pickAction(g)||'');
+          const _isForce=(typeof pr==='number' && typeof MP!=='undefined' && pr===MP.FORCE);
+          if(_pg && isPlayingNonIdle(_pg) && !_isForce && _pg!==_tgt){
+            try{ window.__l2GateDbg={step:'play', blocked:'playing', from:_pg, to:_tgt, pr:pr}; }catch(e){}
+            try{
+              const _pl=document.getElementById('l2Hit');
+              if(_pl) _pl.textContent='（'+_pg+' 播放中 → 不响应，真源 :240）';
+            }catch(e){}
+            return false;
+          }
+        }catch(e){ try{ window.__l2PlayingGateErr=String(e).slice(0,120); }catch(e2){} }
+      }
       g=pickAction(g);
       if(!g) return false;
       /* ② 组必须真实存在（否则 vendor 静默 false，调用方误判成功 ⇒ 画面永久静止） */
@@ -10707,45 +10748,11 @@ try{
       阴性：无障碍时行为不变（isEmpty 的 ignore_action 视为 0）
       ```
    */
-    /* ═══ 🔴 2026-12-04：真源「播放中必须等」前置门 —— 补到点击路径 ═══
-    ## 真源（`live2dpainting.lua:240`，本项目 §2719 已记录并用于空白路径）
-    ```lua
-    if not slot0.isPlaying or slot2 then      -- ★ 只有「没在播」才允许切
-    ```
-    `slot2` 是 `changeActionIdle`（`:1016-1020`）显式传的 `force`，普通点击恒 nil
-    ⇒ **普通点击的判据就是「当前没在播」**。
-
-    ## 为什么必须补在这里（用户实测缺陷）
-    `touch_idle16` 播放期间，`TouchHead`/`TouchBody`/`TouchSpecial` 的判定区仍可点，
-    点下去直接打断 `touch_idle16`。真源不会这样 —— 动作播放中点击一律进不来。
-
-    ## 与下面 `ignore_action` 门的关系
-    那是**拖拽层**的门（`live2ddrag.lua:48/235-238`：`ignoreAction and l2dIsPlaying`），
-    只在 `ignore_action===1` 时生效（全库 94% 的行满足，但毕竟有条件）。
-    本门是**绘制层**的门（`:240`），**对所有点击无条件生效** —— 真源里是两个位置、各管一层，
-    ⇒ 不是重复实现，两条都要有。
-
-    ## 判据
-    「没在播」= 当前组 ∈ {空, `idle`, `login`}（与空白路径 L17468 同一判据，保持全页一致）。
-    ⚠️ 不用 `mm.state.isPlaying` —— 真源 `isPlaying` = 「非待机组正在播」，
-       本页 `mm.state.isPlaying` 在 idle 循环里恒 true（§2719 已记录）。
-
-    ## 出口
-    拦截写 `__l2GateDbg.blocked='playing'`；`?playinggate=0` 或
-    `window.__l2PlayingGateOff=1` 可关闭（消融对照用）。 */
-    if(!(window.__l2PlayingGateOff===1 || /[?&]playinggate=0/.test(location.search))){
-      try{
-        const _cpg=String((mm.state&&mm.state.currentGroup)||'');
-        const _waitingState=(_cpg==='' || _cpg==='idle' || _cpg==='login');
-        if(!_waitingState){
-          try{ window.__l2GateDbg={name:name, blocked:'playing', cg:_cpg}; }catch(e){}
-          const _pill2=document.getElementById('l2Hit');
-          if(_pill2) _pill2.textContent=(name?('部位 '+name+'  '):'')
-            +'（'+_cpg+' 播放中 → 不响应，真源 :240）';
-          return false;
-        }
-      }catch(e){ try{ window.__l2PlayingGateErr=String(e).slice(0,120); }catch(e2){} }
-    }
+    /* 2026-12-04：绘制层「播放中必须等」门控已**移到 `play()` 入口**（L5535 附近）。
+       原来放在这里的位置是错的 —— `TouchHead/TouchBody/TouchSpecial` 不走 fireTrigger，
+       而是在下方用 `play(hit)` 直连 ⇒ 放这里对这三个区完全无效（用户实测：
+       点 touch_head 仍能打断 touch_idle16）。
+       移到 play() 后覆盖全部播放路径，且不再受 OPT.gameMode 控制（动作完整性 ≠ 游戏限制）。 */
    if(!isDrag){
      try{
        if(am && am.ignore_action===1){

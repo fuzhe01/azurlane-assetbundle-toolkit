@@ -22853,3 +22853,98 @@ v=10.5   → 拦   ✅（同上）
 - `gatedPids` 按用户裁定**保留**（能覆盖真源 `num` 未显式配置的依赖，如“菜单未摊开”）
 - 三条门控并存且互不冲突：`num`（真源·逐行）/ 播放中（真源·绘制层）/ `gatedPids`（启发式）
 
+---
+
+## §638.1 播放中门控两处修正：位置错 + 误挂 gameMode（2026-12-04）
+
+**用户实测反馈**：① 我的改动导致一些判定区点击无效；② 游戏模式这个功能是否还有必要保留。
+
+### 错误 1：手写判据 `{idle, login}` 把 30 个待机变体误判成"在播"
+
+```js
+// 错（第一版）
+const _waitingState=(_cpg==='' || _cpg==='idle' || _cpg==='login');
+if(!_waitingState){ return false; }   // ← 停在 idle16 时被当成"正在播非待机动作"
+```
+
+**本页有 32 个待机组**（`idle / idle1 / idle10 / idle16 / idle50 …`，见 `idle_groups`）。
+手写集合只认 `idle`，其余 31 个全被判为"在播" ⇒ **停在任何一个待机变体上，所有点击全失效**。
+
+**正解**：用 `isPlayingNonIdle(g)`（L6186，判据 `/^idle\d*$/` + `main`/`home` 豁免），
+与全页其他地方同一判据，不再手写。
+
+### 错误 2：位置错 —— 加在 `fireTrigger`，但三个标准部位区不走它
+
+```
+TouchHead / TouchBody / TouchSpecial  ← sweetship_l2d.json 里根本没有这三行
+⇒ 它们在 L17412 用 play(hit) **直连**（真源 SDK 契约：这是标准身体分区，不靠配置表）
+⇒ 加在 fireTrigger 的门控对这三个区**完全无效**
+⇒ 用户实测「点 touch_head 打断 touch_idle16」照旧发生
+```
+
+**正解**：移到 **`play()` 入口**（L5534）。`play()` 是所有动作播放的唯一汇聚点。
+
+### 错误 3：把「动作完整性」和「游戏限制」打包进了同一个开关
+
+用户原话：「去掉了游戏中的一些限制机制反而不行」。
+
+`OPT.gameMode` 原本控制 4 条**游戏的不自由限制**：
+
+| 控制点 | 关闭（画廊模式） | 开启（游戏模式） |
+|---|---|---|
+| `react_condition` 反应门控 | 全放行 | 按 `idle_on`/`idle_off` 拦 |
+| `limit_time` 点击冷却 | 无冷却 | 按真源（未设置则 4 秒） |
+| 触发互斥锁 | 无锁 | 动作中拒同区 |
+| `ignore_react` 抑制 | 不抑制 | 按真源抑制 |
+
+**但这 4 条和「动作播到一半被打断」不是一类东西**：
+前者是"限不限制"，画廊该放宽；后者是**坏掉**（画面会跳），必须永远拦。
+
+**正解**：播放中门控**从 `OPT.gameMode` 里摘出来，永远生效**。
+
+### 最终实现（`play()` 入口，三条豁免）
+
+```js
+if(!(window.__l2PlayingGateOff===1 || /[?&]playinggate=0/.test(location.search))){
+  const _pg=String((mm.state&&mm.state.currentGroup)||'');
+  const _tgt=String(pickAction(g)||'');
+  const _isForce=(typeof pr==='number' && typeof MP!=='undefined' && pr===MP.FORCE);
+  if(_pg && isPlayingNonIdle(_pg) && !_isForce && _pg!==_tgt){
+    window.__l2GateDbg={step:'play', blocked:'playing', from:_pg, to:_tgt, pr:pr};
+    return false;
+  }
+}
+```
+
+**豁免条件**：
+```
+① pr === MP.FORCE(3)  —— play() 第二参就是 MotionPriority（L3267）。
+   FORCE 是内部强制路径：开场 login / 恢复存档 / 动作链（L7304/7363）。
+   真源 slot2=force 正是这个语义。
+② 目标组 === 当前组  —— 同一动作重播不算打断。
+③ ?playinggate=0     —— 消融对照开关。
+```
+
+### 验证（play() 直调，绕过点击命中不确定性）
+
+```
+播 touch_idle16 → 组=touch_idle16
+play("touch_head")            → false，组未变
+  GateDbg: {step:"play", blocked:"playing", from:"touch_idle16", to:"touch_head"}  ✅
+play("touch_head", MP.FORCE)  → true，组=touch_head  ✅（FORCE 豁免生效）
+
+两种 gameMode 下都拦：
+  gameMode=false → play(touch_head)=false  ✅
+  gameMode=true  → play(touch_head)=false  ✅
+```
+
+⚠️ **踩过的测试陷阱**：用 CDP 派发鼠标事件到画布中心做点击测试，
+如果该坐标没命中任何判定区，`GateDbg` 恒为 `null`、组也不变 ——
+**看起来"门控没拦"，其实是点击根本没进 fireTrigger**。
+⇒ 验证门控必须**直接调 `play()`**，不能依赖点击命中。
+
+### 游戏模式开关的结论
+
+**保留。** 它管的那 4 条（冷却/互斥/反应门控/ignore_react）确实是"游戏的不自由限制"，
+画廊浏览时该放宽；但它不再管「播放中必须等」。
+
