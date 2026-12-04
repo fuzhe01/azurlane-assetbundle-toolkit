@@ -494,10 +494,17 @@ idle16 38 个参数变化 / touch_idle16 40 个 / idle15 300 个。
 
 **体检结果**：error 0，7 项全绿。
 
-**B 项 2 个 warn 已查证无法补齐**（§644）：配置引用的 2948 个动作里 3 个磁盘缺失，
-三条补齐路径全部走不通 —— ① bundle 内枚举 AnimationClip 确认无该 clip 且无子包；
-② 跨模型参数覆盖仅 2~37%（各模型参数名互不相同）；③ 配置不含轨迹数据。
-其中 shuixinghao_2 是配置冗余（参数 Paramtouch_idle21 不在其 moc3），已归 info。
+**B 项 3 个动作缺失已查明**（§644/§645）：配置引用的 2948 个动作里 3 个磁盘缺失，
+**去真源核验后全部归 info**，报告 error 0 / warn 0 / info 124：
+
+| 模型 | 动作 | 真源核验结果 |
+|---|---|---|
+| feiteliedadi_3 | touch_idle12 | AnimatorController 该 state 的 **BlendTree=0**，游戏侧同样是空壳 |
+| tianlangxing_5 | touch_drag10 | 同上，BlendTree=0 |
+| shuixinghao_2 | touch_idle21 | 参数 `Paramtouch_idle21` 不在其 moc3 ⇒ 配置冗余 |
+
+判据由间接推断改为**读 bundle 的 AnimatorController**：
+`m_BlendTreeConstantArray>0 且 NodeArray>0` 才是真有动作（正常动作是 1/1，这三个是 0/0）。
 
 详见 [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) §643。
 

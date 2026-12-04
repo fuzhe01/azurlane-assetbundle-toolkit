@@ -1,7 +1,7 @@
 ---
 name: live2d-web-runtime-integration
 description: 在网页里集成 Live2D Cubism Web 运行时做模型渲染与动作播放（pixi 6.5.2 + live2dcubismcore 5.1.0 + pixi-live2d-display 0.4.0 组合），覆盖 model3.json 加载、动作触发（startMotion 传参陷阱）、按部位点击触发（HitAreas 命中判定）、模型尺寸与 fit 基准、交互层反模式、内存销毁与无头 CDP 验证判据，**以及"点模型说话 + 台词字幕"层（§9：语音被下一条动作 dispose、首播竞态、按皮肤序号取词、正文与音频同源、字幕要在全屏目标内、开关验收要反向证据、"这一格没声"要先分清是没接上还是上游没下发）**，**以及逐帧探针的仪器体检前置（§25：十三条仪器 bug，含「手动 `im.update` 步进不能代替自然播放」与「冻结后首帧 extract 仍会推进一次，必须先丢弃一帧」、出帧源解耦、采样点挂 `coreModel.update` 入口、保活必须周期重发、坐标只许用页面出口、`stringify` 丢 undefined 键、pins 对比须先让渡）**，**以及「模型少了一个部件」的定性流程（§27：不透明度绑定反查必须带阳性对照、几何镜像配对区分「有件但关着」与「真的缺件」、真实播放态不冻结审计回答观感、像素差分不能当缺件证据、canvas rect 只许问页面、`getParameterId` 不存在、`getParameterIndex` 越界返回 count）**。当需要让 .moc3/.model3 模型在浏览器里"真的动起来"、或反馈"模型不动/乱抖/点不出动作/显示不全/少一只鞋少一条腿/某个部位消失"、或要在国内网络下载 Live2D 运行时库时使用。触发词：Live2D 网页播放、Cubism 运行时、pixi-live2d-display、Live2DModel 动作、模型点不动、idle 不播、HitAreas 点击、播完动作就卡死、判定区全丢、参数残留复位、模型画面是碎片堆、部件乱叠在一起、贴图错绑、Textures 顺序、加载成功但画面错乱、话没说完就被掐、一点声音都没有、台词字幕、点立绘出声、全屏没字幕、有声没字幕、audio 播放器看不见、逐帧探针、出帧源、1Hz 节流、fps 假绿、探针仪器坏了、部位消失、少一只鞋、少一条腿、部件是不是丢了、参数反查、不透明度绑定、镜像配对、参数效果测量、冻眨眼、相对阈值、整模重建。不适用于 Live2D 模型文件的 AssetBundle 逆向还原（那是 unity-assetbundle-painting-restore）与纯截图导出（headless-chrome-cdp-batch-export）。
-version: 1.10.114
+version: 1.10.115
 ---
 
 # Live2D 网页运行时集成
@@ -5684,6 +5684,46 @@ ButtHeart1 进 CONST_SKIP_PARAMS 后，以它为锚点的自测（ougen_8/idle/B
 
 判据：读真源该行的 parameter，查 moc3_param_ranges.json 有没有它。
 第一类判 warn（记着这笔账），第二类判 info（无需处理）。
+
+### 🔴 「做不到」的结论必须落到真源的具体字段，间接推断不算
+
+我曾用三条**间接推断**证明某个动作「无法补齐」：
+① bundle 里枚举 AnimationClip 没有它 ② 跨模型参数覆盖只有 2~37% ③ 配置不含轨迹。
+三条都对，但都不是直接证据。
+
+**真正的答案在一个字段上**：读 bundle 的 `AnimatorController`，
+看该 state 的 `m_BlendTreeConstantArray` 与 `m_NodeArray`：
+
+```python
+bt = state.m_BlendTreeConstantArray
+nnode = len(bt[0].data.m_NodeArray) if bt else 0
+```
+
+```
+正常动作 touch_idle1   : BlendTree=1, Node=1  -> 真有动作
+空壳   touch_idle12    : BlendTree=0, Node=0  -> 游戏侧也是空的
+```
+
+**一条直接字段就能定论，三条间接推断仍然只是推测。**
+凡是「我们这边没有 ⟹ 游戏那边也没有」这类跨边界结论，必须去对方的数据里取证。
+
+⚠️ **读 bundle 必须先设 `UnityPy.config.FALLBACK_UNITY_VERSION`**（本项目 `2022.3.62f3`），
+否则对无版本标记的 bundle 直接放弃解析、静默返回空结果 ——
+**silent 退化成 unknown 是最容易漏的形态**，所以探针必须有 `unknown` 这一档显式报出来。
+
+### 🔴 判据要分档，别把不同成因合并成一个 warn
+
+同一现象（动作磁盘缺失）有不同成因，处置完全相反：
+
+```
+has_tree  -> error  我方提取漏了，必须补
+empty     -> info   游戏侧空壳，与游戏一致，不用补
+unknown   -> warn   读不到数据，人工核验
+```
+
+合并成一个 warn 的后果：真缺陷被淹没在噪音里，或假问题被当成待办反复琢磨。
+**分档的检验方式**：人为制造一个 `has_tree` 但 clip 缺失的样本（如临时移走某个正常动作的
+motion3），它必须落到 error —— 否则分档没有区分力。
 
 ### A/B 验证法（唯一能证明门控真生效的方式）
 同一坐标、同一播放状态，只切换门控开关，观察 `currentGroup` 是否变化：

@@ -222,6 +222,90 @@ def check_A_config_align(model, ctx):
     return out
 
 
+# ═══════════════════════════════════════════════════════════════════
+# 真源核验：读 bundle 的 AnimatorController，判 state 是否真的挂着动作
+# ═══════════════════════════════════════════════════════════════════
+_ANIM_CACHE = {}
+
+
+def _probe_animator_states(model, state_names):
+    """对每个 state 名，返回 'has_tree' / 'empty' / 'unknown'。
+
+    ## 为什么需要这一步（2026-12-05，§644 的教训）
+    「动作磁盘缺失」有两种成因，处置完全相反：
+      · 我方提取漏了      ⇒ 真缺陷，必须补
+      · 游戏侧 state 是空的 ⇒ 游戏同样不播，与游戏一致，不用补
+    只看「我们磁盘上有没有这个 motion3」**无法区分**这两者，
+    必须去真源（bundle 的 AnimatorController）看该 state 的 BlendTree。
+
+    ## 判据（实测校准）
+    ```
+    feiteliedadi_3 的 controller：
+      touch_idle1   m_BlendTreeConstantArray=1, NodeArray=1  → has_tree（正常）
+      touch_idle12  m_BlendTreeConstantArray=0, NodeArray=0  → empty（游戏侧空壳）
+    ```
+    ⇒ BlendTree 数 >0 且首个 BlendTree 的 Node >0 判 has_tree，否则 empty。
+
+    ## 为什么按 model 缓存
+    一次体检里同一模型可能有多个缺失动作，读 bundle 很贵（几十 MB），缓存整个
+    state→判定 映射，第二次以后零成本。
+    """
+    if model in _ANIM_CACHE:
+        table = _ANIM_CACHE[model]
+    else:
+        table = {}
+        try:
+            import warnings
+            warnings.filterwarnings('ignore')
+            import UnityPy
+            # ⚠️ 必须设，否则 UnityPy 对无版本标记的 bundle 直接放弃解析
+            # （实测 feiteliedadi_3/shuixinghao_2 会报 "No valid Unity version found"）
+            # 值与 extract_motions.py L42 保持一致
+            UnityPy.config.FALLBACK_UNITY_VERSION = '2022.3.62f3'
+            import paths as P_
+            bp = os.path.join(P_.LIVE2D_SRC, model)
+            if os.path.isfile(bp):
+                env = UnityPy.load(bp)
+                acs = [o.read() for o in env.objects
+                       if o.type.name == 'AnimatorController']
+                if acs:
+                    ac = acs[0]
+                    nbh = {h: s for h, s in (ac.m_TOS or [])}
+                    ctl = getattr(ac, 'm_Controller', None)
+                    for smw in (getattr(ctl, 'm_StateMachineArray', None) or []):
+                        data = getattr(smw, 'data', None)
+                        if data is None:
+                            continue
+                        for stw in (getattr(data, 'm_StateConstantArray', None) or []):
+                            d = getattr(stw, 'data', None)
+                            if d is None:
+                                continue
+                            nid = getattr(d, 'm_NameID', None)
+                            nm = nbh.get(nid)
+                            if not nm:
+                                continue
+                            bt = getattr(d, 'm_BlendTreeConstantArray', None) or []
+                            nnode = 0
+                            if len(bt):
+                                try:
+                                    nnode = len(bt[0].data.m_NodeArray or [])
+                                except Exception:
+                                    nnode = 0
+                            # 同名 state 只记一次；任一非空即判 has_tree
+                            prev = table.get(nm)
+                            cur = 'has_tree' if (len(bt) > 0 and nnode > 0) else 'empty'
+                            if prev != 'has_tree':
+                                table[nm] = cur
+        except Exception:
+            table = {}
+        _ANIM_CACHE[model] = table
+
+    out = {}
+    for nm in state_names:
+        out[nm] = table.get(nm, 'unknown')
+    return out
+
+
 def check_B_reachability(model, ctx):
     """B. 动作可达性"""
     out = []
@@ -266,7 +350,7 @@ def check_B_reachability(model, ctx):
     # ⇒ 正确行为就是「点了不播」，与游戏一致（游戏跑到这行也是空转）。
     #   但要让报告自己说明白，而不是留个 warn 让人反复琢磨。
     rng = ctx.get('ranges') or {}
-    ghost_param = []      # 参数在 moc3 里：素材缺失，无法补
+    ghost_param = []      # 参数在 moc3 里：素材缺失
     ghost_redundant = []  # 参数不在 moc3 里：配置冗余，动作本就不属于该模型
     for _a in sorted(action_targets):
         if not _a or _a in disk:
@@ -275,23 +359,50 @@ def check_B_reachability(model, ctx):
                  if _r.get('action') == _a and _r.get('param')]
         if _pids and rng:
             if any(p in rng for p in _pids):
-                ghost_param.append('%s(参数 %s 存在)' % (_a, _pids[0]))
+                ghost_param.append((_a, _pids[0]))
             else:
-                ghost_redundant.append('%s(参数 %s 不在 moc3)' % (_a, _pids[0]))
+                ghost_redundant.append((_a, _pids[0]))
         else:
-            ghost_param.append(_a)
+            ghost_param.append((_a, None))
 
     if ghost_param:
-        out.append(Issue(model, 'B', 'warn',
-                         '%d 个动作素材缺失【无法补齐】—— 已查三条路径均走不通'
-                         '（bundle 内无该 clip / 跨模型参数覆盖仅 2~37%% / 配置不含轨迹）'
-                         '；正确行为=点了不播，与游戏一致: %s'
-                         % (len(ghost_param), ghost_param[:4])))
+        # 🔴 2026-12-05：**去真源核验**，不要只说「无法补齐」
+        # 判据：读 bundle 的 AnimatorController，看该 state 的 BlendTree 是否为空。
+        #   BlendTree 有 node  ⇒ 游戏侧有动作，是我们漏了（真缺陷）
+        #   BlendTree 为空      ⇒ 游戏侧这个 state 本身就是空的，点了不播与游戏一致
+        # 实测 feiteliedadi_3/touch_idle12：state 存在（index 44）但
+        #   m_BlendTreeConstantArray=0、m_NodeArray=0，而正常动作 touch_idle1 是 1/1
+        _probe = _probe_animator_states(model, [a for a, _ in ghost_param])
+        _empty = [a for a, _ in ghost_param
+                  if _probe.get(a) == 'empty']
+        _has_tree = [a for a, _ in ghost_param
+                     if _probe.get(a) == 'has_tree']
+        _unknown = [a for a, _ in ghost_param
+                    if _probe.get(a) == 'unknown']
+
+        if _has_tree:
+            out.append(Issue(model, 'B', 'error',
+                             '%d 个动作【游戏侧 state 有 BlendTree 但 clip 缺失】'
+                             '—— 这是我们提取漏了，需要补: %s'
+                             % (len(_has_tree), _has_tree[:4])))
+        if _empty:
+            out.append(Issue(model, 'B', 'info',
+                             '%d 个动作【游戏侧 state 的 BlendTree 为空】'
+                             '—— 游戏运行时同样无动作可播，点了不播与游戏一致，非我方缺陷: %s'
+                             % (len(_empty),
+                                ['%s(参数 %s 存在)' % (a, p) if p else a
+                                 for a, p in ghost_param if a in _empty][:4])))
+        if _unknown:
+            out.append(Issue(model, 'B', 'warn',
+                             '%d 个动作素材缺失【判定失败】—— 无法读取 AnimatorController，'
+                             '请人工核验: %s' % (len(_unknown), _unknown[:4])))
+
     if ghost_redundant:
         out.append(Issue(model, 'B', 'info',
                          '%d 个配置冗余【无需补齐】—— 参数不在本模型 moc3 里，'
                          '该动作本就不属于这个模型: %s'
-                         % (len(ghost_redundant), ghost_redundant[:4])))
+                         % (len(ghost_redundant),
+                            ['%s(参数 %s)' % (a, p) for a, p in ghost_redundant][:4])))
     return out
 
 

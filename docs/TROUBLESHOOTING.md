@@ -23602,3 +23602,125 @@ shuixinghao_2 的 Paramtouch_idle21 在它自己的 moc3 里根本不存在
 
 - scripts/diag/l2d_health_check.py — check_B 的 ghost 分支拆成两类 + 文案说明
 
+---
+
+## §645 「无法补齐」的准确含义：游戏侧 state 的 BlendTree 本身为空
+
+**日期**：2026-12-05  **接**：§644
+
+### 一、用户问得对，我 §644 的措辞不准确
+
+§644 我写「无法补齐」，容易让人理解成「游戏里有、我们没拿到」。
+用户直接问：「无法补齐的意思是游戏里也没有吗？」
+
+**这个必须去真源查，不能猜。**
+
+### 二、真源取证：读 bundle 的 AnimatorController
+
+**证据链四层**（`feiteliedadi_3` / `touch_idle12` 为例）：
+
+| 层 | 结果 |
+|---|---|
+| ① 配置表 `ship_l2d.json` | 有该行：`{"action":"touch_idle12","num":1,"time":0.1,"type":1}` |
+| ② `anim_state.json` 的 state 列表 | 有 `touch_idle12`（索引 77） |
+| ③ **AnimatorController 里该 state 的 BlendTree** | **0 个** |
+| ④ bundle 内 AnimationClip | 无该 clip |
+
+#### 决定性对比（同一 controller 内）
+
+```
+touch_idle1   m_BlendTreeConstantArray=1, NodeArray=1  -> has_tree   clip 存在
+touch_idle11  m_BlendTreeConstantArray=0, NodeArray=0  -> empty
+touch_idle12  m_BlendTreeConstantArray=0, NodeArray=0  -> empty
+touch_drag1   m_BlendTreeConstantArray=0, NodeArray=0  -> empty
+touch_drag9   m_BlendTreeConstantArray=0, NodeArray=0  -> empty
+```
+
+**正常动作的 BlendTree 有 1 个 node，这几个是 0。**
+⇒ **游戏自己的数据里这个 state 就是空壳**，运行时切过去同样无动作可播。
+
+### 三、准确表述
+
+| 不准确（§644 的写法） | 准确 |
+|---|---|
+| 「无法补齐」 | 游戏侧 state 的 BlendTree 为空，游戏运行时同样无动作可播 |
+| 「游戏侧未下发」 | 配置声明了动作名，但 Animator 的该 state 没挂任何 clip |
+
+**游戏里的表现和我们完全一致：点了没反应。**
+
+### 四、体检改为「去真源核验」，不再靠推断
+
+新增 `_probe_animator_states(model, names)`：读 bundle 的 AnimatorController，
+按 state 名建 `has_tree` / `empty` / `unknown` 映射（按 model 缓存，全库跑只读一次）。
+
+判据：
+
+```python
+bt = state.m_BlendTreeConstantArray
+nnode = len(bt[0].data.m_NodeArray) if bt else 0
+'has_tree' if (len(bt) > 0 and nnode > 0) else 'empty'
+```
+
+`check_B` 现在**按核验结果分流**，而不是一律 warn：
+
+```
+has_tree  -> error  这是真缺陷，我们提取漏了，需要补
+empty     -> info   游戏侧空壳，与游戏一致
+unknown   -> warn   读不到 controller，请人工核验
+```
+
+### 五、踩坑：UnityPy 必须显式设 FALLBACK_UNITY_VERSION
+
+```python
+UnityPy.config.FALLBACK_UNITY_VERSION = '2022.3.62f3'   # 与 extract_motions.py L42 一致
+```
+
+不设的话，对无版本标记的 bundle 直接放弃解析：
+
+```
+Error parsing file '...feiteliedadi_3' as 1: No valid Unity version found,
+and the fallback version is not correctly configured.
+```
+
+⇒ 探针全返回 `unknown` ⇒ 3 个动作全变 warn（等于没修）。
+**silent 退化成 unknown 是最容易漏的形态** —— 所以必须有 `unknown` 这一档显式报出来。
+
+### 六、双向验证（必须有区分力）
+
+```
+常态（不移除任何文件）：
+  [info] feiteliedadi_3   touch_idle12 【BlendTree 为空】与游戏一致
+  [info] shuixinghao_2    touch_idle21 【配置冗余】参数不在 moc3
+  [info] tianlangxing_5   touch_drag10 【BlendTree 为空】与游戏一致
+  => error 0, warn 0, info 124
+
+否定对照（临时移走 has_tree 的 touch_idle1.motion3.json）：
+  [error] 1 个动作【游戏侧 state 有 BlendTree 但 clip 缺失】—— 这是我们提取漏了，需要补: ['touch_idle1']
+  [info]  touch_idle12【BlendTree 为空】—— 与游戏一致
+  => 同模型内准确区分了「真缺陷」与「游戏侧空壳」
+  测完已还原文件
+```
+
+### 七、全库最终结果
+
+```
+error: 0    warn: 0    info: 124
+A B C D E F G 七项全绿
+```
+
+### 八、教训
+
+**「做不到」这个结论必须落到真源的具体字段上。**
+§644 我说「已查三条路径均走不通」——那三条都是**间接推断**
+（bundle 里没有、跨模型参数对不上、配置不含轨迹）。
+但真正的答案在 **AnimatorController 的 BlendTree 是否为 0**，
+那是直接证据，一条就能定论。
+
+**间接推断再充分，也替代不了一个直接字段。**
+
+### 九、涉及文件
+
+- `scripts/diag/l2d_health_check.py`
+  - 新增 `_probe_animator_states()`（含 `FALLBACK_UNITY_VERSION` 修正、按 model 缓存）
+  - `check_B` 的 ghost 分支改为按核验结果分 `has_tree`/`empty`/`unknown` 三档
+
