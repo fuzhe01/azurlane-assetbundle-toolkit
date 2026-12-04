@@ -43,7 +43,6 @@ WHITELIST = {
     ("build_curve_nature.py", "hi"): "if hi - lo < EPS: numeric comparison expr, not truthiness",
     ("build_motion_chain_map.py", "target"): "if target != model: equality check, not truthiness",
     ("build_param_drawables.py", "time"): "if time.time() - t0 > timeout: elapsed comparison",
-    ("build_ship_l2d_tips.py", "idle"): "idle is a LIST (_parse_number_list(...) or []); tests list non-empty",
     ("extract_anim_state.py", "idle"): "if idle is not None: correct form already",
     ("extract_motions.py", "duration"): "if duration <= 0: numeric comparison, not truthiness",
 }

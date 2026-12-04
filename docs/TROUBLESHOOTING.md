@@ -20739,7 +20739,8 @@ ougen_8 的 save_parameter 值需核（若全 0 则该模型本就该存）。
 真源：setParameterRevert() **只在 stopDrag(L260) 调一次**；checkReset(L928) 仅 
 ot _active 时递减。
 Unity：ApplyRevert() 在 OnClick(L277)+stopDrag(L252)+拖拽结束(L200) 三处调用。
-⇒ **差距**：ougen_8 的 revert 全为 -1（ApplyRevert 内 evert>0 不成立）⇒ 当前无实际副作用；
+⇒ **差距**：ougen_8 的 revert 全为 -1（ApplyRevert 内 
+evert>0 不成立）⇒ 当前无实际副作用；
    但语义不精确，遇到 revert>0 的模型会出现"点击也触发回弹"的真源外行为。
 
 ### 机制3：快照时机（参数进快照不被曲线抹掉）——**主修复到位，1 处数值 bug**
@@ -20779,7 +20780,8 @@ Unity：LateUpdate 用 dt = Time.deltaTime（真实帧间隔）。
     加 strip_comments 后更正。这是"判据读注释不读代码"的同类坑（与 §585 同源）。
 - P1 运行时往返：AlSaveRoundTrip 读 ①HasKey=True/GetFloat=-999（手动污染）→ 点后 ②1.000；
   清污染 + Unity 自写值后，**干净重启读回 1.00** ⇒ 存档闭环 PASS。
-  - 假故障记录：曾用 eg add /t REG_DWORD 手动写 0x3F800000 想模拟 float 1.0，
+  - 假故障记录：曾用 
+eg add /t REG_DWORD 手动写 0x3F800000 想模拟 float 1.0，
     Unity 读回 0.00；原因是手动值与 Unity PlayerPrefs float 编码不符，**非代码 bug**。
     真实写入侧（PlayerPrefs.SetFloat）读写一致，已证。
 
@@ -22373,3 +22375,66 @@ live2d.lua:1308-1323 GetDragBounds：
 ### ⚠️ 验证陷阱
 必须用 `Network.setCacheDisabled` + URL 时间戳，否则浏览器缓存旧 index.html，
 导致"代码改了但没生效"的假象（本轮踩到：数字标签数=0，实为缓存）。
+
+
+---
+
+## §634 提示光球功能整体移除，对齐 SIREN（2026-12-04）
+
+### 用户裁定
+> 「不需要提示光球功能了，删除对应文件，对齐 siren」
+
+### 为什么删（而不是继续修）
+前几轮（§630-§633）反复修位置/大小/形态/动画/编号，仍然不对。根因是**数据口径本身有歧义**：
+`l2dboundsui.lua:103-104` 的 `position/sizeDelta` 设在 `_dragsUI[slot9]`，
+那是 **bounds_tpl 实例（容器）**，不是光球 prefab；prefab 是它的子对象，
+另有 `GetOffset/GetScale`（`l2dboundsui.lua:189-218`）。
+把容器尺寸当光球尺寸 ⇒ 永远对不上。继续修需要重建整套几何链，
+而该功能对用户已无价值。
+
+### SIREN 的对照做法（"对齐"的依据）
+`SIREN-main/src/interaction/hints/index.js`：
+```
+L127/L144: h.dot.visible = h.label.visible = false;   // 默认不显示
+L303-305:  h.dot.beginFill(color, 0.35); drawCircle(spot.x, spot.y, 9);  // 仅半透明圆点，半径 9
+```
+⇒ SIREN **不加载任何 l2dui prefab 图标**，也默认不显示提示。
+删除后我们的默认行为与之一致：不做任何提示层渲染，交互靠点击命中。
+
+### 删除清单
+**代码（gallery_src/index.html，共 556 行）**
+| 块 | 行 | 内容 |
+|---|---|---|
+| A | 2403-2862 | L2TIPS / loadL2Tips / l2IconOf / buildPrefabIcon / pfSample / pfUpdateParticles / initL2IconLayer |
+| B | 2864-2872 | B3 看门狗注释 |
+| C | 2957-2975 | `__l2IconWatchdog` 补挂 |
+| D | 2984-2987 | renderLive2D 内 `loadL2Tips()` 调用 |
+| F | 3452-3492 | `waitIcons` 挂载 |
+| H | 7887-7909 | 「提示光球」按钮开关逻辑 |
+| 行内 | 3027 | `<div id="l2icons">` 容器 |
+| 行内 | 7502 | `<button id="l2IconsBtn">提示光球</button>` |
+
+**数据（Output/gallery_v2/）**
+`l2dui_icons.json`、`l2dui_prefabs.json`、`ship_l2d_tips.json`、`l2dui/`（13 PNG）
+
+**脚本（scripts/）**
+`build_ship_l2d_tips.py`、`diag/build_l2dui_icons.py`、`diag/parse_l2dui_prefab.py`、
+`diag/parse_particles.py`、`diag/export_l2dui_prefabs.py`、`diag/siren_diff_capture.py`、
+`diag/a_tips_coverage.py`、`diag/make_l2dui_sheet.py`
+
+**文档**：`DIAG_light_orb_{shape,position,exact_repro}_*.md` 三份
+
+### 判据（实测）
+```
+模型: 610x359 visible=true alpha=1 scale=0.065（正常渲染）
+bootErr=null，无 JS 错误
+#l2icons 容器: 不存在 ✅
+#l2IconsBtn 按钮: 不存在 ✅
+控制条按钮: 8 个（原 9 个，减掉提示光球）
+动作下拉: 110 个，判定区/参数面板/重置按钮均可用
+全库脚本残留: 0（docs 历史记录除外）
+```
+
+### 保留什么
+- **交互能力完全不变**：命中走点击反查 drawable，从不依赖光球（用户 2026-12-03 已明确）。
+- `docs/` 里历史记录（DIAG_icon_layer_*、GOAL_siren_parity 等）保留，作为决策溯源。
