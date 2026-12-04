@@ -78,6 +78,9 @@ def main():
                     help='跳过 ship_l2d → ship_l2d_map.json（回落目标/门控/联动/平滑真源）')
     ap.add_argument('--skip-state-params', action='store_true',
                     help='跳过 infer_state_params（跨状态量推断兜底）')
+    ap.add_argument('--skip-fades', action='store_true',
+                    help='跳过 anim_state.fades → motion3 Meta 回写（默认必须跑：'
+                         'extract_motions 把 FadeInTime 写死 0，不跑则动作全硬切）')
     args = ap.parse_args()
 
     check_prereq()
@@ -185,6 +188,18 @@ def main():
         for n in names:
             run([PY, os.path.join(HERE, 'extract_anim_state.py'), '--name', n], lg, cwd=P.ROOT)
         run([PY, os.path.join(HERE, 'extract_anim_state.py'), '--all'], lg, cwd=P.ROOT)
+
+    # ---- 4.5 动作转场时长回写（2026-12-04 新增）----
+    # 🔴 为什么必须有这一步：`extract_motions.py` 把 Meta.FadeInTime/FadeOutTime
+    #    全局写死 0（官方 motion3 的"格式样子"），游戏真实转场时长在
+    #    Animator 的 m_TransitionDuration，由 extract_anim_state 落到
+    #    anim_state.json[model].fades。**没有人把它写回 motion3 ⇒ 全部动作硬切**，
+    #    观感 = "动作衔接不丝滑"（用户实测报过）。
+    # ⚠️ 必须排在 anim_state 之后、且原地写 Output/Live2D（该脚本的 --out 只改写入目录，
+    #    读的还是 LIVE2D_OUT，跨目录跑会因"读到旧值判定无需修改"而空转 —— 实测假绿）。
+    if not args.skip_fades:
+        track('motion_fades')
+        run([PY, os.path.join(HERE, 'diag', 'apply_motion_fades.py'), '--all'], lg, cwd=P.ROOT)
 
     # ---- 5. 权威交互配置（ship_l2d → ship_l2d_map.json）----
     # 🔴 2026-11-02 新增。这是「回落目标 fallback_idle / 触发门控 enable+ignore /

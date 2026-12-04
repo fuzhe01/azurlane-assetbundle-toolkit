@@ -61,11 +61,24 @@ def main():
     ap.add_argument('--name')
     ap.add_argument('--all', action='store_true')
     ap.add_argument('--out', help='输出目录（默认原地写 Output/Live2D）')
+    ap.add_argument('--src',
+                    help='读取目录（默认：给了 --out 就读 --out，否则读 Output/Live2D）。'
+                         '跨目录变换必须显式指定，否则会读到另一批产物而空转')
     args = ap.parse_args()
 
     anim = json.load(open(ANIM_STATE, encoding='utf-8'))
-    src = LIVE2D_OUT
+    # ═══ 2026-12-04 修：`--out` 之前只改写入目录，**读的还是 LIVE2D_OUT** ═══
+    # ## 症状
+    # 用 `--out 临时目录` 做试管验证时，它读的是正式目录里的旧产物
+    # （FadeInTime 已是 0.5）⇒ 判定"无需修改"⇒ 报「改 0 个」直接空转。
+    # 实测：对刚由 extract_motions 生成的临时产物跑 `--out`，100% 假绿。
+    # ## 修法
+    # 显式 `--src` 指定读取目录；只给 `--out` 时按"in-place 语义"读同一目录
+    # （原来的默认行为是读 LIVE2D_OUT，与 --out 组合时静默错配）。
+    src = args.src or (args.out if args.out else LIVE2D_OUT)
     dst = args.out or LIVE2D_OUT
+    if not os.path.isdir(src):
+        ap.error(f'源目录不存在: {src}')
     if args.name:
         models = [args.name]
     elif args.all:

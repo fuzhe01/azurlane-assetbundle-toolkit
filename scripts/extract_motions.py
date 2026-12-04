@@ -596,10 +596,40 @@ def build_motion(clip, targets, verbose=False, const_info=None, model_name=None)
             "UserDataCount": 0,
             "TotalUserDataSize": 0,
         },
-        "Curves": curves,
+        "Curves": _sort_curves_by_target(curves),
         "UserData": [],
         "Physics": None,
     }
+
+
+# ═══ 2026-12-04：曲线按 Target 分组排序（导出侧根治）═══
+# ## 真源机制（SIREN l2d/motion/patches.js:13-16 原文）
+# 「内核求值循环按曲线类型顺序遍历（Model→Parameter→PartOpacity 三段各一个循环），
+#   遇类型切换即停。曲线数组里目标混排时，其后所有同型曲线整体失去求值。」
+# ## 实测规模（全库审计 8270 个 motion3）
+# 未排序 1808 个（21.9%），涉及 167/264 模型，其中 idle 类 79 个模型。
+# 最严重：gaoxiong_7 88 个、gezi_2 57 个、kebensi_2 49 个。
+# ⇒ 动作看起来在播，但类型切换点之后的同型曲线**从未生效**（尤其 PartOpacity 换装/显隐）。
+# ## 为什么在导出侧做
+# 运行期排序（gallery_src 的 normalizeCurveTargetOrder）只是兜底，
+# 每次加载都要扫一遍数组；导出时排一次，运行时零成本。
+# ⚠️ 必须是**稳定排序**：同 Target 内的相对次序不能变（曲线求值顺序有语义）。
+_TARGET_RANK = {"Model": 0, "Parameter": 1, "PartOpacity": 2}
+
+
+def _sort_curves_by_target(curves):
+    """按 Model→Parameter→PartOpacity 稳定排序；已分组则原样返回（不动数据）。"""
+    if not curves:
+        return curves
+    last = -1
+    for c in curves:
+        r = _TARGET_RANK.get(c.get("Target"), _TARGET_RANK["Parameter"])
+        if r < last:
+            # 混排 ⇒ 稳定排序（Python sort 是稳定的，同 rank 保持原序）
+            return sorted(curves, key=lambda x: _TARGET_RANK.get(
+                x.get("Target"), _TARGET_RANK["Parameter"]))
+        last = r
+    return curves
 
 
 def process_model(model_name, verbose=False):

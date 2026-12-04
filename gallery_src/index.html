@@ -4713,6 +4713,8 @@ async function renderLive2D(s, sk){
     const TARGET_ORDER={Model:0,Parameter:1,PartOpacity:2};
     const normalizeCurveTargetOrder=(data)=>{
       try{
+        /* 消融对照开关：?curvesort=0 或 window.__l2CurveSortOff=1 关闭排序 */
+        if(window.__l2CurveSortOff===1 || /[?&]curvesort=0/.test(location.search)) return data;
         const curves=data&&data.Curves;
         if(!curves||!curves.length) return data;
         let lastRank=-1, needSort=false;

@@ -5196,3 +5196,232 @@ SIREN 的降级策略是**宁可产出结构合法的缺字段产物，也不中
   `scripts/diag/build_ship_l2d_tips.py`（已随提示光球功能移除，仅作历史参考）
 - 相关判据：`docs/WORKFLOWS.md` WF-15（承重文件白名单）、
   `safe-pipeline-fix-targeted-rerun` 技能（换源零回退比对）
+
+---
+
+## WF-72 换设备重建画廊：完整清单与步骤（2026-12-04 收敛）
+
+> 目标：在一台**全新机器**上，从零把画廊重建到可用状态。
+> 本文档是唯一权威清单，源自我在本机逐项核实的依赖关系。
+> 最后核实：2026-12-04。
+
+---
+
+## 一、你必须有（不在 git 里，丢了不可复原）
+
+### 1.1 不可复原的输入（最高优先级）
+
+| 路径 | 内容 | 大小 | 为什么不可复原 |
+|---|---|---|---|
+| `inputs/azdata/` | 权威元数据（皮肤表/属性表/版本） | 约 15 MB | 社区快照滞后，游戏配置包 `sharecfgdata/*` 自定义加密，本机无法重取 |
+| `D:\AzurLaneLuaScripts\CN\` | 游戏 Lua 脚本真源 | 约 1 GB | 从游戏包解密导出，需重新走解密流程 |
+| `files/AssetBundles/` | 游戏资源包 | 约 40 GB | 来自设备 `adb pull`，需设备上游戏内下载过对应内容 |
+
+**备份建议**：这三项单独拷到移动硬盘。`inputs/azdata` 尤其重要——它是整个元数据链的根。
+
+### 1.2 可重建但耗时的产物
+
+| 路径 | 内容 | 重建耗时 |
+|---|---|---|
+| `Output/Live2D/` | 264 个 Live2D 模型 | 约 2-4 小时 |
+| `Output/gallery_v2/` | 画廊数据（9 个 JSON，约 60 MB） | 约 30-60 分钟 |
+| `Output/Paintings_v2/` | 静态立绘 | 约 1-2 小时 |
+| `Output/Spine_v2/` | Spine 动态立绘 | 约 30 分钟 |
+
+**建议**：如果赶时间，直接拷 `Output/` 过去（约 45 GB），省掉重建。
+
+### 1.3 外部工具（需重新安装）
+
+| 工具 | 默认路径 | 用途 | 环境变量覆盖 |
+|---|---|---|---|
+| **AssetStudioModCLI.exe** | `D:\AzurLaneTools\AssetStudioCLI\` | 提取 Live2D 动作（rebuild 必需） | `AL_ASCLI` |
+| MuMu 模拟器 + adb | 自动探测 | 拉取资源包 | `AL_ADB` |
+| Python 3.15 | — | 全部脚本 | — |
+| UnityPy 1.25.4 | pip | 解包 | — |
+
+**⚠️ AssetStudioModCLI 是最大的换设备风险点**：
+- `rebuild_live2d_full.py` 硬编码 `D:\AzurLaneTools\...`
+- 虽然支持 `AL_ASCLI` 环境变量，但**文档之前没写**
+- 没有它，`rebuild_live2d_full.py` 会在第 59 行 `sys.exit('[FATAL] 找不到 AssetStudioModCLI')`
+
+---
+
+## 二、环境变量（可选，但强烈建议）
+
+| 变量 | 作用 | 默认值 |
+|---|---|---|
+| `AL_ASSETS_ROOT` | 指定仓库根（当脚本不在标准位置时） | 自动从 `scripts/` 反推 |
+| `AL_LUA_ROOT` | 游戏 Lua 真源位置 | `D:\AzurLaneLuaScripts\CN` |
+| `AL_ASCLI` | AssetStudioModCLI 路径 | `D:\AzurLaneTools\...` |
+| `AL_ADB` | adb 路径 | 自动探测 |
+
+`paths.py` 的实现（`scripts/paths.py:24-38`）：环境变量优先 → 否则从 `scripts/` 的父目录反推 → 校验该目录下有 `scripts/`。
+
+---
+
+## 三、重建步骤
+
+### 3.0 前置检查
+
+```powershell
+py -3 scripts/diag/check_env.py          # Python + UnityPy 载荷级验证
+py -3 scripts/diag/check_inputs.py       # inputs/azdata 完整性（台账 MANIFEST.json）
+```
+
+### 3.1 Live2D 全量重建
+
+```powershell
+# 干跑（不动产物，先看清单）
+py -3 scripts/rebuild_live2d_full.py --all
+
+# 正式执行（会把旧 Output/Live2D move 到 .diag/_old_live2d_<stamp>/ 作回滚）
+py -3 scripts/rebuild_live2d_full.py --all --yes
+```
+
+**管线顺序**（`rebuild_live2d_full.py`）：
+
+```
+① reconstruct_live2d.py   → model3/moc3/physics3/textures
+② AssetStudioModCLI       → 完整 motions
+③ fix_model3.py           → 修 model3（HitAreas/EyeBlink/LipSync）
+④ extract_anim_state.py   → anim_state.json（含 fades 真源）
+⑤ 【2026-12-04 新增】apply_motion_fades.py → 动作转场时长回写
+⑥ build_ship_l2d_map.py   → 交互配置映射
+⑦ infer_state_params.py   → 跨状态参数推断兜底
+```
+
+**⚠️ 第 ⑤ 步是本文档新增的关键步骤**：
+`extract_motions.py` 把 `Meta.FadeInTime` 全局写死 `0`，游戏真实转场时长在 Animator 的
+`m_TransitionDuration`，由第 ④ 步落到 `anim_state.json[model].fades`。
+**没有人把它写回 motion3 ⇒ 所有动作硬切**，观感是"动作衔接不丝滑"。
+
+之前 `rebuild_live2d_full.py` **漏了这一步**，2026-12-04 已补上。
+
+### 3.2 画廊数据重建
+
+```powershell
+py -3 scripts/build_gallery_index.py     # 索引
+py -3 scripts/build_motion_chain_map.py  # 动作链
+py -3 scripts/build_costume_params.py    # 装扮参数
+py -3 scripts/build_motion_curve_sets.py # 曲线集
+py -3 scripts/build_l2d_shift.py         # 构图位移
+```
+
+或走编排器（推荐，自带判据）：
+
+```powershell
+py -3 scripts/update_pipeline.py --plan      # 只读：这次会动什么
+py -3 scripts/update_pipeline.py             # 跑到 review 就停
+py -3 scripts/update_pipeline.py --approve <阶段>
+```
+
+### 3.3 部署与验证
+
+```powershell
+py -3 scripts/deploy_gallery.py              # 正本 → 运行目录
+py -3 scripts/deploy_gallery.py --relink     # 重建硬链
+py -3 scripts/deploy_gallery.py --check      # 要求 6/6 同 inode，漂移 0
+```
+
+---
+
+## 四、已知的坑（换设备会踩）
+
+### 4.1 `apply_motion_fades.py` 的 `--out` 曾静默空转（已修）
+
+```python
+# 修复前
+src = LIVE2D_OUT                    # 永远读正式目录
+dst = args.out or LIVE2D_OUT        # 只改写入
+# ⇒ 用 --out 指向临时目录时，读的是正式目录的旧产物（FadeInTime 已 0.5）
+# ⇒ 判定"无需修改" ⇒ 报「改 0 个」⇒ 假绿
+```
+
+**修复**：新增 `--src` 参数；只给 `--out` 时按 in-place 语义读同一目录。
+
+**判据**：对刚生成的临时产物跑 `--out`，若报「改 N 个」且 N>0 才说明真的读到目标目录。
+
+### 4.2 `rebuild_live2d_full.py` 依赖硬编码 exe 路径
+
+没有 `AssetStudioModCLI.exe` 时会在第 59 行 `sys.exit`。
+**换设备先装它，或设 `AL_ASCLI`**。
+
+### 4.3 `Output/` 不在 git 里
+
+8270 个 motion3 / 786 MB，无版本兜底。任何批量重写前：
+
+```powershell
+py -3 scripts/diag/motion3_baseline.py   # 生成基线清单（路径+大小+sha256）
+```
+
+重写后用清单逐文件比对 sha256 证零回退。
+
+### 4.4 硬链接会断
+
+`gallery_src/index.html` 与 `Output/gallery_v2/index.html` 是硬链接。
+**任何"写临时文件 + 改名"的保存都会断链**（编辑器的原子保存即如此）。
+⇒ 改完必须跑 `deploy_gallery.py --check`，红了按顺序收：
+`deploy_gallery.py` → `git commit` → `--relink` → `--check`。
+
+### 4.5 Live2D 曲线 Target 排序（运行期已兜底）
+
+全库 8270 个 motion3 中 1808 个（21.9%）曲线未按 `Model→Parameter→PartOpacity` 分组。
+Cubism 内核求值循环**遇类型切换即停**，切换点之后的同型曲线整体失效。
+**页面已在 `createMotion` 里加 `normalizeCurveTargetOrder` 兜底**（成本 <5ms，不可感知）。
+⇒ 重建后的数据即使未排序，页面也能正确播放。无需额外处理。
+
+---
+
+## 五、最小可行重建（赶时间版）
+
+如果只想尽快让画廊跑起来：
+
+```
+1. 拷 inputs/azdata/          （不可复原，必须有）
+2. 拷 Output/                 （45 GB，省掉 4 小时重建）
+3. 拷 D:\AzurLaneLuaScripts\CN\
+4. 装 Python 3.15 + UnityPy 1.25.4
+5. 装 AssetStudioModCLI（若还要重建 Live2D）
+6. py -3 scripts/deploy_gallery.py --check
+7. py -3 gallery_src/_gallery_server.py   （或启动资产浏览器.bat）
+```
+
+---
+
+## 六、验证清单（重建后逐项过）
+
+```
+□ py -3 scripts/diag/check_env.py            Python/UnityPy 载荷级通过
+□ py -3 scripts/diag/check_inputs.py         inputs/azdata 台账一致
+□ py -3 scripts/deploy_gallery.py --check    6/6 同 inode，漂移 0
+□ 打开画廊任选 3 个模型，确认：模型出现 / 动作能播 / 点击有反应 / 转场流畅
+□ 抽查一个模型的动作 FadeInTime 是否为 0.5（不是 0）：
+    py -3 -c "import json;print(json.load(open(r'Output/Live2D/ougen_8/motion/idle.motion3.json',encoding='utf-8'))['Meta']['FadeInTime'])"
+    → 应输出 0.5；输出 0.0 说明第 ⑤ 步没跑
+```
+
+---
+
+## 七、涉及文件
+
+**核心重建**
+- `scripts/rebuild_live2d_full.py` — Live2D 全量重建编排（本文档新增 fades 步骤）
+- `scripts/reconstruct_live2d.py` — UnityPy 解包
+- `scripts/extract_motions.py` — 动作提取（FadeInTime 恒 0，配合 ⑤ 使用）
+- `scripts/diag/apply_motion_fades.py` — 转场时长回写（本文档新增 `--src`）
+- `scripts/fix_model3.py` — model3 修补
+
+**数据构建**
+- `scripts/build_gallery_index.py`、`build_motion_chain_map.py`、
+  `build_costume_params.py`、`build_l2d_shift.py`
+
+**编排与部署**
+- `scripts/update_pipeline.py` — 11 阶段编排器（自带判据）
+- `scripts/deploy_gallery.py` — 部署 + 硬链检查
+
+**诊断**
+- `scripts/diag/check_env.py`、`check_inputs.py`、`motion3_baseline.py`
+
+**路径与环境**
+- `scripts/paths.py` — 全部路径常量与环境变量覆盖
+- `docs/WORKFLOWS.md` WF-15「承重文件白名单」— 清理磁盘前必读
