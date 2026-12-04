@@ -220,7 +220,26 @@ def parse_prefab(name, atlas, sprite_names):
             em = getattr(ps, 'EmissionModule', None)
             sm = getattr(ps, 'SizeModule', None)
             cm = getattr(ps, 'ColorModule', None)
+            # 粒子发射器所在的 GameObject + RectTransform（位置/名字）
+            go_name = None
+            emitter_pos = None
+            gop = getattr(ps, 'm_GameObject', None)
+            if gop is not None:
+                go = objs.get(('GameObject', gop.path_id))
+                if go is not None:
+                    go_name = getattr(go, 'm_Name', None)
+                    for cref in (getattr(go, 'm_Component', []) or []):
+                        cp = getattr(cref, 'component', None)
+                        if cp is None:
+                            continue
+                        t2 = type_by_pid.get(cp.path_id)
+                        if t2 == 'RectTransform':
+                            rt = objs.get((t2, cp.path_id))
+                            emitter_pos = vec3(getattr(rt, 'm_AnchoredPosition', None))
+                            break
             result['particles'].append({
+                'go': go_name,
+                'emitterPos': emitter_pos,
                 'duration': f(getattr(ps, 'lengthInSec', 0)),
                 'looping': bool(getattr(ps, 'looping', False)),
                 'lifetime': curve(getattr(im, 'startLifetime', None)) if im else None,

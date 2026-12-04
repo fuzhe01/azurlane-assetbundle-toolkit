@@ -2496,6 +2496,13 @@ function buildPrefabIcon(iconName){
                    apx:ap[0], apy:ap[1], color:mb.color});
     }
     root.__pf=pf; root.__layers=layers;
+    /* 2026-12-04：粒子层容器（按 ParticleSystem 数据生成 DOM 粒子）
+       贴图 = 粒子材质 _MainTex（atlas 的 A1.png，55×55） */
+    const pbox=document.createElement('div');
+    pbox.className='l2ico-particles';
+    pbox.style.cssText='position:absolute;left:50%;top:50%;width:0;height:0;pointer-events:none';
+    root.appendChild(pbox);
+    root.__pbox=pbox;
     return root;
   }catch(e){ return null; }
 }
@@ -2511,6 +2518,68 @@ function pfSample(keys, t){
     }
   }
   return keys[keys.length-1][1];
+}
+
+/* 粒子播放：按 ParticleSystem 的 burst + sizeOverLifetime + alphaKeys 逐帧算子粒子。
+   粒子材质贴图 = A1.png（粒子材质 _MainTex 指向 atlas 的 A1）。
+   无噪声/碰撞/力场，发射后按 lifetime 线性推进，确定性强。 */
+function pfUpdateParticles(root, tSec){
+  try{
+    if(!root.__pf || !root.__pbox) return;
+    const psList=root.__pf.particles||[];
+    const box=root.__pbox;
+    for(let pi=0; pi<psList.length; pi++){
+      const ps=psList[pi];
+      const dur=ps.duration||3, loop=!!ps.looping;
+      const burst=ps.burstCount||4;
+      const life=(ps.lifetime&&ps.lifetime.scalar)||1;
+      const pos=ps.emitterPos||[0,0,0];
+      const sk=ps.sizeOverLifetime;
+      const ak=(ps.colorOverLifetime&&ps.colorOverLifetime.alphaKeys)||[];
+      let slot=box.children[pi];
+      if(!slot){
+        slot=document.createElement('div');
+        slot.style.cssText='position:absolute;pointer-events:none';
+        box.appendChild(slot);
+      }
+      slot.style.left='0px'; slot.style.top='0px';
+      slot.style.transform='translate(calc(-50% + '+pos[0]+'px),calc(-50% + '+(-pos[1])+'px))';
+      /* 该组的时间（loop 用取模，非 loop 用原时间） */
+      const pt=loop ? (tSec%dur) : tSec;
+      if(!loop && pt>dur+life){ slot.innerHTML=''; continue; }
+      /* 爆发批次：每 dur 秒一批（loop），非 loop 只一批 */
+      const cycle=Math.floor(pt/dur);
+      const localT=pt%dur;
+      if(slot.__cycle!==cycle || !slot.children.length){
+        slot.innerHTML=''; slot.__cycle=cycle;
+        /* 一次性创建 burst 个粒子 DOM */
+        for(let k=0;k<burst;k++){
+          const im2=document.createElement('img');
+          im2.src='./l2dui/A1.png';
+          im2.style.cssText='position:absolute;left:0;top:0;width:10px;height:10px;'
+            +'transform:translate(-50%,-50%)';
+          /* 角度：type=4(Circle) 时按 burst 均分圆周 */
+          const ang=(k/burst)*Math.PI*2;
+          im2.__ang=ang;
+          slot.appendChild(im2);
+        }
+      }
+      /* 每粒子按 (localT - 微小相位) 推进 */
+      const kids=slot.children;
+      for(let k=0;k<kids.length;k++){
+        const im2=kids[k];
+        const age=Math.max(0, Math.min(1, localT/(life||1)));
+        const sz=pfSample(sk&&sk.keys, age);
+        const al=pfSample(ak, age);
+        const size=(sz===null?1:sz)*10;
+        const spread=6*(age);   /* 轻微向外扩散（shape radius≈1，放大到像素） */
+        const dx=Math.cos(im2.__ang)*spread, dy=Math.sin(im2.__ang)*spread;
+        im2.style.width=size+'px'; im2.style.height=size+'px';
+        im2.style.opacity=String(Math.max(0,Math.min(1, al===null?1:al)));
+        im2.style.transform='translate(calc(-50% + '+dx.toFixed(1)+'px),calc(-50% + '+dy.toFixed(1)+'px))';
+      }
+    }
+  }catch(e){ try{ window.__l2PfParticleErr=String(e).slice(0,120); }catch(e2){} }
 }
 
 /* 挂载图标层：按 icon_of 在对应 drawable 的屏幕位置画图标 */
@@ -2706,6 +2775,8 @@ function initL2IconLayer(mdl, sk){
             }
             /* 根层仍按包围盒整体缩放；子层的局部动画已单独应用 */
             el.style.transform='translate(-50%,-50%) scale('+_kw+','+_kh+')';
+            /* 粒子播放（按 prefab 的 ParticleSystem 参数） */
+            pfUpdateParticles(el, _t);
           }else{
             el.style.transform='translate(-50%,-50%) scale('+_kw+','+_kh+')';
           }

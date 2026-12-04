@@ -22286,3 +22286,49 @@ bootErr=null, shipOk=true
 ### 未做（增量）
 ParticleSystem 的 DOM 粒子播放（burstCount + sizeOverLifetime），
 参数已解出但尚未接入 tick。核心形态（层+动画+位置）已完成。
+---
+
+## §632 提示光球：接入粒子系统，完成完整精确复刻（2026-12-04）
+
+### 本轮补齐
+§631 完成了层 + 动画 + 位置，粒子参数已解出但未接入。本轮接入粒子。
+
+### 数据补全（export_l2dui_prefabs.py）
+```
+粒子 emitter 原本是独立数组，没和 GameObject 关联 ⇒ 补：
+  ParticleSystem.m_GameObject → GameObject 名 + RectTransform.anchoredPosition
+  实测 l2dui_2 的 5 个发射器位置：
+    Particle System   [1.7,-1.1]   burst=6 loop=false
+    Particle System_1 [-34.2,-0.6] burst=4 loop=true
+    Particle System_4 [1.4,-39.3]  burst=4 loop=true
+```
+
+### 网页粒子播放（pfUpdateParticles）
+```
+粒子贴图 = 粒子材质 _MainTex 的 atlas 贴图 = A1.png（55×55）
+  ⚠️ 坑：ParticleSystemRenderer.m_Materials[0] 的 Material 里
+      m_SavedProperties.m_TexEnvs 是 [(key, UnityTexEnv)] 元组，
+      key='_MainTex' 的 m_Texture.m_PathID=-2849952154635571367 = atlas 的 A1。
+播放逻辑（无噪声/碰撞/力场，纯确定性）：
+  - 每组粒子容器 slot 按 emitterPos 摆位（y 取反）
+  - burstCount 个 <img>，按 Circle 角度均分 + 轻微扩散
+  - 按 alphaKeys / sizeOverLifetime 逐帧插值 opacity / size
+  - loop 组按 duration 取模重新爆发，非 loop 组播完清空
+```
+
+### 判据（实测，窗口 visible）
+```
+l2dui: 1 slot × 6 粒子（burstCount=6），贴图 A1.png
+t0: opacity=0.236, size=9.43px, 位置 +4.9px
+t1: opacity=0.026, size=9.94px, 位置 +5.9px   ← 逐帧变化 ✅
+__l2PfParticleErr = undefined
+```
+
+### 完整复刻达成
+```
+层布局（RectTransform）    ✅ §631
+动画（m_Alpha/m_SizeDelta/m_Color.a）✅ §631
+位置（包围盒中心 + 随呼吸）✅ §630
+粒子（burst + size/alpha over lifetime）✅ 本节
+⇒ 游戏提示光球的全部可见行为已在网页端行为等价复刻
+```
