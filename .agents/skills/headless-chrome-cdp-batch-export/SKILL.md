@@ -39,6 +39,14 @@ version: 1.8.8
 2. **独立 `--user-data-dir` + 清残留 chrome**：必须用独立 profile 目录，且启动前杀掉使用同一目录的残留 chrome 进程，否则调试端口被旧进程占用，`/json` 返回的是旧会话的 tab。
 3. **WebGL 走软渲染**：无头环境 GPU 不可用，WebGL 页面会黑屏或崩溃。加 `--enable-unsafe-swiftshader --use-angle=swiftshader` 强制 SwiftShader 软渲染。实测 2400px 长边约 2s/张，可接受；输出尺寸设上限防纹理超限。
 4. **`toBlob` 需要 `preserveDrawingBuffer:true`**：WebGL 上下文创建时必须传 `preserveDrawingBuffer: true`，否则事件循环清空帧缓冲后 `toBlob`/`toDataURL` 拿到黑图或空图。批量循环里逐项 `dispose()` 纹理/资源，防 4096² 页纹理堆爆显存。
+4b. **连不上浏览器时先怀疑探针自己，而不是 chrome**。真实案例（2026-10-08）：在 `main()` 里写了
+   一句 `import urllib.parse`，Python 把 `urllib` 当成**该函数的局部名**，于是同一函数里更早的
+   `urllib.request.urlopen(...)` 每次抛 `UnboundLocalError`；而那段轮询写的是 `except Exception: pass`，
+   于是报错被完全吞掉，症状变成"chrome 起不来 / 连不上浏览器"，白查四轮。
+   ⇒ ① **函数内不要 import 顶层已导入的模块**（要子模块就在文件头 `import urllib.parse`）；
+   ② 轮询/重试的 `except` 必须**只容忍连接类异常**（`OSError/URLError/ValueError`），
+   其余原样抛出或打印——`NameError/UnboundLocalError/AttributeError` 是探针坏了，不是环境没就绪。
+   ③ 排障时先打印 `proc.poll()` 与最后一次异常类型，再动启动参数。
 5. **`Runtime.evaluate` 前须等页面就绪**：`/json` 出现 tab ≠ 页面加载完成。探针若在目标 DOM（如 `#prog`）存在前发送，evaluate 返回 null 或抛异常。驱动脚本应对 `null` 探针结果做容错重试，或先 evaluate 一个存在性检查再进入正常轮询。
    ⚠️ **`about:blank` 是这条的致命变种（2026-10-27 实测）**：CDP 连上 tab 时执行上下文可能还停在 `about:blank`，
    而**空白页的 `readyState` 天生就是 `'complete'`** ⇒ `while (readyState !== 'complete') sleep()` 第一次判就放行，
@@ -78,7 +86,6 @@ version: 1.8.8
    否则全库全绿没有区分力。本项目固化入口：
    `py -3 scripts/diag/migrate_chrome_launch.py --audit`（退出码 0 = 干净）。
 
-## 验证类任务的额外坑（做"批量断言"而非"批量导出"时）
 
 1. **断言要读运行时状态，别用画面代理指标**。判"动画/交互是否生效"要读引擎内部状态（如 Live2D 的 `motionManager.state.currentGroup`、Spine 的 `anim.getCurrent`）。帧哈希/`drawImage` 比对两头都骗人：无头环境 rAF 被节流 → **假阴性**；而 physics/眨眼等常驻动画让帧一直变化 → **假阳性**（曾据此误判"动画正常"）。
 2. **异步生效要等一拍再断言**。触发函数内部常含 `fetch`（如 Live2D 加载 motion JSON），调用后立刻读状态会拿到空值 → 误判失败。加 ~1.5s 等待再采样。另注意某些状态会**自动回落**（idle 播完 `currentGroup` 归 null），所以"值变了"才是被触发的证据。
@@ -115,7 +122,7 @@ version: 1.8.8
 8. **探针脚本不要在启动时清空整个输出目录**——同一轮里第二次运行会把上一轮的证据删掉。
    只删本次要重产出的那些 key；跨轮对比依赖旧产物。
 
-### 视觉 / 交互态专用（2026-09-28~30 几轮前端改版攒下的，每条都对应一次假灯）
+## 深入参考（按需加载，不要一次全读）
 
 9. **CSS 伪类只能被"真实输入"点亮**。`el.dispatchEvent(new MouseEvent('mousemove'))`
    不会让 `:hover` / `:focus-visible` 命中——伪类由浏览器**命中测试**决定，不由事件决定。
@@ -444,6 +451,9 @@ version: 1.8.8
       ⇒ 一律改成**轮询到值变了再采样**（`for(i<40 && text==='0:00') await 250`），
       这是第 2 条在媒体场景下的具体形态；固定等待造成的假红已经在项目里出现过三次。
 
+| 主题 | 参考件 |
+|---|---|
+| 验证类任务额外坑（视觉/交互态、画廊探针、帧时归因、像素验收、遮罩、分批渲染） | `references/verification-pitfalls.md` |
 
 37. **CDP 批量导出前的"作业源"检查（2026-10-17 实测，一次空转的根因）**：
     驱动脚本若从 `index.js` 读 `spineSkins`（folder 字符串数组）生成作业，必须先确认它不是 `[]`。

@@ -2,9 +2,10 @@
 """生成画廊 BGM 页的数据 `Output/gallery_v2/bgm.json`（自包含，前端不再回头读 .diag）。
 
 三个来源，缺后两个也能跑（只是没有中文名）：
-  1. `Output/Audio/BGM*/*.ogg` —— 曲目本体（时长优先取 `transcode_bgm.py` 的台账（按 codec 分文件），缺则 ffprobe）
+  1. `Output/Audio/BGM*/*.flac` —— 曲目本体（时长优先取 `transcode_bgm.py` 的台账（按 codec 分文件），缺则 ffprobe）
   2. `.diag/sharecfg_re/lua_json/music_collect_config.json` —— 官方中文曲名（实测 54 首）
   3. `.diag/sharecfg_re/lua_json/music_album.json` —— 11 张专辑的中文名
+  4. `.diag/sharecfg_re/lua_json/beat_game_music.json` —— 音游 12 首（song01-12；11/12 有官方名）
 ⚠️ 2/3 在 `.diag/`（gitignore、可再生的解表产物），所以**名字一律烘进 bgm.json**，
    前端只读 bgm.json；这两张表读不到时打警告并降级成 slug，不静默出半截数据。
 
@@ -24,7 +25,8 @@ import paths as P
 LUA = os.path.join(P.ROOT, '.diag', 'sharecfg_re', 'lua_json')
 
 # 「出处」= 哪张配置表引用了这首曲子。标签是**按这张表在配什么**给的，不是游戏自己的曲库分类。
-# 这 12 张表来自对 774 张 lua 表的一次全量扫描（2026-10-06）；`--rescan` 会重扫并报告新出处。
+# 这 13 张表来自对 779 张 lua 表的逐字段扫描（2026-10-06 全量；2026-10-17 复扫确认
+# 名单外再无 ≥5 处的精确引用源，只有 1~4 处的散点垃圾）；`--rescan` 会重扫并报告新出处。
 SCENE_TABLES = {
     'voice_bgm': '主界面 / 通用场景',
     'activity_sp_story': '活动剧情',
@@ -38,9 +40,15 @@ SCENE_TABLES = {
     'world_expedition_data': '大世界远征',
     'login': '登录界面',
     'activity_series_enemy_story': '活动敌方剧情',
+    'beat_game_music': '音游',
 }
 # 表里若有这些字段，就把值当"这一行的中文名"带出来（宿舍房间名、剧情名…）
 LABEL_FIELDS = ('room', 'name', 'album_name', 'title', 'story_name', 'map_name')
+# 个别表的"名字字段"不走默认校验：`beat_game_music.music_name` 是官方曲名，
+# 会带拉丁字母（`無限大HearT`），默认的"不得出现连续拉丁字母"会把整列判掉 ⇒ 单独放行。
+TABLE_LABEL_OVERRIDE = {
+    'beat_game_music': (('music_name',), lambda s: bool(s and s.strip()) and len(s) <= 30),
+}
 # ⚠️ 但**不是每张表的 `name` 都是给人看的**：实测 `expedition_data_by_map` / `memory_storyline`
 #    的 `name` 装的是内部代号（`浮樱影华-下篇||CHAPTER_EX||E_X`、`EP2-1 发生于行动前的事`），
 #    搬到界面上就是噪声。所以按内容筛：要含中文、不含代码分隔符、不太长。
@@ -62,7 +70,14 @@ USAGE = [('battle', '战斗'), ('boss', 'BOSS 战'), ('story', '剧情'), ('them
          ('idol', '偶像'), ('login', '登录'), ('main', '主界面'), ('backyard', '后宅'),
          ('room', '宿舍'), ('event', '活动'), ('richang', '日常'), ('airraid', '空袭'),
          ('ninjacity', '联动'), ('nier', '联动'), ('ryza', '联动'), ('azumaster', '联动'),
-         ('masangainu', '联动'), ('se', '音效')]
+         ('masangainu', '联动'), ('se', '音效'),
+         # 2026-10-17 增补：以下词根逐一做过游戏内证据扫描（.diag/bgm_probe10_report.txt），
+         # 有表内文字佐证才收录；sk/qe/cw/tl/wavyflow/diego/echo 等查无依据 ⇒ 保持空，不硬凑。
+         ('holo', '联动'),      # memory_template 通关「集结hololive反抗军」/「异世界的来客」
+         ('idom', '联动'),      # memory_template「响彻碧海的偶像歌」+ 765 事务所主题
+         ('yumia', '联动'),     # character_voice atelier_yumia_* / activity_series_enemy_story 引用
+         ('doa', '联动'),       # memory_template「假日航线」+ DOA 联动装备文本
+         ]
 _SHIP_BASE = {}          # 由 main() 调 ship_base_names() 填（classify 要用，避免每张表都重读 meta）
 
 
@@ -79,9 +94,14 @@ def _lua(name):
 
 
 def _norm_bgm(x):
-    """表里的曲名有的带 `bgm-` 前缀有的不带（`bgm-bsm-1` vs `story-room-agir`）⇒ 两边都归一。"""
+    """表里的曲名有的带 `bgm-` 前缀有的不带（`bgm-bsm-1` vs `story-room-agir`）⇒ 两边都归一。
+    ⚠️ 要**剥到没有为止**：源文件里有一批双前缀的（`bgm-bgm-cccp`），只剥一层的话
+    表值 `bgm-cccp`（⇒`cccp`）永远追不上文件（⇒`bgm-cccp`）——2026-10-17 修复，
+    一次捞回 北境序曲/破晓冰华/极地风暴/活动剧情引用 4 首。"""
     x = str(x).strip().lower()
-    return x[4:] if x.startswith('bgm-') else x
+    while x.startswith('bgm-'):
+        x = x[4:]
+    return x
 
 
 def collect_refs(tables, stems_norm):
@@ -91,8 +111,9 @@ def collect_refs(tables, stems_norm):
        所以两边都过 `_norm_bgm`，键用归一名。"""
     refs = {}
     for t, label in tables.items():
+        fields, ok = TABLE_LABEL_OVERRIDE.get(t, (LABEL_FIELDS, label_ok))
         for r in (_lua(t + '.json') or []):
-            cn = next((str(r[k]).strip() for k in LABEL_FIELDS if label_ok(r.get(k))), '')
+            cn = next((str(r[k]).strip() for k in fields if ok(r.get(k))), '')
             for v in r.values():
                 if isinstance(v, str) and v:
                     key = _norm_bgm(v)
@@ -102,6 +123,28 @@ def collect_refs(tables, stems_norm):
                         bucket = refs.setdefault(stem, [])
                         if pair not in bucket:
                             bucket.append(pair)
+    return refs
+
+
+def event_refs(stems_norm):
+    """`memory_storyline` 的 99 条回忆章节 → 曲目。
+
+    这是目前唯一一份**活动级**中文名单：每行有 `name`（活动/回忆章节名）与 `bgm`。
+    只覆盖 569 首里的 86 首 —— 界面必须标清它只是"部分音乐"，不能冒充全量活动目录。
+    """
+    refs = {}
+    rows = _lua('memory_storyline.json') or []
+    for r in rows:
+        b = r.get('bgm')
+        name = str(r.get('name') or '').strip()
+        if not b or not name:
+            continue
+        stem = stems_norm.get(_norm_bgm(b))
+        if not stem:
+            continue
+        bucket = refs.setdefault(stem, [])
+        if name not in bucket:
+            bucket.append(name)
     return refs
 
 
@@ -124,6 +167,10 @@ def classify(slug):
     """→ (用途, 关联舰/角色中文名)。允许为空，空就是真的没有，不硬凑。"""
     toks = [x for x in re.split(r'[-_]', slug.lower()) if x]
     usage = next((cn for key, cn in USAGE if key in toks), '')
+    # 音游曲：`beat_game_music` 12 行的 `bgm` 数值字段 1..12 与 `settlement_type`
+    # （song11/song12）两行确证了"第 N 行 ↔ bgm-songNN"的映射，其余 10 行只是没填名。
+    if not usage and any(re.fullmatch(r'song\d{1,2}', x) for x in toks):
+        usage = '音游曲'
     ship = ''
     for x in toks:
         if len(x) > 2 and x not in SHIP_STOP and x in _SHIP_BASE:
@@ -194,19 +241,53 @@ def main():
     cn = {}
     rows = _lua('music_collect_config.json')
     if rows:
-        # 专辑表**没有 id 字段**（键是 `#0..#9` 的行号），能对上 `album_id` 的只有 `order`：
-        # 1..10 连续无重复，且 id=10 的曲目全是鸢尾主题、正对 order=10「奏响鸢尾之歌」⇒ 按 order 连。
-        albums = {str(x.get('order')): x.get('album_name') for x in (_lua('music_album.json') or [])}
+        # 专辑归属：`album_id` 连的是 **cover 序号**（`MusicCover{album_id}`），不是 `order`！
+        # 2026-10-18 修：旧版拿 album_id 去对 order，整盘错位（#0..#9 的 order 是 10,9,8,7,6,1,2,3,4,5）
+        #   ⇒ 「启航之时」的 15 首塞进「铁血、音符&誓言」、「铁血」的歌塞进「启航之时」。
+        # 实测 10 张专辑的 cover 恰好是 MusicCover1..10 且与 album_id 一一对应：
+        #   #0→Cover10(奏响) … #5→Cover5(启航) … #9→Cover1(铁血) ⇒ 直接按 cover 数字连。
+        albums = {}
+        try:
+            with open(os.path.join(LUA, 'music_album.json'), encoding='utf-8') as f:
+                _alb = json.load(f)
+            _real = {k: v for k, v in _alb.items()
+                     if isinstance(v, dict) and v.get('album_name')}
+            _n = len(_real)
+            for k, v in _real.items():
+                mm = re.search(r'(\d+)$', str(v.get('cover') or ''))
+                if mm:
+                    albums[mm.group(1)] = v['album_name']
+                else:                                  # 兜底：id = 专辑总数 − 键序号（#0→10, #9→1）
+                    albums[str(_n - int(k.lstrip('#')))] = v['album_name']
+        except (OSError, ValueError):
+            albums = {}
+        if len(albums) != len({r.get('album_id') for r in rows}):
+            print(f'! 专辑关联只覆盖 {len(albums)} 张，但 album_id 有 '
+                  f'{len({r.get("album_id") for r in rows})} 种 —— 检查 music_album.cover')
+        # ⚠️ 键必须归一：配置里的曲名是驼峰（`bgm-theme-SeaAndSun-image`、`bgm-battle-thedevilXV-control`），
+        #    而 FLAC 文件名是小写（`bgm-theme-seaandsun-image`）⇒ 精确大小写查不到，6 首会丢专辑/中文名。
+        #    统一走 `_norm_bgm`（去 bgm- 前缀 + lowercase）当键，两边才对得上。
         for r in rows:
             m = r.get('music')
             if m:
-                cn[m] = {'title_cn': r.get('name') or '', 'album': albums.get(str(r.get('album_id')), '')}
+                cn[_norm_bgm(m)] = {'title_cn': r.get('name') or '',
+                                    'album': albums.get(str(r.get('album_id')), '')}
     else:
         print('! music_collect_config.json 读不到 ⇒ 中文曲名/专辑留空（bgm.json 仍自包含）')
 
     oggs = sorted(f for f in os.listdir(a.dir) if f.lower().endswith('.' + ext))
     stems = {os.path.splitext(f)[0] for f in oggs}
     stems_norm = {_norm_bgm(s): s for s in stems}
+    # 归一是"剥到没有 bgm- 为止"，若两份源文件归一后同键（如 bgm-x 与 bgm-bgm-x 并存）
+    # 会静默互覆 ⇒ 闸一道。
+    if len(stems_norm) != len(stems):
+        seen = {}
+        for s in stems:
+            n = _norm_bgm(s)
+            if n in seen:
+                print(f'[FAIL] 归一冲突: {seen[n]} vs {s}（都归一成 {n}）')
+                return 2
+            seen[n] = s
     global _SHIP_BASE
     _SHIP_BASE = ship_base_names()
     if a.rescan:
@@ -217,6 +298,8 @@ def main():
               + ', '.join(f'{k}({v})' for k, v in sorted(new.items(), key=lambda x: -x[1])[:12]))
     refs = collect_refs(SCENE_TABLES, stems_norm)
     print(f'出处：{len(refs)} / {len(stems)} 首至少被一张配置表引用')
+    evrefs = event_refs(stems_norm)
+    print(f'活动回忆：{len(evrefs)} / {len(stems)} 首能对上 memory_storyline 的章节名')
 
     tracks = []
     for f in oggs:
@@ -233,7 +316,7 @@ def main():
                 dur = round(float(r.stdout.strip()), 2)
             except ValueError:
                 dur = 0.0
-        info = cn.get(stem) or cn.get('bgm-' + stem) or {}
+        info = cn.get(_norm_bgm(stem)) or {}
         usage, ship = classify(stem)
         seen, scenes = set(), []
         for label, cnl in refs.get(stem, []):
@@ -245,7 +328,8 @@ def main():
         tracks.append({'file': f, 'url': '../' + os.path.relpath(p, P.OUT).replace(os.sep, '/'),
                        'slug': stem, 'title': humanize(stem), 'title_cn': info.get('title_cn', ''),
                        'album': info.get('album', ''), 'usage': usage, 'ship': ship,
-                       'scenes': scenes, 'dur': round(dur or 0, 2), 'size': os.path.getsize(p)})
+                       'scenes': scenes, 'events': evrefs.get(stem, []),
+                       'dur': round(dur or 0, 2), 'size': os.path.getsize(p)})
     tracks.sort(key=lambda t: (t['album'] == '', t['album'], t['usage'], t['slug']))
     out = {'generated': dt.datetime.now().strftime('%Y-%m-%d %H:%M'),
            'source_dir': os.path.relpath(a.dir, P.ROOT).replace(os.sep, '/'),
@@ -254,8 +338,10 @@ def main():
                       'with_scene': sum(1 for t in tracks if t['scenes']),
                       'with_usage': sum(1 for t in tracks if t['usage']),
                       'with_ship': sum(1 for t in tracks if t['ship']),
+                      'with_event': sum(1 for t in tracks if t['events']),
                       'usages': sorted({t['usage'] for t in tracks if t['usage']}),
                       'scene_kinds': sorted({s['t'] for t in tracks for s in t['scenes']}),
+                      'events': sorted({e for t in tracks for e in t['events']}),
                       'hours': round(sum(t['dur'] for t in tracks) / 3600, 2),
                       'mb': round(sum(t['size'] for t in tracks) / 2 ** 20, 1)},
            'tracks': tracks}
@@ -265,9 +351,11 @@ def main():
     c = out['counts']
     print(f'[OK] {a.out}：{c["tracks"]} 首 / {c["hours"]} 小时 / {c["mb"]} MB')
     print(f'     官方中文名 {c["named_cn"]} 首 · 专辑 {c["albums"]} 张 · '
-          f'有出处 {c["with_scene"]} 首 · 有用途 {c["with_usage"]} 首 · 关联舰名 {c["with_ship"]} 首')
+          f'有出处 {c["with_scene"]} 首 · 有用途 {c["with_usage"]} 首 · '
+          f'关联舰名 {c["with_ship"]} 首 · 活动回忆 {c["with_event"]} 首')
     print(f'     用途：{", ".join(c["usages"])}')
     print(f'     出处：{", ".join(c["scene_kinds"])}')
+    print(f'     活动回忆：{len(c["events"])} 个章节')
     return 0
 
 

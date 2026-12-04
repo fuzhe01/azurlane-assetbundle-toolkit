@@ -247,7 +247,14 @@ def main():
     t = Tab(pg)
     pg.cmd('Page.addScriptToEvaluateOnNewDocument', {'source':
         "window.__errs=[];addEventListener('error',e=>window.__errs.push(String(e.message).slice(0,140)));"
-        "addEventListener('unhandledrejection',e=>window.__errs.push('rej '+String(e.reason).slice(0,140)));"})
+        "addEventListener('unhandledrejection',e=>window.__errs.push('rej '+String(e.reason).slice(0,140)));"
+        # water_bg.js 早已包进 IIFE，BG/BG_FS 是词法绑定不是全局；本探针多处裸读 BG.*。
+        # 用惰性 getter 把它们接到真实暴露的调试钩子 window.WaterBg（document-start 注入，
+        # 访问发生在加载之后）。WaterBg 不在时返回 undefined，typeof 守卫仍成立。
+        "Object.defineProperty(window,'BG',{configurable:true,get(){var W=window.WaterBg;if(!W)return;"
+        "var s=W.stats(),p=W.params();return {mode:s.mode,err:s.err,sw:s.sw,sh:s.sh,peak:s.peak,"
+        "frames:s.frames,strokes:s.strokes,raf:s.raf,P:p};}});"
+        "Object.defineProperty(window,'BG_FS',{configurable:true,get(){return window.WaterBg?window.WaterBg.shader():'';}});"})
     pg.cmd('Emulation.setDeviceMetricsOverride',
            {'width': win[0], 'height': win[1], 'deviceScaleFactor': 1, 'mobile': False})
     # 无头实例没有真窗口焦点：document.activeElement 会设上，但 :focus 不匹配，
@@ -390,12 +397,21 @@ def main():
     if spreads:
         fails.append(f'1 玻璃：悬停仍在发光 —— 出现了带扩散半径的彩色环 {spreads[0]!r}'
                      f'（用户："划过卡片不用发光"）')
-    # ② 边墙：折射必须比面板强（同一层 blur 就没有"厚边"这件事）
-    if 'blur' not in hov['rim']:
-        fails.append(f'1 玻璃：::before 上没有 backdrop-filter，缺"厚边墙折射"这一特征（{hov["rim"][:44]}）')
-    pb = re.search(r'blur\(([0-9.]+)px\)', hov['bf']); rb = re.search(r'blur\(([0-9.]+)px\)', hov['rim'])
-    if pb and rb and float(rb.group(1)) <= float(pb.group(1)):
-        fails.append(f'1 玻璃：边墙模糊 {rb.group(1)}px 不比面板 {pb.group(1)}px 强，看不出厚度差')
+    # ② 边墙：**卡片盒内一个 backdrop-filter 都不许挂**（元素自身与 ::before/::after 都算）。
+    #    ⚠️ 这条判据 2026-10-11 第三次改，方向是**反过来**，而且仍然是"重新表述"不是"放宽"：
+    #      ① 原来判"边墙 blur 半径 > 面板半径"——毛玻璃时代的厚度代理指标，折射上线后失效；
+    #      ② 改成"折射 url() 与更强的 blur 至少占一条"——面板层删掉后比较对象没了；
+    #      ③ 现在卡片根本不挂滤镜：因为卡片必然被跟手倾斜 rotateX/rotateY，而**转角一非 0，
+    #         Chrome 就把 ::before 上那层"只留环"的 mask 整个丢掉 ⇒ blur 铺满整张卡**
+    #         （静态 8° 即触发；六态对照与两条被证伪的旧根因见 §136）。用户据此拍掉那圈磨砂边。
+    #    ⇒ 报红条件：任何一张卡的 ::before/::after/自身挂着 backdrop-filter（= 那圈又长回来了，
+    #      一转就糊）。"厚度"这一特征已移交导航栏那条边墙（判据在 11 节 nav_rim）。
+    if 'blur' in hov['rim'] or 'url(' in hov['rim'] or 'saturate' in hov['rim']:
+        fails.append(f'1 玻璃：卡片 ::before 又挂上 backdrop-filter 了（{hov["rim"][:44]}）'
+                     f'—— 卡片一转就糊整张面，见 §136')
+    pb = re.search(r'blur\(([0-9.]+)px\)', hov['bf'])
+    if pb:
+        fails.append(f'1 玻璃：卡片元素本身挂着 backdrop-filter({hov["bf"][:40]}) —— 同上，§136')
     # （原来这里判"高光坐标必须跟着指针换"，随那个发光效果一起删掉了）
     if 'matrix' not in hov['imMat']:
         fails.append(f'1 悬停：缩略图没跟随放大（{hov["imMat"]}）')
@@ -421,22 +437,27 @@ def main():
         fails.append('1 悬停：卡面上又长出了 .nmbar（用户已点名不要那条）')
     if not hov['nm']:
         fails.append('1 悬停：卡面下方的舰名不见了（舰名必须常驻）')
-    # 毛玻璃：进视口的卡必须有 backdrop-filter，**没进视口的卡必须没有** —— 这条是成本护栏
+    # 成本护栏（原「毛玻璃只给进视口的卡挂」那条，随边墙一起改写）：以前这条判的是
+    #   "视口内必须有 ≥5 张卡挂着模糊、视口外必须一张都不挂"——那是 IntersectionObserver 的验收。
+    #   现在卡片零滤镜（§136），那个观察器已删，所以判据换成**更强**的一条：视口内外都一张都不许挂。
+    #   ⚠️ 别把它读成"原来那半条被放宽了"：它把"视口内要有"这半边直接取消，是因为那半边已经不存在；
+    #      留下来的是硬约束，任何一张卡挂上滤镜就报红（含悬停态——那正是 §136 的触发态）。
     far = t.j("""
       const cs=[...document.querySelectorAll('.card')];
-      const vh=innerHeight;
-      const outOf=cs.filter(c=>{const r=c.getBoundingClientRect();
-        return r.top>vh+200;}).slice(0,40);
-      return JSON.stringify({n:outOf.length, g:outOf.filter(c=>c.classList.contains('g')).length,
-        inView:cs.filter(c=>c.classList.contains('g')).length,
-        total:cs.length});""")
-    print(f'1 玻璃  视口内挂了模糊的卡 {far["inView"]} / 共 {far["total"]} 张；'
-          f'视口外取样 {far["n"]} 张里挂了 {far["g"]} 张（必须 0）')
+      const bad=c=>['','::before','::after'].some(p=>{const v=getComputedStyle(c,p).backdropFilter;
+        return v && v!=='none';});
+      const hit=cs.filter(bad);
+      return JSON.stringify({n:cs.length, bad:hit.length,
+        sample:hit.slice(0,3).map(c=>(c.querySelector('.nm')||{}).textContent||'?'),
+        g:cs.filter(c=>c.classList.contains('g')).length});""")
+    print(f'1 玻璃  {far["n"]} 张卡里挂着 backdrop-filter 的 {far["bad"]} 张（必须 0）'
+          f'；`.g` 残留 {far["g"]} 张')
+    if far['bad'] > 0:
+        fails.append(f'1 玻璃：{far["bad"]}/{far["n"]} 张卡挂着 backdrop-filter（样本 {far["sample"]}）'
+                     f'—— 卡片一转就糊整张面，见 §136')
     if far['g'] > 0:
-        fails.append(f'1 玻璃：{far["g"]}/{far["n"]} 张**视口外**的卡还挂着 backdrop-filter —— '
-                     f'IntersectionObserver 没摘，1008 张一起模糊必掉帧')
-    if far['inView'] < 5:
-        fails.append(f'1 玻璃：视口内只有 {far["inView"]} 张卡挂上了模糊，毛玻璃等于没做')
+        fails.append(f'1 玻璃：还有 {far["g"]} 张卡带 .g —— 那个类名的消费者（边墙）已删，'
+                     f'留着说明挂载逻辑没撤干净')
 
     # 1b. 倾斜的成本：每次事件都要「读矩形 + 写两个变量」。1008 张卡的网格上这玩意会掉帧，
     #     所以把成本量出来当判据；同时证明它真的在驱动倾斜（否则测的只是空转）。
@@ -491,18 +512,19 @@ def main():
       const num=v=>+String(v).slice(0,-2);
       const o0=seg.querySelector('button.on');
       const v0=[num(sl.style.getPropertyValue('--x')),num(sl.style.getPropertyValue('--w'))];
-      const n0=document.querySelectorAll('.card').length;
+      const cnt=()=>parseInt((document.getElementById('count').textContent.match(/\\d+/)||['0'])[0]);
+      const n0=cnt();
       seg.querySelectorAll('button')[1].click();
       const o1=seg.querySelector('button.on');
       return JSON.stringify({v0, w0:[o0.offsetLeft,o0.offsetWidth],
         v1:[num(sl.style.getPropertyValue('--x')),num(sl.style.getPropertyValue('--w'))],
-        w1:[o1.offsetLeft,o1.offsetWidth], n0, n1:document.querySelectorAll('.card').length,
+        w1:[o1.offsetLeft,o1.offsetWidth], n0, n1:cnt(),
         onbg:getComputedStyle(o1).backgroundImage, label:o1.textContent});""")
     if seg.get('err'):
         fails.append('2b 类别胶囊：#fCat 里没有 .segslide 节点')
     else:
         print(f'2b 类别  落位 {seg["v0"]}→{seg["v1"]}（应为 {seg["w0"]}→{seg["w1"]}）'
-              f' 卡片 {seg["n0"]}→{seg["n1"]} 选中「{seg["label"]}」')
+              f' 总数 {seg["n0"]}→{seg["n1"]} 选中「{seg["label"]}」')
         for k in range(2):
             if abs(seg['v0'][k] - seg['w0'][k]) > 1.5:
                 fails.append(f'2b 类别：初始落位偏差 >1.5px（{seg["v0"]} vs {seg["w0"]}）')
@@ -511,7 +533,7 @@ def main():
         if abs(seg['v1'][0] - seg['v0'][0]) < 20:
             fails.append(f'2b 类别：胶囊位移只有 {seg["v1"][0]-seg["v0"][0]}px，这条断言是空的')
         if seg['n1'] == seg['n0']:
-            fails.append(f'2b 类别：点「{seg["label"]}」后卡片数没变（{seg["n0"]}）——筛选被改坏了')
+            fails.append(f'2b 类别：点「{seg["label"]}」后总数没变（{seg["n0"]}）——筛选被改坏了')
         if seg['onbg'] != 'none':
             fails.append(f'2b 类别：选中那颗自己还留着背景 {seg["onbg"][:40]}')
         t.raw("document.querySelector('#fCat button').click()")
@@ -613,6 +635,11 @@ def main():
         fails.append(f'3 飞入：动画结束后弹层仍带 transform {after["mat"]}')
 
     # ── 5b. 背景：静止的水面，划过才起浪（2026-09-28 第四版口径）──────────────
+    # 水面判据固定在「次区收起」的首视图上下文量：展开次区会扰动 5c 起浪白沫计数（§213）。
+    # 产品默认展开（高频控件露出），这里显式收起量水面，§11 前再展开量控件——与产品默认解耦。
+    t.raw("var fb=document.getElementById('foldBtn'),tm=document.getElementById('tMore');"
+          "if(fb&&tm&&!tm.hidden)fb.click();")
+    time.sleep(0.4)
     # 这版最硬的一条判据不是"好不好看"，而是**静止时必须逐像素完全相同**。
     # 前三版（气泡+正弦线 / 2D 星野 / 噪声着色器 / 漂移色块）被否的共同原因不是配色，
     # 是"背景自己在动"——只要它不响应操作就只是一张装饰壁纸。所以"没人在划却一直在漂"
@@ -865,14 +892,15 @@ def main():
     silky = t.j("""
       const cs=(s,p)=>getComputedStyle(document.querySelector(s),p||null);
       const bez=[...document.styleSheets].flatMap(sh=>{try{return [...sh.cssRules].map(r=>r.cssText)}catch(e){return []}}).join('|');
-      const all=(bez.match(/cubic-bezier\([^)]*\)/g)||[]);
+      const all=(bez.match(/cubic-bezier\\([^)]*\\)/g)||[]);
       const over=all.filter(b=>{const n=b.replace('cubic-bezier(','').replace(')','').split(',').map(Number);
         return n[1]>1.001||n[3]>1.001;});
       const hi=cs('header'), hb=hi.backdropFilter||hi.webkitBackdropFilter||'none';
       const nb=getComputedStyle(document.querySelector('header'),'::before');
       const na=getComputedStyle(document.querySelector('header'),'::after');
       return JSON.stringify({nav_rim:(nb.backdropFilter||nb.webkitBackdropFilter||'none'),
-        nav_spec:na.backgroundImage.slice(0,60),
+        nav_spec:na.backgroundImage.slice(0,60), navAfterContent:na.content,
+        segBg:cs('.seg').backgroundColor, ddBg:cs('.dd-btn').backgroundColor,
         ease:cs(':root').getPropertyValue('--ease-ios').trim(),
         btnTf:cs('#gOpt button').transitionTimingFunction, over:over.slice(0,5), nOver:over.length,
         hdr:{bf:hb, bg:hi.backgroundColor, sh:hi.boxShadow.slice(0,70)},
@@ -890,13 +918,19 @@ def main():
     if silky['nOver']:
         fails.append(f'11 丝滑：样式表里又出现 {silky["nOver"]} 条带回弹的 cubic-bezier '
                      f'{silky["over"][:2]} —— 用户明确否掉了"弹一下"')
+    # 控制区折叠（2026-11-13）：全局开关收进 .t-more（display:none）。§11 按压 / §12 悬停
+    # 要量真实几何与 :active/:hover，量之前展开次区（真实用户也是展开才用）。
+    # 水面判据 5b/5c/6 已在此之前按默认首视图（收起）量完，测量上下文不被这一步扰动。
+    t.raw("var fb=document.getElementById('foldBtn'),tm=document.getElementById('tMore');"
+          "if(fb&&tm&&tm.hidden)fb.click();")
+    time.sleep(0.4)
     # 按下/悬停必须**看不出形变**：悬停不许放大，按下只许轻压
     g = t.j("""const b=document.querySelector('#gOpt button[data-k=voice]'), r=b.getBoundingClientRect();
       return JSON.stringify([r.left+r.width/2, r.top+r.height/2]);""")
     def sc_of():
         return t.j("""const b=document.querySelector('#gOpt button[data-k=voice]');
           const m=getComputedStyle(b).transform;
-          const n=(m.match(/matrix\(([^)]*)\)/)||[])[1];
+          const n=(m.match(/matrix\\(([^)]*)\\)/)||[])[1];
           return JSON.stringify({m:m, a:n?parseFloat(n.split(',')[0]):1,
             d:n?parseFloat(n.split(',')[3]):1, act:b.matches(':active'), hov:b.matches(':hover')});""")
     t.move(g[0], g[1]); time.sleep(0.6)
@@ -928,26 +962,34 @@ def main():
     # ⚠️ 2026-09-29 用户点名的第二条："尤其是导航栏，一眼看就是毛玻璃"。
     #    磨砂玻璃的配方特征就两条：**底色白 + 模糊大**（越大越像磨砂）。真玻璃反过来。
     #    所以这条判据从"模糊要够大"整条翻面：模糊 > 10px、底色不透明度 > .30 直接红。
+    # ⚠️ 2026-10-14 整条翻面（§138 / §142）：旧口径是"整条栏必须是玻璃"（底色半透 + 模糊 3~8px +
+    #    上沿亮边 + 下沿 18px 边墙 + 斜反光）。那套**已被用户实机否掉** —— 那条边墙在照片背景前
+    #    读作"横幅下面多出来的一条杠"，整条退役；顶栏也不再铺连续色板，只让**实际控件**各自承载玻璃。
+    #    ⇒ 现在断言"整条栏完全透明"，并把"玻璃还在不在"移到**控件**上量。
+    #    ⚠️ 只断言"透明"是把判据放宽成恒真（材质整块丢了也会绿）—— 所以必须带正面那半条。
     hb = silky['hdr']['bf']
-    print(f'11 导航栏 backdrop={hb[:44]!r} 底色={silky["hdr"]["bg"]} '
-          f'下沿边墙={silky["nav_rim"][:30]!r}')
-    if 'blur' not in hb:
-        fails.append(f'11 导航栏：没有 backdrop-filter，那是块不透明的板（{hb[:30]}）')
-    else:
-        bv = re.search(r'blur\(([0-9.]+)px\)', hb)
-        if bv and float(bv.group(1)) > 10:
-            fails.append(f'11 导航栏：背后模糊 {bv.group(1)}px —— 模糊越大越像磨砂，'
-                         f'真玻璃只要够看出轮廓的 3~8px')
-    ha = [float(x) for x in re.findall(r'rgba\([^)]*?,\s*[0-9.]+\s*,\s*([0-9.]+)\)', silky['hdr']['bg'])]
-    if ha and max(ha) > 0.30:
-        fails.append(f'11 导航栏：底色不透明度 {max(ha):.2f} —— 奶白配方，'
-                     f'就是"一眼看是毛玻璃"的那个来源')
-    if 'inset' not in silky['hdr']['sh']:
-        fails.append(f'11 导航栏：没有那条亮截面（box-shadow={silky["hdr"]["sh"][:50]}）')
-    if 'blur' not in silky['nav_rim']:
-        fails.append('11 导航栏：下沿缺那条更厚的"边墙"（::before 的 backdrop-filter）')
-    if 'linear-gradient' not in silky['nav_spec']:
-        fails.append(f'11 导航栏：缺斜穿整条栏的反光（::after={silky["nav_spec"][:40]}）')
+    print(f'11 导航栏 backdrop={hb[:26]!r} 底色={silky["hdr"]["bg"]} 阴影={silky["hdr"]["sh"][:26]!r} '
+          f'::after content={silky["navAfterContent"]!r}')
+    print(f'11 导航栏 控件玻璃面 .seg a={_alpha(silky["segBg"]):.2f} / .dd-btn a={_alpha(silky["ddBg"]):.2f}')
+    if hb not in ('none', ''):
+        fails.append(f'11 导航栏：整条栏又挂上了 backdrop-filter（{hb[:30]}）—— '
+                     f'全宽色带在照片前读成"一条杠"，§138 已判死')
+    if _alpha(silky['hdr']['bg']) > 0.01:
+        fails.append(f'11 导航栏：整条栏又有了底色（a={_alpha(silky["hdr"]["bg"]):.2f}）'
+                     f'—— 材质应当只在控件上，空白处让画面透出')
+    if silky['hdr']['sh'] not in ('none', ''):
+        fails.append(f'11 导航栏：整条栏又挂上了 box-shadow（{silky["hdr"]["sh"][:40]}）')
+    if silky['navAfterContent'] not in ('none', ''):
+        fails.append(f'11 导航栏：::after 又长出来了（content={silky["navAfterContent"]!r}）'
+                     f'—— 那条斜反光属于页头边墙，随 §138 一起退役')
+    for nm, bg in (('分段控件 .seg', silky['segBg']), ('下拉按钮 .dd-btn', silky['ddBg'])):
+        # ⚠️ 变量名别用单字母 `a`：本函数里 `a` 是 argparse 命名空间，末尾 `a.out` 要用它。
+        #    这里一度写成 `a = _alpha(bg)`，直接把后面 `pg.shot(os.path.join(a.out, …))` 打崩
+        #    （AttributeError: 'float' object has no attribute 'out'）—— 判据本身绿了，探针却崩在收尾。
+        av = _alpha(bg)
+        if not (0.05 < av < 0.98):
+            fails.append(f'11 导航栏：{nm} 的底色 a={av:.2f} 不在 (0.05,0.98) —— '
+                         f'a≈0 是"控件丢了"，a≈1 是"又变成实色贴纸"')
 
     # ── 12. 材质态：选中不靠整块填色，控件只有一个强调色，悬停不动位置 ──────────
     # 用户 2026-09-29："玻璃感还是不够高级，包括按钮的配色和交互"。
@@ -967,15 +1009,36 @@ def main():
         segColor:seg.color, segBgImg:seg.backgroundImage,
         popOnCtl:(css.match(/[^}]*\\.on[^}]*grad-pop/g)||[]).length,
         rim:rim, rimA:al(rim),
-        spec2:(getComputedStyle(q('.card'),'::after').backgroundImage.match(/rgba\\(255, 255, 255, ([0-9.]+)\\)/g)||[]).slice(0,2)});""")
+        spec2:(getComputedStyle(q('.card'),'::after').backgroundImage.match(/rgba\\(255, 255, 255, ([0-9.]+)\\)/g)||[]).slice(0,2),
+        onContrast:(()=>{const rgbs=v=>{let m=v.match(/color\\(srgb\\s+([\\d.]+)\\s+([\\d.]+)\\s+([\\d.]+)/i);
+          if(m)return [+m[1],+m[2],+m[3]];m=v.match(/rgba?\\(([^)]+)\\)/i);
+          if(m)return m[1].replace(/\\//g,' ').split(/[ ,]+/).filter(Boolean).slice(0,3).map(Number);
+          m=v.match(/oklab\\(\\s*([\\d.]+)\\s+([-\\d.]+)\\s+([-\\d.]+)/i);if(!m)return null;
+          const L=+m[1],a=+m[2],b=+m[3],l=L+.3963377774*a+.2158037573*b,
+            m0=L-.1055613458*a-.0638541728*b,n=L-.0894841775*a-1.291485548*b;
+          return [4.0767416621*l**3-3.3077115913*m0**3+.2309699292*n**3,
+            -1.2684380046*l**3+2.6097574011*m0**3-.3413193965*n**3,
+            -.0041960863*l**3-.7034186147*m0**3+1.707614701*n**3]
+            .map(x=>Math.max(0,Math.min(1,x<=.0031308?12.92*x:1.055*x**(1/2.4)-.055))*255)};
+          const lum=v=>{const x=rgbs(v);if(!x)return NaN;const y=x.map(t=>t>1?t/255:t)
+            .map(t=>t<=.04045?t/12.92:((t+.055)/1.055)**2.4);return .2126*y[0]+.7152*y[1]+.0722*y[2]};
+          const l1=lum(on.color),l2=lum(on.backgroundColor);
+          return Number.isFinite(l1+l2)?+(Math.max(l1,l2)+.05)/(Math.min(l1,l2)+.05):0;})()});""")
     print(f'12 材质  选中项 background-image={mat["onBgImg"][:26]!r} 底色a={_alpha(mat["onBgCol"]):.2f} '
-          f'文字色={mat["onColor"]}')
+          f'文字色={mat["onColor"]} 对比度={mat.get("onContrast")}')
     print(f'12 材质  亮边 --rim-hi={mat["rim"].strip()!r}（a={mat["rimA"]:.2f}）；'
           f'控件上残留的粉色实心渐变 {mat["popOnCtl"]} 处')
     if 'gradient' in mat['onBgImg']:
         fails.append(f'12 材质：选中项还是实心渐变填充（{mat["onBgImg"][:40]}）—— 那正是"不够高级"的来源')
-    if _alpha(mat['onBgCol']) > 0.30:
-        fails.append(f'12 材质：选中项底色不透明度 {_alpha(mat["onBgCol"]):.2f}，整块填色又回来了')
+    # ⚠️ 2026-10-14 改口径（§142）：旧口径是"选中不许整块填色（a ≤ 0.30）"—— 那是**站用背景之前**的
+    #    设计。设了背景图之后，选中态若是半透，壁纸会从文字底下透出来、读不清（用户实机报"看不清"）。
+    #    ⇒ 现在的口径反过来：**选中底要够实（a ≥ 0.98）挡住背景，并且文字对比度 ≥ 4.5:1**。
+    if _alpha(mat['onBgCol']) < 0.98:
+        fails.append(f'12 材质：选中项底色 a={_alpha(mat["onBgCol"]):.2f} < 0.98 —— '
+                     f'站用背景会透过来，文字读不清（§142 的口径是"选中底要够实"）')
+    if mat.get('onContrast', 0) < 4.5:
+        fails.append(f'12 材质：选中项文字对比度 {mat.get("onContrast")} < 4.5:1 —— '
+                     f'文字色={mat["onColor"]} 底色={mat["onBgCol"]}')
     if mat['popOnCtl']:
         fails.append(f'12 材质：控件上还有 {mat["popOnCtl"]} 处用粉色渐变当选中态 —— 强调色不止一个')
     # 白字压浅底：选中胶囊改成浅色材质后，原来写死的 #fff 会直接看不见（本轮真犯过）

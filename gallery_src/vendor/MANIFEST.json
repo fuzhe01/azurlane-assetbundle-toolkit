@@ -1,8 +1,8 @@
 {
-  "_purpose": "画廊前端运行时库台账。这 4 个第三方 JS 落在 Output/gallery_v2/vendor/（整目录 gitignore），git 里原本 0 份、无版本记录、无来源，换机器或清过 Output 就得重走当年「出网受限下载不到」那段排查（docs/WORKFLOWS.md 的 Spine/Live2D 段落）。本文件是唯一可复现记录，随仓库入库。",
+  "_purpose": "画廊前端运行时库台账。这 19 个第三方 JS 落在 Output/gallery_v2/vendor/（整目录 gitignore），git 里原本 0 份、无版本记录、无来源，换机器或清过 Output 就得重走当年「出网受限下载不到」那段排查（docs/WORKFLOWS.md 的 Spine/Live2D 段落）。本文件是唯一可复现记录，随仓库入库。⚠️ 台账里列全 ≠ 依赖闭包完整：ES module 缺一个相对 import 会让整页静默不初始化，闭包由 scripts/diag/check_vendor_closure.py 独立核对。",
   "_provision": "py -3 scripts/fetch_gallery_vendor.py            # 缺失或哈希不符才拉，按 sha256 校验后才落盘",
   "_check": "py -3 scripts/fetch_gallery_vendor.py --check   # 只校验不回写；漂移/缺件即非零退出（可进回归清单）",
-  "_integrity_note": "live2d 两个原始 sha256 于 2026-09-26 实测；pixi-live2d-display-cubism4 于 2026-10-19 换成 0.4.0 本地补丁版（MultiplyColor/ScreenColor，见该条 note），sha/bytes 已重算；spine-all.js 于 2026-10-18 换上游官方构建重新实测（499623B/sha7304a0b7，见该条 observed）。",
+  "_integrity_note": "所有 sha256 于 2026-09-26 由本机在用的运行目录副本实测；标 verified=true 的 URL 已当日重新下载并按哈希逐字节对拍命中。",
   "consumed_by": {
     "file": "gallery_src/index.html",
     "how": "相对页面自身目录加载 ./vendor/live2d/*、./vendor/spine/spine-all.js（⚠️ 不能用资源前缀 P='../' 拼 vendor，那会指向 Output/vendor → 404；判据见 docs/TROUBLESHOOTING.md）",
@@ -20,10 +20,7 @@
       "sha256": "25ae938cb4fe282ce189b357bcc97e603d1e1f7ec78bf04150d401c23cdc792f",
       "license": "Live2D Proprietary Software License；文件头自标 'This file corresponds to the Redistributable Code in the agreement'（EULA: https://www.live2d.com/eula/live2d-proprietary-software-license-agreement_en.html）",
       "sources": [
-        {
-          "url": "https://cubism.live2d.com/sdk-web/cubismcore/live2dcubismcore.min.js",
-          "verified": true
-        }
+        { "url": "https://cubism.live2d.com/sdk-web/cubismcore/live2dcubismcore.min.js", "verified": true }
       ],
       "note": "官方直链即此路径；根域直接访问返回 404，必须带上完整文件路径。"
     },
@@ -34,62 +31,188 @@
       "sha256": "ce14152237354383ef19362e1d83cad5c62c6af70f6598c2bf54820af8e7eaf1",
       "license": "MIT（文件头声明；registry.npmmirror.com/pixi.js/6.5.2 → license=MIT）",
       "sources": [
-        {
-          "url": "https://cdnjs.cloudflare.com/ajax/libs/pixi.js/6.5.2/browser/pixi.min.js",
-          "verified": true
-        },
-        {
-          "url": "https://cdn.jsdelivr.net/npm/pixi.js@6.5.2/dist/pixi.min.js",
-          "verified": false,
-          "observed": "本机 HTTP000（被墙/超时），非哈希不符"
-        },
-        {
-          "url": "https://registry.npmmirror.com/pixi.js/6.5.2/files/dist/pixi.min.js",
-          "verified": false,
-          "observed": "HTTP404，npmmirror 该包 files 路径与此不同"
-        }
+        { "url": "https://cdnjs.cloudflare.com/ajax/libs/pixi.js/6.5.2/browser/pixi.min.js", "verified": true },
+        { "url": "https://cdn.jsdelivr.net/npm/pixi.js@6.5.2/dist/pixi.min.js", "verified": false, "observed": "本机 HTTP000（被墙/超时），非哈希不符" },
+        { "url": "https://registry.npmmirror.com/pixi.js/6.5.2/files/dist/pixi.min.js", "verified": false, "observed": "HTTP404，npmmirror 该包 files 路径与此不同" }
       ],
       "note": "必须用 browser/ 构建（全局 PIXI），不要用 dist/pixi.js 的模块版。"
     },
     {
       "path": "Output/gallery_v2/vendor/live2d/pixi-live2d-display-cubism4.min.js",
-      "version": "0.4.0 + 本地补丁 colorpatch-20261020（MultiplyColor/ScreenColor + touch_idle 无条件 best 回落）",
-      "bytes": 232737,
-      "sha256": "d4b28730fce9ee0ceb798af8f3f4cded09e38d531731ad0e5c94fb3af48ec323",
-      "license": "MIT（上游 0.4.0）；本文件为 MIT 代码的本地补丁版",
+      "version": "0.4.0（包内 VERSION=\"0.4.0\"）",
+      "bytes": 119922,
+      "sha256": "af1267e6d52759b245766c578d905bfa025b532d5c3cc727c370957c4409e21b",
+      "license": "MIT（registry.npmmirror.com/pixi-live2d-display/0.4.0 → license=MIT）",
       "sources": [
-        {
-          "local": "gallery_src/vendor/live2d/pixi-live2d-display-cubism4-patched.js",
-          "verified": true
-        }
+        { "url": "https://cdn.jsdelivr.net/npm/pixi-live2d-display@0.4.0/dist/cubism4.min.js", "verified": true },
+        { "url": "https://unpkg.com/pixi-live2d-display@0.4.0/dist/cubism4.min.js", "verified": true }
       ],
-      "rename": "上游 dist/cubism4.js（0.4.0 未压缩）→ 本机改名 pixi-live2d-display-cubism4.min.js；补丁内容见 note",
-      "note": "⚠️ 本机补丁：0.4.0 的 Cubism 渲染器完全不读 moc3 的 per-drawable MultiplyColor / ScreenColor，导致 multiply=[0,0,0] 的阴影/描边层被画成原色（虚影）、screen=[1,1,1] 的白色填充层被画成贴图原样（ougen_8 touch_idle17 倒酒的白瓶白杯）。补丁只做三件事：三个 fragment shader 加 u_multiplyColor/u_screenColor（公式抄 Cubism 5 官方 shader）、setupShaderProgram 按当前 drawable 绑 uniform、doDrawModel 记 drawableIndex。上游 0.4.0 的 setIsLoop 仍不调用，Meta.Loop 由前端处理，不要混。"
+      "rename": "上游文件名 dist/cubism4.min.js → 本机改名 pixi-live2d-display-cubism4.min.js（改名不改内容，哈希一致）",
+      "note": "⚠️ 这个 0.4.0 的 cubism4 模块里 setIsLoop() 只有定义、全 bundle 无调用点，Meta.Loop 被无视——修在前端（gallery_src/index.html 出现 6 次 setIsLoop），**不要改这个库文件**，否则本台账的哈希就失效了。"
     },
     {
       "path": "Output/gallery_v2/vendor/spine/spine-all.js",
-      "version": "3.8.75（文件内校验 `\"3.8.75\" == skeletonData.version`；与旧本机份同为 3.8.75，但为上游官方构建）",
-      "bytes": 499623,
-      "sha256": "7304a0b7f8db529e5ce32614acfe5e49e712c706660f20906bc37b7d2c708cf7",
-      "license": "文件内无许可头（无 Copyright/(c)/License 行）。上游 EsotericSoftware/spine-runtimes 3.8 受 Spine Runtimes License 约束——**不要凭这条推断可自由再分发**。",
+      "version": "3.8.75（文件内仅有的版本串；旧文档里写的 3.8.99 与实测不符）",
+      "bytes": 501857,
+      "sha256": "dd2e84eb53696d226135916ff4d2b57c63898c2f099ae4f0efde1d6da43eb636",
+      "localPatch": "2026-11-20 本地补丁（单处）：BinaryInput.readString 的首字节改为 `this.readByte() & 0xFF`。原实现 readByte 走 getInt8，非 ASCII 的 UTF-8 首字节变负（0xEF → -17），令 b >> 4 落到 default 并产出 U+FFEF 一类乱码，导致 banerwei_4 这类含全角区域名（'２' U+FF12）的 skel 在 atlas 里永远匹配失败。上游 4.x 已改为无符号读；这里只掩码、不改 readByte 本身（bendDirection 依赖 -1/1 有符号语义）。正本与部署副本已同哈希。",
+      "license": "文件内无许可头。上游 EsotericSoftware/spine-runtimes 3.8 受 Spine Runtimes License 约束——**不要凭这条推断可自由再分发**。2026-11-20 按用户决策 A 随仓库分发；若权利方提出要求，删除入库副本并退回「必须从旧机器拷」。",
       "sources": [
-        {
-          "url": "https://cdn.jsdelivr.net/gh/EsotericSoftware/spine-runtimes@3.8/spine-ts/build/spine-all.js",
-          "verified": true,
-          "observed": "2026-10-18 实测 499623B / sha7304a0b7；与旧本机份(501448B/sha4782fb5f)同为 3.8.75 但不同构建（上游官方），可按哈希校验落盘"
-        },
-        {
-          "url": "https://fastly.jsdelivr.net/gh/EsotericSoftware/spine-runtimes@3.8/spine-ts/build/spine-all.js",
-          "verified": true,
-          "observed": "jsDelivr 的 Fastly CDN 镜像，内容同官方构建"
-        },
-        {
-          "url": "https://gcore.jsdelivr.net/gh/EsotericSoftware/spine-runtimes@3.8/spine-ts/build/spine-all.js",
-          "verified": true,
-          "observed": "jsDelivr 的 Gcore CDN 镜像（部分网络可达性更好）"
-        }
+        { "local": "gallery_src/vendor/spine/spine-all.js", "verified": true, "observed": "入库正本（2026-11-20 决策 A：501KB 补丁版提交进仓库，与部署副本同哈希）" },
+        { "local": "tools/spine-viewer/spine-runtime/3.8_spine-all.js", "verified": true, "observed": "sha256 逐字节相同（本机两副本实测）" },
+        { "url": "https://cdn.jsdelivr.net/gh/EsotericSoftware/spine-runtimes@3.8/spine-ts/build/spine-all.js", "verified": false, "observed": "HTTP200 但 499623B ≠ 501448B，是上游另一份构建，不是本机这份" },
+        { "url": "https://raw.githubusercontent.com/EsotericSoftware/spine-runtimes/3.8/spine-ts/build/spine-all.js", "verified": false, "observed": "本机 HTTP000" }
       ],
-      "gap": "已解决（2026-10-18）：4 个 vendor 中此前唯一无可用下载源的，现改用上游官方 spine-runtimes @3.8 构建为 verified 网络源（cdn/fastly/gcore 三路镜像）。前端加载的 spine runtime 内容已由旧本机份(501448B)换为官方构建(499623B)，验证走三层（`fetch --check` 4/4 指纹 + 官方构建同为 3.8.75 + 前端依赖 spine 符号 9/9 全覆盖，见 docs/WORKFLOWS.md WF-36 / docs/TROUBLESHOOTING.md §122）；⚠️ 浏览器渲染像素级回归因本机只有 Edge（headless CDP 报 Multiple targets 起不来）**暂未跑**，待 Chrome/CDP 环境就绪（scripts/diag/verify_spine_vendor.py 已备）。⚠️ 旧本机份 tools/spine-viewer/spine-runtime/3.8_spine-all.js(501448B/sha4782fb5f) 已不是本台账期望哈希，勿再当源。"
+      "gap": "**缺口已封（2026-11-20 决策 A）**：补丁版 501KB 已提交到 `gallery_src/vendor/spine/spine-all.js`，新机器 clone 后跑 `fetch_gallery_vendor.py` 会优先从这份入库正本取，不再依赖 `tools/` 或外网。剩余风险只有许可（见 license 字段）：若权利方要求，删除入库副本并退回「从旧机器拷 tools/spine-viewer + Output/gallery_v2/vendor」。上游官方 3.8 构建哈希不同，**不要**用 CDN 版本顶替。"
+    },
+    {
+      "path": "Output/gallery_v2/vendor/three/three.module.min.js",
+      "version": "three 0.160.0（REVISION 160）",
+      "bytes": 670681,
+      "sha256": "3e690ac7d180b0aadf0891bea39eec643e29e2d3e75c99b18689518665f69ba6",
+      "license": "MIT（three.js 上游 LICENSE；文件头 SPDX-License-Identifier: MIT）",
+      "sources": [ { "url": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.min.js", "verified": true } ],
+      "note": "本轮对拍：verified"
+    }
+,
+    {
+      "path": "Output/gallery_v2/vendor/three/jsm/controls/OrbitControls.js",
+      "version": "three 0.160.0（REVISION 160）",
+      "bytes": 29868,
+      "sha256": "5a44a9e86a2a0fb11933eed69bc2cd33c76a496854c1aed6ed776efa87d7b064",
+      "license": "MIT（three.js 上游 LICENSE；文件头 SPDX-License-Identifier: MIT）",
+      "sources": [ { "url": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/controls/OrbitControls.js", "verified": true } ],
+      "note": "本轮对拍：verified"
+    }
+,
+    {
+      "path": "Output/gallery_v2/vendor/three/jsm/loaders/GLTFLoader.js",
+      "version": "three 0.160.0（REVISION 160）",
+      "bytes": 108522,
+      "sha256": "d073b438e6a07e1359741dd5d6c76c953420cc0d4fd84eb1bdde94315540e6a3",
+      "license": "MIT（three.js 上游 LICENSE；文件头 SPDX-License-Identifier: MIT）",
+      "sources": [ { "url": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/loaders/GLTFLoader.js", "verified": true } ],
+      "note": "本轮对拍：verified"
+    }
+,
+    {
+      "path": "Output/gallery_v2/vendor/three/jsm/postprocessing/ClearPass.js",
+      "version": "three 0.160.0（REVISION 160）",
+      "bytes": 875,
+      "sha256": "b2a7e0a47231d96c91509016b4b67e23b3aea5f2f1fc30d38c7ed614f9bf354c",
+      "license": "MIT（three.js 上游 LICENSE；文件头 SPDX-License-Identifier: MIT）",
+      "sources": [ { "url": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/postprocessing/ClearPass.js", "verified": true } ],
+      "note": "本轮对拍：verified"
+    }
+,
+    {
+      "path": "Output/gallery_v2/vendor/three/jsm/postprocessing/EffectComposer.js",
+      "version": "three 0.160.0（REVISION 160）",
+      "bytes": 4651,
+      "sha256": "d234e578618fa816955ebdc059c049c577e203e650e33cf22bde3f232c29e669",
+      "license": "MIT（three.js 上游 LICENSE；文件头 SPDX-License-Identifier: MIT）",
+      "sources": [ { "url": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/postprocessing/EffectComposer.js", "verified": true } ],
+      "note": "本轮对拍：verified"
+    }
+,
+    {
+      "path": "Output/gallery_v2/vendor/three/jsm/postprocessing/MaskPass.js",
+      "version": "three 0.160.0（REVISION 160）",
+      "bytes": 2231,
+      "sha256": "328cf7db0da5d9be83ffe39d54b01d5ac1fddf108cc98182ddbb056f5c8b537f",
+      "license": "MIT（three.js 上游 LICENSE；文件头 SPDX-License-Identifier: MIT）",
+      "sources": [ { "url": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/postprocessing/MaskPass.js", "verified": true } ],
+      "note": "本轮对拍：verified"
+    }
+,
+    {
+      "path": "Output/gallery_v2/vendor/three/jsm/postprocessing/OutputPass.js",
+      "version": "three 0.160.0（REVISION 160）",
+      "bytes": 2398,
+      "sha256": "13817fc7a87f662d29d2c5e00f44d3a4588c9afac4a372de0cacb0e44e368ffd",
+      "license": "MIT（three.js 上游 LICENSE；文件头 SPDX-License-Identifier: MIT）",
+      "sources": [ { "url": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/postprocessing/OutputPass.js", "verified": true } ],
+      "note": "本轮对拍：verified"
+    }
+,
+    {
+      "path": "Output/gallery_v2/vendor/three/jsm/postprocessing/Pass.js",
+      "version": "three 0.160.0（REVISION 160）",
+      "bytes": 1706,
+      "sha256": "b3c6128340eaa37e40a6a2f1b738e894c855239417d50959759b34a2b5e89f92",
+      "license": "MIT（three.js 上游 LICENSE；文件头 SPDX-License-Identifier: MIT）",
+      "sources": [ { "url": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/postprocessing/Pass.js", "verified": true } ],
+      "note": "本轮对拍：verified"
+    }
+,
+    {
+      "path": "Output/gallery_v2/vendor/three/jsm/postprocessing/RenderPass.js",
+      "version": "three 0.160.0（REVISION 160）",
+      "bytes": 1915,
+      "sha256": "1c90c085312871c4bcdccfcf519499c6276dd503363fcf7cb7f703add45cf4a2",
+      "license": "MIT（three.js 上游 LICENSE；文件头 SPDX-License-Identifier: MIT）",
+      "sources": [ { "url": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/postprocessing/RenderPass.js", "verified": true } ],
+      "note": "本轮对拍：verified"
+    }
+,
+    {
+      "path": "Output/gallery_v2/vendor/three/jsm/postprocessing/ShaderPass.js",
+      "version": "three 0.160.0（REVISION 160）",
+      "bytes": 1576,
+      "sha256": "3b28a1ee27e0eb96c0eab137a1f442ccf127a926904eced2d51e125ec44af781",
+      "license": "MIT（three.js 上游 LICENSE；文件头 SPDX-License-Identifier: MIT）",
+      "sources": [ { "url": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/postprocessing/ShaderPass.js", "verified": true } ],
+      "note": "本轮对拍：verified"
+    }
+,
+    {
+      "path": "Output/gallery_v2/vendor/three/jsm/postprocessing/UnrealBloomPass.js",
+      "version": "three 0.160.0（REVISION 160）",
+      "bytes": 12406,
+      "sha256": "8f09315c0cec117a0ca2494d3e3586035b3c4323d6dcb037537cc51b04c3cdba",
+      "license": "MIT（three.js 上游 LICENSE；文件头 SPDX-License-Identifier: MIT）",
+      "sources": [ { "url": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/postprocessing/UnrealBloomPass.js", "verified": true } ],
+      "note": "本轮对拍：verified"
+    }
+,
+    {
+      "path": "Output/gallery_v2/vendor/three/jsm/shaders/CopyShader.js",
+      "version": "three 0.160.0（REVISION 160）",
+      "bytes": 571,
+      "sha256": "4e3346db194db56a596cd074e9bdb39fb5eb52040c333e0d29dc4eb1324d3b1d",
+      "license": "MIT（three.js 上游 LICENSE；文件头 SPDX-License-Identifier: MIT）",
+      "sources": [ { "url": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/shaders/CopyShader.js", "verified": true } ],
+      "note": "本轮对拍：verified"
+    }
+,
+    {
+      "path": "Output/gallery_v2/vendor/three/jsm/shaders/LuminosityHighPassShader.js",
+      "version": "three 0.160.0（REVISION 160）",
+      "bytes": 1192,
+      "sha256": "3d841cc594a0c1767d1b0185720b32761a0133c5f1b70b56658e28f2fb9b7900",
+      "license": "MIT（three.js 上游 LICENSE；文件头 SPDX-License-Identifier: MIT）",
+      "sources": [ { "url": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/shaders/LuminosityHighPassShader.js", "verified": true } ],
+      "note": "本轮对拍：verified"
+    }
+,
+    {
+      "path": "Output/gallery_v2/vendor/three/jsm/shaders/OutputShader.js",
+      "version": "three 0.160.0（REVISION 160）",
+      "bytes": 1393,
+      "sha256": "53a52e430c27bc36ceaab8ae90a2b4af7b02672d7ee4b29d6ba3c28e09c92c2a",
+      "license": "MIT（three.js 上游 LICENSE；文件头 SPDX-License-Identifier: MIT）",
+      "sources": [ { "url": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/shaders/OutputShader.js", "verified": true } ],
+      "note": "本轮对拍：verified"
+    }
+,
+    {
+      "path": "Output/gallery_v2/vendor/three/jsm/utils/BufferGeometryUtils.js",
+      "version": "three 0.160.0（REVISION 160）",
+      "bytes": 31906,
+      "sha256": "9be041e96308775d00e2695cc607645b9a9b64fd7c0e759dd8f7c00a8d92becb",
+      "license": "MIT（three.js 上游 LICENSE；文件头 SPDX-License-Identifier: MIT）",
+      "sources": [ { "url": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/utils/BufferGeometryUtils.js", "verified": true } ],
+      "note": "⚠️ GLTFLoader.js 的直接依赖（from '../utils/BufferGeometryUtils.js'）。前 14 个 three 文件是按名字挑的、没验 import 闭包 ⇒ 页面整块不初始化（浏览器 module 404，window.__ROOM3D 根本不定义）。闭包闸：py -3 scripts/diag/check_vendor_closure.py"
     }
   ]
 }

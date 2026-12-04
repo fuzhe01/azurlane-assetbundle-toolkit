@@ -76,6 +76,45 @@ py -3 scripts/compose_paintings_v2.py <皮肤名>   # 合成单张样本
 > 环境为 Windows + Python 3.11 起（3.13 / 3.15 实测可用，统一用 `py -3`）。批量脚本遵循「先样本确认后全量」原则。
 > 外部工具（ffmpeg / vgmstream-cli / adb / chrome）不在 pip 里，见 [`requirements.txt`](requirements.txt) 末尾的清单与对应环境变量。
 
+## 游戏版本更新后，怎么导出新资产（五步）
+
+双击 **`启动资产更新控制台.bat`**（自动起本地服务并开浏览器），面板五步从上往下走：
+
+1. **接模拟器** —— 先开 MuMu 并进游戏，再点「看设备上多了什么」；确认后「⚑ 拉进本地」要签字（旧版本源包一旦被模拟器覆盖就没了，这是唯一副本）。
+2. **同步配置表** —— 新皮肤的名字 / 语音档位全靠这步（约 7~12 分钟；发布 `inputs/gamecfg` 要签字）。
+3. **重新导出** —— 只重导新增/变更的部分；`deps / meta / audio / cg` 写正式区要签字。
+4. **看图对比** —— 改前 | 改后对照表，纯读。
+5. **签字换入** —— 换入前整批备份到 `Output/_OLD_bak/`；换入要过索引零回退与部署同 inode 两道闸。
+
+> 新皮肤的**名字和配音不用手工处理**——第 2 步发布表、第 3 步重导 `meta` + `audio` 时自动带上（2026-10-17 起，见 `docs/TROUBLESHOOTING.md` §155/§157）。哪步红了点「看细节」看原因；可删 / 不可删的目录见 `docs/WORKFLOWS.md` WF-15「承重文件白名单」。
+
+## 换电脑 / 别人接手（从 clone 到能跑）
+
+**能重新拉的**
+- 代码与文档：`git clone`（GitHub / Gitee 同一份提交）
+- 画廊第三方运行时：`py -3 scripts/fetch_gallery_vendor.py`（19 份，含已入库的 Spine 3.8 补丁版）
+
+**拉不到、必须从旧机器拷的**
+
+| 路径 | 怎么办 |
+|---|---|
+| `files/AssetBundles/` | **当前版本**不用拷：开 MuMu、启动游戏，用控制台第 1 步直接拉（`mumu_sync` 走 `/sdcard/Android/data/...`，无需 root）。只有**旧版本**必须靠此前拷贝——设备上已被覆盖，无法重取。 |
+| `inputs/azdata/` | **随仓库提供**，clone 即得；本地误删可 `git checkout -- inputs/azdata` 恢复。仓库里是快照，社区更新后需手动换 |
+| `inputs/gamecfg/` | 不用拷：有源包时第 2 步会重建 |
+| `tools/` | 第三方工具；只有 `sharecfg_re` 脚本入库 |
+| `Output/`（可选） | 可再生（数小时）；赶时间就直接拷 |
+
+**步骤**
+1. `git clone`；装 Python 3.13；`py -3 -m pip install UnityPy Pillow numpy requests pypinyin websocket-client pycryptodome lz4`（OCR 背景标注另需 `rapidocr-onnxruntime`）
+2. 仓库不在默认路径时设 `AL_ASSETS_ROOT`；外部工具可用 `AL_CHROME / AL_ADB / AL_FFMPEG / AL_VGMSTREAM` 指定
+3. 拷上表里需要的数据
+4. 装 hooks：`cp scripts/git-hooks/* .git/hooks/`（Git Bash）
+5. 打开控制台点顶栏 **自检**，缺什么、怎么补会逐条列出（也可单独跑 `check_inputs.py` / `fetch_gallery_vendor.py --check` / `check_paths.py`）
+6. 从第 1 步开始
+
+> GitHub / Gitee 上只有代码与文档，**没有游戏源包和 azdata 快照**；clone 不能替代拷数据。
+> 第 1 步从模拟器只拉 `AssetBundles / hashes / version` 三类，`inputs/azdata` 不在游戏里，仍必须从旧机器拷。
+
 ## 文档导航（`docs/`）
 
 | 文档 | 内容 |

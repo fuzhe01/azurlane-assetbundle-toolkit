@@ -1,73 +1,62 @@
 {
- "schema_version": 1,
- "purpose": "azdata 权威元数据快照的完整性台账。这些 JSON 是 build_ship_meta.py / extract_live2d_voice.py 的唯一权威输入，也是 sharecfgdata 逆向（tools/sharecfg_re）的已知明文黄金基准；上游快照会滞后于游戏版本，且 sharecfgdata 本机无解，故丢失后不可复原。2026-09-24 从临时目录 .diag/ 迁到本目录（.diag 约定为可随时清空）。",
- "provenance": {
-  "kind": "本机解出（非社区快照）",
-  "local_landed_at": "2026-11-09",
-  "game_resources_version": "9.7.429",
-  "regenerate_via": "tools/sharecfg_re/37_parse_sharecfgdata.py --scalar-all --yes + scripts/diag/publish_azdata_local.py",
-  "note": "从设备侧 sharecfgdata 直接解出，随游戏更新从 build_ship_meta / extract_live2d_voice 消费端自动覆盖社区快照。"
- },
- "files": [
-  {
-   "path": "azdata_ship_skin_template.json",
-   "bytes": 5095415,
-   "sha256": "08ea4019a1b827d56a74cddef8e92a314c370d40e0d95de9066b7621a0ea801c",
-   "records": 2887
+  "schema_version": 1,
+  "purpose": "azdata 权威元数据快照的完整性台账。这些 JSON 是 build_ship_meta.py / extract_live2d_voice.py 的唯一权威输入，也是 sharecfgdata 逆向（tools/sharecfg_re）的已知明文黄金基准；上游快照会滞后于游戏版本，且 sharecfgdata 本机无解，故丢失后不可复原。2026-09-24 从临时目录 .diag/ 迁到本目录（.diag 约定为可随时清空）。",
+  "provenance": {
+    "kind": "社区 azdata 快照（上游 dumper 产物，非本机解出）",
+    "upstream_generated_at": "2026-09-13T01:14:34.959074+08:00",
+    "game_resources_version": "9.7.381",
+    "game_base_id": 97,
+    "package_name": "com.bilibili.azurlane",
+    "apk_version_code": 9710,
+    "local_landed_at": "2026-09-19",
+    "retrieval_channel": "2026-11-20 决策 A：4 份快照随仓库分发（.gitignore 已开 inputs/azdata/*.json 例外），新机器 git clone 即得；上游 dumper 渠道仍未记录，仓库副本即当前唯一可追溯来源。",
+    "note": "游戏已更新到 385+，本快照仍是 381 → 新皮肤的名字/阵营会缺，按 PROJECT_STATUS §6 待办 7 的决策标「待补」，不得瞎猜。"
   },
-  {
-   "path": "azdata_ship_data_statistics.json",
-   "bytes": 6476368,
-   "sha256": "06878b2e034bfbbd67dde9f8cf2529ac84aa0da4d73fff99a24eced8b3fdae1c",
-   "records": 4146
-  },
-  {
-   "path": "azdata_ship_data_template.json",
-   "bytes": 3767201,
-   "sha256": "ff6050bb5f8b03c19aa2bd14bd00c5a3db21899b9bc0e90510475a1eb1925d13",
-   "records": 3995
-  },
-  {
-   "path": "ship_l2d.json",
-   "bytes": 2988359,
-   "sha256": "32ce0c4bd0f2b38423ed3de2cff78f30f80fdd2f576a41191d5eb719c12f2b6a",
-   "records": 3900,
-   "role": "判定区/参数型的权威配置行：区名、绑定参数、动作触发、listener_data",
-   "consumers": [
-    "scripts/build_ship_l2d_map.py",
-    "scripts/diag/c1_hitarea_classify.py"
-   ],
-   "source": "D:/AzurLaneLuaScripts/CN/sharecfg/ship_l2d.lua（CN 9.7.429） 经 scripts/diag/export_ship_l2d_from_lua.py 导出",
-   "source_note": "⚠️ 旧版曾是 D:/AzurLaneData/CN/ShareCfg/ship_l2d.json 的副本（社区快照 2506 行），与 skin 表版本错配，2026-11-09 S908 已替换",
-   "skin_ref_coverage": {
-    "total": 4082,
-    "unique": 3920,
-    "covered": 3888,
-    "missing_n": 32,
-    "missing_sample": [
-     "20313109",
-     "20712269",
-     "20712270",
-     "29905265",
-     "29905266",
-     "29905267",
-     "29905268",
-     "29905269",
-     "29905270",
-     "30186304",
-     "40314408",
-     "40314409"
-    ]
-   }
-  }
- ],
- "dropped": [
-  {
-   "path": ".diag/azdata_tree.json",
-   "bytes": 14,
-   "content": "Invalid input.",
-   "reason": "上游 dumper 的报错残留，非数据文件；WF-15 白名单曾把它列为承重文件，已一并更正。"
-  }
- ],
- "verify": "py -3 scripts/diag/check_inputs.py   # 逐文件校 sha256/bytes，缺失或漂移即非零退出"
+  "files": [
+    {
+      "path": "azdata_ship_skin_template.json",
+      "bytes": 3705234,
+      "sha256": "d70fc3355617e4bb9ab391b95f8b6e6bd968d1802e00d3e3842d803fe8e7cd54",
+      "upstream_records": 2863,
+      "upstream_sha256_matches": true,
+      "role": "皮肤表：painting=磁盘拼音 stem、name、ship_group、voice_actor、desc",
+      "consumers": ["scripts/build_ship_meta.py", "scripts/extract_live2d_voice.py", "tools/sharecfg_re（已知明文基准）"]
+    },
+    {
+      "path": "azdata_ship_data_statistics.json",
+      "bytes": 3810301,
+      "sha256": "7bbf0867b70f2909ad4939c4f91f447ef1ce5736fd9dff24ba83feed24952be2",
+      "upstream_records": 4119,
+      "upstream_sha256_matches": true,
+      "role": "舰船数值表：name/english_name/nationality/rarity/type/skin_id",
+      "consumers": ["scripts/build_ship_meta.py"]
+    },
+    {
+      "path": "azdata_ship_data_template.json",
+      "bytes": 1708791,
+      "sha256": "f4d214c1385b92eab6b01407f1cb4a38726a8e2fc046feb16409ea481943e785",
+      "upstream_records": 3968,
+      "upstream_sha256_matches": true,
+      "role": "舰船模板表（build_ship_meta 的补充字段）",
+      "consumers": ["scripts/build_ship_meta.py"]
+    },
+    {
+      "path": "azdata_version.json",
+      "bytes": 745,
+      "sha256": "b2b1dd346267d7eb21ae40299a425ec91854ca1310265cffbe2136506862bed0",
+      "upstream_records": null,
+      "upstream_sha256_matches": null,
+      "role": "上游自描述的版本 + 各表 records/json_sha256 —— 本台账的 sha256 即由它核对，属独立佐证而非自证",
+      "consumers": ["人工比对版本"]
+    }
+  ],
+  "dropped": [
+    {
+      "path": ".diag/azdata_tree.json",
+      "bytes": 14,
+      "content": "Invalid input.",
+      "reason": "上游 dumper 的报错残留，非数据文件；WF-15 白名单曾把它列为承重文件，已一并更正。"
+    }
+  ],
+  "verify": "py -3 scripts/diag/check_inputs.py   # 逐文件校 sha256/bytes，缺失或漂移即非零退出"
 }

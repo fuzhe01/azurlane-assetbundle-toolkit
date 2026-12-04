@@ -5,26 +5,56 @@
   1. 在 8777 起一个本地 HTTP 服务器（根目录 = Output/，页面在 /gallery_v2/index.html），
      供 Spine 实时播放（file:// 下 fetch 会被 CORS 拦，必须走 http）。
   2. 自动用默认浏览器打开页面。传 --export 则打开 cg_export.html（Spine 全屏 CG 批量导出）。
+     传 --no-browser 则只起服务、不开浏览器——控制台重导时用它（无头 Chrome 自己加载导出页，
+     再弹一个标签页只会让人以为要手动点「开始导出」）。
   3. 提供 POST /save_cg 与 GET /cg_exists，供 cg_export.html 落盘 PNG 到 Output/CG_v2/。
-  4. 稳健处理端口占用 / TIME_WAIT，避免窗口“闪退”。
+  4. 提供 POST /l2d_freeze，供 Live2D 页的「暂停」把冻住那一帧的姿态向量落盘到 .diag/l2d_freeze/
+     （临时取证区，不入库）。暂停本身是纯前端行为，这个接口只是把坏帧交出来的通道。
+  5. 稳健处理端口占用 / TIME_WAIT，避免窗口“闪退”。
 """
 import functools
+import base64
 import http.server
+import json
 import os
 import re
 import socket
 import socketserver
 import sys
 import threading
+import time
 import webbrowser
 from urllib.parse import urlparse, parse_qs
 
 PORT = 8777
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(HERE)                 # gallery_v2 的上一级 = Output/
+
+
+def _resolve_root(here):
+    """脚本与 bat 都是硬链接，两个入口的上一级不是同一个东西：
+      Output/gallery_v2/_gallery_server.py → 上一级 = Output（运行目录，正确）
+      gallery_src/_gallery_server.py       → 仓库根没有 gallery_v2/，真正的根在 ../Output
+    只按 dirname(HERE) 算，源码目录入口会把项目根当根，/gallery_v2/index.html 直接 404
+    （2026-10-23 用户双击源码目录的 bat 实测；Output 那份正常）。
+    """
+    if os.path.basename(here).lower() == 'gallery_v2':
+        return os.path.dirname(here)
+    cand = os.path.join(os.path.dirname(here), 'Output')
+    if os.path.isdir(os.path.join(cand, 'gallery_v2')):
+        return cand
+    return os.path.dirname(here)
+
+
+ROOT = _resolve_root(HERE)                   # 站点根 = Output/
 CG_DIR = os.path.join(ROOT, "CG_v2")         # Spine setup-pose CG 导出目录
+# Live2D 暂停帧的落盘目录：项目根下的 .diag/（临时产物区，已在 .gitignore 里）。
+# 不在模块级算，见 Handler._freeze_dir —— 探针从 gallery_src/ 正本 import 这个模块时，
+# 按模块路径算出来的"项目根"是错的，探针传进来的 root 才是事实。
+FREEZE_SUB = os.path.join(".diag", "l2d_freeze")
 _NAME_RE = re.compile(r"^[A-Za-z0-9_]{1,80}$")
 EXPORT = "--export" in sys.argv
+# 后台服务启动方式：控制台要的是"把 8777 起起来"，不是"给人开一个页面"。
+NO_BROWSER = "--no-browser" in sys.argv
 URL = (f"http://127.0.0.1:{PORT}/gallery_v2/cg_export.html" if EXPORT
        else f"http://127.0.0.1:{PORT}/gallery_v2/index.html")
 
@@ -36,6 +66,10 @@ def port_in_use():
 
 
 def open_browser():
+    if NO_BROWSER:
+        # 不开窗但必须把地址说出来：控制台日志里要能确认"服务在哪"。
+        print("（--no-browser：未自动打开浏览器；地址见上方）")
+        return
     try:
         webbrowser.open(URL)
     except Exception:
@@ -135,9 +169,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def do_POST(self):  # noqa: N802
         from urllib.parse import urlparse, parse_qs
+        route = urlparse(self.path).path
+        if route == "/l2d_freeze":
+            return self._save_freeze()
         q = parse_qs(urlparse(self.path).query)
         name = (q.get("name") or [""])[0]
-        if not urlparse(self.path).path == "/save_cg" or not _NAME_RE.match(name):
+        if not route == "/save_cg" or not _NAME_RE.match(name):
             self.send_error(400, "bad request")
             return
         n = int(self.headers.get("Content-Length", 0))
@@ -155,14 +192,84 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 remaining -= len(chunk)
         self._reply(b"ok", "text/plain")
 
+    def _read_body(self, limit):
+        n = int(self.headers.get("Content-Length", 0))
+        if not (0 < n < limit):
+            return None
+        buf, remaining = bytearray(), n
+        while remaining:
+            chunk = self.rfile.read(min(1 << 20, remaining))
+            if not chunk:
+                break
+            buf += chunk
+            remaining -= len(chunk)
+        return bytes(buf)
+
+    def _freeze_dir(self):
+        """暂停存档落在「这台服务器正在服务的这棵树」的上一级 .diag/ 里（服务根 = Output/ ⇒ 项目根下）。
+
+        按 self.directory 而不是模块路径算：探针从 gallery_src/ 里的正本 import 本模块起临时服务器时，
+        模块路径算出的"项目根"是仓库根，而探针传进来的 root 才是事实。
+        """
+        root = getattr(self, "directory", None) or ROOT
+        return os.path.normpath(os.path.join(root, os.pardir, FREEZE_SUB))
+
+    def _save_freeze(self):
+        """Live2D「暂停」送来的姿态存档：JSON 落盘，文件名由服务端时间戳 + 白名单 tag 生成。
+
+        不接受请求里带的任何路径/文件名 —— 页面只交数据，命名权在这边。
+        响应体回文件名，页面上直接显示，用户念这一个字符串就能把坏帧交给我。
+
+        ⚠️ 请求里可以带 `png`（data URL，画布本身）：**它是这条记录里唯一"产品实际画了什么"的证据**，
+        姿态向量与逐片包围盒都只是"我算出来的"。2026-10-12 实测：冻帧回放器没能给"另一姿势的手"
+        那批片算出顶点（core 冷启动不覆写不可见片的缓冲），于是回放图上手是空的，
+        而**同一时刻的直播画面两只手都在** —— 只靠 JSON 反推会把仪器缺陷当成产品 bug 报上去。
+        所以 png 单独落成 `<stem>.png`，JSON 里剥掉这个大字段的副本（姿态数据本身仍原样落盘）。
+        """
+        body = self._read_body(24 * 1024 * 1024)
+        if body is None:
+            self.send_error(400, "bad size")
+            return
+        try:
+            data = json.loads(body.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            self.send_error(400, "bad json")
+            return
+        if not isinstance(data, dict):
+            self.send_error(400, "not an object")
+            return
+        png = data.pop("png", None)           # 附图单独落盘，不进 JSON
+        tag = re.sub(r"[^A-Za-z0-9_.\-]", "", str(data.get("tag", "")))[:40] or "freeze"
+        stem = time.strftime("%Y%m%d-%H%M%S") + "-" + tag
+        fdir = self._freeze_dir()
+        os.makedirs(fdir, exist_ok=True)
+        name, k = stem + ".json", 2
+        while os.path.exists(os.path.join(fdir, name)):
+            name, k = f"{stem}-{k}.json", k + 1   # 同一秒内连按两次暂停：不覆盖前一份
+        with open(os.path.join(fdir, name), "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False)   # 只剥 png，姿态向量逐字不动
+        got = ""
+        if isinstance(png, str) and png.startswith("data:image/png;base64,"):
+            try:
+                raw = base64.b64decode(png.split(",", 1)[1], validate=True)
+            except Exception:
+                raw = b""
+            if raw[:8] == b"\x89PNG\r\n\x1a\n":
+                with open(os.path.join(fdir, name[:-5] + ".png"), "wb") as f:
+                    f.write(raw)
+                got = " +图"
+            else:
+                got = " 图无效(画布可能是空的)"
+        self._reply((name + got).encode("utf-8"), "text/plain")
+
     def end_headers(self):
         # 本地工具页：每次强制回源校验，杜绝 index.html/index.js 改版后浏览器仍用旧缓存
         self.send_header("Cache-Control", "no-cache")
         super().end_headers()
 
-    def log_message(self, fmt, *args):  # 只留导出相关日志，屏蔽静态文件刷屏
+    def log_message(self, fmt, *args):  # 只留导出与暂停存档的日志，屏蔽静态文件刷屏
         s = fmt % args
-        if "/save_cg" in s or "/cg_exists" in s:
+        if "/save_cg" in s or "/cg_exists" in s or "/l2d_freeze" in s:
             super().log_message(fmt, *args)
 
 
@@ -205,12 +312,13 @@ def main():
     print("  关闭本窗口即停止服务器。")
     print("=" * 52)
 
-    if not os.path.isfile(os.path.join(HERE, "index.html")):
-        print("\n[警告] 当前目录没找到 index.html，请确认脚本与 gallery_v2 同目录。")
+    if not os.path.isfile(os.path.join(ROOT, "gallery_v2", "index.html")):
+        print("\n[警告] 找不到 gallery_v2/index.html，请确认服务器根目录:", ROOT)
 
     # 端口已被占用：多半是上一次没关掉的服务器还在跑 —— 直接复用，不再重复启动
     if port_in_use():
-        print("\n检测到 8777 端口已有服务在运行，直接为你打开浏览器。")
+        print("\n检测到 8777 端口已有服务在运行。"
+              + ("未自动打开浏览器。" if NO_BROWSER else "直接为你打开浏览器。"))
         print("若想重启服务器，请先关闭那个正在运行的窗口。")
         open_browser()
         input("\n按回车关闭本提示窗口（后台服务器继续运行）。")

@@ -22,12 +22,13 @@ cue 名切分必须走「最长已知类别前缀」，不能直接剥尾部数�
   Output/Audio/CV2/cv-<语音包号>/<cue>.ogg
   Output/gallery_v2/skin_voice.json  {皮肤: {cv, idx, src, l2d:{动作组:[路径]}, tap:{}, lines:[]}}
 """
-import os, sys, re, json, glob, shutil, tempfile, argparse, subprocess, collections
+import os, sys, re, json, tempfile, argparse, collections
 from concurrent.futures import ThreadPoolExecutor
 import sys as _p_sys, os as _p_os
 _p_sys.path.insert(0, _p_os.path.dirname(_p_os.path.abspath(__file__)))
 import paths as P  # 仓库根与外部工具位置：见 scripts/paths.py（AL_ASSETS_ROOT 可覆盖）
 import skin_table  # 皮肤表唯一读取口：azdata 快照 + 设备侧权威表逐字段合并（见 scripts/skin_table.py）
+import audio_common  # ACB 解码 / ogg 转码唯一实现（与 extract_live2d_voice 共用）
 
 sys.stdout.reconfigure(encoding='utf-8')
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
@@ -56,8 +57,6 @@ except Exception:
           file=sys.stderr)
 
 VGMSTREAM = P.VGMSTREAM
-FFMPEG = P.FFMPEG
-OPUS_BITRATE = '48k'
 
 # 皮肤目录名里的「后处理变体」：同一皮肤的另一张画法，语音与皮肤序号都不受影响。
 # ⚠️ 不含 _g/_meta/_asmr —— 它们是独立皮肤（guying_g 在皮肤表里有自己的行、idx=9），剥掉会串到基础皮肤。
@@ -168,7 +167,7 @@ def load_skin_rows():
             for p, v in by.items()}
 
 
-def gallery_keys():
+def gallery_keys(extra=None):
     keys = set()
     if os.path.isdir(PAINT_DIR):
         for f in os.listdir(PAINT_DIR):
@@ -179,6 +178,23 @@ def gallery_keys():
             for name in os.listdir(d):
                 if not name.startswith(('_', '.')) and os.path.isdir(os.path.join(d, name)):
                     keys.add(name)
+    # 换入前的新皮肤只在临时区（.diag/pipeline）。audio 阶段跑在 swap-in 之前，
+    # 不扫这里就会出现「4 个有 Spine 的新皮肤有声音、5 个新船/3 个纯皮肤/2 个 Live2D 没声音」
+    # ——不是表藏了，是这些 painting 根本没进语音映射（2026-10-23 实测）。
+    if extra:
+        for sub, d in (('Paintings_v2', os.path.join(extra, 'Paintings_v2')),
+                       ('Spine_v2', os.path.join(extra, 'Spine_v2')),
+                       ('Live2D', os.path.join(extra, 'Live2D'))):
+            if not os.path.isdir(d):
+                continue
+            if sub == 'Paintings_v2':
+                for f in os.listdir(d):
+                    if f.lower().endswith('.png') and not f.startswith(('_', '.')):
+                        keys.add(os.path.splitext(f)[0])
+            else:
+                for name in os.listdir(d):
+                    if not name.startswith(('_', '.')) and os.path.isdir(os.path.join(d, name)):
+                        keys.add(name)
     return sorted(keys)
 
 
@@ -259,6 +275,18 @@ def row_id_for(kl, rows, prefer_cv=None):
     return None
 
 
+def _counts_no_row(k, rows):
+    """no-row 类只计「真无行」或「有正常行但缺包/缺档」。
+
+    有行但**全为 900xxx 独立实体行**（tier=None）的不算：那是该号段的正确形态
+    （与下面 unknown-offset 的排除同口径），且游戏永久不给这个号段发语音包
+    （实测盘上 cv-900xxx 为 0），无语音可派 ⇒ 不构成降级。解析器对 `_hei`
+    「宁缺勿错派」照旧（resolve 不动），只是这里不再把正确形态报成新增
+    （2026-11-13 changshehao_hei / nichao_hei 误判，§206）。"""
+    r = rows.get(k.lower()) or []
+    return not r or not all(t[1] is None and t[2] >= 900000 for t in r)
+
+
 def degradation_report(res, miss, keys, rows):
     """把「静默降级」点名成清单——供 `scripts/diag/check_degradation.py` 与台账比对。
 
@@ -270,7 +298,7 @@ def degradation_report(res, miss, keys, rows):
     kinds = {
         'borrow-pack': sorted(k for k, e in res.items() if e['src'] == 'sibling-base'),
         'tier-allocated': sorted(k for k, e in res.items() if e['src'] == 'sibling-tier'),
-        'no-row': sorted(miss),
+        'no-row': sorted(k for k in miss if _counts_no_row(k, rows)),
     }
     # 号段偏移不认识：只算"磁盘上真有这张皮肤、表里也有它的行、但档位推不出来"的那些。
     # ⚠️ 900xxx 剧情/独立实体行**不算降级**——它们的 `ship_group` 存的是组首 id（如 900001 的组是 900001
@@ -408,30 +436,11 @@ def assign_pending_idx(res, cue_sets):
 
 def decode_bank(acb, tmp):
     """一个语音包 → {cue 名: wav 路径}（一次 vgmstream 调用取全部流）。"""
-    src = os.path.join(tmp, 'in.acb')
-    out = os.path.join(tmp, 'wav')
-    os.makedirs(out, exist_ok=True)
-    shutil.copy2(acb, src)
-    r = subprocess.run([VGMSTREAM, '-i', '-S', '0', '-o', os.path.join(out, '?n.wav'), src],
-                       capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=900,
-                       # 🔴 2026-11-07（§368）**必须带 NO_WINDOW**：否则每个包弹一个控制台窗口
-                       #    全量 2795 包 × (1 vgmstream + N ffmpeg) ⇒ 几万次闪窗 ⇒ 用户被迫打断
-                       creationflags=P.NO_WINDOW)
-    files = glob.glob(os.path.join(out, '*.wav'))
-    if not files:
-        raise RuntimeError('vgmstream 未解出流 (rc=%s) %s' % (r.returncode, (r.stderr or '')[:160]))
-    return {os.path.splitext(os.path.basename(f))[0]: f for f in files}
+    return audio_common.decode_acb(acb, tmp)
 
 
 def to_ogg(wav, dst):
-    os.makedirs(os.path.dirname(dst), exist_ok=True)
-    r = subprocess.run([FFMPEG, '-hide_banner', '-loglevel', 'error', '-y', '-i', wav,
-                        '-c:a', 'libopus', '-b:a', OPUS_BITRATE, dst],
-                       capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=300,
-                       # 🔴 2026-11-07（§368）**必须带 NO_WINDOW**（同 vgmstream 那条）
-                       creationflags=P.NO_WINDOW)
-    if not os.path.exists(dst) or os.path.getsize(dst) < 1024:
-        raise RuntimeError('ffmpeg 转码失败 %s: %s' % (wav, (r.stderr or '')[:160]))
+    audio_common.to_ogg(wav, dst)
 
 
 def pick_for(names):
@@ -477,20 +486,40 @@ def build_entry(cv, idx, src, names, rel):
              'tap': tap, 'lines': lines}, unknown)
 
 
-def process_bank(cv, acb, out_audio, skip_done=False, fill_missing=False):
+def process_bank(cv, acb, out_audio, skip_done=False, fill_missing=False, want=None):
     """解一个语音包 → 写 ogg。
 
-    ## 🔴 2026-11-07（§376）**修 skip_done 的「整包复用」永久漏导**
+    ## 两套「增量判定」的合并（2026-12-05 merge 时合并两条独立修复）
+    本地与上游各修了一类「整包复用导致永久漏导」，角度不同、都要保留：
+
+    ### ① `want`（上游 §155）：皮肤表刷新后新增档位
     ```
-    原逻辑：目录里有 1 个 ogg ⇒ **整包复用**
-    ⇒ 之前部分失败的包（cv-80201 只导出 35/83、cv-79902 40/78、cv-70502 58/79）
-      **永远补不全** ⇒ 实测缺 52 条，全部是「源包里有但我们漏了」⇒ 真缺陷
+    "目录非空" ≠ "这一轮要的都在"
+    2026-10-17 实测：皮肤表刷新后 cv-90302 多出 `_3` 档 12 条，
+    旧逻辑把整包判为"已解过" ⇒ 这 12 条永远不落盘
+    ⇒ want = 当前皮肤表解析出、要求这个包产出的全部 cue 名
     ```
-    ## `fill_missing=True` 的语义
+    ### ② `fill_missing`（本地 §376）：半截包永远补不全
     ```
-    每个包都**解包**（vgmstream 快），但只对**缺失的 cue** 跑 ffmpeg 转码
-    ⇒ 已有且 size>=1024 的跳过转码（省 ffmpeg 的慢步骤）
+    原逻辑：目录里有 1 个 ogg ⇒ 整包复用
+    ⇒ 之前部分失败的包（cv-80201 只有 35/83、cv-79902 40/78、cv-70502 58/79）
+      永远补不全 ⇒ 实测缺 52 条，全是「源包里有但我们漏了」
+    ⇒ fill_missing：每个包都解包（vgmstream 快），只对缺失的 cue 跑 ffmpeg
     ```
+
+    ## 合并后的语义（两者互补，同时生效）
+    ```
+    skip_done 且非 fill_missing 且 want 已齐  → 整包复用（最快，全量重跑时的正常路径）
+    want 未齐（缺档位）                       → 整包重解，且只补缺的（省 ffmpeg）
+    fill_missing=True                         → 强制解包，只转码缺的
+    ```
+    ⚠️ `want` 的接线状态（2026-12-05 merge 时核实）：
+       上游定义了这个参数并写了消费逻辑，但**本文件内所有调用点都不传值**
+       （主流程走 `decode_bank` 拿全量 cue 名，不存在"预设名单"这个概念）。
+       So 它是给**未来调用方**预留的接口（如换入前的比对脚本）。
+       本次保留参数与逻辑、不强行造数据——但把这段状态写清楚，
+       免得下一个人以为"定义了就等于生效"（这正是 DoD 6.5 记的那类假接线）。
+       `fill_missing` 则是**真接了线**的（argparse → 调用点 → 函数体）。
     """
     dst_dir = os.path.join(out_audio, 'cv-%d' % cv)
     have = set()
@@ -500,9 +529,27 @@ def process_bank(cv, acb, out_audio, skip_done=False, fill_missing=False):
                 and os.path.getsize(os.path.join(dst_dir, f)) >= 1024}
 
     if skip_done and not fill_missing and have:
-        # 纯增量模式：整包已解过就复用（保留原行为，全量重跑时它是对的）
-        return cv, sorted(have)
+        # 纯增量：want 已齐就整包复用（全量重跑的正常路径，最快）
+        if not want or all(w in have for w in want):
+            return cv, sorted(have)
+        lack = sorted(w for w in want if w not in have)
+        print('  cv-%d 复用不成立：缺 %d 条（%s …）⇒ 整包重解'
+              % (cv, len(lack), ', '.join(lack[:4])), flush=True)
 
+    with tempfile.TemporaryDirectory(dir=DIAG) as tmp:
+        names = decode_bank(acb, tmp)
+        keep = [n for n in names if not SONG.match(n)]
+        wrote = 0
+        for n in keep:
+            # 缺失判定：fill_missing 或 want 未齐时，已有的跳过转码（省 ffmpeg 慢步骤）
+            if (fill_missing or want) and n in have:
+                continue
+            to_ogg(names[n], os.path.join(dst_dir, n + '.ogg'))
+            wrote += 1
+        if (fill_missing or want) and wrote:
+            print('  cv-%d 补转 %d 个（原有 %d / 共 %d）'
+                  % (cv, wrote, len(have), len(keep)), flush=True)
+        return cv, sorted(keep)
     with tempfile.TemporaryDirectory(dir=DIAG) as tmp:
         names = decode_bank(acb, tmp)
         keep = [n for n in names if not SONG.match(n)]
@@ -723,8 +770,10 @@ if __name__ == '__main__':
     #   用于修「skip_done 整包复用导致半截包永远补不全」
     ap.add_argument('--fill-missing', action='store_true',
                     help='补缺模式：解包但只转码缺失的 cue（修半截包）')
+    ap.add_argument('--work', default='',
+                    help='额外扫描的临时区（.diag/pipeline）：换入前的新皮肤只在这里')
     a = ap.parse_args()
-    keys = gallery_keys()
+    keys = gallery_keys(a.work or None)
     sel = [x for x in (a.probe or a.sample or a.only).split(',') if x]
     if a.probe:
         sys.exit(run([k for k in keys if k in sel], 'probe', '', None, a.jobs))

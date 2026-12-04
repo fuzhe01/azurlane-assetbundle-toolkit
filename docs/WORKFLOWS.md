@@ -34,8 +34,9 @@
 **适用场景**: 无外部工具时的 AssetBundle 导出，或需要脚本化批量处理
 
 **步骤**:
-1. 安装依赖：`pip install UnityPy Pillow`（要解 Unity 中国版 AssetBundle 加密还需 `pip install pycryptodome`，
-   UnityPy 的 `ArchiveStorageManager.decrypt_key` 依赖它；2026-09-25 实测）
+1. 安装依赖：`pip install UnityPy Pillow numpy requests pypinyin websocket-client pycryptodome lz4`
+   （`pycryptodome` 是 Unity 中国版 AssetBundle 解密所需，UnityPy 的 `ArchiveStorageManager.decrypt_key` 依赖它；
+   `lz4` 是 `tools/sharecfg_re` 导出/解析配置表所需；OCR 背景标注另需 `rapidocr-onnxruntime`。2026-11-20 补全清单）
 2. 编写 `export_assets.py`，核心逻辑：
    - `UnityPy.load(path)` 加载 Bundle
    - 遍历 `env.objects`，按 `obj.type.name` 分发导出函数
@@ -670,6 +671,19 @@
 `scripts/build_gallery_index.py`、`gallery_src/index.html`、`gallery_src/cg_export.html`、
 `scripts/diag/{spine_parts_prefab_diff,spine_parts_wiring,make_pair_sheet,gallery_index_diff_check}.py`。
 
+#### WF-14 追加（2026-11-20）：导出页是「后台渲染载体」，不是等人确认的界面
+
+- **日常由无头驱动，页面不该弹**：`run_cg_export.py` 用 `?autostart=1` 自己跑；控制台为起 8777
+  自动启动服务器时必须带 `--no-browser`，否则每个 CG 任务都弹一个只能点「开始导出」的标签
+  （现象/根因见 `docs/TROUBLESHOOTING.md` §217）。
+- **UI 可以加，驱动契约不能动**：驱动轮询 `#prog` 文本与 `#log div:last` 判完成
+  （「全部结束」/「已停止」）。给页面加表格、统计只能旁挂；日志行的内容、顺序、收尾时机不变。
+- **验收（单皮肤样本）**：`py -3 scripts/diag/run_cg_export.py --only <folder> --size 1600 --redo
+  --extra 'tag=uicheck'`，要求 ① 收尾行正常；② 结果表状态走「等待→导出中→完成」且
+  尺寸/耗时非空；③ 产物名带 `_uicheck`、不覆盖正式 CG，验完删除。
+- **涉及文件**：`gallery_src/cg_export.html`、`gallery_src/_gallery_server.py`、
+  `scripts/pipeline_panel.py`、`scripts/diag/run_cg_export.py`。
+
 ---
 
 ### WF-15: 游戏版本更新后的增量重跑（资产同步 → 定位受影响子集 → 定向重建 → 证零回退）
@@ -689,8 +703,11 @@
 | `Output/ship_meta.json` | `build_gallery_index`（元数据主源） | ✅ 可再生：`build_ship_meta.py --write` |
 | `Output/WikiData/ship_data.json` | `build_gallery_index` 兜底 | ✅ 可再生：`scrape_wiki_fast.py`（需外网） |
 | `Output/Paintings_v2`、`Spine_v2`、`Live2D`、`CG_v2`、`Audio`、`gallery_v2/` | 画廊 | ✅ 全量可再生。**耗时按 2026-10-01 实测外推：立绘 4488 张 ≈ 1.5 小时（1.25 秒/张）、Spine 269 个 ≈ 8 分钟、CG 231 张 ≈ 5 分钟、Live2D ≈ 30 分钟、音频全量 ≈ 75 分钟 ⇒ 一把梭全量 4~6 小时，共约 41GB 写入**（旧版这里写的"数十小时"是老 AssetStudio 时代的数，已纠正）。正因为它不再是"跑不起"，**才更要把范围收窄成增量**——见步骤 5 与 §71 |
-| `Output/gallery_v2/vendor/`（4 个第三方 JS，1.3MB） | 画廊 Live2D/Spine 标签的运行时 | ✅ 可再生（2026-09-26 起）：台账 `gallery_src/vendor/MANIFEST.json`（版本+字节+sha256+来源）+ `py -3 scripts/fetch_gallery_vendor.py`。**库本体不入库**（含 Live2D 专有许可的 Redistributable Code）。⚠️ 唯 `spine/spine-all.js`(3.8.75) 无可按哈希校验的下载源（本机这份与上游官方构建不同），只能从 `tools/spine-viewer/spine-runtime/` 取——**它也在 gitignore，别清** |
-| `gallery_src/` 4 个前端正本 ↔ `Output/gallery_v2/` 同名 4 文件 | 画廊前端 | ✅ 同一份数据两个路径名（硬链，2026-09-26 起 4/4）。断链探测器：`py -3 scripts/deploy_gallery.py --check` |
+| `Output/gallery_v2/vendor/`（19 个第三方 JS，约 2.2MB） | 画廊 Live2D/Spine 标签 + **3D 宿舍页**（`room3d.html` 用 three.js r160 + GLTFLoader + postprocessing）的运行时 | ✅ 可再生（2026-09-26 起）：台账 `gallery_src/vendor/MANIFEST.json`（版本+字节+sha256+来源）+ `py -3 scripts/fetch_gallery_vendor.py`；**条目本身怎么生成的**在 `scripts/diag/build_vendor_three_entries.py`（逐个从上游重新下载、按 sha256 对拍，只有命中才标 `verified: true`——台账的纪律是不写没验证过的来源）。**库本体不入库**（含 Live2D 专有许可的 Redistributable Code）。⚠️ 唯 `spine/spine-all.js`(3.8.75) 无可按哈希校验的下载源（本机这份与上游官方构建不同），只能从 `tools/spine-viewer/spine-runtime/` 取——**它也在 gitignore，别清**。⚠️ **台账列全 ≠ import 闭包完整**：ES module 缺一个相对 import 会让整页**静默不初始化**（2026-10-10 真实事故：`GLTFLoader.js` 依赖 `../utils/BufferGeometryUtils.js`，18/18 全绿而页面空白，见 §128）⇒ 改 vendor 后必跑 `py -3 scripts/diag/check_vendor_closure.py`（含 `--break-demo` 自测） |
+| `Output/gallery_v2/dorm3d/`（`room.glb` 31MB + `lightmaps/` 3MB + 四张 sidecar） | **画廊「3D 宿舍」页**（`room3d.html` 用相对路径 `./dorm3d/…` 直引）+ 验收探针 `room3d_page_probe.py` | ✅ 可再生：`py -3 scripts/dorm3d_room_to_gltf.py`（默认就写到这里，19 秒）+ lightmap 页由同一次构建落盘。sidecar 各自的作用见 **WF-38 追加（2026-10-10）** |
+| `files/AssetBundles/dorm3d/`（474 个包 / 146MB，gitignore） | 上面那次重建的**唯一输入**（场景包 + 它跨包引用的家具/贴图/光照包），也是 `dorm3d_pptr_resolve.py` 建 CAB 索引的根 | ⚠️ 半可再生：要从设备侧重新拉（MuMu `mumu_sync --only`，见 `al-device-forensics-mumu`），且**必须与 `Output/dependency_manifest.json` 同时刻的版本**才对得上——清单换了版本而这里没换，跨包 PPtr 会指到别的包上。删之前先确认还能拉回来 |
+| `Output/Raw/`（背景层 1,899 png / 2.0 GB） | **画廊「背景库」页**（`backgrounds.html` 直链 `../Raw/<类目>/<名>.png`）+ `Output/gallery_v2/bg_meta.json` 的 `img` 字段 | ⚠️ **2026-10-07 起从"可删的悬空层"升级为页面依赖**：删它 = 背景库全空（缩略图 `bg_thumbs/` 还在，点进去才是空）。可再生：`py -3 scripts/export_assets.py --target <类目>`；**只补个别包用 `--only <包名>`**（整类目重导会覆写已验证产物，为个别缺口不划算）。⚠️ 这层是**冻结导出层**，源包更新后不会自动跟上（实测两张 09-24 拉进来的包到 10-07 还没出图，见 §115 第 6 条）。命名源不在这层里，在 `inputs/gamecfg/bg_scene_refs.json`。见 **§115 / WF-30** |
+| `gallery_src/` 前端正本 ↔ `Output/gallery_v2/` 同名副本 | 画廊前端 | ✅ 同一份数据两个路径名（硬链）。**清单以 `scripts/deploy_gallery.py` 的 `FILES` 为准，别在这里抄数字**（2026-09-26 那版写死"4 个"，之后加 `bgm.html`、`backgrounds.html` 都没回来改，早就对不上了）。断链探测器：`py -3 scripts/deploy_gallery.py --check`；**新增子页必须同时进 `FILES`**，否则它既不被硬链也不被漂移检查看见（= 回到"改了忘部署"那个老静默失效，见 §115 第 5 条） |
 
 > `.diag/` 已写入 `.gitignore`，定位是「临时产物区」；**可复用工具一律放 `scripts/diag/`（入库）**。清理 `.diag` 前必须先跑上表白名单核对。
 > **权威外部输入一律不得放进 `.diag/`**——2026-09-24 起它们住在 `inputs/<来源>/`（数据本体不入库、只入 `MANIFEST.json` 台账），
@@ -739,7 +756,7 @@
 （用来吃掉配置表里的脏行，见 §56；**反向改动仍判红**）；② 条目集合不得增减；③ 换档只允许落在白名单新档；④ 无源数等于期望。另附**第三方裁判**（只打印不判红）：改名条目拿 `Output/WikiData/ship_data.json` 的维基名表投票，看有没有"只有旧值命中"的反例。口径见 `TROUBLESHOOTING.md` §39。
 
 #### 资源占用 / 进度可见性 / 签字门（2026-10-01 实测，回答"跑一次要多少 G、要多久、前台看得到吗"）
-- **占用**：13 个阶段**全串行**，阶段内部也是 for 循环一批一批 spawn ⇒ 同一时刻只有 1 个子进程。
+- **占用**：20 个阶段**全串行**，阶段内部也是 for 循环一批一批 spawn ⇒ 同一时刻只有 1 个子进程。
   按进程树采峰值 WorkingSet（`py -3 scripts/diag/peak_mem.py --tag x -- <命令>`，
   先用已知 400MB 分配自测过准头）：立绘 50 包一批 **0.63GB/17s**、8 个真主皮肤 **0.64GB/13s**、
   Spine 3 个 **0.50GB/5s**、依赖表 **3 秒 / 0.20GB**（它只读 `dependencies` 一个包，
@@ -777,6 +794,14 @@
 - 收尾必跑：`py -3 scripts/diag/check_paths.py`（调用链上不许再有写死的绝对路径）。
 - 只想拉某几类包：`py -3 scripts/mumu_sync.py diff --only painting,cue`（**带 `--only` 的比对不能生成范围清单**，
   与 `--list-out` 硬互斥——范围清单必须来自一次完整比对，否则"0 差异"会被下游读成"别处都没变"）。
+- **2026-11-20 补齐接手通道**：README 新增「换电脑 / 别人接手」清单；控制台顶栏加 **自检**
+  （`GET /api/selfcheck`），逐项查 Python / 依赖 / 源包 / azdata / gamecfg / 运行时 / 外部工具 /
+  hooks / 画廊部署，每项带补救命令。Spine 3.8 运行时（501KB 补丁版）按决策 A 入库到
+  `gallery_src/vendor/spine/spine-all.js`，`fetch_gallery_vendor.py` 优先从这份本地正本取；
+  台账 gap 已标注封口与许可风险。**源包当前版本可由控制台第 1 步直接从 MuMu 拉**
+  （`mumu_sync` 只同步 `AssetBundles / hashes / version`，走 `/sdcard/Android/data/...`，无需 root）；
+  **azdata 快照 2026-11-20 起也随仓库分发**（`inputs/azdata/*.json` 解除忽略，台账仍校验哈希）；
+  旧版本源包只能靠此前拷贝。
 
 #### 关键决策
 - **增量而非全量**：全量重跑 4486 张立绘会打乱已人工确认正确的结果，且无法逐张复核。
@@ -820,6 +845,62 @@ py -3 scripts/diag/painting_staleness_scan.py --stamp 20260927 --resume   # 中�
 
 ### WF-16: Live2D 画廊前端交互改动与回归验证（改哪里 → 怎么验证才算过）
 
+#### WF-16 追加七（2026-11-13）：控制区折叠 / 密度档 / 信息退场改动怎么验
+
+- **判据**：① 高频控制区每次打开/刷新都展开，HTML 初始也可见；手动收起仅当前页有效，
+  不读写 `gallery.fold.<页>`。干净 profile 与旧键 `'0'` 都须通过，旧版自动写入的 `'0'` 不是主动选择。
+  低频诊断默认收起并保留其独立记忆；② 收起来的筛选仍生效 ⇒ 生效数上徽标（清筛选徽标消失），
+  背景库 `gHint`「正藏着 N 张」**常驻不折叠**；③ 诊断面板只折叠不删 DOM；
+  ④ 密度档量行高真下降（舒适 88→紧凑 53px）且记住；⑤ 站背景压色层只在 `html.has-sitebg` 启用。
+  `gallery_fold_probe.py` 走按钮/select/`SiteBg.set` 入口；可见性同时查 hidden、计算样式、几何与 aria，
+  并验 390px 无横向溢出。每页临时 profile，退出 Chrome 后清理；异常字符串/None 不得判通过。
+- **踩坑记录**：对照截图**不用 `--virtual-time-budget`**（会把 IO 交错进场拍成半透明假缺陷），走真实墙钟等待
+  （`gallery_page_shots.py`）。动效探针本轮修了三处过期：裸读全局 `BG`/`BG_FS`（IIFE 词法绑定，接
+  `WaterBg.stats/params/shader` 钩子）；2b 用 DOM 卡片数判筛选在分批渲染下恒假（改读「共 N 项」总数）；
+  折叠后控件 `display:none` 量不到几何（量 §11/§12 前先展开）。⚠️ **展开次区这一步必须放在水面判据
+  5b/5c/6 之后**——提前展开会扰动 5c 起浪白沫的测量上下文（264→58 假红）。详见 §213。
+- **涉及文件**：`gallery_src/{theme.css,index.html,backgrounds.html,room3d.html,bgm.html,bgm_chart.css,water_bg.js}`、
+  `scripts/diag/{gallery_page_shots.py,gallery_fold_probe.py,gallery_motion_probe.py}`、`docs/TROUBLESHOOTING.md` §213。
+
+#### WF-16 追加六（2026-10-30）：循环相位登记必须排除常量越界
+
+- **判据**：回绕日志里若出现“常量参数略越界后被改成一整圈另一端”，就是误判。相位登记必须同时满足 `max-min>1e-6` 与越界；常量只钳位。gezi_2 用 `man_XZ=-10.62`（量程 ±10）复现，修复后回绕日志 0 次、touch_idle15 姿态恢复。
+- **踩坑记录**：只看“单调+越界”会把常量当成推进相位；这类错误不会出现在 motion3 对表里，因为动作文件本身完全正确。验收要同时看改前/改后同动作截图、回绕参数日志、花瓣环境层、互动链和 WF-16。
+- **涉及文件**：`gallery_src/index.html`（`markPhase`）、`docs/TROUBLESHOOTING.md` §198。
+
+#### WF-16 追加五（2026-10-30）：精确原版动作换入与判定翻盘留痕
+
+- **判据**：`paired=exact` 只取得临时 A/B 资格，不构成换入依据。每个 clip 必须先在临时模型中按真实入口验收关键时段；任何错位都整批退回。获准后才查目标 `st_nlink==1`、备份 before sha256、复制并断言 after sha256，再复跑互动链、环境层、部位点击和 WF-16。closest 配对不得当同版本文件。
+- **踩坑记录**：A/B 必须等 `currentGroup==clip` 后再计时，否则“原版还没起播”会伪装成动作更慢。默认 Override 若无画面收益应回退；原版本身的黑屏/出画镜头不能当 bug。结论翻盘时旧文档就地标注，不静默改写。资产更新台重导会覆盖手工原版，交接必须写明。
+- **涉及文件**：`Output/Live2D/gezi_2/motion/`（18 条，产物不入库）、`Output/_OLD_bak/l2d_gezi_ref_20261030/manifest.json`、`gallery_src/index.html`、`docs/TROUBLESHOOTING.md` §195–196。
+
+#### WF-16 追加四（2026-10-30）：单模型恢复官方环境层与色差取证
+
+- **判据**：环境层策略要做成三态：未设 `__ambMask` 取模型默认值，显式 true/false 才能双向 A/B；专项模型改官方 Override 后，须同时断言它 mask=true、对照模型 mask=false，再复跑互动链与真实部位点击。gezi_2 本轮：`l2d_ambient_probe.py gezi_2,benningdun_2,mingji_2 --control biaoqiang`、`l2d_stay_chain_probe.py --full-loop`、`hit_verify.py --only gezi_2`。
+- **踩坑记录**：色差先查 PartOpacity、`CubismPartColorsEditor`、材质颜色与同姿态环境层 A/B，再做 drawable 逐点命中、逐片隐藏和 UV 原图核对；官方贴图本身的颜色不能当网页调色 bug。无头慢帧下模型 `elapsedTime` 由 capped delta 累积，会落后墙钟，不能用“墙钟超过 Duration”判动作被截断。
+- **涉及文件**：`gallery_src/index.html`、`docs/TROUBLESHOOTING.md` §194；诊断图 `.diag/gezi_hand_mesh/`（临时产物，不入库）。
+
+#### WF-16 追加三（2026-10-30）：多阶段互动按完整状态链接收
+
+- **判据**：`touch_idle* → idle*` 不停留在“目标组出现过”，而要依次证明：进入动作完成后未先回基础 idle；目标 `_isLoop=true` 且越过完整 `Duration` 仍保持；停留态真实点击当前可用 HitArea 能起下一动作；主动选基础 idle 能退出；无规则对照模型仍回基础 idle。工具 `py -3 scripts/diag/l2d_stay_chain_probe.py --full-loop`。
+- **踩坑记录**：接续可用 `motionFinish`（先于 `state.complete()` 与自动 idle 请求）+ pending 抑制一次默认回落，目标组也要采纳 `Meta.Loop`，不能用前端计时器。目标链只能来自游戏配置/实录或逐曲线末帧/首帧证据，编号相同不是依据。探针有三个易造假点：核心三框在停留态可能不可点、当前停留组不能算下一次点击结果、等待回 idle 前必须确认进入动作已起播。
+- **涉及文件**：`gallery_src/index.html`、`scripts/diag/l2d_stay_chain_probe.py`、`docs/TROUBLESHOOTING.md` §193。
+
+#### WF-16 追加二（2026-10-14 晚）：钉值范围必须收窄到「有因果证据的那个参数」
+
+- **触发**：上一轮把 snapswitch 全表匹配到的 19 个开关参数一律 nearest-key 阶梯化，用户拿游戏实录对比发现**手势切换时刻不对、身上/手臂高光切换不对**。
+- **根因判据**：曲线形态决定该不该钉。`GL1/4/5/7/8/9/10/11/12/14` 在 home 里全是 **0→18.25s 单段长坡**（只有首末两个作者端点）——最近键法会在坡中点（~9.1s）整体翻端点，高光当场突跳；`ParamCheek`/`ParamJTEyeOpen` 也是长坡。真正造成虚影的只有 `Param27`（ArtMesh0/1/338/377/378 的门）。**snapswitch 表的含义是「跨 clip 切换时钉住防死区」，不是「clip 内每个过渡都该瞬切」。**
+- **做法**：页面 `snapMidGate=['Param27']` 限定 clip 内回写目标；`__snapKeyDbg()` 增报 `gate`；探针逃逸检查改成 `changedIds ⊆ gate`（再被悄悄钉宽回全表直接判红）。
+- **验收**：全 clip 0–18.2s 步长 0.25（74 帧 ×5 片=370）：修复态影带 0/370、`--snap-off` 反向 140/370、非 P27 参数确认逐帧插值（Param25 0.5→0.567→0.6 连续、GL1/GL8 连续爬升）；`l2d_pause_e2e.py gezi_2` 12 PASS+1 合法 SKIP。数据 `.diag/l2d_sweep/1014-235035`（修复态）与 `1015-001923`（反向）。
+- **踩坑记录**：钉值范围要和病因一样窄——先证明某参数单独造成症状再入名单，「整表都钉更保险」会把游戏里连续的过渡全变成跳变。跨 clip 的 `snapHold` 与 clip 内的 `snapMidGate` 是两层，范围互不覆盖；扩名单前必须逐参数/逐转场做 A/B，并把「消除半透明」与「手势时序/其它高光保持正确」分开验收。
+- **涉及文件**：`gallery_src/index.html`、`scripts/diag/l2d_wrist_ledger.py`、`docs/TROUBLESHOOTING.md` §141、`docs/HANDOFF_6.37_手不见了_2026-10-12.md`。
+
+#### WF-16 追加（2026-10-14）：同一 clip 内开关参数穿越淡变带的作者键回贴
+
+- **判据**：问题若发生在同一个 motion 播放过程中，不能只扩跨 clip 的 snapswitch。页面应按 `definitions[group][currentIndex].File` 取当前 motion3，解析 `Target=Parameter` 的端点作者键，只回写 snapswitch 白名单参数；调试钩子需报告已解析曲线数/开关曲线数/作者键数/实际写入数。gezi_2 的 `l2d_wrist_ledger.py --sweep 15.00:16.00:0.05 --ghost-gate` 以产品 UI 起播，5 片 ×21 帧须完整；启用态 0 个 `0.15<op<0.85`，`--snap-off --ghost-gate` 反向态必须出现中间值。
+- **踩坑记录**：`motionManager.definitions[group][0]` 只有 `File`，不能从内存 definition 直接读曲线（v1 因此 n=0 空转）。必须先等 `__snapKeyWait()` 报出已加载的 motion3，再把数据判为有效；只看 fetch/页面无报错不算生效。A/B 分两趟时不能按相同名义秒声称姿态逐帧一致，需先做独立时钟/相位校准。snapHold 跨 clip 值优先，v2 跳过仍在 hold 的索引。
+- **涉及文件**：`gallery_src/index.html`、`scripts/diag/l2d_wrist_ledger.py`、`docs/TROUBLESHOOTING.md` §141、`docs/HANDOFF_6.37_手不见了_2026-10-12.md`。改正本后必须先部署，再 `deploy_gallery.py --check`，随后执行功能专用探针与反向阳性对照。
+
 **日期**: 2026-09-23
 **目标**: 改动 `gallery_src/index.html` 的 Live2D 交互层（命中判定、动作、检查器 UI）后，用「不循环论证」的方式证明改动真的对。
 **适用场景**: 用户反馈「点部位触发错动作 / 动作被切 / 模型发死 / 判定框画错位置」，或要加 Live2D 相关 UI。
@@ -828,8 +909,8 @@ py -3 scripts/diag/painting_staleness_scan.py --stamp 20260927 --resume   # 中�
 | 层 | 文件 | 说明 |
 |---|---|---|
 | 前端源码（唯一权威） | `gallery_src/index.html` | **2026-09-26 起与运行目录是硬链接**（同一份 inode），改正本即刻生效、不需部署；4 个文件（含 `cg_export.html`）已全部换链 |
-| 部署 / 漂移检查 | `scripts/deploy_gallery.py` | `--check`=只比对不写盘，**要求 4 个文件全部同 inode**，断链或内容漂移都 `exit 1`（改完前端/提交前必跑）；`--relink`=补链（要求两边逐字节相同，且正本无未提交改动才动手，防打断并行会话）；默认模式=用正本 copy 刷平（断链后回退用，刷平要再 `--relink`）。⚠️ 改正本**必须原地编辑**：整文件写回 / 「临时文件+改名」的原子保存会静默断链。**实测（2026-09-26）：agent 的 Edit 工具就是"写临时文件+改名"，每改一次必断链**（`os.stat().st_nlink` 两边都掉回 1）⇒ 所以真实节奏是「改 → `--check` 必红 → 默认模式刷平 → 提交 → `--relink` → `--check` 绿」，不要指望改完还是绿的 |
-| 服务器 | `Output/gallery_v2/_gallery_server.py`（8777，已在跑则复用） | 回归脚本都打 `http://127.0.0.1:8777/gallery_v2/index.html`。⚠️ 它按**自身所在目录**算根（`ROOT=dirname(HERE)`），所以**只能双击 `Output\gallery_v2\` 里那份**；双击 `gallery_src\` 那份会把根算成仓库目录 → 404 + 「当前目录没找到 index.html」 |
+| 部署 / 漂移检查 | `scripts/deploy_gallery.py` | `--check`=只比对不写盘，**要求 `FILES` 清单里每个文件同 inode**（数量以脚本为准，2026-10-21 为 12），断链或内容漂移都 `exit 1`（改完前端/提交前必跑）；`--relink`=补链（要求两边逐字节相同，且正本无未提交改动才动手，防打断并行会话）；默认模式=用正本 copy 刷平（断链后回退用，刷平要再 `--relink`）。⚠️ 改正本**必须原地编辑**：整文件写回 / 「临时文件+改名」的原子保存会静默断链。**实测（2026-09-26）：agent 的 Edit 工具就是"写临时文件+改名"，每改一次必断链**（`os.stat().st_nlink` 两边都掉回 1）⇒ 所以真实节奏是「改 → `--check` 必红 → 默认模式刷平 → 提交 → `--relink` → `--check` 绿」，不要指望改完还是绿的 |
+| 服务器 | `Output/gallery_v2/_gallery_server.py`（8777，已在跑则复用） | 回归脚本都打 `http://127.0.0.1:8777/gallery_v2/index.html`。⚠️ 它按**自身所在目录**算根（`ROOT=dirname(HERE)`），所以**只能双击 `Output\gallery_v2\` 里那份**；双击 `gallery_src\` 那份会把根算成仓库目录 → 404 + 「当前目录没找到 index.html」。⚠️ **8777 没起时，所有绑它的探针会集体报「GALLERY is not defined」/「页面脚本未就绪」——那是在量浏览器错误页，不是产品坏了**（2026-10-16 踩过一轮）。`interact_verify.py` / `talk_verify.py` 已改成**自带服务器**（空闲端口起正本，见 WF-43 第 4-5 条同理），不依赖 8777；其余探针仍需先起 8777。⚠️ **清代理要清四个变量**（`HTTP_PROXY`/`HTTPS_PROXY`/`http_proxy`/`https_proxy`）：只清大写、漏掉小写时，`http_proxy` 照样劫持 127.0.0.1，症状与"服务器没起"**一模一样**（都报页面函数 undefined）；`curl -o /dev/null` 在本机沙箱还会以退出码 23 掐断 `&&` 链，别用它当"服务器是否在跑"的链式前置 |
 | 模型数据 | `Output/Live2D/<key>/` | 前端直读（`P="..\/"`），无副本 |
 | 运行时库台账 | `gallery_src/vendor/MANIFEST.json` + `scripts/fetch_gallery_vendor.py` | `vendor/` 4 个第三方 JS 只在 gitignore 目录里，故版本/来源/sha256 全记在台账。**换机器或清过 `Output/` 后跑一次 `fetch_gallery_vendor.py` 即补齐**；`--check` 只校验（缺件/漂移 exit 1），可并进下面的回归清单 |
 
@@ -841,7 +922,7 @@ py -3 scripts/diag/painting_staleness_scan.py --stamp 20260927 --resume   # 中�
 5. **动作数据必须有外部权威基准，别自证清白**：`motion3.json` 的贝塞尔控制点是**绝对 (时间,值)**，运行时直读不做归一化还原；写成归一化分数会让每条贝塞尔都先猛蹿到≈0 再跳目标值，而**曲线集合/时长/参数名全部校验都能通过**（§21）。唯一能抓出它的是同模型的权威导出：`scripts/diag/l2d_ref_diff.py` 拉 l2d.su 的 `motions/<group>.motion3.json` 逐曲线采样比对。
 6. **启动序列必须走 `apply()`，不能直接 `renderGrid()`**（2026-09-26，§44）：`view` 的初值是 `ships.slice()`（索引原序），排序只发生在 `apply()` 里，而 `apply()` 只绑在筛选控件的 change/input 事件上。启动直接 `renderGrid()` ⇒ 首屏未排序（VTuber 联动与 `-META` 变体排最前），用户"随便点一个筛选再回来才正常"就是这个。改法一行：结尾 `renderGrid();` → `apply();`。**通用形状**：凡"初始状态是某个函数算出的派生状态"，启动就必须调那个函数，不能既初始化一份原始数据、又指望事件来补。
 
-**回归六件套（按顺序跑；2026-09-27 起第 6 件是台词/开关验收）**:
+**回归六件套（按顺序跑；2026-09-27 起第 6 件是台词/开关验收；2026-10-11 加第 7 件暂停端到端 ⇒ 现为七件套）**:
 ```bash
 # 0) 部署
 py -3 scripts/deploy_gallery.py
@@ -854,10 +935,16 @@ py -3 scripts/diag/l2d_coord_forensics.py lafeiii_3
 py -3 scripts/diag/l2d_inspector_verify.py lafeiii_3
 # 4) 交互五项（滚轮/缩放/取消拖拽/空白点击不播/点部位命中）
 py -3 scripts/diag/interact_verify.py
-# 5) 全量按部位点击（约 25 分钟，269 皮肤；基线 806/807，唯一 z46_3 框嵌框歧义）
+# 5) 全量按部位点击（269 皮肤，实测 37 分钟；判据 WIRING 必须为 0 —— 旧口径「806/807 命中」已作废，见 §27）
 py -3 scripts/diag/hit_verify.py
 # 6) 台词/字幕与两个全局开关（2026-09-27 加：改过语音条、字幕、语音页或 skin_words/skin_voice 之后必跑）
 py -3 scripts/diag/talk_verify.py --shots
+# 7) 暂停按钮端到端（2026-10-11 加：改过 #l2Pause / restTick / _gallery_server 的 POST 之后必跑）
+#    它自带一台按正本 _gallery_server 起的空闲端口服务器，所以不依赖 8777 是不是新代码
+py -3 scripts/diag/l2d_pause_e2e.py gezi_2     # 症状皮肤：⑨ 在这条上合法 SKIP（没有残留参数）
+py -3 scripts/diag/l2d_pause_e2e.py antu_2     # 判据 ⑨ 只有这类"非 idle 驱动而 idle 不动"的皮肤装得出来
+#    读用户按暂停交出来的那一帧：
+py -3 scripts/diag/l2d_freeze_read.py <坏帧存档> [对照帧]
 ```
 
 > **一条命令跑完六件**：`py -3 scripts/diag/wf16_regression.py`
@@ -902,11 +989,59 @@ py -3 scripts/diag/l2d_touchidle_probe.py antu_2 touch_idle1  # 参数残留复�
 ⚠️ 该探针**必须走页面自己的 `play()`**（`sel.value=grp; sel.onchange()`），直接 `mm.startMotion` 会绕过复位逻辑所在的
 前端交互层，把正确的修复读成无效（2026-09-23 真实误判过一次）；且要回读 `mm.state.currentGroup` 区分「静默失败」与「没复位」。
 
+**「用户现场按停」= 坏帧交接通道（2026-10-11 加，治"无头只有 5.1 拍/秒、短窗口结构性测不到"）**:
+1. 用户在画廊里看到画面不对 ⇒ 按**空格**或点「暂停」。前端只做一件事：`mdl.autoUpdate=false`
+   —— 库的 `_render` 里是 `this.deltaTime && internalModel.update(...)`，而 `deltaTime` 只由
+   `Ticker.shared` 上的 `onTickerUpdate` 累加，所以关掉它 = motion/物理/`coreModel.update()` **整条**停住，
+   `app.ticker` 照跑（还能缩放平移）。不要改用 `app.ticker.stop()`：那会连渲染一起停，画面不再刷新，
+   而且页面自己那层 `__hideSet` 一类"在 update 里生效"的写入全部失效。
+2. 同一时刻前端把这一帧存档 POST 到 `/l2d_freeze` ⇒ `.diag/l2d_freeze/<时间戳>-<皮肤>-<组>.json`，
+   **文件名直接显示在条上**，用户只需念它。存档内容：全量参数向量 + 每片上屏美术的包围盒 + 取景 + 取证开关状态。
+3. 我方读档 `l2d_freeze_read.py <坏帧> <对照帧>`：**必须两帧比差集**（正常 idle 就有 8 片零面积的停放件，
+   单帧里"有片塌着"不是症状）。拿到向量后用探针臂 ㉘ `{restoreVec}` 把同一帧在无头里原样摆回，再上 ㉔/㉗。
+4. ⚠️ 凡是按 `performance.now()` 取时间的外挂（残留复位 `rest` / 环境层 `ambT0` / 开关钉住 `snapHold`）
+   在恢复时都要把 `t0` **一起**平移暂停掉的毫秒数，并让挂在 `app.ticker` 上的那条（`restTick`）在暂停期间不写参数；
+   漏一层的症状是恢复那一下对应参数瞬移（漏 `ambT0` = 花瓣滚动/波纹瞬移）。
+5. **交进来的是一帧数字，不是一帧画面** ⇒ 要给人看图得回放：`py -3 scripts/diag/l2d_freeze_replay.py [存档名…]`
+   （默认取最新 6 条）。它把参数向量 + 部件透明度 + **每片美术的不透明度**写回模型、冻住、跑一次
+   `coreModel.update()`，按存档里的取景截图，输出 `.diag/l2d_replay/<会话>/montage.png` 给人指认。
+   **每张图必须自带一条"回放走样没"的自证**（上屏数==存档、参数回读漂移==0、逐片包围盒差的**中位** ≤0.02 单位），
+   不过就在格子上打 ⚠ 并退出码 1 —— 没这条，图是假证据。三条踩过的坑：
+   - **显隐要在 `update()` 之前钉**：core 对不透明度为 0 的片**跳过顶点计算**，先 update 再钉，
+     那批"另一套手"的片会停在出厂位置（实测差 7~28 单位，看着像回放走样，其实是仪器自己的顺序错）。
+   - **"只留某几片"的掩码要在 `update()` 之后写**：写在前面会被 core 按参数重算冲掉（第一版就是空画面）。
+   - **判据只量"两侧都真画出面积"的片**：停放件宽 1~4 单位（不足 1 像素）、回放里还会塌成 0 面积，
+     拿它们算最大值会把好帧判死（实测中位 0.004 而最大 28）。
+6. ⚠️ **存档必须抓"渲染那一拍真正用过"的参数向量**。库每帧 `saveParameters()` → 眨眼/表情/focus/
+   **物理**改缓冲 → `update()` 出画面 → `loadParameters()` **还原**。所以在帧外读 `parameters.values`
+   拿到的是"物理之前"那份，照它回放会少掉一批显隐（实测 414/460，46 片"参数解释不了"，
+   停放件包围盒差到 28 单位）。正确取法：在 `beforeModelUpdate` 钩子上抓快照，存档里带
+   `paramSrc:'preUpdate'` 自证。修后同一台仪器：423/423 零缺口、最大差 0.039 单位。
+   ⇒ **"回放对不上"先怀疑仪器抓错了什么，别急着当成产品 bug。**
+7. ⚠️ **回放图不能当"产品画了什么"的证据——只有画布本身能**。冻帧回放从冷态手动跑 `coreModel.update()`，
+   而 core **不覆写不可见片的顶点缓冲**：实测"另一姿势的手"那 59 片在回放里 `op=1` 而 34 个浮点全 0
+   （= 画面上不存在），补第二次 `update()` 也救不回来。更阴的是回放自证照样"通过"，因为它的"有面积"
+   门槛是宽≥1 单位，而手/手指/饰品本来就在 1 单位以下 ⇒ **排除集正好罩住了要检的对象**。
+   ⇒ 两条硬要求：① **判据的排除集要和被检对象的尺寸档对齐**（小对象要么单独给阈值，要么强制逐片列名）；
+   ② 交接通道必须**同时带画布图**——`暂停` 现在 `app.render()` 后 `toDataURL` 一起 POST，
+   服务端剥成同名 `.png`（判据 ⑫：魔数对 + 64×64 采样颜色种数 >2 才算非空白）。
+   要"直播真画面"就用 `--buftrace`：它**走产品自己的入口**（改 `#l2Motion` + 点 `#l2Replay`），
+   判据是"既亮着、又有算出来的顶点的手画片数"，最低值 >0 就说明那一刻手在。
+
 **判据**:
 - `l2d_ref_diff` 必须 **PASS**：组/曲线集合零缺失、**关键帧零不一致**、偏差中位 ≤0.5、偏差>0.5 占比 ≤12%（WARN 线按安土实测 3.8%~9.6% 的贝塞尔天花板校准）。
+- `l2d_pause_e2e` 七条全 PASS，其中两条是仪器自身的底线，抄别处也用得上：
+  **先证"会动"再证"冻住"**（暂停前逐拍相对位移必须 >0，否则"不变"可能只是页面死了），
+  以及**恢复跳变按"一拍对一拍"比**（无头只有 5~14 拍/秒，按固定毫秒比会把一次正常眨眼算成姿态瞬移）。
 - 坐标系偏移即视为失败（张冠李戴比「不触发」更糟）。
 - `interact_verify` 的空白点击断言：`after=null` 视为通过（=idle 看守者重取数据的间隙，不是触发动作）。
-- `hit_verify` 全量期望 **806/807**；若掉到 800 以下，说明包含判定或坐标换算被改坏。
+- `hit_verify` 全量的判据是 **`WIRING` 必须为 0**（点了没播出 / 播出候选集之外的条目）。
+  ⚠️ **旧口径「806/807 命中」已作废**（它建立在"每个模型只有 3 个判定区"上；2026-09-24 用户裁定 A3 后，
+  同一位置挂多个标记时随机出同组另一条**是设计**，`HIT` 不再是硬指标）——见 `TROUBLESHOOTING.md` §27。
+  2026-10-16 全量实测：**269 模型 / 3309 部位**，`WIRING 0`、`OUTSIDE/NOGEOM 0`、
+  `NOTCLICKABLE 66`（退化框，设计上不可点）、可点中率 **3213/3309 = 97.1%**、
+  多候选随机性抽查 **200 个模型 0 不合格**。⇒ 以后读这份全量，看 **WIRING 与随机性** 两项，
+  别再拿"命中率掉到 800 以下"当红线（那个数字和现在的分母不是一回事）。
 - 无头环境 fetch/parse 比真机慢（约 1.5s），idle 轮换间隙明显；**别把无头掉帧当成 bug**。
 - `interact_verify` 偶发 `Execution context was destroyed` 是多个无头 Chrome 实例抢 profile 的假失败，**重跑一次即可**，不要当成回归。
 
@@ -944,6 +1079,9 @@ py -3 scripts/diag/l2d_touchidle_probe.py antu_2 touch_idle1  # 参数残留复�
   收尾必跑：`py -3 scripts/diag/clean_diag_profiles.py`（干跑看清单）→ 加 `--yes` 删。三条硬判据全过才删：
   目录名 `chrome_*` / 无 chrome|msedge 进程命令行引用它 / 最后修改早于 `--min-age`（默认 30 分钟，防误删并发会话在写的）。
   它只碰 `chrome_*`，`.diag` 下其它产物一律不动——清理 `.diag` 仍要先核对 WF-15 白名单。
+  ⚠️ **共享工作树下必须带 `--only <自己这条线的片段>`**（2026-10-10 加）：不带过滤的 `--yes`
+  会把别的会话留下的 profile 一起删掉（实测 `.diag` 下 301 个 / 26.7 GB 属于十几个不同会话，
+  一轮 3D 宿舍探针自己就留了 18 个 / 1.35 GB）。`--only` 只缩小候选集，三条硬判据一条不放松。
 - **登记/新增 HitArea 必须做几何校验**（2026-09-24 §27）：`fix_model3.py` 早期只判断 `"Touch"+名` 这段字节是否出现在 moc3 里，于是**零面积标记、彼此重合的标记**也被登记成部位框；而前端「重叠取面积最小者」会让面积≈0 的框**永远抢赢**合法大框（真人又点不中它）。前端已在 `geomOf` 里挡掉退化框（判定与可视化同源），源头校验仍待补进 `fix_model3.py`。取证工具：`py -3 scripts/diag/l2d_hit_geom_forensics.py [key ...]`（逐框：自己是否接受自己的中心点 + 谁赢）与 `--scan-all`（全库退化/同几何统计，落 `.diag/l2d_hit_geom_scan.json`）。
 - **A3（重叠即随机）之后 `hit_verify` 的断言口径**：断言对象从「必须等于自己」改成**「实播必须落在产品 `window.__L2_HITALL` 的候选集合内」**，只有落在集合外才是 `WIRING`（真 bug、非零退出码）；`HIT`（等于自己）与 `INGROUP`（同组另一条）都不算失败。另报两个总指标：**可点中率**与**静止态网格重叠统计**。
   测法两条硬规矩：① 候选集合**每次点击时重算**（模型在呼吸，旧集合会虚报「点了没反应」）；② 随机性必须在**冻结 `app.ticker`** 后测（不冻结则同一位置瞬时候选数会跳，`distinct=1` 是假信号），而点击测试又必须让 ticker 跑 → 所以分两阶段。见 §27「A3 实施记录」。
@@ -1581,7 +1719,7 @@ py -3 scripts/update_pipeline.py --only spine --force   # 只重跑某阶段，�
 等于下次不再检查，正是这类工具最容易造的静默失效。输入指纹变了自动全部作废重判。
 
 **判据（怎么确认编排器本身没坏）**：
-- `--plan` 退出码 0 且列出 13 个阶段与 live 档清单；
+- `--plan` 退出码 0 且列出 20 个阶段与 live 档清单；
 - `--only preflight,review` 在**没有任何临时产物**时也必须优雅判绿（不能抛异常）——
   第一版就是 `chg` 未初始化直接崩，被这条抓到；
 - `--only spine` 配一个 2 行的 `.diag/pipeline/affected.txt`，应只处理这 2 个 stem、
@@ -1619,7 +1757,7 @@ py -3 scripts/update_pipeline.py --only spine --force   # 只重跑某阶段，�
 或    py -3 scripts/pipeline_panel.py [--port 8788] [--no-open]
 ```
 
-**界面按「四步主线」组织，不是把 13 个阶段平铺成一张表**（第一版就是平铺，用户判"看不懂"）：
+**界面按「四步主线」组织，不是把 20 个阶段平铺成一张表**（第一版就是平铺，用户判"看不懂"）：
 
 | 步骤 | 阶段 | 主按钮（2026-09-30 起为短语式，原「（不下载）」那类安心话已删） |
 |---|---|---|
@@ -1686,7 +1824,7 @@ py -3 scripts/update_pipeline.py --only spine --force   # 只重跑某阶段，�
 外加任务生命周期 3 条与全程无 JS 异常。
 ⚠️ 三条通用手法（分区比对 / 固定指针位 / 取样框与滚动容器求交）见 §66 第二条；
 第四条「画布会重绘的页面不能拿逐像素当结论」见 §67 三。
-另外命令行侧原有几条继续有效：`/api/state` 要报出 13 个阶段与正确的 tier/scope/指纹；
+另外命令行侧原有几条继续有效：`/api/state` 要报出 20 个阶段与正确的 tier/scope/指纹；
 `POST /api/run {"plan":true}` 起任务且日志能读回；未知阶段名 → 400；
 `/file?path=../../...` → 403；`{"full":true}` → 400 并给出命令行替代；
 **任务结束后 `/api/log` 的 state 必须变成 done**（第一版不会变 —— 前端追日志期间停掉了
@@ -1859,7 +1997,7 @@ V 键正向对照（3：切旧版面整屏必须明显变化 >24 级，切回来
 主屏那句话由**写死的优先级**推出，不是把 13 条结论各印一遍：
 `正在跑 > 卡住了 > 等你签字 > 还没做 > 这一步过了`（见 `askOf(n)`，每步一张分支表）。
 ⚠️ 可检查性没被削弱：`写到/判据/上次` 三行照旧全量呈现，只是从常驻界面挪进一次 `D`。
-13 个阶段一个都不许被折叠这条判据，改由底部节点上的 `.dot` 数量继续把住。
+20 个阶段一个都不许被折叠这条判据，改由底部节点上的 `.dot` 数量继续把住。
 
 **「简约静态 + 丰富动态」怎么落地**
 - 静态时**几乎什么都没有**：主屏没有面板、没有描边、没有底色，只有一行小字 + 一句大字 + 一个按钮。
@@ -1940,8 +2078,8 @@ f-string 内嵌反斜杠直接 `SyntaxError`。两条详见 **§72**。
 **判据（`scripts/diag/panel_ui_probe.py`，86 条，退出码即结论）**
 - 撤掉第四轮为漂移加的三条，恢复「静止两帧逐像素相同」「淡净后回同一张帧」。
 - 新增进度台一节 10 条：字段存在（没跑时为 null）· 不跑不占位 · 四个量都渲染 · 分母随 argv 缩 ·
-  已用走本地时钟 · 内存是整棵树 · 剩余注明"按 N 段历史均值" · 进度条按 done/total 落宽 ·
-  缺样本报「≥」下限 · 收工后收干净。
+  已用走本地时钟 · 内存是整棵树 · 剩余只显示 `~/≥/未知`、不展示估算模型 ·
+  进度条按 done/total 落宽 · 缺样本报「≥」下限 · 收工后收干净。
 - 服务端口径**单独对账**：直接 import 面板模块、对真实日志调 `gauge_safe()`（import 有 `__main__` 保护，无副作用）。
 
 **踩坑**：① 探针 `EV()` 包 async IIFE 不 `return` ⇒ 一批判据静默全 `None`，而"无 JS 异常"仍绿；
@@ -2643,6 +2781,8 @@ PSD/SVG 图层、前端多层 canvas），出现「某个部件整块看不见 /
    同尺寸 ⇒ 归档；大小 +1 ⇒ 真新版本要重拉；未登记的承重包 ⇒ 仍要拉（阴性对照）。
    ⚠️ 已知缺口：没有 `--revive`，想拉回被删类目**必须先撤销 `pruned.json` 里的对应条目**，
    否则 `--only ui --apply` 会把它们全判成"已归档"而静默跳过（撤销命令见 §111 第 5 节）。
+   **✅ 2026-10-07 首次真执行**（靶子 = `dorm3d` 5,989 条），带护栏的步骤见本节末「撤销归档闸」——
+   §111 那条手工一行流**别照抄**：它没有断言、没有并发写闸门、也没有回归判据。
 
 **有损转码这一档（第 3 步里"能再生"的那类才允许走；本轮 = BGM 12.6 GB → 1.06 GB）**：
 上限是**格式**给的，不是去重给的 —— 零引用的大产物导出（背景音乐 / 未压缩音频）往往一挡就回收九成。
@@ -2693,6 +2833,59 @@ PSD/SVG 图层、前端多层 canvas），出现「某个部件整块看不见 /
 - 实证：`sharecfg_re/` 里同住 `scripts64.full.ab`（**已解出的 sharecfg AssetBundle 源**，37.9MB）与几百张解析配置表 json（`furniture_data_template` 1.2MB / `word_template_*` / `equip_skin_template` 818KB… 共 28.9MB）。整目录删 = **源与产物一起丢**——本机再无 sharecfg 源（重导需设备侧 sharecfgdata，WF-15 已注记加密）。
 - `lua_json/name_code.json` 的 `.diag` 版是**更完整视图**（48.8KB/3197 行，含 `id/nation/type` + `#456` 头），`inputs/gamecfg/` 版是**精简版**（26.9KB/1826 行，只留 code/name）——**`check_inputs.py` [PASS] 只证明 inputs 台账内部一致，不代表 `.diag` 旧副本可删**；完整性视图可能只在 `.diag`。
 - WF-15 承重白名单只护 `inputs/` 权威；`.diag` 里可能藏着**尚未迁出的唯一数据**。注意 `check_disk_footprint.py` 只统计 `files/` + `Output/*`，**不含 `.diag`**——别把 `.diag` 当"可再生中间件"整目录删，不确定就先留或先 `--archive`（AGENTS 收尾第 4 条）。
+#### 撤销归档闸拉回被删类目（2026-10-07 首次真执行，靶子 = `dorm3d` 5,989 条 / 3.44 GB）
+
+上面第 4 条那个"没有 `--revive`"的缺口，真要用时只有一条路：**撤台账登记**。§111 第 5 节留的手工一行流
+能跑，但它把三件必须的事都省了（断言 / 并发闸门 / 回归判据）。按下面五步走，顺序不能换：
+
+1. **先跑只读 `diff --only <类目>`，让 `已归档` 那行同时当"版本漂移体检"**：`split_archived()` 判归档的
+   条件是 `pruned[路径] == 设备上的大小`，所以 **`archived` 计数 = 设备上与删除时逐字节同尺寸的包数**。
+   `archived + added == 清单全量` 且 `added == 0` ⇒ 设备侧一个包都没更新过，重拉的 md5 校验才有希望通过；
+   一旦有包落进 `added`，那是**真版本漂移**，先停下核对，不要往下拉。
+2. **验 HEAD == 工作区**（`git diff --stat HEAD -- ledger/pruned.json` 必须为空）再动手。台账是 git 追踪文件，
+   HEAD 那份就是永久回滚锚点（`git checkout -- ledger/pruned.json` 一键关闸）；另存一份到 `.diag/` 只为当场对账。
+   写盘前**重取原文件 sha256 与读入时比对**——共享工作树里别的会话可能正在写它。
+3. **只撤一个前缀，且断言写在代码里、不靠眼睛**：撤前逐前缀计数并钉死（本次
+   `21,286 = dorm3d 5,989 + island 7,755 + char 3,264 + ui 4,278`），撤后必须
+   `被删键数 == 该前缀条数` 且 `其余每一条 value 全等`；格式要跟原文件一致（这份是
+   `ensure_ascii=False` + `separators=(',',':')` 单行，用默认分隔符会炸出整文件重写）。
+   落盘走 临时文件 → 回读断言 → `os.replace`。
+4. **进程内三分对照**（不连设备，`import mumu_sync` 喂合成 `r_files` 调 `split_archived`）：
+   目标类目同尺寸 ⇒ `KEEP`（闸开了）；**`island`/`char`/`ui` 同尺寸 ⇒ 仍 `ARCH`**（阴性对照，证明没多放闸）；
+   两类各自 size+1 ⇒ 都 `KEEP`（真新版本仍能拉）。少了第二条就是"我以为只撤了一个前缀"。
+5. **判据 = 重跑第 1 步那条只读 diff**：`已归档` 整行消失、`新增` 等于设备侧真实存量。
+
+⚠️ **窗口期副作用（这条最容易忘）**：闸门一开，任何**不带 `--only` 的** `sync --apply`
+（含资产更新台第 1 档 `pull`）就会开始把这批包当新增拉下来（dorm3d = 3.44 GB）。⇒ 窗口要短，
+期间别跑控制台拉取档；后续判据若判死，立刻按第 2 步关闸。
+
+**按依赖闭包定向拉一小撮包（不重开归档闸）**：只想拉某个房间/某个角色的传递依赖时，
+用 `scripts/diag/mumu_pull_closure.py`（`--seed <AB相对路径>` × N + `--include/--exclude` 前缀 + `--dry`），
+它直接 `adb pull`、**不读也不写 `pruned.json`** ⇒ 归档闸保持关闭。
+起点清单来自 `Output/dependency_manifest.json` 的 BFS（跳过 `custom_builtin`）。
+**三类结果必须分开计，不许混成一个"成功"**：`md5 全等` / `不符` / **幻影包**（设备侧 `stat=0`，
+游戏更新自己删的，台账里还挂着登记）/ `无校验依据`（清单里没这条 ⇒ 只能说"拉到了"不能说"验过了"）/ `拉失败`。
+实测：房间 1 闭包 464 → 过滤后 455 → 待拉 453 / 89.9 MB，**453/453 md5 全等**，91.3 秒（5.0 文件/秒）。
+⚠️ 拉完台账仍说这批"已归档"——这是**有意的不一致**：台账记的是"用户裁定不留"，
+不是"盘上没有"；要恢复一致就按上面五步把登记撤掉，或反过来把这批重新登记。
+
+**踩坑记录**：
+- **`--only` 只能选目录、选不到单个文件**：`set_only()` 无论传什么都补一个 `/`（`mumu_sync.py:291`），
+  传 `AssetBundles/dorm3d/character/tianlangxing_db/res/tianlangxing_noshoes` 会变成 `.../noshoes/`
+  ⇒ `wanted()` 的前缀匹配对**那个文件本身**恒为假。要单包粒度只能直接用 `mumu_sync.run(['pull','-a',远,近])`。
+  深前缀选目录是好用的：`--only <...>/prefabs,<...>/component` 实测精确命中 15 个文件 / 606 KB。
+- **"两份清单差 N 条"要先定方向、再定性**：`pruned.json` 的键带 `AssetBundles/` 前缀、
+  `files/hashes-dorm.csv` 不带，不归一直接比会报成"5,989 条全不同"（本次差点这么判）。归一后是
+  `csv ⊂ pruned`，差 8 条，逐个 `adb stat` 得 **0** ⇒ 是**游戏自己更新掉了这 8 个包**，不是台账记错。
+  判据：这类落差必须用设备侧实测区分"我没登记对"和"设备侧真没有"，光比两份盘上清单永远分不出来。
+- **台账独有项不会出现在 diff 的任何一行**：设备上既没有它、本地也没有 ⇒ `archived` 和 `新增` 都不含它。
+  所以"台账 5,989 / diff 5,981"这种落差**本身是信号**，不是噪声；可复原上限要按 diff 那个数报。
+- `--only` 的横幅打印按 `x.split('/')[1]` 取类目名，深前缀会显示成重复的 `dorm3d, dorm3d`——纯显示，别误判成过滤器生效了两次。
+
+**涉及文件**：`ledger/pruned.json`（唯一副本、已入库）、当场备份 `.diag/pruned_backup_step1_20261007/`、
+`scripts/mumu_sync.py:247-295`（`load_pruned` / `split_archived` / `wanted` / `set_only`）、
+`files/hashes-dorm.csv`（5,981 行逐包 md5，对可复原集是完备的）、`scripts/asset_ledger.py`（`prune-category` 是登记写方）。
+取证与数字 **`docs/archive/2026-10-07_3D宿舍复刻可行性取证.md` 追加一节**。
 
 ---
 

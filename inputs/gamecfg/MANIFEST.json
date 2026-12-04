@@ -2,7 +2,7 @@
   "schema_version": 1,
   "purpose": "从游戏本体 sharecfg 容器直接解出的权威映射，管线以此为准（优于社区快照与语义推断）",
   "provenance": {
-    "game_version_local_assets": "9.7.429",
+    "game_version_local_assets": "9.7.385",
     "container_grammar": "docs/TROUBLESHOOTING.md §33/§34",
     "regenerate_via": [
       "tools/sharecfg_re/34_www_four_modes.py",
@@ -13,11 +13,90 @@
       "tools/sharecfg_re/45_publish_npc_painting.py",
       "tools/sharecfg_re/46_publish_name_code.py",
       "tools/sharecfg_re/47_publish_npc_voice.py",
-      "tools/sharecfg_re/48_publish_meta_group_bridge.py"
+      "tools/sharecfg_re/48_publish_meta_group_bridge.py",
+      "tools/sharecfg_re/49_publish_bg_scene.py",
+      "scripts/ocr_bg_tip_titles.py",
+      "scripts/publish_bg_char_flags.py",
+      "tools/sharecfg_re/51_publish_bg_series.py"
     ],
-    "landed_at": "2026-11-09"
+    "landed_at": "2026-10-23"
   },
   "files": [
+    {
+      "path": "bg_category_labels.json",
+      "bytes": 4926,
+      "sha256": "409458c37faae5ff06bf5abfa3de43f9e21b4f72bec06f319b6e55f7d28a2a96",
+      "rows": 44,
+      "role": "背景词根 → **描述性类目名**（「装备」「加载图」「星级卡底纹」这类界面/场景归类）。⚠️ **不是游戏官方资产名**：只在五条表内证据路线（memory/story/re_map/perform/child2）都拿不到词根时才补位，消费端以 `cn_from='category'` 与证据档区分",
+      "consumers": [
+        "scripts/build_bg_meta.py"
+      ],
+      "source": "人工整理；每条带 `kind` 依据（界面/场景/拼音/舰名/联动）。仓库内无生成器——词典本身就是正本，改动须在此同步 bytes/sha256",
+      "produced_by": "手工维护（无脚本）",
+      "coverage": "44 个类目 / 195 张 png；补位后英文显示词根只剩 9 个 / 58 张（全表零引用、语义不可判，保留英文不硬凑，见 TROUBLESHOOTING §159）"
+    },
+    {
+      "path": "bg_char_flags.json",
+      "bytes": 31851,
+      "sha256": "0809b977a6a97c1a4532d6312393c4d03883fba00c886356fd42b991bd7ff391",
+      "rows": 1311,
+      "role": "场景背景「画面里有没有角色」的人工视觉标注结论（1=有角色形象 / 0=没有）—— 背景页**默认视图**的筛选依据；文件名规则（含 `_cg`）精确率 86%/召回率 79%，不够当默认视图，故逐格目视标注",
+      "consumers": [
+        "scripts/build_bg_meta.py"
+      ],
+      "source": "annotations/bg_char_labels.json（= .diag/bglabels 5×5 拼板逐格标注 + annotations/bg_char_adjudications.json 的 17 格全分辨率裁定；两份裁定正本入库，拼板可重生成）",
+      "produced_by": "scripts/publish_bg_char_flags.py",
+      "coverage": "1311/1311 场景背景全覆盖（有角色 538 / 无角色 773）；登录与其他类目未标注，消费方不得把它们当「无角色」隐藏"
+    },
+    {
+      "path": "bg_root_labels.json",
+      "bytes": 4512,
+      "sha256": "7e1af3517d4b036f25022addad6aede25fed80f4a58a9f30e2a1592b57bc3388",
+      "rows": 18,
+      "role": "场景背景**词根** → 中文名（lazy_pinyin 整值匹配 773 张 lua 表的中文短名，只发布唯一命中；多义如 yujin=余烬/浴巾 一律不发）",
+      "consumers": [
+        "scripts/build_bg_meta.py"
+      ],
+      "source": ".diag/sharecfg_re/lua_json/*.json（tools/sharecfg_re/41_export_lua_tables.py 产出）",
+      "produced_by": "tools/sharecfg_re/50_publish_bg_roots.py",
+      "coverage": "18/213 词根、150/1268 张 —— 英文与缩写词根（star_level/project_tb/bsmre/worldcruise）无自动路；已否证「词根作字段整值反查同行中文名」这条路（命中多为错配）"
+    },
+    {
+      "path": "bg_scene_refs.json",
+      "bytes": 139362,
+      "sha256": "e4a7cb434b6ee7c51e45146c5fc08d9d042d88892d1ba058129facb301e131ed",
+      "rows": 406,
+      "role": "背景图（Output/Raw/*.png 的资源名）→ 逐张的中文关卡名/章节名 + 出处(表/字段/行标识)，只认\"某表背景语义字段整值 == png 名\"这种精确引用；同组兄弟图的推断由 build_bg_meta.py 负责",
+      "consumers": [
+        "scripts/build_bg_meta.py"
+      ],
+      "source": ".diag/sharecfg_re/lua_json/*.json（773 张表全扫，只收背景语义字段的整值引用）",
+      "coverage": "精确中文名 284/1875 png (15.1%)"
+    },
+    {
+      "path": "bg_series_labels.json",
+      "bytes": 21169,
+      "sha256": "5a4c519ca84de0712da455d9cbbd2e87fe4329dbef999e5267b66752487c3f9d",
+      "rows": 54,
+      "role": "背景图词根（Output/Raw png 的 root）→ 系列中文名，来源只有三条游戏表内路线：memory_template.mask+condition / re_map_template.bg+name / child2_data.name_background+name",
+      "consumers": [
+        "scripts/build_bg_meta.py"
+      ],
+      "source": ".diag/sharecfg_re/lua_json/{memory_template,re_map_template,child2_data}.json",
+      "coverage": "词根中文名 54 组 / 591 张 png"
+    },
+    {
+      "path": "bg_tip_titles.json",
+      "bytes": 4467,
+      "sha256": "69dbe5528156152079885c4f4738669fe9f0dbe049142f91ed0f6cb2c01eb0ff",
+      "rows": 6,
+      "role": "背景横幅图（Output/Raw/**/*_tip.png）里烤进像素的中文活动名 —— 图内文字证据，与\"配置表字段整值引用\"是两条独立命名源，页面必须分档显示，不许混",
+      "consumers": [
+        "scripts/build_bg_meta.py"
+      ],
+      "source": "Output/Raw/**/*_tip.png 像素（rapidocr_onnxruntime）+ 目视核对",
+      "note": "舰名段不发布：6 条里 3 条在 ship_meta 的 cn 集合查不到，无法判读错还是译名口径"
+    },
     {
       "path": "character_voice.json",
       "bytes": 12505,
@@ -76,16 +155,15 @@
       "source": ".diag/sharecfg_re/lua_json/secretary_special_ship.json"
     },
     {
-      "path": "ship_skin_expression.json",
-      "bytes": 772669,
-      "sha256": "c8b1d84814c43e7916722386bc279d09a59724285552529ec16b4d15bdbb968f",
-      "rows": 2094,
-      "role": "**painting 名** → 各动作字段的表情索引（2094 条目）。⚠️ 键是 painting 名（`dunkeerke` / `A2_2`），**不是数字行 id**；图片在 `Output/Paintingface/<painting>_<索引>.png`（13910 个）。真源语义：`shipexpressionhelper.lua:117` `GetSpriteFromAtlas(\"paintingface/\"..name, idx)` —— **表情是 2D 贴图，不是 Live2D 参数**",
+      "path": "ship_data_statistics.json",
+      "bytes": 677319,
+      "sha256": "79b9db80b3f4dcf5384f7d3a0a5a382340b0d043690eb0378896f2b0927edb8a",
+      "rows": 4146,
+      "role": "舰船行 id → name/english_name/nationality/rarity/type/skin_id（4146 行，设备侧；新船比社区快照全）",
       "consumers": [
-        "gallery_src/index.html（overlay 实现）",
-        "scripts/diag/verify_l2d_expression.py"
+        "scripts/build_ship_meta.py"
       ],
-      "source": "D:\\AzurLaneLuaScripts\\CN\\sharecfg\\ship_skin_expression.lua（经 scripts/import_lua_words_extra.py 转换）"
+      "source": ".diag/sharecfg_re/cfg_json_scalar/ship_data_statistics.json"
     },
     {
       "path": "ship_skin_template.json",
@@ -112,33 +190,15 @@
       "source": ".diag/sharecfg_re/cfg_json/ship_skin_words.json"
     },
     {
-      "path": "ship_skin_words_extra.json",
-      "bytes": 730237,
-      "sha256": "b8fb4c59082a015c7e0a58d64864bf832e596e0a642f4d7b5dbbdef07cd33b4f",
-      "rows": 478,
-      "role": "皮肤行 id → 各台词字段的**好感度追加**条目 `[[阈值,\"台词\"],…]`（478 条目 / 3937 条；阈值实测只有 100 与 1100）。真源语义：`shipwordhelper.lua:313-331` `GetMainSceneWordCnt` 的池上限 = `#split(main,\"|\")` + `getCount(extra)`",
-      "consumers": [
-        "scripts/build_skin_words.py"
-      ],
-      "source": "D:\\AzurLaneLuaScripts\\CN\\sharecfg\\ship_skin_words_extra.lua（经 scripts/import_lua_words_extra.py 转换）"
-    },
-    {
       "path": "voice_actor_cn.json",
-      "bytes": 10827,
-      "sha256": "6d7db92c70a4626fc33f765185cd508c59559cd504ca7236f41463bed64e5cf1",
-      "rows": 525,
-      "role": "声优 code → 中文姓名",
+      "bytes": 10929,
+      "sha256": "9bd8ffb5a45090fa0c6016355cb0230d27ecc3a2563298a6f9f2e720f020bd11",
+      "rows": 530,
+      "role": "声优 code → 中文姓名（游戏本体 9.7.385，525 条）",
       "consumers": [
         "scripts/build_ship_meta.py"
       ],
       "source": ".diag/sharecfg_re/lua_json/voice_actor_cn.json"
     }
-  ],
-  "publish_to_gallery": {
-    "note": "这两张表由页面 fetch，必须同时投放到运行目录 Output/gallery_v2/ 下同名文件",
-    "files": [
-      "ship_skin_expression.json"
-    ],
-    "landed_at": "2026-11-12"
-  }
+  ]
 }

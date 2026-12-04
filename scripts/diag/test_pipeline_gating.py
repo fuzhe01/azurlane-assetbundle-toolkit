@@ -11,6 +11,7 @@
 判据全部落在"产品行动那一刻"（有没有 spawn 那个会覆写 Output/ 的子进程），
 不落在文案上 —— 文案会改，行动不会说谎。
 """
+import json
 import os
 import shutil
 import subprocess
@@ -161,7 +162,11 @@ def t_gates():
     def body(d):
         # 造一份"当前有效"的范围清单，让 stale/missing 那条路径不干扰本项
         real = up.fingerprint
+        real_gallery = up.gallery_reachable
+        real_promote = up.promote_staged
         up.fingerprint = lambda: 'bundles=1 deps=test'
+        up.gallery_reachable = lambda *a, **k: True   # CG 正向用例不依赖真起 8777
+        up.promote_staged = lambda *a, **k: (0, 0, 0, 0, [], '')  # 不碰真 Output
         try:
             up.write_scope(['AssetBundles/cue/bgm-airraidalarm.b',
                             'AssetBundles/spinepainting/2b_2'], 1, 1)
@@ -188,7 +193,7 @@ def t_gates():
             # 反向对照：签了字就必须真的去写，否则门是"焊死"的、也不对
             for key, fn, writers in (('audio', lambda: up.st_audio({'audio'}), ['extract_cv_voice']),
                                      ('cg', lambda: up.st_cg(True, {'cg'}), ['run_cg_export'])):
-                r = Rec('完成3 跳过0 失败0')
+                r = Rec('完成1 跳过0 失败0')
                 old, up.run = up.run, r
                 try:
                     fn()
@@ -206,6 +211,33 @@ def t_gates():
             ck('cg: 增量只导变更的皮肤（--only 收窄）',
                only and '--only' in only[0] and only[0][only[0].index('--only') + 1] == '2b_2',
                str(only))
+
+            # 汇总行 N>0 但与本轮范围对不上 ⇒ 红（旧判据只看 ok>0，2/6 也报绿）
+            r = Rec('完成2 跳过0 失败0')
+            old, up.run = up.run, r
+            try:
+                ok = up.st_cg(False, {'cg'})
+            finally:
+                up.run = old
+            ck('cg: 完成数与本轮范围对不上 → 判红',
+               ok is False and '多 1 个' in up.RESULTS['cg']['detail'],
+               up.RESULTS['cg']['detail'])
+
+            # 8777 不可达：CG 必须当场判红、不许起子进程空等（2026-10-23 实测空转 30 分钟）
+            up.gallery_reachable = lambda *a, **k: False
+            r = Rec()
+            old, up.run = up.run, r
+            try:
+                ok = up.st_cg(False, {'cg'})
+            finally:
+                up.run = old
+            ck('cg: 8777 不可达 → 判红', ok is False and up.RESULTS['cg']['ok'] is False,
+               str(up.RESULTS['cg']))
+            ck('cg: 8777 不可达 → 一个子进程都没起', not r.hit('run_cg_export'), str(r.calls))
+            ck('cg: 8777 不可达 → 结论直接说先起画廊服务器',
+               '8777' in up.RESULTS['cg']['detail'] and '启动资产浏览器' in up.RESULTS['cg']['detail'],
+               up.RESULTS['cg']['detail'])
+            up.gallery_reachable = lambda *a, **k: True
 
             # ── 降级台账接进了 audio 档（2026-10-03）：它红了，这一档就不许报绿 ──
             # 只读判据默认全 0 的桩测不出这条：上一版所有"跑了两道审计"的结论都是无条件 True，
@@ -255,6 +287,8 @@ def t_gates():
                'gap_audit 崩' in up.RESULTS['audio']['detail'], up.RESULTS['audio']['detail'])
         finally:
             up.fingerprint = real
+            up.gallery_reachable = real_gallery
+            up.promote_staged = real_promote
     tmp_work(body)
 
 
@@ -433,6 +467,439 @@ def t_device_down():
     tmp_work(body)
 
 
+def t_fingerprint_covers_cfg():
+    """指纹必须覆盖 `inputs/gamecfg`（§157）。
+
+    少了这一项，`cfg.publish` 把皮肤表刷成新行之后指纹不变 ⇒ 第 3 步七个阶段的
+    "同指纹已完成"缓存全部命中 ⇒ 产物按旧表算却全判绿。
+    """
+    print('\n[11] 输入指纹必须覆盖配置表（发布新表后旧结论作废）')
+    cfg = os.path.join(up.ROOT, 'inputs', 'gamecfg')
+    if not os.path.isdir(cfg):
+        print('  SKIP  没有 inputs/gamecfg，跳过')
+        return
+    jsons = [f for f in sorted(os.listdir(cfg)) if f.endswith('.json') and f != 'MANIFEST.json']
+    ck('配置表目录里有表可算指纹', bool(jsons), f'{len(jsons)} 张')
+
+    real_stamp = up.gamecfg_stamp
+    s1 = up.gamecfg_stamp()
+    ck('gamecfg_stamp 返回一个非 none 的串', s1 and s1 != 'none', str(s1))
+    ck('同一份盘面两次算出来一样（幂等）', s1 == up.gamecfg_stamp(), s1)
+
+    # 模拟"发布了一张新表"：改 mtime/size 之一，指纹必须变。
+    try:
+        up.gamecfg_stamp = lambda: 'CFG_STAMP_A'
+        up.fingerprint = up.fingerprint  # noqa: 保持引用
+        fa = up.fingerprint()
+        up.gamecfg_stamp = lambda: 'CFG_STAMP_B'
+        fb = up.fingerprint()
+        ck('配置表一变 ⇒ 整条指纹跟着变', fa != fb, f'{fa} vs {fb}')
+        ck('指纹里带 cfg= 这一段', 'cfg=' in fa, fa)
+        ck('bundles_of 仍只取源包那一半（不破坏 §71 的范围清单新鲜度）',
+            up.bundles_of(fa) == up.bundles_of(fb), up.bundles_of(fa))
+    finally:
+        up.gamecfg_stamp = real_stamp
+
+    # ⚠️ 这里以前是 `import json` 只写在 t_stale_scope 的 body 里 ⇒ 本函数拿到的是未定义名，
+    # 而整段又包在 `except Exception: pass` 里 ⇒ NameError 被吞、这条判据**从来没跑过**。
+    # 现在把它变成"每次都真读一遍盘上状态"的显式判据（2026-10-21）。
+    path = os.path.join(up.WORK, 'pipeline_state.json')
+    st_on = {}
+    if os.path.isfile(path):
+        try:
+            st_on = json.load(open(path, encoding='utf-8'))
+            ck('盘上 pipeline_state.json 可被 json 解析（防判据自己 NameError 静默跳过）',
+               isinstance(st_on, dict))
+        except Exception as e:                       # noqa: BLE001
+            ck('盘上 pipeline_state.json 可被 json 解析（防判据自己 NameError 静默跳过）',
+               False, f'{type(e).__name__}: {e}')
+    else:
+        ck('盘上没有 pipeline_state.json（下次运行会从空状态开始）', True, path)
+    if isinstance(st_on, dict) and st_on:
+        ck('盘上状态带指纹字段（rejudge/面板靠它判新旧）',
+           isinstance(st_on.get('fingerprint'), str), str(st_on.get('fingerprint'))[:70])
+        fp_on_disk = st_on.get('fingerprint') or ''
+        print(f'       （盘上指纹 {fp_on_disk}）')
+
+
+def t_gamecfg_stamp_excludes_bg():
+    """`bg_*` 是 labels / 背景标注侧的产物，不得进入上游 `cfg=` 指纹（§186）。
+
+    真实事故：`labels` 在 `swap-in`/`derive` 之后写 `bg_series_labels.json`，
+    旧 `gamecfg_stamp()` 把它算进 `cfg=` ⇒ 日志 4/4、面板 2/4，前两步的结论被
+    自己的下游产物反向作废。这里用临时目录锁住两头：bg_* 改动**不**动指纹，
+    真正的配置表改动**必须**动指纹。
+    """
+    print('\n[11b] bg_* 产物不得进入 cfg= 指纹（§186）')
+    real_root = up.ROOT
+    d = tempfile.mkdtemp(prefix='stamp_')
+    cfg = os.path.join(d, 'inputs', 'gamecfg')
+    os.makedirs(cfg)
+
+    def write(name, body):
+        with open(os.path.join(cfg, name), 'w', encoding='utf-8') as f:
+            f.write(body)
+
+    write('ship_skin_template.json', 'a')
+    write('bg_series_labels.json', 'b')
+    write('MANIFEST.json', 'c')
+    try:
+        up.ROOT = d
+        a = up.gamecfg_stamp()
+        write('bg_series_labels.json', 'changed')
+        b = up.gamecfg_stamp()
+        ck('bg_* 改动不改变 cfg= 指纹', a == b, f'{a} vs {b}')
+        write('ship_skin_template.json', 'changed')
+        c = up.gamecfg_stamp()
+        ck('真正的配置表改动仍会改变 cfg= 指纹', b != c, f'{b} vs {c}')
+    finally:
+        up.ROOT = real_root
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def t_state_stamp():
+    """状态盖章必须用**逐阶段**指纹（§157 的写入端，2026-10-21 抓到）。
+
+    复现：`main()` 给 verdict 盖的是本轮开始时算的整条 `fp`，而读取端
+    （`rejudge_state` / 面板 `/api/state`）按 `stage_fp_by_key(k)` 比 ——
+      * `cfg.*` 期望的是"不含 cfg="那条 ⇒ 盖整条的每条都被清；
+      * 本轮 `cfg.publish` / `deps` / `pull` 改过输入 ⇒ 起点指纹 ≠ 当前 ⇒ 其余也被清。
+    实测完整状态（20 条 verdict + 6 条 done）下一次启动**全清**，且旧版 rejudge 要
+    walk 46 次指纹（11.25 秒）。
+    """
+    print('\n[12] 状态盖章口径必须与读取端一致（逐阶段指纹，不许用整条 fp）')
+    real = up.fingerprint
+    cur = real()
+    old = up.base_of(cur) + ' cfg=OLDCFG'         # 本轮开始时的指纹（cfg.publish 还没刷表）
+    base = up.fingerprint(include_cfg=False)
+    staged = [s for s in up.STAGES if s.tier == 'staged' and not s.check]
+    want = lambda s: base if s.produces_cfg else cur      # noqa: E731  修好后的盖章值
+
+    def build(stamp_fn):
+        st = {'fingerprint': old, 'done': {}, 'verdict': {}}
+        for s in up.STAGES:
+            st['verdict'][s.key] = {'ok': True, 'detail': 'x', 'fingerprint': stamp_fn(s), 'scope': 'sc'}
+        for s in staged:
+            st['done'][s.key] = {'ok': True, 'detail': 'x', 'fingerprint': stamp_fn(s), 'scope': 'sc'}
+        return st
+
+    st_old = build(lambda s: old)                  # 旧写法：一律盖整条起点指纹
+    _, keep_o, drop_o = up.rejudge_state(st_old, cur)
+    ck('旧写法（verdict 盖整条起点指纹）⇒ 下一轮结论全被作废（复现缺陷）',
+       len([k for k in st_old['verdict'] if k in set(drop_o)]) == len(st_old['verdict']),
+       f'keep={len(keep_o)} drop={len(drop_o)}')
+    st_new = build(want)                           # 修好后的写法：逐阶段
+    _, keep_n, drop_n = up.rejudge_state(st_new, cur)
+    ck('逐阶段盖章 ⇒ 同一批输入下一轮一条不丢',
+       not drop_n and len(keep_n) == len(st_new['verdict']) + len(st_new['done']),
+       f'keep={len(keep_n)} drop={len(drop_n)}')
+
+    # 指纹调用不得随条目数放大：cur 已给 ⇒ 最多再算一次"不含 cfg="那条
+    cnt = {'n': 0}
+
+    def counted(*a, **k):
+        cnt['n'] += 1
+        return real(*a, **k)
+    up.fingerprint = counted
+    try:
+        up.rejudge_state(st_new, cur)
+    finally:
+        up.fingerprint = real
+    ck('rejudge_state 的指纹调用不随条目数放大（20 条 + 6 done 时 ≤2 次）',
+       cnt['n'] <= 2, f'{cnt["n"]} 次')
+
+    src = open(os.path.join(ROOT, 'scripts', 'update_pipeline.py'), encoding='utf-8').read()
+    ck('main() 给 verdict/done 盖章用的是逐阶段指纹（源码断言，防回退）',
+       'fingerprint=cur_fp' in src and 'fingerprint=fp, scope=sc' not in src,
+       '找 fingerprint=cur_fp')
+
+
+def t_paintings_judge():
+    """paintings 的失败数只认每批「完成N，失败M」汇总行。
+
+    旧版数 `l.startswith('✗')`：`compose_paintings_v2` 的"没有可绘制部件"打的是
+    `"  ✗ …"`（两个前导空格）⇒ 这种真失败一条都数不到；再叠上临时区上一批残留的 png
+    （`n > 0` 恒成立），这一档就假绿了。该脚本恒 exit 0，所以"没读到汇总行"只能按
+    这一批全失败处理。
+    """
+    print('\n[13] paintings：失败数只认「完成N，失败M」汇总行（含缩进 ✗）')
+    def body(d):
+        real_fp = up.fingerprint
+        up.fingerprint = lambda: 'bundles=1 deps=test'
+        try:
+            up.write_scope(['AssetBundles/painting/2b'], 1, 0)
+            tgt = os.path.join(d, 'Paintings_v2')
+            os.makedirs(tgt)
+            open(os.path.join(tgt, 'old_stale.png'), 'wb').write(b'x')   # 上一批残留
+            ck('“  ✗ …”（两个前导空格）确实不被 startswith("✗") 数到（这就是漏数原因）',
+               not '  ✗ 2b: 没有可绘制部件'.startswith('✗'))
+            r = Rec('  ✗ 2b: 没有可绘制部件\n完成 0，失败 1 -> out')
+            old, up.run = up.run, r
+            try:
+                ok = up.st_paintings(False, set())
+            finally:
+                up.run = old
+            ck('缩进 ✗ + 汇总行失败=1 ⇒ 判红（旧版凭残留 png 判绿）', ok is False,
+               str(up.RESULTS['paintings']))
+            r = Rec('Traceback (most recent call last): boom')
+            old, up.run = up.run, r
+            try:
+                ok = up.st_paintings(False, set())
+            finally:
+                up.run = old
+            ck('没读到汇总行 ⇒ 判红（不许默认通过）', ok is False, str(up.RESULTS['paintings']))
+            r = Rec('✓ 2b: 画出 20 层\n完成 1，失败 0 -> out')
+            old, up.run = up.run, r
+            try:
+                ok = up.st_paintings(False, set())
+            finally:
+                up.run = old
+            ck('正向对照：汇总行 完成1失败0 ⇒ 判绿（判据别焊死）', ok is True,
+               str(up.RESULTS['paintings']))
+        finally:
+            up.fingerprint = real_fp
+    tmp_work(body)
+
+
+def t_spine_judge():
+    """spine 批量 rc≠0 即使没打 ✗ 也不许判绿（崩在打 ✗ 之前的那种形状）。"""
+    print('\n[14] spine：批量退出码非 0 必须进判据')
+    def body(d):
+        real_fp = up.fingerprint
+        up.fingerprint = lambda: 'bundles=1 deps=test'
+        try:
+            up.write_scope(['AssetBundles/spinepainting/2b_2'], 1, 0)
+            r = Rec(rc_of={'extract_spine_v2': 1})          # rc=1、零输出（崩在打 ✗ 之前）
+            old, up.run = up.run, r
+            try:
+                ok = up.st_spine(False, set())
+            finally:
+                up.run = old
+            # 旧版判据 nparts >= len(names)-1：1 个皮肤时 0 >= 0 恒真 ⇒ 会判绿
+            ck('批量 rc=1 且无 ✗ 行 ⇒ 判红（旧版 0 >= len-1 恒真会判绿）', ok is False,
+               str(up.RESULTS['spine']))
+            r = Rec('✓ 2b_2: 4 文件 | parts.json ✓')
+            old, up.run = up.run, r
+            try:
+                ok = up.st_spine(False, set())
+            finally:
+                up.run = old
+            ck('正向对照：rc=0 且无 ✗ ⇒ 判绿（判据别焊死）', ok is True, str(up.RESULTS['spine']))
+        finally:
+            up.fingerprint = real_fp
+    tmp_work(body)
+
+
+def t_audio_fatal_rc():
+    """`extract_cv_voice` 的致命退出码必须进结论。
+
+    它的 rc=2 只有三种含义：没有 cv 包、缺 vgmstream、抽查的台词磁盘缺文件（都是
+    "这一轮没解成"），另外 rc=1 是崩溃。旧版只把 rc 写进文案、不进判据 ⇒ 假绿。
+    """
+    print('\n[15] audio：cv_voice 致命退出码必须进判据')
+    r = Rec(rc_of={'extract_cv_voice': 2})
+    old, up.run = up.run, r
+    try:
+        ok = up.st_audio({'audio'})
+    finally:
+        up.run = old
+    ck('cv_voice rc=2 ⇒ 判红（旧版只看两道审计会判绿）', ok is False,
+       str(up.RESULTS['audio']))
+    r = Rec()
+    old, up.run = up.run, r
+    try:
+        ok = up.st_audio({'audio'})
+    finally:
+        up.run = old
+    ck('正向对照：cv_voice rc=0 + 审计绿 ⇒ 判绿（判据别焊死）', ok is True,
+       str(up.RESULTS['audio']))
+
+
+def t_derive_words():
+    """derive 必须重建台词表（e2e「台词表重生成」判据红暴露的缺口，2026-10-21）。
+
+    此前 `Output/gallery_v2/skin_words.json` 没有任何阶段重建：`cfg.publish` 刷表后
+    audio 档更新了 `skin_voice.json`，词表却还是旧的 ⇒ e2e 处理层红、阶段机全绿。
+    """
+    print('\n[16] derive：台词表必须重建，失败不许继续建索引')
+    def body(d):
+        open(os.path.join(d, 'changed_paintings.txt'), 'w').write('')
+        r = Rec('已写出 Output/gallery_v2/skin_words.json')
+        r.rc_of = {'build_skin_words': 1}
+        old, up.run = up.run, r
+        try:
+            ok = up.st_derive({'derive'})
+        finally:
+            up.run = old
+        v = up.RESULTS['derive']
+        ck('台词表重建失败 ⇒ derive 判红', ok is False and '台词表' in v['detail'], str(v))
+        ck('台词表失败后不再跑 build_gallery_index（索引会用旧词表）',
+           not r.hit('build_gallery_index'), str(r.calls))
+        r = Rec('已写出 Output/gallery_v2/skin_words.json')
+        old, up.run = up.run, r
+        try:
+            ok = up.st_derive({'derive'})
+        finally:
+            up.run = old
+        ck('台词表重建成功 ⇒ 继续建索引并跑到部署检查',
+           ok is True and r.hit('build_skin_words') and r.hit('build_gallery_index')
+           and r.hit('deploy_gallery'), str(up.RESULTS['derive']))
+    tmp_work(body)
+
+
+def t_promote_staged():
+    print('\n[17] Spine/Live2D 临时区 → 正式区：新增/相同/不同三分支')
+    def body(d):
+        real_work, real_out = up.WORK, up.OUT
+        try:
+            src = os.path.join(d, 'Spine_v2')
+            dst = os.path.join(d, 'out', 'Spine_v2')
+            os.makedirs(os.path.join(src, 'newskin'))
+            with open(os.path.join(src, 'newskin', 'newskin.skel'), 'wb') as f:
+                f.write(b'abc')
+            for base in (src, dst):
+                os.makedirs(os.path.join(base, 'sameskin'), exist_ok=True)
+                with open(os.path.join(base, 'sameskin', 'sameskin.skel'), 'wb') as f:
+                    f.write(b'same')
+            os.makedirs(os.path.join(src, 'diffskin'))
+            with open(os.path.join(src, 'diffskin', 'diffskin.skel'), 'wb') as f:
+                f.write(b'new')
+            os.makedirs(os.path.join(dst, 'diffskin'))
+            with open(os.path.join(dst, 'diffskin', 'diffskin.skel'), 'wb') as f:
+                f.write(b'old')
+            up.WORK, up.OUT = d, os.path.join(d, 'out')
+            copied, replaced, skipped, failed, notes, bak = up.promote_staged(
+                'Spine_v2', ['newskin', 'sameskin', 'diffskin'])
+            ck('新增目录被复制', copied == 1 and os.path.isfile(
+                os.path.join(dst, 'newskin', 'newskin.skel')), f'{copied} {notes}')
+            ck('相同目录跳过', skipped == 1, f'skipped={skipped}')
+            ck('不同目录先备份再替换', replaced == 1 and os.path.isfile(
+                os.path.join(bak, 'diffskin', 'diffskin.skel')), f'replaced={replaced} bak={bak}')
+            with open(os.path.join(dst, 'diffskin', 'diffskin.skel'), 'rb') as f:
+                ck('替换后正式区内容是新版', f.read() == b'new')
+            ck('无失败且换入后指纹复验通过', failed == 0, f'{notes}')
+        finally:
+            up.WORK, up.OUT = real_work, real_out
+    tmp_work(body)
+
+
+def t_pull_diff_failure_resume():
+    """关网页/重启后 diff 连不上设备：本地清单有效就沿用继续，且错误详情不刷整份清单。"""
+    print('\n[19] pull diff 失败后的续跑：清单有效则沿用，详情只报数量')
+    def body(d):
+        old_run, old_scope, old_stems = up.run, up.scope_state, up.affected_stems
+        try:
+            up.run = lambda *a, **k: (1, '读取模拟器文件列表...\n',
+                                      'RuntimeError: ls 顶层失败: device offline\n')
+            up.scope_state = lambda full: ('ok', ['AssetBundles/a', 'AssetBundles/b', 'AssetBundles/c'])
+            up.affected_stems = lambda full: ['skin_a', 'skin_b']
+            up.st_pull(set())
+            v = up.RESULTS['pull']
+            ck('设备不可达但本地清单有效 ⇒ 判绿沿用', v.get('ok') is True, str(v)[:120])
+            ck('详情写明原因与清单数量', '设备不可达' in v.get('detail', '')
+               and '3 个源包' in v.get('detail', ''), v.get('detail', '')[:120])
+            ck('详情不再整段贴旧清单', "['AssetBundles/a'" not in v.get('detail', ''),
+               v.get('detail', '')[:80])
+            up.scope_state = lambda full: ('stale', [])
+            up.st_pull(set())
+            v2 = up.RESULTS['pull']
+            ck('清单也不可用时才判红', v2.get('ok') is False, str(v2)[:120])
+            ck('红详情也只报数量不刷清单', '0 个源包' in v2.get('detail', '')
+               and 'AssetBundles/a' not in v2.get('detail', ''), v2.get('detail', '')[:120])
+        finally:
+            up.run, up.scope_state, up.affected_stems = old_run, old_scope, old_stems
+    tmp_work(body)
+
+
+def t_panel_newround_clears_round_artifacts():
+    """开新一轮归档旧产物后，缺状态文件是正常空状态，文件损坏仍必须报警。"""
+    print('\n[18] 面板新一轮：归档 + 空状态 + 损坏仍报错')
+    import pipeline_panel as pp
+    d = tempfile.mkdtemp(prefix='panel_round_')
+    work = os.path.join(d, 'work'); panel = os.path.join(d, 'panel')
+    arch = os.path.join(panel, 'archive')
+    os.makedirs(work); os.makedirs(panel)
+    old = {k: getattr(pp, k) for k in ('ROOT', 'WORK', 'PANEL', 'ARCHIVE', 'STATE', 'RUNS')}
+    old_cache = dict(pp._CACHE)
+    try:
+        pp.ROOT, pp.WORK, pp.PANEL, pp.ARCHIVE = d, work, panel, arch
+        pp.STATE = os.path.join(work, 'pipeline_state.json')
+        pp.RUNS = os.path.join(panel, 'runs.json')
+        with open(pp.STATE, 'w', encoding='utf-8') as f:
+            json.dump({'fingerprint': 'bundles=1 deps=x cfg=y', 'done': {}, 'verdict': {}}, f)
+        with open(pp.RUNS, 'w', encoding='utf-8') as f:
+            json.dump([{'id': '1', 'state': 'done'}], f)
+        with open(os.path.join(work, 'new_paintings.txt'), 'w', encoding='utf-8') as f:
+            f.write('old_skin\n')
+        with open(os.path.join(work, 'sheet_paintings.png'), 'wb') as f:
+            f.write(b'png')
+        pp._CACHE['news'] = [{'rows': [{'stem': 'old_skin'}]}, 9999999999.0]
+        j = pp.new_round()
+        ck('新一轮返回 ok', bool(j.get('ok')), str(j))
+        ck('new_paintings.txt 已归档不在 WORK', not os.path.isfile(os.path.join(work, 'new_paintings.txt')))
+        ck('sheet_paintings.png 已归档不在 WORK', not os.path.isfile(os.path.join(work, 'sheet_paintings.png')))
+        ck('归档目录里能找到新增清单与对照表',
+           any('new_paintings_' in x for x in os.listdir(arch)) and
+           any('sheet_paintings_' in x for x in os.listdir(arch)), str(os.listdir(arch)))
+        ck('news 缓存被清空', pp._CACHE.get('news', [None])[0] is None)
+        news = pp.newsafe()
+        ck('新一轮后「这次新增了什么」为空', not (news or {}).get('rows'), str(news)[:80])
+        ck('新一轮后缺状态文件读作空状态', pp.load_state_retry() == {})
+        with open(pp.STATE, 'w', encoding='utf-8') as f:
+            f.write('{')
+        try:
+            pp.load_state_retry(tries=1)
+            broken = False
+        except json.JSONDecodeError:
+            broken = True
+        ck('状态文件损坏仍抛错，不被空状态掩盖', broken)
+    finally:
+        for k, v in old.items():
+            setattr(pp, k, v)
+        pp._CACHE.clear(); pp._CACHE.update(old_cache)
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def t_panel_gauge_progress():
+    """进度台：累计阶段进度优先，跨类别单调，旧阶段值不能串台。"""
+    print('\n[20] 面板进度台：累计 a/b 解析与阶段隔离')
+    import pipeline_panel as pp
+    d = tempfile.mkdtemp(prefix='panel_gauge_')
+    log = os.path.join(d, 'run.log')
+    with open(log, 'w', encoding='utf-8') as f:
+        f.write('[00:00:00] == bg —— 背景图重导出 [3/9]\n')
+        f.write('[00:00:10]     |     [50/1312] bg_a (成功:50 失败:0) [2.0/s] [累计 50/1922]\n')
+        f.write('[00:00:20]     |     [1312/1312] bg_z (成功:1312 失败:0) [2.0/s] [累计 1312/1922]\n')
+        f.write('[00:00:30]     |     [50/111] help_a (成功:1362 失败:0) [2.0/s] [累计 1362/1922]\n')
+        f.write('[00:00:40]     |     批次进度 9/9 失败累计 0\n')
+    try:
+        got = pp._unit_progress(log, 'bg')
+        ck('累计进度优先于后面的批次进度', got and got[:2] == (1362, 1922), str(got))
+        ck('跨类别累计单调，不退回 50/111', got and got[0] == 1362, str(got))
+        ck('换阶段后不串用 bg 的累计值', pp._unit_progress(log, 'paintings') is None,
+           str(pp._unit_progress(log, 'paintings')))
+
+        old_mem = pp._tree_mem_mb
+        old_cache = dict(pp._CACHE)
+        pp._tree_mem_mb = lambda pid: (12.0, 1)
+        pp._CACHE['means'] = [{}, time.time() + 1000]
+        pp._CACHE['units'] = [{}, time.time() + 1000]
+        try:
+            run = {'started': time.strftime('%Y-%m-%d %H:%M:%S'), 'argv': [],
+                   'pid': 0, 'log': log}
+            g = pp.gauge_safe(run, [{'key': 'bg', 'title': '背景图重导出'}])
+            ck('gauge_safe 下发累计 unit_done/unit_total',
+               g.get('unit_done') == 1362 and g.get('unit_total') == 1922, str(g)[:160])
+            src = open(os.path.join(ROOT, 'scripts', 'export_assets.py'), encoding='utf-8').read()
+            ck('导出器真的输出累计 processed/total（不是只有解析器单方面假设）',
+               '[累计 {processed}/{total}]' in src, '找 [累计 {processed}/{total}]')
+        finally:
+            pp._tree_mem_mb = old_mem
+            pp._CACHE.clear(); pp._CACHE.update(old_cache)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def main():
     t_stems()
     t_no_scope()
@@ -444,6 +911,17 @@ def main():
     t_deps_gate()
     t_freshness_key()
     t_device_down()
+    t_fingerprint_covers_cfg()
+    t_gamecfg_stamp_excludes_bg()
+    t_state_stamp()
+    t_paintings_judge()
+    t_spine_judge()
+    t_audio_fatal_rc()
+    t_derive_words()
+    t_promote_staged()
+    t_pull_diff_failure_resume()
+    t_panel_newround_clears_round_artifacts()
+    t_panel_gauge_progress()
     print('\n' + ('[FAIL] ' + '；'.join(FAIL) if FAIL else '[PASS] 签字门与增量范围闸门全绿'))
     return 1 if FAIL else 0
 

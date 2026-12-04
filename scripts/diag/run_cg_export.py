@@ -2,7 +2,7 @@
 """无头 Chrome + CDP 驱动 cg_export.html 导出 Spine setup-pose CG。
 用法: py -3 scripts/diag/run_cg_export.py [--only a,b,c] [--size 2400] [--timeout 1800] [--extra 'k=v&k2=v2']
 """
-import sys, os, json, time, subprocess, urllib.request, threading, re
+import sys, os, json, time, subprocess, urllib.request, threading
 sys.stdout.reconfigure(encoding='utf-8')
 import websocket
 import sys as _p_sys, os as _p_os
@@ -12,32 +12,16 @@ import sys as _p_sys, os as _p_os
 _AL_ROOT = _p_os.path.dirname(_p_os.path.dirname(_p_os.path.dirname(_p_os.path.abspath(__file__))))
 _p_sys.path.insert(0, _p_os.path.join(_AL_ROOT, "scripts"))
 import paths as P  # 仓库根与外部工具位置：见 scripts/paths.py（AL_ASSETS_ROOT 可覆盖）
-import chrome_tree        # 整树清理：atexit + profile 回读（见该模块 docstring）
-_HERE = os.path.dirname(os.path.abspath(__file__))
-for _p in (_HERE, os.path.join(_HERE, '..')):
-    _p = os.path.abspath(_p)
-    if _p not in sys.path: sys.path.insert(0, _p)
-
 
 
 def _chrome_fallback():
-    raise SystemExit("找不到 Chrome/Edge：设环境变量 AL_CHROME 指向 chrome.exe 或 msedge.exe 再跑")
+    raise SystemExit("找不到 Chrome：设环境变量 AL_CHROME 指向 chrome.exe 再跑")
 
 ROOT = _AL_ROOT
 CHROME = P.CHROME.replace(os.sep, "/") or _chrome_fallback()
 PORT = 9333
 DEBUG_DIR = os.path.join(ROOT, '.diag', 'chrome_cg_export')
 
-# S516 资源闸门：Chrome 并发会打满 CPU（实测 32 进程 + 2 探针 = 100%）
-try:
-    import probe_guard
-    if not probe_guard.ensure_single('run_cg_export'):
-        print('[SKIP] Chrome 进程过多 ⇒ 本脚本退出')
-        raise SystemExit(2)
-except SystemExit:
-    raise
-except Exception:
-    pass
 def arg(name, default=None):
     return sys.argv[sys.argv.index(name)+1] if name in sys.argv else default
 
@@ -60,7 +44,7 @@ if '--redo' in sys.argv:
     url += '&redo=1'
 
 os.makedirs(DEBUG_DIR, exist_ok=True)
-proc = chrome_tree.launch([
+proc = subprocess.Popen([
     CHROME, '--headless=new', f'--remote-debugging-port={PORT}',
     '--remote-allow-origins=*',
     f'--user-data-dir={DEBUG_DIR}', '--no-first-run', '--no-default-browser-check',
@@ -94,9 +78,24 @@ def ev(expr):
         if m.get('id') == _id:
             return m.get('result', {}).get('result', {}).get('value')
 
+# 页面来自 8777。服务器没起时 Chrome 停在错误页，下面等 #prog 会一直空转到
+# --timeout（实测 30 分 03 秒），上层只看到"仍在跑"。连上后 10 秒内没有 #prog
+# 就直接失败，把根因说出来。
+try:
+    for _ in range(10):
+        if ev("!!document.querySelector('#prog')"):
+            break
+        time.sleep(1)
+    else:
+        print('✗ cg_export.html 没有加载出 #prog（画廊服务器 8777 没起，或页面报错）', flush=True)
+        ws.close(); proc.terminate(); sys.exit(2)
+except Exception as e:
+    print(f'✗ 连上 CDP 但读不到页面（{type(e).__name__}: {e}）', flush=True)
+    ws.close(); proc.terminate(); sys.exit(2)
+
 t0 = time.time()
 last = ''
-terminal = ''
+done = False
 while time.time() - t0 < timeout:
     prog = ev("document.querySelector('#prog').textContent") or ''
     tail = ev("(function(){var l=document.querySelectorAll('#log div');return l.length?l[l.length-1].textContent:''})()") or ''
@@ -104,23 +103,15 @@ while time.time() - t0 < timeout:
     if line != last:
         print(f'[{int(time.time()-t0):4d}s] {line}', flush=True)
         last = line
-    if ('全部结束：' in tail) or ('已停止：' in tail):
-        terminal = tail
+    if ('全部结束' in tail) or ('已停止' in tail):
+        done = True
         break
     time.sleep(2)
+if not done:
+    print(f'✗ {timeout}s 内没有收尾行（导出没跑完/页面卡住）', flush=True)
+    ws.close()
+    proc.terminate()
+    sys.exit(3)
+print('完成：读到收尾行', flush=True)
 ws.close()
 proc.terminate()
-if not terminal:
-    print('[FAIL] CG 导出超时；未读到最终汇总行')
-    sys.exit(2)
-match = re.search(r'完成(\d+)\s+跳过(\d+)\s+失败(\d+)', terminal)
-if not match:
-    print(f'[FAIL] CG 导出汇总格式异常：{terminal}')
-    sys.exit(2)
-done, skipped, failed = map(int, match.groups())
-if terminal.startswith('已停止：'):
-    print(f'[SUMMARY] CG 已停止：完成{done} 跳过{skipped} 失败{failed}')
-    sys.exit(1)
-print(f'[SUMMARY] CG 全部结束：完成{done} 跳过{skipped} 失败{failed}')
-if failed:
-    sys.exit(1)

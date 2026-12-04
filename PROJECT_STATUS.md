@@ -218,25 +218,8 @@
 - **当前主线 = v2 数据驱动管线**（见 §9）：零猜测、零手调，已全量收官。
 
 ### 仓库治理 ✅
-- 忽略规则收敛为「保留源码与文档，忽略游戏资产与生成产物」：忽略 `files/`、`Output/`、`tools/`、`.micode/`、`.mimocode/`。
-- 生成产物与资产元数据已从 Git 索引移除，避免再次提交游戏资产。
-- **提交闸门（两道 hook）已装并可自检**（2026-11-01 体检时发现 `.git/hooks/` 只有 `.sample` ⇒ 闸门从未生效）：
-  `py -3 scripts/install_git_hooks.py --check` 退出码即结论（4/4 与正本逐字节相同）。
-  ⚠️ `.git/hooks/` 不入库，**换机器 / 重新 clone 后必须重装**，否则 AGENTS.md 那两条规范形同虚设。见 **WF-60**。
-- **静态体检基线已冻结**（`py -3 scripts/diag/check_lint_baseline.py`）：真缺陷类
-  （`undefined name` / `redefinition` / 字典重复键）**必须 0**，其余 pyflakes 存量 **160 条**按 `(文件, 消息)` 指纹冻结、不许再增（行号漂移不假红；WF-61 / §179）。
-- **五道闸门全 PASS**（2026-11-01 合并 fork 97 提交后重建，总耗时 < 3 秒）：`check_paths`（绝对路径存量 89/89 冻结 + 只拦新增）、
-  `check_lint_baseline`（160 条指纹）、`check_doc_numbering`（§6 缺号 21 个冻结，**原「必须 1..N 连续」判据已废弃** —— 闭环条目逐字外迁后缺号是正确的归档结果，不是缺陷）、
-  `check_diag_hygiene`、`check_merge_numbering`（**新增**，三方比对 `§N`/`WF-N` 撞车；合并产物自检用 `--worktree`）。见 **WF-63 / §179**。
-  ⚠️ 该工具的判据**曾自带盲区**（2026-11-01 收尾时自查发现并修正）：旧正则把井号级数与号后形态钉死
-  （只认 `^## §N` 与 `^### WF-N:`），漏掉了 `### §136.` 与 `## WF-42 标题` 两种真实写法 ——
-  实测漏 19 篇 WF（42..59）+ 7 篇 §（136..142、155），使「WORKFLOWS 44 正篇无重复」成了**假绿灯**
-  （真实 64 篇且有重复）。现按宽规则抓（井号级数不固定 + 号后可为 `:`/`：`/空格标题），
-  并排除「追加/续/补/更正」续篇与 `§58.1` 子节；两种形态各做一次注入→必红、还原→必绿的阴性对照。见 **§180**。
-- **依赖清单已入库** `requirements.txt`（此前 README 只写 `UnityPy + Pillow`，而实际 import 到 7 个第三方包，
-  照旧 README 装完会在跑语音/画廊页时才炸）。
 
----
+> 详细判据与流水已外迁：[PROJECT_STATUS_2026-12_清理与Live2D修复_20261205.md](docs/archive/PROJECT_STATUS_2026-12_清理与Live2D修复_20261205.md)
 
 ## 2. 各部分进度
 
@@ -248,52 +231,22 @@
 43,520 导出 / 0 失败。脚本 `scripts/export_assets.py`（UnityPy）。（v1 合成产物已被 v2 取代，见 §9.2。）
 
 ### 2.3 背景导出 ✅
-1,897 张（bg 1,302 + helpbg 364 + commonbg 111 + loadingbg 50 + loadingbg_hx 13 + newshipbg 14 + worldhelpbg 29 + lotterybg 12 + backyardbg 2）。输出原为 `Output/Raw/{bg,commonbg,loadingbg,helpbg,...}/`。
-> 2026-09-16 随源包更新全量重导 1897/1897；修复 `export_assets.py` 漏设 `FALLBACK_UNITY_VERSION` 导致较新包加载失败的问题。⚠️ **`Output/Raw/`（2.02 GB，1,964 png）⛔ 已不在盘上（2026-12-01 实测）**：原为 09-16 那轮的冻结导出层，当前 5 档管线不写不读它、前端索引引用 0 处、唯一读者 `organize.py` 至今未跑（§2.8），可由源包确定性重导。取证 **§111**。
+1,922 张（bg 1,305 + helpbg 364 + commonbg 111 + loadingbg 72 + loadingbg_hx 13 + newshipbg 14 + worldhelpbg 29 + lotterybg 12 + backyardbg 2）。输出 `Output/Raw/{bg,commonbg,loadingbg,helpbg,...}/`。
+> 2026-09-16 随源包更新全量重导 1897/1897；修 `export_assets.py` 漏设 `FALLBACK_UNITY_VERSION` 致新包加载失败。**2026-10-07 补两张** `bg_worldcruise_14`/`_tip`：源包比导出层新 8 天（不是解析失败），用 `--target bg --only <包名>` 定点补导——整目录重导会覆写 1,897 张已验证产物。⚠️ `Output/Raw/` 现 = **纯背景层（1,922 png / 2.0 GB）**，5 档管线不写不读，同日已删同层非背景 87 件 / 80.1 MB。✅ 画廊页 `backgrounds.html` 读 `Output/gallery_v2/bg_meta.json`（1,909 条，缩略图 `bg_thumbs/<类目>/` 720px / 76 MB）。命名**四档如实分开**：`exact 284` 配置表字段整值 / `baked 6` 图内烤字（OCR + 3× 目视双路径）/ `inferred 420` 同词根系列名 / `none 1,199` 按类目说明；每条可回指"表.字段 行号"，**背景不需要"还原"**（1 包 1 张 Texture2D 直出）。页面依赖 `Output/Raw/` ⇒ 已进 WF-15 承重白名单（删它=背景页全空）。判据 **WF-30** / 取证 **§115 + §116** + §111。
+> ✅ **2026-10-07 导出层「同名覆盖」已修（§118 / WF-33）**：`loadingbg` 22 个多图包里 21 个装的是两张不同的画、Sprite tight-bounds 裁剪版顶掉整图、`login_260924` 整包漏导 ⇒ `EXPORT_TARGETS["bg"]["dedupe"]="distinct"` 按解码像素指纹分组（内容不同全留，第 2 张起 `__N`，只发「推断」名）；净增 23 张、缩略图 400→720px。⚠️ 源纹理天花板 `ASTC_RGB_6x6`（1024×576），**「无损」只指 PNG 封装**。**类目**：一级 = 场景背景 1,305 / 登录·加载 72 / 其他 532；`_hx` 并进登录（`root_dir` 留真目录、标「和谐版」）；合并后同类目内 13 个逐字节相同 ⇒ 按内容去重 **1,922 文件 → 1,909 条**（净增 23 张、**15 种新画面**）。**画面筛选**：1,305 张场景背景人工逐格标注（拼板 5×5 只印序号 + 17 格裁定）⇒ **有角色 535 / 无角色 770**；登录与其他 604 张未标注 = **不带 `has_char` 字段**（不是 0）。发布件 `inputs/gamecfg/bg_char_flags.json`，标注正本 `annotations/bg_char_{adjudications,labels}.json`；schema 3 + 五道闸门，默认「隐藏无角色 1,139」+ 常驻「已隐藏 770 张」。判据 **§119 / WF-34**。新图由「背景标注」复核台逐张补判（WF-55）。
+> ✅ **2026-10-19 词根中文名补齐（§159）**：`memory_group.title` 是活动名正本，与词根靠**活动名拼音**（`activity_sp_story.story`）+ **养成计划拼音**（`child2_ending.performance`）桥接 ⇒ 发布器证据路线 3→**5 条**（memory > story > re_map > perform > child2）；消费端新增 `category` 类目档（44 条，**非官方名、单列一档**）。**有中文名 54 组 / 591 张**（原 26 组 / 216 张），**英文显示词根 70 个 / 460 张 → 9 个 / 58 张**（剩 9 个全表零引用，保留英文不硬凑）。
+> ✅ **2026-11-24 筛选区改常驻（§221）**：命名档/画面/类目三行始终可见，chipset 固定右列；点标签不再收起或穿插。2560px 横排、点击后位置不变、390px 无溢出；`bg_page_probe` 全量通过。
 
-### 2.4 音频导出 ⚠️ **BGM 文件当前缺失**（2026-11-13 盘点发现；CV2 正常）
+### 2.4 音频导出 ⚠️（本地齐；最新全集待核）
+| 指标 | 数值 |
+|---|---|
+| 本地 BGM（2026-11-29） | 源包 / FLAC / 索引 / 台账各 **579**；20.34 小时；7,818,300,090 字节；官方中文名 54 / 专辑 10 |
 
-> 🔴 **2026-11-13 清理时发现**：`Output/Audio/BGM_flac/` **目录不存在**（全盘搜 `bgm-bsm-1.flac` 也为 0 命中），
-> 但 `gallery_v2/bgm.json`（561 条索引）仍在引用 `../Audio/BGM_flac/*.flac`
-> ⇒ **BGM 播放目前是断的**（索引有、文件无）。
-> **不是本轮清理造成的**——本轮只删了 `.diag/chrome_*`、`.diag` 备份、`gallery_src/index.html.bak-s471`、
-> `Output/gallery_v2/{_ship_l2d_map.old,hitarea_class.preS978}.json`，未触碰 `Output/Audio`。
-> **恢复方式**：BGM 是**可从源包确定性重建**的产物（非承重数据）：
-> `export_cue_audio.py`（导 wav）→ `transcode_bgm.py`（转 flac）→ `build_bgm_index.py`（建索引）。
-> ⚠️ `build_bgm_index.py` 依赖 `.diag/sharecfg_re/lua_json/`（官方中文曲名/专辑名），该目录**仍在**、未删。
+**只读对账**：逐项路径、大小、时长、FLAC MD5 对齐；热更清单571包的大小/MD5全匹配，加8份安装包历史留存恰为579。12张配置表403个不同引用中399匹配，**4个名称待查**，不能称最新游戏全部齐；缺当期清单版号与完整安装包音乐枚举。`rebuild_bgm_library.py --check` 只核本地源包/FLAC，产出须单独 `--approve bgm`（不是 `audio`）。本轮未下载/补导/改音乐或台账，未重新整条解码；旧569首全解码与7份PCM回环、净回收12.81GB是历史结果（§113/§158），不外推到新增曲目。首轮全部音频4,370 WAV/~14GB也是历史口径。详见 **§216 / WF-50**。
 
-`Output/Audio/CV2/` = 20,914 文件 / 1.27 GB **（现存，正常，2026-12-01 实测）**。历史记录：BGM 曾为 **561 首 `.flac` / 7.10 GB / 19.84 小时**；其 561 个 wav（12.20 GB）在 `--verify-only` 561/561 全绿后已删。脚本 `export_cue_audio.py` / `transcode_bgm.py` / `build_bgm_index.py`（见 §126 / WF-39）。
-✅ **音乐库索引与元数据完好**：`gallery_v2/bgm.json` 561 首；归属 377 首有出处、413 有用途、40 首官方中文名（10 张专辑）、17 首连舰名。⚠️ 换格式必须重跑播放验收（`.flac` 默认 MIME 是 `audio/x-flac`）；无损靠 `--verify-only` 的 md5+整条解码证明，不能靠格式名字。取证 **§112 / §113 / §126**。
+### 2.5 Live2D 模型还原 ✅（2026-09-21 动作层重建；2026-09-22 补齐 9 个 bundle → 269 模型；2026-09-26 修 5 个贴图索引错绑）
 
-### 2.5 Live2D 模型还原 ✅（详细历史见 [docs/archive/PROJECT_STATUS_2.5_Live2D还原_20261108.md](docs/archive/PROJECT_STATUS_2.5_Live2D还原_20261108.md)）
-> ⚠️ **2026-12-04 跨动作状态（state/carry）判据已纠正，尚未全库铺开**：
-> motion_chain.state_params 只有 12 个、且无 carry 通道；按 SIREN 口径应为
-> state 290 + carry 272（feiteliekaer_4 实测与 SIREN 三项 **100% 一致**）。
-> 新脚本 scripts/build_clip_state_carry.py + scripts/build_moc3_param_ranges.py，
-> 产物写 motion_chain.json 的 clip_state_carry（**state_params 未动**），
-> 前端已把 carry 并入复位豁免（实测 carryParams.size=272）。
-> 详 **§636 / §637**。
-> ✅ **2026-12-04 全库已完成**：clip_state_carry 264/264、gated_params 218/264（合计 1942 个）、moc3_param_ranges.json 264 模型。参数前置门控已实现并双向验证（阴性 pins 空 ⇒ 放行 0；阳性 Param65=0 ⇒ 拦 203）。
-> ⚠️ 门控判据**必须排除每帧动画参数**（GATE_EXCLUDE / _GATE_NEVER）—— 照搬 SIREN 会把 ParamEyeLOpen 当前置，眨一次眼就锁死所有待机动作（详见 §637 三）。
-> ⚠️ 副作用：motion_chain.json 5 MB → **65.7 MB**（逐 clip 明细）。若首屏变慢，可改按模型懒加载或只留 statePids/carryPids 并集（但后者会让门控失效）。
-> ✅ **2026-12-04 补两处真源门控（§638）**：
-> ① 绘制层「播放中必须等」（真源 `live2dpainting.lua:240`）已补到点击路径 ——
->    此前 `touch_idle16` 播放中 `TouchHead/Body/Special` 可点并打断动作（用户实测缺陷）。
->    A/B 实测：门控开→组不变；门控关→组变回落目标 `idle16`。
-> ② `type=12` 扩展门缺**区间判定**（真源 `live2ddrag.lua:1281-1314`）已补，
->    语义是左开右闭 `num[0] < v <= num[1]`，且「区间不满足 ≠ 拦」而是该行规则不适用。
->    9 个值双向测试全过（含边界 0.01 不拦 / 10.0 拦）。
-> ③ 两个 ❓ 结案：`type=11` 的 `action_list` 回落**不需要**（全库 29 行全带 num）；
->    「道具参数区间左开右闭」就是 type=12，已补齐。
-> ⚠️ `gatedPids` 按用户裁定**保留**。三条门控并存不冲突：
-> ✅ **2026-12-04 同日修正（§638.1）**：播放中门控连错三处 ——
-> ① 手写 `{idle,login}` 把 30 个待机变体误判成"在播"⇒ 停在 idle16 时所有点击全失效；
-> ② 位置错：加在 `fireTrigger`，但 `TouchHead/Body/Special` 走 `play()` 直连 ⇒ 对这三区无效；
-> ③ 误挂 `OPT.gameMode`，「动作完整性」不是"游戏限制"，必须永远生效。
-> 已移到 **`play()` 入口** + 用 `isPlayingNonIdle` + 从 gameMode 摘出。
-> 三条豁免：`pr===MP.FORCE`（内部强制）/ 同组重播 / `?playinggate=0`。
-> **游戏模式开关保留** —— 它只管那 4 条"不自由限制"（冷却/互斥/反应门控/ignore_react）。
->    `num`（真源·逐行）/ 播放中（真源·绘制层）/ `gatedPids`（启发式）。
+> 详细里程碑与逐项判据已外迁：[PROJECT_STATUS_2026-12_清理与Live2D修复_20261205.md](docs/archive/PROJECT_STATUS_2026-12_清理与Live2D修复_20261205.md)
 
 ### 2.6 Spine 动态立绘 ✅（v2 提取 + 全屏 CG 导出 + viewer 修复，2026-09-19）
 > ✅ **2026-09-29 分层改认权威清单**：每个 `Output/Spine_v2/<目录>/parts.json` 由 prefab 的
@@ -308,87 +261,30 @@
 `ui/` 4,059 文件 + 各 icon 目录数万，可复用 `export_assets.py`。优先级最低。
 > ⚠️ **前置条件已变（2026-10-06）**：`ui/` 的 4,278 个源包按用户裁定删除，**只留 `ui/commonui_atlas`**（它是 `a2_2` / `2b_2` 两个已还原皮肤的 atlas 页依赖，删了重提取会缺页）⇒ 这条待办现在**必须先 `mumu_sync` 重拉 `ui` 类目**才能开工（`pruned.json` 已登记，diff 会把它们列成"归档"而不是"新增"，重拉要显式点名）。
 
-### 2.8 资源分类整理 ⏳ 未处理
-`scripts/organize.py` 已写未跑，需所有导出完成后进行。
+### 2.8 资源分类整理 ❌ 裁定不补（2026-10-07）
+`scripts/organize.py` 已写从未跑，现判定**不补**：它按 06-19 的 Raw 目录名写死（`Raw/painting` 单数已不存在→立绘整段 no-op；10 个背景类目只认 5 个，`backyardbg/newshipbg/worldhelpbg/lotterybg` 会被静默丢弃；`Raw/{metapainting,shoppainting,paintings}` 落进 `processed` 名单谁都不处理），而唯一真会执行的动作是 `organize_live2d` 把 7 张裸 `texture_0N.png` 复制进**生产目录** `Output/Live2D/`。它产出的分类结构也与 v2 产物（`Paintings_v2/Spine_v2/Paintingface/Audio`）重复。⇒ Raw 侧真实缺口已于同日接完：画廊「背景库」页 + 配置表来的中文命名（**WF-30** / **§115**），见 §2.3 与待办第 8 条。脚本本体留在 `scripts/` 未删。
 
 ### 2.9 Wiki 舰船数据 ✅
 862 舰 / JSON(name,faction,ship_type,rarity) / `Output/WikiData/ship_data.json`。脚本 `scrape_wiki_fast.py`(8线程92秒)。已知：148 艘缺阵营（联动/特殊舰）。
 
 ### 2.10 真源规格表验收（behavior_spec） ✅ 全量跑完 + 停止条件2 达成（2026-11-12 用户拍板收口 ≥90%）
 
-> **详细数据与逐条目录已归档 → [docs/archive/PROJECT_STATUS_2.10_真源规格表验收_20261115.md](docs/archive/PROJECT_STATUS_2.10_真源规格表验收_20261115.md)**
-
-| 指标 | 数值 |
-|---|---|
-| 规格总数（跨模型）| **2410** 条（`docs/spec/behavior_spec_multi.json`）|
-| 全库模型盘点 | 238 个可建 / 101 个环境缺口 / **0** 真构建失败 |
-| 停止条件2 全量通过率 | **90.33%（2158/2389）**，覆盖率 100% |
-| 全量分布 | PASS 2158 / FAIL 28 / CONFOUNDED 188 / ERROR 15 |
-| 闸门②③ | 两段都过（六类覆盖全集、无 SKIP、无 ND）|
+> 详细判据与流水已外迁：[PROJECT_STATUS_2026-12_清理与Live2D修复_20261205.md](docs/archive/PROJECT_STATUS_2026-12_清理与Live2D修复_20261205.md)
 
 ### 为什么不在本轮修（决策记录）→ 详见 [docs/archive/PROJECT_STATUS_change通道为何不在本轮修_20261108.md](docs/archive/PROJECT_STATUS_change通道为何不在本轮修_20261108.md)
 
 
 ### 2.11 L2D 互动机制全覆盖工程 ✅ 完成（2026-11-13）
 
-| 指标 | 数值 |
-|---|---|
-| 逐字段形态扫描 | **51 字段 / 153 模型 / 4124 行**（`docs/spec/l2d_field_shapes.json`），12 个字段多形态，`at` 子结构 32 种键集 |
-| 互动机制总账 | `docs/spec/l2d_interaction_ledger.md`（`render_l2d_ledger.py` 机器生成，probe 实测驱动） |
-| 16 种 type | 14 号全库 0 行；15 无宿主；16 仅 2 行（G-20 低优先级）|
-| **type=12 已实现**（2026-11-15 更正） | 旧记载「空占位、无需实现」**是错的**：全库 **24 行**，且 `ignore` 非空 ⇒ 并入 `_gateSets` 后确实改变了门控行为。实现于 `gallery_src/index.html`，判据 `verify_l4_extend.py` **4/4**（E2 命中 `why=in-ignore`），见 `LIVE2D_MECHANISM_SPEC.md` §十九 |
-| 总账结论 | **待修 0 项 / 16 项已覆盖或无宿主**，行数与状态均由源码 probe + 数据侧分类实测，不写字面量 |
-| G1 修复 | `_zoneStateFor` 补 `param_was_action` 回退（feiteliekaer_4 的 2 行）；`verify_g1_zone_state.py` **10/10** |
-| G5 修复 | `at.click_cd` 冷却 + `at.target_focus` 立即写值；`verify_click_cd_target_focus.py` **17/17** |
-| G5c3/G5c4 修复 | 真源 Lua 全文（`D:\AzurLaneLuaScripts\CN\view\ship\live2ddrag.lua`）定位 `:1097-1104` const_fit、`:1113-1118` delta，挂 `stateApply` 每帧 put(P_STATE)；`verify_g5c_constfit_delta.py` **13/13**（阳性/阴性/反向/消融/松手） |
-| `at.reset` 裁决 | 真源 Lua 全文 `actionTrigger.reset` **零消费点** ⇒ 死配置（`no_gap`），与 type=12 空占位同类；`at.index`/`at.win` 同属下棋小游戏无宿主 |
-| 语法修复 | `fireTrigger` 入口区重建；`check_html_js_syntax.py` 补**假绿灯闸门**（内联块 <5 判 FAIL） |
-| 全局回归 | WF-16 六件套 23 步：**20 步 exit 0**；3 个非零证伪为环境/并发（隔离重跑 8/8 + 5/5 全绿）。本轮改 `stateApply` 后再跑一轮确认零回归 |
-
-**已排除的假设**：`at.reset` 不是缺口——穷搜真源 Lua 无消费点，接了也无行为。
-**已知问题**：`hit_verify`（WF-16 第 5 步）在 Chrome 配额紧张时会 `hitOK:0` 异常退出（非判据红）；
-`verify_at_minor_keys.py` 在多 Chrome 并发下 WebSocket 会断，隔离跑可用。
-
-**涉及文件**：`gallery_src/index.html`、`scripts/diag/{scan_l2d_field_shapes,render_l2d_ledger,verify_g1_zone_state,verify_click_cd_target_focus,verify_g5c_constfit_delta,verify_at_minor_keys,check_html_js_syntax}.py`、`docs/spec/{l2d_field_shapes,l2d_interaction_ledger}.json/md`。
-
+> 详细里程碑与逐项判据已外迁：[PROJECT_STATUS_2026-12_清理与Live2D修复_20261205.md](docs/archive/PROJECT_STATUS_2026-12_清理与Live2D修复_20261205.md)
 
 ### 2.12 Live2D 六层真源还原（2026-11-15）✅
 
-| 指标 | 数值 |
-|---|---|
-| 真源规格 | `docs/LIVE2D_MECHANISM_SPEC.md` **§一～§三十三**（含 §33 逐项审查：19 处产品改动五段证据链）|
-| L1 构图 | **264/264 模型**逐条核对**渲染高**，偏差 max=0.001、<0.01 占 100%；含 26 个 `_hx`（旧口径只测 238，属假绿覆盖率，已修 G-22）<br>⚠️ **本行原写「渲染高 / 中心 / 偏差」三条，已被推翻**：`CHILD_CODE` 实际只算 C1-1（渲染高度），**C1-2 中心坐标从未全库实测**。2026-11-15 更正，见规格书 §41；264 个模型的中心仍未测，并入 G-09 全量回归补测 |
-| L2 参数写入 | **5/0 + 不重申 4/0 + 物理 4/0 + gyro 3/0**；★ 更正早期误判：D13 不是缺陷（`updateDrag` 会覆盖 flag），真实影响面 **171 行非 435**<br>★ 171 行的驱动源：**不是动作曲线**（全部候选命中 0），而是 Cubism vendor `focusController`；物理实测 58 采样零差值、阳性对照 `ParamQianFa*` 58/58 改变 |
-| L3 拖动吸附 | 3/0；`updatePartsParameter` 松手吸附，S2「过中点进下一档」为决定性判据 |
-| L4 交互触发 | **16 个 type 全覆盖表**（§三十）：仅 type=14（全库 0 行）与 type=16（C 类，依赖井字棋玩法）未实现<br>6/0；30px/0.5s + **单次位移**；type=12 另 4/0；开场动作 `change_in > login` 另 3/0（3 个真缺口之一）|
-| L5 联动 | relation 3/0（103 已扩到 **19 行全量**）+ listener **4/0**（129 行四通道）|
-| L6 遮罩/分屏 | **`blocked`** — 需游戏基准截图（`GAPS.md` G-19 含 3 张取证清单）|
-| 统一回归 | `scripts/diag/run_live2d_regression.py` — **回归提速：全量 16.1 min（原 25.6）/ --fast 4.1 min（原 7.0）**
+> 详细里程碑与逐项判据已外迁：[PROJECT_STATUS_2026-12_清理与Live2D修复_20261205.md](docs/archive/PROJECT_STATUS_2026-12_清理与Live2D修复_20261205.md)
 
-**可见问题清零**（守卪修复后 153 模型普查，规整矩形缺陷=0）；**L1 全量 264/264 构图全绿**；
-quick **61/61 全绿**；full 模式含 L1 全量约 50 分钟 |
-| GAPS 状态 | 27 条：25 条已闭环，仅 **G-19（等 3 张游戏截图）/ G-09（等全库放行）** 两条仍开放；另有 G-27 为样本量观察项（非缺陷）|
-| 本轮新增实现 | ①`IsLimitYPos` 补两个消费点（拖拽锁 y / 判据 7/7）②`change_in > login` 开场优先级（3/0）③拖动状态持久化（补 type=6 档位与 relation 的统一落盘点）|
-| 三次「误以为缺口」 | `_saveDragTargets` / `physics_overrides` / `gyro` —— 页面均已用另一种命名实现过；**下次先搜页面关键词再读真源** |
-| 真实缺陷修复 | ①`__l2ClickMany` 对空 `param` 行恒返 `NO_AM`（`dewenjun_2` 等 3 行）②L1 判据 `open_page` 在 try 外导致整轮挂死 |
-| 判据工程 | 三轮架构才稳定：「单模型单进程 + 超时杀进程」；线程超时**不管用**（只让调用方返回，资源不释放）|
-
-**已排除的假设（勿重跑）**：D13 每帧重申（`updateDrag:711` 无条件置 true，本就该重申）· L6 遮罩没生效
-（`isUsingMasking:true`/有纹理/`bufSize:2048`）· `__l2DpRows` 恒 0（`dpIndexOf` 懒执行）· type=12 空占位（24 行且 ignore 非空）
-
-**已知问题**：L6 唯一未验证项 = 游戏里 `ArtMesh26` 在 -30 档是否也裁在画布中心（需 3 张游戏截图）。
 ## 2.13 互动/渲染异常离线扫描（2026-11-18）✅ 工具落地
-| 指标 | 数值 |
-|---|---|
-| `l2d_interaction_scan.py` / `scan_render_anomaly.py` 真缺陷 | **17 行 / 11 模型** · **15 行**（各含动作组缺失） |
-| A2「参数名写不进 moc3」207 行 | **非缺陷**：`GetCubismParameter` 用 `StringComparison.Ordinal`，游戏侧同样失效 |
-| 接入回归 | BASELINE=17 / 15；阳性出 0、基线压低出 14 ✅ |
 
-**2026-11-18 下午（用户纠正后重做）**：`ougen_8` 分屏线 = **已恢复并验证能拖**（5/5 判据全过，含阴性/横向对照）。错因三条：把"配置被注释"当"做不到"、拿遮罩源 633 当定位基准、在 `idle`（线在画布外）下测。详 `DIAG_ougen_8_split_20261118.md` §七。
-· `feiteliekaer_4` 灰块 = 机制已查清、根因待游戏对照。载体 `856`/`857`（同一网格正反两面，`constFlags=4`=`csmIsDoubleSided`），驱动 `Param68`(0..30)→`opacity=Param68/30`，父部件 `Part41`。`Param68=0` 时该区露出清晰角色特写 ⇒ 856/857 是覆盖其上的**半透明雾层**，`idle16` 把浓度推到 20~30。已排除：贴图顺序(264/264)、双面重复(±2%)、绘制顺序、**motion Segments 格式(全库 0 条不合法)**。待验证：游戏里同一待机有没有这层雾。详 `DIAG_feiteliekaer_4_ghost_20261118.md` §七/§九。
-· **措辞更正**：「游戏源表笔误」不成立。只能确认源表写 `Paran`、moc3 是 `Param`，原因未知，拿不到游戏侧证据前不改数据。
-
----
+> 详细判据与流水已外迁：[PROJECT_STATUS_2026-12_清理与Live2D修复_20261205.md](docs/archive/PROJECT_STATUS_2026-12_清理与Live2D修复_20261205.md)
 
 ## 2.14 全库冗余清理（2026-12-04）✅
 
@@ -399,80 +295,9 @@ quick **61/61 全绿**；full 模式含 L1 全量约 50 分钟 |
 | `scripts/diag` 脚本数 | 1,600 | **978** | -622 |
 | `.diag` 顶层散落代码 | 1（`skill_add.py`） | **0** | — |
 
-### A 级：确定可删（9.88 GB，零风险）
-
-| 项 | 大小 | 判据 |
-|---|---|---|
-| `UnitySetup64-2022.3.39f1-CORRUPT.exe` | 3.29 GB | 三份**抽样哈希完全相同**（头/中/尾各 16 MB：`95588C23…\|1A04BF1E…\|C9A5EA99…`），仅文件名不同 |
-| `UnitySetup64-2022.3.39f1-fresh.exe` | 3.29 GB | 同上 |
-| `UnitySetup64-2022.3.39f1.exe` | 3.29 GB | 同上 |
-| `…-fresh.exe.tmp` | 48 MB | 断点续传残渣 |
-| `UnityHubSetup-x64.exe` + `UnityHubSetup.exe` | 184 MB | Hub 已装 |
-| `CubismUnityComponents-5-r.4.zip` | 14 MB | 已解压到 `.diag/unity_l2d/Library/PackageCache` |
-| `*.log` ×297 | 55.3 MB | batchmode 编译日志，文档/脚本引用 **0/297** |
-
-**删除前置验证（必须留档）**：`D:\Unity 2022.3.39f1\Editor\Unity.exe -version` → `2022.3.39f1`（0.4 s）；
-许可证 `%LOCALAPPDATA%\Unity\licenses\UnityEntitlementLicense.xml`（5.7 KB, 2026-11-20）。
-**297 个 log 未直接删**：先打包 `unity_compile_logs_20261204.zip`（3.6 MB），
-`ZipFile.OpenRead` 回读条目数 **297/297** 后才删。
-
-### B 级：`scripts/diag` 零引用脚本归档（622 个 / 2.91 MB）
-
-⚠️ **判据复核推翻首轮结论 —— 这是本轮最重要的教训**：
-
-| 口径 | 零引用数 | 问题 |
-|---|---|---|
-| 初版索引（读入 2317 文本 / 50.2 MB，按 basename 全库子串计数，自身算 1 次） | 753 | **假阴性 131 个** |
-| 修正后（全库 2207 个源文本，排除自身后精确计数） | **622** | 采用此值 |
-
-**假阴性来源**：`wf16_regression.py` 等编排器用**字符串列表**引用被测脚本
-（`('20 type=1 按住累积 time', ['verify_type1_hold_time.py'], False)`），
-不是 `import` ⇒ 「零 import」不等于「零调用」。抽样 3 个被抓回：
-`verify_type1_hold_time` / `verify_reset_index_action` / `verify_type3_no_batch_play`。
-
-**处置链（每一步都有回读判据）**：
-1. 索引存 `.diag/diag_ref_strict.json`
-2. 打包 `.diag/cleanup/diag_zero_ref_scripts_20261204.zip` + `.manifest.json`
-3. **回读校验 622/622 md5 + 长度全部一致**（不复核就删是禁区）
-4. `git rm` 分批 100 个执行 → 622/622 成功，磁盘剩余 0
-5. 校验脚本自身不删：剩余 978 个含全部闸门与核心工具（`chrome_tree` 1283 refs、`probe_guard` 1123、`cdp_helper` 562）
-
-### C 级：闸门基线漂移（**本轮未引入，但必须记录**）
-
-用 `git stash` 做**基线对照**，证明三道闸门的红不是清理造成的：
-
-| 闸门 | 基线态 | 清理后 | 结论 |
-|---|---|---|---|
-| `check_paths` | **FAIL 985 个**违规 | **FAIL 418 个** | 清理让违规**减少 567**；红是既有漂移 |
-| `check_doc_numbering` | FAIL exit=2（§6 扫不到条目） | FAIL exit=2 | 同一原因，与本轮无关 |
-| `check_merge_numbering` | — | FAIL（不在合并态，需显式 `--theirs`） | **用法问题**，非缺陷 |
-| `check_lint_baseline` | PASS | **PASS** | ✅ |
-| `check_diag_hygiene` | FAIL（1 个散落） | **PASS** | ✅ 本轮修好 |
-
-### 已排除的假设
-
-- 「`check_paths` 的 418 个报错是本轮删脚本引起」→ **否**。stash 对照实测基线 985 个，
-  且报错文件 `verify_write_census`/`verify_xiaqi`/`who_writes` 均**不在** 622 删除名单内、均在 HEAD 中。
-- 「753 个零引用」→ **否**，见上表，实际 622。
-
-### 三条本轮更正（**上一版 §2.14 写错，以此为准**）
-
-| 上一版写 | 实际 | 错因 |
-|---|---|---|
-| `.gitignore` 未忽略 `__pycache__` | **已忽略**（`.gitignore:65` `__pycache__/` + `*.py[cod]`，`git ls-files` 0 条） | 判据用了 `Select-String -SimpleMatch 'pycache\|pyc'`，把 `\|` 当字面量 ⇒ 假阴性 |
-| `story_review.md` 0 引用 | **2 处引用**（本文件 L25/L439） | 只查了 `AGENTS/README` 部分范围 |
-| `.diag/ref_siren/siren_main.zip` 404 MB | **10.4 MB**（404 MB 是整个 `ref_siren/` 目录） | 把目录体积当成了单文件体积 |
-
-**涉及文件**：`.diag/cleanup/{orphans_20261204_5.zip, diag_zero_ref_scripts_20261204.zip(+manifest)}`、
-`.diag/cubism_unity/unity_compile_logs_20261204.zip`、`.diag/diag_ref_strict.json`、`PROJECT_STATUS.md`。
-
----
+> 完整记录（含逐项判据与流水）已外迁：[PROJECT_STATUS_2026-12_清理与Live2D修复_20261205.md](docs/archive/PROJECT_STATUS_2026-12_清理与Live2D修复_20261205.md)
 
 ## 2.17 曲线 Target 排序全库根治（2026-12-05）✅
-
-**问题**：Cubism 内核三个求值循环共用游标且以「type 匹配」为继续条件
-（[官方源码](https://github.com/Live2D/CubismWebFramework/blob/develop/src/motion/cubismmotion.ts) L450-480）
-⇒ 曲线数组里 Target 混排时，类型切换点之后的同型曲线**全部失去求值**。
 
 | 指标 | 修前 | 修后 |
 |---|---|---|
@@ -480,45 +305,9 @@ quick **61/61 全绿**；full 模式含 L1 全量约 50 分钟 |
 | 丢弃曲线 | 261933 (54.5%) | **0** |
 | 其中 Parameter | 231126 | 0 |
 
-**修法**：xtract_motions.py 的 _sort_curves_by_target() 早已存在（提交 4933d4b），
-本次是**用现有脚本全库重跑**（旧文件是加排序代码之前生成的）。
-
-**配套重建**：uild_clip_state_carry / uild_motion_curve_sets /
-uild_curve_nature / uild_motion_chain_map / xtract_anim_state 五个产物。
-
-**同轮修掉**：uild_curve_nature.py 自测锚点过期（ButtHeart1 已进
-CONST_SKIP_PARAMS，改用 ButtHeart2/BoobHeart 现存样本）。
-
-**运行时抽验**（shuixinghao_2，修前损失最严重）：
-idle16 38 个参数变化 / touch_idle16 40 个 / idle15 300 个。
-
-**体检结果**：error 0，7 项全绿。
-
-**B 项 3 个动作缺失已查明**（§644/§645）：配置引用的 2948 个动作里 3 个磁盘缺失，
-**去真源核验后全部归 info**，报告 error 0 / warn 0 / info 124：
-
-| 模型 | 动作 | 真源核验结果 |
-|---|---|---|
-| feiteliedadi_3 | touch_idle12 | AnimatorController 该 state 的 **BlendTree=0**，游戏侧同样是空壳 |
-| tianlangxing_5 | touch_drag10 | 同上，BlendTree=0 |
-| shuixinghao_2 | touch_idle21 | 参数 `Paramtouch_idle21` 不在其 moc3 ⇒ 配置冗余 |
-
-判据由间接推断改为**读 bundle 的 AnimatorController**：
-`m_BlendTreeConstantArray>0 且 NodeArray>0` 才是真有动作（正常动作是 1/1，这三个是 0/0）。
-
-**同轮补漏**（§646）：全库重跑曲线排序时我直接跑 `extract_motions.py --all`，
-绕过了上层管线，漏掉后处理 `apply_motion_fades.py` ⇒ 1149/1149 个文件
-FadeIn/FadeOut 被清零（动作全硬切）。已补跑恢复 7615 个：
-`0.5`×6358 / `0.25`×1362 / `0.0`×550（后者真源本就是 0.0，属 home/login 硬切）。
-
-已加两道防线：① `extract_motions.py` 顶部警告「单跑会丢转场时长」；
-② 体检新增 **H 项「转场时长」**（逐文件与 `anim_state.fades` 对账，一致率 <90% 报 error）。
-
-详见 [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) §643。
+> 完整记录（含逐项判据与流水）已外迁：[PROJECT_STATUS_2026-12_清理与Live2D修复_20261205.md](docs/archive/PROJECT_STATUS_2026-12_清理与Live2D修复_20261205.md)
 
 ## 2.16 全库 Live2D 体检脚本 + 三项批量修复（2026-12-04）✅
-
-**工具**：scripts/diag/l2d_health_check.py（7 道检查 / 264 模型 / 离线约 2 分钟）
 
 | 检查项 | 判据 | 结果 |
 |---|---|---|
@@ -530,26 +319,7 @@ FadeIn/FadeOut 被清零（动作全硬切）。已补跑恢复 7615 个：
 | F 分屏线标定 | 分屏线参数在 moc3 量程表里 | ✅ |
 | G 门控自洽 | gated 参数在 moc3 且非每帧量 | ✅ |
 
-**结果**：error **143 → 0**，warn 3，info 288
-
-**三项批量修复**：
-1. **drag 参数污染 carry**（17 模型 / 30 参数）——uild_clip_state_carry.py 新增
-   drag_params_of()，carry 不再收 kind=='drag'。零回退验证：3 样本 carry 精确减
-   1/6/0，state 变动 0，全库去掉 30 项、新增 0 项。
-2. **120 个「无交互配置」模型**——查证为真源 ship_l2d_id 全空（HitAreas 恒为 3），
-   不是缺陷，判 info。
-3. **1808 个曲线未排序**——A/B 实验（乱序 307 变化 vs 排序 305 变化）证明内核不依赖
-   排序，原「遇切换即停」假设被否证，判 info。
-
-**同时修掉 4 处判据错误**（详见 [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) §642）：
-A 误用 skin_id 分组 / _hx 未回退母版 / F 误要求曲线变化 / B 误判 error。
-
-**运行方式**：
-`
-py -3 scripts/diag/l2d_health_check.py                    # 全库
-py -3 scripts/diag/l2d_health_check.py --model ougen_8    # 单模型
-py -3 scripts/diag/l2d_health_check.py --fail-on warn     # CI 闸门
-`
+> 完整记录（含逐项判据与流水）已外迁：[PROJECT_STATUS_2026-12_清理与Live2D修复_20261205.md](docs/archive/PROJECT_STATUS_2026-12_清理与Live2D修复_20261205.md)
 
 ## 2.15 全库冗余清理 第二批（2026-12-04）✅
 
@@ -559,133 +329,7 @@ py -3 scripts/diag/l2d_health_check.py --fail-on warn     # CI 闸门
 | `docs/` 顶层文档 | 72 篇 | **57 篇** | −15（外迁归档） |
 | D 盘可用 | 79.40 GB | **82.50 GB** | +3.10 GB |
 
-### 1. 13 个死 Chrome/Edge profile（2.79 GB）
-
-判据：按 profile 最后写入时间排序，`edge_cdp` 活跃（12:21 仍有写入），其余 13 个
-**全部静止 73~376 小时**（最久 `chrome_am_9830` 376.6 h）。
-
-| profile | 体积 | 静止 |
-|---|---|---|
-| chrome_am_9830 | 827 MB | 376.6 h |
-| chrome_saac_9766 | 560 MB | 92.5 h |
-| chrome_seq_9810 | 238 MB | 356.2 h |
-| chrome_gfz_r0_9626 | 214 MB | 92.7 h |
-| chrome_gfz_r0_9627 | 199 MB | 92.7 h |
-| chrome_diffmanual_9721 | 173 MB | 73.1 h |
-| 其余 7 个 | 合计 578 MB | 86.5~356.3 h |
-
-**删除前核查**：先过滤非缓存类文件（排除 `Cache/Code Cache/IndexedDB/Extension/GPUCache/…`），
-命中的 20 个全是 Edge 内置组件数据（`Autofill/v1FieldTypes.json`、`EntityExtraction/domains_config.json`、
-`CertificateRevocation/manifest.json` 等），**无一为项目产物**。
-
-⚠️ **未删 `edge_cdp`**：它仍被 12 个孤儿进程占用（父进程 8356 已死、PID 26316 存活、9222 端口有 5 个页面）。
-孤儿但仍在服务，不属于可清理的「死 profile」。
-
-### 2. `Output/gv_HEAD` + `gv_c47cf59`（269 MB）
-
-**这是本轮最需要留档的一次判断**。表面看是「24/25 逐字节相同的历史快照」，实际发现：
-
-- `ship_l2d_tips.json`（239 KB，62 模型 / 2148 drawable）**只存在于这两个快照里**，
-  `Output/gallery_v2/` 中没有，且全库搜不到生成脚本
-- 追查发现 `scripts/build_ship_l2d_tips.py` 已在 **`8099ea8`（11:55 并行会话"移除提示光球"）**中被删除
-- 该脚本从 `f6a604c` 取出后**实跑重建**：
-
-```
-py -3 .diag/rebuild_test/build_ship_l2d_tips.py
-  -> 落盘 ship_l2d_tips.json (239.0 KB, 62 个模型)
-  -> 与快照 MD5 逐字节相同 = True
-```
-
-**处置**：① 重建脚本恢复到 `scripts/build_ship_l2d_tips.py`，并把写死的两条绝对路径
-（`LUA`/`ROOT`）改接 `scripts.paths`——为此在 `paths.py` 新增 `LUA` 入口
-（`AL_LUA_ROOT` 可覆盖，默认 `D:\AzurLaneLuaScripts\CN`）；
-② 重建产物写回 `Output/gallery_v2/ship_l2d_tips.json`；③ 两个快照删除。
-
-**改造后实跑复验（必须做，不能只看改得漂亮）**：
-
-```
-py -3 scripts/build_ship_l2d_tips.py
-  -> 落盘 Output/gallery_v2/ship_l2d_tips.json (239.0 KB, 62 个模型), exit=0
-  -> 改造前后产物 MD5 相同 = True
-```
-
-配合闸门判据：`check_paths` 违规数 418 → 419（改造前，新脚本带写死路径）→ **恢复 418**（接 paths 后）。
-⇒ 说明 `paths.py` 接线生效，且脚本行为未变。
-
-⇒ **判据教训**：「快照里有、正式目录没有」不等于快照不可删，必须验证**生成链路是否完整可跑**。
-只看「文件唯一」会误判，只看「脚本存在」也不够（脚本已随并行会话被删）——**必须真跑一次比对 MD5**。
-
-### 3. `docs/` 15 篇取证文档外迁归档（~110 KB）
-
-9 篇 `DIAG_ougen8_*` + 6 篇 `DIAG_split_*`，全部 0 引用。**但它们不是冗余**：
-
-- 是同一条调查线的**迭代记录**，结论逐次推翻（`Param373` 正确 → 尝试 MoveCamera → 回退 → 再确认）
-- 每篇末尾都挂着「本轮用了哪些探针脚本」，是取证链的一部分
-- 无法确定性重建（依赖当时的截图与运行时观测）
-
-⇒ 按 AGENTS.md「归档 = 逐字外迁，不是删除」：`git mv` 到 `docs/archive/`，
-**逐份 MD5 前后比对，15/15 一致，不一致 0**。
-
-### 4. 明确不删的两项
-
-| 项 | 判断 |
-|---|---|
-| `story_review.md`（800 行 / 158 条） | **活跃人工复核清单**：已勾选 31 条、未勾选 127 条。状态本身不可重建 ⇒ 保留原位 |
-| `gallery_src/__pycache__/` | 已被 `.gitignore:65` 忽略、git 跟踪 0 条 ⇒ 无需处理（上一版报道有误） |
-
-### 已排除的假设
-
-- 「`ship_l2d_tips.json` 只在快照里 ⇒ 不可删」→ **否**。重建脚本从 `f6a604c` 恢复后实跑，
-  产物与快照 MD5 相同 ⇒ 确定性可重建。
-- 「`build_ship_l2d_tips.py` 是本次清理删掉的」→ **否**。它在 zip 归档名单内 0 命中，
-  删除提交是 `8099ea8`（并行会话），与本轮 622 个无关。
-- 「15 篇 DIAG 文档同题 ⇒ 可合并或删除」→ **否**。结论有实质迭代，属取证链，只能归档。
-
-### 5. ⚠️ 附带发现：`check_lint_baseline` 长期是**假绿**（已修）
-
-清理过程中该闸门突然从 `[PASS]` 变成 `[SKIP] 起不来 pyflakes：[WinError 206] 文件名或扩展名太长`。
-追根因：
-
-```
-run_pyflakes() 把全库 1420 个 .py 的绝对路径一次性塞进 subprocess 命令行
-  -> 命令行 ≈ 101,141 字符，Windows 上限 32767
-  -> OSError(WinError 206) -> except OSError 走 [SKIP] 分支 -> return None
-  -> main() 里 None 不判红 -> **退出码 0**
-```
-
-⇒ **这个闸门在过去一段时间里根本没在检查**（SKIP 被当成 PASS）。
-WF-61 / §179 记的「160 条存量已冻结、真缺陷 0」是**假绿下的结论**。
-
-**修法**：按 24000 字符预算分批调用 pyflakes，任一批失败即整体判红，
-不再把环境错误当成"跳过"。修好后**立刻暴露 7 条真缺陷**：
-
-| 文件 | 缺陷 | 性质 |
-|---|---|---|
-| `diag/diag_append_s131_as_205.py` | `sys` 在 `import sys` 之前使用（L13） | **真实运行时崩溃** |
-| `diag/diag_migrate_missing_commits.py` | 同上（L23） | **真实运行时崩溃** |
-| `diag/diag_verify_migration.py` | 同上（L16） | **真实运行时崩溃** |
-| `diag/audit_l1_formula.py` | `json` 未 import，靠 `__import__("json")` 掩盖 | 半真（能跑但写法掩盖问题） |
-| `diag/judge_l2d_mechanisms.py` | `CreateL2dDragBound` 字典键重复 2 次 | 数据缺陷（后值覆盖前值） |
-| `build_motion_chain_map.py` | `_SKIN2MODEL_CACHE` 未定义（`globals()` 懒写） | 误报，但写法该改 |
-
-**全部已修**：前 3 个把 `import sys` 提到 `sys.path.insert` 之前；`audit_l1_formula` 删掉
-`if False else` 的掩盖写法；`judge_l2d_mechanisms` 删掉重复键；`build_motion_chain_map`
-改用 `_UNSET = object()` 哨兵（顺带修掉「已缓存空 dict 被当成未缓存」的隐患）。
-
-**基线刷新**：真缺陷清零后执行 `--update`，把真实存量 **563 条**冻进 `lint_baseline.json`
-（旧基线 160 条已过期）。563 条分类全为无害风格项：f-string 无占位符 230 / import 未使用 124 /
-变量未使用 102 / **真缺陷类 0**。
-
-复验：`[PASS] 真缺陷 0 条；pyflakes 存量 563 条（基线 563 条），基线之外新增 0 条`。
-
-### 6. 附带恢复：`scripts/build_ship_l2d_tips.py`
-
-见上 §2（`gv_*` 处置）。同时把它写死的 `LUA`/`ROOT` 改接 `scripts.paths`，
-为此在 `paths.py` 新增 `LUA` 入口（`AL_LUA_ROOT` 可覆盖）。
-`check_paths` 违规数 418 → 419（新脚本带写死路径）→ **恢复 418**（接 paths 后），
-两个方向都测过，证明接线生效且行为未变。
-
----
+> 完整记录（含逐项判据与流水）已外迁：[PROJECT_STATUS_2026-12_清理与Live2D修复_20261205.md](docs/archive/PROJECT_STATUS_2026-12_清理与Live2D修复_20261205.md)
 
 ## 3. 已加工资产清单
 
@@ -766,12 +410,56 @@ WF-61 / §179 记的「160 条存量已冻结、真缺陷 0」是**假绿下的�
 
 ## 6.5 换工作目录 / 换机器 → **先读 [docs/HANDOVER_换目录交接_20261113.md](docs/HANDOVER_换目录交接_20261113.md)**
 
-> 2026-11-13 新增。要点：
-> · **36 GB 的 `files/` + `Output/` 不在 git**（gitignore，`files/` 28.13 GB + `Output/` 7.80 GB，2026-12-01 实测），换目录要么整盘拷、要么按管线重建
-> · 唯一「丢了不可复原」的是 **`inputs/azdata/*.json`**（台账 `MANIFEST.json`，游戏版本 9.7.429）⇒ 先单独备份
-> · 换目录后必跑四件：`check_env.py` / `deploy_gallery.py --check`（跨盘拷贝**必然断硬链**）/ `install_git_hooks.py --check` / 设 `AL_*` 环境变量
-> · ⚠️ `check_paths.py` 报 **720 个文件写死绝对路径**（含本轮新增 5 个）⇒ 换目录后这些脚本会因路径不存在报错，
->   需专门排一轮改用 `scripts.paths`（批量改造，不宜在换目录当口做）
+> 换目录/换机器要做的四件事、以及 `check_paths.py` 报 720 个写死绝对路径的处置，
+> 详见 [docs/HANDOVER_换目录交接_20261113.md](docs/HANDOVER_换目录交接_20261113.md)。
+
+36. ✅ **Live2D「花瓣不下落 / 动作后半段冻住」第六~九轮已闭环（2026-10-08→10-09，§123 追加-I…XIII / WF-36）**：
+     花瓣＝相位参数越界只硬钳不回绕（运行时补丁 ⑤ 按 ModF 取模，gezi_2 白名单 22 个）；「切动作瞬间部件闪一下」根因＝`Param25` 是两套互斥手部美术的开关，游戏用 `Animator.Play()` 瞬时切换（源包 layer0 462 状态、出边过渡 0 条）从不落在中间，而我们走 2s 淡化必穿过中间那段 ⇒ 修法 (b) 已落：只对互斥美术开关类在切换时钉住进来 clip 的边界值（表 `Output/Live2D/<model>/<model>.snapswitch.json`，判据脚本 `scripts/diag/l2d_snap_criterion_scan.py --emit`，gezi_2 进表 33 参数、相位/口型类零误伤）。
+     ↳ **主症状「手一闪一闪」未解决 → 交接见下一条 §6.37**；本条逐字流水（含 追加-III/VI/VII/VIII/IX/X/XI/XII/XIII 的原文与撤回的假设）见 `docs/archive/PROJECT_STATUS_S6重条目瘦身_逐字外迁_2026-10-10.md`（A28 段，原第 286-364 行）。
+     ⚠️ 两条本修法**没有回答**的遗留：(1) `ArtMesh325-330`（台账说 `Param25≥0.2` 该亮）在 `home` 实态仍全暗＝B 组还被另一道门关着（画面实测手在，`.diag/zoom_f055.png`）；(2) `ParamJTEyeOpen` 进了表但无效——眨眼层在 `afterMotionUpdate` 之后才写它，钉值被盖掉。
+     ⚠️ **待拍板**：snapswitch 表目前只有 gezi_2 一份，且在 gitignore 的 `Output/` 里；臂 ⑤+⑨ 每模型都要跑一次无头 ⇒ 全库 260 皮肤批量 ≈ 9~17 小时。并进资产更新台，还是按需单模型生成？清过 `Output/` 不重生成＝静默退回旧行为。
+     ⚠️ 已作废别重走：环境层这条线已被 **§117 第四轮整体撤销**（见 §6.35）；「家族级整族全灭就退上一好值」第二层实测撤销；真台账规模是「管显隐的参数 99/532、真绑定 1,061 对」（原先 504 / 22,028 灌了 95% 的水）。
+
+37. ⚠️ **手部虚影：v2 定点修复 + A/B 已过（2026-10-14）**；以下保留取证边界与独立待办。交接过程见 §123 追加-XXV~XXXII。
+    - ⛔ **判死前提「那 34 片＝手」（本轮，新臂 ㉒ `--handdark`）**：两条独立阳性对照——① 只留这 34 片渲染，`home` 第 4 秒画布**零不透明像素**（压根不在取景里），第 7 秒也只占屏 0.6%；② 逐组 hide（A 与 g01…g06 各一张）画面上举着的手**一次都没变**。⇒ 臂 ⑤ 台账与 ⑲「锁存律」分出的家族名单**从未被验过对应哪块美术**，建在其上的判据（含补丁 ⑦ 的「互斥手部美术开关」前提）一律降级为未证。
+      ⚠️ 留痕（本节前几版的原句，别照它修）：「**该画手的那组美术（`ArtMesh325-335 / 355-360`）在 `home` 实态里整段是灭的**」——已被上面 ① 推翻：那批片压根不在取景里，画面上举着的手另有其片；「预路过能把锁存的美术带亮」同批作废。
+    - ✅ **游戏录屏钉死一条「别修」**：home 第 1~3 秒贴脸特写并甩出画面、15~16 秒人整个不在画面 ⇒ 源动作本来的镜头，不是我方取景 bug（对照图见追加-XX）。
+    - ⚠️ **十几轮探针的结构性盲区（本轮发现）**：探针一律直接调 `motionManager.startMotion` ⇒ 绕过页面 `play()`；而 `play()` 里 `played.add(g)` 是「残留复位层 restTick」唯一的装填条件，UI 路径下 home 播满 18.25s 会**回落 idle**（直接调则永远停在 home）⇒ 旧「关/开复位层」A/B 等于两台都关着做，回落那 700ms 参数渐变从未被量到。
+    - ✅ **复现样本已到手（第二十一~二十二轮）**：用户指认第 4/7 秒两手没、9/11 各少一只、13 秒两手没；我方走 UI 入口在第 11.03 秒独立拍到「举臂无手」（逐字过程与两次假阳性见 §123 追加-XXI/XXII）。
+    - 别再重跑：~~按 ⑯ 重生成台账~~（不存在可复现的函数表）、~~「阶梯键被导出成插值」~~（四条阴性对照判死）、~~环境层盖 pose~~（§117 撤销）、~~「我们只有 1.5 秒站立」~~（抓帧时钟假象）、~~补丁 ⑧「预路过」~~（实测无效、从未入库，追加-XX）、~~手的形变参数导出丢了~~（逐键 0 偏差、moc3 里没有手指参数，`l2d_hand_param_diff.py`）、~~㉙ 面积猎帧抓到的骤降~~（两个事件回帧手都在，追加-XXIV）、**新增：任何只读 `drawables.opacities` 的「手在不在」判据**（对顶点坍缩与画外取景全盲）。
+    - **待拍板**（未变，原文见本节上方 §6.36 那条）：snapswitch 表只有 gezi_2 一份、且在 gitignore 的 `Output/` 里。
+    - ✅ **交接通道补成"图 + 数"两样（第二十六~二十七夕）**：「暂停」（空格同效）冻帧后同时交参数向量、各片包围盒**和画布 PNG**（服务端把图剥出来另存同名 `.png`；判据 ⑫ 已进 `l2d_pause_e2e.py`，12/12 过）。回放器加 `--gateab`（同一帧四种摆法）与 `--buftrace`（走产品自己的 `#l2Motion`+`#l2Replay` 做直播扫描）。
+    - ⚠️ **旧冻帧回放结论仍只作仪器史**：冷启动回放不能揭示不可见片；这一盲点后由直播细扫与 v2 A/B 接替，判据见 §123 追加-XXVII 与 §141 追加。
+    - ✅ 导出侧本轮独立判死：源 clip 逐键对账三道断言（名字↔moc3 索引 / 绑定数求和 203+0+300=503 / 逐键取值）全过，`home` 502 条曲线 **0 条异常**。
+    - ✅ **v2 已落地并收窄（两轮）**：页面按当前 clip 的 `File` fetch motion3（502 曲线 / 33 开关 / 58 键）。**收窄**：clip 内只钉 `snapMidGate=['Param27']`（虚影唯一的门），其余 18 个开关参数恢复平滑插值——GL 系是 0→18.25s 单段长坡，最近键法会在 ~9.1s 整体翻转，＝用户报的手势/高光切换不对。370 样本：修复态影带 0/370、`--snap-off` 反向 140/370、无逃逸；暂停回归 12 PASS+1 SKIP。判据 §141；交接 `docs/HANDOFF_6.37_手不见了_2026-10-12.md`。
+    - ⚠️ 本轮离线新事实（假设，未验）：`home`/`touch_head` 的曲线**全是 `Target=Parameter`，一条 `ModelOpacity`/`PartOpacity` 都没有**；而 `idle` 150 条 / `effect` 51 条 `PartOpacity`。环境层只搬 Parameter（`if(c.Target!=='Parameter') continue`）⇒ **部件级显隐在网页侧整层缺失**（这条独立缺口由此接上），若手的显隐走部件级通道，home 期间没人写它。
+- ⚠️ **第十二轮（2026-10-11，§123 追加-XVI…XIX）更正 + 判据 A 定案**：录屏就是 `home`（起点约在 clip 3.3s 处）。
+       游戏"站立举手"≈10.5s 与数据里 `ParamHandLChange`/`ParamForearmLChange2` 等 **6.33~16.83s 恒定 10.5s** 对上
+       ⇒ **导出没问题**；我先前说的"我们只有 1.5s"是 `l2d_gallery_capture.py` 的**时钟 bug**（拿 `performance.now()`
+       当 dt，每帧截图耗 0.7~1.2s ⇒ 帧号与模型时间脱钩 7~34×）。工具已加逐帧墙钟 `timeline.json` + 时间轴自证，
+       但**自证仍 FAIL**（期望 5.83s vs 真实轴 9.31s；合成 `__tnow` 那条路已证不管用）⇒ **修到 PASS 前无头抓帧
+       不许用于时序判据**；像素 time-warp 亦自判死（正放代价 ≈ 倒放）。⚠️ §6.35 那组"125.8‰ vs 45.5‰"能量对照
+       出自同一把尺子，**重测前不许再当结论引用**。主问题剩下的分支不变：显隐锁存（追加-XV）+ `effect` 层 51 条
+       PartOpacity 未搬；修法候选 (a) 预路过补齐键 (b) 每帧显式写不透明度。
+     - **别再重跑的四条**（`§123 追加-XII` 全是否证）：部件(Part)门关着 / 导出丢了曲线 /
+       「`home` 不驱动的那 30 个参数」/ 两套 drawable 名字数组错位。
+       ⚠️ 其中"部件门关着"这条**当时的仪器是坏的**（读的是不存在的键 `D.partMatch`/`parts.defaultValues`），
+       第十轮用正确读法重测后**结论不变**（部件 195 片全程为 1），但依据已换——别再引用旧那条取证过程。
+       **别再投的方向**（`追加-XIII`）：家族级「整族全灭就退回上一好值」——33 个家族常态就有 18 个全灭，
+       该信号不区分"该灭"与"闪灭"，兜住一帧没救回来、反而多钉 0.4 秒，已撤销。
+     - **两条独立小缺口**（与主问题无关，随时可做）：表漏 5 条 clip（`touch_body`/`touch_idle1`/
+       `touch_idle2`/`touch_idle15`/`touch_drag1`，开头 0.6s 内 `Param25` 非常量 ⇒ 放宽恒定窗口即可）；
+       全库 260 皮肤都没有表（每模型要跑臂 ⑤+⑨ 各一次无头，约 2~4 分钟，批量 9~17 小时，需拍板）。
+     - **账目与坑**：① ~~`PROJECT_STATUS.md` 已 540+ 行超红线，§6.36 里那些 ✅ 过程段该整段逐字归档~~
+       （**已于 2026-10-10 第十九轮做完**：535→450 行，§6.36/37 与待办 5/8 的过程段逐字外迁 **A28 段**，
+       四条核对全过；段号→文件的查找表新建在 `docs/archive/README.md`）；② `gallery_src/index.html` 曾有未提交的「3D 宿舍」入口导致硬链 7/8，
+       **2026-10-14 收尾复查已是 10/10 同 inode、漂移 0**；③ 无头探针已加 cache-buster（固定 user-data-dir 会端出缓存里的旧 `index.html`，
+       症状是"补丁改了但行为逐帧相同"）；④ 「暂停」按钮已做完（2026-10-11，§6.37 末段）。
+     - **取证与工具**：判据脚本 `scripts/diag/l2d_snap_criterion_scan.py`（`--emit` 落表）；
+       探针 `scripts/diag/l2d_part_flicker_probe.py` 臂 ⑤ `--mapall` / ⑨ `--deform` / ⑩ `--snapab` /
+       ⑪ `--partcheck` / ⑫ `--gatefind`；台账 `.diag/l2d_opacity_map_gezi_2.json`；
+       时间轴 `.diag/l2d_snapab_gezi_2_{off,on}.txt`。
+38. ⏳ **gezi touch_idle 抽搐/做不完**：`5e9e859` 修常量回绕仍复现；数据/叠加层已排除，留待后续，见 §199。
 
 ---
 
@@ -785,7 +473,24 @@ WF-61 / §179 记的「160 条存量已冻结、真缺陷 0」是**假绿下的�
 当前主线: v2 数据驱动管线（§9）+ gallery_v2（§10）
 下一步: [具体任务]
 ```
-要点：**画廊视觉（Q 轮）的待用户拍板项与待办在 §6 顶部 ★ 块，接手先读它**。静态立绘 / Spine 已由 v2 全量收官，Live2D 动作层已于 2026-09-21 按权威映射重建完毕，**2026-09-23 网页交互层三个根因（命中包含判定 / idle 循环 / V-P 坐标系）已修并回归**。接手前先读 §9 理解「游戏数据自洽、不要猜坐标/不要按位置猜参数名」这一核心结论。**验动效一律看内容**（曲线条数、Id 是否命中参数表、值是否随时间变化），不要只看 `currentGroup`/组名标签——空壳也能"启动"，这个坑已踩过一次（`docs/TROUBLESHOOTING.md` §17、`docs/WORKFLOWS.md` WF-7）。**验交互一律用独立锚点**——合成点击若与被测映射同源会自洽闭环、全绿也说明不了对齐（§20、WF-16）。历史 v1 调试见 `docs/archive/`，一般无需再读。
+要点：**画廊视觉（Q 轮）的待用户拍板项与待办在 §6 顶部 ★ 块，接手先读它**。静态立绘 / Spine 已由 v2 全量收官，Live2D 动作层已于 2026-09-21 按权威映射重建完毕，**2026-09-23 网页交互层三个根因（命中包含判定 / idle 循环 / V-P 坐标系）已修并回归**。接手前先读 §9 理解「游戏数据自洽、不要猜坐标/不要按位置猜参数名」这一核心结论。**验动效一律看内容**（曲线条数、Id 是否命中参数表、值是否随时间变化），不要只看 `currentGroup`/组名标签——空壳也能"启动"，这个坑已踩过一次（`docs/TROUBLESHOOTING.md` §17、`docs/WORKFLOWS.md` WF-7）。**验交互一律用独立锚点**——合成点击若与被测映射同源会自洽闭环、全绿也说明不了对齐（§20、WF-16）。历史 v1 调试见 `docs/archive/`，一般无需再读。**背景库那条线（2026-10-07 交接，全文在 §115/§116 + WF-30）**：① **未决两件**——`*_tip` 同批 OCR 读到的奖励舰名 6 条里 3 条在 `ship_meta.json` 的 `cn` 查不到（读错 vs 译名口径不明 ⇒ 该字段故意不发布），以及 `exact > baked` 优先级**当前是空规则**（没有一张图同时有两种源，所以只打印不报绿，真出现冲突样本再升级为闸门）；② **别再走的路**——"把 OCR 铺到其余 1,190 张无名图"已抽样否证（48 张可用收益 **0/48**，那 4 条"像标题"全是奖励句子与机型名牌；工具 `scripts/diag/bg_ocr_yield_sample.py`），`helpbg` 那 364 张在 773 张表里**零引用**、连表 join 也没有；**词根中文名的两条自动路本轮都跑到天花板**——
+      拼音整值（`lazy_pinyin` 比 773 张表的中文短名）✅ 已发布 `inputs/gamecfg/bg_root_labels.json`：
+      213 根里唯一命中 **18 组 / 150 张**，多义（`yujin` = 余烬/浴巾）一律不发；
+      把词根当字段整值反查同行中文名 ❌ 已否证（命中 12 组多为错配：`night`→「休息或其它」、`commander`→「装扮」），别再跑；
+      ⇒ 2026-10-19 补了**两条拼音桥**（`activity_sp_story.story` → `memory_group.title`；`child2_ending.performance` → 养成计划名）+ `category` 类目档：英文根 **70→9 个**（`bsmre`/`fujinwan`/`storymap_*` 等零引用根保留英文）；③ **换机器/清过盘之后要按序重跑**：`tools/sharecfg_re/41_export_lua_tables.py`（产 `.diag/sharecfg_re/lua_json/`）→ `49_publish_bg_scene.py` → `50_publish_bg_roots.py`（词根中文词典）→ `scripts/ocr_bg_tip_titles.py`（需 `rapidocr_onnxruntime`）→ `scripts/build_bg_meta.py` → `scripts/make_bg_thumbs.py`，然后 `deploy_gallery.py`；两份 `inputs/gamecfg/bg_*.json` 是 gitignore 的产物、**台账在 `MANIFEST.json`**，跑前先 `scripts/diag/check_inputs.py`；④ 页面依赖 `Output/Raw/`（已进 WF-15 承重白名单），个别包补导用 `export_assets.py --target <类目> --only <包名>`，别整类目重导覆写已验证产物；⑤ **探针瞬时红要重跑再判**：本机同时压着多个后台标注代理、或别的会话正在写 `gallery_src/index.html` 时，
+     `原图真的解出像素`（等 2.5s 解码）与 `index.html 入口按钮` 会各红一次——实测三连跑 红/红/绿，
+     **别把瞬时红当回归**，更不要在它红着的时候去改判据。
+⑥ **背景库改造 P0~P4 全部收官（P2 于 2026-10-07 落地）**：四期现状见 **§2.3**；导出层取证 **§118** /
+     流程 **WF-33**；P2 的口径与实现流水（1,305 格标注、17 格裁定、发布件、标注正本入库、schema 3、探针三组判据、两条别再走的路）**已逐字外迁 A26 段**。结论一句话：有角色 535 / 无角色 770，从没标注过的 604 张用「缺字段」表达（绝不补 0）。
+⑦ **背景库 P5「AI 超分」：做完 263 张后被用户整体否决 ⇒ 已彻底撤销，不留半成品（2026-10-08）**。
+     取证先立住「糊在包里不在管线上」（抽样 130/130「导出即包内最大纹理」、源纹理 ASTC ≈3.5bpp、
+     详情与全屏本就走原生 PNG），产物四条复核也全绿过；但用户看过成图裁定「细节被超分得不像样，
+     不要超分了」⇒ **清理到只剩记录**：`Output/Raw_hd/`(2.1 GB)、`.diag/hd_test/`(18 MB)、
+     `tools/upscale/`(310 MB venv+权重)、三个脚本（批处理 / 复核器 / 选型对比条）、
+     以及 `build_bg_meta.py` 里整套 HD 逻辑（`--with-hd`、`img_hd`、两条闸门、`hd` 顶层键）
+     **全部删除**，索引顶层键已回到 P2 时期的 12 键形状；要复原得从 `git show b86825b:scripts/...` 取。
+     「原资产到底还能不能更清晰」的三条回答与**孪生扫描自我推翻**（数值全过的 6 对目视后 0 对可用）见 **§121**；
+     本轮最大失误记在 **WF-35** 第 9 条：**样张给成了看不见缺陷的尺度**，等于把裁定放在没法裁的样本上。
 
 **远端拓扑（2026-11-01 起）**：`origin` = `MrKLLM/azurlane-assetbundle-toolkit`（本地领先 100 个提交，**未推送**）；`fork` = `fuzhe01/azurlane-assetbundle-toolkit`（**已对齐**，`rev-list --left-right --count fork/master...HEAD` = `0 0`）。`fork` 侧曾有 97 个独立提交（分叉点 `149053b`），已全部并入且**从未 force push**；备份 ref `backup/local-master-before-fork-merge` / `backup/fork-master-1c16cea` 保留可回滚。⚠️ 以后同步 fork 只能合并、不能强推 —— 那份 97 提交是真实工作量。
 

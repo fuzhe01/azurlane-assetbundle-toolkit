@@ -1,7 +1,7 @@
 ---
 name: live2d-web-runtime-integration
 description: 在网页里集成 Live2D Cubism Web 运行时做模型渲染与动作播放（pixi 6.5.2 + live2dcubismcore 5.1.0 + pixi-live2d-display 0.4.0 组合），覆盖 model3.json 加载、动作触发（startMotion 传参陷阱）、按部位点击触发（HitAreas 命中判定）、模型尺寸与 fit 基准、交互层反模式、内存销毁与无头 CDP 验证判据，**以及"点模型说话 + 台词字幕"层（§9：语音被下一条动作 dispose、首播竞态、按皮肤序号取词、正文与音频同源、字幕要在全屏目标内、开关验收要反向证据、"这一格没声"要先分清是没接上还是上游没下发）**，**以及逐帧探针的仪器体检前置（§25：十三条仪器 bug，含「手动 `im.update` 步进不能代替自然播放」与「冻结后首帧 extract 仍会推进一次，必须先丢弃一帧」、出帧源解耦、采样点挂 `coreModel.update` 入口、保活必须周期重发、坐标只许用页面出口、`stringify` 丢 undefined 键、pins 对比须先让渡）**，**以及「模型少了一个部件」的定性流程（§27：不透明度绑定反查必须带阳性对照、几何镜像配对区分「有件但关着」与「真的缺件」、真实播放态不冻结审计回答观感、像素差分不能当缺件证据、canvas rect 只许问页面、`getParameterId` 不存在、`getParameterIndex` 越界返回 count）**。当需要让 .moc3/.model3 模型在浏览器里"真的动起来"、或反馈"模型不动/乱抖/点不出动作/显示不全/少一只鞋少一条腿/某个部位消失"、或要在国内网络下载 Live2D 运行时库时使用。触发词：Live2D 网页播放、Cubism 运行时、pixi-live2d-display、Live2DModel 动作、模型点不动、idle 不播、HitAreas 点击、播完动作就卡死、判定区全丢、参数残留复位、模型画面是碎片堆、部件乱叠在一起、贴图错绑、Textures 顺序、加载成功但画面错乱、话没说完就被掐、一点声音都没有、台词字幕、点立绘出声、全屏没字幕、有声没字幕、audio 播放器看不见、逐帧探针、出帧源、1Hz 节流、fps 假绿、探针仪器坏了、部位消失、少一只鞋、少一条腿、部件是不是丢了、参数反查、不透明度绑定、镜像配对、参数效果测量、冻眨眼、相对阈值、整模重建。不适用于 Live2D 模型文件的 AssetBundle 逆向还原（那是 unity-assetbundle-painting-restore）与纯截图导出（headless-chrome-cdp-batch-export）。
-version: 1.10.116
+version: 1.10.117
 ---
 
 # Live2D 网页运行时集成
@@ -122,6 +122,14 @@ model3.json 里三处最容易自以为是：
   `TouchDrag1-24`、`TouchIdle1-47`）。只登记三个 → 点其它区域毫无反应。
   补登时务必实测**新框与核心框是否重叠**（安土实测零重叠才敢上）。
 
+### 3.6b 姿态异常不是动作文件时，别把“关物理”当修复
+
+源包 `CubismPhysicsController.m_Enabled=1` 且 GameObject 激活时，网页必须启用 physics3；关闭物理
+虽然会改变姿态，但那是偏离游戏而不是还原。正确次序是先证 motion3 与源绑定/全部关键帧一致
+（含 Stepped 端点要用 `t < t1` 语义，否则会把正确数据误报成差异），再排除环境层、snap 钉值、
+硬切和可推状态链。若这些都不改变异常，才考虑 physics/draw 的运行时求值差异；任何物理改动都要
+有游戏同帧基准或源组件状态作依据，不能只凭“关了以后顺眼”。
+
 ### 3.7 销毁与泄漏
 
 `app.destroy(true,{children:true,baseTexture:true,texture:true})` 不会移除 `window` 级监听。把所有监听存进状态对象并提供 `off()`，切换标签/关闭弹窗时统一调用：
@@ -180,6 +188,36 @@ app.ticker.add(restTick);   // REST_DELAY=400, REST_MS=700
 或组名恰为库默认的 `Idle` 时必踩。本项目组名是小写 `idle` 而 `mm.groups.idle` 要到 §3.3 的补丁里才被改成小写，
 默认路径不预加载、侥幸躲过——但**判据必须显式断言 `paramSets[idleGroup]?.size > 0`**。
 兜底做法：另 fetch 一次 idle 各条 json 登记参数集，顺带补 `Meta.Loop`（同一份 json，别开第二条管线）。
+
+### 3.9 多阶段互动不能只靠“播完回 idle”：进入动作与停留循环要显式接续
+
+游戏常见的互动结构是 `touch_idle*`（不循环的进入动作）→ `idle*`（循环停留并开放下一批 HitAreas），
+但 **目标编号不一定相同**，Animator 也可能完全没有出边过渡，调度在游戏代码里。只能登记有证据的链：
+优先取游戏配置/实录；次级证据是逐曲线比较进入动作末帧与停留动作首帧（只看停留循环中真正运动的曲线）。
+不能把相同编号或名称相似直接当成调度表。
+
+pixi-live2d-display 的 `motionFinish` 在 `state.complete()` 和自动 idle 请求**之前**发出，此时仍能读到
+刚完成的 `currentGroup`。接续要在这段窗口内完成，并用 pending 压住这一次基础 idle 请求；
+目标起播 Promise 完成后放行，用户主动选动作则清 pending。目标停留组也要走 §3.3 的
+`setIsLoop(true)+setIsLoopFadeIn(false)`，否则它播完仍会掉回基础 idle。
+
+```js
+const shouldRequestIdle = mm.state.shouldRequestIdleMotion.bind(mm.state);
+mm.state.shouldRequestIdleMotion = () => !chainPending && shouldRequestIdle();
+mm.on('motionFinish', () => {
+  const next = verifiedChains[mm.state.currentGroup];
+  if (!next || chainPending) return;
+  chainPending = next;
+  mm.startMotion(next, 0, MP.FORCE)
+    .then(() => { if (chainPending === next) chainPending = null; });
+});
+```
+
+验收必须包含完整状态链，而非只看 `currentGroup` 出现过：① 进入动作完成后**没有经过基础 idle**；
+② 目标 `_isLoop=true`，并越过一次完整 `Duration` 仍保持；③ 在停留态真实点击当前可用 HitArea 能起下一动作；
+④ 主动选基础 idle 能退出；⑤ 无规则模型仍回原 idle。三个探针假判据要防：停留态核心三框可能不可点，
+应找当前真正可用的框；点击结果要排除当前停留组；等待“回 idle”前必须先确认进入动作已起播，
+否则初始 idle 会造成恒绿灯。本项目工具：`scripts/diag/l2d_stay_chain_probe.py --full-loop`。
 
 ## 4. 按部位点击触发（HitAreas）
 
@@ -311,6 +349,10 @@ moc3 文件里**不含任何贴图名**（碧蓝 269 个 moc3 全量搜不到 `t
   看图工具要现成（否则它自然被代理指标顶替），且**判据要写明"和什么比"**：
   本技能实测把一张"人躺在地上、腿朝镜头"的正常前缩透视误判过一次"姿势反常"，
   拿同皮肤的静态立绘一比即证伪。可比对象优先级：同皮肤静态立绘 > 同批未改动对照组 > 权威外部实现。
+- **局部色差先还原到具体 drawable 与 UV 原图**：依次排除 PartOpacity、部件颜色覆盖、材质颜色和环境层，
+  再逐点命中、逐片隐藏，并裁出该 mesh 的官方贴图区域。原图本身的颜色不是网页调色 bug；
+  只有游戏同帧证明透明度或混合时序不同，才允许改运行时。无头慢帧的模型 `elapsedTime` 可被 capped delta
+  拖慢，不能拿墙钟超过 `Duration` 断言动作被截断。
 
 ## 7. 无头验证判据（配合 CDP）
 
@@ -436,9 +478,8 @@ while (document.readyState !== 'complete') sleep();   // ✗ 第一次判就放�
 - [ ] **逐张看图**（走页面真实入口、按 canvas 裁剪只截模型区）：新 bundle 换入后必做，且指明"和什么比"；代理指标全绿不构成完成证据
 - [ ] 接了语音/台词层 → 过 §9 的九条（自持 Audio、等表再开播、按皮肤序号直取、正文与音频同源、字幕在全屏目标内、audio 可见高度、CDP 反向证据 + 阴性对照、"有正文无音频"独立一档不造假控件、"没声"先分清是没接上还是上游没下发）
 
-## 9. 动作语音与台词层（2026-09-27 补；此前这条只写在决议里，技能一直停在 §8）
 
-模型动起来之后下一层是"点它会说话、说的有字幕"。八条，每条都对应一次真实返工：
+## 深入参考（按需加载，不要一次全读）
 
 1. **不要用运行时库的 Sound 通道**（`definitions[g][0].Sound`）。那条由 SoundManager 托管，**下一条动作一 `startMotion` 就把上一条 dispose 掉**；而 idle 播完会自动回落 idle ⇒ 凡是"动作时长 < 语音时长"的组都会话说一半被掐（实测 `touch_head` 动作 5.17s、语音 9.24s，在 `currentTime=4.48s` 处被 `pause`）。改成**页面自持一个 Audio 元素**：只有用户再次触发、切标签、换皮肤才打断，运行时回落 idle 不打断。⚠️ 动作时长本身是忠实的（`Meta.Duration` == 曲线末帧 == 源 clip），别去数据层找原因。
 2. **首播竞态**：语音表是异步 `fetch` 的，模型就绪那一瞬播的动作拿不到 Sound ⇒ 表现成"第一个动作没声音，之后才有"。开播前 `await` 表到位。**加了台词层之后要把正文表一起等**，否则同样的位置换成"有声没字幕"。

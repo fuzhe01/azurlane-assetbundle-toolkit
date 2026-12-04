@@ -16,11 +16,17 @@ extract_motions.py - 从 Unity AnimationClip 提取真实动作数据到 motion3
        旧产物另有一版按「curve idx == moc3 参数序号（从 0 连续）」取名，实测 0/8154 clip 满足
        dense 前提 → 3117 个“非空壳”文件的曲线名**全部错位**（眼睛数据写进眉毛参数等）。
 
+**生产配方（2026-10-17 固化）**: 默认即 `L2D_MOTION_LINEAR=1` + `L2D_MOTION_EMIT_CONST=1`。
+    这不是可选项：盘上 269 个模型的 motion 全部按这套配方生成（`L2D_MOTION_LINEAR` 写入
+    Stepped/线性段，`EMIT_CONST` 补 `m_ConstantClip` 定值曲线，例如 `heitaizi_2/home`
+    204 条里 43 条 PartOpacity 就来自它）。旧版本默认关闭 ⇒ 直接重跑会得到 118 条曲线的
+    “看似成功、实际不是产物”的结果。要退回实验配方才显式设 `=0`。
+
 用法:
     py -3 scripts/extract_motions.py --test lingbo          # 单模型（打印每条 clip 结果）
     py -3 scripts/extract_motions.py --all                  # 全量（写入 Output/Live2D）
     L2D_OUT_DIR=<目录> ... --all                             # 全量写到临时目录，不动正式产物
-    L2D_MOTION_LINEAR=1 ...                                 # 强制线性插值（关闭贝塞尔）
+    L2D_MOTION_LINEAR=0 ...                                 # 实验：改回贝塞尔（非生产配方）
 
 退出码: 0 全部成功；1 存在“解出 0 条曲线”的 clip（绝不静默）。
 """
@@ -48,196 +54,44 @@ LIVE2D_DIR = P.LIVE2D_SRC
 OUTPUT_DIR = os.environ.get("L2D_OUT_DIR") or P.LIVE2D_OUT
 ERROR_LOG = P.ERRORS_LOG
 
-# 默认启用线性插值（关键帧 + 线性），**已验收的正确配方**——消灭贝塞尔，杜绝肢体乱摆。
-#   ⚠️ 历史根因（2026-09-23 定性、2026-10 由 aersasi_2/3 对照实锤）：旧默认把贝塞尔控制点写成
-#      归一化分数 (1/3,2/3)，Cubism Web 运行时按**绝对 (时间,值)** 直读 → 每条贝塞尔先猛蹿到
-#      0.6/0.8 再跳回目标 → 肢体乱摆（用户报的"像刚学建模的人做的"）。
-#   ⚠️ 原默认保持归一化贝塞尔是为了"既有产物逐字节不变"，但那产物本身就是乱摆的坏产物，已作废。
-#   显式关闭方式：L2D_MOTION_LINEAR=0（且未开 ABSOLUTE_CP 时，统一退化为绝对贝塞尔）。
-USE_LINEAR = os.environ.get("L2D_MOTION_LINEAR", "1") not in ("0", "false", "False")
-# 贝塞尔控制点裁剪阈值（历史护栏）：仅在显式关闭线性后仍对贝塞尔幅度 >3 的段退回线性。
-#   注意：它过去是"掩盖归一化分数格式错误"的补丁，如今默认线性不用它；保留只为显式实验时代护栏。
+def _env_flag(name, default):
+    """布尔环境开关：未设置时用 default；0/false/no/off 为假，其余为真。
+
+    以前用 `bool(os.environ.get(...))` ⇒ 未设置就是 False，只有在调用方记得 exports
+    时才是生产配方。2026-10-17 端到端验证发现 update_pipeline 没 exports ⇒ 增量重跑会
+    产出 118 条曲线的 motion（生产是 204 条），且脚本自己报“成功”。改成就地默认。
+    """
+    v = os.environ.get(name)
+    if v is None:
+        return default
+    return v.strip().lower() not in ("0", "false", "no", "off")
+
+
+USE_LINEAR = _env_flag("L2D_MOTION_LINEAR", True)
+# 贝塞尔控制点裁剪阈值（历史护栏，2026-09-23 定性：**它是在掩盖下面的格式错误，不是优化**）
+#   旧实现把控制点写成归一化分数，运行时按绝对(时间,值)直读 → 每个贝塞尔都失控；
+#   当时观察到"贝塞尔抖"，于是加这条 >3 拉直的护栏，误打误撞把大部分坏段降级成了线性。
+#   现状：默认仍保持 3.0（保证既有产物逐字节不变，对照组实测 104/104 一致），
+#   但**已验收的正确配方是 L2D_MOTION_LINEAR=1（关键帧+线性）**，见下面 ABSOLUTE_CP 的说明。
 BEZIER_CLIP = float(os.environ.get("L2D_MOTION_BEZIER_CLIP", "3.0"))
-# ⚠️ 兼容说明：ABSOLUTE_CP=1 曾用于"Cubism 规范绝对 (时间,值) 控制点"的实验开关，但实测未过已被
-#   权威基准验收（安土 88/278 偏差>0.5，Unity 密集键切线本就不该当 Hermite 切线用）。
-#   现在的无条件规则：**只要没走 USE_LINEAR，贝塞尔一律按绝对 (时间,值) 控制点写**（见下方生成段），
-#   绝不再产生归一化分数。故本开关保留仅为向后兼容、无损语义（真值都由下方生成逻辑统一处理）。
-ABSOLUTE_CP = bool(os.environ.get("L2D_MOTION_ABSOLUTE_CP"))
+# 绝对控制点开关：置 1 时按 Cubism 规范写**绝对 (时间,值)** 控制点并忽略上面的裁剪护栏。
+# ⚠️ 格式上这才是对的写法，但**未通过权威基准验收**：安土实测它对参考版有 88/278 条曲线
+#    偏差>0.5、最甚 296 个参数单位（Unity 密集键的切线本身就不该当 Hermite 切线用）。
+#    已验收并换入的是 L2D_MOTION_LINEAR=1（关键帧+线性）。本开关仅留作后续实验。
+ABSOLUTE_CP = _env_flag("L2D_MOTION_ABSOLUTE_CP", False)
 # 是否把 m_ConstantClip 里的「整段定值」曲线也导出（参考版 idle 曲线数 278 = 98 动画 + 180 定值）。
 # 作用：切动作时这些参数会被显式拉回该 clip 的定值，而不是停在上一个动作留下的值上。
-#
-# 🔴 2026-11-02 定稿：**默认开启，但排除「跨动作状态参数」**（见 CONST_SKIP_PARAMS）。
-#   这是三轮试错的收敛点，两条判据都有用户实测反例支撑：
-#   ① **不能关**：关掉后 `EMIT_CONST` 缺失的定值曲线会让姿势参数停在上一个动作的残留值上，
-#      实测**有些动作手掌不可见**（用户报告）。定值曲线的作用正是「回到静止位」。
-#   ② **不能全开**：全开会把 `KissShow` / `ButtHeart1` / `Param144` 这些**状态参数**
-#      也按「本 clip 的定值」写死 —— 而它们的定值在 idle 里是 0，于是**回默认待机就把
-#      唇印/口红印擦掉了**（用户判据：『idle 不该擦印，回 idle 前有印就该保留』）。
-#      idle 曲线数也因此从 64 暴涨到 582。
-#   ⇒ 结论：定值曲线只用于**姿势/部件**参数；状态参数必须由 `state_set_by_group`
-#     按「本动作是否明确写了它」来管理（那是跨状态保留的另一套机制，不能互相越权）。
-#
-# A/B 开关：`L2D_MOTION_EMIT_CONST=0` 关闭全部定值曲线（仅排查用，会出现手掌不可见）。
-# ═══════════════════════════════════════════════════════════════════
-# 🔴🔴 单跑本脚本会丢转场时长 —— 必须补跑 apply_motion_fades
-# ═══════════════════════════════════════════════════════════════════
-# 本脚本把 Meta.FadeInTime/FadeOutTime **写死 0.0**（见 build_motion 里的注释：
-# 官方 motion3.json 这两个字段恒为 0.0 是**针对单个动作资源**而言，但游戏实际
-# 播放时用的是 Animator 的转场时长 —— 那部分由 apply_motion_fades 后处理回写）。
-#
-# 后果（2026-12-05 实测踩到）：
-#   我直接跑 \xtract_motions.py --all\ 做全库重跑，**漏了后处理**
-#   ⇒ 1149/1149 个文件 FadeIn/FadeOut 全被写成 0.0
-#   ⇒ 全部动作变成硬切，转场动画消失（视觉上"动作切换很生硬"）
-#   ⇒ 补跑 \pply_motion_fades.py --all\ 后恢复：6358 个 0.5 / 1362 个 0.25
-#     余下 550 个真源本就是 0.0（home/login 这类硬切动作）
-#
-# ## 正确用法（三选一，都不要手搓单步）
-#   ① py -3 scripts/rebuild_live2d_full.py --all      ← 5 步全跑，推荐
-#   ② py -3 scripts/bootstrap_rebuild.py              ← 含全部步骤
-#   ③ py -3 scripts/update_pipeline.py                ← 含 --src/--out 版本
-#
-# ## 若确实要单跑，必须跟一条后处理
-#   py -3 scripts/extract_motions.py --all --out Output/Live2D
-#   py -3 scripts/diag/apply_motion_fades.py --all
-#
-# ## 验收判据（别只看"跑完了"）
-#   全库 FadeIn/FadeOut 的分布里，**0.0 的比例必须与真源 anim_state.json 的
-#   fades 一致**（约为 home/login 那部分，不到 10%）。若接近 100% ⇒ 漏了后处理。
-# ═══════════════════════════════════════════════════════════════════
-EMIT_CONST = os.environ.get("L2D_MOTION_EMIT_CONST", "1").strip().lower() not in ("0", "false", "no", "off")
+# 2026-10-17 起默认开启：盘上产物就是带定值曲线的版本，端到端抽样逐字节对得上。
+EMIT_CONST = _env_flag("L2D_MOTION_EMIT_CONST", True)
 
-# 定值曲线必须**排除**的参数 = 跨动作状态参数（唇印/口红印/心形/装扮开关）。
-# 判据（可证伪）：这些参数在 motion3 里有**离散取值**（0 与 1/7/12 之类），
-# 且语义是「保持到下一个明确改变它的动作」——把它们按定值写死，等于让每个动作
-# 都强制表态，跨状态保留就失效了。
-# 名单与`motion_chain.json` 的 `state_params` 同源（这里只做兜底，实际以那张表为准）。
-# 定值曲线**必须排除**的参数 —— 🔴 2026-11-02 第四轮修正：**只排除真源明确表态的状态量**。
-#
-# 判据（来自实测的值表，`.diag/verify_const_values.py`）：
-#   各待机变体的 ConstantClip 定值本身就是**它自己的构图**，不是"残留"：
-#     idle    Param494/500/91/97/352/163 = **0**   → 全身像（该变体自己的构图）
-#     idle9   Param494/500/91/97/352     = **1**   → 臀部特写（该变体自己的构图）
-#     idle5   Param494/500/144           = **1**   → 它自己的构图
-#   ⇒ 把这些排除掉，等于**把 idle9 的构图数据删掉**（实测其 motion3 从 109 条掉到 104 条，
-#     恰好少这 5 条），再切过去就只能得到"全身像" —— 这是此前多轮"卡在全身像/臀部特写"
-#     问题的**真正根因**，不是残留、不需要清除。
-#
-# 真正需要排除的只有一类：**真源 `listener_data` 明确表态过**的状态量，
-# 因为它们的语义是「保持到下一个明确改变它的动作」，被定值写死就会破坏跨状态保留：
-#   实测 ougen_8 只有两个：`KissShow`（唇印）、`ButtHeart1`（心形）
-#   行为：touch_idle12 设 7（留印）、touch_idle24 设 0（擦印），而 idle 的定值是 0
-#   ⇒ 若 idle 也写这个定值，回默认待机就会把印子擦掉（用户判据：idle 不该擦印）。
-#
-# ⚠️ `Param144/Param163/Param352/Param494/Param500/Param91/Param97/ButtHeart2/BoobHeart`
-#    这些**不再排除**：它们在真源里没有任何表态，但实测是各变体的构图参数，
-#    必须全量导出，否则每个待机变体都会缺自己的形态。
-#
-# 🔴 2026-11-03 扩展（用户报告「动作前穿丝袜 → 动作播放时变光腿」）：
-#   静态名单只排除了 2 个参数，导致**全部装扮/状态参数**都被定值曲线强制写 0。
-#   实测 ougen_8：Stock1/2、ShoseOff、Cloth1/2/3、BondEyes、ShowStar 在
-#   46 个动作里**全部**是 `Segments=[0,0,0,8,0]`（0→8 秒恒为 0）。
-#
-#   判据（可证伪，见 scripts/diag/l2d_dress_is_state.py）：
-#     **「玩家能点的互动参数」= 状态量**，其开/关由游戏代码（listener_data / 点击）
-#     决定，绝不能由每个动作的定值曲线强制表态。
-#     识别方式：`ship_l2d.json` 里 `draw_able_name` 非空（该参数绑定了互动区）。
-#     ⚠️ 不能用 `parameter` 字段当判据 —— 姿势参数（ParamAngleX）也在里面，
-#        用它会把姿势量误判成状态量（本轮实测踩到）。
-#   ⇒ 排除集 = 静态名单 ∪ (本模型的互动绑定参数 − 姿势参数)。
-#     姿势参数（ParamAngle*/ParamBodyAngle*/ParamEyeBall* 等）的定值就是各变体的构图，
-#     必须保留，否则 idle9 的臀部特写会退回全身像（§134 的教训）。
-CONST_SKIP_PARAMS = {
-    'KissShow', 'ButtHeart1',
-}
-
-# 姿势参数前缀：这些**永远不排除**（定值 = 该变体自己的构图）
-POSTURE_PREFIXES = (
-    'paramangle', 'parambodyangle', 'parameyeball', 'paramneck',
-    'parammouth', 'parambrow', 'paramcheek', 'paramhit',
-)
-
-
-def is_posture_param(pid):
-    low = (pid or '').lower()
-    return any(low.startswith(p) for p in POSTURE_PREFIXES)
-
-
-def load_interactive_params():
-    """模型 → 玩家可点的互动参数集合（ship_l2d.json 的 draw_able_name 非空）。
-
-    这些是**状态量**：开/关由游戏代码决定，不能被动作的定值曲线写死。
-    缺 ship_l2d.json 时返回空 dict（不阻断导出，只是退回旧的静态名单）。
-    """
-    import json as _json
-    p = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..',
-                     'inputs', 'azdata', 'ship_l2d.json')
-    skinp = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..',
-                         'inputs', 'azdata', 'ship_skin_template.json')
-    if not (os.path.isfile(p) and os.path.isfile(skinp)):
-        return {}
-    try:
-        with open(p, encoding='utf-8') as f:
-            l2d = _json.load(f)
-        with open(skinp, encoding='utf-8') as f:
-            skin = _json.load(f)
-    except Exception:
-        return {}
-
-    def paint(sid):
-        v = skin.get(str(sid)) or {}
-        return v.get('painting') or ''
-
-    out = {}
-    for row in l2d.values():
-        if not isinstance(row, dict):
-            continue
-        prm = row.get('parameter')
-        if not prm or prm in ('empty', ''):
-            continue
-        if not (row.get('draw_able_name') or ''):
-            continue
-        m = paint(row.get('ship_skin_id'))
-        if not m:
-            continue
-        if is_posture_param(prm):
-            continue
-        out.setdefault(m.lower(), set()).add(prm)
-    return out
-
-
-_INTERACTIVE = None
-
-
-def interactive_params_for(model_name):
-    """取某模型的互动参数集合（惰性加载一次）。"""
-    global _INTERACTIVE
-    if _INTERACTIVE is None:
-        _INTERACTIVE = load_interactive_params()
-    return _INTERACTIVE.get((model_name or '').lower(), set())
-# 段类型还原（2026-10-24 判据定稿）：把真阶梯写成 Cubism type=2、真直线写成 type=0，
-# 其余**一律 Bezier**（含官方原本写成 Linear 的 smoothstep 段——贝塞尔表达与之逐点等价）。
-#   判据（相对容差，见下方 SEG_TOL）：用段内三次多项式系数 A/B/C 判「段内有无变化」，
-#   **不能用 `== 0.0`** —— 切线由大数相消算得，浮点消去误差使「理论为 0」的段只有 4.78%
-#   精确等于 0.0。
-#   实测 5 模型 817984 段：官方 Stepped 真跳变段召回 **4420/4420 = 100%**、多报 0；
-#   与官方段类型名义一致率 70.03%，其中「官方 Linear → 我们 Bezier」354429 段是**几何等价**
-#   的同一曲线（官方 Linear 段 99.94% 精确等于 smoothstep 多项式，其贝塞尔即 c1=v0,c2=v1）。
-# 为什么必须还原 Stepped：LINEAR 把 Param31 这类**多档位开关**的硬翻压成 3.58 秒缓降，
-#   全程落在 (0,1) 死带 → 18 件 ArtMesh 整段不画（用户报的「左脚/右手掌消失」）。
-SEGTYPE = os.environ.get("L2D_MOTION_SEGTYPE", "0") not in ("0", "false", "False")
-# 贝塞尔还原（2026-10-24 公式定稿，对起点键系数 100.00% 精确）：
-#   **系数挂在段起点键上**（τ = t − 起点时间）：
-#       m0 = C、m1 = 3A·dt² + 2B·dt + C ⇒ c1y = v0 + m0·dt/3、c2y = v1 − m1·dt/3
-#   实测 ougen_8 243474 段 / 官方 168168 段贝塞尔：起点键口径 c1、c2 **双 100.00%**；
-#   参考姿态帧带 4 个 0.0 正是因为「它没有下一段」。
-#   ❌ 已证伪的两种口径（勿再采用）：
-#      · 终点键系数：c1 74.15% / c2 74.64%，几何偏差最高 2e10
-#      · c2y = v1 − C(终点键)·dt/3：91.32%
-BEZIER = os.environ.get("L2D_MOTION_BEZIER", "0") not in ("0", "false", "False")
-# 段类型判据的相对容差：scale 取该段各系数的量纲归一化最大值，系数贡献低于 SEG_TOL
-# 即视为「该阶无变化」。1e-6 对应 float32 的有效精度下限（float32 eps ≈ 1.19e-7）。
-SEG_TOL = float(os.environ.get("L2D_MOTION_SEG_TOL", "1e-6"))
+# 「瞬切」(Cubism Stepped, type=2) 判据：**段起点键的三个浮点字段 (c1, c2, c3) 同时 ≈0**。
+# 2026-10-16 取证（闭环 §26 item 4 留下的"阶跃性能否从 Unity 侧推出"）：
+#   与 l2d.su 权威参照逐段对齐，gezi_2 `home`/`idle` + antu_2 `idle`/`touch_body`
+#   共 618 条曲线、**0 误差**，且从不把真瞬切判成插值（0 次漏判）。
+#   此前只知道前两个字段（标着 inSlope/outSlope），第三个字段从未读取 ⇒ 才得出"推不出"的结论。
+# 语义：Stepped = 保持起点值到终点时刻再跳。缺了它，`Param25`/`Param27` 这类状态选择器会沿
+#   clip 插值滑过作者从未写过的中间值（进交叉淡入淡出死区），表现为"手成虚影/手势做错"。
+STEP_EPS = 1e-6
 
 PARAM_PREFIX = "Parameters/"
 PART_PREFIX = "Parts/"
@@ -335,10 +189,14 @@ def collect_go_name_hashes(env):
 # StreamedClip 解析（无护栏版）
 # ============================================================
 
-def parse_streamed_clip(streamed_clip):
-    """解 m_StreamedClip.data → 帧列表 [(time, [(idx, A, B, C, D), ...]), ...]。
+def parse_streamed_clip(streamed_clip, with_t3=False):
+    """解 m_StreamedClip.data → 帧列表。
 
     帧格式: time(f32) + numKeys(i32) + numKeys × [index(i32) + 4×f32]
+    键元组 = (curve_index, value, c1, c2)；`with_t3=True` 时追加第 3 个浮点字段 c3：
+    **(index, value, c1, c2, c3)** —— 「瞬切」判据要用到它，见 STEP_EPS 的说明。
+    现行代码把 c1/c2 标成 inSlope/outSlope（与上面这行 docstring 的字段序号说法历史不一致），
+    但两者对**取值**无影响（value=c4，已由 §23/§25 逐键对账证住）；c3 此前从未被读取。
     终止符: time = +inf。缓冲区越界即停，**不设 numKeys 上限**。
 
     ⚠️ 4 个 float 是**段内三次多项式系数**，不是「噪声/切线/值」：
@@ -377,7 +235,7 @@ def parse_streamed_clip(streamed_clip):
             idx = struct.unpack_from("<i", buf, pos)[0]
             A, B, C, D = struct.unpack_from("<4f", buf, pos + 4)
             pos += 20
-            keys.append((idx, A, B, C, D))  # (curve_index, A, B, C, D) 段内三次多项式系数
+            keys.append((idx, c4, c1, c2, c3) if with_t3 else (idx, c4, c1, c2))
         frames.append((t, keys))
     return frames
 
@@ -395,20 +253,21 @@ def build_motion(clip, targets, verbose=False, const_info=None, model_name=None)
         return None
     cdata = muscle.m_Clip.data
     streamed = getattr(cdata, "m_StreamedClip", None)
-    frames = parse_streamed_clip(streamed) if streamed else []
+    # with_t3=True：多取第 3 个浮点字段，供「瞬切」判据使用（见 STEP_EPS）
+    frames = parse_streamed_clip(streamed, with_t3=True) if streamed else []
     if not frames:
         return None
 
     base = {}     # curve idx -> 参考姿态值（帧 time=-FLT_MAX）
-    series = {}   # curve idx -> [(t, A, B, C, D), ...]
+    series = {}   # curve idx -> [(t, value, inSlope, outSlope, t3), ...]
     for t, keys in frames:
         if t < -REF_POSE_EPS:
-            for idx, _A, _B, _C, v in keys:
+            for idx, v, _i, _o, _t3 in keys:
                 base.setdefault(idx, v)
             continue
         tt = 0.0 if abs(t) < 1e-6 else t
-        for idx, A, B, C, v in keys:
-            series.setdefault(idx, []).append((tt, A, B, C, v))
+        for idx, v, ins, outs, t3 in keys:
+            series.setdefault(idx, []).append((tt, v, ins, outs, t3))
 
     curves = []
     total_seg = total_pts = total_bezier = total_step = 0
@@ -428,23 +287,37 @@ def build_motion(clip, targets, verbose=False, const_info=None, model_name=None)
         synth_first = False
         if pts[0][0] > 1e-6 and idx in base:
             v0 = base[idx]
-            nan = float("nan")
-            pts.insert(0, (0.0, nan, nan, nan, v0))
-            synth_first = True
+            # 末位 t3=+inf ⇒ 这个**合成键**永不参与「瞬切」判定（它不是源侧真键，
+            # 保持既有行为；实测各 clip 首键均为 t=0.000，此分支基本不触发）
+            pts.insert(0, (0.0, v0, pts[0][2], 0.0, float("inf")))
 
         segs = []
         n_pts = 1          # 曲线首对 (time,value) 也占一个 point 槽
-        for i, (t, E, _x, _y, D) in enumerate(pts):
+        for i, (t, v, ins, outs, t3) in enumerate(pts):
             if i == 0:
                 segs.extend([t, D])
                 continue
-            t0 = pts[i - 1][0]
-            dt = t - t0
+            t0, v0, ins0, outs0, t3_0 = pts[i - 1]
+            dt, dv = t - t0, v - v0
             if dt <= 1e-6:
                 continue
-            if synth_first and i == 1:
-                # 参考姿态 → 首个真实关键帧：没有多项式系数可用，只能按线性插。
-                segs.extend([0, t, D])
+            # 「瞬切」段：起点键三个浮点字段同时 ≈0 ⇒ 源侧是 Stepped，写 type=2。
+            # 语义 = 保持起点值 v0 到 t 时刻再跳到 v。不这么写就会线性滑过中间值
+            # （gezi_2 `home` 的 Param25/Param27 就是这个毛病 → 手成虚影/手势做错）。
+            # 判据与实测见 STEP_EPS 注释；非瞬切段一切照旧（线性/贝塞尔由环境开关决定）。
+            if abs(ins0) <= STEP_EPS and abs(outs0) <= STEP_EPS and abs(t3_0) <= STEP_EPS:
+                segs.extend([2, t, v])
+                total_seg += 1
+                n_pts += 1
+                continue
+            # dv≈0 时贝塞尔控制点会飞到天上（实测 by1=14.93），反而抖 → 退化成线性
+            scale = max(1.0, abs(v0), abs(v))
+            by1 = (outs0 * dt / 3.0) / dv if abs(dv) > 1e-3 * scale else None
+            by2 = 1.0 - (ins * dt / 3.0) / dv if by1 is not None else None
+            clipped = (not ABSOLUTE_CP) and BEZIER_CLIP > 0 and by1 is not None and max(abs(by1), abs(by2)) > BEZIER_CLIP
+            if USE_LINEAR or by1 is None or clipped:
+                # 线性: [type=0, time, value]
+                segs.extend([0, t, v])
                 total_seg += 1
                 n_pts += 1
                 continue
@@ -770,20 +643,12 @@ def main():
 
     os.makedirs(OUTPUT_DIR, exist_ok=True)
     print(f"[*] 输出目录: {OUTPUT_DIR}" + ("  (临时)" if os.environ.get("L2D_OUT_DIR") else ""))
-    if BEZIER:
-        print("[*] L2D_MOTION_BEZIER=1 → 贝塞尔按绝对(时间,值)写，控制点由多项式精确给出"
-              "（c1y=v0+C·dt/3，c2y=v1−(3A·dt²+2B·dt+C)·dt/3）")
-    else:
-        print("[*] 线性插值（L2D_MOTION_BEZIER 未置1）")
-    if SEGTYPE:
-        print("[*] L2D_MOTION_SEGTYPE=1 → 还原 Stepped 段（判据：A·dt³、B·dt²、C 相对容差为 0 且 dv≠0）")
+    # 配方必须**每次都打出来**：这是「产物可复现」的一部分，不能靠调用方记得设了哪些 env。
+    recipe = ("linear" if USE_LINEAR else "bezier") + ("+const" if EMIT_CONST else "")
+    print(f"[*] 动作配方: {recipe}"
+          + ("  (生产配方)" if USE_LINEAR and EMIT_CONST and not ABSOLUTE_CP else "  ⚠️ 非生产配方"))
     if ABSOLUTE_CP:
-        print("[*] L2D_MOTION_ABSOLUTE_CP=1 → 兼容提示：贝塞尔已无条件按绝对(时间,值)写，本开关保留无损语义")
-    if EMIT_CONST:
-        print("[*] 定值曲线：**已开启**（L2D_MOTION_EMIT_CONST=1）—— 仅供 A/B 对照，"
-              "开启后 idle 会显式写死印子等状态参数、判定区几何也会变（见文件头注释）")
-    else:
-        print("[*] 定值曲线：默认关闭（生产口径，与 2026-10 前一致）")
+        print("[*] L2D_MOTION_ABSOLUTE_CP=1 → 贝塞尔控制点写绝对(时间,值)【实验，未验收】")
 
     if args.test:
         models, verbose = [args.test], True

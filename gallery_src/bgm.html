@@ -10,6 +10,9 @@
         这样「昼/夜」两套主题会一起动，不会只有一边对。 -->
 <link rel="stylesheet" href="theme.css">
 <style>
+/* ⚠️ 2026-10-23：页面最终视觉由 bgm_chart.css 接管（海图纸本，零玻璃）。
+   本块保留布局/交互与旧皮肤作为回退；新的颜色、材质、排版请加到 bgm_chart.css，
+   不要再在这里新增 backdrop-filter。 */
 *{margin:0;padding:0;box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
 body{font-family:'Segoe UI',"Microsoft YaHei",system-ui,sans-serif;color:var(--txt);
@@ -39,9 +42,16 @@ header{position:sticky;top:0;z-index:30;display:flex;align-items:center;gap:14px
 header::after{content:'';position:absolute;inset:0;pointer-events:none;opacity:.5;
   background:linear-gradient(112deg,color-mix(in srgb,#fff 22%,transparent) 0%,transparent 34%,transparent 66%,
     color-mix(in srgb,var(--brand) 10%,transparent) 100%)}
+/* ⚠️ 这里**不再有**下沿那条 18px「边墙」带子（原来是 header::before 挂 blur17+saturate2.2+brightness1.14）。
+   用户 2026-10-11 实机报"头顶横幅下边有条杠"，量过之后判死：
+     · 栏体自己已经是 62% 白 + blur(26px) ⇒ 它就是一个 backdrop root，带子只能糊"栏内那块底"，
+       在纯色页面上只差 5/255 级（等于白挂）；
+     · 一旦身后是站用背景（高对比照片），同一块带子在暗部被抬亮 **47 级**（179,190,208 → 226,229,237），
+       上沿还带一条硬接缝 ⇒ 读作"横幅下面多了一条杠"，不读作玻璃厚边。
+   首页那条带子不动：它的栏体几乎全透（--nav-bg 16%），带子是那一片唯一的"厚"，用户从未报过。 */
 header>*{position:relative;z-index:1}
 header h1{font-size:17px;font-weight:800;letter-spacing:.02em;color:var(--title);white-space:nowrap}
-header .sub{font-size:12px;color:var(--dim);white-space:nowrap;font-variant-numeric:tabular-nums}
+header .sub{font-size:12px;color:var(--txt2);white-space:nowrap;font-variant-numeric:tabular-nums}
 header .sp{flex:1}
 a.back{font-size:13px;color:var(--txt2);text-decoration:none;padding:7px 14px;
   border-radius:var(--r-chip);background:color-mix(in srgb,var(--panel) 70%,transparent);
@@ -63,23 +73,60 @@ input.q{flex:1;min-width:230px;font:inherit;font-size:14px;color:var(--txt);
     background var(--t-col) var(--ease-ios)}
 input.q:focus{border-color:var(--brand);background:color-mix(in srgb,var(--panel) 92%,transparent);
   box-shadow:0 0 0 4px var(--on-bg),inset 0 1px 2px color-mix(in srgb,var(--dim) 12%,transparent)}
+/* 搜索框与播放器同一材质：结构件玻璃化只占两个盒（这个 + 正在播放的那一行），
+   与 §134 的"成本单位是盒数"不冲突；普通行仍然零 backdrop-filter。 */
 .grp{display:flex;gap:7px;flex-wrap:wrap;align-items:center;margin:2px 0 10px}
-.grp>span{font-size:11.5px;color:var(--dim);margin-right:1px;white-space:nowrap}
+/* 分组标签（用途 / 出处 / 专辑 / 收藏）：它是"这一排在筛什么"的名字，**不是又一个可点项**。
+   原来它是裸字（--dim，11.5px）：纯色页面上 #93a3bd 压 #eef4fb ≈ 2.5:1，11.5px 中文笔画密 ⇒ 用户报
+   "看不清字"；站用背景是一张高对比照片时更没救 —— 字底下没有底，任何单一颜色都只在一半场景可读。
+   ⇒ 给它底，但**要和 chip 明确区分开**（第一版只加底，用户回"大标签和子标签长得一样了"）：
+     · 形状：chip 是 999px 胶囊，它是 7px 方角；
+     · 填充：chip 是半透面板底 + 一圈描边，它是**不透明**的品牌色淡底、无描边（不透明 ⇒ 站用背景前不用另开规则）；
+     · 字重 / 字号：700 / 11px，chip 是 400 / 12.5px。
+   ⚠️ `:not(.chip)` 不能省：`.grp>span` 的特异度 (0,1,1) **高于** `.chip` (0,1,0)，
+      不限定就会把这套样式糊到「★ 只看收藏」那颗 chip 上。 */
+.grp>span:not(.chip){font-size:11px;font-weight:700;letter-spacing:.06em;color:var(--txt2);
+  white-space:nowrap;padding:3px 8px;border-radius:7px;
+  background:color-mix(in srgb,var(--brand) 10%,var(--panel))}
+/* 活动名单有 95 个，铺成 chip 会占掉首屏；这里用下拉，和 chip 组并排但明确是"选一个"。
+   仍走同一套玻璃底/描边，不自造第二套控件。 */
+#fEvent{font:inherit;font-size:12.5px;color:var(--txt2);cursor:pointer;
+  background:color-mix(in srgb,var(--panel) 62%,transparent);
+  border:1px solid var(--chip-line);border-radius:var(--r-chip);
+  padding:5px 28px 5px 12px;max-width:min(300px,58vw);
+  appearance:none;-webkit-appearance:none;
+  background-image:linear-gradient(45deg,transparent 50%,var(--txt2) 50%),
+    linear-gradient(135deg,var(--txt2) 50%,transparent 50%);
+  background-position:calc(100% - 14px) 50%,calc(100% - 9px) 50%;
+  background-size:5px 5px,5px 5px;background-repeat:no-repeat;
+  transition:border-color var(--t-col) var(--ease-ios),background-color var(--t-col) var(--ease-ios)}
+#fEvent:hover{border-color:var(--brand);color:var(--brand-d)}
+#fEvent:focus{outline:none;border-color:var(--brand);
+  background-color:color-mix(in srgb,var(--panel) 82%,transparent)}
+#fEvent:disabled{opacity:.45;cursor:default}
 .chip{font-size:12.5px;color:var(--txt2);background:color-mix(in srgb,var(--panel) 62%,transparent);
   border:1px solid var(--chip-line);border-radius:var(--r-chip);padding:5px 12px;cursor:pointer;
   white-space:nowrap;user-select:none;
   transition:transform var(--t-col) var(--ease-ios),background var(--t-col) var(--ease-ios),
     color var(--t-col) var(--ease-ios),border-color var(--t-col) var(--ease-ios)}
 .chip:hover{transform:translateY(-1px);border-color:var(--brand);color:var(--brand-d)}
-.chip.on{background:var(--grad-brand);color:#fff;border-color:transparent;box-shadow:var(--sh1)}
+/* 选中态 2026-10-13 统一为背景库同款"浅玻璃"（--on-bg 底 + --on-txt 字 + --on-ring 细描边），
+   替掉原来的实色品牌渐变 --grad-brand：用户原话"我喜欢背景库选中的效果"。
+   整页只留 brand 一个强调色，选中 = 更亮一档的玻璃，不再靠"一整块蓝"喊话。 */
+.chip.on{background:var(--on-bg);color:var(--on-txt);border-color:var(--on-ring);
+  box-shadow:inset 0 0 0 1px var(--on-ring),inset 0 1px 0 color-mix(in srgb,#fff 30%,transparent)}
+.chip.on:hover{color:var(--on-txt);transform:none}
 .chip b{font-weight:400;opacity:.62;margin-left:4px;font-variant-numeric:tabular-nums}
 
-/* ── 曲目行：湿玻璃卡片。进场用一次交错浮现，之后只保留 hover/playing 两种状态 ── */
-.row{display:grid;grid-template-columns:38px 1fr auto 40px;gap:13px;align-items:center;
+/* ── 曲目行：湿玻璃卡片。进场用一次交错浮现，之后只保留 hover/playing 两种状态 ──
+   ⚠️ **普通行**不挂 backdrop-filter（与首页卡片同一决定，§134/§136）：本页筛得动就是 500+ 行，
+      而背景模糊的成本单位就是"挂着的盒子个数"（半径/面积/链长都不要钱）⇒ 一整列模糊换不来
+      看得出的差别，只换来滚动掉帧。玻璃感靠：半透面板底 + 上沿内高光 + 描边。
+      2026-10-23 起本页改海图纸本皮肤，玻璃规则整体退役；见 bgm_chart.css。 */
+.row{display:grid;grid-template-columns:38px 1fr auto auto 40px;gap:13px;align-items:center;
   padding:11px 14px;margin-bottom:8px;border-radius:var(--r-card);
   background:color-mix(in srgb,var(--panel) 58%,transparent);
   border:1px solid color-mix(in srgb,var(--line) 70%,transparent);
-  backdrop-filter:blur(14px) saturate(1.35);-webkit-backdrop-filter:blur(14px) saturate(1.35);
   box-shadow:inset 0 1px 0 color-mix(in srgb,#fff 42%,transparent),var(--sh1);
   opacity:0;transform:translateY(9px);
   transition:opacity .5s var(--ease-ios),transform .5s var(--ease-ios),
@@ -103,6 +150,8 @@ input.q:focus{border-color:var(--brand);background:color-mix(in srgb,var(--panel
   border-color:color-mix(in srgb,var(--brand) 26%,transparent)}
 .tag.sh{color:var(--pop-d);background:color-mix(in srgb,var(--pop-l) 78%,transparent);
   border-color:color-mix(in srgb,var(--pop) 26%,transparent)}
+.tag.ev{color:var(--ok-d);background:color-mix(in srgb,var(--ok) 14%,transparent);
+  border-color:color-mix(in srgb,var(--ok) 30%,transparent)}
 .row .mt{font-size:12px;color:var(--dim);font-variant-numeric:tabular-nums;white-space:nowrap;text-align:right}
 .row .mt i{display:block;font-style:normal;font-size:10.5px;opacity:.72}
 .play{width:36px;height:36px;border:0;border-radius:50%;cursor:pointer;position:relative;
@@ -121,40 +170,91 @@ input.q:focus{border-color:var(--brand);background:color-mix(in srgb,var(--panel
 .eq u:nth-child(2){animation-delay:.18s}.eq u:nth-child(3){animation-delay:.36s}
 @keyframes bob{0%,100%{height:26%}50%{height:100%}}
 
-/* ── 播放器：整块抬起来的一片玻璃，潮水进度条是它的主角 ── */
+/* ── 播放器：悬浮的双层玻璃台；波形进度是轻薄的水面刻度 ── */
 .bar{position:fixed;left:50%;transform:translateX(-50%) translateY(105%);bottom:14px;z-index:40;
-  width:min(1020px,calc(100vw - 26px));padding:12px 18px 14px;border-radius:var(--r-panel);
-  background:color-mix(in srgb,var(--panel) 66%,transparent);
+  width:min(940px,calc(100vw - 28px));padding:13px 20px 11px;border-radius:26px;
+  background:linear-gradient(128deg,color-mix(in srgb,var(--panel) 68%,transparent),
+    color-mix(in srgb,var(--panel) 54%,transparent) 52%,color-mix(in srgb,var(--panel) 66%,transparent));
   backdrop-filter:blur(30px) saturate(1.7);-webkit-backdrop-filter:blur(30px) saturate(1.7);
   border:1px solid color-mix(in srgb,var(--glass-line) 90%,transparent);
-  box-shadow:inset 0 1px 0 color-mix(in srgb,#fff 48%,transparent),var(--sh-float);
+  box-shadow:inset 0 1px 0 color-mix(in srgb,#fff 58%,transparent),
+    inset 0 -1px 0 color-mix(in srgb,var(--brand) 14%,transparent),
+    0 18px 46px color-mix(in srgb,var(--brand) 18%,transparent),var(--sh-float);
   transition:transform .55s var(--ease-ios),opacity .4s var(--ease-ios);opacity:0}
+.bar::before{content:'';position:absolute;inset:1px;border-radius:inherit;pointer-events:none;z-index:0;
+  background:linear-gradient(116deg,color-mix(in srgb,#fff 18%,transparent),transparent 38%,
+    color-mix(in srgb,var(--brand) 9%,transparent) 100%)}
+.bar>*{position:relative;z-index:1}
 .bar.on{transform:translateX(-50%) translateY(0);opacity:1}
-.bar .top{display:flex;align-items:center;gap:10px}
+/* 液态玻璃：整块播放器面板挂折射。⚠️ 这里**不需要遮罩**——法线图中间是平的（不推像素），
+   只有贴边那一圈有坡度，所以"整盒挂滤镜"天然就等于"只折射边墙"。
+   这条同时绕开了 §136 那个坑：遮罩 + 背景模糊的组合一旦落在会被 3D 旋转的盒子上就失效，
+   而这里根本没用遮罩。板子自己的 transform 只有 2D translate（实测 2D 不触发那条失效）。 */
+/* gap 12px：38/52px 的钮之间需要比原来 30px 时代多一口呼吸 */
+.bar .top{display:flex;align-items:center;gap:12px}
 .bar .cur{font-size:13.5px;font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
 .bar .cur i{font-style:normal;font-weight:400;color:var(--dim);margin-left:8px;font-size:11.5px}
-.bar .tm{font-size:11.5px;color:var(--dim);font-variant-numeric:tabular-nums;min-width:38px;text-align:center}
-.bar button{border:0;background:transparent;cursor:pointer;color:var(--txt2);width:30px;height:30px;
-  border-radius:50%;display:grid;place-items:center;
-  transition:transform var(--t-col) var(--ease-ios),background var(--t-col) var(--ease-ios),
-    color var(--t-col) var(--ease-ios)}
-.bar button:hover{background:color-mix(in srgb,var(--panel2) 85%,transparent);transform:scale(1.08)}
-.bar button:active{transform:scale(.95)}
-.bar button.on{color:var(--brand-d);background:color-mix(in srgb,var(--brand-l) 70%,transparent)}
-.bar svg{width:15px;height:15px;fill:currentColor}
-.bar .vol{width:74px;height:4px;-webkit-appearance:none;appearance:none;outline:none;cursor:pointer;
+.bar .tm{font-size:11.5px;color:var(--txt2);font-weight:600;font-variant-numeric:tabular-nums;min-width:38px;text-align:center}
+/* 播放器按键（2026-10-13 重做）：用户原话"按键的太小了，而且看着不够高级，不像现代的
+   拟态玻璃感，要像荣耀的那种拟态玻璃"。配方三件套——
+     ① 次级键 = 38px 玻璃圆钮：半透明渐变底 + 上沿内高光 + 细描边 + 柔投影，hover 上浮 1px；
+     ② 播放键 = 52px 品牌光球：渐变 + 顶部高光 + 品牌色外发光，整条播放器的视觉锚点；
+     ③ 循环键 34px，模式开关比 transport 键小一档，不抢主语。
+   全部坐在 .bar 自己的 backdrop-filter 上 ⇒ 半透明即磨砂，不新增滤镜盒（§134 盒数红线）。
+   ⚠️ 别改回"透明底 30px"：那版是几个看不见的小圆点，用户实机点名太小、不高级。 */
+.bar button{border:0;cursor:pointer;color:var(--txt2);width:38px;height:38px;
+  border-radius:50%;display:grid;place-items:center;position:relative;
+  background:linear-gradient(180deg,color-mix(in srgb,#fff 26%,transparent) 0%,
+    color-mix(in srgb,var(--panel) 24%,transparent) 100%);
+  border:1px solid color-mix(in srgb,var(--glass-line) 85%,transparent);
+  box-shadow:inset 0 1px 0 color-mix(in srgb,#fff 42%,transparent),var(--sh1);
+  transition:transform .18s var(--ease-ios),box-shadow .18s var(--ease-ios),
+    color var(--t-col) var(--ease-ios),background var(--t-col) var(--ease-ios)}
+.bar button:hover{transform:translateY(-1px);color:var(--brand-d);
+  box-shadow:inset 0 1px 0 color-mix(in srgb,#fff 55%,transparent),var(--sh2)}
+.bar button:active{transform:translateY(0) scale(.95)}
+.bar button.on{color:var(--on-txt);background:var(--on-bg);
+  border-color:color-mix(in srgb,var(--on-ring) 85%,transparent);
+  box-shadow:inset 0 0 0 1px var(--on-ring)}
+.bar svg{width:17px;height:17px;fill:currentColor;position:relative}
+/* 播放键：唯一的实心大钮。外发光用品牌色 32%，昼/夜都由 token 派生，不写字面色。 */
+#pp{width:52px;height:52px;background:var(--grad-brand);color:#fff;border-color:transparent;
+  box-shadow:var(--sh2),inset 0 1px 0 color-mix(in srgb,#fff 48%,transparent),
+    0 6px 16px color-mix(in srgb,var(--brand) 32%,transparent)}
+#pp svg{width:21px;height:21px}
+#pp:hover{color:#fff;transform:translateY(-1px) scale(1.04);
+  box-shadow:var(--sh3),inset 0 1px 0 color-mix(in srgb,#fff 48%,transparent),
+    0 8px 20px color-mix(in srgb,var(--brand) 40%,transparent)}
+#pp:active{transform:translateY(0) scale(.96)}
+.bar .vol{width:80px;height:5px;-webkit-appearance:none;appearance:none;outline:none;cursor:pointer;
   background:color-mix(in srgb,var(--line) 80%,transparent);border-radius:var(--r-chip)}
-.bar .vol::-webkit-slider-thumb{-webkit-appearance:none;width:11px;height:11px;border-radius:50%;
+.bar .vol::-webkit-slider-thumb{-webkit-appearance:none;width:13px;height:13px;border-radius:50%;
   background:var(--brand);border:2px solid var(--panel);box-shadow:var(--sh1);cursor:pointer;
   transition:transform var(--t-col) var(--ease-ios)}
-.bar .vol:hover::-webkit-slider-thumb{transform:scale(1.18)}
-.bar .vol::-moz-range-thumb{width:11px;height:11px;border:2px solid var(--panel);border-radius:50%;
+.bar .vol:hover::-webkit-slider-thumb{transform:scale(1.15)}
+.bar .vol::-moz-range-thumb{width:13px;height:13px;border:2px solid var(--panel);border-radius:50%;
   background:var(--brand);cursor:pointer}
 
-/* 潮汐进度条：SVG 两层波 + 水面高光 + 悬停浮出的时间泡 */
-.tide{position:relative;height:46px;margin:6px 0 2px;cursor:pointer;touch-action:none}
-.tide svg{position:absolute;inset:0;width:100%;height:100%;display:block;overflow:visible}
-.tide .trough{fill:color-mix(in srgb,var(--line) 62%,transparent)}
+/* 玻璃管道：潮水装进一根胶囊管里。管壁靠三样读出来 —— 顶部内壁高光、底部内壁暗部、一圈细边；
+   液体仍是原来那两层正弦波（被圆角裁进管里），右端那道弯月面由 wavePath 的 Q 曲线负责。
+   ⚠️ 不用 overflow:hidden：那样会把悬停浮出的时间泡（.bub 在管子上方）一起裁掉。
+      改用 CSS `clip-path:inset(0 round 999px)` 只裁 <svg> —— 它是 .bub 的兄弟节点，互不影响。
+      也不用 SVG 自带的 clipPath 当胶囊：svg 是 preserveAspectRatio=none 拉伸的，
+      viewBox 里写死的 rx 在非等比缩放后两端会变成椭圆，窄窗口下尤其明显。 */
+.tide{position:relative;height:24px;margin:9px 0 5px;cursor:pointer;touch-action:none;
+  border-radius:999px;border:1px solid color-mix(in srgb,var(--glass-line) 85%,transparent);
+  box-shadow:inset 0 1px 0 color-mix(in srgb,#fff 46%,transparent),
+             inset 0 -7px 9px -5px color-mix(in srgb,#000 26%,transparent),
+             0 1px 0 color-mix(in srgb,#fff 12%,transparent)}
+.tide svg{position:absolute;inset:0;width:100%;height:100%;display:block;overflow:visible;
+  clip-path:inset(0 round 999px)}
+/* 柱面明暗压在液体之上（pointer-events:none ⇒ 拖拽/悬停判定一点不受影响）；
+   z-index 让时间泡仍然浮在它上面。 */
+.tide::after{content:'';position:absolute;inset:0;pointer-events:none;z-index:1;border-radius:999px;
+  background:linear-gradient(180deg,color-mix(in srgb,#fff 30%,transparent) 0 17%,
+    color-mix(in srgb,#fff 0%,transparent) 44%,color-mix(in srgb,#000 6%,transparent) 76%,
+    color-mix(in srgb,#000 14%,transparent) 100%)}
+.tide .trough{fill:color-mix(in srgb,var(--line) 46%,transparent)}
 .tide .w1{fill:color-mix(in srgb,var(--brand) 34%,transparent)}
 .tide .w2{fill:color-mix(in srgb,var(--brand) 20%,transparent)}
 .tide .crest{stroke:color-mix(in srgb,var(--brand) 92%,transparent);stroke-width:1.8;fill:none;
@@ -167,13 +267,13 @@ input.q:focus{border-color:var(--brand);background:color-mix(in srgb,var(--panel
 .tide .rip{fill:none;stroke:color-mix(in srgb,var(--brand) 70%,transparent);stroke-width:1.4;opacity:0}
 .tide .rip.go{animation:rip .62s var(--ease-ios) forwards}
 @keyframes rip{from{opacity:.85;r:2}to{opacity:0;r:22}}
-.tide .bub{position:absolute;transform:translate(-50%,-100%);pointer-events:none;
+.tide .bub{position:absolute;transform:translate(-50%,-100%);pointer-events:none;z-index:2;
   font-size:11px;font-variant-numeric:tabular-nums;color:var(--txt);
   background:color-mix(in srgb,var(--panel) 88%,transparent);border:1px solid var(--chip-line);
   border-radius:var(--r-chip);padding:3px 8px;box-shadow:var(--sh1);
   opacity:0;transition:opacity .22s var(--ease-ios)}
 .tide:hover .bub,.tide.drag .bub{opacity:1}
-.hint{font-size:11px;color:var(--dim);text-align:center;margin-top:2px;
+.hint{font-size:11px;color:var(--txt2);text-align:center;letter-spacing:.02em;margin-top:3px;
   transition:opacity .5s var(--ease-ios)}
 .hint.off{opacity:0}
 /* 主题切换：`.opt` 的样式在 index.html 自己的 <style> 里（theme.css 只有 token），
@@ -184,75 +284,533 @@ input.q:focus{border-color:var(--brand);background:color-mix(in srgb,var(--panel
   color:var(--txt2);transition:background var(--t-col) var(--ease-ios),color var(--t-col) var(--ease-ios)}
 .opt button+button{border-left:1px solid var(--chip-line)}
 .opt button:hover{background:color-mix(in srgb,var(--panel2) 80%,transparent)}
-.opt button.on{background:var(--grad-brand);color:#fff}
+.opt button.on{background:var(--on-bg);color:var(--on-txt);box-shadow:inset 0 0 0 1px var(--on-ring)}
 .empty{padding:46px 10px;text-align:center;color:var(--dim);font-size:13.5px;line-height:1.9}
 code{font-family:ui-monospace,Consolas,monospace;font-size:12.5px;
   background:color-mix(in srgb,var(--panel2) 80%,transparent);
   border:1px solid var(--line);border-radius:6px;padding:1px 6px}
+@media(max-width:560px){
+  body{padding-bottom:112px}
+  .bar{left:10px;right:10px;bottom:8px;width:auto;padding:9px 11px 8px;border-radius:22px;
+    transform:translateY(105%)}
+  .bar.on{transform:translateY(0)}
+  .bar .top{display:grid;grid-template-columns:34px 44px 34px minmax(0,1fr) minmax(30px,auto) minmax(30px,auto) 34px;gap:6px}
+  .bar button{width:34px;height:34px}
+  .bar #pp{width:44px;height:44px}
+  .bar .tm{font-size:10px;min-width:0}
+  .bar .cur{font-size:12px}
+  .bar .vol{display:none}
+  .bar .hint{font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .tide{height:21px}
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   文艺感皮肤（2026-10-20 第二轮）：只覆盖播放条，不改任何其它地方。
+
+   与上一版「科技感」的差别不是微调，是换了一套语言：
+     · 科技感把信息做成**读数**（等宽字/大写字距/刻度线/切角面板/扫描线）；
+     · 文艺感把信息做成**纸张与墨**——衬线字、细字重、大量留白、
+       一条压得很轻的墨线分隔，进度用「墨在纸背洇开」的形状而不是仪表柱。
+   用户原话：「更文艺一点，进度条太丑了」⇒ 进度条是本轮改动的重心：
+       上一版是**方槽 + 竖刻度 + 实色柱 + 双色发光刃**，四样东西挤在 30px 里，
+       每一样都在喊"我在显示数据"，合起来读作吵闹。这一版全部拆掉，只留：
+         ▸ 一条 1px 墨线做"纸面"
+         ▸ 一道向右洇开的淡墨（已播）
+         ▸ 一枚细长竖笔（当前点），不加光晕
+         ▸ 时间泡变成上方的一行小字，不下压到条上
+     · 形状：全部回到**大圆角**（上一版刻意零圆角，跟"文艺"是对立的）。
+     · 字：`--serif` 衬线栈，标题用正文字重 500，时间用 tabular-nums 保持不跳。
+   ⚠️ 盒数红线（§134）：本皮肤**不新增任何 backdrop-filter 盒**——
+      面板沿用原 .bar 那一盒；按钮仍是纯色背景，不加滤镜。
+      纸纹是 CSS 重复渐变（不占滤镜盒），墨晕是一个 radial 渐变（同上）。
+   ═══════════════════════════════════════════════════════════════════════ */
+
+.bar{
+  --serif:'Songti SC','STSong','Source Han Serif SC','Noto Serif SC',Georgia,'Times New Roman',serif;
+  --ink:color-mix(in srgb,var(--txt) 88%,transparent);
+  --ink-2:color-mix(in srgb,var(--txt) 52%,transparent);
+  --ink-3:color-mix(in srgb,var(--txt) 22%,transparent);
+  /* 纸面不要做成不透明块：保留一层透光，让下面的曲目与背景仍被看见；
+     背散由 base .bar 与 liquid_glass 的那一盒负责，这里只调纸的密度。 */
+  background:
+    linear-gradient(180deg,
+      color-mix(in srgb,var(--panel) 64%,transparent),
+      color-mix(in srgb,var(--panel) 52%,transparent));
+  border-radius:18px;
+  border:1px solid color-mix(in srgb,var(--ink) 10%,transparent);
+  box-shadow:inset 0 1px 0 color-mix(in srgb,#fff 50%,transparent),
+             inset 0 -18px 26px -22px color-mix(in srgb,var(--ink) 18%,transparent),
+             0 16px 44px -18px color-mix(in srgb,var(--ink) 28%,transparent);
+  padding:11px 17px 9px;
+  width:min(850px,calc(100vw - 28px));
+}
+/* 纸纹：横向极细的纤维，2.4% 对比 —— 这是"纸"和"纯色块"的分别。
+   ⚠️ 不加 mix-blend-mode:multiply：面板本身是 backdrop-filter 磨砂盒，
+      混合模式会让它在部分合成层里退化成纯白（实测浅色下整块糊成一片白纸，看不见底色）。 */
+.bar::before{
+  content:'';position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:0;
+  background:repeating-linear-gradient(0deg,
+    color-mix(in srgb,var(--ink) 2.4%,transparent) 0 1px,
+    transparent 1px 3px);
+  opacity:.5;
+}
+/* 右上角一块被光擦淡的地方：给整块纸一个光源方向，避免"均匀平涂"的廉价感 */
+/* 光源跟着指针走一小段：不是整块反光，只在鼠标附近擦亮纸面。
+   没有指针时仍停在右上，保持原来的光源方向。 */
+.bar::after{
+  content:'';position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:0;
+  background:
+    radial-gradient(190px circle at var(--mx,82%) var(--my,0%),
+      color-mix(in srgb,#fff 30%,transparent),transparent 68%),
+    radial-gradient(120% 90% at 92% 0%,
+      color-mix(in srgb,#fff 18%,transparent),transparent 62%);
+  opacity:.9;transition:opacity .3s var(--ease-ios);
+}
+.bar:hover::after{opacity:1}
+.bar>*{position:relative;z-index:1}
+
+/* ── 按键：回到圆，但不用"玻璃球"那套厚高光，改用**墨圈** ── */
+.bar .top{gap:11px}
+/* 进度行：时间放在墨线两端，控制键与曲名放在下一行。
+   这样"点了以后有没有在走"不用在控制键之间找数字。 */
+.seekrow{display:flex;align-items:center;gap:10px;margin:1px 0 5px}
+.seekrow .tm{flex:none;min-width:36px;text-align:left}
+.seekrow #t1{text-align:right}
+.seekrow .tide{flex:1;margin:0}
+.curwrap{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center;gap:0}
+.curwrap .cur{display:block;flex:none}
+.cmeta{font:10.5px/1.5 "Segoe UI","Microsoft YaHei",sans-serif;color:var(--ink-3);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:1.5em}
+.bar button{
+  width:36px;height:36px;border-radius:50%;
+  background:transparent;
+  border:1px solid color-mix(in srgb,var(--ink) 16%,transparent);
+  color:var(--ink-2);box-shadow:none;
+  transition:border-color .26s var(--ease-ios),color .26s var(--ease-ios),
+             background .26s var(--ease-ios);
+}
+.bar button:hover{transform:none;color:var(--ink);
+  border-color:color-mix(in srgb,var(--brand) 52%,transparent);
+  background:color-mix(in srgb,var(--brand) 6%,transparent)}
+.bar button:active{transform:none;background:color-mix(in srgb,var(--brand) 12%,transparent)}
+.bar button.on{background:transparent;color:var(--brand-d);
+  border-color:color-mix(in srgb,var(--brand) 78%,transparent)}
+.bar svg{width:16px;height:16px;stroke-width:0}
+
+/* 播放键：不发光、不实心；用**一笔实墨**——实心圆 + 纸色图标，
+   这是整条唯一的深色块，安静地压住重心。 */
+#pp{width:46px;height:46px;border:0;
+  background:var(--ink);color:var(--panel);
+  box-shadow:0 6px 16px -8px color-mix(in srgb,var(--ink) 70%,transparent)}
+#pp svg{width:19px;height:19px}
+#pp:hover{transform:none;color:var(--panel);
+  background:color-mix(in srgb,var(--ink) 86%,var(--brand));
+  box-shadow:0 8px 20px -8px color-mix(in srgb,var(--ink) 76%,transparent)}
+#pp:active{transform:none;background:var(--txt)}
+
+/* ── 字：衬线 + 轻字重 ── */
+.bar .cur{font-family:var(--serif);font-size:14px;font-weight:500;letter-spacing:.01em;
+  color:var(--ink);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bar .cur i{font-family:var(--serif);font-size:11.5px;font-weight:400;
+  letter-spacing:.04em;color:var(--ink-3);margin-left:10px}
+.bar .tm{font-family:var(--serif);font-size:11.5px;font-weight:400;font-style:italic;
+  color:var(--ink-2);letter-spacing:.03em;min-width:34px;text-align:center}
+.bar .seekrow .tm{min-width:40px;text-align:left}
+.bar .seekrow #t1{text-align:right}
+.bar .buf{font:10px/1.5 var(--font-mono,monospace);color:var(--brand-d);
+  padding:2px 6px;border:1px solid color-mix(in srgb,var(--brand) 28%,transparent);
+  border-radius:999px;white-space:nowrap;animation:bufpulse 1.1s ease-in-out infinite}
+@keyframes bufpulse{0%,100%{opacity:.55}50%{opacity:1}}
+
+/* ═══════════ 进度条（本轮重做）═══════════
+   目标：一条**墨线**，不是一根槽。
+   形态：静止时只是一条极淡的纸边；悬停时纸边显形；已播部分是一道向右渐深的墨。
+   上一版有 5 个可见元素（框、刻度、水、双色刃、点），这一版只有 3 个：
+     ① .tide 自己的下边框（纸边）
+     ② svg 里的 w1/w2（墨洇）
+     ③ bead（细竖笔，不是圆点）
+   高度从 30px 降到 26px，上下留白加大 —— 文艺感的密度靠留白，不靠元素。 */
+.tide{
+  height:18px;margin:5px 0 6px;border-radius:0;
+  border:0;border-bottom:1px solid color-mix(in srgb,var(--ink) 14%,transparent);
+  background:transparent;box-shadow:none;
+  transition:border-color .3s var(--ease-ios);
+}
+.tide:hover{border-bottom-color:color-mix(in srgb,var(--ink) 30%,transparent)}
+/* svg 不再裁形：墨洇自己止于路径，不需要管口 */
+.tide svg{border-radius:0;clip-path:none;overflow:hidden}
+/* ⚠️ 满铺必须**在这里**再写一次：这条皮肤里上面那条 `.bar svg{width:16px;height:16px}`
+   （给按键图标用的）也命中进度条的 <svg>，把整张 viewBox 压进 16×16 的小方块里
+   —— 症状是进度条上只有一处 6×11 的墨点，其它全空。
+   2026-10-20 已踩两次（上一版「科技感」同样死在这），所以这次连高宽带 display 一起锁死。 */
+.bar .tide svg{width:100%;height:100%;display:block}
+/* 取消上一版那层"柱面明暗"——它存在的理由是模拟玻璃管，而现在没有管了。
+   ⚠️ 但**不能直接把 .tide::after 删掉**：它是 .bub 的兄弟，删了不影响功能，
+      留着又会在纸上盖一层渐变。所以这里把它换成"极轻的纸面内阴影"。 */
+.tide::after{content:'';position:absolute;inset:auto 0 0 0;height:1px;z-index:1;
+  pointer-events:none;border-radius:0;
+  background:linear-gradient(90deg,
+    transparent,color-mix(in srgb,var(--brand) 34%,transparent) 12%,
+    color-mix(in srgb,var(--brand) 34%,transparent) 88%,transparent)}
+/* 槽底不画：纸上没有"凹槽" */
+.tide .trough{fill:transparent}
+/* 已播：两层墨。w1 是主体（由深到浅向下洇散），w2 是它的余晕。
+   ⚠️ 这两个是 <path> 填充，不是 stroke —— 想"细"只能靠 fill 的透明度与形状，
+      把 stroke-width 调小对 fill 毫无作用（上一版 .crest 才有 stroke）。
+   2026-10-20 二改：30%→22%、opacity .9→.82。原来那版读作"一条蓝色矩形"，
+   太实；水彩的密度靠叠出来的深浅差，不靠单层不透明度。 */
+/* 墨洇退成"纸背透出来的一层水光"，主读数交给底部那条实线；
+   两层都保留：一道是气质，一条是准头。 */
+.tide .w1{fill:color-mix(in srgb,var(--brand-d) 44%,var(--ink) 18%);opacity:.42}
+.tide .w2{fill:color-mix(in srgb,var(--brand) 20%,transparent);opacity:.26}
+/* 墨刃：不要发光。改成 1px 的深色细描边，像钢笔尖在纸上划出的那一线。 */
+.tide .crest{stroke:color-mix(in srgb,var(--brand) 62%,var(--ink));
+  stroke-width:1;stroke-linecap:round;fill:none;filter:none;opacity:.85}
+/* 高光那层直接关掉：纸不反光 */
+.tide .spec{display:none}
+/* 当前点：一枚 2×13 的竖笔（用 r 做不到细长，所以改用 stroke 长度表达）。
+   ⚠️ <circle> 无法变竖线 ⇒ 这里保留 circle 但压到 r=2.2 并把填充换成品牌色，
+      视觉上读作"朱笔点"，不读作"手柄"。 */
+/* 水面上的小珠与底部实线珠重复；保留后者（准），前者只留 cx 供探针读，不画。 */
+.tide .bead{display:none}
+.tide .rip{stroke:color-mix(in srgb,var(--brand) 46%,transparent);stroke-width:1}
+/* 压在墨洇底部的实线进度：SVG 圆珠在非等比缩放下会被压扁，这条 HTML 线负责"读得懂"。
+   三层：缓冲（浅）、已播（深）、当前点（朱砂小圆）；全部 pointer-events:none，
+   拖拽仍由 .tide 自己接。 */
+.tide .rail{position:absolute;left:0;right:0;bottom:0;height:3px;z-index:3;
+  pointer-events:none;border-radius:2px;overflow:visible;
+  background:color-mix(in srgb,var(--ink) 8%,transparent)}
+.tide .rail em,.tide .rail i{position:absolute;left:0;top:0;height:100%;width:100%;
+  transform:scaleX(0);transform-origin:left;border-radius:2px;display:block}
+.tide .rail em{background:color-mix(in srgb,var(--brand) 20%,transparent)}
+.tide .rail i{background:linear-gradient(90deg,color-mix(in srgb,var(--brand-d) 78%,var(--ink)),
+  color-mix(in srgb,var(--brand) 64%,var(--ink)));box-shadow:0 0 8px -2px color-mix(in srgb,var(--brand) 55%,transparent)}
+.tide .rail b{position:absolute;top:50%;left:0;width:9px;height:9px;border-radius:50%;
+  background:var(--brand-d);border:2px solid var(--panel);
+  transform:translate(-50%,-50%);box-shadow:0 0 0 1px color-mix(in srgb,var(--brand) 32%,transparent);
+  transition:width .18s var(--ease-ios),height .18s var(--ease-ios)}
+.tide:hover .rail b{width:11px;height:11px}
+/* 时间泡：上方一行小字，无框无底 —— 纸上的批注不套盒子 */
+.tide .bub{
+  bottom:calc(100% + 2px);
+  font-family:var(--serif);font-size:12px;font-style:italic;
+  color:var(--brand-d);background:transparent;border:0;box-shadow:none;
+  padding:0 2px;letter-spacing:.02em;
+}
+
+/* ── 音量：一根极细的墨线 + 一枚小圆珠，与进度条同一套语言 ── */
+.bar .vol{height:2px;border-radius:0;background:color-mix(in srgb,var(--ink) 18%,transparent)}
+.bar .vol::-webkit-slider-thumb{-webkit-appearance:none;width:9px;height:9px;border-radius:50%;
+  background:var(--brand);border:1.5px solid var(--panel);box-shadow:none}
+.bar .vol:hover::-webkit-slider-thumb{transform:scale(1.12)}
+
+/* 一枚"墨盘"：只在播放时转；它是播放器里唯一的圆形动势，不靠发光抢戏。 */
+.disc{width:30px;height:30px;border-radius:50%;flex:none;position:relative;
+  background:
+    repeating-radial-gradient(circle at 50% 50%,
+      color-mix(in srgb,var(--ink) 12%,transparent) 0 1px,
+      transparent 1px 4px),
+    radial-gradient(circle at 38% 32%,
+      color-mix(in srgb,#fff 30%,transparent),transparent 52%),
+    color-mix(in srgb,var(--ink) 8%,transparent);
+  border:1px solid color-mix(in srgb,var(--ink) 22%,transparent);
+  box-shadow:inset 0 1px 0 color-mix(in srgb,#fff 34%,transparent);
+  animation:discspin 7s linear infinite;animation-play-state:paused}
+.disc::after{content:'';position:absolute;left:50%;top:50%;width:6px;height:6px;
+  border-radius:50%;transform:translate(-50%,-50%);
+  background:var(--brand-d);box-shadow:0 0 0 2px var(--panel)}
+.disc.on{animation-play-state:running}
+@keyframes discspin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.disc{animation:none}}
+@media (max-width:760px){.disc{display:none}}
+/* 模式键已改成 .modes 四段文字控件（bgm_chart.css）；这里只留队列键尺寸。 */
+#playlistBtn{width:32px;height:32px}
+#playlistBtn.on{color:var(--brand-d);border-color:color-mix(in srgb,var(--brand) 50%,transparent)}
+
+/* 播放列表：纸面抽屉，不是第四块玻璃。当前行用品牌色细边和淡底，不另加滤镜。 */
+.queue{position:fixed;left:50%;bottom:124px;transform:translateX(-50%) translateY(10px);
+  width:min(520px,calc(100vw - 28px));max-height:50vh;z-index:39;display:flex;flex-direction:column;
+  background:color-mix(in srgb,var(--panel) 94%,transparent);
+  border:1px solid color-mix(in srgb,var(--line) 80%,transparent);border-radius:16px;
+  box-shadow:inset 0 1px 0 color-mix(in srgb,#fff 48%,transparent),0 18px 44px -18px color-mix(in srgb,var(--brand) 26%,transparent);
+  opacity:0;visibility:hidden;pointer-events:none;
+  transition:opacity .22s var(--ease-ios),transform .22s var(--ease-ios),visibility .22s}
+.queue.on{opacity:1;visibility:visible;pointer-events:auto;transform:translateX(-50%) translateY(0)}
+.qhead{display:flex;align-items:center;gap:9px;padding:9px 12px;border-bottom:1px solid var(--line);flex:none}
+.qseal{width:22px;height:22px;display:grid;place-items:center;flex:none;
+  border:1px solid color-mix(in srgb,var(--brand-d) 55%,transparent);color:var(--brand-d);
+  font:500 12px/1 var(--serif,serif);background:color-mix(in srgb,var(--brand) 8%,transparent)}
+.qhead b{font:500 13px/1.4 var(--serif,serif);color:var(--txt)}
+.qcount,.qmode{font:10px/1.4 var(--font-ui,sans-serif);color:var(--dim)}
+.qmode{color:var(--brand-d);margin-left:auto}
+.qhead #qclose{width:24px;height:24px;border:0;background:transparent;color:var(--dim);
+  font:18px/1 var(--font-ui,sans-serif);cursor:pointer;padding:0}
+.qhead #qclose:hover{color:var(--brand-d)}
+.qlist{overflow:auto;padding:3px 6px 6px;min-height:44px}
+.qempty{padding:18px 10px;text-align:center;font:11px/1.7 var(--font-ui,sans-serif);color:var(--dim)}
+.qrow{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:8px;align-items:center;
+  padding:6px 7px;border-bottom:1px solid color-mix(in srgb,var(--line) 58%,transparent);
+  cursor:pointer;border-left:2px solid transparent}
+.qrow:last-child{border-bottom:0}
+.qrow:hover{background:color-mix(in srgb,var(--brand) 7%,transparent)}
+.qrow.on{background:color-mix(in srgb,var(--brand-l) 52%,transparent);
+  border-left-color:var(--brand-d)}
+.qrow .qn{text-align:right;font:10px/1.4 var(--font-ui,sans-serif);color:var(--dim);
+  font-variant-numeric:tabular-nums}
+.qrow .qt{min-width:0;font:12px/1.45 var(--font-ui,sans-serif);color:var(--txt);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.qrow .qt i{display:block;font:9.5px/1.4 var(--font-ui,sans-serif);color:var(--dim);
+  font-style:normal;overflow:hidden;text-overflow:ellipsis}
+.qrow .qm{font:10px/1.4 var(--font-ui,sans-serif);color:var(--dim);font-variant-numeric:tabular-nums}
+
+/* 窄屏：把播放条从"桌面宽条"收成贴底的一行，标题让位给时间；
+   宽屏的 850px 是上限，不是最小宽度。 */
+@media (max-width:760px){
+  .bar{left:8px;right:8px;width:auto;border-radius:16px;padding:9px 12px 8px}
+  .bar .top{display:grid;grid-template-columns:34px 44px 34px minmax(0,1fr) 32px 32px;gap:6px}
+  .bar .buf,.bar .vol{display:none}
+  .queue{bottom:112px;max-height:44vh}
+  .seekrow{gap:6px}
+  .seekrow .tm{min-width:30px;font-size:10px}
+  .tide{height:16px;margin:0}
+  .cmeta{display:none}
+  .wrap{padding-bottom:112px}
+}
+/* 播放条是固定层：最后几行不能被它永久盖住。 */
+.wrap{padding-bottom:118px}
+/* 普通行也给一点点"跟手"：不缩放，只上浮 1px，和背景库/主页的卡片同一套手感。 */
+.row{transition:opacity .5s var(--ease-ios),transform .5s var(--ease-ios),
+  border-color var(--t-col) var(--ease-ios),box-shadow var(--t-col) var(--ease-ios),
+  background var(--t-col) var(--ease-ios)}
+.row:hover{transform:translateY(-1px)}
+.bar .vol::-moz-range-thumb{width:9px;height:9px;border-radius:50%;
+  background:var(--brand);border:1.5px solid var(--panel)}
+
+/* ── 提示行：衬线斜体小字，像书页的脚注 ── */
+.bar .hint{font-family:var(--serif);font-style:italic;font-size:11px;
+  letter-spacing:.03em;color:var(--ink-3);margin-top:1px}
+
+@media (max-width:860px){
+  .bar{padding:13px 15px 11px;border-radius:17px}
+  .bar button{width:33px;height:33px}
+  #pp{width:41px;height:41px}
+  .tide{height:23px;margin:11px 0 7px}
+}
+
 @media (prefers-reduced-motion:reduce){
   .amb i{animation:none}.row{transition:opacity .2s linear,transform .2s linear}
   .row.playing .eq u{animation:none;height:60%}}
 </style>
+<link rel="stylesheet" href="bgm_chart.css">
 </head>
-<body>
-<div class="amb"><i></i><i></i><i></i></div>
+<body class="chart force-water">
+<div id="bootveil" aria-hidden="true">
+  <div class="bv-inner"><div class="bv-ink"><i></i><i></i><i></i></div>
+    <p class="bv-t">正在整理音乐库…</p><p class="bv-s">读取曲目、专辑与活动回忆</p>
+    <span class="bv-line"></span></div>
+</div>
+<script>setTimeout(function(){var b=document.getElementById('bootveil');if(b&&!b.classList.contains('off')){
+  b.style.opacity='0';b.style.pointerEvents='none';setTimeout(function(){try{b.remove()}catch(e){}},700);}},12000);</script>
+<div class="chartbg" aria-hidden="true"></div>
+<div class="chartlayer" aria-hidden="true">
+  <div class="grid"></div>
+  <svg class="chart-route" viewBox="0 0 1200 900" preserveAspectRatio="none">
+    <path d="M-40 690 C 180 610, 260 780, 470 610 S 760 430, 920 520 S 1080 690, 1240 470"/>
+    <path d="M-30 260 C 160 180, 320 330, 520 250 S 820 120, 1240 210"/>
+  </svg>
+  <svg class="chart-coast" viewBox="0 0 1200 900" preserveAspectRatio="none">
+    <path d="M-40 742 C 90 690 150 726 225 690 S 345 630 425 668 S 540 754 630 706 S 780 632 890 676 S 1050 746 1240 690"/>
+    <path d="M-40 772 C 90 720 150 756 225 720 S 345 660 425 698 S 540 784 630 736 S 780 662 890 706 S 1050 776 1240 720" opacity=".55"/>
+    <path d="M-40 802 C 90 750 150 786 225 750 S 345 690 425 728 S 540 814 630 766 S 780 692 890 736 S 1050 806 1240 750" opacity=".28"/>
+  </svg>
+  <div class="soundings" aria-hidden="true">
+    <span style="left:7%;top:29%">7</span><span style="left:13%;top:42%">12</span>
+    <span style="left:4%;top:57%">21</span><span style="left:19%;top:67%">9</span>
+    <span style="left:73%;top:24%">18</span><span style="left:86%;top:38%">5</span>
+    <span style="left:78%;top:56%">31</span><span style="left:91%;top:68%">8</span>
+    <span style="left:63%;top:78%">14</span><span style="left:44%;top:85%">6</span>
+  </div>
+  <svg class="chart-rose" viewBox="0 0 200 200">
+    <circle cx="100" cy="100" r="80"/><circle cx="100" cy="100" r="54"/>
+    <path d="M100 10 L108 92 L190 100 L108 108 L100 190 L92 108 L10 100 L92 92 Z"/>
+    <path d="M100 38 L100 162 M38 100 L162 100" opacity=".55"/>
+    <path d="M100 20 L100 180 M20 100 L180 100 M43 43 L157 157 M43 157 L157 43" opacity=".38"/>
+    <path d="M100 20 L118 100 L100 180 L82 100 Z" opacity=".55"/>
+    <text x="100" y="26" text-anchor="middle">N</text>
+    <text x="100" y="187" text-anchor="middle">S</text>
+    <text x="20" y="104" text-anchor="middle">W</text>
+    <text x="180" y="104" text-anchor="middle">E</text>
+  </svg>
+  <div class="frame"></div>
+</div>
 <header>
   <a class="back" href="index.html">← 资产浏览器</a>
-  <h1>音乐库</h1>
+  <div class="mast">
+    <h1>音乐库</h1>
+  </div>
   <span class="sub" id="sub">载入中…</span>
   <span class="sp"></span>
+  <svg class="chartmark" viewBox="0 0 64 64" aria-hidden="true">
+    <circle cx="32" cy="32" r="25"/><circle cx="32" cy="32" r="15"/>
+    <path d="M32 7 L35 29 L57 32 L35 35 L32 57 L29 35 L7 32 L29 29 Z"/>
+  </svg>
   <div class="opt" id="gTheme" title="昼 / 夜配色（状态会记住）">
     <button data-t="light">昼</button><button data-t="dark">夜</button>
   </div>
 </header>
 
 <div class="wrap">
-  <div class="tools"><input class="q" id="q" placeholder="搜曲名 / 中文 / 标识符 / 舰名   （/ 聚焦）" autocomplete="off"></div>
-  <div class="grp" id="gUsage"><span>用途</span></div>
-  <div class="grp" id="gScene"><span>出处</span></div>
-  <div class="grp" id="gAlbum"><span>专辑</span></div>
-  <div id="list"></div>
+  <aside class="legend">
+    <div class="legend-head">
+      <b>航海图例</b>
+    </div>
+    <div class="tools"><input class="q" id="q" placeholder="搜曲名 / 中文 / 标识符 / 舰名   （/ 聚焦）" autocomplete="off"><div class="opt" id="gDensity" title="曲目行密度（状态会记住）：舒适=全信息，紧凑=单行标识、一屏更多首"><button data-d="cozy" class="on">舒适</button><button data-d="compact">紧凑</button></div></div>
+    <div class="grp" id="gUsage"><span>用途</span></div>
+    <div class="grp" id="gScene"><span>出处</span></div>
+    <div class="grp" id="gEvent"><span>活动回忆</span>
+      <select id="fEvent" title="来自 memory_storyline 的回忆章节名；只覆盖部分曲目，不是全量活动目录">
+        <option value="">全部活动</option>
+      </select>
+    </div>
+    <div class="grp" id="gAlbum"><span>专辑</span></div>
+    <div class="grp"><span>收藏</span><span class="chip" id="cFav" title="只看已收藏的曲子">★ 只看收藏<b id="favN">0</b></span></div>
+  </aside>
+  <section class="ledger">
+    <div class="ledger-head" aria-hidden="true"><span>No.</span><span>曲目 / 标识</span><span>时长</span><span>大小</span><span></span></div>
+    <div id="list"></div>
+  </section>
 </div>
 
 <div class="bar" id="bar">
+  <svg class="barwater" viewBox="0 0 1200 28" preserveAspectRatio="none" aria-hidden="true">
+    <path class="bw1" d="M0 15 C 40 6 80 24 120 15 S 200 6 240 15 S 320 24 360 15 S 440 6 480 15 S 560 24 600 15 S 680 6 720 15 S 800 24 840 15 S 920 6 960 15 S 1040 24 1080 15 S 1160 6 1200 15 L1200 28 L0 28 Z"/>
+    <path class="bw2" d="M0 20 C 50 12 100 27 150 20 S 250 12 300 20 S 400 27 450 20 S 550 12 600 20 S 700 27 750 20 S 850 12 900 20 S 1000 27 1050 20 S 1150 12 1200 20 L1200 28 L0 28 Z"/>
+    <path class="bwcrest" d="M0 15 C 40 6 80 24 120 15 S 200 6 240 15 S 320 24 360 15 S 440 6 480 15 S 560 24 600 15 S 680 6 720 15 S 800 24 840 15 S 920 6 960 15 S 1040 24 1080 15 S 1160 6 1200 15"/>
+  </svg>
+  <svg class="barcompass" viewBox="0 0 100 100" aria-hidden="true">
+    <circle cx="50" cy="50" r="38"/><circle cx="50" cy="50" r="24"/>
+    <path d="M50 6 L55 45 L94 50 L55 55 L50 94 L45 55 L6 50 L45 45 Z"/>
+    <path d="M50 14 L50 86 M14 50 L86 50 M25 25 L75 75 M25 75 L75 25" opacity=".5"/>
+  </svg>
+  <svg class="barwave" viewBox="0 0 1000 8" preserveAspectRatio="none" aria-hidden="true">
+    <path d="M0 4 C 42 0 84 8 126 4 S 210 0 252 4 S 336 8 378 4 S 462 0 504 4 S 588 8 630 4 S 714 0 756 4 S 840 8 882 4 S 966 0 1000 4"/>
+  </svg>
+  <span class="bc tl" aria-hidden="true"></span><span class="bc tr" aria-hidden="true"></span>
+  <span class="bc bl" aria-hidden="true"></span><span class="bc br" aria-hidden="true"></span>
+  <div class="modes" role="group" aria-label="播放模式">
+    <span class="mlabel">播放模式</span>
+    <button type="button" data-mode="seq" aria-pressed="false">顺序</button>
+    <button type="button" data-mode="loop" aria-pressed="false">列表循环</button>
+    <button type="button" data-mode="one" aria-pressed="false">单曲循环</button>
+    <button type="button" data-mode="shuffle" aria-pressed="false">随机</button>
+    <span class="mhint">M 切换</span>
+  </div>
+  <div class="seekrow">
+    <span class="tm" id="t0">0:00</span>
   <div class="tide" id="tide">
     <svg viewBox="0 0 1000 46" preserveAspectRatio="none" aria-hidden="true">
       <defs>
-        <clipPath id="clip"><rect x="0" y="0" width="1000" height="46" rx="12"/></clipPath>
         <linearGradient id="g1" x1="0" y1="0" x2="0" y2="1">
           <stop offset="0" style="stop-color:var(--brand);stop-opacity:.62"/>
           <stop offset="1" style="stop-color:var(--brand-d);stop-opacity:.30"/></linearGradient>
         <linearGradient id="g2" x1="0" y1="0" x2="0" y2="1">
           <stop offset="0" style="stop-color:var(--brand);stop-opacity:.26"/>
           <stop offset="1" style="stop-color:var(--brand);stop-opacity:.10"/></linearGradient>
+        <!-- 笔触横向淡入淡出（2026-10-20 加）。
+             为什么不用 mask：mask 的渐变是固定坐标系写的，而"前沿在哪"每帧都在变，
+             固定渐变追不上 —— 前沿会是一条硬边，正是要消掉的那个东西。
+             改法是把同一层横向渐变**每帧重设 stop 的 x 位置**（见 draw() 里的 inkGrad），
+             让淡出窗口始终贴着当前进度。userSpaceOnUse 才能用 viewBox 坐标（0..1000）。 -->
+        <linearGradient id="ink1" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="1000" y2="0">
+          <stop id="k1a" offset="0" style="stop-color:#fff;stop-opacity:0"/>
+          <stop id="k1b" offset="0.06" style="stop-color:#fff;stop-opacity:.55"/>
+          <stop id="k1c" offset="0.5" style="stop-color:#fff;stop-opacity:1"/>
+          <stop id="k1d" offset="0.92" style="stop-color:#fff;stop-opacity:.72"/>
+          <stop id="k1e" offset="1" style="stop-color:#fff;stop-opacity:0"/>
+        </linearGradient>
+        <linearGradient id="ink2" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="1000" y2="0">
+          <stop id="k2a" offset="0" style="stop-color:#fff;stop-opacity:0"/>
+          <stop id="k2b" offset="0.06" style="stop-color:#fff;stop-opacity:.45"/>
+          <stop id="k2c" offset="0.5" style="stop-color:#fff;stop-opacity:1"/>
+          <stop id="k2d" offset="0.9" style="stop-color:#fff;stop-opacity:.6"/>
+          <stop id="k2e" offset="1" style="stop-color:#fff;stop-opacity:0"/>
+        </linearGradient>
+        <!-- 两层合成：纵向的墨色渐变 × 横向的笔触浓淡。-->
+        <mask id="m1" maskUnits="userSpaceOnUse" x="0" y="0" width="1000" height="46">
+          <rect x="0" y="0" width="1000" height="46" fill="url(#ink1)"/></mask>
+        <mask id="m2" maskUnits="userSpaceOnUse" x="0" y="0" width="1000" height="46">
+          <rect x="0" y="0" width="1000" height="46" fill="url(#ink2)"/></mask>
       </defs>
-      <g clip-path="url(#clip)">
+      <!-- 裁形只用 CSS 那一条（.tide svg{clip-path:inset(0 round 999px)}）。
+           原来这里还有个 SVG clipPath rx=12：svg 是 preserveAspectRatio=none 拉伸的，
+           viewBox 里写死的圆角在非等比缩放后两端会成椭圆，比 CSS 胶囊更紧，会把管口削平。 -->
+      <g>
       <rect class="trough" x="0" y="0" width="1000" height="46"/>
-      <path class="w2" id="w2" d="" fill="url(#g2)"/><path class="w1" id="w1" d="" fill="url(#g1)"/>
+      <path class="w2" id="w2" d="" fill="url(#g2)" mask="url(#m2)"/><path class="w1" id="w1" d="" fill="url(#g1)" mask="url(#m1)"/>
       <path class="spec" id="spec" d=""/>
       <path class="crest" id="crest" d=""/>
       <circle class="rip" id="rip" cx="0" cy="23" r="2"/>
       <circle class="bead" id="bead" cx="0" cy="17" r="4.5"/></g>
     </svg>
+    <!-- 水面之上再压一条清晰的墨线：SVG 是 preserveAspectRatio=none 拉伸的，
+         圆形珠与 24px 管壁在窄高度下会被压扁；这条 HTML 线才是"读得懂"的进度。 -->
+    <span class="rail" aria-hidden="true"><em id="tidebuf"></em><i id="tidefill"></i><b id="tidebead"></b></span>
     <span class="bub" id="bub">0:00</span>
+  </div>
+    <span class="tm" id="t1">0:00</span>
   </div>
   <div class="top">
     <button id="prev" title="上一首（Ctrl+←）"><svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zm3 7l9 7V5z"/></svg></button>
     <button id="pp" title="播放 / 暂停（空格）"><svg viewBox="0 0 24 24"><path id="ppath" d="M8 5v14l11-7z"/></svg></button>
     <button id="next" title="下一首（Ctrl+→）"><svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM6 19l9-7-9-7z"/></svg></button>
-    <span class="tm" id="t0">0:00</span>
-    <span class="cur" id="cur">—</span>
-    <span class="tm" id="t1">0:00</span>
-    <button id="lp" title="单曲循环"><svg viewBox="0 0 24 24"><path d="M7 7h10v3l4-4-4-4v3H5v6h2zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2z"/></svg></button>
+    <span class="disc" id="disc" aria-hidden="true"><i></i></span>
+    <span class="curwrap"><span class="cur" id="cur">—</span><span class="cmeta" id="cmeta"></span></span>
+    <span class="buf" id="buf" hidden>缓冲中</span>
+    <button id="playlistBtn" title="播放列表（L）"><svg viewBox="0 0 24 24"><path d="M4 6h13v2H4zm0 5h13v2H4zm0 5h8v2H4zM19 5h2v11a3 3 0 1 1-2-2.83V5z"/></svg></button>
     <input class="vol" id="vol" type="range" min="0" max="1" step="0.01" title="音量（↑↓）">
   </div>
-  <div class="hint" id="hint">拖动水面就是进度 · 空格播放/暂停 · ↑↓ 音量 · / 搜索</div>
+  <div class="hint" id="hint">拖动墨线就是进度 · 空格播放/暂停 · M 模式 · L 播放列表 · / 搜索</div>
+<script src="loading.js"></script>
+</div>
+<!-- 音乐库页使用自己的海图背景（bgm_chart_bg.webp）；站点动态/水面背景只在其它页加载。 -->
+
+<!-- 播放列表：默认不挂 backdrop-filter（本页只允许播放器/搜索框/正在播放行三盒），
+     用纸面半透 + 细边，和播放器的玻璃分工。 -->
+<div class="queue" id="queue" aria-hidden="true">
+  <div class="qhead" title="拖动行排序；悬停行可「下一首播放」或「删除」"><span class="qseal">曲</span><b>播放列表</b><span class="qcount" id="qcount">—</span><span class="qmode" id="qmode">顺序播放</span><span class="qhint">拖动排序 · 悬停行可操作</span><button id="qorder" type="button" title="恢复原始顺序" aria-label="恢复原始顺序" hidden>⇅</button><button id="qreset" type="button" title="复位列表位置（回到顶部）" aria-label="复位列表位置">↺</button><button id="qclose" type="button" title="关闭播放列表">×</button></div>
+  <div class="qlist" id="qlist"></div>
 </div>
 
+<script src="favorites.js"></script>
+<script src="water_bg.js"></script>
 <script>
 const P='';
-let T=[],view=[],idx=-1,fU='',fS='',fA='',knownDur=0;
+let T=[],view=[],queue=[],idx=-1,fU='',fS='',fA='',fE='',knownDur=0,fFav=false;
+let QOPEN=false, SHUF_HIST=[];
+/* 队列的“位置”有两层：滚动位置（弹出自恢复）与拖动后的顺序（可恢复原序）。
+   QSCROLL 走 sessionStorage：同一标签页关了再开，回到上次看到的那一段。 */
+let QSCROLL=0, QORIG=null, QREORDER=false, QDRAG=-1, QDROP=-1;
+const QSCROLL_KEY='gallery.bgmQueueScroll';
+const MODES=['seq','loop','one','shuffle'];
+const MODE_NAMES={seq:'顺序播放',loop:'列表循环',one:'单曲循环',shuffle:'随机播放'};
+let MODE='seq';
+try{ const m=localStorage.getItem('gallery.bgmMode'); if(MODES.includes(m)) MODE=m; }catch(e){}
+/* 行密度：舒适（默认）/ 紧凑，状态记住。紧凑档只压排版不删信息（slug 与曲名同行、tags 缩小）。 */
+(function(){
+  const KEY='gallery.bgmDensity'; let d='cozy';
+  try{ if(localStorage.getItem(KEY)==='compact') d='compact'; }catch(e){}
+  const paint=()=>{ document.body.classList.toggle('compact',d==='compact');
+    document.querySelectorAll('#gDensity button').forEach(b=>b.classList.toggle('on',b.dataset.d===d)); };
+  document.getElementById('gDensity').addEventListener('click',e=>{
+    const b=e.target.closest('button'); if(!b||b.dataset.d===d) return;
+    d=b.dataset.d; try{localStorage.setItem(KEY,d)}catch(e){} paint(); });
+  paint();
+})();
 const A=new Audio(); A.volume=+(localStorage.getItem('gallery.vol')??0.8);
+/* 缓冲状态说人话：只在真的等数据时显示一枚小胶囊，不拿"转圈"装饰正常播放。 */
+function setBuf(on){ const b=$('buf'); if(b) b.hidden=!on; }
+['waiting','stalled'].forEach(ev=>A.addEventListener(ev,()=>setBuf(true)));
+['playing','canplay','seeked'].forEach(ev=>A.addEventListener(ev,()=>setBuf(false)));
 const $=id=>document.getElementById(id);
 const mmss=s=>{s=Math.max(0,Math.round(s||0));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
 const name=t=>t.title_cn||t.title;
@@ -274,9 +832,12 @@ function wavePath(prog,ph,am,base,dir){
   let d=`M0 ${H}L0 ${surfY(0,ph*dir,am,base).toFixed(2)}`;
   for(let x=8;x<=x1;x+=6) d+=`L${Math.min(x,x1).toFixed(1)} ${surfY(x,ph*dir,am,base).toFixed(2)}`;
   /* 前沿不能直接 `L x1 H` —— 那是一刀垂直壁，读作悬崖不读作水。
-     用一条 x 方向带偏移的二次曲线把水面收进池底，就是弯月面。 */
-  const yE=surfY(x1,ph*dir,am,base);
-  return d+`Q${(x1+2.5).toFixed(1)} ${(yE+7).toFixed(2)} ${x1.toFixed(1)} ${H}Z`;
+     原版用 2.5px 的 x 偏移做弯月面，实测放大看**仍然是一条直边**（2026-10-20 量过：
+     2.5/1000 的偏移在 894px 宽上只有 2.2px，等于没有）。
+     改成一段真长度的斜收：横向收 14px、纵向落到池底，读作"水退回去"而不是"被切开"。 */
+  const xE=Math.max(0,x1-26);
+  const yE=surfY(xE,ph*dir,am,base);
+  return d+`C${xE.toFixed(1)} ${(yE+2).toFixed(2)} ${x1.toFixed(1)} ${(yE+11).toFixed(2)} ${x1.toFixed(1)} ${H}Z`;
 }
 function crestPath(prog,ph,am,base){
   const x1=prog*W;let d='';
@@ -300,26 +861,81 @@ function draw(){
   $('spec').setAttribute('d',prog>0?crestPath(prog,phase+0.5,a,SURF+2.6):'');
   $('bead').setAttribute('cx',(prog*W).toFixed(1));
   $('bead').setAttribute('cy',(SURF+Math.sin(prog*W/W*K1+phase)*a).toFixed(1));
+  inkGrad(prog);
+  /* 墨洇要止于墨线：把已播部分的填充往纸沿方向压 —— 文艺版进度条只有 3 个可见元素，
+     元素少了，边界质量就变成了主要观感。只需改一次 transform，不新增元素。 */
+  $('w1').style.opacity = prog>0 ? '' : '0';
+  $('w2').style.opacity = prog>0 ? '' : '0';
+  /* 实线层：已播、缓冲、当前点。与 SVG 的墨洇分开，保证窄高度下仍读得懂。 */
+  const rf=$('tidefill'), rb=$('tidebead'), rbuf=$('tidebuf');
+  if(rf) rf.style.transform='scaleX('+prog.toFixed(4)+')';
+  if(rb) rb.style.left=(prog*100).toFixed(3)+'%';
+  if(rbuf){
+    let bf=0;
+    try{
+      if(A.buffered&&A.buffered.length){
+        const d=A.duration;
+        if(isFinite(d)&&d>0) bf=Math.max(0,Math.min(1,A.buffered.end(A.buffered.length-1)/d));
+      }
+    }catch(e){}
+    rbuf.style.transform='scaleX('+bf.toFixed(4)+')';
+  }
 }
+/* 笔触浓淡：让两端的墨自己化开，而不是被路径切一刀。
+   起点淡入固定 26px（纸边不该有硬头）；前沿淡出窗口随 pro，取"已播宽度的 18%"，
+   但**夹在 18~70px** —— 太窄等于没淡出，太宽会把整条染成半透明。
+   ⚠️ 用 setAttribute('offset') 而不是 style.offset：后者在部分内核里不触发重绘。 */
+const inkGrad=(prog)=>{
+  const x1=Math.max(0,prog*W);
+  const fade=Math.min(70,Math.max(18,x1*0.18));
+  const s1=26/W, s4=Math.max(s1+0.001,(x1-fade)/W);
+  const set=(id,v)=>$(id).setAttribute('offset',Math.max(0,Math.min(1,v)).toFixed(4));
+  set('k1b',s1); set('k1d',s4);
+  set('k2b',s1); set('k2d',s4);
+};
 const total=()=>isFinite(A.duration)&&A.duration>0?A.duration:knownDur;
 
 /* ───────── 数据 ───────── */
 async function boot(){
   let j;
-  try{ j=await (await fetch(P+'bgm.json',{cache:'no-store'})).json() }
-  catch(e){ $('list').innerHTML='<div class="empty">读不到 <code>bgm.json</code>。<br>生成：'+
-    '<code>py -3 scripts/build_bgm_index.py</code></div>'; $('sub').textContent='数据缺失'; return }
+  try{ j=window.InkLoad ? await InkLoad.fetchJSON(P+'bgm.json','读取音乐索引')
+                        : await (await fetch(P+'bgm.json',{cache:'no-store'})).json() }
+  catch(e){
+    $('list').innerHTML='<div class="empty">读不到 <code>bgm.json</code>。<br>生成：'+
+      '<code>py -3 scripts/build_bgm_index.py</code></div>'; $('sub').textContent='数据缺失';
+    if(window.InkLoad){ InkLoad.fail('音乐索引读取失败'); InkLoad.bootDone(); }
+    return;
+  }
   T=j.tracks; const c=j.counts;
-  $('sub').textContent=`${c.tracks} 首 · ${c.hours} 小时 · ${c.mb} MB · 官方中文名 ${c.named_cn} · 有出处 ${c.with_scene}`;
+  $('sub').textContent=`${c.tracks} 首 · ${c.hours} 小时 · ${c.mb} MB · 官方中文名 ${c.named_cn} · 有出处 ${c.with_scene}`+
+    (c.with_event?` · 活动回忆 ${c.with_event}`:'');
   chips('gUsage','usage',c.usages,'用途');chips('gScene','scene',c.scene_kinds,'出处');
   chips('gAlbum','album',[...new Set(T.map(t=>t.album).filter(Boolean))],'专辑');
+  /* 活动是"名单"不是"标签墙"：95 个章节铺成 chip 会把首屏吃掉，用下拉。 */
+  const evs=c.events||[], sel=$('fEvent');
+  if(evs.length){
+    sel.insertAdjacentHTML('beforeend',evs.map(e=>{
+      const n=T.filter(t=>(t.events||[]).includes(e)).length;
+      return `<option value="${esc(e)}">${esc(e)} (${n})</option>`;
+    }).join(''));
+  }else{
+    sel.disabled=true; sel.title='这一轮 bgm.json 没有活动字段（旧索引），先跑 build_bgm_index.py';
+  }
   render();
   const th=$('gTheme');th.querySelector('[data-t="'+(document.documentElement.dataset.theme||'light')+'"]')
     .classList.add('on');
   th.onclick=e=>{const b=e.target.closest('button');if(!b)return;
     [...th.querySelectorAll('button')].forEach(x=>x.classList.toggle('on',x===b))};
   if(!REDUCE) raf=requestAnimationFrame(t=>{last=t;tick(t)}); else draw();
+  if(window.InkLoad) InkLoad.bootDone();
+  /* 收藏：委托点击要在第一次 render() 之后挂（星标是拼进 innerHTML 的，没有委托就没人接点击，
+     而且不会报错，只是点了没反应）。点星之后若正开着「只看收藏」必须立刻重筛。 */
+  if(window.Fav){ Fav.bind(); favCount();
+    document.getElementById('cFav').onclick=()=>{ fFav=!fFav;
+      document.getElementById('cFav').classList.toggle('on',fFav); render(); };
+    document.addEventListener('favchange',()=>{ favCount(); if(fFav) render(); }); }
 }
+function favCount(){ document.getElementById('favN').textContent=Fav.count('bgm'); }
 function chips(box,key,vals,label){
   if(!vals.length)return;
   const cnt=v=>key==='usage'?T.filter(t=>t.usage===v).length
@@ -333,14 +949,20 @@ const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',
 
 function render(){
   const q=$('q').value.trim().toLowerCase();
+  /* 收藏的单位是一首曲子，键用 slug（稳定标识）—— 用行号会在换筛选后全部错位 */
   view=T.filter(t=>(!fU||t.usage===fU)&&(!fA||t.album===fA)&&(!fS||t.scenes.some(s=>s.t===fS))&&
+    (!fE||(t.events||[]).includes(fE))&&
+    (!fFav||(window.Fav&&Fav.has('bgm',t.slug)))&&
     (!q||name(t).toLowerCase().includes(q)||t.slug.toLowerCase().includes(q)||
       (t.title_cn||'').toLowerCase().includes(q)||(t.ship||'').includes(q)));
+  const curSlug=queue[idx]&&queue[idx].slug;
   const tags=t=>{const a=[];
     /* 预算 3 个标签，其余折进 +N（全量留在 title 里）—— 归属是线索，不是把整张表搬到脸上 */
     const all=[];
     if(t.album)all.push(['al',t.album,'官方专辑']);
     if(t.ship)all.push(['sh',t.ship,'关联角色']);
+    /* 活动回忆放最前：它是这次新增的活动级归属，别被专辑/出处挤掉 */
+    (t.events||[]).forEach(e=>all.push(['ev',e,'活动回忆：'+e]));
     /* 一张表 = 一个标签：`远征地图·远汇点作战` 比并排两个标签读得清楚，
        也顺手把"类别"和"行名"的关系写明了（拆两个标签会让人以为是两个不同出处）*/
     t.scenes.forEach(s=>all.push(['',s.t+(s.n?'·'+s.n:''),s.t+(s.n?'：'+s.n:'')]));
@@ -350,10 +972,11 @@ function render(){
     if(hide.length)a.push(`<span class="tag" title="${esc(hide.map(h=>h[1]).join(' · '))}">+${hide.length}</span>`);
     return a.length?`<span class="tags">${a.join('')}</span>`:''};
   $('list').innerHTML=view.length?view.map((t,i)=>`
-    <div class="row${i===idx?' playing':''}" data-i="${i}">
-      <span class="no">${i+1}</span>
+    <div class="row${t.slug===curSlug?' playing':''}" data-i="${i}">
+      <span class="no">${String(i+1).padStart(3,'0')}</span>
       <span><span class="nm">${esc(name(t))}</span><span class="en">${esc(t.slug)}</span>${tags(t)}</span>
       <span class="mt">${mmss(t.dur)}<i>${mb(t.size)}</i></span>
+      <span class="favc"><button class="rownext" data-i="${i}" type="button" title="下一首播放" aria-label="下一首播放">↳</button>${window.Fav?Fav.btn('bgm',t.slug,name(t)):''}</span>
       <button class="play" data-i="${i}" title="播放"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
         <span class="eq"><u></u><u></u><u></u></span></button>
     </div>`).join(''):'<div class="empty">没有匹配的曲子</div>';
@@ -371,23 +994,229 @@ function reveal(){
   rows.forEach(r=>io.observe(r));
 }
 
-function play(i){
+function ensureQueue(){ if(!queue.length){ queue=view.slice(); markQueueOrigin(); } return queue.length; }
+function randIdx(){
+  if(queue.length<2) return 0;
+  let n; do{ n=Math.floor(Math.random()*queue.length); }while(n===idx);
+  return n;
+}
+function step(d){
+  if(!ensureQueue()) return;
+  if(MODE==='shuffle'){
+    if(d<0 && SHUF_HIST.length){ playQueue(SHUF_HIST.pop()); return; }
+    if(d>0){ SHUF_HIST.push(idx); playQueue(randIdx()); return; }
+  }
+  let n=idx+d;
+  if(n<0)n=queue.length-1;
+  if(n>=queue.length)n=0;
+  playQueue(n);
+}
+function playView(i){
   if(i<0||i>=view.length)return;
-  idx=i;const t=view[i];
+  /* 从主列表点一首 = 以当前筛选结果作为新队列；随机历史也重置。 */
+  queue=view.slice(); SHUF_HIST=[];
+  markQueueOrigin();
+  playQueue(i);
+}
+function playQueue(i){
+  if(i<0||i>=queue.length)return;
+  idx=i; const t=queue[i];
   knownDur=t.dur||0;                        /* 服务器无 Range 时 A.duration 是 Infinity，先用手上的真值 */
   A.src=t.url;A.play().catch(()=>{});
   $('bar').classList.add('on');$('cur').innerHTML=esc(name(t))+(t.title_cn&&t.title!==t.title_cn?`<i>${esc(t.title)}</i>`:'');
+  $('cmeta').textContent=[t.album,t.usage,(t.events||[])[0]].filter(Boolean).join(' · ');
   $('t1').textContent=mmss(knownDur);document.title=name(t)+' · 音乐库';
-  [...document.querySelectorAll('.row')].forEach(r=>r.classList.toggle('playing',+r.dataset.i===i));
+  [...document.querySelectorAll('#list .row')].forEach(r=>{
+    const it=view[+r.dataset.i];
+    r.classList.toggle('playing', !!it&&it.slug===t.slug);
+  });
+  if(QOPEN) renderQueue();
   $('hint').classList.add('off');
 }
-A.addEventListener('play',()=>{$('ppath').setAttribute('d','M6 5h4v14H6zm8 0h4v14h-4z')});
-A.addEventListener('pause',()=>{$('ppath').setAttribute('d','M8 5v14l11-7z')});
-A.addEventListener('ended',()=>$('lp').classList.contains('on')?(A.currentTime=0,A.play()):play(idx+1));
+A.addEventListener('play',()=>{$('ppath').setAttribute('d','M6 5h4v14H6zm8 0h4v14h-4z');
+  const d=$('disc'); if(d) d.classList.add('on');});
+A.addEventListener('pause',()=>{$('ppath').setAttribute('d','M8 5v14l11-7z');
+  const d=$('disc'); if(d) d.classList.remove('on');});
+A.addEventListener('ended',()=>{
+  if(MODE==='one'){ A.currentTime=0; A.play(); return; }
+  if(MODE==='shuffle'){ step(1); return; }
+  if(MODE==='loop'){ if(ensureQueue()) playQueue((idx+1)%queue.length); return; }
+  /* 顺序播放：到末尾停住，不偷偷回到第一首。 */
+  if(queue.length && idx+1<queue.length) playQueue(idx+1);
+  else { A.pause(); A.currentTime=0; }
+});
 A.addEventListener('timeupdate',()=>{$('t0').textContent=mmss(A.currentTime)});
 A.addEventListener('loadedmetadata',()=>{if(isFinite(A.duration)&&A.duration>0)$('t1').textContent=mmss(A.duration)});
 
+function nextMode(m){ return MODES[(MODES.indexOf(m)+1)%MODES.length]; }
+function setMode(m,silent){
+  if(!MODES.includes(m)) m='seq';
+  MODE=m;
+  try{ localStorage.setItem('gallery.bgmMode',m); }catch(e){}
+  A.loop=false;
+  /* 四种模式是四个常驻文字键：当前项朱砂下划线，旁边始终写全名。
+     旧版把四个模式藏在一个 32px 图标键里，loop/one 图标几乎一样，用户读成"只有三种、没有循环"。 */
+  document.querySelectorAll('.modes [data-mode]').forEach(b=>{
+    const on=b.dataset.mode===m;
+    b.classList.toggle('on',on);
+    b.setAttribute('aria-pressed',on?'true':'false');
+    b.title=MODE_NAMES[b.dataset.mode]+'（M 切换）';
+  });
+  const qm=$('qmode'); if(qm) qm.textContent=MODE_NAMES[m];
+  if(!silent){ /* 只改状态，不弹 toast 打断看列表 */ }
+}
+function markQueueOrigin(){
+  QORIG=queue.map(t=>t.slug);
+  QREORDER=false;
+  updateQOrderBtn();
+}
+function queueOrderDirty(){
+  if(!QORIG) return false;
+  const orig=QORIG.filter(s=>queue.some(t=>t.slug===s));
+  return queue.some((t,i)=>t.slug!==orig[i]);
+}
+function updateQOrderBtn(){ const b=$('qorder'); if(b) b.hidden=!QREORDER; }
+function syncPlayingRow(){
+  const curSlug=queue[idx]&&queue[idx].slug;
+  [...document.querySelectorAll('#list .row')].forEach(r=>{
+    const it=view[+r.dataset.i];
+    r.classList.toggle('playing', !!it&&it.slug===curSlug);
+  });
+}
+function flashRow(row){
+  if(!row) return;
+  row.classList.add('nextflash');
+  setTimeout(()=>row.classList.remove('nextflash'),650);
+}
+/* 主列表的「下一首播放」：没有队列就从这首开始；已有队列就插到当前曲之后。 */
+function addNextFromMain(i){
+  const t=view[i]; if(!t) return;
+  const row=document.querySelector('#list .row[data-i="'+i+'"]');
+  if(!queue.length){ queue=[t]; markQueueOrigin(); playQueue(0); flashRow(row); return; }
+  const curSlug=queue[idx]&&queue[idx].slug;
+  if(t.slug===curSlug){ flashRow(row); return; }
+  const at=queue.findIndex(x=>x.slug===t.slug);
+  if(at>=0){ queue.splice(at,1); if(at<idx) idx--; }
+  const insert=idx<0?0:idx+1;
+  queue.splice(insert,0,t);
+  idx=curSlug?queue.findIndex(x=>x.slug===curSlug):-1;
+  QREORDER=queueOrderDirty();
+  updateQOrderBtn(); renderQueue(); syncPlayingRow(); queueScrollSave();
+  flashRow(row);
+}
+function queueScrollSave(){
+  const el=$('qlist'); if(!el) return;
+  QSCROLL=el.scrollTop;
+  try{ sessionStorage.setItem(QSCROLL_KEY,String(QSCROLL)); }catch(e){}
+}
+function queueScrollRestore(){
+  const el=$('qlist'); if(!el) return;
+  let v=QSCROLL;
+  try{ const s=sessionStorage.getItem(QSCROLL_KEY); if(s!=null) v=+s||0; }catch(e){}
+  requestAnimationFrame(()=>{ el.scrollTop=Math.max(0,v||0); });
+}
+function renderQueue(){
+  const el=$('qlist'); if(!el) return;
+  const c=$('qcount'), m=$('qmode');
+  if(c) c.textContent=queue.length+' 首';
+  if(m) m.textContent=MODE_NAMES[MODE];
+  if(!queue.length){
+    el.innerHTML='<div class="qempty">播放列表是空的；先从曲目列表点一首。</div>';
+    updateQOrderBtn();
+    return;
+  }
+  const keep=el.scrollTop;
+  el.innerHTML=queue.map((t,i)=>'<div class="qrow'+(i===idx?' on':'')+
+    (i===QDRAG?' dragging':'')+'" data-qi="'+i+'" draggable="true">'+
+    '<span class="qhandle" aria-hidden="true">⋮⋮</span>'+
+    '<span class="qn">'+(i+1)+'</span>'+
+    '<span class="qt">'+esc(name(t))+'<i>'+esc(t.slug)+'</i></span>'+
+    '<span class="qm">'+mmss(t.dur)+'</span>'+
+    '<span class="qacts"><button type="button" class="qact qnext" data-act="next" title="下一首播放" aria-label="下一首播放">↳</button>'+
+    '<button type="button" class="qact qdel" data-act="del" title="从播放列表移除" aria-label="从播放列表移除">×</button></span>'+
+    '</div>').join('');
+  el.scrollTop=keep;
+  updateQOrderBtn();
+}
+function moveQueue(from,to){
+  if(from<0||to<0||from===to||from>=queue.length) return;
+  const curSlug=queue[idx]&&queue[idx].slug;
+  const [item]=queue.splice(from,1);
+  if(from<to) to--;
+  to=Math.max(0,Math.min(queue.length,to));
+  queue.splice(to,0,item);
+  idx=curSlug?queue.findIndex(t=>t.slug===curSlug):-1;
+  QREORDER=queueOrderDirty();
+  updateQOrderBtn(); renderQueue(); syncPlayingRow(); queueScrollSave();
+}
+function queuePlayNext(from){
+  if(from<0||from>=queue.length||from===idx) return;
+  const curSlug=queue[idx]&&queue[idx].slug;
+  const [item]=queue.splice(from,1);
+  if(from<idx) idx--;
+  const at=idx<0?0:Math.min(queue.length,idx+1);
+  queue.splice(at,0,item);
+  idx=curSlug?queue.findIndex(t=>t.slug===curSlug):-1;
+  QREORDER=queueOrderDirty();
+  updateQOrderBtn(); renderQueue(); syncPlayingRow(); queueScrollSave();
+}
+function queueRemove(from){
+  if(from<0||from>=queue.length) return;
+  const wasCur=from===idx;
+  const curSlug=queue[idx]&&queue[idx].slug;
+  const [item]=queue.splice(from,1);
+  if(from<idx) idx--;
+  if(QORIG) QORIG=QORIG.filter(s=>s!==item.slug);
+  if(!queue.length){
+    A.pause(); A.removeAttribute('src'); A.load(); idx=-1;
+    $('bar').classList.remove('on'); $('cur').textContent='—'; $('cmeta').textContent='';
+    document.title='音乐库 · 碧蓝航线资产浏览器';
+    renderQueue(); syncPlayingRow(); return;
+  }
+  if(wasCur){
+    idx=Math.min(from,queue.length-1);
+    playQueue(idx);
+  }else{
+    idx=curSlug?queue.findIndex(t=>t.slug===curSlug):-1;
+    QREORDER=queueOrderDirty();
+    updateQOrderBtn(); renderQueue(); syncPlayingRow(); queueScrollSave();
+  }
+}
+function resetQueueOrder(){
+  if(!QORIG) return;
+  const curSlug=queue[idx]&&queue[idx].slug;
+  const order=new Map(QORIG.map((s,i)=>[s,i]));
+  queue.sort((a,b)=>(order.has(a.slug)?order.get(a.slug):1e9)-
+                     (order.has(b.slug)?order.get(b.slug):1e9));
+  idx=curSlug?queue.findIndex(t=>t.slug===curSlug):-1;
+  QREORDER=false;
+  updateQOrderBtn(); renderQueue(); syncPlayingRow(); queueScrollSave();
+}
+function toggleQueue(force){
+  const el=$('queue'); if(!el) return;
+  const was=QOPEN;
+  QOPEN = force===undefined ? !QOPEN : !!force;
+  if(was && !QOPEN) queueScrollSave();
+  if(QOPEN && !queue.length){ queue=view.slice(); markQueueOrigin(); }
+  el.classList.toggle('on',QOPEN);
+  el.setAttribute('aria-hidden',!QOPEN);
+  if(QOPEN){ renderQueue(); queueScrollRestore(); }
+}
+
 /* 拖动水面 = 找位。松手时甩一圈涟漪，像真的碰了一下水 */
+/* 指针停在播放条上时，纸面光源跟着走一小段；离开就回右上。
+   用 rAF 合并 pointermove，避免高刷鼠标每帧改两次样式。 */
+const barEl=$('bar'); let hmx=0,hmy=0,hraf=0;
+barEl.addEventListener('pointermove',e=>{
+  const r=barEl.getBoundingClientRect(); hmx=e.clientX-r.left; hmy=e.clientY-r.top;
+  if(hraf) return;
+  hraf=requestAnimationFrame(()=>{ hraf=0;
+    barEl.style.setProperty('--mx',hmx.toFixed(1)+'px');
+    barEl.style.setProperty('--my',hmy.toFixed(1)+'px'); });
+});
+barEl.addEventListener('pointerleave',()=>{
+  barEl.style.removeProperty('--mx'); barEl.style.removeProperty('--my');
+});
 const tide=$('tide');
 const at=e=>{const r=tide.getBoundingClientRect();return Math.max(0,Math.min(1,(e.clientX-r.left)/r.width))};
 function bubble(e){const r=tide.getBoundingClientRect();const f=at(e);
@@ -398,21 +1227,88 @@ tide.onpointerleave=()=>{if(!tide.dataset.hold)tide.classList.remove('drag')}
 tide.onpointermove=bubble;
 tide.onpointerdown=e=>{tide.dataset.hold=1;tide.classList.add('drag');tide.setPointerCapture(e.pointerId);bubble(e)};
 tide.addEventListener('pointermove',e=>{if(tide.dataset.hold){bubble(e);const f=at(e);
-  $('w1').setAttribute('d',wavePath(f,phase,2.2+amp*4.6,20,1))}});
+  $('w1').setAttribute('d',wavePath(f,phase,2.2+amp*4.6,17,1));
+  const rf=$('tidefill'),rb=$('tidebead');
+  if(rf)rf.style.transform='scaleX('+f.toFixed(4)+')';
+  if(rb)rb.style.left=(f*100).toFixed(3)+'%';}});
 tide.onpointerup=e=>{const f=at(e),d=total();
   if(d)A.currentTime=f*d;
   delete tide.dataset.hold;tide.classList.remove('drag');
   const rip=$('rip');rip.setAttribute('cx',(f*W).toFixed(1));
   rip.classList.remove('go');void rip.offsetWidth;rip.classList.add('go')};
 
-$('list').onclick=e=>{const b=e.target.closest('[data-i]');if(b)play(+b.dataset.i)};
-$('q').oninput=()=>{idx=-1;render()};
-$('pp').onclick=()=>A.paused?(A.src?A.play():play(idx<0?0:idx)):A.pause();
-$('prev').onclick=()=>play(idx<=0?view.length-1:idx-1);
-$('next').onclick=()=>play(idx+1>=view.length?0:idx+1);
-$('lp').onclick=()=>{$('lp').classList.toggle('on');A.loop=$('lp').classList.contains('on')};
+$('list').onclick=e=>{
+  const nb=e.target.closest('.rownext');
+  if(nb){ e.stopPropagation(); addNextFromMain(+nb.dataset.i); return; }
+  const b=e.target.closest('[data-i]'); if(b) playView(+b.dataset.i);
+};
+$('q').oninput=()=>{render()};
+$('pp').onclick=()=>{
+  if(!A.paused){ A.pause(); return; }
+  if(A.src){ A.play(); return; }
+  if(!ensureQueue()) return;
+  playQueue(idx<0?0:idx);
+};
+$('prev').onclick=()=>step(-1);
+$('next').onclick=()=>step(1);
+document.querySelectorAll('.modes [data-mode]').forEach(b=>{
+  b.onclick=()=>setMode(b.dataset.mode);
+});
+$('playlistBtn').onclick=()=>toggleQueue();
+$('qclose').onclick=()=>toggleQueue(false);
+$('qreset').onclick=()=>{
+  QSCROLL=0;
+  try{ sessionStorage.removeItem(QSCROLL_KEY); }catch(e){}
+  const l=$('qlist'); if(l) l.scrollTo({top:0,behavior:'smooth'});
+};
+$('qorder').onclick=()=>resetQueueOrder();
+$('qlist').onclick=e=>{
+  const r=e.target.closest('[data-qi]'); if(!r) return;
+  const act=e.target.closest('.qact'); const i=+r.dataset.qi;
+  if(act){
+    e.stopPropagation();
+    if(act.dataset.act==='del') queueRemove(i);
+    else if(act.dataset.act==='next') queuePlayNext(i);
+    return;
+  }
+  playQueue(i);
+};
+/* 行拖动换位：HTML5 drag 在桌面够用；触屏用左右两侧的“下一首/删除”兜底。 */
+$('qlist').addEventListener('dragstart',e=>{
+  const r=e.target.closest('.qrow'); if(!r) return;
+  if(e.target.closest('button')){ e.preventDefault(); return; }
+  QDRAG=+r.dataset.qi; QDROP=QDRAG;
+  r.classList.add('dragging');
+  try{ e.dataTransfer.effectAllowed='move'; e.dataTransfer.setData('text/plain',String(QDRAG)); }catch(_){}
+});
+$('qlist').addEventListener('dragover',e=>{
+  if(QDRAG<0) return;
+  e.preventDefault();
+  try{ e.dataTransfer.dropEffect='move'; }catch(_){}
+  document.querySelectorAll('.qrow.dropbefore,.qrow.dropafter').forEach(x=>x.classList.remove('dropbefore','dropafter'));
+  const r=e.target.closest('.qrow');
+  if(!r){ QDROP=queue.length; return; }
+  const b=r.getBoundingClientRect(), after=e.clientY>b.top+b.height/2;
+  r.classList.add(after?'dropafter':'dropbefore');
+  QDROP=+r.dataset.qi+(after?1:0);
+});
+$('qlist').addEventListener('drop',e=>{
+  if(QDRAG<0) return;
+  e.preventDefault();
+  const from=QDRAG, to=QDROP;
+  QDRAG=-1; QDROP=-1;
+  document.querySelectorAll('.qrow.dragging,.qrow.dropbefore,.qrow.dropafter')
+    .forEach(x=>x.classList.remove('dragging','dropbefore','dropafter'));
+  if(to>=0) moveQueue(from,to);
+});
+$('qlist').addEventListener('dragend',()=>{
+  QDRAG=-1; QDROP=-1;
+  document.querySelectorAll('.qrow.dragging,.qrow.dropbefore,.qrow.dropafter')
+    .forEach(x=>x.classList.remove('dragging','dropbefore','dropafter'));
+});
 $('vol').value=A.volume;
 $('vol').oninput=e=>{A.volume=+e.target.value;localStorage.setItem('gallery.vol',e.target.value)};
+$('fEvent').onchange=e=>{ fE=e.target.value; render(); };
 document.querySelectorAll('.grp').forEach(g=>g.onclick=e=>{
   const b=e.target.closest('.chip');if(!b)return;
   const k=b.dataset.k,v=b.dataset.v;
@@ -420,7 +1316,7 @@ document.querySelectorAll('.grp').forEach(g=>g.onclick=e=>{
   const nv=cur===v?'':v;
   if(k==='usage')fU=nv;else if(k==='scene')fS=nv;else fA=nv;
   g.querySelectorAll('.chip').forEach(c=>c.classList.toggle('on',c.dataset.v===nv&&c.dataset.k===k));
-  idx=-1;render()});
+  render()});
 $('gTheme').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
   document.documentElement.dataset.theme=b.dataset.t;
   try{localStorage.setItem('gallery.theme',b.dataset.t)}catch(_){}});
@@ -428,7 +1324,9 @@ document.onkeydown=e=>{
   if(e.target.tagName==='INPUT'&&e.target.id!=='vol')return;
   if(e.code==='Space'){e.preventDefault();$('pp').click()}
   else if(e.key==='/'){e.preventDefault();$('q').focus()}
-  else if(e.key==='Escape'){$('q').value='';idx=-1;render()}
+  else if(e.key==='Escape'){$('q').value='';render()}
+  else if(e.key==='l'||e.key==='L'){e.preventDefault();toggleQueue()}
+  else if(e.key==='m'||e.key==='M'){e.preventDefault();setMode(nextMode(MODE))}
   else if(e.key==='ArrowUp'){e.preventDefault();$('vol').value=A.volume=Math.min(1,A.volume+.05);
     $('vol').dispatchEvent(new Event('input'))}
   else if(e.key==='ArrowDown'){e.preventDefault();$('vol').value=A.volume=Math.max(0,A.volume-.05);
@@ -436,7 +1334,11 @@ document.onkeydown=e=>{
   else if(e.ctrlKey&&e.code==='ArrowRight')$('next').click();
   else if(e.ctrlKey&&e.code==='ArrowLeft')$('prev').click();};
 
+setMode(MODE,true);
 boot();
+
+/* 本页已改为纸本海图皮肤：不再挂 LiquidGlass。
+   动态站用背景仍由 site_bg_live.js 提供；海图层只压纸色与经纬网，不做模糊。 */
 </script>
 </body>
 </html>

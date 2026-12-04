@@ -61,6 +61,48 @@ prefab 中 `m_Sprite = (FileID, PathID)`：
 
 ⚠️ externals 顺序 ≠ manifest deps 排序（后者按字母序），**必须以 externals 为准**。一包多 mesh 时按 PathID 精确匹配，不按顺序/面积猜。详见 reference.md「PPtr/externals 解析规则」。
 
+#### 第 2 步补充：目标散在几百个包里（场景/prefab 级外链）怎么打通——五条实现要点（2026-10-08，3D 房间场景 348 个 MeshFilter 实测）
+
+上面那条规则在**一个 bundle 含多个 SerializedFile、目标又跨几百个包**时会不够用。五条按顺序：
+
+1. **一个 bundle 里有多个 SerializedFile，还有非 SerializedFile 的成员**。实测场景包 `env.file.files` = 4 个成员：
+   主 `CAB-x`（2332 对象/357 externals）、`CAB-x.sharedAssets`（32/**360**）、**两个 `.resS`**。
+   ⇒ 遍历必须 `isinstance(v, SerializedFile)`（`.resS` 是 `EndianBinaryReader`，取 `.externals` 直接 `AttributeError`）。
+   ⚠️ 危险的是**不报错的那一种**：`next(iter(env.file.files.values()))` 取到 `.sharedAssets` 后
+   `externals[file_id-1]` 整体**安静错位**（真实事故：把 `WallLeft` 的网格算成 `fbx_db_pail01_fbx`）。
+2. **归属白拿**：`ObjectReader.assets_file`（**带下划线**）逐对象给得出所属 SerializedFile。
+   ⚠️ 恒 None 的是 **PPtr** 上的 `assetsfile`——别把这两个名字混成一条"读不出归属"的结论（本项目就因此多写了一圈
+   "遍历 `env.file.files` 建 path_id 反查表"的无用代码）。归属表仍要建，但**键必须是 `(assets_file.name, path_id)`**：
+   同一 bundle 的两份 SerializedFile 的 `path_id` **会撞车**。
+3. **`file_id` 从 1 起 → `externals[file_id-1]`，且 `file_id==0` 指"引用方自己那份 SerializedFile"**
+   ——不是"我这次打开的源包"。材质对象住在 `mat_*` 包里、它引用的贴图常常**也在同一个材质包**里（自引用），
+   拿源包的对象表去查 `self` 会**查不到且不报错**：真实事故是 141 个材质里 **93 个静默丢了贴图**，
+   而顶点数 / 三角数 / 世界盒 / console 四条锚点全绿（"结构合法、数字全绿、画面是错的"）。
+   ⇒ `self` 先查调用者给的表，查不到再按 CAB 名回落到索引里那个包；并把
+   **挂上 / 解析失败 / 本就无槽**三个数分开打印，不许合并成一个"贴图引用数"。
+4. **落点按 CAB 名索引 + 按名字精确选目标 SerializedFile**。索引给**每个** SerializedFile 单条登记（含 `.sharedAssets`）；
+   作用域除资产前缀目录外，还要用官方依赖表里该包的 `deps` 补齐**类目之外**的依赖（实测补进 2 条：
+   `custom_builtin`、`font/zhunyuan`——它们不被 MeshFilter 引用，但材质引用，缺一类就少一类）。
+   **每次现扫、不吃缓存**（474 包 + 451 依赖包 = 19.8 秒；缓存留着只做对照，否则"改了索引层忘了刷缓存"就是静默失败面）。
+5. **内置外链单独归桶**：`FileIdentifier.path` 不以 `archive:` 开头的（如 `unity default resources`）**盘上没有文件**。
+   它不是失败，**也不该进判据分母**，更不许写结构合法的占位对象。实测 348 条里 31 条是内置，其中 **30 条是激活态**
+   ⇒ 说明这个房间壳体真的混用了 Unity 原语（`WallLeft/Floor/Bed/Sofa/Cube*/Plane`），要它们的真网格只能从设备取内置资源文件。
+
+**打通的判据（七条，缺一条例外就还不许说"打通"）**：① 分桶求和 == 对象总数（防静默丢失）；
+② 固定种子抽 20 条 `(包, 名, 顶点数)` 语义相符 ≥18/20；③ **同一批走库自己的 `pptr.deref()`**
+（先把依赖 `load_file` 进同一个 Environment）逐条比对，差异必须 0——这条是"另一套代码"的外部裁判；
+④ 换错 SerializedFile 的对照必须塌；⑤ **externals 下标 ±1 的对照也必须塌**（见 C8 第 3 条：④那种"全 `notfound` 的红"
+其实没验到下标约定）；⑥ 数量类字段要有**第二条独立来源**（`m_VertexData.m_VertexCount` vs 库自己 `export()` 出的 `v` 行数，
+另查 `max(index) < 顶点数`）；⑦ 自建索引与既有缓存键集对照（两套独立构建，差异要么 0 要么逐条解释）。
+语义判据的归一化口径：剥 `pre_/fbx_/mat_` 前缀与 ` (N)` 副本后缀、按非字母数字切词、**数字段去前导零**
+（`Chair_1` ↔ `fbx_chair01` 是同一个），再要求**词元序列相等或互为子序列**（对象名可插颜色词）。
+⚠️ 用"序列"而不是"集合包含"，`WallLeft` ↔ `pail01` 才必红；⚠️ **判据过严一样是错的**——第一版按"剥前后缀完全同名"
+写，把正确的 `pre_oak02_green02_lod3` ↔ `fbx_oak02_lod3` 判成不符。余下不匹配的（实测 317 条里 27 条，多为美术复用资产）
+**逐条打印出来人看**，不许悄悄放宽规则放行成绿。
+另两条会咬人的：`load_file` 之后 **`env.objects` 不再只含源包对象**（实测数出 630 个 MeshFilter，源包只有 348）
+⇒ 分母必须先按 `assets_file` 限定回源包；**解析率 ≠ 可画率**（实测 49/348 挂在关闭态对象上，首因是 `night` 子树）
+⇒ 与第 4.8 步「激活位」同一条规则，装配/渲染前必须过滤，否则日夜两套同位置叠画。
+
 ### 第 3 步：部件纹理还原
 
 主脚本：`scripts/compose_paintings_v2.py`。
@@ -167,6 +209,13 @@ prefab 中 `m_Sprite = (FileID, PathID)`：
 `scripts/diag/painting_face_rerun.py`（重渲 + 与在盘逐像素比对 + 按"旧图透明/白灰块/彩色画"自动分诊）。
 
 **收尾仍走第 4.6 步受控流程**：门控只保证已烤脸皮肤零回退；洞子集重渲后仍须生成改前/改后并排对比总览 → 用户确认 → 备份换入 → 增量重建这批缩略图/index。另注意 `save=False` 扫描会逐张解码纹理光栅化，量大耗时，用后台跑（run_in_background）。
+
+⚠️ **3D 场景侧只查激活位不够（2026-10-08 实测，见 §125）**：一个网格画不画，Unity 有**三重门控**——
+① `GameObject.m_IsActive` × 全祖先；② `MeshRenderer.m_Enabled`；③ `GameObject.m_Layer` 是否落在
+`Camera.m_CullingMask` 里。只查 ① 在一个 348 个 MeshFilter 的场景里**多画了 79 个**（②再关 26、
+③再剔 4），症状是"游戏里没有的白方块穿在真家具上"。三条要**分开计数**打印，别合并成"跳过 N 个"。
+附带一条省事的：用 Unity 内置原语（`unity default resources`，盘上无文件）的对象常常是**碰撞/标记物**，
+层掩码会把它们全排除 ⇒ **先查门控，再决定要不要去搞内置资源**（本项目因此作废了一条未决项）。
 
 ### 第 4.8 步：图层激活位——「多画了一层游戏里关着的东西」（头部发黑 / 遮挡条型）
 
@@ -285,6 +334,140 @@ MAD 分不开"该替换/不该替换"，两者数值重叠。这条写进了常�
 3. **历史手调参数即"标准答案"**：v1 需要特殊参数才对的样本，v2 应零参数自动正确——若又需要调参就是解析回归了。
 4. 全量后随机抽样拼图质检（`scripts/make_contact_sheet.py`）+ 处理失败清单（ERRORS.log）。
 5. 样本通过后才清理旧错误产物（`mv` 到 `.trash/<说明>_<日期>/`，勿直接删），再重启全量。
+
+## 3D 类目开工前：先跑能力探针，别外推旧结论
+
+判**这台机器的工具链能把 3D 数据取到哪一层**时，找一个**盘上还活着的同类 3D 包**实测字段，而不是拿别的管线当年的天花板去推断（脚本：`scripts/diag/probe_3d_capability.py`，只读，打印类型分布 + Mesh/蒙皮/贴图/曲线/材质/着色器六段）：
+
+- **判据（按段看，缺一不能推断下一层）**：几何看 `m_VertexData.m_VertexCount` + `m_IndexBuffer`；蒙皮看 `Mesh.m_BindPose`/`m_BoneNameHashes` 与 `SkinnedMeshRenderer.m_Skin`（静态网格里为 0 属正常，**不能据此判"蒙皮读不出"**）；贴图解码以 `.image` 真产出 PIL `RGBA` 为准（ASTC 族靠 `texture2ddecoder`）；曲线看 `Keyframe` 是否含 `inSlope/outSlope`；外观参数看 `Material.m_SavedProperties` 的 floats/colors/texRefs + `m_ShaderKeywords` + `m_CustomRenderQueue`。
+- **着色器分三档，别一句"拿不回"糊过去**：① `Shader.m_ParsedForm.m_PropInfo.m_Props` = 参数表（名称/类型/默认值）**可读**；② CGPROGRAM 源码块在打包时被裁（`export()` 头部自述 "This is *not* a valid shader file"）；③ `compressedBlob` + `platforms`（如 `[9,18]` = DX9 VS SM20 / DX11 PS SM50）= 编译后字节码**在包里**，可走 DXBC→HLSL / SPIR-V→GLSL 反编译。⇒ 前端（three.js）重写材质是"照参数表施工"，只有**逐像素一致**那一档才是真近似。
+- **烘焙光照是一条正道不是fallback**：`scenesres/*.shadowmap`、`LightmapSettings`、`LightProbes` 是烘焙数据，当第二套 UV 贴上去比实时重算更接近原画面。
+
+**蒙皮权重的真读法**（探针打印 `m_Skin 字段不存在` **是路标不是失败**——新版 Unity 早把权重搬进了网格）：
+
+- 位置：`Mesh.m_VertexData.m_Channels`，**索引 12 = BlendWeight、13 = BlendIndices**（0=Position 1=Normal 2=Tangent 3=Color 4~11=UV0~UV7），二者同属最后一个 stream。骨骼侧 `m_BindPose`/`m_BoneNameHashes`/`m_BonesAABB` **逐网格等长**，长度就是骨数；`SkinnedMeshRenderer.m_Bones` 在 prefab 包里指向同包 `Transform`，**可当场解析出骨名**（`Bip001 Head`、`bone_hair_03` 这类）。
+- ⚠️ **UnityPy 不给你 stream 数组**：`m_Streams` 恒空 list、`m_Streams_0_..3_` 全 `None`，**整块顶点字节在 `m_VertexData.m_DataSize` 里**（名字像整数，其实是 `bytes`）。各 stream 块按序首尾相接：`base[s] = Σ stride[s']*n (s'<s)`。
+- **布局不要猜，反解 + 三重自证**：每流只有最后一个通道的元素宽度未知（其余由 `next_offset - offset` 整除推出），枚举 ∈{1,2,4}，要求同时满足 ① `Σ stride == len(data)//n`（并允许 `tail = len % n` 的 padding 落在**末段流起点之前**，不是只有整块尾部）；② **每个**顶点权重和恰为 `1.0000`（UNorm16 走 `/65535`、Float32 直读）；③ `max(boneIndex) < len(m_BindPose)`。只有真布局能三条全过——**错布局会自己报出来，所以这套判据同时也是回归闸门**。
+- **每顶点骨数逐网格变，不是一个模型一个常量**：实测同一角色 body=4、face/neck=2、单骨部件（脸红/装饰）**压根没有 BlendWeight 通道、权重恒 1**。装配器按"通道存在与否 + 维度"分支，别按角色配表写死。
+- ⚠️ **Humanoid 角色的动画不在曲线列表里**。`AnimationClip` 的
+  `m_PositionCurves/m_RotationCurves/m_ScaleCurves/m_FloatCurves/m_EulerCurves/m_PPtrCurves`
+  可以**全为 0 条而数据完好**——Unity 对 Humanoid 一律存**肌肉空间优化格式**：
+  真数据在 `m_MuscleClip`（`ClipMuscleConstant` → `Clip(m_DenseClip/m_StreamedClip/m_ConstantClip/m_Binding)`
+  + `m_DeltaPose=HumanPose` + `m_IndexArray`），量级看 `m_MuscleClipSize`。
+  ⇒ 判"动画读不出"之前必须先查 `m_MuscleClipSize>0`；要还原骨骼 TRS 需 Avatar 的 muscle→bone 映射，
+  是独立子项目，不是"再拉一个包"。
+- ⚠️ **静止态蒙皮的判据要逐顶点**：`max|applyBoneTransform(i,v) − v| ≈ 0`（实测 1e-6 量级）
+  能同时验位置/骨号/权重/bind 矩阵/节点层；包围盒只反映范围，两个不同的错误可给出同样的盒子。
+  ⚠️ 也别用 `Box3.setFromObject(skinnedMesh)`（走未蒙皮的 geometry 盒，恒真）。
+- ⚠️ **元素宽 2 字节 ≠ float16**：UV 是半精度、**BlendWeight 是 UNorm16**、**BlendIndices 是 uint16**。
+  按宽度统一取 dtype 会让整数骨号 `1` 变成次正规数 6e-8（`int()` 后归零 ⇒ 全模型挂到 0 号骨），
+  让权重 `32767`/`32768` 直接读成 **NaN / -Inf**。dtype 必须**按通道号**决定。
+- ⚠️ **不变式会被「自洽的错误」骗过去**：权重整列读错后再除以自身和，每行和仍精确为 1，
+  「权重和==1」这条闸完全看不见；且 `abs(NaN-1)>eps` 恒 False，NaN 连这条都过。
+  ⇒ 除了内部不变式，还要 ① `math.isfinite` 单独查 ② **跨源逐行比对**（产物前 N 行 vs 源包重读值）。
+- ⚠️ `Mesh.m_CompressedMesh` 在 TypeTree 里**恒存在**，`if obj.m_CompressedMesh: 判"压缩网格"` 会得到永远为真的假信号——要看到里面 `m_Vertices/m_BoneWeights` 的 `m_NumItems>0` 才算数据存在。**"字段读得出来"不等于"里面有数据"**，探针一律量内部计数。
+
+**Unity 烘焙 lightmap → glTF/three.js 的四条**（场景级还原用；glTF 核心没有 lightmap 这个概念）
+
+- 页号写进 `material.extras.unityLightmapPage`，每 renderer 的矩形 `m_LightmapTilingOffset`
+  **烘进几何的第二套 UV**（`uv1*tiling+offset`），另出一份 sidecar 让查看端挂 `material.lightMap`
+  （three.js 用 `uv1` 属性采样）。⚠️ **不要**把矩形放进 `texture.repeat/offset`：一张 lightmap
+  实测有 196 个不同矩形 ⇒ 按矩形克隆贴图就是 196 次 1024² 上传；烘进几何只让几何数 205→252。
+  代价是**几何去重键必须带上这个矩形**，否则同网格不同矩形互相覆盖。
+- `m_LightmapIndex == 65535` 是"未烘焙"（不是错误码）；`LightmapSettings.m_Lightmaps[i]` 的字段是
+  `m_Lightmap / m_DirLightmap / m_IndirectLightmap / m_ShadowMask`（**没有** `m_LightmapTexture`）。
+  `m_LightmapsMode=1`(Directional) 而 `m_DirLightmap` 全空时，只有颜色页可用，第一版别硬造方向。
+- **只给烘过的对象发 `TEXCOORD_1`**：未烘焙对象留着满幅 UV1 会让"带 uv1 的几何数"变成混合母体。
+- **Unity 的 Area 灯（type 0）只参与烘焙、运行时不发光** ⇒ 不要把它补成实时灯去"照亮画面"；
+  它正是"必须有 lightmap"的原因。判据侧要加一条**页号敏感性**：把每个对象的采样点换到错的一页，
+  亮度变化 >5% 的对象占比必须高（实测 0.967）——占比低说明页号分配根本不承载信息。
+
+**Unity 材质 → glTF 的透明/双面，与 three.js 的采样通道（场景级；2026-10-09 一轮两条真错）**
+
+- **`alphaMode` 有三个可用信号，缺一个就会把该透的画成实心**：① 混合方程
+  `_SrcBlend==5 && _DstBlend==10`（SrcAlpha/OneMinusSrcAlpha）；② `_BaseColor.a < 1`；
+  ③ **baseColor 贴图自带 alpha（不是恒 255）**。③ 专治云层/光束这类自定义 shader 材质——
+  它们既没有 ① 也没有 ②，透明信息只在贴图的 A 里（实测云纹理 alpha 均值 0.066）。
+  ⚠️ ③ 必须**按贴图记一张表**：只在"首次解码"分支里判，贴图被多材质复用走缓存时就漏
+  （实测漏了树叶与花）。⚠️ **`_Cutoff` 是 Shader 默认值陷阱**：348 个材质里 289 个带着 0.5，
+  其中包含明显不透明的墙和木头 ⇒ 拿它当判据会把大半房间变成 alpha 测试。
+  漏信号 ①② 的后果：窗玻璃（`a=0.196`）画成实心黑，整片窗外看不见；
+  漏信号 ③ 的后果：窗外云层把近乎全黑的 RGB 糊在天空位置上，**补摆的背景一个像素都不露**。
+  配套两条回读不变式：「baseColorFactor.a<1 却没标 BLEND = 0」与
+  「baseColor 贴图自带 alpha 却是 OPAQUE = 0」；受影响面用
+  `scripts/diag/unity_material_alpha_scan.py` 当场数，**不要靠注释里那份清单**。
+- **贴图的 RGB 不一定是颜色**：自定义着色器常把数据塞进通道。实测云纹理在高 alpha 处
+  RGB=(218,2,136) 品红、白桦叶纹理 B 通道恒 241-255 只有 13 个不同值（且同一张贴图同时绑在
+  `_BaseMap`/`_LSABMap`/`_MainTex` 上）。按 albedo 直用就得到**红云与蓝树**。
+  着色器读不到时的正确姿势：把"云=纯白 + alpha 当密度"这类**推断放查看端**，
+  并配一条"开关前后分布必须不同"的对照（实测最大分布差 0.0387）；
+  **不要烧进 GLB**——产物必须保持"包里是什么就是什么"。
+- **three.js r152+ 按 `texture.channel` 选 UV**：手工赋 `material.lightMap` 时必须 `channel = 1`，
+  否则它拿**漫反射 UV0** 采样，而"挂了多少材质 / 多少几何带 uv1"这类计数判据完全无感。
+  ⇒ 判据要直接量那个可观测状态（`channel===1 && geometry.attributes.uv1`），错数必须为 0。
+- **three.js 对 `transparent && side===DoubleSide && !forceSinglePass` 会画两遍**（先背面再正面）
+  ⇒ "renderer 三角数 == 真值"这条恒等式必然翻倍（实测 120961 → 127755）。
+  正确做法是**把期望值推出来**：前端自己数哪些网格是 transparent，右边 = 真值 + 这批网格的三角数。
+  ⚠️ 不许把恒等式放宽成 `>=` 或加容差——那等于把仪器拆了。
+- **镜像约定会偷偷把"沿 -Z 工作"的对象转 180°**：Unity→glTF 用 `M_gltf = C·M_unity·C`
+  （C=diag(-1,1,1)，四元数 `(x,-y,-z,w)`）换手性时，`R_gltf·(-e3) = -(C·R_unity·e3)` ——
+  **正好反号**。Unity 灯沿自身 +Z 照、glTF/three.js 灯沿 -Z 照（GLTFLoader 把 target 挂在局部
+  `(0,0,-1)`，所以平行光方向确实由节点旋转决定），于是**太阳从下往上照**。
+  ⚠️ 位置类锚点（世界盒、质心、AABB）对一根轴反 180° **完全无感**，本案 264 个镜像锚点全绿。
+  ⇒ 修法：给挂灯的节点右乘 `Ry(π)`（`Ry(π)·(-e3)=+e3`）。相机/切线/旋转动画同理要逐类查。
+  ⇒ 判据要挑**与链约定无关**的那一维（本案只判 GLB 侧平行光 `y<0`，两边 Y 都朝上），
+  易错的矢量比对留作审计打印——错位的锚点比没有锚点更糟。
+- **覆盖 `THREE.ShaderChunk.*` 之前先确认有人 `#include` 它**：r160 的 lightmap 采样在
+  `lights_fragment_maps` 里面（`irradiance += lightMapIrradiance`，**已经**乘反照率），
+  `lightmap_fragment` 是个没人 include 的死块 ⇒ 改它**静默无效**，看起来"这条轴没用"。
+  唯一抓得住它的是"两条版必须不同"的对照（本轮就是靠它红出来的）。
+- **定位"画面里这块黑是什么"用射线命中，不用亮度猜**：每机位沿视线打 9 点，回报
+  (对象名, 材质名, 距离)。本轮窗中心第一命中 `pre_db_plane01 · mat_db_glass06 @6.36m`，
+  其后才是树 9.7m / 地形 20.7m / 云 255m ⇒ 一次就分清"被挡住"与"根本没内容"，
+  这两种情况在像素分布上长得一模一样。
+
+**从蒙皮包出 glTF（`.glb`）的四条硬事实**（`export()` 只给无骨骼 OBJ，装配层必须自己写）：
+
+- **真材质常常不在网格包里**：Unity 的 FBX 导入件在 `res` 包里只挂占位材质（`Lit`），真材质虽**住在**该包，
+  却是由 **prefab 包的 `SkinnedMeshRenderer.m_Materials` 以外链 PPtr** 引用的。落点判定用现成规则：
+  `prefab 的 SerializedFile.externals[i].name == 目标包的内层 CAB` ⇒ `file_id == i+1` 的 PPtr 其 `path_id`
+  就在那包里。**不要按材质名猜**（名字匹配会把眼睑/眉毛贴到皮肤上）。
+- **一个网格可有多 submesh**（实测脸部 5 个、身体 2 个；`m_SubMeshes` 的 `firstByte/indexCount`，
+  各段 `vertexCount` 之和恰等于顶点总数）。只出一个 primitive 会整块贴错材质；
+  ⚠️ **换绕序必须在按 submesh 切分之后做**，否则 `firstByte` 的字节偏移对不上。
+- ⚠️ **`skin` 挂在 node 上，不是挂在 mesh 上**：只写 `meshes`+`skins` 两段而不在宿主节点点名 `skin`，
+  three.js **照样画得出来**，但当成普通 Mesh —— **蒙皮静默失效**，且没有任何报错。
+- ⚠️ **权重属性名是 `WEIGHTS_0`（复数）**，骨号是 `JOINTS_0`。写成 `WEIGHT_0` 会被 GLTFLoader 的
+  映射表静默忽略，最后在建 SkinnedMesh 时抛 `reading 'count'`。
+  ⇒ **自写产物的回读断言要按规范白名单查属性名**（`POSITION/NORMAL/TANGENT/COLOR_n/TEXCOORD_n/JOINTS_n/WEIGHTS_n`），
+  **不许按"我自己写了什么键"查** —— 那样会出现"闸门全绿、前端根本加载不了"。
+  配套：变异样本必须**等长**（改键名顺手改了长度，闸门会先炸在长度上，证明不了你想验的那条）。
+- ⚠️ **验蒙皮不许用 `Box3.setFromObject(skinnedMesh)`**：它取的是**未蒙皮**的 `geometry.boundingBox`，
+  蒙皮炸了它也不动 —— 恒真判据。要量蒙皮就在页面里**用 CPU 逐顶点重算**
+  `Σ w·(bone.matrixWorld ∘ boneInverse)·v`；且"全零权重行"要回落成原顶点，否则顶点塌到原点，
+  包围盒和边长比一起被污染。另：GLTFLoader **一个 primitive 建一个 SkinnedMesh**，
+  比"前端网格数 == 源包网格数"要按名字分组，不能直接数对象。
+- **`UnityPropertySheet` 的贴图槽在这个版本叫 `m_TexEnvs`**（另有 `m_Floats/m_Colors/m_Ints`），
+  **没有 `m_Textures`**。按 `getattr(sp,'m_Textures',[])` 读会得到**每个材质都 `texRefs=0`** 的恒 0 假读数——
+  与 `compressedMesh` 同族：**读出的 0 要先问"字段名对不对"，再问"值是不是真 0"**。
+- **自写二进制产物必须被"独立回读 + 变异红路径"验收**，否则等于没验：
+  ① 重新打开自己写的文件，断言全部落在**文件字节**上（GLB 声明长度==实际字节、accessor 的
+  `count×type×componentType` 落在 bufferView 内、从 BIN 读回每顶点权重和==1、bind 矩阵条数==关节数
+  且**不含单位阵**、image 前 8 字节是 PNG 魔数、索引被 3 整除且 < 顶点数、没有 mesh 未挂在节点上）；
+  ② 再**故意改坏两处**（把一个权重字节置 0、把长度声明改短 4B），两次都必须非零退出并点名缺陷——
+  闸门不红就等于闸门是空的。装配期就加一条**长度不变式** `len(values)==count×ITEMS[type]`
+  （`MAT4` 的 `count` 是矩阵个数不是浮点个数），能把这类错在生成时炸掉而不是留给浏览器。
+  ③ GLB 的块数据从**偏移 20** 起（12B 全局头 + 8B 块头），按 16 读会拿到带 `"JSON"` 前串的坏 JSON。
+  ④ 坐标系镜像要**处处一致**：顶点/法线 x 取反 + 三角形换绕序 + 矩阵 `C·M·C` 共轭 +
+  四元数 `(x,y,z,w)→(x,-y,-z,w)` + UV 的 V 翻一次；少做任何一处会得到"镜像但 inside-out"。
+  其中"矩阵要不要转置"与"V 要不要翻"只能目视定案 ⇒ 做成**开关**，不要偷偷改数据。
+
+**踩坑**：
+- **目录名不可信**：`shipmodels/` 实测只有 `Sprite`+`Texture2D`（2,547 个包全是 2D 舰船贴图）。判类型必须看对象类型分布。
+- **旧天花板不能外推**：Live2D 的"约 7% 贝塞尔段无法还原"是 moc3 **反解**的限制；3D 的 `Keyframe` 显式存 slope，是两种数据形态。同理"上次 Spine 少收了一类对象"也不能推成"这类对象读不出"。
+- **`UnityPy` 的 `Mesh.export()` 只给 OBJ，不含骨骼** ⇒ 蒙皮动画必须自己装配 glTF（`pygltflib` 常缺）。
+- `load()` 报 `No valid Unity version found` 时设 `UnityPy.config.FALLBACK_UNITY_VERSION`，不是包坏了。
+- 打印中文撞 GBK stdout 会显示成 `?????`，**那是显示不是数据**；脚本内 `sys.stdout.reconfigure(encoding='utf-8')`。
 
 ## 完成收尾
 

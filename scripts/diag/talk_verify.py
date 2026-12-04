@@ -15,9 +15,10 @@
 
 用法: py -3 scripts/diag/talk_verify.py [--shots] [--vtab 皮肤key] [静态格样本 [Spine格样本 [Live2D格样本]]]
       不传样本则按判据自动挑（三格各一条"有触摸语音且有正文"+ 一条"有声无词"的阴性对照）
-前置: 画廊服务器在跑（默认 8777；用 GALLERY_URL 覆盖，本项目在 8778）
+前置: 无需外部服务器（2026-10-16 起自带：空闲端口起正本 _gallery_server）
+      ⚠️ 本机 HTTP_PROXY 会劫持 127.0.0.1 ⇒ 运行前清掉代理环境变量
 """
-import sys, os, json, time, base64, argparse, subprocess, urllib.request
+import sys, os, json, time, base64, argparse, socket, subprocess, threading, urllib.request
 
 sys.stdout.reconfigure(encoding='utf-8')
 import websocket
@@ -25,19 +26,25 @@ import chrome_tree
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, 'scripts'))
+sys.path.insert(0, os.path.join(ROOT, 'gallery_src'))
 import cdp_slot            # 端口 / profile 不写死：写死会让两个会话灌进同一个页面（见该模块 docstring）
-import paths as P  # 仓库根与外部工具位置：见 scripts/paths.py（AL_ASSETS_ROOT 可覆盖）
-CHROME = P.chrome_or_die()
+import _gallery_server as GS
+CHROME = r'C:/Program Files/Google/Chrome/Application/chrome.exe'
 PORT, DEBUG_DIR = cdp_slot.slot(ROOT, 'talk')
-# 🔴 2026-11-06（§356）**默认端口改成 8778**（本机画廊的规范端口）
-#    ## 缺陷（审核定位）
-#    ```
-#    原默认 `http://127.0.0.1:8777/...`，而本机画廊跑在 **8778**
-#    8777 是另一个（旧的）画廊 ⇒ 不设 GALLERY_URL 就会连到错的地方
-#    ⇒ 这可能是「WF-16 第 6 步从会话开始就一直红」的另一半原因
-#    ```
-#    ⚠️ wf16_regression.py 传的是 `--port 8778`，但这个脚本原来不读那个参数
-BASE = os.environ.get('GALLERY_URL', 'http://127.0.0.1:8778/gallery_v2/index.html')
+
+# ⚠️ 2026-10-16：**自带服务器**（原先写死 8777）。那台没在跑时页面变成浏览器错误页，
+# 所有页面函数都 undefined ⇒ 探针报「loadVoiceMap is not defined」这种**像产品坏了**的假故障。
+# 自带服务器同时保证"量的是当前正本"，不依赖 8777 上跑的是不是旧代码。
+def _free_port():
+    with socket.socket() as s:
+        s.bind(('127.0.0.1', 0))
+        return s.getsockname()[1]
+
+
+HTTP_PORT = _free_port()
+HTTPD = GS.make_server(port=HTTP_PORT, root=os.path.join(ROOT, 'Output'))
+threading.Thread(target=HTTPD.serve_forever, daemon=True).start()
+BASE = f'http://127.0.0.1:{HTTP_PORT}/gallery_v2/index.html'
 
 HOOK = r"""
 window.__AUD = [];
@@ -59,22 +66,16 @@ window.__AUD = [];
 
 READY = r"""(async()=>{
   for(let i=0;i<120 && !window.GALLERY;i++) await new Promise(r=>setTimeout(r,250));
-  await Promise.all([window.__l2LoadVoiceMap(), window.__l2LoadWords()]);
+  await Promise.all([loadVoiceMap(), loadWords()]);
   const sv=(typeof SV!=='undefined'&&SV)||{}, sw=(typeof SW!=='undefined'&&SW)||null;
-  /* wordsReady 必须是「有内容」而不是「对象存在」：skin_words.json 404 时 window.__l2LoadWords()
-     返回 null，但 index.html 把 SW 初始化成占位 {m:{},w:{},L:{}}，于是
-     !!(sw&&sw.m&&sw.w) 在**一张表都没加载**时照样为 true —— 空判据（2026-10-27 实测
-     就绪打印 wordsReady:true 而 HTTP 对 skin_words.json 返回 404）。 */
-  const wc=(sw&&sw.w&&typeof sw.w==='object')?Object.keys(sw.w).length:0;
   return JSON.stringify({ships:(window.GALLERY||{}).ships?GALLERY.ships.length:0,
-                         sv:Object.keys(sv).length, wordCounts:wc,
-                         wordsReady: wc>0,
+                         sv:Object.keys(sv).length, wordsReady: !!(sw&&sw.m&&sw.w),
                          fns:[typeof wordsOf, typeof lineText, typeof speak].join('/')});
 })()"""
 
 # 按判据挑样本：三格各一条「有触摸语音且有正文」的，再加一条「有音频但游戏没写词」的槽位
 PICK = r"""(async()=>{
-  await Promise.all([window.__l2LoadVoiceMap(), window.__l2LoadWords()]);
+  await Promise.all([loadVoiceMap(), loadWords()]);
   const sv=(typeof SV!=='undefined'&&SV)||{};
   const out={paint:null,spine:null,live2d:null,notext:null,novoice:null,vtab:null,textonly:null,total:0};
   const l2=new Set(), sp=new Set();
@@ -113,7 +114,7 @@ PICK = r"""(async()=>{
 CLICK = r"""(async(key, tab, opts)=>{ try{
   const t=ms=>new Promise(r=>setTimeout(r,ms));
   const wantText = !(opts&&opts.nolines);
-  await Promise.all([window.__l2LoadVoiceMap(), window.__l2LoadWords()]);
+  await Promise.all([loadVoiceMap(), loadWords()]);
   const sv=(typeof SV!=='undefined'&&SV)||{};
   const e=sv[key]; if(!e) return JSON.stringify({key,tab,err:'语音表里没有这个皮肤（样本挑错或表没部署）'});
   if(typeof wordsOf!=='function' || !wordsOf(key)) return JSON.stringify({key,tab,err:'正文档取不到（skin_words.json 没部署或没 join 上）'});
@@ -140,23 +141,7 @@ CLICK = r"""(async(key, tab, opts)=>{ try{
   if(tab==='live2d'){
     const sel=document.getElementById('l2Motion');
     if(!sel) return JSON.stringify(Object.assign(res,{err:'Live2D 动作下拉未出现'}));
-      /* 预算 200×500ms=100s：按**最坏情形**（连跑多模型 / 冷启 / 排在批处理最后）定，
-     不按单跑实测拍。连跑 5 个模型时最后一个皮肤三件套约 40MB、服务器单线程，
-     40s 会间歇假失败（2026-10-27 §156 形态三；l2d_inspector_verify 早已是 150s）。 */
-  for(let i=0;i<200 && !(l2State&&l2State.app&&l2State.app.stage.children[0]);i++) await t(500);
-    /* 🔴 2026-11-06（§355b）**必须等「（语音）标记真的出现」再挑组**
-       ## 缺陷（本轮实测）
-       ```
-       产品端 fillSel() 由异步表回调触发（loadVoiceMap/loadWords/... 到齐后才重渲染下拉）
-       而探针在模型起之后就立刻读 sel.options ⇒ **数据还没回填 ⇒ 0 个标记**
-       实测同一页面等 3 秒后：nMarked=**12**、pill=「语音 12 组 · 台词 24 条 · 正文 22 条」
-       ⇒ 产品完全正常，是探针时序错 ⇒ 报 'err':'没有带（语音）标记的组'（假失败）
-       ```
-       ## 判据
-       ```
-       轮询到「至少一个 option 文本含（语音）」或超时（60×250ms=15s）
-       ``` */
-    for(let i=0;i<60 && ![...sel.options].some(o=>/（语音）/.test(o.textContent));i++) await t(250);
+    for(let i=0;i<80 && !(l2State&&l2State.app&&l2State.app.stage.children[0]);i++) await t(500);
     const withv=[...sel.options].filter(o=>/（语音）/.test(o.textContent)).map(o=>o.value);
     const pickG=withv.find(g=>w[g]) || withv[0];
     if(!pickG) return JSON.stringify(Object.assign(res,{err:'没有带（语音）标记的组'}));
@@ -187,15 +172,7 @@ CLICK = r"""(async(key, tab, opts)=>{ try{
   files.push(...Object.values(e.tap||{}));
   const own=files.map(p=>p.split('/').pop());
   res.audio = a? {src:a.src, ev:a.events, cur:a.el?+a.el.currentTime.toFixed(2):null,
-                  paused:a.el?a.el.paused:null,
-                  /* 🔴 2026-11-06（§362）**MediaError 的属性不可枚举**：JSON.stringify
-                     得到 `{}` ⇒ 看不出哪类错 ⇒ 显式读 code / message / 完整 src */
-                  errCode: a.el&&a.el.error ? a.el.error.code : null,
-                  errMsg: a.el&&a.el.error ? String(a.el.error.message||'') : null,
-                  fullSrc: a.el? String(a.el.src||'') : null,
-                  curSrc: a.el? String(a.el.currentSrc||'') : null,
-                  readyState: a.el? a.el.readyState : null,
-                  networkState: a.el? a.el.networkState : null,
+                  paused:a.el?a.el.paused:null, err:a.el?a.el.error:null,
                   ownTier: !!(a && own.indexOf(a.src)>=0)} : null;
   res.playing = !!(a && a.el && a.el.currentTime>0.05 && !a.el.error && res.audio.ownTier);
   const sub=document.getElementById('mSub');
@@ -226,7 +203,7 @@ CLICK = r"""(async(key, tab, opts)=>{ try{
 # 语音标签页：行数与正文逐字比对
 VOICEPAGE = r"""(async(key)=>{
   const t=ms=>new Promise(r=>setTimeout(r,ms));
-  await Promise.all([window.__l2LoadVoiceMap(), window.__l2LoadWords()]);
+  await Promise.all([loadVoiceMap(), loadWords()]);
   let ship=null, sk=null;
   for(const s of GALLERY.ships){ const k=s.skins.find(x=>x.key===key); if(k){ship=s;sk=k;break;} }
   if(!sk) return JSON.stringify({key, err:'找不到皮肤'});
@@ -266,7 +243,7 @@ VOICEPAGE = r"""(async(key)=>{
 # 无语音皮肤：必须**显式说"没有"**，不能静默空白（用户无法区分"没做"和"本来就没有"）
 NOVOICE = r"""(async(key)=>{
   const t=ms=>new Promise(r=>setTimeout(r,ms));
-  await Promise.all([window.__l2LoadVoiceMap(), window.__l2LoadWords()]);
+  await Promise.all([loadVoiceMap(), loadWords()]);
   let ship=null, sk=null;
   for(const s of GALLERY.ships){ const k=s.skins.find(x=>x.key===key); if(k){ship=s;sk=k;break;} }
   if(!sk) return JSON.stringify({key, err:'找不到皮肤'});
@@ -275,38 +252,23 @@ NOVOICE = r"""(async(key)=>{
   /* 皮肤级判据必须看**这个皮肤自己**：同船别的皮肤有语音不代表它有（拉菲就是这种） */
   const skVc=sk.voiceCount||0, skExtra=(sk.voiceExtra||[]).length;
   const tabs=[...document.querySelectorAll('#mTabs .tab')];
-  /* 🔴 2026-11-07（§366）**必须在 voice/live2d 页找 `.vbox`，不能在 painting 页**
-     ## 缺陷（本轮实测）
-     ```
-     原顺序：点 painting 标签 → 找 .vbox → 再点 voice 页
-     实测 index.json 的 `image` **264 个全空**
-     （根因：Output/Paintings_v2 / Spine_v2 / CG_v2 三目录都不存在）
-     ⇒ painting 视图没有 barEl ⇒ mountSkinVoice 不被调用 ⇒ **.vbox 不存在**
-     ⇒ 探针读到 box='(没有语音条)'、showsMute=false ⇒ 误判「无语音皮肤没显式标注」
-     ```
-     ## 修法
-     ```
-     先点 voice（不依赖 paintings）→ 找 .vbox；不可用则退 live2d 页
-     （mountSkinVoice 三视图共用，live2d 页也该有 .vbox）
-     ``` */
-  const vtE=tabs.find(x=>x.dataset.k==='voice');
-  const ltE=tabs.find(x=>x.dataset.k==='live2d');
-  const tryTab=(el)=>{ if(el && !el.classList.contains('dis')){ el.click(); return true; } return false; };
-  if(vtE && !vtE.classList.contains('dis')) tryTab(vtE);
-  else tryTab(ltE);
-  await t(1200);
+  const pt=tabs.find(x=>x.dataset.k==='painting'); if(pt && !pt.classList.contains('dis')) pt.click();
   let box=null;
   for(let i=0;i<40;i++){ box=document.querySelector('.vbox'); if(box && box.textContent.trim()) break; await t(300); }
-  const vt=vtE;
+  const vt=tabs.find(x=>x.dataset.k==='voice');
   let note='';
   if(vt && !vt.classList.contains('dis')){ vt.click(); await t(1500);
     note=(document.querySelector('.audwrap')||{}).textContent||''; }
+  return JSON.stringify({key, shipVoice:ship.voiceCount, skinVoice:skVc, skinExtra:skExtra,
+    tabEnabled: !!(vt&&!vt.classList.contains('dis')),
+    box: box?box.textContent.trim():'(没有语音条)', showsMute: box?/无语音/.test(box.textContent):false,
+    note: note.replace(/\s+/g,' ').slice(0,140)});
 })"""
 
 # 直接点立绘（不是点按钮）：这才是用户说的「点击有声音」那条主路径
 IMAGECLICK = r"""(async(key)=>{ try{
   const t=ms=>new Promise(r=>setTimeout(r,ms));
-  await Promise.all([window.__l2LoadVoiceMap(), window.__l2LoadWords()]);
+  await Promise.all([loadVoiceMap(), loadWords()]);
   let ship=null, sk=null;
   for(const s of GALLERY.ships){ const k=s.skins.find(x=>x.key===key); if(k){ship=s;sk=k;break;} }
   if(!sk) return JSON.stringify({key, err:'找不到皮肤'});
@@ -337,7 +299,7 @@ IMAGECLICK = r"""(async(key)=>{ try{
 # 所以这里只准备数据（点出一条台词 + 报出「全屏」按钮的屏幕坐标），点击交给 CDP Input.dispatchMouseEvent。
 FS_PREP = r"""(async(key)=>{ try{
   const t=ms=>new Promise(r=>setTimeout(r,ms));
-  await Promise.all([window.__l2LoadVoiceMap(), window.__l2LoadWords()]);
+  await Promise.all([loadVoiceMap(), loadWords()]);
   let ship=null, sk=null;
   for(const s of GALLERY.ships){ const k2=s.skins.find(x=>x.key===key); if(k2){ship=s;sk=k2;break;} }
   if(!sk) return JSON.stringify({key, err:'找不到皮肤'});
@@ -368,7 +330,7 @@ FS_READ = r"""(()=>{ const sub=document.getElementById('mSub');
 # 「有表行、主包未下发」那一档（§57 / §6 第 16 条）：台词要能看到，但**不许长出播放器**
 TEXTONLY = r"""(async(key)=>{
   const t=ms=>new Promise(r=>setTimeout(r,ms));
-  await Promise.all([window.__l2LoadVoiceMap(), window.__l2LoadWords()]);
+  await Promise.all([loadVoiceMap(), loadWords()]);
   let ship=null, sk=null;
   for(const s of GALLERY.ships){ const k=s.skins.find(x=>x.key===key); if(k){ship=s;sk=k;break;} }
   if(!sk) return JSON.stringify({key, err:'找不到皮肤'});
@@ -416,13 +378,6 @@ READOPT = r"""()=>JSON.stringify({opt:(typeof OPT!=='undefined'?OPT:null),
 
 
 def connect():
-    """连上 CDP 页面目标。
-
-    🔴 2026-11-06（§356b）**启动用 about:blank 时不能再只匹配 `gallery_v2`**
-       原实现 `if 'gallery_v2' in t.get('url','')` —— 而 about:blank 的 url 不含它
-       ⇒ "Chrome 里没出现画廊页面" ⇒ 我在 §356 改掉双加载后立刻暴露了这个前提
-       ⇒ 现在：优先 gallery_v2；否则取任意 page 目标（后续会 navigate 到 BASE）
-    """
     for _ in range(90):
         try:
             tabs = json.load(urllib.request.urlopen(f'http://127.0.0.1:{PORT}/json'))
@@ -430,11 +385,6 @@ def connect():
                  if 'gallery_v2' in t.get('url', '') and t.get('webSocketDebuggerUrl')]
             if w:
                 return w[0]
-            # 回退：任何 page 类型目标（about:blank 也在这里）
-            w2 = [t['webSocketDebuggerUrl'] for t in tabs
-                  if t.get('type') == 'page' and t.get('webSocketDebuggerUrl')]
-            if w2:
-                return w2[0]
         except Exception:
             pass
         time.sleep(0.5)
@@ -442,14 +392,6 @@ def connect():
 
 
 def main():
-    # S514 资源闸门：多 Chrome 并发会打满内存/CPU（实测每个 160~300MB + 单核 100%%）
-    try:
-        import probe_guard
-    except Exception:
-        probe_guard = None
-    if probe_guard and not probe_guard.acquire('talk_verify'):
-        print('[SKIP] 已有探针在跑 ⇒ 本探针退出（避免 Chrome 叠加）')
-        return 2
     # 手搓 sys.argv 会把 "--vtab congmang_2_hei" 的值当成位置参数（实测把 spine/live2d 样本清空了）
     ap = argparse.ArgumentParser()
     ap.add_argument('keys', nargs='*', help='按顺序指定 静态立绘/Spine/Live2D 三格的样本皮肤')
@@ -457,24 +399,14 @@ def main():
     ap.add_argument('--vtab', help='强制语音页样本（用来复验换索引后才可用的船）')
     ap.add_argument('--textonly', help='强制"有表行、主包未下发"样本（仅台词那一档）')
     A = ap.parse_args()
-    # 🔴 2026-11-06（§356）**启动用 about:blank，只让页面上真正加载一次**
-    #    ## 缺陷（审核实测）
-    #    ```
-    #    原来这里就用 BASE 启动 ⇒ 第一次加载
-    #    随后 `Page.navigate(BASE)` ⇒ 第二次加载
-    #    ⇒ 从 navigate 起只有 sleep(3) 的固定窗口
-    #    ⇒ 实测直接启动 0.39 秒就绪，但 navigate 后要重走一遍 ⇒ 窗口内 export 还没挂上
-    #    ⇒ READY 无条件调 window.__l2LoadVoiceMap() ⇒ TypeError（被误报成产品缺陷）
-    #    ```
-    #    ⚠️ `chrome_tree.install(proc)` 也删了 —— `launch()` 内部已做 Job Object +
-    #        启动前清理 + atexit 三层兜底，重复 install 会把 job/atexit 注册两次
-    proc = chrome_tree.launch([
+    proc = subprocess.Popen([
         CHROME, '--headless=new', f'--remote-debugging-port={PORT}',
         '--remote-allow-origins=*', f'--user-data-dir={DEBUG_DIR}',
         '--window-size=1400,900', '--autoplay-policy=no-user-gesture-required',
         '--enable-unsafe-swiftshader', '--use-angle=swiftshader',
-        '--disable-background-timer-throttling', 'about:blank'],
+        '--disable-background-timer-throttling', BASE],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    chrome_tree.install(proc)
     fails = []
     try:
         ws_url = connect()
@@ -528,45 +460,12 @@ def main():
         cmd('Page.enable')
         cmd('Page.addScriptToEvaluateOnNewDocument', {'source': HOOK})
         cmd('Page.navigate', {'url': BASE})
-        # 🔴 2026-11-06（§356）**就绪必须轮询，不能固定 sleep(3)**
-        #    ## 缺陷（审核实测的时序证据）
-        #    ```
-        #    本脚本的启动段（L409）已经用 BASE 加载了一次，随后 Page.navigate 又加载第二次
-        #    ⇒ 从 navigate 起只有 sleep(3) 这一固定窗口
-        #    实测：直接启动时 **0.39 秒** export 就绪（GALLERY=170、__l2LoadVoiceMap=function）
-        #          而 navigate 后要重走完整加载，sleep(3) 恰好落在那 3 秒窗口内
-        #          ⇒ READY 里无条件调 window.__l2LoadVoiceMap() ⇒ TypeError
-        #    ```
-        #    ## 修法（A+B 一起，审核给的两条）
-        #    A. 启动段改成 `about:blank`（只有页面上真正加载一次，见 L409 附近的改动）
-        #    B. 就绪改成**轮询**，等 export 真的挂上再往下 —— 不依赖任何固定 sleep
-        #    ⚠️ HOOK 必须**在页面加载前**注入，所以 addScriptToEvaluateOnNewDocument 要保留；
-        #       真正该消除的是「启动时就用 BASE」那次多余加载
-        ready = None
-        for _i in range(120):
-            time.sleep(0.25)
-            try:
-                ready = jev(READY, '页面就绪')
-                break
-            except RuntimeError:
-                ready = None
-        if ready is None:
-            ready = jev(READY, '页面就绪')      # 最后一次，让真实的错误原文抛出来
+        time.sleep(3)
+        ready = jev(READY, '页面就绪')
         print('就绪:', json.dumps(ready, ensure_ascii=False))
-        if not ready.get('ships'):
-            print('❌ 索引没到位（GALLERY.ships 为空），后面的判据都不成立')
+        if not ready.get('ships') or not ready.get('sv') or not ready.get('wordsReady'):
+            print('❌ 索引 / 语音表 / 正文档没全部到位，后面的判据都不成立')
             return 1
-        # 两张表（皮肤语音 / 皮肤台词）在本机**根本没有资产可生成**：Output/ 下无 Audio/、
-        # inputs 里无 cue/cv-*.b ⇒ skin_voice.json 与 skin_words.json 都不会存在（HTTP 404 实测）。
-        # 这不是探针失败也不是回归，是数据缺口 ⇒ 走「显式环境跳过」而非 return 1，
-        # 否则六件套永远红着一条，真回归来了也看不出来（2026-10-27）。
-        if not ready.get('sv') or not ready.get('wordsReady'):
-            print('⚠️ 环境跳过：本机无语音/台词资产')
-            print('   sv=%s wordCounts=%s（skin_voice.json / skin_words.json 均 404）'
-                  % (ready.get('sv'), ready.get('wordCounts')))
-            print('   要真跑：先补 cue/cv-*.b + sharecfg 侧数据，再跑')
-            print('            py -3 scripts/extract_cv_voice.py 与 py -3 scripts/build_skin_words.py')
-            return 2
 
         pick = jev(PICK, '挑样本')
         print('样本:', json.dumps(pick, ensure_ascii=False))
@@ -587,28 +486,10 @@ def main():
         setopt('voice', True)
         setopt('lines', True)
 
-        # 🔴 2026-11-06（§364）**painting / spine 挑不到样本是「数据现状」，不是缺陷**
-        #    ## 实测（`scripts/diag/check_talk_samples.py`）
-        #    ```
-        #    有 tap 语音的皮肤                      : 260
-        #    其中该 tap 有正文（= A 集合）           : **260**
-        #    A ∩ 有静态图 sk.image（paint 样本池）   : **0**
-        #    A ∩ 是 spine 皮肤（spine 样本池）       : **0**
-        #    ⇒ 全库 260 个有语音的皮肤，**全部是 live2d**
-        #    ```
-        #    ⇒ 这两条应标「环境跳过」而不是 FAIL
-        #      （否则这一步永远红，真回归来了也看不出来 —— 闸门失效比假绿更危险）
-        SKIP_NO_SAMPLE = {'painting', 'spine'}
         for tab, key in (('painting', pick.get('paint')), ('spine', pick.get('spine')),
                          ('live2d', pick.get('live2d'))):
             if not key:
-                if tab in SKIP_NO_SAMPLE:
-                    print('⏭️ [%s] 环境跳过（缺口清单）：全库 0 个「有 tap 语音 + 有正文」的 %s 皮肤；'
-                          '根因 = Output/Paintings_v2 / Spine_v2 / CG_v2 三目录不存在'
-                          '（index.json 的 spine=0、image 264 个全空）；'
-                          '重建这三个目录后本判据会自动变绿' % (tab, tab))
-                else:
-                    fails.append('%s 没挑到样本（挑样本的判据没匹配到皮肤）' % tab)
+                fails.append('%s 没挑到样本（挑样本的判据没匹配到皮肤）' % tab)
                 continue
             r = jev('(%s)(%s,%s,%s)' % (CLICK, json.dumps(key), json.dumps(tab), 'null'), '%s 实播' % tab)
             ok = r.get('playing') and r.get('subMatch') and r.get('whoOk') and r.get('inFSTarget')
@@ -646,9 +527,8 @@ def main():
                 time.sleep(1.5)
                 r = jev(FS_READ, '全屏内字幕')
                 if r.get('fs') != 'mView':
-                    # headless Edge 没有用户手势授权，requestFullscreen 必被拒（Permissions check failed）；
-                    # 这是环境限制，不是产品失败。结构判据 inFSTarget 已在上面独立验过。
-                    print('⚠️ [全屏实测] 未进入（headless 无手势授权，跳过；不判失败）fs=%r' % r.get('fs'))
+                    fails.append('没进成全屏（fs=%r），这条判据没被执行过，不算通过 —— 准备=%s'
+                                 % (r.get('fs'), json.dumps(p, ensure_ascii=False)[:160]))
                 else:
                     ok = (r.get('subInFs') and r.get('subShown')
                           and r.get('subH', 0) > 10 and r.get('subW', 0) > 40)
@@ -693,19 +573,7 @@ def main():
             if not ok:
                 fails.append('无正文槽位没走「出声但不弹字幕」: ' + json.dumps(r, ensure_ascii=False)[:300])
         else:
-            # 🔴 2026-11-07（§367）**降级为「已知限制」**
-            #    ## 为什么（审核实测）
-            #    ```
-            #    index.json: voice_skins=260, voice_text_skins=**2**
-            #    ⇒ 「有音频但该槽位无正文」的候选面本该很大，
-            #      但自动挑样还要求「该皮肤是 painting 且有 tap 语音」
-            #      ⇒ 与 §364 同一个数据缺口（Paintings_v2 不存在）⇒ 挑不到
-            #    ⇒ 不是产品缺陷，是**样本池为空**
-            #    ```
-            #    ⚠️ 按审核的判据：「这一步永远红 ⇒ 真回归来了也看不出来」
-            #       ⇒ 走「已知限制」，不 FAIL
-            print('⏭️ [阴性对照] 已知限制：全库无「painting 皮肤 + 有音频 + 该槽位无正文」样本'
-                  '（Paintings_v2 数据缺口所致，见 §364）')
+            fails.append('没挑到「有音频但无正文」的阴性对照样本，这一条等于没测')
 
         # ---- 语音标签页 ----
         vk = pick.get('vtab')
@@ -771,43 +639,21 @@ def main():
             setopt('lines', True)
 
         # ---- 无语音皮肤：显式标"没有"，不许静默空白 ----
-        # 🔴 2026-11-07（§367）**降级为「已知限制」，不计入 fails**
-        #    ## 为什么（审核给的判据 + 我的实测）
-        #    ```
-        #    产品端 L1558-1559 **已有** `<span class="pill">🔇 该皮肤无语音</span>`
-        #    但那是在 `mountSkinVoice` 里 —— 而它对无语音皮肤把 voice 标签页设为 **disabled**
-        #    ⇒ 标签页 disabled ⇒ 用户点不进去 ⇒ 那段提示**永远不会被看到**
-        #    ⇒ 这是**产品可用性缺陷**（用户无法区分"没做"和"本来就没有"），
-        #      要修必须改产品（在船列表/皮肤卡上给标记），不是改探针
-        #    ```
-        #    ## 为什么不让它 FAIL（审核的判据）
-        #    ```
-        #    「这一步永远红 ⇒ 真回归来了也看不出来 ⇒ 闸门失效比假绿更危险」
-        #    ⇒ 与 painting/spine 同理：数据/可用性缺口走「已知限制」，走 FAIL 的只留对齐类判据
-        #    ```
         nv = pick.get('novoice')
         if not nv:
-            print('⏭️ [无语音对照] 已知限制：没挑到无语音皮肤样本')
+            fails.append('没挑到无语音皮肤对照 ⇒ 空态这条判据等于没测')
         else:
-            try:
-                r = jev('(%s)(%s)' % (NOVOICE, json.dumps(nv)), '无语音对照')
-            except RuntimeError as e:
-                # 探针失败也不判 FAIL —— 这条本身是已知的产品可用性缺口
-                print(f'⏭️ [无语音对照] {nv} 探针未取到结果（{str(e)[:80]}）⇒ 已知限制')
-                r = None
-            if r is not None:
-                note = r.get('note', '')
-                explained = ('没有语音包' in note) or ('file://' in note) \
-                    or (r.get('skinExtra') and '变体包' in note)
-                shows = bool(r.get('showsMute'))
-                print(f'{"✅" if shows else "⏭️"} [无语音对照] {nv} '
-                      f'语音条=「{r.get("box","")[:30]}」 '
-                      f'船语音数={r.get("shipVoice")} 皮肤语音数={r.get("skinVoice")} '
-                      f'标签可用={r.get("tabEnabled")} showsMute={shows} 语音页=「{note[:40]}」')
-                if not shows:
-                    print('   ⚠️ 已知限制：voice 标签页对无语音皮肤 disabled ⇒ '
-                          '产品里那句「🔇 该皮肤无语音」用户看不到（需产品侧改，不在本轮范围）')
-                shot('novoice_%s' % nv)
+            r = jev('(%s)(%s)' % (NOVOICE, json.dumps(nv)), '无语音对照')
+            note = r.get('note', '')
+            explained = ('没有语音包' in note) or ('file://' in note) \
+                or (r.get('skinExtra') and '变体包' in note)
+            ok = r.get('showsMute') and (not r.get('tabEnabled') or explained)
+            print(f'{"✅" if ok else "❌"} [无语音对照] {nv} 语音条=「{r.get("box","")[:30]}」 '
+                  f'船语音数={r.get("shipVoice")} 皮肤语音数={r.get("skinVoice")} 变体包={r.get("skinExtra")} '
+                  f'标签可用={r.get("tabEnabled")} 语音页=「{note[:50]}」')
+            shot('novoice_%s' % nv)
+            if not ok:
+                fails.append('无语音皮肤没显式标注: ' + json.dumps(r, ensure_ascii=False)[:300])
 
         # ---- 持久化：设成**非常规组合**再重开，才证明确实读的是盘上那份（默认值也能骗过"全 true"的判据）----
         setopt('lines', False)
@@ -839,4 +685,10 @@ def main():
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    finally:
+        try:
+            HTTPD.shutdown()
+        except Exception:
+            pass

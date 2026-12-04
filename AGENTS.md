@@ -45,7 +45,28 @@ PROJECT_STATUS.md 各部分进度使用以下格式：
 
 - 只保留：`项目概览 / 各部分状态表 / 当前主线 / 接手须知 / 待办`。
 - 逐日会话记录、已解决 bug 的长篇分析、调参流水 → 迁到 `docs/archive/` 或 `docs/TROUBLESHOOTING.md`。
-- 超过约 **400 行**即触发归档：当次会话内把溢出内容移入 `docs/archive/`，保持主文档精简。
+- **体量预算（棘轮制，只准降不准升；超标即当次会话内处理，不"等下一轮"）**
+  —— ⚠️ **口径是字节**（`LC_ALL=C`，CJK≈3 字节/字；同一份文档 `wc -m` 报 51,880 字符而 `wc -c` 报 91,009 字节，
+  2026-10-10 定预算时先用字符数填表、后用字节量，差了近一倍）：
+  | 指标 | 预算 | 2026-10-16 实测（字节口径） | 这一条治什么 |
+  |---|---|---|---|
+  | 总行数 | **≤ 460** | 457 | 总量——它是结果不是原因 |
+  | `## 6. 接下来的任务` 行数 | **≤ 190** | 188 | 未闭环交接现场最容易堆积的一节 |
+  | 总字节 | **≤ 96,000** | **95,986**（余 14；口径＝闸门量的暂存区 blob/LF，工作树 CRLF 会多出约「行数」字节） | 真实内容量 ⚠️ **余量见底：下一轮动 `PROJECT_STATUS.md` 前必须先腾空间（先找重复 / 外迁，见 WF-39）**，否则只能撞闸 3 或绕行（绕行要写进 commit message）。2026-10-16 一天里加了四处（交互层四项 + 套件全跑 ~250、取证通道 ~150、v5 机制、v6 机制——后两处都在同一节里**压掉旧文字换来的**；v6 那次曾净增至 96,025 超线 25 字节，靠再压一遍自己的文字降到 95,881）⇒ **空间紧时先压自己的新文字，别动交接状态** |
+  | **最长单物理行** 字节 | **≤ 4,800** | 4,618（第 136 行） | ⚠️ 见 `docs/TROUBLESHOOTING.md` §132：后续轮次的流水习惯是**接在同一条目的上一个物理行句尾**，条目数与行数都不变、字数翻倍 ⇒ **单靠行数红线量不到最大的一块**。这条现在是"现状即上限"，下次瘦身后要顺手调低 |
+  调高任一预算 = 改规则，必须在 commit message 里写清理由，并在本节补一句为什么。
+  ⚠️ **「实测」列是易过期数字**，每次动 `PROJECT_STATUS.md` 那轮收尾都要用闸门同一套命令重取
+  （`git show HEAD:PROJECT_STATUS.md | LC_ALL=C wc -l / wc -c`、最长行与 §6 行数见
+  `scripts/git-hooks/pre-commit` 头部）——2026-10-10 装闸当轮就写过 434，而那次编辑自己把文档加到了 435。
+- **红线现在由 pre-commit 闸 3 强制**（`scripts/git-hooks/pre-commit`，量的是暂存区 blob `git show :PROJECT_STATUS.md`）。
+  400 那条老线曾从 399 无声涨到 534 而**没有任何东西报错**——缺的不是数字，是执行。
+  绕行：`LINE_CHECK_SKIP=1 git commit ...`（只放行闸 3，不影响闸 1 产物目录 / 闸 2 代码带文档；会打印警告）。
+  ⚠️ 共享工作树下本闸同样作用于其它会话，它们第一次撞上来时错误文本自带三条出路。
+- **瘦身的收敛点：到了就别再搬，改规则或清未闭环项。** 判据与两轮实测见 `docs/TROUBLESHOOTING.md` §132
+  与 `docs/WORKFLOWS.md` WF-39：第一轮通常能砍掉大半（实测 535→450，搬的是重复流水），
+  第二轮往往只省十几行（实测净 -16）——复印件搬完后剩下的重量是**未闭环事项 + 模块状态表 + 接手须知**本身，
+  再压就要动交接状态（删掉桩里的闸门命令/待拍板项），那是错的。
+  ⇒ 定位该搬哪段**按字符量**（命令见 WF-39），不要按行数猜。
 - 新会话对接只需读 PROJECT_STATUS.md 即可上手；任何“必须翻历史才知道”的内容都属于放错了地方。
 - **本红线只约束 `PROJECT_STATUS.md` 这一份对接快照。** `docs/TROUBLESHOOTING.md`、`docs/WORKFLOWS.md`
   是「有且只有一个归属文件」路由表里的**只追加**归属地，不受任何行数限制——可复用的工作流与踩坑判据
@@ -59,7 +80,7 @@ PROJECT_STATUS.md 各部分进度使用以下格式：
 
 - 脚本位于 `scripts/` 目录；**可复用的诊断/验证/一次性管线工具放 `scripts/diag/`（必须入库）**。
 - `.diag/` 是**临时产物区**（截图、headless Chrome profile、扫描中间件），已写进 `.gitignore`，**不放任何唯一副本的代码**。
-- ⚠️ **清理磁盘前必须先核对 `docs/WORKFLOWS.md` WF-15 的「承重文件白名单」**：`inputs/azdata/*.json` 是 `scripts/build_ship_meta.py` 的唯一权威元数据输入，且社区快照会滞后、游戏配置包 `sharecfgdata/*` 为自定义加密无法本机重取——误删不可复原。2026-09-24 已从 `.diag/` 迁到 `inputs/azdata/`（数据本体不入库，台账 `inputs/azdata/MANIFEST.json`，校验 `py -3 scripts/diag/check_inputs.py`）。
+- ⚠️ **清理磁盘前必须先核对 `docs/WORKFLOWS.md` WF-15 的「承重文件白名单」**：`inputs/azdata/*.json` 是 `scripts/build_ship_meta.py` 的唯一权威元数据输入，且社区快照会滞后、游戏配置包 `sharecfgdata/*` 为自定义加密无法本机重取——误删不可复原。2026-09-24 已从 `.diag/` 迁到 `inputs/azdata/`（数据本体不入库，台账 `inputs/azdata/MANIFEST.json`，校验 `py -3 scripts/diag/check_inputs.py`）。 **2026-11-20 决策 A：数据本体随仓库分发**（`.gitignore` 开例外，台账 `inputs/azdata/MANIFEST.json` 仍做哈希校验，`py -3 scripts/diag/check_inputs.py`）；误删可用 `git checkout -- inputs/azdata` 恢复。
 - 使用 Python **3.15** + UnityPy 1.25.4（2026-10-23 起约定）。⚠️ 本机同时存在 3.14，`py -3` 指向谁由 `%APPDATA%\py.ini` 决定（已固定 3.15）；**跑脚本前先 `py -3 scripts/diag/check_env.py`** —— 它做载荷级验证，能抓出「import 成功但 C 扩展其实没加载」这类假绿灯
 - 运行前先确认依赖已安装（`scan_build_deps.py` 只做 AST 静态扫描、不验证安装，**不能**当可用性判据）
 - 大批量操作（>1000 文件）先小规模测试
@@ -110,7 +131,7 @@ PROJECT_STATUS.md 各部分进度使用以下格式：
 一个任务阶段（修 bug / 加管线 / 改前端 / 做完一轮取证）结束时，**按顺序**走完以下 6 步，缺一不可：
 
 1. **验证跑完，且跑在真实路径上**。按改动面选：
-   - 改 `gallery_src/` 里的前端正本（Live2D / 交互层 / CG 导出页）→ 与运行目录 `Output/gallery_v2/` **已做硬链接，改完即生效**（不用再 copy）。⚠️ **但"改完即生效"不是可以省步骤的理由**：2026-09-27 实测，**连 Edit 这类原地编辑也会断链**（工具内部走"写临时文件 + 改名"的原子保存，绕不开），断链就把结构退回"两份独立副本 + 改了忘部署"这个老失效模式。⇒ **唯一的护栏是收尾必跑 `py -3 scripts/deploy_gallery.py --check`**（要求 4 个文件都同 inode，断链或漂移都非零退出），**不要指望"我用了原地编辑"就没事**。
+   - 改 `gallery_src/` 里的前端正本（Live2D / 交互层 / CG 导出页 / 3D 宿舍页）→ 与运行目录 `Output/gallery_v2/` **已做硬链接，改完即生效**（不用再 copy）。⚠️ **但"改完即生效"不是可以省步骤的理由**：2026-09-27 实测，**连 Edit 这类原地编辑也会断链**（工具内部走"写临时文件 + 改名"的原子保存，绕不开），断链就把结构退回"两份独立副本 + 改了忘部署"这个老失效模式。⇒ **唯一的护栏是收尾必跑 `py -3 scripts/deploy_gallery.py --check`**（要求 `FILES` 里每个文件都同 inode——数字以脚本为准，别在这里抄；断链或漂移都非零退出），**不要指望"我用了原地编辑"就没事**。
      红了按这个顺序收（顺序是硬性的）：**① `deploy_gallery.py`（默认模式，用正本刷平运行目录）→ ② 提交本次改动 → ③ `deploy_gallery.py --relink` → ④ 再 `--check` 确认 4/4 同 inode、漂移 0**。第 ② 步不能跳：`--relink` 会**自动跳过正本有未提交改动的文件**（那是它区分"其它会话正在写"的判据），先补链只会白跑一趟。
      之后跑 `docs/WORKFLOWS.md` WF-16 回归六件套。**改完不验证等于没改**（真实事故：语音接线代码写完未部署，用户复测仍报"一点声音都没有"，白查一轮）。
    - 改数据管线脚本 → 样本重跑 + 对照组零回退比对，经用户确认后再换入（见 WF-15）。
@@ -176,9 +197,13 @@ PROJECT_STATUS.md 各部分进度使用以下格式：
    必须读**载荷本身**（实际播放组 / 参数前后差 / 文件字节 / 行数）。
    2026-11-09 有 5 处判据栽在这一条上。
 
-### 提交闸门（pre-commit + commit-msg 两个 hook）
+### 提交闸门（pre-commit 三条闸 + commit-msg 一条闸）
 
 上面第 2 条由 hook 强制：**暂存区改了 `scripts/**` 或 `gallery_src/**`，但没同时暂存任何文档**（`PROJECT_STATUS.md` / `docs/**`）→ 拦下提交。
+
+pre-commit 还有**第三条闸（体量预算）**：暂存区含 `PROJECT_STATUS.md` 时，按上面「体量红线」那张预算表
+量**暂存区里那份 blob**（不是工作树），任一指标超线就拦下，错误文本自带三条出路（外迁 / 改规则 / 绕行）。
+它排在文档闸的绕行**之前**，所以 `DOC_CHECK_SKIP=1` 放不掉它。
 
 上面第 3 条由 **另一个 hook（`commit-msg`）** 强制：改了 `scripts/**` / `gallery_src/**` 的提交，message 里必须有一行 `技能:`（改了哪个技能 + version，或 `技能: 无新增（原因）`）→ 否则拦下。
 - 为什么不在 pre-commit 里做：pre-commit 运行时 commit message 文件还不存在，**消息格式类规则只能挂 `commit-msg`**。
@@ -187,9 +212,17 @@ PROJECT_STATUS.md 各部分进度使用以下格式：
 - 脚本正本（可版本化）：`scripts/git-hooks/pre-commit`、`scripts/git-hooks/commit-msg`
 - 生效副本：`.git/hooks/pre-commit`、`.git/hooks/commit-msg`（git 不跟踪该目录，**换机器或重新 clone 后必须重装一次**）：
   `cp scripts/git-hooks/* .git/hooks/ && chmod +x .git/hooks/pre-commit .git/hooks/commit-msg`
-- 确属无需改文档的提交（纯重命名、格式化、试验性提交）时绕行：`DOC_CHECK_SKIP=1 git commit ...`（hook 会打印一行警告，不静默放行）。
-- 技能判定留到阶段收尾时补的（同一路管线拆成多个提交）：`SKILL_CHECK_SKIP=1 git commit ...`（同样只打印警告，两个绕行互不覆盖：`DOC_CHECK_SKIP` 只放行文档闸，`SKILL_CHECK_SKIP` 只放行技能闸）。
+- **一闸一个绕行开关，互不覆盖**（都只打印警告、不静默放行）：
+  `DOC_CHECK_SKIP=1` 只放行文档闸（纯重命名/格式化/试验性提交）｜
+  `SKILL_CHECK_SKIP=1` 只放行技能闸（同一路管线拆成多个提交、判定留到收尾）｜
+  `LINE_CHECK_SKIP=1` 只放行体量预算闸（正在做瘦身的中间态、或纯归档提交）。
+- ⚠️ 闸门的白名单里必须包含**规则文件自己**（`AGENTS.md`、`.agents/skills/**`）：2026-09-27 加技能闸时，
+  「只改 hook 正本 + 改 AGENTS.md」这次提交被自己的文档闸拦死——改闸门的人正是写规则的人，手上没有别的文件可带。
+- 新加/改闸之后**必须两条分支都自测**（拦的那条不测就等于没测），命令抄 `scripts/git-hooks/pre-commit` 头部注释；
+  `git commit --dry-run` **不跑 hook**，不能当自测手段。
 - 改 hook 逻辑只改 `scripts/git-hooks/` 下的正本，改完记得重新 copy。
+- 本地 hook 挡不住 `git commit --no-verify`，也挡不住没装副本的机器——它的定位是「防自己漏」，不是安全边界。
+  真要紧急停用：删 `.git/hooks/pre-commit` 即可（正本留着不影响任何人），不必 revert 提交。
 
 ## 执行模式约定
 

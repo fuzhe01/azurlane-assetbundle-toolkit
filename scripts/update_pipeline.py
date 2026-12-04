@@ -153,12 +153,133 @@ def count(d, pat):
     return len([p for p in glob.glob(os.path.join(d, pat))]) if os.path.isdir(d) else -1
 
 
-def fingerprint():
-    """这次更新的输入指纹：源包总数 + 依赖表哈希。用来判断"同一批输入是否已跑过"。"""
+def gamecfg_stamp():
+    """`inputs/gamecfg` 这一批权威表的指纹：逐个表的 size+mtime，按文件名排序后再哈希。
+
+    为什么必须有它（2026-10-17 23:20，§157）：原指纹只算"源包数 + 依赖表"，
+    **不含配置表**。于是 `cfg.publish` 把 `ship_skin_template` 从 2865 行刷成 2871 行之后，
+    指纹一个字没变 ⇒ 第 3 步那 7 个阶段的"同指纹已完成"缓存全部命中、全部判绿，
+    而它们的产物（`ship_meta.json` / `skin_voice.json` / `Output/Audio`）还是按旧表算的：
+    实测 `ship_meta` 与 `skin_voice` 里都没有 `aerjiliya_4`、`cv-90302` 仍是 58/70 条。
+    用户看到的是"表同步成功了，但皮肤名字和语音一点没变"。
+
+    用 size+mtime 而不是逐字节哈希：这些表有 5MB 上下，每次轮询都全读一遍太浪费；
+    真正会改它们的是 `cfg.publish`，它必然改 mtime。
+    """
+    d = os.path.join(ROOT, 'inputs', 'gamecfg')
+    parts = []
+    try:
+        for fn in sorted(os.listdir(d)):
+            # ⚠️ `bg_*` 是 labels / 背景标注阶段的**产物**（bg_series_labels / bg_char_flags…），
+            # 不是 meta/立绘/索引链的输入。把它们算进 `cfg=` 会让 labels 跑在最后时
+            # **反向作废**前面的 swap-in/derive：2026-10-23 实测日志 4/4、面板 2/4。
+            if (not fn.endswith('.json') or fn == 'MANIFEST.json'
+                    or fn.startswith('bg_')):
+                continue
+            p = os.path.join(d, fn)
+            stt = os.stat(p)
+            parts.append(f'{fn}:{stt.st_size}:{int(stt.st_mtime)}')
+    except OSError:
+        return 'none'
+    return hashlib.md5('|'.join(parts).encode('utf-8')).hexdigest()[:10] if parts else 'none'
+
+
+def fingerprint(include_cfg=True):
+    """这次更新的输入指纹：源包总数 + 依赖表哈希（+ 配置表指纹）。用来判断"同一批输入是否已跑过"。
+
+    ⚠️ 少算一项就会造出"假绿灯"：见 `gamecfg_stamp()` 的注释（§157）。
+
+    `include_cfg=False` 专供 **产出配置表的那几个阶段**（`cfg.*`）用：
+    它们的工作**就是**改写 `inputs/gamecfg`，所以不能被"配置表变了"这条信号波及 ——
+    否则 `cfg.publish` 刚写完表，指纹当场变掉，下一次跑连它自己和前面三个
+    `cfg.*` 一起作废重跑（实测一次 12 分钟白跑）。反过来，下游阶段
+    （`deps`/`meta`/`audio`/…）必须用全指纹：表变了它们的产物就该重算。
+    """
     n = sum(len(f) for _, _, f in os.walk(AB)) if os.path.isdir(AB) else 0
     dm = os.path.join(OUT, 'dependency_manifest.json')
     h = hashlib.md5(open(dm, 'rb').read()).hexdigest()[:10] if os.path.isfile(dm) else 'none'
-    return f'bundles={n} deps={h}'
+    base = f'bundles={n} deps={h}'
+    return f'{base} cfg={gamecfg_stamp()}' if include_cfg else base
+
+
+def stage_fp(s):
+    """这个阶段该用哪条指纹判缓存命中（§157）。
+
+    `cfg.*`（产出配置表的四个阶段）用不含 `cfg=` 的那条：它们改写 `inputs/gamecfg`，
+    若把 `cfg=` 算进去，`cfg.publish` 刚写完表指纹就变 ⇒ 自己与前面三个阶段
+    下一轮全部作废（实测一次 12 分钟白跑）。其余阶段用全指纹。
+    """
+    return fingerprint(include_cfg=not getattr(s, 'produces_cfg', False))
+
+
+def stage_by_key(key):
+    """按 key 找阶段定义。`STAGES` 在本文件后半段才定义，故用 globals() 容错。"""
+    for s in globals().get('STAGES') or ():
+        if s.key == key:
+            return s
+    return None
+
+
+def stage_fp_by_key(key):
+    """按阶段 key 取该阶段的指纹；认不出来的 key 保守用全指纹。"""
+    s = stage_by_key(key)
+    return stage_fp(s) if s is not None else fingerprint()
+
+
+def base_of(fp):
+    """指纹里**不含配置表**的那半（`bundles=N deps=H`）。
+
+    它是"换了一批源包"这个大事件的信号：变了就该保守地全部重判。
+    只有 `cfg=` 变（配置表刷新）时**不**整体作废 ——
+    逐阶段的指纹比较会自己判出哪些该重跑（§157）。
+    """
+    return ' '.join((fp or '').split(' ')[:2])
+
+
+def rejudge_state(st, cur_fp=None):
+    """把一份旧状态按**新指纹规则**重新过滤一遍，返回 (新状态, 保留的, 作废的)。
+
+    什么时候需要：指纹的算法本身改了（比如 2026-10-17 23:20 才发现漏了 `inputs/gamecfg`），
+    盘上已有状态是按老规则盖章的，直接整份作废会把**刚跑完的阶段也一起清掉**
+    —— 那一刻 `cfg.*` 四步刚花了 12 分钟。而它们其实完全有效：
+    产出配置表的阶段用的正是不含 `cfg=` 的那条指纹。
+
+    只清"该重跑的那些"，保留的原地不动。这是一次性迁移，
+    之后每轮都由 `stage_fp` 比较自然维持。
+
+    ⚠️ 指纹只能算**一次**：`fingerprint()` 要 walk 9 万多个源包（实测 0.25 秒/次）。
+    旧版这里对每个条目调两次 `stage_fp_by_key()`（一次进 keep/drop、一次进 out），
+    20 条 verdict + 6 条 done 的完整状态实测 **46 次 walk / 11.25 秒**，每次启动都白等。
+    现在先按"要不要带 cfg="各算一次（最多两次），再逐条比较。
+    """
+    fp = cur_fp or fingerprint()
+    st = dict(st or {})
+    fps = {True: fp}                     # True = 全指纹（含 cfg=）
+    def want(k):
+        s = stage_by_key(k)
+        inc = not (s and s.produces_cfg)
+        if inc not in fps:
+            fps[inc] = fingerprint(include_cfg=inc)
+        return fps[inc]
+    out, keep, drop = {}, [], []
+    for k, v in (st.get('verdict') or {}).items():
+        if v.get('fingerprint') == want(k):
+            out[k] = v
+            keep.append(k)
+        else:
+            drop.append(k)
+    dkeep, ddrop = [], []
+    done = {}
+    for k, v in (st.get('done') or {}).items():
+        if v.get('fingerprint') == want(k):
+            done[k] = v
+            dkeep.append(k)
+        else:
+            ddrop.append(k)
+    st['fingerprint'] = fp
+    st['done'] = done
+    st['verdict'] = out
+    return st, keep + dkeep, drop + ddrop
 
 
 def scan_hardlinks(paths):
@@ -180,6 +301,10 @@ class Stage:
         self.key, self.title, self.tier, self.fn = key, title, tier, fn
         self.judge_desc, self.produces, self.needs = judge_desc, produces or [], needs or []
         self.step, self.writes = step, writes
+        # 这个阶段算缓存指纹时**要不要带上 `cfg=`**（§157）。默认带；
+        # 只有"产出配置表本身"的 `cfg.*` 阶段要置 False ——
+        # 它们的工作就是改写 inputs/gamecfg，被自己的产物判过期就成了永动机。
+        self.produces_cfg = key.startswith('cfg.')
         # 预计耗时的两种来源，**只允许填量过的数**（没量过就留 0，界面会显示"未知"）：
         #   rate/unit —— 按本次范围线性估算（秒/单位），范围越大越久的那类阶段
         #   est       —— 与范围基本无关的固定耗时（实测秒数）
@@ -228,7 +353,7 @@ def verdict(key, ok, detail):
 # **不证明"它跟游戏一样"**（2026-10-04 实测：包是 10-01 拉的、表还是 09-24 那份，
 # 于是新自机的皮肤行/台词/CV 全查不到，label 回落 + 语音接不上，见 §82）。
 CFG_DIR = os.path.join(ROOT, '.diag', 'sharecfg_re')
-CFG_PUBLISH = [('tools/sharecfg_re/42_publish_gamecfg.py', '皮肤表 / 声优 / 台词 / 语音类别'),
+CFG_PUBLISH = [('tools/sharecfg_re/42_publish_gamecfg.py', '皮肤表 / 声优 / 台词 / 语音类别 / 舰船统计'),
                ('tools/sharecfg_re/45_publish_npc_painting.py', '秘书舰 NPC 立绘名'),
                ('tools/sharecfg_re/46_publish_name_code.py', '{namecode} 占位符展开表'),
                ('tools/sharecfg_re/47_publish_npc_voice.py', '秘书舰语音包号与台词正文'),
@@ -331,40 +456,95 @@ def st_cfg_disk(full, approved):
 
     差分写进 `.diag/pipeline/cfg_delta.json`，供 `meta` 档的权威闸门当期望值——
     否则那条闸门的"条目集合增删必须为 0"会**天生拒绝新角色**（新自机一加行就判红）。
+
+    ⚠️ **两个模式都必须跑，它们写不同的目录，而下游各读一个**：
+      · `--all`        → `.diag/sharecfg_re/cfg_json/`（42 号发布 `ship_skin_words` 读它）
+      · `--scalar-all` → `.diag/sharecfg_re/cfg_json_scalar/`（42 号发布
+        **`ship_skin_template` 皮肤表读它** —— `scripts/skin_table.py` 的 DEV_FILE 源头）
+    2026-10-17 实测：只跑 `--all` 时 `cfg_json_scalar` 静静停在 09-25，发布出去的皮肤表
+    因此少 6 行（含 `aerjiliya_4`「严厉女仆不严厉」）⇒ 新皮肤没名字、`_3` 档语音一条都解不出来，
+    而差分拿"旧的 scalar"比"旧的已发布"得出"新增 0 行"的假绿灯。见 docs/TROUBLESHOOTING.md §155。
     """
+    t0 = time.time()
     rc, so, se = run([PY, 'tools/sharecfg_re/37_parse_sharecfgdata.py', '--all', '--yes'],
                      timeout=3600, echo=['帧覆盖', '残差', '✗', '失败'])
+    rc2, so2, se2 = run([PY, 'tools/sharecfg_re/37_parse_sharecfgdata.py', '--scalar-all', '--yes'],
+                        timeout=3600, echo=['记录', '词表', '含中文行'])
     sc = os.path.join(CFG_DIR, 'cfg_json_scalar')
     dev = os.path.join(sc, 'ship_skin_template.json')
-    if rc or not os.path.isfile(dev):
-        return verdict('cfg.disk', False, f'37 号解析失败 rc={rc} 或没产出 {os.path.basename(dev)}')
+    if rc or rc2 or not os.path.isfile(dev):
+        return verdict('cfg.disk', False,
+                       f'37 号解析失败（--all rc={rc} / --scalar-all rc={rc2}）'
+                       f'或没产出 ship_skin_template.json')
+    # 新鲜度闸：发布会读的那个文件必须是**这一轮**写的。旧文件比 t0 还早 = 没刷新，
+    # 此时若放行，发布就是把过期皮肤表重新抄一遍（症状：新皮肤无名、无语音映射）。
+    if os.path.getmtime(dev) < t0:
+        return verdict('cfg.disk', False,
+                       f'cfg_json_scalar/ship_skin_template.json 还是 '
+                       f'{time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(dev)))} 的'
+                       f'（本轮开始于 {time.strftime("%H:%M", time.localtime(t0))}）'
+                       f' ⇒ --scalar-all 没写进去，发布会拿旧表，拒')
     try:
         new_rows = json.load(open(dev, encoding='utf-8'))
     except Exception as e:
         return verdict('cfg.disk', False, f'新皮肤表读不出来：{type(e).__name__} {str(e)[:80]}')
+    # 内容健全性闸：帧模型解歪时"记录数/残差"照样好看（2026-10-17 实测 2871 条、残差 0、
+    # 含中文值 0、字段全是 ship_data 的 smoke/torpedo）⇒ 只认"像皮肤表"的结果。
+    probe = [r for r in list(new_rows.values())[:200] if isinstance(r, dict)]
+    has_painting = any('painting' in r for r in probe)
+    has_cjk = any(isinstance(v, str) and any('一' <= c <= '鿿' for c in v)
+                  for r in probe for v in r.values())
+    if not probe or not has_painting or not has_cjk:
+        return verdict('cfg.disk', False,
+                       f'解析结果不像皮肤表（{len(new_rows)} 行，painting={has_painting}，'
+                       f'中文={has_cjk}） ⇒ 容器格式可能变了，别拿它发布，先看 37 号')
     pub_p = os.path.join(ROOT, 'inputs', 'gamecfg', 'ship_skin_template.json')
     old_rows = json.load(open(pub_p, encoding='utf-8')) if os.path.isfile(pub_p) else {}
     added = sorted(set(map(str, new_rows)) - set(map(str, old_rows)))
+    lost = sorted(set(map(str, old_rows)) - set(map(str, new_rows)))
     delta = {'at': time.strftime('%Y-%m-%d %H:%M:%S'), 'rows_new': len(new_rows),
-             'rows_pub': len(old_rows), 'added': len(added),
+             'rows_pub': len(old_rows), 'added': len(added), 'lost': len(lost),
              'added_sample': added[:12]}
     os.makedirs(WORK, exist_ok=True)
     json.dump(delta, open(os.path.join(WORK, 'cfg_delta.json'), 'w', encoding='utf-8'),
               ensure_ascii=False, indent=1)
     n_tab = len([f for f in os.listdir(sc) if f.endswith('.json')]) if os.path.isdir(sc) else 0
-    return verdict('cfg.disk', n_tab >= 30,
+    ok = n_tab >= 30 and not lost
+    return verdict('cfg.disk', ok,
                    f'磁盘侧 {n_tab} 张表（期望 32）· 皮肤行 {delta["rows_pub"]} → {delta["rows_new"]}'
-                   f'，**新增 {delta["added"]} 行**{("：" + ", ".join(delta["added_sample"][:6])) if added else ""}'
-                   + ('' if added else ' ⇒ 这次更新没带新配置，meta 档不会有任何变化（别白跑）'))
+                   f'，**新增 {delta["added"]} 行**{("：" + ", ".join(added[:6])) if added else ""}'
+                   + (f'｜**丢掉 {len(lost)} 行**（{", ".join(lost[:4])}）——解析或发布漏了，拒'
+                      if lost else '')
+                   + (' ⇒ 发布后 meta 才会给这些皮肤起名、语音档位才解得出来' if added
+                      else ' ⇒ 这次更新没带新皮肤'))
 
 
 def st_cfg_publish(approved):
-    """42/45/46/47：把解出来的表发布成 `inputs/gamecfg/*.json` + 台账。**live 档**（写权威输入）。
+    """42/45/46/47/48：把解出来的表发布成 `inputs/gamecfg/*.json` + 台账。**live 档**（写权威输入）。
 
     未签字时只跑各脚本的 `--check`（只读断言），签字后才真写盘——`inputs/` 是整条线的
     唯一起点，写坏了下游全部跟着错，所以这一档的确认权必须留在人那里。
+
+    ⚠️ 发布前先查**解析产物的新鲜度**：42 号读的皮肤表来自
+    `.diag/sharecfg_re/cfg_json_scalar/ship_skin_template.json`，它必须比源包
+    `sharecfgdata/ship_skin_template` 新。2026-10-17 实测：只跑 `--all` 不跑 `--scalar-all`
+    时这个文件停在 09-25，发布只是把过期表重新抄一遍，`--check` 全绿也发现不了（§155）。
+    `cfg.disk` 又是 staged 档、会被"同指纹已完成"缓存跳过 ⇒ 这一道闸必须长在发布档上。
     """
     mode = 'publish' if 'cfg.publish' in approved else 'check'
+    src = os.path.join(ROOT, 'files', 'AssetBundles', 'sharecfgdata', 'ship_skin_template')
+    dev = os.path.join(CFG_DIR, 'cfg_json_scalar', 'ship_skin_template.json')
+    if not os.path.isfile(dev):
+        return verdict('cfg.publish', False,
+                       f'没有解析产物 {os.path.relpath(dev, ROOT)} ⇒ 先跑 cfg.disk，'
+                       f'否则发布的是 inputs/ 里的旧表')
+    if os.path.isfile(src) and os.path.getmtime(dev) < os.path.getmtime(src):
+        return verdict('cfg.publish', False,
+                       '皮肤表解析产物比源包旧（%s < %s） ⇒ 先重跑 cfg.disk'
+                       '（勾上「缓存：已绕过」，它现在会同时跑 --scalar-all），'
+                       '否则这一发布只是把过期表重新抄一遍'
+                       % (time.strftime('%m-%d %H:%M', time.localtime(os.path.getmtime(dev))),
+                          time.strftime('%m-%d %H:%M', time.localtime(os.path.getmtime(src)))))
     bad = []
     for script, what in CFG_PUBLISH:
         cmd = [PY, script] + ([] if mode == 'publish' else ['--check'])
@@ -378,11 +558,11 @@ def st_cfg_publish(approved):
                       echo=['PASS', 'FAIL', '漂移'])
     if mode == 'check':
         return verdict('cfg.publish', not bad,
-                       f'未签字 ⇒ 只跑 4 个发布脚本的 --check（只读断言）：'
+                       f'未签字 ⇒ 只跑 5 个发布脚本的 --check（只读断言）：'
                        f'{"全过" if not bad else "红: " + "; ".join(bad)}'
                        f' ⇒ 看过差分再 --approve cfg.publish')
     return verdict('cfg.publish', (not bad) and rc2 == 0,
-                   f'已发布 4 张表；台账校验 check_inputs {"绿" if rc2 == 0 else "红"}'
+                   f'已发布 5 张表；台账校验 check_inputs {"绿" if rc2 == 0 else "红"}'
                    + (f'：{(so2 or "").strip().splitlines()[-1][:70]}' if rc2 else '')
                    + (f'｜红项 {"; ".join(bad)}' if bad else ''))
 
@@ -451,20 +631,29 @@ def st_pull(approved):
     rc, so, se = run([PY, 'scripts/mumu_sync.py', 'diff', '--list-out', lst],
                      timeout=1800, echo=['新增', '大小不一致', '本地独有', '合计', '写出'])
     if rc != 0:
-        txt0 = (so + se).strip()
-        why = txt0.splitlines()[-1][:120] if txt0 else f'rc={rc}'
-        dev = any(k in txt0 for k in ('连不上模拟器', 'ls 顶层失败', 'adb', 'offline', 'device'))
-        # 设备不可达 ≠ 这轮不能跑：包已经在本地、范围清单还有效时，硬卡在第 1 步
-        # 只会让人以为整条线坏了（2026-10-01 实测：用户同步完之后关掉了模拟器）。
+        # 失败原因优先取 stderr 的最后一行（traceback 的真正错误在那里），
+        # 别拿 stdout 的进度行「读取模拟器文件列表…」当原因。
+        err_lines = [x.strip() for x in se.splitlines() if x.strip()]
+        out_lines = [x.strip() for x in so.splitlines() if x.strip()]
+        why = (err_lines[-1] if err_lines else (out_lines[-1] if out_lines else f'rc={rc}'))[:160]
+        txt0 = so + se
+        dev = any(k in txt0 for k in ('连不上模拟器', 'ls 顶层失败', 'adb', 'offline', 'device',
+                                      'no devices', 'emulator', 'cannot connect', 'connection refused',
+                                      '读取模拟器文件列表', 'remote_files'))
         mode, payload = scope_state(False)
-        if dev and mode == 'ok':
+        n_scope = len(payload or [])
+        # 关网页/重启控制台后最常见的红是「模拟器没连上」，但包与范围清单都还在本地。
+        # 这时不该把整条线钉死在第 1 步，更不该把整份旧清单刷进错误详情
+        # （2026-11-12 用户截图：一屏 AssetBundles/... 看着像大失败）。
+        if mode == 'ok':
             n_stem = len(affected_stems(False) or [])
-            return verdict('pull', True, f'设备不可达（{why}）· 但源包已在本地、范围清单仍有效'
-                                         f'（{len(payload)} 个源包 → {n_stem} 个皮肤 stem）'
-                                         f' ⇒ 沿用清单继续，本轮不需要拉包')
+            head = '设备不可达' if dev else 'diff 没跑成'
+            return verdict('pull', True, f'{head}（{why}）· 但源包已在本地、范围清单仍有效'
+                                         f'（{n_scope} 个源包 → {n_stem} 个皮肤 stem）'
+                                         f' ⇒ 沿用清单继续；要拉新包请先开模拟器再点「再算一遍差异」')
         return verdict('pull', False, f'mumu_sync diff 失败：{why}'
-                                      f' ⇒ 要拉新包就得先开模拟器；源包若已在本地，'
-                                      f'这份范围清单不可用（{payload}），需要一次能连上设备的 diff')
+                                      f' ⇒ 先确认模拟器已开且 adb 可连，再点「再试一次」；'
+                                      f'本地范围清单也不可用（{n_scope} 个源包），需要一次能连上设备的 diff')
     txt = so + se
     m_new = re.search(r'新增[^\d]*(\d+)', txt)
     m_dir = re.search(r'大小不一致[^\d]*(\d+)', txt)
@@ -554,24 +743,21 @@ def st_deps(approved):
 
 # ---------------------------------------------------------- 4 meta
 def st_meta(approved):
-    rc, so, se = run([PY, 'scripts/build_ship_meta.py'], timeout=1800, echo=['条目', '无源', 'source'])
+    rc, so, se = run([PY, 'scripts/build_ship_meta.py', '--work', WORK],
+                     timeout=1800, echo=['条目', '无源', 'source'])
     if rc:
         return verdict('meta', False, f'--diag 失败 rc={rc}')
     tmpdir = os.path.join(WORK, 'meta')
     os.makedirs(tmpdir, exist_ok=True)
-    rc, so, _ = run([PY, 'scripts/build_ship_meta.py', '--write', '--out', tmpdir],
+    rc, so, _ = run([PY, 'scripts/build_ship_meta.py', '--write', '--out', tmpdir, '--work', WORK],
                     timeout=1800, echo=['写入', '条目'])
     if rc or not os.path.isfile(os.path.join(tmpdir, 'ship_meta.json')):
         return verdict('meta', False, f'--write --out 失败 rc={rc}')
     if not ('meta' in approved):
         return verdict('meta', True, '新 ship_meta 已产到临时区'
                                      '· 未签字，请 --approve meta')
-    bak = os.path.join(WORK, 'ship_meta.prev.json')
-    if os.path.isfile(os.path.join(OUT, 'ship_meta.json')):
-        shutil.copy2(os.path.join(OUT, 'ship_meta.json'), bak)
-    shutil.copy2(os.path.join(tmpdir, 'ship_meta.json'), os.path.join(OUT, 'ship_meta.json'))
-    # 期望新增数取自 `cfg.disk` 报的差分：那条闸门的"条目增删必须为 0"**天生拒绝新角色**——
-    # 游戏新出一艘自机就会加行，硬要求 0 等于把"更新"这件事本身判成回退（2026-10-05 修）。
+    # 期望新增数取自 `cfg.disk` 报的差分；但换入前的新皮肤在临时区，变体文件数通常大于
+    # 皮肤行数（36 文件 / 16 行），所以再用「临时区新 stem」抬一次下界。
     delta = 0
     dp = os.path.join(WORK, 'cfg_delta.json')
     if os.path.isfile(dp):
@@ -579,11 +765,29 @@ def st_meta(approved):
             delta = int(json.load(open(dp, encoding='utf-8')).get('added') or 0)
         except Exception:
             delta = 0
+    live = {os.path.splitext(os.path.basename(p))[0]
+            for p in glob.glob(os.path.join(OUT, 'Paintings_v2', '*.png'))}
+    stage = {os.path.splitext(os.path.basename(p))[0]
+             for p in glob.glob(os.path.join(WORK, 'Paintings_v2', '*.png'))}
+    new_stems = len(stage - live)
+    expect_added = max(delta, new_stems)
+    # ⚠️ 闸门必须在**换入之前**跑：old = 当前正式区 ship_meta，new = 带 --work 的重算。
+    #    旧版先 copy 到正式区再跑，等于拿新文件跟它自己比 —— 临时区新增的皮肤永远漏检。
     rc2, so2, _ = run([PY, 'scripts/diag/ship_meta_authority_diff.py',
-                       '--expect-added', str(delta)], echo=['闸门', '改动'])
-    return verdict('meta', rc2 == 0,
-                   f'已换入并跑权威闸门 ship_meta_authority_diff → {"绿" if rc2 == 0 else "红"}'
-                   + (f'：{(so2.strip().splitlines() or ["?"])[-1][:80]}' if rc2 else ''))
+                       '--expect-added', str(expect_added), '--work', WORK],
+                      echo=['闸门', '改动'])
+    if rc2 != 0:
+        return verdict('meta', False,
+                       f'权威闸门红，未换入（期望新增 ≤{expect_added}）：'
+                       + ((so2.strip().splitlines() or ['?'])[-1][:120]))
+    bak = os.path.join(WORK, 'ship_meta.prev.json')
+    if os.path.isfile(os.path.join(OUT, 'ship_meta.json')):
+        shutil.copy2(os.path.join(OUT, 'ship_meta.json'), bak)
+    shutil.copy2(os.path.join(tmpdir, 'ship_meta.json'), os.path.join(OUT, 'ship_meta.json'))
+    return verdict('meta', True,
+                   f'已换入并跑权威闸门 ship_meta_authority_diff → 绿（期望新增 ≤{expect_added}，'
+                   f'临时区新增 {new_stems} 个 stem）'
+                   + (f'：{(so2.strip().splitlines() or ["?"])[-1][:80]}' if so2.strip() else ''))
 
 
 # ---------------------------------------------------------- 5 导出类（全部 staged 到临时区）
@@ -745,19 +949,33 @@ def st_paintings(full, approved):
         todo = rv.baseline_targets()
         log(f'  主皮肤 {len(todo)} 个 stem')
     fail = 0
+    why = []
     for i in range(0, len(todo), 50):
         batch = todo[i:i + 50]
         rc, so, _ = run([PY, 'scripts/compose_paintings_v2.py'] + batch + ['--out', tgt],
                         timeout=3600, echo=['完成', '✗'])
-        fail += len([l for l in so.splitlines() if l.startswith('✗')])
+        # ⚠️ 判据只认每批的收尾汇总行 `完成 N，失败 M`，**不数 `✗` 行**：
+        # 上一版数的是 `l.startswith('✗')`，而"没有可绘制部件"那条打的是 `"  ✗ …"`（两个前导空格）
+        # ⇒ 这种真失败一条都数不到；再叠上临时区里上一批留下的旧 png（n>0），阶段照样判绿。
+        # 该脚本恒 exit 0，所以"没读到汇总行"只能按**这一批全失败**处理（不许默认通过）。
+        m = re.search(r'完成\s*(\d+)，失败\s*(\d+)', so or '')
+        if m:
+            nf = int(m.group(2))
+            fail += nf
+            if nf:
+                why.append(f'批{min(i + 50, len(todo))} 失败{nf}')
+        else:
+            fail += len(batch)
+            why.append(f'批{min(i + 50, len(todo))} 缺汇总行（rc={rc}）')
         log(f'  批次进度 {min(i + 50, len(todo))}/{len(todo)} 失败累计 {fail}')
     n = count(tgt, '*.png')
     left = stale_in(tgt, len(todo))
     return verdict('paintings', n > 0 and fail == 0,
                    f'本次渲染 {len(todo)} 个 stem / 临时区共 {n} 张 / 渲染失败 {fail} 个'
+                   + (f'（{"; ".join(why[:4])}）' if why else '')
                    + (f' · ⚠️ 临时区还留着上一批的 {left} 张，第 3 步对照与第 4 步换入会把它们一起算进去'
                       if left else '')
-                   + '（该脚本失败仍 exit 0，判据是数 ✗ 行不是退出码）')
+                   + '（该脚本恒 exit 0，判据是每批「完成N，失败M」汇总行；缺汇总行=该批不算过）')
 
 
 def st_spine(full, approved):
@@ -778,6 +996,11 @@ def st_spine(full, approved):
         rc, so, _ = run([PY, 'scripts/extract_spine_v2.py'] + b + ['--out', tgt],
                         timeout=3600, echo=['成功', '失败', '✗'])
         fail += [l.split(':')[0].lstrip('✗ ') for l in so.splitlines() if l.startswith('✗')]
+        # extract_spine_v2 的 rc 只在"有皮肤没提出 / 拒绝覆写"时非 0（它已改成失败即非零，§111）。
+        # 正常失败会同时打 ✗ 行、被上一行数到；这里补 rc 是为了"崩在打 ✗ 之前"那种形状
+        # 也别被 stale 目录里的旧 parts.json 冒充通过。
+        if rc:
+            fail.append(f'批量{i // 25 + 1} rc={rc}')
         log(f'  批次进度 {min(i + 25, len(names))}/{len(names)} 失败累计 {len(fail)}')
     rc, so, _ = run([PY, 'scripts/extract_spine_v2.py', '--parts-only']
                     + names + ['--out', tgt], timeout=1800, echo=['成功', '失败'])
@@ -803,6 +1026,11 @@ def st_live2d(full, approved):
     if todo is not None and not todo:
         return verdict('live2d', True, '本次增量没有 Live2D 包 ⇒ 跳过（临时区未动）')
     os.makedirs(tgt, exist_ok=True)
+    # 动作导出配方必须**显式钉住并回读打印**：默认值虽然已是生产配方（2026-10-17 改），
+    # 但这里再钉一次，防止以后有人改默认值让增量重跑悄悄产出 118 条曲线的 motion。
+    ENV['L2D_MOTION_LINEAR'] = '1'
+    ENV['L2D_MOTION_EMIT_CONST'] = '1'
+    log('  live2d 动作配方: L2D_MOTION_LINEAR=1 + L2D_MOTION_EMIT_CONST=1（与盘上 269 模型一致）')
     summ = []
     if todo is None:
         run([PY, 'scripts/reconstruct_live2d.py', '--all', '--out', tgt],
@@ -894,13 +1122,202 @@ def st_audio(approved):
                        + ('' if rcg == 0 else ' · 有新增降级，先判断再签字')
                        + ('' if rc2 == 0 else ' · gap_audit 崩了（它恒 exit 0，非 0 即故障）')
                        + ' · 未签字，请 --approve audio')
-    rc, so, _ = run([PY, 'scripts/extract_cv_voice.py', '--all', '--skip-done'],
+    rc, so, _ = run([PY, 'scripts/extract_cv_voice.py', '--all', '--skip-done',
+                     '--work', WORK],
                     timeout=7200, echo=['包', '失败', '合计', '进度'])
     rc2, so2, _ = run([PY, 'scripts/diag/voice_gap_audit.py'], timeout=1800, echo=['缺口', '合计'])
     rc3, _, _ = run([PY, 'scripts/diag/l2d_voice_inventory.py'], timeout=600)
-    return verdict('audio', rc3 == 0 and rcg == 0 and rc2 == 0,
-                   f'cv_voice rc={rc}（单包失败不反映到退出码）；voice_gap_audit rc={rc2}'
-                   f'（恒 exit 0，非 0 = 它自己崩了）；l2d_voice_inventory（可信）rc={rc3}；{deg_line}')
+    # ⚠️ `extract_cv_voice` 的 rc 必须进判据：单包失败确实不反映到退出码（所以 rc=0 不等于全好，
+    # 还要看两道审计），但它 **rc≠0 只有一种含义**——撞了致命前置（没有 cv 包 / 缺 vgmstream /
+    # 抽查的台词磁盘缺文件），或者自己崩了。2026-10-21 复现：rc=2 时上一版只把它写在文案里，
+    # 阶段照样判绿。
+    return verdict('audio', rc == 0 and rc3 == 0 and rcg == 0 and rc2 == 0,
+                   f'cv_voice rc={rc}（单包失败不反映到退出码；非 0 = 致命前置/崩溃，不是单包失败）；'
+                   f'voice_gap_audit rc={rc2}（恒 exit 0，非 0 = 它自己崩了）；'
+                   f'l2d_voice_inventory（可信）rc={rc3}；{deg_line}'
+                   + ('' if rc == 0 else ' · ❌ cv_voice 非零退出：这一轮没解完，别把旧音频当新结果'))
+
+
+def st_bg_export(approved, full):
+    """源包 → Output/Raw 的背景图重导出（含新活动新增的 bg 包）。
+
+    参数表
+    ------
+    approved : set  已签字放行的阶段 key 集合
+    full     : bool 是否 --full（本阶段不区分增量：背景导出本来就是全目录扫）
+
+    为什么单独一步、且不做增量裁剪
+    ------------------------------
+    `export_assets.py --target bg` 扫的是 9 个背景子目录（bg/commonbg/loadingbg/…），
+    一个包里可能有多张同名纹理、还要做同名让位，和"按皮肤名增量"不是一套模型。
+    硬接进立绘范围会漏图，所以只在新版本或明确要刷新背景时整段跑。
+
+    ⚠️ 判据不能用退出码：`export_assets.py` 在部分失败时仍然 return 0，
+       只看 `ExportStats.summary()` 打出的「失败: N」——必须读到且为 0。
+    """
+    if 'bg' not in approved:
+        n_now = count(os.path.join(OUT, 'Raw', 'bg'), '*.png')
+        return verdict('bg', True,
+                       f'未签字 ⇒ 跳过（直接覆写 Output/Raw，无暂存通道）；'
+                       f'现有 bg/ {n_now} 张 · 签字请 --approve bg')
+    rc, so, se = run([PY, 'scripts/export_assets.py', '--target', 'bg'],
+                     timeout=10800, echo=['导出完成', '成功:', '失败:', '耗时:'])
+    txt = so + se
+    m_bad = re.search(r'失败:\s*(\d+)', txt)
+    if not m_bad:
+        return verdict('bg', False,
+                       '没读到「失败: N」汇总行 ⇒ 不能判完成（该脚本失败也 exit 0）')
+    m_ok = re.search(r'成功:\s*(\d+)', txt)
+    good, bad = (int(m_ok.group(1)) if m_ok else 0), int(m_bad.group(1))
+    return verdict('bg', rc == 0 and bad == 0 and good > 0,
+                   f'背景导出 成功{good} 失败{bad}')
+
+
+def st_labels(approved, full):
+    """重建「背景词根标签 + 音乐专辑索引」，并输出新增/未命名的漂移报告。
+
+    参数表
+    ------
+    approved : set  已签字放行的阶段 key 集合；不在集合里只跑 --check
+    full     : bool 是否 --full（本阶段与范围无关）
+
+    未签字为什么只跑 --check
+    ------------------------
+    51 发布器会写 `inputs/gamecfg/bg_series_labels.json`，属于 inputs/ 权威输入区；
+    按项目规则，写 inputs/ 必须先签字。--check 只跑断言、不写任何产物。
+    """
+    unlocked = 'labels' in approved
+    argv = [PY, 'scripts/rebuild_labels.py'] + ([] if unlocked else ['--check'])
+    rc, so, se = run(argv, timeout=3600,
+                     echo=['标签漂移报告', '新增词根', '未命名', '新增曲目', '新增专辑',
+                           '结论', '闸门：', '[WRITE]', '[FAIL]'])
+    txt = so + se
+    if rc != 0:
+        bad = [l.strip()[:100] for l in txt.splitlines()
+               if '[FAIL]' in l or '✗' in l][:2]
+        return verdict('labels', False,
+                       '重建失败：' + ('；'.join(bad) or '见日志末尾'))
+    m_un = re.search(r'当前未命名词根 (\d+) 个', txt)
+    m_tr = re.search(r'曲目 (\d+) 首', txt)
+    unnamed = m_un.group(1) if m_un else '?'
+    tracks = m_tr.group(1) if m_tr else '?'
+    if not unlocked:
+        return verdict('labels', True,
+                       f'未签字 ⇒ 只跑 --check（未写产物）：未命名词根 {unnamed} 个 / '
+                       f'曲目 {tracks} 首 · 签字请 --approve labels')
+    m_new = re.search(r'本次新增词根 (\d+) 个', txt)
+    new_n = m_new.group(1) if m_new else '0'
+    return verdict('labels', True,
+                   f'标签已重建：新增词根 {new_n} 个（未命名 {unnamed} 个）/ 曲目 {tracks} 首')
+
+
+def st_bgm(approved, full):
+    """BGM 补导：新 cue 包 → FLAC → bgm.json。
+
+    参数表
+    ------
+    approved : set  已签字放行的阶段 key 集合；不在集合里只跑 --check
+    full     : bool 是否 --full（本阶段与范围无关）
+
+    ⚠️ 覆盖边界：只处理热更 `files/AssetBundles/cue/` 里的曲目。
+       烤在 `base.apk` 基础层的曲子（如 8 首开服 BGM）不在热更清单里，
+       要单独从模拟器 `assets/AssetBundles/cue/` 提取后放进 cue/，再跑本阶段。
+    """
+    unlocked = 'bgm' in approved
+    argv = [PY, 'scripts/rebuild_bgm_library.py'] + ([] if unlocked else ['--check'])
+    rc, so, se = run(argv, timeout=7200,
+                     echo=['cue/bgm', '缺 ', '完成 ', '成功 ', '失败 ', '官方中文名',
+                           '完成：', '[FAIL]'])
+    txt = so + se
+    if rc != 0:
+        bad = [l.strip()[:100] for l in txt.splitlines() if '[FAIL]' in l][:2]
+        return verdict('bgm', False,
+                       '音乐补导失败：' + ('；'.join(bad) or '见日志末尾'))
+    m = re.search(r'(?:缺|还有)\s*(\d+)', txt)
+    n = m.group(1) if m else '?'
+    if not unlocked:
+        return verdict('bgm', True,
+                       f'未签字 ⇒ 只跑 --check（未写产物）：待解码 {n} 首 · 签字请 --approve bgm')
+    return verdict('bgm', True, f'音乐库已重建：待解码 {n} 首已处理 · bgm.json 已更新')
+
+
+GALLERY_URL = 'http://127.0.0.1:8777/gallery_v2/cg_export.html'
+
+
+def gallery_reachable(timeout=3.0):
+    """CG 导出页的宿主（8777）在不在。**不能只看端口 listen**：这项目遇到过
+    "端口在听但收连接吐 0 字节"的半死状态（docs/TROUBLESHOOTING.md §63 同类）。"""
+    import urllib.request
+    try:
+        with urllib.request.urlopen(GALLERY_URL, timeout=timeout) as r:
+            return r.status == 200 and bool(r.read(1))
+    except Exception:
+        return False
+
+
+def _dir_fingerprint(d):
+    """目录内容的 md5（相对路径 + 逐文件字节）。只用于判断"换入是否需要动手"。"""
+    h = hashlib.md5()
+    for root, dirs, files in os.walk(d):
+        dirs.sort()
+        for f in sorted(files):
+            p = os.path.join(root, f)
+            h.update(os.path.relpath(p, d).replace(os.sep, '/').encode('utf-8'))
+            with open(p, 'rb') as fh:
+                for b in iter(lambda: fh.read(1 << 20), b''):
+                    h.update(b)
+    return h.hexdigest()
+
+
+def promote_staged(kind, stems):
+    """把临时区里**本轮范围**的目录换入正式区（带备份）。
+
+    Spine/Live2D 与立绘不同：`st_spine`/`st_live2d` 只写 `.diag/pipeline/`，
+    而 CG 页读 `Output/Spine_v2`、画廊索引读 `Output/Live2D`。没有这一步，
+    新皮肤会停在临时区：CG 只导旧目录（还能凑出「完成 N>0」的假绿），
+    新 Live2D 模型则永远不进画廊。2026-10-23 实测 4/6 Spine + 2/3 Live2D 不在正式区。
+    """
+    src_root = os.path.join(WORK, kind)
+    dst_root = os.path.join(OUT, kind)
+    bak_root = os.path.join(OUT, '_OLD_bak',
+                            f'{kind.lower()}_{time.strftime("%Y%m%d_%H%M")}')
+    copied = replaced = skipped = failed = 0
+    notes, touched = [], []
+    os.makedirs(dst_root, exist_ok=True)
+    for stem in stems or []:
+        src = os.path.join(src_root, stem)
+        dst = os.path.join(dst_root, stem)
+        if not os.path.isdir(src):
+            failed += 1
+            notes.append(f'{stem}: 临时区缺目录')
+            continue
+        try:
+            if not os.path.isdir(dst):
+                shutil.copytree(src, dst)
+                copied += 1
+                touched.append(stem)
+            elif _dir_fingerprint(src) == _dir_fingerprint(dst):
+                skipped += 1
+            else:
+                os.makedirs(bak_root, exist_ok=True)
+                shutil.copytree(dst, os.path.join(bak_root, stem))
+                shutil.rmtree(dst)
+                shutil.copytree(src, dst)
+                replaced += 1
+                touched.append(stem)
+        except Exception as e:
+            failed += 1
+            notes.append(f'{stem}: {type(e).__name__}: {e}')
+    for stem in touched:
+        try:
+            if _dir_fingerprint(os.path.join(src_root, stem)) != \
+                    _dir_fingerprint(os.path.join(dst_root, stem)):
+                failed += 1
+                notes.append(f'{stem}: 换入后指纹不符')
+        except Exception as e:
+            failed += 1
+            notes.append(f'{stem}: 复验失败 {type(e).__name__}: {e}')
+    return copied, replaced, skipped, failed, notes, bak_root
 
 
 def st_cg(full, approved):
@@ -915,14 +1332,46 @@ def st_cg(full, approved):
         return stop
     if todo is not None and not todo:
         return verdict('cg', True, '本次增量没有 Spine 皮肤包 ⇒ 跳过（Output/CG_v2 未动）')
+    # ⚠️ 前置探活：CG 导出页来自 8777，服务器没起时 Chrome 停在错误页，
+    #    run_cg_export 会空等到自己的 --timeout（实测 30 分 03 秒），界面只显示"仍在跑"。
+    #    2026-10-23 用户因此白等两轮并断电；这里 3 秒判红，把下一步直接说出来。
+    if not gallery_reachable():
+        return verdict('cg', False,
+                       '画廊服务器 8777 不可达 ⇒ CG 导出页打不开，脚本只会空等到超时。'
+                       '先双击 Output\\gallery_v2\\启动资产浏览器.bat（确认页面能打开），再重跑本阶段。')
+    if todo is not None:
+        # CG 读正式区 Output/Spine_v2；本轮 Spine 只写临时区 ⇒ 先换入（带备份）。
+        copied, replaced, skipped, failed, notes, bak = promote_staged('Spine_v2', todo)
+        log(f'  Spine 换入正式区：新增 {copied} · 替换 {replaced} · 相同跳过 {skipped} · 失败 {failed}'
+            + (f' · 备份 {bak}' if replaced else ''))
+        if failed:
+            return verdict('cg', False, 'Spine 换入失败：' + '；'.join(notes[:4]))
+        # CG 页的候选列表来自 index.js；不重建索引，新皮肤会被 --only 过滤掉，
+        # 只导已有的几张却仍能凑出「完成 N>0」的假绿（2026-10-23 实测 2/6）。
+        rc_i, so_i, se_i = run([PY, 'scripts/build_gallery_index.py'], timeout=1800,
+                               echo=['DONE'])
+        if rc_i != 0:
+            return verdict('cg', False,
+                           f'重建索引失败 rc={rc_i} ⇒ CG 页找不到本轮 Spine：'
+                           + ((so_i + se_i).strip().splitlines() or ['没输出'])[-1][:120])
     argv = [PY, 'scripts/diag/run_cg_export.py', '--size', '2400', '--extra', 'animFrame=1', '--redo']
     if todo is not None:
         argv += ['--only', ','.join(todo)]
     rc, so, _ = run(argv, timeout=7200, echo=['全部结束', '完成', '失败'])
     m = re.search(r'完成(\d+) 跳过(\d+) 失败(\d+)', so)
     if not m:
-        return verdict('cg', False, '没读到「完成N 跳过N 失败N」汇总行 ⇒ 不能判完成（该脚本超时也 exit 0）')
+        tail = [l.strip()[:120] for l in (so or '').splitlines() if l.strip()][-2:]
+        return verdict('cg', False,
+                       f'没读到「完成N 跳过N 失败N」汇总行（rc={rc}）⇒ 不能判完成'
+                       + (f'：{"；".join(tail)}' if tail else '（脚本没有输出收尾行，页面可能没加载）'))
     ok, skip, bad = map(int, m.groups())
+    want = len(todo) if todo is not None else None
+    if want is not None and ok + skip != want:
+        d = want - ok - skip
+        return verdict('cg', False,
+                       f'CG 导出 完成{ok} 跳过{skip} 失败{bad}，但本轮范围 {want} 个 ⇒ '
+                       f'{"少" if d > 0 else "多"} {abs(d)} 个'
+                       '（正式区 Spine/索引仍缺这些皮肤；看上面的 Spine 换入日志）')
     return verdict('cg', bad == 0 and ok > 0,
                    f'CG 导出 完成{ok} 跳过{skip} 失败{bad}'
                    + (f'（范围 {len(todo)} 个皮肤）' if todo is not None else '（--full 全量）'))
@@ -935,6 +1384,27 @@ def st_review():
     chg, new_only, todo = [], [], []
     p_new = os.path.join(WORK, 'Paintings_v2')
     live_p = os.path.join(OUT, 'Paintings_v2')
+    # ⚠️ 每次 review 先把上一批的对照图移进 archive：面板的 `glob_sheets()` 读的是
+    #    WORK 顶层所有 png/jpg，不清理就会把 10-01 的 cmp/crop 排在新表前面
+    #    （2026-10-23 用户实测：以为这次没出表）。归档不是删除，仍可去 archive 里看。
+    arch = os.path.join(WORK, 'archive', 'sheets_' + time.strftime('%Y%m%d_%H%M%S'))
+    moved = failed = 0
+    old_sheets = glob.glob(os.path.join(WORK, '*.png')) + glob.glob(os.path.join(WORK, '*.jpg'))
+    for f in old_sheets:
+        try:
+            os.makedirs(arch, exist_ok=True)
+            shutil.move(f, arch)
+            moved += 1
+        except OSError:
+            failed += 1
+    if moved:
+        try:
+            arch_note = os.path.relpath(arch, ROOT)
+        except ValueError:          # 测试把 WORK 放到别的盘符时 relpath 会抛
+            arch_note = arch
+        lines.append(f'旧对照图归档 {moved} 张 → {arch_note}')
+    if failed:
+        lines.append(f'⚠️ {failed} 张旧图被占用，没能归档（会继续出现在列表里）')
     if os.path.isdir(p_new) and os.path.isdir(live_p):
         news = [os.path.basename(x)[:-4] for x in glob.glob(os.path.join(p_new, '*.png'))]
         same_n = 0
@@ -954,12 +1424,59 @@ def st_review():
             .write('\n'.join(todo))
         open(os.path.join(WORK, 'new_paintings.txt'), 'w', encoding='utf-8') \
             .write('\n'.join(sorted(new_only)))
-        lines.append(f'立绘：临时区 {len(news)} 张 · 线上新增 {len(new_only)} · 内容有变 {len(chg)}'
+        # 36 个文件不是 36 个皮肤：按 ship_meta 的 base_painting/skin_name 归组，
+        # 主屏和 detail 直接说「N 个文件 / G 组 / S 个皮肤」（2026-10-23 用户对不上 4 角色/9 皮肤）。
+        try:
+            smeta = json.load(open(os.path.join(OUT, 'ship_meta.json'), encoding='utf-8'))
+        except Exception:
+            smeta = {}
+        def _gk(s):
+            m = smeta.get(s) or {}
+            return (m.get('base_painting') or s,
+                    m.get('skin_name') or m.get('cn') or s,
+                    m.get('cn') or s)
+        groups = {}
+        for s in todo:
+            groups.setdefault(_gk(s), []).append(s)
+
+        def _rep(k, files):
+            """一组变体里挑一张代表图：优先 base_painting 本身，其次不带 _n/_hx/_hei 的。"""
+            bp = k[0]
+            for f in sorted(files):
+                if f == bp:
+                    return f
+            for f in sorted(files):
+                if not re.search(r'_(n|hx|hei)$', f):
+                    return f
+            return sorted(files)[0]
+
+        def _unknown(k):
+            s = str(k[2] or '')
+            return (not s) or ('?' in s) or ('？' in s)
+
+        skin_groups = [(k, v) for k, v in groups.items()
+                       if k[1] and k[2] and k[1] != k[2] and not _unknown(k)]
+        base_groups = [(k, v) for k, v in groups.items()
+                       if k[1] == k[2] and not _unknown(k)]
+        sil_groups = [(k, v) for k, v in groups.items() if _unknown(k)]
+        lines.append(f'立绘：临时区 {len(news)} 张 · 线上新增 {len(new_only)} 个文件'
+                     f'（{len(groups)} 组 / {len(skin_groups)} 个皮肤） · 内容有变 {len(chg)}'
                      f' · 逐字节相同 {same_n}')
-        if todo:
+
+        def _mk(items, out):
+            names = [_rep(k, fs) for k, fs in items]
+            if not names:
+                return
             run([PY, 'scripts/diag/make_pair_sheet.py', '--old', live_p, '--new', p_new,
-                 '--names', ','.join(todo[:12]), '--out', os.path.join(WORK, 'sheet_paintings.png'),
+                 '--names', ','.join(names), '--out', os.path.join(WORK, out),
                  '--cell', '260'], timeout=1800, echo=['成对', '已写出', '线上没有'])
+
+        # 一张表只放 12 对时，前 12 个文件全是同一批变体，看起来像"只有几个"（2026-10-23）。
+        # 改成按皮肤/本体各出一张：9 个皮肤一张、5 个新船本体一张；黑影只列表不入表。
+        _mk(base_groups, 'sheet_paintings_bases.png')
+        _mk(skin_groups, 'sheet_paintings.png')
+        if sil_groups:
+            lines.append(f'（另 {len(sil_groups)} 个剧情黑影未入对照表，名字是 ???）')
     else:
         lines.append(f'立绘：暂存区/正式区缺一侧（暂存 {os.path.isdir(p_new)} · 正式 {os.path.isdir(live_p)}）'
                      f'⇒ 先跑第 2 步的重导')
@@ -998,6 +1515,19 @@ def st_swapin(approved):
 
 
 def st_derive(approved):
+    """缩略图 → **台词表** → 画廊索引 → 部署硬链。
+
+    ⚠️ 为什么台词表（`Output/gallery_v2/skin_words.json`）必须在这里重建（2026-10-21）：
+    它由 `inputs/gamecfg/{ship_skin_words,character_voice,name_code}.json` + `skin_voice.json`
+    join 出来（`scripts/build_skin_words.py`），而 `build_gallery_index.py` 直接读它
+    （缺文件直接 SystemExit）。此前**这条链没有任何阶段重建它**：
+    `cfg.publish` 2026-10-17 23:16 把皮肤表刷成 2871 行后，`skin_voice.json` 次日被 audio 档
+    更新了，但 `skin_words.json` 还是 10-05 的（少 2 个皮肤键，`lingmin_alter` 语音包号
+    还是旧的 701090，`sikula_h` 还是 202330）⇒ `verify_pipeline_e2e.py` 的
+    「台词表重生成」判据红，而阶段机全绿（没有任何阶段读它、也就没人发现它过期）。
+    放在建索引之前：索引要用新的词表；`gallery_index_diff_check` 已实测对
+    「voiceText 类字段」有白名单，重建后仍然过（2026-10-21 用临时目录实跑验证）。
+    """
     if 'derive' not in approved:
         return verdict('derive', True, '未签字 ⇒ 跳过，请 --approve derive')
     chg = [l.strip() for l in open(os.path.join(WORK, 'changed_paintings.txt'), encoding='utf-8')
@@ -1011,6 +1541,27 @@ def st_derive(approved):
             if os.path.isfile(p):
                 os.remove(p)
     run([PY, 'scripts/make_thumbs.py'], timeout=3600, echo=['完成'])
+    rc_w, so_w, _ = run([PY, 'scripts/build_skin_words.py'], timeout=1800,
+                        echo=['已写出', '正文字条', '产物'])
+    # 该脚本失败时真会非零退出（缺 namecode 展开/表读不出都 SystemExit）；
+    # 但"没打到「已写出」"同样不许算过——不然一个静默的空转就能让索引继续用旧词表。
+    ok_w = rc_w == 0 and '已写出' in (so_w or '')
+    words_note = '台词表已重建' if ok_w else f'台词表重建失败 rc={rc_w}'
+    if not ok_w:
+        tail = [l.strip()[:100] for l in (so_w or '').splitlines() if l.strip()][-2:]
+        return verdict('derive', False,
+                       f'{words_note}（{"; ".join(tail) or "没读到「已写出」行"}）'
+                       ' ⇒ 索引会用旧词表，拒绝继续建索引')
+    # 画廊索引读的是正式区 Output/Live2D；本轮模型只写临时区 ⇒ 建索引前先换入（带备份）。
+    # 与 CG 的 Spine 同一个缺口：不换入，新模型永远进不了索引（2026-10-23 实测 2/3 缺）。
+    mode, payload = scope_state(False)
+    l2d_stems = stems_for('live2d', payload) if mode == 'ok' else []
+    if l2d_stems:
+        copied, replaced, skipped, failed, notes, bak = promote_staged('Live2D', l2d_stems)
+        log(f'  Live2D 换入正式区：新增 {copied} · 替换 {replaced} · 相同跳过 {skipped} · 失败 {failed}'
+            + (f' · 备份 {bak}' if replaced else ''))
+        if failed:
+            return verdict('derive', False, 'Live2D 换入失败：' + '；'.join(notes[:4]))
     rc, so, _ = run([PY, 'scripts/build_gallery_index.py'], timeout=1800, echo=['DONE'])
     new_idx = os.path.join(OUT, 'gallery_v2', 'index.json')
     rc2, so2, _ = run([PY, 'scripts/diag/gallery_index_diff_check.py', old_idx, new_idx],
@@ -1018,7 +1569,8 @@ def st_derive(approved):
     run([PY, 'scripts/deploy_gallery.py'], timeout=300)
     rc3, so3, _ = run([PY, 'scripts/deploy_gallery.py', '--check'], timeout=120)
     return verdict('derive', rc == 0 and rc2 == 0 and rc3 == 0,
-                   f'index 闸门 {"绿" if rc2 == 0 else "红"}；deploy --check {"4/4" if rc3 == 0 else "断链/漂移"}'
+                   f'{words_note}；index 闸门 {"绿" if rc2 == 0 else "红"}；'
+                   f'deploy --check {"4/4" if rc3 == 0 else "断链/漂移"}'
                    + (f'：{(so2.strip().splitlines() or ["?"])[-1][:70]}' if rc2 else ''))
 
 
@@ -1056,8 +1608,8 @@ STAGES = [
           'lua_json ≥700 张 · 41 号三条判据（遍历到文件末/记录数/高字节）',
           step=2, writes='.diag/sharecfg_re/lua_json', est=180),
     Stage('cfg.disk', '解析 sharecfgdata 32 张表 + 报行数差分', 'staged', lambda a, f: st_cfg_disk(f, a),
-          '32 张齐 · 皮肤行数新增数写进 cfg_delta.json 供 meta 档当期望值',
-          step=2, writes='.diag/sharecfg_re/cfg_json* + .diag/pipeline/cfg_delta.json', est=60),
+          '32 张齐 · 皮肤表必须这一轮新解且有 painting/中文 · 行数增量写进 cfg_delta.json 供 meta 当期望值',
+          step=2, writes='.diag/sharecfg_re/cfg_json* + .diag/pipeline/cfg_delta.json', est=420),
     Stage('cfg.publish', '发布 inputs/gamecfg（4 张表 + 台账）', 'live', lambda a, f: st_cfg_publish(a),
           '4 个发布脚本闸门全绿 + check_inputs gamecfg 绿',
           step=2, writes='未签字只跑 --check · 签字 inputs/gamecfg/*.json + MANIFEST.json', est=25),
@@ -1067,30 +1619,39 @@ STAGES = [
     Stage('meta', '重建 ship_meta 元数据', 'live', lambda a, f: st_meta(a),
           'ship_meta_authority_diff 绿 · ⚠️ 预览须先换入',
           step=3, writes='未签字暂存 · 签字 Output/ship_meta.json'),
+    Stage('bg', '背景图重导出（含新活动）', 'live', st_bg_export,
+          'export_assets 汇总行「失败: 0」（退出码不可信）',
+          step=3, writes='Output/Raw/{bg,commonbg,loadingbg,…}（无暂存通道）'),
     Stage('paintings', '静态立绘合成 → 临时区', 'staged', lambda a, f: st_paintings(f, a),
-          '数 ✗ 行（失败仍 exit 0）',
+          '每批「完成N，失败M」汇总行（脚本恒 exit 0；缺汇总行=该批不算过）',
           step=3, writes='.diag/pipeline/Paintings_v2', rate=1.25, unit='张'),
     Stage('spine', 'Spine 提取 + parts.json → 临时区', 'staged', lambda a, f: st_spine(f, a),
-          '每个目录都要有 parts.json',
+          '每个目录都要有 parts.json + 批量退出码（失败即非零）',
           step=3, writes='.diag/pipeline/Spine_v2', rate=1.7, unit='个皮肤'),
     Stage('live2d', 'Live2D 还原 + motion → 临时区', 'staged', lambda a, f: st_live2d(f, a),
           '[SUMMARY] 收尾行 + texorder/tex_completeness 闸门',
           step=3, writes='.diag/pipeline/Live2D'),
     Stage('audio', 'CV 语音包解码 + 台词表', 'live', lambda a, f: st_audio(a),
-          'l2d_voice_inventory 退出码',
+          'cv_voice 退出码（非 0=致命前置/崩溃）+ 两道只读审计 + 降级台账',
           step=3, writes='Output/Audio（无暂存通道）'),
+    Stage('bgm', 'BGM 补导（cue → FLAC → 索引）', 'live', st_bgm,
+          'rebuild_bgm_library 退出码 + 缺 N 汇总行（两个子脚本失败也 exit 0）',
+          step=3, writes='Output/Audio/BGM（无暂存通道）'),
     Stage('cg', 'Spine 全屏 CG 导出', 'live', lambda a, f: st_cg(f, a),
           '必须读到「完成N 跳过N 失败N」且失败=0',
-          step=3, writes='Output/CG_v2（无暂存通道）', rate=1.3, unit='张'),
+          step=3, writes='Output/Spine_v2（先换入本轮 Spine，带备份）+ Output/gallery_v2/index.js + Output/CG_v2', rate=1.3, unit='张'),
     Stage('review', '出改前|改后总表 + 硬链扫描', 'read', lambda a, f: st_review(),
           '只出表；看图是人工',
           step=4, writes='.diag/pipeline/*.png 对照表 + 两份清单'),
     Stage('swap-in', '备份换入 Paintings_v2', 'live', lambda a, f: st_swapin(a),
           'painting_swap_in 四道硬检查退出码',
           step=5, writes='Output/Paintings_v2（先备份到 Output/_OLD_bak/pipeline_<日期>/）'),
-    Stage('derive', '缩略图 / 索引 / 部署', 'live', lambda a, f: st_derive(a),
-          'gallery_index_diff_check 绿 + deploy --check 4/4 同 inode',
-          step=5, writes='Output/gallery_v2'),
+    Stage('derive', '缩略图 / 台词表 / 索引 / 部署', 'live', lambda a, f: st_derive(a),
+          'build_skin_words 退出码与「已写出」行 + gallery_index_diff_check 绿 + deploy --check 同 inode',
+          step=5, writes='Output/Live2D（先换入本轮模型，带备份）+ Output/gallery_v2（含 skin_words.json 台词表）'),
+    Stage('labels', '重建背景/音乐标签 + 漂移报告', 'live', st_labels,
+          'rebuild_labels 退出码 + 新增词根/未命名清单',
+          step=5, writes='Output/gallery_v2/{bg_meta,bgm}.json + inputs/gamecfg/bg_series_labels.json（签字后）'),
     Stage('regress', 'WF-16 回归（跳全库 hit_verify）', 'staged', lambda a, f: st_regress(a),
           '串行 runner 退出码',
           step=5, writes='不改产物', check=True),
@@ -1158,6 +1719,24 @@ def stage_units(s, full, fp=None):
     return len(stems_for(top[0], payload, main_only=top[1]))
 
 
+def save_state(st):
+    """原子落盘阶段缓存。读端（控制台）每 8 秒轮询一次，直接 open(...,'w') 会先截断
+    再写：正好撞上就是半截 JSON ⇒ 面板把整块结论当空，五步全显示 0/N。
+    2026-10-23 用户截图里"卡片 0/9、进度台 8/9"同屏就是这一类（进度台读日志，不受影响）。
+    Windows 上目标文件可能正被读端短暂持有，os.replace 会 PermissionError ⇒ 重试。"""
+    tmp = STATE + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(st, f, ensure_ascii=False, indent=1)
+    for i in range(20):
+        try:
+            os.replace(tmp, STATE)
+            return
+        except PermissionError:
+            if i == 19:
+                raise
+            time.sleep(0.05)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--plan', action='store_true', help='只读：打印阶段表与影响面，不跑任何东西')
@@ -1183,9 +1762,23 @@ def main():
     fp = fingerprint()
     sc = scope_stamp()      # 结论的第二枚章：范围清单的身份
     st = json.load(open(STATE, encoding='utf-8')) if os.path.isfile(STATE) else {}
-    if st.get('fingerprint') != fp:
-        log(f'输入指纹变了（{st.get("fingerprint", "无记录")} → {fp}），旧状态作废，全部重判')
-        st = {'fingerprint': fp, 'done': {}}
+    if bundles_of(st.get('fingerprint')) != bundles_of(fp):
+        # 换了一批源包 ⇒ 保守地全部重判（这是"大事件"，不该只挑几个阶段）。
+        # ⚠️ 只比 `bundles=`，不比 `deps=`：deps 是本管线 `deps` 阶段自己换入的产物，
+        #    把它算成"新批"会让下一轮开头就把 preflight/pull/cfg.* 的结论整份清掉
+        #    （2026-10-23 实测：重导跑到 8/9，界面却把待办指回第 1 步）。
+        #    deps 变化该作废哪些阶段，交给下面 `rejudge_state()` 的逐阶段指纹判。
+        log(f'源包数变了（{bundles_of(st.get("fingerprint"))} → {bundles_of(fp)}），旧状态作废，全部重判')
+        st = {'fingerprint': fp, 'done': {}, 'verdict': {}}
+    else:
+        # 源包没变：逐阶段重判（可能是配置表刷新了，也可能指纹算法本身改过 ——
+        # 2026-10-17 §157 加 `cfg=` 那次，盘上状态是按老规则盖章的，
+        # 不这么过滤就会把刚跑完 12 分钟的 cfg.* 一起清掉）。
+        st, keep, drop = rejudge_state(st, fp)
+        if drop:
+            log(f'配置表刷新/指纹规则更新 ⇒ 保留 {len(keep)} 项，'
+                f'作废 {len(drop)} 项（该重跑）：{", ".join(sorted(set(drop))[:8])}'
+                f'{" …" if len(set(drop)) > 8 else ""}')
     st.setdefault('done', {})
 
     plan = [x for x in STAGES if not want or x.key in want]
@@ -1201,7 +1794,7 @@ def main():
         # "paintings 已完成"就是假的 —— 那会让这一次真的跳过 179 张不重导。
         d0 = st['done'].get(s.key, {})
         # 没盖章的旧条目一律不算这轮的：失效方向必须是"多跑一次"，不能是"少跑一次"。
-        if cacheable and d0.get('fingerprint') == fp and d0.get('scope') == sc:
+        if cacheable and d0.get('fingerprint') == stage_fp(s) and d0.get('scope') == sc:
             log(f'⏭  {s.key} 本指纹下已完成（{st["done"][s.key].get("detail", "")[:60]}），跳过；'
                 f'要重跑请加 --force')
             RESULTS[s.key] = st['done'][s.key]
@@ -1219,19 +1812,29 @@ def main():
         except Exception as e:
             verdict(s.key, False, f'阶段自身抛异常 {type(e).__name__}: {e}')
         log(f'  ⏱ {s.key} 实际用了 {fmt_dur(time.time() - t1)}，整轮已用 {fmt_dur(time.time() - T0)}')
+        # ⚠️ 盖章用**这一阶段跑完那一刻的**指纹，不是本轮开始时算的那份（`fp`）：
+        #    `pull` / `cfg.publish` / `deps` 会在跑的过程中改写输入（源包数 / 配置表 / 依赖表），
+        #    起点指纹盖下去，下一轮 `rejudge_state()` 与面板 `/api/state` 按逐阶段指纹比较时
+        #    会把**刚跑完的结论全部作废**（2026-10-21 实测：20 条 verdict 全清）。
+        #    代价是每阶段多一次 walk（约 0.25 秒），相对整轮耗时可以忽略。
+        cur_fp = stage_fp(s)
         # ⚠️ 只缓存**判绿**的暂存阶段当"已完成"：把失败也记成已完成，下次跑到这里会被直接跳过，
         #    等于一条永远不再复查的流水线 —— 正是本项目最怕的那类静默失效。
         if RESULTS[s.key]['ok'] and s.tier == 'staged':
-            st['done'][s.key] = dict(RESULTS[s.key], fingerprint=fp, scope=sc)
+            st['done'][s.key] = dict(RESULTS[s.key], fingerprint=cur_fp, scope=sc)
         else:
             st['done'].pop(s.key, None)
         # verdict 是另一件事：**给界面看的"上次结论"**，13 个阶段全都记。
         # 以前只有 done 那 4 个能被界面读到，其余一律显示"未跑"，看着像整条线没跑过。
         # 它不参与任何跳过判断。但每条都要盖上"哪批输入 + 哪份范围"两枚章，否则界面会拿
-        # 上一批的绿涂到这一批上（§74 那条假绿灯就是这么来的）。
-        st.setdefault('verdict', {})[s.key] = dict(RESULTS[s.key], fingerprint=fp, scope=sc)
+        # 上一批的绿涂到这一批上（§74 那条假绿灯就是这么来的）。盖章口径必须与读取端
+        # （`rejudge_state` / 面板的 `stage_fp_by_key`）**逐阶段**一致，不能拿整条 `fp`。
+        st.setdefault('verdict', {})[s.key] = dict(RESULTS[s.key], fingerprint=cur_fp, scope=sc)
         st['scope'] = sc
-        json.dump(st, open(STATE, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+        # 顶层指纹推进到**跑完这一刻**的值（不是本轮起点的 `fp`）：pull/deps/cfg.publish
+        # 会在跑的过程中改写输入，停在起点值会让下一轮开头判"换了输入"并清空全部结论。
+        st['fingerprint'] = fingerprint()
+        save_state(st)
         if not RESULTS[s.key]['ok']:
             log(f'!! {s.key} 判红 ⇒ 停在这里，不往下跑（红着继续只会把错的换进去）')
             break

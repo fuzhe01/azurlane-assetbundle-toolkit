@@ -57,30 +57,14 @@ html.theming *{transition:background-color var(--t-col),color var(--t-col),
 body{font-family:'Segoe UI',"Microsoft YaHei",system-ui,sans-serif;color:var(--txt);height:100vh;
   display:flex;flex-direction:column;overflow:hidden;
   background:linear-gradient(180deg,var(--bg) 0%,var(--bg2) 100%) fixed}
-/* 导航栏：和卡片同一块玻璃。⚠️ 上一版它是"一眼就看出是毛玻璃"的元凶——
-   62% 白 + 20px 背景模糊，那就是磨砂玻璃的标准配方（模糊越大越像磨砂，越不像玻璃）。
-   真玻璃的配方反过来：**几乎不糊**（6px，够让背后的形状保持轮廓）+ **近乎全透**
-   （底色只留 16%，够压住文字对比度即可）+ 三样"玻璃特征"：
-     ① 下沿一条亮发丝边（玻璃的截面高光）
-     ② 下沿 14px 一条更厚的"边墙"，折射强度明显高于栏体
-     ③ 一道斜穿整条栏的反光（--spec2，和卡片同一张材质）
-   ⚠️ 伪元素是 ::before/::after，栏内所有子元素必须抬到它们上面（下面 header>* 那条）。 */
-header{background:var(--nav-bg);
-  backdrop-filter:blur(var(--nav-blur)) saturate(1.8) brightness(1.05);
-  -webkit-backdrop-filter:blur(var(--nav-blur)) saturate(1.8) brightness(1.05);
-  border-bottom:1px solid transparent;padding:9px 14px;
+/* 顶栏不再铺连续色板：只保留轻微背景折射感，控件各自承载玻璃面，空白处让画面透出。
+   页头禁止额外挂「厚边墙」：照片暗部会被抬亮成一条杠（§138）；折射盒数也不在此增加。 */
+header{background:transparent;
+  backdrop-filter:none;-webkit-backdrop-filter:none;
+  border:0;padding:9px 14px;
   display:flex;align-items:center;gap:12px;flex-wrap:wrap;
-  box-shadow:inset 0 -1px 0 var(--rim-hi),
-             0 8px 26px color-mix(in srgb,var(--brand) 12%,transparent);
-  position:relative;z-index:10}
-/* ② 下沿的"边墙"：一条 14px 厚、折射更重的玻璃截面（和卡片 ::before 同一个手法） */
-header::before{content:'';position:absolute;left:0;right:0;bottom:0;height:14px;
-  pointer-events:none;z-index:-1;
-  -webkit-backdrop-filter:blur(var(--nav-rim)) saturate(2.2) brightness(1.14);
-  backdrop-filter:blur(var(--nav-rim)) saturate(2.2) brightness(1.14)}
-/* ③ 斜穿整条栏的反光：静止就在，不跟鼠标（栏子长，跟着鼠标会太吵） */
-header::after{content:'';position:absolute;inset:0;pointer-events:none;z-index:-1;
-  background:var(--spec2)}
+  box-shadow:none;position:relative;z-index:10}
+header::after{content:none}
 /* ⚠️ 这里**绝不能给 header 的直接子元素设 z-index**：一设就各自生成层叠上下文，
    下拉面板那个 z-index:40 就被关在自己那个 .ctl 里出不来，于是排在后面的提示文字
    会压在展开的面板上（用户截图里的"混在一起了"就是这个）。
@@ -89,7 +73,14 @@ header>*{position:relative}
 header h1{font-size:16px;color:var(--title);white-space:nowrap;font-weight:800;letter-spacing:.02em}
 header .sub{font-size:11px;color:var(--dim)}
 .ctl{display:flex;align-items:center;gap:6px}
-.ctl label{font-size:11px;color:var(--dim);font-weight:700;letter-spacing:.04em}
+.ctl label{font-size:11px;color:var(--brand-d);font-weight:750;letter-spacing:.06em;
+  padding:3px 5px;border-radius:7px;background:transparent;text-shadow:0 1px 3px color-mix(in srgb,var(--panel) 72%,transparent)}
+/* 顶栏筛选行名用纯字形 + 品牌色与晕影，避免在透明玻璃上再叠一块小贴纸；
+   可点项则保留各自半透胶囊面，层级靠形状与材质区分。 */
+/* 折叠次区：整行宽、必须是 header 最后一个子节点（开合动画的临时层叠上下文
+   排最后才盖不住兄弟；共享件 .foldable/.foldbtn 在 theme.css）。 */
+.t-more{flex-basis:100%;display:flex;flex-wrap:wrap;gap:12px;align-items:center;
+  padding-top:9px;border-top:1px solid color-mix(in srgb,var(--line) 70%,transparent)}
 
 /* ── 自绘下拉 ──────────────────────────────────────────────────────────
    原生 <select> 展开的那层是**操作系统画的**，CSS 一行都碰不到 ⇒ 想要"落下来"
@@ -99,14 +90,16 @@ header .sub{font-size:11px;color:var(--dim)}
 .dd{position:relative;display:inline-block}
 .dd>select{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none;margin:0}
 .dd-btn{display:inline-flex;align-items:center;gap:10px;justify-content:space-between;min-width:106px;
-  background:var(--panel2);color:var(--txt);border:1.5px solid var(--line);padding:6px 12px;
+  background:color-mix(in srgb,var(--panel) 56%,transparent);color:var(--txt);
+  border:1px solid color-mix(in srgb,var(--glass-line) 78%,transparent);padding:6px 12px;
   border-radius:var(--r-chip);font-size:13px;font-weight:600;cursor:pointer;white-space:nowrap;
+  box-shadow:inset 0 1px 0 var(--rim-hi),var(--sh1);
   transition:border-color .16s var(--spring),box-shadow .16s,background .16s}
-.dd-btn:hover{border-color:var(--glass-line);background:var(--panel)}
+.dd-btn:hover{border-color:var(--glass-line);background:color-mix(in srgb,var(--panel) 72%,transparent)}
 .dd-btn:focus-visible{outline:none;border-color:var(--brand);
   box-shadow:0 0 0 3px color-mix(in srgb,var(--brand) 22%,transparent)}
-.dd-btn[aria-expanded=true]{border-color:var(--brand);background:var(--panel);
-  box-shadow:0 0 0 3px color-mix(in srgb,var(--brand) 22%,transparent)}
+.dd-btn[aria-expanded=true]{border-color:var(--on-ring);background:var(--on-bg);
+  box-shadow:inset 0 0 0 1px var(--on-ring),var(--sh1)}
 .dd-arw{font-style:normal;font-size:9px;color:var(--dim);transition:transform .24s var(--spring)}
 .dd-btn[aria-expanded=true] .dd-arw{transform:rotate(180deg)}
 .dd-panel{position:absolute;top:calc(100% + 6px);left:0;z-index:40;min-width:100%;width:max-content;
@@ -122,11 +115,14 @@ header .sub{font-size:11px;color:var(--dim)}
 .dd-opt:hover,.dd-opt.cur{background:var(--brand-l);color:var(--brand-d)}
 .dd-opt .n{color:var(--dim);font-weight:700}
 .dd-opt:hover .n{color:var(--brand-d)}
-input[type=text],select{background:var(--panel2);color:var(--txt);border:1.5px solid var(--line);
+input[type=text],select{background:color-mix(in srgb,var(--panel) 56%,transparent);color:var(--txt);
+  border:1px solid color-mix(in srgb,var(--glass-line) 78%,transparent);
   padding:6px 12px;border-radius:var(--r-chip);font-size:13px;outline:none;font-weight:600;
+  box-shadow:inset 0 1px 0 var(--rim-hi),var(--sh1);
   transition:border-color .16s var(--spring),box-shadow .16s,background .16s}
-input[type=text]:hover,select:hover{border-color:var(--brand);background:var(--panel)}
-input[type=text]:focus,select:focus{border-color:var(--brand);box-shadow:0 0 0 3px color-mix(in srgb,var(--brand) 22%,transparent)}
+input[type=text]:hover,select:hover{border-color:var(--brand);background:color-mix(in srgb,var(--panel) 72%,transparent)}
+input[type=text]:focus,select:focus{border-color:var(--brand);background:color-mix(in srgb,var(--panel) 78%,transparent);
+  box-shadow:0 0 0 3px color-mix(in srgb,var(--brand) 22%,transparent),inset 0 1px 0 var(--rim-hi)}
 #search{width:190px;flex:none;transition:width .28s var(--spring-slow),border-color .16s var(--spring),
   box-shadow .16s,background .16s}
 #search:focus{width:270px}
@@ -161,22 +157,33 @@ main{flex:1;overflow:auto;padding:16px 16px 22px}
              inset 0 -20px 34px color-mix(in srgb,var(--brand) 7%,transparent);
   display:flex;flex-direction:column;
   --rx:0deg;--ry:0deg;--lift:0px;--sc:1;
-  transform:perspective(620px) rotateX(var(--rx)) rotateY(var(--ry)) translateY(var(--lift)) scale(var(--sc));
+  /* ⚠️ **静止时不给 .card 挂 transform**（2026-10-14 改，判据见 docs/TROUBLESHOOTING.md §143 补十一）：
+     挂在 `.card` 上等于给全屏 1021 张卡各一个**非恒等 3D transform**，也就是合成器 property tree
+     上的 1021 个节点。改任何一个 transform 都要触发一次完整提交，而这次提交得挨个过这 1021 个节点
+     ⇒ 实测单次约 13~27ms（真机划鼠标 23.4ms，其中这一条占 +13.4ms）。
+     ⇒ 挪到 `:hover/:active/:focus-visible` 上：静止全页 0 个 transform 节点，悬停时只有 1 个。
+     实测真机划鼠标 23.4ms → **10.0ms**（42.7 → 100fps），**倾斜/缓动/缩略图放大全部保留**。
+     ⚠️ `isolation:isolate` 是**必需的**：原来那个 transform 顺带给卡片提供了层叠上下文，
+        拿掉后 `.card::after{z-index:5}`（斜向反光）会跑到相邻卡片上面去。
+     ⚠️ 别改成 `will-change:transform` 去"提升合成层"——那只会让节点更多，实测更糟（§143 补六/补九）。 */
+  isolation:isolate;
   transition:transform .14s ease-out,box-shadow .24s var(--spring-slow),border-color .18s ease-out;
   animation:pop .34s var(--spring) backwards;animation-delay:calc(min(var(--i,0),24)*16ms)}
-/* ① 面板本身：极轻的一层模糊（5px）——玻璃会折射，但不会把背后糊成一团白 */
-.card.g{-webkit-backdrop-filter:blur(var(--glass-blur)) saturate(1.5);
-  backdrop-filter:blur(var(--glass-blur)) saturate(1.5)}
-/* ② 边墙：一圈 12px 的"更厚的玻璃"，折射强度明显高于面板 —— 玻璃拟态最出特征的一笔。
-   做法是 backdrop-filter 挂在 ::before 上，再用两层 mask 做 exclude，只留外圈那一环。
-   ⚠️ 厚度从 9px 加到 12px、模糊从 13px 加到 17px：上一版这一圈太薄，看不出"边"和"面"的差别。 */
-.card.g::before{content:'';position:absolute;inset:0;z-index:4;pointer-events:none;
-  border-radius:inherit;padding:12px;
-  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
-  mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
-  -webkit-mask-composite:xor;mask-composite:exclude;
-  -webkit-backdrop-filter:blur(var(--rim-blur)) saturate(2) brightness(1.08);
-  backdrop-filter:blur(var(--rim-blur)) saturate(2) brightness(1.08)}
+/* 跟手倾斜 + 悬停抬起：只在"真的在跟指针互动"时才挂 transform（见上面那条注释）。
+   `:focus-visible` 也要带上，否则键盘导航时卡片不再抬起（那是 §6.18 第 ④ 条补的反馈）。 */
+.card:hover,.card:active,.card:focus-visible{
+  transform:perspective(620px) rotateX(var(--rx)) rotateY(var(--ry)) translateY(var(--lift)) scale(var(--sc))}
+/* 边墙：**卡片上不再挂任何 backdrop-filter**（2026-10-11 定，判据与八态对照表见 docs/TROUBLESHOOTING.md §136）。
+   原来这一圈是 ::before 挂 blur，再用两层 mask 做 exclude 只留外圈 12px。它撞上一条浏览器行为：
+   **卡片一旦真的转起来（rotateX/rotateY ≠ 0），Chrome 就把这层 mask 整个丢掉，模糊铺满整张卡**
+   —— 静态转 8° 就够触发，与遮罩坐标怎么算、图元重不重叠、有没有并成一层遮罩都无关。
+   ⇒ 以后要加回"厚边"，只能走**不依赖遮罩**的实现（内容内缩一圈当相框，让模糊只从没被盖住的带子露出来）；
+      别再往会被旋转的盒子里接 mask + backdrop-filter 这一组合。
+   ⚠️ 导航栏那条边墙不受影响：它自己从不被旋转，量出来一直是锐的。 */
+/* ⚠️ 卡面**故意不做折射**（2026-10-11 用户看过实机否掉："卡面边缘还是不要折射的，看着脏脏的"）。
+   根因不是参数：卡片四周 14px 缝隙外就是邻卡的高对比立绘，折射会把那些画面拽进这一圈，
+   读起来是污渍而不是玻璃。折射只在"背后是滚动内容/天空"这种**低频背景**上才干净——
+   所以下面 ②-b 只留给导航栏那条边墙。别把这条再往卡片上接。 */
 /* ③ 反光：只留**常驻的那道斜向反光**（--spec2）。
    ⚠️ 原来这里还叠了一层"跟着鼠标跑的圆斑"（radial-gradient at var(--mx)/var(--my)），
    用户 2026-09-29 明确否掉："不要鼠标发光这个效果" —— 已删，JS 侧也不再写 --mx/--my。
@@ -212,29 +219,49 @@ main{flex:1;overflow:auto;padding:16px 16px 22px}
    玻璃拟态本来就是这么做的——**内容区有色调，装饰区透明**。 */
 .card .body{padding:8px 10px 10px;background:linear-gradient(180deg,transparent,var(--body-tint) 42%)}
 .card .nm{font-size:13px;font-weight:800;color:var(--txt);line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.card .py{font-size:10px;color:var(--dim);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card .py{font-size:10px;color:var(--dim);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  transition:color .16s var(--ease-ios)}
+.card:hover .py,.card:focus-visible .py{color:var(--txt2)}
 .tags{display:flex;gap:4px;flex-wrap:wrap;margin-top:6px}
 .tag{font-size:9px;padding:2px 7px;border-radius:var(--r-chip);background:var(--rar-bg);
   background:color-mix(in srgb,var(--txt2) 8%,var(--panel));color:var(--txt2);border:1px solid var(--line);font-weight:700}
 .tag.f{color:var(--brand-d)}.tag.s{color:var(--pop-d)}
 .rar-海上传奇{color:var(--r0)}.rar-超稀有{color:var(--r1)}.rar-精锐{color:var(--r2)}.rar-稀有{color:var(--r3)}.rar-普通{color:var(--r4)}
-.badge{position:absolute;top:7px;right:7px;display:flex;flex-direction:column;gap:4px;align-items:flex-end}
-.badge span{font-size:9px;padding:2px 7px;border-radius:var(--r-chip);font-weight:800;
-  background:var(--panel);box-shadow:var(--sh1);border:1px solid var(--line)}
+/* 稀有度强编码：淡底 + 细描边 + 前置色点，全部从 currentColor 派生（r0–r4 token 不动）；
+   只作用于卡片 .tag，弹窗 meta 里的裸 .rar-* 不受影响。阵营/舰种 chip 保持素面拉开层级。 */
+.tag.rar-海上传奇,.tag.rar-超稀有,.tag.rar-精锐,.tag.rar-稀有,.tag.rar-普通{
+  background:color-mix(in srgb,currentColor 11%,var(--rar-bg));
+  border-color:color-mix(in srgb,currentColor 32%,transparent)}
+.tag.rar-海上传奇::before,.tag.rar-超稀有::before,.tag.rar-精锐::before,.tag.rar-稀有::before,.tag.rar-普通::before{
+  content:'';display:inline-block;width:5px;height:5px;border-radius:50%;
+  background:currentColor;margin-right:4px;vertical-align:1px}
+/* 徽章横排单行：SPINE / L2D / 语音数不再竖着堆三颗抢画面 */
+.badge{position:absolute;top:7px;right:7px;display:flex;flex-direction:row;gap:3px;align-items:center}
+.badge span{font-size:8px;padding:1px 6px;border-radius:var(--r-chip);font-weight:800;
+  background:color-mix(in srgb,var(--panel) 82%,transparent);box-shadow:var(--sh1);
+  border:1px solid color-mix(in srgb,var(--line) 70%,transparent)}
 .b-spine{color:var(--ok-d)}.b-l2d{color:var(--pop-d)}.b-voice{color:var(--brand-d)}
 .empty{color:var(--dim);text-align:center;padding:44px;font-size:14px;font-weight:600}
+/* 分批渲染的页脚：安静的一行状态 + 一个兜底按钮（IntersectionObserver 不可用时仍能加载） */
+.more{display:flex;align-items:center;justify-content:center;gap:10px;padding:26px 8px 10px;
+  font-size:11px;color:var(--dim);font-weight:600;letter-spacing:.02em}
+.more button{font:inherit;color:var(--brand-d);background:transparent;border:1px solid var(--glass-line);
+  border-radius:999px;padding:5px 14px;cursor:pointer;transition:border-color .16s,color .16s}
+.more button:hover{border-color:var(--brand);color:var(--txt)}
+.more.done button{display:none}
 
 /* 分段控件：整颗胶囊，选中那颗由一粒会滚的胶囊承担（和弹层标签条同一套语言） */
-.seg{display:inline-flex;gap:4px;background:var(--panel2);border:1px solid var(--line);
-  border-radius:var(--r-chip);padding:3px;position:relative}
+.seg{display:inline-flex;gap:4px;background:color-mix(in srgb,var(--panel) 56%,transparent);
+  border:1px solid color-mix(in srgb,var(--glass-line) 78%,transparent);
+  border-radius:var(--r-chip);padding:3px;position:relative;box-shadow:var(--sh1)}
 .seg>span.segslide{position:absolute;left:0;top:var(--y,3px);width:var(--w,0);height:var(--h,26px);
   border-radius:var(--r-chip);background:var(--on-bg);
   box-shadow:inset 0 0 0 1px var(--on-ring), var(--sh1);
   transform:translateX(var(--x,0));transition:transform .32s var(--spring),width .32s var(--spring);z-index:0}
 .seg button{background:transparent;color:var(--dim);border:none;padding:5px 13px;font-size:12px;
   font-weight:700;border-radius:var(--r-chip);cursor:pointer;transition:all .18s var(--spring);position:relative;z-index:1}
-.seg button:hover{color:var(--brand-d);background:var(--panel)}
-.seg button.on{background:transparent;color:var(--on-txt)}   /* 选中胶囊变浅了，文字必须跟着从白换成强调色，否则白字压浅底=看不见 */
+.seg button:hover{color:var(--brand-d);background:color-mix(in srgb,var(--panel) 44%,transparent)}
+.seg button.on{background:transparent;color:var(--on-txt)}
 .seg button.on:hover{background:transparent;color:var(--on-txt)}
 .sec-hd{font-size:15px;color:var(--txt);font-weight:800;margin:20px 4px 11px;display:flex;align-items:center;gap:9px}
 .sec-hd:first-child{margin-top:2px}
@@ -256,6 +283,29 @@ main{flex:1;overflow:auto;padding:16px 16px 22px}
 @keyframes zoomout{to{opacity:0;transform:scale(.96) translateY(8px)}}
 .side{width:264px;flex:none;background:var(--panel2);border-right:1px solid var(--line);display:flex;flex-direction:column}
 .side .hd{padding:15px 14px 10px}
+/* 弹窗头部的两个动作：收藏星标 + 「设为网站背景」。放在标题右侧，
+   不跟 .skinlist（皮肤列表）挤在一起——那个列表会换行，动作按钮要一直够得着。 */
+.side .hd{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px}
+.side .hd .t{flex:1 1 auto;min-width:0}
+.macts{display:flex;gap:6px;align-items:center;flex:none;margin-left:auto}
+.bgbtn{font:inherit;font-size:11.5px;color:var(--txt2);cursor:pointer;white-space:nowrap;
+  background:color-mix(in srgb,var(--panel) 72%,transparent);border:1px solid var(--chip-line);
+  border-radius:var(--r-chip);padding:4px 10px;
+  transition:transform var(--t-col) var(--ease-ios),background var(--t-col) var(--ease-ios),
+    color var(--t-col) var(--ease-ios),border-color var(--t-col) var(--ease-ios)}
+.bgbtn:hover{transform:translateY(-1px);border-color:var(--brand);color:var(--brand-d)}
+.bgbtn:active{transform:scale(.97)}
+.bgbtn.on{background:var(--grad-brand);color:var(--on-txt);border-color:transparent}
+/* 「Live2D / 动态皮肤」角标：告诉用户这一下点下去得到的是会动的背景还是一张图。
+   纯文字小角标，不新增按钮。 */
+.bgbtn .bgtag{font-style:normal;font-size:9.5px;font-weight:700;letter-spacing:.04em;
+  margin-left:6px;padding:1px 5px;border-radius:4px;vertical-align:1px;
+  background:color-mix(in srgb,#fff 26%,transparent)}
+.bgbtn.on .bgtag{background:color-mix(in srgb,#fff 30%,transparent)}
+/* 「静态图」是次级动作：更轻的描边、更小的字，明确退到主按钮后面 */
+.bgbtn.alt{padding:4px 8px;font-size:11px;opacity:.86;
+  background:transparent;border-style:dashed}
+.bgbtn.alt:hover{opacity:1}
 .side .hd .t{font-size:22px;font-weight:800;color:var(--txt);line-height:1.15}
 .side .hd .p{font-size:11px;color:var(--dim);margin-top:2px;font-weight:600}
 .meta{padding:8px 14px;border-top:1px solid var(--line);font-size:12px;color:var(--dim);
@@ -310,6 +360,13 @@ main{flex:1;overflow:auto;padding:16px 16px 22px}
 .vbox{display:flex;gap:6px;align-items:center}
 .spine-bar select{font-size:12px;padding:5px 10px;border-radius:var(--r-chip);border:1.5px solid var(--chip-line);
   background:var(--chip);color:var(--txt);font-weight:700}
+/* 倍速滑杆：0.1×–2×，值显示用等宽数字，避免拖动时右边数字宽度跳动 */
+.spine-bar .spd{display:flex;align-items:center;gap:6px;color:var(--dim);font-weight:700}
+.spine-bar .spd input[type=range]{width:104px;accent-color:var(--brand-d);cursor:pointer;margin:0}
+.spine-bar .spd b{color:var(--txt2);font-variant-numeric:tabular-nums;min-width:36px;text-align:right;cursor:pointer}
+.spine-bar .spd b:hover{color:var(--brand-d)}
+.spine-bar .spd span{cursor:pointer}
+.spine-bar .spd span:hover{color:var(--brand-d)}
 /* 台词字幕条：出现时从下方弹进 */
 .talksub{position:absolute;left:50%;bottom:58px;max-width:min(760px,88%);
   background:var(--panel);border:1.5px solid var(--line);border-radius:var(--r-in);padding:9px 15px;box-shadow:var(--sh2);
@@ -319,11 +376,15 @@ main{flex:1;overflow:auto;padding:16px 16px 22px}
   to{opacity:1;transform:translateX(-50%)}}
 .talksub .who{display:block;font-size:11px;color:var(--pop-d);margin-bottom:2px;font-weight:800}
 /* 顶部全局交互开关：胶囊组，开=樱粉渐变，关=浅底 */
-.opt{display:inline-flex;gap:4px;background:var(--panel2);border:1px solid var(--line);border-radius:var(--r-chip);padding:3px}
+.opt{display:inline-flex;gap:4px;background:color-mix(in srgb,var(--panel) 56%,transparent);
+  border:1px solid color-mix(in srgb,var(--glass-line) 78%,transparent);border-radius:var(--r-chip);padding:3px;
+  box-shadow:var(--sh1)}
 .opt button{background:transparent;color:var(--dim);border:none;padding:5px 12px;font-size:12px;
   font-weight:700;border-radius:var(--r-chip);cursor:pointer;transition:all .18s var(--spring)}
 .opt button:hover{color:var(--txt)}
 .opt button.on{background:var(--on-bg);color:var(--on-txt);box-shadow:inset 0 0 0 1px var(--on-ring)}
+/* 置灰态（「去掉背景图」在没设背景时）：保留占位、明确不可点，不要让它看起来能按 */
+.opt button:disabled{opacity:.42;cursor:default;pointer-events:none}
 /* 配色胶囊用主色，和上面三个功能开关（樱粉）区分开 */
 #gTheme button.on{background:var(--on-bg);color:var(--on-txt);box-shadow:inset 0 0 0 1px var(--on-ring)}
 .view img.full{max-width:100%;max-height:100%;object-fit:contain;user-select:none}
@@ -367,12 +428,7 @@ audio{height:32px;width:100%;flex:none}
 .note{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:30px;
   text-align:center;color:var(--dim);font-size:13px;line-height:1.7;font-weight:600}
 .note b{color:var(--brand-d)}
-::-webkit-scrollbar{width:10px;height:10px}
-::-webkit-scrollbar-thumb{background:#b6cde8;border-radius:var(--r-chip);border:2px solid transparent;background-clip:content-box}
-::-webkit-scrollbar-thumb:hover{background:#8fb6de;background-clip:content-box}
-::-webkit-scrollbar-track{background:transparent}
-[data-theme=dark] ::-webkit-scrollbar-thumb{background:#333a56;background-clip:content-box}
-[data-theme=dark] ::-webkit-scrollbar-thumb:hover{background:#465074;background-clip:content-box}
+/* 滚动条规则已收进 theme.css（token 化，四页共用），此处不再写字面色。 */
 /* ══ 背景层：干净柔色底 + 三团大色块（2026-09-28 拆掉整屏噪声着色器）══════
    上一版是 WebGL2 的 fbm 域扭曲（光柱/海面亮带/焦散/颗粒/暗角全在着色器里）。
    用户判"很丑"，取证后确认**不是参数没调好，是手法本身的问题**：整屏低频噪声 +
@@ -385,32 +441,9 @@ audio{height:32px;width:100%;flex:none}
      · 停下后 = 场在 ~2 秒内衰减回平面，循环自己停掉，回到"完全不动"
    ⇒ 于是这版对不对有一条极干脆的硬指标：**静止时任意两帧逐像素完全相同**
      （前几版做不到，它们一直在漂），而**划过之后必须先亮起来、再回到那个静止态**。
-   实现：CPU 上跑 240×N 的波动方程（Float32 三缓冲，一次遍历几千次加法），
-   高度场当纹理上传，WebGL 只负责按法线画高光与泡沫。零噪声函数、零 fbm、零域扭曲
-   ——上一版"蓝色绸缎"的肌理就是从那几个函数里长出来的，这版结构上不存在它们。
-   色块仍然纯 CSS、颜色全走 token ⇒ 切主题背景自己跟着换，不需要 JS 参与。
-   三条硬约束不变：pointer-events:none；z-index 低于内容；卡片是不透明面板。 */
-#bgfx{position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden}
-/* ⚠️ 这里**不留四周渐隐遮罩**（上一版留了，是错的）：#bgfx 是 inset:0 的固定层，
-   它的四条边就是屏幕的四条边 —— 被裁在屏幕边上根本看不见，遮罩换不来任何东西；
-   而它偏偏把**底部那条唯一露着背景的空带**淡掉了 9%，等于把浪藏起来不给看。 */
-#bgfx .bfield{position:absolute;inset:-10%}
-/* closest-side + 中间停靠点 = 平滑衰减；不用 filter:blur（74vmax 的元素上那是白烧 GPU，
-   而且径向渐变本身已经足够软）。**没有 animation**：静止就是这版的卖点。 */
-#bgfx .glow{position:absolute;width:74vmax;height:74vmax;border-radius:50%}
-#bgfx .g1{left:-24vmax;top:-28vmax;
-  background:radial-gradient(closest-side,color-mix(in srgb,var(--brand) 80%,transparent) 0%,
-    color-mix(in srgb,var(--brand) 36%,transparent) 40%,transparent 100%)}
-#bgfx .g2{right:-26vmax;bottom:-32vmax;width:68vmax;height:68vmax;
-  background:radial-gradient(closest-side,color-mix(in srgb,var(--pop) 66%,transparent) 0%,
-    color-mix(in srgb,var(--pop) 26%,transparent) 40%,transparent 100%)}
-#bgfx .g3{right:2vmax;top:-26vmax;width:54vmax;height:54vmax;
-  background:radial-gradient(closest-side,color-mix(in srgb,var(--ok) 56%,transparent) 0%,
-    color-mix(in srgb,var(--ok) 22%,transparent) 40%,transparent 100%)}
-[data-theme=light] #bgfx .glow{opacity:.8}
-[data-theme=dark]  #bgfx .glow{opacity:.62}
-/* 水面画布盖在色块之上：静止时它是全透明的，所以看上去就是"柔色底"本身 */
-#bgfx canvas{position:absolute;inset:0;width:100%;height:100%}
+   ⚠️ 2026-10-15：样式与实现**已抽到 `water_bg.js`**（音乐库/背景库也要这一层，
+   不能在这三页各留一份正本）。这一页只留 `#bgfx` 宿主与这一行说明，
+   模块自己注入上面那套 CSS（`#bgfx` / `.bfield` / 三团光晕 / canvas）并按需起停循环。 */
 header{position:relative;z-index:10}   /* 原本就有，这里只是把"内容压在背景上"这件事写全 */
 main{position:relative;z-index:1}
 /* 弹层开着的时候不再 wake 水面 —— 这条**只在 JS 侧做**（既不注入脉冲也不排下一帧）。
@@ -525,21 +558,30 @@ main{position:relative;z-index:1}
 </style>
 </head>
 <body>
+<div id="bootveil" aria-hidden="true">
+  <div class="bv-inner"><div class="bv-ink"><i></i><i></i><i></i></div>
+    <p class="bv-t">正在展开资产…</p><p class="bv-s">读取舰船索引与缩略图</p>
+    <span class="bv-line"></span></div>
+</div>
+<script>/* 不依赖 loading.js 的兜底：脚本 404/早错时也不能让遮罩永久挡住页面。 */
+setTimeout(function(){var b=document.getElementById('bootveil');if(b&&!b.classList.contains('off')){
+  b.style.opacity='0';b.style.pointerEvents='none';setTimeout(function(){try{b.remove()}catch(e){}},700);}},12000);</script>
 <div id="bgfx" aria-hidden="true"><div class="bfield"><i class="glow g1"></i><i class="glow g2"></i><i class="glow g3"></i></div></div>
-<header>
+<header class="main-toolbar">
   <h1>碧蓝航线资产浏览器</h1>
+  <div class="infowrap">
+    <button class="infobtn" id="infoBtn" aria-expanded="false" title="数据来源与运行状态">i</button>
+    <div class="infopop" id="infoPop">
+      <div class="hint" id="modehint"></div>
+      <span class="infoline">索引由 scripts/build_gallery_index.py 生成；立绘 / Spine / Live2D / 语音均为本地解包产物。</span>
+    </div>
+  </div>
   <div class="ctl"><input type="text" id="search" placeholder="搜索 中文名 / 拼音ID"></div>
   <div class="ctl"><label>类别</label><div class="seg" id="fCat">
     <button data-c="" class="on">全部</button><button data-c="ship">舰船</button><button data-c="story">剧情角色</button><button data-c="other">其他</button>
   </div></div>
-  <div class="ctl"><label>阵营</label><select id="fFaction"><option value="">全部</option></select></div>
-  <div class="ctl"><label>舰种</label><select id="fType"><option value="">全部</option></select></div>
-  <div class="ctl"><label>稀有度</label><select id="fRarity"><option value="">全部</option></select></div>
   <div class="ctl"><label>排序</label><select id="fSort">
     <option value="cn">按名称</option><option value="faction">按阵营</option><option value="type">按舰种</option><option value="rarity">按稀有度</option>
-  </select></div>
-  <div class="ctl"><label>内容</label><select id="fHas">
-    <option value="">全部</option><option value="spine">含Spine</option><option value="live2d">含Live2D</option><option value="voice">含语音</option><option value="cn">有中文名</option>
   </select></div>
   <div class="grow"></div>
   <div class="ctl"><label>全局</label><div class="opt" id="gOpt">
@@ -549,12 +591,26 @@ main{position:relative;z-index:1}
     <button data-k="eye" title="鼠标移动时角色跟随：头（ParamAngleX/Y，增益30）+ 身体（ParamBodyAngleX/Y，增益10）+ 眼球（ParamEyeBallX/Y，增益1）三层联动，数值取自源包 CubismLookParameter；关闭后全部回正">鼠标跟随</button>
     <button data-k="login" title="打开 Live2D 时先播 login 动作（与游戏登录画面一致；播完按回落规则走）">开场 login</button>
   </div></div>
+  <div class="hint" id="count"></div>
+  <button class="foldbtn" id="foldBtn" aria-expanded="true" title="展开 / 收起筛选与全局设置（仅本次页面）">筛选<b class="n" id="foldN" hidden>0</b><i class="arw">▾</i></button>
   <div class="ctl"><label>配色</label><div class="opt" id="gTheme" title="昼 / 夜配色（状态会记住）">
     <button data-t="light">昼</button><button data-t="dark">夜</button>
   </div></div>
-  <div class="ctl"><label>页面</label><div class="opt"><button onclick="location.href='bgm.html'" title="游戏原声 BGM（opus，536 首）在线试听">音乐库</button></div></div>
-  <div class="hint" id="count"></div>
-  <div class="hint" id="modehint"></div>
+  <div class="ctl"><label>页面</label><div class="opt"><button onclick="location.href='bgm.html'" title="游戏原声 BGM（opus，536 首）在线试听">音乐库</button><button onclick="location.href='backgrounds.html'" title="场景/界面背景图 1897 张，带配置表来的中文命名">背景库</button></div></div>
+  <div class="t-more foldable" id="tMore">
+    <div class="ctl"><label>阵营</label><select id="fFaction"><option value="">全部</option></select></div>
+    <div class="ctl"><label>舰种</label><select id="fType"><option value="">全部</option></select></div>
+    <div class="ctl"><label>稀有度</label><select id="fRarity"><option value="">全部</option></select></div>
+    <div class="ctl"><label>内容</label><select id="fHas">
+      <option value="">全部</option><option value="spine">含Spine</option><option value="live2d">含Live2D</option><option value="voice">含语音</option><option value="cn">有中文名</option><option value="fav">已收藏</option>
+    </select></div>
+    <div class="ctl"><label>全局</label><div class="opt" id="gOpt">
+      <button data-k="voice" title="点击立绘 / Live2D 部位时是否播放语音">点击出声</button>
+      <button data-k="lines" title="播放台词时是否在画面下方显示中文正文">显示台词</button>
+      <button data-k="remember" title="记住每个皮肤上次的缩放与位置，下次打开直接回到那里">记住视角</button>
+    </div></div>
+    <div class="ctl"><label>背景</label><div class="opt"><button id="clearBg" title="取消站用背景图，回到水面背景（等于在背景库里取消选中的那张）">去掉背景图</button></div></div>
+  </div>
 </header>
 <main id="main"></main>
 
@@ -562,7 +618,7 @@ main{position:relative;z-index:1}
   <div class="modal">
     <button class="close" id="close">×</button>
     <div class="side">
-      <div class="hd"><div class="t" id="mName"></div><div class="p" id="mPy"></div></div>
+      <div class="hd"><div class="t" id="mName"></div><div class="p" id="mPy"></div><div class="macts" id="mActs"></div></div>
       <div class="meta" id="mMeta"></div>
       <div class="skinlist" id="mSkins"></div>
     </div>
@@ -630,7 +686,19 @@ function loadSpineRuntime(){
   return _spineP;
 }
 </script>
+<script src="./loading.js"></script>
+<script src="./favorites.js"></script>
+<script src="water_bg.js"></script>   <!-- 水面背景（三页共用，正本 gallery_src/water_bg.js） -->
+<script src="site_bg_live.js"></script>  <!-- 动态网站背景：Spine / Live2D（三页共用，正本 gallery_src/site_bg_live.js） -->
+<script src="./index.js"></script>
+<script src="./vendor/spine/spine-all.js"></script>
 <script>
+if(!window.GALLERY){
+  const m=document.getElementById('main');
+  if(m) m.innerHTML='<div class="note">舰船索引没有加载（index.js 缺失或被拦）。<br>先跑 py -3 scripts/build_gallery_index.py。</div>';
+  if(window.InkLoad){ InkLoad.fail('索引没有加载'); InkLoad.bootDone(); }
+  throw new Error('GALLERY missing');
+}
 const G = window.GALLERY;
 const P = location.protocol === 'file:' ? '../' : '../'; // 图片相对路径前缀（两种协议下均可）
 /* ---------- 「其他」档的两类条目：剧情剪影（`_hei`）与认不出归属的组件立绘 ----------
@@ -677,6 +745,15 @@ function saveOpt(){ try{ localStorage.setItem(OPT_KEY, JSON.stringify(OPT)); }ca
 function paintOpt(){ document.querySelectorAll('#gOpt button')
   .forEach(b=>b.classList.toggle('on', !!OPT[b.dataset.k])); }
 
+/* 「去掉背景图」：一键取消站用背景（=背景库选中的那张），回到水面。
+   没设背景时**置灰**：按钮点了没反应比按钮不存在更让人困惑。
+   状态只有两个来源：本页点它、或从背景库/立绘页改了背景 ⇒ 统一听 sitebgchange。 */
+function paintClearBg(){ const b=document.getElementById('clearBg'); if(!b) return;
+  const on=!!(window.SiteBg&&SiteBg.get()); b.disabled=!on; b.classList.toggle('on',on); }
+{ const b=document.getElementById('clearBg');
+  if(b) b.onclick=()=>{ if(window.SiteBg&&SiteBg.get()) SiteBg.clear(); }; }
+document.addEventListener('sitebgchange',()=>paintClearBg());
+
 /* ---------- 昼 / 夜主题 与 筛选栏折叠（各自持久化） ----------
    主题在 <head> 里已先落 data-theme 防闪烁，这里只负责切换与同步按钮文字。
    配色过渡靠临时挂 .theming（见 CSS），不挂时 hover 的弹性曲线才不会被拖慢。 */
@@ -687,9 +764,11 @@ function setTheme(t){
   const apply=()=>{ document.documentElement.dataset.theme=t;
     try{ localStorage.setItem(THEME_KEY,t); }catch(e){} paintTheme();
     /* 三团色块是 color-mix 自 token 的，CSS 自己就跟着换了；但**水面参数**
-       （泡沫色 / 斜率增益 / 起沫阈值）是 JS 一次性读进 BG.P 的，必须在这里重取一次，
-       否则夜里还在用白天那套泡沫色。bgColors 是函数声明，提升得到，放前面也能调。 */
-    if(typeof bgColors==='function') bgColors(); };
+       （泡沫色 / 斜率增益 / 起沫阈值）是 JS 一次性读进 BG.P 的，必须重取一次，
+       否则夜里还在用白天那套泡沫色。⚠️ 2026-10-15 起水面搬进 `water_bg.js`，
+       那个模块**自己**用 MutationObserver 盯 data-theme ⇒ 这里不必再手动调；
+       保留这一句只是兜底（模块没起来时它是空操作，不会报错）。 */
+    if(window.WaterBg&&WaterBg.colors) WaterBg.colors(); };
   /* 渐变类背景（body 的 linear-gradient、选中胶囊的渐变、查看器底纹）在 CSS 里
      **根本不可过渡**，只给 background-color 加 transition 就会一半在淡、一半瞬切 ——
      这就是"不够自然"的来源。View Transition 是对整页做快照再交叉溶解，
@@ -753,11 +832,96 @@ function uniqCount(arr){ const m={}; arr.forEach(x=>{if(x)m[x]=(m[x]||0)+1;}); r
   opt('fFaction',fc); opt('fType',tp); opt('fRarity',rr);
 })();
 
-/* ---------- 渲染网格（按 category 分区：舰船 / 剧情角色） ---------- */
 const mainEl = document.getElementById('main');
 function catOf(s){ return s.category==='other' ? 'other' : (s.category==='story' ? 'story' : 'ship'); }
 /* 伪船（剪影 / 特殊形态）在卡片副标题上要说清"它不是皮肤"，两种一起判，别再各写一遍三元 */
 function pseudoKind(s){ return s.sil?'剧情剪影':(s.var?'特殊形态':''); }
+
+/* ---------- 渲染网格（按 category 分区：舰船 / 剧情角色 / 其他） ----------
+   ⚠️ 分批渲染（2026-10-22）：一次同步建 1,022 张卡，主线程被占住 1.4s+。首屏遮罩虽然
+   241ms 就加了 .off，但淡出/移除排在长任务后面 ⇒ 用户看到的是"遮罩卡住"。
+   现在首屏只建一页，页脚的哨兵进入预取范围再追加。筛选 / 分档 / 搜索会从第一页重来。
+   ⚠️ `#main .grid` 跨批次复用：批次边界常落在某一档中间，不能为同一档再建一个网格。
+   ⚠️ 卡片事件全是委托监听（mainEl 上），追加的卡不各挂一套；收藏的 Fav.bind() 同理。 */
+const PAGE_WIDE = 120, PAGE_NARROW = 60;
+function pageSize(){ return matchMedia('(max-width:600px)').matches ? PAGE_NARROW : PAGE_WIDE; }
+let pageState = null;
+function buildUnits(){
+  const CATL={ship:'舰船',story:'剧情角色',other:'其他'};
+  const groups = catFilter==='' ? [['ship','舰船'],['story','剧情角色'],['other','其他']]
+                                : [[catFilter, CATL[catFilter]||catFilter]];
+  const units=[]; const per={}; let total=0;
+  groups.forEach(([key,label])=>{
+    const list = view.filter(s=>catOf(s)===key);
+    per[key]=list.length;
+    if(!list.length) return;
+    units.push({hd:key,label,n:list.length});
+    list.forEach(s=>{ units.push({ship:s}); total++; });
+  });
+  return {units,per,total};
+}
+function updateMore(){
+  const st=pageState; if(!st||!st.more) return;
+  const left=st.total-st.shown;
+  st.more.classList.toggle('done',left<=0);
+  st.more.querySelector('.t').textContent = left<=0
+    ? `已显示全部 ${st.total}`
+    : `已显示 ${st.shown} / ${st.total} · 继续下滑`;
+}
+function ensureMore(){
+  const st=pageState;
+  if(!st.more){
+    const m=document.createElement('div'); m.className='more';
+    m.innerHTML='<button type="button">加载更多</button><span class="t"></span>';
+    m.querySelector('button').onclick=()=>appendPage();
+    st.more=m;
+  }
+  mainEl.appendChild(st.more);   // 始终压在最后一张卡下面（appendChild 会把它移过来）
+  updateMore();
+}
+function watchMore(){
+  const st=pageState;
+  if(st.observer){ st.observer.disconnect(); st.observer=null; }
+  if(!st.more || !window.IntersectionObserver) return;   // 老浏览器只剩「加载更多」按钮
+  const io=new IntersectionObserver(es=>{
+    if(es.some(e=>e.isIntersecting)) appendPage();
+  },{root:mainEl,rootMargin:'900px 0px'});
+  io.observe(st.more); st.observer=io;
+}
+function appendPage(){
+  const st=pageState;
+  if(!st || st.cursor>=st.units.length) return;
+  const start=st.shown, size=pageSize();
+  for(; st.cursor<st.units.length; st.cursor++){
+    const u=st.units[st.cursor];
+    if(u.hd!==undefined){
+      const hd=document.createElement('div'); hd.className='sec-hd'+(u.hd==='story'?' story':'');
+      hd.innerHTML=`${u.label} <span class="n">${u.n}</span>`;
+      mainEl.appendChild(hd);
+      st.grid=document.createElement('div'); st.grid.className='grid';
+      mainEl.appendChild(st.grid);
+    }else{
+      if(st.shown-start>=size) break;   // 页大小按**卡片**数算；分区头不占名额
+      const c=makeCard(u.ship); c.style.setProperty('--i',st.shown);
+      st.grid.appendChild(c); st.shown++;
+    }
+  }
+  ensureMore(); watchMore();
+}
+function renderGrid(){
+  if(pageState&&pageState.observer) pageState.observer.disconnect();
+  mainEl.innerHTML='';
+  mainEl.scrollTop=0;          // 换筛选/分档后不该停在上一页的滚动位置
+  const cntEl=document.getElementById('count');
+  if(!view.length){ pageState=null; mainEl.innerHTML='<div class="empty">没有匹配的内容</div>'; cntEl.textContent='共 0 项'; return; }
+  const built=buildUnits();
+  if(!built.total){ pageState=null; mainEl.innerHTML='<div class="empty">该类别下没有匹配项</div>'; cntEl.textContent='共 0 项'; return; }
+  pageState={units:built.units,per:built.per,total:built.total,
+             cursor:0,shown:0,grid:null,more:null,observer:null};
+  /* 分类计数已在类别 seg 上，这里只留总数，不重复一遍 */
+  cntEl.textContent = `共 ${built.total} 项`;
+  appendPage();
+}
 function makeCard(s){
   const card=document.createElement('div'); card.className='card';
   const ds=defSkin(s); const th=thumbOf(ds);
@@ -767,7 +931,6 @@ function makeCard(s){
     <div class="body"><div class="nm">${s.name}</div><div class="py">${s.id} · ${pseudoKind(s)||skinCount(s)+'皮肤'}</div><div class="tags">${tags.join('')}</div></div>`;
   /* 卡片可 Tab 聚焦：以前整张网格只有鼠标一条路，键盘走不到任何一张卡（§6.18 ④）。
      Enter/Space 的激活走 mainEl 上的**一个**委托监听器，不给千张卡各挂一个。 */
-  if(GLASS_IO) GLASS_IO.observe(card); else card.classList.add('g');   // 毛玻璃按需挂载
   card.tabIndex=0; card.setAttribute('role','button');
   card.setAttribute('aria-label',s.name+' · '+(pseudoKind(s)||skinCount(s)+' 个皮肤'));
   card.onclick=()=>openShip(s,card);
@@ -778,31 +941,6 @@ function makeCard(s){
     if(im.complete) on();
     else { im.addEventListener('load',on,{once:true}); im.addEventListener('error',on,{once:true}); } }
   return card;
-}
-function renderGrid(){
-  if(GLASS_IO) GLASS_IO.disconnect();   // 卡片整批换新，旧目标必须全摘（见 GLASS_IO 注释）
-  mainEl.innerHTML='';
-  const cntEl=document.getElementById('count');
-  if(!view.length){ mainEl.innerHTML='<div class="empty">没有匹配的内容</div>'; cntEl.textContent='共 0 项'; return; }
-  const CATL={ship:'舰船',story:'剧情角色',other:'其他'};
-  const groups = catFilter==='' ? [['ship','舰船'],['story','剧情角色'],['other','其他']]
-                                : [[catFilter, CATL[catFilter]||catFilter]];
-  let shown=0; const per={};
-  groups.forEach(([key,label])=>{
-    const list = view.filter(s=>catOf(s)===key);
-    per[key]=list.length;
-    if(!list.length) return;
-    shown+=list.length;
-    const hd=document.createElement('div'); hd.className='sec-hd'+(key==='story'?' story':'');
-    hd.innerHTML=`${label} <span class="n">${list.length}</span>`;
-    mainEl.appendChild(hd);
-    const g=document.createElement('div'); g.className='grid';
-    const frag=document.createDocumentFragment();
-    list.forEach((s,i)=>{ const c=makeCard(s); c.style.setProperty('--i',i); frag.appendChild(c); });
-    g.appendChild(frag); mainEl.appendChild(g);
-  });
-  if(!shown){ mainEl.innerHTML='<div class="empty">该类别下没有匹配项</div>'; }
-  cntEl.textContent = catFilter==='' ? `共 ${shown} 项 · 舰船 ${per.ship||0} / 剧情 ${per.story||0} / 其他 ${per.other||0}` : `共 ${shown} 项`;
 }
 
 /* ---------- 卡片跟随鼠标倾斜 + 毛玻璃按需挂载 ----------
@@ -835,13 +973,135 @@ mainEl.addEventListener('mousemove',e=>{
 });
 mainEl.addEventListener('mouseleave',tiltReset);
 
-/* 毛玻璃（backdrop-filter）只给**进过视口**的卡片挂：1008 张各挂一层背景模糊是必掉的帧，
-   而 IntersectionObserver 把同时生效的数量压到同屏那几十张。
-   ⚠️ 每次重画网格必须先 disconnect()：观察器会持有它 observe 过的元素，
-   卡片是每次筛选都整批新建的，不摘就会一路攒下去（泄漏）。 */
-const GLASS_IO = ('IntersectionObserver' in window) ? new IntersectionObserver(es=>{
-  es.forEach(en=>en.target.classList.toggle('g', en.isIntersecting));
-},{rootMargin:'140px'}) : null;
+/* ---------- 液态玻璃：真折射（当前只挂在导航栏那条边墙上） ----------
+   为什么非自己画法线图不可：挂在 backdrop-filter 上的 SVG 滤镜，它的 SourceGraphic
+   就是「身后那张已经合成好的背景图」——滤镜**拿不到元素自己的形状**。所以那一圈的坡度
+   只能预先按元素的实测尺寸算成一张图（R=横向推多少、G=纵向推多少），再用 feImage 喂给
+   feDisplacementMap。CSS 模糊永远推不动像素，这就是前几轮"还是毛玻璃"的物理原因。
+   ⚠️ 折射只给边墙那一圈，不给整块面板：实测整面折射 56.6ms/帧、边墙 20.0ms/帧（预算 16.7ms）。
+   ⚠️ 卡片**故意不接**（2026-10-11 用户否掉，理由见上面 ② 那条注释）：卡片缝隙外就是邻卡的
+      高对比立绘，折射会把画面拽进那一圈读成污渍。⇒ 只给"背后是滚动内容"这种低频背景用。
+   ⚠️ 成本主因是**同时存在几个不同滤镜**，不是滤镜复杂度：按精确尺寸分 5 桶 = 83.4ms，
+      归并成 2 桶 + 法线图降采样 = 30.1ms。别改回精确分桶。 */
+const LGNS='http://www.w3.org/2000/svg', XLINKNS='http://www.w3.org/1999/xlink';
+const LG = { on:!!(window.CSS&&CSS.supports&&CSS.supports('backdrop-filter','blur(1px) url(#lgprobe)')),
+             svg:null, buckets:new Map(), max:2, gen:0, cv:null, mpx:96 };
+if(LG.on) document.documentElement.classList.add('lg');
+function lgTok(){
+  const cs=getComputedStyle(document.documentElement);
+  const num=(n,d)=>{const v=parseFloat(cs.getPropertyValue(n)); return Number.isFinite(v)?v:d;};
+  LG.mpx=Math.max(16,num('--lg-mpx',96));      // 顺手写回：lgMapURI 从这里取，避免一路传参
+  return {depth:num('--lg-depth',26), ring:num('--lg-ring',12), rad:num('--r-card',16)};
+}
+/* 圆角矩形带符号距离场：中心原点，bx/by 是已扣掉圆角的半宽/半高；负值在内部 */
+function lgSDF(x,y,bx,by,r){
+  const dx=Math.abs(x)-bx, dy=Math.abs(y)-by;
+  return Math.min(Math.max(dx,dy),0)+Math.hypot(Math.max(dx,0),Math.max(dy,0))-r;
+}
+function lgMapURI(w,h,rad,ring){
+  w=Math.max(8,Math.round(w)); h=Math.max(8,Math.round(h));
+  rad=Math.max(0,Math.min(rad,Math.min(w,h)/2-0.5));
+  /* 图按 CSS 空间算、再降采样落盘：feImage 会把它拉伸铺满滤镜区，所以低分辨率不改变
+     环的位置，只是让坡度更平滑。⚠️ 梯度必须在 CSS 单位下差分——先在图空间缩小坐标，
+     再用 1 图像素当步长，会把坡度按缩放比一起缩小，等于偷偷改了折射强度。 */
+  const s=Math.min(1, LG.mpx/Math.max(w,h));
+  const mw=Math.max(8,Math.round(w*s)), mh=Math.max(8,Math.round(h*s));
+  const cv=LG.cv||(LG.cv=document.createElement('canvas'));
+  cv.width=mw; cv.height=mh;
+  const ctx=cv.getContext('2d'), im=ctx.createImageData(mw,mh), px=im.data;
+  const bx=w/2-rad, by=h/2-rad, inv=1/Math.max(1,ring);
+  for(let j=0;j<mh;j++){ const cy=(j+0.5)/s-h/2;
+    for(let i=0;i<mw;i++){ const cx=(i+0.5)/s-w/2;
+      const e=-lgSDF(cx,cy,bx,by,rad);                // 到边框的内距离
+      const t=e<=0?0:(e<ring?1-e*inv:0);              // 环带内 1→0，带外不推
+      let nx=0,ny=0;
+      if(t>0){ nx=(lgSDF(cx+1,cy,bx,by,rad)-lgSDF(cx-1,cy,bx,by,rad))*0.5;
+               ny=(lgSDF(cx,cy+1,bx,by,rad)-lgSDF(cx,cy-1,bx,by,rad))*0.5; }
+      const k=((j*mw+i)<<2);
+      px[k]=128+nx*t*127; px[k+1]=128+ny*t*127; px[k+2]=128; px[k+3]=255;
+    } }
+  ctx.putImageData(im,0,0);
+  return cv.toDataURL('image/png');
+}
+function lgDefs(){
+  if(LG.svg) return LG.svg;
+  const s=document.createElementNS(LGNS,'svg');
+  s.setAttribute('aria-hidden','true');
+  s.style.cssText='position:absolute;width:0;height:0;overflow:hidden';
+  document.body.appendChild(s);
+  return LG.svg=s;
+}
+function lgBuild(id,w,h,rad,ring,depth){
+  const f=document.createElementNS(LGNS,'filter');
+  f.setAttribute('id',id);
+  /* 滤镜区域往外扩：位移要从元素外面取像素，贴着边取就会被裁成一条糊带 */
+  f.setAttribute('x','-16%'); f.setAttribute('y','-16%');
+  f.setAttribute('width','132%'); f.setAttribute('height','132%');
+  const fi=document.createElementNS(LGNS,'feImage');
+  fi.setAttribute('x','0'); fi.setAttribute('y','0');
+  fi.setAttribute('width',String(w)); fi.setAttribute('height',String(h));
+  fi.setAttribute('preserveAspectRatio','none'); fi.setAttribute('result','n');
+  const uri=lgMapURI(w,h,rad,ring);
+  fi.setAttribute('href',uri); fi.setAttributeNS(XLINKNS,'xlink:href',uri);
+  const dm=document.createElementNS(LGNS,'feDisplacementMap');
+  dm.setAttribute('in','SourceGraphic'); dm.setAttribute('in2','n');
+  /* 位移 = scale×(通道/255 − 0.5)，图里峰值是 ±127 ⇒ 最大推开 scale/2 像素 */
+  dm.setAttribute('scale',String(depth*2));
+  dm.setAttribute('xChannelSelector','R'); dm.setAttribute('yChannelSelector','G');
+  f.appendChild(fi); f.appendChild(dm); lgDefs().appendChild(f);
+}
+function lgPick(kind,w,h,rad,ring,depth){
+  /* 桶按粗粒度归并。feImage 是**拉伸铺满**滤镜区的，尺寸差十几像素只会让环跟着缩放几个百分点，
+     不会跑位——上一版按精确尺寸分桶（实测 5 桶 5 张图）把帧时从 33ms 顶到 83ms，
+     成本主因是**同时存在几个不同滤镜**，精确分桶是白做的过度设计。 */
+  const key=kind+'|'+Math.round(w/24)+'|'+Math.round(h/48)+'|'+Math.round(depth);
+  const hit=LG.buckets.get(key); if(hit) return hit.id;
+  if(LG.buckets.size>=LG.max){
+    let best=null;
+    LG.buckets.forEach(v=>{ const d=Math.abs(v.h-h)+Math.abs(v.w-w)*2;
+      if(!best||d<best.d) best={d:d,id:v.id}; });
+    if(best) return best.id;
+    return null;
+  }
+  const id='lg'+(++LG.gen);
+  lgBuild(id,w,h,rad,ring,depth);
+  LG.buckets.set(key,{id,w,h});
+  return id;
+}
+function lgApply(el,kind){
+  if(!LG.on||!el) return;
+  const T=lgTok(), r=el.getBoundingClientRect();
+  const w=Math.round(r.width);
+  let h, rad, ring;
+  if(kind==='nav'){ const cs=getComputedStyle(el,'::before');
+    h=Math.round(parseFloat(cs.height)||14); rad=0; ring=h; }   // 栏子那条是 14px 高的实心带
+  else { h=Math.round(r.height); rad=T.rad; ring=T.ring; }
+  const cls=kind==='nav'?'hglg':'lgr';
+  /* 只挡退化尺寸。⚠️ 别顺手写成 h<16：导航栏那条边墙实测就是 14px，会被这道守卫整个挡掉。 */
+  if(w<8||h<8){ el.classList.remove(cls); return; }
+  const id=lgPick(kind,w,h,rad,ring,T.depth);
+  if(!id){ el.classList.remove(cls); return; }
+  /* 必须先写 --lgf 再加类：反了会让 backdrop-filter 在空变量上解析失败，那一圈整个消失 */
+  el.style.setProperty('--lgf','url(#'+id+')');
+  el.classList.add(cls);
+}
+function lgRefresh(){
+  if(!LG.on) return;
+  LG.buckets.clear();
+  if(LG.svg) while(LG.svg.firstChild) LG.svg.removeChild(LG.svg.firstChild);
+  lgApplyAll();
+}
+/* 本页现在**没有任何折射挂载点**了：卡片那条撤于 §136（一转就整块糊），导航栏那条撤于 §138
+   （读作一条杠）。lgApplyAll() 因此是空的 —— 留着它是因为上面那套内联 LG 机制还没拆干净，
+   拆的时机是"首页空下来"（`liquid_glass.js` 头部注释里那条切换点），届时整段一起删。
+   ⚠️ 别顺手往这里加挂载：要先过 §138 那条判据（身后有照片时会不会又变成一条杠）。 */
+function lgApplyAll(){}
+if(LG.on){
+  lgApplyAll();
+  let lgPend=0;
+  addEventListener('resize',()=>{ if(lgPend) return;
+    lgPend=requestAnimationFrame(()=>{ lgPend=0; lgRefresh(); }); });
+}
 
 /* ---------- 卡片键盘激活 ----------
    键盘那条路：Enter / Space 激活焦点所在的卡片（整张网格一个委托监听器，不给千张卡各挂）。
@@ -867,6 +1127,10 @@ function apply(){
     if(hs==='live2d' && !hasL2d(s))return false;
     if(hs==='voice' && !s.voiceCount)return false;
     if(hs==='cn' && !s.hasCn)return false;
+    /* 「已收藏」：单位是一张卡 = 一个角色（键用 s.id），不是它下面的某个皮肤。
+       模块没加载（离线/被拦）时这一档筛出空表，而不是把全部放过来——
+       放过来会变成"收藏坏了但看着像好的"。 */
+    if(hs==='fav' && !(window.Fav&&Fav.has('skin',s.id)))return false;
     if(q && s.name.toLowerCase().indexOf(q)<0 && s.id.toLowerCase().indexOf(q)<0)return false;
     return true;
   });
@@ -877,6 +1141,7 @@ function apply(){
   else if(sk==='type')view.sort((a,b)=>a.type.localeCompare(b.type,'zh')||a.name.localeCompare(b.name,'zh'));
   else view.sort((a,b)=>a.name.localeCompare(b.name,'zh'));
   renderGrid();
+  if(window.foldBadge)foldBadge();
 }
 ['search'].forEach(id=>document.getElementById(id).addEventListener('input',debounce(apply,180)));
 ['fFaction','fType','fRarity','fHas','fSort'].forEach(id=>document.getElementById(id).addEventListener('change',apply));
@@ -922,6 +1187,25 @@ function enhanceSelect(sel){
   build(); sync();
 }
 ['fFaction','fType','fRarity','fHas','fSort'].forEach(id=>enhanceSelect(document.getElementById(id)));
+
+// 高频控制区每次打开都展开，旧版自动写入的折叠记录不代表用户选择。
+(function(){
+  const btn=document.getElementById('foldBtn'), more=document.getElementById('tMore'), n=document.getElementById('foldN');
+  const set=(open,animate)=>{ more.hidden=!open; btn.setAttribute('aria-expanded',String(open));
+    more.classList.toggle('open',!!(open&&animate)); };
+  set(true,false);
+  btn.onclick=()=>set(more.hidden,true);
+  window.foldBadge=()=>{ const c=['fFaction','fType','fRarity','fHas'].filter(id=>document.getElementById(id).value).length;
+    n.hidden=!c; n.textContent=c; };
+  foldBadge();
+})();
+(function(){
+  const b=document.getElementById('infoBtn'), p=document.getElementById('infoPop');
+  const set=on=>{ p.classList.toggle('on',on); b.setAttribute('aria-expanded',String(on)); };
+  b.onclick=e=>{ e.stopPropagation(); set(!p.classList.contains('on')); };
+  document.addEventListener('click',e=>{ if(!e.target.closest('.infowrap')) set(false); });
+  document.addEventListener('keydown',e=>{ if(e.key==='Escape') set(false); });
+})();
 function debounce(fn,ms){let t;return(...a)=>{clearTimeout(t);t=setTimeout(()=>fn(...a),ms);};}
 
 /* ---------- 详情弹层 ---------- */
@@ -992,6 +1276,11 @@ document.addEventListener('keydown',e=>{
     if(b){ b.click(); e.preventDefault(); } return; }
   if(e.key==='r'||e.key==='R'){ const b=document.getElementById('zReset')||document.getElementById('spFit')||document.getElementById('l2Fit');
     if(b){ b.click(); e.preventDefault(); } return; }
+  /* 空格=暂停 Live2D（只有 live2d 标签页挂了这个按钮）。
+     焦点可能停在刚点过的按钮上，而空格是在 keyup 才激活按钮的 ⇒ 先 blur，
+     否则一次空格会「暂停 + 又点一次那个按钮」两件事。 */
+  if(e.key===' '){ const b=document.getElementById('l2Pause');
+    if(b){ if(t.tagName==='BUTTON') t.blur(); b.click(); e.preventDefault(); } return; }
 });
 
 function buildSkinList(s){
@@ -1005,7 +1294,64 @@ function buildSkinList(s){
     el.appendChild(d);
   });
 }
+/* 当前皮肤能做哪种背景？优先级是「能动的优先」：
+   Live2D → Spine → 静态立绘。同一个皮肤三种资源常在，用户点「设为背景」
+   想要的是最有表现力的那个；静态图仍保留成旁边一个显式小键。 */
+function bgTarget(){
+  const sk=curSkin; if(!sk) return null;
+  const nm=(curShip?curShip.name:'')+(sk.label?(' · '+sk.label):'');
+  const l2=(sk.live2d||'').trim();
+  if(l2) return {kind:'live2d', key:sk.key||'', label:nm, url:'',
+    model:l2, base:sk.live2dBase||sk.key||''};
+  const sp=sk.spine;
+  if(sp&&(sp.folder||(sp.parts&&sp.parts.length)))
+    return {kind:'spine', key:sk.key||'', label:nm, url:'',
+      folder:sp.folder||sk.key||'',
+      parts:(sp.parts&&sp.parts.length)?sp.parts:[sp.folder||sk.key||'']};
+  const url=P+(sk.cg||sk.image||'');
+  if(!url) return null;
+  return {kind:'skin', key:sk.key||'', label:nm, url:url};
+}
+function skTarget(){
+  const sk=curSkin; if(!sk) return null;
+  const url=P+(sk.cg||sk.image||''); if(!url) return null;
+  return {kind:'skin', key:sk.key||'', url:url,
+    label:(curShip?curShip.name:'')+(sk.label?(' · '+sk.label):'')};
+}
+/* 弹窗头部动作：收藏（单位 = 这个角色）+ 把当前皮肤设成网站背景。
+   ⚠️ 每次换皮肤都要重画一遍，否则会出现"看着点的是 A、实际设的是 B"。 */
+function renderActs(){
+  const el=document.getElementById('mActs'); if(!el||!window.Fav||!curShip) return;
+  const tg=bgTarget();
+  if(!tg){ el.innerHTML=Fav.btn('skin',curShip.id,curShip.name); return; }
+  const on=SiteBg.is(tg.url,tg.kind,tg.key);
+  const KINDNAME={live2d:'Live2D',spine:'动态皮肤',skin:'立绘'};
+  el.innerHTML = Fav.btn('skin',curShip.id,curShip.name) +
+    '<button class="bgbtn'+(on?' on':'')+'" id="mSetBg" data-act="set" '+
+      'title="'+(on?'再点一次取消背景':'把当前皮肤的'+KINDNAME[tg.kind]+'设为整站背景')+'">'+
+      (on?'已设为背景':'设为网站背景')+
+      (tg.kind!=='skin'?'<i class="bgtag">'+KINDNAME[tg.kind]+'</i>':'')+'</button>' +
+    (tg.kind!=='skin' ? (function(){
+        const st=skTarget(); if(!st) return '';
+        const son=SiteBg.is(st.url,'skin',st.key);
+        return '<button class="bgbtn alt'+(son?' on':'')+'" id="mSetBgStatic" data-act="static" '+
+          'title="用这个皮肤的静态立绘做背景（不动，但更省电）">'+(son?'已用静态图':'静态图')+'</button>';
+      })() : '');
+}
+document.addEventListener('click',e=>{
+  const b=e.target.closest && e.target.closest('#mSetBg,#mSetBgStatic'); if(!b) return;
+  const tg = b.dataset.act==='static' ? skTarget() : bgTarget();
+  if(!tg) return;
+  SiteBg.toggle(tg);
+  renderActs();
+});
+/* 收藏变了：正开着「已收藏」这一档时立刻重筛，否则点了星却看着没反应 */
+document.addEventListener('favchange',()=>{
+  if(document.getElementById('fHas').value==='fav') apply();
+  else Fav.paint();
+});
 function setSkin(sk){ curSkin=sk; paintSrc='cg'; const s=curShip;
+  renderActs();
   const nameEl=document.getElementById('mName'), pyEl=document.getElementById('mPy'), metaEl=document.getElementById('mMeta');
   /* 无皮肤的空卡（秘书舰 NPC 三族，skins=[]）：弹层里除了标题没有可看的东西。
      必须早退 —— 下面每一行都要读 sk.key / sk.image，sk 为 null 直接抛。 */
@@ -1111,7 +1457,7 @@ function renderView(){
     }
   }
   else if(tab==='voice'){ renderVoice(); }
-  else if(tab==='spine'){ viewEl.innerHTML='<div class="note">正在初始化 Spine…</div>'; if(location.protocol==='file:') viewEl.innerHTML='<div class="note">Spine 实时播放需要通过本地服务器加载资源。<br>请运行 <b>启动资产浏览器.bat</b>（或 <b>python -m http.server</b> 于 Output 目录）后，浏览器打开提示的地址访问。</div>'; else startSpine(curShip, sk); }
+  else if(tab==='spine'){ viewEl.innerHTML='<div class="note">'+(window.InkLoad?InkLoad.waitHTML('正在初始化 Spine…'):'正在初始化 Spine…')+'</div>'; if(location.protocol==='file:') viewEl.innerHTML='<div class="note">Spine 实时播放需要通过本地服务器加载资源。<br>请运行 <b>启动资产浏览器.bat</b>（或 <b>python -m http.server</b> 于 Output 目录）后，浏览器打开提示的地址访问。</div>'; else startSpine(curShip, sk); }
   else if(tab==='live2d'){ renderLive2D(curShip, sk); }
 }
 /* 静态立绘/CG 交互浏览：滚轮缩放(以光标为中心) · 拖拽平移 · 双击100% · 全屏 */
@@ -2528,7 +2874,7 @@ async function renderLive2D(s, sk){
   }
   const my={cancelled:false, app:null, off:null}; l2State=my;
   const seq=++_l2seq;
-  viewEl.innerHTML='<div class="note">正在加载 Live2D 运行时…</div>';
+  viewEl.innerHTML='<div class="note">'+(window.InkLoad?InkLoad.waitHTML('正在加载 Live2D 运行时…'):'正在加载 Live2D 运行时…')+'</div>';
   try{ await loadLive2DRuntime(); }catch(e){ if(my.cancelled||seq!==_l2seq)return; viewEl.innerHTML=`<div class="note">Live2D 运行时加载失败：${e.message}</div>`; return; }
   if(my.cancelled||seq!==_l2seq)return;
   viewEl.innerHTML='<div id="l2wrap"></div><div class="l2panel" id="l2panel"></div><div class="spine-bar" id="l2bar"><span class="pill">Live2D：'+sk.key+'</span><span class="hint">加载中…</span></div>';
@@ -4762,6 +5108,10 @@ try{
        且不区分「动作还没 load 完」与「已播完」，会在 play() 后第一帧就误触发回落。 */
     mm.startRandomMotion=(g,i,p)=>{ if(_fallbackOnce()) return true; return _origRandomMotion(g,i,p); };
 
+    // 只登记末帧/首帧已逐曲线核对的样本链，其他编号不猜。
+    const stayChains=sk.key==='gezi_2'?{touch_idle12:'idle12',touch_idle1:'idle7'}:Object.create(null);
+    const stayLoops=new Set(Object.values(stayChains));
+    let chainPending=null;
     /* ---------- 动作语音 ----------
        ⚠️ 不要走库的 `definitions[g][0].Sound`：那条通道由 SoundManager 托管，
        下一条动作一 startMotion 就把上一条 dispose 掉。而 idle 播完会自动回落 idle，
@@ -4912,7 +5262,17 @@ try{
       }catch(e){}
       return m; };
     mm.groups.idle=idleGroup;
-    mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }catch(e){}
+    const shouldRequestIdle=mm.state.shouldRequestIdleMotion.bind(mm.state);
+    mm.state.shouldRequestIdleMotion=()=>!chainPending&&shouldRequestIdle();
+    mm.on('motionFinish',()=>{ const next=stayChains[mm.state.currentGroup];
+      if(!next||chainPending) return;
+      chainPending=next;
+      mm.startMotion(next,0,MP.FORCE).then(()=>{ if(chainPending===next) chainPending=null; }); });
+mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }catch(e){}
+      /* 真正的起播点：库的 startMotion 是 async，reserve() 拒绝（同 group+index 正在播、或优先级
+         不足）时根本走不到这里。sng 勿在 startMotion 包装器里无条件置位 —— 播放中连点同一部位
+         会被 reserve 拒绝但仍会误触发 snapHold 把当前动作钉回 clip 起点（手势短暂错误/手消失）。 */
+      snapPending=true;
       return mm.queueManager.startMotion(m,false,performance.now()); };
     /* idle 若在挂上 ① 之前就被预加载了（库的 motionPreload 默认就是 'idle'，createMotion 补丁
        来不及登记它），补读一次 json：既打 Meta.Loop 标记，也登记 idle 驱动的参数集合 ——
@@ -4923,6 +5283,7 @@ try{
           const r=await fetch(P+model+'/'+d.File); if(!r.ok) continue; const j=await r.json();
           if(!(j&&j.Curves)) continue;
           for(const c of j.Curves) if(c.Target==='Parameter'){ const id=curveId(c); if(id) s.add(id); }
+          markPhase(j);
           if(j.Meta&&j.Meta.Loop) loop=true; }
         if(!loop) return;
         for(const m of (mm.motionGroups[idleGroup]||[])){ if(m&&m.setIsLoop){
@@ -7588,6 +7949,65 @@ try{
         refit(true);
       }catch(e){ /* mdl 仍在 TDZ ⇒ 等挂载后的首次 apply */ }
     }); ro.observe(wrap);
+    /* ---------- 倍速播放（滑杆 0.1×–2×） ----------
+       ⚠️ **只缩放 dt 是无效的**（2026-10-16 实测：拖到 2× 量出来仍是 1.02×）。库的调用链是
+         `onTickerUpdate` 累 `deltaTime`/`elapsedTime` → `_render` 调
+         `internalModel.update(deltaTime, elapsedTime)`，而**动作时钟吃的是第二个参数**
+         （`motionManager.update(coreModel, elapsedTime/1000)`，模型自己累出来的绝对时间），
+         dt 只喂物理/眨眼那几条 ⇒ 缩放 dt 动不了动作。
+       ⇒ 正确做法是自建一条**虚拟时钟**：按倍速累加 dt，把「缩放后的 dt + 虚拟绝对时间」一起喂回去。
+         暂停（autoUpdate=false）时 update 根本不被调用 ⇒ 虚拟钟也不走，恢复后不会跳。
+       ⚠️ 页面自己的三层外挂（环境层 amb / 残留复位 rest / 开关钉住 snapHold）按 performance.now()
+         计时，**不随倍速变化**：环境层在源包里本来就是另一条独立 loop（不属于动作时钟），
+         rest/snapHold 是固定时长的过渡，倍速下它们的绝对时长不变——这是有意为之，不是漏改。 */
+    let l2Speed=1, l2VEl=0;
+    const origIMUpdate=im.update.bind(im);
+    im.update=function(dt, el){ const k=l2Speed, d=(dt||0)*k; l2VEl+=d; return origIMUpdate(d, l2VEl); };
+    /* 倍速调试钩子：`vEl` 是喂给内部模型的虚拟绝对时间（秒），`real` 是墙钟秒。
+       两者斜率之比**就是**倍速的实现侧读数——探针先证这条，再去量动作速率，
+       否则"滑杆拖了但动作没变"会被误判成"库里不吃这个参数"（2026-10-16 踩过）。 */
+    window.__speedDbg=()=>({ speed:l2Speed, vEl:+(l2VEl/1000).toFixed(3),
+      real:+(performance.now()/1000).toFixed(3), patch:/l2VEl/.test(String(im.update)) });
+    (()=>{ const spd=document.getElementById('l2Speed'), val=document.getElementById('l2SpeedVal');
+      const setSpeed=(v)=>{ l2Speed=Math.min(2,Math.max(0.1,+v||1));
+        if(val) val.textContent=l2Speed.toFixed(1)+'×'; if(spd) spd.value=String(l2Speed); };
+      if(spd){ spd.oninput=()=>setSpeed(spd.value); setSpeed(spd.value); }
+/* 点倍率数字 = 一键回 1×：滑杆拖远了之后不用一点点拖回来（也不依赖键盘） */
+      if(val) val.onclick=()=>setSpeed(1);
+      /* 「倍速」文字标签同样可点（2026-10-16 用户要求：点按倍速键重置为 1×） */
+      const lab=document.getElementById('l2SpeedLabel');
+      if(lab) lab.onclick=()=>setSpeed(1); })();
+    /* ---------- 暂停：把姿态冻在「当前这一帧」，顺手把这一帧交出来 ----------
+       机制取 mdl.autoUpdate：库把它挂在 PIXI.Ticker.shared 上（onTickerUpdate 累 deltaTime），
+       而 _render 的守卫是 `this.deltaTime && internalModel.update(...)` ⇒ 关掉后 motion、物理、
+       coreModel.update 整条都不跑，pose 真冻住；app.ticker 不受影响，缩放/平移/判定区照常画。
+       ⚠️ 三层外挂是按 performance.now() 取时间的（残留复位 rest、环境层 ambT0、开关钉住 snapHold）：
+         暂停期间后两层根本不触发，但 rest 挂在 app.ticker 上会继续爬，恢复瞬间参数会跳 ⇒
+         restTick 里按 l2Paused 直接不动作，恢复时把三层的 t0 一起平移「暂停掉的毫秒数」。
+       ⚠️ 存档通道 2026-10-15 曾被摘掉（当时判"手部问题闭环"），2026-10-16 傍晚为收用户的坏帧
+         **原样接回**；同日夜用户完成验收后要求**再次关掉落盘取证**（"关掉落盘，暂停冻住就行"）——
+         故 2026-10-16 夜改为：**暂停只冻画面，不再读参数/包围盒、不再 POST /l2d_freeze、不再写盘**，
+         条上只留「已冻结 <组> 第 N.NNs」这一行（冻结时刻仍有信息价值，且不产生任何副作用）。
+         ⚠️ 这次改动让 `scripts/diag/l2d_pause_e2e.py` 的判据 ④/④b/⑫ 从"必须落盘"改回"不许落盘"。 */
+    let l2TinG=0;
+    const l2SetPaused=async(on)=>{ if(!!on===l2Paused) return;
+      const btn=document.getElementById('l2Pause'), info=document.getElementById('l2PauseInfo');
+      l2Paused=!!on; mdl.autoUpdate=!l2Paused;
+      btn.classList.toggle('on',l2Paused); btn.textContent=l2Paused?'继续':'暂停';
+      if(l2Paused){ l2PauseT0=performance.now();
+        const g=(mm.state&&mm.state.currentGroup)||sel.value||'na';
+        l2TinG=(l2Now()-l2GroupT0)/1000;   // ⚠️ 按墙钟算的"动作第几秒"，倍速≠1× 时与模型秒不等价
+        info.style.display=''; info.textContent='已冻结 '+g+' 第 '+l2TinG.toFixed(2)+'s';
+        return; }
+      const held=performance.now()-l2PauseT0; l2PauseT0=0; l2HeldMs+=held;
+      if(amb) ambT0+=held; if(rest) rest.t0+=held; if(snapHold) snapHold.t0+=held;
+      info.style.display='none'; };
+    document.getElementById('l2Pause').onclick=()=>{ l2SetPaused(!l2Paused); };
+    app.ticker.add(()=>{ const g=mm.state&&mm.state.currentGroup;   // 「这条动作第几秒」的起点，随组切换重置
+      if(g!==l2GroupLast){ l2GroupLast=g; l2GroupT0=l2Now(); } });
+    /* ⚠️ 上游此处另有一行 `const ro=new ResizeObserver(()=>refit(true)); ro.observe(wrap);`，
+       已删除：与上面 L7945 那个「带 mdl 未就绪守卫」的强化版重复声明（SyntaxError）。
+       本地版是 2026-12-03 为修「刷新后模型完全不出现」而加的，功能是上游版的超集。 */
     /* 部位命中：model3.json 的 HitAreas[].Name 就是动作组名（全库 768/768 精确匹配）。
        用「点击瞬间实时读取的部件包围盒」而不是加载时算好的三角面：框会随呼吸/物理位移动，缓存坐标会点空。
        判定形状 = 部件的**真实四边形**（两三角），不是它的轴对齐包围盒：
@@ -9254,7 +9674,6 @@ try{
       areaG.visible=areaViz; if(!areaViz) areaTs.forEach(t=>t.visible=false); else drawAreas(); };
     app.ticker.add(()=>{ if(areaViz) drawAreas(); });
     /* ---------- 参数/部件检查器（l2d.su 同款）：手调参数=变相表情，部件透明度=换装调试 ---------- */
-    const idName=id=>(id&&id.string)||(typeof id==='string'?id:(id&&id.toString())||'?');
     let panelBuilt=false;
     /* 数据晚到时要能重建面板：用「先声明后赋值」的容器跨过 TDZ
        （rebuildPanelIfOpen 定义在下方，直接引用会 ReferenceError）。 */
@@ -18497,6 +18916,7 @@ async function startSpine(s, sk){
 (function initOpt(){
   paintOpt();
 paintTheme();
+paintClearBg();
   document.querySelectorAll('#gOpt button').forEach(b=>{
     const k=b.dataset.k;
     b.onclick=()=>{
@@ -18557,217 +18977,11 @@ paintTheme();
 
 })();
 
-/* ---------- 背景：静止的水面，划过才起浪 ----------
-   实现分两半，各挑了各自最省事的那条路：
-     · 波动**模拟**在 CPU 上跑：一张 240×N 的 Float32 高度场 + 经典水高场递推
-       `next = (四邻之和/2 - prev) * 阻尼`。三缓冲轮换，一次遍历约三万次加减，
-       比搭 ping-pong FBO 省一半代码，也不依赖浮点纹理的可滤波性。
-     · **着色**交给 WebGL：高度场当 R8 纹理上传（LINEAR 滤波），片元里按邻域差
-       求法线 → 高光，按梯度模长 + 波峰位置 → 白沫。
-   ⚠️ 着色器里**没有 noise / fbm / curl 任何一个**——上一版那层"蓝色绸缎"肌理
-   就是从这几个函数里长出来的，这版在结构上不存在它们：画面上的每一道纹
-   都是用户自己划出来的，静止时场是平的，画布是全透明的。
-   循环是"有浪才跑"：能量掉到阈值下就清一次画布、不排下一帧 ⇒ 静止时逐像素完全相同。
-   ⚠️ 这段仍放在脚本末尾：它引用 mask / RM，写在它们前面会踩到 const 的暂时性死区。 */
-const BG = { mode:'none', err:'', cv:null, gl:null, prog:null, u:{}, tex:null, pack:null,
-             raf:0, lastT:0, last:null, t0:0, w:0, h:0, sw:0, sh:0, cur:null, prv:null, buf:null,
-             energy:0, peak:0, frames:0, strokes:0, rs:0.72, HS:620, P:null };
-function bgHex(h){ h=(h||'').trim();
-  if(h[0]!=='#'||(h.length!==7&&h.length!==4)) return [1,1,1];
-  let s=h.slice(1); if(s.length===3) s=s.split('').map(c=>c+c).join('');
-  return [parseInt(s.slice(0,2),16)/255, parseInt(s.slice(2,4),16)/255, parseInt(s.slice(4,6),16)/255]; }
-function bgColors(){
-  /* 颜色全部从 token 读 ⇒ 切主题只要重取一次，着色器不写死任何字面色。 */
-  const cs=getComputedStyle(document.documentElement);
-  BG.P = { foam:bgHex(cs.getPropertyValue('--w-foam')), glint:bgHex(cs.getPropertyValue('--w-glint')),
-           deep:bgHex(cs.getPropertyValue('--w-deep')),
-           gain:+(cs.getPropertyValue('--w-gain')||8), foamT:+(cs.getPropertyValue('--w-foamth')||0.010),
-           alpha:+(cs.getPropertyValue('--w-alpha')||0.95) };
-}
-function bgResize(){
-  if(!BG.cv) return;
-  BG.w=innerWidth; BG.h=innerHeight;
-  const k=Math.min(1.5, window.devicePixelRatio||1)*BG.rs;
-  BG.cv.width=Math.max(2,Math.floor(BG.w*k)); BG.cv.height=Math.max(2,Math.floor(BG.h*k));
-  /* 场按视口长宽比取格子：短边固定 240 格，够细到看不出方块、又少到 CPU 扛得住。 */
-  BG.sw=240; BG.sh=Math.max(60, Math.round(240*BG.h/Math.max(1,BG.w)));
-  const n=BG.sw*BG.sh;
-  BG.cur=new Float32Array(n); BG.prv=new Float32Array(n); BG.buf=new Float32Array(n);
-  BG.pack=new Uint8Array(n); BG.t0=0;
-  BG.last=null; BG.energy=0; BG.peak=0;
-  if(BG.gl){ BG.gl.viewport(0,0,BG.cv.width,BG.cv.height); bgClear(); }
-}
-function bgClear(){ if(BG.gl){ const g=BG.gl; g.clearColor(0,0,0,0); g.clear(g.COLOR_BUFFER_BIT); } }
-/* 帽形脉冲：比 exp 便宜得多，一圈内二次衰减，划出来的波源足够圆 */
-function bgStamp(sx, sy, amt, rad){
-  const sw=BG.sw, sh=BG.sh, cur=BG.cur, r2=rad*rad;
-  const x0=Math.max(1,Math.floor(sx-rad)), x1=Math.min(sw-1,Math.ceil(sx+rad));
-  const y0=Math.max(1,Math.floor(sy-rad)), y1=Math.min(sh-1,Math.ceil(sy+rad));
-  for(let y=y0;y<y1;y++){ const row=y*sw, dy=y-sy;
-    for(let x=x0;x<x1;x++){ const dx=x-sx, d2=dx*dx+dy*dy;
-      if(d2<r2) cur[row+x]+=amt*(1-d2/r2); } }
-}
-/* ⚠️ 阻尼必须按**秒**算，不能按帧：写成"每帧乘 0.964"的话，浪多久平完全取决于帧率——
-   60fps 下 2.4 秒平，挂上毛玻璃后无头只有十几帧，实测 20 秒还剩 0.015 不平（本轮撞到）。
-   真机上低端设备同样会被判成"背景永远在动"，所以这不是探针的问题，是实现的问题。
-   0.11 这个数是换算来的：0.964^60 ≈ 0.111，即"一秒衰减到 11%"，与原设计等价。 */
-function bgStep(dt){
-  const sw=BG.sw, sh=BG.sh, cur=BG.cur, prv=BG.prv, buf=BG.buf,
-        damp=Math.pow(0.11, Math.min(0.1, Math.max(0.001, dt)));
-  let e=0, pk=0;
-  for(let y=1;y<sh-1;y++){ const row=y*sw;
-    for(let x=1;x<sw-1;x++){ const i=row+x;
-      const v=((cur[i-1]+cur[i+1]+cur[i-sw]+cur[i+sw])*0.5 - prv[i])*damp;
-      buf[i]=v; e+=v*v; const a=v<0?-v:v; if(a>pk) pk=a; } }
-  /* 边界留一圈静水（吸收而非反射），否则浪回到池边会反弹回来把整个池子搅浑。 */
-  for(let x=0;x<sw;x++){ buf[x]=0; buf[(sh-1)*sw+x]=0; }
-  for(let y=0;y<sh;y++){ buf[y*sw]=0; buf[y*sw+sw-1]=0; }
-  BG.prv=cur; BG.cur=buf; BG.buf=prv;
-  BG.energy=e/(sw*sh); BG.peak=pk;
-}
-function bgUpload(){
-  const g=BG.gl, cur=BG.cur, pk=BG.pack, HS=BG.HS;
-  for(let i=0;i<pk.length;i++){ let v=128+cur[i]*HS; pk[i]=v<0?0:(v>255?255:v|0); }
-  g.bindTexture(g.TEXTURE_2D, BG.tex);
-  g.texImage2D(g.TEXTURE_2D,0,g.R8,BG.sw,BG.sh,0,g.RED,g.UNSIGNED_BYTE,pk);
-}
-const BG_VS = '#version 300 es\nin vec2 a_pos; out vec2 vUv;\nvoid main(){ vUv = a_pos*0.5+0.5; gl_Position = vec4(a_pos,0.0,1.0); }';
-const BG_FS = [
-'#version 300 es',
-'precision mediump float;',
-'in vec2 vUv;',
-'uniform sampler2D u_h;',
-'uniform vec2 u_tx;',
-'uniform vec3 u_foam, u_glint, u_deep;',
-'uniform float u_gain, u_foamT, u_alpha;',
-'out vec4 frag;',
-'void main(){',
-'  float h = texture(u_h, vUv).r;',
-'  float re= texture(u_h, vUv+vec2(u_tx.x,0.0)).r;',
-'  float le= texture(u_h, vUv-vec2(u_tx.x,0.0)).r;',
-'  float up= texture(u_h, vUv+vec2(0.0,u_tx.y)).r;',
-'  float dn= texture(u_h, vUv-vec2(0.0,u_tx.y)).r;',
-'  vec2 gr = vec2(re-le, up-dn);',
-'  float gm = length(gr);',
-'  vec3 nz = normalize(vec3(-gr.x*u_gain, -gr.y*u_gain, 1.0));',
-'  vec3 L  = normalize(vec3(-0.42, 0.55, 0.72));',
-'  float sp = pow(max(dot(reflect(-L,nz), vec3(0.0,0.0,1.0)),0.0), 28.0);',
-'  float crest = smoothstep(0.545, 0.70, h);',
-'  /* 两条来路取大：陡（梯度大）起沫 + 到了波顶也起沫。',
-'     只留前一条的话缓坡那一大片根本不白，看着就是"水变蓝了"而不是"起了浪花"。 */',
-'  float foam  = max(smoothstep(u_foamT, u_foamT*2.2, gm) * (0.30 + 0.70*crest), crest);',
-'  float body  = abs(h-0.5)*2.0;',
-'  float a = clamp(foam + sp*0.9 + body*0.06, 0.0, 1.0) * u_alpha;',
-'  vec3 col = (u_foam*foam + u_glint*sp*0.9 + u_deep*body*0.06) / max(a, 1e-3);',
-'  frag = vec4(clamp(col,0.0,1.0), a);',
-'}'].join('\n');
-function bgShader(ty, src){
-  const g=BG.gl, s=g.createShader(ty); g.shaderSource(s,src); g.compileShader(s);
-  if(!g.getShaderParameter(s,g.COMPILE_STATUS)){ BG.err=g.getShaderInfoLog(s)||'compile'; return null; }
-  return s;
-}
-function bgInit(){
-  const g=BG.gl=BG.cv.getContext('webgl2',{alpha:true, premultipliedAlpha:false, powerPreference:'low-power'});
-  if(!g){ BG.mode='css'; BG.err='no webgl2'; return; }
-  const vs=bgShader(g.VERTEX_SHADER,BG_VS), fs=bgShader(g.FRAGMENT_SHADER,BG_FS);
-  if(!vs||!fs){ BG.mode='css'; return; }
-  const pr=g.createProgram(); g.attachShader(pr,vs); g.attachShader(pr,fs); g.linkProgram(pr);
-  if(!g.getProgramParameter(pr,g.LINK_STATUS)){ BG.mode='css'; BG.err=g.getProgramInfoLog(pr)||'link'; return; }
-  BG.prog=pr; BG.mode='gl'; g.useProgram(pr);
-  const vao=g.createVertexArray(); g.bindVertexArray(vao);
-  const b=g.createBuffer(); g.bindBuffer(g.ARRAY_BUFFER,b);
-  g.bufferData(g.ARRAY_BUFFER,new Float32Array([-1,-1, 3,-1, -1,3]),g.STATIC_DRAW);
-  const loc=g.getAttribLocation(pr,'a_pos'); g.enableVertexAttribArray(loc);
-  g.vertexAttribPointer(loc,2,g.FLOAT,false,0,0);
-  ('u_h u_tx u_foam u_glint u_deep u_gain u_foamT u_alpha').split(' ')
-    .forEach(n=>{ BG.u[n]=g.getUniformLocation(pr,n); });
-  BG.tex=g.createTexture(); g.bindTexture(g.TEXTURE_2D,BG.tex);
-  g.texParameteri(g.TEXTURE_2D,g.TEXTURE_MIN_FILTER,g.LINEAR);
-  g.texParameteri(g.TEXTURE_2D,g.TEXTURE_MAG_FILTER,g.LINEAR);
-  g.texParameteri(g.TEXTURE_2D,g.TEXTURE_WRAP_S,g.CLAMP_TO_EDGE);
-  g.texParameteri(g.TEXTURE_2D,g.TEXTURE_WRAP_T,g.CLAMP_TO_EDGE);
-  g.disable(g.DEPTH_TEST); g.enable(g.BLEND);
-  g.blendFunc(g.SRC_ALPHA,g.ONE_MINUS_SRC_ALPHA);
-}
-function bgRender(){
-  const g=BG.gl, P=BG.P;
-  g.useProgram(BG.prog); g.activeTexture(g.TEXTURE0); g.bindTexture(g.TEXTURE_2D,BG.tex);
-  g.uniform1i(BG.u.u_h,0);
-  g.uniform2f(BG.u.u_tx, 1/BG.sw, 1/BG.sh);
-  g.uniform3fv(BG.u.u_foam,P.foam); g.uniform3fv(BG.u.u_glint,P.glint); g.uniform3fv(BG.u.u_deep,P.deep);
-  g.uniform1f(BG.u.u_gain,P.gain); g.uniform1f(BG.u.u_foamT,P.foamT); g.uniform1f(BG.u.u_alpha,P.alpha);
-  g.drawArrays(g.TRIANGLES,0,3);
-}
-/* 收摊阈值定在**峰值高度**而不是平均能量：平均会被一大片微弱余波摊薄，
-   而肉眼看到的从来只是最高的那道浪。
-   ⚠️ 这个数**不能贴着衰减尾端定**：实测划满两笔后 peak 从 0.18 一路衰减，
-   到第 5.7 秒是 0.00446 —— 而旧阈值正好是 0.0045，于是"能不能收到摊"
-   取决于最后一帧的运气，探针 10 秒轮询直接读成"水永远不平"（本轮真实撞到）。
-   现在按可见性反推：HS=620 ⇒ v=0.012 对应纹理里 58/255 的偏离，
-   着色器里 body = |h-0.5|*2 = 0.116、alpha 上限 0.116×0.06 ≈ 0.007 —— 仍然不可见，
-   但离衰减尾端有 2.7 倍余量。 */
-const BG_EPS = 0.012;
-function bgDraw(ts){
-  if(RM.matches || mask.classList.contains('on')){ BG.raf=0; bgClear(); return; }
-  const dt=BG.t0 ? Math.min(0.1,(ts-BG.t0)/1000) : 1/60; BG.t0=ts;
-  bgStep(dt); bgUpload(); bgRender(); BG.frames++;
-  if(BG.peak > BG_EPS){ BG.raf=requestAnimationFrame(bgDraw); }
-  else { BG.raf=0; bgClear(); }          // 收摊：清成全透明，回到"逐像素静止"
-}
-function bgStart(){ if(!BG.raf && BG.mode==='gl') { BG.raf=requestAnimationFrame(bgDraw); } }
-/* 指针 → 水高场。走 window 的 pointermove：卡片自己也要收 hover，不能抢事件。 */
-function bgWake(x, y, down){
-  if(RM.matches || BG.mode!=='gl' || mask.classList.contains('on')) return;
-  const sx=x/innerWidth*BG.sw, sy=(1-y/innerHeight)*BG.sh;      // 纹理 y 轴翻转对齐 gl_FragCoord
-  let lx=sx, ly=sy, dx=0, dy=0;
-  if(BG.last){ lx=BG.last[0]; ly=BG.last[1]; dx=sx-lx; dy=sy-ly; }
-  BG.last=[sx,sy]; BG.lastT=performance.now();
-  const sp=Math.hypot(dx,dy);
-  /* 指针「瞬移」不算划水：光标从窗口外进来、跨标签页回来、探针把光标一下挪到角落，
-     都会给出一个几百格的位移 —— 按速度插值就等于**沿那条直线糊一道浪**，
-     用户看到的是"我什么都没做，背景自己被划了一道"，而且这道浪正好落在底部空带里。
-     （本轮就是靠"静止两帧必须逐像素相同"这条判据抓出来的。）超过阈值只挪锚点、不起浪。 */
-  if(!down && sp>45) return;
-  if(down || sp<0.3){
-    bgStamp(sx, sy, down?0.028:0.0022, down?5.0:2.4);            // 按下 = 一颗水滴；慢速 = 微澜
-  } else {
-    const amt=Math.min(0.042, 0.009+sp*0.0040);                 // 上限必须有：不然划一下糊一屏白
-    const rad=Math.max(2.2, Math.min(7.0, 2.0+sp*0.45));
-    const steps=Math.max(1, Math.min(12, Math.round(sp/(rad*0.5))));
-    /* 偶极注入：前进方向给正、身后给负 —— 才有"船头波"那种向外摊开的浪，
-       只注正脉冲等于在原地搅水，波前是圆的不走方向。 */
-    for(let k=1;k<=steps;k++){
-      const f=k/steps, px=lx+dx*f, py=ly+dy*f;
-      bgStamp(px+dx*0.12, py+dy*0.12,  amt,        rad);
-      bgStamp(px-dx*0.16, py-dy*0.16, -amt*0.70,   rad*0.85);
-    }
-    BG.strokes++;
-  }
-  bgStart();
-}
-let bgPend=null;
-window.addEventListener('pointermove',e=>{
-  /* 节流到每帧一次：触摸板 pointermove 能到 120Hz，每次都写场就是白烧 CPU。
-     但**不能丢坐标**——丢中间点会让快速拖动在场上留下断口，所以取最新值。 */
-  if(RM.matches || BG.mode!=='gl') return;
-  if(bgPend) return;
-  bgPend=requestAnimationFrame(()=>{ bgPend=null; bgWake(e.clientX,e.clientY,false); });
-},{passive:true});
-window.addEventListener('pointerdown',e=>{ bgWake(e.clientX,e.clientY,true); },{passive:true});
-window.addEventListener('blur',()=>{ BG.last=null; });
-function bgSync(){
-  const host=document.getElementById('bgfx'); if(!host) return;
-  if(RM.matches){ if(BG.raf){ cancelAnimationFrame(BG.raf); BG.raf=0; } bgClear(); return; }
-  if(!BG.cv){
-    BG.cv=document.createElement('canvas'); host.appendChild(BG.cv);
-    bgColors(); bgInit(); bgResize();
-    window.addEventListener('resize',bgResize);
-    if(BG.mode!=='gl'){ BG.cv.remove(); BG.cv=null; return; }
-  }
-  bgStart();
-}
-RM.addEventListener('change',bgSync);
-bgSync();
+/* 水面背景的**实现已搬走**到 `water_bg.js`（2026-10-15：音乐库/背景库也要这一层，
+   不能三页各留一份正本）。本页只剩 `#bgfx` 宿主那一段 HTML 与上面的样式说明；
+   模块自己注入 CSS、起停循环、并跟随 data-theme 重取颜色。
+   ⚠️ 原来这里那句「这段放在脚本末尾：它引用 mask / RM」的约束随之作废——
+   模块用自己取的 matchMedia 与按需查找的 #mask，不再依赖本页的 const。 */
 
 /* 启动必须走 apply() 而不是 renderGrid()：view 的初值是 ships.slice()（索引原序），
    而排序只发生在 apply() 里，apply() 又只绑在筛选控件的 change/input 事件上。
@@ -18903,6 +19117,22 @@ apply();
     if(sp) setTimeout(go, 500);
   }catch(e){}
 })();
+/* 收藏的委托监听必须在 apply() 之前挂上：apply() 一次性建出满屏卡片，而星标是拼进 innerHTML 的，
+   没有委托就没人接它们的点击（也不会报错，只是点了没反应——最难查的那种）。 */
+if(window.Fav) Fav.bind();
+try{
+  apply();
+}catch(e){
+  console.error('[gallery] 首屏渲染失败', e);
+  if(window.InkLoad) InkLoad.fail('首屏渲染出错');
+  throw e;
+}finally{
+  /* 无论 apply 成功还是抛错，遮罩都必须收：它只负责等待，不负责掩盖错误。 */
+  if(window.InkLoad){
+    InkLoad.bootDone();
+    requestAnimationFrame(()=>InkLoad.trackThumbs(document.getElementById('main'),'铺开缩略图'));
+  }
+}
 </script>
 </body>
 </html>

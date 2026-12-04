@@ -40,6 +40,8 @@ ERRORS.log
 *.jpg
 *.jpeg
 *.webp
+# 例外：音乐库页的设计背景是前端资产，不是游戏导出（289KB WebP，出处见 TROUBLESHOOTING §190）
+!gallery_src/bgm_chart_bg.webp
 *.mp3
 *.wav
 *.ogg
@@ -67,6 +69,7 @@ __pycache__/
 .venv/
 venv/
 .env
+.ruff_cache/
 
 # Editor / OS noise
 .vscode/
@@ -75,6 +78,8 @@ Thumbs.db
 
 # AI agent local state / memory directories (avoid leaking internal agent data)
 .workbuddy/
+.workbuddy-ai/
+.dumate/
 .codebuddy/
 .cline/
 .cursor/
@@ -89,7 +94,7 @@ Thumbs.db
 # 其中「可复用」的工具脚本一律放 scripts/diag/（已入库），本目录只留临时产物。
 .diag/
 
-# 权威外部输入（社区 azdata 快照等）：数据本体属游戏资产（版权 + 使用者自备）不入库，
+# 权威外部输入：azdata 快照 2026-11-20 起随仓库分发（见下方例外），其余 inputs 数据本体不入库，
 # 只入库 MANIFEST 台账；丢了不可复原，所以一律不得放回 .diag/。
 # ⚠️ 2026-10-24 修：原来是 `inputs/*/*.json` 只匹配**两层**，而 inputs/sharecfg/ 是三层
 # （inputs/sharecfg/cfg_json_scalar/*.json）→ 279MB 游戏配置会被误 add 进 git。
@@ -100,6 +105,11 @@ inputs/**/*.json
 inputs/**/*.bytes
 inputs/**/*.ab
 inputs/**/*.bin
+# 2026-11-20 决策 A（上游）＋ 2026-12-05 用户确认：azdata 快照随仓库分发（约 9MB），
+# 新机器 clone 即得，不再要求找旧机器拷。台账 MANIFEST.json 仍做哈希校验
+# （`py -3 scripts/diag/check_inputs.py`）；误删可用 `git checkout -- inputs/azdata` 恢复。
+# ⚠️ 例外必须写在 `inputs/**/*.json` **之后**才生效（gitignore 后匹配者优先）。
+!inputs/azdata/*.json
 
 # 画廊第三方运行时库：台账入库，库本体不入库（正本在 Output/gallery_v2/vendor/，
 # 由 scripts/fetch_gallery_vendor.py 按台账 sha256 校验后补齐）。
