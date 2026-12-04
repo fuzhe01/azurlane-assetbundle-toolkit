@@ -2464,7 +2464,7 @@ function l2IconLayers(iconName){
 /* ═══ 🔴 2026-12-04：数据驱动 UI 播放器（精确复刻 l2dui prefab）═══
    把完整 prefab（层布局 + 动画 keyframe + 粒子）在网页端逐帧播放，
    行为等价游戏 UI，不是静态散图近似。数据来自 l2dui_prefabs.json。 */
-function buildPrefabIcon(iconName){
+function buildPrefabIcon(iconName, orbNo){
   try{
     const pf = L2TIPS.prefabs && L2TIPS.prefabs[iconName];
     if(!pf || !pf.gameobjects || !pf.gameobjects.length) return null;
@@ -2503,6 +2503,27 @@ function buildPrefabIcon(iconName){
     pbox.style.cssText='position:absolute;left:50%;top:50%;width:0;height:0;pointer-events:none';
     root.appendChild(pbox);
     root.__pbox=pbox;
+    /* 数字标签：真源 createDrags L145 setText("Image/Text", slot4)。
+       prefab 的 Text 在中心 (0.3,1.1)，颜色来自组件 m_Color。 */
+    if(orbNo){
+      const tg=pf.gameobjects.find(x=>x.name==='Text');
+      let tpos=[0.3,1.1], tcolor=[0,0,0,1];
+      if(tg){
+        const rt=(tg.components||[]).find(c=>c.type==='RectTransform');
+        const mb=(tg.components||[]).find(c=>c.type==='MonoBehaviour');
+        if(rt&&rt.anchoredPosition) tpos=rt.anchoredPosition;
+        if(mb&&mb.color) tcolor=mb.color;
+      }
+      const num=document.createElement('div');
+      num.className='l2ico-num';
+      num.textContent=String(orbNo);
+      num.style.cssText='position:absolute;left:50%;top:50%;'
+        +'transform:translate(calc(-50% + '+tpos[0]+'px),calc(-50% + '+(-tpos[1])+'px));'
+        +'font:600 15px/1 sans-serif;color:rgb('+Math.round((tcolor[0]||0)*255)+','
+        +Math.round((tcolor[1]||0)*255)+','+Math.round((tcolor[2]||0)*255)+');'
+        +'text-shadow:0 0 2px rgba(255,255,255,.9);pointer-events:none';
+      root.appendChild(num);
+    }
     return root;
   }catch(e){ return null; }
 }
@@ -2619,11 +2640,29 @@ function initL2IconLayer(mdl, sk){
 
   host.innerHTML = '';
   let n = 0;
-  for(const drawName of Object.keys(iconMap)){
+  /* ═══ 🔴 2026-12-04：按真源顺序生成 + 数字标签 ═══
+     真源 GetDragBounds(live2d.lua:1308) 遍历 slot0.drags（按 shipL2dId 顺序），
+     createDrags(boundsui.lua:122-145) 用 slot4(循环序号) 作 "Image/Text" 内容
+     ⇒ 光球数字 = 有 drawable 的 ship_l2d 行的序号（从 1 开始）。
+     我们 KEY2ROWS_CACHE[modelKey] 就是按 Lua 行顺序构建的有序行表。 */
+  let orderedDraws=null;
+  try{
+    const _rows=KEY2ROWS_CACHE[modelKey]||[];
+    const _seen=new Set();
+    orderedDraws=[];
+    for(const r of _rows){
+      const d=r&&r.draw;
+      if(!d||_seen.has(d)||!iconMap[d]) continue;  // 只保留有图标配置的
+      _seen.add(d); orderedDraws.push(d);
+    }
+  }catch(e){}
+  const drawNames=orderedDraws&&orderedDraws.length?orderedDraws:Object.keys(iconMap);
+  for(const drawName of drawNames){
     const iconName=iconMap[drawName];
+    const orbNo=drawNames.indexOf(drawName)+1;
     /* 2026-12-04：优先用完整 prefab 播放器（层+动画+粒子）；
        数据没到齐时回退旧的 l2IconLayers 散图。 */
-    const built=buildPrefabIcon(iconName);
+    const built=buildPrefabIcon(iconName, orbNo);
     if(built){
       built.dataset.draw=drawName;
       host.appendChild(built);
@@ -2753,7 +2792,19 @@ function initL2IconLayer(mdl, sk){
           const _pf=el.__pf;
           if(_pf && el.__layers){
             const _anim=_pf.animations&&_pf.animations[0];
-            const _t=(performance.now()/1000)%4;   /* 动画循环（key 到 ~3s，取 4s 循环）*/
+            /* ═══ 🔴 2026-12-04：入场动画只播一次，不随待机循环 ═══
+             真源 AnimationClip 名 = anim_L2D_in（"in" = 入场），
+             createDrags 里 prefab 创建时播一次；之后层状态保持终态，
+             只有 ParticleSystem 的 loop 组持续循环。
+             ⚠️ 之前用 (now/1000)%4 让整个动画无限循环是错的——
+                用户实测："光球动画随待机动作循环不对"。
+             实现：el.__animT0 记录首次出现时刻；超过最后 key time 后钳到终值。 */
+            if(el.__animT0===undefined) el.__animT0=performance.now()/1000;
+            const _lastKey=(_anim&&_anim.curves&&_anim.curves.length)
+              ? Math.max.apply(null,_anim.curves.map(function(c){
+                  return c.keys&&c.keys.length?c.keys[c.keys.length-1][0]:0;
+                })) : 0;
+            const _t=Math.min(performance.now()/1000-el.__animT0, _lastKey||0);
             if(_anim){
               /* 逐层：找 path 以该层 go 名结尾的曲线 */
               for(const L of el.__layers){
@@ -2915,6 +2966,9 @@ if(!window.__l2IconWatchdog){
       if(!mk) return;
       if(window.__l2IconMountedFor === mk) return;     /* 已挂过，跳过 */
       if(!l2IconOf(mk)) return;                        /* 该模型无专属图标 */
+      /* 2026-12-04：等 ship_l2d_map 就绪再挂，保证光球按真源行序编号
+         （真源 GetDragBounds 按 shipL2dId 顺序，光球数字=该序号） */
+      if(!(KEY2ROWS_CACHE[mk] && KEY2ROWS_CACHE[mk].length)) return;
       initL2IconLayer(m, { key: mk });
     }catch(e){}
   }, 1000);
@@ -3422,6 +3476,10 @@ async function renderLive2D(s, sk){
           const im = m && m.internalModel;
           if(im && im.coreModel && m === mdl){
             if(!window.__l2IconCount){          /* 只在还没挂过时挂，避免重复 */
+              /* 等 map 就绪，保证按真源行序编号 */
+              if(!(KEY2ROWS_CACHE[sk.key] && KEY2ROWS_CACHE[sk.key].length)){
+                if(tries>0){ waitIcons(tries); } return;
+              }
               initL2IconLayer(m, sk);
             }
             return;

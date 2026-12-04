@@ -22332,3 +22332,44 @@ __l2PfParticleErr = undefined
 粒子（burst + size/alpha over lifetime）✅ 本节
 ⇒ 游戏提示光球的全部可见行为已在网页端行为等价复刻
 ```
+---
+
+## §633 光球三处修正：数字标签 + 真源顺序 + 入场动画只播一次（2026-12-04）
+
+> 用户给游戏截图（19/20/21/42/84 等带数字的光球），指出：
+> ① 大小/位置/形态不对 ② 光球动画随待机循环不对 ③ 数据应从真源来。
+
+### 真源取证（逐行，不再靠截图猜）
+```
+l2dboundsui.lua:122-145 createDrags：
+  for slot4 = 1, #slot0._bounds do           ← 按 GetDragBounds 顺序
+    setText(findTF(slot1,"Image/Text"), tostring(uv3))   ← uv3 = slot4 = 序号
+  ⇒ 光球数字 = 有 drawable 的 ship_l2d 行的序号（从 1 开始）
+
+live2d.lua:1308-1323 GetDragBounds：
+  for slot4 = 1, #slot0.drags do
+    if GetDrawablePart(drags[slot4].drawAbleName) then insert
+  ⇒ 顺序 = shipL2dId 顺序，只保留有 drawable 的行
+```
+
+### 三处修正
+1. **数字标签**：buildPrefabIcon 加 orbNo 参数，按 prefab 的 Text 组件
+   （RectTransform(0.3,1.1)、m_Color 黑）画 `<div class="l2ico-num">`
+2. **真源顺序**：创建循环从 `Object.keys(iconMap)`（字母序）改为
+   `KEY2ROWS_CACHE[modelKey]` 的有序 draw 列表；看门狗等 map 就绪再挂
+   （否则 map 未到 → 字母序兜底 → 编号错）
+3. **动画只播一次**：真源 AnimationClip 名 `anim_L2D_in`（入场），
+   之前 `(now/1000)%4` 无限循环是错的。改为 `el.__animT0` 记录首次出现时刻，
+   `_t = min(now-__animT0, lastKeyTime)` 钳到终值；只有粒子 loop 组持续循环。
+
+### 判据（实测，cache 禁用 + 时间戳 URL）
+```
+数字标签 91 个；编号→draw/icon 与截图完全对应：
+  19→TouchDrag19/l2dui(圆)   20→TouchDrag20/l2dui_2(四向箭头)
+  21→TouchDrag21/l2dui_2     42→TouchIdle1/l2dui   84→TouchIdle43/l2dui
+动画稳定：主图 opacity t0/t+2.5/t+4.5/t+6.5 恒为 1（入场后不再循环）
+```
+
+### ⚠️ 验证陷阱
+必须用 `Network.setCacheDisabled` + URL 时间戳，否则浏览器缓存旧 index.html，
+导致"代码改了但没生效"的假象（本轮踩到：数字标签数=0，实为缓存）。
