@@ -23501,3 +23501,104 @@ idle15       300 个           （修前丢弃 774 条）
 - Output/Live2D/*/motion/*.motion3.json — 全库重跑（8270 文件）
 - Output/gallery_v2/ — 5 个派生产物重建
 
+---
+
+## §644 3 个「动作缺失」warn：查证无法补齐，报告改为自解释
+
+**日期**：2026-12-05  **接**：§642 / §643
+
+### 一、问题
+
+体检 B 项报了 3 个 warn：配置引用的动作磁盘上不存在。
+之前我写的是「游戏侧未下发，不是我们能修」——**这句话当时的证据是错的**，
+我用的是我们自己的 model3.json（那是产物，不是真源）。
+
+### 二、重新查证：三条补齐路径全部走不通
+
+#### 路径① 从 bundle 重新提取 —— 素材确实不存在
+
+直接在 iles/AssetBundles/live2d/<model> 里枚举全部 AnimationClip：
+
+`
+feiteliedadi_3   bundle 内 29 个 clip  → 无 touch_idle12
+shuixinghao_2    bundle 内 80 个 clip  → 无 touch_idle21
+tianlangxing_5   bundle 内 51 个 clip  → 无 touch_drag10
+`
+
+并确认**没有按动作拆分的子包**：live2d/ 下 264 个条目全是「一模型一 bundle」
+（无扩展名，合计 2.85 GB），AssetBundles/dependencies 目录不存在。
+
+#### 路径② 跨模型借用 —— 参数覆盖率太低
+
+同名动作在其它模型里大量存在（	ouch_idle12 65 个模型、	ouch_idle21 32 个、
+	ouch_drag10 34 个），但：
+
+| 目标 | 借用源 | 借用曲线数 | 与本模型参数覆盖 |
+|---|---|---|---|
+| feiteliedadi_3 | aersasi_3 | 323 | **4.6%** |
+| feiteliedadi_3 | ankeleiqi_3 | 712 | 2.1% |
+| shuixinghao_2 | feiteliedadi_4 | 314 | **23.2%** |
+| shuixinghao_2 | aogusite_4 | 397 | 35.3% |
+| tianlangxing_5 | ankeleiqi_3 | 717 | 20.1% |
+| tianlangxing_5 | antu_2 | 397 | 37.3% |
+
+原因：每个模型的参数名都是自己的一套（Param10 / ArtMesh271_Skinning / ParamBox …），
+跨模型几乎不重叠。**硬借等于让部位乱动，比「点了不播」更糟。**
+
+#### 路径③ 按配置合成 —— 配置不含轨迹
+
+真源里这三行只有「播哪个动作」的声明：
+
+`json
+feiteliedadi_3/id=49902212: {"action":"touch_idle12","num":1,"time":0.1,"type":1}
+shuixinghao_2/id=960017128: {"action":"touch_idle21","type":2}, parameter="Paramtouch_idle21"
+tianlangxing_5/id=20220416: {"action":"touch_drag10","type":2}
+`
+
+没有任何曲线/关键帧数据 ⇒ 无从合成。
+
+### 三、其中一个是「配置冗余」而非「素材缺失」
+
+`
+feiteliedadi_3  touch_drag12      在 moc3 ✅  → 素材缺失
+tianlangxing_5  touch_drag10      在 moc3 ✅  → 素材缺失
+shuixinghao_2   Paramtouch_idle21 在 moc3 ❌  → 配置冗余，该动作本就不属于这个模型
+`
+
+shuixinghao_2 的 Paramtouch_idle21 在它自己的 moc3 里根本不存在
+⇒ 这条配置是从别处复制来的冗余项，不是「我们没提取到」。
+
+### 四、全库占比
+
+`
+配置里引用的动作总数: 2948
+其中磁盘缺失:          3  →  0.10%
+`
+
+### 五、处置：不补，但让报告自解释
+
+改 check_B 的 ghost 分支，按「参数是否在 moc3 里」分成两类，
+并在文案里直接写明**为什么不能补**，避免以后反复琢磨：
+
+`
+[warn] 1 个动作素材缺失【无法补齐】—— 已查三条路径均走不通
+       （bundle 内无该 clip / 跨模型参数覆盖仅 2~37% / 配置不含轨迹）；
+       正确行为=点了不播，与游戏一致: ['touch_idle12(参数 touch_drag12 存在)']
+
+[info] 1 个配置冗余【无需补齐】—— 参数不在本模型 moc3 里，
+       该动作本就不属于这个模型: ['touch_idle21(参数 Paramtouch_idle21 不在 moc3)']
+`
+
+**结果**：warn 3 → 2，shuixinghao_2 归 info。
+
+### 六、教训
+
+**「不是我们能修」这个结论必须先穷尽所有路径再说。**
+我第一次下这个判断时，证据是「我们自己的 model3.json 里没有该组」——
+那是**产物**不是真源，等于「用自己写的东西证明自己不缺东西」，逻辑上不成立。
+这次直接去 bundle 里枚举 AnimationClip 才是正确的真源取证方式。
+
+### 七、涉及文件
+
+- scripts/diag/l2d_health_check.py — check_B 的 ghost 分支拆成两类 + 文案说明
+

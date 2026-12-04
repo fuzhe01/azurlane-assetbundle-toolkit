@@ -492,7 +492,12 @@ CONST_SKIP_PARAMS，改用 ButtHeart2/BoobHeart 现存样本）。
 **运行时抽验**（shuixinghao_2，修前损失最严重）：
 idle16 38 个参数变化 / touch_idle16 40 个 / idle15 300 个。
 
-**体检结果**：error 0，7 项全绿（B 项 3 个 warn 是游戏侧未下发动作）。
+**体检结果**：error 0，7 项全绿。
+
+**B 项 2 个 warn 已查证无法补齐**（§644）：配置引用的 2948 个动作里 3 个磁盘缺失，
+三条补齐路径全部走不通 —— ① bundle 内枚举 AnimationClip 确认无该 clip 且无子包；
+② 跨模型参数覆盖仅 2~37%（各模型参数名互不相同）；③ 配置不含轨迹数据。
+其中 shuixinghao_2 是配置冗余（参数 Paramtouch_idle21 不在其 moc3），已归 info。
 
 详见 [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) §643。
 

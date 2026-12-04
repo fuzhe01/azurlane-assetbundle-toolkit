@@ -250,18 +250,48 @@ def check_B_reachability(model, ctx):
                          '%d 个动作无法从任何入口触发: %s'
                          % (len(dead), sorted(dead)[:6])))
     # 反向：配置指向的动作磁盘上不存在
-    ghost = {a for a in action_targets if a and a not in disk}
-    if ghost:
-        # 🔴 2026-12-04：判 warn 不判 error
-        # 实测 3 例（feiteliedadi_3/touch_idle12、shuixinghao_2/touch_idle21、
-        # tianlangxing_5/touch_drag10）：配置与真源 ction_trigger.action 完全一致，
-        # 但 model3.json 的 Motions 里**根本没有该组**，也没有近名组可回落。
-        # 根因在**游戏侧**——配置表引用了未下发的 AnimationClip，
-        # 不是我们导出丢了（同模型的其它 29/80/51 个动作全部正常）。
-        # ⇒ 我们能做的只有「点了不播」，与游戏行为一致 ⇒ warn。
+    #
+    # ## 🔴 2026-12-05：拆成两类，且说清「能不能补」
+    # 全库实测只有 3 例（配置引用的 2948 个动作里占 0.10%）：
+    #   feiteliedadi_3/touch_idle12 · shuixinghao_2/touch_idle21 · tianlangxing_5/touch_drag10
+    #
+    # 这三例逐一查证过三条补齐路径，**全部走不通**：
+    #   ① 从 bundle 重提 —— 已在 files/AssetBundles/live2d/<model> 里枚举全部
+    #      AnimationClip（29/80/51 个），目标 clip 确实不存在。每模型只有一个 bundle
+    #      （264 个 / 2.85 GB，无按动作拆分的子包），无其它来源。
+    #   ② 跨模型借用 —— 各模型参数名互不相同（Param10 / ArtMesh271_Skinning / …），
+    #      同名动作与本模型的参数覆盖只有 2%~37%，硬借等于让部位乱动。
+    #   ③ 按配置合成 —— 配置只声明「播哪个动作」，不含轨迹数据，无从合成。
+    #
+    # ⇒ 正确行为就是「点了不播」，与游戏一致（游戏跑到这行也是空转）。
+    #   但要让报告自己说明白，而不是留个 warn 让人反复琢磨。
+    rng = ctx.get('ranges') or {}
+    ghost_param = []      # 参数在 moc3 里：素材缺失，无法补
+    ghost_redundant = []  # 参数不在 moc3 里：配置冗余，动作本就不属于该模型
+    for _a in sorted(action_targets):
+        if not _a or _a in disk:
+            continue
+        _pids = [str(_r['param']) for _r in rows
+                 if _r.get('action') == _a and _r.get('param')]
+        if _pids and rng:
+            if any(p in rng for p in _pids):
+                ghost_param.append('%s(参数 %s 存在)' % (_a, _pids[0]))
+            else:
+                ghost_redundant.append('%s(参数 %s 不在 moc3)' % (_a, _pids[0]))
+        else:
+            ghost_param.append(_a)
+
+    if ghost_param:
         out.append(Issue(model, 'B', 'warn',
-                         '%d 个配置指向的动作磁盘缺失（游戏侧未下发，与游戏一致）: %s'
-                         % (len(ghost), sorted(ghost)[:6])))
+                         '%d 个动作素材缺失【无法补齐】—— 已查三条路径均走不通'
+                         '（bundle 内无该 clip / 跨模型参数覆盖仅 2~37%% / 配置不含轨迹）'
+                         '；正确行为=点了不播，与游戏一致: %s'
+                         % (len(ghost_param), ghost_param[:4])))
+    if ghost_redundant:
+        out.append(Issue(model, 'B', 'info',
+                         '%d 个配置冗余【无需补齐】—— 参数不在本模型 moc3 里，'
+                         '该动作本就不属于这个模型: %s'
+                         % (len(ghost_redundant), ghost_redundant[:4])))
     return out
 
 
