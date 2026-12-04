@@ -22536,3 +22536,117 @@ if not ALLOW_MISSING_ASSET:
 教训：判断「某资源是什么类型」必须看**资产本体**，不能看配置字段。
       配置字段说明「关联了什么」，不说明「本体是什么」。
 ```
+
+---
+
+## §636 跨动作状态（state/carry）：我们只有 12 个，SIREN 口径是 290+272
+
+**日期**：2026-12-04
+**模型**：feiteliekaer_4（用户报"电视画面切换 / touch_drag8 参数保留 / 有些动作复现不了"）
+**结论**：`motion_chain.state_params` 的**判据错了**，且**完全没有 carry 通道**。
+
+### 一、两个机制先分清
+
+SIREN 的 `interaction.json` 每条 clip 有两个表（`scripts/extract/motion.js:413-437`）：
+
+| 表 | 判据 | 运行时用途 |
+|---|---|---|
+| `state`（开关型） | moc 默认值贴 0/±1 **且** 该 clip 全部采样值贴 0/±1（或带过冲的边界开关） | ① 复位豁免 ② **点击门控**（起播值=1 且当前值≠1 ⇒ 不放行） |
+| `carry`（连续型） | state 不成立时，首值或末值非零 | 只做复位豁免，**不门控** |
+
+跨 clip 聚合（`src/interaction/runtime.js:25-36`）：
+
+```js
+statePids   = { pid | 某 clip 的 state 表里该 pid 起播值 !== 0 }
+carryPids   = { pid | 出现在任 clip 的 carry 表 }
+preservePids = statePids ∪ carryPids      // ← 复位豁免全集
+```
+
+### 二、我们的实际状况（改前）
+
+```
+motion_chain.state_params:  12 个
+carry 通道:                 不存在
+```
+
+且这 12 个里有 8 个（`touch_drag26/27/30~34/48~50`）**首末值都是 0**，新口径下两边都不收；
+`touch_drag29` 在 motion3 里**根本没有曲线**。
+
+**后果**（就是用户报的三个症状）：
+1. 换动作时连续摆位参数（`All_X`/`All_Y` 整体位移）被擦回 moc3 默认 ⇒ **画面跳回原位**
+2. 绝大多数跨动作状态被擦除 ⇒ **分支走不到**（"有些动作复现不了"）
+3. 没有参数前置门控 ⇒ 依赖"道具已展开"的动作在没展开时也照样播
+
+### 三、修法与验证
+
+**新脚本** `scripts/build_clip_state_carry.py`：完全按 SIREN 两级判定复现。
+
+**关键踩坑（三处，都是我自己犯的）**：
+
+```python
+# ❌ 坑1：只收 Parameter，漏掉 PartOpacity
+if c.get('Target') != 'Parameter': continue
+# SIREN 对「全部绑定」跑同一套判定（bindings 里既有 Parameters/ 也有 Parts/）。
+# feiteliekaer_4 的 home 动作有 211 条 PartOpacity 曲线，采样值全贴 0/1
+# ⇒ SIREN 全判进 state。漏掉它们 ⇒ statePids 只有 79/290（27%）。
+
+# ❌ 坑2：给 allSwitchLike 加了「量程宽度 > 1.25 就排除」
+if rng and (max - min) > SPAN_MAX: return False
+# 结果与 SIREN 差 202 个。查证：Param31(span 60) / Hair_physics2(span 60)
+# 这类宽量程参数在 SIREN 里**确实归 state 表**（采样值恰好都贴 0/±1），
+# 但起播值恒为 0 ⇒ 跨 clip 聚合时进不了 statePids，对运行时无影响。
+# 量程保护是多余的，加在第一级反而把分类搞乱。
+
+# ❌ 坑3：用「起播值归一化 > 0.01」直接判 state，跳过了第一级
+# 这会把 ParamArmLAngle / Param40 这类「开关判定不成立 ⇒ 应归 carry」的参数
+# 凭"起播值显著"收进 state。正确做法是两级分开：
+#   第一级（逐 clip）：这条曲线像不像开关 → 进 state 表 or carry 表
+#   第二级（跨 clip）：state 表里起播 != 0 → 进 statePids
+```
+
+**对拍结果（与 SIREN 的 `interaction.json` 逐项比）**：
+
+```
+              我方    SIREN   匹配
+state 表       681     681    100%
+statePids      290     290    100%
+carry          272     272    100%
+```
+
+**前端接入**（`gallery_src/index.html` L3362 后）：
+把 `clip_state_carry[*].carry` 的并集并入 `stateParams`（复位豁免全集），
+实测 `carryParams.size = 272`、`stateParams.size = 284`。
+
+**行为验证（关键对照实验）**：
+```
+播 touch_idle1            → All_X = -0.458（= 该 clip carry 末值）
+切到 effect（唯一不含 All_X 曲线的动作）
+  0.5s                    → -0.458
+  3.0s                    → -0.458   ← 保持，未被擦回 0 ⇒ 豁免生效
+```
+阴性对照：若无豁免，切到不驱动 All_X 的动作会被复位成 0（moc3 默认）。
+
+### 四、已排除的假设（勿再重复）
+
+| 假设 | 否证 |
+|---|---|
+| 「`[0.01, 0.01]` 是呼吸/抖动」 | ❌ 不是。是 Unity 关键帧残留的浮点噪声（0.01/120 = 8e-5 量程比）。呼吸走 `ParamBreath` 专用参数 |
+| 「SIREN 的 `start !== 0` 判据严谨」 | ⚠️ 有缺陷：无容差，`0.01 !== 0` 为真 ⇒ 把噪声常量当状态。`All_X2` 就是被这么误收的。但它恰好不触发假门控（end≠1），属侥幸 |
+| 「量程宽度保护能排除摆位参数」 | ❌ 见坑 2。摆位参数在 SIREN 里本来就归 state 表，但靠第二级聚合排除 |
+| 「`touch_drag8` 有参数要保留」 | ❌ `touch_drag8` 不在 moc3 参数表里（min/max/default 全 undefined），它只是 `ship_l2d` 的触发器名 |
+| 「`touch_drag23/24` 不驱动顶点 = 坏数据」 | ⚠️ 参数存在（min 0/max 1）、写入成功，但顶点移动 0/1651。它是游戏逻辑层参数（Unity C# 读它切电视画面），Web 运行时没有那层 |
+
+### 五、涉及文件
+
+- `scripts/build_clip_state_carry.py`（新增）— 按 SIREN 两级判定生成 state/carry
+- `scripts/build_moc3_param_ranges.py`（新增）— 从 moc3 提参数量程（判据依赖它）
+- `Output/gallery_v2/moc3_param_ranges.json`（新增产物）
+- `Output/gallery_v2/motion_chain.json` — 新增 `clip_state_carry` 字段（**`state_params` 未动**）
+- `gallery_src/index.html` L3362 后 — carry 并入复位豁免
+
+### 六、尚未完成
+
+- **参数前置门控**（`gatedPids`）未实现。SIREN 用它拦"道具没摊开时点 draX"。
+  实现时必须用独立的 `stateOnlyParams`，**不能复用 stateParams ∪ carryParams**。
+- 全库 264 个模型的 `clip_state_carry` 尚未生成（当前只有 feiteliekaer_4）。
+

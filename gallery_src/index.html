@@ -3360,6 +3360,39 @@ async function renderLive2D(s, sk){
        · stateSetByGroup = 某动作明确写出的**非零**状态（普通 0 曲线不是“明确关闭”）
        生命周期：直到互动区或另一个动作明确改变；按 skin key 隔离，重进同模型继续保持。 */
     const stateParams=new Set(Object.keys((chainModel&&chainModel.state_params)||{}));
+/* ═══ 🔴 2026-12-04：把 carry（连续摆位）并入复位豁免全集 ═══
+## 为什么需要
+SIREN 的 `preservePids = statePids ∪ carryPids`（runtime.js:36），两者**都**豁免
+`beginSmoothReset` 的复位。区别只在门控：state 参与前置门控、carry 不参与。
+我们原来只读 `state_params`（12 个），carry 一个都没读 ⇒ 换动作时连续摆位参数
+（`All_X` / `All_Y` / `Man_Angle` 这类整体位移/旋转）被擦回 moc3 默认 ⇒
+画面在切动作瞬间「跳回原位」，正是用户报的「动作衔接不干脆」。
+
+## 数据来源
+`clip_state_carry[clip].carry` = {pid: [首值, 末值]}，由 `build_clip_state_carry.py`
+按 SIREN 口径生成（两级判定：逐 clip 分类 → 跨 clip 聚合）。
+feiteliekaer_4 实测 carry 272 个，与 SIREN 100% 一致。
+
+## ⚠️ 只进豁免，不进门控
+`stateParams` 在本文件有两处用途：
+  ① restTick 复位豁免（L3359 注释）—— **carry 应该进**
+  ② 部分 pin 写入过滤（L4122 / L5550 / L5722 / L13626）—— **carry 也进没问题**：
+     pin 过滤的语义是「只允许真状态参数被钉住」，carry 本就是跨动作要保留的参数。
+  ③ 但**不得进 `gatedPids`**（参数前置门控）—— SIREN 明确只对 state 做门控，
+     carry 是连续量，「起播值=1」对它们没有开关语义。本文件尚未实现 gatedPids，
+     将来实现时必须用独立的 `stateOnlyParams`，不要复用这个并集。 */
+const carryParams=new Set();
+try{
+  const _csc=(chainModel&&chainModel.clip_state_carry)||null;
+  if(_csc){
+    for(const _clip in _csc){
+      const _ca=(_csc[_clip]||{}).carry;
+      if(_ca&&typeof _ca==='object') for(const _p in _ca) carryParams.add(String(_p));
+    }
+  }
+}catch(e){ try{ window.__l2CarryErr=String(e).slice(0,120); }catch(e2){} }
+for(const _p of carryParams) stateParams.add(_p);
+try{ window.__l2CarryN=carryParams.size; window.__l2StateN=stateParams.size; }catch(e){}
     const stateSetByGroup=(chainModel&&chainModel.state_set_by_group)||Object.create(null);
     const actionStateByModel=(window.__actionStatePinsByModel=
       window.__actionStatePinsByModel||Object.create(null));

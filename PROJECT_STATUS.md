@@ -1,6 +1,6 @@
 # 碧蓝航线 AssetBundles 解包项目 — 进度总结
 
-**生成时间**: 2026-12-04（**全库冗余清理（两批）**：`.diag` 17.63 GB → **4.90 GB**（累计释放 **12.73 GB**）。第一批 A 级删 3 份重复 Unity 安装包 9.88 GB + 归档 622 个零引用脚本；第二批删 13 个死 Chrome profile 2.79 GB + 两个 gv_* 快照 269 MB + 归档 15 篇取证文档。详见 §2.14 / §2.15。此前数字治理见下方历史段）
+**生成时间**: 2026-12-04（+ 跨动作状态判据纠正）（**全库冗余清理（两批）**：`.diag` 17.63 GB → **4.90 GB**（累计释放 **12.73 GB**）。第一批 A 级删 3 份重复 Unity 安装包 9.88 GB + 归档 622 个零引用脚本；第二批删 13 个死 Chrome profile 2.79 GB + 两个 gv_* 快照 269 MB + 归档 15 篇取证文档。详见 §2.14 / §2.15。此前数字治理见下方历史段）
 
 > **🆕 2026-12-04 全库冗余清理（§2.14）**
 > - **A 级（零风险，9.88 GB）**：`.diag/cubism_unity/` 下 3 份 `UnitySetup64-2022.3.39f1*.exe`
@@ -266,6 +266,13 @@
 ✅ **音乐库索引与元数据完好**：`gallery_v2/bgm.json` 561 首；归属 377 首有出处、413 有用途、40 首官方中文名（10 张专辑）、17 首连舰名。⚠️ 换格式必须重跑播放验收（`.flac` 默认 MIME 是 `audio/x-flac`）；无损靠 `--verify-only` 的 md5+整条解码证明，不能靠格式名字。取证 **§112 / §113 / §126**。
 
 ### 2.5 Live2D 模型还原 ✅（详细历史见 [docs/archive/PROJECT_STATUS_2.5_Live2D还原_20261108.md](docs/archive/PROJECT_STATUS_2.5_Live2D还原_20261108.md)）
+> ⚠️ **2026-12-04 跨动作状态（state/carry）判据已纠正，尚未全库铺开**：
+> motion_chain.state_params 只有 12 个、且无 carry 通道；按 SIREN 口径应为
+> state 290 + carry 272（feiteliekaer_4 实测与 SIREN 三项 **100% 一致**）。
+> 新脚本 scripts/build_clip_state_carry.py + scripts/build_moc3_param_ranges.py，
+> 产物写 motion_chain.json 的 clip_state_carry（**state_params 未动**），
+> 前端已把 carry 并入复位豁免（实测 carryParams.size=272）。
+> 详 **§636**。⏳ **待办**：① 参数前置门控（gatedPids）未实现；② 其余 263 个模型的 clip_state_carry 未生成。
 
 ### 2.6 Spine 动态立绘 ✅（v2 提取 + 全屏 CG 导出 + viewer 修复，2026-09-19）
 > ✅ **2026-09-29 分层改认权威清单**：每个 `Output/Spine_v2/<目录>/parts.json` 由 prefab 的
