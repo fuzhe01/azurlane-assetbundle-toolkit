@@ -43,6 +43,10 @@ OUT = os.path.join(ROOT, 'Output')                # 正式产物根
 DOCS = os.path.join(ROOT, 'docs')
 WORK = os.path.join(ROOT, '.diag', 'pipeline')    # 编排器唯一的落盘区
 
+# 游戏 Lua 脚本（真源之一，不在仓库内）。AL_LUA_ROOT 可覆盖。
+# 缺席不是错误：只有读 Lua 的脚本需要它，其余脚本不应因此炸。
+LUA = os.environ.get('AL_LUA_ROOT') or r'D:\AzurLaneLuaScripts\CN'
+
 # 派生产物里被到处引用的那几个
 DEP_BUNDLE = os.path.join(AB, 'dependencies')
 MANIFEST_PATH = os.path.join(OUT, 'dependency_manifest.json')

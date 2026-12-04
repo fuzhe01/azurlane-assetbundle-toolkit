@@ -57,17 +57,34 @@ def run_pyflakes():
     for dirpath, dirnames, names in os.walk(S):
         dirnames[:] = [d for d in dirnames if d not in ('__pycache__', '_archive')]
         files += [os.path.join(dirpath, n) for n in names if n.endswith('.py')]
-    try:
-        p = subprocess.run([sys.executable, '-m', 'pyflakes'] + files,
-                           capture_output=True, text=True)
-    except OSError as e:
-        print(f'[SKIP] 起不来 pyflakes：{e}')
-        return None
-    if p.returncode not in (0, 1) and 'No module named pyflakes' in (p.stderr or ''):
-        print('[SKIP] 本机没装 pyflakes：py -3 -m pip install pyflakes')
-        print('       （这是环境缺件，不是代码判据失败）')
-        return None
-    lines = [l for l in (p.stdout or '').splitlines() if l.strip()]
+    # ⚠️ Windows 单个命令行上限 32767 字符。全库 1000+ 个绝对路径一次性传会超限，
+    #    之前的表现是 `[SKIP] 起不来 pyflakes：[WinError 206] 文件名或扩展名太长`
+    #    ——而 SKIP 的退出码是 0 ⇒ **这个闸门长期是假绿**（2026-12-04 实测确认）。
+    #    按字符预算分批，任一批失败即整体判红，不再把环境错误当成"跳过"。
+    BUDGET = 24000                      # 留足余量给解释器路径与 -m pyflakes
+    batches, cur, size = [], [], 0
+    for f in files:
+        if size + len(f) + 1 > BUDGET and cur:
+            batches.append(cur)
+            cur, size = [], 0
+        cur.append(f)
+        size += len(f) + 1
+    if cur:
+        batches.append(cur)
+
+    lines = []
+    for batch in batches:
+        try:
+            p = subprocess.run([sys.executable, '-m', 'pyflakes'] + batch,
+                               capture_output=True, text=True)
+        except OSError as e:
+            print(f'[SKIP] 起不来 pyflakes：{e}')
+            return None
+        if 'No module named pyflakes' in (p.stderr or ''):
+            print('[SKIP] 本机没装 pyflakes：py -3 -m pip install pyflakes')
+            print('       （这是环境缺件，不是代码判据失败）')
+            return None
+        lines += [l for l in (p.stdout or '').splitlines() if l.strip()]
     return lines
 
 

@@ -109,7 +109,6 @@ JUDGE = {
     'RawGetCVKey':            ('A', '页面音频链路已出声（等价，只是不走 CriWare）'),
     'GetPartStateType':       ('C', '部位状态类型'),
     'updatePartCotent':       ('C', '部位内容更新，拼写为 Cotent'),
-    'CreateL2dDragBound':     ('B', '拖拽边界，画廊无'),
 
     # ── D：真缺陷（确认该实现但没实现）──
     'CheckXiaQiFinish':       ('B', '下棋小游戏，已确认 no_gap（at.index/at.win 同理）'),

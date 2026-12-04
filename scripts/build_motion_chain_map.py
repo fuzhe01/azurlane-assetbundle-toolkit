@@ -39,6 +39,11 @@ sys.stdout.reconfigure(encoding='utf-8')
 
 from paths import LIVE2D_OUT, GALLERY_OUT, ROOT  # noqa: E402
 
+# 模块级 skin→模型 缓存。用哨兵 _UNSET 区分「从未缓存」与「已缓存空 dict」：
+# 后者若用 None 占位会被反复重算（空结果也是有效结果）。
+_UNSET = object()
+_SKIN2MODEL_CACHE = _UNSET
+
 IDLE_RE = re.compile(r'^(idle\d*)$')
 
 # ---------- 跨动作独立状态（2026-10-27 用户定案）----------
@@ -293,12 +298,10 @@ def build_true_state_sets(model):
     if not own_params:
         return {}, {}
     # 第 2 层：skin → 模型（缓存到模块级，避免每次重建）
-    my_skins = None
-    try:
-        my_skins = _SKIN2MODEL_CACHE
-    except Exception:
-        my_skins = None
-    if my_skins is None:
+    # 哨兵而非 None：`已缓存空 dict` 与 `从未缓存` 必须区分开，
+    # 否则空结果会被反复重算。用 _UNSET 让 pyflakes 也认得这个名字。
+    my_skins = _SKIN2MODEL_CACHE
+    if my_skins is _UNSET:
         all_models = sorted(d for d in os.listdir(LIVE2D_OUT)
                             if os.path.isdir(os.path.join(LIVE2D_OUT, d)))
         my_skins = build_skin_to_model_map(all_models)

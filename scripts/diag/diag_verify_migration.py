@@ -13,11 +13,11 @@
 import hashlib
 import json
 import os
+import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 import paths as P  # noqa: E402  可移植化（§206）
 import re
 import subprocess
-import sys
 
 sys.stdout.reconfigure(encoding="utf-8")
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))

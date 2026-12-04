@@ -90,7 +90,7 @@ def main():
     n_bad = sum(1 for x in ROWS if x["ok"] is False)
     print("  pass %d / fail %d / N/A %d" % (n_ok, n_bad, len(ROWS) - n_ok - n_bad))
     out = os.path.join(ROOT, ".diag", "l1_formula.json")
-    io.open(out, "w", encoding="utf-8").write(json.dumps(ROWS, ensure_ascii=False, indent=1) if False else __import__("json").dumps(ROWS, ensure_ascii=False, indent=1))
+    io.open(out, "w", encoding="utf-8").write(__import__("json").dumps(ROWS, ensure_ascii=False, indent=1))
     print("  saved: %s" % out)
     return 0 if n_bad == 0 else 1
 if __name__ == "__main__":

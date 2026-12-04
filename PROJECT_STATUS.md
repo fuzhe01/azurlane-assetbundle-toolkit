@@ -1,6 +1,6 @@
 # 碧蓝航线 AssetBundles 解包项目 — 进度总结
 
-**生成时间**: 2026-12-04（**全库冗余清理**：`.diag` 17.63 GB → **7.70 GB**（释放 9.93 GB）；A 级删 3 份重复 Unity 安装包 9.88 GB；`.diag` 顶层散落代码归零；`scripts/diag` 622 个严格零引用脚本已归档 zip + `git rm`（978 剩余）。详见 §2.14。此前数字治理见下方历史段）
+**生成时间**: 2026-12-04（**全库冗余清理（两批）**：`.diag` 17.63 GB → **4.90 GB**（累计释放 **12.73 GB**）。第一批 A 级删 3 份重复 Unity 安装包 9.88 GB + 归档 622 个零引用脚本；第二批删 13 个死 Chrome profile 2.79 GB + 两个 gv_* 快照 269 MB + 归档 15 篇取证文档。详见 §2.14 / §2.15。此前数字治理见下方历史段）
 
 > **🆕 2026-12-04 全库冗余清理（§2.14）**
 > - **A 级（零风险，9.88 GB）**：`.diag/cubism_unity/` 下 3 份 `UnitySetup64-2022.3.39f1*.exe`
@@ -19,10 +19,9 @@
 >   （删除让违规数**减少 567**）。⚠️ 该闸门当前状态为 FAIL 属**既有基线漂移**，不是本轮引入。
 >   `check_doc_numbering`（exit=2）同样在基线态复现。
 >
-> **未处理，等裁定**：`chrome_*/edge_cdp` profile 3.97 GB（14 个，含 168 MB/个的重复 `.ort`）、
-> `Output/gv_HEAD`+`gv_c47cf59` 269 MB（实测 24/25 逐字节相同、前端引用 0）、
-> `.diag/ref_siren/siren_main.zip` 404 MB（与已解压目录重复）、`docs/` 9 篇 `DIAG_ougen8_*`
-> + 6 篇 `DIAG_split_*`（全部 0 引用）、`story_review.md` 29.8 KB（根目录散落，0 引用）。
+> **第一批未处理项已在第二批结清（§2.15）**：13 个死 profile 2.79 GB 已删、`gv_*` 269 MB 已删、
+> `siren_main.zip` 10.4 MB 已删、15 篇 DIAG 文档已归档。仅 `edge_cdp`（1.18 GB，被孤儿进程占用）
+> 与 `story_review.md`（活跃复核清单）保留。
 
 > **🆕 2026-11-30 晚 A1~C 阶段（§594）**
 > - **A1 电视「只能点一次」根因定案**：无 action 的区**不广播 listener**
@@ -428,19 +427,108 @@ quick **61/61 全绿**；full 模式含 L1 全量约 50 分钟 |
   且报错文件 `verify_write_census`/`verify_xiaqi`/`who_writes` 均**不在** 622 删除名单内、均在 HEAD 中。
 - 「753 个零引用」→ **否**，见上表，实际 622。
 
-### 未处理（需用户裁定，合计约 4.7 GB）
+### 三条本轮更正（**上一版 §2.14 写错，以此为准**）
 
-| 项 | 体积 | 障碍 |
+| 上一版写 | 实际 | 错因 |
 |---|---|---|
-| 14 个 `chrome_*/edge_cdp` profile | 3.97 GB | 每个含 168 MB 重复 `vti-b-p32-visual.quant.ort` + 155 MB crx 缓存，纯冗余；但 `edge_cdp` 当前被占用 |
-| `Output/gv_HEAD` + `gv_c47cf59` | 269 MB | 实测 24/25 逐字节相同、仅 `index.html` 不同、**前端引用 0** |
-| `.diag/ref_siren/siren_main.zip` | 404 MB | 与已解压 `SIREN-main/` 重复 |
-| `docs/` 9 篇 `DIAG_ougen8_*` + 6 篇 `DIAG_split_*` | ~110 KB | 全部 0 引用，同题多篇，需合并 |
-| `story_review.md` | 29.8 KB | 根目录散落，0 引用。是 158 条剧情角色人工复核清单（含未勾选项），**有业务价值** |
-| `gallery_src/__pycache__/` | 14.7 KB | `.gitignore` **未忽略 `__pycache__`**（应补规则） |
+| `.gitignore` 未忽略 `__pycache__` | **已忽略**（`.gitignore:65` `__pycache__/` + `*.py[cod]`，`git ls-files` 0 条） | 判据用了 `Select-String -SimpleMatch 'pycache\|pyc'`，把 `\|` 当字面量 ⇒ 假阴性 |
+| `story_review.md` 0 引用 | **2 处引用**（本文件 L25/L439） | 只查了 `AGENTS/README` 部分范围 |
+| `.diag/ref_siren/siren_main.zip` 404 MB | **10.4 MB**（404 MB 是整个 `ref_siren/` 目录） | 把目录体积当成了单文件体积 |
 
 **涉及文件**：`.diag/cleanup/{orphans_20261204_5.zip, diag_zero_ref_scripts_20261204.zip(+manifest)}`、
 `.diag/cubism_unity/unity_compile_logs_20261204.zip`、`.diag/diag_ref_strict.json`、`PROJECT_STATUS.md`。
+
+---
+
+## 2.15 全库冗余清理 第二批（2026-12-04）✅
+
+| 指标 | 第一批后 | 第二批后 | 本轮释放 |
+|---|---|---|---|
+| `.diag` 总体积 | 7.70 GB | **4.90 GB** | **2.80 GB** |
+| `docs/` 顶层文档 | 72 篇 | **57 篇** | −15（外迁归档） |
+| D 盘可用 | 79.40 GB | **82.50 GB** | +3.10 GB |
+
+### 1. 13 个死 Chrome/Edge profile（2.79 GB）
+
+判据：按 profile 最后写入时间排序，`edge_cdp` 活跃（12:21 仍有写入），其余 13 个
+**全部静止 73~376 小时**（最久 `chrome_am_9830` 376.6 h）。
+
+| profile | 体积 | 静止 |
+|---|---|---|
+| chrome_am_9830 | 827 MB | 376.6 h |
+| chrome_saac_9766 | 560 MB | 92.5 h |
+| chrome_seq_9810 | 238 MB | 356.2 h |
+| chrome_gfz_r0_9626 | 214 MB | 92.7 h |
+| chrome_gfz_r0_9627 | 199 MB | 92.7 h |
+| chrome_diffmanual_9721 | 173 MB | 73.1 h |
+| 其余 7 个 | 合计 578 MB | 86.5~356.3 h |
+
+**删除前核查**：先过滤非缓存类文件（排除 `Cache/Code Cache/IndexedDB/Extension/GPUCache/…`），
+命中的 20 个全是 Edge 内置组件数据（`Autofill/v1FieldTypes.json`、`EntityExtraction/domains_config.json`、
+`CertificateRevocation/manifest.json` 等），**无一为项目产物**。
+
+⚠️ **未删 `edge_cdp`**：它仍被 12 个孤儿进程占用（父进程 8356 已死、PID 26316 存活、9222 端口有 5 个页面）。
+孤儿但仍在服务，不属于可清理的「死 profile」。
+
+### 2. `Output/gv_HEAD` + `gv_c47cf59`（269 MB）
+
+**这是本轮最需要留档的一次判断**。表面看是「24/25 逐字节相同的历史快照」，实际发现：
+
+- `ship_l2d_tips.json`（239 KB，62 模型 / 2148 drawable）**只存在于这两个快照里**，
+  `Output/gallery_v2/` 中没有，且全库搜不到生成脚本
+- 追查发现 `scripts/build_ship_l2d_tips.py` 已在 **`8099ea8`（11:55 并行会话"移除提示光球"）**中被删除
+- 该脚本从 `f6a604c` 取出后**实跑重建**：
+
+```
+py -3 .diag/rebuild_test/build_ship_l2d_tips.py
+  -> 落盘 ship_l2d_tips.json (239.0 KB, 62 个模型)
+  -> 与快照 MD5 逐字节相同 = True
+```
+
+**处置**：① 重建脚本恢复到 `scripts/build_ship_l2d_tips.py`，并把写死的两条绝对路径
+（`LUA`/`ROOT`）改接 `scripts.paths`——为此在 `paths.py` 新增 `LUA` 入口
+（`AL_LUA_ROOT` 可覆盖，默认 `D:\AzurLaneLuaScripts\CN`）；
+② 重建产物写回 `Output/gallery_v2/ship_l2d_tips.json`；③ 两个快照删除。
+
+**改造后实跑复验（必须做，不能只看改得漂亮）**：
+
+```
+py -3 scripts/build_ship_l2d_tips.py
+  -> 落盘 Output/gallery_v2/ship_l2d_tips.json (239.0 KB, 62 个模型), exit=0
+  -> 改造前后产物 MD5 相同 = True
+```
+
+配合闸门判据：`check_paths` 违规数 418 → 419（改造前，新脚本带写死路径）→ **恢复 418**（接 paths 后）。
+⇒ 说明 `paths.py` 接线生效，且脚本行为未变。
+
+⇒ **判据教训**：「快照里有、正式目录没有」不等于快照不可删，必须验证**生成链路是否完整可跑**。
+只看「文件唯一」会误判，只看「脚本存在」也不够（脚本已随并行会话被删）——**必须真跑一次比对 MD5**。
+
+### 3. `docs/` 15 篇取证文档外迁归档（~110 KB）
+
+9 篇 `DIAG_ougen8_*` + 6 篇 `DIAG_split_*`，全部 0 引用。**但它们不是冗余**：
+
+- 是同一条调查线的**迭代记录**，结论逐次推翻（`Param373` 正确 → 尝试 MoveCamera → 回退 → 再确认）
+- 每篇末尾都挂着「本轮用了哪些探针脚本」，是取证链的一部分
+- 无法确定性重建（依赖当时的截图与运行时观测）
+
+⇒ 按 AGENTS.md「归档 = 逐字外迁，不是删除」：`git mv` 到 `docs/archive/`，
+**逐份 MD5 前后比对，15/15 一致，不一致 0**。
+
+### 4. 明确不删的两项
+
+| 项 | 判断 |
+|---|---|
+| `story_review.md`（800 行 / 158 条） | **活跃人工复核清单**：已勾选 31 条、未勾选 127 条。状态本身不可重建 ⇒ 保留原位 |
+| `gallery_src/__pycache__/` | 已被 `.gitignore:65` 忽略、git 跟踪 0 条 ⇒ 无需处理（上一版报道有误） |
+
+### 已排除的假设
+
+- 「`ship_l2d_tips.json` 只在快照里 ⇒ 不可删」→ **否**。重建脚本从 `f6a604c` 恢复后实跑，
+  产物与快照 MD5 相同 ⇒ 确定性可重建。
+- 「`build_ship_l2d_tips.py` 是本次清理删掉的」→ **否**。它在 zip 归档名单内 0 命中，
+  删除提交是 `8099ea8`（并行会话），与本轮 622 个无关。
+- 「15 篇 DIAG 文档同题 ⇒ 可合并或删除」→ **否**。结论有实质迭代，属取证链，只能归档。
 
 ---
 
@@ -454,7 +542,7 @@ quick **61/61 全绿**；full 模式含 L1 全量约 50 分钟 |
 | Audio | 20,914 | **1.27 GB** | ⚠️ 仅 CV2 20,914；**BGM_flac 561 首已缺失**（见 §2.4，可从源包重建） |
 | CG_v2 | 235 | 0.89 GB | ⛔ **已不在盘上**（2026-12-01 实测 `Output/CG_v2` 不存在）。Spine setup pose 全屏 CG，可由 `cg_export.html` 重建 |
 | gallery_v2 | 340 | ~0.19 GB | ✅ 现存（文档旧记 4,705 文件，实测 340 文件——缩略图等结构已变；硬链 5 个文件与 `gallery_src/` 正本共享） |
-| gv_HEAD / gv_c47cf59 | 各 25 | 各 ~0.13 GB | ⚠️ SIREN 差分用画廊快照副本，24/25 文件逐字节相同（仅 `index.html` 不同），可硬链去重省 ~0.13 GB |
+| gv_HEAD / gv_c47cf59 | — | — | ⛔ **2026-12-04 已删除**（§2.15）。原为 SIREN 差分用画廊快照副本，269 MB；删除前验证 `ship_l2d_tips.json` 可确定性重建（脚本实跑产物 MD5 与快照相同）且已写回 `gallery_v2/` |
 | Paintingface | 13,910 | **1.40 GB** | ✅ 现存（文档旧未单列） |
 | files/AssetBundles | 57,067 | **27.99 GB** | 源数据（只读）。文档旧记 56,520 / 27.67 GB，实测略增（源包增量同步） |
 
