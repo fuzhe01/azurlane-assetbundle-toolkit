@@ -530,6 +530,50 @@ py -3 scripts/build_ship_l2d_tips.py
   删除提交是 `8099ea8`（并行会话），与本轮 622 个无关。
 - 「15 篇 DIAG 文档同题 ⇒ 可合并或删除」→ **否**。结论有实质迭代，属取证链，只能归档。
 
+### 5. ⚠️ 附带发现：`check_lint_baseline` 长期是**假绿**（已修）
+
+清理过程中该闸门突然从 `[PASS]` 变成 `[SKIP] 起不来 pyflakes：[WinError 206] 文件名或扩展名太长`。
+追根因：
+
+```
+run_pyflakes() 把全库 1420 个 .py 的绝对路径一次性塞进 subprocess 命令行
+  -> 命令行 ≈ 101,141 字符，Windows 上限 32767
+  -> OSError(WinError 206) -> except OSError 走 [SKIP] 分支 -> return None
+  -> main() 里 None 不判红 -> **退出码 0**
+```
+
+⇒ **这个闸门在过去一段时间里根本没在检查**（SKIP 被当成 PASS）。
+WF-61 / §179 记的「160 条存量已冻结、真缺陷 0」是**假绿下的结论**。
+
+**修法**：按 24000 字符预算分批调用 pyflakes，任一批失败即整体判红，
+不再把环境错误当成"跳过"。修好后**立刻暴露 7 条真缺陷**：
+
+| 文件 | 缺陷 | 性质 |
+|---|---|---|
+| `diag/diag_append_s131_as_205.py` | `sys` 在 `import sys` 之前使用（L13） | **真实运行时崩溃** |
+| `diag/diag_migrate_missing_commits.py` | 同上（L23） | **真实运行时崩溃** |
+| `diag/diag_verify_migration.py` | 同上（L16） | **真实运行时崩溃** |
+| `diag/audit_l1_formula.py` | `json` 未 import，靠 `__import__("json")` 掩盖 | 半真（能跑但写法掩盖问题） |
+| `diag/judge_l2d_mechanisms.py` | `CreateL2dDragBound` 字典键重复 2 次 | 数据缺陷（后值覆盖前值） |
+| `build_motion_chain_map.py` | `_SKIN2MODEL_CACHE` 未定义（`globals()` 懒写） | 误报，但写法该改 |
+
+**全部已修**：前 3 个把 `import sys` 提到 `sys.path.insert` 之前；`audit_l1_formula` 删掉
+`if False else` 的掩盖写法；`judge_l2d_mechanisms` 删掉重复键；`build_motion_chain_map`
+改用 `_UNSET = object()` 哨兵（顺带修掉「已缓存空 dict 被当成未缓存」的隐患）。
+
+**基线刷新**：真缺陷清零后执行 `--update`，把真实存量 **563 条**冻进 `lint_baseline.json`
+（旧基线 160 条已过期）。563 条分类全为无害风格项：f-string 无占位符 230 / import 未使用 124 /
+变量未使用 102 / **真缺陷类 0**。
+
+复验：`[PASS] 真缺陷 0 条；pyflakes 存量 563 条（基线 563 条），基线之外新增 0 条`。
+
+### 6. 附带恢复：`scripts/build_ship_l2d_tips.py`
+
+见上 §2（`gv_*` 处置）。同时把它写死的 `LUA`/`ROOT` 改接 `scripts.paths`，
+为此在 `paths.py` 新增 `LUA` 入口（`AL_LUA_ROOT` 可覆盖）。
+`check_paths` 违规数 418 → 419（新脚本带写死路径）→ **恢复 418**（接 paths 后），
+两个方向都测过，证明接线生效且行为未变。
+
 ---
 
 ## 3. 已加工资产清单
