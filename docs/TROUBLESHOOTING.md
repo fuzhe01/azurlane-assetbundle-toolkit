@@ -22438,3 +22438,101 @@ bootErr=null，无 JS 错误
 ### 保留什么
 - **交互能力完全不变**：命中走点击反查 drawable，从不依赖光球（用户 2026-12-03 已明确）。
 - `docs/` 里历史记录（DIAG_icon_layer_*、GOAL_siren_parity 等）保留，作为决策溯源。
+
+
+---
+
+## §635 9 个皮肤被误识别为 Live2D：判据用错了字段（2026-12-04，三次误判后定案）
+
+### 用户问题（连续追问三轮才问对）
+> 「为什么会把这 9 个皮肤识别为 live2d 项？」
+
+### 直接答案
+
+`scripts/build_ship_l2d_map.py:601-611` 的收录判据只有两条：
+```python
+for _lid in (_srow.get('ship_l2d_id') or []):   # ① 字段非空
+    _k = str(_lid)
+    if _k in l2d:                                # ② lid 能在 ship_l2d.json 里查到
+        lid2models[_k].append(_paint)            # ⇒ 判定该 painting 是 L2D 模型
+```
+**它从不检查该皮肤到底有没有 Live2D 资产。**
+
+### 为什么 Spine / 静态立绘皮肤也带着 `ship_l2d_id`
+
+`ship_l2d_id` 是 `ship_skin_template.json` 的**通用交互配置**，
+描述「这个皮肤关联哪些交互机器条目」，**不是「这个皮肤是 Live2D」的标志**。
+
+而且新皮肤常常**原样沿用前一版的配置**（实测 9 对，`ship_l2d_id` 逐条完全相同）：
+```
+qisheng_2  = [110201101 ... 110201119]  (19 条)
+qisheng_3  = [110201101 ... 110201119]  (19 条，完全相同)
+```
+
+### 完整误判链路
+```
+① ship_skin_template.json 里 qisheng_3 带 ship_l2d_id（19 条）   ← 配置层，Spine 也有
+② build_ship_l2d_map.py 只查这 19 个 lid 在 ship_l2d.json 里有 → 有
+③ 判定 qisheng_3 是 L2D 模型 → 写进 ship_l2d_map.json（19 行）    ← 错误起点
+④ 实际资产：files/AssetBundles/spinepainting/qisheng_3，没有 live2d/qisheng_3
+⑤ 页面按 map 找 Live2D/qisheng_3/ → 不存在 → 显示不出来
+```
+
+### 两套判据不一致才是根子
+| 消费方 | 判据 | 结果 |
+|---|---|---|
+| `build_ship_l2d_map.py` | 配置字段 `ship_l2d_id` 非空 | 153 个（含 9 个假的） |
+| `build_gallery_index.py:468` | 扫描 `Output/Live2D/*` **真实目录** | 144 个（正确） |
+
+同一个问题两个答案。`gallery_index` 对，`ship_l2d_map` 错。
+
+### 9 个皮肤的真实身份（设备 + 本地快照双向核实）
+| 皮肤 | live2d 目录 | spinepainting | 实际类型 |
+|---|---|---|---|
+| anninvwang_3 | ❌ | ✅ 39.5KB | **Spine** |
+| fulici_3 | ❌ | ✅ 33.3KB | **Spine** |
+| hailunna_5 | ❌ | ✅ 34.1KB | **Spine** |
+| lafeiii_4 | ❌ | ✅ 14.3KB | **Spine** |
+| naximofu_4 | ❌ | ✅ 35.1KB | **Spine** |
+| qisheng_3 | ❌ | ✅ 46.9KB | **Spine** |
+| baerdimo_h | ❌ | ❌ | **静态立绘**（只有 painting/paintingface/shipmodels） |
+| chuyue_3 | ❌ | ❌ | **静态立绘** |
+| naximofu_3 | ❌ | ❌ | **静态立绘** |
+
+### 修法（已实施）
+
+在 `build_ship_l2d_map.py` 收录前加**资产存在性校验**：
+```python
+if not ALLOW_MISSING_ASSET:
+    _ab_l2d = os.path.join(P.AB, 'live2d')        # files/AssetBundles/live2d
+    # 只有 files/AssetBundles/live2d/<painting> 存在才算 L2D 模型
+```
+
+**判据选谁**：
+- 用 `files/AssetBundles/live2d/<painting>`（设备镜像，权威）
+- 不用 `Output/Live2D/`（导出产物，可能滞后/被清理）
+- 不用 spinepainting 反推（判「是 Spine」≠ 判「不是 Live2D」）
+
+`--allow-missing-asset` 可关闭校验（仅离线场景）。
+
+### 判据（实测）
+```
+修复前：模型 153 / 行 4124
+修复后：模型 144 / 行 3962
+移除：anninvwang_3 baerdimo_h chuyue_3 fulici_3 hailunna_5
+      lafeiii_4 naximofu_3 naximofu_4 qisheng_3   ← 精确 9 个
+新增：无
+跳过日志：[i] 跳过 9 个皮肤（162 条 lid）：无 live2d 资产，不是 L2D 模型
+下游一致性：map 里有模型但无目录 = 0（修复前 9）
+误伤检查：有资产+有配置却没进 map = 0
+```
+
+### ⚠️ 三次误判记录（避免下个会话重蹈）
+```
+错误①  "设备没目录 ⇒ 该皮肤没 Live2D" ⇒ 让用户去游戏里下载（实际是 Spine）
+错误②  "ship_l2d_id 相同 ⇒ 复用前一版 Live2D" ⇒ 实际只是配置复制，非资源复用
+错误③  据此提出「拉取资产」方案 ⇒ 6 个是 Spine，没有 Live2D 可拉
+共同病根：只看 ship_l2d_id 一个字段就下结论，没有去设备侧核对实际资源类型。
+教训：判断「某资源是什么类型」必须看**资产本体**，不能看配置字段。
+      配置字段说明「关联了什么」，不说明「本体是什么」。
+```

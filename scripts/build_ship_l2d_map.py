@@ -51,6 +51,10 @@ from collections import defaultdict
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import paths as P  # 仓库根与外部工具位置：见 scripts/paths.py（AL_ASSETS_ROOT 可覆盖）
 
+# 是否跳过「该皮肤是否真有 live2d 资产」校验。默认 False（必须校验）。
+# 由 --allow-missing-asset 在 main() 里改写。
+ALLOW_MISSING_ASSET = False
+
 sys.stdout.reconfigure(encoding='utf-8')
 
 SHARECFG = os.path.join(P.ROOT, 'inputs', 'azdata')          # 权威输入目录
@@ -610,6 +614,40 @@ def build():
             if _k in l2d:
                 lid2models[_k].append(_paint)
 
+    # ═══ 2026-12-04：只收录**真的有 Live2D 资产**的皮肤 ═══
+    # ## 为什么必须校验（用户实测打回三次）
+    # `ship_l2d_id` 是皮肤表里的**通用字段**，Spine 皮肤和静态立绘皮肤也带着它
+    # （配置复制，常与前一版完全相同）。只看这个字段会把根本不是 Live2D 的
+    # 皮肤收进 L2D 映射表。
+    # 实测 9 个误收：anninvwang_3 / baerdimo_h / chuyue_3 / fulici_3 /
+    #   hailunna_5 / lafeiii_4 / naximofu_3 / naximofu_4 / qisheng_3
+    #   其中 6 个是 Spine（有 spinepainting/），3 个是静态立绘（只有 painting/）
+    #   它们的 Output/Live2D/<名>/ 全不存在 ⇒ 进表后页面按表找文件必失败。
+    # ## 判据选谁
+    # 用 files/AssetBundles/live2d/<painting>（设备镜像，权威）：
+    #   · 不用 Output/Live2D/（导出产物，可能滞后/被清理）
+    #   · 不用 spinepainting 反推（判「是 Spine」不等于判「不是 Live2D」）
+    if not ALLOW_MISSING_ASSET:
+        _ab_l2d = os.path.join(P.AB, 'live2d')
+        if os.path.isdir(_ab_l2d):
+            _kept = defaultdict(list)
+            _dropped = []
+            for _k, _mods in lid2models.items():
+                for _m in _mods:
+                    if os.path.exists(os.path.join(_ab_l2d, _m)):
+                        _kept[_k].append(_m)
+                    else:
+                        _dropped.append((_m, _k))
+            lid2models = _kept
+            if _dropped:
+                _names = sorted({d[0] for d in _dropped})
+                print('[i] 跳过 %d 个皮肤（%d 条 lid）：无 live2d 资产，不是 L2D 模型'
+                      % (len(_names), len(_dropped)))
+                print('     %s%s' % (', '.join(_names[:12]),
+                                     ' ...' if len(_names) > 12 else ''))
+        else:
+            print('[!] 未找到 %s，跳过资产校验（结果可能含非 L2D 皮肤）' % _ab_l2d)
+
     pairs = []
     seen = set()
     for _lid, _mods in lid2models.items():
@@ -891,7 +929,12 @@ def build():
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--check', action='store_true', help='只校验不写盘')
+    ap.add_argument('--allow-missing-asset', action='store_true',
+                    help='跳过「该皮肤是否真有 live2d 资产」校验（仅离线场景用；'
+                         '正常情况必须校验，否则 Spine/静态立绘会被误收进 L2D 表）')
     args = ap.parse_args()
+    global ALLOW_MISSING_ASSET
+    ALLOW_MISSING_ASSET = args.allow_missing_asset
 
     if not os.path.isdir(SHARECFG):
         print(f'!! 缺权威输入目录 {SHARECFG}', file=sys.stderr)
