@@ -1,7 +1,7 @@
 ---
 name: live2d-web-runtime-integration
 description: 在网页里集成 Live2D Cubism Web 运行时做模型渲染与动作播放（pixi 6.5.2 + live2dcubismcore 5.1.0 + pixi-live2d-display 0.4.0 组合），覆盖 model3.json 加载、动作触发（startMotion 传参陷阱）、按部位点击触发（HitAreas 命中判定）、模型尺寸与 fit 基准、交互层反模式、内存销毁与无头 CDP 验证判据，**以及"点模型说话 + 台词字幕"层（§9：语音被下一条动作 dispose、首播竞态、按皮肤序号取词、正文与音频同源、字幕要在全屏目标内、开关验收要反向证据、"这一格没声"要先分清是没接上还是上游没下发）**，**以及逐帧探针的仪器体检前置（§25：十三条仪器 bug，含「手动 `im.update` 步进不能代替自然播放」与「冻结后首帧 extract 仍会推进一次，必须先丢弃一帧」、出帧源解耦、采样点挂 `coreModel.update` 入口、保活必须周期重发、坐标只许用页面出口、`stringify` 丢 undefined 键、pins 对比须先让渡）**，**以及「模型少了一个部件」的定性流程（§27：不透明度绑定反查必须带阳性对照、几何镜像配对区分「有件但关着」与「真的缺件」、真实播放态不冻结审计回答观感、像素差分不能当缺件证据、canvas rect 只许问页面、`getParameterId` 不存在、`getParameterIndex` 越界返回 count）**。当需要让 .moc3/.model3 模型在浏览器里"真的动起来"、或反馈"模型不动/乱抖/点不出动作/显示不全/少一只鞋少一条腿/某个部位消失"、或要在国内网络下载 Live2D 运行时库时使用。触发词：Live2D 网页播放、Cubism 运行时、pixi-live2d-display、Live2DModel 动作、模型点不动、idle 不播、HitAreas 点击、播完动作就卡死、判定区全丢、参数残留复位、模型画面是碎片堆、部件乱叠在一起、贴图错绑、Textures 顺序、加载成功但画面错乱、话没说完就被掐、一点声音都没有、台词字幕、点立绘出声、全屏没字幕、有声没字幕、audio 播放器看不见、逐帧探针、出帧源、1Hz 节流、fps 假绿、探针仪器坏了、部位消失、少一只鞋、少一条腿、部件是不是丢了、参数反查、不透明度绑定、镜像配对、参数效果测量、冻眨眼、相对阈值、整模重建。不适用于 Live2D 模型文件的 AssetBundle 逆向还原（那是 unity-assetbundle-painting-restore）与纯截图导出（headless-chrome-cdp-batch-export）。
-version: 1.10.112
+version: 1.10.113
 ---
 
 # Live2D 网页运行时集成
@@ -5583,6 +5583,72 @@ A/B 实验设计（磁盘层，不改运行时）：
 
 ⚠️ 采样必须落在播放窗口内。本轮第一版「110 个动作全部不动」就是采样落在回落之后，
 第二版改成连采 9 次才看到真实数据。
+
+### 🔴 motion3 的 Curves **必须**按 Target 排序（Model→Parameter→PartOpacity）
+
+**官方源码是唯一权威**（CubismWebFramework/src/motion/cubismmotion.ts L450-480）：
+
+`	s
+for (c = 0; c < curveCount && curves[c].type == Target_Model; ++c) { ... }
+for (;    c < curveCount && curves[c].type == Target_Parameter; ++c) { ... }   // c 不重置
+for (;    c < curveCount && curves[c].type == Target_PartOpacity; ++c) { ... } // c 不重置
+`
+
+三个循环**共用游标 c，以 type 匹配为继续条件** ⇒ 遇到类型切换立即终止，
+其后的同型曲线全部失去求值。不排序不会报错，只会「动作在播但画面少动了」。
+
+**全库规模**（8270 个 motion3）：未排序 1808 个（21.9%），
+丢弃曲线 289508 / 523922（**55.3%**），其中 Parameter 占 257251。
+
+**修法**：导出时稳定排序一次，运行时零成本。
+`python
+_TARGET_RANK = {"Model": 0, "Parameter": 1, "PartOpacity": 2}
+curves.sort(key=lambda c: _TARGET_RANK.get(c.get("Target"), 1))  # Python sort 稳定
+`
+
+### 🔴 二值判据（「有没有变化」）会掩盖定量损失
+
+本轮我做过一次 A/B 实验，判据是「变化参数数 > 0」，结论是「排序无害，可降为 info」。
+**这个结论是错的**：
+
+`
+乱序版 变化 307 个参数   ← 判据给绿
+排序版 变化 305 个参数
+`
+
+真相：乱序版仍有 312 条曲线被求值（33 Parameter + 279 PartOpacity），
+所以「有变化」成立，但它**丢了 772 条 Parameter**。我看到了「动」，没看到「少动了」。
+
+**正确判据**：直接按官方循环语义模拟，算「**预期被求值的曲线是否全部被求值**」：
+
+`python
+seq = [c['Target'] for c in curves]
+c = m = p = o = 0
+while c < len(seq) and seq[c] == 'Model': m += 1; c += 1
+while c < len(seq) and seq[c] == 'Parameter': p += 1; c += 1
+while c < len(seq) and seq[c] == 'PartOpacity': o += 1; c += 1
+lost = len(seq) - (m + p + o)     # > 0 就是真损失
+`
+
+**通则**：凡是「有没有变化」这种二值判据，都要再问一句
+**「变化量对得上吗？预期该变的东西全都变了吗？」**
+
+### 🔴 重跑后文件「变小」先查设计性跳过，别当回退
+
+全库重跑后有文件曲线数减少（如 1086 → 1077），我一度以为丢了数据。查证后全部是正确行为：
+
+| 现象 | 真实原因 |
+|---|---|
+| 少几条 Parameter 曲线 | 进了 CONST_SKIP_PARAMS（跨动作状态参数不写定值，防「穿丝袜→播动作变光腿」） |
+| 少 Model/Opacity | 该参数不在 moc3 	argets 里，从来提取不到 |
+| 数值精度变长 | 旧文件被舍入过，新文件是 float32 原始精度 |
+| FadeIn/OutTime 0→0.0 | 官方 motion3 恒为 0.0（硬切） |
+
+### 🔴 自测锚点要跟着设计变更走
+
+ButtHeart1 进 CONST_SKIP_PARAMS 后，以它为锚点的自测（ougen_8/idle/ButtHeart1 = const）
+变成 got=None 报失败。**这不是数据坏了，是锚点过期**。
+选新锚点时挑**物理形态等价且仍存在**的样本（ButtHeart2 / BoobHeart），并保留阴性对照。
 
 ### A/B 验证法（唯一能证明门控真生效的方式）
 同一坐标、同一播放状态，只切换门控开关，观察 `currentGroup` 是否变化：

@@ -23367,3 +23367,137 @@ E 拖拽参数污染 ✅   F 分屏线标定   ✅   G 门控自洽 ✅
 - 改 `scripts/build_clip_state_carry.py`（`drag_params_of` + carry 过滤）
 - 重跑 `Output/gallery_v2/motion_chain.json`（264 模型）
 
+---
+
+## §643 曲线 Target 排序：从「误判无害」到全库根治
+
+**日期**：2026-12-05  **接**：§642
+
+### 一、我上一轮的判断是错的，原因是判据太粗
+
+§642 里我用 A/B 实验「证明」了内核不依赖 Target 排序：
+`
+A 乱序版 变化 307 个参数
+B 排序版 变化 305 个参数
+⇒ 我判定「内核不依赖排序」，把 D 检查降为 info
+`
+
+**这个实验设计有致命缺陷**：判据是「有没有参数变化」，太粗。
+乱序版仍有 312 条曲线被求值（33 Parameter + 279 PartOpacity），所以「有变化」成立，
+但它**丢了 772 条 Parameter 曲线**。我看到了「动」，没看到「少动了」。
+
+### 二、官方源码才是权威
+
+[CubismWebFramework/src/motion/cubismmotion.ts](https://github.com/Live2D/CubismWebFramework/blob/develop/src/motion/cubismmotion.ts) L450-480 原文：
+
+`	s
+// Evaluate model curves.
+for (c = 0; c < curveCount && curves[c].type == CubismMotionCurveTarget_Model; ++c) { ... }
+
+let parameterMotionCurveCount = 0;
+for (; c < curveCount && curves[c].type == CubismMotionCurveTarget_Parameter; ++c) { ... }
+
+for (; c < curveCount && curves[c].type == CubismMotionCurveTarget_PartOpacity; ++c) { ... }
+`
+
+**三个循环共用游标 c（第二、三个循环不重置），且以「type 必须匹配」为继续条件**
+⇒ 遇到类型切换立即终止，其后的所有曲线跳过。
+
+项目自带的 pixi-live2d-display-cubism4.min.js 里就是这个写法（反查确认）。
+
+### 三、全库损失（精确模拟官方循环语义）
+
+`
+受影响文件: 1808 / 8270 (21.9%)
+丢弃曲线:   289508 / 523922 (55.3%)
+  其中 Parameter: 257251   ← 影响最大
+  其中 PartOpacity: 29976
+  其中 Model: 2281
+
+最严重: shuixinghao_2/motion/idle16  1086 条 → 只求值 79 条，丢弃 1007 条
+`
+
+### 四、修法：导出侧排序（代码本来就有，只是磁盘文件是旧的）
+
+scripts/extract_motions.py L599 已经在调 _sort_curves_by_target(curves)，
+那是提交 4933d4b 加的。**现有 1808 个文件是加排序代码之前生成的**。
+
+⇒ 不需要改代码，只需**用现有脚本重跑全库**。
+
+`python
+_TARGET_RANK = {"Model": 0, "Parameter": 1, "PartOpacity": 2}
+
+def _sort_curves_by_target(curves):
+    # 已分组则原样返回；混排则稳定排序（同 Target 内相对次序不变）
+    ...
+`
+
+### 五、重跑结果
+
+`
+全库 8270 个文件 / 2765245 条曲线
+未排序: 1808 → 0
+丢弃曲线: 261933 → 0
+`
+
+配套重建的派生产物（必须做，否则与 motion 数据不一致）：
+`
+build_clip_state_carry.py --all --write   → motion_chain.json（门控参数 1942→1938）
+build_motion_curve_sets.py                → 36.2 MB
+build_curve_nature.py                     → 62.5 MB
+build_motion_chain_map.py                 → chain 264/264
+extract_anim_state.py --all               → 3.4 MB
+`
+
+### 六、重跑后曲线「变少」是正确行为，不是回退
+
+抽样对比 shuixinghao_2/complete：1086 → 1077 条，我一度以为丢了数据。查证后：
+
+| 差异 | 性质 |
+|---|---|
+| 少 8 条 Parameter（C_1/ParamBox/TX_38/UI_1 等） | **正确**：全在 interactive_params_for() 的 20 个互动参数里 ⇒ CONST_SKIP_PARAMS 逻辑按设计不写定值（2026-11-03 为修「动作前穿丝袜→播动作变光腿」而加） |
+| 少 1 条 Model/Opacity | **正确**：该参数不在 moc3 	argets 里，从来提取不到 |
+| 数值 1.117 → 1.1169999837875366 | **正确**：旧文件被舍入过，新文件是 float32 原始精度 |
+| FadeIn/OutTime 0.25 → 0.0 | **正确**：官方 motion3 恒为 0.0（硬切），旧文件是旧逻辑 |
+
+**教训**：重跑后文件「变小了」要先查是不是设计性跳过，不能直接当回退处理。
+
+### 七、连带修掉一个过期自测锚点
+
+uild_curve_nature.py 的自测锚点写的是 ougen_8/idle/ButtHeart1 = const。
+但 ButtHeart1 已进 CONST_SKIP_PARAMS，重跑后 idle 里不再有它 ⇒ 自测 got=None 报失败。
+
+**这不是数据问题，是锚点没跟随设计变更。** 已换成物理形态等价的现存样本：
+`
+ougen_8/idle/ButtHeart2        = const  ✅
+ougen_8/touch_idle11/ButtHeart2 = anim  ✅
+ougen_8/touch_idle11/Param10    = anim  ✅
+ougen_8/idle/BoobHeart          = const  ✅
+`
+
+### 八、运行时抽验（shuixinghao_2，修前损失最严重的模型）
+
+`
+idle16        38 个参数变化   （修前丢弃 1007/1086 条曲线）
+touch_idle16  40 个
+idle15       300 个           （修前丢弃 774 条）
+`
+
+### 九、方法论教训（本轮最重要的一条）
+
+**「A 和 B 都能动」不等于「A 和 B 等价」。**
+
+我的 A/B 判据是「变化参数数 > 0」，而乱序版仍有 312 条曲线在工作，
+所以判据给绿。正确判据应该是「**预期被求值的曲线是否全部被求值**」——
+即直接按官方循环语义模拟，算 被求值 / 总数。
+
+凡是「有没有变化」这种二值判据，都要再问一句：
+**变化量对得上吗？预期变化的东西全都变了吗？**
+
+### 十、涉及文件
+
+- scripts/extract_motions.py — 未改（排序逻辑早已存在），本次是全库重跑
+- scripts/build_curve_nature.py — 自测锚点更新（ButtHeart1 → ButtHeart2/BoobHead 族）
+- Output/Live2D/*/motion/*.motion3.json — 全库重跑（8270 文件）
+- Output/gallery_v2/ — 5 个派生产物重建
+

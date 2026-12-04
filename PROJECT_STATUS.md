@@ -468,6 +468,34 @@ quick **61/61 全绿**；full 模式含 L1 全量约 50 分钟 |
 
 ---
 
+## 2.17 曲线 Target 排序全库根治（2026-12-05）✅
+
+**问题**：Cubism 内核三个求值循环共用游标且以「type 匹配」为继续条件
+（[官方源码](https://github.com/Live2D/CubismWebFramework/blob/develop/src/motion/cubismmotion.ts) L450-480）
+⇒ 曲线数组里 Target 混排时，类型切换点之后的同型曲线**全部失去求值**。
+
+| 指标 | 修前 | 修后 |
+|---|---|---|
+| 未排序文件 | 1808 / 8270 (21.9%) | **0** |
+| 丢弃曲线 | 261933 (54.5%) | **0** |
+| 其中 Parameter | 231126 | 0 |
+
+**修法**：xtract_motions.py 的 _sort_curves_by_target() 早已存在（提交 4933d4b），
+本次是**用现有脚本全库重跑**（旧文件是加排序代码之前生成的）。
+
+**配套重建**：uild_clip_state_carry / uild_motion_curve_sets /
+uild_curve_nature / uild_motion_chain_map / xtract_anim_state 五个产物。
+
+**同轮修掉**：uild_curve_nature.py 自测锚点过期（ButtHeart1 已进
+CONST_SKIP_PARAMS，改用 ButtHeart2/BoobHeart 现存样本）。
+
+**运行时抽验**（shuixinghao_2，修前损失最严重）：
+idle16 38 个参数变化 / touch_idle16 40 个 / idle15 300 个。
+
+**体检结果**：error 0，7 项全绿（B 项 3 个 warn 是游戏侧未下发动作）。
+
+详见 [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) §643。
+
 ## 2.16 全库 Live2D 体检脚本 + 三项批量修复（2026-12-04）✅
 
 **工具**：scripts/diag/l2d_health_check.py（7 道检查 / 264 模型 / 离线约 2 分钟）

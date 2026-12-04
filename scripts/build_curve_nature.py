@@ -151,10 +151,18 @@ def main():
     # ── 自测（审核给的三个锚点，必须有区分力）──
     print('\n=== 自测（审核给的锚点）===')
     ok = True
+    # 🔴 2026-12-05：锚点从 ButtHeart1 换成 ButtHeart2 / KissShow 的现存样本。
+    # 原因：ButtHeart1 / KissShow 已进 CONST_SKIP_PARAMS（跨动作状态参数不写定值，
+    # 见 extract_motions.py L83-104），重跑后 idle 里**不再有它们的曲线**
+    # ⇒ 旧锚点 got=None，自测失败。这是锚点没跟随设计变更，不是数据问题。
+    # 新锚点选物理形态等价的现存样本：
+    #   ButtHeart2  idle=const / touch_idle11=anim   （与 ButtHeart1 同族，同一判据）
+    #   Param10     touch_idle11=anim                （纯动画参数，负对照）
     for model, group, param, want in (
-        ('ougen_8', 'idle', 'ButtHeart1', 'const'),
-        ('ougen_8', 'touch_idle11', 'ButtHeart1', 'anim'),
-        ('ougen_8', 'touch_idle24', 'ButtHeart1', 'anim'),
+        ('ougen_8', 'idle', 'ButtHeart2', 'const'),
+        ('ougen_8', 'touch_idle11', 'ButtHeart2', 'anim'),
+        ('ougen_8', 'touch_idle11', 'Param10', 'anim'),
+        ('ougen_8', 'idle', 'BoobHeart', 'const'),
     ):
         got = ((out.get(model) or {}).get(group) or {}).get(param)
         mark = '✅' if got == want else '❌'
