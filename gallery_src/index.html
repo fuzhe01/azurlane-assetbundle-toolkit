@@ -547,7 +547,6 @@ main{position:relative;z-index:1}
     <button data-k="lines" title="播放台词时是否在画面下方显示中文正文">显示台词</button>
     <button data-k="remember" title="记住每个皮肤上次的缩放与位置，下次打开直接回到那里">记住视角</button>
     <button data-k="eye" title="鼠标移动时角色跟随：头（ParamAngleX/Y，增益30）+ 身体（ParamBodyAngleX/Y，增益10）+ 眼球（ParamEyeBallX/Y，增益1）三层联动，数值取自源包 CubismLookParameter；关闭后全部回正">鼠标跟随</button>
-<button data-k="gameMode" title="游戏模式：严格按真源执行点击冷却(limit_time)、反应门控(react_condition)、不抑制 ignore_react。默认关闭 = 画廊模式，浏览更顺手">游戏模式</button>
     <button data-k="login" title="打开 Live2D 时先播 login 动作（与游戏登录画面一致；播完按回落规则走）">开场 login</button>
   </div></div>
   <div class="ctl"><label>配色</label><div class="opt" id="gTheme" title="昼 / 夜配色（状态会记住）">
@@ -668,7 +667,7 @@ const RM = matchMedia('(prefers-reduced-motion: reduce)');   // 动效总开关�
    没有"需要关掉的花哨"，所以那颗按钮按用户要求删掉了（2026-09-28）。
    老用户 localStorage 里残留的 `bgfx:false` 会被 Object.assign 塞进来，但没人再读它——
    不清理是故意的：清它要写迁移代码，而那个键无害。 */
-let OPT = {voice:true, lines:true, remember:true, eye:true, login:true, gameMode:false,
+let OPT = {voice:true, lines:true, remember:true, eye:true, login:true,
            /* ★ S1093：默认对齐游戏引擎——Unity 侧 PartOpacity 曲线无条件应用
               （il2cpp 符号面 setOpacityFromMotion 0 命中 = Web 库私有概念），
               且游戏 Pose 框架数据为空 ⇒ 曲线是唯一互斥通道（85774 条/127 模型）。 */
@@ -4993,7 +4992,7 @@ try{
       return false;
     };
     const _reactBlocked=(rec)=>{
-      if(!OPT.gameMode) return false;              /* 画廊模式：不门控 */
+      /* 2026-12-04：四条限制常驻，去掉模式门 */
       return _reactBlockedRaw(rec);
     };
     /* ═══ 🔴 2026-11-05 port `updateDragsSateData` 的 `l2dIgnoreReact` 聚合 ═══
@@ -5136,7 +5135,7 @@ try{
       if(st.next<=0) delete _coolUntil[k];
     };
     const _coolBlocked=(draw)=>{
-      if(!OPT.gameMode) return false;
+      /* 常驻，去掉模式门 */
       const k=sk.key+'|'+String(draw).toLowerCase();
       const now=performance.now();
       _coolTick(k,now);
@@ -5145,7 +5144,7 @@ try{
       return false;
     };
     const _coolMark=(draw, sec)=>{
-      if(!OPT.gameMode) return;
+      /* 常驻，去掉模式门 */
       /* 真源 `limitTime = limit_time > 0 and limit_time or 4` ⇒ **未设置也吃 4 秒缺省** */
       const s=(typeof sec==='number'&&sec>0)?sec:L2D_DEFAULT_LIMIT;
       const k=sk.key+'|'+String(draw).toLowerCase();
@@ -5159,7 +5158,7 @@ try{
        `:1059` down 分支、`:1164` type=10 触发后、`:938` checkReset 到期）。
        我们挂在「回落完成」处（`_fallbackOnce` 里调一次）。 */
     const _coolRelease=(draw)=>{
-      if(!OPT.gameMode) return;
+      /* 常驻，去掉模式门 */
       if(!draw) return;
       delete _trigLock[sk.key+'|'+String(draw).toLowerCase()];
     };
@@ -5176,7 +5175,7 @@ try{
           真源 `nextTriggerTime=0` 只解冷却，互斥锁由 `setTriggerActionFlag(false)` 单独释放；
           本页把两者都放在 `_coolMark` 里置，所以这里都清（否则连按被锁挡住）。 */
     const _coolClear=(draw)=>{
-      if(!OPT.gameMode) return;
+      /* 常驻，去掉模式门 */
       if(!draw) return;
       const k=sk.key+'|'+String(draw).toLowerCase();
       delete _coolUntil[k];
@@ -5211,12 +5210,12 @@ try{
     };
     /* ignore_react=1 表示「不触发反应」。画廊模式下不抑制（浏览时要能看到反应）；
        游戏模式下按真源抑制。 */
-    const _ignoreReact=(rec)=>!!(OPT.gameMode && rec && rec.ignore_react);
+    const _ignoreReact=(rec)=>!!(rec && rec.ignore_react);
     /* 验收出口：闭包内函数探针读不到（同 §187 的教训），必须显式挂 window */
     try{ window.__l2CoolBlocked=_coolBlocked; window.__l2CoolMark=_coolMark;
          window.__l2CoolRelease=_coolRelease;
          window.__l2CoolDbg=()=>({until:Object.keys(_coolUntil), lock:Object.keys(_trigLock),
-                                  def:L2D_DEFAULT_LIMIT, gameMode:!!OPT.gameMode});
+                                  def:L2D_DEFAULT_LIMIT, gameMode:true});
          /* 🔴 2026-11-05 补 `OPT` 出口：`let OPT` 是**闭包变量**，探针写 `window.OPT` 是
             `undefined` ⇒ 无法切换 gameMode ⇒ 冷却永远测不到「游戏模式」那一侧
             ⇒ 实测报 `Cannot set properties of undefined (setting 'gameMode')`。
@@ -15479,11 +15478,42 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
       if(!A||!B||A.length!==B.length){ _splitCal[ck]=null; return null; }
       /* 左边界 = x 最小的两点（不写死顶点序：不同模型的三角带起始点不同，
          写死索引会在换模型时静默取错边——这条教训在装扮热区上已经吃过一次）。 */
-      const pick=(V)=>{
-        const order=V.map((pt,i)=>[pt[0],i]).sort((a,b)=>a[0]-b[0]).slice(0,2).map(o=>o[1]);
-        return order.map(i=>({x:V[i][0], y:V[i][1]}));
+      /* ═══ 🔴 2026-12-04：边界选「靠近画布中心的那条」而不是「x 最小的这条」═══
+      ## 缺陷（用户实测 feiteliekaer_4 / idle17 分屏线拖不动）
+      ```
+      旧实现：pick 固定取 x 最小的两点 = **左边界**
+      实测 ArtMesh271（本模型的分屏遮罩）：
+        左边界 v=-30 → -50.3,  v=30 → -90.4    ← 全程在画布 [-17,17] 之外
+        右边界 v=-30 →  24.4,  v=30 → -15.8    ← 正好扫过画布
+      ⇒ 拿左边界标定 ⇒ splitScreenX 返回 sx=-709..-2070（全负）
+      ⇒ splitHitAt 在画布内永远扫不到 ⇒ **拖动入口都进不去**
+      ```
+      ## 为什么不能固定取左或右
+      「遮罩方向」由模型作者决定：有的线裁左边、有的裁右边。
+      哪条边才是可见的分割线，只能看**它是否落在画布内**。
+      ## 判据
+      在 A（v=lo）和 B（v=hi）两个采样里，各取左右两条候选边，
+      选「**两端都更靠近画布中心**」的那条 —— 中线距离最小者。
+      这样：左裁模型选左边、右裁模型选右边，两种都正确。 */
+      const _pickEdge=(V)=>{
+        /* 返回 {left:[两点], right:[两点], leftAvg, rightAvg} */
+        const _ord=V.map((pt,i)=>[pt[0],i]).sort((a,b)=>a[0]-b[0]);
+        const _left=_ord.slice(0,2).map(o=>o[1]).map(i=>({x:V[i][0], y:V[i][1]}));
+        const _right=_ord.slice(-2).map(o=>o[1]).map(i=>({x:V[i][0], y:V[i][1]}));
+        const _avg=(arr)=>arr.reduce((s,p)=>s+p.x,0)/arr.length;
+        return {left:_left, right:_right, leftAvg:_avg(_left), rightAvg:_avg(_right)};
       };
-      const ca=pick(A), cb=pick(B);
+      const _ea=_pickEdge(A), _eb=_pickEdge(B);
+      /* 画布 x 中心恒为 0（V 空间原点在画布中心）⇒ 直接比绝对值 */
+      const _distLeft=Math.abs(_ea.leftAvg)+Math.abs(_eb.leftAvg);
+      const _distRight=Math.abs(_ea.rightAvg)+Math.abs(_eb.rightAvg);
+      const _useRight=_distRight<_distLeft;
+      const ca=_useRight?_ea.right:_ea.left;
+      const cb=_useRight?_eb.right:_eb.left;
+      try{ window.__l2SplitEdge=(window.__l2SplitEdge||0)+1;
+        window.__l2SplitEdgeLast={useRight:_useRight, distLeft:+_distLeft.toFixed(1),
+          distRight:+_distRight.toFixed(1), caX:[+ca[0].x.toFixed(1),+ca[1].x.toFixed(1)],
+          cbX:[+cb[0].x.toFixed(1),+cb[1].x.toFixed(1)]}; }catch(e){}
       /* ---------- 拖动界限（2026-10-30，用户需求：拖动要有界限，不能让一半完全消失）----------
          两条硬边界，都必须满足：
 
@@ -15610,10 +15640,63 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
         }
         /* 没有 map 数据时退回「顶点数=4 且 fan-in 最大」的结构遮罩 */
         if(best<0){
-          for(const key in fan){
-            const i=+key;
-            let vc=0; try{ vc=core.getDrawableVertexCount(i); }catch(e){}
-            if(vc===4&&fan[i]>bestFan){ bestFan=fan[i]; best=i; }
+          /* ═══ 🔴 2026-12-04：兜底改为「**动态验证会动**」而不是「顶点数=4 且 fan 最大」═══
+          ## 缺陷（用户实测 feiteliekaer_4 分屏线拖不动）
+          ```
+          旧兜底：for(fan) if(vc===4 && fan[i]>bestFan) best=i
+          ⇒ 选中 ArtMesh26(idx 845)：vc=4 ✓、fan 最大 ✓
+          ⇒ 但它**根本不被 touch_drag28 驱动**（maskCount=0，顶点恒定）
+          ⇒ splitCalib 里 grab(lo)/grab(hi) 得到完全相同的顶点
+          ⇒ la===lb ⇒ splitMove 里 if(Math.abs(xb-xa)<1e-6) return null
+          ⇒ **拖动恒返回 null**（dragging 有值、日志为空、值不变）
+          ```
+          ## 正确判据
+          「顶点数=4」只说明它是四边形，与它是否被这个参数驱动无关。
+          唯一可靠的判据是「改参数值后它的顶点确实动了」——直接测。
+          候选集仍取 fan>0（被当遮罩的件），逐个动态验证，取位移最大的。
+          ## 为什么不用「位移最大」单独作判据
+          ```
+          feiteliekaer_4 实测：TouchDrag6/7/8 位移 772.8 但 fan=0（不是遮罩件）
+                           ArtMesh271 位移仅 1.5 但 fan=10（真的是遮罩线）
+          ⇒ 遮罩必须 fan>0；在这类件里再选会动的那个。
+          ```
+          ## 性能
+          只在 best<0（PARAM_DRAWABLES 无数据）时执行；候选通常 <10 个，
+          每个做两次 setParameterValue+update，一次性结果缓存进 _splitMaskCache。 */
+          try{
+            const _sv=(function(){ try{ return +core.getParameterValueById(pid); }catch(e){ return null; } })();
+            const _grabV=(v)=>{
+              try{
+                core.setParameterValueById(pid, v); core.update();
+                const out=[];
+                for(let i=0;i<n;i++){ const p=core.getDrawableVertexPositions(i); out.push(p?[p[0],p[1]]:null); }
+                return out;
+              }catch(e){ return null; }
+            };
+            let _lo=null,_hi=null;
+            try{ const ix=core.getParameterIndex(pid);
+              if(ix>=0){ _lo=core.getParameterMinimumValue(ix); _hi=core.getParameterMaximumValue(ix); } }catch(e){}
+            if(_lo===null||_hi===null||!(_hi>_lo)){ _lo=-1; _hi=1; }
+            const _A=_grabV(_lo), _B=_grabV(_hi);
+            if(_sv!==null&&isFinite(_sv)) try{ core.setParameterValueById(pid,_sv); core.update(); }catch(e){}
+            if(_A&&_B){
+              let _bestD=0;
+              for(const key in fan){
+                const i=+key;
+                if(!_A[i]||!_B[i]) continue;
+                const d=Math.max(Math.abs(_B[i][0]-_A[i][0]), Math.abs(_B[i][1]-_A[i][1]));
+                if(d>1e-4 && d>_bestD){ _bestD=d; best=i; }
+              }
+              if(best>=0) try{ window.__l2SplitMaskFix=(window.__l2SplitMaskFix||0)+1; }catch(e){}
+            }
+          }catch(e){ try{ window.__l2SplitMaskErr=String(e).slice(0,120); }catch(e2){} }
+          /* 动态验证也没找到才退回旧兜底（保持原行为，不制造新回归） */
+          if(best<0){
+            for(const key in fan){
+              const i=+key;
+              let vc=0; try{ vc=core.getDrawableVertexCount(i); }catch(e){}
+              if(vc===4&&fan[i]>bestFan){ bestFan=fan[i]; best=i; }
+            }
           }
         }
       }catch(e){ best=-1; }

@@ -22948,3 +22948,223 @@ play("touch_head", MP.FORCE)  → true，组=touch_head  ✅（FORCE 豁免生�
 **保留。** 它管的那 4 条（冷却/互斥/反应门控/ignore_react）确实是"游戏的不自由限制"，
 画廊浏览时该放宽；但它不再管「播放中必须等」。
 
+---
+
+## §639 分屏线拖不动：splitMaskOf 兜底选错遮罩件（la===lb 恒 null）
+
+**日期**：2026-12-04
+**症状**（用户实测）：feiteliekaer_4 的分屏线判定区 `TouchDrag28` 拖不动。
+
+### 一、排查过程（七次误判，记录以免重走）
+
+```
+① 以为是门控回归 → 查 touch_drag28 完全不走 fireTrigger（它是纯参数拖动区）
+② 以为是窗口 hidden → rAF=1 确实被节流，但修好窗口后仍拖不动
+③ 以为是 __l2DragTarget 未消费 → splitMove 根本不走那条通道（它直接写 core）
+④ 以为是 mask 层拦截 → elementFromPoint 显示 CANVAS，#l2wrap 收到事件正常
+⑤ 以为是坐标算错 → 用 canvas 坐标 x=517 命中；wrap 中心 649 不命中
+   ⇒ 分屏线的实际命中带是 x=515~545（线的位置就是 530，不是画布中心）
+⑥ 以为是 down 标志 → actionFor('touchdrag28') 返回 null（正确，它无 action）
+⑦ 终于定位：__l2SplitDbg 显示 la === lb（两个标定端完全相同）
+```
+
+### 二、真正根因
+
+`splitMove` 里有一条硬性早退：
+
+```js
+const xa=V2S(edgeXAt(cal.la)), xb=V2S(edgeXAt(cal.lb));
+if(Math.abs(xb-xa)<1e-6) return null;   // ← la===lb ⇒ 拖动恒返回 null
+```
+
+而 `la`/`lb` 来自 `splitCalib` 对「遮罩件」在参数 lo/hi 两端的顶点采样。
+
+`splitMaskOf` 的兜底逻辑选错了遮罩件：
+
+```js
+// 旧兜底
+if(best<0){
+  for(const key in fan){
+    const i=+key;
+    let vc=0; try{ vc=core.getDrawableVertexCount(i); }catch(e){}
+    if(vc===4 && fan[i]>bestFan){ bestFan=fan[i]; best=i; }
+  }
+}
+```
+
+实测选中 **`ArtMesh26`（idx 845）**：`vc=4` ✓、`fan` 最大 ✓，
+但 **`maskCount=0` 且它根本不被 `touch_drag28` 驱动**（顶点恒为常量）。
+
+⇒ `grab(lo)` 与 `grab(hi)` 拿到完全相同的顶点 ⇒ `la === lb` ⇒ 拖动恒 null。
+
+### 三、正确判据
+
+**「顶点数=4」只说明它是四边形，与「它是否被这个参数驱动」无关。**
+
+唯一可靠的判据是「改参数值后它的顶点确实动了」——直接测。
+
+```js
+// 新兜底：候选集仍取 fan>0（被当遮罩的件），逐个动态验证，取位移最大的
+const _A=_grabV(lo), _B=_grabV(hi);      // lo/hi 两端各采样一次
+for(const key in fan){
+  const d=Math.max(|B[i][0]-A[i][0]|, |B[i][1]-A[i][1]|);
+  if(d>1e-4 && d>_bestD){ _bestD=d; best=i; }
+}
+// 动态验证也没找到才退回旧兜底（不制造新回归）
+```
+
+**为什么不能只按「位移最大」选**（实测 feiteliekaer_4）：
+
+```
+TouchDrag6/7/8  位移 772.8  但 fan=0   ← 不是遮罩件，选了也没用
+ArtMesh271      位移 1.5    但 fan=10  ← 真的是遮罩线（细线，位移本来就小）
+⇒ 必须先满足 fan>0（真的被当遮罩），再在这类里选会动的
+```
+
+### 四、验证
+
+```
+修复前：mask=845  la=[{-7.49,1.17},{-4.88,-1.72}]  lb=同 la  → la===lb: True  拖动恒 null
+修复后：mask=1112 la=[{-18.42,-4.39},{-10.12,34.91}] lb=[{-16.91,-4.26},{-8.60,35.04}]
+        la===lb: False  ✅    __l2SplitMaskFix: 1
+拖动实测：按下 -30 → 移动 → 值变成 30，__splitLog 记录 4 条
+```
+
+### 五、排查期的两个方法论教训
+
+**① `setParameterValueByIndex` 后必须先 `update()` 才能读顶点。**
+我第一版验证脚本写成「设值 → 立刻 `getDrawableVertexPositions`」，
+得到 `A===B` 的错误结论（读到的是旧缓冲）。加 `update()` 后才看到真实位移 1.5。
+
+**② 分屏线的命中坐标要用线本身的屏幕位置，不能用画布/容器中心。**
+```
+画布 canvas:  x=0~1034（含留白）
+容器 l2wrap:  x=285~1012，中心 649
+分屏线实际:   x=515~545（线画在参数值对应的位置，不是容器中心）
+```
+用 649 调 `__splitHitAt` 恒返回 null —— 那不是「线不存在」，是「点不在线上」。
+
+### 六、涉及文件
+
+- `gallery_src/index.html` — `splitMaskOf` 兜底段改为动态验证
+- 诊断出口：`__l2SplitDbg()`（la/lb/sx/mask）、`__l2SplitMaskFix`（生效次数）、`__l2SplitMaskErr`
+
+---
+
+## §640 分屏线落点边界选错（左边界 vs 右边界）+ 删除「游戏模式」开关
+
+**日期**：2026-12-04  **接**：§639
+
+### 一、§639 只修了一半
+
+§639 修了 `splitMaskOf`（遮罩件选错），但用户实测 `idle17` 下**仍然拖不动**。
+
+真正还有第二层缺陷：
+
+```js
+// splitCalib 里，旧实现固定取「x 最小的两点」= 左边界
+const pick=(V)=>{
+  const order=V.map((pt,i)=>[pt[0],i]).sort((a,b)=>a[0]-b[0]).slice(0,2).map(o=>o[1]);
+  return order.map(i=>({x:V[i][0], y:V[i][1]}));
+};
+```
+
+**实测 feiteliekaer_4 的 `ArtMesh271`（分屏遮罩）在参数 v=-30/30 两端的边界：**
+
+```
+画布 x 范围: [-16.96, 16.96]
+
+v=-30  左边界 -50.3   右边界  24.4
+v= 0   左边界 -69.4   右边界   5.2
+v= 30  左边界 -90.4   右边界 -15.8
+
+⇒ 左边界全程在画布外（-50 ~ -90）
+⇒ 右边界正好扫过画布（24.4 → -15.8）
+```
+
+**旧实现取左边界 ⇒ `splitScreenX` 返回 sx=-709~-2070（全负）**
+**⇒ `splitHitAt` 在画布内永远扫不到 ⇒ 拖动入口都进不去。**
+
+### 二、修法：选「更靠近画布中心的那条边」
+
+```js
+const _pickEdge=(V)=>{
+  const _ord=V.map((pt,i)=>[pt[0],i]).sort((a,b)=>a[0]-b[0]);
+  const _left =_ord.slice(0,2)  .map(o=>o[1]).map(i=>({x:V[i][0], y:V[i][1]}));
+  const _right=_ord.slice(-2) .map(o=>o[1]).map(i=>({x:V[i][0], y:V[i][1]}));
+  const _avg=(arr)=>arr.reduce((s,p)=>s+p.x,0)/arr.length;
+  return {left:_left, right:_right, leftAvg:_avg(_left), rightAvg:_avg(_right)};
+};
+// 比两端到原点（画布中心）的总距离，取小的那条
+const _useRight = (|_ea.rightAvg|+|_eb.rightAvg|) < (|_ea.leftAvg|+|_eb.leftAvg|);
+```
+
+**为什么不能固定取左或右**：遮罩方向由模型作者决定，有的线裁左边、有的裁右边。
+哪条才是可见的分割线，只能看**它是否落在画布内**。
+
+**验证（idle17）**：
+```
+修复前 edgeV=[-90.44,-40.07]  sx=-709~-2070  扫不到
+修复后 edgeV=[-26.02, 24.35]  sx= 420~1781   45 行命中 ✅
+拖动实测：按在线上 → hit 命中 → splitMove 调用 5 次 → 值 30→19.99
+```
+
+⚠️ **注意**：在 `idle`（非 idle17）下，两条边界都偏向画布外，
+此时选出来的仍是「相对更近」的那条 —— `splitHitAt` 可能扫不到。
+**这不是 bug**：那个动作里线本来就不可见（分屏线只在部分动作出现）。
+
+### 三、删除「游戏模式」开关（用户裁定）
+
+**用户实测结论**：四条限制测试下来没有负面影响，可以常驻。
+
+**而且用户给了 `limit_time` 的关键反例**（推翻了我上一轮的建议）：
+
+```
+同一位置有顺序动作 1、2、3
+快速连点 ⇒ 1 和 2 各播 0.1 秒就被打断 ⇒ 直接跳到 3
+⇒ limit_time=1 秒正是防这个
+```
+
+**⇒ 我上一轮把 `limit_time` 归类为「游戏的不自由限制」是错的，它属于「动作完整性保护」。**
+
+**改动**：
+
+| 位置 | 改动 |
+|---|---|
+| 按钮 HTML | 删除 `<button data-k="gameMode">` |
+| `let OPT` | 移除 `gameMode:false` 字段 |
+| `_reactBlocked` | `if(!OPT.gameMode) return false` → 直接 `return _reactBlockedRaw(rec)` |
+| `_coolBlocked` / `_coolMark` / `_coolRelease` / `_coolClear` | 删除 4 处 `if(!OPT.gameMode) return` |
+| `_ignoreReact` | `!!(OPT.gameMode && rec && rec.ignore_react)` → `!!(rec && rec.ignore_react)` |
+| 调试出口 | `gameMode:!!OPT.gameMode` → `gameMode:true`（保持出口形状不变） |
+
+**四条限制现在的语义**：
+
+| # | 限制 | 性质 | 状态 |
+|---|---|---|---|
+| 1 | `react_condition` | 状态条件 | ✅ 常驻 |
+| 2 | `limit_time` | **防连点打断（动作完整性）** | ✅ 常驻 |
+| 3 | 触发互斥 | 同上 | ✅ 常驻 |
+| 4 | `ignore_react` | 专注单区（防并发） | ✅ 常驻 |
+
+### 四、关于「播放中 100% 拦截」是否还需要
+
+**需要，而且不能删。** 三者职责不同：
+
+```
+① limit_time / 互斥    —— 管「同一个区」的重复触发（防连点跳动作）
+② 播放中 100% 拦截     —— 管「任意区」在非待机动作播放期间（防跨区打断）
+③ ignore_react         —— 管「按住某区时其他区」的并发抑制
+```
+
+**① 只防同区，防不住「播着 touch_idle16 时点 touch_head」这个跨区场景。**
+用户实测过：没有 ② 时 `touch_idle16` 会被 `touch_head` 打断。
+⇒ **② 必须保留（已在 `play()` 入口，不受任何开关控制）。**
+
+### 五、涉及文件
+
+- `gallery_src/index.html`
+  - `splitCalib` 的 `pick` → `_pickEdge` + `_useRight` 判据
+  - 删除 `gameMode` 按钮、OPT 字段、6 处消费点
+- 诊断出口：`__l2SplitEdge`（调用次数）/ `__l2SplitEdgeLast`（选边详情）/ `__l2SplitMaskFix`
+
