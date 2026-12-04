@@ -5017,3 +5017,145 @@ Start-Process cmd -ArgumentList "/c","start `"`" `"$callback`"" -Verb RunAs -Wai
 - `.diag/unity_l2d/Assets/Editor/AlCameraPersist.cs` — 停播后写回相机参数
 - `.diag/unity_l2d/Assets/Scripts/AlPrefabProbe.cs` — 只读诊断（绝不改相机）
 - 真源：`Output/gallery_v2/anim_state.json`、`Output/Live2D/<模型>/`
+---
+
+## WF-71: 通用管线 + 逐模型数据 + 降级语义（2026-12-04 收敛）
+
+**用途**：当要批量为 N 个同类资源（Live2D 模型 / Spine 皮肤 / 立绘）做「提取 → 转换 → 产出配置」，
+而各资源的数据结构一致、内容各不相同时，用这一条组织代码，避免滑向两个常见极端：
+**为某个模型写特例**（不可维护）或**假设所有模型数据齐全**（必定在部分模型上崩）。
+
+**判据入口**：只要出现下面任一情况，就说明该走这条而不是逐模型硬编码：
+
+- 同一份代码要处理 N 个模型，且模型间差异只在**数据**（条目数、位移值、索引），不在**算法**
+- 数据源有多个版本/快照，老资源缺字段是常态而非异常
+- 消费端（网页/查看器）对缺失字段**有能力兜底**（回退默认值、跳过该条）
+
+---
+
+### 一、把代码切成三层，每层的通用性单独判定
+
+| 层 | 例子 | 通用性 | 判定依据 |
+|---|---|---|---|
+| **① 格式解析层** | moc3 解析、motion 转换、贴图导出、physics 归一化注入 | **算法完全通用** | 同一份代码不需要 `if (模型名 === ...)`；跨版本靠格式自身的表结构。实测：Cubism moc3 v4/v5 节表布局一致（表项 117/129），参数 max/min/default 都在 `表[51]/[52]/[53]`，取值方式对每个模型相同 |
+| **② 配置烘焙层** | 查 `ship_l2d.lua` 得机器条目、查位移表得 `mainui_shift`、取 `idle_index` | **代码通用，产出逐模型不同** | 代码只有一份，但每个模型查出来的 `entries`/位移/索引都不同。**这一层是数据驱动的，不是逻辑分支驱动的** |
+| **③ 消费兜底层** | 网页端缺 offset 时回退默认取景、缺机器条目时跳过该条 | **逐场景实现** | 必须有，否则第②层的降级会变成静默错误（见第三节） |
+
+**关键认知**：所谓「对每个模型都做同样的烘焙」是**误读**。
+准确说法是「**一份通用管线 + 逐模型的输入数据**」。
+一旦你在第①层写了模型特例，说明你没找对格式规律；
+一旦你在第②层假设数据齐全，说明你没看过老资源。
+
+---
+
+### 二、逐模型数据：用「精确键直查」，禁止宽度/命名启发式
+
+SIREN `scripts/extract/lua.js` 的 `bakeL2dFromSources()` 是范本：
+
+```js
+// 入参可以是 skinId（数字）也可以是 painting（名字），两条路都直查模板
+if (/^\d+$/.test(skinRef)) {
+  skinId   = parseInt(skinRef);
+  template = readSkinTemplate(templateText, skinId);       // 按 id 精确查
+  painting = template.painting;
+} else {
+  painting = skinRef;
+  template = readTemplateByPainting(templateText, painting); // 按 painting 精确查
+  skinId   = parseInt(template.id);
+}
+
+// 机器条目：按模板里的 ship_l2d_id 逐条精确查，不做任何补零/截断猜测
+const l2dIds = Array.isArray(template.ship_l2d_id) ? template.ship_l2d_id : [];
+const byKey  = l2dIds.length
+  ? new Map(parseShipL2d(sources.shipL2d).map((e) => [e.key, e]))
+  : new Map();
+```
+
+**为什么禁启发式**（SIREN 实测踩过的坑，见其 `extract.md`）：
+
+- `ship_l2d` 的键 = `skinId` 直接连缀序号，**序号宽度不定**：老皮肤 1 位（`4990521`），
+  新皮肤 2 位补零（`81801101`）。按宽度补零/截断的猜测必错。
+  ⇒ 只按模板 `ship_l2d_id` 给的**精确字符串**直查。
+- 目录匹配 `painting` 到 hashes 表时**必须大小写不敏感**（模板可能出现 `Z46_2` 这种大写）。
+- 阵营字段不能用「模板 id 尾数」推断（`qiye_9` 教训），要扫 statistics 的 `nationality`。
+
+**通用规律**：游戏配置表里的键经常是「语义 id 的字符串拼接」，
+拼接规则随版本变。**唯一可靠的做法是拿上游已经给你的精确键去查，不要自己重建键。**
+
+---
+
+### 三、降级语义：区分「可降级」与「不可降级」，且每次降级都要有出口
+
+SIREN 的降级策略是**宁可产出结构合法的缺字段产物，也不中断烘焙**——
+但前提是**每个降级点都有 warn 日志 + 消费端有兜底**。三类降级：
+
+| 场景 | 降级动作 | 消费端兜底 | 是否可接受 |
+|---|---|---|---|
+| 老皮肤无 `ship_l2d_id` | `entries` 落**空数组**，照常产出 `l2d.json` | 查看器按 Live2DPainting 默认语义取景（根缩放 52 + 原点位移） | ✅ 可降级 |
+| 模板有条目、快照缺失 | `warn` 声明缺哪些键 → `filter(e => e)` **过滤掉**，不落 `null` 条目 | 缺的条目不参与渲染 | ✅ 可降级 |
+| 快照缺整份位移文件 | `mainui_shift` 落 `null` | 取景回退表外常量位移 | ✅ 可降级 |
+| 格式解析失败（moc3 头坏、贴图解码失败） | 抛错 | —— | ❌ **不可降级**，必须非零退出 |
+
+**三条硬规则**：
+
+1. **缺键必须过滤，不许落 `null` 占位**。
+   SIREN 注释原文：「缺键条目落 null 会毒化机器循环」。
+   `null` 进数组后，下游 `for (const e of entries) e.key` 直接崩，
+   而且崩在渲染期而不是烘焙期，错误现场离根因很远。
+
+2. **降级必须留 warn，且 warn 要能指名缺了什么**。
+   只写「部分数据缺失」等于没写。要写成
+   `皮肤 403143（feiteliekaer_4）ship_l2d.lua 缺少条目: ["81801101"]`。
+
+3. **降级 ≠ 允许占位产物伪装成功**。
+   两者的分界：**降级后的产物仍能被消费端正确解释**（空数组 = 没有条目，语义正确）；
+   **占位产物是「结构合法但内容为假」**（如 `"Curves":[]` 冒充「这个动作本来就没曲线」）。
+   ⚠️ 后者是静默失败，必须显式报错并非零退出。
+   判据：问「消费端看到这个空值时，得出的结论是不是和真实情况一致」——
+   是 → 降级；否 → 造假，禁止。
+
+---
+
+### 四、执行顺序（照着做）
+
+```
+① 先定三层边界：哪些是格式算法（通用），哪些是查表（逐模型），哪些是兜底（消费端）
+② 把「逐模型」那层的每个输入都找出来，确认每个都有精确键可用
+   —— 找不到精确键的，去查上游模板字段，不要自己重建
+③ 给每个「数据可能缺」的点写降级分支 + warn + 消费端兜底，逐条列成表
+④ 找 3 个样本：① 数据齐全的 ② 老模型缺字段的 ③ 边界情况（无该配置整份文件）
+   三个都跑通再全量（本项目 AGENTS.md 的样本先行规则）
+⑤ 全量后统计降级触发次数，非零不是失败，但要能解释每一个
+```
+
+---
+
+### 五、踩坑记录
+
+- **把「通用」理解成「所有模型产出一样」**：这是本轮用户提问的原始误解。
+  实际是代码通用、产出逐模型不同。判断方法：看第②层是不是在查表，查表就必然逐模型不同。
+- **moc3 跨版本不能靠猜**：v4/v5 的节表布局一致（表项 117/129），
+  但**必须先验证再断言**，判据是「读 51/52/53 三个节，值域是否落在合法区间」，
+  不是「版本号字节是 4 还是 5」。
+- **physics 归一化必须注入**：游戏运行时读 `_rig` 私有的 `Normalization`，
+  缺了则**物理输出全部趴平**（不是抖动、不是报错，是完全不动）。
+  这是「缺字段导致静默错误」的典型，属于**不可降级**类。
+  SIREN 的做法是「两边设置数不齐或任一条缺 Normalization 时放弃注入落原文，不落半成品」。
+- **首末值均为 0 的开关曲线会被剔除**，因为「节点学不到回零边」。
+  这是**有意的降级**，但必须在 runtime 侧有对应补账（SIREN 在 `interaction/runtime.js applyEnd()`）。
+  ⇒ **任何剔除操作都要在全库搜它的补账点**，否则删了没人补。
+
+---
+
+### 六、涉及文件
+
+- SIREN 参考实现（`.diag/ref_siren/SIREN-main/`，只读，不入库）：
+  - `scripts/extract/lua.js` — `bakeL2dFromSources()` / `readTemplateByPainting()` / `parseShipL2d()`
+  - `scripts/extract/moc3.js` — `moc3ParamTables()`（v4/v5 同构解析）
+  - `scripts/extract/physics.js` — `injectPhysicsNormalization()`
+  - `scripts/extract/motion.js` — `constantKeys()` / `boundarySwitchLike()`（曲线剔除）
+  - `.agent/extract.md` — 烘焙约定原文
+- 本项目对应实现：`scripts/build_ship_l2d_map.py`（逐模型查表的第②层）、
+  `scripts/diag/build_ship_l2d_tips.py`（已随提示光球功能移除，仅作历史参考）
+- 相关判据：`docs/WORKFLOWS.md` WF-15（承重文件白名单）、
+  `safe-pipeline-fix-targeted-rerun` 技能（换源零回退比对）
