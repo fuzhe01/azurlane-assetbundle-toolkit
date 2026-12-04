@@ -3390,6 +3390,58 @@ try{
     }
   }
 }catch(e){ try{ window.__l2CarryErr=String(e).slice(0,120); }catch(e2){} }
+/* ═══ 🔴 2026-12-04：**实时拖拽参数不得进 carry**（分屏线拖不动的真根因）═══
+## 症状
+`touch_drag28`（feiteliekaer_4 分屏线）拖动时 `splitMove` 明明写了新值，
+但下一帧就被压回旧值 —— 实测 `pins` 里残留 `{touch_drag28: 30}` 在每帧重申。
+## 根因
+`touch_drag28` 出现在 31 个 clip 的 `carry` 里（曲线首末值恰好都非零），
+被并入 `stateParams` ⇒ 复位豁免 + 每帧 pin 重申 ⇒ **压死实时拖动**。
+## 判据
+`ship_l2d_map` 里 `kind === "drag"` 的行是**实时拖拽参数**（用户手在拖），
+值由 `splitMove` / `dragMove` 逐帧写入 ⇒ 任何跨动作保留都会冲突 ⇒ 必须剔除。
+## 🔴 时序（本轮踩到）
+`KEY2ROWS_CACHE` 是**异步 fetch** 填的（`loadShipL2dMap`）。
+本段在模型挂载时同步执行 ⇒ 那时缓存还是空 ⇒ `_dragParams` 恒空 ⇒ 剔除不生效
+（实测 `__l2CarryDragExcluded === undefined`）。
+⇒ 必须在 `loadShipL2dMap()` 完成后**再跑一次**，且要**同步清掉已并入 stateParams 的项**。
+## 影响面（全库实测）
+30 个 drag 参数被误收：aerbien_3(2) / ankelelqi_3(6) / aogusite_4(1) /
+baiyanjuren_4(1) / feiteliekaer_3(1) / feiteliekaer_4(1) / gaoxiong_7(2) 等。 */
+const _applyCarryDragExclusion=()=>{
+  try{
+    const _rowsD=(KEY2ROWS_CACHE&&KEY2ROWS_CACHE[sk.key])||[];
+    if(!_rowsD.length) return false;          /* 缓存还没到，交给下一轮 */
+    const _dragParams=new Set();
+    for(const _r of _rowsD){
+      if(_r && _r.kind==='drag' && _r.param) _dragParams.add(String(_r.param));
+    }
+    if(!_dragParams.size) return true;
+    let _rm=0;
+    for(const _p of _dragParams){
+      if(carryParams.delete(_p)) _rm++;
+      /* ⚠️ 已并入 stateParams 的也要摘掉，否则每帧 pin 重申依旧生效 */
+      if(stateParams.delete(_p)) _rm++;
+      /* 残留 pin（历史状态）也要清，否则压低首次拖动 */
+      try{
+        const _as=(window.__actionStatePinsByModel||{})[sk.key];
+        if(_as && _p in _as) delete _as[_p];
+      }catch(e){}
+    }
+    try{ window.__l2CarryDragExcluded=_rm; window.__l2CarryN=carryParams.size;
+         window.__l2StateN=stateParams.size; }catch(e){}
+    return true;
+  }catch(e){ try{ window.__l2CarryDragErr=String(e).slice(0,120); }catch(e2){} return true; }
+};
+/* ① 同步试一次（缓存可能已就绪） */
+const _cdOk=_applyCarryDragExclusion();
+/* ② 没就绪则等 loadShipL2dMap 完成（异步），再跑一次 */
+if(!_cdOk){
+  try{
+    Promise.resolve(loadShipL2dMap()).then(()=>{ _applyCarryDragExclusion(); })
+      .catch(()=>{});
+  }catch(e){}
+}
 for(const _p of carryParams) stateParams.add(_p);
 try{ window.__l2CarryN=carryParams.size; window.__l2StateN=stateParams.size; }catch(e){}
 /* 验收出口（只读）：暴露本模型的 chain 数据快照，供探针核对

@@ -23168,3 +23168,103 @@ const _useRight = (|_ea.rightAvg|+|_eb.rightAvg|) < (|_ea.leftAvg|+|_eb.leftAvg|
   - 删除 `gameMode` 按钮、OPT 字段、6 处消费点
 - 诊断出口：`__l2SplitEdge`（调用次数）/ `__l2SplitEdgeLast`（选边详情）/ `__l2SplitMaskFix`
 
+---
+
+## §641 分屏线拖不动第三层：实时拖拽参数被 carry 机制钉死
+
+**日期**：2026-12-04  **接**：§639 / §640
+
+### 一、三层缺陷的最后一层
+
+§639 修了「遮罩件选错」，§640 修了「边界选错」，但用户实测**仍然拖不动**。
+
+第三层的决定性证据：
+
+```
+splitMove 写了 19.99（__splitLog 有记录）
+但参数下一帧就变回 29.9588
+⇒ __l2DragTarget 里残留 {"touch_drag28": 29.9588}
+⇒ actionStatePinsByModel 里残留 {"touch_drag28": 30}
+```
+
+**清掉 pins 与 dragTarget 后，值立刻稳定在 19.99。**
+⇒ **是 pin 每帧重申在压死实时拖动。**
+
+### 二、根因：§636 的 carry 机制把「实时拖拽参数」当成了「跨动作状态」
+
+```
+touch_drag28 出现在 31 个 clip 的 carry 表里（曲线首末值恰好都非零）
+⇒ build_clip_state_carry 把它收进 carry
+⇒ 前端并入 stateParams（复位豁免全集，§636）
+⇒ 每帧按 pin 重申 ⇒ 用户手拖的值被旧值覆盖
+```
+
+**判据错了**：`carry` 的原始判据是「首/末值非零」，但没排除**实时拖拽参数**。
+
+`ship_l2d_map` 里 `kind === "drag"` 的行就是这类：值由 `splitMove` / `dragMove`
+**逐帧写入**，任何跨动作保留都会与之冲突。
+
+**全库影响面**：30 个 drag 参数被误收 ——
+`aerbien_3`(2) / `ankeleiqi_3`(6) / `aogusite_4`(1) / `baiyanjuren_4`(1) /
+`feiteliekaer_3`(1) / `feiteliekaer_4`(1) / `gaoxiong_7`(2) / `geliqiya_2`(1) 等。
+
+### 三、修法
+
+```js
+const _applyCarryDragExclusion=()=>{
+  const _rowsD=(KEY2ROWS_CACHE&&KEY2ROWS_CACHE[sk.key])||[];
+  if(!_rowsD.length) return false;              // 缓存没到，交给下一轮
+  const _dragParams=new Set();
+  for(const _r of _rowsD){
+    if(_r && _r.kind==='drag' && _r.param) _dragParams.add(String(_r.param));
+  }
+  for(const _p of _dragParams){
+    carryParams.delete(_p);                     // 从 carry 剔除
+    stateParams.delete(_p);                     // ⚠️ 已并入的也要摘
+    const _as=(window.__actionStatePinsByModel||{})[sk.key];
+    if(_as && _p in _as) delete _as[_p];         // ⚠️ 残留 pin 也要清
+  }
+  return true;
+};
+```
+
+### 四、🔴 时序坑（本轮踩到，第一版无效的原因）
+
+```
+KEY2ROWS_CACHE 是异步 fetch 填的（loadShipL2dMap）
+本段在模型挂载时同步执行 ⇒ 那时缓存还是空 ⇒ _dragParams 恒空 ⇒ 剔除不生效
+实测：__l2CarryDragExcluded === undefined（一眼看出没跑）
+```
+
+**修法**：同步试一次，没就绪则等 `loadShipL2dMap()` 完成再跑一次。
+
+```js
+const _cdOk=_applyCarryDragExclusion();
+if(!_cdOk){
+  Promise.resolve(loadShipL2dMap()).then(()=>{ _applyCarryDragExclusion(); }).catch(()=>{});
+}
+```
+
+### 五、验证
+
+```
+修复前：CarryDragExcluded=undefined  carry=272  pins={touch_drag28:30}
+        拖动 → 值被压回 29.9588
+
+修复后：CarryDragExcluded=1          carry=271  pins={}
+        拖动 → __splitLog 6 条记录，值 -30 → -18  ✅
+```
+
+### 六、测试方法论：CDP 派发 PointerEvent 对某些场景无效
+
+本轮用 `Input.dispatchMouseEvent` 派发时 `splitMove` 恒不触发（`afterDown=0`、`log=0`），
+改用**页面内 `new PointerEvent(...)` + `dispatchEvent`** 后立刻正常（`moves=[1,2,3,4,5,6]`）。
+
+⇒ 排查交互类缺陷时，**CDP 派发失败不等于产品逻辑有问题**，
+先用页面内事件做一次对照，能省掉大段误判。
+
+### 七、涉及文件
+
+- `gallery_src/index.html` — 新增 `_applyCarryDragExclusion`（含异步二次执行）
+- 诊断出口：`__l2CarryDragExcluded`（剔除数）/ `__l2CarryDragErr` / `__l2CarryN` / `__l2StateN`
+
