@@ -468,6 +468,41 @@ quick **61/61 全绿**；full 模式含 L1 全量约 50 分钟 |
 
 ---
 
+## 2.16 全库 Live2D 体检脚本 + 三项批量修复（2026-12-04）✅
+
+**工具**：scripts/diag/l2d_health_check.py（7 道检查 / 264 模型 / 离线约 2 分钟）
+
+| 检查项 | 判据 | 结果 |
+|---|---|---|
+| A 配置行对齐 | 皮肤表 ship_l2d_id ↔ map 行 id | ✅ |
+| B 动作可达性 | 磁盘 motion3 − (区action ∪ idle组 ∪ chain) | warn=3（游戏侧未下发） |
+| C 参数量程 | moc3 参数都有 {min,max,default} 且自洽 | ✅ |
+| D 曲线 Target 排序 | Model→Parameter→PartOpacity | ✅（A/B 实验证明无害） |
+| E 拖拽参数污染 | kind=='drag' 不得进 carry | ✅ |
+| F 分屏线标定 | 分屏线参数在 moc3 量程表里 | ✅ |
+| G 门控自洽 | gated 参数在 moc3 且非每帧量 | ✅ |
+
+**结果**：error **143 → 0**，warn 3，info 288
+
+**三项批量修复**：
+1. **drag 参数污染 carry**（17 模型 / 30 参数）——uild_clip_state_carry.py 新增
+   drag_params_of()，carry 不再收 kind=='drag'。零回退验证：3 样本 carry 精确减
+   1/6/0，state 变动 0，全库去掉 30 项、新增 0 项。
+2. **120 个「无交互配置」模型**——查证为真源 ship_l2d_id 全空（HitAreas 恒为 3），
+   不是缺陷，判 info。
+3. **1808 个曲线未排序**——A/B 实验（乱序 307 变化 vs 排序 305 变化）证明内核不依赖
+   排序，原「遇切换即停」假设被否证，判 info。
+
+**同时修掉 4 处判据错误**（详见 [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) §642）：
+A 误用 skin_id 分组 / _hx 未回退母版 / F 误要求曲线变化 / B 误判 error。
+
+**运行方式**：
+`
+py -3 scripts/diag/l2d_health_check.py                    # 全库
+py -3 scripts/diag/l2d_health_check.py --model ougen_8    # 单模型
+py -3 scripts/diag/l2d_health_check.py --fail-on warn     # CI 闸门
+`
+
 ## 2.15 全库冗余清理 第二批（2026-12-04）✅
 
 | 指标 | 第一批后 | 第二批后 | 本轮释放 |

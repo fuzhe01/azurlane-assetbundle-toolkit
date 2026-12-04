@@ -23268,3 +23268,102 @@ if(!_cdOk){
 - `gallery_src/index.html` — 新增 `_applyCarryDragExclusion`（含异步二次执行）
 - 诊断出口：`__l2CarryDragExcluded`（剔除数）/ `__l2CarryDragErr` / `__l2CarryN` / `__l2StateN`
 
+---
+
+## §642 全库体检脚本 + 三项批量修复（error 143 → 0）
+
+**日期**：2026-12-04  **接**：§639 / §640 / §641
+
+### 一、背景：从「用户报一个我查一个」到「自动全量体检」
+
+前几轮连踩四个坑（分屏线拖不动三层 + 动作不播），全靠用户实测发现。
+根因不是能力问题，是**没有一道全量体检**——改完只能靠人工点。
+
+本轮把它建起来了：`scripts/diag/l2d_health_check.py`，7 道检查，264 模型，离线约 2 分钟。
+
+| 项 | 检查 | 判据 |
+|---|---|---|
+| A | 配置行对齐 | 皮肤表 `ship_l2d_id` ↔ `ship_l2d_map` 行 id |
+| B | 动作可达性 | 磁盘 motion3 − (区 action ∪ idle组 ∪ chain) |
+| C | 参数量程 | moc3 参数都要有 `{min,max,default}` 且自洽 |
+| D | 曲线 Target 排序 | Model→Parameter→PartOpacity 单调 |
+| E | 拖拽参数污染 | `kind=='drag'` 参数不得进 carry |
+| F | 分屏线标定 | 分屏线参数必须在 moc3 量程表里 |
+| G | 门控自洽 | gated 参数在 moc3 且非每帧量 |
+
+### 二、三项批量修复
+
+#### ② drag 参数被收进 carry（17 模型 / 30 参数）
+
+`build_clip_state_carry.py` 新增 `drag_params_of(model)`，`kind=='drag'` 的参数
+不再写入 carry。原因见 §641：这类参数由前端逐帧写，carry 会每帧 pin 重申压死拖动。
+
+**零回退验证**（旧版脚本 vs 新版，3 样本）：
+```
+feiteliekaer_4  carry 272→271  去掉 touch_drag28        ✅ 期望==实际
+ankeleiqi_3     carry 357→351  去掉 6 个 drag 参数      ✅
+ougen_8         carry 249→249  无变化                    ✅
+三个样本 state 全部 0 变化，新增 0 个 —— 精确剔除无误伤
+```
+**全库重跑结果**：17 模型变化，carry 共去掉 30 项，新增 0 项，state 变动 0 项。
+
+#### ① 120 个「无交互配置」模型 —— 不是缺陷
+
+初版判 error，实测后归为 info：
+
+```
+120 个无配置模型：
+  96 个皮肤表里有 painting 行，但 ship_l2d_id 全空
+  24 个皮肤表里连 painting 行都没有
+  ⇒ 零个有 lid 数据 ⇒ 真源本来就没有交互配置
+它们 model3.json 的 HitAreas 恒为 3（只有 TouchHead/Body/Special）
+对照：有配置的 144 个，142 个 HitAreas>=4，中位数 24
+```
+
+#### ③ 曲线 Target 排序 —— 实测无害，A/B 实验否证
+
+原判据写「内核遇 Target 切换即停」，但**那句话没有任何源码或文档证据**，是推测。
+
+**A/B 实验**（`shuixinghao_2` 的 `idle15`，1086 条曲线，
+312 处 `PartOpacity→Model` 乱序，乱序点后还有 772 条 Parameter）：
+
+```
+A 乱序版（原文件）                变化 307 个参数
+B 排序版（按 Model→Param→Part）   变化 305 个参数
+⇒ 两者几乎相同 ⇒ Cubism 内核按数组顺序**独立求值**，不检查 Target 顺序
+```
+
+**旁证**：全库 1808/8270（21.9%）未排序，若假设成立那 1780 个文件都会有大量
+参数失效，早就表现为「大面积动作不动」——但运行时实测 110/110 动作全部正常。
+
+⇒ 降为 info（只记保真度分布，不当缺陷）。
+
+### 三、排查中修掉的 4 处**判据错误**（比 bug 更值得记）
+
+| # | 错误判据 | 实测反例 | 正解 |
+|---|---|---|---|
+| 1 | A 按 `ship_skin_id` 分组 | `telafaerjia_2` 与 `shi_2` 的 skin_id 同为 101170，但 lid 分别 13/33 行 | 按皮肤表 `ship_l2d_id` 分组 |
+| 2 | `_hx` 无特殊处理 | `xinnong_3_hx` 在皮肤表查不到 ⇒ 兜底按 skin_id 反而更严 ⇒ 误报缺 3 行 | `_hx` 回退到母版 lid |
+| 3 | F 要求「曲线两端要变化」 | `touch_drag28` 已知**能拖**，曲线却也全 `[0,0]`，与报错的 `touch_drag5` 形态完全相同 | 分屏线标定不读曲线，只查参数在 moc3 里 |
+| 4 | B 缺动作判 error | 3 例配置与真源一致，但 model3 里根本没该组，同模型其它动作全正常 | 游戏侧未下发 ⇒ warn |
+
+**共同教训**：判据必须能对**已知阳性 + 已知阴性**各给出正确结论。
+上面 4 条都是「只看过一种情况就下判断」，没做双向对照。
+
+### 四、最终结果
+
+```
+error: 0    warn: 3    info: 288
+
+A 配置行对齐   ✅   B 动作可达性  warn=3（游戏侧未下发，与游戏一致）
+C 参数量程     ✅   D 曲线排序     ✅（实测无害）
+E 拖拽参数污染 ✅   F 分屏线标定   ✅   G 门控自洽 ✅
+```
+
+### 五、涉及文件
+
+- 新增 `scripts/diag/l2d_health_check.py`（7 道检查，`--model` / `--json` / `--fail-on`）
+- 新增 `scripts/diag/analyze_curve_order_impact.py`（曲线排序影响面离线分析）
+- 改 `scripts/build_clip_state_carry.py`（`drag_params_of` + carry 过滤）
+- 重跑 `Output/gallery_v2/motion_chain.json`（264 模型）
+

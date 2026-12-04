@@ -171,7 +171,7 @@ def load_ranges(model):
     return d.get(model) or {}
 
 
-def classify_clip(motion_path, ranges):
+def classify_clip(motion_path, ranges, drag_set=None):
     """返回 (state, carry)，各为 {pid: [首值, 末值]}"""
     try:
         d = json.load(io.open(motion_path, encoding='utf-8'))
@@ -200,8 +200,56 @@ def classify_clip(motion_path, ranges):
         if default_switch_like(rng) and (all_switch_like(vals, rng) or boundary_switch_like(vals, rng)):
             state[pid] = [round(vals[0], 4), round(vals[-1], 4)]
         elif abs(vals[0]) > EPS or abs(vals[-1]) > EPS:
+            # 🔴 2026-12-04：实时拖拽参数不进 carry（见 drag_params_of 的注释）
+            # 用户手在拖的参数由前端 splitMove/dragMove 逐帧写入，
+            # carry 会让它每帧从 pins 重申 ⇒ 旧值覆盖新值 ⇒ 拖不动（§641）。
+            if drag_set and pid in drag_set:
+                continue
             carry[pid] = [round(vals[0], 4), round(vals[-1], 4)]
     return state, carry
+
+
+_MAP_CACHE = {}
+
+
+def _load_map():
+    """读 ship_l2d_map.json（带缓存，全库跑时只读一次）"""
+    if _MAP_CACHE:
+        return _MAP_CACHE
+    p = os.path.join(P.GALLERY_OUT or '', 'ship_l2d_map.json')
+    if not os.path.exists(p):
+        return _MAP_CACHE
+    try:
+        _MAP_CACHE.update(json.load(io.open(p, encoding='utf-8')) or {})
+    except Exception:
+        pass
+    return _MAP_CACHE
+
+
+def drag_params_of(model):
+    """本模型里 kind == 'drag' 的参数集合（实时拖拽参数）。
+
+    ## 为什么必须从 carry 里剔除（2026-12-04，§641）
+    kind=='drag' 的行，值由前端 splitMove / dragMove **逐帧写入**
+    （用户手在拖）。而 carry 会把首/末非零的参数当成「跨动作保留状态」，
+    每帧从 pins 重申 ⇒ 旧值覆盖新值 ⇒ 表现为「拖不动」。
+
+    实测 feiteliekaer_4 的 	ouch_drag28（分屏线）：carry 里 31 个 clip 都有它，
+    拖动时 splitMove 明明写了新值，下一帧就被压回 29.9588。
+
+    全库实测 17 个模型的 30 个 drag 参数被误收：
+      ankelelqi_3(6) / aerbien_3(2) / gaoxiong_7(2) / feiteliekaer_4(1) 等。
+
+    ⚠️ 前端已用 _applyCarryDragExclusion 兜底（剔除 carry/state/pins），
+       但那只是补丁；数据源头干净才是根治。
+    """
+    smap = _load_map()
+    rows = smap.get(model) or []
+    out = set()
+    for r in rows:
+        if r.get('kind') == 'drag' and r.get('param'):
+            out.add(str(r['param']))
+    return out
 
 
 def build_model(model):
@@ -209,10 +257,11 @@ def build_model(model):
     if not os.path.isdir(mdir):
         return None
     ranges = load_ranges(model)
+    drag_set = drag_params_of(model)
     clips = {}
     for f in sorted(glob.glob(os.path.join(mdir, '*.motion3.json'))):
         clip = os.path.basename(f)[:-len('.motion3.json')]
-        st, ca = classify_clip(f, ranges)
+        st, ca = classify_clip(f, ranges, drag_set)
         if st or ca:
             clips[clip] = {'state': st}
             if ca:
