@@ -78,6 +78,33 @@ ABSOLUTE_CP = bool(os.environ.get("L2D_MOTION_ABSOLUTE_CP"))
 #     按「本动作是否明确写了它」来管理（那是跨状态保留的另一套机制，不能互相越权）。
 #
 # A/B 开关：`L2D_MOTION_EMIT_CONST=0` 关闭全部定值曲线（仅排查用，会出现手掌不可见）。
+# ═══════════════════════════════════════════════════════════════════
+# 🔴🔴 单跑本脚本会丢转场时长 —— 必须补跑 apply_motion_fades
+# ═══════════════════════════════════════════════════════════════════
+# 本脚本把 Meta.FadeInTime/FadeOutTime **写死 0.0**（见 build_motion 里的注释：
+# 官方 motion3.json 这两个字段恒为 0.0 是**针对单个动作资源**而言，但游戏实际
+# 播放时用的是 Animator 的转场时长 —— 那部分由 apply_motion_fades 后处理回写）。
+#
+# 后果（2026-12-05 实测踩到）：
+#   我直接跑 \xtract_motions.py --all\ 做全库重跑，**漏了后处理**
+#   ⇒ 1149/1149 个文件 FadeIn/FadeOut 全被写成 0.0
+#   ⇒ 全部动作变成硬切，转场动画消失（视觉上"动作切换很生硬"）
+#   ⇒ 补跑 \pply_motion_fades.py --all\ 后恢复：6358 个 0.5 / 1362 个 0.25
+#     余下 550 个真源本就是 0.0（home/login 这类硬切动作）
+#
+# ## 正确用法（三选一，都不要手搓单步）
+#   ① py -3 scripts/rebuild_live2d_full.py --all      ← 5 步全跑，推荐
+#   ② py -3 scripts/bootstrap_rebuild.py              ← 含全部步骤
+#   ③ py -3 scripts/update_pipeline.py                ← 含 --src/--out 版本
+#
+# ## 若确实要单跑，必须跟一条后处理
+#   py -3 scripts/extract_motions.py --all --out Output/Live2D
+#   py -3 scripts/diag/apply_motion_fades.py --all
+#
+# ## 验收判据（别只看"跑完了"）
+#   全库 FadeIn/FadeOut 的分布里，**0.0 的比例必须与真源 anim_state.json 的
+#   fades 一致**（约为 home/login 那部分，不到 10%）。若接近 100% ⇒ 漏了后处理。
+# ═══════════════════════════════════════════════════════════════════
 EMIT_CONST = os.environ.get("L2D_MOTION_EMIT_CONST", "1").strip().lower() not in ("0", "false", "no", "off")
 
 # 定值曲线必须**排除**的参数 = 跨动作状态参数（唇印/口红印/心形/装扮开关）。

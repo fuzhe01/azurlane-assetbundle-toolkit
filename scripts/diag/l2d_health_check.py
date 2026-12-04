@@ -65,6 +65,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import paths as P  # noqa: E402
 
 SKIN_TPL = {}
+ANIM_STATE = {}
 TARGET_ORDER = {'Model': 0, 'Parameter': 1, 'PartOpacity': 2}
 
 # 每帧动画参数（与 build_clip_state_carry.py 的 GATE_EXCLUDE 同源）
@@ -556,6 +557,65 @@ def check_F_split_calib(model, ctx):
     return out
 
 
+def check_H_fades(model, ctx):
+    """H. 转场时长是否被 apply_motion_fades 回写
+
+    ## 为什么这道检查必须有（2026-12-05 实测踩到）
+    `extract_motions.py` 把 `Meta.FadeInTime/FadeOutTime` **写死 0.0**，
+    真源转场时长由后处理 `apply_motion_fades.py` 回写。
+    我只跑了提取、漏了后处理 ⇒ 1149 个文件全变 0.0 ⇒ 所有动作硬切。
+
+    ## 判据
+    把该模型所有 motion3 的 FadeInTime 与真源 `anim_state.json[model].fades` 对账：
+      · 一致率 >= 90% ⇒ ok
+      · 一致率 < 90%  ⇒ error「疑似漏跑 apply_motion_fades」
+      · 真源无 fades 数据 ⇒ 跳过（无法判定）
+
+    对账口径：fade = transitions.get(clip, default)，逐文件比。
+    """
+    out = []
+    fades = (ctx.get('anim_fades') or {})
+    if not fades:
+        return out
+    trans = fades.get('transitions') or {}
+    dflt = fades.get('default')
+    if dflt is None and not trans:
+        return out
+    paths = ctx.get('motion_paths') or {}
+    if not paths:
+        return out
+
+    ok = 0
+    bad = []
+    for clip, path in paths.items():
+        try:
+            d = json.load(io.open(path, encoding='utf-8'))
+        except Exception:
+            continue
+        mt = d.get('Meta') or {}
+        got = mt.get('FadeInTime')
+        if got is None:
+            continue
+        want = trans.get(clip, dflt)
+        if want is None:
+            continue
+        if abs(float(got) - float(want)) < 1e-6:
+            ok += 1
+        else:
+            bad.append('%s(实%s/应%s)' % (clip, got, want))
+
+    total = ok + len(bad)
+    if total == 0:
+        return out
+    ratio = ok / total
+    if ratio < 0.9:
+        out.append(Issue(model, 'H', 'error',
+                         '转场时长与真源不符 %d/%d（一致率 %.0f%%）'
+                         '—— 疑似漏跑 apply_motion_fades.py，动作会全部硬切。样例: %s'
+                         % (len(bad), total, ratio * 100, bad[:3])))
+    return out
+
+
 def check_G_gated_sanity(model, ctx):
     """G. 门控数据自洽"""
     out = []
@@ -584,6 +644,7 @@ CHECKS = [
     ('E', '拖拽参数污染', check_E_drag_in_carry),
     ('F', '分屏线标定', check_F_split_calib),
     ('G', '门控自洽', check_G_gated_sanity),
+    ('H', '转场时长', check_H_fades),
 ]
 
 
@@ -607,6 +668,7 @@ def build_ctx(model, src_l2d, mc_model, ranges, smap_rows, index_live2d):
         'map_rows': smap_rows,
         'chain': mc_model,
         'clip_state_carry': mc_model.get('clip_state_carry') or {},
+        'anim_fades': ((ANIM_STATE.get(model) or {}).get('fades') or {}),
         'gated': mc_model.get('gated_params') or {},
         'ranges': ranges.get(model) or {},
         'moc3_ids': moc_ids,
@@ -626,9 +688,10 @@ def main():
 
     print('[*] 加载数据源...')
     src_l2d = load_json(os.path.join(P.ROOT, 'inputs', 'azdata', 'ship_l2d.json'), {})
-    global SKIN_TPL
+    global SKIN_TPL, ANIM_STATE
     SKIN_TPL = load_json(os.path.join(P.ROOT, 'inputs', 'azdata',
                                       'ship_skin_template.json'), {})
+    ANIM_STATE = load_json(os.path.join(P.GALLERY_OUT, 'anim_state.json'), {})
     mc = load_json(os.path.join(P.GALLERY_OUT, 'motion_chain.json'), {})
     ranges = load_json(os.path.join(P.GALLERY_OUT, 'moc3_param_ranges.json'), {})
     smap = load_json(os.path.join(P.GALLERY_OUT, 'ship_l2d_map.json'), {})

@@ -23724,3 +23724,113 @@ A B C D E F G 七项全绿
   - 新增 `_probe_animator_states()`（含 `FALLBACK_UNITY_VERSION` 修正、按 model 缓存）
   - `check_B` 的 ghost 分支改为按核验结果分 `has_tree`/`empty`/`unknown` 三档
 
+---
+
+## §646 全库重跑漏跑 apply_motion_fades：7615 个转场时长被清零
+
+**日期**：2026-12-05  **接**：§643
+**发现者**：用户（"你刚才跑全量的时候是不是又忘记了 apply_motion_fades？"）
+
+### 一、事故
+
+§643 修曲线排序时，我为了效率**直接跑单步** `extract_motions.py --all`，
+**绕过了上层管线**，因此漏掉了后处理 `apply_motion_fades.py`。
+
+而 `extract_motions.py` 把 `Meta.FadeInTime/FadeOutTime` **写死 0.0**
+（该文件 build_motion 里的注释：「官方 motion3.json 这两个字段恒为 0.0（硬切）」）。
+
+| | 结果 |
+|---|---|
+| 实测影响 | 1149/1149 个文件 FadeIn/FadeOut = 0.0 |
+| 视觉后果 | 所有动作硬切，转场动画消失（切换生硬） |
+| 数据是否可恢复 | 可 —— `anim_state.json` 的 `fades` 完整无损（264/264 模型都有） |
+
+### 二、为什么能恢复
+
+`apply_motion_fades.py` 的设计就是**幂等后处理**：只改 motion3 的 Meta 两个字段，
+真源取自 `anim_state.json[model].fades = {default, transitions}`。
+只要 `anim_state.json` 在，就能无条件重算。
+
+补跑结果：
+```
+py -3 scripts/diag/apply_motion_fades.py --all
+→ 总计改动 7615 个 motion3.json
+
+最终分布（全库 8270 个文件）：
+  FadeIn=0.5  FadeOut=0.5  : 6358
+  FadeIn=0.25 FadeOut=0.25 : 1362
+  FadeIn=0.0  FadeOut=0.0  :  550   ← 真源本身就是 0.0（home/login 这类硬切动作）
+```
+
+**550 个 0.0 是正确的**：逐文件与 `anim_state.json` 对账，这 550 个的
+`transitions.get(clip, default)` 全部等于 0.0。
+
+### 三、根因不是脚本，是我绕过了流程
+
+三个上层入口**都正确调用了** `apply_motion_fades`：
+
+```
+rebuild_live2d_full.py  L8-L9   4) extract_anim_state → 5) apply_motion_fades
+bootstrap_rebuild.py    L43     含 apply_motion_fades
+update_pipeline.py      L849    含 apply_motion_fades（带 --src/--out）
+```
+
+⇒ **问题在于「为了快而手搓单步」这个习惯本身。**
+
+### 四、两道防线
+
+#### ① `extract_motions.py` 顶部加醒目警告
+
+写明「单跑本脚本会丢转场时长」、三种正确入口、若必须单跑要跟哪条后处理、
+以及验收判据（0.0 比例必须与真源一致，接近 100% 就是漏了）。
+
+#### ② 体检新增 H 项「转场时长」
+
+这是**唯一能自动抓住这个错的地方**。判据：
+
+```python
+# 逐文件比：motion3.Meta.FadeInTime  vs  anim_state.fades.transitions.get(clip, default)
+ratio = 一致的个数 / 总数
+if ratio < 0.9:
+    error「转场时长与真源不符 N/M（一致率 X%）—— 疑似漏跑 apply_motion_fades」
+```
+
+#### 双向验证（必须做，否则判据没区分力）
+
+```
+阳性（真实数据，fade 已恢复）  → 0 个 issue            ✅ 绿
+阴性（伪造 fade=0 的 20 个文件）→ [error] 一致率 5%      ✅ 红
+```
+
+⚠️ 中途踩坑：我第一次做否定对照是「移走文件 + 改内容 + 还原」，
+结果 `Move-Item` 顺序写错，把 `idle.motion3.json` 删了、备份也丢了
+（motion3 从 110 变 109）。靠 `extract_motions --name` 重跑 + 补 fades 才恢复。
+
+**教训：验证「判据有没有区分力」不该动生产文件。**
+正确做法是**在内存里构造假 ctx 直接调检查函数**（本次最终采用的方式），
+零磁盘副作用。
+
+### 五、全库最终状态
+
+```
+error: 0    warn: 0    info: 124
+A B C D E F G H  八项全绿
+```
+
+### 六、教训
+
+**「为了快而手搓单步」是这类事故的唯一成因。**
+
+批量管线的价值不只是省事，更是**保证步骤不被漏掉**。
+当我想跳过上层脚本直接跑单步时，等于把「步骤完整性」这件事从系统保证
+降级成「我的记性」——而记性是会失效的（这次就失效了）。
+
+判断依据：**有没有一个上层入口能一次做完？有就必须用它。**
+真要单跑，先读该脚本顶部有没有「单跑会丢什么」的警告。
+
+### 七、涉及文件
+
+- `scripts/extract_motions.py` — 顶部加「单跑会丢转场时长」警告块
+- `scripts/diag/l2d_health_check.py` — 新增 `check_H_fades`（第 8 道检查）
+- `Output/Live2D/*/motion/*.motion3.json` — 补跑 `apply_motion_fades --all`（7615 个）
+

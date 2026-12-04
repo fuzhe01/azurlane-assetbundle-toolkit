@@ -506,6 +506,14 @@ idle16 38 个参数变化 / touch_idle16 40 个 / idle15 300 个。
 判据由间接推断改为**读 bundle 的 AnimatorController**：
 `m_BlendTreeConstantArray>0 且 NodeArray>0` 才是真有动作（正常动作是 1/1，这三个是 0/0）。
 
+**同轮补漏**（§646）：全库重跑曲线排序时我直接跑 `extract_motions.py --all`，
+绕过了上层管线，漏掉后处理 `apply_motion_fades.py` ⇒ 1149/1149 个文件
+FadeIn/FadeOut 被清零（动作全硬切）。已补跑恢复 7615 个：
+`0.5`×6358 / `0.25`×1362 / `0.0`×550（后者真源本就是 0.0，属 home/login 硬切）。
+
+已加两道防线：① `extract_motions.py` 顶部警告「单跑会丢转场时长」；
+② 体检新增 **H 项「转场时长」**（逐文件与 `anim_state.fades` 对账，一致率 <90% 报 error）。
+
 详见 [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) §643。
 
 ## 2.16 全库 Live2D 体检脚本 + 三项批量修复（2026-12-04）✅

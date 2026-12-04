@@ -1,7 +1,7 @@
 ---
 name: live2d-web-runtime-integration
 description: 在网页里集成 Live2D Cubism Web 运行时做模型渲染与动作播放（pixi 6.5.2 + live2dcubismcore 5.1.0 + pixi-live2d-display 0.4.0 组合），覆盖 model3.json 加载、动作触发（startMotion 传参陷阱）、按部位点击触发（HitAreas 命中判定）、模型尺寸与 fit 基准、交互层反模式、内存销毁与无头 CDP 验证判据，**以及"点模型说话 + 台词字幕"层（§9：语音被下一条动作 dispose、首播竞态、按皮肤序号取词、正文与音频同源、字幕要在全屏目标内、开关验收要反向证据、"这一格没声"要先分清是没接上还是上游没下发）**，**以及逐帧探针的仪器体检前置（§25：十三条仪器 bug，含「手动 `im.update` 步进不能代替自然播放」与「冻结后首帧 extract 仍会推进一次，必须先丢弃一帧」、出帧源解耦、采样点挂 `coreModel.update` 入口、保活必须周期重发、坐标只许用页面出口、`stringify` 丢 undefined 键、pins 对比须先让渡）**，**以及「模型少了一个部件」的定性流程（§27：不透明度绑定反查必须带阳性对照、几何镜像配对区分「有件但关着」与「真的缺件」、真实播放态不冻结审计回答观感、像素差分不能当缺件证据、canvas rect 只许问页面、`getParameterId` 不存在、`getParameterIndex` 越界返回 count）**。当需要让 .moc3/.model3 模型在浏览器里"真的动起来"、或反馈"模型不动/乱抖/点不出动作/显示不全/少一只鞋少一条腿/某个部位消失"、或要在国内网络下载 Live2D 运行时库时使用。触发词：Live2D 网页播放、Cubism 运行时、pixi-live2d-display、Live2DModel 动作、模型点不动、idle 不播、HitAreas 点击、播完动作就卡死、判定区全丢、参数残留复位、模型画面是碎片堆、部件乱叠在一起、贴图错绑、Textures 顺序、加载成功但画面错乱、话没说完就被掐、一点声音都没有、台词字幕、点立绘出声、全屏没字幕、有声没字幕、audio 播放器看不见、逐帧探针、出帧源、1Hz 节流、fps 假绿、探针仪器坏了、部位消失、少一只鞋、少一条腿、部件是不是丢了、参数反查、不透明度绑定、镜像配对、参数效果测量、冻眨眼、相对阈值、整模重建。不适用于 Live2D 模型文件的 AssetBundle 逆向还原（那是 unity-assetbundle-painting-restore）与纯截图导出（headless-chrome-cdp-batch-export）。
-version: 1.10.115
+version: 1.10.116
 ---
 
 # Live2D 网页运行时集成
@@ -5724,6 +5724,39 @@ unknown   -> warn   读不到数据，人工核验
 合并成一个 warn 的后果：真缺陷被淹没在噪音里，或假问题被当成待办反复琢磨。
 **分档的检验方式**：人为制造一个 `has_tree` 但 clip 缺失的样本（如临时移走某个正常动作的
 motion3），它必须落到 error —— 否则分档没有区分力。
+
+### 🔴 「为了快而手搓单步」是批量管线事故的唯一成因
+
+2026-12-05 实测踩到：全库重跑时我直接跑 `extract_motions.py --all` 省时间，
+**绕过了上层管线**，漏掉后处理 `apply_motion_fades.py`
+⇒ 1149/1149 个文件的 `Meta.FadeInTime/FadeOutTime` 被写成 0.0
+⇒ 所有动作硬切，转场动画消失。
+
+关键事实：**三个上层入口都正确调用了后处理**（`rebuild_live2d_full` / `bootstrap_rebuild` /
+`update_pipeline`）。脚本没错，是「跳过流程」这个动作本身错了。
+
+**判据**：动手前先问「有没有一个上层入口能一次做完？」
+有就必须用它 —— 批量管线的价值不只是省事，更是**保证步骤不被漏掉**。
+把步骤完整性从「系统保证」降级成「我的记性」，迟早失效。
+
+真要单跑，先读该脚本顶部有没有「单跑会丢什么」的警告。
+
+### 🔴 拿生产文件做否定对照是错的，应在内存里构造
+
+验证「判据有没有区分力」时，我第一次的做法是「移走生产文件 → 改内容 → 还原」，
+结果 `Move-Item` 顺序写错，把一个 `motion3.json` 删了、备份也丢了。
+
+**正确做法：在内存里构造假数据，直接调检查函数**：
+
+```python
+ctx = {'anim_fades': 真源, 'motion_paths': {clip: 临时文件路径}}
+ctx_bad = {...同上，但指向伪造了错误字段的临时文件...}
+check_H_fades(model, ctx)      # 应该 0 个 issue
+check_H_fades(model, ctx_bad)  # 应该报 error
+```
+
+零磁盘副作用，而且能精确控制「只破坏一个字段」。
+`tempfile.mkdtemp()` 处理需要真实文件的情况，用完 `rmtree`。
 
 ### A/B 验证法（唯一能证明门控真生效的方式）
 同一坐标、同一播放状态，只切换门控开关，观察 `currentGroup` 是否变化：
