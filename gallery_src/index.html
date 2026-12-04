@@ -5388,12 +5388,61 @@ try{
       return s.ignore;
     };
     const _gateBlocked=(target)=>{
-      if(!target) return false;
-      /* ① 白名单：`enable` 非空且目标不在其中 ⇒ 拦（真源 `live2d.lua:190`）*/
-      if(_gateEnable && _gateEnable.size>0 && !_gateEnable.has(target)) return true;
-      /* ② 黑名单：`ignore` 非空且目标在其中 ⇒ 拦（真源 `live2d.lua:196`）*/
-      if(_gateIgnore && _gateIgnore.has(target)) return true;
-      return false;
+    if(!target) return false;
+    /* ① 白名单：`enable` 非空且目标不在其中 ⇒ 拦（真源 `live2d.lua:190`）*/
+    if(_gateEnable && _gateEnable.size>0 && !_gateEnable.has(target)) return true;
+    /* ② 黑名单：`ignore` 非空且目标在其中 ⇒ 拦（真源 `live2d.lua:196`）*/
+    if(_gateIgnore && _gateIgnore.has(target)) return true;
+    /* ═══ ③ 🔴 2026-12-04：type=12 扩展门的**区间判定**（此前完全缺失）═══
+    ## 真源（`live2ddrag.lua:1281-1314 checkActionInExtendFlag`；
+            SIREN machineTrigger.js:212-224 同构）
+    ```lua
+    if not extendActionFlag then ... end          -- 前置：标志位
+    if not (num[0] < v and v <= num[1]) then return nil end   -- ★ 左开右闭
+    if ignore 含 target then return "block" end
+    if enable 含 target then return "pass"  end
+    return nil
+    ```
+    ## 我们此前的缺口
+    L5330-5341 只做了「把 type=12 的 ignore 无条件并进黑名单」——
+    **完全没有区间判定**，而且「无条件并入」本身也不对：
+    真源里区间是第一道门，参数不在 `(num[0], num[1]]` 内 ⇒ 这一行规则**不适用**
+    （不是"拦"，是"这条规则不参与裁决"）。
+    ## 语义要精确：区间不满足 ≠ 拦
+    · 区间不满足 ⇒ 该行 ignore 不生效 ⇒ 不影响放行
+    · 区间满足 且 target 在 ignore ⇒ block
+    ⚠️ 所以这里**不能**"区间不满足就 return true"。必须**逐行**判：
+       只有区间满足的行，其 ignore 才计入。全局合并集（②）对这个语义是错的，
+       但②覆盖的是 `live2d.lua:196` 的**全局** ignore（另一条真源），两者并存不冲突。 */
+    try{
+    const _rows12=(typeof KEY2ROWS_CACHE!=='undefined' && KEY2ROWS_CACHE && KEY2ROWS_CACHE[sk.key])||null;
+    if(_rows12 && _rows12.length){
+    const _core12=(mdl&&mdl.internalModel&&mdl.internalModel.coreModel)||null;
+    if(_core12){
+    for(const _r12 of _rows12){
+    const _at12=_r12&&_r12.at;
+    if(!_at12 || Number(_at12.type)!==12) continue;
+    const _num12=_at12.num;
+    if(!Array.isArray(_num12) || _num12.length<2) continue;   /* 无区间 ⇒ 该行不参与 */
+    const _pn12=_at12.parameter||null;
+    if(!_pn12) continue;
+    const _pi12=_core12.getParameterIndex(String(_pn12));
+    if(_pi12<0) continue;
+    const _pv12=+_core12.getParameterValueByIndex(_pi12);
+    if(!isFinite(_pv12)) continue;
+    const _lo12=+_num12[0], _hi12=+_num12[1];
+    /* ★ 左开右闭：num[0] < v <= num[1] */
+    if(!(_lo12<_pv12 && _pv12<=_hi12)) continue;              /* 区间不满足 ⇒ 该行不适用 */
+    const _ig12=_r12.ignore;
+    if(Array.isArray(_ig12)&&_ig12.length&&_ig12.indexOf(target)>=0){
+    try{ window.__l2ExtendBlockedN=(window.__l2ExtendBlockedN||0)+1; }catch(e){}
+    return true;
+    }
+    }
+    }
+    }
+    }catch(e){ try{ window.__l2ExtendErr=String(e).slice(0,120); }catch(e2){} }
+    return false;
     };
     /* 调试/验收出口（只读）：门控是闭包内 let，探针读不到，必须问页面本身 */
     try{
@@ -10658,6 +10707,45 @@ try{
       阴性：无障碍时行为不变（isEmpty 的 ignore_action 视为 0）
       ```
    */
+    /* ═══ 🔴 2026-12-04：真源「播放中必须等」前置门 —— 补到点击路径 ═══
+    ## 真源（`live2dpainting.lua:240`，本项目 §2719 已记录并用于空白路径）
+    ```lua
+    if not slot0.isPlaying or slot2 then      -- ★ 只有「没在播」才允许切
+    ```
+    `slot2` 是 `changeActionIdle`（`:1016-1020`）显式传的 `force`，普通点击恒 nil
+    ⇒ **普通点击的判据就是「当前没在播」**。
+
+    ## 为什么必须补在这里（用户实测缺陷）
+    `touch_idle16` 播放期间，`TouchHead`/`TouchBody`/`TouchSpecial` 的判定区仍可点，
+    点下去直接打断 `touch_idle16`。真源不会这样 —— 动作播放中点击一律进不来。
+
+    ## 与下面 `ignore_action` 门的关系
+    那是**拖拽层**的门（`live2ddrag.lua:48/235-238`：`ignoreAction and l2dIsPlaying`），
+    只在 `ignore_action===1` 时生效（全库 94% 的行满足，但毕竟有条件）。
+    本门是**绘制层**的门（`:240`），**对所有点击无条件生效** —— 真源里是两个位置、各管一层，
+    ⇒ 不是重复实现，两条都要有。
+
+    ## 判据
+    「没在播」= 当前组 ∈ {空, `idle`, `login`}（与空白路径 L17468 同一判据，保持全页一致）。
+    ⚠️ 不用 `mm.state.isPlaying` —— 真源 `isPlaying` = 「非待机组正在播」，
+       本页 `mm.state.isPlaying` 在 idle 循环里恒 true（§2719 已记录）。
+
+    ## 出口
+    拦截写 `__l2GateDbg.blocked='playing'`；`?playinggate=0` 或
+    `window.__l2PlayingGateOff=1` 可关闭（消融对照用）。 */
+    if(!(window.__l2PlayingGateOff===1 || /[?&]playinggate=0/.test(location.search))){
+      try{
+        const _cpg=String((mm.state&&mm.state.currentGroup)||'');
+        const _waitingState=(_cpg==='' || _cpg==='idle' || _cpg==='login');
+        if(!_waitingState){
+          try{ window.__l2GateDbg={name:name, blocked:'playing', cg:_cpg}; }catch(e){}
+          const _pill2=document.getElementById('l2Hit');
+          if(_pill2) _pill2.textContent=(name?('部位 '+name+'  '):'')
+            +'（'+_cpg+' 播放中 → 不响应，真源 :240）';
+          return false;
+        }
+      }catch(e){ try{ window.__l2PlayingGateErr=String(e).slice(0,120); }catch(e2){} }
+    }
    if(!isDrag){
      try{
        if(am && am.ignore_action===1){

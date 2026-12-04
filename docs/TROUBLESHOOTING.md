@@ -22737,3 +22737,119 @@ feiteliekaer_4 gatedPids = 6 个
 - `Output/gallery_v2/motion_chain.json` — 新增 `gated_params`（264 模型，218 个非空）
 - `Output/gallery_v2/moc3_param_ranges.json` — 全库 264 模型量程（4.4 MB）
 
+---
+
+## §638 两处真源门控补齐：绘制层「播放中必须等」+ type=12 区间判定
+
+**日期**：2026-12-04  **接**：§636 / §637
+
+### 一、绘制层「播放中必须等」（用户实测缺陷）
+
+**症状**：`feiteliekaer_4` 的 `touch_idle16` 播放中，`TouchHead`/`TouchBody`/`TouchSpecial`
+的判定区仍可点，点下去直接打断动作。
+
+**真源**（`live2dpainting.lua:240`，本项目 §2719 早已记录但只用在空白路径）：
+
+```lua
+if not slot0.isPlaying or slot2 then      -- ★ 只有「没在播」才允许切
+```
+
+`slot2` 是 `changeActionIdle`（`:1016-1020`）显式传的 `force`，普通点击恒 nil
+⇒ **普通点击的判据就是「当前没在播」**。
+
+**为什么之前漏**：`fireTrigger` 里只有**拖拽层**的门
+（`live2ddrag.lua:48/235-238`：`ignoreAction and l2dIsPlaying`，只在 `ignore_action===1`
+时生效）。真源里这是**两个位置、各管一层**，绘制层那道对所有点击无条件生效。
+
+**修法**（`fireTrigger` 入口，`if(!isDrag)` 之前）：
+
+```js
+const _cpg=String((mm.state&&mm.state.currentGroup)||'');
+const _waitingState=(_cpg==='' || _cpg==='idle' || _cpg==='login');
+if(!_waitingState){ ... return false; }
+```
+
+判据与空白路径 L17468 统一（只有 `idle`/`login` 算等待态）。
+⚠️ 不用 `mm.state.isPlaying` —— 真源 `isPlaying` = 「非待机组正在播」，
+本页 `mm.state.isPlaying` 在 idle 循环里恒 true（§2719 已记录）。
+
+**A/B 实测（同一坐标、同一状态，只切门控开关）**：
+
+```
+门控开：touch_idle16 播放中点击 → 组仍是 touch_idle16      （未被打断）
+门控关：touch_idle16 播放中点击 → 组变成 idle16            （被打断，回落目标）
+```
+
+`idle16` 正是 `touch_idle16` 的 chain 回落目标（`best: "idle16"`），
+证明门控关掉时那次点击真的让动作播完并回落了。
+
+### 二、type=12 扩展门缺区间判定
+
+**真源**（`live2ddrag.lua:1281-1314 checkActionInExtendFlag`；SIREN `machineTrigger.js:212-224` 同构）：
+
+```lua
+if not (num[0] < v and v <= num[1]) then return nil end   -- ★ 左开右闭
+if ignore 含 target then return "block" end
+if enable 含 target then return "pass"  end
+return nil
+```
+
+**我们此前**（L5330-5341）只做了「把 type=12 的 `ignore` 无条件并进黑名单」，
+**完全没有区间判定**，而且「无条件并入」本身也不对。
+
+**语义必须精确**：
+
+```
+区间不满足 ⇒ 该行规则**不适用**（不是"拦"）⇒ 不影响放行
+区间满足 且 target ∈ ignore ⇒ block
+```
+
+⚠️ 所以不能"区间不满足就 return true"。必须**逐行**判：只有区间满足的行，其 ignore 才计入。
+
+**修法**：`_gateBlocked` 内新增第 ③ 段，逐行读 `at.num` 与 moc 参数当前值判区间。
+
+**实测（9 个值，逐次独立调用 + 读回确认）**：
+
+```
+v=-0.5   → 不拦 ✅（区间外低）
+v=0.0    → 不拦 ✅
+v=0.01   → 不拦 ✅（恰好下界，左开）
+v=0.009  → 不拦 ✅（略低于下界）
+v=5.0    → 拦   ✅（区间内）
+v=9.999  → 拦   ✅（接近上界）
+v=10.0   → 拦   ✅（恰好上界，右闭）
+v=10.001 → 拦   ✅（读回被 clamp 到 10）
+v=10.5   → 拦   ✅（同上）
+```
+
+### 三、两个 ❓ 的查证结论（上一轮提出、本轮结案）
+
+| 点 | 结论 |
+|---|---|
+| `type=11` 的 num 回落 `action_list` | **不需要实现**：全库 29 行 type=11 **全部带 num**，0 行需要回落 |
+| 「道具参数区间左开右闭」 | **就是 `type=12`**，已按上节补齐 |
+
+⚠️ `type=12` 全库 22 行分散在 22 个不同 skin（每个 1 行），
+**`feiteliekaer_4`（403143）一行都没有** ⇒ 在腓特烈上测不到，
+必须用 `ankeleiqi_4`（skin 199033，`touch_drag1` `[0.01,10]`）验证。
+
+### 四、为什么上一轮对比没发现 gatedPids（用户追问的复盘）
+
+上一轮的 `DIAG_siren_vs_gallery_l2d_20261204.md` 只对比了**运行时代码架构**
+（模块化 / 状态载体 / 补丁安装 / 动作系统 / 参数优先级 / 取景 / 拖拽状态机）。
+**从未打开 `interaction.json`** —— 而 `gatedPids` 是从 `clips[].state` 运行时推导的。
+
+**教训已入库：对比实现不能只看代码结构，必须看数据契约。**
+
+### 五、涉及文件
+
+- `gallery_src/index.html`
+  - `fireTrigger` 入口新增绘制层「播放中必须等」门（`?playinggate=0` 可关）
+  - `_gateBlocked` 新增第 ③ 段 type=12 区间判定
+- 只读出口：`__l2GateDbg.blocked='playing'` / `__l2ExtendBlockedN` / `__l2ExtendErr`
+
+### 六、遗留
+
+- `gatedPids` 按用户裁定**保留**（能覆盖真源 `num` 未显式配置的依赖，如“菜单未摊开”）
+- 三条门控并存且互不冲突：`num`（真源·逐行）/ 播放中（真源·绘制层）/ `gatedPids`（启发式）
+

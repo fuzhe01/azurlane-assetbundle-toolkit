@@ -276,6 +276,17 @@
 > ✅ **2026-12-04 全库已完成**：clip_state_carry 264/264、gated_params 218/264（合计 1942 个）、moc3_param_ranges.json 264 模型。参数前置门控已实现并双向验证（阴性 pins 空 ⇒ 放行 0；阳性 Param65=0 ⇒ 拦 203）。
 > ⚠️ 门控判据**必须排除每帧动画参数**（GATE_EXCLUDE / _GATE_NEVER）—— 照搬 SIREN 会把 ParamEyeLOpen 当前置，眨一次眼就锁死所有待机动作（详见 §637 三）。
 > ⚠️ 副作用：motion_chain.json 5 MB → **65.7 MB**（逐 clip 明细）。若首屏变慢，可改按模型懒加载或只留 statePids/carryPids 并集（但后者会让门控失效）。
+> ✅ **2026-12-04 补两处真源门控（§638）**：
+> ① 绘制层「播放中必须等」（真源 `live2dpainting.lua:240`）已补到点击路径 ——
+>    此前 `touch_idle16` 播放中 `TouchHead/Body/Special` 可点并打断动作（用户实测缺陷）。
+>    A/B 实测：门控开→组不变；门控关→组变回落目标 `idle16`。
+> ② `type=12` 扩展门缺**区间判定**（真源 `live2ddrag.lua:1281-1314`）已补，
+>    语义是左开右闭 `num[0] < v <= num[1]`，且「区间不满足 ≠ 拦」而是该行规则不适用。
+>    9 个值双向测试全过（含边界 0.01 不拦 / 10.0 拦）。
+> ③ 两个 ❓ 结案：`type=11` 的 `action_list` 回落**不需要**（全库 29 行全带 num）；
+>    「道具参数区间左开右闭」就是 type=12，已补齐。
+> ⚠️ `gatedPids` 按用户裁定**保留**。三条门控并存不冲突：
+>    `num`（真源·逐行）/ 播放中（真源·绘制层）/ `gatedPids`（启发式）。
 
 ### 2.6 Spine 动态立绘 ✅（v2 提取 + 全屏 CG 导出 + viewer 修复，2026-09-19）
 > ✅ **2026-09-29 分层改认权威清单**：每个 `Output/Spine_v2/<目录>/parts.json` 由 prefab 的

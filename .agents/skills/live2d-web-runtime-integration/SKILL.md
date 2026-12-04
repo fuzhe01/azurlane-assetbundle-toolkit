@@ -1,7 +1,7 @@
 ---
 name: live2d-web-runtime-integration
 description: 在网页里集成 Live2D Cubism Web 运行时做模型渲染与动作播放（pixi 6.5.2 + live2dcubismcore 5.1.0 + pixi-live2d-display 0.4.0 组合），覆盖 model3.json 加载、动作触发（startMotion 传参陷阱）、按部位点击触发（HitAreas 命中判定）、模型尺寸与 fit 基准、交互层反模式、内存销毁与无头 CDP 验证判据，**以及"点模型说话 + 台词字幕"层（§9：语音被下一条动作 dispose、首播竞态、按皮肤序号取词、正文与音频同源、字幕要在全屏目标内、开关验收要反向证据、"这一格没声"要先分清是没接上还是上游没下发）**，**以及逐帧探针的仪器体检前置（§25：十三条仪器 bug，含「手动 `im.update` 步进不能代替自然播放」与「冻结后首帧 extract 仍会推进一次，必须先丢弃一帧」、出帧源解耦、采样点挂 `coreModel.update` 入口、保活必须周期重发、坐标只许用页面出口、`stringify` 丢 undefined 键、pins 对比须先让渡）**，**以及「模型少了一个部件」的定性流程（§27：不透明度绑定反查必须带阳性对照、几何镜像配对区分「有件但关着」与「真的缺件」、真实播放态不冻结审计回答观感、像素差分不能当缺件证据、canvas rect 只许问页面、`getParameterId` 不存在、`getParameterIndex` 越界返回 count）**。当需要让 .moc3/.model3 模型在浏览器里"真的动起来"、或反馈"模型不动/乱抖/点不出动作/显示不全/少一只鞋少一条腿/某个部位消失"、或要在国内网络下载 Live2D 运行时库时使用。触发词：Live2D 网页播放、Cubism 运行时、pixi-live2d-display、Live2DModel 动作、模型点不动、idle 不播、HitAreas 点击、播完动作就卡死、判定区全丢、参数残留复位、模型画面是碎片堆、部件乱叠在一起、贴图错绑、Textures 顺序、加载成功但画面错乱、话没说完就被掐、一点声音都没有、台词字幕、点立绘出声、全屏没字幕、有声没字幕、audio 播放器看不见、逐帧探针、出帧源、1Hz 节流、fps 假绿、探针仪器坏了、部位消失、少一只鞋、少一条腿、部件是不是丢了、参数反查、不透明度绑定、镜像配对、参数效果测量、冻眨眼、相对阈值、整模重建。不适用于 Live2D 模型文件的 AssetBundle 逆向还原（那是 unity-assetbundle-painting-restore）与纯截图导出（headless-chrome-cdp-batch-export）。
-version: 1.10.109
+version: 1.10.110
 ---
 
 # Live2D 网页运行时集成
@@ -5363,3 +5363,154 @@ mm.createMotion=(json,g,d)=>orig(normalizeCurveTargetOrder(json), g, d);
 ```
 同类可查的还有：曲线 Id 是否存在、Segments 长度与 op 是否自洽、
 KeyCount 与数组长度是否匹配。**数据层审计往往比读代码更快发现系统性缺陷。**
+
+---
+
+## §36. 跨动作状态 state/carry：判据是「参数特性」而非「clip 内容」（2026-12-04）
+
+### 问题
+动作播完回待机，本应保留的状态（图层开关、道具摊开、整体位移）被复位掉；
+或反过来，把每帧姿态量当状态钉死，导致画面僵住。
+
+### 两个表要分清（SIREN `scripts/extract/motion.js:413-437`）
+
+```
+state（开关型，逐 clip 判）：
+  moc 默认值贴 0/±1（容差 0.02）
+  且 该 clip 全部采样值贴 0/±1（容差 0.02）
+     或 首末贴 0/±1、全程不越量程、量程宽 ≤1.25（带过冲的开关）
+  ⇒ state[pid] = [首值, 末值]
+  ⚠️ 首末均为 0 也必须记（[0,0]）—— 那是有向图的回零边
+
+carry（连续型）：
+  state 不成立时，首值或末值残留非零（|v| > 1e-4）
+  ⇒ carry[pid] = [首值, 末值]
+```
+
+跨 clip 聚合（`runtime.js:25-36`）：
+
+```js
+statePids   = { pid | 某 clip 的 state 表里该 pid 起播值 !== 0 }
+carryPids   = { pid | 出现在任 clip 的 carry 表 }
+preservePids = statePids ∪ carryPids      // ← 复位豁免全集
+```
+
+**复位豁免**（`beginSmoothReset`）：换动作时所有参数回 moc 默认，**跳过 `preservePids`**。
+
+### 三个必踩的坑
+
+```
+① 只收 Target=='Parameter'，漏掉 PartOpacity
+   SIREN 对「全部绑定」跑同一套判定（bindings 里既有 Parameters/ 也有 Parts/）。
+   漏掉 PartOpacity ⇒ statePids 只剩 27%。
+
+② 给「全采样值贴 0/1」再加「量程宽度 > 1.25 就排除」
+   宽量程参数（span 60 的 Param31 / 面量程的 Hair_physics2）在 SIREN 里
+   **确实归 state 表**（采样值恰好都贴 0/1），但起播值恒为 0
+   ⇒ 跨 clip 聚合时进不了 statePids，对运行时无影响。
+   量程保护加在第一级反而把分类搞乱（实测差 202 个参数）。
+
+③ 直接用「起播值归一化 > 阈值」判 state，跳过第一级分类
+   这会把「开关判定不成立 ⇒ 应归 carry」的参数，凭"起播值显著"收进 state。
+   正确做法是**两级分开**：
+     第一级（逐 clip）：这条曲线像不像开关 → state 表 or carry 表
+     第二级（跨 clip）：state 表里起播 != 0 → statePids
+```
+
+### 判据（对 SIREN interaction.json 逐项比，必须三项全 100%）
+
+```
+state 表 / statePids / carry 三个集合分别比对，交集 == 并集
+本项目实测 feiteliekaer_4: 681/681, 290/290, 272/272
+```
+
+### 接入前端
+把 `carry` 的并集并入复位豁免集合（**不要**并入门控集合，见 §37）。
+
+---
+
+## §37. 参数前置门控 gatedPids：推导时必须排除每帧动画参数（2026-12-04）
+
+### 机制
+动作的 `state` 表里**起播值 = 1** 的参数表示"我需要这个图层/道具已经摊开"。
+播放前若该参数协议态 ≠ 1，点击不响应。
+
+### 推导（SIREN `runtime.js:54-65`，三步，顺序不能变）
+
+```
+① 存在 clip: state[pid] = [start, end] 且 end === 1 且 start !== 1  ⇒ 候选
+② moc 默认值 === 1 的 statePids 也加入
+③ 统一剔除 moc 默认值 !== 1 的
+```
+
+第 ③ 步理由：「默认值给不出的 '=1 起播' 是动作自己驱动的姿态，不是前置 ——
+曲线起播即把它带到位，循环 idle 的回收段再把结束值吸收回去；
+按前置处理会让该分支永远不可达。」
+
+### 🔴 致命坑：不排除每帧动画参数
+
+```
+照搬后果：ParamEyeLOpen / ParamEyeROpen 被当门控前置（moc 默认 1）
+且 idle / idle1 / idle10 ... 上百个 clip 全部带门控
+⇒ eyeBlink 每帧把眼睛拉到 0 ⇒ 理论上眨一次眼就锁死所有待机动作
+```
+
+**为什么 SIREN 中招**：判据只看「moc 默认 == 1 且某 clip 里 end==1 && start!=1」，
+不排除每帧姿态参数。眼睛/口型/头部角度恰好满足：默认 1、某些 clip 里从 0 收到 1。
+
+**排除表**（与 `infer_state_params.py` 的 NEVER 表同源）：
+
+```
+ParamEyeLOpen, ParamEyeROpen, ParamEyeBallX, ParamEyeBallY,
+ParamAngleX, ParamAngleY, ParamAngleZ, ParamMouthOpenY, ParamMouthForm,
+ParamBreath, ParamBodyAngleX, ParamBodyAngleY, ParamBodyAngleZ,
+ParamHairFront, ParamHairBack, ParamHairSide,
+ParamEyeLSmile, ParamEyeRSmile
+```
+
+**双保险**：数据侧（构建脚本）剔一遍，前端再剔一遍。
+实测：feiteliekaer_4 门控参数 6 → 2，全库 2468 → 1942。
+
+### 与真源的关系（重要）
+`gatedPids` 是**启发式**，真源里没有对应机制。真源的前置是
+`action_trigger.num`（逐行显式配置）。
+
+⇒ 两者不冲突（判的对象不同）：
+- `num` 判「这一下点击该不该生效」（逐行）
+- `gatedPids` 判「这个动作在当前状态下该不该播」（逐 clip）
+
+### 与「播放中不响应」也不是一回事
+后者是 `canPlay` 里的 `if (!(pending===null || pendingIdle)) return false`，
+或真源 `live2dpainting.lua:240 if not isPlaying or slot2 then`。
+那是**无条件**的时间窗门控，与参数值无关。
+
+---
+
+## §38. 点击门控有三层，别把它们合并成一层（2026-12-04）
+
+真源里是**不同位置、各管一层**，合并会丢语义：
+
+| 层 | 真源 | 判据 | 是否无条件 |
+|---|---|---|---|
+| ① 播放中必须等 | `live2dpainting.lua:240` `if not isPlaying or slot2` | 当前组 ∈ {空, idle, login} | ✅ 无条件 |
+| ② 拖拽层 ignore_action | `live2ddrag.lua:48/235-238` `ignoreAction and l2dIsPlaying` | `ignore_action===1` 且非 idle 在播 | ⚠️ 有条件 |
+| ③ 参数区间 num | `live2ddrag.lua:1401-1440` + `:1281-1314` | `num[0] < v <= num[1]`（type12）<br>`num[0] <= v < num[1]`（type11） | ⚠️ 逐行配置 |
+
+**① 判据不能写成 `mm.state.isPlaying`** —— 它在 idle 循环里恒 true；
+要写「当前组 ∈ {空, idle, login}」。
+
+**③ 的两个区间开闭方向相反**（type12 左开右闭，type11 左闭右开），不能统一。
+
+**type=12 的区间不满足 ≠ 拦**：该行规则**不适用**，不影响放行。
+必须逐行判，不能把全库的 ignore 无条件并成一个大集合。
+
+### A/B 验证法（唯一能证明门控真生效的方式）
+同一坐标、同一播放状态，只切换门控开关，观察 `currentGroup` 是否变化：
+
+```
+门控开：播放中点击 → 组不变
+门控关：播放中点击 → 组变成回落目标（说明真的播完并回落了）
+```
+
+⚠️ 只在门控开的时候点一次、看到组没变，**不能算证据** —— 也可能是点击根本没命中。
+
