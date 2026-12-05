@@ -33373,7 +33373,9 @@ Lua 里**所有**会写 `touch_drag27` 的位置都已查完，**没有一条做
 
 ---
 
-## §650 **日期**：2026-12-05　**接**：§649
+## §650 `uvN`/`slotN` 命名来源 + 反编译不可知边界 + 常量对照表
+
+**日期**：2026-12-05　**接**：§649
 
 ## 一、`uvN` / `slotN` 是什么（用户提问引出）
 
@@ -33555,3 +33557,166 @@ for src, dst in {'lib/x86_64/libil2cpp.so':'libil2cpp.so',
 - `scripts/diag/diag_moc3_wrap.py` — **新增**，moc3 越界形态验证（证明不做模运算）
 - `scripts/diag/diag_find_channel_param.py` — **新增**，参数组合扫描找换台载体
 - `scripts/diag/diag_which_drawable_changes.py` — **新增**，逐 drawable 差异定位
+
+---
+
+## §651 对账表驱动的三处实证修复：常量用错 / 存档守卫挡死 / TDZ 与时序
+
+**日期**：2026-12-05　**接**：§650
+
+## 背景
+
+§650 建立 `docs/MECHANISM_PARITY.md` 后，逐行核实 67 个真源函数时暴露了 3 个真缺陷。
+**三个都不是「猜机制」猜出来的，是「逐函数读真源原文 + 读实现比对条件」比对出来的。**
+
+## 一、`checkResetTriggerTime`：常量用错（type 8 而非 3）
+
+**真源（`live2ddrag.lua` L293-303）**
+```lua
+checkResetTriggerTime():
+    slot1 = false
+    if actionTrigger.type == Live2DPainting.DRAG_DOWN_ACTION and actionTrigger.last then
+        slot1 = true
+    end
+    if slot1 then resetNextTriggerTime() end
+```
+`live2dpainting.lua` L46/L51：**`DRAG_DOWN_ACTION = 3`**，`DRAG_DOWN_TOUCH = 8`（两个不同常量）。
+
+**我们的错**（L17599）
+```js
+const _isDownType=(_at && _at.type===8);   // ← 用错常量
+```
+
+**数据实证（全库）**
+```
+type=3 (DRAG_DOWN_ACTION)  14 行，其中 4 行有 last   ← 本条件控制的就是这 4 行
+type=8 (DRAG_DOWN_TOUCH)    1 行，无 last            ← 原判据永不成立
+```
+⇒ 「按住即播型区不受 limit_time 限制、可连按」这条真源语义，**在 4 行上完全失效**
+（被 4 秒缺省冷却挡住）。
+
+**为什么按常量名搜抓不到**：`audit_lua_constants.py` 是「常量名 → 代码里的数字」，
+它命中 L6674/6882/7407 那些**别处的** `type===3`，**不会发现这里写成了 8**。
+这类「用错常量」只能靠逐函数比对条件。
+
+## 二、`saveData`：入口守卫把 relation 存档全挡死
+
+**现象**（闭环验证暴露）
+```
+__l2SaveDragTargets(TouchDrag11 行) → "false"
+```
+
+**根因**（L12321）
+```js
+if(!cfg || !cfg.param) return false;    // ← 函数级守卫
+```
+而 `TouchDrag11/12/20` 这类有 `relation.xy` 的行 **`parameter = "empty"`**
+⇒ 它们的 relation 存档（第 ⑤ 段）**从未生效**。
+
+**真源依据**：`loadData`（L1468-1492）是**三个平级 if**，互不依赖：
+```lua
+if revert == -1 and saveParameterFlag then  ... 主参数（按 id）... end
+if actionTrigger.type == CLICK_MANY then    ... 连点下标（按 id）... end
+if _relationFlag then                       ... relation 位移（按 id）... end
+```
+⇒ relation 段**不需要 `param`**。
+
+**修法**：守卫从函数级降为段级 —— 主参数段判 `cfg.param`，
+type6 段与 relation 段各自已有自守条件。
+
+**实测确认**：修后 `save: "true"`，产生键
+```
+l2d_relation_TouchDrag11__feiteliekaer_4_feiteliekaer_drag_x
+l2d_relation_TouchDrag11__feiteliekaer_4_feiteliekaer_drag_y
+```
+
+## 三、`loadData`：relation 回读三重缺陷
+
+按对账表补 relation 回读时，连续踩到三个问题，**全部是实测暴露而非推理发现**：
+
+### ① 早退让代码永不执行
+```js
+const raw=localStorage.getItem(_dragSaveKey());
+if(!raw) return 0;      // ← 没有拖档存档时直接返回
+```
+relation 存档是**独立键前缀**（`l2d_relation_*`），与拖档存档（`_dragSaveKey()`）互不依赖。
+而我把回读代码放在了早退**之后** ⇒ 永不执行。
+
+**判据**：手动调 `__l2LoadDragState()` → `ret=0`，但 `__l2RelLoadedCount` 仍 `undefined`。
+
+### ② TDZ
+```
+ReferenceError: Cannot access '_relStateOf' before initialization
+```
+`__l2LoadDragState` 在 L7775 执行，`_relStateOf` 定义在 L13818。
+
+**这是项目里第三次同族问题**：
+| 位置 | 现象 | 解法 |
+|---|---|---|
+| `play()` 引用 `dragDown` | `typeof` 守卫恒 undefined ⇒ 静默空转 | `__l2ApplyStopDrag` 延迟出口 |
+| `__l2LoadDragState` 消费 chain | setter 未定义 | `__l2PendingChain` 挂起 |
+| **relation 回读** | TDZ 抛错 | `__l2PendingRelLoad` + `__l2ConsumeRelLoad` |
+
+**统一解法**：不在执行早的地方调后定义的函数，改为**挂起 + 在定义处注册消费函数**。
+
+### ③ 闭环验证的方法错误（探针假阴性）
+两次验证给出相反结论：
+```
+v3（两个独立 Tab）：relKeysN=0  ← 假阴性（CDP 落到不同 profile）
+v4（同 Tab Page.navigate）：relKeysN=2, relLoaded=1  ← 真结果
+```
+⇒ **跨重载验证必须在同一个 Tab 里 `Page.navigate`**，不能开新 Tab。
+
+## 四、最终闭环验证（`verify_relation_save4.py`）
+
+```
+① 播种：save=true，产生 2 个 relation 键
+② 同 Tab 重载（Page.navigate）
+③ 重载后：relKeysN=2（键保留）、relLoaded=1（读端回读生效）、relErr=None
+
+✅ 存档跨重载保留（2 个键）
+✅ 读端回读生效（1 项）
+```
+
+## 五、对账表状态变化
+
+| 指标 | §650 后 | 本轮后 |
+|---|---|---|
+| ✅ 等价 | 38 | **40** |
+| ⚠️ 有偏离 | 23 | **21** |
+| N/A | 6 | 6 |
+| ❌ 未实现 | 0 | 0 |
+
+新增 ✅：`checkResetTriggerTime`、`resetNextTriggerTime`
+调整 ⚠️：`saveData`、`loadData`、`getRelationSaveData`（都有实测证据 + 写明剩余偏离）
+
+## 六、教训
+
+**① 对账表的真正价值在这里体现了。**
+这三个缺陷都不是用户报的现象，是「逐函数读真源原文 + 读实现比对条件」逼出来的。
+按常量名搜（`audit_lua_constants.py`）抓不到「用错常量」；按字段名搜（`locate_pending_funcs.py`）
+抓不到「守卫挡死」。**只有逐函数读原文 + 比对条件这一种方法能抓到。**
+
+**② 函数级守卫容易挡死旁路。**
+`if(!cfg.param) return false` 在函数开头看起来合理，但函数里有**多个互不依赖的段**时，
+它会把只需要部分字段的段一起挡死。守卫应该放在**段级**。
+
+**③ TDZ 在这个项目里是复发性问题，解法已经成型。**
+「挂起 + 在定义处消费」是第三次用了。新建任何「执行早、依赖后定义」的代码，
+直接套这个模式，不要先试 `typeof` 守卫（那是静默空转，比抛错更难查）。
+
+**④ 跨重载验证必须同 Tab。**
+开了新 Tab 会让 localStorage 隔离，得出「键丢了」的假阴性。
+我第一版就这样浪费了一轮。
+
+## 七、涉及文件
+
+- `gallery_src/index.html`
+  - L17599 附近：`_at.type===8` → `_at.type===3`（附完整依据注释）
+  - L12319 附近：`_saveDragTargets` 入口守卫降为段级
+  - L7775 附近：relation 回读移到早退之前 + 改挂起模式
+  - `_relStateOf` 定义后：新增 `__l2ConsumeRelLoad`
+- `docs/MECHANISM_PARITY.md`：67/67 全部有行号与合法状态（✅40 / ⚠️21 / N/A6）
+- `scripts/diag/verify_relation_save.py` / `verify_relation_save2.py` / `verify_relation_save3.py` /
+  `verify_relation_save4.py`：闭环验证四版（前三版的方法错误保留作对照）
+- `scripts/diag/update_parity_round2.py`：对账表状态更新

@@ -1,7 +1,7 @@
 ---
 name: live2d-web-runtime-integration
 description: 在网页里集成 Live2D Cubism Web 运行时做模型渲染与动作播放（pixi 6.5.2 + live2dcubismcore 5.1.0 + pixi-live2d-display 0.4.0 组合），覆盖 model3.json 加载、动作触发（startMotion 传参陷阱）、按部位点击触发（HitAreas 命中判定）、模型尺寸与 fit 基准、交互层反模式、内存销毁与无头 CDP 验证判据，**以及"点模型说话 + 台词字幕"层（§9：语音被下一条动作 dispose、首播竞态、按皮肤序号取词、正文与音频同源、字幕要在全屏目标内、开关验收要反向证据、"这一格没声"要先分清是没接上还是上游没下发）**，**以及逐帧探针的仪器体检前置（§25：十三条仪器 bug，含「手动 `im.update` 步进不能代替自然播放」与「冻结后首帧 extract 仍会推进一次，必须先丢弃一帧」、出帧源解耦、采样点挂 `coreModel.update` 入口、保活必须周期重发、坐标只许用页面出口、`stringify` 丢 undefined 键、pins 对比须先让渡）**，**以及「模型少了一个部件」的定性流程（§27：不透明度绑定反查必须带阳性对照、几何镜像配对区分「有件但关着」与「真的缺件」、真实播放态不冻结审计回答观感、像素差分不能当缺件证据、canvas rect 只许问页面、`getParameterId` 不存在、`getParameterIndex` 越界返回 count）**。当需要让 .moc3/.model3 模型在浏览器里"真的动起来"、或反馈"模型不动/乱抖/点不出动作/显示不全/少一只鞋少一条腿/某个部位消失"、或要在国内网络下载 Live2D 运行时库时使用。触发词：Live2D 网页播放、Cubism 运行时、pixi-live2d-display、Live2DModel 动作、模型点不动、idle 不播、HitAreas 点击、播完动作就卡死、判定区全丢、参数残留复位、模型画面是碎片堆、部件乱叠在一起、贴图错绑、Textures 顺序、加载成功但画面错乱、话没说完就被掐、一点声音都没有、台词字幕、点立绘出声、全屏没字幕、有声没字幕、audio 播放器看不见、逐帧探针、出帧源、1Hz 节流、fps 假绿、探针仪器坏了、部位消失、少一只鞋、少一条腿、部件是不是丢了、参数反查、不透明度绑定、镜像配对、参数效果测量、冻眨眼、相对阈值、整模重建。不适用于 Live2D 模型文件的 AssetBundle 逆向还原（那是 unity-assetbundle-painting-restore）与纯截图导出（headless-chrome-cdp-batch-export）。
-version: 1.10.123
+version: 1.10.124
 ---
 
 # Live2D 网页运行时集成
@@ -5817,6 +5817,75 @@ _listenerApplyFor 里 v = cur + val 算对了（含 getParameterValueByIndex(索
 
 **判据**：连点 N 次必须逐次递增 `1→2→3`。只在最后读一次值**没有区分力**
 ——「只生效一次」与「累加到 3」在只读一次时都是非零。
+
+### 🔴 函数级守卫会挡死旁路段 —— 守卫要放在段级
+
+**实证（2026-12-05）**：
+```js
+const saveDragTargets=(cfg)=>{
+  if(!cfg || !cfg.param) return false;   // ← 函数级守卫
+  if(cfg.revert===-1 && ...) { ...主参数存档... }
+  if(cfg.at && cfg.at.type===6) { ...连点下标... }
+  if(cfg.relation && cfg.relation.xy) { ...relation 位移... }   // ← 被上面挡死
+}
+```
+`TouchDrag11/12/20` 这类行 `parameter="empty"` 但**有 `relation.xy`**
+⇒ 它们的 relation 存档**从未执行过**，实测 `save` 返回 `false`。
+
+**真源结构**：`loadData` 是**三个平级 if**，各自只判自己需要的字段：
+```lua
+if revert == -1 and saveParameterFlag then ... end   -- 需要 id
+if actionTrigger.type == CLICK_MANY then   ... end   -- 需要 id
+if _relationFlag then                      ... end   -- 需要 id，不需要 param
+```
+
+**规则**：
+```
+函数里有多个互不依赖的段时，守卫必须放在段级。
+函数开头只放「所有段都需要」的前置条件（如 !cfg）。
+```
+
+### 🔴 「用错常量」按常量名搜抓不到，只能逐函数比对条件
+
+**实证（2026-12-05）**：`checkResetTriggerTime` 我们写 `_at.type===8`，
+真源是 `DRAG_DOWN_ACTION = 3`（`DRAG_DOWN_TOUCH = 8` 是另一个常量）。
+
+**为什么搜不到**：
+```
+audit_lua_constants.py 是「常量名 → 代码里的数字」
+它命中 L6674/6882/7407 那些别处的 type===3 分支
+⇒ 报「DRAG_DOWN_ACTION=3 已定位，数字正确」的绿灯
+⇒ 但这里写成了 8，它管不到
+```
+
+**影响**：`type=3` 全库 14 行（4 行有 `last`）本应「按住可连按」，
+因判据恒 false ⇒ 被 4 秒缺省冷却挡住。
+
+**规则**：常量对照表只能证明「常量值没抄错」，
+**证明不了「这个位置没用错常量」**。后者只能靠逐函数读真源原文 + 比对条件（对账表）。
+
+### 🔴 跨重载验证必须在同一个 Tab 里 `Page.navigate`
+
+**实证（2026-12-05）**：同一份代码，两个探针给出相反结论：
+```
+v3（每次 new Tab）：relKeysN=0   ← 假阴性（CDP 落到不同 profile，localStorage 隔离）
+v4（同 Tab Page.navigate）：relKeysN=2, relLoaded=1   ← 真结果
+```
+⇒ 「键丢了」是自己造成的。**验证 localStorage 持久化必须同 Tab 重载。**
+
+### 🔴 靠对账表（逐函数读原文 + 比对条件）才抓得到的缺陷类型
+
+2026-12-05 一轮靠对账表抓出 3 个真缺陷，**全不是用户报的现象**：
+
+| 缺陷 | 为什么别的方法抓不到 |
+|---|---|
+| 常量用错（`type===8` 应为 3） | 按常量名搜会命中别处，报绿灯 |
+| 函数级守卫挡死旁路段 | 按字段名搜能搜到字段，但看不出守卫位置错 |
+| TDZ + 早退让代码永不执行 | 代码存在、`typeof` 是 function，静态看一切正常 |
+
+**共性**：这三类都是「代码存在、看着合理、运行时静默不走」。
+⇒ **对账表的每一行都要真有「真源行号 + 我们的实现行号 + 验证方式」，
+只写「已实现 ✅」等于没查。**
 
 ### 🔴 等待判据必须等「被测对象自己就绪」，不能等它的邻居
 

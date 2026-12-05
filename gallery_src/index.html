@@ -7774,6 +7774,47 @@ mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }
         };
         window.__l2LoadDragState=()=>{
           try{
+            /* ═══ 🔴 2026-12-05 补真源 `loadData` 第 ④ 项：relation 存档回读 ═══
+               ## 真源（live2ddrag.lua L1488-1491）
+               ```lua
+               if slot0._relationFlag then
+                   slot0.offsetDragX = GetRelationData(...).drag_x or slot0.startValue
+                   slot0.offsetDragY = GetRelationData(...).drag_y or slot0.startValue
+               end
+               ```
+               ## 我们的缺口
+               写端在 `_saveDragTargets` 的 ⑤ 段（L12307-12315）已存在，
+               **读端一直没有** ⇒ 跨会话恢复时 relation 拖动位置丢失。
+               ## 键格式必须与写端**逐字一致**
+               `l2d_relation_<draw>_<param>_<skinKey>_<skinId>_drag_` + x / y
+               ## 写入位置
+               `_relStateOf(r)` 的四个字段同步：offX/tgtX/offY/tgtY
+               （不同步会让首帧从 startValue 平滑到存档值，视觉上「跳一下」） */
+            try{
+              /* ⚠️ 不在这里直接调 `_relStateOf`（它定义在 L13818，本函数在 L7775 执行 ⇒ TDZ）
+                 ⇒ 只**登记**待回读项，由 `_relStateOf` 定义处的消费函数落实。
+                 这与项目既有做法一致：`__l2ApplyStopDrag` / `__l2PendingChain` 都是同一招。 */
+              const _pend=[];
+              const _rowsRel=((KEY2ROWS_CACHE&&KEY2ROWS_CACHE[sk.key])||[])
+                  .filter(r=>r && r.relation && r.relation.xy);
+              for(const _r of _rowsRel){
+                const _base='l2d_relation_'+String(_r.draw||'')+'_'+String(_r.param||'')+'_'+
+                            String(sk.key)+'_'+String(s? s.id : '')+'_drag_';
+                let _sx=null, _sy=null;
+                try{ const a=localStorage.getItem(_base+'x'); if(a!==null) _sx=+a; }catch(e){}
+                try{ const b=localStorage.getItem(_base+'y'); if(b!==null) _sy=+b; }catch(e){}
+                if(!((typeof _sx==='number'&&isFinite(_sx)) ||
+                     (typeof _sy==='number'&&isFinite(_sy)))) continue;
+                _pend.push({row:_r, x:_sx, y:_sy});
+              }
+              window.__l2PendingRelLoad=_pend;
+              /* 若消费函数已就绪（模型热重载场景）立即落实，否则等它就绪 */
+              if(typeof window.__l2ConsumeRelLoad==='function'){
+                try{ window.__l2RelLoadedCount=window.__l2ConsumeRelLoad(); }catch(e){}
+              }else{
+                window.__l2RelLoadedCount=0;   /* 待消费后由消费函数覆盖 */
+              }
+            }catch(e){ try{ window.__l2RelLoadErr=String(e).slice(0,120); }catch(e2){} }
             const raw=localStorage.getItem(_dragSaveKey());
             if(!raw) return 0;
             const o=JSON.parse(raw);
@@ -12277,9 +12318,21 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
 
     const _saveDragTargets=(cfg)=>{
       try{
-        if(!cfg || !cfg.param) return false;
-        /* ③ 目标值：只对「松手不回弹 + 允许保存」的行 */
-        if((cfg.revert===-1) && (cfg.save_parameter!==-1)){
+        /* 🔴 2026-12-05 修：入口守卫从「函数级」降为「段级」
+           ## 缺陷
+           原写 `if(!cfg || !cfg.param) return false;` —— 把 **param 为空的行全部拒掉**。
+           而 `TouchDrag11/12/20/...` 这类有 `relation.xy` 的行 `parameter="empty"`
+           ⇒ 它们的 relation 存档（第 ⑤ 段）**从未生效**（实测 save 返回 false）。
+           ## 真源
+           `live2ddrag.lua` loadData 是**三个平级 if**：主参数（revert==-1）/ 连点下标（type6）/
+           relation（_relationFlag），**互不依赖**，都按 `id` 存档。
+           ⇒ relation 段不需要 `param`。
+           ## 修法
+           ① 主参数段加 `cfg.param` 守卫
+           ② type6 段与 relation 段各自已有自守条件，不再受全局守卫限制 */
+        if(!cfg) return false;
+        /* ③ 目标值：只对「松手不回弹 + 允许保存」的行（需要 param） */
+        if(cfg.param && (cfg.revert===-1) && (cfg.save_parameter!==-1)){
           const p=cfg.param;
           let v=null;
           try{
@@ -13824,6 +13877,33 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
       _relStates.set(r, st);
       return st;
     };
+    /* ═══ 🔴 2026-12-05 消费 `__l2PendingRelLoad`（修 TDZ）═══
+       `__l2LoadDragState` 在 L7775 执行，而 `_relStateOf` 定义在这里（更后面）
+       ⇒ 那里不能直接调，改为挂起 + 本处消费。
+       本函数幂等：重复调只会把同一批值再写一遍（值相同，无副作用）。 */
+    try{
+      window.__l2ConsumeRelLoad=()=>{
+        const pend=window.__l2PendingRelLoad;
+        if(!Array.isArray(pend) || !pend.length) return 0;
+        let n=0;
+        for(const it of pend){
+          try{
+            const r=it && it.row; if(!r) continue;
+            const sv=_relSV(r);
+            const nx=(typeof it.x==='number'&&isFinite(it.x))?it.x:sv;
+            const ny=(typeof it.y==='number'&&isFinite(it.y))?it.y:sv;
+            const st=_relStateOf(r);
+            st.offX=nx; st.tgtX=nx; st.vx=nx;
+            st.offY=ny; st.tgtY=ny; st.vy=ny;
+            n++;
+          }catch(e){}
+        }
+        window.__l2RelLoadedCount=n;
+        return n;
+      };
+      /* 立刻消费一次（正常路径：本段在 __l2LoadDragState 之后执行） */
+      try{ window.__l2ConsumeRelLoad(); }catch(e){}
+    }catch(e){}
     /* 按下：真源 `startDrag` —— 同名 draw 的**每一行**各自 startDrag */
     const relStart=(rows, cx, cy)=>{
       for(const r of rows){
@@ -17596,7 +17676,27 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
       try{
         if(downFired){
           const _at=(function(){ try{ return window.__l2ActionFor? window.__l2ActionFor(String(downFiredName||'')) : null; }catch(e){ return null; } })();
-          const _isDownType=(_at && _at.type===8);
+          /* 🔴 2026-12-05 修常量错误：`type===8` → `type===3`
+             ## 真源（live2ddrag.lua L293-303 `checkResetTriggerTime`）
+             ```lua
+             if actionTrigger.type == Live2DPainting.DRAG_DOWN_ACTION and actionTrigger.last then
+                 resetNextTriggerTime()
+             end
+             ```
+             `live2dpainting.lua L46`：**`DRAG_DOWN_ACTION = 3`**（不是 8）。
+             `DRAG_DOWN_TOUCH = 8` 是另一个常量（L51）。
+             ## 影响（实测全库）
+             ```
+             type=3 (DRAG_DOWN_ACTION)  14 行，其中 4 行有 last   ← 这 4 行受本条件控制
+             type=8 (DRAG_DOWN_TOUCH)    1 行，无 last            ← 原判据永不成立
+             ```
+             ⇒ 修正前 `_isDownType` 恒 false ⇒ 「按住即播型区不受 limit_time 限制、可连按」
+               这条真源语义在 4 行上完全失效。
+             ## 为什么按常量名搜没抓到
+             `audit_lua_constants.py` 是「常量名 → 代码里的数字」，
+             它命中的是别处的 `type===3` 分支，**不会发现这里写成了 8**。
+             这类「用错常量」只能靠逐函数读真源原文 + 读实现比对条件（对账表的作用）。 */
+          const _isDownType=(_at && _at.type===3);
           const _hasLast=(_at && (_at.last===true || _at.last===1));
           if(_isDownType && _hasLast){
             /* resetNextTriggerTime：冷却清零（本页冷却按区名索引） */

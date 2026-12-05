@@ -29,9 +29,10 @@
 | 真源函数总数 | 67 |
 | 本表已填 | 67 |
 | 未填（待查） | 0 |
-| 状态 `✅` | 38 |
-| 状态 `⚠️` | 23 |
+| 状态 `✅` | 40 |
+| 状态 `⚠️` | 21 |
 | 状态 `N/A` | 6 |
+
 
 
 
@@ -64,9 +65,9 @@
 | `L983-1268` | `updateTrigger` | — | fireTrigger + onUp 的各 type 分支 | 真源 L983-1268（286 行，16 个 type 分支） | `⚠️` | 已实现 type 1/2/3/6/8/9/10/11/13/15（常量对照 13 个全对）；type 7 是死路径（真源 _listenerTrigger 只读不写）；type 4/5/12/14/16 数据 0 行或走字段路径 |
 | `L903-906` | `fixRelationParameter` | — | _relFix 的 relation 变体（relation 自带 range 优先） | 读真源 L903-906 + 读 `_relFix` 调用点 | `⚠️` | 真源：relation 自带 range/rangeAbs/dragDirect 优先，缺省回落机器配置。我们 `_relFix(v, r)` 只接受**机器行** `r`；relation 级覆盖是否有调用点未验证 |
 | `L365-368` | `getIgnoreReact` | — | `_ignoreReact`（L3347）+ 多处消费（L3248/3251/3256） | 语义特征法定位 + 读实现 | `✅` | `ignore_react` 字段已从 map 读入并参与 react 门控 |
-| `L1468-1493` | `loadData` | — | `__l2PendingTargets` + `__l2DragLoadedCount` + `loadDragState` | 读实现 | `⚠️` | 读档存在；真源「只写一次 + 读回顺序」是否一致未逐例验证 |
+| `L1468-1493` | `loadData` | — | `__l2PendingTargets` + `__l2DragLoadedCount` + `loadDragState` | 读实现 | `⚠️` | **本轮修了三处**：① relation 回读移到 `if(!raw) return 0` 早退之前（原永不执行）；② 避开 `_relStateOf` TDZ（改挂起 + 延迟消费，与 `__l2ApplyStopDrag` 同族）；③ 新增 `__l2ConsumeRelLoad` 消费函数。**闭环验证通过**：播种 → save=true → 同 Tab 重载 → relKeysN=2 / relLoaded=1 / relErr=None。**仍存偏离**：键格式与真源不同（见 saveData 行） |
 | `L205-214` | `onListenerTrigger` | — | `_clickCdApply`（L5891）+ `_clickCdUntil`（L5886） | 读实现 + 真源 L205-214 对照 | `✅` | DRAG_CLICK 时 `click_cd` 名单含被点分区者自封 limitTime，语义一致 |
-| `L1442-1459` | `saveData` | — | `_saveDragTargets`（L12279） | 读实现 + 存档名格式对照 `live2dconst.lua` | `⚠️` | 三项中两项齐（revert=-1 存 targetValue、type6 存 listIndex、relation.xy 存状态对象）；**缺 `getRelationSaveData` 要求的 `drag_x`/`drag_y` 两个键**（见下表 ❌ 行） |
+| `L1442-1459` | `saveData` | — | `_saveDragTargets`（L12279） | 读实现 + 存档名格式对照 `live2dconst.lua` | `⚠️` | **本轮修了入口守卫**：原 `if(!cfg || !cfg.param) return false;` 把 `parameter="empty"` 的行全拒掉，而 `TouchDrag11/12/20` 这类有 `relation.xy` 的行正是 empty ⇒ relation 存档（第 ⑤ 段）从未生效（实测 `__l2SaveDragTargets` 返回 false）。已降为段级守卫（主参数段判 `cfg.param`，relation 段靠自守条件）。**仍存偏离**：键格式与真源不同（我们用 `draw+param+skinKey`，真源用 `dragId`），值取 relation 状态 `tgtX/tgtY`（真源 `offsetDragX/Y`） |
 | `L688-713` | `updateDrag` | — | `onMove` 拖动落 target（`dragDown.startX` / pins 体系） | 读实现 | `⚠️` | 拖动落 target 已实现；真源「Y 优先（原文 offsetX 后被 offsetY 覆盖）」这条优先级是否一致未验证 |
 | `L737-777` | `updateGyro` | — | `gyroTable`（L3981）+ `_gyroVals`（L3960） | 语义特征法定位 | `✅` | `gyro_x/y/z` 字段已消费 |
 | `L778-802` | `updateReactValue` | — | `react_pos` 连续跟随（L8852-9461 区段） | 语义特征法定位 | `⚠️` | `react_pos_x/y` 已消费；真源「`l2dIgnoreReact` 时 target 不变」这条分支是否一致未验证 |
@@ -84,8 +85,8 @@
 | `L256-281` | `stopDrag` | — | onUp + `_saveDragTargets`（L6895）+ `_rvPending` | 语义特征法定位（locate_remaining_37.py）+ 读实现 | `✅` | 提交拖拽基准 / 档位吸附 / 回弹 / 存档四项齐全 |
 | `L282-288` | `setParameterRevert` | — | onUp 里 `_rvPending` + `l2dRevertStart` | 语义特征法定位（locate_remaining_37.py）+ 读实现 | `✅` | revert>0 才排回弹 |
 | `L289-292` | `onDrag` | — | onMove 指针移动（L1303 drag / L3861 视线） | 语义特征法定位（locate_remaining_37.py）+ 读实现 | `✅` |  |
-| `L293-304` | `checkResetTriggerTime` | — | `delete _coolUntil[k]`（L3289 / L3320） | 语义特征法定位（locate_remaining_37.py）+ 读实现 | `⚠️` | 真源「type3 且 last ⇒ nextTriggerTime=0」是**定向清**；我们是按 key delete。等价性未逐例验证 |
-| `L305-308` | `resetNextTriggerTime` | — | `__l2ResetTrig` 计数出口（L9689） | 语义特征法定位（locate_remaining_37.py）+ 读实现 | `⚠️` | 出口存在但「清的是哪一行」未验证 |
+| `L293-304` | `checkResetTriggerTime` | — | `delete _coolUntil[k]`（L3289 / L3320） | 语义特征法定位（locate_remaining_37.py）+ 读实现 | `✅` | 常量已修：`type===8` → `type===3`（真源 `DRAG_DOWN_ACTION=3`，`DRAG_DOWN_TOUCH=8` 是另一个）。**数据实证**：全库 type=3 有 14 行（4 行有 last），type=8 仅 1 行且无 last ⇒ 原判据永不成立，「按住即播型区不受 limit_time 限制、可连按」在 4 行上完全失效。⚠️ 这类「用错常量」按名字搜抓不到（audit_lua_constants 命中的是别处的 type===3），只能靠逐函数读真源原文比对条件 |
+| `L305-308` | `resetNextTriggerTime` | — | `__l2ResetTrig` 计数出口（L9689） | 语义特征法定位（locate_remaining_37.py）+ 读实现 | `✅` | `_coolClear`（L5646）+ `__l2ResetTrig`（L17604）双清（`_coolUntil` 与 `_trigLock` 都清）。真源只清 `nextTriggerTime`，互斥锁由 `setTriggerActionFlag(false)` 单独释放；本页把两者都放在 `_coolMark` 里置，所以这里都清（否则连按被锁挡住）—— **有意偏离且已在代码注释说明**；配合 checkResetTriggerTime 修好常量后生效 |
 | `L369-376` | `setParameterCom` | — | — | 读真源原文定性 | `N/A` | 真源：存 `_parameterCom` 字段（C# 组件引用）。**C# 组件注入通道，web 无对应** |
 | `L377-380` | `getParameterCom` | — | — | 读真源原文定性 | `N/A` | 同上（取 `_parameterCom`） |
 | `L381-388` | `getParameterName` | — | `rec.parameter` 或 `rec.param`（L1768 / L1774） | 语义特征法定位（locate_remaining_37.py）+ 读实现 | `✅` |  |
@@ -110,7 +111,7 @@
 | `L1281-1315` | `checkActionInExtendFlag` | — | — | 读真源原文定性 | `N/A` | 真源 L1281-1315 原文含 `if not false then return slot2, slot2 end`，而 `slot2=false` 初始化后未再赋值 ⇒ **恒返回 (false,false)**，后面的 enable/ignore 判断永不执行。⚠️ 该 `false` 可能是反编译折叠（原条件被压成常量），按真源原文属死代码，不需实现 |
 | `L1316-1325` | `setAbleWithFlag` | — | `ableFlag`（L8924） | 读真源原文定性 | `⚠️` | 字段存在但**四态机未落地**（firstActive/firstStop/clickTriggerAt 三个量缺），与 checkClickAction 是同一缺口 |
 | `L1460-1467` | `getActionTriggerType` | — | 直接读 `at.type` / `am.type`（L3394 等） | 语义特征法定位（locate_remaining_37.py）+ 读实现 | `✅` |  |
-| `L1494-1500` | `getRelationSaveData` | — | `_saveDragTargets` 的 relation.xy 分支（L12307-12315） | 读真源 L1494-1500 + 读实现 L12310-12313 + 对照 `live2dconst.lua:35-36` 存档名格式 | `⚠️` | 真源返回 `{drag_x: offsetDragX, drag_y: offsetDragY}`，存档名 `l2d_relation_<dragId>_<skinId>_<shipId>_drag_` + x/y。我们**功能在**，但两处不同：① 键的组成用 `draw+param+skinKey`（真源用 `dragId`）；② 值取 relation 状态目标值 `tgtX/tgtY`（真源取 `offsetDragX/Y`）。⇒ 跨会话恢复时「键名不匹配旧档 / 值语义略有差异」，但不会崩 |
+| `L1494-1500` | `getRelationSaveData` | — | `_saveDragTargets` 的 relation.xy 分支（L12307-12315） | 读真源 L1494-1500 + 读实现 L12310-12313 + 对照 `live2dconst.lua:35-36` 存档名格式 | `⚠️` | 写端/读端**都已具备**且闭环验证通过，但键名与值源与真源不同：真源 `l2d_relation_<dragId>_<skinId>_<shipId>_drag_x/y`（值 `offsetDragX/Y`）；我们 `l2d_relation_<draw>_<param>_<skinKey>_<shipId>_drag_x/y`（值 relation `tgtX/tgtY`）。⇒ 功能等价、跨会话可恢复，但与真源存档不互通 |
 | `L1501-1514` | `clearRelationValue` | — | `__l2RelClearAll`（L5779 / L6971） | 语义特征法定位（locate_remaining_37.py）+ 读实现 | `✅` |  |
 | `L1515-1518` | `loadL2dFinal` | — | `__l2LoadStep`（L5799） | 语义特征法定位（locate_remaining_37.py）+ 读实现 | `⚠️` | 出口存在但「最终收尾」的完整语义未验证 |
 | `L1519-1529` | `clearData` | — | `__l2ClearLive2dSave`（L6976）/ `__l2ClearDragData`（L7880） | 语义特征法定位（locate_remaining_37.py）+ 读实现 | `✅` |  |
