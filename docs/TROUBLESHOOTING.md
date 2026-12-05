@@ -33370,3 +33370,188 @@ Lua 里**所有**会写 `touch_drag27` 的位置都已查完，**没有一条做
 **④ SIREN 是实现参考，不是判据来源。** 它对游戏有自己的取舍与简化
 （本轮实证：少了「1 时向左回绕」）。判据优先级：
 **真源 Lua > 游戏实测 > SIREN**。
+
+---
+
+## §650 **日期**：2026-12-05　**接**：§649
+
+## 一、`uvN` / `slotN` 是什么（用户提问引出）
+
+`live2ddrag.lua` 这类文件里到处是 `slot0` / `uv0` / `slot17`。它们的来源：
+
+| 前缀 | 含义 |
+|---|---|
+| `slotN` | 函数内的局部变量、寄存器，按 VM 栈槽位编号（`slot0` 通常是 `self`） |
+| `uvN` | **当前闭包**捕获的外层 local（upvalue），按 upvalue 表中的**位置**编号 |
+
+**`uv` = upvalue 的缩写。** 原名在编译成 Lua 字节码时就被丢弃（字节码只记录「第 N 个 local」），
+反编译器（unluac 一类）只能按槽位编号起名。
+
+### 🔴 关键陷阱：`uv0` 在不同闭包里指向**不同变量**
+
+实证（同一份 `live2ddrag.lua`）：
+
+```
+onListenerEvent      L147: slot16 == uv0  ⇒ parameterTargetValue + Δ   （uv0 = kind 1）
+updatePartsParameter L330: slot2  == uv0  ⇒ 最近档                      （uv0 = 某 type 值）
+```
+
+⇒ **不能把「A 函数里 uv0=1」推广到「B 函数里 uv0 也是 1」。**
+
+我曾据此推断「`uv0/uv1/uv2` = 顶层 `slot3=1/slot4=2/slot5=3`」，**该推断只在
+`onListenerEvent` 成立，对 `updatePartsParameter` 无效。**
+
+## 二、由此产生的不可知边界：`parts_data.type` 的显式值
+
+真源 `updatePartsParameter`（L330-343）三分支用 `uv0/uv1/uv2` 比较 `parts_data.type`：
+
+```lua
+if slot2 == uv0 or not slot2 then     -- 最近档（nearest）
+elseif slot2 == uv1 then              -- floor（parts[i] <= target）
+elseif slot2 == uv2 and ... then      -- ceil （target <= parts[i]）
+```
+
+**只有「缺省 ⇒ nearest」确定**（`or not slot2`，不依赖 uv 值）。
+**显式 type 的数值映射不可知。** 三条查证路全不通：
+
+| 路径 | 结果 |
+|---|---|
+| 本地 `D:\AzurLaneLuaScripts`（2.3 GB / 235542 文件，五服） | 只有**反编译源码**，无 `.luac` 字节码 |
+| `live2dconst.lua`（6 KB 常量表） | 只有存档名/音量常量，无 `parts_data` 枚举 |
+| `live2dpainting.lua` L44-66 | 有 `DRAG_*` / `ON_ACTION_*` 常量，但那是**动作类型**，不是 parts type |
+| Il2CppDumper（`dump.cs` 42 MB，从 APK 的 `libil2cpp.so` 提取） | **看不到**——这是 Lua 层，`Live2dDrag` 不在 C# |
+| 网络（6 组查询 / 4 平台：exa、GitHub、v2ex、Bing） | **零资料**。全是资源库与提取工具 |
+| GitHub 直连（blyy / CatToCat / Dimbreath） | SSRF 被拦（`github.com` 解析到 `198.18.0.125`） |
+
+### 处置：按真源第 3 条硬事实，显式 type 一律不吸附
+
+> `type` 落不进任何分支时真源完全不吸附（`slot6` 保持 nil ⇒ `if slot6 then` 不成立）
+
+✅ **原实现 `{1:'floor', 2:'ceil'}` 是「按分支位置猜的」——已改成空映射 `{}`。**
+换成 `{1:'nearest'}` 同样是猜，两种推定都会在数据变化时**静默**走错档位。
+
+**验证（`scripts/diag/verify_part_snap.py`，parts=[-30,0,30]）：**
+
+```
+缺省 type（占实际数据 100%）：
+  from=-30   → -30    吸附 ✅
+  from=-29.9 → null   不吸附（离档位 0.1 > 0.05 半径）✅
+  from=0     → 0      吸附 ✅
+  from=29.97 → 30     吸附 ✅
+显式 type=1/2/3：
+  全部 null  不吸附 ✅
+吸附账本：只有 type=null 的记录 ✅
+```
+
+**影响面（实测 0 风险）**：有 `parts_data` 的 drag 行 68 行，**type=缺省 68 行（100%）**；
+显式 type 在 drag 路径命中 **0 次**（唯一的 `type=2` 行是 `action` 行，不进 drag 路径）。
+
+**`floor`/`ceil` 两个分支保留**（有真源依据 `slot11 <= slot4` / `slot4 <= slot11`），
+空映射下模式取不到 `'floor'/'ceil'` ⇒ 自然不可达。
+删掉会把「将来拿到 uv 真值只需改映射表」变成「还要重写分支」。
+
+## 三、`live2dpainting.lua` 常量对照表（23 个，权威）
+
+`live2dpainting.lua` L44-66 是**权威常量表**（不是反编译丢变量的地方）：
+
+```lua
+DRAG_TIME_ACTION=1  CLICK_ACTION=2  DOWN_ACTION=3  RELATION_XY=4
+RELATION_IDLE=5  CLICK_MANY=6  LISTENER_EVENT=7  DOWN_TOUCH=8
+CLICK_PARAMETER=9  ANIMATION_PLAY=10  CLICK_RANGE=11  EXTEND_ACTION_RULE=12
+WITH_PARAMETER_MOVE=13  MOVE_DOWN_UP=14  GAME_XIAQI=15  GAME_XIAQI_RESULT=16
+
+ON_ACTION_PLAY=1  ON_ACTION_DRAG_CLICK=2  ON_ACTION_CHANGE_IDLE=3
+ON_ACTION_PARAMETER=4  ON_ACTION_DOWN=5  ON_ACTION_XY_TRIGGER=6
+ON_ACTION_DRAG_TRIGGER=7
+```
+
+工具 `scripts/diag/audit_lua_constants.py` 从 Lua 源码**自动读表**（不硬编码）再与代码比对。
+结果：**已定位 13 个，数字全部正确 ✅**
+
+```
+DRAG_TIME_ACTION=1     L1772/2379/6631/6678  t===1
+DRAG_DOWN_ACTION=3     L6674/6882/7407       t===3 / type===3
+DRAG_CLICK_MANY=6      L6698/6913            t===6 / type===6
+DRAG_DOWN_TOUCH=8      L9634/9654            type===8
+DRAG_CLICK_PARAMETER=9 L1772/1777/6613       t===9
+DRAG_ANIMATION_PLAY=10 L6655/8370            t===10 / type===10
+DRAG_CLICK_RANGE=11    L1766/6590            t===11
+DRAG_WITH_PARAMETER_MOVE=13  L6701           t===13
+DRAG_GAME_XIAQI=15     L6724                 t===15
+ON_ACTION_PLAY=1       L3632/3643/6541        _listenerApplyFor(1) / _ch of [2,1,3]
+ON_ACTION_DRAG_CLICK=2 L6843/9768/9865        _listenerApplyFor(2)
+ON_ACTION_CHANGE_IDLE=3 L3633                 _listenerApplyFor(3)
+ON_ACTION_XY_TRIGGER=6 L6913                  type===6
+```
+
+**未定位 10 个，逐个核实后都不是缺陷：**
+
+| 常量 | 情况 |
+|---|---|
+| `DRAG_CLICK_ACTION=2` | 主力点击类型，走 `onUp` 的通用点击路径（不按 type 数字分支），只在 L14353 注释里点名 |
+| `DRAG_MOVE_DOWN_UP=14` | 只在注释里；L6207 实测「type==14 行数: 0」⇒ 无数据，不实装 |
+| `DRAG_RELATION_XY=4` / `RELATION_IDLE=5` | 走 `relation_parameter` 字段路径，不按 type 数字分支 |
+| `DRAG_LISTENER_EVENT=7` | 是「占位空处理器」，真源 `_listenerTrigger` 全文件只读不写 ⇒ 死路径，正确不实装 |
+| `DRAG_EXTEND_ACTION_RULE=12` | 数据 0 行 |
+| `DRAG_GAME_XIAQI_RESULT=16` | 由下棋终局调度写，不由点击类型分派 |
+| `ON_ACTION_PARAMETER=4` / `ON_ACTION_DOWN=5` / `ON_ACTION_DRAG_TRIGGER=7` | `listener_data.type` 实测取值域 `{1:42, 2:11, 3:7}` ⇒ **4/5/6/7 在数据里出现 0 次**，正确不实装 |
+
+## 四、Il2CppDumper 工具链重启（下轮 30 秒可用）
+
+`so` 与 metadata 都在 APK 里，**不在游戏数据目录**（§217 已记：数据目录只有 Metadata + Resources，无 so）。
+
+```powershell
+# 1. 从 APK 直接提取（无需模拟器）
+py -3 -c "
+import zipfile
+z = zipfile.ZipFile(r'D:\azur lane\手机部署\azurlane_patched_embed_ca.apk')
+for src, dst in {'lib/x86_64/libil2cpp.so':'libil2cpp.so',
+                 'assets/bin/Data/Managed/Metadata/global-metadata.dat':'global-metadata.dat'}.items():
+    open(dst,'wb').write(z.read(src))
+"
+# 2. 反编译（116.3 MB so，实测 27 秒）
+.diag\ref_siren\SIREN-main\tools\Il2CppDumper\Il2CppDumper.exe \
+    libil2cpp.so global-metadata.dat dump
+# 产物：dump.cs 42MB / script.json 122MB / il2cpp.h 108.7MB / stringliteral.json 2.5MB
+# 末尾 Console.ReadKey 抛异常只是控制台重定向所致，产物已完整
+```
+
+**反汇编**（capstone 5.0.7 可用）：`py -3 scripts/diag/disasm_il2cpp.py 0x3B83482 --len 360`
+（RVA 从 `dump.cs` 每个方法前的 `// RVA: 0x...` 注解取；ET_DYN，RVA == 文件偏移）
+
+## 五、本地资料清单（供后续查证）
+
+| 目录 | 总量 | 内容 |
+|---|---|---|
+| `D:\AzurLaneData` | 427.6 MB / 626 文件 | JSON 配置（GameCfg / ShareCfg / sharecfgdata） |
+| `D:\AzurLaneLuaScripts` | 2.30 GB / 235542 文件 | **Lua 反编译源码**（CN/EN/JP/KR/TW 五服） |
+| `D:\AzurLaneTools` | 19.9 MB / 24 文件 | AssetStudioCLI + UABE |
+| `D:\azur lane` | 101.3 GB / 7142 文件 | 游戏本体、APK、测试产物 |
+
+## 六、教训
+
+**① `uvN` 是槽位编号，不是变量名。** 不能跨函数推广「uv0 是什么」。
+要确认某个 `uvN` 的值，只能靠**语义反推**（如 `slot16==uv0 ⇒ 加不是赋值 ⇒ 必是 kind 1`），
+或反编译 Lua 字节码。
+
+**② 反编译源码 ≠ 可完全还原。** 局部变量名与「哪些 local 被哪个闭包捕获」在字节码里
+只剩索引，名字永久丢失。**遇到 `uvN` 参与数值比较时，先假设不可知，再找旁证。**
+
+**③ 无依据的推定比不实现更危险。** `{1:'floor', 2:'ceil'}` 看起来「跑得通」是因为
+数据里 0 行命中它——一旦数据变化就会静默走错档位，且没有任何报错。
+改成「显式 type 不吸附」后，同样 0 行命中，但**行为有真源依据**。
+
+**④ 网络搜索在「游戏私有字段语义」上基本无效。** 六组查询四个平台全空——
+社区只做资源提取，不做交互逻辑逆向。这类问题只能靠本地真源 + 反汇编。
+
+## 七、涉及文件
+
+- `gallery_src/index.html` — `PART_SNAP_TYPES` 改空映射（+ 完整依据注释）
+- `scripts/diag/audit_lua_constants.py` — **新增**，从 Lua 源码自动读常量表并对照
+- `scripts/diag/audit_pure_functions.py` — **新增**，真源纯函数全参数空间穷举等价性
+- `scripts/diag/verify_part_snap.py` — **新增**，吸附行为验证
+- `scripts/diag/verify_fixfunc_equiv.py` — **新增**，「起点不能向左」机制函数级验证
+- `scripts/diag/disasm_il2cpp.py` — **新增**，capstone 反汇编（RVA 定位）
+- `scripts/diag/diag_moc3_wrap.py` — **新增**，moc3 越界形态验证（证明不做模运算）
+- `scripts/diag/diag_find_channel_param.py` — **新增**，参数组合扫描找换台载体
+- `scripts/diag/diag_which_drawable_changes.py` — **新增**，逐 drawable 差异定位

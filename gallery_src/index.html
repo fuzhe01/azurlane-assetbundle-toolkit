@@ -15735,8 +15735,44 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
        ⇒ 相邻两档的吸附带（各宽 ±0.05）**永不重叠**（带间还留 0.1 的空隙），
           在带内微动不会跨档 ⇒ 不需要迟滞。 */
     const PART_SNAP_TOL=0.05;        /* 真源 `:347` 的 0.05（本页当作吸附半径，见上 §2） */
-    /* 推定映射（见上 §3）：1=floor（uv1）/ 2=ceil（uv2）；缺省=nearest（uv0/无 type） */
-    const PART_SNAP_TYPES={1:'floor', 2:'ceil'};
+    /* ═══ 🔴 2026-12-05 改为「显式 type 一律不吸附」（撤回无依据的推定）═══
+       ## 真源三分支（live2ddrag.lua L330-343）
+       ```lua
+       if slot2 == uv0 or not slot2 then     -- 最近档
+       elseif slot2 == uv1 then              -- floor（parts[i] <= target）
+       elseif slot2 == uv2 and ... then      -- ceil （target <= parts[i]）
+       ```
+       ## `uv0/uv1/uv2` 是什么（命名来源）
+       `uv` = **upvalue 槽位编号**（反编译器把「闭包捕获的外层局部变量」按位置编号，
+       原始变量名在编译成字节码时已丢弃）。同一文件里 `uv0` 在不同闭包指向**不同**变量：
+       ```
+       onListenerEvent      L147: slot16 == uv0  ⇒ parameterTargetValue + Δ  （uv0 = kind 1）
+       updatePartsParameter L330: slot2  == uv0  ⇒ 最近档                     （uv0 = 某 type 值）
+       ```
+       ⇒ **`updatePartsParameter` 的 uv0/uv1/uv2 具体数值无法反推。**
+       查证三条路都不通：
+         ① 本地 LuaScripts 仓库只有反编译源码，无 .luac 字节码
+         ② Il2CppDumper 看不到（Lua 层不在 C#）
+         ③ 网络无任何公开资料（6 组查询 / 4 个平台全空）
+       ## 为什么不能继续用 {1:'floor', 2:'ceil'}
+       那是**按分支位置猜的**；换成 `{1:'nearest'}` 同样无依据。
+       两种推定都会在数据变化时**静默**走错档位。
+       ## 真源第 3 条硬事实（唯一有依据的实现）
+       > type 落不进任何分支时真源完全不吸附
+       > （slot6 保持 nil ⇒ `if slot6 then ... end` 不成立）
+       ⇒ 显式 type 一律返回 null（不吸附），由下面 `if(!mode) return null` 兜住。
+       ## 影响面（实测 0 风险）
+       ```
+       有 parts_data 的 drag 行 68 行，其中 type=缺省 68 行（100%）
+       显式 type 在 drag 路径命中 0 次（唯一的 type=2 行是 action 行）
+       ```
+       ## 为什么保留 floor/ceil 两个分支
+       它们**有真源依据**（`slot11 <= slot4` / `slot4 <= slot11`），
+       空映射下模式永远取不到 'floor'/'ceil' ⇒ 自然不可达。
+       删掉会把「将来拿到 uv 真值只需改映射表」变成「还要重写分支」。
+       ## 若将来数据出现显式 type
+       去反编译一次真源 Lua **字节码**（.luac）拿 uv 表，别猜。 */
+    const PART_SNAP_TYPES={};   /* 显式 type 全部不吸附（真源第 3 条硬事实） */
     const _partSnapLog=[];                          /* 最近吸附记录（只给探针读） */
     /* 真源 `updatePartsParameter` 的纯函数内核。
        `from` = 拖动目标值（连续，真源 `parameterTargetValue`）；`out` = 本帧将要写入的值。
