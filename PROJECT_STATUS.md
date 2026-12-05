@@ -1,6 +1,6 @@
 # 碧蓝航线 AssetBundles 解包项目 — 进度总结
 
-**生成时间**: 2026-12-04（+ 跨动作状态判据纠正）（**全库冗余清理（两批）**：`.diag` 17.63 GB → **4.90 GB**（累计释放 **12.73 GB**）。第一批 A 级删 3 份重复 Unity 安装包 9.88 GB + 归档 622 个零引用脚本；第二批删 13 个死 Chrome profile 2.79 GB + 两个 gv_* 快照 269 MB + 归档 15 篇取证文档。详见 §2.14 / §2.15。此前数字治理见下方历史段）
+**生成时间**: 2026-12-05（+ 机制对账表 67/67 + 三处实证修复）（**全库冗余清理（两批）**：`.diag` 17.63 GB → **4.90 GB**（累计释放 **12.73 GB**）。第一批 A 级删 3 份重复 Unity 安装包 9.88 GB + 归档 622 个零引用脚本；第二批删 13 个死 Chrome profile 2.79 GB + 两个 gv_* 快照 269 MB + 归档 15 篇取证文档。详见 §2.14 / §2.15。此前数字治理见下方历史段）
 
 > **🆕 2026-12-04 全库冗余清理（§2.14）**
 > - **A 级（零风险，9.88 GB）**：`.diag/cubism_unity/` 下 3 份 `UnitySetup64-2022.3.39f1*.exe`
@@ -286,50 +286,18 @@
 
 > 详细判据与流水已外迁：[PROJECT_STATUS_2026-12_清理与Live2D修复_20261205.md](docs/archive/PROJECT_STATUS_2026-12_清理与Live2D修复_20261205.md)
 
-## 2.14 全库冗余清理（2026-12-04）✅
+## 2.14 全库冗余清理（两批，2026-12-04）✅
 
-| 指标 | 清理前 | 清理后 | 释放 |
+| 指标 | 起始 | 最终 | 净释放 |
 |---|---|---|---|
-| `.diag` 总体积 | 17.63 GB / 57,291 文件 | **7.70 GB / 57,002 文件** | **9.93 GB** |
+| `.diag` 总体积 | 17.63 GB / 57,291 文件 | **4.90 GB** | **12.73 GB** |
 | `.diag/cubism_unity` | 10.03 GB | 0.004 GB（13 文件） | 9.99 GB |
-| `scripts/diag` 脚本数 | 1,600 | **978** | -622 |
-| `.diag` 顶层散落代码 | 1（`skill_add.py`） | **0** | — |
-
-> 完整记录（含逐项判据与流水）已外迁：[PROJECT_STATUS_2026-12_清理与Live2D修复_20261205.md](docs/archive/PROJECT_STATUS_2026-12_清理与Live2D修复_20261205.md)
-
-## 2.17 曲线 Target 排序全库根治（2026-12-05）✅
-
-| 指标 | 修前 | 修后 |
-|---|---|---|
-| 未排序文件 | 1808 / 8270 (21.9%) | **0** |
-| 丢弃曲线 | 261933 (54.5%) | **0** |
-| 其中 Parameter | 231126 | 0 |
-
-> 完整记录（含逐项判据与流水）已外迁：[PROJECT_STATUS_2026-12_清理与Live2D修复_20261205.md](docs/archive/PROJECT_STATUS_2026-12_清理与Live2D修复_20261205.md)
-
-## 2.16 全库 Live2D 体检脚本 + 三项批量修复（2026-12-04）✅
-
-| 检查项 | 判据 | 结果 |
-|---|---|---|
-| A 配置行对齐 | 皮肤表 ship_l2d_id ↔ map 行 id | ✅ |
-| B 动作可达性 | 磁盘 motion3 − (区action ∪ idle组 ∪ chain) | warn=3（游戏侧未下发） |
-| C 参数量程 | moc3 参数都有 {min,max,default} 且自洽 | ✅ |
-| D 曲线 Target 排序 | Model→Parameter→PartOpacity | ✅（A/B 实验证明无害） |
-| E 拖拽参数污染 | kind=='drag' 不得进 carry | ✅ |
-| F 分屏线标定 | 分屏线参数在 moc3 量程表里 | ✅ |
-| G 门控自洽 | gated 参数在 moc3 且非每帧量 | ✅ |
-
-> 完整记录（含逐项判据与流水）已外迁：[PROJECT_STATUS_2026-12_清理与Live2D修复_20261205.md](docs/archive/PROJECT_STATUS_2026-12_清理与Live2D修复_20261205.md)
-
-## 2.15 全库冗余清理 第二批（2026-12-04）✅
-
-| 指标 | 第一批后 | 第二批后 | 本轮释放 |
-|---|---|---|---|
-| `.diag` 总体积 | 7.70 GB | **4.90 GB** | **2.80 GB** |
+| `scripts/diag` 脚本数 | 1,600 | **978** | −622 |
 | `docs/` 顶层文档 | 72 篇 | **57 篇** | −15（外迁归档） |
+| `.diag` 顶层散落代码 | 1（`skill_add.py`） | **0** | — |
 | D 盘可用 | 79.40 GB | **82.50 GB** | +3.10 GB |
 
-> 完整记录（含逐项判据与流水）已外迁：[PROJECT_STATUS_2026-12_清理与Live2D修复_20261205.md](docs/archive/PROJECT_STATUS_2026-12_清理与Live2D修复_20261205.md)
+> 完整记录（含两批的逐项判据与流水）已外迁：[PROJECT_STATUS_2026-12_清理与Live2D修复_20261205.md](docs/archive/PROJECT_STATUS_2026-12_清理与Live2D修复_20261205.md)
 
 ### 2.18 merge 上游 + 静态立绘全量 + Live2D 换台机制（2026-12-05）✅
 
@@ -349,21 +317,38 @@
    （修后各 113 次 / ticks 456）
 ③ 累加结果只活一帧（`paramExec.commit` 每帧清空 cells）⇒ 写进持久表 `__l2DragTarget`
 
-**电视换台机制对齐真源**：
+**DragMachine 三处对齐真源**（§649）：
 ```
-touch_drag27「换台」      moc3 量程 [0,3]  ⇒ 3 个电视画面
-touch_drag26「换台计数」  moc3 量程 [0,5]  ⇒ 5 次上限
+① 撤回 moc3 量程钳制  —— §647 加反了。真源明写「参数落笔不钳位，越界值是合法姿态」
+② 落笔改直写 _parameterValues —— Cubism setter 会按 moc3 钳制（set(4) 读回 3），游戏不会
+③ 累加基准读持久目标值 —— 真源 parameterTargetValue 是对象字段，不受 core 钳制
 ```
-`fixL` 原来只按配置 range（`[-999,999]`）钳 ⇒ 累加越过 3 后无 drawable 覆盖 ⇒ 画面不切。
-叠加 moc3 量程钳制后实测：`1→2→3→3→3` 与 `1→2→3→4→5`，`__l2Moc3Clamp=10`。
-**全库同类 19 行**（`chaijun_6/touch_drag18` 等）一并修复。
+实测：`tgt` 1→2→3→4→5（到 config range 上界 999），`core` 停在 3（moc3 上界）。
 
 **新增反向取证闸门** `scripts/diag/audit_mechanism_parity.py`：
 `docs/audit_siren_vs_ours_20261130.md` L16 把 `listener change kind1/kind2` 标 ✅ 已等价，
 但依据只写了 SIREN 行号、**没写我们对应哪一行**；实测 `FireListener` / `FireAreaListener` 均 0 处。
 该工具强制每条断言定位到承载逻辑 + 附反向证据，当前 3 条断言 **0/3 PASS**。
 
-**新增验收**：`verify_tv_cycle.py`（换台循环）、`verify_accum.py`（累加）、`cdp_tab.py`（CDP + rAF 保活）。
+### 2.19 机制对账表 + 结构性解法（2026-12-05）✅
+
+| 指标 | 数值 |
+|---|---|
+| 对账表 | `docs/MECHANISM_PARITY.md`，**67/67 真源函数全部有行号与合法状态** |
+| 状态分布 | ✅40 等价 / ⚠️21 有偏离 / N/A6 / ❌0 |
+| 硬约束 | **没有真源行号的禁止标 ✅**（杀掉 `audit_siren_vs_ours` 那类假绿） |
+| 参数写入口 | `__l2DragTarget` 10 处写入收敛为 1 个出口 `targetValueSet`，裸写入 0 |
+| 判据三原则 | 隔离时机 / 隔离噪声 / 隔离框架 → 技能 1.10.124 |
+
+**对账表驱动的三处实证修复**（§651，都不是用户报的现象）：
+```
+① checkResetTriggerTime 常量用错 _at.type 8→3（真源 DRAG_DOWN_ACTION=3）
+   数据 type=3 有 14 行（4 行有 last），type=8 仅 1 行无 last ⇒ 原判据永不成立
+② saveData 函数级守卫挡死旁路：if(!cfg.param) 把 parameter="empty" 的
+   4 行 relation 存档全拒 ⇒ 降为段级守卫
+③ loadData relation 回读三重缺陷：早退让代码永不执行 / _relStateOf TDZ /
+   跨重载验证必须同 Tab（新 Tab 会 localStorage 隔离得假阴性）
+```
 
 ## 3. 已加工资产清单
 
