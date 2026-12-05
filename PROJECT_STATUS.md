@@ -331,6 +331,40 @@
 
 > 完整记录（含逐项判据与流水）已外迁：[PROJECT_STATUS_2026-12_清理与Live2D修复_20261205.md](docs/archive/PROJECT_STATUS_2026-12_清理与Live2D修复_20261205.md)
 
+### 2.18 merge 上游 + 静态立绘全量 + Live2D 换台机制（2026-12-05）✅
+
+| 指标 | 数值 |
+|---|---|
+| merge 上游提交 | 277（冲突 32 个全部解决） |
+| 静态立绘全量 | **4088 / 4089**（`bisimai` 源包 `CAB-80068e...` 不在依赖表，非管线 bug） |
+| 表情差分 | **14276 张**（只裁脸槽 274x249，单皮肤 68MB → 12MB，**省 82%**） |
+| 立绘总体积 | 18.15 GB |
+| 脸槽坐标 | `Paintings_v2/face_slots.json`（2218 皮肤） |
+| 轮播池 | `Live2D/motion_pool.json`（264 模型 / 88KB） |
+| moc3 量程 | `gallery_v2/moc3_param_ranges.json`（4.4MB / 264 模型，**此前前端从未加载**） |
+
+**修复的三处 merge 回归**（详见 §647）：
+① 静态引入 `spine-all.js` → `THREE is not defined` ⇒ 后续内联脚本停摆
+② `l2Now` 等 7 个声明丢失 ⇒ `app.ticker` 回调每帧中断 ⇒ **`internalModel.update` / `_render` 双双 0 次**
+   （修后各 113 次 / ticks 456）
+③ 累加结果只活一帧（`paramExec.commit` 每帧清空 cells）⇒ 写进持久表 `__l2DragTarget`
+
+**电视换台机制对齐真源**：
+```
+touch_drag27「换台」      moc3 量程 [0,3]  ⇒ 3 个电视画面
+touch_drag26「换台计数」  moc3 量程 [0,5]  ⇒ 5 次上限
+```
+`fixL` 原来只按配置 range（`[-999,999]`）钳 ⇒ 累加越过 3 后无 drawable 覆盖 ⇒ 画面不切。
+叠加 moc3 量程钳制后实测：`1→2→3→3→3` 与 `1→2→3→4→5`，`__l2Moc3Clamp=10`。
+**全库同类 19 行**（`chaijun_6/touch_drag18` 等）一并修复。
+
+**新增反向取证闸门** `scripts/diag/audit_mechanism_parity.py`：
+`docs/audit_siren_vs_ours_20261130.md` L16 把 `listener change kind1/kind2` 标 ✅ 已等价，
+但依据只写了 SIREN 行号、**没写我们对应哪一行**；实测 `FireListener` / `FireAreaListener` 均 0 处。
+该工具强制每条断言定位到承载逻辑 + 附反向证据，当前 3 条断言 **0/3 PASS**。
+
+**新增验收**：`verify_tv_cycle.py`（换台循环）、`verify_accum.py`（累加）、`cdp_tab.py`（CDP + rAF 保活）。
+
 ## 3. 已加工资产清单
 
 | 类别 | 文件数 | 大小 | 说明 |

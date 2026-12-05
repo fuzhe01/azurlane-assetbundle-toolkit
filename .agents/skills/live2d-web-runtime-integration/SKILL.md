@@ -1,7 +1,7 @@
 ---
 name: live2d-web-runtime-integration
 description: 在网页里集成 Live2D Cubism Web 运行时做模型渲染与动作播放（pixi 6.5.2 + live2dcubismcore 5.1.0 + pixi-live2d-display 0.4.0 组合），覆盖 model3.json 加载、动作触发（startMotion 传参陷阱）、按部位点击触发（HitAreas 命中判定）、模型尺寸与 fit 基准、交互层反模式、内存销毁与无头 CDP 验证判据，**以及"点模型说话 + 台词字幕"层（§9：语音被下一条动作 dispose、首播竞态、按皮肤序号取词、正文与音频同源、字幕要在全屏目标内、开关验收要反向证据、"这一格没声"要先分清是没接上还是上游没下发）**，**以及逐帧探针的仪器体检前置（§25：十三条仪器 bug，含「手动 `im.update` 步进不能代替自然播放」与「冻结后首帧 extract 仍会推进一次，必须先丢弃一帧」、出帧源解耦、采样点挂 `coreModel.update` 入口、保活必须周期重发、坐标只许用页面出口、`stringify` 丢 undefined 键、pins 对比须先让渡）**，**以及「模型少了一个部件」的定性流程（§27：不透明度绑定反查必须带阳性对照、几何镜像配对区分「有件但关着」与「真的缺件」、真实播放态不冻结审计回答观感、像素差分不能当缺件证据、canvas rect 只许问页面、`getParameterId` 不存在、`getParameterIndex` 越界返回 count）**。当需要让 .moc3/.model3 模型在浏览器里"真的动起来"、或反馈"模型不动/乱抖/点不出动作/显示不全/少一只鞋少一条腿/某个部位消失"、或要在国内网络下载 Live2D 运行时库时使用。触发词：Live2D 网页播放、Cubism 运行时、pixi-live2d-display、Live2DModel 动作、模型点不动、idle 不播、HitAreas 点击、播完动作就卡死、判定区全丢、参数残留复位、模型画面是碎片堆、部件乱叠在一起、贴图错绑、Textures 顺序、加载成功但画面错乱、话没说完就被掐、一点声音都没有、台词字幕、点立绘出声、全屏没字幕、有声没字幕、audio 播放器看不见、逐帧探针、出帧源、1Hz 节流、fps 假绿、探针仪器坏了、部位消失、少一只鞋、少一条腿、部件是不是丢了、参数反查、不透明度绑定、镜像配对、参数效果测量、冻眨眼、相对阈值、整模重建。不适用于 Live2D 模型文件的 AssetBundle 逆向还原（那是 unity-assetbundle-painting-restore）与纯截图导出（headless-chrome-cdp-batch-export）。
-version: 1.10.117
+version: 1.10.118
 ---
 
 # Live2D 网页运行时集成
@@ -5798,6 +5798,44 @@ check_H_fades(model, ctx_bad)  # 应该报 error
 
 零磁盘副作用，而且能精确控制「只破坏一个字段」。
 `tempfile.mkdtemp()` 处理需要真实文件的情况，用完 `rmtree`。
+
+### 🔴 参数累积（+= 类 listener）必须跨帧存活，否则只生效一次
+
+「点一次有效、之后无效」是**生存期**问题，不是算术问题。
+
+```
+_listenerApplyFor 里 v = cur + val 算对了（含 getParameterValueByIndex(索引) 的修正）
+但 execL.put 只活一帧：
+  paramExec.commit 每帧清空 cells（"每帧重建，不复用上帧意图"）
+而该参数若同时有 motion 曲线（本项目 touch_drag26 出现在 41 个动作里）
+  ⇒ 下一帧曲线写回原样 ⇒ 累加被抹掉
+```
+
+真源 SIREN 用**持久对象字段** `parameterTargetValue`（`live2ddrag.lua:92`），
+每帧朝它收敛。对应到本项目就是 `__l2DragTarget` 那张持久目标表
+（`_initOvHold` 的消费段每帧读它）。
+
+**判据**：连点 N 次必须逐次递增 `1→2→3`。只在最后读一次值**没有区分力**
+——「只生效一次」与「累加到 3」在只读一次时都是非零。
+
+### 🔴 moc3 量程比配置表权威：两者冲突要取交集
+
+```
+feiteliekaer_4/touch_drag27「换台」
+  配置 range = [-999, 999]     （ship_l2d_map.json，业务层写的，很宽）
+  moc3 量程  = [0, 3]          （模型自带，正好 3 个电视画面）
+```
+
+只按配置钳 ⇒ 累加值涨到 4/5/6，而 moc3 里**没有任何 drawable 覆盖这些档位**
+⇒ 画面停在最后一帧，表象「计数涨了但不切」。
+
+修法：`fixL` 末尾叠一层 moc3 量程钳制，**放最后**因为要取交集
+（配置是业务允许范围，moc3 是物理范围，物理后钳才不越界）。
+数据源 `moc3_param_ranges.json`。**全库同类 19 行。**
+
+⚠️ 另一个易漏点：**数据文件在盘上 ≠ 前端在用**。本项目一次就发现三个
+（`moc3_param_ranges` / `motion_pool` / `face_slots`）都是「导出侧产出了、fetch 从没写过」。
+盘点时应把「盘上有的数据文件」与「前端 fetch 的 URL」对账一遍。
 
 ### A/B 验证法（唯一能证明门控真生效的方式）
 同一坐标、同一播放状态，只切换门控开关，观察 `currentGroup` 是否变化：

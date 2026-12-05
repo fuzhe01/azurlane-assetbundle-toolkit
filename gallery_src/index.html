@@ -691,7 +691,6 @@ function loadSpineRuntime(){
 <script src="water_bg.js"></script>   <!-- 水面背景（三页共用，正本 gallery_src/water_bg.js） -->
 <script src="site_bg_live.js"></script>  <!-- 动态网站背景：Spine / Live2D（三页共用，正本 gallery_src/site_bg_live.js） -->
 <script src="./index.js"></script>
-<script src="./vendor/spine/spine-all.js"></script>
 <script>
 if(!window.GALLERY){
   const m=document.getElementById('main');
@@ -4363,6 +4362,23 @@ try{
                 v=val;
               }
               if(fixL){ try{ v=fixL(v, r); }catch(e){} }
+              /* 2026-12-05 accumulation must survive across frames
+                 (root cause of "TV can only be clicked once")
+                 v = cur + val is correct, but execL.put lives one frame only:
+                 paramExec.commit clears cells each frame, while touch_drag26 (41
+                 motions) / touch_drag27 (40 motions) both have motion curves ->
+                 next frame the curve writes the old value back -> accumulation erased.
+                 Upstream SIREN machineTrigger.js L177 accumulates into
+                 parameterTargetValue (a persistent field). Here we write into the
+                 existing persistent table __l2DragTarget (consumed every frame by
+                 the _initOvHold section). Range clamping stays in fixL, per-row,
+                 from r.range (56 distinct combos project-wide - never hardcode). */
+              try{
+                if(!window.__l2DragTarget) window.__l2DragTarget=Object.create(null);
+                window.__l2DragTarget[String(tgt)]=v;
+                window.__l2AccumWrites=(window.__l2AccumWrites||0)+1;
+              }catch(e){}
+
               /* ★ 先撤装扮 pin（§284）：否则 P_COSTUME=40 会压过 P_STATE=30 */
               try{
                 const pins=(window.__costumePinsByModel||{})[sk.key];
@@ -7510,6 +7526,48 @@ mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }
         }catch(e){ return false; }
       };
       /* 异步载入表情表（失败不阻塞） */
+      /* 2026-12-05 loader A: moc3 real parameter ranges.
+         feiteliekaer_4/touch_drag27 (TV switch) config range [-999,999]
+         vs moc3 [0,3] -> 3 channels. Values above 3 have no drawable. */
+      if(!window.__MOC3_RANGES && !window.__l2RangeLoad){
+        window.__MOC3_RANGES={};
+        window.__l2RangeLoad=(async()=>{
+          try{
+            const r=await fetch('/gallery_v2/moc3_param_ranges.json');
+            if(r.ok){ window.__MOC3_RANGES=await r.json(); }
+            return Object.keys(window.__MOC3_RANGES||{}).length;
+          }catch(e){ return 0; }
+        })();
+      }
+      /* 2026-12-05 loader B: idle rotation pool (264 models).
+         Without it the gallery stays on a single idle clip forever, while the
+         game rotates several (gezi_2: petals only move in main_1/home). */
+      if(!window.__L2_MOTION_POOL && !window.__l2PoolLoad){
+        window.__L2_MOTION_POOL={};
+        window.__l2PoolLoad=(async()=>{
+          try{
+            const r=await fetch('/Live2D/motion_pool.json');
+            if(r.ok){
+              window.__L2_MOTION_POOL=await r.json();
+              try{ if(typeof window.__l2PoolRebuild==='function') window.__l2PoolRebuild(); }catch(e){}
+            }
+            return Object.keys(window.__L2_MOTION_POOL||{}).length;
+          }catch(e){ return 0; }
+        })();
+      }
+      /* 2026-12-05 loader C: face slot coords (from compose_paintings_v2
+         --faces all). Lets the expression overlay land on the face instead of
+         being stretched over the whole canvas. */
+      if(!window.__L2_FACE_SLOT && !window.__l2FaceSlotLoad){
+        window.__L2_FACE_SLOT={};
+        window.__l2FaceSlotLoad=(async()=>{
+          try{
+            const r=await fetch('/Paintings_v2/face_slots.json');
+            if(r.ok){ window.__L2_FACE_SLOT=await r.json(); }
+            return Object.keys(window.__L2_FACE_SLOT||{}).length;
+          }catch(e){ return 0; }
+        })();
+      }
       if(!window.__l2ExprLoad){
         window.__l2ExprLoad=(async()=>{
           try{
@@ -7989,8 +8047,21 @@ mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }
          故 2026-10-16 夜改为：**暂停只冻画面，不再读参数/包围盒、不再 POST /l2d_freeze、不再写盘**，
          条上只留「已冻结 <组> 第 N.NNs」这一行（冻结时刻仍有信息价值，且不产生任何副作用）。
          ⚠️ 这次改动让 `scripts/diag/l2d_pause_e2e.py` 的判据 ④/④b/⑫ 从"必须落盘"改回"不许落盘"。 */
+    /* 2026-12-05 merge regression fix: restore pause-state + model clock decls
+       Sym: console throws ReferenceError: l2Now is not defined every frame
+       -> the app.ticker.add callback aborts each frame
+       -> app.render() never runs -> internalModel.update / _render both 0 times
+       (measured: 0/0 before, 113/113 after, ticks 456)
+       -> Live2D frozen: params stuck, motions not played, accumulation inert.
+       Root: upstream index.html L1779-1780 declarations were dropped with the
+       conflict block while their consumers (l2SetPaused / app.ticker.add) survived.
+       Why the whole group: l2Now() needs l2HeldMs; l2SetPaused mutates both.
+       l2GroupLast starts as null (not empty string): first tick g may be undefined. */
+    let l2Paused=false, l2PauseT0=0, l2HeldMs=0, l2GroupT0=0, l2GroupLast=null;
+    const l2Now=()=>performance.now()-l2HeldMs;
     let l2TinG=0;
-    const l2SetPaused=async(on)=>{ if(!!on===l2Paused) return;
+    const l2SetPaused=async(on)=>{
+ if(!!on===l2Paused) return;
       const btn=document.getElementById('l2Pause'), info=document.getElementById('l2PauseInfo');
       l2Paused=!!on; mdl.autoUpdate=!l2Paused;
       btn.classList.toggle('on',l2Paused); btn.textContent=l2Paused?'继续':'暂停';
@@ -13557,6 +13628,21 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
         if(r.range_abs===1) v=Math.abs(v);
         const rg=(r.range && r.range.length===2)? r.range : [0,0];   /* 真源缺省 range = {0,0} */
         if(v<rg[0]) v=rg[0]; else if(rg[1]<v) v=rg[1];
+        /* 2026-12-05 additionally clamp to the moc3 real range.
+           Why config range is not enough:
+             feiteliekaer_4/touch_drag27 (TV switch): config [-999,999], moc3 [0,3]
+             -> accumulation reaches 4/5/6 -> no drawable covers those -> picture frozen.
+           19 such rows project-wide. Model-owned range wins over the config table.
+           Last, so it intersects: config = business allowance, moc3 = physical. */
+        try{
+          const _mr=(window.__MOC3_RANGES||{})[sk.key];
+          const _p=(_mr && _mr[String(r.parameter||r.param||'')]) || null;
+          if(_p && typeof _p.min==='number' && typeof _p.max==='number'){
+            if(v<_p.min) v=_p.min;
+            else if(_p.max<v) v=_p.max;
+            try{ window.__l2Moc3Clamp=(window.__l2Moc3Clamp||0)+1; }catch(e){}
+          }
+        }catch(e){}
         return v;
       }catch(e){ return 0; }
     };

@@ -37,6 +37,11 @@ def log(msg):
         f.write(line + "\n")
 
 
+# 🔴 2026-12-05：是否跳过 `_hx`（和谐版立绘）。默认 True = 不导出和谐版。
+# 由 main() 根据 `--include-hx`（或 `AL_INCLUDE_HX=1`）翻转。
+SKIP_HX = True
+
+
 def baseline_targets():
     """合成目标主皮肤名。
 
@@ -48,6 +53,7 @@ def baseline_targets():
     names = set()
     # 非主皮肤的部件/材质/杂项 bundle 名后缀（不带 _tex 但仍是子部件）
     PART_SUFFIX = ("_rw", "_bj", "_front", "_jz", "_bg", "_shadow", "_shophx", "_mat")
+
     def is_main(fn):
         if fn.endswith("_tex") or fn.endswith("_res"):
             return False
@@ -56,6 +62,21 @@ def baseline_targets():
         if fn == "mat" or fn.startswith("mat_"):
             return False
         if any(fn.endswith(s) for s in PART_SUFFIX):
+            return False
+        # 🔴 2026-12-05：默认排除 `_hx`（和谐版立绘），用户裁定「不需要接入被和谐的资源」。
+        # ## `_hx` 是什么（两份独立证据）
+        # · `unity-assetbundle-painting-restore` 4.8 步：
+        #   「和谐版（`_hx`）的遮挡条去掉后不会泄内容 —— 和谐处理本来就烤在 `_hx` 的底图里」
+        # · `compose_paintings_v2.py:154`：
+        #   「`_hx` 的做法是**替换其中一层**（`huajia_2_hx` 的 prefab = `[2B, 2M, 2T_hx]`）」
+        # ⇒ `_hx` = 同一张画的和谐版（美术重烤 + 局部层替换），非 `_hx` 才是原版。
+        # ## 为什么用「结尾」判断而不是 `in`
+        # 后缀还会叠：`abuluqi_2_n_hx` / `2b_n_hx` 这类 `_n_hx` 也要一并排除。
+        # ## 规模
+        # 源包 painting/ 下 `_hx` 主包 **402 个**（装配清单 6~7KB，纹理在 _tex 包约 400KB）。
+        # ## 反向跑全量
+        # `--include-hx` 或不设 `SKIP_HX=0` 环境变量即可恢复旧行为。
+        if SKIP_HX and (fn.endswith('_hx') or '_hx_' in fn):
             return False
         return True
     # 1) 真实源包：painting/<name>（不带 _tex/_res 后缀的即主皮肤包）
@@ -121,7 +142,7 @@ def run_spine():
     return failed_batches
 
 
-def run_static(out_dir=None, redo=False, manifest=None, limit=0):
+def run_static(out_dir=None, redo=False, manifest=None, limit=0, faces=False, face_slots=None):
     """静态立绘全量合成。
 
     `out_dir` 指到临时目录、`redo=True` 不跳过已存在的产物 —— 这两个旗标是给
@@ -150,7 +171,7 @@ def run_static(out_dir=None, redo=False, manifest=None, limit=0):
     ok = fail = 0
     for i, n in enumerate(todo, 1):
         try:
-            good = v2.compose(n, out_dir)
+            good = v2.compose(n, out_dir, faces="all" if faces else None)
         except Exception as e:
             good = False
             with open(ERROR_LOG, "a", encoding="utf-8") as f:
@@ -177,6 +198,21 @@ def run_static(out_dir=None, redo=False, manifest=None, limit=0):
                 f"用时 {el:.0f}s  预计剩余 {eta:.0f}s")
     if mf is not None:
         mf.close()
+
+    # 🔴 2026-12-05：脸槽坐标落盘（前端靠它把表情贴片贴到脸上）
+    if faces and getattr(v2, 'FACE_SLOTS', None):
+        import json as _json
+        sp = face_slots or os.path.join(out_dir, 'face_slots.json')
+        merged = {}
+        if os.path.isfile(sp):
+            try:
+                merged = _json.load(open(sp, encoding='utf-8')) or {}
+            except Exception:
+                merged = {}
+        merged.update(v2.FACE_SLOTS)
+        with open(sp, 'w', encoding='utf-8', newline='\n') as fh:
+            _json.dump(merged, fh, ensure_ascii=False, indent=1, sort_keys=True)
+        log(f"脸槽坐标本次 {len(v2.FACE_SLOTS)} 条 -> {sp}（累计 {len(merged)} 条）")
     log(f"静态阶段完成：ok={ok} fail={fail}")
     log("STATIC-DONE")        # 完成哨兵：崩溃/截断时这行不会出现
     return fail
@@ -189,13 +225,26 @@ def main():
     ap.add_argument("--redo", action="store_true", help="不跳过已存在的产物，整批重渲")
     ap.add_argument("--manifest", default=None, help="逐张取景事实 TSV 的输出路径")
     ap.add_argument("--limit", type=int, default=0, help="只跑前 N 张（样本先行用）")
+    ap.add_argument("--faces", default=None,
+                    help="all=同时导出表情差分（只裁到脸槽，省空间）")
+    ap.add_argument("--face-slots", default=None,
+                    help="脸槽坐标 JSON 路径（默认 <out>/face_slots.json）")
+    ap.add_argument("--include-hx", action="store_true",
+                    help="连 `_hx`（和谐版立绘）一起导出。默认**跳过** —— 用户 2026-12-05 裁定"
+                         "「不需要接入被和谐的资源」。源包里有 402 个 `_hx` 主包。")
     args = ap.parse_args()
+    # 🔴 2026-12-05：`_hx` 默认排除（见 is_main 里的注释）；本开关负责翻转。
+    # 也支持环境变量 AL_INCLUDE_HX=1，方便批处理脚本不改命令行就切行为。
+    global SKIP_HX
+    SKIP_HX = not (args.include_hx or os.environ.get('AL_INCLUDE_HX', '').strip() in ('1', 'true', 'True'))
+    log("== _hx（和谐版）：%s ==" % ("**包含**（--include-hx）" if not SKIP_HX else "已跳过（默认）"))
     failed = 0
     if args.only != "static":
         failed += run_spine()
     if args.only != "spine":
         failed += run_static(out_dir=args.out, redo=args.redo, manifest=args.manifest,
-                             limit=args.limit)
+                             limit=args.limit,
+                             faces=(args.faces == "all"), face_slots=args.face_slots)
     if failed:
         log(f"== 完成但失败 {failed} 项 ==")
         return 1

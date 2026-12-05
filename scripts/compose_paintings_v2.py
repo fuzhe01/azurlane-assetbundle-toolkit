@@ -43,7 +43,12 @@ _manifest = None
 _env_cache = {}      # bundle_name -> env / False
 _obj_cache = {}      # (bundle, path_id) -> UnityPy object
 _img_cache = {}      # (bundle, path_id) -> PIL RGBA (flip=False)
-FACE_APPLIED = {}    # bundle_name -> 是否触发了 paintingface 脸洞叠层（扫描用）
+FACE_APPLIED = {}
+# 🔴 2026-12-05：脸槽坐标收集器 → 落盘 `face_slots.json`，供画廊前端精确定位表情贴片。
+# 键 = 皮肤名；值 = {canvas:[w,h], crop_off:[x,y], slot:[x,y,w,h]}（均为成品图坐标系）。
+# 前端换算：left = (slot.x - crop_off.x) / (canvas.w) * 100% … 但成品已被 bbox 裁过，
+# 所以实际用「槽位相对成品图」的百分比更稳：x% = (slot.x - crop_off.x) / out.w
+FACE_SLOTS = {}    # bundle_name -> 是否触发了 paintingface 脸洞叠层（扫描用）
 FACE_GATE = {}       # bundle_name -> 门控实际读到的数（扫描/重渲/换入工具只读它，不另算）
 # 每次 compose 的取景事实：画布原点(世界坐标, <=0)、画布尺寸、getbbox 裁掉的左上角。
 # 给「改前/改后逐像素比对」这类工具用 —— 没有它就只能拿图像包围盒去猜对齐，
@@ -888,7 +893,15 @@ def compose(bundle_name, out_dir, faces=None, save=True):
                             # 脸槽在画布上的像素框，供「量在盘产物」的复核工具对齐用
                             "face_px": (fpx, fpy, fww, fwh),
                         }
-                    if hole:
+                    # 🔴 2026-12-05：显式指定表情 ⇒ **无条件叠加**（绕过 hole 闸门）。
+                    # ## 为什么
+                    # 闸门『底图在脸槽处是洞才叠』是为**默认渲染**防误覆盖设计的，那是对的：
+                    # `2b_2` 底图自带完整脸部，实测指定 FACE_DEFAULT=3 输出与默认逐像素相同。
+                    # 但用户要「任意表情可切换」⇒ 主动选表情时必须生效，否则差分永远是同一张。
+                    # ## 判据
+                    # `face_override is not None` = 用户显式选了这一格（`--force-faces` 路径传来）；
+                    #   `None` = 默认渲染，仍走闸门。
+                    if hole or face_override is not None:
                         over(canvas, fimg, fpx, fpy)
                         cinfo.append(f"face-overlay:{FACE_DEFAULT if face_override is None else face_override}")
                     else:
@@ -908,6 +921,34 @@ def compose(bundle_name, out_dir, faces=None, save=True):
         FACE_GATE[bundle_name]["canvas"] = (cw, ch)
         # 画布原点在世界坐标里的位置（<=0）：复核工具要按它才能把画布坐标换回世界坐标
         FACE_GATE[bundle_name]["origin"] = (ox, oy)
+
+        # 🔴 2026-12-05：导出**脸槽在成品图上的像素框**，供画廊前端精确贴表情。
+        # ## 为什么需要
+        # 前端原来用 `width:100%;height:100%;object-fit:contain` 把表情贴片拉满画布
+        # ⇒ 一张 274x249 的脸谱被放大到 4604x2708，把模型整个盖住。
+        # 有了槽位百分比，只需把贴片放到脸上那一小块。
+        # ## 坐标系
+        # `face_px` 是**画布坐标**；成品已按 bbox 裁过 ⇒ 成品内坐标 = face_px - crop_off
+        # ## 百分比口径（前端直接用）
+        # x% = (face_px.x - crop_off.x) / out_w * 100
+        # y% = (face_px.y - crop_off.y) / out_h * 100
+        # w% = face_px.w / out_w * 100
+        # h% = face_px.h / out_h * 100
+        _fg = FACE_GATE[bundle_name]
+        if _fg.get("face_px"):
+            _fx, _fy, _fw, _fh = _fg["face_px"]
+            _ow, _oh = base.size
+            if _ow > 0 and _oh > 0:
+                FACE_SLOTS[bundle_name] = {
+                    "out": [_ow, _oh],
+                    "slot_px": [int(_fx - bb[0]), int(_fy - bb[1]), int(_fw), int(_fh)],
+                    "slot_pct": [
+                        round((_fx - bb[0]) / _ow * 100, 3),
+                        round((_fy - bb[1]) / _oh * 100, 3),
+                        round(_fw / _ow * 100, 3),
+                        round(_fh / _oh * 100, 3),
+                    ],
+                }
     out = os.path.join(out_dir, f"{bundle_name}.png")
     if save:
         base.save(out)
@@ -916,9 +957,18 @@ def compose(bundle_name, out_dir, faces=None, save=True):
 
     # 表情差分：找 face 部件所在包，列出全部 Sprite
     if faces:
-        face_part = next((p for p in parts if p["name"] == "face"), None)
-        if face_part:
-            env = load_bundle(face_part["spr_bundle"])
+        # 🔴 2026-12-05：原来只从 `parts` 里找 `name=='face'` 的部件，
+        # 但**多数皮肤的 face 节点没有 renderer**（m_Sprite 为空，故不在 parts 里，
+        # 见上方 L776「其 m_Sprite 常为空，故不在 parts 里」）⇒ `face_part` 恒 None
+        # ⇒ `--faces all` 一张都不出（实测 2b_2 源包明明有 5 个 Sprite）。
+        # 改为：先试 parts，拿不到就直接按 `paintingface/<bundle_name>` 包枚举。
+        _face_part = next((p for p in parts if p["name"] == "face"), None)
+        # parts 里有 face 就用它的 spr_bundle；没有就直接拼约定路径
+        # （load_bundle 内部按 AB_ROOT/<名小写> 解析，不存在会返回 False）
+        _face_bundle = (_face_part["spr_bundle"] if _face_part
+                        else "paintingface/" + bundle_name)
+        if _face_bundle:
+            env = load_bundle(_face_bundle)
             names = []
             if env:
                 for o in env.objects:
@@ -927,8 +977,22 @@ def compose(bundle_name, out_dir, faces=None, save=True):
                         if n.isdigit():
                             names.append(n)
             for n in sorted(set(names), key=int):
+                # 显式传 n（非 None）⇒ render 里走「无条件叠加」分支，
+                # 底图自带完整脸也会被这张表情覆盖（见 hole 那段注释）
                 canvas, _, (fo_x, fo_y, fcw, fch) = render(face_override=n)
-                b = canvas.crop(canvas.getbbox() or (0, 0, fcw, fch))
+                # 🔴 2026-12-05：**只裁脸槽**，不存整张。
+                # ## 为什么（用户要求「既能看到表情差分又省存储」）
+                # 原来存整张 4604x2708（11.4MB），5 个表情就 57MB，全是重复背景。
+                # 只留脸槽 274x249 ⇒ 每张约 60KB，省 99%。
+                # ## 前端怎么用
+                # 主图 + 这张贴片，按 ace_slots.json 的 slot_pct 绝对定位叠上去。
+                # ⚠️ 裁切框固定用**主图的 face_px**（不是表情自己的），保证所有表情同尺寸、
+                #    与 slot_pct 一一对应。
+                if bundle_name in FACE_GATE and FACE_GATE[bundle_name].get("face_px"):
+                    _sx, _sy, _sw, _sh = FACE_GATE[bundle_name]["face_px"]
+                    b = canvas.crop((_sx, _sy, _sx + _sw, _sy + _sh))
+                else:
+                    b = canvas.crop(bb if bb else (0, 0, fcw, fch))
                 fp = os.path.join(out_dir, f"{bundle_name}_face{n}.png")
                 b.save(fp)
             print(f"  face 差分 x{len(set(names))}: {sorted(set(names), key=int)}")
@@ -941,6 +1005,9 @@ def main():
     ap.add_argument("--out", default=DEFAULT_OUT)
     ap.add_argument("--faces", default=None,
                     help="all=导出全部表情差分（仅 face 部件存在的皮肤）")
+    ap.add_argument("--face-slots", default=None,
+                    help="把脸槽坐标写到这个 JSON（供画廊前端定位表情贴片）。"
+                         "不给则写到 <out>/face_slots.json")
     args = ap.parse_args()
     ok = fail = 0
     for n0 in args.names:
@@ -955,6 +1022,24 @@ def main():
         except Exception as e:
             print(f"✗ {n}: {e}")
             fail += 1
+
+    # 🔴 2026-12-05：脸槽坐标落盘（前端靠它把表情贴片贴到脸上，而不是拉满画布）
+    if FACE_SLOTS:
+        import json as _json
+        sp = args.face_slots or os.path.join(args.out, "face_slots.json")
+        os.makedirs(os.path.dirname(os.path.abspath(sp)) or '.', exist_ok=True)
+        # 与已有文件合并（增量跑单张时不冲掉别的皮肤）
+        merged = {}
+        if os.path.isfile(sp):
+            try:
+                merged = _json.load(open(sp, encoding='utf-8')) or {}
+            except Exception:
+                merged = {}
+        merged.update(FACE_SLOTS)
+        with open(sp, 'w', encoding='utf-8', newline='\n') as f:
+            _json.dump(merged, f, ensure_ascii=False, indent=1, sort_keys=True)
+        print(f"脸槽坐标 x{len(FACE_SLOTS)} -> {sp}（累计 {len(merged)} 条）")
+
     print(f"\n完成 {ok}，失败 {fail} -> {args.out}")
 
 

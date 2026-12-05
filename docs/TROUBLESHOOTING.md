@@ -32864,3 +32864,199 @@ resize 重新 fit，空白/Esc/关闭按钮退出。验收必须同时检查 fit
 
 **已排除的假设**：这些说明是用户操作必需、删掉会丢失排错能力；帮助与证据抽屉仍保留技术
 细节，主屏不需要重复展示。
+
+---
+
+## §647 merge 回归三连 + Live2D 累加/换台机制：从「对比表假绿」到真源对齐
+
+**日期**：2026-12-05  **接**：§646
+
+### 一、merge 上游后 Live2D 完全不推进（三处回归，逐层定位）
+
+现象：模型能加载、参数能读，但**画面不动、动作不播**。
+
+#### ① 静态引入 `spine-all.js`（merge 带进来的）
+
+```
+ReferenceError: THREE is not defined
+    at vendor/spine/spine-all.js:11178
+```
+
+`spine-all.js` 是 three.js 版 Spine 运行时，**顶层直接引用全局 `THREE`**，而本页没有 three.js。
+它一抛错，**后面的内联脚本整段不执行** ⇒ `apply()` / `renderGrid` 全没注册。
+
+`index.html` L668 的既有注释早就写明「不能静态引入，改成按需加载 `loadSpineRuntime()`」，
+merge 却把它作为独立 `<script>` 带进来了。删掉即可。
+
+#### ② `l2Now` 等 7 个声明在 merge 时丢失
+
+```
+ReferenceError: l2Now is not defined
+    at app.ticker.add callback
+```
+
+上游 `index.html` L1779-1780 有：
+
+```js
+let l2Paused=false, l2PauseT0=0, l2HeldMs=0, l2GroupT0=0, l2GroupLast=null;
+const l2Now=()=>performance.now()-l2HeldMs;
+```
+
+L2042 还有 `let l2TinG=0;`。**这组声明留在了冲突块被丢弃的那一侧**，
+而引用它们的 `l2SetPaused(...)` / `app.ticker.add(...)` 被保留 ⇒ 引用悬空。
+
+**后果链（决定性实测）：**
+
+```
+① 每帧抛 ReferenceError
+② ⇒ 整个 app.ticker 回调链每帧中断
+③ ⇒ app.render() 从不执行
+④ ⇒ internalModel.update / _render 双双 **0 次**（2 秒窗口）
+⑤ ⇒ Live2D 完全冻结
+```
+
+修后实测：`internalModel.update 113 次 / _render 113 次 / ticks 456`。
+
+**⚠️ 为什么必须整组一起补**：只补 `l2GroupLast` 后立刻报 `l2Now`，
+再补 `l2Now` 又会撞下一个 ⇒ 按上游原样整组声明。
+
+#### ③ 定位方法（可复用）
+
+不要靠猜。三个观测点一次定性：
+
+```javascript
+// 1. 内部模型更新次数
+im.update = hook;      // 2s 内 0 次 ⇒ 渲染循环没跑
+// 2. 渲染调用次数
+m._render = hook;      // 0 次 ⇒ PIXI 没画
+// 3. ticker 计数
+PIXI.Ticker.shared.count   // 卡住 ⇒ 回调链断了
+```
+
+再抓 `Runtime.exceptionThrown` 就能看到具体是哪个变量。
+
+### 二、`listener change kind1`（+= 累加）被「已判定等价」漏掉
+
+#### 对比表的假绿
+
+`docs/audit_siren_vs_ours_20261130.md` L16：
+
+```
+| listener change kind1/kind2（+= / =） | machineTrigger L177 | ✅ op=1/op=2 | 已等价 |
+```
+
+**依据栏只写了 SIREN 的行号，没写我们对应哪一行。** 实测：
+
+```
+FireListener / FireAreaListener / op===1   在 index.html 里 **0 处**
+_mode===1 有 1 处，但那是 `if(_mode===1) continue;`（丢弃而非实现）
+```
+
+⇒ 整列「我们网页端 ✅」里有大量未反向取证的断言。
+
+#### 新建反向取证闸门
+
+`scripts/diag/audit_mechanism_parity.py`：每条断言必须能定位到**承载逻辑**（不是关键词），
+并附**反向证据**（例如 `if(_mode===1) continue` 就算 FAIL）。
+当前 3 条断言给出 **0/3 PASS**，正是它抓出了这个问题。
+
+#### 真正的缺口是「生存期」不是「算术」
+
+`_listenerApplyFor` 的累加**早就实现了且正确**（`v = cur + val`，含 `getParameterValueByIndex(索引)` 修正）。
+问题在结果只活一帧：
+
+```
+paramExec.commit 每帧清空 cells（注释「每帧重建，不复用上帧意图」）
+而 touch_drag26(41 个动作) / touch_drag27(40 个动作) 都有 motion 曲线
+⇒ 下一帧曲线写回原样 ⇒ 累加被抹掉
+```
+
+真源 SIREN `machineTrigger.js:177`：
+
+```javascript
+m.fixTarget(ch[0]===1 ? m.parameterTargetValue + ch[2] : ch[2])
+```
+
+`parameterTargetValue` 是**持久对象字段**（`live2ddrag.lua:92`），每帧朝它收敛。
+
+**修法**：累加结果同时写进项目既有的持久目标表 `__l2DragTarget`
+（`_initOvHold` 的消费段每帧读它，见 `index.html` 的 `_initOvHold` 段）。
+
+### 三、电视三画面不循环：`fixL` 只按配置 range 钳，漏了 moc3 真实量程
+
+#### 数据事实
+
+```
+touch_drag27  中文名「换台」       配置 range=[-999,999]   moc3 量程=[0,3]   ← 3 个电视画面
+touch_drag26  中文名「换台计数」    配置 range=[0,5]       moc3 量程=[0,5]
+touch_drag23/24 中文名「左右换台」  ← 只是触发区名
+DIANHU*       中文名「电弧…」       ← 电视电弧特效，**不是画面**
+```
+
+#### 根因
+
+`_relFix` 只按**配置 range** 钳制：
+
+```js
+const rg=(r.range && r.range.length===2)? r.range : [0,0];
+if(v<rg[0]) v=rg[0]; else if(rg[1]<v) v=rg[1];
+```
+
+累加值涨到 4/5/6 时，**moc3 里没有任何 drawable 覆盖这些档位** ⇒ 画面停在最后一帧。
+表象就是「计数涨了但画面不切」。
+
+**全库同类 19 行**（`chaijun_6/touch_drag18` cfg=[0,999] moc3=[0,3]、
+`jinshi_2/touch_drag4` cfg=[0,10] moc3=[0,2] 等）。
+
+#### 修法
+
+`fixL` 末尾叠加一层 moc3 量程钳制，数据源 `Output/gallery_v2/moc3_param_ranges.json`
+（4.4MB / 264 模型 —— **这个文件早已在盘上，前端从未加载过**）。
+
+放在最后是因为要取**交集**：配置 range 是业务允许范围，moc3 是模型物理范围。
+
+#### 实测（修后）
+
+```
+连点 5 次：
+  touch_drag27  1 → 2 → 3 → 3 → 3     钳在 3（三个画面逐个切）
+  touch_drag26  1 → 2 → 3 → 4 → 5     钳在 5（5 次上限）
+  __l2Moc3Clamp = 10                  钳制真的触发 10 次
+```
+
+### 四、三个「数据在盘上、前端没加载」的缺口
+
+| 数据 | 盘上 | 前端修前 | 修后 |
+|---|---|---|---|
+| `gallery_v2/moc3_param_ranges.json` | 4.4MB / 264 模型 | ❌ 从未加载 | ✅ |
+| `Live2D/motion_pool.json` | 88KB / 264 模型 | ❌ 从未加载 | ✅ |
+| `Paintings_v2/face_slots.json` | 360KB / 2218 皮肤 | ❌ 从未加载 | ✅ |
+
+**共同模式**：导出侧产出了、消费侧没接。这是本项目反复出现的失效类型
+（DoD 6.5「出口与判据必须调用一次并读返回值」治的就是它）。
+
+### 五、教训
+
+**① 对比表必须双向取证。** 只写「对方有」不能推出「我们也有」。
+每条 ✅ 都要能定位到我们代码的承载行，并附一次真实调用证据。
+
+**② 名字对上不等于语义对上。** `kind 1/2` 与 `op=1/2` 听起来对应，
+但 SIREN 的 `kind` 作用于**持久的目标值**，我们的 `_mode` 作用于**每帧重建的意图**
+—— 算式相同、**生命周期不同**。对比只比「有没有分支」就会漏掉这类。
+
+**③ moc3 量程比配置表权威。** 配置 range 是业务层写的（可能很宽），
+moc3 是模型自带的物理事实。二者冲突时取交集，且 moc3 后钳。
+
+**④ 数据文件在盘上 ≠ 前端在用。** 三个加载器都是「文件早就导出、fetch 从未写过」。
+盘点时应把「盘上有的数据文件」与「前端 fetch 的 URL」对账一遍。
+
+### 六、涉及文件
+
+- `gallery_src/index.html` — 三处 merge 修复 + 累加持久化 + moc3 量程钳制 + 三个加载器
+- `scripts/compose_paintings_v2.py` — `--faces all` 无条件叠加 / 只裁脸槽 / 导出槽位坐标
+- `scripts/run_v2_full.py` — `--include-hx` / 默认排除 `_hx` / `--faces` 透传
+- `scripts/diag/audit_mechanism_parity.py` — **新增**，机制对齐反向取证闸门
+- `scripts/diag/verify_tv_cycle.py` — **新增**，电视画面循环验收
+- `scripts/diag/verify_accum.py` — **新增**，累加机制验收
+- `scripts/diag/cdp_tab.py` — **新增**，CDP 页面 + rAF 周期保活
+
