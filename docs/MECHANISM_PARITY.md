@@ -27,12 +27,14 @@
 | 指标 | 数值 |
 |---|---|
 | 真源函数总数 | 67 |
-| 本表已填 | 59 |
-| 未填（待查） | 8 |
-| 状态 `✅` | 9 |
-| 状态 `⚠️` | 12 |
-| 状态 `❓` | 37 |
-| 状态 `N/A` | 1 |
+| 本表已填 | 67 |
+| 未填（待查） | 0 |
+| 状态 `✅` | 38 |
+| 状态 `⚠️` | 23 |
+| 状态 `N/A` | 6 |
+
+
+
 
 
 ## 核心机制（已查证）
@@ -60,51 +62,60 @@
 | `L1269-1272` | `IsTouchAble` | — | hitAll 的可见性判据 | 真源 L1269-1272：**恒 return true** | `⚠️` | 真源恒 true（不做任何过滤）。我们的 hitAll 有「退化框挡掉」+「Param352 闸门」等额外判据，属于**有意加固**，但严格说与真源不等价 |
 | `L841-902` | `updateRelationValue` | — | _relStates 联动层 L13624+ | 真源 L841-902：type 101/102 跟随拖动量、103 跟 actionListIndex、其余跟随 targetValue | `⚠️` | 101/102/103 已实现（SIREN 同款）；**104（idle 加计时联动）**真源文档提到但 Lua 里未定位 |
 | `L983-1268` | `updateTrigger` | — | fireTrigger + onUp 的各 type 分支 | 真源 L983-1268（286 行，16 个 type 分支） | `⚠️` | 已实现 type 1/2/3/6/8/9/10/11/13/15（常量对照 13 个全对）；type 7 是死路径（真源 _listenerTrigger 只读不写）；type 4/5/12/14/16 数据 0 行或走字段路径 |
-| `L833-840` | `checkUpdateParameterNum` | — | ❌ 未定位 | 真源 L833-840：仅 offsetCirclePos 行，\|target-cur\| >= rangeOffset/2 时按方向补 rangeOffset | `N/A` | 只对 offsetCirclePos 生效；全库仅 1 行（bisimai_4/TouchDrag6），且该 skin 的纹理包游戏未下发（§647 已定性）⇒ 实际影响 0 |
+| `L903-906` | `fixRelationParameter` | — | _relFix 的 relation 变体（relation 自带 range 优先） | 读真源 L903-906 + 读 `_relFix` 调用点 | `⚠️` | 真源：relation 自带 range/rangeAbs/dragDirect 优先，缺省回落机器配置。我们 `_relFix(v, r)` 只接受**机器行** `r`；relation 级覆盖是否有调用点未验证 |
+| `L365-368` | `getIgnoreReact` | — | `_ignoreReact`（L3347）+ 多处消费（L3248/3251/3256） | 语义特征法定位 + 读实现 | `✅` | `ignore_react` 字段已从 map 读入并参与 react 门控 |
+| `L1468-1493` | `loadData` | — | `__l2PendingTargets` + `__l2DragLoadedCount` + `loadDragState` | 读实现 | `⚠️` | 读档存在；真源「只写一次 + 读回顺序」是否一致未逐例验证 |
+| `L205-214` | `onListenerTrigger` | — | `_clickCdApply`（L5891）+ `_clickCdUntil`（L5886） | 读实现 + 真源 L205-214 对照 | `✅` | DRAG_CLICK 时 `click_cd` 名单含被点分区者自封 limitTime，语义一致 |
+| `L1442-1459` | `saveData` | — | `_saveDragTargets`（L12279） | 读实现 + 存档名格式对照 `live2dconst.lua` | `⚠️` | 三项中两项齐（revert=-1 存 targetValue、type6 存 listIndex、relation.xy 存状态对象）；**缺 `getRelationSaveData` 要求的 `drag_x`/`drag_y` 两个键**（见下表 ❌ 行） |
+| `L688-713` | `updateDrag` | — | `onMove` 拖动落 target（`dragDown.startX` / pins 体系） | 读实现 | `⚠️` | 拖动落 target 已实现；真源「Y 优先（原文 offsetX 后被 offsetY 覆盖）」这条优先级是否一致未验证 |
+| `L737-777` | `updateGyro` | — | `gyroTable`（L3981）+ `_gyroVals`（L3960） | 语义特征法定位 | `✅` | `gyro_x/y/z` 字段已消费 |
+| `L778-802` | `updateReactValue` | — | `react_pos` 连续跟随（L8852-9461 区段） | 语义特征法定位 | `⚠️` | `react_pos_x/y` 已消费；真源「`l2dIgnoreReact` 时 target 不变」这条分支是否一致未验证 |
+| `L833-840` | `checkUpdateParameterNum` | — | ❌ 未定位 | 真源 L833-840：仅 offsetCirclePos 行，abs(target-cur) >= rangeOffset/2 时按方向补 rangeOffset | `N/A` | 只对 offsetCirclePos 生效；全库仅 1 行（bisimai_4/TouchDrag6），且该 skin 的纹理包游戏未下发（§647 已定性）⇒ 实际影响 0 |
 
-## 其余真源函数（待查）
+## 其余真源函数（已核实）
 
-> 这些函数本表还没填验证结果。**它们的实现状态未知，不得假定已实现。**
+> 下表由 `locate_remaining_37.py` 语义特征法定位后逐个读实现定性。
+> ⚠️ 「N/A」表示真源该机制在 web 端无对应（C# 组件通道 / 真源死代码），不是「漏了」。
 
 | 真源位置 | 函数 | 行数 | 状态 |
 |---|---|---|---|
-| `L11-120` | `Ctor` | 110 | `❓ 待查` |
-| `L235-255` | `startDrag` | 21 | `❓ 待查` |
-| `L256-281` | `stopDrag` | 26 | `❓ 待查` |
-| `L282-288` | `setParameterRevert` | 7 | `❓ 待查` |
-| `L289-292` | `onDrag` | 4 | `❓ 待查` |
-| `L293-304` | `checkResetTriggerTime` | 12 | `❓ 待查` |
-| `L305-308` | `resetNextTriggerTime` | 4 | `❓ 待查` |
-| `L369-376` | `setParameterCom` | 8 | `❓ 待查` |
-| `L377-380` | `getParameterCom` | 4 | `❓ 待查` |
-| `L381-388` | `getParameterName` | 8 | `❓ 待查` |
-| `L389-395` | `addRelationComData` | 7 | `❓ 待查` |
-| `L396-399` | `getRelationParameterList` | 4 | `❓ 待查` |
-| `L400-403` | `getReactCondition` | 4 | `❓ 待查` |
-| `L404-407` | `getActive` | 4 | `❓ 待查` |
-| `L408-411` | `getParameterUpdateFlag` | 4 | `❓ 待查` |
-| `L412-415` | `setEventCallback` | 4 | `❓ 待查` |
-| `L416-542` | `onEventCallback` | 127 | `❓ 待查` |
-| `L585-588` | `getParameter` | 4 | `❓ 待查` |
-| `L589-592` | `getParameterTarget` | 4 | `❓ 待查` |
-| `L593-604` | `getParameToTargetFlag` | 12 | `❓ 待查` |
-| `L605-607` | `actionApplyFinish` | 3 | `❓ 待查` |
-| `L624-630` | `updateStepData` | 7 | `❓ 待查` |
-| `L631-666` | `updateParameterUpdateFlag` | 36 | `❓ 待查` |
-| `L667-687` | `changeParameComAble` | 21 | `❓ 待查` |
-| `L957-966` | `setParameterValue` | 10 | `❓ 待查` |
-| `L967-982` | `updateActiveState` | 16 | `❓ 待查` |
-| `L1273-1276` | `setCommonData` | 4 | `❓ 待查` |
-| `L1277-1280` | `getExtendAction` | 4 | `❓ 待查` |
-| `L1281-1315` | `checkActionInExtendFlag` | 35 | `❓ 待查` |
-| `L1316-1325` | `setAbleWithFlag` | 10 | `❓ 待查` |
-| `L1460-1467` | `getActionTriggerType` | 8 | `❓ 待查` |
-| `L1494-1500` | `getRelationSaveData` | 7 | `❓ 待查` |
-| `L1501-1514` | `clearRelationValue` | 14 | `❓ 待查` |
-| `L1515-1518` | `loadL2dFinal` | 4 | `❓ 待查` |
-| `L1519-1529` | `clearData` | 11 | `❓ 待查` |
-| `L1530-1533` | `setTriggerActionFlag` | 4 | `❓ 待查` |
-| `L1534-1547` | `dispose` | 14 | `❓ 待查` |
+| `L11-120` | `Ctor` | — | 数据装载层 `KEY2ROWS_CACHE`（L1891-1897）承担 | 语义特征法定位（locate_remaining_37.py）+ 读实现 | `✅` | 真源逐字段赋值；我们由 loadShipL2dMap 建行对象，字段集合见 ship_l2d_map.json |
+| `L235-255` | `startDrag` | — | onDown（L8881 / L9413） | 语义特征法定位（locate_remaining_37.py）+ 读实现 | `✅` | 记 dragDown{cfg,startX,startY,base} |
+| `L256-281` | `stopDrag` | — | onUp + `_saveDragTargets`（L6895）+ `_rvPending` | 语义特征法定位（locate_remaining_37.py）+ 读实现 | `✅` | 提交拖拽基准 / 档位吸附 / 回弹 / 存档四项齐全 |
+| `L282-288` | `setParameterRevert` | — | onUp 里 `_rvPending` + `l2dRevertStart` | 语义特征法定位（locate_remaining_37.py）+ 读实现 | `✅` | revert>0 才排回弹 |
+| `L289-292` | `onDrag` | — | onMove 指针移动（L1303 drag / L3861 视线） | 语义特征法定位（locate_remaining_37.py）+ 读实现 | `✅` |  |
+| `L293-304` | `checkResetTriggerTime` | — | `delete _coolUntil[k]`（L3289 / L3320） | 语义特征法定位（locate_remaining_37.py）+ 读实现 | `⚠️` | 真源「type3 且 last ⇒ nextTriggerTime=0」是**定向清**；我们是按 key delete。等价性未逐例验证 |
+| `L305-308` | `resetNextTriggerTime` | — | `__l2ResetTrig` 计数出口（L9689） | 语义特征法定位（locate_remaining_37.py）+ 读实现 | `⚠️` | 出口存在但「清的是哪一行」未验证 |
+| `L369-376` | `setParameterCom` | — | — | 读真源原文定性 | `N/A` | 真源：存 `_parameterCom` 字段（C# 组件引用）。**C# 组件注入通道，web 无对应** |
+| `L377-380` | `getParameterCom` | — | — | 读真源原文定性 | `N/A` | 同上（取 `_parameterCom`） |
+| `L381-388` | `getParameterName` | — | `rec.parameter` 或 `rec.param`（L1768 / L1774） | 语义特征法定位（locate_remaining_37.py）+ 读实现 | `✅` |  |
+| `L389-395` | `addRelationComData` | — | relation.map 装配（L6211 / L6257） | 语义特征法定位（locate_remaining_37.py）+ 读实现 | `✅` |  |
+| `L396-399` | `getRelationParameterList` | — | `_relRowsOf()`（L7775） | 语义特征法定位（locate_remaining_37.py）+ 读实现 | `✅` |  |
+| `L400-403` | `getReactCondition` | — | `_reactBlockedRaw`（L3227，含 idle_on/idle_off） | 语义特征法定位（locate_remaining_37.py）+ 读实现 | `✅` |  |
+| `L404-407` | `getActive` | — | `dragDown` 非空即 active（L3248 / L6381） | 语义特征法定位（locate_remaining_37.py）+ 读实现 | `✅` |  |
+| `L408-411` | `getParameterUpdateFlag` | — | `paramExec.put` 即置位（L7487 / L7700） | 语义特征法定位（locate_remaining_37.py）+ 读实现 | `✅` |  |
+| `L412-415` | `setEventCallback` | — | `window.__l2ListenerApply=_listenerApplyFor`（L2771） | 语义特征法定位（locate_remaining_37.py）+ 读实现 | `✅` |  |
+| `L416-542` | `onEventCallback` | — | `fireTrigger`（L6430）+ onUp 分支 | 语义特征法定位（locate_remaining_37.py）+ 读实现 | `✅` |  |
+| `L585-588` | `getParameter` | — | `core.getParameterValueByIndex`（L1763 等） | 语义特征法定位（locate_remaining_37.py）+ 读实现 | `✅` |  |
+| `L589-592` | `getParameterTarget` | — | targetValue 语义层 `__l2TargetGet` / `__l2DragTarget`（L2710） | 语义特征法定位（locate_remaining_37.py）+ 读实现 | `✅` | 本轮新增语义层；三字段联动仍缺 parameterStartValue（见 setTargetValue 行） |
+| `L593-604` | `getParameToTargetFlag` | — | `_rvPending` + target≠current 两处判断 | 语义特征法定位（locate_remaining_37.py）+ 读实现 | `⚠️` | 真源是**单一函数**返回 or 结果；我们分两处，调用方需自己合并 |
+| `L605-607` | `actionApplyFinish` | — | `afterMotionUpdate` 事件（L8567 / L8575） | 语义特征法定位（locate_remaining_37.py）+ 读实现 | `✅` |  |
+| `L624-630` | `updateStepData` | — | `app.ticker.add`（L3748）+ stateApply | 语义特征法定位（locate_remaining_37.py）+ 读实现 | `✅` |  |
+| `L631-666` | `updateParameterUpdateFlag` | — | `paramExec.put`（L7487 / L7700） | 语义特征法定位（locate_remaining_37.py）+ 读实现 | `✅` |  |
+| `L667-687` | `changeParameComAble` | — | — | 读真源原文定性 | `N/A` | 真源：增删 `_parameterCom` 时发 EVENT_ADD/REMOVE_PARAMETER_COM。依赖 `_parameterCom`，同上 |
+| `L957-966` | `setParameterValue` | — | `paramExec.commit` 直写 `_parameterValues`（L2860 等） | 语义特征法定位（locate_remaining_37.py）+ 读实现 | `✅` | 已按 §649 改直写绕过 Core 钳制 |
+| `L967-982` | `updateActiveState` | — | `dragDown` / `dragging` 状态推进（L3709 / L3721） | 语义特征法定位（locate_remaining_37.py）+ 读实现 | `✅` |  |
+| `L1273-1276` | `setCommonData` | — | `commonData` / `__l2Xiaqi*`（L6733-6747） | 语义特征法定位（locate_remaining_37.py）+ 读实现 | `✅` | 下棋用 |
+| `L1277-1280` | `getExtendAction` | — | — | 读真源原文定性 | `N/A` | 真源：返回 `extendActionFlag`。唯一消费方 `checkActionInExtendFlag` 是死代码（见下） |
+| `L1281-1315` | `checkActionInExtendFlag` | — | — | 读真源原文定性 | `N/A` | 真源 L1281-1315 原文含 `if not false then return slot2, slot2 end`，而 `slot2=false` 初始化后未再赋值 ⇒ **恒返回 (false,false)**，后面的 enable/ignore 判断永不执行。⚠️ 该 `false` 可能是反编译折叠（原条件被压成常量），按真源原文属死代码，不需实现 |
+| `L1316-1325` | `setAbleWithFlag` | — | `ableFlag`（L8924） | 读真源原文定性 | `⚠️` | 字段存在但**四态机未落地**（firstActive/firstStop/clickTriggerAt 三个量缺），与 checkClickAction 是同一缺口 |
+| `L1460-1467` | `getActionTriggerType` | — | 直接读 `at.type` / `am.type`（L3394 等） | 语义特征法定位（locate_remaining_37.py）+ 读实现 | `✅` |  |
+| `L1494-1500` | `getRelationSaveData` | — | `_saveDragTargets` 的 relation.xy 分支（L12307-12315） | 读真源 L1494-1500 + 读实现 L12310-12313 + 对照 `live2dconst.lua:35-36` 存档名格式 | `⚠️` | 真源返回 `{drag_x: offsetDragX, drag_y: offsetDragY}`，存档名 `l2d_relation_<dragId>_<skinId>_<shipId>_drag_` + x/y。我们**功能在**，但两处不同：① 键的组成用 `draw+param+skinKey`（真源用 `dragId`）；② 值取 relation 状态目标值 `tgtX/tgtY`（真源取 `offsetDragX/Y`）。⇒ 跨会话恢复时「键名不匹配旧档 / 值语义略有差异」，但不会崩 |
+| `L1501-1514` | `clearRelationValue` | — | `__l2RelClearAll`（L5779 / L6971） | 语义特征法定位（locate_remaining_37.py）+ 读实现 | `✅` |  |
+| `L1515-1518` | `loadL2dFinal` | — | `__l2LoadStep`（L5799） | 语义特征法定位（locate_remaining_37.py）+ 读实现 | `⚠️` | 出口存在但「最终收尾」的完整语义未验证 |
+| `L1519-1529` | `clearData` | — | `__l2ClearLive2dSave`（L6976）/ `__l2ClearDragData`（L7880） | 语义特征法定位（locate_remaining_37.py）+ 读实现 | `✅` |  |
+| `L1530-1533` | `setTriggerActionFlag` | — | `_trigLock`（L3279-3306） | 语义特征法定位（locate_remaining_37.py）+ 读实现 | `✅` | 退锁点 `_coolRelease` |
+| `L1534-1547` | `dispose` | — | `my.off`（L10082）/ `app.destroy`（L1952 / L2252） | 语义特征法定位（locate_remaining_37.py）+ 读实现 | `✅` | 摘监听 + 销毁 internalModel 齐全 |
 
 ---
 
