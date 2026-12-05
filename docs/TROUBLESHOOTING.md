@@ -33060,3 +33060,132 @@ moc3 是模型自带的物理事实。二者冲突时取交集，且 moc3 后钳
 - `scripts/diag/verify_accum.py` — **新增**，累加机制验收
 - `scripts/diag/cdp_tab.py` — **新增**，CDP 页面 + rAF 周期保活
 
+---
+
+## §648 **日期**：2026-12-05　**接**：§647
+
+## 一、现象与三轮误判
+
+`feiteliekaer_4`（腓特烈卡尔）的电视左右切换区 `TouchDrag23/24` **只能点一次**，
+`touch_drag27`（换台）停在 1，三个画面不轮换。
+
+前三轮全部误判（后人不许重跑）：
+
+| 轮次 | 假设 | 判据 | 结论 |
+|---|---|---|---|
+| ① | `at.circle` 被正则漏掉 | `audit_truth_consumption.py` 报「51 字段全消费」 | **假绿**：只查顶层键，`at` 是嵌套对象 |
+| ② | 用消融证明 | 抹掉 `at.circle` 比对行为 | **判据失效**：点击有 `limit_time` 冷却，基线不可复现 |
+| ③ | 用 Proxy 抓属性访问 | 包 `am`/`at` 记 get | **零记录**：代码从 `rec` 展平成 `am`，不读 `am.at.x` |
+
+## 二、SIREN 的真源结构（决定性）
+
+`src/dragmachine/machineTrigger.js`：
+
+```js
+// L51-56 —— 点击主链
+const applied = await m.applyTrigger();          // 有无 action 都调
+if (applied && m.actionTrigger?.type !== 6)
+  m.orch.notice(2, { draw_able_name: m.drawAbleName });   // 无条件广播
+
+// L99-108 —— applyTrigger 三分支
+if (action_list)            { ...播下标动作... }
+else if (at.action != null) { ...播放动作... }
+else                        { m.triggerAction(); m.isTriggerAtion = false; }
+//                             circle/target 走这里，不播动作但仍算 applied
+
+// L127-135 —— circle + target 在 applyTrigger 内部
+let target = at.target ?? null;
+if (at.circle != null && target != null && target === m.parameterTargetValue)
+    target = m.startValue;        // 0↔1 开关
+if (target != null) m.setTargetValue(target);
+```
+
+`src/dragmachine/orchestrator.js`：
+
+```js
+// L227-229 —— 广播给全部机器，无差别
+notice(type, data) {
+  for (const m of this.machines) m.onListenerEvent(type, data);
+}
+```
+
+**关键契约：`notice(2, {draw_able_name})` 是「点击后无条件扇出」，与该区有没有 `action` 无关。**
+接收端 `onListenerEvent` 按 `listenerData.change` 匹配 `draw_able_name` 并累加。
+
+**SIREN 没有 `STATE_TOGGLES` 概念**（全库 grep 零命中）—— 那是本项目自建的分支。
+
+## 三、我们的两处断点
+
+```
+① L2228 保留条件只放行 at.down
+   ⇒ circle 行整行丢弃 ⇒ __l2ActionFor('TouchDrag23') 恒 null
+   （实测 feiteliekaer_4 的 TouchDrag23/24/25/26/27 全部 null）
+
+② L17732 `{ const st=stateFind(name); if(st){ toggleState(st,false); return; } }`
+   ⇒ 直接 return，短路掉 L18028 的 `_listenerApplyFor(2, ...)`
+   ⇒ 实测点三次：__l2ListenerApply 零调用、__l2AccumWrites = 0
+```
+
+**断点②是主因。** 断点①只让 `am` 为 null，而广播分支本就写的是
+`if(!(am && am.action))` —— `am=null` 时条件成立，本该广播，但被②挡在前面。
+
+## 四、修法（两处，对齐 SIREN 顺序）
+
+```js
+// ① L2228：circle 也是一等公民
+if(!rec.action && !rec.action_list && !(rec.relation&&rec.relation.map)
+   && !(rec.at && (rec.at.down || rec.at.circle)
+        && typeof rec.at.target==='number')) continue;
+
+// ② L17732：先做效果，再广播，最后 return
+{ const st=stateFind(name);
+  if(st){
+    toggleState(st,false);
+    try{ if(typeof _listenerApplyFor==='function'){
+      _listenerApplyFor(2, { draw:String(name||''), actionName:null,
+                             idle:_idleVariantNo((mm.state&&mm.state.currentGroup)||''),
+                             param:null });
+    } }catch(e){}
+    return;
+  } }
+```
+
+## 五、验收（读载荷 + 阴性对照）
+
+**参数链：**
+
+```
+点 TouchDrag23 连点 5 次：
+  touch_drag27  1 → 2 → 3 → 3 → 3    钳在 moc3 上界 3（三个画面）
+  touch_drag26  1 → 2 → 3 → 4 → 5    钳在 5（五次上限）
+  __l2AccumWrites  2 → 4 → 6 → 8 → 10   广播真的在跑
+点 TouchDrag24（左）：touch_drag26  5 → 0
+```
+
+**画面变化（阴性对照，必须做）：**
+
+| 组 | 全画面变化 | 电视区裁剪变化 |
+|---|---|---|
+| 冻结组（只等，不点击） | 1.94~2.90% | ~2% |
+| 切台组（每次点击后） | 3.62~4.02% | **30.51%，色差 11.3/255** |
+
+切台组包围盒向右扩到 x=970（冻结组只到 860），右侧正是电视区。
+**只比指纹没有区分力**（呼吸动画每帧都在变，4 个状态 4 个指纹），
+必须用「同时间隔的冻结组」作分母。
+
+## 六、教训
+
+**① 嵌套对象的消费审计必须逐子键查。** 顶层「有读取」不等于内部字段被用。
+`at` 有 25 个子键，之前只验证了 `at:r.at||null` 这一句赋值。
+
+**② 消融实验只适用于「无状态」的被测对象。** 点击链路有冷却（`limit_time` /
+`click_cd`）、有上次动作残留 ⇒ 基线不可复现。遇到这种对象要换「结构对照」
+（拿一个已知正确的实现逐行比）。
+
+**③ Proxy 只能抓它包住的那个对象。** 数据从 `rec` 展平到 `am` 后，
+`at` 子对象本身很少被直接读 —— 真正的消费发生在展平之后。
+
+**④ 先找参照实现，再做推断。** 本轮三轮都失败，最后靠「SIREN 的 notice 契约」
+一次定位。项目里已有完整 SIREN 源码（3789 个 js）时应先读它，而不是猜真源语义。
+
+**⑤ 画面类判据必须有阴性对照。** 「指纹变了」在动画页面等于恒真。

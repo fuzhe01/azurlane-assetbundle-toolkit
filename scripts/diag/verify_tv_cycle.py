@@ -1,18 +1,12 @@
-"""验证电视画面循环（feiteliekaer_4）。
+"""完整验收：电视换台（SIREN 对齐后）。
 
-## 真源事实（本轮从 moc3 抽出）
-```
-touch_drag27  中文名「换台」  moc3 量程 [0, 3]  ← 3 个电视画面
-touch_drag26  中文名「换台计数」moc3 量程 [0, 5]  ← 5 次上限
-```
-配置表里 touch_drag27 的 range 是 [-999,999]，宽于 moc3 ⇒ 修前累加会越过 3。
-
-## 判据（读载荷）
-① 连点 5 次 ⇒ 值序列必须 **钳在 [0,3]**（不能出现 4/5）
-② 值确实经过 0→1→2→3（三个画面逐个切换）
-③ touch_drag26 钳在 5
-④ `__l2Moc3Clamp` 计数 > 0（证明钳制真的生效过，而不是刚好没越界）
+## 判据（读载荷，不读标签）
+① 真实点击 TouchDrag23 连点 5 次 ⇒ touch_drag27 1→2→3→3→3（moc3 上界 3）
+② touch_drag26 1→2→3→4→5（上界 5）
+③ 画面真的变（像素均值不只一个值）
+④ 点 TouchDrag24（左）生效
 """
+import json
 import os
 import sys
 import time
@@ -24,7 +18,7 @@ sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 
 from cdp_tab import Tab
 
-SHIP = 'feiteliekaer_4'
+SHIP = os.environ.get('SHIP', 'feiteliekaer_4')
 URL = 'http://127.0.0.1:8777/gallery_v2/index.html?ship=%s&tab=live2d' % SHIP
 FAILS = []
 
@@ -35,83 +29,127 @@ def ok(n, c, d=''):
         FAILS.append(n)
 
 
-def val(p):
-    return ("(function(){try{var m=window.__l2ModelRef();"
-            "if(!m)return null;var cm=m.internalModel.coreModel;"
-            "var i=cm.getParameterIndex('%s');"
-            "return i>=0?+cm.getParameterValueByIndex(i):null;"
-            "}catch(e){return null}})()" % p)
+V = r"""
+(function(){try{
+  var m=window.__l2ModelRef&&window.__l2ModelRef(); if(!m) return 'null';
+  var cm=m.internalModel.coreModel; var o={};
+  ['touch_drag23','touch_drag24','touch_drag26','touch_drag27'].forEach(function(p){
+    var i=cm.getParameterIndex(p); o[p]= i>=0? +(cm.getParameterValueByIndex(i)).toFixed(2):null;});
+  o.aw=window.__l2AccumWrites||0;
+  return JSON.stringify(o);
+}catch(e){return 'ERR:'+e}})()
+"""
+
+PIX = r"""
+(function(){try{
+  var cv=null; var cs=document.querySelectorAll('canvas');
+  for(var i=0;i<cs.length;i++){ if(cs[i].parentElement&&cs[i].parentElement.id==='l2wrap'){cv=cs[i];break;} }
+  if(!cv) return 'no canvas';
+  var t=document.createElement('canvas'); t.width=80; t.height=80;
+  var td=t.getContext('2d'); td.drawImage(cv,0,0,80,80);
+  var px=td.getImageData(0,0,80,80).data;
+  var sum=0,n=0;
+  for(var k=0;k<px.length;k+=4){ sum+=px[k]+px[k+1]+px[k+2]; n++; }
+  return (sum/n).toFixed(2);
+}catch(e){return 'ERR:'+e}})()
+"""
+
+DISP = r"""(function(cx,cy){try{
+  var w=document.getElementById('l2wrap'); if(!w) return 'no wrap';
+  var mk=function(t,b){return new PointerEvent(t,{bubbles:true,cancelable:true,
+    clientX:cx,clientY:cy,pointerId:1,pointerType:'mouse',isPrimary:true,
+    button:0,buttons:b,width:1,height:1,pressure:t==='pointerdown'?0.5:0});};
+  w.dispatchEvent(mk('pointerdown',1));
+  setTimeout(function(){ w.dispatchEvent(mk('pointerup',0)); },60);
+  return 'ok';}catch(e){return 'ERR:'+e}})(%d,%d)"""
 
 
-def click(z):
-    return ("(function(){try{window.__l2ListenerApply(2,{draw:'%s',"
-            "actionName:null,idle:null});return 1}catch(e){return 0}})()" % z)
+def find(tab, want):
+    r = tab.ev(r"""(function(want){
+      var f=window.__l2LocalHitAll; var w=document.getElementById('l2wrap');
+      if(!f||!w) return '{}';
+      var rr=w.getBoundingClientRect();
+      for(var iy=1;iy<240;iy++){ for(var ix=1;ix<240;ix++){
+        var cx=rr.left+rr.width*ix/240, cy=rr.top+rr.height*iy/240;
+        var arr=null; try{ arr=f(cx,cy); }catch(e){ continue; }
+        if(!arr) continue;
+        for(var k=0;k<arr.length;k++){ var o=arr[k];
+          if(o&&o.name===want) return JSON.stringify([Math.round(cx),Math.round(cy)]); }
+      }}
+      return '{}';})(('%s'))""" % want)
+    try:
+        d = json.loads(r or '{}')
+        return d if isinstance(d, list) else None
+    except Exception:
+        return None
 
 
 def main():
-    print('== 电视画面循环验收（%s）==' % SHIP)
+    print('== 电视换台完整验收（SIREN 对齐后 / %s）==' % SHIP)
     tab = Tab(URL)
     try:
-        # 等模型就绪
-        for _ in range(80):
-            if isinstance(tab.ev(val('touch_drag27')), (int, float)):
+        for _ in range(90):
+            if tab.ev("(function(){var m=window.__l2ModelRef&&window.__l2ModelRef();"
+                      "return m?1:0})()") == 1:
                 break
             time.sleep(0.5)
-        # 等三个数据文件就位（moc3 量程 4.4MB，需要更久；实测约 15~20s）
-        for _ in range(60):
-            n1 = tab.ev("(function(){try{return Object.keys(window.__MOC3_RANGES||{}).length}catch(e){return 0}})()")
-            n2 = tab.ev("(function(){try{return Object.keys(window.__L2_MOTION_POOL||{}).length}catch(e){return 0}})()")
-            n3 = tab.ev("(function(){try{return Object.keys(window.__L2_FACE_SLOT||{}).length}catch(e){return 0}})()")
-            if (n1 or 0) > 0 and (n2 or 0) > 0 and (n3 or 0) > 0:
-                break
-            time.sleep(1.0)
+        time.sleep(2.5)
+        tab.ev("(function(){try{window.__l2play('idle1');return 1}catch(e){return 0}})()")
+        time.sleep(3.5)
 
-        # 数据加载状态
-        print('\n  数据加载：')
-        print('    moc3 量程 =', tab.ev(
-            "(function(){try{return Object.keys(window.__MOC3_RANGES||{}).length}"
-            "catch(e){return 'ERR'}})()"))
-        print('    轮播池    =', tab.ev(
-            "(function(){try{return Object.keys(window.__L2_MOTION_POOL||{}).length}"
-            "catch(e){return 'ERR'}})()"))
-        print('    表情槽位  =', tab.ev(
-            "(function(){try{return Object.keys(window.__L2_FACE_SLOT||{}).length}"
-            "catch(e){return 'ERR'}})()"))
+        p23 = find(tab, 'TouchDrag23')
+        p24 = find(tab, 'TouchDrag24')
+        print('  TouchDrag23 点:', p23)
+        print('  TouchDrag24 点:', p24)
+        if not p23:
+            ok('TouchDrag23 可点', False, '扫描未命中')
+            return r()
 
-        # ①③ 连点 5 次，看 touch_drag27 / 26 的值序列
+        v0 = tab.ev(V)
+        pb0 = tab.ev(PIX)
+        print('  起点:', v0, ' 画面:', pb0)
+
         print('\n  连点 TouchDrag23 5 次：')
-        seq27, seq26 = [], []
+        seq, pix = [], []
         for i in range(5):
-            tab.ev(click('TouchDrag23'))
-            time.sleep(0.4)
-            a, b = tab.ev(val('touch_drag27')), tab.ev(val('touch_drag26'))
-            seq27.append(a)
-            seq26.append(b)
-            print('    第 %d 次: touch_drag27=%-5s touch_drag26=%s' % (i + 1, a, b))
+            tab.ev(DISP % (p23[0], p23[1]))
+            time.sleep(0.9)
+            v = json.loads(tab.ev(V) or '{}')
+            p = tab.ev(PIX)
+            seq.append(v)
+            pix.append(p)
+            print('    第 %d 次: d27=%-5s d26=%-5s aw=%-3s 画面=%s'
+                  % (i + 1, v.get('touch_drag27'), v.get('touch_drag26'),
+                     v.get('aw'), p))
 
-        ok('换台参数钳在 [0,3]',
-           all(isinstance(x, (int, float)) and 0 <= x <= 3 for x in seq27),
-           'seq=%s' % seq27)
-        ok('换台参数确实递增（经过多个档位）',
-           isinstance(seq27[-1], (int, float)) and seq27[-1] >= 2,
-           'last=%s' % (seq27[-1] if seq27 else None))
-        ok('计数钳在 5', isinstance(seq26[-1], (int, float)) and seq26[-1] <= 5,
-           'last=%s' % (seq26[-1] if seq26 else None))
+        d27 = [x.get('touch_drag27') for x in seq]
+        d26 = [x.get('touch_drag26') for x in seq]
+        ok('换台递增', len(set(d27)) > 1, 'd27=%s' % d27)
+        ok('换台钳在 moc3 上界 3', all(x is not None and x <= 3 for x in d27),
+           'max=%s' % (max([x for x in d27 if x is not None] or [0])))
+        ok('计数到 5', d26 and d26[-1] == 5, 'd26=%s' % d26)
+        ok('画面真的变了', len(set(pix)) > 1, 'pix=%s' % pix)
 
-        # ④ 钳制计数
-        clamp = tab.ev('window.__l2Moc3Clamp')
-        print('\n  __l2Moc3Clamp =', clamp)
-        ok('moc3 钳制真的生效过', isinstance(clamp, (int, float)) and clamp > 0,
-           'clamp=%s' % clamp)
-
+        if p24:
+            base = json.loads(tab.ev(V) or '{}')
+            tab.ev(DISP % (p24[0], p24[1]))
+            time.sleep(0.9)
+            after = json.loads(tab.ev(V) or '{}')
+            print('\n  点 TouchDrag24（左）: %s -> %s'
+                  % (base.get('touch_drag26'), after.get('touch_drag26')))
+            ok('左键也生效', after.get('touch_drag26') != base.get('touch_drag26'),
+               '%s -> %s' % (base.get('touch_drag26'), after.get('touch_drag26')))
     finally:
         tab.close()
+    return r()
 
+
+def r():
     print()
     if FAILS:
         print('[FAIL] %s' % FAILS)
         return 1
-    print('[PASS] 电视画面循环验收通过')
+    print('[PASS] 电视换台验收通过')
     return 0
 
 

@@ -1,7 +1,7 @@
 ---
 name: live2d-web-runtime-integration
 description: 在网页里集成 Live2D Cubism Web 运行时做模型渲染与动作播放（pixi 6.5.2 + live2dcubismcore 5.1.0 + pixi-live2d-display 0.4.0 组合），覆盖 model3.json 加载、动作触发（startMotion 传参陷阱）、按部位点击触发（HitAreas 命中判定）、模型尺寸与 fit 基准、交互层反模式、内存销毁与无头 CDP 验证判据，**以及"点模型说话 + 台词字幕"层（§9：语音被下一条动作 dispose、首播竞态、按皮肤序号取词、正文与音频同源、字幕要在全屏目标内、开关验收要反向证据、"这一格没声"要先分清是没接上还是上游没下发）**，**以及逐帧探针的仪器体检前置（§25：十三条仪器 bug，含「手动 `im.update` 步进不能代替自然播放」与「冻结后首帧 extract 仍会推进一次，必须先丢弃一帧」、出帧源解耦、采样点挂 `coreModel.update` 入口、保活必须周期重发、坐标只许用页面出口、`stringify` 丢 undefined 键、pins 对比须先让渡）**，**以及「模型少了一个部件」的定性流程（§27：不透明度绑定反查必须带阳性对照、几何镜像配对区分「有件但关着」与「真的缺件」、真实播放态不冻结审计回答观感、像素差分不能当缺件证据、canvas rect 只许问页面、`getParameterId` 不存在、`getParameterIndex` 越界返回 count）**。当需要让 .moc3/.model3 模型在浏览器里"真的动起来"、或反馈"模型不动/乱抖/点不出动作/显示不全/少一只鞋少一条腿/某个部位消失"、或要在国内网络下载 Live2D 运行时库时使用。触发词：Live2D 网页播放、Cubism 运行时、pixi-live2d-display、Live2DModel 动作、模型点不动、idle 不播、HitAreas 点击、播完动作就卡死、判定区全丢、参数残留复位、模型画面是碎片堆、部件乱叠在一起、贴图错绑、Textures 顺序、加载成功但画面错乱、话没说完就被掐、一点声音都没有、台词字幕、点立绘出声、全屏没字幕、有声没字幕、audio 播放器看不见、逐帧探针、出帧源、1Hz 节流、fps 假绿、探针仪器坏了、部位消失、少一只鞋、少一条腿、部件是不是丢了、参数反查、不透明度绑定、镜像配对、参数效果测量、冻眨眼、相对阈值、整模重建。不适用于 Live2D 模型文件的 AssetBundle 逆向还原（那是 unity-assetbundle-painting-restore）与纯截图导出（headless-chrome-cdp-batch-export）。
-version: 1.10.118
+version: 1.10.119
 ---
 
 # Live2D 网页运行时集成
@@ -5817,6 +5817,35 @@ _listenerApplyFor 里 v = cur + val 算对了（含 getParameterValueByIndex(索
 
 **判据**：连点 N 次必须逐次递增 `1→2→3`。只在最后读一次值**没有区分力**
 ——「只生效一次」与「累加到 3」在只读一次时都是非零。
+
+### 🔴 点击后的 listener 广播是**无条件**的（对齐 SIREN notice 契约）
+
+现象：某区「只能点一次」，参数停在 1 不动。
+
+真源（SIREN machineTrigger.js L51-56）：
+`js
+const applied = await m.applyTrigger();       // 有无 action 都调
+if (applied && at.type !== 6)
+  m.orch.notice(2, { draw_able_name: m.drawAbleName });   // ★ 无条件扇出
+`
+orchestrator.notice = or (const m of machines) m.onListenerEvent(type, data)
+⇒ **该区自己 + 所有其它机器**都收到 DRAG_CLICK(2)，载荷是被点分区名。
+
+⇒ 广播**不依赖该区有没有 action**。circle/target 这类纯开关区（applyTrigger 的
+else 分支：只 setTargetValue，不播动作）**同样要广播**。
+
+**我们踩的坑**：把 circle 区并进自建的 STATE_TOGGLES（SIREN 没有这个概念），
+	oggleState 后直接 
+eturn，短路掉后面的广播 ⇒ listener 永不触发。
+修法：**先做效果、再广播、最后 return**，顺序不能反（SIREN 是 applyTrigger 完成才 notice）。
+
+判据（必须读载荷）：连点 N 次，listener 累加计数必须单调增长（如 2→4→6），
+同时目标参数 1→2→3。只看一次点击有没有变，没有区分力。
+
+⚠️ 嵌套字段审计：t 有 25 个子键（down/target/circle/num/time/focus…），
+「t:r.at 有赋值」不等于内部子键被消费，必须逐子键查。
+⚠️ 消融实验不适用于有点击冷却的被测对象（limit_time/click_cd 使基线不可复现），
+那种情况要换「拿已知正确的实现逐行比」。
 
 ### 🔴 moc3 量程比配置表权威：两者冲突要取交集
 

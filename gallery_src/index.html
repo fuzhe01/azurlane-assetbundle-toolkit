@@ -2225,8 +2225,23 @@ function loadActionMap(){
              旧条件 `if(!rec.action && !rec.action_list && !(rec.relation&&rec.relation.map)) continue;`
              把这类行整行丢掉（全库 4 行）⇒ am 恒 null ⇒ 按下无反应
              ⇒ 挂在它们上的 click_cd 冷却没有承载点（D4/D5 红的机制）。 */
+          /* 🔴 2026-12-05 对齐 SIREN：`at.circle` 也必须保留
+             ## SIREN 真源（machineTrigger.js L127-135）
+             ```js
+             let target = at.target ?? null;
+             if (at.circle != null && target != null && target === m.parameterTargetValue)
+                 target = m.startValue;              // 0↔1 开关
+             if (target != null) m.setTargetValue(target);
+             ```
+             ⇒ circle 行在 SIREN 里是**一等公民**（走 applyTrigger 的 else 分支，
+               之后同样无条件 `notice(2, …)` 广播）。
+             ## 我们的缺陷
+             原条件只放行 `at.down`，circle 行被整行丢弃 ⇒ `__l2ActionFor()` 恒 null
+             （实测 feiteliekaer_4 的 TouchDrag23/24/25/26/27 全部 null）
+             ⇒ 该区点不出任何效果，也拿不到 `am` 走广播分支。 */
           if(!rec.action && !rec.action_list && !(rec.relation&&rec.relation.map)
-             && !(rec.at && rec.at.down && typeof rec.at.target==='number')) continue;
+             && !(rec.at && (rec.at.down || rec.at.circle)
+                  && typeof rec.at.target==='number')) continue;
         /* ★ 2026-11-04 修：同一 draw 可能有**多条条目**（48 组，§232）。
            真源 `ship_l2d.json` 里同一 `draw_able_name` 可以出现在多行，
            每行的 `action_trigger` 区间不同——**这正是「同一点击、参数不同 ⇒ 播不同动作」的载体**。
@@ -17729,7 +17744,42 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
           if(as1){ for(const k in _zs1){ as1[k]=_zs1[k]; } }
         }
       }catch(e){}
-      { const st=stateFind(name); if(st){ toggleState(st,false); return; } }
+      /* 🔴 2026-12-05 对齐 SIREN：`toggleState` 不能短路 listener 广播
+         ## SIREN 真源（machineTrigger.js L51-56）
+         ```js
+         const applied = await m.applyTrigger();       // 切档/播动作都在里面
+         if (applied && m.actionTrigger?.type !== 6)
+             m.orch.notice(2, { draw_able_name: m.drawAbleName });   // ★ 之后无条件广播
+         ```
+         `orchestrator.notice` = `for (const m of this.machines) m.onListenerEvent(type, data)`
+         ⇒ **该区自己 + 所有其它机器**都收到 DRAG_CLICK(2)，载荷是被点分区名。
+         ## 我们的缺陷（实测）
+         ```
+         点 TouchDrag23 三次：
+           __l2ListenerApply 调用 = 0    ← 广播从未发生
+           __l2AccumWrites       = 0
+           touch_drag27 恒 = 1           ← 卡死
+         ```
+         原因：`stateFind(name)` 命中（circle 行被并进 STATE_TOGGLES）后直接 `return`
+         ⇒ 后面 L18028 那段 `_listenerApplyFor(2, …)` **永远执行不到**。
+         ## 修法
+         按 SIREN 的顺序：**先做效果（toggleState），再广播，最后 return**。
+         ⚠️ 广播必须在 toggleState 之后：SIREN 是 `applyTrigger()` 完成才 `notice`，
+            顺序反了会让 listener 读到旧值。
+         ⚠️ 只广播类型 2（DRAG_CLICK），与 SIREN `notice(2, …)` 一致；
+            type 1/3 由 play 路径负责，这里不能重复发。 */
+      { const st=stateFind(name);
+        if(st){
+          toggleState(st,false);
+          try{
+            if(typeof _listenerApplyFor==='function'){
+              _listenerApplyFor(2, { draw:String(name||''), actionName:null,
+                                     idle:_idleVariantNo((mm.state&&mm.state.currentGroup)||''),
+                                     param:null });
+            }
+          }catch(e){}
+          return;
+        } }
       /* 参数型互动区（2026-10-24 需求 3）：手工配置的 STATE_TOGGLES 优先，其次这里，最后才是动作。
          判在 stateFind 之后、动作触发之前——顺序不能反：热区覆盖更广（自动生成的参数热区可能盖住
          某个手工接线的互动区），若放在前面会把已验收的手工接线行为改掉。
