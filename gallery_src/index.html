@@ -4365,14 +4365,39 @@ try{
                    Cubism 的 getParameterValueByIndex(i) 只接受**数字索引**；
                    传字符串不会抛错（被 + 转成 NaN ⇒ 读 0）⇒ **静默错值**
                    ``` */
+                /* ═══ 🔴 2026-12-05 对齐真源 L147-148：基准读**持久目标值** ═══
+                   ## 真源
+                   ```lua
+                   if slot16 == uv0 then                        -- kind 1 相对增量
+                       slot20 = slot0.parameterTargetValue + slot18   -- ★ 持久字段
+                   ```
+                   `parameterTargetValue`（L573-577 `setTargetValue`）只在 setTargetValue
+                   时变，**不受 Cubism core 的 moc3 钳制影响**。
+                   ## 我的错
+                   上一版读 `coreL.getParameterValueByIndex(i)` 当基准 ⇒ core 被 Cubism
+                   钳到 moc3 上界（touch_drag27 上界 3）⇒ **每次读回 3** ⇒
+                   `3+1=4` 恒成立 ⇒ 累加饱和在 4，永远涨不上去。
+                   实测：第 4/5/6 次 tgt 恒 4、core 恒 3。
+                   ## 修法
+                   基准优先取持久目标表 `__l2DragTarget[tgt]`（= parameterTargetValue 的
+                   等价物），没有时才退回 core 现值 / start_value。
+                   ⇒ target 能一路上涨（up to config range 999），
+                     core 仍被 Cubism 钳在 moc3 最后一档 —— 与真源行为一致。
+                   ⚠️ 这条同时解释「画面停在最后一档不动」：画面看 core，core 被 moc3 钳；
+                      target 才是逻辑值。 */
                 let cur=(typeof r.start_value==='number')?r.start_value:0;
+                let _curFrom='start_value';
                 try{
-                  if(coreL){
+                  const _pt2=window.__l2DragTarget&&window.__l2DragTarget[String(tgt)];
+                  if(typeof _pt2==='number' && isFinite(_pt2)){ cur=_pt2; _curFrom='dragTarget'; }
+                  else if(coreL){
                     const i=coreL.getParameterIndex(tgt);
-                    if(i>=0) cur=+coreL.getParameterValueByIndex(i);   /* ★ 用 i，不是 tgt */
+                    if(i>=0){ cur=+coreL.getParameterValueByIndex(i); _curFrom='core'; }
                   }
                 }catch(e){}
                 v=cur+val;
+                try{ window.__l2AccumBase={param:String(tgt), from:_curFrom, cur:+cur.toFixed(2),
+                                           val:+val.toFixed(2), out:+v.toFixed(2)}; }catch(e){}
               }else{
                 v=val;
               }
@@ -13022,7 +13047,42 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
                 }catch(e){}
               }
             }
-            core.setParameterValueById(pid, v);
+            /* ═══ 🔴 2026-12-05 对齐真源 §12：**落笔不钳位**（直写参数数组）═══
+               ## 实测（本轮纯函数级）
+               ```
+               touch_drag27  moc3 min=0 max=3
+                 core.setParameterValueById(pid, 4) → 读回 3    ← Core 自己钳
+                 core._parameterValues[idx] = 4     → 读回 4    ← 直写绕过成功
+               touch_drag26  moc3 min=0 max=5
+                 core.setParameterValueById(pid, 9) → 读回 5    ← 同样被钳
+               ```
+               ## 真源（两处独立印证）
+               `docs/azurlane.md` §12 与 SIREN README L63 都写明：
+               游戏把**曲线/目标原值直写核心参数数组**，越出 moc3 量程是**合法姿态**
+               （内核关键形态求值对越界值有独立落点）；
+               而 Cubism 官方 Web 的 `setParameterValueByIndex` **会按 moc3 min/max 钳制**。
+               ⇒ 前端若走 setter，就凭空多了一条真源没有的约束
+                 ⇒ `touch_drag27` 永远到不了 4/5（配置 range 允许到 999）。
+               ## 影响面
+               只改 `paramExec.commit`（我们自己的裁决出口）。物理 / 眨眼 / 口型 /
+               表情走别处，不受影响。
+               ## 回退
+               `window.__l2NoCoreClamp = 0` 恢复 setter 旧行为（消融对照）；
+               `_parameterValues` 不可用时自动退回 setter。 */
+            if(window.__l2NoCoreClamp === 0){
+              core.setParameterValueById(pid, v);
+            }else{
+              let _wroteDirect=false;
+              try{
+                const _arr=core._parameterValues;
+                if(_arr && core.getParameterIndex){
+                  const _pi=core.getParameterIndex(pid);
+                  if(_pi>=0 && _pi<_arr.length){ _arr[_pi]=v; _wroteDirect=true;
+                    window.__l2DirectWriteN=(window.__l2DirectWriteN||0)+1; }
+                }
+              }catch(e){}
+              if(!_wroteDirect) core.setParameterValueById(pid, v);
+            }
             /* ═══ 🔴 2026-12-03 修：commit 写入必须同步 `_savedParameters` ═══
                ## 事故（用户报「刷新后分屏线拖不动」）
                ```js
@@ -13643,21 +13703,20 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
         if(r.range_abs===1) v=Math.abs(v);
         const rg=(r.range && r.range.length===2)? r.range : [0,0];   /* 真源缺省 range = {0,0} */
         if(v<rg[0]) v=rg[0]; else if(rg[1]<v) v=rg[1];
-        /* 2026-12-05 additionally clamp to the moc3 real range.
-           Why config range is not enough:
-             feiteliekaer_4/touch_drag27 (TV switch): config [-999,999], moc3 [0,3]
-             -> accumulation reaches 4/5/6 -> no drawable covers those -> picture frozen.
-           19 such rows project-wide. Model-owned range wins over the config table.
-           Last, so it intersects: config = business allowance, moc3 = physical. */
-        try{
-          const _mr=(window.__MOC3_RANGES||{})[sk.key];
-          const _p=(_mr && _mr[String(r.parameter||r.param||'')]) || null;
-          if(_p && typeof _p.min==='number' && typeof _p.max==='number'){
-            if(v<_p.min) v=_p.min;
-            else if(_p.max<v) v=_p.max;
-            try{ window.__l2Moc3Clamp=(window.__l2Moc3Clamp||0)+1; }catch(e){}
-          }
-        }catch(e){}
+        /* 🔴 2026-12-05 撤回：**不再叠 moc3 量程钳制**（我上一轮加错了方向）
+           ## 真源（两处独立印证）
+           `live2ddrag.lua:907-925` 的 `fixParameterTargetValue` **只有三层**：
+           方向门控（drag_direct）→ abs（range_abs）→ config range 钳制。到此为止。
+           `docs/azurlane.md` §12 + SIREN README L63 都写明：
+           > 参数写入**不做量程钳制**：游戏把曲线原值直写核心参数数组，
+           > **越出 moc3 量程的曲线值是合法姿态**——内核关键形态求值对越界值有独立落点。
+           ## 我的错误推理
+           「config range=[-999,999] 但 moc3=[0,3] ⇒ 累加越过 3 后无 drawable 覆盖
+             ⇒ 画面不切」⇒ 加 moc3 钳制。
+           **方向反了**：真源允许越界，靠的是 moc3 关键形态求值把越界值映射到合法
+           形态，不是靠前端把参数钳回去。加了钳制等于伪造了一条真源没有的约束。
+           ## 判据（可见差异）
+           `touch_drag27` 应能涨过 3（config 上界 999），而画面停在 moc3 的最后一档。 */
         return v;
       }catch(e){ return 0; }
     };

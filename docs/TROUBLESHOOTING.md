@@ -33189,3 +33189,184 @@ if(!rec.action && !rec.action_list && !(rec.relation&&rec.relation.map)
 一次定位。项目里已有完整 SIREN 源码（3789 个 js）时应先读它，而不是猜真源语义。
 
 **⑤ 画面类判据必须有阴性对照。** 「指纹变了」在动画页面等于恒真。
+
+---
+
+## §649 **日期**：2026-12-05　**接**：§648
+
+## 一、现象
+
+`feiteliekaer_4`（腓特烈卡尔）idle1 的电视换台：
+- 点 `TouchDrag23` 只能生效一次，`touch_drag27` 停在 1
+- 修好广播后能到 3，仍卡住
+- 用户实测游戏里是 **1-2-3-1-2-3 循环**
+
+## 二、三处逐层定位
+
+### ① 我上一轮加错了方向：moc3 量程钳制
+
+我在 `_relFix` 末尾加了「叠加 moc3 量程钳制」，理由是「config range=[-999,999]
+但 moc3=[0,3] ⇒ 累加越过 3 后无 drawable 覆盖 ⇒ 画面不切」。
+
+**方向反了。** 两处独立印证：
+
+`docs/azurlane.md` §12：
+> 参数写入**不做量程钳制**：游戏自研运行时把曲线原值直写核心参数数组，
+> **越出 moc3 量程的曲线值是合法姿态**——内核关键形态求值对越界值有独立落点。
+> Cubism 官方 Web 框架的 `setParameterValueByIndex` **会按 moc3 min/max 钳制**，而游戏不是。
+
+SIREN README L63：
+> 动作库补丁对齐游戏本体运行时语义：…**参数落笔去钳位**（游戏直写原值，
+> 越出 moc3 量程的值是合法姿态）
+
+⇒ 已撤回该钳制。
+
+### ② Cubism Core 自己会钳（实测）
+
+```
+touch_drag27  moc3 min=0 max=3
+  core.setParameterValueById('touch_drag27', 4) → 读回 3     ← Core 钳制
+  core._parameterValues[23] = 4                → 读回 4     ← 直写绕过
+touch_drag26  moc3 min=0 max=5
+  core.setParameterValueById('touch_drag26', 9) → 读回 5
+```
+
+⇒ `paramExec.commit` 的落笔改为直写 `_parameterValues`（真源「直写核心参数数组」的等价物）。
+只改这一处（我们自己的裁决出口），物理 / 眨眼 / 口型 / 表情走别处不受影响。
+回退开关 `window.__l2NoCoreClamp = 0`。
+
+### ③ 真正的根因：累加基准读错了量
+
+真源 `live2ddrag.lua` L147-162：
+
+```lua
+if slot16 == uv0 then                            -- kind 1 相对增量
+    slot20 = slot0.parameterTargetValue + slot18  -- ★ 持久字段 parameterTargetValue
+elseif slot16 == uv1 then
+    slot20 = slot18
+end
+slot20 = slot0:fixParameterTargetValue(slot20, ...)
+slot0:setTargetValue(slot20)                     -- 写回 parameterTargetValue
+```
+
+`parameterTargetValue`（L573-577 `setTargetValue`）是**持久对象字段**，
+只在 `setTargetValue` 时变，**不受 Cubism core 的 moc3 钳制影响**。
+
+我们的错：
+
+```js
+let cur = r.start_value;
+const i = coreL.getParameterIndex(tgt);
+if(i>=0) cur = +coreL.getParameterValueByIndex(i);   // ← 读 core（已被钳）
+v = cur + val;
+```
+
+core 被钳在 moc3 上界 ⇒ **每次读回同一个值** ⇒ `3+1=4` 恒成立 ⇒ 累加饱和。
+
+**实测对比（改前）：**
+
+```
+第 1 次: tgt=1  arr=1  cur=1
+第 2 次: tgt=2  arr=2  cur=2
+第 3 次: tgt=3  arr=3  cur=3
+第 4 次: tgt=4  arr=3  cur=3   ← tgt 到 4
+第 5 次: tgt=4  arr=3  cur=3   ← 卡住（3+1 仍得 4）
+第 6 次: tgt=4  arr=3  cur=3
+```
+
+修法：基准优先取持久目标表 `__l2DragTarget[tgt]`（= `parameterTargetValue` 的等价物），
+没有时才退回 core 现值 / `start_value`。
+
+**实测对比（改后）：**
+
+```
+第 1 次: tgt=1  arr=1  cur=1
+第 2 次: tgt=2  arr=2  cur=2
+第 3 次: tgt=3  arr=3  cur=3
+第 4 次: tgt=4  arr=3  cur=3   ← tgt 继续涨
+第 5 次: tgt=5  arr=3  cur=3   ← ★ 不再饱和
+第 6 次: tgt=5  arr=3  cur=3   （第 6 次命中 TouchIdle12，不再 +1）
+```
+
+⇒ **target 一路上涨（config range 上界 999），core 被 Cubism 钳在 moc3（3）。**
+
+## 三、顺带验证到的两条真源行为（都是我们对的）
+
+### ① `touch_drag26` 到 5 停住 —— 正确
+
+`fixParameterTargetValue`（L907-925）只有三层：方向门控 → `abs` → config range 钳制。
+`touch_drag26` 的 config range 是 `[0,5]`，到 5 停是真源配置，不是 moc3 量程。
+
+### ② 被更大的判定区覆盖 —— 真源本来如此
+
+逐次取证（同一个屏幕点）：
+
+```
+第 1-5 次点击命中: TouchDrag23  area=8.7    idx=1523
+第 6 次点击命中:   TouchIdle12  area=305.7  idx=1521   ← 面积大 35 倍，抢走
+```
+
+`TouchIdle12` 命中后触发 `touch_drag26` 的 `mode=2 置零`（`change` 里的
+`[2,["TouchIdle2","TouchIdle5","TouchIdle8","TouchIdle12"],0]`），计数回 0。
+
+⇒ 这就是用户说的「被更大的判定区覆盖」——**不是缺陷，是真源设计**。
+
+## 四、SIREN 不能作为绝对参考（用户实测结论）
+
+用户在 SIREN 上对照同一模型同一 idle1：
+
+| 场景 | SIREN | 游戏 |
+|---|---|---|
+| 值为 1 时点「左」 | **无反应** | 有反应，`1→3→2` |
+| 值为 2/3 时点「左」 | 有反应（`3→2→1`） | 有反应 |
+| 累加效应 | 有 | 有 |
+
+⇒ **SIREN 少了「1 时向左能回绕到 3」这一条**，游戏有。
+⇒ 结论：**SIREN 是「对游戏的一种解读」，不是权威**。判据优先级应为
+　　**真源 Lua（`D:\AzurLaneLuaScripts`）> 游戏实测 > SIREN**。
+
+### 关于回绕的已知边界（截至本轮）
+
+Lua 里**所有**会写 `touch_drag27` 的位置都已查完，**没有一条做模运算回绕**：
+
+| 位置 | 机制 | 回绕 |
+|---|---|---|
+| L147-162 `onListenerEvent` kind1 | `parameterTargetValue + Δ`，经 fix | ❌ |
+| L907-925 `fixParameterTargetValue` | 方向门控 / abs / range 钳制 | ❌ |
+| L309-362 `updatePartsParameter` | 档位吸附（该行无 `parts_data`） | ❌ |
+| L1356-1370 `updateStateData` | `revert_idle_index` 命中才回 `start_value`（该行没有） | ❌ |
+| L833-838 `checkUpdateParameterNum` | 只对 `offsetCirclePos` 生效 | ❌ |
+
+⇒ 回绕若存在，只可能在 **C# 层**（`liveCom:GetDragPart` 同族）或
+**moc3 关键形态求值**（§12 那句「对越界值有独立落点」）。
+⇒ **下一轮的方向**：直写 `_parameterValues` = 1/2/3/4/5/6 后读 drawable 形态，
+　　若 4 的表现等价于 1 ⇒ 证明 moc3 内部做了模运算，那就不需要前端实现回绕。
+
+## 五、涉及文件
+
+- `gallery_src/index.html`
+  - `_relFix`：撤回 moc3 钳制（保留真源 L907-925 的三层）
+  - `paramExec.commit`：落笔改直写 `_parameterValues`（回退开关 `__l2NoCoreClamp=0`）
+  - `_listenerApplyFor`：累加基准改读 `__l2DragTarget`（= `parameterTargetValue`）
+  - 新增探针出口 `window.__l2AccumBase`（记录 from/cur/val/out）
+- `scripts/diag/diag_core_clamp.py` —— Core 是否钳制（纯函数级）
+- `scripts/diag/diag_who_reclamps.py` —— saveParameters/loadParameters 调用计数
+- `scripts/diag/diag_tgt_vs_commit.py` —— tgt / arr / cur 三方对照
+- `scripts/diag/diag_click_stepwise.py` —— 逐次点击取证（命中区 / 参数 / 置零区）
+- `scripts/diag/verify_no_moc3_clamp.py` —— 验收
+
+## 六、教训
+
+**① 「持久目标值」和「当前参数值」是两个不同的量，不能混用做累加基准。**
+真源 `parameterTargetValue` vs `parameterValue`；混用会让累加在 core 被钳处饱和。
+
+**② Cubism Web 框架的 setter 会钳制，游戏不会。** 这是**框架与游戏运行时的语义差**，
+不是配置问题。凡是「参数该越界却不越界」的现象，先怀疑这一层。
+
+**③ 我上一轮「加 moc3 钳制」是凭推理加的，没有任何真源依据。**
+两次独立文档（§12 + README L63）都写了「不钳位」，我却反着做。
+⇒ **改行为前必须先翻真源文档，不能从现象反推机制。**
+
+**④ SIREN 是实现参考，不是判据来源。** 它对游戏有自己的取舍与简化
+（本轮实证：少了「1 时向左回绕」）。判据优先级：
+**真源 Lua > 游戏实测 > SIREN**。

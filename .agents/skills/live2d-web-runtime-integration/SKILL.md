@@ -1,7 +1,7 @@
 ---
 name: live2d-web-runtime-integration
 description: 在网页里集成 Live2D Cubism Web 运行时做模型渲染与动作播放（pixi 6.5.2 + live2dcubismcore 5.1.0 + pixi-live2d-display 0.4.0 组合），覆盖 model3.json 加载、动作触发（startMotion 传参陷阱）、按部位点击触发（HitAreas 命中判定）、模型尺寸与 fit 基准、交互层反模式、内存销毁与无头 CDP 验证判据，**以及"点模型说话 + 台词字幕"层（§9：语音被下一条动作 dispose、首播竞态、按皮肤序号取词、正文与音频同源、字幕要在全屏目标内、开关验收要反向证据、"这一格没声"要先分清是没接上还是上游没下发）**，**以及逐帧探针的仪器体检前置（§25：十三条仪器 bug，含「手动 `im.update` 步进不能代替自然播放」与「冻结后首帧 extract 仍会推进一次，必须先丢弃一帧」、出帧源解耦、采样点挂 `coreModel.update` 入口、保活必须周期重发、坐标只许用页面出口、`stringify` 丢 undefined 键、pins 对比须先让渡）**，**以及「模型少了一个部件」的定性流程（§27：不透明度绑定反查必须带阳性对照、几何镜像配对区分「有件但关着」与「真的缺件」、真实播放态不冻结审计回答观感、像素差分不能当缺件证据、canvas rect 只许问页面、`getParameterId` 不存在、`getParameterIndex` 越界返回 count）**。当需要让 .moc3/.model3 模型在浏览器里"真的动起来"、或反馈"模型不动/乱抖/点不出动作/显示不全/少一只鞋少一条腿/某个部位消失"、或要在国内网络下载 Live2D 运行时库时使用。触发词：Live2D 网页播放、Cubism 运行时、pixi-live2d-display、Live2DModel 动作、模型点不动、idle 不播、HitAreas 点击、播完动作就卡死、判定区全丢、参数残留复位、模型画面是碎片堆、部件乱叠在一起、贴图错绑、Textures 顺序、加载成功但画面错乱、话没说完就被掐、一点声音都没有、台词字幕、点立绘出声、全屏没字幕、有声没字幕、audio 播放器看不见、逐帧探针、出帧源、1Hz 节流、fps 假绿、探针仪器坏了、部位消失、少一只鞋、少一条腿、部件是不是丢了、参数反查、不透明度绑定、镜像配对、参数效果测量、冻眨眼、相对阈值、整模重建。不适用于 Live2D 模型文件的 AssetBundle 逆向还原（那是 unity-assetbundle-painting-restore）与纯截图导出（headless-chrome-cdp-batch-export）。
-version: 1.10.119
+version: 1.10.120
 ---
 
 # Live2D 网页运行时集成
@@ -5817,6 +5817,49 @@ _listenerApplyFor 里 v = cur + val 算对了（含 getParameterValueByIndex(索
 
 **判据**：连点 N 次必须逐次递增 `1→2→3`。只在最后读一次值**没有区分力**
 ——「只生效一次」与「累加到 3」在只读一次时都是非零。
+
+### 🔴 累加基准必须读「持久目标值」，不是 core 现值；且 Cubism setter 会钳量程
+
+现象：累加到某个值就饱和（如 	ouch_drag27 卡在 3/4），画面停在最后一档。
+
+**两层原因，都要修：**
+
+**① 基准读错了量。** 真源 live2ddrag.lua:147-148：
+`lua
+slot20 = slot0.parameterTargetValue + slot18   -- ★ parameterTargetValue（持久字段）
+`
+parameterTargetValue 只在 setTargetValue 时变，**不受 core 的 moc3 钳制影响**。
+若读 core.getParameterValueByIndex(i) 当基准 ⇒ core 被钳在 moc3 上界 ⇒
+每次读回同一个值 ⇒ 3+1=4 恒成立 ⇒ 累加饱和。
+⇒ 基准要取持久目标表（本项目 window.__l2DragTarget[tgt]）。
+
+**② Cubism Web 的 setter 会按 moc3 量程钳制，游戏不会。**
+`
+core.setParameterValueById('touch_drag27', 4) → 读回 3    ← Core 钳
+core._parameterValues[idx] = 4                → 读回 4    ← 直写绕过
+`
+两处独立印证（docs/azurlane.md §12 + SIREN README L63）：
+> 参数写入**不做量程钳制**：游戏把曲线原值直写核心参数数组，
+> 越出 moc3 量程的值是**合法姿态**——内核关键形态求值对越界值有独立落点。
+
+⇒ 裁决出口的落笔要直写 _parameterValues（保留 setter 兜底）；
+只改自己的裁决出口，不动物理/眨眼/口型。
+
+**判据**：改完 	arget 应能涨过 moc3 上界（到 config range 上界），
+而 core 仍停在 moc3 上界 —— 两者分离才是对的。
+
+⚠️ **别凭现象反推机制**：我曾在「config range 宽于 moc3」时给 _relFix 加 moc3 钳制，
+方向完全反了（文档明写不钳位）。改行为前先翻真源文档。
+
+### 🔴 SIREN 是实现参考，不是判据来源
+
+实证（2026-12-05，feiteliekaer_4/idle1 电视换台）：
+SIREN 在参数为 1 时点「左」**无反应**，而游戏有反应（1→3→2 回绕）。
+⇒ SIREN 对游戏有自己的取舍与简化。
+
+**判据优先级：真源 Lua > 游戏实测 > SIREN。**
+SIREN 适合回答「这个机制大致怎么组织」「字段语义是什么」，
+不适合回答「这个行为在游戏里到底是什么」。
 
 ### 🔴 点击后的 listener 广播是**无条件**的（对齐 SIREN notice 契约）
 
