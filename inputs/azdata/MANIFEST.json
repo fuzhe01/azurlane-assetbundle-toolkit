@@ -20,7 +20,11 @@
       "upstream_records": 2863,
       "upstream_sha256_matches": true,
       "role": "皮肤表：painting=磁盘拼音 stem、name、ship_group、voice_actor、desc",
-      "consumers": ["scripts/build_ship_meta.py", "scripts/extract_live2d_voice.py", "tools/sharecfg_re（已知明文基准）"]
+      "consumers": [
+        "scripts/build_ship_meta.py",
+        "scripts/extract_live2d_voice.py",
+        "tools/sharecfg_re（已知明文基准）"
+      ]
     },
     {
       "path": "azdata_ship_data_statistics.json",
@@ -29,7 +33,9 @@
       "upstream_records": 4119,
       "upstream_sha256_matches": true,
       "role": "舰船数值表：name/english_name/nationality/rarity/type/skin_id",
-      "consumers": ["scripts/build_ship_meta.py"]
+      "consumers": [
+        "scripts/build_ship_meta.py"
+      ]
     },
     {
       "path": "azdata_ship_data_template.json",
@@ -38,7 +44,9 @@
       "upstream_records": 3968,
       "upstream_sha256_matches": true,
       "role": "舰船模板表（build_ship_meta 的补充字段）",
-      "consumers": ["scripts/build_ship_meta.py"]
+      "consumers": [
+        "scripts/build_ship_meta.py"
+      ]
     },
     {
       "path": "azdata_version.json",
@@ -47,7 +55,41 @@
       "upstream_records": null,
       "upstream_sha256_matches": null,
       "role": "上游自描述的版本 + 各表 records/json_sha256 —— 本台账的 sha256 即由它核对，属独立佐证而非自证",
-      "consumers": ["人工比对版本"]
+      "consumers": [
+        "人工比对版本"
+      ]
+    },
+    {
+      "path": "ship_l2d.json",
+      "bytes": 2988359,
+      "sha256": "32ce0c4bd0f2b38423ed3de2cff78f30f80fdd2f576a41191d5eb719c12f2b6a",
+      "upstream_records": null,
+      "upstream_sha256_matches": null,
+      "role": "Live2D 交互配置全表（drag 行 / listener_data / parts_data / action_trigger / relation_parameter）—— 本表是追 Live2D 交互机制的**唯一权威数据源**，§647-§651 的所有机制结论都基于它",
+      "consumers": [
+        "scripts/build_ship_l2d_map.py",
+        "scripts/build_costume_params.py",
+        "scripts/build_motion_chain_map.py",
+        "scripts/diag/audit_l2d_mechanisms.py",
+        "scripts/diag/audit_kind_override.py",
+        "scripts/diag/diag_tv_all_rows.py",
+        "scripts/diag/diag_trace_source_row.py"
+      ],
+      "regenerable": false,
+      "note": "无生成脚本，直出游戏。**丢了不可复原**（社区快照会滞后）。2026-12-05 用户确认入库。"
+    },
+    {
+      "path": "ship_skin_template.json",
+      "bytes": 5095415,
+      "sha256": "08ea4019a1b827d56a74cddef8e92a314c370d40e0d95de9066b7621a0ea801c",
+      "upstream_records": null,
+      "upstream_sha256_matches": null,
+      "role": "皮肤表（2887 条）。比已入库的 `azdata_ship_skin_template.json`（2863 条）多 24 条，是更新的快照",
+      "consumers": [
+        "scripts/build_ship_meta.py"
+      ],
+      "regenerable": true,
+      "note": "可从上游重拉，但本地这份较新且已被 build_ship_meta 使用。与 azdata_ship_skin_template.json **名单不同**，不是同一份的改名。2026-12-05 用户确认入库。"
     }
   ],
   "dropped": [

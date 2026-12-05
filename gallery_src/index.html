@@ -3625,6 +3625,116 @@ async function renderLive2D(s, sk){
     const mm=mdl.internalModel.motionManager;
     const MP=(PIXI.live2d&&PIXI.live2d.MotionPriority)||{IDLE:1,NORMAL:2,FORCE:3};
     const idleGroup=['idle','main','home'].find(g=>groups.includes(g))||groups[0]||null;
+    let _l2Pool=null;            /* 该模型的池：[{g, w, dur}, ...] 已排序 */
+    let _l2PoolIdx=-1;           /* 当前播到池里第几条 */
+    let _l2PoolLast=null;        /* 上一条组名（去重，连播两条不重复） */
+    let _l2IdleGroup=null;       /* 当前实际使用的待机组 */
+    /* 原始启发式：作为兜底保留，行为与改动前一致 */
+    const _idleGroupFallback=idleGroup;   /* 复用上面已声明的 idleGroup，避免重复 const */
+    /* 从全局池表建本模型的候选（只保留盘上真有的组） */
+    const _buildPool=()=>{
+      try{
+        const _mk=String((curSkin&&curSkin.key)||'');
+        const raw=(window.__L2_MOTION_POOL||{})[_mk];
+        /* 诊断：池文件是否已到位（fetch 是异步的，首帧常常还没到） */
+        try{ window.__l2PoolDiag={key:_mk,
+              poolKeys:Object.keys(window.__L2_MOTION_POOL||{}).length,
+              hasRaw:!!raw, rawSize:raw?Object.keys(raw).length:0}; }catch(e){}
+        if(!raw) return [];
+        const out=[];
+        for(const g of Object.keys(raw)){
+          if(!groups.includes(g)) continue;       /* 词表里没有 ⇒ 播不到，不放进池 */
+          const v=raw[g]||[];
+          const w=Number(v[0]||0), dur=Number(v[1]||0);
+          out.push({g:g, w:(isFinite(w)?w:1), dur:(isFinite(dur)&&dur>0?dur:6)});
+        }
+        /* 按运动量降序（前端只取权重，不依赖顺序；排序便于调试与探针读数） */
+        out.sort((a,b)=>b.w-a.w);
+        return out;
+      }catch(e){ return []; }
+    };
+    /* 加权随机 + 去重 + 最短驻留 ⇒ 返回 {g, holdMs} */
+    const _pickNext=()=>{
+      if(!_l2Pool||!_l2Pool.length) return {g:idleGroup, holdMs:10000};
+      if(_l2Pool.length===1) return {g:_l2Pool[0].g, holdMs:Math.max(8000,_l2Pool[0].dur*1000)};
+      /* 排除上一条，避免连播两种重复（真源 :263-264 同样只排 lastChatEvent） */
+      const cand=_l2Pool.filter(x=>x.g!==_l2PoolLast);
+      const list=cand.length?cand:_l2Pool;
+      const tot=list.reduce((s,x)=>s+Math.max(0.001,x.w),0);
+      let r=Math.random()*tot, hit=list[list.length-1];
+      for(const x of list){ r-=Math.max(0.001,x.w); if(r<=0){ hit=x; break; } }
+      /* 最短驻留 8s：idle5/idle13 这类 3.3~3.7s 的短 clip 不能每 3 秒切一次 */
+      return {g:hit.g, holdMs:Math.max(8000, hit.dur*1000)};
+    };
+    /* 轮播：播下一条待机，并安排下一次切换 */
+    let _l2RotTimer=null;
+    const _rotateIdle=()=>{
+      try{
+        if(!_l2Pool||_l2Pool.length<2) return false;
+        /* 用户正在看某个非待机动作（点击触发的）⇒ 不抢 */
+        if(typeof isPlayingNonIdle==='function' && isPlayingNonIdle()) return false;
+        const nx=_pickNext();
+        if(!nx.g || nx.g===_l2PoolLast){
+          /* 池里只有一条可用组 ⇒ 不折腾 */
+          if(_l2Pool.length<2) return false;
+        }
+        _l2PoolLast=nx.g;
+        _l2IdleGroup=nx.g;
+        try{ window.__l2play(nx.g); }catch(e){ return false; }
+        if(_l2RotTimer) clearTimeout(_l2RotTimer);
+        _l2RotTimer=setTimeout(()=>{ try{ _rotateIdle(); }catch(e){} }, nx.holdMs);
+        return true;
+      }catch(e){ return false; }
+    };
+
+    /* ═══ 建池 + 首条选择（必须放在 _buildPool/_pickNext/_rotateIdle 定义**之后**）═══
+       ⚠️ 2026-12-06 修 TDZ：原来这段在 L3636 调用 `_buildPool()`，
+       而 `const _buildPool=` 定义在 L3645 ⇒ const TDZ ⇒ TypeError
+       ⇒ 被 catch 吞掉 ⇒ **池子恒空且无报错**。
+       实测：modelGroupsN=57 / rawKeysN=20 / intersect=20 全匹配，但 size=0。 */
+    try{
+      _l2Pool=_buildPool();
+      if(_l2Pool.length){
+        /* 首条优先选运动量最高的（不必等 8 秒才看到动效） */
+        const first=_l2Pool[0];
+        _l2PoolLast=first.g; _l2IdleGroup=first.g;
+        try{ window.__l2IdleGroupInit=first.g; }catch(e){}
+      }
+    }catch(e){ _l2Pool=[]; }
+
+    /* ═══ 轮播池的三个出口（与 _buildPool/_pickNext/_rotateIdle 同作用域）═══
+       ⚠️ 2026-12-06 修：这三者原来被插到了 fetch 的 async 回调**内部**，
+       其中 `__l2PoolRebuild` 只被调用、从未定义 ⇒ 池子异步到货后不会重建
+       ⇒ 首帧建池时 `__L2_MOTION_POOL` 还是 `{}` ⇒ 池子恒空。
+       实测 diag: {poolKeys:0, hasRaw:false} 而此刻全局池已有 264 键。 */
+    try{
+      /* 诊断：读池子真实状态（验收脚本用） */
+      window.__l2PoolInfo=()=>({
+        model:String((curSkin&&curSkin.key)||''),
+        size:(_l2Pool||[]).length,
+        cur:_l2IdleGroup, last:_l2PoolLast,
+        groups:(_l2Pool||[]).map(x=>x.g),
+        weights:(_l2Pool||[]).map(x=>x.w),
+        fallback:_idleGroupFallback
+      });
+      /* 手动轮换一次（探针/调试用） */
+      window.__l2PoolRotate=()=>{ try{ return _rotateIdle(); }catch(e){ return false; } };
+      /* 池异步到货后重建：重算 _l2Pool，若原先空则立即启动轮播 */
+      window.__l2PoolRebuild=()=>{
+        try{
+          const before=(_l2Pool||[]).length;
+          _l2Pool=_buildPool();
+          if(_l2Pool.length){
+            _l2PoolLast=null; _l2PoolIdx=-1;
+            _l2IdleGroup=_l2Pool[0].g;
+            try{ window.__l2IdleGroupInit=_l2IdleGroup; }catch(e){}
+            try{ _rotateIdle(); }catch(e){}
+          }
+          return {before:before, after:_l2Pool.length};
+        }catch(e){ return {err:String(e)}; }
+      };
+    }catch(e){}
+
       /* ★★★ 2026-11-17 G-28 修复：首帧全黑检测 + 一次性 replay（加载竞态的防护） */
       /* 根因（GAPS G-28，七项实验定性）：
          部分模型（实测 4/40 ～10%：mojiaduoer_4 / masaina_2 / gangyishawa_3 / aerbien_3）
@@ -7557,8 +7667,40 @@ mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }
             }catch(e){}
           };
           im.src='/Paintingface/'+_try[0]+'_'+st.cur+'.png';
-          im.style.cssText='position:absolute;left:0;top:0;width:100%;height:100%;'
-                          +'object-fit:contain;pointer-events:none;z-index:5';
+          /* ═══ 🔴 2026-12-05：按「脸槽坐标」精确定位，不再拉满画布 ═══
+             ## 原来的错（用户报的「表情大头图整个挡住画布」）
+             ```js
+             width:100%; height:100%; object-fit:contain;
+             ```
+             ⇒ 一张 274x249 的脸谱被放大到 4604x2708，把模型整个盖住。
+             ## 正确做法
+             `compose_paintings_v2.py --faces all` 现在同时产出 `face_slots.json`：
+             ```json
+             {"2b_2":{"out":[4604,2708],
+                      "slot_pct":[37.337,24.963,5.951,9.195]}}
+             ```
+             贴片本身就是**只裁到脸槽**的尺寸（274x249），所以只要按百分比摆好位置即可。
+             ## 三级回落（都不能盖住画布）
+             ① 有 slot_pct → 按百分比绝对定位（最佳）
+             ② 无槽位数据 → 按图自身宽高上限约束，居中，不放大超过 40%
+             ③ 仍失败 → 不插入（宁可没有表情，也不遮模型） */
+          const _slot=(window.__L2_FACE_SLOT||{})[String((curSkin&&curSkin.key)||'')]
+                    || (function(){ const ks=(window.__l2ExprKeys?window.__l2ExprKeys():[]);
+                         for(const k of ks){ const v=(window.__L2_FACE_SLOT||{})[k]; if(v) return v; }
+                         return null; })();
+          if(_slot && _slot.slot_pct){
+            const [px,py,pw,ph]=_slot.slot_pct;
+            im.style.cssText='position:absolute;pointer-events:none;z-index:5;'
+                            +'left:'+px+'%;top:'+py+'%;'
+                            +'width:'+pw+'%;height:'+ph+'%;';
+            st.mode='slot';
+          }else{
+            /* 没有槽位数据：保守摆法 —— 居中、最大 40% 宽，绝不覆盖整幅 */
+            im.style.cssText='position:absolute;pointer-events:none;z-index:5;'
+                            +'left:50%;top:18%;transform:translateX(-50%);'
+                            +'max-width:40%;max-height:45%;object-fit:contain;';
+            st.mode='fallback';
+          }
           host.style.position=host.style.position||'relative';
           host.appendChild(im);
           st.el=im;
