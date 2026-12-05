@@ -4415,7 +4415,7 @@ try{
                  from r.range (56 distinct combos project-wide - never hardcode). */
               try{
                 if(!window.__l2DragTarget) window.__l2DragTarget=Object.create(null);
-                window.__l2DragTarget[String(tgt)]=v;
+                if(typeof targetValueSet==='function') targetValueSet(String(tgt), v, 'listener-accum');
                 window.__l2AccumWrites=(window.__l2AccumWrites||0)+1;
               }catch(e){}
 
@@ -7782,7 +7782,7 @@ mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }
             window.__l2DragTarget=window.__l2DragTarget||Object.create(null);
             for(const k3 in (o.params||{})){
               const v=o.params[k3];
-              if(typeof v==='number' && isFinite(v)){ window.__l2DragTarget[k3]=v; n++; }
+              if(typeof v==='number' && isFinite(v)){ if(typeof targetValueSet==='function') targetValueSet(k3, v, 'batch-restore'); else window.__l2DragTarget[k3]=v; n++; }
             }
             window.__l2DragLoadedCount=n;
             /* chain 延后一拍：setter 定义在 clickChainIndex 之后，此处可能尚未就绪 */
@@ -11983,8 +11983,7 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
             /* ⚠️ 不能直写 core（帧末 loadParameters 会恢复成 0）——
                走项目既有的持久目标表 __l2DragTarget，由 _initOvHold 每帧消费写进 paramExec。 */
             try{
-              window.__l2DragTarget=window.__l2DragTarget||Object.create(null);
-              window.__l2DragTarget[nm]=v;
+              if(typeof targetValueSet==='function') targetValueSet(nm, v, 'xiaqi');
             }catch(e){}
             try{ _cmX.setParameterValueByIndex(cellPid[i],v); }catch(e){}
           };
@@ -12554,6 +12553,89 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
       };
       Object.defineProperty(window,'__l2RevertTween',{get:()=>__l2RevertTween,configurable:true});
     }catch(e){}
+    /* ═══════════════════════════════════════════════════════════════════
+       🔴 2026-12-05 结构性解法 ②：`targetValue` 语义层（对齐真源 parameterTargetValue）
+       ═══════════════════════════════════════════════════════════════════
+       ## 真源（`live2ddrag.lua` L573-577）
+       ```lua
+       slot0.setTargetValue = function(slot0, slot1)
+           slot0.parameterSmooth = 0
+           slot0.parameterStartValue = slot0.parameterTargetValue   -- 起点 = 旧目标
+           slot0.parameterTargetValue = slot1                       -- 目标 = 新值
+       end
+       ```
+       ⇒ 每个 DragMachine 实例持有**三个字段**，写入只有这一个出口。
+
+       ## 我们的问题（架构层，不是某个 bug）
+       `__l2DragTarget` 曾有 **10 处写入点**（拖动 / relation / circle / 吸附 / 下棋 /
+       listener 各写各的），且它与 `paramExec`（当前值裁决）是**两套生命周期**。
+       ⇒ 每加一个特性要在多处各改一次，漏一处就是静默 bug。
+       ⇒ 「累加基准读 core 现值」那个 bug（§649）就是只要「目标值」概念不统一才会出现。
+
+       ## 本层职责（最小收敛，不改任何调用点语义）
+       · **唯一写入口** `targetValueSet(pid, v, src)`：有限数校验 + 记录来源 + 写表
+       · **唯一读入口** `targetValueGet(pid, fallback)`：优先目标表，回落 fallback
+       · **审计出口** `__l2TargetAudit()`：按 pid 聚合写入来源，发现绕过出口的写入点
+       · `__l2DragTarget` 保留为底层存储（既有消费段 `_initOvHold` 不用改）
+
+       ## 为什么保留 `__l2DragTarget` 这个名字
+       `_initOvHold` 的消费段、多个探针、以及 `verify_*` 脚本都按这个名字读它。
+       换名会牵动 10+ 处调用与全部验收脚本 —— 那不是「收敛」，是「大改」。
+       本层把**写入**收敛，读取保持兼容。
+       ⚠️ 将来若要彻底改名，先全量 grep 确认消费方，再一次性改。 */
+    const _tvStore = (window.__l2DragTarget = window.__l2DragTarget || Object.create(null));
+    const _tvAudit = Object.create(null);      /* pid → {src: count} */
+    const _tvWriteN = { n: 0 };
+    /* 目标值写入（唯一出口）。src 只用于诊断，不影响行为。 */
+    const targetValueSet = (pid, v, src) => {
+      try{
+        const p = String(pid == null ? '' : pid);
+        if(!p) return false;
+        if(typeof v !== 'number' || !isFinite(v)) return false;
+        _tvStore[p] = v;
+        const s = String(src || 'unknown');
+        (_tvAudit[p] = _tvAudit[p] || Object.create(null))[s] =
+          ((_tvAudit[p][s] || 0) + 1);
+        _tvWriteN.n++;
+        return true;
+      }catch(e){ return false; }
+    };
+    /* 目标值读取（唯一出口）。没有目标时返回 fallback。 */
+    const targetValueGet = (pid, fallback) => {
+      try{
+        const p = String(pid == null ? '' : pid);
+        if(!p) return fallback;
+        const v = _tvStore[p];
+        return (typeof v === 'number' && isFinite(v)) ? v : fallback;
+      }catch(e){ return fallback; }
+    };
+    /* 目标值删除（松手回弹 / 切模型时用） */
+    const targetValueDel = (pid, src) => {
+      try{
+        const p = String(pid == null ? '' : pid);
+        if(!p) return false;
+        const had = Object.prototype.hasOwnProperty.call(_tvStore, p);
+        delete _tvStore[p];
+        if(had){
+          const s = String(src || 'unknown');
+          (_tvAudit[p] = _tvAudit[p] || Object.create(null))['del:'+s] =
+            ((_tvAudit[p]['del:'+s] || 0) + 1);
+        }
+        return had;
+      }catch(e){ return false; }
+    };
+    /* 审计出口：按 pid 聚合来源。出现 'unknown' ⇒ 还有绕过出口的写入点。 */
+    try{
+      window.__l2TargetSet = targetValueSet;
+      window.__l2TargetGet = targetValueGet;
+      window.__l2TargetDel = targetValueDel;
+      window.__l2TargetAudit = ()=>({writes:_tvWriteN.n,
+        byParam:JSON.parse(JSON.stringify(_tvAudit))});
+      window.__l2TargetAuditClear = ()=>{
+        for(const k in _tvAudit) delete _tvAudit[k];
+        _tvWriteN.n = 0; return true; };
+    }catch(e){}
+
     const paramExec=(()=>{
       const cells=new Map();               /* 参数名 → {val, prio, blend} */
       /* `delayMs` = 真源 `setTargetValueDelay`（`live2ddrag.lua:579-583`）的延时门。
@@ -14805,8 +14887,7 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
           if(k>=1 || v===tw.to){
             delete _smoothTw[pid];
             try{
-              window.__l2DragTarget=window.__l2DragTarget||Object.create(null);
-              window.__l2DragTarget[pid]=tw.to;
+              if(typeof targetValueSet==='function') targetValueSet(pid, tw.to, 'tween');
               window.__l2SmoothHandoffN=(window.__l2SmoothHandoffN||0)+1;
             }catch(e){}
           }
@@ -16925,8 +17006,7 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
             let _mv2=(typeof _mc2.start_value==='number'?_mc2.start_value:0) + _moff2/_mox2;
             try{ if(typeof _relFix==='function') _mv2=_relFix(_mv2,_mc2); }catch(err2){}
             try{
-              window.__l2DragTarget=window.__l2DragTarget||Object.create(null);
-              window.__l2DragTarget[String(_mc2.param)]=_mv2;
+              if(typeof targetValueSet==='function') targetValueSet(String(_mc2.param), _mv2, 'multidrag');
             }catch(err2){}
             try{ core.setParameterValueById(_mc2.param,_mv2); }catch(err2){}
             _mn2++;
@@ -16963,8 +17043,7 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
               const _it={id:c.param, lo:c.range[0], hi:c.range[1]};
               const _v=splitMove({it:_it}, e.clientX, e.clientY);
               if(_v!==null && isFinite(_v)){
-                window.__l2DragTarget=window.__l2DragTarget||Object.create(null);
-                window.__l2DragTarget[c.param]=_v;
+                if(typeof targetValueSet==='function') targetValueSet(c.param, _v, 'circle-drag');
                 window.__l2FollowN=(window.__l2FollowN||0)+1;
                 moved+=Math.abs(e.clientX-px)+Math.abs(e.clientY-py);
                 px=e.clientX; py=e.clientY; return;
@@ -17108,8 +17187,7 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
                      ⇒ 松手后没人重申 ⇒ 回落 default。
                      全库只有 1 行有 `offset_circle`（`bisimai_4/TouchDrag6`，revert=-1），
                      影响面小但语义与 drag 同类，必须一致。revert 分流在 onUp 统一处理。 */
-                  window.__l2DragTarget=window.__l2DragTarget||Object.create(null);
-                  window.__l2DragTarget[c.param]=vOutC;
+                  if(typeof targetValueSet==='function') targetValueSet(c.param, vOutC, 'circle-smooth');
                   window.__l2CircleDbg={param:c.param, vx:+vC.x.toFixed(4), vy:+vC.y.toFixed(4),
                     cx:cxV, cy:cyV, deg:+deg.toFixed(2), ang:+ang.toFixed(2),
                     out:+vOutC.toFixed(4), span:spanC, at:performance.now()};
@@ -17346,8 +17424,7 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
                 dragDown.curV=vOut;
                 /* 同步到「当前拖动目标值」表 —— 它就是真源的 `parameterTargetValue`。
                    `_initOvHold` 消费时优先取它（见那段注释），从而全页只有**一个**写入源。 */
-                window.__l2DragTarget=window.__l2DragTarget||Object.create(null);
-                window.__l2DragTarget[c.param]=vOut;
+                if(typeof targetValueSet==='function') targetValueSet(c.param, vOut, 'drag-smooth');
               }catch(e){}
               try{ window.__l2PutOk=(window.__l2PutOk||0)+1;
                    window.__l2PutLast={pid:c.param, v:+vOut.toFixed(3)}; }catch(e){}
@@ -17660,8 +17737,7 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
                   if(dd<bestD){ bestD=dd; best=pv; }
                 }
                 if(best!==null){
-                  window.__l2DragTarget=window.__l2DragTarget||Object.create(null);
-                  window.__l2DragTarget[c.param]=best;
+                  if(typeof targetValueSet==='function') targetValueSet(c.param, best, 'part-snap');
                   try{ core.setParameterValueById(c.param,best); }catch(e){}
                   window.__l2SnapN=(window.__l2SnapN||0)+1;
                   window.__l2SnapLast={param:c.param, from:+cur.toFixed(4), to:best, typ:(typ===undefined?null:typ)};
