@@ -5899,3 +5899,27 @@ py -3 scripts/diag/verify_hittest_static_equiv.py \
 命中 5fa6038 → HEAD~9 ｜ 冷却 a1f46f2 → HEAD~7 ｜ 门控 adb9ba6 → HEAD~5 ｜ fx d285f6a → HEAD~1
 ```
 （本轮因 HEAD 前移，第一次算成 HEAD~8 报 FAIL，属于同一类误判的第三次复现。）
+
+#### 静态校验的稳定写法：用 commit SHA，不要用 HEAD~N（2026-12-06 定稿）
+
+**问题**：每提交一批，所有历史块的 `HEAD~N` 偏移就整体 +1。
+本轮因此连续三次算错（HEAD~8 / HEAD~8 / HEAD~N），每次都报假 FAIL，白跑数分钟。
+
+**根治**：`--before-commit` 直接给 **SHA**——用「该块被拆走那次提交的父提交」：
+
+| 块 | 被拆走的提交 | 校验用的父提交 |
+|---|---|---|
+| 命中五函数 | `5fa6038` | `349b561` |
+| 冷却五函数 | `a1f46f2` | `95cf3f8` |
+| 门控三函数 | `adb9ba6` | `c985a4c` |
+| 点击特效 | `d285f6a` | `a359e87` |
+| 装扮几何 | `f47bb90` | `d187724` |
+
+查询方式：`git log --oneline | grep <块名>` 找到拆走的那次，再 `git rev-parse <sha>^`。
+
+**新批次的正确流程**：
+```
+1. 拆分前先记下当前 HEAD 的 SHA（这就是下一批的父提交）
+2. 提交后：py -3 .../verify_hittest_static_equiv.py --before-commit <记下的SHA> ...
+```
+⇒ **拆分前先 `git rev-parse HEAD` 存档**，比事后数 N 轮可靠。
