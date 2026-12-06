@@ -1,6 +1,6 @@
 # 碧蓝航线 AssetBundles 解包项目 — 进度总结
 
-**生成时间**: 2026-12-06（+ 轮播池恢复 / 对账表 67/67 / 三处实证修复）
+**生成时间**: 2026-12-07（+ renderLive2D 十三批拆分收口：10 模块 / 51 函数 / 页面 −959 行）
 
 > **🆕 2026-12-04 全库冗余清理（§2.14）**
 > - **A 级（零风险，9.88 GB）**：`.diag/cubism_unity/` 下 3 份 `UnitySetup64-2022.3.39f1*.exe`
@@ -296,6 +296,7 @@
 | 立绘总体积 | 18.15 GB |
 | 机制对账表 | `docs/MECHANISM_PARITY.md`，**67/67 真源函数**（✅40 / ⚠️21 / N/A6 / ❌0） |
 | 参数写入口 | `__l2DragTarget` 10 处写入收敛为 1 个出口 `targetValueSet`，裸写入 0 |
+| **巨型函数拆分（13 批）** | `renderLive2D` 16070 行 → **10 个模块 / 51 函数**，页面 19751→**18792 行**（−959）。模块：`l2d_{hittest,trigger,fx,split,hud,motion,util,rows,target,relation}.js`（命中几何/冷却互斥/门控/触点特效/分屏线/参数平滑/曲线纯函数/零依赖工具/配置行查询/目标值存储/relation 状态机）。**每批三道判据**：静态逐字等价（按 commit SHA 取父提交）＋ 运行时阴阳探针 ＋ 硬链 `--check`。方法见 WF-69 |
 
 **三批各自的详情与判据**：
 - 冗余清理（两批）：[PROJECT_STATUS_2026-12_清理与Live2D修复_20261205.md](docs/archive/PROJECT_STATUS_2026-12_清理与Live2D修复_20261205.md)
