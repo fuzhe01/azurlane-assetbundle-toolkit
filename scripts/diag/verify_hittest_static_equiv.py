@@ -109,6 +109,8 @@ def normalize(code):
     # getMdl()→mdl 之后会留下 `mdl=mdl,` 这种自赋值残留，删掉
     c = c.replace('mdl=mdl,', '')
     c = c.replace('core=core,', '')
+    # 第十批（util）：对象字面量末属性后的尾逗号属纯语法差异
+    c = c.replace(',}', '}')
     # 装扮几何（第六批）：模块内 _cosNdNow() 取 drawable 数，旧版直接用 const _cosNd
     c = c.replace('_cosNdNow()', '_cosNd')
     # 门控块的中转变量（模块为注入加的，旧版没有）

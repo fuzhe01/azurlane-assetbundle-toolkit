@@ -6036,3 +6036,32 @@ M5 线性插值 + 阶跃/反阶跃  mid=5 / step2=5 / step3=99
 `dt <= 1e-9 ? v1 : ...`（等价但不同构），后改为逐字的
 `(t1 === time) ? v1 : value + ((v1-value)*(t-time))/(t1-time)`。
 ⇒ **等价改写会破坏逐字判据**，宁可保留原写法。
+
+#### WF-69 第十批（已成）：零依赖工具函数（2026-12-06）
+
+全量扫描 15250 行内 238→200 个内部函数，按「引用数 ≤3 且 缩进 ≤6」筛出 **60 个候选**，
+逐个查依赖后只拆了 **3 个**（`_type3NeedMs` / `rectOf` / `inView`）→ `l2d_util.js`。
+
+**筛选结果的分层**（这是本轮最有价值的部分，避免盲目拆 60 个）：
+| 类别 | 数量 | 例 |
+|---|---|---|
+| ✅ 真该拆（纯逻辑，无闭包态） | **3** | `_type3NeedMs`(纯计算) `rectOf`(纯几何) `inView`(纯几何) |
+| ⏸ 依赖共享表，可拆但要暴露引用 | ~12 | `targetValueGet/Del`(`_tvStore`)、`relRowsForDraw`/`_partStepRows`/`_delayedGroups`(`KEY2ROWS_CACHE`) |
+| ❌ UI 局部，依赖 DOM 上下文 | ~30 | `sliderBegin/Move/End`、`_placeLabel`、`highlight`、`mkExprSec`、`buildL2Panel` |
+| ❌ 深度耦合状态机 | ~15 | `relStart/relMove`（`_relStates`+`_relStateOf`）、`_smReset`、`stepReactPos` |
+
+⇒ **引用数少 ≠ 该拆**。「引用 1 次但依赖 3 个闭包变量」和「引用 1 次的纯函数」是两回事。
+
+**判据**：静态 2/2 逐字相同（`_type3NeedMs` 129 / `rectOf` 141 字符）；
+运行时 9 项构造输入全 PASS（type3 顶层优先/cell 兜底/都为 0、rectOf 包围盒、
+inView 三种内外情形、clampPan 夹值与不夹）。
+
+**⚠️ 本轮踩：替换脚本拼出语法错误**
+`rectOf` 替换时模板写成 `}),);`（多一个逗号）⇒ 页面 `SyntaxError`，
+但**运行时 9 项功能判据全 PASS**（因为错误在别处，模块本身是好的）。
+⇒ 又一次印证：**"功能全 PASS" 不等于 "页面没坏"**。
+   部署后必须读 `__l2BootErr`，这一步不能省。
+
+**⚠️ 尾逗号是纯语法差异**
+`rectOf` 对象末属性后我加了个逗号，静态比对报 FAIL（差 1 个字符）。
+归一化加 `,}` → `}` 后通过。⇒ 这类纯格式差异应进归一化白名单，不要为了比对去改源码。
