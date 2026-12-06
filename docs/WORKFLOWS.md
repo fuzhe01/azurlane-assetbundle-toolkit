@@ -6130,3 +6130,50 @@ inView 三种内外情形、clampPan 夹值与不夹）。
 `__l2TargetAudit` / `__l2TargetAuditClear` 直接引用 `_tvAudit` 和 `_tvWriteN`。
 迁表时若只迁声明不迁出口，会得到"出口存在但读的是旧表"——本批把它们保留在页面侧，
 通过模块暴露的 `_tvAudit`/`_tvWriteN` 引用（与 `_smoothTw` 同一手法）。
+
+#### WF-69 第十三批（已成）：relation 拖拽状态机（2026-12-06）
+
+9 个成员（`_relStates`(WeakMap) / `_relStateOf` / `_relSV` / `_relFix` /
+`_relRawTarget` / `relStart` / `relMove` / `relRelease` / `_relRowsOf`）
+迁入 `l2d_relation.js` 的 `createRelation({getSkinKey, getRows})`。页面 −51 行。
+
+**这是本项目迁移过的最复杂状态机**，也是首次迁 **WeakMap** 型状态。
+
+**判据：静态 8/8（7 逐字 + 1 EQUIV）**
+`_relFix` 310 / `_relSV` 56 / `_relRawTarget` 173 / `_relStateOf` 197 /
+`relStart` 155 / `relMove` 272 / `relRelease` 286 字符全部**逐字相同**；
+`_relRowsOf` EQUIV（差异只在 `getSkinKey()`/`getRows()` 注入）。
+
+**⚠️ WeakMap 型状态的两个特殊点**
+
+1. **不能"暴露快照"，只能暴露引用本体**
+   `_relStates` 被外部 **3 处**直接 `_relStates.get(r)`（stateApply 与两处诊断出口）。
+   普通对象可以 `Object.assign` 一份，WeakMap **不可遍历** ⇒ 只能把引用交出去。
+   页面侧做同名绑定 `const _relStates=_relApi._relStates`，既有访问点零改动。
+   为验这一点，补了纯诊断出口 `window.__l2RelStatesRef=()=>_relStates`
+   （与 `__l2SmoothTwRef` 同性质），判据 Q8 验它 return `instanceof WeakMap`。
+
+2. **以行对象为键 ⇒ 天然免疫"切模型串值"**
+   注释里记着设计原因：同一 `draw` 可能有多行、`param` 可能都为空
+   （实测 `wuzang_3/TouchDrag2` 两行指向两组不同参数）⇒ 字符串键会互相覆盖。
+   WeakMap 用对象身份做键，切模型时旧行对象被回收、状态自动失效 ⇒ **无需手动 reset**。
+
+**⚠️ 刻意不迁的四项**（迁了要双向 setter，收益为负）
+| 项 | 原因 |
+|---|---|
+| `_relLastT` | stateApply 每帧直接写 `_relLastT=_now` |
+| `relDown` | onDown/onUp 两处管 |
+| `__l2ConsumeRelLoad` try 块 | 启动期一次性副作用（落在替换区间内，按第四批 SOP 保留） |
+| `__l2RelFix` 出口 | 纯读出口，留在页面侧即可（引用同名绑定） |
+
+**⚠️ 区间内独立副作用块再次出现**
+`_relStateOf` 之后紧跟 `__l2ConsumeRelLoad`（含"立刻消费一次"的启动期调用）。
+按第四批教训先扫区间再替换，把它完整保留。**若整段替换会连它一起删掉**
+⇒ 存档回读功能静默失效（这类 bug 无语法错、无报错）。
+
+**运行时 21 项全 PASS**（构造输入 + 状态流转）：
+`_relFix` 三层（中性/dd=1 拒负/dd=2 拒正/abs/上下界钳制/NaN→0）、
+`_relSV` 缺省与取值、`_relStateOf` 幂等同对象与初始态、
+`relStart` 置位与"已 active 不重置"、`relMove` 按 offset 换算与 offset=0 不动、
+`relRelease` 置 inactive、`_relRawTarget` offset=0 ⇒ start_value、
+页面出口 `__l2RelFix` 与模块一致。

@@ -696,7 +696,8 @@ function loadSpineRuntime(){
 <script src="./l2d_motion.js"></script>
 <script src="./l2d_util.js"></script>
 <script src="./l2d_rows.js"></script>
-<script src="./l2d_target.js"></script>  <!-- Live2D 目标值存储（第十二批） -->  <!-- Live2D 配置行查询（第十一批） -->  <!-- Live2D 零依赖工具（第十批） -->  <!-- Live2D 曲线纯函数（拆分第九批） -->
+<script src="./l2d_target.js"></script>
+<script src="./l2d_relation.js"></script>  <!-- Live2D relation 状态机（第十三批） -->  <!-- Live2D 目标值存储（第十二批） -->  <!-- Live2D 配置行查询（第十一批） -->  <!-- Live2D 零依赖工具（第十批） -->  <!-- Live2D 曲线纯函数（拆分第九批） -->
 <script src="water_bg.js"></script>   <!-- 水面背景（三页共用，正本 gallery_src/water_bg.js） -->
 <script src="site_bg_live.js"></script>  <!-- 动态网站背景：Spine / Live2D（三页共用，正本 gallery_src/site_bg_live.js） -->
 <script src="./index.js"></script>
@@ -13427,67 +13428,48 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
        ═══════════════════════════════════════════════════════════════════════════ */
     /* 运行时状态以**行对象**为键（WeakMap）：同一 `draw` 可能有多行、`param` 可能都为空 ——
        实测 `wuzang_3/TouchDrag2` 就是两行、指向两组不同参数，用字符串键会互相覆盖。 */
-    const _relStates=new WeakMap();
-    let _relRowsCache=null;               /* {key, rows} —— 切模型即失效 */
-    let _relLastT=0;                      /* 上一帧 `stateApply` 的时间戳（一阶低通的 dt 基准） */
-    const _relRowsOf=()=>{
-      try{
-        if(_relRowsCache && _relRowsCache.key===sk.key) return _relRowsCache.rows;
-        const rows=(((KEY2ROWS_CACHE[sk.key])||[]).filter(r=>r && r.relation));
-        _relRowsCache={key:sk.key, rows};
-        return rows;
-      }catch(e){ return []; }
-    };
+    /* ═══ 2026-12-06 拆分第十三批：relation 拖拽状态机 ═══
+       `_relStates`(WeakMap) / _relStateOf / _relSV / _relFix / _relRawTarget /
+       relStart / relMove / relRelease / _relRowsOf
+       迁入 `gallery_src/l2d_relation.js` 的 `createRelation({getSkinKey,getRows})`。
+
+       ⚠️ **`_relStates` 必须是同一个 WeakMap 对象**：外部 3 处直接 `_relStates.get(r)`
+          （stateApply 与两处诊断出口）⇒ 这里拿模块引用做同名绑定，既有访问点零改动。
+
+       ⚠️ **`_relLastT` / `relDown` / `__l2ConsumeRelLoad` / `__l2RelFix` 刻意不迁**：
+          `_relLastT` 每帧被 stateApply 直接写、`relDown` 由 onDown/onUp 管、
+          消费块是启动期副作用 ⇒ 迁进去要双向 setter，收益为负。 */
+    const _relApi = (window.L2DRelation && window.L2DRelation.createRelation)
+      ? window.L2DRelation.createRelation({
+          getSkinKey: ()=>sk.key,
+          getRows: ()=>{ try{ return KEY2ROWS_CACHE[sk.key]||[]; }catch(e){ return []; } },
+        })
+      : null;
+    if(!_relApi){
+      try{ window.__l2RelApiMissing=true; }catch(e){}
+      throw new Error('l2d_relation.js 未加载（relation 状态机）—— 跑 py -3 scripts/deploy_gallery.py');
+    }
+    const _relStates=_relApi._relStates;
+    const _relStateOf=_relApi._relStateOf, _relSV=_relApi._relSV;
+    const _relFix=_relApi._relFix, _relRawTarget=_relApi._relRawTarget;
+    const relStart=_relApi.relStart, relMove=_relApi.relMove, relRelease=_relApi.relRelease;
+    const _relRowsOf=_relApi._relRowsOf;
+    let _relLastT=0;                      /* 上一帧 stateApply 的时间戳（一阶低通 dt 基准） */
     /* 真源 `fixParameterTargetValue`（`:907-925`）逐字等价。
        ⚠️ 与 `onMove` 里「drag 拖动」那段夹紧**分开写**：那段混了 `dragAxis`/`range_abs` 的近似。 */
-    const _relFix=(v, r)=>{
-      try{
-        if(typeof v!=='number' || !isFinite(v)) return 0;
-        const dd=(typeof r.drag_direct==='number')? r.drag_direct : 0;
-        if(v<0 && dd===1) v=0;                  /* 仅正向 */
-        else if(v>0 && dd===2) v=0;             /* 仅负向 */
-        if(r.range_abs===1) v=Math.abs(v);
-        const rg=(r.range && r.range.length===2)? r.range : [0,0];   /* 真源缺省 range = {0,0} */
-        if(v<rg[0]) v=rg[0]; else if(rg[1]<v) v=rg[1];
-        /* 🔴 2026-12-05 撤回：**不再叠 moc3 量程钳制**（我上一轮加错了方向）
-           ## 真源（两处独立印证）
-           `live2ddrag.lua:907-925` 的 `fixParameterTargetValue` **只有三层**：
-           方向门控（drag_direct）→ abs（range_abs）→ config range 钳制。到此为止。
-           `docs/azurlane.md` §12 + SIREN README L63 都写明：
-           > 参数写入**不做量程钳制**：游戏把曲线原值直写核心参数数组，
-           > **越出 moc3 量程的曲线值是合法姿态**——内核关键形态求值对越界值有独立落点。
-           ## 我的错误推理
-           「config range=[-999,999] 但 moc3=[0,3] ⇒ 累加越过 3 后无 drawable 覆盖
-             ⇒ 画面不切」⇒ 加 moc3 钳制。
-           **方向反了**：真源允许越界，靠的是 moc3 关键形态求值把越界值映射到合法
-           形态，不是靠前端把参数钳回去。加了钳制等于伪造了一条真源没有的约束。
-           ## 判据（可见差异）
-           `touch_drag27` 应能涨过 3（config 上界 999），而画面停在 moc3 的最后一档。 */
-        return v;
-      }catch(e){ return 0; }
-    };
-    const _relSV=(r)=>((typeof r.start_value==='number')? r.start_value : 0);
+    /* `_relFix` / `_relSV` 已迁入 l2d_relation.js（`__l2RelFix` 出口在下文照旧） */
     /* 只读出口：`__l2RelFix(v, row)` —— 与真源 `:907-925` 逐字等价的那个函数。
        ⚠️ 为什么要开这个出口：`fixParameterTargetValue` 是**纯函数**（无副作用、无时机），
           纯函数级判据比行为级可靠得多（行为级要绕过取点/可见性等一堆噪声）。
           这不是"探针自己另写一遍"—— 它就是 drag 路径与 relation 路径共用的**同一个函数**。 */
     try{ window.__l2RelFix=(v,row)=>{ try{ return _relFix(v,row); }catch(e){ return null; } }; }catch(e){}
+    /* 2026-12-06 拆分第十三批补：纯诊断出口，暴露 `_relStates` 引用本体。
+       用途：验收"模块内的 WeakMap 与页面绑定的是同一个对象"——
+       外部 3 处直接 `_relStates.get(r)`，换了引用会静默读空表（同 `__l2SmoothTwRef` 的理由）。 */
+    try{ window.__l2RelStatesRef=()=>_relStates; }catch(e){}
     /* 该行某轴的「原始目标」（真源 `:848-852` 的 slot10）：
        `offset_x` 为 0/缺 ⇒ 真源 `offsetX=nil` ⇒ `offsetDragX` 永不更新 ⇒ 恒 startValue。 */
-    const _relRawTarget=(st, r, axis)=>{
-      const sv=_relSV(r);
-      if(axis==='x') return (typeof r.offset_x==='number' && r.offset_x!==0)? st.offX : sv;
-      return (typeof r.offset_y==='number' && r.offset_y!==0)? st.offY : sv;
-    };
-    const _relStateOf=(r)=>{
-      let st=_relStates.get(r);
-      if(st) return st;
-      const sv=_relSV(r);
-      st={ offX:sv, tgtX:sv, offY:sv, tgtY:sv, downX:0, downY:0, curX:0, curY:0,
-           active:false, revAt:null, vx:sv, vy:sv };
-      _relStates.set(r, st);
-      return st;
-    };
+    /* `_relRawTarget` / `_relStateOf` 已迁入 l2d_relation.js */
     /* ═══ 🔴 2026-12-05 消费 `__l2PendingRelLoad`（修 TDZ）═══
        `__l2LoadDragState` 在 L7775 执行，而 `_relStateOf` 定义在这里（更后面）
        ⇒ 那里不能直接调，改为挂起 + 本处消费。
@@ -13516,40 +13498,12 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
       try{ window.__l2ConsumeRelLoad(); }catch(e){}
     }catch(e){}
     /* 按下：真源 `startDrag` —— 同名 draw 的**每一行**各自 startDrag */
-    const relStart=(rows, cx, cy)=>{
-      for(const r of rows){
-        const st=_relStateOf(r);
-        if(st.active) continue;                 /* 真源 `if not _active` 才重置 */
-        st.active=true; st.downX=cx; st.downY=cy; st.curX=cx; st.curY=cy;
-        st.revAt=null;                          /* 拖动中作废未到期的回弹 */
-      }
-    };
-    /* 移动：真源 `updateDrag` —— 两轴独立，灵敏度各取该行自己的 offset_x/offset_y */
-    const relMove=(rows, cx, cy)=>{
-      for(const r of rows){
-        const st=_relStates.get(r); if(!st||!st.active) continue;
-        st.curX=cx; st.curY=cy;
-        const ox=r.offset_x, oy=r.offset_y;
-        if(typeof ox==='number' && ox!==0) st.offX = st.tgtX + (cx-st.downX)/ox;
-        if(typeof oy==='number' && oy!==0) st.offY = st.tgtY + (cy-st.downY)/oy;
-      }
-    };
+    /* `relStart` / `relMove` 已迁入 l2d_relation.js */
     /* 松手：真源 `stopDrag`（`tgt = fix(off)`）+ `setParameterRevert`
        （`revert>0` ⇒ 延迟 `revert` ms 后回 `start_value`；`revert=-1` ⇒ 保持）。
        ⚠️ 与既有 `l2dRevertStart` 是**两条不同通道**：那条写本行**主参数**，本条写
        **relation 目标参数**；共用 `revert` 字段但互不覆盖。 */
-    const relRelease=(rows)=>{
-      const t=performance.now();
-      for(const r of rows){
-        const st=_relStates.get(r); if(!st||!st.active) continue;
-        st.offX=_relFix(st.offX, r);
-        st.offY=_relFix(st.offY, r);
-        st.tgtX=st.offX; st.tgtY=st.offY;
-        st.active=false;
-        const rv=(typeof r.revert==='number')? r.revert : -1;
-        st.revAt=(rv>0)? (t+rv) : null;
-      }
-    };
+    /* `relRelease` 已迁入 l2d_relation.js */
     let relDown=null;                          /* {rows} —— 当前按下中的 relation 行 */
     /* 真源 `clearRelationValue`（`:1501-1513`）的等价：把**拖拽型**（101/102）的
        `value` 复位到 `start_value`、`enable=true`，并把 `offsetDragX/Y` 复归 `startValue`。
