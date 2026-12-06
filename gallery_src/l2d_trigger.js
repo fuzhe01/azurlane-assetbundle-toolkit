@@ -26,6 +26,8 @@
    */
   function createCooldown(deps) {
     const getSkinKey = (deps && deps.getSkinKey) || (() => '');
+    /* `_releaseGroup` 需要「动作组名 → 驱动它的区名列表」（在 l2d_rows.js 里，延迟取） */
+    const getDrawsOfGroup = (deps && deps.getDrawsOfGroup) || (() => (() => []));
 
     const _coolUntil = Object.create(null);   /* 冷却：k -> {sec,next,at} */
     const _trigLock = Object.create(null);    /* 真源 `isTriggerAtion`（动作进行中互斥） */
@@ -92,7 +94,13 @@
       for (const k of Object.keys(_trigLock)) delete _trigLock[k];
     };
 
-    return { _coolTick, _coolBlocked, _coolMark, _coolRelease, _coolClear, debug, reset };
+    /* 某动作组结束 ⇒ 释放驱动它的所有区的互斥锁。
+       一个动作组可能被多个区驱动（48 组有此情况），回落时全部释放（保守且等价）。 */
+    const _releaseGroup = (g) => {
+      try { for (const d of getDrawsOfGroup()(g)) _coolRelease(d); } catch (e) {}
+    };
+
+    return { _coolTick, _coolBlocked, _coolMark, _coolRelease, _coolClear, _releaseGroup, debug, reset };
   }
 
   /**

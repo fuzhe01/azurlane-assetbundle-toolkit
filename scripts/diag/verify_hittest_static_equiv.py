@@ -115,6 +115,14 @@ def normalize(code):
     c = c.replace('getRelRowsOf()', '_relRowsOf()')
     # 第十五批（prange）：模块内经 getCore() 注入后局部命名 core，旧版直接用 cm
     c = c.replace('core.getParameterM', 'cm.getParameterM')
+    # 第十六批（l2d_look / trigger）：注入 getter 归约回旧版闭包变量
+    c = c.replace('getEye()', 'eyeT')
+    c = c.replace('isViaPE()', '_lookViaPE')
+    # 第十六批：getEye()→eyeT 后留下的 `const eyeT=eyeT;` 中转变量
+    c = c.replace('consteyeT=eyeT;', '')
+    c = c.replace('getDefaultLook()', 'LOOK_DEFAULT')
+    c = c.replace('getGyroTable()', 'gyroTable()')
+    c = c.replace('getDrawsOfGroup()', '_drawsOfGroup')
     # 装扮几何（第六批）：模块内 _cosNdNow() 取 drawable 数，旧版直接用 const _cosNd
     c = c.replace('_cosNdNow()', '_cosNd')
     # 门控块的中转变量（模块为注入加的，旧版没有）

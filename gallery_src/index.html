@@ -697,7 +697,8 @@ function loadSpineRuntime(){
 <script src="./l2d_util.js"></script>
 <script src="./l2d_rows.js"></script>
 <script src="./l2d_target.js"></script>
-<script src="./l2d_relation.js"></script>  <!-- Live2D relation 状态机（第十三批） -->  <!-- Live2D 目标值存储（第十二批） -->  <!-- Live2D 配置行查询（第十一批） -->  <!-- Live2D 零依赖工具（第十批） -->  <!-- Live2D 曲线纯函数（拆分第九批） -->
+<script src="./l2d_relation.js"></script>
+<script src="./l2d_look.js"></script>  <!-- Live2D 视线跟随（第十六批） -->  <!-- Live2D relation 状态机（第十三批） -->  <!-- Live2D 目标值存储（第十二批） -->  <!-- Live2D 配置行查询（第十一批） -->  <!-- Live2D 零依赖工具（第十批） -->  <!-- Live2D 曲线纯函数（拆分第九批） -->
 <script src="water_bg.js"></script>   <!-- 水面背景（三页共用，正本 gallery_src/water_bg.js） -->
 <script src="site_bg_live.js"></script>  <!-- 动态网站背景：Spine / Live2D（三页共用，正本 gallery_src/site_bg_live.js） -->
 <script src="./index.js"></script>
@@ -5754,7 +5755,10 @@ mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }
        锁表按 `皮肤|区名` 分键 ⇒ 注入 getter（换肤后不能串键）。
        上面那段真源注释保留在页面侧作设计说明，实现看模块。 */
     const _coolApi = (window.L2DTrigger && window.L2DTrigger.createCooldown)
-      ? window.L2DTrigger.createCooldown({ getSkinKey: ()=>sk.key })
+      ? window.L2DTrigger.createCooldown({ getSkinKey: ()=>sk.key,
+          /* `_releaseGroup` 用（在 l2d_rows.js 里）：动作组名 → 驱动它的区名。
+             ⚠️ 延迟取：`_drawsOfGroup` 定义在本块之后，直接传值会 TDZ。 */
+          getDrawsOfGroup: ()=>_drawsOfGroup })
       : null;
     if(!_coolApi){
       try{ window.__l2TriggerApiMissing=true; }catch(e){}
@@ -5775,9 +5779,11 @@ mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }
        改为运行时从 window 取（工厂实例在下方创建后即挂上）。 */
     const _drawsOfGroup=(g)=>{ try{ const a=window.__l2RowsApiRef; return a?a._drawsOfGroup(g):[]; }
       catch(e){ return []; } };
-    const _releaseGroup=(g)=>{
-      try{ for(const d of _drawsOfGroup(g)) _coolRelease(d); }catch(e){}
-    };
+    /* `_releaseGroup` 已迁入 l2d_trigger.js 的 createCooldown（内部用 getDrawsOfGroup 注入） */
+    const _releaseGroup=_coolApi._releaseGroup;
+    /* 2026-12-07 拆分第十六批补：纯诊断出口。原实现没有 ⇒ 验收只能靠自建实例，
+       验不到"页面绑定的是不是模块里那个"。 */
+    try{ window.__l2ReleaseGroup=_releaseGroup; }catch(e){}
     /* ignore_react=1 表示「不触发反应」。画廊模式下不抑制（浏览时要能看到反应）；
        游戏模式下按真源抑制。 */
     const _ignoreReact=(rec)=>!!(rec && rec.ignore_react);
@@ -7226,19 +7232,27 @@ mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }
        ```
        ⚠️ 出口缺失时**退回直写 + 手写存档**（不能因为开关就静默不写）。 */
     const _lookViaPE=/[?&]lookviape=1/.test(location.search);
-    const _lookWrite=(core,pid,v)=>{
-      if(_lookViaPE && typeof window.__l2ParamExecPut==='function'){
-        try{ window.__l2ParamExecPut(pid, v, 15); return; }catch(e){}
-      }
-      try{ core.setParameterValueById(pid, v); }catch(e){}
-      try{
-        const ix=core.getParameterIndex(pid);
-        if(ix>=0 && core._savedParameters && ix<core._savedParameters.length){
-          core._savedParameters[ix]=v;
-          window.__l2LookSavedWrites=(window.__l2LookSavedWrites||0)+1;
-        }
-      }catch(e){}
-    };
+    /* ═══ 2026-12-07 拆分第十六批：视线 / 陀螺跟随 ═══
+       `_lookWrite` / `_lookValsNow` / `_gyroValsNow` 迁入
+       `gallery_src/l2d_look.js` 的 `createLook({...})`。
+       ⚠️ `eyeT` 是**共享状态**（DOM 事件里更新、多处读）⇒ 只注入 getter，不搬所有权。
+       工厂插在 `_lookViaPE` 之后：此刻 `eyeT`/`lookTable`/`gyroTable`/`LOOK_DEFAULT` 都已定义，无 TDZ。 */
+    const _lookApi = (window.L2DLook && window.L2DLook.createLook)
+      ? window.L2DLook.createLook({
+          getEye: ()=>eyeT,
+          getLookTable: ()=>{ try{ return lookTable()||[]; }catch(e){ return []; } },
+          getDefaultLook: ()=>LOOK_DEFAULT,
+          getGyroTable: ()=>{ try{ return gyroTable()||[]; }catch(e){ return []; } },
+          isViaPE: ()=>_lookViaPE,
+        })
+      : null;
+    if(!_lookApi){
+      try{ window.__l2LookApiMissing=true; }catch(e){}
+      throw new Error('l2d_look.js 未加载（视线跟随）—— 跑 py -3 scripts/deploy_gallery.py');
+    }
+    const _lookWrite=_lookApi._lookWrite;
+    const _lookValsNow=_lookApi._lookValsNow;
+    const _gyroValsNow=_lookApi._gyroValsNow;
     try{ window.__l2LookViaPE=()=>_lookViaPE; }catch(e){}
     /* ═══ 🔴 2026-11-06（§319b）**纯计算函数**：只返回值表，不写 core ═══
        ## 为什么必须抽出来（上一版失败的教训）
@@ -7254,40 +7268,6 @@ mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }
        gyro 值只依赖 `eyeT` 与 gyro 表
        ⇒ 都是纯函数，放在任何时刻算都一样 ⇒ 搬到 stateApply 里算没有副作用
        ``` */
-    const _lookValsNow=()=>{
-      const out=Object.create(null);
-      try{
-        const tab=(window.__l2LookTableNow?window.__l2LookTableNow():LOOK_DEFAULT);
-        for(let i=0;i<tab.length;i++){
-          const it=tab[i]; if(!it||!it.param) continue;
-          const raw=(it.axis==='Y') ? -eyeT.y : eyeT.x;
-          const f=(typeof it.factor==='number'&&it.factor>0)?it.factor:1;
-          const rg=(window.__l2LookRange?window.__l2LookRange(it.param,f):[-f,f]);
-          let v=raw*f;
-          if(v<rg[0]) v=rg[0]; else if(v>rg[1]) v=rg[1];
-          out[it.param]=v;
-        }
-      }catch(e){}
-      return out;
-    };
-    const _gyroValsNow=()=>{
-      const out=Object.create(null);
-      try{
-        const g=gyroTable(); if(!g) return out;
-        for(let i=0;i<g.length;i++){
-          const it=g[i]; if(!it||!it.param) continue;
-          const rg=(Array.isArray(it.range)&&it.range.length===2)?it.range:[-1,1];
-          const ax=it.axis||'XY';
-          let n;
-          if(ax==='X') n=eyeT.x;
-          else if(ax==='Y') n=-eyeT.y;
-          else n=(Math.abs(eyeT.x)>Math.abs(eyeT.y))?eyeT.x:(-eyeT.y);
-          const mid=(rg[0]+rg[1])/2, half=(rg[1]-rg[0])/2;
-          out[it.param]=mid+n*half;
-        }
-      }catch(e){}
-      return out;
-    };
     try{ window.__l2LookValsNow=_lookValsNow; window.__l2GyroValsNow=_gyroValsNow; }catch(e){}
     app.ticker.add(()=>{
       try{

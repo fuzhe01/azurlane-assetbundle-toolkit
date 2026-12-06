@@ -6264,3 +6264,39 @@ const prange=(id,factor)=>{ const a=window.__l2HudApiRef; return a?a.prange(id,f
 | ❌ **不是模块级函数** | 2 | `_rowsD` `_rm`（缩进更深，是某函数内的局部 const） |
 | ❌ 深度状态耦合（8+ 页面状态） | 2 | `stepSeqAll`（seqAllOn/Idx/groups/play/sel）、`l2SetPaused`（btn/mdl/l2PauseT0/amb/rest/snapHold） |
 ⇒ **"短"不等于"可拆"**；引用少也不等于——还要看**作用域层级**和**状态耦合数**。
+
+#### WF-69 第十六批（已成）：`_releaseGroup` + 视线/陀螺三函数（2026-12-07）
+
+`_releaseGroup` → `l2d_trigger.js`（`createCooldown` 增加 `getDrawsOfGroup` 注入）；
+`_lookWrite` / `_lookValsNow` / `_gyroValsNow` → `l2d_look.js`（新模块，`createLook({...})`）。
+页面 −27 行。
+
+**判据**：静态 4/4 全部**逐字相同**
+（`_releaseGroup` 67 / `_lookWrite` 388 / `_lookValsNow` 447 / `_gyroValsNow` 438 字符）；
+运行时 10 项全 PASS（含 `_lookValsNow` 的 X/Y/factor=0 三形态、`_gyroValsNow` 的 X/Y/XY 三轴、
+`_lookWrite` 直写 + `_savedParameters` 同步 + 计数、`__l2ReleaseGroup` 出口）。
+
+**⚠️ 本批踩：归一化规则的**顺序**踩了两次**
+`const eyeT = getEye()` 归约成 `const eyeT=eyeT;` 后，**清理规则写在了 `getEye()`→`eyeT` 归约之前**
+⇒ 先清理（此时还没出现）、后归约（此时清理规则已用不上）⇒ 规则失效、误报 FAIL。
+第一次没发现，因为 `_gyroValsNow` 恰好同时还有别的差异掩盖了它。
+⇒ **归一化规则的执行顺序是隐式契约**：后产生的残留必须由**在它之后**执行的清理规则处理。
+   改完规则顺序后，顺手用 `--fns` 单独跑该函数验证，别依赖"全量一起报"。
+
+**⚠️ 本批踩：我给出口加了 `typeof` 检查（逻辑改写）**
+`__l2LookTableNow` / `__l2LookRange` 我在模块里写成 `typeof x === 'function' ? x() : …`，
+旧版是 `x ? x() : …`。**功能等价但不同构** ⇒ 静态比对报 FAIL。
+改回逐字后通过。
+⇒ 又一例「等价改写破坏逐字判据」：**不要"顺手加防御"，先逐字搬，判据过了再谈加固。**
+
+**⚠️ 探针需要临时摘掉页面出口**
+`_lookValsNow` 的正确性依赖 `__l2LookTableNow` 的优先级（页面上该出口真实存在）。
+探针想测**注入路径**，必须临时 `delete window.__l2LookTableNow` / `__l2LookRange`，
+测完恢复 —— 否则注入被覆盖、返回空对象，误报 FAIL（本批第一次就踩了）。
+
+**11 个短函数候选的最终分层**
+| 归类 | 数量 | 结果 |
+|---|---|---|
+| ✅ 已拆（第十五、十六批） | **7** | `_drawsOfGroup` `_idleNumOf` `prange` `_releaseGroup` `_lookWrite` `_lookValsNow` `_gyroValsNow` |
+| ❌ 不是模块级函数 | 2 | `_rowsD` `_rm`（缩进更深，是某函数内的局部 const） |
+| ❌ 深度状态耦合（8+ 页面状态） | 2 | `stepSeqAll`（seqAllOn/Idx/groups/play/sel）、`l2SetPaused`（btn/mdl/l2PauseT0/amb/rest/snapHold） |
