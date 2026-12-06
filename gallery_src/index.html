@@ -2849,6 +2849,49 @@ if(!window.__l2MaskMsaaWatchdog){
 
 
 async function renderLive2D(s, sk){
+    /* ═══════════════════════════════════════════════════════════════════════════
+       【状态属主契约表】2026-12-06（对照 SIREN `machine.js:4-20` / `orchestrator.js:4-13`）
+
+       本函数 16070 行、101 个 let、200+ 内部函数。历史上「串值 / TDZ / 接线漏」
+       三类 bug 的共同根因是**没有归属声明**：谁写、谁复位、什么时候复位全靠记忆。
+
+       ⚠️ 改任何状态前先查本表。新增状态必须补一行。三类分开看，别混：
+
+       ── A. 会话态（每次进入本函数重建，天然隔离；退出由 stopLive2D 统一收）──
+       状态              属主(写)           复位责任                      复位点
+       l2State           renderLive2D      stopLive2D                    L2746
+       _l2seq            renderLive2D(++)  无需（单调递增，用于 stale 判定）  L2890
+       baseK/z/ox/oy     refit / apply     本函数每次重建                 L3325
+       _visLatch/_visLast visOf             本函数每次重建（闭包内）        L8581
+       _dpCache/_dpCacheKey/_dpCacheRows  dpIndexOf  按 sk.key 校验，跨模型自动失效  L8684
+
+       ── B. 跨模型共享（window 级，**串值风险最高**；换模型必须显式清）──
+       状态                        属主(写)                复位责任
+       window.__l2DragTarget       各处参数写入            renderLive2D 入口清空（L2869）
+       window.__actionStatePinsByModel  状态钉住层         按 sk.key 分键 ⇒ 不需清
+       window.__l2DragMachines     编排器构建             本函数重建时覆盖
+       window.__l2ClickRule        探针诊断               每帧覆盖，不需清
+       window.__l2Deferred/__l2ArmedBlocked  点击链路计数   每轮探针自行归零，仅诊断
+
+       ── C. 动作/播放态（模型内，随重建隔离；aura 与链需注意）──
+       状态                    属主              复位责任
+       lastGroup/lastIdleGroup  play()           本函数重建；回落时更新
+       chainPending             motionFinish 链  动作完成即清（见 §3.9 接续）
+       _l2Pool/_l2PoolLast/_l2IdleGroup/_l2RotTimer  _buildPool/_rotateIdle
+                                                ⚠️ 轮播池**默认关闭**（__l2EnablePoolAuto），见 INTENTIONAL_DISABLED_MECHANISMS.md
+       _idleAutoTimer           armIdleAutoTimer ⚠️ 默认关闭（__l2EnableIdleAuto）
+
+       ── D. 跨会话持久化（localStorage，**跨模型/跨重启，必须按 key 隔离**）──
+       键                                    隔离维度
+       l2d_<skin>_<ship>_drag_state          按 皮肤+船
+       l2d_drag_<id>_<skin>_<ship>_target    按 区+皮肤+船
+       l2d_relation_<draw>_<param>_<skinKey>_<shipId>_drag_x/y  按 区+参数+皮肤+船
+
+       ── 铁律 ──
+       1. 只能通过属主函数改状态；绕过属主直写 = 下一轮串值 bug 的来源。
+       2. B 类新增任何 window.__l2* 状态，必须在切换模型时清（或在 key 里带 sk.key）。
+       3. 判据要读**载荷**（实际 group / 参数值 / 顶点），不读"字段存在"。
+       ═══════════════════════════════════════════════════════════════════════════ */
     /* ★ 2026-11-14：构图偏移表必须先到 —— `apply()` 里要 `shiftOf(sk.key)`，
        若此时表还没加载完会拿不到，导致该皮肤的偏移不生效（且无报错）。
        这是一个小文件（78KB），await 它的代价可忽略。 */

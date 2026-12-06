@@ -5744,4 +5744,14 @@ py -3 -c "import json;print(json.load(open(r'Output/Live2D/ougen_8/motion/idle.m
 **本轮成果**：`l2d_hittest.js` 承载 triIn/triArea；
 判据 `scripts/diag/verify_hittest_module.py` 三判据 PASS
 （500 组零差异/42 组命中、1521 点扫描命中 163 点覆盖 8 分区）。
+**第 6 步（拆分后必做）：加状态属主契约表**
+在巨型函数开头写一张表，分四类列出「状态 → 属主(谁写) → 复位责任 → 复位点」：
+- **A 会话态**（每次重建天然隔离，退出由卸载函数收）
+- **B 跨模型共享**（window 级，**串值风险最高**，必须显式清或 key 带模型标识）
+- **C 动作/播放态**（模型内，随重建隔离）
+- **D 跨会话持久化**（localStorage，必须按 皮肤+船 隔离）
+配三条铁律：只能通过属主函数改、B 类新增必须清、判据读载荷不读字段存在。
+纯注释、零功能改动 ⇒ 风险为零，但让下一个人（或下一轮的我）改状态前有据可查。
+本项目已落地于 `renderLive2D` 开头（101 个 let 归档成四类）。
+
 **后续扩容顺序建议**：geomOf/visOf → hitAll/hitAt → dpIndexOf（逐步把闭包状态迁进工厂）。
