@@ -1,7 +1,7 @@
 ---
 name: live2d-web-runtime-integration
 description: 在网页里集成 Live2D Cubism Web 运行时做模型渲染与动作播放（pixi 6.5.2 + live2dcubismcore 5.1.0 + pixi-live2d-display 0.4.0 组合），覆盖 model3.json 加载、动作触发（startMotion 传参陷阱）、按部位点击触发（HitAreas 命中判定）、模型尺寸与 fit 基准、交互层反模式、内存销毁与无头 CDP 验证判据，**以及"点模型说话 + 台词字幕"层（§9：语音被下一条动作 dispose、首播竞态、按皮肤序号取词、正文与音频同源、字幕要在全屏目标内、开关验收要反向证据、"这一格没声"要先分清是没接上还是上游没下发）**，**以及逐帧探针的仪器体检前置（§25：十三条仪器 bug，含「手动 `im.update` 步进不能代替自然播放」与「冻结后首帧 extract 仍会推进一次，必须先丢弃一帧」、出帧源解耦、采样点挂 `coreModel.update` 入口、保活必须周期重发、坐标只许用页面出口、`stringify` 丢 undefined 键、pins 对比须先让渡）**，**以及「模型少了一个部件」的定性流程（§27：不透明度绑定反查必须带阳性对照、几何镜像配对区分「有件但关着」与「真的缺件」、真实播放态不冻结审计回答观感、像素差分不能当缺件证据、canvas rect 只许问页面、`getParameterId` 不存在、`getParameterIndex` 越界返回 count）**。当需要让 .moc3/.model3 模型在浏览器里"真的动起来"、或反馈"模型不动/乱抖/点不出动作/显示不全/少一只鞋少一条腿/某个部位消失"、或要在国内网络下载 Live2D 运行时库时使用。触发词：Live2D 网页播放、Cubism 运行时、pixi-live2d-display、Live2DModel 动作、模型点不动、idle 不播、HitAreas 点击、播完动作就卡死、判定区全丢、参数残留复位、模型画面是碎片堆、部件乱叠在一起、贴图错绑、Textures 顺序、加载成功但画面错乱、话没说完就被掐、一点声音都没有、台词字幕、点立绘出声、全屏没字幕、有声没字幕、audio 播放器看不见、逐帧探针、出帧源、1Hz 节流、fps 假绿、探针仪器坏了、部位消失、少一只鞋、少一条腿、部件是不是丢了、参数反查、不透明度绑定、镜像配对、参数效果测量、冻眨眼、相对阈值、整模重建。不适用于 Live2D 模型文件的 AssetBundle 逆向还原（那是 unity-assetbundle-painting-restore）与纯截图导出（headless-chrome-cdp-batch-export）。
-version: 1.10.133
+version: 1.10.134
 ---
 
 # Live2D 网页运行时集成
@@ -6415,3 +6415,52 @@ if 'l2d_hud.js' not in s:   # ❌ 会被源码里的注释文本命中，误判"
 if '<script src="./l2d_hud.js">' not in s:   # ✅
 ```
 ⇒ 判断"模块是否接入"查**标签行**；判断"文件是否存在"才查文件名。
+
+### 第九批实测补充（2026-12-06）：纯函数层是拆分的最优形态
+
+motion 曲线层 13 个函数里只有 4 个达标（引用数 1/2/1/1），全部**零注入、逐字等价**：
+
+| 函数 | 引用 | 静态结果 |
+|---|---|---|
+| `curveId` | 2 | PASS 69 字符 |
+| `normalizeCurveTargetOrder` | 1 | PASS 811 字符 |
+| `_l2bez` | 1 | PASS 65 字符 |
+| `_l2SampleCurve` | 1 | PASS 500 字符 |
+
+**⇒ 4/4 全部 `[PASS]`（逐字相同），没有一个 EQUIV。**
+这是九批里唯一做到 100% 逐字的一批——因为纯函数没有闭包、没有 getter 注入，
+搬过去就是原样。
+
+**⚠️ 写法差异也算差异**
+```js
+const _l2bez = (a,b,c,d,s) => {...};   // ❌ 报 FAIL（旧版是 function）
+function _l2bez(a,b,c,d,s){...}        // ✅
+```
+静态比对是**逐字**的，`=>` 与 `function` 差一个 token 就红。
+⇒ **纯函数保持 `function` 声明**，别为了风格统一改箭头。
+
+**⚠️ "等价改写"会破坏逐字判据**
+`_l2SampleCurve` 的线性分支我一开始写成：
+```js
+const dt = t1 - time;
+return dt <= 1e-9 ? v1 : value + (v1-value) * ((t-time)/dt);   // 数学等价但不同构
+```
+改成逐字版才 PASS：
+```js
+if (type === 0) return (t1 === time) ? v1 : value + ((v1-value)*(t-time))/(t1-time);
+```
+⇒ **判据强度优先于代码洁癖**：先按原样搬，逐字通过后再考虑是否值得重构。
+
+### 构造输入型判据是「确定性入口」的标准形态
+
+第九批的运行时判据全部**自己造输入**，不依赖任何用户路径：
+```js
+api.curveId({Id:{string:'ParamB'}})            // ⇒ 'ParamB'
+api.normalizeCurveTargetOrder({Curves:[...混排...]})   // ⇒ 排好序
+api._l2bez(0,1,2,3,0.5)                        // ⇒ 1.5（端点/中点性质）
+api._l2SampleCurve([0,0, 0,2,10], 1)           // ⇒ 5（线性中点）
+api._l2SampleCurve([0,5, 2,2,99], 1)           // ⇒ 5（阶跃保持）
+api._l2SampleCurve([0,5, 3,2,99], 1)           // ⇒ 99（反阶跃跳变）
+```
+每条都能对应一个数学性质或边界条件 ⇒ **有区分力，且与"某个动作是否经过它"无关**。
+这是第八批"壳绿"教训的正面落地。
