@@ -6300,3 +6300,36 @@ const prange=(id,factor)=>{ const a=window.__l2HudApiRef; return a?a.prange(id,f
 | ✅ 已拆（第十五、十六批） | **7** | `_drawsOfGroup` `_idleNumOf` `prange` `_releaseGroup` `_lookWrite` `_lookValsNow` `_gyroValsNow` |
 | ❌ 不是模块级函数 | 2 | `_rowsD` `_rm`（缩进更深，是某函数内的局部 const） |
 | ❌ 深度状态耦合（8+ 页面状态） | 2 | `stepSeqAll`（seqAllOn/Idx/groups/play/sel）、`l2SetPaused`（btn/mdl/l2PauseT0/amb/rest/snapHold） |
+
+#### WF-69 第十七批（收口：11 候选的最终分层与工具缺陷）2026-12-07
+
+**11 个短函数候选的最终结果：拆了 7 个，剩下 4 个各有具体障碍。**
+
+| 候选 | 判定 | 依据 |
+|---|---|---|
+| `_drawsOfGroup` `_idleNumOf` `prange` | ✅ 已拆（第十五批） | 依赖窄，静态逐字通过 |
+| `_releaseGroup` `_lookWrite` `_lookValsNow` `_gyroValsNow` | ✅ 已拆（第十六批） | 静态 4/4 逐字通过 |
+| `_rowsD` `_rm` | ❌ **误报** | 它们是**变量**不是函数：`const _rowsD=(KEY2ROWS_CACHE&&...)||[]`、`let _rm=0`。初轮扫描用宽松正则把变量当函数报出 |
+| `stepSeqAll` | ❌ 不拆 | 10 行，但依赖 **8 个页面状态**：`seqAllOn`/`seqAllIdx`(读写)/`groups`/`play`/`sel`(读写)/`SEQ_ALL_MS`/`stopSeqAll`/`seqAllT`(读写) |
+| `l2SetPaused` | ❌ 不拆 | 13 行，但依赖 **14 个页面状态**：`l2Paused`(读写)/`btn`/`info`/`mdl`/`l2PauseT0`(读写)/`l2TinG`/`mm`/`sel`/`l2Now`/`l2GroupT0`/`l2HeldMs`(读写)/`amb`/`rest`/`snapHold` |
+
+**判据：外部状态依赖数 ≥5 ⇒ 不拆**
+拆 10 行函数需要注入 8 个 getter/setter，注入代码量远超被迁代码，且每个注入点都是潜在串值 bug 源。
+**"短"只看行数不够，还要看它从闭包里取了多少东西。**
+
+**⚠️ 评估工具的第 4 个缺陷（本轮由这两个函数暴露）**
+`assess_split_candidate.py` 的短函数判据是「行数<50 且 引用≤3 ⇒ 可拆」。
+它**只统计了行数、引用数、IIFE，没统计外部状态依赖** ⇒
+`stepSeqAll`(10行/2引用) 和 `l2SetPaused`(13行/3引用) 都被判「可拆」，而实际依赖 8/14 个状态。
+⇒ **工具判"可拆"不等于该拆**；短函数还要过人工/补充判据：数一遍函数体里引用的页面级标识符。
+
+**本批未做代码改动**——只是确认并记录分层结论，避免把这两个函数硬拆出大量注入。
+
+**拆分工程收口数据**
+| 指标 | 数值 |
+|---|---|
+| 批次 | **16 批**（第十七批为评估收口，无代码改动） |
+| 迁出函数 | **55 个** |
+| 独立模块 | **11 个**（hittest / trigger / fx / split / hud / motion / util / rows / target / relation / look） |
+| 页面行数 | 19751 → **18726**（−1025） |
+| 核心循环（play/stateApply/paramExec/stateTick） | 经 WF-69 第十四批评估**不拆**（引用 73~123 + 逻辑层） |
