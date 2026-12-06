@@ -1,7 +1,7 @@
 ---
 name: live2d-web-runtime-integration
 description: 在网页里集成 Live2D Cubism Web 运行时做模型渲染与动作播放（pixi 6.5.2 + live2dcubismcore 5.1.0 + pixi-live2d-display 0.4.0 组合），覆盖 model3.json 加载、动作触发（startMotion 传参陷阱）、按部位点击触发（HitAreas 命中判定）、模型尺寸与 fit 基准、交互层反模式、内存销毁与无头 CDP 验证判据，**以及"点模型说话 + 台词字幕"层（§9：语音被下一条动作 dispose、首播竞态、按皮肤序号取词、正文与音频同源、字幕要在全屏目标内、开关验收要反向证据、"这一格没声"要先分清是没接上还是上游没下发）**，**以及逐帧探针的仪器体检前置（§25：十三条仪器 bug，含「手动 `im.update` 步进不能代替自然播放」与「冻结后首帧 extract 仍会推进一次，必须先丢弃一帧」、出帧源解耦、采样点挂 `coreModel.update` 入口、保活必须周期重发、坐标只许用页面出口、`stringify` 丢 undefined 键、pins 对比须先让渡）**，**以及「模型少了一个部件」的定性流程（§27：不透明度绑定反查必须带阳性对照、几何镜像配对区分「有件但关着」与「真的缺件」、真实播放态不冻结审计回答观感、像素差分不能当缺件证据、canvas rect 只许问页面、`getParameterId` 不存在、`getParameterIndex` 越界返回 count）**。当需要让 .moc3/.model3 模型在浏览器里"真的动起来"、或反馈"模型不动/乱抖/点不出动作/显示不全/少一只鞋少一条腿/某个部位消失"、或要在国内网络下载 Live2D 运行时库时使用。触发词：Live2D 网页播放、Cubism 运行时、pixi-live2d-display、Live2DModel 动作、模型点不动、idle 不播、HitAreas 点击、播完动作就卡死、判定区全丢、参数残留复位、模型画面是碎片堆、部件乱叠在一起、贴图错绑、Textures 顺序、加载成功但画面错乱、话没说完就被掐、一点声音都没有、台词字幕、点立绘出声、全屏没字幕、有声没字幕、audio 播放器看不见、逐帧探针、出帧源、1Hz 节流、fps 假绿、探针仪器坏了、部位消失、少一只鞋、少一条腿、部件是不是丢了、参数反查、不透明度绑定、镜像配对、参数效果测量、冻眨眼、相对阈值、整模重建。不适用于 Live2D 模型文件的 AssetBundle 逆向还原（那是 unity-assetbundle-painting-restore）与纯截图导出（headless-chrome-cdp-batch-export）。
-version: 1.10.131
+version: 1.10.132
 ---
 
 # Live2D 网页运行时集成
@@ -6335,3 +6335,38 @@ git show <拆分前commit>:gallery_src/index.html  # 取旧版
 6. 静态等价（--before-commit 指向该块未拆的提交）
 7. 运行时阴阳判据
 ```
+
+### 第七批实测补充（2026-12-06）：会写 core 的子系统也能做到静态等价
+
+迁分屏线 8 函数（`splitCfg/splitCalib/splitScreenX/splitMaskUsers/calibBoxOf/
+splitMaskOf/splitHitAt/splitMove`）——这是本项目**第一个会写 core 的拆分块**：
+`splitCalib` 用 `setParameterValueById` + `update()` 做两点标定，
+`splitMaskOf` 兜底用动态验证（改参数看顶点位移），`splitMove` 落账写参数。
+
+**结论：会写 core 不阻碍静态等价**——只要逻辑不改，`--before-commit` 指向拆分前即可。
+实测 6/8 逐字相同（`splitCalib` 2472 字符、`splitMove` 1041 字符），2 个 EQUIV。
+
+### 三个新坑
+
+**① 注入粒度必须复刻「取值那一层」**
+旧版：`COSTUME_DRAG[sk.key]`（按皮肤取）
+错误注入：`getCostumeDrag: ()=>COSTUME_DRAG`（整张表）
+⇒ `splitCfg()` 返回**对象**而非数组 ⇒ `(cfg||[]) is not iterable` 运行时炸。
+```js
+// 对：注入时就完成按 skin 取
+getCostumeDrag: ()=>(COSTUME_DRAG&&COSTUME_DRAG[sk.key])||[],
+```
+⇒ 注入 getter 时**照抄旧版表达式到"返回值"为止**，不要只把外层变量暴露出去。
+
+**② 探针并发会误报，收尾回归必须串行**
+五个探针并发跑时 `verify_gate_module` 报 FAIL，单独/串行跑全 PASS
+（多个 Chrome 实例争端口与页面就绪）。
+⇒ 收尾回归用 `foreach { py -3 xxx.py; Start-Sleep 2 }` 串行；
+  并发结果只能作参考，不能作判据。
+
+**③「看起来不对」的数值，先用静态等价判定它是不是既有行为**
+`verify_split_module` 报 `sx=-866.5`（负值、画布外），第一反应像回归。
+但 `splitScreenX` 静态等价**逐字相同**（688 字符）⇒ 负值必然来自拆分前：
+该模型 `cur=-30` 档的线本来就在画布外（`splitCalib` 注释里记录过 `v=-30 → -50.3`）。
+⇒ 判据是「与拆分前一致」，不是「目测合理」。
+   先跑静态等价，再谈是不是 bug。
