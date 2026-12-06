@@ -197,5 +197,75 @@
     return { geomOf, visOf, hitAll, dpIndexOf, hitAt, reset };
   }
 
-  global.L2DHit = { triIn, triArea, createHitTester, _version: 2 };
+  /**
+   * 装扮热区的几何底座（纯几何 + core，无业务数据依赖）
+   *
+   * 对应 SIREN `interaction/hitTest.js` 里"真实三角形包含 + 渲染序"那一层：
+   *   判定不用包围盒启发式（面积/嵌套/绘制序三套都试过，只是把"抢"从一对搬到另一对），
+   *   而是**点落在哪一片可见图元上就归哪个参数**（游戏侧 CubismRaycaster 的做法）。
+   *   包围盒只剩两个用途：① 粗筛；② 兜底。
+   *
+   * deps: { getCore: () => coreModel }
+   */
+  function createCosGeo(deps) {
+    const getCore = (deps && deps.getCore) || (() => null);
+
+    /* drawable 的三角索引是 moc3 里的静态数据 ⇒ 取到即缓存；
+       顶点位置每帧变 ⇒ 不在这里缓存（由调用方每次重建几何时现取并拷贝）。 */
+    let _triCache = Object.create(null);
+    /* 渲染序：getDrawableRenderOrders(i) 返回整张表（长度 = drawable 数），
+       i 只是入口索引。表随模型重建而变 ⇒ 按 drawable 数做失效标记。 */
+    let _roArr = null, _roNd = -1;
+
+    const triOf = (i) => {
+      if (_triCache[i] !== undefined) return _triCache[i];
+      let out = null;
+      try {
+        const core = getCore();
+        const ic = (core.getDrawableVertexIndexCount ? core.getDrawableVertexIndexCount(i) : 0) || 0;
+        if (ic >= 3) {
+          const g = core.getDrawableVertexIndices(i);
+          /* Cubism 的索引缓冲是**三角形列表**（每 3 个一组）。个别版本给的是 strip，
+             这里按「3 个一组」切并断言整除；不整除就不当多边形用（退回包围盒），
+             绝不让一个猜错的分组去参与命中判定。 */
+          if (g && g.length >= 3 && g.length % 3 === 0) { out = Array.from(g); }
+        }
+      } catch (e) { out = null; }
+      _triCache[i] = out; return out;
+    };
+
+    const renderOrders = () => {
+      if (_roArr && _roNd === _cosNdNow()) return _roArr;
+      try {
+        const a = getCore().getDrawableRenderOrders(0);
+        if (a && a.length) { _roArr = a; _roNd = _cosNdNow(); }
+      } catch (e) {}
+      return _roArr;
+    };
+
+    /* drawable 数（缓存失效标记用） */
+    const _cosNdNow = () => {
+      try { return getCore().getDrawableCount(); } catch (e) { return 0; }
+    };
+
+    /* 点在三角形内（重心坐标）。e 是**接缝容差**：相邻两个三角形共用一条边，
+       浮点误差会让边界上的点同时落空 ⇒ 全部热区都点不到。0.004 ≈ 0.4% 重心分量。 */
+    const inTriV = (x, y, ax, ay, bx, by, cx, cy) => {
+      const d = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
+      if (Math.abs(d) < 1e-12) return false;
+      const l = ((by - cy) * (x - cx) + (cx - bx) * (y - cy)) / d;
+      const m = ((cy - ay) * (x - cx) + (ax - cx) * (y - cy)) / d;
+      const e = -0.004;
+      return l >= e && m >= e && (l + m) <= 1 - 2 * e;
+    };
+
+    const reset = () => {
+      _triCache = Object.create(null);
+      _roArr = null; _roNd = -1;
+    };
+
+    return { triOf, renderOrders, inTriV, reset };
+  }
+
+  global.L2DHit = { triIn, triArea, createHitTester, createCosGeo, _version: 3 };
 })(typeof window !== 'undefined' ? window : globalThis);

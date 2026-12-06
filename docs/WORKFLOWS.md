@@ -5874,3 +5874,28 @@ py -3 scripts/diag/verify_hittest_static_equiv.py \
 
 **教训汇总**：整段替换三件套 —— ①替换前扫区间内所有独立语句/注释块；
 ②替换后立刻部署 + 读 `__l2BootErr`；③核对行数差与预期。
+
+#### WF-69 第六批（已成）：装扮热区几何底座（2026-12-06）
+
+`triOf` / `renderOrders` / `inTriV`（+ `_triCache` / `_roArr` / `_roNd` 缓存）
+迁入 `l2d_hittest.js` 的 `createCosGeo({getCore})`。页面 −18 行。
+对应 SIREN `interaction/hitTest.js` 里「真实三角形包含 + 渲染序」那一层。
+
+**为什么先拆这三个**：它们只依赖 `coreModel`（`getDrawableVertexIndices` /
+`getDrawableRenderOrders` / `getDrawableCount`），与装扮业务数据（`COSTUME` /
+`PARAM_DRAWABLES` / `COSTUME_DEFAULT_ON` / pins 表）完全解耦 ⇒ 纯几何、可比到逐字。
+剩下的 `costumePins/costumeHitV/costumeHitAt/costumeToggle` 依赖四张业务表，留待下批。
+
+**判据**：静态 3/3 **逐字相同**（`triOf` 306 / `renderOrders` 151 / `inTriV` 226 字符）；
+前五批静态 + 四运行时探针全量回归 PASS。
+
+**⚠️ 归一化新增一条**：模块内用 `_cosNdNow()` 动态取 drawable 数
+（模块里没有 `const _cosNd`），静态比对时需归一化为 `_cosNd`。
+⇒ 每批新引入的"取值包装"都要同步进 normalize，否则报假 FAIL。
+
+**⚠️ `--before-commit` 的可靠算法**：不是数 N 轮，而是
+**`git log` 里找到「该块被拆走的那次提交」，取其父提交**：
+```
+命中 5fa6038 → HEAD~9 ｜ 冷却 a1f46f2 → HEAD~7 ｜ 门控 adb9ba6 → HEAD~5 ｜ fx d285f6a → HEAD~1
+```
+（本轮因 HEAD 前移，第一次算成 HEAD~8 报 FAIL，属于同一类误判的第三次复现。）

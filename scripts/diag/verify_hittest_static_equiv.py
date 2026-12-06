@@ -97,6 +97,8 @@ def normalize(code):
     c = c.replace('getGateEnable()', '_gateEnable')
     c = c.replace('getGateIgnore()', '_gateIgnore')
     c = c.replace('getCore12()', '((mdl&&mdl.internalModel&&mdl.internalModel.coreModel)||null)')
+    # 装扮几何（第六批）：模块内 _cosNdNow() 取 drawable 数，旧版直接用 const _cosNd
+    c = c.replace('_cosNdNow()', '_cosNd')
     # 门控块的中转变量（模块为注入加的，旧版没有）
     c = c.replace('const_gateEnable=_gateEnable;const_gateIgnore=_gateIgnore;', '')
     return c
