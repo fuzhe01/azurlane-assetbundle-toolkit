@@ -6601,3 +6601,43 @@ seqAllOn / seqAllIdx(读写) / groups / play / sel(读写) / SEQ_ALL_MS / stopSe
 2. 拆完能形成一条完整的功能链
 3. 每批的三道判据（静态逐字 + 运行时阴阳 + 硬链）都能过
 本工程到第十七批时，三条只剩"还有短函数"，但它们状态依赖数都 ≥5，且拆完形不成新链 ⇒ **自然边界**。
+
+### 第十八批（2026-12-07）：高耦合短函数的拆法模板
+
+`stepSeqAll`（10 行 / 8 个状态）与 `l2SetPaused`（13 行 / 14 个状态）拆入
+`l2d_uictrl.js`。这是**"短函数但高耦合"**的拆法模板：
+
+```
+① 状态所有权留在页面（这些状态被 stopSeqAll / onclick / ticker 等多处读写）
+② 模块只承逻辑，全部通过 getter/setter 注入（stepSeqAll 9 个、l2SetPaused 15 个）
+③ 静态判据：差异全部落在注入点（EQUIV）
+④ 运行时判据：用 spy 注入验证状态推进、文案、时序（构造输入型）
+```
+**代价**：页面行数**增加**（工厂注入代码比被迁函数长）。这是这类拆分的固有代价，
+不是"拆错了"——换来的是逻辑独立可测、状态边界显式。
+
+**⚠️ 迁移前先确认函数体引用的标识符是否真的存在**
+`l2SetPaused` 里 `if(amb) ambT0+=held; if(rest) rest.t0+=held; if(snapHold) snapHold.t0+=held;`
+—— 这四个标识符在 `renderLive2D` 作用域**只有使用点、没有声明点**（`rest` 在 L18228 的声明
+属于另一个函数的作用域）⇒ **三行是死代码**（`if(undefined)` 恒 false）。
+模块注入返回 `null/0` 的 getter，`if(null)` 同样恒 false ⇒ 行为一致。
+⇒ 别把死代码当成"必须保留的行为"；但也**不要顺手删掉**——逐字等价优先，
+   确认它是死代码后再决定处理方式。
+
+**⚠️ async 但内部无 await ⇒ 函数体同步执行**
+`l2SetPaused` 声明为 `async`，但函数体没有 `await`。
+调用时**同步执行完**、状态已全部变更，返回的 Promise 只是包装。
+⇒ **探针无需 await**（用 await 会让 CDP 同步求值报 `SyntaxError`）。
+判断方法：函数体里有没有 `await` 关键字，而不是看声明。
+
+**⚠️ 归一化锚点要带上下文**
+追加 `allowed_tokens` 时，锚点 `'getEye()', 'eyeT')` 匹配到了
+`c.replace('getEye()', 'eyeT')` 的**调用结尾**，而不是 allowed_tokens 定义行
+⇒ 把 `replace()` 参数写坏，脚本抛 `TypeError`。
+⇒ 锚点用行首上下文（如 `allowed_tokens = (`），别只匹配结尾片段。
+
+**11 个短函数候选的最终处置**
+| 类别 | 数量 | 处置 |
+|---|---|---|
+| 真函数已拆 | **9** | `_drawsOfGroup` `_idleNumOf` `prange` `_releaseGroup` `_lookWrite` `_lookValsNow` `_gyroValsNow` `stepSeqAll` `l2SetPaused` |
+| 误报（变量非函数） | 2 | `_rowsD` `_rm`（`const _rowsD=…||[]`、`let _rm=0`） |
