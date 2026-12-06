@@ -689,6 +689,7 @@ function loadSpineRuntime(){
 <script src="./loading.js"></script>
 <script src="./favorites.js"></script>
 <script src="./l2d_hittest.js"></script>  <!-- Live2D 命中几何（拆分自 renderLive2D，见 l2d_hittest.js 头注释） -->
+<script src="./l2d_trigger.js"></script>  <!-- Live2D 触发链：冷却/互斥锁（拆分第三批） -->
 <script src="water_bg.js"></script>   <!-- 水面背景（三页共用，正本 gallery_src/water_bg.js） -->
 <script src="site_bg_live.js"></script>  <!-- 动态网站背景：Spine / Live2D（三页共用，正本 gallery_src/site_bg_live.js） -->
 <script src="./index.js"></script>
@@ -5756,67 +5757,23 @@ mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }
        1974 条里 `limit_time = 0` 的那些（「未设置」）在真源里**也吃到 4 秒缺省**
        ——旧实现把 `sec<=0` 当「无冷却」，与真源不一致。
        ⚠️ 但这条只在游戏模式可见，画廊模式下不影响任何人 ⇒ 低风险。 */
-    const _coolUntil=Object.create(null);
-    const _trigLock=Object.create(null);        /* 真源 `isTriggerAtion`（动作进行中互斥） */
-    const L2D_DEFAULT_LIMIT=4;                  /* 真源 `live2ddrag.lua:2  slot1 = 4` */
-    /* 倒计时递减：真源在 `isActionTriggerAble` 里按 `Time.deltaTime` 递减。
-       我们用 `performance.now()` 差值（与 `_pauseNeedsResync` 同源，暂停时不推进）。 */
-    const _coolTick=(k,now)=>{
-      const st=_coolUntil[k];
-      if(!st) return;
-      if(st.next===undefined){ st.next=st.sec; st.at=st.base; }
-      const dt=(now-st.at)/1000;
-      st.at=now;
-      if(dt>0) st.next=Math.max(0, st.next-dt);
-      if(st.next<=0) delete _coolUntil[k];
-    };
-    const _coolBlocked=(draw)=>{
-      /* 常驻，去掉模式门 */
-      const k=sk.key+'|'+String(draw).toLowerCase();
-      const now=performance.now();
-      _coolTick(k,now);
-      if(_coolUntil[k]) return true;            /* ① 冷却倒计时未走完 */
-      if(_trigLock[k]) return true;             /* ② 动作进行中互斥（真源 isTriggerAtion） */
-      return false;
-    };
-    const _coolMark=(draw, sec)=>{
-      /* 常驻，去掉模式门 */
-      /* 真源 `limitTime = limit_time > 0 and limit_time or 4` ⇒ **未设置也吃 4 秒缺省** */
-      const s=(typeof sec==='number'&&sec>0)?sec:L2D_DEFAULT_LIMIT;
-      const k=sk.key+'|'+String(draw).toLowerCase();
-      _coolUntil[k]={sec:s, next:s, at:performance.now()};
-      _trigLock[k]=true;                        /* `setTriggerActionFlag(true)` */
-    };
-    /* 动作播完释放互斥锁（真源 `setTriggerActionFlag(false)` 的调用点：
-       `:1059` down 分支、`:1164` type=10 触发后、`:938` checkReset 到期）。
-       我们挂在「回落完成」处（`_fallbackOnce` 里调一次）。 */
-    /* 动作播完释放互斥锁（真源 `setTriggerActionFlag(false)` 的调用点：
-       `:1059` down 分支、`:1164` type=10 触发后、`:938` checkReset 到期）。
-       我们挂在「回落完成」处（`_fallbackOnce` 里调一次）。 */
-    const _coolRelease=(draw)=>{
-      /* 常驻，去掉模式门 */
-      if(!draw) return;
-      delete _trigLock[sk.key+'|'+String(draw).toLowerCase()];
-    };
-    /* ═══ 🔴 2026-11-05 port `resetNextTriggerTime`（真源 `live2ddrag.lua:305-307`）═══
-       ```lua
-       resetNextTriggerTime(): nextTriggerTime = 0     -- ★ 立刻解除冷却
-       ```
-       调用者只有 `checkResetTriggerTime`（`:293-303`）：
-       `type=8`（DRAG_DOWN_ACTION）且 `at.last` 为真 ⇒ 松手后清零。
-       **语义 = 「这类按住即播的区，不受 limit_time 限制，可以连按」**
-       （否则 4 秒缺省冷却会让「按住反复触发」失效）。
-
-       ⚠️ 不只清 `_coolUntil`（倒计时），还要清 `_trigLock`（互斥锁）——
-          真源 `nextTriggerTime=0` 只解冷却，互斥锁由 `setTriggerActionFlag(false)` 单独释放；
-          本页把两者都放在 `_coolMark` 里置，所以这里都清（否则连按被锁挡住）。 */
-    const _coolClear=(draw)=>{
-      /* 常驻，去掉模式门 */
-      if(!draw) return;
-      const k=sk.key+'|'+String(draw).toLowerCase();
-      delete _coolUntil[k];
-      delete _trigLock[k];
-    };
+    /* ═══ 2026-12-06 拆分第三批（对照 SIREN `src/dragmachine/machineTrigger.js`）═══
+       `_coolUntil` / `_trigLock` / `L2D_DEFAULT_LIMIT` 与 5 个冷却函数已迁入
+       `gallery_src/l2d_trigger.js` 的 `createCooldown({getSkinKey})` 工厂。
+       锁表按 `皮肤|区名` 分键 ⇒ 注入 getter（换肤后不能串键）。
+       上面那段真源注释保留在页面侧作设计说明，实现看模块。 */
+    const _coolApi = (window.L2DTrigger && window.L2DTrigger.createCooldown)
+      ? window.L2DTrigger.createCooldown({ getSkinKey: ()=>sk.key })
+      : null;
+    if(!_coolApi){
+      try{ window.__l2TriggerApiMissing=true; }catch(e){}
+      throw new Error('l2d_trigger.js 未加载（冷却模块）—— 跑 py -3 scripts/deploy_gallery.py');
+    }
+    const _coolTick=_coolApi._coolTick, _coolBlocked=_coolApi._coolBlocked;
+    const _coolMark=_coolApi._coolMark, _coolRelease=_coolApi._coolRelease;
+    const _coolClear=_coolApi._coolClear;
+    /* 换模型清空（等价原实现每次重建闭包） */
+    try{ _coolApi.reset(); }catch(e){}
     /* 按**动作组名**反查驱动它的区名（释放锁用）。
        真源的锁挂在 drag 对象上（每个 drag 一个 `isTriggerAtion`），
        我们的锁按「区名」索引 ⇒ 回落后要知道该动作组由哪些区触发。
@@ -5850,8 +5807,10 @@ mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }
     /* 验收出口：闭包内函数探针读不到（同 §187 的教训），必须显式挂 window */
     try{ window.__l2CoolBlocked=_coolBlocked; window.__l2CoolMark=_coolMark;
          window.__l2CoolRelease=_coolRelease;
-         window.__l2CoolDbg=()=>({until:Object.keys(_coolUntil), lock:Object.keys(_trigLock),
-                                  def:L2D_DEFAULT_LIMIT, gameMode:true});
+         /* 2026-12-06 拆分第三批补：`_coolClear` 原先没有验收出口 ⇒ 探针调不到
+            （「装好了没接线」第 N 例：出口缺失被误读成功能失效）。补上纯诊断出口。 */
+         window.__l2CoolClear=_coolClear;
+         window.__l2CoolDbg=()=>_coolApi.debug();
          /* 🔴 2026-11-05 补 `OPT` 出口：`let OPT` 是**闭包变量**，探针写 `window.OPT` 是
             `undefined` ⇒ 无法切换 gameMode ⇒ 冷却永远测不到「游戏模式」那一侧
             ⇒ 实测报 `Cannot set properties of undefined (setting 'gameMode')`。

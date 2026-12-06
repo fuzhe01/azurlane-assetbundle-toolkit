@@ -5786,3 +5786,23 @@ py -3 -c "import json;print(json.load(open(r'Output/Live2D/ougen_8/motion/idle.m
 **⚠️ 不要"顺手删死代码"**：旧版 `hitAt` 里有一行 `if(!cands.length) return null;`
 是永远执行不到的死代码。删掉语义等价，但会让静态比对 FAIL——
 **保留它以维持逐字等价**，并在注释里标明是死代码。判据强度优先于整洁。
+
+#### WF-69 第三批（已成）：冷却/互斥锁迁移（2026-12-06）
+
+`_coolUntil` / `_trigLock` / `L2D_DEFAULT_LIMIT` + 5 个函数
+（`_coolTick`/`_coolBlocked`/`_coolMark`/`_coolRelease`/`_coolClear`）
+迁入 `l2d_trigger.js` 的 `createCooldown({getSkinKey})`。页面 −45 行。
+对应 SIREN `machineTrigger.js` 的 `triggerAble` / `triggerAction` / `setTriggerActionFlag`。
+
+**判据**：
+1. 静态等价 5/5 **逐字相同**（比第二批更干净——这批没有取数注入）
+2. 运行时 `verify_cooldown_module.py` 六项全 PASS，含**两道闸独立验证**：
+   mark(2s) → blocked（闸①）；等 2.4s 后 until 清空但 lock 仍在 ⇒ 仍 blocked（闸②独立）；
+   release → 放行（阴性对照，证明上一条的 true 来自 lock）；clear → 两表皆空。
+3. `debug().def === 4`（真源 `slot1 = 4` 缺省）。
+
+**⚠️ 本轮踩：出口缺失被误读成功能失效**
+`_coolClear` 原来**没有**验收出口（只有 Blocked/Mark/Release 三个），
+探针调 `window.__l2CoolClear` 得 undefined ⇒ 报「clear 后仍残留」假 FAIL。
+修法是**补纯诊断出口** `window.__l2CoolClear=_coolClear`（与既有三个同性质），
+不是改逻辑。⇒ **探针调用不存在的方法时，先查出口是否暴露，别先怀疑实现。**

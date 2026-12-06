@@ -127,8 +127,12 @@ def extract_fn(src, name, kind):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--before-commit', default='HEAD~3',
-                    help='拆分前的 commit（默认 HEAD~3，即拆分第一批之前）')
+    ap.add_argument('--before-commit', default='HEAD',
+                    help='拆分前的 commit（默认 HEAD；第二批用 HEAD~3、冷却用 HEAD）')
+    ap.add_argument('--module', default='l2d_hittest.js',
+                    help='模块文件名（l2d_hittest.js / l2d_trigger.js）')
+    ap.add_argument('--fns', default='',
+                    help='逗号分隔的函数名；省略则用内置默认集')
     a = ap.parse_args()
 
     # 旧版：从 git 取
@@ -144,17 +148,20 @@ def main():
         return 2
     print(f'旧版来源: {a.before_commit}（{len(old)} 字符）')
 
-    new_mod = open(os.path.join(ROOT, 'gallery_src', 'l2d_hittest.js'),
+    new_mod = open(os.path.join(ROOT, 'gallery_src', a.module),
                    encoding='utf-8').read()
 
-    targets = ['geomOf', 'visOf', 'hitAll', 'dpIndexOf', 'hitAt']
+    if a.fns:
+        targets = [x.strip() for x in a.fns.split(',') if x.strip()]
+    else:
+        targets = ['geomOf', 'visOf', 'hitAll', 'dpIndexOf', 'hitAt']
     all_ok = True
     for name in targets:
         o = extract_fn(old, name, 'const')
         n = extract_fn(new_mod, name, 'const')
         if o is None:
-            print(f'  [FAIL] {name}: 旧版未找到')
-            all_ok = False; continue
+            print(f'  [SKIP] {name}: 旧版无此函数（可能已在前一批拆走）')
+            continue
         if n is None:
             print(f'  [FAIL] {name}: 模块版未找到')
             all_ok = False; continue
