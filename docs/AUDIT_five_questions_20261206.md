@@ -3,29 +3,40 @@
 > 用户五问：①轮播是不是少数 Live2D 才有 ②目视浏览器渲染为何不对、用默认浏览器 ③和谐资源 ④为何轮播要用户发现、还有无机制遗漏 ⑤腓特烈问题为何久修不好。
 > 四路只读调查 + 本地实测。所有结论带证据。未改任何产品代码。
 
-## 更正公告（必须先读）
+## 更正公告（必须先读）—— 三轮判定演进，最终以第三轮为准
 
-**上一轮我说「游戏真源是动作播完随机换待机、我们是定时器每 8 秒强切、两者机制不同」——前半句错，已被推翻。**
-真源 `idleActions` 恒 1 元素、随机取值未被消费（死代码），**游戏没有随机换待机制**。
-证据：`D:\AzurLaneLuaScripts\CN\gamecfg\assistantinfo.lua:363-365` +
-`live2dpainting.lua:1016-1020`（`slot1` 取出后不用，下一行硬编码 `play("idle",true)`）。
-⇒ 轮播池是我们自建功能，不是"补真源遗漏"。旧结论保留以免重犯。
+**第一轮（12-06 早）**：我说"游戏真源是动作播完随机换待机、我们是定时器每 8 秒强切、机制不同"。
+
+**第二轮（12-06 中，被推翻）**：查了 `live2dpainting.lua:1016-1020` 的 `idleActions`（恒 1 元素、随机结果未被消费），据此说"**游戏没有随机换待机制**"。**这条是错的**——查错了场景类。
+
+**第三轮（12-06 晚，最终结论，用户从头到尾正确）**：游戏**确实有**默认待机定时随机轮播，在主界面场景 `view/newmain/view/painting/`，我第二轮完全没读这个目录：
+- `mainbasepainting.lua:246-259 TriggerNextEventAuto()`：`Timer.New(OnTimerTriggerEvent, 30, 1, true)` —— **30 秒定时**，播完重新武装；
+- `:261-270 OnTimerTriggerEvent()`：`CollectIdleEvents(lastChatEvent)` → `math.random` 随机取一个 → `PrepareTriggerAction`（动作+台词）；
+- `:417-441 CollectIdleEvents`：池 = 活动完成 → `mission_complete` → `mail` → `GetShipMainEvents(skinId)`（`main_1..N`）+ `mission`；
+- `mainlive2dpainting.lua:214-234 OnClick`：点空白（GetTouchPart()==0）也走同源 `GetIdleEvents()` 随机播 `main_*`。
+第二轮错在：只按 `idleActions` 单关键词定位，而真源同名概念分散在**助理/换装（live2dpainting，死代码）、主界面（mainbasepainting，真轮播）、皮肤详情（live2d.lua，idle 变体）**三个场景类 ⇒ 单关键词必漏。
+⇒ 最终定性：**游戏轮播 = 30 秒定时 + 事件池 + 台词驱动**；我们 8 秒自建池机制不同。用户"游戏有轮播、但画廊没必要保留"的判断完全成立。
+
+**git 史实（用户指出"实现了又去掉、现在又加回"）——反复修改坐实**：
+- `93c2aad`（10-07）引入轮播池治 gezi_2 花瓣；
+- `8a5b782`（10-07 当天稍晚）**撤销**，用户双录像对照："游戏全程不换动作、不点就维持默认"，提交原文"游戏不轮播，那个尖峰就是我每 8 秒硬切的动作 ⇒ 摘掉"；
+- `fa1cbd4`（12-06）**又恢复**，未引用 10-07 撤销证据。
+⇒ 轮播池是被实证否证过又复活的功能；结合最终定性，用户判"没必要保留"与 10-07 裁定一致。
 
 ---
 
 ## Q1 轮播机制是不是只有少数 Live2D 才有？
 
-**答：游戏里根本没有这个机制（不是"少数角色有"，是 0 个角色有）。**
+**答（第三轮最终）：游戏有轮播，但它是主界面秘书舰的通用机制（不是"少数角色专有"）；不是"0 个角色有"。**
 
-- `assistantinfo.lua:363-365`：`slot1.idleActions = { slot1.action2Id.idle }` —— 全局唯一 1 元素。
-- `live2dpainting.lua:1016-1020`：`math.ceil(math.random(#idleActions))` 结果未被消费，硬编码播 `"idle"` ⇒ 死代码。
-- `live2dpainting.lua:693-704`：`FinishAction` 只是动作播完回 idle 的单次重播，无定时器。
-- 配置侧（`D:\AzurLaneData\CN\ShareCfg\ship_l2d.json` 3900 行权威口径）：
-  `idle_enable`/`idle_ignore` 各 **1 行**（同一行 `guanghui_7/TouchDrag8`），
-  `repeat_flag` 1 行（数据不可达），`active_list` 0 行。
-  `action_trigger_active.idle` 数字形态 1095 行、list（随机表）形态 **10 行**——这 10 行才是"点击后按待机号切动作"的真配置，但与自由轮播无关。
-  10 行样本：`10151101 [1,2,3]`、`19903207 [4,6,7]`、`89903101 [1,10,11,12,13]` 等。
-- 我们的轮播池：`gallery_src/index.html:3629-3736` 自建，pool size 20、8 秒强切，实测 24 秒内 idle13→idle12→idle16。
+三层同名机制（第二轮漏了第二层）：
+1. **助理/换装场景**（`live2dpainting.lua:1016-1020`）：`idleActions` 恒 1 元素、随机死代码 —— 第二轮只看了这层，误判成全部。
+2. **主界面秘书舰**（真正轮播，`mainbasepainting.lua`）：30 秒定时随机，池 = `mission_complete`/`mail`/`main_1..N`/`mission`，带台词；所有秘书舰通用，非少数角色。触发链见更正公告第三轮。
+3. **皮肤详情**（`live2d.lua:1121-1196`）：`activeData.idle` 是 list 时按 `math.random` 切 idle 变体号，由动作事件条件触发（配置 10 行 list 形态：`10151101 [1,2,3]` 等）。
+
+配置侧（`D:\AzurLaneData\CN\ShareCfg\ship_l2d.json` 3900 行权威口径）：
+`idle_enable`/`idle_ignore` 各 **1 行**（同一行 `guanghui_7/TouchDrag8`），`repeat_flag` 1 行（不可达），`active_list` 0 行。
+我们的轮播池：`gallery_src/index.html:3629-3736` 自建，pool size 20、**8 秒强切**（真源 30 秒 + 事件池 + 台词），实测 24 秒内 idle13→idle12→idle16 —— 机制与真源不同，且被 10-07 实证否证过，用户判"没必要保留"成立。
 
 ## Q2 浏览器渲染为何不对 / 用默认浏览器
 

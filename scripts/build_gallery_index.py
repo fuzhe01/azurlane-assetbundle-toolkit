@@ -14,6 +14,19 @@ OUT = os.path.join(ROOT, 'Output')
 # 支持 GALLERY_OUT_DIR 环境变量把产物写到临时目录，供改造后小规模比对，默认写正式 gallery_v2
 GAL = os.environ.get('GALLERY_OUT_DIR') or os.path.join(OUT, 'gallery_v2')
 
+# ---------- 和谐资源白名单（2026-12-06 用户裁定：画廊不接入和谐资源）----------
+# 权威 = inputs/gamecfg/l2dhx.json（26 键，源自 l2dhx.lua:9-34），判据函数只此一份。
+# 皮肤 key 形如 <base>_hx；去后缀后若在白名单里即为和谐资源，接入层一律跳过。
+_HX_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                        'inputs', 'gamecfg', 'l2dhx.json')
+HX_KEYS = set(json.load(open(_HX_PATH, encoding='utf-8')).keys()) if os.path.isfile(_HX_PATH) else set()
+
+
+def is_hx_skin(stem):
+    """'wuqi_3_hx' → True（白名单含 wuqi_3）；正常皮肤/白名单基础名 → False。"""
+    return stem.endswith('_hx') and stem[:-3] in HX_KEYS
+
+
 # ---------- 语音/台词权威源：skin_voice.json（scripts/extract_cv_voice.py 从 cue/cv-*.b 导出）----------
 # 旧口径是「社区 CV_MAP(719 条) → 中文名 → 拼音」归并 Output/Audio/CV/*.wav，
 # 结果 740/1008 组船显示「语音 0」而其中 590 组其实有语音（docs/TROUBLESHOOTING.md §47）。
@@ -469,6 +482,7 @@ for d in glob.glob(os.path.join(OUT, 'Live2D', '*')):
     if not os.path.isdir(d): continue
     if not glob.glob(os.path.join(d, '*.model3.json')): continue
     stem = os.path.basename(d)
+    if is_hx_skin(stem): continue          # 和谐资源不入画廊（l2dhx 白名单）
     base = normalize(stem)
     sk = skins.get(stem)
     if sk is None:

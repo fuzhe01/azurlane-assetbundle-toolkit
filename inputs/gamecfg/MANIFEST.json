@@ -199,6 +199,18 @@
         "scripts/build_ship_meta.py"
       ],
       "source": ".diag/sharecfg_re/lua_json/voice_actor_cn.json"
+    },
+    {
+      "path": "l2dhx.json",
+      "bytes": 541,
+      "sha256": "0e62f1f16fe5270a8967de8bd3e0697c941f57ab2d305800d6991289fe8fb457",
+      "rows": 26,
+      "role": "**和谐版 Live2D 权威白名单**（l2dhx.lua:9-34，26 个基础名）。判据：皮肤 key 去 `_hx` 后缀后在此表中即为和谐资源，画廊接入层据此过滤。⚠️ 静态线 402 个 `_hx` 是另一口径（run_v2_full.SKIP_HX），不可混用",
+      "consumers": [
+        "scripts/diag/filter_hx_gallery.py",
+        "scripts/build_gallery_index.py"
+      ],
+      "source": "D:\\AzurLaneData\\CN\\ShareCfg\\l2dhx.json（源自 D:\\AzurLaneLuaScripts\\CN\\sharecfg\\l2dhx.lua:9-34）"
     }
   ]
 }
