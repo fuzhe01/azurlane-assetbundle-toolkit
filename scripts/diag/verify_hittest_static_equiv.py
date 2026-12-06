@@ -90,9 +90,15 @@ def normalize(code):
                   '(KEY2ROWS_CACHE&&KEY2ROWS_CACHE[sk.key])')
     c = c.replace('getRowsCache()', 'KEY2ROWS_CACHE[sk.key]')
     c = c.replace('getRowsFallback()', '(window.__l2Rows?window.__l2Rows():[])')
-    # 兼容旧写法（若仍有 getRows）
-    c = c.replace('getRows()',
-                  "((KEY2ROWS_CACHE&&KEY2ROWS_CACHE[sk.key])||((window.__l2Rows&&window.__l2Rows())||[]))")
+    # 兼容旧写法（若仍有 getRows）：门控/冷却语境用简化形态，
+    # 模块写 `getRows() || []`、旧版写 `(KEY2ROWS_CACHE[sk.key])||[]`
+    c = c.replace('getRows()', "(KEY2ROWS_CACHE[sk.key])")
+    # 门控块（第四批）注入点
+    c = c.replace('getGateEnable()', '_gateEnable')
+    c = c.replace('getGateIgnore()', '_gateIgnore')
+    c = c.replace('getCore12()', '((mdl&&mdl.internalModel&&mdl.internalModel.coreModel)||null)')
+    # 门控块的中转变量（模块为注入加的，旧版没有）
+    c = c.replace('const_gateEnable=_gateEnable;const_gateIgnore=_gateIgnore;', '')
     return c
 
 
@@ -158,7 +164,13 @@ def main():
     all_ok = True
     for name in targets:
         o = extract_fn(old, name, 'const')
+        # 模块里常去掉下划线前缀（_gateSets -> gateSets），两种都试
         n = extract_fn(new_mod, name, 'const')
+        if n is None and name.startswith('_'):
+            n = extract_fn(new_mod, name[1:], 'const')
+        if n is not None and name.startswith('_'):
+            # 只补**当前**函数名（补全表会把 _coolTick 里的 coolTick 二次加前缀）
+            n = re.sub(r'(?<!_)\b' + re.escape(name[1:]) + r'\b', name, n)
         if o is None:
             print(f'  [SKIP] {name}: 旧版无此函数（可能已在前一批拆走）')
             continue
@@ -173,7 +185,10 @@ def main():
         sm = difflib.SequenceMatcher(None, no, nn)
         diffs = [(tag, no[i1:i2], nn[j1:j2]) for tag, i1, i2, j1, j2 in sm.get_opcodes()
                  if tag != 'equal']
-        allowed_tokens = ('KEY2ROWS_CACHE', 'sk.key', '__l2Rows')
+        # 取数注入（getRows/getSkinKey/getCore12）在归一化后的残留形态
+        allowed_tokens = ('KEY2ROWS_CACHE', 'sk.key', '__l2Rows',
+                          'mdl.internalModel', '_rows12', '_core12', '_gateEnable',
+                          '_gateIgnore', 'getRows', 'global.', 'window.')
         bad = [d for d in diffs
                if not all(tok in (d[1] + d[2]) or not (d[1] + d[2]).strip()
                           for tok in allowed_tokens)

@@ -5836,3 +5836,18 @@ py -3 -c "import json;print(json.load(open(r'Output/Live2D/ougen_8/motion/idle.m
 
 **模块命名约定（本轮确立）**：模块内导出名与页面侧**完全一致**（保留 `_` 前缀）。
 理由：静态等价校验不需要名字映射，少一层正则就少一类假 FAIL。
+
+#### 静态等价脚本的 CLI 用法（WF-69 配套，2026-12-06）
+
+```
+py -3 scripts/diag/verify_hittest_static_equiv.py \
+    --before-commit <该块尚未被拆的那个提交> \
+    --module l2d_hittest.js|l2d_trigger.js \
+    --fns '_gateSets,_gateFor,_gateBlocked'
+```
+- `--before-commit` **不要用 HEAD~N 猜**：按「这个块在哪次提交被拆走」回推。
+  拆完后更晚的提交里会出现 `const _coolTick=_coolApi._coolTick` 这类绑定行，
+  它比原函数体更早出现 ⇒ `extract_fn` 先匹配到绑定行 ⇒ 报一串假 FAIL。
+- 归一化涵盖的注入点：`getCore/getHitAreas/getSkinKey/getRows/getSplitHit/
+  getGateEnable/getGateIgnore/getCore12` + `global.`→`window.` + 局部中转变量删除。
+- 判定三档：`PASS`（逐字相同）/ `EQUIV`（差异全落在取数注入或括号层级）/ `FAIL`。
