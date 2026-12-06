@@ -6333,3 +6333,44 @@ const prange=(id,factor)=>{ const a=window.__l2HudApiRef; return a?a.prange(id,f
 | 独立模块 | **11 个**（hittest / trigger / fx / split / hud / motion / util / rows / target / relation / look） |
 | 页面行数 | 19751 → **18726**（−1025） |
 | 核心循环（play/stateApply/paramExec/stateTick） | 经 WF-69 第十四批评估**不拆**（引用 73~123 + 逻辑层） |
+
+#### WF-69 第十八批（已成）：`stepSeqAll` / `l2SetPaused`（2026-12-07）
+
+迁入 `l2d_uictrl.js`（新模块，`createSeqCtrl` / `createPauseCtrl`）。
+**页面行数 +27**（工厂注入代码比被迁函数长，这是"高耦合短函数"拆分的固有代价）。
+
+**这是"高耦合短函数"的拆法模板**
+```
+状态所有权留在页面（被 stopSeqAll/onclick/ticker 等多处读写）
+    ↓
+模块只承逻辑，全部通过 getter/setter 注入
+    ↓
+静态等价判据：差异全部落在注入点（EQUIV）
+    ↓
+运行时判据：用 spy 注入验证状态推进/文案/时序
+```
+`stepSeqAll` 注入 9 个访问器、`l2SetPaused` 注入 15 个。
+
+**⚠️ 本批发现：三行是死代码**
+`l2SetPaused` 里的 `if(amb) ambT0+=held; if(rest) rest.t0+=held; if(snapHold) snapHold.t0+=held;`
+—— `amb`/`ambT0`/`rest`/`snapHold` 在 `renderLive2D` 作用域**只有使用点、没有声明点**
+（`rest` 在 L18228 的声明属于另一个函数的作用域）。
+⇒ 这三条 `if` 恒为 false，**从不执行**。
+模块里注入返回 `null/0` 的 getter，`if(null)` 同样恒 false ⇒ **行为与拆分前完全一致**。
+⇒ **迁移前先确认函数体引用的标识符是否真的存在**，否则会把"死代码"当成"必须保留的行为"。
+
+**⚠️ async 但无 await：函数体同步执行**
+`l2SetPaused` 声明为 `async`，但内部没有 `await`。
+⇒ 调用时**函数体同步执行完**、状态已全部变更，返回的 Promise 只是包装。
+⇒ **探针无需 await**（第一次探针用了 await，CDP 同步求值报 `SyntaxError`；去掉后正常）。
+
+**⚠️ 归一化锚点误匹配（本批踩）**
+追加 `allowed_tokens` 时，锚点 `'getEye()', 'eyeT')` 实际匹配到的是
+`c.replace('getEye()', 'eyeT')` 的**调用结尾**，不是 allowed_tokens 定义行
+⇒ 把 `replace()` 的调用参数写坏了，脚本抛 `TypeError`。
+⇒ **锚点要带上下文（如行首的 `allowed_tokens = (`），别只匹配结尾片段。**
+
+**判据**：静态 2/2（均为 EQUIV，差异在注入点）；
+运行时 18 项全 PASS（`stepSeqAll` 的 8 项：未开启不推进/播放当前组/idx 推进/设 timer/
+play 失败仍推进/越界调 stop/不设 timer；`l2SetPaused` 的 10 项：相同早退/暂停置真/
+autoUpdate 关/pauseT0/tinG 计算/恢复置假/autoUpdate 开/pauseT0 归零/heldMs 累加/出口在）。

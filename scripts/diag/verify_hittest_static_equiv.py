@@ -117,6 +117,38 @@ def normalize(code):
     c = c.replace('core.getParameterM', 'cm.getParameterM')
     # 第十六批（l2d_look / trigger）：注入 getter 归约回旧版闭包变量
     c = c.replace('getEye()', 'eyeT')
+    # 第十八批（l2d_uictrl）：注入 getter/setter 归约回旧版闭包变量
+    # ⚠️ 先归一化 getter（含 setter 内部），再归一化 setter 前缀
+    c = c.replace('isOn()', 'seqAllOn')
+    c = c.replace('getIdx()', 'seqAllIdx')
+    c = c.replace('getTimer()', 'seqAllT')
+    c = c.replace('getGroups()', 'groups')
+    c = c.replace('getPaused()', 'l2Paused')
+    c = c.replace('getPauseT0()', 'l2PauseT0')
+    c = c.replace('getHeldMs()', 'l2HeldMs')
+    c = c.replace('getGroupT0()', 'l2GroupT0')
+    c = c.replace('getTinG()', 'l2TinG')
+    c = c.replace('getMdl()', 'mdl')
+    c = c.replace('getMM()', 'mm')
+    c = c.replace('getSel()', 'sel')
+    c = c.replace('getAmb()', 'amb')
+    c = c.replace('getAmbT0()', 'ambT0')
+    c = c.replace('getRest()', 'rest')
+    c = c.replace('getSnapHold()', 'snapHold')
+    # now() 精确匹配：负向断言避免误伤 performance.now()
+    c = re.sub(r'(?<![.\w])now\(\)', 'l2Now', c)
+    c = c.replace('stop()', 'stopSeqAll')
+    c = c.replace('intervalMs()', 'SEQ_ALL_MS')
+    # setter 前缀 → 赋值
+    c = c.replace('setIdx(', 'seqAllIdx=')
+    c = c.replace('setTimer(', 'seqAllT=')
+    c = c.replace('setPaused(', 'l2Paused=')
+    c = c.replace('setPauseT0(', 'l2PauseT0=')
+    c = c.replace('setHeldMs(', 'l2HeldMs=')
+    c = c.replace('setTinG(', 'l2TinG=')
+    c = c.replace('setAmbT0(', 'ambT0=')
+    c = c.replace('setRestT0(', 'rest.t0=')
+    c = c.replace('setSnapHoldT0(', 'snapHold.t0=')
     c = c.replace('isViaPE()', '_lookViaPE')
     # 第十六批：getEye()→eyeT 后留下的 `const eyeT=eyeT;` 中转变量
     c = c.replace('consteyeT=eyeT;', '')
@@ -216,7 +248,9 @@ def main():
         allowed_tokens = ('KEY2ROWS_CACHE', 'sk.key', '__l2Rows',
                           'mdl.internalModel', '_rows12', '_core12', '_gateEnable',
                           '_gateIgnore', 'getRows', 'global.', 'window.',
-                          'costumePins', 'COSTUME_DRAG', 'PARAM_DRAWABLES')
+                          'costumePins', 'COSTUME_DRAG', 'PARAM_DRAWABLES',
+                          'amb', 'ambT0', 'rest', 'snapHold',
+                          'seqAll', 'l2Pause', 'l2Held', 'l2TinG', 'l2Group')
         bad = [d for d in diffs
                if not all(tok in (d[1] + d[2]) or not (d[1] + d[2]).strip()
                           for tok in allowed_tokens)

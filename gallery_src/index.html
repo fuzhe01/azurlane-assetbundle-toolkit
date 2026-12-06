@@ -698,7 +698,8 @@ function loadSpineRuntime(){
 <script src="./l2d_rows.js"></script>
 <script src="./l2d_target.js"></script>
 <script src="./l2d_relation.js"></script>
-<script src="./l2d_look.js"></script>  <!-- Live2D 视线跟随（第十六批） -->  <!-- Live2D relation 状态机（第十三批） -->  <!-- Live2D 目标值存储（第十二批） -->  <!-- Live2D 配置行查询（第十一批） -->  <!-- Live2D 零依赖工具（第十批） -->  <!-- Live2D 曲线纯函数（拆分第九批） -->
+<script src="./l2d_look.js"></script>
+<script src="./l2d_uictrl.js"></script>  <!-- Live2D UI 控制（第十八批） -->  <!-- Live2D 视线跟随（第十六批） -->  <!-- Live2D relation 状态机（第十三批） -->  <!-- Live2D 目标值存储（第十二批） -->  <!-- Live2D 配置行查询（第十一批） -->  <!-- Live2D 零依赖工具（第十批） -->  <!-- Live2D 曲线纯函数（拆分第九批） -->
 <script src="water_bg.js"></script>   <!-- 水面背景（三页共用，正本 gallery_src/water_bg.js） -->
 <script src="site_bg_live.js"></script>  <!-- 动态网站背景：Spine / Live2D（三页共用，正本 gallery_src/site_bg_live.js） -->
 <script src="./index.js"></script>
@@ -7909,16 +7910,28 @@ mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }
     const SEQ_ALL_MS=6000;
     const stopSeqAll=(btn)=>{ seqAllOn=false; clearTimeout(seqAllT);
       const b=btn||document.getElementById('l2SeqAll'); if(b){ b.textContent='▶ 全部'; b.classList.remove('on'); } };
-    const stepSeqAll=()=>{ if(!seqAllOn) return;
-      if(seqAllIdx>=groups.length){ stopSeqAll();
-        const pill=document.getElementById('l2Hit'); if(pill) pill.textContent='顺序播放完毕（'+groups.length+' 组）';
-        return; }
-      const g=groups[seqAllIdx];
-      if(play(g)){ sel.value=g;
-        const pill=document.getElementById('l2Hit');
-        if(pill) pill.textContent=g+'  ['+(seqAllIdx+1)+'/'+groups.length+'] ▸ 顺序播放'; }
-      seqAllIdx++;
-      seqAllT=setTimeout(stepSeqAll, SEQ_ALL_MS); };
+    /* ═══ 2026-12-07 拆分第十八批：序列播放控制 ═══
+       `stepSeqAll` 迁入 `l2d_uictrl.js` 的 `createSeqCtrl({...})`。
+       ⚠️ 状态（seqAllOn/seqAllIdx/seqAllT）被 stopSeqAll、onclick 等多处读写，
+          **所有权留在页面**，模块只承逻辑，全部访问器注入。
+       工厂插在 `SEQ_ALL_MS`/`stopSeqAll` 之后、`stepSeqAll` 之前，无 TDZ。 */
+    const _seqApi = (window.L2DUICtrl && window.L2DUICtrl.createSeqCtrl)
+      ? window.L2DUICtrl.createSeqCtrl({
+          isOn: ()=>seqAllOn,
+          getIdx: ()=>seqAllIdx, setIdx: (v)=>{ seqAllIdx=v; },
+          getTimer: ()=>seqAllT, setTimer: (v)=>{ seqAllT=v; },
+          getGroups: ()=>groups,
+          play: ()=>play,
+          getSel: ()=>sel,
+          stop: ()=>stopSeqAll,
+          intervalMs: ()=>SEQ_ALL_MS,
+        })
+      : null;
+    if(!_seqApi){
+      try{ window.__l2SeqApiMissing=true; }catch(e){}
+      throw new Error('l2d_uictrl.js 未加载（序列播放）—— 跑 py -3 scripts/deploy_gallery.py');
+    }
+    const stepSeqAll=_seqApi.stepSeqAll;
     document.getElementById('l2SeqAll').onclick=(e)=>{ if(seqAllOn){ stopSeqAll(e.target); return; }
       seqAllOn=true; seqAllIdx=Math.max(0, groups.indexOf(sel.value));
       e.target.textContent='■ 停止'; e.target.classList.add('on'); stepSeqAll(); };
@@ -8113,19 +8126,38 @@ mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }
     let l2Paused=false, l2PauseT0=0, l2HeldMs=0, l2GroupT0=0, l2GroupLast=null;
     const l2Now=()=>performance.now()-l2HeldMs;
     let l2TinG=0;
-    const l2SetPaused=async(on)=>{
- if(!!on===l2Paused) return;
-      const btn=document.getElementById('l2Pause'), info=document.getElementById('l2PauseInfo');
-      l2Paused=!!on; mdl.autoUpdate=!l2Paused;
-      btn.classList.toggle('on',l2Paused); btn.textContent=l2Paused?'继续':'暂停';
-      if(l2Paused){ l2PauseT0=performance.now();
-        const g=(mm.state&&mm.state.currentGroup)||sel.value||'na';
-        l2TinG=(l2Now()-l2GroupT0)/1000;   // ⚠️ 按墙钟算的"动作第几秒"，倍速≠1× 时与模型秒不等价
-        info.style.display=''; info.textContent='已冻结 '+g+' 第 '+l2TinG.toFixed(2)+'s';
-        return; }
-      const held=performance.now()-l2PauseT0; l2PauseT0=0; l2HeldMs+=held;
-      if(amb) ambT0+=held; if(rest) rest.t0+=held; if(snapHold) snapHold.t0+=held;
-      info.style.display='none'; };
+    /* ═══ 2026-12-07 拆分第十八批：暂停/继续控制 ═══
+       `l2SetPaused` 迁入 `l2d_uictrl.js` 的 `createPauseCtrl({...})`。
+       ⚠️ 状态（l2Paused/l2PauseT0/l2HeldMs/l2TinG）被 onclick/ticker 等读写，
+          所有权留在页面。
+       ⚠️ `amb`/`ambT0`/`rest`/`snapHold` 在本作用域**只有使用点没有声明**
+          ⇒ 原代码那三行是死代码（`if(undefined)` 恒 false）。
+          注入返回 null/0 的 getter，行为与拆分前逐字等价。 */
+    const _pauseApi = (window.L2DUICtrl && window.L2DUICtrl.createPauseCtrl)
+      ? window.L2DUICtrl.createPauseCtrl({
+          getPaused: ()=>l2Paused, setPaused: (v)=>{ l2Paused=v; },
+          getPauseT0: ()=>l2PauseT0, setPauseT0: (v)=>{ l2PauseT0=v; },
+          getHeldMs: ()=>l2HeldMs, setHeldMs: (v)=>{ l2HeldMs=v; },
+          getGroupT0: ()=>l2GroupT0,
+          getTinG: ()=>l2TinG, setTinG: (v)=>{ l2TinG=v; },
+          getMdl: ()=>mdl,
+          getMM: ()=>mm,
+          getSel: ()=>sel,
+          getAmb: ()=>null, getAmbT0: ()=>0, setAmbT0: ()=>{},
+          getRest: ()=>null, setRestT0: ()=>{},
+          getSnapHold: ()=>null, setSnapHoldT0: ()=>{},
+          now: ()=>l2Now,
+        })
+      : null;
+    if(!_pauseApi){
+      try{ window.__l2PauseApiMissing=true; }catch(e){}
+      throw new Error('l2d_uictrl.js 未加载（暂停控制）—— 跑 py -3 scripts/deploy_gallery.py');
+    }
+    const l2SetPaused=_pauseApi.l2SetPaused;
+    /* 2026-12-07 拆分第十八批补：纯诊断出口（原实现无）。
+       理由同 __l2RelStatesRef / __l2ReleaseGroup —— 迁走的函数若无出口，
+       验收只能靠自建实例，验不到"页面绑定的是不是模块里那个"。 */
+    try{ window.__l2SetPaused=l2SetPaused; }catch(e){}
     document.getElementById('l2Pause').onclick=()=>{ l2SetPaused(!l2Paused); };
     app.ticker.add(()=>{ const g=mm.state&&mm.state.currentGroup;   // 「这条动作第几秒」的起点，随组切换重置
       if(g!==l2GroupLast){ l2GroupLast=g; l2GroupT0=l2Now(); } });
