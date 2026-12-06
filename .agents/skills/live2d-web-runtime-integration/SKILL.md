@@ -1,7 +1,7 @@
 ---
 name: live2d-web-runtime-integration
 description: 在网页里集成 Live2D Cubism Web 运行时做模型渲染与动作播放（pixi 6.5.2 + live2dcubismcore 5.1.0 + pixi-live2d-display 0.4.0 组合），覆盖 model3.json 加载、动作触发（startMotion 传参陷阱）、按部位点击触发（HitAreas 命中判定）、模型尺寸与 fit 基准、交互层反模式、内存销毁与无头 CDP 验证判据，**以及"点模型说话 + 台词字幕"层（§9：语音被下一条动作 dispose、首播竞态、按皮肤序号取词、正文与音频同源、字幕要在全屏目标内、开关验收要反向证据、"这一格没声"要先分清是没接上还是上游没下发）**，**以及逐帧探针的仪器体检前置（§25：十三条仪器 bug，含「手动 `im.update` 步进不能代替自然播放」与「冻结后首帧 extract 仍会推进一次，必须先丢弃一帧」、出帧源解耦、采样点挂 `coreModel.update` 入口、保活必须周期重发、坐标只许用页面出口、`stringify` 丢 undefined 键、pins 对比须先让渡）**，**以及「模型少了一个部件」的定性流程（§27：不透明度绑定反查必须带阳性对照、几何镜像配对区分「有件但关着」与「真的缺件」、真实播放态不冻结审计回答观感、像素差分不能当缺件证据、canvas rect 只许问页面、`getParameterId` 不存在、`getParameterIndex` 越界返回 count）**。当需要让 .moc3/.model3 模型在浏览器里"真的动起来"、或反馈"模型不动/乱抖/点不出动作/显示不全/少一只鞋少一条腿/某个部位消失"、或要在国内网络下载 Live2D 运行时库时使用。触发词：Live2D 网页播放、Cubism 运行时、pixi-live2d-display、Live2DModel 动作、模型点不动、idle 不播、HitAreas 点击、播完动作就卡死、判定区全丢、参数残留复位、模型画面是碎片堆、部件乱叠在一起、贴图错绑、Textures 顺序、加载成功但画面错乱、话没说完就被掐、一点声音都没有、台词字幕、点立绘出声、全屏没字幕、有声没字幕、audio 播放器看不见、逐帧探针、出帧源、1Hz 节流、fps 假绿、探针仪器坏了、部位消失、少一只鞋、少一条腿、部件是不是丢了、参数反查、不透明度绑定、镜像配对、参数效果测量、冻眨眼、相对阈值、整模重建。不适用于 Live2D 模型文件的 AssetBundle 逆向还原（那是 unity-assetbundle-painting-restore）与纯截图导出（headless-chrome-cdp-batch-export）。
-version: 1.10.129
+version: 1.10.130
 ---
 
 # Live2D 网页运行时集成
@@ -6273,3 +6273,30 @@ git show <拆分前commit>:gallery_src/index.html  # 取旧版
 真源是 ①冷却倒计时 ②动作进行中互斥锁，两者独立。
 验收必须构造「倒计时已清但锁仍在 ⇒ 仍 blocked」这一步，
 再用 release 后「放行」做阴性对照 —— 只测"blocked/不 blocked"无法区分是哪道闸在生效。
+
+### 第四批实测补充（2026-12-06）：门控 —— 状态所有权不能分裂
+
+迁 `_gateSets/_gateFor/_gateBlocked`（enable/ignore 白黑名单 + type=12 区间扩展门）时：
+
+**① 外部写过的状态不许搬进模块**
+`_gateEnable` / `_gateIgnore` 在 `stateApply` 里被写（页面侧 let）。
+迁进模块就要两个写入源 ⇒ 必然打架。正确做法：**只注入 getter 供模块读**，
+状态所有权留在原处。判据是「谁写」而不是「谁读」。
+
+**② 整段替换前，先列出区间内的所有独立副作用块**
+原页面在 `_gateBlocked` 之后有一段「一次性初始化 `__l2GateDbg`」的 try 块
+（因为待机组不调 `_gateSets`，出口仍须无条件存在）。
+它落在替换区间内被一起删掉 ⇒ 播待机动作前 `__l2GateDbg` 不存在
+⇒ 验收支架判"未就绪"，看起来像拆分坏了。
+⇒ **替换前把区间逐行扫一遍，有个 try/IIFE 就判断：迁移？保留？删？**
+
+**③ `--before-commit` 必须指向「该块尚未被拆」的提交**
+块拆完后，更晚的提交里会出现 `const _coolTick=_coolApi._coolTick` 这样的**绑定行**，
+它比原函数体更早出现 ⇒ `extract_fn` 先匹配到绑定行 ⇒ 比对的是绑定行
+⇒ 报一串莫名其妙的字符级 FAIL（本项目因此白调半小时）。
+⇒ 提交序号（HEAD~N）不可靠，**按"这个块在哪一次提交被拆走"回推**。
+
+**④ 模块导出名与页面侧保持完全一致（含 `_` 前缀）**
+这样静态比对不需要名字映射表，少一层正则就少一类假 FAIL。
+（本项目先试了「模块去前缀 + 脚本补前缀」，被 `_coolTick` 里含 `coolTick`
+ 导致二次加前缀弄坏，最后靠统一命名收敛。）
