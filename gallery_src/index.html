@@ -3668,8 +3668,15 @@ async function renderLive2D(s, sk){
     };
     /* 轮播：播下一条待机，并安排下一次切换 */
     let _l2RotTimer=null;
+    /* ★ 2026-12-06 用户裁定：**默认关闭自动轮播池**。
+       对齐真源：游戏是主界面 30 秒定时 + 事件池(mail/mission/main_*) + 台词驱动
+       （mainbasepainting.lua:246-270），我们这套 8 秒强切 idle 组机制完全不同，
+       且 10-07 已被双录像实证否证（8a5b782 撤销、fa1cbd4 又恢复）。
+       画廊是看资源的工具，姿态应可控 ⇒ 默认不自动切；消融开关 window.__l2EnablePoolAuto=true 恢复。
+       手动出口 __l2PoolRotate 不受此门影响（需要时仍可手动轮一条）。 */
     const _rotateIdle=()=>{
       try{
+        if(!(function(){ try{ return !!window.__l2EnablePoolAuto; }catch(e){ return false; } })()) return false;
         if(!_l2Pool||_l2Pool.length<2) return false;
         /* 用户正在看某个非待机动作（点击触发的）⇒ 不抢 */
         if(typeof isPlayingNonIdle==='function' && isPlayingNonIdle()) return false;
@@ -3718,7 +3725,13 @@ async function renderLive2D(s, sk){
         fallback:_idleGroupFallback
       });
       /* 手动轮换一次（探针/调试用） */
-      window.__l2PoolRotate=()=>{ try{ return _rotateIdle(); }catch(e){ return false; } };
+      /* 手动轮换一次（探针/调试用）：绕过默认关闭门，临时开一下再恢复原值 */
+      window.__l2PoolRotate=()=>{
+        const prev=window.__l2EnablePoolAuto;
+        try{ window.__l2EnablePoolAuto=true; return _rotateIdle(); }
+        catch(e){ return false; }
+        finally{ try{ window.__l2EnablePoolAuto=prev; }catch(e){} }
+      };
       /* 池异步到货后重建：重算 _l2Pool，若原先空则立即启动轮播 */
       window.__l2PoolRebuild=()=>{
         try{
