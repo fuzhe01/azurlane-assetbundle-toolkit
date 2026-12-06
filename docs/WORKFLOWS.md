@@ -5806,3 +5806,33 @@ py -3 -c "import json;print(json.load(open(r'Output/Live2D/ougen_8/motion/idle.m
 探针调 `window.__l2CoolClear` 得 undefined ⇒ 报「clear 后仍残留」假 FAIL。
 修法是**补纯诊断出口** `window.__l2CoolClear=_coolClear`（与既有三个同性质），
 不是改逻辑。⇒ **探针调用不存在的方法时，先查出口是否暴露，别先怀疑实现。**
+
+#### WF-69 第四批（已成）：门控迁移（2026-12-06）
+
+`_gateSets` / `_gateFor` / `_gateBlocked` 迁入 `l2d_trigger.js` 的 `createGate({...})`。
+页面 −150 行（172 行块 → 22 行工厂调用）。对应 SIREN `machineTrigger.js` 的 gate 层。
+
+**与冷却批的关键差别：状态所有权不能分裂**
+`_gateEnable` / `_gateIgnore` 是**页面侧 let**（在 stateApply 里被写），
+所以只注入 getter 供模块读，**不把状态搬进模块**——否则两个写入源必然打架。
+
+**判据**：
+1. 静态等价：`_gateFor` PASS、`_gateSets`/`_gateBlocked` EQUIV
+   （差异全在 `getRows`/`getCore12`/`global.` 三个注入点）
+2. 运行时 `verify_gate_module.py` 四项 PASS：
+   未知目标放行（阴性）、播放后 `__l2GateDbg()` 出现真实快照
+   （`lastG=touch_drag1, rowsN=107, hits=1` ⇒ 证明**真被调用**而非"定义了没接线"）、
+   快照 8 字段齐、真实区名结构完整。
+
+**⚠️ 本轮两个真坑**（都是"拆分时删掉了不该删的东西"）：
+1. **替换范围吃掉了启动期初始化**：原页面在 `_gateBlocked` 之后有一段
+   「一次性初始化 `__l2GateDbg`」的 try 块，它落在替换区间内被一起删掉
+   ⇒ 播待机动作前 `__l2GateDbg` 不存在 ⇒ 验收支架判"未就绪"。
+   ⇒ **整体替换前先列出区间内的所有独立副作用块，逐个决定迁移还是保留。**
+2. **静态校验取错旧版**：冷却拆完后，`HEAD~1` 里 `const _coolTick=_coolApi._coolTick`
+   绑定行会被 `extract_fn` 先匹配到（它比原函数早出现）⇒ 比对的是绑定行不是函数体
+   ⇒ 报了 5 个莫名其妙的字符级 FAIL。
+   ⇒ **`--before-commit` 必须指向"该块尚未被拆"的那个提交**，不是简单 N 轮前。
+
+**模块命名约定（本轮确立）**：模块内导出名与页面侧**完全一致**（保留 `_` 前缀）。
+理由：静态等价校验不需要名字映射，少一层正则就少一类假 FAIL。

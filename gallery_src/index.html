@@ -5866,178 +5866,37 @@ mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }
        旧 `_gateFor(g)` 用 `e.action || e.at.action` 找行 —— **同一动作可能有多行**
        （实测 48 组 draw 重复，动作名也可能重复），`for` 里第一个匹配就 return，
        可能漏掉后面那行的 enable/ignore。改为**收集全部匹配行并取并集**。 */
-    const _gateSets=(g)=>{
-      try{
-        /* 🔴 2026-11-05：**出口必须无条件存在**，不能只在被调用时才创建。
-           实测：`__l2GateDbg` 是 `undefined` —— 因为待机组不装载门控，
-           `play()` 里只有非待机组才调 `_gateSets` ⇒ 整段从没执行过
-           ⇒ 验收脚本调 `__l2GateDbg()` 报 `is not a function`（看起来像机制坏了）。
-           ⇒ 进函数第一件事就把出口建出来（快照初始为空）。 */
-        try{
-          if(typeof window.__l2GateDbg!=='function'){
-            const _fn=()=>window.__l2GateDbg.last||null;
-            window.__l2GateDbg=_fn;
-            window.__l2GateDbg.last=null;
-          }
-        }catch(e){}
-        const rows=((KEY2ROWS_CACHE[sk.key])||[]);
-        let en=null, ig=null;
-        let _hits=0;
-        for(const e of rows){
-          const act=e.action||(e.at&&e.at.action);
-          if(act!==g) continue;
-          _hits++;
-          /* 全部匹配行取并集（不取第一条就停） */
-          const e1=e.enable, i1=e.ignore;
-          if(Array.isArray(e1)&&e1.length){ en=en||new Set(); for(const x of e1) en.add(x); }
-          if(Array.isArray(i1)&&i1.length){ ig=ig||new Set(); for(const x of i1) ig.add(x); }
-        }
-          /* ★★★ 2026-11-15 L4：**接入 `type=12 DRAG_EXTEND_ACTION_RULE`**
-             ## 真源（live2ddrag.lua:1175-1178 + :1281-1314）
-             ```lua
-             elseif type == DRAG_EXTEND_ACTION_RULE(12) then
-                 if not extendActionFlag then extendActionFlag = true end   -- 只置标志
-             ```
-             `checkActionInExtendFlag`（:1303-1311）：
-             ```lua
-             ignoreList = actionTriggerActive.ignore
-             enableList = actionTriggerActive.enable
-             if contains(ignoreList, actionName) then 忽略 = true end
-             if contains(enableList, actionName) then 必播 = true end
-             ```
-             消费点 `live2dpainting.lua:194-205`：播放前遍历所有 drag，
-             `getExtendAction()` 为真就拿它的 ignore/enable 判当前动作。
-             ## 本项目数据（24 行）
-             ```
-             全部 24 行：action 为空、enable 为空、**ignore 非空**
-             ignore 内容如 ['main_1','main_2','main_3',...] 或 ['idle','main_1',...]
-             at.num = 参数区间（如 [0.01, 10]）
-             ```
-             ## 为什么这里合并而不是单独建一条通道
-             `_gateSets` 已经是「动作名 → enable/ignore 并集」的唯一入口；
-             type=12 的语义恰好就是「额外的黑名单来源」⇒ 并进去即可，
-             不需要第二个判定点（与本项目反复强调的「单一写入源」一致）。
-             ## 注意
-             `_gateSets(g)` 的 `g` 是当前要播的动作名；
-             type=12 的 ignore 是「哪些动作不该被这个区响应」，
-             所以应当**并入黑名单**（与当前 g 无关，它是常驻规则）。 */
-          try{
-            for(const _e12 of rows){
-              const _at=_e12.at||{};
-              if(Number(_at.type)!==12) continue;
-              const _ig=_e12.ignore;
-              if(Array.isArray(_ig)&&_ig.length){
-                ig=ig||new Set();
-                for(const _x of _ig) ig.add(_x);
-                window.__l2ExtendN=(window.__l2ExtendN||0)+1;
-              }
-            }
-          }catch(e){}
-        /* ★ 只读诊断出口（2026-11-04 加，2026-11-05 修形态）：
-           暴露「看到了什么」，用于区分「缓存为空」vs「g 不匹配」vs「数据本身没 enable」。
-           🔴 **旧写法是 IIFE，不是函数**：
-           ```js
-           window.__l2GateDbg=(()=>{ const d = window.__l2GateDbg || {}; … return d; })();
-           ```
-           ⇒ 它把 `__l2GateDbg` 变成一个**对象快照**，而 `_gateSets` 每帧被调用
-             ⇒ 每帧覆盖一次；**外部调 `__l2GateDbg()` 会报 `is not a function`**
-             （实测：`verify_idle_change.py` 直接 TypeeError，看起来像「机制坏了」，
-               其实只是出口形态错）。
-           ⇒ 改成 **可调用函数 + 内部保存最近一次快照**：
-              `__l2GateDbg()` 返回最新快照；`__l2GateDbg.last` 也是它。
-           这样既保留诊断能力，又是合法函数（验收脚本可直接调）。 */
-        try{
-          const _d=(()=>{
-            const d={};
-            d.lastG = g;
-            d.rowsN = rows.length;
-            d.hits = _hits;
-            d.enN = en?en.size:0;
-            d.igN = ig?ig.size:0;
-            d.skKey = String(sk.key);
-            d.cacheHasSk = !!(KEY2ROWS_CACHE[sk.key]);
-            d.enable = en? Array.from(en) : null;
-            d.ignore = ig? Array.from(ig) : null;
-            return d;
-          })();
-          if(typeof window.__l2GateDbg!=='function'){
-            const _fn=()=>window.__l2GateDbg.last||null;
-            window.__l2GateDbg=_fn;
-          }
-          window.__l2GateDbg.last=_d;
-        }catch(e){}
-        return {enable:en, ignore:ig};
-      }catch(e){}
-      return {enable:null, ignore:null};
-    };
-    /* 一次性初始化 gate 诊断出口（见 _gateSets 顶部注释：待机组不调它，但出口仍需存在） */
+    /* ═══ 2026-12-06 拆分第四批（对照 SIREN `machineTrigger.js` 的 gate 层）═══
+       `_gateSets` / `_gateFor` / `_gateBlocked` 已迁入
+       `gallery_src/l2d_trigger.js` 的 `createGate({...})` 工厂。
+       `_gateEnable` / `_gateIgnore` 是**页面侧 let**（stateApply 里写），
+       所以只注入 getter 供模块读，不迁走状态所有权。
+       历史判据（多行取并集、type12 左开右闭且"区间不满足≠拦"、
+       出口必须无条件存在）已随代码迁入模块注释。 */
+    const _gateApi = (window.L2DTrigger && window.L2DTrigger.createGate)
+      ? window.L2DTrigger.createGate({
+          getSkinKey: ()=>sk.key,
+          getRows: ()=>{ try{ return KEY2ROWS_CACHE[sk.key]||[]; }catch(e){ return []; } },
+          getCore12: ()=>{ try{ return (mdl&&mdl.internalModel&&mdl.internalModel.coreModel)||null; }catch(e){ return null; } },
+          getGateEnable: ()=>_gateEnable,
+          getGateIgnore: ()=>_gateIgnore,
+        })
+      : null;
+    if(!_gateApi){
+      try{ window.__l2GateApiMissing=true; }catch(e){}
+      throw new Error('l2d_trigger.js 未加载（门控模块）—— 跑 py -3 scripts/deploy_gallery.py');
+    }
+    const _gateSets=_gateApi._gateSets, _gateFor=_gateApi._gateFor, _gateBlocked=_gateApi._gateBlocked;
+    /* 一次性初始化 gate 诊断出口：待机组不调 `_gateSets`，但出口仍需**无条件存在**
+       （原实现此处有一段等价代码，拆分时随整段一并迁移；这里补回启动期初始化，
+        否则验收脚本在播待机动作前调 `__l2GateDbg()` 会得 undefined）。 */
     try{
       if(typeof window.__l2GateDbg!=='function'){
         const _f=()=>window.__l2GateDbg.last||null;
         window.__l2GateDbg=_f; window.__l2GateDbg.last=null;
       }
     }catch(e){}
-    const _gateFor=(g)=>{                     /* 保留旧签名：返回 ignore 集合（供旧调用点） */
-      const s=_gateSets(g);
-      return s.ignore;
-    };
-    const _gateBlocked=(target)=>{
-    if(!target) return false;
-    /* ① 白名单：`enable` 非空且目标不在其中 ⇒ 拦（真源 `live2d.lua:190`）*/
-    if(_gateEnable && _gateEnable.size>0 && !_gateEnable.has(target)) return true;
-    /* ② 黑名单：`ignore` 非空且目标在其中 ⇒ 拦（真源 `live2d.lua:196`）*/
-    if(_gateIgnore && _gateIgnore.has(target)) return true;
-    /* ═══ ③ 🔴 2026-12-04：type=12 扩展门的**区间判定**（此前完全缺失）═══
-    ## 真源（`live2ddrag.lua:1281-1314 checkActionInExtendFlag`；
-            SIREN machineTrigger.js:212-224 同构）
-    ```lua
-    if not extendActionFlag then ... end          -- 前置：标志位
-    if not (num[0] < v and v <= num[1]) then return nil end   -- ★ 左开右闭
-    if ignore 含 target then return "block" end
-    if enable 含 target then return "pass"  end
-    return nil
-    ```
-    ## 我们此前的缺口
-    L5330-5341 只做了「把 type=12 的 ignore 无条件并进黑名单」——
-    **完全没有区间判定**，而且「无条件并入」本身也不对：
-    真源里区间是第一道门，参数不在 `(num[0], num[1]]` 内 ⇒ 这一行规则**不适用**
-    （不是"拦"，是"这条规则不参与裁决"）。
-    ## 语义要精确：区间不满足 ≠ 拦
-    · 区间不满足 ⇒ 该行 ignore 不生效 ⇒ 不影响放行
-    · 区间满足 且 target 在 ignore ⇒ block
-    ⚠️ 所以这里**不能**"区间不满足就 return true"。必须**逐行**判：
-       只有区间满足的行，其 ignore 才计入。全局合并集（②）对这个语义是错的，
-       但②覆盖的是 `live2d.lua:196` 的**全局** ignore（另一条真源），两者并存不冲突。 */
-    try{
-    const _rows12=(typeof KEY2ROWS_CACHE!=='undefined' && KEY2ROWS_CACHE && KEY2ROWS_CACHE[sk.key])||null;
-    if(_rows12 && _rows12.length){
-    const _core12=(mdl&&mdl.internalModel&&mdl.internalModel.coreModel)||null;
-    if(_core12){
-    for(const _r12 of _rows12){
-    const _at12=_r12&&_r12.at;
-    if(!_at12 || Number(_at12.type)!==12) continue;
-    const _num12=_at12.num;
-    if(!Array.isArray(_num12) || _num12.length<2) continue;   /* 无区间 ⇒ 该行不参与 */
-    const _pn12=_at12.parameter||null;
-    if(!_pn12) continue;
-    const _pi12=_core12.getParameterIndex(String(_pn12));
-    if(_pi12<0) continue;
-    const _pv12=+_core12.getParameterValueByIndex(_pi12);
-    if(!isFinite(_pv12)) continue;
-    const _lo12=+_num12[0], _hi12=+_num12[1];
-    /* ★ 左开右闭：num[0] < v <= num[1] */
-    if(!(_lo12<_pv12 && _pv12<=_hi12)) continue;              /* 区间不满足 ⇒ 该行不适用 */
-    const _ig12=_r12.ignore;
-    if(Array.isArray(_ig12)&&_ig12.length&&_ig12.indexOf(target)>=0){
-    try{ window.__l2ExtendBlockedN=(window.__l2ExtendBlockedN||0)+1; }catch(e){}
-    return true;
-    }
-    }
-    }
-    }
-    }catch(e){ try{ window.__l2ExtendErr=String(e).slice(0,120); }catch(e2){} }
-    return false;
-    };
+
     /* 调试/验收出口（只读）：门控是闭包内 let，探针读不到，必须问页面本身 */
     try{
       window.__l2Gate=(target)=>({
