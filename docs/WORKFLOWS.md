@@ -6226,3 +6226,41 @@ py -3 scripts/diag/assess_split_candidate.py --all               # 扫全 render
 **判断：不拆**——每个只有 3-19 行，搬到模块里净增跨文件跳转成本，
 且分属视线跟随 / STOGS / 序列播放等不同子系统，拆完形不成完整的一条链。
 （`_pickNext`/`_l2PoolIdx` 属轮播池默认关闭机制，是死路径，更不该拆。）
+
+#### WF-69 第十五批（已成）：三个短函数（2026-12-07）
+
+`_drawsOfGroup` → `l2d_rows.js`、`_idleNumOf` → `l2d_util.js`、`prange`(+`_rangeCache`) → `l2d_hud.js`。
+页面 −21 行。
+
+**⚠️ 本批唯一的真问题：函数定义早于模块工厂创建 ⇒ TDZ**
+```
+_drawsOfGroup  定义 L5776  ← _rowsApi 创建 L7155
+prange         定义 L6824  ← _hudApi  创建 L10671
+```
+直接写 `const _drawsOfGroup=_rowsApi._drawsOfGroup` 会在 L5776 撞 TDZ。
+**解法：运行时从 window 取**（工厂创建后立即挂 `window.__l2RowsApiRef` / `__l2HudApiRef`）：
+```js
+const _drawsOfGroup=(g)=>{ const a=window.__l2RowsApiRef; return a?a._drawsOfGroup(g):[]; };
+const prange=(id,factor)=>{ const a=window.__l2HudApiRef; return a?a.prange(id,factor):[-factor,factor]; };
+```
+**为什么不直接把工厂提前**：`_rowsApi`/`_hudApi` 的工厂块各自带 4~5 个绑定与 throw 检查，
+整体搬家会打乱前十四批的定位与注释；window 延迟解析是等价且改动最小的做法。
+
+**调用点安全性必须逐一核对**（不能只看"应该没问题"）：
+- `_releaseGroup(lg)` 在 `_fallbackOnce`（L5138）——**动作播完的运行时回调**，
+  必然在 `renderLive2D` 完成后触发 ⇒ 那时引用已挂上，安全。
+- `_idleNumOf` 在 L4058/L4740 —— 走 `window.L2DUtil` 直取（模块加载即存在），无 TDZ。
+- `prange` 无其他调用点（仅通过 `__l2LookRange` 间接用）。
+
+**判据**：静态 3/3（`_idleNumOf` 127 / `prange` 307 字符逐字；`_drawsOfGroup` EQUIV）；
+运行时 15 项全 PASS（含 `prange` 同参数命中缓存「同引用」、兜底 `touch_dragN → TouchDragN`、
+`idle`/`idle0`/`main_1`/`undefined` 五种输入、真实链路 `__l2DrawsOfGroup('touch_drag1')` 返回 `["TouchDrag1"]`）。
+
+**⚠️ 11 个短函数候选的实际分层**（本轮逐个查后）
+| 归类 | 数量 | 例 |
+|---|---|---|
+| ✅ 真可拆（已做） | 3 | `_drawsOfGroup` `_idleNumOf` `prange` |
+| ⏸ 可拆（依赖已迁函数/共享视线状态） | 4 | `_releaseGroup` / `_lookWrite` / `_lookValsNow` / `_gyroValsNow` |
+| ❌ **不是模块级函数** | 2 | `_rowsD` `_rm`（缩进更深，是某函数内的局部 const） |
+| ❌ 深度状态耦合（8+ 页面状态） | 2 | `stepSeqAll`（seqAllOn/Idx/groups/play/sel）、`l2SetPaused`（btn/mdl/l2PauseT0/amb/rest/snapHold） |
+⇒ **"短"不等于"可拆"**；引用少也不等于——还要看**作用域层级**和**状态耦合数**。

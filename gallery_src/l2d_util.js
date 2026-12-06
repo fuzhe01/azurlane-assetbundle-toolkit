@@ -33,5 +33,14 @@
     return Math.max(-lim, Math.min(lim, v));
   };
 
-  global.L2DUtil = { _type3NeedMs, rectOf, inView, clampPanValue, _version: 1 };
+  /* 动作组名 → idle 序号。`idle` 视作 1（与真源 idleIndex 命名一致）。 */
+  const _idleNumOf = (g) => {
+    try {
+      const m = /^idle(\d*)$/.exec(String(g || ''));
+      if (!m) return null;
+      return m[1] === '' ? 1 : parseInt(m[1], 10);
+    } catch (e) { return null; }
+  };
+
+  global.L2DUtil = { _type3NeedMs, rectOf, inView, clampPanValue, _idleNumOf, _version: 2 };
 })(typeof window !== 'undefined' ? window : globalThis);

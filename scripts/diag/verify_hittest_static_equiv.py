@@ -113,6 +113,8 @@ def normalize(code):
     c = c.replace(',}', '}')
     # 第十一批（rows）：模块用 getRelRowsOf() 注入，旧版直接调 _relRowsOf()
     c = c.replace('getRelRowsOf()', '_relRowsOf()')
+    # 第十五批（prange）：模块内经 getCore() 注入后局部命名 core，旧版直接用 cm
+    c = c.replace('core.getParameterM', 'cm.getParameterM')
     # 装扮几何（第六批）：模块内 _cosNdNow() 取 drawable 数，旧版直接用 const _cosNd
     c = c.replace('_cosNdNow()', '_cosNd')
     # 门控块的中转变量（模块为注入加的，旧版没有）

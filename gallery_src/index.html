@@ -4046,13 +4046,10 @@ try{
        ```
        ⚠️ 键统一用 `String(...)`：导出侧把 int 键写成字符串（`{'1': 0}`）。
        ⚠️ 只收 `typeof v==='number'`，与旧行为一致（不把非数值塞进 pins）。 */
-    const _idleNumOf=(g)=>{
-      try{
-        const m=/^idle(\d*)$/.exec(String(g||''));
-        if(!m) return null;
-        return m[1]==='' ? 1 : parseInt(m[1], 10);   /* `idle` 视作 1（与真源 idleIndex 命名一致）*/
-      }catch(e){ return null; }
-    };
+    /* `_idleNumOf` 已迁入 l2d_util.js（纯正则，零依赖；用 window 直取，无 TDZ） */
+    const _idleNumOf=(window.L2DUtil&&window.L2DUtil._idleNumOf)||((g)=>{
+      const m=/^idle(\d*)$/.exec(String(g||'')); if(!m) return null;
+      return m[1]===''?1:parseInt(m[1],10); });
     const _truthStateFor=(g)=>{
       try{
         const rows=((KEY2ROWS_CACHE[sk.key])||[]);
@@ -5773,25 +5770,11 @@ mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }
        我们的锁按「区名」索引 ⇒ 回落后要知道该动作组由哪些区触发。
        ⚠️ 一个动作组可能被多个区驱动（48 组有此情况），锁的语义是
           「该区在动作进行中不可再触发」⇒ 回落时**全部释放**（保守且等价）。 */
-    const _drawsOfGroup=(g)=>{
-      try{
-        const want=String(g||'');
-        if(!want) return [];
-        const out=[];
-        const rows=(KEY2ROWS_CACHE[sk.key])||[];
-        for(const r of rows){
-          if(!r) continue;
-          const a=r.action;
-          const hit = Array.isArray(a)? a.includes(want) : (String(a||'')===want);
-          if(hit && r.draw) out.push(String(r.draw));
-        }
-        if(!out.length){
-          const mm2=want.match(/^(?:touch_)?drag(\d+)/i);
-          if(mm2) out.push('TouchDrag'+mm2[1]);
-        }
-        return out;
-      }catch(e){ return []; }
-    };
+    /* `_drawsOfGroup` 已迁入 l2d_rows.js。
+       ⚠️ 本函数定义（L5776）**早于** `_rowsApi`（L7168）⇒ 直接引用会 TDZ。
+       改为运行时从 window 取（工厂实例在下方创建后即挂上）。 */
+    const _drawsOfGroup=(g)=>{ try{ const a=window.__l2RowsApiRef; return a?a._drawsOfGroup(g):[]; }
+      catch(e){ return []; } };
     const _releaseGroup=(g)=>{
       try{ for(const d of _drawsOfGroup(g)) _coolRelease(d); }catch(e){}
     };
@@ -6820,16 +6803,10 @@ mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }
         const lk=m&&m.look; return (lk&&lk.length)?lk:LOOK_DEFAULT; }catch(e){ return LOOK_DEFAULT; }
     };
     /* 参数值域缓存：coreModel.getParameterMaximumValueById / Minimum，拿不到就回落 ±factor */
-    const _rangeCache={};
-    const prange=(id, factor)=>{
-      if(_rangeCache[id]) return _rangeCache[id];
-      let lo=-factor, hi=factor;
-      try{
-        const a=cm.getParameterMinimumValueById(id), b=cm.getParameterMaximumValueById(id);
-        if(typeof a==='number'&&typeof b==='number'&&isFinite(a)&&isFinite(b)&&b>a){ lo=a; hi=b; }
-      }catch(e){}
-      _rangeCache[id]=[lo,hi]; return _rangeCache[id];
-    };
+    /* `_rangeCache` + `prange` 已迁入 l2d_hud.js（参数值域，带缓存）。
+       ⚠️ 本函数定义（L6824）**早于** `_hudApi`（L10671）⇒ 同样用 window 延迟解析。 */
+    const prange=(id, factor)=>{ try{ const a=window.__l2HudApiRef;
+        return a?a.prange(id,factor):[-factor,factor]; }catch(e){ return [-factor,factor]; } };
     /* 与 __l2LookTableNow 同理：ticker 里必须走 window 出口，不依赖闭包可见性 */
     try{ window.__l2LookRange=prange; }catch(e){}
     try{ window.__l2LookTable=lookTable; window.__l2LookRange=prange; }catch(e){}
@@ -7175,6 +7152,7 @@ mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }
       try{ window.__l2RowsApiMissing=true; }catch(e){}
       throw new Error('l2d_rows.js 未加载（配置行查询）—— 跑 py -3 scripts/deploy_gallery.py');
     }
+    try{ window.__l2RowsApiRef=_rowsApi; }catch(e){}
     const _reactPosRows=_rowsApi._reactPosRows;
     const _delayedGroups=_rowsApi._delayedGroups;
     const relRowsForDraw=_rowsApi.relRowsForDraw;
@@ -10675,6 +10653,7 @@ mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }
       try{ window.__l2HudApiMissing=true; }catch(e){}
       throw new Error('l2d_hud.js 未加载（参数平滑）—— 跑 py -3 scripts/deploy_gallery.py');
     }
+    try{ window.__l2HudApiRef=_hudApi; }catch(e){}
     const _smoothTw=_hudApi.tweenRef();
     const setParamSmooth=_hudApi.setParamSmooth;
     /* ★ 2026-11-05（§289）只读出口：`_smoothTw` 的帧内进度。
@@ -15364,6 +15343,10 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
     /* 取某区的档位序列条目（用于点击路径） */
     /* `_partStepRows` 已迁入 l2d_rows.js */
     try{ window.__l2PartStep=firePartStep; window.__l2PartStepRows=_partStepRows; }catch(e){}
+    /* 2026-12-07 拆分第十五批补：纯诊断出口，暴露 `_drawsOfGroup`（已迁 l2d_rows.js）。
+       理由同 __l2RelStatesRef —— 迁走的函数若无出口，验收只能靠自建实例，
+       验不到"页面绑定的是不是同一个"。 */
+    try{ window.__l2DrawsOfGroup=_drawsOfGroup; }catch(e){}
 
     /* ═══ 2026-11-05 port：真源 `updatePartsParameter` 的**拖动吸附**（`live2ddrag.lua:309-363`）═══
 

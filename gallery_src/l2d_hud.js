@@ -59,11 +59,26 @@
 
     const tweenRef = () => _smoothTw;
 
-    const reset = () => {
-      for (const k of Object.keys(_smoothTw)) delete _smoothTw[k];
+    /* 参数值域（带缓存）。取不到时退回 [-factor, factor]。
+     ⚠️ 缓存在模块内：同一参数名只查一次 core。 */
+    let _rangeCache = Object.create(null);
+    const prange = (id, factor) => {
+      if (_rangeCache[id]) return _rangeCache[id];
+      let lo = -factor, hi = factor;
+      try {
+        const core = getCore();
+        const a = core.getParameterMinimumValueById(id), b = core.getParameterMaximumValueById(id);
+        if (typeof a === 'number' && typeof b === 'number' && isFinite(a) && isFinite(b) && b > a) { lo = a; hi = b; }
+      } catch (e) {}
+      _rangeCache[id] = [lo, hi]; return _rangeCache[id];
     };
 
-    return { setParamSmooth, _getParam, smoothDebug, tweenRef, reset };
+    const reset = () => {
+      for (const k of Object.keys(_smoothTw)) delete _smoothTw[k];
+      _rangeCache = Object.create(null);
+    };
+
+    return { setParamSmooth, _getParam, smoothDebug, tweenRef, prange, reset };
   }
 
   global.L2DHud = { createHudParams, _version: 1 };

@@ -73,7 +73,30 @@
       } catch (e) { return []; }
     };
 
-    return { _partStepRows, _delayedGroups, _reactPosRows, relRowsForDraw };
+    /* 某动作组名 → 驱动它的区名列表。
+       同一动作组可能被多个区驱动（实测 48 组有此情况）。
+       兜底：`touch_dragN` 匹配不到时按命名约定反推 `TouchDragN`。 */
+    const _drawsOfGroup = (g) => {
+      try {
+        const want = String(g || '');
+        if (!want) return [];
+        const out = [];
+        const rows = (getRows()) || [];
+        for (const r of rows) {
+          if (!r) continue;
+          const a = r.action;
+          const hit = Array.isArray(a) ? a.includes(want) : (String(a || '') === want);
+          if (hit && r.draw) out.push(String(r.draw));
+        }
+        if (!out.length) {
+          const mm2 = want.match(/^(?:touch_)?drag(\d+)/i);
+          if (mm2) out.push('TouchDrag' + mm2[1]);
+        }
+        return out;
+      } catch (e) { return []; }
+    };
+
+    return { _partStepRows, _delayedGroups, _reactPosRows, relRowsForDraw, _drawsOfGroup };
   }
 
   global.L2DRows = { createRowQueries, _version: 1 };
