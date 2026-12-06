@@ -33720,3 +33720,21 @@ v4（同 Tab Page.navigate）：relKeysN=2, relLoaded=1  ← 真结果
 - `scripts/diag/verify_relation_save.py` / `verify_relation_save2.py` / `verify_relation_save3.py` /
   `verify_relation_save4.py`：闭环验证四版（前三版的方法错误保留作对照）
 - `scripts/diag/update_parity_round2.py`：对账表状态更新
+
+---
+
+## §652 探针等"被测出口"就绪，不要等上游 model（2026-12-06）
+
+**现象**：`verify_pool_auto_off.py` 在 8777 服务重启后三项判据全假 FAIL
+（`currentGroup=''`、`__l2PoolRotate is not a function`）。
+
+**根因**：就绪门只等 `window.__l2ModelRef` 存在。实测页面经历
+`about:blank`（readyState 天生 complete）→ `chrome-error://chromewebdata/`（服务短暂不可达）
+→ 真页面，model 出口出现时 `currentGroup` 与 pool 出口仍未就绪（技能 §7.3 的同款坑）。
+
+**修法**：门改为 `currentGroup 非空 && typeof __l2PoolInfo==='function' && typeof __l2PoolRotate==='function'`，
+即等被测量的那个出口真在，不等上游信号。服务稳定后三判据 PASS：
+默认 24s group 恒 `idle` / 手动出口 `idle→idle44` / 设 `__l2EnablePoolAuto=true` 后 24s 出现 3 个不同组。
+
+**附带**：`Start-Process py -m http.server` 起的 8777 会被会话回收（`Get-NetTCPConnection` 无监听、
+HTTP 积极拒绝）；目视/探针前先 HTTP HEAD 探活，死了就用 `-PassThru` 重启并立刻确认 200。

@@ -22,13 +22,17 @@ def main():
     pg = cdp_helper.open_page(URL, win=(1400, 900), tag='pooloff')
     ok = True
     try:
-        for _ in range(60):
+        # 就绪判据（技能 §7.3）：等被测出口真存在，不是等上游的 __l2ModelRef。
+        # 只等 model 会假就绪——currentGroup 空、__l2PoolRotate 未注册，三项判据全假 FAIL。
+        for _ in range(90):
             v = pg.ev("(function(){var m=window.__l2ModelRef&&window.__l2ModelRef();"
-                      "return (m&&typeof window.__l2PoolInfo==='function')?1:0})()")
+                      "var g=(m&&(m.internalModel.motionManager.state||{}).currentGroup)||'';"
+                      "return (g&&typeof window.__l2PoolInfo==='function'&&"
+                      "typeof window.__l2PoolRotate==='function')?1:0})()")
             if str(v).strip() in ('1', 'True'):
                 break
             time.sleep(1)
-        time.sleep(2)
+        time.sleep(1)
         flag = pg.ev("(function(){return String(window.__l2EnablePoolAuto)})()")
         print('默认 flag =', flag, '(期望 undefined)')
         if flag not in ('undefined', 'None'):
