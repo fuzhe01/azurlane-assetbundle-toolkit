@@ -695,7 +695,8 @@ function loadSpineRuntime(){
 <script src="./l2d_hud.js"></script>  <!-- Live2D 参数平滑（拆分第八批） -->
 <script src="./l2d_motion.js"></script>
 <script src="./l2d_util.js"></script>
-<script src="./l2d_rows.js"></script>  <!-- Live2D 配置行查询（第十一批） -->  <!-- Live2D 零依赖工具（第十批） -->  <!-- Live2D 曲线纯函数（拆分第九批） -->
+<script src="./l2d_rows.js"></script>
+<script src="./l2d_target.js"></script>  <!-- Live2D 目标值存储（第十二批） -->  <!-- Live2D 配置行查询（第十一批） -->  <!-- Live2D 零依赖工具（第十批） -->  <!-- Live2D 曲线纯函数（拆分第九批） -->
 <script src="water_bg.js"></script>   <!-- 水面背景（三页共用，正本 gallery_src/water_bg.js） -->
 <script src="site_bg_live.js"></script>  <!-- 动态网站背景：Spine / Live2D（三页共用，正本 gallery_src/site_bg_live.js） -->
 <script src="./index.js"></script>
@@ -12358,47 +12359,22 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
        换名会牵动 10+ 处调用与全部验收脚本 —— 那不是「收敛」，是「大改」。
        本层把**写入**收敛，读取保持兼容。
        ⚠️ 将来若要彻底改名，先全量 grep 确认消费方，再一次性改。 */
-    const _tvStore = (window.__l2DragTarget = window.__l2DragTarget || Object.create(null));
-    const _tvAudit = Object.create(null);      /* pid → {src: count} */
-    const _tvWriteN = { n: 0 };
-    /* 目标值写入（唯一出口）。src 只用于诊断，不影响行为。 */
-    const targetValueSet = (pid, v, src) => {
-      try{
-        const p = String(pid == null ? '' : pid);
-        if(!p) return false;
-        if(typeof v !== 'number' || !isFinite(v)) return false;
-        _tvStore[p] = v;
-        const s = String(src || 'unknown');
-        (_tvAudit[p] = _tvAudit[p] || Object.create(null))[s] =
-          ((_tvAudit[p][s] || 0) + 1);
-        _tvWriteN.n++;
-        return true;
-      }catch(e){ return false; }
-    };
-    /* 目标值读取（唯一出口）。没有目标时返回 fallback。 */
-    const targetValueGet = (pid, fallback) => {
-      try{
-        const p = String(pid == null ? '' : pid);
-        if(!p) return fallback;
-        const v = _tvStore[p];
-        return (typeof v === 'number' && isFinite(v)) ? v : fallback;
-      }catch(e){ return fallback; }
-    };
-    /* 目标值删除（松手回弹 / 切模型时用） */
-    const targetValueDel = (pid, src) => {
-      try{
-        const p = String(pid == null ? '' : pid);
-        if(!p) return false;
-        const had = Object.prototype.hasOwnProperty.call(_tvStore, p);
-        delete _tvStore[p];
-        if(had){
-          const s = String(src || 'unknown');
-          (_tvAudit[p] = _tvAudit[p] || Object.create(null))['del:'+s] =
-            ((_tvAudit[p]['del:'+s] || 0) + 1);
-        }
-        return had;
-      }catch(e){ return false; }
-    };
+    /* ═══ 2026-12-06 拆分第十二批：目标值存储（单一写入出口）═══
+       `_tvStore` / `_tvAudit` / `_tvWriteN` + Set/Get/Del 三函数
+       迁入 `gallery_src/l2d_target.js` 的 `createTargetStore()`。
+       ⚠️ `_tvStore` 必须与 `window.__l2DragTarget` 同一对象（既有验收脚本按该名读），
+          模块内已保留该挂载；页面侧这里只做同名绑定。 */
+    const _tvApi = (window.L2DTarget && window.L2DTarget.createTargetStore)
+      ? window.L2DTarget.createTargetStore()
+      : null;
+    if(!_tvApi){
+      try{ window.__l2TvApiMissing=true; }catch(e){}
+      throw new Error('l2d_target.js 未加载（目标值存储）—— 跑 py -3 scripts/deploy_gallery.py');
+    }
+    const _tvStore=_tvApi._tvStore, _tvAudit=_tvApi._tvAudit, _tvWriteN=_tvApi._tvWriteN;
+    const targetValueSet=_tvApi.targetValueSet;
+    const targetValueGet=_tvApi.targetValueGet;
+    const targetValueDel=_tvApi.targetValueDel;
     /* 审计出口：按 pid 聚合来源。出现 'unknown' ⇒ 还有绕过出口的写入点。 */
     try{
       window.__l2TargetSet = targetValueSet;

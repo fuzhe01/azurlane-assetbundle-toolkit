@@ -6105,3 +6105,28 @@ inView 三种内外情形、clampPan 夹值与不夹）。
 | `_idleApplyFor` | 依赖 `_cur3idle`/`_idleNumOf`/`_ix` 三个闭包态 |
 | `_lookWrite` | 依赖 `_lookViaPE` |
 | `clickDeferred` | 零外部依赖，但只有 1 处调用且逻辑极短（3 行），拆出去净增代码 |
+
+#### WF-69 第十二批（已成）：目标值存储（2026-12-06）
+
+`_tvStore` / `_tvAudit` / `_tvWriteN` + `targetValueSet/Get/Del`
+迁入 `l2d_target.js` 的 `createTargetStore()`。页面 −25 行。
+
+**为什么整组迁而不是只迁读删**：`targetValueSet` 是**唯一写入出口**
+（本项目"单一写入源"原则的落地），只迁 Get/Del 会让表的所有权分裂成两半。
+
+**⚠️ 本批的核心契约（必须验）**
+`_tvStore` **必须与 `window.__l2DragTarget` 是同一个对象**——
+`_initOvHold` 消费段、多个探针、`verify_*` 脚本都按这个名字读它。
+换引用 = 全部验收脚本静默失效（读到空表但看不出错）。
+模块内保留了 `window.__l2DragTarget = ... || Object.create(null)` 挂载，
+判据 T4/T5c 专门验对象同一性（`inst.storeRef() === window.__l2DragTarget`）。
+
+**判据**：
+- 静态 3/3 **逐字相同**（283 / 171 / 303 字符）
+- 运行时 14 项全 PASS：写读/非法值拒绝（NaN、字符串）/空 pid fallback/
+  del 幂等（true→false）/审计来源记录/四出口齐/**对象同一性**/页面写→模块读
+
+**⚠️ 审计出口要跟着迁**
+`__l2TargetAudit` / `__l2TargetAuditClear` 直接引用 `_tvAudit` 和 `_tvWriteN`。
+迁表时若只迁声明不迁出口，会得到"出口存在但读的是旧表"——本批把它们保留在页面侧，
+通过模块暴露的 `_tvAudit`/`_tvWriteN` 引用（与 `_smoothTw` 同一手法）。
