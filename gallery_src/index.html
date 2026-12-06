@@ -694,7 +694,8 @@ function loadSpineRuntime(){
 <script src="./l2d_split.js"></script>  <!-- Live2D 分屏线（拆分第七批） -->
 <script src="./l2d_hud.js"></script>  <!-- Live2D 参数平滑（拆分第八批） -->
 <script src="./l2d_motion.js"></script>
-<script src="./l2d_util.js"></script>  <!-- Live2D 零依赖工具（第十批） -->  <!-- Live2D 曲线纯函数（拆分第九批） -->
+<script src="./l2d_util.js"></script>
+<script src="./l2d_rows.js"></script>  <!-- Live2D 配置行查询（第十一批） -->  <!-- Live2D 零依赖工具（第十批） -->  <!-- Live2D 曲线纯函数（拆分第九批） -->
 <script src="water_bg.js"></script>   <!-- 水面背景（三页共用，正本 gallery_src/water_bg.js） -->
 <script src="site_bg_live.js"></script>  <!-- 动态网站背景：Spine / Live2D（三页共用，正本 gallery_src/site_bg_live.js） -->
 <script src="./index.js"></script>
@@ -7157,22 +7158,25 @@ mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }
        ⚠️ 只在**该模型真有 `react_pos` 行**时才跑（其余模型零开销）。
        ⚠️ 与 `gyro` 是**两个独立机制**：gyro 走 `l2d_runtime_meta` 的 `gyro` 表（仅 6 模型，
           多为背景视差/触摸点），react_pos 走 `ship_l2d_map`（25 模型，多为视线/身体角度）。 */
-    const _reactPosRows=()=>{
-      try{
-        const out=[];
-        const rows=(KEY2ROWS_CACHE[sk.key])||[];
-        for(const r of rows){
-          if(!r||!r.param) continue;
-          const x=(typeof r.react_pos_x==='number')? r.react_pos_x : null;
-          const y=(typeof r.react_pos_y==='number')? r.react_pos_y : null;
-          /* 真源判据：`2` 视为「该轴有值」——0 也算（`react_pos_x ~= 0` 才算有值，
-             见 `live2ddrag.lua:53-54` 的构造 ⇒ **0 视为未设置**） */
-          if((x===null||x===0) && (y===null||y===0)) continue;
-          out.push({param:String(r.param), x:(x===0?null:x), y:(y===0?null:y)});
-        }
-        return out;
-      }catch(e){ return []; }
-    };
+    /* ═══ 2026-12-06 拆分第十一批：配置行查询（只读过滤）═══
+       `_partStepRows` / `_delayedGroups` / `_reactPosRows` / `relRowsForDraw`
+       迁入 `gallery_src/l2d_rows.js` 的 `createRowQueries({getRows,getRelRowsOf})`。
+       这四个只读 `KEY2ROWS_CACHE[sk.key]`（或已预过滤的 `_relRowsOf`），
+       纯过滤、无副作用 ⇒ 通过 getter 注入后与拆分前逐字等价。 */
+    const _rowsApi = (window.L2DRows && window.L2DRows.createRowQueries)
+      ? window.L2DRows.createRowQueries({
+          getRows: ()=>{ try{ return KEY2ROWS_CACHE[sk.key]||[]; }catch(e){ return []; } },
+          getRelRowsOf: ()=>_relRowsOf(),
+        })
+      : null;
+    if(!_rowsApi){
+      try{ window.__l2RowsApiMissing=true; }catch(e){}
+      throw new Error('l2d_rows.js 未加载（配置行查询）—— 跑 py -3 scripts/deploy_gallery.py');
+    }
+    const _reactPosRows=_rowsApi._reactPosRows;
+    const _delayedGroups=_rowsApi._delayedGroups;
+    const relRowsForDraw=_rowsApi.relRowsForDraw;
+    const _partStepRows=_rowsApi._partStepRows;
     try{ window.__l2ReactPosRows=_reactPosRows; }catch(e){}
     app.ticker.add(()=>{
       try{
@@ -13377,21 +13381,7 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
        TouchDrag9 → action=touch_idle7 → delayed idle=1
        ```
        ⇒ **必须按行分组**：每组记住「自己的 srcAction」，只在播那个动作时激活。 */
-    const _delayedGroups=()=>{
-      try{
-        const rows=(KEY2ROWS_CACHE[sk.key])||[];
-        const gs=[];
-        for(const r of rows){
-          const rel=(r&&r.relation)||null;
-          if(!rel||!Array.isArray(rel.delayed)||!rel.delayed.length) continue;
-          const items=rel.delayed.filter(it=>it&&it.name);
-          if(!items.length) continue;
-          gs.push({ srcAction:r.action||null, items,
-                    active:false, t0:null });
-        }
-        return gs;
-      }catch(e){ return []; }
-    };
+    /* `_delayedGroups` 已迁入 l2d_rows.js */
     let _dGroups=null;
     try{ window.__l2DelayedState=()=>{
       const gs=_dGroups||[];
@@ -13682,14 +13672,7 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
        为什么不用 `dragForAll`：它只索引 `kind==='drag' && param` 的行；
        relation 行 25/52 条 `param` 为空、且多在 `kind==='global'/'action'`
        ⇒ 用它会漏掉大半（含验收样本 `anninvwang_2/TouchDrag4`，那条就是 kind='global'）。 */
-    const relRowsForDraw=(drawName)=>{
-      try{
-        const k=String(drawName||'').toLowerCase();
-        if(!k) return [];
-        return _relRowsOf().filter(r=>String(r.draw||'').toLowerCase()===k
-                                    && r.relation && r.relation.xy);
-      }catch(e){ return []; }
-    };
+    /* `relRowsForDraw` 已迁入 l2d_rows.js */
     /* 只读探针 `__l2RelLive()`：本模型全部 relation 项的实时值。
        字段 `com/value/enable` 与真源 `_relationParameterList` 的 `{com,value,enable}` 同名。
        `via` 标明该值由哪条通道产生（`rel`=本簇 101/102；`map`=既有 103；
@@ -15449,16 +15432,7 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
       }catch(e){ return false; }
     };
     /* 取某区的档位序列条目（用于点击路径） */
-    const _partStepRows=(drawName)=>{
-      try{
-        const rows=(KEY2ROWS_CACHE[sk.key])||[];
-        const key=String(drawName||'').toLowerCase();
-        if(!key) return [];
-        return rows.filter(r=>String(r.draw||'').toLowerCase()===key
-                 && r.parts_data && Array.isArray(r.parts_data.parts)
-                 && r.parts_data.parts.length>1 && r.param && r.param!=='empty');
-      }catch(e){ return []; }
-    };
+    /* `_partStepRows` 已迁入 l2d_rows.js */
     try{ window.__l2PartStep=firePartStep; window.__l2PartStepRows=_partStepRows; }catch(e){}
 
     /* ═══ 2026-11-05 port：真源 `updatePartsParameter` 的**拖动吸附**（`live2ddrag.lua:309-363`）═══

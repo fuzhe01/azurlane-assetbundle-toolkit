@@ -6065,3 +6065,43 @@ inView 三种内外情形、clampPan 夹值与不夹）。
 **⚠️ 尾逗号是纯语法差异**
 `rectOf` 对象末属性后我加了个逗号，静态比对报 FAIL（差 1 个字符）。
 归一化加 `,}` → `}` 后通过。⇒ 这类纯格式差异应进归一化白名单，不要为了比对去改源码。
+
+#### WF-69 第十一批（已成）：配置行查询四函数（2026-12-06）
+
+`_partStepRows` / `_delayedGroups` / `_reactPosRows` / `relRowsForDraw`
+迁入 `l2d_rows.js` 的 `createRowQueries({getRows, getRelRowsOf})`。页面 −27 行。
+
+**它们是"依赖共享表"这一层里唯一达标的一组**：四个都是**只读过滤**，
+共用 `KEY2ROWS_CACHE[sk.key]`（或预过滤的 `_relRowsOf`），无副作用、不写任何表。
+⇒ 用两个 getter 注入即可，与拆分前逐字等价。
+
+**TDZ 检查（本批必做的一步）**
+`relRowsForDraw` 依赖 `_relRowsOf`（定义在 L13467），而工厂块放在 L7160。
+若在 L7160~L13467 之间有调用点就会撞 TDZ ⇒ 必须查调用点位置。
+实测唯一调用点在 L16381（远在定义之后）⇒ 安全。
+⇒ **"迁走的函数依赖后面才定义的东西"时，必须查调用点是否落在定义之前。**
+
+**判据**：
+- 静态 4/4：`relRowsForDraw` 逐字相同（189 字符），另三个 EQUIV（差异只在 `getRows()` 注入）
+- 运行时 9 项全 PASS，且**模块版 vs 内联旧实现逐项对比**（构造固定 rows 数组）：
+  `partStep=['p1']` / `param=empty` 被排除 / `delayedN=1` / `reactN=1` /
+  `x=5,y=0 ⇒ x=5,y=null`（0 视为未设置）/ `relRows=['p6']` / 两个出口都在
+
+**⚠️ 本批踩：出口延迟注册，探针等太短**
+`__l2PartStepRows` / `__l2ReactPosRows` 在**第一次播放动作后**才注册，
+我的就绪门只等 `L2DRows` 存在（1 秒）⇒ 报 `livePart:false` 假 FAIL。
+修法：就绪门加上"两个出口都是 function"，等 3 次轮询（~12s）后正常。
+⇒ **就绪门要等"被测的那个东西"，不是它所在模块。**（第八批同类教训的第二次复现）
+
+**剩余未拆的"依赖共享表"项**（各有硬障碍，非收益问题）：
+| 函数 | 障碍 |
+|---|---|
+| `targetValueGet/Del` | `_tvStore` 被多处直写，暴露引用可做但收益仅 2 函数 |
+| `relStart/relMove` | 依赖 `_relStates`+`_relStateOf` 状态机，且 `relStart` 有 5 处副作用（写 st.active 等） |
+| `_smAllow/_smDurOf/_smReset` | 依赖 `S714/S715/S733/...` 等 6 个常量 + `_smSt/_smLastT` |
+| `_applyDownTarget/_tickDownTarget` | 依赖 `DOWN_TARGET`+`_applyTargetFocus`，属点击链核心 |
+| `_clearDragData` | 依赖 3 张档位表 + `costumePins`，多写 |
+| `normHit` | 依赖 `STOGS`（画廊机制表） |
+| `_idleApplyFor` | 依赖 `_cur3idle`/`_idleNumOf`/`_ix` 三个闭包态 |
+| `_lookWrite` | 依赖 `_lookViaPE` |
+| `clickDeferred` | 零外部依赖，但只有 1 处调用且逻辑极短（3 行），拆出去净增代码 |
