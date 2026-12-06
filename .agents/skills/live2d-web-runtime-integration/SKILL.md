@@ -1,7 +1,7 @@
 ---
 name: live2d-web-runtime-integration
 description: 在网页里集成 Live2D Cubism Web 运行时做模型渲染与动作播放（pixi 6.5.2 + live2dcubismcore 5.1.0 + pixi-live2d-display 0.4.0 组合），覆盖 model3.json 加载、动作触发（startMotion 传参陷阱）、按部位点击触发（HitAreas 命中判定）、模型尺寸与 fit 基准、交互层反模式、内存销毁与无头 CDP 验证判据，**以及"点模型说话 + 台词字幕"层（§9：语音被下一条动作 dispose、首播竞态、按皮肤序号取词、正文与音频同源、字幕要在全屏目标内、开关验收要反向证据、"这一格没声"要先分清是没接上还是上游没下发）**，**以及逐帧探针的仪器体检前置（§25：十三条仪器 bug，含「手动 `im.update` 步进不能代替自然播放」与「冻结后首帧 extract 仍会推进一次，必须先丢弃一帧」、出帧源解耦、采样点挂 `coreModel.update` 入口、保活必须周期重发、坐标只许用页面出口、`stringify` 丢 undefined 键、pins 对比须先让渡）**，**以及「模型少了一个部件」的定性流程（§27：不透明度绑定反查必须带阳性对照、几何镜像配对区分「有件但关着」与「真的缺件」、真实播放态不冻结审计回答观感、像素差分不能当缺件证据、canvas rect 只许问页面、`getParameterId` 不存在、`getParameterIndex` 越界返回 count）**。当需要让 .moc3/.model3 模型在浏览器里"真的动起来"、或反馈"模型不动/乱抖/点不出动作/显示不全/少一只鞋少一条腿/某个部位消失"、或要在国内网络下载 Live2D 运行时库时使用。触发词：Live2D 网页播放、Cubism 运行时、pixi-live2d-display、Live2DModel 动作、模型点不动、idle 不播、HitAreas 点击、播完动作就卡死、判定区全丢、参数残留复位、模型画面是碎片堆、部件乱叠在一起、贴图错绑、Textures 顺序、加载成功但画面错乱、话没说完就被掐、一点声音都没有、台词字幕、点立绘出声、全屏没字幕、有声没字幕、audio 播放器看不见、逐帧探针、出帧源、1Hz 节流、fps 假绿、探针仪器坏了、部位消失、少一只鞋、少一条腿、部件是不是丢了、参数反查、不透明度绑定、镜像配对、参数效果测量、冻眨眼、相对阈值、整模重建。不适用于 Live2D 模型文件的 AssetBundle 逆向还原（那是 unity-assetbundle-painting-restore）与纯截图导出（headless-chrome-cdp-batch-export）。
-version: 1.10.125
+version: 1.10.126
 ---
 
 # Live2D 网页运行时集成
@@ -6137,4 +6137,30 @@ feiteliekaer_4/touch_drag27「换台」
 ```
 
 ⚠️ 只在门控开的时候点一次、看到组没变，**不能算证据** —— 也可能是点击根本没命中。
+
+## §39. 游戏有、但画廊刻意不启用的机制：默认关闭（2026-12-06，version 1.10.126）
+
+**用户裁定**：这类机制先详细对齐真源，然后**默认关闭**；以后再发现同类，汇报后一律默认关闭。
+权威清单见项目 `docs/INTENTIONAL_DISABLED_MECHANISMS.md`。本项目三个：
+点空白播 `main_*`、放置 30 秒播 `main_*`、8 秒轮播池。
+
+**标准五步（换项目通用）**：
+1. **对齐真源完整触发链**——注意同名概念分散在多个场景类。本项目三次判定两次出错：
+   先只看 `live2dpainting.lua:1016` 的 `idleActions`（助理场景死代码）误判"游戏无轮播"，
+   其实主界面轮播在 `view/newmain/view/painting/mainbasepainting.lua:246-270`
+   （`Timer.New(...,30,1,true)` + `CollectIdleEvents` 事件池 mail/mission/main_* + 台词）。
+   **按单一关键词 grep 必漏分散场景**，要先列场景类再逐个读。
+2. **写清差异**：真源触发/周期/池口径 vs 我们实现，逐条列，不模糊成"都差不多"。
+3. **默认关闭**：加单一 flag 守卫 `if(!window.__l2EnableXxx) return`，放在**真实执行路径开头**
+   （不是注释里）；flag 全文件不得有写入点，否则"默认关闭"是假的。
+4. **保留消融开关**：`window.__l2EnableXxx=true` 恢复原行为供回归；不删实现（保留对照性）。
+   手动单次出口（如 `__l2PoolRotate`）可临时置 flag 绕过再恢复，保留人工能力。
+5. **真接线判据**：实测默认不生效 + 开关打开后生效（两条缺一不可），且读**载荷**
+   （实际 `currentGroup`/动作名随时间的变化），不读"flag 存在""函数被调用"。
+   本项目 `verify_pool_auto_off.py`：默认 24s group 恒定 / 手动出口 idle→idle2 /
+   设 flag 后 24s 出现 4 个不同组（有区分力，证明不是改死）。
+
+**历史教训**：8 秒轮播池曾被双录像实证否证（每 8 秒一个 84.8‰ 尖峰 vs 游戏全程平滑不换动作）
+并在 `8a5b782` 撤销过，后来 `fa1cbd4` 又恢复——恢复时未查撤销证据。
+⇒ **加回任何"默认关闭机制"前，先 `git log -S '<符号>'` 查它是否被裁定过**，别让历史重演。
 
