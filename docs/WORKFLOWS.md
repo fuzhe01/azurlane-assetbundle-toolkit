@@ -6177,3 +6177,52 @@ inView 三种内外情形、clampPan 夹值与不夹）。
 `relStart` 置位与"已 active 不重置"、`relMove` 按 offset 换算与 offset=0 不动、
 `relRelease` 置 inactive、`_relRawTarget` offset=0 ⇒ start_value、
 页面出口 `__l2RelFix` 与模块一致。
+
+#### WF-69 第十四批（结论：核心循环不拆）2026-12-07
+
+对剩余三个核心循环做了评估，**结论是不拆**。这不是"感觉风险高"，是三条可复现的量化判据。
+
+| 函数 | 行 | 引用 | 编排密度 | if 分支 | IIFE | 结论 |
+|---|---|---|---|---|---|---|
+| `play` | 470 | **106** | 0.0021 | 40 | 1 | 不拆 |
+| `stateApply` | 1383 | **73** | 0.0072 | 122 | 4 | 不拆 |
+| `paramExec` | 580 | **123** | 0.0000 | 48 | 1 | 不拆 |
+| `stateTick` | 99 | 14 | 0.0000 | 6 | 0 | 不拆 |
+
+**三条判据**
+- **C1 引用面**：≥20 视为中枢。整体迁移要改 73~123 个调用点。
+- **C2 编排密度** = 调用已拆模块函数次数 / 行数。这三块是 0.000~0.007 ——
+  **极低**说明它们是**逻辑层不是编排层**：大量 `if` 承载真源语义，拆出去只是搬家。
+- **C3 内部可复用性**：`play`/`stateApply` 内部的"子函数"**全是 IIFE**
+  （`(()=>{...})()`，就捕获 `t`/`mm`/`cg` 等局部上下文），不是可独立调用的函数
+  ⇒ 没有可安全抽出的子块。
+
+**为什么 `play` 的 40 个 if 不能表化**：抽查后确认每条对应一条独立真源判据
+（播放闸 / 动作存在性 / `main_3` 回退 / idle 组判定 / carry 应用…），非同质重复。
+
+**工具已入库**：`scripts/diag/assess_split_candidate.py`
+```
+py -3 scripts/diag/assess_split_candidate.py                    # 默认三核心循环
+py -3 scripts/diag/assess_split_candidate.py <fn1> <fn2> ...    # 指定函数
+py -3 scripts/diag/assess_split_candidate.py --all               # 扫全 renderLive2D
+```
+
+**⚠️ 工具的三次缺陷（都由阴性对照暴露，值得记）**
+1. **把变量当函数**：`let lastGroup=null` 被匹配成函数 ⇒ 报出一堆"65 行的 lastGroup"。
+   修：`decl()` 只认"值是函数"的声明（`= (...) =>` / `= function` / `function f(`）。
+2. **短函数判据缺位**：2 行的 `sliderBegin`（0 引用）被判「不拆」，
+   因为它"内部 0 个可复用函数"——**小函数压根不需要内部子函数**。
+   修：`span < 50` 时只看引用面。
+3. **局部变量被当成可复用子函数**：`stateTick` 内 9 个 `const m2=…` 被算成"可复用子函数"
+   ⇒ 把每帧主循环判成「可拆」。修：`FN_DECL` 只认函数形态的声明。
+
+**⇒ 核心教训：判据没有区分力就等于没有判据。**
+每加一条自动判定，必须跑**阴性对照**（已知该判"可拆"的样本）
+和**阳性对照**（已知该判"不拆"的样本）；只有一边绿 = 判据恒真/恒假。
+
+**顺带产出的短函数候选**（11 个，引用 1-3、行数 ≤19）：
+`_drawsOfGroup` / `_releaseGroup` / `_idleNumOf` / `prange` / `_lookWrite` /
+`_lookValsNow` / `_gyroValsNow` / `stepSeqAll` / `l2SetPaused` / `_rowsD` / `_rm`。
+**判断：不拆**——每个只有 3-19 行，搬到模块里净增跨文件跳转成本，
+且分属视线跟随 / STOGS / 序列播放等不同子系统，拆完形不成完整的一条链。
+（`_pickNext`/`_l2PoolIdx` 属轮播池默认关闭机制，是死路径，更不该拆。）
