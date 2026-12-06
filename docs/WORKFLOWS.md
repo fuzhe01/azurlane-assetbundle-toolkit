@@ -5716,3 +5716,32 @@ py -3 -c "import json;print(json.load(open(r'Output/Live2D/ougen_8/motion/idle.m
 - `scripts/diag/apply_motion_fades.py` — 转场时长回写（含 `--src`）
 - `一键重建画廊.bat` — A 线双击入口
 
+
+### WF-69 巨型函数渐进拆分（对照 SIREN，2026-12-06）
+
+**背景**：`renderLive2D` 是 16070 行单函数（L2850-L18920，括号计数实测），
+内含 239 个内部函数。全量物理拆分风险极高（几百个已验收机制），必须渐进。
+
+**对照对象**：SIREN `src/interaction/hitTest.js` 把命中几何独立成模块，
+依赖通过参数注入，纯函数优先。
+
+**可复用拆分五步**：
+1. **只读分析边界**：用括号计数脚本（忽略字符串/注释）测真实函数长度。
+   ⚠️ 不能用「顶格 `}`」判函数结束——本项目函数内部有大量顶格书写的 `if{...}` 闭合，
+   会把 16070 行误判成 1077 行。脚本模板见 `.diag` 归档 `find_fn_end.py`。
+2. **选零依赖块起手**：先抽纯函数（无闭包、无 window），如 `triIn`/`triArea`。
+   建立模块文件（`gallery_src/*.js`）+ `<script src>` 引入 + `deploy_gallery.py` 的 FILES 注册。
+3. **保留同名局部绑定**：页面里写 `const X=(window.MOD&&window.MOD.X)||原内联实现`，
+   ⇒ 200+ 调用点零改动，且模块缺失时自动回落（不因漏部署白屏）。
+4. **数值等价判据（核心）**：随机采样 N 组输入，模块版 vs 内联旧版逐结果比对，
+   要求 **零差异**；且采样里必须**有命中**才证明等价性有区分力（全不命中的零差异是假绿）。
+5. **端到端判据**：走页面真实出口验证整链仍工作，阴阳都要出现。
+
+**⚠️ 坐标系陷阱（本轮踩）**：`__L2_HIT(x,y)` 吃**模型坐标**（内部直接比顶点），
+`__l2LocalHitAll(cx,cy)` 才做 屏幕→模型 转换。首版把屏幕坐标喂给 `__L2_HIT`
+⇒ 全画布零命中 ⇒ 误判「拆分坏了」。**判据失效时先查坐标系，再怀疑产品**。
+
+**本轮成果**：`l2d_hittest.js` 承载 triIn/triArea；
+判据 `scripts/diag/verify_hittest_module.py` 三判据 PASS
+（500 组零差异/42 组命中、1521 点扫描命中 163 点覆盖 8 分区）。
+**后续扩容顺序建议**：geomOf/visOf → hitAll/hitAt → dpIndexOf（逐步把闭包状态迁进工厂）。
