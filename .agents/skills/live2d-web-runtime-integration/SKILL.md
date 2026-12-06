@@ -1,7 +1,7 @@
 ---
 name: live2d-web-runtime-integration
 description: 在网页里集成 Live2D Cubism Web 运行时做模型渲染与动作播放（pixi 6.5.2 + live2dcubismcore 5.1.0 + pixi-live2d-display 0.4.0 组合），覆盖 model3.json 加载、动作触发（startMotion 传参陷阱）、按部位点击触发（HitAreas 命中判定）、模型尺寸与 fit 基准、交互层反模式、内存销毁与无头 CDP 验证判据，**以及"点模型说话 + 台词字幕"层（§9：语音被下一条动作 dispose、首播竞态、按皮肤序号取词、正文与音频同源、字幕要在全屏目标内、开关验收要反向证据、"这一格没声"要先分清是没接上还是上游没下发）**，**以及逐帧探针的仪器体检前置（§25：十三条仪器 bug，含「手动 `im.update` 步进不能代替自然播放」与「冻结后首帧 extract 仍会推进一次，必须先丢弃一帧」、出帧源解耦、采样点挂 `coreModel.update` 入口、保活必须周期重发、坐标只许用页面出口、`stringify` 丢 undefined 键、pins 对比须先让渡）**，**以及「模型少了一个部件」的定性流程（§27：不透明度绑定反查必须带阳性对照、几何镜像配对区分「有件但关着」与「真的缺件」、真实播放态不冻结审计回答观感、像素差分不能当缺件证据、canvas rect 只许问页面、`getParameterId` 不存在、`getParameterIndex` 越界返回 count）**。当需要让 .moc3/.model3 模型在浏览器里"真的动起来"、或反馈"模型不动/乱抖/点不出动作/显示不全/少一只鞋少一条腿/某个部位消失"、或要在国内网络下载 Live2D 运行时库时使用。触发词：Live2D 网页播放、Cubism 运行时、pixi-live2d-display、Live2DModel 动作、模型点不动、idle 不播、HitAreas 点击、播完动作就卡死、判定区全丢、参数残留复位、模型画面是碎片堆、部件乱叠在一起、贴图错绑、Textures 顺序、加载成功但画面错乱、话没说完就被掐、一点声音都没有、台词字幕、点立绘出声、全屏没字幕、有声没字幕、audio 播放器看不见、逐帧探针、出帧源、1Hz 节流、fps 假绿、探针仪器坏了、部位消失、少一只鞋、少一条腿、部件是不是丢了、参数反查、不透明度绑定、镜像配对、参数效果测量、冻眨眼、相对阈值、整模重建。不适用于 Live2D 模型文件的 AssetBundle 逆向还原（那是 unity-assetbundle-painting-restore）与纯截图导出（headless-chrome-cdp-batch-export）。
-version: 1.10.132
+version: 1.10.133
 ---
 
 # Live2D 网页运行时集成
@@ -6370,3 +6370,48 @@ getCostumeDrag: ()=>(COSTUME_DRAG&&COSTUME_DRAG[sk.key])||[],
 该模型 `cur=-30` 档的线本来就在画布外（`splitCalib` 注释里记录过 `v=-30 → -50.3`）。
 ⇒ 判据是「与拆分前一致」，不是「目测合理」。
    先跑静态等价，再谈是不是 bug。
+
+### 第八批实测补充（2026-12-06）：拆分判据是「依赖面窄」，不是「在清单里」
+
+计划里列了 hud 层 5 个函数，逐个查引用面后发现**只有 1 个该拆**：
+
+| 函数 | 真实引用数 | 为什么 |
+|---|---|---|
+| `setParamSmooth` | 2 | ✅ 只依赖 coreModel |
+| `paramExec` | **123** | ❌ 参数系统中枢（曲线/关系/玩家三层裁决） |
+| `_getParam` | 4 | ❌ **全是同一函数内的局部引用**——它是嵌套局部 const，不是模块级 |
+| `_ensureSaveParamsHook` | 1 | ❌ 依赖 3 个外层状态 + finally 恢复语义 |
+
+**教训**：动手前必须**逐个统计真实引用面 + 确认作用域层级**。
+「这个名字在我的计划清单里」不构成拆分理由；「它只依赖一个 getter」才是。
+
+**⚠️ 局部函数识别**：`_getParam` 缩进 8、只在某函数体内被调 4 次——
+若只看名字就当成模块级去替换，会得到一个"定义了但外面访问不到"的死代码位置。
+
+### ⚠️ 判据"壳绿"：不能指望某个动作恰好经过被测逻辑
+
+`verify_hud_module.py` 第一版报 PASS，但补间表 H1 为空——
+因为选的 `touch_drag1` **恰好不走平滑链** ⇒ 被测代码一行没执行。
+```js
+// 错的判据：播某动作后看表
+window.__l2play('touch_drag1'); /* 这个动作可能根本不调 setParamSmooth */
+```
+```js
+// 对的判据：自建实例，主动构造调用
+var api = window.L2DHud.createHudParams({getCore:function(){return cm;}});
+api.setParamSmooth('ParamAngleX', 12.5, 50);
+// 断言：tweenRef()['ParamAngleX'] 存在 且 to===12.5 且 dur===0.05
+```
+⇒ **被测函数必须有"确定性入口"**：能被判据直接调到，
+   而不是靠"跑某个用户路径也许会经过它"。这是"检查内容不检查外壳"的具体落地。
+
+### ⚠️ "是否已引入模块"要查 script 标签行，不要全文搜文件名
+
+```python
+if 'l2d_hud.js' not in s:   # ❌ 会被源码里的注释文本命中，误判"已引入"
+```
+结果：`<script src="./l2d_hud.js">` 从未插入，运行时 `__l2HudApiMissing=true`。
+```python
+if '<script src="./l2d_hud.js">' not in s:   # ✅
+```
+⇒ 判断"模块是否接入"查**标签行**；判断"文件是否存在"才查文件名。
