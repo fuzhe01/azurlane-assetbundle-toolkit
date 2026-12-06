@@ -104,10 +104,9 @@ def normalize(code):
 
 def extract_fn(src, name, kind):
     """从源码抽出函数体（花括号配对）。kind: 'const' | 'let'"""
-    if kind == 'const':
-        pat = re.compile(r'const\s+' + re.escape(name) + r'\s*=\s*')
-    else:
-        pat = re.compile(r'let\s+' + re.escape(name) + r'\s*=\s*')
+    # 支持三种声明形态：const/let 赋值、function 声明
+    pat = re.compile(r'(?:(?:const|let)\s+' + re.escape(name) + r'\s*=\s*'
+                     r'|function\s+' + re.escape(name) + r'\s*\()')
     m = pat.search(src)
     if not m:
         return None

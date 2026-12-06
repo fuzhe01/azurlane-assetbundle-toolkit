@@ -5851,3 +5851,26 @@ py -3 scripts/diag/verify_hittest_static_equiv.py \
 - 归一化涵盖的注入点：`getCore/getHitAreas/getSkinKey/getRows/getSplitHit/
   getGateEnable/getGateIgnore/getCore12` + `global.`→`window.` + 局部中转变量删除。
 - 判定三档：`PASS`（逐字相同）/ `EQUIV`（差异全落在取数注入或括号层级）/ `FAIL`。
+
+#### WF-69 第五批（已成）：点击特效迁移（2026-12-06）
+
+`L2CLICKFX` / `l2ClickFxInit` / `l2ClickFxBurst` / `_bindClickFx`
+迁入 `l2d_fx.js` 的 `createClickFx()`。对应 SIREN `l2d/fx/clickEffect.js`。
+依赖面最窄（DOM + `__l2ClickFxOn` 一个开关）⇒ 静态 **2/2 逐字相同**。
+
+**判据**：`verify_fx_module.py` 三项 PASS —— 容器挂载 / burst 后生成 5 个粒子 /
+关闭开关后不再生成（阴性对照）。
+
+**⚠️ 本批三个真坑（都是"整段替换"的通用风险）**：
+1. **`brace_end` 把注释里的 `{` 计入深度** ⇒ 结束行算错 ⇒ 吃掉后续注释块开头
+   （表现为页面 `SyntaxError: Invalid or unexpected token`）。
+   ⇒ 替换前必须**部署后跑一次页面 boot 检查**（`window.__l2BootErr`），
+     不能只做静态比对就以为成功。
+2. **吃得过多**：`let _heldMsForFire=0;` 一句被区间吞掉 ⇒ 功能丢失但无语法错。
+   ⇒ 替换后用「旧版行数 - 新版行数」核对是否与预期一致；不一致就逐行 diff。
+3. **`<script src>` 标签漏加**：FILES 注册了、文件也复制了，但页面没引入
+   ⇒ `L2DFx` undefined。`patch` 脚本的 replace 目标必须**校验返回值**，
+   不能假设替换成功。
+
+**教训汇总**：整段替换三件套 —— ①替换前扫区间内所有独立语句/注释块；
+②替换后立刻部署 + 读 `__l2BootErr`；③核对行数差与预期。

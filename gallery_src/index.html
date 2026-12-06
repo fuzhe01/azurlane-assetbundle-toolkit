@@ -689,7 +689,8 @@ function loadSpineRuntime(){
 <script src="./loading.js"></script>
 <script src="./favorites.js"></script>
 <script src="./l2d_hittest.js"></script>  <!-- Live2D 命中几何（拆分自 renderLive2D，见 l2d_hittest.js 头注释） -->
-<script src="./l2d_trigger.js"></script>  <!-- Live2D 触发链：冷却/互斥锁（拆分第三批） -->
+<script src="./l2d_trigger.js"></script>  <!-- Live2D 触发链：冷却/互斥锁 + 门控（拆分第三、四批） -->
+<script src="./l2d_fx.js"></script>  <!-- Live2D 触点特效（拆分第五批） -->
 <script src="water_bg.js"></script>   <!-- 水面背景（三页共用，正本 gallery_src/water_bg.js） -->
 <script src="site_bg_live.js"></script>  <!-- 动态网站背景：Spine / Live2D（三页共用，正本 gallery_src/site_bg_live.js） -->
 <script src="./index.js"></script>
@@ -13273,62 +13274,18 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
        ── 开关 ──
        `window.__l2ClickFxOn = false` 关闭；默认开。
        ══════════════════════════════════════════════════════════════════════════ */
-    const L2CLICKFX = { host: null, on: true, pool: [] };
-
-    function l2ClickFxInit(wrapEl){
-      try{
-        if(L2CLICKFX.host) return;
-        if(!wrapEl) return;
-        const h = document.createElement('div');
-        h.id = 'l2clickfx';
-        h.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;'
-                        + 'pointer-events:none;z-index:6;overflow:hidden';
-        wrapEl.appendChild(h);
-        L2CLICKFX.host = h;
-      }catch(e){}
+    /* ═══ 2026-12-06 拆分第五批（对照 SIREN `l2d/fx/clickEffect.js`）═══
+       `L2CLICKFX` / `l2ClickFxInit` / `l2ClickFxBurst` 已迁入
+       `gallery_src/l2d_fx.js` 的 `createClickFx()` 工厂。
+       本块只依赖 DOM + `window.__l2ClickFxOn` 开关 ⇒ 最内聚，静态可比到逐字等价。 */
+    const _fxApi = (window.L2DFx && window.L2DFx.createClickFx)
+      ? window.L2DFx.createClickFx()
+      : null;
+    if(!_fxApi){
+      try{ window.__l2FxApiMissing=true; }catch(e){}
+      throw new Error('l2d_fx.js 未加载（点击特效）—— 跑 py -3 scripts/deploy_gallery.py');
     }
-
-    /** 在 (x,y) 处炸一组粒子。x/y 是相对 host 的像素。 */
-    function l2ClickFxBurst(x, y){
-      try{
-        if(window.__l2ClickFxOn === false) return;
-        const host = L2CLICKFX.host;
-        if(!host) return;
-        const RING = './fx/vfx_ui_ring01_1.png';
-        const RING2 = './fx/vfx_ui_ring02.png';
-        const GEM = './fx/vfx_ui_fangkuai01_1.png';
-        /* 三层：菱环扩张 / 辉光 / 菱形飞散 —— 与 SIREN 的 BURSTS 同层次 */
-        const parts = [
-          { src: RING,  from: 12, to: 86, dur: 480, op: [0.85, 0] },
-          { src: RING2, from: 6,  to: 54, dur: 620, op: [0.6, 0] },
-        ];
-        for(let k=0;k<3;k++){
-          parts.push({ src: GEM, from: 10, to: 30, dur: 520 + k*60, op: [0.9, 0],
-                       dx: (Math.random()-0.5)*70, dy: (Math.random()-0.5)*70 });
-        }
-        for(const p of parts){
-          const el = document.createElement('img');
-          el.src = p.src;
-          el.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none;'
-                           + 'will-change:transform,opacity';
-          host.appendChild(el);
-          const t0 = performance.now();
-          const step = (now)=>{
-            const k = Math.min(1, (now - t0) / p.dur);
-            const size = p.from + (p.to - p.from) * k;
-            const ox = (p.dx || 0) * k, oy = (p.dy || 0) * k;
-            const op = p.op[0] + (p.op[1] - p.op[0]) * k;
-            el.style.transform = 'translate(' + (x + ox - size/2) + 'px,' + (y + oy - size/2)
-                                + 'px) scale(1)';
-            el.style.width = size + 'px'; el.style.height = size + 'px';
-            el.style.opacity = op;
-            if(k < 1) requestAnimationFrame(step);
-            else { try{ el.remove(); }catch(e){} }
-          };
-          requestAnimationFrame(step);
-        }
-      }catch(e){}
-    }
+    const L2CLICKFX=_fxApi.state, l2ClickFxInit=_fxApi.l2ClickFxInit, l2ClickFxBurst=_fxApi.l2ClickFxBurst;
     try{ window.__l2ClickFxBurst=l2ClickFxBurst; window.__l2ClickFxInit=l2ClickFxInit; }catch(e){}
     /* ══════════════════════════════════════════════════════════════════════════
        P2-1 连续摆位层（carry / 场景位移跨动作保留）  2026-11-30
@@ -15967,39 +15924,21 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
        在画布上挂一次 pointerdown（原生事件，与判定链无关 —— 涟漪是纯触摸反馈）。
        用 canvas 的 rect 把 clientX/Y 换成相对 #l2clickfx 的像素。 */
     try{
-      const _bindClickFx = ()=>{
-        const cv = document.querySelector('#l2wrap canvas') || document.querySelector('canvas');
-        if(!cv || cv.__l2fxBound) return !!cv;
-        const wrapEl = cv.parentElement;
-        if(!wrapEl) return false;
-        if(typeof l2ClickFxInit==='function') l2ClickFxInit(wrapEl);
-        cv.addEventListener('pointerdown', (ev)=>{
-          try{
-            if(window.__l2ClickFxOn === false) return;
-            const host = document.getElementById('l2clickfx');
-            if(!host) return;
-            const hr = host.getBoundingClientRect();
-            const x = ev.clientX - hr.left, y = ev.clientY - hr.top;
-            if(x < 0 || y < 0 || x > hr.width || y > hr.height) return;
-            if(typeof l2ClickFxBurst==='function') l2ClickFxBurst(x, y);
-          }catch(e){}
-        });
-        cv.__l2fxBound = true;
-        return true;
-      };
-      /* 画布可能还没建：轮询到绑上为止（同图标层/氛围层的教训） */
-      if(!_bindClickFx()){
-        let _tries = 40;
-        const _iv = setInterval(()=>{ if(_bindClickFx() || --_tries <= 0) clearInterval(_iv); }, 250);
-      }
+      /* 画布可能还没建：轮询到绑上为止（同图标层/氛围层的教训）。
+         绑定逻辑已迁入 l2d_fx.js 的 bindWhenReady()。 */
+      _fxApi.bindWhenReady();
     }catch(e){}
+    /* 诊断出口（保持与拆分前一致） */
+    try{ window.__l2ClickFxInit=l2ClickFxInit; window.__l2ClickFxBurst=l2ClickFxBurst; }catch(e){}
     /* ★ 2026-11-13（G2）：**把 onUp 算出的按住时长传给 fireTrigger**。
        为什么需要中转：`heldMs` 是 onUp 的局部 const（:13112），
        而 `fireTrigger`(:8586) 是同一闭包里的另一个函数 ⇒ 直接读不到。
        真源 type=1（DRAG_TIME_ACTION）要「按住累积 time 秒」才播，
-       没有这个量就只能退化成「一点就播」（旧行为）。 */
+       没有这个量就只能退化成「一点就播」（旧行为）。
+       ⚠️ 2026-12-06 拆分第五批时本行被替换区间误吞，已补回。 */
     let _heldMsForFire=0;
-    /* ---------- 拖动型参数互动区：命中判定（2026-10-30）----------
+
+       /* ---------- 拖动型参数互动区：命中判定（2026-10-30）----------
        与 COSTUME/判定区不同，这里的「热区」不是一个多边形，而是**沿分屏线的一条带**：
        分屏线的屏幕位置随参数变化而移动，所以每次按下都要**按当前参数值反解**它此刻在哪。
        反解方式：在候选值域上二分，找到使 `FanMeng` 左侧斜边在**该屏幕 y** 处的 x 最接近
