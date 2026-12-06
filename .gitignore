@@ -110,6 +110,9 @@ inputs/**/*.bin
 # （`py -3 scripts/diag/check_inputs.py`）；误删可用 `git checkout -- inputs/azdata` 恢复。
 # ⚠️ 例外必须写在 `inputs/**/*.json` **之后**才生效（gitignore 后匹配者优先）。
 !inputs/azdata/*.json
+# 2026-12-06：和谐资源白名单随仓库分发（26 键，源自游戏 l2dhx.lua，是管线过滤的权威判据）。
+# 同样必须在 `inputs/**/*.json` 之后声明；误删可 `git checkout -- inputs/gamecfg/l2dhx.json` 恢复。
+!inputs/gamecfg/l2dhx.json
 
 # 画廊第三方运行时库：台账入库，库本体不入库（正本在 Output/gallery_v2/vendor/，
 # 由 scripts/fetch_gallery_vendor.py 按台账 sha256 校验后补齐）。
