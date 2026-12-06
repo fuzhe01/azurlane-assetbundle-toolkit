@@ -692,6 +692,7 @@ function loadSpineRuntime(){
 <script src="./l2d_trigger.js"></script>  <!-- Live2D 触发链：冷却/互斥锁 + 门控（拆分第三、四批） -->
 <script src="./l2d_fx.js"></script>  <!-- Live2D 触点特效（拆分第五批） -->
 <script src="./l2d_split.js"></script>  <!-- Live2D 分屏线（拆分第七批） -->
+<script src="./l2d_hud.js"></script>  <!-- Live2D 参数平滑（拆分第八批） -->
 <script src="water_bg.js"></script>   <!-- 水面背景（三页共用，正本 gallery_src/water_bg.js） -->
 <script src="site_bg_live.js"></script>  <!-- 动态网站背景：Spine / Live2D（三页共用，正本 gallery_src/site_bg_live.js） -->
 <script src="./index.js"></script>
@@ -10664,18 +10665,22 @@ mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }
        2286 条相同、219 条不同 —— 所以不能拿 revert_smooth 顶替。
        现有 `stateApply` 已有一套 tween（`t._tw` + easeInOutQuad），这里复用同一形状，
        只是不用 STOGS 条目对象，改为按参数名挂在 _smoothTw 上。 */
-    const _smoothTw=Object.create(null);          /* 参数名 → {from,to,t0,dur} */
-    /* ★ 2026-11-06（§295）定义处注册出口：`_l2dIgnoreReact`（:3062）要用它判「参数在追目标」，
-       而 `_smoothTw` 定义在这里（6289）⇒ 直接引用会撞 TDZ（`typeof` 抛 ReferenceError）。
-       ⇒ 这是本项目第**六**次 TDZ 同族事故。 */
-    try{ window.__l2SmoothTwRef=()=>_smoothTw; }catch(e){}
-    const setParamSmooth=(pid,to,ms)=>{
-      const dur=(typeof ms==='number'&&ms>0)?ms/1000:0.1;   /* 默认 100ms */
-      let from=to;
-      try{ const i=core.getParameterIndex(pid); if(i>=0) from=core.getParameterValueByIndex(i); }catch(e){}
-      if(Math.abs(from-to)<1e-6){ try{ core.setParameterValueById(pid,to); core.update(); }catch(e){} return; }
-      _smoothTw[pid]={from,to,t0:performance.now(),dur};
-    };
+    /* ═══ 2026-12-06 拆分第八批（对照 SIREN `l2d/hud/*`）═══
+       `_smoothTw` 补间表 + `setParamSmooth` 迁入 `gallery_src/l2d_hud.js`。
+       ⚠️ `_smoothTw` 不是私有状态——它被 stateApply 等 **7 处直接读写**
+          （登记 P_SMOOTH 档、到位 delete）。
+          所以这里保留**同名引用**指向模块内的表，所有既有访问点零改动。
+       `paramExec`（123 处引用）/ `_getParam`（局部）/ `_ensureSaveParamsHook`（状态耦合）
+         刻意留在原处，理由见 WF-69。 */
+    const _hudApi = (window.L2DHud && window.L2DHud.createHudParams)
+      ? window.L2DHud.createHudParams({ getCore: ()=>core })
+      : null;
+    if(!_hudApi){
+      try{ window.__l2HudApiMissing=true; }catch(e){}
+      throw new Error('l2d_hud.js 未加载（参数平滑）—— 跑 py -3 scripts/deploy_gallery.py');
+    }
+    const _smoothTw=_hudApi.tweenRef();
+    const setParamSmooth=_hudApi.setParamSmooth;
     /* ★ 2026-11-05（§289）只读出口：`_smoothTw` 的帧内进度。
        为什么需要：验收「曲线是线性还是缓动」必须读**产品路径真的在用的那个 k**，
        而 `_smoothTw` 是闭包变量、`__l2TwDbg` 只覆盖 STOGS（画廊机制）⇒ 读不到。

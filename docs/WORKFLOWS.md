@@ -5957,3 +5957,40 @@ py -3 scripts/diag/verify_hittest_static_equiv.py \
 `splitScreenX` 静态等价逐字相同（688 字符），负值来自 `cur=-30` 档线本就在画布外
 （`splitCalib` 注释里记录的 `v=-30 → -50.3` 同一现象）。判据是"与拆分前一致"，
 不是"看起来是正数才对"。
+
+#### WF-69 第八批（已成）：参数平滑 / hud 层（2026-12-06）
+
+`_smoothTw` 补间表 + `setParamSmooth` 迁入 `l2d_hud.js` 的 `createHudParams({getCore})`。
+对应 SIREN `l2d/hud/*`。
+
+**⚠️ 本批最重要的判断：只拆了 1 个，另外 3 个刻意不拆**
+| 函数 | 引用数 | 判断 |
+|---|---|---|
+| `setParamSmooth` | 2（真实调用） | ✅ 拆（依赖只有 core） |
+| `paramExec` | **123** | ❌ 不拆：参数系统中枢（曲线/关系/玩家三层裁决），拆它风险 >> 收益 |
+| `_getParam` | 4（**都是同一函数内的局部引用**） | ❌ 不拆：它是嵌套在别的函数里的局部 const，不是模块级；且注释明确记录过"引用作用域外 core 会抛 ReferenceError 被吞"的坑 |
+| `_ensureSaveParamsHook` | 1 | ❌ 不拆：依赖 `l2State`/`_wdvSkipIdx`/`_saveParamsWrapped` 三个外层状态，还带 finally 恢复语义，要注入 3 getter + 1 setter 才等价 |
+
+⇒ **"依赖面窄"才是拆分判据，"在计划清单里"不是。** 计划列了 5 个，实际只该拆 1 个。
+
+**关键设计：`_smoothTw` 不是私有状态**
+它被 stateApply 等 **7 处直接读写**（登记 P_SMOOTH 档、到位 delete）。
+所以页面侧保留**同名引用**指向模块内的表：
+```js
+const _smoothTw = _hudApi.tweenRef();
+```
+所有既有访问点零改动，且模块仍拥有该表的生命周期。
+
+**判据**：
+- 静态：`setParamSmooth` **逐字相同（320 字符）**
+- 运行时：`verify_hud_direct.py` —— 自建模块实例调 `setParamSmooth('ParamAngleX', 12.5, 50)`
+  ⇒ 补间正确建立 `from=0 → to=12.5, dur=0.05`（50ms/1000）；相同值走直写分支不建表。
+
+**⚠️ 探针"壳绿"教训**：`verify_hud_module.py` 第一版报 PASS，但 H1 补间表为空
+——因为 `touch_drag1` 恰好不走平滑链 ⇒ **根本没验到被测逻辑**。
+⇒ 判据必须**主动构造调用**（自建实例直接调），不能指望"某个动作会经过它"。
+   这就是技能横切原则里"检查的是内容不是外壳"的又一个实例。
+
+**⚠️ `<script>` 标签判断条件踩坑**：`if 'l2d_hud.js' not in s` 被源码里的**注释文本**命中
+⇒ 误判"已引入" ⇒ 标签从未插入 ⇒ 运行时 `__l2HudApiMissing`。
+⇒ 判断"是否已引入"要看 `<script src=` 行，不能全文搜文件名。
