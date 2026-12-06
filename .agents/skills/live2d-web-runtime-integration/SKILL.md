@@ -1,7 +1,7 @@
 ---
 name: live2d-web-runtime-integration
 description: 在网页里集成 Live2D Cubism Web 运行时做模型渲染与动作播放（pixi 6.5.2 + live2dcubismcore 5.1.0 + pixi-live2d-display 0.4.0 组合），覆盖 model3.json 加载、动作触发（startMotion 传参陷阱）、按部位点击触发（HitAreas 命中判定）、模型尺寸与 fit 基准、交互层反模式、内存销毁与无头 CDP 验证判据，**以及"点模型说话 + 台词字幕"层（§9：语音被下一条动作 dispose、首播竞态、按皮肤序号取词、正文与音频同源、字幕要在全屏目标内、开关验收要反向证据、"这一格没声"要先分清是没接上还是上游没下发）**，**以及逐帧探针的仪器体检前置（§25：十三条仪器 bug，含「手动 `im.update` 步进不能代替自然播放」与「冻结后首帧 extract 仍会推进一次，必须先丢弃一帧」、出帧源解耦、采样点挂 `coreModel.update` 入口、保活必须周期重发、坐标只许用页面出口、`stringify` 丢 undefined 键、pins 对比须先让渡）**，**以及「模型少了一个部件」的定性流程（§27：不透明度绑定反查必须带阳性对照、几何镜像配对区分「有件但关着」与「真的缺件」、真实播放态不冻结审计回答观感、像素差分不能当缺件证据、canvas rect 只许问页面、`getParameterId` 不存在、`getParameterIndex` 越界返回 count）**。当需要让 .moc3/.model3 模型在浏览器里"真的动起来"、或反馈"模型不动/乱抖/点不出动作/显示不全/少一只鞋少一条腿/某个部位消失"、或要在国内网络下载 Live2D 运行时库时使用。触发词：Live2D 网页播放、Cubism 运行时、pixi-live2d-display、Live2DModel 动作、模型点不动、idle 不播、HitAreas 点击、播完动作就卡死、判定区全丢、参数残留复位、模型画面是碎片堆、部件乱叠在一起、贴图错绑、Textures 顺序、加载成功但画面错乱、话没说完就被掐、一点声音都没有、台词字幕、点立绘出声、全屏没字幕、有声没字幕、audio 播放器看不见、逐帧探针、出帧源、1Hz 节流、fps 假绿、探针仪器坏了、部位消失、少一只鞋、少一条腿、部件是不是丢了、参数反查、不透明度绑定、镜像配对、参数效果测量、冻眨眼、相对阈值、整模重建。不适用于 Live2D 模型文件的 AssetBundle 逆向还原（那是 unity-assetbundle-painting-restore）与纯截图导出（headless-chrome-cdp-batch-export）。
-version: 1.10.135
+version: 1.10.136
 ---
 
 # Live2D 网页运行时集成
@@ -6494,3 +6494,36 @@ api._l2SampleCurve([0,5, 3,2,99], 1)           // ⇒ 99（反阶跃跳变）
 正确做法：归一化加 `,}` → `}`；错误做法：为了比对去删源码里的逗号
 （那会让"逐字等价"变成"为了通过测试而改代码"）。
 **归一化白名单治的是"格式差异"，不是"逻辑差异"。**
+
+### 第十三批实测补充（2026-12-06）：WeakMap 型状态只能暴露引用本体
+
+迁 relation 拖拽状态机（9 个成员，含 `_relStates = new WeakMap()`）时，
+遇到与前十二批都不同的一类共享状态：
+
+**WeakMap 不可遍历 ⇒ 不能"暴露快照"，只能交引用本体**
+```js
+// 普通对象：可以给一份副本（但要小心两份不同步）
+Object.assign({}, _store)
+// WeakMap：不可遍历、不可复制 ⇒ 唯一选择是把引用交出去
+const _relStates = _relApi._relStates;   // 页面侧同名绑定，3 处 get 零改动
+```
+判据必须验**对象同一性**，不能只验"有这个方法"：
+```js
+window.__l2RelStatesRef() instanceof WeakMap   // 只说明是个 WeakMap
+// 真正要验的是：页面拿到的 == 模块内部的那个（写入后另一侧读得到）
+```
+为验这一点必须补一个纯诊断出口（`__l2RelStatesRef`），
+与 `__l2SmoothTwRef` / `__l2CoolClear` 同一性质——**补出口不改逻辑**。
+
+**「以对象为键」天然免疫切模型串值**
+`_relStates` 用行对象身份做键（不用字符串），所以切模型时旧行对象被 GC、
+状态自动失效 ⇒ **不需要写 reset**。
+对比 `_smoothTw`（字符串键 ⇒ 必须 `_hudApi.reset()`）、
+`_dpCache`（字符串键 + 显式 sk.key 校验）。
+⇒ **选键类型时可顺手判断复位责任**：对象键 = 无复位，字符串键 = 必须显式复位。
+
+**区间内启动期副作用块：第三次出现**
+`_relStateOf` 之后紧跟 `__l2ConsumeRelLoad`（含"立刻消费一次"调用）。
+按第四批 SOP（先扫区间再替换）保留下来。
+这类块的特征：`try{ ... }catch(e){}` 包着的初始化/消费代码，**删了无语法错、无报错**。
+⇒ 每批替换前扫一遍区间，见 `try{` 就问"这是函数体还是启动期副作用"。
