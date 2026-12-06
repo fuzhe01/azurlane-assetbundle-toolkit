@@ -5923,3 +5923,37 @@ py -3 scripts/diag/verify_hittest_static_equiv.py \
 2. 提交后：py -3 .../verify_hittest_static_equiv.py --before-commit <记下的SHA> ...
 ```
 ⇒ **拆分前先 `git rev-parse HEAD` 存档**，比事后数 N 轮可靠。
+
+#### WF-69 第七批（已成）：分屏线整组迁移（2026-12-06）
+
+8 个函数 + 4 张缓存表（`_splitCal`/`_splitMaskCache`/`_splitUserCache`/`_splitBoxCache`）
+迁入 `l2d_split.js` 的 `createSplit(deps)`。页面 −284 行（335 行块 → 51 行工厂调用）。
+对应 SIREN `dragmachine/machinePointer.js` 的「拖动参数 → 反解目标值」一族。
+
+**难点：这是唯一会写 core 的子系统**
+- `splitCalib` 用 `setParameterValueById` + `update()` 做两点标定（取顶点再还原）
+- `splitMaskOf` 的兜底用动态验证（改参数看顶点位移）
+- `splitMove` 落账写 `cm.setParameterValueById`
+
+⇒ **静态等价仍然成立**（逻辑没改），但 `--before-commit` 必须指向拆分前。
+
+**判据**：
+- 静态 8/8：`splitMaskUsers` 358 / `calibBoxOf` 401 / `splitCalib` 2472 /
+  `splitScreenX` 688 / `splitHitAt` 277 / `splitMove` 1041 字符**逐字相同**；
+  `splitCfg`/`splitMaskOf` 为 EQUIV（差异只在取数注入）
+- 运行时 `verify_split_module.py` PASS：`touch_drag28` 标定 calOk、
+  遮罩 mask=1112、反解 sx=-866.5
+
+**⚠️ 本轮踩：注入粒度错了 —— 整张表 vs 按 skin 取**
+模块 `getCostumeDrag`/`getParamDrawables` 一开始注入的是**整张表**
+（`COSTUME_DRAG`），而旧版取的是 `COSTUME_DRAG[sk.key]` ⇒ `splitCfg()` 返回对象
+⇒ `(cfg||[]) is not iterable` 运行时炸。
+⇒ **注入 getter 时必须复刻旧版"取值那一层"**，不能只把外层变量暴露出去。
+
+**⚠️ 探针并发会误报**：五个探针并发跑时 `verify_gate_module` 报 FAIL，
+串行跑全 PASS（端口/页面就绪竞争）。⇒ **收尾回归必须串行**，并发结果不可作判据。
+
+**⚠️ 关于 `sx=-866.5` 的负值**：不是回归。
+`splitScreenX` 静态等价逐字相同（688 字符），负值来自 `cur=-30` 档线本就在画布外
+（`splitCalib` 注释里记录的 `v=-30 → -50.3` 同一现象）。判据是"与拆分前一致"，
+不是"看起来是正数才对"。

@@ -691,6 +691,7 @@ function loadSpineRuntime(){
 <script src="./l2d_hittest.js"></script>  <!-- Live2D 命中几何（拆分自 renderLive2D，见 l2d_hittest.js 头注释） -->
 <script src="./l2d_trigger.js"></script>  <!-- Live2D 触发链：冷却/互斥锁 + 门控（拆分第三、四批） -->
 <script src="./l2d_fx.js"></script>  <!-- Live2D 触点特效（拆分第五批） -->
+<script src="./l2d_split.js"></script>  <!-- Live2D 分屏线（拆分第七批） -->
 <script src="water_bg.js"></script>   <!-- 水面背景（三页共用，正本 gallery_src/water_bg.js） -->
 <script src="site_bg_live.js"></script>  <!-- 动态网站背景：Spine / Live2D（三页共用，正本 gallery_src/site_bg_live.js） -->
 <script src="./index.js"></script>
@@ -15930,341 +15931,57 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
        用包围盒会让整块左上角都变成拖动区，与「点分屏线附近」的直觉不符。
 
        判据链：`splitScreenX(paramVal, clientY)` → 屏幕 x；|clientX - x| ≤ band ⇒ 命中。 */
-    const splitCfg=()=>((COSTUME_DRAG&&COSTUME_DRAG[sk.key])||[]);
-    /* 参数值 → 分屏线在该屏幕 y 处的屏幕 x。
-       实现方式：**两点标定 + 线性插值**，绝不每次调 update。
-       为什么不能每次 update：`core.update()` 要重算全部 842 件，拖动时 onMove 每帧调一次
-       会明显掉帧（实测探针扫 6 个值就卡到超时）。而遮罩顶点对参数是**线性**响应
-       （实测 Param373 0→20 时左边界 x 从 18.17 → -24.73 严格线性），两点足够。
-       标定后按 v 插值出顶点，再在目标 y 处对**左边界那两点**插值。 */
-    const _splitCal=Object.create(null);
-    const splitCalib=(item)=>{
-        /* ★ 2026-11-14 第九轮：同样补齐 `cux`/`cuy`/`ppu`（原为未定义外层标识符）。 */
-        let ppu=1, cux=1, cuy=1;
-        try{ const _im=mdl.internalModel; ppu=_im.pixelsPerUnit||1;
-             cux=_im.width/ppu; cuy=_im.height/ppu; }catch(e){}
-      const ck=sk.key+'|'+item.id;
-      if(_splitCal[ck]) return _splitCal[ck];
-      const idx=splitMaskOf(item.id);
-      if(idx<0){ _splitCal[ck]=null; return null; }
-      const grab=(v)=>{
-        try{
-          core.setParameterValueById(item.id, v);
-          core.update();
-          const p=core.getDrawableVertexPositions(idx);
-          if(!p||p.length<8) return null;
-          const out=[]; for(let k=0;k+1<p.length;k+=2) out.push([p[k],p[k+1]]);
-          return out;
-        }catch(e){ return null; }
-      };
-      let saved=null; try{ saved=+core.getParameterValueById(item.id); }catch(e){}
-      let lo=item.lo, hi=item.hi;
-      try{ const ix=core.getParameterIndex(item.id);
-        if(ix>=0){ lo=core.getParameterMinimumValue(ix); hi=core.getParameterMaximumValue(ix); } }catch(e){}
-      const A=grab(lo), B=grab(hi);
-      if(saved!==null&&isFinite(saved)) try{ core.setParameterValueById(item.id, saved); core.update(); }catch(e){}
-      if(!A||!B||A.length!==B.length){ _splitCal[ck]=null; return null; }
-      /* 左边界 = x 最小的两点（不写死顶点序：不同模型的三角带起始点不同，
-         写死索引会在换模型时静默取错边——这条教训在装扮热区上已经吃过一次）。 */
-      /* ═══ 🔴 2026-12-04：边界选「靠近画布中心的那条」而不是「x 最小的这条」═══
-      ## 缺陷（用户实测 feiteliekaer_4 / idle17 分屏线拖不动）
-      ```
-      旧实现：pick 固定取 x 最小的两点 = **左边界**
-      实测 ArtMesh271（本模型的分屏遮罩）：
-        左边界 v=-30 → -50.3,  v=30 → -90.4    ← 全程在画布 [-17,17] 之外
-        右边界 v=-30 →  24.4,  v=30 → -15.8    ← 正好扫过画布
-      ⇒ 拿左边界标定 ⇒ splitScreenX 返回 sx=-709..-2070（全负）
-      ⇒ splitHitAt 在画布内永远扫不到 ⇒ **拖动入口都进不去**
-      ```
-      ## 为什么不能固定取左或右
-      「遮罩方向」由模型作者决定：有的线裁左边、有的裁右边。
-      哪条边才是可见的分割线，只能看**它是否落在画布内**。
-      ## 判据
-      在 A（v=lo）和 B（v=hi）两个采样里，各取左右两条候选边，
-      选「**两端都更靠近画布中心**」的那条 —— 中线距离最小者。
-      这样：左裁模型选左边、右裁模型选右边，两种都正确。 */
-      const _pickEdge=(V)=>{
-        /* 返回 {left:[两点], right:[两点], leftAvg, rightAvg} */
-        const _ord=V.map((pt,i)=>[pt[0],i]).sort((a,b)=>a[0]-b[0]);
-        const _left=_ord.slice(0,2).map(o=>o[1]).map(i=>({x:V[i][0], y:V[i][1]}));
-        const _right=_ord.slice(-2).map(o=>o[1]).map(i=>({x:V[i][0], y:V[i][1]}));
-        const _avg=(arr)=>arr.reduce((s,p)=>s+p.x,0)/arr.length;
-        return {left:_left, right:_right, leftAvg:_avg(_left), rightAvg:_avg(_right)};
-      };
-      const _ea=_pickEdge(A), _eb=_pickEdge(B);
-      /* 画布 x 中心恒为 0（V 空间原点在画布中心）⇒ 直接比绝对值 */
-      const _distLeft=Math.abs(_ea.leftAvg)+Math.abs(_eb.leftAvg);
-      const _distRight=Math.abs(_ea.rightAvg)+Math.abs(_eb.rightAvg);
-      const _useRight=_distRight<_distLeft;
-      const ca=_useRight?_ea.right:_ea.left;
-      const cb=_useRight?_eb.right:_eb.left;
-      try{ window.__l2SplitEdge=(window.__l2SplitEdge||0)+1;
-        window.__l2SplitEdgeLast={useRight:_useRight, distLeft:+_distLeft.toFixed(1),
-          distRight:+_distRight.toFixed(1), caX:[+ca[0].x.toFixed(1),+ca[1].x.toFixed(1)],
-          cbX:[+cb[0].x.toFixed(1),+cb[1].x.toFixed(1)]}; }catch(e){}
-      /* ---------- 拖动界限（2026-10-30，用户需求：拖动要有界限，不能让一半完全消失）----------
-         两条硬边界，都必须满足：
+    /* ═══ 2026-12-06 拆分第七批（对照 SIREN dragmachine/machinePointer.js）═══
+       分屏线 8 函数（splitCfg/splitCalib/splitScreenX/splitMaskUsers/
+       calibBoxOf/splitMaskOf/splitHitAt/splitMove）+ 4 张缓存表
+       迁入 `gallery_src/l2d_split.js` 的 `createSplit(deps)` 工厂。
 
-           ① **内容边界**：遮罩 fan-out 那批件的包围盒 = 有意义的内容范围。
-              遮罩边界越过它时，被裁的那一侧就什么都不剩。
-           ② **画布边界**：遮罩边界跑出画布时，同样一侧全空。
+       ⚠️ 分屏线是**会写 core 参数**的子系统（splitCalib 两点标定、
+       splitMaskOf 动态验证、splitMove 落账），依赖必须全部 getter 注入；
+       `core`/`mdl`/`wrap`/`cm` 每次换模型重建，传值会指向已销毁对象。
 
-         ⚠️ 只用 ① 会失效（本轮实测踩到）：`FanMeng` 的 fan-out 里包含**全屏背景**，
-            其包围盒是 `[-27.81, 19.78]`（覆盖整个画布），于是「内容范围」≈ 画布，
-            算出的界限几乎等于值域本身（vMin=0 / vMax=19.0），等于没夹。
-         ⇒ 真正的判据必须是「**遮罩边界落在画布内部**」，因为一旦线跑出画布，
-            被遮的那一侧就整块空了（实测 v=19.0 时左侧内容占比 0.0%）。
+       原 __l2SplitDbg 诊断出口保留（改为调用模块函数），判据不变。 */
+    const _splitApi = (window.L2DSplit && window.L2DSplit.createSplit)
+      ? window.L2DSplit.createSplit({
+          getCore: ()=>core,
+          getMdl: ()=>mdl,
+          getWrap: ()=>wrap,
+          getCm: ()=>cm,
+          getSkinKey: ()=>sk.key,
+          getCostumeDrag: ()=>(COSTUME_DRAG&&COSTUME_DRAG[sk.key])||[],
+          getParamDrawables: ()=>(PARAM_DRAWABLES&&PARAM_DRAWABLES[sk.key])||{},
+          getPins: ()=>costumePins(),
+          getPill: ()=>document.getElementById('l2Hit'),
+          onLog: (entry)=>{ try{ window.__splitLog=(window.__splitLog||[]).concat([entry]); }catch(e){} },
+        })
+      : null;
+    if(!_splitApi){
+      try{ window.__l2SplitApiMissing=true; }catch(e){}
+      throw new Error('l2d_split.js 未加载（分屏线）—— 跑 py -3 scripts/deploy_gallery.py');
+    }
+    const splitCfg=_splitApi.splitCfg, splitCalib=_splitApi.splitCalib;
+    const splitScreenX=_splitApi.splitScreenX, splitMaskUsers=_splitApi.splitMaskUsers;
+    const calibBoxOf=_splitApi.calibBoxOf, splitMaskOf=_splitApi.splitMaskOf;
+    const splitHitAt=_splitApi.splitHitAt, splitMove=_splitApi.splitMove;
 
-         实现：把「边界必须落在画布内、并留 margin」翻译成参数值区间。
-         边界 x 随 v 线性（已标定两端），所以可以直接解出 v 的上下界。
-         若算不出（退化），退回「值域内侧 8%」。
-         每侧 margin 用画布宽度的 3%（`item.margin`，0..1 比例）。 */
-      const edgeXs=[ca[0].x, ca[1].x, cb[0].x, cb[1].x];
-      const eMin=Math.min.apply(null, edgeXs), eMax=Math.max.apply(null, edgeXs);
-      let vMin=lo, vMax=hi;
-      if(eMax-eMin>1e-6){
-        /* 画布在 V 空间的范围：画布 x ∈ [0, cux]（V 原点在画布中心） */
-        const mg=(item.margin===undefined?0.03:item.margin)*cux;
-        const canvasLo=-cux/2+mg, canvasHi=cux/2-mg;
-        /* 边界允许停在 [canvasLo, canvasHi] 内 ⇒ 解出对应 v 区间 */
-        const vAt=(x)=>lo+(x-eMin)/(eMax-eMin)*(hi-lo);
-        const v1=vAt(canvasLo), v2=vAt(canvasHi);
-        vMin=Math.max(lo, Math.min(v1, v2));
-        vMax=Math.min(hi, Math.max(v1, v2));
-      }
-      if(!(vMax-vMin>1e-6)){ const m=(hi-lo)*0.08; vMin=lo+m; vMax=hi-m; }
-      const cal={lo, hi, A, B, la:ca, lb:cb, idx, vMin, vMax,
-                 edgeV:[ +eMin.toFixed(2), +eMax.toFixed(2) ],
-                 canvasV:[ +(-cux/2).toFixed(2), +(cux/2).toFixed(2) ]};
-      _splitCal[ck]=cal; return cal;
-    };
-    const splitScreenX=(item, val, clientY)=>{
-      try{
-          /* ★★ 2026-11-14 第九轮：补齐**本函数依赖的三个量**。
-             它们原本是未定义的外层标识符 ⇒ `V2S`/`Y2V` 抛 ReferenceError
-             ⇒ `splitScreenX` 恒返 null ⇒ `splitHitAt` 恒 null ⇒ `splitDown` 恒 null
-             ⇒ **分屏线专用路径（跟手 + 界限夹取）从来没生效**，
-                实测拖动走的是普通 `dragDown` 分支。
-             相同问题也在 `splitCalib`（用 `cux` 算 margin）与 `splitMove` 里 —— 三处一起修。 */
-          let ppu=1, cux=1, cuy=1;
-          try{ const _im=mdl.internalModel; ppu=_im.pixelsPerUnit||1;
-               cux=_im.width/ppu; cuy=_im.height/ppu; }catch(e){}
-        const cal=splitCalib(item); if(!cal) return null;
-        const t=(cal.hi-cal.lo)<1e-9 ? 0 : Math.max(0,Math.min(1,(val-cal.lo)/(cal.hi-cal.lo)));
-        const r=wrap.getBoundingClientRect();
-        const s=mdl.scale.x;
-        const V2S=(vx)=>r.left+mdl.x+(vx+cux/2)*ppu*s;
-        const Y2V=(cy)=>cuy/2-((cy-r.top)-mdl.y)/(ppu*s);
-        const Vy=Y2V(clientY);
-        /* 两个标定端的左边界两点各自插值到目标 y，再按 t 在两端之间插值 */
-        const edgeXAt=(pts)=>{
-          const [p0,p1]=pts;
-          const dy=p1.y-p0.y;
-          const k=(Math.abs(dy)<1e-6)?0:((Vy-p0.y)/dy);
-          return p0.x+(p1.x-p0.x)*Math.max(0,Math.min(1,k));
-        };
-        const xa=edgeXAt(cal.la), xb=edgeXAt(cal.lb);
-        return V2S(xa+(xb-xa)*t);
-      }catch(e){ return null; }
-    };
-    /* 反查该模型里「被这个参数驱动、且被别的件当遮罩用」的件索引。
-       缓存按模型+参数 id 存，避免每次按下都扫 842 件。 */
-    const _splitMaskCache=Object.create(null);
-    /* 某遮罩件的 **fan-out**：哪些件把它当遮罩用（这些才是被它裁切的内容）。
-       与 fan-in 相反 —— 判「遮罩边界越过什么就没内容了」必须用 fan-out。 */
-    const _splitUserCache=Object.create(null);
-    const splitMaskUsers=(maskIdx)=>{
-      const ck=sk.key+'|u|'+maskIdx;
-      if(_splitUserCache[ck]) return _splitUserCache[ck];
+    /* 诊断出口：分屏线专用路径哪一环返回了 null（保留原判据，改调模块） */
+    try{ window.__l2SplitDbg=(cy)=>{
       const out=[];
-      try{
-        const m=core._model, n=core.getDrawableCount();
-        for(let i=0;i<n;i++){
-          const cnt=m.drawables.maskCounts[i], arr=m.drawables.masks[i];
-          if(!arr) continue;
-          for(let k=0;k<cnt;k++){ if(arr[k]===maskIdx){ out.push(i); break; } }
-        }
-      }catch(e){}
-      _splitUserCache[ck]=out; return out;
-    };
-    /* 某件在「参数两端」的顶点包围盒并集（V 空间）。用于算内容范围。 */
-    const _splitBoxCache=Object.create(null);
-    const calibBoxOf=(idx, lo, hi)=>{
-      const ck=sk.key+'|b|'+idx;
-      if(_splitBoxCache[ck]!==undefined) return _splitBoxCache[ck];
-      let box=null;
-      try{
-        const p=core.getDrawableVertexPositions(idx);
-        if(p&&p.length>=4){
-          let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;
-          for(let k=0;k+1<p.length;k+=2){
-            if(p[k]<x0)x0=p[k]; if(p[k]>x1)x1=p[k];
-            if(p[k+1]<y0)y0=p[k+1]; if(p[k+1]>y1)y1=p[k+1]; }
-          box={x0:x0,y0:y0,x1:x1,y1:y1};
-        }
-      }catch(e){}
-      _splitBoxCache[ck]=box; return box;
-    };
-    const splitMaskOf=(pid)=>{
-      const ck=sk.key+'|'+pid;
-      if(_splitMaskCache[ck]!==undefined) return _splitMaskCache[ck];
-      let best=-1;
-      try{
-        const m=core._model, n=core.getDrawableCount();
-        const map=(PARAM_DRAWABLES&&PARAM_DRAWABLES[sk.key])||{};
-        const drv=new Set(map[pid]||[]);
-        /* 遮罩 fan-in：哪些件被当作遮罩 */
-        const fan=Object.create(null);
-        for(let i=0;i<n;i++){
-          const cnt=m.drawables.maskCounts[i], arr=m.drawables.masks[i];
-          if(!arr) continue;
-          for(let k=0;k<cnt;k++){ const mi=arr[k]; fan[mi]=(fan[mi]||0)+1; }
-        }
-        let bestFan=0;
-        for(const key in fan){
-          const i=+key;
-          if(!drv.has(i)) continue;
-          if(fan[i]>bestFan){ bestFan=fan[i]; best=i; }
-        }
-        /* 没有 map 数据时退回「顶点数=4 且 fan-in 最大」的结构遮罩 */
-        if(best<0){
-          /* ═══ 🔴 2026-12-04：兜底改为「**动态验证会动**」而不是「顶点数=4 且 fan 最大」═══
-          ## 缺陷（用户实测 feiteliekaer_4 分屏线拖不动）
-          ```
-          旧兜底：for(fan) if(vc===4 && fan[i]>bestFan) best=i
-          ⇒ 选中 ArtMesh26(idx 845)：vc=4 ✓、fan 最大 ✓
-          ⇒ 但它**根本不被 touch_drag28 驱动**（maskCount=0，顶点恒定）
-          ⇒ splitCalib 里 grab(lo)/grab(hi) 得到完全相同的顶点
-          ⇒ la===lb ⇒ splitMove 里 if(Math.abs(xb-xa)<1e-6) return null
-          ⇒ **拖动恒返回 null**（dragging 有值、日志为空、值不变）
-          ```
-          ## 正确判据
-          「顶点数=4」只说明它是四边形，与它是否被这个参数驱动无关。
-          唯一可靠的判据是「改参数值后它的顶点确实动了」——直接测。
-          候选集仍取 fan>0（被当遮罩的件），逐个动态验证，取位移最大的。
-          ## 为什么不用「位移最大」单独作判据
-          ```
-          feiteliekaer_4 实测：TouchDrag6/7/8 位移 772.8 但 fan=0（不是遮罩件）
-                           ArtMesh271 位移仅 1.5 但 fan=10（真的是遮罩线）
-          ⇒ 遮罩必须 fan>0；在这类件里再选会动的那个。
-          ```
-          ## 性能
-          只在 best<0（PARAM_DRAWABLES 无数据）时执行；候选通常 <10 个，
-          每个做两次 setParameterValue+update，一次性结果缓存进 _splitMaskCache。 */
-          try{
-            const _sv=(function(){ try{ return +core.getParameterValueById(pid); }catch(e){ return null; } })();
-            const _grabV=(v)=>{
-              try{
-                core.setParameterValueById(pid, v); core.update();
-                const out=[];
-                for(let i=0;i<n;i++){ const p=core.getDrawableVertexPositions(i); out.push(p?[p[0],p[1]]:null); }
-                return out;
-              }catch(e){ return null; }
-            };
-            let _lo=null,_hi=null;
-            try{ const ix=core.getParameterIndex(pid);
-              if(ix>=0){ _lo=core.getParameterMinimumValue(ix); _hi=core.getParameterMaximumValue(ix); } }catch(e){}
-            if(_lo===null||_hi===null||!(_hi>_lo)){ _lo=-1; _hi=1; }
-            const _A=_grabV(_lo), _B=_grabV(_hi);
-            if(_sv!==null&&isFinite(_sv)) try{ core.setParameterValueById(pid,_sv); core.update(); }catch(e){}
-            if(_A&&_B){
-              let _bestD=0;
-              for(const key in fan){
-                const i=+key;
-                if(!_A[i]||!_B[i]) continue;
-                const d=Math.max(Math.abs(_B[i][0]-_A[i][0]), Math.abs(_B[i][1]-_A[i][1]));
-                if(d>1e-4 && d>_bestD){ _bestD=d; best=i; }
-              }
-              if(best>=0) try{ window.__l2SplitMaskFix=(window.__l2SplitMaskFix||0)+1; }catch(e){}
-            }
-          }catch(e){ try{ window.__l2SplitMaskErr=String(e).slice(0,120); }catch(e2){} }
-          /* 动态验证也没找到才退回旧兜底（保持原行为，不制造新回归） */
-          if(best<0){
-            for(const key in fan){
-              const i=+key;
-              let vc=0; try{ vc=core.getDrawableVertexCount(i); }catch(e){}
-              if(vc===4&&fan[i]>bestFan){ bestFan=fan[i]; best=i; }
-            }
-          }
-        }
-      }catch(e){ best=-1; }
-      _splitMaskCache[ck]=best; return best;
-    };
-    /* 按下时定目标：命中哪条分屏线、当时的参数值、指针 x */
-      /* ★ 诊断出口：分屏线专用路径哪一环返回了 null */
-      try{ window.__l2SplitDbg=(cy)=>{
-        const out=[];
-        let cfg=null; try{ cfg=splitCfg(); }catch(e){ out.push({stage:'splitCfg',err:String(e)}); return out; }
-        out.push({stage:'cfg', n:(cfg||[]).length});
-        for(const it of (cfg||[])){
-          const row={id:it.id, band:it.band};
-          try{ row.cur=+core.getParameterValueById(it.id); }catch(e){ row.curErr=String(e); }
-          try{ const cal=splitCalib(it);
-               row.calOk=!!cal;
-               if(cal){ row.lo=cal.lo; row.hi=cal.hi; row.la=cal.la; row.lb=cal.lb; } }
-          catch(e){ row.calErr=String(e); }
-          try{ row.sx=splitScreenX(it, row.cur, cy||300); }catch(e){ row.sxErr=String(e); }
-          try{ row.mask=splitMaskOf(it.id); }catch(e){ row.maskErr=String(e); }
-          out.push(row);
-        }
-        return JSON.parse(JSON.stringify(out));
-      }; }catch(e){}
-    const splitHitAt=(cx,cy)=>{
-        /* splitScreenX 已自带局部定义，这里不需要 cux/ppu */
-      for(const it of splitCfg()){
-        let cur=null;
-        try{ cur=+core.getParameterValueById(it.id); }catch(e){ cur=null; }
-        if(cur===null||!isFinite(cur)) continue;
-        const sx=splitScreenX(it, cur, cy);
-        if(sx===null) continue;
-        if(Math.abs(cx-sx)<=it.band) return {it:it, sx:sx, x0:cx, v0:cur};
+      let cfg=null; try{ cfg=splitCfg(); }catch(e){ out.push({stage:'splitCfg',err:String(e)}); return out; }
+      out.push({stage:'cfg', n:(cfg||[]).length});
+      for(const it of (cfg||[])){
+        const row={id:it.id, band:it.band};
+        try{ row.cur=+core.getParameterValueById(it.id); }catch(e){ row.curErr=String(e); }
+        try{ const cal=splitCalib(it);
+             row.calOk=!!cal;
+             if(cal){ row.lo=cal.lo; row.hi=cal.hi; row.la=cal.la; row.lb=cal.lb; } }
+        catch(e){ row.calErr=String(e); }
+        try{ row.sx=splitScreenX(it, row.cur, cy||300); }catch(e){ row.sxErr=String(e); }
+        try{ row.mask=splitMaskOf(it.id); }catch(e){ row.maskErr=String(e); }
+        out.push(row);
       }
-      return null;
-    };
-    /* 拖动推进：**线跟手**（精确反解，不用固定 span）。
-       为什么不用「每像素对应多少参数」：那需要一个人为的 span，而分屏线在屏幕上的可移动
-       范围取决于画布尺寸与模型缩放（实测 1145px 画布上 Param373 0..20 对应 1622px 行程），
-       固定 span 会导致「拖一点就跑到头」或「拖到底线才动一点」，且换分辨率后完全失效。
-       这里直接反解：已知 v=lo 时线在 xa、v=hi 时线在 xb（同一屏幕 y 处），
-       求使 x(v)=clientX 的 v —— 线性插值，与 `splitScreenX` 严格互逆。
-       ⇒ 拖动时线始终贴着指针走，参数值与视觉位置一一对应。 */
-    const splitMove=(st, cx, cy)=>{
-        /* ★ 2026-11-14 第九轮：同样补齐 `cux`/`cuy`/`ppu`（原为未定义外层标识符）。 */
-        let ppu=1, cux=1, cuy=1;
-        try{ const _im=mdl.internalModel; ppu=_im.pixelsPerUnit||1;
-             cux=_im.width/ppu; cuy=_im.height/ppu; }catch(e){}
-      const it=st.it;
-      const cal=splitCalib(it);
-      if(!cal) return null;
-      const r=wrap.getBoundingClientRect();
-      const s=mdl.scale.x;
-      const V2S=(vx)=>r.left+mdl.x+(vx+cux/2)*ppu*s;
-      const Vy=cuy/2-((cy-r.top)-mdl.y)/(ppu*s);
-      const edgeXAt=(pts)=>{
-        const [p0,p1]=pts;
-        const dy=p1.y-p0.y;
-        const k=(Math.abs(dy)<1e-6)?0:((Vy-p0.y)/dy);
-        return p0.x+(p1.x-p0.x)*Math.max(0,Math.min(1,k));
-      };
-      const xa=V2S(edgeXAt(cal.la)), xb=V2S(edgeXAt(cal.lb));
-      if(Math.abs(xb-xa)<1e-6) return null;
-      let t=(cx-xa)/(xb-xa);
-      t=Math.max(0,Math.min(1,t));
-      let v=cal.lo+t*(cal.hi-cal.lo);
-      /* **拖动界限**（见 splitCalib 里的取证注释）：夹到「内容不被切空」的合法区间。
-         用户明确要求「拖动是有限度的，不能让一半分屏完全消失」——
-         所以这里必须夹，而不是只夹到参数值域。 */
-      if(cal.vMin!==undefined && cal.vMax!==undefined){
-        v=Math.max(cal.vMin, Math.min(cal.vMax, v));
-      }
-      const pins=costumePins();
-      pins[it.id]=v;
-      try{ cm.setParameterValueById(it.id, v); }catch(e){}
-      const pill=document.getElementById('l2Hit');
-      if(pill) pill.textContent=(it.label||it.id)+' · '+it.id+' → '+v.toFixed(2);
-      try{ window.__splitLog=(window.__splitLog||[]).concat([[it.id,v,Date.now()]]); }catch(e){}
-      return v;
-    };
+      return JSON.parse(JSON.stringify(out));
+    }; }catch(e){}
     const localHit=(cx,cy)=>{ const r=wrap.getBoundingClientRect();
       const lp=mdl.toLocal(new PIXI.Point(cx-r.left, cy-r.top));
       const pv=P2V(lp.x/ppu, lp.y/ppu); return hitAt(pv.x, pv.y); };

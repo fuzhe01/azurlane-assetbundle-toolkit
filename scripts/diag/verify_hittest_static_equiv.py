@@ -97,6 +97,18 @@ def normalize(code):
     c = c.replace('getGateEnable()', '_gateEnable')
     c = c.replace('getGateIgnore()', '_gateIgnore')
     c = c.replace('getCore12()', '((mdl&&mdl.internalModel&&mdl.internalModel.coreModel)||null)')
+    # 分屏线（第七批）：模块把闭包变量改成 getter 注入
+    c = c.replace('getMdl()', 'mdl')
+    c = c.replace('getWrap()', 'wrap')
+    c = c.replace('getCm()', 'cm')
+    c = c.replace('getCostumeDrag()', 'COSTUME_DRAG')
+    c = c.replace('getParamDrawables()', 'PARAM_DRAWABLES')
+    c = c.replace('getPins()', 'costumePins()')
+    c = c.replace('getPill()', 'document.getElementById(\'l2Hit\')')
+    c = c.replace('_im=getMdl().internalModel', '_im=mdl.internalModel')
+    # getMdl()→mdl 之后会留下 `mdl=mdl,` 这种自赋值残留，删掉
+    c = c.replace('mdl=mdl,', '')
+    c = c.replace('core=core,', '')
     # 装扮几何（第六批）：模块内 _cosNdNow() 取 drawable 数，旧版直接用 const _cosNd
     c = c.replace('_cosNdNow()', '_cosNd')
     # 门控块的中转变量（模块为注入加的，旧版没有）
@@ -189,7 +201,8 @@ def main():
         # 取数注入（getRows/getSkinKey/getCore12）在归一化后的残留形态
         allowed_tokens = ('KEY2ROWS_CACHE', 'sk.key', '__l2Rows',
                           'mdl.internalModel', '_rows12', '_core12', '_gateEnable',
-                          '_gateIgnore', 'getRows', 'global.', 'window.')
+                          '_gateIgnore', 'getRows', 'global.', 'window.',
+                          'costumePins', 'COSTUME_DRAG', 'PARAM_DRAWABLES')
         bad = [d for d in diffs
                if not all(tok in (d[1] + d[2]) or not (d[1] + d[2]).strip()
                           for tok in allowed_tokens)
