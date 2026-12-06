@@ -5755,3 +5755,34 @@ py -3 -c "import json;print(json.load(open(r'Output/Live2D/ougen_8/motion/idle.m
 本项目已落地于 `renderLive2D` 开头（101 个 let 归档成四类）。
 
 **后续扩容顺序建议**：geomOf/visOf → hitAll/hitAt → dpIndexOf（逐步把闭包状态迁进工厂）。
+
+---
+
+#### WF-69 第二批（已成）：命中五函数整段迁移（2026-12-06）
+
+把 `geomOf` / `visOf` / `hitAll` / `dpIndexOf` / `hitAt` 五个函数（原 L8489-L8812，324 行）
+整段迁入 `l2d_hittest.js` 的 `createHitTester(deps)` 工厂，闭包状态
+（`_visLatch`/`_visLast`/`_dpCache*`）随之迁移。页面减少 **282 行**。
+
+**工厂注入（五个 getter，必须用函数不能传值）**：
+`getCore` / `getHitAreas` / `getSkinKey` / `getRowsCache` / `getRowsFallback` / `getSplitHit`。
+⚠️ `core`/`hitAreas` **每次换模型都重建** ⇒ 传值会让工厂持有已销毁的旧对象
+（"换肤后点击失效"类 bug 的经典成因）。
+
+**三道判据（缺一不可）**：
+1. **静态逐行等价**：从 `git show <拆分前commit>:gallery_src/index.html` 取旧版，
+   抽函数体 → 剥注释 → 归一化注入点 → 与模块版逐字比对。
+   判据：`[PASS]` 逐字相同，或 `[EQUIV]` 差异段全落在取数注入/括号层级。
+   工具：`scripts/diag/verify_hittest_static_equiv.py`。
+2. **数值等价**：500 组随机三角形，模块版 vs 内联旧版零差异，且**必须有命中**
+   （全不命中的零差异是假绿）。
+3. **端到端阴阳**：全画布 1521 点扫描，命中点数/分区分布与拆分前**逐项相同**
+   （163 点 / 8 分区 / TouchDrag19:8 / TouchIdle43:16）。
+
+**⚠️ 归一化顺序坑（本轮踩两次）**：静态比对必须**先去空白再替换**，
+否则 `const core = getCore();`（带空格）匹配不上 `constcore=getCore();`，
+会报 5 个假 FAIL。第二次是"中转变量删除后残留 `skey` 未归约"。
+
+**⚠️ 不要"顺手删死代码"**：旧版 `hitAt` 里有一行 `if(!cands.length) return null;`
+是永远执行不到的死代码。删掉语义等价，但会让静态比对 FAIL——
+**保留它以维持逐字等价**，并在注释里标明是死代码。判据强度优先于整洁。

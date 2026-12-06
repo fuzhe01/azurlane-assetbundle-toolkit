@@ -6216,3 +6216,36 @@ __l2LocalHitAll(cx,cy) 才做【屏幕→模型】转换
 ### 后续扩容顺序（按依赖从少到多）
 `纯几何(triIn/triArea)` → `几何构造(geomOf/visOf)` → `命中聚合(hitAll/hitAt)` → `带缓存的(dpIndexOf)`。
 每步都走上面五步，每步独立提交 + 独立判据。
+
+### 第二批实测补充（2026-12-06）：五函数整段迁移的三道判据
+
+抽 `geomOf/visOf/hitAll/dpIndexOf/hitAt` 五个有状态函数时的关键差异（相对第一批纯函数）：
+
+**① 依赖必须用 getter 注入，不能传值**
+```
+createHitTester({ getCore: ()=>core, getHitAreas: ()=>hitAreas, ... })
+```
+`core`/`hitAreas` 每次换模型重建，传值会让工厂持有**已销毁的旧对象**
+——这正是「换肤后点击失效」这类 bug 的经典成因。
+
+**② 静态逐行等价（比运行时更能证明"没改逻辑"）**
+```
+git show <拆分前commit>:gallery_src/index.html  # 取旧版
+→ 抽函数体 → 剥注释/空行 → 归一化注入点 → 与模块版逐字比对
+```
+归一化**必须先压缩空白再替换**：`const core = getCore();` 带空格，
+`constcore=getCore();` 匹配不上（本项目因此连报两次假 FAIL）。
+判据分两档：`[PASS]` 逐字相同 / `[EQUIV]` 差异段全落在取数注入或括号层级。
+工具 `scripts/diag/verify_hittest_static_equiv.py`。
+
+**③ 不要「顺手删死代码」**
+旧实现里 `if(!cands.length) return null;` 出现在前面已 return 之后，是死代码。
+删掉语义等价，但**会让静态比对 FAIL**。
+⇒ 保留 + 注释标明「冗余死代码，保留以维持逐字等价」。**判据强度优先于整洁**。
+
+**④ 端到端判据要比"逐项数字"而非"通过与否"**
+拆分前后各跑一次全画布扫描，要求**命中点数、分区数、每个分区的命中计数全部相同**
+（本项目 163 点 / 8 分区 / TouchDrag19:8 / TouchIdle43:16）。
+只比"都 PASS"无法发现系统性偏移；数字逐项对齐才能。
+若某次数字不同，**先连续跑两次**：两次不同 = 动画相位波动（正常），
+两次相同但都与基线不同 = 真回退。

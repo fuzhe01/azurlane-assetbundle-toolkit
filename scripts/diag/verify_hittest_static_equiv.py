@@ -1,0 +1,195 @@
+#!/usr/bin/env python3
+"""静态等价判据：拆分出的 5 个函数与拆分前逐行一致（忽略注释/空行/注入包装）。
+
+为什么需要：M2 只验了纯函数 triIn/triArea；geomOf/visOf/hitAll/dpIndexOf/hitAt
+是整段迁移的，必须证明"逻辑没被改写"。
+
+做法：
+  1. 从 git 历史取拆分前的 index.html（HEAD~N 或指定 commit）；
+  2. 抽出 5 个函数的函数体，剥离注释与空行，归一化空白；
+  3. 与 l2d_hittest.js 里的同名实现比对（模块版多了一层 getCore() 包装，
+     归一化把 `core.` 还原、把 global. 前缀去掉）；
+  4. 零差异 = PASS。
+
+用法: py -3 scripts/diag/verify_hittest_static_equiv.py [--before-commit <sha>]
+"""
+import argparse
+import difflib
+import os
+import re
+import subprocess
+import sys
+
+sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+ROOT = r'D:\azurlane-assetbundle-toolkit'
+
+
+def strip_js(text):
+    """去掉 // 注释、/* */ 块注释、空行，压缩空白。"""
+    out = []
+    in_block = False
+    for line in text.split('\n'):
+        s = line
+        # 处理块注释
+        if in_block:
+            if '*/' in s:
+                s = s.split('*/', 1)[1]
+                in_block = False
+            else:
+                continue
+        while '/*' in s:
+            pre, rest = s.split('/*', 1)
+            if '*/' in rest:
+                s = pre + rest.split('*/', 1)[1]
+            else:
+                s = pre
+                in_block = True
+                break
+        # 行注释（简单处理：不在字符串内的 //）
+        if not in_block:
+            idx = s.find('//')
+            if idx >= 0 and s.count('"', 0, idx) % 2 == 0 and s.count("'", 0, idx) % 2 == 0:
+                s = s[:idx]
+        s = s.strip()
+        if s:
+            out.append(s)
+    return '\n'.join(out)
+
+
+def normalize(code):
+    """把「依赖注入层」归约回旧版写法，使剩余差异只能是真逻辑改写。
+
+    注入点白名单（拆分必然引入，非逻辑变更）：
+      1. getCore()      ← 旧版直接用闭包 core
+      2. getHitAreas()  ← 旧版直接用闭包 hitAreas
+      3. getSkinKey()   ← 旧版直接用闭包 sk.key
+      4. getRows()      ← 旧版直接用闭包 KEY2ROWS_CACHE[sk.key] + __l2Rows 回落
+      5. getSplitHit()  ← 旧版内联 window.__splitHitAt 判空调用
+      6. global.        ← 模块里拿 window 的标准写法
+      7. 局部缓存变量（const core=getCore() / const skey=getSkinKey()）—— 归一化时删掉
+    """
+    # ⚠️ 顺序硬性：**先去空白，再替换**。否则带空格的 `const core = getCore();`
+    #    匹配不上无空格模式 —— 本项目第一次跑就栽在这（报了 5 个假 FAIL）。
+    c = re.sub(r'\s+', '', code)
+    c = c.replace('global.', 'window.')
+    # 7. 删掉注入产生的局部中转变量（旧版没有这两行）
+    c = c.replace('constcore=getCore();', '')
+    c = c.replace('constskey=getSkinKey();', '')
+    # 中转变量删除后，把残留引用归约回旧写法
+    c = c.replace('skey', 'sk.key')
+    # 1~3. 简单直接替换
+    c = c.replace('getCore()', 'core')
+    c = c.replace('getHitAreas()', 'hitAreas')
+    c = c.replace('getSkinKey()', 'sk.key')
+    # 5. 分屏兜底：模块是 getSplitHit(x,y)，旧版是内联三元
+    c = c.replace('getSplitHit(mx,my)',
+                  "(typeofwindow.__splitHitAt==='function')?window.__splitHitAt(mx,my):null")
+    # 4. 行数据：模块两级注入，旧版内联
+    #    hitAt 里的复合形态 `(getRowsCache()&&getRowsCache())` ↔ `(KEY2ROWS_CACHE&&KEY2ROWS_CACHE[sk.key])`
+    c = c.replace('(getRowsCache()&&getRowsCache())',
+                  '(KEY2ROWS_CACHE&&KEY2ROWS_CACHE[sk.key])')
+    c = c.replace('getRowsCache()', 'KEY2ROWS_CACHE[sk.key]')
+    c = c.replace('getRowsFallback()', '(window.__l2Rows?window.__l2Rows():[])')
+    # 兼容旧写法（若仍有 getRows）
+    c = c.replace('getRows()',
+                  "((KEY2ROWS_CACHE&&KEY2ROWS_CACHE[sk.key])||((window.__l2Rows&&window.__l2Rows())||[]))")
+    return c
+
+
+def extract_fn(src, name, kind):
+    """从源码抽出函数体（花括号配对）。kind: 'const' | 'let'"""
+    if kind == 'const':
+        pat = re.compile(r'const\s+' + re.escape(name) + r'\s*=\s*')
+    else:
+        pat = re.compile(r'let\s+' + re.escape(name) + r'\s*=\s*')
+    m = pat.search(src)
+    if not m:
+        return None
+    i = m.end()
+    # 找到第一个 { 或 => 后的表达式
+    depth = 0
+    started = False
+    j = i
+    while j < len(src):
+        ch = src[j]
+        if ch == '{':
+            depth += 1
+            started = True
+        elif ch == '}':
+            depth -= 1
+            if started and depth == 0:
+                return src[i:j + 1]
+        elif ch == ';' and not started and depth == 0:
+            return src[i:j + 1]
+        j += 1
+    return None
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--before-commit', default='HEAD~3',
+                    help='拆分前的 commit（默认 HEAD~3，即拆分第一批之前）')
+    a = ap.parse_args()
+
+    # 旧版：从 git 取
+    try:
+        old = subprocess.run(['git', '-C', ROOT, 'show',
+                              f'{a.before_commit}:gallery_src/index.html'],
+                             capture_output=True, text=True, encoding='utf-8').stdout
+    except Exception as e:
+        print(f'[FAIL] 取旧版失败: {e}')
+        return 2
+    if not old:
+        print(f'[FAIL] {a.before_commit} 取不到 index.html')
+        return 2
+    print(f'旧版来源: {a.before_commit}（{len(old)} 字符）')
+
+    new_mod = open(os.path.join(ROOT, 'gallery_src', 'l2d_hittest.js'),
+                   encoding='utf-8').read()
+
+    targets = ['geomOf', 'visOf', 'hitAll', 'dpIndexOf', 'hitAt']
+    all_ok = True
+    for name in targets:
+        o = extract_fn(old, name, 'const')
+        n = extract_fn(new_mod, name, 'const')
+        if o is None:
+            print(f'  [FAIL] {name}: 旧版未找到')
+            all_ok = False; continue
+        if n is None:
+            print(f'  [FAIL] {name}: 模块版未找到')
+            all_ok = False; continue
+        no, nn = normalize(strip_js(o)), normalize(strip_js(n))
+        if no == nn:
+            print(f'  [PASS] {name}: 归一化后逐字相同（{len(no)} 字符）')
+            continue
+        # 不逐字相同 ⇒ 用差异段白名单判定：所有差异片段必须只落在「取数注入」上
+        sm = difflib.SequenceMatcher(None, no, nn)
+        diffs = [(tag, no[i1:i2], nn[j1:j2]) for tag, i1, i2, j1, j2 in sm.get_opcodes()
+                 if tag != 'equal']
+        allowed_tokens = ('KEY2ROWS_CACHE', 'sk.key', '__l2Rows')
+        bad = [d for d in diffs
+               if not all(tok in (d[1] + d[2]) or not (d[1] + d[2]).strip()
+                          for tok in allowed_tokens)
+               and not any(tok in (d[1] + d[2]) for tok in allowed_tokens)]
+        # 允许的差异：片段里出现取数相关标识，或只是括号层级差异
+        def is_benign(old_s, new_s):
+            if any(t in (old_s + new_s) for t in allowed_tokens):
+                return True
+            # 纯括号差异（去掉括号后相同）
+            return old_s.replace('(', '').replace(')', '') == \
+                   new_s.replace('(', '').replace(')', '')
+        bad = [(t, a, b) for (t, a, b) in diffs if not is_benign(a, b)]
+        if not bad:
+            print(f'  [EQUIV] {name}: {len(diffs)} 处差异全在取数注入/括号层级，语义等价')
+        else:
+            all_ok = False
+            print(f'  [FAIL] {name}: {len(bad)} 处非注入差异')
+            for t, a, b in bad[:3]:
+                print(f'    {t} 旧: ...{a[:70]}')
+                print(f'    {t} 新: ...{b[:70]}')
+    print('\n结论:', 'PASS' if all_ok else 'FAIL')
+    return 0 if all_ok else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

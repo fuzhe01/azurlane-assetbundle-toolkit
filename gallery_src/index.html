@@ -8486,330 +8486,46 @@ mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }
       return l>=-0.02&&m>=-0.02&&(l+m)<=1.04; });
     const triArea=(window.L2DHit&&window.L2DHit.triArea)||((a,b,c)=>Math.abs((b[0]-a[0])*(c[1]-a[1])-(c[0]-a[0])*(b[1]-a[1]))/2);
     /* 实时几何：顶点 + 包围盒 + 四边形面积（strip 序 v0v1v2 / v1v3v2）；非四边形标记退回包围盒 */
-    const geomOf=(ha)=>{
-      /* 🔴 2026-11-04 **第二次更正（本段之前的两个版本都是错的，先读这里再动代码）**
+    /* ═══ 2026-12-06 拆分第二批（对照 SIREN `src/interaction/hitTest.js`）═══
+       `geomOf` / `visOf` / `hitAll` / `dpIndexOf` / `hitAt` 已迁入
+       `gallery_src/l2d_hittest.js` 的 `createHitTester` 工厂，
+       闭包状态（`_visLatch` / `_visLast` / `_dpCache*`）随之迁移。
 
-         ## 版本 1（已删）：把 `vis` + opacity 写进 `geomOf`
-         ⇒ 44 个区被压到 10 个。**判据本身是对的，错在位置**：
-           写进 `geomOf` 等于给「几何是否可用」打上可见性，几何会被静态缓存，
-           而 `vis` 每帧都在变。
+       ## 依赖为什么用 getter 注入
+       `core` 与 `hitAreas` **每次换模型都重建**；传值会让工厂持有一个已销毁的旧对象
+       （本项目"换肤后点击失效"类 bug 的经典成因）。
 
-         ## 版本 2（已删）：画布求交（框与画布矩形不相交就 return null）
-         ⇒ 44 → 11。**彻底错**：§51（2026-09-27）已用同样实验推翻过，
-           出画的区是换装按钮的停放位，动画一开随部件进画面。
+       ## 模块缺失时的行为（**显式失败，不静默**）
+       命中模块未加载（漏部署/404）时抛错并在画布上显示提示，
+       而不是返回空候选让"点不动"变成无解释现象。
+       `py -3 scripts/deploy_gallery.py --check` 会兜住漏部署（要求 16/16 同 inode）。
 
-         ## 版本 3（当前）：**可见性不进 `geomOf`，进 `hitAll` 的筛选层**
-         真源已通过反汇编证死（`TROUBLESHOOTING.md §217-§221`）：
-         ```
-         CubismDynamicDrawableData.Flags bit0 = IsVisible
-           → renderer.OnDrawableVisiblityDidChange(IsVisible)
-           → MeshRenderer.enabled = DidBecomeVisible
-           → CubismRaycaster.Raycast: if (!renderer.enabled) continue;
-         ```
-         ⇒ 游戏的可点性判据 = **当帧的 `drawable.visible`**，不是几何、不是 opacity 缓存。
-
-         ## ⚠️ 曾经写在这段的一句话说错了（2026-11-04 更正）
-         旧注释写「`vis=false` 是 `Touch*` 的常态，不是无效信号」——**这是错的**。
-         实测（`a1_touch_visible_truth.py`，两模型）：
-         ```
-         静止态        vis=true  10 个
-         播 main_1     12 个（2 个从 false 变 true）
-         播 idle3       5 个（11 个变化）
-         播 touch_idle2  7 个（13 个变化）
-         播 touch_drag1  8 个（14 个变化）
-         ```
-         ⇒ **`vis` 每个动作都不同，它就是「这个动作下这个区能不能点」的数据来源。**
-         ⇒ 用户原话：「判定区在某些动作中可以点击，在另一些动作中无法点击，**由游戏数据决定**」
-         ⇒ 所以正确实现是**每帧实时读**，绝不能用静止态快照过滤
-           （那会把画面永远固定成 idle 那 10 个区 —— 用户已明确指出这是错的）。
-
-         ## 分工（不要混）
-         · `geomOf`  = **纯几何**（顶点位置 + 退化框），可缓存
-         · `hitAll`  = 几何筛选 + **当帧 `vis` 筛选**（不可缓存）
-         · 优先级    = 真源「下标最大者胜」（`GetDragPart` 的 `cmovg`，见 §217） */
-
-      const p=core.getDrawableVertexPositions(ha.idx); if(!p||!p.length) return null;
-      let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;
-      for(let k=0;k+1<p.length;k+=2){ if(p[k]<x0)x0=p[k]; if(p[k]>x1)x1=p[k]; if(p[k+1]<y0)y0=p[k+1]; if(p[k+1]>y1)y1=p[k+1]; }
-      const g={x0,y0,x1,y1,quad:null};
-      if(p.length===8){ const v=[[p[0],p[1]],[p[2],p[3]],[p[4],p[5]],[p[6],p[7]]];
-        g.quad={v, area:triArea(v[0],v[1],v[2])+triArea(v[1],v[3],v[2])}; }
-      /* 退化框必须在这里挡掉（2026-09-24 实测 lafeiii_3 的 touch_idle2/8/13/14/15、
-         jianwu_2 的 drag2/4/8/10 等 Touch* drawable 面积=0 或宽/高≈0）：它们**点不到**，
-         但在「重叠时取面积最小者」的规则下面积≈0 永远胜出，会抢走合法大框的点击。
-         阈值与 scripts/diag/l2d_hit_geom_forensics.py 的扫描定义保持一致。
-         ⚠️ 2026-11-04 补：Cubism 隐藏件的退化尺寸是 **0.5×0.5**（不是 0），
-            面积 0.25 逃过下面的 `a<1e-6` ⇒ 已被上面的**可见性判据**拦住，
-            这里只处理真正的零面积退化。 */
-      const a=g.quad ? g.quad.area : (g.x1-g.x0)*(g.y1-g.y0);
-      if(a<1e-6 || Math.min(g.x1-g.x0, g.y1-g.y0)<1e-4) return null;
-      /* 🔴🔴🔴 **已回滚：画布求交判据（2026-11-04 当天加入，当天回滚）**
-
-         ## 我加了什么
-         ```js
-         if(!(g.x1>=XMIN && g.x0<=XMAX && g.y1>=YMIN && g.y0<=YMAX)) return null;
-         ```
-         结果：`__L2_HITUSE()` 从 **44 → 11**，33 个区被挡掉。
-
-         ## 为什么错 —— 这个假设 2026-09-27 就已被完整实验推翻过（§51）
-
-         我的推理：33 个区的顶点坐标在 ±450 量级（画布只有 ±14），成簇堆叠在
-         `(-283,-129)×4`、`(-448,-123)×4` 等固定点 ⇒ 认定是「游戏把未启用判定区
-         批量收容到画布外的停车位」⇒ 「停在画布外 = 该区不存在」⇒ 不该可点。
-
-         **但 §51 的反证实验（`l2d_hit_offcanvas.py --sweep`，逐组播完所有动作组、
-         每组播放中重新量）实测：**
-         ```
-         qiershazhi_2  静止在画布内 4/26
-                       → idle1/3/5/6 带入 TouchDrag6/9/10 + TouchIdle9~13
-                       → touch_idle2 时达 10 个
-         yuanchou_3    静止 9/31
-                       → touch_drag2/3/4 带入 TouchIdle3/6/7/8 + TouchDrag2 + TouchIdle38
-         ```
-         ⇒ **「出画」是换装/互动按钮的停放位，动画一开它随部件进画面。**
-           不是「该区不存在」，而是「此刻它停在画布外等着」。
-
-         当时否证这个方案的还有**用户的领域记忆**：
-         「有一个垂电线下来，然后可以改皮肤的配置：丝袜、猫耳兔耳猫尾巴兔尾巴、爱心眼」
-         —— 那些换装按钮就是靠这些「出画」的标记件工作的。
-
-         ## 我今天还犯了两个附加错误
-         1. 我做的验证探针里**连画布内对照区 `TouchDrag11` 都是 Δ=0**
-            （推帧没生效，`pushed=0`），说明工具根本没工作，
-            我差点把「工具失效」读成「对象无变化」。
-         2. §51 明写「不得按几何批量删」，我照删不误。
-
-         ## 正确的做法（如果真要解决「被移出后仍可点」）
-         用户原始诉求是「**被动作移出画面后不该可点**」，那是**逐帧状态**问题，
-         不是**静止几何**问题。正确判据应该来自游戏实现：
-         `live2d.lua:1308 GetDragBounds` → 收集 `MeshRenderer` → 交给 Unity 射线，
-         `live2ddrag.lua:1269 IsTouchAble` **恒 return true**。
-         ⇒ 游戏的可点性判据是 **Unity 的 MeshRenderer 层**，不是画布坐标。
-         见 `docs/TROUBLESHOOTING.md` 的 Lua 机制条目（待补）。
-
-         ## 留此注释的目的
-         防止下一次会话（或我自己）再发明同一个假设。**要改这里，先读 §51。** */
-      return g; };
-    /* 含点候选：所有几何包住这个点的可用框（按登记顺序，附带面积供调试）
-       ── 2026-11-04 加「当帧可见性」筛选（真源：`GetDragPart` 的 `Raycast` 里
-          `if (!renderer.enabled) continue;`，见 TROUBLESHOOTING §218）
-          为什么必须在这里而不是 `geomOf`：`geomOf` 是纯几何（可缓存），
-          `vis` 每帧都变（实测 idle3 有 11 个区翻转）⇒ 只有命中那一刻读才是对的。
-          为什么不缓存 vis：用户原话「判定区在某些动作中可以点击，在另一些动作中无法点击，
-          由游戏数据决定」⇒ 它就是动态量，静止态快照会把画面永远固定在 idle 那批区。 */
-    /* ★ S1139（2026-11-12）：`visOf` 复刻官方 SDK 的 **MeshRenderer.enabled 锁存语义**。
-       ## 真源（Cubism Unity SDK，已拉源码逐行确认；游戏符号表路径一致 ⇒ 同一套 SDK）
-       ```csharp
-       // CubismRenderController.OnDynamicDrawableData（每帧）
-       if (data[i].IsVisibilityDirty)                       // 只有可见性**变化过**才分发
-           renderers[i].OnDrawableVisiblityDidChange(data[i].IsVisible);
-
-       // CubismRenderer.UpdateVisibility()
-       if (LastSwap.DidBecomeVisible)        MeshRenderer.enabled = true;
-       else if (LastSwap.DidBecomeInvisible) MeshRenderer.enabled = false;
-       // 两个标志都 false ⇒ **什么都不做**，enabled 保持原值
-
-       // CubismRenderer.TryInitializeMeshRenderer()
-       _meshRenderer = gameObject.AddComponent<MeshRenderer>();   // Unity 默认 enabled = true
-       // 全文件 grep `enabled =`：只有 UpdateVisibility 那两行
-       ```
-       ## 等价实现
-       ```
-       _visLatch[idx] 初始 true（= AddComponent 默认）
-       vis 未变 ⇒ 不改       （= IsVisibilityDirty false，不分发）
-       true→false ⇒ 锁 false （= DidBecomeInvisible）
-       false→true ⇒ 锁 true  （= DidBecomeVisible）
-       命中判据用锁存值，不用当帧 vis
-       ```
-       ## 三版演进（为什么不是前两版）
-       ```
-       旧   ：当帧 vis 一票否决 ⇒ 过严：idle9 的 TD15 vis=false 但从没变化过，实际 enabled=true
-       S1128：完全不用 vis      ⇒ 过宽：曾可见后隐藏的件也能点
-       本版 ：锁存值            ⇒ 与 SDK 完全等价
-       ```
-       ⚠️ 读不到 vis 时**不改锁存值**（等价于"这一帧不脏"），并在首次见到时按 true 处理。 */
-    const _visLatch=Object.create(null), _visLast=Object.create(null);
-    const visOf=(idx)=>{
-      try{
-        if(!core.getDrawableDynamicFlagIsVisible) return true;   /* 无此 API ⇒ 放行 */
-        const cur=!!core.getDrawableDynamicFlagIsVisible(idx);
-        const k=String(idx);
-        if(!(k in _visLatch)){ _visLatch[k]=true; _visLast[k]=cur;
-          /* 首帧：SDK 的 enabled 这时是 AddComponent 的默认 true；
-             只有当首帧 vis 与上次记载不同才算 "变化"，而首帧无上次值 ⇒ 不视为变化 */
-          return true; }
-        if(_visLast[k] !== cur){                                  /* 可见性变化 ⇒ 分发 */
-          _visLatch[k] = cur;                                     /* BecomeVisible/Invisible */
-          _visLast[k] = cur;
-        }
-        return _visLatch[k];
-      }catch(e){ return true; }
-    };
-    /* ★ S1128（2026-11-12，用户权威判据）：**不再用 vis 一票否决**
-       ## 用户实测（权威）
-       `` 游戏里 idle9（臀部特写呼吸层）下 TD15/TD16 都能点 ``
-       而 idle9 下 TD15 vis=false、opacity=0，几何却完全有效
-       （bb=[2.34,-1.5,4.75,0.86]，4 顶点非退化）。
-       ## 真源依据（§219 反汇编）
-       `` Raycast: if(!renderer.enabled) continue;
-          enabled 由 OnDrawableVisiblityDidChange 写入，
-          只在 HasVisibilityDidChangeFlag（可见性变化帧）触发
-          ⇒ 可见性从未变化过则保持初始 true
-          ⇒ 静止态 vis=false ≠ enabled=false ``
-       ## 过宽风险评估（实测 ougen_8 五个动作）
-       `` idle9：vis=false 但几何有效 = 2 个（TouchDrag15 / TouchDrag17）
-          idle / idle11 / touch_head / main_1 ：0 个 ``
-       ## 现在的判据
-       `geomOf` 已挡掉退化框（顶点<4 / 面积<1e-6 / 全在画布外）
-       ⇒ 几何有效即可点；`vis` 仍透出到 out 里供 hitAt 平票参考
-       ⚠️ 回退：把两行 `if(!visOf(ha.idx)) continue;` 加回即可。 */
-    const hitAll=(mx,my)=>{ const out=[];
-      /* ★ S1146（2026-11-12）：**不判 vis** —— 反编译铁证支撑。
-         ## 铁证（S1145，kuna 反汇编 libil2cpp.so）
-         ```
-         游戏 CubismRenderController.OnDynamicDrawableData（0x59d769f）
-         400 条指令的完整 CALL 清单：
-           ✅ 0x59d7768 → UpdateVisibility (0x59d7f3d)
-           ✅ OnDrawableVertexPositionsDidChange / SwapMeshes / ApplySorting / ApplyVertexColors
-           ❌ OnDrawableVisiblityDidChange (0x59d8003) —— **一次都没调用**
-         官方 SDK 的同一函数会调它；游戏的实现把它删了。
-         ```
-         ## 推论（每环有据）
-         ```
-         不调 OnDrawableVisiblityDidChange
-           ⇒ DidBecomeInvisible 永不置位
-           ⇒ UpdateVisibility 两个分支都不进
-           ⇒ MeshRenderer.enabled 保持 AddComponent 默认 true
-           ⇒ CubismRaycaster 的 if(!enabled) continue 永不触发
-           ⇒ **判定区恒可点**（与用户实测一致）
-         ```
-         ## 为什么前两版都错
-         ```
-         旧（当帧 vis 一票否决）：模拟一条**游戏没接的链** ⇒ 过严，idle9 的 TD15 点不到
-         S1139（锁存语义）：同一条不存在的链，只是模拟得更精致
-         本版（完全不判）：与"enabled 恒 true"等价 ⇒ 正确
-         ```
-         ⚠️ `vis` 仍写进 out（诊断用途），但不参与裁决。
-         ⚠️ 回退：在下面两个分支各加 `if(!visOf(ha.idx)) continue;`。 */
-      for(const ha of hitAreas){ const g=geomOf(ha); if(!g) continue;
-        /* 包围盒预筛，容差 2%：只吸收派发事件间隙几十毫秒的呼吸/物理位移 */
-        const hw=Math.max(1e-6,(g.x1-g.x0)/2), hh=Math.max(1e-6,(g.y1-g.y0)/2);
-        if(mx<g.x0-hw*0.02||mx>g.x1+hw*0.02||my<g.y0-hh*0.02||my>g.y1+hh*0.02) continue;
-        if(g.quad){ const v=g.quad.v;
-          if(!triIn(mx,my,v[0],v[1],v[2])&&!triIn(mx,my,v[1],v[3],v[2])) continue;
-          out.push({name:ha.name, area:g.quad.area, idx:ha.idx, vis:visOf(ha.idx)}); }
-        else { out.push({name:ha.name, area:(g.x1-g.x0)*(g.y1-g.y0), idx:ha.idx,
-                         vis:visOf(ha.idx)}); } }
-      return out; };
-    /* ── 2026-11-04 改：多命中时的选取规则换成**真源的「下标最大者胜」** ──
-
-       ## 旧规则（已废）
-       美术在同一块位置挂了多个 Touch 标记（点身体同时属于 Body/touch_idle4/touch_drag6…），
-       A3（2026-09-24 用户裁定）当时实现为「从这些里**随机**冒一条，并避开上次刚播的那条」。
-       那个裁定是**在没有任何真源时的近似**，目的是避免「面积最小的永远赢」。
-
-       ## 真源（`GetDragPart` 反汇编，TROUBLESHOOTING §217）
-       ```asm
-       lea  ecx, [rax + 1]        ; idx + 1（1-based）
-       cmp  r13d, ecx
-       cmovg ecx, r13d            ; if (result > v) v = result
-       test eax, eax
-       cmovns r13d, ecx           ; if (idx >= 0) result = v
-       ```
-       ⇒ 遍历 `hitResults`（射线命中的全部 drawable），对每个在 `DragParts` 里找下标，
-         **取最大值**；`idx == -1`（未注册）跳过。
-       ⇒ **确定性：`DragParts` 里下标最大者胜。** 没有随机、没有「排除上次」。
-
-       ## 为什么下标最大 = 优先级最高
-       `live2d.lua:486-488` 先插入标准三区（`TouchHead/Body/Special`，下标 0/1/2），
-       再按 `shipL2dId` 顺序逐个追加（下标 3..）。
-       ⇒ 下标最大的 = **最后注册的换装/互动区** ⇒ 重叠时**它们赢，标准三区输**。
-       ⇒ 与「按下标从小到大优先」的直觉相反 —— 这是真源，不是我的偏好。
-
-       ## 我们与真源的一处已知差异
-       游戏先做**相机射线 + mesh 三角求交**（`CubismRaycaster.Raycast`），
-       再按命中结果排序；我们是**顶点几何 + 多边形内含**。
-       ⇒ 命中的**集合**可能有差异（尤其边缘/遮挡），但**选取规则**已完全对齐。
-       要完全等价需在 web 里复刻 `RayIntersectMesh`，那是独立工作量。 */
-    let _dpCache=null, _dpCacheKey=null, _dpCacheRows=0;
-    const dpIndexOf=()=>{
-      try{
-        /* 🔴 2026-11-09 S923：缓存必须只在**数据已到**时才成立。
-           ## 缺陷（审核 4-3 指出，本轮唯一未被发现的**产品级**缺陷）
-           ```
-           旧：if(_dpCache && _dpCacheKey===sk.key) return _dpCache;
-           KEY2ROWS_CACHE 是异步 fetch 完成后才填
-           ⇒ 若「第一次点击」早于 fetch 完成，_rows=[] ⇒ idx 只有 3 个标准区
-           ⇒ 被缓存住 ⇒ **该模型整轮 #dragParts 恒 3**
-           ⇒ 外表与「该模型无配置」完全一样，离线读 __l2DpRows=0 也看不出区别
-           ```
-           ## 判据
-           ```
-           加载后**在数据到之前**点一次，之后 __l2DpRows 必须仍能涨到真实行数
-           （修前永远 0）
-           ```
-        */
-        if(_dpCache && _dpCacheKey===sk.key && _dpCacheRows>0) return _dpCache;
-        const idx={};
-        idx['touchspecial']=1; idx['touchhead']=2; idx['touchbody']=3;   // 真源顺序，1-based
-        let _rows=[];
-        try{ _rows=(KEY2ROWS_CACHE[sk.key])||[]; }catch(e){ _rows=[]; }
-        if(!_rows.length){ try{ _rows=(window.__l2Rows?window.__l2Rows():[])||[]; }catch(e){ _rows=[]; } }
-        let n=4;
-        for(const r of _rows){
-          const d=r&&r.draw;
-          if(!d) continue;
-          const k=String(d).toLowerCase();
-          if(k in idx) continue;
-          idx[k]=n++;
-        }
-        /* 只有拿到真实行时才缓存；空数据不缓存，下次调用会重算 */
-        if(_rows.length){
-          _dpCache=idx; _dpCacheKey=sk.key; _dpCacheRows=_rows.length;
-        }
-        try{ window.__l2DragParts=Object.keys(idx); window.__l2DpRows=_rows.length; }catch(e){}
-        return idx;
-      }catch(e){ try{ window.__l2StrictDPErr=String(e); }catch(e2){} return {}; }
-    };
-
-    const hitAt=(mx,my)=>{ const cands=hitAll(mx,my);
-      /* ★★ 2026-11-14 第九轮：**几何落空时的分屏线兜底**
-         ## 为什么
-         分屏线拖完线会移动（`offset_x=-50` 手感 ≠ 1:1），
-         鼠标停在原处时几何上已不再命中 ⇒ 用户感觉「松手就被定死」。
-         ## 为什么不直接提高优先级
-         实测 `touchdrag28` 与 `TouchIdle20` 有 **224 个重合点**，
-         提高优先级会抢它的点击（2026-11-02 取消 `COSTUME_DRAG` 的原因）。
-         ⇒ **只在几何完全落空时**才兜底；有任何几何命中一律优先几何。
-         ## 取名方式
-         `__splitHitAt` 返回的 `it.id` 是**参数名**（`touch_drag28`），
-         而 `hitAt` 的调用方需要 **drawable 名** ⇒ 用 `KEY2ROWS_CACHE` 反查。 */
-      if(!cands.length){
-        try{
-          const sp=(typeof window.__splitHitAt==='function')? window.__splitHitAt(mx,my) : null;
-          if(sp && sp.it && sp.it.id){
-            const rows=(KEY2ROWS_CACHE&&KEY2ROWS_CACHE[sk.key])||[];
-            const pid=String(sp.it.id);
-            for(const o of rows){
-              if(String(o&&o.param||'')===pid && o.draw) return String(o.draw);
-            }
-          }
-        }catch(e){}
-        return null;
-      }
-      if(!cands.length) return null;
-      /* 下标最大者胜（真源 `GetDragPart`）；同下标（理论上不会有两个同名）取第一个 */
-      /* S914：优先序 = 真源 dragParts 下标；**未注册的区不参与竞选**
-         （真源 GetDragPart 对不在 dragParts 里的 drawable 返回 -1 ⇒ 什么都不做）
-         ⇒ 这一步同时修掉「626 个无条目的 TouchDrag* 抢走真区命中」 */
-      const _dp=dpIndexOf();
-      let bestP=-1, best=null;
-      for(const c of cands){
-        const p=_dp[String(c.name).toLowerCase()];
-        if(p===undefined) continue;          // 未注册 ⇒ 不参与
-        if(p>bestP){ bestP=p; best=c; }
-      }
-      return best ? best.name : null; };
+       ## 历史判据（已随代码迁入模块，勿在页面侧重建）
+       · §51 禁止在 geomOf 加画布求交（出画的区是换装按钮停放位）
+       · S1146 游戏从不调 OnDrawableVisiblityDidChange ⇒ 命中不判 vis
+       · dpIndexOf 空数据不缓存（首次点击早于 fetch 完成会永久缓存 3 个标准区）
+       · 多命中取「dragParts 下标最大者胜」（真源 GetDragPart 的 cmovg） */
+    if(!(window.L2DHit && window.L2DHit.createHitTester)){
+      try{ window.__l2HitApiMissing=true; }catch(e){}
+      viewEl.innerHTML='<div class="note">命中模块 l2d_hittest.js 未加载 —— '
+        + '请运行 <b>py -3 scripts/deploy_gallery.py</b> 重新部署后刷新。</div>';
+      return;
+    }
+    const _hitApi = window.L2DHit.createHitTester({
+      getCore: ()=>core,
+      getHitAreas: ()=>hitAreas,
+      getSkinKey: ()=>sk.key,
+      /* 两级取数（与拆分前同构，勿合并——静态等价校验依赖这个形态） */
+      getRowsCache: ()=>{ try{ return KEY2ROWS_CACHE[sk.key]; }catch(e){ return null; } },
+      getRowsFallback: ()=>{ try{ return (window.__l2Rows && window.__l2Rows())||null; }catch(e){ return null; } },
+      getSplitHit: (x,y)=>{ try{
+          return (typeof window.__splitHitAt==='function')? window.__splitHitAt(x,y) : null;
+        }catch(e){ return null; } },
+    });
+    const geomOf=_hitApi.geomOf, visOf=_hitApi.visOf, hitAll=_hitApi.hitAll;
+    const dpIndexOf=_hitApi.dpIndexOf, hitAt=_hitApi.hitAt;
+    /* 换模型时清锁存与缓存（等价于原实现每次重建闭包状态） */
+    try{ _hitApi.reset(); }catch(e){}
     /* 探针专用：把**产品自己的**判定结果暴露出去（不是另写一份几何）。
        __L2_HITALL = 含点候选集合（A3 的断言基准：实播必须落在集合里）；
        __L2_HIT    = 单次随机选取结果；__L2_HITUSE = 可用（非退化）框清单，供可视化对齐。
