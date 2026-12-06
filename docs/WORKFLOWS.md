@@ -5994,3 +5994,45 @@ const _smoothTw = _hudApi.tweenRef();
 **⚠️ `<script>` 标签判断条件踩坑**：`if 'l2d_hud.js' not in s` 被源码里的**注释文本**命中
 ⇒ 误判"已引入" ⇒ 标签从未插入 ⇒ 运行时 `__l2HudApiMissing`。
 ⇒ 判断"是否已引入"要看 `<script src=` 行，不能全文搜文件名。
+
+#### WF-69 第九批（已成）：曲线纯函数层（2026-12-06）
+
+`TARGET_ORDER` / `normalizeCurveTargetOrder` / `curveId` / `_l2bez` / `_l2SampleCurve`
+迁入 `l2d_motion.js`。页面 −43 行。对应 SIREN `l2d/motion/patches.js` + `l2d/fx/ambient.js`。
+
+**motion 层 13 个函数逐个查引用面后的结论**：
+| 函数 | 引用 | 判定 |
+|---|---|---|
+| `normalizeCurveTargetOrder` | 1 | ✅ 拆 |
+| `curveId` | 2 | ✅ 拆 |
+| `_l2bez` / `_l2SampleCurve` | 各 1 | ✅ 拆（零依赖纯数学） |
+| `l2LoadAmbientCurves` | 1 | ⏸ 未拆（async fetch，依赖 ASSET_VER，留着下次） |
+| `pickAction` | 5 | ❌ 依赖 `at`/`actionFor` 业务层 |
+| `IsPlaying` | 7 | ❌ 依赖 `mm`/`STOGS` 状态 |
+| `applyBreathFor` | 9 | ❌ 依赖 paramExec |
+| `_curveSetOf` | 12 | ❌ 依赖曲线集缓存 |
+| `isPlayingNonIdle` | 16 | ❌ 被 16 处调，且依赖 `mdl` |
+| `play` | **107** | ❌ 播放中枢 |
+| `_playingNow` / `_inActionNow` | 4 / 4 | ❌ 闭包态 |
+
+⇒ motion 层 13 个里只有 **4 个**达标（+1 个候补）。
+
+**判据（本批最干净）：静态 4/4 全部逐字相同**
+`curveId` 69 / `normalizeCurveTargetOrder` 811 / `_l2bez` 65 / `_l2SampleCurve` 500 字符。
+
+**运行时用"构造输入"而非"跑用户路径"**（第八批教训的正面应用）：
+```
+M2 curveId 三形态       str / {string} / null        ⇒ ParamA / ParamB / null
+M3 混排数组排序         [PartOpacity,Parameter,Model] ⇒ [Model,Parameter,PartOpacity]
+M3b 已排序数组原样返回   r2.Curves === arrBefore     ⇒ true（不动数据）
+M4 贝塞尔性质           B(0)=0, B(1)=3, B(0.5)=1.5
+M5 线性插值 + 阶跃/反阶跃  mid=5 / step2=5 / step3=99
+```
+
+**⚠️ 写法差异也算差异**：`_l2bez` 我写成 `const f = (...) =>`，旧版是 `function f(...)`，
+静态比对报 FAIL（差一个 `=>`）。⇒ **纯函数保持 `function` 声明**，别为了风格统一改成箭头。
+
+**⚠️ 归一化残留**：`_l2SampleCurve` 的 `type===0` 分支我一开始写成
+`dt <= 1e-9 ? v1 : ...`（等价但不同构），后改为逐字的
+`(t1 === time) ? v1 : value + ((v1-value)*(t-time))/(t1-time)`。
+⇒ **等价改写会破坏逐字判据**，宁可保留原写法。

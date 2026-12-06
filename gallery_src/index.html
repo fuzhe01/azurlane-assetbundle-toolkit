@@ -693,6 +693,7 @@ function loadSpineRuntime(){
 <script src="./l2d_fx.js"></script>  <!-- Live2D 触点特效（拆分第五批） -->
 <script src="./l2d_split.js"></script>  <!-- Live2D 分屏线（拆分第七批） -->
 <script src="./l2d_hud.js"></script>  <!-- Live2D 参数平滑（拆分第八批） -->
+<script src="./l2d_motion.js"></script>  <!-- Live2D 曲线纯函数（拆分第九批） -->
 <script src="water_bg.js"></script>   <!-- 水面背景（三页共用，正本 gallery_src/water_bg.js） -->
 <script src="site_bg_live.js"></script>  <!-- 动态网站背景：Spine / Live2D（三页共用，正本 gallery_src/site_bg_live.js） -->
 <script src="./index.js"></script>
@@ -5366,7 +5367,7 @@ try{
     const paramSets=Object.create(null);
     /* 循环接管：idle 组按 Meta.Loop 循环。
        （原 forcedLoop 用于「Ctrl 拖拽按住期间强制 loop」，该功能已于 2026-10-23 按用户要求移除） */
-    const curveId=(c)=>{ const i=c&&c.Id; return typeof i==='string'? i : (i&&i.string)||null; };
+    const curveId=(window.L2DMotion&&window.L2DMotion.curveId)||((c)=>{ const i=c&&c.Id; return typeof i==='string'? i : (i&&i.string)||null; });
     /* ═══ 🔴 2026-12-04（SIREN 对照缺口 P0-1）：曲线按 Target 分组排序 ═══
        ## SIREN patches.js:13-40 原文
        「内核求值循环按曲线类型顺序遍历（Model→Parameter→PartOpacity 三段各一个循环，
@@ -5382,31 +5383,17 @@ try{
        在交给 vendor 解析**之前**就地排序（稳定排序，同目标内相对次序不变）。
        只在 createMotion 里做一次，不在每帧路径，零性能影响。
        ⚠️ Meta.Curves 是同一数组的镜像，必须同步替换，否则文件内两份表不一致。 */
-    const TARGET_ORDER={Model:0,Parameter:1,PartOpacity:2};
-    const normalizeCurveTargetOrder=(data)=>{
-      try{
-        /* 消融对照开关：?curvesort=0 或 window.__l2CurveSortOff=1 关闭排序 */
-        if(window.__l2CurveSortOff===1 || /[?&]curvesort=0/.test(location.search)) return data;
-        const curves=data&&data.Curves;
-        if(!curves||!curves.length) return data;
-        let lastRank=-1, needSort=false;
-        for(const curve of curves){
-          const rank=TARGET_ORDER[curve.Target]!==undefined?TARGET_ORDER[curve.Target]:TARGET_ORDER.Parameter;
-          if(rank<lastRank){ needSort=true; break; }
-          lastRank=rank;
-        }
-        if(!needSort) return data;                      /* 已分组 ⇒ 原样返回，不动数据 */
-        const sorted=[...curves].sort((a,b)=>{
-          const ra=TARGET_ORDER[a.Target]!==undefined?TARGET_ORDER[a.Target]:TARGET_ORDER.Parameter;
-          const rb=TARGET_ORDER[b.Target]!==undefined?TARGET_ORDER[b.Target]:TARGET_ORDER.Parameter;
-          return ra-rb;
-        });
-        data.Curves=sorted;
-        if(Array.isArray(data.Meta&&data.Meta.Curves)) data.Meta.Curves=sorted;
-        try{ window.__l2CurveReordered=(window.__l2CurveReordered||0)+1; }catch(e){}
-      }catch(e){}
-      return data;
-    };
+    /* ═══ 2026-12-06 拆分第九批（对照 SIREN l2d/motion/patches.js）═══
+       `TARGET_ORDER` / `normalizeCurveTargetOrder` 已迁入 `gallery_src/l2d_motion.js`。
+       真源依据（SIREN patches.js:13-40）：内核按 Target 类型顺序遍历，
+       混排时其后同型曲线整体失去求值（全库 1808/8270 个 motion3 受影响）。 */
+    const _motionApi = (window.L2DMotion) || null;
+    if(!_motionApi){
+      try{ window.__l2MotionApiMissing=true; }catch(e){}
+      throw new Error('l2d_motion.js 未加载（曲线排序）—— 跑 py -3 scripts/deploy_gallery.py');
+    }
+    const TARGET_ORDER=_motionApi.TARGET_ORDER;
+    const normalizeCurveTargetOrder=_motionApi.normalizeCurveTargetOrder;
     try{ window.__l2CurveReorderCount=()=>window.__l2CurveReordered||0; }catch(e){}
     const origCreateMotion=mm.createMotion.bind(mm);
     mm.createMotion=(json,group,def)=>{ const m=origCreateMotion(normalizeCurveTargetOrder(json),group,def);
@@ -13046,37 +13033,8 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
     }
 
     /* 三次贝塞尔 B(s)，与 SIREN ambient.js 同式 */
-    function _l2bez(a,b,c,d,s){ const u=1-s; return u*u*u*a + 3*u*u*s*b + 3*u*s*s*c + s*s*s*d; }
-
-    /* 单条曲线在 t 时刻的值（段类型 0线性 / 1贝塞尔 / 2阶跃 / 3反阶跃） */
-    function _l2SampleCurve(seg, t){
-      let time = seg[0], value = seg[1];
-      for(let i=2;i<seg.length;){
-        const type = seg[i];
-        if(type === 1){
-          const t1 = seg[i+5], v1 = seg[i+6];
-          if(t <= t1){
-            /* 二分求 x(s)=t 的 s，再取 y(s) */
-            let lo=0, hi=1;
-            for(let k=0;k<24;k++){
-              const s=(lo+hi)/2;
-              if(_l2bez(time, seg[i+1], seg[i+3], t1, s) < t) lo=s; else hi=s;
-            }
-            const s=(lo+hi)/2;
-            return _l2bez(value, seg[i+2], seg[i+4], v1, s);
-          }
-          time=t1; value=v1; i+=7;
-        }else{
-          const t1=seg[i+1], v1=seg[i+2];
-          if(t <= t1){
-            if(type===0) return (t1===time) ? v1 : value + ((v1-value)*(t-time))/(t1-time);
-            return (type===3) ? v1 : value;
-          }
-          time=t1; value=v1; i+=3;
-        }
-      }
-      return value;
-    }
+    /* `_l2bez` / `_l2SampleCurve` 已迁入 l2d_motion.js（纯数学，零依赖；SIREN ambient.js 同式） */
+    const _l2bez=_motionApi._l2bez, _l2SampleCurve=_motionApi._l2SampleCurve;
 
     /** 每帧推进氛围层：按时间采样所有 effect 曲线，put 进 paramExec */
     function l2AmbientTick(core, nowMs){
