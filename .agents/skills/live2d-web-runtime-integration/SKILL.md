@@ -6718,3 +6718,29 @@ Object.keys(TW)  → Object.keys(_reactTw)
 **⚠️ 补丁脚本一次写干净**
 本批为补归一化规则写了三次乱脚本（路径反复重算、同一变量多次覆盖赋值）。
 ⇒ `ROOT` 一次定义、路径一次 `os.path.join` 算完；不要反复覆盖同一个变量。
+
+### 第二十二批（2026-12-07）：状态在行对象上 ⇒ 无需注入 setter
+
+滑杆组（`stateIsSlider`/`sliderBegin`/`sliderMove`/`sliderEnd`）+ `normHit`
+迁出，静态 **5/5 全部逐字相同**。
+
+**核心判断：看状态存在哪，而不是看"标识符少"**
+```
+滑杆组  状态在 t 对象上（t._sl / t._on / t._offV / t._onV）⇒ 只需注入 getCore，0 个 setter
+clampPan 状态是闭包变量 ox/oy                          ⇒ 需要 getter+setter
+onWheel  状态是闭包 z/ox/oy/mdl.x                      ⇒ 需要 4 个访问器
+```
+⇒ **对象属性 ⇒ 无需注入；闭包变量 ⇒ 需要访问器。**
+"行数少 + 外部标识符少" 只说明短，**不说明可拆**。
+
+**剩余 15 个"真可拆"未拆的原因分层**
+| 类型 | 障碍 |
+|---|---|
+| 写闭包变量 | `clampPan`/`onWheel`/`localHitAll` —— 注入代码 > 被迁代码 |
+| 纯 DOM 工具 | `_placeLabel`/`fillSel`/`requestPanelRebuild`/`playVoice` —— 拆了调用点要传引用 |
+| 已禁用死路径 | `_pickNext`/`_cosNd`/`freshGeo`/`costumeAreaOf`/`areaKind`/`ptsOf` —— 装扮热区点击已禁用(S1106)、轮播池默认关闭 |
+| 链内一环 | `resetFraming`/`onDbl` —— 是别的调用方的一环，拆了拆不动整组 |
+
+**⚠️ `deploy_gallery.py` 拼写**（本项目已犯两次）
+`gallerty` 多一个 `r`。命令里打错 ⇒ `git add` 直接失败、`--relink` 报 file not found。
+⇒ **提交前先 `git status --short` 确认文件确实进了暂存区**，别假设 add 成功。
