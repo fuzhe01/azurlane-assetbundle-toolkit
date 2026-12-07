@@ -6448,3 +6448,39 @@ autoUpdate 关/pauseT0/tinG 计算/恢复置假/autoUpdate 开/pauseT0 归零/he
 为"修正探针"误执行了一条 `copy index.before-tj.html index.html` —— 把已完成的替换**回滚**了。
 发现后重跑替换脚本 + 注册脚本恢复。
 ⇒ **备份文件只用于比对/回滚，不能当"顺手恢复"用**；执行前先确认这条命令的目的。
+
+#### WF-69 第二十一批（已成）：点击响应链（2026-12-07）
+
+`_clickCdUntil` / `_applyTargetFocus` / `_tickDownTarget` / `fireReactPos` /
+`stepReactPos` / `clickDeferred` 迁入 `l2d_clickresp.js`。页面 −65 行。
+
+**一条完整的"一次点击的响应链"**（对应 SIREN type1.js 的 focus/target 段 + runtime.js 的 react_pos 段）：
+```
+_clickCdUntil  该区点击冷却（DRAG_CLICK_CD）
+_applyTargetFocus  target_focus 生效（四级回退取参数名）
+_tickDownTarget  down_target 到期回落（每帧）
+fireReactPos  react_pos 起补间（视线跟随触发端）
+stepReactPos  react_pos 推进（每帧，缓入缓出 2k²/1-(-2k+2)²/2）
+clickDeferred  延迟点击
+```
+
+**判据**：静态 6/6（5 逐字：114/348/659/470/337 字符；`_applyTargetFocus` EQUIV）；
+运行时 16 项全 PASS（冷却三态 / target_focus 门控与四级回退 / tickDown 到期删条目 /
+reactPos 补间与 hold / stepReactPos 推进与超时删除 / clickDeferred 缺参拒绝）。
+
+**⚠️ 归一化：单变量名的四种形态都要覆盖**
+模块为可读性写 `const TW = getReactTw()`，旧版直接用闭包 `_reactTw`。
+删中转后，`TW` 会以四种形态残留，**每样都要替**：
+```
+TW.xxx        → _reactTw.xxx
+TW[p]         → _reactTw[p]
+in TW)        → in _reactTw)
+Object.keys(TW) → Object.keys(_reactTw)
+```
+**只替换 `TW.` 会剩三种形态**（本批就是这样一步步试出来的）。
+
+**⚠️ 本批我自己写了三次乱脚本**
+`patch_fix.py` / `fix_tw_rule.py` / `fix_tw_rule2.py` —— 路径反复重算、多次重复赋值。
+第三次才写成干净版。
+⇒ **补丁脚本一次写干净**：`ROOT` 一次定义、路径 `os.path.join` 一次算完，
+不要在同一段里反复覆盖同一个变量 —— 那是乱而不是迭代。

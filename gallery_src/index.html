@@ -701,7 +701,8 @@ function loadSpineRuntime(){
 <script src="./l2d_look.js"></script>
 <script src="./l2d_uictrl.js"></script>
 <script src="./l2d_ambient.js"></script>
-<script src="./l2d_typejudge.js"></script>  <!-- Live2D 类型判定（第二十批） -->  <!-- Live2D 氛围层（第十九批） -->  <!-- Live2D UI 控制（第十八批） -->  <!-- Live2D 视线跟随（第十六批） -->  <!-- Live2D relation 状态机（第十三批） -->  <!-- Live2D 目标值存储（第十二批） -->  <!-- Live2D 配置行查询（第十一批） -->  <!-- Live2D 零依赖工具（第十批） -->  <!-- Live2D 曲线纯函数（拆分第九批） -->
+<script src="./l2d_typejudge.js"></script>
+<script src="./l2d_clickresp.js"></script>  <!-- Live2D 点击响应链（第二十一批） -->  <!-- Live2D 类型判定（第二十批） -->  <!-- Live2D 氛围层（第十九批） -->  <!-- Live2D UI 控制（第十八批） -->  <!-- Live2D 视线跟随（第十六批） -->  <!-- Live2D relation 状态机（第十三批） -->  <!-- Live2D 目标值存储（第十二批） -->  <!-- Live2D 配置行查询（第十一批） -->  <!-- Live2D 零依赖工具（第十批） -->  <!-- Live2D 曲线纯函数（拆分第九批） -->
 <script src="water_bg.js"></script>   <!-- 水面背景（三页共用，正本 gallery_src/water_bg.js） -->
 <script src="site_bg_live.js"></script>  <!-- 动态网站背景：Spine / Live2D（三页共用，正本 gallery_src/site_bg_live.js） -->
 <script src="./index.js"></script>
@@ -10247,11 +10248,37 @@ mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }
        ## 单位
        lua 的 Time.time 是秒，页面统一 ms；换算在比较处做。 */
     const DRAG_CLICK_CD=Object.create(null);
-    const _clickCdUntil=(drawName)=>{
-      const k=String(drawName||'').toLowerCase();
-      const tv=DRAG_CLICK_CD[k];
-      return (typeof tv==='number') ? tv : 0;
-    };
+    /* ═══ 2026-12-07 拆分第二十一批：点击响应链 ═══
+       `_clickCdUntil` / `_applyTargetFocus` / `_tickDownTarget` /
+       `fireReactPos` / `stepReactPos` / `clickDeferred`
+       迁入 `gallery_src/l2d_clickresp.js` 的 `createClickResp({...})`。
+
+       ⚠️ `DOWN_TARGET` / `_reactTw` 是页面表，被外部读写（含 delete 条目）
+          ⇒ 所有权留页面，模块拿**引用**直接操作（同一对象）。
+          getter 延迟求值 ⇒ 即便表定义在本工厂之后也无 TDZ。 */
+    const _crApi = (window.L2DClickResp && window.L2DClickResp.createClickResp)
+      ? window.L2DClickResp.createClickResp({
+          getClickCd: ()=>DRAG_CLICK_CD,
+          getDownTarget: ()=>DOWN_TARGET,
+          getReactTw: ()=>_reactTw,
+          getReactHold: ()=>_reactHold,
+          getCore: ()=>core,
+          getModelRef: ()=>window.__l2ModelRef,
+          setTfDbg: (v)=>{ try{ window.__l2TfDbg=v; }catch(e){} },
+          play: (g)=>play(g),
+          getSel: ()=>sel,
+        })
+      : null;
+    if(!_crApi){
+      try{ window.__l2ClickRespApiMissing=true; }catch(e){}
+      throw new Error('l2d_clickresp.js 未加载（点击响应）—— 跑 py -3 scripts/deploy_gallery.py');
+    }
+    const _clickCdUntil=_crApi._clickCdUntil;
+    const _applyTargetFocus=_crApi._applyTargetFocus;
+    const _tickDownTarget=_crApi._tickDownTarget;
+    const fireReactPos=_crApi.fireReactPos;
+    const stepReactPos=_crApi.stepReactPos;
+    const clickDeferred=_crApi.clickDeferred;
     const _clickCdApply=(selfDraw, hitDraw, limitTimeSec)=>{
       try{
         const k=String(selfDraw||'').toLowerCase();
@@ -10289,31 +10316,7 @@ mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }
        ```
        ## 数据（全库 2 行）
        sitelasibao_2 / sitelasibao_2_hx 的 TouchDrag6，target_focus=1 */
-    const _applyTargetFocus=(r)=>{
-      try{
-        if(!r) return false;
-        const at0=r.at||r;
-        const tf=(at0.target_focus===1 || at0.target_focus===true);
-        if(!tf) return false;
-        const tv=(typeof at0.target==='number')?at0.target
-                 :((typeof r.target==='number')?r.target:null);
-        /* 这两行的 `at.parameter` 是 **null**（真源 :21 `parameterName = slot1.parameter`）。
-           导出规范（本文件 :2780-2781 / :2835）：param 为空时参数名搬到 `action`
-           并置 `param_was_action:true` ⇒ 取参数名必须走四级回退。 */
-        const pn=at0.parameter || at0.param || r.param
-                 || ((r.param_was_action || at0.param_was_action) ? (r.action||at0.action) : null)
-                 || null;
-        if(tv===null || !pn) return false;
-        const m2=window.__l2ModelRef?window.__l2ModelRef():null;
-        const cm=m2&&m2.internalModel&&m2.internalModel.coreModel;
-        if(!cm) return false;
-        const ix=cm.getParameterIndex(String(pn));
-        if(ix<0) return false;
-        cm.setParameterValueByIndex(ix, tv);
-        try{ window.__l2TfDbg={draw:r.draw, pn:String(pn), wrote:tv, ok:true}; }catch(e){}
-        return true;
-      }catch(e){ return false; }
-    };
+    /* `_applyTargetFocus` 已迁入 l2d_clickresp.js */
     /* G5 冷却状态出口（DoD 6.5：状态在闭包里，探针必须能读到载荷）。 */
     try{
       window.__l2ClickCdState=()=>{
@@ -10390,21 +10393,7 @@ mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }
       }catch(e){ return false; }
     };
     /* 每帧把到期的 down-target 复位（真源 :507 revertResetFlag） */
-    const _tickDownTarget=()=>{
-      try{
-        const now=performance.now();
-        for(const k in DOWN_TARGET){
-          const d=DOWN_TARGET[k];
-          if(!d || now<d.revertAt) continue;
-          const m2=window.__l2ModelRef?window.__l2ModelRef():null;
-          const cm=m2&&m2.internalModel&&m2.internalModel.coreModel;
-          if(cm && d.ix>=0 && d.ix<cm.getParameterCount()){
-            cm.setParameterValueByIndex(d.ix, d.start);
-          }
-          delete DOWN_TARGET[k];
-        }
-      }catch(e){}
-    };
+    /* `_tickDownTarget` 已迁入 l2d_clickresp.js */
     try{ window.__l2ApplyDownTarget=(row)=>_applyDownTarget(row); }catch(e){}
 
     /* ★ 2026-11-13（G5）：判定「出口返回的行是否可用」。
@@ -15120,47 +15109,9 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
        导致鼠标一移动就把点击反应冲掉。只在点击后短暂占用，之后交还。 */
     const _reactTw=Object.create(null);      /* 参数名 → {from,to,t0,dur,hold,back} */
     const _reactHold=180;                    /* 停留时长 ms（游戏里约 0.15~0.2s） */
-    const fireReactPos=(rows)=>{
-      try{
-        const list=(rows||[]).filter(r=>r&&r.param&&
-          (typeof r.react_pos_x==='number'||typeof r.react_pos_y==='number'));
-        if(!list.length) return false;
-        const now=performance.now();
-        for(const r of list){
-          let to=null;
-          if(typeof r.react_pos_x==='number') to=r.react_pos_x;
-          else if(typeof r.react_pos_y==='number') to=r.react_pos_y;
-          if(to===null||!isFinite(to)) continue;
-          let from=to;
-          try{ const i=core.getParameterIndex(r.param); if(i>=0) from=core.getParameterValueByIndex(i); }catch(e){}
-          const ms=(typeof r.smooth==='number'&&r.smooth>0)?r.smooth:100;
-          _reactTw[r.param]={from:from, to:to, back:from,
-                             t0:now, dur:ms, hold:_reactHold};
-        }
-        return Object.keys(_reactTw).length>0;
-      }catch(e){ return false; }
-    };
+    /* `fireReactPos` 已迁入 l2d_clickresp.js */
     /* 推进：由 LOW ticker 调用（与跟随同层，但跟随写之前先让 react 占位） */
-    const stepReactPos=(now)=>{
-      let active=false;
-      for(const p in _reactTw){
-        const tw=_reactTw[p];
-        const el=now-tw.t0;
-        const total=tw.dur+tw.hold+tw.dur;
-        let v;
-        if(el<tw.dur){
-          const k=el/tw.dur; v=tw.from+(tw.to-tw.from)*(k<.5?2*k*k:1-Math.pow(-2*k+2,2)/2);
-        } else if(el<tw.dur+tw.hold){
-          v=tw.to;
-        } else if(el<total){
-          const k=(el-tw.dur-tw.hold)/tw.dur;
-          v=tw.to+(tw.back-tw.to)*(k<.5?2*k*k:1-Math.pow(-2*k+2,2)/2);
-        } else { delete _reactTw[p]; continue; }
-        try{ core.setParameterValueById(p,v); }catch(e){}
-        active=true;
-      }
-      return active;
-    };
+    /* `stepReactPos` 已迁入 l2d_clickresp.js */
     try{ window.__l2ReactPos=fireReactPos; window.__l2ReactActive=()=>Object.keys(_reactTw); }catch(e){}
     /* ---------- parts_data 档位推进（真源 98 行 / A 档，2026-11-03）----------
        `parts_data` 形如 {"parts":[0,1]} / {"parts":[0,2.4,5,6.6,8,10]}。
@@ -15854,22 +15805,7 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
       }catch(e){ return {fire:true, deferMs:0}; }
     };
     /* 延迟触发器：`deferMs>0` 时把动作排到定时器里，到点再走同一条 `play` */
-    const clickDeferred=(actionName, areaName, deferMs)=>{
-      try{
-        if(!deferMs||!actionName){ return false; }
-        const nm=areaName; const act=actionName;
-        setTimeout(()=>{
-          try{
-            const r=play(act);
-            if(r){ sel.value=act;
-              const pill=document.getElementById('l2Hit');
-              if(pill) pill.textContent='部位 '+nm+' → '+act+'（延迟 '+(deferMs/1000)+'s）';
-            }
-          }catch(e){}
-        }, deferMs);
-        return true;
-      }catch(e){ return false; }
-    };
+    /* `clickDeferred` 已迁入 l2d_clickresp.js */
     const onDown=e=>{ if(e.button!==0) return; moved=0; px=e.clientX; py=e.clientY;
       /* ★ 2026-11-14：记下按下点，供 `GetTouchPart()` 按坐标判「是不是三个触摸部位」 */
       try{ _lastPointer={x:e.clientX, y:e.clientY}; }catch(err){}

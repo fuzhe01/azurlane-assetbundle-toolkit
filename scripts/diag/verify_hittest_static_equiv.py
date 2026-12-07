@@ -127,6 +127,26 @@ def normalize(code):
     c = c.replace('putParam(', 'paramExec.put(')
     c = c.replace('getMM()', 'mm')
     c = c.replace('getModelRef()', 'window.__l2ModelRef')
+    # 第二十一批（l2d_clickresp）注入归约
+    c = c.replace('getClickCd()', 'DRAG_CLICK_CD')
+    c = c.replace('getDownTarget()', 'DOWN_TARGET')
+    c = c.replace('getReactTw()', '_reactTw')
+    c = c.replace('getReactHold()', '_reactHold')
+    c = c.replace('setTfDbg(', 'window.__l2TfDbg=')
+    c = c.replace('getSel()', 'sel')
+    # 删中转变量 + 按前缀替换（模块为可读性引入，旧版直接用闭包变量）
+    c = c.replace('constcore=core;', '')
+    c = c.replace('constTW=_reactTw;', '')
+    c = c.replace('constDT=DOWN_TARGET;', '')
+    c = c.replace('inTW)', 'in_reactTw)')
+    c = c.replace('TW[', '_reactTw[')
+    c = c.replace('Object.keys(TW)', 'Object.keys(_reactTw)')
+    c = c.replace('inDT)', 'inDOWN_TARGET)')
+    c = c.replace('DT[', 'DOWN_TARGET[')
+    c = c.replace('TW.', '_reactTw.')
+    c = c.replace('DT.', 'DOWN_TARGET.')
+    c = c.replace('constm2=window.__l2ModelRef||null;',
+                  'constm2=window.__l2ModelRef?window.__l2ModelRef():null;')
     # 第二十批（l2d_typejudge）注入归约
     c = c.replace('getRowsOrNull()', '(KEY2ROWS_CACHE&&KEY2ROWS_CACHE[sk.key])||null')
     c = c.replace('setT3Hold(null)', '_t3Hold=null')
