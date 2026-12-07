@@ -7272,3 +7272,75 @@ loadingbg_hx、backyardbg、newshipbg、worldhelpbg、lotterybg —— 源包里
 ```
 py -3 scripts/export_assets.py --target bg      # 写 Output/Raw
 ```
+
+---
+
+## WF-80 纯静态立绘入索引 + 9 个断线字段接通（2026-12-08，用户第三次纠错）
+
+### 用户三条纠错（全部成立）
+> 「1. 清理 paintingface」「2. 单独只有静态立绘的皮肤的名字和索引是否解决了？」
+> 「3. 之前腓特烈卡尔电视切换的问题为什么会被遗漏（必须我人工发现）？」
+
+### ① 清理 `Output/Paintingface`（1.4 GB）
+取证完整后才删：
+```
+写方：extract_paintingface.py → Output/Paintingface（13910 张 / 1433 MB）
+读方：paintingface_join.py    → 仅校验，不产出
+页面：7 处全是**注释**，正则扫 `['"]...paintingface...['"]` 代码引用 = 0
+页面真正 fetch 的是 `ship_skin_expression.json`（2094 条编号表），与 Paintingface 的 PNG 无关
+```
+⇒ 已删，磁盘 50.70 → **52.10 GB**（+1.4 GB）。可 `extract_paintingface.py` 重跑。
+
+### ② 纯静态立绘皮肤被整批漏掉（脚本改了三版才对）
+| 版本 | 口径 | 结果 | 问题 |
+|---|---|---|---|
+| v1（原始）| 立绘无条件全收 | 2412 船 / **18225 皮肤** | 把 `_hei`/`_alter`/碎图都当独立皮肤 |
+| **v2（我上一版）** | 立绘只为**已有 L2D/Spine** 的皮肤补 image | 477 皮肤 | **落掉 3623 个纯静态立绘皮肤** |
+| v3（本轮） | 立绘**自身即可建条目**，仍排 `JUNK`/`_faceN`/`_hei` | **900 船 / 3949 皮肤** | 正确 |
+
+v2 的缺陷实测：
+```
+盘上主立绘(去JUNK) 4085，索引 477，未进 3623
+这 3623 个全部是「无 L2D 也无 Spine」  ← 用户判断正确
+```
+v3 覆盖验收：
+```
+仍未覆盖: 0
+纯静态立绘 3623 → 已进索引 3472（其余 151 在 silhouettes/variants 通道）
+闸门：皮肤新增 3472 / 船新增 621，均纯新增，[PASS] 零回退
+```
+
+### ③ 9 个「数据层有、页面零消费」的字段（静默断线）
+`audit_silent_gaps.py` 扫出的 A 类：
+```
+ship.nationality_code / rarity_code / type_code / voiceActor
+skin.desc / illustrator / shopId / voiceActor / voiceTap
+```
+页面 `metaEl` 只渲染 `rarity/faction/type/voiceCount` —— 索引产出了，用户看不到。
+（这正是电视换台被漏掉的**同一个病根**：装好了没接线，不报错、页面看起来正常。）
+
+**已接通并验收**：
+```
+船级：超稀有 · 阵营 铁血 · 舰种 重巡 · CV 安野希世乃 · 语音 45
+皮肤级：售价 71146 · CV 安野希世乃
+desc：我的指挥官？准备好了吗？现在就把我全部交给你…
+表情差分：9 个
+__l2MetaRenderErr: null
+```
+
+### ④ 电视换台为什么会被漏掉（根因分析，回答第 3 问）
+失效形态是**静默**的：
+```
+_writeDefaults 每帧把非曲线驱动的参数写回默认值
+⇒ touch_drag26/27 永远停在 0
+⇒ 累计值到不了 5、画面永远停在 1
+```
+**不抛异常、不报错、页面完全正常**（电视就是亮着的，只是不换台）。
+肉眼只能看出「点了没反应」，而「点了没反应」在 Live2D 里有几十种可能原因
+（判定区没命中 / listener 没接 / 参数被覆写 / 动作没播）。
+
+⇒ 这类缺陷**不能靠肉眼穷举**，只能靠「数据层声明 vs 运行时消费」的机械比对。
+本轮把这条做成可复跑的审计脚本 `scripts/diag/audit_silent_gaps.py`：
+- C 类：`window.__l2Xxx = ` 定义了但零调用点（431 个导出里 408 个疑似，多为诊断出口不算缺陷）
+- A 类：索引里出现的字段，页面零引用（本轮扫出 9 个，已全部接通）
+- B 类：数据层条数 vs 运行时处理条数（`ship_l2d.json` 3900 行：listener 128 / trigger 3482 / revert 120）

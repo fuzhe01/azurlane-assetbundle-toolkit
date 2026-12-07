@@ -1414,7 +1414,19 @@ function setSkin(sk){ curSkin=sk; paintSrc='cg'; const s=curShip;
   } else {
   nameEl.textContent=s.name;
   pyEl.textContent=s.id+(s.hasCn?'':' (未匹配中文名)');
-  metaEl.innerHTML=`${s.rarity?`<span class="${rarClass(s.rarity)}">${s.rarity}</span>`:''}${s.faction?`<span>阵营 <b>${s.faction}</b></span>`:''}${s.type?`<span>舰种 <b>${s.type}</b></span>`:''}<span>语音 <b>${s.voiceCount}</b>${(!s.voiceCount&&s.voiceText)?` / 台词 <b>${s.voiceText}</b>`:''}</span>`;
+  /* ═══ 2026-12-08 补（审核 A 类：数据层有、页面零消费的 9 个字段）═══
+     ## 事故
+     索引里已经产出 `voiceActor` / `nationality_code` / `rarity_code` / `type_code`
+     与皮肤级 `desc` / `shopId` / `illustrator` / `voiceActor` / `voiceTap`，
+     但**页面一处都没读** —— 用户打开画廊这些信息全都看不到。
+     这是 AGENTS.md §6.5「装好了没接线」的又一例：
+     字段写进索引 ≠ 用户能看到。
+     ## 本段补的是「船级」可读字段
+     · `voiceActor`（CV 名）—— 玩家最常看的信息之一
+     · `nationality_code` 等三个 code 字段是**内部编号**，不直接显示（留给筛选）
+     ## 皮肤级 desc / shopId / illustrator 在 renderView 的详情区补（见下） */
+  const _va = s.voiceActor ? `<span>CV <b>${s.voiceActor}</b></span>` : '';
+  metaEl.innerHTML=`${s.rarity?`<span class="${rarClass(s.rarity)}">${s.rarity}</span>`:''}${s.faction?`<span>阵营 <b>${s.faction}</b></span>`:''}${s.type?`<span>舰种 <b>${s.type}</b></span>`:''}${_va}<span>语音 <b>${s.voiceCount}</b>${(!s.voiceCount&&s.voiceText)?` / 台词 <b>${s.voiceText}</b>`:''}</span>`;
   }
   /* Spine 放行判据：**只看这个皮肤自己有没有骨架**（原语义，2026-12-08 恢复）。
      ⚠️ 我曾改成「或该角色名下有 Spine 资源」，并自造 `spineAssets` 独立目录 —— 那是错的：
@@ -1485,6 +1497,39 @@ function renderView(){
          差分图在 Paintings_v2/<key>_faceN.png（合成好的整幅立绘），
          切表情 = 换 <img> 的 src，不叠任何贴片。 */
       mountFaceBar(sk);
+      /* ═══ 2026-12-08 补：皮肤级 desc / shopId / illustrator 接进界面 ═══
+         ## 事故（审核 A 类）
+         索引已产出这三个字段，页面**一处都没读** ⇒ 用户看不到皮肤介绍/售价/画师。
+         与船级 `voiceActor` 同一个性质：字段进了索引 ≠ 用户能看到。
+         ## 放哪
+         挂在 `.srcbar` 右侧的 pill 区（已有 `.srcbar .pill` 样式），不新增布局层级。 */
+      try{
+        const _bar=viewEl.querySelector('.srcbar');
+        if(_bar){
+          const _bits=[];
+          if(sk.illustrator) _bits.push(`画师 <b>${sk.illustrator}</b>`);
+          if(sk.shopId) _bits.push(`售价 <b>${sk.shopId}</b>`);
+          if(sk.voiceActor) _bits.push(`CV <b>${sk.voiceActor}</b>`);
+          if(_bits.length){
+            const _sp=document.createElement('span');
+            _sp.className='pill';
+            _sp.style.marginLeft='auto';
+            _sp.innerHTML=_bits.join(' · ');
+            _bar.appendChild(_sp);
+          }
+          /* 皮肤介绍单独一行（desc 可能很长，不塞进 pill） */
+          if(sk.desc){
+            const _d=document.createElement('div');
+            _d.className='pill';
+            _d.style.cssText='position:absolute;left:0;right:0;bottom:44px;'
+              +'padding:6px 14px;background:var(--bar);border-top:1px solid var(--line);'
+              +'font-size:12px;line-height:1.5;max-height:76px;overflow:auto;'
+              +'white-space:normal;word-break:break-word';
+            _d.textContent=sk.desc;
+            viewEl.querySelector('.srcbar').parentElement.appendChild(_d);
+          }
+        }
+      }catch(e){ try{ window.__l2MetaRenderErr=String(e).slice(0,120); }catch(e2){} }
       /* 静态立绘也要能点出声（游戏里点立绘=触摸台词），故与本视图共用语音条 */
       mountSkinVoice(viewEl.querySelector('.srcbar'), document.getElementById('imgStage'), ()=>curSkin.key);
     }

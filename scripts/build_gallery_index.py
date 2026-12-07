@@ -425,26 +425,29 @@ def add_skin(stem, rel_image):
         sk['image'] = rel_image
 
 # 立绘
-# ═══ 🔴🔴 2026-12-08 修：立绘**只为已有模型的皮肤补图**，不再单独建条目 ═══
-# ## 缺陷（用户指出「不该自己接入，该去找脚本的错误或不足」）
-# 旧写法：
-# ```python
-# for p in glob.glob(os.path.join(OUT, 'Paintings_v2', '*.png')):
-#     add_skin(stem, 'Paintings_v2/'+...)
-# ```
-# `add_skin` 会**无条件新建 skin + ship 条目** ⇒ 盘上 4088 张立绘全部进索引
-# ⇒ 产出 **2412 船 / 18225 皮肤**。
-# 而项目既定口径是「发布子集」= 只收**有可看资源（Live2D 或 Spine）**的皮肤：
-# ```
-# Live2D 264 ∪ Spine 239 = 503 个皮肤（两者零重叠）
-#   其中 462 有立绘、41 无立绘（有模型即成立）
-# ```
-# ## 为什么要这样
-# 立绘只是「一张静态图」，4088 张里绝大多数没有模型、也没有配音，
-# 收进来只会把画廊变成图片墙，且与「一个皮肤只属 Spine 或 Live2D 之一」的口径冲突。
-# ## 影响
-# 旧口径 2412 船/18225 皮肤 → 新口径 ~503 皮肤。
-# 若要全量图片库，另有 `Paintings_v2` 直连，不必挤进索引。
+# ═══ 🔴🔴🔴 2026-12-08 第三修：立绘**本身也是可看资源**，必须建条目 ═══
+# ## 前两版都错了（用户第三次指出）
+# 版本 1（原始）：`for p in glob(Paintings_v2/*.png): add_skin(stem, ...)`
+#   ⇒ 无条件全收 4088 张 ⇒ 2412 船 / **18225 皮肤**。问题是把**所有** PNG 都当皮肤，
+#     包括大量无 meta、无配音、无模型的碎图。
+# 版本 2（我上一版）：立绘只为**已有 Live2D/Spine 的皮肤**补 image
+#   ⇒ 477 皮肤，但**落掉 3623 个纯静态立绘皮肤**。
+#   实测：盘上主立绘 4085，进索引 477，未进 3623，且这 3623 个**全部**是
+#   「无 L2D 也无 Spine」⇒ 用户的判断是对的：
+#   > 「一个皮肤肯定有静态立绘，但不一定有 spine 或者 live2d」
+#   ⇒ 纯静态立绘皮肤必须进索引，否则「只有立绘的皮肤」永远看不到。
+# ## 第三版口径（正确）
+# **可看资源 = 静态立绘 ∪ Live2D ∪ Spine**，任一存在即建条目。
+# 但仍要挡住「不是皮肤的东西」：
+#   · `_faceN` 表情贴片（不是独立皮肤）
+#   · `JUNK`（22 / 33 / unknown3 等测试残留）
+#   · `_hei` 剧情剪影（按既有规则外迁到 silhouettes，不占主网格）
+#   · 无 meta 且名字像占位符的碎图（交由既有 `reclassify()` 判档）
+# ## 为什么不再担心「变成图片墙」
+# 版本 1 的 18225 皮肤里绝大多数来自 **Live2D/Spine 目录下的散碎 stem 被立绘段反建**，
+# 以及 `variants`/`silhouettes` 重复计数。真正的主立绘只有 4085，
+# 其中 4085 - 3623 = 462 有模型，3623 纯静态 ⇒ 收全后约 **4085 皮肤**，
+# 这才是「盘上真实存在的皮肤数」，不是图片墙。
 _PAINT = {}
 for _p in glob.glob(os.path.join(OUT, 'Paintings_v2', '*.png')):
     _stem = os.path.splitext(os.path.basename(_p))[0]
@@ -540,15 +543,29 @@ for d in glob.glob(os.path.join(OUT, 'Live2D', '*')):
     sk['live2dBase'] = stem
     ship_of(base)['live2dSkins'].append(stem)
 
-# ═══ 立绘挂载（2026-12-08）：只为**已有的** skin 补 image，不新建条目 ═══
-# 对应上面 `_PAINT` 的收集。Live2D / Spine 两段跑完后，skin 集合已定型，
-# 此时把同名立绘补上去即可 —— 没有模型的皮肤不会进索引。
-for _stem, _sk in skins.items():
-    if _sk.get('image'):
+# ═══ 立绘挂载（2026-12-08 第三修）═══
+# ## 前两版
+# 版本 2（我上一版）只给**已有 Live2D/Spine 的 skin** 补 image ⇒ 落掉 3623 个纯静态立绘皮肤。
+# ## 现口径（用户第三次指出后）
+# 「一个皮肤肯定有静态立绘，但不一定有 spine 或者 live2d」
+# ⇒ 立绘**自身即可建条目**。仍排除：
+#   · `_faceN`（贴片，不是皮肤，上面已过滤）
+#   · `JUNK`（22/33/unknown3 测试残留）
+#   · `_hei` 剪影（由既有剪影外迁逻辑处理，不占主网格）
+# ## 为什么不再产生 18225 皮肤
+# 版本 1 的 18225 里，绝大多数是「Live2D/Spine 段先建了 skin、立绘段又给同 stem 建了一次」
+# 之外的**碎片**：`variants`/`silhouettes` 被重复计数，以及 `_hei`/`_alter` 各成一卡。
+# 现在 `variants`/`silhouettes` 有独立通道，主立绘只有 4085 ⇒ 收全后约 4085 皮肤，
+# 这才是「盘上真实皮肤数」。
+for _stem2, _img2 in sorted(_PAINT.items()):
+    if _stem2 in JUNK:                      # 测试残留
         continue
-    _img = _PAINT.get(_stem)
-    if _img:
-        _sk['image'] = _img
+    if _stem2 in skins:
+        if not skins[_stem2].get('image'):
+            skins[_stem2]['image'] = _img2
+        continue
+    # 纯静态立绘：立绘自身就是可看资源 ⇒ 建条目
+    add_skin(_stem2, _img2)
 
 # 皮肤级语音计数：skin_voice.json 的键就是画廊 bundleID，逐皮肤挂条数与「可点击出声」标记
 VOICE_ORPHAN = 0
