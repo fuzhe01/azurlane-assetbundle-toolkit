@@ -6415,3 +6415,36 @@ autoUpdate 关/pauseT0/tinG 计算/恢复置假/autoUpdate 开/pauseT0 归零/he
 （原代码同样抛），`return next` 不执行 ⇒ 探针误判 `[null,null,null]`。
 注入有效 coreModel 后才验到真正的三态循环。
 ⇒ **构造输入要覆盖"能走通"的分支**，只注入 null 验的是错误路径。
+
+#### WF-69 第二十批（已成）：点击类型判定（2026-12-07）
+
+`_rowUsable` / `_type3RowsOf` / `_type3DownEnd` / `_type1Judge`
+迁入 `l2d_typejudge.js`（`createTypeJudge({...})`）。页面 −31 行。
+对应 SIREN `dragmachine/type1.js` + `type3.js`。
+
+**判据**：静态 **4/4 全部逐字相同**（205 / 401 / 19 / 744 字符）；
+运行时 15 项全 PASS（`_rowUsable` 五种形态 / `_type3RowsOf` 三态 /
+`_type3DownEnd` setter / `_type1Judge` 四种裁决 / 出口）。
+
+**⚠️ 归一化规则会跨批冲突（本批最大坑）**
+第十八批（`l2d_rows`）已有规则：
+`getRows()` → `(KEY2ROWS_CACHE[sk.key])`（**无 `||null`**）
+第二十批的 `_type3RowsOf` 需要 `(KEY2ROWS_CACHE&&KEY2ROWS_CACHE[sk.key])||null`（**有**）。
+两条规则同时用 `getRows()` 作锚点 ⇒ 先执行的第十八批规则吃掉调用 ⇒ 第二十批规则失效
+⇒ 报"delete 旧: ...||null"的假 FAIL。
+**解法**：改用**独立 getter 名** `getRowsOrNull()`，两条规则互不干扰。
+⇒ **新增归一化规则前先 grep 现有规则锚点，避免同名 getter 被两批抢。**
+
+**⚠️ 接口变更要同步探针**
+`_type3RowsOf` 从 `getRows()` 改 `getRowsOrNull()` 后，探针实例只注入 `getRows` ⇒
+`getRowsOrNull` 走默认 `()=>null` ⇒ T2 报"找不到 type=3 行"。
+⇒ 改注入接口时，**所有使用点（含验证探针）都要同步**。
+
+**⚠️ 探针就绪门要等"被测出口"**
+`__l2Type1Judge` 是**延迟注册**的（第 5 次轮询才出现，与 `__l2PartStepRows` 同型）。
+就绪门只等 `L2DTypeJudge` ⇒ `typeof __l2Type1Judge` 得 undefined ⇒ 假 FAIL。
+
+**⚠️ 本批一次误操作（记录以免再犯）**
+为"修正探针"误执行了一条 `copy index.before-tj.html index.html` —— 把已完成的替换**回滚**了。
+发现后重跑替换脚本 + 注册脚本恢复。
+⇒ **备份文件只用于比对/回滚，不能当"顺手恢复"用**；执行前先确认这条命令的目的。

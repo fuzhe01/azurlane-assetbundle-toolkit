@@ -127,6 +127,9 @@ def normalize(code):
     c = c.replace('putParam(', 'paramExec.put(')
     c = c.replace('getMM()', 'mm')
     c = c.replace('getModelRef()', 'window.__l2ModelRef')
+    # 第二十批（l2d_typejudge）注入归约
+    c = c.replace('getRowsOrNull()', '(KEY2ROWS_CACHE&&KEY2ROWS_CACHE[sk.key])||null')
+    c = c.replace('setT3Hold(null)', '_t3Hold=null')
     # 删掉模块为注入加的中转变量，再按属性名精确替换前缀，避免单字母全局误伤
     c = c.replace('constAM=L2AMBIENT;', '')
     c = c.replace('constP=L2PALETTE;', '')
