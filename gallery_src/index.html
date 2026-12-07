@@ -1416,7 +1416,16 @@ function setSkin(sk){ curSkin=sk; paintSrc='cg'; const s=curShip;
   pyEl.textContent=s.id+(s.hasCn?'':' (未匹配中文名)');
   metaEl.innerHTML=`${s.rarity?`<span class="${rarClass(s.rarity)}">${s.rarity}</span>`:''}${s.faction?`<span>阵营 <b>${s.faction}</b></span>`:''}${s.type?`<span>舰种 <b>${s.type}</b></span>`:''}<span>语音 <b>${s.voiceCount}</b>${(!s.voiceCount&&s.voiceText)?` / 台词 <b>${s.voiceText}</b>`:''}</span>`;
   }
-  const spineOn=!!(sk.spine && sk.spine.parts && sk.spine.parts.length), l2dOn=s.live2dSkins.includes(sk.key);
+  /* Spine 放行判据：**只看这个皮肤自己有没有骨架**（原语义，2026-12-08 恢复）。
+     ⚠️ 我曾改成「或该角色名下有 Spine 资源」，并自造 `spineAssets` 独立目录 —— 那是错的：
+        · 一个皮肤只可能属于 Spine 或 Live2D 其中之一，两者不冲突也不重叠
+        · 自建独立目录会让「同时有 Spine 和 Live2D 皮肤的角色」无法筛选
+        · Spine 的接入口本来就该由 `build_gallery_index.py` 的 `sk['spine']` 承担
+          （它按 Spine_v2 目录名 stem 精确挂到同名 skin），
+          以前恒为 False 只是因为 **Spine_v2 是空目录**（`_build_report.txt` 记 `spine: 0`）。
+     ⇒ 正确修法是把 Spine_v2 的产物真正接入 + 跑原管线重建索引，不是绕过它。 */
+  const spineOn=!!(sk.spine && sk.spine.parts && sk.spine.parts.length);
+  const l2dOn=s.live2dSkins.includes(sk.key);
   /* 语音标签放行判据：有可播音频**或**有台词（主包没下发但表里有正文的那 44 张，见 §57） */
   const canVoice=s.voiceCount>0||s.voiceText>0;
   const tabs=[['painting','静态立绘',!!(sk.image||sk.cg)],['spine','Spine 动态',spineOn],['live2d','Live2D',l2dOn],['voice',s.voiceCount?('语音 '+s.voiceCount):(('台词 '+(s.voiceText||''))||'语音'),canVoice]];
@@ -1578,18 +1587,41 @@ function mountFaceBar(sk){
       return false;
     }
     const [px,py,pw,ph]=slot.slot_pct;
-    /* 主图当前渲染尺寸（mountImageViewer 用 offsetWidth/Height + transform scale） */
+    /* ═══ 🔴 2026-12-08 修（审核实测：滚轮后贴片完全不动）═══
+       ## 事故
+       旧实现 `pt.style.transform = main.style.transform` 只在 layoutPatch 被调用时写一次，
+       而 `apply()`（缩放/平移）**从不回调 layoutPatch** ⇒ 滚一下滚轮，主图跑到 scale(2.57)，
+       贴片 rect 逐位不变（实测 `[600.6,266.8,116.8,130.5]` 前后完全相同）。
+       ⇒ 看起来像「脸上贴了张错位的脸」。
+       ## 另一个错：公式少一个 s
+       即使把 transform 同步过去，`left = mainOffL + mw*px/100` 再整体 `translate(tx)scale(s)`
+       （origin 0 0）渲染位置 = `mainOffL + mw*px/100 + tx`，
+       而正确位置 = `mainOffL + tx + (mw*px/100)*s` —— 差 `(mw*px/100)*(s-1)`。
+       ## 修法：**不转发 transform，直接按当前 s/tx/ty 算出绝对位置**
+       主图渲染位置 = `mainOffL + tx + mw_local*px/100*s`（origin 在 0 0，所以整体乘 s 再加 tx）
+       贴片自身的 left/top 用 stage 坐标，尺寸也乘 s ⇒ 不依赖任何 transform 转发。 */
     const mw=main.offsetWidth||main.naturalWidth;
     const mh=main.offsetHeight||main.naturalHeight;
+    /* 从主图 transform 解析当前 s / tx / ty（apply() 写的格式固定） */
+    const _tf=main.style.transform||'';
+    const _ms=/scale\(([-\d.]+)\)/.exec(_tf);
+    const _mt=/translate\(([-\d.]+)px,\s*([-\d.]+)px\)/.exec(_tf);
+    const _s = _ms ? parseFloat(_ms[1]) : 1;
+    const _tx = _mt ? parseFloat(_mt[1]) : 0;
+    const _ty = _mt ? parseFloat(_mt[2]) : 0;
+    const _ow = mw*_s, _oh = mh*_s;          // 主图缩放后的实际渲染尺寸
+    const _ox = main.offsetLeft + _tx;        // 主图缩放后左上角在 stage 内的坐标
+    const _oy = main.offsetTop  + _ty;
     pt.style.display='block';
-    pt.style.left=(main.offsetLeft + mw*px/100)+'px';
-    pt.style.top =(main.offsetTop  + mh*py/100)+'px';
-    pt.style.width =(mw*pw/100)+'px';
-    pt.style.height=(mh*ph/100)+'px';
-    /* 跟随主图 transform（缩放/平移） */
-    pt.style.transform=main.style.transform||'';
+    pt.style.left=(_ox + _ow*px/100)+'px';
+    pt.style.top =(_oy + _oh*py/100)+'px';
+    pt.style.width =(_ow*pw/100)+'px';
+    pt.style.height=(_oh*ph/100)+'px';
+    pt.style.transform='none';               // 位置已算好，不再二次变换
     return true;
   }
+  /* apply()（缩放/平移/复位）必须回调一次 —— 否则贴片只在选表情那一刻对齐 */
+  try{ window.__l2FaceRelayout=()=>layoutPatch((window.__l2FacePick&&window.__l2FacePick[key])||0); }catch(e){}
 
   const main=getMain();
   if(main) main.classList.add('mainpaint');
@@ -1656,7 +1688,11 @@ function mountImageViewer(){
     return true; }
   const apply=()=>{ img.style.transformOrigin='0 0';
     img.style.transform=`translate(${x}px,${y}px) scale(${s})`;
-    stage.style.cursor=s>1.001?'grab':'zoom-in'; };
+    stage.style.cursor=s>1.001?'grab':'zoom-in';
+    /* ★ 2026-12-08（审核实测：滚轮后贴片完全不动）：
+       贴片的位置是按「当前 s/tx/ty」算出来的绝对坐标，所以每次变换都必须重算一次。
+       旧实现只在这里转发 transform、从不重算 ⇒ 主图放大后贴片留在原地。 */
+    try{ if(typeof window.__l2FaceRelayout==='function') window.__l2FaceRelayout(); }catch(e){} };
   const reset=()=>{ s=1; x=0; y=0; apply(); };
   function init(){ if(!relayout()) return;
     const m=vmemGet(vkey);
@@ -5196,31 +5232,55 @@ try{
        ⇒ 累计值永远到不了 5、画面永远停在 1 ⇒ 电视换台做不出来。
 
        ## 开关
-       `window.__l2NoInteractiveExempt=1` 关闭（消融对照用） */
-    const _l2InteractivePids=(()=>{
+       `window.__l2NoInteractiveExempt=1` 关闭（消融对照用）；
+       `window.__l2InteractivePidsReset()` 清缓存让开关立刻生效。
+
+       ## 🔴 2026-12-08 审核返工（三处必须改）
+       ① **惰性求值**：原来 IIFE 在 `renderLive2D` 里当场求值，而
+          `loadShipL2dMap()` 的三个入口（`ensureStateToggles`/`loadActionMap`/`loadDragMap`）
+          **晚于它** ⇒ 首次进模型时集合可能是**空**的（实测 t=3.0s pids=0 → t=3.6s pids=17）。
+          空集合 = 退回旧行为 = 电视换台失效。
+       ② **判据过宽**：`drag_direct !== null` 把 `drag_direct=0` 也算命中，
+          而全库 `drag_direct` 分布是 `{0:3639, 1:267, 2:56}` —— 0 的语义是
+          「这个参数不是 drag」，不是「存在」。旧写法把 72.5% 的行都豁免了，
+          其中 **274 条是 `kind=circle` 的判定区按钮**（这些本该在动作切换时回落）。
+          ⇒ 改成 `drag_direct===1||===2`，并排除 `kind==='circle'`。
+       ③ **消融开关运行期无效**：原来在 IIFE 求值时只读一次。改到惰性求值体内即可，
+          并暴露 `__l2InteractivePidsReset()`。 */
+    let _l2InteractivePidsCache=null;
+    const _l2PidsOf=()=>{
+      if(_l2InteractivePidsCache) return _l2InteractivePidsCache;
       const S=new Set();
       try{
-        if(window.__l2NoInteractiveExempt) return S;
+        if(window.__l2NoInteractiveExempt){ _l2InteractivePidsCache=S; return S; }
         const rows=((window.__l2RowsCache&&window.__l2RowsCache[sk.key])
                     || (typeof KEY2ROWS_CACHE!=='undefined'&&KEY2ROWS_CACHE[sk.key])
                     || []);
         for(const r of rows){
           if(!r) continue;
-          /* ① 带 listener 的行 */
+          /* ① 带 listener 的行：被交互事件主动写入的状态量 */
           if(r.listener && r.listener.change && r.listener.change.length){
             if(r.param && r.param!=='empty') S.add(String(r.param));
           }
-          /* ② 判定区状态量（touch_drag* / touch_idle* 且带 drag_direct） */
+          /* ② 判定区状态量：touch_drag* / touch_idle* + **drag_direct 为 1 或 2**
+             且**不是 circle 型判定区按钮**（circle 是点击开关，动作切换时该回落） */
           const p=String(r.param||'');
-          if(/^touch_(drag|idle)\d+$/i.test(p) && r.drag_direct!==undefined && r.drag_direct!==null){
+          const dd=r.drag_direct;
+          if(/^touch_(drag|idle)\d+$/i.test(p)
+             && (dd===1 || dd===2)
+             && r.kind!=='circle'){
             S.add(p);
           }
         }
       }catch(e){ try{ window.__l2InteractivePidsErr=String(e).slice(0,160); }catch(e2){} }
+      _l2InteractivePidsCache=S;
+      try{ window.__l2PidsBuiltAt=performance.now(); }catch(e){}
       return S;
-    })();
-    try{ window.__l2InteractivePids=()=>Array.from(_l2InteractivePids); }catch(e){}
-    const _l2IsInteractiveParam=(pid)=>_l2InteractivePids.has(String(pid));
+    };
+    /* 出口：`__l2InteractivePids()` 惰性构建并返回数组（探针/消融用） */
+    try{ window.__l2InteractivePids=()=>Array.from(_l2PidsOf()); }catch(e){}
+    try{ window.__l2InteractivePidsReset=()=>{ _l2InteractivePidsCache=null; }; }catch(e){}
+    const _l2IsInteractiveParam=(pid)=>_l2PidsOf().has(String(pid));
     const _writeDefaults=(targetGroup)=>{
       try{
         const ps=_curveSetOf(targetGroup);

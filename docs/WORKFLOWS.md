@@ -7121,3 +7121,82 @@ Output/Paintings_v2/*_faceN（compose_paintings_v2.py）  14276 张
 ```
 用户记忆中的「大量重复」是**改裁切之前**的旧状态（存整图 11.4MB × 5 = 57MB）。
 现 `compose_paintings_v2.py:983-997` 已改成只裁脸槽，1.08% 来自源包共享同一张脸。
+
+---
+
+## WF-78 页面审核返工：贴片跟随 + 豁免收窄 + 探针判据（2026-12-08）
+
+### A2.3 贴片不跟随缩放/平移（审核实测，必须是本轮最严重的一条）
+**事故**：`pt.style.transform = main.style.transform` 只在 `layoutPatch` 被调用时写一次，
+而 `apply()`（滚轮/拖拽/复位）**从不回调 `layoutPatch`** —— `__l2FaceRelayout` 全库
+**只有定义、0 个调用点**。
+实测（`feiteliekaer_4`，点表情2 后滚轮 8 格）：
+
+| | main rect | main transform | patch rect |
+|---|---|---|---|
+| s=1 | `[292.5,115.2,929,548]` | `scale(1)` | `[600.6,266.8,116.8,130.5]` |
+| 滚轮后 | `[-653.2,-151,2383.6,1406]` | `scale(2.56578)` | **`[600.6,266.8,116.8,130.5]` 一动不动** |
+
+**另一个错：公式少一个 s** —— 即使同步 transform，`left = mainOffL + mw*px/100` 再整体
+`translate(tx)scale(s)`（origin 0 0）渲染位置 = `mainOffL + mw*px/100 + tx`，
+正确应 = `mainOffL + tx + (mw*px/100)*s`，差 `(mw*px/100)*(s-1)`。
+
+**修法**：不转发 transform，**按当前 s/tx/ty 直接算绝对位置**
+（从 `main.style.transform` 解析 s/tx/ty），并在 `apply()` 里回调 `__l2FaceRelayout()`。
+
+**验收**（`verify_face_patch_zoom.py`，P1/P2/P3/P5 全 PASS）：
+```
+1:1      贴片 349/131    期望 348.7/131.3
+滚轮后   贴片 77/337     期望宽 336.9（s=2.566）   ← 旧实现此处逐位不变
+复位     贴片 349/131
+```
+
+### A3.3 豁免集合过宽（审核实测 644 条，含 274 个 circle 判定区）
+`drag_direct !== null` 把 `drag_direct=0` 也算命中，而全库分布是
+`{0:3639, 1:267, 2:56}` —— **0 的语义是「这个参数不是 drag」**，不是「存在」。
+⇒ 旧写法豁免了 72.5% 的行，其中 274 条是 `kind=circle` 的判定区按钮（本该动作切换时回落）。
+
+**修法**：`drag_direct===1||===2` 且排除 `kind==='circle'`。
+
+**验收**（`verify_exempt_narrowed.py`）：
+```
+豁免集合：644 条 → 10 个参数
+  ['touch_drag27','touch_drag26','touch_drag29','touch_drag30','touch_drag31',
+   'touch_drag32','touch_drag34','touch_drag35','touch_drag33','touch_drag48']
+电视换台仍工作：播 touch_idle1 后 v26=3.81 / v27=2 未被清零（PASS）
+```
+
+### A3.2 豁免集合时序（首帧可能为空）
+IIFE 在 `renderLive2D` 里当场求值，而 `loadShipL2dMap()` 的入口**晚于它**
+⇒ 实测 `t=3.0s pids=0` → `t=3.6s pids=17`。空集合 = 退回旧行为 = 电视换台失效。
+**修法**：改**惰性求值**（首次调用时构建），并暴露 `window.__l2InteractivePidsReset()`。
+**附带**：消融开关 `__l2NoInteractiveExempt` 原来只在 IIFE 求值时读一次，运行期无效；
+移到惰性求值体内后立刻生效（实测开关打开后集合变空）。
+
+### 探针返工（3 个）
+| 探针 | 问题 | 处置 |
+|---|---|---|
+| `verify_spine_tab.py` | 靶子 `spineAssets` 与 `#spinePick` **都不存在** ⇒ 恒红 | **删除**，改写 `verify_spine_payload.py` |
+| `verify_moc3_repeat.py` | 判据写反（期望环绕，实测是钳制）| 判据改向：写 4 钳在 3 为 PASS，并断言数据层 `repeat=True` |
+| `verify_26_reset.py` | G2 `v26>0` 无区分力（实测 0.44/3.95/4 都能过）；G1 归因错误（`startMotion` 不产生区点击）| 改走 **listener 通道 + 真阴性对照 + `__l2ListenerApplied` 写入凭据** |
+
+**新 `verify_spine_payload.py` 的判据落在载荷上**（不看 canvas —— `startSpine` 里 canvas
+是 `innerHTML` 后立刻创建的，任何失败点都成立 = 假绿）：
+```
+S1 索引里带 spine.parts 的皮肤: 239
+S2 tabs: spine=不灰, live2d=灰（i404 只有 Spine 无 Live2D，正确互斥）
+S3 __spLayers: 1 层, attached=156, anims=1   ← 骨架真解出 156 个挂件
+```
+
+**`verify_26_reset.py` 第三版验收**：
+```
+L1 阳性 TouchIdle8   : ret=true la=1 v26→0   PASS
+L2 阴性 TouchIdle3   : ret=false la=0        PASS
+L3 串道 通道1        : ret=false la=0        PASS
+L4 名单 2/5/12       : ret=true la=1 ×3      PASS
+```
+
+### ⚠️ 本轮踩到的一个 Python 陷阱
+`d.get('v26') or 9` —— **v26 正常就是 0**，`0 or 9` 得 9 ⇒ 判据恒失败。
+必须写成 `_v = d.get('v26'); _v = 9 if _v is None else _v`。
+`or` 默认值只对 `None` 安全，对 `0`/`''`/`False` 都不安全。
