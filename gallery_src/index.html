@@ -9468,7 +9468,8 @@ mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }
        与 `AREA_COL` 的键 `head`/`body`/`special` 全不相等 ⇒ 一律落到默认 `0xba68c8`（淡紫）。
        这就是用户看到的「原来有好几种颜色，现在只有一种淡紫」。
        ⇒ 归一化改成「去掉开头的 touch，且有无下划线都吃掉」。 */
-    const areaKind=(nm)=>String(nm||'').toLowerCase().replace(/^touch[_]?/,'');
+    /* `areaKind` 已迁入 l2d_util.js（纯字符串规范化，与 normHit 同族） */
+    const areaKind=(window.L2DUtil&&window.L2DUtil.areaKind)||(nm=>String(nm||'').toLowerCase().replace(/^touch[_]?/,''));
     const areaG=new PIXI.Graphics(); areaG.visible=false; app.stage.addChild(areaG);
     const areaTs=hitAreas.map(()=>{ const tx=new PIXI.Text('',{fontSize:11,fill:0xffffff,stroke:0x0a0d18,strokeThickness:3});
       tx.visible=false; app.stage.addChild(tx); return tx; });

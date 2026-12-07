@@ -43,7 +43,8 @@ _releaseGroup _lookWrite _lookValsNow _gyroValsNow
 stepSeqAll l2SetPaused
 l2AmbientGroupsOf l2LoadAmbientCurves l2AmbientTick l2MountAmbient
 l2RingTick l2PaletteMount l2PaletteTick l2PaletteCycle l2CarryLoad l2CarryApply
-_rowUsable _type3RowsOf _type3DownEnd _type1Judge'''.split())
+_rowUsable _type3RowsOf _type3DownEnd _type1Judge
+stateIsSlider sliderBegin sliderMove sliderEnd normHit'''.split())
 
 # JS 关键字与内置/方法名（排除）
 JSWORDS = set('''const let var function return if else for of in while new typeof await
@@ -117,6 +118,19 @@ def analyze(lines, name):
             if p and re.match(r'^[A-Za-z_$]', p):
                 locals_.add(p)
 
+    # C5 闭包变量写入：赋值目标不在其中局部声明（如 clampPan 写 ox/oy、onWheel 写 z/ox/oy）
+    # ⚠️ 早期版本只统计「外部标识符引用」，漏了这条 ⇒ 把写闭包变量的函数报成「0 依赖可拆」。
+    c5 = set()
+    for m in re.finditer(r'(?:^|\s)(?:let|var)?\s*([A-Za-z_$][\w$]*)\s*(?:=|(?<![.\w])\+=|(?<![.\w])-=)', body):
+        nm = m.group(1)
+        if nm in locals_:
+            continue
+        if nm in ('true','false','null','undefined','this'):
+            continue
+        if re.match(r'^(const|let|var|function|return|if|else|for|while|new|of|in|await|typeof|catch|try|switch|case|default|throw|class|extends|super|static|get|set|async|import|export|as|from)$', nm):
+            continue
+        c5.add(nm)
+
     refs = set()
     for m in re.finditer(r'\b([A-Za-z_$][\w$]*)\b', body):
         nm = m.group(1)
@@ -126,7 +140,7 @@ def analyze(lines, name):
         if nm.startswith('__l2') or (nm.startswith('_') and len(nm) > 1) \
            or (nm.isupper() and len(nm) >= 3):
             refs.add(nm)
-    return (e - d + 1), refs
+    return (e - d + 1), refs, c5
 
 
 def main():
@@ -141,22 +155,22 @@ def main():
                              capture_output=True, text=True, encoding='utf-8').stdout
         cands = [l.split()[0] for l in out.split('\n') if '[可拆]' in l]
 
-    print(f'{"函数":24s} {"行":>4s} {"状态数":>5s}  判定   依赖')
+    print(f'{"函数":24s} {"行":>4s} {"状态数":>5s} {"写入":>5s}  判定   依赖')
     print('-' * 100)
     groups = {'真可拆(0-2)': [], '可拆需注入(3-4)': [], '不拆(>=5)': []}
     for name in cands:
-        span, refs = analyze(lines, name)
+        span, refs, c5 = analyze(lines, name)
         if span is None:
             print(f'{name:24s} 未找到（可能已迁走）')
             continue
         n = len(refs)
-        if n <= 2:
+        if n <= 2 and len(c5) <= 1:
             verdict = '真可拆'; groups['真可拆(0-2)'].append(name)
-        elif n <= 4:
+        elif n <= 4 and len(c5) <= 2:
             verdict = '可拆需注入'; groups['可拆需注入(3-4)'].append(name)
         else:
             verdict = '不拆'; groups['不拆(>=5)'].append(name)
-        print(f'{name:24s} {span:>4d} {n:>5d}  {verdict:9s} {", ".join(sorted(refs)[:5])}')
+        print(f'{name:24s} {span:>4d} {n:>5d} {len(c5):>5d}  {verdict:9s} {", ".join(sorted(refs)[:5])}')
 
     print()
     for k, v in groups.items():

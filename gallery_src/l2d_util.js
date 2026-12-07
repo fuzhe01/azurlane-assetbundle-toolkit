@@ -45,5 +45,8 @@
   /* 区名规范化：`touch_drag12` → `touchdrag12`（真源 STOGS 的 trigger 用小写无下划线式） */
   const normHit = n => String(n || '').toLowerCase().replace(/^touch_drag(\d+)$/, 'touchdrag$1');
 
-  global.L2DUtil = { _type3NeedMs, rectOf, inView, clampPanValue, _idleNumOf, normHit, _version: 3 };
+  /* 区名去前缀：`touch_drag12`/`touchdrag12` → `drag12`（与 normHit 同族的字符串规范化） */
+  const areaKind = nm => String(nm || '').toLowerCase().replace(/^touch[_]?/, '');
+
+  global.L2DUtil = { _type3NeedMs, rectOf, inView, clampPanValue, _idleNumOf, normHit, areaKind, _version: 4 };
 })(typeof window !== 'undefined' ? window : globalThis);
