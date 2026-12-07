@@ -7415,3 +7415,70 @@ change = { { 1, {"TouchDrag23"}, 1 }, { 1, {"TouchDrag24"}, 1 },   -- 两个都 
 - `diff_l2d_full_4_gaps.py` 用 `re.findall` 数源码里标识符出现次数当「有无等价实现」
   ⇒ 属「判据读状态标签」，AGENTS.md §6.5 明令禁止。
 - `verify_tv_5points.py` 的「画面」列用离线公式 `p%3+1` 冒充实测。
+
+---
+
+## WF-82 第5条收尾：C# 层取证证明「p → 画面」四层皆无（2026-12-08）
+
+### 为什么要挖 C# 层
+用户模型说「显示画面 = p mod 3 + 1」。前几轮已确认真源 Lua / SIREN / 画廊数据三层
+都没有 `touch_drag27 → Param15` 的映射 ⇒ 只剩 C# 层这个可能位置。
+本轮挖完，**C# 层也没有**，结论闭合。
+
+### 地址基准（本轮查清的关键事实）
+`live2dchar_addrs.json` 的地址**不在 `.text`**，而在 ELF 的 **`il2cpp` 节**：
+```
+il2cpp 节: vaddr=0x3645180  off=0x3641180  size=0x3626bb1
+.text     : vaddr=0x2e7d810  off=0x2e79810  size=0x7c796e
+⇒ 文件偏移 = IL_OFF + (addr - IL_VADDR)
+⇒ GetDragPart addr=0x3b83482 → fileoff=0x3b7f482
+```
+⚠️ 用 `.text` 换算会算到 `.text` 末端之外（`0x3b83482 > 0x364517e`），一开始就卡在这。
+
+### C# 层取证三组判据
+```
+① Live2dChar 类 40 个方法（live2dchar_addrs.json 全量）
+   总指令 1814，引用到的字符串仅 4 条：'?,'  'A,'  'U3'  'WL'（全是垃圾数据）
+   含 Param/screen/channel/picture/display 的 = 0
+
+② stringliteral.json（29136 条全部字符串字面量）
+   Param15 / touch_drag27 / touch_drag26 命中 = 0
+
+③ libil2cpp.so 二进制搜 "Param15\0" 字节串
+   出现 0 次（参数名来自 metadata，不是硬编码）
+```
+
+### 两个 DragPart 方法的实际实现
+`SetDragParts`（19 字节，完整）：
+```asm
+mov  qword ptr [rdi + 0xb8], rsi    ; 把 parts 数组存进 this+0xb8
+add  rdi, 0xb8
+jmp  0x358a3d2
+```
+
+`GetDragPart`（470 字节，指令统计 `mov 31 / call 16 / lea 11 / xor 10 / test 7 / cmp 4`）：
+**零字符串引用、零常量名比较** ⇒ 纯索引查找，不涉及任何参数名或画面逻辑。
+
+### 四层证据表（第5条的最终结论）
+| 层 | 判据 | 结果 |
+|---|---|---|
+| 真源 Lua | `view/ship/*.lua` 搜 `Param15` | 0 命中 |
+| 真源配置 | `ship_l2d.lua` 唯一 `Param15`(L28085) 属 `ship_skin_id=102134` | 与本模型(403143)无关 |
+| SIREN | `l2d.json`/`interaction.json` 无 p→Param15 映射 | 无 |
+| 画廊数据 | `motion_chain`/`motion_curve_sets`/`ship_l2d` 无映射 | 无 |
+| **C# 层** | `Live2dChar` 40 方法 + 29136 条字面量 | **零 `Param15`** |
+| **唯一写者** | moc3 里 `Param15` 驱动 21 个 drawable；motion3 曲线是唯一写者 | 57 恒 1 / 24 恒 0 / 23 中间切 |
+
+⇒ **「画面切换」的实现路径是「切 motion」，不是 p 的连续函数。**
+  `touch_drag27`(p) 是并行记录的数值，不参与画面。
+
+### 第5条最终交付清单
+| 子项 | 结论 |
+|---|---|
+| SIREN↔画廊 9 文件映射 | 全部找到等价物；「缺 6 个」中 3 个是假差异（defaults 478/478 一致、l2d 107/107 一致、char 值全等）|
+| interaction 110 clip | 110/110 组一致 |
+| fades 462 转场 | 109/109 数值一致；缺 353 条对应动作组不存在 ⇒ 零影响；真缺口仅 `effect` 1 条 |
+| inventory 4.8MB | 不是运行时配置，是 Unity 取证台账 |
+| **真源三方对比** | `diff_l2d_full_7_three_way.py`：**47 处全一致、0 处不一致**，带 `文件:行号` |
+| **电视换台 5 点** | **5/5 精确复现**（L/R 已按真源修正：23=右、24=左）|
+| **p → 画面缺口** | 四层皆无，画面由 motion 曲线驱动 |
