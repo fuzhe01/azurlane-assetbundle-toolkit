@@ -6627,3 +6627,75 @@ document.getElementById('mTabs').children[i].click()
 
 ⇒ **写探针必须走真实交互路径，不能猜参数。**
   猜错参数时，探针会「测了一个它以为的页面」并给出假绿灯 —— 比没有探针更危险。
+
+---
+
+## WF-71 Live2D 部分颜色错误：Cubism 4.2 multiplyColor/screenColor（2026-12-08）
+
+### 症状
+用户报「很明显部分 live2d 颜色错误」。
+
+### 排查链（四步定位，每步都排除了一种可能）
+| 步骤 | 检查 | 结果 |
+|---|---|---|
+| 1 | 3 张 4096² 纹理逐像素对比（画廊 vs SIREN） | **max diff=1，显著差异 0.00%** ⇒ 不是纹理 |
+| 2 | physics3.json 全文比对 | **完全一致** ⇒ 不是物理 |
+| 3 | model3.json 比对 | 只有 Textures 路径前缀、Groups、HitAreas 语义差异，与颜色无关 |
+| 4 | 数据侧 `drawables.multiplyColors` | **1651 drawable / 629 个非默认色**（如 #211 rgb=0.49/0.349/0.349）|
+
+⇒ 颜色数据**在**，但没被渲染。
+
+### 根因
+`pixi-live2d-display 0.4.0` 的渲染器是 **Cubism 4.0**，片元着色器没有
+`u_multiplyColor` / `u_screenColor`（vendor 里 `multiplyColor` 出现 **0 次**）。
+Cubism **4.2** 的「按部件乘法色/滤色」被完全忽略 ⇒ 部件呈未染色原色。
+
+### ⚠️ 最关键的技术坑（三次踩坑才定位）
+```
+坑1：改导出常量无效
+  设 PIXI.live2d.fragmentShaderSrcPremultipliedAlpha = 打过补丁的源
+  ⇒ exportN=3 看起来成功，但 program 里仍无 uniform，noLoc 47051/47051
+
+坑2：原因在 vendor 的结构
+  generateShaders(){
+    this._shaderSets[1].shaderProgram = this.loadShaderProgram(Vt, Gt),  ← 读内部闭包变量 Gt
+    ...
+  }
+  导出语句 `t.fragmentShaderSrcPremultipliedAlpha = Gt` 只是**再挂一份到导出对象**，
+  改导出对象的属性**不影响** generateShaders 实际读的 `Gt`。
+
+坑3：inst.release() 也清不掉
+  release() 后 _shaderSets 仍是 10 项，u_baseColor 有、u_multiplyColor 无。
+
+⇒ 唯一可靠切入点：**gl.shaderSource**（编译前按文本替换，与变量来源无关）
+```
+
+### 实现（`gallery_src/l2d_colorpatch.js`）
+```
+1. patchGlShaderSource()  拦 gl.shaderSource，对含 u_baseColor 的源注入乘/滤色运算
+2. patchRenderer()        复刻 doDrawModel 记录当前 drawable 下标；
+                          setupShaderProgram 收尾后补写两个 uniform
+3. rebuildShaders()       对"补丁装晚、program 已用旧源编译"的情况就地重链接
+无效色规则（照抄 SIREN）：两边 rgb 全 0 = 编辑器未设置残留 ⇒ 回退 (1,1,1)/(0,0,0)
+```
+
+接入点：`index.html` 的 `loadLive2DRuntime()` **两处都调** `__l2InstallColorPatch()`
+（早退分支 + vendor 刚加载完），因为 vendor 是 `loadScriptOnce` 运行时动态加载的。
+
+### 验证（双向，缺一不可）
+| 指标 | 补丁开 | 补丁关（`?nocolorpatch=1`） |
+|---|---|---|
+| state | `installed` | `disabled` |
+| shader 含 u_multiplyColor | **true** | **false** |
+| 源码注入次数 srcN | **6** | **0** |
+| uniform 写入次数 | **50470** | **0** |
+| 10 个 shader set 里含 uniform | **9 个**（set[0]=setupMask 正确跳过） | **0 个** |
+
+阴性侧**完全退化到零** ⇒ 阳性侧的绿有区分力。
+回归：参数面板 674 控件、UI 冒烟 0 异常、6 tab 全 PASS。
+
+### 开关
+`?nocolorpatch=1` / `localStorage.__l2NoColorPatch=1` / `window.__l2NoColorPatch=1`
+
+### 工具
+`scripts/diag/verify_color_patch.py`（C1-C6 + C5 阴性对照）

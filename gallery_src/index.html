@@ -688,6 +688,7 @@ function loadSpineRuntime(){
 </script>
 <script src="./loading.js"></script>
 <script src="./favorites.js"></script>
+<script src="./l2d_colorpatch.js"></script>  <!-- Live2D Cubism 4.2 颜色补丁（multiplyColor/screenColor，2026-12-08） -->
 <script src="./l2d_hittest.js"></script>  <!-- Live2D 命中几何（拆分自 renderLive2D，见 l2d_hittest.js 头注释） -->
 <script src="./l2d_trigger.js"></script>  <!-- Live2D 触发链：冷却/互斥锁 + 门控（拆分第三、四批） -->
 <script src="./l2d_fx.js"></script>  <!-- Live2D 触点特效（拆分第五批） -->
@@ -2769,11 +2770,21 @@ function loadScriptOnce(src){
   document.body.appendChild(el); return el._p;
 }
 async function loadLive2DRuntime(){
-  if(window.PIXI && window.Live2DCubismCore && window.PIXI && PIXI.live2d && PIXI.live2d.Live2DModel) return;
+  /* ⚠️ 两处都要装（2026-12-08）：
+     ① 早退分支（运行时已就绪）也要装 —— 只在末尾装的话，第二次进 Live2D 页面就漏了；
+     ② vendor 刚加载完立刻装 —— 必须在首次 generateShaders() 之前替换着色器源。 */
+  if(window.PIXI && window.Live2DCubismCore && window.PIXI && PIXI.live2d && PIXI.live2d.Live2DModel){
+    try{ if(window.__l2InstallColorPatch) window.__l2InstallColorPatch(); }catch(e){}
+    return;
+  }
   await loadScriptOnce('./vendor/live2d/live2dcubismcore.min.js');
   await loadScriptOnce('./vendor/live2d/pixi.min.js');
   await loadScriptOnce('./vendor/live2d/pixi-live2d-display-cubism4.min.js');
   if(!(window.PIXI && window.Live2DCubismCore && PIXI.live2d && PIXI.live2d.Live2DModel)) throw new Error('Live2D 运行时未就绪');
+  /* ★ 2026-12-08 Cubism 4.2 颜色补丁（multiplyColor / screenColor）。
+     0.4.0 的着色器没有这两个 uniform ⇒ 按部件着色全被忽略 ⇒ 部分部件颜色错误。
+     必须在任何模型开始绘制之前装（generateShaders 首次调用时着色器源已被替换）。 */
+  try{ if(window.__l2InstallColorPatch) window.__l2InstallColorPatch(); }catch(e){}
 }
 
 /* ══════════════════════════════════════════════════════════════════════════════
@@ -3495,7 +3506,32 @@ async function renderLive2D(s, sk){
          非 16:9 视口会出现黑边 —— 这是与游戏一致的表现。
          启用 shift 后 `feiteliekaer_4` 的分屏线在画布右缘外（**游戏里也如此**），
          需先用鼠标拖画面把它移进来；拖动分屏线松手后**保持**（第⑧轮已修）。 */
-      const CANVAS_AR = 16/9, CANVAS_W = 1920;
+      /* ═══ 2026-12-08 修（对照 SIREN camera.js:10-12 实测）═══
+         ## 缺陷：基准宽用了 UI 参考分辨率 1920，而游戏相机只显示 1334pt 宽
+         ```js
+         旧：baseK = (offsetScale/ppu) * (sr.w/1920)      // 模型只占视口 84%
+             SIREN：baseK = viewW*52/(1334*ppu)           // 占视口 118%（SAME 实测 1659/1400=1.185）
+         ```
+         ⇒ 268 个模型全部**偏小 1.44 倍、四周留白**（用户反馈「画面没有完全填满、
+           没在正中央」，2026-12-08）。
+         ## 依据（SIREN 逐字，camera.js）
+         ```
+         LIVE2D_UI_WIDTH   = 1334   // 相机可见画布宽（pt），不是 1920
+         LIVE2D_ROOT_SCALE = 52     // 兜底，实际取 live2d_offset[3]（feiteliekaer_4=47.6）
+         ```
+         且 shift 换算 `_sp = sr.w/CANVAS_W` 与此同源：
+           SIREN shiftX*pxPerPt*scale = 45.4*(ppu/47.6)*(1049*47.6/(1334*ppu)) = 45.4*1049/1334
+           = 我们的 shDx*_sp ⇒ **两边逐 px 一致**（feiteliekaer_4 实测 35.7px）。
+         ## 数据核对（两边完全相同，不是猜测）
+         ```
+         我们 ship_l2d_shift.by_model['feiteliekaer_4'] = {offsetScale:47.6, dx:45.4, dy:-10}
+         SIREN l2d.json: live2d_offset=[-61.5,-21.5,0,47.6]，l2d_shift[0]=190.4
+                         shiftX = 190.4-145 = 45.4 ✓
+         ```
+         ## 消融
+         `window.__l2CanvasW=1920` ⇒ 回到旧基准（只影响 scale/shift，不改 16:9 取景） */
+      const CANVAS_AR = 16/9;
+      const CANVAS_W = (window.__l2CanvasW===1920) ? 1920 : 1334;
       /* ★ 2026-11-15：`IsLimitYPos` 名单（真源 mainpaintingshift.lua:27-29 逐字）
          `slot0 == "biaoqiang" or "z23" or "lafei" or "lingbo" or "mingshi" or "xuefeng"`
          参数是 `ship:getPainting()`，实测等于目录名去掉 `_N` 后缀。
@@ -3555,6 +3591,25 @@ async function renderLive2D(s, sk){
           const shS=(sh&&isFinite(sh.scale)&&sh.scale>0)? sh.scale : 1;
           const shDx=(sh&&isFinite(sh.dx))? sh.dx : 0;
           const shDy=(sh&&isFinite(sh.dy))? sh.dy : -10;
+          /* ★★ 2026-12-08 补 `offX` / `offY`（= `live2d_offset[0/1]`，模型自身偏移）
+             ## 对照 SIREN camera.js:84-91（逐字）
+             ```js
+             model.position.set(
+               viewW/2 - (internal.width/2  - (l2dOffset[0]+shiftX)*pxPerPt)*scale,
+               viewH/2 - (internal.height/2 + (l2dOffset[1]+shiftY)*pxPerPt)*scale
+             )
+             ```
+             `shiftX/shiftY` = 我们已有的 `dx/dy`（l2d_shift−基准）；
+             `l2dOffset[0/1]` = 模型自身的 live2d_offset —— 此前缺失。
+             ## 实测缺口（feiteliekaer_4）
+             ```
+             两边 dx=45.4 已一致，但画廊横向仍偏右 ~48px
+             l2dOffset=[-61.5,-21.5] ⇒ 差 (dx)-(dx+offX)=61.5pt
+             修后应改为 x≈-74.8-48.4≈-123（与 SIREN 相对位置 -11.5% 对齐）
+             ```
+             ## 缺字段时 0（无配置模型不受影响，2715 条里绝大多数 offX/offY=0） */
+          const shOffX=(sh&&isFinite(sh.offX))? sh.offX : 0;
+          const shOffY=(sh&&isFinite(sh.offY))? sh.offY : 0;
           const sr=subRect();
           /* ═══ 🔴 2026-12-03 修：`ResizeObserver` 在模型就绪前触发 refit ⇒ mdl 不可用
              ## 事故
@@ -3580,8 +3635,8 @@ async function renderLive2D(s, sk){
           /* shift 换算：子矩形 = 16:9 画布（1920 基准）⇒ shift_px = shift × sr.w/1920 */
           const _sp = sr.ar? (sr.w/CANVAS_W) : 1;
           /* `__l2ShiftBias`：全局微调（像素，正=右）。默认 0。用于验证基准的绝对对齐。 */
-          mdl.x = sr.ox + sr.w/2 - fx*k + ox + shDx*_sp + (window.__l2ShiftBias||0);
-          mdl.y = sr.oy + sr.h/2 - fy*k + oy - shDy*_sp;
+          mdl.x = sr.ox + sr.w/2 - fx*k + ox + (shDx+shOffX)*_sp + (window.__l2ShiftBias||0);
+          mdl.y = sr.oy + sr.h/2 - fy*k + oy - (shDy+shOffY)*_sp;
           /* ★★★ 2026-11-15：**`IsLimitYPos` 半身偏移**（真源 mainlive2dpainting.lua:22-28/:161-170）
              真源逐字：
              ```lua
