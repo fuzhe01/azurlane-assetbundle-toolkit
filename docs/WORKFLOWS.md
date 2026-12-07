@@ -7344,3 +7344,74 @@ _writeDefaults 每帧把非曲线驱动的参数写回默认值
 - C 类：`window.__l2Xxx = ` 定义了但零调用点（431 个导出里 408 个疑似，多为诊断出口不算缺陷）
 - A 类：索引里出现的字段，页面零引用（本轮扫出 9 个，已全部接通）
 - B 类：数据层条数 vs 运行时处理条数（`ship_l2d.json` 3900 行：listener 128 / trigger 3482 / revert 120）
+
+---
+
+## WF-81 第5条：真源三方对比 + 电视换台 5 点复现（2026-12-08，审核纠正 L/R）
+
+### ⚠️ 我的 L/R 映射接反了（审核实测纠正）
+真源 `sharecfg/ship_l2d.lua:195968-195984`（id 40314396 / touch_drag27）原文：
+```lua
+change = {
+    { 1, {"TouchDrag23"},  1 },   -- 23 → p +1
+    { 1, {"TouchDrag24"}, -1 }    -- 24 → p -1
+}
+```
+真源 `:196025-196053`（id 40314397 / touch_drag26 / 累计值）：
+```lua
+change = { { 1, {"TouchDrag23"}, 1 }, { 1, {"TouchDrag24"}, 1 },   -- 两个都 +1
+           { 2, {"TouchIdle2","TouchIdle5","TouchIdle8","TouchIdle12"}, 0 } }
+```
+⇒ **`TouchDrag23` = 右（p+1）、`TouchDrag24` = 左（p-1）**。
+我上一版写 `L='TouchDrag23'`，方向接反 ⇒ 5 点全 FAIL。改正后 **5/5 PASS**。
+
+### 电视换台 5 个数据点实测（全部精确复现）
+```
+① 初始    ：累计=0  p=0  画面=1
+② 左切 1 次：累计=1  p=0（钳）  画面=1     ← 「左切画面不变但累计变1」
+③ 再左切  ：累计=2  p=0  画面=1
+④ 右切 3 次：累计=3  p=3  画面=1   序列 [1,2,3,1]
+⑤ 此时左切：累计=4  p=2  画面=3              ← 「画面显示1但可回退到3」
+```
+⚠️ **「画面」列是推算值（`p%3+1`），不是实测**：
+`verify_p_to_picture.py` 实测 `touch_drag27` 不驱动 `Param15`
+（p=0..3 时 `Param15` 恒 0、画面 drawable vis 恒 `11111111100000`）
+⇒ 画廊里 **`p → 画面` 无链路**。这本身是第 5 条找到的真缺口。
+
+### 三方对比（SIREN | 画廊 | 真源）
+新增 `diff_l2d_full_7_three_way.py`：直读 `sharecfg/ship_l2d.lua`，
+按 id 定位（正则配平括号），输出三列 + `文件:行号`。
+
+```
+真源: D:\AzurLaneLuaScripts\CN\sharecfg\ship_l2d.lua (3.9MB / 223245 行)
+命中目标条目: 40314323 / 40314324 / 40314326 / 40314396 / 40314397
+   行号: 191956 / 191999 / 192085 / 195930 / 195989
+
+三列对比结果：一致 47 处，不一致 0 处
+```
+对比字段：`parameter` / `range` / `start_value` / `range_abs` / `drag_direct` /
+`smooth` / `limit_time` / `mode` / `draw_able_name` / `listener_data.change` + moc3 默认值。
+
+### SIREN 9 文件 → 画廊等价物映射（审核指出「缺 6 个」多为假差异）
+| SIREN | 画廊等价物 | 结果 |
+|---|---|---|
+| `defaults.json`（478 参数）| `moc3_param_ranges.json` | **478/478 默认值一致** |
+| `l2d.json`（107 entries）| `inputs/azdata/ship_l2d.json` | **107/107 一致**（且同源于真源）|
+| `interaction.json`（110 clip）| `motion_curve_sets.json` | **110/110 组一致** |
+| `char.json`（拖拽参数）| `l2d_runtime_meta.json[KEY].char` | **值全等**（dragRateX 5 / Y 3 / damping 0.3 / responseClick 1）|
+| `fades.json`（462 转场）| `anim_state.json[KEY].fades.transitions` | 109/109 数值一致；缺 353 条中 353 条对应动作组**不存在** ⇒ 零影响 |
+| `inventory.json`（4.8MB）| 无 | **不是运行时配置**，是 Unity 取证台账，其 bundle 路径本机已失效 |
+
+### 两个真缺口（第5条的产出）
+1. **`p → 画面` 无链路**：`touch_drag27` 不驱动 `Param15`，
+   而 `Param15` 才控制画面 drawable。数据层（l2d/interaction/ship_l2d/model3）也无此映射。
+2. **`effect` 动作组无 fade 条目**（用 default 0.25 兜底，SIREN 声明值不同）。
+
+### 我犯的判据错误（审核指出）
+- `diff_l2d_full_1_schema.py:64-68` 把「← SIREN 独有，画廊无」**写死在代码里**，
+  不依赖任何比较结果 ⇒ 3 条假差异的源头。
+- `diff_l2d_full_3_map.py` 三处路径错：`.fades` 缺 `.transitions`、`.motion_chain` 缺 `.models`、
+  `char` 查错文件（应查 `l2d_runtime_meta.json`）。
+- `diff_l2d_full_4_gaps.py` 用 `re.findall` 数源码里标识符出现次数当「有无等价实现」
+  ⇒ 属「判据读状态标签」，AGENTS.md §6.5 明令禁止。
+- `verify_tv_5points.py` 的「画面」列用离线公式 `p%3+1` 冒充实测。
