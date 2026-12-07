@@ -9542,6 +9542,10 @@ mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }
       areaG.visible=areaViz; if(!areaViz) areaTs.forEach(t=>t.visible=false); else drawAreas(); };
     app.ticker.add(()=>{ if(areaViz) drawAreas(); });
     /* ---------- 参数/部件检查器（l2d.su 同款）：手调参数=变相表情，部件透明度=换装调试 ---------- */
+    /* ⚠️ 2026-12-07 修复：`idName` 在 5d9ac30「merge 上游 277 提交 / 32 个冲突」时被整行吃掉，
+       导致 buildL2Panel 里 4 处调用抛 ReferenceError ⇒ 面板显示「面板构建失败：idName is not defined」。
+       它是 Cubism 的 id 对象取名字工具（4.2+ 用 `.string`，旧版直接用 string / toString()）。 */
+    const idName=id=>(id&&id.string)||(typeof id==='string'?id:(id&&id.toString())||'?');
     let panelBuilt=false;
     /* 数据晚到时要能重建面板：用「先声明后赋值」的容器跨过 TDZ
        （rebuildPanelIfOpen 定义在下方，直接引用会 ReferenceError）。 */

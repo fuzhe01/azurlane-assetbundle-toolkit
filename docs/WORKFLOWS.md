@@ -6543,3 +6543,65 @@ move 上界夹·中点 1.0·下界 0.0·无 _sl 不写 / end 清 _sl / normHit �
 `deploy_gallery.py --relink` 会**跳过正本有未提交改动的文件**（L79 保护，防踩别人在写的文件）。
 ⇒ 用 `edit`/`write` 改了模块后，`--check` 会报断链（因为 `edit` 是原子改名，断 inode）。
    **正确顺序：先验证 → 再提交 → 最后 `--relink`。** 提前 relink 只会被跳过。
+
+---
+
+## WF-70 参数·部件面板失效：`idName` 被 merge 吃掉（2026-12-07）
+
+### 症状
+点开「参数/部件」面板 ⇒ `<div style="padding:10px;color:#f66">面板构建失败：idName is not defined</div>`。
+
+### 根因
+`5d9ac30`「merge 上游 origin/master（277 提交）：冲突 32 个全部解决」——**解决冲突时把 `idName` 的整行定义吃掉了**。
+
+```js
+// 丢失的这一行（原本紧邻 panelBuilt / _rebuildPanel 声明）
+const idName=id=>(id&&id.string)||(typeof id==='string'?id:(id&&id.toString())||'?');
+```
+
+`buildL2Panel` 里有 **4 处**调用它（L9810/9820/9997/10006），全部抛 `ReferenceError` ⇒ 整个面板走 catch 分支只显示错误文案。
+
+### 为什么静态检查全绿
+这是**最需要记住的一点**：
+| 检查 | 为什么没抓到 |
+|---|---|
+| `node --check` / 语法 | 引用未定义标识符**不是语法错误** |
+| 24 组静态等价 | 比的是「旧版有这个函数 vs 新版有」，两边都是拆走前的快照，**没覆盖 merge** |
+| 19 个模块探针 | 各自测自己模块，**没人点面板** |
+| 硬链 31/31 | 只保证两份文件一致，不保证逻辑可用 |
+
+⇒ **只有「把界面真正点一遍」才抓得到。**
+
+### 定位方法（可复用）
+1. 报错文案 grep → 找到 catch 位置 → 反查函数名 `buildL2Panel`
+2. 丢失标识符 grep 定义形态（`const idName=` / `function idName` / `idName:`）⇒ **全部为空** = 定义真的没了
+3. `git log -S 'const idName'` 只显示引入，不显示删除 ⇒ 说明删除夹在 merge 里
+4. **逐 commit 比对 `'const idName' in blob`** ⇒ 精确定位到 `c9fda22`(有) → `5d9ac30`(无)
+5. 差集法确认：`定义集(c9fda22) - 定义集(5d9ac30)` = 29 个，其中**仍被调用**的只有 `idName` 1 个
+
+### 新增工具
+`scripts/diag/check_merge_lost_defs.py`
+```
+py -3 scripts/diag/check_merge_lost_defs.py                     # 查该 merge 当时丢了什么
+py -3 scripts/diag/check_merge_lost_defs.py 5d9ac30 c9fda22 --worktree   # 查当前工作区还有没有
+```
+原理：定义集差集 ∩ 仍被调用 = 确认丢失。比启发式扫「未定义标识符」准得多
+（启发式会把 `obj.mix(...)` 的方法名当调用，251 个误报）。
+
+`scripts/diag/verify_l2panel.py` —— 真点开面板，断言不出现「构建失败」且控件数 > 0。
+`scripts/diag/verify_ui_smoke.py` —— 依次点 8 个功能按钮，收集 `window.onerror` + `console.error`。
+
+### 验证（含阴性对照）
+| 状态 | 面板 | 控件数 | 结论 |
+|---|---|---|---|
+| 修复后 | 无报错 | **674** | PASS |
+| **临时改名 `idNameDISABLED`（模拟丢失）** | `idName is not defined` | **0**（HTML 仅 71 字符） | FAIL —— **精确复现用户症状** |
+| 恢复 | 无报错 | 674 | PASS |
+
+⇒ 阴性对照证明：探针能抓这个问题，且修复是**唯一**原因，不是巧合。
+
+### 教训
+1. **merge 是最高危的单行丢失点**：32 个冲突逐个手解，很容易漏掉一行没有语法后果的定义。
+2. **「语法过 + 静态等价过 + 探针全绿」≠ 功能正常**：三者都不覆盖「用户真去点」。
+3. **修完要跑一遍界面冒烟**，尤其是改过/merge 过共享作用域（`renderLive2D`）之后。
+4. 我此前 23 批拆分做的静态等价，基线与「旧版」比较，**永远无法发现 baseline 本身缺了什么** —— 这类缺陷只能靠「与更早的已知良好版本做定义集差集」或「跑真实交互」。
