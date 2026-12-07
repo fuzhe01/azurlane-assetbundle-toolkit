@@ -6744,3 +6744,32 @@ onWheel  状态是闭包 z/ox/oy/mdl.x                      ⇒ 需要 4 个访�
 **⚠️ `deploy_gallery.py` 拼写**（本项目已犯两次）
 `gallerty` 多一个 `r`。命令里打错 ⇒ `git add` 直接失败、`--relink` 报 file not found。
 ⇒ **提交前先 `git status --short` 确认文件确实进了暂存区**，别假设 add 成功。
+
+### 第四轮（2026-12-07）：只数「引用」会漏「写入」
+
+第四轮 16 个"真可拆"里只有 `areaKind` 真正达标。**根因是工具缺一个判据。**
+
+**⚠️ 判据第 5 个洞：引用数 ≠ 依赖数**
+`check_split_deps.py` 原只统计「外部标识符**引用**」，漏了「闭包变量**写入**」：
+```
+clampPan   旧判 真可拆(0依赖)   实际写 ox/oy 两个闭包变量      新判 不拆(写入3)
+onWheel    旧判 真可拆(0依赖)   实际写 z/ox/oy/mdl.x           新判 不拆(写入5)
+```
+⇒ **引用是"读"，写入是"写"**。只数读，会把纯写型函数判成 0 依赖。
+新阈值：`外部依赖 ≤2 且 闭包写入 ≤1` 才算真可拆。
+
+**⚠️ 硬链 relink 会跳过未提交文件**
+`deploy_gallery.py --relink` L79 有保护：正本有未提交改动 ⇒ 跳过换链（防踩别人在写的文件）。
+而 `edit`/`write` 工具是"写临时文件再改名"⇒ 必然断 inode ⇒ `--check` 报红。
+**正确顺序：先验证 → 再提交 → 最后 `--relink`。** 提前 relink 只会被跳过。
+（删掉运行目录副本再 relink 也没用：副本缺失时直接报"运行目录缺件"。）
+
+**第四轮边界结论**
+| 类型 | 函数 | 障碍 |
+|---|---|---|
+| 伪候选 | `prange` | 已是 `__l2HudApiRef` 模块绑定层（前批产物） |
+| 死路径 | `_cosNd` `freshGeo` `_pickNext` `ptsOf` `_placeLabel` | 装扮热区点击已禁用(S1106) |
+| 间接转调 | `requestPanelRebuild` `fillSel` `playVoice` | 拆出去仍是转调 `_rebuildPanel`/`sel`/`arr` |
+| 链内环 | `localHitAll` `onDbl` `resetFraming` | 依赖 `wrap`/`P2V`/`PIXI`/`refit`，拆不动整组 |
+
+⇒ 剩下能动的只有"写闭包变量"组，需 2-5 个访问器注入，注入 > 被迁，**净收益为负**。
