@@ -6830,3 +6830,74 @@ C:\Users\liuyangdang\Downloads\files  (28.13 GB / 57,098 文件)
 | B4 | bg_meta.json | ⚠️ 卡在 6 个 `bg_*` 权威输入 MISSING |
 | B5 | CG_v2 | 必须先完成 B1 |
 | C3 | wiki 入口 | 需新建页面（数据已有 895 条，仅 4 字段，质量待评估）|
+
+---
+
+## WF-74 Dorm3D 宿舍接入（2026-12-08）
+
+### 前置修复：源包 junction 指错了
+```
+旧：files -> D:\备份\files        （该目标不存在，管线全部报"找不到源包"）
+新：files -> C:\Users\liuyangdang\Downloads\files  （28.13 GB / 57,098 文件）
+```
+`AL_ASSETS_ROOT` **不是**资源根，是**仓库根**（`scripts/paths.py:25`）——
+想换源包要改 `files` junction，不是设环境变量。改法：
+```
+cmd /c "rmdir files"
+cmd /c "mklink /J files C:\Users\liuyangdang\Downloads\files"
+```
+
+### 源包实际结构（`AssetBundles/` 下 107 类）
+```
+spinepainting\ 463 文件 / 2.5 GB       ← Spine 可重建
+painting\     10,794 文件 / 7.8 GB
+dorm3d\        6,203 文件 / 3.6 GB     ← 宿舍可重建
+live2d\          264 文件 / 2.9 GB
+paintingface\  2,261 文件 / 712 MB
+bg\            1,294 文件 / 523 MB     ← 背景可重建
+```
+
+### Dorm3D 重建（本轮完成）
+```
+py -3 scripts/dorm3d_room_to_gltf.py --out <tmp>/room.glb
+```
+场景：`files/AssetBundles/dorm3d/scenesres/scenes/tianlangxing_db/siriushostel/map_siriushostel_01_scene`
+
+实测结果（56.2 秒 / 索引 6203 包）：
+```
+623 节点 / 269 对象 / 299 primitive / 219,244 顶点 / 120,961 三角
+锚点核对：顶点数不符 0 | submesh 不符 0 | AABB 偏差>3% 0 | 解包错误 0 | orphan 0
+材质贴图：挂上 151 张 / 解析失败 0
+烘焙光照：lightmap 5 页 / 烘进几何 UV1 的对象 182 / 带页号材质 112
+产物：room.glb 30.51 MB + 5 个 sidecar json + 5 张 1024² lightmap png
+```
+
+### 换入正式区
+```
+Output/gallery_v2/dorm3d/
+  room.glb 30.5 MB          主场景
+  room.glb.truth.json        真值（623 节点 / 三角数 / 世界盒）
+  room.views.json            三机位（bedroom/living/kitchen，含 fov）
+  room.character.json        角色摆位（Player + 5 个表演点坐标）
+  room.lightmaps.json        5 页 lightmap 索引
+  room.render.json           渲染参数
+  lightmaps/lm0..lm4_*.png   5 张 1024²
+```
+
+### 验证（`scripts/diag/verify_room3d.py`，4 项全 PASS）
+```
+title : 3D 宿舍 · 碧蓝航线资产浏览器
+canvas: True 1570x735  gl: True
+UI 文本：← 返回 | 天狼星旅馆 | 昼夜 | 机位 卧室/起居室/厨房 | 环绕/行走/复位视角
+        烘焙光照 lightmap | 角色·包内 天狼星 | 渲染 泛光0.60 曝光1.20
+含错误: False
+```
+
+### ⚠️ `--only` 的陷阱
+`--only "Bed,Sofa,Floor"` 会**门控剔除**这 3 个物件（因为它们不是 Transform 子树根），
+实测产物只有 94 KB / **网格 0**。做样本验证时必须知道这一点：
+```
+--only 模式：94 KB, 网格 0（被门控全剔）← 不能当"成功"看
+全量模式  ：30.51 MB, 网格 269, 三角 120,961 ← 这才是真产物
+```
+⇒ 判据要看**网格数与三角数**，不能只看"产物文件存在"。
