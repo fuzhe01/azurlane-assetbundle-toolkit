@@ -6699,3 +6699,62 @@ Cubism **4.2** 的「按部件乘法色/滤色」被完全忽略 ⇒ 部件呈�
 
 ### 工具
 `scripts/diag/verify_color_patch.py`（C1-C6 + C5 阴性对照）
+
+---
+
+## WF-72 表情差分归位：静态立绘专属，不叠 Live2D（2026-12-08）
+
+### 用户需求（第 4 条）
+> 「live2d 的参数部件栏的表情选项其实不该应用到动态的 live2d 上，而是该 live2d 对应的
+>   静态立绘有表情差分选项，是静态立绘有表情差分，这是我们之前提取静态立绘的经验之一。」
+
+### 旧实现错在哪
+`__l2ExprSet(idx)` 会 `createElement('img')` 一张 `/Paintingface/<key>_<idx>.png`
+（**只裁到脸**的贴片）盖在 Live2D 画布上：
+- 2D 脸贴片叠在会呼吸/转头/摆姿的 3D 模型上 ⇒ 必然错位
+- `feiteliekaer_4` 在 `Paintingface/` 里**根本没有文件**（只有 `feiteliekaer_1/2/3`）
+- 真正的表情差分在 `Paintings_v2/<key>_faceN.png`（**合成好的整幅立绘**）
+
+### 实现
+```
+1. scripts/build_gallery_faces.py
+   扫盘枚举 Output/Paintings_v2/<key>_faceN.png → index.json 的 skins[].faces
+   实测：2291 个皮肤 / 14276 个文件；index 命中 227 皮肤 / 1619 张图
+   ⚠️ 编号陷阱：feiteliekaer_4 是 [1..6]，aerbeituo 是 [0..7]
+      ⇒ 必须枚举实际文件，不能假设 range(1,n+1)
+
+2. index.html 静态立绘 tab 加 #faceBar（原图 + 每个表情一个按钮）
+   点按钮换 <img> 的 src 到 P+faces[n-1]
+
+3. index.html 移除 Live2D 上的脸贴片 overlay
+   __l2ExprSet 不再插任何 DOM，改为返回 {ok, mode:'painting', target, faces}
+   并转交 window.__l2FaceGoto(n) 给静态立绘视图
+```
+
+### ⚠️ 关键坑：点了没反应 → 300ms 后被重置
+```
+实测时序：
+  sync:   src=...face2.png  __l2FaceCur.idx=2   ← 点击瞬间正确
+  300ms:  src=...4.png      __l2FaceCur.idx=0   ← 被重置
+
+根因：img.load 触发后，有外部逻辑重跑 renderView() ⇒ 重建 <img> 用回 sk.image。
+（mountImageViewer 的 init 只改 transform，不改 src；重置来自 renderView 重跑）
+
+⇒ 解法：把「当前表情序号」记进 window.__l2FacePick[skinKey]（跨 renderView 存活），
+  renderView 重建 <img> 时先读它算 src ⇒ 重建也保持选中。
+```
+
+### 验证（F1-F6 全 PASS）
+| 判据 | 结果 |
+|---|---|
+| F1 index.json 有 6 张 face | PASS |
+| F2 #faceBar 7 个按钮（原图+6） | PASS |
+| F3 点表情2 → src 变 face2、按钮高亮 | PASS |
+| F4 点原图 → 回到 image 那条 | PASS |
+| F5 Live2D 里 Paintingface img 数 0→0 | PASS |
+| F6 `__l2ExprSet` 返回 `mode:'painting'` | PASS |
+
+### 工具
+`scripts/diag/verify_face_on_painting.py`
+⚠️ 探针点按钮要用 `b.onclick()` 而不是 `b.click()`：
+   `mountImageViewer` 在 imgStage 上绑了拖拽处理器，dispatch click 冒泡会被拦截。

@@ -1460,14 +1460,31 @@ function renderView(){
     if(!hasCg&&!hasRaw){ viewEl.innerHTML='<div class="note">该皮肤无独立立绘，只有动态资源</div>'; }
     else{
       const useCg = paintSrc==='raw' ? false : hasCg;
-      const src = useCg ? P+sk.cg : P+sk.image;
+      /* ★ 2026-12-08（第 4 条）：表情差分是静态立绘的状态，必须**跨 renderView 存活**。
+         ## 为什么不能只改 img.src（实测踩坑）
+         点表情后同一 tick 内 src 正确、`__l2FaceCur.idx=2`；
+         但 **300ms 内被重置回原图**（img.load → 有外部逻辑重跑 renderView）。
+         ⇒ 光在 onclick 里改 src 会被下一次 renderView 覆盖。
+         ## 解法
+         把「当前表情序号」记进 `facePick`（按 skin key 存），
+         renderView 重建 <img> 时直接用它算 src ⇒ 重建也保持选中。 */
+      const facePickKey = String((sk&&sk.key)||'');
+      const faceN = (window.__l2FacePick && window.__l2FacePick[facePickKey]) || 0;
+      const facesArr = (sk&&sk.faces)||[];
+      let src = useCg ? P+sk.cg : P+sk.image;
+      if(!useCg && faceN>0 && faceN<=facesArr.length) src = P+facesArr[faceN-1];
       const sw = (hasCg&&hasRaw)
         ? `<button data-s="cg" class="${useCg?'on':''}">全屏 CG（Spine 合成）</button><button data-s="raw" class="${!useCg?'on':''}">立绘原件（painting）</button>`
         : (hasCg?'<span class="pill">Spine setup pose 全屏 CG</span>':'<span class="pill">painting 立绘</span>');
       viewEl.innerHTML=`<div class="fitwrap" id="imgStage"><img class="full" src="${src}" draggable="false"></div>
-        <div class="srcbar">${sw}<span style="flex:1"></span><span class="pill">滚轮缩放 · 拖拽平移 · 双击100% · 全屏</span><button id="zReset">复位</button><button id="zFull">全屏</button></div>`;
+        <div class="srcbar">${sw}<span style="flex:1"></span><span class="pill">滚轮缩放 · 拖拽平移 · 双击100% · 全屏</span><button id="zReset">复位</button><button id="zFull">全屏</button></div>
+        ${faceBarHTML(sk)}`;
       viewEl.querySelectorAll('.srcbar button[data-s]').forEach(b=>b.onclick=()=>{paintSrc=b.dataset.s;renderView();});
       mountImageViewer();
+      /* ★ 2026-12-08（用户第 4 条）：表情差分是**静态立绘**的属性，不是 Live2D 参数。
+         差分图在 Paintings_v2/<key>_faceN.png（合成好的整幅立绘），
+         切表情 = 换 <img> 的 src，不叠任何贴片。 */
+      mountFaceBar(sk);
       /* 静态立绘也要能点出声（游戏里点立绘=触摸台词），故与本视图共用语音条 */
       mountSkinVoice(viewEl.querySelector('.srcbar'), document.getElementById('imgStage'), ()=>curSkin.key);
     }
@@ -1477,6 +1494,84 @@ function renderView(){
   else if(tab==='live2d'){ renderLive2D(curShip, sk); }
 }
 /* 静态立绘/CG 交互浏览：滚轮缩放(以光标为中心) · 拖拽平移 · 双击100% · 全屏 */
+/* ═══ 2026-12-08（用户第 4 条）：表情差分条 ═══
+   ## 需求原话
+   > 「live2d 的参数部件栏的表情选项其实不该应用到动态的 live2d 上，而是该 live2d 对应的
+   >   静态立绘有表情差分选项，是静态立绘有表情差分，这是我们之前提取静态立绘的经验之一。」
+
+   ## 为什么是静态立绘而不是 Live2D
+   `Output/Paintings_v2/` 里有 **合成好的整幅立绘表情差分** `<key>_faceN.png`
+   （14276 张 / 2291 个皮肤），它们与静态立绘同一张画布、同一坐标，
+   直接换 `<img>` 的 src 就得到正确构图。
+   而 `Paintingface/` 里是**脸部贴片**（只裁到脸），叠在 Live2D 上必然错位；
+   且 `feiteliekaer_4` 在 Paintingface 里根本没有文件。
+
+   ## 索引来源
+   `index.json` 的 `skins[].faces`（由 `scripts/build_gallery_faces.py` 生成，
+   盘上枚举实际文件，不假设编号从 1 连续 —— 实测 `aerbeituo` 从 0 开始）。
+
+   ## 判据
+   · 有 `faces` 才显示条（11 个皮肤没有，不显示）
+   · 点第 N 个 → `<img>` src 换成 faceN，缩放/平移状态保留
+   · 回到「原图」= image 字段那条 */
+function faceBarHTML(sk){
+  const faces=(sk&&sk.faces)||[];
+  if(!faces.length) return '';
+  const btns=['<button class="on" data-f="0">原图</button>']
+    .concat(faces.map((f,i)=>`<button data-f="${i+1}">表情${i+1}</button>`)).join('');
+  return `<div class="srcbar" id="faceBar" style="margin-top:6px">
+    <span class="pill">表情差分 ${faces.length}</span>${btns}
+    <span style="flex:1"></span><span class="pill">静态立绘专属（Live2D 不叠加）</span></div>`;
+}
+
+function mountFaceBar(sk){
+  const bar=document.getElementById('faceBar');
+  if(!bar) return;
+  /* ⚠️ 不能在安装时缓存 img 引用（2026-12-08 实测踩到）：
+     `mountImageViewer()` 内部的 init/relayout 会重建或替换 #imgStage 里的节点，
+     安装那一刻抓到的 img 之后可能已从文档里摘掉 ⇒ 点表情「src 变了但页面没变」。
+     ⇒ 每次点击时**重新查一次**当前活动的 img。 */
+  const getImg=()=>{
+    const stage=document.getElementById('imgStage');
+    return stage?stage.querySelector('img'):null;
+  };
+  if(!getImg()) return;
+  const faces=(sk&&sk.faces)||[];
+  /* 路径口径：`faces[]` 与 `sk.image` 同一种相对路径（`Paintings_v2/xxx.png`），
+     统一走 `P`（= '../'）前缀。 */
+  const srcOf=(n)=>{
+    if(n<=0) return P+(sk.image||'');
+    const f=faces[n-1];
+    return f ? (P+f) : null;
+  };
+  bar.querySelectorAll('button[data-f]').forEach(b=>{
+    b.onclick=()=>{
+      const n=+b.dataset.f;
+      const src=srcOf(n);
+      const img=getImg();
+      if(!src) return;
+      /* 记进跨渲染存活的状态（renderView 重建时会读它） */
+      try{
+        window.__l2FacePick=window.__l2FacePick||{};
+        window.__l2FacePick[String(sk&&sk.key||'')]=n;
+      }catch(e){}
+      if(img) img.src=src;
+      bar.querySelectorAll('button[data-f]').forEach(x=>x.classList.remove('on'));
+      b.classList.add('on');
+      try{ window.__l2FaceCur={key:sk&&sk.key, idx:n, src:src}; }catch(e){}
+    };
+  });
+  /* 恢复上次选中的高亮 */
+  const curN=(window.__l2FacePick&&window.__l2FacePick[String(sk&&sk.key||'')])||0;
+  try{
+    const cb=bar.querySelector('button[data-f="'+curN+'"]');
+    if(cb && curN>0){
+      bar.querySelectorAll('button[data-f]').forEach(x=>x.classList.remove('on'));
+      cb.classList.add('on');
+    }
+  }catch(e){}
+  try{ window.__l2FaceCur={key:sk&&sk.key, idx:curN, src:srcOf(curN)}; }catch(e){}
+}
 function mountImageViewer(){
   const stage=document.getElementById('imgStage'); if(!stage)return;
   const img=stage.querySelector('img');
@@ -7535,68 +7630,63 @@ mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }
         }catch(e){ return []; }
       };
       window.__l2ExprCur=()=>String((window.__l2ExprState||{}).cur||'');
+      /* ═══ 🔴🔴 2026-12-08（用户第 4 条）：**不再往 Live2D 上叠脸贴片** ═══
+         ## 用户原话
+         > 「live2d 的参数部件栏的表情选项其实不该应用到动态的 live2d 上，而是该 live2d
+         >   对应的静态立绘有表情差分选项，是静态立绘有表情差分，这是我们之前提取静态立绘
+         >   的经验之一。」
+
+         ## 旧实现错在哪
+         `__l2ExprSet(idx)` 会 `document.createElement('img')` 一张
+         `/Paintingface/<key>_<idx>.png`（**只裁到脸**的贴片）盖在 Live2D 画布上：
+         · 2D 脸贴片叠在会呼吸/转头/摆姿的 3D 模型上 ⇒ 必然错位
+         · `feiteliekaer_4` 在 `Paintingface/` 里**根本没有文件**（只有 `feiteliekaer_1/2/3`）
+         · 真正的表情差分在 `Paintings_v2/<key>_faceN.png`（合成好的整幅立绘）
+
+         ## 现在的语义
+         表情 = **静态立绘的属性**。`__l2ExprSet` 保留 API 形状（既有探针还在调），
+         但**不再插入任何 DOM**，只把请求转给静态立绘视图：
+         · 记下 `__l2ExprState.cur`（兼容读法）
+         · 通过 `window.__l2FaceGoto(idx)` 让静态立绘换图（若当前不在 painting tab，
+           返回 false 并提示用户切换）
+         返回 `{ok, mode:'painting', faces:n}`，便于探针区分「已转交」与「真失败」。 */
       window.__l2ExprSet=(idx)=>{
         try{
           const st=window.__l2ExprState;
           if(!st) return false;
+          /* 旧 overlay 若还残留，清掉（向后兼容） */
           if(st.el){ try{ st.el.remove(); }catch(e){} st.el=null; }
           st.cur=String(idx||'');
-          if(!st.cur) return true;                       /* 真源 :105 隐藏 */
-          const host=wrap||document.getElementById('mView');
-          if(!host) return false;
-          const im=document.createElement('img');
-          /* ★ S1091：按候选依次试（painting → key → 去尾号前缀），命中即停 */
-          const _pks=window.__l2ExprKeys?window.__l2ExprKeys():[];
-          const _try=_pks.length?_pks:[String((curSkin&&curSkin.key)||'')];
-          st.cand=_try; st.ci=0;
-          im.onerror=()=>{
-            try{
-              st.ci++;
-              if(st.ci<_try.length){ im.src='/Paintingface/'+_try[st.ci]+'_'+st.cur+'.png'; }
-              else { try{ im.remove(); }catch(e){} st.el=null; }
-            }catch(e){}
-          };
-          im.src='/Paintingface/'+_try[0]+'_'+st.cur+'.png';
-          /* ═══ 🔴 2026-12-05：按「脸槽坐标」精确定位，不再拉满画布 ═══
-             ## 原来的错（用户报的「表情大头图整个挡住画布」）
-             ```js
-             width:100%; height:100%; object-fit:contain;
-             ```
-             ⇒ 一张 274x249 的脸谱被放大到 4604x2708，把模型整个盖住。
-             ## 正确做法
-             `compose_paintings_v2.py --faces all` 现在同时产出 `face_slots.json`：
-             ```json
-             {"2b_2":{"out":[4604,2708],
-                      "slot_pct":[37.337,24.963,5.951,9.195]}}
-             ```
-             贴片本身就是**只裁到脸槽**的尺寸（274x249），所以只要按百分比摆好位置即可。
-             ## 三级回落（都不能盖住画布）
-             ① 有 slot_pct → 按百分比绝对定位（最佳）
-             ② 无槽位数据 → 按图自身宽高上限约束，居中，不放大超过 40%
-             ③ 仍失败 → 不插入（宁可没有表情，也不遮模型） */
-          const _slot=(window.__L2_FACE_SLOT||{})[String((curSkin&&curSkin.key)||'')]
-                    || (function(){ const ks=(window.__l2ExprKeys?window.__l2ExprKeys():[]);
-                         for(const k of ks){ const v=(window.__L2_FACE_SLOT||{})[k]; if(v) return v; }
-                         return null; })();
-          if(_slot && _slot.slot_pct){
-            const [px,py,pw,ph]=_slot.slot_pct;
-            im.style.cssText='position:absolute;pointer-events:none;z-index:5;'
-                            +'left:'+px+'%;top:'+py+'%;'
-                            +'width:'+pw+'%;height:'+ph+'%;';
-            st.mode='slot';
-          }else{
-            /* 没有槽位数据：保守摆法 —— 居中、最大 40% 宽，绝不覆盖整幅 */
-            im.style.cssText='position:absolute;pointer-events:none;z-index:5;'
-                            +'left:50%;top:18%;transform:translateX(-50%);'
-                            +'max-width:40%;max-height:45%;object-fit:contain;';
-            st.mode='fallback';
-          }
-          host.style.position=host.style.position||'relative';
-          host.appendChild(im);
-          st.el=im;
+          const faces=(curSkin&&curSkin.faces)||[];
+          if(!st.cur) return {ok:true, mode:'painting', faces:faces.length, cleared:true};
+          /* 转交给静态立绘：idx 是「第 N 个表情」（1-based），0 = 原图 */
+          const n=parseInt(st.cur,10);
+          const target=(isFinite(n)&&n>=0&&n<=faces.length)?n:0;
+          let forwarded=false;
+          try{
+            if(typeof window.__l2FaceGoto==='function') forwarded=window.__l2FaceGoto(target);
+          }catch(e){}
+          try{ window.__l2ExprLast={idx:st.cur, target:target,
+                faces:faces.length, forwarded:!!forwarded,
+                tab:(location.hash||''), note:'表情是静态立绘的属性'}; }catch(e){}
+          return {ok:true, mode:'painting', target:target,
+                  faces:faces.length, forwarded:!!forwarded};
+        }catch(e){ return {ok:false, err:String(e).slice(0,120)}; }
+      };
+      /* 供静态立绘视图调用：切到第 n 个表情（0=原图）。返回是否成功。 */
+      window.__l2FaceGoto=(n)=>{
+        try{
+          const bar=document.getElementById('faceBar');
+          if(!bar) return false;              /* 不在静态立绘视图 */
+          const b=bar.querySelector('button[data-f="'+(+n||0)+'"]');
+          if(!b) return false;
+          b.click();
           return true;
         }catch(e){ return false; }
       };
+      /* 只读：当前可选表情数（静态立绘） */
+      window.__l2FaceList=()=>((curSkin&&curSkin.faces)||[]).slice();
+      window.__l2ExprSet_legacyOverlayRemoved=true;
       /* 异步载入表情表（失败不阻塞） */
       /* 2026-12-05 loader A: moc3 real parameter ranges.
          feiteliekaer_4/touch_drag27 (TV switch) config range [-999,999]
