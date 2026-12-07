@@ -6699,3 +6699,22 @@ c = c.replace('getRows()', '(KEY2ROWS_CACHE&&KEY2ROWS_CACHE[sk.key])||null')  # 
 本批为"修正探针"误执行了一条 `copy index.before-tj.html index.html`，
 把已完成的替换**回滚**了，事后要重跑替换+注册脚本恢复。
 ⇒ 备份文件的存在不等于"随时可以拿它覆盖"；执行前先确认目的。
+
+### 第二十一批（2026-12-07）：归一化「单变量名四种形态」都要覆盖
+
+迁点击响应链 6 函数，静态 6/6 通过。
+
+**⚠️ 短变量名的归一化有四种形态**
+模块写 `const TW = getReactTw()`，旧版直接用闭包 `_reactTw`。删中转后 `TW` 残留四种形态：
+```
+TW.xxx           → _reactTw.xxx
+TW[p]            → _reactTw[p]
+in TW)           → in _reactTw)
+Object.keys(TW)  → Object.keys(_reactTw)
+```
+只替换 `TW.` 会剩三种 —— 本批是一步步撞出来的。
+⇒ 删中转变量后**先 grep 该短名在归一化文本里的所有形态**，一次列全再替换。
+
+**⚠️ 补丁脚本一次写干净**
+本批为补归一化规则写了三次乱脚本（路径反复重算、同一变量多次覆盖赋值）。
+⇒ `ROOT` 一次定义、路径一次 `os.path.join` 算完；不要反复覆盖同一个变量。
