@@ -117,6 +117,27 @@ def normalize(code):
     c = c.replace('core.getParameterM', 'cm.getParameterM')
     # 第十六批（l2d_look / trigger）：注入 getter 归约回旧版闭包变量
     c = c.replace('getEye()', 'eyeT')
+    # 第十九批（l2d_ambient）：注入 getter 归约回旧版闭包变量
+    c = c.replace('getAmbient()', 'L2AMBIENT')
+    c = c.replace('getPalette()', 'L2PALETTE')
+    c = c.replace('getCarry()', 'L2CARRY')
+    c = c.replace('getAnimState()', 'ANIM_STATE')
+    c = c.replace('getAssetVer()', 'ASSET_VER')
+    c = c.replace('sampleCurve(', '_l2SampleCurve(')
+    c = c.replace('putParam(', 'paramExec.put(')
+    c = c.replace('getMM()', 'mm')
+    c = c.replace('getModelRef()', 'window.__l2ModelRef')
+    # 删掉模块为注入加的中转变量，再按属性名精确替换前缀，避免单字母全局误伤
+    c = c.replace('constAM=L2AMBIENT;', '')
+    c = c.replace('constP=L2PALETTE;', '')
+    c = c.replace('constC=L2CARRY;', '')
+    for _prop in ('axes', 'panelIdx', 'values', 'model'):
+        c = c.replace('P.' + _prop, 'L2PALETTE.' + _prop)
+    for _prop in ('data', 'model', 'applied', 'clips'):
+        c = c.replace('C.' + _prop, 'L2CARRY.' + _prop)
+    for _prop in ('curves', 'failed', 'groups'):
+        c = c.replace('AM.' + _prop, 'L2AMBIENT.' + _prop)
+    c = c.replace('constd=C.data', 'constd=CC.data')
     # 第十八批（l2d_uictrl）：注入 getter/setter 归约回旧版闭包变量
     # ⚠️ 先归一化 getter（含 setter 内部），再归一化 setter 前缀
     c = c.replace('isOn()', 'seqAllOn')

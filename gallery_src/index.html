@@ -699,7 +699,8 @@ function loadSpineRuntime(){
 <script src="./l2d_target.js"></script>
 <script src="./l2d_relation.js"></script>
 <script src="./l2d_look.js"></script>
-<script src="./l2d_uictrl.js"></script>  <!-- Live2D UI 控制（第十八批） -->  <!-- Live2D 视线跟随（第十六批） -->  <!-- Live2D relation 状态机（第十三批） -->  <!-- Live2D 目标值存储（第十二批） -->  <!-- Live2D 配置行查询（第十一批） -->  <!-- Live2D 零依赖工具（第十批） -->  <!-- Live2D 曲线纯函数（拆分第九批） -->
+<script src="./l2d_uictrl.js"></script>
+<script src="./l2d_ambient.js"></script>  <!-- Live2D 氛围层（第十九批） -->  <!-- Live2D UI 控制（第十八批） -->  <!-- Live2D 视线跟随（第十六批） -->  <!-- Live2D relation 状态机（第十三批） -->  <!-- Live2D 目标值存储（第十二批） -->  <!-- Live2D 配置行查询（第十一批） -->  <!-- Live2D 零依赖工具（第十批） -->  <!-- Live2D 曲线纯函数（拆分第九批） -->
 <script src="water_bg.js"></script>   <!-- 水面背景（三页共用，正本 gallery_src/water_bg.js） -->
 <script src="site_bg_live.js"></script>  <!-- 动态网站背景：Spine / Live2D（三页共用，正本 gallery_src/site_bg_live.js） -->
 <script src="./index.js"></script>
@@ -12977,76 +12978,55 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
        `window.__l2AmbientOn = false` 可整体关闭（消融对照用）；默认开。
        ══════════════════════════════════════════════════════════════════════════ */
     const L2AMBIENT = { groups: null, curves: null, model: null, failed: false };
+    /* ═══ 2026-12-07 拆分第十九批：氛围层（对照 SIREN l2d/fx/ambient|ring|palette.js）═══
+       `l2AmbientGroupsOf` / `l2LoadAmbientCurves` / `l2AmbientTick` / `l2MountAmbient` /
+       `l2RingTick` / `l2PaletteMount` / `l2PaletteTick` / `l2PaletteCycle` /
+       `l2CarryLoad` / `l2CarryApply`
+       迁入 `gallery_src/l2d_ambient.js` 的 `createAmbient({...})`。
+
+       ⚠️ **状态对象不重新声明**：`L2AMBIENT`/`L2PALETTE`/`L2CARRY` 是页面 const，
+          被看门狗、诊断出口、其它函数读写 ⇒ 所有权留在页面，模块通过 getter 注入。
+          `L2PALETTE`(L13091)/`L2CARRY`(L13232) 晚于本工厂 ⇒ getter 延迟闭包，
+          调用时才求值，无 TDZ。 */
+    const _ambientApi = (window.L2DAmbient && window.L2DAmbient.createAmbient)
+      ? window.L2DAmbient.createAmbient({
+          getAmbient: ()=>L2AMBIENT,
+          getPalette: ()=>L2PALETTE,
+          getCarry: ()=>L2CARRY,
+          getAnimState: ()=>ANIM_STATE,
+          getAssetVer: ()=>ASSET_VER,
+          sampleCurve: (c,t)=>_l2SampleCurve(c,t),
+          putParam: (pid,v,prio)=>{ try{ paramExec.put(pid,v,prio); }catch(e){} },
+          getMM: ()=>mm,
+          getModelRef: ()=>window.__l2ModelRef,
+        })
+      : null;
+    if(!_ambientApi){
+      try{ window.__l2AmbientApiMissing=true; }catch(e){}
+      throw new Error('l2d_ambient.js 未加载（氛围层）—— 跑 py -3 scripts/deploy_gallerty.py');
+    }
+    const l2AmbientGroupsOf=_ambientApi.l2AmbientGroupsOf;
+    const l2LoadAmbientCurves=_ambientApi.l2LoadAmbientCurves;
+    const l2AmbientTick=_ambientApi.l2AmbientTick;
+    const l2MountAmbient=_ambientApi.l2MountAmbient;
+    const l2RingTick=_ambientApi.l2RingTick;
+    const l2PaletteMount=_ambientApi.l2PaletteMount;
+    const l2PaletteTick=_ambientApi.l2PaletteTick;
+    const l2PaletteCycle=_ambientApi.l2PaletteCycle;
+    const l2CarryLoad=_ambientApi.l2CarryLoad;
+    const l2CarryApply=_ambientApi.l2CarryApply;
 
     /** 该模型有哪些 effect 组（按 anim_state 的 states 判定） */
-    function l2AmbientGroupsOf(modelKey){
-      try{
-        const st = (ANIM_STATE && ANIM_STATE[modelKey]) || null;
-        const states = (st && st.states) || [];
-        const g = states.filter(s => /^effect/i.test(String(s)));
-        return g.length ? g : null;
-      }catch(e){ return null; }
-    }
 
     /** 加载 effect.motion3.json（每个组一个文件），返回 [{group, curves}] */
-    async function l2LoadAmbientCurves(modelKey, groups){
-      const out = [];
-      for(const g of groups){
-        try{
-          /* 真实资源根：页面在 Output/gallery_v2/，模型在 Output/Live2D/<model>/
-             ⇒ 相对路径是 '../Live2D/'（与页面既有 `P='../'` 约定一致，别写成 './'）。 */
-          const url = '../Live2D/' + encodeURIComponent(modelKey) + '/motion/' + encodeURIComponent(g) + '.motion3.json';
-          const r = await fetch(url + '?v=' + ASSET_VER, {cache:'no-store'});
-          if(!r.ok) continue;
-          const j = await r.json();
-          if(j && j.Curves && j.Curves.length){
-            out.push({ group: g, curves: j.Curves, dur: (j.Meta && j.Meta.Duration) || 0 });
-          }
-        }catch(e){}
-      }
-      return out.length ? out : null;
-    }
 
     /* 三次贝塞尔 B(s)，与 SIREN ambient.js 同式 */
     /* `_l2bez` / `_l2SampleCurve` 已迁入 l2d_motion.js（纯数学，零依赖；SIREN ambient.js 同式） */
     const _l2bez=_motionApi._l2bez, _l2SampleCurve=_motionApi._l2SampleCurve;
 
     /** 每帧推进氛围层：按时间采样所有 effect 曲线，put 进 paramExec */
-    function l2AmbientTick(core, nowMs){
-      try{
-        if(window.__l2AmbientOn === false) return;
-        const set = L2AMBIENT.curves;
-        if(!set || !set.length) return;
-        for(const ent of set){
-          const dur = ent.dur > 0 ? ent.dur : 0;
-          const t = dur > 0 ? (nowMs / 1000) % dur : 0;   /* Loop 组：按总时长取模 */
-          for(const c of ent.curves){
-            if(c.Target !== 'Parameter') continue;
-            const pid = c.Id;
-            if(!pid) continue;
-            let v;
-            try{ v = _l2SampleCurve(c.Segments, t); }catch(e){ continue; }
-            if(!isFinite(v)) continue;
-            /* P_BASE=10 之下；让路判据与 paramExec 现有三分门一致（曲线驱动 ⇒ 不抢）
-               这里本身就是「曲线值」，用 9 低于一切显式状态，避免压过玩家操作。 */
-            try{ paramExec.put(pid, v, 9); }catch(e){}
-          }
-        }
-      }catch(e){}
-    }
 
     /** 挂载氛围层（跟随模型切换重建）；由 renderLive2D 调用 */
-    async function l2MountAmbient(modelKey){
-      try{
-        L2AMBIENT.curves = null; L2AMBIENT.failed = false;
-        const groups = l2AmbientGroupsOf(modelKey);
-        if(!groups){ return; }
-        const curves = await l2LoadAmbientCurves(modelKey, groups);
-        if(curves){ L2AMBIENT.curves = curves; }
-        try{ window.__l2AmbientDbg={model:modelKey, groups, loaded:!!curves,
-              curveN: curves ? curves.reduce((a,b)=>a+b.curves.length,0) : 0}; }catch(e){}
-      }catch(e){ L2AMBIENT.failed = true; }
-    }
     try{ window.__l2AmbientMount=l2MountAmbient; window.__l2AmbientTick=l2AmbientTick; }catch(e){}
     /* ══════════════════════════════════════════════════════════════════════════
        P1-4 誓约戒指（Paramring 覆盖层）  2026-11-30
@@ -13061,14 +13041,6 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
        查看器没有存档侧的 propose，改为**外置开关**（`window.__l2RingOn`，UI 可切）：
        在 afterMotionUpdate（动作求值后、saveParameters 前）逐帧写开关值 —— 与游戏覆盖层同位。
        ══════════════════════════════════════════════════════════════════════════ */
-    function l2RingTick(core){
-      try{
-        if(window.__l2RingOn === undefined) return;      /* 未启用不介入 */
-        const idx = core.getParameterIndex('Paramring');
-        if(idx < 0) return;
-        core.setParameterValueByIndex(idx, window.__l2RingOn ? 1 : 0);
-      }catch(e){}
-    }
     try{ window.__l2RingTick=l2RingTick; }catch(e){}
     /* ══════════════════════════════════════════════════════════════════════════
        C 调色板控制层（palette / BANZI 面板 + touch_drag11~14 色轴）  2026-11-30
@@ -13090,77 +13062,10 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
        ══════════════════════════════════════════════════════════════════════════ */
     const L2PALETTE = { axes: null, panelIdx: -1, values: Object.create(null), model: null };
 
-    function l2PaletteMount(core, modelKey){
-      try{
-        L2PALETTE.axes = null; L2PALETTE.panelIdx = -1;
-        L2PALETTE.values = Object.create(null);
-        L2PALETTE.model = modelKey;
-        const ids = ['touch_drag11','touch_drag12','touch_drag13','touch_drag14'];
-        const axes = [];
-        for(const id of ids){
-          try{
-            const i = core.getParameterIndex(id);
-            if(i >= 0){
-              axes.push({ id, idx:i,
-                max:core.getParameterMaximumValue(i), min:core.getParameterMinimumValue(i) });
-              L2PALETTE.values[id] = 0;
-            }
-          }catch(e){}
-        }
-        const panelIdx = core.getParameterIndex('BANZI');
-        if(!axes.length || panelIdx < 0){   /* 无面板/无色轴 ⇒ 旁路 */
-          try{ window.__l2PaletteDbg={model:modelKey, mounted:false}; }catch(e){}
-          return false;
-        }
-        L2PALETTE.axes = axes; L2PALETTE.panelIdx = panelIdx;
-        try{ window.__l2PaletteDbg={model:modelKey, mounted:true,
-              axes:axes.map(a=>a.id), panelIdx}; }catch(e){}
-        return true;
-      }catch(e){ return false; }
-    }
 
     /** 每帧落笔：跳过在播动作曲线驱动的色轴 */
-    function l2PaletteTick(core){
-      try{
-        if(window.__l2PaletteOn === false) return;
-        const axes = L2PALETTE.axes;
-        if(!axes || !axes.length || L2PALETTE.panelIdx < 0) return;
-        /* 面板未开则不覆盖（游戏里只有 idle8 面板态才由控制层直写） */
-        let open=false;
-        try{ open = core.getParameterValueByIndex(L2PALETTE.panelIdx) > 0.5; }catch(e){}
-        if(!open) return;
-        /* 在播动作曲线驱动的轴集合（有 exported 表就读，读不到 = 无豁免） */
-        let exempt=null;
-        try{
-          const _cg=(mm.state&&mm.state.currentGroup)||'';
-          if(window.__l2CurveSet && typeof window.__l2CurveSet==='function'){
-            const cs=window.__l2CurveSet(_cg);
-            if(cs && cs.has) exempt=cs;
-          }
-        }catch(e){}
-        for(const a of axes){
-          if(exempt && exempt.has && exempt.has(a.id)) continue;
-          core.setParameterValueByIndex(a.idx, L2PALETTE.values[a.id]||0);
-        }
-      }catch(e){}
-    }
 
     /** 外部调用：循环一档 0 → max → min → 0，并立即落笔 */
-    function l2PaletteCycle(axisId){
-      try{
-        const axes=L2PALETTE.axes;
-        if(!axes) return null;
-        const a=axes.find(x=>x.id===axisId);
-        if(!a) return null;
-        const cur=L2PALETTE.values[axisId]||0;
-        const next = cur===0 ? a.max : (cur===a.max ? a.min : 0);
-        L2PALETTE.values[axisId]=next;
-        const core=(window.__l2ModelRef()||{}).internalModel.coreModel;
-        if(core) core.setParameterValueByIndex(a.idx, next);
-        try{ window.__l2PaletteCycleCount=(window.__l2PaletteCycleCount||0)+1; }catch(e){}
-        return next;
-      }catch(e){ return null; }
-    }
     try{
       window.__l2PaletteMount=l2PaletteMount;
       window.__l2PaletteTick=l2PaletteTick;
@@ -13231,41 +13136,9 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
        ══════════════════════════════════════════════════════════════════════════ */
     const L2CARRY = { data: null, model: null, applied: null };
 
-    async function l2CarryLoad(modelKey){
-      try{
-        if(L2CARRY.model === modelKey && L2CARRY.data) return L2CARRY.data;
-        const url = './interaction/' + encodeURIComponent(modelKey) + '.interaction.json';
-        const r = await fetch(url + '?v=' + ASSET_VER, {cache:'no-store'});
-        if(!r.ok){ L2CARRY.data = null; L2CARRY.model = modelKey; return null; }
-        const j = await r.json();
-        L2CARRY.data = (j && j.clips) ? j : null;
-        L2CARRY.model = modelKey;
-        try{ window.__l2CarryDbg={model:modelKey, clips:Object.keys((j&&j.clips)||{}).length}; }catch(e){}
-        return L2CARRY.data;
-      }catch(e){ return null; }
-    }
     try{ window.__l2CarryLoad=l2CarryLoad; }catch(e){}
 
     /** 动作结束：把该 clip 的 carry 末值落账（跨动作保留） */
-    function l2CarryApply(clipName){
-      try{
-        if(window.__l2CarryOn === false) return 0;
-        const d = L2CARRY.data;
-        if(!d || !d.clips) return 0;
-        const c = d.clips[clipName];
-        if(!c || !c.carry) return 0;
-        let n = 0;
-        for(const pid in c.carry){
-          const ends = c.carry[pid];
-          if(!ends || ends.length < 2) continue;
-          const v = +ends[1];
-          if(!isFinite(v)) continue;
-          try{ paramExec.put(pid, v, (window.__l2PREL||26)); n++; }catch(e){}
-        }
-        if(n){ try{ window.__l2CarryApplied=(window.__l2CarryApplied||0)+n; }catch(e){} }
-        return n;
-      }catch(e){ return 0; }
-    }
     try{ window.__l2CarryApply=l2CarryApply; }catch(e){}
     /* P1-1 看门狗：renderLive2D 内多处 return 会跳过挂载语句，
        这里每秒检查「有挂载意图但还没加载」就补一次。 */

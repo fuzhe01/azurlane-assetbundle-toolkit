@@ -6374,3 +6374,44 @@ const prange=(id,factor)=>{ const a=window.__l2HudApiRef; return a?a.prange(id,f
 运行时 18 项全 PASS（`stepSeqAll` 的 8 项：未开启不推进/播放当前组/idx 推进/设 timer/
 play 失败仍推进/越界调 stop/不设 timer；`l2SetPaused` 的 10 项：相同早退/暂停置真/
 autoUpdate 关/pauseT0/tinG 计算/恢复置假/autoUpdate 开/pauseT0 归零/heldMs 累加/出口在）。
+
+#### WF-69 第十九批（已成）：氛围层整条链（2026-12-07）
+
+10 个函数迁入 `l2d_ambient.js`（`createAmbient({...})`）。页面 −128 行。
+对应 SIREN `l2d/fx/ambient.js` + `ring.js` + `palette.js` + `interaction/runtime.js` 的 carry 段：
+
+| 子层 | 函数 | 真源 |
+|---|---|---|
+| effect 曲线 | `l2AmbientGroupsOf` / `l2LoadAmbientCurves` / `l2AmbientTick` / `l2MountAmbient` | `ambient.js` |
+| 誓约戒指 | `l2RingTick` | `ring.js` |
+| 调色板 | `l2PaletteMount` / `l2PaletteTick` / `l2PaletteCycle` | `palette.js` |
+| 连续摆位 | `l2CarryLoad` / `l2CarryApply` | `runtime.js` carry 段 |
+
+**⚠️ 状态对象不重新声明**
+`L2AMBIENT`(L12979) / `L2PALETTE`(L13091) / `L2CARRY`(L13232) 是页面 `const`，
+被看门狗、诊断出口、其它函数读写 ⇒ **所有权留在页面**，工厂通过 getter 注入。
+**不要**在工厂里 `const L2AMBIENT=_api.ambientRef()`——那会重复声明（同一作用域 SyntaxError）。
+
+**⚠️ getter 延迟闭包 = 无 TDZ，即使依赖后定义**
+`L2PALETTE`/`L2CARRY` 晚于工厂插入点（L12979 后），但 getter 是 `()=>L2PALETTE` 闭包，
+**工厂创建时不执行**，只在函数调用时求值 ⇒ 那时依赖已定义。
+⇒ 判断 TDZ 要看「getter 是否在工厂创建时被调用」，不是看「变量是否在工厂之后定义」。
+
+**⚠️ 归一化：中转变量要删，单字母前缀要按属性名精确替换**
+模块里为可读性写了 `const P=getPalette();`，旧版直接用闭包变量 ⇒ 静态比对差异。
+处理：
+```
+删中转： c.replace('constP=L2PALETTE;', '')
+按属性精确替换： P.axes → L2PALETTE.axes（只对 axes/panelIdx/values/model 四个属性）
+```
+**不要**做 `P.` → `L2PALETTE.` 的全局替换——单字母前缀会误伤（如 `PIXI.` 之外还有别的 P 开头）。
+
+**判据**：静态 10/10（9 逐字：192/392/416/378/180/738/572/485/440 字符；`l2PaletteCycle` EQUIV）；
+运行时 16 项全 PASS（effect 组识别三态 / tick 写入与开关 / 戒指三态 / 调色板挂载与面板开合 /
+三态循环 0→max→min→0 / carry 落账与开关 / 七个出口齐全）。
+
+**⚠️ 探针注入要能"走通"被测路径**
+`l2PaletteCycle` 里 `(getModelRef()||{}).internalModel.coreModel` —— 注入返回 `null` 时会抛错
+（原代码同样抛），`return next` 不执行 ⇒ 探针误判 `[null,null,null]`。
+注入有效 coreModel 后才验到真正的三态循环。
+⇒ **构造输入要覆盖"能走通"的分支**，只注入 null 验的是错误路径。
