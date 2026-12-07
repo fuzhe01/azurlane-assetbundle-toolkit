@@ -6671,3 +6671,31 @@ SIREN: l2d/fx/ambient.js + ring.js + palette.js + runtime.js(carry)
 注入返回 `null` 时会抛错（原代码同样抛），`return next` 不执行 ⇒ 误判 `[null,null,null]`。
 注入有效 coreModel 后才验到真正的三态循环。
 ⇒ **只注入 null 验的是错误路径，不是被测逻辑。**
+
+### 第二十批（2026-12-07）：归一化规则会跨批抢锚点
+
+类型判定 4 函数（`_rowUsable`/`_type3RowsOf`/`_type3DownEnd`/`_type1Judge`）
+迁入 `l2d_typejudge.js`，静态 **4/4 全部逐字相同**。
+
+**⚠️ 归一化规则跨批冲突（本批最大的坑）**
+第十八批（`l2d_rows`）已有：
+```python
+c = c.replace('getRows()', '(KEY2ROWS_CACHE[sk.key])')          # 无 ||null
+```
+第二十批 `_type3RowsOf` 需要：
+```python
+c = c.replace('getRows()', '(KEY2ROWS_CACHE&&KEY2ROWS_CACHE[sk.key])||null')  # 有 ||null
+```
+两条规则**同一锚点** ⇒ 先执行的吃掉调用 ⇒ 后一条失效 ⇒ 报假 FAIL（"delete 旧: …||null"）。
+**解法**：改用独立 getter 名 `getRowsOrNull()`，互不干扰。
+⇒ **新增归一化规则前先 grep 现有规则锚点**，同名 getter 会被两批抢。
+
+**⚠️ 改注入接口要同步所有使用点（含探针）**
+`_type3RowsOf` 从 `getRows()` 改 `getRowsOrNull()` 后，探针实例仍只注入 `getRows`
+⇒ 走默认 `()=>null` ⇒ 报"找不到 type=3 行"。
+⇒ 接口变更时，**产品代码、探针、归一化规则三处一起改**。
+
+**⚠️ 备份文件只用于比对/回滚，不能当"顺手恢复"用**
+本批为"修正探针"误执行了一条 `copy index.before-tj.html index.html`，
+把已完成的替换**回滚**了，事后要重跑替换+注册脚本恢复。
+⇒ 备份文件的存在不等于"随时可以拿它覆盖"；执行前先确认目的。
