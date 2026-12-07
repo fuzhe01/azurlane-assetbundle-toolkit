@@ -6838,3 +6838,74 @@ verify_ui_smoke.py                           # 点 8 个按钮，收 window.oner
 不能只断言「没抛异常」。
 
 工具：`scripts/diag/verify_tabs_smoke.py`
+
+## §42 Cubism 4.2 颜色补丁：改导出常量无效，必须拦 gl.shaderSource（2026-12-08）
+
+### 症状
+「部分 live2d 颜色错误」——不是全部，因为只有被 multiply/screen 驱动的部件才错。
+
+### 三步定位法（每步排除一种可能，别跳）
+```
+① 纹理逐像素对比（画廊 vs 参照实现）
+   3 张 4096² PNG：max diff=1、显著差异 0.00% ⇒ 不是纹理
+② physics3.json 全文比对 ⇒ 完全一致 ⇒ 不是物理
+③ model3.json 比对 ⇒ 只有路径前缀/Groups/HitAreas 差异
+④ 数据侧 coreModel._model.drawables.multiplyColors / screenColors
+   实测 1651 drawable / 629 个非默认色 ⇒ 颜色数据在，但没被渲染
+```
+
+### 根因
+`pixi-live2d-display 0.4.0` 的渲染器是 **Cubism 4.0**，片元着色器没有
+`u_multiplyColor` / `u_screenColor`。Cubism **4.2** 的按部件乘/滤色被完全忽略。
+
+### ⚠️ 三个坑（必须知道，否则会白试两次）
+```
+坑1：改 PIXI.live2d.fragmentShaderSrcPremultipliedAlpha 无效
+   看起来成功（exportN=3），但 program 里仍无 uniform（noLoc 47051/47051）。
+
+坑2：为什么无效 —— vendor 的结构
+   generateShaders(){
+     this._shaderSets[1].shaderProgram = this.loadShaderProgram(Vt, Gt),  ← 读内部闭包 Gt
+   }
+   导出语句 `t.fragmentShaderSrcPremultipliedAlpha = Gt` 只是**再挂一份**到导出对象，
+   改导出对象的属性不影响 generateShaders 实际读的 Gt。
+
+坑3：inst.release() 也清不掉已编译 program
+   release() 后 _shaderSets 仍 10 项，u_baseColor 有、u_multiplyColor 无。
+
+⇒ 唯一可靠切入点：**gl.shaderSource**
+   它在编译前被调用、按文本替换，与变量来自哪里无关。
+   做法：包 CubismShader_WebGL.prototype.setGl，在拿到 gl 时猴补 shaderSource。
+```
+
+### 实现要点（`gallery_src/l2d_colorpatch.js`）
+```
+1. patchGlShaderSource  拦 gl.shaderSource，对含 u_baseColor 的源注入：
+     texColor.rgb *= u_multiplyColor.rgb;
+     texColor.rgb = texColor.rgb + u_screenColor.rgb*texColor.a - texColor.rgb*u_screenColor.rgb;
+2. patchRenderer        复刻 doDrawModel 记当前 drawable 下标（加一行 this.__l2DrawableIndex=di）
+                        + setupShaderProgram 收尾后补写两个 uniform（程序仍在用）
+3. rebuildShaders       对"补丁装晚"的情况就地重链接已有 program
+4. 无效色规则（照抄 SIREN）：multiply 与 screen 的 rgb 同时全 0 = 编辑器未设置残留
+   ⇒ 回退 (1,1,1)/(0,0,0)，否则会渲成纯黑并显形
+```
+
+### 接入时序（vendor 是运行时动态加载时尤其容易漏）
+```js
+// loadLive2DRuntime() 两处都要调：
+if (alreadyReady) { try{ __l2InstallColorPatch(); }catch(e){} return; }   // ← 早退分支
+await loadScriptOnce('...pixi-live2d-display...');
+try{ __l2InstallColorPatch(); }catch(e){}                                // ← 加载后立刻
+```
+只写一处的话，第二次进页面就漏了。
+
+### 验收判据（双向，阴性必须真退化）
+| 指标 | 开 | 关 |
+|---|---|---|
+| state | installed | disabled |
+| shader 含 uniform | true | false |
+| 源码注入次数 srcN | 6 | 0 |
+| uniform 写入 writes | 50470 | 0 |
+
+⚠️ **阴性开关必须走 URL 参数**（`?nocolorpatch=1`），不能用 `window.__l2NoColorPatch=1`：
+脚本先跑、开关后设 ⇒ 拦截已装好 ⇒ 假阴性（实测踩到，writes 仍 36345）。
