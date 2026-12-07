@@ -1460,19 +1460,10 @@ function renderView(){
     if(!hasCg&&!hasRaw){ viewEl.innerHTML='<div class="note">该皮肤无独立立绘，只有动态资源</div>'; }
     else{
       const useCg = paintSrc==='raw' ? false : hasCg;
-      /* ★ 2026-12-08（第 4 条）：表情差分是静态立绘的状态，必须**跨 renderView 存活**。
-         ## 为什么不能只改 img.src（实测踩坑）
-         点表情后同一 tick 内 src 正确、`__l2FaceCur.idx=2`；
-         但 **300ms 内被重置回原图**（img.load → 有外部逻辑重跑 renderView）。
-         ⇒ 光在 onclick 里改 src 会被下一次 renderView 覆盖。
-         ## 解法
-         把「当前表情序号」记进 `facePick`（按 skin key 存），
-         renderView 重建 <img> 时直接用它算 src ⇒ 重建也保持选中。 */
-      const facePickKey = String((sk&&sk.key)||'');
-      const faceN = (window.__l2FacePick && window.__l2FacePick[facePickKey]) || 0;
-      const facesArr = (sk&&sk.faces)||[];
-      let src = useCg ? P+sk.cg : P+sk.image;
-      if(!useCg && faceN>0 && faceN<=facesArr.length) src = P+facesArr[faceN-1];
+      /* ★ 2026-12-08（第 4 条第二次修正）：主图**永远用 sk.image**，不再按表情换整图。
+         `_faceN.png` 是 449×501 的脸贴片，主图是 3570×2104 —— 整张替换会变成一张脸占满画面。
+         表情切换改由 mountFaceBar 用 `face_slots.json` 的 slot_pct 叠贴片实现。 */
+      const src = useCg ? P+sk.cg : P+sk.image;
       const sw = (hasCg&&hasRaw)
         ? `<button data-s="cg" class="${useCg?'on':''}">全屏 CG（Spine 合成）</button><button data-s="raw" class="${!useCg?'on':''}">立绘原件（painting）</button>`
         : (hasCg?'<span class="pill">Spine setup pose 全屏 CG</span>':'<span class="pill">painting 立绘</span>');
@@ -1494,26 +1485,41 @@ function renderView(){
   else if(tab==='live2d'){ renderLive2D(curShip, sk); }
 }
 /* 静态立绘/CG 交互浏览：滚轮缩放(以光标为中心) · 拖拽平移 · 双击100% · 全屏 */
-/* ═══ 2026-12-08（用户第 4 条）：表情差分条 ═══
-   ## 需求原话
-   > 「live2d 的参数部件栏的表情选项其实不该应用到动态的 live2d 上，而是该 live2d 对应的
-   >   静态立绘有表情差分选项，是静态立绘有表情差分，这是我们之前提取静态立绘的经验之一。」
+/* ═══ 2026-12-08（用户第 4 条，第二次修正）：表情差分是**脸贴片**，不是整幅立绘 ═══
+   ## 我上一版错在哪（用户指出）
+   把 `<key>_faceN.png` 当整幅立绘、整张替换 `<img>` 的 src。
+   实测尺寸对比：
+   ```
+   主图 feiteliekaer_4.png        3570 × 2104   3092 KB
+   贴片 feiteliekaer_4_face1.png   449 × 501     282 KB   ← 只有 1/8
+   ```
+   ⇒ 整张替换的结果就是**一张脸占满画面**，正是用户说的「明显不对」。
 
-   ## 为什么是静态立绘而不是 Live2D
-   `Output/Paintings_v2/` 里有 **合成好的整幅立绘表情差分** `<key>_faceN.png`
-   （14276 张 / 2291 个皮肤），它们与静态立绘同一张画布、同一坐标，
-   直接换 `<img>` 的 src 就得到正确构图。
-   而 `Paintingface/` 里是**脸部贴片**（只裁到脸），叠在 Live2D 上必然错位；
-   且 `feiteliekaer_4` 在 Paintingface 里根本没有文件。
-
-   ## 索引来源
-   `index.json` 的 `skins[].faces`（由 `scripts/build_gallery_faces.py` 生成，
-   盘上枚举实际文件，不假设编号从 1 连续 —— 实测 `aerbeituo` 从 0 开始）。
+   ## 正确的数据结构（提取时就为省空间设计）
+   `Output/Paintings_v2/face_slots.json`（2218 条，2218/2218 有 slot_pct）：
+   ```json
+   "feiteliekaer_4": {
+     "out":      [3570, 2104],                    // 主图尺寸
+     "slot_pct": [33.109, 27.709, 12.577, 23.812],// 贴片位置(left,top,w,h 百分比)
+     "slot_px":  [1182, 583, 449, 501]            // 同上的像素值（校验用）
+   }
+   ```
+   ⇒ 做法：**主图不动**，在其上叠一个绝对定位的 `<img>`（脸贴片），
+      按 `slot_pct` 摆到脸上。切换表情 = 换贴片图 / 隐藏贴片。
 
    ## 判据
-   · 有 `faces` 才显示条（11 个皮肤没有，不显示）
-   · 点第 N 个 → `<img>` src 换成 faceN，缩放/平移状态保留
-   · 回到「原图」= image 字段那条 */
+   · 贴片容器与主图同一个定位系（都在 #imgStage 里，随缩放平移一起动）
+   · 贴片尺寸 = 主图渲染尺寸 × slot_pct[2..3]
+   · 无 slot 数据时不显示贴片（宁可没有，不遮脸） */
+let _faceSlots = null;
+function loadFaceSlots(){
+  if(_faceSlots) return Promise.resolve(_faceSlots);
+  return fetch(P+'Paintings_v2/face_slots.json', {cache:'no-store'})
+    .then(r => r.ok ? r.json() : {})
+    .then(j => { _faceSlots = j || {}; return _faceSlots; })
+    .catch(() => { _faceSlots = {}; return _faceSlots; });
+}
+
 function faceBarHTML(sk){
   const faces=(sk&&sk.faces)||[];
   if(!faces.length) return '';
@@ -1521,56 +1527,115 @@ function faceBarHTML(sk){
     .concat(faces.map((f,i)=>`<button data-f="${i+1}">表情${i+1}</button>`)).join('');
   return `<div class="srcbar" id="faceBar" style="margin-top:6px">
     <span class="pill">表情差分 ${faces.length}</span>${btns}
-    <span style="flex:1"></span><span class="pill">静态立绘专属（Live2D 不叠加）</span></div>`;
+    <span style="flex:1"></span><span class="pill">脸贴片叠加（主图不换）</span></div>`;
 }
 
 function mountFaceBar(sk){
   const bar=document.getElementById('faceBar');
   if(!bar) return;
-  /* ⚠️ 不能在安装时缓存 img 引用（2026-12-08 实测踩到）：
-     `mountImageViewer()` 内部的 init/relayout 会重建或替换 #imgStage 里的节点，
-     安装那一刻抓到的 img 之后可能已从文档里摘掉 ⇒ 点表情「src 变了但页面没变」。
-     ⇒ 每次点击时**重新查一次**当前活动的 img。 */
-  const getImg=()=>{
-    const stage=document.getElementById('imgStage');
-    return stage?stage.querySelector('img'):null;
+  const getStage=()=>document.getElementById('imgStage');
+  /* ⚠️ 选择器不能依赖 `img.mainpaint` —— 那个 class 是本函数才加上的（先有鸡还是先有蛋）。
+     用「#imgStage 里的第一个 img，且不是贴片自己」判定主图。 */
+  const getMain=()=>{
+    const s=getStage();
+    if(!s) return null;
+    return s.querySelector('img:not(#facePatch)');
   };
-  if(!getImg()) return;
+  const main0=getMain();
+  if(!main0) return;
+  main0.classList.add('mainpaint');
   const faces=(sk&&sk.faces)||[];
-  /* 路径口径：`faces[]` 与 `sk.image` 同一种相对路径（`Paintings_v2/xxx.png`），
-     统一走 `P`（= '../'）前缀。 */
-  const srcOf=(n)=>{
-    if(n<=0) return P+(sk.image||'');
-    const f=faces[n-1];
-    return f ? (P+f) : null;
-  };
+  const key=String((sk&&sk.key)||'');
+
+  /* 贴片容器：直接放在 #imgStage 里，绝对定位；随主图 transform 一起缩放？
+     ⚠️ 主图是用 transform 缩放的（mountImageViewer 的 apply），
+        贴片若独立定位不会跟transform —— 所以贴片要**跟着主图的 transform**走。
+     做法：把贴片也放进一个与主图共享 transform 的包装里。
+     简化且稳妥：贴片用主图的 offsetWidth/offsetHeight + 主图 style.transform 同步。 */
+  function ensurePatch(){
+    const stage=getStage(), main=getMain();
+    if(!stage||!main) return null;
+    let pt=document.getElementById('facePatch');
+    if(!pt){
+      pt=document.createElement('img');
+      pt.id='facePatch';
+      pt.draggable=false;
+      pt.style.cssText='position:absolute;pointer-events:none;z-index:5;'
+                      +'transform-origin:0 0;left:0;top:0;';
+      stage.appendChild(pt);
+    }
+    return pt;
+  }
+
+  function layoutPatch(n){
+    const stage=getStage(), main=getMain(), pt=ensurePatch();
+    if(!stage||!main||!pt) return false;
+    if(!n){ pt.style.display='none'; return true; }
+    const slot=(_faceSlots||{})[key];
+    if(!slot || !slot.slot_pct){
+      pt.style.display='none';
+      try{ window.__l2FaceErr='NO_SLOT:'+key; }catch(e){}
+      return false;
+    }
+    const [px,py,pw,ph]=slot.slot_pct;
+    /* 主图当前渲染尺寸（mountImageViewer 用 offsetWidth/Height + transform scale） */
+    const mw=main.offsetWidth||main.naturalWidth;
+    const mh=main.offsetHeight||main.naturalHeight;
+    pt.style.display='block';
+    pt.style.left=(main.offsetLeft + mw*px/100)+'px';
+    pt.style.top =(main.offsetTop  + mh*py/100)+'px';
+    pt.style.width =(mw*pw/100)+'px';
+    pt.style.height=(mh*ph/100)+'px';
+    /* 跟随主图 transform（缩放/平移） */
+    pt.style.transform=main.style.transform||'';
+    return true;
+  }
+
+  const main=getMain();
+  if(main) main.classList.add('mainpaint');
+  loadFaceSlots().then(()=>{
+    const curN=(window.__l2FacePick&&window.__l2FacePick[key])||0;
+    if(curN>0){
+      const pt=ensurePatch();
+      if(pt && faces[curN-1]) pt.src=P+faces[curN-1];
+      layoutPatch(curN);
+    }
+  });
+
   bar.querySelectorAll('button[data-f]').forEach(b=>{
     b.onclick=()=>{
       const n=+b.dataset.f;
-      const src=srcOf(n);
-      const img=getImg();
-      if(!src) return;
-      /* 记进跨渲染存活的状态（renderView 重建时会读它） */
       try{
         window.__l2FacePick=window.__l2FacePick||{};
-        window.__l2FacePick[String(sk&&sk.key||'')]=n;
+        window.__l2FacePick[key]=n;
       }catch(e){}
-      if(img) img.src=src;
+      const pt=ensurePatch();
+      if(n<=0 || !faces[n-1]){
+        layoutPatch(0);
+      }else{
+        if(pt) pt.src=P+faces[n-1];
+        layoutPatch(n);
+      }
       bar.querySelectorAll('button[data-f]').forEach(x=>x.classList.remove('on'));
       b.classList.add('on');
-      try{ window.__l2FaceCur={key:sk&&sk.key, idx:n, src:src}; }catch(e){}
+      try{ window.__l2FaceCur={key:key, idx:n, mode:'patch',
+            src:(n>0&&faces[n-1])?P+faces[n-1]:null}; }catch(e){}
     };
   });
-  /* 恢复上次选中的高亮 */
-  const curN=(window.__l2FacePick&&window.__l2FacePick[String(sk&&sk.key||'')])||0;
-  try{
+
+  /* 恢复上次选中 */
+  const curN=(window.__l2FacePick&&window.__l2FacePick[key])||0;
+  if(curN>0){
     const cb=bar.querySelector('button[data-f="'+curN+'"]');
-    if(cb && curN>0){
-      bar.querySelectorAll('button[data-f]').forEach(x=>x.classList.remove('on'));
-      cb.classList.add('on');
-    }
-  }catch(e){}
-  try{ window.__l2FaceCur={key:sk&&sk.key, idx:curN, src:srcOf(curN)}; }catch(e){}
+    if(cb){ bar.querySelectorAll('button[data-f]').forEach(x=>x.classList.remove('on'));
+            cb.classList.add('on'); }
+  }
+  try{ window.__l2FaceCur={key:key, idx:curN, mode:'patch', src:null}; }catch(e){}
+  /* 主图 load / 窗口 resize 后重新摆贴片 */
+  if(main){
+    main.addEventListener('load', ()=>{ layoutPatch((window.__l2FacePick&&window.__l2FacePick[key])||0); });
+  }
+  try{ window.__l2FaceRelayout=()=>layoutPatch((window.__l2FacePick&&window.__l2FacePick[key])||0); }catch(e){}
 }
 function mountImageViewer(){
   const stage=document.getElementById('imgStage'); if(!stage)return;
@@ -5109,6 +5174,53 @@ try{
       return null;
     };
     try{ window.__l2CurveSetOf=_curveSetOf; }catch(e){}
+    /* ═══ 2026-12-08（第 5 条）：交互层参数判定 —— 这些参数**永不被动作复位** ═══
+       ## 依据（对照 SIREN `src/interaction/runtime.js:334-338` 的 exempt 豁免）
+       SIREN 用 `drivenIdxOf(clip)` 豁免「新 clip 曲线驱动的参数」，语义是
+       「动作间不复位」——与真源一致。我们的数据层能给出一份更精确的集合：
+
+       ## 判据（三个来源，任一命中即豁免）
+       1. **`listener_data` 指向的参数**：由 `ship_l2d.json` 里所有带 listener 的行反查
+          —— 这些是被交互事件（点击/播放）主动写入的状态量，不归动作管。
+          实测 `touch_drag26`(累计值) / `touch_drag27`(画面位置) 都属此类。
+       2. **`touch_drag*` / `touch_idle*` 命名且带 `drag_direct`**：判定区状态量。
+       3. **`KissShow` / `ButtHeart1` 这类 `draw=""` + `kind=type7` 的**：
+          只能由 listener 驱动，动作曲线从不声明（已在 §265 记录）。
+
+       ## 为什么必须在 `_writeDefaults` 之前拦
+       实测（`exp_reset_hook.py`）：
+       ```
+       设 v26=4 v27=2 → 只 stopAllMotions() → v26=0 v27=0
+       钩子 208 条全是 idx=22/23 反复写 0（每帧）
+       ```
+       ⇒ 累计值永远到不了 5、画面永远停在 1 ⇒ 电视换台做不出来。
+
+       ## 开关
+       `window.__l2NoInteractiveExempt=1` 关闭（消融对照用） */
+    const _l2InteractivePids=(()=>{
+      const S=new Set();
+      try{
+        if(window.__l2NoInteractiveExempt) return S;
+        const rows=((window.__l2RowsCache&&window.__l2RowsCache[sk.key])
+                    || (typeof KEY2ROWS_CACHE!=='undefined'&&KEY2ROWS_CACHE[sk.key])
+                    || []);
+        for(const r of rows){
+          if(!r) continue;
+          /* ① 带 listener 的行 */
+          if(r.listener && r.listener.change && r.listener.change.length){
+            if(r.param && r.param!=='empty') S.add(String(r.param));
+          }
+          /* ② 判定区状态量（touch_drag* / touch_idle* 且带 drag_direct） */
+          const p=String(r.param||'');
+          if(/^touch_(drag|idle)\d+$/i.test(p) && r.drag_direct!==undefined && r.drag_direct!==null){
+            S.add(p);
+          }
+        }
+      }catch(e){ try{ window.__l2InteractivePidsErr=String(e).slice(0,160); }catch(e2){} }
+      return S;
+    })();
+    try{ window.__l2InteractivePids=()=>Array.from(_l2InteractivePids); }catch(e){}
+    const _l2IsInteractiveParam=(pid)=>_l2InteractivePids.has(String(pid));
     const _writeDefaults=(targetGroup)=>{
       try{
         const ps=_curveSetOf(targetGroup);
@@ -5126,6 +5238,40 @@ try{
         for(let i=0;i<core2.getParameterCount();i++){
           const pid=String(ids[i]).replace('Parameters/','');
           if(ps.has(pid)) continue;          /* 目标变体有曲线 ⇒ 它自己负责，绝不动 */
+          /* ═══ ★★★ 2026-12-08（第 5 条根因）：**交互层参数必须整段豁免** ═══
+             ## 对照 SIREN `src/interaction/runtime.js:327/334/338`
+             ```
+             const exempt = this.drivenIdxOf(clip);   // 新 clip 曲线驱动的参数集
+             for (let i = 0; i < count; i++) {
+               if (this.preserveIdx.has(i) || exempt?.has(i)) continue;   // 双重豁免
+               ...复位到 default...
+             }
+             ```
+             SIREN 注释逐字：
+             > 「新动作（clip）曲线驱动的参数**整段豁免**：引擎渐入以参数缓冲当前值为
+             >   混合基线逐帧混入曲线（起播时旧动作已被终写），复位在这些参数上**不落笔**，
+             >   混合基线即上一支动作的实际末态 —— **与游戏动作间不复位参数的语义一致**」
+
+             ## 我们的缺陷（实测）
+             `touch_drag26`（累计值）/ `touch_drag27`（画面位置）被 `_writeDefaults`
+             全量写回 0。实测证据（`exp_reset_hook.py`）：
+             ```
+             设 v26=4 v27=2 → 只 stopAllMotions() 不播任何动作 → v26=0 v27=0
+             钩子日志 208 条，全是 idx=22/23 反复写 0 ⇒ 每帧都被清
+             ```
+             ⇒ **累计值永远到不了 5、画面永远停在 1** —— 电视换台做不出来的根因。
+
+             ## 豁免判据（三个来源，任一命中就不清）
+             ① `listener_data` 非空的行所指向的参数（交互层主动写入，不归动作管）
+             ② `sendable/hidden` 之外的"纯状态量"：`drag_direct` 存在且 `param` 是
+                touch_drag(_) 或 touch_idle(_) 前缀的（这些是判定区状态，不是姿态）
+             ③ SIREN 的 `carry` 语义：clip 的 `carry` 里登记的 pid
+             这里先实现 ①②（数据现成），③ 需要 clip_state_carry 已有产物时再补。 */
+          const _interactive=_l2IsInteractiveParam(pid);
+          if(_interactive){
+            try{ window.__l2WdvExempt=(window.__l2WdvExempt||0)+1; }catch(e){}
+            continue;                        /* ★ 交互层参数：永不复位 */
+          }
           /* ⚠️ `d`（默认值）必须在下面判断之前取 —— 之前写在判断之后会
              `ReferenceError: Cannot access 'd' before initialization`（本轮踩到）。 */
           const d=core2.getParameterDefaultValue(i);
