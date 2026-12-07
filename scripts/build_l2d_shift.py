@@ -220,9 +220,40 @@ def main():
             #   同一类坑在本项目已出现过（num=0 被 truthy 过滤，§G-27）。
             if isinstance(lo, list) and len(lo) >= 4 and lo[3] is not None:
                 osc = float(lo[3])
+            # ★★ 2026-12-08 补 `offX` / `offY`（= live2d_offset[0] / [1]）
+            #   ## 为什么必须补
+            #   SIREN camera.js:86-89 的取景公式里，模型根位置含**两个**偏移：
+            #   ```
+            #   position.x = viewW/2 - (internal.width/2 - (l2dOffset[0]+shiftX)*pxPerPt)*scale
+            #   position.y = viewH/2 - (internal.height/2 + (l2dOffset[1]+shiftY)*pxPerPt)*scale
+            #   ```
+            #   `shiftX` = l2d_shift[0]-145（我们已有，字段 dx）；
+            #   `l2dOffset[0/1]` = **模型自身的 live2d_offset**（本函数此前只取了 [3]）。
+            #   ## 实测缺口（feiteliekaer_4）
+            #   ```
+            #   两边 dx 都已一致 45.4，但画廊横向仍偏右约 48px
+            #   l2dOffset = [-61.5, -21.5] ⇒ 缺 -61.5pt 的横向修正
+            #   ```
+            #   ## 影响面
+            #   2887 条 live2d_offset 里绝大多数是 [0,0,0]，非零的只有少数
+            #   （feiteliekaer_4 / ougen_5 / ougen_6 / ougen_8 ...），
+            #   ⇒ 补上后只影响这些皮肤的构图，其余不变（保守）。
+            offx = 0.0
+            offy = 0.0
+            if isinstance(lo, list) and len(lo) >= 2:
+                try:
+                    offx = float(lo[0])
+                except Exception:
+                    offx = 0.0
+                try:
+                    offy = float(lo[1])
+                except Exception:
+                    offy = 0.0
             e = res['ships'].get(str(sid)) or {}
             entry = {
                 'offsetScale': round(osc, 3),
+                'offX': round(offx, 3),
+                'offY': round(offy, 3),
                 'dx': e.get('dx', 0.0),
                 'dy': e.get('dy', -10.0),
                 'scale': e.get('scale', 1.0),

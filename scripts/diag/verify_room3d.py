@@ -31,6 +31,9 @@ try:
         var txt=(document.body.innerText||'').slice(0,400);
         out.textHead=txt.replace(/\\s+/g,' ').slice(0,200);
         out.hasError=/错误|失败|缺 |404|Error/.test(txt);
+        out.charErr=(window.S&&window.S.charError)?String(window.S.charError).slice(0,80):null;
+        out.onChar=(window.S&&window.S.on)?!!window.S.on.char:null;
+        out.charLoaded=!!(window.S&&window.S.char);
         return JSON.stringify(out);
       }catch(e){ return 'ERR:'+e; }
     })()""")

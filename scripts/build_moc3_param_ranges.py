@@ -46,13 +46,37 @@ def read_ranges(moc_path):
     if not (len(maxs) == len(mins) == len(defs) == n):
         return None, '长度不一致 ids=%d max=%d min=%d def=%d' % (
             n, len(maxs), len(mins), len(defs))
+    # ★★ 2026-12-08（第 5 条）：补导 `repeat` 标志
+    #   ## 为什么必须导（此前完全没意识到）
+    #   Cubism 的 parameter 有一个 `repeats` 布尔数组：带 repeat 的参数在
+    #   **参数更新阶段按 [min, max) 原生环绕**，不需要任何上层代码做 %
+    #   实测 feiteliekaer_4：478 个参数里 `touch_drag27` 是**唯一**带
+    #   `repeat=True` 的 `touch_*` 参数，而它的区间 `[0,3]` 周期正好 = 3
+    #   ⇒ **「画面 = p mod 3 + 1」的机制就在这里**，不在 Lua、不在 JS、
+    #      不在 motion3 曲线里，而在 moc3 的这个标志位。
+    #   ## 不导后果
+    #   画廊零处处理 repeats，`moc3_param_ranges.json` 也没有这个字段
+    #   ⇒ 「p=3 应读回 0」这件事既没有数据依据、也没有验收判据；
+    #     哪天在 JS 侧用 Math.min/max 再钳一次就会把它压死（`_relFix` 用
+    #     配置 range `[-999,999]`，暂时不冲突，但这是隐患）。
+    #   ## SIREN 也未导（其 runtime 同样没有）；这里补上是超集，不影响现有消费方。
+    reps = None
+    try:
+        reps = list(m.get('parameter.repeats'))
+        if len(reps) != n:
+            reps = None
+    except Exception:
+        reps = None
     out = {}
     for i in range(n):
         lo, hi, dv = float(mins[i]), float(maxs[i]), float(defs[i])
         # 校验 min <= default <= max（SIREN moc3.js 同判据）
         if not (lo - 1e-6 <= dv <= hi + 1e-6):
             return None, '第 %d 项越界 min=%s def=%s max=%s' % (i, lo, dv, hi)
-        out[ids[i]] = {'min': round(lo, 4), 'max': round(hi, 4), 'default': round(dv, 4)}
+        rec = {'min': round(lo, 4), 'max': round(hi, 4), 'default': round(dv, 4)}
+        if reps is not None:
+            rec['repeat'] = bool(reps[i])
+        out[ids[i]] = rec
     return out, None
 
 

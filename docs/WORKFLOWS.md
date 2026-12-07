@@ -7200,3 +7200,75 @@ L4 名单 2/5/12       : ret=true la=1 ×3      PASS
 `d.get('v26') or 9` —— **v26 正常就是 0**，`0 or 9` 得 9 ⇒ 判据恒失败。
 必须写成 `_v = d.get('v26'); _v = 9 if _v is None else _v`。
 `or` 默认值只对 `None` 安全，对 `0`/`''`/`False` 都不安全。
+
+---
+
+## WF-79 索引重建 + Dorm3D 角色 GLB + 背景导出（2026-12-08）
+
+### 索引重建（审核 M5：正式产物是旧版，desc/shopId/voiceActor 全 0）
+源码 `build_gallery_index.py` mtime 04:41，正式 `index.json` mtime 03:57 ⇒ **产物比源码旧 44 分钟**。
+
+在临时区重建 → 闸门对照 → 换入正式区：
+```
+重建产物：desc=462  shopId=393  皮肤voiceActor=337  illustrator=118  faces=447
+船级：voiceActor 164 / nationality_code 164 / rarity_code 164 / type_code 164
+闸门：旧 477 皮肤 vs 新 477 皮肤，counts 完全一致
+      [PASS] 白名单之外零差异，且无掉船/掉皮肤/丢本船语音
+```
+`feiteliekaer_4` 实测全字段到位：`午夜频道` / `desc` / `shopId=71402` / `安野希世乃` / `faces=6`。
+
+### Dorm3D 角色 GLB（审核指出：缺 tianlangxing.glb ⇒ 角色默认开必然失败）
+#### 踩到脚本自身的 bug：`textures=0`
+首版产出 `tianlangxing.glb` 1373 KB，但 **`textures=0 images=0`** —— 角色没贴图。
+逐层调试：
+```
+包内对象 367 个，其中 Texture2D 32 个
+材质 14 个，贴图槽 49 个
+  pid=0（空槽）        38
+  decoded_ok            9   ← 9 个材质本来能解出贴图
+  pid_not_in_bundle     2
+```
+根因不是解析失败，而是**没传 `--prefab`**。`prefab_material_lists()` 的 docstring 已写明：
+> 「res 包里的 SMR 只指着占位材质 `Lit`；**真材质由 prefab 的 SMR 以外链 PPtr 引用**」
+
+⇒ 不传 `--prefab` 时 `pref_mats={}`，退化成 SMR 自带的占位材质「Lit」，所以材质名全是 `Lit`、零贴图。
+
+#### 修法：补 `--prefab`
+```
+py -3 scripts/dorm3d_to_gltf.py <res包>\tianlangxing_noshoes \
+      --prefab <prefabs>\tianlangxing_noshoes \
+      --out Output/gallery_v2/dorm3d/tianlangxing.glb
+```
+结果对比：
+| | 无 --prefab | 带 --prefab |
+|---|---|---|
+| textures / images | **0 / 0** | **9 / 9** |
+| BIN | 1362 KB | 9839 KB |
+| 材质名 | 全是 `Lit`（占位）| 真材质 |
+
+最终产物：**9654 KB**，`nodes=153 meshes=5 skins=5 materials=10 images=9`，
+读回断言「全部通过」。
+
+#### 验收
+```
+glb HTTP：status 200, content-length 9885692        ← 文件可达
+window.__ROOM3D：onChar=true  charErr=null  hasChar=true   ← 角色真加载了
+```
+⚠️ 探针坑：`window.S` 不是出口，页面的出口是 `window.__ROOM3D`（room3d.html:145）。
+
+### 背景导出（审核指出：Output/Raw 不存在）
+#### 先纠正审核的一处口径
+审核说「暂存区只覆盖 4/9 目录」。实测**源包里本来就只有 4 个**：
+```
+bg 1294 / commonbg 87 / loadingbg 12 / helpbg 11
+loadingbg_hx、backyardbg、newshipbg、worldhelpbg、lotterybg —— 源包里❌都不存在
+```
+⇒ 暂存区的 4 个目录不是遗漏，是源头就这么多。`export_assets.py` 的 9 目录清单是**上限**不是下限。
+
+#### 走管线同一命令
+`update_pipeline.py --only bg --full` 会撞交互确认（`确认请输入 FULL：`），
+而 `st_bg_export` **本来就不区分增量**（docstring：背景导出本来就是全目录扫）。
+⇒ 直接跑管线里的同一命令 + 同一判据（读「失败: N」汇总行，不看退出码）：
+```
+py -3 scripts/export_assets.py --target bg      # 写 Output/Raw
+```
