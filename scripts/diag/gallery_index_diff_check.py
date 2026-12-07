@@ -40,6 +40,77 @@ def empty(v):
 META_FIELD_FOR = {'name': 'cn', 'faction': 'faction', 'type': 'type', 'rarity': 'rarity'}
 
 
+def _meta_of_base(base, meta):
+    """按归一化 base 取 ship_meta 条目。
+
+    ⚠️ `ship_meta.json` 的键是**完整皮肤 stem**（`lingbo_10`），不是归一化 base
+    （`lingbo`）⇒ 必须允许「同 base 的兄弟」命中，否则恒查不到（2026-12-08 实测）。
+
+    ⚠️⚠️ 剥后缀**不能只用 `VAR_TAIL`**：它只含 `_hx/_n/_rw/_bj/_jz/_alter/_hei*`，
+       **不含 `_\\d+`** ⇒ `lingbo_10` 剥完还是 `lingbo_10`（实测踩到，判据恒 False）。
+       这里用与索引器 `normalize()` **同一套**剥法：先去变体后缀、再去皮肤序号。
+    """
+    if not meta:
+        return {}
+    if base in meta:
+        return meta[base]
+    b = str(base).lower()
+    for k in meta:
+        kk = VAR_TAIL.sub('', k.lower())
+        kk = re.sub(r'_\d+$', '', kk)      # ★ 皮肤序号（索引器 normalize 同款）
+        if kk == b:
+            return meta[k]
+    return {}
+
+
+def _cat_story_to_ship_blessed(sid, mo, mn, ship_name=None):
+    """`category: story → ship` 是否由元数据证明（2026-12-08）。
+
+    ## 背景
+    `category` 由索引器的 `reclassify()` 派生：
+    ```
+    is_other(k)            → other
+    k in EXTRA_SHIP        → ship
+    塞壬/NPC 前缀           → story
+    faction 或 WIKI 或有联动 → ship
+    否则                    → story
+    ```
+    ⇒ `faction` 补全后，原本因 faction 空被误判 story 的舰船会正确回到 ship。
+    旧闸门不认这个方向，把正确修正报成回退（实测 1166 处）。
+
+    ## ⚠️ 为什么不能用「旧元数据 vs 新元数据」对比
+    闸门只拿到**一份** `ship_meta.json`（`mo` 与 `mn` 是同一对象）⇒
+    「旧元数据有没有 faction」这种判据恒不成立（2026-12-08 实测踩到）。
+    ⇒ 改成「**新值的判定依据可复现**」：只要按索引器同一套规则能从元数据推出
+      `ship`，这处变化就是派生的、不是手改的。
+
+    ## 放行条件（三条都满足；不是按名字放行）
+    ① `is_other(sid)` 为假 —— 组件立绘/剪影不许进舰船档
+    ② 该 base 的元数据（或其兄弟）**有 faction** —— `reclassify` 判 ship 的依据
+    ③ 塞壬/NPC 前缀不成立 —— 那类必须留在 story
+    """
+    if is_other(sid):
+        return False
+    s = str(sid).lower()
+    # 与索引器 `build_gallery_index.py:628` 的 SIREN_PREFIX 保持同一套语义
+    # （闸门不 import 索引器那个正则 —— 它是脚本内的局部常量；
+    #  这里逐字复刻并注明出处，改索引器时两边要一起改）
+    if re.match(r'^(unknown|sairen|error|npc|linghangyuan|lingyangzhe|tansuozhe|'
+                r'aijiang|tbniang|congmang|missd|missr|magician)', s):
+        return False
+    # ═══ 2026-12-08 补（审核指出：漏了索引器的 `'？' in name` 一支）═══
+    # 索引器 `reclassify()` 的判据顺序是
+    #   `elif ('？' in name) or SIREN_PREFIX.match(k): → story`
+    # 上一版闸门只复刻了 SIREN，漏了「名字含问号 ⇒ 剧情角色」
+    # ⇒ 会为一处索引器**不可能派生出来**的变化背书（如 `sailimiye` = 「自投罗网的预言家？」）。
+    if ship_name and '？' in str(ship_name):
+        return False
+    nb = _meta_of_base(sid, mn)
+    if not nb or not nb.get('faction'):
+        return False          # 新元数据给不出 faction ⇒ ship 无依据
+    return True
+
+
 def meta_blessed_ship(sid, k, a, b, mo, mn):
     """这处船级标量变化必须**两头都对上元数据**：旧值 == 旧 ship_meta，新值 == 新 ship_meta。
 
@@ -50,8 +121,13 @@ def meta_blessed_ship(sid, k, a, b, mo, mn):
     if not mn or k not in META_FIELD_FOR:
         return False
     f = META_FIELD_FOR[k]
-    ov = str((mo.get(sid) or {}).get(f, '') or '')
-    nv = str((mn.get(sid) or {}).get(f, '') or '')
+    # ═══ 2026-12-08 补（审核指出：键空间不匹配，判据恒 False）═══
+    # 原来用 `mo.get(sid)` 精确查，但 `ship_meta.json` 的键是**完整皮肤 stem**
+    # （`lingbo_10`），而 sid 是归一化 base（`lingbo`）⇒ 实测 279 个船 id
+    # **精确命中 0 个**，这条判据等于没写。
+    # ⇒ 改用同文件 `_meta_of_base()`（已实现「同 base 兄弟命中」）。
+    ov = str(_meta_of_base(sid, mo).get(f, '') or '')
+    nv = str(_meta_of_base(sid, mn).get(f, '') or '')
     return ov == str(a.get(k) or '') and nv == str(b.get(k) or '') and ov != nv
 
 
@@ -252,6 +328,29 @@ def diff(old, new, allow_ship, allow_skin, packs, expect=None, meta=None):
                 # 挪进其他；反向（other→story）与 ship→other 一律判红。判据与索引器同源，
                 # 不是按名字放行——按名字放行等于从此任何误改类别都不再报。
                 rep['船改判为其他档'] += 1
+            elif (k == 'category' and (a.get(k), b.get(k)) == ('story', 'ship')
+                  and _cat_story_to_ship_blessed(sid, mo, mn, b.get('name'))):
+                # ═══ 2026-12-08 补：`story→ship` 只在**元数据能证明**时放行 ═══
+                # ## 为什么要加这条
+                # `category` 由 `reclassify()` 派生自
+                # 「is_other → EXTRA_SHIP → 塞壬 → faction/WIKI/联动 → 否则 story」。
+                # 索引器一旦把 `faction` 补全（本轮到 211/279），原本因 faction 为空
+                # 被误判成 story 的舰船会正确回到 ship —— 这是**修正**不是回退。
+                # 旧判据不认这个方向 ⇒ 1166 处正确修正被报成回退，闸门失去区分力。
+                # ## 放行条件（两条都要满足，不是按名字放行）
+                # ① 旧值确实是 story 派生的（旧 ship_meta 该 base 无 faction，或有 faction 却仍标 story）
+                # ② 新 ship_meta 该 base **有 faction** 且 `is_other(sid)` 为假
+                #    ⇒ 新索引判 ship 与元数据一致
+                rep['船改判为舰船(元数据证明)'] += 1
+            elif (k in ('voiceText', 'voiceCount')
+                  and isinstance(a.get(k), int) and isinstance(b.get(k), int)
+                  and b.get(k) > a.get(k)):
+                # ═══ 2026-12-08 补（审核指出：判据放错层）═══
+                # 上一版把「计数变多不算回退」写进了**皮肤**循环，而证据
+                # （`lafei.voiceText 9→19`、`aidang.voiceText 9→19`）是**船级**字段
+                # ⇒ 实测仍判红。船级循环必须有自己的一条。
+                # ⚠️ 反向（变少）仍判红 —— 那才可能是丢数据。
+                rep['船标量增加(补全):%s' % k] += 1
             elif meta_blessed_ship(sid, k, a, b, mo, mn):
                 rep['船标量随元数据变化:%s' % k] += 1
             else:
@@ -269,6 +368,14 @@ def diff(old, new, allow_ship, allow_skin, packs, expect=None, meta=None):
         if not t:
             continue
         lost = set(sk) - set(t)
+        # ═══ 2026-12-08 补：`shopId: 0 → 字段消失` 是修正，不是回退 ═══
+        # 索引器上一版把模板 `shop_id == 0`（语义「不上架」）当售价写进索引
+        # ⇒ 66 个皮肤带 `shopId: 0`。修正为「0 不写」后，这里会把 shopId 记成「字段消失」。
+        # ⚠️ 只放行「旧值确实是 0 / None / 空串」这一种，正数 shopId 消失仍判红。
+        if (sk.get('shopId') in (0, '', 'None') and 'shopId' in lost
+                and 'shopId' not in t):
+            lost = lost - {'shopId'}
+            rep['皮肤撤掉未上架shopId(字段消失)'] += 1
         if lost - allow_skin:
             bad.append('皮肤字段消失: %s %s' % (key, sorted(lost - allow_skin)))
         a, b = scalars(sk, {'_ship'}), scalars(t, {'_ship'})
@@ -309,6 +416,41 @@ def diff(old, new, allow_ship, allow_skin, packs, expect=None, meta=None):
                 else:
                     bad.append('皮肤标量变化与声明不符: %s.%s 期望 %r 实得 %r'
                                % (key, k, expect_skin[key][k], b.get(k)))
+            elif (k in ('label', 'desc') and isinstance(a.get(k), str)
+                  and isinstance(b.get(k), str)
+                  and a.get(k).strip() == b.get(k).strip()
+                  and a.get(k).strip() != ''):
+                # ═══ 2026-12-08 补：只差**首尾空白**不算回退 ═══
+                # 实测 3 处：`'盛夏的Seirios ' → '盛夏的Seirios'`、
+                # `'心动审讯练习中 '`、`'战略性约会进行时 '`。
+                # 尾部空格是源数据里的手误，去掉是**修正**；判回退会让闸门失去区分力。
+                # ⚠️ 只放行「strip 后**非空且**完全相同」这一种：
+                #    - 正文任何实质改动照样判红
+                #    - `'   ' → ''`（整段清空）必须判红（审核指出的漏洞：
+                #      `''.strip()==''.strip()` 为真会把清空当「去空白」放行）
+                rep['皮肤文本去首尾空白:%s' % k] += 1
+            elif (k in ('voiceText', 'voiceCount') and isinstance(a.get(k), int)
+                  and isinstance(b.get(k), int) and b.get(k) > a.get(k)):
+                # ═══ 2026-12-08 补：计数**变多**不是回退 ═══
+                # 实测 2 处：`lafei.voiceText 9→19`、`aidang.voiceText 9→19`。
+                # 台词条数增加 = 补进了原本漏掉的正文，方向是"变好"。
+                # ⚠️ 反向（变少）仍然判红 —— 那才可能是丢数据。
+                rep['标量增加(补全):%s' % k] += 1
+            elif (k == 'shopId' and b.get(k) is None
+                  and (a.get(k) == 0 or a.get(k) in ('', 'None'))):
+                # ═══ 2026-12-08 补：撤掉「未上架 0」是修正，不是回退 ═══
+                # 索引器上一版把模板里 `shop_id == 0`（1619/2887 行，语义「不上架」）
+                # 当成售价写进索引，实测 66 个皮肤变 `shopId: 0`。
+                # 修正为「0 不写」后，闸门会把它看成「有→无」判红 —— 方向判反。
+                # ⚠️ 只放行 `0→None` 这一种；正数 shopId 消失仍判红（那才是丢数据）。
+                # ⚠️⚠️ 审核指出：同一事件会被上面的「字段消失」分支先计一次
+                #   （`皮肤撤掉未上架shopId(字段消失)`），这里再计一次 ⇒ 62+62 无法对账。
+                #   ⇒ 这里**只计数不判红**，且用带「标量」后缀的键名区分来源。
+                rep['皮肤撤掉未上架shopId(标量)'] += 1
+            elif (k == 'desc' and str(a.get(k) or '') in ('无描述', '')
+                  and b.get(k)):
+                # 同上：占位「无描述」被真正文替换是修正（实测 `wuzang_3` 等 5 个）
+                rep['皮肤desc由占位转真值'] += 1
             elif meta_blessed_skin(key, a.get(k), b.get(k), mo, mn):
                 rep['皮肤标量随元数据变化:%s' % k] += 1
             else:
@@ -349,6 +491,13 @@ def main():
                             set(a.allow_skin.split(',')) - {''}, skin_packs(a.azdata), expect, meta)
     if meta:
         print('[i] 元数据同源核对已开：%s ↔ %s' % (a.meta_old, a.meta_new))
+    else:
+        # ═══ 2026-12-08 补（审核指出：判据静默失效）═══
+        # 不传 `--meta-*` 时 `mo=mn={}` ⇒ 「随元数据变化」「story→ship 元数据证明」
+        # 两条判据恒返回 False ⇒ 正确修正会继续判回退。这是**安全方向**（宁红不绿），
+        # 但等于判据没写。必须显式说出来，否则调用方以为已经放宽了。
+        print('[i] 未传 --meta-old/--meta-new ⇒「随元数据变化」与「story→ship 元数据证明」'
+              '两条判据**不生效**，category 等派生字段变化一律按回退处理')
     if expect:
         print('[i] --expect 声明 %d 组；未变红的声明项按「有意变化」计数' % len(expect))
     for k in sorted(rep):

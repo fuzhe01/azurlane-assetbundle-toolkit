@@ -7039,3 +7039,85 @@ TouchDrag24  x=[2.5, 16.4]  y=[694.4, 702.6]   ← 与 23 完全重合
 
 ⇒ 结论：**不需要给 23/24 加方向判断**。行为差异全部来自
 `listener_data` 的 delta 符号（23→+1、24→-1），这才是真源的设计。
+
+---
+
+## WF-77 索引器与闸门的审核返工（2026-12-08，两轮审核）
+
+### 用户三条原则（本轮的判据来源）
+> 「不该独立建目录、一个皮肤只属一个类型不冲突、项目本来就有接入脚本」
+
+### 实测确认：一个皮肤只属一种（用户判断正确）
+```
+Output/Live2D 目录 264   Output/Spine_v2 目录 239
+交集 0（大小写归一后仍 0）  ⇒ 盘上零重叠
+索引层：同一皮肤兼具两种类型 = 0
+角色层：同时有 Spine 皮肤和 Live2D 皮肤的角色 = 71（这才是"角色"维度的混合）
+```
+
+### 审核第一轮（audit-gate-idx）5 项必须改
+| # | 指控 | 修法 |
+|---|---|---|
+| 1 | 管线不传 `--meta-*` ⇒ 判据恒不生效 | ~~derive 里 copy 快照~~ → **第二轮判定仍失效** |
+| 2 | `shopId` 把「未上架 0」写进索引（模板 1619/2887 行是 0）| `isinstance(_sid,int) and _sid>0` |
+| 3 | 重复 painting 取到 `9xxxxx` 复制行 | 优先非 9 开头 |
+| 4 | 查表不做大小写归一 ⇒ 29 皮肤丢字段 | 加 `_SKIN_TPL_LOWER` 小写兜底 |
+| 5 | `voiceText` 判据放错层（皮肤循环 vs 船级证据）| 船级循环补一条 |
+
+### 审核第二轮（audit-recheck）判定第 1 项修法未生效
+> 「只是从'不传参数'变成'传了两份相同内容'」
+
+根因：`st_meta`（step=3）在 `st_derive`（step=5）**之前**就把新 meta 换入 Output
+⇒ derive 里 copy 到的是**新版** ⇒ `mo == mn` ⇒ 判据恒假。
+不签字路径更糟：Output 保持旧版 ⇒ mo=mn=旧版，同样恒假。
+
+**再修**：
+1. 快照挪到 `st_meta` **最开头、无条件执行**（`WORK/index.prev.meta.json`），
+   derive 只读不覆盖
+2. `meta_blessed_ship` 原来用 `mo.get(sid)` 精确查，但 `ship_meta.json` 的键是**完整皮肤 stem**
+   ⇒ 实测 **279 个船 id 精确命中 0 个** ⇒ 改用 `_meta_of_base()`（同 base 兄弟命中）
+
+**验证（不能只看闸门 PASS —— 本轮船级 meta 派生标量变化为 0，PASS 与判据无关）**：
+```
+meta_blessed_ship 键命中：修复前 0/279  →  修复后 165/279
+端到端（old.faction='' → new.faction='东煌'）：恒 False → True
+st_meta 留快照：有     derive 只读不覆盖：是
+```
+
+### 附带修掉审核指出的 4 点
+- `_cat_story_to_ship_blessed` 补 `'？' in name` 一支（漏了索引器 `reclassify()` 的这一支）
+- `strip()` 整段清空漏洞（`'   ' → ''` 必须判红，实测 3 种形态双向验证）
+- 未传 `--meta-*` 时显式打印警告
+- `shopId 0→None` 字段消失与标量变化**分两个键名计数**（原来 62+62 无法对账）
+- 笔误 `skin_skin_template` → `ship_skin_template`
+
+### 闸门最终状态
+```
+带 meta：[PASS] 白名单(voiceCount,voices / voiceCount,voiceTap,voiceExtra)之外
+        零差异，且无掉船/掉皮肤/丢本船语音
+不带 meta：显式警告「两条判据不生效，category 等派生字段变化一律按回退处理」
+```
+阴性对照 5 组全拦（`live2d` 清空 / desc 改一字 / desc 整段清空 / 正数 shopId 消失）。
+放行对照 1 组正确（desc 只加尾部空格）。
+
+### 表情差分重复审计（用户疑问）
+```
+Output/Paintingface（extract_paintingface.py）  13910 张 / 1.4 GB
+Output/Paintings_v2/*_faceN（compose_paintings_v2.py）  14276 张
+
+同名对 13564：逐像素相同 2092（15.4%）/ 同尺寸不同 11440（84.3%）/ 尺寸不同 32
+```
+**两套不是简单冗余**：`Paintingface` 是源包原始贴图（坐标自定义），
+`Paintings_v2` 是按主图脸槽裁切的（尺寸与 `slot_pct` 一一对应，前端叠加必需）。
+但 `Paintingface` **不在管线内且无消费方**（前端 7 处引用已全部走 `Paintings_v2`）
+⇒ 1.4 GB 冗余待拍板处置。
+
+### 贴片内部重复（1.08%，非脚本浪费）
+```
+14276 张贴片 / 14122 唯一内容 / 浪费 154 张
+ ├─ X 与 npcX 共享      89 组 89 张
+ ├─ _ns/_wjz 等变体     59 组 59 张（chicheng_idolns≡chicheng_idol）
+ └─ 同皮肤内(alabama_3)  2 组  6 张
+```
+用户记忆中的「大量重复」是**改裁切之前**的旧状态（存整图 11.4MB × 5 = 57MB）。
+现 `compose_paintings_v2.py:983-997` 已改成只裁脸槽，1.08% 来自源包共享同一张脸。

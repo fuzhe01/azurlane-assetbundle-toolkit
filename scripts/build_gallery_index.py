@@ -382,6 +382,31 @@ def ship_of(base):
         'type': stype, 'rarity': rarity, 'faction': faction, 'category': category,
         'skins': [], 'spineSkins': [], 'live2dSkins': [],
     }
+    # ═══ 2026-12-08 补：船级附属字段（原脚本遗漏，闸门判为回退）═══
+    # ## 缺什么
+    # `voiceActor` / `nationality_code` / `rarity_code` / `type_code` 此前**从不写入**，
+    # 但它们一直在索引里（由当时另一个脚本临时补过），
+    # ⇒ 重跑索引器就会「字段消失」，`gallery_index_diff_check.py` 判红。
+    # ## 数据源确实有
+    # `Output/ship_meta.json` 的条目带 `voice_actor_name` / `nationality_code` /
+    # `rarity_code` / `type_code`。⚠️ 它的键是**完整皮肤 stem**（`lingbo_10`），
+    # 不是归一化 base（`lingbo`）⇒ 要用「同 base 的任一兄弟」去取，不能只查 base。
+    _mf = None
+    if base in SHIP_META:
+        _mf = SHIP_META[base]
+    else:
+        for _k2 in SHIP_META:
+            if normalize(_k2) == base:
+                _mf = SHIP_META[_k2]
+                break
+    if _mf:
+        _va = _mf.get('voice_actor_name')
+        if _va:
+            ships[base]['voiceActor'] = _va
+        for _fld in ('nationality_code', 'rarity_code', 'type_code'):
+            _v = _mf.get(_fld)
+            if _v is not None:
+                ships[base][_fld] = _v
     return ships[base]
 
 def add_skin(stem, rel_image):
@@ -400,9 +425,32 @@ def add_skin(stem, rel_image):
         sk['image'] = rel_image
 
 # 立绘
-for p in glob.glob(os.path.join(OUT, 'Paintings_v2', '*.png')):
-    stem = os.path.splitext(os.path.basename(p))[0]
-    add_skin(stem, 'Paintings_v2/' + os.path.basename(p))
+# ═══ 🔴🔴 2026-12-08 修：立绘**只为已有模型的皮肤补图**，不再单独建条目 ═══
+# ## 缺陷（用户指出「不该自己接入，该去找脚本的错误或不足」）
+# 旧写法：
+# ```python
+# for p in glob.glob(os.path.join(OUT, 'Paintings_v2', '*.png')):
+#     add_skin(stem, 'Paintings_v2/'+...)
+# ```
+# `add_skin` 会**无条件新建 skin + ship 条目** ⇒ 盘上 4088 张立绘全部进索引
+# ⇒ 产出 **2412 船 / 18225 皮肤**。
+# 而项目既定口径是「发布子集」= 只收**有可看资源（Live2D 或 Spine）**的皮肤：
+# ```
+# Live2D 264 ∪ Spine 239 = 503 个皮肤（两者零重叠）
+#   其中 462 有立绘、41 无立绘（有模型即成立）
+# ```
+# ## 为什么要这样
+# 立绘只是「一张静态图」，4088 张里绝大多数没有模型、也没有配音，
+# 收进来只会把画廊变成图片墙，且与「一个皮肤只属 Spine 或 Live2D 之一」的口径冲突。
+# ## 影响
+# 旧口径 2412 船/18225 皮肤 → 新口径 ~503 皮肤。
+# 若要全量图片库，另有 `Paintings_v2` 直连，不必挤进索引。
+_PAINT = {}
+for _p in glob.glob(os.path.join(OUT, 'Paintings_v2', '*.png')):
+    _stem = os.path.splitext(os.path.basename(_p))[0]
+    if re.search(r'_face\d+$', _stem):      # 表情贴片不是独立皮肤
+        continue
+    _PAINT[_stem] = 'Paintings_v2/' + os.path.basename(_p)
 
 # Spine（目录名即某 skin 的 stem；内含 1..N 个部件 .skel 需合成）
 def layer_order(name):
@@ -491,6 +539,16 @@ for d in glob.glob(os.path.join(OUT, 'Live2D', '*')):
     sk['live2d'] = 'Live2D/' + stem
     sk['live2dBase'] = stem
     ship_of(base)['live2dSkins'].append(stem)
+
+# ═══ 立绘挂载（2026-12-08）：只为**已有的** skin 补 image，不新建条目 ═══
+# 对应上面 `_PAINT` 的收集。Live2D / Spine 两段跑完后，skin 集合已定型，
+# 此时把同名立绘补上去即可 —— 没有模型的皮肤不会进索引。
+for _stem, _sk in skins.items():
+    if _sk.get('image'):
+        continue
+    _img = _PAINT.get(_stem)
+    if _img:
+        _sk['image'] = _img
 
 # 皮肤级语音计数：skin_voice.json 的键就是画廊 bundleID，逐皮肤挂条数与「可点击出声」标记
 VOICE_ORPHAN = 0
@@ -776,8 +834,144 @@ cnt = {
                + len(silhouettes)
                + sum(1 for v in variants if v['category'] == 'other'),
 }
+# ═══ 表情差分（`faces`）—— 2026-12-08 补进索引器本身 ═══
+# ## 为什么在这里而不是另写一个脚本
+# `compose_paintings_v2.py --faces all` 早已产出 `<key>_faceN.png`（贴片）与
+# `face_slots.json`（贴片在主图上的百分比位置）。缺的只是「把可用贴片列表挂进索引」
+# 这一步 —— 它属于「建索引」的职责，不该由外部脚本事后回填
+# （用户 2026-12-08 指出：项目本来就有接入脚本，该修它而不是另造）。
+# ## 判据
+# · 只挂**盘上真实存在**的 `<key>_faceN.png`（枚举实际文件，不假设编号从 1 连续：
+#   实测 `feiteliekaer_4` 是 [1..6]、`aerbeituo` 是 [0..7]）
+# · `face_slots.json` 里有 slot_pct 才算可用（没有位置数据就没法摆，挂了也白搭）
+_FACE_RE = re.compile(r'^(.+?)_face(\d+)\.png$')
+
+# ═══ 皮肤模板（desc / shop_id / illustrator）═══
+# `inputs/azdata/ship_skin_template.json`：键是皮肤 id，值里有 `painting` ⇒ 用 painting 反查。
+# ## 两个必须处理的坑（2026-12-08 审核发现，不处理会静默取到错数据）
+# ① **同 painting 多行**：2715 个 painting 里 142 个重复，冲突 desc 73 组 / shop_id 19 组 /
+#    illustrator 37 组。游戏里 `9xxxxx` 段是 NPC/复制行（desc 常是「无描述」、shop_id=0）
+#    ⇒ **必须优先非 9 开头**，否则 `tashigan_4`/`geluosite_3` 等 5 个皮肤会拿到占位值。
+# ② **大小写不一致**：模板里有 169 个 painting 含大写（`I404` vs 盘上 `i404`、
+#    `paidi_2_DOA` vs `paidi_2_doa`）⇒ 精确键查不到就丢字段（实测 29 个皮肤）。
+#    同文件 `_real_name()` 的注释早已写过这个坑，这里照同一口径做「精确优先、小写兜底」。
+_SKIN_TPL_BY_PAINTING = {}
+_SKIN_TPL_LOWER = {}
+_tpl_dup = 0
+_tpl_fixed = 0
+try:
+    _tpl_path = os.path.normpath(os.path.join(
+        os.path.dirname(os.path.abspath(__file__)),
+        '..', 'inputs', 'azdata', 'ship_skin_template.json'))
+    if os.path.isfile(_tpl_path):
+        _tpl = json.load(open(_tpl_path, encoding='utf-8'))
+        _seen = set()
+        for _k, _v in (_tpl.items() if isinstance(_tpl, dict) else []):
+            if not isinstance(_v, dict):
+                continue
+            _p = _v.get('painting')
+            if not _p:
+                continue
+            _pk = str(_p)
+            if _pk in _seen:
+                _tpl_dup += 1
+            _seen.add(_pk)
+            _prev = _SKIN_TPL_BY_PAINTING.get(_pk)
+            _cid = str(_v.get('id') or '')
+            _pid = str((_prev or {}).get('id') or '')
+            # 首次写入，或「已存的是 9xxxxx 而新的不是」⇒ 用新的
+            if _prev is None or (_pid.startswith('9') and not _cid.startswith('9')):
+                if _prev is not None:
+                    _tpl_fixed += 1
+                _SKIN_TPL_BY_PAINTING[_pk] = _v
+        for _pk, _v in _SKIN_TPL_BY_PAINTING.items():
+            _SKIN_TPL_LOWER.setdefault(_pk.lower(), _v)
+        print(f'[i] 皮肤模板：{len(_SKIN_TPL_BY_PAINTING)} 条 painting 索引'
+              f'（重复 {_tpl_dup} 条，优先非 9xxxxx 修正 {_tpl_fixed} 条）')
+except Exception as _e:
+    print(f'[!] ship_skin_template 读不出（{_e}）⇒ 本索引不挂 desc/shopId')
+
+_FACES = {}
+
+
+def _meta_of_base(base, meta):
+    """按归一化 base 取 ship_meta 条目。
+
+    ⚠️ `ship_meta.json` 的键是**完整皮肤 stem**（`lingbo_10`），不是归一化 base
+    （`lingbo`）⇒ 允许「同 base 的兄弟」命中。
+    剥后缀用与 `normalize()` 同一套：先变体后缀、再皮肤序号。
+    """
+    if not meta:
+        return {}
+    if base in meta:
+        return meta[base]
+    b = str(base).lower()
+    for k in meta:
+        kk = re.sub(r'_(hx|n|rw|bj|jz|alter|heihei|hei)+$', '', k.lower())
+        kk = re.sub(r'_\d+$', '', kk)
+        if kk == b:
+            return meta[k]
+    return {}
+for _p in glob.glob(os.path.join(OUT, 'Paintings_v2', '*.png')):
+    _m = _FACE_RE.match(os.path.basename(_p))
+    if _m:
+        _FACES.setdefault(_m.group(1), []).append(int(_m.group(2)))
+for _k in _FACES:
+    _FACES[_k].sort()
+
+_SLOTS = {}
+_slot_p = os.path.join(OUT, 'Paintings_v2', 'face_slots.json')
+if os.path.isfile(_slot_p):
+    try:
+        _SLOTS = json.load(open(_slot_p, encoding='utf-8'))
+    except Exception as _e:
+        print(f'[!] face_slots.json 读不出（{_e}）⇒ 本索引不挂 faces')
+
+_n_faces = 0
+for _sh in ship_list:
+    for _sk in _sh['skins']:
+        # ═══ 2026-12-08 补：皮肤级附属字段（desc / shopId / voiceActor）═══
+        # ## 为什么在这里
+        # 这三个字段此前由外部脚本事后回填，重跑索引器就丢（闸门判「皮肤字段消失」）。
+        # 数据源是 `inputs/azdata/ship_skin_template.json`（`desc` / `shop_id` / `illustrator`）。
+        # ⚠️ 模板的键是皮肤 id，值里有 `painting` ⇒ 用 painting 反查。
+        # 精确键优先，小写兜底（模板里 `I404`/`paidi_2_DOA` 这类大写与盘上不一致）
+        _tpl = (_SKIN_TPL_BY_PAINTING.get(_sk['key'])
+                or _SKIN_TPL_LOWER.get(str(_sk['key']).lower()))
+        if _tpl:
+            _d = _tpl.get('desc')
+            if _d and not _sk.get('desc'):
+                _sk['desc'] = _d
+            _sid = _tpl.get('shop_id')
+            # ⚠️ 模板里 `shop_id == 0` 占 1619/2887 行（56%），语义是「不上架」不是「售价 0」。
+            # 写成 0 会被闸门判回退（`empty(0)` 为真 ⇒ 走不进「补全」分支）——
+            # 2026-12-08 实测反造了 66 处红。与下面 `illustrator` 的 `>0` 判据同口径。
+            if isinstance(_sid, int) and _sid > 0 and _sk.get('shopId') is None:
+                _sk['shopId'] = _sid
+            # `illustrator` 在模板里是**整数 ID**（实测多为 -1 = 未设置）⇒ 只写正整数
+            _il = _tpl.get('illustrator')
+            if isinstance(_il, int) and _il > 0 and _sk.get('illustrator') is None:
+                _sk['illustrator'] = _il
+        # 皮肤级 voiceActor：**优先该皮肤自己的 meta 键**（`maliluosi_3_doa` 这类
+        # 联动/特殊皮肤的 meta 只挂在它自己名下，按船的 base 查不到 —— 2026-12-08 实测）。
+        _mm = SHIP_META.get(_sk['key']) or _meta_of_base(_sh['id'], SHIP_META)
+        if _mm.get('voice_actor_name') and not _sk.get('voiceActor'):
+            _sk['voiceActor'] = _mm['voice_actor_name']
+
+        _nums = _FACES.get(_sk['key'])
+        if not _nums:
+            continue
+        if not (_SLOTS.get(_sk['key']) or {}).get('slot_pct'):
+            continue            # 无贴片位置数据 ⇒ 跳过（免得前端画错位置）
+        _sk['faces'] = ['Paintings_v2/%s_face%d.png' % (_sk['key'], _n) for _n in _nums]
+        _n_faces += len(_nums)
+
 index = {'generated': 'v2', 'counts': cnt, 'ships': ship_list,
          'silhouettes': silhouettes, 'variants': variants}
+if _n_faces:
+    cnt['faces'] = sum(1 for _sh in ship_list for _sk in _sh['skins'] if _sk.get('faces'))
+    cnt['face_images'] = _n_faces
+    print(f'[i] 表情差分：{cnt["faces"]} 个皮肤 / {_n_faces} 张贴片')
 os.makedirs(GAL, exist_ok=True)
 # ---------- 动作回落表必须跟当前 Live2D 动作一起更新（2026-10-19）----------
 # 前端只读 gallery_v2/motion_chain.json；如果只更新 Live2D 不重建它，新动作会沿用旧 best/旧组清单。

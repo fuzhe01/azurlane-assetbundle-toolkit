@@ -743,6 +743,22 @@ def st_deps(approved):
 
 # ---------------------------------------------------------- 4 meta
 def st_meta(approved):
+    # ═══ 2026-12-08 补：**本轮任何改动之前**先留一份 ship_meta 权威快照 ═══
+    # ## 为什么必须在这里（审核指出第 1 项修法未生效）
+    # 上一版在 `st_derive` 里做 `copy(OUT/ship_meta.json → WORK/index.prev.meta.json)`，
+    # 但 `st_meta`（step=3）在 derive（step=5）**之前**就把新 meta 换入 Output
+    # ⇒ 复制到的是**新**版 ⇒ `--meta-old` 与 `--meta-new` 同源 ⇒ `mo == mn`
+    # ⇒ `meta_blessed_ship` 的 `ov != nv` 恒假 ⇒ 判据仍等于没写。
+    # 不签字路径更糟：Output 保持旧版 ⇒ mo=mn=旧版，同样恒假。
+    # ⇒ 快照必须落在**第一次可能改动 Output/ship_meta.json 之前**，且无条件执行。
+    _prev_meta = os.path.join(WORK, 'index.prev.meta.json')
+    _live_meta = os.path.join(OUT, 'ship_meta.json')
+    if os.path.isfile(_live_meta) and not os.path.isfile(_prev_meta):
+        try:
+            shutil.copy2(_live_meta, _prev_meta)
+            log(f'  ship_meta 改前快照 → {_prev_meta}（供 derive 的索引闸门做同源核对）')
+        except Exception as e:
+            log(f'  ⚠️ ship_meta 快照失败（{e}）⇒ 闸门的「随元数据变化」判据将不生效')
     rc, so, se = run([PY, 'scripts/build_ship_meta.py', '--work', WORK],
                      timeout=1800, echo=['条目', '无源', 'source'])
     if rc:
@@ -1535,6 +1551,11 @@ def st_derive(approved):
     old_idx = os.path.join(WORK, 'index.prev.json')
     if os.path.isfile(os.path.join(OUT, 'gallery_v2', 'index.json')):
         shutil.copy2(os.path.join(OUT, 'gallery_v2', 'index.json'), old_idx)
+    # ═══ 2026-12-08 补：闸门必须拿到**改前/改后的 ship_meta**
+    # 快照由 `st_meta` 在最开头无条件写好（`WORK/index.prev.meta.json`）——
+    # 这里**只读、不覆盖**（覆盖会把它变成"改后"版本，判据又恒假，审核实测过）。
+    old_meta_p = os.path.join(WORK, 'index.prev.meta.json')
+    _meta_src = os.path.join(OUT, 'ship_meta.json')
     for s in chg:                                     # make_thumbs 存在即 skip ⇒ 必须先删
         for t in (f'{s}.webp', f'{s}_cg.webp'):
             p = os.path.join(OUT, 'gallery_v2', 'thumbs', t)
@@ -1564,7 +1585,14 @@ def st_derive(approved):
             return verdict('derive', False, 'Live2D 换入失败：' + '；'.join(notes[:4]))
     rc, so, _ = run([PY, 'scripts/build_gallery_index.py'], timeout=1800, echo=['DONE'])
     new_idx = os.path.join(OUT, 'gallery_v2', 'index.json')
-    rc2, so2, _ = run([PY, 'scripts/diag/gallery_index_diff_check.py', old_idx, new_idx],
+    # 闸门带上改前/改后 meta —— 不带则「随元数据变化」两条判据恒不生效（见上方说明）
+    _gate_argv = [PY, 'scripts/diag/gallery_index_diff_check.py', old_idx, new_idx]
+    if os.path.isfile(old_meta_p) and os.path.isfile(_meta_src):
+        _gate_argv += ['--meta-old', old_meta_p, '--meta-new', _meta_src]
+    else:
+        log('  ⚠️ 缺 ship_meta（改前或改后）⇒ 闸门的「随元数据变化」判据不生效，'
+            'story→ship 会按回退处理')
+    rc2, so2, _ = run(_gate_argv,
                       echo=['PASS', 'FAIL', '差异']) if os.path.isfile(old_idx) else (2, '', '')
     run([PY, 'scripts/deploy_gallery.py'], timeout=300)
     rc3, so3, _ = run([PY, 'scripts/deploy_gallery.py', '--check'], timeout=120)
