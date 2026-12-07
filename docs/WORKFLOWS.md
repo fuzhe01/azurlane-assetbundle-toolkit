@@ -6484,3 +6484,29 @@ Object.keys(TW) → Object.keys(_reactTw)
 第三次才写成干净版。
 ⇒ **补丁脚本一次写干净**：`ROOT` 一次定义、路径 `os.path.join` 一次算完，
 不要在同一段里反复覆盖同一个变量 —— 那是乱而不是迭代。
+
+#### WF-69 第二十二批（已成）：滑杆组 + normHit（2026-12-07）
+
+`stateIsSlider` / `sliderBegin` / `sliderMove` / `sliderEnd` 迁入 `l2d_slider.js`（`createSlider({getCore})`）；
+`normHit` 迁入 `l2d_util.js`。
+
+**判据**：静态 **5/5 全部逐字相同**（28/99/257/30/74 字符）；
+运行时 13 项全 PASS（stateIsSlider 三态 / begin 记 v0·x0·_on /
+move 上界夹·中点 1.0·下界 0.0·无 _sl 不写 / end 清 _sl / normHit 三态）。
+
+**⚠️ 本批关键发现：状态在行对象上 ⇒ 无需注入 setter**
+滑杆组的状态是 **`t` 对象的属性**（`t._sl` / `t._on` / `t._offV` / `t._onV`），
+**不是闭包变量**。所以工厂只需 `getCore`，**没有 getter/setter 注入**。
+对比 `clampPan`（写 `ox`/`oy` 闭包变量）需要 setter、`onWheel`（写 `z`/`ox`/`oy`/`mdl.x`）需要 5 个访问器。
+⇒ **"依赖少"要看状态存在哪**：对象属性 ⇒ 无需注入；闭包变量 ⇒ 需要访问器。
+
+**⚠️ 剩余 15 个"真可拆"为何不拆**
+第三轮 20 个候选里，真正干净的只有这 5 个。其余 15 个的情况：
+| 类型 | 例 | 障碍 |
+|---|---|---|
+| 写闭包变量 | `clampPan`(ox/oy)、`onWheel`(z/ox/oy/mdl)、`localHitAll`(mdl/wrap) | 需注入 2-5 个 setter，注入代码 > 被迁代码 |
+| 纯 DOM 工具 | `_placeLabel`(22行)、`fillSel`(3行)、`requestPanelRebuild`(1行)、`playVoice`(1行) | 拆出去后调用点要传 DOM/函数引用 |
+| 已禁用死路径 | `_pickNext`/`_cosNd`/`freshGeo`/`costumeAreaOf`/`areaKind`/`ptsOf` | 装扮热区点击已禁用（S1106）/ 轮播池默认关闭 |
+| 链内一环 | `resetFraming`(1行)、`onDbl`(2行) | 是 `onWheel`/`play` 的调用方，拆了拆不动整组 |
+
+⇒ **"行数少" + "外部标识符少" ≠ 可拆**，要看状态归属与是否孤立。

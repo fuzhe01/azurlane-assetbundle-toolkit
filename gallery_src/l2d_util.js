@@ -42,5 +42,8 @@
     } catch (e) { return null; }
   };
 
-  global.L2DUtil = { _type3NeedMs, rectOf, inView, clampPanValue, _idleNumOf, _version: 2 };
+  /* 区名规范化：`touch_drag12` → `touchdrag12`（真源 STOGS 的 trigger 用小写无下划线式） */
+  const normHit = n => String(n || '').toLowerCase().replace(/^touch_drag(\d+)$/, 'touchdrag$1');
+
+  global.L2DUtil = { _type3NeedMs, rectOf, inView, clampPanValue, _idleNumOf, normHit, _version: 3 };
 })(typeof window !== 'undefined' ? window : globalThis);

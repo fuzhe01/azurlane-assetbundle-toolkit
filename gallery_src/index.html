@@ -702,7 +702,8 @@ function loadSpineRuntime(){
 <script src="./l2d_uictrl.js"></script>
 <script src="./l2d_ambient.js"></script>
 <script src="./l2d_typejudge.js"></script>
-<script src="./l2d_clickresp.js"></script>  <!-- Live2D 点击响应链（第二十一批） -->  <!-- Live2D 类型判定（第二十批） -->  <!-- Live2D 氛围层（第十九批） -->  <!-- Live2D UI 控制（第十八批） -->  <!-- Live2D 视线跟随（第十六批） -->  <!-- Live2D relation 状态机（第十三批） -->  <!-- Live2D 目标值存储（第十二批） -->  <!-- Live2D 配置行查询（第十一批） -->  <!-- Live2D 零依赖工具（第十批） -->  <!-- Live2D 曲线纯函数（拆分第九批） -->
+<script src="./l2d_clickresp.js"></script>
+<script src="./l2d_slider.js"></script>  <!-- Live2D 滑杆（第二十二批） -->  <!-- Live2D 点击响应链（第二十一批） -->  <!-- Live2D 类型判定（第二十批） -->  <!-- Live2D 氛围层（第十九批） -->  <!-- Live2D UI 控制（第十八批） -->  <!-- Live2D 视线跟随（第十六批） -->  <!-- Live2D relation 状态机（第十三批） -->  <!-- Live2D 目标值存储（第十二批） -->  <!-- Live2D 配置行查询（第十一批） -->  <!-- Live2D 零依赖工具（第十批） -->  <!-- Live2D 曲线纯函数（拆分第九批） -->
 <script src="water_bg.js"></script>   <!-- 水面背景（三页共用，正本 gallery_src/water_bg.js） -->
 <script src="site_bg_live.js"></script>  <!-- 动态网站背景：Spine / Live2D（三页共用，正本 gallery_src/site_bg_live.js） -->
 <script src="./index.js"></script>
@@ -10120,7 +10121,8 @@ mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }
            `t.off` 显式配置时尊重用户选择，不自动改写。 */
         if(t._midV!==null && t.off===undefined) t._offV = t._midV;
       }catch(e){ t._onV=(t.on!==undefined)?t.on:1; t._offV=(t.off!==undefined)?t.off:0; t._midV=null; } }
-    const normHit=n=>String(n||'').toLowerCase().replace(/^touch_drag(\d+)$/,'touchdrag$1');
+    /* `normHit` 已迁入 l2d_util.js（纯字符串规范化，零依赖） */
+    const normHit=(window.L2DUtil&&window.L2DUtil.normHit)||(n=>String(n||'').toLowerCase().replace(/^touch_drag(\d+)$/,'touchdrag$1'));
     const stateFind=n=>{ const h=normHit(n); return STOGS.find(t=>t.trigger===h)||null; };
     const stateCurOn=t=>{ try{ const cur=core.getParameterValueById(t.id);
         /* 两端即「脱/穿」两个真实语义档（初始化时已把 `_offV` 校正为默认档，见 STOGS 初始化处）。
@@ -15377,16 +15379,26 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
     /* slider 型状态（mode:'slider'）：拖动位移连续调参数值，松手保持。
        位移→值映射：水平位移 240px = 全量程（灵敏度可按条目 sens 覆盖）；
        stateApply 对 slider 不做每帧重申（值由拖动过程写），只在非拖动时保持 _on 快照。 */
-    const stateIsSlider=t=>!!(t&&t.mode==='slider');
-    const sliderBegin=(t,cx)=>{ t._sl={v0:core.getParameterValueById(t.id), x0:cx};
-      t._on=core.getParameterValueById(t.id); };
-    const sliderMove=(t,cx)=>{ if(!t._sl) return;
-      const v=Math.max(t._offV, Math.min(t._onV,
-        t._sl.v0+(cx-t._sl.x0)/240*(t._onV-t._offV)));
-      t._on=v; core.setParameterValueById(t.id, v);
-      const pill=document.getElementById('l2Hit');
-      if(pill) pill.textContent=(t.label||t.id)+' ▸ '+v.toFixed(1); };
-    const sliderEnd=t=>{ if(t&&t._sl){ t._sl=null; } };
+    /* ═══ 2026-12-07 拆分第二十二批：滑杆型参数互动区 ═══
+       `stateIsSlider` / `sliderBegin` / `sliderMove` / `sliderEnd`
+       迁入 `gallery_src/l2d_slider.js` 的 `createSlider({getCore})`。
+
+       **状态全在行对象 `t` 上**（t._sl / t._on / t._offV / t._onV），
+       不是闭包变量 ⇒ 只需注入 core，无需任何 setter。 */
+    const _sliderApi = (window.L2DSlider && window.L2DSlider.createSlider)
+      ? window.L2DSlider.createSlider({ getCore: ()=>core })
+      : null;
+    if(!_sliderApi){
+      try{ window.__l2SliderApiMissing=true; }catch(e){}
+      throw new Error('l2d_slider.js 未加载（滑杆）—— 跑 py -3 scripts/deploy_gallery.py');
+    }
+    const stateIsSlider=_sliderApi.stateIsSlider;
+    const sliderBegin=_sliderApi.sliderBegin;
+    const sliderMove=_sliderApi.sliderMove;
+    const sliderEnd=_sliderApi.sliderEnd;
+    /* `sliderBegin` 已迁入 l2d_slider.js */
+    /* `sliderMove` 已迁入 l2d_slider.js */
+    /* `sliderEnd` 已迁入 l2d_slider.js */
     /* `panMode`：本次拖动是「平移画面」还是「拖动互动」，在 pointerdown 那一刻由修饰键定死。
        裸左键拖 = 拖动互动；Ctrl/⌘+左键拖 = 平移画面（与「裸滚轮滚页面 / Ctrl+滚轮缩放」对称）。 */
     let dragging=false,px=0,py=0,moved=0,stateDown=null,cosDown=null,panMode=false,splitDown=null,downFired=null,dragDown=null;
