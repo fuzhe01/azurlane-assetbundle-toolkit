@@ -6641,3 +6641,33 @@ seqAllOn / seqAllIdx(读写) / groups / play / sel(读写) / SEQ_ALL_MS / stopSe
 |---|---|---|
 | 真函数已拆 | **9** | `_drawsOfGroup` `_idleNumOf` `prange` `_releaseGroup` `_lookWrite` `_lookValsNow` `_gyroValsNow` `stepSeqAll` `l2SetPaused` |
 | 误报（变量非函数） | 2 | `_rowsD` `_rm`（`const _rowsD=…||[]`、`let _rm=0`） |
+
+### 第十九批（2026-12-07）：整条链一起迁（氛围层 10 函数）
+
+氛围层是**完整一条特效链**，一起迁才有价值：
+```
+effect 曲线(4) → 誓约戒指(1) → 调色板(3) → 连续摆位(2)
+SIREN: l2d/fx/ambient.js + ring.js + palette.js + runtime.js(carry)
+```
+拆完形成"特效链"的完整闭环；单独拆其中一两个反而制造跨模块调用。
+
+**⚠️ 状态对象不重新声明，只注入**
+`L2AMBIENT` / `L2PALETTE` / `L2CARRY` 是页面 `const`，被看门狗、诊断出口、其它函数读写。
+正确：所有权留页面，工厂 `getAmbient: ()=>L2AMBIENT` 注入。
+错误：工厂里 `const L2AMBIENT = _api.ambientRef()` —— 同作用域**重复声明**（SyntaxError）。
+
+**⚠️ TDZ 看「getter 是否在工厂创建时被调用」，不看变量定义顺序**
+`L2PALETTE`(L13091)/`L2CARRY`(L13232) 都晚于工厂插入点（L12979 后），
+但 `getPalette: ()=>L2PALETTE` 是闭包，**工厂创建时不执行**，调用时才求值 ⇒ 无 TDZ。
+⇒ 这条把"依赖后定义"从障碍降级为"需要确认 getter 是延迟的"。
+
+**⚠️ 归一化单字母前缀要按属性名精确替换**
+模块为可读性写 `const P = getPalette()`，旧版直接用闭包变量。
+处理：删中转（`constP=L2PALETTE;`）+ **按属性名**替换（`P.axes`→`L2PALETTE.axes`）。
+**不要** `P.` → `L2PALETTE.` 全局替换——单字母前缀会误伤。
+
+**⚠️ 探针构造输入要覆盖"能走通"的分支**
+`l2PaletteCycle` 里 `(getModelRef()||{}).internalModel.coreModel`：
+注入返回 `null` 时会抛错（原代码同样抛），`return next` 不执行 ⇒ 误判 `[null,null,null]`。
+注入有效 coreModel 后才验到真正的三态循环。
+⇒ **只注入 null 验的是错误路径，不是被测逻辑。**
