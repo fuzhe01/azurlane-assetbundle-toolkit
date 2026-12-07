@@ -6758,3 +6758,75 @@ Cubism **4.2** 的「按部件乘法色/滤色」被完全忽略 ⇒ 部件呈�
 `scripts/diag/verify_face_on_painting.py`
 ⚠️ 探针点按钮要用 `b.onclick()` 而不是 `b.click()`：
    `mountImageViewer` 在 imgStage 上绑了拖拽处理器，dispatch click 冒泡会被拦截。
+
+---
+
+## WF-73 资源接入审计结论与 A 类接线（2026-12-08）
+
+### 审计总账（实测，非抄文档）
+| 资源类 | 盘上 | 画廊引用 | HTTP | 判定 |
+|---|---|---|---|---|
+| Live2D | 264 目录 / 4.84 GB | 238/238 非空 | 200 | ✅ |
+| 角色语音 CV2 | 20,914 ogg | 15,963 去重引用 | 200 | ✅ |
+| 表情差分 face | 14,276 png / 2,291 皮肤 | 227 皮肤 / 1,619 条 | 200 | ✅（本轮接入） |
+| interaction(carry) | 264 json / 57 MB | 238 命中 | 200 | ✅ |
+| BGM | 567 wav | 561 tracks（flac→wav 已修） | 200 | ✅ |
+| 静态立绘 image | 18,364 png | 238/238 | 200 | ⚠️ 只接 238 / 盘上主立绘 2,714 |
+| 首页缩略图 | 18,364 webp | 238 引用、0 破图 | 200 | ⚠️ 18,126 张无消费方 |
+| **Spine 动态立绘** | `Output/Spine_v2` **不存在** | `spine` 238 条全 False | **404** | ❌ |
+| **全屏 CG** | `Output/CG_v2` **不存在** | `cg` 0 条 | **404** | ❌ |
+| **背景族** | `Output/Raw` + `bg_meta.json` 均不存在 | `backgrounds.html` 打不开 | **404** | ❌ |
+| **3D 宿舍** | `gallery_v2/dorm3d/` 不存在 | `room3d.html` 读 6 文件 | **404** | ❌ |
+| **wiki** | `Output/WikiData/ship_data.json` 895 条 | gallery_src **0 引用** | 200 | ❌ 无入口 |
+
+### 关键发现：源包其实在
+`files` junction 指向的 `D:\备份\files` **不存在**，但源包实际在：
+```
+C:\Users\liuyangdang\Downloads\files  (28.13 GB / 57,098 文件)
+└─ AssetBundles\  107 类别
+   ├─ spinepainting\ 463 文件 / 2.5 GB   ← Spine 可重建
+   ├─ painting\     10,794 文件 / 7.8 GB
+   ├─ dorm3d\        6,203 文件 / 3.6 GB  ← 宿舍可重建
+   ├─ live2d\          264 文件 / 2.9 GB
+   ├─ paintingface\  2,261 文件 / 712 MB
+   └─ bg\            1,294 文件 / 523 MB  ← 背景可重建
+```
+⇒ 重建路径存在，只需 `AL_ASSETS_ROOT` 指向它。
+
+### A 类接线（本轮完成）：`scripts/backfill_gallery_meta.py`
+**必须精确回填、不能重跑索引器**：`backfill_gallery_images.py` 记录过「重跑会变成
+2412 船 / 18236 皮肤（重大回退）」，因为 `index.json` 是**发布精选子集**（169 船 / 238 皮肤）。
+
+| 字段 | 数据源 | 回填量 |
+|---|---|---|
+| `skins[].label` | `ship_meta.json` 的 `skin_name` | **238/238**（原 236 条是「皮肤N」占位）|
+| `ships[].name` | `ship_meta.json` 的 `cn` | 75 |
+| `ships[].faction/type/rarity` | 同上 | 70 / 72 / 80 |
+| `skins[].desc` | `ship_skin_template.json` | 229 |
+| `skins[].shopId` | 同上 | 229 |
+| `skins[].illustrator` | 同上（**整数 ID，-1 视为未设置**） | 65 |
+| `skins[].voiceActor` / `ships[].voiceActor` | `ship_meta.voice_actor_name` | 164 |
+
+实测样例（feiteliekaer_4）：
+```
+皮肤名  皮肤4 → 午夜频道
+舰名    腓特烈·卡尔  阵营 铁血  舰种 重巡  稀有度 超稀有
+声优    安野希世乃
+介绍    呵呵……找到您了哦，我的指挥官~（229 条全部有正文）
+```
+验证：`scripts/diag/verify_meta_backfill.py` —— 6 项全 PASS，**全库 0 条遗留「皮肤N」占位**。
+
+### ⚠️ 探针坑：验证页面显示 vs 验证数据层
+首版判据查 `document.body.innerText` 找「午夜频道」⇒ 恒 False，因为侧栏折叠/该皮肤不在当前展示列表。
+**数据已在 `window.GALLERY.ships` 里、页面只是没把它渲染成可见文本**。
+⇒ 判据要落在**数据层**（`GALLERY.ships[].skins[].label`），不要落在 DOM 文本。
+
+### 待办（B/C 类）
+| 类 | 项 | 前置 |
+|---|---|---|
+| B1 | Spine_v2 重建（实测 4/4 成功，全量约 15-20 分钟，可成卡 114 新船 / 224 皮肤） | `AL_ASSETS_ROOT=C:\Users\liuyangdang\Downloads` |
+| B2 | dorm3d room.glb（实测可生成 94KB glb + 三机位） | 同上，另需 `tianlangxing.glb` + `lightmaps/` |
+| B3 | Raw 背景导出（实测 1/1 成功） | 同上 |
+| B4 | bg_meta.json | ⚠️ 卡在 6 个 `bg_*` 权威输入 MISSING |
+| B5 | CG_v2 | 必须先完成 B1 |
+| C3 | wiki 入口 | 需新建页面（数据已有 895 条，仅 4 字段，质量待评估）|
