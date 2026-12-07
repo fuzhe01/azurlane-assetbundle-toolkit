@@ -34,10 +34,30 @@ change = {
 ④ 初始右切 3 次：p=3  画面=1  累计=3      画面序列 1→2→3→1
 ⑤ 此时左切     ：p=2  画面=3  累计=4
 ```
-⚠️ **「画面」列是推算值（`p%3+1`），不是实测**：
-`verify_p_to_picture.py` 已实测 `touch_drag27` 不驱动 `Param15`（p=0..3 时
-`Param15` 恒 0、画面 drawable vis 恒 `11111111100000`）⇒ 画廊里 `p → 画面` **无链路**。
-本脚本明确标注该列来源，不以「实测」呈现。
+⚠️ **「画面(推算)」列是算术推算（`p%3+1`），不是实测**，理由见下：
+`verify_p_drives_tv.py`（先冻结动作/眨眼/呼吸/物理，再扫 p 并做**可逆性检验**）实测：
+```
+基线 4 次采样噪声 = 0 个参数
+p=0 → 24 个电视参数全部 == 基线
+p=1 → 只有 touch_drag27 = 1，其余电视参数不变
+p=2 → 只有 touch_drag27 = 2
+p=3 → 只有 touch_drag27 = 3
+p=0 → 完全回到基线（可逆性 PASS）
+⇒ p **只改自己**。24 个电视参数（Param20 电视层级 / Param39 电视透视 /
+  Param50-51 电视信号 / Param53/68 电视雪花 / Param54-56 电视 XYZ …）
+  一个都不跟着 p 动。
+```
+
+⚠️ **真实点击路径不可达**：`TouchDrag23` / `TouchDrag24` 的 drawable 顶点是
+`x=[0.3, 14.3]  y=[694.3, 702.6]`，而 Cubism 画布高只有 **20**
+⇒ 两个判定区都在画布外，**真人点不到**。
+本脚本的 5/5 PASS 全部经由 `__l2ListenerApply(2, …)` 注入，
+验证的是 **listener 层**（真源 `ON_ACTION_DRAG_CLICK = 2` 通道），不是「鼠标能点中」。
+
+⚠️ **不要拿 `Param15` 当画面开关**：它的官方中文名是 **「嘴巴切换」**，
+驱动的那 21 个 drawable 是**嘴型互斥组**，与电视无关（我此前犯过这个错，见 WF-83）。
+电视相关参数请用 `l2d_runtime_meta.json[KEY].params` 按中文名筛（24 个，见
+`diff_l2d_full_9_tv_params.py`）。
 """
 import json
 import sys
@@ -157,18 +177,18 @@ try:
     print('  reset:', pg.ev(RESET))
     v26, v27 = read(pg)
     p1 = (abs(v26) < 0.05 and abs(v27) < 0.05)
-    print(f'  累计={v26}  p={v27}  画面={pic_of(v27)}')
+    print(f'  累计={v26}  p={v27}  画面(推算)={pic_of(v27)}')
     print(f"  [{'PASS' if p1 else 'FAIL'}] 期望 累计=0 p=0 画面=1")
     if not p1:
         ok = False
 
     # ---- ② 左切 1 次 ----
-    print('\n② 左切 1 次（TouchDrag23）')
+    print('\n② 左切 1 次（真源 24 = 左，p-1）')
     click(pg, 'L')
     v26, v27 = read(pg)
     expect_pic = pic_of(v27)
     p2 = (abs(v26 - 1) < 0.05 and abs(v27) < 0.05 and expect_pic == 1)
-    print(f'  累计={v26}  p={v27}  画面={expect_pic}')
+    print(f'  累计={v26}  p={v27}  画面(推算)={expect_pic}')
     print(f"  [{'PASS' if p2 else 'FAIL'}] 期望 累计=1 p=0（被钳） 画面=1")
     if not p2:
         ok = False
@@ -178,20 +198,20 @@ try:
     click(pg, 'L')
     v26, v27 = read(pg)
     p3 = (abs(v26 - 2) < 0.05 and abs(v27) < 0.05)
-    print(f'  累计={v26}  p={v27}  画面={pic_of(v27)}')
+    print(f'  累计={v26}  p={v27}  画面(推算)={pic_of(v27)}')
     print(f"  [{'PASS' if p3 else 'FAIL'}] 期望 累计=2 p=0 画面=1（累计=1 时左切仍无效）")
     if not p3:
         ok = False
 
     # ---- ④ 初始右切 3 次 ----
-    print('\n④ 重置后右切 3 次（TouchDrag24）')
+    print('\n④ 重置后右切 3 次（真源 23 = 右，p+1）')
     pg.ev(RESET)
     seq = []
     for i in range(3):
         click(pg, 'R')
         a, b = read(pg)
         seq.append((a, b, pic_of(b)))
-        print(f'    第{i+1}次: 累计={a} p={b} 画面={pic_of(b)}')
+        print(f'    第{i+1}次: 累计={a} p={b} 画面(推算)={pic_of(b)}')
     a, b = read(pg)
     p4 = (abs(a - 3) < 0.05 and abs(b - 3) < 0.05 and pic_of(b) == 1)
     print(f'  [{"PASS" if p4 else "FAIL"}] 期望 累计=3 p=3 画面=1（3 mod 3 + 1）')
@@ -209,7 +229,7 @@ try:
     click(pg, 'L')
     v26, v27 = read(pg)
     p5 = (abs(v26 - 4) < 0.05 and abs(v27 - 2) < 0.05 and pic_of(v27) == 3)
-    print(f'  累计={v26}  p={v27}  画面={pic_of(v27)}')
+    print(f'  累计={v26}  p={v27}  画面(推算)={pic_of(v27)}')
     print(f"  [{'PASS' if p5 else 'FAIL'}] 期望 累计=4 p=2 画面=3（画面显示 1 但可回退到 3）")
     if not p5:
         ok = False

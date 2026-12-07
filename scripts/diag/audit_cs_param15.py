@@ -1,19 +1,31 @@
-"""判据：C# 层 Live2dChar 类里有没有任何一处引用 "Param15" 或画面相关字符串。
+"""判据：C# 层有没有任何地方引用 "Param15"（或 touch_drag27）这个参数名。
 
-## 为什么这是决定性的
-若整个类的方法体里找不到 `Param15` 字符串引用 ⇒ C# 层也不碰画面参数
-⇒ 「p → 画面」在**真源 Lua / SIREN / 画廊 / C# 四层全部不存在**
-   ⇒ 唯一写 Param15 的是 motion3 曲线 ⇒ 画面切换 = 切 motion。
+## 为什么要查 C# 层
+第5条要找出「p → 画面」链路。真源 Lua / SIREN / 画廊数据三层都已确认无映射，
+C# 层是最后一个可能位置。
 
-## 方法
-1. 从 live2dchar_addrs.json 拿 Live2dChar 全部 35 个方法地址
-2. 逐个反汇编，收集 `lea reg,[rip+X]` 指向的地址
-3. 读那些地址的 C 字符串，看有没有 Param / 画面相关
-4. 同时全库搜 "Param15" 字符串字面量的引用者（用 stringliteral.json）
+## ⚠️ 判据必须用「硬证据」，不能用「引用字符串只有 N 条」
+上一版拿「`lea rip` 引用的字符串里没有 Param」当结论 —— 这只能证明
+「lea 形态的引用里没有」，漏了三种形态：
+  · `mov reg,[rip+X]` 型字符串引用
+  · 两跳解析（slot → 指针 → 字符串）
+  · il2cpp 的 metadata usage 槽（取值后是**索引**不是指针，两跳法本来就不可靠）
+⇒ 真正的硬判据是：**这个字面量在二进制里根本不存在** ⇒ 任何引用形态都引不到它。
+
+三处字面量交叉验证（本轮采用）：
+  ① `global-metadata.dat` 里 `b'Param15'` 的出现次数（对照 `b'Parameter'` 证明可读）
+  ② `libil2cpp.so` 里 `b'Param15'`（不带 \\0 也算）
+  ③ `dump.cs` 全文
+另加：`stringliteral.json` 的全部字符串字面量。
+
+## 覆盖范围的诚实声明
+`live2dchar_addrs.json` 的 40 条只覆盖 `Live2dChar` 主类；
+**未纳入**：`Live2dCharWrap`（54 个 tolua 绑定方法）+ 4 个 lambda。
+但它们都是**转调/属性访问器**，不构成独立逻辑；且上面的「字面量不存在」证据
+对这 58 个方法同样有效（引用不到不存在的字面量）。
 """
 import io
 import json
-import struct
 import sys
 
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
