@@ -10055,3 +10055,58 @@ faceOffset: 1088 → 1084（减少 4 个）
 ③ **槽位不越界**         —— 贴片完整落在原图内（本轮新增，用户实测发现）
 缺 ③ 时模板会滑到别处，产生看起来合理但完全错误的偏移。
 ```
+
+---
+
+## WF-130 符纸问题的两个独立缺陷（实测确认，2026-12-08）
+
+### 前置修正：`play('idle21')` 其实是生效的
+```
+高频采样（页面内 rAF，无 CDP 往返延迟）：
+   0ms   group=idle     ret=true
+  16ms   group=idle21   ← 立即切换成功
+  16-334ms 稳定 idle21
+⇒ 之前「play 没生效」是**探针采样时机错误**（等 2 秒才读，那时已回落到 idle）
+⇒ play() 门控没问题，不需要修
+```
+
+### 缺陷 ①：点 TouchDrag6 播成了 `touch_idle22`
+```
+实测（verify_drag6_vertex_click.py）：
+  at: local [0.5, 0], screen [293, 45]
+  hitHere: TouchDrag6          ← 这个点确实命中 TouchDrag6
+  点击后 group = touch_idle22  ← 播错动作
+  p162/p163/p164 全 0          ← 符纸参数完全没被驱动
+
+ACTION_MAP 本身是对的（__l2ActionFor 读出）：
+  TouchDrag6 → action="touch_drag6", type=2, ignore_action=1
+  TouchDrag7 → action="touch_drag7", type=2
+  TouchDrag8 → action="touch_drag8", type=2, focus=1, down=1
+⇒ 映射正确但播放走错，说明**点击后的分派链有问题**（待查）
+```
+
+### 缺陷 ②：符纸参数 `Param162/163/164` 始终为 0
+```
+即使 group 变成 touch_idle22/touch_drag8，三个参数仍全 0。
+而动作曲线本身是对的（build_face_names 阶段已核）：
+  touch_drag6.motion3: Param163 末值 1
+  touch_drag7.motion3: Param162 末值 1、Param163 全程 1
+  touch_drag8.motion3: Param164 末值 1、Param162/163 全程 1
+⇒ 动作没被真正播放，或播放了但曲线没生效（待查）
+```
+
+### 已验证排除的
+```
+· play() 门控拦 idle21        —— 已排除（16ms 内成功切组）
+· ACTION_MAP 映射错误          —— 已排除（映射正确）
+· 坐标系错误                   —— 已排除（__L2_HIT 与顶点一致）
+· 判定区扫不到                 —— 部分排除（能扫到，但点位受动画帧影响）
+```
+
+### 待查（下轮）
+```
+① 点 TouchDrag6 → 为什么播 touch_idle22？（分派链）
+   线索：touch_idle22 可能是「同点位重叠区的 argmax」选出来的
+② 动作播了但符纸参数不驱动？
+   线索：touch_drag6.motion3 里 Param163 有曲线，但 core 读回 0
+```
