@@ -1829,11 +1829,20 @@ function mountImageViewer(){
   const vm=vmemCommitter(vkey, ()=>{ const r=stage.getBoundingClientRect();
     return {s:+s.toFixed(4), nx:r.width?+(x/r.width).toFixed(5):0, ny:r.height?+(y/r.height).toFixed(5):0}; });
   curVM=vm;
+  let _nRefSize=null;   // 无背景版用原图的 natural 尺寸算 k，保证两态人物同大小
+  /* ═══ 2026-12-08：从 `sk.bgVariants[0].refSize` 同步拿原图尺寸（索引里有，不靠异步预加载）═══ */
+  if(paintSrc==='n' && curSkin && curSkin.bgVariants && curSkin.bgVariants[0]){
+    const rs=curSkin.bgVariants[0].refSize;
+    if(rs && rs.length===2) _nRefSize={w:rs[0],h:rs[1]};
+  }
   function relayout(){ const r=stage.getBoundingClientRect();
     if(!img.naturalWidth) return false;
+    /* 无背景版必须用原图的 k：两图 natural 不同，各自算 k 会让同一人物显示成不同大小。 */
+    let refW=img.naturalWidth, refH=img.naturalHeight;
+    if(_nRefSize){ refW=_nRefSize.w; refH=_nRefSize.h; }
     /* 上限 1 倍（不放大）：>1 只是把源图硬拉大，必然糊（用户 2026-10-19 判据：不能模糊）。
        小于视口的图会留白，想看大图用滚轮/双击 1:1；640/4402 张源宽 <1000px 的图不再二次放大。 */
-    const k=Math.min(r.width/img.naturalWidth, r.height/img.naturalHeight, 1);
+    const k=Math.min(r.width/refW, r.height/refH, 1);
     img.style.width=Math.round(img.naturalWidth*k)+'px';
     img.style.height=Math.round(img.naturalHeight*k)+'px';
     return true; }
@@ -1847,13 +1856,20 @@ function mountImageViewer(){
   const reset=()=>{ s=1; x=0; y=0; apply(); };
   function init(){ if(!relayout()) return;
     const m=vmemGet(vkey);
-    if(!m){ reset(); return; }
     const r=stage.getBoundingClientRect();
-    s=Math.min(24, Math.max(0.15, m.s||1)); x=(m.nx||0)*r.width; y=(m.ny||0)*r.height;
-    /* 无背景版：把 SIFT 平移补偿进 x/y，人物对齐到原图位置 */
-    if(nAlign && img.naturalWidth){
-      const dispW=img.clientWidth||img.naturalWidth;
-      const kDisp=dispW/Math.max(1,img.naturalWidth);   // 显示像素/原图像素
+    /* ⚠️ 2026-12-08 修：原来 `if(!m){reset();return;}` 提前返回，
+       导致无背景版首次打开（vmem 无记录）时**补偿根本不执行**。」
+       现在无记录也给初值，继续往下走补偿。 */
+    s=m ? Math.min(24, Math.max(0.15, m.s||1)) : 1;
+    x=m ? (m.nx||0)*r.width : 0;
+    y=m ? (m.ny||0)*r.height : 0;
+    /* 无背景版：把 SIFT 平移补偿进 x/y，人物对齐到原图位置。
+       ⚠️ t 是**原图像素**，kDisp 必须用**原图的 natural 尺寸**换算，
+          不是 _n 自己的（两图 natural 不同，用错会差几倍）。 */
+    let refNW=img.naturalWidth;
+    if(nAlign && _nRefSize && _nRefSize.w) refNW=_nRefSize.w;
+    if(nAlign && refNW){
+      const kDisp=(img.clientWidth||refNW)/Math.max(1,refNW);  // 显示像素/原图像素（同 k）
       x -= nAlign.tx*kDisp*s;
       y -= nAlign.ty*kDisp*s;
     }

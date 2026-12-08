@@ -8995,3 +8995,31 @@ yunlong_3      ok=false（good=29 inlier=5）← 匹配失败，无对齐参数
 - `scripts/merge_n_variants.py`（合并 + 同步 index.js）
 - `gallery_src/index.html`（切换按钮 + vkey 共用 + SIFT 补偿）
 - 数据：`Output/gallery_v2/index.json` / `index.js`（bgVariants 1284 条）
+
+---
+
+## WF-104 无背景切换补偿未执行的修复（2026-12-08）
+
+### 症状
+页面实测 `verify_n_transform.py`：切到无背景后 `img.style.transform` 仍是
+`translate(0px,0px) scale(1)` ⇒ SIFT 补偿**根本没执行**。
+
+### 根因
+`mountImageViewer` 的 `init()`：
+```js
+const m=vmemGet(vkey);
+if(!m){ reset(); return; }       // ← 提前返回！
+... 补偿代码 ...
+```
+无背景版首次打开时 vmem 无记录 ⇒ 走 `reset()` 提前返回 ⇒ 下面的补偿不执行。
+
+### 修法
+```js
+s=m ? ... : 1;  x=m ? ... : 0;  y=m ? ... : 0;
+// 不再提前返回，继续走补偿
+```
+
+### 配套：用 refSize 同步算 k（避免异步预加载时序）
+`merge_n_variants.py` 给每个 `bgVariants[0]` 写入 `refSize`（原图 natural 尺寸，1284 条）。
+页面 `relayout()` 用 `refSize` 算 k，保证原图/无背景两态**人物显示尺寸一致**
+（原来各自算 k：2674×1545→0.39、2309×1502→0.45，同一人物一大一小）。
