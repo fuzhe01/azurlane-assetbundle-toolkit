@@ -10504,3 +10504,65 @@ final         group=idle21       p162=1 p163=1 p164=1   ← ★ 全部保留
 ③ scripts/build_talisman_state.py（新）：补 state_params 白名单（26 个）
 ④ scripts/build_clip_state_carry.py --write：重建 clip_state_carry（110 键）
 ```
+
+---
+
+## WF-138 修复 TouchIdle23/13 错误播默认 idle（2026-12-09）
+
+### 用户报告
+> 「点击 idle21 动作中的判定区错误地播放了默认 idle，
+>   idle12 动作中的 touchidle13 也是类似的问题」
+
+### 根因（真源全库统计 + 页面实测）
+```
+真源 ship_l2d.json 里 action="idle" 的行共 207 条，形态统一：
+  TouchIdle23: action_trigger={action:"idle", target:0, type:2}
+               action_trigger_active={idle:23, idle_focus:1, ignore:[...]}
+    ⇒ 语义是「切到 idle 组的**第 23 号变体**」，不是「播 idle 组」
+  TouchIdle2 : action="idle" target=0  active.idle=2
+  TouchDrag9 : action="idle" target=0  active.idle=11
+  TouchIdle28: action="idle" target=1  active.idle=28
+    ⇒ target 有 0/1 两值，但 active.idle 恒为具体变体号
+
+页面缺陷：
+  __l2ActionFor 返回 action="idle" ⇒ play('idle')
+  ⇒ 落到 idle 组第 0 帧的默认待机 ⇒ 用户看到「错误地播默认 idle」
+```
+
+### 修法（复用已有字段，不新增）
+```
+`build_ship_l2d_map.py:184-186` 已把 `action_trigger_active.idle` 导出成 `fallback_idle`，
+语义完全相同（同一個真源字段）。
+
+页面 `__l2ActionFor` 在算出 _alAct 后加：
+  if(_alAct==='idle'){
+    const _fi=Number(r.fallback_idle);
+    if(isFinite(_fi) && _fi>0) _alAct='idle'+_fi;
+  }
+  · fallback_idle>0 ⇒ 播 idle{N}
+  · fallback_idle===0 ⇒ 保持 'idle'（真源 idle:0 就是默认待机）
+```
+
+### 验收
+```
+__l2ActionFor 返回值：
+  TouchIdle23: action "idle" → "idle23"   ✅
+  TouchIdle13: action "idle" → "idle13"   ✅
+
+真实点击 TouchIdle23 @ (918,45)：
+  before   → idle21
+  t1-t6    → idle23   ← ★ 正确播 idle23，不再播默认 idle
+```
+
+### 附带澄清：判定区 6/7/8 是逐层覆盖的（用户说明）
+```
+用户：「判定区6/7/8是逐层出现的，点击6出现7并覆盖6，点击8也是如此覆盖7」
+
+实测支持：
+  · 默认状态：TouchDrag6/7/8 三者**完全同位** [19.5, 980.8, 33, 988.8]
+  · 播 idle21 后：7 → [-58.2,-526.6]（移出画布）、8 → [-24.6,-586.1]
+  · 478 个参数逐个试探，**没有一个**能驱动 7/8 的顶点
+  ⇒ 7/8 的「出现/消失」不是靠顶点移动，而是**贴图内容**变化
+  ⇒ 用户能点到的始终是 TouchDrag6 的位置，靠点击次数累加切层
+  ⇒ 数据侧差异：TouchDrag8 是 down=1+focus=1（按下即播+打断），6/7 是 ignore_action=1
+```

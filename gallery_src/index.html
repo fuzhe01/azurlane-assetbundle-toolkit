@@ -11721,6 +11721,40 @@ mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }
              命中一条 action_list ⇒ 按 `__l2ActionListIdx[drawName]` 取该条并推进指针
              ⚠️ 只在**点击取动作**时推进（本出口即点击路径），拖拽/探针不影响 */
           let _alAct = r.action || null;
+          /* ═══ 🔴 2026-12-09 用户第 1 条：`action==="idle"` 必须改播 `idle{N}` ═══
+             ## 用户报告
+             > 「点击 idle21 动作中的判定区错误地播放了默认 idle，
+             >   idle12 动作中的 touchidle13 也是类似的问题」
+             ## 真源（ship_l2d.json，全库统计）
+             ```
+             action="idle" 的行共 207 条，形态统一：
+               TouchIdle23: action_trigger={action:"idle", target:0, type:2}
+                            action_trigger_active={idle:23, idle_focus:1, ignore:[...]}
+                 ⇒ 「切到 idle 组的**第 23 号变体**」，不是「播 idle 组」
+               TouchIdle2 : action="idle" target=0  active.idle=2
+               TouchDrag9 : action="idle" target=0  active.idle=11
+               TouchIdle28: action="idle" target=1  active.idle=28
+                 ⇒ target 有两个值（0/1），但 active.idle 恒为具体变体号
+             ```
+             ## 缺陷
+             ```
+             页面把 action 当**动作组名**直接播 ⇒ play('idle')
+             ⇒ 落到 idle 组第 0 帧的默认待机 ⇒ 用户看到「错误地播默认 idle」
+             ```
+             ## 修法
+             `action==="idle"` 且 `fallback_idle`（= 真源 ata.idle）> 0 时，
+             改播 `'idle' + fallback_idle`（如 idle23）。
+             `fallback_idle===0` 时保持 `'idle'`（真源 idle:0 就是默认待机）。
+             ## 为什么复用 fallback_idle 而不是新增字段
+             `build_ship_l2d_map.py:184-186` 已把 `ata.idle` 导出成 `fallback_idle`，
+             语义完全相同（同一个真源字段）。新增字段会让两份数据有漂移风险。 */
+          try{
+            const _a0=String(_alAct||'');
+            if(_a0==='idle'){
+              const _fi=Number(r.fallback_idle);
+              if(isFinite(_fi) && _fi>0) _alAct='idle'+_fi;
+            }
+          }catch(e){}
           try{
             const _al = r.action_list;
             if(Array.isArray(_al) && _al.length > 1){
