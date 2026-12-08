@@ -22,8 +22,12 @@ params = m.get('params') or {}
 print(f'部件总数: {len(parts)}')
 print()
 
-KW = ('电视', '画面', '屏幕', '频道', '信号', '雪花', '遥控', '雪花屏',
-      'TV', 'Screen', 'Channel')
+KV = ('电视', '画面', '屏幕', '频道', '信号', '雪花', '遥控', '雪花屏',
+      '显示器', 'TV', 'Screen', 'Channel')
+# ⚠️ 2026-12-08 审核补：`显示器` 是漏检关键词。
+# 补上后电视部件是 **4 个**（Part213/225 遥控器、Part41 雪花、Part33 显示器），
+# 而 Part33「显示器」下面还有 5 个 `idleN_000` drawable —— 那才是「电视画面」的结构证据。
+KW = KV
 tv_parts = {k: v for k, v in parts.items() if any(w in str(v) for w in KW)}
 print(f'=== 名字含电视类关键词的部件: {len(tv_parts)} ===')
 for k, v in sorted(tv_parts.items()):

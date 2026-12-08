@@ -32,6 +32,10 @@ FREEZE = r"""(function(){
 })()"""
 
 # 全量 opacity 指纹 + 变化最大的 drawable
+# ⚠️⚠️ 必须带结尾的 `()`（IIFE 立即调用）——2026-12-08 审核抓到的 bug：
+#   上一版写 `})"""` 少了 `()`，CDP `Runtime.evaluate` 把**未调用的函数表达式**
+#   序列化成 `{}`（len=0）⇒ `range(len(s))` = range(0) ⇒ 循环体一次不执行
+#   ⇒ 「opacity 变化 0 个」是**恒等式**，与参数无关，100% 假阴性。
 OPACITY_SNAP = r"""(function(){
   var c=window.__l2ModelRef().internalModel.coreModel;
   var n=c.getDrawableCount(); var out=[];
@@ -39,7 +43,7 @@ OPACITY_SNAP = r"""(function(){
     try{ out.push(+c.getDrawableOpacity(d).toFixed(4)); }catch(e){ out.push(null); }
   }
   return JSON.stringify(out);
-})"""
+})()"""
 
 SETP = r"""(function(v){
   try{
