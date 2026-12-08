@@ -1119,6 +1119,49 @@ if os.path.isfile(_slot_p):
     except Exception as _e:
         print(f'[!] face_slots.json 读不出（{_e}）⇒ 本索引不挂 faces')
 
+# ═══ 🔴 2026-12-08 用户第 2 条②：过滤「不是脸贴片」的异常槽位 ═══
+# ## 用户报告
+# 「脸贴图的位置未完全贴合原图，有的比较贴合，有的则根本没有覆盖原图的对应正确位置」
+# ## 实测根因（verify_face_patch_live.py + 全量扫描）
+# ```
+# 位置计算 100% 精确：页面实测 rel 与 slot_pct 差 <0.1%（2b/a2/abeikelongbi_2/feiteliekaer_4）
+# 槽位尺寸与贴片原始尺寸 2215/2215 完全一致（宽高比差 0.0）
+# alpha 覆盖率**不是判据**：2093/2215（94%）的贴片 alpha 都是 100%
+#   （贴片是矩形裁切的脸部区域，不是带透明轮廓的脸形）
+# ⇒ 唯一可靠判据是**尺寸占比**
+# ```
+# ## 全量尺寸分布（2218 个）
+# ```
+# max(w,h):  中位 9.1%   p90 18.8%   p95 26.4%   p99 46.9%
+# 宽>55 或 高>55 : 13 个    ← 含「单维长条」（可能是真脸：ninghai_8 14%x56% 竖条脸）
+# 宽>50 且 高>40 :  7 个    ← **宽高双大 = 整张立绘**，无误杀
+# ```
+# ## 判据（宽>50% **且** 高>40%）
+# 只剔除「两个维度都大」的 —— 整幅立绘必然如此；单维长条保留（可能是脸部特写）。
+# 实测命中的 7 个：
+# ```
+# dewenjun_2  100.0%x82.4%   miaofeng_2   63.2%x88.6%
+# longxiang_3  85.8%x45.5%   botelan_2    81.6%x47.9%
+# xukufu_2     52.5%x54.7%   z52          57.2%x47.5%
+# mingqu_2     52.9%x41.3%
+# ```
+_FACE_SLOT_MAX_W = 50.0
+_FACE_SLOT_MAX_H = 40.0
+_FACE_SLOT_BAD = []
+for _k, _rec in list(_SLOTS.items()):
+    if not isinstance(_rec, dict):
+        continue
+    _pct = _rec.get('slot_pct')
+    if not (isinstance(_pct, list) and len(_pct) == 4):
+        continue
+    _w, _h = float(_pct[2]), float(_pct[3])
+    if _w > _FACE_SLOT_MAX_W and _h > _FACE_SLOT_MAX_H:
+        _FACE_SLOT_BAD.append(_k)
+        _SLOTS.pop(_k, None)
+if _FACE_SLOT_BAD:
+    print(f'[i] 剔除 {len(_FACE_SLOT_BAD)} 个「非脸贴片」槽位'
+          f'（宽>{_FACE_SLOT_MAX_W}% 且 高>{_FACE_SLOT_MAX_H}%）：{_FACE_SLOT_BAD}')
+
 # ═══ 2026-12-08：表情差分的中文名（`scripts/build_face_names.py` 产出）═══
 # 数据链：`ship_skin_expression.json`（编号←场景key）+ `character_voice.json`（场景key←中文名）
 # ⇒ `face_names.json`（painting → {编号: 中文名}）
