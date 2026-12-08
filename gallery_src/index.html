@@ -1750,6 +1750,38 @@ function mountFaceBar(sk){
         return false;
       }
       [px,py,pw,ph]=slot.slot_pct;
+      /* ═══ 🔴 2026-12-08 用户第 2 条②：贴片亚像素偏移补偿 ═══
+         ## 用户报告
+         「连原图的表情差分也有细微不贴合（像素级，如图2）」
+         ## 实测（build_face_slot_subpixel.py，2215 个）
+         ```
+         cv2.matchTemplate(TM_CCOEFF_NORMED) + 抛物线拟合亚像素：
+           可信样本 1936（NCC>0.85）：dx 中位 +0.094、dy 中位 +0.224
+           偏移 >2px 的只有 10 个（最大 7.3px：beiqi / botelan_2）
+         ⇒ 全库平均误差 0.1~0.2px，1px 以内视觉不可见
+         ```
+         ## 所以只补 >2px 的
+         索引里 `sk.faceOffset = {dx, dy, _mag, ncc}` 只对
+         「NCC>0.85 且 偏移>2px」的皮肤挂上（见 build_gallery_index.py 挂载点）。
+         `dx/dy` 单位是**原图像素** ⇒ 换算成百分比要除以 natural 尺寸。
+         ## ⚠️ 与无背景版换算的顺序
+         先做亚像素补偿（原图坐标系），再做 align 换算（原图→_n），
+         因为 faceOffset 是在**原图**上测出来的。 */
+      if(curSkin && curSkin.faceOffset){
+        try{
+          const _fo=curSkin.faceOffset;
+          const _rs0=((curSkin.bgVariants||[])[0]||{}).refSize;
+          /* 原图尺寸：无背景版时用 refSize，否则用主图 natural */
+          let _bW=0,_bH=0;
+          if(paintSrc==='n' && _rs0 && _rs0.length===2){ _bW=+_rs0[0]; _bH=+_rs0[1]; }
+          else if(main.naturalWidth){ _bW=main.naturalWidth; _bH=main.naturalHeight; }
+          if(_bW>0 && _bH>0){
+            px += Number(_fo.dx)/_bW*100;
+            py += Number(_fo.dy)/_bH*100;
+            try{ window.__l2FaceOffsetApplied={dx:_fo.dx, dy:_fo.dy, mag:_fo._mag}; }catch(e){}
+          }
+        }catch(e){ try{ window.__l2FaceOffsetErr=String(e).slice(0,80); }catch(_){} }
+      }
       /* ═══ 🔴 2026-12-08 用户截图证实：无背景版的表情贴片整个头部偏离 ═══
          ## 症状（ougen_8 图1）
          切到「无背景版」后，表情贴片贴在整个偏左上的位置（差 left -7.7%、top -2.2%）。

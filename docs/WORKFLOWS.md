@@ -9841,3 +9841,58 @@ if(paintSrc==='n' && curSkin){
 ```
 用户也确认：「**这 13 个都是表情差分**，不过大小不是一般的圆形脸贴图，
 而是各种各样的裁剪方式」。⇒ 已撤回该过滤逻辑（build_gallery_index.py）。
+
+---
+
+## WF-126 贴片亚像素偏移：全量测量与「只补 >2px」（2026-12-08）
+
+### 用户报告
+> 「连原图的表情差分也有细微不贴合（像素级，如图2）」
+
+### 全量测量方法
+`scripts/build_face_slot_subpixel.py`：
+```
+cv2.matchTemplate(TM_CCOEFF_NORMED) 在 slot_pct 附近 ±6px 搜索
+峰值邻域沿 x/y 各做抛物线拟合 → 亚像素偏移
+  d = 0.5*(f(-1)-f(+1)) / (f(-1)-2f(0)+f(+1))
+```
+
+### 测量结果（2215 个皮肤）
+```
+可信样本 1936 个（NCC>0.85）：
+  dx 中位 +0.094   dy 中位 +0.224   ← 系统偏差仅 0.1~0.2px
+  统一补偿中位值后，剩余 <0.5px 的占 70.1%
+
+偏移分档（NCC>0.85）：
+  >1px: 236 个
+  >2px:  10 个   ← 只有这些视觉可见
+  >3px:   4 个
+  >5px:   2 个（beiqi / botelan_2 = 7.3px）
+```
+
+### ⚠️ 关键判据：必须带 NCC
+低 NCC（<0.85）的偏移**不可信** —— 表情差分与主图默认脸本来就不同，
+模板匹配会跑到「别处更像」的位置：
+```
+haerxibaoweier  dy=+41.0  NCC=0.517   ← 假偏移
+xipeier_idolns  dy=+19.0  NCC=0.673   ← 假偏移
+linghangyuan1_5 dy=+21.0  NCC=0.681   ← 假偏移
+```
+分层验证证明：**偏移与 NCC 无关**（NCC 0.95-1.01 组中位偏移 0.487px，
+NCC 0.60-0.70 组 0.52px）⇒ 0.5px 是真实系统偏差，不是假象；
+但单样本的大偏移只在低 NCC 时出现 ⇒ 必须按 NCC 过滤。
+
+### 落地（只补 >2px 的 10 个）
+```
+build_gallery_index.py：sk.faceOffset = {dx, dy, _mag, ncc}
+  条件：ncc>0.85 且 |offset|>2px
+  单位：原图像素
+gallery_src/index.html layoutPatch：
+  ① 先亚像素补偿（原图坐标系）：px += dx/naturalW*100
+  ② 再 align 换算（原图→_n）
+  ⚠️ 顺序不能反：faceOffset 是在原图上测的
+```
+
+### 待办
+- [ ] 重建索引让 faceOffset 落地（需用户确认）
+- [ ] 预览图 `.diag/face_offset_preview.png`（10 个皮肤的双框对比）

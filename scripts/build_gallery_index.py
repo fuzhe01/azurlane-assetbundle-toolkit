@@ -1143,6 +1143,27 @@ if os.path.isfile(_slot_p):
 
 _FACE_SLOT_NCC_MIN = 0.5   # 仅作记录：NCC 低于此值算「贴片与槽位不符」
 
+# ═══ 🔴 2026-12-08：贴片亚像素偏移表（scripts/build_face_slot_subpixel.py 产出）═══
+# 结构：[{key, dx, dy, ncc, w, h}, ...]  dx/dy 单位=原图像素
+# 只挂「NCC>0.85 且 偏移>2px」的（见下方挂载点注释）。
+_FACE_OFFSETS = {}
+_fo_p = os.path.join(OUT, 'Paintings_v2', 'face_slot_subpixel.json')
+if os.path.isfile(_fo_p):
+    try:
+        _fo_rows = json.load(open(_fo_p, encoding='utf-8'))
+        for _r in (_fo_rows if isinstance(_fo_rows, list) else []):
+            if isinstance(_r, dict) and _r.get('key'):
+                _FACE_OFFSETS[str(_r['key'])] = _r
+        _n_big = sum(1 for _r in _FACE_OFFSETS.values()
+                     if _r.get('ncc', 0) > 0.85
+                     and ((_r.get('dx', 0) ** 2 + _r.get('dy', 0) ** 2) ** 0.5) > 2.0)
+        print(f'[i] 贴片亚像素偏移：{len(_FACE_OFFSETS)} 条，其中偏移>2px 且可信的 {_n_big} 条')
+    except Exception as _e:
+        print(f'[!] face_slot_subpixel.json 读不出（{_e}）⇒ 不做亚像素补偿')
+else:
+    print('[i] face_slot_subpixel.json 不存在 ⇒ 不做亚像素补偿'
+          '（可选：py -3 scripts/build_face_slot_subpixel.py）')
+
 # ═══ 2026-12-08：表情差分的中文名（`scripts/build_face_names.py` 产出）═══
 # 数据链：`ship_skin_expression.json`（编号←场景key）+ `character_voice.json`（场景key←中文名）
 # ⇒ `face_names.json`（painting → {编号: 中文名}）
@@ -1201,6 +1222,33 @@ for _sh in ship_list:
             continue            # 无贴片位置数据 ⇒ 跳过（免得前端画错位置）
         _sk['faces'] = ['Paintings_v2/%s_face%d.png' % (_sk['key'], _n) for _n in _nums]
         _n_faces += len(_nums)
+        # ═══ 🔴 2026-12-08 用户第 2 条②：贴片**亚像素偏移**补偿 ═══
+        # ## 用户报告
+        # 「连原图的表情差分也有细微不贴合（像素级，如图2）」
+        # ## 全量实测（scripts/build_face_slot_subpixel.py，2215 个皮肤）
+        # ```
+        # 用 cv2.matchTemplate(TM_CCOEFF_NORMED) 在 slot_pct 附近 ±6px 搜索，
+        # 峰值邻域做抛物线拟合得**亚像素**偏移：
+        #   可信样本 1936 个（NCC>0.85）
+        #   dx 中位 +0.094   dy 中位 +0.224   ← 系统偏差仅 0.1~0.2px
+        # 偏移分档：>1px 236 个 / >2px **10 个** / >3px 4 个 / 最大 7.3px
+        # ```
+        # ⇒ 全库平均误差 0.1~0.2px（远小于 1 像素），只有 10 个皮肤偏移 >2px。
+        # ## 为什么只挂「偏移 >2px」的
+        # 1px 以内视觉不可见；全库统一补偿 0.1px 的收益远小于改动风险。
+        # >2px 的才值得补（预览图 `.diag/face_offset_preview.png`）。
+        # ## ⚠️ 判据必须带 NCC
+        # 低 NCC（<0.85）的样本偏移不可信 —— 表情差分与主图默认脸本来就不同，
+        # 模板匹配会跑到「别处更像」的位置（实测有 19~41px 的假偏移）。
+        _foff = (globals().get('_FACE_OFFSETS') or {}).get(_sk['key'])
+        if _foff:
+            _mag = (_foff['dx'] ** 2 + _foff['dy'] ** 2) ** 0.5
+            if _foff.get('ncc', 0) > 0.85 and _mag > 2.0:
+                # 单位是**原图像素**；页面按主图 naturalWidth 换算成显示像素
+                _sk['faceOffset'] = {'dx': round(_foff['dx'], 2),
+                                     'dy': round(_foff['dy'], 2),
+                                     '_mag': round(_mag, 2),
+                                     'ncc': _foff['ncc']}
         # ═══ 2026-12-08 新增：表情差分的**中文名**（用户要求「每一个表情应该有对应的中文命名」）═══
         # ## 数据来源（权威，不是猜的）
         # ```
