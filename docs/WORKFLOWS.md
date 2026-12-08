@@ -9168,3 +9168,37 @@ if(hasCg&&hasRaw) push('CG');                      // 不再重复 push raw
 无背景: n*   | ougen_8_n.png | translate(68.2,16.7)  ← SIFT 补偿
 回原图: raw* | ougen_8.png   | translate(0,0)        ← 完美还原
 ```
+
+---
+
+## WF-110 静态立绘改为默认视图（2026-12-08）
+
+### 背景
+用户问「CG 是 Spine 渲染出来的吗？游戏里是把 CG 作为 Spine 展示封面？」
+核实结果：
+- ✅ CG_v2 是我们**用 spine-all.js 渲染 Spine 全部件 setup pose** 导出的（cg_export.html L35）
+- ⚠️ 「游戏皮肤详情全屏同款构图」只是 cg_export.html 的一句**注释断言**，
+  查真源配置未找到独立证据 ⇒ **不能当成游戏事实**
+
+### 决策依据（功能正确性，与 CG 语义无关）
+```
+表情差分只能配静态立绘：CG 脸与立绘各表情相关度差异极小
+  （i404_2: face0=0.8147 vs face5=0.8202 ⇒ CG 是独立画）
+无背景版已用 SIFT 并入静态立绘的 bgVariants（1329/1330 成功）
+⇒ 静态立绘是**功能完整**的主视图，CG 只是"另一构图选项"
+```
+
+### 改动
+```js
+paintSrc 默认 'cg' → 'raw'     （L1223 初始化 + L1364 setSkin）
+```
+⇒ 打开皮肤即看到静态立绘 + 表情栏可用，CG 降级为可选按钮。
+
+### 验收（页面实测）
+```
+yixian_2 默认: Paintings_v2/yixian_2.png [raw*,n,cg] faceBar=6  ✅
+ougen_8  默认: Paintings_v2/ougen_8.png  [raw*,n]
+点无背景 → ougen_8_n.png [raw,n*]  ✅
+点原图   → ougen_8.png   [raw*,n]  ✅
+```
+⚠️ 探针等待要 ≥4 秒（renderView + 图片加载），2.5 秒会读到切换前的状态造成假阴性。

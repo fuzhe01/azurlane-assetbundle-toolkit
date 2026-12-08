@@ -1220,7 +1220,7 @@ function enhanceSelect(sel){
 function debounce(fn,ms){let t;return(...a)=>{clearTimeout(t);t=setTimeout(()=>fn(...a),ms);};}
 
 /* ---------- 详情弹层 ---------- */
-let curShip=null, curSkin=null, tab='painting', paintSrc='cg';
+let curShip=null, curSkin=null, tab='painting', paintSrc='raw';
 let curVM=null;   // 当前视图的「视角记忆」提交器（切视图/关弹层时先 flush，否则最后一次滚轮会丢）
 const mask=document.getElementById('mask'), viewEl=document.getElementById('mView');
 let flySrc=null;   // 打开弹层那张卡片的缩略图：进场从这里长大，退场缩回这里
@@ -1361,7 +1361,7 @@ document.addEventListener('favchange',()=>{
   if(document.getElementById('fHas').value==='fav') apply();
   else Fav.paint();
 });
-function setSkin(sk){ curSkin=sk; paintSrc='cg'; const s=curShip;
+function setSkin(sk){ curSkin=sk; paintSrc='raw'; const s=curShip;
   renderActs();
   const nameEl=document.getElementById('mName'), pyEl=document.getElementById('mPy'), metaEl=document.getElementById('mMeta');
   /* 无皮肤的空卡（秘书舰 NPC 三族，skins=[]）：弹层里除了标题没有可看的东西。
