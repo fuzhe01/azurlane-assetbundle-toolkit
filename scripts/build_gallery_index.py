@@ -1240,11 +1240,22 @@ for _sh in ship_list:
         #   ② 0.5px 已超过亚像素拟合精度（±0.1px）
         #   ③ <0.5px 的补偿收益不可见，反而引入 ±0.1px 抖动 ⇒ 跳过
         # ```
-        # ## ⚠️ 判据必须带 NCC
+        # ## ⚠️ 判据必须带 NCC 且**槽位不能越界**
         # 低 NCC（<0.85）的偏移不可信 —— 表情差分与主图默认脸本来就不同，
         # 模板匹配会跑到「别处更像」的位置（实测有 19~41px 的假偏移）。
+        # **槽位越界（l<0 / t<0 / l+w>100 / t+h>100）的也不能补** ——
+        # 用户 2026-12-08 实测反馈：「beiqi 不该修，修完反而不对了」。
+        # 根因：槽位 top=-0.7% 超出画布顶部，贴片有一部分在原图上不存在，
+        # 模板匹配只能滑到「最像的地方」⇒ 得到假偏移 dy=+7。
+        # 实测越界的有 4 个：beiqi(-0.7) / botelan_2(-0.7) / xukufu_2(-0.3) / silverfox(-0.0)
         _foff = (globals().get('_FACE_OFFSETS') or {}).get(_sk['key'])
-        if _foff:
+        _slot = _SLOTS.get(_sk['key']) or {}
+        _sp = _slot.get('slot_pct')
+        _oob = False
+        if isinstance(_sp, list) and len(_sp) == 4:
+            _l, _t, _w, _h = (float(_sp[0]), float(_sp[1]), float(_sp[2]), float(_sp[3]))
+            _oob = (_l < 0 or _t < 0 or _l + _w > 100.5 or _t + _h > 100.5)
+        if _foff and not _oob:
             _mag = (_foff['dx'] ** 2 + _foff['dy'] ** 2) ** 0.5
             if _foff.get('ncc', 0) > 0.85 and _mag > 0.5:
                 # 单位是**原图像素**；页面按主图 naturalWidth 换算成显示像素

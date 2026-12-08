@@ -10010,3 +10010,48 @@ gallery_src/index.html layoutPatch：
 skins 2599 / bgVariants 1284 / aligned 1283 / faceOffset 1088
 faces 2117 皮肤 / 12876 张贴片
 ```
+
+---
+
+## WF-129 撤回 beiqi 等 4 个越界槽位的补偿（用户实测反馈）（2026-12-08）
+
+### 用户反馈
+> 「beiqi 不该修，修完反而不对了」
+
+### 根因（实测确认用户判断正确）
+```
+beiqi      slot = [15.8, -0.7, 82.3, 24.2]%   ← top = -0.7%（负数）
+botelan_2  slot = [ 0.3, -0.7, 81.6, 47.9]%   ← top = -0.7%
+xukufu_2   slot = [17.3, -0.3, 52.5, 54.7]%   ← top = -0.3%
+silverfox  slot = [25.5, -0.0, 33.6, 16.0]%   ← top = -0.0%
+
+共同特征：槽位**越出画布顶部**（top < 0）
+⇒ 贴片有一部分在原图上根本不存在
+⇒ 模板匹配只能滑到「最像的地方」而不是正确位置
+⇒ 得到假偏移（beiqi/botelan_2 的 dy=+7.0 就是假的）
+```
+
+### 修法
+`build_gallery_index.py` 挂 `faceOffset` 前增加**越界过滤**：
+```python
+_oob = (_l < 0 or _t < 0 or _l + _w > 100.5 or _t + _h > 100.5)
+if _foff and not _oob:  # 越界的不补
+```
+
+### 验收
+```
+faceOffset: 1088 → 1084（减少 4 个）
+  beiqi      ✅已排除    botelan_2  ✅已排除
+  xukufu_2   ✅已排除    silverfox  ✅已排除
+  dewenjun_2 ✅保留      z23_13     ✅保留      weiyan_6 ✅保留
+生产索引：skins 2599 / bgVariants 1284 / aligned 1283 / faceOffset 1084
+```
+
+### 教训
+**模板匹配的偏移必须同时满足三个条件才可信**：
+```
+① NCC > 0.85            —— 贴片与目标区域确实相似
+② |offset| > 0.5px      —— 超过拟合精度
+③ **槽位不越界**         —— 贴片完整落在原图内（本轮新增，用户实测发现）
+缺 ③ 时模板会滑到别处，产生看起来合理但完全错误的偏移。
+```
