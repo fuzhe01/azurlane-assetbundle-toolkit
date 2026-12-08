@@ -98,6 +98,13 @@ def main():
         json.dumps(idx, ensure_ascii=False, separators=(',', ':')))
     print(f'[APPLY] skins={tot_after} bgVariants={n_merge} '
           f'aligned={n_merge - n_noalign}')
+    # ⚠️ 必须同步 index.js（页面实际加载的是它 `window.GALLERY=...`）
+    # 只改 index.json 会让页面读到旧数据（2026-12-08 踩到：按钮不出现）
+    js = os.path.join(ROOT, 'Output', 'gallery_v2', 'index.js')
+    io.open(js, 'w', encoding='utf-8', newline='').write(
+        'window.GALLERY=' + json.dumps(idx, ensure_ascii=False,
+                                       separators=(',', ':')) + ';')
+    print(f'[APPLY] 已同步 index.js')
 
 
 if __name__ == '__main__':

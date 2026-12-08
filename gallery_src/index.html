@@ -1476,13 +1476,22 @@ function renderView(){
     if(!hasCg&&!hasRaw){ viewEl.innerHTML='<div class="note">该皮肤无独立立绘，只有动态资源</div>'; }
     else{
       const useCg = paintSrc==='raw' ? false : hasCg;
-      /* ★ 2026-12-08（第 4 条第二次修正）：主图**永远用 sk.image**，不再按表情换整图。
-         `_faceN.png` 是 449×501 的脸贴片，主图是 3570×2104 —— 整张替换会变成一张脸占满画面。
-         表情切换改由 mountFaceBar 用 `face_slots.json` 的 slot_pct 叠贴片实现。 */
-      const src = useCg ? P+sk.cg : P+sk.image;
-      const sw = (hasCg&&hasRaw)
-        ? `<button data-s="cg" class="${useCg?'on':''}">全屏 CG（Spine 合成）</button><button data-s="raw" class="${!useCg?'on':''}">立绘原件（painting）</button>`
-        : (hasCg?'<span class="pill">Spine setup pose 全屏 CG</span>':'<span class="pill">painting 立绘</span>');
+      /* ★ 2026-12-08（用户第 1 条）：无背景版**并入主皮肤**，作为 bgVariant 切换。
+         数据：`sk.bgVariants = [{key,image,label,align:{scale,tx,ty,corr}}]`
+         `align` 由 SIFT 特征匹配求出：X_n 原图坐标 = X 原图坐标*scale + (tx,ty)，
+         实测 scale≈1.0000/angle≈0 ⇒ **纯平移**（1330 对里 1329 对成功）。
+         ⇒ 切换时补偿这个平移，人物**丝滑不跳位**（人物区 RGB 差从 52 降到 2.94）。 */
+      const bgv=(sk.bgVariants||[]);
+      const useN = (paintSrc==='n' && bgv.length>0);
+      /* ★ 主图**永远用 sk.image**，不再按表情换整图。
+         `_faceN.png` 是脸贴片，主图是整幅立绘 —— 整张替换会变成一张脸占满画面。 */
+      const src = useN ? (P+bgv[0].image) : (useCg && !useN ? P+sk.cg : P+sk.image);
+            const swParts=[];
+      if(bgv.length) swParts.push(`<button data-s="n" class="${useN?'on':''}">无背景版</button>`);
+      if(hasCg&&hasRaw) swParts.push(`<button data-s="cg" class="${useCg&&!useN?'on':''}">全屏 CG（Spine 合成）</button><button data-s="raw" class="${!useCg&&!useN?'on':''}">立绘原件（painting）</button>`);
+      else if(hasCg) swParts.push('<span class="pill">Spine setup pose 全屏 CG</span>');
+      else if(!bgv.length) swParts.push('<span class="pill">painting 立绘</span>');
+      const sw=swParts.join('');
       viewEl.innerHTML=`<div class="fitwrap" id="imgStage"><img class="full" src="${src}" draggable="false"></div>
         <div class="srcbar">${sw}<span style="flex:1"></span><span class="pill">滚轮缩放 · 拖拽平移 · 双击100% · 全屏</span><button id="zReset">复位</button><button id="zFull">全屏</button></div>
         ${faceBarHTML(sk)}`;
@@ -1807,7 +1816,15 @@ function mountImageViewer(){
   const stage=document.getElementById('imgStage'); if(!stage)return;
   const img=stage.querySelector('img');
   let s=1,x=0,y=0;
-  const vkey=(curSkin&&curSkin.key)+'|painting';
+  /* ═══ 2026-12-08（用户第 1 条）：无背景版**继承原图视图**，人物不跳位 ═══
+     切换时读原图存的 vmem 状态（而不是让 _n 独立记一份），再按 SIFT 补偿平移。
+     这样原图/无背景来回切，人物始终在同一屏幕位置。 */
+  const vkey=(curSkin&&curSkin.key)+'|painting';   // 两态共用原图的视图记忆
+  let nAlign=null;
+  if(paintSrc==='n' && curSkin && curSkin.bgVariants && curSkin.bgVariants[0]){
+    const a=curSkin.bgVariants[0].align;
+    if(a && a.corr>0.5) nAlign=a;
+  }
   /* 存的是「偏移 ÷ 视口宽高」，不是像素：换窗口尺寸、进全屏后 init() 重算时比例不变 */
   const vm=vmemCommitter(vkey, ()=>{ const r=stage.getBoundingClientRect();
     return {s:+s.toFixed(4), nx:r.width?+(x/r.width).toFixed(5):0, ny:r.height?+(y/r.height).toFixed(5):0}; });
@@ -1832,7 +1849,15 @@ function mountImageViewer(){
     const m=vmemGet(vkey);
     if(!m){ reset(); return; }
     const r=stage.getBoundingClientRect();
-    s=Math.min(24, Math.max(0.15, m.s||1)); x=(m.nx||0)*r.width; y=(m.ny||0)*r.height; apply(); }
+    s=Math.min(24, Math.max(0.15, m.s||1)); x=(m.nx||0)*r.width; y=(m.ny||0)*r.height;
+    /* 无背景版：把 SIFT 平移补偿进 x/y，人物对齐到原图位置 */
+    if(nAlign && img.naturalWidth){
+      const dispW=img.clientWidth||img.naturalWidth;
+      const kDisp=dispW/Math.max(1,img.naturalWidth);   // 显示像素/原图像素
+      x -= nAlign.tx*kDisp*s;
+      y -= nAlign.ty*kDisp*s;
+    }
+    apply(); }
   img.addEventListener('load',init);
   stage.addEventListener('wheel',e=>{ e.preventDefault();
     const r=stage.getBoundingClientRect(), offX=img.offsetLeft, offY=img.offsetTop;

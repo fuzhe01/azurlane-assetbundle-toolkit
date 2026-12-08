@@ -8934,3 +8934,64 @@ X_n 原图坐标 = X 原图坐标 * scale + (tx, ty)
 scale≈1、angle≈0 ⇒ 纯平移
 页面显示 X_n 时按 (scale,tx,ty) 补偿，即可与 X 的人物完全重合
 ```
+
+---
+
+## WF-103 无背景版并入 + SIFT 丝滑切换（用户第 1 条）（2026-12-08）
+
+### 用户要求
+> 「『微醺与试探的距离·无背景版』应该并入『微醺与试探的距离』的静态立绘，
+>   在其下可选原图/无背景，无背景继承表情差分，两者大小对应好、丝滑切换」
+
+### 数据准备
+```
+scripts/build_n_align_sift.py  单对 SIFT 求 X/X_n 变换
+scripts/build_n_align_all.py   全量 1330 对：1329 成功（99.9%）
+                               scale 中位 1.00004、|angle| 中位 0.00°
+                               ⇒ 纯平移，无缩放无旋转
+scripts/merge_n_variants.py    把 1284 个 _n 并入主皮肤 bgVariants
+                               skins 3883 → 2599（资源总数不变）
+```
+
+### 变换验证（verify_n_align.py）
+把 X_n 按 SIFT 变换贴回 X，人物区 RGB 差：
+```
+ougen_8        52.07 → 2.94   （改善 94%）
+feiteliekaer_3 47.64 → 2.93
+adaerbote_2    66.64 → 2.41
+a2             65.76 → 1.66
+```
+叠加预览人物边缘清晰无重影 ⇒ 完全重合。
+
+### 页面实现
+```js
+// 静态立绘视图
+const bgv=(sk.bgVariants||[]);
+const useN = (paintSrc==='n' && bgv.length>0);
+const src = useN ? (P+bgv[0].image) : (useCg?P+sk.cg:P+sk.image);
+// 切换按钮：无背景版 / 全屏 CG / 立绘原件
+
+// mountImageViewer：无背景版继承原图视图状态（共用 vkey）
+const nAlign = sk.bgVariants[0].align;   // {scale,tx,ty,corr}
+// init() 里补偿 SIFT 平移：
+x -= nAlign.tx*kDisp*s;
+y -= nAlign.ty*kDisp*s;
+```
+
+### ⚠️ 踩坑：index.json 与 index.js 必须同步
+`merge_n_variants.py` 第一版只写 index.json ⇒
+页面加载的 `index.js`（`window.GALLERY=...`）还是旧的 ⇒
+`curSkin.bgVariants === undefined` ⇒ **切换按钮不出现**。
+⇒ 脚本已补写 index.js，且重建后验证 `含 bgVariants: True` / `含 2599: True`。
+
+### 异常项（2 个）
+```
+xianggelila_3  scale=2.3819  inlier=0.77   ← 疑似同画不同裁切，需单独看
+yunlong_3      ok=false（good=29 inlier=5）← 匹配失败，无对齐参数
+```
+这两个仍保留 `_n` 数据但无 `align` ⇒ 页面按钮出现但不做平移补偿（不会错，只是不丝滑）。
+
+### 相关文件
+- `scripts/merge_n_variants.py`（合并 + 同步 index.js）
+- `gallery_src/index.html`（切换按钮 + vkey 共用 + SIFT 补偿）
+- 数据：`Output/gallery_v2/index.json` / `index.js`（bgVariants 1284 条）
