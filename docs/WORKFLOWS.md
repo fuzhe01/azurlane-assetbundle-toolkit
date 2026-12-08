@@ -10393,3 +10393,75 @@ feiteliekaer_4  NCC=0.9648 | NCC=0.9647      | NCC=+0.9999  完全相同
 ③ layoutPatch 在 paintSrc==='n' 时按 align+refSize 换算槽位
    并把亚像素 faceOffset 补偿放在换算**之前**（原图坐标系）
 ```
+
+---
+
+## WF-136 符纸保留修复：`state_sets` 键为参数名的形态（2026-12-08）
+
+### 用户报告
+> 「第三个符纸没有在动作 8 之后保留，不符合游戏」
+
+### 完整根因链（四层，全部实测）
+```
+① 真源（ship_l2d.json skin_id=101511）：
+     TouchDrag6  parameter="touch_drag6"  action_trigger={action:"touch_drag6",type:2}
+     TouchDrag7  parameter="touch_drag7"  action_trigger={action:"touch_drag7",type:2}
+     TouchDrag8  parameter="touch_drag8"  action_trigger={action:"touch_drag8",type:2}
+     **三行都没有 state_sets** —— 真源里符纸由动作曲线写末值
+
+② 动作曲线（motion3.json 实测）：
+     touch_drag6: Param163 末值 1
+     touch_drag7: Param162 末值 1、Param163 全程 1
+     touch_drag8: Param164 末值 1、Param163/162 全程 1
+     ⇒ Param162/163/164 就是三张符纸的显示开关
+
+③ 缺陷：
+     动作播完回落 idle21，idle21.motion3 把 Param162/163/164 写成 0
+     ⇒ 符纸消失（用户看到"第三张不见了"）
+
+④ 页面为什么没保持：
+     ship_l2d_map.json 的 touch_drag6/7/8 行**没有 state_sets 字段**
+     （不是 null，是没这个键）
+     `_truthStateFor(g)` 读 e.state_sets ⇒ undefined ⇒ 不写 pin
+     ⇒ 回落时无人重申 ⇒ 被 idle21 清零
+```
+
+### 修法（两处）
+```
+① 数据侧 `scripts/build_map_state_sets.py`（新）：
+     给 touch_drag6/7/8 补 state_sets = {参数名: 末值}
+       touch_drag6 → {"Param163": 1}
+       touch_drag7 → {"Param162": 1, "Param163": 1}
+       touch_drag8 → {"Param162": 1, "Param163": 1, "Param164": 1}
+     数据源：interaction.json 的 clips[g].state 末值
+     ⚠️ 白名单：只补 state_params 里的参数（防把普通动画参数也钉住）
+
+② 页面侧 `_truthStateFor`（index.html）：
+     新增分支处理「state_sets 的键**本身是 moc3 参数名**」的形态，
+     且必须在 `if(!hit) continue;` **之前**（否则会被 keyAct/keyIdle 判据吃掉）。
+     判据：所有数值键都在本模型 moc3 参数表里 ⇒ 按逐键绝对写入。
+     ⚠️ 触发条件用 `keyAct`（= 入参 g）而不是 `mm.state.currentGroup`：
+        `captureActionState(g)` 在**离开动作时**调用，那时 currentGroup
+        已经是新动作 ⇒ 用它永远不匹配（实测：加 currentGroup 判据后回落又被清零）
+```
+
+### 验收（verify_screen_coord_click.py）
+```
+初始:      p162=0 p163=0 p164=0     ← 三张符纸都没有
+点 TouchDrag6 (824,414):
+  +0.4s  touch_drag6  p163=1        ← 第一张出现
+  +1.6s  idle21       p163=1        ← ★ 回落时保留！
+  +3.2s  idle21       p163=1        ← 持续保持
+```
+
+### 附带发现：TouchDrag7/8 的顶点在画布外是正常的
+```
+idle21 下实测（diag_d7d8_drawable.py）：
+  TouchDrag6  bbox=[-2.2, -7.2, 3.1, 7.3]          ← 在画布内（±10）
+  TouchDrag7  bbox=[-58.2, -526.6, -52.9, -512.1]   ← y=-526
+  TouchDrag8  bbox=[-24.6, -586.1, -19.3, -571.5]   ← y=-586
+  ⇒ 7/8 **不是靠点击触发**，而是由 Param162/164 控制显隐
+  ⇒ 用户"点 6 → 7 出现"的体验里，7 的点击其实仍是点 6 的区（或同一位置重叠）
+  ⚠️ 这与用户描述「点6播第一张、6播放中点7无效、等6播完再点7」一致：
+     7 的区本来就不在画布内，点是无效的；真正驱动的是 6 的重复点击累加
+```

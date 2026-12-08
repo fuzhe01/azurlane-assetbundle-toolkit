@@ -4640,6 +4640,47 @@ try{
           let hit=false, v=null, _mode=2;
           if(keyAct && typeof ss[keyAct]==='number'){ v=ss[keyAct]; _mode=(e.state_modes&&e.state_modes[keyAct])||2; hit=true; }
           if(!hit && keyIdle!==null && typeof ss[keyIdle]==='number'){ v=ss[keyIdle]; _mode=(e.state_modes&&e.state_modes[keyIdle])||2; hit=true; }
+          /* ═══ 🔴 2026-12-08 符纸：`state_sets` 的**键本身是 moc3 参数名**（不是动作名）═══
+             必须在 `if(!hit) continue;` **之前**判断 —— 因为符纸行的键是 `Param163`，
+             它既不是 `keyAct`（动作名 touch_drag6）也不是 `keyIdle`（idle 号），
+             所以 `hit` 恒 false ⇒ 会被下面那行 continue 掉。
+             ## 真源与缺陷
+             ```
+             TouchDrag6 真源 parameter="touch_drag6"、无 state_sets
+             符纸参数由**动作曲线**写末值（touch_drag6.motion3: Param163 末值 1）
+             但动作播完回落 idle21，idle21 曲线把 Param163 写成 0 ⇒ 符纸消失
+             ```
+             ## 判据（客观事实，不依赖留痕字段）
+             `state_sets` 的**所有数值键**都在本模型 moc3 参数表里 ⇒ 按逐键绝对写入。
+             真源里 state_sets 的键是**动作名**（touch_idle12 等），不在 moc3 表里
+             ⇒ 不会被这个分支吃掉，仍走上面的 keyAct/keyIdle 路径。
+             ## 数据来源
+             `scripts/build_map_state_sets.py` 从 interaction.json 的 state 末值生成。 */
+          if(!hit && ss && typeof ss==='object'){
+            let _keyHits=0, _keyTot=0;
+            try{
+              const _ownM=(window.__MOC3_PARAMS && window.__MOC3_PARAMS[sk.key])||null;
+              /* ⚠️ 用 `keyAct`（= 本函数的入参 g）而不是 `mm.state.currentGroup`：
+                 `captureActionState(g)` 在**离开动作时**调用，那时
+                 `mm.state.currentGroup` 已经是新动作了 ⇒ 用它会永远不匹配
+                 （实测：加 currentGroup 判据后回落又被清零）。
+                 `keyAct` 就是「正在离开的那个动作」，正是我们要钉的时刻。 */
+              const _myAct=String(e.action||'');
+              if(_ownM && _ownM.has && keyAct && _myAct && keyAct===_myAct){
+                for(const _k in ss){
+                  if(typeof ss[_k]!=='number') continue;
+                  _keyTot++;
+                  if(_ownM.has(String(_k))) _keyHits++;
+                }
+              }
+            }catch(err){}
+            if(_keyTot>0 && _keyHits===_keyTot){
+              for(const _k in ss){
+                if(typeof ss[_k]==='number') out[String(_k)]=ss[_k];
+              }
+              continue;
+            }
+          }
           if(!hit) continue;
           /* ═══ 🔴🔴 2026-11-05 **第二次修正**（§292）：目标参数名是 `e.param`，
              **`state_sets` 的键是「动作名 / idle 号」——那是查询键，不是参数名！**
