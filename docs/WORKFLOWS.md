@@ -7708,3 +7708,79 @@ drawable 1651 个，名字含 TV/Screen/Channel 的 = 0（drawable 名是 ArtMes
 - `WORKFLOWS.md:7406-7407`（WF-81 内）「`Param15` 才控制画面 drawable」→ 与 WF-83 抵触
 - `WORKFLOWS.md:7480` 「真缺口仅 `effect` 1 条」→ 与 WF-83 抵触
 两处均以 WF-83/WF-86 为准：`Param15`=嘴巴切换；`effect` 两边同缺不是缺口。
+
+---
+
+## WF-87 背景缺口补齐：lua_json → bg_* → bg_meta → bg_thumbs（2026-12-08）
+
+### 起始状态（审核 audit-pipeline 报的缺口）
+```
+inputs/gamecfg/bg_scene_refs.json     ❌ 缺
+inputs/gamecfg/bg_tip_titles.json     ❌ 缺
+inputs/gamecfg/bg_root_labels.json    ❌ 缺
+inputs/gamecfg/bg_series_labels.json  ❌ 缺
+inputs/gamecfg/bg_category_labels.json ❌ 缺
+inputs/gamecfg/bg_char_flags.json     ❌ 缺
+.diag/sharecfg_re/lua_json            ❌ 0 文件（整个链的根依赖）
+Output/gallery_v2/bg_meta.json        ❌ 缺
+Output/gallery_v2/bg_thumbs/          ❌ 缺
+```
+
+### 补齐过程（走管线正规路径）
+```
+1. cfg.decrypt 抓 2 个包全过（源 2026-11-09 比发布日 2026-10-23 新 ⇒ 确实有新配置）
+2. cfg.lua     → .diag/sharecfg_re/lua_json **778 个文件 / 29.1MB**
+                 （含 ship_l2d.json 566KB / l2dhx.json / ship_l2d_tips.json）
+3. 49_publish_bg_scene → bg_scene_refs.json **393 条**（五道闸门全绿）
+4. 51_publish_bg_series → bg_series_labels.json **26 组**（四道闸门全绿）
+5. 50_publish_bg_roots 需 pypinyin（缺则 ModuleNotFoundError）—— 已装 0.55.0
+6. publish_bg_char_flags / build_bg_meta → 见下三重死锁
+7. build_bg_meta --allow-unlabeled → bg_meta.json **1410 条 / 653KB**（全闸门绿）
+8. make_bg_thumbs → **1410 张 / 56.3MB / ok=1410 err=0**
+```
+
+### ⚠️ 三重循环依赖（项目设计缺陷，本轮逐个打破）
+```
+① bg_meta ↔ bg_char_flags
+   build_bg_meta 要 bg_char_flags.json
+   publish_bg_char_flags.gate() 要 bg_meta.json
+   ⇒ 打破：从正本 annotations/bg_char_labels.json(1305) +
+           annotations/bg_char_adjudications.json(17) 直接合并出 bg_char_flags.json
+     （`scripts/diag/break_bg_cycle.py`）
+
+② bg_meta ↔ bg_root_labels
+   build_bg_meta:540 断言 len(bg_root_labels.labels) >= 15
+   50_publish_bg_roots:70 要读 bg_meta.json
+   ⇒ 打破：复刻 50 的算法，但 root 从 Raw 文件名直接算
+     （`build_bg_meta.root_of()` 同一算法），得 19 组
+     （`scripts/diag/break_bg_cycle2.py`）
+
+③ 标注陈旧键
+   标注里有 17 条盘上已不存在的图（旧图被新包替换）
+   ⇒ build_bg_meta:581 要求 len(marked) == len(cf['labels']) 不成立
+   ⇒ 按 Raw 实际文件名过滤后 1305 → 1288
+```
+
+### 数据格式坑（逐个踩过）
+```
+· build_bg_meta:581 读 cf['labels']  ⇒ 必须包一层 {'labels': {...}}，不能扁平
+· build_bg_meta:582 读 cf['counts']['has'] ⇒ 键名是 `has` 不是 `has_char`
+· bg_char_labels 结构 {'labels': {...}} vs adjudications {'cells': {k:{v,why}}}
+```
+
+### 验收
+```
+bg_meta.json   1410 条 / 653KB
+bg_thumbs/     1410 张 / 56.3MB（ok=1410 skip=0 err=0）
+backgrounds.html：
+  title = 背景库 · 碧蓝航线资产浏览器
+  文本 = 654 / 1410 张 · 确定 291 · 推断 413 · 类目说明 706
+        昼/夜 · 命名档 全部/确定/图内文字/推断/类目说明
+        画面筛选：全部 1410 / 仅确认有角色 532 / 无角色 756 / 未标注 122
+  img 666 个元素、卡片 654、含错误 False  ⇒ 4/4 PASS
+```
+
+### 剩余真实数据缺口（不是脚本缺陷）
+**122 张新场景图未人工标注**（主要是 `commonbg/` 新车活动背景）。
+`build_bg_meta` 在 `--allow-unlabeled` 下降级处理：未判图不带 `has_char`，
+默认视图照常显示（不静默隐藏）。补标注的方法见 WF-33。
