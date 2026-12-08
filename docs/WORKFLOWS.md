@@ -8210,3 +8210,65 @@ inputs/azdata/ship_skin_template.json（2887 行，**全量**）→ 字段 `name
 deploy_gallery --check：同 inode 32/32，内容漂移 0
 正式区 counts：ships 842 / skins 3883 / npc 0 / other 44
 ```
+
+---
+
+## WF-93 皮肤名兜底再修：多档候选 + 占位符先展开后清洗（2026-12-08）
+
+### 上一轮（WF-92）遗留 61 个未解析，本轮降到 40（1.03%）
+
+### 三处修法
+
+#### ① 候选 key 要多档试，不能「一次剥到底」
+```
+gushouchuan_2_tolove_n  模板里是 gushouchuan_2_tolove（只剥 _n，留来源标记）
+paidi_2_doa_n           模板里是 paidi_2_DOA（大小写不同 + 只剥 _n）
+liangyue_2              模板里就是 liangyue_2
+```
+旧写法把 `_n` 与来源标记**一起剥光** ⇒ 得 `gushouchuan_2` ⇒ 模板里没有。
+改成四档递进：
+```python
+_add(stem)                                  # ① 原值
+剥 ART_ONLY（_n/_hx）         → _add      # ②
+再剥 SOURCE_SUF（doa/tolove） → _add      # ③
+再剥数字                      → _add      # ④
+```
+
+#### ② 🔴 顺序致命：必须**先取原文再展开**，不能先 `_clean_cn`
+```python
+# ❌ 旧写法（永远不触发展开分支）
+_n = _clean_cn(_t.get('name'))          # '{namecode:27}、伴你在海边！' → ''
+if _n and PLACEH.search(_n): ...        # '' 不含占位符 ⇒ 永不进
+
+# ✅ 新写法
+_raw_n = _t.get('name') or ''
+if PLACEH.search(_raw_n):
+    _raw_n = expand_placeholder(_raw_n, ship_name) or ''
+_n = _clean_cn(_raw_n)
+```
+`_clean_cn()` 把 `{namecode:NNN}` 判成**无效名并返回空串**（这是它设计如此），
+所以先清洗就永远看不到占位符。
+
+#### ③ `_SKIN_TPL_LOWER` 的 `setdefault` 没问题
+实测模板里只有 `u556` / `U556` 一组大小写冲突，且两边 name 相同 ⇒ 无影响。
+
+### 效果
+```
+未解析: 61 (1.6%) → 40 (1.03%)
+修好的实例：
+  liangyue_2   「皮肤2」→「凉月、伴你在海边！」      （namecode 展开）
+  xuefeng_2    「皮肤2」→「秋千上的雪风大人」        （namecode 展开）
+  mingshi_4    「皮肤4」→「明石_在A1摊位喵！」       （namecode 展开）
+  tengbo_2     「皮肤2」→「藤波的秘密穿搭」          （namecode 展开）
+```
+
+### 剩余 40 个的定性（**保持「皮肤N」是正确行为**）
+| 类别 | 数量 | 原因 |
+|---|---|---|
+| 秘书舰三族（`linghangyuan*` / `lingyangzhe*` / `tansuozhe*`）| **35** | `ship_skin_template.json` 里**只有 3 行**（`_1_1`=TB、`_1_5`=超级AI-TC、`_3_2`=数据集），其余 35 个皮肤模板里确实没名字。`npc_painting_name.json` 只有**角色名**（「领航员-TB」），不是皮肤名 |
+| `shiyu_2` / `xifujiniya_2` / `luoen_3` | 3 | 模板 name 是 `{namecode:NNN}` 展开后**等于舰名**（如罗恩），按既有判据「展开结果等于舰名不算皮肤名」正确过滤 |
+| `gaoxiong_6_n_ex` | 1 | 模板无此行（`_ex` 是活动特供）|
+| `aimudeng_4_npc` | 1 | `_npc` 后缀的遗留条目 |
+
+⇒ 剩余 40 个**不是代码缺陷**，是数据本身没有名字。
+   若将来 `ship_skin_template.json` 补了这些行，代码会自动取到（无需再改）。

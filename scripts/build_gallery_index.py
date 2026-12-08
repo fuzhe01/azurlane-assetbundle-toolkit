@@ -386,13 +386,58 @@ def true_label(stem, base, ship_name=''):
     _tpb = globals().get('_SKIN_TPL_BY_PAINTING') or {}
     _tpl_lo = globals().get('_SKIN_TPL_LOWER') or {}
     if _tpb:
-        _toks3 = stem.split('_')
+        # ═══ 候选 key 要按「从长到短」多档试，不能只试剥完的 ═══
+        # 实测三种形态，剥法各不相同：
+        # ```
+        # gushouchuan_2_tolove_n  → 模板里是 gushouchuan_2_tolove（只剥 _n，留来源标记）
+        # paidi_2_doa_n           → 模板里是 paidi_2_DOA（大小写不同 + 只剥 _n）
+        # liangyue_2              → 模板里就是 liangyue_2
+        # ```
+        # 旧写法把 `_n` 与来源标记**一起剥光** ⇒ 得 `gushouchuan_2` ⇒ 模板里没有。
+        _cands = []
+        _seen_c = set()
+
+        def _add(x):
+            if x and x not in _seen_c:
+                _seen_c.add(x)
+                _cands.append(x)
+
+        _add(stem)                                # ① 原值
+        _t4 = stem.split('_')
+        # ② 只剥 ART_ONLY（`_n`/`_hx`）
+        while len(_t4) > 1 and _t4[-1] in ART_ONLY:
+            _t4.pop()
+        _add('_'.join(_t4))
+        # ③ 再剥 SOURCE_SUF（`doa`/`tolove`/`ger`…）
+        _t5 = list(_t4)
+        while len(_t5) > 1 and _t5[-1] in SOURCE_SUF:
+            _t5.pop()
+        _add('_'.join(_t5))
+        # ④ 剥数字（`liangyue_2` → `liangyue`）
+        _t6 = list(_t5)
+        while len(_t6) > 1 and re.fullmatch(r'\d+', _t6[-1]):
+            _t6.pop()
+        _add('_'.join(_t6))
+
+        # 画法标记（用于拼接返回的 label）
         _tail3 = []
-        while len(_toks3) > 1 and (_toks3[-1] in ART_ONLY or _toks3[-1] in SOURCE_SUF):
-            _tail3.insert(0, _toks3.pop())
-        for _cand in ['_'.join(_toks3), stem]:
+        _t7 = stem.split('_')
+        while len(_t7) > 1 and (_t7[-1] in ART_ONLY or _t7[-1] in SOURCE_SUF):
+            _tail3.insert(0, _t7.pop())
+
+        for _cand in _cands:
             _t = _tpb.get(_cand) or _tpl_lo.get(_cand.lower()) or {}
-            _n = _clean_cn(_t.get('name'))
+            if not _t:
+                continue
+            # ═══ 🔴 顺序很重要：先取**原文**，再决定要不要展开 ═══
+            # `_clean_cn()` 把 `{namecode:NNN}` 判成**无效名并返回空串**
+            # ⇒ 若先 `_clean_cn` 再判 `PLACEH.search`，永远看不到占位符，
+            #   展开分支永远不触发（本轮实测踩到：`liangyue_2` 的 name 是
+            #   `{namecode:27}、伴你在海边！`，`_clean_cn` 直接给 ''）。
+            _raw_n = _t.get('name') or ''
+            if isinstance(_raw_n, str) and PLACEH.search(_raw_n):
+                _raw_n = expand_placeholder(_raw_n, ship_name) or ''
+            _n = _clean_cn(_raw_n)
             if _n and not PLACEH.search(_n) and _n != ship_name:
                 _marks = [ART_ONLY[t] for t in _tail3 if t in ART_ONLY]
                 return '·'.join([_n] + _marks)
