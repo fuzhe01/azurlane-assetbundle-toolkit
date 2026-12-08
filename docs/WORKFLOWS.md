@@ -9530,3 +9530,55 @@ if(Number(mode)===1){
 ③ paramExec.commit 防御性夹紧                   → 修（WF-117）
 ④ listenerApply 把累加值污染进 pin 表           → 修（本条）
 ```
+
+---
+
+## WF-119 审核 P0/P1 修复：三处 pin 写入点统一（2026-12-08）
+
+### 审核 audit-tv-wrap 发现的问题
+```
+P0-1  onUp 内两处 pin 写入未修（L17987/L18250），全库 75 个污染点残留
+P0-2  验收探针绕过真实入口（调 __l2ListenerApply，不走 onUp），结论不可外推
+P1-1  _isAccumParam 判据方向错误（只查「自己 parameter 是它」的行，
+      漏掉「别人 change 里指向我」的情况），且是零调用点死代码
+P1-2  delete asL[tgt] 无条件删，可能误删 mode=2 语义
+      （9 模型 24 参数同时有 kind=1 与 kind=2 的 change）
+```
+
+### 本轮修复
+1. **判据提取为单一函数** `_isAccumForZone(pid, zone)`：
+   ```
+   ✅ 查所有行，其 listener_data.change 里存在
+      kind===1 && 目标区名 == 当前点击区名
+   ```
+   **定义位置移到 L4783**（`_listenerApplyFor` 之前）——
+   本项目已四次栽在「引用后定义的 const」（TDZ 被 catch 吞掉 ⇒ 判据恒 false），
+   这次显式把定义放所有调用点之前。
+
+2. **三处写入点统一调用同一判据**：
+   ```
+   L12040  fireTrigger      ✅（原已修，改用共享函数）
+   L18019  onUp 第一处       ✅（本轮新修）
+   L18288  onUp 第二处       ✅（本轮新修）
+   ```
+
+3. **P1-2 修**：`delete` 前判 `_hasAbsChangeFor(tgt)` ——
+   该参数若还有 kind=2 的绝对赋值，pin 必须保留。
+
+4. **删除死代码**：移除判据方向错误的 `_isAccumParam`（20 行）。
+
+### 验收（verify_pin_realptr.py，含哨兵区分力）
+```
+accumFn:   "function"     ← 函数已挂载
+accumD27:  true           ← 判据对 d27 正确返回 true
+pinD27:    "ABSENT"       ← 三处都不写 pin
+哨兵测试:  植入 99 → 读到 99 → 证明 delete 生效（不是「空表假象」）
+```
+d27 wrap 保持有效：`d27core = 1,2,0,1,2,0`，`t27 = 1..6`。
+
+### ⚠️ 遗留（审核 P2-1，非本轮引入）
+`TouchDrag23` 的判定区顶点在画布外（y=-27710，画布高 805），
+`__L2_LOCALHIT` 60×60 网格扫描命中 0 点 ⇒ **用户真实点击点不到电视换台区**。
+这与 WF-118 记的「TouchDrag23/24 顶点在 y=694/843、画布高仅 20」一致。
+⇒ 当前 `1-2-3-1-2-3` 只能靠直接调函数复现，不是真实交互。
+⇒ 这是**独立的展示层问题**（判定区几何），需单独立项。
