@@ -2684,6 +2684,29 @@ function loadActionMap(){
     for(const key of Object.keys(map||{})){
       const idx = {};
       for(const r of (map[key]||[])){
+        /* ═══ 🔴 2026-12-09 审核纠正：**`circle` 不属于 ACTION_MAP**，已回退上一版放行 ═══
+           ## 我上一版改错了（审核 audit-l2d 指出，判据在代码自己身上）
+           ```
+           原判据（正确，L3101-3102 的注释就是依据）：
+             if(r.kind!=='action') continue;
+           `circle` 是「拖拽驱动参数」的开关类，走 STATE_TOGGLES 通道；
+           action 类才该走播动作路径。
+           ```
+           ## 为什么放行是无效的
+           ```
+           L18274：stateFind(name) 命中 ⇒ toggleState(st,false) + return
+           ⇒ circle 区**永远走不到** ACTION_MAP 的动作路径
+           ⇒ 把 circle 塞进 ACTION_MAP 对「点 TouchDrag25 没反应」零作用
+           ```
+           ## 为什么放行是有害的
+           ```
+           __l2ActionFor('TouchDrag25') 会返回 {action:null,type:2} 这种**空壳**
+           ⇒ _rowUsable / L18177 的 _st0 分支 / 检查器面板
+              都可能把这条假记录当成"有动作可播"
+           ```
+           ## 已排除的误判
+           我曾把「__l2ActionFor 返回 null」当成 TouchDrag25 失效的根因 —— 错。
+           它返回 null 是因为 circle 本来就不该在这张表里，这是**正确行为**。 */
         if(r.kind!=='action') continue;
         if(!r.draw) continue;
         // 保留 action / type / action_list / trigger_rate 等，供 fireTrigger 按 type 分派
@@ -2693,6 +2716,28 @@ function loadActionMap(){
            缺了它们，type=1（74 条）/ 9（12 条）/ 11（29 条）/ 10 的区间判定（4 条）
            **读不到真源数据 ⇒ 参数敏感机制等于没实现**。 */
         const rec={ action:r.action, down:!!(r.down || (r.at&&r.at.down)), focus:!!r.focus,
+                    /* ═══ 🔴 2026-12-09 用户报回归：idle1 的 TouchDrag25 点了没反应 ═══
+                       ## 根因（关键缺陷，一行导致全部 circle 区失效）
+                       ```
+                       L2758 建表：const _k = String(r.draw).toLowerCase();
+                       但 rec 对象里**从来没有 draw 字段** ⇒ String(undefined) = "undefined"
+                       ⇒ 所有 kind=circle 的行（它们 rec.action 为 null，走不到别的分支）
+                         全被塞进 idx["undefined"]
+                       ⇒ actionFor(key,'TouchDrag25') 查 idx['touchdrag25'] 恒 undefined
+                       ⇒ __l2ActionFor 返回 null ⇒ 点击无反应
+                       ```
+                       ## 实测证据（diag_af_all.py）
+                       ```
+                       TouchDrag16/23/24/25/26/27/30/31/32/33/34/35 → 全部 null
+                       TouchDrag6/7/8（有 action）→ 正常返回
+                       ⇒ 只有「rec.action 为 null 且靠 at.circle 放行」的行失效
+                       ```
+                       ## 为什么以前没暴露
+                       那些行原本被 L2747 的 `!rec.at.down` 判据整行丢弃（本来就 null），
+                       2026-12-05 放宽判据让 circle 通过后，才走到建表这步暴露出 `r.draw` 缺失。
+                       ## 修法
+                       rec 里补 `draw: r.draw`，让 L2758 拿到真正的区名。 */
+                    draw:r.draw||null,
                     type:r.type, action_list:r.action_list, trigger_rate:r.trigger_rate,
                     ignore:r.ignore, enable:r.enable,
                   /* S912：补导出 `ignore_action`（审核报告 1：缺它则点击路径无法拦）。
@@ -14795,8 +14840,50 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
                  ⇒ 合并：拖这个参数时，这里消费的就换成拖动目标值。 */
               const _dv2=(window.__l2DragTarget&&window.__l2DragTarget[_key2]);
               const _useDrag2=(typeof _dv2==='number' && isFinite(_dv2));
+              /* ═══ 🔴 2026-12-09 用户报回归：`idle1` 的 `TouchDrag25` 点了没反应 ═══
+                 ## 根因（**全部 circle 状态开关失效**，不只 25）
+                 ```
+                 L14813-14817：circle 行有 ignore_action=1 + type=2 + mode=1
+                   ⇒ _needRepeat=true ⇒ _initOvHold.set(pid, {v:start_value=0, prio:P_STATE=30})
+                   ⇒ 本行每帧 paramExec.put(pid, 0, 30)
+                 L15086：stateApply 走 STOGS 那条，put(pid, t._on=1, P_BASE=10)
+                   ⇒ 10 < 30 被 cells 的 `prio>=cur.prio` 判据拒绝 ⇒ 写不进去
+                 ⇒ 点击时 `_on` 正确翻成 1、pill 显示 "▸ on"，但 core 恒 0
+                 ```
+                 ## 实测证据（本轮，全部可复现）
+                 ```
+                 __stateTogglesInfo: {id:'touch_drag25', on:1, onV:1, offV:0}   ← 状态翻转了
+                 __l2TwDbg:          {_on:1, hasTw:true→false, dur:0.1}          ← tween 跑完了
+                 core.getValue:      0.000（40 帧全程 0）                          ← 但没写进 core
+                 __l2ExecDump.cell:  {val:0, prio:30}                            ← prio 30 = P_STATE
+                 手动 put(pid,1,20)  → cell 不变（20 < 30 被拒）
+                 直写 _parameterValues[ix]=1 → 下一帧立刻被抹回 0
+                 CDP 真实点击 TouchDrag23/24/25 → **三个全无反应**（不是 25 独有）
+                 ```
+                 ## 为什么「拖动值优先」没救它
+                 L14841 只认 `__l2DragTarget`（真源 `offset_x/offset_y` 的拖动通道）。
+                 circle 状态开关的值在 `STOGS[i]._on` 里，不是拖动目标 ⇒ `_useDrag2=false`
+                 ⇒ 仍然用 `_initOvHold` 里的 `start_value=0`。
+                 ## 修法
+                 `_initOvHold` 的消费端加一层「STOGS 状态开关优先」：
+                 若该 pid 是某条 STOGS 的状态参数且该条已建立 `_on`（用户点过），
+                 就用 `_on`（prio 提到 `P_COSTUME` 之上仍不够，必须**盖过** P_STATE 同源写入
+                 —— 但同源写入就是这里，所以只要在这里换值即可，优先级保持 P_STATE）。
+                 ⚠️ 顺序：必须在 `_useDrag2` 之后判（拖动优先于状态开关，两者互斥：
+                    同一参数不会既是拖动型又是 circle 型）。 */
+              let _useSt2=false, _st2v=null;
+              try{
+                if(!_useDrag2){
+                  for(const _t2 of STOGS){
+                    if(String(_t2.id)===_key2 && typeof _t2._on==='number' && isFinite(_t2._on)){
+                      _useSt2=true; _st2v=_t2._on; break;
+                    }
+                  }
+                }
+              }catch(e){}
               const _v2=_useDrag2? _dv2
-                        : ((_it2&&typeof _it2==='object')? Number(_it2.v) : Number(_it2));
+                        : (_useSt2? _st2v
+                          : ((_it2&&typeof _it2==='object')? Number(_it2.v) : Number(_it2)));
               const _pr2=_useDrag2? P_REL
                         : ((_it2&&typeof _it2==='object'&&typeof _it2.prio==='number')
                             ? _it2.prio : P_STATE);

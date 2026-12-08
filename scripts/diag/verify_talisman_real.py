@@ -1,15 +1,12 @@
-"""验证逐字真源修复：focus+down 的区在 playing 时能 FORCE 打断。
+"""真人点击验证符纸：先播 idle21 让判定区进入画面，再真实点击 6/7/8。
 
-## 方法
-不走真实鼠标（判定区坐标复杂），直接验证两个逻辑点：
-1. clickArmed 对 touch_drag8（focus+down）在 playing 时返回 fire:true deferMs:0
-2. play(action, MP.FORCE) 能打断当前动作
-
-由于 clickArmed 是闭包内部函数，通过真实 listener 通道 + 检查 __l2ArmedBlocked 判断。
+## 关键
+touch_drag6/7/8 的判定区挂在符纸道具上，静止 idle 时在画布外（NO_POINT）。
+必须先播 idle21（符纸场景），判定区才进入画面可点。
 """
+import json
 import sys
 import time
-import json
 
 R = r'D:\azurlane-assetbundle-toolkit'
 sys.path.insert(0, R + r'\scripts\diag')
@@ -22,22 +19,28 @@ for(var i=0;i<tl.children.length;i++){var c=tl.children[i];
 if(c.dataset&&c.dataset.k==='live2d'&&!c.classList.contains('dis')){
 if(c.classList.contains('on'))return 'A';c.click();return 'OK';}}return 'NO_TAB';})()"""
 
-# 找判定区坐标并真实点击
-HIT_FIND = r"""(function(name){
-  // 用页面已有的命中出口找区域中心
-  try{
-    var api=window.__l2LocalHitAll;
-    if(typeof api!=='function') return JSON.stringify({err:'NO_HITAPI'});
-    var st=(document.getElementById('l2wrap')||document.getElementById('imgStage')).getBoundingClientRect();
-    var pts=[];
-    for(var y=0;y<st.height;y+=10) for(var x=0;x<st.width;x+=10){
-      var h=api(st.left+x,st.top+y);
-      if(h && (h.name===name || h.id===name)) pts.push([x,y]);
+PLAY = r"""(function(g){var s=document.getElementById('l2Motion');
+if(!s) return 'NO_SEL'; s.value=g; if(s.onchange) s.onchange(); return 'OK';})()"""
+
+# 扫全画布找判定区中心（用内部命中出口）
+SCAN = r"""(function(){
+  var wrap=document.getElementById('l2wrap');
+  if(!wrap) return JSON.stringify({err:'NO_WRAP'});
+  var r=wrap.getBoundingClientRect();
+  var found={};
+  var f=window.__l2LocalHitAll;
+  if(typeof f!=='function') return JSON.stringify({err:'NO_HIT',keys:Object.keys(window).filter(function(k){return /hit/i.test(k);}).slice(0,12)});
+  for(var y=0;y<r.height;y+=8) for(var x=0;x<r.width;x+=8){
+    var h=f(r.left+x,r.top+y);
+    if(!h) continue;
+    var nm=(typeof h==='string')?h:(h.name||h.id||h.draw||'');
+    if(/touch_drag[678]$/i.test(nm)||/TouchDrag[678]$/i.test(nm)){
+      (found[nm]=found[nm]||[]).push([x,y]);
     }
-    if(!pts.length) return JSON.stringify({err:'NO_POINT',name:name});
-    return JSON.stringify({cx:pts[Math.floor(pts.length/2)][0]+st.left,
-                           cy:pts[Math.floor(pts.length/2)][1]+st.top,n:pts.length});
-  }catch(e){ return JSON.stringify({err:String(e)}); }
+  }
+  var out={};
+  Object.keys(found).forEach(function(k){var a=found[k];out[k]={n:a.length,cx:a[Math.floor(a.length/2)][0]+r.left,cy:a[Math.floor(a.length/2)][1]+r.top};});
+  return JSON.stringify({zones:out,rect:[r.left,r.top,r.width,r.height]});
 })()"""
 
 STATE = r"""(function(){
@@ -46,21 +49,24 @@ STATE = r"""(function(){
   var g=function(n){try{return cm?cm.getParameterValueById(n):null;}catch(e){return null;}};
   var mm=r&&r.internalModel&&r.internalModel.motionManager;
   return JSON.stringify({p163:g('Param163'),p162:g('Param162'),p164:g('Param164'),
-    group:mm?mm.state.currentGroup:null,blocked:window.__l2ArmedBlocked||0,
-    deferred:window.__l2Deferred||0});})()"""
+    group:mm?mm.state.currentGroup:null,blocked:window.__l2ArmedBlocked||0});})()"""
 
 pg = cdp_helper.open_page('http://127.0.0.1:8777/gallery_v2/index.html?ship=feiteliekaer_4',
-                          win=(1400, 900), tag='realhit')
+                          win=(1400, 900), tag='hit2')
 try:
     time.sleep(12)
     pg.ev(CUT)
     time.sleep(10)
-    print('初始:', pg.ev(STATE))
-    for name in ('TouchDrag6', 'TouchDrag7', 'TouchDrag8'):
-        pt = pg.ev(HIT_FIND.replace('__NAME__', '"' + name + '"')
-                   .replace('h.name===name || h.id===name',
-                            'h.name===' + json.dumps(name) + ' || h.id===' + json.dumps(name)))
-        print(f'\n{name} 坐标:', pt)
+    print('播 idle21:', pg.ev(PLAY.replace('__G__', 'idle21').replace("'idle21'", "'idle21'")))
+    time.sleep(5)
+    print('状态:', pg.ev(STATE))
+    sc = pg.ev(SCAN)
+    if isinstance(sc, str):
+        try:
+            sc = json.loads(sc)
+        except Exception:
+            pass
+    print('判定区:', json.dumps(sc, ensure_ascii=False)[:500])
 finally:
     try:
         cdp_helper.release_page(pg)

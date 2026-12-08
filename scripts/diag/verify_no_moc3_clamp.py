@@ -23,8 +23,21 @@ sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 from cdp_tab import Tab
 
 SHIP = os.environ.get('SHIP', 'feiteliekaer_4')
-URL = 'http://127.0.0.1:8777/gallery_v2/index.html?ship=%s&tab=live2d' % SHIP
+URL = 'http://127.0.0.1:8777/gallery_v2/index.html?ship=%s' % SHIP
 FAILS = []
+
+# tab 不是 URL 参数（技能 §41），必须真实点击 mTabs 的 live2d 项
+OPEN_L2D = r"""(function(){
+  var tl=document.getElementById('mTabs'); if(!tl) return 'NO_TABS';
+  for(var i=0;i<tl.children.length;i++){
+    var c=tl.children[i];
+    if(c.dataset && c.dataset.k==='live2d' && !c.classList.contains('dis')){
+      if(c.classList.contains('on')) return 'ALREADY';
+      c.click(); return 'CLICKED';
+    }
+  }
+  return 'NO_L2D_TAB';
+})()"""
 
 
 def ok(n, c, d=''):
@@ -59,6 +72,14 @@ def main():
     print('== 撤回 moc3 钳制后的验证（%s）==' % SHIP)
     tab = Tab(URL)
     try:
+        # 先等页面加载（window.GALLERY 就绪），否则 mTabs 还是 null
+        for _ in range(120):
+            if tab.ev("(function(){return typeof window.GALLERY==='object'?1:0})()") == 1:
+                break
+            time.sleep(0.5)
+        # tab 不是 URL 参数：必须真实点击 mTabs 的 live2d 项，否则模型永不加载
+        print('  切 live2d tab:', tab.ev(OPEN_L2D))
+        time.sleep(2)
         for _ in range(90):
             if tab.ev("(function(){var m=window.__l2ModelRef&&window.__l2ModelRef();"
                       "return m?1:0})()") == 1:

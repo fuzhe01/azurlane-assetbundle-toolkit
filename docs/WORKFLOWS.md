@@ -10566,3 +10566,75 @@ __l2ActionFor 返回值：
   ⇒ 用户能点到的始终是 TouchDrag6 的位置，靠点击次数累加切层
   ⇒ 数据侧差异：TouchDrag8 是 down=1+focus=1（按下即播+打断），6/7 是 ignore_action=1
 ```
+
+---
+
+## WF-139 修复全部 circle 状态开关点击无反应（2026-12-09）
+
+### 用户报告
+> 「之前的某些操作造成了回归，一些画面中判定区没有反应了，比如 idle1 的 touchdrag25」
+
+### 完整根因链（四层，全部实测闭合）
+```
+① 数据层：kind='circle' 的行（14 条）→ ensureStateToggles 只取有 param 的 6 条
+   进 STATE_TOGGLES（实测 stCount=6，含 touch_drag16/23/24/25/36/37）  ✅ 正常
+
+② 点击层：hitAt 正确返回 'TouchDrag25'
+   hitAll=['TouchDrag25']、localHit='TouchDrag25'、几何不重叠     ✅ 正常
+
+③ 状态层：toggleState 执行了
+   __stateTogglesInfo: on 0→1；__l2TwDbg: _on=1, hasTw=true→false  ✅ 正常
+   pill 显示 "touch_drag25 ▸ on"                                    ✅ 正常
+
+④ **写入层：参数写不进 core**（真正的缺陷）
+   ```
+   L14813-14817（_initOvHold 登记）：
+     circle 行有 ignore_action=1 + type=2 + mode=1
+     ⇒ _needRepeat=true
+     ⇒ _initOvHold.set('touch_drag25', {v: start_value=0, prio: P_STATE=30})
+   L14880（每帧消费）：
+     paramExec.put('touch_drag25', 0, 30)     ← 每帧重申 0
+   L15086（stateApply 走 STOGS）：
+     paramExec.put('touch_drag25', t._on=1, P_BASE=10)
+     ⇒ cells 的 `prio>=cur.prio` 判据：10 < 30 被拒 ⇒ 写不进去
+   ```
+```
+
+### 实测证据（全部可复现）
+```
+core 值 40 帧全程 0（高频 rAF 采样）
+__l2ExecDump.cell 恒为 {val:0, prio:30}
+手动 __l2ParamExecPut('touch_drag25', 1, 20) → cell 不变（20<30 被拒）
+直写 _parameterValues[ix]=1 → 下一帧立刻被抹回 0
+__l2ParamExecPut 的 hook 零调用（说明写入走内部 put，不经 wrapper）
+```
+
+### 修法
+`_initOvHold` 的消费端加一层「STOGS 状态开关优先」：
+```js
+let _useSt2=false, _st2v=null;
+if(!_useDrag2){
+  for(const _t2 of STOGS){
+    if(String(_t2.id)===_key2 && typeof _t2._on==='number'){ _useSt2=true; _st2v=_t2._on; break; }
+  }
+}
+const _v2 = _useDrag2 ? _dv2 : (_useSt2 ? _st2v : Number(_it2.v));
+```
+优先级顺序：拖动目标（P_REL）> STOGS 状态开关 > `_initOvHold` 的 start_value。
+三者互斥（同一参数不会既是拖动型又是 circle 型）。
+
+### 验收（CDP 真实点击，新页面各点一次）
+```
+TouchDrag23 → touch_drag23: 0 → 1   ✅
+TouchDrag24 → touch_drag24: 0 → 1   ✅
+TouchDrag25 → touch_drag25: 0 → 1   ✅
+（三个都修好，不是 25 独有）
+```
+
+### ⚠️ 附带排除的误判
+```
+❌ 「改 loadActionMap 放行 circle」—— 审核指出这是错的，circle 属于 STATE_TOGGLES 通道，
+   进 ACTION_MAP 会让 __l2ActionFor 返回空壳 {action:null,type:2} 误导裁决。**已回退**。
+❌ 「hitAt 最大下标者胜抢走 25」—— 实测 hitAll 只有 TouchDrag25 一个候选，几何不重叠。
+❌ 「两份 STOGS」—— 实测 __stateTogglesInfo 与 __l2TwDbg 读同一对象（same:true）。
+```
