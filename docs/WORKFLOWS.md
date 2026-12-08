@@ -9398,3 +9398,29 @@ return {fire:true, deferMs:0};
 - WF-114 逐字读 `live2ddrag.lua:1401-1441`，列出 8 种 down/focus/playing 组合，
   按真源改 `clickArmed` + down 分支 FORCE，**不照抄 SIREN**。
 - 审核 audit-truth-impl 独立核判据表与实现是否逐行一致（进行中）。
+
+---
+
+## WF-116 审核 audit-truth-impl 签字 + 两处注释更正（2026-12-08）
+
+### 审核结论：[一致]
+5 个必核组合全部与真源 checkClickAction 一致：
+- down=1,focus=1,playing=1（播别的/自己）⇒ fire:true defer0（打断/重复）✅
+- down=0,focus=0,playing=1 ⇒ fire:false ✅
+- down=1,focus=0,playing=1 ⇒ fire:false ✅
+FORCE 贯通正确；副作用可控（TouchHead/Body/Special 不受影响）。
+
+### 本轮更正的两处误导注释
+1. L16347「focus 区正在播别的动作 ⇒ down 分支不触发」——
+   那是 SIREN 的 clickAllowed，与真源冲突。改为按 down/focus 分列的 4 条规则。
+2. L2565「down:1 只有 3 条」——全库实测 down=1 **66 行**、focus=1 **66 行**，
+   改为准确口径并指向 clickArmed 实现。
+
+### 未改的一项（记录原因）
+审核指出 down=0 & !playing 真源是 clickTriggerTime=now+0.1（defer 100），
+页面是 defer 0；但改它会影响**所有非 down 区**（几千个判定区都慢 0.1s），
+产品观感差异 <0.1s，风险大于收益 ⇒ 保持现状，留记录。
+
+### 验证状态（诚实）
+真源规则已落地且审核逐行核过；**真机目视验证仍待用户完成**
+（符纸判定区静止态在画布外，自动探针点不到）。
