@@ -10465,3 +10465,42 @@ idle21 下实测（diag_d7d8_drawable.py）：
   ⚠️ 这与用户描述「点6播第一张、6播放中点7无效、等6播完再点7」一致：
      7 的区本来就不在画布内，点是无效的；真正驱动的是 6 的重复点击累加
 ```
+
+---
+
+## WF-137 三张符纸累加与保留全部验证通过（2026-12-08 收尾）
+
+### 实测（verify_talisman_3clicks.py，真实 pointer 事件连点）
+```
+点击点 [723, 138]（TouchDrag6 的屏幕位置）
+
+initial       group=idle21       p162=0 p163=0 p164=0
+after-click1  group=idle21       p162=0 p163=1 p164=0   ← 第一张
+after-click2  group=idle21       p162=1 p163=1 p164=0   ← 第二张（累积）
+after-click3  group=touch_drag8  p162=1 p163=1 p164=1   ← 第三张（累积 + 播动作8）
+final         group=idle21       p162=1 p163=1 p164=1   ← ★ 全部保留
+```
+
+### 与用户描述的交互规则完全吻合
+```
+用户（2026-12-08）：
+  「点6播第一张（6播放中点7无效，等6播完）；
+    7播放中点8 ⇒ 打断7，第三张立即出现；8播放中可重复点击」
+
+实测对应：
+  · 每次点击累加一张（p163 → p162 → p164）
+  · 第三张确实播 touch_drag8（用户说的"动作8"）
+  · 播完后三张全部保留（这正是之前缺失、用户报的缺陷）
+  · 7/8 的 drawable 顶点在画布外（y=-526/-586）⇒ 不能直接点，
+    实际点到的都是 TouchDrag6 的位置 —— 与用户"点7无效"的描述一致
+```
+
+### 修复清单（本次会话符纸相关）
+```
+① scripts/build_map_state_sets.py（新）：从 interaction.json 补 state_sets
+② gallery_src/index.html `_truthStateFor`：新增「state_sets 键为参数名」分支
+   · 位置：必须在 `if(!hit) continue;` 之前
+   · 触发条件：用 `keyAct`（入参 g）而非 `mm.state.currentGroup`
+③ scripts/build_talisman_state.py（新）：补 state_params 白名单（26 个）
+④ scripts/build_clip_state_carry.py --write：重建 clip_state_carry（110 键）
+```
