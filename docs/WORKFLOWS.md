@@ -9202,3 +9202,32 @@ ougen_8  默认: Paintings_v2/ougen_8.png  [raw*,n]
 点原图   → ougen_8.png   [raw*,n]  ✅
 ```
 ⚠️ 探针等待要 ≥4 秒（renderView + 图片加载），2.5 秒会读到切换前的状态造成假阴性。
+
+---
+
+## WF-111 faceBar 遮住主按钮导致真人首次点击失效（2026-12-08）
+
+### 审核发现（audit-nmerge D2/CDP）
+真人首次点击「无背景版」不生效，二次才切换。JS `.click()` 正常 ⇒ 怀疑遮挡。
+
+### 根因（elementFromPoint 实测）
+```
+点击坐标 (402,749) 命中：SPAN「表情差分 10（已命名 9）」
+链：SPAN.pill → DIV#faceBar.srcbar → DIV#mView.view.swap → ...
+而不是「无背景版」按钮
+```
+`.srcbar` 是 `position:absolute; bottom:0`（L339）。
+faceBar 也用 `.srcbar` 且没改 bottom ⇒ **两层 bar 都钉在 bottom:0，完全重叠**，
+faceBar 后渲染盖住主 srcbar 的「原图/无背景版」按钮。
+
+### 修法
+faceBar 改 `bottom:44px`（钉在主 srcbar 上方），两层不重叠。
+
+### 验收（CDP 真实鼠标事件，非 JS click）
+```
+初始 ougen_8.png translate(0,0)
+真实点击 (402,749) → ougen_8_n.png translate(68.3,16.6)
+PASS：真人首次点击生效
+```
+⚠️ 判据教训：JS `.click()` 绕过命中测试，测不出遮挡；
+   必须用 Input.dispatchMouseEvent（真实鼠标）才能暴露这类 UI bug。

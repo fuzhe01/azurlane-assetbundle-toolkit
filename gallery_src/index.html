@@ -1610,7 +1610,11 @@ function faceBarHTML(sk){
       return `<button data-f="${i+1}" title="编号 ${num}">${txt}</button>`;
     })).join('');
   const nNamed=Object.keys(fnames).length;
-  return `<div class="srcbar" id="faceBar" style="margin-top:6px">
+  /* ═══ 2026-12-08 修（审核发现真人首次点击失效）═══
+       `.srcbar` 是 absolute/bottom:0，faceBar 若也 bottom:0 会**盖住主 srcbar**
+       的「原图/无背景版」按钮（elementFromPoint 命中 faceBar 的 pill）。
+       ⇒ faceBar 钉在主 srcbar 上方（bottom:44px），两层不重叠。 */
+return `<div class="srcbar" id="faceBar" style="bottom:44px;margin-top:0">
     <span class="pill">表情差分 ${faces.length}${nNamed?`（已命名 ${nNamed}）`:''}</span>${btns}
     <span style="flex:1"></span><span class="pill">脸贴片叠加（主图不换）</span></div>`;
 }
