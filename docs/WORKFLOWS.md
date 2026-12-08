@@ -8272,3 +8272,60 @@ _n = _clean_cn(_raw_n)
 
 ⇒ 剩余 40 个**不是代码缺陷**，是数据本身没有名字。
    若将来 `ship_skin_template.json` 补了这些行，代码会自动取到（无需再改）。
+
+---
+
+## WF-94 CG_v2 全量打通：239/239 + 缩略图 + 索引收录（2026-12-08）
+
+### 起始状态
+`Output/CG_v2` 只有 164 张（两次 `ConnectionResetError` 中断），
+索引 `sk.cg` 只有 164 条，`thumbs/*_cg.webp` **0 个**。
+
+### 三步补齐
+
+#### ① 分批跑完剩余 75 个（避免连接中断）
+单次跑 239 个会在跑到 145~164 时被 `ConnectionResetError: WinError 10054` 打断。
+改按每批 25 个：
+```
+第 1 批：25/25 完成 0 失败（27 秒）
+第 2 批：25/25 完成 0 失败（31 秒）
+第 3 批：25/25 完成 0 失败（32 秒）
+⇒ CG_v2: 239 / 239，940 MB，零缺失零多余
+```
+
+#### ② 重建索引收录全部 CG
+```
+旧：sk.cg 164 条
+新：sk.cg 239 条（与 spine 数一致）
+闸门：皮肤标量补全:cg 75  [PASS] 白名单外零差异
+```
+
+#### ③ 生成 CG 缩略图
+`make_thumbs.py` 早就支持 `SRC_CG = Output/CG_v2`（L11/L18/L36），
+只是**没在有 CG 之后跑过** ⇒ `thumbs/*_cg.webp` 是 0 个，
+而 `thumbOf()` 会构造 `thumbs/<key>_cg.webp` ⇒ **缩略图 404**。
+```
+py -3 scripts/make_thumbs.py
+⇒ ok=239 skip=18364 err=0
+⇒ thumbs/*_cg.webp: 0 → 239
+```
+
+### 页面验收（实测）
+```
+URL: index.html?ship=i404（切到静态立绘 tab）
+src       = ../CG_v2/i404.png     ← sk.cg 优先于 sk.image
+complete  = True
+实际尺寸  = 2400 x 1951           ← 真的加载了
+按钮      = 全屏 CG（Spine 合成） / 立绘原件（painting） / 复位 / 全屏 / 表情1-12
+⇒ [PASS] 图片真的加载了（naturalWidth > 0）
+⇒ [PASS] src 是 CG_v2 路径
+```
+
+### 路径关系（容易搞错的地方）
+```
+页面       Output/gallery_v2/index.html
+P = '../'  ⇒ P + 'CG_v2/xxx.png' = ../CG_v2/xxx.png
+CG 实际在  Output/CG_v2/xxx.png          ✅ 与 P 解析一致
+缩略图在   Output/gallery_v2/thumbs/xxx_cg.webp  ← 相对页面同级，不用 P
+```
+⚠️ 查「CG 文件是否可访问」时别去 `Output/gallery_v2/CG_v2` 找——那里没有。
