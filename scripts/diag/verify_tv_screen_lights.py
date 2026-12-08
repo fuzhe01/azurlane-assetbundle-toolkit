@@ -63,10 +63,10 @@ PLAY = r"""(function(g){
     if(!arr.length) return 'NO_GROUP';
     mm.startMotion(g, 0, 3);
     return 'OK';
-  }catch(e){ return 'ERR:'+e; }})()"""
-# ⚠️ 结尾的 `()` 不能少 —— 少一次就是「未调用的函数表达式」，
-# CDP 会把它序列化成 {}，然后拿它当 callable 就报
-# `TypeError: (intermediate value)(...) is not a function`（本轮又踩了一次）。
+  }catch(e){ return 'ERR:'+e; }})(__G__)"""
+# ⚠️⚠️ 结尾必须是 })(arg)，不是 })()。2026-12-08 审核抓到：原写 })() 是无参 IIFE，形参 g 恒 undefined
+# ⇒ mm.definitions[undefined] 为空 ⇒ 首行 return NO_GROUP 提前退出 ⇒ 5 个动作一次都没播（脚本把 NO_GROUP 和未点亮一起打印，肉眼看不出）
+# 修法：末尾改 })(__G__)，调用时用 replace 填真实组名。
 
 STOP = r"""(function(){try{window.__l2ModelRef().internalModel.motionManager.stopAllMotions();}catch(e){}return 'STOP';})()"""
 

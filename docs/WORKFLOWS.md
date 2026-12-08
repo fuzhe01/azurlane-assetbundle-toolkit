@@ -9082,3 +9082,26 @@ diag_who_clears.py
 md5 全部回读校验通过，0 个与库内逐字节相同者
 .diag 顶层剩余散落代码 = 0  ✅
 ```
+
+---
+
+## WF-107 历史孤儿改动接管（2026-12-08）
+
+### 归属判定（mtime + 内容双判据）
+| 文件 | 状态 | mtime | 判定 |
+|---|---|---|---|
+| `scripts/backfill_gallery_meta.py` | HEAD 有、工作树删 | 早于本轮 | 孤儿（一次性回填脚本） |
+| `scripts/build_gallery_faces.py` | HEAD 有、工作树删 | 早于本轮 | 孤儿（一次性回填脚本） |
+| `scripts/diag/verify_tv_screen_lights.py` | 已修改 | 11:44 | 孤儿（本会话早先修复） |
+| `gallery_src/index.html.bak-fit1334-*` | 未跟踪备份 | 12-07 17:57 | 历史备份，保留不提交 |
+
+### 处理
+- 两个删除脚本的功能已并入 `build_gallery_index.py`：
+  - `build_gallery_faces.py` → faces 生成（L1058+）
+  - `backfill_gallery_meta.py` → desc/shopId/voiceActor（L1110+）
+  ⇒ 删除正确，接管入库（避免重复入口误导下轮重跑）
+- `verify_tv_screen_lights.py`：`})()` → `})(__G__)`，修的是
+  `NO_GROUP` 假阴性（无参 IIFE 让 g 恒 undefined，5 个动作一次都没播）
+
+### 未碰
+- `gallery_src/index.html.bak-fit1334-20261208-001452`：历史备份，保留在工作树
