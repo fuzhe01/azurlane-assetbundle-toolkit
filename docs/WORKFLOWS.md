@@ -8480,3 +8480,83 @@ skins 3883 / 未解析 39 (1.00%) / npc 0 / sk.cg 239
 deploy --check：同 inode 32/32，内容漂移 0
 闸门：[PASS] 白名单外零差异
 ```
+
+---
+
+## WF-97 表情差分中文命名（用户第 2 条）（2026-12-08）
+
+### 用户要求
+> 「表情3可能命名是微笑，每一个表情应该有对应的中文命名」
+
+### 数据链（权威，不是猜的）
+```
+inputs/gamecfg/ship_skin_expression.json
+  { "<painting>": { "<voice_key>": "<脸贴片编号>" } }
+  ougen_8 → {"feeling1":"10", "touch":"2", "home":"4", "main_1":"2", ...}
+
+inputs/gamecfg/character_voice.json
+  { "<voice_key>": {"voice_name": "<中文名>"} }
+  feeling1 → 失望、touch → 普通触摸、home → 回港、hp_warning → 血量告急
+                    ↓ scripts/build_face_names.py
+Output/gallery_v2/face_names.json
+  { "ougen_8": {"1":"任务提醒", "2":"陌生", "3":"旗舰开战", "4":"爱",
+                "5":"任务完成", "6":"友好", "7":"失败", "9":"喜欢", "10":"失望"} }
+                    ↓ build_gallery_index.py
+sk.faceNames = { "编号": "中文名" }
+```
+
+### 完整中文名表（22 个场景 key）
+| key | 中文名 | key | 中文名 |
+|---|---|---|---|
+| feeling1 | 失望 | feeling2 | 陌生 |
+| feeling3 | 友好 | feeling4 | 喜欢 |
+| feeling5 | 爱 | touch | 普通触摸 |
+| touch2 | 特殊触摸 | headtouch | 摸头 |
+| home | 回港 | login | 登录 |
+| mail | 邮件提醒 | mission | 任务提醒 |
+| mission_complete | 任务完成 | battle | 旗舰开战 |
+| skill | 技能 | lose | 失败 |
+| win_mvp | 胜利 | upgrade | 强化成功 |
+| detail | 查看详情 | propose | 誓约 |
+| expedition | 委托完成 | gift_prefer | 礼物 |
+| hp_warning | 血量告急 | main_1/2/3 | （游戏无中文名）|
+
+### ⚠️ 同一编号多 key 时的取用优先级
+`ougen_8` 的编号 2 同时是 `touch`（普通触摸）/ `login`（登录）/
+`upgrade`（强化成功）/ `main_1`（无中文名）。
+玩家打开表情栏想看的是「这是什么表情」，不是「这会触发哪个系统事件」⇒
+```
+feeling1-5 > touch/touch2/headtouch > propose/detail > 系统事件 > main_*
+```
+（`scripts/build_face_names.py` 的 `PRIORITY` 列表）
+
+### ⚠️ 大小写坑（会让覆盖率掉 5 个点）
+`ship_skin_expression.json` 里既有 `I13` 也有 `i13` 风格，而 skin key 一律小写
+⇒ 必须建小写索引。**不加实测漏 9.6%（204/2117）**，加了升到 95.2%。
+
+### 覆盖率
+```
+有表情的皮肤 2117 个，能拿到中文名 **2016 个（95.2%）**
+拿不到的 101 个：指挥官系列（missd / missr / tower / madamm）
+                 + 部分 vtuber 变体（*_wjz）
+⇒ 它们在 ship_skin_expression.json 里确实没有对应行（数据缺口）
+```
+
+### 页面显示（实测）
+```
+ougen_8 表情栏：
+  表情差分 10（已命名 9）
+  原图 | 任务提醒 | 陌生 | 旗舰开战 | 爱 | 任务完成 | 友好 | 失败 | 表情8 | 喜欢 | 失望
+```
+拿不到名字的仍显示「表情N」，且 `title="编号 N"` 便于对数据。
+
+### ⚠️ 用户明确记下但**本轮不改**的一点
+> 「表情1一般就是原图的对应表情，这个重复你先记着，暂时不改，先修改表情差分的命名再说」
+
+⇒ 「表情1 == 原图」的重复问题**未处理**，已在代码注释与本文档记下，
+   等命名完成后再回头处理。
+
+### 相关文件
+- 新增 `scripts/build_face_names.py`（产 `face_names.json`）
+- 改 `scripts/build_gallery_index.py`（挂 `sk.faceNames`，含临时区回退正式区取文件）
+- 改 `gallery_src/index.html`（`faceBarHTML` 显示中文名 + `title` 提示编号）

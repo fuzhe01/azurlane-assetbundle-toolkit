@@ -1577,10 +1577,35 @@ function loadFaceSlots(){
 function faceBarHTML(sk){
   const faces=(sk&&sk.faces)||[];
   if(!faces.length) return '';
+  /* ═══ 2026-12-08（用户第 2 条）：表情按钮显示**中文名**，不再是「表情N」═══
+     ## 数据来源（权威）
+     `sk.faceNames` = { "编号": "中文名" }，由 `scripts/build_face_names.py` 从
+     `ship_skin_expression.json`（编号←场景key）+ `character_voice.json`
+     （场景key←中文名）合成。例：
+     ```
+     ougen_8: {1:任务提醒, 2:陌生, 3:旗舰开战, 4:爱, 5:任务完成,
+               6:友好, 7:失败, 9:喜欢, 10:失望}
+     ```
+     ## 覆盖率
+     2117 个有表情的皮肤里 **2016 个（95.2%）** 能拿到中文名。
+     拿不到的是指挥官系列（missd/missr/tower…）与部分 vtuber 变体——
+     它们在 `ship_skin_expression.json` 里确实没有对应行。
+     ## 回落
+     拿不到名字时仍显示「表情N」，且 title 提示「编号 N」便于对数据。
+     ## ⚠️ 用户记下但暂不改的一点
+     > 「表情1一般就是原图的对应表情，这个重复你先记着，暂时不改」
+     ⇒ 本轮不动「表情1 == 原图」的重复，只做命名。 */
+  const fnames=(sk&&sk.faceNames)||{};
   const btns=['<button class="on" data-f="0">原图</button>']
-    .concat(faces.map((f,i)=>`<button data-f="${i+1}">表情${i+1}</button>`)).join('');
+    .concat(faces.map((f,i)=>{
+      const num=String(i+1);
+      const cn=fnames[num];
+      const txt=cn||('表情'+num);
+      return `<button data-f="${i+1}" title="编号 ${num}">${txt}</button>`;
+    })).join('');
+  const nNamed=Object.keys(fnames).length;
   return `<div class="srcbar" id="faceBar" style="margin-top:6px">
-    <span class="pill">表情差分 ${faces.length}</span>${btns}
+    <span class="pill">表情差分 ${faces.length}${nNamed?`（已命名 ${nNamed}）`:''}</span>${btns}
     <span style="flex:1"></span><span class="pill">脸贴片叠加（主图不换）</span></div>`;
 }
 

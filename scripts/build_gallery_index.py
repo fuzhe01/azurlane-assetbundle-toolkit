@@ -1104,6 +1104,26 @@ if os.path.isfile(_slot_p):
     except Exception as _e:
         print(f'[!] face_slots.json 读不出（{_e}）⇒ 本索引不挂 faces')
 
+# ═══ 2026-12-08：表情差分的中文名（`scripts/build_face_names.py` 产出）═══
+# 数据链：`ship_skin_expression.json`（编号←场景key）+ `character_voice.json`（场景key←中文名）
+# ⇒ `face_names.json`（painting → {编号: 中文名}）
+# ⚠️ 这个文件是可选的：缺了就只显示「表情N」（退回旧行为），不判错。
+_FACE_NAMES = {}
+# ⚠️ 临时区构建时 `GAL` 指向 `.diag/idx_xxx/`，那里没有 face_names.json
+# ⇒ 必须回退到**正式区**找（它是派生产物，不随每次构建输出）
+_for_p = [os.path.join(GAL, 'face_names.json'),
+          os.path.join(OUT, 'gallery_v2', 'face_names.json')]
+_fn_p = next((p for p in _for_p if os.path.isfile(p)), None)
+if _fn_p:
+    try:
+        _FACE_NAMES = json.load(open(_fn_p, encoding='utf-8'))
+        print(f'[i] 表情中文名：{len(_FACE_NAMES)} 条 painting 映射')
+    except Exception as _e:
+        print(f'[!] face_names.json 读不出（{_e}）⇒ 表情只显示编号')
+else:
+    print('[!] face_names.json 不存在 ⇒ 表情只显示编号'
+          '（先跑 py -3 scripts/build_face_names.py）')
+
 _n_faces = 0
 for _sh in ship_list:
     for _sk in _sh['skins']:
@@ -1142,6 +1162,36 @@ for _sh in ship_list:
             continue            # 无贴片位置数据 ⇒ 跳过（免得前端画错位置）
         _sk['faces'] = ['Paintings_v2/%s_face%d.png' % (_sk['key'], _n) for _n in _nums]
         _n_faces += len(_nums)
+        # ═══ 2026-12-08 新增：表情差分的**中文名**（用户要求「每一个表情应该有对应的中文命名」）═══
+        # ## 数据来源（权威，不是猜的）
+        # ```
+        # inputs/gamecfg/ship_skin_expression.json
+        #   { "<painting>": { "<voice_key>": "<脸贴片编号>" } }
+        #   ougen_8 → {"feeling1":"10", "touch":"2", "home":"4", ...}
+        # inputs/gamecfg/character_voice.json
+        #   { "<voice_key>": {"voice_name": "<中文名>"} }
+        #   feeling1 → 失望、touch → 普通触摸、home → 回港
+        # ```
+        # ⇒ 编号 N 的中文名 = 「该 painting 下把 N 作为值的 key」里优先级最高的那个的中文名。
+        # ## 同一编号多 key 时取谁
+        # `ougen_8` 的编号 2 同时是 `touch`(普通触摸)/`login`(登录)/`upgrade`(强化成功)/`main_1`(无中文名)
+        # ⇒ 玩家打开表情栏想看的是「这是什么表情」，不是「这会触发哪个系统事件」
+        # ⇒ 优先级：feeling1-5 > touch/touch2/headtouch > propose/detail > 系统事件。
+        # ## ⚠️ 大小写
+        # 表里既有 `I13` 也有 `i13` 风格，而 skin key 一律小写 ⇒ 必须查小写兜底
+        # （实测不加会漏 9.6%：204/2117）。
+        _fn = (globals().get('_FACE_NAMES') or {})
+        _fmap = (_fn.get(_sk['key']) or _fn.get(_sk['key'].lower())
+                 or _fn.get(re.sub(r'_n$', '', _sk['key']))
+                 or _fn.get(re.sub(r'_n$', '', _sk['key']).lower()))
+        if _fmap:
+            _named = {}
+            for _n in _nums:
+                _cn = _fmap.get(str(_n))
+                if _cn:
+                    _named[str(_n)] = _cn
+            if _named:
+                _sk['faceNames'] = _named
 
 index = {'generated': 'v2', 'counts': cnt, 'ships': ship_list,
          'silhouettes': silhouettes, 'variants': variants}
