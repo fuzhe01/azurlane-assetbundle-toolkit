@@ -260,6 +260,17 @@ def _real_name(stem, ship_name=''):
         n = _clean_cn(e.get('skin_name') or e.get('cn'))
         if n:
             return n, list(tail), False
+        # ═══ 🔴 2026-12-08 补：`ship_meta.json` 只有 264 行（只覆盖有 L2D/Spine 的皮肤），
+        #     而 `ship_skin_template.json` 有 2887 行（**全量**皮肤表）。
+        #     只查前者 ⇒ 3883 个皮肤里 1926 个（49.6%）拿不到真名，退化成「皮肤N」。
+        # ## 实例（用户指出）
+        # ```
+        # feiteliekaer_2  → 皮肤2   ← 但模板里有 name='沉溺于爱的游戏'
+        # feiteliekaer_3  → 夏日防晒计划  ✅（它有 L2D，在 ship_meta 里）
+        # ```
+        # ## ⚠️ 字段名不同
+        # `ship_meta.json` 用 `skin_name`；`ship_skin_template.json` 用 **`name`**。
+        # 这就是为什么此前只查前者、后者从未被用上。
     # ② 还没拿到，才剥数字。⚠️ 这一层拿到的大概率是**裸船名**（`qiye_7`→企业），
     #    调用方靠 flag=True 把它挡掉。
     cur = stem.split('_')
@@ -270,6 +281,51 @@ def _real_name(stem, ship_name=''):
         if n:
             return n, tail, True
     return '', tail, False
+
+# ═══ 皮肤模板（desc / shop_id / illustrator）═══
+# `inputs/azdata/ship_skin_template.json`：键是皮肤 id，值里有 `painting` ⇒ 用 painting 反查。
+# ## 两个必须处理的坑（2026-12-08 审核发现，不处理会静默取到错数据）
+# ① **同 painting 多行**：2715 个 painting 里 142 个重复，冲突 desc 73 组 / shop_id 19 组 /
+#    illustrator 37 组。游戏里 `9xxxxx` 段是 NPC/复制行（desc 常是「无描述」、shop_id=0）
+#    ⇒ **必须优先非 9 开头**，否则 `tashigan_4`/`geluosite_3` 等 5 个皮肤会拿到占位值。
+# ② **大小写不一致**：模板里有 169 个 painting 含大写（`I404` vs 盘上 `i404`、
+#    `paidi_2_DOA` vs `paidi_2_doa`）⇒ 精确键查不到就丢字段（实测 29 个皮肤）。
+#    同文件 `_real_name()` 的注释早已写过这个坑，这里照同一口径做「精确优先、小写兜底」。
+_SKIN_TPL_BY_PAINTING = {}
+_SKIN_TPL_LOWER = {}
+_tpl_dup = 0
+_tpl_fixed = 0
+try:
+    _tpl_path = os.path.normpath(os.path.join(
+        os.path.dirname(os.path.abspath(__file__)),
+        '..', 'inputs', 'azdata', 'ship_skin_template.json'))
+    if os.path.isfile(_tpl_path):
+        _tpl = json.load(open(_tpl_path, encoding='utf-8'))
+        _seen = set()
+        for _k, _v in (_tpl.items() if isinstance(_tpl, dict) else []):
+            if not isinstance(_v, dict):
+                continue
+            _p = _v.get('painting')
+            if not _p:
+                continue
+            _pk = str(_p)
+            if _pk in _seen:
+                _tpl_dup += 1
+            _seen.add(_pk)
+            _prev = _SKIN_TPL_BY_PAINTING.get(_pk)
+            _cid = str(_v.get('id') or '')
+            _pid = str((_prev or {}).get('id') or '')
+            # 首次写入，或「已存的是 9xxxxx 而新的不是」⇒ 用新的
+            if _prev is None or (_pid.startswith('9') and not _cid.startswith('9')):
+                if _prev is not None:
+                    _tpl_fixed += 1
+                _SKIN_TPL_BY_PAINTING[_pk] = _v
+        for _pk, _v in _SKIN_TPL_BY_PAINTING.items():
+            _SKIN_TPL_LOWER.setdefault(_pk.lower(), _v)
+        print(f'[i] 皮肤模板：{len(_SKIN_TPL_BY_PAINTING)} 条 painting 索引'
+              f'（重复 {_tpl_dup} 条，优先非 9xxxxx 修正 {_tpl_fixed} 条）')
+except Exception as _e:
+    print(f'[!] ship_skin_template 读不出（{_e}）⇒ 本索引不挂 desc/shopId')
 
 def true_label(stem, base, ship_name=''):
     """权威真名 + 该有的画法变体标注；查不到真名就回落原来的 variant_label。
@@ -305,6 +361,41 @@ def true_label(stem, base, ship_name=''):
                     # 「凉月、伴你在海边！」而丢掉「·无背景版」，与同卡其它皮肤标法不一致。
                     marks = [ART_ONLY[t] for t in t2 if t in ART_ONLY]
                     return '·'.join([ex] + marks)
+    # ═══ 🔴🔴 2026-12-08 第五修：`ship_skin_template.json` 兜底（全量皮肤表）═══
+    # ## 缺陷（用户指出）
+    # > 「皮肤名字仍然没有全部正确显示，有的只有静态立绘的皮肤仍然显示皮肤二，
+    # >   每个皮肤都应该有专属名字」
+    # ## 根因
+    # `_real_name()` 只查 `SHIP_META`（= `Output/ship_meta.json`，**264 行**，
+    # 仅覆盖有 Live2D/Spine 的皮肤）。
+    # 而 `inputs/azdata/ship_skin_template.json` 有 **2887 行全量皮肤表**。
+    # ⇒ 实测 3883 个皮肤里 **1926 个（49.6%）** 拿不到真名，退化成「皮肤N」。
+    # ## 实例
+    # ```
+    # feiteliekaer_2  → 皮肤2   ← 模板里有 name='沉溺于爱的游戏'（id=403141）
+    # feiteliekaer_3  → 夏日防晒计划  ✅（它有 Live2D，在 ship_meta 里）
+    # ```
+    # ## ⚠️ 两份数据的字段名不同（这是此前一直没接上的原因）
+    # ```
+    # ship_meta.json           → 字段 `skin_name`
+    # ship_skin_template.json  → 字段 `name`
+    # ```
+    # ## 判据
+    # 精确键优先 → 小写兜底（模板里有 169 个 painting 含大写，见 `_SKIN_TPL_LOWER` 注释）。
+    # `{namecode:NNN}` 占位符不用（那是本体行，不是皮肤名）。
+    _tpb = globals().get('_SKIN_TPL_BY_PAINTING') or {}
+    _tpl_lo = globals().get('_SKIN_TPL_LOWER') or {}
+    if _tpb:
+        _toks3 = stem.split('_')
+        _tail3 = []
+        while len(_toks3) > 1 and (_toks3[-1] in ART_ONLY or _toks3[-1] in SOURCE_SUF):
+            _tail3.insert(0, _toks3.pop())
+        for _cand in ['_'.join(_toks3), stem]:
+            _t = _tpb.get(_cand) or _tpl_lo.get(_cand.lower()) or {}
+            _n = _clean_cn(_t.get('name'))
+            if _n and not PLACEH.search(_n) and _n != ship_name:
+                _marks = [ART_ONLY[t] for t in _tail3 if t in ART_ONLY]
+                return '·'.join([_n] + _marks)
     return variant_label(stem, base)
 
 # ---------- ship_meta 反查：base → 代表性条目（同 base 多 stem 中挑 cn 干净/ship/有阵营 的最优）----------
@@ -455,6 +546,13 @@ for _p in glob.glob(os.path.join(OUT, 'Paintings_v2', '*.png')):
         continue
     _PAINT[_stem] = 'Paintings_v2/' + os.path.basename(_p)
 
+# ═══ 2026-12-08：模板 painting 名集合（供 npc 去前缀查重用）═══
+# 为什么单独立一个集合：`npcgelunweier_alter` 去前缀得 `gelunweier_alter`，
+# 盘上既没有它的 skin 也没有它的立绘，但**模板里有正式行 9701070**
+# （同一个 META 角色，900488 是 npc 副本）⇒ 必须按模板判重复，否则漏删。
+_tpl_paint = set((globals().get('_SKIN_TPL_BY_PAINTING') or {}).keys())
+_tpl_paint_lo = set((globals().get('_SKIN_TPL_LOWER') or {}).keys())
+
 # Spine（目录名即某 skin 的 stem；内含 1..N 个部件 .skel 需合成）
 def layer_order(name):
     # B(身体)<M(脸)<T(头发/装饰) 参考原 viewer 图层序，bg 最底
@@ -559,6 +657,44 @@ for d in glob.glob(os.path.join(OUT, 'Live2D', '*')):
 # 这才是「盘上真实皮肤数」。
 for _stem2, _img2 in sorted(_PAINT.items()):
     if _stem2 in JUNK:                      # 测试残留
+        continue
+    # ═══ 🔴🔴🔴 2026-12-08 第四修：npc* 前缀的立绘**不得建角色卡** ═══
+    # ## 用户指出的实例
+    # > 「画廊中 npcfeiteliekaer 是只有一个静态立绘皮肤的角色，
+    # >   实际上是腓特烈·卡尔的子集，应该去除」
+    # ## 实测证据（58 个 npc 角色 / 60 个 skin）
+    # 去掉 `npc` 前缀后与本体重合的：
+    #   51 个（npcadaerbote_3_n → adaerbote_3_n、npcfeiteliekaer_3 →
+    #   feiteliekaer_3、npcbisimai_4_n → bisimai_4_n ……）
+    # 只有 9 个是独立的（全是 `_alter` 变体，本体确实没有）：
+    #   npcandelieyaduoliya_alter / npcgelunweier_alter / npcguangrong_alter
+    #   npcheianjie_alter / npckenisibao_alter / npclieren_alter /
+    #   npclingmin_alter / npcsalatuojia_alter / npcyibei_alter
+    # ## 本文件既有的规则（L288-290，2026-10-04 用户定）
+    # ```python
+    # # ⚠️ `npc` 前缀的一律不处理（用户：「有 npc 前缀的可以不用管」）
+    # if not stem.lower().startswith('npc'):
+    # ```
+    # 那条规则只挡在 **meta 展开**路径上；立绘段（本轮第三修加的「纯静态立绘也建条目」）
+    # 绕过了它 ⇒ 58 个 npc 角色被当成独立角色卡塞进画廊。
+    # ## 例外处理
+    # `npc*_alter` 且**本体没有对应 skin** 的，属于真独立资源，保留（9 个）。
+    _lower2 = _stem2.lower()
+    if _lower2.startswith('npc'):
+        _stripped = re.sub(r'^npc', '', _stem2, flags=re.I)
+        # 去前缀后**盘上真有**（skin / 主立绘）⇒ 纯重复，丢弃
+        # ⚠️ 模板不算「真有」：`npcgelunweier_alter` 去前缀得 `gelunweier_alter`，
+        #    模板里有正式行 9701070，但**盘上没有这个立绘/模型**
+        #    ⇒ 删了这 9 个就真丢了（它们是 META 角色的唯一可用资源）。
+        #    实测 9 个：npcgelunweier_alter_n / npcguangrong_alter_n /
+        #    npcheianjie_alter_n / npckenisibao_alter / npclieren_alter_n /
+        #    npclingmin_alter / npcsalatuojia_alter / npcyibei_alter /
+        #    npcandelieyaduoliya_alter_n
+        _cands = {_stripped, re.sub(r'_n$', '', _stripped)}
+        if any((_c in skins or _c in _PAINT) for _c in _cands):
+            continue
+        # 其余 npc（去前缀后盘上无对应）**保留**：它们是唯一的资源副本
+        add_skin(_stem2, _img2)
         continue
     if _stem2 in skins:
         if not skins[_stem2].get('image'):
@@ -863,50 +999,6 @@ cnt = {
 # · `face_slots.json` 里有 slot_pct 才算可用（没有位置数据就没法摆，挂了也白搭）
 _FACE_RE = re.compile(r'^(.+?)_face(\d+)\.png$')
 
-# ═══ 皮肤模板（desc / shop_id / illustrator）═══
-# `inputs/azdata/ship_skin_template.json`：键是皮肤 id，值里有 `painting` ⇒ 用 painting 反查。
-# ## 两个必须处理的坑（2026-12-08 审核发现，不处理会静默取到错数据）
-# ① **同 painting 多行**：2715 个 painting 里 142 个重复，冲突 desc 73 组 / shop_id 19 组 /
-#    illustrator 37 组。游戏里 `9xxxxx` 段是 NPC/复制行（desc 常是「无描述」、shop_id=0）
-#    ⇒ **必须优先非 9 开头**，否则 `tashigan_4`/`geluosite_3` 等 5 个皮肤会拿到占位值。
-# ② **大小写不一致**：模板里有 169 个 painting 含大写（`I404` vs 盘上 `i404`、
-#    `paidi_2_DOA` vs `paidi_2_doa`）⇒ 精确键查不到就丢字段（实测 29 个皮肤）。
-#    同文件 `_real_name()` 的注释早已写过这个坑，这里照同一口径做「精确优先、小写兜底」。
-_SKIN_TPL_BY_PAINTING = {}
-_SKIN_TPL_LOWER = {}
-_tpl_dup = 0
-_tpl_fixed = 0
-try:
-    _tpl_path = os.path.normpath(os.path.join(
-        os.path.dirname(os.path.abspath(__file__)),
-        '..', 'inputs', 'azdata', 'ship_skin_template.json'))
-    if os.path.isfile(_tpl_path):
-        _tpl = json.load(open(_tpl_path, encoding='utf-8'))
-        _seen = set()
-        for _k, _v in (_tpl.items() if isinstance(_tpl, dict) else []):
-            if not isinstance(_v, dict):
-                continue
-            _p = _v.get('painting')
-            if not _p:
-                continue
-            _pk = str(_p)
-            if _pk in _seen:
-                _tpl_dup += 1
-            _seen.add(_pk)
-            _prev = _SKIN_TPL_BY_PAINTING.get(_pk)
-            _cid = str(_v.get('id') or '')
-            _pid = str((_prev or {}).get('id') or '')
-            # 首次写入，或「已存的是 9xxxxx 而新的不是」⇒ 用新的
-            if _prev is None or (_pid.startswith('9') and not _cid.startswith('9')):
-                if _prev is not None:
-                    _tpl_fixed += 1
-                _SKIN_TPL_BY_PAINTING[_pk] = _v
-        for _pk, _v in _SKIN_TPL_BY_PAINTING.items():
-            _SKIN_TPL_LOWER.setdefault(_pk.lower(), _v)
-        print(f'[i] 皮肤模板：{len(_SKIN_TPL_BY_PAINTING)} 条 painting 索引'
-              f'（重复 {_tpl_dup} 条，优先非 9xxxxx 修正 {_tpl_fixed} 条）')
-except Exception as _e:
-    print(f'[!] ship_skin_template 读不出（{_e}）⇒ 本索引不挂 desc/shopId')
 
 _FACES = {}
 

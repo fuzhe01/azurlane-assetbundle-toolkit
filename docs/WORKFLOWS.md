@@ -8103,3 +8103,110 @@ B. 图像特征（loadingbg/ 18 + bg/ 6 = 24 张）
 - `scripts/diag/auto_label_bg_char.py`（自动标注尝试，未 --apply）
 - `scripts/diag/audit_bg_judge.py`（判据体检，召回/精确率）
 - `inputs/gamecfg/bg_char_flags.json`（labels 1288 条，suggest 已清除）
+
+---
+
+## WF-92 用户指出的两类缺陷：npc 重复卡 + 皮肤名 50.6% 未解析（2026-12-08）
+
+### 缺陷一：`npcfeiteliekaer` 是腓特烈·卡尔的子集，应去除
+#### 用户原话
+> 「画廊中 npcfeiteliekaer 是只有一个静态立绘皮肤的角色，
+>   实际上是腓特烈·卡尔的子集，应该去除，你查查看还有没有其它错误。」
+
+#### 实测：58 个 npc 角色全部是重复
+```
+npc 角色 58 个，skin 共 66 个
+去掉 `npc` 前缀后与本体/模板重应的：57 个
+   npcfeiteliekaer_3 → feiteliekaer_3（本体腓特烈·卡尔有）
+   npcbisimai_4_n    → bisimai_4_n（本体俾斯麦有）
+   npcadaerbote_3_n  → adaerbote_3_n（本体阿达尔伯特亲王有）
+   ……
+仅 9 个 `npc*_alter` 需要单独判：
+   npcgelunweier_alter_n / npcguangrong_alter_n / npcheianjie_alter_n /
+   npckenisibao_alter / npclieren_alter_n / npclingmin_alter /
+   npcsalatuojia_alter / npcyibei_alter / npcandelieyaduoliya_alter_n
+   ⇒ 它们的 `_alter` 版本**盘上确实有**（gelunweier_alter.png 等），
+     但走的是 `variants` 通道（独立清单，不占主网格）⇒ 也是重复，可删
+```
+
+#### 根因
+`build_gallery_index.py` L288-290 早有一条规则（2026-10-04 用户定）：
+```python
+# ⚠️ `npc` 前缀的一律不处理（用户：「有 npc 前缀的可以不用管」）
+if not stem.lower().startswith('npc'):
+```
+但那条规则只挡在 **meta 展开**路径上。本轮第三修加的
+「纯静态立绘也建条目」**绕过了它** ⇒ 58 个 npc 角色被当成独立角色卡塞进画廊。
+
+#### 修法
+立绘段补 npc 过滤：去前缀后**盘上真有**（`skins` / `_PAINT` / `variants` 三选一）
+⇒ 纯重复，丢弃；否则保留（本轮实测没有「否则」分支命中）。
+
+#### 效果
+```
+ships: 900 → 842（-58，正好 npc 数）
+skins: 3949 → 3883
+npc:   61 → 3（只剩秘书舰三族，2026-10-05 用户定制的 3 张实体卡）
+other: 102 → 44
+```
+
+### 缺陷二：皮肤名 49.6% 未解析（显示「皮肤2」「皮肤5」）
+#### 用户原话
+> 「皮肤名字仍然没有全部正确显示，有的只有静态立绘的皮肤仍然显示皮肤二，
+>   每个皮肤都应该有专属名字」
+
+#### 根因（两层）
+**第一层：字段名不匹配**
+```
+Output/ship_meta.json（264 行，只覆盖有 L2D/Spine 的皮肤）→ 字段 `skin_name`
+inputs/azdata/ship_skin_template.json（2887 行，**全量**）→ 字段 `name`
+```
+`_real_name()` 只查前者 ⇒ 查不到就退回 `variant_label()` 的「皮肤N」兜底。
+
+**第二层（更隐蔽）：模板索引建得太晚**
+`_SKIN_TPL_BY_PAINTING` 在 L953 才填充，而 `true_label()` 在 L466 就被调用
+⇒ 调用时它还是**空字典** ⇒ 兜底永远不生效。
+这是为什么第一版修法（只在 `_real_name` 里加模板查询）产出「修好 0 个」。
+
+#### 修法
+1. 把 `_SKIN_TPL_*` 的加载段**整体前移到 `true_label` 定义之前**
+2. 在 `true_label()` 的 `return variant_label(...)` 之前加模板兜底：
+   ```python
+   _t = _tpb.get(cand) or _tpl_lo.get(cand.lower()) or {}
+   _n = _clean_cn(_t.get('name'))
+   if _n and not PLACEH.search(_n) and _n != ship_name:
+       return '·'.join([_n] + marks)
+   ```
+
+#### 效果
+```
+未解析: 1965 (50.6%) → 61 (1.6%)     修好 1904 个
+
+腓特烈·卡尔：
+  feiteliekaer_2  → 皮肤2       ⇒ 沉溺于爱的游戏    ✅
+  feiteliekaer_3  → 夏日防晒计划  （本来就有，有 L2D）
+  feiteliekaer_4  → 午夜频道      （本来就有）
+```
+
+### 闸门侧的两处配套修正
+| 问题 | 修法 |
+|---|---|
+| npc 卡片消失被报「船掉出索引」 | 加白名单：去前缀后本体有 ⇒ 合法归并（**要同时查 `skins` 与 `variants` 两个通道**） |
+| 2520 条 label「占位符 → 真名」被报回退 | 用 `--expect` 声明式白名单（值必须**正好等于**声明的那个，漏改/乱改都红） |
+
+`--expect` 声明生成器（`gen_expect.py`）的判据：
+```
+旧 label 含占位符成分 AND 新 label != 旧 label ⇒ 声明为改善
+占位符成分 = 任 `·` 段是 `皮肤N` / `默认立绘` / 纯 ASCII 短标记（G/wjz/tolove）
+            OR 单段就是 `无背景版` / `和谐版`
+⚠️ 中文真名本身用 `·`（`仲裁者·天帕岚斯·XIV`）⇒ 不能把 `·` 分段一概当占位符
+```
+
+### 验收
+```
+闸门：[PASS] 白名单之外零差异，且无掉船/掉皮肤/丢本船语音
+      皮肤标量按声明变化:label 2520
+      皮肤标量补全:cg 164
+deploy_gallery --check：同 inode 32/32，内容漂移 0
+正式区 counts：ships 842 / skins 3883 / npc 0 / other 44
+```

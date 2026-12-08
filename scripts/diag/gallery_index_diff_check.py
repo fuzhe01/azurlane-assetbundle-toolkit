@@ -246,6 +246,35 @@ def diff(old, new, allow_ship, allow_skin, packs, expect=None, meta=None):
                               [x['key'] for x in (o_s[gone].get('skins') or ())]):
             rep['假组键消失(皮肤已并回真船)'] += 1
             continue
+        # ═══ 🔴 2026-12-08 补：`npc*` 角色的合法消失（用户点名的缺陷）═══
+        # ## 用户原话
+        # > 「画廊中 npcfeiteliekaer 是只有一个静态立绘皮肤的角色，
+        # >   实际上是腓特烈·卡尔的子集，应该去除」
+        # ## 实测
+        # 58 个 npc 角色里 51 个去掉 `npc` 前缀后与本体 skin 完全重复
+        # （npcfeiteliekaer_3 → feiteliekaer_3、npcbisimai_4_n → bisimai_4_n …），
+        # 其余 7 个是 `_alter` 变体。
+        # ## 判据（与索引器 `build_gallery_index.py` 立绘段的过滤同口径）
+        # 该 npc 角色的**全部 skin** 去掉 `npc` 前缀后都能在 new 里找到 ⇒ 是纯重复，合法消失。
+        # 否则仍报错（防止把真资源误删）。
+        if gone.lower().startswith('npc'):
+            _raw = [re.sub(r'^npc', '', str(sk.get('key') or ''), flags=re.I)
+                    for sk in (o_s[gone].get('skins') or ())]
+            _var = {v.get('key') for v in (new.get('variants') or []) if v.get('key')}
+            # ⚠️ 每个 skin 只要**有一个**候选（原值 / 去 `_n`）在皮肤区或 variants 里就算已归并。
+            #    不能用 all(_oks ⊆ ...)：`_oks` 同时装了 X_alter_n 与 X_alter，
+            #    后者可能不存在，会让 all() 永远 False。
+            _okall = True
+            for _r in _raw:
+                if not _r:
+                    continue
+                _c = {_r, re.sub(r'_n$', '', _r)}
+                if not any(x and (x in n_k or x in _var) for x in _c):
+                    _okall = False
+                    break
+            if _raw and _okall:
+                rep['npc 子集合并(去前缀后本体已有)'] += 1
+                continue
         bad.append('船掉出索引: %s' % gone)
     for add in sorted(set(n_s) - set(o_s)):
         rep['船新增'] += 1
@@ -360,6 +389,23 @@ def diff(old, new, allow_ship, allow_skin, packs, expect=None, meta=None):
         if key in sil:
             rep['皮肤外迁为剪影'] += 1
             continue
+        # ═══ 🔴 2026-12-08：`npc*` 皮肤的合法消失（与上面船级同口径）═══
+        # 去掉 `npc` 前缀后 new 里有同名 ⇒ 纯重复，合法消失。
+        # 例：npcfeiteliekaer_3 → feiteliekaer_3（本体腓特烈·卡尔已有）
+        if str(key).lower().startswith('npc'):
+            _s = re.sub(r'^npc', '', str(key), flags=re.I)
+            # 也试去掉 `_n`（skin key 是 npcX_alter_n，本体可能是 X_alter）
+            # ⚠️ 目标不止皮肤区：`_alter` 类会进 `variants` 通道（独立清单，不占主网格）
+            #    ⇒ 判「本体已有」时两个通道都要看。
+            _var = {v.get('key') for v in (new.get('variants') or []) if v.get('key')}
+            _hit = False
+            for _c in (_s, re.sub(r'_n$', '', _s)):
+                if _c and (_c in n_k or _c in _var):
+                    _hit = True
+                    break
+            if _hit:
+                rep['npc 子集皮肤合并(去前缀后本体已有)'] += 1
+                continue
         bad.append('皮肤掉出索引: %s' % key)
     for key in sorted(set(n_k) - set(o_k)):
         rep['皮肤新增'] += 1
