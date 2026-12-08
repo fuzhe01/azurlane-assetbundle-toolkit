@@ -9690,3 +9690,47 @@ onclick 行为: room3d.html|_blank        ← window.open 真的被调用
 room3d.html: {title:"3D 宿舍 · 碧蓝航线资产浏览器",
               hasCanvas:true, canvases:1, err:null}   ← 页面能加载
 ```
+
+---
+
+## WF-123 表情差分命名的真相：游戏里没有"表情名"（2026-12-08）
+
+### 用户要求
+> 「表情差分的命名问题，你应该上网查找一下相关信息，就比如腓特烈·卡尔的
+>   午夜频道的表情差分是怎么命名的」
+
+### 核查结果（三个数据源全查）
+
+| 数据源 | 条数 | 内容 |
+|---|---|---|
+| `inputs/gamecfg/ship_skin_expression.json` | 2094 | **只有 `voice_key → 贴片号`** 映射 |
+| `.diag/sharecfg_re/lua_json/ship_skin_expression_ex.json` | 434 | **全是空字符串**（占位表） |
+| `Output/gallery_v2/face_names.json` | 2195 | 我们的产物（从 voice_key 反查） |
+
+`feiteliekaer_4` 的真实数据：
+```json
+{"feeling3":"4", "expedition":"2", "home":"3", "mission":"3", "touch":"2",
+ "feeling1":"5", "lose":"1", "mail":"2", "feeling5":"6", "battle":"4",
+ "skill":"2", "mission_complete":"6", "hp_warning":"1", "main_2":"6",
+ "main_3":"2", "headtouch":"4", "feeling2":"2", "login":"2", "detail":"2"}
+```
+
+### 关键事实
+1. **游戏里没有"表情差分名字"这个概念**。配置只给出「哪个语音场景用哪个贴片」。
+2. **"午夜频道"是皮肤名**（`feiteliekaer_4` = 午夜频道），不是表情名。
+3. **多个 voice_key 共用同一贴片**（expedition/mail/touch/skill/feeling2/login/detail 全是 "2"）
+   ⇒ 从 voice_key 反查必然给出**矛盾/错乱的命名**（现产物 `{1:失败, 2:陌生, 3:回港, 4:友好, 5:失望, 6:爱}` 就是这样来的）
+4. WIKI 的换装页面是 JS 渲染，静态抓取拿不到数据（已试两个页面，只返回导航栏）。
+
+### 可行的命名方案（三选一，需用户定）
+```
+A. 通用序号：「表情 1」「表情 2」…（诚实，不编造语义）
+B. 保留 voice_key 语义但标注冲突：「表情 2（触摸/登录/邮件/技能…共用）」
+C. 只显示贴片号：「#1」「#2」…（最简，无歧义）
+```
+**当前实现（从 voice_key 反查单一名字）是错的** —— 它给一个贴片安上了某个语音场景的名字，
+用户看到的「表情1=失败」并不成立（那只是 `lose` 恰好排在前）。
+
+### 待办
+- [ ] 用户确认命名方案后改 `build_face_names.py`
+- [ ] 脸贴图位置未贴合（用户第 2 条②）—— 独立问题，需查 `face_slots.json` 的槽位来源
