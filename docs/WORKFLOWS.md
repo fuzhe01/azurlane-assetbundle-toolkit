@@ -9273,3 +9273,41 @@ PASS：真人首次点击生效
 ### 待用户决策
 这三项都是「补实现/修交互」，不是"对比找差异"的副目标范畴。
 工作量大且需逐项真源验证，不在原五项任务内。先记下，等用户拍板。
+
+---
+
+## WF-113 审核 audit-tv-final：carry 假绿灯的更正（2026-12-08）
+
+### 审核发现（高优先级）
+WF-90 `:7989-7990` 写「从未运行 --write ⇒ carry 恒空」，`:7992-8000` 又写「本轮已写回 264 模型」——
+两段互斥。审核独立核实盘上事实：
+```
+Output/gallery_v2/motion_chain.json 的 264 个 model 里
+含 clip_state_carry 的 = **0**
+运行时 __l2InteractivePids() = 10 项，无 Param68/Param200/touch_drag27
+⇒ WF-90 的「✅ 已生成 / ✅ 已接入」是**假绿灯**
+```
+（审核同时独立验证了 A1 5点算术、A2 listener 走真实通道、A3 真源行号、B1 p 不驱动画面、B2 特效开关均成立）
+
+### 本轮修复
+```
+py -3 scripts/build_clip_state_carry.py --all --write
+→ 已写回 264/264 模型，clip_state_carry 0 → 264
+→ feiteliekaer_4 carry 271 vs SIREN 272，交集 271/272 = 100%
+```
+**运行时验证**：
+```
+修复前：__l2InteractivePids() = 10 项，has68/has200/has27 全 false
+修复后：pidCount = 281，has68=true，has200=true，has27=true
+        carryClips = 110，carryUnique = 271
+```
+
+### 更正声明
+WF-90 `:7989-8000` 的"本轮已写回"在当时**没有真正落盘**（可能是那次会话声明了但未执行，
+或写回后被别的流程覆盖）。本轮 WF-113 才真正落盘并复验。
+**当前事实**：carry 已写回、运行时豁免 281 项生效。
+⚠️ 但 carry 只是"防参数被复位"，**不是换台驱动** —— p→画面仍无链路（B1 已独立证实）。
+
+### 审核的其它发现（已确认为事实，未改）
+- 5 点 PASS 只证明 listener 层 v26/v27 算术正确，画面列是 `p%3+1` 推算
+- Param68 实际影响 **3 个** drawable（多 ArtMesh403），文档写 2 个不准；不影响"特效非换台"结论
