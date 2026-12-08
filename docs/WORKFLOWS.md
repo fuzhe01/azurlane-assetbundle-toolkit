@@ -8658,3 +8658,61 @@ ships 842 / skins 3883 / npc 0 / 未解析 39 (1.00%) / faceNames 2016
 闸门：rc=0 [PASS]，expect 覆盖 3203 条
 deploy --check：同 inode 32/32，内容漂移 0
 ```
+
+---
+
+## WF-99 首页「全局」选项重复（用户报告）（2026-12-08）
+
+### 症状
+用户：「画廊首页的全局选项重复了」
+
+### 根因：`id="gOpt"` 出现两次
+```html
+L587  <div class="opt" id="gOpt">        ← 外层：5 个按钮（完整版）
+        voice / lines / remember / eye / login
+      </div>
+
+L600  <div class="t-more foldable" id="tMore">
+L607    <div class="opt" id="gOpt">      ← 内层：3 个按钮（旧副本，少 eye/login）
+          voice / lines / remember
+        </div>
+      </div>
+```
+
+### 为什么后果不只是"看着重复"
+`paintOpt()` 与事件绑定都用：
+```js
+document.querySelectorAll('#gOpt button')    // 匹配**两个容器**的全部按钮 = 8 个
+```
+⇒ 3 个重复按钮被绑了两次 click，且状态高亮会互相干扰；
+`data-k` 相同的两个按钮读同一个 `OPT` 值，点击任一都会让两个同时变。
+
+### 修法
+删掉 `tMore` 里的内层重复块（保留外层 5 按钮完整版）。
+`tMore` 保留「背景」那一行（去掉背景图按钮仍可用）。
+
+### 顺带做了全页 id 唯一性检查
+`scripts/diag/audit_dup_ids.py`：扫 HTML 区（排除 `<script>`/`<style>`）的所有 `id="..."`。
+```
+修复前：gOpt × 2（其余唯一）
+修复后：HTML 区 30 个 id，全部唯一 ✅
+```
+
+### 验收（页面实测）
+```
+修复前：containers=2  buttons=8
+修复后：containers=1  buttons=5
+        ["点击出声","显示台词","记住视角","鼠标跟随","开场 login"]
+
+逐个点击测试（点一次翻转、再点还原）：
+  voice    true→false  changed ✅
+  lines    true→false  changed ✅
+  remember true→false  changed ✅
+  eye      true→false  changed ✅
+  login    true→false  changed ✅
+⇒ 5 个开关全部独立生效
+```
+
+### 相关文件
+- `gallery_src/index.html`（删内层重复 gOpt）
+- 新增 `scripts/diag/audit_dup_ids.py`（id 唯一性检查，可复跑）
