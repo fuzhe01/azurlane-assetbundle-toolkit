@@ -9105,3 +9105,36 @@ md5 全部回读校验通过，0 个与库内逐字节相同者
 
 ### 未碰
 - `gallery_src/index.html.bak-fit1334-20261208-001452`：历史备份，保留在工作树
+
+---
+
+## WF-108 闸门适配 `_n` 并入 bgVariants（2026-12-08）
+
+### 问题
+WF-103 把 1284 个 `_n` 从独立皮肤卡并入主皮肤 `bgVariants`，
+`gallery_index_diff_check.py` 把它们全报「皮肤掉出索引」（1284 条红）。
+
+### 修法（双向可核白名单）
+掉出的 key 是 `*_n` 时，必须同时满足：
+```
+① 主皮肤 X（去 _n）还在 new 的 skins 里
+② X 的 bgVariants 里确实有这个 key
+③ 该 bgVariant 的 image 非空（防止"只有空壳"骗过闸门）
+```
+三条全中才 `continue`；否则照旧报红。
+
+### 阴性对照（verify_bgv_gate.py）
+```
+① 清空 bgVariant.image（i13_3_n）  → rc=1 ✅ 抓到「皮肤掉出索引」
+② 删非 _n 皮肤（i13）              → rc=1 ✅ 抓到
+③ 正常产物                        → rc=0 ✅ PASS
+⇒ 白名单有区分力
+```
+
+### 闸门结果
+```
+[PASS] 白名单之外零差异，且无掉船/掉皮肤/丢本船语音
+皮肤标量按声明变化:label 2261 / 补全:cg 239
+新 counts: skins 2599 / bgVariants 1284 / bgVariantsAligned 1283
+```
+（label 声明数从 3203 降到 2261，因为 1284 个 `_n` 卡片被摘掉，其 label 变化不再参与比较——合理）

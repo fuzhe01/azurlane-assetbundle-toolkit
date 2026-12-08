@@ -432,6 +432,22 @@ def diff(old, new, allow_ship, allow_skin, packs, expect=None, meta=None):
             if _hit:
                 rep['npc 子集皮肤合并(去前缀后本体已有可见资源)'] += 1
                 continue
+        # ═══ 🔴 2026-12-08：无背景版 `_n` 并入主皮肤 bgVariants（用户第 1 条）═══
+        # 1284 个 `X_n` 从独立皮肤卡并入 `X.bgVariants`，skins 3883→2599。
+        # 合法消失的判据（必须**双向可核**，防止掩盖真删除）：
+        #   ① 掉出的是 `*_n`
+        #   ② 主皮肤 `X` 还在 new 的 skins 里
+        #   ③ X 的 bgVariants 里**确实有**这个 key，且其 image 指向真文件
+        # 只判 key 存在不够（审核 r13 的教训）——必须验 image 非空。
+        if str(key).endswith('_n'):
+            _main_key = str(key)[:-2]
+            _main_sk = n_k.get(_main_key)
+            if _main_sk:
+                _founds = [b for b in (_main_sk.get('bgVariants') or [])
+                           if str(b.get('key')) == key]
+                if _founds and _founds[0].get('image'):
+                    rep['无背景版并入bgVariants'] += 1
+                    continue
         bad.append('皮肤掉出索引: %s' % key)
     for key in sorted(set(n_k) - set(o_k)):
         rep['皮肤新增'] += 1
