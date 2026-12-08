@@ -9472,3 +9472,61 @@ d27=0..7 两两差异全部 >77 个 drawable ⇒ **8 档画面全不同**
 ⇒ 用户目视的 `1-2-3-1-2-3` 说明**游戏在 d27 越界后做了 wrap**（4→1、5→2），
    而 Cubism core 不做 wrap。要复现游戏需在页面显式实现 `d27 % 3` 映射到画面。
    **这一步尚未做**，待真机确认 wrap 周期（3 还是其它）后实现。
+
+---
+
+## WF-118 TV 换台 wrap 打通：pin 表污染是最后一层（2026-12-08）
+
+### 用户报
+「idle1 右切，游戏 1-2-3-1-2-3，画廊 1-2-3-1-1-1」
+
+### 第四层（最后一层）根因：pin 表被 listener 污染
+用 **Proxy 监听** `actionStatePinsByModel` 的写入，一次抓到真凶：
+```
+at Object.set
+at _listenerApplyFor (index.html:5098)
+```
+`_listenerApplyFor` 在 mode=1（相对累加）时把**解算后的绝对值写进 pin 表**，
+`stateApply` 随后每帧用 `P_STATE(30)` 重申该固定值 ⇒ 压过 `__l2DragTarget` 累加值。
+
+### 真源对照
+```
+live2ddrag.lua:92      唯一持久字段是 parameterTargetValue
+live2ddrag.lua:820-830 每帧读它、朝它收敛
+⇒ 没有第二个「pin 表」概念；pin 表只服务「动作明确表态的状态量」（mode=2 / state_sets）
+```
+
+### 修法
+`_listenerApplyFor` 的 mode=1 分支改为**只 `delete` 历史污染，不再写 pin**：
+```js
+if(Number(mode)===1){
+  const asL=(window.__actionStatePinsByModel||{})[sk.key];
+  if(asL) delete asL[tgt];      // 清掉旧版本写进去的
+}
+```
+持久化只走已有的 `targetValueSet(tgt, v, 'listener-accum')`。
+
+### 验收（diag_wrap_applied.py / diag_pin_d27.py）
+```
+修复前：pinD27=1，d27core 恒 1/3（画面不动）
+修复后：pinD27=undefined，d27core = 1,2,0,1,2,0
+        p（逻辑值）= 1,2,3,4,5,6 完整保留
+⇒ **3 档循环成立，符合目标规格「显示画面 = p mod 3 + 1」**
+```
+
+### ⚠️ 仪器限制（诚实标注）
+想进一步用 drawable vis/op 验证「3 档画面」做不到：
+```
+同一 d27core 值两次采样差 86 个 drawable   ← idle 时间轴噪声
+不同 d27 值之间差 84-87 个 drawable        ← 差异量与噪声同量级
+⇒ vis/op 无法区分档位；电视画面是**贴图内容**变化（ArtMesh 顶点/UV），不是显隐变化
+⇒ 画面正确性需**人眼目视**确认，机器判据只能验到 d27core 的 3 档 wrap
+```
+
+### 至此 TV 换台的完整四层
+```
+① 入口判据 start_value!==0 拦掉 d27            → 修（WF-117）
+② Cubism setter 按 moc3 clamp                  → 修（WF-117）
+③ paramExec.commit 防御性夹紧                   → 修（WF-117）
+④ listenerApply 把累加值污染进 pin 表           → 修（本条）
+```

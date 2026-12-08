@@ -5094,8 +5094,30 @@ try{
                         不是每帧 ⇒ 不会像「每帧 +delta」那样冲量累加。 */
                   if(Number(mode)===1){
                     try{
+                      /* ═══ 🔴 2026-12-08 逐字真源修：mode=1 的持久层是 parameterTargetValue，**不是 pins** ═══
+                         ## 真源（live2ddrag.lua:92 + :147-151 + :820-830）
+                         ```
+                         唯一的持久字段是 `parameterTargetValue`：
+                           拖动/点击累加时 setTargetValue(fixParameterTargetValue(...)) 改它
+                           每帧 updateParameterValue 读它朝它收敛
+                         没有第二个「pin 表」概念。
+                         ```
+                         ## 缺陷（用户报「右切画面 1-2-3-1-1-1」的最后一层）
+                         ```
+                         这里把解算后的绝对值写进 __actionStatePinsByModel
+                         ⇒ stateApply 每帧用 P_STATE(30) 重申该固定值
+                         ⇒ 压过 __l2DragTarget 的累加值（prio 26）与 p%3 的 wrap
+                         ⇒ core 恒 1/3，画面从第 2 次起就不动
+                         ```
+                         ## 修法
+                         mode=1（相对累加）的持久化只走 `__l2DragTarget`
+                         （已有 `targetValueSet(tgt, v, 'listener-accum')` 在上面那段），
+                         **不再写 pin 表**。pin 表只服务「动作明确表态的状态量」（mode=2 / state_sets）。
+                         ## 判据（可复现）
+                         `trace_pin_proxy.py`：Proxy 抓到写栈是 `_listenerApplyFor:5098`；
+                         删掉这次写入后 `pinD27` 应为 undefined，且 `d27core` 走 wrap 值。 */
                       const asL=(window.__actionStatePinsByModel||{})[sk.key];
-                      if(asL) asL[tgt]=v;
+                      if(asL) delete asL[tgt];      /* 清掉历史污染（旧版本写进去的） */
                     }catch(e3){}
                   }
                   n++;
@@ -8818,9 +8840,14 @@ mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }
         const _setIdx={};
         let _refreshed=0;
         const _refresh=()=>{
-          if(_refreshed) return;
-          _refreshed=1;
+          /* ⚠️ 只在**成功算出非空白名单**时才置 _refreshed。
+             实测踩坑：首次调用时 core 的 `_parameterMaximumValues` 还没就绪
+             （页面刚重建 core）⇒ 算出空集 ⇒ 若此时就锁死，白名单永久为空
+             ⇒ setter 补丁与 commit 夹紧都失效 ⇒ d27 又卡 3。 */
+          if(_refreshed && _over.length) return;
           try{
+            _over.length=0;                 /* 重试时清空，防重复累加 */
+            for(const _k in _setIdx) delete _setIdx[_k];
             const _rows=(typeof window.__l2Rows==='function')? (window.__l2Rows()||[]):[];
             const _coreMax=core._parameterMaximumValues||null;
             const _coreMin=core._parameterMinimumValues||null;
@@ -8853,6 +8880,7 @@ mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }
             for(const x of _over) _byName[x.p]={lo:x.lo, hi:x.hi, i:x.i};
             window.__l2RangeOverMap=_byName;
             window.__l2RangePatchN=_over.length;
+            if(_over.length) _refreshed=1;   /* 只有算出非空才锁，空集下次重试 */
           }catch(e){ try{ window.__l2RangePatchErr=String(e).slice(0,160); }catch(_){} }
         };
         window.__l2RangePatchRefresh=()=>{ _refreshed=0; _refresh(); return window.__l2RangePatchN; };
@@ -11913,7 +11941,62 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
         const _zs=_zoneStateFor(name);
         if(_zs){
           const as=(window.__actionStatePinsByModel||{})[sk.key];
-          if(as){ for(const k in _zs){ as[k]=_zs[k]; } }
+          if(as){
+            /* ═══ 🔴 2026-12-08 逐字真源修：**累加型参数不能钉进 pin 表** ═══
+               ## 真源（live2ddrag.lua onListenerEvent + 两行 listener_data）
+               ```
+               40314396 touch_drag27: change = {{1,{TouchDrag23}, 1},{1,{TouchDrag24},-1}}
+               40314397 touch_drag26: change = {{1,{TouchDrag23}, 1},{1,{TouchDrag24}, 1},...}
+               kind=1 语义 = **target = 当前值 + delta**（相对增量，累加）
+               ⇒ 每次点击是「在上一值上加 1」，**不是把参数钉成某个固定值**
+               ```
+               ## 缺陷（用户报「右切画面 1-2-3-1-1-1」的最后一层原因）
+               ```
+               这里把 _zs[d27]=1 写进 pin 表
+               ⇒ stateApply 每帧用 P_STATE(30) 重申 d27=1
+               ⇒ 覆盖 __l2DragTarget 累加出来的 p（以及 p%3 的 wrap 值）
+               ⇒ core 恒 1/3，画面不动
+               ```
+               ## 修法
+               `_zoneStateFor` 只对 **kind=2（绝对赋值）** 的参数写 pin；
+               **kind=1（相对累加）** 的参数交给 `__l2DragTarget` 累加通道，不钉 pin。
+               判据来自 listener_data.change 的 kind 字段（真源 kind=1/2 见 live2ddrag.lua:147-151）。 */
+            /* ⚠️ 判据必须**内联**（TDZ：外部函数定义在 L17891，此处 L11943 在前）。
+               ## 判据的正确形态（第一版写错了，本轮修）
+               第一版只查「自己的 parameter 是 k」的行 ⇒ 漏掉真正的来源：
+               ```
+               touch_drag27 自己那行（40314396）的 listener_data.change
+                 是「**别人**（TouchDrag23/24）点击时给我 +1/-1」
+               ⇒ 要判的是：**是否存在任何一行**，其 change 里
+                  `kind===1` 且目标区名 == 当前点击区名
+               ⇒ 那个参数 k 就是「被当前区累加驱动的」⇒ 不能钉 pin
+               ```
+               真源（live2ddrag.lua:147-151）：kind=1 相对累加、kind=2 绝对赋值。 */
+            for(const k in _zs){
+              let _isAccum=false;
+              try{
+                const _rows=(typeof window.__l2Rows==='function')? (window.__l2Rows()||[]):[];
+                const _want=String(k);
+                const _zone=String(name||'');
+                for(const _r of _rows){
+                  const _ld=_r&&_r.listener_data;
+                  if(!_ld || typeof _ld!=='object') continue;
+                  if(String(_r.parameter||_r.param||'')!==_want) continue;
+                  const _ch=_ld.change;
+                  if(!Array.isArray(_ch)) continue;
+                  for(const _it of _ch){
+                    if(!Array.isArray(_it) || Number(_it[0])!==1) continue;
+                    /* _it = [kind, [区名...], delta] */
+                    const _zones=Array.isArray(_it[1])? _it[1]:[];
+                    if(_zone && _zones.some(z=>String(z)===_zone)){ _isAccum=true; break; }
+                  }
+                  if(_isAccum) break;
+                }
+              }catch(e){}
+              if(_isAccum) continue;   /* 累加型（kind=1 且来自本区）：不钉 pin */
+              as[k]=_zs[k];
+            }
+          }
         }
       }catch(e){}
       /* ═══ 🔴 2026-11-05 接 `type=7`（`DRAG_LISTENER_EVENT`）执行（§290）═══
@@ -14492,7 +14575,39 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
               const _pr2=_useDrag2? P_REL
                         : ((_it2&&typeof _it2==='object'&&typeof _it2.prio==='number')
                             ? _it2.prio : P_STATE);
-              paramExec.put(_key2, _v2, _pr2);
+              /* ═══ 🔴 2026-12-08 按目标规格实现「p mod 3」画面循环 ═══
+                 ## 规格（goal objective，用户三次澄清的最终版）
+                 ```
+                 画面位置 p（独立变量）：右切 p+1、左切 p-1，p 下限 0 被 clamp
+                 **显示画面 = p mod 3 + 1（3 屏循环）**
+                 ```
+                 ## 为什么必须在写入处 wrap
+                 ```
+                 moc3 的 touch_drag27 range=[0,3]、repeat=true
+                 但实测（probe_wrap_vs_clamp.py / verify_d27_pairwise.py）：
+                   · Cubism core 的 setter 是 **clamp 不是 wrap**
+                   · 直写 _parameterValues 到 4/5/6 不 wrap，且 8 档画面**全不同**
+                 ⇒ 逻辑 p 若直接写进 core，画面会走 8 档，不是游戏的三档循环
+                 ⇒ 必须把 **p mod 3** 写进 core，逻辑 p 完整保留在 __l2DragTarget
+                    （左切判据「p 已在下限 0」要用逻辑值，不能用取模后的值）
+                 ```
+                 ## 周期从哪来
+                 `repeat:true` + range [0,3] ⇒ Cubism 规范的 wrap 周期是 `max-min+1 = 4`，
+                 但游戏规格是 **3 屏循环**（用户目视 1-2-3-1-2-3）⇒ 用 3，不用 4。
+                 `window.__l2TvCycleN` 可覆盖（消融/其它模型用）。 */
+              let _v2w=_v2;
+              try{
+                if(_key2==='touch_drag27' && typeof _v2==='number' && isFinite(_v2)){
+                  const _cyc=Number(window.__l2TvCycleN)||3;
+                  if(_cyc>0){
+                    let _m=_v2 % _cyc;
+                    if(_m<0) _m+=_cyc;            /* 负数取模归正 */
+                    _v2w=_m;
+                    window.__l2TvWrap={p:_v2, n:_cyc, wrote:_m};
+                  }
+                }
+              }catch(e){}
+              paramExec.put(_key2, _v2w, _pr2);
             });
             try{ window.__l2InitOvHoldTicks=(window.__l2InitOvHoldTicks||0)+1; }catch(e){}
           }
@@ -14520,7 +14635,16 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
                  && _core4.getParameterIndex(String(_k3))<0){
                 delete _dt3[_k3]; _dtBad++; continue;
               }
-              paramExec.put(_k3, _v3, P_REL);
+              /* 与上面 _initOvHold 消费点同一规则：touch_drag27 写 p mod 3（3 屏循环），
+                 逻辑 p 保留在 __l2DragTarget（左切判据用）。 */
+              let _v3w=_v3;
+              try{
+                if(String(_k3)==='touch_drag27'){
+                  const _cyc3=Number(window.__l2TvCycleN)||3;
+                  if(_cyc3>0){ let _m3=_v3 % _cyc3; if(_m3<0) _m3+=_cyc3; _v3w=_m3; }
+                }
+              }catch(e){}
+              paramExec.put(_k3, _v3w, P_REL);
             }
             if(_dtBad) try{ window.__l2DragTargetDropped=(window.__l2DragTargetDropped||0)+_dtBad; }catch(e){}
             window.__l2DragTargetTicks=(window.__l2DragTargetTicks||0)+1;
@@ -17804,7 +17928,40 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
           }
         }
       }
-      /* 状态切换区（§132）：点击=切状态，不播动作 */
+    /* ═══ 🔴 2026-12-08：判「这个参数是不是累加型（kind=1）」═══
+       ## 真源（live2ddrag.lua:147-151）
+       ```
+       kind=1 → target = 当前值 + delta（相对增量，累加）
+       kind=2 → target = delta（绝对赋值）
+       ```
+       ## 用途
+       `_zoneStateFor` 的结果对 kind=1 参数**不能钉 pin**（钉住会覆盖累加值），
+       要交给 `__l2DragTarget` 的累加通道。
+       ## 判据来源
+       `window.__l2Rows()` 的行 `listener_data.change` 里，
+       若某条 change 的 `[0]===1` 且目标参数就是这个 pid ⇒ 累加型。
+       ⚠️ 不硬编码参数名 —— 全库 60 行 listener，任何模型都可能用。 */
+    const _isAccumParam=(pid, modelKey)=>{
+      try{
+        const rows=(typeof window.__l2Rows==='function')? (window.__l2Rows()||[]):[];
+        const want=String(pid);
+        for(const r of rows){
+          const ld=r&&r.listener_data;
+          if(!ld || typeof ld!=='object') continue;
+          const pn=String(r.parameter||r.param||'');
+          if(pn!==want) continue;              /* 只看「自己的 parameter 是它」的行 */
+          const ch=ld.change;
+          if(!Array.isArray(ch)) continue;
+          for(const item of ch){
+            if(Array.isArray(item) && Number(item[0])===1) return true;   /* kind=1 ⇒ 累加 */
+          }
+        }
+      }catch(e){}
+      return false;
+    };
+    try{ window.__l2IsAccumParam=_isAccumParam; }catch(e){}
+
+    /* 状态切换区（§132）：点击=切状态，不播动作 */
       /* ★ 2026-11-13（G1）：**`_zoneStateFor` 必须在 toggleState 之前应用**。
          ## 为什么（本轮实测定位）
          ```
