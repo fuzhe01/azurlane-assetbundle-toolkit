@@ -9658,3 +9658,35 @@ fix:   0   0   0   0   1   2   3   4   5   6
 ```
 ① **没有 3D 宿舍的浏览入口**
 ```
+
+---
+
+## WF-122 补 3D 宿舍浏览入口（用户第 3 条）（2026-12-08）
+
+### 现状（资源齐全，只缺入口）
+```
+Output/gallery_v2/room3d.html              41 KB   ✅ 查看器已有
+Output/gallery_v2/dorm3d/room.glb        32.0 MB   ✅ 房间模型
+Output/gallery_v2/dorm3d/tianlangxing.glb  9.9 MB  ✅ 角色模型
+vendor/three/three.module.min.js         671 KB    ✅
+vendor/three/GLTFLoader.js               109 KB    ✅
+gallery_src/index.html 里对 room3d 的引用 = **0**   ❌ 用户点不进去
+```
+
+### 修法
+`mTabs` 的 tab 列表（L1438）新增一项：
+```js
+['dorm3d','3D 宿舍',true]
+```
+点击时 `window.open('room3d.html','_blank')` 后**直接 return** ——
+3D 宿舍是**整场景**资源（房间 + 角色），不是单皮肤附属视图，
+不参与 tab 状态机（`TAB_KEYS` 的 1-4 快捷键也不含它）。
+
+### 验收（verify_dorm_entry.py）
+```
+tab 列表: painting:ok spine:dis live2d:ok voice:ok dorm3d:ok
+dorm3d 文本: "3D 宿舍"
+onclick 行为: room3d.html|_blank        ← window.open 真的被调用
+room3d.html: {title:"3D 宿舍 · 碧蓝航线资产浏览器",
+              hasCanvas:true, canvases:1, err:null}   ← 页面能加载
+```

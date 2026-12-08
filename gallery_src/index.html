@@ -1435,11 +1435,26 @@ function setSkin(sk){ curSkin=sk; paintSrc='raw'; const s=curShip;
   const l2dOn=s.live2dSkins.includes(sk.key);
   /* 语音标签放行判据：有可播音频**或**有台词（主包没下发但表里有正文的那 44 张，见 §57） */
   const canVoice=s.voiceCount>0||s.voiceText>0;
-  const tabs=[['painting','静态立绘',!!(sk.image||sk.cg)],['spine','Spine 动态',spineOn],['live2d','Live2D',l2dOn],['voice',s.voiceCount?('语音 '+s.voiceCount):(('台词 '+(s.voiceText||''))||'语音'),canVoice]];
+  const tabs=[['painting','静态立绘',!!(sk.image||sk.cg)],['spine','Spine 动态',spineOn],['live2d','Live2D',l2dOn],['voice',s.voiceCount?('语音 '+s.voiceCount):(('台词 '+(s.voiceText||''))||'语音'),canVoice],
+    /* ═══ 2026-12-08 用户第 3 条：补 3D 宿舍浏览入口 ═══
+       ## 现状
+       `room3d.html`（41KB）+ `Output/gallery_v2/dorm3d/room.glb`（32MB）
+       + `tianlangxing.glb`（9.9MB）+ three.js + GLTFLoader **都已存在**，
+       但首页**零引用** ⇒ 用户点不进去。
+       ## 语义
+       3D 宿舍是**整场景**资源（房间 + 角色），不是单皮肤的附属视图
+       ⇒ 点它新开独立页（`room3d.html`），不切 tab 内容。
+       ## 可用性判据
+       房间 glb 存在即可开（不依赖当前皮肤有没有宿舍模型）。 */
+    ['dorm3d','3D 宿舍',true]];
   const tl=document.getElementById('mTabs'); tl.innerHTML='';
   const sl=document.createElement('span'); sl.className='tslide'; tl.appendChild(sl);
   tabs.forEach(([k,lab,en])=>{const d=document.createElement('div');d.className='tab'+(en?'':' dis')+(k===tab?' on':'');d.textContent=lab;d.dataset.k=k;
-    d.onclick=()=>{if(!en)return; tab=k; [...tl.children].forEach(c=>c.classList.toggle('on',c.dataset.k===k)); placeTab(true); renderView();}; tl.appendChild(d);});
+    d.onclick=()=>{
+      if(!en)return;
+      /* 3D 宿舍：新开独立页，不参与 tab 状态机 */
+      if(k==='dorm3d'){ window.open('room3d.html','_blank'); return; }
+      tab=k; [...tl.children].forEach(c=>c.classList.toggle('on',c.dataset.k===k)); placeTab(true); renderView();}; tl.appendChild(d);});
   const kh=document.createElement('span'); kh.className='kbhint';
   kh.textContent='←/→ 换皮肤 · 1-4 切标签 · F 全屏 · R 复位'; tl.appendChild(kh);
   // 自动切到有内容的标签
