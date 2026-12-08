@@ -244,7 +244,7 @@ SHIP_NAME_MAP = {
     "guandao": "关岛",
     "guangrong": "光荣",
     "gubixuefu": "古比雪夫",
-    "gufeng": "古风",
+    "gufeng": "谷风",
     "guinu": "鬼怒",
     "guogan": "果敢",
     "gushouchuan": "古手川",

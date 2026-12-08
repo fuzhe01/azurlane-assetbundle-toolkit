@@ -8873,3 +8873,64 @@ if(_isCg){ pt.style.display='none'; ... return true; }
 - 新增 `scripts/diag/probe_main_ar.py`（**页面实测主图 src 与 AR** —— 本轮的关键探针）
 - 新增 `scripts/diag/probe_cg_face_vs_patches.py`（CG 脸 vs 各表情相关度）
 - 新增 `scripts/diag/audit_face_aspect.py`（贴片宽高比自洽性）
+
+---
+
+## WF-102 X/X_n 对齐真相：SIFT 一击命中（2026-12-08）
+
+### ⚠️ 更正公告（本轮推翻前面多轮的错误结论）
+前面多轮断言「`_n` 是独立重绘的另一张画、无法几何对齐」——**错误**。
+本轮 SIFT 特征匹配证明：**X 与 X_n 是同一幅画、1:1 像素、只差取景平移**。
+
+### 决定性证据（`build_n_align_sift.py`）
+```
+yixian_2      good=1590 inlier=1535 (96.5%)  scale=1.0000  angle=0.0  tx=-1.3   ty=1.7
+ougen_8       good=1090 inlier=1069 (98.1%)  scale=1.0001  angle=0.0  tx=-364.1 ty=-42.6
+feiteliekaer_3 good=477 inlier=425  (89.1%)  scale=1.0001  angle=0.0  tx=-1573.8 ty=-527.5
+adaerbote_2   good=957  inlier=893  (93.3%)  scale=0.9998  angle=0.0  tx=-0.1   ty=-1205.3
+a2            good=922  inlier=876  (95.0%)  scale=1.0000  angle=0.0  tx=-10.5  ty=-764.1
+2b_2          good=359  inlier=333  (92.8%)  scale=1.0001  angle=0.0  tx=-1495.5 ty=-566.6
+⇒ 8/8 成功，scale≈1.0000、angle≈0 ⇒ **纯平移，无缩放无旋转**
+```
+
+### 变换验证（`verify_n_align.py`）——把 X_n 按 SIFT 变换贴回 X，人物区 RGB 差
+```
+ougen_8        变换前 52.07 → 变换后 2.94   （改善 94%）
+feiteliekaer_3 47.64 → 2.93
+adaerbote_2    66.64 → 2.41
+a2             65.76 → 1.66
+yixian_2       6.55  → 4.36  （本来就近，因为 tx/ty 很小）
+```
+叠加预览（`.diag/align_ougen_8.jpg`）人物边缘清晰、无重影 ⇒ 完全重合。
+
+### 为什么前面所有方法都失败（已排除的假设，务必记下）
+| 方法 | 为什么失败 |
+|---|---|
+| 包围盒对齐 | 两图都是满幅（背景实心），bbox 贴边无语义 |
+| alpha 剪影匹配 | 原图 alpha 100% 不透明，剪影=整张图 |
+| RGB 模板 NCC | 背景区干扰，且两图背景不同（X 有背景、X_n 透明） |
+| 相位相关 | 窗函数维度写反 + 归一化把峰抹平 |
+| 差分图/肤色中心 | 背景与留白差异淹没人物信号 |
+| **SIFT 特征点** | ✅ 只匹配人物局部特征，对缩放/平移/背景变化鲁棒 |
+
+### 关键认知
+```
+`_n` 是同一个 prefab **关掉 bj 背景节点**后重新渲染的
+（`compose_paintings_v2.py` L513-514 注释实锤）
+⇒ 两次渲染用的是**同一世界坐标**，只是取景(origin/canvas)不同
+⇒ 变换必然是「平移 + 等比」，SIFT 完美求出
+```
+
+### 工具链（新增，全部入库）
+```
+scripts/build_n_align_sift.py   单对 SIFT 求变换（nfeatures=3000, FLANN+ratio 0.72, RANSAC）
+scripts/build_n_align_all.py    全量 1330 对（后台跑，100% 成功）
+scripts/diag/verify_n_align.py  变换验证（人物区 RGB 差 + 叠加预览）
+```
+
+### 变换语义
+```
+X_n 原图坐标 = X 原图坐标 * scale + (tx, ty)
+scale≈1、angle≈0 ⇒ 纯平移
+页面显示 X_n 时按 (scale,tx,ty) 补偿，即可与 X 的人物完全重合
+```
