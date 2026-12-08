@@ -10110,3 +10110,66 @@ ACTION_MAP 本身是对的（__l2ActionFor 读出）：
 ② 动作播了但符纸参数不驱动？
    线索：touch_drag6.motion3 里 Param163 有曲线，但 core 读回 0
 ```
+
+---
+
+## WF-131 符纸保留：数据链补到最后一环，发现页面读另一个文件（2026-12-08）
+
+### 本轮坐标系澄清（重要，前几轮都错在这）
+```
+__L2_HIT      吃 V 空间（模型坐标，量级 ±40）    ← 我之前一直误用
+__L2_LOCALHIT 吃屏幕坐标（内部 P2V 转换）         ← 正确
+```
+证据：源码注释 L9268-9283「坐标系陷阱 —— 补两个吃屏幕坐标的出口」，
+明确写 `__L2_HITALL(x,y) => hitAll(x,y)` 吃 V 空间，
+而 `localHit(cx,cy)` 才是屏幕坐标。
+
+**修正后的实测（verify_screen_coord_click.py）**：
+```
+播 idle21（16ms 内生效）
+用 __L2_LOCALHITALL 扫描 → TouchDrag6 @ (824, 414)，2187 个命中点
+真实点击 → group=touch_drag6  p163=1   ← 动作播对了！符纸第一张出现
++1.6s    → group=idle21      p163=0   ← 回落时被清零（用户报的问题）
+```
+⇒ **之前所有「播成 touch_idle22」都是我坐标用错**，动作映射本身正确。
+
+### 数据链已补齐（三个文件）
+```
+① interaction.json（已正确，无需改）
+     touch_drag6: Param163 末值 1
+     touch_drag7: Param162/163 末值 1
+     touch_drag8: Param162/163/164 末值 1
+② motion_chain.state_params（本轮补，build_talisman_state.py）
+     +14 个含 Param162/163/164（12→26）
+③ motion_chain.state_set_by_group（本轮补，build_state_set_from_interaction.py）
+     touch_drag6 → Param163=1
+     touch_drag7 → Param162/163=1
+     touch_drag8 → Param162/163/164=1
+     带**白名单过滤**（只补 state_params 里的），否则会补 110 个动作的普通动画参数导致卡死
+```
+
+### ⚠️ 最后一环：页面读的是 `ship_l2d_map.json`，不是 `motion_chain.json`
+```
+页面 _truthStateFor(g) 的实现（L4602-4630）：
+  const rows = KEY2ROWS_CACHE[sk.key];     // ← 来自 ship_l2d_map.json
+  for(const e of rows){ const ss = e.state_sets; ... }
+
+KEY2ROWS_CACHE 的填充（L3036-3042）：
+  fetch('./ship_l2d_map.json')             // ← 这个文件
+
+实测 ship_l2d_map.json 里 feiteliekaer_4 的 touch_drag6/7/8：
+  param = None
+  state_sets = **null**                     ← 缺口在这里！
+⇒ 我补的 motion_chain.state_set_by_group 页面**根本不读**
+⇒ 必须把符纸末值补进 ship_l2d_map.json 的 state_sets 字段
+```
+
+### 下轮修法（明确）
+```
+在 ship_l2d_map.json 的 touch_drag6/7/8 行里补：
+  state_sets = {"Param163": 1}                       (touch_drag6)
+  state_sets = {"Param162": 1, "Param163": 1}        (touch_drag7)
+  state_sets = {"Param164": 1, "Param163": 1, "Param162": 1}  (touch_drag8)
+数据源：interaction.json 的 clips[g].state 末值
+判据：只补 state_params 白名单里的参数（防卡死）
+```
