@@ -7946,3 +7946,104 @@ PORT = int(os.environ.get('AL_CG_CDP_PORT') or 9333)
 - `scripts/diag/run_cg_export.py`（改：chrome_tree.launch + PORT 可配）
 - `scripts/diag/chrome_tree.py`（模块位置，同名导入）
 - `gallery_src/cg_export.html`（`jobs` 生成逻辑，L77-89）
+
+---
+
+## WF-90 【用户第2问的完整答案】SIREN 换台机制的正确性 vs 画廊缺口（2026-12-08）
+
+### 用户问：「为什么 SIREN 的电视换台机制是正确的？对比一下，你说我们的画廊缺少实现。」
+
+### 答案：SIREN 靠两套机制，画廊都缺
+
+#### 机制一：`preservePids = statePids ∪ carryPids`（参数复位豁免）
+SIREN `src/interaction/runtime.js:32-38` 原文：
+```js
+this.carryPids = new Set(Object.values(clips).flatMap(c => Object.keys(c.carry ?? {})));
+this.statePids = new Set(Object.keys(chainModel.state_params ?? {}));
+this.preservePids = new Set([...this.statePids, ...this.carryPids]);
+const core = model.internalModel.coreModel;
+this.preserveIdx = new Set([...this.preservePids]
+  .map(pid => core.getParameterIndex(pid))
+  .filter(i => i >= 0 && i < core.getParameterCount()));
+```
+`preserveIdx` = **复位豁免全集** ⇒ `beginSmoothReset` 不碰这些参数。
+
+**实测数据**：
+```
+SIREN carryPids 全集: 272 个参数
+画廊 _l2PidsOf() 原有: 10 个
+画廊 _l2PidsOf() 现为: 281 个（本轮接入 carry 后）
+```
+
+**电视参数在 SIREN carry 里的实测**（feiteliekaer_4）：
+```
+Param68  [7, 7]       电视雪花    出现在 24 个 clip 的 carry
+Param200 [1, 0.893]   电视闪光    出现在 24 个 clip
+Param20  [27, 27]     电视层级    出现在 24 个 clip
+Param39  [30, 30]     电视透视    出现在 105 个 clip
+Param53  [15, 5]      电视雪花    出现在 59 个 clip
+```
+
+#### 机制二：carry 数据由 `build_clip_state_carry.py` 生成（按 SIREN 口径）
+画廊**已有**这个脚本，且忠实复刻了 SIREN 的判据（`state` 两级判定 + `carry` 连续型），
+但**从未运行过 `--write`** ⇒ `motion_chain.json` 里没有 `clip_state_carry` ⇒
+`carryParams` 恒为空集 ⇒ 豁免从来没生效过。
+
+**本轮运行结果**：
+```
+py -3 scripts/build_clip_state_carry.py --all --write
+→ 已写回 264 个模型的 clip_state_carry + gated_params（门控参数合计 1938 个）
+
+对拍 feiteliekaer_4：
+  画廊 carry 271 / SIREN carry 272
+  交集 271 / 并集 272 = **100%**
+```
+
+#### 画廊确实缺的那一行（已在 L5373-5374 自己写明）
+`gallery_src/index.html` 原文：
+```
+> ③ SIREN 的 `carry` 语义：clip 的 `carry` 里登记的 pid
+> 这里先实现 ①②（数据现成），③ 需要 clip_state_carry 已有产物时再补。
+```
+**这是自己写下的 TODO，一直没补。** 本轮补上：`_l2PidsOf()` 现在除 ①② 外
+还并入 `clip_state_carry[clip].carry` 的全部参数名。
+
+### ⚠️ 但接通后仍有一个**新的、更深的原因**让换台做不到
+
+本轮实测：
+```
+① _l2PidsOf 已含 Param68（281 个参数）         ✅ 豁免生效
+② __l2WdvExempt = 282（豁免计数器在工作）      ✅ _writeDefaults 已跳过
+③ 同一次 ev 内 set Param68=30 → 读回 30        ✅ 写入成功
+④ 等 1.2 秒后读 → 0                            ❌ 被清掉
+```
+
+**根因：110 个动作组全部有 Param68 曲线，起播值都是 0。**
+```
+idle1  0 → 6.0      idle2  0 → 7.0      idle3  0 → 7.0
+home   0 → 14.0     main_3 0 → 13.3     mail   0 → 13.3
+（其余 ~100 个组：0 → 0）
+```
+⇒ 曲线每帧写自己的值，**覆盖任何外部写入**。这不是复位逻辑的问题，
+是「动作曲线本身把 Param68 定住了」。
+
+### 终局实测：曲线把 Param68 推到 7，那 5 格画面亮不亮？
+```
+播 idle2（曲线 0→7），6 秒内 14 次采样：
+  t=0.0s  Param68=7  画面5格亮=0  雪花件亮=2
+  t=5.9s  Param68=7  画面5格亮=0  雪花件亮=2
+  ...
+Param68 峰值 7.0 / 5 格画面曾亮 False / 雪花件曾亮 True
+```
+⇒ **Param68 确实驱动雪花件（ArtMesh224/81），但完全不驱动那 5 格画面（idleN_000）**
+⇒ 「电视画面 5 格是死资源」结论成立，且这次证据链完整（参数+曲线+播放三重）。
+
+### 归纳：画廊缺的三层
+| # | 缺什么 | 状态 |
+|---|---|---|
+| 1 | `clip_state_carry` 产物（carry 数据）| ✅ 本轮已生成（264 模型 / 271 参数）|
+| 2 | `_l2PidsOf()` 并入 carry（第 ③ 条豁免）| ✅ 本轮已接入（10 → 281 参数）|
+| 3 | **`p`(touch_drag27) → 画面 的驱动层** | ❌ **四层皆无**（Lua/SIREN/画廊/C#），且 5 格画面是死资源 |
+
+第 3 层不是「画廊少写了代码」，而是**模型里没有可切的画面资源**——
+`idleN_000` 在 moc3 里恒 vis=0/op=0，478 个参数零驱动、110 个 motion3 零条 Drawable 曲线。

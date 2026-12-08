@@ -5317,6 +5317,44 @@ try{
             S.add(p);
           }
         }
+        /* ═══ ③ SIREN 的 carry 语义（2026-12-08 接通，用户第 2 问的答案）═══
+           ## 这一条原来是**只写在注释里的 TODO**（L5373-5374 原文）：
+           > ③ SIREN 的 carry 语义：clip 的 carry 里登记的 pid
+           > 这里先实现 ①②（数据现成），③ 需要 clip_state_carry 已有产物时再补。
+           ## SIREN 怎么做的（src/interaction/runtime.js:32-38）
+           ```js
+           this.carryPids = new Set(Object.values(clips).flatMap(c => Object.keys(c.carry ?? {})));
+           this.preservePids = new Set([...this.statePids, ...this.carryPids]);
+           ```
+           preservePids 是**复位豁免全集** => beginSmoothReset 不碰这些参数。
+           实测 SIREN carryPids = **272 个**，而画廊 ①② 只收 **10 个**。
+           => 漏掉的参数（含 Param68/200/20/39/53 全部电视参数）每帧被
+             _writeDefaults 写回默认值 => 电视画面永远停在默认值，
+             touch_drag27(p) 改了也看不到效果。
+           ## 数据来源
+           motion_chain.json 的 clip_state_carry[clip].carry，
+           由 scripts/build_clip_state_carry.py --all --write 按 SIREN 口径生成
+           （实测 feiteliekaer_4：carry 271 个，与 SIREN 272 个交集 100%）。
+           ## 本文件有**两套**豁免实现，此前互不相通
+             · _l2PidsOf()  -> _writeDefaults 的复位豁免（本函数）
+             · stateParams  -> restTick 豁免 + pin 过滤（L4199 / L5082）
+           carryParams（L4221）只被并进 stateParams（L4283），
+           **从未进过 _l2PidsOf()** => 复位照旧清掉它们。这里补上。
+           ## 只进豁免，不进门控
+           carry 是连续量，「起播值=1」对它没有开关语义 => 不得进 gated 判据
+           （见 L4218 既有注释）。 */
+        try{
+          const _cm=(typeof chainModel!=='undefined'&&chainModel)||null;
+          const _csc=(_cm&&_cm.clip_state_carry)||null;
+          if(_csc){
+            for(const _clip in _csc){
+              const _ca=(_csc[_clip]||{}).carry;
+              if(_ca&&typeof _ca==='object'){
+                for(const _cp in _ca) S.add(String(_cp));
+              }
+            }
+          }
+        }catch(e3){ try{ window.__l2PidsCarryErr=String(e3).slice(0,120); }catch(e4){} }
       }catch(e){ try{ window.__l2InteractivePidsErr=String(e).slice(0,160); }catch(e2){} }
       _l2InteractivePidsCache=S;
       try{ window.__l2PidsBuiltAt=performance.now(); }catch(e){}
