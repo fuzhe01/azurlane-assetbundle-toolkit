@@ -1156,8 +1156,8 @@ if os.path.isfile(_fo_p):
                 _FACE_OFFSETS[str(_r['key'])] = _r
         _n_big = sum(1 for _r in _FACE_OFFSETS.values()
                      if _r.get('ncc', 0) > 0.85
-                     and ((_r.get('dx', 0) ** 2 + _r.get('dy', 0) ** 2) ** 0.5) > 2.0)
-        print(f'[i] 贴片亚像素偏移：{len(_FACE_OFFSETS)} 条，其中偏移>2px 且可信的 {_n_big} 条')
+                     and ((_r.get('dx', 0) ** 2 + _r.get('dy', 0) ** 2) ** 0.5) > 0.5)
+        print(f'[i] 贴片亚像素偏移：{len(_FACE_OFFSETS)} 条，其中可补偿（NCC>0.85 且 >0.5px）的 {_n_big} 条')
     except Exception as _e:
         print(f'[!] face_slot_subpixel.json 读不出（{_e}）⇒ 不做亚像素补偿')
 else:
@@ -1227,23 +1227,26 @@ for _sh in ship_list:
         # 「连原图的表情差分也有细微不贴合（像素级，如图2）」
         # ## 全量实测（scripts/build_face_slot_subpixel.py，2215 个皮肤）
         # ```
-        # 用 cv2.matchTemplate(TM_CCOEFF_NORMED) 在 slot_pct 附近 ±6px 搜索，
-        # 峰值邻域做抛物线拟合得**亚像素**偏移：
-        #   可信样本 1936 个（NCC>0.85）
-        #   dx 中位 +0.094   dy 中位 +0.224   ← 系统偏差仅 0.1~0.2px
-        # 偏移分档：>1px 236 个 / >2px **10 个** / >3px 4 个 / 最大 7.3px
+        # cv2.matchTemplate(TM_CCOEFF_NORMED) 在 slot_pct 附近 ±6px 搜索，
+        # 峰值邻域抛物线拟合得**亚像素**偏移：
+        #   可信样本 1939 个（NCC>0.85）
+        #   偏移分档：0-0.5px 786 / 0.5-1px 917 / 1-2px 226 / 2-3px 6 / >3px 4
         # ```
-        # ⇒ 全库平均误差 0.1~0.2px（远小于 1 像素），只有 10 个皮肤偏移 >2px。
-        # ## 为什么只挂「偏移 >2px」的
-        # 1px 以内视觉不可见；全库统一补偿 0.1px 的收益远小于改动风险。
-        # >2px 的才值得补（预览图 `.diag/face_offset_preview.png`）。
+        # ## 补偿范围（用户 2026-12-08 确认「这 10 个该补偿」，并问是否都该修）
+        # ```
+        # 补 >0.5px 的（1153 个），跳过 <0.5px 的（786 个）：
+        #   ① 补偿 = 把贴片移到「实测 NCC 最大化位置」⇒ 只会更准，不可能更差
+        #      （dx 的定义就是 argmax NCC，补偿后达到 nccBest ≥ ncc0）
+        #   ② 0.5px 已超过亚像素拟合精度（±0.1px）
+        #   ③ <0.5px 的补偿收益不可见，反而引入 ±0.1px 抖动 ⇒ 跳过
+        # ```
         # ## ⚠️ 判据必须带 NCC
-        # 低 NCC（<0.85）的样本偏移不可信 —— 表情差分与主图默认脸本来就不同，
+        # 低 NCC（<0.85）的偏移不可信 —— 表情差分与主图默认脸本来就不同，
         # 模板匹配会跑到「别处更像」的位置（实测有 19~41px 的假偏移）。
         _foff = (globals().get('_FACE_OFFSETS') or {}).get(_sk['key'])
         if _foff:
             _mag = (_foff['dx'] ** 2 + _foff['dy'] ** 2) ** 0.5
-            if _foff.get('ncc', 0) > 0.85 and _mag > 2.0:
+            if _foff.get('ncc', 0) > 0.85 and _mag > 0.5:
                 # 单位是**原图像素**；页面按主图 naturalWidth 换算成显示像素
                 _sk['faceOffset'] = {'dx': round(_foff['dx'], 2),
                                      'dy': round(_foff['dy'], 2),

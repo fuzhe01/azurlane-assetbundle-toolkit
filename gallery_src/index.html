@@ -1616,21 +1616,31 @@ function faceBarHTML(sk){
      ## ⚠️ 用户记下但暂不改的一点
      > 「表情1一般就是原图的对应表情，这个重复你先记着，暂时不改」
      ⇒ 本轮不动「表情1 == 原图」的重复，只做命名。 */
-  const fnames=(sk&&sk.faceNames)||{};
+  /* ═══ 🔴 2026-12-08 用户决定：**恢复「表情N」命名，不显示中文名** ═══
+     ## 用户原话
+     > 「既然没有官方命名的表情差分名字，那就恢复到原来的表情1/2/3命名吧」
+     ## 为什么（核查结论，见 WF-123）
+     ```
+     游戏配置里根本没有「表情名」这个概念：
+       inputs/gamecfg/ship_skin_expression.json 只有 {voice_key → 贴片号}
+       ship_skin_expression_ex.json 434 条全是空字符串（占位表）
+     「午夜频道」是**皮肤名**，不是表情名。
+     多个 voice_key 共用同一贴片（expedition/mail/touch/skill/feeling2/login/detail 全是 "2"）
+     ⇒ 从 voice_key 反查必然给出错乱命名（旧产物 1=失败 / 3=回港 就是这样来的）
+     ```
+     ⇒ 编造语义比「表情N」更糟。`sk.faceNames` 仍保留在索引里（不删数据），
+        但 UI **不再使用**它。 */
   const btns=['<button class="on" data-f="0">原图</button>']
     .concat(faces.map((f,i)=>{
       const num=String(i+1);
-      const cn=fnames[num];
-      const txt=cn||('表情'+num);
-      return `<button data-f="${i+1}" title="编号 ${num}">${txt}</button>`;
+      return `<button data-f="${i+1}" title="编号 ${num}">表情${num}</button>`;
     })).join('');
-  const nNamed=Object.keys(fnames).length;
   /* ═══ 2026-12-08 修（审核发现真人首次点击失效）═══
        `.srcbar` 是 absolute/bottom:0，faceBar 若也 bottom:0 会**盖住主 srcbar**
        的「原图/无背景版」按钮（elementFromPoint 命中 faceBar 的 pill）。
        ⇒ faceBar 钉在主 srcbar 上方（bottom:44px），两层不重叠。 */
 return `<div class="srcbar" id="faceBar" style="bottom:44px;margin-top:0">
-    <span class="pill">表情差分 ${faces.length}${nNamed?`（已命名 ${nNamed}）`:''}</span>${btns}
+    <span class="pill">表情差分 ${faces.length}</span>${btns}
     <span style="flex:1"></span><span class="pill">脸贴片叠加（主图不换）</span></div>`;
 }
 

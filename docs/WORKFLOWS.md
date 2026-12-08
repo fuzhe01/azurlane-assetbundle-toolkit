@@ -9946,3 +9946,67 @@ gallery_src/index.html layoutPatch：
 - [ ] 在动画**特定帧**（idle21 播放中）定位 TouchIdle23 并点击
 - [ ] 确认 `fallback_idle=23` 是否被页面用于「切到 idle23」
 - [ ] TouchIdle13（idle12 中）同类问题一起查
+
+---
+
+## WF-128 亚像素补偿全量落地 + 表情名恢复「表情N」（2026-12-08）
+
+### 用户决定
+> 「看完了 10 个预览图，这 10 个该补偿，>1px: 236 个，>2px: 10 个，>3px: 4 个，都应该修吗？
+>   既然没有官方命名的表情差分名字，那就恢复到原来的表情1/2/3命名吧」
+
+### ① 补偿范围：全部 >0.5px 的 1153 个（不只 10 个）
+```
+偏移分布（1939 个可信样本，NCC>0.85）：
+  0.0-0.5px:  786 个   ← 拟合噪声范围内（精度 ±0.1px），跳过
+  0.5-1.0px:  917 个   ← 补偿
+  1.0-2.0px:  226 个   ← 补偿
+  2.0-3.0px:    6 个   ← 补偿
+  >3.0px:       4 个   ← 补偿
+  ⇒ 合计可补偿 1153 个
+```
+**为什么全补而不只补 >2px**：
+```
+① 补偿 = 把贴片移到「实测 NCC 最大化位置」⇒ 只会更准，不可能更差
+   （dx 的定义就是 argmax NCC，补偿后达到 nccBest ≥ ncc0）
+② 0.5px 已超过亚像素拟合精度 ±0.1px
+③ <0.5px 的补偿收益不可见，反而引入 ±0.1px 抖动 ⇒ 跳过
+```
+
+### ② 表情名恢复「表情N」
+```
+核查结论（WF-123）：游戏配置里没有「表情名」概念
+  ship_skin_expression.json 只有 {voice_key → 贴片号}
+  ship_skin_expression_ex.json 434 条全是空字符串
+  「午夜频道」是皮肤名不是表情名
+  多个 voice_key 共用同一贴片 ⇒ 反查必然错乱（旧产物 1=失败 / 3=回港）
+⇒ UI 改为「表情1/2/3」，去掉「（已命名 N）」标注
+   `sk.faceNames` 仍保留在索引里（不删数据），只是 UI 不用
+```
+
+### ③ ⚠️ 本轮事故与恢复（必须记住）
+```
+我误用 `--out` 参数跑样本构建，而 build_gallery_index.py 只认
+环境变量 `GALLERY_OUT_DIR` ⇒ **直接覆盖了生产索引**：
+  skins: 2599 → 3883（_n 合并丢失）
+  bgVariants: 1284 → None
+恢复：重跑 `py -3 scripts/merge_n_variants.py --apply`
+  skins: 3883 → 2599 ✅
+  bgVariants: 1284 / aligned: 1283 ✅
+  faceOffset: 1088 ✅（新增）
+⇒ **教训：build_gallery_index.py 的样本输出必须用
+   `$env:GALLERY_OUT_DIR='.diag/xxx'`，不能传 --out**
+```
+
+### ④ faceOffset 挂载数 1088 vs 可补偿 1153
+```
+缺失 65 个，全是 `_alter` 皮肤：
+  它们在 index 的 `variants` 通道（129 条，其中 _alter 70 个），
+  不参与 skins 的 faces/faceOffset 挂载 —— 既有结构，非本轮引入。
+```
+
+### 最终状态
+```
+skins 2599 / bgVariants 1284 / aligned 1283 / faceOffset 1088
+faces 2117 皮肤 / 12876 张贴片
+```
