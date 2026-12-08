@@ -49,6 +49,26 @@ adjc = adj.get('cells') or {}
 print(f'  裁定条数: {len(adjc)}')
 
 merged = {}
+# ═══ ⚠️ 先继承**现有** `bg_char_flags.json` 里已有的判定 ═══
+# 为什么必须：`annotations/bg_char_labels.json` 只是**人工逐格标注**的正本（1305 条），
+# 而盘上还有按目录规则判定的条目（`commonbg/*` 87 + `helpbg/*` 11 = 98 条），
+# 它们不在人工标注里。若这里只从正本重建，就会把那些条目**覆盖掉**
+# （实测踩到：`apply_dir_rule_bg.py --apply` 写入 98 条后，
+#   跑 bg.meta 阶段被本脚本覆盖回 1288 条，`commonbg` 条数又变回 0）。
+# ⇒ 等价数据源不该互相覆盖：正本优先，正本没有的保留现状。
+_EXIST = os.path.join(ROOT, 'inputs', 'gamecfg', 'bg_char_flags.json')
+if os.path.isfile(_EXIST):
+    try:
+        _ex = json.load(io.open(_EXIST, encoding='utf-8')).get('labels') or {}
+        _inherited = 0
+        for _k, _v in _ex.items():
+            if _v in (0, 1):
+                merged[_k] = int(_v)
+                _inherited += 1
+        print(f'  继承现有 bg_char_flags: {_inherited} 条')
+    except Exception as _e:
+        print(f'  ⚠️ 现有 bg_char_flags 读不出（{_e}）⇒ 只从正本重建')
+
 for k, v in cells.items():
     merged[k] = v
 n_adj = 0

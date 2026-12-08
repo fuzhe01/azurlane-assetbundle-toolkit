@@ -8329,3 +8329,70 @@ CG 实际在  Output/CG_v2/xxx.png          ✅ 与 P 解析一致
 缩略图在   Output/gallery_v2/thumbs/xxx_cg.webp  ← 相对页面同级，不用 P
 ```
 ⚠️ 查「CG 文件是否可访问」时别去 `Output/gallery_v2/CG_v2` 找——那里没有。
+
+---
+
+## WF-95 背景 has_char 补齐：只差 6 张，不是 122 张（2026-12-08）
+
+### ⚠️ 先纠正一个持续多轮的错误认知
+前几轮一直以为「122 张未标注」，并按 `commonbg`（87）+ `helpbg`（11）+
+`loadingbg`（18）+ `bg/wuaihuilang`（6）= 122 来规划。
+
+**实际 `bg_meta` 的 group 分组**：
+```
+bg/         → group=scene   1294 张   ← **只有这一类需要 has_char**
+commonbg/   → group=other     87 张   ← 结构上不该带 has_char
+helpbg/     → group=other     11 张   ← 同上
+loadingbg/  → group=login     18 张   ← 同上
+```
+`build_bg_meta.py` 有一条断言：**「非场景类目不带 has_char（没判过 ≠ 无角色，
+不许被默认视图隐藏）」** ⇒ `other` / `login` 带 `has_char` 会直接判红。
+
+⇒ **真正需要标注的只有 6 张 `bg/bg_wuaihuilang_*`**，不是 122 张。
+
+### 我犯的两次错（都已回滚）
+#### ① 按目录规则给 `commonbg`/`helpbg` 判 0
+写进 98 条后跑 `bg.meta` 直接判红：
+```
+FAIL 非场景类目不带 has_char（没判过 ≠ 无角色，不许被默认视图隐藏）
+```
+⇒ 已全部移除（`labels` 1386 → 1288）。
+
+#### ② `break_bg_cycle.py` 覆盖了已有判定
+`bg.meta` 阶段第一步调 `break_bg_cycle.py`，它**只从 `annotations/` 正本重建**
+⇒ 把手工补的条目覆盖掉（实测 `commonbg` 条数又变回 0）。
+⇒ 修法：先**继承现有** `bg_char_flags.json` 的 `labels`，正本再覆盖（正本优先）。
+```python
+_EXIST = .../bg_char_flags.json
+if os.path.isfile(_EXIST):
+    for _k, _v in 现有labels.items():
+        if _v in (0,1): merged[_k] = int(_v)     # 先继承
+for k, v in cells.items(): merged[k] = v         # 正本覆盖
+```
+
+### 6 张的判定（`scripts/diag/label_6_scene.py`）
+| key | 尺寸 | 肤色占比 | 高饱和 | 判定 | 依据 |
+|---|---|---|---|---|---|
+| `bg_wuaihuilang_1` | 1024x576 | 0.0000 | 0.032 | **无角色** | 纯背景，无肤色 |
+| `bg_wuaihuilang_2` | 1024x576 | 0.0000 | 0.581 | **无角色** | 高饱和但无肤色（风景）|
+| `bg_wuaihuilang_3` | 1024x576 | 0.0000 | 0.588 | **无角色** | 同上 |
+| `bg_wuaihuilang_cg1` | 1920x1080 | 0.0191 | 0.181 | **有角色** | `_cg` 分镜 + 有肤色 |
+| `bg_wuaihuilang_cg2` | 1920x1080 | 0.0090 | 0.225 | **有角色** | 同上 |
+| `bg_wuaihuilang_cg3` | 1920x1080 | 0.0579 | 0.000 | **有角色** | 同上 |
+
+判据：肤色占比 > 0.015，或（`_cg` 分镜 且 肤色 > 0.005）。
+肤色特征的体检结果（已知 60+60 样本）：**召回 83% / 精确 58%**（F1 0.68），
+比之前的形态学特征（召回 5%）好得多，但精确率仍不够自动批量用 ⇒ 只用在这 6 张、
+且叠了文件名语义做交叉验证。
+
+### 最终状态
+```
+bg_meta: 1410 条
+  group=scene  1294 张 → **全部带 has_char**（有角色 535 / 无角色 759）
+  group=other    98 张 → 不带（正确）
+  group=login    18 张 → 不带（正确）
+未标注（无 has_char）116 张 = other 98 + login 18，**均为结构上不需要**
+
+backgrounds.html：651 卡片 / 653 img / 含错误 False → 4/4 PASS
+  「画面」筛选：全部 1410 / 仅确认有角色 535 / 无角色 759 / 未标注 116
+```
