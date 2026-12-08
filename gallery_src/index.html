@@ -1634,8 +1634,35 @@ function mountFaceBar(sk){
       pt=document.createElement('img');
       pt.id='facePatch';
       pt.draggable=false;
+      /* ═══ 2026-12-08（用户第 3 条）：给贴片加**边缘羽化** ═══
+         ## 问题（实测数据）
+         ```
+         ougen_8        336x350  alpha=255 占比 100%  边缘 alpha 均值 255.0
+         feiteliekaer_3 229x211  alpha=255 占比 100%  边缘 alpha 均值 255.0
+         yixian_2       230x218  alpha=255 占比 100%  边缘 alpha 均值 255.0
+         aersasi_3      265x256  alpha=255 占比 100%  边缘 alpha 均值 255.0
+         ```
+         `compose_paintings_v2.py` 是按 `face_px` **硬裁**的矩形，alpha 全是 255
+         ⇒ 贴上去后矩形四边的直角切口肉眼可见，看起来「像贴了一块脸」。
+         ## ⚠️ 位置本身是准的（不需要改坐标）
+         三重验证都 ≤1px：
+         · `slot_pct × out` vs `slot_px`：2218 个皮肤 0 条不自洽
+         · 贴片尺寸 vs `slot_px` 的 w/h：2218 个全部一致
+         · 页面 `getBoundingClientRect` vs 期望：dx=+0.9 dy=-0.01 dw=-0.18 dh=+0.40
+         · 产物层互相关：5 个样本全部 ≤1px
+         ⇒ 用户看到的「细微差别」来自硬边，不是位置。
+         ## 修法：CSS mask 径向羽化（不改数据文件，可回退）
+         `mask-image: radial-gradient(...)` 让贴片四边向内 6% 渐隐，
+         中心 88% 完全不透明保留原始像素。
+         ⚠️ 用 `radial-gradient(ellipse ...)` 而不是 `linear-gradient` 四边叠加：
+            前者一次成型、边缘更自然；后者在四角会叠成双重暗角。
+         ⚠️ 必须同时写 `-webkit-mask-image`（Chromium 仍认前缀版更稳）。 */
       pt.style.cssText='position:absolute;pointer-events:none;z-index:5;'
-                      +'transform-origin:0 0;left:0;top:0;';
+                      +'transform-origin:0 0;left:0;top:0;'
+                      +'mask-image:radial-gradient(ellipse 62% 62% at 50% 50%,'
+                      +'#000 72%,transparent 100%);'
+                      +'-webkit-mask-image:radial-gradient(ellipse 62% 62% at 50% 50%,'
+                      +'#000 72%,transparent 100%);';
       stage.appendChild(pt);
     }
     return pt;

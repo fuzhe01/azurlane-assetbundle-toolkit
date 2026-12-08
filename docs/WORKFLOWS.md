@@ -8716,3 +8716,75 @@ document.querySelectorAll('#gOpt button')    // 匹配**两个容器**的全部�
 ### 相关文件
 - `gallery_src/index.html`（删内层重复 gOpt）
 - 新增 `scripts/diag/audit_dup_ids.py`（id 唯一性检查，可复跑）
+
+---
+
+## WF-100 表情贴片羽化 + 编号语义判定（用户第 2、3 条）（2026-12-08）
+
+### 第 3 条：贴片位置「细微偏差」的真相
+#### 位置本身是准的（四重验证，全部 ≤1px）
+| 验证 | 方法 | 结果 |
+|---|---|---|
+| 数据层 | `slot_pct × out` vs `slot_px` | 2218 个皮肤 **0 条不自洽** |
+| 数据层 | 贴片尺寸 vs `slot_px` 的 w/h | 2218 个**全部一致** |
+| 产物层 | RGB 模板互相关搜索最佳落点 | 5 个样本**全部 ≤1px** |
+| 页面层 | `getBoundingClientRect` vs 期望 | dx=+0.9 dy=-0.01 dw=-0.18 dh=+0.40 |
+
+#### 真正原因：贴片是**硬边矩形**（alpha 全 255，无羽化）
+```
+ougen_8        336x350   alpha=255 占比 100%  边缘 alpha 均值 255.0
+feiteliekaer_3 229x211   alpha=255 占比 100%  边缘 alpha 均值 255.0
+yixian_2       230x218   alpha=255 占比 100%  边缘 alpha 均值 255.0
+aersasi_3      265x256   alpha=255 占比 100%  边缘 alpha 均值 255.0
+```
+`compose_paintings_v2.py` 按 `face_px` **硬裁**矩形 ⇒ 四边直角切口可见
+⇒ 看起来「像贴了一块脸」（即使像素完全对齐）。
+
+#### 修法：CSS mask 径向羽化（不改数据文件，可回退）
+```css
+mask-image: radial-gradient(ellipse 62% 62% at 50% 50%, #000 72%, transparent 100%);
+-webkit-mask-image: 同上
+```
+⚠️ 用 `radial-gradient(ellipse ...)` 而不是四条 `linear-gradient` 叠加：
+   后者在四角会叠成双重暗角。
+
+#### 验收（页面实测）
+```
+maskRaw: radial-gradient(62% 62%, rgb(0,0,0) 72%, rgba(0,0,0,0) 100%)
+hasMask: True       [PASS] 羽化 mask 已生效
+display: block      [PASS] 贴片可见
+left: 537.1px  width: 131.179px  height: 136.604px
+```
+
+### 第 2 条：表情编号有没有固定语义（用户质疑「表情1 可能是友好」）
+#### 实测：编号**无固定语义**
+```
+编号0: 集中度 94%  → default（主图默认脸）        ← 唯一有规律的
+编号1: 集中度  5%  → login(479) home(422) upgrade(391) feeling3(388) ...
+编号2: 集中度  5%  → lose(383) touch2(364) touch(346) ...
+```
+⇒ 每个皮肤自由分配编号，命名只能按 `ship_skin_expression.json` 的场景映射取。
+
+#### 用户说的「表情1 = 友好」确实存在
+```
+编号1 = feeling3(友好) 的皮肤: **388 个**
+```
+⇒ 这些皮肤我的命名是**正确的**（取 feeling3 → 友好）。
+  `ougen_8` 的编号1 是 `mission`（任务提醒），没有别的可能。
+
+#### 关键发现：`编号0 = default = 主图默认脸`
+```
+有 face0 的皮肤: 199 个
+无 face0 的皮肤: 2092 个
+索引里含 face0: 131 个
+```
+⇒ 用户说的「表情1 一般就是原图的对应表情」指的是 **`face0`**，
+  但 2092 个皮肤缺它。这是**数据缺口**（`compose_paintings_v2.py` 只对部分皮肤产 face0）。
+
+### 相关文件
+- `gallery_src/index.html`（`ensurePatch` 加 mask 羽化）
+- 新增 `scripts/diag/audit_face_offset.py`（数据层自洽性）
+- 新增 `scripts/diag/probe_face_product_align.py`（产物层互相关）
+- 新增 `scripts/diag/audit_face_edge.py`（边缘 alpha / 色彩差）
+- 新增 `scripts/diag/audit_face_name_order.py`（编号语义统计）
+- 新增 `scripts/diag/verify_face_feather.py`（羽化验收）
