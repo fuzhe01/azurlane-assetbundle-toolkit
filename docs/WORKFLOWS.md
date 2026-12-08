@@ -7784,3 +7784,99 @@ backgrounds.html：
 **122 张新场景图未人工标注**（主要是 `commonbg/` 新车活动背景）。
 `build_bg_meta` 在 `--allow-unlabeled` 下降级处理：未判图不带 `has_char`，
 默认视图照常显示（不静默隐藏）。补标注的方法见 WF-33。
+
+---
+
+## WF-88 补齐三个管线缺口（2026-12-08，用户点名的清单）
+
+### 用户给的缺口清单 → 本轮处理
+| 缺口 | 原状态 | 本轮 |
+|---|---|---|
+| `paintings` 阶段加 `--faces all` | ❌ 只传 `--out` | ✅ **已加** |
+| 新阶段 `dorm3d` | ❌ 管线零命中 | ✅ **已加并实测通过** |
+| 新阶段 `bg.meta`（接 `build_bg_meta.py`） | ❌ 只在 `labels.writes` 描述里提到，无实际调用 | ✅ **已加并实测通过** |
+| `CG_v2` / `run_cg_export.py` | ⚠️ **本来就在 `cg` 阶段里**（L1373），只是没跑过 | 非缺口，仅未执行 |
+| 表情源：`compose_paintings_v2.py` 是否已涵盖 3 个脚本 | 见下 | **已涵盖** |
+
+### ① `paintings` 阶段加 `--faces all`
+```python
+run([PY, 'scripts/compose_paintings_v2.py'] + batch + ['--out', tgt,
+     '--faces', 'all'], ...)
+```
+**为什么必须加**：只传 `--out` 时每个皮肤**只出默认脸**，`<key>_faceN.png` 一张不出。
+盘上 14276 张贴片来自**某次手工加参数**的运行；管线不产 ⇒ 重跑后贴片变孤儿、
+索引器的 `faces` 字段整段消失。
+
+**实测等价性**：`compose_paintings_v2.py feiteliekaer_4 --faces all` 产出
+6 张 449×501 脸贴片，与盘上文件**逐字节相同（MD5 6/6 相同）**，
+`face_slots.json` 内容也完全一致。
+
+### ② 新阶段 `dorm3d`
+```python
+Stage('dorm3d', '3D 宿舍 room.glb + 角色 glb', 'live', lambda a, f: st_dorm3d(f, a),
+      'GLB 头载荷判据：room nodes>=500 & meshes>=100；char images>=1 & skins>=1',
+      step=3, writes='Output/gallery_v2/dorm3d/（room.glb + tianlangxing.glb + 5 sidecar + lightmaps/）',
+      est=120)
+```
+函数 `st_dorm3d` 串两步：
+```
+① scripts/dorm3d_room_to_gltf.py --out <dst>/room.glb
+② scripts/dorm3d_to_gltf.py <res包> --prefab <prefab包> --out <dst>/tianlangxing.glb
+```
+**判据落在 GLB 头载荷上**（读 `glTF` magic + JSON chunk，数 nodes/meshes/skins/images），
+不看"文件存在"。
+
+**实测通过**：
+```
+room.glb          nodes=623 meshes=249 材质=151 贴图=134 灯=5   74.8 秒
+tianlangxing.glb  skins=5 images=9 meshes=5
+总耗时 1 分 21 秒   ✅
+```
+
+#### 踩坑：`res/<name>` 与 `prefabs/<name>` 是**文件**不是目录
+首版用 `os.path.isdir` 判据 ⇒ 直接判红「角色包不存在：res」。
+实际它们是 **AssetBundle 文件**（`res/tianlangxing_noshoes` 46.6MB）。
+⇒ 改用 `os.path.isfile`。
+
+### ③ 新阶段 `bg.meta`
+```python
+Stage('bg.meta', '背景元数据 bg_meta.json + 缩略图', 'live', lambda a, f: st_bg_meta(a),
+      'bg_meta 条数>0 且 bg_thumbs 张数>0（含三重循环依赖打破）',
+      step=3, writes='Output/gallery_v2/bg_meta.json + bg_thumbs/ + inputs/gamecfg/{bg_char_flags,bg_root_labels}.json',
+      est=600)
+```
+函数 `st_bg_meta` 串四步（含三重死锁打破）：
+```
+1) diag/break_bg_cycle.py    ← annotations/ 正本合并 bg_char_flags（打破死锁①）
+2) diag/break_bg_cycle2.py   ← root 从 Raw 文件名算 bg_root_labels（打破死锁②）
+3) build_bg_meta.py --allow-unlabeled
+4) make_bg_thumbs.py
+```
+
+**实测通过**：
+```
+bg_meta 1410 条 · 缩略图 1410 张（递归）   3 秒（增量，已存在则 skip）  ✅
+```
+
+#### 踩坑：`bg_thumbs` 是**分目录**结构
+首版用平铺 `glob('bg_thumbs/*.webp')` 得 0 张 ⇒ 判红。
+实际结构是 `bg_thumbs/<类目>/<名>.webp`（bg 1294 / commonbg 87 / helpbg 11 / loadingbg 18）。
+⇒ 改用 `os.walk` 递归数，且只认图片扩展名。
+
+### ④ 表情源：`compose_paintings_v2.py` 已涵盖 3 个脚本
+用户问「确认 compose_paintings_v2.py 内部是否已涵盖，还是必须单独跑 3 个脚本」。
+**已涵盖**，实测依据：
+```
+extract_paintingface.py  → 产 Output/Paintingface/<bundle>_<n>.png（源包原始贴图）
+compose_paintings_v2.py  → 内部调用 paintingface_face(bundle, n) 读同一个源包，
+                           直接产出**已按主图脸槽裁切**的 <key>_faceN.png + face_slots.json
+```
+⇒ `extract_paintingface.py` 的产物（`Output/Paintingface` 13910 张 / 1.4GB）
+在画廊链路上**无消费方**（页面 7 处全是注释，正则扫代码引用 = 0），已清理。
+`gen_face_mapping.py` / `paintingface_join.py` 是**校验/映射**工具，不产图片。
+
+### 当前管线阶段表（签字名单已含新阶段）
+```
+pull, cfg.publish, deps, meta, bg, audio, bgm, cg, dorm3d,
+swap-in, derive, bg.meta, labels
+```

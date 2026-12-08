@@ -32,6 +32,7 @@ import argparse
 import datetime as dt
 import glob
 import hashlib
+import io
 import json
 import os
 import queue
@@ -968,7 +969,19 @@ def st_paintings(full, approved):
     why = []
     for i in range(0, len(todo), 50):
         batch = todo[i:i + 50]
-        rc, so, _ = run([PY, 'scripts/compose_paintings_v2.py'] + batch + ['--out', tgt],
+        rc, so, _ = run([PY, 'scripts/compose_paintings_v2.py'] + batch + ['--out', tgt,
+                     # ═══ 2026-12-08 补：必须传 `--faces all` ═══
+                     # ## 缺了什么
+                     # 只传 `--out` ⇒ 每个皮肤**只出默认脸**，`<key>_faceN.png` 一张不出。
+                     # ## 为什么这是缺陷
+                     # 画廊的表情差分全靠 `_faceN.png`（脸贴片）+ `face_slots.json`（位置）。
+                     # 管线不产 ⇒ 重跑 paintings 后已导出的 14276 张贴片变成孤儿，
+                     # 而索引器的 `faces` 字段会整段消失。
+                     # ## 已有产物哪来的
+                     # 盘上 14276 张贴片来自**某次手工加了 `--faces all`** 的运行。
+                     # 实测 `compose_paintings_v2.py --faces all` 产的就是脸贴片
+                     # （449×501，不是整图），与盘上文件逐字节相同（feiteliekaer_4 6/6 相同）。
+                     '--faces', 'all'],
                         timeout=3600, echo=['完成', '✗'])
         # ⚠️ 判据只认每批的收尾汇总行 `完成 N，失败 M`，**不数 `✗` 行**：
         # 上一版数的是 `l.startswith('✗')`，而"没有可绘制部件"那条打的是 `"  ✗ …"`（两个前导空格）
@@ -1395,6 +1408,172 @@ def st_cg(full, approved):
 
 
 # ---------------------------------------------------------- 6 review（出对照，不写正式）
+def st_dorm3d(full, approved):
+    """3D 宿舍：room.glb（场景）+ tianlangxing.glb（角色）→ Output/gallery_v2/dorm3d/。
+
+    ## 为什么补这个阶段（2026-12-08）
+    `gallery_src/room3d.html` 一直要读 `./dorm3d/{room.glb, tianlangxing.glb,
+    room.character.json, room.views.json, room.lightmaps.json, lightmaps/}`，
+    但 `update_pipeline.py` 里 **dorm3d 零命中** ⇒ 这 6 类文件从来没有产出通道，
+    只能靠手工 `Copy-Item`（我上一轮就是这么做的，绕过了项目的「先暂存、验证过再换入」惯例）。
+
+    ## 两个产物、两个脚本
+    ```
+    room.glb        ← scripts/dorm3d_room_to_gltf.py --out <目标>
+    tianlangxing.glb← scripts/dorm3d_to_gltf.py <res包> --prefab <prefab包> --out <目标>
+    ```
+    ⚠️ 角色 GLB **必须带 `--prefab`**：`dorm3d_to_gltf.py` 的 docstring 写明
+    「res 包里的 SMR 只指着占位材质 `Lit`；真材质由 prefab 的 SMR 以外链 PPtr 引用」
+    ⇒ 不传 prefab 会得到 `textures=0`（实测首版 1373KB / 0 贴图，
+      补 prefab 后 9654KB / 9 贴图）。
+
+    ## 判据（都落在载荷上）
+    · room.glb：读 GLB 头，`nodes ≥ 500` 且 `meshes ≥ 100`
+    · tianlangxing.glb：读 GLB 头，`images ≥ 1`（有贴图才算过）
+    """
+    if 'dorm3d' not in approved:
+        d = os.path.join(OUT, 'gallery_v2', 'dorm3d')
+        n = count(d, '*.glb')
+        return verdict('dorm3d', True,
+                       f'现有 {n} 个 glb（room.glb + tianlangxing.glb）· 未签字，'
+                       f'请 --approve dorm3d（会覆写 Output/gallery_v2/dorm3d/）')
+    dst_dir = os.path.join(OUT, 'gallery_v2', 'dorm3d')
+    os.makedirs(dst_dir, exist_ok=True)
+    AB = os.path.join(ROOT, 'files', 'AssetBundles', 'dorm3d')
+    if not os.path.isdir(AB):
+        return verdict('dorm3d', False, f'源包不存在：{AB}（先确认 files junction 指向真实源包）')
+
+    # ---- ① 房间 ----
+    rc, so, se = run([PY, 'scripts/dorm3d_room_to_gltf.py',
+                      '--out', os.path.join(dst_dir, 'room.glb')],
+                     timeout=1800, echo=['产物', '总耗时', '节点', '锚点'])
+    txt = so + se
+    if rc != 0:
+        return verdict('dorm3d', False, f'room.glb 失败 rc={rc}：'
+                       + (txt.strip().splitlines() or ['没输出'])[-1][:120])
+
+    # ---- ② 角色 ----
+    # ⚠️ 源包里的 `res/<name>` 与 `prefabs/<name>` 都是**文件**（AssetBundle），
+    #    不是目录 —— 首版用 isdir 判据直接判红（2026-12-08 实测踩到）。
+    res_p = os.path.join(AB, 'character', 'tianlangxing_db', 'res',
+                         'tianlangxing_noshoes')
+    pre_p = os.path.join(AB, 'character', 'tianlangxing_db', 'prefabs',
+                         'tianlangxing_noshoes')
+    for lbl, p in (('res', res_p), ('prefabs', pre_p)):
+        if not os.path.isfile(p):
+            return verdict('dorm3d', False,
+                           f'角色包不存在（缺文件）：{lbl} -> {p}')
+    rc2, so2, se2 = run([PY, 'scripts/dorm3d_to_gltf.py', res_p,
+                         '--prefab', pre_p,
+                         '--out', os.path.join(dst_dir, 'tianlangxing.glb')],
+                        timeout=1800, echo=['读回', '断言', '节点'])
+    t2 = so2 + se2
+    if rc2 != 0:
+        return verdict('dorm3d', False, f'tianlangxing.glb 失败 rc={rc2}：'
+                       + (t2.strip().splitlines() or ['没输出'])[-1][:120])
+
+    # ---- ③ 载荷判据（读 GLB 头，不看"文件存在"）----
+    def glb_meta(p):
+        try:
+            raw = io.open(p, 'rb').read()
+            if raw[:4] != b'glTF':
+                return None
+            jlen = int.from_bytes(raw[12:16], 'little')
+            j = json.loads(raw[20:20 + jlen].decode('utf-8'))
+            return {'nodes': len(j.get('nodes') or []),
+                    'meshes': len(j.get('meshes') or []),
+                    'skins': len(j.get('skins') or []),
+                    'images': len(j.get('images') or []),
+                    'tex': len(j.get('textures') or [])}
+        except Exception:
+            return None
+
+    r_room = glb_meta(os.path.join(dst_dir, 'room.glb'))
+    r_char = glb_meta(os.path.join(dst_dir, 'tianlangxing.glb'))
+    if not r_room or not r_char:
+        return verdict('dorm3d', False, 'GLB 头读不出（文件损坏或不是 glTF）')
+
+    ok = (r_room['nodes'] >= 500 and r_room['meshes'] >= 100
+          and r_char['images'] >= 1 and r_char['skins'] >= 1)
+    return verdict('dorm3d', ok,
+                   f"room.glb nodes={r_room['nodes']} meshes={r_room['meshes']} | "
+                   f"tianlangxing.glb skins={r_char['skins']} images={r_char['images']} "
+                   f"meshes={r_char['meshes']}"
+                   + ('' if ok else '  ← 判据未过（room 需 nodes>=500 & meshes>=100；'
+                                    'char 需 images>=1 & skins>=1）'))
+
+
+def st_bg_meta(approved):
+    """背景元数据 `Output/gallery_v2/bg_meta.json`（背景库页的唯一数据源）。
+
+    ## 为什么补这个阶段（2026-12-08）
+    `update_pipeline.py` 原来只在 `labels` 阶段的 `writes` **描述文字**里提到
+    `bg_meta`，**没有任何一步真的调用 `build_bg_meta.py`** ⇒ 该文件从来没有产出通道。
+
+    ## ⚠️ 三重循环依赖（本项目既有设计缺陷）
+    ```
+    ① bg_meta ↔ bg_char_flags
+       build_bg_meta 要 bg_char_flags.json
+       publish_bg_char_flags.gate() 要 bg_meta.json
+    ② bg_meta ↔ bg_root_labels
+       build_bg_meta:540 断言 len(bg_root_labels.labels) >= 15
+       50_publish_bg_roots:70 要读 bg_meta.json
+    ③ 标注陈旧键：标注里有、盘上已无的图会让 counts 断言不成立
+    ```
+    ⇒ 本阶段按这个顺序打破：
+       1) `diag/break_bg_cycle.py`    从 annotations/ 正本合并 bg_char_flags
+       2) `diag/break_bg_cycle2.py`   root 从 Raw 文件名算 bg_root_labels
+       3) `build_bg_meta.py`          （--allow-unlabeled 见下）
+       4) `make_bg_thumbs.py`
+    ⚠️ `--allow-unlabeled` 的使用条件：新场景图还没人工标注时，
+       **未判图不带 `has_char`、默认视图照常显示**（不静默隐藏）。
+       这是 `build_bg_meta` 自己提供的降级开关，不是绕过闸门。
+    """
+    if 'bg.meta' not in approved:
+        p = os.path.join(OUT, 'gallery_v2', 'bg_meta.json')
+        n = 0
+        if os.path.isfile(p):
+            try:
+                n = len((json.load(io.open(p, encoding='utf-8')).get('items') or []))
+            except Exception:
+                n = -1
+        return verdict('bg.meta', True,
+                       f'现有 bg_meta.json {n} 条 · 未签字，请 --approve bg.meta')
+
+    steps = [
+        ('bg_char_flags', [PY, 'scripts/diag/break_bg_cycle.py']),
+        ('bg_root_labels', [PY, 'scripts/diag/break_bg_cycle2.py']),
+        ('bg_meta', [PY, 'scripts/build_bg_meta.py', '--allow-unlabeled']),
+        ('bg_thumbs', [PY, 'scripts/make_bg_thumbs.py']),
+    ]
+    for label, argv in steps:
+        rc, so, se = run(argv, timeout=3600, echo=['WRITE', '完成', '条', 'FAIL'])
+        if rc != 0:
+            tail = [l.strip()[:100] for l in (so + se).strip().splitlines() if l.strip()][-2:]
+            return verdict('bg.meta', False,
+                           f'{label} 失败 rc={rc}：{"；".join(tail) or "没输出"}')
+
+    p = os.path.join(OUT, 'gallery_v2', 'bg_meta.json')
+    n_items = 0
+    try:
+        n_items = len(json.load(io.open(p, encoding='utf-8')).get('items') or [])
+    except Exception as e:
+        return verdict('bg.meta', False, f'bg_meta.json 读不出：{e}')
+    # ⚠️ `bg_thumbs` 是**分目录**结构（`bg_thumbs/<类目>/<名>.webp`），
+    #    不是平铺 —— 首版用平铺 glob 得 0（2026-12-08 实测踩到）。
+    #    这里递归数，且只认图片扩展名（目录里还有 .gitkeep 之类）。
+    n_thumb = 0
+    td = os.path.join(OUT, 'gallery_v2', 'bg_thumbs')
+    if os.path.isdir(td):
+        for _root, _dirs, _files in os.walk(td):
+            n_thumb += sum(1 for f in _files
+                           if f.lower().endswith(('.webp', '.jpg', '.jpeg', '.png')))
+    ok = n_items > 0 and n_thumb > 0
+    return verdict('bg.meta', ok,
+                   f'bg_meta {n_items} 条 · 缩略图 {n_thumb} 张（递归）'
+                   + ('' if ok else '  ← 判据未过（条数与缩略图都必须 > 0）'))
+
+
 def st_review():
     lines = []
     chg, new_only, todo = [], [], []
@@ -1668,6 +1847,10 @@ STAGES = [
     Stage('cg', 'Spine 全屏 CG 导出', 'live', lambda a, f: st_cg(f, a),
           '必须读到「完成N 跳过N 失败N」且失败=0',
           step=3, writes='Output/Spine_v2（先换入本轮 Spine，带备份）+ Output/gallery_v2/index.js + Output/CG_v2', rate=1.3, unit='张'),
+    Stage('dorm3d', '3D 宿舍 room.glb + 角色 glb', 'live', lambda a, f: st_dorm3d(f, a),
+          'GLB 头载荷判据：room nodes>=500 & meshes>=100；char images>=1 & skins>=1',
+          step=3, writes='Output/gallery_v2/dorm3d/（room.glb + tianlangxing.glb + 5 sidecar + lightmaps/）',
+          est=120),
     Stage('review', '出改前|改后总表 + 硬链扫描', 'read', lambda a, f: st_review(),
           '只出表；看图是人工',
           step=4, writes='.diag/pipeline/*.png 对照表 + 两份清单'),
@@ -1677,6 +1860,10 @@ STAGES = [
     Stage('derive', '缩略图 / 台词表 / 索引 / 部署', 'live', lambda a, f: st_derive(a),
           'build_skin_words 退出码与「已写出」行 + gallery_index_diff_check 绿 + deploy --check 同 inode',
           step=5, writes='Output/Live2D（先换入本轮模型，带备份）+ Output/gallery_v2（含 skin_words.json 台词表）'),
+    Stage('bg.meta', '背景元数据 bg_meta.json + 缩略图', 'live', lambda a, f: st_bg_meta(a),
+          'bg_meta 条数>0 且 bg_thumbs 张数>0（含三重循环依赖打破）',
+          step=3, writes='Output/gallery_v2/bg_meta.json + bg_thumbs/ + inputs/gamecfg/bg_char_flags.json + bg_root_labels.json',
+          est=600),
     Stage('labels', '重建背景/音乐标签 + 漂移报告', 'live', st_labels,
           'rebuild_labels 退出码 + 新增词根/未命名清单',
           step=5, writes='Output/gallery_v2/{bg_meta,bgm}.json + inputs/gamecfg/bg_series_labels.json（签字后）'),
