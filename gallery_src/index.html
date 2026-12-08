@@ -1620,6 +1620,19 @@ function mountFaceBar(sk){
   main0.classList.add('mainpaint');
   const faces=(sk&&sk.faces)||[];
   const key=String((sk&&sk.key)||'');
+  /* ═══ 🔴 2026-12-08（用户截图证实）：CG 模式下**不提供**表情差分 ═══
+     主图默认是 `sk.cg`（Spine 合成 CG），而表情贴片是 `Paintings_v2` 立绘的差分。
+     实测 CG 的脸与立绘各表情相关度只有 0.21~0.82 且彼此差异极小
+     （i404_2: face0=0.8147 vs face5=0.8202）
+     ⇒ CG 是**独立画**，不是立绘的某个表情 ⇒ 叠上去语义也不对。
+     ⇒ CG 模式收起 faceBar；切回「立绘原件」时再展开。 */
+  const _cgMode = !!(sk&&sk.cg) && (paintSrc!=='raw');
+  if(_cgMode){
+    const _bar=document.getElementById('faceBar');
+    if(_bar) _bar.style.display='none';
+    try{ window.__l2FaceErr='CG_MODE_NO_PATCH'; }catch(e){}
+    return;
+  }
 
   /* 贴片容器：直接放在 #imgStage 里，绝对定位；随主图 transform 一起缩放？
      ⚠️ 主图是用 transform 缩放的（mountImageViewer 的 apply），
@@ -1672,13 +1685,42 @@ function mountFaceBar(sk){
     const stage=getStage(), main=getMain(), pt=ensurePatch();
     if(!stage||!main||!pt) return false;
     if(!n){ pt.style.display='none'; return true; }
-    const slot=(_faceSlots||{})[key];
-    if(!slot || !slot.slot_pct){
+    /* ═══ 🔴🔴 2026-12-08 修（用户截图证实：贴片错位成一条竖带）═══
+       ## 事故
+       静态立绘视图的**主图默认用 `sk.cg`**（Spine 合成 CG，`useCg = paintSrc==='raw'?false:hasCg`），
+       而 `face_slots.json` 的 `slot_pct` 是按 **`Paintings_v2` 立绘**算的。
+       ⇒ 220 个「同时有 cg 与 faces」的皮肤，把**立绘的脸槽**贴到**CG**上
+         ⇒ 位置与尺寸全错（用户截图是一条竖向条带）。
+       ## 为什么之前所有测量都"通过"
+       我一直在测「立绘 + 立绘贴片」（两图同源 ⇒ 必然对齐），
+       而页面实际显示的是「CG + 立绘贴片」⇒ **测错了对象**。
+       ## 修法（两步）
+       ① **CG 模式下不叠立绘表情贴片** —— 实测 CG 的脸与立绘各表情的相关度
+          只有 0.21~0.82，且各表情之间差异极小（i404_2: face0=0.8147 vs face5=0.8202）
+          ⇒ CG 是 Spine 渲染的**独立画**，不是立绘的某个表情 ⇒ 语义上不该叠。
+       ② 若将来要给 CG 配表情，用 `sk.cgSlot`（`build_cg_slots.py` 用图像匹配
+          在 CG 上单独定位的脸槽）—— 已在索引里备好 `cgSlot` 字段。 */
+    const _isCg = !!(curSkin && curSkin.cg) && (paintSrc!=='raw');
+    if(_isCg){
+      /* CG 模式：无表情差分可选 ⇒ 收起 faceBar（并把已选的贴片撤掉） */
+      const _bar=document.getElementById('faceBar');
+      if(_bar) _bar.style.display='none';
       pt.style.display='none';
-      try{ window.__l2FaceErr='NO_SLOT:'+key; }catch(e){}
-      return false;
+      try{ window.__l2FaceErr='CG_MODE_NO_PATCH'; }catch(e){}
+      return true;
     }
-    const [px,py,pw,ph]=slot.slot_pct;
+    const _bar2=document.getElementById('faceBar');
+    if(_bar2) _bar2.style.display='';
+    let px,py,pw,ph;
+    {
+      const slot=(_faceSlots||{})[key];
+      if(!slot || !slot.slot_pct){
+        pt.style.display='none';
+        try{ window.__l2FaceErr='NO_SLOT:'+key; }catch(e){}
+        return false;
+      }
+      [px,py,pw,ph]=slot.slot_pct;
+    }
     /* ═══ 🔴 2026-12-08 修（审核实测：滚轮后贴片完全不动）═══
        ## 事故
        旧实现 `pt.style.transform = main.style.transform` 只在 layoutPatch 被调用时写一次，

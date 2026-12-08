@@ -8788,3 +8788,88 @@ left: 537.1px  width: 131.179px  height: 136.604px
 - 新增 `scripts/diag/audit_face_edge.py`（边缘 alpha / 色彩差）
 - 新增 `scripts/diag/audit_face_name_order.py`（编号语义统计）
 - 新增 `scripts/diag/verify_face_feather.py`（羽化验收）
+
+---
+
+## WF-101 表情贴片错位成竖带：真凶是「主图用 CG，槽位是立绘的」（2026-12-08）
+
+### 用户报告（附两张截图）
+> 「背景图绝对是可以对齐原图的，你再检查一遍，肯定是遗漏了什么。
+>   表情命名和贴片位置都要仔细再查，现在的实现还是不对。
+>   附上两张图，一张是原图，一张是差分，很明显能看见差分的贴片位置不对」
+
+第一张图是**一条竖向模糊条带**（白底 + 蓝色头发 + 橙色局部），第二张是完整立绘。
+⇒ 贴片被拉伸/错位成条状，不是偏几像素。
+
+### ⚠️ 为什么我前面所有测量都"通过"——**测错了对象**
+```
+我测的：  立绘 + 立绘贴片   （两图同源 ⇒ 必然对齐 ⇒ 偏差 ≤1px）
+页面显示：CG   + 立绘贴片   （异源 ⇒ 必然错位）
+```
+| 验证 | 我测的 | 页面实际 |
+|---|---|---|
+| 数据层 | `slot_pct` vs `slot_px` | 同上（都在立绘坐标系内自洽）|
+| 产物层 | 立绘与贴片互相关 ≤1px | 同上 |
+| 页面层 | `getBoundingClientRect` vs 期望 | 同上 |
+
+⇒ 四重验证全部"通过"，但**没有一条覆盖页面真实显示的那张图**。
+
+### 根因（`scripts/diag/probe_main_ar.py` 实测）
+```js
+// gallery_src/index.html L1478（静态立绘视图）
+const useCg = paintSrc==='raw' ? false : hasCg;   // ★ 默认 true ⇒ 主图是 CG
+const src = useCg ? P+sk.cg : P+sk.image;
+```
+```
+页面实测（?ship=yixian_2，静态立绘 tab）：
+  src      = ../CG_v2/yixian_2.png
+  natural  = 2400x2073
+  而立绘   = 3583x3235        ← 两张图尺寸/构图都不同
+  face_slots.json 的 slot_pct 是按**立绘**算的
+```
+⇒ **220 个「同时有 `sk.cg` 与 `sk.faces`」的皮肤全部错位**
+（实测统计：`有 cg 的 239` / `有 faces 的 2117` / `★ 同时有的 220`）。
+
+### 为什么不给 CG 单独配槽位，而是收起表情栏
+先做了 `scripts/build_cg_slots.py`（用图像匹配在 CG 上单独定位脸槽，样本 8/8 成功，
+corr 0.54~0.93，槽位换算全部落在 CG 图内、比例合理），
+但随后量到**语义也不对**：
+```
+i404_2     CG脸 520x520   face0=0.8147  face1=0.8084  face2=0.8162
+                              face3=0.8146  face4=0.8150  face5=0.8202 ← 最接近
+yixian_2   CG脸 169x160   各表情 corr 0.2123~0.2179（彼此差异 ≤0.006）
+yixian_4   CG脸 200x192   各表情 corr 0.6746~0.7019
+```
+⇒ CG 的脸与立绘**所有**表情的相关度都差不多 ⇒ **CG 是 Spine 渲染的独立画，
+不是立绘的某个表情** ⇒ 把立绘差分贴到 CG 上语义也不对。
+
+### 修法
+```js
+// ① mountFaceBar：CG 模式直接 return，收起 faceBar
+const _cgMode = !!(sk&&sk.cg) && (paintSrc!=='raw');
+if(_cgMode){ const b=document.getElementById('faceBar');
+             if(b) b.style.display='none';
+             window.__l2FaceErr='CG_MODE_NO_PATCH'; return; }
+
+// ② layoutPatch：CG 模式撤掉贴片
+if(_isCg){ pt.style.display='none'; ... return true; }
+```
+- 切回「立绘原件」按钮时 `renderView()` 重新生成 HTML ⇒ `mountFaceBar` 重跑 ⇒ faceBar 恢复
+- `sk.cgSlot` 仍已备好（索引里 220 个皮肤带该字段），将来要给 CG 配表情时直接用
+
+### 已排除的假设（写进本条以免下轮重跑）
+```
+① 贴片位置算错（slot_pct / slot_px 不自洽）   ❌ 2218 个皮肤 0 条不自洽
+② 贴片被拉伸（宽高比与 slot_pct 不符）         ❌ 2218 个皮肤 0 条不一致
+③ 贴片硬边导致视觉偏差                       ❌ 是真实现象但**不是**主因（已加羽化）
+④ 主图被 CSS 拉伸变形                         ❌ 渲染 AR vs 原图 AR 差 0.00~0.03%
+⑤ `prep()` 返回缩放后尺寸当原图用              ⚠️ 本轮在 build_cg_slots.py 里踩到，已修
+⑥ 「_n 与 X 是同一张画」                        ❌ 见 WF-102
+```
+
+### 相关文件
+- `gallery_src/index.html`（`mountFaceBar` / `layoutPatch` 加 CG 模式分支）
+- 新增 `scripts/build_cg_slots.py`（CG 脸槽定位，`--apply` 挂进索引）
+- 新增 `scripts/diag/probe_main_ar.py`（**页面实测主图 src 与 AR** —— 本轮的关键探针）
+- 新增 `scripts/diag/probe_cg_face_vs_patches.py`（CG 脸 vs 各表情相关度）
+- 新增 `scripts/diag/audit_face_aspect.py`（贴片宽高比自洽性）
