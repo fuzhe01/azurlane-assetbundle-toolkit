@@ -9896,3 +9896,53 @@ gallery_src/index.html layoutPatch：
 ### 待办
 - [ ] 重建索引让 faceOffset 落地（需用户确认）
 - [ ] 预览图 `.diag/face_offset_preview.png`（10 个皮肤的双框对比）
+
+---
+
+## WF-127 TouchIdle23 点击无响应：根因定位到一半（2026-12-08）
+
+### 用户报告
+> 「点击 idle21 动作中的判定区 TouchIdle23 有时无效果，有时错误地播放了默认 idle，
+>   idle12 动作中的 touchidle13 也是类似的问题」
+
+### 已确证的实测（可复现）
+```
+① 判定区真实坐标（用 __L2_HIT 本地坐标细扫）
+   画布 2098x1366，TouchIdle23 命中于 local(24, 984) → screen(308, 537)
+   与顶点 bbox 中心 (25.5, 984.8) 一致 ⇒ **坐标系确认**：
+   getDrawableVertexPositions 返回的是 __L2_HIT/hitAt 的输入坐标
+
+② 真实点击实验（Input.dispatchMouseEvent）
+   点前 group=idle  d29=0 d30=0
+   点后 group=idle  d29=0 d30=0     ← **完全无反应**
+   t+5s group=idle  d29=0 d30=0
+
+③ ACTION_MAP 里 TouchIdle23 的记录（__l2ActionFor 读出）
+   {
+     action: "idle",          ← 播的是 "idle" 组
+     type: 2, target: 0,
+     fallback_idle: 23,       ← **真正的目标 idle23 在这里**
+     ignore_action: 1,        ← 动作播放中该区不响应
+     ignore: [main_1..4, mission, mission_complete, complete, login, home, mail, touch_body, touch_head]
+   }
+```
+
+### 已排除
+```
+· ignore_action 门控：当前 group=idle，isPlayingNonIdle('idle')=false ⇒ 不该被拦
+· ACTION_MAP 缺失：记录完整（action/type/target/fallback_idle 都在）
+```
+
+### 关键观察：判定区位置随动画帧变化
+同一皮肤、同一页面，两次扫描 `__L2_HIT` 结果不同：
+```
+第一次：TouchIdle23 @ local(24,984)  ✅ 扫到
+第二次：扫描 300x200 网格 0 命中    ❌ 扫不到
+```
+⇒ **判定区随 idle 动画移动**，扫描时机不同结果不同
+⇒ 这**正是用户说的「有时无效果」的机制**：判定区在动画某些帧位于画布外/其它位置。
+
+### 待办
+- [ ] 在动画**特定帧**（idle21 播放中）定位 TouchIdle23 并点击
+- [ ] 确认 `fallback_idle=23` 是否被页面用于「切到 idle23」
+- [ ] TouchIdle13（idle12 中）同类问题一起查
