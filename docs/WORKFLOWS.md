@@ -7880,3 +7880,69 @@ compose_paintings_v2.py  → 内部调用 paintingface_face(bundle, n) 读同一
 pull, cfg.publish, deps, meta, bg, audio, bgm, cg, dorm3d,
 swap-in, derive, bg.meta, labels
 ```
+
+---
+
+## WF-89 CG 导出整改：chrome_tree.launch + CDP 端口可配（2026-12-08）
+
+### 起因：本轮开工时 9333 上挂了 8 个残留 msedge
+```
+py -3 scripts/diag/run_cg_export.py --only ... →
+  RuntimeError: CDP 未就绪
+```
+查下来两个独立问题：
+
+### ① 违反 AGENTS.md 的硬性要求（自己写的 Popen）
+`run_cg_export.py:50` 原来是：
+```python
+proc = subprocess.Popen([CHROME, '--headless=new', f'--remote-debugging-port={PORT}', ...])
+```
+AGENTS.md 明令：「任何启动无头/有头浏览器的脚本，启动必须走
+`chrome_tree.launch(cmd, **popen_kw)`，不许自己写 `subprocess.Popen`」。
+原因：`finally` / `atexit` 在**强杀下都不执行**（`Stop-Process -Force` / `taskkill /F`
+→ atexit **不跑**，Chrome 整棵树 18 个进程全存活）。
+
+⇒ 改为 `chrome_tree.launch(...)`，拿到三层兜底：
+- **A Job Object**：`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`，父进程一死内核自动杀光
+- **B 启动前清理**：按 `--user-data-dir` 精确清掉上一轮残留
+- **C 收尾**：`atexit` 整树清理 + profile 回读确认
+
+⚠️ 模块位置：`scripts/diag/chrome_tree.py`（与 `run_cg_export.py` 同目录），
+不是 `scripts/chrome_tree.py` —— 首版写成 `sys.path` 里找 `scripts/chrome_tree` 会
+`ModuleNotFoundError`。
+
+### ② 9333 被 msedgewebview2 抢占
+```
+Get-NetTCPConnection -LocalPort 9333 -State Listen
+  → PID 29744 / 25480 : msedgewebview2
+```
+`PORT = 9333` 是硬编码 ⇒ 改不了端口就永远 `CDP 未就绪`。
+
+⇒ 改为可配：
+```python
+PORT = int(os.environ.get('AL_CG_CDP_PORT') or 9333)
+```
+默认仍是 9333（保持兼容），冲突时 `$env:AL_CG_CDP_PORT=9433` 即可。
+
+### ③ 浏览器缓存住旧 URL（导致 --only 残留）
+`DEBUG_DIR` 是**固定 profile**，浏览器会缓存 `/gallery_v2/cg_export.html`。
+首版试跑带了 `--only "aersasi,aersasi_hx"`，之后不带 `--only` 重跑时
+页面仍从缓存拿到 `only=aersasi,...` ⇒ **`jobs.length=2`（应为 239）**，
+输出「2/2 跳过2 完成0 失败0」。
+
+破法（两条都要）：
+1. 脚本已有 `url += '&_t=' + str(int(time.time()))` 破缓存
+2. **但 profile 里还有历史状态** ⇒ 必须清掉 `.diag/chrome_cg_export` 整个目录
+   （删之前要先杀掉占用它的 8 个 msedge 进程，否则 `rmtree` 返回 `exists=True`）
+
+### 实测
+```
+清理 8 个残留进程 + 清 profile + 改 chrome_tree.launch + AL_CG_CDP_PORT=9433
+→ 全量跑起来，45 秒内导出 29 张，75 秒内 53 张
+→ 目标 239 张（= index.json 里有 spine 的 skin 数）
+```
+
+### 相关文件
+- `scripts/diag/run_cg_export.py`（改：chrome_tree.launch + PORT 可配）
+- `scripts/diag/chrome_tree.py`（模块位置，同名导入）
+- `gallery_src/cg_export.html`（`jobs` 生成逻辑，L77-89）

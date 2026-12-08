@@ -19,7 +19,10 @@ def _chrome_fallback():
 
 ROOT = _AL_ROOT
 CHROME = P.CHROME.replace(os.sep, "/") or _chrome_fallback()
-PORT = 9333
+PORT = int(os.environ.get('AL_CG_CDP_PORT') or 9333)
+# ⚠️ 9333 常被 **msedgewebview2**（WebView2 应用）占用 ⇒ 本脚本的 `wait_ws()` 报
+#    「CDP 未就绪」，实测 2026-12-08 踩到（8 个残留 msedge + 2 个 webview2 抢 9333）。
+# ⇒ 允许用环境变量换端口：`$env:AL_CG_CDP_PORT=9433`。默认仍是 9333（保持兼容）。
 DEBUG_DIR = os.path.join(ROOT, '.diag', 'chrome_cg_export')
 
 def arg(name, default=None):
@@ -44,14 +47,26 @@ if '--redo' in sys.argv:
     url += '&redo=1'
 
 os.makedirs(DEBUG_DIR, exist_ok=True)
-proc = subprocess.Popen([
+# ⚠️ 2026-12-08 按 AGENTS.md「任何启动无头/有头浏览器的脚本，启动必须走
+#    `chrome_tree.launch(cmd, **popen_kw)`，不许自己写 `subprocess.Popen`」整改。
+#    原来这里是 `subprocess.Popen(...)` ⇒ 强杀下 atexit 不执行，
+#    Chrome 整棵树会全存活（实测本轮开工时 9333 上挂了 8 个残留 msedge）。
+#    `launch()` 三层兜底：A Job Object（父进程一死内核杀光）+
+#    B 按 user-data-dir 精确清理上一轮残留 + C atexit 整树清理。
+import chrome_tree  # noqa: E402  （本文件与 chrome_tree.py 同在 scripts/diag/，
+#                                   上面已把仓库根/scripts 加进 sys.path，
+#                                   同目录导入靠脚本自身的 __file__ 目录即可）
+
+tabs_cmd = [
     CHROME, '--headless=new', f'--remote-debugging-port={PORT}',
     '--remote-allow-origins=*',
     f'--user-data-dir={DEBUG_DIR}', '--no-first-run', '--no-default-browser-check',
     '--disable-background-timer-throttling', '--enable-unsafe-swiftshader',
     '--use-angle=swiftshader', '--window-size=1280,900',
     url,
-], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+]
+proc = chrome_tree.launch(tabs_cmd, stdout=subprocess.DEVNULL,
+                          stderr=subprocess.DEVNULL)
 
 def wait_ws():
     for _ in range(60):
