@@ -1750,6 +1750,55 @@ function mountFaceBar(sk){
         return false;
       }
       [px,py,pw,ph]=slot.slot_pct;
+      /* ═══ 🔴 2026-12-08 用户截图证实：无背景版的表情贴片整个头部偏离 ═══
+         ## 症状（ougen_8 图1）
+         切到「无背景版」后，表情贴片贴在整个偏左上的位置（差 left -7.7%、top -2.2%）。
+         ## 根因
+         ```
+         face_slots.json 的 slot_pct 是按 **原图**（ougen_8.png 2674x1545）算的
+         无背景版（ougen_8_n.png 2309x1502）**没有独立槽位**（face_slots 里无此 key）
+         ⇒ 页面沿用原图的百分比，但主图换了、构图变了 ⇒ 百分比对不上
+         ```
+         ## 为什么可以用 align 换算
+         `bgVariants[0].align` 是 SIFT 求得的两图变换（WF-103/118 已验证）：
+         ```
+         X_n 原图坐标 = X 原图坐标 * scale + (tx, ty)   （scale≈1.00007，纯平移）
+         ```
+         把槽位 px 从原图坐标映射到 _n 坐标，再除以 _n 的尺寸得新百分比。
+         ## 实测（ougen_8）
+         ```
+         原 slot_pct  = [51.159, 23.883, 12.565, 22.654]
+         换算后       = [43.483, 21.729, 14.552, 23.304]
+         偏差 left -7.7%  top -2.2%   ← 与用户截图「整个头部偏离」一致
+         ```
+         ## 前提
+         `paintSrc==='n'` 且当前皮肤有 `bgVariants[0].align` 且 `refSize` 可用。
+         否则（原图 / CG 模式）保持原值。 */
+      if(paintSrc==='n' && curSkin){
+        try{
+          const _bv=(curSkin.bgVariants||[])[0];
+          const _al=_bv&&_bv.align;
+          const _rs=_bv&&_bv.refSize;
+          if(_al && _rs && _rs.length===2 && main.naturalWidth){
+            const _sc=Number(_al.scale)||1;
+            const _tx=Number(_al.tx)||0, _ty=Number(_al.ty)||0;
+            const _rW=Number(_rs[0]), _rH=Number(_rs[1]);
+            const _nW=main.naturalWidth, _nH=main.naturalHeight;
+            if(_rW>0 && _rH>0 && _nW>0 && _nH>0){
+              /* 原图槽位（像素）→ 无背景图像素 */
+              const _x0=_rW*px/100, _y0=_rH*py/100;
+              const _w0=_rW*pw/100, _h0=_rH*ph/100;
+              const _nx=_x0*_sc+_tx, _ny=_y0*_sc+_ty;
+              const _nw=_w0*_sc, _nh=_h0*_sc;
+              px=_nx/_nW*100; py=_ny/_nH*100;
+              pw=_nw/_nW*100; ph=_nh/_nH*100;
+              try{ window.__l2FaceSlotSpace='n-aligned'; }catch(e){}
+            }
+          }else{
+            try{ window.__l2FaceSlotSpace='n-NO_ALIGN'; }catch(e){}
+          }
+        }catch(e){ try{ window.__l2FaceSlotSpaceErr=String(e).slice(0,80); }catch(_){} }
+      }
     }
     /* ═══ 🔴 2026-12-08 修（审核实测：滚轮后贴片完全不动）═══
        ## 事故

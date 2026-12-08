@@ -9784,3 +9784,60 @@ mingqu_2     52.9% x 41.3%
 ### 待办
 - [ ] 重跑索引（需用户确认，全量约 3-5 分钟）
 - [ ] 预览图已生成：`.diag/face_bad_preview.png`（780x3696，13 个异常的主图/贴片/叠加三列）
+
+---
+
+## WF-125 无背景版表情贴片错位修复（用户图1，2026-12-08）
+
+### 用户截图证实
+> 「ougen_8 的无背景版的表情差分如图1，**角色头部都偏离原图正确位置**」
+
+### 根因（实测）
+```
+face_slots.json 的 slot_pct 是按 **原图** 算的（ougen_8.png 2674x1545）
+无背景版（ougen_8_n.png 2309x1502）**没有独立槽位**（face_slots 里无此 key）
+⇒ 页面沿用原图的百分比，但主图换了、构图变了 ⇒ 百分比对不上
+```
+
+### 量化（用 SIFT align 换算）
+```
+bgVariants[0].align = {scale:1.00007, tx:-364.06, ty:-42.65}
+原 slot_pct   = [51.159, 23.883, 12.565, 22.654]
+换算后应为    = [43.483, 21.729, 14.552, 23.304]
+⇒ 偏差 left -7.7%  top -2.2%   ← 与用户截图「整个头部偏离」量级一致
+```
+
+### 修法（gallery_src/index.html layoutPatch）
+```js
+if(paintSrc==='n' && curSkin){
+  const _bv=(curSkin.bgVariants||[])[0];
+  const _al=_bv.align, _rs=_bv.refSize;
+  if(_al && _rs){
+    // 原图槽位(px) → 无背景图(px)
+    const _nx=(_rW*px/100)*_sc+_tx, _ny=(_rH*py/100)*_sc+_ty;
+    px=_nx/main.naturalWidth*100; py=_ny/main.naturalHeight*100;
+    pw=(_rW*pw/100*_sc)/main.naturalWidth*100;
+    ph=(_rH*ph/100*_sc)/main.naturalHeight*100;
+  }
+}
+```
+⚠️ 踩坑：第一版写成 `img.naturalWidth`（layoutPatch 作用域里**没有 `img` 变量**，
+   它叫 `main`）⇒ 整段被 catch 吞掉 ⇒ `space:'none'`，换算未生效。
+
+### 验收（verify_face_n_align.py）
+```
+[原图]   rel=[51.20, 23.90, 12.56, 22.65]  space=none
+[无背景] rel=[43.53, 21.75, 14.55, 23.30]  space=n-aligned
+期望     [43.48, 21.73, 14.55, 23.30]
+偏差     [0.05, 0.02, 0.0, 0.0]  ✅ PASS
+```
+
+### ⚠️ 同时撤回一个错误修复
+上一轮（commit c0875b3）我按「槽位尺寸 >50%x40%」剔除 7 个「整图贴片」——
+**那个判断是错的**。用 NCC 直接判「贴片 vs 主图槽位区域」全量实测：
+```
+中位 0.936、p10 0.806、NCC<0.5 只有 1 个（zaoshen_2=0.449）
+之前被判异常的 13 个 NCC 全部 0.836~1.000 ⇒ **全部贴合良好**
+```
+用户也确认：「**这 13 个都是表情差分**，不过大小不是一般的圆形脸贴图，
+而是各种各样的裁剪方式」。⇒ 已撤回该过滤逻辑（build_gallery_index.py）。
