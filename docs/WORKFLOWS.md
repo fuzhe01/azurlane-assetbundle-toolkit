@@ -9023,3 +9023,40 @@ s=m ? ... : 1;  x=m ? ... : 0;  y=m ? ... : 0;
 `merge_n_variants.py` 给每个 `bgVariants[0]` 写入 `refSize`（原图 natural 尺寸，1284 条）。
 页面 `relayout()` 用 `refSize` 算 k，保证原图/无背景两态**人物显示尺寸一致**
 （原来各自算 k：2674×1545→0.39、2309×1502→0.45，同一人物一大一小）。
+
+---
+
+## WF-105 无背景切换补偿公式修正（2026-12-08）
+
+### 症状
+页面切到无背景后，肤色中心法测出人物位移 200px+（虽然该判据本身不可靠，
+但 transform 值确实不对：122.8px vs 理论 71.2px）。
+
+### 根因（两个叠加）
+1. **旧补偿代码残留**：`kDisp = clientWidth/refNW = 902/2674 = 0.337`（用错分母），
+   ⇒ `x -= tx*0.337` = +122.8px
+2. 没补 `offsetLeft` 差（两图宽度不同：原图 1044px / 无背景 902px，flex 居中左边距差 74px）
+
+### 正确推导
+```
+两态用同一个 k（refSize 保证）：
+  p_n = p_a*sc + t                       (SIFT: X_n像素 = X像素*sc + t)
+  screen_a = off_a + p_a*k + x_a
+  screen_n = off_n + (p_a*sc+t)*k + x_n
+  令 screen_n = screen_a：
+    x_n = x_a + (off_a-off_n) + p_a*k*(1-sc) - t*k
+  sc≈1 ⇒ x_n ≈ x_a + (off_a-off_n) - t*k
+```
+⚠️ `k = clientWidth/自己的naturalWidth`（显示像素/原图像素），**不是** `clientWidth/refNW`。
+
+### 修法（页面实测）
+```
+ougen_8: 理论 x 补偿 = 71.2px
+         实测 tf = translate(68.3px, 16.6px)  ✅（差 3px 来自 offA 取整）
+```
+
+### ⚠️ 判据教训
+肤色中心法**不能**验证「有背景 vs 无背景」两态的人物对齐 ——
+两图背景不同，肤色检测的分布本就不同，算出的"中心"不可比。
+可靠判据只有：**离线把两图按 SIFT 变换叠加**（`verify_n_align.py`，差 2.94/255）
+与**页面 transform 值 vs 理论值**比对。

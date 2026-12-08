@@ -1863,16 +1863,23 @@ function mountImageViewer(){
     s=m ? Math.min(24, Math.max(0.15, m.s||1)) : 1;
     x=m ? (m.nx||0)*r.width : 0;
     y=m ? (m.ny||0)*r.height : 0;
-    /* 无背景版：把 SIFT 平移补偿进 x/y，人物对齐到原图位置。
-       ⚠️ t 是**原图像素**，kDisp 必须用**原图的 natural 尺寸**换算，
-          不是 _n 自己的（两图 natural 不同，用错会差几倍）。 */
-    let refNW=img.naturalWidth;
-    if(nAlign && _nRefSize && _nRefSize.w) refNW=_nRefSize.w;
-    if(nAlign && refNW){
-      const kDisp=(img.clientWidth||refNW)/Math.max(1,refNW);  // 显示像素/原图像素（同 k）
-      x -= nAlign.tx*kDisp*s;
-      y -= nAlign.ty*kDisp*s;
-    }
+    /* 无背景版：按 SIFT 变换补偿，人物对齐到原图位置。
+        推导（两态 k 相同）：p_n = p_a*sc + t
+          screen_a = off_a + p_a*k + x_a
+          screen_n = off_n + (p_a*sc+t)*k + x_n
+          令相等 ⇒ x_n = x_a + (off_a-off_n) + p_a*k*(1-sc) - t*k
+          sc≈1 ⇒ x_n ≈ x_a + (off_a-off_n) - t*k
+        ⚠️ k = clientWidth/自己的naturalWidth（显示像素/原图像素）；
+           off_a-off_n 必补（两图宽度不同，flex 居中左边距不同）。 */
+      if(nAlign && img.naturalWidth){
+        const k=img.clientWidth/Math.max(1,img.naturalWidth);
+        let refNW=img.naturalWidth;
+        if(_nRefSize && _nRefSize.w) refNW=_nRefSize.w;
+        const sw=stage.getBoundingClientRect().width;
+        const offA=(sw-refNW*k)/2, offN=img.offsetLeft;
+        x += (offA-offN) - nAlign.tx*k;
+        y += -nAlign.ty*k;   // 两态同 k 且都垂直居中，纵向 offset 差近似抵消
+      }
     apply(); }
   img.addEventListener('load',init);
   stage.addEventListener('wheel',e=>{ e.preventDefault();
