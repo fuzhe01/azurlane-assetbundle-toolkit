@@ -9060,3 +9060,25 @@ ougen_8: 理论 x 补偿 = 71.2px
 两图背景不同，肤色检测的分布本就不同，算出的"中心"不可比。
 可靠判据只有：**离线把两图按 SIFT 变换叠加**（`verify_n_align.py`，差 2.94/255）
 与**页面 transform 值 vs 理论值**比对。
+
+---
+
+## WF-106 诊断脚本入库 + 临时代码归档（DoD 第 4 条）（2026-12-08）
+
+### 本轮入库的 18 个诊断脚本
+```
+build_n_align*.py / build_n_samesource.py   X/X_n SIFT 对齐链
+probe_n_*.py / probe_ougen8.py             X/X_n 关系排查（含被排除的假设）
+probe_gufeng.py / audit_harmonized_names.py 古风/谷风命名核实
+verify_cg_face_fix.py                      CG 模式不叠贴片验收
+audit_param28*.py / verify_param28_full.py  Param28 审计
+diag_who_clears.py
+```
+
+### 临时代码归档
+`check_diag_hygiene.py --archive`：
+```
+.diag 顶层散落代码 132 个 → .diag/cleanup/orphans_20261208.zip
+md5 全部回读校验通过，0 个与库内逐字节相同者
+.diag 顶层剩余散落代码 = 0  ✅
+```
