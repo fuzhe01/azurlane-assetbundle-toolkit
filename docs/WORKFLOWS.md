@@ -10378,3 +10378,18 @@ feiteliekaer_4  NCC=0.9648 | NCC=0.9647      | NCC=+0.9999  完全相同
 （例：眼睛往左偏约一个瞳孔宽 / 整张脸偏上约 1cm / 下巴与脖子错开）
 现有信息无法定位 —— 所有机器可测判据都是绿的。
 ```
+
+---
+
+## WF-135 无背景版表情差分确认修复（用户目视验收）（2026-12-08）
+
+### 用户确认
+> 「ougen_8 的无背景版差分已经正确适配了，继续其它任务」
+
+⇒ 五层验证（WF-134）的结论成立，修复有效。涉及改动：
+```
+① merge_n_variants.py 补写 refSize（从 face_slots.json 的 out 取）
+② backfill_bgv_refsize.py 幂等回填 1284/1284
+③ layoutPatch 在 paintSrc==='n' 时按 align+refSize 换算槽位
+   并把亚像素 faceOffset 补偿放在换算**之前**（原图坐标系）
+```
