@@ -8782,6 +8782,115 @@ mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }
         };
       }catch(e){ try{ window.__l2WriteCensusErr=String(e).slice(0,120); }catch(_){} }
     }
+    /* ═══ 🔴 2026-12-08 逐字真源修：让「config range 允许越界」的参数绕过 moc3 setter 的 clamp ═══
+       ## 真源（live2ddrag.lua `fixParameterTargetValue` 只有三层：方向门控 / abs / config range）
+       ```
+       touch_drag27  config range = [-999, 999]   ⇒ 允许涨到 999
+       touch_drag27  moc3 range   = [0, 3]        ⇒ setter 会 clamp 到 3
+       ```
+       ## 缺陷（用户报「右切画面 1-2-3-1-1-1，游戏是 1-2-3-1-2-3」）
+       ```
+       逻辑值 target 能涨到 6（__l2DragTarget 正确）
+       但引擎每帧 doUpdateParameters 用 setter 写 ⇒ 被 clamp 到 3
+       ⇒ core 永远停在最后一档 ⇒ 第 4 次起画面不再切换
+       ```
+       ## 实测（probe_wrap_vs_clamp.py）
+       ```
+       直写 _parameterValues[23]=4 → 读回 4   ✅（core.update 后仍 4，不 wrap 不 clamp）
+       直写 =5                     → 读回 5   ✅
+       setter(4)                   → 读回 3   ❌（setter 内部 clamp）
+       ```
+       ⇒ **core 本身完全支持 4/5，唯一阻碍是 setter 的 clamp**。
+       ## 修法
+       给 core 的 setParameterValueById / setParameterValueByIndex 打补丁：
+       对**登记在越界白名单**里的参数，直接写 `_parameterValues` 绕过 clamp；其余原样。
+       白名单来源：真源 `range` 上界 > moc3 max 且 `drag_direct=1` 的参数（数据驱动，不硬编码）。
+       ## 回退
+       `window.__l2NoRangeOverride=1` 恢复原 setter。 */
+    try{
+      if(window.__l2NoRangeOverride!==1 && !core.__l2RangePatched){
+        core.__l2RangePatched=1;
+        /* 越界白名单：从 rows 里取「config range 上界 > moc3 上界」的参数。
+           ⚠️ 必须在**每次调用时**惰性重算 —— 安装那一刻 `__l2Rows()` 可能还没加载
+              （实测首次 patchN=0，与 `_l2PidsOf` 那次「惰性求值」同族缺陷）。
+           ⇒ 这里做成 `_refresh()`，setter 首次命中时刷新一次，并暴露手工刷新口。 */
+        const _over=[];
+        const _setIdx={};
+        let _refreshed=0;
+        const _refresh=()=>{
+          if(_refreshed) return;
+          _refreshed=1;
+          try{
+            const _rows=(typeof window.__l2Rows==='function')? (window.__l2Rows()||[]):[];
+            const _coreMax=core._parameterMaximumValues||null;
+            const _coreMin=core._parameterMinimumValues||null;
+            const _mp=core._model&&core._model.parameters;
+            const _maxs=_coreMax || (_mp&&_mp.maximumValues) || null;
+            const _mins=_coreMin || (_mp&&_mp.minimumValues) || null;
+            for(const _r of _rows){
+              const _p=String(_r.parameter||_r.param||'');
+              if(!_p || _p==='empty') continue;
+              let _rg=_r.range;
+              if(typeof _rg==='string'){
+                try{ _rg=JSON.parse(_rg.replace(/[{}]/g,'[').replace(/\}\s*$/,' ]')); }catch(e){ _rg=null; }
+              }
+              if(!Array.isArray(_rg) || _rg.length<2) continue;
+              const _lo=Number(_rg[0]), _hi=Number(_rg[1]);
+              if(!isFinite(_lo) || !isFinite(_hi)) continue;
+              let _i=-1;
+              try{ _i=core.getParameterIndex(_p); }catch(e){ _i=-1; }
+              if(_i<0 || !_maxs || !_mins) continue;
+              const _mLo=Number(_mins[_i]), _mHi=Number(_maxs[_i]);
+              if(!isFinite(_mLo) || !isFinite(_mHi)) continue;
+              if(_hi>_mHi || _lo<_mLo){
+                if(!_setIdx[_i]){ _over.push({p:_p, i:_i, lo:_lo, hi:_hi}); }
+                _setIdx[_i]={p:_p, i:_i, lo:_lo, hi:_hi};
+              }
+            }
+            window.__l2RangeOverParams=_over.map(x=>x.p);
+            /* 按**参数名**索引的映射，供 paramExec.commit 的夹紧改用 config range */
+            const _byName=Object.create(null);
+            for(const x of _over) _byName[x.p]={lo:x.lo, hi:x.hi, i:x.i};
+            window.__l2RangeOverMap=_byName;
+            window.__l2RangePatchN=_over.length;
+          }catch(e){ try{ window.__l2RangePatchErr=String(e).slice(0,160); }catch(_){} }
+        };
+        window.__l2RangePatchRefresh=()=>{ _refreshed=0; _refresh(); return window.__l2RangePatchN; };
+        const _origById=core.setParameterValueById.bind(core);
+        const _origByIndex=core.setParameterValueByIndex.bind(core);
+        const _arrOf=()=>core._parameterValues;
+        core.setParameterValueByIndex=(i,v)=>{
+          if(!_refreshed) _refresh();
+          const ov=_setIdx[i];
+          if(ov && typeof v==='number' && isFinite(v)){
+            const _a=_arrOf();
+            if(_a && i>=0 && i<_a.length){
+              _a[i]=Math.max(ov.lo, Math.min(ov.hi, v));
+              try{ const _sp=core._savedParameters; if(_sp) _sp[i]=_a[i]; }catch(e){}
+              return;
+            }
+          }
+          return _origByIndex(i,v);
+        };
+        core.setParameterValueById=(p,v)=>{
+          if(!_refreshed) _refresh();
+          if(typeof p==='string'){
+            const i=core.getParameterIndex(p);
+            const ov=i>=0? _setIdx[i] : null;
+            if(ov && typeof v==='number' && isFinite(v)){
+              const _a=_arrOf();
+              if(_a && i<_a.length){
+                _a[i]=Math.max(ov.lo, Math.min(ov.hi, v));
+                try{ const _sp=core._savedParameters; if(_sp) _sp[i]=_a[i]; }catch(e){}
+                return;
+              }
+            }
+          }
+          return _origById(p,v);
+        };
+        _refresh();
+      }
+    }catch(e){ try{ window.__l2RangePatchFatal=String(e).slice(0,160); }catch(_){} }
     /* ⚠️ 两套坐标系（2026-09-23 实测，证据 .diag/_probe_affine.json）：
        getDrawableVertexPositions 返回 V=Cubism 原生坐标（画布中心为原点、y 向上），
        而 toLocal()/ppu 得 P=左上角原点、y 向下。换算：Vx=Px-cux/2，Vy=cuy/2-Py。
@@ -13328,14 +13437,39 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
                  保留分支只为让 `c.blend` 有意义（探针可读），行为仍是 Override。 */
               v=c.val;
             }
-            /* 范围夹紧（防御性；core 自己也会做，§228 已实测） */
+            /* ═══ 🔴 2026-12-08 逐字真源修：这里不能再按 moc3 min/max 夹紧 ═══
+               ## 真源（live2ddrag.lua `fixParameterTargetValue`，只有三层）
+               ```
+               ① 方向门控（drag_direct / range_abs）
+               ② abs
+               ③ **config range**（ship_l2d 的 `range` 字段）
+               ⇒ 没有任何一层用 moc3 的 min/max
+               ```
+               `touch_drag27`：config range = [-999, 999]、moc3 range = [0, 3]
+               ⇒ 真源允许 4/5/6，moc3 上界只是"曲线关键帧画到哪"，不是值的合法上限。
+               ## 缺陷（用户报「右切画面 1-2-3-1-1-1，游戏 1-2-3-1-2-3」）
+               ```
+               __l2DragTarget 已到 6（逻辑值对）
+               paramExec.put(d27, 6) → 到这里被 clamp 成 3
+               ⇒ core 永远 3 ⇒ 画面从第 4 次起不再切换
+               ```
+               ## 修法
+               夹紧范围改用**越界白名单**（`__l2RangeOverParams`，由 setter 补丁同一份数据算出）；
+               在白名单里的参数跳过 moc3 夹紧，只按 config range（已在白名单里存了 lo/hi）。
+               不在白名单的参数保持原行为（防御性夹紧仍然有用）。 */
             try{
               const ix=(core.getParameterIndex ? core.getParameterIndex(pid) : -1);
               if(ix>=0){
-                const lo=+core.getParameterMinimumValue(ix);
-                const hi=+core.getParameterMaximumValue(ix);
-                if(isFinite(lo)&&isFinite(hi)){
-                  v = (lo<=v) ? Math.min(hi,v) : lo;
+                const _ovl=(window.__l2RangeOverMap&&window.__l2RangeOverMap[pid])||null;
+                if(_ovl){
+                  /* 白名单参数：只按 config range 夹 */
+                  v = Math.max(_ovl.lo, Math.min(_ovl.hi, v));
+                }else{
+                  const lo=+core.getParameterMinimumValue(ix);
+                  const hi=+core.getParameterMaximumValue(ix);
+                  if(isFinite(lo)&&isFinite(hi)){
+                    v = (lo<=v) ? Math.min(hi,v) : lo;
+                  }
                 }
               }
             }catch(e){}
@@ -14207,7 +14341,27 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
             for(const _r of _rows){
               const _m=Number(_r.mode), _sv=Number(_r.start_value);
               const _pid=String(_r.parameter||_r.param||'');
-              if(!(_m===1 && isFinite(_sv) && _sv!==0 && _pid)) continue;
+              /* ═══ 🔴 2026-12-08 逐字真源修：入口不再要求 `start_value !== 0` ═══
+                 ## 缺陷（用户报 TV 换台画面卡在第 3 格）
+                 ```
+                 原入口：if(!(mode===1 && isFinite(sv) && sv!==0 && pid)) continue;
+                 ⇒ touch_drag27 的 start_value = **0** ⇒ 被 continue 跳过
+                 ⇒ 永不进 _initOvHold ⇒ 每帧不重申
+                 ⇒ listener 累加进 __l2DragTarget 的值没人消费 ⇒ core 永远 0/3
+                 ⇒ 画面 1-2-3-1-1-1（第 4 次起不再切）
+                 ```
+                 ## 真源判据（live2ddrag.lua:631-665 + :688-712，逐字核过）
+                 ```
+                 要不要每帧重申，**只由 actionTrigger.type 决定**：
+                   type ∈ {2,5,7,8,10,13,14,15} ⇒ _parameterUpdateFlag=true ⇒ 每帧朝 target 收敛
+                   其它（含 type=nil）          ⇒ false ⇒ 只写一次，交给曲线
+                 与 start_value 是否为 0 **无关**（0 也是合法初值）。
+                 ```
+                 `touch_drag27` 的 `action_trigger.type = 7` ⇒ 必须重申。
+                 ## 修法
+                 入口只要求「有参数名 + mode=1」；`start_value` 允许 0。
+                 是否 hold 交给下面的 `_needRepeat`（type 集合 / offset / ignore_action）判。 */
+              if(!(_m===1 && isFinite(_sv) && _pid)) continue;
               const _ignoreAct=!!_r.ignore_action;
               try{ _initOvParams.add(String(_pid)); }catch(e){}
               /* ═══ ★★★ 2026-11-14 第五轮：**判据改按真源 `_parameterUpdateFlag`** ═══

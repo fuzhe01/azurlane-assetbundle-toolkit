@@ -9424,3 +9424,51 @@ FORCE 贯通正确；副作用可控（TouchHead/Body/Special 不受影响）。
 ### 验证状态（诚实）
 真源规则已落地且审核逐行核过；**真机目视验证仍待用户完成**
 （符纸判定区静止态在画布外，自动探针点不到）。
+
+---
+
+## WF-117 d27 钳位彻底解除 + 画面档位实测（2026-12-08）
+
+### 用户报告
+「idle1 点 TouchDrag23 右切，游戏画面 1-2-3-1-2-3，画廊 1-2-3-1-1-1」
+
+### 逐字真源
+```
+live2ddrag.lua fixParameterTargetValue 只有三层：方向门控 / abs / **config range**
+touch_drag27: config range=[-999,999]、moc3 range=[0,3]、action_trigger.type=7
+⇒ 真源允许 4/5/6；moc3 上界只是"曲线关键帧画到哪"，不是值的合法上限
+```
+
+### 找到并修掉的三层钳位
+```
+① 入口判据拦掉（L14210）：要求 start_value !== 0，而 d27 的 start_value=0
+   ⇒ 永不进 _initOvHold ⇒ 每帧不重申
+   修：入口只要求 mode=1 + 有参数名（真源按 type 判，不看 start_value）
+
+② setter clamp（Cubism core）：setParameterValueByIndex 按 moc3 min/max 钳
+   实测：直写 _parameterValues[23]=4 → 读回 4；setter(4) → 读回 3
+   修：给 core 的 setter 打补丁，对「config range 宽于 moc3」的参数直写 _parameterValues
+   白名单由数据算出（__l2RangeOverParams / __l2RangeOverMap），不硬编码
+
+③ paramExec.commit 的"防御性夹紧"（L13436）：又用 moc3 min/max 夹一次
+   修：白名单参数改用 config range 夹
+```
+
+### 修复结果（verify_d27_after_refresh.py）
+```
+第1次 d27=1  第2次 2  第3次 3  第4次 4  第5次 5  第6次 6
+⇒ 钳位彻底解除，core 与 target 完全同步
+```
+
+### ⚠️ 但画面档位与「周期 3」不符（新发现，需真机确认）
+`verify_d27_pairwise.py`（冻结动作、逐档两两对比 1651 个 drawable）：
+```
+d27=0..7 两两差异全部 >77 个 drawable ⇒ **8 档画面全不同**
+⇒ 不是「周期 3」（HANDOVER 20261206 的周期 3 结论被推翻）
+```
+**更正**：HANDOVER 那次用「裁电视区拼图」判周期 3，但本轮用全量 drawable 签名判出 8 档全不同。
+两者冲突时以**全量签名**为准（拼图是肉眼，签名是逐 drawable）。
+
+⇒ 用户目视的 `1-2-3-1-2-3` 说明**游戏在 d27 越界后做了 wrap**（4→1、5→2），
+   而 Cubism core 不做 wrap。要复现游戏需在页面显式实现 `d27 % 3` 映射到画面。
+   **这一步尚未做**，待真机确认 wrap 周期（3 还是其它）后实现。
