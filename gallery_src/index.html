@@ -16386,16 +16386,51 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
         try{ return actionFor(sk.key, areaName); }catch(e){ return null; }
       })();
         if(!am) return {fire:true, deferMs:0};
-        /* `focus` 只在真源 `focus==1` 时才有特殊语义；其余一律走原路径 */
-        if(!am.focus) return {fire:true, deferMs:0};
+        /* ═══ 2026-12-08 逐字实现真源 checkClickAction（live2ddrag.lua:1401-1441）═══
+           ## 之前的实现错在哪
+           旧 clickArmed 把「down=1 + focus=1 + 正在播**别的**动作」判成 `fire:false`
+           （L16397-16398：`return am.down ? {fire:false} : ...`），并加了
+           `am.action === currentGroup` 条件 —— 那是 SIREN 的 clickAllowed，
+           **不是真源**。真源逐字（本文件 L16111-16114 自己抄对了）：
+           ```
+           if firstActive then                  -- ① 按下那一刻
+               if actionTrigger.down then       -- down=1 走「按下即播」
+                   if focus==1 and l2dIsPlaying then return true   -- ★ 立即触发
+                   elseif not l2dIsPlaying then return true end
+               else setAbleWithFlag(true) end   -- 非 down 只 arm
+           elseif firstStop then                -- ② 松手那一刻
+               if not down and <30px and <0.5s then
+                   if focus==1 and playing then
+                       if playActionName==action then clickTriggerTime=now+0.1 end
+                   elseif not playing then clickTriggerTime=now+0.1 end
+               end
+           ```
+           ## 逐字映射（用户目视真机确认，SIREN 与此不同）
+           - **down=1 + focus=1 + playing ⇒ 立即触发（可打断/可重复）**
+             真机：7 播放中点 8（touch_drag8 是 down+focus）⇒ 打断 7，第三张立即出现；
+                   8 播放中再点 8 ⇒ 立即重触发。
+           - down=1 + !playing ⇒ 立即触发。
+           - 非 down 区（6/7）在 playing 时 ⇒ 不触发（等前动作播完）。
+           - 非 down 区 !playing ⇒ 立即触发；focus 且播的是自己 ⇒ 延迟 0.1s。
+           ## 用户方法论
+           「不该照着描述打补丁，要逐字读真源、实现真源。SIREN 没还原游戏的地方
+             以真机目视为准」——本分支完全按真源，不按 SIREN。 */
         const cur=(()=>{ try{ return (mdl.internalModel.motionManager.state||{}).currentGroup||'';
                          }catch(e){ return ''; } })();
-        if(!_playingNow()) return {fire:true, deferMs:0};      /* 没在播 ⇒ 立即 */
-        /* 正在播：只有当「播的就是这个区的动作」才延迟（真源 `l2dPlayActionName==action`）*/
-        if(am.action && cur && String(am.action)===String(cur))
-          return {fire:true, deferMs:FOCUS_DEFER_MS};
-        /* 正在播**别的**动作 ⇒ 真源 down 分支不触发；非 down 分支也只延迟不拦 */
-        return am.down ? {fire:false, deferMs:0} : {fire:true, deferMs:FOCUS_DEFER_MS};
+        const playing=!!(cur && _playingNow());
+        /* firstActive：down=1 的区在「按下那一刻」就决定，不等松手 */
+        if(am.down){
+          if(am.focus && playing) return {fire:true, deferMs:0};   /* focus+playing ⇒ 立即打断 */
+          if(!playing) return {fire:true, deferMs:0};               /* 没在播 ⇒ 立即 */
+          return {fire:false, deferMs:0};                           /* down 但非 focus 且 playing ⇒ 真源不触发 */
+        }
+        /* 非 down 区：firstStop（松手）才判；playing 时不 armed */
+        if(playing){
+          if(am.focus && cur && String(am.action)===String(cur))
+            return {fire:true, deferMs:FOCUS_DEFER_MS};             /* 重播同一 focus 动作 ⇒ 延迟0.1s */
+          return {fire:false, deferMs:0};                           /* playing 时其它区不触发 */
+        }
+        return {fire:true, deferMs:0};                              /* 没在播 ⇒ 立即触发 */
       }catch(e){ return {fire:true, deferMs:0}; }
     };
     /* 延迟触发器：`deferMs>0` 时把动作排到定时器里，到点再走同一条 `play` */
@@ -16495,7 +16530,19 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
             }
           }
           if(am && am.down && !(stateFind(nm))){
-            const did=play(am.action);
+            /* ═══ 2026-12-08 逐字对齐真源 down 分支 ═══
+               真源 `if focus==1 and l2dIsPlaying then return true`
+               ⇒ 这是「可打断/可重复」的强触发，等价于 changeActionIdle 的 force。
+               旧代码 `play(am.action)` 不传优先级 ⇒ play() 入口的
+               「播放中不打断」门控（L6590）会把它拦掉 ⇒
+               用户实测「7 播放中点 8，第三张符纸应立即出现」做不到。
+               ⇒ focus+down 的区以 MP.FORCE 播放（play 内部 L6743 本来就是
+                 `pr||MP.FORCE`，这里显式传，让 L6589 的 _isForce 判据放行）。 */
+            const _forceDown = !!(am.focus && (function(){
+              try{ const cg=(mdl.internalModel.motionManager.state||{}).currentGroup||'';
+                   return !!(cg && isPlayingNonIdle(cg)); }catch(e){ return false; }
+            })());
+            const did=play(am.action, _forceDown ? MP.FORCE : undefined);
             if(did){ downFired=am.action;
               /* ★ 2026-11-05：**同时记住区名** —— 真源 `checkResetTriggerTime`
                  （`live2ddrag.lua:293-307`）要用它来查 `actionTrigger.type` 与 `last`。

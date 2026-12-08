@@ -9311,3 +9311,64 @@ WF-90 `:7989-8000` 的"本轮已写回"在当时**没有真正落盘**（可能�
 ### 审核的其它发现（已确认为事实，未改）
 - 5 点 PASS 只证明 listener 层 v26/v27 算术正确，画面列是 `p%3+1` 推算
 - Param68 实际影响 **3 个** drawable（多 ArtMesh403），文档写 2 个不准；不影响"特效非换台"结论
+
+---
+
+## WF-114 逐字实现真源 checkClickAction 的 down/focus 规则（2026-12-08）
+
+### 方法论（用户明确要求，务必遵守）
+> 「不该按照我的要求直接去照着真源修改，而是逐步逐字地阅读真源和实现真源，
+>   确保与游戏中一致，在实现真源的过程中解决我的问题。SIREN 没还原游戏，
+>   以我真实游戏目视为准。」
+
+### 真源逐字（live2ddrag.lua:1401-1441，docs/LIVE2D_MECHANISM_SPEC.md:328-345）
+```lua
+if firstActive then                          -- 按下那一刻
+    if actionTrigger.down then               -- down=1 走「按下即播」
+        if focus==1 and l2dIsPlaying then return true   -- ★ 立即触发（可打断）
+        elseif not l2dIsPlaying then return true end
+    else setAbleWithFlag(true) end            -- 非 down 只 arm
+elseif firstStop then                         -- 松手那一刻
+    if not down and <30px and <0.5s then
+        if focus==1 and playing then
+            if playActionName==action then clickTriggerTime=now+0.1 end
+        elseif not playing then clickTriggerTime=now+0.1 end
+    end
+end
+```
+
+### 真机行为（用户目视，SIREN 与之不同）
+- 点 6 播第一张（6 播放中点 7 ⇒ 无效，等 6 播完）
+- 7 播放中点 8 ⇒ **打断 7，第三张立即出现**（8 是 down=1+focus=1）
+- 8 播放中再点 8 ⇒ 立即重触发（可重复点击）
+- **SIREN 的 `clickAllowed = focus==1 && playActionName===at.action` 是错的**
+  （真源 down 分支只判 `focus==1 and playing`，不看播的是谁）
+
+### 页面旧实现的偏差（已修）
+`clickArmed` 旧代码：
+```js
+if(am.action && cur && am.action===cur) return defer;   // SIREN 逻辑
+return am.down ? {fire:false} : ...;                    // down+playing+别的动作 ⇒ 不触发 ❌
+```
+违背真源 down 分支。已改为：
+```js
+if(am.down){
+  if(am.focus && playing) return {fire:true, deferMs:0};   // 立即打断
+  if(!playing) return {fire:true, deferMs:0};
+  return {fire:false, deferMs:0};
+}
+if(playing){
+  if(am.focus && cur===am.action) return {fire:true, deferMs:100};
+  return {fire:false, deferMs:0};                          // 非down播放中不触发
+}
+return {fire:true, deferMs:0};
+```
+同时 down 分支调用点 `play(am.action)` 改为 `play(am.action, MP.FORCE)`（当 focus+playing），
+因为 play() 入口的"播放中不打断"门控只认 FORCE（L6589 _isForce）。
+
+### 验证状态
+- JS 语法：PASS（6 个 script 块全过 node --check）
+- 真人点击验证：**尚未完成** —— 判定区 touch_drag6/7/8 静止态在画布外，
+  必须先播 idle21 让符纸道具进入画面才可点；验证脚本
+  `scripts/diag/verify_talisman_real.py` 已写好但报 NO_POINT。
+  ⇒ 不声称 bug 已修好，只声称「真源规则已逐字落地」。
