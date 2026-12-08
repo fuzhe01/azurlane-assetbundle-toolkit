@@ -260,20 +260,32 @@ def diff(old, new, allow_ship, allow_skin, packs, expect=None, meta=None):
         if gone.lower().startswith('npc'):
             _raw = [re.sub(r'^npc', '', str(sk.get('key') or ''), flags=re.I)
                     for sk in (o_s[gone].get('skins') or ())]
-            _var = {v.get('key') for v in (new.get('variants') or []) if v.get('key')}
-            # ⚠️ 每个 skin 只要**有一个**候选（原值 / 去 `_n`）在皮肤区或 variants 里就算已归并。
+            _var_map = {str(v.get('key')): v for v in (new.get('variants') or [])
+                        if v.get('key')}
+            # ⚠️ 每个 skin 只要**有一个**候选（原值 / 去 `_n`）在皮肤区或 variants 里
+            #    **且那个目标还有可看资源**就算已归并。
             #    不能用 all(_oks ⊆ ...)：`_oks` 同时装了 X_alter_n 与 X_alter，
             #    后者可能不存在，会让 all() 永远 False。
+            # ⚠️ 2026-12-08 审核发现：旧判据只判 key 存在，不判目标有资源
+            #    ⇒ npc 图是唯一副本时会被静默放行。这里一并加上。
+            def _has_vis(_x):
+                if not _x:
+                    return False
+                _t = n_k.get(_x) or _var_map.get(_x)
+                if _t is None:
+                    return False
+                return bool(_t.get('image') or _t.get('cg')
+                            or _t.get('spine') or _t.get('live2d'))
             _okall = True
             for _r in _raw:
                 if not _r:
                     continue
                 _c = {_r, re.sub(r'_n$', '', _r)}
-                if not any(x and (x in n_k or x in _var) for x in _c):
+                if not any(_has_vis(x) for x in _c):
                     _okall = False
                     break
             if _raw and _okall:
-                rep['npc 子集合并(去前缀后本体已有)'] += 1
+                rep['npc 子集合并(去前缀后本体已有可见资源)'] += 1
                 continue
         bad.append('船掉出索引: %s' % gone)
     for add in sorted(set(n_s) - set(o_s)):
@@ -397,14 +409,28 @@ def diff(old, new, allow_ship, allow_skin, packs, expect=None, meta=None):
             # 也试去掉 `_n`（skin key 是 npcX_alter_n，本体可能是 X_alter）
             # ⚠️ 目标不止皮肤区：`_alter` 类会进 `variants` 通道（独立清单，不占主网格）
             #    ⇒ 判「本体已有」时两个通道都要看。
-            _var = {v.get('key') for v in (new.get('variants') or []) if v.get('key')}
+            # ⚠️⚠️ 2026-12-08 审核发现的结构性缺口（本轮修）：
+            #    旧判据只判「key 命中」，**不判目标皮肤是否真有可看资源**。
+            #    若本体的 `image` 是空串、`cg`/`spine`/`live2d` 也都没有，
+            #    那 npc 的图就是**盘上唯一副本** ⇒ 删了是真丢图，但旧闸门会静默 PASS。
+            #    审核造的两个掩蔽用例（M1: npc删+本体image='' → rc=0；
+            #    M3: npc删+本体只在variants且image='' → rc=0）都骗过了旧判据。
+            # ⇒ 现在必须「key 命中 **且** 目标真的还有可看的资源」才算合法归并。
+            _var_map = {str(v.get('key')): v for v in (new.get('variants') or [])
+                        if v.get('key')}
             _hit = False
             for _c in (_s, re.sub(r'_n$', '', _s)):
-                if _c and (_c in n_k or _c in _var):
+                if not _c:
+                    continue
+                _tgt = n_k.get(_c) or _var_map.get(_c)
+                if _tgt is None:
+                    continue
+                if (_tgt.get('image') or _tgt.get('cg')
+                        or _tgt.get('spine') or _tgt.get('live2d')):
                     _hit = True
                     break
             if _hit:
-                rep['npc 子集皮肤合并(去前缀后本体已有)'] += 1
+                rep['npc 子集皮肤合并(去前缀后本体已有可见资源)'] += 1
                 continue
         bad.append('皮肤掉出索引: %s' % key)
     for key in sorted(set(n_k) - set(o_k)):

@@ -461,7 +461,23 @@ def true_label(stem, base, ship_name=''):
                                  or str(_t.get('painting') or '').lower() == _cand.lower())):
                         _raw_n = _loose
             _n = _clean_cn(_raw_n)
-            if _n and not PLACEH.search(_n) and _n != ship_name:
+            # ═══ 2026-12-08 审核发现的口径矛盾（本轮修）═══
+            # `_n != ship_name` 这条原意是「展开结果等于舰名 ⇒ 那是本体的名字，不是皮肤名」。
+            # **但对「默认立绘形态」的 skin 它会把正确的名字吞掉**：
+            # ```
+            # xinzexi  模板 {namecode:199} → 新泽西  = 船名 ⇒ 被吞 ⇒ 回落「默认立绘」
+            # yunxian  模板 {namecode:294} → 云仙    = 船名 ⇒ 被吞 ⇒ 回落「默认立绘」
+            # 而同轮的 yixian   模板 '逸仙'  ≠ 船名「一线」⇒ 写成「逸仙」 ✅
+            #        zhongjian 模板 '重剑'  ≠ 船名「中间」⇒ 写成「重剑」 ✅
+            # ```
+            # 同类数据两种结果，只看「是否恰好撞上船名」⇒ 口径不一致。
+            # ## 现在明确口径
+            # **默认立绘形态（`stem == base`，即没有 `_2`/`_3` 这类编号）一律写模板名**；
+            # 有编号的皮肤若展开结果等于舰名，仍退回「皮肤N」（那是真没皮肤名）。
+            _is_default_form = (stem == base)
+            _ok_n = _n and not PLACEH.search(_n) and (_is_default_form
+                                                      or _n != ship_name)
+            if _ok_n:
                 _marks = [ART_ONLY[t] for t in _tail3 if t in ART_ONLY]
                 return '·'.join([_n] + _marks)
     return variant_label(stem, base)
@@ -614,12 +630,11 @@ for _p in glob.glob(os.path.join(OUT, 'Paintings_v2', '*.png')):
         continue
     _PAINT[_stem] = 'Paintings_v2/' + os.path.basename(_p)
 
-# ═══ 2026-12-08：模板 painting 名集合（供 npc 去前缀查重用）═══
-# 为什么单独立一个集合：`npcgelunweier_alter` 去前缀得 `gelunweier_alter`，
-# 盘上既没有它的 skin 也没有它的立绘，但**模板里有正式行 9701070**
-# （同一个 META 角色，900488 是 npc 副本）⇒ 必须按模板判重复，否则漏删。
-_tpl_paint = set((globals().get('_SKIN_TPL_BY_PAINTING') or {}).keys())
-_tpl_paint_lo = set((globals().get('_SKIN_TPL_LOWER') or {}).keys())
+# ═══ 2026-12-08 审核发现：这里原来是 `_tpl_paint` / `_tpl_paint_lo` 两个集合，
+#     注释声称「npc 判重必须按模板查」，但**两行都从未被引用**（死代码），
+#     npc 判重实际只查 `skins` 与 `_PAINT`。
+# ⇒ 已删除。判断依据改为「盘上真有对应资源」更保守也更正确：
+#   模板里有正式行但盘上没文件的（如某些 META 角色），删除 npc 副本就是真丢图。
 
 # Spine（目录名即某 skin 的 stem；内含 1..N 个部件 .skel 需合成）
 def layer_order(name):

@@ -8560,3 +8560,101 @@ ougen_8 表情栏：
 - 新增 `scripts/build_face_names.py`（产 `face_names.json`）
 - 改 `scripts/build_gallery_index.py`（挂 `sk.faceNames`，含临时区回退正式区取文件）
 - 改 `gallery_src/index.html`（`faceBarHTML` 显示中文名 + `title` 提示编号）
+
+---
+
+## WF-98 审核 r13 修正：闸门补跑 3203 条 + npc 资源校验 + 默认立绘口径（2026-12-08）
+
+### 审核发现的问题 → 本轮修正
+
+#### ① 🔴 最严重：闸门本轮实际没跑过，2607 处 label 变化零核验
+**审核原话**：
+> `.diag/expect_skin_label.json` 只有 112 组，只覆盖 `idx_name8→idx_name9` 那一段。
+> 本轮真实 label 变化是 2719 条 ⇒ **2607 条从未被任何闸门核过**。
+> 用 `--allow-skin label` 能 PASS，但那等于把这项检查关掉。
+
+**根因**：我用**相邻两次试跑产物**做基线，而不是**本轮开工前的正式区**。
+
+**修法**：`scripts/diag/regen_expect_full.py`
+```
+基线 = .diag/idx_before_npc.json（900 船 / 3949 皮，本轮开工前的正式区）
+新产物 = 命令行参数（缺省正式区）
+⇒ 生成**全部** label 变化的 expect，再实跑闸门
+```
+**修正后实测**：
+```
+label 变化 3203 条（2719 + 484 条默认立绘命名）
+expect 声明 3203 组
+闸门 rc=0  [PASS]  皮肤标量按声明变化:label 3203
+```
+
+#### ② npc 白名单缺 `image` 校验（可静默放行真丢图）
+**审核原话**：
+> 旧判据只判 key 存在，不判 image 是否为真值。实测两个掩蔽用例：
+> M1（npc删+本体image=''）→ rc=0 PASS；M3（npc删+本体只在variants且image=''）→ rc=0 PASS
+
+**修法**：判据改成「key 命中 **且** 目标还有可看资源（`image`/`cg`/`spine`/`live2d` 任一非空）」。
+船级与皮肤级两处都改。
+**修正后实测**（`scripts/diag/audit_npc_mask.py`）：
+```
+M1: rc=1 ✅ 报「皮肤字段消失 / 标量回退」
+M3: rc=1 ✅ 报「皮肤掉出索引」
+```
+
+#### ③ 默认立绘口径矛盾（`xinzexi` / `yunxian` 被吞）
+**审核原话**：
+> 模板展开后得 `新泽西`/`云仙`，恰好等于船名 ⇒ 静默回落「默认立绘」；
+> 但同一轮里另外 302 条「默认立绘」被替换成了角色全名。同类数据两种结果。
+
+**根因**：`if _n and not PLACEH.search(_n) and _n != ship_name` ——
+`!= ship_name` 原意是「等于舰名说明那是本体的名字」，但对**默认立绘形态**它会吞掉正确名字。
+
+**修法**：明确口径 —— **默认立绘形态（`stem == base`，无 `_\d+` 编号）一律写模板名**；
+有编号的皮肤若展开结果等于舰名，仍退「皮肤N」（那才是真没皮肤名）。
+```python
+_is_default_form = (stem == base)
+_ok_n = _n and not PLACEH.search(_n) and (_is_default_form or _n != ship_name)
+```
+**效果**：
+```
+xinzexi '默认立绘' → '新泽西'  ✅
+yunxian '默认立绘' → '云仙'    ✅
+无编号（默认形态）皮肤 1502 个，1498 个（99.7%）写成真名 —— 口径统一
+label 变化 +484 条（全部是「默认立绘 → 角色名」）
+```
+
+#### ④ 死代码 `_tpl_paint` / `_tpl_paint_lo`（L621-622）
+`build_gallery_index.py` 里定义但**零引用**，注释声称「npc 判重必须按模板查」，
+实际只查 `skins`/`_PAINT`。⇒ 已删除并更正注释。
+
+### 审核确认成立的部分（无需改动）
+| 项 | 审核结论 |
+|---|---|
+| A1 npc 删除 | ✅ 66 个去前缀后 66/66 有对应，10 个抽查全对 |
+| A2 9 个 `_alter` | ✅ 全在 `variants`，image 指向真文件 |
+| A3 无误删 | ✅ 去前缀后盘上无对应的 = 0 |
+| B1 模板块搬移 | ✅ 34 行 difflib **零差异**，`py_compile` rc=0 |
+| B3 占位符展开 | ✅ 439 个命中里 327 个成功、112 个被船名边界正确拦下 |
+| D 背景标注 | ✅ 1294 条 scene 全带 has_char，other/login 全不带，counts 自洽 |
+| E CG | ✅ 239 张，索引与盘双向对应，零缺零多 |
+| F1 部署 | ✅ 32/32 同 inode |
+
+### 审核留下的待办（本轮未处理）
+1. **21 条「label 等于别船船名」**，其中 7 条暴露 `ship_name_map.py` 的历史错：
+   `hdn101=伊织`（应涅普顿）、`hdn201=涅普顿`（应诺瓦露）、`hdn401=诺瓦露`（应贝露）、
+   `vtuber_mio=大空猫`（应大神澪）、`vtuber_shion=紫喵`（应紫咲诗音）、
+   `shiyu=石鱼`（应时雨）、`zi=紫`（应三浦梓）。
+   ⇒ 这是**船名表**的错，不是皮肤名。修它要动 `ship_name_map.py`，影响面大，需单独评估。
+2. **8 个 npc 图与实际并入的皮肤画面对不上**
+   （`npcaimierbeierding_5` vs `aimierbeierding_5` `diff_ratio=0.997`）——
+   按「npc 是子集」的裁定可接受，但删卡后这些画面在索引里不可见。
+3. **工作树有 2 个脚本的删除未提交**（`backfill_gallery_meta.py` / `build_gallery_faces.py`），
+   来源需交代。
+4. CG 段注释「只接受已有同名立绘的 stem」与实际（15 张 `_hx` 靠 Spine 卡命中）不符。
+
+### 最终状态
+```
+ships 842 / skins 3883 / npc 0 / 未解析 39 (1.00%) / faceNames 2016
+闸门：rc=0 [PASS]，expect 覆盖 3203 条
+deploy --check：同 inode 32/32，内容漂移 0
+```
