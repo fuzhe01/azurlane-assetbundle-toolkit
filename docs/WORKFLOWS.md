@@ -9138,3 +9138,33 @@ WF-103 把 1284 个 `_n` 从独立皮肤卡并入主皮肤 `bgVariants`，
 新 counts: skins 2599 / bgVariants 1284 / bgVariantsAligned 1283
 ```
 （label 声明数从 3203 降到 2261，因为 1284 个 `_n` 卡片被摘掉，其 label 变化不再参与比较——合理）
+
+---
+
+## WF-109 无背景切换缺「回原图」按钮（2026-12-08）
+
+### 症状
+`ougen_8`（有 image + bgVariants、无 cg）的按钮栏只有「无背景版」一个，
+切过去后**无法切回原图**（`data-s="raw"` 按钮不存在）。
+
+### 根因
+生成按钮时：
+```js
+if(bgv.length) push('无背景版');
+if(hasCg&&hasRaw) push('CG' + '立绘原件');   // ougen_8 无 cg ⇒ 不进
+else if(!bgv.length) push('painting 立绘');   // ougen_8 有 bgv ⇒ 不进
+⇒ 只剩「无背景版」
+```
+
+### 修法
+```js
+if(bgv.length){ push('原图'); push('无背景版'); }   // 成对出现
+if(hasCg&&hasRaw) push('CG');                      // 不再重复 push raw
+```
+
+### 验收（页面实测来回切换）
+```
+初始:   raw* | ougen_8.png   | translate(0,0)
+无背景: n*   | ougen_8_n.png | translate(68.2,16.7)  ← SIFT 补偿
+回原图: raw* | ougen_8.png   | translate(0,0)        ← 完美还原
+```

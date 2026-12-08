@@ -1487,10 +1487,12 @@ function renderView(){
          `_faceN.png` 是脸贴片，主图是整幅立绘 —— 整张替换会变成一张脸占满画面。 */
       const src = useN ? (P+bgv[0].image) : (useCg && !useN ? P+sk.cg : P+sk.image);
             const swParts=[];
-      if(bgv.length) swParts.push(`<button data-s="n" class="${useN?'on':''}">无背景版</button>`);
-      if(hasCg&&hasRaw) swParts.push(`<button data-s="cg" class="${useCg&&!useN?'on':''}">全屏 CG（Spine 合成）</button><button data-s="raw" class="${!useCg&&!useN?'on':''}">立绘原件（painting）</button>`);
+      if(bgv.length){
+        swParts.push(`<button data-s="raw" class="${!useN&&!useCg?'on':''}">原图</button>`);
+        swParts.push(`<button data-s="n" class="${useN?'on':''}">无背景版</button>`);
+      }
+      if(hasCg&&hasRaw) swParts.push(`<button data-s="cg" class="${useCg&&!useN?'on':''}">全屏 CG（Spine 合成）</button>${bgv.length?'':`<button data-s="raw" class="${!useCg?'on':''}">立绘原件（painting）</button>`}`);
       else if(hasCg) swParts.push('<span class="pill">Spine setup pose 全屏 CG</span>');
-      else if(!bgv.length) swParts.push('<span class="pill">painting 立绘</span>');
       const sw=swParts.join('');
       viewEl.innerHTML=`<div class="fitwrap" id="imgStage"><img class="full" src="${src}" draggable="false"></div>
         <div class="srcbar">${sw}<span style="flex:1"></span><span class="pill">滚轮缩放 · 拖拽平移 · 双击100% · 全屏</span><button id="zReset">复位</button><button id="zFull">全屏</button></div>
