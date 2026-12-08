@@ -35,6 +35,14 @@ import sys
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 ROOT = r'D:\azurlane-assetbundle-toolkit'
 IDX = os.path.join(ROOT, 'Output', 'gallery_v2', 'index.json')
+# 原图尺寸来源（`out` 字段 = 合成时的画布尺寸，即原图 natural 尺寸）
+_slots_p = os.path.join(ROOT, 'Output', 'Paintings_v2', 'face_slots.json')
+SLOTS = {}
+if os.path.isfile(_slots_p):
+    try:
+        SLOTS = json.load(io.open(_slots_p, encoding='utf-8'))
+    except Exception:
+        SLOTS = {}
 
 
 def load_align():
@@ -80,6 +88,22 @@ def main():
                 }
             else:
                 n_noalign += 1
+            # ═══ 🔴 2026-12-08 补 refSize（原图 natural 尺寸）═══
+            # ## 为什么必须有（用户实测发现「无背景版表情差分还是不对」）
+            # 页面 `layoutPatch` 用 align 换算槽位时需要原图尺寸：
+            # ```
+            # px_n = (refW*px/100)*scale + tx) / nW * 100
+            # ```
+            # 没有 refSize ⇒ 换算分支进不去（`space='n-NO_ALIGN'`）
+            # ⇒ 贴片沿用原图的百分比 ⇒ 无背景版上整个头部偏移（dy 差 32.85px 实测）
+            # ## 从哪取
+            # `face_slots.json` 的 `out` 字段就是原图尺寸（合成时记录的）
+            try:
+                _rs = (SLOTS.get(base) or {}).get('out')
+                if isinstance(_rs, list) and len(_rs) == 2:
+                    bv['refSize'] = [int(_rs[0]), int(_rs[1])]
+            except Exception:
+                pass
             m.setdefault('bgVariants', []).append(bv)
             n_merge += 1
         sh['skins'] = [s for s in sks
