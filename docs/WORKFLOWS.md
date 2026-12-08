@@ -8396,3 +8396,87 @@ bg_meta: 1410 条
 backgrounds.html：651 卡片 / 653 img / 含错误 False → 4/4 PASS
   「画面」筛选：全部 1410 / 仅确认有角色 535 / 无角色 759 / 未标注 116
 ```
+
+---
+
+## WF-96 闸门体检 + npc 删除核实 + 名字code宽松展开（2026-12-08）
+
+### ① 闸门阴性对照体检：三组造假全部被抓
+AGENTS.md §6.5 要求「判据必须对已知阳性给 PASS、对已知阴性给 FAIL」。
+本轮给闸门加了 npc 白名单与 `--expect` 声明机制，必须证明它没被削弱。
+
+`scripts/diag/audit_gate_negative.py` 造三组假：
+```
+① 改一个**不在 expect 里**的 label（missd.label → '默认立绘__FAKE__'）
+   ⇒ ✅ 抓到「皮肤标量回退: missd.label」
+② 删一个**非 npc** 皮肤（i13_3_n）
+   ⇒ ✅ 抓到「皮肤掉出索引: i13_3_n」
+③ 删一个**非 npc** 船（D小姐 / missd）
+   ⇒ ✅ 抓到「船掉出索引: missd」+「皮肤掉出索引: missd」
+```
+⇒ **闸门有区分力**，白名单只放行 npc 与声明过的 label 变化。
+
+### ② npc 删除核实：66 个全对，零误删
+`scripts/diag/audit_npc_deletion.py` 逐个查盘上文件，不靠脚本自证：
+```
+盘上 npc* 主立绘 66 个
+去前缀后「盘上有 / index 有 / variants 有 / 模板有」四路取或
+  ⇒ 66/66 全部有对应  ✅
+反向核实：index 的 skins 与 variants 里 npc* 都是 0
+```
+其中 9 个 `npc*_alter` 的对应在 `variants` 通道（`gelunweier_alter` 等），
+盘上 `Output/Paintings_v2/gelunweier_alter.png` 确实存在。
+
+### ③ 修 `{namecode:NNN}` 的舰名校验过严（40 → 39 未解析）
+#### 症状
+```
+gufeng_g   label='G'   模板 name='{namecode:127}.改'
+expand_placeholder('{namecode:127}.改', '古风') → ''      ← 失败
+expand_placeholder('{namecode:127}.改', '')     → '谷风.改' ← 成功
+```
+#### 根因
+`expand_placeholder:141-142` 有校验：
+```python
+if ship_name and ship_name not in out:
+    return ''      # ⚠️ 占位符指向别的实体（实测 shiyu_2→伊490）
+```
+这条校验本身**是对的**（`shiyu_2` 的 `namecode:257`=伊490，确实指向别的实体）。
+但 `gufeng` 这艘船在索引里叫「古风」（社区别名），游戏官方名是「谷风」
+⇒ 同一个实体，名字不同 ⇒ 被误判成"指向别实体"。
+
+#### 修法：加一档「精确命中时宽松展开」
+```python
+_raw_n = expand_placeholder(_raw_n, ship_name) or ''
+if not _raw_n:
+    # 宽松档：只用 _name_code() 查码展开，不校验舰名
+    _loose = 只替换 {namecode:N} 的原文
+    # ⚠️ 但只在「模板 painting 精确命中 _cand」时才用
+    if _loose 无残留占位符 and _t['painting'] == _cand:
+        _raw_n = _loose
+```
+**关键约束**：宽松档只在 `painting == _cand`（精确命中）时启用，
+避免把别行的名字张冠李戴。
+
+#### 效果
+```
+gufeng_g  'G' → '谷风.改'  ✅
+未解析 40 → 39 (1.00%)
+```
+
+### ④ 皮肤名错配抽查：无真错配
+`scripts/diag/audit_label_mismatch.py` 抽 20 个有真名的皮肤：
+- 模板核对：19/20 「同」（模板名与索引名一致）
+- 跨舰检测报 3 个嫌疑，逐个核实**全是误报**（舰名被另一舰名包含）：
+  ```
+  '加里冒险号' 含 '冒险号'  → 同一艘船的全名
+  '如月千早'   含 '如月'    → 偶像大师联动角色
+  '飞鸟川千濑' 含 '飞鸟'    → 同理
+  ```
+- 唯一真发现就是 ③ 的 `gufeng_g`
+
+### 最终状态
+```
+skins 3883 / 未解析 39 (1.00%) / npc 0 / sk.cg 239
+deploy --check：同 inode 32/32，内容漂移 0
+闸门：[PASS] 白名单外零差异
+```

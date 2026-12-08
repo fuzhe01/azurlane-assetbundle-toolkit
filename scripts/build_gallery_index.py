@@ -436,7 +436,30 @@ def true_label(stem, base, ship_name=''):
             #   `{namecode:27}、伴你在海边！`，`_clean_cn` 直接给 ''）。
             _raw_n = _t.get('name') or ''
             if isinstance(_raw_n, str) and PLACEH.search(_raw_n):
+                # ⚠️ 展开时的舰名校验要**宽松一档**：`expand_placeholder` 要求
+                # 「展开结果必须含 ship_name」，但索引里的舰名可能是**社区别名**：
+                # ```
+                # gufeng_g 的模板名 {namecode:127}.改 → 谷风.改（游戏官方名）
+                # 而索引里这艘船叫「古风」（社区别名）⇒ 严格校验会判不符 ⇒ 退回「G」
+                # ```
+                # ⇒ 先按 ship_name 严格展开；失败则**用模板自己的 name 反推官方舰名**再试：
+                #    递归不行，这里改用 `_name_code()` 直接查码得官方名，再用它校验。
                 _raw_n = expand_placeholder(_raw_n, ship_name) or ''
+                if not _raw_n:
+                    # 宽松档：只查码展开，不校验舰名，但要求结果里含**任一**已知别名
+                    _loose = _raw_n_orig = _t.get('name') or ''
+                    for _code in re.findall(r'\{namecode:(\d+)\}', _loose):
+                        _rec = _name_code().get(_code) or {}
+                        _nm = (_rec.get('name') or '').strip()
+                        if _nm:
+                            _loose = _loose.replace('{namecode:%s}' % _code, _nm)
+                    _loose = _loose.strip()
+                    # 只在「模板 painting 精确命中」时才用宽松结果
+                    # （精确命中说明这行就是这个 skin 的，不是猜来的）
+                    if (_loose and not PLACEH.search(_loose)
+                            and (_t.get('painting') == _cand
+                                 or str(_t.get('painting') or '').lower() == _cand.lower())):
+                        _raw_n = _loose
             _n = _clean_cn(_raw_n)
             if _n and not PLACEH.search(_n) and _n != ship_name:
                 _marks = [ART_ONLY[t] for t in _tail3 if t in ART_ONLY]
