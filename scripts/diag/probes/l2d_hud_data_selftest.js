@@ -517,15 +517,41 @@ console.log('\n=== ⑫ play（强播）===');
 console.log('\n=== ⑬ palette ===');
 {
   fixture();
-  eq('★ 无色轴状态机 ⇒ 诚实返回 null', H.readPalette({}), null);
+  /* 2026-12-10 批15 审计更正：
+     l2d_ambient.js 里已有完整调色板（l2PaletteMount/Tick/Cycle + L2PALETTE），
+     只是从未暴露到 window ⇒ 上一版注释写「页面无色轴状态机」是错的。
+     现在页面已加 __l2PaletteState 出口。 */
+  eq('无出口 ⇒ 诚实返回 null', H.readPalette({}), null);
 
-  // 有出口时能读到
+  // 有出口 ⇒ 读到真状态 + 补上 cycle/reset 回调
+  let cycled = null, resetCalled = false;
   window.__l2PaletteState = function () {
-    return { axes: [{ id: 'hue', v: 0.5 }], cycle: function () {}, reset: function () {} };
+    return { axes: 4, axisIds: ['touch_drag11', 'touch_drag12'],
+             panelIdx: 2, values: { touch_drag11: 0.5 }, model: 'testmodel',
+             count: 1 };
   };
+  window.__l2PaletteCycle = function (id) { cycled = id; return true; };
+  window.__l2PaletteReset = function () { resetCalled = true; return true; };
+
   const p = H.readPalette({});
-  eq('阴性: 有 __l2PaletteState ⇒ 读到', p.axes.length, 1);
+  eq('★ 有出口 ⇒ 读到 axes=4', p.axes, 4);
+  eq('★ axisIds', p.axisIds.length, 2);
+  eq('★ panelIdx', p.panelIdx, 2);
+  eq('★ values 条数', p.count, 1);
+  eq('★ cycle 回调存在', typeof p.cycle, 'function');
+  eq('★ reset 回调存在', typeof p.reset, 'function');
+  eq('★ cycle 转发到页面', p.cycle('touch_drag11'), true);
+  eq('★ cycle 真的被调用', cycled, 'touch_drag11');
+  eq('★ reset 转发到页面', p.reset(), true);
+  eq('★ reset 真的被调用', resetCalled, true);
+
+  // 阴性：页面出口抛错 ⇒ 返回 null 不崩
+  window.__l2PaletteState = function () { throw new Error('boom'); };
+  eq('阴性: 出口抛错 ⇒ 返回 null', H.readPalette({}), null);
+
   delete window.__l2PaletteState;
+  delete window.__l2PaletteCycle;
+  delete window.__l2PaletteReset;
 }
 
 console.log('\n' + '='.repeat(64));

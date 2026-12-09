@@ -379,14 +379,44 @@
     }
   }
 
-  /** 调色板组（批14-3，诚实 null） */
+  /** 调色板组（批14-3，2026-12-10 批15 审计后接线）
+   * ═══ 更正：上一版说「未实现（页面无色轴状态机）」是错的 ═══
+   * ```
+   * l2d_ambient.js 里已有 l2PaletteMount/Tick/Cycle + L2PALETTE 状态对象
+   * 只是从未暴露到 window ⇒ readPalette 返回 null
+   * ⇒ 现在接了 __l2PaletteState 出口，这里显示真状态
+   * ```
+   */
   function renderPalette(box, pal) {
     if (!pal) {
-      box.appendChild(kv('调色板', '未实现（页面无色轴状态机）', 'dim'));
-      box.appendChild(kv('说明', 'l2d_colorpatch.js 只做颜色补丁，非调色板', 'dim'));
+      box.appendChild(kv('调色板', '未接线（缺 __l2PaletteState 出口）', 'warn'));
       return;
     }
-    box.appendChild(kv('色轴数', (pal.axes || []).length));
+    box.appendChild(kv('色轴数', pal.axes === null ? '—' : pal.axes));
+    if (pal.panelIdx !== undefined && pal.panelIdx !== null) {
+      box.appendChild(kv('面板索引', pal.panelIdx,
+        pal.panelIdx < 0 ? 'warn' : ''));
+    }
+    if (pal.model) box.appendChild(kv('模型', pal.model));
+    box.appendChild(kv('已设色轴', pal.count || 0));
+    const ids = pal.axisIds || [];
+    if (ids.length) {
+      const line = document.createElement('div');
+      line.className = 'l2hud-clips';
+      line.textContent = ids.slice(0, 10).join(' · ') + (ids.length > 10 ? ' …' : '');
+      box.appendChild(line);
+    }
+    // 各色轴当前值
+    const vals = pal.values || {};
+    const keys = Object.keys(vals);
+    for (let i = 0; i < Math.min(keys.length, LIMIT); i++) {
+      const k = keys[i];
+      const v = typeof vals[k] === 'number' ? vals[k].toFixed(2) : vals[k];
+      box.appendChild(kv(k, v));
+    }
+    if (keys.length > LIMIT) {
+      box.appendChild(kv('…', '还有 ' + (keys.length - LIMIT) + ' 个', 'dim'));
+    }
   }
 
   /** 总渲染 */

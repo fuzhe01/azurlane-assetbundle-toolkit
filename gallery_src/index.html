@@ -8156,8 +8156,60 @@ mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }
       }
     }catch(e){}
 
+    /* ⑩b 调色板状态出口（2026-12-10 批15 审计发现）
+       ## 为什么必须加
+       ```
+       l2d_ambient.js 里**已有完整调色板**：l2PaletteMount / l2PaletteTick /
+       l2PaletteCycle + L2PALETTE 状态对象 {axes, panelIdx, values, model}
+       index.html L14827 也已有 getPalette: ()=>L2PALETTE
+       但**从未暴露到 window** ⇒ HUD 的 readPalette 只能返回 null
+       ⇒ 我之前注释写「页面无色轴状态机」是错的
+       ```
+       ## 出口语义
+       ```
+       __l2PaletteState()  返回 L2PALETTE 副本（含 axes/values）
+       __l2PaletteCycle(id) 转发到 l2PaletteCycle
+       __l2PaletteReset()  把 values 全清回默认
+       ```
+    */
+    try{
+      window.__l2PaletteState = function(){
+        try{
+          const P = (typeof L2PALETTE !== 'undefined') ? L2PALETTE : null;
+          if(!P) return null;
+          const vals = {};
+          if(P.values){
+            for(const k in P.values) vals[k] = P.values[k];
+          }
+          return {
+            axes: P.axes ? (P.axes.length !== undefined ? P.axes.length : P.axes) : null,
+            axisIds: (P.axes && P.axes.map) ? P.axes.map(function(a){
+              return (a && (a.id || a.param)) || String(a);
+            }) : [],
+            panelIdx: P.panelIdx,
+            values: vals,
+            model: P.model || null,
+            count: Object.keys(vals).length,
+          };
+        }catch(e){ return null; }
+      };
+      window.__l2PaletteCycle = function(axisId){
+        try{
+          if(typeof l2PaletteCycle === 'function'){ l2PaletteCycle(axisId); return true; }
+        }catch(e){}
+        return false;
+      };
+      window.__l2PaletteReset = function(){
+        try{
+          const P = (typeof L2PALETTE !== 'undefined') ? L2PALETTE : null;
+          if(!P || !P.values) return false;
+          for(const k in P.values) delete P.values[k];
+          return true;
+        }catch(e){ return false; }
+      };
+    }catch(e){}
+
     /* ⑩ motion3 曲线预热（2026-12-10 审核 P0 的配套）
-       ## 为什么必须
        ```
        HUD 的「差分」组要算 want（曲线应值）vs got（模型实值）
        want 的来源是 motion3.json 的 Curves[].Segments

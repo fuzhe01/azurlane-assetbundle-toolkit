@@ -481,14 +481,40 @@ console.log('\n=== ⑪ 强播 / 调色板 ===');
     has('clip 列表', pw.text, 'idle · touch_drag8');
   }
 
+  /* 2026-12-10 批15 审计更正：调色板**已实现**（l2d_ambient.js），
+     只是从未暴露出口。现在已接线，面板显示真状态。 */
   const pal = secs.find(function (s) {
     const sm = s.querySelector('summary');
     return sm && String(sm.textContent).indexOf('调色板') === 0;
   });
   eq('调色板节存在', !!pal, true);
-  if (pal) {
-    has('★ 诚实说明未实现', pal.text, '未实现');
-    has('说明 colorpatch 不是调色板', pal.text, 'l2d_colorpatch.js 只做颜色补丁');
+  if (pal && window.__l2Hud.palette === null) {
+    has('无出口时说明「未接线」', pal.text, '未接线');
+  }
+
+  // ★ 调色板真状态（2026-12-10 批15 接线后）
+  window.__l2Hud = makeSnap({
+    play: { clips: ['idle'], count: 1, canRun: true },
+    palette: { axes: 4, axisIds: ['touch_drag11', 'touch_drag12'],
+               panelIdx: 2, values: { touch_drag11: 0.5, touch_drag12: -0.25 },
+               model: 'testmodel', count: 2,
+               cycle: function () {}, reset: function () {} },
+  });
+  P.render(window.__l2Hud);
+  const secs3 = doc._byId['l2hud-panel'].querySelectorAll('.l2hud-sec');
+  const pal3 = secs3.find(function (s) {
+    const sm = s.querySelector('summary');
+    return sm && String(sm.textContent).indexOf('调色板') === 0;
+  });
+  eq('★ 调色板节存在', !!pal3, true);
+  if (pal3) {
+    has('★ 显示色轴数=4', pal3.text, '色轴数=4');
+    has('★ 显示面板索引=2', pal3.text, '面板索引=2');
+    has('★ 显示已设色轴=2', pal3.text, '已设色轴=2');
+    has('★ 显示轴 id', pal3.text, 'touch_drag11');
+    has('★ 显示色轴值 0.50', pal3.text, 'touch_drag11=0.50');
+    has('★ 显示负值 -0.25', pal3.text, '-0.25');
+    notHas('★ 不再说未实现', pal3.text, '未实现');
   }
 
   // 阴性：canRun=false

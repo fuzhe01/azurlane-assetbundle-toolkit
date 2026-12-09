@@ -14766,3 +14766,76 @@ aerbien_3/idle 的 5 条真实曲线：
 这是「名字骗人」型假绿，比「数字算错」更危险 ——
 因为看的人不会怀疑一个"一直在报数"的模块。
 ```
+
+---
+
+## WF-186 批 15：模块归属文档 + 调色板接线（2026-12-10 03:45）
+
+### 「三问」的定义与一个必须写清的限定
+
+```
+Q1 对应真源的哪一段？  lua 行号 / SIREN 编号 / DD；都没有则标「无」
+Q2 输出被谁消费？      window.__l2Xxx → 谁读
+Q3 是否 isTrueSource？ TRUE_SOURCE / DERIVED / PRESENTATION
+```
+
+**限定（写进文档首段）**：
+```
+TRUE_SOURCE 只表示「这一层没有加自己的推断」，**不表示结果对**
+⇒ 结果对不对要靠 docs/LUA_CROSSCHECK_REAL.md 那类独立校验
+⇒ 否则「isTrueSource=true」会变成新的假绿来源
+```
+
+### 统计
+
+| 归属 | 数量 | 代表 |
+|---|---|---|
+| **TRUE_SOURCE** | 2 | `l2d_game_constants`（SIREN+S1-S8+DD824）、`l2d_trigger`（6 处 lua）|
+| DERIVED | 11 | hittest / hud_data / relation / rows / typejudge / motion / look / clickresp / ambient / split / slider |
+| PRESENTATION | 7 | hud_panel / target / uictrl / fx / colorpatch / hud / util |
+
+### 🔴 审计价值：又一处「已实现但未接线」
+
+```
+我写文档时的第一判断：「页面无色轴状态机」（因为 readPalette 返回 null）
+
+核 l2d_ambient.js 后发现**这是错的**：
+  l2PaletteMount / l2PaletteTick / l2PaletteCycle
+  L2PALETTE = {axes, panelIdx, values, model}
+  __l2PaletteDbg（诊断出口）
+
+而 index.html L14827 也早已有 getPalette: ()=>L2PALETTE
+**但从未暴露到 window** ⇒ readPalette 只能返回 null
+
+⇒ 这是本项目反复出现的「已实现但未接线」的又一例
+⇒ 而我的注释把它写成了「页面没有这个能力」——**把接线问题说成了能力缺失**
+```
+
+### 已修
+
+```
+① index.html 加 3 个出口：__l2PaletteState / __l2PaletteCycle / __l2PaletteReset
+② readPalette 读该出口，补上 SIREN 的 cycle/reset 回调
+③ renderPalette 从「未实现」改为显示真状态
+④ 自测：数据层 107→117 项，面板 94→101 项
+```
+
+### 记录但不修的三项
+
+| 项 | 处理 |
+|---|---|
+| `_idleNumOf('idle')`=1 vs SIREN `idleIndex`=0 | 留批 17（D35）游戏实测裁决 |
+| `l2d_hud.js` 与 HUD 三兄弟命名冲突 | 建议改名 `l2d_param.js`（低成本） |
+| `l2d_ambient/look/clickresp` 只有模块级对照 | 补 lua 行号，低优先级 |
+
+### 一条方法论收获
+
+```
+写「归属文档」本身就是一个审计动作：
+  为了填 Q1（真源在哪），必须去读每个模块的头部注释与引用
+  ⇒ 于是发现了 l2d_ambient 里有调色板这件事
+  ⇒ 而这件事在写 HUD 时已经被我误判过一次（说"页面没有"）
+
+⇒ 「整理文档」不是纯记录工作，它会逼你把每个模块重新核一遍
+  这与用户"不读历史文档就动手 = 重复造轮子"是同一条道理的两面
+```

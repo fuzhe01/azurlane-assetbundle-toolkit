@@ -941,18 +941,47 @@
   // ═══════════════════════════════════════════════════════════
   /**
    * SIREN 的 palette：`{...paletteRead, cycle(id), reset()}`
-   * 我们页面有 `l2d_colorpatch.js`（Cubism 4.2 颜色补丁），
-   * 但**没有调色板状态机**（SIREN 的 ctx.palette 是独立的色轴管理器）
-   * ⇒ 诚实返回 null + 说明，不假装实现
+   *
+   * ═══ 🔴 2026-12-10 批15 审计更正：我之前说「页面无色轴状态机」是错的 ═══
+   * ```
+   * l2d_ambient.js 里**已有完整调色板**：
+   *   l2PaletteMount / l2PaletteTick / l2PaletteCycle
+   *   L2PALETTE 状态对象 {axes, panelIdx, values, model}
+   * index.html L14827 也已有 getPalette: ()=>L2PALETTE
+   * ⇒ 但**从未暴露到 window**，所以 readPalette 只能返回 null
+   * ⇒ 这正是本项目反复出现的「已实现但未接线」
+   * ```
+   * ## 修法
+   * ```
+   * 页面加出口 __l2PaletteState / __l2PaletteCycle / __l2PaletteReset
+   * 本函数读它并补上 SIREN 的 cycle/reset 回调
+   * ```
    */
   function readPalette(ctx) {
     const w = W();
-    // 页面若有色轴状态就暴露出来（当前没有）
-    if (typeof w.__l2PaletteState === 'function') {
-      const s = safe(() => w.__l2PaletteState(), null);
-      if (s) return s;
+    if (typeof w.__l2PaletteState !== 'function') {
+      // 出口不存在 ⇒ 诚实说明（不是"未实现"，是"未接线"）
+      return null;
     }
-    return null;
+    const s = safe(() => w.__l2PaletteState(), null);
+    if (!s) return null;
+    // 对齐 SIREN：{...paletteRead, cycle(id), reset()}
+    return {
+      axes: s.axes,
+      axisIds: s.axisIds || [],
+      panelIdx: s.panelIdx,
+      values: s.values || {},
+      model: s.model,
+      count: s.count || 0,
+      cycle: function (id) {
+        return typeof w.__l2PaletteCycle === 'function'
+          ? w.__l2PaletteCycle(id) : false;
+      },
+      reset: function () {
+        return typeof w.__l2PaletteReset === 'function'
+          ? w.__l2PaletteReset() : false;
+      },
+    };
   }
 
   // ═══════════════════════════════════════════════════════════
