@@ -206,6 +206,76 @@
     if (vw.scale !== null) box.appendChild(kv('model.scale', vw.scale));
   }
 
+  /** 注入组（批14-3，对齐 SIREN InjectGroup） */
+  function renderOverride(box, ov) {
+    if (!ov) {
+      box.appendChild(kv('注入层', '不可用（无 coreModel）', 'dim'));
+      return;
+    }
+    box.appendChild(kv('条目数', ov.count));
+    if (!ov.count) {
+      box.appendChild(kv('提示', '用 __l2HudParamOverride.set(id, v) 添加', 'dim'));
+      return;
+    }
+    const list = ov.list || [];
+    for (let i = 0; i < Math.min(list.length, LIMIT); i++) {
+      const e = list[i];
+      const state = e.missing ? '参数不存在'
+        : (e.on ? (e.applied ? '已压住' : '未生效') : '已关闭');
+      const cls = e.missing ? 'warn' : (e.on && !e.applied ? 'warn' : '');
+      box.appendChild(kv(e.id, e.value + ' → ' + (e.actual === null ? '?' : e.actual)
+        + ' [' + state + ']', cls));
+    }
+    if (list.length > LIMIT) {
+      box.appendChild(kv('…', '还有 ' + (list.length - LIMIT) + ' 条', 'dim'));
+    }
+  }
+
+  /** 全参数清单（注入备选） */
+  function renderParamList(box, pl) {
+    if (!pl || !pl.count) {
+      box.appendChild(kv('参数清单', '不可用', 'dim'));
+      return;
+    }
+    box.appendChild(kv('模型参数总数', pl.count));
+    const list = pl.list || [];
+    for (let i = 0; i < Math.min(list.length, LIMIT); i++) {
+      const p = list[i];
+      box.appendChild(kv(p.id, '[' + p.min + ',' + p.max + '] def=' + p.def));
+    }
+    if (list.length > LIMIT) {
+      box.appendChild(kv('…', '还有 ' + (list.length - LIMIT) + ' 个', 'dim'));
+    }
+  }
+
+  /** 强播组（批14-3） */
+  function renderPlay(box, pw) {
+    if (!pw) {
+      box.appendChild(kv('强播', '不可用', 'dim'));
+      return;
+    }
+    box.appendChild(kv('可播 clip', pw.count));
+    box.appendChild(kv('可执行', pw.canRun ? '是' : '否（无 __l2play）',
+      pw.canRun ? '' : 'warn'));
+    const cl = pw.clips || [];
+    if (cl.length) {
+      const line = document.createElement('div');
+      line.className = 'l2hud-clips';
+      line.textContent = cl.slice(0, 14).join(' · ') + (cl.length > 14 ? ' …' : '');
+      box.appendChild(line);
+    }
+  }
+
+  /** 调色板组（批14-3，诚实 null） */
+  function renderPalette(box, pal) {
+    if (!pal) {
+      box.appendChild(kv('调色板', '未实现（页面无色轴状态机）', 'dim'));
+      box.appendChild(kv('说明', 'l2d_colorpatch.js 只做颜色补丁，非调色板', 'dim'));
+      return;
+    }
+    box.appendChild(kv('色轴数', (pal.axes || []).length));
+  }
+
   /** 总渲染 */
   function render(snap) {
     if (!_root) return;
@@ -252,6 +322,24 @@
         const v = snap.view || {};
         return 'zoom=' + v.zoom;
       }));
+    // 批 14-3：三组接线（+ 全参数清单）
+    _root.appendChild(section('注入', function (b) { renderOverride(b, snap.override); },
+      function () {
+        const o = snap.override;
+        return o ? (o.count + ' 条') : '不可用';
+      }, snap.override ? snap.override.count : 0));
+    _root.appendChild(section('参数清单', function (b) { renderParamList(b, snap.paramList); },
+      function () {
+        const p = snap.paramList;
+        return p ? (p.count + ' 个') : '不可用';
+      }));
+    _root.appendChild(section('强播', function (b) { renderPlay(b, snap.play); },
+      function () {
+        const p = snap.play;
+        return p ? (p.count + ' clip') : '不可用';
+      }));
+    _root.appendChild(section('调色板', function (b) { renderPalette(b, snap.palette); },
+      function () { return snap.palette ? '有' : '未实现'; }));
   }
 
   /** 建面板 DOM */

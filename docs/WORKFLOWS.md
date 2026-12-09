@@ -14547,3 +14547,113 @@ render() 里 root.textContent='' 清空后，子元素还在
 ⇒ 连带停掉了 8777 静态服务
 ⇒ 重跑前必须先确认服务活着：Invoke-WebRequest 测一次
 ```
+
+---
+
+## WF-184 批 14-3：注入/参数清单/强播/调色板（2026-12-10 03:20）
+
+### 四组接线
+
+| 组 | 来源 | 说明 |
+|---|---|---|
+| **paramOverride** | SIREN `hud/paramOverride.js` **逐字对译** | `entries: Map` + set/toggle/remove/clear/apply |
+| **readOverride** | SIREN `overrideReadout` | 逐条 `{id,value,on,missing,actual,applied}` |
+| **readParamList** | SIREN `paramListReadout` | 从 `core._model.parameters` 读四组数组 |
+| **readPlay / runPlay** | SIREN `ctx.actions` | **必须走页面 `__l2play`**，不绕过 stateApply |
+| **readPalette** | SIREN `ctx.palette` | **诚实 null**（页面无色轴状态机） |
+
+### 保留的 SIREN 坑（写进注释）
+
+```
+moc3 v5 + Core 5.1 的**分支吸附**：
+参数值变过一次后，绑定网格可能永久切入另一关键形态分支，
+把值复位也不解吸 —— 对照两分支姿态需重挂模型
+```
+
+### 一个必须守住的纪律
+
+```
+runPlay 走页面 __l2play，不能直接调 model.motion
+⇒ 否则绕过 stateApply（_gateEnable 不会被写），与真实交互不等价
+⇒ 这条已在代码注释里写明理由
+```
+
+### 调色板：诚实 null 而不是假装实现
+
+```
+页面只有 l2d_colorpatch.js（Cubism 4.2 颜色补丁）
+SIREN 的 ctx.palette 是**独立色轴管理器**，我们没这东西
+⇒ 返回 null，面板显示「未实现（页面无色轴状态机）」
+⇒ 并补一句「l2d_colorpatch.js 只做颜色补丁，非调色板」
+```
+
+### 自测
+
+| 脚本 | 数量 | 结果 |
+|---|---|---|
+| `l2d_hud_data_selftest` | 63 → **100** | 全过 |
+| `l2d_hud_panel_selftest` | 49 → **64** | 全过 |
+
+新增覆盖：paramOverride 的 7 个方法 + readOverride 三态 + paramList +
+play（clips 去重/canRun/runPlay 真调）+ palette（诚实 null + 有出口时能读）
+
+**踩坑**：fixture 没设 `__l2play` ⇒ canRun 断言失败
+⇒ fixture 里补上，并支持 `opts.play=null` 测阴性
+
+---
+
+## 🔴 环境事故：Edge 完全无法启动（与本项目无关）
+
+### 现象
+
+```
+任何形式的 Edge 都立即 exit 0：
+  --headless=new / --headless / 有头 / 独立 profile / 清理后再起  → 全部 exit 0
+
+CDP 端口在退出前短暂可用（能拿到 /json/version 返回 Edg/158.0.4370.61）
+但进程 6-8 秒内消失 ⇒ 后续 Runtime.evaluate 必然 10054
+```
+
+### 已排除（六项）
+
+```
+✗ profile 复用（独立 user-data-dir 仍退出）
+✗ headless 兼容性（有头模式也退出）
+✗ 端口冲突（9781-9785 全试过）
+✗ 内存/磁盘（可用 8GB / 64GB）
+✗ 本项目代码（连纯文本 JS 页面也断）
+✗ cdp_helper 机制（裸 websocket 也断）
+```
+
+### 待查
+
+```
+① HKLM\SOFTWARE\Policies\Microsoft\Edge 有键但读不出值
+② DSH_Edge_Debug_Test 计划任务（--remote-debugging-port=9334）
+③ Edge 158 的「单实例强制移交」行为
+④ 安全软件静默终止
+```
+
+### 影响与应对
+
+```
+影响：所有 CDP 验证脚本不可用
+应对：本轮改用**静态验证**（Node 自测 100 + 64 项覆盖逻辑层）
+      真页面验证留到环境恢复后
+⇒ 已记入 docs/TROUBLESHOOTING.md
+```
+
+### 与「机器崩溃」的关系（用户问的）
+
+```
+系统日志：
+  01:59:55  Kernel-Power 109 = **正常关机流程**（不是 BugCheck、不是异常掉电）
+  01:44/01:01  三次 msedge 崩溃（0xe0000008 = STATUS_INVALID_HANDLE）
+  23:18     一次 python 栈溢出（0xc00000fd = STACK_OVERFLOW）
+
+判定：
+  · 那次"卡死"不是本项目把内存吃满 —— 崩溃后内存只用了 56%
+  · msedge 崩溃三次 + python 栈溢出一次，都指向**环境不稳**
+  · 现在的 Edge 无法启动，与这些崩溃特征一致（同一个根因）
+  ⇒ 与本项目代码无关，是环境层面问题
+```

@@ -174,7 +174,11 @@ function makeSnap(over) {
       { draw: 'TouchDrag8', onScreen: false, cx: null, cy: null, why: null, err: 'SCREENOF_TDZ:x' }] },
     view: { zoom: 1, offX: 0, offY: 0, dragScale: 1.37, scale: 0.5 },
     zones: [], carried: [], rings: [], dots: [],
-    palette: null, override: null, play: null,
+    // 批 14-3：默认给「空但可用」的形态
+    override: { list: [], count: 0 },
+    paramList: { list: [{ id: 'ParamA', min: -1, max: 1, def: 0 }], count: 1 },
+    play: { clips: ['idle'], count: 1, canRun: true },
+    palette: null,
   };
   return Object.assign({}, base, over || {});
 }
@@ -368,7 +372,94 @@ console.log('\n=== ⑨ 折叠 ===');
   P.render(window.__l2Hud);
   const secs = doc._byId['l2hud-panel'].querySelectorAll('.l2hud-sec');
   eq('所有 section 默认展开', secs.every(function (s) { return s.open === true; }), true);
-  eq('section 数量（机器/参数/判定门/动作/状态/差分/交互点/取景）', secs.length, 8);
+  /* 2026-12-10 批14-3：从 8 组扩到 12 组
+     机器/参数/判定门/动作/状态/差分/交互点/取景 + 注入/参数清单/强播/调色板 */
+  eq('section 数量（批14-3 后 12 个）', secs.length, 12);
+}
+
+// ══════════ ⑩ 注入组（批14-3）══════════
+console.log('\n=== ⑩ 注入组 ===');
+{
+  // 空注入
+  window.__l2Hud = makeSnap({ override: { list: [], count: 0 } });
+  P.render(window.__l2Hud);
+  let secs = doc._byId['l2hud-panel'].querySelectorAll('.l2hud-sec');
+  let ov = secs.find(function (s) {
+    const sm = s.querySelector('summary');
+    return sm && String(sm.textContent).indexOf('注入') === 0;
+  });
+  eq('注入节存在', !!ov, true);
+  if (ov) {
+    has('空注入显示条目数=0', ov.text, '条目数=0');
+    has('空注入显示提示', ov.text, '__l2HudParamOverride.set');
+  }
+
+  // 有条目
+  window.__l2Hud = makeSnap({ override: { count: 2, list: [
+    { id: 'touch_drag20', value: 0.9, on: true, missing: false, actual: 0.9, applied: true },
+    { id: 'ghost', value: 5, on: true, missing: true, actual: null, applied: null }] } });
+  P.render(window.__l2Hud);
+  secs = doc._byId['l2hud-panel'].querySelectorAll('.l2hud-sec');
+  ov = secs.find(function (s) {
+    const sm = s.querySelector('summary');
+    return sm && String(sm.textContent).indexOf('注入') === 0;
+  });
+  has('显示已压住', ov.text, '[已压住]');
+  has('显示参数不存在', ov.text, '[参数不存在]');
+
+  // 阴性：改 applied
+  window.__l2Hud = makeSnap({ override: { count: 1, list: [
+    { id: 'P1', value: 0.5, on: true, missing: false, actual: 0.1, applied: false }] } });
+  P.render(window.__l2Hud);
+  secs = doc._byId['l2hud-panel'].querySelectorAll('.l2hud-sec');
+  ov = secs.find(function (s) {
+    const sm = s.querySelector('summary');
+    return sm && String(sm.textContent).indexOf('注入') === 0;
+  });
+  has('阴性: applied=false 显示未生效', ov.text, '[未生效]');
+  notHas('阴性: 不再有已压住', ov.text, '[已压住]');
+}
+
+// ══════════ ⑪ 强播 / 调色板（批14-3）══════════
+console.log('\n=== ⑪ 强播 / 调色板 ===');
+{
+  window.__l2Hud = makeSnap({
+    play: { clips: ['idle', 'touch_drag8'], count: 2, canRun: true },
+    palette: null,
+  });
+  P.render(window.__l2Hud);
+  const secs = doc._byId['l2hud-panel'].querySelectorAll('.l2hud-sec');
+  const pw = secs.find(function (s) {
+    const sm = s.querySelector('summary');
+    return sm && String(sm.textContent).indexOf('强播') === 0;
+  });
+  eq('强播节存在', !!pw, true);
+  if (pw) {
+    has('可播 clip=2', pw.text, '可播 clip=2');
+    has('可执行=是', pw.text, '可执行=是');
+    has('clip 列表', pw.text, 'idle · touch_drag8');
+  }
+
+  const pal = secs.find(function (s) {
+    const sm = s.querySelector('summary');
+    return sm && String(sm.textContent).indexOf('调色板') === 0;
+  });
+  eq('调色板节存在', !!pal, true);
+  if (pal) {
+    has('★ 诚实说明未实现', pal.text, '未实现');
+    has('说明 colorpatch 不是调色板', pal.text, 'l2d_colorpatch.js 只做颜色补丁');
+  }
+
+  // 阴性：canRun=false
+  window.__l2Hud = makeSnap({
+    play: { clips: ['idle'], count: 1, canRun: false }, palette: null });
+  P.render(window.__l2Hud);
+  const secs2 = doc._byId['l2hud-panel'].querySelectorAll('.l2hud-sec');
+  const pw2 = secs2.find(function (s) {
+    const sm = s.querySelector('summary');
+    return sm && String(sm.textContent).indexOf('强播') === 0;
+  });
+  has('阴性: canRun=false 显示否', pw2.text, '否（无 __l2play）');
 }
 
 console.log('\n' + '='.repeat(64));

@@ -631,6 +631,193 @@
   }
 
   // ═══════════════════════════════════════════════════════════
+  // 七、参数注入层（批14-3，对齐 SIREN hud/paramOverride.js）
+  // ═══════════════════════════════════════════════════════════
+  /**
+   * SIREN 的 `createParamOverride()` 语义（逐字对译）：
+   * ```
+   * entries: Map<string, {value, on}>
+   * set(id, value)  加/改一条，on 默认 true
+   * toggle(id, on)  开/关某条
+   * remove(id)      删某条
+   * apply(coreModel) 遍历 entries，on 的调 setParameterValueById
+   * ```
+   * ⚠️ SIREN 注释里的坑（必须保留）：
+   * ```
+   * moc3 v5 + Core 5.1 的分支吸附：参数值发生一次变化后，
+   * 绑定网格可能永久切入另一关键形态分支，把值复位也不解吸
+   * —— 对照两分支姿态需重挂模型
+   * ```
+   */
+  let _ovEntries = null;
+
+  function _ovGet() {
+    if (!_ovEntries) _ovEntries = new Map();
+    return _ovEntries;
+  }
+
+  const paramOverride = {
+    /** 加/改一条 @param {string} id @param {number} value */
+    set(id, value) {
+      const m = _ovGet();
+      const e = m.get(id) || { value: 0, on: true };
+      e.value = Number(value);
+      m.set(id, e);
+      return true;
+    },
+    /** 开关某条 */
+    toggle(id, on) {
+      const e = _ovGet().get(id);
+      if (!e) return false;
+      e.on = !!on;
+      return true;
+    },
+    /** 删某条 */
+    remove(id) {
+      return _ovGet().delete(id);
+    },
+    /** 清空全部 */
+    clear() {
+      _ovGet().clear();
+      return true;
+    },
+    /** 应用到一个 coreModel（SIREN 在 beforeModelUpdate 阶段调） */
+    apply(coreModel) {
+      if (!coreModel || !coreModel.setParameterValueById) return 0;
+      let n = 0;
+      _ovGet().forEach(function (e, id) {
+        if (e.on) {
+          try { coreModel.setParameterValueById(id, e.value); n++; } catch (err) {}
+        }
+      });
+      return n;
+    },
+    /** 读全部条目（面板用） */
+    entries() {
+      const out = [];
+      _ovGet().forEach(function (e, id) { out.push({ id: id, value: e.value, on: e.on }); });
+      return out;
+    },
+    size() { return _ovGet().size; },
+  };
+
+  /** override 组的读数（对齐 SIREN overrideReadout） */
+  function readOverride(ctx) {
+    const core = ctx.core;
+    if (!core) return null;
+    const list = paramOverride.entries();
+    if (!list.length) {
+      return { list: [], count: 0 };
+    }
+    const out = [];
+    for (let i = 0; i < list.length; i++) {
+      const e = list[i];
+      const idx = core.getParameterIndex ? core.getParameterIndex(e.id) : -1;
+      if (idx < 0) {
+        out.push({ id: e.id, value: e.value, on: e.on, missing: true });
+        continue;
+      }
+      const actual = core.getParameterValueByIndex(idx);
+      out.push({
+        id: e.id, value: e.value, on: e.on, missing: false,
+        actual: typeof actual === 'number' ? Number(actual.toFixed(4)) : null,
+        // 被压住了吗：注入值与实值的差
+        applied: typeof actual === 'number'
+          ? Math.abs(actual - e.value) < 1e-4 : null,
+      });
+    }
+    return { list: out, count: out.length };
+  }
+
+  /** 全参数清单（SIREN paramListReadout：注入备选，点行注入） */
+  function readParamList(ctx) {
+    const core = ctx.core;
+    if (!core || !core._model || !core._model.parameters) return { list: [], count: 0 };
+    const p = core._model.parameters;
+    const ids = p.ids || [];
+    const mins = p.minimumValues || [];
+    const maxs = p.maximumValues || [];
+    const defs = p.defaultValues || [];
+    const out = [];
+    for (let i = 0; i < ids.length; i++) {
+      out.push({
+        id: String(ids[i]),
+        min: typeof mins[i] === 'number' ? Number(mins[i].toFixed(3)) : null,
+        max: typeof maxs[i] === 'number' ? Number(maxs[i].toFixed(3)) : null,
+        def: typeof defs[i] === 'number' ? Number(defs[i].toFixed(3)) : null,
+      });
+    }
+    return { list: out, count: out.length };
+  }
+
+  // ═══════════════════════════════════════════════════════════
+  // 八、强播入口（批14-3，对齐 SIREN ctx.actions）
+  // ═══════════════════════════════════════════════════════════
+  /**
+   * SIREN 的 play 组：`{clips, run(name) => ctx.actions.playLuaAction(name)}`
+   * 我们的对应：`__l2play(name, idx)` 就是 playLuaAction 的等价物
+   * ⚠️ 必须走页面的 play()，不能直接调 model.motion ——
+   *    否则绕过 stateApply（`_gateEnable` 不会被写），与真实交互不等价
+   */
+  function readPlay(ctx) {
+    const w = W();
+    const clips = safe(() => {
+      const m = w.__l2ModelRef && w.__l2ModelRef();
+      const st = m && m.internalModel && m.internalModel.settings;
+      if (!st || !st.motions) return [];
+      const names = [];
+      for (const k in st.motions) {
+        const defs = st.motions[k] || [];
+        for (let i = 0; i < defs.length; i++) {
+          const f = (defs[i] && defs[i].File) || '';
+          const nm = f.split('/').pop().replace(/\.motion3\.json$/, '');
+          if (nm && names.indexOf(nm) < 0) names.push(nm);
+        }
+      }
+      return names.sort();
+    }, []);
+    return {
+      clips: clips,
+      count: clips.length,
+      // 是否可强播（页面有 __l2play）
+      canRun: typeof w.__l2play === 'function',
+    };
+  }
+
+  /** 执行强播（走页面的 play，不绕过 stateApply） */
+  function runPlay(name) {
+    const w = W();
+    if (typeof w.__l2play !== 'function') {
+      return { ok: false, err: 'no __l2play' };
+    }
+    try {
+      w.__l2play(String(name), 0);
+      return { ok: true, name: name };
+    } catch (e) {
+      return { ok: false, err: String(e).slice(0, 120) };
+    }
+  }
+
+  // ═══════════════════════════════════════════════════════════
+  // 九、调色板（批14-3）
+  // ═══════════════════════════════════════════════════════════
+  /**
+   * SIREN 的 palette：`{...paletteRead, cycle(id), reset()}`
+   * 我们页面有 `l2d_colorpatch.js`（Cubism 4.2 颜色补丁），
+   * 但**没有调色板状态机**（SIREN 的 ctx.palette 是独立的色轴管理器）
+   * ⇒ 诚实返回 null + 说明，不假装实现
+   */
+  function readPalette(ctx) {
+    const w = W();
+    // 页面若有色轴状态就暴露出来（当前没有）
+    if (typeof w.__l2PaletteState === 'function') {
+      const s = safe(() => w.__l2PaletteState(), null);
+      if (s) return s;
+    }
+    return null;
+  }
+
+  // ═══════════════════════════════════════════════════════════
   // 总装：一轮读全部 12 组
   // ═══════════════════════════════════════════════════════════
   /**
@@ -655,9 +842,6 @@
       // zones/carried/rings/dots ← live.state（状态图）
       // scale    ← ctx.dragScale
       // override/paramList/view/play/palette ← 注入/取景/强播/调色板
-      //
-      // ⚠️ 我们目前没有 state 有向图（zones/carried/rings/dots），
-      //    先用 readState 的 drawable 可见性替代；后续 batch 17 补
       t: Number(now().toFixed(3)),
       skinKey: skinKey,
       group: group,
@@ -667,10 +851,11 @@
       diff: readDiff(ctx),
       tap: readTap(ctx),
       view: readView(ctx),
-      // 下面四组在 batch 14 的子批 3 实现
-      palette: null,
-      override: null,
-      play: null,
+      // 批 14-3：三组接线
+      override: readOverride(ctx),
+      paramList: readParamList(ctx),
+      play: readPlay(ctx),
+      palette: readPalette(ctx),
       // SIREN 的 zones/carried/rings/dots 占位（等我方 state 图建好后填）
       zones: [], carried: [], rings: [], dots: [],
     };
@@ -691,6 +876,9 @@
   return {
     collect, install,
     readMachine, readMotion, readState, readDiff, readTap, readView,
-    _version: 1,
+    // 批 14-3 新增
+    paramOverride,
+    readOverride, readParamList, readPlay, runPlay, readPalette,
+    _version: 2,
   };
 });

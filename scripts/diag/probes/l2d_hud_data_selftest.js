@@ -118,6 +118,14 @@ function fixture(opts) {
   window.__l2CoolDbg = opts.coolDbg === undefined
     ? () => ({ until: [], lock: [], def: 4, gameMode: true })
     : opts.coolDbg;
+  // ★ 真实形态：强播入口（页面的 __l2play）
+  if (opts.play === undefined) {
+    window.__l2play = function (n, i) { return true; };
+  } else if (opts.play === null) {
+    delete window.__l2play;
+  } else {
+    window.__l2play = opts.play;
+  }
   return { core, model, rows };
 }
 
@@ -367,6 +375,129 @@ console.log('\n=== ⑨ install / 时源 ===');
   window.__l2Now = () => 5000;
   eq('阴性: __l2Now 生效 ⇒ t=5', H.collect({}).t, 5);
   delete window.__l2Now;
+}
+
+// ══════════ ⑩ 参数注入层（批14-3，对齐 SIREN paramOverride）══════════
+console.log('\n=== ⑩ paramOverride（注入层）===');
+{
+  fixture();
+  const OV = H.paramOverride;
+  OV.clear();
+
+  eq('初始 size=0', OV.size(), 0);
+  eq('空时间 readOverride 返回 count=0',
+     (H.readOverride({ core: makeCore({ p: 1 }, []) }) || {}).count, 0);
+
+  // set / entries
+  OV.set('touch_drag20', 0.9);
+  OV.set('Param164', 0.1);
+  eq('set 后 size=2', OV.size(), 2);
+  const ents = OV.entries();
+  eq('entries 数量', ents.length, 2);
+  eq('entries[0].id', ents[0].id, 'touch_drag20');
+  near('entries[0].value', ents[0].value, 0.9, 1e-9);
+  eq('默认 on=true', ents[0].on, true);
+
+  // apply：真调到 coreModel
+  const core = makeCore({ touch_drag20: 0.5, Param164: 0.25 }, []);
+  const n = OV.apply(core);
+  eq('apply 返回应用条数', n, 2);
+  near('apply 后 core 值被压住', core.getParameterValueById('touch_drag20'), 0.9, 1e-6);
+  near('apply 后 Param164', core.getParameterValueById('Param164'), 0.1, 1e-6);
+
+  // 阴性：toggle off 后不再 apply
+  OV.toggle('touch_drag20', false);
+  const core2 = makeCore({ touch_drag20: 0.5, Param164: 0.25 }, []);
+  eq('阴性: toggle off 后 apply 1 条', OV.apply(core2), 1);
+  near('阴性: off 的参数保持原值', core2.getParameterValueById('touch_drag20'), 0.5, 1e-6);
+  near('阴性: on 的参数仍被压', core2.getParameterValueById('Param164'), 0.1, 1e-6);
+
+  // remove
+  OV.toggle('touch_drag20', true);
+  eq('remove 返回 true', OV.remove('touch_drag20'), true);
+  eq('remove 后 size=1', OV.size(), 1);
+  eq('阴性: remove 不存在的返回 false', OV.remove('nope'), false);
+
+  // readOverride 的 applied 判定
+  const core3 = makeCore({ Param164: 0.1 }, []);
+  const ro = H.readOverride({ core: core3 });
+  eq('readOverride count', ro.count, 1);
+  eq('readOverride[0].missing', ro.list[0].missing, false);
+  eq('readOverride[0].applied（值一致 ⇒ true）', ro.list[0].applied, true);
+
+  // 阴性：missing 参数
+  OV.set('not_a_param', 5);
+  const ro2 = H.readOverride({ core: makeCore({ Param164: 0.1 }, []) });
+  const miss = ro2.list.find(function (x) { return x.id === 'not_a_param'; });
+  eq('阴性: 不存在的参数 missing=true', miss.missing, true);
+  OV.clear();
+  eq('clear 后 size=0', OV.size(), 0);
+}
+
+// ══════════ ⑪ 全参数清单 ══════════
+console.log('\n=== ⑪ paramList ===');
+{
+  const core = makeCore({ a: 1, b: 2 }, []);
+  // 造 _model.parameters（真 Cubism 结构）
+  core._model = {
+    parameters: {
+      ids: ['ParamA', 'ParamB'],
+      minimumValues: [-1, 0],
+      maximumValues: [1, 2],
+      defaultValues: [0, 1],
+    },
+  };
+  const pl = H.readParamList({ core: core });
+  eq('paramList count', pl.count, 2);
+  eq('paramList[0].id', pl.list[0].id, 'ParamA');
+  near('paramList[0].min', pl.list[0].min, -1, 1e-6);
+  near('paramList[0].max', pl.list[0].max, 1, 1e-6);
+  near('paramList[1].def', pl.list[1].def, 1, 1e-6);
+
+  // 阴性：无 _model
+  eq('阴性: 无 _model 返回空', H.readParamList({ core: makeCore({}, []) }).count, 0);
+}
+
+// ══════════ ⑫ 强播入口 ══════════
+console.log('\n=== ⑫ play（强播）===');
+{
+  fixture();
+  const pl = H.readPlay({});
+  eq('clips 非空', pl.count > 0, true);
+  eq('clips 去重（idle 只出现一次）',
+     pl.clips.filter(function (x) { return x === 'idle'; }).length, 1);
+  eq('canRun=true（__l2play 存在）', pl.canRun, true);
+
+  // 阴性：无 __l2play
+  const saved = window.__l2play;
+  delete window.__l2play;
+  eq('阴性: 无 __l2play ⇒ canRun=false', H.readPlay({}).canRun, false);
+  const r = H.runPlay('idle');
+  eq('阴性: runPlay 失败返回 ok=false', r.ok, false);
+  eq('阴性: 错误信息含 no __l2play', r.err, 'no __l2play');
+
+  // 恢复并验证走页面 play（不绕过 stateApply）
+  let calledWith = null;
+  window.__l2play = function (n, i) { calledWith = [n, i]; return true; };
+  const r2 = H.runPlay('touch_drag8');
+  eq('runPlay 返回 ok', r2.ok, true);
+  eq('runPlay 调到页面的 __l2play', calledWith, ['touch_drag8', 0]);
+  if (saved) window.__l2play = saved; else delete window.__l2play;
+}
+
+// ══════════ ⑬ 调色板（诚实 null）══════════
+console.log('\n=== ⑬ palette ===');
+{
+  fixture();
+  eq('★ 无色轴状态机 ⇒ 诚实返回 null', H.readPalette({}), null);
+
+  // 有出口时能读到
+  window.__l2PaletteState = function () {
+    return { axes: [{ id: 'hue', v: 0.5 }], cycle: function () {}, reset: function () {} };
+  };
+  const p = H.readPalette({});
+  eq('阴性: 有 __l2PaletteState ⇒ 读到', p.axes.length, 1);
+  delete window.__l2PaletteState;
 }
 
 console.log('\n' + '='.repeat(64));
