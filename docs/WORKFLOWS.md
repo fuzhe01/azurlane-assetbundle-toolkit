@@ -12279,3 +12279,101 @@ batch 2 的 verify_pipeline_sync 报 3 处 .diag 依赖：
 ⇒ 这一处的断链已被管道覆盖（每次先重建中间产物）。
 剩下两处待 batch 4 后续处理。
 ```
+
+---
+
+## WF-160 bootstrap_rebuild 降级为薄包装（2026-12-09）
+
+### 重构前的问题：双份 STEPS 必然漂移
+
+```
+bootstrap_rebuild.py  9 步（自己维护）
+update_pipeline.py   22→23 阶段
+
+实测不一致：
+  bootstrap 有但 pipeline 没有：
+    · extract_motions --into-production（pipeline 用 --out 临时区）
+    · infer_state_params --all --write
+    · run_v2_full --only spine/static
+
+  pipeline 有但 bootstrap 没有：
+    · apply_motion_fades 的 --src/--out（bootstrap 只有 --all ⇒ 会读到正式区旧产物而空转）
+    · 三道闸门（texorder / tex_completeness / motion_audit）
+    · review / swap-in / derive / l2d_configs
+    · 23 阶段的三档安全机制（read/staged/live）
+```
+
+### 项目历史已经栽过这个坑
+
+```
+rebuild_live2d_full.py 头部记录：
+  「项目里曾有三条 Live2D 生成路径，产物格式互不相同
+   · bootstrap_rebuild.py → extract_motions（关键帧线性为主）
+   · update_pipeline.py   → extract_motions（同上）
+   · rebuild_live2d_full  → AssetStudioModCLI（混合段类型，Bezier 占比高）
+   实测 ougen_8/idle 的 Bezier 段占 62%，shuixinghao_2/idle16 只占 9%
+   ⇒ 同一个库存在两种插值精度，"换个入口重建产物就变"」
+
+pipeline_panel.py 的正确做法：
+  「它不重新实现任何流水线逻辑：每个按钮都是去起 update_pipeline.py 子进程，
+    这样"界面上看到的"和"命令行跑的"永远是同一套代码，
+    不存在两份逻辑各自漂移的问题（本项目栽过这类坑）」
+```
+
+### 重构后：只剩三件事
+
+```
+① 前置检查 → 由 update_pipeline 的 preflight 负责
+② 执行     → subprocess 调 update_pipeline.py --full --approve <14 个 live 阶段>
+③ 后置验证 → 由 update_pipeline 的 review + 各阶段 judge 负责
+
+**不再有第二份 STEPS。**
+```
+
+### 关键设计：REBUILD_APPROVE 必须与管道同步校验
+
+```python
+REBUILD_APPROVE = [
+    'pull', 'cfg.publish', 'deps', 'meta', 'bg',
+    'audio', 'bgm', 'cg', 'dorm3d',
+    'swap-in', 'l2d_configs', 'derive', 'bg.meta', 'labels',
+]
+
+def _validate_approve():
+    """校验每个名字都是管道的 live 阶段"""
+    all_keys, live_keys = _pipeline_stages()
+    bad = [x for x in REBUILD_APPROVE if x not in live_keys]
+    if bad:
+        return None, 'REBUILD_APPROVE 里这些不是管道的 live 阶段: %s' % bad
+    return live_keys, None
+```
+
+**为什么这样设计**：
+```
+管道新增/改名阶段时，bootstrap 会**立刻报错**而不是静默忽略
+⇒ 不会出现"某阶段悄悄没跑"的假绿
+```
+
+### 双向验证（DoD 6.5）
+
+```
+阳性：
+  --plan 正确列出 14 个放行阶段，并打印实际执行的完整命令 ✅
+
+阴性 1：给不存在的阶段名
+  --approve nonexistent_stage
+  ⇒ [ERROR] --approve 里这些不是 live 阶段: ['nonexistent_stage']
+  ⇒ 并列出合法阶段清单 ✅
+
+阴性 2：不给 --yes
+  ⇒ [!] 未给 --yes，未执行 ✅
+```
+
+### 用法
+
+```bash
+py -3 scripts/bootstrap_rebuild.py --plan                      # 只预览
+py -3 scripts/bootstrap_rebuild.py --yes                       # 全量重建
+py -3 scripts/bootstrap_rebuild.py --yes --approve live2d,l2d_configs,derive
+                                                                # 只跑指定阶段
+```
