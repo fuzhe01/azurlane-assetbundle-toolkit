@@ -24,7 +24,7 @@ SRC = os.path.join(ROOT, 'gallery_src')
 DST = os.path.join(ROOT, 'Output', 'gallery_v2')
 FILES = ['index.html', 'cg_export.html', 'bgm.html', 'bgm_chart.css', 'bgm_chart_bg.webp',
          'backgrounds.html', 'room3d.html', 'theme.css', 'liquid_glass.js', 'water_bg.js',
-         'site_bg_live.js', 'loading.js', 'favorites.js', 'l2d_colorpatch.js', 'l2d_hittest.js', 'l2d_trigger.js', 'l2d_fx.js', 'l2d_split.js', 'l2d_hud.js', 'l2d_motion.js', 'l2d_util.js', 'l2d_rows.js', 'l2d_target.js', 'l2d_relation.js', 'l2d_look.js', 'l2d_uictrl.js', 'l2d_ambient.js', 'l2d_typejudge.js', 'l2d_clickresp.js', 'l2d_slider.js',
+         'site_bg_live.js', 'loading.js', 'favorites.js', 'l2d_colorpatch.js', 'l2d_hittest.js', 'l2d_trigger.js', 'l2d_fx.js', 'l2d_split.js', 'l2d_hud.js', 'l2d_motion.js', 'l2d_util.js', 'l2d_rows.js', 'l2d_target.js', 'l2d_relation.js', 'l2d_look.js', 'l2d_uictrl.js', 'l2d_ambient.js', 'l2d_typejudge.js', 'l2d_clickresp.js', 'l2d_slider.js', 'l2d_hud_data.js',
          '_gallery_server.py', '启动资产浏览器.bat']
 MODE = next((a for a in sys.argv[1:] if a.startswith('--')), '')
 

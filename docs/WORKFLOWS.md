@@ -13767,3 +13767,95 @@ src/dragmachine/readouts.js  hudInfo() / gateInfo()   ← machine 组的内部�
   · 交叉校验拿同文件自比（对照选错）
   ⇒ 通用判据：**写断言前先确认语义，不要按直觉填期望值**
 ```
+
+---
+
+## WF-174 第六轮修复：H1 跨档位 + D1/D2 写入者（2026-12-09 22:15）
+
+### H1（blocker）：staged 阶段跨档位写正式区
+
+**审核实测**：
+```
+live2d 是 staged 档（Stage.writes='.diag/pipeline/Live2D'）
+但 extract_anim_state.py 的 --out 默认是 Output/gallery_v2/anim_state.json（正式区）
+⇒ 一个声称"只写临时区"的阶段，每次都会覆写正式区数据文件
+⇒ 绕过了 swap-in 换入闸门
+
+单跑 --name ougen_8 实测：
+  正式区 anim_state.json 从 3,559,957 字节（264 模型）
+  被覆写成 22,357 字节（1 模型）
+```
+
+**修法**：
+```
+① st_live2d 显式传 --out 到暂存区 WORK/anim_state.json
+② derive 阶段承担换入（带备份 anim_state.json.bak）
+   —— 与 Live2D 换入同阶段，因为 anim_state 是派生数据
+③ 修 H2：降级路径必须真能触发
+   旧实现用正式区 isfile 判断，永远 True ⇒ 降级形同虚设
+   现在读本轮暂存区，失败时才回退正式区并明确告警
+```
+
+**教训**：移动调用位置时，必须核对被调脚本的**默认输出路径**。
+
+### D1（blocker）：子串匹配引入新的假阳性方向
+
+**审核实测**：
+```
+子串匹配把 index.json 判给了三个没写它的脚本：
+  build_lua_func_index.py  → 'lua_func_index.json'  含 'index.json'
+  l2d_freeze_replay.py     → '_light_index.json'    含 'index.json'
+  build_l2d_behavior.py    → '_index.json'          含 'index.json'
+
+⇒ 我说"不再误报 build_cg_slots"只对了一个方向
+⇒ 同时新引入 3 个假阳性，污染了 orphan_writers 清单
+```
+
+**修法**：`_path_matches()` 取 basename 精确比对
+```
+'Output/gallery_v2/index.json' → 'index.json' == cfg ⇒ 命中
+'lua_func_index.json'          → 不等于       ⇒ 不命中
+```
+
+**顺带复核**：`build_cg_slots.py` 经查**确实写** `index.json`（L190 `io.open(IDX,'w')`），
+审核员认为它只读并不准确 —— 这条我保留了。
+
+**教训**：判据收紧时，必须同时测**两个方向**（假阳 + 假阴）。
+
+### D2（high）：前缀白名单漏报真写入者
+
+```
+旧：只扫 build_* / extract_* / l2d_*
+⇒ export_costume_params.py（真写 costume_params.json）完全消失
+⇒ merge_n_variants.py（merge_ 前缀）同理
+
+修法：改为排除式，只跳过 _archive / _tmp / _audit / _x_ / _bak
+验证：costume_params.json 的写入者从 4 个增至含 export_costume_params.py
+```
+
+### 回归 9 件套全绿
+
+| 脚本 | 结果 |
+|---|---|
+| `verify_spec_refs` | rc=0（1063 处引用全有效）|
+| `check_lua_drift` | rc=0（无漂移）|
+| `verify_determinism` | rc=0 |
+| `l2d_test_helpers_selftest` | rc=0（51 项）|
+| `l2d_game_constants_selftest` | rc=0（55 项）|
+| `l2d_sim_selftest` | rc=0（39 项）|
+| `l2d_hud_data_selftest` | rc=0（41 项）|
+| `verify_ast_hardening` | rc=0（9/9 攻击挡住 + 4/4 无误杀）|
+| `verify_range_guard` | rc=0 |
+
+### 本轮我犯的两个错
+
+```
+① H1：把 extract_anim_state 从 live 档移到 staged 档，
+   但没意识到它默认写正式区 ⇒ 跨档位破坏闸门语义
+
+② D1：改 ast 判据时把 `cfg in x` 保留下来，
+   只关注"不再误报"却引入"新的误报方向"
+```
+
+**共通教训**：改判据或移动调用时，必须双向验证（假阳 + 假阴），
+并核对被调对象的**默认行为**（不是只看显式传参）。

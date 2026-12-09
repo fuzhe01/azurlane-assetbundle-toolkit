@@ -53,15 +53,47 @@
     }
   }
 
-  /** 当前模型 key（多路兜底） */
+  /** 当前模型 key（多路兜底）
+ *
+ * ═══ 2026-12-09 审核修复（P1-4：三个兜底全是死引用）═══
+ * ```
+ * 旧实现的三个兜底全都取不到：
+ *   l2State.skinKey        → l2State 构造为 {cancelled, app, off}，永不含 skinKey
+ *   __l2CurSkin            → 全库 0 次定义
+ *   #l2sel 元素            → 不存在
+ * ⇒ __l2SkinKey() 恒返回 '' ⇒ machines/gates/tap/stale/diff 五组主索引全落空
+ * ⇒ 这是最上游的单点失效，且完全静默
+ * ```
+ * 正确来源（页面 L1234 / L1375）：
+ * ```
+ * let curShip=null, curSkin=null, ...   ← 模块级变量
+ * function setSkin(sk){ curSkin=sk; ... }
+ * ```
+ * 页面侧已由 __l2SkinKey 暴露（见 index.html 的 __l2SkinKey 实现）
+ */
   function currentSkinKey() {
     const w = W();
     return safe(() => {
-      if (typeof w.__l2SkinKey === 'function') return w.__l2SkinKey();
+      // ① 页面提供的函数出口（首选）
+      if (typeof w.__l2SkinKey === 'function') {
+        const v = w.__l2SkinKey();
+        if (v) return String(v);
+      }
+      // ② 从模型对象自带的 key（我们加载时会挂上）
       const m = w.__l2ModelRef && w.__l2ModelRef();
-      if (!m) return '';
-      // pixi-live2d-display 把 settings 挂在 internalModel 上
-      return (m.__skinKey) || (m.internalModel && m.internalModel.__skinKey) || '';
+      if (m) {
+        if (m.__skinKey) return String(m.__skinKey);
+        if (m.internalModel && m.internalModel.__skinKey) {
+          return String(m.internalModel.__skinKey);
+        }
+      }
+      // ③ 从 URL 的 ?ship= 参数（探针常用）
+      try {
+        const q = new URLSearchParams(location.search);
+        const s = q.get('ship');
+        if (s) return String(s);
+      } catch (e) {}
+      return '';
     }, '');
   }
 

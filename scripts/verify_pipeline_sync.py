@@ -310,8 +310,16 @@ def _find_writers(cfg, contents, paths=None):
 
     gens = []
     for f, v in contents.items():
-        if not (f.startswith('build_') or f.startswith('extract_')
-                or f.startswith('l2d_')):
+        # ═══ 2026-12-09 审核 D2：前缀白名单漏报真写入者，改为排除式 ═══
+        # ```
+        # 旧：只扫 build_* / extract_* / l2d_*
+        # ⇒ export_costume_params.py（真写 costume_params.json）完全消失
+        # ⇒ merge_n_variants.py（merge_ 前缀）同理
+        # ⇒ 实测：去掉前缀过滤后 export_costume_params 立刻出现
+        # ```
+        # 新：只排除已知的临时/归档前缀，其余全扫
+        SKIP_PREFIX = ('_archive', '_tmp', '_audit', '_x_', '_bak')
+        if f.startswith(SKIP_PREFIX):
             continue
         if cfg not in v:
             continue
@@ -327,6 +335,30 @@ def _find_writers(cfg, contents, paths=None):
                 if isinstance(n, _ast.Constant) and isinstance(n.value, str):
                     out.append(n.value)
             return out
+
+        def _path_matches(node, cfgname):
+            """该路径表达式是否**精确**指向 cfgname。
+
+            ## 为什么不能用 `cfg in x`（2026-12-09 审核 D1）
+            ```
+            子串匹配把 index.json 判给了三个没写它的脚本：
+              build_lua_func_index.py  → 'lua_func_index.json'  含 'index.json'
+              l2d_freeze_replay.py     → '_light_index.json'    含 'index.json'
+              build_l2d_behavior.py    → '_index.json'          含 'index.json'
+            ⇒ 声称"不再误报 build_cg_slots"只对了一个方向，同时**新引入 3 个假阳性**
+            ```
+            ## 判据
+            ```
+            取表达式里每个字符串常量的 **basename**，与 cfg 精确相等
+            （'Output/gallery_v2/index.json' → 'index.json' == cfg ⇒ 命中）
+            （'lua_func_index.json' → 'lua_func_index.json' != 'index.json' ⇒ 不命中）
+            ```
+            """
+            for x in _strs(node):
+                b = os.path.basename(x.replace('\\', '/'))
+                if b == cfgname:
+                    return True
+            return False
 
         def _mode_of(call):
             """取 open 调用的 mode。第 2 位置参数，或 mode= 关键字。"""
@@ -356,8 +388,8 @@ def _find_writers(cfg, contents, paths=None):
                 return False
             if not call.args:
                 return False
-            paths_strs = _strs(call.args[0])
-            if not any(cfg in x for x in paths_strs):
+            # ═══ 2026-12-09 审核 D1：basename 精确比对，不是子串 ═══
+            if not _path_matches(call.args[0], cfg):
                 return False
             mode = _mode_of(call)
             if mode and any(c in mode for c in 'wax'):
@@ -378,12 +410,12 @@ def _find_writers(cfg, contents, paths=None):
         var_names = set()
         for node in _ast.walk(tree):
             if isinstance(node, _ast.Assign) and isinstance(node.value, _ast.AST):
-                if any(cfg in x for x in _strs(node.value)):
+                if _path_matches(node.value, cfg):
                     for t in node.targets:
                         if isinstance(t, _ast.Name):
                             var_names.add(t.id)
             elif isinstance(node, _ast.AnnAssign) and node.value is not None:
-                if any(cfg in x for x in _strs(node.value)):
+                if _path_matches(node.value, cfg):
                     if isinstance(node.target, _ast.Name):
                         var_names.add(node.target.id)
         if var_names:

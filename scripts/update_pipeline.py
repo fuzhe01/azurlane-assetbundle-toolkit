@@ -1111,17 +1111,43 @@ def st_live2d(full, approved):
     # ⇒ 且 `if os.path.isfile(...)` 永远为 True，"文件不存在就跳过"的降级路径形同虚设
     # ```
     # 修法：在 apply_motion_fades 之前**先**重建 anim_state.json
-    anim_state_p = os.path.join(ROOT, 'Output', 'gallery_v2', 'anim_state.json')
-    log('  → 重建 anim_state.json（转场时长的输入，必须在 apply_motion_fades 之前）')
-    rc_as, so_as, _ = run([PY, 'scripts/extract_anim_state.py', '--all'],
-                          timeout=1800, echo=['产物', '模型'])
+    #
+    # ═══ 🔴 2026-12-09 第五轮审核发现 H1：跨档位写正式区，已修 ═══
+    # ```
+    # 第四轮我把 extract_anim_state 移进 st_live2d（staged 档，只该写 .diag/pipeline/）
+    # 但 extract_anim_state.py 的 --out 默认是 Output/gallery_v2/anim_state.json（正式区）
+    # ⇒ 一个声称"只写临时区"的阶段，每次都会覆写正式区数据文件
+    # ⇒ 绕过了 swap-in 换入闸门
+    # 实测：单跑 --name ougen_8，正式区 anim_state.json 从 3,559,957 字节
+    #       （264 模型）被覆写成 22,357 字节（1 模型）
+    # ```
+    # 修法：显式传 --out 到暂存区；正式区由 swap-in / derive 统一换入
+    #       （与 apply_motion_fades 的 --src/--out 同款处理）
+    anim_state_staged = os.path.join(WORK, 'anim_state.json')
+    os.makedirs(WORK, exist_ok=True)
+    log('  → 重建 anim_state.json（暂存区 %s，不碰正式区）' % anim_state_staged)
+    rc_as, so_as, _ = run(
+        [PY, 'scripts/extract_anim_state.py', '--all', '--out', anim_state_staged],
+        timeout=1800, echo=['产物', '模型'])
+    # 消费端仍读暂存区（本轮刚生成的那份）
+    anim_state_p = anim_state_staged
     if rc_as == 0 and os.path.isfile(anim_state_p):
         log('  ✅ anim_state.json 已重建（%.1f MB）'
             % (os.path.getsize(anim_state_p) / 1048576))
     else:
-        log('  ⚠️ anim_state.json 重建失败 rc=%d ⇒ 转场回写将用旧数据' % rc_as)
+        # ═══ 2026-12-09 审核 H2：降级路径必须真的能触发 ═══
+        # 旧实现用正式区的 isfile 判断，永远为 True ⇒ 降级形同虚设
+        # 现在读的是本轮暂存区的文件，失败时才会走到这里
+        fallback_p = os.path.join(ROOT, 'Output', 'gallery_v2', 'anim_state.json')
+        if os.path.isfile(fallback_p):
+            anim_state_p = fallback_p
+            log('  ⚠️ 暂存区重建失败 rc=%d ⇒ 回退用正式区旧数据（转场时长可能滞后）'
+                % rc_as)
+        else:
+            log('  ❌ 暂存区重建失败 rc=%d 且正式区也没有 ⇒ 跳过转场回写' % rc_as)
+            anim_state_p = None
 
-    if os.path.isfile(anim_state_p):
+    if anim_state_p and os.path.isfile(anim_state_p):
         rc_f, so_f, _ = run(
             [PY, 'scripts/diag/apply_motion_fades.py', '--all', '--src', tgt, '--out', tgt],
             timeout=1800, echo=['改', '总计'])
@@ -1985,6 +2011,35 @@ def st_derive(approved):
             + (f' · 备份 {bak}' if replaced else ''))
         if failed:
             return verdict('derive', False, 'Live2D 换入失败：' + '；'.join(notes[:4]))
+
+    # ═══ 2026-12-09 审核 H1 的配套：把 st_live2d 暂存区重建的 anim_state.json 换入正式区 ═══
+    # ## 为什么必须有这一步
+    # ```
+    # st_live2d 现在把 anim_state.json 写到 WORK/anim_state.json（暂存区）
+    # ⇒ 不换入的话，下一轮 live2d 又会读不到本轮的新数据（回到"滞后一轮"）
+    # ⇒ 且正式区的 anim_state.json mtime 会永远停在旧日期
+    # ```
+    # ## 为什么放在 derive 而不是 swap-in
+    # ```
+    # swap-in 只处理立绘（painting_swap_in.py），不认单个 json
+    # derive 是"派生产物落地"的阶段，anim_state 属于派生数据
+    # ```
+    _anim_staged = os.path.join(WORK, 'anim_state.json')
+    if os.path.isfile(_anim_staged):
+        _anim_dst = os.path.join(OUT, 'gallery_v2', 'anim_state.json')
+        try:
+            os.makedirs(os.path.dirname(_anim_dst), exist_ok=True)
+            if os.path.isfile(_anim_dst):
+                _bk = os.path.join(WORK, 'anim_state.json.bak')
+                if not os.path.isfile(_bk):
+                    shutil.copy2(_anim_dst, _bk)
+            shutil.copy2(_anim_staged, _anim_dst)
+            log('  anim_state.json 换入正式区（%.1f MB）'
+                % (os.path.getsize(_anim_dst) / 1048576))
+        except Exception as e:
+            log('  ⚠️ anim_state.json 换入失败: %s（正式区仍是旧数据）' % str(e)[:100])
+    else:
+        log('  ⚠️ 暂存区无 anim_state.json ⇒ 正式区保持原样')
     rc, so, _ = run([PY, 'scripts/build_gallery_index.py'], timeout=1800, echo=['DONE'])
     new_idx = os.path.join(OUT, 'gallery_v2', 'index.json')
     # 闸门带上改前/改后 meta —— 不带则「随元数据变化」两条判据恒不生效（见上方说明）
