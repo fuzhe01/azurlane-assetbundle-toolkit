@@ -11362,13 +11362,22 @@ def wait_geom_stable(pg, names, tries=24, need=3, allow_motion=False):
    修：抽成模块级常量 GROUP_OF，避免多层转义
 ```
 
-### 环境侧教训
+### 环境侧教训（🔴 2026-12-09 审核更正归因）
 ```
-连续跑多个 CDP 脚本会累积 msedge 进程（实测残留 31 个 / .diag 里
-chrome_reg_* profile 各 ~1GB）⇒ 后续连接不稳、误判成"页面崩了"
-判据：先 `Get-CimInstance Win32_Process -Filter "Name='msedge.exe'"` 看数量
-清理：按 `--remote-debugging` / `.diag` 命令行精确匹配，**不要全杀**（会杀掉用户自己开的 Edge）
-本机实测：残留 31 → 19（19 个是用户的，不该动）
+【错误结论】我第一版写"根因是内存不足"（当时实测可用 5.3 GB / 15.7 GB）
+【审核实测推翻】6.8 GB 时默认复用池仍三区全崩；
+              而 AL_REUSE_BROWSER=0（每区一个新浏览器）逐个跑三区全过
+⇒ 崩溃与**可用内存无关**，与**浏览器复用池**强相关
+⇒ 崩溃点在 CUT 前后（切 live2d 标签），不是点击之后
+⇒ 产品行为与池无关（不影响产品判定），但归因写错会误导下一个人去清内存
+
+【正确做法】回归脚本跑前设：
+  AL_REUSE_BROWSER=0
+  或按区拆独立子进程（scripts/diag/verify_2324_all.py 就是这么做的）
+
+【仍然要清理的】残留 msedge 会占内存/端口，虽不是崩溃主因：
+  判据：Get-CimInstance Win32_Process -Filter "Name='msedge.exe'"
+  清理：按 --remote-debugging / .diag 精确匹配，**不要全杀**（会杀用户自己开的 Edge）
 ```
 
 ### 验证
@@ -11379,4 +11388,88 @@ chrome_reg_* profile 各 ~1GB）⇒ 后续连接不稳、误判成"页面崩了"
 页面稳定性实测（24 秒连续采样）：
   2s wrap=true model=true sof=undefined
   4s~24s 全部 wrap=true model=true sof=function   ✅ 完全稳定
+```
+
+---
+
+## WF-149 审核 t1 的两次往返：P0 撤回 + 两个 P2 修掉（2026-12-09）
+
+### 审核 t1 第一轮：两条 P0（都已撤回）
+
+#### P0-1「修复未生效：点击后 cell25 恒 {val:0,prio:30}」
+```
+审核观测（真实）：页面加载后 group=idle（不是 idle1）
+                ⇒ TouchDrag25 在 idle 下 bbox 在画布外，SCREENOF=NULL，根本点不到
+补上「进 idle1 并确认 group」后，审核自己复现了修复生效：
+  group: idle1   几何: (998,468) n=152 hit=TouchDrag25
+  点击前: on=0 cellVal=0 core=0
+  点击后: on=1 cellVal=1 core=1   pill="touch_drag25 ▸ on"
+  ⇒ PASS
+```
+**教训**：验证「某区点击是否生效」前，必须先证明「该区此刻可点」。
+`group` 不对时 `SCREENOF` 返回 null，任何点击都无效，但现象与"功能坏了"一模一样。
+
+#### P0-2「只换取值源、压制关系没变 ⇒ 行为与修前一样」
+审核推理：
+```
+_pr2 仍是 P_STATE(30) ⇒ 压制关系没变
+基线 cell={val:0,prio:30} 且 t._on=0 ⇒ 行为与修前完全一样
+```
+**最后一句的假设错了**：`_initOvHold` 那条**不是恒写 0**，修复后读 `_st2v`（= `t._on`）：
+```
+_initOvHold 用 prio=30 写 t._on
+stateApply  用 prio=10 写 t._on
+⇒ 两条写**同一个值** ⇒ 谁赢都一样 ⇒ 不存在"被 0 顶住"
+```
+四轮 toggle 实测（含 1→0 回落）`cellVal` 完整跟随 `_on` —— 这在「30 档用 0 顶住」假设下不可能出现。
+审核员确认这是他把「修前值恒为 0」套到了「修后代码」上，属推理错误，已撤回。
+
+### 审核 t1 第二轮：两个 P2（都是脚本 bug，已修）
+
+#### P2-1：单区模式成功却 `exit 1`
+```python
+# 原
+if all_ok and len(summary) == 3 and all(v=='PASS' ...):   # 单区 len=1 ⇒ 恒 False
+    sys.exit(0)
+else:
+    print('❌ 未全部通过'); sys.exit(1)                      # 判据 PASS 却判红
+```
+**修法**：判据改成「跑过的区全 PASS，且没有 FAIL/ERR」（SKIP 不算失败）。
+```
+修后：py -3 verify_2324_single.py TouchDrag25
+  ✅ 1 个区全部通过（on 翻转 + cell.val==on + core==on）
+  exit=0
+```
+
+#### P2-2：`pill_ok` 恒 False 且不参与判定
+```python
+# 原：draw='TouchDrag25' ⇒ 'touchdrag25'，而 pill 是 'touch_drag25 ▸ on'
+pill_ok = (draw.lower() in (s1.get('pill') or '').lower())   # 带下划线的 param 名不含它 ⇒ 恒 False
+# 而且只打印、不进 ok 判定 ⇒ 误导读者以为它在判
+```
+**修法**：正规化（去下划线）后比较，并**纳入 ok 判定**。
+
+### 三区最终实测（按审核给的复现命令，`AL_REUSE_BROWSER=0`）
+```
+TouchDrag23  几何(1100,432) n=338  on 0→1 cell 0→1 core 0→1 pill含名=True  ✅ PASS
+TouchDrag24  几何(884,456)  n=260  on 0→1 cell 0→1 core 0→1 pill含名=True  ✅ PASS
+TouchDrag25  几何(998,450)  n=152  on 0→1 cell 0→1 core 0→1 pill含名=True  ✅ PASS
+```
+
+### 崩溃归因更正（审核推翻了我的结论）
+```
+我的错误结论：根因是内存不足（实测可用 5.3 GB / 15.7 GB）
+审核实测推翻：6.8 GB 时默认复用池仍三区全崩
+             AL_REUSE_BROWSER=0 时三区逐个跑全过
+⇒ 崩溃与**可用内存无关**，与**浏览器复用池**强相关
+⇒ 崩溃点在 CUT 前后（切 live2d 标签），不是点击之后
+```
+**正确做法**：回归脚本跑前设 `AL_REUSE_BROWSER=0`，或按区拆独立子进程
+（`verify_2324_all.py` 就是这么做的）。
+
+### 遗留风险
+```
+默认复用池 + 连续开 live2d 页 ⇒ 渲染进程被连杀
+⇒ 全量回归（regress_l2d_behavior.py --all）默认走复用池 ⇒ 会大量误报
+⇒ 待办：给 regress 加 AL_REUSE_BROWSER=0 支持，或改为子进程编排
 ```
