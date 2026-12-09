@@ -11087,3 +11087,74 @@ D. TOO_TINY(n=<n>)               可点像素 < 50（实测 guanghui_9 n=4/12）
 E. MUTEX_OTHER_ON(<param>)        同模型其它 state_toggle 已 on（实测 z13_2）
 F. GROUP_NOT_IDLE1(got=<g>)       __l2play('idle1') 未真正切到 idle1
 ```
+
+---
+
+## WF-145 符纸区（TouchDrag6/7/8）与「第四次重播」真相（2026-12-09）
+
+### 用户报告
+> 「游戏里符纸播完后连续点同一处第四次重新播动作8，但是现在没有重播，画面却抖动」
+
+### 结论：**重播机制本身是对的**，用户看到的是「点错了区」
+
+#### ① 符纸三区只在 `idle21` 下可点
+```
+idle1  下：TouchDrag6/7/8  bbox 全在 y=1192~1202（画布外）  SCREENOF=NULL
+idle21 下：TouchDrag6  bbox=[-2.2,-7.2,3.1,7.3]  SCREENOF=[818,408,n=3036] ✅
+           TouchDrag7  bbox=[-58.2,-526.6,...]   仍在外（需点6后才移入）
+           TouchDrag8  bbox=[-24.6,-586.1,...]   仍在外（需点7后才移入）
+```
+⇒ 三个 drawable 在 moc3 里 index=1573/1574/1575，是**同一位置的占位**，
+   靠上一张点完后把下一张移到画布内（真源「逐层出现」的实现方式）
+
+#### ② 「抖动 / 没反应」= 点到了别的区
+```
+idle1 下 LOCALHIT(818,390) → "TouchIdle2"   ← 用户点的是它
+idle1 下 LOCALHIT(818,408) → null           ← 空白
+```
+⇒ 不是「画面抖动」，是**点了 TouchIdle2 触发了别的动作**
+
+#### ③ 真实交互链（idle21，实测完整通过）
+```
+步骤            可点的区          参数变化
+初始            TouchDrag6        Param162=0 163=0 164=0
+点 6 后         TouchDrag7        Param162=0 163=1 164=0   第1张
+点 7 后         TouchDrag8        Param162=1 163=1 164=0   第2张
+点 8 后         TouchDrag8(仍)    Param162=1 163=1 164=1   第3张
+```
+
+#### ④ 第四次重播（**实测通过**）
+点满三张后连续点 `TouchDrag8` 四次，每次抽帧 40 帧：
+```
+第 1 次  Param164: 0 → 0.06 → 0.138 → 0.223 → … → 1   15 个中间值  ✅ 真重播
+第 2 次  Param164: 0 → 0.06 → 0.139 → 0.223 → … → 1   15 个中间值  ✅ 真重播
+第 3 次  Param164: 0 → 0.06 → 0.138 → 0.223 → … → 1   15 个中间值  ✅ 真重播
+第 4 次  Param164: 0 → 0.06 → 0.138 → 0.223 → … → 1   15 个中间值  ✅ 真重播
+group 序列：每次都是 touch_drag8（同组重播，未被 play 门控拦）
+```
+**判据**：`Param164` 出现 <1 的中间值 ⇒ 动作从第 0 帧重新开始 ⇒ 真重播。
+⇒ `play()` 的「目标组 === 当前组 ⇒ 不算打断」豁免（L6910-6911）工作正常。
+
+### 顺带修掉的生成器缺陷
+```
+原：'focus': bool(r.get('focus'))                    只读顶层
+    'down':  bool(r.get('down') or at.get('down'))   两级回退
+实测：TouchDrag8 真源 at={action:"touch_drag8", down:1, focus:1, type:2}
+      顶层 focus=null ⇒ 生成侧得到 false（错误）
+修：'focus': bool(r.get('focus') or at.get('focus'))
+加：'limitTimeSec' 导出（真源 TouchDrag8=0.1，缺省 4 秒，两者差 40 倍）
+```
+
+### 关于 `limit_time` 与画廊模式
+```
+真源 live2ddrag.lua:58  slot0.limitTime = slot1.limit_time > 0 and slot1.limit_time or 4
+真源 :1326-1352          nextTriggerTime 逐帧递减 + isTriggerAtion 互斥
+
+页面现状（刻意设计，不是缺陷）：
+  L6663-6665「只在 gameMode 生效（画廊模式零影响）—— 画廊用户是快速扫览，
+             冷却会表现成"点了没反应"⇒ OPT.gameMode 为假时全部放行」
+⇒ 画廊模式点击无冷却 ⇒ 第四次重播不受 limit_time 影响（与实测一致）
+⚠️ 但发现两处死代码（不影响行为，记录备查）：
+   · `_coolBlocked` 解构于 L6686，**0 调用点** ⇒ 锁永不拦截
+   · `_coolRelease` **0 调用点** ⇒ `_trigLock` 只加不减（内存微泄漏）
+```

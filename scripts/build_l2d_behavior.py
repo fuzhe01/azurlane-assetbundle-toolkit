@@ -256,10 +256,34 @@ def build_model(model):
             'type': ty,
             'typeName': TYPE_NAMES.get(ty, 'UNKNOWN'),
             'ignoreAction': (r.get('ignore_action') == 1),
-            'focus': bool(r.get('focus')),
+            # ═══ 🔴 2026-12-09 修：`focus` 必须两级回退（与 `down` 同族）═══
+            # ## 缺陷（实测 feiteliekaer_4/TouchDrag8）
+            # ```
+            # 真源行：at = {action:"touch_drag8", down:1, focus:1, type:2}
+            #       顶层 focus = null
+            # 原实现：bool(r.get('focus'))  ⇒ 只读顶层 ⇒ 得到 **false**
+            # 真源意图：focus=1 表示「动作播放中也能响应」（第四次重播的关键）
+            # ```
+            # ## 为什么重要
+            # 用户报「多次点判定区8时画面会抖动，第四次没重播」
+            # `focus=1` 正是「不必等播完就能再次触发」的标志，
+            # 丢了它 ⇒ 生成侧描述就与真源不符 ⇒ 消费侧无从判断。
+            # ## 修法
+            # 与 `down` 同级做两级回退：顶层 → `at` 内部。
+            'focus': bool(r.get('focus') or at.get('focus')),
             'down': bool(r.get('down') or at.get('down')),
             'time': r.get('time') if isinstance(r.get('time'), (int, float)) else at.get('time'),
             'clickCd': r.get('click_cd') if isinstance(r.get('click_cd'), list) else None,
+            # ═══ 🔴 2026-12-09 新增：`limit_time` 必须导出 ═══
+            # 真源 `live2ddrag.lua:58` `slot0.limitTime = slot1.limit_time > 0 and slot1.limit_time or 4`
+            # ⇒ 它是「该区点击后的自封冷却秒数」，缺省 4 秒。
+            # 实测 TouchDrag8 = **0.1**（几乎无冷却）⇒ 这正是「能连续快速点」的原因。
+            # 页面 `_clickCdApply` 已有消费逻辑（三级回退），但 map 侧没导出时只能吃缺省 4 秒
+            # ⇒ 与真源不符（真源 0.1）⇒ 第四次点击被 4 秒冷却挡住 ⇒ 不重播。
+            'limitTimeSec': (r.get('limit_time')
+                             if isinstance(r.get('limit_time'), (int, float))
+                             else (at.get('limit_time')
+                                   if isinstance(at.get('limit_time'), (int, float)) else None)),
         }
 
         effects = []
