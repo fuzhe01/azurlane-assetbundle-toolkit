@@ -80,96 +80,226 @@ def _py_files():
     return out
 
 
+def _pipeline_call_sites():
+    """从 update_pipeline 的 STAGES 里抽出**真实调用点**（不是全文子串）。
+
+    ## 为什么必须这样（2026-12-09 审核发现 blocker）
+    ```
+    第一版：in_pipe = stem in pipe      # pipe = update_pipeline.py 全文
+    ⇒ 审核实测：把脚本名写成一行注释（# AUDIT-PROBE: build_xxx）
+      孤儿计数从 30 掉回 29 —— **一行注释就洗白了**
+    ⇒ 更严重后果：anim_state.json 被误判"在管道 ✅"
+      实际 extract_anim_state.py 在管道里**零调用点**
+      （只有 L1096 注释和 L1113 日志文案提到它）
+    ```
+
+    ## 正确判据
+    ```
+    ① 解析 update_pipeline.py 的 STAGES，取每个 Stage 的 fn
+    ② inspect.getsource(fn) 里找脚本名
+    ③ 也扫 st_* 函数体（因为 run([PY, 'scripts/xxx.py']) 在函数体内）
+    ```
+    最简单可靠的做法：抽出**所有 run([PY, '...']) 的真实调用参数**。
+    """
+    p = os.path.join(SCRIPTS, 'update_pipeline.py')
+    if not os.path.isfile(p):
+        return set(), {}
+    src = _read(p)
+
+    # ① 抽出所有真实的脚本引用。三类来源：
+    #    a) run([PY, 'scripts/xxx.py', ...])      直接字面量
+    #    b) STEPS 表里的 ('xxx.py', '产物', N)     清单形态（l2d_configs 用）
+    #    c) _cmd('xxx.py')                         bootstrap 包装
+    called = set()
+    for m in re.finditer(r"run\(\s*\[\s*PY\s*,\s*['\"]([^'\"]+\.py)['\"]", src):
+        called.add(os.path.basename(m.group(1)))
+    for m in re.finditer(r"_cmd\(\s*['\"]([^'\"]+\.py)['\"]", src):
+        called.add(os.path.basename(m.group(1)))
+
+    # b) STEPS 清单：形如 ('build_xxx.py', 'prod.json', 10000[, [], True]),
+    #    只认**位于元组首元素**的 .py 字面量（避免把注释/日志里的名字算进来）
+    for m in re.finditer(
+            r"\(\s*['\"]([A-Za-z0-9_/]+\.py)['\"]\s*,\s*"
+            r"(?:None|['\"][^'\"]*['\"])\s*,\s*\d",
+            src):
+        called.add(os.path.basename(m.group(1)))
+
+    # ③ 记录每个脚本出现在哪些**非注释**行，便于报告
+    locs = {}
+    for i, ln in enumerate(src.split('\n'), 1):
+        st = ln.strip()
+        if st.startswith('#'):
+            continue
+        for c in called:
+            if c in ln:
+                locs.setdefault(c, []).append(i)
+    return called, locs
+
+
 def check_orphan_generators():
-    """① build_*.py 里没被任何管道引用的。"""
+    """① build_*.py 里**没有真实调用点**的。"""
     files = _py_files()
-    # 收集所有 py 的内容（用于反查"谁引用了它"）
     contents = {f: _read(p) for f, p in files}
-    pipe = contents.get('update_pipeline.py', '')
-    bootstrap = contents.get('bootstrap_rebuild.py', '')
+    called_in_pipe, locs = _pipeline_call_sites()
+
+    # bootstrap 的真实调用
+    boot = contents.get('bootstrap_rebuild.py', '')
+    boot_calls = set()
+    for m in re.finditer(r"['\"]([A-Za-z0-9_]+\.py)['\"]", boot):
+        boot_calls.add(m.group(1))
 
     builds = [f for f, _ in files if f.startswith('build_')]
     orphans = []
     for b in builds:
         stem = b[:-3]
-        in_pipe = stem in pipe
-        in_boot = stem in bootstrap
-        # 被其它脚本调用也算"间接在管道里"
-        indirect = any(stem in v for k, v in contents.items()
-                       if k not in (b, 'update_pipeline.py', 'bootstrap_rebuild.py'))
+        in_pipe = (b in called_in_pipe) or (stem in called_in_pipe)
+        in_boot = (b in boot_calls) or (stem in boot_calls)
+        # 被其它脚本调用（间接）：只查 import 语句，不查全文
+        indirect = False
+        for k, v in contents.items():
+            if k in (b, 'update_pipeline.py', 'bootstrap_rebuild.py'):
+                continue
+            if re.search(r'(from|import)\s+' + re.escape(stem) + r'\b', v):
+                indirect = True
+                break
         if not (in_pipe or in_boot):
             orphans.append({
                 'generator': b,
                 'in_pipeline': in_pipe,
                 'in_bootstrap': in_boot,
                 'called_by_other': indirect,
+                'pipe_lines': locs.get(b, [])[:5],
             })
     return orphans
 
 
 def check_orphan_configs():
-    """② 画廊配置里没有已知生成器的。"""
+    """② 画廊配置里没有**真实写入点**的（不是"文中出现过"）。
+
+    ## 为什么改判据（2026-12-09 审核发现）
+    ```
+    第一版：gens = [f for f,v in contents if cfg in v and f.startswith('build_')]
+    ⇒ 审核实测两个失效：
+       ① index.json 这种通用名被十几处提到 ⇒ 恒 OK
+       ② anim_state.json 被误判"✅ 在管道"，实际管道零调用点
+    ```
+    ## 新判据
+    ```
+    生成器 = 该脚本以**写模式**打开这个文件（open(...,'w') / json.dump 目标）
+    在管道 = 该生成器在 update_pipeline 的真实 run([...]) 调用里
+    ```
+    """
     files = _py_files()
     contents = {f: _read(p) for f, p in files}
+    called_in_pipe, _ = _pipeline_call_sites()
+
     out = []
     for cfg in RUNTIME_CONFIGS:
         if not os.path.isfile(os.path.join(GALLERY, cfg)):
             out.append({'config': cfg, 'status': 'MISSING_ON_DISK'})
             continue
-        gens = [f for f, v in contents.items()
-                if cfg in v and f not in (cfg,)
-                and (f.startswith('build_') or f.startswith('extract_')
-                     or f.startswith('l2d_'))]
+
+        gens = _find_writers(cfg, contents)
         if not gens:
-            out.append({'config': cfg, 'status': 'NO_GENERATOR'})
-        else:
-            in_pipe = 'update_pipeline.py' in contents and cfg in contents['update_pipeline.py']
-            out.append({'config': cfg, 'status': 'OK' if in_pipe else 'NOT_IN_PIPELINE',
-                        'generators': gens[:3]})
+            out.append({'config': cfg, 'status': 'NO_WRITER'})
+            continue
+
+        in_pipe = any(g in called_in_pipe for g in gens)
+        out.append({
+            'config': cfg,
+            'status': 'OK' if in_pipe else 'NOT_IN_PIPELINE',
+            'generators': sorted(gens)[:3],
+        })
     return out
 
 
-def check_diag_dependencies():
-    """③ 生成器的输入落在 .diag/ 的（不进版本库 ⇒ 换机器断链）。
+def _find_writers(cfg, contents):
+    """找真实以写模式产出 cfg 的脚本。
 
-    ## 判据（2026-12-09 修正：第一版 217 处全是误报）
+    ## 判据（2026-12-09 第二次修正）
+    第一版只查「cfg 名附近 300 字符内有 open(...,'w')」
+    => 实测失效：build_ship_l2d_map.py 用
+         OUT_PATH = os.path.join(..., 'ship_l2d_map.json')
+         open(OUT_PATH, 'w')
+       cfg 名与写操作距离远，抓不到 => 报「无写入点」
+
+    ## 新判据（两条任一命中）
+    ① cfg 名附近 400 字符内有写操作
+    ② 该文件里有 `VAR = ...<cfg>...`，且 VAR 被 open(...,'w') / json.dump 使用
+    """
+    WRITE_CTX = re.compile(r"open\([^)]*['\"]w|json\.dump|write_text|\.write\(")
+    gens = []
+    for f, v in contents.items():
+        if not (f.startswith('build_') or f.startswith('extract_') or f.startswith('l2d_')):
+            continue
+        if cfg not in v:
+            continue
+
+        hit = False
+        for m in re.finditer(re.escape(cfg), v):
+            ctx = v[max(0, m.start() - 400): m.start() + 400]
+            if WRITE_CTX.search(ctx):
+                hit = True
+                break
+        if hit:
+            gens.append(f)
+            continue
+
+        for m in re.finditer(
+                r'^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*[^\n]*' + re.escape(cfg),
+                v, re.M):
+            var = m.group(1)
+            if re.search(r"open\(\s*" + re.escape(var) + r"\s*,\s*['\"]w", v):
+                hit = True
+                break
+            if re.search(r"json\.dump\([^)]*\b" + re.escape(var) + r"\b", v):
+                hit = True
+                break
+        if hit:
+            gens.append(f)
+    return gens
+
+
+def check_diag_dependencies():
+    """③ 代码里读 `.diag/` 的地方（不进版本库 ⇒ 换机器断链）。
+
+    ## 为什么放宽判据（2026-12-09 审核发现 high）
     ```
-    误报来源：把 docstring/注释里的示例路径 ("py -3 ... .diag/xxx") 也算成依赖
-    正确判据：只认**赋值给输入变量**的路径，且该变量随后被 open()/load() 读
+    第一版：只认赋值给 SRC/INPUT/IN_/FROM/SOURCE 的路径
+    ⇒ 审核实测：报 3 处，实际 **70 行 / 63 脚本** 在读 .diag
+    ⇒ 漏报里包含**管道自己在用的**：
+        update_pipeline.py:1121  json.load(open(os.path.join(ROOT,'.diag','l2d_motion_audit.json')))
+        —— st_live2d 的 motion_audit 闸门就靠它，换机器直接静默降级
     ```
-    三条同时满足：
-      ① 该行不是注释（不以 # 开头）且不在 docstring 内
-      ② 形如 `VAR = "....diag/..."` 或 `os.path.join(..., ".diag", ...)`
-      ③ 变量名含 SRC / INPUT / IN_ / FROM / P / PATH
+    ## 新判据
+    ```
+    该行含 .diag 且含 open/load/isfile/glob/listdir/stat/exists
+    排除：注释行、docstring 内、print/log 文案
+    ```
     """
     files = _py_files()
     out = []
+    READ_OPS = re.compile(r'\b(open|json\.load|load|isfile|isdir|exists|glob|listdir|stat)\s*\(')
     for f, p in files:
         v = _read(p)
-        if not v:
+        if not v or '.diag' not in v:
             continue
-        lines = v.split('\n')
         in_doc = False
-        for ln in lines:
+        for i, ln in enumerate(v.split('\n'), 1):
             s = ln.strip()
-            # 粗略跟踪三引号 docstring
             if s.count('"""') == 1:
                 in_doc = not in_doc
                 continue
             if in_doc or s.startswith('#'):
                 continue
-            # ③ 变量名判据
-            if not re.search(r'\b(SRC|INPUT|IN_|FROM|SOURCE)\w*\s*=', ln):
+            if '.diag' not in ln:
                 continue
-            # ② 路径判据
-            m = re.search(r'[\'"]([^\'"]*\.diag[\\/][^\'"]+)[\'"]', ln)
-            if m:
-                out.append({'script': f, 'diag_path': m.group(1)})
-                break
-            # os.path.join(..., ".diag", "...") 形式
-            if re.search(r'os\.path\.join\([^)]*[\'"]\.diag[\'"]', ln):
-                out.append({'script': f, 'diag_path': 'os.path.join(..., ".diag", ...)'})
-                break
+            # 排除纯日志/打印
+            if re.match(r'^(log|print)\s*\(', s):
+                continue
+            if not READ_OPS.search(ln):
+                continue
+            out.append({'script': f, 'line': i, 'code': s[:110]})
     return out
 
 
@@ -189,55 +319,68 @@ def main():
         'summary': {
             'orphan_generators': len(orph_gen),
             'configs_not_in_pipeline': len([x for x in orph_cfg
-                                            if x.get('status') in ('NOT_IN_PIPELINE',)]),
+                                            if x.get('status') == 'NOT_IN_PIPELINE']),
             'configs_no_generator': len([x for x in orph_cfg
-                                         if x.get('status') == 'NO_GENERATOR']),
+                                         if x.get('status') == 'NO_WRITER']),
+            'configs_missing': len([x for x in orph_cfg
+                                    if x.get('status') == 'MISSING_ON_DISK']),
             'diag_dependencies': len(diag_dep),
         },
     }
 
     if a.json:
         print(json.dumps(report, ensure_ascii=False, indent=2))
-        return 0 if not any(report['summary'][k] for k in
-                            ('orphan_generators', 'configs_not_in_pipeline',
-                             'configs_no_generator')) else 1
+        s = report['summary']
+        return 0 if not (s['orphan_generators'] or s['configs_not_in_pipeline']
+                         or s['configs_no_generator'] or s['diag_dependencies']) else 1
 
-    print('=' * 72)
+    print('=' * 74)
     print('管道同步检查 — scripts/verify_pipeline_sync.py')
-    print('=' * 72)
+    print('=' * 74)
 
-    print('\n① 孤儿生成器（build_*.py 不在管道里）：%d 个' % len(orph_gen))
-    print('-' * 72)
-    in_pipe = [x for x in orph_gen if x['called_by_other']]
-    no_ref = [x for x in orph_gen if not x['called_by_other']]
+    print('\n① 孤儿生成器（build_*.py 无真实调用点）：%d 个' % len(orph_gen))
+    print('-' * 74)
     for x in orph_gen:
-        mark = '  (被其它脚本调用)' if x['called_by_other'] else '  ⚠️ 完全无引用'
-        print('  %-34s%s' % (x['generator'], mark))
+        mark = '  (被 import)' if x['called_by_other'] else '  ⚠️ 完全无引用'
+        print('  %-38s%s' % (x['generator'], mark))
 
-    print('\n② 画廊配置覆盖（15 个运行时配置）：')
-    print('-' * 72)
-    print('  %-26s %-18s %s' % ('配置', '状态', '生成器'))
+    print('\n② 画廊配置覆盖（%d 个运行时配置）：' % len(RUNTIME_CONFIGS))
+    print('-' * 74)
+    print('  %-26s %-18s %s' % ('配置', '状态', '写入点'))
+    ICON = {'OK': '✅ 在管道', 'NOT_IN_PIPELINE': '❌ 不在管道',
+            'NO_WRITER': '❌ 无写入点', 'MISSING_ON_DISK': '❌ 磁盘缺失'}
     for x in orph_cfg:
-        st = x['status']
-        icon = {'OK': '✅ 在管道', 'NOT_IN_PIPELINE': '❌ 不在管道',
-                'NO_GENERATOR': '❌ 无生成器', 'MISSING_ON_DISK': '❌ 磁盘缺失'}[st]
-        g = ','.join(x.get('generators') or [])[:36]
-        print('  %-26s %-18s %s' % (x['config'], icon, g))
+        g = ','.join(x.get('generators') or [])[:34]
+        print('  %-26s %-18s %s' % (x['config'], ICON.get(x['status'], x['status']), g))
 
-    print('\n③ .diag/ 依赖（换机器会断链）：%d 处' % len(diag_dep))
-    print('-' * 72)
+    print('\n③ .diag/ 依赖（换机器会断链）：%d 行' % len(diag_dep))
+    print('-' * 74)
+    # 按脚本聚合，管道自己最优先
+    by_script = {}
     for x in diag_dep:
-        print('  %-34s → %s' % (x['script'], x['diag_path']))
+        by_script.setdefault(x['script'], []).append(x)
+    pipe_self = [s for s in by_script if s == 'update_pipeline.py']
+    if pipe_self:
+        print('  🔴 管道自己在读（最高优先）:')
+        for x in by_script['update_pipeline.py']:
+            print('     update_pipeline.py:%-5d %s' % (x['line'], x['code']))
+    others = sorted((s for s in by_script if s not in pipe_self),
+                    key=lambda s: -len(by_script[s]))
+    print('  其余脚本（%d 个）：' % len(others))
+    for s in others[:20]:
+        print('     %-40s %d 行' % (s, len(by_script[s])))
+    if len(others) > 20:
+        print('     …（还有 %d 个脚本）' % (len(others) - 20))
 
-    print('\n' + '=' * 72)
+    print('\n' + '=' * 74)
     s = report['summary']
-    print('汇总：孤儿生成器 %d ｜ 配置不在管道 %d ｜ 配置无生成器 %d ｜ .diag 依赖 %d'
+    print('汇总：孤儿生成器 %d ｜ 配置不在管道 %d ｜ 配置无写入点 %d ｜ .diag 依赖 %d 行'
           % (s['orphan_generators'], s['configs_not_in_pipeline'],
              s['configs_no_generator'], s['diag_dependencies']))
     bad = (s['orphan_generators'] or s['configs_not_in_pipeline']
            or s['configs_no_generator'] or s['diag_dependencies'])
     print('结论：%s' % ('有缺口需补' if bad else '无缺口'))
-    print('=' * 72)
+    print('=' * 74)
     return 1 if bad else 0
 
 

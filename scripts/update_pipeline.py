@@ -1752,40 +1752,54 @@ def st_l2d_configs(approved):
         return verdict('l2d_configs', True, '未签字 ⇒ 跳过，请 --approve l2d_configs')
 
     G = os.path.join(OUT, 'gallery_v2')
-    # (脚本, 产物相对路径, 最小字节数)
+    # ═══════════════════════════════════════════════════════════════
+    # 依赖顺序（2026-12-09 审核发现两处倒置，已重排）
+    #
+    # ## 审核实测的真实依赖（不是推测）
+    # ```
+    # build_costume_params.py:230   sys.exit('缺 ship_l2d_map.json：先跑 build_ship_l2d_map.py')
+    #                               ⇒ costume_params **硬依赖** ship_l2d_map
+    # build_motion_chain_map.py:65  读 costume_params.json
+    #                          :71  要求 r['n_drawables'] > 0
+    #                               ⇒ motion_chain **依赖** costume_params
+    # ```
+    # ## 第一版错在哪
+    # ```
+    # ① 顺序写成 motion_chain → costume_params → ship_l2d_map
+    #    ⇒ 干净树上 costume_params 跑在 ship_l2d_map 之前 ⇒ 必 sys.exit ⇒ 判红
+    #    ⇒ 第一版声称"按依赖序"是错的（审核实测复现）
+    # ```
+    # ## 重排后：ship_l2d_map → costume_params → motion_chain
+    # ═══════════════════════════════════════════════════════════════
     STEPS = [
-        # ① 基础层
+        # ① 基础层（只读资产，无配置依赖）
         ('build_moc3_params.py',        'moc3_params.json',          100_000),
         ('build_moc3_param_ranges.py',  'moc3_param_ranges.json',    100_000),
         ('build_l2d_shift.py',          'ship_l2d_shift.json',        10_000),
         ('extract_l2d_runtime_meta.py', 'l2d_runtime_meta.json',      10_000),
-        # ② 从 ① 派生
+
+        # ② 从 ① 派生（只读资产 + ①）
         # ⚠️ build_param_drawables.py 有两条路径（2026-12-09 实测）：
-        #    · 无参       → 只汇总 .diag/param_drawables_probe.json（不进版本库）
-        #    · --probe    → 起浏览器对每个参数设 min/max，逐 drawable 比较首顶点位移
-        # 真判据是「几何事实」（位移非零），不依赖命名语义 —— 这是正确方向。
-        #
-        # 🔴 但 --probe 依赖 CDP，本机实测**不稳定**（用户在 2026-12-09 明确指出：
-        #    "使用内置无头浏览器导致进程占用内存，应该通过电脑操控用外置 Edge"）。
-        #    实测 aerbien_3 探测时 ConnectionResetError 崩溃。
-        #
-        # ⇒ 处置：**列为可选步骤**（OPTIONAL），失败不判红，只记日志。
-        #   原因：它的产物 param_drawables.json 在磁盘上已有（6.3MB，覆盖 264 模型），
-        #   只是无法从零重建。等引入"外置 Edge + 电脑操控"的 probe 通道后
-        #   再改成必需步骤。
-        #
-        # 判据（当前）：产物存在且大小达标即算过（用已有产物）
+        #    · 无参    → 只汇总 .diag/param_drawables_probe.json（不进版本库）
+        #    · --probe → 起浏览器逐参数测 drawable 位移
+        # 真判据是「几何事实」，方向正确。
+        # 但 --probe 依赖 CDP，本机实测不稳定（用户指出：内置无头浏览器不可靠，
+        # 应改用外置 Edge）。⇒ 列为 OPTIONAL，失败不判红。
+        # ⚠️ 后果必须记账：从零重建时该产物缺失 ⇒ costume_params 退化为只用曲线判据
+        #    ⇒ 换装面板的驱动件信息静默丢失。bootstrap_rebuild --plan 应列此缺口。
         ('build_param_drawables.py',    'param_drawables.json',      100_000, [], True),
         ('build_curve_nature.py',       'curve_nature.json',         100_000),
         ('build_motion_curve_sets.py',  'motion_curve_sets.json',    100_000),
-        ('build_motion_chain_map.py',   'motion_chain.json',          10_000),
-        # ③ 行为层
-        ('build_costume_params.py',     'costume_params.json',        10_000),
+
+        # ③ 行为层（严格顺序：map → costume → chain）
         ('build_ship_l2d_map.py',       'ship_l2d_map.json',          10_000),
-        ('build_l2d_behavior.py',       'l2d_behavior/_index.json',      100),
+        ('build_costume_params.py',     'costume_params.json',        10_000),
+        ('build_motion_chain_map.py',   'motion_chain.json',          10_000),
+        ('build_l2d_behavior.py',       'l2d_behavior/_index.json',    2_000),
+
         # ④ 命中与互动区
         ('diag/extract_raycast_order.py', 'hitarea_order.json',        1_000),
-        ('diag/l2d_touch_drawable_scan.py', None, 0),   # 中间产物，见下
+        ('diag/l2d_touch_drawable_scan.py', None, 0),   # 中间产物
         ('diag/l2d_toucharea_export.py', 'touchareas.json',            1_000),
     ]
 
@@ -1808,6 +1822,29 @@ def st_l2d_configs(approved):
             (optional_fails if optional else fails).append((script, 'SCRIPT_MISSING'))
             log(f'  {"⚠️" if optional else "❌"} {script} 不存在')
             continue
+
+        # ═══ 执行前快照产物状态（2026-12-09 审核发现 blocker）═══
+        # ## 为什么必须快照
+        # ```
+        # 第一版判据只看「文件存在 + 大小 + 可解析 + 顶层非空」
+        # ⇒ 磁盘上有上一轮残留产物 ⇒ 即使脚本 rc=0 但完全不写盘，判据仍绿
+        # 审核实测（spy 让 rc=0 且不写盘）：
+        #   build_ship_l2d_map rc=0 不写盘 → ok=True 14/14 成功
+        #   build_costume_params rc=0 不写盘 → ok=True 14/14 成功
+        # ⇒ 这是"读载荷但读的是上一轮载荷"，与 DoD 6.5 的精神相悖
+        # ```
+        # ## 修法
+        # ```
+        # 执行前记 (mtime, size)；执行后要求 mtime 前进（或 size 变化）
+        # 例外：optional 步骤可能用已有产物（param_drawables），允许不变
+        # ```
+        pre_stat = None
+        if prod:
+            pp = os.path.join(G, prod)
+            if os.path.isfile(pp):
+                st0 = os.stat(pp)
+                pre_stat = (st0.st_mtime_ns, st0.st_size)
+
         t0 = time.time()
         rc, so, se = run([PY, sp] + list(extra_args), timeout=7200, echo=[])
         dt = time.time() - t0
@@ -1839,6 +1876,16 @@ def st_l2d_configs(approved):
             (optional_fails if optional else fails).append((script, f'BAD_JSON {prod}'))
             log(f'  {"⚠️ 可选" if optional else "❌"} {script} {prod} JSON 解析失败: {str(e)[:80]}')
             continue
+
+        # ═══ 新鲜度检查：产物必须比执行前新 ═══
+        if pre_stat is not None and not optional:
+            st1 = os.stat(p)
+            now_stat = (st1.st_mtime_ns, st1.st_size)
+            if now_stat == pre_stat:
+                fails.append((script, f'STALE {prod}（执行前后完全一致）'))
+                log(f'  ❌ {script} {prod} 未更新（mtime+size 完全一致 ⇒ 可能没写盘）')
+                continue
+
         oks.append((script, f'{prod} {sz//1024}KB'))
         log(f'  ✅ {script} → {prod} {sz//1024}KB ({dt:.1f}s)')
 

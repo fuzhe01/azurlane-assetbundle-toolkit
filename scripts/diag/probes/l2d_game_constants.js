@@ -141,18 +141,37 @@
    * ③ 模型 _tf        pos = live2d_offset[1..3],   scale = live2d_offset[4]
    * ```
    *
+   * ## ⚠️⚠️ 两种调用方式，只能二选一（2026-12-09 审核发现的双扣减坑）
+   * ```
+   * 产物 ship_l2d_shift.json 的 by_model 字段是 {dx, dy, offX, offY, offsetScale, scale}
+   *   **dx/dy 已经是 "l2d_shift[0] - 145" / "l2d_shift[1] - 10"**（build_l2d_shift.py 算好的）
+   *   实测：dx=0,dy=-10 有 2482 个（表外皮肤）；dx=-145,dy=-10 有 180 个（有表但 l2d_shift=[0,0]）
+   *
+   * ⇒ 若把 dx/dy 当 l2dShift 传进来，会**再减一次 145** ⇒ x 偏 173.91px
+   *
+   * 方式 A（推荐，与产物同口径）：传 dx / dy，内部**不再减** 145/10
+   * 方式 B（原始真源）：传 l2dShift 原始数组，内部减 145/10
+   * 两者都给时，**方式 A 优先**（并置 l2dShiftIgnored=true 供排查）
+   * ```
+   *
    * @param {Object} p
    *   viewW / viewH       视口宽高（CSS px）
    *   pixelsPerUnit       coreModel.getModel().canvasinfo.PixelsPerUnit
    *   internalW / internalH   internalModel.width / height（模型画布尺寸）
    *   l2dOffset           [x, y, z, scale] 来自 live2d_offset
-   *   l2dShift            [x, y, ?, scale] 来自 ship_l2d_shift.l2d_shift
-   *   skinShift           [x, y] 来自 ship_l2d_shift.skin_shift（可空）
+   *
+   *   —— 方式 A（推荐）
+   *   dx / dy             已减过 145/10 的增量（ship_l2d_shift.json 的 by_model.dx/dy）
+   *   hasShiftTable       显式声明"该皮肤是否有 shift 表"（方式 A 下用于判半身像外的分支）
+   *
+   *   —— 方式 B（原始真源）
+   *   l2dShift            [x, y, ?, scale] 来自 ship_l2d_shift.lua 的 l2d_shift（未减）
+   *
    *   painting            皮肤名（判半身像用）
    *   fill                填充系数（默认 1）
    *   zoom / offX / offY  用户微调（默认 1 / 0 / 0）
    *
-   * @returns {{scale, x, y, dragScale, pxPerPt, shiftX, shiftY, isHalfBody}}
+   * @returns {{scale, x, y, dragScale, pxPerPt, shiftX, shiftY, isHalfBody, rootScale, mode}}
    */
   function computeFraming(p) {
     p = p || {};
@@ -162,8 +181,6 @@
     const iw = Number(p.internalW) || 1;
     const ih = Number(p.internalH) || 1;
     const off = p.l2dOffset || [0, 0, 0, LIVE2D_ROOT_SCALE];
-    const shift = p.l2dShift || [0, 0, 0, 1];
-    const skin = p.skinShift || null;
     const fill = typeof p.fill === 'number' ? p.fill : 1;
     const zoom = typeof p.zoom === 'number' ? p.zoom : 1;
     const offX = typeof p.offX === 'number' ? p.offX : 0;
@@ -176,12 +193,38 @@
     // 视口 pt → 模型本地 px
     const pxPerPt = ppu / rootScale;
 
-    // 容器位移：有 shift 表时 = l2d_shift − (145, 10)；表外 = (0, −10)
-    let shiftX = 0;
-    let shiftY = -MELLOW_FALLBACK_SHIFT_Y;
-    if (shift && (shift[0] || shift[1])) {
-      shiftX = (Number(shift[0]) || 0) - MELLOW_FALLBACK_SHIFT_X;
-      shiftY = (Number(shift[1]) || 0) - MELLOW_FALLBACK_SHIFT_Y;
+    // ═══ 容器位移：两种模式，只取一种 ═══
+    let shiftX;
+    let shiftY;
+    let mode;
+
+    const hasDX = (typeof p.dx === 'number');
+    const hasDY = (typeof p.dy === 'number');
+
+    if (hasDX || hasDY) {
+      /* ── 方式 A：产物口径，dx/dy 已减过 145/10，直接用 ── */
+      shiftX = Number(p.dx) || 0;
+      shiftY = (typeof p.dy === 'number') ? Number(p.dy) : 0;
+      mode = 'delta';
+    } else {
+      /* ── 方式 B：原始真源口径，内部减 145/10 ──
+         ⚠️ 守卫必须是"表存在与否"，不能是"值非零与否"：
+            SIREN camera.js:63 `if (ctx.mainuiShift)` 判的是存在
+            实测：236 条 l2d_shift 里 182 条以 0,0 开头
+            ⇒ 用 (shift[0] || shift[1]) 会把 [0,0] 误判成"无表"
+            ⇒ 180/2715 个模型 shiftX 少减 145（x 偏 173.91px）
+            （2026-12-09 审核发现，已修） */
+      const shift = p.l2dShift;
+      const hasTable = (shift !== null && shift !== undefined
+                        && typeof shift === 'object' && shift.length >= 2);
+      if (hasTable) {
+        shiftX = (Number(shift[0]) || 0) - MELLOW_FALLBACK_SHIFT_X;
+        shiftY = (Number(shift[1]) || 0) - MELLOW_FALLBACK_SHIFT_Y;
+      } else {
+        shiftX = 0;
+        shiftY = -MELLOW_FALLBACK_SHIFT_Y;
+      }
+      mode = 'raw';
     }
 
     // 半身像老皮肤：容器 y 被半身公式覆盖
@@ -210,6 +253,7 @@
       scale, x, y, dragScale, pxPerPt,
       shiftX, shiftY, isHalfBody,
       rootScale,
+      mode,          // 'delta'（产物口径）| 'raw'（真源口径）
     };
   }
 
@@ -222,7 +266,16 @@
    * 新: progress += SMOOTH_RATE * dt        ⇒ 配置 100ms 实际耗 167ms（真源）
    * ```
    *
-   * @param {Object} st    状态 { start, target, progress, smoothTime }
+   * ## ⚠️ 必须回写 st.value（2026-12-09 审核发现）
+   * ```
+   * 真源 live2ddrag.lua:821 比的是 slot0.parameterValue —— **每帧由 setParameterValue 更新的当前值**
+   * 若本函数只 return 不写回 st.value，调用方的死区判定就会一直拿初始值比
+   * ⇒ 第一版 bug：连调 4 帧 st.value 恒为 0，返回值却从 0.5 走到 2.0
+   * ⇒ 已修：函数内 st.value = value 后再 return
+   * ```
+   *
+   * @param {Object} st    状态 { start, target, progress, smoothTime, value? }
+   *                       **value 会被本函数写回**
    * @param {number} dt    本帧步长（秒）
    * @returns {{value, done}}
    */
@@ -232,15 +285,19 @@
     const target = Number(st.target) || 0;
     const smoothTime = Number(st.smoothTime) || 0;
     let progress = Number(st.progress) || 0;
+    // 当前值：优先用 st.value（上一帧写回的），否则退回 start
+    const cur = (typeof st.value === 'number') ? st.value : start;
 
     // 死区：差 < VALUE_EPS 直接贴合（S8）
-    if (Math.abs((st.value != null ? st.value : start) - target) < VALUE_EPS) {
+    if (Math.abs(cur - target) < VALUE_EPS) {
       st.progress = 0;
+      st.value = target;                  // ← 回写
       return { value: target, done: true };
     }
     // 无平滑 ⇒ 立即到位
     if (smoothTime <= 0) {
       st.progress = 0;
+      st.value = target;                  // ← 回写
       return { value: target, done: true };
     }
     // 推进（S8b）
@@ -248,6 +305,7 @@
     st.progress = progress;
     const k = progress / smoothTime;
     const value = start + (target - start) * k;
+    st.value = value;                     // ← 回写（关键修复）
     return { value, done: progress >= smoothTime };
   }
 

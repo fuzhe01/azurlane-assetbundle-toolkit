@@ -67,13 +67,56 @@ FILE_MAP = {
     'camerafixmgr.lua':      'view/newmain/view/camerafixmgr.lua',
     'spinepainting.lua':     'view/ship/spinepainting.lua',
     'spinepaintingconst.lua': 'view/ship/spinepaintingconst.lua',
+    # ═══ 2026-12-09 审核发现漏掉的 6 个（共 20 处引用）═══
+    'mainpaintingshift.lua':    'view/newmain/theme/mainpaintingshift.lua',      # 7 处
+    'newmainmellowtheme.lua':   'view/newmain/theme/newmainmellowtheme.lua',     # 6 处
+    'newmainclassictheme.lua':  'view/newmain/theme/newmainclassictheme.lua',    # 1 处
+    'event.lua':                'framework/event/event.lua',                     # 3 处
+    'time.lua':                 'framework/tolua/unityengine/time.lua',          # 2 处
+    'mathssupport.lua':         'support/helpers/mathssupport.lua',              # 1 处
 }
 
-# 显式文件引用形如 "live2dpainting.lua:231"
-FILE_REF = re.compile(r'\b(live2d[a-z]*|mainpaintingview|mainlive2dpainting'
-                      r'|spinepainting[a-z]*|camerafixmgr)\.lua:(\d+)')
-# 简称引用形如 "DD:1234" 或 "DD: 1234"
+# ═══ 2026-12-09 审核发现两个 blocker，已修 ═══
+# ## blocker 1：FILE_REF 是白名单正则，静默漏掉 20/79 处引用
+# ```
+# 旧：r'\b(live2d[a-z]*|mainpaintingview|mainlive2dpainting|spinepainting[a-z]*|camerafixmgr)\.lua:(\d+)'
+# 实测规格书有 79 处 `文件.lua:N`，旧正则只抓到 59 处
+# 漏的：mainpaintingshift.lua(7) / newmainmellowtheme.lua(6) / event.lua(3)
+#       time.lua(2) / newmainclassictheme.lua(1) / mathssupport.lua(1)
+# ⇒ 漏的形式是**静默**：名字不在白名单 ⇒ 既不进 refs，也不报 NOT_IN_FILE_MAP
+# ⇒ 补全映射后立刻抓到 2 处真错误（mainpaintingshift.lua:31 和 :27 都是空行）
+# ```
+# ## blocker 2：判据无内容区分力
+# ```
+# 旧判据只有：越界 / 空行 / 纯注释
+# 审核实测：把 25 个引用行全部替换为完全不同的代码（行数不变）
+#   ⇒ 仍然「全部 59 处引用看起来有效」EXIT=0
+# ⇒ 只能撞运气发现漂移（行移位后恰好落到空行）
+# ```
+# ## 修法
+# ```
+# ① FILE_REF 改成通用匹配 `([A-Za-z0-9_]+)\.lua:(\d+)`，未知名字报 NOT_IN_FILE_MAP
+# ② 加**内容指纹**：把 lua:N 那行的规范化文本（去空白）记进台账，
+#    比对时不同即报 CONTENT_DRIFT —— 这是唯一能挡住"内容变了但行数没变"的办法
+# ```
+
+# 通用：任何 `名字.lua:行号`
+FILE_REF = re.compile(r'\b([A-Za-z0-9_]+)\.lua[:：](\d+)')
+# DD 简称（实测规格书里 0 处，保留以便未来）
 DD_REF = re.compile(r'\bDD[:：]\s*(\d+)')
+
+# 内容指纹台账（与 LUA_PROVENANCE 并列）
+FINGERPRINT = os.path.join(ROOT, 'docs', 'SPEC_REF_FINGERPRINTS.json')
+
+
+def _norm_line(s):
+    """行的规范化文本：去首尾空白 + 压缩内部空白 + 去行尾注释。"""
+    s = (s or '').strip()
+    # 去 lua 行尾注释（不处理字符串内的 --，够用）
+    i = s.find('--')
+    if i > 0:
+        s = s[:i].rstrip()
+    return re.sub(r'\s+', ' ', s)
 
 
 def _lua_roots():
@@ -114,6 +157,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--verbose', action='store_true')
     ap.add_argument('--json', action='store_true')
+    ap.add_argument('--update-fp', action='store_true', dest='update_fp',
+                    help='建立/更新内容指纹台账（docs/SPEC_REF_FINGERPRINTS.json）')
     a = ap.parse_args()
 
     if not os.path.isfile(SPEC):
@@ -129,10 +174,13 @@ def main():
         for m in DD_REF.finditer(ln):
             refs.append((i, DD_TARGET, int(m.group(1)), ln.strip()[:80]))
         for m in FILE_REF.finditer(ln):
+            # 通用 FILE_REF 的 group(1) 是名字（不含 .lua），补回来
             fname = m.group(1) + '.lua'
             target = FILE_MAP.get(fname)
             if target is None:
-                # 未在映射表里：记为未知目标，最后由 bad 报出来
+                # 未在映射表里：记为未知目标，最后由 bad 报 NOT_IN_FILE_MAP
+                # ⚠️ 2026-12-09 修：旧白名单正则会让这些名字**静默消失**
+                #   （20/79 处引用被漏掉），现在通用匹配 + UNKNOWN 标记 = 显式暴露
                 target = 'UNKNOWN:' + fname
             refs.append((i, target, int(m.group(2)), ln.strip()[:80]))
 
@@ -152,6 +200,16 @@ def main():
         cache[target] = _readlines(p) if p else None
 
     bad = []
+    # 内容指纹比对（blocker 2 的修法）
+    fps = {}
+    if os.path.isfile(FINGERPRINT):
+        try:
+            fps = json.load(io.open(FINGERPRINT, encoding='utf-8'))
+        except Exception:
+            fps = {}
+    content_drifts = []
+    fp_now = {}
+
     for spec_line, target, lua_line, snippet in refs:
         if target.startswith('UNKNOWN:'):
             bad.append({'spec_line': spec_line, 'target': target, 'lua_line': lua_line,
@@ -171,11 +229,30 @@ def main():
             bad.append({'spec_line': spec_line, 'target': target, 'lua_line': lua_line,
                         'reason': why,
                         'content': (content[lua_line - 1] or '')[:60]})
+            continue
+
+        # 内容指纹
+        key = '%s:%d' % (target, lua_line)
+        cur_norm = _norm_line(content[lua_line - 1])
+        fp_now[key] = cur_norm
+        old = fps.get(key)
+        if old is not None and old != cur_norm:
+            content_drifts.append({
+                'spec_line': spec_line, 'target': target, 'lua_line': lua_line,
+                'old': old[:70], 'now': cur_norm[:70],
+            })
 
     if a.json:
-        print(json.dumps({'total_refs': len(refs), 'suspicious': bad},
+        print(json.dumps({'total_refs': len(refs), 'suspicious': bad,
+                          'content_drifts': content_drifts},
                          ensure_ascii=False, indent=2))
-        return 1 if bad else 0
+        return 1 if (bad or content_drifts) else 0
+
+    if a.update_fp:
+        io.open(FINGERPRINT, 'w', encoding='utf-8', newline='\n').write(
+            json.dumps(fp_now, ensure_ascii=False, indent=1, sort_keys=True))
+        print('已写内容指纹台账: %s（%d 条）' % (FINGERPRINT, len(fp_now)))
+        return 0
 
     print('=' * 74)
     print('规格书行号校验 — scripts/verify_spec_refs.py')
@@ -185,8 +262,14 @@ def main():
     for _, t, _, _ in refs:
         by_file[t] = by_file.get(t, 0) + 1
     for t, n in sorted(by_file.items(), key=lambda x: -x[1]):
-        loaded = '✅' if cache.get(t) is not None else '❌ 文件缺失'
-        print('  %-42s %3d 处  %s' % (t, n, loaded))
+        loaded = '✅' if cache.get(t) is not None else '❌ 文件缺失/未映射'
+        print('  %-48s %3d 处  %s' % (t, n, loaded))
+
+    if not fps:
+        print()
+        print('⚠️ 内容指纹台账不存在：%s' % FINGERPRINT)
+        print('   当前只能做「范围/空行/注释」三类粗检查，发现不了"内容变了但行数没变"。')
+        print('   建立台账：py -3 scripts/verify_spec_refs.py --update-fp')
 
     if a.verbose and not bad:
         print('\n全部引用：')
@@ -196,22 +279,33 @@ def main():
             print('  规格L%-5d → %s:%-5d  %s' % (spec_line, target.split('/')[-1],
                                                 lua_line, (got or '').strip()[:60]))
 
-    if not bad:
-        print('\n✅ 全部 %d 处引用看起来有效（行号在范围内、非空行/注释）' % len(refs))
+    if not bad and not content_drifts:
+        print('\n✅ 全部 %d 处引用有效（范围内 + 非空行/注释 + 内容指纹一致）' % len(refs))
         print('=' * 74)
         return 0
 
-    print('\n⚠️ %d 处可疑引用：' % len(bad))
-    print('-' * 74)
-    for b in bad:
-        extra = ''
-        if b['reason'] == 'OUT_OF_RANGE':
-            extra = '（文件只有 %d 行）' % b['total']
-        elif b.get('content') is not None:
-            extra = '  内容: %r' % b['content']
-        print('  规格L%-5d → %s:%-5d  %-14s%s'
-              % (b['spec_line'], b['target'].split('/')[-1],
-                 b['lua_line'], b['reason'], extra))
+    if bad:
+        print('\n⚠️ %d 处可疑引用：' % len(bad))
+        print('-' * 74)
+        for b in bad:
+            extra = ''
+            if b['reason'] == 'OUT_OF_RANGE':
+                extra = '（文件只有 %d 行）' % b['total']
+            elif b.get('content') is not None:
+                extra = '  内容: %r' % b['content']
+            print('  规格L%-5d → %s:%-5d  %-14s%s'
+                  % (b['spec_line'], b['target'].split('/')[-1],
+                     b['lua_line'], b['reason'], extra))
+
+    if content_drifts:
+        print('\n🔴 %d 处**内容漂移**（行号对但内容变了）：' % len(content_drifts))
+        print('-' * 74)
+        for d in content_drifts:
+            print('  规格L%-5d → %s:%-5d' % (d['spec_line'], d['target'].split('/')[-1],
+                                             d['lua_line']))
+            print('      台账: %s' % d['old'])
+            print('      现在: %s' % d['now'])
+
     print('\n处置：逐个核对上面列出的位置，把规格书里的行号改到当前 lua 的正确位置')
     print('=' * 74)
     return 1

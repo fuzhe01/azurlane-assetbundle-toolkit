@@ -80,27 +80,66 @@ console.log('\n=== ② computeFraming（三层嵌套公式）===');
   near('  且 scale 减半', r2.scale / r.scale, 0.5, 1e-9);
 }
 
-// ══════════ ③ 有 shift 表 ══════════
-console.log('\n=== ③ 有 shift 表（l2d_shift 非默认）===');
+// ══════════ ③ shift 表：两种模式 + [0,0] 守卫 ══════════
+console.log('\n=== ③ shift 表（2026-12-09 审核修的双扣减坑）===');
 {
-  const r = C.computeFraming({
-    viewW: 1600, viewH: 900,
-    pixelsPerUnit: 1000,
-    internalW: 2048, internalH: 2048,
-    l2dOffset: [0, 0, 0, 52],
-    l2dShift: [200, 100, 0, 1],       // l2d_shift = [200, 100]
-    painting: 'some_ship',
-  });
-  near('shiftX = 200 - 145 = 55', r.shiftX, 55, 1e-9);
-  near('shiftY = 100 - 10 = 90', r.shiftY, 90, 1e-9);
-
-  // 阴性：改 l2d_shift[0]，shiftX 必须变
-  const r2 = C.computeFraming({
+  /* ═══ 方式 B（原始真源口径）═══ */
+  const rB = C.computeFraming({
     viewW: 1600, viewH: 900, pixelsPerUnit: 1000,
     internalW: 2048, internalH: 2048, l2dOffset: [0, 0, 0, 52],
-    l2dShift: [300, 100, 0, 1], painting: 'some_ship',
+    l2dShift: [200, 100, 0, 1],
+    painting: 'some_ship',
   });
-  near('阴性: l2d_shift[0]=300 ⇒ shiftX=155', r2.shiftX, 155, 1e-9);
+  eq('方式B mode', rB.mode, 'raw');
+  near('方式B shiftX = 200-145 = 55', rB.shiftX, 55, 1e-9);
+  near('方式B shiftY = 100-10 = 90', rB.shiftY, 90, 1e-9);
+
+  /* ═══ ★ 关键：l2dShift=[0,0] 必须判定为"有表" ═══
+     第一版守卫 `(shift[0] || shift[1])` 把 [0,0] 误判成"无表"
+     ⇒ 180/2715 个模型 shiftX 少减 145（x 偏 173.91px）
+     真源 SIREN camera.js:63 判的是 `if (ctx.mainuiShift)`（存在与否） */
+  const rB0 = C.computeFraming({
+    viewW: 1600, viewH: 900, pixelsPerUnit: 1000,
+    internalW: 2048, internalH: 2048, l2dOffset: [0, 0, 0, 52],
+    l2dShift: [0, 0, 0, 1],              // ← 合法但全零
+    painting: 'some_ship',
+  });
+  near('★ l2dShift=[0,0] ⇒ shiftX = -145（有表！）', rB0.shiftX, -145, 1e-9);
+  near('★ l2dShift=[0,0] ⇒ shiftY = -10', rB0.shiftY, -10, 1e-9);
+
+  /* ═══ 方式 A（产物口径 dx/dy，已减过 145/10）═══ */
+  const rA = C.computeFraming({
+    viewW: 1600, viewH: 900, pixelsPerUnit: 1000,
+    internalW: 2048, internalH: 2048, l2dOffset: [0, 0, 0, 52],
+    dx: 45.4, dy: -10,                   // ← ship_l2d_shift.json 的 by_model.dx/dy
+    painting: 'some_ship',
+  });
+  eq('方式A mode', rA.mode, 'delta');
+  near('方式A shiftX = dx = 45.4（不再减 145）', rA.shiftX, 45.4, 1e-9);
+  near('方式A shiftY = dy = -10', rA.shiftY, -10, 1e-9);
+
+  /* ═══ 方式 A 与方式 B 对同一皮肤的等价性 ═══
+     l2d_shift=[190.4, 0]  ⇒ dx = 190.4-145 = 45.4（build_l2d_shift.py 的算法） */
+  const rB2 = C.computeFraming({
+    viewW: 1600, viewH: 900, pixelsPerUnit: 1000,
+    internalW: 2048, internalH: 2048, l2dOffset: [0, 0, 0, 52],
+    l2dShift: [190.4, 0, 0, 1],
+    painting: 'some_ship',
+  });
+  near('★ 方式B(l2d_shift=190.4) shiftX', rB2.shiftX, 45.4, 1e-6);
+  near('★ 与方式A(dx=45.4) 一致', rB2.shiftX, rA.shiftX, 1e-6);
+  near('★ x 坐标也一致', rB2.x, rA.x, 1e-6);
+
+  /* ═══ 阴性：方式 A 优先（两者都给时用 dx/dy）═══ */
+  const rBoth = C.computeFraming({
+    viewW: 1600, viewH: 900, pixelsPerUnit: 1000,
+    internalW: 2048, internalH: 2048, l2dOffset: [0, 0, 0, 52],
+    dx: 45.4, dy: -10,
+    l2dShift: [200, 100, 0, 1],           // ← 与 dx/dy 不一致
+    painting: 'some_ship',
+  });
+  eq('阴性: 两者都给时 mode=delta', rBoth.mode, 'delta');
+  near('阴性: 用 dx 不用 l2dShift', rBoth.shiftX, 45.4, 1e-9);
 }
 
 // ══════════ ④ 半身像皮肤 ══════════
@@ -157,6 +196,13 @@ console.log('\n=== ⑤ stepSmooth（S8b: 1.67× 拉伸）===');
   near('  值 = 0.06/0.1 = 0.6', v, 0.6, 1e-6);
   eq('  还没到位', frames, 6);
 
+  /* ═══ 2026-12-09 审核发现的 bug：stepSmooth 必须回写 st.value ═══
+     第一版只 return 不写回 ⇒ 连调 4 帧 st.value 恒为 0，返回值却从 0.5 走到 2.0
+     真源 live2ddrag.lua:821 比的是 slot0.parameterValue（每帧更新的当前值）
+     ⇒ 不回写等价于"拿初始值比死区" */
+  near('★ st.value 已回写（= 返回值 0.6）', st.value, 0.6, 1e-6);
+  eq('★ st.value 与返回值一致', st.value === v, true);
+
   // 继续走到 0.1667s（约 10 帧）应到位
   let done = false, total = 6;
   while (!done && total < 30) {
@@ -167,6 +213,7 @@ console.log('\n=== ⑤ stepSmooth（S8b: 1.67× 拉伸）===');
   near('总帧数 ≈ 0.1667/dt = 10 帧', total, 10, 1.2);
   eq('  到位', done, true);
   near('  最终值 = target', C.stepSmooth(st, dt).value, 1, 1e-9);
+  near('★ 到位后 st.value 也是 target', st.value, 1, 1e-9);
 
   // 阴性：smoothTime 翻倍 ⇒ 帧数翻倍
   const st2 = { start: 0, target: 1, progress: 0, smoothTime: 0.2, value: 0 };

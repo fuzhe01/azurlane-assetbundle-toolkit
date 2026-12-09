@@ -43,6 +43,7 @@ SIREN 的 `pull_lua.js` 就是拉这个仓库。
     2 = 找不到快照
 """
 import argparse
+import hashlib
 import io
 import json
 import os
@@ -159,6 +160,57 @@ def main():
     print('社区   : %s  (%.1f KB)' % (snap, os.path.getsize(snap) / 1024))
     print()
 
+    # ═══ 🔴 2026-12-09 审核发现的 blocker：必须检查两源是否同一文件 ═══
+    # ## 为什么必须查
+    # ```
+    # 实测 .diag/ref_siren/.../ship_l2d.lua 与 D:\AzurLaneLuaScripts\CN\...\ship_l2d.lua
+    #   md5 都是 9CCF58EC1999DCC560BD115207285229（4085824 字节）
+    # ⇒ 它们是**同一个文件**
+    # ⇒ 拿 A 和 A 比必然一致，"交叉校验"变成同源自比
+    # ⇒ 原先得出的"我们的解密是正确的、噪声不是我们引入的"这个结论**逻辑上不成立**
+    # ```
+    # ## 只能证明的事
+    # ```
+    # inputs/azdata/ship_l2d.json 的 parameter/draw_able_name 两字段
+    #   忠实投影自 ship_l2d.lua（投影保真）
+    # 不能证明：解密过程正确、噪声归属
+    # ```
+    ours_p = os.path.join(ROOT, 'inputs', 'azdata', 'ship_l2d.json')
+    # 我们真源可能在 AL_LUA_ROOT
+    our_lua = None
+    for cand in [
+        os.path.join(os.environ.get('AL_LUA_ROOT', ''), 'sharecfg', 'ship_l2d.lua'),
+        os.path.join(r'D:\AzurLaneLuaScripts\CN', 'sharecfg', 'ship_l2d.lua'),
+    ]:
+        if cand and os.path.isfile(cand):
+            our_lua = cand
+            break
+
+    def _md5(p):
+        h = hashlib.md5()
+        with io.open(p, 'rb') as f:
+            while True:
+                b = f.read(1 << 20)
+                if not b:
+                    break
+                h.update(b)
+        return h.hexdigest()
+
+    snap_md5 = _md5(snap)
+    our_md5 = _md5(our_lua) if our_lua else None
+    print('社区快照 md5: %s' % snap_md5)
+    print('我们真源 md5: %s' % (our_md5 or '（未找到）'))
+    print()
+
+    SAME_SOURCE = (our_md5 is not None and snap_md5 == our_md5)
+    if SAME_SOURCE:
+        print('🔴🔴 严重：两源是**同一个文件**（md5 相同）')
+        print('    ⇒ 本次比对是「同源自比」，不能证明解密正确性')
+        print('    ⇒ 只能证明 inputs/azdata/ship_l2d.json 的两字段忠实投影自该 lua')
+        print('    ⇒ 欲做真正的独立交叉校验，需要一个**来源不同**的快照')
+        print('       （如 GitHub 上游的另一个 commit / 另一服务器版本）')
+        print()
+
     ours = json.load(io.open(OURS, encoding='utf-8'))
     our_keys = set(str(k) for k in ours.keys())
 
@@ -248,10 +300,22 @@ def main():
     print()
     print('=' * 74)
     bad = len(only_ours) or len(only_comm) or len(result['field_diffs'])
-    print('结论：%s' % ('有差异需人工判断' if bad else '一致'))
-    print('  注：差异不等于错误 —— 可能是"我们解包更新"或"社区快照滞后"。')
-    print('     判据顺序：游戏实测 > 资产事实 > 两源一致 > 单源。')
+    if bad:
+        print('结论：有差异需人工判断')
+        print('  注：差异不等于错误 —— 可能是"我们解包更新"或"社区快照滞后"。')
+        print('     判据顺序：游戏实测 > 资产事实 > 两源一致 > 单源。')
+    elif SAME_SOURCE:
+        print('结论：⚠️ **无法判定**（两源同一文件）')
+        print('  本次"0 差异"是自比的结果，不构成独立校验。')
+        print('  能得出的唯一结论：inputs/azdata/ship_l2d.json 的')
+        print('    parameter / draw_able_name 两字段忠实投影自 ship_l2d.lua。')
+    else:
+        print('结论：两源一致（投影保真 + 独立源互证）')
+        print('  判据顺序：游戏实测 > 资产事实 > 两源一致 > 单源。')
     print('=' * 74)
+    result['same_source'] = SAME_SOURCE
+    result['snap_md5'] = snap_md5
+    result['our_md5'] = our_md5
     return 1 if bad else 0
 
 

@@ -12979,3 +12979,159 @@ py -3 -c "import sys;sys.path.insert(0,r'scripts');import paths as P;print('ROOT
 原计划本批加「改 L2D 代码未同步管道 → 警告不拦下」
 本批聚焦硬编码清理，闸门留到下一轮（避免一次改两件事）
 ```
+
+---
+
+## WF-167 审核驱动修复（2026-12-09 20:30）
+
+### 背景：3 个审核子代理返回 3 个 REJECT + 5 个 NEEDS_FIX
+
+审核发现的问题里，有几条推翻了我此前的结论。逐条修。
+
+### 🔴 批 9 更正：所谓"交叉校验"是同源自比，原结论不成立
+
+**审核证据（我自己复现确认）**：
+```
+社区快照 .diag/ref_siren/.../ship_l2d.lua  md5 = 9CCF58EC1999DCC560BD115207285229
+我们真源 D:\AzurLaneLuaScripts\CN\...\ship_l2d.lua  md5 = 9CCF58EC1999DCC560BD115207285229
+⇒ **完全相同**（4085824 字节）
+```
+
+**我此前的错误结论**：
+> 我们的解密是正确的 —— 3900×2 字段全一致 ⇒ 真源噪声不是我们引入的
+
+**为什么不成立**：拿 A 和 A 比必然一致。
+
+**只能证明的**：`inputs/azdata/ship_l2d.json` 的 `parameter` / `draw_able_name`
+两字段忠实投影自 `ship_l2d.lua`（投影保真）。
+**不能证明**：解密过程正确、噪声归属。
+
+**修法**：`crosscheck_lua_snapshot.py` 加 md5 比对，两源相同时显式报
+`🔴🔴 两源是同一个文件（同源自比）`，并在结论区输出「⚠️ 无法判定」而非「一致」。
+
+### 🔴 批 6 修复：verify_spec_refs 假绿 + 静默漏 20/79 处
+
+**审核证据**：
+```
+① 把 25 个被引用行全部改成完全不同的代码（行数不变）
+   ⇒ 仍报「✅ 全部 59 处引用看起来有效」EXIT=0
+② 规格书实际有 79 处 `文件.lua:N`，旧白名单正则只抓到 59 处
+   漏的：mainpaintingshift(7) / newmainmellowtheme(6) / event(3)
+        / time(2) / newmainclassictheme(1) / mathssupport(1)
+   漏的形式是**静默**：名字不在白名单 ⇒ 既不进 refs 也不报 NOT_IN_FILE_MAP
+```
+
+**修法**：
+```
+① FILE_REF 改成通用 `([A-Za-z0-9_]+)\.lua:(\d+)`，未知名字报 NOT_IN_FILE_MAP
+② 补全 FILE_MAP 的 6 个映射（实际路径已定位）
+③ 加**内容指纹**：把 lua:N 那行的规范化文本记进 docs/SPEC_REF_FINGERPRINTS.json
+   比对时不同即报 CONTENT_DRIFT
+```
+
+**修复后立刻抓到 5 处真错误**（原先全被假绿掩盖）：
+```
+规格L2516  → mainpaintingshift.lua:31   EMPTY（空行）
+规格L2524  → mainpaintingshift.lua:27   EMPTY（空行）
+规格L4641  → event.lua:224              OUT_OF_RANGE（该文件只有 13 行）
+规格L4642  → event.lua:224              OUT_OF_RANGE
+规格L4656  → event.lua:224              OUT_OF_RANGE
+```
+
+**阳性验证（59 → 79 处）**：
+```
+view/ship/live2ddrag.lua                          35 处 ✅
+view/ship/live2dpainting.lua                       8 处 ✅
+view/newmain/theme/mainpaintingshift.lua           7 处 ✅（新增）
+view/newmain/view/painting/mainlive2dpainting.lua  7 处 ✅
+view/newmain/theme/newmainmellowtheme.lua          6 处 ✅（新增）
+view/newmain/view/mainpaintingview.lua             5 处 ✅
+view/ship/live2d.lua                               4 处 ✅
+framework/event/event.lua                          3 处 ✅（新增）
+framework/tolua/unityengine/time.lua               2 处 ✅（新增）
+view/newmain/theme/newmainclassictheme.lua         1 处 ✅（新增）
+support/helpers/mathssupport.lua                   1 处 ✅（新增）
+```
+
+**内容指纹的阴性对照（关键）**：
+```
+改 view/ship/live2ddrag.lua:1006（行数不变 1547，内容换成完全不同的代码）
+  ⇒ 🔴 2 处内容漂移（行号对但内容变了）
+     台账: if slot1 == Live2DPainting.DRAG_TIME_ACTION then
+     现在: local __FP_TEST_MUTATION_9999__ = function() return 9999 end
+  ⇒ EXIT=1
+⇒ 指纹有真区分力，挡住了"内容变了但行数没变"这个最危险的漂移形态
+```
+
+### 🔴 批 4 修复：依赖顺序倒置 + judge 被残留产物骗过
+
+**审核证据**：
+```
+① build_costume_params.py:230  sys.exit('缺 ship_l2d_map.json')
+   ⇒ costume_params **硬依赖** ship_l2d_map
+   但第一版 STEPS 顺序是 motion_chain → costume_params → ship_l2d_map
+   ⇒ 干净树上必 sys.exit ⇒ 判红
+② build_motion_chain_map.py:65 读 costume_params.json
+   ⇒ motion_chain **依赖** costume_params
+③ spy 让 rc=0 但不写盘：
+   build_ship_l2d_map rc=0 不写盘 → ok=True 14/14 成功（假绿）
+```
+
+**修法**：
+```
+① 重排：ship_l2d_map → costume_params → motion_chain
+② judge 加**新鲜度检查**：执行前记 (mtime_ns, size)，执行后要求变化
+   未变化 ⇒ 报 STALE（除非该步骤 optional）
+③ l2d_behavior/_index.json 的阈值 100 B → 2000 B（索引应含 264 个模型名）
+```
+
+### 🔴 批 2 修复：「在管道」判据被一行注释骗过
+
+**审核证据**：
+```
+把脚本名写成 update_pipeline.py 末尾的一行注释
+  ⇒ 孤儿计数从 30 掉回 29（一行注释就洗白）
+更严重：anim_state.json 被误判"✅ 在管道"
+  实际 extract_anim_state.py 在管道里**零调用点**
+  （只有 L1096 注释和 L1113 日志文案提到它）
+```
+
+**修法**：
+```
+① _pipeline_call_sites()：只抽**真实调用**
+   - run([PY, 'scripts/xxx.py', ...])  字面量
+   - STEPS 表元组首元素 ('xxx.py', 'prod.json', N)
+   - _cmd('xxx.py')
+   ⇒ 识别出 44 个真实调用点
+② .diag 依赖判据放宽：报 3 处 → **70 行**（63 脚本）
+   含管道自己：update_pipeline.py:1121 读 .diag/l2d_motion_audit.json
+③ 配置写入点判据：加变量间接检测（OUT_PATH = ...; open(OUT_PATH,'w')）
+   ⇒ 15 个配置中 12 个 ✅ 在管道，3 个确认无写入点
+```
+
+### 修后实测（verify_pipeline_sync）
+
+```
+① 孤儿生成器：30 个（原 38，去掉被 STEPS 表识别的 8 个）
+② 配置覆盖：12/15 在管道
+   anim_state.json      ❌ 无写入点  ← 审核员对，extract_anim_state 无调用
+   skin_voice.json      ❌ 无写入点  ← 实际由 extract_cv_voice.py 写（变量间接，未识别）
+   skin_words.json      ❌ 无写入点  ← 实际由 build_skin_words.py 写（同上）
+③ .diag 依赖：70 行
+   🔴 管道自己在读：
+      update_pipeline.py:1121  json.load(open(...'.diag','l2d_motion_audit.json'...))
+      update_pipeline.py:1122  if os.path.isfile(...'.diag','l2d_motion_audit.json'...)
+```
+
+### 待办（审核发现但我尚未修）
+
+```
+批 7  verify_determinism 的 ts_keys 子串匹配会把 limit_time 误判成时间戳
+批 7  RANDOM 分类代码里不存在（docstring 与实现不符）
+批 7  "848.3KB" 是 l2d_costume_params_scan.py 的产物，不是 build_costume_params 的旧版
+批 8  l2d_test_clock 的 installBrowserOverride 是死代码（页面 __l2Now 出现 0 次）
+批 8  l2d_test_fakes 的 makeModel 缺 on/off/update（页面 8+5+5 处调用）
+批 8  l2d_test_trace 的 compareStates 默认 [] ⇒ 状态漂移测不到
+批 11 另外 3 个配置拆了但页面未接入（43.5MB 无效产出）
+批 10 computeFraming 的双扣减坑已修，但接线时仍需注意
+```

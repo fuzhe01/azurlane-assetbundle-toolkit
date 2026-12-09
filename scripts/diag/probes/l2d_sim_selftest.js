@@ -141,7 +141,7 @@ console.log('\n=== ⑤ 真实模块逻辑（不是只加载，要真跑）===');
          return m[1] === '' ? 1 : parseInt(m[1], 10);
        ⇒ **代码是对的，我的预期错了**。
        ⇒ 这正是「判据要读载荷本身」的价值：测试逼我去读实现，而不是凭想象。
-       ⚠️ 这条与 LIVE2D_MECHANISM_SPEC L3030 的「idle=0 → 'idle' 组」看似矛盾：
+       ⚠️ 这条与 LIVE2D_MECHANISM_SPEC L2167 的「idle=0 → 'idle' 组」看似矛盾：
           那里说的是**参数值** idle=0，这里说的是**组名序号** 'idle'→1。
           两者是不同坐标系，都正确。 */
     if (typeof U._idleNumOf === 'function') {
