@@ -14469,3 +14469,81 @@ l2dShift [145,10] → x=672.71, y=422.71
 ② 我先查了模块的导出方式（UMD vs 纯 Node），没有瞎接
 ③ 接入后**真调一次并贴返回值**，而不是只看 typeof === 'function'
 ```
+
+---
+
+## WF-183 批 14-2：HUD 可视面板（2026-12-10 01:30）
+
+### 采纳来源与差异标记
+
+| | SIREN | 我们 |
+|---|---|---|
+| 框架 | Vue SFC | 原生 JS + DOM（画廊无构建链） |
+| 组织 | 7 个 `.vue` | 1 个 JS 文件里的 8 个 render 函数 |
+| 折叠 | `GroupSection.vue` | `<details>/<summary>`，零依赖 |
+
+来源：`src/components/hud/HudPanel.vue` + `groups/*.vue`
+
+### 8 个分组
+
+```
+机器   idle / 白名单 / 落账 / 按压锁 / 按住 / 播放中
+参数   各机器参数实时值（截断 8 条 + "还有 N 个"）
+判定门 zone [lo,hi] = value (%) + 刻度条
+动作   组名 / clip 数 / 回落依据 / clip 列表
+状态   drawable 总数 / 亮着数(%) / 残留组
+差分   参与比较数 / 逐条 [nature]
+交互点 判定区数 / 可点数 / 不可点原因分布 / 可点坐标
+取景   zoom / offX / offY / dragScale / model.scale
+```
+
+### 准入方式
+
+```
+<Ctrl+Shift+H> 切换，或控制台 __l2HudPanelToggle(true)
+默认关闭，不干扰正常浏览
+```
+
+### 端到端实测（真页面 aerbien_3）
+
+```
+头部      t=25.314s  aerbien_3  group=idle
+section   8 个
+kv        41 个
+文本      948 字符
+
+实际内容：
+  机器     idle=1 播放中
+  参数     29 个 (29)
+  判定门   0 门（该模型确无 type11）
+  动作     idle / clip 数=34
+  状态     639/867
+  差分     640 条
+  交互点   25 区
+  取景     zoom=1
+
+可关闭、可再开 ⇒ 总判定 PASS
+```
+
+### 自测：49 项全过（6 个阴性对照）
+
+```
+① install/toggle  ② 头部  ③ 机器组  ④ 参数截断  ⑤ 判定门刻度条
+⑥ 交互点 onScreen 统计  ⑦ 状态/差分/取景  ⑧ 空数据  ⑨ 折叠
+```
+
+**踩坑**：第一版 DOM stub 的 `textContent` setter/getter 冲突
+```
+render() 里 root.textContent='' 清空后，子元素还在
+⇒ 测试读到旧文本 ⇒ 6 条阴性断言全 FAIL
+⇒ 修法：textContent 的 set 必须清空 children（与真 DOM 语义一致）
+⇒ 教训：写 stub 时要照真 DOM 的**副作用语义**，不只是 get/set 表面
+```
+
+### 一个操作事故
+
+```
+上次 verify_hud_panel_live.py 调用被中断（结果未知）
+⇒ 连带停掉了 8777 静态服务
+⇒ 重跑前必须先确认服务活着：Invoke-WebRequest 测一次
+```

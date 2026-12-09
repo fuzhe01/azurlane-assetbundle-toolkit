@@ -711,7 +711,8 @@ function loadSpineRuntime(){
 <script src="./l2d_clickresp.js"></script>
 <script src="./l2d_slider.js"></script>  <!-- Live2D 滑杆（第二十二批） -->  <!-- Live2D 点击响应链（第二十一批） -->
 <script src="./l2d_game_constants.js"></script>  <!-- 游戏真源常量（S1-S8，批10→批14 接入；Node 侧有 l2d_game_constants_selftest 回归） -->
-<script src="./l2d_hud_data.js"></script>  <!-- HUD 12 组数据聚合（批14-1，对齐 SIREN hud/index.js） -->  <!-- Live2D 类型判定（第二十批） -->  <!-- Live2D 氛围层（第十九批） -->  <!-- Live2D UI 控制（第十八批） -->  <!-- Live2D 视线跟随（第十六批） -->  <!-- Live2D relation 状态机（第十三批） -->  <!-- Live2D 目标值存储（第十二批） -->  <!-- Live2D 配置行查询（第十一批） -->  <!-- Live2D 零依赖工具（第十批） -->  <!-- Live2D 曲线纯函数（拆分第九批） -->
+<script src="./l2d_hud_data.js"></script>  <!-- HUD 12 组数据聚合（批14-1，对齐 SIREN hud/index.js） -->
+<script src="./l2d_hud_panel.js"></script>  <!-- HUD 可视面板（批14-2，对齐 SIREN HudPanel.vue） -->  <!-- Live2D 类型判定（第二十批） -->  <!-- Live2D 氛围层（第十九批） -->  <!-- Live2D UI 控制（第十八批） -->  <!-- Live2D 视线跟随（第十六批） -->  <!-- Live2D relation 状态机（第十三批） -->  <!-- Live2D 目标值存储（第十二批） -->  <!-- Live2D 配置行查询（第十一批） -->  <!-- Live2D 零依赖工具（第十批） -->  <!-- Live2D 曲线纯函数（拆分第九批） -->
 <script src="water_bg.js"></script>   <!-- 水面背景（三页共用，正本 gallery_src/water_bg.js） -->
 <script src="site_bg_live.js"></script>  <!-- 动态网站背景：Spine / Live2D（三页共用，正本 gallery_src/site_bg_live.js） -->
 <script src="./index.js"></script>
@@ -8152,6 +8153,35 @@ mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }
           }, 200);
         }
         try{ window.__l2HudCollect(); }catch(e){}
+      }
+    }catch(e){}
+
+    /* ⑨ 自动 install HUD 面板（批14-2）
+       ## 为什么不自动打开
+       ```
+       面板默认关闭，不干扰正常浏览
+       快捷键 Ctrl+Shift+H 或控制台 __l2HudPanelToggle(true)
+       ```
+       ## 快捷键
+       ```
+       Ctrl+Shift+H 切换（与浏览器自带快捷键不冲突）
+       只在 live2d 标签页生效
+       ```
+    */
+    try{
+      if(window.L2DHudPanel && typeof window.L2DHudPanel.install === 'function'){
+        window.__l2HudPanelToggle = window.L2DHudPanel.install();
+        if(!window.__l2HudKeyBound){
+          window.__l2HudKeyBound = true;
+          document.addEventListener('keydown', function(ev){
+            try{
+              if(ev.ctrlKey && ev.shiftKey && (ev.key === 'H' || ev.key === 'h')){
+                ev.preventDefault();
+                if(window.__l2HudPanelToggle) window.__l2HudPanelToggle();
+              }
+            }catch(e){}
+          }, false);
+        }
       }
     }catch(e){}
     /* ═══ 标尺导出（只读，2026-11-18）：把「当前模型的全参数 + 全 drawable 顶点」吐成
