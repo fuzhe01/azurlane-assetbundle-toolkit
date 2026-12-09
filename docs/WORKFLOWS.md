@@ -14096,3 +14096,91 @@ lafeier_2   cold=62.1ms   warm=0.7ms   ← 快 88 倍
 读到上一个用例的失败结果 ⇒ fixture 里加 `delete window.__l2TapGeomCache`。
 
 ### 变异测试：7/7 仍全抓 + 2/2 结构性断言
+
+---
+
+## WF-178 修复 6 项 gamecfg 漂移（2026-12-10 00:30）
+
+### 症状
+
+```
+preflight 红 ⇒ 全部 live 阶段跑不了
+  MISSING  bg_category_labels / bg_tip_titles / ship_data_statistics
+  DRIFT    bg_char_flags / bg_root_labels / voice_actor_cn
+```
+
+### 逐项修法（原则：重建或显式登记，不改台账凑绿）
+
+| # | 文件 | 性质 | 修法 |
+|---|---|---|---|
+| ① | `voice_actor_cn` | DRIFT | 跑 `42_publish_gamecfg.py` 重发 |
+| ② | `ship_data_statistics` | MISSING | 同 ①（4146 行） |
+| ③ | `bg_root_labels` | DRIFT | 跑 `50_publish_bg_roots.py`；**发现它漏了台账同步**，已补 `_sync_manifest()` |
+| ④ | `bg_char_flags` | DRIFT | 补 6 张新背景标注（VLM 核对）+ 17 个失效键显式 retired |
+| ⑤ | `bg_tip_titles` | MISSING | OCR 引擎装不上 → 按 `CONFIRMED` 定稿重建 + VLM 复核 5/6 |
+| ⑥ | `bg_category_labels` | MISSING | 消费端本就按"可缺"实现 → 加 `optional_missing` 语义 |
+
+### ③ 发现的实现不一致（值得记）
+
+```
+三个发布器里，只有 50_publish_bg_roots.py 不更新台账
+（42_publish_gamecfg / publish_bg_char_flags 都自带 update_manifest）
+⇒ 生成器升级后产物变了，台账没跟上 ⇒ DRIFT
+⇒ 而那个 DRIFT 是**正确信号**（台账确实过期）
+⇒ 补 _sync_manifest()
+```
+
+### ④ 闸门拦下的两件事，都是真的
+
+```
+FAIL「索引里的每张场景背景都有结论」
+  ⇒ 6 张新背景（bg_wuaihuilang_*）未标注
+  ⇒ VLM 逐张判定：_1/_2/_3 无角色(0)，_cg1/_cg2/_cg3 有角色(1)
+  ⇒ 补进标注，附一句话描述作凭据
+
+FAIL「标注里没有索引已不存在的键」
+  ⇒ 17 个旧键（bg_memory / bg_story_* / equipment_bg_* / star_level_*）已下线
+  ⇒ 登记到 retired 字段（保留历史结论可追溯，**不静默删**）
+```
+
+### ⑤ OCR 不可用时的正路
+
+```
+rapidocr_onnxruntime 装不上（Python 3.15 无 onnxruntime wheel）
+Windows OCR / WinRT OcrEngine 本机也不可用
+
+但发布器自带 CONFIRMED（目视 3× 放大定稿）
+⇒ 用 VLM 独立复核 5/6 张，与定稿完全一致
+⇒ 第 11 张 VLM 也没读出标题 —— 正是发布器注释警告过的
+   「OCR 读成 微的海风e」那张 ⇒ 互为印证
+⇒ 这不是"跳过 OCR 凑数"，是"用第二条独立路验证定稿"
+```
+
+### ⑥ 一个可选输入卡住全部 live 阶段
+
+```
+bg_category_labels.json：纯人工词典，44 类目，从未落盘
+消费端 build_bg_meta.py 注释原文：「**可缺**；只在三条证据路都拿不到时补位」
+⇒ 代码按可选实现，台账当必需件 ⇒ 矛盾
+
+修法：
+  · check_inputs.py 加 optional_missing（**必须带 why 才认**，仍打印 [OPT-MISS]）
+  · 台账登记 optional_missing{why, since, source_state, consumer_note}
+  · 保留 bytes/sha256 期望值（将来补回仍会校验）
+⇒ 不是删掉缺口，是把"消费端按可选实现"如实写进台账
+```
+
+### 结果
+
+```
+check_inputs : 6 项异常 → 0，[PASS] 3 个台账全部一致，exit=0
+preflight    : ✅ 权威输入与 vendor 全绿
+```
+
+### 顺带的两个坑
+
+```
+① 50 号脚本漏台账同步（三个发布器里唯一一个）
+② 标注文件的真身是 lab['labels'] 子字典，不是顶层
+   我第一次读错层级，误判为「标注只剩 5 条」，实际 1305 条
+```

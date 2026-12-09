@@ -2,7 +2,7 @@
  "schema_version": 1,
  "purpose": "从游戏本体 sharecfg 容器直接解出的权威映射，管线以此为准（优于社区快照与语义推断）",
  "provenance": {
-  "game_version_local_assets": "9.7.385",
+  "game_version_local_assets": "9.7.429",
   "container_grammar": "docs/TROUBLESHOOTING.md §33/§34",
   "regenerate_via": [
    "tools/sharecfg_re/34_www_four_modes.py",
@@ -19,7 +19,7 @@
    "scripts/publish_bg_char_flags.py",
    "tools/sharecfg_re/51_publish_bg_series.py"
   ],
-  "landed_at": "2026-12-08"
+  "landed_at": "2026-12-10"
  },
  "files": [
   {
@@ -33,33 +33,39 @@
    ],
    "source": "人工整理；每条带 `kind` 依据（界面/场景/拼音/舰名/联动）。仓库内无生成器——词典本身就是正本，改动须在此同步 bytes/sha256",
    "produced_by": "手工维护（无脚本）",
-   "coverage": "44 个类目 / 195 张 png；补位后英文显示词根只剩 9 个 / 58 张（全表零引用、语义不可判，保留英文不硬凑，见 TROUBLESHOOTING §159）"
+   "coverage": "44 个类目 / 195 张 png；补位后英文显示词根只剩 9 个 / 58 张（全表零引用、语义不可判，保留英文不硬凑，见 TROUBLESHOOTING §159）",
+   "optional_missing": {
+    "why": "纯人工词典（44 个类目，仓库内无生成器）。消费端 build_bg_meta.py 明确按\"可缺\"实现：只在五条证据路线（pinyin/series/table/manual）都拿不到中文名时补位；页面以 cn_from='category' 与证据档区分。缺省时该类目回退显示词根原文，不阻断管线。要补回：按 docs/TROUBLESHOOTING §159 的口径人工整理 44 条后同步 bytes/sha256。",
+    "since": "2026-12-10",
+    "source_state": "未落盘（人工词典从未入库；台账登记的 bytes=4926 是历史值）",
+    "consumer_note": "scripts/build_bg_meta.py 按 os.path.isfile 判断后再读，缺省即跳过"
+   }
   },
   {
    "path": "bg_char_flags.json",
-   "bytes": 31851,
-   "sha256": "0809b977a6a97c1a4532d6312393c4d03883fba00c886356fd42b991bd7ff391",
-   "rows": 1311,
+   "bytes": 31464,
+   "sha256": "26b05c5567d13f09f799a54eb569a4224b57ce476d1b27d1da31bcae07b14e04",
+   "rows": 1294,
    "role": "场景背景「画面里有没有角色」的人工视觉标注结论（1=有角色形象 / 0=没有）—— 背景页**默认视图**的筛选依据；文件名规则（含 `_cg`）精确率 86%/召回率 79%，不够当默认视图，故逐格目视标注",
    "consumers": [
     "scripts/build_bg_meta.py"
    ],
    "source": "annotations/bg_char_labels.json（= .diag/bglabels 5×5 拼板逐格标注 + annotations/bg_char_adjudications.json 的 17 格全分辨率裁定；两份裁定正本入库，拼板可重生成）",
    "produced_by": "scripts/publish_bg_char_flags.py",
-   "coverage": "1311/1311 场景背景全覆盖（有角色 538 / 无角色 773）；登录与其他类目未标注，消费方不得把它们当「无角色」隐藏"
+   "coverage": "1294/1294 场景背景全覆盖（有角色 535 / 无角色 759）；登录与其他类目未标注，消费方不得把它们当「无角色」隐藏"
   },
   {
    "path": "bg_root_labels.json",
-   "bytes": 4512,
-   "sha256": "7e1af3517d4b036f25022addad6aede25fed80f4a58a9f30e2a1592b57bc3388",
-   "rows": 18,
+   "bytes": 4756,
+   "sha256": "abd564e08e01af60bc261ae8c1221710afc19fc3f98fc9f473f8567e5f79b361",
+   "rows": 19,
    "role": "场景背景**词根** → 中文名（lazy_pinyin 整值匹配 773 张 lua 表的中文短名，只发布唯一命中；多义如 yujin=余烬/浴巾 一律不发）",
    "consumers": [
     "scripts/build_bg_meta.py"
    ],
    "source": ".diag/sharecfg_re/lua_json/*.json（tools/sharecfg_re/41_export_lua_tables.py 产出）",
    "produced_by": "tools/sharecfg_re/50_publish_bg_roots.py",
-   "coverage": "18/213 词根、150/1268 张 —— 英文与缩写词根（star_level/project_tb/bsmre/worldcruise）无自动路；已否证「词根作字段整值反查同行中文名」这条路（命中多为错配）"
+   "coverage": "19 组词根（多义 1 组未发布）"
   },
   {
    "path": "bg_scene_refs.json",
@@ -87,8 +93,8 @@
   },
   {
    "path": "bg_tip_titles.json",
-   "bytes": 4467,
-   "sha256": "69dbe5528156152079885c4f4738669fe9f0dbe049142f91ed0f6cb2c01eb0ff",
+   "bytes": 2272,
+   "sha256": "5165682ddb1f9d08b980e500c275903ea73c4ad778ce5d494c38368a603a176a",
    "rows": 6,
    "role": "背景横幅图（Output/Raw/**/*_tip.png）里烤进像素的中文活动名 —— 图内文字证据，与\"配置表字段整值引用\"是两条独立命名源，页面必须分档显示，不许混",
    "consumers": [
@@ -206,7 +212,7 @@
    "bytes": 10929,
    "sha256": "9bd8ffb5a45090fa0c6016355cb0230d27ecc3a2563298a6f9f2e720f020bd11",
    "rows": 530,
-   "role": "声优 code → 中文姓名（游戏本体 9.7.385，525 条）",
+   "role": "声优 code → 中文姓名",
    "consumers": [
     "scripts/build_ship_meta.py"
    ],

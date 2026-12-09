@@ -138,7 +138,51 @@ def main():
         json.dump(doc, f, ensure_ascii=False, indent=1)
     print('\n[WRITE] %s（%d 组 / %.1f KB）'
           % (os.path.relpath(OUT, ROOT).replace('\\', '/'), len(labels), os.path.getsize(OUT) / 1024))
+
+    # ═══ 2026-12-10 补：同步台账 ═══
+    # 为什么必须补（本轮实测的坑）
+    # ```
+    # 本脚本升级后把词根从 18 组扩到 19 组、输出结构从 3 键变 7 键
+    # ⇒ 产物 4512B → 4756B
+    # ⇒ 但脚本不写 MANIFEST ⇒ check_inputs.py 报 DRIFT
+    # ⇒ 而那个 DRIFT 是**正确信号**（台账确实过期了）
+    # 对照：publish_bg_char_flags.py / 42_publish_gamecfg.py 都自带 update_manifest()
+    #      ⇒ 只有本脚本漏了，属实现不一致
+    # ```
+    _sync_manifest(labels, ambiguous)
     return 0
+
+
+def _sync_manifest(labels, ambiguous):
+    """把 bytes/sha256/rows/coverage 写回 inputs/gamecfg/MANIFEST.json。
+
+    不静默：台账文件不存在时打印警告并返回（不阻断发布，但让缺口可见）。
+    """
+    import hashlib
+    mp = os.path.join(ROOT, 'inputs', 'gamecfg', 'MANIFEST.json')
+    if not os.path.isfile(mp):
+        print('[WARN] 台账不存在，未同步：%s' % mp)
+        return
+    raw = open(OUT, 'rb').read()
+    with open(mp, encoding='utf-8') as f:
+        led = json.load(f)
+    hit = False
+    for rec in led.get('files') or []:
+        if rec.get('path') != 'bg_root_labels.json':
+            continue
+        rec['bytes'] = len(raw)
+        rec['sha256'] = hashlib.sha256(raw).hexdigest()
+        rec['rows'] = len(labels)
+        rec['coverage'] = ('%d 组词根（多义 %d 组未发布）'
+                           % (len(labels), len(ambiguous)))
+        hit = True
+    if not hit:
+        print('[WARN] 台账里没有 bg_root_labels.json 条目，未同步')
+        return
+    with open(mp, 'w', encoding='utf-8', newline='\n') as f:
+        json.dump(led, f, ensure_ascii=False, indent=1)
+    print('[MANIFEST] bytes=%d sha256=%s… rows=%d'
+          % (len(raw), hashlib.sha256(raw).hexdigest()[:12], len(labels)))
 
 
 if __name__ == '__main__':

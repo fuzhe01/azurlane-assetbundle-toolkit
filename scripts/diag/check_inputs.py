@@ -59,6 +59,24 @@ def check_one(manifest):
         p = e['path'] if os.path.isabs(e['path']) else os.path.normpath(os.path.join(d, e['path']))
         disp = os.path.relpath(p, ROOT).replace('\\', '/')
         if not os.path.isfile(p):
+            # ═══ 2026-12-10 补：可缺省条目（optional_missing）═══
+            # ## 为什么需要
+            # ```
+            # bg_category_labels.json 是**纯人工词典**（44 个类目，无生成器），
+            # 消费端 build_bg_meta.py 的注释明确写「可缺；只在三条证据路都拿不到时补位」
+            # ⇒ 代码设计上它就是可选的
+            # ⇒ 但台账要求它存在 ⇒ check_inputs 报 MISSING ⇒ preflight 红 ⇒ 整条管线跑不动
+            # ⇒ 一个"可选输入"卡住了全部 live 阶段
+            # ```
+            # ## 判据：台账里显式写 `optional_missing` + `why`
+            # ```
+            # 不静默：条目必须带 why（说明消费端如何降级）
+            # 不误放：仍逐条打印 [OPT-MISS]，让缺口可见
+            # ```
+            opt = e.get('optional_missing')
+            if isinstance(opt, dict) and opt.get('why'):
+                print(f"  [OPT-MISS] {disp}  —— {opt['why'][:60]}")
+                continue
             print(f"  [MISSING] {disp}")
             bad += 1
             continue
