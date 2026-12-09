@@ -117,11 +117,33 @@ def _pipeline_call_sites():
         called.add(os.path.basename(m.group(1)))
 
     # b) STEPS 清单：形如 ('build_xxx.py', 'prod.json', 10000[, [], True]),
-    #    只认**位于元组首元素**的 .py 字面量（避免把注释/日志里的名字算进来）
+    #    只认**位于元组首元素**的 .py 字面量
+    #    ═══ 2026-12-09 审核发现：必须过滤注释行 ═══
+    #    ```
+    #    攻击复现：在 update_pipeline.py 追加
+    #      # AUDIT: ('build_bg_meta.py', 'prod.json', 10000) should NOT count
+    #    ⇒ 旧正则照样匹配 ⇒ 孤儿 29（应为 30）
+    #    ⇒ 上一轮 REJECT 的核心攻击以「STEPS 形注释」变体原样复现
+    #    ```
+    #    修法：先按行切分，跳过注释行与 docstring，再在剩余文本里匹配
+    code_lines = []
+    in_doc = False
+    for ln in src.split('\n'):
+        st = ln.strip()
+        if st.count('"""') == 1:
+            in_doc = not in_doc
+            continue
+        if in_doc:
+            continue
+        if st.startswith('#'):
+            continue
+        code_lines.append(ln)
+    code_only = '\n'.join(code_lines)
+
     for m in re.finditer(
             r"\(\s*['\"]([A-Za-z0-9_/]+\.py)['\"]\s*,\s*"
             r"(?:None|['\"][^'\"]*['\"])\s*,\s*\d",
-            src):
+            code_only):
         called.add(os.path.basename(m.group(1)))
 
     # ③ 记录每个脚本出现在哪些**非注释**行，便于报告
@@ -249,10 +271,36 @@ def _find_writers(cfg, contents):
                 r'^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*[^\n]*' + re.escape(cfg),
                 v, re.M):
             var = m.group(1)
-            if re.search(r"open\(\s*" + re.escape(var) + r"\s*,\s*['\"]w", v):
+            # ① open(VAR,'w')
+            if re.search(r"open\(\s*" + re.escape(var) + r"\s*,\s*['\"][wa]", v):
                 hit = True
                 break
+            # ② json.dump(..., VAR)
             if re.search(r"json\.dump\([^)]*\b" + re.escape(var) + r"\b", v):
+                hit = True
+                break
+            # ═══ ③ 2026-12-09 审核发现的关键漏报：VAR → argparse default → args.x ═══
+            # ```
+            # 实测三个配置全报 NO_WRITER，但都有明确写入点：
+            #   anim_state.json  extract_anim_state.py L48 OUT_PATH
+            #                    → L304 ap.add_argument('--out', default=OUT_PATH)
+            #                    → L332 with open(args.out,'w') as f
+            #   skin_voice.json  extract_cv_voice.py L43 DEF_MAP
+            #                    → L789 a.map or DEF_MAP
+            #                    → L745 json.dump(old, open(map_path,'w'))
+            #   skin_words.json  build_skin_words.py L48 DEF_OUT
+            #                    → L316 default=DEF_OUT
+            #                    → L371 open(a.out,'wb').write(...)
+            # ⇒ 管线里 args.* 才是主流写法，只查直接用法必然漏报
+            # ```
+            # 判据：该 VAR 被 add_argument 的 default 引用，且文件里有 args/a.* 写操作
+            if re.search(r"add_argument\([^)]*default\s*=\s*" + re.escape(var), v):
+                if re.search(r"open\(\s*(?:args|a)\.[A-Za-z_]+\s*,\s*['\"][wa]", v) \
+                   or re.search(r"open\(\s*map_path\s*,\s*['\"][wa]", v):
+                    hit = True
+                    break
+            # ④ VAR 被赋给另一个变量再写
+            if re.search(r"open\(\s*" + re.escape(var) + r"[^)]*\)\s*\.write", v):
                 hit = True
                 break
         if hit:
@@ -280,6 +328,17 @@ def check_diag_dependencies():
     files = _py_files()
     out = []
     READ_OPS = re.compile(r'\b(open|json\.load|load|isfile|isdir|exists|glob|listdir|stat)\s*\(')
+    # ═══ 2026-12-09 审核发现：必须区分读/写 ═══
+    # ```
+    # 70 行里 12 行是**往 .diag 写**临时产物（截图/进度/json 中间件）
+    # 换机器完全不会断链 ⇒ 属误报
+    # 实测误报样本：
+    #   rebuild_live2d_full.py:246  open(...'.diag', f'rebuild_progress_{stamp}.json','w')
+    #   c4_accept_after_fix.py:228  open('.diag/c4_accept.json','w')
+    #   perf_cost.py:130            json.dump(out, open(...'.diag','_perf_cost.json'),'w')
+    # ⇒ 真实依赖应为 58 行，不是 70
+    # ```
+    WRITE_OPS = re.compile(r"open\([^)]*['\"][wa]\+?['\"]|json\.dump|\.write\(|write_text")
     for f, p in files:
         v = _read(p)
         if not v or '.diag' not in v:
@@ -294,8 +353,10 @@ def check_diag_dependencies():
                 continue
             if '.diag' not in ln:
                 continue
-            # 排除纯日志/打印
             if re.match(r'^(log|print)\s*\(', s):
+                continue
+            # 写操作不算"依赖"（换机器只是丢临时产物，不断链）
+            if WRITE_OPS.search(ln) and not re.search(r'json\.load|isfile|exists|glob', ln):
                 continue
             if not READ_OPS.search(ln):
                 continue

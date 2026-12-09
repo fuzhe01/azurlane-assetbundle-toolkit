@@ -1792,10 +1792,22 @@ def st_l2d_configs(approved):
         ('build_motion_curve_sets.py',  'motion_curve_sets.json',    100_000),
 
         # ③ 行为层（严格顺序：map → costume → chain）
+        # ⚠️ 2026-12-09 审核发现：extract_anim_state.py 在管道里**零调用点**
+        #    （只有 L1096 注释和 L1113 日志文案提到它）
+        #    ⇒ anim_state.json 从来没被管道重建过
+        #    ⇒ 实测磁盘上该文件 mtime 是 2026/12/5，比所有配置都旧
+        #    ⇒ 而 st_live2d 的 apply_motion_fades 依赖它（不存在就跳过转场回写）
+        #    ⇒ 必须在 l2d_configs 里重建
+        ('extract_anim_state.py',       'anim_state.json',         1_000_000, ['--all']),
         ('build_ship_l2d_map.py',       'ship_l2d_map.json',          10_000),
         ('build_costume_params.py',     'costume_params.json',        10_000),
         ('build_motion_chain_map.py',   'motion_chain.json',          10_000),
-        ('build_l2d_behavior.py',       'l2d_behavior/_index.json',    2_000),
+        # ⚠️ 2026-12-09 审核发现：build_l2d_behavior.py **无参时只打印用法然后 return**
+        #    （L762-764：if not names: print('用法...'); return）
+        #    ⇒ 第一版不带参数调用 ⇒ 永不写盘 ⇒ _index.json 保持旧值 1711B
+        #    ⇒ 配上阈值 2000 ⇒ 该步骤**恒红**，阶段不可能全绿
+        #    ⇒ 必须显式传 --all --apply
+        ('build_l2d_behavior.py',       'l2d_behavior/_index.json',    1_500, ['--all', '--apply']),
 
         # ④ 命中与互动区
         ('diag/extract_raycast_order.py', 'hitarea_order.json',        1_000),

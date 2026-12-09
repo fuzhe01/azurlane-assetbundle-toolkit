@@ -100,8 +100,16 @@ FILE_MAP = {
 #    比对时不同即报 CONTENT_DRIFT —— 这是唯一能挡住"内容变了但行数没变"的办法
 # ```
 
-# 通用：任何 `名字.lua:行号`
-FILE_REF = re.compile(r'\b([A-Za-z0-9_]+)\.lua[:：](\d+)')
+# 通用：任何 `名字.lua:N` 或 `名字.lua:N-M`
+# ═══ 2026-12-09 审核发现：必须支持区间 :N-M ═══
+# ```
+# 规格书有 44 处 `文件.lua:N-M` 区间形态，旧正则只匹配 `:N` 单点
+# ⇒ 区间的 -M 端点从不被校验
+# ⇒ 实测：把 mainpaintingshift.lua L25（被 :24-26 覆盖）改成完全不同内容
+#         ⇒ 仍报「79 处全部有效」EXIT=0 —— 区间假绿
+# ```
+# 现在 group(2)=起点, group(3)=终点（可选）
+FILE_REF = re.compile(r'\b([A-Za-z0-9_]+)\.lua[:：](\d+)(?:\s*[-–~]\s*(\d+))?')
 # DD 简称（实测规格书里 0 处，保留以便未来）
 DD_REF = re.compile(r'\bDD[:：]\s*(\d+)')
 
@@ -222,7 +230,7 @@ def main():
     refs = []
     for i, ln in enumerate(lines, 1):
         for m in DD_REF.finditer(ln):
-            refs.append((i, DD_TARGET, int(m.group(1)), ln.strip()[:80]))
+            refs.append((i, DD_TARGET, int(m.group(1)), ln.strip()[:80], True))
         for m in FILE_REF.finditer(ln):
             # 通用 FILE_REF 的 group(1) 是名字（不含 .lua），补回来
             fname = m.group(1) + '.lua'
@@ -232,7 +240,34 @@ def main():
                 # ⚠️ 2026-12-09 修：旧白名单正则会让这些名字**静默消失**
                 #   （20/79 处引用被漏掉），现在通用匹配 + UNKNOWN 标记 = 显式暴露
                 target = 'UNKNOWN:' + fname
-            refs.append((i, target, int(m.group(2)), ln.strip()[:80]))
+            l0 = int(m.group(2))
+            l1 = int(m.group(3)) if m.group(3) else l0
+            # ═══ 区间 :N-M 的处理（2026-12-09 二次修正）═══
+            # ## 第一次改错在哪
+            # ```
+            # 把区间内**每行**都当独立引用进 refs
+            # ⇒ 1024 处，147 处报 EMPTY
+            # ⇒ 但绝大多数是函数体之间的**正常空行**
+            #   （区间 :314-358 表示"这一段整体"，不是"每行都必须非空"）
+            # ⇒ 判据过度严格 = 噪声，会把真问题淹没
+            # ```
+            # ## 正确做法
+            # ```
+            # ① 端点（l0 和 l1）做「非空/非注释」检查（这是真错误信号）
+            # ② 区间内每一行都记**内容指纹**（改任意一行都能抓到）
+            # ③ 区间内部不报 EMPTY（合法空行）
+            # ```
+            if l1 < l0:
+                l0, l1 = l1, l0
+            if l1 - l0 > 60:      # 防御：避免异常大区间
+                l1 = l0 + 60
+            # 端点：完整校验
+            refs.append((i, target, l0, ln.strip()[:80], True))
+            if l1 != l0:
+                refs.append((i, target, l1, ln.strip()[:80], True))
+            # 区间内部：只做指纹（strict=False 表示不报 EMPTY）
+            for _ln in range(l0 + 1, l1):
+                refs.append((i, target, _ln, ln.strip()[:80], False))
 
     if not refs:
         print('规格书里没有找到行号引用')
@@ -240,7 +275,7 @@ def main():
 
     # 按目标文件分组加载
     cache = {}
-    for _, target, _, _ in refs:
+    for _, target, _, _, _ in refs:
         if target in cache:
             continue
         if target.startswith('UNKNOWN:'):
@@ -260,7 +295,7 @@ def main():
     content_drifts = []
     fp_now = {}
 
-    for spec_line, target, lua_line, snippet in refs:
+    for spec_line, target, lua_line, snippet, strict in refs:
         if target.startswith('UNKNOWN:'):
             bad.append({'spec_line': spec_line, 'target': target, 'lua_line': lua_line,
                         'reason': 'NOT_IN_FILE_MAP'})
@@ -271,15 +306,19 @@ def main():
                         'reason': 'FILE_MISSING'})
             continue
         if lua_line < 1 or lua_line > len(content):
+            # 越界：区间内部也报（说明区间超出文件）
             bad.append({'spec_line': spec_line, 'target': target, 'lua_line': lua_line,
                         'reason': 'OUT_OF_RANGE', 'total': len(content)})
             continue
-        why = _suspicious(content[lua_line - 1])
-        if why:
-            bad.append({'spec_line': spec_line, 'target': target, 'lua_line': lua_line,
-                        'reason': why,
-                        'content': (content[lua_line - 1] or '')[:60]})
-            continue
+        # ⚠️ 空行/注释检查只对**端点**做（strict=True）
+        #    区间内部的正常空行不是错误（函数体之间必有空行）
+        if strict:
+            why = _suspicious(content[lua_line - 1])
+            if why:
+                bad.append({'spec_line': spec_line, 'target': target, 'lua_line': lua_line,
+                            'reason': why,
+                            'content': (content[lua_line - 1] or '')[:60]})
+                continue
 
         # 内容指纹
         key = '%s:%d' % (target, lua_line)
@@ -309,7 +348,7 @@ def main():
     print('=' * 74)
     print('规格书 %d 行，共 %d 处行号引用' % (len(lines), len(refs)))
     by_file = {}
-    for _, t, _, _ in refs:
+    for _, t, _, _, _ in refs:
         by_file[t] = by_file.get(t, 0) + 1
     for t, n in sorted(by_file.items(), key=lambda x: -x[1]):
         loaded = '✅' if cache.get(t) is not None else '❌ 文件缺失/未映射'
@@ -333,7 +372,7 @@ def main():
 
     if a.verbose and not bad:
         print('\n全部引用：')
-        for spec_line, target, lua_line, snippet in refs[:40]:
+        for spec_line, target, lua_line, snippet, _st in refs[:40]:
             c = cache.get(target) or []
             got = (c[lua_line - 1] if 0 < lua_line <= len(c) else '<越界>')
             print('  规格L%-5d → %s:%-5d  %s' % (spec_line, target.split('/')[-1],

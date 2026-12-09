@@ -13353,3 +13353,123 @@ end
 ⇒ 通用判据：**报错时先自问"我的检测对象选对了吗"**，
    在同名/多义对象存在时，必须显式列出所有候选再选。
 ```
+
+---
+
+## WF-170 第三轮审核修复（2026-12-09 21:00）
+
+### 修复 A：我引入的恒红项（审核认定「比假绿更糟」）
+
+```
+问题：update_pipeline.py 的 build_l2d_behavior 步骤
+  · 无参调用 ⇒ 脚本只 print 用法然后 return（L762-764）
+  · 永不写盘 ⇒ _index.json 保持旧值 1711B
+  · 而我把阈值从 100 提到 2000 ⇒ 1711 < 2000 ⇒ 必报 TOO_SMALL
+  ⇒ st_l2d_configs 阶段 100% 失败，永久不可用
+
+修法：显式传 ['--all','--apply']，阈值改 1500
+验证：真跑 ⇒ mtime 16:06:00 → 20:57:41（写盘成立），1711 > 1500 过线
+```
+
+### 修复 B：STEPS 形注释仍能洗白孤儿
+
+```
+上一轮 REJECT 的攻击以变体原样复现：
+  追加 "# AUDIT: ('build_bg_meta.py', 'prod.json', 10000) should NOT count"
+  ⇒ 旧正则照样匹配 ⇒ 孤儿 29（应为 30）
+
+修法：先按行切分，跳过注释行与 docstring，再在 code_only 里匹配
+验证：同攻击后 build_bg_meta.py in called = False ✅
+```
+
+### 修复 C：.diag 依赖未区分读/写
+
+```
+70 行里 12 行是**写往 .diag** 的临时产物（截图/进度/中间 json）
+换机器完全不会断链 ⇒ 误报
+样本：rebuild_live2d_full.py:246 写 rebuild_progress_*.json
+      perf_cost.py:130 写 _perf_cost.json
+      verify_split_draggable.py:257 写 split_parity_result.json
+
+修法：加 WRITE_OPS 判据
+验证：70 → 56 行 ✅
+```
+
+### 修复 D：3 个配置的写入点漏报
+
+```
+三个配置全报 NO_WRITER，但都有明确写入点：
+  anim_state.json  extract_anim_state.py  OUT_PATH → add_argument(default=) → open(args.out,'w')
+  skin_voice.json  extract_cv_voice.py    DEF_MAP  → a.map or DEF_MAP → json.dump(open(map_path,'w'))
+  skin_words.json  build_skin_words.py    DEF_OUT  → add_argument(default=) → open(a.out,'wb')
+
+⇒ 管线里 args.* / 函数形参才是主流写法，只查直接用法必然漏报
+
+修法：加「VAR 被 add_argument 的 default 引用 + 文件里有 args.*/a.* 写操作」判据
+验证：配置无写入点 3 → 0 ✅
+```
+
+### 修复 E：区间引用假绿（44 处 :N-M）
+
+```
+问题：FILE_REF 只匹配 :N 单点，区间 :N-M 的 -M 端点完全不校验
+实测：改 mainpaintingshift.lua L25（被 :24-26 覆盖）⇒ 仍报全绿
+
+⚠️ 第一次改错了：
+  把区间内每行都当独立引用 ⇒ 1024 处、147 处报 EMPTY
+  但绝大多数是函数体之间的**正常空行**
+  （区间 :314-358 表示"这一段整体"，不是"每行都必须非空"）
+  ⇒ 判据过度严格 = 噪声，会把真问题淹没
+
+正修法：
+  ① 端点（l0/l1）做非空/注释检查（strict=True，真错误信号）
+  ② 区间内每行只记内容指纹（strict=False，不报 EMPTY）
+  ③ 区间异常大时截断到 60 行（防御）
+
+验证：1024 处引用，1 处真错误（已修），指纹 58 → 779 条
+      区间阴性对照：改区间内 L650 ⇒ 🔴 2 处内容漂移 EXIT=1 ✅
+```
+
+### 修复 F：规格书差一错误
+
+```
+L4157 写 `live2ddrag.lua:631-666`，实际 L666 是空行，L665 才是 end
+修法：改为 :631-665
+验证：1 处 EMPTY 消失，1023 处全部有效
+```
+
+### 修复 G：我把规格书那一节的 CR 字符删了
+
+```
+problem：L3328-3341 的主题就是「行尾叠加：\r + autocrlf 的 \r」演示 CRCRLF
+  我按行处理文本时把演示物里的 \r 删掉
+  ⇒ 标题只剩一个 \r，正文说"可能变成 \r"（应为 \r\r）⇒ 自相矛盾
+  ⇒ L3340 的 s.count('\r') 变成 s.count('') ⇒ 示例代码语法失效
+  ⇒ 「修 A 时顺手破坏 B」的典型，且损坏的正是「讲行尾问题」那一节
+
+修法：从父提交取原始字节，只替换那两处行号标记，其余字节完全不动
+验证：CR 4 → 8（与父提交一致），该节语义恢复
+```
+
+### 修复 H：anim_state.json 挂进管道
+
+```
+审核指出的真实缺口：extract_anim_state.py 在管道里零调用点
+⇒ 磁盘上 anim_state.json mtime 是 2026/12/5，比所有配置都旧
+⇒ 而 st_live2d 的 apply_motion_fades 依赖它（不存在就跳过转场回写）
+
+修法：l2d_configs ③ 行为层加
+  ('extract_anim_state.py', 'anim_state.json', 1_000_000, ['--all'])
+验证：真跑 ⇒ 3476.5 KB / 264 模型 ✅
+```
+
+### 最终状态
+
+```
+配置覆盖：15/15 全在管道（原 4/15）
+配置无写入点：0
+.diag 依赖：56 行（真实读依赖；原报 3 处是漏报，中间报 70 含 12 行误报）
+规格书引用：1023 处全部有效，内容指纹 779 条
+注释攻击：已挡（STEPS 形也不行）
+区间保护：已生效（改区间内任意一行都报漂移）
+```

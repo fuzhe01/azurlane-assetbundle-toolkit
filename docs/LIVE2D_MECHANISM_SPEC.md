@@ -2521,8 +2521,7 @@ GetHalfBodyOffsetY(slot0, slot1):
     pos = _shift:GetL2dShift()
     if IslimitYPos() then pos.y = GetHalfBodyOffsetY() end      -- ★ 覆盖 y
 
--- mainpaintingshift.lua:24-26   ★ 2026-12-09 修正（原写 27-29）
-IsLimitYPos:
+-- mainpaintingshift.lua:24-26   ★ 2026-12-09 修正（原写 27-29）  IsLimitYPos
     slot0 == "biaoqiang" or "z23" or "lafei" or "lingbo" or "mingshi" or "xuefeng"
 ```
 
@@ -4151,7 +4150,7 @@ type=10 共 28 行 / 264 模型中的一部分
 |---|---|---|---|---|---|---|
 | 1 | L1 三层嵌套构图 | `live2dpainting.lua` + `ship_skin_template` | `baseK=(_sc/_ppu)*_sp` | `verify_l1_conformance.py` | 26 个 `_hx` 走默认 52 偏差 0 | 全量 264/264（历史），quick 跳过 |
 | 2 | `IsLimitYPos` 四消费点 | `mainlive2dpainting.lua:22-28` / `mainpaintingview.lua:362` | `isLimitYPosModel()` | `verify_l1_limitypos.py` | Y2 名单外 / Y3 关开关 / Y6 两轴都动 / Y7 resize | **7/7** ✅ |
-| 3 | L2 参数写入 | `live2ddrag.lua:631-666,803-832` | `_parameterUpdateFlag` 口径 | `verify_l2_params.py` | 5 条含边界 | **5/0** ✅ |
+| 3 | L2 参数写入 | `live2ddrag.lua:631-665,803-832` | `_parameterUpdateFlag` 口径 | `verify_l2_params.py` | 5 条含边界 | **5/0** ✅ |
 | 4 | L2 不重申 171 行 | 同上 + 实测曲线 0 命中 | — | `verify_l2_no_repeat.py` | N2 无驱动参数恒定 | **4/0** ✅ |
 | 5 | L2 物理层 | `physics3.json` | vendor `CubismPhysics` | `verify_l2_physics.py` | H4 阳性 `ParamQianFa*` 58/58 | **4/0** ✅ |
 | 6 | L2 gyro | `live2ddrag.lua:737-776` | `gyroTable()` :5985 | `verify_l2_gyro.py` | G3 无 gyro 模型 touchX 恒 0 | **3/0** ✅ |
