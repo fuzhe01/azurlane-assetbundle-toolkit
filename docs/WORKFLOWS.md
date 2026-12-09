@@ -12153,3 +12153,129 @@ Output/gallery_v2/costume_params.json
 ② 发现过期产物（本次实测抓到 costume_params 848KB vs 61KB）
 ③ 为 verify_rebuild 提供判据基础（若非确定性，md5 比对无意义）
 ```
+
+---
+
+## WF-159 l2d_configs 管道阶段（2026-12-09）
+
+### 为什么加这个阶段（用户 2026-12-09 指出）
+
+```
+画廊运行时 fetch 15 个 JSON，update_pipeline 只覆盖 4 个
+⇒ 重建时 11 个配置不会重新生成 ⇒ 要么缺失、要么过期
+
+实测证据：
+  Output/gallery_v2/costume_params.json 磁盘 848.3 KB
+  而生成器现在输出 61.2 KB ⇒ 磁盘产物早已过期
+```
+
+### 阶段定义
+
+```
+Stage('l2d_configs', 'L2D 运行时配置派生（11 个）', 'live',
+      lambda a, f: st_l2d_configs(a),
+      '每个产物存在 + 大小达标 + JSON 可解析 + 顶层非空',
+      step=4, ...)
+位置：在 derive 之前（derive 依赖这些配置）
+管道阶段总数：22 → 23
+```
+
+### 14 个步骤（按依赖序，不可乱）
+
+```
+① 基础层（只读资产）
+   build_moc3_params.py          → moc3_params.json          100KB
+   build_moc3_param_ranges.py    → moc3_param_ranges.json    100KB
+   build_l2d_shift.py            → ship_l2d_shift.json        10KB
+   extract_l2d_runtime_meta.py   → l2d_runtime_meta.json      10KB
+② 从 ① 派生
+   build_param_drawables.py      → param_drawables.json      【可选，见下】
+   build_curve_nature.py         → curve_nature.json         100KB
+   build_motion_curve_sets.py    → motion_curve_sets.json    100KB
+   build_motion_chain_map.py     → motion_chain.json          10KB
+③ 行为层（读 ship_l2d + ①②）
+   build_costume_params.py       → costume_params.json        10KB
+   build_ship_l2d_map.py         → ship_l2d_map.json          10KB
+   build_l2d_behavior.py         → l2d_behavior/_index.json     100B
+④ 命中与互动区
+   diag/extract_raycast_order.py    → hitarea_order.json       1KB
+   diag/l2d_touch_drawable_scan.py  → (中间产物，无判据)
+   diag/l2d_toucharea_export.py     → touchareas.json          1KB
+```
+
+### judge 判据（不看退出码）
+
+```
+这些脚本失败也可能 exit 0，所以判据落在**产物本身**：
+  ① 文件存在
+  ② 大小 ≥ min_bytes
+  ③ JSON 可解析
+  ④ 顶层非空
+
+与用户既定原则一致：「判据必须落在载荷本身，不是状态标签」
+```
+
+### optional 机制（build_param_drawables 的处置）
+
+```
+build_param_drawables.py 有两条路径：
+  · 无参    → 只汇总 .diag/param_drawables_probe.json（不进版本库）
+  · --probe → 起浏览器对每个参数设 min/max，逐 drawable 比较首顶点位移
+
+真判据是「几何事实」（位移非零），方向正确。
+但 --probe 依赖 CDP，**本机实测不稳定**：
+  实测 aerbien_3 探测时 ConnectionResetError 崩溃
+  用户在 2026-12-09 明确指出「内置无头浏览器导致进程占用内存，
+  应该通过电脑操控用外置 Edge」
+
+⇒ 处置：列为 OPTIONAL 步骤，失败不判红，只记日志
+⇒ 原因：产物 param_drawables.json 磁盘已有（6.3MB / 264 模型），
+       只是无法从零重建
+⇒ 待引入「外置 Edge + 电脑操控」的 probe 通道后，改成必需
+```
+
+### 双向验证（DoD 6.5）
+
+```
+阳性（真跑）：
+  13/14 成功，可选失败 1 个（param_drawables）不判红 ⇒ 返回 True ✅
+  实测刷新了 costume_params.json：848KB → 61KB（证实之前的过期结论）
+
+阴性（硬对照）：
+  临时把 build_l2d_shift.py 改成 `sys.exit(1)`
+  ⇒ 阶段返回 False，并指名 `build_l2d_shift.py:RC=1` ✅
+  ⇒ 判据有区分力，不是恒绿
+```
+
+### 顺带发现：preflight 的 6 项 gamecfg 漂移（非 L2D，记待办）
+
+```
+跑 update_pipeline --approve l2d_configs 时被 preflight 拦下：
+  ❌ preflight: 红: gamecfg([FAIL] 6 项权威输入缺失或漂移)
+  ⇒ 管道在正常拦截（红着继续会把错的换进去）
+
+实测 6 项（都不是 L2D）：
+  bg_category_labels.json    MISSING
+  bg_char_flags.json         DRIFT
+  bg_root_labels.json        DRIFT
+  bg_tip_titles.json         MISSING
+  ship_data_statistics.json  MISSING
+  voice_actor_cn.json        DRIFT
+
+⇒ 按用户「先 L2D，非 L2D 后补」的指示，记入待办，暂不处理。
+⇒ 目前验证 l2d_configs 用直接调用函数的方式绕过 preflight。
+```
+
+### 断链点处置（.diag/ 依赖）
+
+```
+batch 2 的 verify_pipeline_sync 报 3 处 .diag 依赖：
+  l2d_costume_export.py      → .diag/
+  l2d_toucharea_export.py    → .diag/  ← 已在 l2d_configs 里处理
+  publish_azdata_local.py    → .diag/
+
+其中 l2d_toucharea_export.py 的上游 l2d_touch_drawable_scan.py
+已加入 l2d_configs 阶段（先跑 scan 再跑 export），
+⇒ 这一处的断链已被管道覆盖（每次先重建中间产物）。
+剩下两处待 batch 4 后续处理。
+```

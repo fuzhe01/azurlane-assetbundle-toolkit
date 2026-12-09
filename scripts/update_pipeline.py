@@ -1709,6 +1709,148 @@ def st_swapin(approved):
 
 
 
+def st_l2d_configs(approved):
+    """L2D 运行时配置派生（11 个配置，按依赖序）。
+
+    ## 为什么需要这个阶段（2026-12-09 用户指出）
+    ```
+    画廊运行时 fetch 15 个 JSON，update_pipeline 只覆盖 4 个
+    ⇒ 重建时 11 个配置不会重新生成 ⇒ 要么缺失、要么是过期数据
+
+    实测：Output/gallery_v2/costume_params.json 磁盘 848.3KB
+          而生成器现在输出 61.2KB ⇒ 磁盘产物早已过期
+    ```
+
+    ## 依赖顺序（不可乱）
+    ```
+    ① 基础层（只读资产，无配置依赖）
+       build_moc3_params.py          → moc3_params.json
+       build_moc3_param_ranges.py    → moc3_param_ranges.json
+       build_l2d_shift.py            → ship_l2d_shift.json
+       extract_l2d_runtime_meta.py   → l2d_runtime_meta.json
+    ② 从 ① 派生
+       build_param_drawables.py      → param_drawables.json
+       build_curve_nature.py         → curve_nature.json
+       build_motion_curve_sets.py    → motion_curve_sets.json
+       build_motion_chain_map.py     → motion_chain.json
+    ③ 行为层（读 ship_l2d + ①②）
+       build_costume_params.py       → costume_params.json
+       build_ship_l2d_map.py         → ship_l2d_map.json
+       build_l2d_behavior.py         → l2d_behavior/
+    ④ 命中与互动区
+       diag/extract_raycast_order.py → hitarea_order.json
+       diag/l2d_touch_drawable_scan.py → .work/touch_drawables.json
+       diag/l2d_toucharea_export.py  → touchareas.json
+    ```
+
+    ## judge 判据（不看退出码 —— 这些脚本失败也可能 exit 0）
+    ```
+    每个产物：文件存在 + 大小 > 阈值 + JSON 可解析 + 顶层非空
+    ```
+    """
+    if 'l2d_configs' not in approved:
+        return verdict('l2d_configs', True, '未签字 ⇒ 跳过，请 --approve l2d_configs')
+
+    G = os.path.join(OUT, 'gallery_v2')
+    # (脚本, 产物相对路径, 最小字节数)
+    STEPS = [
+        # ① 基础层
+        ('build_moc3_params.py',        'moc3_params.json',          100_000),
+        ('build_moc3_param_ranges.py',  'moc3_param_ranges.json',    100_000),
+        ('build_l2d_shift.py',          'ship_l2d_shift.json',        10_000),
+        ('extract_l2d_runtime_meta.py', 'l2d_runtime_meta.json',      10_000),
+        # ② 从 ① 派生
+        # ⚠️ build_param_drawables.py 有两条路径（2026-12-09 实测）：
+        #    · 无参       → 只汇总 .diag/param_drawables_probe.json（不进版本库）
+        #    · --probe    → 起浏览器对每个参数设 min/max，逐 drawable 比较首顶点位移
+        # 真判据是「几何事实」（位移非零），不依赖命名语义 —— 这是正确方向。
+        #
+        # 🔴 但 --probe 依赖 CDP，本机实测**不稳定**（用户在 2026-12-09 明确指出：
+        #    "使用内置无头浏览器导致进程占用内存，应该通过电脑操控用外置 Edge"）。
+        #    实测 aerbien_3 探测时 ConnectionResetError 崩溃。
+        #
+        # ⇒ 处置：**列为可选步骤**（OPTIONAL），失败不判红，只记日志。
+        #   原因：它的产物 param_drawables.json 在磁盘上已有（6.3MB，覆盖 264 模型），
+        #   只是无法从零重建。等引入"外置 Edge + 电脑操控"的 probe 通道后
+        #   再改成必需步骤。
+        #
+        # 判据（当前）：产物存在且大小达标即算过（用已有产物）
+        ('build_param_drawables.py',    'param_drawables.json',      100_000, [], True),
+        ('build_curve_nature.py',       'curve_nature.json',         100_000),
+        ('build_motion_curve_sets.py',  'motion_curve_sets.json',    100_000),
+        ('build_motion_chain_map.py',   'motion_chain.json',          10_000),
+        # ③ 行为层
+        ('build_costume_params.py',     'costume_params.json',        10_000),
+        ('build_ship_l2d_map.py',       'ship_l2d_map.json',          10_000),
+        ('build_l2d_behavior.py',       'l2d_behavior/_index.json',      100),
+        # ④ 命中与互动区
+        ('diag/extract_raycast_order.py', 'hitarea_order.json',        1_000),
+        ('diag/l2d_touch_drawable_scan.py', None, 0),   # 中间产物，见下
+        ('diag/l2d_toucharea_export.py', 'touchareas.json',            1_000),
+    ]
+
+    oks, fails = [], []
+    optional_fails = []
+    for step_item in STEPS:
+        # 支持三种形态：
+        #   (script, product, min_bytes)
+        #   (script, product, min_bytes, extra_args)
+        #   (script, product, min_bytes, extra_args, optional)
+        extra_args, optional = [], False
+        if len(step_item) >= 5:
+            script, prod, min_bytes, extra_args, optional = step_item[:5]
+        elif len(step_item) == 4:
+            script, prod, min_bytes, extra_args = step_item
+        else:
+            script, prod, min_bytes = step_item
+        sp = os.path.join(ROOT, 'scripts', script)
+        if not os.path.isfile(sp):
+            (optional_fails if optional else fails).append((script, 'SCRIPT_MISSING'))
+            log(f'  {"⚠️" if optional else "❌"} {script} 不存在')
+            continue
+        t0 = time.time()
+        rc, so, se = run([PY, sp] + list(extra_args), timeout=7200, echo=[])
+        dt = time.time() - t0
+        if rc != 0:
+            (optional_fails if optional else fails).append((script, f'RC={rc}'))
+            log(f'  {"⚠️ 可选" if optional else "❌"} {script} rc={rc} ({dt:.1f}s) {(se or "")[-160:]}')
+            continue
+        if prod is None:          # 无产物可判（中间产物）
+            oks.append((script, 'OK'))
+            log(f'  ✅ {script} (中间产物) ({dt:.1f}s)')
+            continue
+        p = os.path.join(G, prod)
+        if not os.path.isfile(p):
+            (optional_fails if optional else fails).append((script, f'MISSING {prod}'))
+            log(f'  {"⚠️ 可选" if optional else "❌"} {script} 未产出 {prod}')
+            continue
+        sz = os.path.getsize(p)
+        if sz < min_bytes:
+            (optional_fails if optional else fails).append((script, f'TOO_SMALL {prod}={sz}'))
+            log(f'  {"⚠️ 可选" if optional else "❌"} {script} {prod} 只有 {sz} 字节（<{min_bytes}）')
+            continue
+        try:
+            d = json.load(io.open(p, encoding='utf-8'))
+            if not d:
+                (optional_fails if optional else fails).append((script, f'EMPTY {prod}'))
+                log(f'  {"⚠️ 可选" if optional else "❌"} {script} {prod} 顶层为空')
+                continue
+        except Exception as e:
+            (optional_fails if optional else fails).append((script, f'BAD_JSON {prod}'))
+            log(f'  {"⚠️ 可选" if optional else "❌"} {script} {prod} JSON 解析失败: {str(e)[:80]}')
+            continue
+        oks.append((script, f'{prod} {sz//1024}KB'))
+        log(f'  ✅ {script} → {prod} {sz//1024}KB ({dt:.1f}s)')
+
+    ok = not fails
+    detail = f'{len(oks)}/{len(STEPS)} 成功'
+    if optional_fails:
+        detail += f'；可选失败 {[f[0] for f in optional_fails]}（不判红）'
+    if fails:
+        detail += f'；必需失败: {[f[0]+":"+f[1] for f in fails]}'
+    return verdict('l2d_configs', ok, detail)
+
+
 def st_derive(approved):
     """缩略图 → **台词表** → 画廊索引 → 部署硬链。
 
@@ -1857,6 +1999,13 @@ STAGES = [
     Stage('swap-in', '备份换入 Paintings_v2', 'live', lambda a, f: st_swapin(a),
           'painting_swap_in 四道硬检查退出码',
           step=5, writes='Output/Paintings_v2（先备份到 Output/_OLD_bak/pipeline_<日期>/）'),
+    Stage('l2d_configs', 'L2D 运行时配置派生（11 个）', 'live',
+          lambda a, f: st_l2d_configs(a),
+          '每个产物存在 + 大小达标 + JSON 可解析 + 顶层非空',
+          step=4,
+          writes='Output/gallery_v2（moc3_params / ship_l2d_shift / l2d_runtime_meta / '
+                 'param_drawables / curve_nature / motion_curve_sets / motion_chain / '
+                 'costume_params / ship_l2d_map / l2d_behavior / hitarea_order / touchareas）'),
     Stage('derive', '缩略图 / 台词表 / 索引 / 部署', 'live', lambda a, f: st_derive(a),
           'build_skin_words 退出码与「已写出」行 + gallery_index_diff_check 绿 + deploy --check 同 inode',
           step=5, writes='Output/Live2D（先换入本轮模型，带备份）+ Output/gallery_v2（含 skin_words.json 台词表）'),
