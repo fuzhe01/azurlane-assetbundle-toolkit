@@ -55,12 +55,33 @@ sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 OURS = os.path.join(ROOT, 'inputs', 'azdata', 'ship_l2d.json')
+# 我们的真源 lua（用于判断候选快照是否同源）
+OURS_LUA = os.path.join(os.environ.get('AL_LUA_ROOT',
+                                     r'D:\AzurLaneLuaScripts'),
+                        'CN', 'sharecfg', 'ship_l2d.lua')
 
 # 社区快照可能的落点（按优先级）
+# ═══ 🔴 2026-12-10 审核修复：原来的顺序会导致**默认同源自比** ═══
+# ## 问题
+# ```
+# .diag/ref_siren/SIREN-main/.tmp/lua/CN/sharecfg/ship_l2d.lua
+#    md5 = 9ccf58ec1999dcc560bd115207285229   ← 与我们真源**完全相同**
+# .diag/lua_snapshot/CN/sharecfg/ship_l2d.lua
+#    md5 = a2e3c6cc98aa35f9110dfbf523b38be2   ← 真·独立源
+#
+# 原来 SIREN 副本排第一 ⇒ 默认跑就是「A 和 A 比」
+# ⇒ 得不出任何结论，却打印一堆比对结果
+# ```
+# ## 修法（两层）
+# ```
+# ① 换序：把独立源 lua_snapshot 提到第一
+# ② find_snapshot() 逐候选校验 md5，与我们真源相同的**直接跳过**
+#    若全部同源 ⇒ report_invalid() 并 return 1（不是 0）
+# ```
 SNAPSHOT_CANDIDATES = [
+    os.path.join(ROOT, '.diag', 'lua_snapshot', 'CN', 'sharecfg', 'ship_l2d.lua'),
     os.path.join(ROOT, '.diag', 'ref_siren', 'SIREN-main', '.tmp', 'lua', 'CN',
                  'sharecfg', 'ship_l2d.lua'),
-    os.path.join(ROOT, '.diag', 'lua_snapshot', 'CN', 'sharecfg', 'ship_l2d.lua'),
 ]
 
 # 我们关心的字段（lua 里的键 → json 里的键）
@@ -70,11 +91,37 @@ FIELD_MAP = [
 ]
 
 
+def _md5(path):
+    import hashlib
+    h = hashlib.md5()
+    with io.open(path, 'rb') as f:
+        while True:
+            b = f.read(1 << 20)
+            if not b:
+                break
+            h.update(b)
+    return h.hexdigest()
+
+
 def find_snapshot():
+    """返回 (path, skipped_same_source_list)。
+
+    ═══ 🔴 2026-12-10 审核修复：跳过与我们真源同 md5 的候选 ═══
+    ```
+    原来只 isfile 就返回 ⇒ SIREN 副本（md5 与真源相同）被选中
+    ⇒ 默认跑 = 同源自比 ⇒ 结论无效却 exit 0
+    ```
+    """
+    ours_md5 = _md5(OURS_LUA) if os.path.isfile(OURS_LUA) else None
+    skipped = []
     for p in SNAPSHOT_CANDIDATES:
-        if os.path.isfile(p):
-            return p
-    return None
+        if not os.path.isfile(p):
+            continue
+        if ours_md5 and _md5(p) == ours_md5:
+            skipped.append(p)
+            continue
+        return p, skipped
+    return None, skipped
 
 
 def parse_lua_all_keys(txt):
@@ -137,7 +184,19 @@ def main():
     ap.add_argument('--limit', type=int, default=30, help='每类差异最多报几条')
     a = ap.parse_args()
 
-    snap = find_snapshot()
+    snap, skipped_same = find_snapshot()
+    if skipped_same:
+        print('⚠️ 跳过 %d 个与我们真源**同 md5** 的候选（同源自比无意义）：'
+              % len(skipped_same))
+        for sp in skipped_same:
+            print('    %s' % sp[len(ROOT) + 1:])
+    if not snap:
+        print()
+        print('🔴🔴 无法校验：所有候选快照都与我们真源同 md5（或都不存在）')
+        print('    ⇒ 要得到有效结论，需要一个**独立来源**的 ship_l2d.lua')
+        print('    ⇒ 获取方式：从社区仓库下载（见 docs/LUA_CROSSCHECK_REAL.md）')
+        print('    ⇒ 本脚本返回 1（不是 0），以免 CI 把它当成功')
+        return 1
     if not snap:
         print('[ERROR] 找不到社区 lua 快照。候选路径：')
         for p in SNAPSHOT_CANDIDATES:

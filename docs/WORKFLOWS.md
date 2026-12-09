@@ -15442,3 +15442,54 @@ CDP 脚本的「等就绪」不能写成：
 并且：**已在目标态时就跳过那个动作**（navigate / reload），
      否则动作本身会引入新的竞态。
 ```
+
+---
+
+## WF-194 crosscheck 从同源自比 exit 0 → 跳过同源 + 失败 exit 1（2026-12-10 05:50）
+
+### 审核实测的事实
+
+```
+盘上有 3 份 ship_l2d.lua：
+  D:\AzurLaneLuaScripts\CN\sharecfg\ship_l2d.lua
+     md5=9ccf58ec…  4085824 B
+  .diag\ref_siren\SIREN-main\.tmp\lua\CN\sharecfg\ship_l2d.lua
+     md5=9ccf58ec…  4085824 B   ← 与真源**同一个文件**
+  .diag\lua_snapshot\CN\sharecfg\ship_l2d.lua
+     md5=a2e3c6cc…  3986743 B   ← 真·独立源
+```
+
+**原 `SNAPSHOT_CANDIDATES` 把 SIREN 副本排第一** ⇒ 默认跑就是 A 和 A 比。
+脚本自己会打印「🔴🔴 严重：两源是同一个文件」，**但 EXIT=0**。
+
+### 修法三层
+
+```
+① 换序：lua_snapshot（独立源）提到第一
+② find_snapshot() 逐候选校验 md5，与真源相同的直接跳过
+   （新增 _md5() 与 OURS_LUA，后者支持 AL_LUA_ROOT 覆盖）
+③ 全部同源 / 都不存在 ⇒ 打印「无法校验」+ return 1
+```
+
+### 阴性（证明同源检测真生效）
+
+```
+把 lua_snapshot 换成同源副本：
+  ⚠️ 跳过 2 个与我们真源**同 md5** 的候选
+  🔴🔴 无法校验：所有候选快照都与我们真源同 md5
+      ⇒ 本脚本返回 1（不是 0），以免 CI 把它当成功
+  EXIT=1
+```
+
+### 一条通用判据
+
+```
+「交叉校验」脚本必须先证明**两源不同**。
+  否则它只是在验证 md5 函数本身。
+  实现方式：选源时比 md5，相同就跳过；全同源就报错退出。
+
+本会话这个坑踩了两次：
+  ① 第一次我说「解密正确」，实际两源 md5 相同（2026-12-09）
+  ② 修了 crosscheck_real.py，但 crosscheck_lua_snapshot.py 仍是默认自比
+⇒ 判据应该进工具，而不是进我的记忆。
+```
