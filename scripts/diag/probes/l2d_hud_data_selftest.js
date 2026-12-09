@@ -100,6 +100,8 @@ function fixture(opts) {
   const rows = opts.rows === undefined ? ROWS : opts.rows;
 
   window.__l2ModelRef = () => model;
+  // ★ 每次 fixture 清几何缓存（否则读到上一个用例的结果）
+  delete window.__l2TapGeomCache;
   // ★ 真实形态：函数出口，不是属性
   window.__l2RowsOf = (k) => (k === (opts.skinKey || 'testmodel') ? rows : null);
   // ★ 真实形态：函数，返回数值
@@ -218,18 +220,48 @@ console.log('\n=== ④ diff（曲线应值 vs 实值）===');
 }
 
 // ══════════ ⑤ tap 组 ══════════
-console.log('\n=== ⑤ tap（判定区）===');
+console.log('\n=== ⑤ tap（判定区，优先 SCREENIN）===');
 {
   fixture();
+  /* ═══ 2026-12-09 修复：onScreen 现在优先走 __L2_SCREENIN ═══
+     页面注释（S971）说明：SCREENOF 对 no-entry 区必然 null（它们永远不会赢），
+     199 个区里有 135 个拿不到点 ⇒ 必须用 SCREENIN 才覆盖得全。
+     本测试同时喂两个出口，验证优先级与退化路径。
+  */
+  window.__L2_SCREENIN = (name) => {
+    if (name === 'TouchDrag20') {
+      return { ok: { cx: 700, cy: 500, vx: 1.2, vy: -0.3 }, box: [0, 0, 10, 10] };
+    }
+    return { why: 'NO_INSIDE' };        // TouchDrag8 不可达
+  };
   window.__L2_SCREENOF = (name) => (name === 'TouchDrag20'
-    ? { cx: 700, cy: 500, n: 180 } : null);
+    ? { cx: 999, cy: 999, n: 180 } : null);   // 故意给不同的值，验证优先级
+
   const snap = H.collect({});
   eq('tap.count', snap.tap.count, 2);
   const a0 = snap.tap.areas.find((x) => x.draw === 'TouchDrag20');
-  eq('TouchDrag20.onScreen', a0.onScreen, true);
-  near('TouchDrag20.cx', a0.cx, 700, 1e-9);
+  eq('★ TouchDrag20.onScreen（SCREENIN 成功）', a0.onScreen, true);
+  near('★ cx 取自 SCREENIN 不是 SCREENOF', a0.cx, 700, 1e-9);
+  near('★ cy 取自 SCREENIN', a0.cy, 500, 1e-9);
+  eq('why 为空（成功时）', a0.why, null);
+
   const a1 = snap.tap.areas.find((x) => x.draw === 'TouchDrag8');
-  eq('阴性: TouchDrag8.onScreen（无 SCREENOF）', a1.onScreen, false);
+  eq('★ 阴性: TouchDrag8.onScreen（SCREENIN 说 NO_INSIDE）', a1.onScreen, false);
+  eq('★ 阴性: why 被带出来便于诊断', a1.why, 'NO_INSIDE');
+
+  // 退化路径：没有 SCREENIN 时退回 SCREENOF
+  delete window.__L2_SCREENIN;
+  delete window.__l2TapGeomCache;      // 清缓存，否则读到上一轮结果
+  const s2 = H.collect({});
+  const b0 = s2.tap.areas.find((x) => x.draw === 'TouchDrag20');
+  eq('★ 退化: 无 SCREENIN 时用 SCREENOF', b0.onScreen, true);
+  near('★ 退化: cx 来自 SCREENOF', b0.cx, 999, 1e-9);
+
+  // 两者都没有 ⇒ onScreen=false
+  delete window.__L2_SCREENOF;
+  delete window.__l2TapGeomCache;
+  eq('★ 阴性: 两个出口都没有 ⇒ onScreen=false',
+     H.collect({}).tap.areas[0].onScreen, false);
 }
 
 // ══════════ ⑥ view 组（★ 真实形态：函数出口）══════════

@@ -14026,3 +14026,73 @@ __L2_SCREENOF 对 aerbien_3 的 25 个区全部返回 null ⇒ onScreen=0
 它是像素扫描实现（nx×ny 次 localHit），可能慢/超时
 ⇒ 面板可先用 draw 名列表 + 点击模型触发，不依赖屏幕坐标
 ```
+
+---
+
+## WF-177 onScreen 改用 SCREENIN（2026-12-10 00:10）
+
+### 上一轮我记的「待查项」其实是**用错了出口**
+
+```
+待查：__L2_SCREENOF 对 aerbien_3 的 25 个区全部返回 null
+读源码找到根因（页面自己的注释 S971 就写着）：
+  __L2_SCREENOF 的语义是「找到该区**自己赢**的那个点」
+  但 no-entry 区**永远不会赢**（不在 DragParts 竞选表里，真源本来就没配置）
+  ⇒ SCREENOF 必然返回 null
+  ⇒ 实测（chaijun_6）：20 区里 17 个 SCREENOF=null
+    而那 17 个全都是 TouchDrag10/17/18/19/20/21（补区/no-entry）
+```
+
+⇒ 不是性能问题，是**语义不匹配**。
+
+### 修法：优先 `__L2_SCREENIN`
+
+```
+语义：「落在该区 box 内」的屏幕点，**不要求该区赢**
+返回 {ok:{cx,cy,vx,vy}, box, area} 或 {why:'NO_AREA'|'NO_GEOM'|'NO_INSIDE'}
+```
+
+三级优先级：SCREENIN → SCREENOF（退化）→ false，并把 `why` 带出来便于诊断。
+
+### 实测覆盖率
+
+| 模型 | 修复前 | 修复后 |
+|---|---|---|
+| aerbien_3 | 0/25 (0%) | **9/25 (36%)** |
+| lafeier_2 | 0/16 (0%) | **3/16 (19%)** |
+| ankele iqi_2 | 0/3 (0%) | **3/3 (100%)** |
+
+剩余 `NO_INSIDE` 是数据事实（那些区确实不在画布内）。
+
+### 新增几何缓存（必须）
+
+```
+__L2_SCREENIN 是逐像素扫描
+25 个区 × 网格 ⇒ 单次 collect 120ms
+而 HUD tick 是 200ms ⇒ 直接吃掉 60% 帧预算
+```
+
+**页面内实测**（不是 CDP 往返）：
+
+```
+aerbien_3   cold=120.1ms  warm=0.7ms   ← 快 170 倍
+lafeier_2   cold=62.1ms   warm=0.7ms   ← 快 88 倍
+```
+
+### 一条性能测量教训
+
+```
+上一版我用 `pg.ev('__l2HudCollect()')` 计时，得 2.25s
+⇒ 那是 **CDP 序列化 60KB 快照**的开销，不是页面计算
+⇒ 教训：性能测量必须在**被测环境内**计时（页面里用 performance.now()），
+   不能跨进程往返
+```
+
+### 自测：57 → 63 项
+
+新增 6 条覆盖 SCREENIN 路径（成功 / NO_INSIDE / 退化 / 两者都无）。
+
+**踩坑**：第一次跑 4 项 FAIL —— 因为 `fixture()` 没清 `__l2TapGeomCache`，
+读到上一个用例的失败结果 ⇒ fixture 里加 `delete window.__l2TapGeomCache`。
+
+### 变异测试：7/7 仍全抓 + 2/2 结构性断言

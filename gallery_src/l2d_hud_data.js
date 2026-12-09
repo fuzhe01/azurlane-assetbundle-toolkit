@@ -460,14 +460,34 @@
   function readTap(ctx) {
     const w = W();
     const out = { areas: [], count: 0 };
-    /* 2026-12-09 审核修复：与 readMachine 同源，走 __l2RowsOf 出口 */
+
+    /* ═══ 2026-12-09：SCREENIN 很重，必须缓存 ═══
+       ## 为什么
+       ```
+       __L2_SCREENIN 是逐像素扫描（对每个 draw 都跑一遍网格 loop）
+       25 个区 × 网格扫描 ⇒ 单次 collect 可能几百 ms
+       而 HUD tick 是 200ms ⇒ 直接拖垮页面
+       ```
+       ## 缓存策略
+       ```
+       按 (skinKey, draw) 缓存结果；换皮肤或模型重建时清空
+       皮肤不变时，几何位置也不变（除非 resize）⇒ 可用 __l2TapCacheGen 递增清空
+       ```
+    */
+    const gen = (ctx.skinKey || '') + '|' + (w.__l2ResizeGen || 0);
+    let cache = w.__l2TapGeomCache;
+    if (!cache || cache.gen !== gen) {
+      cache = { gen: gen, map: Object.create(null) };
+      w.__l2TapGeomCache = cache;
+    }
+
     const rows = safe(() => {
       if (typeof w.__l2RowsOf === 'function') {
         const r = w.__l2RowsOf(ctx.skinKey);
         if (r) return r.slice();          // S3：浅拷贝，防污染缓存
       }
-      const cache = w.KEY2ROWS_CACHE || w.__KEY2ROWS;
-      if (cache && cache[ctx.skinKey]) return cache[ctx.skinKey].slice();
+      const cacheT = w.KEY2ROWS_CACHE || w.__KEY2ROWS;
+      if (cacheT && cacheT[ctx.skinKey]) return cacheT[ctx.skinKey].slice();
       return [];
     }, []);
     const seen = Object.create(null);
@@ -475,19 +495,62 @@
       const r = rows[i];
       if (!r || !r.draw || seen[r.draw]) continue;
       seen[r.draw] = 1;
-      const sof = safe(() => {
-        return (typeof w.__L2_SCREENOF === 'function')
-          ? w.__L2_SCREENOF(r.draw) : null;
-      }, null);
+      /* ═══ 2026-12-09 修复：onScreen 改用 __L2_SCREENIN ═══
+         ## 为什么不能只用 __L2_SCREENOF
+         ```
+         页面自己的注释（S971）说得很清楚：
+           __L2_SCREENOF 的语义是「找到该区**自己赢**的那个点」（localHit 返回它）
+           但 no-entry 区**永远不会赢**（不在 DragParts 竞选表里，真源本来就没配置）
+           ⇒ SCREENOF 必然返回 null ⇒ 135 个 no-entry 区全部拿不到取样点
+           实测（chaijun_6）：20 区里 17 个 SCREENOF=null
+           而这 17 个全都是 TouchDrag10/17/18/19/20/21（补区/no-entry）
+         ```
+         ## __L2_SCREENIN 才是正确的出口
+         ```
+         语义：「落在该区 box 内」的屏幕点，**不要求该区赢**
+         返回 {ok:{cx,cy,vx,vy}, box, area} 或 {why:'NO_AREA'|'NO_GEOM'|'NO_INSIDE'}
+         ```
+         ## 判据
+         ```
+         onScreen = true   有 SCREENIN.ok（能点）
+         onScreen = false  SCREENIN 返回 why（真不可达），把 why 带出来便于诊断
+         ```
+      */
+      let sof = null;
+      let sofWhy = null;
+      // 先查缓存（同皮肤同 draw 只算一次）
+      const hit = cache.map[r.draw];
+      if (hit) {
+        sof = hit.sof;
+        sofWhy = hit.why;
+      } else {
+        if (typeof w.__L2_SCREENIN === 'function') {
+          const v = safe(() => w.__L2_SCREENIN(r.draw), null);
+          if (v && v.ok && typeof v.ok.cx === 'number') {
+            sof = { cx: v.ok.cx, cy: v.ok.cy, vx: v.ok.vx, vy: v.ok.vy };
+          } else if (v && v.why) {
+            sofWhy = v.why;
+          }
+        }
+        // 兜底：SCREENIN 不存在时退回 SCREENOF（只对"会赢"的区有效）
+        if (!sof && !sofWhy && typeof w.__L2_SCREENOF === 'function') {
+          const v2 = safe(() => w.__L2_SCREENOF(r.draw), null);
+          if (v2 && typeof v2.cx === 'number') {
+            sof = { cx: v2.cx, cy: v2.cy, n: v2.n };
+          }
+        }
+        cache.map[r.draw] = { sof: sof, why: sofWhy };
+      }
       out.areas.push({
         draw: r.draw,
         kind: r.kind || null,
         param: r.param || null,
         circle: !!(r.at && r.at.circle),
         type: !!(r.at && r.at.type) ? r.at.type : null,
-        onScreen: !!(sof && sof.cx !== undefined),
+        onScreen: !!sof,
         cx: sof ? sof.cx : null,
         cy: sof ? sof.cy : null,
+        why: sofWhy,
       });
     }
     out.count = out.areas.length;
