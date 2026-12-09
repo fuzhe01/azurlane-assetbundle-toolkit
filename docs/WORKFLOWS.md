@@ -10993,3 +10993,97 @@ qiershazhi_2  缺  6，model3 声明 36        ⇒ 部分陈旧
   model3 里也不存在 ⇒ 真源陈旧（补不出来）
   model3 里有但文件没导出 ⇒ 导出遗漏（可补）
 ```
+
+---
+
+## WF-144 回归器的动画场景判据（2026-12-09）
+
+### 问题：`fulici_2` 确定性失败（3/3），手动测试却成功
+```
+回归：PASS 1 / FAIL 1（TouchDrag2 恒 v0=0 v1=0）
+手动：touch_drag2 0→1 成功
+```
+
+### 逐层排查（每层都有决定性证据）
+```
+① 数据层：l2d_behavior 与真源完全一致
+   TouchDrag1/2/4/6 的 at/smooth/mode/range/start 逐字段相同  ⇒ 排除
+
+② 命中层：LOCALHIT 正确
+   __L2_LOCALHIT(884,672) → "TouchDrag2"
+   __l2LocalHitAll(884,672) → [{name:"TouchDrag2", area:2.4}]   ⇒ 排除
+
+③ 状态层：STOGS 完整（4 条），_on 可翻转
+   ⇒ 排除
+
+④ 事件层（★ 真正根因）：
+   ```
+   SCREENOF 返回 [884,696]
+   pointerdown 实际落在 [884,672]     ← 差 24px！
+   事件统计：down=1, up=1（事件确实到达）
+   clickRule：{dx:0, dy:0, heldMs:83, isClick:true}（判据也过了）
+   touch_drag2：0（但参数没变）
+   ```
+   ⇒ **CDP 的 mouseMoved 与 mousePressed 之间，idle1 动画把判定区上移了 24px**
+```
+
+### 关键洞察：`idle1` 是动画，几何永远在动
+```
+实测同一模型连续采样（间隔 2s）：
+  t+0s  n=66  box=[854,660,914,690]  cy=672
+  t+2s  n=60  box=[860,660,914,690]  cy=672
+  t+6s  n=66  ...
+  （更早的"完整版"：n=88~90、box y=678~720、cy=696）
+
+⇒ 「等几何稳定」永远等不到
+⇒ 「定位后立刻点」也会因 CDP 两命令之间的延迟而漂移
+```
+
+### 修法：页面内原子点击
+```js
+// 在一次 Runtime.evaluate 内完成：取坐标 + 验证命中 + 派发事件
+(function(name){
+  var s = __L2_SCREENOF(name);              // ① 取坐标
+  var hit = __L2_LOCALHIT(s.cx, s.cy);      // ② 同帧验证
+  if(hit !== name) return {err:'HIT_MISMATCH'};
+  var w = document.getElementById('l2wrap');
+  w.dispatchEvent(new PointerEvent('pointerdown', {clientX:s.cx, clientY:s.cy, ...}));
+  w.dispatchEvent(new PointerEvent('pointerup',   {clientX:s.cx, clientY:s.cy, ...}));
+  return {ok:true, at:[s.cx,s.cy]};
+})(name)
+```
+⇒ 零跨帧，坐标必然一致
+
+### 与 DoD 6.5「不许绕过真实入口」的关系（前置核实）
+```
+✅ 页面 0 处引用 `isTrusted`（grep 确认）
+✅ 派的正是画布上的 pointerdown/pointerup —— 走同一条 onDown/onUp 路径
+✅ 不是直接调 toggleState（那才是绕过）
+唯一差异：event.isTrusted=false，而页面从不读它
+```
+⚠️ 反面教训：本轮第一次修「等几何稳定」是**错的方向**——
+   连续 3 次采样相同只说明"落在同一动画帧区间"，不代表静止。
+   实测「改了稳定判据后仍然 FAIL」，才回头做事件层取证。
+
+### 验证（三次连续 + 阴性对照）
+```
+fulici_2  连续 3 次：PASS 2 / FAIL 0 / SKIP 2    ✅ 稳定
+
+阴性对照（之前全 PASS 的，必须不受影响）：
+  aijier_4        PASS 5 / FAIL 0 ✅
+  feiteliekaer_4  PASS 3 / FAIL 0 ✅
+  guanghui_9      PASS 2 / FAIL 0 ✅（TOO_TINY 正常筛掉 n=4）
+  z13_2           PASS 1 / FAIL 0 ✅（MUTEX_OTHER_ON 正常触发）
+  buleisite_2     PASS 0 / FAIL 0 ✅（三类 SKIP 全部正常）
+  总计 PASS 11 / FAIL 0 / SKIP 11
+```
+
+### 本轮新增的 SKIP 类型汇总（共 6 类，都要有区分力）
+```
+A. NEEDS_HOLD(<t>s)               trigger.type==1 需长按
+B. OLD_CHAIN_INCOMPLETE(...)     ship_l2d_map 无 circle 行 ⇒ STOGS 空
+C. NO_GEOMETRY / HIT_MISMATCH     该区此刻不在画布内
+D. TOO_TINY(n=<n>)               可点像素 < 50（实测 guanghui_9 n=4/12）
+E. MUTEX_OTHER_ON(<param>)        同模型其它 state_toggle 已 on（实测 z13_2）
+F. GROUP_NOT_IDLE1(got=<g>)       __l2play('idle1') 未真正切到 idle1
+```

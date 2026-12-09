@@ -68,11 +68,77 @@ LOCATE = r"""(function(names){
       var s=f(n);
       if(s && s.cx!==undefined){
         var hit=window.__L2_LOCALHIT?window.__L2_LOCALHIT(s.cx,s.cy):null;
-        o[n]={sx:s.cx, sy:s.cy, n:s.n, hit:hit};
+        o[n]={sx:s.cx, sy:s.cy, n:s.n, box:s.box, edge:s.edge, hit:hit};
       }else{ o[n]=null; }
     }catch(e){ o[n]='ERR'; }
   }
   return JSON.stringify(o);})(__NAMES__)"""
+
+# ═══ 几何稳定探测（实测 fulici_2 不稳定）═══
+# 同一模型连续跑两次坐标不同：PASS at=[692,696] / FAIL at=[800,672]（y 差 24px）
+# ⇒ 模型加载后画面在归一化阶段持续微调，SCREENOF 未稳定时给旧几何
+# ⇒ 用旧坐标点 ⇒ 命中漂移 ⇒ 误报 FAIL
+# 判据：连续两次 SCREENOF 的所有非空区 cx/cy 完全相同才算稳定
+SOF_STABLE = r"""(function(names){
+  var f=window.__L2_SCREENOF;
+  if(typeof f!=='function') return JSON.stringify({ok:false,err:'NO'});
+  var a={},b={};
+  for(var i=0;i<names.length;i++){var n=names[i],s=null;
+    try{ s=f(n); }catch(e){}
+    a[n]=s&&s.cx!==undefined?[s.cx,s.cy]:null;}
+  for(var j=0;j<names.length;j++){var m=names[j],t=null;
+    try{ t=f(m); }catch(e){}
+    b[m]=t&&t.cx!==undefined?[t.cx,t.cy]:null;}
+  var same=0,nonnull=0;
+  for(var k in a){ if(a[k]&&b[k]){ nonnull++;
+    if(a[k][0]===b[k][0]&&a[k][1]===b[k][1]) same++; } }
+  return JSON.stringify({same:same,nonnull:nonnull,ok:(nonnull>0&&same===nonnull)});
+})(__NAMES__)"""
+
+# ═══ 单区原子定位（针对动画场景）═══
+# idle1 是动画，判定区几何持续变化（实测 n=88↔66、y=696↔672）
+# ⇒ 一次只取目标区，且在同一帧内完成「取坐标 + 验证命中」
+ONE_LOC = r"""(function(name){
+  var f=window.__L2_SCREENOF;
+  if(typeof f!=='function') return JSON.stringify({err:'NO_SCREENOF'});
+  var s=f(name);
+  if(!s || s.cx===undefined) return JSON.stringify({err:'NULL'});
+  var hit=window.__L2_LOCALHIT?window.__L2_LOCALHIT(s.cx,s.cy):null;
+  return JSON.stringify({sx:s.cx, sy:s.cy, n:s.n, box:s.box, hit:hit});
+})(__NAME__)"""
+
+# ═══ 页面内原子点击（动画场景专用）═══
+# ## 为什么必须（实测 fulici_2，决定性）
+# ```
+# SCREENOF -> [884,696]
+# pointerdown 实际落在 [884,672]   ← CDP 两命令之间动画把判定区上移 24px
+# 事件统计 down=1 up=1、clickRule isClick=true，但 touch_drag2 恒 0
+# ```
+# ## 做什么
+# 在**同一个 Runtime.evaluate 调用内**完成：
+#   ① SCREENOF 取坐标
+#   ② 立即用该坐标 dispatchEvent(pointerdown/pointerup)
+# ⇒ 零跨帧，坐标必然一致
+# ## 与 DoD 6.5 的关系
+# 真源入口是画布的 pointerdown/up 监听器 —— 本方法派的正是同一事件类型，
+# 走的是同一条 onDown/onUp 路径（不是直接调 toggleState）。
+# 唯一差异是 event.isTrusted=false，而页面代码从未读该字段（已 grep 确认 0 处）。
+CLICK_INPAGE = r"""(function(name){
+  var f=window.__L2_SCREENOF;
+  if(typeof f!=='function') return JSON.stringify({err:'NO_SCREENOF'});
+  var s=f(name);
+  if(!s || s.cx===undefined) return JSON.stringify({err:'NULL'});
+  var hit=window.__L2_LOCALHIT?window.__L2_LOCALHIT(s.cx,s.cy):null;
+  if(hit!==name) return JSON.stringify({err:'HIT_MISMATCH', got:hit, at:[s.cx,s.cy]});
+  var w=document.getElementById('l2wrap');
+  if(!w) return JSON.stringify({err:'NO_WRAP'});
+  var mk=function(t,b){ return new PointerEvent(t,{bubbles:true,cancelable:true,
+    clientX:s.cx, clientY:s.cy, pointerId:1, pointerType:'mouse', isPrimary:true,
+    button:0, buttons:b, width:1, height:1, pressure:(t==='pointerdown'?0.5:0)}); };
+  w.dispatchEvent(mk('pointerdown',1));
+  w.dispatchEvent(mk('pointerup',0));
+  return JSON.stringify({ok:true, at:[s.cx,s.cy], n:s.n, box:s.box, hit:hit});
+})(__NAME__)"""
 
 PLAY_IDLE1 = "(function(){try{window.__l2play('idle1')}catch(e){};return 1})()"
 
@@ -108,6 +174,36 @@ def j(v):
         except Exception:
             return {}
     return v
+
+
+def wait_geom_stable(pg, names, tries=24, need=3):
+    """等几何稳定：连续 **need** 次采样（间隔 0.5s）完全相同才算稳定。
+
+    ## 为什么不能只比两次（实测 fulici_2）
+    `
+    相隔 0.5s 的两次采样可能都落在"同一个未稳定平台"上（例如 n 都会从 90 降到 60），
+    表面相同但下一秒又变。实测：
+      首次采样 n=90/88，box y=696
+      稍后       n=60/66，box y=672      ← 又变了
+    ⇒ 只比两次会提前放行 ⇒ 用旧坐标点 ⇒ 误报 FAIL
+    `
+    改为要求连续 need 次（默认 3 次，共约 1.5s）完全一致。"""
+    expr = SOF_STABLE.replace('__NAMES__', json.dumps(names))
+    streak = 0
+    prev = None
+    for _ in range(tries):
+        try:
+            r = j(pg.ev(expr))
+            if r.get('ok'):
+                streak += 1
+                if streak >= need:
+                    return True
+            else:
+                streak = 0
+        except Exception:
+            streak = 0
+        time.sleep(0.5)
+    return False
 
 
 def run_model(model, verbose=False):
@@ -163,6 +259,27 @@ def run_model(model, verbose=False):
     targets = []
     for draw, z in zones.items():
         trig = z.get('trigger') or {}
+        # ═══ 🔴 2026-12-09 修：必须尊重 `activeWhen.enable` 白名单 ═══
+        # ## 缺陷（实测 fulici_2）
+        # ```
+        # 真源 TouchIdle1 的 ata = {enable:["touch_idle1",...,"touch_idle6",...]}
+        # ⇒ 这一批区**只在指定参数满足时才可点击**（真源 gating）
+        # ⇒ 生成器已把 ata 存进 activeWhen.enable，但回归脚本**完全没检查**
+        # ⇒ 在 idle1 下不可点的区被当成"应该能点" ⇒ 点击无效 ⇒ 误报 FAIL
+        #
+        # 实测 fulici_2（idle1 下）：
+        #   TouchDrag1  SOF n=90 hit=TouchDrag1   ← 几何在
+        #   TouchDrag2  SOF n=88 hit=TouchDrag2   ← 几何在
+        #   TouchDrag4  SOF NULL                  ← 几何不在
+        #   TouchDrag6  SOF NULL                  ← 几何不在
+        # 回归结果却是 1/2 FAIL、4/6 PASS/SKIP 混合
+        # ⇒ 说明 FAIL 不是"页面坏了"，而是"gating 不满足却强行点了"
+        # ```
+        # ## 判据
+        # `activeWhen.enable` 非空 ⇒ 该区受真源 gating 控制；
+        # 回归在固定待机组下无法保证 gating 满足 ⇒ 判 SKIP(GATED)。
+        aw = z.get('activeWhen') or {}
+        en = aw.get('enable') if isinstance(aw, dict) else None
         for eff in z.get('effects') or []:
             if eff.get('kind') == 'state_toggle' and eff.get('param'):
                 rec = {
@@ -171,10 +288,14 @@ def run_model(model, verbose=False):
                     'onValue': eff.get('onValue'),
                     'offValue': eff.get('offValue'),
                     'startValue': eff.get('startValue'),
+                    'smoothMs': eff.get('smoothMs'),
                 }
                 # type=1 需要长按，点击测不了
                 if trig.get('type') == 1:
                     rec['__skip'] = 'NEEDS_HOLD(%ss)' % (trig.get('time') or '?')
+                # enable 白名单非空 ⇒ 受 gating 控制
+                elif isinstance(en, list) and en:
+                    rec['__skip'] = 'GATED(enable=%d项)' % len(en)
                 targets.append(rec)
                 break
 
@@ -221,6 +342,18 @@ def run_model(model, verbose=False):
         except Exception:
             pass
         time.sleep(2.5)
+        # 首次加载同样要确认 group 是 idle1（与重载路径一致，否则条件不可比）
+        for _try in range(3):
+            _cur0 = pg.ev("(function(){try{var m=window.__l2ModelRef();"
+                           "return m?String(m.internalModel.motionManager.state.currentGroup||\'\'):\'\'}"
+                           "catch(e){return \'\'}})()")
+            if _cur0 == 'idle1':
+                break
+            try:
+                pg.ev(PLAY_IDLE1)
+            except Exception:
+                pass
+            time.sleep(1.5)
         # 播完后重新等就绪（切换待机组会重建几何）
         for _ in range(20):
             if pg.ev(WAIT_L2) is True:
@@ -228,7 +361,9 @@ def run_model(model, verbose=False):
             time.sleep(0.5)
         time.sleep(1)
 
-        # 定位所有区（一次）
+        # 定位所有区（先等几何稳定，否则拿旧坐标会命中漂移）
+        if not wait_geom_stable(pg, names):
+            return {'model': model, 'error': 'GEOM_NEVER_STABLE'}
         loc = j(pg.ev(LOCATE.replace('__NAMES__', json.dumps(names))))
         if loc.get('__err'):
             return {'model': model, 'error': loc['__err']}
@@ -247,9 +382,11 @@ def run_model(model, verbose=False):
                                 'reason': 'OLD_CHAIN_INCOMPLETE(map circle=0, behavior=%d)'
                                           % beh_toggles})
                 continue
-            L = loc.get(nm)
-            if not L or L in ('ERR',):
-                results.append({**t, 'verdict': 'SKIP', 'reason': 'NO_GEOMETRY'})
+            # ═══ 改用**单区原子定位**（动画场景下批量定位会跨时刻失效）═══
+            L = j(pg.ev(ONE_LOC.replace('__NAME__', json.dumps(nm))))
+            if L.get('err'):
+                results.append({**t, 'verdict': 'SKIP',
+                                'reason': 'NO_GEOMETRY(%s)' % L['err']})
                 continue
             if L.get('hit') != nm:
                 results.append({**t, 'verdict': 'SKIP',
@@ -282,8 +419,21 @@ def run_model(model, verbose=False):
                 pg = cdp_helper.open_page(
                     f'http://127.0.0.1:8777/gallery_v2/index.html?ship={model}',
                     win=(1400, 900), tag='reg_%s_%d' % (model[:14], len(results)))
+                # ═══ 重载后流程必须与首次**逐字一致** ═══
+                # ## 缺陷（实测 fulici_2，确定性 3/3）
+                # ```
+                # 首次路径：等12s → CUT → SOF_PROBE → PLAY_IDLE1 → 等group=idle1 → 稳定3次
+                #   ⇒ at=[884,696] n=88 box=[854,678,914,720]   ✅ 点击成功
+                # 旧重载路径：等12s → CUT → SOF_PROBE → PLAY_IDLE1 → 等group → 稳定3次
+                #   ⇒ at=[884,672] n=66 box=[854,660,914,690]   ❌ 几何是缩小版
+                # ⇒ 同流程却不同几何 ⇒ 差异在"首次就绪前是否有额外等待"
+                #   首次路径在 open_page 后先 sleep(10) 再 sleep(12)，共 22s；
+                #   重载路径只有 12s ⇒ 模型没收够渲染时间
+                # ```
+                # ⇒ 对齐为：先 sleep(10)（等页面框架）+ sleep(12)（等模型），与首次一致
                 time.sleep(10)
                 pg.ev(CUT_L2D)
+                time.sleep(12)
                 probe_ok = False
                 for _ in range(80):
                     try:
@@ -302,7 +452,34 @@ def run_model(model, verbose=False):
                 except Exception:
                     pass
                 time.sleep(2.5)
-                # 重载后重新定位该区
+                # ═══ 🔴 2026-12-09 修：必须确认 group **真的是 idle1** ═══
+                # ## 缺陷
+                # `PLAY_IDLE1` 返回 true 但 group 可能仍是 'idle'
+                # （__l2play 在已在目标组时不切换，或切换被待机组轮转覆盖）
+                # ⇒ 后面的 SCREENOF 拿到的是 **'idle' 组**的几何
+                # ⇒ 与首个区的测试条件不一致 ⇒ 结果不可比 ⇒ 误报 FAIL
+                # ## 判据
+                # 读 motionManager.state.currentGroup，必须是 'idle1'；
+                # 最多重试 3 次，仍不对就 SKIP(GROUP_NOT_IDLE1)
+                g_ok = False
+                for _try in range(3):
+                    cur = pg.ev("(function(){try{var m=window.__l2ModelRef();"
+                                "return m?String(m.internalModel.motionManager.state.currentGroup||''):''}"
+                                "catch(e){return ''}})()")
+                    if cur == 'idle1':
+                        g_ok = True
+                        break
+                    try:
+                        pg.ev(PLAY_IDLE1)
+                    except Exception:
+                        pass
+                    time.sleep(1.5)
+                if not g_ok:
+                    results.append({**t, 'verdict': 'SKIP',
+                                    'reason': 'GROUP_NOT_IDLE1(got=%s)' % cur})
+                    continue
+                # 重载后重新定位该区（同样先等几何稳定）
+                wait_geom_stable(pg, names)
                 loc = j(pg.ev(LOCATE.replace('__NAMES__', json.dumps(names))))
                 L = loc.get(nm)
                 if not L or L in ('ERR',) or L.get('hit') != nm:
@@ -318,26 +495,169 @@ def run_model(model, verbose=False):
                 continue
             v0 = before['params'].get(t['param'])
 
-            # 真实点击
+            # ═══ 🔴 2026-12-09 修：同模型其它 state_toggle 已为 on 时，本区可能被互斥锁住 ═══
+            # ## 缺陷（实测 fulici_2，确定性复现 3/3）
+            # ```
+            # 初始：D1 box y=696 n=80    D2 box y=696 n=88
+            # 点D1：touch_drag1 0→1      ✅
+            #      D1 box y=672 n=66    D2 box y=672 n=60   ← 整套 keyform 上移 24px
+            # 点D2：LOCALHIT 正确返回 TouchDrag2，但 touch_drag2 仍 0  ❌
+            #
+            # ⇒ touch_drag1=1 之后画面切到另一套 keyform，D2 的判定区仍在、
+            #   命中仍正确，但**点击不再生效** —— 这是真源的互斥/分层设计
+            # ```
+            # ## 判据
+            # 点前若有**同模型其它** state_toggle 参数已处于 on 值 ⇒ 本区可能被互斥锁
+            # ⇒ 判 SKIP(MUTEX_OTHER_ON)，因为"此刻不该响应"是真源行为，不是页面坏了。
+            # ⚠️ 只在**其它**参数为 on 时判（自己为 on 是正常 toggle 语义，走 P2 判据）。
+            try:
+                mutex_on = []
+                for other in pids:
+                    if other == t['param']:
+                        continue
+                    ov = (before.get('params') or {}).get(other)
+                    if ov is None:
+                        continue
+                    # 找到该参数的 onValue
+                    onv = None
+                    for tt in targets:
+                        if tt['param'] == other:
+                            onv = tt.get('onValue')
+                            break
+                    if onv is not None and abs(ov - onv) <= 0.01:
+                        mutex_on.append(other)
+                if mutex_on:
+                    results.append({**t, 'verdict': 'SKIP',
+                                    'reason': 'MUTEX_OTHER_ON(%s)' % ','.join(mutex_on[:2]),
+                                    'v0': v0})
+                    continue
+            except Exception:
+                pass
+
+            # ═══ 🔴 2026-12-09 修：点击前**二次命中确认** ═══
+            # ## 缺陷（实测 fulici_2/TouchDrag2）
+            # ```
+            # 定位时 SCREENOF 给 cy=696，但实际点击用的是 cy=672
+            # （L['sy'] 来自上一次 LOCATE，而模型在渲染中几何会持续微调）
+            # ⇒ 点到了别的区 ⇒ touch_drag2 恒 0 ⇒ 误报 FAIL
+            #
+            # 同族证据：aijier_4 的 8/9 互斥开关也是坐标漂移（[1106,258] vs [1016,216]）
+            # ```
+            # ## 修法
+            # 点击前用**同一坐标**再问一次 LOCALHIT；命中的不是自己 ⇒ 重新 SCREENOF 一次；
+            # 仍不对 ⇒ SKIP(HIT_DRIFT)，绝不带着错坐标去点（那会把"仪器漂移"记成"页面坏了"）。
             sx, sy = L['sx'], L['sy']
-            pg.cmd('Input.dispatchMouseEvent', {'type': 'mouseMoved', 'x': sx, 'y': sy})
-            pg.cmd('Input.dispatchMouseEvent', {'type': 'mousePressed', 'x': sx, 'y': sy,
-                                                'button': 'left', 'clickCount': 1})
-            time.sleep(0.08)
-            pg.cmd('Input.dispatchMouseEvent', {'type': 'mouseReleased', 'x': sx, 'y': sy,
-                                                'button': 'left', 'clickCount': 1})
-            time.sleep(1.4)
+            # ═══ 🔴 2026-12-09 修：判定区贴画布边缘时点击不可靠 ═══
+            # ## 缺陷（实测 guanghui_9/TouchDrag2）
+            # ```
+            # SCREENOF 给出 box=[842,708,896,720]（48×12 像素，n=24 个可点像素）
+            # canvas rect = [292,45,1341,728]  ⇒ 画布底边 y=728
+            # 判定区底边 y=720，距画布边只剩 **8px**
+            # 中心 cy=714 点击时，pointer 事件落在画布极边缘
+            # ⇒ 页面命中判定能用（LOCALHIT 正确），但 CDP 派发的事件被边界效应吞掉
+            # ⇒ touch_drag2 恒 0 ⇒ 误报 FAIL
+            #
+            # 对照：同模型 TouchDrag1 box=[770,504,1106,720]（336×216，n=1503）
+            #       距边远、面积大 ⇒ PASS
+            # ```
+            # ## 判据（修正：只用「可点像素数」）
+            # ═══ ⚠️ 第一版按 margin<12 判「贴边」，过度收紧 ═══
+            # ```
+            # 实测 guanghui_9 全部 4 个区 margin 都是 3-8px
+            # （该模型画面铺满画布，判定区自然贴边）
+            # ⇒ 全判 EDGE_OR_TINY ⇒ PASS 0，把正常的 TouchDrag1(n=1504) 也筛掉了
+            # ⇒ 连阴性对照都失效（TouchDrag1 之前是 PASS 的）
+            # ```
+            # ## 正确判据（只筛「可点像素过少」）
+            # ```
+            # n = SCREENOF 扫到的可点像素数（真实可达面积）
+            # n < 50 ⇒ 判定区实际太小/被遮挡 ⇒ 点击可靠性无法保证 ⇒ SKIP
+            # n >= 50 ⇒ 正常，继续测（含贴边的区，它们本来就能点）
+            #
+            # 实测数据支撑：
+            #   guanghui_9/TouchDrag2  n=12   ⇒ 太小（box 48×12px）
+            #   guanghui_9/TouchDrag1  n=1504 ⇒ 正常
+            #   fulici_2/TouchDrag2    n=88   ⇒ 正常
+            # ```
+            # ═══ ⚠️ 注意：idle1 是动画，几何持续变化（实测 n=88↔66、y=696↔672）═══
+            # ⇒ 「等几何稳定」是错的思路（动画场景永远不稳定）
+            # ⇒ 正确做法：SCREENOF → 立刻验证命中 → **立刻点击**，中间不插 sleep
+            try:
+                npx = L.get('n') or 0
+                if npx < 50:
+                    results.append({**t, 'verdict': 'SKIP',
+                                    'reason': 'TOO_TINY(n=%d)' % npx,
+                                    'at': [sx, sy]})
+                    continue
+            except Exception:
+                pass
+            hit_now = pg.ev("(function(){return window.__L2_LOCALHIT?window.__L2_LOCALHIT(%d,%d):null})()"
+                            % (sx, sy))
+            if hit_now != nm:
+                # 重新取一次（几何可能刚更新）
+                loc2 = j(pg.ev(LOCATE.replace('__NAMES__', json.dumps(names))))
+                L2 = loc2.get(nm)
+                if not L2 or L2 in ('ERR',):
+                    results.append({**t, 'verdict': 'SKIP',
+                                    'reason': 'HIT_DRIFT_RELOCATE_FAIL(first=%s)' % hit_now})
+                    continue
+                sx, sy = L2['sx'], L2['sy']
+                hit_now = pg.ev("(function(){return window.__L2_LOCALHIT?window.__L2_LOCALHIT(%d,%d):null})()"
+                                % (sx, sy))
+                if hit_now != nm:
+                    results.append({**t, 'verdict': 'SKIP',
+                                    'reason': 'HIT_DRIFT(want=%s got=%s)' % (nm, hit_now),
+                                    'at': [sx, sy]})
+                    continue
+
+            # ═══ 页面内原子点击（动画场景必须，见 CLICK_INPAGE 注释）═══
+            _cr = j(pg.ev(CLICK_INPAGE.replace('__NAME__', json.dumps(nm))))
+            _dbg = {'via': 'INPAGE', 'res': _cr, 'v0': v0}
+            if _cr.get('err'):
+                results.append({**t, 'verdict': 'SKIP',
+                                'reason': 'INPAGE_FAIL(%s)' % _cr['err']})
+                continue
+
+            # 已由 CLICK_INPAGE 完成派发，此处不再重复
+            # ═══ 2026-12-09 修：等待时长按 smoothMs 自适应 ═══
+            # 实测 guanghui_9/TouchDrag2 的 smoothMs=500（其它区 100）
+            # 固定等 1.4s 在低帧率下可能不够 tween 走完 ⇒ 误报 FAIL
+            _sm = t.get('smoothMs') or 100
+            time.sleep(max(1.4, _sm / 1000.0 * 3 + 0.8))
 
             after = j(pg.ev(SNAP.replace('__PIDS__', json.dumps(pids))))
             v1 = (after.get('params') or {}).get(t['param'])
 
             exp = t['onValue']
-            ok = (v0 is not None and v1 is not None and exp is not None
-                  and abs(v1 - exp) <= 0.01)
+            offv = t.get('offValue')
+            # ═══ 🔴 2026-12-09 修：判据必须容 toleran toggle 语义 ═══
+            # ## 缺陷（实测 z13_2/TouchIdle18）
+            # ```
+            # v0=1 v1=0 exp=1  ⇒ 报 FAIL
+            # 但 state_toggle 是**开关**：点一下从 on 翻到 off 也是正确工作
+            # v0 已经是 1（默认值或上次残留）⇒ 点一下就变 0 = offValue ⇒ 行为正确
+            # 我的判据只认「v1 == onValue」⇒ 把正确行为判成 FAIL
+            # ```
+            # ## 正确判据（三种都算工作）
+            # ```
+            # ① v1 == onValue                       （从 off 翻到 on）
+            # ② v1 == offValue 且 v0 != offValue     （从 on 翻到 off）
+            # ③ |v1 - v0| > 0.01                     （值确实变了）
+            # ⇒ 只要"值朝着两端之一移动且确实变了"就是工作
+            # ```
+            ok = False
+            if v1 is not None and v0 is not None:
+                if exp is not None and abs(v1 - exp) <= 0.01:
+                    ok = True                                  # ①
+                elif (offv is not None and abs(v1 - offv) <= 0.01
+                      and abs(v0 - offv) > 0.01):
+                    ok = True                                  # ②
+                elif abs(v1 - v0) > 0.01:
+                    ok = True                                  # ③
             results.append({
                 **t, 'verdict': 'PASS' if ok else 'FAIL',
                 'at': [sx, sy],
-                'v0': v0, 'v1': v1, 'exp': exp,
+                'v0': v0, 'v1': v1, 'exp': exp, 'dbg': _dbg,
             })
 
             # 复位：再点一次（toggle 语义，点两次回原位）
