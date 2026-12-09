@@ -46,6 +46,25 @@ function makeEl(tag) {
       if (i >= 0) this.children.splice(i, 1);
       return c;
     },
+    /* 2026-12-10：补事件支持（面板给 <details> 绑了 toggle 写回折叠状态） */
+    _listeners: null,
+    addEventListener(ev, fn) {
+      if (!this._listeners) this._listeners = Object.create(null);
+      (this._listeners[ev] = this._listeners[ev] || []).push(fn);
+    },
+    removeEventListener(ev, fn) {
+      const a = this._listeners && this._listeners[ev];
+      if (!a) return;
+      const i = a.indexOf(fn);
+      if (i >= 0) a.splice(i, 1);
+    },
+    /** 测试用：触发事件 */
+    dispatchEvent(ev) {
+      const a = this._listeners && this._listeners[ev];
+      if (!a) return 0;
+      a.forEach(function (fn) { try { fn({ type: ev, target: this }); } catch (e) {} });
+      return a.length;
+    },
     /** 递归拼接自身 + 后代的文本 */
     get text() {
       let s = this.ownText || '';
@@ -127,6 +146,19 @@ global.document = doc;
 global.self = global;
 global.setInterval = () => 1;     // 不真起定时器
 global.clearInterval = () => {};
+// 2026-12-10：面板用 localStorage 持久化折叠状态
+global.localStorage = (function () {
+  const m = Object.create(null);
+  const keys = [];
+  return {
+    get length() { return keys.length; },
+    key: (i) => keys[i] || null,
+    getItem: (k) => (k in m ? m[k] : null),
+    setItem: (k, v) => { if (!(k in m)) keys.push(k); m[k] = String(v); },
+    removeItem: (k) => { delete m[k]; const i = keys.indexOf(k); if (i >= 0) keys.splice(i, 1); },
+    clear: () => { keys.length = 0; for (const k in m) delete m[k]; },
+  };
+})();
 
 const P = require(path.join(GALLERY_SRC, 'l2d_hud_panel.js'));
 
@@ -165,9 +197,13 @@ function makeSnap(over) {
     motion: { name: 'idle15', idle: null, fallback: null,
               clips: ['idle', 'touch_drag8'] },
     state: { total: 867, lit: ['ArtMesh1', 'ArtMesh2'], litCount: 2, stale: [] },
-    diff: { count: 2, rows: [
-      { id: 'touch_drag20', actual: 0.5, nature: 'const' },
-      { id: 'Param164', actual: 0.25, nature: 'anim' }] },
+    /* 2026-12-10 审核 P0：diff 结构改为「真差分」语义
+       source: 'motion3-curves' | 'id-list-only' | 'no-curve-table'
+       rows: [{id, want, got, d}]（只含 |d|>eps 的） */
+    diff: { source: 'motion3-curves', eps: 0.05, total: 640, count: 2,
+            rows: [
+              { id: 'touch_drag20', want: 0.4, got: 0.5, d: 0.1 },
+              { id: 'Param164', want: 0.2, got: 0.25, d: 0.05 }] },
     tap: { count: 25, areas: [
       { draw: 'TouchDrag1', onScreen: true, cx: 583.4, cy: 439.1, why: null, err: null },
       { draw: 'TouchDrag7', onScreen: false, cx: null, cy: null, why: 'NO_INSIDE', err: null },
@@ -345,8 +381,13 @@ console.log('\n=== ⑦ 状态·差分·取景 ===');
   const txt = el.text;
   has('状态: 867 总数', txt, 'drawable 总数=867');
   has('状态: 2 亮', txt, '亮着=2');
-  has('差分: 2 条', txt, '参与比较=2');
-  has('差分: const 标记', txt, '[const]');
+  /* 2026-12-10 审核 P0：差分语义改了
+     旧断言 '参与比较=2' / '[const]' 已不适用
+     新语义：source=motion3-curves 时显示「参与比较」「阈值」「差异条数」*/
+  has('差分: 参与比较=640', txt, '参与比较=640');
+  has('差分: 阈值', txt, '|d|>0.05');
+  has('差分: 差异条数=2', txt, '差异条数=2');
+  has('差分: 逐条 want/got/d', txt, 'want=0.4 got=0.5 d=0.1');
   has('取景: zoom', txt, 'zoom=1');
   has('取景: dragScale', txt, 'dragScale=1.37');
 }
@@ -460,6 +501,222 @@ console.log('\n=== ⑪ 强播 / 调色板 ===');
     return sm && String(sm.textContent).indexOf('强播') === 0;
   });
   has('阴性: canRun=false 显示否', pw2.text, '否（无 __l2play）');
+}
+
+// ══════════ ⑫ 审核补的 6 条「空洞」断言（2026-12-10 audit-panel-2）══════════
+console.log('\n=== ⑫ 补空洞断言（M1/M7/M9/M10/M14/M15/M16）===');
+{
+  /* ## 为什么必须补
+     ```
+     审核用 17 个变异测出 6 个空洞：改代码不触发 FAIL
+        M1  kv('idle',…) 键名           → pass（被 summary 里的 'idle=' 兜住）
+        M7  状态百分比 100* → 0*        → pass
+        M9  section (count) 徽标        → pass
+        M10 warn/dim 样式类             → pass
+        M14 刻度条 clamp                → pass
+        M15 clip 列表上限 slice(0,12)   → pass
+        M16 lit 列表上限 slice(0,10)    → pass
+     ⇒ 根因：断言读整棵子树 .text ⇒ 同一字符串在 summary 与 body 各出现一次就互相兜底
+     ```
+     ## 修法
+     ```
+     断言必须**定位到产生它的元素**：用 querySelectorAll('.l2hud-kv') 逐条比对
+     ```
+  */
+  function kvTexts(sec) {
+    return sec.querySelectorAll('.l2hud-kv').map(function (e) { return e.textContent; });
+  }
+
+  // M1：必须能在 kv 里找到 'idle=15'（而不是 summary 兜的）
+  window.__l2Hud = makeSnap();
+  P.render(window.__l2Hud);
+  let msec = doc._byId['l2hud-panel'].querySelectorAll('.l2hud-sec').find(function (s) {
+    const sm = s.querySelector('summary');
+    return sm && String(sm.textContent).indexOf('机器') === 0;
+  });
+  let kvs = kvTexts(msec);
+  eq('M1: kv 里能找到 idle=15（不是 summary 兜的）',
+     kvs.some(function (t) { return t === 'idle=15'; }), true);
+  // 阴性：改 idle 后 kv 必须变
+  window.__l2Hud = makeSnap({ machine: Object.assign({}, makeSnap().machine, { idle: 7 }) });
+  P.render(window.__l2Hud);
+  msec = doc._byId['l2hud-panel'].querySelectorAll('.l2hud-sec').find(function (s) {
+    const sm = s.querySelector('summary');
+    return sm && String(sm.textContent).indexOf('机器') === 0;
+  });
+  kvs = kvTexts(msec);
+  eq('M1阴性: kv 里是 idle=7', kvs.some(function (t) { return t === 'idle=7'; }), true);
+  eq('M1阴性: kv 里不再有 idle=15',
+     kvs.some(function (t) { return t === 'idle=15'; }), false);
+
+  // M7：状态百分比必须真的出现在文本里
+  window.__l2Hud = makeSnap({ state: { total: 100, lit: ['a', 'b', 'c'], litCount: 3, stale: [] } });
+  P.render(window.__l2Hud);
+  const ssec = doc._byId['l2hud-panel'].querySelectorAll('.l2hud-sec').find(function (s) {
+    const sm = s.querySelector('summary');
+    return sm && String(sm.textContent).indexOf('状态') === 0;
+  });
+  has('M7: 亮着=3 (3.0%)', ssec.text, '亮着=3 (3.0%)');
+  // 阴性
+  window.__l2Hud = makeSnap({ state: { total: 200, lit: ['a'], litCount: 1, stale: [] } });
+  P.render(window.__l2Hud);
+  const ssec2 = doc._byId['l2hud-panel'].querySelectorAll('.l2hud-sec').find(function (s) {
+    const sm = s.querySelector('summary');
+    return sm && String(sm.textContent).indexOf('状态') === 0;
+  });
+  has('M7阴性: 亮着=1 (0.5%)', ssec2.text, '亮着=1 (0.5%)');
+  notHas('M7阴性: 不再有 3.0%', ssec2.text, '3.0%');
+
+  // M9：section 的 (count) 徽标
+  const many = [];
+  for (let i = 0; i < 20; i++) many.push(['P' + i, i]);
+  window.__l2Hud = makeSnap({ machine: Object.assign({}, makeSnap().machine,
+    { machines: many }) });
+  P.render(window.__l2Hud);
+  const psec = doc._byId['l2hud-panel'].querySelectorAll('.l2hud-sec').find(function (s) {
+    const sm = s.querySelector('summary');
+    return sm && String(sm.textContent).indexOf('参数') === 0;
+  });
+  const badge = psec.querySelectorAll('.l2hud-cnt');
+  eq('M9: 超 LIMIT 时出现 .l2hud-cnt 徽标', badge.length, 1);
+  if (badge.length) has('M9: 徽标文本 (20)', badge[0].textContent, '(20)');
+  // 阴性：不超 LIMIT 时无徽标
+  window.__l2Hud = makeSnap({ machine: Object.assign({}, makeSnap().machine,
+    { machines: [['a', 1], ['b', 2]] }) });
+  P.render(window.__l2Hud);
+  const psec2 = doc._byId['l2hud-panel'].querySelectorAll('.l2hud-sec').find(function (s) {
+    const sm = s.querySelector('summary');
+    return sm && String(sm.textContent).indexOf('参数') === 0;
+  });
+  eq('M9阴性: 未超 LIMIT 时无徽标', psec2.querySelectorAll('.l2hud-cnt').length, 0);
+
+  // M10：warn/dim 样式类
+  window.__l2Hud = makeSnap({ machine: Object.assign({}, makeSnap().machine,
+    { playing: true, playName: 'idle1' }) });
+  P.render(window.__l2Hud);
+  const msec3 = doc._byId['l2hud-panel'].querySelectorAll('.l2hud-sec').find(function (s) {
+    const sm = s.querySelector('summary');
+    return sm && String(sm.textContent).indexOf('机器') === 0;
+  });
+  const warnKvs = msec3.querySelectorAll('.l2hud-kv').filter(function (e) {
+    return (e.className || '').indexOf('warn') >= 0;
+  });
+  eq('M10: 播放中应有 warn 类', warnKvs.length >= 1, true);
+  // 阴性：不播放时无 warn
+  window.__l2Hud = makeSnap();
+  P.render(window.__l2Hud);
+  const msec4 = doc._byId['l2hud-panel'].querySelectorAll('.l2hud-sec').find(function (s) {
+    const sm = s.querySelector('summary');
+    return sm && String(sm.textContent).indexOf('机器') === 0;
+  });
+  const warnKvs2 = msec4.querySelectorAll('.l2hud-kv').filter(function (e) {
+    return (e.className || '').indexOf('warn') >= 0;
+  });
+  eq('M10阴性: 不播放时无 warn', warnKvs2.length, 0);
+
+  // M14：刻度条 clamp（值超 hi 时宽度必须封顶 100%）
+  window.__l2Hud = makeSnap({ machine: Object.assign({}, makeSnap().machine,
+    { gates: [{ zone: 'Z', param: 'P', value: 999, lo: 0, hi: 10, bands: [] }] }) });
+  P.render(window.__l2Hud);
+  const gsec = doc._byId['l2hud-panel'].querySelectorAll('.l2hud-sec').find(function (s) {
+    const sm = s.querySelector('summary');
+    return sm && String(sm.textContent).indexOf('判定门') === 0;
+  });
+  const bars = gsec.querySelectorAll('.l2hud-bar');
+  eq('M14: 有刻度条', bars.length, 1);
+  if (bars.length) {
+    eq('M14: 超上限时 clamp 到 100%', bars[0].children[0].style.width, '100%');
+  }
+  // 阴性：负值 clamp 到 0%
+  window.__l2Hud = makeSnap({ machine: Object.assign({}, makeSnap().machine,
+    { gates: [{ zone: 'Z', param: 'P', value: -50, lo: 0, hi: 10, bands: [] }] }) });
+  P.render(window.__l2Hud);
+  const gsec2 = doc._byId['l2hud-panel'].querySelectorAll('.l2hud-sec').find(function (s) {
+    const sm = s.querySelector('summary');
+    return sm && String(sm.textContent).indexOf('判定门') === 0;
+  });
+  eq('M14阴性: 低于下限 clamp 到 0%',
+     gsec2.querySelectorAll('.l2hud-bar')[0].children[0].style.width, '0%');
+
+  // M15/M16：列表上限（clip 12 / lit 10）
+  const clips20 = [];
+  for (let i = 0; i < 20; i++) clips20.push('c' + i);
+  window.__l2Hud = makeSnap({ motion: { name: 'g', clips: clips20, fallback: null } });
+  P.render(window.__l2Hud);
+  const mosec = doc._byId['l2hud-panel'].querySelectorAll('.l2hud-sec').find(function (s) {
+    const sm = s.querySelector('summary');
+    return sm && String(sm.textContent).indexOf('动作') === 0;
+  });
+  const clipLine = mosec.querySelector('.l2hud-clips');
+  eq('M15: clip 列表存在', !!clipLine, true);
+  if (clipLine) {
+    has('M15: 只显示 12 个（c11 在）', clipLine.textContent, 'c11');
+    notHas('M15: c12 不显示', clipLine.textContent, 'c12');
+    has('M15: 有省略号', clipLine.textContent, '…');
+  }
+
+  const lit20 = [];
+  for (let i = 0; i < 20; i++) lit20.push('L' + i);
+  window.__l2Hud = makeSnap({ state: { total: 20, lit: lit20, litCount: 20, stale: [] } });
+  P.render(window.__l2Hud);
+  const stsec = doc._byId['l2hud-panel'].querySelectorAll('.l2hud-sec').find(function (s) {
+    const sm = s.querySelector('summary');
+    return sm && String(sm.textContent).indexOf('状态') === 0;
+  });
+  const litLine = stsec.querySelector('.l2hud-lit');
+  eq('M16: lit 列表存在', !!litLine, true);
+  if (litLine) {
+    has('M16: 只显示 10 个（L9 在）', litLine.textContent, 'L9');
+    notHas('M16: L10 不显示', litLine.textContent, 'L10');
+  }
+}
+
+// ══════════ ⑬ 差分三态（审核 P0 修复验证）══════════
+console.log('\n=== ⑬ 差分三态（P0）===');
+{
+  // motion3-curves：有真期望值
+  window.__l2Hud = makeSnap({ diff: { source: 'motion3-curves', eps: 0.05, total: 100,
+    count: 0, rows: [] } });
+  P.render(window.__l2Hud);
+  let dsec = doc._byId['l2hud-panel'].querySelectorAll('.l2hud-sec').find(function (s) {
+    const sm = s.querySelector('summary');
+    return sm && String(sm.textContent).indexOf('差分') === 0;
+  });
+  has('★ P0: count=0 时 summary 说「吻合」', dsec.querySelector('summary').textContent, '吻合');
+  notHas('★ P0: 不再显示「0 条」', dsec.querySelector('summary').textContent, '0 条');
+
+  // 有差异
+  window.__l2Hud = makeSnap({ diff: { source: 'motion3-curves', eps: 0.05, total: 100,
+    count: 3, rows: [{ id: 'P1', want: 0.1, got: 0.5, d: 0.4 }] } });
+  P.render(window.__l2Hud);
+  dsec = doc._byId['l2hud-panel'].querySelectorAll('.l2hud-sec').find(function (s) {
+    const sm = s.querySelector('summary');
+    return sm && String(sm.textContent).indexOf('差分') === 0;
+  });
+  has('P0: count=3 说「3 条差异」', dsec.querySelector('summary').textContent, '3 条差异');
+  has('P0: 显示 want/got/d', dsec.text, 'want=0.1 got=0.5 d=0.4');
+
+  // id-list-only
+  window.__l2Hud = makeSnap({ diff: { source: 'id-list-only', eps: 0.05, total: 640,
+    count: 0, rows: [] } });
+  P.render(window.__l2Hud);
+  dsec = doc._byId['l2hud-panel'].querySelectorAll('.l2hud-sec').find(function (s) {
+    const sm = s.querySelector('summary');
+    return sm && String(sm.textContent).indexOf('差分') === 0;
+  });
+  has('★ P0: 只有清单时说「无期望值」',
+      dsec.querySelector('summary').textContent, '无期望值');
+  has('P0: 说明无法算差异', dsec.text, '无法算差异');
+
+  // no-curve-table
+  window.__l2Hud = makeSnap({ diff: { source: 'no-curve-table', eps: 0.05,
+    total: 0, count: 0, rows: [] } });
+  P.render(window.__l2Hud);
+  dsec = doc._byId['l2hud-panel'].querySelectorAll('.l2hud-sec').find(function (s) {
+    const sm = s.querySelector('summary');
+    return sm && String(sm.textContent).indexOf('差分') === 0;
+  });
+  has('P0: 无曲线源时说「不可用」', dsec.querySelector('summary').textContent, '不可用');
 }
 
 console.log('\n' + '='.repeat(64));

@@ -156,7 +156,8 @@ console.log('\n=== ① machine（喂真实形态：__l2RowsOf + Set 型 gate）=
 
   // 阴性：enable=null ⇒ 0
   fixture({ gate: { enable: null, ignore: null } });
-  eq('阴性: enable=null ⇒ whitelist 0', H.collect({}).machine.whitelist, 0);
+  eq('阴性: enable=null ⇒ whitelist null（与 0 区分）',
+     H.collect({}).machine.whitelist, null);
 
   // ★ able 现在从 __l2CoolDbg 读（不再是恒 null）
   fixture({ coolDbg: () => ({ until: ['m|a'], lock: ['m|b'], def: 4 }) });
@@ -221,10 +222,37 @@ console.log('\n=== ④ diff（曲线应值 vs 实值）===');
   window.MOTION_CURVES = { testmodel: { idle15: ['touch_drag20', 'Param164'] } };
   window.__l2CurveNatureOf = (g, p) => (p === 'touch_drag20' ? 'const' : 'anim');
   const snap = H.collect({});
-  eq('diff.count', snap.diff.count, 2);
-  eq('diff.rows[0].nature', snap.diff.rows[0].nature, 'const');
-  near('diff.rows[0].actual', snap.diff.rows[0].actual, 0.5, 1e-4);
-  eq('阴性: 无曲线组 ⇒ count=0', H.collect({ group: 'no_such' }).diff.count, 0);
+  /* 2026-12-10 审核 P0：diff 改为真差分语义
+     source='motion3-curves' 时 count 是 |d|>eps 的条数，不是参数总数 */
+  /* 2026-12-10 审核 P0：本 fixture 只喂了 MOTION_CURVES（ID 列表），
+     没喂 __l2Motion3Cache（带值曲线）⇒ source 必为 'id-list-only'
+     这才是诚实行为：有清单但无期望值 ⇒ 不假装能算差分 */
+  eq('diff.source（无带值曲线 ⇒ id-list-only）', snap.diff.source, 'id-list-only');
+  eq('diff.count（无期望值时恒 0，不假装有差异）', snap.diff.count, 0);
+  eq('diff.total（曲线参数总数 2）', snap.diff.total, 2);
+
+  // ★ 阳性：喂带值曲线表后必须算出真差分
+  window.__l2Motion3Cache = {
+    'testmodel|idle15': {
+      touch_drag20: [0.0, 0.4],                 // 常量段 ⇒ want=0.4
+      Param164: [0.0, 0.2],                     // want=0.2
+      ParamRing: [0.0, -1, 0, 1.0, -1],         // 线性段 ⇒ want=-1
+    },
+  };
+  const d2 = H.collect({}).diff;
+  eq('★ 有带值曲线 ⇒ source=motion3-curves', d2.source, 'motion3-curves');
+  eq('★ 曲线参数总数 3', d2.total, 3);
+  /* core 里 touch_drag20=0.5 vs want=0.4 ⇒ d=0.1 > 0.05 ⇒ 命中
+     Param164=0.25 vs want=0.2 ⇒ d=0.05，不 > 0.05 ⇒ 不命中
+     ParamRing=-1 vs want=-1 ⇒ d=0 ⇒ 不命中 */
+  eq('★ 差异条数（只有 1 条超阈）', d2.count, 1);
+  eq('★ 差异行 id', d2.rows[0] && d2.rows[0].id, 'touch_drag20');
+  near('★ want', d2.rows[0] && d2.rows[0].want, 0.4, 1e-3);
+  near('★ got', d2.rows[0] && d2.rows[0].got, 0.5, 1e-3);
+  near('★ d', d2.rows[0] && d2.rows[0].d, 0.1, 1e-3);
+  delete window.__l2Motion3Cache;
+  eq('阴性: 无曲线组 ⇒ source=no-curve-table',
+     H.collect({ group: 'no_such' }).diff.source, 'no-curve-table');
 }
 
 // ══════════ ⑤ tap 组 ══════════

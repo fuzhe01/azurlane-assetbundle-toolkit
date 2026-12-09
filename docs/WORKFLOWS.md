@@ -14657,3 +14657,112 @@ CDP 端口在退出前短暂可用（能拿到 /json/version 返回 Edg/158.0.43
   · 现在的 Edge 无法启动，与这些崩溃特征一致（同一个根因）
   ⇒ 与本项目代码无关，是环境层面问题
 ```
+
+---
+
+## WF-185 审核修复：P0 差分语义重做（2026-12-10 03:30）
+
+### P0：差分组名不副实，永远「有 640 处差异」
+
+```
+审核实测：
+  readDiff 的 count 恒等于「曲线参数总数」（aerbien_3 idle = 640）
+  rows 只有 {id, actual, nature}，**没有 want（期望值）**
+  ⇒ 结构上不可能算出任何差异
+  ⇒ 面板标题写「差分 640 条」⇒ 读的人以为"有 640 处不一致"
+  ⇒ SIREN 的语义是 count = want≠got 的条数，0 时显示「吻合」
+
+这是"假绿"的又一变体：**名字叫差分，载荷是快照，永远非零**
+```
+
+### 真期望值的来源（本会话核实）
+
+```
+✗ motion_curve_sets.json 只有 ID 列表（['Paramwuli', ...]），无值
+✓ Output/Live2D/<model>/motion/<group>.motion3.json 的 Curves[].Segments
+  实测 aerbien_3/idle：640 条曲线，**全部是线性段**（segType=0）
+```
+
+### 重做 readDiff
+
+```
+① _segValueAt(segments, t)：解析 Cubism 分段
+   长度 2 ⇒ 常量
+   segType 0/3 ⇒ 线性
+   segType 1   ⇒ Bezier（端点线性近似，差值阈值足够）
+   segType 2   ⇒ 阶梯
+② 从 __l2Motion3Cache[skin|group] 取带值曲线表
+③ want = _segValueAt(...)，got = core 实值，d = got - want
+④ count = |d| > eps（默认 0.05）；rows 按 |d| 降序
+⑤ 三态 source：
+   'motion3-curves'  有真曲线 ⇒ 真差分
+   'id-list-only'    只有清单 ⇒ 明确说「无期望值，不显示差分」
+   'no-curve-table'  都没有  ⇒ 不可用
+```
+
+**面板 summary 三态**：`吻合` / `N 条差异` / `覆盖 N 参数（无期望值）` / `不可用`
+
+### 配套：页面预热
+
+```
+__l2WarmMotion3(skinKey, group)
+  从 motionManager.definitions[group][0].File 取 URL
+  fetch motion3 → 抽 Curves → {paramId: Segments} 存 __l2Motion3Cache[key]
+
+⚠️ 只在模型加载/切组时预热，**不在 200ms tick 里 fetch**（会打爆网络）
+```
+
+### 真实数据验证
+
+`scripts/diag/verify_curve_eval.py` → **20 项全过**
+
+```
+aerbien_3/idle 的 5 条真实曲线：
+  t0 端点精确 ✓
+  t1 端点精确 ✓
+  中点 = 两端均值 ✓
+  阴性：改 v1 ⇒ 中点变 ✓
+```
+
+---
+
+## 其余修复
+
+| 级别 | 问题 | 修法 |
+|---|---|---|
+| **P1** | 200ms 重建把用户折叠打回 | per-section `_secOpen` 表 + localStorage（照 SIREN `panelGroups.js`）|
+| **P1** | 自测 6 个断言空洞 | 断言定位到 `.l2hud-kv` 逐条比对，不读子树全文；补 19 条（含 8 阴性）|
+| **P2** | 判定门丢 bands 的 action | 逐 band 显示 `[lo,hi] action`，命中段标「← 命中」|
+| **P2** | 白名单 0 与 null 不可区分 | `enArr===null ⇒ whitelist=null`（面板显示 —）|
+| **P2** | 注释「7 个 .vue」与代码不符 | 改成逐组对照表 + 标缺口（Minigame/rings 未实现）|
+| **P3** | `__l2ResizeGen` 全库 0 定义 | 改用 `innerWidth x innerHeight` 作缓存 key |
+
+### 自测结果
+
+| 脚本 | 之前 | 现在 |
+|---|---|---|
+| `l2d_hud_data_selftest` | 100 | **107 全过** |
+| `l2d_hud_panel_selftest` | 64 | **94 全过** |
+| `verify_curve_eval` | — | **20 全过**（真实 motion3）|
+| `verify_hud_mutation` | 7/7 + 5/5 | **7/7 + 5/5** |
+| 回归 12 件套 | — | 全绿 |
+
+### 顺手修的变异脚本 bug
+
+```
+结构性断言 'slice() 在 readTap' 误报「缺」
+根因：搜索窗口 900 字符，而 readTap 函数体 4456 字符、slice 在 1200 字符处
+修法：窗口改成「锚点到下一个顶层 function 之间」
+```
+
+### 审核价值
+
+```
+这次审核抓到了本会话最严重的一个"假绿"：
+  一个叫「差分」的模块，结构上不可能产生差异，却永远显示非零
+⇒ 如果不修，将来任何人看 HUD 都会以为"模型有 640 处不对"
+⇒ 而实际那是 640 个参数被比较，一个差异都没有
+
+这是「名字骗人」型假绿，比「数字算错」更危险 ——
+因为看的人不会怀疑一个"一直在报数"的模块。
+```

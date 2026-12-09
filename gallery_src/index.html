@@ -8156,6 +8156,67 @@ mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }
       }
     }catch(e){}
 
+    /* ⑩ motion3 曲线预热（2026-12-10 审核 P0 的配套）
+       ## 为什么必须
+       ```
+       HUD 的「差分」组要算 want（曲线应值）vs got（模型实值）
+       want 的来源是 motion3.json 的 Curves[].Segments
+       而 motion_curve_sets.json 只有 ID 列表、无值
+       ⇒ 必须把 motion3 原文缓存到 __l2Motion3Cache[skinKey|group]
+       ```
+       ## 为什么不每次 collect 现 fetch
+       ```
+       collect 每 200ms 一次 ⇒ 会打爆网络
+       ⇒ 只在「模型加载完成 / 切组」时预热一次，异步
+       ```
+       ## 缓存结构
+       ```
+       __l2Motion3Cache['<skin>|<group>'] = { ParamXxx: Segments数组, ... }
+       ```
+    */
+    try{
+      window.__l2Motion3Cache = window.__l2Motion3Cache || {};
+      window.__l2WarmMotion3 = function(skinKey, group){
+        try{
+          if(!skinKey || !group) return Promise.resolve(0);
+          const key = skinKey + '|' + group;
+          if(window.__l2Motion3Cache[key]) return Promise.resolve(1);
+          const mdl = window.__l2ModelRef ? window.__l2ModelRef() : null;
+          const mm = mdl && mdl.internalModel && mdl.internalModel.motionManager;
+          const defs = (mm && mm.definitions && mm.definitions[group]) || [];
+          if(!defs.length) return Promise.resolve(0);
+          // 取第一条 motion 的文件路径（每组取首个即可；曲线同组同表）
+          const file = (defs[0] && defs[0].File) || '';
+          if(!file) return Promise.resolve(0);
+          // File 形如 'motion/idle.motion3.json' ⇒ 相对 Live2D/<model>/
+          const url = './Live2D/' + skinKey + '/' + file.replace(/^\/+/, '');
+          return fetch(url + '?v=' + ASSET_VER, {cache:'no-store'})
+            .then(function(r){ return r.ok ? r.json() : null; })
+            .then(function(j){
+              if(!j || !j.Curves) return 0;
+              const table = {};
+              for(let i=0;i<j.Curves.length;i++){
+                const c = j.Curves[i];
+                if(c && c.Target === 'Parameter' && c.Id && c.Segments){
+                  table[c.Id] = c.Segments;
+                }
+              }
+              window.__l2Motion3Cache[key] = table;
+              return Object.keys(table).length;
+            })
+            .catch(function(){ return 0; });
+        }catch(e){ return Promise.resolve(0); }
+      };
+      /* 首帧预热当前组 */
+      try{
+        const sk = (typeof window.__l2SkinKey === 'function') ? window.__l2SkinKey() : '';
+        const mdl0 = window.__l2ModelRef ? window.__l2ModelRef() : null;
+        const mm0 = mdl0 && mdl0.internalModel && mdl0.internalModel.motionManager;
+        const g0 = (mm0 && mm0.state && mm0.state.currentGroup) || 'idle';
+        if(sk) window.__l2WarmMotion3(sk, g0);
+      }catch(e){}
+    }catch(e){}
+
     /* ⑨ 自动 install HUD 面板（批14-2）
        ## 为什么不自动打开
        ```

@@ -10,8 +10,23 @@
  * ```
  * SIREN          我们
  * Vue SFC       原生 JS + DOM（我们的画廊无构建链，不能引 Vue）
- * 7 个 .vue     1 个 JS 文件里的 7 个 render 函数
+ * 7 个 .vue     12 个 render 函数（见下表）
  * GroupSection  自实现的折叠（<details>/<summary>，零依赖）
+ *
+ * ## 覆盖对照（2026-12-10 审核修正：上一版这里写错了）
+ * ```
+ * SIREN vue              我们的节                      覆盖
+ * MachineGroup           机器 + 参数 + 判定门           ⚠️ 丢「触发链」「联动」
+ * PlaybackGroup          动作 + 差分                     ✅
+ * StateGroup             状态 + 交互点                   ✅
+ * ViewGroup              取景                           ✅
+ * MinigameGroup          —                              ❌ 未实现（下棋/从动轮 type13）
+ * InjectGroup            注入 + 参数清单                 ✅ 14-3 补
+ * CalibrationGroup       调色板                         ⚠️ 诚实 null（无色轴状态机）
+ * （SIREN rings）        —                              ❌ 未实现（判定引导环）
+ * ```
+ * ⇒ 上面 8 个节覆盖 SIREN 7 个 vue 中的 **4 个完整 + 2 个部分**；
+ *    Minigame / rings 未实现，已在 docs/SIREN_ADOPTIONS.md 记缺口
  * ```
  *
  * ═══ 设计纪律（照 SIREN 与项目规则）═══
@@ -35,6 +50,49 @@
   let _root = null;
   let _open = false;
 
+  /* ═══ 🔴 2026-12-10 审核 P1 修复：per-section 折叠状态 ═══
+     ## 上一版的错
+     ```
+     section() 里 d.open = _open    ← _open 是**面板总开关**，恒 true
+     render() 每 200ms 全量重建 DOM
+     ⇒ 用户手动收起的节，200ms 后必被弹开
+     实测：折叠「机器」→ 600ms 后新节点 open=true
+     ```
+     ## 修法（照 SIREN panelGroups.js 的 DEFAULT_OPEN 契约）
+     ```
+     按 section 标题维护一张 open 表；用户在 <details> 上 toggle 时写回表
+     重建时从表里读，不看 _open
+     并存 localStorage（key: l2hud.sec.<title>），刷新后保持
+     ```
+  */
+  const _secOpen = Object.create(null);
+  const LS_KEY = 'l2hud.sec.';
+
+  function _loadSecOpen() {
+    try {
+      if (typeof localStorage === 'undefined') return;
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.indexOf(LS_KEY) === 0) {
+          _secOpen[k.slice(LS_KEY.length)] = localStorage.getItem(k) === '1';
+        }
+      }
+    } catch (e) {}
+  }
+
+  function _saveSecOpen(title, open) {
+    _secOpen[title] = open;
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(LS_KEY + title, open ? '1' : '0');
+      }
+    } catch (e) {}
+  }
+
+  function _secIsOpen(title) {
+    return _secOpen[title] === undefined ? true : _secOpen[title];
+  }
+
   function W() { return typeof window !== 'undefined' ? window : {}; }
 
   /** 创建一行 key=value */
@@ -48,7 +106,12 @@
   function section(title, bodyFn, summaryFn, count) {
     const d = document.createElement('details');
     d.className = 'l2hud-sec';
-    d.open = _open;
+    /* 2026-12-10 审核 P1：从 per-section 表读，不看面板总开关 */
+    d.open = _secIsOpen(title);
+    // 用户手动折叠/展开时写回表（重建后保持）
+    d.addEventListener('toggle', function () {
+      _saveSecOpen(title, d.open);
+    });
     const sm = document.createElement('summary');
     sm.textContent = title;
     if (summaryFn) {
@@ -103,7 +166,15 @@
     }
   }
 
-  /** 判定门组：区间 + 实时值 */
+  /** 判定门组：区间 + 实时值
+   * ═══ 2026-12-10 审核 P2 修复：bands 的 action 名此前全丢 ═══
+   * ```
+   * 数据层 readGates 已产出 bands:[{lo,hi,action}]
+   * 上一版只画一条总刻度条，band 的 action 一个都没显示
+   * 实测 hasBandActionText=false
+   * ⇒ SIREN 的 gate-track 是按 band 画分段并标 action 的
+   * ```
+   */
   function renderGates(box, m) {
     const gs = m.gates || [];
     if (!gs.length) {
@@ -128,6 +199,15 @@
         ? Math.max(0, Math.min(100, (g.value - g.lo) / span * 100)) + '%' : '0%';
       bar.appendChild(fill);
       box.appendChild(bar);
+      // ★ bands：逐段标注 action（审核 P2）
+      const bands = g.bands || [];
+      for (let j = 0; j < Math.min(bands.length, LIMIT); j++) {
+        const b = bands[j];
+        const hit = typeof g.value === 'number'
+          && g.value >= b.lo && g.value <= b.hi;
+        box.appendChild(kv('  [' + b.lo + ',' + b.hi + ']',
+          (b.action || '—') + (hit ? '  ← 命中' : ''), hit ? 'warn' : 'dim'));
+      }
     }
   }
 
@@ -163,15 +243,48 @@
     }
   }
 
-  /** 差分组 */
+  /** 差分组
+   * ═══ 🔴 2026-12-10 审核 P0 修复 ═══
+   * ## 上一版的错
+   * ```
+   * section summary 把 df.count 标成「差分 N 条」
+   * 而 df.count 恒等于「曲线参数总数」（640）⇒ 永远显示"有 640 处差异"
+   * ⇒ 与 SIREN 的「count ? count+'条' : '吻合'」语义正相反
+   * ```
+   * ## 现在的三态（对齐 SIREN 语义）
+   * ```
+   * source='motion3-curves'  有真期望值 ⇒ count ? 'N 条差异' : '吻合'
+   * source='id-list-only'    只有参数清单 ⇒ '覆盖 N 参数（无期望值）'
+   * source='no-curve-table'  都没有       ⇒ '不可用（无曲线源）'
+   * ```
+   */
   function renderDiff(box, df) {
-    box.appendChild(kv('参与比较', df.count));
+    const src = df.source;
+    if (src === 'no-curve-table') {
+      box.appendChild(kv('曲线源', '未缓存（页面未挂 __l2Motion3Cache）', 'dim'));
+      if (df.total) box.appendChild(kv('参数覆盖', df.total + ' 个', 'dim'));
+      return;
+    }
+    if (src === 'id-list-only') {
+      box.appendChild(kv('曲线源', '仅参数清单（无期望值）', 'warn'));
+      box.appendChild(kv('参数覆盖', df.total + ' 个'));
+      box.appendChild(kv('说明', '无法算差异 ⇒ 不显示"差分"', 'dim'));
+      return;
+    }
+    // 有真曲线 ⇒ 真差分
+    box.appendChild(kv('曲线源', 'motion3 Curves'));
+    box.appendChild(kv('参与比较', df.total));
+    box.appendChild(kv('阈值', '|d|>' + df.eps));
+    box.appendChild(kv('差异条数', df.count,
+      df.count ? 'warn' : ''));
     const rows = df.rows || [];
     for (let i = 0; i < Math.min(rows.length, LIMIT); i++) {
       const r = rows[i];
-      const nat = r.nature ? ' [' + r.nature + ']' : '';
-      box.appendChild(kv(r.id, (typeof r.actual === 'number'
-        ? r.actual.toFixed(3) : r.actual) + nat));
+      box.appendChild(kv(r.id, 'want=' + r.want + ' got=' + r.got
+        + ' d=' + r.d, 'warn'));
+    }
+    if (rows.length > LIMIT) {
+      box.appendChild(kv('…', '还有 ' + (rows.length - LIMIT) + ' 条', 'dim'));
     }
   }
 
@@ -314,7 +427,17 @@
         return s.litCount + '/' + s.total;
       }));
     _root.appendChild(section('差分', function (b) { renderDiff(b, snap.diff || {}); },
-      function () { return (snap.diff || {}).count + ' 条'; }));
+      function () {
+        const d = snap.diff || {};
+        if (d.source === 'motion3-curves') {
+          // ═══ 2026-12-10 审核 P0：对齐 SIREN 的「count ? 条 : 吻合」 ═══
+          return d.count ? (d.count + ' 条差异') : '吻合';
+        }
+        if (d.source === 'id-list-only') {
+          return '覆盖 ' + d.total + ' 参数（无期望值）';
+        }
+        return '不可用';
+      }));
     _root.appendChild(section('交互点', function (b) { renderTap(b, snap.tap || {}); },
       function () { return (snap.tap || {}).count + ' 区'; }));
     _root.appendChild(section('取景', function (b) { renderView(b, snap.view || {}); },
@@ -345,6 +468,7 @@
   /** 建面板 DOM */
   function build() {
     if (_root) return _root;
+    _loadSecOpen();          // 2026-12-10 审核 P1：先载入用户折叠状态
     _root = document.createElement('div');
     _root.id = 'l2hud-panel';
     _root.className = 'l2hud-panel';

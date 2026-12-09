@@ -183,7 +183,17 @@ try:
             print('  %-28s 🔴 缺（锚点不存在）  %s' % (name, need))
             continue
         if name.startswith('slice()'):
-            seg = src_now[i:i + 900]
+            # ═══ 2026-12-10 修正：搜索范围从「锚点后 900 字符」改为「整个函数体」 ═══
+            # ## 为什么
+            # ```
+            # readTap 函数体 4456 字符，slice() 在 rows 读取处（距函数头约 1200 字符）
+            # ⇒ 900 字符窗口够不到 ⇒ 误报「缺」
+            # ```
+            # ## 判据：找锚点后到下一个顶层 function 之间的整段
+            nxt = src_now.find('\n  function ', i + len(anchor))
+            if nxt < 0:
+                nxt = min(len(src_now), i + 6000)
+            seg = src_now[i:nxt]
             has = '.slice()' in seg
         else:
             has = True          # 锚点存在即通过

@@ -220,10 +220,26 @@
       return null;
     }
     const enArr = gate ? toArr(gate.enable) : null;
+    /* ═══ 2026-12-10 审核 P2 修复：0 与 null 不可区分 ═══
+       ## 问题
+       ```
+       out.whitelist 初值 0，只有 enArr 存在时才覆盖
+       ⇒ aerbien_3 idle 下 _gateEnable=null（stateApply 里 idleSet.has(g) → 置 null）
+       ⇒ 面板显示「白名单=0」，与"确实有 0 项白名单"无法区分
+       ```
+       ## 修法
+       ```
+       enArr === null ⇒ whitelist = null（面板显示 —）
+       enArr 是空数组/空 Set ⇒ whitelist = 0（确实是 0 项）
+       ```
+    */
     if (enArr) {
       out.whitelist = enArr.length;
       out.wlIdle = enArr.filter((c) => /^touch_idle/.test(c))
                         .map((c) => c.slice('touch_idle'.length)).join('+');
+    } else {
+      out.whitelist = null;      // 与「0 项」区分
+      out.wlIdle = '';
     }
     if (gate) {
       out.gateEnable = enArr;
@@ -424,32 +440,150 @@
   // ═══════════════════════════════════════════════════════════
   // 四、差分组（曲线应值 vs 模型实值）
   // ═══════════════════════════════════════════════════════════
-  function readDiff(ctx) {
+  /**
+   * ═══ 🔴 2026-12-10 审核 P0 修复：语义此前完全错误 ═══
+   * ## 上一版的错
+   * ```
+   * count 恒等于「当前组动作曲线的参数总数」（aerbien_3 idle = 640）
+   * rows 只有 {id, actual, nature}，**没有 want（期望值）**
+   * ⇒ 结构上不可能算出任何差异
+   * ⇒ 面板标题写「差分 640 条」⇒ 读的人会以为"有 640 处不一致"
+   * ⇒ 而 SIREN 的语义是：count = want≠got 的条数，0 时显示「吻合」
+   * ⇒ 这是「假绿」的又一变体：名字叫差分，载荷是快照，永远非零
+   * ```
+   * ## 真期望值的来源（本会话核实）
+   * ```
+   * ❌ motion_curve_sets.json：只有 ID 列表（['Paramwuli', ...]），无值
+   * ✅ Output/Live2D/<model>/motion/<group>.motion3.json 的 Curves[].Segments
+   *    第1条样例：{Target:'Parameter', Id:'Paramwuli', Segments:[0.0, 0.0, 0, 0.75, 30.0]}
+   *    Segments 是 Cubism 曲线分段格式：[t0, v0, segType, ...]
+   *    segType 0=Linear, 1=Bezier, 2=Stepped, 3=InverseStepped
+   * ```
+   * ## 判据（对齐 SIREN diffMotion）
+   * ```
+   * want  从 motion3 的曲线在**当前时刻**求值
+   * got   从 coreModel 读实值
+   * d     = got - want
+   * count = |d| > EPS 的条数（SIREN 用 >1，我们用可配的 eps，默认 0.05）
+   * rows  按 |d| 降序，只保留超阈的（SIREN 同）
+   * ```
+   */
+  const DIFF_EPS_DEFAULT = 0.05;
+
+  /** 从 Cubism Segments 求某个时间点的值（segType: 0线性 1贝塞尔 2阶梯 3反阶梯） */
+  function _segValueAt(segments, t) {
+    if (!segments || segments.length < 2) return null;
+    // 单一常量段（长度 2：只有 t0,v0）⇒ 恒值
+    if (segments.length === 2) return segments[1];
+    let i = 0;
+    while (i + 2 < segments.length) {
+      const t0 = segments[i];
+      const v0 = segments[i + 1];
+      const segType = segments[i + 2];
+      // 段末端（Linear/Stepped 是 3 元；Bezier 是 7 元）
+      let nextI = i + 3;
+      if (segType === 1) nextI = i + 6;      // Bezier: t0,v0,1,c1t,c1v,c2t,c2v,t1,v1
+      if (nextI >= segments.length) return v0;
+      const t1 = segments[nextI];
+      if (t <= t1) {
+        if (segType === 2) return v0;         // Stepped
+        if (segType === 1) {
+          // Bezier 近似：用端点线性插值（不追求精确，差值阈值足够）
+          const v1 = segments[nextI + 1];
+          if (t1 <= t0) return v1;
+          return v0 + (v1 - v0) * ((t - t0) / (t1 - t0));
+        }
+        // Linear（segType 0 / 3 都按线性近似）
+        const v1 = segments[nextI + 1];
+        if (t1 <= t0) return v1;
+        return v0 + (v1 - v0) * ((t - t0) / (t1 - t0));
+      }
+      i = nextI;
+    }
+    // 超过末段 ⇒ 末值
+    return segments[segments.length - 1];
+  }
+
+  /**
+   * 取当前组的曲线表（带值）。
+   * @returns {Object|null} { [paramId]: segments }
+   *
+   * ═══ 2026-12-10：曲线表由页面填充（见 index.html 的 __l2WarmMotion3）═══
+   * ## 为什么不能只读 MOTION_CURVES
+   * ```
+   * motion_curve_sets.json 只有 ID 列表（['Paramwuli', ...]），无值
+   * 真值在 Output/Live2D/<model>/motion/<group>.motion3.json 的 Curves[].Segments
+   * ⇒ 页面必须先把 motion3 原文缓存到 __l2Motion3Cache[skinKey|group]
+   * ```
+   * ## 为什么不在这里自己 fetch
+   * ```
+   * readDiff 每 200ms 被调一次 ⇒ 在这里 fetch 会打爆网络
+   * ⇒ 由页面在模型加载/换组时预热（异步），这里只做同步读
+   * ```
+   */
+  function _curveTableOf(skinKey, group) {
     const w = W();
-    const out = { rows: [], count: 0 };
+    const cache = w.__l2Motion3Cache;
+    if (!cache) return null;
+    const hit = cache[skinKey + '|' + group];
+    return hit || null;
+  }
+
+  function readDiff(ctx, opt) {
+    opt = opt || {};
+    const w = W();
+    const eps = typeof opt.eps === 'number' ? opt.eps : DIFF_EPS_DEFAULT;
+    const out = { rows: [], count: 0, eps: eps, source: null, total: 0 };
+
     const core = ctx.core;
     const g = ctx.group || currentGroup();
     const sk = ctx.skinKey;
-    // 曲线应值：从 MOTION_CURVES[sk][group] 取（我们已有的表）
-    const cset = safe(() => {
-      const MC = w.MOTION_CURVES || w.__MOTION_CURVES;
-      return (MC && MC[sk] && MC[sk][g]) || null;
-    }, null);
-    if (!cset || !core) return out;
-    const ids = Array.isArray(cset) ? cset : Object.keys(cset);
+    if (!core) return out;
+
+    // ① 取带值曲线表
+    const table = _curveTableOf(sk, g);
+    if (!table) {
+      // 页面还没缓存 motion3 原文 ⇒ 诚实说明，不假装有差分
+      out.source = 'no-curve-table';
+      // 退化为「覆盖清单」但**明确标注语义**
+      const cset = safe(() => {
+        const MC = w.MOTION_CURVES || w.__MOTION_CURVES;
+        return (MC && MC[sk] && MC[sk][g]) || null;
+      }, null);
+      if (cset) {
+        const ids = Array.isArray(cset) ? cset : Object.keys(cset);
+        out.total = ids.length;
+        out.source = 'id-list-only';
+      }
+      return out;
+    }
+
+    // ② 有曲线表 ⇒ 算真差异
+    const t = Number(opt.time);
+    const nowT = isFinite(t) ? t : 0;
+    const ids = Object.keys(table);
+    out.total = ids.length;
+    out.source = 'motion3-curves';
+
     for (let i = 0; i < ids.length; i++) {
       const id = ids[i];
-      const v = paramValue(core, id);
-      if (v === null) continue;
-      // 期望值：curve_nature 判 const 才有确定期望；anim 只能看是否在动
-      const nat = safe(() => {
-        if (typeof w.__l2CurveNatureOf === 'function') {
-          return w.__l2CurveNatureOf(g, id, sk);
-        }
-        return null;
-      }, null);
-      out.rows.push({ id: id, actual: v, nature: nat });
+      const want = _segValueAt(table[id], nowT);
+      if (want === null) continue;
+      const idx = core.getParameterIndex ? core.getParameterIndex(id) : -1;
+      if (idx < 0) continue;
+      const got = core.getParameterValueByIndex(idx);
+      if (typeof got !== 'number') continue;
+      const d = got - want;
+      if (Math.abs(d) <= eps) continue;
+      out.rows.push({
+        id: id,
+        want: Number(want.toFixed(3)),
+        got: Number(got.toFixed(3)),
+        d: Number(d.toFixed(3)),
+      });
     }
+    // 按 |d| 降序（SIREN 同）
+    out.rows.sort(function (a, b) { return Math.abs(b.d) - Math.abs(a.d); });
     out.count = out.rows.length;
     return out;
   }
@@ -470,11 +604,15 @@
        ```
        ## 缓存策略
        ```
-       按 (skinKey, draw) 缓存结果；换皮肤或模型重建时清空
-       皮肤不变时，几何位置也不变（除非 resize）⇒ 可用 __l2TapCacheGen 递增清空
+       按 (skinKey, 画面尺寸) 缓存结果
+       ⚠️ 2026-12-10 审核 P3：上一版用 w.__l2ResizeGen，但**全库 0 定义**
+       ⇒ resize 后几何缓存永不失效（注释描述的能力是假的）
+       ⇒ 改用视口尺寸作为 key 的一部分（不需要额外变量）
        ```
     */
-    const gen = (ctx.skinKey || '') + '|' + (w.__l2ResizeGen || 0);
+    const gen = (ctx.skinKey || '') + '|'
+      + (typeof w.innerWidth === 'number' ? w.innerWidth : 0) + 'x'
+      + (typeof w.innerHeight === 'number' ? w.innerHeight : 0);
     let cache = w.__l2TapGeomCache;
     if (!cache || cache.gen !== gen) {
       cache = { gen: gen, map: Object.create(null) };
@@ -879,6 +1017,9 @@
     // 批 14-3 新增
     paramOverride,
     readOverride, readParamList, readPlay, runPlay, readPalette,
-    _version: 2,
+    // 2026-12-10 审核修复：暴露曲线求值（可单测）
+    _segValueAt: _segValueAt,
+    DIFF_EPS: DIFF_EPS_DEFAULT,
+    _version: 3,
   };
 });
