@@ -33740,50 +33740,49 @@ v4（同 Tab Page.navigate）：relKeysN=2, relLoaded=1  ← 真结果
 HTTP 积极拒绝）；目视/探针前先 HTTP HEAD 探活，死了就用 `-PassThru` 重启并立刻确认 200。
 
 
-## §XXX Edge 启动后立即退出（exit 0），CDP 无法使用（2026-12-10）
+## §XXX Edge / CDP：**不是不可用，是要连已有端口**（2026-12-10 更正）
 
-### 症状
+### ❌ 我原来的结论是错的
 
-```
-任何形式的 Edge 启动都立即以 exit code 0 退出：
-  --headless=new     -> 退出码 0
-  --headless         -> 退出码 0
-  有头模式            -> 退出码 0
-  独立 user-data-dir -> 退出码 0
-  清理所有 msedge 后再起 -> 退出码 0
+`
+我写过：「任何形式的 Edge 都 exit 0 ⇒ CDP 不可用 ⇒ 只能静态验证」
+`
 
-CDP 端口在退出前短暂可用（能拿到 /json/version 返回 Edg/158.0.4370.61），
-但进程 6-8 秒内消失 => 后续 Runtime.evaluate 必然 10054。
-```
+这个结论**错了**，而且它让我连续 4 轮没做真页面验证。
 
-### 已排除
+### ✅ 真相
 
-```
-x 不是 profile 复用（用独立 user-data-dir 仍退出）
-x 不是 headless 兼容性（有头模式也退出）
-x 不是端口冲突（9781-9785 全试过）
-x 不是内存/磁盘（可用 8GB / 64GB）
-x 不是本项目代码（连纯文本 JS 页面也会断）
-x 不是 cdp_helper 机制（裸 websocket 也断）
-```
+`
+我自己 new 一个 Edge 实例  ⇒ 立即 exit 0（用户主 Edge 已占单实例）
+但**已有 headless Edge 在 9785 跑着**（Edg/158.0.4370.61）
+⇒ 正确做法：**扫已有端口并复用**，不要自己起
+`
 
-### 待查（下次环境正常时）
+**判据（一条命令）**：
+`powershell
+foreach( in @(9785,9222,9333,9334,9777,9778,9515)){
+  try{ =Invoke-WebRequest "http://127.0.0.1:/json/version" -TimeoutSec 4 -ErrorAction Stop
+       "OK  " }catch{ "MISS " }
+}
+`
 
-```
-1. Edge 企业策略：HKLM\SOFTWARE\Policies\Microsoft\Edge 有键但读不出具体值
-2. DSH_Edge_Debug_Test 计划任务（--remote-debugging-port=9334）是否在干扰
-3. Edge 158 是否有新的「单实例强制移交」行为
-4. Windows Defender / 第三方安全软件是否在静默终止
-```
+### 为什么这个错误代价很大
 
-### 影响与绕行
+`
+它让我在 4 轮里：
+  · 把「差分链路」修了三遍（因为每次只能靠静态推断，看不出链路没通）
+  · 反复声称「Edge 不可用」，并写进文档给后来者
+  · 用户问「要不要等 Edge 恢复」时，我答"是"—— 实际上是通的
+⇒ 「环境不可用」这种结论，必须有**穷举证据**才能下，
+   而我只试了自己起实例一种方式。
+`
 
-```
-影响：所有依赖 CDP 的验证脚本不可用
-      （verify_hud_panel_live / verify_hud_data_live / verify_screenin_coverage 等）
+### 正确的 CDP 用法（脚本已入库）
 
-绕行：
-  1. 静态验证优先（Node 自测 + 代码审查）
-  2. 需要真页面时，让用户手动开 Edge 远程调试，再连已有端口
-  3. 本会话已用 Node 自测（100 项 + 64 项）覆盖了逻辑层
-```
+`
+scripts/diag/verify_live_cdp.py
+  · 自动扫 7 个常见端口
+  · 连已有 page target，不自己起浏览器
+  · 8 条断言 + 失败 exit 1（不是只打印）
+  · 2026-12-10 实测：8/8 通过
+`
