@@ -12790,3 +12790,102 @@ undefined = 还没取回来（同属计算失败，也返回 null）
   拆后：fetch _index 3.6 KB + 按需单模型 ~1 MB
   ⇒ 约 60× 减少（只在用到时才取）
 ```
+
+---
+
+## WF-165 全管线 Node 仿真 harness（S15 采纳）（2026-12-09）
+
+### 采纳来源
+
+`docs/SIREN_ADOPTIONS.md` S15 ← SIREN `scripts/tests/helpers/sim.mjs`（10.6 KB）
+原注释：「全管线仿真 harness：真实 InteractionRuntime + DragOrchestrator +
+createActions 代码 + 真实 moc3 参数表 + 真实 motion3 采样，
+在 node 里按 60fps 复现 viewer 的帧循环。」
+
+### 与 SIREN 的关键差异（决定能不能落地）
+
+```
+SIREN：`import` 自己的 src/ 模块（ES module + Vue 组件）
+我们：  17 个模块是普通 <script>，写 `global.L2DXxx = { createXxx }`
+
+⇒ 用 `vm.createContext` + 假 window 加载，**不改模块本身**
+⇒ 关键前提：我们的模块本来就是**依赖注入设计**
+   （getRows / setT3Hold / getCore / onLog ... 全部从 deps 传入）
+⇒ 天生适合在 Node 里装配，这不是巧合，是 SIREN 式模块化的红利
+```
+
+### 能仿真什么 / 不能仿真什么
+
+```
+✅ 能：参数读写 / 状态切换 / 冷却判定 / type 分派 / 目标值平滑 / relation 联动
+❌ 不能：几何（drawable 顶点）/ 物理 / 渲染
+        ⇒ 这些要真模型或真浏览器
+```
+
+### 落点
+
+```
+scripts/diag/probes/l2d_sim.js
+  createSandbox(opts)      创建 vm sandbox（含假 window/document/localStorage/performance）
+  loadModules(sb, names)   在 sandbox 里加载指定模块，返回 {loaded, failed}
+  createSim(opts)          完整仿真：加载 11 模块 + 假 coreModel + step/advance/snapshot
+```
+
+加载的 11 个模块（按依赖序）：
+```
+l2d_util → l2d_rows → l2d_motion → l2d_target → l2d_trigger
+→ l2d_typejudge → l2d_relation → l2d_look → l2d_slider → l2d_split
+→ l2d_clickresp
+```
+
+### 自测：39 项断言全过
+
+```
+node scripts/diag/probes/l2d_sim_selftest.js
+SUMMARY pass=39 fail=0
+
+① 模块加载（11 个全成功，failed 为空）
+② 命名空间（11 个 global.L2Dxxx 存在且含 factory）
+③ 可控时钟（step/advance/__clockMs 同步；阴性：不 step 则时间不变）
+④ 假 coreModel（读写/未知参数/快照）
+⑤ **真实模块逻辑真跑**（不是只加载）
+   · L2DTarget.createTargetStore  → 返回 10 个方法（_tvStore/_tvAudit/targetValueSet/...）
+   · L2DTrigger.createCooldown    → 返回 8 个方法（_coolTick/_coolBlocked/_coolMark/...）
+   · L2DUtil._idleNumOf('idle')=1 / ('idle1')=1 / ('idle15')=15 / ('idle0')=0
+     阴性：'touch_drag1' → null，'' → null
+   · L2DUtil.normHit('TouchDrag1') → "touchdrag1"
+   · L2DUtil.clampPanValue 存在（3 参）
+⑥ 阴性对照（不存在的模块必须进 failed 且原因为 FILE_MISSING）
+```
+
+### ⚠️ 一个测试逼出来的认知修正（方法论价值）
+
+```
+我原来预期 _idleNumOf('idle') === 0，实测返回 1 ⇒ 测试 FAIL。
+读实现（gallery_src/l2d_util.js）：
+  「动作组名 → idle 序号。**`idle` 视作 1**（与真源 idleIndex 命名一致）。」
+  return m[1] === '' ? 1 : parseInt(m[1], 10);
+⇒ **代码是对的，我的预期错了**。
+
+⚠️ 这条与 LIVE2D_MECHANISM_SPEC L3030 的「idle=0 → 'idle' 组」看似矛盾：
+   那里说的是**参数值** idle=0
+   这里说的是**组名序号** 'idle' → 1
+   两者是不同坐标系，都正确。
+
+⇒ 这正是「判据要读载荷本身」的价值：
+   测试逼我去读实现，而不是凭想象下结论。
+   （本会话此前多次因"凭想象"翻车，这条是反面教材的正向应用）
+```
+
+### 后续用途（batch 17 的 H1-H15 落地工具）
+
+```
+有了 sim，D18（点击 30px）、D19（type=3 按住）、D20（type=8 充能）、
+D27（边沿检测）、D30（listener 链）、D31（11 步顺序）这些
+都可以先在 Node 里单测，不必每次启浏览器：
+
+  const sim = createSim({ rows, skinKey, params });
+  const TJ = sim.ns('L2DTypeJudge').createTypeJudge({ getRows: () => rows });
+  // 直接测 _type1Judge(行, 参数值, 按住时长)
+  // 断言返回值，不启浏览器
+```
