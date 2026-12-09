@@ -12552,3 +12552,115 @@ GitHub 直连不可达 ⇒ 快照更新依赖：
   ② 手工下载后放 .diag/lua_snapshot/CN/
 本脚本已支持两个落点，接入即可用。
 ```
+
+---
+
+## WF-163 游戏真源常量集中 + 构图公式（S1-S8 采纳）（2026-12-09）
+
+### 痛点的直接证据
+
+本会话实测，这些值散落在 `gallery_src/index.html` 里，有的硬编码、有的语义错了：
+
+| 项 | 我们现状 | 真源 | 差多少 |
+|---|---|---|---|
+| 点击位移阈值 | `moved >= 6` px | **30 px** | **5×** ⇒ 拖 10px 就被判成拖动，点击不触发（D18）|
+| 平滑时长 | 按 `smooth` 配置值直接算 | **1.67× 拉伸** | 手感偏快 1.67 倍 |
+| 吸附死区 | **完全没有** | `|v−target| < 0.05` | 平滑永远收敛不了 ⇒ 长时间微调/抖动（S8）|
+| 点击确认延迟 | 部分实现 | `now + 0.1` | 触发时机不准（S7）|
+
+### 落点：`scripts/diag/probes/l2d_game_constants.js`
+
+```
+├─ 构图常量（S1-S4）
+│   LIVE2D_UI_WIDTH = 1334         母港 UI 设计分辨率宽（pt，按宽适配）
+│   LIVE2D_ROOT_SCALE = 52         live2d_offset[3] 缺省根缩放
+│   MELLOW_FALLBACK_SHIFT_X = 145  MESH_POSITION_X_OFFSET
+│   MELLOW_FALLBACK_SHIFT_Y = 10   容器 y 基础位移
+│   HALF_BODY_PAINTINGS            6 个半身老皮肤
+│   HALF_BODY_OFFSET_Y = 325       半身公式常数项
+│   DRAG_REF_WIDTH = 1920          拖拽标定参考宽
+│
+├─ 交互常量（S5-S8c）
+│   CLICK_RADIUS = 30              点击位移阈值
+│   CLICK_TIME = 0.5               点击时长阈值
+│   CLICK_CONFIRM = 0.1            点击确认延迟
+│   VALUE_EPS = 0.05               数值吸附死区
+│   SMOOTH_RATE = 0.02 * 30 = 0.6  平滑推进速率（1.67× 拉伸的来源）
+│   RELATION_EPS = 0.01            联动收敛门
+│
+└─ 公式
+    computeFraming(p)              三层嵌套构图公式
+    stepSmooth(st, dt)             正确的平滑推进（含死区）
+```
+
+### 三层嵌套构图公式（可直接调用）
+
+```
+真源（LIVE2D_GOAL.md §六 + §八，逐字）：
+  ① _tf             pos = skin_shift − 145,      scale = l2d_shift[3]
+  ② live2dContainer pos = l2d_shift − skin_shift
+  ③ 模型 _tf        pos = live2d_offset[1..3],   scale = live2d_offset[4]
+
+实现：
+  rootScale = l2dOffset[3] ?? 52
+  pxPerPt   = pixelsPerUnit / rootScale
+  shiftX    = l2d_shift[0] - 145      （无表时 0）
+  shiftY    = l2d_shift[1] - 10       （无表时 -10）
+  半身像覆盖 shiftY = -10 - (1334*viewH/viewW)/2 + 325
+
+  scale = viewW / (1334 * pxPerPt) * fill * zoom
+  x = viewW/2 - (iw/2 - (off[0]+shiftX)*pxPerPt) * scale + offX*viewW
+  y = viewH/2 - (ih/2 + (off[1]+shiftY)*pxPerPt) * scale + offY*viewH
+  dragScale = 1920 / (viewW * fill)
+```
+
+### S8b 的意义（最重要的发现）
+
+```
+真源 live2ddrag.lua DD:824：
+  游戏端 stepParameter 挂 30Hz 定时器
+  平滑进度每 tick 只走 Time.fixedDeltaTime (0.02s)
+  ⇒ 每秒走 0.02 × 30 = 0.6
+  ⇒ **配置 100ms 的平滑实际耗时约 167ms（1.67× 拉伸）**
+  ⇒ 这就是拖拽阻尼感的来源
+
+我们原来：t = elapsed / smoothTime  ⇒ 配置 100ms 就耗 100ms
+正确实现：progress += SMOOTH_RATE * dt  ⇒ 配置 100ms 耗 167ms
+```
+
+**实测验证**：
+```
+smoothTime = 0.1s，从 0 到 1，dt = 1/60
+  走 6 帧（0.1s）后：progress = 0.06，value = 0.6，还没到位 ✅
+  继续走到 10 帧（0.1667s）：到位 ✅
+  阴性：smoothTime 翻倍 ⇒ 帧数翻倍（20 帧）✅
+```
+
+### 自测：42 项断言全过
+
+```
+node scripts/diag/probes/l2d_game_constants_selftest.js
+SUMMARY pass=42 fail=0
+
+① 常量与 SIREN 源码逐条核对（13 项）
+② computeFraming 三层公式（8 项，含阴性：改 viewW ⇒ scale 减半）
+③ 有 shift 表（3 项，含阴性：改 l2d_shift[0] ⇒ shiftX 变）
+④ 半身像皮肤（5 项，含阴性：ankeleiqi_3 不走半身公式）
+⑤ stepSmooth 1.67× 拉伸（7 项，含阴性：smoothTime 翻倍 ⇒ 帧数翻倍）
+⑥ stepSmooth 死区（6 项，含阴性：smoothTime=0 ⇒ 立即到位）
+```
+
+### ⚠️ 尚未接入页面
+
+```
+本批只做「常量与公式的独立实现 + 自测」。
+页面的 gallery_src/index.html 仍用自己的硬编码（moved>=6 等）。
+
+接入留到：
+  · batch 13（pre-commit 闸 + 硬编码清理）
+  · batch 14（HUD 12 组，届时统一时源）
+  · batch 17（H1-H15 六层实现，D18 直接换 CLICK_RADIUS）
+
+不改页面的理由：页面 19694 行，本会话已因"改一处坏一处"翻车多次。
+先让常量与公式有独立可测的参照实现，再分步接入。
+```
