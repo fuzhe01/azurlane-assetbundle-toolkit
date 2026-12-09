@@ -14184,3 +14184,101 @@ preflight    : ✅ 权威输入与 vendor 全绿
 ② 标注文件的真身是 lab['labels'] 子字典，不是顶层
    我第一次读错层级，误判为「标注只剩 5 条」，实际 1305 条
 ```
+
+---
+
+## WF-179 变异测试的真假抓 + TDZ 归因更正（2026-12-10 00:45）
+
+### P1：第三次同类假绿
+
+```
+我说「7/7 变异全部被抓」→ 审核实测只有 5 真
+  M1 idle 写死 99   → SyntaxError（替换串括号不闭合）
+  M6 跳过模型取 key  → TypeError（改 if(m)→if(false) 后 const im=m.internalModel 崩）
+⇒ 「测试崩了」被算成「判据有区分力」
+⇒ 上一轮指控的「41 项全过实为崩溃」，在同一 commit 里换形式复发
+```
+
+### 修法一：run_test() 必须区分两类红灯
+
+```python
+is_assert_fail = ('FAIL ' in out) and not any(k in out for k in (
+    'SyntaxError', 'TypeError', 'ReferenceError', 'RangeError',
+    'at Module.', 'at Object.<anonymous>', 'Node.js v'))
+```
+
+### 修法二：所有变异必须保持语法合法
+
+```
+M1 → 'out.idle = (function(){return 99;})||safe('   （括号闭合）
+M6 → 只短路 return，不动 if(m) 的控制流
+```
+
+### 修法三（关键发现）：M6/M6b 的「零区分力」是**设计证明**
+
+```
+短路 m.__skinKey      → rc=0（settings.name 仍给出 key）
+短路 im.__skinKey     → rc=0（同上）
+短路 settings.name    → rc=1 ✅
+
+⇒ 前两站"零区分力"**不是缺陷**，而是证明降级链按序生效：
+   跳过前两站不影响最终结果 —— 这正是兜底设计要达到的效果
+⇒ 正确做法：前两站写**结构性断言**，末站作为**行为断言**
+```
+
+### 结构性断言的判据也要分类
+
+```
+'slice()' 前缀 → 检查锚点附近 900 字符内有 .slice()
+其他          → 锚点文本存在即通过（它本身就是被保护的代码）
+
+上一版对兜底链三站误报"缺"，因为只在锚点后 900 字符找 .slice()
+```
+
+**结果：7/7 变异全由断言抓住（0 崩溃假抓）+ 5/5 结构性断言**
+
+### P0：`__L2_SCREENOF` 全 null —— 归因错误
+
+```
+我写：「它是像素扫描实现（nx×ny 次 localHit），可能慢/超时」
+审核实测：25/25 区全部抛同一个异常
+  ReferenceError: Cannot access 'localHit' before initialization
+```
+
+**真根因（位置实证）**：
+
+```
+index.html L10153  window.__L2_SCREENOF = (name) => {...}
+            L10114  函数体里调 localHit(...)
+index.html L17539  const localHit = (cx,cy) => {...}   ← renderLive2D 内部
+⇒ L10153 早于 L17539 ⇒ 在 L17539 执行前调用必抛 TDZ
+⇒ readTap 外层 safe(fn,null) 把 ReferenceError 静默吞成 null
+⇒ onScreen 恒 false
+```
+
+**为什么 SCREENIN 没这个问题**：它不用 `localHit`，用 `geomOf`（不依赖 TDZ）
+⇒ **我改用 SCREENIN 的结论是对的，但理由错了**
+
+**修法**：
+```
+① 更正注释里的归因（写明 TDZ + 行号）
+② readTap 不再用 safe() 包，改为自己 try，把异常写进 areas[].err
+   ⇒ 把被 safe() 吞掉的关键错误暴露出来
+```
+
+### 教训：`safe()` 吞异常是本项目的惯犯
+
+```
+判据外面套 safe 时，必须把 err 带出来（至少写进 __l2XxxDbg）
+否则「该区不可达」与「函数抛异常」在上层看起来完全一样
+```
+
+### CDP 10054 的排查
+
+```
+现象：open_page 成功但第一次 Runtime.evaluate 就 ConnectionReset
+排查：1+1 也失败 ⇒ 不是页面代码
+根因：多个残留 msedge 占用 CDP 端口
+      （9333 上还有 tauri.localhost —— 是 DSH 自己的界面）
+修法：Get-Process msedge | Stop-Process -Force，等 4 秒
+```

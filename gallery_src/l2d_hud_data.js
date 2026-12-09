@@ -495,51 +495,75 @@
       const r = rows[i];
       if (!r || !r.draw || seen[r.draw]) continue;
       seen[r.draw] = 1;
-      /* ═══ 2026-12-09 修复：onScreen 改用 __L2_SCREENIN ═══
-         ## 为什么不能只用 __L2_SCREENOF
+      /* ═══ 2026-12-10 审核更正：SCREENOF 恒 null 的真根因是 TDZ，不是性能 ═══
+         ## 我上一轮的归因错了
          ```
-         页面自己的注释（S971）说得很清楚：
-           __L2_SCREENOF 的语义是「找到该区**自己赢**的那个点」（localHit 返回它）
-           但 no-entry 区**永远不会赢**（不在 DragParts 竞选表里，真源本来就没配置）
-           ⇒ SCREENOF 必然返回 null ⇒ 135 个 no-entry 区全部拿不到取样点
-           实测（chaijun_6）：20 区里 17 个 SCREENOF=null
-           而这 17 个全都是 TouchDrag10/17/18/19/20/21（补区/no-entry）
+         我写：「__L2_SCREENOF 是像素扫描实现（nx×ny 次 localHit），可能慢/超时」
+         ⇒ 审核实测：25/25 区全部抛同一个异常：
+              ReferenceError: Cannot access 'localHit' before initialization
          ```
-         ## __L2_SCREENIN 才是正确的出口
+         ## 真根因（位置实证）
          ```
-         语义：「落在该区 box 内」的屏幕点，**不要求该区赢**
-         返回 {ok:{cx,cy,vx,vy}, box, area} 或 {why:'NO_AREA'|'NO_GEOM'|'NO_INSIDE'}
+         index.html L10153  window.__L2_SCREENOF = (name) => {...}
+                     L10114  函数体里调 localHit(...)
+         index.html L17539  const localHit = (cx,cy) => {...}   ← renderLive2D 内部
+         ⇒ L10153 早于 L17539 ⇒ 在 L17539 执行前调用 SCREENOF 必抛 TDZ
+         ⇒ readTap 外层 safe(fn,null) 把 ReferenceError **静默吞成 null**
+         ⇒ onScreen 恒 false
          ```
-         ## 判据
+         ## 为什么 SCREENIN 没这个问题
          ```
-         onScreen = true   有 SCREENIN.ok（能点）
-         onScreen = false  SCREENIN 返回 why（真不可达），把 why 带出来便于诊断
+         它不用 localHit，而用 geomOf（另一条不依赖 TDZ 的路径）
+         ⇒ 我改用 SCREENIN 这个**结论是对的**，但当时给的理由错了
+         ```
+         ## 教训（本项目第三次同类）
+         ```
+         safe() 吞异常 ⇒ 关键错误不可见
+         ⇒ 判据外面套 safe 时，必须把 err 带出来（至少写进 __l2XxxDbg）
          ```
       */
       let sof = null;
       let sofWhy = null;
+      let sofErr = null;
       // 先查缓存（同皮肤同 draw 只算一次）
       const hit = cache.map[r.draw];
       if (hit) {
         sof = hit.sof;
         sofWhy = hit.why;
+        sofErr = hit.err || null;
       } else {
         if (typeof w.__L2_SCREENIN === 'function') {
-          const v = safe(() => w.__L2_SCREENIN(r.draw), null);
-          if (v && v.ok && typeof v.ok.cx === 'number') {
-            sof = { cx: v.ok.cx, cy: v.ok.cy, vx: v.ok.vx, vy: v.ok.vy };
-          } else if (v && v.why) {
-            sofWhy = v.why;
+          /* ═══ 2026-12-10：不用 safe() 包，自己 try 以便把 err 带出来 ═══
+             ```
+             safe(fn,null) 吞 ReferenceError ⇒ 上层看到的是 null，
+             分不清「该区不可达」与「函数抛异常」
+             ```
+          */
+          try {
+            const v = w.__L2_SCREENIN(r.draw);
+            if (v && v.ok && typeof v.ok.cx === 'number') {
+              sof = { cx: v.ok.cx, cy: v.ok.cy, vx: v.ok.vx, vy: v.ok.vy };
+            } else if (v && v.why) {
+              sofWhy = v.why;
+            }
+          } catch (e) {
+            sofErr = 'SCREENIN:' + String(e).slice(0, 80);
           }
         }
-        // 兜底：SCREENIN 不存在时退回 SCREENOF（只对"会赢"的区有效）
-        if (!sof && !sofWhy && typeof w.__L2_SCREENOF === 'function') {
-          const v2 = safe(() => w.__L2_SCREENOF(r.draw), null);
-          if (v2 && typeof v2.cx === 'number') {
-            sof = { cx: v2.cx, cy: v2.cy, n: v2.n };
+        // 兜底：SCREENIN 不存在时退回 SCREENOF（注意 TDZ 风险，见上方注释）
+        if (!sof && !sofWhy && !sofErr && typeof w.__L2_SCREENOF === 'function') {
+          try {
+            const v2 = w.__L2_SCREENOF(r.draw);
+            if (v2 && typeof v2.cx === 'number') {
+              sof = { cx: v2.cx, cy: v2.cy, n: v2.n };
+            }
+          } catch (e) {
+            /* ⚠️ SCREENOF 在 renderLive2D 执行前调用必抛 TDZ，
+               这里把它记成 why 而不是静默 null（便于诊断） */
+            sofErr = 'SCREENOF_TDZ:' + String(e).slice(0, 60);
           }
         }
-        cache.map[r.draw] = { sof: sof, why: sofWhy };
+        cache.map[r.draw] = { sof: sof, why: sofWhy, err: sofErr };
       }
       out.areas.push({
         draw: r.draw,
@@ -551,6 +575,7 @@
         cx: sof ? sof.cx : null,
         cy: sof ? sof.cy : null,
         why: sofWhy,
+        err: sofErr,        // ← 2026-12-10：把被 safe() 吞掉的异常暴露出来
       });
     }
     out.count = out.areas.length;

@@ -9014,13 +9014,65 @@ mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }
          feiteliekaer_4/touch_drag27 (TV switch) config range [-999,999]
          vs moc3 [0,3] -> 3 channels. Values above 3 have no drawable. */
       if(!window.__MOC3_RANGES && !window.__l2RangeLoad){
+        /* 2026-12-10 接入分片加载器（5.7MB → 按需单模型）
+           ## 消费点语义必须保持
+           ```
+           原：window.__MOC3_RANGES = {...整表...}
+              消费点 __MOC3_RANGES[mk] 直接索引
+           分片模式返回 Proxy，未预取 ⇒ undefined + 触发异步预取
+           ⇒ 与 curve_nature / motion_curve_sets / param_drawables 同款
+           ```
+        */
         window.__MOC3_RANGES={};
         window.__l2RangeLoad=(async()=>{
           try{
-            const r=await fetch('/gallery_v2/moc3_param_ranges.json');
-            if(r.ok){ window.__MOC3_RANGES=await r.json(); }
+            const h = await l2dLoadMaybeSplit('moc3_param_ranges',
+                                              './moc3_param_ranges.json');
+            if(!h){
+              try{ window.__l2RangeDbg={err:'load-null'}; }catch(e){}
+              return 0;
+            }
+            if(h.split){
+              /* ═══ 2026-12-10 修：必须确认 l2dMakeSplitProxy 可用 ═══
+                 ## 为什么加这个检查
+                 ```
+                 现象：loaded=264（分片索引读到了）但 hasSplit=false
+                 ⇒ __MOC3_RANGES 仍是 {} ⇒ 说明赋值那一步没执行
+                 ⇒ 但外层 try/catch 把它吞了 ⇒ 看不到真实错误
+                 ⇒ 这是本项目反复出现的「catch 吞掉关键错误」
+                 ```
+                 ## 判据：把失败原因写进 __l2RangeDbg，可随时读
+              */
+              if(typeof l2dMakeSplitProxy !== 'function'){
+                try{ window.__l2RangeDbg={
+                  err:'no-proxy-fn', models:h.models.size }; }catch(e){}
+                /* 退化：用句柄本身（至少 .get/peek 可用） */
+                window.__MOC3_RANGES = h;
+                return h.models.size;
+              }
+              const px = l2dMakeSplitProxy(h);
+              window.__MOC3_RANGES = px;
+              try{
+                const sk = (typeof window.__l2SkinKey === 'function')
+                  ? window.__l2SkinKey() : '';
+                if(sk){ await px.__prefetch(sk); }
+                try{ window.__l2RangeDbg={
+                  ok:'split', models:h.models.size, prefetched:!!sk }; }catch(e){}
+              }catch(e){
+                try{ window.__l2RangeDbg={
+                  ok:'split', models:h.models.size, prefetchErr:String(e).slice(0,80) }; }catch(_){}
+              }
+              return h.models.size;
+            }
+            const j = h.raw;
+            if(j && typeof j === 'object') window.__MOC3_RANGES = j;
+            try{ window.__l2RangeDbg={
+              ok:'raw', keys:Object.keys(window.__MOC3_RANGES||{}).length }; }catch(e){}
             return Object.keys(window.__MOC3_RANGES||{}).length;
-          }catch(e){ return 0; }
+          }catch(e){
+            try{ window.__l2RangeDbg={err:String(e).slice(0,150)}; }catch(_){}
+            return 0;
+          }
         })();
       }
       /* 2026-12-05 loader B: idle rotation pool (264 models).
