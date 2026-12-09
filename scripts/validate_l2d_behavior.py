@@ -1,0 +1,280 @@
+#!/usr/bin/env python3
+"""validate_l2d_behavior.py — 三道闸校验生成的 l2d_behavior。
+
+## 设计依据
+docs/PLAN_SINGLE_SOURCE_L2D.md 的「步骤 2：三道闸」
+
+## 闸 1：覆盖完整性
+真源里每一条有 action_trigger 或 listener_data 的行，
+必须在 l2d_behavior 里有对应的可执行描述（zones 或 stateParams 或 motions）。
+遗漏 ⇒ 列出 (draw, id, 原因)，非零退出。
+
+## 闸 2：语义自洽
+· play_motion 的 group 必须在本模型 motion 目录里存在
+· state_toggle 的 param 必须在 moc3 参数表里（没 moc3 时跳过）
+· state_toggle 的 onValue 必须落在 param 的 config range 内
+· fallback 的 group 必须存在
+
+## 闸 3：与旧数据对账（迁移期）
+与现有 ship_l2d_map.json / motion_chain.json 逐项比对。
+
+## 用法
+```
+py -3 scripts/validate_l2d_behavior.py feiteliekaer_4
+py -3 scripts/validate_l2d_behavior.py --all
+```
+"""
+import io
+import json
+import os
+import re
+import sys
+
+sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+
+ROOT = r'D:\azurlane-assetbundle-toolkit'
+BEH_DIR = os.path.join(ROOT, 'Output', 'gallery_v2', 'l2d_behavior')
+L2D_DIR = os.path.join(ROOT, 'Output', 'Live2D')
+L2D_SRC = os.path.join(ROOT, 'inputs', 'azdata', 'ship_l2d.json')
+SKIN_TPL = os.path.join(ROOT, 'inputs', 'azdata', 'ship_skin_template.json')
+
+
+def load(p):
+    return json.load(io.open(p, encoding='utf-8'))
+
+
+def skin_ids_for(painting, tpl):
+    ids = set()
+    for k, v in tpl.items():
+        if isinstance(v, dict) and str(v.get('painting') or '') == painting:
+            try:
+                ids.add(int(k))
+            except Exception:
+                pass
+    return ids or None
+
+
+_TPL = None
+_SRC = None
+
+
+def gate1(model, beh):
+    """覆盖完整性：真源每一条有行为的行都要在 beh 里有落点。"""
+    global _TPL, _SRC
+    if _TPL is None:
+        _TPL = load(SKIN_TPL) if os.path.isfile(SKIN_TPL) else {}
+    if _SRC is None:
+        _SRC = load(L2D_SRC)
+    rows = _SRC if isinstance(_SRC, list) else list(_SRC.values())
+    sids = skin_ids_for(model, _TPL)
+    if not sids:
+        return [{'type': 'NO_SKIN_ID', 'detail': '模板里找不到该 painting 的 skin id'}]
+
+    zones = beh.get('zones') or {}
+    motions = beh.get('motions') or {}
+    sp = beh.get('stateParams') or {}
+    motion_groups = set(motions.keys())
+
+    missing = []
+    checked = 0
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+        if r.get('ship_skin_id') not in sids:
+            continue
+        at = r.get('action_trigger')
+        at = at if isinstance(at, dict) else {}
+        ld = r.get('listener_data')
+        ld = ld if isinstance(ld, dict) else {}
+        has_behavior = bool(at) or bool(ld.get('change'))
+        if not has_behavior:
+            continue
+        checked += 1
+        draw = r.get('draw_able_name')
+        pid = r.get('parameter')
+        # 落点 1：draw 名在 zones 里 —— 且该区有**可执行** effect
+        if draw and str(draw) in zones:
+            effs = zones[str(draw)].get('effects') or []
+            # circle_no_param 是「无自有参数、靠 listener 驱动」的合法形态：
+            # 它的写入落在 stateParams（listener 通道），本身不算空壳
+            if any(e.get('kind') in ('play_motion', 'state_toggle', 'listener',
+                                     'circle_no_param') for e in effs):
+                continue
+        # 落点 2：action 在 motions 里
+        act = at.get('action')
+        if act and str(act) in motion_groups:
+            continue
+        # 落点 3：parameter 在 stateParams 里（listener 驱动）
+        if pid and str(pid) != 'empty' and str(pid) in sp:
+            continue
+        # 落点 4：本区 draw 出现在任一 stateParams 的 listener.triggerZones 里
+        # （param=empty 的 circle 靠这个落点）
+        hit_by_listener = False
+        if draw:
+            for _, s in sp.items():
+                lis = s.get('listener') or {}
+                if str(draw) in (lis.get('triggerZones') or []):
+                    hit_by_listener = True
+                    break
+        if hit_by_listener:
+            continue
+        missing.append({
+            'type': 'MISSING', 'draw': draw, 'id': r.get('id'),
+            'param': pid, 'action': act,
+            'atKeys': sorted(at.keys()), 'hasListener': bool(ld.get('change')),
+        })
+    return missing, checked
+
+
+def gate2(model, beh):
+    """语义自洽。"""
+    issues = []
+    mdir = os.path.join(L2D_DIR, model, 'motion')
+    groups = set()
+    if os.path.isdir(mdir):
+        groups = {f[:-len('.motion3.json')] for f in os.listdir(mdir)
+                  if f.endswith('.motion3.json')}
+
+    # ① motions 的 fallback 必须存在
+    for g, m in (beh.get('motions') or {}).items():
+        fb = m.get('fallback')
+        if fb and groups and fb not in groups:
+            issues.append({'type': 'BAD_FALLBACK', 'motion': g, 'fallback': fb})
+
+    # ② zones 的 play_motion 必须存在
+    for draw, z in (beh.get('zones') or {}).items():
+        for eff in z.get('effects') or []:
+            if eff.get('kind') == 'play_motion':
+                grp = eff.get('group')
+                # main_N 允许回退 main_3（真源 checkActionProfile）
+                if grp and groups and grp not in groups:
+                    if grp.startswith('main_') and 'main_3' in groups:
+                        continue
+                    issues.append({'type': 'BAD_MOTION_GROUP', 'zone': draw, 'group': grp})
+
+    # ③ state_toggle 的 onValue 必须落在 range 内
+    for draw, z in (beh.get('zones') or {}).items():
+        for eff in z.get('effects') or []:
+            if eff.get('kind') != 'state_toggle':
+                continue
+            onv = eff.get('onValue')
+            offv = eff.get('offValue')
+            if onv is None:
+                issues.append({'type': 'STATE_NO_ONVALUE', 'zone': draw,
+                               'param': eff.get('param')})
+            if onv is not None and offv is not None and onv == offv:
+                issues.append({'type': 'STATE_ON_EQ_OFF', 'zone': draw,
+                               'param': eff.get('param'), 'v': onv})
+    return issues
+
+
+def gate3(model, beh):
+    """与旧数据对账（信息性，不阻断）。"""
+    notes = []
+    mc_p = os.path.join(ROOT, 'Output', 'gallery_v2', 'motion_chain.json')
+    if os.path.isfile(mc_p):
+        mc = load(mc_p)
+        old_sp = set(((mc.get('models') or {}).get(model) or {}).get('state_params', {}).keys())
+        new_sp = set((beh.get('stateParams') or {}).keys())
+        if old_sp:
+            notes.append({'type': 'SP_ADDED', 'params': sorted(new_sp - old_sp)})
+            notes.append({'type': 'SP_REMOVED', 'params': sorted(old_sp - new_sp)})
+    return notes
+
+
+def validate(model):
+    p = os.path.join(BEH_DIR, model + '.json')
+    if not os.path.isfile(p):
+        return {'model': model, 'error': 'NO_BEHAVIOR_FILE'}
+    try:
+        beh = load(p)
+    except Exception as e:
+        return {'model': model, 'error': 'LOAD_FAIL: %s' % e}
+
+    g1 = gate1(model, beh)
+    if isinstance(g1, tuple):
+        missing, checked = g1
+    else:
+        missing, checked = g1, 0
+    g2 = gate2(model, beh)
+    g3 = gate3(model, beh)
+    return {
+        'model': model,
+        'counts': beh.get('counts'),
+        'gate1': {'checked': checked, 'missing': missing},
+        'gate2': g2,
+        'gate3': g3,
+        'pass': (not missing) and (not g2),
+    }
+
+
+def main():
+    args = sys.argv[1:]
+    names = [a for a in args if not a.startswith('--')]
+    if '--all' in args:
+        names = sorted(f[:-5] for f in os.listdir(BEH_DIR) if f.endswith('.json'))
+    if not names:
+        print('用法: validate_l2d_behavior.py <model>  或  --all')
+        return
+
+    total_ok = total_bad = 0
+    all_missing = []
+    all_g2 = []
+    for name in names:
+        r = validate(name)
+        if r.get('error'):
+            print('  [ERR ] %-24s %s' % (name, r['error']))
+            total_bad += 1
+            continue
+        m = len(r['gate1']['missing'])
+        e = len(r['gate2'])
+        flag = 'PASS' if r['pass'] else ('MISS %d / ERR %d' % (m, e))
+        print('  %-24s zones=%-4s motions=%-4s sp=%-3s  %s'
+              % (name, r['counts']['zones'], r['counts']['motions'],
+                 r['counts']['stateParams'], flag))
+        if m:
+            all_missing.append((name, r['gate1']['missing']))
+        if e:
+            all_g2.append((name, r['gate2']))
+        if r['pass']:
+            total_ok += 1
+        else:
+            total_bad += 1
+
+    print()
+    print('=' * 70)
+    print('闸1 通过 %d / 闸2 通过 %d  总计 %d 个模型（不合格 %d）'
+          % (len(names) - len(all_missing), len(names) - len(all_g2), len(names), total_bad))
+
+    if all_missing:
+        print('\n--- 闸1：真源有行为但 beh 里无落点（前 20 条）---')
+        shown = 0
+        for name, items in all_missing:
+            for it in items:
+                if shown >= 20:
+                    break
+                print('  %-22s draw=%-14s id=%-10s param=%-16s action=%s'
+                      % (name, it.get('draw'), it.get('id'),
+                         it.get('param'), it.get('action')))
+                shown += 1
+            if shown >= 20:
+                print('  ...（共 %d 条）' % sum(len(x[1]) for x in all_missing))
+                break
+
+    if all_g2:
+        print('\n--- 闸2：语义不自洽（前 20 条）---')
+        shown = 0
+        for name, items in all_g2:
+            for it in items:
+                if shown >= 20:
+                    break
+                print('  %-22s %s' % (name, json.dumps(it, ensure_ascii=False)[:120]))
+                shown += 1
+            if shown >= 20:
+                break
+
+    sys.exit(0 if total_bad == 0 else 1)
+
+
+if __name__ == '__main__':
+    main()

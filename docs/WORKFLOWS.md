@@ -10638,3 +10638,121 @@ TouchDrag25 → touch_drag25: 0 → 1   ✅
 ❌ 「hitAt 最大下标者胜抢走 25」—— 实测 hitAll 只有 TouchDrag25 一个候选，几何不重叠。
 ❌ 「两份 STOGS」—— 实测 __stateTogglesInfo 与 __l2TwDbg 读同一对象（same:true）。
 ```
+
+---
+
+## WF-140 阶段三：真源单一数据流落地（阶段 A 完成）（2026-12-09）
+
+### 背景
+`docs/LIMITATIONS_LIVE2D.md` 论证了「逐个 Live2D 逐个问题修」必然失败：
+数据散在 6 个文件、字段名不一致、缺字段静默失效、改一处坏一处。
+
+### 方案（`docs/PLAN_SINGLE_SOURCE_L2D.md`）
+从游戏真源一次性生成**一份自洽的行为描述**，页面只消费这一份。
+
+### 已落地
+```
+scripts/build_l2d_behavior.py      真源 → l2d_behavior/<model>.json
+scripts/validate_l2d_behavior.py   三道闸
+scripts/diag/report_l2d_gaps.py    缺口全景报告
+Output/gallery_v2/l2d_behavior/    162 个模型（生成成功）
+```
+
+#### 数据模型（按区聚合，不是按表分片）
+```json
+"TouchDrag25": {
+  "geometry": {"kind": "circle"},
+  "trigger": {"type": 2, "typeName": "DRAG_CLICK_ACTION", "ignoreAction": true},
+  "effects": [{"kind":"state_toggle","param":"touch_drag25",
+               "onValue":1,"offValue":0,"mode":1,"blend":"Override","smoothMs":100}],
+  "activeWhen": null
+}
+```
+
+#### 生成器的三条关键判据（都踩过坑）
+```
+① Segments 是**扁平数组**不是嵌套列表
+   [t0,v0, tag,t1,v1, tag,t2,v2,...]
+   第一版按"首元素是段数"解析 ⇒ endState 恒空 ⇒ stateParams=0（272→0 的翻转）
+
+② stateParams = 「末值非零 + 被交互动作写 + idle 曲线不把它写成非零」
+   只看前两条 ⇒ 272 条（全是 All_Angle 之类临时形参）
+   加上"idle 写过就剔" ⇒ 2 条（误杀符纸，因为 idle21 确实写 Param162/163/164 但写的是 0）
+   正确判据是「idle 是否把它写成**非零**」⇒ 14 条（符纸保留、临时形参剔除）
+
+③ listener 驱动的参数要扫**原始行**不是扫 zones
+   touch_drag27 的 draw_able_name 是空（纯参数行），不在 zones 里
+   ⇒ 扫 zones 找不到（第一次补 listener 通道无效果）
+   ⇒ 改扫 mine（原始行）的 parameter + listener_data.change ⇒ 25 条（含电视换台 7 个）
+```
+
+#### 与旧数据对账（feiteliekaer_4）
+```
+新版 25 条 / 旧版 26 条
+新版有旧版无: DIANHU8, JLF13          ← 旧版确实漏了
+旧版有新版无: Param100, Param111, Param12  ← 新版正确剔除
+  （这三个在 idle1/idle16 里被写成非零 0.131/0.047/0.368，
+    是待机动画自身的参数，旧版当状态量钉住反而会破坏 idle 动画）
+```
+
+#### 页面接入（阶段 A：只读不消费）
+```js
+loadL2dBehavior(model)         // fetch l2d_behavior/<model>.json
+window.__l2Behavior(m)         // 取行为对象
+window.__l2BehaviorZone(m, z)  // 取某个区
+window.__l2BehaviorStats(m)    // 统计
+// 开关：window.__l2UseBehavior !== 1 时页面行为完全不变（默认关）
+```
+验收（CDP 实测）：
+```
+__l2Behavior('feiteliekaer_4') → {zones:90, motions:110, stateParams:25}
+__l2BehaviorZone('feiteliekaer_4','TouchDrag25') →
+  {geometry:"circle", triggerTypeName:"DRAG_CLICK_ACTION",
+   ignoreAction:true, effects:["state_toggle"], onValue:1, param:"touch_drag25"}
+```
+
+### 闸门发现的真实缺口（按画廊 136 个模型统计）
+```
+真源动作引用   3588 条
+缺失 motion    884 条
+受影响模型      23 个（16.9%）
+完全对齐       113 个
+
+最大缺口：
+  aimierbeierding_2 / beianpudunii_2 / dunkeerke_2 / z46_2/3/4  各缺 102 条
+  lafeiii_3 缺 83 / yuekechengii_3 缺 77 / liekexingdunii_2 缺 72
+```
+
+### ⚠️ 已排除的误报
+```
+用户 2026-12-09 明确：「_hx 变体是国服特有的，画廊已经过滤了和谐变体，
+保留的是未和谐原体」
+
+按全量 162 个 l2d_behavior 统计会得到 49 模型 / 3496 条缺失，
+其中 26 模型 / 2714 条是 _hx 变体 —— 本就不该出现在画廊，属正常。
+report_l2d_gaps.py 已按 index.json 的 skin.live2d 过滤。
+```
+
+### 附带澄清：一个不是 bug 的现象
+```
+现象：「同一页面内只有第一次点击的 circle 区生效」
+
+实测（trace_25_24_23.py）：
+  点 TouchDrag25 前：23/24/25 三区 vis=true op=1，bbox 在画布内
+  点 TouchDrag25 后：三区全 vis=false op=0
+                    23 bbox → [-32.6,-727.32,...]
+                    24 bbox → [-38.36,-727.5,...]
+                    25 bbox → [0.3,-6.56,8.04,-0.82]（仍在画布内但 vis=false）
+
+真源 action_trigger_active / react_condition 都是空
+⇒ 这是 **moc3 keyform 对 touch_drag25=1 的响应**（打开面板后判定区消失）
+⇒ 是游戏行为，不是页面 bug
+⇒ 与用户描述的「判定区逐层出现并覆盖」一致
+```
+
+### 下一步
+```
+1. 补 23 个模型的 motion 导出（884 条引用）—— 这是唯一能让闸 2 全绿的路
+2. 页面切到消费 l2d_behavior（阶段 B：双读，跑离线回归证零回归）
+3. 写 regress_l2d_behavior.py：自动化回归替代用户目视
+```

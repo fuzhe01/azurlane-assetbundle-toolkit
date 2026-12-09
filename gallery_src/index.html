@@ -3078,6 +3078,64 @@ function dragForAll(key, areaName){
 let _shipL2dP = null;
 /* 加载完成后的整表缓存，供同步查询用（回落取 target 时不能 await）。 */
 const KEY2ROWS_CACHE = Object.create(null);
+/* ═══ 🔴 2026-12-09 阶段三：真源单一数据流 `l2d_behavior/<model>.json` ═══
+   ## 是什么（设计见 docs/PLAN_SINGLE_SOURCE_L2D.md）
+   ```
+   由 scripts/build_l2d_behavior.py 从游戏真源一次性生成：
+     ship_l2d.json（区定义 + action_trigger + listener_data）
+     motion3.json （曲线末值 = 动作结束时各参数的值）
+   ⇒ 一个区一行，含 trigger / effects / activeWhen，全部带 source 追溯
+   ⇒ 不再需要 state_sets / state_params / fallback_idle / clip_state_carry
+      这些「派生物」层层对照
+   ```
+   ## 当前接入状态：**只读不消费**（阶段 A）
+   ```
+   本开关默认关：`window.__l2UseBehavior !== 1` 时页面行为与之前完全一致。
+   目的：先让数据可用、可探针、可对账；切换消费留到阶段 B（证零回归后）。
+   ```
+   ## 为什么先不切换
+   `validate_l2d_behavior.py --all` 实测 23/136 个模型有 motion 缺失（884 条引用），
+   直接切换会让那 23 个模型的互动区从「静默无反应」变成「显式禁用」——
+   用户体验变化需要单独确认，不能混在数据接入里。
+   ## 探针出口
+   ```
+   window.__l2Behavior(model)        → 该模型的 l2d_behavior 对象（或 null）
+   window.__l2BehaviorZone(model, z) → 某个区的描述（或 null）
+   window.__l2BehaviorStats()        → {model, zones, motions, stateParams}
+   ```
+*/
+const BEHAVIOR_CACHE = Object.create(null);
+const BEHAVIOR_PROMISE = Object.create(null);
+function loadL2dBehavior(model){
+  const key = String(model || '');
+  if (!key) return Promise.resolve(null);
+  if (BEHAVIOR_CACHE[key]) return Promise.resolve(BEHAVIOR_CACHE[key]);
+  if (BEHAVIOR_PROMISE[key]) return BEHAVIOR_PROMISE[key];
+  BEHAVIOR_PROMISE[key] = (async()=>{
+    try{
+      const r = await fetch('./l2d_behavior/' + encodeURIComponent(key) + '.json?v=' + ASSET_VER,
+                            { cache: 'no-store' });
+      if (!r.ok) return null;
+      const data = await r.json();
+      BEHAVIOR_CACHE[key] = data;
+      return data;
+    }catch(e){ return null; }
+  })();
+  return BEHAVIOR_PROMISE[key];
+}
+try{
+  window.__l2Behavior = (m)=> BEHAVIOR_CACHE[String(m||'')] || null;
+  window.__l2BehaviorZone = (m, z)=>{
+    const b = BEHAVIOR_CACHE[String(m||'')];
+    return (b && b.zones && b.zones[String(z||'')]) || null;
+  };
+  window.__l2BehaviorStats = (m)=>{
+    const b = BEHAVIOR_CACHE[String(m||'')];
+    if (!b) return null;
+    return { model: m, counts: b.counts || null,
+             loaded: true, useBehavior: (window.__l2UseBehavior === 1) };
+  };
+}catch(e){}
 function loadShipL2dMap(){
   return _shipL2dP || (_shipL2dP = (async()=>{
     try{ const r=await fetch('./ship_l2d_map.json?v='+ASSET_VER,{cache:'no-store'});
@@ -10889,9 +10947,18 @@ mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }
     await loadActionMap();
     await loadDragMap();
     await loadAnimState();
-    /* ★ 2026-11-05：加载真源 `Raycastables` 顺序（装扮热区优先级用，见函数定义处注释）。
-       ⚠️ 必须 await，否则 `buildCosGeo` 首次跑时拿到 null ⇒ prio 全 0 ⇒ 退回旧行为
-          （`costumeBoxes()` 会被缓存到 `__costumeGeoByModel`，之后再改也不生效）。 */
+    /* ═══ 🔴 2026-12-09 阶段 A：加载真源行为描述（只读，不消费）═══
+       ## 为什么在这里
+       与 ensureStateToggles / loadActionMap 同一批 await —— 它们是同一份真源的
+       不同投影，放一起便于对照「新旧两套数据是否一致」。
+       ## 为什么不 await 也不能省
+       `renderLive2D` 后面有大量同步代码会读 `STOGS`；本处只加载 l2d_behavior
+       到 `BEHAVIOR_CACHE`，**不改变任何现有行为**（`__l2UseBehavior !== 1` 时）。
+       失败（404/网络）不阻断渲染 —— 退化成旧行为，与之前完全一致。
+       ## 探针
+       `window.__l2Behavior('feiteliekaer_4')` 应在 1 秒内返回对象。 */
+    try{ await loadL2dBehavior(sk.key); }catch(e){
+      try{ window.__l2BehaviorLoadErr=String(e).slice(0,120); }catch(_){} }
     await loadRaycastOrder();
     const STOGS=STATE_TOGGLES[sk.key]||[];
     /* ═══ 2026-11-04 加：真源 `loadData()` 的等价实现 —— 跨会话读回拖动参数（§230）═══
