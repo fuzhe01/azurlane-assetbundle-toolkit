@@ -641,6 +641,13 @@ console.log('\n=== ⑫ 补空洞断言（M1/M7/M9/M10/M14/M15/M16）===');
   eq('M10阴性: 不播放时无 warn', warnKvs2.length, 0);
 
   // M14：刻度条 clamp（值超 hi 时宽度必须封顶 100%）
+  /* ═══ 2026-12-10 审核 M4 修复：判据不许只读 style.width 状态标签 ═══
+     ```
+     上一版只断言 style.width === '100%'
+     ⇒ 如果有人把 fill.style.width = '100%' 硬编码成常量，断言照样 PASS
+     ⇒ 现在必须同时验证「宽度随值变化」：不同 value 给不同宽度
+     ```
+  */
   window.__l2Hud = makeSnap({ machine: Object.assign({}, makeSnap().machine,
     { gates: [{ zone: 'Z', param: 'P', value: 999, lo: 0, hi: 10, bands: [] }] }) });
   P.render(window.__l2Hud);
@@ -653,16 +660,27 @@ console.log('\n=== ⑫ 补空洞断言（M1/M7/M9/M10/M14/M15/M16）===');
   if (bars.length) {
     eq('M14: 超上限时 clamp 到 100%', bars[0].children[0].style.width, '100%');
   }
-  // 阴性：负值 clamp 到 0%
-  window.__l2Hud = makeSnap({ machine: Object.assign({}, makeSnap().machine,
-    { gates: [{ zone: 'Z', param: 'P', value: -50, lo: 0, hi: 10, bands: [] }] }) });
-  P.render(window.__l2Hud);
-  const gsec2 = doc._byId['l2hud-panel'].querySelectorAll('.l2hud-sec').find(function (s) {
-    const sm = s.querySelector('summary');
-    return sm && String(sm.textContent).indexOf('判定门') === 0;
-  });
-  eq('M14阴性: 低于下限 clamp 到 0%',
-     gsec2.querySelectorAll('.l2hud-bar')[0].children[0].style.width, '0%');
+  // ★ 载荷本身：宽度必须随值变化（防硬编码）
+  const widths = [];
+  for (const v of [0, 2.5, 5, 7.5, 10, 999, -50]) {
+    window.__l2Hud = makeSnap({ machine: Object.assign({}, makeSnap().machine,
+      { gates: [{ zone: 'Z', param: 'P', value: v, lo: 0, hi: 10, bands: [] }] }) });
+    P.render(window.__l2Hud);
+    const g = doc._byId['l2hud-panel'].querySelectorAll('.l2hud-sec').find(function (s) {
+      const sm = s.querySelector('summary');
+      return sm && String(sm.textContent).indexOf('判定门') === 0;
+    });
+    widths.push(g.querySelectorAll('.l2hud-bar')[0].children[0].style.width);
+  }
+  eq('★ M14: 宽度随值变化（7 个值 ⇒ 7 个宽度，且非全同）',
+     widths.length, 7);
+  eq('★ M14: 不是硬编码常量',
+     new Set(widths).size > 1, true);
+  eq('★ M14: value=0 ⇒ 0%', widths[0], '0%');
+  eq('★ M14: value=5 ⇒ 50%', widths[2], '50%');
+  eq('★ M14: value=10 ⇒ 100%', widths[4], '100%');
+  eq('★ M14: 超上限 999 ⇒ 100%', widths[5], '100%');
+  eq('★ M14: 低于下限 -50 ⇒ 0%', widths[6], '0%');
 
   // M15/M16：列表上限（clip 12 / lit 10）
   const clips20 = [];
@@ -743,6 +761,161 @@ console.log('\n=== ⑬ 差分三态（P0）===');
     return sm && String(sm.textContent).indexOf('差分') === 0;
   });
   has('P0: 无曲线源时说「不可用」', dsec.querySelector('summary').textContent, '不可用');
+}
+
+// ══════════ ⑭ 审核 H3/H4/H5：三条"声称修好但零断言"的补上 ══════════
+console.log('\n=== ⑭ H3 折叠持久化 ===');
+{
+  /* ## 为什么必须补（2026-12-10 审核 H3）
+     ```
+     上一版只有「所有 section 默认展开」一条断言
+     ⇒ 把 d.open = _secIsOpen(title) 改回 d.open = _open，自测照样全绿
+     ⇒ 这是"声称修好的空洞换了个位置"
+     ```
+  */
+  window.localStorage.clear();
+  // 清掉模块内缓存的 _secOpen（通过重新 load 无法清，用 toggle 写一遍再验证）
+  window.__l2Hud = makeSnap();
+  P.render(window.__l2Hud);
+
+  function findSec(title) {
+    return doc._byId['l2hud-panel'].querySelectorAll('.l2hud-sec').find(function (s) {
+      const sm = s.querySelector('summary');
+      return sm && String(sm.textContent).indexOf(title) === 0;
+    });
+  }
+
+  // ① 模拟用户折叠「机器」
+  let s0 = findSec('机器');
+  eq('初始展开', s0.open, true);
+  s0.open = false;
+  s0.dispatchEvent('toggle');
+  eq('toggle 后 localStorage 写入 false',
+     window.localStorage.getItem('l2hud.sec.机器'), '0');
+
+  // ② 重建后必须仍折叠（这是 H3 的核心判据）
+  P.render(makeSnap());
+  const s1 = findSec('机器');
+  eq('★ 折叠后重建仍折叠', s1.open, false);
+  eq('★ 其他节不受影响（参数仍展开）', findSec('参数').open, true);
+
+  // ③ 再展开 → 重建后仍展开
+  s1.open = true;
+  s1.dispatchEvent('toggle');
+  P.render(makeSnap());
+  eq('★ 再展开后重建仍展开', findSec('机器').open, true);
+
+  // ④ 阴性：不写 localStorage 的节（从未动过）保持默认展开
+  eq('阴性: 从未动过的节默认展开', findSec('状态').open, true);
+}
+
+console.log('\n=== ⑭ H4 bands 渲染 ===');
+{
+  /* ## 为什么必须补（审核 H4）
+     ```
+     上一版 grep bands → 只有 bands: [] 的 fixture
+     ⇒ 删掉整个 bands 循环，自测照样全绿
+     ```
+  */
+  window.__l2Hud = makeSnap({
+    machine: Object.assign({}, makeSnap().machine, {
+      gates: [{
+        zone: 'TouchIdle6', param: 'Paramtouch_idle6', value: 3,
+        lo: 0, hi: 10,
+        bands: [
+          { lo: 0, hi: 5, action: 'touch_idle16' },
+          { lo: 5, hi: 10, action: 'touch_idle6' },
+        ],
+      }],
+    }),
+  });
+  P.render(window.__l2Hud);
+  const gsec = doc._byId['l2hud-panel'].querySelectorAll('.l2hud-sec').find(function (s) {
+    const sm = s.querySelector('summary');
+    return sm && String(sm.textContent).indexOf('判定门') === 0;
+  });
+  eq('判定门节存在', !!gsec, true);
+  if (gsec) {
+    has('★ band0 区间显示', gsec.text, '[0,5]');
+    has('★ band0 action 显示', gsec.text, 'touch_idle16');
+    has('★ band1 区间显示', gsec.text, '[5,10]');
+    has('★ band1 action 显示', gsec.text, 'touch_idle6');
+    has('★ 命中段标记（value=3 落在 band0）', gsec.text, '← 命中');
+    // 阴性：value 落在 band1 时，命中标记应跟着 band1
+    window.__l2Hud = makeSnap({
+      machine: Object.assign({}, makeSnap().machine, {
+        gates: [{
+          zone: 'Z', param: 'P', value: 7, lo: 0, hi: 10,
+          bands: [{ lo: 0, hi: 5, action: 'A0' },
+                  { lo: 5, hi: 10, action: 'A1' }],
+        }],
+      }),
+    });
+    P.render(window.__l2Hud);
+    const g2 = doc._byId['l2hud-panel'].querySelectorAll('.l2hud-sec').find(function (s) {
+      const sm = s.querySelector('summary');
+      return sm && String(sm.textContent).indexOf('判定门') === 0;
+    });
+    // 命中标记只出现一次，且紧邻 A1
+    const kvs2 = g2.querySelectorAll('.l2hud-kv').map(function (e) {
+      return e.textContent;
+    });
+    const hitRows = kvs2.filter(function (t) { return t.indexOf('← 命中') >= 0; });
+    eq('★ 阴性: 只有 1 条命中', hitRows.length, 1);
+    has('★ 阴性: 命中在 A1（value=7）', hitRows[0], 'A1');
+  }
+}
+
+console.log('\n=== ⑭ H5 whitelist null ===');
+{
+  /* ## 为什么必须补（审核 H5）
+     ```
+     renderMachine 里 kv('白名单', m.whitelist + …)
+     m.whitelist === null ⇒ '白名单=null'（字面量）
+     作者声称"面板显示 —"，实测不符
+     ```
+  */
+  // null ⇒ 显示 —
+  window.__l2Hud = makeSnap({
+    machine: Object.assign({}, makeSnap().machine,
+      { whitelist: null, wlIdle: '' }),
+  });
+  P.render(window.__l2Hud);
+  let msec = doc._byId['l2hud-panel'].querySelectorAll('.l2hud-sec').find(function (s) {
+    const sm = s.querySelector('summary');
+    return sm && String(sm.textContent).indexOf('机器') === 0;
+  });
+  const kvs = msec.querySelectorAll('.l2hud-kv').map(function (e) { return e.textContent; });
+  has('★ null ⇒ 白名单=—', kvs.join('|'), '白名单=—');
+  notHas('★ 不显示字面量 null', kvs.join('|'), '白名单=null');
+
+  // 0 ⇒ 显示 0（不是 —）
+  window.__l2Hud = makeSnap({
+    machine: Object.assign({}, makeSnap().machine,
+      { whitelist: 0, wlIdle: '' }),
+  });
+  P.render(window.__l2Hud);
+  msec = doc._byId['l2hud-panel'].querySelectorAll('.l2hud-sec').find(function (s) {
+    const sm = s.querySelector('summary');
+    return sm && String(sm.textContent).indexOf('机器') === 0;
+  });
+  const kvs2 = msec.querySelectorAll('.l2hud-kv').map(function (e) { return e.textContent; });
+  has('★ 0 ⇒ 白名单=0', kvs2.join('|'), '白名单=0');
+  notHas('★ 0 不显示 —', kvs2.join('|'), '白名单=—');
+
+  // N>0 带 wlIdle
+  window.__l2Hud = makeSnap({
+    machine: Object.assign({}, makeSnap().machine,
+      { whitelist: 3, wlIdle: '1+2+3' }),
+  });
+  P.render(window.__l2Hud);
+  msec = doc._byId['l2hud-panel'].querySelectorAll('.l2hud-sec').find(function (s) {
+    const sm = s.querySelector('summary');
+    return sm && String(sm.textContent).indexOf('机器') === 0;
+  });
+  has('★ 3 ⇒ 白名单=3(t1+2+3)',
+      msec.querySelectorAll('.l2hud-kv').map(function (e) { return e.textContent; }).join('|'),
+      '白名单=3(t1+2+3)');
 }
 
 console.log('\n' + '='.repeat(64));

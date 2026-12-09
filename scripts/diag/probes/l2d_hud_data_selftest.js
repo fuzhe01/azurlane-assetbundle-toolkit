@@ -231,7 +231,9 @@ console.log('\n=== ④ diff（曲线应值 vs 实值）===');
   eq('diff.count（无期望值时恒 0，不假装有差异）', snap.diff.count, 0);
   eq('diff.total（曲线参数总数 2）', snap.diff.total, 2);
 
-  // ★ 阳性：喂带值曲线表后必须算出真差分
+  // ★ 阳性：喂带值曲线表 + 时间出口后必须算出真差分
+  /* 2026-12-10 审核 H2 修复后：光有曲线表不够，还必须有时刻
+     否则 readDiff 明确返回 source='no-motion-time'（不再静默用 t=0）*/
   window.__l2Motion3Cache = {
     'testmodel|idle15': {
       touch_drag20: [0.0, 0.4],                 // 常量段 ⇒ want=0.4
@@ -239,8 +241,18 @@ console.log('\n=== ④ diff（曲线应值 vs 实值）===');
       ParamRing: [0.0, -1, 0, 1.0, -1],         // 线性段 ⇒ want=-1
     },
   };
+  // ① 无时间出口 ⇒ 明确 no-motion-time（H2 的判据）
+  delete window.__l2MotionTime;
+  const dNoT = H.collect({}).diff;
+  eq('★ H2: 有曲线但无时刻 ⇒ source=no-motion-time',
+     dNoT.source, 'no-motion-time');
+  eq('★ H2: 此时不算差异（count=0，不静默用 t=0）', dNoT.count, 0);
+  eq('★ H2: 但仍报曲线参数总数', dNoT.total, 3);
+
+  // ② 有时刻 ⇒ 真差分
+  window.__l2MotionTime = function () { return 0; };
   const d2 = H.collect({}).diff;
-  eq('★ 有带值曲线 ⇒ source=motion3-curves', d2.source, 'motion3-curves');
+  eq('★ 有带值曲线 + 时刻 ⇒ source=motion3-curves', d2.source, 'motion3-curves');
   eq('★ 曲线参数总数 3', d2.total, 3);
   /* core 里 touch_drag20=0.5 vs want=0.4 ⇒ d=0.1 > 0.05 ⇒ 命中
      Param164=0.25 vs want=0.2 ⇒ d=0.05，不 > 0.05 ⇒ 不命中
@@ -250,6 +262,26 @@ console.log('\n=== ④ diff（曲线应值 vs 实值）===');
   near('★ want', d2.rows[0] && d2.rows[0].want, 0.4, 1e-3);
   near('★ got', d2.rows[0] && d2.rows[0].got, 0.5, 1e-3);
   near('★ d', d2.rows[0] && d2.rows[0].d, 0.1, 1e-3);
+
+  // ③ ★ 阴性（H2 的核心）：换时刻 ⇒ want 必须变
+  window.__l2Motion3Cache['testmodel|idle15'] = {
+    Param164: [0.0, 0.2, 0, 2.0, 0.8],        // 线性：t=0 得 0.2，t=1 得 0.5
+  };
+  window.__l2MotionTime = function () { return 0; };
+  const dT0 = H.collect({}).diff;
+  window.__l2MotionTime = function () { return 1; };
+  const dT1 = H.collect({}).diff;
+  eq('★ H2 阴性: t=0 与 t=1 的 total 相同', dT0.total, dT1.total);
+  // t=0: want=0.2, got=0.25 ⇒ d=0.05 不超阈 ⇒ 不在 rows
+  eq('★ H2 阴性: t=0 时 Param164 不超阈', dT0.count, 0);
+  // t=1: want=0.5, got=0.25 ⇒ d=-0.25 超阈 ⇒ 在 rows
+  eq('★ H2 阴性: t=1 时 Param164 超阈', dT1.count, 1);
+  near('★ H2 阴性: t=1 的 want=0.5',
+       dT1.rows[0] && dT1.rows[0].want, 0.5, 1e-3);
+  near('★ H2 阴性: t=1 的 d=-0.25',
+       dT1.rows[0] && dT1.rows[0].d, -0.25, 1e-3);
+
+  delete window.__l2MotionTime;
   delete window.__l2Motion3Cache;
   eq('阴性: 无曲线组 ⇒ source=no-curve-table',
      H.collect({ group: 'no_such' }).diff.source, 'no-curve-table');
@@ -552,6 +584,61 @@ console.log('\n=== ⑬ palette ===');
   delete window.__l2PaletteState;
   delete window.__l2PaletteCycle;
   delete window.__l2PaletteReset;
+}
+
+// ══════════ ⑭ _segValueAt 分段类型（审核 M1/M2 回归）══════════
+console.log('\n=== ⑭ _segValueAt 分段类型 ===');
+{
+  /* ## 审核实测的两处错（2026-12-10）
+     ```
+     ① Bezier 用 nextI = i+6 ⇒ 读到 c2v 当 t1
+        bez=[0,0,1, 0.25,10, 0.75,20, 1,30]
+        F(0.5)=0.025（应≈15）、F(1)=0.05（应=30）
+     ② segType 3 按线性算，实际是反阶梯（区间内取末值）
+        ist=[0,5,3, 1,9]  F(0.5)=7（应为 9）
+     ```
+  */
+  const F = H._segValueAt;
+
+  // ① 线性（segType 0）
+  const lin = [0, 0, 0, 1, 10];
+  near('线性 t=0', F(lin, 0), 0, 1e-9);
+  near('线性 t=0.5', F(lin, 0.5), 5, 1e-9);
+  near('线性 t=1', F(lin, 1), 10, 1e-9);
+
+  // ② 常量（长度 2）
+  const cst = [0, 7];
+  near('常量 t=0', F(cst, 0), 7, 1e-9);
+  near('常量 t=99', F(cst, 99), 7, 1e-9);
+
+  // ③ ★ Bezier（segType 1，9 元）：t1 必须在 i+7
+  const bez = [0, 0, 1, 0.25, 10, 0.75, 20, 1, 30];
+  near('★ Bezier t=0', F(bez, 0), 0, 1e-9);
+  near('★ Bezier t=1 ⇒ 末值 30（上一版得 0.05）', F(bez, 1), 30, 1e-9);
+  near('★ Bezier t=0.5 ⇒ 端点线性近似 15（上一版得 0.025）',
+       F(bez, 0.5), 15, 1e-9);
+
+  // ④ ★ 反阶梯（segType 3）：区间内取末值 v1
+  const ist = [0, 5, 3, 1, 9];
+  near('★ 反阶梯 t=0 ⇒ 末值 9（上一版得 7）', F(ist, 0), 9, 1e-9);
+  near('★ 反阶梯 t=0.5 ⇒ 末值 9', F(ist, 0.5), 9, 1e-9);
+
+  // ⑤ 阶梯（segType 2）：区间内取起值 v0
+  const stp = [0, 5, 2, 1, 9];
+  near('阶梯 t=0 ⇒ 起值 5', F(stp, 0), 5, 1e-9);
+  near('阶梯 t=0.5 ⇒ 起值 5', F(stp, 0.5), 5, 1e-9);
+
+  // ⑥ 多段：线性 + 线性
+  const multi = [0, 0, 0, 1, 10, 0, 2, 0];
+  near('多段 t=0.5（第一段）', F(multi, 0.5), 5, 1e-9);
+  near('多段 t=1.5（第二段）', F(multi, 1.5), 5, 1e-9);
+  near('多段 t=3（超末段取末值）', F(multi, 3), 0, 1e-9);
+
+  // ⑦ 阴性：改 bez 的 v1 必须变
+  const bez2 = bez.slice();
+  bez2[8] = 99;
+  eq('★ 阴性: 改 Bezier 末值 ⇒ 结果变',
+     F(bez2, 1) !== F(bez, 1), true);
 }
 
 console.log('\n' + '='.repeat(64));

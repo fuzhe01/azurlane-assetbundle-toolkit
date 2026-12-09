@@ -470,7 +470,32 @@
    */
   const DIFF_EPS_DEFAULT = 0.05;
 
-  /** 从 Cubism Segments 求某个时间点的值（segType: 0线性 1贝塞尔 2阶梯 3反阶梯） */
+  /** 从 Cubism Segments 求某个时间点的值
+   *
+   * ═══ 🔴 2026-12-10 审核 M1/M2 修复：两个段偏移错了 ═══
+   * ## Cubism Segments 的真实布局
+   * ```
+   * segType 0 Linear        [t0, v0, 0, t1, v1]                     ← 5 元
+   * segType 1 Bezier        [t0, v0, 1, c1t,c1v, c2t,c2v, t1, v1]  ← 9 元
+   * segType 2 Stepped       [t0, v0, 2, t1, v1]
+   * segType 3 InverseStepped[t0, v0, 3, t1, v1]
+   * ```
+   * ## 上一版的两处错
+   * ```
+   * ① Bezier 用 nextI = i+6：从 i+3 数起，实际 t1 在 i+7
+   *    ⇒ i+6 读到的是 c2v，被当成了 t1
+   *    实测 bez=[0,0,1, 0.25,10, 0.75,20, 1,30]
+   *         F(t=0.5)=0.025（应≈15）、F(t=1)=0.05（应=30）—— 整条曲线塌成 0.05 量级
+   * ② segType 3 按线性算，实际是**反阶梯**（区间内取**末值** v1）
+   *    实测 ist=[0,5,3, 1,9]，F(t=0.5)=7（应为 9）
+   * ```
+   * ## 缓解事实（但仍必须修）
+   * ```
+   * 扫全部 8270 个 motion3：segType 直方图 {0: 8270}，贝塞尔 0 个
+   * ⇒ 当前资产 100% 只有线性段，缺陷不造成误报
+   * ⇒ 但它是**潜伏的**：一旦出现贝塞尔/反阶梯，差分立刻全错且隐蔽（不崩，只是全部偏小）
+   * ```
+   */
   function _segValueAt(segments, t) {
     if (!segments || segments.length < 2) return null;
     // 单一常量段（长度 2：只有 t0,v0）⇒ 恒值
@@ -480,20 +505,22 @@
       const t0 = segments[i];
       const v0 = segments[i + 1];
       const segType = segments[i + 2];
-      // 段末端（Linear/Stepped 是 3 元；Bezier 是 7 元）
-      let nextI = i + 3;
-      if (segType === 1) nextI = i + 6;      // Bezier: t0,v0,1,c1t,c1v,c2t,c2v,t1,v1
+      // ★ 段长与 t1/v1 的位置（2026-12-10 修正）
+      let nextI;      // t1 的下标
+      if (segType === 1) {
+        nextI = i + 7;          // Bezier: t0,v0,1,c1t,c1v,c2t,c2v,t1,v1
+      } else {
+        nextI = i + 3;          // Linear/Stepped/InverseStepped: t0,v0,type,t1,v1
+      }
       if (nextI >= segments.length) return v0;
       const t1 = segments[nextI];
       if (t <= t1) {
-        if (segType === 2) return v0;         // Stepped
-        if (segType === 1) {
-          // Bezier 近似：用端点线性插值（不追求精确，差值阈值足够）
-          const v1 = segments[nextI + 1];
-          if (t1 <= t0) return v1;
-          return v0 + (v1 - v0) * ((t - t0) / (t1 - t0));
-        }
-        // Linear（segType 0 / 3 都按线性近似）
+        // ★ segType 3 = InverseStepped：区间内取**末值** v1（2026-12-10 修）
+        if (segType === 3) return segments[nextI + 1];
+        // segType 2 = Stepped：区间内取**起值** v0
+        if (segType === 2) return v0;
+        // segType 1 = Bezier：用端点线性近似（差值阈值足够；精确解需解三次方程）
+        // segType 0 = Linear
         const v1 = segments[nextI + 1];
         if (t1 <= t0) return v1;
         return v0 + (v1 - v0) * ((t - t0) / (t1 - t0));
@@ -559,8 +586,20 @@
     }
 
     // ② 有曲线表 ⇒ 算真差异
-    const t = Number(opt.time);
-    const nowT = isFinite(t) ? t : 0;
+    /* ═══ 2026-12-10 审核 H2：不能静默用 0 ═══
+       ```
+       上一版：const t = Number(opt.time); const nowT = isFinite(t) ? t : 0;
+       ⇒ opt.time 是 undefined 时就当 0 ⇒ want 恒为 t=0
+       ⇒ 现在：取不到时间就明确标 source='no-motion-time'，不算差分
+       ```
+    */
+    const rawT = opt.time;
+    if (rawT === null || rawT === undefined || !isFinite(Number(rawT))) {
+      out.source = 'no-motion-time';
+      out.total = Object.keys(table).length;
+      return out;
+    }
+    const nowT = Number(rawT);
     const ids = Object.keys(table);
     out.total = ids.length;
     out.source = 'motion3-curves';
@@ -1001,6 +1040,9 @@
     const group = opt.group || currentGroup();
     const ctx = { modelRef: m, core: core, skinKey: skinKey, group: group };
 
+    const _mt = safe(() => (typeof w.__l2MotionTime === 'function'
+      ? w.__l2MotionTime() : null), null);
+
     return {
       // SIREN 的 hud.value 对应关系（逐字段）
       // machine  ← hudInfo()      （idle/whitelist/actor/able/playing/machines/...）
@@ -1015,7 +1057,24 @@
       machine: readMachine(ctx),
       motion: readMotion(ctx),
       state: readState(ctx),
-      diff: readDiff(ctx),
+      /* ═══ 🔴 2026-12-10 审核 H2 修复：readDiff 从未收到 time ═══
+         ## 上一版的错
+         ```
+         diff: readDiff(ctx),        ← 没有第二个参数
+         而 readDiff 内部：const t = Number(opt.time);
+                          const nowT = isFinite(t) ? t : 0;
+         ⇒ want 恒为 t=0 的曲线值，got 是当前帧实值
+         ⇒ 动作一播放，count 就虚高到几百条
+         ⇒ 与被批判的旧实现（"永远 640"）是**同一个假绿，只是换了张皮**
+         ```
+         ## 修法
+         ```
+         从页面出口 __l2MotionTime() 取当前播放秒数
+         取不到时退回 null ⇒ readDiff 里明确记 source='no-motion-time'
+         而不是静默用 0
+         ```
+      */
+      diff: readDiff(ctx, { time: _mt }),
       tap: readTap(ctx),
       view: readView(ctx),
       // 批 14-3：三组接线

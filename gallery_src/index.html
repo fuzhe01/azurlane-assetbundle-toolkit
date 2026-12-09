@@ -8156,6 +8156,56 @@ mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }
       }
     }catch(e){}
 
+    /* ⑩c 当前动作播放时刻（2026-12-10 审核 H2 的配套）
+       ## 为什么必须
+       ```
+       readDiff 用 t=0 的曲线值当 want，而 got 是当前帧实值
+       ⇒ 动作一播放，count 就虚高到几百条
+       ⇒ 与被批判的旧实现（"永远 640"）是同一个假绿，只是换了张皮
+       ```
+       ## 取值
+       ```
+       pixi-live2d-display 的 motionManager.state 里有：
+         currentGroup / currentIndex / currentMotion
+       currentMotion 是 CubismMotion 实例，其 _model?.userTimeSeconds
+       或 motion._motionQueueEntry 里的时间 —— 版本间不统一
+       ⇒ 这里用「组起播时刻」+ 当前时间差，最稳
+       ```
+    */
+    try{
+      window.__l2MotionTime = function(){
+        try{
+          const mdl = window.__l2ModelRef ? window.__l2ModelRef() : null;
+          const mm = mdl && mdl.internalModel && mdl.internalModel.motionManager;
+          if(!mm) return null;
+          // ① Cubism 内部的 userTimeSeconds（若可得）
+          const cm = mm.state && mm.state.currentMotion;
+          const coreM = mdl.internalModel.coreModel;
+          if(coreM && coreM._model && typeof coreM._model.userTimeSeconds === 'number'){
+            return coreM._model.userTimeSeconds;
+          }
+          // ② 退化：用我们自己的起播时刻
+          if(typeof window.__l2MotionStartedAt === 'number'){
+            return (window.__l2Now ? window.__l2Now() : performance.now())/1000
+                   - window.__l2MotionStartedAt;
+          }
+          return null;
+        }catch(e){ return null; }
+      };
+      /* 组切换时记录起播时刻（挂在 play 入口上） */
+      if(!window.__l2MotionStartedAtHook){
+        window.__l2MotionStartedAtHook = true;
+        const _origPlay = window.__l2play;
+        if(typeof _origPlay === 'function'){
+          window.__l2play = function(){
+            window.__l2MotionStartedAt =
+              (window.__l2Now ? window.__l2Now() : performance.now())/1000;
+            return _origPlay.apply(this, arguments);
+          };
+        }
+      }
+    }catch(e){}
+
     /* ⑩b 调色板状态出口（2026-12-10 批15 审计发现）
        ## 为什么必须加
        ```
@@ -8240,23 +8290,59 @@ mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }
           // 取第一条 motion 的文件路径（每组取首个即可；曲线同组同表）
           const file = (defs[0] && defs[0].File) || '';
           if(!file) return Promise.resolve(0);
-          // File 形如 'motion/idle.motion3.json' ⇒ 相对 Live2D/<model>/
-          const url = './Live2D/' + skinKey + '/' + file.replace(/^\/+/, '');
+          /* ═══ 🔴 2026-12-10 审核 H1 修复：URL 前缀错了，永远 404 ═══
+             ## 上一版
+             ```
+             const url = './Live2D/' + skinKey + '/' + file
+             页面在 /gallery_v2/index.html ⇒ 相对路径解析成
+             /gallery_v2/Live2D/... ⇒ 404（该目录不存在）
+             实测：404 /gallery_v2/Live2D/aerbien_3/motion/idle.motion3.json
+                   200 /Live2D/aerbien_3/motion/idle.motion3.json (240146 B)
+             ```
+             ## 修法
+             ```
+             与模型加载同源：index.html 的 const P = '../'
+             ⇒ 用 '../Live2D/' + skinKey + '/' + file
+             ```
+          */
+          const url = '../Live2D/' + skinKey + '/' + file.replace(/^\/+/, '');
+          /* ═══ 2026-12-10 审核 M5：不许三重静默 ═══
+             上一版三重静默：URL 错 → 404 → catch 吞 → 调用方丢返回值
+             ⇒ 现在把失败写进 __l2WarmMotion3Dbg，可随时读
+          */
           return fetch(url + '?v=' + ASSET_VER, {cache:'no-store'})
-            .then(function(r){ return r.ok ? r.json() : null; })
+            .then(function(r){
+              if(!r.ok){
+                try{ window.__l2WarmMotion3Dbg = {
+                  url:url, err:'HTTP '+r.status }; }catch(e){}
+                return null;
+              }
+              return r.json();
+            })
             .then(function(j){
-              if(!j || !j.Curves) return 0;
+              if(!j || !j.Curves){
+                try{ window.__l2WarmMotion3Dbg = {
+                  url:url, err:'no Curves' }; }catch(e){}
+                return 0;
+              }
               const table = {};
+              let n = 0;
               for(let i=0;i<j.Curves.length;i++){
                 const c = j.Curves[i];
                 if(c && c.Target === 'Parameter' && c.Id && c.Segments){
-                  table[c.Id] = c.Segments;
+                  table[c.Id] = c.Segments; n++;
                 }
               }
               window.__l2Motion3Cache[key] = table;
-              return Object.keys(table).length;
+              try{ window.__l2WarmMotion3Dbg = {
+                url:url, ok:true, curves:n }; }catch(e){}
+              return n;
             })
-            .catch(function(){ return 0; });
+            .catch(function(e){
+              try{ window.__l2WarmMotion3Dbg = {
+                url:url, err:String(e).slice(0,120) }; }catch(_){}
+              return 0;
+            });
         }catch(e){ return Promise.resolve(0); }
       };
       /* 首帧预热当前组 */

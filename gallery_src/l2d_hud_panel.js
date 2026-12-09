@@ -137,7 +137,29 @@
   /** 机器组（对齐 SIREN MachineGroup） */
   function renderMachine(box, m) {
     box.appendChild(kv('idle', m.idle === null ? '—' : m.idle));
-    box.appendChild(kv('白名单', m.whitelist + (m.wlIdle ? '(t' + m.wlIdle + ')' : '')));
+    /* ═══ 🔴 2026-12-10 审核 H5 修复：null 被渲染成字面量 ═══
+       ## 上一版
+       ```
+       kv('白名单', m.whitelist + (m.wlIdle ? '(t' + m.wlIdle + ')' : ''));
+       ⇒ m.whitelist === null 时，'白名单=' + (null + '') = '白名单=null'
+       ⇒ 面板显示字面量 null，与声称的「显示 —」不符
+       实测：node -e "const a=null;console.log('白名单='+(a+''))" → 白名单=null
+       ```
+       ## 修法：三态
+       ```
+       null  ⇒ —（无白名单状态，如 idle 态 _gateEnable=null）
+       0     ⇒ 0（确实有 0 项）
+       N>0   ⇒ N(t1+2+3)
+       ```
+    */
+    let wlText;
+    if (m.whitelist === null || m.whitelist === undefined) {
+      wlText = '—';
+    } else {
+      wlText = String(m.whitelist)
+        + (m.wlIdle ? '(t' + m.wlIdle + ')' : '');
+    }
+    box.appendChild(kv('白名单', wlText));
     if (m.actor !== null && m.actor !== undefined) {
       box.appendChild(kv('落账', '#' + String(m.actor).slice(-2)));
     }
