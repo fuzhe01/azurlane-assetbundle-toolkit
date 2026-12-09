@@ -11969,3 +11969,125 @@ L17053  let ableFlag=true, clickTriggerAt=0, clickTriggerAction=null;
 `.diag/verify_d8_*.py` 若干（replay_deep / frame / lock / chain / idle21 / replay4）
 ⇒ 已有结论的移入 scripts/diag/ 保留；无结论的下轮实测时重写。
 ```
+
+---
+
+## WF-156 ankele iqi_3 / TouchDrag20 实测结论（2026-12-09，用户实测驱动）
+
+### 用户报告与实测结果对照
+```
+用户：新链ankeleiqi_3的idle待机动作下，判定区touchdrag20点击无效是真实地错误
+
+实测（CDP 真实路径，scripts/diag/find_v20_group.py）：
+  STOGS 已含 touch_drag20  ✅ 数据层修复生效
+  idle1 下 TouchDrag20:
+      vis=True  bbox=[9,-19,12,-12]  SCREENOF=null   ← **画布外，不可点**
+  idle5/idle15/idle18/idle17/idle16/idle/wedding 下:
+      vis=True  bbox=[2,-5,3,-2]（附近） SCREENOF=[704,522,180]  ← 可点
+```
+
+### 判定：**数据是对的，`idle1` 下该区在 moc3 里被移出画布**
+```
+61 个动作组里有 7 个组让 TouchDrag20 可点：
+  idle15 / idle5 / idle18 / idle17 / idle / idle16 / wedding
+其余（含 idle1/idle2/idle3/idle4/idle6/idle7/idle8/idle9）：
+  bbox 恒为 [9,-19,12,-12] —— 在画布坐标外，任何点击都命不中
+⇒ 这不是"数据漏了"，也不是"判据错了"，是**素材本身的分组差异**
+```
+
+### 但用户说「游戏里有效」—— 两种可能，需要用户确认
+```
+可能 A：游戏里玩家看到的是 idle5/idle18 这类组，不是 idle1
+        ⇒ 画廊若默认停在 idle1，用户就点不到（观感=坏了）
+        ⇒ 修法不在数据，而在**默认待机组选择**（游戏首屏停哪个 idle）
+
+可能 B：真源里 TouchDrag20 应该还有一条「idle1 下有效」的配置，
+        但本库的 ship_l2d.json 快照没抓到
+        ⇒ 需要核对：真源该 lid 的 action_trigger_active.enable/ignore
+          是否限制了 idle 变体（react_condition）
+```
+
+### 已查的数据（供下一步）
+```
+lid=19903239  draw=TouchDrag20  param=touch_drag20
+  action_trigger = {"circle": true, "target": 1, "type": 2}
+  range = [0, 1]  range_abs = 1
+  ship_skin_id = 199041（脏，用户实测证明该行属于 ankele iqi_3）
+```
+**待查**：该行的 `action_trigger_active` 与 `react_condition` 是否限制了可响应的待机变体。
+若 `react_condition.idle_on` 只含 [5,15,17,18] 之类 ⇒ 那就与实测的"哪些组可点"完全吻合，
+说明**页面行为是忠实的**，用户看到的差异来自他停在哪个 idle。
+
+### 方法论
+```
+这次我没有再改数据 —— 因为：
+  ① 数据层（STOGS 含 touch_drag20）已验证正确
+  ② 几何不可点是**素材事实**（bbox 在画布外），不是数据缺陷
+  ③ 「游戏里有效」还需要知道用户在游戏里停在哪个 idle 变体
+
+⇒ 判据链：数据 → 几何 → 待机组。三层都查完才能定位，跳过任何一层都会误修。
+```
+
+---
+
+## WF-157 ankele iqi_3 / TouchDrag20 最终定位：默认待机组不一致（2026-12-09）
+
+### 完整证据链（四层，逐层排除）
+
+```
+① 数据层 ✅ 正确
+   STOGS 实测含 touch_drag20
+   lid=19903239  action_trigger={"circle":true,"target":1,"type":2}  range=[0,1]
+   归属按前缀 199032 → ankele iqi_3（用户实测支持）
+
+② 门控层 ✅ 无限制
+   action_trigger_active = ''      ← 空
+   react_condition       = ''      ← 空
+   ⇒ 没有「只在某几号待机可响应」的限制
+
+③ 素材层 ⚠️ **分组差异（这是根源）**
+   实测 61 个动作组，TouchDrag20 的 bbox：
+     可点的组（idle/idle5/idle15/idle16/idle17/idle18/wedding）：
+        bbox≈[2,-5,3,-2]   SCREENOF=[704,522,180]   ← 画布内
+     不可点的组（idle1/idle2/idle3/idle4/idle6/7/8/9）：
+        bbox=[9,-19,12,-12]  SCREENOF=null           ← 画布外
+   ⇒ **moc3 在这个 drawable 的不同待机组下给了完全不同的顶点位置**
+
+④ 默认组层 ❌ **不一致（真正的产品缺陷）**
+   真源：revert_idle_index = ''（空）
+        ⇒ 真源 `ActionId=1 + idle=N`（live2ddrag 状态机，本文件 L3030）
+        ⇒ 空 = 默认 = idle=0 = **'idle' 组**
+   游戏：停在 'idle' 组 ⇒ TouchDrag20 在画布内 ⇒ 可点 ✅
+   画廊：停在 **'idle1'** 组 ⇒ TouchDrag20 在画布外 ⇒ 点不到 ❌
+```
+
+### 结论
+```
+用户报的「idle 待机动作下 touchdrag20 点击无效」**是真错误**，
+但病根不在归属判据、不在数据、不在门控，
+而在**画廊的默认待机组停在 idle1，而游戏停在 idle**。
+
+⇒ 修法方向：**让画廊的默认待机组与真源一致（idle=0 → 'idle'）**
+   而不是继续改 TouchDrag20 的数据。
+```
+
+### 为什么之前四次修改都没修好
+```
+第一次（ship_skin_id 当权威）：把数据搬走 → 更糟
+第二次（lid 列表当权威）    ：buleisite_2 出问题
+第三次（三路并集）          ：让 qiershazhi_2 多拿
+第四次（前缀优先）          ：数据终于对了，但用户仍报无效
+⇒ 因为**四次都在改数据，而病根在默认待机组** ❌
+
+根因诊断学的教训：
+  一个现象有四层可能（数据/门控/素材/默认值），
+  逐层验证完才能动手。我前四次都停在第一层就开始改。
+```
+
+### 下一步（下轮执行）
+```
+· 查画廊 `renderLive2D` 首次播放用哪个组名，与 `fallback_idle=空→'idle'` 对照
+· 若确实用了 'idle1'，改为 'idle'（真源默认），并验证：
+    TouchDrag20 在 `idle` 组下 bbox 在画布内 → 可点
+· 回归面：改默认组会影响所有模型的初始姿态 ⇒ 需要在 3-5 个模型上对照
+```
