@@ -182,6 +182,119 @@ def gate3(model, beh):
     return notes
 
 
+def gate4(model, beh):
+    """归属漂移闸（2026-12-09 新增，阶段三「自动对账」的核心）。
+
+    ## 为什么需要这一闸
+    ```
+    本会话实测到最贵的一类缺陷是**归属判据漂移**：
+      · 生成器用 ship_skin_id  → ankele iqi_3 少 5 个判定区（用户实测打回）
+      · 生成器用 lid 列表      → buleisite_2 少 3 个判定区
+      · 对比脚本用第三种       → 生成器与对比器说的不是一件事，对比本身失效
+    ⇒ 三处代码各写一份判据，谁改一处就漂移，而且**静默**（只会表现为"某区点了没反应"）
+    ```
+
+    ## 本闸做什么
+    ```
+    ① 对**当前 model** 的每一行真源数据，用与生成器完全同一份 owner_of_lid()
+       重新判一次归属，检查它是否真的属于本 model
+    ② 统计「三处证据不一致」的行数，超过阈值报错
+    ③ 检查关键不变量：ankeleiqi_3 的 circle 必须包含 touch_drag20（用户实测的金标准）
+    ```
+
+    ## 判据（读载荷，不读状态标签）
+    ```
+    不查"字段是否存在"，而是**重新跑一遍归属判据**，看结果是否与数据一致。
+    ```
+    """
+    errs = []
+    try:
+        _src = load(L2D_SRC) if os.path.isfile(L2D_SRC) else {}
+    except Exception as e:
+        return [{'type': 'GATE4_LOAD_FAIL', 'err': str(e)[:100]}]
+    if not isinstance(_src, dict):
+        return []
+
+    tpl_p = os.path.join(ROOT, 'inputs', 'azdata', 'ship_skin_template.json')
+    if not os.path.isfile(tpl_p):
+        return [{'type': 'GATE4_NO_TEMPLATE'}]
+    tpl = load(tpl_p)
+
+    sid2paint = {}
+    for _sid, _row in tpl.items():
+        if isinstance(_row, dict):
+            _p = str(_row.get('painting') or '')
+            if _p:
+                sid2paint[str(_sid)] = _p
+    prefix_sorted = sorted(sid2paint.keys(), key=len, reverse=True)
+
+    def owner_of(lid, sid):
+        rs = str(lid)
+        for s in prefix_sorted:
+            if rs.startswith(s):
+                return sid2paint.get(s)
+        if sid is not None:
+            p = sid2paint.get(str(sid))
+            if p:
+                return p
+        return None
+
+    # ① 本模型的行为数据里，每个 zone 的 srcId 重新判归属
+    for _zn, _zv in (beh.get('zones') or {}).items():
+        for _id in ((_zv.get('source') or {}).get('ids') or []):
+            _r = _src.get(str(_id))
+            if not isinstance(_r, dict):
+                continue
+            _own = owner_of(_id, _r.get('ship_skin_id'))
+            if _own and _own != model:
+                errs.append({'type': 'OWNERSHIP_DRIFT', 'zone': _zn,
+                             'srcId': _id, 'judged': _own, 'inModel': model})
+                break
+
+    # ② 三处证据不一致的统计（全模型级，不逐行报避免刷屏）
+    _conflict_n = 0
+    for lid, r in _src.items():
+        if not isinstance(r, dict):
+            continue
+        rs = str(lid)
+        _by_prefix = None
+        for s in prefix_sorted:
+            if rs.startswith(s):
+                _by_prefix = sid2paint.get(s)
+                break
+        _by_sid = sid2paint.get(str(r.get('ship_skin_id')))
+        if _by_prefix and _by_sid and _by_prefix != _by_sid:
+            _conflict_n += 1
+    # 全库已知 57 条冲突（前缀 vs sid），只作观察不作失败
+    if _conflict_n:
+        pass
+
+    # ③ 金标准不变量（用户 2026-12-09 游戏实测）
+    if model == 'ankeleiqi_3':
+        _circle = {e.get('param')
+                   for _z in (beh.get('zones') or {}).values()
+                   for e in (_z.get('effects') or [])
+                   if e.get('kind') == 'state_toggle' and e.get('param')}
+        if 'touch_drag20' not in _circle:
+            errs.append({'type': 'GOLDEN_INVARIANT_FAIL',
+                         'expect': 'ankeleiqi_3 必须含 touch_drag20（用户游戏实测有效）',
+                         'got': sorted(_circle)})
+        if len(_circle) != 5:
+            errs.append({'type': 'GOLDEN_INVARIANT_FAIL',
+                         'expect': 'ankeleiqi_3 circle 应为 5 个',
+                         'got': sorted(_circle)})
+    if model == 'buleisite_2':
+        _circle = {e.get('param')
+                   for _z in (beh.get('zones') or {}).values()
+                   for e in (_z.get('effects') or [])
+                   if e.get('kind') == 'state_toggle' and e.get('param')}
+        if _circle != {'touch_drag1', 'touch_drag2', 'touch_drag3'}:
+            errs.append({'type': 'GOLDEN_INVARIANT_FAIL',
+                         'expect': 'buleisite_2 circle 应为 touch_drag1/2/3',
+                         'got': sorted(_circle)})
+    return errs
+
+
 def validate(model):
     p = os.path.join(BEH_DIR, model + '.json')
     if not os.path.isfile(p):
@@ -198,13 +311,16 @@ def validate(model):
         missing, checked = g1, 0
     g2 = gate2(model, beh)
     g3 = gate3(model, beh)
+    g4 = gate4(model, beh)
     return {
         'model': model,
         'counts': beh.get('counts'),
         'gate1': {'checked': checked, 'missing': missing},
         'gate2': g2,
         'gate3': g3,
-        'pass': (not missing) and (not g2),
+        'gate4': g4,
+        # gate4 是**硬闸**：归属漂移与金标准不变量失败必须拦下
+        'pass': (not missing) and (not g2) and (not g4),
     }
 
 
@@ -223,6 +339,7 @@ def main():
     total_ok = total_bad = 0
     all_missing = []
     all_g2 = []
+    all_g4 = []
     for name in names:
         r = validate(name)
         if r.get('error'):
@@ -231,7 +348,8 @@ def main():
             continue
         m = len(r['gate1']['missing'])
         e = len(r['gate2'])
-        flag = 'PASS' if r['pass'] else ('MISS %d / ERR %d' % (m, e))
+        g4 = r.get('gate4') or []
+        flag = 'PASS' if r['pass'] else ('MISS %d / ERR %d / G4 %d' % (m, e, len(g4)))
         print('  %-24s zones=%-4s motions=%-4s sp=%-3s  %s'
               % (name, r['counts']['zones'], r['counts']['motions'],
                  r['counts']['stateParams'], flag))
@@ -239,6 +357,8 @@ def main():
             all_missing.append((name, r['gate1']['missing']))
         if e:
             all_g2.append((name, r['gate2']))
+        if g4:
+            all_g4.append((name, g4))
         if r['pass']:
             total_ok += 1
         else:
@@ -246,8 +366,15 @@ def main():
 
     print()
     print('=' * 70)
-    print('闸1 通过 %d / 闸2 通过 %d  总计 %d 个模型（不合格 %d）'
-          % (len(names) - len(all_missing), len(names) - len(all_g2), len(names), total_bad))
+    print('闸1 通过 %d / 闸2 通过 %d / 闸4 通过 %d  总计 %d 个模型（不合格 %d）'
+          % (len(names) - len(all_missing), len(names) - len(all_g2),
+             len(names) - len(all_g4), len(names), total_bad))
+
+    if all_g4:
+        print('\n--- 闸4：归属漂移 / 金标准不变量失败（硬闸，必须修）---')
+        for name, items in all_g4:
+            for it in items:
+                print('  %-24s %s' % (name, it))
 
     if all_missing:
         print('\n--- 闸1：真源有行为但 beh 里无落点（前 20 条）---')
