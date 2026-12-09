@@ -135,6 +135,71 @@ console.log('\n=== ③ l2d_test_trace ===');
   eq('epsilon=1e-9: 微小差异被捕获', d4.length > 0, true);
 }
 
+// ══════════ ④ 2026-12-09 审核修复的验证 ══════════
+console.log('\n=== ④ 审核修复验证 ===');
+
+// ④-1 clock 的 effective 标记（死代码检测）
+{
+  const C2 = require(path.join(dir, 'l2d_test_clock.js'));
+  const ov = C2.installBrowserOverride(0);
+  // 页面没切到 __l2Now 时，effective 必须为 false
+  eq('clock: 页面未切__l2Now ⇒ effective=false', ov.effective, false);
+  ov.advance(1 / 60);
+  near('clock: advance 仍能推进', ov.now(), 1000 / 60, 1e-6);
+  ov.restore();
+  eq('clock: restore 后标记清除', globalThis.__l2ClockOverrideReady, undefined);
+}
+
+// ④-2 fakes 的 on/off/update（页面刚需）
+{
+  const F2 = require(path.join(dir, 'l2d_test_fakes.js'));
+  const core2 = F2.makeCoreModel({ p1: { default: 0, min: 0, max: 1 } });
+  const m2 = F2.makeModel(core2, { idleGroup: 'idle' });
+  const im = m2.internalModel;
+
+  eq('fakes: internalModel.on 存在', typeof im.on, 'function');
+  eq('fakes: internalModel.off 存在', typeof im.off, 'function');
+  eq('fakes: internalModel.update 存在', typeof im.update, 'function');
+
+  let called = 0;
+  const h1 = () => { called++; };
+  const h2 = () => { called += 10; };
+  im.on('afterMotionUpdate', h1);
+  im.on('beforeModelUpdate', h2);
+  eq('fakes: 注册了 2 个事件', m2.listenedEvents().sort(), ['afterMotionUpdate', 'beforeModelUpdate']);
+  eq('fakes: emit 触发 1 个监听', im.emit('afterMotionUpdate'), 1);
+  eq('fakes: 监听被调用', called, 1);
+  im.off('afterMotionUpdate', h1);
+  eq('fakes: off 后不再触发', im.emit('afterMotionUpdate'), 0);
+  eq('fakes: update 计数', (im.update(0.016), im._updateCount), 1);
+  near('fakes: update 收到 dt', im._lastDt, 0.016, 1e-9);
+
+  // 阴性：off 未注册的事件不抛
+  let threw = false;
+  try { im.off('nonexistent', () => {}); } catch (e) { threw = true; }
+  eq('fakes 阴性: off 未注册事件不抛错', threw, false);
+}
+
+// ④-3 trace 的 compareStates 默认 auto
+{
+  const T2 = require(path.join(dir, 'l2d_test_trace.js'));
+  const ta = T2.createTrace({ parameterIds: ['p'] });
+  ta.frame({ time: 0, group: 'idle', params: { p: 0 }, states: { coolUntil: 0.5 } });
+  const tb = JSON.parse(JSON.stringify(ta.toJSON()));
+  tb.frames[0].states.coolUntil = 0.9;   // 只改 states，params/group 全同
+
+  // 旧行为（compareStates=[]）会漏掉
+  const dExplicit = T2.diffTraces(tb, ta, { compareStates: [] });
+  eq('trace: 显式 compareStates=[] ⇒ 漏掉 states 差异', dExplicit.length, 0);
+
+  // 新默认 auto 必须抓到
+  const dAuto = T2.diffTraces(tb, ta);
+  eq('trace: 默认 auto ⇒ 抓到 states 差异', dAuto.length > 0, true);
+  eq('trace: 定位到 states.coolUntil', dAuto[0].field, 'states.coolUntil');
+  eq('trace: actual 值', dAuto[0].actual, 0.9);
+  eq('trace: expected 值', dAuto[0].expected, 0.5);
+}
+
 // ══════════ 汇总 ══════════
 console.log('\n' + '='.repeat(60));
 console.log('SUMMARY pass=' + pass + ' fail=' + fail);

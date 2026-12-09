@@ -69,25 +69,46 @@
 
   /**
    * 浏览器侧旁路：页面的 time 读取统一走 window.__l2Now()。
-   * 探针可以设 window.__l2ClockOverride = { seconds: N } 来钉住时间，
-   * 用完清空即恢复。
    *
-   * 页面要配合：把 `performance.now()` 换成 `__l2Now()`
-   * （本项目已在多处直接调 performance.now，逐个替换留到 batch 14 HUD 时做）
+   * ## 🔴 2026-12-09 审核发现：**当前不可用于页面（死代码）**
+   * ```
+   * 实测 grep __l2Now gallery_src/ Output/gallery_v2/  → 0 次
+   * 页面里 60 处 performance.now() 一次都没改成 __l2Now()
+   * ⇒ 现在调用本函数只会挂一个**没有任何读者**的全局
+   * ```
+   *
+   * ## 何时可用
+   * ```
+   * batch 14（HUD 12 组）会把页面的时间读取统一到 __l2Now()
+   * 届时本函数自动生效。在那之前，请在 Node 测试里用 createTestClock().install()。
+   * ```
+   *
+   * ## 用法（就绪后）
+   * ```
+   * const ov = installBrowserOverride(0);
+   * ov.advance(1/60);
+   * ov.now();          // → 16.67
+   * ov.restore();
+   * ```
    */
   function installBrowserOverride(startSeconds) {
     const g = typeof globalThis !== 'undefined' ? globalThis : this;
+    g.__l2ClockOverrideReady = false;
     if (typeof g.__l2Now !== 'function') {
-      // 若页面还没提供 __l2Now，就在这里提供一个默认实现
+      // 页面还没切到 __l2Now ⇒ 补一个默认实现（但页面代码不用它，等于空转）
       g.__l2Now = function () {
         const ov = g.__l2ClockOverride;
         return ov && typeof ov.seconds === 'number'
           ? ov.seconds * 1000
-          : performance.now();
+          : (typeof performance !== 'undefined' ? performance.now() : 0);
       };
+    } else {
+      g.__l2ClockOverrideReady = true;   // 页面已切过来
     }
     g.__l2ClockOverride = { seconds: Number(startSeconds) || 0 };
     return {
+      /** 页面是否已切到 __l2Now（false = 本 override 无效） */
+      get effective() { return !!g.__l2ClockOverrideReady; },
       advance(dt) {
         g.__l2ClockOverride.seconds += dt;
         return g.__l2ClockOverride.seconds;
@@ -97,6 +118,7 @@
       },
       restore() {
         delete g.__l2ClockOverride;
+        delete g.__l2ClockOverrideReady;
       },
     };
   }

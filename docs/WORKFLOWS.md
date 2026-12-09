@@ -13135,3 +13135,128 @@ support/helpers/mathssupport.lua                   1 处 ✅（新增）
 批 11 另外 3 个配置拆了但页面未接入（43.5MB 无效产出）
 批 10 computeFraming 的双扣减坑已修，但接线时仍需注意
 ```
+
+---
+
+## WF-168 审核修复第二批（2026-12-09 20:40）
+
+### 批 7 修复：时间戳子串匹配误判业务字段
+
+**审核证据**：
+```
+ts_keys = ('built_at','generated_at','timestamp','time','date','mtime')
+if any(k in path.lower() for k in ts_keys):   # ← 子串匹配
+⇒ 'limit_time' 含 'time' ⇒ 被误判 TIMESTAMP
+⇒ 实测 inputs/azdata/ship_l2d.json 里 3900/3900 行都有 limit_time
+  任何对它取值的改动都会被当作"时间戳噪声"放行
+```
+
+**修法**：改为**字段名精确匹配**
+```python
+TS_EXACT = {'built_at','generated_at','updated_at','created_at',
+            'timestamp','mtime','ctime','atime','build_time','generated_time','gen_time'}
+leaf = path.rsplit('.',1)[-1].strip('[]0123456789').lower()
+if leaf in TS_EXACT: return 'TIMESTAMP'
+```
+
+**单元验证**：
+```
+limit_time 1→2   判定 REAL   ✅（原来会误判 TIMESTAMP）
+built_at 变化    判定 TIMESTAMP ✅
+```
+
+### 批 7 补：NO_WRITE 检测（空转生成器不再假绿）
+
+**审核证据**：
+```
+合成工程 + 只 print(1) 不写文件的生成器
+⇒ {'status':'OK','targets':{'x.json':'SAME'}} ← 被判"确定性"
+```
+
+**修法**：`before == after` 时再比 mtime
+```
+mtime 前进 ⇒ SAME（确定性：重写了但内容同）
+mtime 不变 ⇒ NO_WRITE（生成器可能没写盘）
+```
+局限已标注：若生成器有"内容相同则跳过写入"优化会误报（本项目生成器都无条件写）。
+
+### 批 8 修复：三个 helper 的实测缺陷
+
+**① fakes 缺页面刚需接口**
+```
+审核实测页面 internalModel 成员频次：
+  motionManager 24 / coreModel 17 / update 8 / on 5 / off 5 / renderer 3 / lipSync 2
+旧版 fake 缺 on/off/update ⇒ 装载页面逻辑立刻 TypeError：
+  index.html:16557  mdl.internalModel.on('afterMotionUpdate', ...)
+  index.html:16606  mdl.internalModel.on('beforeModelUpdate', _physOver)
+```
+修法：补 `on/off/emit/update/listenedEvents`，并记录 `_updateCount` / `_lastDt`。
+
+**② trace 的 compareStates 默认 [] ⇒ 状态漂移测不到**
+```
+审核指出的风险：
+  trigLock / coolUntil / cell 这类冷却/状态量
+  正是"同一操作两次读数不同"的根因
+  默认调用做回归 ⇒ 状态层漂移全部测不到，返回"✅ 无差异"
+```
+修法：默认改 `'auto'` = 两侧 states 键的并集；显式传 `[]` 才完全不比。
+
+**③ clock 的 installBrowserOverride 是死代码**
+```
+审核实测 grep __l2Now gallery_src/ Output/gallery_v2/ → 0 次
+页面里 60 处 performance.now() 一次都没改
+⇒ 调用它只挂一个没有读者的全局
+```
+修法：加 `effective` 属性（页面是否已切到 `__l2Now`），并在文档明确标注
+"当前不可用于页面，待 batch 14 统一时源后生效"。
+
+### 批 11 修复：3 个配置拆了但没接入（43.5MB 无效产出）
+
+**审核证据**：
+```
+l2dLoadMaybeSplit 全库只有 1 个调用点（curve_nature）
+motion_curve_sets(36.18MB) / param_drawables(6.30MB) / moc3_param_ranges(5.70MB)
+的 876 个分片文件无任何代码读取
+⇒ 首屏仍 fetch 并解析 48MB 整文件，拆分宣称的收益完全没拿到
+```
+
+**修法**：
+```
+① 抽出统一工厂 l2dMakeSplitProxy(h) —— 一份 backing，预取写它、get 读它
+② loadMotionCurveSets / loadParamDrawables 都改走 l2dLoadMaybeSplit
+③ curve_nature 也改用统一工厂（原来有独立实现，与 motion_curve_sets 不一致）
+```
+
+**端到端验证（scripts/diag/verify_split_all4.py）**：
+```
+curve_nature        分片=True 预取=True(34键)  同步读=True ✅
+motion_curve_sets   分片=True 预取=True(34键)  同步读=True ✅
+param_drawables     分片=True 预取=True(637键) 同步读=True ✅
+moc3_param_ranges   全局=True 模型数=264 有该模型=True
+总判定: PASS（3/3 分片接入生效）
+```
+
+### 一个值得记录的现象：两条同步读路径互补
+
+```
+curve_nature       : 返回值读=True  全局读=False
+motion_curve_sets  : 返回值读=False 全局读=True
+param_drawables    : 返回值读=False 全局读=True
+```
+
+第一版测试只查全局读 ⇒ 对 curve_nature 误报 false。
+深查（同一页面稍后读）三条路径全 true ⇒ **不是功能坏了，是测试读得太早**。
+修法：主判据用 `j.models[model]`（不依赖全局赋值时机），全局读只作辅助。
+
+⚠️ 这个误报本身也说明了「判据必须读载荷本身」的另一个侧面：
+   不只是"读对的地方"，还要"在对的时机读"。
+
+### param_drawables 只含 84 模型的说明
+
+```
+索引实测：param_drawables 只有 84 个模型，**不含 ankele iqi_3**
+前 10: aerbien_3, aersasi_2, aersasi_3, aijier_3, aijier_4,
+      ankele iqi_2, ankele iqi_4, anninvwang_2, baifeng_2, bailong_3
+⇒ 这不是 bug，是 build_param_drawables 的 --probe 只跑了部分模型
+  （与 batch 4 的 optional 说明一致：从零重建时该产物覆盖不全）
+```

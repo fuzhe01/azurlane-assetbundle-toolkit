@@ -191,9 +191,24 @@ def classify_diff(a_path, b_path):
     if not d:
         return 'REAL', '内容相同但类型/顺序异常'
     path, va, vb = d
-    # 时间戳特征
-    ts_keys = ('built_at', 'generated_at', 'timestamp', 'time', 'date', 'mtime')
-    if any(k in path.lower() for k in ts_keys):
+    # ═══ 时间戳特征（2026-12-09 审核修复 bug）═══
+    # ## 旧实现的错
+    # ```
+    # ts_keys = ('built_at','generated_at','timestamp','time','date','mtime')
+    # if any(k in path.lower() for k in ts_keys):   # ← 子串匹配
+    # ⇒ 'limit_time' 含 'time' ⇒ 被误判成 TIMESTAMP
+    # ⇒ 实测：inputs/azdata/ship_l2d.json 里 3900/3900 行都有 limit_time
+    #        任何对它取值的改动都会被当作"时间戳噪声"放行
+    # ```
+    # ## 新判据：按**字段名精确匹配**（取 path 最后一段的 leaf 名）
+    # 只认真正的时间戳字段名，不做子串
+    TS_EXACT = {
+        'built_at', 'generated_at', 'updated_at', 'created_at',
+        'timestamp', 'mtime', 'ctime', 'atime',
+        'build_time', 'generated_time', 'gen_time',
+    }
+    leaf = path.rsplit('.', 1)[-1].strip('[]0123456789').lower() if path else ''
+    if leaf in TS_EXACT:
         return 'TIMESTAMP', '%s: %r → %r' % (path, va, vb)
     return 'REAL', '%s: %r → %r' % (path, va, vb)
 
@@ -222,12 +237,39 @@ def run_one(gen, targets, extra, keep=False):
         res = {'gen': gen, 'status': 'OK', 'targets': {}, 'kinds': {}}
         for t in targets:
             va, vb = before[t], after[t]
-            key = va[0] if isinstance(va, tuple) else va
-            keyb = vb[0] if isinstance(vb, tuple) else vb
             if va == vb:
-                res['targets'][t] = 'SAME'
-                res['kinds'].setdefault('SAME', 0)
-                res['kinds']['SAME'] += 1
+                # ═══ 2026-12-09 审核发现：需区分「确定性」与「没写盘」═══
+                # ## 为什么必须区分
+                # ```
+                # 审核实测：合成工程 + 一个只 print(1) 不写文件的生成器
+                #   ⇒ {'status':'OK','targets':{'x.json':'SAME'}} ← 被判"确定性"
+                # ⇒ 对"产物完全不产出"这类故障是假绿
+                # ```
+                # ## 判据：看 mtime 有没有前进
+                # ```
+                # 确定性生成器：会**重写**文件（内容同但 mtime 变）⇒ 算 SAME
+                # 空转生成器：  不碰文件 ⇒ mtime 不变 ⇒ 报 NO_WRITE
+                # ⚠️ 局限：若生成器内部有 "内容相同则跳过写入" 的优化，
+                #    会被误报 NO_WRITE。本项目生成器都是无条件写，故可接受。
+                # ```
+                p = os.path.join(GALLERY, t)
+                pbk = os.path.join(bkdir, t.replace('/', '_').replace('\\', '_'))
+                wrote = True
+                try:
+                    if os.path.isfile(p) and os.path.isfile(pbk):
+                        wrote = os.stat(p).st_mtime_ns != os.stat(pbk).st_mtime_ns
+                    elif os.path.isdir(p) and os.path.isdir(pbk):
+                        # 目录：比目录自身 mtime
+                        wrote = os.stat(p).st_mtime_ns != os.stat(pbk).st_mtime_ns
+                except Exception:
+                    wrote = True
+                if wrote:
+                    res['targets'][t] = 'SAME'
+                    res['kinds']['SAME'] = res['kinds'].get('SAME', 0) + 1
+                else:
+                    res['targets'][t] = 'NO_WRITE'
+                    res['kinds']['NO_WRITE'] = res['kinds'].get('NO_WRITE', 0) + 1
+                    res.setdefault('details', {})[t] = '重跑后 mtime 未变 ⇒ 生成器可能没写盘'
             else:
                 kind, detail = ('REAL', 'hash mismatch')
                 pa = os.path.join(GALLERY, t)

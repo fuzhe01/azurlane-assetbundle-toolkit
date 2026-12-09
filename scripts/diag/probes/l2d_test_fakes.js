@@ -111,27 +111,78 @@
    * @param {Object} opts     { motions, hitAreas, idleGroup }
    *
    * `_played` 记录所有 motion 调用，便于断言「播了哪个组」
+   *
+   * ═══ 2026-12-09 审核修复：补页面刚需接口 ═══
+   * 审核实测页面用到的 internalModel 成员频次：
+   *   motionManager 24 / coreModel 17 / update 8 / on 5 / off 5 /
+   *   renderer 3 / lipSync 2 / settings 1 / width 1 / pixelsPerUnit 1 / hitAreas 1 / destroy 1
+   * 但旧版 fake 缺 on/off/update ⇒ 装载页面逻辑立刻 TypeError：
+   *   index.html:16557  mdl.internalModel.on('afterMotionUpdate', ...)
+   *   index.html:16646  mdl.internalModel.on('beforeModelUpdate', _physOver)
+   * ⇒ 补上（_listeners 记录，可断言「注册了哪些事件」）
    */
   function makeModel(core, opts) {
     opts = opts || {};
+    const listeners = Object.create(null);
+
+    const internal = {
+      coreModel: core,
+      settings: { motions: opts.motions || {} },
+      hitAreas: opts.hitAreas || {},
+      width: opts.width || 2048,
+      height: opts.height || 2048,
+      pixelsPerUnit: opts.pixelsPerUnit || 1,
+      renderer: opts.renderer || null,
+      lipSync: opts.lipSync !== false,
+      /**
+       * 事件注册（页面刚需）。
+       * @returns {{off: Function}} pixi 风格返回
+       */
+      on(ev, fn) {
+        (listeners[ev] = listeners[ev] || []).push(fn);
+        return { off: () => internal.off(ev, fn) };
+      },
+      off(ev, fn) {
+        const arr = listeners[ev];
+        if (!arr) return;
+        if (!fn) { delete listeners[ev]; return; }
+        const i = arr.indexOf(fn);
+        if (i >= 0) arr.splice(i, 1);
+      },
+      /** 触发某事件的所有监听者（测试用） */
+      emit(ev, payload) {
+        const arr = listeners[ev] || [];
+        for (let i = 0; i < arr.length; i++) {
+          try { arr[i](payload); } catch (e) { /* 测试里忽略 */ }
+        }
+        return arr.length;
+      },
+      /** 每帧更新（页面 8 处调用）。记录调用次数供断言 */
+      update(dt) {
+        internal._updateCount = (internal._updateCount || 0) + 1;
+        internal._lastDt = dt;
+        return true;
+      },
+      _listeners: listeners,
+      _updateCount: 0,
+      motionManager: {
+        groups: { idle: opts.idleGroup || 'idle' },
+        state: { currentGroup: opts.idleGroup || 'idle', currentIndex: 0 },
+        definitions: opts.motions || {},
+        on() {},
+        off() {},
+        startRandomMotion() { return true; },
+        startMotion(g, i) { return true; },
+      },
+    };
+
     return {
       _played: [],
-
-      internalModel: {
-        coreModel: core,
-        settings: { motions: opts.motions || {} },
-        hitAreas: opts.hitAreas || {},
-        motionManager: {
-          groups: { idle: opts.idleGroup || 'idle' },
-          state: { currentGroup: opts.idleGroup || 'idle', currentIndex: 0 },
-          definitions: opts.motions || {},
-          on() {},
-        },
-      },
+      internalModel: internal,
 
       motion(group, index, priority) {
         this._played.push({ group, index, priority });
-        this.internalModel.motionManager.state.currentGroup = group;
+        internal.motionManager.state.currentGroup = group;
         return true;
       },
 
@@ -143,6 +194,11 @@
       playedGroup(g) {
         return this._played.some((x) => x.group === g);
       },
+      /** 断言辅助：是否注册过某事件 */
+      listenedEvents() {
+        return Object.keys(listeners);
+      },
+      destroy() { this._destroyed = true; },
     };
   }
 

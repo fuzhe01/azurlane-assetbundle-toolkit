@@ -91,18 +91,42 @@
    * 对比两个 trace，返回差异列表。
    * @param {Object} actual    实跑 trace（createTrace 的产物或 toJSON 结果）
    * @param {Object} expected  golden trace
-   * @param {Object} opts      { epsilon: 1e-5, maxDiffs: 20, compareStates: [] }
+   * @param {Object} opts      { epsilon, maxDiffs, compareStates }
+   *
+   * ## compareStates 默认行为（2026-12-09 审核修复）
+   * ```
+   * 旧：默认 compareStates = []  ⇒ states 完全不比
+   * 审核指出的风险：
+   *   项目里 trigLock / coolUntil / cell 这类冷却/状态量
+   *   正是"同一操作两次读数不同"的根因
+   *   用默认调用做回归 ⇒ 状态层漂移全部测不到，返回"✅ 无差异"
+   *
+   * 新：默认 **'auto'** = 两侧 states 键的并集（自动比对所有出现过的键）
+   *     显式传 [] 才完全不比；传具体数组则只比那些键
+   * ```
    */
   function diffTraces(actual, expected, opts) {
     opts = opts || {};
     const epsilon = typeof opts.epsilon === 'number' ? opts.epsilon : 1e-5;
     const maxDiffs = opts.maxDiffs || 20;
-    const compareStates = opts.compareStates || [];
+    let compareStates = opts.compareStates;
 
     const A = actual.frames || [];
     const E = expected.frames || [];
     const diffs = [];
     const n = Math.max(A.length, E.length);
+
+    // 计算 auto 的 states 键
+    if (compareStates === undefined || compareStates === 'auto') {
+      const keys = new Set();
+      for (let i = 0; i < n; i++) {
+        const a = A[i], e = E[i];
+        if (a && a.states) Object.keys(a.states).forEach((k) => keys.add(k));
+        if (e && e.states) Object.keys(e.states).forEach((k) => keys.add(k));
+      }
+      compareStates = Array.from(keys);
+    }
+    if (!Array.isArray(compareStates)) compareStates = [];
 
     for (let i = 0; i < n && diffs.length < maxDiffs; i++) {
       const a = A[i];

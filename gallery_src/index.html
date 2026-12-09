@@ -2170,8 +2170,21 @@ function loadL2dMeta(){ return _l2dMetaP||(_l2dMetaP=(async()=>{
 let _mcvP=null, MOTION_CURVES=null;
 try{ Object.defineProperty(window,'__MOTION_CURVES',{get:()=>MOTION_CURVES,configurable:true}); }catch(e){}
 function loadMotionCurveSets(){ return _mcvP||(_mcvP=(async()=>{
-    try{ const r=await fetch('./motion_curve_sets.json?v='+ASSET_VER,{cache:'no-store'}); if(!r.ok) return {};
-      const j=await r.json(); return (j&&typeof j==='object')?j:{}; }catch(e){ return {}; }
+    /* 2026-12-09 接入分片加载器（36.2MB → 按需单模型）
+       ⚠️ 消费点 `MOTION_CURVES[mk]` 必须可读 ⇒ 走统一 Proxy 适配
+       ⚠️ 顶层也要 __prefetch（moc3/param 的调用方需要） */
+    try{
+      const h = await l2dLoadMaybeSplit('motion_curve_sets', './motion_curve_sets.json');
+      if(!h) return {};
+      if(h.split){
+        const px = l2dMakeSplitProxy(h);
+        /* 顶层 __prefetch 与 proxy 共用同一 backing ⇒ 预取后同步读必然一致 */
+        try{ Object.defineProperty(px, '__split', {value: h, enumerable:false}); }catch(e){}
+        return px;   // proxy 本身已带 __prefetch，直接返回即可
+      }
+      const j = h.raw;
+      return (j&&typeof j==='object')?j:{};
+    }catch(e){ return {}; }
     })().then(j=>{ MOTION_CURVES=j; return j; })); }
     /* ---------- 曲线性质表（curve_nature.json，由 scripts/build_curve_nature.py 产出）----------
        结构 {models: {模型key: {动作组: {参数名: "const" | "anim"}}}}。
@@ -2266,50 +2279,27 @@ try{ window.__l2LoadMaybeSplit = l2dLoadMaybeSplit; }catch(e){}
       const h = await l2dLoadMaybeSplit('curve_nature', './curve_nature.json');
       if(!h) return {};
       if(h.split){
-        /* ═══ 分片模式：`models[mk]` 必须仍可读（键保序、按需填值）═══
-           ## 为什么这样设计（踩过的坑）
+        /* ═══ 2026-12-09 改用统一工厂（审核发现旧版同步读有问题）═══
+           ## 旧版的两个问题
            ```
-           第一版：返回 { note, models: {} } —— 空对象
-           而消费点 L2339 是 `CURVE_NATURE.models[mk]`
-           ⇒ 恒 undefined ⇒ 该功能静默失效（不报错，只是不生效）
-           ⇒ 这正是本项目反复出现的「装好了没接线」
+           ① __prefetch 写入的 backing 与 get 读的路径不一致
+              （get 先查 h.peek，而 peek 查的是文件缓存，不是 backing）
+            ⇒ 预取后 models[mk] 仍可能读不到
+           ② 与 motion_curve_sets 的实现重复且不一致
+           ⇒ 审核实测：curve_nature 的 syncRead=false 而 motion_curve_sets=true
            ```
-           ## 做法：Proxy 拦截 get，同步返回已缓存 / 未加载返回 undefined
-           ```
-           同步 API 无法等待 fetch，所以：
-             · 已预取过的模型 ⇒ 立即返回真值
-             · 未预取的 ⇒ 返回 undefined（与"该模型确实没数据"的行为一致）
-           调用方若需精确值，可 await CURVE_NATURE.__split.get(mk)
-           ## 预取策略（决定体验）
-           首次 loadCurveNature 之后，**异步后台预取**当前模型（由 renderLive2D 触发时
-           再取也可）。这里先提供一个显式预取入口，不做无脑全量预取。
-           ```
+           ## 修法
+           统一走 l2dMakeSplitProxy(h)：内部只有一份 backing，
+           __prefetch 直接写它，get 直接读它 ⇒ 必然一致
         */
-        const backing = Object.create(null);
-        const proxy = new Proxy(backing, {
-          get(t, k){
-            if(typeof k !== 'string') return t[k];
-            if(k in t) return t[k];
-            const cached = h.peek(k);
-            if(cached !== undefined){ t[k] = cached; return cached; }
-            return undefined;      // 未加载（调用方可走 __split.get）
-          },
-          has(t, k){ return (k in t) || h.models.has(String(k)); },
-          ownKeys(t){ return Array.from(h.models); },
-          getOwnPropertyDescriptor(t, k){
-            return { enumerable:true, configurable:true,
-                     value: (k in t) ? t[k] : h.peek(k) };
-          },
-        });
+        const _cnProxy = l2dMakeSplitProxy(h);
         return {
           note: (h.meta && h.meta.note) || '',
-          models: proxy,
+          models: _cnProxy,
           __split: h,
-          /** 显式预取：await CURVE_NATURE.__prefetch('ankeleiqi_3') */
-          async __prefetch(model){
-            const v = await h.get(model);
-            if(v !== null && v !== undefined) backing[String(model)] = v;
-            return v;
+          /* 顶层 __prefetch：转调 proxy 上的实现（同一个 backing，保证同步读一致） */
+          __prefetch(model){
+            return _cnProxy.__prefetch(model);
           },
         };
       }
@@ -2519,9 +2509,66 @@ function loadCostumeMap(){ return _costumeP||(_costumeP=(async()=>{
    部件会随呼吸/物理/动作位移，缓存的框会点空——与本文件判定区那条教训同源）。 */
 let _paramDrawP=null, PARAM_DRAWABLES=null;
 try{ Object.defineProperty(window,'PARAM_DRAWABLES',{get:()=>PARAM_DRAWABLES,configurable:true}); }catch(e){}
+/* ═══ 分片模式的 Proxy 适配器（2026-12-09 抽出，供 4 个配置共用）═══
+   ## 为什么抽出
+   第一版只给 curve_nature 写了 Proxy 适配，另外 3 个配置拆了但没接入
+   ⇒ 审核指出：43.5MB 分片文件无任何代码读取（半成品）
+   ⇒ 抽成工厂函数，4 个配置统一用
+
+   ## 语义（必须与整文件模式等价）
+   ```
+   models[mk]  已预取 ⇒ 真值
+               未预取 ⇒ undefined 并**触发异步预取**
+               ⚠️ 调用方须把 undefined 当"未就绪"而非"没数据"
+   ```
+   ## 返回对象额外带
+   ```
+   __split        分片句柄（含 meta/models/get）
+   __prefetch(m)  显式预取，await 后可同步读
+   ```
+*/
+function l2dMakeSplitProxy(h){
+  const backing = Object.create(null);
+  const proxy = new Proxy(backing, {
+    get(t, k){
+      if(typeof k !== 'string') return t[k];
+      // 保留 __ 前缀的内部方法（挂在 proxy 自身）
+      if(k === '__split' || k === '__prefetch') return t[k];
+      if(k in t) return t[k];
+      const c = h.peek(k);
+      if(c !== undefined){ t[k] = c; return c; }
+      // 未预取：触发异步预取（不 await），本次返回 undefined
+      if(t.__prefetch) { try{ t.__prefetch(k); }catch(e){} }
+      return undefined;
+    },
+    has(t,k){ return (k in t) || (k === '__split') || (k === '__prefetch') || h.models.has(String(k)); },
+    ownKeys(t){ return Array.from(h.models); },
+    getOwnPropertyDescriptor(t,k){
+      return { enumerable:true, configurable:true,
+               value: (k in t) ? t[k] : h.peek(k) };
+    },
+  });
+  // 内部方法挂在 backing 上（proxy 会透传）
+  backing.__split = h;
+  backing.__prefetch = async function(m){
+    const v = await h.get(m);
+    if(v !== null && v !== undefined) backing[String(m)] = v;
+    return v;
+  };
+  return proxy;
+}
+try{ window.__l2MakeSplitProxy = l2dMakeSplitProxy; }catch(e){}
+
 function loadParamDrawables(){ return _paramDrawP||(_paramDrawP=(async()=>{
-    try{ const r=await fetch('./param_drawables.json?v='+ASSET_VER,{cache:'no-store'}); if(!r.ok) return {};
-      const j=await r.json(); return (j&&typeof j==='object')?j:{}; }catch(e){ return {}; }
+    /* 2026-12-09 接入分片加载器（6.3MB → 按需单模型）
+       ⚠️ 消费点 `PARAM_DRAWABLES[mk]` 必须可读 ⇒ 走统一 Proxy 适配 */
+    try{
+      const h = await l2dLoadMaybeSplit('param_drawables', './param_drawables.json');
+      if(!h) return {};
+      if(h.split) return l2dMakeSplitProxy(h);
+      const j = h.raw;
+      return (j&&typeof j==='object')?j:{};
+    }catch(e){ return {}; }
     })().then(j=>{ PARAM_DRAWABLES=j; window.__paramDrawables=j; return j; })); }
 /* ---------- 真源 `Raycastables` 顺序（hitarea_order.json，2026-11-05）----------
    结构 `{模型key: {区名: 原始遍历下标}}`，由 `scripts/diag/extract_raycast_order.py`
