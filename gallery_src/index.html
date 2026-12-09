@@ -3245,6 +3245,25 @@ async function ensureStateToggles(modelKey){
           }
         }
         map[_mk] = arr;
+        /* ═══ 填「group → missingInAsset」表（供 play() 失败路径同步查）═══
+           为什么在这填：本处已拿到 modelKey + 完整 behavior，
+           而 play()（L6991）在更早的作用域、读不到 sk / downFiredName（TDZ）。
+           表结构：__l2GroupStale[model][group] = true(真源陈旧) / false(产物有/未标记)
+           ⚠️ 必须放**这个 if 块内** —— `_beh` 在这里可见，
+              挪到块外会 ReferenceError（本轮第一次插入就是这个错）。 */
+        try{
+          const _g2s = Object.create(null);
+          for(const _z of Object.values(_beh.zones)){
+            for(const _e of (_z.effects || [])){
+              if(_e.kind === 'play_motion' && _e.group){
+                if(!(_e.group in _g2s)) _g2s[_e.group] = !!_e.missingInAsset;
+              }
+            }
+          }
+          window.__l2GroupStale = window.__l2GroupStale || Object.create(null);
+          window.__l2GroupStale[_mk] = _g2s;
+          window.__l2GroupStaleModel = _mk;
+        }catch(e){}
       }
       try{ window.__l2BehBuildSize = (map[_mk] || []).length; }catch(e){}
     }catch(e){
@@ -7089,11 +7108,61 @@ mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }
           }catch(e){}
         }
         if(!(defs[g]&&defs[g].length)){
+          /* ═══ 🔴 2026-12-09：提示区分「真源陈旧」与「导出遗漏」 ═══
+             ## 为什么要区分（实测全库 40 条缺口，全部属前者）
+             ```
+             l2d_behavior 生成时已按「.motion3.json 是否存在」标记 `missingInAsset`
+             分类统计（对照 model3.json 的 Motions 声明）：
+               真源陈旧（model3 也没声明该组）: 40 条
+               导出遗漏（model3 声明了但文件没导出）: 0 条
+             ```
+             ⇒ 这些区在**游戏里也没有动作**，点它本来就该无反应。
+             ## 两种提示的差别
+             ```
+             真源陈旧   → 「该区无动作（游戏里也没有）」
+                         用户知道不是画廊的问题，不必反馈
+             导出遗漏   → 「动作组 X 未导出（可补）」
+                         这是可修的真缺口，应当记录
+             ```
+             ## 判据来源
+             不为这条专门加一次 fetch —— `stateParams` / `zones` 已在 BEHAVIOR_CACHE，
+             用 `__l2BehaviorZone(sk.key, draw)` 反查 effects 里的 `missingInAsset`。
+             ⚠️ 只在 `play()` 失败路径读一次，热路径零开销。 */
+          let _stale = null;
+          try{
+            /* ═══ 用**页面级 group→missingInAsset 表**，不在这里读 sk / downFiredName ═══
+               ## 为什么（TDZ 第 N+1 次）
+               ```
+               本函数（play）定义在 L6991；`sk` 定义在 renderLive2D 内（L11000+）、
+               `downFiredName` 在 L16790 ⇒ 在这里直接引用两者都是 TDZ
+               ⇒ 被外层 try/catch 吞掉 ⇒ 静默失效
+               ```
+               ## 做法
+               由 `ensureStateToggles`（它已经拿到 modelKey 和完整 behavior）在建表时
+               顺便填一张模块级表 `GROUP_STALE[modelKey][group] = true/false`。
+               本处只做**同步查表**，零跨作用域引用。 */
+            const _tbl = window.__l2GroupStale;
+            if(_tbl){
+              const _m = window.__l2GroupStaleModel;   /* 当前模型名，由建表处写入 */
+              const _row = _m && _tbl[_m];
+              if(_row && Object.prototype.hasOwnProperty.call(_row, g)){
+                _stale = !!_row[g];
+              }
+            }
+          }catch(e){}
           const pill=document.getElementById('l2Hit');
-          if(pill) pill.textContent='动作组 '+g+' 不存在（数据缺口）';
+          if(pill){
+            pill.textContent = (_stale === true)
+              ? ('动作组 '+g+' 无动作（游戏里也没有，非画廊缺陷）')
+              : ('动作组 '+g+' 不存在（数据缺口）');
+          }
           try{
             window.__l2MissingGroup=window.__l2MissingGroup||[];
             if(!window.__l2MissingGroup.includes(g)) window.__l2MissingGroup.push(g);
+            if(_stale === true){
+              window.__l2StaleGroup=window.__l2StaleGroup||[];
+              if(!window.__l2StaleGroup.includes(g)) window.__l2StaleGroup.push(g);
+            }
           }catch(e){}
           return false;
         }

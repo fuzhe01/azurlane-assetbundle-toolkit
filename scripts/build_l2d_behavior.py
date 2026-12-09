@@ -219,6 +219,12 @@ def build_model(model):
     if not mdir:
         return None, f'无 motion 目录：{os.path.join(L2D_DIR, model, "motion")}'
 
+    # ═══ 提前扫出实际存在的 motion 文件（供 play_motion 的 missingInAsset 判据）═══
+    # 判据用**文件存在性**而非 model3.json 声明：后者本身是导出器产物、可能不全，
+    # 真正决定"能不能播"的是 .motion3.json 在不在。
+    _motionFiles = {f[:-len('.motion3.json')] for f in os.listdir(mdir)
+                    if f.endswith('.motion3.json')}
+
     # ── zones ──
     # ═══ 🔴 2026-12-09 修：同一个 draw 在真源里可能有多行，必须**聚合**不能覆盖 ═══
     # ## 实测（全库统计）
@@ -293,10 +299,33 @@ def build_model(model):
             grp = str(action)
             if grp == 'idle' and ata and isinstance(ata.get('idle'), (int, float)) and ata['idle'] > 0:
                 grp = 'idle%d' % int(ata['idle'])
-            effects.append({'kind': 'play_motion', 'group': grp,
-                            'target': at.get('target'),
-                            'srcId': r.get('id'),
-                            'source': 'action_trigger.action'})
+            pm = {'kind': 'play_motion', 'group': grp,
+                  'target': at.get('target'),
+                  'srcId': r.get('id'),
+                  'source': 'action_trigger.action'}
+            # ═══ 🔴 2026-12-09 新增：标记「产物里没有这个动作」 ═══
+            # ## 为什么（实测全库 40 条，全部属此类）
+            # ```
+            # 分类统计（对照 model3.json 的 Motions 声明）：
+            #   真源陈旧（model3 也没声明）: 40 条
+            #   导出遗漏（model3 声明了但文件没导出）: 0 条
+            # ```
+            # ⇒ 这些区在**游戏里也没有动作**，点它本来就该无反应。
+            # ## 当前行为的问题
+            # 页面 play() 找不到动作组时静默 `return false`
+            # ⇒ 用户点了没反应，**分不清是"坏了"还是"本来就如此"**
+            # ## 修法
+            # 生成时把事实写进数据：`missingInAsset: true`
+            # 消费侧可据此禁用该区 / 提示"该区无动作"
+            # ⚠️ 判据用**文件存在性**（.motion3.json 在不在 motion 目录），
+            #    不用 model3.json 声明 —— 后者本身是导出器产物，可能不全；
+            #    真正决定"能不能播"的是文件在不在。
+            if '_motionFiles' in locals() and _motionFiles is not None:
+                if grp not in _motionFiles:
+                    # main_N 允许回退 main_3（真源 checkActionProfile）
+                    if not (grp.startswith('main_') and 'main_3' in _motionFiles):
+                        pm['missingInAsset'] = True
+            effects.append(pm)
         # ② 状态开关（circle）
         if at.get('circle') and pname:
             rng = r.get('range') if isinstance(r.get('range'), list) else [0, 1]

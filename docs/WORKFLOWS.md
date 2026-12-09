@@ -11241,3 +11241,83 @@ buleisite_2   n=3  size=3   err=null   ✅ 真源 3
 新增 `l2d_behavior/_index.json`（127 个模型名）：
 - 为什么不 merge 成大文件：单文件已 800KB，全量 >100MB，而页面每次只渲染一个模型
 - `_index.json` 保留给离线工具 / 未来预取，**不在首屏用**（见坑②）
+
+---
+
+## WF-147 消除「静默无反应」：区分真源陈旧 vs 导出遗漏（2026-12-09）
+
+### 问题
+```
+用户点某区没反应 → 分不清是「画廊坏了」还是「游戏里本来就没这个动作」
+```
+
+### 缺口分类（实测全库）
+```
+按「.motion3.json 是否存在于 motion 目录」判（不用 model3.json 声明 —— 后者本身是导出器产物）：
+  真源陈旧（文件不存在）:  40 条 / 14 个模型
+  导出遗漏（文件存在但没导）: 0 条
+⇒ 40 条缺口**全部**是游戏里本来就没有的动作
+```
+明细：
+```
+buleisite_2 14 / qiershazhi_2 6 / xingdengbao_2 5 / guanghui_7 3 /
+nabulesi_2 2 / wuzang_3 2 / 其余 8 个各 1
+```
+
+### 实现（两侧各一处）
+
+#### 生成侧：`missingInAsset` 标记
+```python
+# build_l2d_behavior.py
+_motionFiles = {f[:-len('.motion3.json')] for f in os.listdir(mdir)
+                if f.endswith('.motion3.json')}     # 提前扫
+
+pm = {'kind':'play_motion', 'group':grp, ...}
+if grp not in _motionFiles:
+    if not (grp.startswith('main_') and 'main_3' in _motionFiles):
+        pm['missingInAsset'] = True
+```
+⚠️ 判据必须是**文件存在性**，不是 model3.json 声明 —— 后者是导出器产物、可能本身不全。
+
+#### 消费侧：提示区分 + 页面级查表
+```js
+// play() 失败路径（L7091+）
+pill.textContent = (_stale === true)
+  ? ('动作组 '+g+' 无动作（游戏里也没有，非画廊缺陷）')   // 真源陈旧
+  : ('动作组 '+g+' 不存在（数据缺口）');                  // 可修的真缺口
+```
+
+**查表方案（避 TDZ）**
+```
+play() 定义在 L6991，而 `sk`（renderLive2D 内）与 `downFiredName`（L16790）
+都在其后 ⇒ 直接引用必然 TDZ ⇒ 被 try/catch 吞 ⇒ 静默失效
+
+⇒ 由 ensureStateToggles（已拿到 modelKey + 完整 behavior）在建表时填：
+    window.__l2GroupStale[model][group] = true|false
+    window.__l2GroupStaleModel = model
+⇒ play() 只做**同步查表**，零跨作用域引用
+```
+
+### 验收（一次调用内取证，避免 CDP 多次往返）
+```
+tblExists: true
+model: "buleisite_2"
+tblTotal: 17
+tblTouchIdle1: true        ← 真源陈旧，正确标记
+tblTouchDrag1: false       ← 有动作的区
+
+触发 play('touch_idle1')（该组文件不存在）:
+  playRet: false
+  pill: "动作组 touch_idle1 无动作（游戏里也没有，非画廊缺陷）"
+  stale: ["touch_idle1"]
+  missing: ["touch_idle1"]
+```
+
+### 同类教训（本轮第 2 次踩）
+```
+「函数体引用别处 const ⇒ TDZ ⇒ try/catch 吞掉 ⇒ 静默失效」
+本会话已出现：
+  ① ensureStateToggles 里读 sk.key      → ReferenceError
+  ② play() 里读 downFiredName / sk.key  → 同样
+判据：**跨作用域一律走 window 出口或参数传递**，不要赌"它在同一函数里"。
+```
