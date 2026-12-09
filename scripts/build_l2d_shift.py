@@ -41,7 +41,11 @@ import sys
 from math import isfinite
 
 LUA = r'D:\AzurLaneLuaScripts\CN'
-ROOT = r'D:\azurlane-assetbundle-toolkit'
+_HERE = os.path.dirname(os.path.abspath(__file__))
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+import paths as P  # noqa: E402
+ROOT = P.ROOT
 SRC = os.path.join(LUA, 'sharecfg', 'ship_skin_newmainui_shift.lua')
 SKIN = os.path.join(ROOT, 'inputs', 'azdata', 'ship_skin_template.json')
 OUT = os.path.join(ROOT, 'Output', 'gallery_v2', 'ship_l2d_shift.json')

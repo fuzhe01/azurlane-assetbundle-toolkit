@@ -27,8 +27,11 @@ import re
 import sys
 
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
-ROOT = r'D:\azurlane-assetbundle-toolkit'
-
+_HERE = os.path.dirname(os.path.abspath(__file__))
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+import paths as P  # noqa: E402
+ROOT = P.ROOT
 # 同一编号多 key 时的**取用优先级**（越靠前越优先）
 # 理由：玩家打开表情栏最想看到「这是什么表情」，而不是「这会触发哪个系统事件」
 PRIORITY = [

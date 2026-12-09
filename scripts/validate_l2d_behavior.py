@@ -32,7 +32,15 @@ import sys
 
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 
-ROOT = r'D:\azurlane-assetbundle-toolkit'
+_HERE = os.path.dirname(os.path.abspath(__file__))
+
+if _HERE not in sys.path:
+
+    sys.path.insert(0, _HERE)
+
+import paths as P  # noqa: E402
+
+ROOT = P.ROOT
 BEH_DIR = os.path.join(ROOT, 'Output', 'gallery_v2', 'l2d_behavior')
 L2D_DIR = os.path.join(ROOT, 'Output', 'Live2D')
 L2D_SRC = os.path.join(ROOT, 'inputs', 'azdata', 'ship_l2d.json')

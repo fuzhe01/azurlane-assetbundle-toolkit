@@ -33,7 +33,11 @@ import numpy as np
 from PIL import Image
 
 Image.MAX_IMAGE_PIXELS = None
-ROOT = r'D:\azurlane-assetbundle-toolkit'
+_HERE = os.path.dirname(os.path.abspath(__file__))
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+import paths as P  # noqa: E402
+ROOT = P.ROOT
 PV = os.path.join(ROOT, 'Output', 'Paintings_v2')
 OUT = os.path.join(ROOT, 'Output', 'gallery_v2', 'bgv_content_bbox.json')
 slots = json.load(io.open(os.path.join(PV, 'face_slots.json'), encoding='utf-8'))

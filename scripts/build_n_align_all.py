@@ -24,10 +24,18 @@ import sys
 import time
 
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
-sys.path.insert(0, r'D:\azurlane-assetbundle-toolkit\scripts')
-from build_n_align_sift import align
 
-ROOT = r'D:\azurlane-assetbundle-toolkit'
+_HERE = os.path.dirname(os.path.abspath(__file__))
+
+if _HERE not in sys.path:
+
+    sys.path.insert(0, _HERE)
+
+from build_n_align_sift import align  # noqa: E402
+
+import paths as P  # noqa: E402
+
+ROOT = P.ROOT
 PV = os.path.join(ROOT, 'Output', 'Paintings_v2')
 
 # 所有有 _n 立绘的

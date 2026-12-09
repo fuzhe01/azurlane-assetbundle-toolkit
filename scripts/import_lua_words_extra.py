@@ -31,7 +31,15 @@ import os
 import re
 import sys
 
-ROOT = r'D:\azurlane-assetbundle-toolkit'
+_HERE = os.path.dirname(os.path.abspath(__file__))
+
+if _HERE not in sys.path:
+
+    sys.path.insert(0, _HERE)
+
+import paths as P  # noqa: E402
+
+ROOT = P.ROOT
 LUA = r'D:\AzurLaneLuaScripts\CN\sharecfg'
 OUT = os.path.join(ROOT, 'inputs', 'gamecfg')
 
