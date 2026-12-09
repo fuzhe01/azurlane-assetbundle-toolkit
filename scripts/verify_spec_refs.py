@@ -226,8 +226,9 @@ def main():
     txt = io.open(SPEC, encoding='utf-8', errors='replace').read()
     lines = txt.split('\n')
 
-    # 收集引用：(规格书行号, 目标文件, lua 行号, 原文)
+    # 收集引用：(规格书行号, 目标文件, lua 行号, 原文, strict)
     refs = []
+    warnings = []
     for i, ln in enumerate(lines, 1):
         for m in DD_REF.finditer(ln):
             refs.append((i, DD_TARGET, int(m.group(1)), ln.strip()[:80], True))
@@ -259,15 +260,47 @@ def main():
             # ```
             if l1 < l0:
                 l0, l1 = l1, l0
-            if l1 - l0 > 60:      # 防御：避免异常大区间
-                l1 = l0 + 60
-            # 端点：完整校验
+            # ═══ 截断处理（2026-12-09 第三次修正，审核发现两个缺口）═══
+            # ## 第一版截断到 60 行造成的问题
+            # ```
+            # ① 2 个真实长区间尾部无保护：
+            #    规格L1994 live2ddrag.lua:121-203      span=82 ⇒ 后 22 行裸奔
+            #    规格L3153 live2dpainting.lua:1199-1277 span=78 ⇒ 后 18 行裸奔
+            #    实测 L202 / L1270 改成完全不同内容 ⇒ rc=0 未报
+            # ② 掩盖 OUT_OF_RANGE：
+            #    规格写 live2ddrag.lua:100-9000（span 8900，真越界）
+            #    ⇒ 先截到 l0+60 ⇒ 再判范围 ⇒ 永远合法 ⇒ 静默通过
+            # ```
+            # ## 修法
+            # ```
+            # ① 原始 l1 单独保留，先把 l1 作为**端点**登记（越界就会报）
+            # ② 指纹范围放宽到 200 行（覆盖实测最大 span 82）
+            # ③ 超 200 才截断，且打警告
+            # ```
+            raw_l1 = l1
+            FP_MAX = 200
+            trunc = False
+            if l1 - l0 > FP_MAX:
+                l1_fp = l0 + FP_MAX
+                trunc = True
+            else:
+                l1_fp = l1
+
+            # 端点：l0 严格检查
             refs.append((i, target, l0, ln.strip()[:80], True))
-            if l1 != l0:
-                refs.append((i, target, l1, ln.strip()[:80], True))
-            # 区间内部：只做指纹（strict=False 表示不报 EMPTY）
-            for _ln in range(l0 + 1, l1):
+            # 原始 l1 也要做端点检查（若越界，后面循环会报 OUT_OF_RANGE）
+            if raw_l1 != l0:
+                refs.append((i, target, raw_l1, ln.strip()[:80], True))
+            # 区间内部（l0+1 .. l1_fp）：只记指纹
+            for _ln in range(l0 + 1, l1_fp + 1):
+                if _ln == raw_l1:
+                    continue          # 端点已登记
                 refs.append((i, target, _ln, ln.strip()[:80], False))
+            if trunc:
+                warnings.append(
+                    '规格L%d 区间 %s:%d-%d span=%d 超 %d，指纹只覆盖到 %d'
+                    % (i, target.split('/')[-1], l0, raw_l1, raw_l1 - l0,
+                       FP_MAX, l1_fp))
 
     if not refs:
         print('规格书里没有找到行号引用')

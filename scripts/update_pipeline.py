@@ -1801,7 +1801,12 @@ def st_l2d_configs(approved):
         ('extract_anim_state.py',       'anim_state.json',         1_000_000, ['--all']),
         ('build_ship_l2d_map.py',       'ship_l2d_map.json',          10_000),
         ('build_costume_params.py',     'costume_params.json',        10_000),
-        ('build_motion_chain_map.py',   'motion_chain.json',          10_000),
+        ('build_motion_chain_map.py',   'motion_chain.json',          10_000, ['--write']),
+        # ⚠️ 2026-12-09 审核发现：build_motion_chain_map.py 的写盘在 `if args.write:` 里
+        #    （L654-660 只定义 --diag/--write/--models/--show-params，L698 才写）
+        #    ⇒ 无参跑完 264 个模型、打印满屏摘要、rc=0，但**一个字节都不写**
+        #    ⇒ 与 build_l2d_behavior 同一缺陷形态（修了一个、下一个接着红）
+        #    ⇒ 必须显式传 --write
         # ⚠️ 2026-12-09 审核发现：build_l2d_behavior.py **无参时只打印用法然后 return**
         #    （L762-764：if not names: print('用法...'); return）
         #    ⇒ 第一版不带参数调用 ⇒ 永不写盘 ⇒ _index.json 保持旧值 1711B

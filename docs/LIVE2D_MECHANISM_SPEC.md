@@ -2513,7 +2513,7 @@ GetHalfBodyOffsetY():
     if not IslimitYPos() then return 0 end          -- 非名单 ⇒ 0，完全无影响
     return MainPaintingShift.GetHalfBodyOffsetY(container.parent, live2dContainer)
 
--- mainpaintingshift.lua:28-30   ★ 2026-12-09 修正（原写 31-33，实测该文件只有 32 行）
+-- mainpaintingshift.lua:28-30   ★ 2026-12-09 修正（原写 31-33，该文件实为 32 行）
 GetHalfBodyOffsetY(slot0, slot1):
     return slot0.rect.height * -0.5 + 325 * slot1.localScale.y
 
@@ -3332,7 +3332,7 @@ git checkout -- gallery_src/index.html   ← 恢复了源码
 ⇒ checkout 时 
  → 
 
-⇒ 我的脚本又加  ⇒ 可能变成 
+⇒ 我的脚本又加  ⇒ 可能变成 
 
 ⇒ JS 字符串里的换行符被破坏
 ```

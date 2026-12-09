@@ -35,6 +35,7 @@ update_pipeline.py 只引用 4 个
     1 = 有缺口（列出详情）
 """
 import argparse
+import ast
 import io
 import json
 import os
@@ -81,82 +82,104 @@ def _py_files():
 
 
 def _pipeline_call_sites():
-    """从 update_pipeline 的 STAGES 里抽出**真实调用点**（不是全文子串）。
+    """从 update_pipeline 里抽**真实调用点**（用 ast，不是正则）。
 
-    ## 为什么必须这样（2026-12-09 审核发现 blocker）
+    ## 为什么必须换 ast（2026-12-09 审核实测）
     ```
-    第一版：in_pipe = stem in pipe      # pipe = update_pipeline.py 全文
-    ⇒ 审核实测：把脚本名写成一行注释（# AUDIT-PROBE: build_xxx）
-      孤儿计数从 30 掉回 29 —— **一行注释就洗白了**
-    ⇒ 更严重后果：anim_state.json 被误判"在管道 ✅"
-      实际 extract_anim_state.py 在管道里**零调用点**
-      （只有 L1096 注释和 L1113 日志文案提到它）
+    正则扫文本的方案被 9 种变体中的 8 种骗过：
+      V2 行尾注释     x = 1  # ('build_x.py', 'p.json', 1)      → 骗过
+      V3 普通字符串   _S = "('build_x.py', 'p.json', 1)"        → 骗过
+      V4 log 文案     log("('build_x.py', 'p.json', 1)")        → 骗过
+      V5 单行 docstring [三引号]('build_x.py', 'p.json', 1)[三引号]  → 骗过
+      V7 隐式拼接多行字符串                                      → 骗过
+      V8 真实元组但不在 STEPS  _AUDIT_STEPS = [(...)]            → 骗过
+    并且引入**误杀**：
+      M1 _Q = [单引号包三个双引号]（合法代码）                → called 45→30
+      M3 # [三引号]  注释行                                  → called 45→30
+      M4 x = 1  # [三引号]  行尾注释                          → called 45→30
+    ⇒ code_only 的 s.count([三引号])==1 翻转判据极脆：
+      一个注释掉的 [三引号] 就能把后续全文当 docstring 跳过，
+      15 个真调用点被静默吞掉 ⇒ 假绿变**假红**
     ```
 
-    ## 正确判据
+    ## AST 判据
     ```
-    ① 解析 update_pipeline.py 的 STAGES，取每个 Stage 的 fn
-    ② inspect.getsource(fn) 里找脚本名
-    ③ 也扫 st_* 函数体（因为 run([PY, 'scripts/xxx.py']) 在函数体内）
+    遍历全部 ast.Call 节点，取 func 名为 run（或 _cmd）的调用
+    在其 args[0]（List/Tuple）里找字符串常量，提取 .py basename
+    ⇒ 注释、字符串字面量、log 文案、docstring 里的同形元组**天然不计入**
+    ⇒ 不会被 [三引号] 误判吞行
     ```
-    最简单可靠的做法：抽出**所有 run([PY, '...']) 的真实调用参数**。
     """
     p = os.path.join(SCRIPTS, 'update_pipeline.py')
     if not os.path.isfile(p):
         return set(), {}
     src = _read(p)
+    try:
+        tree = ast.parse(src)
+    except SyntaxError as e:
+        print('[!] update_pipeline.py 语法错误，无法 ast 分析: %s' % e)
+        return set(), {}
 
-    # ① 抽出所有真实的脚本引用。三类来源：
-    #    a) run([PY, 'scripts/xxx.py', ...])      直接字面量
-    #    b) STEPS 表里的 ('xxx.py', '产物', N)     清单形态（l2d_configs 用）
-    #    c) _cmd('xxx.py')                         bootstrap 包装
     called = set()
-    for m in re.finditer(r"run\(\s*\[\s*PY\s*,\s*['\"]([^'\"]+\.py)['\"]", src):
-        called.add(os.path.basename(m.group(1)))
-    for m in re.finditer(r"_cmd\(\s*['\"]([^'\"]+\.py)['\"]", src):
-        called.add(os.path.basename(m.group(1)))
+    lines_of = {}
 
-    # b) STEPS 清单：形如 ('build_xxx.py', 'prod.json', 10000[, [], True]),
-    #    只认**位于元组首元素**的 .py 字面量
-    #    ═══ 2026-12-09 审核发现：必须过滤注释行 ═══
-    #    ```
-    #    攻击复现：在 update_pipeline.py 追加
-    #      # AUDIT: ('build_bg_meta.py', 'prod.json', 10000) should NOT count
-    #    ⇒ 旧正则照样匹配 ⇒ 孤儿 29（应为 30）
-    #    ⇒ 上一轮 REJECT 的核心攻击以「STEPS 形注释」变体原样复现
-    #    ```
-    #    修法：先按行切分，跳过注释行与 docstring，再在剩余文本里匹配
-    code_lines = []
-    in_doc = False
-    for ln in src.split('\n'):
-        st = ln.strip()
-        if st.count('"""') == 1:
-            in_doc = not in_doc
-            continue
-        if in_doc:
-            continue
-        if st.startswith('#'):
-            continue
-        code_lines.append(ln)
-    code_only = '\n'.join(code_lines)
+    def _basename(x):
+        if not isinstance(x, str):
+            return None
+        if not x.endswith('.py'):
+            return None
+        return os.path.basename(x.replace('\\', '/'))
 
-    for m in re.finditer(
-            r"\(\s*['\"]([A-Za-z0-9_/]+\.py)['\"]\s*,\s*"
-            r"(?:None|['\"][^'\"]*['\"])\s*,\s*\d",
-            code_only):
-        called.add(os.path.basename(m.group(1)))
-
-    # ③ 记录每个脚本出现在哪些**非注释**行，便于报告
-    locs = {}
-    for i, ln in enumerate(src.split('\n'), 1):
-        st = ln.strip()
-        if st.startswith('#'):
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
             continue
-        for c in called:
-            if c in ln:
-                locs.setdefault(c, []).append(i)
-    return called, locs
+        fn = node.func
+        fname = None
+        if isinstance(fn, ast.Name):
+            fname = fn.id
+        elif isinstance(fn, ast.Attribute):
+            fname = fn.attr
+        # 只认 run(...) 与 _cmd(...)
+        if fname not in ('run', '_cmd'):
+            continue
+        for a in node.args:
+            # run([PY, 'scripts/x.py', ...])  ⇒ args[0] 是 List
+            if isinstance(a, (ast.List, ast.Tuple)):
+                for el in a.elts:
+                    b = _basename(getattr(el, 'value', None))
+                    if b:
+                        called.add(b)
+                        lines_of.setdefault(b, []).append(node.lineno)
+            # _cmd('x.py') / run('x.py')
+            b = _basename(getattr(a, 'value', None))
+            if b:
+                called.add(b)
+                lines_of.setdefault(b, []).append(node.lineno)
 
+    # ── STEPS 表：只认赋值给 STEPS 的 List，且元组首元素是 .py 字符串
+    # 这样 V8「真实元组但不在 STEPS」不会污染
+    for node in ast.walk(tree):
+        targets = []
+        if isinstance(node, ast.Assign):
+            targets = node.targets
+            value = node.value
+        elif isinstance(node, ast.AnnAssign):
+            targets = [node.target]
+            value = node.value
+        else:
+            continue
+        is_steps = any(isinstance(t, ast.Name) and t.id == 'STEPS' for t in targets)
+        if not is_steps or not isinstance(value, ast.List):
+            continue
+        for el in value.elts:
+            if not isinstance(el, ast.Tuple) or not el.elts:
+                continue
+            b = _basename(getattr(el.elts[0], 'value', None))
+            if b:
+                called.add(b)
+                lines_of.setdefault(b, []).append(el.lineno)
+
+    return called, lines_of
 
 def check_orphan_generators():
     """① build_*.py 里**没有真实调用点**的。"""
@@ -328,17 +351,46 @@ def check_diag_dependencies():
     files = _py_files()
     out = []
     READ_OPS = re.compile(r'\b(open|json\.load|load|isfile|isdir|exists|glob|listdir|stat)\s*\(')
-    # ═══ 2026-12-09 审核发现：必须区分读/写 ═══
+    # ═══ 判据（2026-12-09 第二次修正，审核发现 10 条误报）═══
+    # ## 第一版错在哪
     # ```
-    # 70 行里 12 行是**往 .diag 写**临时产物（截图/进度/json 中间件）
-    # 换机器完全不会断链 ⇒ 属误报
-    # 实测误报样本：
-    #   rebuild_live2d_full.py:246  open(...'.diag', f'rebuild_progress_{stamp}.json','w')
-    #   c4_accept_after_fix.py:228  open('.diag/c4_accept.json','w')
-    #   perf_cost.py:130            json.dump(out, open(...'.diag','_perf_cost.json'),'w')
-    # ⇒ 真实依赖应为 58 行，不是 70
+    # WRITE_OPS = re.compile(r"open\([^)]*['\"][wa]\+?['\"]|json\.dump|\.write\(|write_text")
+    # `open\([^)]*` 的 [^)]* 遇 os.path.join( 的第一个 ) 就停
+    # ⇒ 永远看不到后面的 'w'
+    # ⇒ 主力形态 open(os.path.join(P.ROOT,'.diag','x.json'),'w') 全部 MISS
+    # ⇒ 残留 10 条真写操作被当成依赖
     # ```
-    WRITE_OPS = re.compile(r"open\([^)]*['\"][wa]\+?['\"]|json\.dump|\.write\(|write_text")
+    # ## 新判据：括号配平后看 open 的 mode 参数
+    def _is_write_stmt(line):
+        """判断该行是否有写操作（括号配平，能穿透 os.path.join）。"""
+        for m in re.finditer(r'\bopen\s*\(', line):
+            # 从 open( 之后开始，数括号找匹配的 )
+            i = m.end()
+            depth = 1
+            buf = []
+            while i < len(line) and depth > 0:
+                c = line[i]
+                if c == '(':
+                    depth += 1
+                elif c == ')':
+                    depth -= 1
+                    if depth == 0:
+                        break
+                buf.append(c)
+                i += 1
+            inner = ''.join(buf)
+            # mode 参数：最后一个逗号后的部分（或整个 inner 若不是 join 形式）
+            mode_part = inner.rsplit(',', 1)[-1] if ',' in inner else ''
+            if re.search(r"['\"][wax]", mode_part):
+                return True
+        if re.search(r'\bjson\.dump\s*\(', line):
+            return True
+        if re.search(r'\.write\s*\(', line):
+            return True
+        if 'write_text' in line:
+            return True
+        return False
+
     for f, p in files:
         v = _read(p)
         if not v or '.diag' not in v:
@@ -355,10 +407,13 @@ def check_diag_dependencies():
                 continue
             if re.match(r'^(log|print)\s*\(', s):
                 continue
-            # 写操作不算"依赖"（换机器只是丢临时产物，不断链）
-            if WRITE_OPS.search(ln) and not re.search(r'json\.load|isfile|exists|glob', ln):
-                continue
             if not READ_OPS.search(ln):
+                continue
+            # 纯写（无读语义）⇒ 不算依赖
+            is_write = _is_write_stmt(ln)
+            is_read = bool(re.search(r'\b(json\.load|json\.loads|isfile|isdir|exists|glob|listdir)\s*\(', ln)) \
+                or re.search(r'\bopen\s*\(', ln) and not is_write
+            if is_write and not is_read:
                 continue
             out.append({'script': f, 'line': i, 'code': s[:110]})
     return out
