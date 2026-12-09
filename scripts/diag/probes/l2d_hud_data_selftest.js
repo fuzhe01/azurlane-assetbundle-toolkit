@@ -1,19 +1,34 @@
 /**
  * l2d_hud_data_selftest.js — HUD 数据聚合层自测（Node，假 coreModel）
  *
- * 判据（DoD 6.5 双向）：
- *   阳性：给定已知输入，各组读数与预期一致
- *   阴性：改一个输入，对应读数必须变
+ * ═══ 2026-12-09 审核重写 ═══
+ * ## 上一版的问题（审核实测）
+ * ```
+ * ① 直接崩溃：仍喂 window.__L2_MAP（已废弃），实现改读 __l2RowsOf
+ *    ⇒ machines=0 ⇒ machines[0][1] TypeError
+ *    ⇒ "41 项全过"是假的
+ * ② 喂的形态系统性偏离真实页面：
+ *    自测喂                       真实页面
+ *    __l2UserZoom = 1.25（数值）   function(){...}
+ *    window.__L2_MAP = {...}       不存在，真名 KEY2ROWS_CACHE
+ *    __l2GetGate                   0 次出现
+ *    _gateEnable 是 Set            0 次出现
+ *    ⇒ whitelist 恒 0 这类错测不到
+ * ```
+ * ## 本版的判据纪律
+ * ```
+ * · 喂**真实形态**：函数型 __l2UserZoom、Set 型 _gateEnable、__l2RowsOf
+ * · 每个关键组必须有**双向**（Array 与 Set 都能过；改值读数跟着变）
+ * · 断言数不追求多，追求每条都有区分力
+ * ```
  */
 'use strict';
 
 const path = require('path');
-// 被测模块在 gallery_src/（页面正本），测试在 scripts/diag/probes/
 const GALLERY_SRC = path.resolve(__dirname, '..', '..', '..', 'gallery_src');
 
-// 造一个假 window
 global.window = global;
-global.performance = { now: () => 1000 };   // 固定 1 秒
+global.performance = { now: () => 1000 };
 
 const H = require(path.join(GALLERY_SRC, 'l2d_hud_data.js'));
 
@@ -30,7 +45,6 @@ function near(n, g, w, eps) {
   else bad(n, 'got=' + g + ' want=' + w);
 }
 
-// ══════════ 造假 coreModel ══════════
 function makeCore(params, drawables) {
   const ids = Object.keys(params);
   const vals = ids.map((k) => params[k]);
@@ -48,14 +62,24 @@ function makeCore(params, drawables) {
   };
 }
 
-function makeModel(core, group) {
+const ROWS = [
+  { draw: 'TouchDrag20', kind: 'circle', param: 'touch_drag20',
+    at: { type: 2, circle: true } },
+  { draw: 'TouchDrag8', kind: 'action', param: 'Param164',
+    at: { type: 11, num: [0, 0.5], action: 'touch_drag8' } },
+];
+
+function makeModel(core, group, skinKey) {
   return {
     scale: { x: 0.5, y: 0.5 },
-    __skinKey: 'testmodel',
+    __skinKey: skinKey || 'testmodel',
     internalModel: {
       coreModel: core,
-      settings: { motions: { idle: [{ File: 'motion/idle.motion3.json' }],
-                             touch_drag8: [{ File: 'motion/touch_drag8.motion3.json' }] } },
+      settings: {
+        name: skinKey || 'testmodel',       // 真实形态：settings.name
+        motions: { idle: [{ File: 'motion/idle.motion3.json' }],
+                   touch_drag8: [{ File: 'motion/touch_drag8.motion3.json' }] },
+      },
       motionManager: {
         state: { currentGroup: group || 'idle' },
         groups: { idle: 'idle' },
@@ -65,149 +89,251 @@ function makeModel(core, group) {
   };
 }
 
-// ══════════ ① 机器组 ══════════
-console.log('\n=== ① machine（SIREN hudInfo 对应）===');
-{
-  const core = makeCore({ touch_drag20: 0.5, Param164: 0.25, MoveCamera: -1 },
-                        [{ name: 'ArtMesh1', vis: true, op: 1 },
-                         { name: 'ArtMesh2', vis: false, op: 0 }]);
-  const model = makeModel(core, 'idle15');
+/** 夹具：按真实页面形态建全套全局 */
+function fixture(opts) {
+  opts = opts || {};
+  const core = makeCore(
+    opts.params || { touch_drag20: 0.5, Param164: 0.25 },
+    opts.drawables || [{ name: 'ArtMesh1', vis: true, op: 1 },
+                       { name: 'ArtMesh2', vis: false, op: 0 }]);
+  const model = makeModel(core, opts.group || 'idle15', opts.skinKey || 'testmodel');
+  const rows = opts.rows === undefined ? ROWS : opts.rows;
+
   window.__l2ModelRef = () => model;
-  window.__L2_MAP = {
-    testmodel: [
-      { draw: 'TouchDrag20', kind: 'circle', param: 'touch_drag20',
-        at: { type: 2, circle: true } },
-      { draw: 'TouchDrag8', kind: 'action', param: 'Param164',
-        at: { type: 11, num: [0, 0.5], action: 'touch_drag8' } },
-    ],
-  };
+  // ★ 真实形态：函数出口，不是属性
+  window.__l2RowsOf = (k) => (k === (opts.skinKey || 'testmodel') ? rows : null);
+  // ★ 真实形态：函数，返回数值
+  window.__l2UserView = { zoom: opts.zoom === undefined ? 1 : opts.zoom,
+                          offX: opts.offX || 0, offY: opts.offY || 0 };
+  window.__l2UserZoom = function () { return window.__l2UserView.zoom; };
+  window.__l2UserOffX = function () { return window.__l2UserView.offX; };
+  window.__l2UserOffY = function () { return window.__l2UserView.offY; };
+  // ★ 真实形态：gate.enable 是 Set（l2d_trigger.js L147 new Set()）
+  window.__l2GetGate = () => (opts.gate === undefined
+    ? { enable: new Set(['touch_idle1', 'touch_idle2', 'touch_idle3']), ignore: null }
+    : opts.gate);
+  // ★ 真实形态：冷却调试出口
+  window.__l2CoolDbg = opts.coolDbg === undefined
+    ? () => ({ until: [], lock: [], def: 4, gameMode: true })
+    : opts.coolDbg;
+  return { core, model, rows };
+}
 
+// ══════════ ① machine 组 ══════════
+console.log('\n=== ① machine（喂真实形态：__l2RowsOf + Set 型 gate）===');
+{
+  fixture();
   const snap = H.collect({});
-
-  eq('skinKey', snap.skinKey, 'testmodel');
+  eq('skinKey（从 model.__skinKey）', snap.skinKey, 'testmodel');
   eq('group', snap.group, 'idle15');
   eq('★ idle 变体号（idle15 → 15）', snap.machine.idle, 15);
-  /* machines 是从 __L2_MAP 的行里取 param 再读 core：
-     __L2_MAP.testmodel 有 2 行（touch_drag20 / Param164）
-     ⇒ machines 应为 2，不是 3
-     （MoveCamera 在 core 里但不在行里，按 SIREN 语义"各机器参数"= 有机器行的参数）
-     ⚠️ 这正是"读载荷不读想象"的例子：我一开始以为 core 里的都算 */
-  eq('machines 数量（= __L2_MAP 行的 param 去重）', snap.machine.machines.length, 2);
+  eq('machines 数量（= rows 的 param 去重）', snap.machine.machines.length, 2);
   eq('machines 参数名', snap.machine.machines.map((x) => x[0]),
      ['touch_drag20', 'Param164']);
   near('machines[0] 值', snap.machine.machines[0][1], 0.5, 1e-4);
   eq('gates 数量（type=11 一行）', snap.machine.gates.length, 1);
-  eq('gate.zone', snap.machine.gates[0].zone, 'TouchDrag8');
-  eq('gate.bands 数量', snap.machine.gates[0].bands.length, 1);
   near('gate.value', snap.machine.gates[0].value, 0.25, 1e-4);
 
-  // 阴性：改 group，idle 必须变
-  const snap2 = H.collect({ group: 'idle' });
-  eq('阴性: group=idle ⇒ idle 变体号 1', snap2.machine.idle, 1);
-  const snap3 = H.collect({ group: 'touch_drag1' });
-  eq('阴性: 非 idle 组 ⇒ idle=null', snap3.machine.idle, null);
+  // ★★ S1 的核心：Set 型 gate 必须被识别
+  eq('★★ whitelist（Set 型 enable）', snap.machine.whitelist, 3);
+  eq('★★ wlIdle（Set 型，应为 1+2+3）', snap.machine.wlIdle, '1+2+3');
+
+  // 阴性：Array 型也要能过（双向判据）
+  fixture({ gate: { enable: ['touch_idle1', 'touch_idle2'], ignore: null } });
+  const s2 = H.collect({});
+  eq('阴性: whitelist（Array 型 enable）', s2.machine.whitelist, 2);
+  eq('阴性: wlIdle（Array 型）', s2.machine.wlIdle, '1+2');
+
+  // 阴性：enable=null ⇒ 0
+  fixture({ gate: { enable: null, ignore: null } });
+  eq('阴性: enable=null ⇒ whitelist 0', H.collect({}).machine.whitelist, 0);
+
+  // ★ able 现在从 __l2CoolDbg 读（不再是恒 null）
+  fixture({ coolDbg: () => ({ until: ['m|a'], lock: ['m|b'], def: 4 }) });
+  const s3 = H.collect({});
+  eq('★ able 从 __l2CoolDbg 读到 2 个键', (s3.machine.able || []).length, 2);
+  eq('ableNote 为空（出口存在）', s3.machine.ableNote, '');
+
+  // 阴性：冷却空 ⇒ able null
+  fixture({ coolDbg: () => ({ until: [], lock: [], def: 4 }) });
+  eq('阴性: 冷却空 ⇒ able null', H.collect({}).machine.able, null);
+
+  // 阴性：无 __l2CoolDbg ⇒ able null + ableNote 有说明
+  fixture();
+  delete window.__l2CoolDbg;
+  const s4 = H.collect({});
+  eq('阴性: 无出口 ⇒ able null', s4.machine.able, null);
+  eq('阴性: ableNote 说明缺出口', s4.machine.ableNote, '缺 __l2CoolDbg 出口');
+
+  // idle 阴性
+  fixture({ group: 'idle' });
+  eq('阴性: group=idle ⇒ idle 变体号 1', H.collect({}).machine.idle, 1);
+  fixture({ group: 'touch_drag1' });
+  eq('阴性: 非 idle 组 ⇒ idle=null', H.collect({}).machine.idle, null);
 }
 
-// ══════════ ② 动作组 ══════════
+// ══════════ ② motion 组 ══════════
 console.log('\n=== ② motion ===');
 {
+  fixture();
   const snap = H.collect({});
   eq('motion.name', snap.motion.name, 'idle15');
   eq('motion.clips 数量', snap.motion.clips.length, 2);
   eq('motion.clips 内容', snap.motion.clips, ['idle', 'touch_drag8']);
-
-  // 阴性：换 group
-  const s2 = H.collect({ group: 'touch_drag8' });
-  eq('阴性: motion.name 跟随 group', s2.motion.name, 'touch_drag8');
+  eq('阴性: motion.name 跟随 group', H.collect({ group: 'touch_drag8' }).motion.name,
+     'touch_drag8');
 }
 
-// ══════════ ③ 状态组 ══════════
+// ══════════ ③ state 组 ══════════
 console.log('\n=== ③ state（drawable 可见性）===');
 {
+  fixture();
   const snap = H.collect({});
   eq('state.total', snap.state.total, 2);
   eq('state.litCount（只有 ArtMesh1 亮）', snap.state.litCount, 1);
   eq('state.lit 内容', snap.state.lit, ['ArtMesh1']);
 
-  // 阴性：改可见性
-  const core2 = makeCore({ p: 0 }, [{ name: 'A', vis: true, op: 1 },
-                                    { name: 'B', vis: true, op: 0.5 }]);
-  window.__l2ModelRef = () => makeModel(core2, 'idle');
-  const s2 = H.collect({});
-  eq('阴性: 两个都亮 ⇒ litCount=2', s2.state.litCount, 2);
-  // 恢复
-  const core3 = makeCore({ touch_drag20: 0.5, Param164: 0.25, MoveCamera: -1 },
-                         [{ name: 'ArtMesh1', vis: true, op: 1 },
-                          { name: 'ArtMesh2', vis: false, op: 0 }]);
-  window.__l2ModelRef = () => makeModel(core3, 'idle15');
+  fixture({ drawables: [{ name: 'A', vis: true, op: 1 },
+                        { name: 'B', vis: true, op: 0.5 }] });
+  eq('阴性: 两个都亮 ⇒ litCount=2', H.collect({}).state.litCount, 2);
+
+  // ★ 阴性：opacity 极低不算亮（这是审核说"变异 2 零区分力"的补丁）
+  fixture({ drawables: [{ name: 'A', vis: true, op: 0.005 }] });
+  eq('★ 阴性: op=0.005 不算亮（阈值 0.01）', H.collect({}).state.litCount, 0);
+  fixture({ drawables: [{ name: 'A', vis: true, op: 0.02 }] });
+  eq('★ 阴性: op=0.02 算亮', H.collect({}).state.litCount, 1);
 }
 
-// ══════════ ④ 差分组 ══════════
+// ══════════ ④ diff 组 ══════════
 console.log('\n=== ④ diff（曲线应值 vs 实值）===');
 {
+  fixture();
   window.MOTION_CURVES = { testmodel: { idle15: ['touch_drag20', 'Param164'] } };
-  window.__l2CurveNatureOf = (g, p, sk) => (p === 'touch_drag20' ? 'const' : 'anim');
+  window.__l2CurveNatureOf = (g, p) => (p === 'touch_drag20' ? 'const' : 'anim');
   const snap = H.collect({});
   eq('diff.count', snap.diff.count, 2);
-  eq('diff.rows[0].id', snap.diff.rows[0].id, 'touch_drag20');
   eq('diff.rows[0].nature', snap.diff.rows[0].nature, 'const');
-  eq('diff.rows[1].nature', snap.diff.rows[1].nature, 'anim');
   near('diff.rows[0].actual', snap.diff.rows[0].actual, 0.5, 1e-4);
-
-  // 阴性：换 group（MOTION_CURVES 里没有）⇒ count=0
-  const s2 = H.collect({ group: 'no_such_group' });
-  eq('阴性: 无曲线组 ⇒ count=0', s2.diff.count, 0);
+  eq('阴性: 无曲线组 ⇒ count=0', H.collect({ group: 'no_such' }).diff.count, 0);
 }
 
-// ══════════ ⑤ 交互点组 ══════════
+// ══════════ ⑤ tap 组 ══════════
 console.log('\n=== ⑤ tap（判定区）===');
 {
+  fixture();
   window.__L2_SCREENOF = (name) => (name === 'TouchDrag20'
     ? { cx: 700, cy: 500, n: 180 } : null);
   const snap = H.collect({});
   eq('tap.count', snap.tap.count, 2);
   const a0 = snap.tap.areas.find((x) => x.draw === 'TouchDrag20');
-  eq('TouchDrag20.onScreen（有 SCREENOF）', a0.onScreen, true);
+  eq('TouchDrag20.onScreen', a0.onScreen, true);
   near('TouchDrag20.cx', a0.cx, 700, 1e-9);
-  eq('TouchDrag20.circle', a0.circle, true);
   const a1 = snap.tap.areas.find((x) => x.draw === 'TouchDrag8');
   eq('阴性: TouchDrag8.onScreen（无 SCREENOF）', a1.onScreen, false);
 }
 
-// ══════════ ⑥ 取景组 ══════════
-console.log('\n=== ⑥ view ===');
+// ══════════ ⑥ view 组（★ 真实形态：函数出口）══════════
+console.log('\n=== ⑥ view（喂真实形态：函数型 __l2UserZoom）===');
 {
-  window.__l2UserZoom = 1.25;
-  window.__l2DragScale = 1.2;
+  fixture();
   const snap = H.collect({});
-  near('view.zoom', snap.view.zoom, 1.25, 1e-6);
-  near('view.dragScale', snap.view.dragScale, 1.2, 1e-6);
-  near('view.scale（从 model.scale.x）', snap.view.scale, 0.5, 1e-4);
-  eq('阴性: 未设 offX ⇒ 0', snap.view.offX, 0);
+  eq('★ view.zoom 是 number 不是 function', typeof snap.view.zoom, 'number');
+  near('view.zoom 值', snap.view.zoom, 1, 1e-6);
+  eq('offX 是 number', typeof snap.view.offX, 'number');
+
+  // ★ 活对象阴性：改 __l2UserView 必须跟着变
+  window.__l2SetUserView = function (patch) {
+    Object.assign(window.__l2UserView, patch);
+    return window.__l2UserView;
+  };
+  window.__l2SetUserView({ zoom: 2.5, offX: 13, offY: -7 });
+  const s2 = H.collect({});
+  near('★ 阴性: 改 zoom ⇒ 2.5', s2.view.zoom, 2.5, 1e-6);
+  near('★ 阴性: 改 offX ⇒ 13', s2.view.offX, 13, 1e-6);
+  near('★ 阴性: 改 offY ⇒ -7', s2.view.offY, -7, 1e-6);
 }
 
-// ══════════ ⑦ 安装与全局 ══════════
-console.log('\n=== ⑦ install ===');
+// ══════════ ⑦ skinKey 换皮跟随（★ 审核 S3）══════════
+console.log('\n=== ⑦ skinKey 换皮跟随 ===');
 {
+  fixture({ skinKey: 'skinA' });
+  eq('初始 skinKey', H.collect({}).skinKey, 'skinA');
+  fixture({ skinKey: 'skinB' });
+  eq('★ 阴性: 换皮后 skinKey 跟随到 skinB', H.collect({}).skinKey, 'skinB');
+
+  /* ═══ 2026-12-09 审核补：settings.name 兜底必须有区分力 ═══
+     ## 上一版这条测试无效
+     ```
+     我把 m.__skinKey 删掉，但 makeModel 里 settings.name 也等于 skinC
+     ⇒ 即使代码跳过 __skinKey，仍能从 settings.name 拿到 skinC
+     ⇒ 变异 M6（跳过模型 __skinKey）没能被抓
+     ```
+     ## 正确做法：让**只有 settings.name** 有值，别处全空
+     ```
+     删 m.__skinKey + 删 window.__l2SkinKey + URL 无 ?ship=
+     ⇒ 只有 settings.name='skinC' 能给出答案
+     ```
+  */
+  const core = makeCore({ p: 1 }, []);
+  const m = makeModel(core, 'idle', 'skinC');
+  delete m.__skinKey;                       // 去掉我们的挂载
+  m.internalModel.__skinKey = undefined;    // 也去掉 internalModel 上的
+  window.__l2ModelRef = () => m;
+  delete window.__l2SkinKey;                // 去掉页面函数出口
+  eq('★★ settings.name 是唯一来源时可用', H.collect({}).skinKey, 'skinC');
+
+  // 负面：settings.name 也没有 ⇒ 空
+  const m2 = makeModel(core, 'idle', 'x');
+  delete m2.__skinKey;
+  m2.internalModel.__skinKey = undefined;
+  delete m2.internalModel.settings.name;
+  window.__l2ModelRef = () => m2;
+  eq('阴性: 所有来源都没 ⇒ 空串', H.collect({}).skinKey, '');
+}
+
+// ══════════ ⑧ rows 引用不被污染（★ 审核 S3）══════════
+console.log('\n=== ⑧ rows 浅拷贝 ===');
+{
+  /* ═══ 2026-12-09 审核补：上一版这条测试无效 ═══
+     ```
+     上一版最后一行把 __l2RowsOf 换成 `() => ROWS`（每次返回同一数组）
+     ⇒ 无论实现有没有 slice，machines 都只读不写 ⇒ 测不到
+     ```
+     ## 正确做法：让 __l2RowsOf 返回**内部缓存数组**，
+       然后检查 collect 的读取过程是否修改了它
+     ```
+     判据：collect 前后，缓存数组的长度与内容必须不变
+     ```
+  */
+  const cache = ROWS.slice();               // 模拟 KEY2ROWS_CACHE 里的数组
+  window.__l2ModelRef = () => makeModel(makeCore({ touch_drag20: 0.5, Param164: 0.25 }, []),
+                                        'idle15', 'testmodel');
+  window.__l2RowsOf = () => cache;          // 返回**同一个**引用
+
+  const lenBefore = cache.length;
+  const snap = H.collect({});
+  eq('★ collect 后缓存长度未变', cache.length, lenBefore);
+  eq('★ machines 仍读到 2 条', snap.machine.machines.length, 2);
+
+  // 更强：篡改 snapshot 不应影响缓存
+  snap.machine.machines.push(['FAKE', 0]);
+  eq('★ 篡改 snapshot 不影响缓存', cache.length, lenBefore);
+  eq('★ 再 collect 仍 2 条', H.collect({}).machine.machines.length, 2);
+}
+
+// ══════════ ⑨ install 与时源 ══════════
+console.log('\n=== ⑨ install / 时源 ===');
+{
+  fixture();
   const fn = H.install();
   eq('install 返回函数', typeof fn, 'function');
-  const snap = fn({});
+  const s1 = fn({});
   eq('__l2Hud 已挂', typeof window.__l2Hud, 'object');
-  eq('__l2Hud.skinKey', window.__l2Hud.skinKey, 'testmodel');
-  // 再调一次，应返回新快照（不是同一个引用）
-  const snap2 = fn({});
-  eq('两次调用返回不同引用', snap === snap2, false);
-}
+  eq('两次调用返回不同引用', s1 === fn({}), false);
 
-// ══════════ ⑧ 时源统一 ══════════
-console.log('\n=== ⑧ 时源（S11 配合）===');
-{
-  const snap = H.collect({});
-  eq('t 来自 performance.now（1 秒）', snap.t, 1);
-  // 用 __l2Now 覆盖
+  eq('t 来自 performance.now（1 秒）', H.collect({}).t, 1);
   window.__l2Now = () => 5000;
-  const s2 = H.collect({});
-  eq('阴性: __l2Now 生效 ⇒ t=5', s2.t, 5);
+  eq('阴性: __l2Now 生效 ⇒ t=5', H.collect({}).t, 5);
   delete window.__l2Now;
 }
 

@@ -74,20 +74,38 @@
   function currentSkinKey() {
     const w = W();
     return safe(() => {
-      // ① 页面提供的函数出口（首选）
+      const m = w.__l2ModelRef && w.__l2ModelRef();
+      /* ═══ 2026-12-09 审核 S3 修复：换皮肤后 HUD 显示旧数据 ═══
+         ## 问题
+         ```
+         __l2SkinKey() 三路兜底全死（l2State.skinKey / __l2CurSkin / #l2sel 都不存在）
+         ⇒ 实际靠第③条 URL ?ship= 活着
+         ⇒ 但换皮肤后 URL 不变 ⇒ HUD.skinKey 仍是旧皮肤
+         ⇒ rows / machines / gates 全部错位
+         审核实测：点皮肤卡换到 lafeier_3 后，HUD.skinKey 仍是 lafeier_2
+         ```
+         ## 修法：优先从**模型对象**取（与模型严格同步）
+         ```
+         live2dcubismcore 的 settings.name 就是 model3.json 的文件名（= 皮肤 key）
+         ⇒ 换皮肤必然重建模型 ⇒ settings.name 必然更新
+         ```
+      */
+      // ① 模型自带的 skinKey（我们加载时挂的）
+      if (m) {
+        if (m.__skinKey) return String(m.__skinKey);
+        const im = m.internalModel;
+        if (im) {
+          if (im.__skinKey) return String(im.__skinKey);
+          // ② settings.name（审核建议，与模型严格同步）
+          if (im.settings && im.settings.name) return String(im.settings.name);
+        }
+      }
+      // ③ 页面函数出口（可能是旧值，作次选）
       if (typeof w.__l2SkinKey === 'function') {
         const v = w.__l2SkinKey();
         if (v) return String(v);
       }
-      // ② 从模型对象自带的 key（我们加载时会挂上）
-      const m = w.__l2ModelRef && w.__l2ModelRef();
-      if (m) {
-        if (m.__skinKey) return String(m.__skinKey);
-        if (m.internalModel && m.internalModel.__skinKey) {
-          return String(m.internalModel.__skinKey);
-        }
-      }
-      // ③ 从 URL 的 ?ship= 参数（探针常用）
+      // ④ URL 的 ?ship=（最后兜底，换皮不跟随）
       try {
         const q = new URLSearchParams(location.search);
         const s = q.get('ship');
@@ -180,55 +198,80 @@
       if (typeof w.__l2GetGate === 'function') return w.__l2GetGate();
       return null;
     }, null);
-    if (gate && Array.isArray(gate.enable)) {
-      out.whitelist = gate.enable.length;
-      out.wlIdle = gate.enable.filter((c) => /^touch_idle/.test(c))
-                              .map((c) => c.slice('touch_idle'.length)).join('+');
+    /* ═══ 2026-12-09 审核 S1 修复：_gateEnable 是 Set，不是数组 ═══
+       ## 我上一轮的错
+       ```
+       if (gate && Array.isArray(gate.enable)) { ... }
+       ⇒ l2d_trigger.js L147 `en = en || new Set()` ⇒ _gateEnable 是 Set
+       ⇒ Array.isArray(Set) === false ⇒ whitelist 恒 0
+       ⇒ 审核实测：注入 new Set([...]) ⇒ whitelist=0
+                   注入 [...同内容]    ⇒ whitelist=3
+       ```
+       这与 P0-2（typeof 误判）、P0-3（Object.keys(函数)）**同一个根因**：
+       没先确认目标对象的数据类型就写判据。
+       ## 修法：同时接受 Set / Array / null
+    */
+    function toArr(v) {
+      if (!v) return null;
+      if (typeof v.size === 'number' && typeof v.forEach === 'function') {
+        return Array.from(v);            // Set
+      }
+      if (Array.isArray(v)) return v;
+      return null;
+    }
+    const enArr = gate ? toArr(gate.enable) : null;
+    if (enArr) {
+      out.whitelist = enArr.length;
+      out.wlIdle = enArr.filter((c) => /^touch_idle/.test(c))
+                        .map((c) => c.slice('touch_idle'.length)).join('+');
     }
     if (gate) {
-      out.gateEnable = gate.enable || null;
-      out.gateIgnore = gate.ignore || null;
+      out.gateEnable = enArr;
+      out.gateIgnore = toArr(gate.ignore);
     }
-    out.actor = safe(() => {
-      // 最近写入白名单的机器：页面若暴露 __l2LastGateWriter 则用它
-      const v = w.__l2LastGateWriter;
-      return (v === undefined ? null : v);
-    }, null);
+    /* ═══ 2026-12-09 审核 S2 修复：actor 是新的死引用 ═══
+       ```
+       旧：w.__l2LastGateWriter  ⇒ 全库 0 定义 ⇒ 恒 null
+       ⇒ 这是它批评 __L2_MAP 之后立刻重犯的同类错误
+       ```
+       当前没有"最近写入白名单的机器"的出口，诚实删除该字段（不保留死引用）
+       留到批 14-2 面板接线时一并建。
+    */
+    out.actor = null;
+    out.actorNote = '未接线（待批14-2）';
 
     // 按压锁 / 触发冷却
-    /* ═══ 2026-12-09 审核修复（P0-3：_gateSets 是函数不是对象）═══
-       ## 旧实现的错
+    /* ═══ 2026-12-09 审核 S2 修复：冷却出口真实存在，接上 ═══
+       ## 我上一轮写的理由是错的
        ```
-       const T = w.L2DTrigger;
-       const blocked = Object.keys(T._gateSets).filter(k => T._gateSets[k] > nowS);
+       我写：「l2d_trigger 的 createCooldown 返回 _coolBlocked/_coolMark 等方法，
+              但页面没把它们挂到 window 上」⇒ 诚实 null
+       实测 index.html L7085-7090 明确挂了：
+         window.__l2CoolBlocked = _coolBlocked
+         window.__l2CoolMark    = _coolMark
+         window.__l2CoolDbg     = () => _coolApi.debug()
+       ⇒ 冷却状态完全可读，able 恒 null **并非结构上不可能，只是没读已有出口**
+       ⇒ 且我新引入的 __l2CoolApi / __l2CoolKeys 是两个**全库 0 定义**的死引用
        ```
-       实测 l2d_trigger.js L241 导出的 `_gateSets` 是**函数**：
-         (g) => {...}   // 动作名 → enable/ignore 并集
-       不是 `{gateKey: untilTime}` 表
-       ⇒ Object.keys(函数) = [] ⇒ blocked 恒空 ⇒ able 恒 null
-       ⇒ 注释里那句「_gateSets 是 {gateKey: untilTime}」是**凭想象写的**
+       ## 真判据
        ```
-       ## 当前能拿到的真实状态
-       ```
-       l2d_trigger 的 createCooldown 返回 _coolBlocked/_coolMark 等方法，
-       但页面没把它们挂到 window 上
-       ⇒ 本字段暂时诚实返回 null，并在 note 里说明「未接线」
-       ⇒ 留到批 14-2（面板接线时统一暴露）
+       __l2CoolDbg() 返回 {until:[...], lock:[...], def:4, gameMode:true}
+       until  = 冷却截止时刻表（"model|action" 形式）
+       lock   = 互斥锁表
+       ⇒ able = 两者的并集（非空即"有机器被锁着"），空则 null
        ```
     */
     out.able = safe(() => {
-      const T = w.L2DTrigger;
-      if (!T) return null;
-      // 我们页面把冷却写成 createCooldown 实例，挂在 window.__l2CoolApi（见 14-2）
-      const api = w.__l2CoolApi;
-      if (api && typeof api._coolBlocked === 'function') {
-        // _coolBlocked(action) 返回 bool；这里没有具体动作名，只能报"是否有活跃冷却"
-        const t = w.__l2CoolKeys;
-        if (Array.isArray(t) && t.length) return t;
-      }
-      return null;
+      if (typeof w.__l2CoolDbg !== 'function') return null;
+      const d = w.__l2CoolDbg();
+      if (!d) return null;
+      const keys = [].concat(
+        Array.isArray(d.until) ? d.until : [],
+        Array.isArray(d.lock) ? d.lock : []);
+      return keys.length ? Array.from(new Set(keys)) : null;
     }, null);
-    out.ableNote = (w.__l2CoolApi ? '' : '未接线（待批14-2）');
+    out.ableNote = (typeof w.__l2CoolDbg === 'function')
+      ? '' : '缺 __l2CoolDbg 出口';
 
     // 模型播放状态
     const m = safe(() => w.__l2ModelRef && w.__l2ModelRef(), null);
@@ -262,11 +305,16 @@
       // ① 页面提供的函数出口（首选，见 index.html 的 __l2RowsOf）
       if (typeof w.__l2RowsOf === 'function') {
         const r = w.__l2RowsOf(ctx.skinKey);
-        if (r) return r;
+        /* ═══ 2026-12-09 审核 S3：返回的是引用，会污染 KEY2ROWS_CACHE ═══
+           实测：rowsOf(k).push(...) ⇒ 缓存从 30 变 31
+           ⇒ 探针只读无碍，但 HUD 面板若排序/过滤会直接改坏缓存
+           ⇒ 这里 slice() 一份浅拷贝（行对象本身只读，不必深拷）
+        */
+        if (r) return r.slice();
       }
       // ② 直接读缓存表（若页面把它挂出来了）
       const cache = w.KEY2ROWS_CACHE || w.__KEY2ROWS;
-      if (cache && cache[ctx.skinKey]) return cache[ctx.skinKey];
+      if (cache && cache[ctx.skinKey]) return cache[ctx.skinKey].slice();
       return [];
     }, []);
     const core = ctx.core;
@@ -416,10 +464,10 @@
     const rows = safe(() => {
       if (typeof w.__l2RowsOf === 'function') {
         const r = w.__l2RowsOf(ctx.skinKey);
-        if (r) return r;
+        if (r) return r.slice();          // S3：浅拷贝，防污染缓存
       }
       const cache = w.KEY2ROWS_CACHE || w.__KEY2ROWS;
-      if (cache && cache[ctx.skinKey]) return cache[ctx.skinKey];
+      if (cache && cache[ctx.skinKey]) return cache[ctx.skinKey].slice();
       return [];
     }, []);
     const seen = Object.create(null);
