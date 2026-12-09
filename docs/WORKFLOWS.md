@@ -10928,3 +10928,68 @@ scripts/diag/regress_l2d_behavior.py   修 6 + 三个就绪判据
 scripts/diag/analyze_regress_fails.py  新增（FAIL 三分类）
 docs/REGRESS_FAIL_ANALYSIS.md          自动生成
 ```
+
+---
+
+## WF-143 回归判据的区分力：SKIP 的三类合法原因（2026-12-09）
+
+### 问题
+回归脚本一开始把「点了没反应」全报 FAIL，导致 FAIL 里混着三种完全不同性质的问题：
+```
+① 页面真的坏了              → 该修页面
+② 测试方法不对              → 该修测法
+③ 上游数据链不全            → 该补数据
+```
+混在一起就失去区分力，等于又回到「逐个看现象猜原因」。
+
+### 三类 SKIP（都已实测落地）
+```
+A. NEEDS_HOLD(<time>s)
+   触发条件：l2d_behavior 的 trigger.type == 1（DRAG_TIME_ACTION）
+   依据：真源 at={action:..., time:0.5, type:1} ⇒ 需**按住 0.5 秒**才触发
+   实测案例：buleisite_2/TouchDrag1
+   为什么不能点击测：回归派发 pointerdown + 50ms + pointerup，时长不足 ⇒ 不触发 ⇒ 误报 FAIL
+
+B. OLD_CHAIN_INCOMPLETE(map circle=0, behavior=N)
+   触发条件：l2d_behavior 有 state_toggle，但 ship_l2d_map.json 里该模型 circle 行数 == 0
+   依据：ensureStateToggles 只从 map 的 circle 行建表 ⇒ map 无 circle ⇒ STOGS 为空
+        ⇒ toggleState 无条目可查 ⇒ 点击后参数恒 0（不是页面的错）
+   实测案例：buleisite_2
+       真源 20 行（含 14 个 TouchIdle + 3 个 TouchDrag）
+       map 只导出 3 行（全 kind=action）⇒ circle 0 行
+       ⇒ 这就是「逐个 Live2D 逐个问题修」永远修不到的那类缺口
+
+C. NO_GEOMETRY / HIT_MISMATCH
+   触发条件：该区在 idle1 下顶点在画布外，或 SCREENOF 点位命中的是别的区
+   依据：真源大量判定区只在特定待机组/动画帧才移入画布内
+   实测案例：TouchDrag16 bbox y=-583、TouchDrag36/37 bbox x=-256
+```
+
+### 判据的区分力（必须双向验证）
+```
+阳性：buleisite_2  → PASS 0 / FAIL 0 / SKIP 3
+       SKIP TouchDrag1  NEEDS_HOLD(0.5s)
+       SKIP TouchDrag2  OLD_CHAIN_INCOMPLETE(map circle=0, behavior=3)
+       SKIP TouchDrag3  同上
+阴性：aijier_4     → PASS 5 / FAIL 0 / SKIP 1     ← 不受影响
+⇒ 两条缺一不成判据（DoD 6.5）
+```
+
+### 关键副产品：真实缺口从 884 降到 40
+```
+清理前（含过期文件与错误数据）：引用 3588 / 缺失 884 / 受影响 23 模型（16.9%）
+清理后（只算真缺口）：          引用 2749 / 缺失  40 / 受影响 14 模型（11.0%）
+⇒ 95.5% 的"缺口"其实是过期文件和"别的模型数据冒充本模型"造成的假象
+⇒ 这条证明「先修生成器缺陷」比「逐个补缺口」效率高两个数量级
+```
+
+### 剩余 40 条的性质（已核实）
+```
+buleisite_2   缺 14，model3 只声明 18 个动作组 ⇒ 真源陈旧（游戏已删 touch_idle1-14）
+qiershazhi_2  缺  6，model3 声明 36        ⇒ 部分陈旧
+其余 12 个     各缺 1-3，model3 声明 20-80  ⇒ 边界情况（单个动作缺失）
+
+判据：对比 model3.json 的 Motions 声明与 l2d_behavior 的 play_motion 引用
+  model3 里也不存在 ⇒ 真源陈旧（补不出来）
+  model3 里有但文件没导出 ⇒ 导出遗漏（可补）
+```

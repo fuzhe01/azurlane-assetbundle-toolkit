@@ -117,18 +117,65 @@ def run_model(model, verbose=False):
     beh = json.load(open(beh_p, encoding='utf-8'))
     zones = beh.get('zones') or {}
 
+    # ═══ 前置体检：模型在**旧数据链**（ship_l2d_map）里是否完整 ═══
+    # ## 为什么必须查（实测 buleisite_2）
+    # ```
+    # l2d_behavior: 3 个 state_toggle（正确，来自真源 20 行）
+    # ship_l2d_map: 3 行全是 kind=action、circle 0 行
+    # ⇒ ensureStateToggles 拿不到 circle ⇒ STOGS 空
+    # ⇒ toggleState 无条目可查 ⇒ 点击后参数恒 0
+    #
+    # ⇒ 这不是页面 bug，是**旧数据链没导全**
+    # ⇒ 回归应判 SKIP(OLD_CHAIN_INCOMPLETE) 而不是 FAIL，
+    #    否则 FAIL 里混着「数据链问题」和「页面真坏」两种，失去区分力
+    # ```
+    old_chain_circle = 0
+    try:
+        mp_p = os.path.join(R, 'Output', 'gallery_v2', 'ship_l2d_map.json')
+        if os.path.isfile(mp_p):
+            mp = json.load(open(mp_p, encoding='utf-8'))
+            old_chain_circle = sum(1 for r in (mp.get(model) or [])
+                                   if r.get('kind') == 'circle' and r.get('param'))
+    except Exception:
+        old_chain_circle = -1        # 未知
+
+    beh_toggles = sum(1 for z in zones.values()
+                      for e in (z.get('effects') or [])
+                      if e.get('kind') == 'state_toggle')
+    chain_incomplete = (old_chain_circle == 0 and beh_toggles > 0)
+
     # 只测有 state_toggle 的区（可客观判定：参数 0→1）
+    # ═══ 🔴 2026-12-09 修：`trigger.type==1`（DRAG_TIME_ACTION）不能用点击测 ═══
+    # ## 缺陷（实测 buleisite_2/TouchDrag1）
+    # ```
+    # 真源同一 draw 有两行、**type 不同**：
+    #   id=8990311   at={action:"touch_drag1", num:1, time:0.5, type:1}  ← 按住 0.5 秒才触发
+    #   id=89903115  at={circle:true, target:1, type:2}                  ← 点击触发
+    #
+    # 生成器 trigger 取第一行 ⇒ type=1（time=0.5）
+    # 回归脚本派发 pointerdown+50ms+pointerup ⇒ 时长不足 0.5s ⇒ 不触发
+    # ⇒ touch_drag1 恒 0 ⇒ 误报 FAIL
+    # ```
+    # ## 判据
+    # `type==1` 的区需要**按住 time 秒**才算真实路径；回归脚本不模拟长按，
+    # 这些区判 SKIP（附 reason），不计入 FAIL —— 否则 FAIL 数里混着
+    # 「测试方法不对」和「真的坏了」两种，失去区分力。
     targets = []
     for draw, z in zones.items():
+        trig = z.get('trigger') or {}
         for eff in z.get('effects') or []:
             if eff.get('kind') == 'state_toggle' and eff.get('param'):
-                targets.append({
+                rec = {
                     'draw': draw,
                     'param': eff['param'],
                     'onValue': eff.get('onValue'),
                     'offValue': eff.get('offValue'),
                     'startValue': eff.get('startValue'),
-                })
+                }
+                # type=1 需要长按，点击测不了
+                if trig.get('type') == 1:
+                    rec['__skip'] = 'NEEDS_HOLD(%ss)' % (trig.get('time') or '?')
+                targets.append(rec)
                 break
 
     if not targets:
@@ -189,6 +236,17 @@ def run_model(model, verbose=False):
         results = []
         for t in targets:
             nm = t['draw']
+            # type=1 需长按：不计 FAIL，直接 SKIP 并说明
+            if t.get('__skip'):
+                results.append({**{k: v for k, v in t.items() if k != '__skip'},
+                                'verdict': 'SKIP', 'reason': t['__skip']})
+                continue
+            # 旧数据链没导全（STOGS 会是空的）⇒ 页面无从查表，不是页面的错
+            if chain_incomplete:
+                results.append({**t, 'verdict': 'SKIP',
+                                'reason': 'OLD_CHAIN_INCOMPLETE(map circle=0, behavior=%d)'
+                                          % beh_toggles})
+                continue
             L = loc.get(nm)
             if not L or L in ('ERR',):
                 results.append({**t, 'verdict': 'SKIP', 'reason': 'NO_GEOMETRY'})
