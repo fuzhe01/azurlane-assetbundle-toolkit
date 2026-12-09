@@ -1100,7 +1100,27 @@ def st_live2d(full, approved):
     #    判定"无需修改"而空转（历史假绿，见 apply_motion_fades.py docstring）。
     # ⚠️ 依赖 anim_state.json 已存在；不存在时该脚本 --all 会因读不到文件报错，
     #    这里按"可选步骤"处理：失败只记日志，不算判红（它不改曲线，只改两个 Meta 字段）。
+    #
+    # ═══ 🔴 2026-12-09 审核发现的时序倒置，已修 ═══
+    # ```
+    # 原设计：extract_anim_state 挂在 l2d_configs（第 19 阶段）
+    #         而 apply_motion_fades 在 live2d（第 11 阶段）
+    # ⇒ live2d 读的是**上一轮**的 anim_state.json
+    # ⇒ 本轮重建的新 fades 要等**下一轮** live2d 才被消费
+    # ⇒ 症状从"全部硬切"变成"比游戏慢一版"
+    # ⇒ 且 `if os.path.isfile(...)` 永远为 True，"文件不存在就跳过"的降级路径形同虚设
+    # ```
+    # 修法：在 apply_motion_fades 之前**先**重建 anim_state.json
     anim_state_p = os.path.join(ROOT, 'Output', 'gallery_v2', 'anim_state.json')
+    log('  → 重建 anim_state.json（转场时长的输入，必须在 apply_motion_fades 之前）')
+    rc_as, so_as, _ = run([PY, 'scripts/extract_anim_state.py', '--all'],
+                          timeout=1800, echo=['产物', '模型'])
+    if rc_as == 0 and os.path.isfile(anim_state_p):
+        log('  ✅ anim_state.json 已重建（%.1f MB）'
+            % (os.path.getsize(anim_state_p) / 1048576))
+    else:
+        log('  ⚠️ anim_state.json 重建失败 rc=%d ⇒ 转场回写将用旧数据' % rc_as)
+
     if os.path.isfile(anim_state_p):
         rc_f, so_f, _ = run(
             [PY, 'scripts/diag/apply_motion_fades.py', '--all', '--src', tgt, '--out', tgt],
@@ -1792,13 +1812,10 @@ def st_l2d_configs(approved):
         ('build_motion_curve_sets.py',  'motion_curve_sets.json',    100_000),
 
         # ③ 行为层（严格顺序：map → costume → chain）
-        # ⚠️ 2026-12-09 审核发现：extract_anim_state.py 在管道里**零调用点**
-        #    （只有 L1096 注释和 L1113 日志文案提到它）
-        #    ⇒ anim_state.json 从来没被管道重建过
-        #    ⇒ 实测磁盘上该文件 mtime 是 2026/12/5，比所有配置都旧
-        #    ⇒ 而 st_live2d 的 apply_motion_fades 依赖它（不存在就跳过转场回写）
-        #    ⇒ 必须在 l2d_configs 里重建
-        ('extract_anim_state.py',       'anim_state.json',         1_000_000, ['--all']),
+        # ⚠️ anim_state.json **不在这里**（2026-12-09 审核发现时序倒置）
+        #    它必须由 st_live2d 在 apply_motion_fades 之前重建，
+        #    否则 live2d 阶段读的是上一轮的数据（滞后一版）。
+        #    见 st_live2d 里「重建 anim_state.json」那段。
         ('build_ship_l2d_map.py',       'ship_l2d_map.json',          10_000),
         ('build_costume_params.py',     'costume_params.json',        10_000),
         ('build_motion_chain_map.py',   'motion_chain.json',          10_000, ['--write']),

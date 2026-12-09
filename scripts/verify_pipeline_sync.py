@@ -249,87 +249,298 @@ def check_orphan_configs():
             out.append({'config': cfg, 'status': 'NO_WRITER'})
             continue
 
-        in_pipe = any(g in called_in_pipe for g in gens)
+        # ═══ 2026-12-09 第三次修正：any() 会掩盖孤儿写入者 ═══
+        # ## 审核发现
+        # ```
+        # 旧：in_pipe = any(g in called_in_pipe for g in gens)
+        # ⇒ index.json 有 2 个写入者，1 个在管道 1 个不在 ⇒ 判 OK
+        #   但那个"不在管道"的正是孤儿清单里的脚本
+        # ⇒ 同一份报告里 ① 说它"完全无引用"、② 却用它掩盖
+        # ```
+        # ## 修法
+        # ```
+        # 分三态：
+        #   ALL_IN_PIPE    全部写入者都在管道  ⇒ OK
+        #   PARTIAL        部分在管道          ⇒ OK 但列待办（孤儿写入者）
+        #   NONE_IN_PIPE   全都不在管道        ⇒ NOT_IN_PIPELINE（红）
+        # ```
+        in_pipe_list = [g for g in gens if g in called_in_pipe]
+        out_list = [g for g in gens if g not in called_in_pipe]
+        if not in_pipe_list:
+            status = 'NOT_IN_PIPELINE'
+        elif out_list:
+            status = 'PARTIAL'
+        else:
+            status = 'OK'
         out.append({
             'config': cfg,
-            'status': 'OK' if in_pipe else 'NOT_IN_PIPELINE',
+            'status': status,
             'generators': sorted(gens)[:3],
+            'orphan_writers': sorted(out_list) if out_list else [],
         })
     return out
 
 
-def _find_writers(cfg, contents):
-    """找真实以写模式产出 cfg 的脚本。
+def _find_writers(cfg, contents, paths=None):
+    """找真实以写模式产出 cfg 的脚本（用 ast，不是正则）。
 
-    ## 判据（2026-12-09 第二次修正）
-    第一版只查「cfg 名附近 300 字符内有 open(...,'w')」
-    => 实测失效：build_ship_l2d_map.py 用
-         OUT_PATH = os.path.join(..., 'ship_l2d_map.json')
-         open(OUT_PATH, 'w')
-       cfg 名与写操作距离远，抓不到 => 报「无写入点」
+    ## 为什么必须换 ast（2026-12-09 审核后的第 8 次尝试）
+    ```
+    正则方案被审核逐条击穿，每条都要打补丁：
+      ① mode 判定：'utf-8' 的 'utf' 匹配 [rwaxb+t]{1,4} ⇒ 纯读被判写
+      ② open(VAR,'w')：全文搜 ⇒ VAR 恰好与别处 open 参数同名 ⇒ 误报
+      ③ add_argument(default=VAR) + 文件里有任意写 ⇒ 连坐 ⇒ 幽灵写入者
+      ④ 形参被写：def prep(p,n) 的 p 被写就认 ⇒ 与 VAR 毫无关系也命中
+    实测：build_cg_slots.py 的 IDX（只读 index.json）被误判为写入者
+          extract_cv_voice.py 的 DEF_MAP（真写 skin_voice.json）反而漏掉
+    ⇒ 逐条打补丁是死路，判据形态本身就是错的
+    ```
 
-    ## 新判据（两条任一命中）
-    ① cfg 名附近 400 字符内有写操作
-    ② 该文件里有 `VAR = ...<cfg>...`，且 VAR 被 open(...,'w') / json.dump 使用
+    ## AST 判据
+    ```
+    ① 找所有 open(...) 调用，取其 mode 实参（第 2 个位置参数或 mode= 关键字）
+    ② 取该 open 的第 1 个参数，展开成"表达式里出现的所有字符串常量"
+    ③ 若 cfg 名出现在这些常量里，且 mode 含 w/a/x ⇒ 该文件的写入目标包含 cfg
+    ④ json.dump(obj, f) 里的 f 若是 open(...) 调用 ⇒ 递归按 ①②③ 处理
+    ⑤ 变量间接：VAR = <含 cfg 的表达式>，若 VAR 被用作 open 的第 1 参数 ⇒ 也算
+       （AST 天然处理：比较 ast 节点身份，不是文本匹配）
+    ```
     """
-    WRITE_CTX = re.compile(r"open\([^)]*['\"]w|json\.dump|write_text|\.write\(")
+    import ast as _ast
+
     gens = []
     for f, v in contents.items():
-        if not (f.startswith('build_') or f.startswith('extract_') or f.startswith('l2d_')):
+        if not (f.startswith('build_') or f.startswith('extract_')
+                or f.startswith('l2d_')):
             continue
         if cfg not in v:
             continue
+        try:
+            tree = _ast.parse(v)
+        except SyntaxError:
+            continue
+
+        def _strs(node):
+            """展开一个表达式里所有字符串常量。"""
+            out = []
+            for n in _ast.walk(node):
+                if isinstance(n, _ast.Constant) and isinstance(n.value, str):
+                    out.append(n.value)
+            return out
+
+        def _mode_of(call):
+            """取 open 调用的 mode。第 2 位置参数，或 mode= 关键字。"""
+            if len(call.args) >= 2:
+                vals = _strs(call.args[1])
+                if vals:
+                    return vals[0]
+            for kw in call.keywords:
+                if kw.arg == 'mode':
+                    vals = _strs(kw.value)
+                    if vals:
+                        return vals[0]
+            return None
+
+        def _writes_cfg(call):
+            """该 open 调用是否写 cfg。"""
+            if not isinstance(call, _ast.Call):
+                return False
+            fn = call.func
+            # 识别 open / io.open
+            name = None
+            if isinstance(fn, _ast.Name):
+                name = fn.id
+            elif isinstance(fn, _ast.Attribute):
+                name = fn.attr
+            if name != 'open':
+                return False
+            if not call.args:
+                return False
+            paths_strs = _strs(call.args[0])
+            if not any(cfg in x for x in paths_strs):
+                return False
+            mode = _mode_of(call)
+            if mode and any(c in mode for c in 'wax'):
+                return True
+            return False
 
         hit = False
-        for m in re.finditer(re.escape(cfg), v):
-            ctx = v[max(0, m.start() - 400): m.start() + 400]
-            if WRITE_CTX.search(ctx):
+        # ① 直接 open(...cfg..., 'w')
+        for node in _ast.walk(tree):
+            if isinstance(node, _ast.Call) and _writes_cfg(node):
                 hit = True
                 break
         if hit:
             gens.append(f)
             continue
 
-        for m in re.finditer(
-                r'^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*[^\n]*' + re.escape(cfg),
-                v, re.M):
-            var = m.group(1)
-            # ① open(VAR,'w')
-            if re.search(r"open\(\s*" + re.escape(var) + r"\s*,\s*['\"][wa]", v):
-                hit = True
-                break
-            # ② json.dump(..., VAR)
-            if re.search(r"json\.dump\([^)]*\b" + re.escape(var) + r"\b", v):
-                hit = True
-                break
-            # ═══ ③ 2026-12-09 审核发现的关键漏报：VAR → argparse default → args.x ═══
-            # ```
-            # 实测三个配置全报 NO_WRITER，但都有明确写入点：
-            #   anim_state.json  extract_anim_state.py L48 OUT_PATH
-            #                    → L304 ap.add_argument('--out', default=OUT_PATH)
-            #                    → L332 with open(args.out,'w') as f
-            #   skin_voice.json  extract_cv_voice.py L43 DEF_MAP
-            #                    → L789 a.map or DEF_MAP
-            #                    → L745 json.dump(old, open(map_path,'w'))
-            #   skin_words.json  build_skin_words.py L48 DEF_OUT
-            #                    → L316 default=DEF_OUT
-            #                    → L371 open(a.out,'wb').write(...)
-            # ⇒ 管线里 args.* 才是主流写法，只查直接用法必然漏报
-            # ```
-            # 判据：该 VAR 被 add_argument 的 default 引用，且文件里有 args/a.* 写操作
-            if re.search(r"add_argument\([^)]*default\s*=\s*" + re.escape(var), v):
-                if re.search(r"open\(\s*(?:args|a)\.[A-Za-z_]+\s*,\s*['\"][wa]", v) \
-                   or re.search(r"open\(\s*map_path\s*,\s*['\"][wa]", v):
+        # ② 变量间接：VAR = <含 cfg>，VAR 被用作写 open 的第 1 参数
+        var_names = set()
+        for node in _ast.walk(tree):
+            if isinstance(node, _ast.Assign) and isinstance(node.value, _ast.AST):
+                if any(cfg in x for x in _strs(node.value)):
+                    for t in node.targets:
+                        if isinstance(t, _ast.Name):
+                            var_names.add(t.id)
+            elif isinstance(node, _ast.AnnAssign) and node.value is not None:
+                if any(cfg in x for x in _strs(node.value)):
+                    if isinstance(node.target, _ast.Name):
+                        var_names.add(node.target.id)
+        if var_names:
+            for node in _ast.walk(tree):
+                if not isinstance(node, _ast.Call):
+                    continue
+                fn = node.func
+                nm = fn.id if isinstance(fn, _ast.Name) else (
+                    fn.attr if isinstance(fn, _ast.Attribute) else None)
+                if nm != 'open' or not node.args:
+                    continue
+                a0 = node.args[0]
+                # 第 1 参数是 var（Name）或含 var 的表达式
+                refs = set()
+                for n in _ast.walk(a0):
+                    if isinstance(n, _ast.Name):
+                        refs.add(n.id)
+                if not (refs & var_names):
+                    continue
+                mode = _mode_of(node)
+                if mode and any(c in mode for c in 'wax'):
                     hit = True
                     break
-            # ④ VAR 被赋给另一个变量再写
-            if re.search(r"open\(\s*" + re.escape(var) + r"[^)]*\)\s*\.write", v):
-                hit = True
-                break
         if hit:
             gens.append(f)
-    return gens
+            continue
 
+        # ③ json.dump(obj, open(...cfg...,'w'))
+        for node in _ast.walk(tree):
+            if not isinstance(node, _ast.Call):
+                continue
+            fn = node.func
+            nm = fn.id if isinstance(fn, _ast.Name) else (
+                fn.attr if isinstance(fn, _ast.Attribute) else None)
+            if nm != 'dump':
+                continue
+            # json.dump 的第 2 参数若是 open 调用
+            if len(node.args) >= 2 and isinstance(node.args[1], _ast.Call):
+                if _writes_cfg(node.args[1]):
+                    hit = True
+                    break
+        if hit:
+            gens.append(f)
+            continue
+
+        # ④ VAR -> add_argument(default=VAR) -> write(args.ATTR)
+        #    build_skin_words.py 的 DEF_VOICE 只读用（--voice），不能算 skin_voice 的写入者
+        arg_attr = set()
+        for node in _ast.walk(tree):
+            if not isinstance(node, _ast.Call):
+                continue
+            fn = node.func
+            nm = fn.id if isinstance(fn, _ast.Name) else (
+                fn.attr if isinstance(fn, _ast.Attribute) else None)
+            if nm != 'add_argument' or not node.args:
+                continue
+            opt = None
+            for c in _strs(node.args[0]):
+                if c.startswith('--'):
+                    opt = c[2:].replace('-', '_')
+                    break
+            if not opt:
+                continue
+            for kw in node.keywords:
+                if kw.arg == 'default':
+                    refs = set()
+                    for n in _ast.walk(kw.value):
+                        if isinstance(n, _ast.Name):
+                            refs.add(n.id)
+                    if refs & var_names:
+                        arg_attr.add(opt)
+        if arg_attr:
+            for node in _ast.walk(tree):
+                if not isinstance(node, _ast.Call):
+                    continue
+                fn = node.func
+                nm = fn.id if isinstance(fn, _ast.Name) else (
+                    fn.attr if isinstance(fn, _ast.Attribute) else None)
+                if nm != 'open' or not node.args:
+                    continue
+                attrs = set()
+                for n in _ast.walk(node.args[0]):
+                    if isinstance(n, _ast.Attribute) and isinstance(n.value, _ast.Name) \
+                       and n.value.id in ('args', 'a', 'ARGS'):
+                        attrs.add(n.attr)
+                if not (attrs & arg_attr):
+                    continue
+                mode = _mode_of(node)
+                if mode and any(c in mode for c in 'wax'):
+                    hit = True
+                    break
+        if hit:
+            gens.append(f)
+            continue
+
+        # ⑤ VAR 传给函数，函数内语义相关的形参被写
+        #    extract_cv_voice.py: DEF_MAP -> run(..., a.map or DEF_MAP, ...)
+        #                         def run(..., map_path, ...) -> open(map_path,'w')
+        cfg_stem = cfg[:-5] if cfg.endswith('.json') else cfg
+        cfg_words = set(w for w in re.split(r'[_.]', cfg_stem) if len(w) >= 3)
+        called_with_var = False
+        for node in _ast.walk(tree):
+            if not isinstance(node, _ast.Call):
+                continue
+            allargs = list(node.args) + [k.value for k in node.keywords]
+            for a in allargs:
+                refs = set()
+                for n in _ast.walk(a):
+                    if isinstance(n, _ast.Name):
+                        refs.add(n.id)
+                if refs & var_names:
+                    called_with_var = True
+                    break
+            if called_with_var:
+                break
+        if called_with_var:
+            var_words = set()
+            for vn in var_names:
+                var_words |= set(w for w in re.split(r'[_.]', vn.lower()) if len(w) >= 3)
+            for node in _ast.walk(tree):
+                if not isinstance(node, _ast.FunctionDef):
+                    continue
+                for x in node.args.args:
+                    pn = x.arg
+                    if pn == 'self':
+                        continue
+                    pn_w = set(w for w in re.split(r'[_.]', pn.lower()) if len(w) >= 3)
+                    related = bool(pn_w & cfg_words) or bool(pn_w & var_words) \
+                        or any(w in pn.lower() for w in cfg_words)
+                    if not related:
+                        continue
+                    for sub in _ast.walk(node):
+                        if not isinstance(sub, _ast.Call):
+                            continue
+                        fn = sub.func
+                        nm = fn.id if isinstance(fn, _ast.Name) else (
+                            fn.attr if isinstance(fn, _ast.Attribute) else None)
+                        if nm != 'open' or not sub.args:
+                            continue
+                        refs2 = set()
+                        for n in _ast.walk(sub.args[0]):
+                            if isinstance(n, _ast.Name):
+                                refs2.add(n.id)
+                        if pn not in refs2:
+                            continue
+                        mode = _mode_of(sub)
+                        if mode and any(c in mode for c in 'wax'):
+                            hit = True
+                            break
+                    if hit:
+                        break
+                if hit:
+                    break
+        if hit:
+            gens.append(f)
+
+    return gens
 
 def check_diag_dependencies():
     """③ 代码里读 `.diag/` 的地方（不进版本库 ⇒ 换机器断链）。
@@ -436,6 +647,8 @@ def main():
             'orphan_generators': len(orph_gen),
             'configs_not_in_pipeline': len([x for x in orph_cfg
                                             if x.get('status') == 'NOT_IN_PIPELINE']),
+            'configs_partial': len([x for x in orph_cfg
+                                    if x.get('status') == 'PARTIAL']),
             'configs_no_generator': len([x for x in orph_cfg
                                          if x.get('status') == 'NO_WRITER']),
             'configs_missing': len([x for x in orph_cfg
@@ -463,11 +676,15 @@ def main():
     print('\n② 画廊配置覆盖（%d 个运行时配置）：' % len(RUNTIME_CONFIGS))
     print('-' * 74)
     print('  %-26s %-18s %s' % ('配置', '状态', '写入点'))
-    ICON = {'OK': '✅ 在管道', 'NOT_IN_PIPELINE': '❌ 不在管道',
+    ICON = {'OK': '✅ 在管道', 'PARTIAL': '⚠️ 部分在管道',
+            'NOT_IN_PIPELINE': '❌ 不在管道',
             'NO_WRITER': '❌ 无写入点', 'MISSING_ON_DISK': '❌ 磁盘缺失'}
     for x in orph_cfg:
-        g = ','.join(x.get('generators') or [])[:34]
+        g = ','.join(x.get('generators') or [])[:32]
         print('  %-26s %-18s %s' % (x['config'], ICON.get(x['status'], x['status']), g))
+        ow = x.get('orphan_writers') or []
+        if ow:
+            print('    %-18s 孤儿写入者（不在管道）: %s' % ('', ', '.join(ow[:4])))
 
     print('\n③ .diag/ 依赖（换机器会断链）：%d 行' % len(diag_dep))
     print('-' * 74)

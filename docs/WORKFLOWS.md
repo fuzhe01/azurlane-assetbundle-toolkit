@@ -13589,3 +13589,110 @@ H：anim_state 时序倒置
    ⇒ 本轮重建的 anim_state 要等**下一轮** live2d 才被消费
    ⇒ 症状从"全部硬切"变成"比游戏慢一版"
 ```
+
+---
+
+## WF-172 第五轮修复：D 写入者检测改 ast + H 时序倒置（2026-12-09 21:55）
+
+### D：假写入者与 any() 掩盖 —— 我改了 8 次才对
+
+审核实测的两处证据链造假：
+```
+① skin_voice.json 判 OK 是**证据链造假**
+   报的写入者 build_skin_words.py 对它只读：
+     L45  DEF_VOICE = ...'skin_voice.json'
+     L314 add_argument('--voice', default=DEF_VOICE)   ← 只读用
+     L371 open(a.out, 'wb')                           ← 写的是 skin_words
+   真写入者 extract_cv_voice.py 反而漏识别（DEF_MAP L43，写操作 L745）
+
+② any() 掩盖 6 个配置的孤儿写入者
+   同一份报告里 ① 说这些脚本"完全无引用"、② 却拿它们掩盖
+```
+
+### 我的 8 次尝试（前 7 次都被击穿）
+
+| 次 | 判据 | 被什么击穿 |
+|---|---|---|
+| 1 | cfg 名附近 400 字符内有写操作 | 误判读者为写者 |
+| 2 | 加 `open(VAR,'w')` | 全文搜，VAR 撞名误报 |
+| 3 | 加 `add_argument(default=VAR)` | 只查 default，不查 attr 被写 |
+| 4 | 取出 attr 再查 `open(a.attr,'w')` | 修对了 skin_voice，但漏 extract_cv_voice |
+| 5 | 加「形参被写」 | `def prep(p,n)` 的 p 被写就认，过宽 |
+| 6 | mode 判 `mode_part` | `'utf-8'` 的 `'utf'` 匹配 `[rwaxb+t]` ⇒ 纯读判写 |
+| 7 | MODE_LIT 精确匹配 | 好些，但 `build_cg_slots` 的 IDX 仍误报 |
+| **8** | **整体改 ast** | **15/15 正确** |
+
+**这一串失败的共同教训**：判据形态本身错了（在源码文本上做正则），
+补丁越打越复杂，每个补丁都制造新漏洞。换 ast 后一次到位。
+
+### AST 判据（5 条）
+
+```
+① open(...) 的 mode 取第 2 位置参数或 mode= 关键字（AST 节点，不是文本）
+② 第 1 参数展开成所有字符串常量，含 cfg 名 且 mode 含 w/a/x ⇒ 写
+③ 变量间接：VAR = <含 cfg> ⇒ VAR 被用作 open 第 1 参数（AST 比较 Name 节点身份）
+④ VAR → add_argument('--xxx', default=VAR) → open(args.xxx,'w')
+⑤ VAR 传给函数，函数内**语义相关**的形参被写
+   （形参名必须与 cfg 词根或 VAR 词根相关，否则 def prep(p,n) 会误命中）
+```
+
+### 实测：15/15 全部识别正确
+
+```
+index.json              -> build_gallery_index.py（终于不误报 build_cg_slots）
+skin_voice.json         -> extract_cv_voice.py      ✅ 真写入者
+skin_words.json         -> build_skin_words.py      ✅
+anim_state.json         -> extract_anim_state.py    ✅
+其余 11 个全部正确
+```
+
+### any() 改成三态
+
+```
+ALL_IN_PIPE    全部写入者都在管道  ⇒ ✅ 在管道
+PARTIAL        部分在管道          ⇒ ⚠️ 部分在管道 + 列出孤儿写入者
+NONE_IN_PIPE   全都不在管道        ⇒ ❌ 不在管道
+```
+
+实测：**9 个 ✅ / 6 个 ⚠️**，每个 ⚠️ 都列出 1-3 个孤儿写入者
+（如 `motion_chain` 的 `build_clip_state_carry` / `build_state_set_from_interaction` / `build_talisman_state`）
+
+⇒ 不再自相矛盾，且暴露了真实缺口
+
+### H：anim_state 时序倒置
+
+```
+审核实测：
+  live2d 是第 11 阶段，l2d_configs 是第 19 阶段
+  ⇒ 本轮重建的 anim_state 要等**下一轮** live2d 才被消费
+  ⇒ 症状从"全部硬切"变成"比游戏慢一版"
+  ⇒ 且 `if os.path.isfile(...)` 永远 True，降级路径形同虚设
+
+修法：把 extract_anim_state 从 l2d_configs 移进 st_live2d，
+      放在 apply_motion_fades **之前**
+
+验证：extract_anim_state(L1116) < apply_motion_fades(L1125) ✅
+      l2d_configs 里无重复 ✅
+```
+
+### 踩坑：用 grep 判断"代码顺序"会命中注释
+
+```
+我第一次验证时序时用 s.find('extract_anim_state') 与 s.find('apply_motion_fades')
+但这两个名字在**注释里**也出现（L1096 和 L1100）
+⇒ 得出"顺序错"的误判
+
+修法：用 `run\(\s*\[PY,\s*'([^'"]+\.py)'` 正则只匹配**真实调用**
+     或在 ast 里遍历 Call 节点
+```
+
+**通用判据**：验证「代码顺序」时，必须只看真实调用（ast 或 run 正则），
+不能对全文 find —— 注释里的名字会误导。
+
+### 未修（下一轮）
+
+```
+E：区间截断已有 200 行上限，但极端区间仍会截（当前实测最大 span 82，不触发）
+   —— 可记待办
+C：.diag 依赖 59 行里是否还有残留误报，需再抽检
+```
