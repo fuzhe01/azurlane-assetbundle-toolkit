@@ -918,6 +918,115 @@ console.log('\n=== ⑭ H5 whitelist null ===');
       '白名单=3(t1+2+3)');
 }
 
+// ══════════ ⑮ 审核 #6：补齐 12 个零断言字段（5 条已被证明是假绿）══════════
+console.log('\n=== ⑮ 补零断言字段（#6）===');
+{
+  /* ## 审核实测的 5 条假绿（改代码不 FAIL）
+     ```
+     renderMotion  clip 数  → 0      => 126/0
+     renderMotion  组名     → '—'    => 126/0
+     renderOverride 条目数  → 0      => 126/0
+     renderState   残留组 if(false)  => 126/0
+     renderMotion  回落依据 if(false)=> 126/0
+     ```
+  */
+  function findSec3(title) {
+    return doc._byId['l2hud-panel'].querySelectorAll('.l2hud-sec').find(function (s) {
+      const sm = s.querySelector('summary');
+      return sm && String(sm.textContent).indexOf(title) === 0;
+    });
+  }
+  function kvOf(sec) {
+    return sec.querySelectorAll('.l2hud-kv').map(function (e) { return e.textContent; });
+  }
+
+  // ① 组名
+  window.__l2Hud = makeSnap({ motion: { name: 'idle7', clips: ['a'], fallback: null } });
+  P.render(window.__l2Hud);
+  has('★ #6 动作.组名=idle7', kvOf(findSec3('动作')).join('|'), '组名=idle7');
+
+  // ② clip 数
+  window.__l2Hud = makeSnap({ motion: { name: 'g', clips: ['a', 'b', 'c'], fallback: null } });
+  P.render(window.__l2Hud);
+  has('★ #6 动作.clip 数=3', kvOf(findSec3('动作')).join('|'), 'clip 数=3');
+  // 阴性
+  window.__l2Hud = makeSnap({ motion: { name: 'g', clips: ['a'], fallback: null } });
+  P.render(window.__l2Hud);
+  has('★ #6 阴性 clip 数=1', kvOf(findSec3('动作')).join('|'), 'clip 数=1');
+  notHas('★ #6 阴性 不再有 clip 数=3',
+         kvOf(findSec3('动作')).join('|'), 'clip 数=3');
+
+  // ③ 回落依据
+  window.__l2Hud = makeSnap({ motion: { name: 'g', clips: ['a'], fallback: 'main_1' } });
+  P.render(window.__l2Hud);
+  has('★ #6 动作.回落依据=main_1',
+      kvOf(findSec3('动作')).join('|'), '回落依据=main_1');
+  // 阴性：无 fallback 时不显示
+  window.__l2Hud = makeSnap({ motion: { name: 'g', clips: ['a'], fallback: null } });
+  P.render(window.__l2Hud);
+  notHas('★ #6 阴性 无 fallback 不显示回落依据',
+         kvOf(findSec3('动作')).join('|'), '回落依据=');
+
+  // ④ 残留组
+  window.__l2Hud = makeSnap({ state: { total: 10, lit: ['a'], litCount: 1,
+    stale: ['ArtMesh5', 'ArtMesh7'] } });
+  P.render(window.__l2Hud);
+  has('★ #6 状态.残留组=2 个',
+      kvOf(findSec3('状态')).join('|'), '残留组=2 个');
+  // 阴性：无残留不显示
+  window.__l2Hud = makeSnap({ state: { total: 10, lit: ['a'], litCount: 1, stale: [] } });
+  P.render(window.__l2Hud);
+  notHas('★ #6 阴性 无残留不显示', kvOf(findSec3('状态')).join('|'), '残留组=');
+
+  // ⑤ 注入条目数
+  window.__l2Hud = makeSnap({ override: { count: 3, list: [
+    { id: 'P1', value: 1, on: true, missing: false, actual: 1, applied: true },
+    { id: 'P2', value: 2, on: true, missing: false, actual: 2, applied: true },
+    { id: 'P3', value: 3, on: false, missing: false, actual: 0, applied: null }] } });
+  P.render(window.__l2Hud);
+  has('★ #6 注入.条目数=3', kvOf(findSec3('注入')).join('|'), '条目数=3');
+  // 阴性
+  window.__l2Hud = makeSnap({ override: { count: 0, list: [] } });
+  P.render(window.__l2Hud);
+  has('★ #6 阴性 注入.条目数=0', kvOf(findSec3('注入')).join('|'), '条目数=0');
+  notHas('★ #6 阴性 不再有 条目数=3', kvOf(findSec3('注入')).join('|'), '条目数=3');
+
+  // ⑥ 落账（actor）
+  window.__l2Hud = makeSnap({ machine: Object.assign({}, makeSnap().machine,
+    { actor: '12345' }) });
+  P.render(window.__l2Hud);
+  has('★ #6 机器.落账=#45', kvOf(findSec3('机器')).join('|'), '落账=#45');
+
+  // ⑦ 按住（active）
+  window.__l2Hud = makeSnap({ machine: Object.assign({}, makeSnap().machine,
+    { active: 'TouchDrag8' }) });
+  P.render(window.__l2Hud);
+  has('★ #6 机器.按住=TouchDrag8',
+      kvOf(findSec3('机器')).join('|'), '按住=TouchDrag8');
+
+  // ⑧ 参数清单.模型参数总数
+  window.__l2Hud = makeSnap({ paramList: { count: 582,
+    list: [{ id: 'P', min: -1, max: 1, def: 0 }] } });
+  P.render(window.__l2Hud);
+  has('★ #6 参数清单.模型参数总数=582',
+      kvOf(findSec3('参数清单')).join('|'), '模型参数总数=582');
+
+  // ⑨ 取景.model.scale
+  window.__l2Hud = makeSnap({ view: { zoom: 1, offX: 0, offY: 0,
+    dragScale: 1.5, scale: 0.777 } });
+  P.render(window.__l2Hud);
+  has('★ #6 取景.model.scale=0.777',
+      kvOf(findSec3('取景')).join('|'), 'model.scale=0.777');
+
+  // ⑩ 调色板.模型
+  window.__l2Hud = makeSnap({ palette: { axes: 4, axisIds: [], panelIdx: 1,
+    values: {}, model: 'testmodel', count: 0,
+    cycle: function () {}, reset: function () {} } });
+  P.render(window.__l2Hud);
+  has('★ #6 调色板.模型=testmodel',
+      kvOf(findSec3('调色板')).join('|'), '模型=testmodel');
+}
+
 console.log('\n' + '='.repeat(64));
 console.log('SUMMARY pass=' + pass + ' fail=' + fail);
 console.log('='.repeat(64));

@@ -4231,6 +4231,33 @@ async function renderLive2D(s, sk){
        改了 model3（如移除 LipSync 组）不换 URL 就永远读到旧配置
        —— 实测移除 LipSync 后运行时 lipSyncIds 仍是 ['ParamMouthOpenY']。 */
     const mdl=await L2M.from(P+model+'/'+sk.live2dBase+'.model3.json'+'?v='+ASSET_VER,{autoInteract:false});
+
+      /* ═══ 🔴 2026-12-10 审核 #1/#2/#4 修复：模型就绪后预热 motion3 曲线 ═══
+         ## 上一版三个问题
+         ```
+         #1 预热调用点用 __l2SkinKey()，而它恒返回 ''
+            ⇒ if(sk) 永不成立 ⇒ fetch count=0
+         #2 写端 key 用 __l2SkinKey()（空），读端用 currentSkinKey()（aerbien_3）
+            ⇒ 即使 #1 修好，写 "|idle" 读 "aerbien_3|idle" 也读不到
+         #4 只在首帧预热一次，切组不重预热
+         ```
+         ## 修法（三处一并）
+         ```
+         ① 用 sk.key（皮肤对象的 key，可靠来源）
+         ② 写端 key 与读端统一：都用 <skinKey>|<group>
+            readDiff 读的是 currentSkinKey()，其最终来源是 im.settings.name
+            而 live2dBase === key ⇒ settings.name === sk.key ⇒ 两端天然一致
+         ③ 挂到 __l2play 上：换组后重新预热（见下方 __l2WarmMotion3 包装）
+         ```
+      */
+      try{
+        if(window.__l2WarmMotion3 && sk && sk.key){
+          const _mm0 = mdl && mdl.internalModel && mdl.internalModel.motionManager;
+          const _g0 = (_mm0 && _mm0.state && _mm0.state.currentGroup) || 'idle';
+          window.__l2WarmMotion3(String(sk.key), String(_g0));
+        }
+      }catch(e){}
+
     /* ═══ 🔴 S803 Live2D 自己钳 dt 上限（保住 PIXI 100ms 保护的本意）═══
        ## 为什么需要（S794 把 PIXI 钳制拆成 Infinity）
        ```
@@ -8174,37 +8201,81 @@ mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }
        ```
     */
     try{
-      window.__l2MotionTime = function(){
+window.__l2MotionTime = function(){
         try{
-          const mdl = window.__l2ModelRef ? window.__l2ModelRef() : null;
-          const mm = mdl && mdl.internalModel && mdl.internalModel.motionManager;
-          if(!mm) return null;
-          // ① Cubism 内部的 userTimeSeconds（若可得）
-          const cm = mm.state && mm.state.currentMotion;
-          const coreM = mdl.internalModel.coreModel;
-          if(coreM && coreM._model && typeof coreM._model.userTimeSeconds === 'number'){
-            return coreM._model.userTimeSeconds;
-          }
-          // ② 退化：用我们自己的起播时刻
-          if(typeof window.__l2MotionStartedAt === 'number'){
-            return (window.__l2Now ? window.__l2Now() : performance.now())/1000
-                   - window.__l2MotionStartedAt;
+          /* ═══ 🔴 2026-12-10 审核 #3 修复：改用页面已有的正确时间源 ═══
+             ## 上一版的三个错
+             ```
+             ① coreModel._model.userTimeSeconds   —— vendor 里不存在
+                （穷举 vendor：裸 userTimeSeconds 0 次，14 处全是 _userTimeSeconds）
+             ② mm.state.currentMotion             —— MotionState 没这个字段（0 次）
+             ③ 退化到 now/1000 - __l2MotionStartedAt —— 那是**墙钟**，不是动作时间
+                实测：vendor queue._userTimeSeconds=42 / _timingOf=3.5 / 墙钟差=1
+             ⇒ 主分支是死代码，退化路径语义错
+             ```
+             ## 修法
+             ```
+             复用同闭包的 _timingOf(_curEntry())：
+               elapsed = entry._stateTimeSeconds - entry._startTimeSeconds
+             这是**动作自身已播放秒数**，与曲线时间轴同一坐标系
+             ```
+             ## 为什么必须与曲线同坐标系
+             ```
+             readDiff 的 want = _segValueAt(curve, t)
+             曲线的 t 是**动作时间轴**的秒数
+             ⇒ t 必须来自动作 elapsed，不能是墙钟
+             ```
+          */
+          if(typeof _curEntry === 'function' && typeof _timingOf === 'function'){
+            const tm = _timingOf(_curEntry());
+            if(tm && typeof tm.elapsed === 'number' && isFinite(tm.elapsed)){
+              return tm.elapsed;
+            }
           }
           return null;
         }catch(e){ return null; }
       };
-      /* 组切换时记录起播时刻（挂在 play 入口上） */
-      if(!window.__l2MotionStartedAtHook){
-        window.__l2MotionStartedAtHook = true;
-        const _origPlay = window.__l2play;
-        if(typeof _origPlay === 'function'){
-          window.__l2play = function(){
-            window.__l2MotionStartedAt =
-              (window.__l2Now ? window.__l2Now() : performance.now())/1000;
-            return _origPlay.apply(this, arguments);
-          };
+/* ═══ 2026-12-10 审核 #4 修复：换组后重新预热曲线 ═══
+           ## 上一版的两个问题
+           ```
+           #4 预热只在模型首帧调一次（renderLive2D 内），切组不再预热
+              ⇒ __l2play('touch_drag8') 后 diff 立刻退回 no-curve-table
+           另：__l2MotionStartedAt 已无用（__l2MotionTime 改用 _timingOf）
+              ⇒ 移除墙钟记录，改成「换组重预热」
+           ```
+           ## 判据
+           ```
+           包装后：__l2play(group) ⇒ 若 group 变了且 __l2Motion3Cache 无该键
+                                    ⇒ 触发一次 __l2WarmMotion3(skinKey, group)
+           ```
+        */
+        if(!window.__l2PlayWarmHook){
+          window.__l2PlayWarmHook = true;
+          const _origPlay = window.__l2play;
+          if(typeof _origPlay === 'function'){
+            window.__l2play = function(group){
+              const r = _origPlay.apply(this, arguments);
+              try{
+                const g = String(group || '');
+                if(g && window.__l2WarmMotion3){
+                  const mdl = window.__l2ModelRef ? window.__l2ModelRef() : null;
+                  const im2 = mdl && mdl.internalModel;
+                  // skinKey 与 readDiff 同源：settings.name（= model3 文件名 = skin key）
+                  const skin = (im2 && im2.settings && im2.settings.name)
+                    ? String(im2.settings.name) : '';
+                  if(skin){
+                    const k = skin + '|' + g;
+                    if(!window.__l2Motion3Cache
+                       || !window.__l2Motion3Cache[k]){
+                      window.__l2WarmMotion3(skin, g);
+                    }
+                  }
+                }
+              }catch(e){}
+              return r;
+            };
+          }
         }
-      }
     }catch(e){}
 
     /* ⑩b 调色板状态出口（2026-12-10 批15 审计发现）
@@ -8346,14 +8417,27 @@ mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }
             });
         }catch(e){ return Promise.resolve(0); }
       };
-      /* 首帧预热当前组 */
-      try{
-        const sk = (typeof window.__l2SkinKey === 'function') ? window.__l2SkinKey() : '';
-        const mdl0 = window.__l2ModelRef ? window.__l2ModelRef() : null;
-        const mm0 = mdl0 && mdl0.internalModel && mdl0.internalModel.motionManager;
-        const g0 = (mm0 && mm0.state && mm0.state.currentGroup) || 'idle';
-        if(sk) window.__l2WarmMotion3(sk, g0);
-      }catch(e){}
+      /* ═══ 🔴 2026-12-10 审核 #1 修复：首帧预热挪进 renderLive2D ═══
+         ## 上一版的错（P0 的第六种形态）
+         ```
+         const sk = window.__l2SkinKey();          // 恒返回 ''
+         if(sk) window.__l2WarmMotion3(sk, g0);    // ← 永不执行
+         实测：fetch count = 0，cache keys = []，diff.source='no-curve-table'
+         ⇒ H1 的 URL 修好了，但整条链从源头就没启动
+         ```
+         ## 为什么 __l2SkinKey() 恒为空
+         ```
+         三条兜底全是「只读不写」：
+           l2State.skinKey   1 处引用 / 0 处赋值
+           __l2CurSkin       1 处引用 / 0 处赋值
+           #l2sel            元素在 HTML 里不存在
+         ```
+         ## 修法
+         ```
+         预热移进 renderLive2D(s, sk) —— 那里的 sk 是皮肤对象，
+         sk.key 是可靠来源（全库 live2dBase === key）
+         ```
+      */
     }catch(e){}
 
     /* ⑨ 自动 install HUD 面板（批14-2）

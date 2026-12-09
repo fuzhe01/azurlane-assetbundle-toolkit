@@ -15043,3 +15043,85 @@ D:\AzurLaneLuaScripts\CN\view\ship\live2d.lua
   从 lua 原文解析并逐条比对，才证明这个 3 是对的
 ⇒ 判据必须落在**真源**上，不能落在"我抄的注释"上
 ```
+
+---
+
+## WF-189 差分链路真正接通（2026-12-10 04:30）
+
+### 审核给了一句最准的话
+
+> **「改对了部件，整机不工作」**
+
+H1 的 URL 修好了（真 HTTP 200 / 240146 B），H2 的 `readDiff` 分支也对，
+但**整条链从源头就没启动**。
+
+### 四个连在一起的断点
+
+| # | 断点 | 实证 |
+|---|---|---|
+| **#1** | 预热调用点 `const sk = __l2SkinKey()` **恒返回 ''** | `l2State.skinKey` 1 引用/0 赋值；`__l2CurSkin` 1/0；`#l2sel` 元素不存在 |
+| **#2** | 写端 key=`''+'|'+group`、读端 key=`'aerbien_3|idle'` | 两端 skinKey 来源不同 |
+| **#3** | `__l2MotionTime` 引用的 vendor 字段不存在 | 裸 `userTimeSeconds` 0 次（14 处全是 `_userTimeSeconds`）、`state.currentMotion` 0 次 |
+| **#4** | 预热只调一次，切组不重预热 | 换组后立刻退回 `no-curve-table` |
+
+**#1 是 P0 的第六种形态**：URL 修好了，`if(sk)` 永不成立，`fetch` 一次都不发。
+
+### 修法（四处一并）
+
+```
+① 预热挪进 renderLive2D(s, sk)，用 sk.key
+   （那里 sk 是皮肤对象，live2dBase === key）
+② 缓存键两端统一为 settings.name（= model3 文件名 = skin key）
+③ __l2MotionTime 改用 _timingOf(_curEntry()).elapsed
+   —— 页面早有正确时间源，且与曲线时间轴同坐标系
+④ __l2play 包装：换组时若 cache 缺键则重预热
+```
+
+### #3 的一个细节值得记住
+
+```
+上一版退化路径用「墙钟差」，看似能用，实测三个值全不同：
+  vendor queue._userTimeSeconds = 42   （真动作钟）
+  页面 _timingOf(elapsed)       = 3.5  （动作自身 elapsed）
+  墙钟差                         = 1
+⇒ 墙钟 ≠ 动作时间。曲线 t 必须来自动作 elapsed，否则 want 全错。
+```
+
+### 新增端到端验证（审核要求）
+
+```
+审核：「不能只测部件，要验整链」
+⇒ scripts/diag/verify_diff_chain.py，20 条判据：
+   ① 预热用 sk.key（不是 __l2SkinKey）
+   ② 写端/读端 skinKey 同源
+   ③ __l2MotionTime 用 _timingOf 且不含死字段
+   ④ __l2play 换组重预热
+   ⑤ 真 HTTP 200
+   ⑥ 缓存键格式两端一致
+SUMMARY pass=20 fail=0
+```
+
+### #6：12 个零断言字段
+
+```
+审核实测 5 条变异不 FAIL（改代码仍 126/0）：
+  clip 数 → 0 / 组名 → '—' / 条目数 → 0 / 残留组 if(false) / 回落依据 if(false)
+
+⇒ 补 16 条断言（含 6 阴性），面板自测 126 → 142
+```
+
+### 一条反复出现的模式
+
+```
+本会话的「假绿」已经数到 9 种：
+  1 崩溃当通过   2 崩溃当抓到   3 同源自比
+  4 归因错       5 名字骗人     6 数字拼接
+  7 部件对整机不通  8 死字段兜底   9 零断言字段
+
+第 7 种（部件对整机不通）在本会话出现了 3 次：
+  · SCREENOF 的 TDZ（改用 SCREENIN 才通）
+  · H1 的 URL（改用 ../ 才通）
+  · 预热的 skinKey（改用 sk.key 才通）
+⇒ 共同点：**局部单测全绿，端到端一次没跑**
+⇒ 判据：任何"数据链"改动，必须有一条**从源头到消费端**的验证
+```
