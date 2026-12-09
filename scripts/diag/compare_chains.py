@@ -76,52 +76,47 @@ def main():
         #   ③ lid 数字前缀 == sid            （编号规则，全库 96% 成立）
         _lid_owner = {}
         _paint_sid = {}
-        _all_sids = set()
+        _sid2paint = {}
         for _sid, _row in tpl.items():
             if not isinstance(_row, dict):
                 continue
-            _all_sids.add(str(_sid))
             _p = str(_row.get('painting') or '')
             if not _p:
                 continue
+            _sid2paint[str(_sid)] = _p
             _paint_sid.setdefault(_p, set()).add(str(_sid))
             for _lid in (_row.get('ship_l2d_id') or []):
                 _lid_owner[str(_lid)] = _p
         _this_sids = _paint_sid.get(m, set())
+        _prefix_sorted = sorted(_sid2paint.keys(), key=len, reverse=True)
+
+        def _owner_of(lid, sid):
+            """🔴 2026-12-09 最终判据：前缀最长匹配 → sid 兜底 → lid 列表最后。
+            ## 为什么是这个顺序（用户两次实测打回后确立）
+            ```
+            三处证据都会说谎：
+              lid 列表  有 18 个 painting「抄了前一个皮肤」
+                        （buleisite_3 用 89903101 = buleisite_2 的段）
+              sid       1.5% 脏数据（19903239 写 199041，用户实测否定）
+              数字前缀  98.6% 有效，且与用户实测一致
+            ⇒ 前缀优先；前缀无归属（56 行短号 lid）才用 sid；lid 列表最后。
+            ```
+            """
+            _rs = str(lid)
+            for _s in _prefix_sorted:
+                if _rs.startswith(_s):
+                    return _sid2paint.get(_s)
+            if sid is not None:
+                _p = _sid2paint.get(str(sid))
+                if _p:
+                    return _p
+            return _lid_owner.get(_rs)
 
         src_params = set()
         for r in rows:
             if not isinstance(r, dict):
                 continue
-            _rid = r.get('id')
-            _rid_s = str(_rid) if _rid is not None else ''
-            _by_lid = (_lid_owner.get(_rid_s) == m) if _rid_s else False
-            _by_prefix = any(_rid_s.startswith(s) for s in _this_sids) if _rid_s else False
-            _by_sid = str(r.get('ship_skin_id')) in _this_sids
-            # ═══ 🔴 2026-12-09 四次修：`ship_skin_id` 的**冲突排除规则** ═══
-            # ## 缺陷（用户实测两次打回后定位）
-            # ```
-            # lid=19903222/230/235/236/239 这 5 行：
-            #   数字前缀 = 199032（属于 ankele iqi_3）      ⇒ 指向 ankele iqi_3
-            #   lid 列表  = 在 ankele iqi_3 的 43 个里       ⇒ 指向 ankele iqi_3
-            #   行内 sid  = 199041（qiershazhi_2）           ⇒ 指向 qiershazhi_2
-            # ⇒ 三路里**两路指 ankele iqi_3、一路指 qiershazhi_2**
-            # ⇒ 用户实测「ankeleiqi_3 的 TouchDrag20 点击有效」
-            # ⇒ 行内 sid 是**错的**，不能采信
-            # ```
-            # ## 规则
-            # `ship_skin_id` 只在「不与其他两路冲突」时才作为独立证据：
-            #   若该 lid 的数字前缀或 lid 列表**已明确指向别的皮肤**
-            #   ⇒ 本行的 `ship_skin_id` 视为脏数据，不参与归属判定
-            #   若都不指向（prefix/lid 列表都没命中）⇒ `ship_skin_id` 是唯一线索，采信
-            _claimed_elsewhere = False
-            if _rid_s:
-                if _lid_owner.get(_rid_s) not in (None, m):
-                    _claimed_elsewhere = True       # lid 列表指向别的皮肤
-                elif any(_rid_s.startswith(s) for s in _all_sids) and not _by_prefix:
-                    _claimed_elsewhere = True       # 数字前缀指向别的皮肤
-            _use_sid = _by_sid and not _claimed_elsewhere
-            if not (_by_lid or _by_prefix or _use_sid):
+            if _owner_of(r.get('id'), r.get('ship_skin_id')) != m:
                 continue
             at = r.get('action_trigger')
             p = r.get('parameter')

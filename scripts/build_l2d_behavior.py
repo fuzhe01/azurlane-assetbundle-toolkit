@@ -153,21 +153,77 @@ def lid_owner_map():
 
 
 def _all_sid_set():
-    """全库所有 sid（str 集合）。用于判断「lid 数字前缀是否指向别的皮肤」。
+    """全库所有 sid（str 集合），**按长度降序**（前缀最长匹配用）。
 
-    ## 为什么需要（2026-12-09）
+    ## 为什么需要（2026-12-09，用户两次实测打回后的正解）
     ```
-    lid=19903222 这类行同时被两个皮肤认领时的裁决依据：
-      数字前缀 199032 → ankele iqi_3
-      行内 sid 199041 → qiershazhi_2
-    要判断"前缀是否明确指向别处"，就必须知道**全库有哪些 sid 前缀**，
-    否则 `19903222.startswith('199041')` 为 False，会被误判成"前缀没指向任何皮肤"。
+    真源三处证据都会说谎，但证据强度不同：
+
+    【lid 列表】不可信 —— 18 个 painting 的 lid 列表「抄了前一个皮肤」
+      例：buleisite_3(sid=899032) 的 lid 是 89903101... = buleisite_2(sid=899031) 的段
+          shi_2(205161) 用 20515101、fulici_3(407042) 用 40704101、
+          naximofu_3/4(799022/799023) 用 79902101、anninvwang_3 用 960012101
+      ⇒ 用 lid 列表判归属，会把整片数据搬到隔壁皮肤
+
+    【ship_skin_id】1.5% 行是脏数据
+      例：lid=19903239 的行写 sid=199041，但用户实测
+          「ankeleiqi_3 的 idle 下 TouchDrag20 点击有效」
+
+    【lid 数字前缀】98.6% 有效，且与用户实测一致
+      例：19903239 前缀 199032 → ankele iqi_3 ✅（用户实测）
+          89903115 前缀 899031 → buleisite_2 ✅
+    ```
+
+    ## 判据（最终）
+    ```
+    ① 先按 lid 数字前缀最长匹配（98.6% 的行能定）
+    ② 前缀无归属时（56 行，都是 lid=101/102/201 这种无前缀短号）才用 ship_skin_id
+    ⇒ lid 列表只作为「最后兜底」，不参与主判据
     ```
     """
     if not os.path.isfile(SKIN_TPL):
         return set()
     tpl = load(SKIN_TPL)
-    return {str(k) for k in tpl.keys()}
+    return sorted({str(k) for k in tpl.keys()}, key=len, reverse=True)
+
+
+def _sid_to_painting():
+    """sid(str) -> painting。前缀命中后用它反查模型名。"""
+    if not os.path.isfile(SKIN_TPL):
+        return {}
+    tpl = load(SKIN_TPL)
+    out = {}
+    for _sid, _row in tpl.items():
+        if isinstance(_row, dict):
+            _p = str(_row.get('painting') or '')
+            if _p:
+                out[str(_sid)] = _p
+    return out
+
+
+def owner_of_lid(lid, sid, prefix_cache, sid2paint, lid_owner, model):
+    """判定一行属于哪个 painting。返回 True 表示属于 `model`。
+
+    ## 判据优先级（2026-12-09 最终版，用户两次实测打回后确立）
+    ```
+    ① 数字前缀最长匹配        ← 主判据（98.6% 有效，与用户实测一致）
+    ② ship_skin_id           ← 前缀无归属时的兜底（56 行，无前缀短号 lid）
+    ③ lid 在皮肤表列表里      ← 最后兜底（列表本身有 18 处复制错，不可单独用）
+    ```
+    ⚠️ 顺序不能反：若把 ③ 放前面，buleisite_3 会把 buleisite_2 的数据抢走。
+    """
+    _rid = str(lid)
+    # ① 前缀最长匹配
+    for _s in prefix_cache:
+        if _rid.startswith(_s):
+            return sid2paint.get(_s) == model
+    # ② ship_skin_id 兜底（此时前缀完全无归属）
+    if sid is not None:
+        _p = sid2paint.get(str(sid))
+        if _p:
+            return _p == model
+    # ③ lid 列表最后兜底
+    return lid_owner.get(_rid) == model
 
 
 def motion_dir(model):
@@ -293,37 +349,20 @@ def build_model(model):
     # ```
     _lid_owner = lid_owner_map()      # lid(str) -> painting（来自 ship_skin_template）
     _sid_strs = {str(x) for x in sids}
-    # ═══ 🔴 2026-12-09 四次修：`ship_skin_id` 的**冲突排除规则** ═══
-    # ## 缺陷（用户实测两次打回后定位）
-    # ```
-    # lid=19903222/230/235/236/239 这 5 行同时被两个皮肤认领：
-    #   数字前缀 = 199032（ankele iqi_3）    ⇒ ankele iqi_3
-    #   lid 列表  = 在 ankele iqi_3 的 43 个里 ⇒ ankele iqi_3
-    #   行内 sid  = 199041（qiershazhi_2）    ⇒ qiershazhi_2
-    # ⇒ 两路指一个、一路指另一个
-    # ⇒ 用户实测「ankeleiqi_3 的 TouchDrag20 点击有效」⇒ 行内 sid 是错的
-    # ```
-    # ## 规则
-    # `ship_skin_id` 只在「不与其他两路冲突」时才作为独立证据；
-    # 若 lid 列表或数字前缀已明确指向别的皮肤 ⇒ 本行的 sid 视为脏数据。
-    _all_sids = _all_sid_set()        # 全库所有 sid（用于判断"前缀是否指向别处"）
+    # ═══ 🔴 2026-12-09 最终判据（用户两次实测打回后确立）═══
+    # 三处证据都会说谎，但强度不同：
+    #   lid 列表      不可信：18 个 painting 的 lid 列表「抄了前一个皮肤」
+    #   ship_skin_id  1.5% 脏数据（lid=19903239 写 sid=199041，用户实测否定）
+    #   数字前缀      98.6% 有效，且与用户实测一致
+    # ⇒ 前缀优先 → sid 兜底 → lid 列表最后
+    _prefix = _all_sid_set()
+    _sid2p = _sid_to_painting()
     mine = []
     for r in rows:
         if not isinstance(r, dict):
             continue
-        _rid = r.get('id')
-        _rid_s = str(_rid) if _rid is not None else ''
-        _by_lid = (_lid_owner.get(_rid_s) == model) if _rid_s else False
-        _by_prefix = any(_rid_s.startswith(s) for s in _sid_strs) if _rid_s else False
-        _by_sid = r.get('ship_skin_id') in sids
-        _claimed_elsewhere = False
-        if _rid_s:
-            if _lid_owner.get(_rid_s) not in (None, model):
-                _claimed_elsewhere = True
-            elif any(_rid_s.startswith(s) for s in _all_sids) and not _by_prefix:
-                _claimed_elsewhere = True
-        _use_sid = _by_sid and not _claimed_elsewhere
-        if not (_by_lid or _by_prefix or _use_sid):
+        if not owner_of_lid(r.get('id'), r.get('ship_skin_id'),
+                            _prefix, _sid2p, _lid_owner, model):
             continue
         mine.append(r)
 

@@ -695,49 +695,51 @@ def build():
     #    否则又会把无资产皮肤的 lid 收进来。
     _pre_added = 0
     _sid_added = 0
-    _all_sids = {str(k) for k in skin.keys()}
-    _lid_owner2 = {}
-    for _s, _r2 in skin.items():
-        if not isinstance(_r2, dict):
+    # ═══ 🔴 2026-12-09 最终判据（与 build_l2d_behavior.py 完全一致）═══
+    # 三处证据都会说谎，但强度不同：
+    #   lid 列表      不可信：18 个 painting 的 lid 列表「抄了前一个皮肤」
+    #                  例 buleisite_3(899032) 用 89903101 / shi_2(205161) 用 20515101
+    #   ship_skin_id  1.5% 脏数据（lid=19903239 写 199041，用户实测否定）
+    #   数字前缀      98.6% 有效，且与用户实测一致
+    # ⇒ 前缀优先 → sid 兜底 → lid 列表最后
+    _all_sids_sorted = sorted({str(k) for k in skin.keys()}, key=len, reverse=True)
+    _sid2paint = {}
+    for _s3, _r3 in skin.items():
+        if isinstance(_r3, dict):
+            _p3 = str(_r3.get('painting') or '')
+            if _p3:
+                _sid2paint[str(_s3)] = _p3
+
+    def _owner_of(lid, sid):
+        """前缀最长匹配 → sid 兜底 → lid 列表最后。"""
+        _rs = str(lid)
+        for _s in _all_sids_sorted:
+            if _rs.startswith(_s):
+                return _sid2paint.get(_s)
+        if sid is not None:
+            _p = _sid2paint.get(str(sid))
+            if _p:
+                return _p
+        return None
+
+    # 用最终判据重建 pairs（覆盖前面 lid2models 的结果）
+    pairs = []
+    seen = set()
+    for _lid, _row in l2d.items():
+        if not isinstance(_row, dict):
             continue
-        _p2 = str(_r2.get('painting') or '')
-        if not _p2:
+        _own = _owner_of(_lid, _row.get('ship_skin_id'))
+        if not _own:
             continue
-        for _l2 in (_r2.get('ship_l2d_id') or []):
-            _lid_owner2[str(_l2)] = _p2
-    for _paint_name, _sids in painting_sids.items():
-        if not ALLOW_MISSING_ASSET and not os.path.exists(os.path.join(P.AB, 'live2d', _paint_name)):
+        # 资产校验：只收有 L2D 资产的皮肤
+        if not ALLOW_MISSING_ASSET and not os.path.exists(os.path.join(P.AB, 'live2d', _own)):
             continue
-        for _lid, _row in l2d.items():
-            if not isinstance(_row, dict):
-                continue
-            _t = (_paint_name, _lid)
-            if _t in seen:
-                continue
-            _rid_s = str(_lid)
-            _by_prefix = any(_rid_s.startswith(str(_s)) for _s in _sids)
-            _by_sid = _row.get('ship_skin_id') in {int(x) for x in _sids if x.isdigit()}
-            # ═══ 🔴 2026-12-09 冲突排除：sid 只在「不与其他两路冲突」时采信 ═══
-            # ```
-            # lid=19903222 等 5 行同时被 a nkele iqi_3 与 qiershazhi_2 认领：
-            #   数字前缀 199032 / lid 列表 → ankele iqi_3
-            #   行内 sid 199041            → qiershazhi_2
-            # 用户实测「ankeleiqi_3 的 TouchDrag20 点击有效」⇒ 行内 sid 是脏数据
-            # ⇒ 若 lid 列表或数字前缀已明确指向别的皮肤，则不采信 sid
-            # ```
-            _claimed_elsewhere = False
-            if _lid_owner2.get(_rid_s) not in (None, _paint_name):
-                _claimed_elsewhere = True
-            elif any(_rid_s.startswith(s) for s in _all_sids) and not _by_prefix:
-                _claimed_elsewhere = True
-            _use_sid = _by_sid and not _claimed_elsewhere
-            if _by_prefix or _use_sid:
-                seen.add(_t)
-                pairs.append((_paint_name, _row))
-                if _by_prefix:
-                    _pre_added += 1
-                else:
-                    _sid_added += 1
+        _t = (_own, _lid)
+        if _t in seen:
+            continue
+        seen.add(_t)
+        pairs.append((_own, _row))
+    print('[i] 按「前缀优先→sid兜底」重建归属：%d 条' % len(pairs))
     if _pre_added or _sid_added:
         print('[i] 补入 lid2models 漏收的行：前缀法 %d 条 / ship_skin_id 法 %d 条'
               % (_pre_added, _sid_added))

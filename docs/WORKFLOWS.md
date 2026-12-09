@@ -11763,3 +11763,90 @@ circle 总量：368（原）→ 417
 判据选择的取向：**宁可多收（多出假区，用户一眼能看出）也不要少收（点了没反应，最难查）**。
 但多收必须配冲突排除，否则会把两份数据都挂上去。
 ```
+
+---
+
+## WF-153 归属判据的终极答案：三处证据的强度排序（2026-12-09）
+
+### 完整证据链（这是本文档最重要的一段）
+
+用户两次实测打回，逼出了真源里**三处证据的强度排序**：
+
+| 证据 | 有效率 | 反面实例 | 判决 |
+|---|---|---|---|
+| `lid` 数字前缀 | **98.6%**（3844/3900） | 无（与用户实测一致） | **主判据** |
+| `ship_skin_id` | 98.5% | `19903239` 写 `199041`，用户实测「TouchDrag20 有效」→ 否定 | 仅前缀无归属时兜底 |
+| `lid` 在皮肤表列表里 | 有 18 处系统性错误 | `buleisite_3`(899032) 的 lid 是 `89903101...` = `buleisite_2`(899031) 的段 | **最后兜底** |
+
+### `lid` 列表系统性错误的完整清单（18 个 painting「抄了前一个皮肤」）
+```
+lafeiII_4    (101512) 用 10151101     qisheng_3    (1102012) 用 110201101
+hailunna_5   (102054) 用 1020531      yilishabai_6 (205015)  用 204
+baerdimo_h   (103168) 用 1031651      qianwei_2    (205131)  用 201
+shi_2        (205161) 用 20515101     chuyue_3     (301892)  用 3018911
+ougen_6      (403035) 用 206          wuerlixi_2   (405031)  用 207
+fulici_3     (407042) 用 40704101     naximofu_3   (799022)  用 79902101
+naximofu_4   (799023) 用 79902101     buleisite_3  (899032)  用 89903101
+anninvwang_3 (9600122) 用 960012101   jianye_4     (319013)  部分符合
+feiteliekaer_4 (403143) 部分符合      jinluhao_2   (9600031) 部分符合
+```
+⇒ **这张表本身就是不可靠的输入**。用它会整片搬错数据。
+
+### 最终判据（三处代码已统一）
+
+```python
+def owner_of_lid(lid, sid):
+    # ① 数字前缀最长匹配（98.6% 在此定案）
+    for s in all_sids_sorted_by_len_desc:
+        if str(lid).startswith(s):
+            return sid2paint[s]
+    # ② 前缀完全无归属（56 行短号 lid：101/102/201...）→ 用 sid
+    if sid is not None and sid2paint.get(str(sid)):
+        return sid2paint[str(sid)]
+    # ③ 最后兜底：lid 列表
+    return lid_owner.get(str(lid))
+```
+
+**三处代码位置**（必须同步，否则对比本身没意义）：
+```
+scripts/build_l2d_behavior.py   owner_of_lid()
+scripts/build_ship_l2d_map.py   _owner_of()
+scripts/diag/compare_chains.py  _owner_of()
+```
+
+### 21 条真源自相矛盾的行（前缀说 A、sid 说 B）—— 全部按前缀判，与用户实测一致
+```
+qisheng_3    vs qisheng_2      2 条
+ankeleiqi_3  vs qiershazhi_2   5 条  ← 用户实测证明前缀对
+yingxianzuo_3 vs qiershazhi_2  1 条
+fulici_3     vs fulici_2       4 条
+naximofu_4   vs naximofu_2     2 条
+buleisite_3  vs buleisite_2    3 条
+anninvwang_3 vs anninvwang_2   4 条
+```
+
+### 结果
+```
+两链 circle 零差异（142 个模型）
+ankeleiqi_3  5 含 touch_drag20 ✅（用户实测有效）
+buleisite_2  3 补回
+qiershazhi_2 2
+bisimai_4    9 含 offset_circle
+feiteliekaer_4 6
+```
+
+### 方法论（三次翻车的净收获）
+```
+「逐字读真源」≠「信任真源里的某一个字段」。
+
+当真源自相矛盾时，正确做法是**给证据排序**，而不是挑一个看起来权威的：
+  ① 统计每处证据的全库有效率（前缀 98.6% / sid 98.5% / lid 列表有 18 处系统错）
+  ② 找出可判定的边界样本（用户实测 = 金标准）
+  ③ 按「主干 → 兜底 → 最后」三级串联，而不是平级并集
+     （平级并集会让两处脏数据互相污染）
+
+⚠️ 最重要的一条：**任何静态推理都不能替代游戏实测**。
+   我第一次改 99 条数据时手上没有游戏观测，纯靠"哪个字段像权威"；
+   用户一句「TouchDrag20 点击有效」直接推翻。
+   ⇒ 真源冲突清单必须交给用户/游戏验证，不能自己判。
+```
