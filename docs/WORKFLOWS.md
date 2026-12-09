@@ -11473,3 +11473,112 @@ TouchDrag25  几何(998,450)  n=152  on 0→1 cell 0→1 core 0→1 pill含名=T
 ⇒ 全量回归（regress_l2d_behavior.py --all）默认走复用池 ⇒ 会大量误报
 ⇒ 待办：给 regress 加 AL_REUSE_BROWSER=0 支持，或改为子进程编排
 ```
+
+---
+
+## WF-150 用户 2026-12-09 第二轮 5 项反馈（逐条处置）
+
+### ① feiteliekaer_4 idle21 的 touch_drag8 不快速重播 + 画面抖动 —— 用户明确「暂时不用修，先记着」
+```
+用户原话：
+> 动作idle21中，初始参数下依次点击touchdrag6/7/8，然后再快速点击touchdrag8，
+> 动作touch_drag8不会快速重播，但是画面仍然抖动，游戏里可以快速点击8重播动作8且画面不会抖动。
+> 这个问题还是没有修好，但是暂时不用修，先记着。
+
+## 已知事实（前序 WF-145 实测）
+· 三区逐层出现已确认：idle21 下 TouchDrag6 可点 (818,408)，点6→7出现，点7→8出现
+· 连续点 8 四次：Param164 每次都从 0 重走 15 帧（**play 层重播是好的**）
+· 所以「不快速重播」不在 play()，可能在：
+  a) **快速**（间隔远小于动作时长 4.8s）时被某个门控拦住
+  b) 画面抖动 = 动作从头开始播但渲染层有跳变
+
+## 待查方向（下次接手）
+· 用极短间隔（100/200/300ms）连点，看 group 序列与 Param164 是否变化
+· `_coolBlocked` 是死代码（0 调用点）但 `_coolMark` 每点都置 `_trigLock`
+  ⇒ `_trigLock` 只加不减，虽不拦截，但值得确认没有别的消费点
+· 抖动来源：可能是 moc3 keyform 在动作重播瞬间的两套顶点插值
+```
+
+### ② 无背景版表情差分带背景 —— **已核实：游戏没有专属差分，已按用户要求取消展示**
+```
+## 核查（三重证据）
+① 脸贴图来源：scripts/extract_paintingface.py 直接从
+   files/AssetBundles/paintingface/ 的 Texture2D 提取，**不经过合成**
+   ⇒ 它就是"从有背景原图上裁出的脸"，天然带背景
+
+② 实测三张脸贴图边缘不透明度（ALPHA>200）：
+     i13_3_face1.png  340x321   8/8 边缘全不透明   ← 带背景
+     i25_3_face1.png  124x138   8/8 边缘全不透明   ← 带背景
+     i19_4_face1.png  298x350   3/8 部分透明       ← 部分带背景
+
+③ 全库 paintingface bundle 共 **2261** 个，含 `_n` 的只有 **3** 个，
+   且都是 npc 皮肤（aimudeng_4_npc / npcchuyue_3_n / npcmalilan_3_n）
+   ⇒ 游戏**没有**为无背景版提供专属表情差分
+
+## 实现（gallery_src/index.html faceBarHTML 开头）
+if(paintSrc === 'n') return '';   // 无背景版不产出 faceBar DOM
+⇒ 连按钮都不出现，用户不会看到"点了没反应"的空壳
+⇒ 切回有背景版时 renderView() 会重新调用 faceBarHTML ⇒ 自动恢复
+```
+
+### ③ 新链（?beh=1）问题 —— 两条独立缺陷
+```
+## 3a. ankele iqi_3 新链某些判定区无效、旧链有效
+  真源核查（compare_chains.py）：ankele iqi_3 真源 **0** 个 circle 行
+    behavior: 0 ✅（与真源一致）
+    map:      5 ❌（touch_drag1/9/18/19/20 —— 全是 qiershazhi_2 的数据）
+  ⇒ **新链是对的，旧链是多出来的**。用户看到的"旧链有效"来自跨皮肤污染错误。
+  ⇒ 待办：把这条差异**显式告知用户**，并确认那 5 个区在游戏里 ankcleiqi_3 到底有没有。
+
+## 3b. buleisite_2 的 TouchDrag2/3 两边都无效 + 报 _type1Judge is not defined
+  根因（已修）：
+    `const _tjApi = ... ? createTypeJudge({...}) : null;`
+    与 `const _rowUsable / _type3RowsOf / _type3DownEnd / _type1Judge`
+    **同在一个 try{...}catch(e){} 块里（L11706-L11732）**
+    ⇒ 只要该块内任何一句抛异常，四个 const 全部未定义
+    ⇒ 后续 L12864 的 catch 打印「参数敏感判定异常: ReferenceError: _type1Judge is not defined」
+    ⇒ 用户看到的是"判定异常"，真病根是"模块/初始化失败"
+
+  修法：`_tjApi` 缺失时给**降级实现**（不再 throw）：
+    _rowUsable   → ()=>false
+    _type3RowsOf → ()=>[]
+    _type3DownEnd→ ()=>false
+    _type1Judge  → ()=>({ok:false, reason:'TYPEJUDGE_MISSING'})
+    并留诊断：window.__l2TypeJudgeApiMissing / __l2TypeJudgeErr / pill 提示
+
+  Node 验证（模拟 _tjApi=null）：
+    _rowUsable({action:'x'}) = false
+    _type3RowsOf("x") = []
+    _type3DownEnd() = false
+    _type1Judge({},100,()=>0) = {"ok":false,"reason":"TYPEJUDGE_MISSING"}
+    ⇒ 不再抛 ReferenceError
+```
+
+### ④ 3D 宿舍入口位置 —— **已修，并在用户真实 Edge 里验证**
+```
+原：作为第 5 个 tab 塞进 mTabs（Live2D 页签栏）
+      ⇒ 用户会以为"这个皮肤有宿舍"，但 3D 宿舍是整场景资源，与皮肤无关
+新：移到**首页顶部**「页面」组（与 音乐库 / 背景库 并列）
+      <button onclick="window.open('room3d.html','_blank')">3D 宿舍</button>
+验证（用户 Edge OCR）：
+  「音乐库 | 背景库 | 3D 宿舍」  (702~764, 521~538)  ✅ 首页顶部
+  Live2D 页签栏已无该入口
+```
+
+### ⑤ 浏览器选择：必须用外置 Edge + 电脑操控 —— **已写入长期记忆**
+```
+用户原话：
+> 刚才又出现浏览器进程占用内存的情况了，是不是使用内置的无头浏览器导致的？
+> 应该通过"电脑操控"使用我平时使用的外置默认 edge 浏览器，把这个结论记到项目中。
+
+内核实测问题：
+· 每次 open_page 起独立 profile（chrome_reg_*），单个可到 ~1.5 GB
+· 残留累积（一次实测 31 个 msedge、4.2 GB）
+· 连续开页 / 切 live2d 标签时渲染进程被连杀（AL_REUSE_BROWSER=1 更严重）
+· 崩溃与可用内存无关（6.8 GB 时仍崩），与复用池强相关
+
+正确做法：
+· 交互验证走 mcp__wincu__windows_computer_use_*（用户已开的 Edge）
+· 若必须 CDP：连用户 Edge 的调试端口，不要自己起浏览器
+· 已写入 memory topic `env-browser-choice`
+```

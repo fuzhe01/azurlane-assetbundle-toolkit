@@ -596,7 +596,17 @@ setTimeout(function(){var b=document.getElementById('bootveil');if(b&&!b.classLi
   <div class="ctl"><label>配色</label><div class="opt" id="gTheme" title="昼 / 夜配色（状态会记住）">
     <button data-t="light">昼</button><button data-t="dark">夜</button>
   </div></div>
-  <div class="ctl"><label>页面</label><div class="opt"><button onclick="location.href='bgm.html'" title="游戏原声 BGM（opus，536 首）在线试听">音乐库</button><button onclick="location.href='backgrounds.html'" title="场景/界面背景图 1897 张，带配置表来的中文命名">背景库</button></div></div>
+  <div class="ctl"><label>页面</label><div class="opt"><button onclick="location.href='bgm.html'" title="游戏原声 BGM（opus，536 首）在线试听">音乐库</button><button onclick="location.href='backgrounds.html'" title="场景/界面背景图 1897 张，带配置表来的中文命名">背景库</button><!-- ═══ 🔴 2026-12-09 用户第 4 条：3D 宿舍入口应在**首页顶部**，不在 live2d 页签栏 ═══
+      ## 用户原话
+      > 3d宿舍的入口位置错了，不该在live2d页的顶部，而是应该在画廊首页的顶部。
+      ## 为什么这里才对
+      3D 宿舍是**整场景**资源（房间 + 角色），不附属任何单皮肤；
+      与「音乐库 / 背景库」同属跨页资产库 ⇒ 归到首页顶部「页面」这组。
+      ## 与 live2d 页签栏的区别
+      页签栏（mTabs）属于**单皮肤视图切换**，把整场景入口放在那里会让用户
+      误以为"这个皮肤有宿舍"，而实际与皮肤无关。
+      ## 实现
+      新开独立页（`room3d.html`），不参与任何 tab 状态机。 --><button onclick="window.open('room3d.html','_blank')" title="3D 宿舍整场景（房间 + 角色，three.js 实时渲染）新开独立页">3D 宿舍</button></div></div>
   <div class="t-more foldable" id="tMore">
     <div class="ctl"><label>阵营</label><select id="fFaction"><option value="">全部</option></select></div>
     <div class="ctl"><label>舰种</label><select id="fType"><option value="">全部</option></select></div>
@@ -1435,25 +1445,32 @@ function setSkin(sk){ curSkin=sk; paintSrc='raw'; const s=curShip;
   const l2dOn=s.live2dSkins.includes(sk.key);
   /* 语音标签放行判据：有可播音频**或**有台词（主包没下发但表里有正文的那 44 张，见 §57） */
   const canVoice=s.voiceCount>0||s.voiceText>0;
-  const tabs=[['painting','静态立绘',!!(sk.image||sk.cg)],['spine','Spine 动态',spineOn],['live2d','Live2D',l2dOn],['voice',s.voiceCount?('语音 '+s.voiceCount):(('台词 '+(s.voiceText||''))||'语音'),canVoice],
+  const tabs=[['painting','静态立绘',!!(sk.image||sk.cg)],['spine','Spine 动态',spineOn],['live2d','Live2D',l2dOn],['voice',s.voiceCount?('语音 '+s.voiceCount):(('台词 '+(s.voiceText||''))||'语音'),canVoice]];
     /* ═══ 2026-12-08 用户第 3 条：补 3D 宿舍浏览入口 ═══
-       ## 现状
+       ## ⚠️ 2026-12-09 用户第 4 条修正：入口位置错了，已移到首页顶部
+       > 用户原话：「3d宿舍的入口位置错了，不该在live2d页的顶部，而是应该在画廊首页的顶部」
+
+       ## 原来错在哪
+       ```
+       把 'dorm3d' 作为第 5 个 tab 塞进 mTabs（单皮肤视图切换栏）
+       ⇒ 用户会以为"这个皮肤有宿舍"，但 3D 宿舍是**整场景**资源，与皮肤无关
+       ⇒ 而且点击不切 tab 内容（window.open 新页），放在 tab 栏语义也不对
+       ```
+       ## 现在在哪
+       ```
+       已移到**首页顶部**的「页面」组（与 音乐库 / 背景库 并列）：
+         <button onclick="window.open('room3d.html','_blank')">3D 宿舍</button>
+       理由：三者同属**跨页资产库**，不属于单皮肤视图。
+       ```
+       ## 保留的资源说明（供后来人核对）
        `room3d.html`（41KB）+ `Output/gallery_v2/dorm3d/room.glb`（32MB）
-       + `tianlangxing.glb`（9.9MB）+ three.js + GLTFLoader **都已存在**，
-       但首页**零引用** ⇒ 用户点不进去。
-       ## 语义
-       3D 宿舍是**整场景**资源（房间 + 角色），不是单皮肤的附属视图
-       ⇒ 点它新开独立页（`room3d.html`），不切 tab 内容。
-       ## 可用性判据
-       房间 glb 存在即可开（不依赖当前皮肤有没有宿舍模型）。 */
-    ['dorm3d','3D 宿舍',true]];
+       + `tianlangxing.glb`（9.9MB）+ three.js + GLTFLoader 都已存在。
+       可用性判据：房间 glb 存在即可开（不依赖当前皮肤有没有宿舍模型）。 */
   const tl=document.getElementById('mTabs'); tl.innerHTML='';
   const sl=document.createElement('span'); sl.className='tslide'; tl.appendChild(sl);
   tabs.forEach(([k,lab,en])=>{const d=document.createElement('div');d.className='tab'+(en?'':' dis')+(k===tab?' on':'');d.textContent=lab;d.dataset.k=k;
     d.onclick=()=>{
       if(!en)return;
-      /* 3D 宿舍：新开独立页，不参与 tab 状态机 */
-      if(k==='dorm3d'){ window.open('room3d.html','_blank'); return; }
       tab=k; [...tl.children].forEach(c=>c.classList.toggle('on',c.dataset.k===k)); placeTab(true); renderView();}; tl.appendChild(d);});
   const kh=document.createElement('span'); kh.className='kbhint';
   kh.textContent='←/→ 换皮肤 · 1-4 切标签 · F 全屏 · R 复位'; tl.appendChild(kh);
@@ -1596,6 +1613,38 @@ function loadFaceSlots(){
 }
 
 function faceBarHTML(sk){
+  /* ═══ 🔴 2026-12-09 用户第 2 条：无背景版**不显示**表情差分 ═══
+     ## 用户原话
+     > 我看了一下静态立绘无背景版的表情差分，发现脸贴图就算位置对了，
+     > 有的会带有一部分背景，有的则不带背景，带背景的脸贴图与无背景版不搭配；
+     > 你再找找无背景版有没有专属的表情差分提取，能够提取出无背景的脸贴图，
+     > 没有的话就取消无背景版的所有表情差分展示。
+
+     ## 核查结论（没有专属差分，必须取消）
+     ```
+     ① 脸贴图的来源：scripts/extract_paintingface.py 直接从游戏原生
+        files/AssetBundles/paintingface/ 的 Texture2D 提取 —— **不经过任何合成**
+        ⇒ 它就是"从有背景原图上裁出的脸"，天然带背景
+
+     ② 实测三张脸贴图的边缘不透明度（ALPHA>200）：
+          i13_3_face1.png  340x321   8/8 边缘全不透明   ← 带背景
+          i25_3_face1.png  124x138   8/8 边缘全不透明   ← 带背景
+          i19_4_face1.png  298x350   3/8 部分透明       ← 部分带背景
+
+     ③ 全库 paintingface bundle 共 **2261** 个，含 `_n`（无背景版）的只有 **3** 个，
+        且都是 npc 皮肤（aimudeng_4_npc / npcchuyue_3_n / npcmalilan_3_n）
+        ⇒ 游戏**没有**为无背景版提供专属表情差分
+     ```
+
+     ## 结论
+     无背景版（`paintSrc==='n'`）下**不渲染 faceBar**，也不叠加脸贴片。
+     用户要的是"没有就取消"，不是"勉强贴上去看着不对"。
+
+     ## 为什么不在 mountFaceBar 里过滤
+     `faceBarHTML` 负责**产出 DOM**，`mountFaceBar` 负责绑定事件。
+     在 HTML 层就不产出 ⇒ 连按钮都不会出现，用户不会看到"点了没反应"的空壳。
+     ⚠️ 但 `mountFaceBar` 仍要保留对 `#faceBar` 不存在的容错（已有 `if(!bar) return`）。 */
+  if(paintSrc === 'n') return '';
   const faces=(sk&&sk.faces)||[];
   if(!faces.length) return '';
   /* ═══ 2026-12-08（用户第 2 条）：表情按钮显示**中文名**，不再是「表情N」═══
@@ -11630,14 +11679,49 @@ mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }
           setT3Hold: (v)=>{ try{ _t3Hold=v; }catch(e){} },
         })
       : null;
+    /* ═══ 🔴 2026-12-09 修：`_tjApi` 缺失时必须**留兜底函数**，不能只 throw ═══
+       ## 缺陷（用户实测）
+       ```
+       现象：点 TouchDrag2/3 时底部提示
+             "点击部位 TouchDrag2/3 → 参数敏感判定异常: ReferenceError: _type1Judge is not defined"
+       根因链：
+         ① `l2d_typejudge.js` 未加载（部署漏文件 / 缓存旧版）
+            ⇒ `_tjApi === null`
+         ② 原代码 `throw new Error(...)` —— 但**整段被外层 try{...}catch(e){} 包着**
+         ③ ⇒ 异常被 catch 吞掉（静默）
+         ④ ⇒ 但 `const _rowUsable / _type1Judge` 等**一个都没定义**
+         ⑤ ⇒ 后面 L12265 / L12741 调 `_type1Judge(...)` ⇒ ReferenceError
+         ⑥ ⇒ 用户看到的是"参数敏感判定异常"，而真正的病根是"模块没加载"
+       ```
+       ## 这是本会话第 N 次「throw 被空 catch 吞掉、变量也随之丢失」
+       与 §295（relClearAll TDZ）同族：**抛错 ≠ 有兜底**。
+       ## 修法
+       缺失时给**降级实现**（安全默认值），让上层调用不炸：
+         · `_rowUsable`  → 返回 false（该行不可用 ⇒ 区不响应，安全）
+         · `_type3RowsOf`→ 返回 []
+         · `_type3DownEnd`→ 返回 false
+         · `_type1Judge` → 返回 {ok:false, reason:'TYPEJUDGE_MISSING'}
+       同时**留可诊断痕迹**：`window.__l2TypeJudgeApiMissing=true`
+       并把原因写进 pill 提示（用户能看到"模块未加载"而不是"判定异常"）。 */
     if(!_tjApi){
       try{ window.__l2TypeJudgeApiMissing=true; }catch(e){}
-      throw new Error('l2d_typejudge.js 未加载（类型判定）—— 跑 py -3 scripts/deploy_gallery.py');
+      /* 诊断出口：让探针/用户能分清"模块缺失"与"判据不通过" */
+      try{
+        window.__l2TypeJudgeErr = 'l2d_typejudge.js 未加载 —— 跑 py -3 scripts/deploy_gallery.py';
+      }catch(e){}
+      try{
+        const _pl=document.getElementById('l2Hit');
+        if(_pl) _pl.textContent='l2d_typejudge.js 未加载（类型判定不可用）—— 跑 deploy_gallery.py';
+      }catch(e){}
     }
-    const _rowUsable=_tjApi._rowUsable;
-    const _type3RowsOf=_tjApi._type3RowsOf;
-    const _type3DownEnd=_tjApi._type3DownEnd;
-    const _type1Judge=_tjApi._type1Judge;
+    const _rowUsable = _tjApi ? _tjApi._rowUsable
+      : (()=>false);
+    const _type3RowsOf = _tjApi ? _tjApi._type3RowsOf
+      : (()=>[]);
+    const _type3DownEnd = _tjApi ? _tjApi._type3DownEnd
+      : (()=>false);
+    const _type1Judge = _tjApi ? _tjApi._type1Judge
+      : ((am2, heldMs, getParam)=>({ ok:false, reason:'TYPEJUDGE_MISSING' }));
 
     try{
       if(typeof app!=='undefined' && app && app.ticker){
