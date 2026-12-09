@@ -12091,3 +12091,65 @@ lid=19903239  draw=TouchDrag20  param=touch_drag20
     TouchDrag20 在 `idle` 组下 bbox 在画布内 → 可点
 · 回归面：改默认组会影响所有模型的初始姿态 ⇒ 需要在 3-5 个模型上对照
 ```
+
+---
+
+## WF-158 确定性验证与过期产物检测（2026-12-09）
+
+### scripts/verify_determinism.py
+
+对每个（生成器，产物）配对执行：记录 md5 → 备份 → 重跑 → 比对 → 分类 → 恢复。
+
+差异分类：
+```
+TIMESTAMP  只有日期/时间字段变（built_at / generated_at 等）
+ORDER      内容相同但字节不同（json 未 sort_keys）
+RANDOM     随机值
+REAL       真的不一样（需排查）
+```
+
+### 实测结果（6 个生成器全部确定性）
+
+```
+build_ship_l2d_map.py      0.8s  ✅
+build_l2d_shift.py         0.2s  ✅
+build_moc3_params.py       8.7s  ✅
+build_costume_params.py    9.3s  ✅
+build_l2d_behavior.py     95.9s  ✅
+build_motion_chain_map.py 96.5s  ✅
+```
+
+### ⚠️ 发现真实问题：磁盘产物已过期
+
+```
+Output/gallery_v2/costume_params.json
+  磁盘上：848.3 KB（旧版）
+  现在生成：61.2 KB
+  ⇒ 磁盘产物是过期数据，与当前生成器输出不符
+
+这正是用户指出的「只改生成器、没重跑产物」的同类问题。
+待批4（挂管道）时一并刷新。
+```
+
+### 方法论：确定性验证的前置条件
+
+```
+第一版验证 costume_params 报"不确定"（键集合不一致）：
+  verify_determinism 恢复备份把旧 848KB 放了回去，
+  而生成器输出 61.2KB
+  ⇒ 下次比对时基线与新产物本来就不同 ⇒ 必然报假阳性
+
+连跑两次确认键集合稳定（103 个相同），再验证即 PASS。
+
+⇒ **判据**：确定性验证的前置条件是「磁盘产物与生成器一致」。
+   不一致时应先报告"产物过期"，再谈确定性。
+   已在脚本注释中说明这一点。
+```
+
+### 这个脚本真正的价值
+
+```
+① 发现"换个入口重建产物就变"这类历史坑（rebuild_live2d_full.py 记录过三条路径产物不同）
+② 发现过期产物（本次实测抓到 costume_params 848KB vs 61KB）
+③ 为 verify_rebuild 提供判据基础（若非确定性，md5 比对无意义）
+```
