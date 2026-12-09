@@ -11902,3 +11902,70 @@ feiteliekaer_4 6
 总计不合格 49（全部是闸1/闸2 的"真源陈旧"类，已用 missingInAsset 标记）
 ```
 `gate4` 是**硬闸**：`pass = (not missing) and (not g2) and (not g4)`。
+
+---
+
+## WF-155 判定区8「快速点不重播 + 抖动」的静态排查结论（2026-12-09）
+
+> 用户原话：「这个问题还是没有修好，但是暂时不用修，先记着。」
+> 本节只记录**静态排查已确认的事实**，不声称修好。
+
+### 已确认的代码链路（逐行，全部正确）
+```
+TouchDrag8 的真源数据（behavior 侧）：
+  geometry.kind = "down"      ← 按下即触发（不是等松手）
+  trigger.focus = true        ← 动作播放中仍可响应
+  trigger.limitTimeSec = 0.1  ← 冷却几乎为零
+  effects = [play_motion: touch_drag8]
+
+页面链路：
+  L17438  if(am && am.down && nm) → clickArmed(nm)
+  L17335  if(am.down){ if(am.focus && playing) return {fire:true, deferMs:0} }   ← 命中此支
+  L17440  fire===false 会 return；这里是 true ⇒ 放行
+  L17454  _forceDown = !!(am.focus && playing)
+  L17458  play(am.action, MP.FORCE)
+  L7092   if(_pg && isPlayingNonIdle(_pg) && !_isForce && _pg!==_tgt)  ← _isForce=true ⇒ 放行
+  ⇒ 强制重播，可以打断同组
+```
+
+### 一个必须澄清的误读（我自己先误读了）
+```
+L17053  let ableFlag=true, clickTriggerAt=0, clickTriggerAction=null;
+        ↓ 这三个变量全文**零读写**
+        ⇒ 我第一反应是"四态机没实现"
+
+实际：四态机已经用**闭包内的同步判据**重写了（clickArmed，L17291），
+      不需要跨帧的 clickTriggerTime 状态。
+      真源的 ③「延迟 0.1s」被 FOCUS_DEFER_MS=100 覆盖在**非 down 区**分支（L17343）。
+      down 区真源本来就是**同步 return true**（不延迟）⇒ 本页一致。
+⇒ 那三个变量是旧方案的**死残留**，删掉更干净（不影响行为）。
+```
+
+### 仍未解释的部分（需要实测）
+```
+用户现象：「符纸播完后连续点同一处第四次，不重播，但画面抖动」
+
+静态链路显示应该重播（MP.FORCE）。剩下的可能：
+  ① 「抖动」= 动作确实从头播了，但渲染层在重播瞬间有两套顶点插值 → 视觉跳变
+     （moc3 keyform 在 currentTime 重置那一刻的插值）
+  ② vendor `startMotion` 同组重入时，旧 motion 未被正确 `dispose`，
+     两套权重同时生效 → 抖动
+  ③ 「不重播」是观感：动作确实重头播，但因为抖动看起来像"卡住"
+
+## 待查（需要一次成功的实测，CDP 环境已多次不稳）
+```
+· 极短间隔（100/200/300ms）连点 TouchDrag8，逐帧读：
+    mm.state.currentGroup
+    mm._motions.length        ← 同组重入后旧 motion 是否残留
+    core.getParameterValueByIndex(Param164)   ← 是否从 0 重走
+  判据：若 currentGroup 恒 touch_drag8、Param164 从 0 重走、但 _motions.length 递增
+        ⇒ 旧 motion 未 dispose ⇒ 抖动来自双权重叠加
+· 若上述成立，修法在 play() 里：同组 FORCE 重播前先 `stopMotion(group)` 或
+  显式 dispose 旧实例（vendor 的 `state.reserve` 语义需要复核）
+```
+
+### 临时探针清理
+```
+`.diag/verify_d8_*.py` 若干（replay_deep / frame / lock / chain / idle21 / replay4）
+⇒ 已有结论的移入 scripts/diag/ 保留；无结论的下轮实测时重写。
+```
