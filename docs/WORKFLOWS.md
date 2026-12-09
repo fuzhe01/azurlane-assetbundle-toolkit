@@ -13859,3 +13859,70 @@ live2d 是 staged 档（Stage.writes='.diag/pipeline/Live2D'）
 
 **共通教训**：改判据或移动调用时，必须双向验证（假阳 + 假阴），
 并核对被调对象的**默认行为**（不是只看显式传参）。
+
+---
+
+## WF-175 批14-1 修复：HUD 接线打通（2026-12-09 22:50）
+
+### 审核发现的 5 个 P0，逐条修
+
+| # | 问题 | 修法 | 验证 |
+|---|---|---|---|
+| **P0-1** | 零调用方，`__l2Hud` 恒 undefined | renderLive2D 末尾自动 install + 200ms tick | `__l2HudCollect='function'`，有真实数据 |
+| **P0-2** | view 组返回函数对象 | `numOf()` 先读 `__l2UserView` 对象，再判 typeof | `view.zoom = 1`（数值）|
+| **P0-3** | `_gateSets` 是函数不是表 | 诚实返回 null + `ableNote='未接线'` | — |
+| **P0-4** | 地图变量名错（`__L2_MAP` 不存在）| 新增 `__l2RowsOf` 读 `KEY2ROWS_CACHE` | machines 29 条 / tap 25 区 |
+| **P0-5** | idle 语义差 1 | 未修（两方对「真源」理解不同）| 留批 17 用游戏实测裁决 |
+
+### 端到端实测（真页面，aerbien_3 / idle 组）
+
+```
+__l2HudCollect            function
+__l2Hud.skinKey           'aerbien_3'
+__l2Hud.group             'idle'
+__l2Hud.machine.idle      1
+__l2Hud.machine.machines  29 条
+__l2Hud.state.total       867（litCount 641）
+__l2Hud.tap.count         25 个区
+__l2Hud.motion.clips      34 个
+__l2Hud.diff.count        640 条
+__l2Hud.view.zoom         1（数值，不再是 [Function]）
+rowsOf 返回               30 行
+时源钉住                 123 → 123，456 → 456 ✅
+总判定                   PASS
+```
+
+### 关键教训：变量名不能凭想象
+
+```
+我写数据层时用了 `__L2_MAP` / `SHIP_L2D_MAP` —— 两个都**不存在**
+真名是 `KEY2ROWS_CACHE`（index.html L3398）
+⇒ machines / gates / tap 三组全空，且完全静默
+
+同理 `_gateSets`、`__l2ActionCands`：
+我把「函数」当「对象」用，Object.keys(函数) = [] ⇒ 恒空
+
+⇒ 通用判据：**接数据前，先 grep 确认真实的变量名与类型**，
+   不要按语义推测命名（本项目命名不统一，推测必错）
+```
+
+### 踩坑：编辑删注释导致语法错误
+
+```
+我用 edit 替换注释块时把「⑦」的 try 块头删了
+⇒ SyntaxError: Missing catch or finally after try
+⇒ git checkout 回滚 index.html（连带回滚了 HUD install）
+⇒ 用精确锚点重新插入 ⇒ PASS
+
+教训：edit 替换大段注释时要确认块边界，改完**立即**跑语法检查
+```
+
+### 仍未做
+
+```
+P1-1  motion.idle / fallback 恒 null（需 play() 写入 fallback）
+P1-2  machine.tap / relations 恒空（需接冷却/联动状态）
+P1-6  diff 组语义与 SIREN 不同（我们是清单，SIREN 是差分）
+P1-7  override / play / palette 三组 null 占位（批 14-3）
+P2-3  l2d_hud.js 命名冲突（旧的是参数工具，新的是数据聚合）
+```

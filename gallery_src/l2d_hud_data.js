@@ -158,25 +158,77 @@
       return m[1] === '' ? 1 : parseInt(m[1], 10);
     }, null);
 
-    // 白名单：我们页面用 __l2GroupStale / __l2ActionCands 表
-    const cands = safe(() => w.__l2ActionCands, null);
-    if (cands && typeof cands === 'object') {
-      const keys = Object.keys(cands);
-      out.whitelist = keys.length;
-      out.wlIdle = keys.filter((k) => /^touch_idle/.test(k))
-                       .map((k) => k.slice('touch_idle'.length)).join('+');
+    // 白名单 / idle 子集
+    /* ═══ 2026-12-09 审核修复（P0-4：__l2ActionCands 是函数不是对象）═══
+       ## 旧实现的错
+       ```
+       const cands = w.__l2ActionCands;
+       const keys = Object.keys(cands);   // 函数 ⇒ 空数组
+       ⇒ whitelist 恒 0，wlIdle 恒 ''
+       ```
+       实测 index.html L12468：
+         window.__l2ActionCands = (drawName) => {...}   ← 单区候选查询函数
+       **语义也不同**：SIREN 的 enablePlayActions 是「当前启用动作名单」，
+       __l2ActionCands 是「某个 draw 的候选动作」
+       ## 真实的白名单状态
+       ```
+       页面侧是模块级 let：_gateEnable / _gateIgnore（L6868 / L6859）
+       通过 window.__l2GetGate() 暴露（见 index.html 的补出口）
+       ```
+    */
+    const gate = safe(() => {
+      if (typeof w.__l2GetGate === 'function') return w.__l2GetGate();
+      return null;
+    }, null);
+    if (gate && Array.isArray(gate.enable)) {
+      out.whitelist = gate.enable.length;
+      out.wlIdle = gate.enable.filter((c) => /^touch_idle/.test(c))
+                              .map((c) => c.slice('touch_idle'.length)).join('+');
     }
+    if (gate) {
+      out.gateEnable = gate.enable || null;
+      out.gateIgnore = gate.ignore || null;
+    }
+    out.actor = safe(() => {
+      // 最近写入白名单的机器：页面若暴露 __l2LastGateWriter 则用它
+      const v = w.__l2LastGateWriter;
+      return (v === undefined ? null : v);
+    }, null);
 
-    // 按压锁 / 触发冷却：从 l2d_trigger 的状态读
+    // 按压锁 / 触发冷却
+    /* ═══ 2026-12-09 审核修复（P0-3：_gateSets 是函数不是对象）═══
+       ## 旧实现的错
+       ```
+       const T = w.L2DTrigger;
+       const blocked = Object.keys(T._gateSets).filter(k => T._gateSets[k] > nowS);
+       ```
+       实测 l2d_trigger.js L241 导出的 `_gateSets` 是**函数**：
+         (g) => {...}   // 动作名 → enable/ignore 并集
+       不是 `{gateKey: untilTime}` 表
+       ⇒ Object.keys(函数) = [] ⇒ blocked 恒空 ⇒ able 恒 null
+       ⇒ 注释里那句「_gateSets 是 {gateKey: untilTime}」是**凭想象写的**
+       ```
+       ## 当前能拿到的真实状态
+       ```
+       l2d_trigger 的 createCooldown 返回 _coolBlocked/_coolMark 等方法，
+       但页面没把它们挂到 window 上
+       ⇒ 本字段暂时诚实返回 null，并在 note 里说明「未接线」
+       ⇒ 留到批 14-2（面板接线时统一暴露）
+       ```
+    */
     out.able = safe(() => {
       const T = w.L2DTrigger;
-      if (!T || !T._gateSets) return null;
-      // _gateSets 是 {gateKey: untilTime}
-      const nowS = now();
-      const blocked = Object.keys(T._gateSets).filter(
-        (k) => T._gateSets[k] > nowS);
-      return blocked.length ? blocked : null;
+      if (!T) return null;
+      // 我们页面把冷却写成 createCooldown 实例，挂在 window.__l2CoolApi（见 14-2）
+      const api = w.__l2CoolApi;
+      if (api && typeof api._coolBlocked === 'function') {
+        // _coolBlocked(action) 返回 bool；这里没有具体动作名，只能报"是否有活跃冷却"
+        const t = w.__l2CoolKeys;
+        if (Array.isArray(t) && t.length) return t;
+      }
+      return null;
     }, null);
+    out.ableNote = (w.__l2CoolApi ? '' : '未接线（待批14-2）');
 
     // 模型播放状态
     const m = safe(() => w.__l2ModelRef && w.__l2ModelRef(), null);
@@ -192,10 +244,30 @@
     }
 
     // 各机器参数实时值：从 ship_l2d_map 的该模型行里取 kind 非 none 的参数
+    /* ═══ 2026-12-09 审核修复（P0-4）：地图变量名错了 ═══
+       ## 旧实现
+       ```
+       const map = w.__L2_MAP || w.SHIP_L2D_MAP;
+       ```
+       这两个名字**都不存在**。真实名字见 index.html L3398：
+       ```
+       for(const k of Object.keys(data||{})) KEY2ROWS_CACHE[k]=data[k];
+       ```
+       ⇒ KEY2ROWS_CACHE 才是 {model: [rows]} 的缓存
+       ⇒ machines / gates / tap 三组全空就是因为这里取不到
+       ## 另外：KEY2ROWS_CACHE 是模块级 let，不在 window 上
+       ⇒ 需要页面提供出口；本文件通过 w.__l2RowsOf 读取（见下方兜底）
+    */
     const rows = safe(() => {
-      const map = w.__L2_MAP || w.SHIP_L2D_MAP;
-      const sk = ctx.skinKey;
-      return (map && map[sk]) || [];
+      // ① 页面提供的函数出口（首选，见 index.html 的 __l2RowsOf）
+      if (typeof w.__l2RowsOf === 'function') {
+        const r = w.__l2RowsOf(ctx.skinKey);
+        if (r) return r;
+      }
+      // ② 直接读缓存表（若页面把它挂出来了）
+      const cache = w.KEY2ROWS_CACHE || w.__KEY2ROWS;
+      if (cache && cache[ctx.skinKey]) return cache[ctx.skinKey];
+      return [];
     }, []);
     const core = ctx.core;
     const seen = Object.create(null);
@@ -340,9 +412,15 @@
   function readTap(ctx) {
     const w = W();
     const out = { areas: [], count: 0 };
+    /* 2026-12-09 审核修复：与 readMachine 同源，走 __l2RowsOf 出口 */
     const rows = safe(() => {
-      const map = w.__L2_MAP || w.SHIP_L2D_MAP;
-      return (map && map[ctx.skinKey]) || [];
+      if (typeof w.__l2RowsOf === 'function') {
+        const r = w.__l2RowsOf(ctx.skinKey);
+        if (r) return r;
+      }
+      const cache = w.KEY2ROWS_CACHE || w.__KEY2ROWS;
+      if (cache && cache[ctx.skinKey]) return cache[ctx.skinKey];
+      return [];
     }, []);
     const seen = Object.create(null);
     for (let i = 0; i < rows.length; i++) {
@@ -373,11 +451,42 @@
   // ═══════════════════════════════════════════════════════════
   function readView(ctx) {
     const w = W();
+    /* ═══ 2026-12-09 审核修复（P0-2：返回函数对象而非数值）═══
+       ## 旧实现的错
+       ```
+       页面 L8090-8092 导出的是**函数**：
+         window.__l2UserZoom = function(){...}
+       而旧代码按**数值属性**读：
+         safe(() => w.__l2UserZoom || 1, 1)
+       ⇒ 函数对象为真值 ⇒ 返回函数本身
+       ⇒ 实测 view.zoom / offX / offY 全部 [Function (anonymous)]
+       ⇒ 比 undefined 更危险：JSON.stringify 会整个丢掉，Number() 得 NaN
+       ```
+       ## 修法：先判 typeof，再调用；或直接读 __l2UserView 对象
+    */
+    function numOf(fnName, propName, dflt) {
+      // ① 优先读 __l2UserView 对象（页面已建立，L8088）
+      const uv = w.__l2UserView;
+      if (uv && typeof uv[propName] === 'number') return uv[propName];
+      // ② 再试函数出口
+      const f = w[fnName];
+      if (typeof f === 'function') {
+        const v = safe(() => f(), null);
+        if (typeof v === 'number') return v;
+      }
+      // ③ 最后才当属性读（兼容将来改成属性）
+      if (typeof f === 'number') return f;
+      return dflt;
+    }
+
     return {
-      zoom: safe(() => w.__l2UserZoom || 1, 1),
-      offX: safe(() => w.__l2UserOffX || 0, 0),
-      offY: safe(() => w.__l2UserOffY || 0, 0),
-      dragScale: safe(() => w.__l2DragScale || null, null),
+      zoom: numOf('__l2UserZoom', 'zoom', 1),
+      offX: numOf('__l2UserOffX', 'offX', 0),
+      offY: numOf('__l2UserOffY', 'offY', 0),
+      dragScale: safe(() => {
+        const d = w.__l2DragScale;
+        return typeof d === 'function' ? d() : (typeof d === 'number' ? d : null);
+      }, null),
       scale: safe(() => {
         const m = w.__l2ModelRef && w.__l2ModelRef();
         return m && m.scale ? Number(m.scale.x.toFixed(4)) : null;

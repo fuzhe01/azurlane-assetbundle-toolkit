@@ -8106,6 +8106,53 @@ mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }
         window.__l2IdleFallback = null;
       }
     }catch(e){}
+
+    /* ⑥ ship_l2d_map 行查询（HUD 的 machines / gates / tap 三组的数据源）
+       为什么必须补：KEY2ROWS_CACHE 是模块级 let，不在 window 上
+       为什么不挂快照：fetch 填充后不会更新，必须函数现读 */
+    try{
+      window.__l2RowsOf = function(modelKey){
+        try{
+          if(typeof KEY2ROWS_CACHE !== 'undefined' && KEY2ROWS_CACHE
+             && KEY2ROWS_CACHE[modelKey]){
+            return KEY2ROWS_CACHE[modelKey];
+          }
+        }catch(e){}
+        return null;
+      };
+    }catch(e){}
+
+    /* ⑦ 白名单/黑名单查询（HUD 的 machine.whitelist）
+       _gateEnable / _gateIgnore 是模块级 let，必须函数出口现读 */
+    try{
+      window.__l2GetGate = function(){
+        try{
+          return {
+            enable: (typeof _gateEnable !== 'undefined') ? _gateEnable : null,
+            ignore: (typeof _gateIgnore !== 'undefined') ? _gateIgnore : null
+          };
+        }catch(e){ return null; }
+      };
+    }catch(e){}
+
+    /* ⑧ 自动 install HUD 数据层
+       为什么必须：l2d_hud_data.js 导出到 window.L2DHudData 但页面从不调 install()
+       => window.__l2Hud 恒 undefined => "聚成快照"这句声称不成立
+       为什么低频：不在渲染主循环里每帧 collect，200ms 一次足够 HUD 显示 */
+    try{
+      if(window.L2DHudData && typeof window.L2DHudData.install === 'function'){
+        window.__l2HudCollect = window.L2DHudData.install();
+        if(!window.__l2HudTimer){
+          window.__l2HudTimer = setInterval(function(){
+            try{
+              if(window.__l2HudOn === false) return;
+              if(window.__l2HudCollect) window.__l2HudCollect();
+            }catch(e){}
+          }, 200);
+        }
+        try{ window.__l2HudCollect(); }catch(e){}
+      }
+    }catch(e){}
     /* ═══ 标尺导出（只读，2026-11-18）：把「当前模型的全参数 + 全 drawable 顶点」吐成
        Unity+Cubism SDK 5-r.4 那边的同结构 JSON，供 compare_with_gallery.py 比对。
 
