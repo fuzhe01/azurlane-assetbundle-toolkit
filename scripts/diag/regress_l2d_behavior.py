@@ -199,6 +199,60 @@ def run_model(model, verbose=False):
                                 'at': [L['sx'], L['sy']]})
                 continue
 
+            # ═══ 🔴 2026-12-09 修：每个区测试前**重载页面** ═══
+            # ## 为什么必须（实测 aijier_4/TouchDrag9）
+            # ```
+            # 真源里 TouchDrag8 和 TouchDrag9 是**互斥开关**：
+            #   TouchDrag8 的 listener: change=[[2,["TouchDrag9"],0]]  ← 点8把9清0
+            #   TouchDrag9 的 listener: change=[[2,["TouchDrag8"],0]]  ← 点9把8清0
+            #
+            # 实测后果：
+            #   顺序测 8→9 时，测完 8（含复位点击）后 touch_drag9 已被归 0
+            #   ⇒ 之后 SCREENOF('TouchDrag9') 返回的坐标变成 [1106,258]
+            #     （手动干净状态下是 [1016,216]）
+            #   ⇒ 点击落到别的区域 ⇒ v0=v1=0 误报 FAIL
+            # ```
+            # ## 修法
+            # 每个区**独立重载页面**，跳过前面所有区的副作用。
+            # 代价：每模型 N 个区 = N 次加载（慢 3-5 倍），但判据必须干净。
+            # ⚠️ 不复位点击（reset 本身也是副作用源），靠重载代替。
+            if results:                       # 第一个区复用已加载的页面
+                try:
+                    cdp_helper.release_page(pg)
+                except Exception:
+                    pass
+                pg = cdp_helper.open_page(
+                    f'http://127.0.0.1:8777/gallery_v2/index.html?ship={model}',
+                    win=(1400, 900), tag='reg_%s_%d' % (model[:14], len(results)))
+                time.sleep(10)
+                pg.ev(CUT_L2D)
+                probe_ok = False
+                for _ in range(80):
+                    try:
+                        if pg.ev(SOF_PROBE) is True:
+                            probe_ok = True
+                            break
+                    except Exception:
+                        pass
+                    time.sleep(0.5)
+                if not probe_ok:
+                    results.append({**t, 'verdict': 'SKIP',
+                                    'reason': 'RELOAD_NOT_READY'})
+                    continue
+                try:
+                    pg.ev(PLAY_IDLE1)
+                except Exception:
+                    pass
+                time.sleep(2.5)
+                # 重载后重新定位该区
+                loc = j(pg.ev(LOCATE.replace('__NAMES__', json.dumps(names))))
+                L = loc.get(nm)
+                if not L or L in ('ERR',) or L.get('hit') != nm:
+                    results.append({**t, 'verdict': 'SKIP',
+                                    'reason': 'GEOM_AFTER_RELOAD:%s'
+                                              % (L.get('hit') if isinstance(L, dict) else L)})
+                    continue
+
             # 点前快照
             before = j(pg.ev(SNAP.replace('__PIDS__', json.dumps(pids))))
             if before.get('__err'):

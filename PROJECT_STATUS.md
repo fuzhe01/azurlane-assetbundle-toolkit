@@ -303,13 +303,14 @@
 - merge 回归三处（§647）/ DragMachine 三处对齐真源（§649）/ 对账表逼出的三处实证修复（§651）
 - 本轮全景与踩坑：[docs/HANDOVER_20261206.md](docs/HANDOVER_20261206.md)
 
-**DragMachine 三处要点**：撤回 moc3 钳制（§647 加反了）/ 落笔改直写
-`_parameterValues`（Cubism setter 会钳，游戏不会）/ 累加基准读持久目标值
-`parameterTargetValue`。实测 `tgt` 1→2→3→4→5 而 `core` 停 3。
+**DragMachine 三处要点**：撤回 moc3 钳制（§647 加反了）/ 落笔改直写 `_parameterValues`（Cubism setter 会钳，游戏不会）/ 累加基准读持久目标值 `parameterTargetValue`。实测 `tgt` 1→2→3→4→5 而 `core` 停 3。
 
-**对账表硬约束**：没有真源行号的禁止标 ✅ ⇒ 已取代
-`docs/audit_siren_vs_ours_20261130.md`（该表只写 SIREN 行号、无我们的实现行号）。
+**对账表硬约束**：没有真源行号的禁止标 ✅ ⇒ 已取代 `docs/audit_siren_vs_ours_20261130.md`（该表只写 SIREN 行号、无我们的实现行号）。
 
+## 2.15 Live2D 真源单一数据流 + 自动回归（2026-12-09）✅ 骨架完成
+`build_l2d_behavior.py`（真源→`l2d_behavior/<model>.json`，127 成功/137 跳过）｜`validate_l2d_behavior.py`（覆盖完整性/语义自洽/旧数据对账三闸）｜**`regress_l2d_behavior.py`**（CDP 真实点击+读 core 参数+比对期望，FAIL>0 非零退出，CI 可用）｜`report_l2d_gaps.py`→`docs/L2D_GAP_REPORT.md`（画廊 136 模型/引用 3588/缺失 884/对齐 113）｜`docs/LIMITATIONS_LIVE2D.md`（6 类静默断链）+ `docs/PLAN_SINGLE_SOURCE_L2D.md`（A→D 迁移路径）｜页面只读接入 `__l2Behavior*`，`__l2UseBehavior!==1` 时行为不变。
+
+**本轮修的 5 个缺陷（都有实测证据）**：① `Segments` 是扁平数组 `[t0,v0, tag,t1,v1,…]`（按嵌套解析 ⇒ `stateParams=0`）；② `stateParams` 判据须「末值非零 + 交互动作写过 + **idle 不写成非零**」（只看前两条得 272 条噪声，加「idle 提过就剔」误杀符纸剩 2 条）；③ **同一 draw 真源多行必须聚合**（58 组合，最多 7 行；`zones[draw]=` 覆盖致 `aijier_4/TouchDrag1` 丢 `touch_drag1`）；④ **`skin_ids_for` 空集不能返回 None**（退化成不过滤 ⇒ `beianpudunii_2` 拿全库 2052 行、zones=122）；⑤ **回归需逐区重载页面**（`TouchDrag8/9` 互斥开关 `change=[[2,["TouchDrag9"],0]]`，顺序测互相清零致误报）。**澄清（不是 bug）**：点 `TouchDrag25` 后 23/24/25 三区 `vis` 全 false、`bbox` 移到 `[-32,-727]`，真源 `ata`/`react_condition` 均空 ⇒ moc3 keyform 响应，游戏行为，符合「判定区逐层出现并覆盖」。
 ## 3. 已加工资产清单
 
 | 类别 | 文件数 | 大小 | 说明 |

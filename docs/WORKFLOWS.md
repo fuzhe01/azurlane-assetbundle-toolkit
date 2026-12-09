@@ -10828,3 +10828,103 @@ py -3 scripts/diag/regress_l2d_behavior.py --all                    # 画廊全�
 ```
 输出：终端 PASS/FAIL/SKIP + `.diag/l2d_regress_<model>.json`
 退出码：FAIL>0 时非零（可直接进 CI）
+
+---
+
+## WF-142 生成器/回归器五个静默缺陷（2026-12-09）
+
+### 背景
+阶段三落地后，自动回归报 `PASS 103 / FAIL 15`。**不分类就逐个修 = 重蹈「逐个 Live2D 逐个问题修」**。
+先写 `analyze_regress_fails.py` 分类，得到 A 生成器 bug 2 / B 页面写不进 10 / C 期望值语义错 3，
+逐类定位根因后修的是**共性机制**，不是逐个打补丁。
+
+### 缺陷 1：`Segments` 是扁平数组，不是嵌套列表
+```
+实际结构（feiteliekaer_4/touch_drag6/Param163）：
+  [0.0, 0.0, 0, 0.083, 0.0, 0, 0.35, 1.0, 0, 1.267, 1.0]
+   └t0──┘└v0┘ └tag┘└t1──┘└v1┘ └tag┘…
+
+正确读法：idx0=t0, idx1=v0；之后每组 [tag, x, v]（tag=1 贝塞尔再跳 4 个控制点）
+第一版按「首元素是段数」解析 ⇒ endState 恒空 ⇒ stateParams=0
+```
+
+### 缺陷 2：`stateParams` 判据要三层过滤
+```
+只按「末值非零 + 交互动作写过」           ⇒ 272 条（全是 All_Angle 之类动作内临时形参）
+再加「idle 曲线提过就剔」                 ⇒ 2 条（误杀符纸！idle21 确实写 Param162/163/164，但写的是 0）
+正确：加「idle 曲线把它写成**非零**才剔」  ⇒ 14 条（符纸保留、临时形参剔除）
+```
+⚠️ 关键区分：**「提到」≠「写成非零」**。待机把符纸清零是游戏行为，符纸靠动作末值跨动作保留。
+
+### 缺陷 3：同一 draw 真源多行必须聚合
+```
+真源实测：同一 (skin, draw) 有多行且都有 action_trigger 的组合 **58 个**，最多 7 行
+例：aijier_4/TouchDrag1
+  id=49905302  param=touch_drag1  at={action:"touch_drag1", circle:true, target:10}
+  id=49905303  param=jlkg3        at={action:"",            circle:true, target:10}
+
+第一版：zones[draw] = {...}   ← 直接覆盖 ⇒ 只剩 jlkg3，丢了 touch_drag1 的 play_motion + state_toggle
+修法：zones[draw] 已存在时追加 effects + source.ids，不覆盖
+```
+
+### 缺陷 4：`skin_ids_for` 空集不能返回 None
+```
+原实现：return ids or None
+⇒ 模板里找不到 painting 时返回 None
+⇒ 调用处 `if sids is not None:` 变成「不过滤」
+⇒ **把全库 2052 行都当成这个模型的**
+
+实测后果（极其严重）：
+  beianpudunii_2    zones=122  sp=99
+  liekexingdunii_2  zones=122  sp=237
+  （正常应为 30-40 / 10-30）
+⇒ 生成的是「别的模型的数据冒充本模型」
+
+正确语义：
+  模板文件不存在   → None（无法判断，调用处报错跳过）
+  模板存在但无匹配 → set()（明确知道没有，调用处跳过）
+```
+
+### 缺陷 5：跳过时必须删除旧文件（35 个过期文件）
+```
+上一轮生成 162 个（含错误数据），本轮判据变严后 137 个被 SKIP，
+但**旧 json 留在磁盘上** ⇒ validate / regress / 页面仍读到过期数据
+⇒ 回归继续对 beianpudunii_2 报 FAIL（测的是旧错数据）
+
+修法：[SKIP] 分支显式 os.remove(旧文件)
+实测：成功 127 / 跳过 137 / 清理过期 35 ⇒ 磁盘上 127 个文件与成功数精确对应
+```
+
+### 缺陷 6：回归需逐区重载页面
+```
+真源里 TouchDrag8 和 TouchDrag9 是**互斥开关**：
+  TouchDrag8 的 listener: change=[[2,["TouchDrag9"],0]]   ← 点8把9清0
+  TouchDrag9 的 listener: change=[[2,["TouchDrag8"],0]]   ← 点9把8清0
+
+实测：顺序测 8→9 时，测完 8（含复位点击）后 touch_drag9 已归 0
+  ⇒ SCREENOF('TouchDrag9') 返回坐标变 [1106,258]（干净状态是 [1016,216]）
+  ⇒ 点击落到别的区域 ⇒ v0=v1=0 误报 FAIL
+
+修法：每个区测试前**重载页面**（不用复位点击，复位本身也是副作用源）
+实测：aijier_4 从 PASS 3/FAIL 2 → PASS 5/FAIL 0
+```
+
+### 回归脚本的三个就绪判据（都踩过）
+```
+① CUT_L2D 不能判 `!dis` —— live2d tab 既无 dis 也无 on
+   （实测 tabs: painting:on spine:dis live2d voice dorm3d）
+② 就绪不能只看 l2wrap/__l2ModelRef/__L2_SCREENOF 存在
+   —— 三者都在时 SCREENOF 仍可能返回 null（模型刚挂载、几何未稳定）
+   ⇒ 必须真实探测 __L2_SCREENOF('TouchDrag23') 返回非 null
+③ 必须先播 idle1（group='idle' 时 SCREENOF 全 null）
+   且 __l2play('idle1') 返回 true 但 group 可能仍是 'idle' ⇒ 必须读 group 确认
+```
+
+### 产物
+```
+scripts/build_l2d_behavior.py          修 1/2/3/4/5
+scripts/validate_l2d_behavior.py       三闸
+scripts/diag/regress_l2d_behavior.py   修 6 + 三个就绪判据
+scripts/diag/analyze_regress_fails.py  新增（FAIL 三分类）
+docs/REGRESS_FAIL_ANALYSIS.md          自动生成
+```

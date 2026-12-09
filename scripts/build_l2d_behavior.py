@@ -84,7 +84,24 @@ def load(p):
 
 
 def skin_ids_for(painting):
-    """painting 名 → 可能的 skin_id 集合（用于从 ship_l2d 的 2000+ 行里筛本模型的）。"""
+    """painting 名 → skin_id 集合。
+
+    ## 🔴 2026-12-09 修：空集必须返回空集，不能返回 None
+    ```
+    原实现：return ids or None
+    ⇒ 模板里找不到该 painting 时返回 None
+    ⇒ 调用处 `if sids is not None:` 判据变成「不过滤」
+    ⇒ **把全库 2052 行都当成这个模型的** 
+    ⇒ 实测后果：
+        beianpudunii_2  zones=122 sp=99   （正常 30-40 / 10-30）
+        liekexingdunii_2 zones=122 sp=237
+    ⇒ 生成的是「别的模型的数据冒充本模型」
+    ⇒ 回归 FAIL 里 srcRows=0 的那几条就是这个原因
+    ```
+    ## 正确语义
+    - 模板文件不存在  → None（无法判断，调用处应报错跳过）
+    - 模板存在但无匹配 → **set()**（明确知道没有，调用处应跳过该模型）
+    """
     if not os.path.isfile(SKIN_TPL):
         return None
     tpl = load(SKIN_TPL)
@@ -95,7 +112,7 @@ def skin_ids_for(painting):
                 ids.add(int(k))
             except Exception:
                 pass
-    return ids or None
+    return ids
 
 
 def motion_dir(model):
@@ -180,23 +197,46 @@ def build_model(model):
     rows = rows_all if isinstance(rows_all, list) else list(rows_all.values())
 
     sids = skin_ids_for(model)
+    # ═══ 🔴 2026-12-09 修：空集必须跳过，不能退化成「不过滤」═══
+    # 见 skin_ids_for 的注释：`return ids or None` 曾导致
+    # beianpudunii_2 / liekexingdunii_2 拿到全库 2052 行（zones=122、sp=99/237）
+    if sids is None:
+        return None, 'ship_skin_template.json 不可读，无法确定 skin id'
+    if not sids:
+        return None, 'ship_skin_template 里找不到该 painting 的 skin id（数据缺口）'
     mine = []
     for r in rows:
         if not isinstance(r, dict):
             continue
-        if sids is not None:
-            if r.get('ship_skin_id') not in sids:
-                continue
+        if r.get('ship_skin_id') not in sids:
+            continue
         mine.append(r)
 
     if not mine:
-        return None, f'ship_l2d 里找不到该模型的任何行（skin ids={sorted(sids)[:5] if sids else "?"}）'
+        return None, f'ship_l2d 里找不到该模型的任何行（skin ids={sorted(sids)[:5]}）'
 
     mdir = motion_dir(model)
     if not mdir:
         return None, f'无 motion 目录：{os.path.join(L2D_DIR, model, "motion")}'
 
     # ── zones ──
+    # ═══ 🔴 2026-12-09 修：同一个 draw 在真源里可能有多行，必须**聚合**不能覆盖 ═══
+    # ## 实测（全库统计）
+    # ```
+    # 同一 (skin, draw) 有多行且都有 action_trigger 的组合：**58 个**，最多 7 行
+    #   例：skin=101170 TouchDrag10 → 7 行
+    #       skin=101511 TouchDrag1  → 2 行（id=49905302 param=touch_drag1
+    #                                    id=49905303 param=jlkg3）
+    # ```
+    # ## 我第一版的缺陷
+    # ```python
+    # zones[draw] = { ... }     # ← 直接覆盖 ⇒ 只剩最后一行
+    # ```
+    # ⇒ `aijier_4/TouchDrag1` 丢了 `touch_drag1`，只剩 `jlkg3`
+    # ⇒ 回归脚本判 FAIL（点击后 touch_drag1 期待 10 实际 0）
+    # ## 修法
+    # 按 draw 累积 effects（数组），trigger 取第一行的（真源里同 draw 多行的 type 一致），
+    # source 保留所有 id 便于追溯。
     zones = {}
     for r in mine:
         draw = r.get('draw_able_name')
@@ -231,19 +271,9 @@ def build_model(model):
                 grp = 'idle%d' % int(ata['idle'])
             effects.append({'kind': 'play_motion', 'group': grp,
                             'target': at.get('target'),
+                            'srcId': r.get('id'),
                             'source': 'action_trigger.action'})
         # ② 状态开关（circle）
-        # ## ⚠️ `param=="empty"` 的 circle 行不在此生成（真源实测 43 条）
-        # ```
-        # 真源 id=40314326（TouchDrag26）：parameter="empty"、at={circle:true,target:5}
-        # 这类行**没有自己的参数名** ⇒ 写不了 state_toggle
-        # 它们的真实目标是「被别的行的 listener_data.change 驱动」：
-        #   TouchDrag26 → 被 touch_drag26 的 listener 驱动
-        #   TouchDrag31 → 被 Param329 驱动
-        #   TouchDrag33 → 被 Param322 驱动
-        # ⇒ 落点是 listener 通道（已在 stateParams 里生成），不在 effects 里
-        # ⇒ 闸 1 会把它们判为「有行为无落点」，需要在闸门里认 listener 落点
-        # ```
         if at.get('circle') and pname:
             rng = r.get('range') if isinstance(r.get('range'), list) else [0, 1]
             effects.append({
@@ -254,14 +284,15 @@ def build_model(model):
                 'mode': r.get('mode'),
                 'blend': BLEND.get(r.get('mode') or 1, 'Override'),
                 'smoothMs': r.get('smooth'),
+                'srcId': r.get('id'),
                 'source': 'action_trigger.circle + parameter + range',
             })
         elif at.get('circle') and not pname:
-            # 记录「本区无自有参数，靠 listener 驱动」——供闸 1 与页面识别
             effects.append({
                 'kind': 'circle_no_param',
                 'onValue': at.get('target'),
                 'range': r.get('range'),
+                'srcId': r.get('id'),
                 'note': 'parameter=empty；真实写入由 listener_data.change 完成',
                 'source': 'action_trigger.circle + parameter=empty',
             })
@@ -271,26 +302,44 @@ def build_model(model):
                 'kind': 'listener', 'param': pname,
                 'change': ld['change'],
                 'mode': ld.get('type'),
+                'srcId': r.get('id'),
                 'source': 'listener_data.change',
             })
 
         if not effects:
             continue          # 纯几何区（无行为）不收录
 
-        zones[draw] = {
-            'source': {'id': r.get('id'), 'skinId': r.get('ship_skin_id')},
-            'geometry': {'kind': 'circle' if at.get('circle') else
-                                 ('down' if trig['down'] else 'click')},
-            'trigger': trig,
-            'effects': effects,
-            'activeWhen': {
-                'idle': ata.get('idle') if ata else None,
-                'idleFocus': ata.get('idle_focus') if ata else None,
-                'enable': ata.get('enable') if (ata and isinstance(ata.get('enable'), list) and ata['enable']) else None,
-                'ignore': ata.get('ignore') if (ata and isinstance(ata.get('ignore'), list) and ata['ignore']) else None,
-                'reactCondition': r.get('react_condition') if isinstance(r.get('react_condition'), dict) else None,
-            } if ata or r.get('react_condition') else None,
-        }
+        cur = zones.get(draw)
+        if cur is None:
+            zones[draw] = {
+                'source': {'ids': [r.get('id')], 'skinId': r.get('ship_skin_id')},
+                'geometry': {'kind': 'circle' if at.get('circle') else
+                                     ('down' if trig['down'] else 'click')},
+                'trigger': trig,
+                'effects': effects,
+                'activeWhen': {
+                    'idle': ata.get('idle') if ata else None,
+                    'idleFocus': ata.get('idle_focus') if ata else None,
+                    'enable': ata.get('enable') if (ata and isinstance(ata.get('enable'), list) and ata['enable']) else None,
+                    'ignore': ata.get('ignore') if (ata and isinstance(ata.get('ignore'), list) and ata['ignore']) else None,
+                    'reactCondition': r.get('react_condition') if isinstance(r.get('react_condition'), dict) else None,
+                } if ata or r.get('react_condition') else None,
+            }
+        else:
+            # 追加 effects + 记录 id（去重）
+            cur['effects'].extend(effects)
+            ids = cur['source'].setdefault('ids', [])
+            if r.get('id') not in ids:
+                ids.append(r.get('id'))
+            # activeWhen 合并（任一行声明即生效）
+            if (ata or r.get('react_condition')) and not cur.get('activeWhen'):
+                cur['activeWhen'] = {
+                    'idle': ata.get('idle') if ata else None,
+                    'idleFocus': ata.get('idle_focus') if ata else None,
+                    'enable': ata.get('enable') if (ata and isinstance(ata.get('enable'), list) and ata['enable']) else None,
+                    'ignore': ata.get('ignore') if (ata and isinstance(ata.get('ignore'), list) and ata['ignore']) else None,
+                    'reactCondition': r.get('react_condition') if isinstance(r.get('react_condition'), dict) else None,
+                }
 
     # ── motions ──
     motions = {}
@@ -465,7 +514,7 @@ def main():
         return
 
     os.makedirs(OUT_DIR, exist_ok=True)
-    ok = fail = 0
+    ok = fail = cleaned = 0
     for name in names:
         try:
             data, err = build_model(name)
@@ -474,6 +523,24 @@ def main():
         if not data:
             print('  [SKIP] %-24s %s' % (name, err))
             fail += 1
+            # ═══ 🔴 2026-12-09 修：跳过时必须**删除旧文件** ═══
+            # ## 缺陷（本轮实测，35 个过期文件）
+            # ```
+            # 上一轮生成了 162 个文件（含 beianpudunii_2 等错误数据）
+            # 本轮判据变严后 35 个被 SKIP，但**旧 json 留在磁盘上**
+            # ⇒ validate / regress / 页面仍会读到过期数据
+            # ⇒ 回归继续对 beianpudunii_2 报 FAIL（它测的是旧的错数据）
+            # ```
+            # ## 正确语义
+            # 「生成器跳过」= 这个模型**不该有** behavior 文件
+            # ⇒ 显式删除，让下游立刻看到"没有"而不是"有错数据"
+            old = os.path.join(OUT_DIR, name + '.json')
+            if os.path.isfile(old) and apply:
+                try:
+                    os.remove(old)
+                    cleaned += 1
+                except Exception:
+                    pass
             continue
         c = data['counts']
         print('  %-24s zones=%3d(with effects %3d) motions=%3d stateParams=%2d'
@@ -483,7 +550,7 @@ def main():
             p = os.path.join(OUT_DIR, name + '.json')
             io.open(p, 'w', encoding='utf-8', newline='\n').write(
                 json.dumps(data, ensure_ascii=False, separators=(',', ':')))
-    print('\n成功 %d / 跳过 %d' % (ok, fail))
+    print('\n成功 %d / 跳过 %d / 清理过期 %d' % (ok, fail, cleaned))
     if apply:
         print('[APPLY] -> %s' % OUT_DIR)
 
