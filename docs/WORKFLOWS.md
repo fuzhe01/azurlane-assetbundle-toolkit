@@ -12664,3 +12664,129 @@ SUMMARY pass=42 fail=0
 不改页面的理由：页面 19694 行，本会话已因"改一处坏一处"翻车多次。
 先让常量与公式有独立可测的参照实现，再分步接入。
 ```
+
+---
+
+## WF-164 大配置按模型拆分（batch 11）（2026-12-09）
+
+### 问题：四个配置合计 111 MB
+
+```
+curve_nature.json        62.5 MB   { note, models: {264 模型} }
+motion_curve_sets.json   36.2 MB   { 264 模型 }
+param_drawables.json      6.3 MB   { 84 模型 }
+moc3_param_ranges.json    5.7 MB   { 264 模型 }
+```
+
+危害：
+```
+① 首屏要 fetch 并解析 111 MB ⇒ 慢（62MB JSON 解析几秒）
+② 换一个模型也要下全部
+③ 每次重建都写 100 MB
+```
+
+### 拆分方案
+
+`scripts/split_big_configs.py`（`--plan` / `--apply`）
+```
+原：curve_nature.json  (62.5 MB)
+新：curve_nature/_index.json    { note, split:true, count:264, models:[...] }   3.6 KB
+    curve_nature/<model>.json   {...单模型...}                                 按需 1 MB
+```
+
+实测拆分结果：
+```
+curve_nature         → 264 文件  57.3 MB  (_index 3.6 KB)
+motion_curve_sets    → 264 文件  36.2 MB
+param_drawables      →  84 文件   6.3 MB
+moc3_param_ranges    → 264 文件   5.7 MB
+合计 876 个文件
+```
+
+### 完整性验证（零数据丢失）
+
+```
+逐模型比对（拆分前 vs 拆分后）：
+  curve_nature.json        键集合 ✅  264/264 一致  meta ✅
+  motion_curve_sets.json   键集合 ✅  264/264 一致  meta ✅
+  param_drawables.json     键集合 ✅   84/84  一致  meta ✅
+  moc3_param_ranges.json   键集合 ✅  264/264 一致  meta ✅
+结论：✅ 全部一致，零数据丢失
+```
+
+### 页面侧：向后兼容的分片加载器
+
+`gallery_src/index.html` 新增 `l2dLoadMaybeSplit(stem, wholeUrl)`：
+```
+① 先 fetch <stem>/_index.json
+   · 成功且 split===true ⇒ 分片模式 { split:true, models:Set, get(model), peek(model) }
+   · 失败（无分片/旧部署）⇒ 回退 fetch 原整文件
+② 分片模式取单模型：fetch <stem>/<model>.json（带缓存）
+```
+
+⚠️ **保留整文件的理由**：分片是新增的，旧部署/回滚场景下整文件仍在；
+回退路径保证「拆了能用，没拆也能用」。
+
+### `_curveNatureOf` 的分片适配（踩过的坑）
+
+```
+第一版错误：分片模式返回 { note, models: {} }（空对象）
+  而消费点 L2381 是 `CURVE_NATURE.models[mk]`
+  ⇒ 恒 undefined ⇒ 该功能**静默失效**（不报错，只是不生效）
+  ⇒ 这正是本项目反复出现的「装好了没接线」
+
+正确做法：Proxy 拦截 get
+  已预取 → 返回真值
+  未预取 → 返回 undefined（并**触发异步预取**）
+  但 _curveNatureOf 必须把 undefined 当"计算失败 ⇒ null"（保守让路）
+  不能当 'none'（那会让 pin 赢 ⇒ 写错值）
+```
+
+关键语义区分：
+```
+null      = 计算失败（调用方保守让路）
+undefined = 还没取回来（同属计算失败，也返回 null）
+'none'    = 该组确实没有这个参数（不驱动 ⇒ pin 赢）
+```
+
+### 端到端验证（DoD 6.5，读载荷）
+
+**阳性**（`scripts/diag/verify_split_configs.py`）：
+```
+① 分片模式生效        ✅ splitTrue=true, modelsType=object
+② 单模型预取可用      ✅ prefetchKeys=61（与 model3.json 声明的 61 组一致）
+③ 预取后 models 可读  ✅ readAfter=true
+④ _curveNatureOf 非 null  ✅ verdict='anim'（真实载荷）
+③ 数据分布：const 29124 / anim 11014 / other 0
+总判定: PASS
+```
+
+**阴性**（临时移走 `_index.json`）：
+```
+① hasSplit=false, rawModelCount=264  ⇒ 回退到整文件模式 ✅
+② _curveNatureOf 仍返回 'anim'        ⇒ 向后兼容生效 ✅
+结论：判据有区分力，非恒绿
+```
+
+### 踩坑：硬链接断链（DoD 强调的问题又出现一次）
+
+```
+改完 gallery_src/index.html 后，运行目录 Output/gallery_v2/index.html 仍是旧版
+  ⇒ 第一次端到端验证 FAIL（hasSplit=false，回退到了整文件）
+  ⇒ py -3 scripts/deploy_gallery.py --check 报「同 inode 31/32，漂移 1 个」
+  ⇒ 默认模式刷平后 PASS
+
+教训（与 AGENTS.md 里写的一致）：
+  **连 Edit 这类原地编辑也会断链**（工具内部走"写临时文件 + 改名"的原子保存）
+  ⇒ 唯一的护栏是收尾必跑 deploy_gallery.py --check
+  ⇒ 不要指望"我用了原地编辑"就没事
+```
+
+### 性能收益（估算）
+
+```
+首屏 curve_nature 加载：
+  拆前：fetch + 解析 62.5 MB
+  拆后：fetch _index 3.6 KB + 按需单模型 ~1 MB
+  ⇒ 约 60× 减少（只在用到时才取）
+```

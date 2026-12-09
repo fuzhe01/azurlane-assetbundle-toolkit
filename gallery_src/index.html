@@ -2183,11 +2183,139 @@ function loadMotionCurveSets(){ return _mcvP||(_mcvP=(async()=>{
        ⇒ 一刀切会导致：idle/idle2 里的 ShoseOff/Stock 定值曲线也让路 ⇒ **「一只鞋」复发**
        ```
        缺失时 `_curveNatureOf` 返回 null ⇒ 让路门保守**让路**（与 §312 同，不引入新风险）。 */
+    /* ═══ 🔴 2026-12-09 大配置分片加载器（split_big_configs.py 的消费侧）═══
+   ## 为什么加
+   ```
+   实测四个大配置合计 111 MB：
+     curve_nature.json       62.5 MB
+     motion_curve_sets.json  36.2 MB
+     param_drawables.json     6.3 MB
+     moc3_param_ranges.json   5.7 MB
+   画廊首屏要 fetch 并解析它们 ⇒ 慢，且换一个模型也要下全部
+   ```
+   ## 拆分后的形态（scripts/split_big_configs.py 产出）
+   ```
+   curve_nature/_index.json   { note, split:true, count:N, models:[...] }
+   curve_nature/<model>.json  { ...单模型内容... }
+   ```
+   ## 本加载器的行为（**向后兼容**）
+   ```
+   ① 先 fetch <stem>/_index.json
+      · 成功且 split===true ⇒ 返回分片模式对象 { split:true, models:Set, get(model) }
+      · 失败（无分片/旧部署）⇒ 回退 fetch 原整文件
+   ② 分片模式下取单模型：fetch <stem>/<model>.json（带缓存）
+   ## ⚠️ 为什么保留整文件
+   分片是新增的，旧部署/回滚场景下整文件仍在。
+   回退路径保证「拆了能用，没拆也能用」。
+*/
+const _SPLIT_CACHE = Object.create(null);
+async function l2dLoadMaybeSplit(stem, wholeUrl){
+  const key = stem;
+  if(_SPLIT_CACHE[key]) return _SPLIT_CACHE[key];
+  const p = (async()=>{
+    // ① 试分片索引
+    try{
+      const r = await fetch('./'+stem+'/_index.json?v='+ASSET_VER, {cache:'no-store'});
+      if(r.ok){
+        const idx = await r.json();
+        if(idx && idx.split === true && Array.isArray(idx.models)){
+          const modelSet = new Set(idx.models.map(String));
+          const fileCache = Object.create(null);
+          return {
+            split: true,
+            meta: idx,
+            models: modelSet,
+            /** 取单模型内容（异步，带缓存）；不在分片里返回 null */
+            async get(model){
+              const m = String(model);
+              if(!modelSet.has(m)) return null;
+              if(fileCache[m] !== undefined) return fileCache[m];
+              try{
+                const rr = await fetch('./'+stem+'/'+encodeURIComponent(m)+'.json?v='+ASSET_VER,
+                                       {cache:'no-store'});
+                if(!rr.ok){ fileCache[m] = null; return null; }
+                fileCache[m] = await rr.json();
+                return fileCache[m];
+              }catch(e){ fileCache[m] = null; return null; }
+            },
+            /** 同步已缓存取值（未 load 过则 undefined） */
+            peek(model){ return fileCache[String(model)]; },
+          };
+        }
+      }
+    }catch(e){ /* 落回整文件 */ }
+    // ② 回退整文件
+    try{
+      const r = await fetch(wholeUrl+'?v='+ASSET_VER, {cache:'no-store'});
+      if(!r.ok) return null;
+      const j = await r.json();
+      return { split: false, meta: null, models: null, raw: j,
+               async get(){ return j; }, peek(){ return j; } };
+    }catch(e){ return null; }
+  })();
+  _SPLIT_CACHE[key] = p;
+  return p;
+}
+try{ window.__l2LoadMaybeSplit = l2dLoadMaybeSplit; }catch(e){}
+
     let _cnatP=null, CURVE_NATURE=null;
     try{ Object.defineProperty(window,'__CURVE_NATURE',{get:()=>CURVE_NATURE,configurable:true}); }catch(e){}
     function loadCurveNature(){ return _cnatP||(_cnatP=(async()=>{
-    try{ const r=await fetch('./curve_nature.json?v='+ASSET_VER,{cache:'no-store'}); if(!r.ok) return {};
-      const j=await r.json(); return (j&&typeof j==='object')?j:{}; }catch(e){ return {}; }
+    /* 2026-12-09：改走分片加载器（62.5MB → 按需取单模型） */
+    try{
+      const h = await l2dLoadMaybeSplit('curve_nature', './curve_nature.json');
+      if(!h) return {};
+      if(h.split){
+        /* ═══ 分片模式：`models[mk]` 必须仍可读（键保序、按需填值）═══
+           ## 为什么这样设计（踩过的坑）
+           ```
+           第一版：返回 { note, models: {} } —— 空对象
+           而消费点 L2339 是 `CURVE_NATURE.models[mk]`
+           ⇒ 恒 undefined ⇒ 该功能静默失效（不报错，只是不生效）
+           ⇒ 这正是本项目反复出现的「装好了没接线」
+           ```
+           ## 做法：Proxy 拦截 get，同步返回已缓存 / 未加载返回 undefined
+           ```
+           同步 API 无法等待 fetch，所以：
+             · 已预取过的模型 ⇒ 立即返回真值
+             · 未预取的 ⇒ 返回 undefined（与"该模型确实没数据"的行为一致）
+           调用方若需精确值，可 await CURVE_NATURE.__split.get(mk)
+           ## 预取策略（决定体验）
+           首次 loadCurveNature 之后，**异步后台预取**当前模型（由 renderLive2D 触发时
+           再取也可）。这里先提供一个显式预取入口，不做无脑全量预取。
+           ```
+        */
+        const backing = Object.create(null);
+        const proxy = new Proxy(backing, {
+          get(t, k){
+            if(typeof k !== 'string') return t[k];
+            if(k in t) return t[k];
+            const cached = h.peek(k);
+            if(cached !== undefined){ t[k] = cached; return cached; }
+            return undefined;      // 未加载（调用方可走 __split.get）
+          },
+          has(t, k){ return (k in t) || h.models.has(String(k)); },
+          ownKeys(t){ return Array.from(h.models); },
+          getOwnPropertyDescriptor(t, k){
+            return { enumerable:true, configurable:true,
+                     value: (k in t) ? t[k] : h.peek(k) };
+          },
+        });
+        return {
+          note: (h.meta && h.meta.note) || '',
+          models: proxy,
+          __split: h,
+          /** 显式预取：await CURVE_NATURE.__prefetch('ankeleiqi_3') */
+          async __prefetch(model){
+            const v = await h.get(model);
+            if(v !== null && v !== undefined) backing[String(model)] = v;
+            return v;
+          },
+        };
+      }
+      const j = h.raw;
+      return (j&&typeof j==='object')?j:{};
+    }catch(e){ return {}; }
     })().then(j=>{ CURVE_NATURE=j; return j; })); }
     /* ---------- moc3 参数表（moc3_params.json，由 scripts/build_moc3_params.py 产出）----------
     结构 {模型key: [参数名...]}。**用途**：判断「某参数是否属于该模型」。
@@ -2250,8 +2378,37 @@ function loadMotionCurveSets(){ return _mcvP||(_mcvP=(async()=>{
       try{
         const mk=(modelKey!==undefined&&modelKey!==null)?String(modelKey):'';
         if(!mk) return null;                 /* 计算失败（没给模型 key） */
-        const m=(CURVE_NATURE&&CURVE_NATURE.models&&CURVE_NATURE.models[mk])||null;
-        if(!m) return null;                  /* 表还没加载 / 没有该模型 ⇒ 计算失败 */
+        /* ═══ 🔴 2026-12-09 分片模式适配（split_big_configs）═══
+           ## 分片后的语义差异
+           ```
+           整文件模式：CURVE_NATURE.models[mk] 直接是对象
+           分片模式：  models[mk] 未预取时返回 undefined（不是 null！）
+           ```
+           ## 为什么必须区分 undefined 与 null
+           ```
+           null      = 计算失败（调用方保守让路）
+           undefined = **还没取回来**（同属"计算失败"，必须也返回 null）
+           若把 undefined 当"该模型没数据"，会退化成 'none' ⇒ pin 赢 ⇒ 写错
+           ```
+           ## 处置
+           ```
+           ① 已预取 ⇒ 正常判
+           ② 未预取 ⇒ **触发异步预取**，本次返回 null（保守让路）
+           ③ 下次调用时通常已缓存 ⇒ 正常判
+           ⇒ 行为与"表还没加载"完全一致，不会写错，只是前几次让路
+           ```
+        */
+        const CN = CURVE_NATURE;
+        if(!CN || !CN.models) return null;
+        let m = CN.models[mk];
+        if(m === undefined){
+          // 分片模式且未预取：发起异步预取（不 await，本帧保守让路）
+          if(typeof CN.__prefetch === 'function'){
+            try{ CN.__prefetch(mk); }catch(e){}
+          }
+          return null;
+        }
+        if(!m) return null;                  /* 显式 null/空 ⇒ 计算失败 */
         const gg=m[String(g)];
         if(!gg) return 'none';               /* 该模型没有这个组 ⇒ 视为「不驱动」 */
         return gg[String(p)]||'none';        /* ★ 该组没有这个参数 ⇒ 'none'（不驱动） */
