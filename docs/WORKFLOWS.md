@@ -15364,3 +15364,81 @@ L134-135 的 `params` 用了 `sorted()`，**只有这里漏了**。
   长期挂在嘴边的"预存失败"，往往就是被掩盖的真问题。
 本次：3 个"预存" → 0 个，全部是判据缺陷 + 1 个真 bug。
 ```
+
+---
+
+## WF-193 verify_moc3_split 从零断言恒绿 → 9 条断言（2026-12-10 05:45）
+
+### 审核的原判
+
+```
+scripts/diag/verify_moc3_split.py 全文 86 行：
+  has assert: False     has sys.exit: False     返回码: 恒 0
+
+AL_GALLERY_PORT=99999 py -3 scripts/diag/verify_moc3_split.py
+  → 结果: prefetch-null sk=
+  → EXIT=0        ← 上下文都失效了还绿
+```
+
+**双重复合缺陷**：无断言 + 用恒空的 `__l2SkinKey()` 取 key。
+后者意味着**就算加了断言也会因选错 key 而失败**。
+
+### 修复后
+
+```
+9 条断言，失败 exit 1：
+  ① readyState complete
+  ② __l2play + 模型就绪
+  ④ __MOC3_RANGES 是 object
+  ⑤ 走分片模式
+  ⑥ 分片模型数 > 0
+  ⑦ 预取成功（直接传模型名）
+  ⑧ 预取参数数 > 0
+  ⑨ 与磁盘整文件一致（759 vs 759）
+```
+
+**阴性可复现**：
+```
+--model=no_such_model_xyz
+  FAIL ⑦ 预取成功（非 null）  prefetch-null
+  FAIL ⑧ 预取参数数 > 0     keys=None
+  exit=1        ← 从"恒 0"变成"该红就红"
+```
+
+### 三个真时序坑（本次调试了 10 轮才通）
+
+```
+① __l2play 是**延迟定义**的
+   导航后 45s：readyState=complete，__l2play=undefined
+   切 tab 后 1s：__l2play=function，模型=True
+   ⇒ 它在 live2d 页签的初始化路径里，不在首屏脚本
+   ⇒ 顺序：navigate → readyState → 切 tab → 等出口
+
+② **已在目标页时绝不能 navigate**
+   手动（不 navigate）→ 1s 内就绪
+   脚本（navigate 同一 URL）→ 40s 仍 undefined
+   原因：navigate 相同 URL 会重新加载，
+        readyState 在旧页面卸载前就 complete
+        ⇒ 切 tab 打在旧 DOM 上
+
+③ target 不能随便挑第一个
+   edge://sync-confirmation-dialog 也在 page 列表里
+   ⇒ 优先 about:blank，其次 gallery 页，排除 edge://
+```
+
+### 一条通用判据（本次最值钱）
+
+```
+CDP 脚本的「等就绪」不能写成：
+    if readyState=='complete' and 全局X存在: break
+因为这两件事的**发生时机没有保证的顺序关系**。
+
+正确做法：
+    分阶段等，每阶段只等一件事
+    · 等 readyState
+    · 等 URL 变成目标
+    · 切 tab（主动动作，不是等待）
+    · 等业务出口
+并且：**已在目标态时就跳过那个动作**（navigate / reload），
+     否则动作本身会引入新的竞态。
+```
