@@ -240,6 +240,24 @@ def run_model(model, verbose=False):
                       if e.get('kind') == 'state_toggle')
     chain_incomplete = (old_chain_circle == 0 and beh_toggles > 0)
 
+    # ═══ 是否需要逐区重载（有 listener 时区之间会互相影响）═══
+    # ## 依据（实测 + 全库统计）
+    # ```
+    # 有 listener 的模型：19 / 127（15%）
+    #   它们存在 "点 A 把 B 清零" 这类联动（如 aijier_4 的 TouchDrag8↔9 互斥）
+    #   ⇒ 必须逐区重载，否则后测的区被前面污染
+    # 无 listener 的模型：108 / 127（85%）
+    #   区之间无联动 ⇒ 同一页面顺序测即可 ⇒ 省 85% 时间
+    # ```
+    has_listener = False
+    for _z in (zones.values() if isinstance(zones, dict) else []):
+        for _e in (_z.get('effects') or []):
+            if _e.get('kind') == 'listener':
+                has_listener = True
+                break
+        if has_listener:
+            break
+
     # 只测有 state_toggle 的区（可客观判定：参数 0→1）
     # ═══ 🔴 2026-12-09 修：`trigger.type==1`（DRAG_TIME_ACTION）不能用点击测 ═══
     # ## 缺陷（实测 buleisite_2/TouchDrag1）
@@ -411,7 +429,8 @@ def run_model(model, verbose=False):
             # 每个区**独立重载页面**，跳过前面所有区的副作用。
             # 代价：每模型 N 个区 = N 次加载（慢 3-5 倍），但判据必须干净。
             # ⚠️ 不复位点击（reset 本身也是副作用源），靠重载代替。
-            if results:                       # 第一个区复用已加载的页面
+            # 只在有 listener 的模型上逐区重载（无 listener 时区之间无联动）
+            if results and has_listener:
                 try:
                     cdp_helper.release_page(pg)
                 except Exception:
