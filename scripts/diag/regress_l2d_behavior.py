@@ -38,6 +38,24 @@ R = r'D:\azurlane-assetbundle-toolkit'
 sys.path.insert(0, R + r'\scripts\diag')
 sys.path.insert(0, R + r'\scripts')
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+# ═══ 🔴 2026-12-09：必须在 import cdp_helper **之前**关掉浏览器复用池 ═══
+# ## 为什么（审核实测，推翻了我的"内存不足"结论）
+# `
+# cdp_helper.py:70  return os.environ.get('AL_REUSE_BROWSER', '1') not in ('0','false','False','')
+# ⇒ **默认是复用**（'1'）
+# 实测：默认复用池 + 连续开 live2d 页 ⇒ 渲染进程被连杀（ConnectionResetError）
+#       崩溃点在 CUT 前后（切 live2d 标签），与可用内存无关（6.8GB 时仍崩）
+#       AL_REUSE_BROWSER=0 时三区逐个跑全过
+# `
+# ## 为什么本脚本必须关
+# 本脚本对每个模型 open_page + release_page，**模型数 × 区数**次
+# ⇒ 复用池下必然大面积 ConnectionResetError ⇒ 误报成"产品坏了"
+# ⇒ 关掉后每页一个新浏览器，慢但准
+#
+# ⚠️ 用户显式设了 AL_REUSE_BROWSER=1 时**尊重用户**（那是他自己的消融对照）
+if os.environ.get('AL_REUSE_BROWSER') is None:
+    os.environ['AL_REUSE_BROWSER'] = '0'
+
 import cdp_helper
 
 BEH_DIR = os.path.join(R, 'Output', 'gallery_v2', 'l2d_behavior')
