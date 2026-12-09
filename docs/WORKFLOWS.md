@@ -14282,3 +14282,48 @@ index.html L17539  const localHit = (cx,cy) => {...}   ← renderLive2D 内部
       （9333 上还有 tauri.localhost —— 是 DSH 自己的界面）
 修法：Get-Process msedge | Stop-Process -Force，等 4 秒
 ```
+
+---
+
+## WF-180 待办 5：16 个 NO_INSIDE 区逐个核对（2026-12-10 01:00）
+
+### 结论：16/16 全部是「真在画布外」，0 个检测漏洞
+
+```
+对每个 onScreen=false 的区，读 __L2_SCREENIN 返回的 box 与 canvas：
+  box 与 canvas 无交集       ⇒ 真不可达（数据事实）
+  box 有交集但 why=NO_INSIDE ⇒ 检测漏洞
+
+实测（aerbien_3）：
+  完全在画布外（数据事实）: 16
+  与画布相交（需复查）    : 0
+```
+
+### 共享 geom 的疑点已排除
+
+```
+TouchIdle1/3/5/6/7/8/9/10 的 box 完全相同 → 疑为取错对象
+实测 __L2_HITINFO：
+  TouchIdle1  idx=814
+  TouchIdle3  idx=812
+  TouchIdle10 idx=813
+⇒ 三个**不同的 drawable 索引**，但 canvas 三元组完全一致
+⇒ 几何真的相同（model3 把它们映射到同一片区域），不是取错对象
+```
+
+### 地理性质
+
+```
+所有 box 的 y 都在 -12 以下，画布 y 范围约 ±9（720/80 ppu）
+⇒ 这批区是给**全身构图**准备的，当前半身构图下不可达，符合预期
+```
+
+### 对面板的影响：不影响
+
+```
+· 面板用 draw 名列表展示全部区，onScreen 只作「能否画面上直接点击」的辅助标记
+· 点击触发走模型真实命中判定（l2d_hittest.js），不依赖 onScreen
+```
+
+**产物**：`docs/HUD_TAP_COVERAGE.md`（含复现命令与判据输出）
+**验证脚本**：`scripts/diag/verify_no_inside.py`
