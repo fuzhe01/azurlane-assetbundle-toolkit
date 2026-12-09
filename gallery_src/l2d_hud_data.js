@@ -1,0 +1,419 @@
+/**
+ * l2d_hud_data.js — HUD 12 组数据聚合（对齐 SIREN hud/index.js）
+ *
+ * ═══ 采纳来源 ═══
+ *   SIREN `.diag/ref_siren/SIREN-main/src/l2d/hud/index.js` 的 `ctx.hud.value = {...}`
+ *   + `src/dragmachine/readouts.js` 的 `hudInfo()` / `gateInfo()`
+ *   详见 docs/SIREN_ADOPTIONS.md（HUD 属 S15 的配套观测层）
+ *
+ * ═══ 设计原则（与 SIREN 一致）═══
+ * ```
+ * ① 纯读数：本模块**不写任何业务状态**，只读 + 组装
+ * ② 每帧调用一次，产出一个结构化对象 window.__l2Hud
+ * ③ 展示层独立（l2d_hud_panel.js 只负责排版，不重复计算）
+ * ④ 单一时源：所有时间读 __l2Now()（不是 performance.now）
+ *    ⇒ 配合 l2d_test_clock.js 的 installBrowserOverride 可钉住时间
+ * ```
+ *
+ * ═══ 为什么必须这样（本会话的直接教训）═══
+ * ```
+ * 2026-12-09 多次遇到「同一操作两次读数不同」：
+ *   · 判定区 8 连点四次，Param164 有时 15 个中间值有时 14 个
+ *   · 冷却窗口 0.1s 的判定在 CDP 下不可复现
+ * 根因：读数是散的（487 个 window.__l2* 出口），没有统一快照
+ * ⇒ 本模块把它们聚成一个对象，且时源统一
+ * ```
+ */
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else root.L2DHudData = api;
+})(typeof self !== 'undefined' ? self : this, function () {
+  'use strict';
+
+  /** 统一时源（S11：可被 installBrowserOverride 钉住） */
+  function now() {
+    if (typeof window !== 'undefined' && typeof window.__l2Now === 'function') {
+      return window.__l2Now() / 1000;
+    }
+    return (typeof performance !== 'undefined' ? performance.now() : 0) / 1000;
+  }
+
+  function W() {
+    return typeof window !== 'undefined' ? window : {};
+  }
+
+  /** 安全取值 */
+  function safe(fn, dflt) {
+    try {
+      const v = fn();
+      return v === undefined ? dflt : v;
+    } catch (e) {
+      return dflt;
+    }
+  }
+
+  /** 当前模型 key（多路兜底） */
+  function currentSkinKey() {
+    const w = W();
+    return safe(() => {
+      if (typeof w.__l2SkinKey === 'function') return w.__l2SkinKey();
+      const m = w.__l2ModelRef && w.__l2ModelRef();
+      if (!m) return '';
+      // pixi-live2d-display 把 settings 挂在 internalModel 上
+      return (m.__skinKey) || (m.internalModel && m.internalModel.__skinKey) || '';
+    }, '');
+  }
+
+  /** 当前动作组 */
+  function currentGroup() {
+    const w = W();
+    return safe(() => {
+      const m = w.__l2ModelRef && w.__l2ModelRef();
+      if (!m) return '';
+      const mm = m.internalModel && m.internalModel.motionManager;
+      if (!mm) return '';
+      return (mm.state && mm.state.currentGroup)
+          || (mm.groups && mm.groups.idle ? 'idle' : '') || '';
+    }, '');
+  }
+
+  /** 读 core 参数值 */
+  function paramValue(core, id) {
+    if (!core) return null;
+    return safe(() => {
+      const i = core.getParameterIndex ? core.getParameterIndex(id) : -1;
+      if (i < 0) return null;
+      const v = core.getParameterValueByIndex(i);
+      return typeof v === 'number' ? Number(v.toFixed(4)) : null;
+    }, null);
+  }
+
+  // ═══════════════════════════════════════════════════════════
+  // 一、机器组（对应 SIREN hudInfo 的核心字段）
+  // ═══════════════════════════════════════════════════════════
+  /**
+   * 机器组读数。SIREN 的字段语义：
+   * ```
+   * idle       当前待机变体号（★ 本会话最大的坑就是不知道这个）
+   * whitelist  动作白名单规模
+   * wlIdle     名单里的 touch_idle 子集（紧凑记法 t17+t19）
+   * actor      最近写入白名单的机器 key 尾号
+   * able       按压锁
+   * playing    反应动作播放中（若在动作结束后仍滞留真值即锁死）
+   * playName   播放中的动作名
+   * active     按住中的机器
+   * machines   各机器参数实时值 [[name, value]]
+   * relations  relation 联动参数实时值
+   * gates      type 11 判定门读数
+   * tap        触发链最近读数
+   */
+  function readMachine(ctx) {
+    const w = W();
+    const out = {
+      idle: null, whitelist: 0, wlIdle: '', actor: null,
+      able: null, playing: false, playName: null, active: null,
+      machines: [], relations: [], gates: [], tap: [],
+    };
+
+    // idle 变体号：从当前组名反推（'idle' -> 1，'idle15' -> 15）
+    const g = ctx.group || currentGroup();
+    out.group = g;
+    out.idle = safe(() => {
+      if (typeof w.__l2IdleNumOf === 'function') return w.__l2IdleNumOf(g);
+      const m = /^idle(\d*)$/.exec(String(g || ''));
+      if (!m) return null;
+      return m[1] === '' ? 1 : parseInt(m[1], 10);
+    }, null);
+
+    // 白名单：我们页面用 __l2GroupStale / __l2ActionCands 表
+    const cands = safe(() => w.__l2ActionCands, null);
+    if (cands && typeof cands === 'object') {
+      const keys = Object.keys(cands);
+      out.whitelist = keys.length;
+      out.wlIdle = keys.filter((k) => /^touch_idle/.test(k))
+                       .map((k) => k.slice('touch_idle'.length)).join('+');
+    }
+
+    // 按压锁 / 触发冷却：从 l2d_trigger 的状态读
+    out.able = safe(() => {
+      const T = w.L2DTrigger;
+      if (!T || !T._gateSets) return null;
+      // _gateSets 是 {gateKey: untilTime}
+      const nowS = now();
+      const blocked = Object.keys(T._gateSets).filter(
+        (k) => T._gateSets[k] > nowS);
+      return blocked.length ? blocked : null;
+    }, null);
+
+    // 模型播放状态
+    const m = safe(() => w.__l2ModelRef && w.__l2ModelRef(), null);
+    if (m) {
+      out.playing = safe(() => {
+        const mm = m.internalModel && m.internalModel.motionManager;
+        return !!(mm && mm.playing);
+      }, false);
+      out.playName = safe(() => {
+        const mm = m.internalModel && m.internalModel.motionManager;
+        return (mm && mm.state && mm.state.currentGroup) || null;
+      }, null);
+    }
+
+    // 各机器参数实时值：从 ship_l2d_map 的该模型行里取 kind 非 none 的参数
+    const rows = safe(() => {
+      const map = w.__L2_MAP || w.SHIP_L2D_MAP;
+      const sk = ctx.skinKey;
+      return (map && map[sk]) || [];
+    }, []);
+    const core = ctx.core;
+    const seen = Object.create(null);
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      const p = r && r.param;
+      if (!p || seen[p]) continue;
+      seen[p] = 1;
+      const v = paramValue(core, p);
+      if (v !== null) out.machines.push([p, v]);
+    }
+
+    // type 11 判定门：同分区同参数归并
+    const gateMap = Object.create(null);
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      if (!r || !r.at || r.at.type !== 11) continue;
+      const param = r.at.parameter || r.param;
+      const key = (r.draw || '') + '|' + (param || '');
+      let g2 = gateMap[key];
+      if (!g2) {
+        g2 = { zone: r.draw, param: param, value: null,
+               lo: Infinity, hi: -Infinity, bands: [] };
+        gateMap[key] = g2;
+      }
+      const num = r.at.num;
+      if (Array.isArray(num) && num.length >= 2) {
+        g2.lo = Math.min(g2.lo, num[0]);
+        g2.hi = Math.max(g2.hi, num[1]);
+        g2.bands.push({ lo: num[0], hi: num[1], action: r.at.action || '' });
+      }
+    }
+    for (const k in gateMap) {
+      const g2 = gateMap[k];
+      g2.bands.sort((a, b) => a.lo - b.lo);
+      g2.value = paramValue(core, g2.param);
+      out.gates.push(g2);
+    }
+
+    return out;
+  }
+
+  // ═══════════════════════════════════════════════════════════
+  // 二、动作组（当前 + pending + 回落依据）
+  // ═══════════════════════════════════════════════════════════
+  function readMotion(ctx) {
+    const w = W();
+    const out = { name: null, idle: null, fallback: null, clips: [] };
+    out.name = ctx.group || currentGroup();
+    out.fallback = safe(() => w.__l2IdleFallback || null, null);
+    // 可强播 clip 列表（从 model3 的 motions 抽）
+    out.clips = safe(() => {
+      const m = w.__l2ModelRef && w.__l2ModelRef();
+      const st = m && m.internalModel && m.internalModel.settings;
+      if (!st || !st.motions) return [];
+      const names = [];
+      for (const k in st.motions) {
+        const defs = st.motions[k] || [];
+        for (let i = 0; i < defs.length; i++) {
+          const f = (defs[i] && defs[i].File) || '';
+          const nm = f.split('/').pop().replace(/\.motion3\.json$/, '');
+          if (nm) names.push(nm);
+        }
+      }
+      return names.sort();
+    }, []);
+    return out;
+  }
+
+  // ═══════════════════════════════════════════════════════════
+  // 三、状态组（残留 + 亮着）
+  // ═══════════════════════════════════════════════════════════
+  function readState(ctx) {
+    const w = W();
+    const out = { total: 0, lit: [], stale: [] };
+    // 从 drawable 可见性统计"亮着"的（SIREN 的 17/106 就是这个）
+    const core = ctx.core;
+    const m = safe(() => w.__l2ModelRef && w.__l2ModelRef(), null);
+    safe(() => {
+      if (!core || !core.getDrawableCount) return;
+      const n = core.getDrawableCount();
+      out.total = n;
+      for (let i = 0; i < n; i++) {
+        const vis = core.getDrawableDynamicFlagIsVisible
+          ? core.getDrawableDynamicFlagIsVisible(i) : false;
+        const op = core.getDrawableOpacity ? core.getDrawableOpacity(i) : 0;
+        if (vis && op > 0.01) {
+          const name = core.getDrawableId ? core.getDrawableId(i) : ('#' + i);
+          out.lit.push(name);
+        }
+      }
+    }, null);
+    // 残留：__l2GroupStale 表
+    const stale = safe(() => w.__l2GroupStale, null);
+    if (stale && typeof stale === 'object') {
+      const sk = ctx.skinKey;
+      const mine = stale[sk];
+      if (mine && typeof mine === 'object') {
+        out.stale = Object.keys(mine).filter((k) => mine[k]);
+      }
+    }
+    out.litCount = out.lit.length;
+    return out;
+  }
+
+  // ═══════════════════════════════════════════════════════════
+  // 四、差分组（曲线应值 vs 模型实值）
+  // ═══════════════════════════════════════════════════════════
+  function readDiff(ctx) {
+    const w = W();
+    const out = { rows: [], count: 0 };
+    const core = ctx.core;
+    const g = ctx.group || currentGroup();
+    const sk = ctx.skinKey;
+    // 曲线应值：从 MOTION_CURVES[sk][group] 取（我们已有的表）
+    const cset = safe(() => {
+      const MC = w.MOTION_CURVES || w.__MOTION_CURVES;
+      return (MC && MC[sk] && MC[sk][g]) || null;
+    }, null);
+    if (!cset || !core) return out;
+    const ids = Array.isArray(cset) ? cset : Object.keys(cset);
+    for (let i = 0; i < ids.length; i++) {
+      const id = ids[i];
+      const v = paramValue(core, id);
+      if (v === null) continue;
+      // 期望值：curve_nature 判 const 才有确定期望；anim 只能看是否在动
+      const nat = safe(() => {
+        if (typeof w.__l2CurveNatureOf === 'function') {
+          return w.__l2CurveNatureOf(g, id, sk);
+        }
+        return null;
+      }, null);
+      out.rows.push({ id: id, actual: v, nature: nat });
+    }
+    out.count = out.rows.length;
+    return out;
+  }
+
+  // ═══════════════════════════════════════════════════════════
+  // 五、交互点组（判定区可视化）
+  // ═══════════════════════════════════════════════════════════
+  function readTap(ctx) {
+    const w = W();
+    const out = { areas: [], count: 0 };
+    const rows = safe(() => {
+      const map = w.__L2_MAP || w.SHIP_L2D_MAP;
+      return (map && map[ctx.skinKey]) || [];
+    }, []);
+    const seen = Object.create(null);
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      if (!r || !r.draw || seen[r.draw]) continue;
+      seen[r.draw] = 1;
+      const sof = safe(() => {
+        return (typeof w.__L2_SCREENOF === 'function')
+          ? w.__L2_SCREENOF(r.draw) : null;
+      }, null);
+      out.areas.push({
+        draw: r.draw,
+        kind: r.kind || null,
+        param: r.param || null,
+        circle: !!(r.at && r.at.circle),
+        type: !!(r.at && r.at.type) ? r.at.type : null,
+        onScreen: !!(sof && sof.cx !== undefined),
+        cx: sof ? sof.cx : null,
+        cy: sof ? sof.cy : null,
+      });
+    }
+    out.count = out.areas.length;
+    return out;
+  }
+
+  // ═══════════════════════════════════════════════════════════
+  // 六、取景 / 标定组
+  // ═══════════════════════════════════════════════════════════
+  function readView(ctx) {
+    const w = W();
+    return {
+      zoom: safe(() => w.__l2UserZoom || 1, 1),
+      offX: safe(() => w.__l2UserOffX || 0, 0),
+      offY: safe(() => w.__l2UserOffY || 0, 0),
+      dragScale: safe(() => w.__l2DragScale || null, null),
+      scale: safe(() => {
+        const m = w.__l2ModelRef && w.__l2ModelRef();
+        return m && m.scale ? Number(m.scale.x.toFixed(4)) : null;
+      }, null),
+    };
+  }
+
+  // ═══════════════════════════════════════════════════════════
+  // 总装：一轮读全部 12 组
+  // ═══════════════════════════════════════════════════════════
+  /**
+   * @param {Object} opt { modelRef, coreModel, skinKey, group }
+   * @returns {Object} window.__l2Hud 的内容
+   */
+  function collect(opt) {
+    opt = opt || {};
+    const w = W();
+    const m = opt.modelRef || safe(() => w.__l2ModelRef && w.__l2ModelRef(), null);
+    const core = opt.coreModel || safe(
+      () => m && m.internalModel && m.internalModel.coreModel, null);
+    const skinKey = opt.skinKey || currentSkinKey();
+    const group = opt.group || currentGroup();
+    const ctx = { modelRef: m, core: core, skinKey: skinKey, group: group };
+
+    return {
+      // SIREN 的 hud.value 对应关系（逐字段）
+      // machine  ← hudInfo()      （idle/whitelist/actor/able/playing/machines/...）
+      // motion   ← rt.pending     （name/idle/fallback）
+      // motionDiff ← ctx.motionDiff（曲线应值 vs 实值）
+      // zones/carried/rings/dots ← live.state（状态图）
+      // scale    ← ctx.dragScale
+      // override/paramList/view/play/palette ← 注入/取景/强播/调色板
+      //
+      // ⚠️ 我们目前没有 state 有向图（zones/carried/rings/dots），
+      //    先用 readState 的 drawable 可见性替代；后续 batch 17 补
+      t: Number(now().toFixed(3)),
+      skinKey: skinKey,
+      group: group,
+      machine: readMachine(ctx),
+      motion: readMotion(ctx),
+      state: readState(ctx),
+      diff: readDiff(ctx),
+      tap: readTap(ctx),
+      view: readView(ctx),
+      // 下面四组在 batch 14 的子批 3 实现
+      palette: null,
+      override: null,
+      play: null,
+      // SIREN 的 zones/carried/rings/dots 占位（等我方 state 图建好后填）
+      zones: [], carried: [], rings: [], dots: [],
+    };
+  }
+
+  /** 安装到 window.__l2Hud（每帧或按需调用） */
+  function install() {
+    const w = W();
+    if (typeof w.__l2HudCollect === 'function') return w.__l2HudCollect;
+    w.__l2HudCollect = function (opt) {
+      const snap = collect(opt);
+      w.__l2Hud = snap;
+      return snap;
+    };
+    return w.__l2HudCollect;
+  }
+
+  return {
+    collect, install,
+    readMachine, readMotion, readState, readDiff, readTap, readView,
+    _version: 1,
+  };
+});

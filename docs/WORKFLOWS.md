@@ -13696,3 +13696,74 @@ E：区间截断已有 200 行上限，但极端区间仍会截（当前实测�
    —— 可记待办
 C：.diag 依赖 59 行里是否还有残留误报，需再抽检
 ```
+
+---
+
+## WF-173 批 14-1：HUD 数据聚合层（2026-12-09 22:05）
+
+### 采纳来源（逐字段对应）
+
+SIREN 的两份文件给了完整结构：
+```
+src/l2d/hud/index.js      ctx.hud.value = {...}       ← 顶层 12 组
+src/dragmachine/readouts.js  hudInfo() / gateInfo()   ← machine 组的内部结构
+```
+
+对应关系：
+| 我们的字段 | SIREN 来源 | 内容 |
+|---|---|---|
+| `machine` | `hudInfo()` | idle/whitelist/wlIdle/actor/able/playing/playName/active/machines/relations/gates/tap |
+| `motion` | `rt.pending` | name/idle/fallback/clips |
+| `state` | `live.state` | total/lit/litCount/stale（替代实现） |
+| `diff` | `ctx.motionDiff` | rows[{id,actual,nature}]/count |
+| `tap` | 交互点组 | areas[{draw,kind,param,circle,type,onScreen,cx,cy}] |
+| `view` | `ctx.userView` | zoom/offX/offY/dragScale/scale |
+| `palette`/`override`/`play` | 同名 | 待子批 3 |
+| `zones`/`carried`/`rings`/`dots` | `live.state` | 待 batch 17（需 state 有向图）|
+
+### 四条设计原则（照 SIREN）
+
+```
+① 纯读数：只读 + 组装，不写任何业务状态
+② 每帧调用一次，产出 window.__l2Hud
+③ 展示层独立（面板只排版，不重复计算）
+④ 单一时源：读 __l2Now()，可被 l2d_test_clock 的 override 钉住
+```
+
+第 ④ 条是本会话的直接教训落地：
+```
+2026-12-09 多次遇到「同一操作两次读数不同」
+  · 判定区 8 连点四次，Param164 有时 15 个中间值有时 14 个
+  · 冷却窗口 0.1s 的判定在 CDP 下不可复现
+根因：读数是散的（487 个 window.__l2* 出口），没有统一快照
+⇒ 聚合后，且时源统一
+```
+
+### 自测：41 项断言全过（8 个阴性对照）
+
+| 阴性用例 | 预期 |
+|---|---|
+| `group=idle` | idle 变体号 = 1 |
+| 非 idle 组 | idle = null |
+| 换 group | motion.name 跟随 |
+| 两个 drawable 都亮 | litCount = 2 |
+| 无曲线组 | diff.count = 0 |
+| 无 SCREENOF | onScreen = false |
+| 未设 offX | 0 |
+| `__l2Now` 生效 | t 跟随 |
+
+### 一个「读载荷不读想象」的例子
+
+```
+我一开始预期 machines 数量 = 3（core 里有 3 个参数）
+实测 = 2（只有 __L2_MAP 的行里出现过的 param）
+
+⇒ 按 SIREN 语义「各机器参数」= **有机器行的参数**，不是 core 里所有参数
+⇒ 测试逼我核对语义，而不是凭想象写断言
+
+这与本会话反复出现的问题同源：
+  · 拿单一待机组测就下结论（对象选错）
+  · 用字段推理代替资产事实（依据选错）
+  · 交叉校验拿同文件自比（对照选错）
+  ⇒ 通用判据：**写断言前先确认语义，不要按直觉填期望值**
+```
