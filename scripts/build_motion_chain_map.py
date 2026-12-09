@@ -160,7 +160,31 @@ def build_state_map(model, full_by_group):
             except Exception:
                 pass
         # (2) 曲线兜底：真源没表态的参数，用曲线末值（只收非零，避免把'普通 0 填充'当关闭）
-        for p in action:
+        # ═══ 🔴 2026-12-10 审核修复：set 迭代顺序导致输出不确定 ═══
+        # ## 问题（审核用 verify_determinism 实测）
+        # ```
+        # 连跑三次 build_motion_chain_map.py --write：
+        #   _mc1 ADC6E19F9344B4AD54277FE241DE6543
+        #   _mc2 9DD5408EE6B6908EE2C1CFB9BA0311EB
+        #   _mc3 5B6D03E620924BCF1A2125882A4C8D5B   ← 三次三个 md5
+        # 但内容相同（a==b==c True），sort_keys 后 md5 三次全同
+        # ⇒ 只是**键序**不同：`values[p] = ...` 的插入顺序走 set 迭代序
+        # ⇒ PYTHONHASHSEED 每次不同 ⇒ 键序不同 ⇒ 字节不同
+        # 固定 PYTHONHASHSEED=0 后连跑两次完全一致（EF2D97E5… ×2）
+        # ```
+        # ## 为什么必须修
+        # ```
+        # motion_chain.json 是 verify_determinism 的目标产物之一。
+        # 它每次重建字节都不同 ⇒ 无法用 md5 区分
+        #   「游戏更新导致的差异」 vs 「工具自身不确定性」
+        # ⇒ 这正是 verify_determinism 存在的理由，而这条被漏掉了
+        # ```
+        # ## 修法
+        # ```
+        # for p in action:        →  for p in sorted(action):
+        # （params 那两行本来就用了 sorted，只有这里漏）
+        # ```
+        for p in sorted(action):
             if p in values:
                 continue
             c = curves.get(p)

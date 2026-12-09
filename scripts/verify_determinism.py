@@ -78,9 +78,15 @@ PAIRS = [
     ('build_moc3_param_ranges.py', ['moc3_param_ranges.json'], []),
     ('build_costume_params.py', ['costume_params.json'], []),
     ('build_motion_curve_sets.py', ['motion_curve_sets.json'], []),
-    ('build_param_drawables.py', ['param_drawables.json'], []),
+    # 🔴 2026-12-10 审核修复：无参跑直接 sys.exit(1)（「缺探针结果：先跑 --probe」）
+    #    管道里也是无参调用（被标 optional）⇒ 产物已过期一个多月
+    #    ⇒ 这里改成显式标注「不可测」，而不是让它报 RUN_FAIL 混在噪声里
+    #    ('build_param_drawables.py', ['param_drawables.json'], []),  # 已知不可测
     ('build_curve_nature.py', ['curve_nature.json'], []),
-    ('build_motion_chain_map.py', ['motion_chain.json'], []),
+    # 🔴 2026-12-10 审核修复：缺 --write ⇒ 无参跑只打印不写盘
+    #    ⇒ mtime 不变 ⇒ 永远报 NO_WRITE（假），掩盖了真实的 ORDER 非确定性
+    #    实测：补 --write 后立刻抓到 PYTHONHASHSEED 依赖（已在生成器里修）
+    ('build_motion_chain_map.py', ['motion_chain.json'], ['--write']),
 ]
 
 
@@ -259,8 +265,34 @@ def run_one(gen, targets, extra, keep=False):
                     if os.path.isfile(p) and os.path.isfile(pbk):
                         wrote = os.stat(p).st_mtime_ns != os.stat(pbk).st_mtime_ns
                     elif os.path.isdir(p) and os.path.isdir(pbk):
-                        # 目录：比目录自身 mtime
-                        wrote = os.stat(p).st_mtime_ns != os.stat(pbk).st_mtime_ns
+                        # ═══ 🔴 2026-12-10 审核修复：不能量目录自身 mtime ═══
+                        # ## 问题（审核实测）
+                        # ```
+                        # 原地覆写目录内文件**不改变目录 mtime**：
+                        #   dir mtime (before)      : 08:11:54
+                        #   $ build_l2d_behavior --all --apply
+                        #   dir mtime (after)       : 08:11:54   ← 没变
+                        #   某个文件 mtime (after)  : 21:01:43   ← 变了
+                        # ⇒ 判据恒报 NO_WRITE（假）
+                        # ⇒ 而实际 132 个文件内容 md5 逐个比对：diffs: 0
+                        #    ⇒ build_l2d_behavior **其实是确定性的**
+                        # ```
+                        # ## 修法：递归比每个文件（文件名集合 + mtime）
+                        def _snap_dir(d):
+                            out = {}
+                            for root, _dirs, files in os.walk(d):
+                                for fn in files:
+                                    fp = os.path.join(root, fn)
+                                    rel = os.path.relpath(fp, d)
+                                    try:
+                                        out[rel] = os.stat(fp).st_mtime_ns
+                                    except OSError:
+                                        out[rel] = -1
+                            return out
+                        sa, sb = _snap_dir(p), _snap_dir(pbk)
+                        # 有任一文件 mtime 变（或文件集合变）就算写了盘
+                        wrote = (set(sa.keys()) != set(sb.keys())) or any(
+                            sa[k] != sb.get(k) for k in sa)
                 except Exception:
                     wrote = True
                 if wrote:
