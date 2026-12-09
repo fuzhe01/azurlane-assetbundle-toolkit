@@ -11158,3 +11158,86 @@ group 序列：每次都是 touch_drag8（同组重播，未被 play 门控拦�
    · `_coolBlocked` 解构于 L6686，**0 调用点** ⇒ 锁永不拦截
    · `_coolRelease` **0 调用点** ⇒ `_trigLock` 只加不减（内存微泄漏）
 ```
+
+---
+
+## WF-146 页面接入 l2d_behavior（阶段 B：开关控制）（2026-12-09）
+
+### 切换的实证依据（`scripts/diag/compare_chains.py`）
+对每个有差异的模型回到**真源**判谁对：
+```
+model           真源  behavior  map   结论
+ankeleiqi_3       0      0       5    behavior✅  map 多 5 个（全是 qiershazhi_2 的）
+bisimai_4         8      8       9    behavior✅  map 多 touch_drag6
+buleisite_2       3      3       0    behavior✅  map 全漏
+qiershazhi_2      6      6       2    behavior✅  map 漏 4 个
+yingxianzuo_3     3      3       4    behavior✅  map 多 touch_drag1
+--------------------------------------------------------------
+behavior 与真源一致: 5/5 ✅
+map 与真源一致:      0/5 ❌
+```
+**结论：`ship_l2d_map.json` 有 5 处真实错误（跨皮肤污染 3 处 + 漏导出 2 处），`l2d_behavior` 全部正确。**
+
+### 实现（开关控制，默认仍走旧链）
+```js
+const _useBeh = (window.__l2UseBehavior === 1 || /[?&]beh=1/.test(location.search));
+```
+- 默认关 ⇒ 用户看到的画面不变（不擅自改变已验收效果）
+- 打开方式：`?beh=1` 或 `window.__l2UseBehavior = 1`
+
+### 三个必须踩过的坑
+
+#### ① `sk.key` 不能跨作用域读（TDZ 第 N 次）
+```
+ensureStateToggles 是**模块级**函数，而 sk 是 renderLive2D 的局部 const
+⇒ 函数体内写 sk.key ⇒ `ReferenceError: sk is not defined`
+⇒ 被外层 try/catch 吞掉 ⇒ map 恒空 ⇒ **静默退回旧链**（buildSize=-1）
+修：签名改 `ensureStateToggles(modelKey)`，由调用方传 `sk.key`
+```
+⚠️ 这是本项目第 N 次「函数体引用别处 const」，与 §290/§294/§295 同族。
+
+#### ② 首屏不能遍历全部模型（实测 10 秒空窗）
+```
+第一版：读 _index.json（127 个名字）→ 逐个 await loadL2dBehavior
+⇒ 127 次串行 fetch ⇒ 建表 ~10 秒
+⇒ renderLive2D 的 await 被拖住 ⇒ 实测 5s 时 stogs=2、10s 才 127
+⇒ 用户看到"点进去 10 秒内没互动"
+修：STATE_TOGGLES 本就按模型分桶（STATE_TOGGLES[sk.key]）
+    ⇒ 只加载 sk.key 这一个文件（约 800KB，单次 fetch）
+```
+
+#### ③ 判据不能只看 `geometry.kind==='circle'`
+```
+buleisite_2/TouchDrag1：真源两行
+  id=8990311   at={action:"touch_drag1", time:0.5, type:1}   ← 长按
+  id=89903115  at={circle:true, target:1, type:2}           ← 点击开关
+生成器 trigger 取第一行 ⇒ geometry='click'
+⇒ 只看 geometry 会漏掉它 ⇒ 新链 2 条（应 3）
+⇒ 正确判据：**有 state_toggle effect 就是开关区**
+```
+
+#### ④ 去重键必须是 `(draw, param)` 不是 `draw`
+```
+qiershazhi_2 真源 8 个 circle 行、6 个唯一 param：
+  TouchDrag1  param=touch_drag1    （同 draw 两行，去重后 1 条）
+  TouchDrag9  param=touch_drag9    ┐ 不同 draw 同 param
+  TouchIdle5  param=touch_drag9    ┘ 两个区控同一个开关（真源合法形态）
+⇒ 按 draw 去重会少算（5 条）；按 (draw,param) 才是 7 条 / 6 个唯一 param
+```
+
+### 验收（逐个单测，避免批量资源竞争）
+```
+ankeleiqi_3   n=0  size=0   err=null   ✅ 真源 0
+qiershazhi_2  n=6  size=7   err=null   ✅ 真源 6（7 条 draw,param / 6 唯一）
+bisimai_4     n=8  size=8   err=null   ✅ 真源 8
+yingxianzuo_3 n=3  size=3   err=null   ✅ 真源 3
+buleisite_2   n=3  size=3   err=null   ✅ 真源 3
+5/5 通过
+```
+⚠️ 批量跑 `verify_switch.py` 时 `bisimai_4` 会误报 `buildSize=-1`（上一页资源未释放）；
+单测正确 ⇒ 是测试工具的竞争问题，不是产品缺陷。
+
+### 生成器配套
+新增 `l2d_behavior/_index.json`（127 个模型名）：
+- 为什么不 merge 成大文件：单文件已 800KB，全量 >100MB，而页面每次只渲染一个模型
+- `_index.json` 保留给离线工具 / 未来预取，**不在首屏用**（见坑②）

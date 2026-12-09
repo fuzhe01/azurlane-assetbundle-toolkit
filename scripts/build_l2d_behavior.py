@@ -576,6 +576,18 @@ def main():
                 json.dumps(data, ensure_ascii=False, separators=(',', ':')))
     print('\n成功 %d / 跳过 %d / 清理过期 %d' % (ok, fail, cleaned))
     if apply:
+        # ═══ 输出模型索引（页面按需加载单个文件，需要知道有哪些） ═══
+        # 为什么不 merge 成一个大文件：单文件已 800KB，全量会 >100MB，
+        # 而页面每次只渲染一个模型 ⇒ 按需 fetch 才是对的。
+        try:
+            idx = sorted(f[:-5] for f in os.listdir(OUT_DIR) if f.endswith('.json')
+                         and f != '_index.json')
+            io.open(os.path.join(OUT_DIR, '_index.json'), 'w',
+                    encoding='utf-8', newline='\n').write(
+                json.dumps(idx, ensure_ascii=False, separators=(',', ':')))
+            print('[INDEX] %d 个模型' % len(idx))
+        except Exception as e:
+            print('[INDEX] 失败: %s' % e)
         print('[APPLY] -> %s' % OUT_DIR)
 
 

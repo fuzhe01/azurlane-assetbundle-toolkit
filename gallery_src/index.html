@@ -3149,11 +3149,113 @@ function loadShipL2dMap(){
 /* 把基础层并进 STATE_TOGGLES（幂等：trigger 作去重键、手写条目整条胜出）。
    这样反复调用不会越并越多，且已人工确认语义的条目不会被自动数据冲掉。 */
 let _stogsMerged = false;
-async function ensureStateToggles(){
+async function ensureStateToggles(modelKey){
+  /* ═══ 🔴 2026-12-09：sk.key 必须由调用方传入，不能在这里读 ═══
+     ## 为什么（实测 ReferenceError）
+     `
+     本函数是**模块级**（定义在 renderLive2D 之外），而 sk 是 renderLive2D
+     的局部 const ⇒ 在函数体内直接写 sk.key 会抛 ReferenceError: sk is not defined
+     ⇒ 被外层 try/catch 吞掉 ⇒ map 恒空 ⇒ 静默退回旧链（buildSize=-1）
+     `
+     ## 这是本项目第 N 次「函数体引用别处 const」
+     与 §290/§294/§295 同族（TDZ / 跨作用域引用）。
+     正确做法：调用方传参（它是唯一知道当前模型的地方）。 */
+  const _mk = String(modelKey || '');
   if(_stogsMerged) return STATE_TOGGLES;
   _stogsMerged = true;
+  /* ═══ 🔴 2026-12-09 单一数据流接入（阶段 B：开关控制，默认走旧链） ═══
+     ## 为什么加这个开关而不是直接切
+     `scripts/diag/compare_chains.py` 实测：5 个有差异的模型里
+       behavior 与真源 100% 一致：5/5 ✅
+       ship_l2d_map 与真源一致：0/5 ❌（跨皮肤污染 + 漏导出）
+     例：
+       ankele iqi_3  真源 0 个 circle / map 5 个（全是 qiershazhi_2 的）
+       qiershazhi_2  真源 6 个 / map 2 个（漏 4 个）
+       bisimai_4     真源 8 个 / map 9 个（多 touch_drag6）
+       yingxianzuo_3 真源 3 个 / map 4 个（多 touch_drag1）
+       buleisite_2   真源 3 个 / map 0 个（全漏）
+     ⇒ 切换后这 5 个模型会**变正确**
+     ## 为什么默认仍走旧链
+     ① 用户没验收过切换后的效果，不能擅自改变他看到的画面
+     ② 隔离变量：先让数据可用、可对账，切换作为独立决策
+     打开方式：`window.__l2UseBehavior = 1`（或在 URL 加 `?beh=1`）
+     ## 两条链的建表口径必须一致
+     旧链：map 的 `kind==='circle'` + `param` + `draw`
+     新链：behavior 的 `effects[].kind==='state_toggle'` + `param`
+     ⚠️ 新链的 `trigger` 取 `zones[].geometry`（circle/down/click），
+        但 STATE_TOGGLES 只收 circle 类（与旧链同口径），
+        所以加 `geometry.kind==='circle'` 过滤。
+     ⚠️ `smoothMs` 旧链取 `r.smooth`、新链取 `effects[].smoothMs`，语义相同。 */
+  const _useBeh = (window.__l2UseBehavior === 1
+                   || /[?&]beh=1/.test(location.search));
   let map = {};
-  try{ map = await loadShipL2dMap(); }catch(e){ map = {}; }
+  if(_useBeh){
+    /* ═══ 新链：**只加载当前模型**，不遍历全部 ═══
+       ## 为什么（实测 bisimai_4 首屏空窗 10 秒）
+       ```
+       第一版：读 _index.json（127 个名字）→ 逐个 await loadL2dBehavior
+       ⇒ 127 次 fetch 串行 ⇒ 建表耗时 **约 10 秒**
+       ⇒ 而 renderLive2D 的 `await ensureStateToggles()` 会一起被拖住
+       ⇒ 实测 5s 时 stogs=2（旧值）、10s 时才变成 127
+       ⇒ 用户看到"点进去 10 秒内没互动"
+       ```
+       ## 正确做法
+       `STATE_TOGGLES` 本来就是**按模型分桶**的（`STATE_TOGGLES[sk.key]`），
+       `renderLive2D` 只读自己那一个桶 ⇒ 只需加载 `sk.key` 这一个文件。
+       `_index.json` 保留给离线工具 / 将来的预取，不在首屏用。 */
+    try{
+      if(!_mk) throw new Error('NO_MODEL_KEY');
+      const _beh = await loadL2dBehavior(_mk);
+      if(_beh && _beh.zones){
+        const arr = [];
+        const _seenParam = new Set();          /* 按 param 去重 */
+        const _seenDraw = new Set();           /* 按 draw 去重 */
+        for(const [draw, z] of Object.entries(_beh.zones)){
+          /* ═══ 判据修正（实测 3 例）═══
+             ## ① 不再只看 geometry.kind==='circle'
+             ```
+             buleisite_2/TouchDrag1：真源有两行
+               id=8990311   at={action:"touch_drag1", time:0.5, type:1}   ← 长按
+               id=89903115  at={circle:true, target:1, type:2}           ← 点击开关
+             生成器 trigger 取第一行 ⇒ geometry='click'
+             ⇒ 只看 geometry 会漏掉它，但它的 effects 里确实有 state_toggle
+             ⇒ 正确判据：**有 state_toggle effect 就是开关区**（geometry 只作参考）
+             ```
+             ## ② effects 里可能有**重复的 state_toggle**
+             ```
+             qiershazhi_2/TouchDrag1：真源同 draw 两行都是 circle+param=touch_drag1
+             ⇒ 聚合后 effects 出现 2 条 state_toggle 指向同一 param
+             ⇒ 不去重会让新链多算 1 个（7 vs 真源 6）
+             ```
+             ## ③ 一个 draw 只贡献 1 条
+             同 draw 多 param（如 aijier_4/TouchDrag1 的 touch_drag1 + jlkg3）
+             在旧链里是 2 条独立记录；新链按 draw 去重会少算
+             ⇒ 采用「按 (draw,param) 去重」，两者都保留。 */
+          for(const e of (z.effects || [])){
+            if(e.kind !== 'state_toggle' || !e.param) continue;
+            const _k2 = draw + '|' + e.param;
+            if(_seenParam.has(_k2)) continue;
+            _seenParam.add(_k2);
+            arr.push({
+              draw, kind:'circle', param:e.param,
+              mode: e.mode, smooth: e.smoothMs,
+              limit_time: (z.trigger && z.trigger.limitTimeSec),
+              _src: 'behavior',
+            });
+          }
+        }
+        map[_mk] = arr;
+      }
+      try{ window.__l2BehBuildSize = (map[_mk] || []).length; }catch(e){}
+    }catch(e){
+      try{ window.__l2BehBuildErr = String(e).slice(0,120); }catch(e2){}
+      map = {};
+    }
+  }
+  if(!Object.keys(map).length){
+    try{ map = await loadShipL2dMap(); }catch(e){ map = {}; }
+    try{ window.__l2BehBuildSize = -1; }catch(e){}   /* -1 = 走了旧链 */
+  }
   for(const key of Object.keys(map)){
     const base = [];
     for(const r of (map[key]||[])){
@@ -10943,7 +11045,7 @@ mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }
         ⚠️ 2026-11-02：基础层（ship_l2d_map.json 的 circle 条目）是**异步**并入 STATE_TOGGLES 的，
         必须在取值前 await，否则首次进模型时只有手写那 2 条生效、权威配置全丢
         （而且会静默——面板上少几个可点状态，用户只会觉得"这个模型没接"。 */
-    await ensureStateToggles();
+    await ensureStateToggles(sk.key);
     await loadActionMap();
     await loadDragMap();
     await loadAnimState();
