@@ -12377,3 +12377,82 @@ py -3 scripts/bootstrap_rebuild.py --yes                       # 全量重建
 py -3 scripts/bootstrap_rebuild.py --yes --approve live2d,l2d_configs,derive
                                                                 # 只跑指定阶段
 ```
+
+---
+
+## WF-161 测试 helper 三件（SIREN S11-S13 采纳）（2026-12-09）
+
+### 采纳来源与动机
+
+| 编号 | SIREN 原文件 | 我们的移植 | 解决什么问题 |
+|---|---|---|---|
+| S11 | `tests/helpers/clock.mjs` (0.8KB) | `scripts/diag/probes/l2d_test_clock.js` | 帧率波动导致读数不可复现 |
+| S12 | `tests/helpers/trace.mjs` (2.6KB) | `scripts/diag/probes/l2d_test_trace.js` | 手工多次 ev() 比对，靠眼睛找第几帧变 |
+| S13 | `tests/helpers/fakes.mjs` (2.2KB) | `scripts/diag/probes/l2d_test_fakes.js` | 所有测试要真浏览器，CDP 一崩全废 |
+
+### 具体解决的本会话痛点
+
+```
+S11 时钟：
+  · 判定区 8 连点四次，Param164 有时 15 个中间值、有时 14 个
+  · 冷却窗口 0.1s 的判定在 CDP 下不可复现
+  · 所有测试都在真浏览器里跑，帧率波动直接污染结论
+  ⇒ 注入可控时钟后 dt 恒为 1/60
+
+S12 trace：
+  · 一直手工 seq：ev() 读 group → ev() 读 Param164 → ev() 读 cell.val → ev() 读 core
+  · 四次往返才能拼出一帧，还要人眼找「第几帧变了」
+  ⇒ trace 一次采集全部，diffTraces 直接指出「第 N 帧哪个参数差多少」
+
+S13 fakes：
+  · 本会话 CDP 崩了十几次，每次测试重写探针
+  ⇒ 假 coreModel 后，页面逻辑可在 Node 单测（参数写入/状态切换/冷却判定）
+```
+
+### 与 SIREN 的差异（适配我们的架构）
+
+```
+SIREN 的 trace.frame() 接收 runtime/orch 对象（它有完整对象模型）
+我们是普通 <script>，没有这些对象
+⇒ 改为接收**已提取好的快照**：
+   frame({ time, dt, group, params:{id:value}, states:{...} })
+⇒ 判据与 SIREN 一致：group 不同 / 参数差 > epsilon
+
+SIREN 的 clock 只做 install/restore
+我们额外加 installBrowserOverride（页面侧显式旁路 window.__l2ClockOverride）
+⇒ 探针可临时钉住时间，用完清空即恢复，不影响生产路径
+```
+
+### 自测（33 项断言，含双向判据）
+
+```
+node scripts/diag/probes/l2d_test_helpers_selftest.js
+SUMMARY pass=33 fail=0
+
+① clock（8 项）
+   advance 精确累加 ✅
+   阴性: advance(-1) 抛错 ✅
+   阴性: advance(NaN) 抛错 ✅
+   install/restore 正确 ✅
+
+② fakes（12 项）
+   假 coreModel 参数读写 ✅
+   阴性: 未知参数读 0 / index=-1 ✅
+   假 model 记录 motion 调用 ✅
+   阴性: playedGroup 未播的组返回 false ✅
+
+③ trace（13 项）
+   阳性: 同 trace 无差异 → 0 处 ✅
+   阴性: 参数差 → 定位到 params.Param164 第 2 帧 ✅
+   阴性: group 差 → 定位到 group ✅
+   epsilon 双向: 1e-7 差在默认 1e-5 下忽略、在 1e-9 下捕获 ✅
+```
+
+### 落点说明
+
+```
+scripts/diag/probes/   ← 新建目录，探针类 JS 入库（不是 .diag/）
+  理由：AGENTS.md 规定「可复用的诊断/验证工具放 scripts/diag/（必须入库）」
+       而 .diag/ 是临时产物区，不放唯一副本代码
+  ⇒ 这三个 helper 是后续所有 Node 仿真的地基，必须入库
+```
