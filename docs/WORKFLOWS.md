@@ -12456,3 +12456,99 @@ scripts/diag/probes/   ← 新建目录，探针类 JS 入库（不是 .diag/）
        而 .diag/ 是临时产物区，不放唯一副本代码
   ⇒ 这三个 helper 是后续所有 Node 仿真的地基，必须入库
 ```
+
+---
+
+## WF-162 社区 lua 快照交叉校验（2026-12-09）
+
+### 动机
+
+`docs/SIREN_ADOPTIONS.md` 记录 SIREN 的 `pull_lua.js` 从 GitHub 拉社区明文 lua 快照
+（`AzurLaneTools/AzurLaneLuaScripts`）。这是独立于我们自研解密的**第二数据源**。
+
+2026-12-09 实测发现真源本身有噪声：
+```
+3900 行里 4 行是字符串笔误（'ParanShoulderLStretch'、'Param153 '）
+155 行 lid 与 ship_skin_id 冲突
+18 个皮肤 lid 列表整段抄了隔壁
+21 行真源自相矛盾
+```
+
+**核心问题**：这些噪声是「我们解密错了」还是「游戏配置本身如此」？
+⇒ 需要一个独立数据源来判。
+
+### GitHub 直连不可达（实测）
+
+```
+$ Invoke-WebRequest https://raw.githubusercontent.com/AzurLaneTools/.../ship_l2d.lua
+❌ The SSL connection could not be established
+```
+
+**但 SIREN 已经拉过一份**（`.diag/ref_siren/SIREN-main/.tmp/lua/CN/`）：
+```
+sharecfg/ship_l2d.lua                      3990.1 KB
+sharecfg/ship_skin_newmainui_shift.lua      115.9 KB
+sharecfgdata/ship_skin_template.lua        5247.1 KB
+```
+
+### 脚本
+
+`scripts/crosscheck_lua_snapshot.py`
+```
+① --probe   规模与键差
+② --fields  逐行字段比对（parameter / draw_able_name）
+③ --json    机器可读
+```
+
+快照落点优先顺序：
+```
+① .diag/ref_siren/SIREN-main/.tmp/lua/CN/sharecfg/ship_l2d.lua（已有）
+② .diag/lua_snapshot/CN/sharecfg/ship_l2d.lua（手工下载时用）
+```
+
+### 实测结果（决定性）
+
+```
+我们的 lid 数: 3900
+社区的 lid 数: 3900
+
+共同: 3900
+只在我们: 0
+只在社区: 0
+
+逐行字段比对（3900 个共同 lid）...
+  实际比对 3900 个 lid，字段差异 0 处
+
+结论：一致
+```
+
+### 这个结果意味着什么（重要）
+
+```
+✅ 我们的解密是**正确的** —— 3900 行 × 2 个字段全部一致
+
+⇒ 之前看到的"真源噪声"（4 行笔误、155 行冲突、18 个皮肤 lid 抄隔壁）
+   不是我们解密引入的，是**游戏配置本身的特征**
+
+⇒ 所以：
+   · 不该去"修" ship_l2d.json（那是忠实快照）
+   · 该做的是在**消费侧**处理这些特征（冲突清单 + 资产裁决 + 用户裁决）
+   · 这正是 V16 方案里 ownership.json 三层设计的依据
+```
+
+### 判据顺序（写入方案）
+
+```
+游戏实测  >  资产事实（moc3/motion3）  >  两源一致（我们 vs 社区）  >  单源
+```
+
+本次两源一致 ⇒ 真源可信，问题在语义层不在数据层。
+
+### 待办
+
+```
+GitHub 直连不可达 ⇒ 快照更新依赖：
+  ① SIREN 的 pull_lua.js（需其它网络通路或代理）
+  ② 手工下载后放 .diag/lua_snapshot/CN/
+本脚本已支持两个落点，接入即可用。
+```
