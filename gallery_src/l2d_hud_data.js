@@ -470,33 +470,44 @@
    */
   const DIFF_EPS_DEFAULT = 0.05;
 
-  /** 从 Cubism Segments 求某个时间点的值
+  /**
+   * 从 Cubism Segments 求某个时间点的值。
    *
-   * ═══ 🔴 2026-12-10 审核 M1/M2 修复：两个段偏移错了 ═══
-   * ## Cubism Segments 的真实布局
+   * ═══ 🔴 2026-12-10 批17 审计：这里不该重写，应复用 l2d_motion.js ═══
+   * ## 发现
    * ```
-   * segType 0 Linear        [t0, v0, 0, t1, v1]                     ← 5 元
-   * segType 1 Bezier        [t0, v0, 1, c1t,c1v, c2t,c2v, t1, v1]  ← 9 元
-   * segType 2 Stepped       [t0, v0, 2, t1, v1]
-   * segType 3 InverseStepped[t0, v0, 3, t1, v1]
+   * l2d_motion.js 早已有完整的 _l2SampleCurve：
+   *   · Bezier 用**二分求 x(s)=t 的 s，再取 y(s)**（精确，24 次迭代）
+   *   · segType 0 线性 / 1 Bezier / 2 阶跃取起值 / 3 反阶跃取末值
+   *   · 段偏移 i += 7（Bezier）/ i += 3（其余）—— 与我修正后的值一致
+   *
+   * 而我在本文件里另写了一份 _segValueAt：
+   *   · Bezier 用**端点线性近似**（精度差）
+   *   · 语义与 l2d_motion 完全重复
+   * ⇒ 典型的「重复造轮子」，且造得更差
    * ```
-   * ## 上一版的两处错
+   * ## 修法
    * ```
-   * ① Bezier 用 nextI = i+6：从 i+3 数起，实际 t1 在 i+7
-   *    ⇒ i+6 读到的是 c2v，被当成了 t1
-   *    实测 bez=[0,0,1, 0.25,10, 0.75,20, 1,30]
-   *         F(t=0.5)=0.025（应≈15）、F(t=1)=0.05（应=30）—— 整条曲线塌成 0.05 量级
-   * ② segType 3 按线性算，实际是**反阶梯**（区间内取**末值** v1）
-   *    实测 ist=[0,5,3, 1,9]，F(t=0.5)=7（应为 9）
-   * ```
-   * ## 缓解事实（但仍必须修）
-   * ```
-   * 扫全部 8270 个 motion3：segType 直方图 {0: 8270}，贝塞尔 0 个
-   * ⇒ 当前资产 100% 只有线性段，缺陷不造成误报
-   * ⇒ 但它是**潜伏的**：一旦出现贝塞尔/反阶梯，差分立刻全错且隐蔽（不崩，只是全部偏小）
+   * 优先委托 global.L2DMotion._l2SampleCurve（精确版）
+   * 只在它不存在时（Node 单测/极早期）退化为本文件的近似实现
    * ```
    */
   function _segValueAt(segments, t) {
+    if (!segments || segments.length < 2) return null;
+    // ① 优先用 l2d_motion.js 的精确实现
+    const g = (typeof globalThis !== 'undefined') ? globalThis : W();
+    const M = g && g.L2DMotion;
+    if (M && typeof M._l2SampleCurve === 'function') {
+      try {
+        const v = M._l2SampleCurve(segments, t);
+        if (typeof v === 'number' && isFinite(v)) return v;
+      } catch (e) { /* 落到近似实现 */ }
+    }
+    return _segValueAtFallback(segments, t);
+  }
+
+  /** 近似实现（仅在 L2DMotion 不可用时使用；Bezier 用端点线性插值） */
+  function _segValueAtFallback(segments, t) {
     if (!segments || segments.length < 2) return null;
     // 单一常量段（长度 2：只有 t0,v0）⇒ 恒值
     if (segments.length === 2) return segments[1];
@@ -505,29 +516,19 @@
       const t0 = segments[i];
       const v0 = segments[i + 1];
       const segType = segments[i + 2];
-      // ★ 段长与 t1/v1 的位置（2026-12-10 修正）
-      let nextI;      // t1 的下标
-      if (segType === 1) {
-        nextI = i + 7;          // Bezier: t0,v0,1,c1t,c1v,c2t,c2v,t1,v1
-      } else {
-        nextI = i + 3;          // Linear/Stepped/InverseStepped: t0,v0,type,t1,v1
-      }
+      // 段长与 t1/v1 的位置
+      const nextI = (segType === 1) ? i + 7 : i + 3;
       if (nextI >= segments.length) return v0;
       const t1 = segments[nextI];
       if (t <= t1) {
-        // ★ segType 3 = InverseStepped：区间内取**末值** v1（2026-12-10 修）
-        if (segType === 3) return segments[nextI + 1];
-        // segType 2 = Stepped：区间内取**起值** v0
-        if (segType === 2) return v0;
-        // segType 1 = Bezier：用端点线性近似（差值阈值足够；精确解需解三次方程）
-        // segType 0 = Linear
+        if (segType === 3) return segments[nextI + 1];   // 反阶跃：末值
+        if (segType === 2) return v0;                    // 阶跃：起值
         const v1 = segments[nextI + 1];
         if (t1 <= t0) return v1;
         return v0 + (v1 - v0) * ((t - t0) / (t1 - t0));
       }
       i = nextI;
     }
-    // 超过末段 ⇒ 末值
     return segments[segments.length - 1];
   }
 

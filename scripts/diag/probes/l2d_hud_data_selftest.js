@@ -31,6 +31,13 @@ global.window = global;
 global.performance = { now: () => 1000 };
 
 const H = require(path.join(GALLERY_SRC, 'l2d_hud_data.js'));
+/* 2026-12-10 批17：加载 l2d_motion.js 以启用精确的贝塞尔求解路径
+   （l2d_hud_data 的 _segValueAt 优先委托 L2DMotion._l2SampleCurve）*/
+try {
+  require(path.join(GALLERY_SRC, 'l2d_motion.js'));
+} catch (e) {
+  console.log('[warn] l2d_motion.js 未加载，将走近似实现');
+}
 
 let pass = 0, fail = 0;
 function ok(n) { pass++; console.log('  ok   ' + n); }
@@ -613,10 +620,13 @@ console.log('\n=== ⑭ _segValueAt 分段类型 ===');
 
   // ③ ★ Bezier（segType 1，9 元）：t1 必须在 i+7
   const bez = [0, 0, 1, 0.25, 10, 0.75, 20, 1, 30];
-  near('★ Bezier t=0', F(bez, 0), 0, 1e-9);
-  near('★ Bezier t=1 ⇒ 末值 30（上一版得 0.05）', F(bez, 1), 30, 1e-9);
-  near('★ Bezier t=0.5 ⇒ 端点线性近似 15（上一版得 0.025）',
-       F(bez, 0.5), 15, 1e-9);
+  /* 2026-12-10 批17：精确二分求解在端点有 ~1e-6 残差（24 次迭代）*/
+  near('★ Bezier t=0', F(bez, 0), 0, 1e-4);
+  near('★ Bezier t=1 ⇒ 末值 30（上一版得 0.05）', F(bez, 1), 30, 1e-4);
+  /* 2026-12-10 批17：现在委托 L2DMotion._l2SampleCurve 做**精确二分求解**，
+     不再是端点线性近似 ⇒ 容差 1e-4（二分 24 次迭代的固有精度）*/
+  near('★ Bezier t=0.5 ⇒ 精确解 15（上一版近似得 0.025）',
+       F(bez, 0.5), 15, 1e-4);
 
   // ④ ★ 反阶梯（segType 3）：区间内取末值 v1
   const ist = [0, 5, 3, 1, 9];

@@ -14961,3 +14961,85 @@ git show 3015be0:自测 → pass=93 fail=1（exit=1）
 | `l2d_hud_data_selftest` | 117 | **141** |
 | `l2d_hud_panel_selftest` | 101 | **120** |
 | 回归件套 | 12 | **13**（新增 `verify_motion3_url`）|
+
+---
+
+## WF-188 批17-1：拖拽类型常量（真源逐条对译，2026-12-10 04:10）
+
+### 真源位置（此前一直在猜数字）
+
+```
+D:\AzurLaneLuaScripts\CN\view\ship\live2d.lua
+  L31-46  DRAG_*          拖拽/点击动作类型（1-16）
+  L47-53  ON_ACTION_*     动作回调类型（1-7）
+  L81-84  relation_type_* relation 轴类型（101-104）
+```
+
+**关键发现**：`live2ddrag.lua` 只有 1274 行，**类型常量不在这里**，
+而在 `live2d.lua` 的前 90 行。此前查 `live2ddrag.lua` 找不到 `type == 3` 就是这个原因。
+
+### 与批 17 目标的对照
+
+| 目标项 | 真源常量 | 值 | 行号 |
+|---|---|---|---|
+| D18 点击 30px | `DRAG_CLICK_RANGE` | 11 | L41 |
+| D19 type3 按住 | `DRAG_DOWN_ACTION` | 3 | L33 |
+| D20 type8 充能 | `DRAG_DOWN_TOUCH` | 8 | L38 |
+| D24 type13 | `DRAG_WITH_PARAMETER_MOVE` | 13 | L43 |
+| D25 type14 | `DRAG_MOVE_DOWN_UP` | 14 | L44 |
+| D26 下棋 | `DRAG_GAME_XIAQI` | 15 | L45 |
+| D30 listener 链 | `DRAG_LISTENER_EVENT` | 7 | L37 |
+
+### 自测的核心判据：从 lua 原文解析后逐条比对
+
+```
+从 live2d.lua 解析到 32 条 `slot0.X = N`
+核对 27 条 ⇒ 27/27 全部匹配
+```
+
+**阴性（证明判据有区分力）**：
+```
+把 DOWN_ACTION 从 3 改成 99
+⇒ FAIL DRAG_DOWN_ACTION: JS=99 lua=3（L33）
+⇒ 报出真源行号，不只是"不匹配"
+```
+
+### 顺手修掉一处「重复造轮子」
+
+```
+发现 l2d_motion.js 早已有完整 _l2SampleCurve：
+  Bezier 用**二分求 x(s)=t 的 s 再取 y(s)**（精确，24 次迭代）
+  segType 0/1/2/3 四种语义齐全
+
+而我在 l2d_hud_data.js 另写了一份 _segValueAt（端点线性近似）
+⇒ 重复造轮子，且造得更差
+
+修法：优先委托 L2DMotion._l2SampleCurve，保留 fallback
+真调验证：
+  线性 t=0.5 → 5 ✅
+  Bezier t=1 → 29.9999991（应 30）✅
+  Bezier t=0.5 → 14.9999991（应 15）✅
+  反阶跃 t=0.5 → 9 ✅
+  阶跃 t=0.5 → 5 ✅
+```
+
+### 为什么不顺手把各模块的魔法数字都换掉
+
+```
+强制替换（type === 3 → type === DRAG.DOWN_ACTION）会：
+  · 一次改动波及 6 个模块
+  · 引入大量回归风险
+  · 而收益只是"可读性"，不是"行为正确性"
+
+⇒ 策略：新增代码用常量名，旧代码逐步替换（写进文件头注释）
+⇒ 但**常量本身已经集中且经真源校验**，任何人查表即可确认
+```
+
+### 一条方法论
+
+```
+「集中常量」不是终点，「与真源逐条比对」才是。
+  只把 DRAG_DOWN_ACTION=3 写进一个文件，只是把魔法数字换了个名字
+  从 lua 原文解析并逐条比对，才证明这个 3 是对的
+⇒ 判据必须落在**真源**上，不能落在"我抄的注释"上
+```
