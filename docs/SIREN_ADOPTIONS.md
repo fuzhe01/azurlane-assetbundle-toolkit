@@ -24,6 +24,23 @@ SIREN 的 `src/l2d/camera.js` 与 `src/dragmachine/math.js` 已经解出了
 | 编号 | 内容 | SIREN 出处 | 真源依据 | 状态 |
 |---|---|---|---|---|
 | **S1** | `LIVE2D_UI_WIDTH = 1334` （母港 UI 设计分辨率宽 pt，按宽适配） | `src/l2d/camera.js:10` | `mainlive2dpainting.lua` 半身像轮询屏幕尺寸重算 ⇒ 只有按宽适配才需要 | ✅ |
+
+> ⚠️ **2026-12-10 审核降级：S1 的 1334 无 lua 依据**
+> ```
+> 文档原写「真源依据 = mainlive2dpainting.lua 半身像轮询屏幕尺寸重算
+>   ⇒ 只有按宽适配才需要」，但这只能推出「必须按宽适配」，
+>   **推不出 1334 这个数值**。
+> 在 D:\AzurLaneLuaScripts\CN 里搜 `1334`：112 处命中全是
+>   buff id / shop_id / weapon id，没有一处是 UI 设计宽度。
+> ⇒ **1334 来自 SIREN 源码，真源无法独立验证。**
+> ⇒ 按本文档自己的铁律（「每条采纳都必须有真源依据或待游戏实测」），
+>   此条应从 ✅ 降为 ⚠️ 待游戏实测。
+> ```
+> **反证方式**：需游戏 prefab 或 UI 配置，本机都没有；
+> 或游戏内截图量「母港 UI 参考宽」。
+> **影响**：S1 影响所有取景计算（scale/offset）。若 1334 有误，
+>        取景会整体偏。但当前与 SIREN 一致，至少两边同错或同对。
+
 | **S2** | `LIVE2D_ROOT_SCALE = 52`（`live2d_offset[4]` 缺省时的根缩放） | `camera.js:12` | `live2dpainting.lua` 默认根缩放 | ✅ |
 | **S3** | `MELLOW_FALLBACK_SHIFT_X = 145`（`MainPaintingView.MESH_POSITION_X_OFFSET`） | `camera.js:14` | mellow 主题容器位移 | ✅ |
 | **S4** | `HALF_BODY_PAINTINGS`（`MainPaintingShift.IsLimitYPos` 半身像老皮肤名单） | `camera.js:16` | 半身公式覆盖容器 y | ✅ |

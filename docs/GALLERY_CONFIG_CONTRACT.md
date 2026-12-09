@@ -11,22 +11,60 @@
 ## 一、总览表
 
 | # | 配置 | 大小 | 生成器 | 在管道 | 必需性 |
+> ⚠️ **2026-12-10 审核更正：「在管道」列是建立时快照，已 12 处失准**
+> ```
+> 判据：py -3 scripts/diag/check_config_contract.py
+>     （从 --plan + STEPS 源码抽产物名，与本文档表格逐项比对）
+>
+> 修正前：不一致 12 / 15
+>   11 个标 ❌ 但**实际在 l2d_configs 阶段**：
+>     ship_l2d_map / ship_l2d_shift / costume_params / moc3_params /
+>     motion_chain / motion_curve_sets / param_drawables / curve_nature /
+>     hitarea_order / l2d_runtime_meta / touchareas
+>     ⇒ 依据 `update_pipeline.py --plan`：
+>       l2d_configs live  L2D 运行时配置派生（11 个）
+>         写到: Output/gallery_v2（moc3_params / ship_l2d_shift /
+>               l2d_runtime_meta / param_drawables / curve_nature /
+>               motion_curve_sets / motion_chain / costume_params /
+>               ship_l2d_map / l2d_behavior / hitarea_order / touchareas）
+>   1 个标 ✅ 但**不在任何阶段**：skin_voice.json
+>     （由 extract_cv_voice.py 独立产出，需手动跑，未接管道）
+>
+> ⇒ 覆盖率不是 27%，而是 14/15（只有 skin_voice 没接）。
+> ```
+
 |---|---|---|---|---|---|
 | 1 | `index.json` | 1.9 MB | `build_gallery_index.py` | ✅ | **核心**（全部索引） |
 | 2 | `anim_state.json` | 3.4 MB | `extract_anim_state.py` | ✅ | L2D 动作状态 |
-| 3 | `skin_voice.json` | 5.5 MB | `build_gallery_index.py` | ✅ | 语音清单 |
-| 4 | `skin_words.json` | 5.9 MB | `build_gallery_index.py` | ✅ | 台词正文 |
-| 5 | `ship_l2d_map.json` | 1.7 MB | `build_ship_l2d_map.py` | ❌ | **L2D 行为核心** |
-| 6 | `ship_l2d_shift.json` | 418 KB | `build_l2d_shift.py` | ❌ | **L2D 构图** |
-| 7 | `costume_params.json` | 848 KB | `build_costume_params.py` | ❌ | 装扮参数 |
-| 8 | `moc3_params.json` | 1.3 MB | `build_moc3_params.py` | ❌ | moc3 参数清单 |
-| 9 | `motion_chain.json` | 5.1 MB | `build_motion_chain_map.py` | ❌ | 动作链/回落 |
-| 10 | `motion_curve_sets.json` | 37 MB | `build_motion_curve_sets.py` | ❌ | 曲线末值集合 |
-| 11 | `param_drawables.json` | 6.5 MB | `build_param_drawables.py` | ❌ | 参数↔drawable |
-| 12 | `curve_nature.json` | 64 MB | `build_curve_nature.py` | ❌ | 曲线性质 |
-| 13 | `hitarea_order.json` | 82 KB | `diag/extract_raycast_order.py` | ❌ | 命中优先级 |
-| 14 | `l2d_runtime_meta.json` | 1.6 MB | `extract_l2d_runtime_meta.py` | ❌ | L2D 运行时元数据 |
-| 15 | `touchareas.json` | 327 KB | `diag/l2d_toucharea_export.py` | ❌ | 互动区清单 |
+| 3 | `skin_voice.json` | 5.5 MB | `extract_cv_voice.py` | ⚠️ | 语音清单 |
+| 4 | `skin_words.json` | 5.9 MB | `build_skin_words.py` | ✅ | 台词正文 |
+
+> ⚠️ **2026-12-10 审核更正（AST 级核实）**
+> ```
+> 原文这两行都写 `build_gallery_index.py`，是错的。
+> 实际（用 ast 找 open(...,w) + 读源码确认）：
+>   skin_voice.json ← extract_cv_voice.py:43  DEF_MAP = .../skin_voice.json
+>   skin_words.json ← build_skin_words.py:45 DEF_VOICE = .../skin_voice.json（读）
+>                     （它另有 --out，默认写 skin_words.json）
+>   build_gallery_index.py **只读**：
+>     L34 _sv_path = os.path.join(OUT, "gallery_v2", "skin_voice.json")
+>     L36 SKIN_VOICE = json.load(open(_sv_path, ...))
+>     且它自己的注释 L30 就写着真来源：
+>       「语音/台词权威源：skin_voice.json（scripts/extract_cv_voice.py 从 cue/cv-*.b 导出）」
+> ⇒ 文档比代码注释还不准，这是"没读代码就写文档"的典型
+> ```
+
+| 5 | `ship_l2d_map.json` | 1.7 MB | `build_ship_l2d_map.py` | ✅ | **L2D 行为核心** |
+| 6 | `ship_l2d_shift.json` | 418 KB | `build_l2d_shift.py` | ✅ | **L2D 构图** |
+| 7 | `costume_params.json` | 848 KB | `build_costume_params.py` | ✅ | 装扮参数 |
+| 8 | `moc3_params.json` | 1.3 MB | `build_moc3_params.py` | ✅ | moc3 参数清单 |
+| 9 | `motion_chain.json` | 5.1 MB | `build_motion_chain_map.py` | ✅ | 动作链/回落 |
+| 10 | `motion_curve_sets.json` | 37 MB | `build_motion_curve_sets.py` | ✅ | 曲线末值集合 |
+| 11 | `param_drawables.json` | 6.5 MB | `build_param_drawables.py` | ✅ | 参数↔drawable |
+| 12 | `curve_nature.json` | 64 MB | `build_curve_nature.py` | ✅ | 曲线性质 |
+| 13 | `hitarea_order.json` | 82 KB | `diag/extract_raycast_order.py` | ✅ | 命中优先级 |
+| 14 | `l2d_runtime_meta.json` | 1.6 MB | `extract_l2d_runtime_meta.py` | ✅ | L2D 运行时元数据 |
+| 15 | `touchareas.json` | 327 KB | `diag/l2d_toucharea_export.py` | ✅ | 互动区清单 |
 
 **管道覆盖率 4/15 = 27%** ⇒ 重建必然断链。
 

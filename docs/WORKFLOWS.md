@@ -12423,11 +12423,12 @@ SIREN 的 clock 只做 install/restore
 ⇒ 探针可临时钉住时间，用完清空即恢复，不影响生产路径
 ```
 
-### 自测（33 项断言，含双向判据）
+### 自测（**51** 项断言，含双向判据；原始三项 8+12+13=33，另加 18 条审核修复验证）
 
 ```
 node scripts/diag/probes/l2d_test_helpers_selftest.js
-SUMMARY pass=33 fail=0
+SUMMARY pass=51 fail=0
+（⚠️ 2026-12-10 更正：原写 33，实跑 51。33 是原始三项之和，后加「④ 审核修复验证」18 条未同步更新本行）
 
 ① clock（8 项）
    advance 精确累加 ✅
@@ -12636,7 +12637,8 @@ smoothTime = 0.1s，从 0 到 1，dt = 1/60
   阴性：smoothTime 翻倍 ⇒ 帧数翻倍（20 帧）✅
 ```
 
-### 自测：42 项断言全过
+### 自测：**55** 项断言全过
+（⚠️ 2026-12-10 更正：原写 42，实跑 55。42 是早期快照（当时 ③ 只有 3 项、⑤ 只有 7 项），现已扩充到 55）
 
 ```
 node scripts/diag/probes/l2d_game_constants_selftest.js
@@ -12929,7 +12931,26 @@ ROOT = P.ROOT
 ### 结果
 
 ```
-scripts/ 硬编码: 802 处 → **0 处**
+### 结果（2026-12-10 审核更正口径）
+```
+scripts/*.py（主流程）      802 处 → **0 处**  ✅ 已清理
+scripts/diag/*.py（诊断脚本）776 处 → **约 900 处**  ⚠️ 未清理（审核实测）
+```
+⚠️ 原文只写「scripts/ 硬编码: 802 处 → **0 处**」，容易被读成「全库 0 处」。实际上 diag 下仍有约 900 处，且**当时没有留下可重跑的检查脚本**（审核用独立正则得到 900，与声称的 776 差 124，可能口径不同或期间新增）。
+
+复现（独立正则，不依赖任何遗留脚本）：
+```python
+import os, re
+pat = re.compile(r'D:[\\\\/]azurlane-assetbundle-toolkit')
+for root in ('scripts', 'scripts/diag'):
+    n = 0
+    for dp, _, fns in os.walk(root):
+        for fn in fns:
+            if fn.endswith('.py'):
+                t = open(os.path.join(dp, fn), encoding='utf-8', errors='replace').read()
+                n += len(pat.findall(t))
+    print(root, n)
+```
 其中 25 个文件全部语法通过
 关键脚本真跑验证：
   build_l2d_shift.py     ✅ 输出 418.4 KB
@@ -15492,4 +15513,79 @@ CDP 脚本的「等就绪」不能写成：
   ① 第一次我说「解密正确」，实际两源 md5 相同（2026-12-09）
   ② 修了 crosscheck_real.py，但 crosscheck_lua_snapshot.py 仍是默认自比
 ⇒ 判据应该进工具，而不是进我的记忆。
+```
+
+---
+
+## WF-195 文档数字与状态标记修正（2026-12-10 05:58）
+
+### 一个反复出现的模式：文档比代码还不准
+
+| 批 | 文档写 | 实测 | 根因 |
+|---|---|---|---|
+| 8 | 33 项断言 | **51** | 加了 18 条没同步 |
+| 10 | 42 项断言 | **55** | 早期快照（③ 只有 3 项、⑤ 7 项）|
+| 13 | `scripts/` 802→0 | 主流程 **0**、diag **约 900** | 只报了主流程 |
+| 3 | `skin_voice ← build_gallery_index` | ← `extract_cv_voice.py` | **没读代码就写文档** |
+| 3 | 在管道 4/15 = 27% | **14/15** | 建立时快照未更新 |
+| 1 | S1 1334 ✅有真源 | lua 里搜不到 | 把「推理」当「依据」|
+
+**最刺眼的是批 3**：
+```
+build_gallery_index.py 自己的注释 L30 就写着：
+  「语音/台词权威源：skin_voice.json（scripts/extract_cv_voice.py 从 cue/cv-*.b 导出）」
+⇒ 代码注释是对的，文档反而写错了
+⇒ 这是"没读代码就写文档"的直接证据
+```
+
+### S1 的 1334：独立核实
+
+```
+扫 47276 个 lua 文件，1334 有 112 处命中 / 1653 行
+抽样：
+  framework\tolua\system\injection\injectionbridgeinfo.lua:6130
+    LoadBackgroundFolder = 1334,
+  gamecfg\buff\buff_13340.lua:185  id = 13340,
+  gamecfg\buff\buff_13340.lua:191  icon = 13340,
+  ...全是 buff id / icon id / skill_id
+⇒ **没有一处是 UI 设计宽度**
+⇒ 1334 来自 SIREN 源码，真源无法独立验证
+⇒ 按文档自己的铁律应降为 ⚠️ 待游戏实测
+```
+
+### 新增可复跑判据（审核两处批评同一件事）
+
+```
+审核批 2：「30 个孤儿里哪个真哪个假，没有可重跑的判据」
+审核批 13：「802→0 没有留任何可重跑的检查脚本，只能靠我手写正则」
+
+⇒ 本批写了 scripts/diag/check_config_contract.py：
+   从 --plan + STEPS 源码（ast）抽产物名，与文档表格比对
+   修正前 12/15 不一致 → 修正后 **0/14**
+```
+
+### 写这个检查器踩的两个坑（都值得记）
+
+```
+① --plan 输出会按终端宽度换行
+   ... / l2d_behavior / hitarea_order / tou
+   chareas）
+   ⇒ 直接正则抽 [a-z0-9_]+\.json 会把 touchareas 漏掉
+   ⇒ 先 re.sub(r'\s+', ' ', txt) 压平
+
+② 「写到:」那行只列**裸名字，没有 .json 后缀**
+   写到: Output/gallery_v2（moc3_params / ship_l2d_shift / ... / touchareas）
+   ⇒ 只抽 .json 后缀会一个都抽不到
+   ⇒ 必须同时抽括号内裸名 + 从 ast 抽字面量
+```
+
+### 一条判据
+
+```
+文档里的**数字**和**状态标记**，都必须在提交前用当轮代码实测。
+  · 数字：跑一次，贴 SUMMARY
+  · 标记：写成可复跑的检查脚本，而不是人肉对照
+
+原因：这两类内容最容易"写完就不管"，
+      而它们恰恰是后来者判断"能不能信"的第一接口。
 ```
