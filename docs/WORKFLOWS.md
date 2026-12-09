@@ -14394,3 +14394,78 @@ NO_COMM_ROW: 0      ← 每行都能在社区找到
 - `docs/LUA_CROSSCHECK_REAL.md`（结论 + 能/不能支持什么 + 后续可做）
 - `scripts/diag/crosscheck_real.py`（可复跑，输出判据三行）
 - `.diag/crosscheck_real.json`（含 133 个只在社区的 lid 清单）
+
+---
+
+## WF-182 待办 3+4：moc3 分片 + 常量接入（2026-12-10 01:20）
+
+### 待办 3 实为 4 个配置，最后 1 个本轮补上
+
+| 配置 | 状态 |
+|---|---|
+| curve_nature | 早已接 `l2dLoadMaybeSplit` ✅ |
+| motion_curve_sets | 早已接 ✅ |
+| param_drawables | 早已接 ✅ |
+| **moc3_param_ranges** | **本轮补上**（L9020 原为整文件 fetch 5.7MB） |
+
+**补法**：
+```
+- 改 l2dLoadMaybeSplit('moc3_param_ranges', './moc3_param_ranges.json')
+- 保留 __MOC3_RANGES 全局名（消费点直接索引）
+- 加 __l2RangeDbg 诊断（原 catch 吞掉所有错误，看不到失败原因）
+- 分片时自动预取当前模型
+```
+
+### 待办 4：常量接入（用户指定的前置条件已满足）
+
+用户原话：「批 10 的常量在批 12（Node 仿真）做完之后，有了回归能力再接入页面」
+⇒ 批 12 的 `l2d_sim.js` + selftest 已存在（39 项断言）
+
+**做法**：
+```
+① l2d_game_constants.js 从 probes/ 复制到 gallery_src/
+   （它是 UMD，同时支持 Node require 和浏览器 window.L2DGameConst）
+② index.html 加 <script src="./l2d_game_constants.js">
+③ deploy_gallery.py 的 FILES 加该文件
+④ l2d_sim.js 仍留 probes/（只供 Node 用，不进页面）
+```
+
+**验证（真页面读值，DoD 6.5）**：
+
+| 常量 | 真值 |
+|---|---|
+| LIVE2D_UI_WIDTH | 1334 |
+| LIVE2D_ROOT_SCALE | 52 |
+| MELLOW_FALLBACK_SHIFT_X | 145 |
+| MELLOW_FALLBACK_SHIFT_Y | 10 |
+| HALF_BODY_OFFSET_Y | 325 |
+| DRAG_REF_WIDTH | 1920 |
+| CLICK_RADIUS | 30 |
+| CLICK_TIME | 0.5 |
+| CLICK_CONFIRM | 0.1 |
+| VALUE_EPS | 0.05 |
+| SMOOTH_RATE | 0.6 |
+| RELATION_EPS | 0.01 |
+
+```
+HALF_BODY_PAINTINGS = [biaoqiang, z23, lafei, lingbo, mingshi, xuefeng]
+computeFraming / stepSmooth 均为 function
+```
+
+**真调 computeFraming（贴返回值）**：
+
+```
+l2dShift [0,0]    → x=520.54, y=433.21
+l2dShift [145,10] → x=672.71, y=422.71
+```
+
+**阴性**：改 l2dShift 后 x/y 确实变化 ✅
+
+### 一条判据纪律的复盘
+
+这次能一次通过，是因为：
+```
+① 用户预先指定了前置条件（批12 回归能力先就绪）
+② 我先查了模块的导出方式（UMD vs 纯 Node），没有瞎接
+③ 接入后**真调一次并贴返回值**，而不是只看 typeof === 'function'
+```
