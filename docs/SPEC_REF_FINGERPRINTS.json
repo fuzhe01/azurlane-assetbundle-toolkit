@@ -1,6 +1,9 @@
 {
+ "framework/tolua/event.lua:224": "uv0:SetFixedDelta(slot0)",
  "framework/tolua/unityengine/time.lua:45": "SetFixedDelta = function (slot0, slot1)",
  "support/helpers/mathssupport.lua:118": "math.Random = function(slot0, slot1)",
+ "view/newmain/theme/mainpaintingshift.lua:24": "slot0.IsLimitYPos = function(slot0)",
+ "view/newmain/theme/mainpaintingshift.lua:28": "slot0.GetHalfBodyOffsetY = function(slot0, slot1)",
  "view/newmain/theme/mainpaintingshift.lua:4": "slot0.meshImageShift = Vector3(slot1[1], slot1[2], 0) + (slot2 or Vector3.zero)",
  "view/newmain/theme/mainpaintingshift.lua:5": "slot0.l2dShift = Vector3(slot1[3], slot1[4], 0)",
  "view/newmain/theme/mainpaintingshift.lua:6": "slot0.spineShift = Vector3(slot1[5], slot1[6], 0)",

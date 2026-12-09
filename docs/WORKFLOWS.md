@@ -13260,3 +13260,96 @@ param_drawables    : 返回值读=False 全局读=True
 ⇒ 这不是 bug，是 build_param_drawables 的 --probe 只跑了部分模型
   （与 batch 4 的 optional 说明一致：从零重建时该产物覆盖不全）
 ```
+
+---
+
+## WF-169 规格书行号修正 + 重名歧义检测（2026-12-09 20:50）
+
+### 5 处错误的真实原因（两类，性质完全不同）
+
+**① 真错：规格书行号写错（2 处）**
+```
+mainpaintingshift.lua 实际只有 32 行
+规格书引用 :31-33 和 :27-29 —— 两处都是空行
+
+实测真值：
+  IsLimitYPos        在 L24-26
+  GetHalfBodyOffsetY 在 L28-30
+
+修法：规格书改为 :28-30（GetHalfBodyOffsetY）和 :24-26（IsLimitYPos）
+```
+
+**② 假错：同名文件有 3 个副本，我的 FILE_MAP 选错了（3 处）**
+```
+event.lua 的三个副本：
+  framework/event      13 行   ← 第一版 FILE_MAP 选这个
+  framework/notify    247 行
+  framework/tolua     232 行   ← 规格书 L4642 明确指定这个
+
+规格书 L4642 原文：「→ framework\tolua\event.lua:224」
+规格书 L4660 原文：「framework/tolua   232 行（L224 = 'uv0:SetFixedDelta(slot0)'）」
+
+⇒ 规格书本身是对的，是我的映射选错了
+⇒ 我报的"OUT_OF_RANGE（文件只有 13 行）"是假错
+```
+
+### 顺带验证：S4 的名单有明确真源依据
+
+批 1 审核曾说「S4 的 `HALF_BODY_PAINTINGS` 6 个名字在 lua 快照里零命中，
+无法独立核对」——**那是没找对文件**。
+
+实测 `view/newmain/theme/mainpaintingshift.lua:24-26`：
+```lua
+slot0.IsLimitYPos = function(slot0)
+    return slot0 == "biaoqiang" or slot0 == "z23" or slot0 == "lafei"
+        or slot0 == "lingbo" or slot0 == "mingshi" or slot0 == "xuefeng"
+end
+```
+
+⇒ **S4 的 6 个名字逐字吻合**
+⇒ 同文件 :28-30 的 `slot0.rect.height * -0.5 + 325 * slot1.localScale.y`
+   也证实了 **S1 的 325 常数**
+⇒ 批 1 的 S4 状态可从"⚠️ 依据是 SIREN 注释"升级为"✅ 有 lua 真源"
+
+### 新增 check_ambiguous_maps()
+
+```
+对 FILE_MAP 每项找同名副本（_find_all 递归 walk lua 根）
+若 >1 个 ⇒ 报告歧义 + 各副本行数 + 标注"FILE_MAP 选的是这个"
+```
+
+实测输出：
+```
+⚠️ FILE_MAP 存在同名多副本歧义（选错会报假错）：
+  event.lua:
+    framework/event/event.lua (13 行)
+    framework/notify/event.lua (247 行)
+    framework/tolua/event.lua (232 行)  ← FILE_MAP 选的是这个
+```
+
+⇒ 以后不会静默选错文件；换机器/换 lua 版本时也能立刻看到歧义
+
+### 最终结果
+
+```
+规格书 6952 行，共 79 处行号引用
+11 个文件全部 ✅
+✅ 全部 79 处引用有效（范围内 + 非空行/注释 + 内容指纹一致）
+指纹台账 55 → 58 条（规格书行号改动后重建）
+无 OUT_OF_RANGE、无 EMPTY
+```
+
+### 教训：报错前先问"是不是我选错了对象"
+
+```
+我第一版报 event.lua 三处 OUT_OF_RANGE，看起来像"规格书错了"
+实际是"同名 3 个文件，我选了最短的那个"
+
+这与本会话反复出现的问题同源：
+  · 拿单一待机组测就下结论（对象选错）
+  · 用字段推理代替资产事实（依据选错）
+  · 「交叉校验」拿同文件自比（对照选错）
+
+⇒ 通用判据：**报错时先自问"我的检测对象选对了吗"**，
+   在同名/多义对象存在时，必须显式列出所有候选再选。
+```

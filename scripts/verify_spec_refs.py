@@ -71,7 +71,7 @@ FILE_MAP = {
     'mainpaintingshift.lua':    'view/newmain/theme/mainpaintingshift.lua',      # 7 处
     'newmainmellowtheme.lua':   'view/newmain/theme/newmainmellowtheme.lua',     # 6 处
     'newmainclassictheme.lua':  'view/newmain/theme/newmainclassictheme.lua',    # 1 处
-    'event.lua':                'framework/event/event.lua',                     # 3 处
+    'event.lua':                'framework/tolua/event.lua',                      # 3 处
     'time.lua':                 'framework/tolua/unityengine/time.lua',          # 2 处
     'mathssupport.lua':         'support/helpers/mathssupport.lua',              # 1 处
 }
@@ -134,6 +134,56 @@ def _find(rel):
         if os.path.isfile(p):
             return p
     return None
+
+
+def _find_all(name):
+    """找同名 lua 的所有副本（用于诊断 FILE_MAP 是否选错）。"""
+    out = []
+    for root in _lua_roots():
+        if not os.path.isdir(root):
+            continue
+        for dirpath, dirnames, filenames in os.walk(root):
+            if name in filenames:
+                out.append(os.path.join(dirpath, name))
+    return out
+
+
+def check_ambiguous_maps():
+    """检查 FILE_MAP 里的映射是否存在**同名多副本**歧义。
+
+    ## 为什么必须查（2026-12-09 审核发现）
+    ```
+    event.lua 有 3 个副本：
+      framework/event      13 行
+      framework/notify    247 行
+      framework/tolua     232 行  ← 规格书指的是这个（L4642 明确写了路径）
+    我第一版把 FILE_MAP 映射到 framework/event（13 行）
+    ⇒ 规格书 L4641/4642/4656 三处报 OUT_OF_RANGE（假错）
+    ⇒ 规格书本身是对的，是我的映射选错了
+    ```
+    ## 判据
+    ```
+    对每个 FILE_MAP 项，找同名副本；
+    若 >1 个，报告歧义 + 各副本行数，提醒人工确认选对
+    ```
+    """
+    amb = []
+    seen = set()
+    for fname, rel in FILE_MAP.items():
+        if fname in seen or fname == 'live2ddrag.lua':
+            continue
+        seen.add(fname)
+        copies = _find_all(fname)
+        if len(copies) > 1:
+            rows = []
+            for c in copies:
+                n = len(_readlines(c))
+                chosen = '  ← FILE_MAP 选的是这个' if \
+                    os.path.normpath(c).endswith(os.path.normpath(rel)) else ''
+                rows.append('%s (%d 行)%s' % (
+                    c.replace(os.path.sep, '/').split('/CN/')[-1], n, chosen))
+            amb.append({'file': fname, 'copies': rows})
+    return amb
 
 
 def _readlines(p):
@@ -270,6 +320,16 @@ def main():
         print('⚠️ 内容指纹台账不存在：%s' % FINGERPRINT)
         print('   当前只能做「范围/空行/注释」三类粗检查，发现不了"内容变了但行数没变"。')
         print('   建立台账：py -3 scripts/verify_spec_refs.py --update-fp')
+
+    # 同名多副本歧义（2026-12-09 审核发现 event.lua 有 3 个副本）
+    amb = check_ambiguous_maps()
+    if amb:
+        print()
+        print('⚠️ FILE_MAP 存在同名多副本歧义（选错会报假错）：')
+        for _amb_item in amb:
+            print('  %s:' % _amb_item['file'])
+            for _c in _amb_item['copies']:
+                print('    %s' % _c)
 
     if a.verbose and not bad:
         print('\n全部引用：')
