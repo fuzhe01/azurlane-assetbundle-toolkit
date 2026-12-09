@@ -11582,3 +11582,92 @@ if(paintSrc === 'n') return '';   // 无背景版不产出 faceBar DOM
 · 若必须 CDP：连用户 Edge 的调试端口，不要自己起浏览器
 · 已写入 memory topic `env-browser-choice`
 ```
+
+---
+
+## WF-151 单一数据流闭环：两链零差异（2026-12-09）
+
+### 成果（决定性）
+```
+修复前：5 个模型有差异（ankeleiqi_3 / bisimai_4 / buleisite_2 / qiershazhi_2 / yingxianzuo_3）
+修复后：**0 个差异** —— 127 个模型的 circle 集合与真源完全一致
+
+verify: py -3 scripts/diag/compare_chains.py
+=== 有差异的模型：以真源为准 ===
+model   src  beh  mp   beh对  mp对
+（空表）
+```
+这是阶段三「单一数据流」的验收标准本身：**生成侧与消费侧对真源的理解完全一致**。
+
+### 修掉的三层缺陷
+
+#### ① `lid2models` 与行内 `ship_skin_id` 冲突（数据层，99→53 条）
+```
+皮肤表（ship_skin_template）：ankeleiqi_3 的 ship_l2d_id 列表包含 19903222/230/235/236/239
+行为表（ship_l2d.json）：这些 lid 的行，ship_skin_id 写的是 199041（qiershazhi_2）
+⇒ 两表冲突。旧导出器信皮肤表 ⇒ 把 qiershazhi_2 的 5 个 circle 挂给了 ankele iqi_3
+⇒ 用户报的「新链 ankele iqi_3 某些判定区无效」正是这个假区
+
+修法（三条同时满足才改归属）：
+  ① 行内 ship_skin_id 能映射到 painting
+  ② 该 painting **确实有 Live2D 资产**（files/AssetBundles/live2d/<名> 存在）
+  ③ 不满足 ⇒ 保守保留原归属，只计数留痕
+理由：只用①会引入新错 —— 实测 shi_2 的 lid 在真源里 skin=101170(lafei)，
+      而 lafei 根本没有 Live2D 资产 ⇒ 无脑改会丢 33 条数据
+
+最终修正 53 条（剔掉 46 条指向无资产皮肤的）：
+  ankeleiqi_3    -> qiershazhi_2   18
+  buleisite_3    -> buleisite_2   17
+  jinluhao_2     -> xinnong_4      7
+  aersasi_2      -> kewei_4        5
+  leigensibao_2  -> aijier_3       2
+  wuerlixi_3     -> bailong_3      2
+  yingxianzuo_3  -> qiershazhi_2   1
+  aersasi_2      -> aerbien_3      1
+
+效果（全部与真源精确一致）：
+  ankele iqi_3   43行/5circle -> 25行/0circle   （真源 25/0）
+  qiershazhi_2   33行/2circle -> 52行/8circle   （真源 52/8）
+  buleisite_2     3行/0circle -> 20行/3circle   （真源 20/3）
+  circle 总量 368 -> 368（没增没减，只是归属修正）
+```
+
+#### ② `compare_chains.py` 判据漏了 `offset_circle` 通道（仪器层）
+```
+原判据：只有 action_trigger.circle == true 才算 circle
+实测 bisimai_4/TouchDrag6：
+  action_trigger = ""（空）
+  offset_circle  = {"pos":[4.95,3.4,0],"start":0}
+⇒ 按原判据它不算 circle ⇒ 误报 map"多一条"
+
+真源依据（build_ship_l2d_map.py §301 逐字）：
+  真源 updateCircleDrag 前置：if not slot0.offsetCirclePos then return
+  ⇒ **只要 offset_circle 存在，就按圆盘处理**，与 type / offset_x 无关
+```
+
+#### ③ `build_l2d_behavior.py` 同样漏 `offset_circle`（生成器层）
+```
+修前：behavior 8 个 circle vs 真源/map 9 个（bisimai_4）
+修后：behavior 9 个，并带出完整圆盘数据
+  effect = {param:'touch_drag6', source:'offset_circle.pos + parameter + range',
+            offsetCircle:{pos:[4.95,3.4,0],start:0}, rangeAbs:1,
+            partsData:{parts:[0,0.5,1,1.5,2,2.5,3,3.5,4]}}
+```
+⚠️ 这条很重要：`offset_circle` 是**圆盘交互**（绕圆心角度 → 参数），
+与普通位移拖动是完全不同的机制；漏了就是「拖了没反应」。
+
+### 顺带修的两个脚本健壮性问题
+```
+① compare_chains.py / validate_l2d_behavior.py 都会把 `_index.json`
+   （模型名**列表**）当成行为对象读 ⇒ AttributeError: 'list' object has no attribute 'get'
+   修：遍历时显式排除 `_index.json` 并加 isinstance(beh, dict) 防御
+```
+
+### 教训（写进本项目的方法论）
+```
+· 「哪个皮肤拥有这行行为」的权威字段是**行内 ship_skin_id**，不是皮肤表的 lid 池
+  —— 后者会被配置复制/串号污染（全库实测 99 例）
+· 但改归属前必须验**目标皮肤真的有资产**，否则是用一个错误换另一个错误
+· circle 有**两条真源通道**：action_trigger.circle 与 offset_circle.pos
+  任缺一条就会漏区或多区（本项目两侧都曾各漏一条）
+```

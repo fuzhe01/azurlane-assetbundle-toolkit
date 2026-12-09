@@ -212,7 +212,10 @@ def main():
     args = sys.argv[1:]
     names = [a for a in args if not a.startswith('--')]
     if '--all' in args:
-        names = sorted(f[:-5] for f in os.listdir(BEH_DIR) if f.endswith('.json'))
+        # ⚠️ 必须排除 `_index.json` —— 它是模型名**列表**（不是行为对象），
+        # 混进来会在 gate2 的 beh.get('motions') 上抛 AttributeError: 'list'
+        names = sorted(f[:-5] for f in os.listdir(BEH_DIR)
+                       if f.endswith('.json') and f != '_index.json')
     if not names:
         print('用法: validate_l2d_behavior.py <model>  或  --all')
         return

@@ -650,14 +650,73 @@ def build():
 
     pairs = []
     seen = set()
+    # ═══ 🔴 2026-12-09 修：`lid2models` 与行内 `ship_skin_id` 冲突时以**行内为准** ═══
+    # ## 缺陷（用户实测：新链 ankele iqi_3 某些判定区无效，而旧链有效）
+    # ```
+    # 皮肤表（ship_skin_template）：ankele iqi_3 的 ship_l2d_id 列表**包含** 19903222/230/235/236/239
+    # 行为表（ship_l2d.json）：这些 lid 的行，`ship_skin_id` 写的是 **199041**（qiershazhi_2）
+    # ⇒ 两张表**互相冲突**
+    #
+    # 导出器原来信皮肤表（lid2models）：
+    #   pairs.append((_m, _row))   ← 把 qiershazhi_2 的行为行配给了 "ankeleiqi_3" 这个名字
+    # ⇒ 产物 map 里 ankele iqi_3 多出 5 个 circle（touch_drag1/9/18/19/20）
+    # ⇒ 真源里 ankele iqi_3（199032）**一行 circle 都没有**
+    # ⇒ 页面按 map 建 STATE_TOGGLES ⇒ 多出 5 个"点了没反应"的假区
+    # ```
+    # ## 判据（逐字读真源）/ ⚠️ 2026-12-09 二次修正：必须加资产存在性校验
+    # ```
+    # 只用「行内 ship_skin_id」会引入新错误：实测 shi_2 的 lid 20515101/102/103
+    # 在真源里 ship_skin_id = 101170（lafei），但
+    #   files/AssetBundles/live2d/lafei  不存在
+    #   Output/Live2D/lafei              不存在
+    # ⇒ lafei 不是 Live2D 皮肤、没有资产
+    # ⇒ 无脑按行内归属改，会把这 33 条全配给一个不存在的模型，同时让 shi_2 丢数据
+    # ⇒ 那是"用一个错误换另一个错误"
+    # ```
+    # ## 最终判据（三条同时满足才改归属）
+    #   ① 行内 `ship_skin_id` 能映射到 painting（有归属声明）
+    #   ② 该 painting **确实有 Live2D 资产**（`files/AssetBundles/live2d/<名>` 存在）
+    #   ③ 原 painting 的 lid 列表里仍然保留这条（说明是"多配"而非"错配"）
+    # 三条不满足 ⇒ **保守保留原归属**，只计数留痕，不改数据。
+    _ab_l2d_dir = os.path.join(P.AB, 'live2d')
+    _has_l2d_asset = (lambda nm: os.path.exists(os.path.join(_ab_l2d_dir, nm)))
+    _skin_conflicts = []
+    _skin_skipped = []
     for _lid, _mods in lid2models.items():
         _row = l2d[_lid]
+        _row_sid = _row.get('ship_skin_id') if isinstance(_row, dict) else None
+        _row_paint = id2paint.get(_row_sid) if _row_sid is not None else None
         for _m in _mods:
             _t = (_m, _lid)
             if _t in seen:
                 continue
             seen.add(_t)
+            if _row_paint and _m != _row_paint:
+                # ① 有归属声明  ② 目标皮肤有 L2D 资产
+                if _row_paint and _has_l2d_asset(_row_paint):
+                    _skin_conflicts.append((_lid, _m, _row_paint))
+                    continue          # 丢弃这一对，稍后按行内归属单独加
+                # ③ 不满足 ⇒ 保守保留原归属
+                _skin_skipped.append((_lid, _m, _row_paint))
             pairs.append((_m, _row))
+    # 补入被丢弃的「行内归属才是真身」的那些行
+    for _lid, _wrong, _right in _skin_conflicts:
+        _row = l2d[_lid]
+        _t = (_right, _lid)
+        if _t in seen:
+            continue
+        seen.add(_t)
+        pairs.append((_right, _row))
+    if _skin_conflicts:
+        print('[i] 修正 %d 条 lid 归属冲突（以行内 ship_skin_id 为准）：' % len(_skin_conflicts))
+        # 完整统计（按 (错→对) 分组），便于评估影响面
+        from collections import Counter as _C
+        _grp=_C((a,b) for _,a,b in _skin_conflicts)
+        for (_a,_b),_n in _grp.most_common(30):
+            print('     %-18s -> %-18s  %d 条' % (_a,_b,_n))
+        print('     ---- 明细（前 12 条）----')
+        for _lid, _wrong, _right in _skin_conflicts[:12]:
+            print('     lid=%-11s 皮肤表说是 %-16s 行内说 %s' % (_lid, _wrong, _right))
 
     if not pairs:                      # 兜底：退回旧反查
         for _row in l2d.values():

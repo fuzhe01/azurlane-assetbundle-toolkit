@@ -326,10 +326,38 @@ def build_model(model):
                     if not (grp.startswith('main_') and 'main_3' in _motionFiles):
                         pm['missingInAsset'] = True
             effects.append(pm)
+        # ═══ 🔴 2026-12-09 修：circle 有**两条**真源通道 ═══
+        # ## 缺陷（compare_chains 实测暴露）
+        # ```
+        # bisimai_4 / TouchDrag6 / param=touch_drag6
+        #   action_trigger = ""                                  ← 空，无 circle 标记
+        #   offset_circle  = {"pos":[4.95,3.4,0],"start":0}      ← 圆盘定义在这
+        #   range = [0,4], range_abs = 1, parts_data 有 9 档
+        # 本生成器只判 at.get('circle') ⇒ 这一区**整条漏掉**
+        # ⇒ behavior 8 个 circle vs map/真源 9 个
+        # ```
+        # ## 真源依据（build_ship_l2d_map.py §301 逐字引用）
+        # ```
+        # 真源 updateCircleDrag 前置：if not slot0.offsetCirclePos then return
+        # ⇒ **只要 offset_circle 存在，就按圆盘处理**，与 type / offset_x 无关
+        # ```
+        # ## 全库影响面
+        # 仅 1 行（bisimai_4/TouchDrag6），但它是真实交互区，漏了就是"拖了没反应"。
+        _offset_circle = None
+        _oc_raw = r.get('offset_circle')
+        if _oc_raw not in (None, '', '0', 0, '{}', '[]'):
+            try:
+                _oc_parsed = json.loads(_oc_raw) if isinstance(_oc_raw, str) else _oc_raw
+            except Exception:
+                _oc_parsed = None
+            if isinstance(_oc_parsed, dict) and _oc_parsed.get('pos'):
+                _offset_circle = _oc_parsed
+        _is_circle = bool(at.get('circle')) or (_offset_circle is not None)
+
         # ② 状态开关（circle）
-        if at.get('circle') and pname:
+        if _is_circle and pname:
             rng = r.get('range') if isinstance(r.get('range'), list) else [0, 1]
-            effects.append({
+            _ev = {
                 'kind': 'state_toggle', 'param': pname,
                 'onValue': at.get('target'),
                 'offValue': rng[0],
@@ -338,9 +366,16 @@ def build_model(model):
                 'blend': BLEND.get(r.get('mode') or 1, 'Override'),
                 'smoothMs': r.get('smooth'),
                 'srcId': r.get('id'),
-                'source': 'action_trigger.circle + parameter + range',
-            })
-        elif at.get('circle') and not pname:
+                'source': ('action_trigger.circle + parameter + range'
+                           if at.get('circle') else
+                           'offset_circle.pos + parameter + range'),
+            }
+            if _offset_circle is not None:
+                _ev['offsetCircle'] = _offset_circle     # 圆盘中心/起始角
+                _ev['rangeAbs'] = r.get('range_abs')
+                _ev['partsData'] = r.get('parts_data')   # 分档表（9 档）
+            effects.append(_ev)
+        elif _is_circle and not pname:
             effects.append({
                 'kind': 'circle_no_param',
                 'onValue': at.get('target'),
@@ -366,7 +401,7 @@ def build_model(model):
         if cur is None:
             zones[draw] = {
                 'source': {'ids': [r.get('id')], 'skinId': r.get('ship_skin_id')},
-                'geometry': {'kind': 'circle' if at.get('circle') else
+                'geometry': {'kind': 'circle' if _is_circle else
                                      ('down' if trig['down'] else 'click')},
                 'trigger': trig,
                 'effects': effects,

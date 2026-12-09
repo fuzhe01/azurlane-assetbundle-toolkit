@@ -46,10 +46,14 @@ def main():
 
     verdicts = []
     for f in sorted(os.listdir(BEH)):
-        if not f.endswith('.json'):
+        if not f.endswith('.json') or f == '_index.json':
             continue
         m = f[:-5]
         beh = load(os.path.join(BEH, f))
+        # `_index.json` 是模型名列表（不是行为对象）；旧版没过滤，
+        # 拿它当 dict 用会 AttributeError: 'list' object has no attribute 'get'
+        if not isinstance(beh, dict):
+            continue
         beh_params = set()
         for z, zz in (beh.get('zones') or {}).items():
             for e in zz.get('effects') or []:
@@ -64,10 +68,35 @@ def main():
             if r.get('ship_skin_id') not in sids:
                 continue
             at = r.get('action_trigger')
-            if not isinstance(at, dict) or not at.get('circle'):
-                continue
             p = r.get('parameter')
-            if p and str(p) != 'empty':
+            if not p or str(p) == 'empty':
+                continue
+            # ═══ 🔴 2026-12-09 修判据：circle 有**两条**真源通道 ═══
+            # ## 缺陷（本判据曾把 bisimai_4 误报成 map 多一条）
+            # ```
+            # 原判据：只有 action_trigger.circle == true 才算 circle
+            # 实测 bisimai_4/TouchDrag6：
+            #   action_trigger = ""（空，无 circle 标记）
+            #   offset_circle  = {"pos":[4.95,3.4,0],"start":0}   range=[0,4]
+            # ⇒ 按原判据它不算 circle ⇒ 判 map"多出一条"
+            # ```
+            # ## 真源依据（build_ship_l2d_map.py §301）
+            # ```
+            # 真源 updateCircleDrag 前置：if not slot0.offsetCirclePos then return
+            # ⇒ **只要 offset_circle 存在，就按圆盘处理**，与 type / offset_x 无关
+            # ```
+            # ⇒ circle 的两条通道都要认：`action_trigger.circle` **或** `offset_circle.pos`
+            _is_circle = isinstance(at, dict) and at.get('circle') is True
+            if not _is_circle:
+                _oc = r.get('offset_circle')
+                if _oc not in (None, '', '0', 0, '{}', '[]'):
+                    try:
+                        _oco = json.loads(_oc) if isinstance(_oc, str) else _oc
+                    except Exception:
+                        _oco = None
+                    if isinstance(_oco, dict) and _oco.get('pos'):
+                        _is_circle = True
+            if _is_circle:
                 src_params.add(str(p))
 
         mp_params = set()
