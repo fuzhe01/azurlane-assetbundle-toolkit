@@ -614,6 +614,18 @@ def build():
             if _k in l2d:
                 lid2models[_k].append(_paint)
 
+    # ═══ 🔴 2026-12-09：painting → 该 painting 的 sid 集合（三路并集判据要用）═══
+    # 与 lid2models 同源，但保留**全部** sid（不过滤 lid 是否存在），
+    # 因为「前缀法」要拿 sid 去做 startswith 判断。
+    painting_sids = defaultdict(set)
+    for _sid, _srow in skin.items():
+        if not isinstance(_srow, dict):
+            continue
+        _paint = _srow.get('painting') or ''
+        if not _paint:
+            continue
+        painting_sids[_paint].add(str(_sid))
+
     # ═══ 2026-12-04：只收录**真的有 Live2D 资产**的皮肤 ═══
     # ## 为什么必须校验（用户实测打回三次）
     # `ship_l2d_id` 是皮肤表里的**通用字段**，Spine 皮肤和静态立绘皮肤也带着它
@@ -650,73 +662,85 @@ def build():
 
     pairs = []
     seen = set()
-    # ═══ 🔴 2026-12-09 修：`lid2models` 与行内 `ship_skin_id` 冲突时以**行内为准** ═══
-    # ## 缺陷（用户实测：新链 ankele iqi_3 某些判定区无效，而旧链有效）
-    # ```
-    # 皮肤表（ship_skin_template）：ankele iqi_3 的 ship_l2d_id 列表**包含** 19903222/230/235/236/239
-    # 行为表（ship_l2d.json）：这些 lid 的行，`ship_skin_id` 写的是 **199041**（qiershazhi_2）
-    # ⇒ 两张表**互相冲突**
-    #
-    # 导出器原来信皮肤表（lid2models）：
-    #   pairs.append((_m, _row))   ← 把 qiershazhi_2 的行为行配给了 "ankeleiqi_3" 这个名字
-    # ⇒ 产物 map 里 ankele iqi_3 多出 5 个 circle（touch_drag1/9/18/19/20）
-    # ⇒ 真源里 ankele iqi_3（199032）**一行 circle 都没有**
-    # ⇒ 页面按 map 建 STATE_TOGGLES ⇒ 多出 5 个"点了没反应"的假区
-    # ```
-    # ## 判据（逐字读真源）/ ⚠️ 2026-12-09 二次修正：必须加资产存在性校验
-    # ```
-    # 只用「行内 ship_skin_id」会引入新错误：实测 shi_2 的 lid 20515101/102/103
-    # 在真源里 ship_skin_id = 101170（lafei），但
-    #   files/AssetBundles/live2d/lafei  不存在
-    #   Output/Live2D/lafei              不存在
-    # ⇒ lafei 不是 Live2D 皮肤、没有资产
-    # ⇒ 无脑按行内归属改，会把这 33 条全配给一个不存在的模型，同时让 shi_2 丢数据
-    # ⇒ 那是"用一个错误换另一个错误"
-    # ```
-    # ## 最终判据（三条同时满足才改归属）
-    #   ① 行内 `ship_skin_id` 能映射到 painting（有归属声明）
-    #   ② 该 painting **确实有 Live2D 资产**（`files/AssetBundles/live2d/<名>` 存在）
-    #   ③ 原 painting 的 lid 列表里仍然保留这条（说明是"多配"而非"错配"）
-    # 三条不满足 ⇒ **保守保留原归属**，只计数留痕，不改数据。
-    _ab_l2d_dir = os.path.join(P.AB, 'live2d')
-    _has_l2d_asset = (lambda nm: os.path.exists(os.path.join(_ab_l2d_dir, nm)))
-    _skin_conflicts = []
-    _skin_skipped = []
     for _lid, _mods in lid2models.items():
         _row = l2d[_lid]
-        _row_sid = _row.get('ship_skin_id') if isinstance(_row, dict) else None
-        _row_paint = id2paint.get(_row_sid) if _row_sid is not None else None
         for _m in _mods:
             _t = (_m, _lid)
             if _t in seen:
                 continue
             seen.add(_t)
-            if _row_paint and _m != _row_paint:
-                # ① 有归属声明  ② 目标皮肤有 L2D 资产
-                if _row_paint and _has_l2d_asset(_row_paint):
-                    _skin_conflicts.append((_lid, _m, _row_paint))
-                    continue          # 丢弃这一对，稍后按行内归属单独加
-                # ③ 不满足 ⇒ 保守保留原归属
-                _skin_skipped.append((_lid, _m, _row_paint))
             pairs.append((_m, _row))
-    # 补入被丢弃的「行内归属才是真身」的那些行
-    for _lid, _wrong, _right in _skin_conflicts:
-        _row = l2d[_lid]
-        _t = (_right, _lid)
-        if _t in seen:
+
+    # ═══ 🔴 2026-12-09 补：`lid2models` **本身不全**，必须补另两路 ═══
+    # ## 缺陷（用户实测：buleisite_2 的 TouchDrag2/3 两边都无效）
+    # ```
+    # buleisite_2 的 ship_l2d_id 列表只有 3 个：8990311 / 8990312 / 8990313
+    # 但真源里真正的 circle 行在：
+    #   89903115  TouchDrag1  param=touch_drag1  circle=True
+    #   89903116  TouchDrag2  param=touch_drag2  circle=True
+    #   89903117  TouchDrag3  param=touch_drag3  circle=True
+    # ⇒ 这 3 行**不在 lid 列表里** ⇒ 旧 pairs 只拿到 0 个 circle
+    # ⇒ 页面没有 STATE_TOGGLES ⇒ 点击无效（用户实测确认）
+    # ```
+    # ## 全库实测：三种归属判据各有盲区
+    # ```
+    # 对 2715 个 painting 统计：
+    #   前缀法 == lid列表法 :  2690
+    #   前缀法更全（lid列表缺）:    6   ← buleisite_2 属此类
+    #   lid列表更全（前缀法缺）:   19   ← feiteliekaer_4(+8) / anninvwang_3(+30)
+    # ⇒ 必须三路并集
+    # ```
+    # ## 补法：对每个 painting 补「前缀法」与「ship_skin_id 法」命中的行
+    # ⚠️ 只补**该 painting 确实有 L2D 资产**的（与上面的资产校验口径一致），
+    #    否则又会把无资产皮肤的 lid 收进来。
+    _pre_added = 0
+    _sid_added = 0
+    _all_sids = {str(k) for k in skin.keys()}
+    _lid_owner2 = {}
+    for _s, _r2 in skin.items():
+        if not isinstance(_r2, dict):
             continue
-        seen.add(_t)
-        pairs.append((_right, _row))
-    if _skin_conflicts:
-        print('[i] 修正 %d 条 lid 归属冲突（以行内 ship_skin_id 为准）：' % len(_skin_conflicts))
-        # 完整统计（按 (错→对) 分组），便于评估影响面
-        from collections import Counter as _C
-        _grp=_C((a,b) for _,a,b in _skin_conflicts)
-        for (_a,_b),_n in _grp.most_common(30):
-            print('     %-18s -> %-18s  %d 条' % (_a,_b,_n))
-        print('     ---- 明细（前 12 条）----')
-        for _lid, _wrong, _right in _skin_conflicts[:12]:
-            print('     lid=%-11s 皮肤表说是 %-16s 行内说 %s' % (_lid, _wrong, _right))
+        _p2 = str(_r2.get('painting') or '')
+        if not _p2:
+            continue
+        for _l2 in (_r2.get('ship_l2d_id') or []):
+            _lid_owner2[str(_l2)] = _p2
+    for _paint_name, _sids in painting_sids.items():
+        if not ALLOW_MISSING_ASSET and not os.path.exists(os.path.join(P.AB, 'live2d', _paint_name)):
+            continue
+        for _lid, _row in l2d.items():
+            if not isinstance(_row, dict):
+                continue
+            _t = (_paint_name, _lid)
+            if _t in seen:
+                continue
+            _rid_s = str(_lid)
+            _by_prefix = any(_rid_s.startswith(str(_s)) for _s in _sids)
+            _by_sid = _row.get('ship_skin_id') in {int(x) for x in _sids if x.isdigit()}
+            # ═══ 🔴 2026-12-09 冲突排除：sid 只在「不与其他两路冲突」时采信 ═══
+            # ```
+            # lid=19903222 等 5 行同时被 a nkele iqi_3 与 qiershazhi_2 认领：
+            #   数字前缀 199032 / lid 列表 → ankele iqi_3
+            #   行内 sid 199041            → qiershazhi_2
+            # 用户实测「ankeleiqi_3 的 TouchDrag20 点击有效」⇒ 行内 sid 是脏数据
+            # ⇒ 若 lid 列表或数字前缀已明确指向别的皮肤，则不采信 sid
+            # ```
+            _claimed_elsewhere = False
+            if _lid_owner2.get(_rid_s) not in (None, _paint_name):
+                _claimed_elsewhere = True
+            elif any(_rid_s.startswith(s) for s in _all_sids) and not _by_prefix:
+                _claimed_elsewhere = True
+            _use_sid = _by_sid and not _claimed_elsewhere
+            if _by_prefix or _use_sid:
+                seen.add(_t)
+                pairs.append((_paint_name, _row))
+                if _by_prefix:
+                    _pre_added += 1
+                else:
+                    _sid_added += 1
+    if _pre_added or _sid_added:
+        print('[i] 补入 lid2models 漏收的行：前缀法 %d 条 / ship_skin_id 法 %d 条'
+              % (_pre_added, _sid_added))
 
     if not pairs:                      # 兜底：退回旧反查
         for _row in l2d.values():

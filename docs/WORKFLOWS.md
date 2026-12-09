@@ -11671,3 +11671,95 @@ model   src  beh  mp   beh对  mp对
 · circle 有**两条真源通道**：action_trigger.circle 与 offset_circle.pos
   任缺一条就会漏区或多区（本项目两侧都曾各漏一条）
 ```
+
+---
+
+## WF-152 归属判据的三次翻车与最终正解（2026-12-09，用户实测两次打回）
+
+### 我要先写清楚错在哪（这是本文档最有价值的部分）
+
+#### 第一次错：把 `ship_skin_id` 当权威（造成 ankele iqi_3 少 5 个判定区）
+```
+看到：皮肤表说 ankele iqi_3 拥有 lid 19903222/230/235/236/239
+      行为表说这些 lid 的 ship_skin_id 是 199041(qiershazhi_2)
+就认定：行内 ship_skin_id 是权威，皮肤表的 lid 池被串号 ⇒ 把数据搬给 qiershazhi_2
+后果：用户实测「ankeleiqi_3 的 idle 待机动作下，判定区 TouchDrag20 点击无效是真实的错误」
+⇒ 我把 5 个**本来有效**的判定区搬走了
+```
+
+#### 第二次错：把 `lid 列表` 当权威（造成 buleisite_2 少 3 个判定区）
+```
+修成「lid 列表 ∪ ship_skin_id」后 ankele iqi_3 好了，
+但发现 buleisite_2 的 lid 列表只有 8990311/312/313 三个，
+真正的 circle 在 89903115/316/317 —— **不在 lid 列表里**
+⇒ 证明 lid 列表本身也不全
+```
+
+#### 根本教训
+```
+我一直在找「哪个字段是权威」，但真相是：**三个来源都有残缺，没有一个权威**
+  · ship_skin_id  ：有脏数据（19 行走错，零散分布）
+  · lid 列表      ：有不全（buleisite_2 少了 3 个 circle 的 lid）
+  · 数字前缀      ：有不全（feiteliekaer_4 少 8、anninvwang_3 少 30）
+⇒ 任何单路或两路并集都会漏；必须三路并集 + 冲突排除
+```
+
+### 最终判据（三路并集 + 冲突排除）
+
+```python
+① lid ∈ 该 painting 的 ship_l2d_id 列表      # 游戏加载依据
+② lid 数字前缀 == 该 painting 的 sid          # 编号规则（全库 96% 成立）
+③ ship_skin_id ∈ 该 painting 的 sid 集合      # 行内声明
+
+收 = ① or ② or ③_不冲突
+
+# ③ 的「不冲突」判据（关键）
+if lid 列表已明确指向别的皮肤:      不采信 ③
+elif 数字前缀已指向别的皮肤:        不采信 ③
+else:                              采信 ③
+```
+
+**为什么这样能同时满足两个矛盾的需求**：
+```
+ankeleiqi_3 的 lid=19903222：
+  ① lid 在它的列表里 → True
+  ② 前缀 199032      → True
+  ③ sid=199041       → 冲突（① 说属于 ankele iqi_3）⇒ 不采信
+  ⇒ 归给 ankele iqi_3 ✅（与用户实测一致）
+
+buleisite_2 的 lid=89903115：
+  ① 不在 lid 列表    → False
+  ② 前缀 899031      → True
+  ③ sid=899031       → True
+  ⇒ 归给 buleisite_2 ✅（补回了 lid 列表的缺失）
+```
+
+### 全库实测支撑（2715 个 painting）
+```
+前缀法 == lid列表法 :  2690
+前缀法更全（lid缺）:      6   ← buleisite_2 / buleisite_3 等
+lid列表更全（前缀缺）:   19   ← feiteliekaer_4(+8) / anninvwang_3(+30)
+⇒ 必须三路并集，实测数据不容许任何简化
+```
+
+### 结果
+```
+两链 circle 集合 **零差异**（144 个模型）
+circle 总量：368（原）→ 417
+
+关键模型（map 与 behavior 完全一致）：
+  ankele iqi_3   5  ['touch_drag1','touch_drag18','touch_drag19','touch_drag20','touch_drag9']  ← 含用户实测的 20
+  buleisite_2    3  ['touch_drag1','touch_drag2','touch_drag3']                                 ← 补回
+  qiershazhi_2   2  ['touch_drag8','touch_drag9']
+  bisimai_4      9  含 offset_circle 的 touch_drag6
+```
+
+### 方法论补丁（写进铁律）
+```
+「逐字读真源」不等于「信任真源里的某一个字段」。
+真源本身可能有多处不一致 —— 那时要做的是**交叉验证 + 安全方向的并集**，
+而不是挑一个看起来更"权威"的字段然后把数据搬走。
+
+判据选择的取向：**宁可多收（多出假区，用户一眼能看出）也不要少收（点了没反应，最难查）**。
+但多收必须配冲突排除，否则会把两份数据都挂上去。
+```

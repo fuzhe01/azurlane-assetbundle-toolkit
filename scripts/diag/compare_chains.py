@@ -61,31 +61,75 @@ def main():
                     beh_params.add(e['param'])
 
         sids = by_paint.get(m, set())
+        # ═══ 🔴 2026-12-09 最终判据：**三路并集**（与 build_l2d_behavior.py 完全一致）═══
+        # ## 为什么必须三路（全库实测数据）
+        # ```
+        # 对 2715 个 painting 统计：
+        #   前缀法 == lid列表法 :  2690
+        #   前缀法更全（lid列表缺）:    6   ← buleisite_2（circle 在 89903115-317，不在 lid 列表）
+        #   lid列表更全（前缀法缺）:   19   ← feiteliekaer_4(+8) / anninvwang_3(+30)
+        # ⇒ 任何单路或两路并集都会漏
+        # ```
+        # ## 三路
+        #   ① lid ∈ ship_l2d_id 列表        （游戏加载依据）
+        #   ② ship_skin_id ∈ sid 集合        （行内声明）
+        #   ③ lid 数字前缀 == sid            （编号规则，全库 96% 成立）
+        _lid_owner = {}
+        _paint_sid = {}
+        _all_sids = set()
+        for _sid, _row in tpl.items():
+            if not isinstance(_row, dict):
+                continue
+            _all_sids.add(str(_sid))
+            _p = str(_row.get('painting') or '')
+            if not _p:
+                continue
+            _paint_sid.setdefault(_p, set()).add(str(_sid))
+            for _lid in (_row.get('ship_l2d_id') or []):
+                _lid_owner[str(_lid)] = _p
+        _this_sids = _paint_sid.get(m, set())
+
         src_params = set()
         for r in rows:
             if not isinstance(r, dict):
                 continue
-            if r.get('ship_skin_id') not in sids:
+            _rid = r.get('id')
+            _rid_s = str(_rid) if _rid is not None else ''
+            _by_lid = (_lid_owner.get(_rid_s) == m) if _rid_s else False
+            _by_prefix = any(_rid_s.startswith(s) for s in _this_sids) if _rid_s else False
+            _by_sid = str(r.get('ship_skin_id')) in _this_sids
+            # ═══ 🔴 2026-12-09 四次修：`ship_skin_id` 的**冲突排除规则** ═══
+            # ## 缺陷（用户实测两次打回后定位）
+            # ```
+            # lid=19903222/230/235/236/239 这 5 行：
+            #   数字前缀 = 199032（属于 ankele iqi_3）      ⇒ 指向 ankele iqi_3
+            #   lid 列表  = 在 ankele iqi_3 的 43 个里       ⇒ 指向 ankele iqi_3
+            #   行内 sid  = 199041（qiershazhi_2）           ⇒ 指向 qiershazhi_2
+            # ⇒ 三路里**两路指 ankele iqi_3、一路指 qiershazhi_2**
+            # ⇒ 用户实测「ankeleiqi_3 的 TouchDrag20 点击有效」
+            # ⇒ 行内 sid 是**错的**，不能采信
+            # ```
+            # ## 规则
+            # `ship_skin_id` 只在「不与其他两路冲突」时才作为独立证据：
+            #   若该 lid 的数字前缀或 lid 列表**已明确指向别的皮肤**
+            #   ⇒ 本行的 `ship_skin_id` 视为脏数据，不参与归属判定
+            #   若都不指向（prefix/lid 列表都没命中）⇒ `ship_skin_id` 是唯一线索，采信
+            _claimed_elsewhere = False
+            if _rid_s:
+                if _lid_owner.get(_rid_s) not in (None, m):
+                    _claimed_elsewhere = True       # lid 列表指向别的皮肤
+                elif any(_rid_s.startswith(s) for s in _all_sids) and not _by_prefix:
+                    _claimed_elsewhere = True       # 数字前缀指向别的皮肤
+            _use_sid = _by_sid and not _claimed_elsewhere
+            if not (_by_lid or _by_prefix or _use_sid):
                 continue
             at = r.get('action_trigger')
             p = r.get('parameter')
             if not p or str(p) == 'empty':
                 continue
-            # ═══ 🔴 2026-12-09 修判据：circle 有**两条**真源通道 ═══
-            # ## 缺陷（本判据曾把 bisimai_4 误报成 map 多一条）
-            # ```
-            # 原判据：只有 action_trigger.circle == true 才算 circle
-            # 实测 bisimai_4/TouchDrag6：
-            #   action_trigger = ""（空，无 circle 标记）
-            #   offset_circle  = {"pos":[4.95,3.4,0],"start":0}   range=[0,4]
-            # ⇒ 按原判据它不算 circle ⇒ 判 map"多出一条"
-            # ```
-            # ## 真源依据（build_ship_l2d_map.py §301）
-            # ```
-            # 真源 updateCircleDrag 前置：if not slot0.offsetCirclePos then return
-            # ⇒ **只要 offset_circle 存在，就按圆盘处理**，与 type / offset_x 无关
-            # ```
-            # ⇒ circle 的两条通道都要认：`action_trigger.circle` **或** `offset_circle.pos`
+            # ═══ circle 有**两条**真源通道 ═══
+            # ① action_trigger.circle == true
+            # ② offset_circle.pos 存在（真源 updateCircleDrag 前置：if not offsetCirclePos then return）
             _is_circle = isinstance(at, dict) and at.get('circle') is True
             if not _is_circle:
                 _oc = r.get('offset_circle')

@@ -115,6 +115,61 @@ def skin_ids_for(painting):
     return ids
 
 
+def lid_owner_map():
+    """lid(str) -> painting。来自 `ship_skin_template.json` 的 `ship_l2d_id` 列表。
+
+    ## 🔴 2026-12-09 新增（用户实测打回后的正解）
+    ```
+    为什么需要它：
+      `ship_l2d.json` 行内的 `ship_skin_id` **不可靠**。
+      实测 ankele iqi_3（sid=199032）的 43 个 lid 里，19 个行内写成 199041，
+      分布零散（19903222..236 + 239 + 242 + 243）⇒ 逐行填错，不是区块复制。
+      只按 ship_skin_id 过滤会漏掉 18 行，其中 5 个是 circle
+      ⇒ 新链少 5 个判定区 ⇒ 用户实测「TouchDrag20 点击无效」。
+    ```
+    ## 为什么 `ship_l2d_id` 才是主判据
+    ```
+    皮肤表的 `ship_l2d_id` 是**游戏加载依据**（游戏按它去拼 bundle 名），
+    行为表的 `ship_skin_id` 只是一列备注 —— 冲突时以加载依据为准。
+    ```
+    ## 返回
+    ```
+    dict: str(lid) -> painting 名。模板不可读时返回 {}（调用处退化为只按 sid 判）。
+    ```
+    """
+    if not os.path.isfile(SKIN_TPL):
+        return {}
+    tpl = load(SKIN_TPL)
+    out = {}
+    for _sid, _row in tpl.items():
+        if not isinstance(_row, dict):
+            continue
+        _paint = str(_row.get('painting') or '')
+        if not _paint:
+            continue
+        for _lid in (_row.get('ship_l2d_id') or []):
+            out[str(_lid)] = _paint
+    return out
+
+
+def _all_sid_set():
+    """全库所有 sid（str 集合）。用于判断「lid 数字前缀是否指向别的皮肤」。
+
+    ## 为什么需要（2026-12-09）
+    ```
+    lid=19903222 这类行同时被两个皮肤认领时的裁决依据：
+      数字前缀 199032 → ankele iqi_3
+      行内 sid 199041 → qiershazhi_2
+    要判断"前缀是否明确指向别处"，就必须知道**全库有哪些 sid 前缀**，
+    否则 `19903222.startswith('199041')` 为 False，会被误判成"前缀没指向任何皮肤"。
+    ```
+    """
+    if not os.path.isfile(SKIN_TPL):
+        return set()
+    tpl = load(SKIN_TPL)
+    return {str(k) for k in tpl.keys()}
+
+
 def motion_dir(model):
     d = os.path.join(L2D_DIR, model, 'motion')
     return d if os.path.isdir(d) else None
@@ -204,11 +259,71 @@ def build_model(model):
         return None, 'ship_skin_template.json 不可读，无法确定 skin id'
     if not sids:
         return None, 'ship_skin_template 里找不到该 painting 的 skin id（数据缺口）'
+
+    # ═══ 🔴 2026-12-09 三次修（用户实测打回两次后的最终判据：**三路并集**）═══
+    # ## 两次错误的方向（都写下来防再犯）
+    # ```
+    # 第一次：只按 `ship_skin_id in sids`
+    #   ⇒ ankele iqi_3 漏 18 行（19 个 lid 的行内 sid 写成 199041，零散分布）
+    #   ⇒ 漏 5 个 circle ⇒ 用户实测「TouchDrag20 点击无效」= 真错误
+    #
+    # 第二次：改成「lid 列表 ∪ ship_skin_id」
+    #   ⇒ 修好了 ankele iqi_3，但 buleisite_2 仍有问题：
+    #     它的 lid 列表只有 3 个（8990311/312/313），而真正的 circle 在
+    #     89903115/316/317 —— **不在 lid 列表里**
+    #   ⇒ 揭示了：lid 列表本身也可能不全
+    # ```
+    # ## 三路并集（全库实测的必要性）
+    # ```
+    # 对 2715 个 painting 统计三者覆盖：
+    #   前缀法 == lid列表法 :  2690（绝大多数一致）
+    #   前缀法更全（lid列表缺）:    6   ← 例 buleisite_2
+    #   lid列表更全（前缀法缺）:   19   ← 例 feiteliekaer_4(多8) / anninvwang_3(多30)
+    # ⇒ 任何单一路径或两路并集都会漏
+    # ⇒ 必须三路并集：
+    #      ① lid ∈ ship_l2d_id 列表           （游戏加载依据）
+    #      ② ship_skin_id ∈ 该 painting 的 sid 集合（行内声明）
+    #      ③ lid 数字前缀 == sid               （编号规则，全库 96% 成立）
+    # ```
+    # ## 安全方向
+    # ```
+    # 并集只会多收、不会少收。
+    # 少收 = "点了没反应"（致命，用户会立刻发现）
+    # 多收 = "多出假区"（需要三路同时错，概率极低；且真源里 circle 行本身就少）
+    # ```
+    _lid_owner = lid_owner_map()      # lid(str) -> painting（来自 ship_skin_template）
+    _sid_strs = {str(x) for x in sids}
+    # ═══ 🔴 2026-12-09 四次修：`ship_skin_id` 的**冲突排除规则** ═══
+    # ## 缺陷（用户实测两次打回后定位）
+    # ```
+    # lid=19903222/230/235/236/239 这 5 行同时被两个皮肤认领：
+    #   数字前缀 = 199032（ankele iqi_3）    ⇒ ankele iqi_3
+    #   lid 列表  = 在 ankele iqi_3 的 43 个里 ⇒ ankele iqi_3
+    #   行内 sid  = 199041（qiershazhi_2）    ⇒ qiershazhi_2
+    # ⇒ 两路指一个、一路指另一个
+    # ⇒ 用户实测「ankeleiqi_3 的 TouchDrag20 点击有效」⇒ 行内 sid 是错的
+    # ```
+    # ## 规则
+    # `ship_skin_id` 只在「不与其他两路冲突」时才作为独立证据；
+    # 若 lid 列表或数字前缀已明确指向别的皮肤 ⇒ 本行的 sid 视为脏数据。
+    _all_sids = _all_sid_set()        # 全库所有 sid（用于判断"前缀是否指向别处"）
     mine = []
     for r in rows:
         if not isinstance(r, dict):
             continue
-        if r.get('ship_skin_id') not in sids:
+        _rid = r.get('id')
+        _rid_s = str(_rid) if _rid is not None else ''
+        _by_lid = (_lid_owner.get(_rid_s) == model) if _rid_s else False
+        _by_prefix = any(_rid_s.startswith(s) for s in _sid_strs) if _rid_s else False
+        _by_sid = r.get('ship_skin_id') in sids
+        _claimed_elsewhere = False
+        if _rid_s:
+            if _lid_owner.get(_rid_s) not in (None, model):
+                _claimed_elsewhere = True
+            elif any(_rid_s.startswith(s) for s in _all_sids) and not _by_prefix:
+                _claimed_elsewhere = True
+        _use_sid = _by_sid and not _claimed_elsewhere
+        if not (_by_lid or _by_prefix or _use_sid):
             continue
         mine.append(r)
 
