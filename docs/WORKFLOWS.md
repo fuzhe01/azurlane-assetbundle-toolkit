@@ -10756,3 +10756,75 @@ report_l2d_gaps.py 已按 index.json 的 skin.live2d 过滤。
 2. 页面切到消费 l2d_behavior（阶段 B：双读，跑离线回归证零回归）
 3. 写 regress_l2d_behavior.py：自动化回归替代用户目视
 ```
+
+---
+
+## WF-141 自动回归脚本：让「还原是否正确」可自动验证（2026-12-09）
+
+### 这是阶段三的核心交付
+```
+之前：改完代码只能靠用户目视「点一下看有没有反应」
+现在：regress_l2d_behavior.py 对每个模型的每个 state_toggle 区
+      自动 CDP 真实点击 + 读 core 参数 + 与 l2d_behavior 的期望值比对
+⇒ 回归从主观变客观，且可批量
+```
+
+### 判据（DoD 6.5：读载荷不读状态标签）
+```
+期望值来源：l2d_behavior/<model>.zones[<draw>].effects[]
+  state_toggle：点击后 param 应从 offValue 变 onValue
+实际值：CDP Input.dispatchMouseEvent 真实点击 → core.getParameterValueByIndex
+比对：|actual - expected| <= 0.01
+```
+
+### 三个必须踩过的坑（都已修）
+```
+① CUT_L2D 的 `!c.classList.contains('dis')` 判断
+   live2d tab **既没有 dis 也没有 on**（实测 tabs: painting:on spine:dis live2d voice dorm3d）
+   ⇒ 去掉 dis 判断，改为「点它 + 返回状态」
+
+② 就绪判据不能只看 `l2wrap` / `__l2ModelRef` / `__L2_SCREENOF` 存在
+   实测：三者都存在时 SCREENOF 仍可能返回 null（模型刚挂载、几何未稳定）
+   ⇒ 必须**真实探测**：`__L2_SCREENOF('TouchDrag23')` 返回非 null 才算就绪
+   ⇒ 轮询最多 40 秒
+
+③ 必须先播 `idle1`
+   实测：group='idle' 时 SCREENOF 全 null；播 idle1 后正常
+   ⇒ 判定区只在特定待机组才在画布内（真源行为）
+   ⚠️ `__l2play('idle1')` 返回 true 但 group 可能仍是 'idle'
+      （已在 idle 组时 play 不切）⇒ 必须读 group 确认
+```
+
+### 实测结果
+```
+feiteliekaer_4   PASS 3 / FAIL 0 / SKIP 3
+  PASS: TouchDrag23/24/25（三个 circle 区全部通过）
+  SKIP: TouchDrag16/36/37
+
+ougen_8          PASS 4 / FAIL 0 / SKIP 8
+
+总计 PASS 7 / FAIL 0 / SKIP 11
+```
+
+### SKIP 的含义（不是失败）
+```
+SKIP = NO_GEOMETRY = 该区在 idle1 下顶点在画布外，点不到
+
+实测 bbox：
+  TouchDrag16  [2.5, -583.4, 6.7, -581.8]    y=-583（画布 ±10 外）
+  TouchDrag36  [-256.1, -9.3, -239.1, 0.7]   x=-256
+  TouchDrag37  [-256.1, -9.3, -239.1, 0.7]   x=-256
+
+⇒ 它们在 moc3 里被画在画布外，**只在特定动画帧才移入**
+⇒ 这正是用户说的「判定区逐层出现」的机制
+⇒ 回归脚本 SKIP 它们是**正确行为**（跳过而不是 FAIL）
+```
+
+### 用法
+```
+py -3 scripts/diag/regress_l2d_behavior.py feiteliekaer_4           # 单模型
+py -3 scripts/diag/regress_l2d_behavior.py feiteliekaer_4 --verbose # 带 SKIP 原因
+py -3 scripts/diag/regress_l2d_behavior.py --all                    # 画廊全部（慢）
+```
+输出：终端 PASS/FAIL/SKIP + `.diag/l2d_regress_<model>.json`
+退出码：FAIL>0 时非零（可直接进 CI）
