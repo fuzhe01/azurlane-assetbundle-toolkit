@@ -11321,3 +11321,62 @@ tblTouchDrag1: false       ← 有动作的区
   ② play() 里读 downFiredName / sk.key  → 同样
 判据：**跨作用域一律走 window 出口或参数传递**，不要赌"它在同一函数里"。
 ```
+
+---
+
+## WF-148 回归器「等几何稳定」是错的方向（2026-12-09）
+
+### 问题
+```
+跑全量回归时 feiteliekaer_4 报 GEOM_NEVER_STABLE 直接跳过
+手动单独测试却 PASS 3 / FAIL 0
+```
+
+### 根因：`idle1` 是动画，几何**永不稳定**
+```
+wait_geom_stable 原实现：连续 3 次采样（间隔 0.5s）完全相同才算稳定
+实测 idle1 下 TouchDrag2：
+  n=60↔66  bbox y=660↔678  cy=672↔696
+⇒ 每帧都在动 ⇒ 永远等不到 3 次相同 ⇒ 返回 False ⇒ 整个模型被跳过
+```
+
+### 修法：不需要「静止」，只需要「就绪」
+```python
+def wait_geom_stable(pg, names, tries=24, need=3, allow_motion=False):
+    ...
+    if allow_motion:
+        if r.get('nonnull', 0) > 0:      # 有几何就算就绪
+            return True
+```
+调用点全部改 `allow_motion=True`。
+
+**为什么这样是安全的**：页面内原子点击（WF-144）在**同一帧**取坐标+派发事件，
+动画的 ±6px 抖动不会让点落空。
+
+### 附带修掉的两个语法/转义缺陷（都曾让整轮回归静默失败）
+```
+① 注释里写 `（>50）` 且带未配对的 `#` ⇒ Python SyntaxError: invalid character '（'
+   ⇒ 整轮没跑起来，外层却只显示 [ERR] WinError 10054（误导）
+② 内联 JS 用了 `\\'\\'`（双反斜杠）⇒ 传到浏览器是 `\'` ⇒ JS 语法错误
+   ⇒ 页面崩 ⇒ CDP 连接被重置
+   修：抽成模块级常量 GROUP_OF，避免多层转义
+```
+
+### 环境侧教训
+```
+连续跑多个 CDP 脚本会累积 msedge 进程（实测残留 31 个 / .diag 里
+chrome_reg_* profile 各 ~1GB）⇒ 后续连接不稳、误判成"页面崩了"
+判据：先 `Get-CimInstance Win32_Process -Filter "Name='msedge.exe'"` 看数量
+清理：按 `--remote-debugging` / `.diag` 命令行精确匹配，**不要全杀**（会杀掉用户自己开的 Edge）
+本机实测：残留 31 → 19（19 个是用户的，不该动）
+```
+
+### 验证
+```
+环境清理前后对比：
+  清理前：feiteliekaer_4 → [ERR] WinError 10054（假故障）
+  清理后：feiteliekaer_4 → PASS 3 / FAIL 0 / SKIP 3  ✅
+页面稳定性实测（24 秒连续采样）：
+  2s wrap=true model=true sof=undefined
+  4s~24s 全部 wrap=true model=true sof=function   ✅ 完全稳定
+```

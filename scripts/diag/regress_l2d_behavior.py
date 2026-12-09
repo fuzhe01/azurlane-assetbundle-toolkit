@@ -142,6 +142,11 @@ CLICK_INPAGE = r"""(function(name){
 
 PLAY_IDLE1 = "(function(){try{window.__l2play('idle1')}catch(e){};return 1})()"
 
+# 当前待机组（多处复用；避免内联 JS 的多层转义陷阱）
+GROUP_OF = ("(function(){try{var m=window.__l2ModelRef();"
+            "return m?String(m.internalModel.motionManager.state.currentGroup||''):''}"
+            "catch(e){return ''}})()")
+
 # 就绪探测：SCREENOF 对任一目标区返回非 null 才算模型几何就绪
 SOF_PROBE = """(function(){
   var f=window.__L2_SCREENOF;
@@ -176,7 +181,7 @@ def j(v):
     return v
 
 
-def wait_geom_stable(pg, names, tries=24, need=3):
+def wait_geom_stable(pg, names, tries=24, need=3, allow_motion=False):
     """等几何稳定：连续 **need** 次采样（间隔 0.5s）完全相同才算稳定。
 
     ## 为什么不能只比两次（实测 fulici_2）
@@ -188,18 +193,35 @@ def wait_geom_stable(pg, names, tries=24, need=3):
     ⇒ 只比两次会提前放行 ⇒ 用旧坐标点 ⇒ 误报 FAIL
     `
     改为要求连续 need 次（默认 3 次，共约 1.5s）完全一致。"""
+    ## ═══ 🔴 2026-12-09 修：idle1 是动画，几何**永不稳定** ═══
+    # ## 缺陷（实测 feiteliekaer_4 报 GEOM_NEVER_STABLE）
+    # `
+    # 原实现要求「连续 3 次采样完全相同」才算稳定
+    # 但 idle1 是循环动画，判定区几何每帧都在微动：
+    #   实测 n=60↔66、bbox y=660↔678、cy=672↔696
+    # ⇒ 永远等不到 3 次完全相同 ⇒ 直接返回 False ⇒ 整个模型被跳过
+    # `
+    # ## 正确语义
+    # 不需要「静止」，只需要「**几何已经就绪且可点**」：
+    #   ① 至少有一个区返回非 null（模型挂载完成）
+    #   ② 动画导致的抖动不影响点击（页面内原子点击同帧取坐标）
+    # 动画导致的 ±6px 抖动不影响点击（页面内原子点击会在同一帧取坐标）。
+    # ⇒ allow_motion=True 时：只要有非空几何就放行，不做"相同"判定
     expr = SOF_STABLE.replace('__NAMES__', json.dumps(names))
     streak = 0
-    prev = None
     for _ in range(tries):
         try:
             r = j(pg.ev(expr))
-            if r.get('ok'):
-                streak += 1
-                if streak >= need:
+            if allow_motion:
+                if r.get('nonnull', 0) > 0:      # 有几何就算就绪
                     return True
             else:
-                streak = 0
+                if r.get('ok'):
+                    streak += 1
+                    if streak >= need:
+                        return True
+                else:
+                    streak = 0
         except Exception:
             streak = 0
         time.sleep(0.5)
@@ -362,9 +384,7 @@ def run_model(model, verbose=False):
         time.sleep(2.5)
         # 首次加载同样要确认 group 是 idle1（与重载路径一致，否则条件不可比）
         for _try in range(3):
-            _cur0 = pg.ev("(function(){try{var m=window.__l2ModelRef();"
-                           "return m?String(m.internalModel.motionManager.state.currentGroup||\'\'):\'\'}"
-                           "catch(e){return \'\'}})()")
+            _cur0 = pg.ev(GROUP_OF)
             if _cur0 == 'idle1':
                 break
             try:
@@ -380,7 +400,7 @@ def run_model(model, verbose=False):
         time.sleep(1)
 
         # 定位所有区（先等几何稳定，否则拿旧坐标会命中漂移）
-        if not wait_geom_stable(pg, names):
+        if not wait_geom_stable(pg, names, allow_motion=True):
             return {'model': model, 'error': 'GEOM_NEVER_STABLE'}
         loc = j(pg.ev(LOCATE.replace('__NAMES__', json.dumps(names))))
         if loc.get('__err'):
@@ -498,7 +518,7 @@ def run_model(model, verbose=False):
                                     'reason': 'GROUP_NOT_IDLE1(got=%s)' % cur})
                     continue
                 # 重载后重新定位该区（同样先等几何稳定）
-                wait_geom_stable(pg, names)
+                wait_geom_stable(pg, names, allow_motion=True)
                 loc = j(pg.ev(LOCATE.replace('__NAMES__', json.dumps(names))))
                 L = loc.get(nm)
                 if not L or L in ('ERR',) or L.get('hit') != nm:
