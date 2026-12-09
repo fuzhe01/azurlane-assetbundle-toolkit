@@ -15589,3 +15589,71 @@ build_gallery_index.py 自己的注释 L30 就写着：
 原因：这两类内容最容易"写完就不管"，
       而它们恰恰是后来者判断"能不能信"的第一接口。
 ```
+
+---
+
+## WF-196 verify_pipeline_sync 识别 run(argv)（2026-12-10 06:05）
+
+### 审核的误报
+
+```python
+steps = [
+    ('bg_meta', [PY, 'scripts/build_bg_meta.py', '--allow-unlabeled']),
+    ...
+]
+for label, argv in steps:
+    rc, so, se = run(argv, timeout=3600, ...)   # ← 实参是 Name，不是 List
+```
+
+AST 只认 `run([...])` 字面量 ⇒ `build_bg_meta.py` 被列为「完全无引用」的孤儿。
+**审核原话：「孤儿清单不能直接当待办用」**。
+
+### 修法：两级回溯 + 作用域限定
+
+```
+一级：argv = [...]                    ⇒ 直接抽
+二级：for label, argv in steps        ⇒ 回溯 steps 的赋值
+      ⚠️ 必须限定在同函数作用域
+```
+
+### 调试过程：失败 3 次
+
+| 次数 | 做法 | 结果 |
+|---|---|---|
+| 1 | 只加 `_resolve_name_arg` + 一级回溯 | 调用点 43→49，`build_bg_meta` 仍 MISS |
+| 2 | 加二级回溯（`ast.walk(tree)` 找 `steps`）| 仍 MISS —— 命中了**另一个函数**里的 `steps` 赋值 |
+| 3 | 加 `_enclosing_scope()` 限定作用域 | ✅ 调用点 49→**53**，4 个脚本全部 DETECTED |
+
+### 一条通用判据
+
+```
+AST 回溯「变量 → 值」时，必须同时限定**作用域**。
+  同一个变量名（steps / argv / cmd）在多个函数里复用时，
+  全局 ast.walk 会命中错误的那个，导致「看起来回溯了但抽错」。
+  这类失败**不报错**，只是静默给出错的结果 —— 与「零断言恒绿」同族。
+```
+
+### 顺带发现：一处注释已与代码不符
+
+```
+update_pipeline.py:1557
+  「`bg_meta`，**没有任何一步真的调用 build_bg_meta.py**
+    ⇒ 该文件从来没有产出通道。」
+但 L1592 明确有：
+  ('bg_meta', [PY, 'scripts/build_bg_meta.py', '--allow-unlabeled'])
+
+⇒ 这是描述「修复前状态」的历史注释，留在原地会误导。
+⇒ 未改（需先确认是否为有意保留的变更说明）。
+```
+
+### 剩余 29 个孤儿是真孤儿
+
+```
+审核抽查确认有实际产物但管道零引用：
+  build_bgm_index.py         → bgm.json（页面 fetch）
+  build_l2d_motion_pool.py   → motion_pool.json
+  build_physics_overrides.py → physics_overrides.json
+  build_cg_slots.py / build_face_slots_n.py
+⇒ 这是「页面在 fetch、管道不生成」的断链，
+   属补管道范畴，不在批 2（修判据）范围内。
+```

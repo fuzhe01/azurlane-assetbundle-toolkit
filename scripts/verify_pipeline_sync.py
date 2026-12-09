@@ -81,6 +81,106 @@ def _py_files():
     return out
 
 
+def _resolve_name_arg(name, tree, called, lines_of, _basename):
+    """把 run(argv) 里的 Name 回溯到它的赋值/循环来源，抽出 .py。
+
+    ═══ 🔴 2026-12-10 审核修复（第二次修）═══
+    ```
+    第一版失败原因：遇到第一个「target 里有这个变量名」的 For 就
+    continue 处理完 → 实际是处理了 L1162 那个（iter 是 Tuple 字面量），
+    但 L1595 那个（iter 是 Name 'steps'）被跳过了？
+    不 —— 真正原因是**同一变量名 argv 在多个函数里复用**：
+      L1162  for name, argv in [(...)]        ← iter 是 List 字面量
+      L1595  for label, argv in steps         ← iter 是 Name('steps')
+    第一版对 L1162 抽到了 5 个 .py（l2d_motion_audit 等），
+    但对 L1595 没抽到 build_bg_meta.py —— 因为二级回溯 steps 时
+    用的 ast.walk(tree) 找到了**另一个** steps 赋值。
+    ⇒ 修法：二级回溯时限定在「同一函数作用域」内找
+    ```
+    """
+    # ① 直接赋值：argv = [PY, 'x.py']
+    for node in ast.walk(tree):
+        val = None
+        if isinstance(node, ast.Assign):
+            for t in node.targets:
+                if isinstance(t, ast.Name) and t.id == name:
+                    val = node.value
+        elif isinstance(node, ast.AnnAssign):
+            if isinstance(node.target, ast.Name) and node.target.id == name:
+                val = node.value
+        if val is None:
+            continue
+        if isinstance(val, (ast.List, ast.Tuple)):
+            for el in val.elts:
+                b = _basename(getattr(el, 'value', None))
+                if b:
+                    called.add(b)
+                    lines_of.setdefault(b, []).append(node.lineno)
+
+    # ② for <...> in <iter> 形式（逐个 For 都处理，不 break）
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.For):
+            continue
+        tgt = node.target
+        names = []
+        if isinstance(tgt, ast.Name):
+            names = [tgt.id]
+        elif isinstance(tgt, ast.Tuple):
+            names = [e.id for e in tgt.elts if isinstance(e, ast.Name)]
+        if name not in names:
+            continue
+        idx = names.index(name)
+        it = node.iter
+
+        # 收集候选元素列表
+        elem_lists = []
+        if isinstance(it, (ast.List, ast.Tuple)):
+            elem_lists.append(it.elts)
+        elif isinstance(it, ast.Name):
+            # 二级：找 iter 变量的赋值（**限定在同函数作用域**）
+            for n2 in ast.walk(_enclosing_scope(tree, node.lineno)):
+                v2 = None
+                if isinstance(n2, ast.Assign):
+                    for t2 in n2.targets:
+                        if isinstance(t2, ast.Name) and t2.id == it.id:
+                            v2 = n2.value
+                elif isinstance(n2, ast.AnnAssign):
+                    if isinstance(n2.target, ast.Name) and n2.target.id == it.id:
+                        v2 = n2.value
+                if v2 is not None and isinstance(v2, (ast.List, ast.Tuple)):
+                    elem_lists.append(v2.elts)
+
+        for elems in elem_lists:
+            for el in elems:
+                if not isinstance(el, ast.Tuple):
+                    continue
+                if idx >= len(el.elts):
+                    continue
+                sub = el.elts[idx]
+                if isinstance(sub, (ast.List, ast.Tuple)):
+                    for e2 in sub.elts:
+                        b = _basename(getattr(e2, 'value', None))
+                        if b:
+                            called.add(b)
+                            lines_of.setdefault(b, []).append(el.lineno)
+                else:
+                    b = _basename(getattr(sub, 'value', None))
+                    if b:
+                        called.add(b)
+                        lines_of.setdefault(b, []).append(el.lineno)
+
+
+def _enclosing_scope(tree, lineno):
+    """返回 lineno 所在的最近的函数节点（找不到就返回整个 tree）。"""
+    best = None
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if node.lineno <= lineno <= (getattr(node, 'end_lineno', 10 ** 9) or 10 ** 9):
+                if best is None or node.lineno > best.lineno:
+                    best = node
+    return best if best is not None else tree
+
+
 def _pipeline_call_sites():
     """从 update_pipeline 里抽**真实调用点**（用 ast，不是正则）。
 
@@ -155,8 +255,32 @@ def _pipeline_call_sites():
             if b:
                 called.add(b)
                 lines_of.setdefault(b, []).append(node.lineno)
+            # ═══ 🔴 2026-12-10 审核修复：run(argv) 变量形式 ═══
+            # ## 问题（审核实测）
+            # ```
+            # st_bg_meta 用这种写法：
+            #   steps = [
+            #       ('bg_char_flags', [PY, 'scripts/diag/break_bg_cycle.py']),
+            #       ('bg_meta',       [PY, 'scripts/build_bg_meta.py', '--allow-unlabeled']),
+            #   ]
+            #   for label, argv in steps:
+            #       rc, so, se = run(argv, timeout=3600, ...)
+            # ⇒ run 的实参是 Name('argv')，不是 List 字面量
+            # ⇒ AST 提取不到 ⇒ build_bg_meta.py 被列进「完全无引用」的孤儿
+            # ⇒ **孤儿清单不能直接当待办用**
+            # ```
+            # ## 修法：见到 Name 实参，回溯它的赋值来源
+            # ```
+            # ① 找同文件里所有「给这个名字赋值」的地方
+            # ② 若值是 List/Tuple 字面量 ⇒ 直接抽 .py
+            # ③ 若是 for 循环的目标（for x, y in LIST）⇒ 抽 LIST 里每个元组的元素
+            # ```
+            if isinstance(a, ast.Name):
+                _resolve_name_arg(a.id, tree, called, lines_of, _basename)
 
     # ── STEPS 表：只认赋值给 STEPS 的 List，且元组首元素是 .py 字符串
+    # ⚠️ 但 2026-12-10 起，`steps = [...]`（小写、循环消费）也要认
+    #    —— 见下方第二遍扫描
     # 这样 V8「真实元组但不在 STEPS」不会污染
     for node in ast.walk(tree):
         targets = []
