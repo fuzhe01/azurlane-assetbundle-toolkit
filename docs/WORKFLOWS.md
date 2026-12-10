@@ -15732,3 +15732,82 @@ scripts/diag/find_d35_samples.py         找可用样本（无样本 exit 2）
 scripts/diag/verify_d35_feasibility.py   记录"什么情况下无法验证"
 scripts/diag/verify_batch17_live.py      D4/D18/D35 常量与出口（8 断言）
 ```
+
+---
+
+## WF-198 批17 出口盘点：3 项完成 / 4 项可做 / 8 项受阻（2026-12-10 10:45）
+
+### 我猜的 15 个出口名全部不存在
+
+```
+猜的                        真实的
+__l2T3Hold          →     __l2Type3HoldTest
+__l2DownTouch       →     __l2ApplyDownTarget
+__l2ConstFit        →     （无）
+__l2Type13/14       →     （无）
+__l2XiaqiBoard      →     __l2XiaqiMoves / Result / Limit
+__l2ListenerDbg     →     __l2ChangeIn / __l2ListenerApply
+__l2MoveCheckStep   →     （无）
+__l2ActionIdx       →     __l2ActionListIdx
+__l2StopDrag        →     __l2ApplyStopDrag
+```
+
+**本会话第 6 次「变量名凭想」。** 这一次的代价是整轮调查。
+
+### 一个重要的澄清
+
+```
+__l2AccumBase 是 undefined —— **这不是缺陷**
+
+它只在 if(mode===1) 分支赋值（L5679-5732）：
+  if(mode===1){ ... window.__l2AccumBase={...} } else { v=val; }
+当前模型不走这个分支 ⇒ undefined 是正确行为。
+
+⇒ 教训：不要拿「某出口 undefined」直接当缺陷，先看它是否**条件性**。
+```
+
+### 一次失败的修复尝试（必须记住）
+
+```
+问题：__l2Type3HoldTest 存在但抛 ReferenceError: _type3RowsOf is not defined
+
+我的"修复"：把 try 块内的 const _rowUsable/_type3RowsOf/... 改成
+           「try 前 var 声明 + 块内赋值」
+
+结果：从「存在但抛错」变成「彻底 undefined」（**更糟**）
+处置：git checkout 回滚
+
+⇒ 在没搞清执行流之前改作用域，只会让问题更难定位。
+   正确做法：在 L12532 前临时插 `window.__mark=1;`，看是否执行到。
+```
+
+### 我的括号扫描器有缺陷
+
+```
+报「块 5 结束 depth=-1」
+但 HEAD 版本**同样报 -1** ⇒ 扫描器本身有缺陷
+最可能：未正确处理模板字符串里的 ${ ... }
+
+⇒ node --check 通过 + 页面功能正常 ⇒ 代码结构有效
+   负深度是假信号
+⇒ 教训：自制的静态检查器，必须先在已知正确的版本上跑一遍验证。
+```
+
+### 批 17 状态
+
+| 状态 | 项 |
+|---|---|
+| ✅ 已完成 | D4 / D18 / D35 |
+| ⏳ 可做 | D27 / D33 / L1 / D30 |
+| 🔴 受阻 | D19 / D20 / D26（出口 undefined，原因未明）|
+| 🔴 受阻 | D21 / D24 / D25 / D31 / D32（无出口，需新增）|
+
+### 下一步的正确顺序（已写进文档）
+
+```
+① 用 CDP Debugger.setBreakpoint 在 L12532 下断点，看是否 hit
+   —— 不要靠读缩进猜
+② 用 __mark 探针法定位执行流
+③ 出口问题解决后 D19/D20/D26 才能做
+④ 无出口的项：新增只读出口 / 或改用间接判据
+```

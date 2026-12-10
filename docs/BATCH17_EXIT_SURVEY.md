@@ -1,0 +1,180 @@
+# 批 17 出口可用性盘点（2026-12-10）
+
+> 复现：`py -3 scripts/diag/probe_batch17_real_exits.py`
+> 复现条件：`{model: aerbien_3, draw: n/a, idleGroup: idle, paramState: n/a}`
+
+## 这份文档记录什么
+
+批 17 的 15 项要「每条带真源行号 + 判据 + 阴性对照」。
+真源行号大多已有（注释里），缺的是**能读的出口**。
+
+本文档记录：哪些出口真实可用、哪些是 undefined、以及**为什么有些 undefined 不是缺陷**。
+
+---
+
+## ✅ 确认可用的出口（可用于判据）
+
+| 出口 | 类型 | 已验证用途 |
+|---|---|---|
+| `__l2RowsOf(skinKey)` | function | 行表查询（**真出口**；`KEY2ROWS_CACHE` 是闭包变量，`typeof` 为 undefined）|
+| `__l2GetGate()` | function | 门控状态，D35 已用它做双向验证 |
+| `__l2GateDbg()` | function | 门控诊断（`last` / `lastG` / `hits` / `enN` / `enable` / `ignore`）|
+| `__l2DragState()` | function | 拖拽状态 `{dragging, hasDragDown, cfgDraw}` |
+| `__l2ApplyStopDrag()` | function | stopDrag 应用（返回 bool）|
+| `__l2ListenerApply(ch, ev)` | function | listener 应用 |
+| `__l2play(group, idx)` | function | 动作播放 |
+| `L2DGameConst` | object | `CLICK_RADIUS=30` / `VALUE_EPS=0.05` / `computeFraming` |
+| `__l2HudCollect()` | function | HUD 12 组聚合 |
+| `__l2CarryN` / `__l2ChainModel` / `__l2GateInfo` | 混合 | 链数据（carryParams / gated_params / state_set_by_group）|
+| `__l2ChangeIn` / `__l2HasAbsChangeFor` | function | listener 通道判定（D27）|
+
+---
+
+## ❌ 确认为 undefined 的出口
+
+| 出口 | 源码位置 | 状态 |
+|---|---|---|
+| `__l2Type3HoldTest` | index.html L12532 有赋值 | undefined —— **原因未查明** |
+| `__l2T3Dbg` | 附近 | undefined |
+| `__l2ClickCdState` | L12287 有赋值 | undefined |
+| `__l2ApplyDownTarget` | L12362 有赋值 | undefined |
+| `__l2ActionListIdx` / `__l2ActionListState` | — | undefined |
+
+---
+
+## ⚠️ 一个重要的澄清：`__l2AccumBase` 的 undefined **不是缺陷**
+
+```js
+// index.html L5679-5732
+if(mode===1){
+  ...
+  let cur = ...;
+  v = cur + val;
+  try{ window.__l2AccumBase = {param, from, cur, val, out}; }catch(e){}
+}else{
+  v = val;
+}
+```
+
+`__l2AccumBase` 只在 `mode===1`（累加模式）分支里赋值。
+当前模型/当前动作不走这个分支 ⇒ 它是 undefined，**这是正确行为**。
+
+⇒ **教训**：不要拿「某出口是 undefined」直接当缺陷。先看它是否**条件性**。
+
+---
+
+## 关于 `__l2Type3HoldTest`：调查记录（未定论）
+
+### 已排除
+
+```
+✗ 页面加载错误           window.onerror / unhandledrejection 都为空
+✗ 模型未加载              __l2CarryN / __l2ChainModel 都正常
+                        ⇒ renderLive2D 确实跑到了 L5039+
+✗ 我的改动造成           git checkout 回滚后仍然 undefined
+✗ 语法错误               node --check 通过
+```
+
+### 已确认
+
+```
+· L12532 的 `try{ window.__l2Type3HoldTest=(drawName,heldMs)=>{...} }` 在源码里存在
+· 它前面 L12523 有 `try{ app.ticker.add(_type3HoldTick); }catch(e){}`
+· 该代码段在 L11391 的 `try{`（ind=2）之后
+```
+
+### 未查明
+
+```
+· 为什么执行流到不了 L12532
+```
+
+### ⚠️ 一次失败的修复尝试（必须记录）
+
+```
+我试过：把 `const _rowUsable/_type3RowsOf/...`（L12422-12429，在 try 块内）
+       改成「try 前 var 声明 + 块内赋值」
+
+结果：__l2Type3HoldTest 从「存在但抛 ReferenceError」
+      变成「彻底 undefined」（更糟）
+
+处置：git checkout -- gallery_src/index.html 回滚
+
+⇒ 教训：在没搞清执行流之前改作用域，只会让问题更难定位。
+   正确做法是在 L12532 前临时插 `window.__mark=1;`，
+   在真页面看它到底执行到哪，而不是读代码猜缩进。
+```
+
+---
+
+## 我的简易括号扫描器有缺陷（不要用它当判据）
+
+```
+我写了个扫描器处理 { } 配对（跳过 // /* */ 和字符串），报：
+  块 5：首次 depth<0 在块内第 19354 行，结束 depth=-1
+
+但 HEAD 版本**同样报 -1** ⇒ 扫描器本身有缺陷
+最可能：未正确处理模板字符串里的 ${ ... }（那里面的 { } 会影响计数）
+
+⇒ 结论：node --check 通过 + 页面功能正常 ⇒ 代码结构有效
+   扫描器的负深度是假信号
+```
+
+---
+
+## 批 17 各项的判据可行性
+
+| 项 | 可用出口 | 判据方案 | 状态 |
+|---|---|---|---|
+| **D4** 吸附死区 | `L2DGameConst.VALUE_EPS` | 断言 === 0.05 | ✅ 已完成 |
+| **D18** 点击半径 | `L2DGameConst.CLICK_RADIUS` | 断言 === 30 | ✅ 已完成 |
+| **D35** idle 门控 | `__l2GetGate` + `__l2GateDbg` + HUD | 双向（null ⇄ Set57）| ✅ 已完成 |
+| **D27** 边沿检测 | `__l2ChangeIn` / `__l2HasAbsChangeFor` | 按通道验证匹配名 | ⏳ 可做 |
+| **D33** stopDrag | `__l2ApplyStopDrag` / `__l2DragState` | 验证状态迁移 | ⏳ 可做 |
+| **L1** 构图 | `L2DGameConst.computeFraming` | 已有 55 项自测 | ⏳ 可做 |
+| **D19** type3 | `__l2Type3HoldTest`（undefined）| 需先解决出口问题 | 🔴 阻塞 |
+| **D20** type8 | `__l2ApplyDownTarget`（undefined）| 需先解决出口问题 | 🔴 阻塞 |
+| **D21** const_fit | 无出口 | 需新增出口或用数据侧 | 🔴 阻塞 |
+| **D24** type13 | 无出口 | 需新增出口 | 🔴 阻塞 |
+| **D25** type14 | 无出口 + 数据 0 行 | 数据不支持 | 🔴 阻塞 |
+| **D26** 下棋 | `__l2XiaqiMoves` 等（undefined）| 需先解决出口问题 | 🔴 阻塞 |
+| **D30** listener | `__l2ListenerApply`（可用）| 部分可做 | ⏳ 部分可做 |
+| **D31** moveCheckStep | 无出口 | 需新增出口 | 🔴 阻塞 |
+| **D32** 轮转 | 无出口 | 需新增出口 | 🔴 阻塞 |
+
+**统计**：✅ 3 项已完成 / ⏳ 4 项可做 / 🔴 8 项受阻
+
+---
+
+## 下一步的正确顺序
+
+```
+① 先解「为什么 __l2Type3HoldTest / __l2ClickCdState / __l2ApplyDownTarget 都是 undefined」
+   —— 这三个在同一段代码里（L12287 / L12362 / L12532），可能同一个原因
+   —— 方法：在真页面用 CDP 的 Debugger.setBreakpoint + 看是否 hit
+   —— 不要靠读缩进猜
+
+② 若确实到不了，则该段代码可能在一个从未进入的分支
+   —— 用 __mark 探针法定位
+
+③ 出口问题解决后，D19/D20/D26 才能做
+
+④ 无出口的项（D21/D24/D25/D31/D32）：
+   —— 要么新增只读出口（改产品代码，需谨慎）
+   —— 要么改用「数据侧 + 行为侧」的间接判据
+```
+
+---
+
+## 复现命令
+
+```powershell
+# 出口存在性扫描（我猜的 15 个名）
+py -3 scripts/diag/probe_batch17_exits.py
+
+# 真实出口二层验证（typeof + 读载荷）
+py -3 scripts/diag/probe_batch17_real_exits.py
+
+# 12 项的数据支撑盘点
+py -3 scripts/diag/survey_batch17_rest.py
+```
