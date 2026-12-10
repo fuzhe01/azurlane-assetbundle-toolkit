@@ -15657,3 +15657,78 @@ update_pipeline.py:1557
 ⇒ 这是「页面在 fetch、管道不生成」的断链，
    属补管道范畴，不在批 2（修判据）范围内。
 ```
+
+---
+
+## WF-197 批17-D35：idle 门控真页面双向验证（2026-12-10 10:20）
+
+### 真源
+
+```
+live2ddrag.lua stateApply：
+  if idleSet.has(g) then _gateEnable = null      ← idle 组清空
+  else _gateEnable = state_sets[g].enable        ← 非 idle 组装载
+```
+
+### 结果：9/9 通过（双向）
+
+| 步骤 | 结果 |
+|---|---|
+| ⓪ 重置到 idle | — |
+| ① idle 基线 | `enable=null`, `whitelist=null` ✅ |
+| ② 播 `touch_drag2` | `enable=Set57`（t+0.15s）、`whitelist=57`、**交叉一致** ✅ |
+| ③ 播 `idle1` | `enable` 清空为 `null` ✅ |
+
+⇒ 这条**真的区分了 idle 与非 idle**，不是恒真的空判据。
+
+### 调试中踩的 5 个坑（全是真问题）
+
+```
+① 查 at.enable（错）—— 实际是**顶层 enable**
+   全库 at.enable 0 行 vs 顶层 508 行 / 67 模型
+   ⇒ 差点得出「全库没有 enable，D35 无法验证」的错误结论
+
+② 查 KEY2ROWS_CACHE（错）—— 闭包变量，typeof undefined
+   真出口 window.__l2RowsOf(skinKey)
+   ⇒ 本会话第 5 次「变量名凭想」
+
+③ 查 type=2 listener change（错）—— 那是"写参数"
+   [2,["touch_drag3"],1] 语义是「点击后把 touch_drag3 设为 1」
+   不是 enable 白名单
+
+④ 读得太慢（错）—— touch_drag2 是**短动作**，播完回落 idle
+   睡 2.5s 读 ⇒ enable 已回 null
+   ⇒ 必须**播放后立刻高频采样抓峰值**（实测峰值 t+0.15s）
+
+⑤ 基线不重置（错）—— 同一页面连跑两次，第二次基线脏
+   ⇒ 必须"测试前显式播 idle 并等 gate 变 null"
+```
+
+### 一条判据：短动作的验证要「抓峰值」不是「等稳态」
+
+```
+本项目的动作组大多是短动作（播完自动回落 idle）。
+  「睡 N 秒再读」会读到回落后的状态 ⇒ 误判「没生效」
+  正确做法：播放后以 ~0.15s 间隔高频采样，
+           记录「是否曾经达到过目标状态」
+  这与「采样点挂 coreModel.update 入口」是同族思路：
+   要抓的是**事件发生**，不是**事后状态**。
+```
+
+### 批 17 状态
+
+| 项 | 判据状态 |
+|---|---|
+| D4 吸附死区 | ✅ `VALUE_EPS === 0.05` |
+| D18 点击半径 | ✅ `CLICK_RADIUS === 30` |
+| D35 idle 门控 | ✅ 双向（null ⇄ Set57）|
+| 其余 12 项 | ⏳ 待补 |
+
+### 新增脚本
+
+```
+scripts/diag/verify_d35_live.py          双向验证（9 断言）
+scripts/diag/find_d35_samples.py         找可用样本（无样本 exit 2）
+scripts/diag/verify_d35_feasibility.py   记录"什么情况下无法验证"
+scripts/diag/verify_batch17_live.py      D4/D18/D35 常量与出口（8 断言）
+```
