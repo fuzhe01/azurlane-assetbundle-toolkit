@@ -99,6 +99,15 @@ try:
         model_ready = ev('String(!!window.__l2ApplyModel)') == 'true'
         print('  切 tab %d 次, 最后一次=%s' % (clicks, cut_result))
         print('  __l2ApplyModel 就绪:', model_ready)
+
+        # 🔴 补等 __l2play（renderLive2D 真正完成的标志，晚于 __l2ApplyModel）
+        play_ready = False
+        for _ in range(90):
+            if ev('typeof window.__l2play') == 'function':
+                play_ready = True
+                break
+            time.sleep(1)
+        print('  __l2play 就绪:', play_ready)
         target = 'aerbien_3 (URL ?ship)'
 
         # ④ 等 model 出口
@@ -108,7 +117,7 @@ try:
             time.sleep(1)
 
         print()
-        print('=== 正确路径下的出口状态（target=' + target + ', model_ready=' + str(model_ready) + '）===')
+        print('=== 正确路径下的出口状态（target=' + target + ', model=' + str(model_ready) + ', play=' + str(play_ready) + '）===')
         for k in ['__l2play', '__l2ClickCdState', '__l2ApplyDownTarget',
                   '__l2TJBridge', '__l2Type3HoldTest', '__l2T3Dbg',
                   '__l2ApplyStopDrag', '__l2ActionListState', '__l2XiaqiMoves']:
