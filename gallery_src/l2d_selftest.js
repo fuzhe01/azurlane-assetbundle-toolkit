@@ -50,7 +50,16 @@
     pre.textContent = txt;
     try{
       var names = R.fail.map(function(x){ return String(x.n).replace(/[\s①②③④⑤⑥⑦⑧⑨⑩]/g,'').slice(0,12); }).join(',');
+      var dg = 'R' + (R.info.hasRefitNow?1:0)
+             + ' G' + (R.info.applyGrew?1:0)
+             + ' A' + (R.info.applyCallsBeforeRefit||0) + '>' + (R.info.applyCallsAfterRefit||0)
+             + (R.info.applyBail ? ' BAIL' : '')
+             + (R.info.applyThrow ? ' THR:' + String(R.info.applyThrow).replace(/\s+/g,' ').slice(0,70) : '')
+             + (R.info.applyDbg ? ' k=' + Number(R.info.applyDbg.k).toFixed(4) : ' noDbg');
+      var bl = R.info.applyBail ? 'BAIL' : '';
       document.title = '[SELFTEST] p' + R.pass.length + ' f' + R.fail.length
+                     + ' a' + (R.info.applyCalls||0) + ' r' + (R.info.refitCalls||0)
+                     + ' ' + dg + (bl ? ' ' + bl : '')
                      + (names ? ' <' + names + '>' : '')
                      + ' | ' + document.title.replace(/^\[SELFTEST\][^|]*\|\s*/, '');
     }catch(e){}
@@ -115,6 +124,27 @@
       var s = window.__l2HudCollect();
       R.info.skinKey = s.skinKey;
       R.info.mountedFor = window.__l2PaletteMountedFor || null;
+      /* 🔴 2026-12-10 诊断读数：apply / refit / mdl 身份 */
+      R.info.applyCalls = window.__applyCalls || 0;
+      R.info.refitCalls = window.__refitCalls || 0;
+      R.info.applyDbg = window.__applyDbg || null;
+      R.info.applyBail = window.__applyBail || null;
+      R.info.applyThrow = window.__applyThrow || null;
+      R.info.hasRefitNow = (typeof window.__l2RefitNow === 'function');
+      R.info.hasUserView = !!window.__l2UserView;
+      /* 关键实验：手动调 __l2RefitNow，看 applyCalls 是否增长 */
+      (function(){
+        var before = window.__applyCalls || 0;
+        try{
+          if(typeof window.__l2RefitNow === 'function'){
+            var r = window.__l2RefitNow();
+            R.info.refitRet = r;
+          }
+        }catch(e){ R.info.refitErr = String(e).slice(0,120); }
+        R.info.applyCallsBeforeRefit = before;
+        R.info.applyCallsAfterRefit = window.__applyCalls || 0;
+        R.info.applyGrew = (window.__applyCalls || 0) > before;
+      })();
 
       /* 🔴 读 apply 真正操作的 mdl（不是 __l2ModelRef 那层包装） */
       var m = window.__l2ApplyModel || (window.__l2ModelRef ? window.__l2ModelRef() : null);

@@ -4574,6 +4574,25 @@ async function renderLive2D(s, sk){
       try{ window.__l2SubRect=()=>{ const s=subRect(); return {w:+s.w.toFixed(1),h:+s.h.toFixed(1),
         ox:+s.ox.toFixed(1),oy:+s.oy.toFixed(1),ar:s.ar}; }; }catch(e){}
         const apply=()=>{
+          /* 🔴 2026-12-10 **TDZ 修复**：三轴必须在 apply 最开头算
+             ## 根因（实测定性）
+             ```
+             THR: ReferenceError: Cannot access '_uvZ' before initialization at apply
+             原来：L4644  _k = baseK*shS*z*_uvZ   ← 先用
+                  L4675  const _uvZ = ...            ← 后定义
+             ⇒ const 块级作用域 + TDZ ⇒ 抛错 ⇒ 整段 apply 被 catch 吞
+             ⇒ mdl.scale.set 从未执行 ⇒ 这就是「改三次都不生效」的真因
+             ⇒ 与审核员 audit-b14-final 指出第 2 版的错完全一样，我第 3 版没真正修掉
+             ```
+             ## 口径（SIREN camera.js:78/87/90/102）
+             scale = baseK*z*zoom；x += offX*viewW；y += offY*viewH
+             三轴只读不写回 z/ox/oy ⇒ 天然幂等 */
+          const _uv=(typeof window!=='undefined')?window.__l2UserView:null;
+          const _uvZ=(_uv&&typeof _uv.zoom==='number'&&isFinite(_uv.zoom)&&_uv.zoom>0)?_uv.zoom:1;
+          const _uvX=(_uv&&typeof _uv.offX==='number'&&isFinite(_uv.offX))?_uv.offX:0;
+          const _uvY=(_uv&&typeof _uv.offY==='number'&&isFinite(_uv.offY))?_uv.offY:0;
+          /* 🔴 2026-12-10 诊断探针（只读，不改行为） */
+          try{ window.__applyCalls=(window.__applyCalls||0)+1; }catch(e){}
           const sh=shiftOf(sk.key);
           /* ★★ 2026-11-14 L1 第 2 项：修正两个错误
              ## 错误一：重复乘缩放
@@ -4627,34 +4646,42 @@ async function renderLive2D(s, sk){
              ⇒ 入口 try：mdl 尚未就绪就整体跳过，模型挂载后的首次 apply 会补上。 */
           let _k;
           try{
-            if(!mdl || !mdl.scale || !mdl.scale.set) return;
+            if(!mdl || !mdl.scale || !mdl.scale.set){
+              /* 🔴 诊断：记录早退原因 */
+              try{
+                window.__applyBail = {
+                  hasMdl: !!mdl,
+                  hasScale: !!(mdl && mdl.scale),
+                  hasScaleSet: !!(mdl && mdl.scale && mdl.scale.set),
+                  t: Date.now()
+                };
+              }catch(e){}
+              return;
+            }
             _k=baseK*shS*z*_uvZ;
             mdl.scale.set(_k);
-          }catch(e){ return; }   /* TDZ / 未就绪 ⇒ 跳过本次 refit */
+            /* 🔴 诊断：记录**完整计算链 + set 后的实际值**
+               之前只记 set 前的 sx（恒为上一次的值），看不出 _k 到底是多少 */
+            try{
+              window.__applyDbg = {
+                baseK: baseK, shS: shS, z: z, uvZ: _uvZ, k: _k,
+                sxBefore: null, sxAfter: mdl.scale.x, syAfter: mdl.scale.y,
+                x: mdl.x, y: mdl.y,
+                ctor: (mdl.constructor && mdl.constructor.name) || '?',
+                isSprite: !!(mdl.internalModel),
+                calls: window.__applyCalls || 0,
+                t: Date.now()
+              };
+            }catch(e){}
+          }catch(e){
+            try{ window.__applyThrow = String(e && e.stack ? e.stack : e).slice(0, 500); }catch(e2){}
+            return;
+          }   /* TDZ / 未就绪 ⇒ 跳过本次 refit */
           const k=_k;
           if(mdl.scale && mdl.scale.set) mdl.scale.set(k);
           /* shift 换算：子矩形 = 16:9 画布（1920 基准）⇒ shift_px = shift × sr.w/1920 */
-          /* 🔴 2026-12-10 审核修：把 __l2UserView 三轴并进取景
-             ## 审核实测（决定性）
-             `
-             set({zoom:1.5}) → __l2UserView.zoom=1.5，但
-               model.scale.x  0.15721813373266022 → 不变
-               model.x/y      -104.19/-246.57      → 不变
-             ⇒ view.set 只改状态对象，渲染侧从没读过它 ⇒ 假绿
-             `
-             ## 口径（SIREN camera.js:78/87/90/102）
-             `
-             scale = baseK*z*zoom
-             x     = ... + ox + offX*viewW
-             y     = ... + oy + offY*viewH
-             `
-             三轴**只读不写回** z/ox/oy ⇒ 天然幂等（第一版写回导致累乘） */
           /* 🔴 2026-12-10：把 apply 正在操作的 mdl 暴露出去（只读，供验证判据读渲染侧） */
           try{ window.__l2ApplyModel=mdl; }catch(e){}
-          const _uv=(typeof window!=='undefined')?window.__l2UserView:null;
-          const _uvZ=(_uv&&typeof _uv.zoom==='number'&&isFinite(_uv.zoom)&&_uv.zoom>0)?_uv.zoom:1;
-          const _uvX=(_uv&&typeof _uv.offX==='number'&&isFinite(_uv.offX))?_uv.offX:0;
-          const _uvY=(_uv&&typeof _uv.offY==='number'&&isFinite(_uv.offY))?_uv.offY:0;
           const _sp = sr.ar? (sr.w/CANVAS_W) : 1;
           /* `__l2ShiftBias`：全局微调（像素，正=右）。默认 0。用于验证基准的绝对对齐。 */
           mdl.x = sr.ox + sr.w/2 - fx*k + ox + _uvX*sr.w + (shDx+shOffX)*_sp + (window.__l2ShiftBias||0);
@@ -4716,6 +4743,7 @@ async function renderLive2D(s, sk){
          ## 消融
          `window.__l2FitLegacy = 1` ⇒ 回到旧的 min(sr.w/fw, sr.h/fh) */
       function refit(preserve){
+        try{ window.__refitCalls=(window.__refitCalls||0)+1; }catch(e){}
         const sr=subRect();
         const k0=baseK;
         if(window.__l2FitLegacy){
