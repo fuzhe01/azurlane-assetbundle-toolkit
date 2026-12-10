@@ -336,3 +336,69 @@ de0cf4e  v3 首次：try 内加 __l2TJBridge + 改 1 处调用
 | ④ | 第二次用 let 提升 | 同样破坏，再次回滚 |
 | ⑤ | 桥接方案只改了 1/3 调用点 | 多一轮 |
 | ⑥ | 批量替换误改块注释内的普通行 | 2 处注释被改乱，已还原 |
+
+---
+
+## 2026-12-10 追加：D27 / D33 / L1 验证通过（17 项）＋ D26 结论
+
+### L1 构图（6 项，含阴性）
+
+`
+LIVE2D_UI_WIDTH=1334 / LIVE2D_ROOT_SCALE=52 / HALF_BODY_OFFSET_Y=325   ✅
+computeFraming 真调：
+  shift[0,0]    → x=520.5, y=433.2, scale=54.573
+  shift[145,10] → x=672.7, y=422.7
+阴性：改 l2dShift ⇒ x 从 520.5 变 672.7  ✅
+`
+
+### D33 stopDrag（4 项）
+
+`
+__l2DragState() = {dragging:false, hasDragDown:false, cfgDraw:null}   ✅
+__l2ApplyStopDrag 连调两次无异常（幂等）                                ✅
+`
+
+### D27 listener 通道（7 项）
+
+`
+真实出口：__l2ListenerApply + __l2HasAbsChangeFor
+  （__l2ChangeIn 实测 undefined —— 又一次出口名猜错）
+
+数据：aersasi_3 的 listener_data = [[2,["touch_idle30"],0],[2,["touch_idle22"],0]]
+判据：change 是 [通道, [名], 值] 三元组；通道值在 1-7（真源 ON_ACTION_*）  ✅
+`
+
+### D26 下棋：只能到「数据侧 + 代码审查」
+
+`
+数据侧 ✅  suweiaitongmeng_3 有 9 个 type15 格 + 2 个 type16 结算
+代码审查 ✅ index.html:13759-13860，含 3 处真实修复记录
+行为侧 ❌  无可用触发入口：
+   · __l2XiaqiMoves/Result/Limit/AI 都是**事件驱动**出口
+     只在真正点击棋盘格时被赋值
+   · fireTrigger 没有暴露到 window
+   · 下棋走点击链路，__l2play 播动作不触发它
+⇒ 若要行为验证，需要先给 fireTrigger 加一个只读触发出口（改产品代码）
+`
+
+### 批 17 进度
+
+| 状态 | 项 | 数量 |
+|---|---|---|
+| ✅ 完成 | D4 / D18 / D19 / D35 / D27 / D33 / L1 | 7 |
+| ⚠️ 数据侧+代码审查 | D26 | 1 |
+| ⏳ 待做 | D20 / D21 / D24 / D25 / D30 / D31 / D32 | 7 |
+
+### 第四次「出口名猜错」
+
+`
+我猜的 → 真实的
+__l2T3Hold        → __l2Type3HoldTest
+__l2ChangeIn      → __l2ListenerApply（__l2ChangeIn 不存在）
+__l2StopDrag      → __l2ApplyStopDrag
+__l2DownTouch     → __l2ApplyDownTarget
+__l2ActionIdx     → __l2ActionListIdx
+
+正确做法：先 grep window\.__l2\w*\s*= 拿到全部 500 个真名，再挑
+         我一直在「猜名字 → 失败 → 再猜」，而不是「先查表再写」
+`
