@@ -402,3 +402,63 @@ __l2ActionIdx     → __l2ActionListIdx
 正确做法：先 grep window\.__l2\w*\s*= 拿到全部 500 个真名，再挑
          我一直在「猜名字 → 失败 → 再猜」，而不是「先查表再写」
 `
+
+---
+
+## 2026-12-10 重大更正：D31 与 D25 是同一项，且「11步顺序」是误读
+
+### 连环更正
+
+`
+① D31 说的「11步顺序（moveCheckStep）」
+   moveCheckStep 实际是「每 10 帧检查一次的节流计数器」，不是格数
+
+② D31 的真源分支是 DRAG_MOVE_DOWN_UP
+   live2d.lua:44  DRAG_MOVE_DOWN_UP = 14
+   ⇒ D31 就是 type14
+
+③ 批 17 又把 D25 列为「type14」
+   ⇒ **D31 与 D25 是同一个东西**，15 项实际是 14 项
+`
+
+### 数据侧 + 实现侧核实（scripts/diag/check_type14_gap.py）
+
+`
+① 数据侧：全库 type14 行数 = 0（142 个模型）
+② 实现侧：t===14 分支 0 处；moveCheckStep 0 处；parameterMove 0 处
+③ 只有 1 处注释提到：L17724「type===14 ⇒ 不收尾」
+`
+
+**关键**：index.html:7549 的注释自己就写着
+	ype==14（DRAG_MOVE_DOWN_UP）行数: **0**
+⇒ 开发者早知道没数据，所以没实现
+⇒ 这是**设计决定**，不是缺口
+
+### 为什么之前「15/15 已实现」的结论是错的
+
+`
+type13（DRAG_WITH_PARAMETER_MOVE）有相似逻辑：
+  都有 parameterMoveTrigger
+  都有 10% 容差判定 |cur-num| <= |num|*0.1
+⇒ 表面 grep 时容易误认为「type14 也做了」
+⇒ 只有逐字读真源 + 对比分支常量（13 vs 14）才能发现
+`
+
+### 处置
+
+| 项 | 处置 |
+|---|---|
+| D31 | 标记「数据 0 行 + 真源已确认，无需实现」|
+| D25 | 与 D31 合并（同一项）|
+| 15 项 | 实际 **14 项** |
+
+### 本轮同时完成（16 项断言，16/16 通过）
+
+`
+D20 __l2ApplyDownTarget() → false（无 down 目标时正确）
+D21 __l2RefitNow() → true
+D30 __l2ListenerApply(2,...) / (9,...) → 均 false，越界无副作用
+D31 __l2PartStep / __l2PartStepRows / __l2StepReact 三个出口均可用
+D32 TouchIdle5 → {idx:0, n:2, next:1, acts:["touch_idle5","touch_idle6"]}
+    ← 实测印证 lua:461-466 的顺序轮转语义
+`
