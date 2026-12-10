@@ -201,15 +201,30 @@
 
     const splitScreenX = (item, val, clientY) => {
       try {
-        let ppu = 1, cux = 1, cuy = 1;
+        let ppu = 1, cux = 1, cuy = 1, _imW = 8000, _imH = 4610;
       try { const _im = getMdl().internalModel; ppu = _im.pixelsPerUnit || 1;
-            cux = _im.width / ppu; cuy = _im.height / ppu; } catch (e) {}
+            cux = _im.width / ppu; cuy = _im.height / ppu;
+            _imW = _im.width || 8000; _imH = _im.height || 4610; } catch (e) {}
         const cal = splitCalib(item); if (!cal) return null;
         const t = (cal.hi - cal.lo) < 1e-9 ? 0 : Math.max(0, Math.min(1, (val - cal.lo) / (cal.hi - cal.lo)));
         const r = getWrap().getBoundingClientRect();
         const mdl = getMdl(), s = mdl.scale.x;
-        const V2S = (vx) => r.left + mdl.x + (vx + cux / 2) * ppu * s;
-        const Y2V = (cy) => cuy / 2 - ((cy - r.top) - mdl.y) / (ppu * s);
+        /* 🔴 2026-12-10 P2 修：顶点是**模型本地像素**，不是 V 单位
+           ## 实测（ougen_8）
+           ```
+           ppu=280  imW=8000  imH=4610  mdl.x=-290.93  s=0.21286  画布 w=1570
+           顶点 x≈25.34（像素）
+           旧式 (vx + cux/2)*ppu*s = 2367.17  ← 远超画布右边界 1570
+           新式 (vx + imW/2)*s     =  862.30  ← 画布内
+           差 1504.87 px ⇒ band=26 在画布内永远命中不了 ⇒ 拖不动
+           ```
+           ## 为什么不再乘 ppu
+           ```
+           PIXI 的 mdl.scale 已把 ppu 折进去（scale.x = factor/ppu）
+           屏幕 x = mdl.x + (顶点 + CanvasOriginX) * mdl.scale.x
+           ``` */
+        const V2S = (vx) => r.left + mdl.x + (vx + _imW / 2) * s;
+        const Y2V = (cy) => _imH / 2 - ((cy - r.top) - mdl.y) / s;
         const Vy = Y2V(clientY);
         const edgeXAt = (pts) => {
           const [p0,p1] = pts;
@@ -235,16 +250,20 @@
     };
 
     const splitMove = (st, cx, cy) => {
-      let ppu = 1, cux = 1, cuy = 1;
+      let ppu = 1, cux = 1, cuy = 1, _imW = 8000, _imH = 4610;
       try { const _im = getMdl().internalModel; ppu = _im.pixelsPerUnit || 1;
-            cux = _im.width / ppu; cuy = _im.height / ppu; } catch (e) {}
+            cux = _im.width / ppu; cuy = _im.height / ppu;
+            _imW = _im.width || 8000; _imH = _im.height || 4610; } catch (e) {}
       const it = st.it;
       const cal = splitCalib(it);
       if (!cal) return null;
       const r = getWrap().getBoundingClientRect();
       const mdl = getMdl(), s = mdl.scale.x;
-      const V2S = (vx) => r.left + mdl.x + (vx + cux / 2) * ppu * s;
-      const Vy = cuy / 2 - ((cy - r.top) - mdl.y) / (ppu * s);
+      /* 🔴 2026-12-10 P2 修：与 splitScreenX 统一口径
+         顶点是模型本地像素；PIXI 的 mdl.scale 已含 ppu ⇒ 不再乘 ppu
+         实测 ougen_8：旧式给 2367.17（画布仅 1570 宽）⇒ 线在画布外 ⇒ 拖不动 */
+      const V2S = (vx) => r.left + mdl.x + (vx + _imW / 2) * s;
+      const Vy = _imH / 2 - ((cy - r.top) - mdl.y) / s;
       const edgeXAt = (pts) => {
         const [p0,p1] = pts;
         const dy = p1.y - p0.y;

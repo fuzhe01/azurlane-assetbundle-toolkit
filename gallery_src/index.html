@@ -18038,6 +18038,42 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
     const calibBoxOf=_splitApi.calibBoxOf, splitMaskOf=_splitApi.splitMaskOf;
     const splitHitAt=_splitApi.splitHitAt, splitMove=_splitApi.splitMove;
 
+    /* 🔴 2026-12-10 P2：分屏线的最简出口（不依赖 core 内部结构，永不抛）
+       ## 为什么另开一个
+       ```
+       __l2SplitDbg 在 L18042 的 try 块内，该块抛错时整个赋值被跳过
+       ⇒ 实测 typeof window.__l2SplitDbg === 'undefined'
+       ⇒ 验证脚本拿不到 splitScreenX 的返回值
+       ```
+       ## 用法
+       ```
+       __l2SplitSX(cy)  → [{id, band, cur, sx, inCanvas}] 或 {err}
+       ``` */
+    try{
+      window.__l2SplitSX = function(cy){
+        var out = [];
+        try{
+          var cfg = splitCfg() || [];
+          var cv = document.querySelector('canvas');
+          var cw = cv ? cv.getBoundingClientRect().width : null;
+          for(var i = 0; i < cfg.length; i++){
+            var it = cfg[i];
+            var row = { id: it.id, band: it.band };
+            try{ row.cur = +core.getParameterValueById(it.id); }catch(e){ row.curErr = 1; }
+            try{
+              row.sx = splitScreenX(it, row.cur, cy === undefined ? 300 : cy);
+            }catch(e){ row.sxErr = String(e).slice(0, 80); }
+            row.canvasW = cw;
+            if(typeof row.sx === 'number' && cw !== null){
+              row.inCanvas = (row.sx >= 0 && row.sx <= cw);
+            }
+            out.push(row);
+          }
+        }catch(e){ return { err: String(e).slice(0, 200) }; }
+        return out;
+      };
+    }catch(e){}
+
     /* 诊断出口：分屏线专用路径哪一环返回了 null（保留原判据，改调模块） */
     try{ window.__l2SplitDbg=(cy)=>{
       const out=[];

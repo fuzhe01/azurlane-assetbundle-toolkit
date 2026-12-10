@@ -317,6 +317,52 @@ l2d_hud_panel.js HUD 可视面板（557 行）
 
 ---
 
+### 21. `l2d_drag_types.js` — 拖拽类型常量表
+```
+Q1 真源   live2d.lua:31-46  DRAG_*（1-16）
+          live2d.lua:47-53  ON_ACTION_*（1-7）
+          live2d.lua:81-84  relation_type_*（101-104）
+Q2 消费   设计上供各模块取常量名替换魔法数字；
+          当前实际状态是"只提供对照表，各处仍在用数字"
+Q3 归属   TRUE_SOURCE —— 逐条对 lua 行号，零自创
+   ⚠️ 限定：本文件是**常量表的投影**，不保证使用处已改成常量名
+```
+**为什么单独立文件**（批 17 教训）：D19/D20/D24/D25/D26/D30 全靠魔法数字散落在
+`l2d_clickresp` / `l2d_typejudge` / `l2d_relation` 里，`if (type === 13)` 这种行
+读的人必须翻 lua 才知道 13 是什么。集中一处后每个数字都有行号出处。
+
+**未做的**：强制替换成常量名会在一次大改里引入大量回归，采用「新增代码用常量名、
+旧代码逐步替换」策略。这条已登记在下方待办。
+
+---
+
+### 22. `l2d_selftest.js` — 页内自检
+```
+Q1 真源   无真源引用（本文件是**验证工具**，不是还原实现）
+Q2 消费   外部 runner（scripts/diag/run_selftest_multi.py）读
+          document.title 的 [SELFTEST] p<N> f<M> 摘要 + <pre id=__selftest_out> 的完整 JSON
+Q3 归属   PRESENTATION —— 不产生新的语义结论，只观测与断言
+```
+**触发**：URL 带 `?selftest=1`。
+**为什么需要它**（2026-12-10 教训）：
+```
+外部反复连 CDP 触发断言 ⇒ 每轮失败都要重试 ⇒ 起了 21 个 headless Edge
+⇒ 每个 15~25 进程（含 SwiftShader 软渲染）⇒ CPU 被压满
+⇒ 改为：页面自己跑完、结果写进 title/DOM，外部只读一次
+```
+**12 条断言的分组**（固定条数，palette 为 null 时记 skip 不消失）：
+```
+view①-⑦   取景三轴（zoom/offX/offY）的渲染侧真值与幂等 + 2 条阴性对照
+palette⓪   前置：core 可读（堵 fail-open）
+palette①   cycle 后 core 里该参数**真的变了**（载荷判据）
+palette②   reset 后 core 里该参数**真的回到 0**
+palette③   values 键数 === axisIds 长度（HUD 侧一致性，辅助）
+palette④   mountedFor === skinKey
+palette⑤   null 归因：只有「core 可读 且 无 BANZI/无色轴」才允许 null
+```
+
+---
+
 ## 待办（本文档产生的）
 
 | # | 事项 | 优先级 | 状态 |
@@ -325,6 +371,8 @@ l2d_hud_panel.js HUD 可视面板（557 行）
 | 2 | `_idleNumOf` 的 0/1 语义分歧 → 批 17 游戏实测裁决 | 🟠 中 | ⏳ 待办 |
 | 3 | `l2d_hud.js` → `l2d_param.js` 改名 | 🟡 低 | ⏳ 待办 |
 | 4 | 补 `l2d_ambient` / `l2d_look` / `l2d_clickresp` 等的真源行号 | 🟡 低 | ⏳ 待办 |
+| 5 | `l2d_drag_types` 的常量逐步替换各模块里的魔法数字 | 🟠 中 | ⏳ 待办（批 17 一起）|
+| 6 | `l2d_selftest` 的 12 条断言：palette 只有 `wuzang_3` 走真路径，需扩样验证 | 🟠 中 | ⏳ 待办 |
 
 ---
 
