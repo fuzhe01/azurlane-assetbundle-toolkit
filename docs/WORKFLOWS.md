@@ -16554,3 +16554,84 @@ motion_chain.json 264 模型：
   state_set_by_group 35 非空
   state_sets         （待查）
 `
+
+---
+
+## WF-227 大数据追加后的分片接入（2026-12-10）
+
+### 病症
+`
+clip_state_carry 全量生成后：
+  motion_chain.json  4.44 MB → 64.8 MB
+而前端是**整文件 fetch**：
+  await fetch(./motion_chain.json?v=...)
+⇒ 切换一次模型下 64.8 MB，不可接受
+`
+
+### 项目已有的解法
+`
+index.html:2229  async function l2dLoadMaybeSplit(stem, wholeUrl)
+  ① 试 <stem>/_index.json
+  ② 有且 split===true ⇒ 按模型分片加载（get(model) 取单个）
+  ③ 否则回退整文件
+
+curve_nature / motion_curve_sets / param_drawables / moc3_param_ranges 都已用它
+`
+
+### 接入三步骤
+`
+① scripts/split_big_configs.py 的 TARGETS 加一行
+   ('motion_chain.json', True)      ← two_layer：结构是 {meta..., models:{...}}
+② 前端改成走 l2dLoadMaybeSplit
+③ 跑 py -3 scripts/split_big_configs.py --apply
+`
+
+### 判据（真页面，看实际网络请求）
+`js
+var es = performance.getEntriesByType("resource");
+// 应看到：
+//   /motion_chain/_index.json           （索引）
+//   /motion_chain/<model>.json          （单模型，不是整文件）
+`
+
+### 实测
+`
+motion_chain.json 64.8 MB → 264 个文件，单模型均值 250 KB
+真页面：idxN=1（索引）, mcN=1（单模型）
+⇒ 从 64.8 MB 降到 250 KB，降低 260 倍
+`
+
+### ⚠️ 遗留
+`
+split_big_configs.py **不在 update_pipeline.py 里**
+⇒ 全量重建后需**手动**跑一次 --apply
+⇒ 这意味着「重建 → 忘分片 → 前端拉整文件」是可能复发的
+⇒ 建议后续把分片也接入管线
+`
+
+---
+
+## WF-228 「生成器 A 写出、生成器 B 覆盖」的管线顺序坑（2026-12-10）
+
+### 病症
+`
+build_motion_chain_map.py  生成 motion_chain.json（**不含** clip_state_carry）
+build_clip_state_carry.py  往 motion_chain.json 里**追加** clip_state_carry
+
+⇒ 若管线里只有前者，或两者顺序颠倒，后者的数据会被清空
+`
+
+### 判据
+`
+对每个「追加字段」型生成器，检查：
+  ① 它在管线 STEPS 里的位置
+  ② 它**之前**是否有重写同一文件的步骤
+  ③ 若有 ⇒ 必须排在后面，且管线注释要写明「为什么必须紧跟」
+`
+
+### 本例的修复
+`python
+('build_motion_chain_map.py', 'motion_chain.json', 10_000, ['--write']),
+# 🔴 必须紧跟：前者不写 clip_state_carry，只有后者才写
+('build_clip_state_carry.py', None, 0, ['--all', '--write']),
+`

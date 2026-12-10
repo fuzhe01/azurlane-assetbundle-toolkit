@@ -1845,6 +1845,30 @@ def st_l2d_configs(approved):
         ('build_ship_l2d_map.py',       'ship_l2d_map.json',          10_000),
         ('build_costume_params.py',     'costume_params.json',        10_000),
         ('build_motion_chain_map.py',   'motion_chain.json',          10_000, ['--write']),
+
+        # 🔴 2026-12-10：**必须紧跟 build_motion_chain_map 之后**
+        #    ## 为什么
+        #    ```
+        #    build_motion_chain_map.py 生成 motion_chain.json 时**不写** clip_state_carry
+        #    （实测 264 个模型全空），只有 build_clip_state_carry.py 才写
+        #    ⇒ 若只跑前一个，clip_state_carry 被清空 ⇒ 又回到断链状态
+        #    ## 断链的实际后果（页面注释自己写明了）
+        #    ```
+        #    index.html:4955-4975：
+        #      carry 一个都没读 ⇒ 换动作时连续摆位参数（All_X/All_Y/Man_Angle）
+        #      被擦回 moc3 默认 ⇒ 画面在切动作瞬间「跳回原位」（用户报的「衔接不干脆」）
+        #    ## 实测（修复前后）
+        #    ```
+        #    修复前：__l2GateInfo() → {"gated":0,"carry":0,"state":0,"clips":0}
+        #    修复后：__l2GateInfo() → {"gated":2,"carry":271,"state":283,"clips":110}
+        #            （feiteliekaer_4）
+        #    ```
+        #    ## 顺带写入 gated_params
+        #    ```
+        #    同一脚本还会写 models[*].gated_params（预计算的门控参数，前端只读）
+        #    实测全库 218/264 模型非空，合计 1938 个
+        #    ```
+        ('build_clip_state_carry.py',   None,                         0, ['--all', '--write']),
         # ⚠️ 2026-12-09 审核发现：build_motion_chain_map.py 的写盘在 `if args.write:` 里
         #    （L654-660 只定义 --diag/--write/--models/--show-params，L698 才写）
         #    ⇒ 无参跑完 264 个模型、打印满屏摘要、rc=0，但**一个字节都不写**

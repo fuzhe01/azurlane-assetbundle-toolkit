@@ -62,6 +62,11 @@ TARGETS = [
     ('motion_curve_sets.json', False),     # { <model>: ... }
     ('param_drawables.json', False),       # { <model>: ... }
     ('moc3_param_ranges.json', False),     # { <model>: ... }
+    # 🔴 2026-12-10：clip_state_carry 全量生成后 4.44 → 64.8 MB
+    #   前端 index.html:4934 原本整文件 fetch，切模型要下 64.8 MB
+    #   结构是 {version, idle_re, models:{...}} ⇒ two_layer=True
+    #   meta（version/idle_re）会进 _index.json，models 拆分
+    ('motion_chain.json', True),
 ]
 
 # 拆出的阈值：小于这个不进子目录（避免碎文件）

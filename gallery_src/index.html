@@ -4930,8 +4930,21 @@ async function renderLive2D(s, sk){
           变体组同样是循环待机、同样参与残留复位，不再只认单个 idleGroup。
        ③ 样本闸：本阶段只对 aersasi_2/aersasi_3 生效；目视通过后把 SAMPLE_ONLY 改成 [] 即全量。 */
     const SAMPLE_ONLY=[];
+    /* 🔴 2026-12-10：motion_chain.json 从 4.44 MB → 64.8 MB（clip_state_carry 全量生成后）
+       整文件 fetch 不可接受 ⇒ 改走 l2dLoadMaybeSplit（先试 motion_chain/_index.json 分片）
+       l2dLoadMaybeSplit 的 get(model) 返回该模型的对象；回退整文件时返回整个 j */
+    const _mcSplit=(location.protocol!=='file:')
+      ? await l2dLoadMaybeSplit('motion_chain','./motion_chain.json')
+      : null;
     const chainSrc=(location.protocol!=='file:' && (SAMPLE_ONLY.length===0 || SAMPLE_ONLY.includes(sk.key)))
-      ? await fetch('./motion_chain.json?v='+ASSET_VER,{cache:'no-store'}).then(r=>r.ok?r.json():null).catch(()=>null) : null;
+      ? (await (async()=>{
+          if(_mcSplit && _mcSplit.split){
+            const one = await _mcSplit.get(sk.key);
+            return one ? { models: { [sk.key]: one } } : null;
+          }
+          return _mcSplit ? _mcSplit.raw : null;
+        })())
+      : await fetch('./motion_chain.json?v='+ASSET_VER,{cache:'no-store'}).then(r=>r.ok?r.json():null).catch(()=>null);
     const chainModel=(chainSrc&&chainSrc.models&&chainSrc.models[sk.key])||null;
     /* 🔴 2026-11-02：`idleSet`（哪些组属于「待机组」）优先用**引擎标注的 m_Loop**。
        `chainModel.idle_groups` 是按名字挑出来的（挑 `idle*` 前缀）；
