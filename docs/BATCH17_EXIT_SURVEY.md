@@ -510,7 +510,8 @@ D32 TouchIdle5 → {idx:0, n:2, next:1, acts:["touch_idle5","touch_idle6"]}
 |---|---|---|
 | ✅ 真页面验证 | D4 / D18 / D19 / D20 / D21 / D24 / D27 / D30 / D32 / D33 / D35 / L1 | **12** |
 | ⚠️ 数据+代码审查 | D26（下棋，无触发入口）| 1 |
-| 📋 无需实现 | D25 ≡ D31（type14，全库 0 行）| 1 |
+| 📋 无需实现 | D25（type14，全库 0 行）| 1 |
+| ⚠️ 部分实现 | D24：瞬时判定已实现，累积推进未实现 | — |
 
 **原 15 项 → 实际 14 项**（D25 与 D31 重复）
 
@@ -518,8 +519,10 @@ D32 TouchIdle5 → {idx:0, n:2, next:1, acts:["touch_idle5","touch_idle6"]}
 
 `
 ① D31「11步顺序」→ 实为「每 10 帧节流计数器」
-② D31 与 D25 重复（都是 type14）
-③ moveCheckStep 属 type13 不属 type14（我上一轮的错，本轮更正）
+② ~~D31 与 D25 重复（都是 type14）~~ **此条已作废**
+   moveCheckStep 属 type13，D31 原本用它描述
+   => D31 实际指 D24（type13），与 D25（type14）无关
+③ moveCheckStep 属 type13 不属 type14（已确认）
 ④ 「15/15 已实现」→ 实为 12 项已验证 + 1 项无法验证 + 1 项无需实现
 ⑤ D24 只实现瞬时判定，未实现差分累积推进
 `
@@ -561,3 +564,68 @@ SUMMARY pass=19 fail=0
 `
 
 **教训：写载荷级判据前，必须先读该出口的实现确认它接受什么输入，不能用「名字看起来相关」的字段当样本选择器。**
+
+---
+
+## 2026-12-10 审核修复：断言4 两处臆造（审核员 audit-b17-truth 判 NEEDS_FIX）
+
+### 我错在哪
+
+`
+原写：「若差值超过阈值 => 累积推进 target」+「增量 = 差值」
+真源（live2ddrag.lua:1217-1218，逐字）：
+  1217  if slot0.lastParameterMove and slot0.parameterMove
+  1218     and math.abs(slot0.parameterMove - slot0.lastParameterMove) ~= 0 then
+  1219      slot0:setTargetValue(slot0:fixParameterTargetValue(
+  1220          slot0.parameterTargetValue + slot8 * (slot0.actionTrigger.rate and ... or 0),
+  1221          slot0.range, slot0.rangeAbs, slot0.dragDirect))
+`
+
+| 错误 | 真相 |
+|---|---|
+| A：> 阈值 | 条件是 ~= 0，**无任何阈值常量**，变 0.001 也推进 |
+| B：增量 = 差值 | 增量的操作数是 slot8 * rate，我漏了 
+ate |
+
+### slot8 的不确定性（必须标注）
+
+`
+slot8 在 type13 分支（1179-1223）内没有任何赋值。
+全文件 slot8 赋值处：L9/L134/L441/L455/L476/L844/L1081/L1099/L1303，
+都不在 type13 路径上。
+=> 唯一合理解释：反编译把上一行 math.abs(...) 的临时量落到同号寄存器
+   即实际增量 ≈ |Δ| × rate
+=> **这是推断，不是真源事实**，需活体或 Frida 确认
+`
+
+### 同时修的 6 处文档不一致
+
+| # | 文件 | 问题 |
+|---|---|---|
+| ① | BATCH17_D24_CORRECTION.md | type13 真源块含假阈值；边界 1222→1223 |
+| ② | BATCH17_D31_TRUTH_CORRECTION.md | 假阈值 |
+| ③ | BATCH17_D31_D25_TRUTH_CORRECTION.md | 横幅自相矛盾（同句既说都是type14又说指type13）|
+| ④ | 同上 | 正文未随横幅更正，已加作废标记 |
+| ⑤ | BATCH17_EXIT_SURVEY.md | L521 与 L522 相邻两句打架 |
+| ⑥ | check_type14_gap.py | 块注释不识别，L17724 假阳性 |
+
+### 修后实测
+
+`
+check_type14_gap.py：
+  type===14          总 1 处，非注释 0 处   ← 假阳性消除
+  DRAG_MOVE_DOWN_UP  总 8 处，非注释 0 处
+  实现侧无条件输出（不再因数据 0 就跳过）：
+    type14 分支 **不存在** / moveCheckStep **不存在** / parameterMove **不存在**
+    => 数据 0 行 + 无实现 = 自洽
+`
+
+### 审核员确认 PASS 的 4 条
+
+`
+断言1 live2d.lua:43-44 常量值          PASS（live2dpainting.lua:56-57 交叉印证）
+断言2 type13=1179..1223, type14=1224..1247，moveCheckStep 全在 type13 内   PASS
+断言3 moveCheckStep 是节流计数器不是格数  PASS
+     （限定：计「10 次通过门控且走 else 分支」，不是绝对帧数）
+断言5 页面 t===13 = 13722..13748，只实现瞬时判定  PASS
+`

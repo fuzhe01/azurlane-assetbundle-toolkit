@@ -12,34 +12,23 @@ D31 11步顺序（moveCheckStep）
 ## 真源实际内容（L1188-1222）
 
 ```lua
-1188  if slot4 and slot5 <= slot6 and not slot0.parameterMoveTrigger then
-1189      slot0.parameterMoveTrigger = true
-1191      slot0:onEventCallback(Live2DPainting.EVENT_ACTION_APPLY, nil, function() end)
-1193  else
-1194      if not slot0.moveCheckStep then
-1195          slot0.moveCheckStep = 10          -- 初始化 10
-1196      end
-1198      if slot0.parameterMoveTrigger then
-1199          slot0.parameterMoveTrigger = false
-1201          slot0:setParameterValue(slot0.startValue)      -- 回落到起始值
-1202          slot0:setTargetValue(slot0.startValue)
-1203      end
-1205      slot0.moveCheckStep = slot0.moveCheckStep - 1      -- 每帧递减
-1207      if slot0.moveCheckStep <= 0 then                   -- 每 10 帧检查一次
-1208          slot0.moveCheckStep = 10
-1209          slot0.lastParameterMove = slot0.parameterMove
-1211          slot0:onEventCallback(Live2DPainting.EVENT_GET_PARAMETER,
-1212              {name = slot0.actionTrigger.parameter}, function(uv0)
-1214              uv0.parameterMove = slot0
-1215          end)
-1217          if slot0.lastParameterMove and slot0.parameterMove
-1218             and math.abs(slot0.parameterMove - slot0.lastParameterMove) > 阈值 then
-1218              slot0:setTargetValue(slot0:fixParameterTargetValue(
-1219                  slot0.parameterTargetValue + slot8 ...))
-1219              print("检测数值发生改变 = " .. slot0.parameterTargetValue)
-1220          end
-1221      end
-1222  end
+-- live2ddrag.lua:1205-1221（逐字，2026-12-10 核实）
+1205  slot0.moveCheckStep = slot0.moveCheckStep - 1
+1207  if slot0.moveCheckStep <= 0 then
+1208      slot0.moveCheckStep = 10
+1209      slot0.lastParameterMove = slot0.parameterMove
+1211      slot0:onEventCallback(Live2DPainting.EVENT_GET_PARAMETER, {
+1212          name = slot0.actionTrigger.parameter
+1213      }, function (slot0)
+1214          uv0.parameterMove = slot0
+1215      end)
+1217      if slot0.lastParameterMove and slot0.parameterMove
+1218         and math.abs(slot0.parameterMove - slot0.lastParameterMove) ~= 0 then
+1219          slot0:setTargetValue(slot0:fixParameterTargetValue(
+1220              slot0.parameterTargetValue + slot8 * (slot0.actionTrigger.rate and slot0.actionTrigger.rate or 0),
+1221              slot0.range, slot0.rangeAbs, slot0.dragDirect))
+1222          print("检测数值发生改变 = " .. slot0.parameterTargetValue)
+1223      end
 ```
 
 ## 正确的语义

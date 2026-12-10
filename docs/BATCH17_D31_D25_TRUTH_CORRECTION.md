@@ -17,16 +17,21 @@
 > 实际 elseif 链里**行号小的是前一个分支**。我把方向搞反了。
 >
 > **仍然正确的部分**：
-> - 「11 步顺序」确实是误读，moveCheckStep 是「每 10 帧的节流计数器」
+> - 「11 步顺序」确实是误读（moveCheckStep 不是格数）
 > - type14 全库 0 行数据、页面未实现
 >
-> **已更正的部分**：
+> **已更正 / 作废的部分**：
 > - moveCheckStep 属于 **type13（D24）**，不属于 type14
-> - D31 与 D25 是否同一项：**仍成立**（都是 type14），但 D31 的描述「11步顺序」实际指的是 type13 的逻辑
+> - ❌ **「D31 ≡ D25（都是 type14）」这个并项结论作废**
+>   D31 原本是用 moveCheckStep 描述的，而 moveCheckStep 属 type13
+>   => D31 实际指的是 **D24（type13）** 的逻辑，不是 D25（type14）
+>   => 真正缺的是 **type13 的累积推进**，不是 type14 的任何东西
 
 
 > 2026-12-10 逐字读真源后更正
 > 真源：`D:\AzurLaneLuaScripts\CN\view\ship\live2ddrag.lua` + `live2d.lua`
+
+> 🔴 **本文件正文全部基于已作废的「D31 ≡ D25」前提，仅供追溯，不要当结论**。正确版本见 `BATCH17_D24_CORRECTION.md`。
 
 ## 连环更正（三步）
 
@@ -69,9 +74,9 @@ else
         end)
         -- 参数变化超过阈值 ⇒ 累积推进 target
         if slot0.lastParameterMove and slot0.parameterMove
-           and math.abs(slot0.parameterMove - slot0.lastParameterMove) > 阈值 then
+           and math.abs(slot0.parameterMove - slot0.lastParameterMove) ~= 0（无阈值） then
             slot0:setTargetValue(slot0:fixParameterTargetValue(
-                slot0.parameterTargetValue + slot8 ...))
+                slot0.parameterTargetValue + slot8 * rate))
         end
     end
 end

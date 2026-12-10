@@ -11,7 +11,7 @@
           （因为那次我搜到 L1224 是 DRAG_MOVE_DOWN_UP，误以为 1194 在它之后）
 
 实际：L1179  elseif slot1 == DRAG_WITH_PARAMETER_MOVE then   -- type13 开始
-      L1188-1222  ← moveCheckStep 全部在这里
+      L1188-1223  ← moveCheckStep 全部在这里
       L1224  elseif slot1 == DRAG_MOVE_DOWN_UP then           -- type14 开始
       L1225-1247  ← type14 的内容（range 区间判定）
 
@@ -22,43 +22,59 @@
 
 ## 两个分支的真实内容
 
-### type13 `DRAG_WITH_PARAMETER_MOVE`（live2ddrag.lua:1179-1222）
-
 ```lua
-elseif slot1 == Live2DPainting.DRAG_WITH_PARAMETER_MOVE then
-    if not slot0.l2dIsPlaying then
-        slot5, slot6 = nil
-        if slot4 then
-            slot5 = slot4 and math.abs(slot0.parameterValue - slot4) or 0
-            slot6 = math.abs(slot4) * 0.1                -- 10% 容差
-        end
-        if slot4 and slot5 <= slot6 and not slot0.parameterMoveTrigger then
-            slot0.parameterMoveTrigger = true
-            slot0:onEventCallback(EVENT_ACTION_APPLY)     -- ★ 播 action
-        else
-            if not slot0.moveCheckStep then slot0.moveCheckStep = 10 end
-            if slot0.parameterMoveTrigger then
-                slot0.parameterMoveTrigger = false
-                slot0:setParameterValue(slot0.startValue) -- 复位
-                slot0:setTargetValue(slot0.startValue)
-            end
-            slot0.moveCheckStep = slot0.moveCheckStep - 1 -- 每帧递减
-            if slot0.moveCheckStep <= 0 then              -- 每 10 帧
-                slot0.moveCheckStep = 10
-                slot0.lastParameterMove = slot0.parameterMove
-                slot0:onEventCallback(EVENT_GET_PARAMETER, {name=...})
-                -- 差分超阈值 ⇒ 累积推进
-                if |parameterMove - lastParameterMove| > 阈值 then
-                    setTargetValue(fixParameterTargetValue(target + delta))
-                end
-            end
-        end
-    end
+-- live2ddrag.lua:1205-1221（逐字，2026-12-10 核实）
+1205  slot0.moveCheckStep = slot0.moveCheckStep - 1
+1207  if slot0.moveCheckStep <= 0 then
+1208      slot0.moveCheckStep = 10
+1209      slot0.lastParameterMove = slot0.parameterMove
+1211      slot0:onEventCallback(Live2DPainting.EVENT_GET_PARAMETER, {
+1212          name = slot0.actionTrigger.parameter
+1213      }, function (slot0)
+1214          uv0.parameterMove = slot0
+1215      end)
+1217      if slot0.lastParameterMove and slot0.parameterMove
+1218         and math.abs(slot0.parameterMove - slot0.lastParameterMove) ~= 0 then
+1219          slot0:setTargetValue(slot0:fixParameterTargetValue(
+1220              slot0.parameterTargetValue + slot8 * (slot0.actionTrigger.rate and slot0.actionTrigger.rate or 0),
+1221              slot0.range, slot0.rangeAbs, slot0.dragDirect))
+1222          print("检测数值发生改变 = " .. slot0.parameterTargetValue)
+1223      end
 ```
 
 **两段逻辑**：
 1. **瞬时判定**：`|parameterValue - num| <= |num|*0.1` ⇒ 播 action
 2. **累积推进**：不满足时，每 10 帧检查参数变化，变了就累积到 targetValue
+
+### 正确的语义（2026-12-10 逐字核实后）
+
+type13 DRAG_WITH_PARAMETER_MOVE 有两段逻辑：
+
+```
+① 瞬时判定（每次进入都走）
+   |parameterValue - num| <= |num| * 0.1   => 播 action
+   （10% 容差来自 L1184-1185：slot6 = math.abs(slot4) * 0.1）
+
+② 参数变化累积（不满足 ① 时，每 10 次通过门控走 else 分支才执行一次）
+   · moveCheckStep 从 10 递减，到 <= 0 时重置为 10
+   · 重置时：
+       存 prev = parameterMove（上一轮的读数）
+       通过 EVENT_GET_PARAMETER 重读 actionTrigger.parameter
+       判据是 `|cur - prev| ~= 0`（非零即触发，没有任何阈值常量）
+       命中则：target = clamp(parameterTargetValue + slot8 × rate)
+               其中 rate = actionTrigger.rate（数据实测 7/7 行 = 0.4）
+```
+
+⚠️ **slot8 的不确定性（必须标注）**
+
+```
+slot8 在 type13 分支（1179-1223）内没有任何赋值。
+全文件里 slot8 的赋值处：L9 / L134 / L441 / L455 / L476 / L844 /
+                          L1081 / L1099 / L1303，都不在 type13 路径上。
+=> 唯一合理解释：反编译把上一行 math.abs(...) 的临时量落到了同号寄存器，
+   即实际增量 ≈ |Δ| × rate
+=> **这是推断，不是真源读出的事实**。需活体或 Frida 侧确认后才能当结论。
+```
 
 ### type14 `DRAG_MOVE_DOWN_UP`（live2ddrag.lua:1224-1247）
 
