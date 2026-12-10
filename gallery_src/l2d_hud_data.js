@@ -1005,14 +1005,31 @@
     }
     const s = safe(() => w.__l2PaletteState(), null);
     if (!s) return null;
+    // 🔴 2026-12-10 批14：兼容两种返回形态
+    //   A) 完整形态 {axes, axisIds, panelIdx, values, model, count}
+    //   B) 纯 values 形态 {paramName: value, ...}（历史遗留，L15159 曾这样返回）
+    // ⇒ 不能把 B 当成 A 读，否则 axes/axisIds/panelIdx 会是 undefined
+    //   （会被误显示为 0 个色轴 ⇒ 看起来"没有调色板"，实际只是出口形态不对）
+    const isFull = Object.prototype.hasOwnProperty.call(s, 'axes')
+                 || Object.prototype.hasOwnProperty.call(s, 'axisIds')
+                 || Object.prototype.hasOwnProperty.call(s, 'values');
+    const sValues = isFull ? (s.values || {}) : s;
+    const sAxes = isFull ? s.axes : null;
+    const sAxisIds = isFull ? (s.axisIds || []) : [];
+    const sPanelIdx = isFull ? s.panelIdx : null;
+    const sModel = isFull ? s.model : null;
+    const sCount = isFull
+      ? (s.count || 0)
+      : Object.keys(sValues).length;
     // 对齐 SIREN：{...paletteRead, cycle(id), reset()}
     return {
-      axes: s.axes,
-      axisIds: s.axisIds || [],
-      panelIdx: s.panelIdx,
-      values: s.values || {},
-      model: s.model,
-      count: s.count || 0,
+      axes: sAxes,
+      axisIds: sAxisIds,
+      panelIdx: sPanelIdx,
+      values: sValues,
+      model: sModel,
+      count: sCount,
+      form: isFull ? 'full' : 'values-only',
       cycle: function (id) {
         return typeof w.__l2PaletteCycle === 'function'
           ? w.__l2PaletteCycle(id) : false;

@@ -15987,3 +15987,69 @@ grep 方法：
   本例：listener_data.type=1 而 change[0][0]=2
        两者不同 ⇒ 一定不能混用
 `
+
+---
+
+## WF-211 同名出口被后定义覆盖：静默退化的典型（2026-12-10 批14）
+
+### 病症
+`
+gallery_src/index.html 有两处 window.__l2PaletteState=：
+  L8298   返回完整结构 {axes, axisIds, panelIdx, values, model, count}
+  L15159  返回纯 values（后执行 ⇒ 覆盖前一个）
+`
+
+### 后果
+`
+HUD 的 readPalette 期望 s.axes / s.axisIds / s.panelIdx
+拿到的是纯 values 表 ⇒ 三个字段全 undefined
+⇒ palette 组「存在」且「n=3」看起来有载荷，实际是空壳
+`
+
+### 判据
+`powershell
+# 找出所有同名 window 出口的定义点
+Select-String -Path gallery_src\index.html -Pattern 'window\.__l2PaletteState\s*=' |
+  ForEach-Object { "L: " }
+# 若 >1 处，后执行的会覆盖前面的
+`
+
+### 修法（双保险）
+`
+① 让后定义返回与先定义一致的结构
+② 消费侧加形态兼容：用 hasOwnProperty 判断是哪种形态，
+   不匹配时明确置 null（不伪造空数组），并加 form 字段标明走了哪条路
+`
+
+### 通用教训
+`
+「出口存在」≠「出口返回预期的结构」。
+同名定义覆盖是静默的：不报错、不警告，只是行为变了。
+⇒ 每个出口都应该：① grep 确认只有一处定义 ② 实调一次看返回结构
+`
+
+---
+
+## WF-212 HUD 组数口径必须写明（2026-12-10 批14）
+
+### 现状（真页面 __l2HudCollect() 实测）
+`
+有载荷 10 组：machine(17) / motion(4) / state(4) / diff(5) / tap(2)
+              view(5) / override(2) / paramList(2) / play(3) / palette(9)
+空占位 4 组：zones / carried / rings / dots（各 0）
+元数据 3 个：t / skinKey / group
+`
+
+### 三种口径
+| 口径 | 数量 | 说明 |
+|---|---|---|
+| 只算有载荷 | **10** | 实际能用的 |
+| 有载荷 + 空占位 | **14** | 字段总数减元数据 |
+| 全部字段 | 17 | 含 t/skinKey/group |
+
+### 结论
+`
+「HUD 12 组」这个提法本身没有唯一对应——
+必须在文档里写明用哪种口径，否则「12」是个无法验证的数字。
+当前实际：10 组可用 + 4 组占位未实现。
+`
