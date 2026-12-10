@@ -1869,6 +1869,34 @@ def st_l2d_configs(approved):
         #    实测全库 218/264 模型非空，合计 1938 个
         #    ```
         ('build_clip_state_carry.py',   None,                         0, ['--all', '--write']),
+
+        # 🔴 2026-12-10 补：3 个 build_* 孤儿接入（审核员 audit-carry-split 的 C 项）
+        #    ## 为什么必须在这里
+        #    ```
+        #    这三个都写 motion_chain.json / ship_l2d_map.json，
+        #    而 build_motion_chain_map.py（L1847）会**重写**整个文件
+        #    ⇒ 必须排在它之后，否则被覆盖
+        #    ⇒ 且必须在 split_big_configs.py 之前，否则分片拿到旧数据
+        #    ```
+        #    ## ⚠️ 参数必须是 --apply 不是 --write
+        #    ```
+        #    逐个读源码确认：
+        #      build_state_set_from_interaction.py:36  apply = '--apply' in args
+        #      build_talisman_state.py:124             apply = '--apply' in args
+        #      build_map_state_sets.py:43              apply = '--apply' in args
+        #      build_cg_slots.py:176                   if '--apply' in sys.argv and res:
+        #    ⇒ 传 --write 会被**静默忽略** ⇒ 每次管线跑都是预览模式、什么都不写
+        #    ⇒ 这正是 AGENTS.md 点名的「rc=0 但一个字节都不写」同类缺陷
+        #    ```
+        #    ## 实测缺口（本轮发现）
+        #    ```
+        #    motion_chain.json 在管线里只有 build_motion_chain_map + clip_state_carry 两个写入者
+        #    而这 3 个 build_* 都不在 STEPS ⇒ 手工跑一次就破坏一致性
+        #    ```
+        ('build_state_set_from_interaction.py', 'motion_chain.json', 10_000, ['--apply']),
+        ('build_talisman_state.py',             'motion_chain.json', 10_000, ['--apply']),
+        ('build_map_state_sets.py',             'ship_l2d_map.json', 10_000, ['--apply']),
+        ('build_cg_slots.py',                   'cg_slots.json',     1_000,  ['--apply']),
         # ⚠️ 2026-12-09 审核发现：build_motion_chain_map.py 的写盘在 `if args.write:` 里
         #    （L654-660 只定义 --diag/--write/--models/--show-params，L698 才写）
         #    ⇒ 无参跑完 264 个模型、打印满屏摘要、rc=0，但**一个字节都不写**
@@ -1885,6 +1913,23 @@ def st_l2d_configs(approved):
         ('diag/extract_raycast_order.py', 'hitarea_order.json',        1_000),
         ('diag/l2d_touch_drawable_scan.py', None, 0),   # 中间产物
         ('diag/l2d_toucharea_export.py', 'touchareas.json',            1_000),
+
+        # 🔴 2026-12-10：**必须放末尾**（分片依赖前面所有生成器写完）
+        #    ## 为什么必须接入
+        #    ```
+        #    split_big_configs.py 把 5 个大配置按模型分片：
+        #      curve_nature / motion_curve_sets / param_drawables /
+        #      moc3_param_ranges / motion_chain
+        #    不在管线里 ⇒ 全量重建后须手动跑 --apply
+        #    ⇒ 忘了跑 ⇒ 前端整文件 fetch ⇒ motion_chain 64.8 MB 每次切模型都下
+        #    ```
+        #    ## 分片后的效果（实测）
+        #    ```
+        #    motion_chain.json  64.8 MB → 264 个文件，单模型均值 250 KB
+        #    前端 l2dLoadMaybeSplit 先试 _index.json 再按模型取
+        #    ⇒ 单次加载从 64.8 MB 降到 250 KB
+        #    ```
+        ('split_big_configs.py',        'motion_chain/_index.json',   1_000, ['--apply']),
     ]
 
     oks, fails = [], []

@@ -15302,24 +15302,18 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
          会**覆盖** L8298 定义的完整版（含 axes/axisIds/panelIdx/model/count）
          ⇒ HUD 的 readPalette 拿不到 axes ⇒ palette 组成空壳
          ⇒ 改为返回与 L8298 一致的结构 */
-      window.__l2PaletteState=function(){
-        try{
-          const P=(typeof L2PALETTE!=='undefined')?L2PALETTE:null;
-          if(!P) return null;
-          const vals={};
-          if(P.values){ for(const k in P.values) vals[k]=P.values[k]; }
-          return {
-            axes: P.axes ? (P.axes.length!==undefined ? P.axes.length : P.axes) : null,
-            axisIds: (P.axes && P.axes.map) ? P.axes.map(function(a){
-              return (a && (a.id || a.param)) || String(a);
-            }) : [],
-            panelIdx: P.panelIdx,
-            values: vals,
-            model: P.model ? String(P.model) : null,
-            count: Object.keys(vals).length,
-          };
-        }catch(e){ return null; }
-      };
+            /* 🔴 2026-12-10 审核修：**删除此处重复定义**
+         本项目反复出问题的老失效模式：同一出口多处定义、后写者静默覆盖。
+         `__l2PaletteState` 原有两处（L~8404 与 此处），内容虽同，
+         但任何一处被单独修改都会造成「改了不生效 / 生效了不知道」两难。
+         ## 收敛
+         ```
+         保留 L~8404 那处（在 __l2PaletteCycle/Reset 旁边，同组出口放一起）
+         此处只在「前一处因异常未定义」时兜底，不再重复实现
+         ``` */
+      if (typeof window.__l2PaletteState !== 'function') {
+        try { window.__l2PaletteStateErr = 'L8404 未执行，出口缺失'; } catch (e) {}
+      }
     }catch(e){}
     /* 看门狗：模型就绪后挂载（避开 renderLive2D 的 return） */
     if(!window.__l2PaletteWatchdog){
