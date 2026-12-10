@@ -48,8 +48,12 @@
       (document.body || document.documentElement).appendChild(pre);
     }
     pre.textContent = txt;
-    try{ document.title = '[SELFTEST] p' + R.pass.length + ' f' + R.fail.length
-                          + ' | ' + document.title.replace(/^\[SELFTEST\][^|]*\|\s*/, ''); }catch(e){}
+    try{
+      var names = R.fail.map(function(x){ return String(x.n).replace(/[\s①②③④⑤⑥⑦⑧⑨⑩]/g,'').slice(0,12); }).join(',');
+      document.title = '[SELFTEST] p' + R.pass.length + ' f' + R.fail.length
+                     + (names ? ' <' + names + '>' : '')
+                     + ' | ' + document.title.replace(/^\[SELFTEST\][^|]*\|\s*/, '');
+    }catch(e){}
   }
 
   /* ── 等模型就绪（页面自己等，不需要外部轮询）──

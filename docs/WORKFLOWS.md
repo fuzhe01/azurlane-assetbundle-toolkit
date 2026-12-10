@@ -16711,3 +16711,51 @@ Edge 的启动器进程会**立刻退出**（proc.HasExited=True），
 ⇒ 「外部起浏览器 + 脚本只连端口」比「一条命令内起+连」稳定得多
   入口：scripts/diag/verify_hud_group3_attach.py --port N
 `
+
+---
+
+## WF-231 验证网页优先用 wincu，不要自建 CDP（2026-12-10，用户两次纠正）
+
+### 我犯的错（代价：用户电脑被压到卡顿）
+`
+反复连 CDP 触发断言 ⇒ 每次失败都重试 ⇒ 起了 21 个 headless Edge
+每个 15~25 进程（含 SwiftShader 软渲染）⇒ 累计约 400 进程 ⇒ CPU 压满
+`
+
+### 根因
+`
+本机 Edge **无法用常规方式启动**：
+  Start-Process / subprocess.Popen → 1 秒内 exit=0
+  msedge --version → 也是 exit=0 且无输出
+  换空闲端口、换独立 profile 都一样
+
+唯一有效：**explorer-shell**（wincu 的 launch_app 用的就是它）
+`
+
+### 正确方案（已验证）
+`
+① wincu launch_app 启动 Edge（走 explorer-shell）
+② wincu snapshot 拿地址栏 ID（走 UIA，不用 CDP）
+③ set_value 填 URL（带 ?selftest=1）+ keypress Enter
+④ 页内自检脚本自己跑完断言，**摘要写进 document.title**
+⑤ wincu list_windows 读窗口名 → 直接拿到 [SELFTEST] p7 f3
+`
+
+### 判据
+`
+| 场景 | 用什么 |
+|---|---|
+| 验证页面逻辑/数值 | wincu + 页内自检 + 标题回传 |
+| 读结构化数据 | wincu snapshot / OCR |
+| 批量导出/截图 | 才考虑 headless，且**先测能否启动** |
+| 绝不要 | 自建 CDP + 反复重试 |
+`
+
+### 页内自检的产物要外部可读
+`
+✅ document.title（list_windows 直接读到，最省事）
+✅ 可见 DOM 节点（OCR 可读）
+❌ 屏幕外的 <pre>（OCR 读不到 —— 我踩过）
+`
+
+详见 docs/LESSON_use_wincu_not_cdp.md
