@@ -73,7 +73,10 @@ def doc_rows():
     s = io.open(DOC, encoding='utf-8').read()
     rows = []
     for i, ln in enumerate(s.split('\n'), 1):
-        m = re.match(r'\|\s*(\d+)\s*\|\s*`([^`]+)`\s*\|[^|]*\|[^|]*\|\s*([✅❌])\s*\|', ln)
+        # 🔴 2026-12-10 审核修：原来只收 ✅/❌，⚠️ 整行被静默跳过
+        #    ⇒ 「不一致 0/14」是漏检得来的绿灯（skin_voice 从未被验证）
+        #    现在收 ✅/❌/⚠️ 三种；⚠️ 不计入 bad 但必须出现在输出里
+        m = re.match(r'\|\s*(\d+)\s*\|\s*`([^`]+)`\s*\|[^|]*\|[^|]*\|\s*([✅❌⚠️])\s*\|', ln)
         if m:
             rows.append({'idx': int(m.group(1)), 'name': m.group(2),
                          'mark': m.group(3), 'line': i})
@@ -92,11 +95,18 @@ def main():
 
     print('=== 文档 %d 行 vs 管道 %d 个产物名 ===' % (len(rows), len(names)))
     bad = 0
+    warn = 0
     for r in rows:
         base = r['name'].split('/')[0]
         stem = base[:-5] if base.endswith('.json') else base
         in_plan = (r['name'] in names) or (base in names) or \
                   (base + '.json' in names) or (stem in names)
+        if r['mark'] == '⚠️':
+            # ⚠️ = 已知未接管道，不算 bad，但必须出现在输出里（不能静默跳过）
+            print('  warn L%-4d #%-2d %-24s 文档=⚠️ 已知未接 实际在管道=%s'
+                  % (r['line'], r['idx'], r['name'], '是' if in_plan else '否'))
+            warn += 1
+            continue
         mark_ok = (r['mark'] == '✅') == in_plan
         flag = 'ok  ' if mark_ok else 'FAIL'
         if not mark_ok:
@@ -105,7 +115,7 @@ def main():
               % (flag, r['line'], r['idx'], r['name'], r['mark'],
                  '是' if in_plan else '否'))
     print()
-    print('SUMMARY 不一致 %d / %d' % (bad, len(rows)))
+    print('SUMMARY 不一致 %d / %d ｜ 已知未接（⚠️）%d 项' % (bad, len(rows), warn))
     return 0 if bad == 0 else 1
 
 

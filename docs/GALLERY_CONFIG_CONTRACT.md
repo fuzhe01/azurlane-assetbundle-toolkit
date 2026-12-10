@@ -66,7 +66,7 @@
 | 14 | `l2d_runtime_meta.json` | 1.6 MB | `extract_l2d_runtime_meta.py` | ✅ | L2D 运行时元数据 |
 | 15 | `touchareas.json` | 327 KB | `diag/l2d_toucharea_export.py` | ✅ | 互动区清单 |
 
-**管道覆盖率 4/15 = 27%** ⇒ 重建必然断链。
+**管道覆盖率 15/15（2026-12-10 更正：原写 4/15 = 27% 是建立时快照，已过时）**
 
 ---
 

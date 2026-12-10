@@ -29,6 +29,15 @@
 ```
 py -3 scripts/diag/verify_moc3_split.py            # 自动扫已有 CDP 端口
 py -3 scripts/diag/verify_moc3_split.py --model X  # 指定模型
+
+## 断言数量（2026-12-10 审核核实）
+```
+实调用 8 条（此前的"9 条"把 `def chk(` 的定义行也算进去了）
+编号缺 ③：L244 只 print 状态，没有对应的 chk，编号不连续
+⇒ 如实声明 8 条；编号保持原样
+   （补 ③ 需新增一条真断言，当前没有第 3 个可判的东西，
+     硬凑会变成"永远为真"的空断言 —— 那正是本脚本原来被审核打回的病）
+```
 """
 import io
 import json
