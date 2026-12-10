@@ -1,0 +1,141 @@
+{
+  "Version": 3,
+  "FileReferences": {
+    "Moc": "weineituo_2.moc3",
+    "Textures": [
+      "texture_00.png"
+    ],
+    "Motions": {
+      "complete": [
+        {
+          "File": "motion/complete.motion3.json"
+        }
+      ],
+      "effect": [
+        {
+          "File": "motion/effect.motion3.json"
+        }
+      ],
+      "home": [
+        {
+          "File": "motion/home.motion3.json"
+        }
+      ],
+      "idle": [
+        {
+          "File": "motion/idle.motion3.json",
+          "FadeInTime": 2.0,
+          "FadeOutTime": 0.5
+        }
+      ],
+      "login": [
+        {
+          "File": "motion/login.motion3.json"
+        }
+      ],
+      "mail": [
+        {
+          "File": "motion/mail.motion3.json"
+        }
+      ],
+      "main_1": [
+        {
+          "File": "motion/main_1.motion3.json"
+        }
+      ],
+      "main_2": [
+        {
+          "File": "motion/main_2.motion3.json"
+        }
+      ],
+      "main_3": [
+        {
+          "File": "motion/main_3.motion3.json"
+        }
+      ],
+      "mission": [
+        {
+          "File": "motion/mission.motion3.json"
+        }
+      ],
+      "mission_complete": [
+        {
+          "File": "motion/mission_complete.motion3.json"
+        }
+      ],
+      "touch_body": [
+        {
+          "File": "motion/touch_body.motion3.json"
+        }
+      ],
+      "touch_head": [
+        {
+          "File": "motion/touch_head.motion3.json"
+        }
+      ],
+      "touch_special": [
+        {
+          "File": "motion/touch_special.motion3.json"
+        }
+      ],
+      "wedding": [
+        {
+          "File": "motion/wedding.motion3.json"
+        }
+      ]
+    },
+    "Physics": "weineituo_2.physics3.json"
+  },
+  "Groups": [
+    {
+      "Target": "Parameter",
+      "Name": "AngleX",
+      "Ids": [
+        "AngleX"
+      ]
+    },
+    {
+      "Target": "Parameter",
+      "Name": "AngleY",
+      "Ids": [
+        "AngleY"
+      ]
+    },
+    {
+      "Target": "Parameter",
+      "Name": "AngleZ",
+      "Ids": [
+        "AngleZ"
+      ]
+    },
+    {
+      "Target": "Parameter",
+      "Name": "EyeBlink",
+      "Ids": [
+        "ParamEyeLOpen",
+        "ParamEyeROpen"
+      ]
+    },
+    {
+      "Target": "Parameter",
+      "Name": "LipSync",
+      "Ids": [
+        "ParamMouthOpenY"
+      ]
+    }
+  ],
+  "HitAreas": [
+    {
+      "Id": "TouchHead",
+      "Name": "TouchHead"
+    },
+    {
+      "Id": "TouchBody",
+      "Name": "TouchBody"
+    },
+    {
+      "Id": "TouchSpecial",
+      "Name": "TouchSpecial"
+    }
+  ]
+}

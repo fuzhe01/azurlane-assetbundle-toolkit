@@ -8403,7 +8403,9 @@ window.__l2MotionTime = function(){
     try{
       window.__l2PaletteState = function(){
         try{
-          const P = (typeof L2PALETTE !== 'undefined') ? L2PALETTE : null;
+          /* 🔴 审核修：不直接引用 TDZ 中的 const，改读 window 引用 */
+          const P = window.__L2PALETTE_REF
+                    || ((typeof L2PALETTE !== 'undefined') ? L2PALETTE : null);
           if(!P) return null;
           const vals = {};
           if(P.values){
@@ -8429,7 +8431,9 @@ window.__l2MotionTime = function(){
       };
       window.__l2PaletteReset = function(){
         try{
-          const P = (typeof L2PALETTE !== 'undefined') ? L2PALETTE : null;
+          /* 🔴 审核修：不直接引用 TDZ 中的 const，改读 window 引用 */
+          const P = window.__L2PALETTE_REF
+                    || ((typeof L2PALETTE !== 'undefined') ? L2PALETTE : null);
           if(!P || !P.values) return false;
           /* 🔴 2026-12-10 审核修：原来只 delete P.values[k]，**不落笔 core**
              SIREN palette.js 的 reset：values[id]=0; core.setParameterValueByIndex(i, 0);
@@ -15289,6 +15293,16 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
        `window.__l2PaletteOn=false` 关闭；默认开。
        ══════════════════════════════════════════════════════════════════════════ */
     const L2PALETTE = { axes: null, panelIdx: -1, values: Object.create(null), model: null };
+    /* 🔴 2026-12-10 审核修：把 L2PALETTE 挂到 window，供 TDZ 外的出口读取
+       ## 为什么需要
+       __l2PaletteState 定义在前（L~8404），闭包里读 L2PALETTE。
+       但 typeof 对「TDZ 中的 const」会抛 ReferenceError（不是返回 "undefined"）
+       ⇒ 抛错被它自己的 catch 吞 ⇒ 恒返回 null
+       ⇒ 实测 window.__l2PaletteState() === undefined，兜底标记也是 null
+       ## 修法
+       声明后立刻挂 window.__L2PALETTE_REF，出口改读这个引用
+       （引用在声明语句之后才存在，出口被调用时必然已过 TDZ） */
+    try { window.__L2PALETTE_REF = L2PALETTE; } catch (e) {}
 
 
     /** 每帧落笔：跳过在播动作曲线驱动的色轴 */

@@ -95,8 +95,47 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         '.opus': 'audio/ogg',
         '.m4a': 'audio/mp4',
     }
+    # ══════════════════════════════════════════════════════════════
+    # 🔴 2026-12-10 审核修：**真正**拦截备份文件
+    #
+    # ## 上一版为什么没生效
+    # ```
+    # 我上一轮声称「do_GET 里加了拦截」，实际 grep 命中 0 —— 代码根本没进文件。
+    # 我看到的 404 纯粹因为「文件已被移走」，与不存在的路径无法区分。
+    # 阳性对照（新建 __zz.json.bak-probe → GET 200）直接证伪。
+    # ```
+    # ## 这一版的判据
+    # ```
+    # 插完立刻跑阳性对照：webroot 里新建一个 .bak 文件，GET 必须 404
+    # 再跑阴性对照：普通 .json 必须仍 200
+    # 两条都过才算生效（AGENTS.md DoD 6.5）
+    # ```
+    BLOCK_SUFFIX = ('.bak', '.orig', '.old', '.swp', '.tmp', '.rej')
+
+    def _is_blocked(self):
+        p = self.path.split('?', 1)[0].split('#', 1)[0].lower()
+        # `.bak` 可能出现在中间（motion_chain.json.bak-before-carry）
+        if '.bak' in p or '.old.' in p:
+            return True
+        return p.endswith(self.BLOCK_SUFFIX)
+
+    def _deny(self):
+        self.send_error(404, 'Not Found')
+
+
+    def do_HEAD(self):
+        # 🔴 审核修：原来全文没有 do_HEAD ⇒ HEAD 走父类默认分支 ⇒ .bak 一样可探
+        if self._is_blocked():
+            self._deny()
+            return
+        return super().do_HEAD()
 
     def do_GET(self):  # noqa: N802
+        # 🔴 2026-12-10 审核修：上一版定义了 _is_blocked 却**没调用**，
+        #   阳性对照（新建 __zz.json.bak-probe → GET 200）直接证伪。
+        if self._is_blocked():
+            self._deny()
+            return
         if urlparse(self.path).path == "/cg_exists":
             name = (parse_qs(urlparse(self.path).query).get("name") or [""])[0]
             ok = "1" if (_NAME_RE.match(name) and

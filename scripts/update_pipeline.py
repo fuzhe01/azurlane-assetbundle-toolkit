@@ -1164,8 +1164,26 @@ def st_live2d(full, approved):
                        ('motion_audit', ['scripts/diag/l2d_motion_audit.py'])):
         rcg, sog, _ = run([PY] + argv, timeout=3600, echo=['shell', 'misassign', 'missing', '升序'])
         gates[name] = rcg
-    audit = json.load(open(os.path.join(ROOT, '.diag', 'l2d_motion_audit.json'), encoding='utf-8')) \
-        if os.path.isfile(os.path.join(ROOT, '.diag', 'l2d_motion_audit.json')) else {}
+    # 🔴 2026-12-10 审核修：`.diag/l2d_motion_audit.json` 是**可选增强输入**，不是承重文件
+    #   ## 原实现的问题
+    #   ```
+    #   audit = json.load(open(...)) if os.path.isfile(...) else {}
+    #   ⇒ 文件不存在时静默返回 {} ⇒ 下游拿空 audit 继续跑，**没有任何提示**
+    #   ⇒ 实测该文件当前并不存在（本机从未生成过）
+    #   ```
+    #   ## 修法
+    #   ```
+    #   缺失时明确打印一行，让"降级"可见；有则照旧读
+    #   ```
+    #   ## 归属（AGENTS.md 文档路由）
+    #   `.diag` 是临时产物区，不放唯一副本。本文件属「可选增强」，
+    #   缺失时管道仍应能完整跑通 —— 这一点已被 verify_pipeline_sync 记为软依赖。
+    _audit_p = os.path.join(ROOT, '.diag', 'l2d_motion_audit.json')
+    if os.path.isfile(_audit_p):
+        audit = json.load(open(_audit_p, encoding='utf-8'))
+    else:
+        print('  [就绪] .diag/l2d_motion_audit.json 不存在 ⇒ 跳过动作审计增强（可选，不影响产物)')
+        audit = {}
     return verdict('live2d', gates.get('texorder') == 0 and gates.get('tex_completeness') == 0,
                    f'motion 收尾 {len(summ)}/{want}'
                    + (f'（本次增量 {len(todo)} 个模型）' if todo is not None else '（--all）')
@@ -1896,7 +1914,29 @@ def st_l2d_configs(approved):
         ('build_state_set_from_interaction.py', 'motion_chain.json', 10_000, ['--apply']),
         ('build_talisman_state.py',             'motion_chain.json', 10_000, ['--apply']),
         ('build_map_state_sets.py',             'ship_l2d_map.json', 10_000, ['--apply']),
-        ('build_cg_slots.py',                   'cg_slots.json',     1_000,  ['--apply']),
+        ('build_cg_slots.py',                   'index.json',        1_000,  ['--apply']),
+        #   ⚠️ 审核修：原写 'cg_slots.json' 是错的 —— 该脚本 L165 写的是
+        #      **.diag/cg_slots.json**（gitignored 中间件），
+        #      --apply 真正落盘的是 **Output/gallery_v2/index.json** 的 sk.cgSlot + counts.cgSlots
+        #      ⇒ 产物判据必须指向 index.json，否则管线永远 MISSING cg_slots.json
+        # 🔴 2026-12-10 补：最后 3 个真孤儿接入（白名单机制的产出）
+        #    ## 为什么是这 3 个
+        #    ```
+        #    加白名单后真孤儿只剩 3 个，它们同时满足：
+        #      · 写 Output/gallery_v2 下的正式产物
+        #      · 产物被页面消费（bgv_anchor → 背景锚点、bgv_content_bbox → 内容包围盒、
+        #        face_names → 脸部编号名）
+        #      · 名字是 build_* 而非探索/文档/手工工具
+        #    ```
+        #    ## 门禁差异（逐个确认过）
+        #    ```
+        #    build_bgv_anchor.py        --apply 门禁
+        #    build_bgv_content_bbox.py  --apply 门禁
+        #    build_face_names.py        **无门禁**，纯派生（读 gamecfg+index.json 重建）
+        #    ```
+        ('build_bgv_anchor.py',       'bgv_anchor.json',       1_000, ['--apply']),
+        ('build_bgv_content_bbox.py', 'bgv_content_bbox.json', 1_000, ['--apply']),
+        ('build_face_names.py',       'face_names.json',       1_000),
         # ⚠️ 2026-12-09 审核发现：build_motion_chain_map.py 的写盘在 `if args.write:` 里
         #    （L654-660 只定义 --diag/--write/--models/--show-params，L698 才写）
         #    ⇒ 无参跑完 264 个模型、打印满屏摘要、rc=0，但**一个字节都不写**

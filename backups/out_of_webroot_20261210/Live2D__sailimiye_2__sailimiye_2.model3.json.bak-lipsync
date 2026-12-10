@@ -1,0 +1,1086 @@
+{
+  "Version": 3,
+  "FileReferences": {
+    "Moc": "sailimiye_2.moc3",
+    "Textures": [
+      "texture_00.png",
+      "texture_01.png"
+    ],
+    "Motions": {
+      "complete": [
+        {
+          "File": "motion/complete.motion3.json"
+        }
+      ],
+      "effect": [
+        {
+          "File": "motion/effect.motion3.json"
+        }
+      ],
+      "home": [
+        {
+          "File": "motion/home.motion3.json"
+        }
+      ],
+      "idle": [
+        {
+          "File": "motion/idle.motion3.json",
+          "FadeInTime": 2.0,
+          "FadeOutTime": 0.5
+        }
+      ],
+      "idle1": [
+        {
+          "File": "motion/idle1.motion3.json"
+        }
+      ],
+      "idle10": [
+        {
+          "File": "motion/idle10.motion3.json"
+        }
+      ],
+      "idle11": [
+        {
+          "File": "motion/idle11.motion3.json"
+        }
+      ],
+      "idle14": [
+        {
+          "File": "motion/idle14.motion3.json"
+        }
+      ],
+      "idle15": [
+        {
+          "File": "motion/idle15.motion3.json"
+        }
+      ],
+      "idle16": [
+        {
+          "File": "motion/idle16.motion3.json"
+        }
+      ],
+      "idle18": [
+        {
+          "File": "motion/idle18.motion3.json"
+        }
+      ],
+      "idle2": [
+        {
+          "File": "motion/idle2.motion3.json"
+        }
+      ],
+      "idle20": [
+        {
+          "File": "motion/idle20.motion3.json"
+        }
+      ],
+      "idle21": [
+        {
+          "File": "motion/idle21.motion3.json"
+        }
+      ],
+      "idle22": [
+        {
+          "File": "motion/idle22.motion3.json"
+        }
+      ],
+      "idle23": [
+        {
+          "File": "motion/idle23.motion3.json"
+        }
+      ],
+      "idle24": [
+        {
+          "File": "motion/idle24.motion3.json"
+        }
+      ],
+      "idle26": [
+        {
+          "File": "motion/idle26.motion3.json"
+        }
+      ],
+      "idle27": [
+        {
+          "File": "motion/idle27.motion3.json"
+        }
+      ],
+      "idle28": [
+        {
+          "File": "motion/idle28.motion3.json"
+        }
+      ],
+      "idle29": [
+        {
+          "File": "motion/idle29.motion3.json"
+        }
+      ],
+      "idle3": [
+        {
+          "File": "motion/idle3.motion3.json"
+        }
+      ],
+      "idle30": [
+        {
+          "File": "motion/idle30.motion3.json"
+        }
+      ],
+      "idle31": [
+        {
+          "File": "motion/idle31.motion3.json"
+        }
+      ],
+      "idle34": [
+        {
+          "File": "motion/idle34.motion3.json"
+        }
+      ],
+      "idle36": [
+        {
+          "File": "motion/idle36.motion3.json"
+        }
+      ],
+      "idle37": [
+        {
+          "File": "motion/idle37.motion3.json"
+        }
+      ],
+      "idle38": [
+        {
+          "File": "motion/idle38.motion3.json"
+        }
+      ],
+      "idle39": [
+        {
+          "File": "motion/idle39.motion3.json"
+        }
+      ],
+      "idle4": [
+        {
+          "File": "motion/idle4.motion3.json"
+        }
+      ],
+      "idle41": [
+        {
+          "File": "motion/idle41.motion3.json"
+        }
+      ],
+      "idle44": [
+        {
+          "File": "motion/idle44.motion3.json"
+        }
+      ],
+      "idle45": [
+        {
+          "File": "motion/idle45.motion3.json"
+        }
+      ],
+      "idle46": [
+        {
+          "File": "motion/idle46.motion3.json"
+        }
+      ],
+      "idle47": [
+        {
+          "File": "motion/idle47.motion3.json"
+        }
+      ],
+      "idle48": [
+        {
+          "File": "motion/idle48.motion3.json"
+        }
+      ],
+      "idle5": [
+        {
+          "File": "motion/idle5.motion3.json"
+        }
+      ],
+      "idle50": [
+        {
+          "File": "motion/idle50.motion3.json"
+        }
+      ],
+      "idle52": [
+        {
+          "File": "motion/idle52.motion3.json"
+        }
+      ],
+      "idle55": [
+        {
+          "File": "motion/idle55.motion3.json"
+        }
+      ],
+      "idle56": [
+        {
+          "File": "motion/idle56.motion3.json"
+        }
+      ],
+      "idle57": [
+        {
+          "File": "motion/idle57.motion3.json"
+        }
+      ],
+      "idle6": [
+        {
+          "File": "motion/idle6.motion3.json"
+        }
+      ],
+      "idle60": [
+        {
+          "File": "motion/idle60.motion3.json"
+        }
+      ],
+      "idle61": [
+        {
+          "File": "motion/idle61.motion3.json"
+        }
+      ],
+      "idle62": [
+        {
+          "File": "motion/idle62.motion3.json"
+        }
+      ],
+      "idle63": [
+        {
+          "File": "motion/idle63.motion3.json"
+        }
+      ],
+      "idle64": [
+        {
+          "File": "motion/idle64.motion3.json"
+        }
+      ],
+      "idle65": [
+        {
+          "File": "motion/idle65.motion3.json"
+        }
+      ],
+      "idle7": [
+        {
+          "File": "motion/idle7.motion3.json"
+        }
+      ],
+      "idle8": [
+        {
+          "File": "motion/idle8.motion3.json"
+        }
+      ],
+      "idle9": [
+        {
+          "File": "motion/idle9.motion3.json"
+        }
+      ],
+      "login": [
+        {
+          "File": "motion/login.motion3.json"
+        }
+      ],
+      "mail": [
+        {
+          "File": "motion/mail.motion3.json"
+        }
+      ],
+      "main_1": [
+        {
+          "File": "motion/main_1.motion3.json"
+        }
+      ],
+      "main_2": [
+        {
+          "File": "motion/main_2.motion3.json"
+        }
+      ],
+      "main_3": [
+        {
+          "File": "motion/main_3.motion3.json"
+        }
+      ],
+      "mission": [
+        {
+          "File": "motion/mission.motion3.json"
+        }
+      ],
+      "mission_complete": [
+        {
+          "File": "motion/mission_complete.motion3.json"
+        }
+      ],
+      "touch_body": [
+        {
+          "File": "motion/touch_body.motion3.json"
+        }
+      ],
+      "touch_drag10": [
+        {
+          "File": "motion/touch_drag10.motion3.json"
+        }
+      ],
+      "touch_drag11": [
+        {
+          "File": "motion/touch_drag11.motion3.json"
+        }
+      ],
+      "touch_drag12": [
+        {
+          "File": "motion/touch_drag12.motion3.json"
+        }
+      ],
+      "touch_drag13": [
+        {
+          "File": "motion/touch_drag13.motion3.json"
+        }
+      ],
+      "touch_drag14": [
+        {
+          "File": "motion/touch_drag14.motion3.json"
+        }
+      ],
+      "touch_drag16": [
+        {
+          "File": "motion/touch_drag16.motion3.json"
+        }
+      ],
+      "touch_drag17": [
+        {
+          "File": "motion/touch_drag17.motion3.json"
+        }
+      ],
+      "touch_drag19": [
+        {
+          "File": "motion/touch_drag19.motion3.json"
+        }
+      ],
+      "touch_drag5": [
+        {
+          "File": "motion/touch_drag5.motion3.json"
+        }
+      ],
+      "touch_drag6": [
+        {
+          "File": "motion/touch_drag6.motion3.json"
+        }
+      ],
+      "touch_drag7": [
+        {
+          "File": "motion/touch_drag7.motion3.json"
+        }
+      ],
+      "touch_drag8": [
+        {
+          "File": "motion/touch_drag8.motion3.json"
+        }
+      ],
+      "touch_drag9": [
+        {
+          "File": "motion/touch_drag9.motion3.json"
+        }
+      ],
+      "touch_head": [
+        {
+          "File": "motion/touch_head.motion3.json"
+        }
+      ],
+      "touch_idle1": [
+        {
+          "File": "motion/touch_idle1.motion3.json"
+        }
+      ],
+      "touch_idle10": [
+        {
+          "File": "motion/touch_idle10.motion3.json"
+        }
+      ],
+      "touch_idle11": [
+        {
+          "File": "motion/touch_idle11.motion3.json"
+        }
+      ],
+      "touch_idle13": [
+        {
+          "File": "motion/touch_idle13.motion3.json"
+        }
+      ],
+      "touch_idle14": [
+        {
+          "File": "motion/touch_idle14.motion3.json"
+        }
+      ],
+      "touch_idle15": [
+        {
+          "File": "motion/touch_idle15.motion3.json"
+        }
+      ],
+      "touch_idle16": [
+        {
+          "File": "motion/touch_idle16.motion3.json"
+        }
+      ],
+      "touch_idle17": [
+        {
+          "File": "motion/touch_idle17.motion3.json"
+        }
+      ],
+      "touch_idle18": [
+        {
+          "File": "motion/touch_idle18.motion3.json"
+        }
+      ],
+      "touch_idle19": [
+        {
+          "File": "motion/touch_idle19.motion3.json"
+        }
+      ],
+      "touch_idle2": [
+        {
+          "File": "motion/touch_idle2.motion3.json"
+        }
+      ],
+      "touch_idle20": [
+        {
+          "File": "motion/touch_idle20.motion3.json"
+        }
+      ],
+      "touch_idle21": [
+        {
+          "File": "motion/touch_idle21.motion3.json"
+        }
+      ],
+      "touch_idle22": [
+        {
+          "File": "motion/touch_idle22.motion3.json"
+        }
+      ],
+      "touch_idle23": [
+        {
+          "File": "motion/touch_idle23.motion3.json"
+        }
+      ],
+      "touch_idle24": [
+        {
+          "File": "motion/touch_idle24.motion3.json"
+        }
+      ],
+      "touch_idle25": [
+        {
+          "File": "motion/touch_idle25.motion3.json"
+        }
+      ],
+      "touch_idle26": [
+        {
+          "File": "motion/touch_idle26.motion3.json"
+        }
+      ],
+      "touch_idle27": [
+        {
+          "File": "motion/touch_idle27.motion3.json"
+        }
+      ],
+      "touch_idle28": [
+        {
+          "File": "motion/touch_idle28.motion3.json"
+        }
+      ],
+      "touch_idle29": [
+        {
+          "File": "motion/touch_idle29.motion3.json"
+        }
+      ],
+      "touch_idle3": [
+        {
+          "File": "motion/touch_idle3.motion3.json"
+        }
+      ],
+      "touch_idle30": [
+        {
+          "File": "motion/touch_idle30.motion3.json"
+        }
+      ],
+      "touch_idle31": [
+        {
+          "File": "motion/touch_idle31.motion3.json"
+        }
+      ],
+      "touch_idle32": [
+        {
+          "File": "motion/touch_idle32.motion3.json"
+        }
+      ],
+      "touch_idle34": [
+        {
+          "File": "motion/touch_idle34.motion3.json"
+        }
+      ],
+      "touch_idle35": [
+        {
+          "File": "motion/touch_idle35.motion3.json"
+        }
+      ],
+      "touch_idle36": [
+        {
+          "File": "motion/touch_idle36.motion3.json"
+        }
+      ],
+      "touch_idle37": [
+        {
+          "File": "motion/touch_idle37.motion3.json"
+        }
+      ],
+      "touch_idle38": [
+        {
+          "File": "motion/touch_idle38.motion3.json"
+        }
+      ],
+      "touch_idle39": [
+        {
+          "File": "motion/touch_idle39.motion3.json"
+        }
+      ],
+      "touch_idle4": [
+        {
+          "File": "motion/touch_idle4.motion3.json"
+        }
+      ],
+      "touch_idle40": [
+        {
+          "File": "motion/touch_idle40.motion3.json"
+        }
+      ],
+      "touch_idle41": [
+        {
+          "File": "motion/touch_idle41.motion3.json"
+        }
+      ],
+      "touch_idle42": [
+        {
+          "File": "motion/touch_idle42.motion3.json"
+        }
+      ],
+      "touch_idle43": [
+        {
+          "File": "motion/touch_idle43.motion3.json"
+        }
+      ],
+      "touch_idle44": [
+        {
+          "File": "motion/touch_idle44.motion3.json"
+        }
+      ],
+      "touch_idle45": [
+        {
+          "File": "motion/touch_idle45.motion3.json"
+        }
+      ],
+      "touch_idle46": [
+        {
+          "File": "motion/touch_idle46.motion3.json"
+        }
+      ],
+      "touch_idle47": [
+        {
+          "File": "motion/touch_idle47.motion3.json"
+        }
+      ],
+      "touch_idle48": [
+        {
+          "File": "motion/touch_idle48.motion3.json"
+        }
+      ],
+      "touch_idle49": [
+        {
+          "File": "motion/touch_idle49.motion3.json"
+        }
+      ],
+      "touch_idle5": [
+        {
+          "File": "motion/touch_idle5.motion3.json"
+        }
+      ],
+      "touch_idle50": [
+        {
+          "File": "motion/touch_idle50.motion3.json"
+        }
+      ],
+      "touch_idle52": [
+        {
+          "File": "motion/touch_idle52.motion3.json"
+        }
+      ],
+      "touch_idle53": [
+        {
+          "File": "motion/touch_idle53.motion3.json"
+        }
+      ],
+      "touch_idle55": [
+        {
+          "File": "motion/touch_idle55.motion3.json"
+        }
+      ],
+      "touch_idle56": [
+        {
+          "File": "motion/touch_idle56.motion3.json"
+        }
+      ],
+      "touch_idle57": [
+        {
+          "File": "motion/touch_idle57.motion3.json"
+        }
+      ],
+      "touch_idle58": [
+        {
+          "File": "motion/touch_idle58.motion3.json"
+        }
+      ],
+      "touch_idle59": [
+        {
+          "File": "motion/touch_idle59.motion3.json"
+        }
+      ],
+      "touch_idle6": [
+        {
+          "File": "motion/touch_idle6.motion3.json"
+        }
+      ],
+      "touch_idle60": [
+        {
+          "File": "motion/touch_idle60.motion3.json"
+        }
+      ],
+      "touch_idle61": [
+        {
+          "File": "motion/touch_idle61.motion3.json"
+        }
+      ],
+      "touch_idle62": [
+        {
+          "File": "motion/touch_idle62.motion3.json"
+        }
+      ],
+      "touch_idle63": [
+        {
+          "File": "motion/touch_idle63.motion3.json"
+        }
+      ],
+      "touch_idle64": [
+        {
+          "File": "motion/touch_idle64.motion3.json"
+        }
+      ],
+      "touch_idle66": [
+        {
+          "File": "motion/touch_idle66.motion3.json"
+        }
+      ],
+      "touch_idle67": [
+        {
+          "File": "motion/touch_idle67.motion3.json"
+        }
+      ],
+      "touch_idle68": [
+        {
+          "File": "motion/touch_idle68.motion3.json"
+        }
+      ],
+      "touch_idle7": [
+        {
+          "File": "motion/touch_idle7.motion3.json"
+        }
+      ],
+      "touch_idle8": [
+        {
+          "File": "motion/touch_idle8.motion3.json"
+        }
+      ],
+      "touch_idle9": [
+        {
+          "File": "motion/touch_idle9.motion3.json"
+        }
+      ],
+      "touch_special": [
+        {
+          "File": "motion/touch_special.motion3.json"
+        }
+      ],
+      "wedding": [
+        {
+          "File": "motion/wedding.motion3.json"
+        }
+      ]
+    },
+    "Physics": "sailimiye_2.physics3.json"
+  },
+  "Groups": [
+    {
+      "Target": "Parameter",
+      "Name": "AngleX",
+      "Ids": [
+        "AngleX"
+      ]
+    },
+    {
+      "Target": "Parameter",
+      "Name": "AngleY",
+      "Ids": [
+        "AngleY"
+      ]
+    },
+    {
+      "Target": "Parameter",
+      "Name": "AngleZ",
+      "Ids": [
+        "AngleZ"
+      ]
+    },
+    {
+      "Target": "Parameter",
+      "Name": "EyeBlink",
+      "Ids": [
+        "ParamEyeLOpen",
+        "ParamEyeROpen"
+      ]
+    },
+    {
+      "Target": "Parameter",
+      "Name": "LipSync",
+      "Ids": [
+        "ParamMouthOpenY"
+      ]
+    }
+  ],
+  "HitAreas": [
+    {
+      "Id": "TouchHead",
+      "Name": "TouchHead"
+    },
+    {
+      "Id": "TouchBody",
+      "Name": "TouchBody"
+    },
+    {
+      "Id": "TouchSpecial",
+      "Name": "TouchSpecial"
+    },
+    {
+      "Id": "TouchDrag10",
+      "Name": "TouchDrag10"
+    },
+    {
+      "Id": "TouchDrag11",
+      "Name": "TouchDrag11"
+    },
+    {
+      "Id": "TouchDrag12",
+      "Name": "TouchDrag12"
+    },
+    {
+      "Id": "TouchDrag13",
+      "Name": "TouchDrag13"
+    },
+    {
+      "Id": "TouchDrag14",
+      "Name": "TouchDrag14"
+    },
+    {
+      "Id": "TouchDrag15",
+      "Name": "TouchDrag15"
+    },
+    {
+      "Id": "TouchDrag16",
+      "Name": "TouchDrag16"
+    },
+    {
+      "Id": "TouchDrag17",
+      "Name": "TouchDrag17"
+    },
+    {
+      "Id": "TouchDrag19",
+      "Name": "TouchDrag19"
+    },
+    {
+      "Id": "TouchDrag2",
+      "Name": "TouchDrag2"
+    },
+    {
+      "Id": "TouchDrag3",
+      "Name": "TouchDrag3"
+    },
+    {
+      "Id": "TouchDrag5",
+      "Name": "TouchDrag5"
+    },
+    {
+      "Id": "TouchDrag6",
+      "Name": "TouchDrag6"
+    },
+    {
+      "Id": "TouchDrag7",
+      "Name": "TouchDrag7"
+    },
+    {
+      "Id": "TouchDrag8",
+      "Name": "TouchDrag8"
+    },
+    {
+      "Id": "TouchDrag9",
+      "Name": "TouchDrag9"
+    },
+    {
+      "Id": "TouchIdle1",
+      "Name": "TouchIdle1"
+    },
+    {
+      "Id": "TouchIdle10",
+      "Name": "TouchIdle10"
+    },
+    {
+      "Id": "TouchIdle11",
+      "Name": "TouchIdle11"
+    },
+    {
+      "Id": "TouchIdle13",
+      "Name": "TouchIdle13"
+    },
+    {
+      "Id": "TouchIdle14",
+      "Name": "TouchIdle14"
+    },
+    {
+      "Id": "TouchIdle15",
+      "Name": "TouchIdle15"
+    },
+    {
+      "Id": "TouchIdle16",
+      "Name": "TouchIdle16"
+    },
+    {
+      "Id": "TouchIdle17",
+      "Name": "TouchIdle17"
+    },
+    {
+      "Id": "TouchIdle18",
+      "Name": "TouchIdle18"
+    },
+    {
+      "Id": "TouchIdle19",
+      "Name": "TouchIdle19"
+    },
+    {
+      "Id": "TouchIdle2",
+      "Name": "TouchIdle2"
+    },
+    {
+      "Id": "TouchIdle20",
+      "Name": "TouchIdle20"
+    },
+    {
+      "Id": "TouchIdle21",
+      "Name": "TouchIdle21"
+    },
+    {
+      "Id": "TouchIdle22",
+      "Name": "TouchIdle22"
+    },
+    {
+      "Id": "TouchIdle23",
+      "Name": "TouchIdle23"
+    },
+    {
+      "Id": "TouchIdle24",
+      "Name": "TouchIdle24"
+    },
+    {
+      "Id": "TouchIdle25",
+      "Name": "TouchIdle25"
+    },
+    {
+      "Id": "TouchIdle26",
+      "Name": "TouchIdle26"
+    },
+    {
+      "Id": "TouchIdle27",
+      "Name": "TouchIdle27"
+    },
+    {
+      "Id": "TouchIdle28",
+      "Name": "TouchIdle28"
+    },
+    {
+      "Id": "TouchIdle29",
+      "Name": "TouchIdle29"
+    },
+    {
+      "Id": "TouchIdle3",
+      "Name": "TouchIdle3"
+    },
+    {
+      "Id": "TouchIdle30",
+      "Name": "TouchIdle30"
+    },
+    {
+      "Id": "TouchIdle31",
+      "Name": "TouchIdle31"
+    },
+    {
+      "Id": "TouchIdle32",
+      "Name": "TouchIdle32"
+    },
+    {
+      "Id": "TouchIdle33",
+      "Name": "TouchIdle33"
+    },
+    {
+      "Id": "TouchIdle34",
+      "Name": "TouchIdle34"
+    },
+    {
+      "Id": "TouchIdle35",
+      "Name": "TouchIdle35"
+    },
+    {
+      "Id": "TouchIdle36",
+      "Name": "TouchIdle36"
+    },
+    {
+      "Id": "TouchIdle37",
+      "Name": "TouchIdle37"
+    },
+    {
+      "Id": "TouchIdle38",
+      "Name": "TouchIdle38"
+    },
+    {
+      "Id": "TouchIdle39",
+      "Name": "TouchIdle39"
+    },
+    {
+      "Id": "TouchIdle4",
+      "Name": "TouchIdle4"
+    },
+    {
+      "Id": "TouchIdle40",
+      "Name": "TouchIdle40"
+    },
+    {
+      "Id": "TouchIdle41",
+      "Name": "TouchIdle41"
+    },
+    {
+      "Id": "TouchIdle42",
+      "Name": "TouchIdle42"
+    },
+    {
+      "Id": "TouchIdle43",
+      "Name": "TouchIdle43"
+    },
+    {
+      "Id": "TouchIdle44",
+      "Name": "TouchIdle44"
+    },
+    {
+      "Id": "TouchIdle45",
+      "Name": "TouchIdle45"
+    },
+    {
+      "Id": "TouchIdle46",
+      "Name": "TouchIdle46"
+    },
+    {
+      "Id": "TouchIdle47",
+      "Name": "TouchIdle47"
+    },
+    {
+      "Id": "TouchIdle48",
+      "Name": "TouchIdle48"
+    },
+    {
+      "Id": "TouchIdle49",
+      "Name": "TouchIdle49"
+    },
+    {
+      "Id": "TouchIdle5",
+      "Name": "TouchIdle5"
+    },
+    {
+      "Id": "TouchIdle50",
+      "Name": "TouchIdle50"
+    },
+    {
+      "Id": "TouchIdle52",
+      "Name": "TouchIdle52"
+    },
+    {
+      "Id": "TouchIdle53",
+      "Name": "TouchIdle53"
+    },
+    {
+      "Id": "TouchIdle55",
+      "Name": "TouchIdle55"
+    },
+    {
+      "Id": "TouchIdle56",
+      "Name": "TouchIdle56"
+    },
+    {
+      "Id": "TouchIdle57",
+      "Name": "TouchIdle57"
+    },
+    {
+      "Id": "TouchIdle58",
+      "Name": "TouchIdle58"
+    },
+    {
+      "Id": "TouchIdle59",
+      "Name": "TouchIdle59"
+    },
+    {
+      "Id": "TouchIdle6",
+      "Name": "TouchIdle6"
+    },
+    {
+      "Id": "TouchIdle60",
+      "Name": "TouchIdle60"
+    },
+    {
+      "Id": "TouchIdle61",
+      "Name": "TouchIdle61"
+    },
+    {
+      "Id": "TouchIdle62",
+      "Name": "TouchIdle62"
+    },
+    {
+      "Id": "TouchIdle63",
+      "Name": "TouchIdle63"
+    },
+    {
+      "Id": "TouchIdle64",
+      "Name": "TouchIdle64"
+    },
+    {
+      "Id": "TouchIdle65",
+      "Name": "TouchIdle65"
+    },
+    {
+      "Id": "TouchIdle66",
+      "Name": "TouchIdle66"
+    },
+    {
+      "Id": "TouchIdle67",
+      "Name": "TouchIdle67"
+    },
+    {
+      "Id": "TouchIdle68",
+      "Name": "TouchIdle68"
+    },
+    {
+      "Id": "TouchIdle7",
+      "Name": "TouchIdle7"
+    },
+    {
+      "Id": "TouchIdle8",
+      "Name": "TouchIdle8"
+    },
+    {
+      "Id": "TouchIdle9",
+      "Name": "TouchIdle9"
+    }
+  ]
+}

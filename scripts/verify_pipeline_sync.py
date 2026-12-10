@@ -305,6 +305,50 @@ def _pipeline_call_sites():
 
     return called, lines_of
 
+# ═══════════════════════════════════════════════════════════════════════
+# 孤儿白名单（2026-12-10 加）
+#
+# ## 为什么需要
+# ```
+# 原实现把所有「不在管线里的 build_*.py」都记为孤儿
+# ⇒ 但其中大量是**探索/调参过程**、**文档生成工具**、**手工工具**
+# ⇒ 它们本来就不该进管线，记为孤儿是误报
+# ⇒ 24 个孤儿里只有 3 个是真需要接入的
+# ⇒ 指标永远红 ⇒ 失去意义
+# ```
+#
+# ## 每条必须带理由（防止下个会话不知道为什么豁免）
+# ═══════════════════════════════════════════════════════════════════════
+EXEMPT_ORPHANS = {
+    # ── E. 探索/调参过程（一次性，产出的是实验数据不是正式产物）──
+    'build_n_align.py': 'n_align 调参第 1 版，产出 n_align_test.json（实验）',
+    'build_n_align2.py': 'n_align 调参第 2 版，被 final 取代',
+    'build_n_align_all.py': 'n_align 全量扫描，产出 sift_full（中间件）',
+    'build_n_align_final.py': 'n_align 调参终版，用于确定参数后手工迁移',
+    'build_n_align_sift.py': 'n_align SIFT 特征实验',
+    'build_n_samesource.py': '同源判定实验（--sample 模式）',
+    'build_face_slot_subpixel.py': 'face 亚像素调参实验',
+    'build_face_slots_n.py': 'face 槽位数实验',
+    'build_face_subpixel_hi.py': 'face 高精度亚像素实验',
+
+    # ── F. 文档/索引工具（产出的是给人看的索引，不是运行时产物）──
+    'build_behavior_spec.py': '生成行为规格文档（--dump 模式）',
+    'build_docs_index.py': '文档索引生成器',
+    'build_lua_func_index.py': 'Lua 函数索引（文档用途）',
+    'build_mechanism_parity.py': '机制对照表（文档用途）',
+    'build_name_map.py': '名字映射表（文档用途）',
+    'build_port_manifest.py': '端口清单（--check 只读）',
+
+    # ── G. 手工工具（人工介入时跑，不该自动执行）──
+    'build_bgm_index.py': 'BGM 索引，带 --dir/--out/--rescan 手工参数',
+    'build_face_slot_offsets.py': 'face 偏移量手工标定产物',
+    'build_l2d_motion_pool.py': '动作池分析（--print/--reweight 分析模式）',
+    'build_physics_overrides.py': '物理覆盖手工配置',
+    'build_interaction_json.py': 'interaction.json 手工生成（--name 单模型）',
+    'build_vendor_three_entries.py': 'vendor 三入口清单（一次性）',
+}
+
+
 def check_orphan_generators():
     """① build_*.py 里**没有真实调用点**的。"""
     files = _py_files()
@@ -338,6 +382,8 @@ def check_orphan_generators():
                 'in_bootstrap': in_boot,
                 'called_by_other': indirect,
                 'pipe_lines': locs.get(b, [])[:5],
+                # 🔴 2026-12-10：白名单里的标为豁免，不算真孤儿
+                'exempt': EXEMPT_ORPHANS.get(b),
             })
     return orphans
 
@@ -801,6 +847,8 @@ def main():
         'diag_dependencies': diag_dep,
         'summary': {
             'orphan_generators': len(orph_gen),
+            # 🔴 2026-12-10：真孤儿 = 总数 - 白名单豁免数
+            'orphan_real': len([x for x in orph_gen if not x.get('exempt')]),
             'configs_not_in_pipeline': len([x for x in orph_cfg
                                             if x.get('status') == 'NOT_IN_PIPELINE']),
             'configs_partial': len([x for x in orph_cfg
@@ -863,10 +911,14 @@ def main():
 
     print('\n' + '=' * 74)
     s = report['summary']
-    print('汇总：孤儿生成器 %d ｜ 配置不在管道 %d ｜ 配置无写入点 %d ｜ .diag 依赖 %d 行'
-          % (s['orphan_generators'], s['configs_not_in_pipeline'],
-             s['configs_no_generator'], s['diag_dependencies']))
-    bad = (s['orphan_generators'] or s['configs_not_in_pipeline']
+    _og = s['orphan_generators']
+    _or = s.get('orphan_real', _og)
+    _oe = _og - _or
+    print('汇总：孤儿生成器 %d（真 %d，豁免 %d）｜ 配置不在管道 %d ｜ 配置无写入点 %d ｜ .diag 依赖 %d 行'
+          % (_og, _or, _oe,
+             s['configs_not_in_pipeline'], s['configs_no_generator'],
+             s['diag_dependencies']))
+    bad = (s.get('orphan_real', s['orphan_generators']) or s['configs_not_in_pipeline']
            or s['configs_no_generator'] or s['diag_dependencies'])
     print('结论：%s' % ('有缺口需补' if bad else '无缺口'))
     print('=' * 74)
