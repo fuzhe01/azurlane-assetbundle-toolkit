@@ -529,7 +529,18 @@
           const ix = core.getParameterIndex(pid);
           if (ix < 0) continue;
           const v = +Number(core.getParameterValueByIndex(ix)).toFixed(2);
-          if (Math.abs(v) > 0.05) out.push([pid, v]);
+          /* 🔴 2026-12-10 审核修：原来判 |v| > 0.05（以 0 为基准），
+             而 SIREN 是 |v - paramDefault(pid)| > eps
+             ⇒ 默认值非 0 的参数（如 Param69 min=0 max=10 default=10）
+               即使完全没被扰动也会被误报进 carried
+             实测：aerbien_3 的 Param69/ParamZhiYing1S17 正是这种情况 */
+          let def = 0;
+          try {
+            if (typeof core.getParameterDefaultValue === 'function') {
+              def = +Number(core.getParameterDefaultValue(ix)) || 0;
+            }
+          } catch (e2) { def = 0; }
+          if (Math.abs(v - def) > 0.05) out.push([pid, v]);
         } catch (e) { }
       }
     } catch (e) { }
@@ -543,7 +554,14 @@
       const tr = w.__l2ActionListTrace;
       if (!tr) return [];
       const v = (typeof tr === 'function') ? tr() : tr;
-      if (Array.isArray(v)) return v.slice(-12);   /* SIREN 上限 12 条 */
+      /* 🔴 2026-12-10 审核修：__l2ActionListTrace 有 3 个写入点
+         index.html :3175 (read) / :3215 (advance) / :12872 (read_al)
+         ⇒ 只读路径也写 ⇒ 原来「rings 非空」分不清"真播过"与"只是查了配置"
+         ⇒ 只保留 advance（播放成功后写的那条），对齐 SIREN rings.reads()（触发环） */
+      if (Array.isArray(v)) {
+        const adv = v.filter((x) => Array.isArray(x) && x[4] === 'advance');
+        return adv.slice(-12);   /* SIREN 上限 12 条 */
+      }
       if (v && typeof v === 'object') {
         const ks = Object.keys(v);
         return ks.slice(-12).map((k) => ({ key: k, v: v[k] }));
@@ -561,7 +579,11 @@
       for (const a of areas) {
         out.push({
           name: a.draw || a.name || '',
-          status: '未采样',      /* 我方没有 SIREN 的 spot 采样循环 */
+          /* 🔴 2026-12-10 审核修：原 status 恒 '未采样' 会伪装成"已接入但没数据"
+             实际这是从 tap.areas 的**几何区投影**，不是 SIREN 的 spot 采样
+             ⇒ 加 source 字段明确来源，status 说明是"几何投影"而非"采样缺失" */
+          status: 'geom-projection',
+          source: 'tap-geom-projection',
           bad: false,
           mx: null,
           my: null,
@@ -1154,9 +1176,13 @@
     const sAxisIds = isFull ? (s.axisIds || []) : [];
     const sPanelIdx = isFull ? s.panelIdx : null;
     const sModel = isFull ? s.model : null;
-    const sCount = isFull
-      ? (s.count || 0)
-      : Object.keys(sValues).length;
+    /* 🔴 2026-12-10 审核修：full 形态下原样用页面给的 count，不与 values 实际键数核对
+       ⇒ 那是"状态标签"，不是载荷核对
+       ⇒ 改为交叉检查：不一致时以 values 实际键数为准，并记录 mismatch */
+    const _valsN = Object.keys(sValues).length;
+    const _reported = isFull ? (s.count || 0) : _valsN;
+    const sCount = (isFull && _reported !== _valsN) ? _valsN : _reported;
+    const sCountMismatch = isFull && _reported !== _valsN;
     // 对齐 SIREN：{...paletteRead, cycle(id), reset()}
     return {
       axes: sAxes,
@@ -1166,6 +1192,7 @@
       model: sModel,
       count: sCount,
       form: isFull ? 'full' : 'values-only',
+      countMismatch: sCountMismatch,
       cycle: function (id) {
         return typeof w.__l2PaletteCycle === 'function'
           ? w.__l2PaletteCycle(id) : false;

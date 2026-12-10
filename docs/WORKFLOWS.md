@@ -16261,3 +16261,76 @@ chk('list.length === coreN', list.length === coreN);
 
 实测序列：{setOk:true, e1:{n:1,c:1}, rmOk:false, e2:{n:1,c:1}, e3:{n:0,c:0}}
 `
+
+---
+
+## WF-219 异步缓存依赖：ready 判据必须含全部数据源（2026-12-10）
+
+### 病症
+`
+同一页面同一模型，就绪瞬间读 zones 为 0，稍后读为 29
+⇒ 报出了「aerbien_3 stateParams=0」这个**错误的对照数据**
+⇒ 整组「adaerbote_3=3 / aerbien_3=0」的诊断力失效
+`
+
+### 根因
+`
+loadL2dBehavior 是 renderLive2D 内的 await（index.html:11885），写 BEHAVIOR_CACHE
+而 ready 判据只查 __l2HudCollect + __l2ModelRef，**不含 __l2Behavior(skinKey)**
+⇒ 时序无保证
+`
+
+### 判据
+`js
+// ready 判据必须覆盖该组依赖的**全部**数据源
+ready = (typeof window.__l2HudCollect === 'function')
+     && (window.__l2ModelRef && window.__l2ModelRef())
+     && (window.__l2Behavior && window.__l2Behavior(skinKey))   // ← 易漏
+`
+
+### 通用规则
+`
+每新增一个依赖异步数据的组，就要把它对应的"数据源已就绪"加进 ready 判据。
+否则该组会间歇性返回空值，而空值看起来像"数据为空"而不是"还没加载"。
+`
+
+---
+
+## WF-220 判据的三种「假绿」形态（2026-12-10 审核实证）
+
+### 形态 1：只看候选非空，不看结果成功
+`python
+# 错：判据只看"找到了 3 个候选"
+chk('找到并触发了多动作区', len(rj) > 0)
+# 实测：3 条触发全报 TypeError，仍打 ok
+
+# 对：必须解析返回值
+_okcnt = sum(1 for x in rj if _parse_ret(x).get('ok') is True)
+chk('至少一条触发成功', _okcnt > 0)
+`
+
+### 形态 2：只看"有记录"，不看记录的来源
+`
+__l2ActionListTrace 有 3 个写入点，2 个是只读路径（read / read_al）
+⇒ 「trace 非空」分不清"真播了"与"只是查了一下配置"
+⇒ 必须按标签过滤，只认 advance（播放成功后写）
+`
+
+### 形态 3：先破坏再断言"仍是坏的"（恒绿）
+`python
+# 错：先 delete，再断言 undefined
+delete window.__l2ActionListTrace
+chk('不产生 trace', typeof window.__l2ActionListTrace === 'undefined')
+# ⇒ 删除后本来就是 undefined，任何失败路径都不会写 ⇒ 永远绿
+
+# 对：写入哨兵，断言「哨兵仍在 且 长度未增」
+window.__l2ActionListTrace = [["__SENTINEL__",-1,-1,"","advance"]]
+...触发...
+chk('不新增 trace', hasSentinel && len == preLen)
+`
+
+### 母判据
+`
+每条断言都要能回答：**如果被测逻辑完全坏掉，这条会不会红？**
+若答案是"不会"，它不是断言，是装饰。
+`

@@ -98,8 +98,13 @@ try:
     for i in range(45):
         time.sleep(1)
         try:
+            # 🔴 2026-12-10 审核修：补 __l2Behavior(skinKey) 检查
+            #   zones/carried 依赖异步 loadL2dBehavior ⇒ 不含它会在冷启动读到 0
             if c.ev('typeof window.__l2HudCollect') == 'function' and \
-               c.ev('!!(window.__l2ModelRef&&window.__l2ModelRef())') is True:
+               c.ev('!!(window.__l2ModelRef&&window.__l2ModelRef())') is True and \
+               c.ev('(function(){try{var s=window.__l2HudCollect();'
+                    'return !!(s&&window.__l2Behavior&&window.__l2Behavior(s.skinKey))}'
+                    'catch(e){return false}})()') is True:
                 ready = True
                 break
         except Exception:
