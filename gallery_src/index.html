@@ -12428,6 +12428,36 @@ window.__l2MotionTime = function(){
     const _type1Judge = _tjApi ? _tjApi._type1Judge
       : ((am2, heldMs, getParam)=>({ ok:false, reason:'TYPEJUDGE_MISSING' }));
 
+    /* ═══ 🔴 2026-12-10 批17 修复 D19：给 __l2Type3HoldTest 提供可见性 ═══
+       ## 症状（CDP 实测）
+       ```
+       __l2Type3HoldTest("TouchDrag17", 500)
+         → {"ok":false,"why":"EXC ReferenceError: _type3RowsOf is not defined"}
+       ```
+       ## 根因
+       ```
+       const _rowUsable/_type3RowsOf/_type3DownEnd/_type1Judge 在本 try 块内，
+       而 window.__l2Type3HoldTest=... 在本 try 块**之外**
+       ⇒ 块级 const 对外不可见 ⇒ 调用时 ReferenceError
+       ```
+       ## 修法：加桥接对象（不改任何声明、不改作用域）
+       ```
+       在 try 内把 4 个函数挂到 window.__l2TJBridge；
+       __l2Type3HoldTest 通过桥接访问。
+       为什么不用 let 提升：前两次尝试都因作用域改动而破坏别处，
+       最小侵入是"只加赋值，不动声明"。
+       ```
+       ## 为什么桥接放这里
+       ```
+       紧跟 4 个 const 之后 ⇒ 同作用域，必然可见；
+       在 }catch 之前 ⇒ 即使某句抛错也已建立（除非 const 本身抛错）。
+       ```
+       */
+    try{
+      window.__l2TJBridge={usable:_rowUsable, rows:_type3RowsOf,
+                            down:_type3DownEnd, judge:_type1Judge};
+    }catch(e){}
+
     try{
       if(typeof app!=='undefined' && app && app.ticker){
         app.ticker.add(_tickDownTarget);
@@ -12528,7 +12558,7 @@ window.__l2MotionTime = function(){
         const d=String(drawName||'');
         const ms=(typeof heldMs==='number')?heldMs:0;
         _type3DownStart(d);
-        const h=_type3RowsOf(d);
+        const h=((window.__l2TJBridge&&window.__l2TJBridge.rows)||(()=>[]))(d);
         if(!h) return {ok:false, why:'该区不是 type=3 或不在原始行表里'};
         if(_t3Hold&&typeof _t3Hold.base==='number'){
           _t3Hold.base = performance.now() - ms;

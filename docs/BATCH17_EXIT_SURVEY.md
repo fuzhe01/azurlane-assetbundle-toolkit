@@ -193,3 +193,64 @@ py -3 scripts/diag/survey_batch17_rest.py
 | scripts/diag/probe_batch17_real_exits.py | 真名二层验证（typeof + 读载荷）|
 | scripts/diag/survey_batch17_rest.py | 12 项数据支撑盘点 |
 | scripts/diag/survey_batch17.py | 15 项实现位置盘点 |
+
+---
+
+## 2026-12-10 追加：D19 的 ReferenceError 根因已用 CDP 证实
+
+### 行号陷阱（本次最大教训）
+
+`
+CDP 的 scriptId 是**内联 <script> 块**，不是整个 index.html
+⇒ 其第 N 行 ≠ index.html 第 N 行
+实测 offset = +719（CDP 行 + 719 = 磁盘行），5/5 锚点一致
+
+⇒ 我此前所有断点都用**磁盘行号**下，实际断在 719 行之外的无关代码
+⇒ 整晚的「断点未命中」全部是行号错位造成的假信号
+`
+
+**算偏移的可复跑方法**：scripts/diag/calc_line_offset.py
+（取 CDP 脚本若干行，去磁盘找唯一匹配，算差值，多锚点交叉验证）
+
+### D19 的真实根因（CDP 断点实证）
+
+`
+磁盘 L12422-12429  const _rowUsable/_type3RowsOf/_type3DownEnd/_type1Judge
+                     —— 在 try{...} 块内（该 try 到 L12437 才 }catch）
+磁盘 L12532         window.__l2Type3HoldTest=...  —— 在 try **之外**
+
+⇒ 块级 const 对外不可见
+⇒ 调用 __l2Type3HoldTest("TouchDrag17",500)
+   报 ReferenceError: _type3RowsOf is not defined
+`
+
+### 修法（第三版，前两版都失败）
+
+`
+第一版：把 const 改成「try 前 var + 块内赋值」
+  → 用错行号 → 改坏别处 → HoldTest 从"抛错"变成"彻底不存在"
+
+第二版：用 let 声明在 try 前
+  → 同上，行号/结构判断错误 → 再次破坏
+
+第三版（当前）：**不改任何声明、不改作用域**
+  在 try 内 4 个 const 之后加桥接：
+    window.__l2TJBridge = {usable:_rowUsable, rows:_type3RowsOf,
+                           down:_type3DownEnd, judge:_type1Judge};
+  __l2Type3HoldTest 里把 _type3RowsOf(d) 改成
+    ((window.__l2TJBridge&&window.__l2TJBridge.rows)||(()=>[]))(d)
+
+为什么这次对：只加一个赋值 + 改一处调用，
+            不动 const/let/var，不动作用域。
+`
+
+### 一条通用判据
+
+`
+用 CDP 下断点前，必须先算「脚本行号 vs 文件行号」的偏移。
+  · 内联 <script> 的 scriptId 行号是**块内行号**
+  · 直接用文件行号下断点会全部落空，而且是**静默落空**
+    （CDP 不报错，只是永不命中）
+  · 这类"静默错误"最容易导致错误结论：
+    我据此写下了「执行流到不了 L12532」，而实际早到了
+`
