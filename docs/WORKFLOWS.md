@@ -16400,3 +16400,105 @@ chrome_tree.launch 能启动（9790 端口通），但连跑多个 CDP 脚本后
 每跑一个 CDP 脚本就要重启浏览器（用 chrome_tree.launch）。
 ⇒ CDP 脚本应尽量自包含：一个脚本内完成导航+切换+就绪+断言。
 `
+
+---
+
+## WF-223 「字面 True」与「恒非 None」是两种最难发现的假绿（2026-12-10）
+
+### 形态 A：判据是字面量
+`python
+chk('③ 触发后 trace 或 rings 出现内容', True, ...)   # ← 无条件 PASS
+`
+这种写法通常来自「这里不好判，先放过」的临时念头，然后忘了改。
+
+### 形态 B：判据恒真但看起来像判据
+`python
+chk('③ rings 实现路径正确', gj.get('n') is not None, ...)
+# gj['n'] = (s.rings||[]).length —— 永远是数字，永远 is not None
+`
+**判据的每个部分都要能取到"假"这个值。** 
+.length、!== undefined、	ypeof x === 'object' 这类表达式在数据存在时恒真。
+
+### 判据
+`
+把判据里的每个子表达式代入一个"实现完全坏掉"的场景，看它会不会为假。
+  True                                    → 恒真
+  rr.length is not None                  → 恒真
+  	ypeof x === 'object'（x 恒是对象时）    → 恒真
+  rr.length > 0（arr 可能空）             → 可变
+  rr[4] === 'advance'（标签可能不同）      → 可变
+`
+
+### 检查命令
+`powershell
+# 扫所有 chk 里出现字面 True 的
+Select-String -Path scripts\diag\*.py -Pattern "chk\([^,]+,\s*True\s*,"
+# 扫 is not None 这类
+Select-String -Path scripts\diag\*.py -Pattern "is not None"
+`
+
+---
+
+## WF-224 夹具的「结构性不可达」要先离线验证（2026-12-10）
+
+### 病症
+`
+verify_rings_fire 用 xiafei_4，断言永远红（或改宽松后永远绿）
+根因：
+  ① xiafei_4 的 4 个多动作 draw 全是 type=3
+     type=3 松手分支按真源 return false ⇒ ret.ok 恒 false
+  ② __l2ActionAdvance 要求「同一 draw 在 ACTION_MAP 里 ≥2 行且 ≥2 条非条件」
+     （index.html:3207-3209），而 xiafei_4 的 4 个 draw 各只占 1 行
+     ⇒ advance 结构性不可达
+`
+
+### 判据
+`
+选夹具前，先离线检查"该路径在这份数据上是否可能走通"：
+  · 触发条件（type 门槛）
+  · 索引推进条件（同 draw 多行）
+  · 数据非空条件
+  
+不满足 ⇒ 换个模型，不要改判据。
+`
+
+### 本例的可达样本
+`
+ankeleiqi_4 / touchdrag5  type=2  同 draw 2 行  action=touch_drag1
+feiteliekaer_3 / touchidle5  type=2  同 draw 5 行
+gangyishawa_3 / touchidle8   type=2  同 draw 2 行
+`
+
+---
+
+## WF-225 清单脚本必须自我声明「不是验证」（2026-12-10）
+
+### 病症
+`
+7 个 survey_*/probe_*/find_*/determine_* 脚本
+· 无断言
+· 退出码恒 0
+· docstring 只写"本脚本要做…"，没写"不判真伪"
+
+⇒ 「跑一遍 exit 0」被当成通过
+⇒ survey_hud14_live.py 甚至写了「## 判据」段，但没有任何断言执行它
+`
+
+### 修法
+`
+每个清单脚本的 docstring 必须含：
+  ## ⚠️ 本脚本是**清单工具，不是验证**
+  不做断言、不断言真伪、退出码恒 0（除非环境不可用）。
+  它的输出需要人读，不能当"通过"的凭据。
+`
+
+### 判据
+`powershell
+# 扫所有清单类脚本，确认有该声明
+Get-ChildItem scripts\diag -Filter '*.py' |
+  Where-Object { .BaseName -match '^(survey|probe|find|determine)_' } |
+  ForEach-Object {
+     = Select-String -Path .FullName -Pattern '清单工具，不是验证' -Quiet
+    if (-not ) { "缺声明: " }
+  }
+`

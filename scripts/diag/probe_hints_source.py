@@ -1,4 +1,12 @@
-"""查 SIREN 的 hintsCtl.update() 返回结构（zones/carried/rings/dots 的数据源）。"""
+"""查 SIREN 的 hintsCtl.update() 返回结构（zones/carried/rings/dots 的数据源）。
+
+## ⚠️ 本脚本是**清单工具，不是验证**
+```
+不做断言、不断言真伪、退出码恒 0（除非环境不可用）。
+它的输出需要人读，不能当"通过"的凭据。
+若要看真正的验证，请跑 verify_*.py。
+```
+"""
 import io
 import re
 import sys
@@ -19,11 +27,12 @@ print()
 print('=== ② 找 hints 模块 ===')
 import os
 import glob
-for pat in ['**/*hint*', '**/*Hint*']:
-    for f in glob.glob(os.path.join(ROOT, '.diag/ref_siren/SIREN-main/src', pat),
-                       recursive=True):
-        if os.path.isfile(f):
-            print('  ', f.replace(ROOT + '\\', ''))
+# 🔴 2026-12-10 审核修（P1-6）：glob('**/*hint*') 只中目录，不中其中文件
+#   改为 glob('**/*.js') 后按路径含 hint 过滤
+for f in glob.glob(os.path.join(ROOT, '.diag/ref_siren/SIREN-main/src/**/*.js'),
+                   recursive=True):
+    if os.path.isfile(f) and 'hint' in f.lower():
+        print('  ', f.replace(ROOT + '\\', ''))
 
 print()
 print('=== ③ 若找到 hint 模块，看它的 update 返回 ===')

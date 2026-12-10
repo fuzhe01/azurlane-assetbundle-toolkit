@@ -15,6 +15,14 @@ rings  0  ← 依赖 __l2ActionListTrace（未定义）
 ⇒ 扫 l2d_behavior 目录
 ② 查 __l2ActionListTrace 应有的形态（SIREN 的 rings.reads()）
 ```
+
+
+## ⚠️ 本脚本是**清单工具，不是验证**
+```
+不做断言、不断言真伪、退出码恒 0（除非环境不可用）。
+它的输出需要人读，不能当"通过"的凭据。
+若要看真正的验证，请跑 verify_*.py。
+```
 """
 import io
 import json
@@ -48,12 +56,13 @@ if os.path.isdir(beh_dir):
             d = json.load(io.open(os.path.join(beh_dir, fn), encoding='utf-8'))
         except Exception:
             continue
-        g = d.get('gated_params') or {}
-        c = d.get('clip_state_carry') or {}
-        s = d.get('state_set_by_group') or {}
-        ng = len(g) if isinstance(g, (dict, list)) else 0
-        nc = len(c) if isinstance(c, (dict, list)) else 0
-        ns = len(s) if isinstance(s, (dict, list)) else 0
+        # 🔴 2026-12-10 审核修（P1-4）：真实键是 stateParams / zones / motions / counts
+        #   原来查 gated_params / clip_state_carry / state_set_by_group ⇒ 全 0（假阴性）
+        sp = d.get('stateParams') or {}
+        zn = d.get('zones') or {}
+        ng = len(sp) if isinstance(sp, (dict, list)) else 0
+        nc = len(zn) if isinstance(zn, (dict, list)) else 0
+        ns = (d.get('counts') or {}).get('stateParams', 0) if isinstance(d.get('counts'), dict) else 0
         if ng or nc or ns:
             hits.append((fn.replace('.json', ''), ng, nc, ns))
 

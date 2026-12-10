@@ -280,6 +280,106 @@
    * source='no-curve-table'  都没有       ⇒ '不可用（无曲线源）'
    * ```
    */
+
+/* ═══ 批 14-2（2026-12-10 审核 P2-9）：4 个 SIREN 对齐组 ═══
+   数据源：l2d_hud_data.js 的 readZones / readCarried / readRings / readDots
+   权威：SIREN src/interaction/hints/index.js:316-328
+   此前这 4 组只加到数据层，面板零引用（DoD 6.5「定义存在 ≠ 调用可达」）
+   ═══════════════════════════════════════════════════════════ */
+
+/** zones：状态参数的 [pid, 实时值] 对 */
+function renderZones(box, zs) {
+  const arr = Array.isArray(zs) ? zs : [];
+  box.innerHTML = '';
+  const h = document.createElement('div');
+  h.className = 'l2hud-note';
+  h.textContent = '状态参数 ' + arr.length + ' 个（[参数名, 实时值]）';
+  box.appendChild(h);
+  if (!arr.length) {
+    const d = document.createElement('div');
+    d.className = 'l2hud-note';
+    d.textContent = '（该模型 l2d_behavior.stateParams 为空）';
+    box.appendChild(d);
+    return;
+  }
+  const t = document.createElement('div');
+  t.className = 'l2hud-kv';
+  t.textContent = arr.slice(0, 20).map(function (x) {
+    return String(x[0]) + '=' + (x[1] === null ? '?' : x[1]);
+  }).join('  ');
+  box.appendChild(t);
+}
+
+/** carried：偏离默认值的状态参数 */
+function renderCarried(box, cr) {
+  const arr = Array.isArray(cr) ? cr : [];
+  box.innerHTML = '';
+  const h = document.createElement('div');
+  h.className = 'l2hud-note';
+  h.textContent = '连续摆位残留 ' + arr.length + ' 个（|值-默认| > 0.05）';
+  box.appendChild(h);
+  if (!arr.length) {
+    const d = document.createElement('div');
+    d.className = 'l2hud-note';
+    d.textContent = '（无偏离默认值的参数）';
+    box.appendChild(d);
+    return;
+  }
+  const t = document.createElement('div');
+  t.className = 'l2hud-kv';
+  t.textContent = arr.slice(0, 20).map(function (x) {
+    return String(x[0]) + '=' + x[1];
+  }).join('  ');
+  box.appendChild(t);
+}
+
+/** rings：触发链（只认 advance，即播放成功后写的那条） */
+function renderRings(box, rg) {
+  const arr = Array.isArray(rg) ? rg : [];
+  box.innerHTML = '';
+  const h = document.createElement('div');
+  h.className = 'l2hud-note';
+  h.textContent = '触发链 ' + arr.length + ' 条（advance 标签，上限 12）';
+  box.appendChild(h);
+  if (!arr.length) {
+    const d = document.createElement('div');
+    d.className = 'l2hud-note';
+    d.textContent = '（还没触发过多动作区；read/read_al 已被过滤）';
+    box.appendChild(d);
+    return;
+  }
+  const t = document.createElement('div');
+  t.className = 'l2hud-kv';
+  t.textContent = arr.slice(-12).map(function (x) {
+    return '[' + String(x[0]) + ' #' + x[1] + '/' + x[2] + ' → ' + String(x[3]) + ']';
+  }).join('  ');
+  box.appendChild(t);
+}
+
+/** dots：交互点（几何区投影，不是 SIREN 的 spot 采样） */
+function renderDots(box, dt) {
+  const arr = Array.isArray(dt) ? dt : [];
+  box.innerHTML = '';
+  const h = document.createElement('div');
+  h.className = 'l2hud-note';
+  h.textContent = '交互点 ' + arr.length + ' 个（来源：几何区投影，非采样）';
+  box.appendChild(h);
+  if (!arr.length) {
+    const d = document.createElement('div');
+    d.className = 'l2hud-note';
+    d.textContent = '（tap.areas 为空）';
+    box.appendChild(d);
+    return;
+  }
+  const t = document.createElement('div');
+  t.className = 'l2hud-kv';
+  t.textContent = arr.slice(0, 15).map(function (x) {
+    return String(x.name) + '(' + String(x.status) + ')';
+  }).join('  ');
+  box.appendChild(t);
+}
+
+
   function renderDiff(box, df) {
     const src = df.source;
     if (src === 'no-curve-table') {
@@ -478,6 +578,22 @@
         const s = snap.state || {};
         return s.litCount + '/' + s.total;
       }));
+
+    /* 批 14-2（2026-12-10 审核 P2-9）：补 SIREN 对齐的 4 组
+       数据源：l2d_hud_data.js 的 readZones/readCarried/readRings/readDots
+       此前只加到数据层，面板零引用 —— DoD 6.5「定义存在 ≠ 调用可达」 */
+    _root.appendChild(section('状态参数', function (b) {
+      renderZones(b, snap.zones);
+    }, 'SIREN live.state：[[参数名, 实时值], ...]'));
+    _root.appendChild(section('连续摆位', function (b) {
+      renderCarried(b, snap.carried);
+    }, 'SIREN live.carried：偏离默认值的状态参数（|值-默认|>0.05）'));
+    _root.appendChild(section('触发链', function (b) {
+      renderRings(b, snap.rings);
+    }, 'SIREN rings.reads()：只认 advance（播放成功后写），read/read_al 已过滤'));
+    _root.appendChild(section('交互点投影', function (b) {
+      renderDots(b, snap.dots);
+    }, '几何区投影，非 SIREN 的 spot 采样'));
     _root.appendChild(section('差分', function (b) { renderDiff(b, snap.diff || {}); },
       function () {
         const d = snap.diff || {};

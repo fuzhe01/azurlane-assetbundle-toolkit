@@ -194,18 +194,61 @@ try:
         except Exception:
             pass
 
-        # 判据：只要 trace 或 rings 有内容就算通（不强制要求 trace 一定产生，
-        # 因为 __l2play 可能不走 fireTrigger 的多动作分支）
-        produced = (aj.get('ty') == '[object Array]' and (aj.get('n') or 0) > 0) or \
-                   ((gj.get('n') or 0) > 0)
-        if produced:
-            chk('③ 触发后 trace 或 rings 出现内容', True,
-                'trace n=%r rings n=%r' % (aj.get('n'), gj.get('n')))
-        else:
-            print('  ⚠️ __l2play 未产生 trace —— 说明它不走 fireTrigger 的多动作分支')
-            print('     这是 __l2play 与真实点击的差异，不是 rings 实现的缺陷')
-            chk('③ rings 实现路径正确（读到数组或 undefined 都算实现正确）',
-                gj.get('n') is not None, 'rings n=%r' % gj.get('n'))
+        # 🔴 2026-12-10 审核修（P0-1）：
+        # ```
+        # 原来 chk('③ ...', True, ...) 是**字面 True**，无条件 PASS
+        # 另一分支 `gj.get('n') is not None` —— gj['n'] 来自
+        #   (s.rings||[]).length，永远是数字，永远 is not None ⇒ 也恒真
+        # 且 docstring 声明了「④ 阴性」但文件里根本没有 ④
+        # ```
+        # 现在改为：③ 只认 advance 标签（与 verify_rings_fire 一致）
+        adv_n = c.ev('(function(){try{'
+                     'var v=window.__l2ActionListTrace;'
+                     'if(!Array.isArray(v)) return "0";'
+                     'var a=v.filter(function(x){return Array.isArray(x)&&x[4]==="advance"});'
+                     'return String(a.length);}catch(e){return "-1"}})()')
+        try:
+            adv_n = int(adv_n)
+        except Exception:
+            adv_n = -1
+        print('  advance 标签条数:', adv_n)
+        chk('③ 有 advance 标签（证明真的播了，不是只查配置）', adv_n > 0,
+            'advance=%r' % adv_n)
+
+        # ④ 阴性：补上 docstring 声明但实际缺失的这一条
+        #   用哨兵法：写一条哨兵，触发单动作区（不该产生 advance），
+        #   断言「哨兵仍在 且 advance 条数未增」
+        c.ev('(function(){try{'
+             'window.__l2ActionListTrace=[["__SENTINEL__",-1,-1,"","advance"]];'
+             'return 1}catch(e){return 0}})()')
+        mono = c.ev('(function(){try{'
+                    'var rs=window.__l2RowsOf(%s)||[];'
+                    'for(var i=0;i<rs.length;i++){'
+                    '  var al=rs[i].action_list;'
+                    '  if(Array.isArray(al)&&al.length<=1){'
+                    '    return String(rs[i].draw||"");'
+                    '  }}return ""}catch(e){return ""}})()'
+                    % json.dumps(MODEL))
+        print('  单动作区（阴性样本）:', mono or '（无）')
+        if mono:
+            c.ev('(function(){try{window.__l2FireTrigger(%s,0);return 1}'
+                 'catch(e){return 0}})()' % json.dumps(mono))
+            time.sleep(0.5)
+        post = c.ev('(function(){try{'
+                    'var v=window.__l2ActionListTrace||[];'
+                    'var sent=v.some(function(x){return Array.isArray(x)&&x[0]==="__SENTINEL__"});'
+                    'var adv=v.filter(function(x){return Array.isArray(x)&&x[4]==="advance"});'
+                    'return JSON.stringify({hasSent:sent,adv:adv.length});'
+                    '}catch(e){return JSON.stringify({err:"x"})}})()')
+        print('  阴性结果:', post)
+        pj2 = {}
+        try:
+            pj2 = json.loads(post or '{}')
+        except Exception:
+            pass
+        chk('④ 阴性：哨兵仍在且未新增 advance',
+            pj2.get('hasSent') is True and pj2.get('adv') == 1,
+            'hasSent=%r adv=%r' % (pj2.get('hasSent'), pj2.get('adv')))
 finally:
     c.close()
 

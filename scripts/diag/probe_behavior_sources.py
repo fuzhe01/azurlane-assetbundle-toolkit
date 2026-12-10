@@ -22,6 +22,14 @@ rings   ← __l2ActionListTrace（已确认定义于 L3175/3215/12872，需查�
 ```
 __l2Behavior / __l2BehaviorStats / __l2BehaviorZone
 ```
+
+
+## ⚠️ 本脚本是**清单工具，不是验证**
+```
+不做断言、不断言真伪、退出码恒 0（除非环境不可用）。
+它的输出需要人读，不能当"通过"的凭据。
+若要看真正的验证，请跑 verify_*.py。
+```
 """
 import io
 import json
@@ -124,8 +132,12 @@ try:
     print()
     print('=== ② __l2Behavior 的 stateParams ===')
     r = c.ev('(function(){try{'
+             # 🔴 2026-12-10 审核修（P1-5）：__l2Behavior 必须传模型名
+             #   index.html:3384 = BEHAVIOR_CACHE[String(m||'')] ⇒ 不传恒 null
+             'var s=window.__l2HudCollect?window.__l2HudCollect():null;'
+             'var sk=s?s.skinKey:"";'
              'var f=window.__l2Behavior;'
-             'var b=(typeof f==="function")?f():(f||null);'
+             'var b=(typeof f==="function"&&sk)?f(sk):(f||null);'
              'if(!b) return JSON.stringify({err:"null"});'
              'var sp=b.stateParams||null;'
              'return JSON.stringify({'

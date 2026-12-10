@@ -30,7 +30,17 @@ sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 import websocket  # noqa: E402
 import urllib.request  # noqa: E402
 
-MODEL = 'xiafei_4'
+# 🔴 2026-12-10 审核修（P0-2）：换夹具
+# ```
+# xiafei_4 结构性不可达：
+#   · 4 个多动作 draw 全是 type=3 ⇒ 松手分支 return false ⇒ ret.ok 恒 false
+#   · __l2ActionAdvance 要求「同一 draw 在 ACTION_MAP 里 ≥2 行且 ≥2 条非条件」
+#     （index.html:3207-3209），而 xiafei_4 的 4 个 draw 各只占 1 行
+#     ⇒ advance 结构性不可达
+# 可达样本（离线扫全库）：
+#   ankelelqi_4 / touchdrag5  type=2  2 行  action=touch_drag5
+# ```
+MODEL = 'ankeleiqi_4'   # 同 draw 2 行 + type=2 + action 非空 ⇒ ②③ 可达
 PAGE = 'http://127.0.0.1:8777/gallery_v2/index.html?ship=' + MODEL
 
 pass_ = 0
