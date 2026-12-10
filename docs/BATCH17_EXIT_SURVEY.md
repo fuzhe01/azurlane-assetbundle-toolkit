@@ -254,3 +254,40 @@ CDP 的 scriptId 是**内联 <script> 块**，不是整个 index.html
   · 这类"静默错误"最容易导致错误结论：
     我据此写下了「执行流到不了 L12532」，而实际早到了
 `
+
+---
+
+## 2026-12-10 追加：D19 修复完成（含一次遗漏的补修）
+
+### 修复结果（CDP 真页面实测）
+
+`
+__l2TJBridge      = {usable:function, rows:function, down:function, judge:function}  ✅
+__l2Type3HoldTest = function                                                          ✅
+`
+
+### 一次遗漏（必须记录）
+
+`
+我第一次只改了 1 处 _type3RowsOf 调用（__l2Type3HoldTest 里的 h=_type3RowsOf(d)），
+但实际有 3 处：
+  L12493  const h=_type3RowsOf(drawName);      ← __l2Type3HoldTest 内部
+  L12506  const h=_type3RowsOf(_t3Hold.draw);  ← _type3HoldTick 内部
+  + 桥接对象构建处
+⇒ 漏 2/3 ⇒ 调用仍报 ReferenceError
+
+教训：改「块级作用域不可见」必须把所有调用点都找齐
+      grep '_type3RowsOf(' 而不是只改报错提到的那一处
+`
+
+### 三次尝试的完整记录
+
+| 版本 | 做法 | 结果 |
+|---|---|---|
+| v1 | const → try 前 var + 块内赋值 | ❌ 用错行号（CDP≠磁盘，差719）→ 改坏别处 |
+| v2 | try 前 let 声明 | ❌ 同上 |
+| v3 | try 内加 window.__l2TJBridge 桥接 | ✅ 但只改 1/3 调用点 |
+| v3.1 | 补齐 3 处调用 | ✅ 完成 |
+
+**v1/v2 失败的共同原因**：我用了磁盘行号去改代码，但**以为是 CDP 行号对应的位置**——
+实际两者差 719 行，改的是完全无关的代码。

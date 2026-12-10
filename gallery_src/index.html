@@ -12490,7 +12490,7 @@ window.__l2MotionTime = function(){
     });
     /* 按下时调用：重置索引 + 记起点 */
     const _type3DownStart=(drawName)=>{
-      const h=_type3RowsOf(drawName);
+      const h=((window.__l2TJBridge&&window.__l2TJBridge.rows)||(()=>[]))(drawName);
       if(!h){ _t3Hold=null; return; }
       actionListIdx[String(drawName||'').toLowerCase()]=0;   /* 真源 :249 */
       _t3Hold={draw:String(drawName||'').toLowerCase(), base:performance.now()};
@@ -12503,7 +12503,7 @@ window.__l2MotionTime = function(){
       try{
         if(!_t3Hold){ _dbg.step='no-hold'; return; }
         _dbg.draw=_t3Hold.draw;
-        const h=_type3RowsOf(_t3Hold.draw);
+        const h=((window.__l2TJBridge&&window.__l2TJBridge.rows)||(()=>[]))(_t3Hold.draw);
         if(!h){ _dbg.step='no-rows'; _t3Hold=null; return; }
         const k=_t3Hold.draw;
         const n=h.list.length;
