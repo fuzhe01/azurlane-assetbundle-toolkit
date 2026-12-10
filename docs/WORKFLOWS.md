@@ -16635,3 +16635,79 @@ build_clip_state_carry.py  往 motion_chain.json 里**追加** clip_state_carry
 # 🔴 必须紧跟：前者不写 clip_state_carry，只有后者才写
 ('build_clip_state_carry.py', None, 0, ['--all', '--write']),
 `
+
+---
+
+## WF-229 Live2D 画廊页的 CDP 就绪顺序：必须先切 tab 再等模型（2026-12-10）
+
+### 病症（本轮卡了 6 轮、累计 15 分钟以上）
+`
+启动 headless Edge → 等 70s → 采样：
+  __l2Behavior : function    ← 全局，页面加载即有
+  curSkin      : object      ← 正常
+  GALLERY      : object      ← 正常
+  __l2ModelRef : **undefined**
+  __l2HudCollect: **undefined**
+⇒ 模型永远不就绪
+`
+
+### 根因
+`
+__l2ModelRef / __l2HudCollect 都在 renderLive2D() 里定义
+而 renderLive2D 只在**切换到 live2d tab** 时才被调用
+⇒ 「等 __l2ModelRef 就绪 → 切 tab」是**死锁**：
+   不切 tab 就永远没有它，也就永远等不到
+`
+
+### 正确顺序
+`
+① 等 document.readyState === 'complete'   （页面主体，实测约 41~43s）
+② **切 live2d tab**（找 #mTabs 里 dataset.k==="live2d" 的子节点并 click）
+③ 再等 __l2ModelRef() 非空                （实测再 3~10s）
+④ 再等 __l2Behavior(skinKey) 非空         （behavior 缓存异步加载）
+`
+
+### 判据
+`js
+// ② 切 tab
+(function(){var t=document.getElementById("mTabs");
+ for(var i=0;i<t.children.length;i++){var c=t.children[i];
+   if(c.dataset&&c.dataset.k==="live2d"){c.click();return "ok"}}
+ return "nf"})()
+// ③ 模型就绪
+String(!!(window.__l2HudCollect&&window.__l2ModelRef&&window.__l2ModelRef()))==="true"
+`
+
+---
+
+## WF-230 CDP 探针的 5 个必备参数与连接纪律（2026-12-10）
+
+### 启动参数（少一个就翻车）
+`
+--headless=new
+--remote-debugging-port=<port>
+--remote-allow-origins=*                          ← 缺了 websocket 握手 403
+--user-data-dir=<独立 profile>                      ← 缺了复用旧实例
+--no-first-run --no-default-browser-check
+--disable-background-timer-throttling              ← rAF 后台节流
+--enable-unsafe-swiftshader --use-angle=swiftshader ← WebGL 黑屏
+--window-size=1600,1000
+`
+
+### 连接纪律（三条）
+`
+① std 启动前按 --user-data-dir **精确**清残留
+   （绝不按进程名全杀 —— 会误伤用户自己的浏览器）
+② ws.settimeout(N) 必须有 —— 否则 recv 在页面导航时永久阻塞
+③ 断连时必须**重连**，不能只抛异常
+   （cdp_wait 会捕获 RuntimeError 后继续轮询，对着死连接轮询到超时）
+`
+
+### 启动与验证解耦（本轮实测）
+`
+Edge 的启动器进程会**立刻退出**（proc.HasExited=True），
+但真正的浏览器进程仍在跑、CDP 端口是通的。
+⇒ chrome_tree.launch 的返回值不可用于判活
+⇒ 「外部起浏览器 + 脚本只连端口」比「一条命令内起+连」稳定得多
+  入口：scripts/diag/verify_hud_group3_attach.py --port N
+`

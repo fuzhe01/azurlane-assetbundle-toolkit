@@ -959,6 +959,37 @@
         const d = w.__l2DragScale;
         return typeof d === 'function' ? d() : (typeof d === 'number' ? d : null);
       }, null),
+      /* 🔴 2026-12-10 补：set(patch) —— 对齐 SIREN src/l2d/hud/index.js:210-214
+         ```js
+         set: (patch) => {
+           if (!ctx.userView) return;
+           Object.assign(ctx.userView, patch);
+           ctx.camera?.fitModel();      // 改完必须重新 fit
+         },
+         ```
+         我方对接：
+           ctx.userView      → window.__l2UserView（对象）
+           ctx.camera.fitModel → window.__l2RefitNow()（页面已导出）
+         ⚠️ 只在 patch 里出现合法键（zoom/offX/offY）时才改，防止注入任意字段 */
+      set: function (patch) {
+        if (!patch || typeof patch !== 'object') return false;
+        const uv = w.__l2UserView;
+        if (!uv || typeof uv !== 'object') return false;
+        let touched = 0;
+        for (const k of ['zoom', 'offX', 'offY']) {
+          if (Object.prototype.hasOwnProperty.call(patch, k)
+              && typeof patch[k] === 'number' && isFinite(patch[k])) {
+            uv[k] = patch[k];
+            touched++;
+          }
+        }
+        if (!touched) return false;
+        /* 改完重新 fit（SIREN 的 ctx.camera.fitModel） */
+        try {
+          if (typeof w.__l2RefitNow === 'function') w.__l2RefitNow();
+        } catch (e) { }
+        return true;
+      },
       scale: safe(() => {
         const m = w.__l2ModelRef && w.__l2ModelRef();
         return m && m.scale ? Number(m.scale.x.toFixed(4)) : null;
