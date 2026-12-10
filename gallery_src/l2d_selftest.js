@@ -102,11 +102,47 @@
         mounted = !!window.__l2PaletteMountedFor;
         /* 切了 tab 但 20s 后仍无出口 ⇒ 重切一次（首次点击可能被吃） */
         if(cut && !hasHud && n - cutAt === 20){ cutTab(); }
-        if(hasHud && hasRef && (mounted || n - cutAt > 30)){
-          clearInterval(iv);
-          R.info.waitSec = n;
-          cb();
-          return;
+        /* 🔴 2026-12-10 修：不能「等 30s 就放行」
+           实测：aerbien_3 的 palette 诊断（独立脚本）显示完全正常
+                 axes=4 axisIds=4 values=4 form=full BANZI=759
+           而自检报 palette① FAIL ⇒ 读到的是**未挂载**状态
+           ⇒ 因为这里 `mounted || n-cutAt>30` 的兜底提前放行了 */
+        if(hasHud && hasRef){
+          /* 先查该模型**有没有**色轴参数：有就必须等挂载 */
+          var axisN = 0, hasBanzi = false;
+          try{
+            var mm = window.__l2ApplyModel
+                  || (window.__l2ModelRef && window.__l2ModelRef());
+            var cc = mm && mm.internalModel && mm.internalModel.coreModel;
+            if(cc && cc.getParameterIndex){
+              hasBanzi = cc.getParameterIndex('BANZI') >= 0;
+              var an = ['touch_drag11','touch_drag12','touch_drag13','touch_drag14'];
+              for(var k2 = 0; k2 < an.length; k2++){
+                if(cc.getParameterIndex(an[k2]) >= 0) axisN++;
+              }
+            }
+          }catch(e){}
+          R.info.preAxisN = axisN;
+          R.info.preHasBanzi = hasBanzi;
+
+          var needPalette = (axisN > 0 && hasBanzi);
+          if(needPalette){
+            /* 有轴 + 有 BANZI ⇒ 必须等挂载（最多再等 60s） */
+            if(mounted || n - cutAt > 60){
+              clearInterval(iv);
+              R.info.waitSec = n;
+              R.info.paletteWaited = mounted;
+              cb();
+              return;
+            }
+          }else{
+            /* 无轴或无 BANZI ⇒ palette 本应为 null，可以立刻跑 */
+            clearInterval(iv);
+            R.info.waitSec = n;
+            R.info.paletteWaited = false;
+            cb();
+            return;
+          }
         }
       }catch(e){}
       if(n > 240){
