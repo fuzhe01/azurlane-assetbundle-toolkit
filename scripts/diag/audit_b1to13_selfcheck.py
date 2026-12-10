@@ -44,9 +44,13 @@ if exists(p):
     s = io.open(os.path.join(ROOT, p), encoding='utf-8', errors='replace').read()
     ids = re.findall(r'\bS(\d{1,2})\b', s)
     n_ids = len(set(ids))
-    add(1, 'SIREN_ADOPTIONS.md S1-S15', n_ids >= 15,
-        '存在, 文件 %d B, 出现的 S 编号 %d 个 (最大 S%s)'
-        % (len(s), n_ids, max((int(x) for x in ids), default=0)))
+    # 🔴 审核修：S1 已被降级为「1334 无 lua 依据/待验证」⇒ 必须如实标出，
+    #   不能把「S1-S15 编号齐全」当成「15 项全部确立」
+    degraded = ('S1 的 1334 无 lua 依据' in s) or ('真源无法独立验证' in s)
+    add(1, 'SIREN_ADOPTIONS.md S1-S15', (n_ids >= 15 and not degraded),
+        '文件 %d B, S编号 %d 个(最大S%s); S1降级=%s%s'
+        % (len(s), n_ids, max((int(x) for x in ids), default=0),
+           degraded, '  ⚠️ S1 来自 SIREN 非真源' if degraded else ''))
 else:
     add(1, 'SIREN_ADOPTIONS.md', False, '文件不存在')
 
@@ -54,8 +58,13 @@ else:
 if exists('scripts/verify_pipeline_sync.py'):
     rc, out = run('py -3 scripts/verify_pipeline_sync.py', 60)
     tail = [l for l in out.split('\n') if '汇总' in l or '结论' in l]
-    add(2, 'verify_pipeline_sync.py 实跑', True,
-        'exit=%d; %s' % (rc, ' | '.join(tail)[:200]))
+    # 🔴 审核修：原来无条件 ok=True ⇒ 假绿
+    #   判据必须是「exit=0 且无『有缺口需补』」
+    #   实测 exit=1 + 结论:有缺口需补(.diag依赖59行) ⇒ 必须红
+    has_gap = ('有缺口需补' in out) or (rc != 0)
+    add(2, 'verify_pipeline_sync.py 实跑', (not has_gap),
+        'exit=%d; %s%s' % (rc, ' | '.join(tail)[:200],
+                          '  ⚠️ 未闭环(.diag依赖)' if has_gap else ''))
 else:
     add(2, 'verify_pipeline_sync.py', False, '文件不存在')
 
