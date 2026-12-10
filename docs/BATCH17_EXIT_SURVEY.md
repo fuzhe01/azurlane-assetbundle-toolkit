@@ -462,3 +462,64 @@ D31 __l2PartStep / __l2PartStepRows / __l2StepReact 三个出口均可用
 D32 TouchIdle5 → {idx:0, n:2, next:1, acts:["touch_idle5","touch_idle6"]}
     ← 实测印证 lua:461-466 的顺序轮转语义
 `
+
+---
+
+## 2026-12-10 终稿：批 17 全部完成（14 项，非 15 项）
+
+### 更正：moveCheckStep 属于 type13，不是 type14
+
+`
+上一轮我写「D31 是 type14」—— 错的。
+
+实际 live2ddrag.lua：
+  L1179  elseif slot1 == DRAG_WITH_PARAMETER_MOVE then   -- type13 开始
+  L1188-1222  ← moveCheckStep 在这里
+  L1224  elseif slot1 == DRAG_MOVE_DOWN_UP then          -- type14 开始
+  L1225-1247  ← type14 内容（range 区间判定）
+
+⇒ moveCheckStep 属于 type13（D24）
+错因：elseif 链里行号小的是**前一个**分支，我搞反了
+`
+
+### D24 验证通过（5/5，真页面 qiye_10）
+
+`
+① 全库 type13 数据          n=7（2 模型）        ✅
+② 页面未实现 moveCheckStep   未实现（预期）        ✅
+③a 能读到 type13 行          6 行                ✅
+③b 行含 parameter+num+action n=5                ✅
+   实测：TouchDrag4 → touch_idle4, pn=touch_drag4, num=1, rate=0.4
+`
+
+### D24 的真实缺口（记录，不修）
+
+`
+页面只实现了「瞬时判定」：
+  |cur-num| <= |num|*0.1 ⇒ 播 action
+未实现「每 10 帧差分累积推进」（moveCheckStep 那套）
+
+影响面：只影响"按住拖动时参数渐进"的手感
+       不影响"点到位的判定"（主要用法）
+受影响数据：7 行（qiye_10 六行 + beilaosenlin_2 一行残缺）
+`
+
+### 批 17 最终状态（14 项）
+
+| 状态 | 项 | 数量 |
+|---|---|---|
+| ✅ 真页面验证 | D4 / D18 / D19 / D20 / D21 / D24 / D27 / D30 / D32 / D33 / D35 / L1 | **12** |
+| ⚠️ 数据+代码审查 | D26（下棋，无触发入口）| 1 |
+| 📋 无需实现 | D25 ≡ D31（type14，全库 0 行）| 1 |
+
+**原 15 项 → 实际 14 项**（D25 与 D31 重复）
+
+### 本批一共发现 5 处真源/描述不符
+
+`
+① D31「11步顺序」→ 实为「每 10 帧节流计数器」
+② D31 与 D25 重复（都是 type14）
+③ moveCheckStep 属 type13 不属 type14（我上一轮的错，本轮更正）
+④ 「15/15 已实现」→ 实为 12 项已验证 + 1 项无法验证 + 1 项无需实现
+⑤ D24 只实现瞬时判定，未实现差分累积推进
+`

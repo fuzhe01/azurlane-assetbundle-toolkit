@@ -1,5 +1,30 @@
 # 批 17 D31 / D25 真源修正：「11 步顺序」与「type14」是同一件事
 
+> 🔴🔴 **2026-12-10 本文件有误，已被 `BATCH17_D24_CORRECTION.md` 更正**
+>
+> **本文的错误**：「D31 的真源分支是 DRAG_MOVE_DOWN_UP（=14）」这句话是**错的**。
+>
+> ```
+> 实际：moveCheckStep 在 live2ddrag.lua:1194-1208
+>       L1179  elseif slot1 == DRAG_WITH_PARAMETER_MOVE then   -- type13 开始
+>       L1188-1222  ← moveCheckStep 在这里（type13 内）
+>       L1224  elseif slot1 == DRAG_MOVE_DOWN_UP then          -- type14 开始
+>       L1225-1247  ← type14 的内容（range 区间判定）
+>       ⇒ moveCheckStep 属于 **type13（D24）**，不是 type14
+> ```
+>
+> **我为什么错**：只看了「L1224 是 DRAG_MOVE_DOWN_UP」就以为 L1194 在它之后，
+> 实际 elseif 链里**行号小的是前一个分支**。我把方向搞反了。
+>
+> **仍然正确的部分**：
+> - 「11 步顺序」确实是误读，moveCheckStep 是「每 10 帧的节流计数器」
+> - type14 全库 0 行数据、页面未实现
+>
+> **已更正的部分**：
+> - moveCheckStep 属于 **type13（D24）**，不属于 type14
+> - D31 与 D25 是否同一项：**仍成立**（都是 type14），但 D31 的描述「11步顺序」实际指的是 type13 的逻辑
+
+
 > 2026-12-10 逐字读真源后更正
 > 真源：`D:\AzurLaneLuaScripts\CN\view\ship\live2ddrag.lua` + `live2d.lua`
 
