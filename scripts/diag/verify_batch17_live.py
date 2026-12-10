@@ -1,31 +1,48 @@
-"""批17 真页面验证：D35 idle 门控 + D18 点击半径 + D4 吸附死区。
+"""批17 真页面验证（2026-12-10 审核后收窄范围）。
 
-## 为什么先做这三项
+## 🔴 审核结论：原 D18/D4 断言是假绿
 ```
-盘点（docs/BATCH17_SURVEY.md）结论：
-  15 项全部已有实现，缺的是判据和阴性对照
-而这三项都有一个共同特点：
-  它们的值**能通过页面出口直接读到**，不需要模拟交互
-  · D35 idle 门控 → __l2GetGate() 的 enable（idle 组应返回 null）
-  · D18 CLICK_RADIUS=30 → L2DGameConst.CLICK_RADIUS
-  · D4 VALUE_EPS=0.05   → L2DGameConst.VALUE_EPS
-⇒ 可以用真页面 + 真载荷验证，不用假装
+原脚本断言：
+  D18 CLICK_RADIUS === 30
+  D4  VALUE_EPS    === 0.05
+
+但实测：
+  Select-String gallery_src\*.js,gallery_src\*.html -Pattern 'L2DGameConst'
+  => 全库只有 1 行：l2d_game_constants.js:20  root.L2DGameConst = api;   （赋值）
+  => 零消费者
+
+真正的判定用的是 index.html 里**硬编码的 < 30**（L17762/17971/18092/19218…）：
+  if |up.x-down.x| < 30 and |up.y-down.y| < 30 then
+
+=> 断言「读一个没人读的常量」，无论判定逻辑对不对都恒绿
+=> 这正是 DoD 6.5 的「定义了没接线」
 ```
 
-## 真源
+## 本脚本现在的定位
 ```
-D35  live2ddrag.lua stateApply：idleSet.has(g) → _gateEnable = null
-D18  live2ddrag.lua:1413  abs(up.x-down.x) < 30 and abs(up.y-down.y) < 30
-D4   live2ddrag.lua:821   abs(value-target) < 0.05 ⇒ setParameterValue(target)
+只保留**有区分力**的 D35 双向断言（换用 xinnong_5，它有 14 行非 idle enable）。
+D18/D4 已删除 —— 它们需要「构造 29px/31px 坐标差并观察 checkClickAction」才能验，
+  而 checkClickAction 未暴露到 window，无法从出口触达。
+  见下方「无法验证」一节。
 ```
 
-## 判据
+## 无法验证（如实记录）
 ```
-① CLICK_RADIUS === 30（真源 lua:1413）
-② VALUE_EPS === 0.05（真源 lua:821）
-③ idle 组的 gate.enable === null（真源 stateApply 的 idleSet 分支）
-④ 非 idle 组（若有）gate.enable 是 Set 或 null（不是 undefined）
-⑤ 阴性：切到非 idle 组后，enable 行为应不同（或仍为 null 但原因不同）
+D18 CLICK_RADIUS=30
+  · 常量零消费者
+  · 真实判定硬编码在 index.html 的 4+ 处
+  · checkClickAction 未挂 window
+  => 只能靠代码审查，不能用出口验证
+
+D4 VALUE_EPS=0.05
+  · 常量在 l2d_game_constants.js:108，有使用点 L292（审核员确认）
+  · 但那个使用点是否就是 D4 语义的判定链路，未被验证
+  => 暂归「待确认」
+
+原 D35 段用 aerbien_3：
+  · 该模型带 enable 的 5 行动作全是 touch_idle1/3/5/7/9 => 全属 idleSet
+  · stateApply 永远走 idle 分支 => 「idle 下 enable=null」是该模型上的永真命题
+  => 已改为 xinnong_5（14 行非 idle enable）
 ```
 """
 import json
@@ -37,7 +54,7 @@ import websocket  # noqa: E402
 import urllib.request  # noqa: E402
 import time  # noqa: E402
 
-MODEL = 'aerbien_3'
+MODEL = 'xinnong_5'   # 有 14 行非 idle enable（aerbien_3 的 enable 全属 idle 组，无法区分）
 PAGE_URL = 'http://127.0.0.1:8777/gallery_v2/index.html?ship=' + MODEL
 
 pass_ = 0
@@ -150,15 +167,12 @@ try:
     if not ok:
         raise SystemExit(1)
 
+    # 🔴 2026-12-10 审核后删除 D18/D4 断言：
+    # 它们读 L2DGameConst（零消费者），恒绿无意义。详见文件头说明。
     print()
-    print('=== ① D18 点击半径（真源 live2ddrag.lua:1413，值 30）===')
-    r18 = c.ev('(window.L2DGameConst&&window.L2DGameConst.CLICK_RADIUS)')
-    chk('D18 CLICK_RADIUS === 30', r18 == 30, 'got=%r' % r18)
-
-    print()
-    print('=== ② D4 吸附死区（真源 live2ddrag.lua:821，值 0.05）===')
-    r4 = c.ev('(window.L2DGameConst&&window.L2DGameConst.VALUE_EPS)')
-    chk('D4 VALUE_EPS === 0.05', abs((r4 or 0) - 0.05) < 1e-9, 'got=%r' % r4)
+    print('=== ① D18 / D4：已删除（常量零消费者，无法用出口验证）===')
+    print('  D18 CLICK_RADIUS=30  → 真实判定硬编码在 index.html 4+ 处，常量无消费者')
+    print('  D4  VALUE_EPS=0.05   → 使用点存在但语义链路未确认，暂归待确认')
 
     print()
     print('=== ③ D35 idle 门控（真源 stateApply: idleSet.has(g) ⇒ enable=null）===')

@@ -15811,3 +15811,101 @@ __l2AccumBase 是 undefined —— **这不是缺陷**
 ③ 出口问题解决后 D19/D20/D26 才能做
 ④ 无出口的项：新增只读出口 / 或改用间接判据
 ```
+
+---
+
+## WF-206 slot8 实机验证：反编译产物的寄存器归属判定（2026-12-10）
+
+### 问题
+反编译 Lua 里出现「某寄存器在 A 分支被引用、但在 A 分支内从未赋值」。
+
+### 判定链（四步，每步都可复跑）
+`
+① 判寄存器是不是真全局
+   统计同仓库多个文件的顶层 local 声明数
+   本例：live2d/live2dpainting/live2ddrag 三文件顶层 local 全为 0
+   => 反编译器统一省略 local => slotN 是「每函数独立寄存器」
+
+② 算函数作用域边界
+   用 tab 缩进：从 slot0.xxx = function 起，到下一个 indent<=基线的行
+   本例 updateTrigger = L983..L1266
+
+③ 列该作用域内该寄存器的全部赋值，判断与目标行是否同一分支
+   本例 slot8 只有 2 处赋值，分属 DRAG_RELATION_XY(L1081) 与
+   DRAG_RELATION_IDLE(L1099)，与 type13 分支(L1179-1223)**互斥**
+
+④ 找「匿名临时值」证据（决定性）
+   若目标行的上一行有 math.abs(...) 且其结果**未赋给任何 slotN**，
+   而下一行又引用该 slotN => 该 slotN 就是那个临时寄存器
+   本例 L1217 math.abs 未赋值 / L1218 引用 slot8 => 确认
+   旁证：同函数 L1184 的 slot4 也是同模式
+`
+
+### 结论表述规范
+`
+推断必须标注为推断。「slot8 = |Δ|」有 4 条独立证据，
+但不是字节码直读 => 写成「有依据的推断」，不能写成「真源如此」。
+要 100% 坐实需要：原始 luac/luajit 字节码 / 游戏进程动态调试 / 第二种反编译器交叉验证。
+`
+
+### 涉及文件
+docs/SLOT8_VERIFICATION.md、scripts/diag/judge_slot8_nature.py、
+trace_slot8_controlflow.py、verify_slot8_runtime.py、judge_slot8_temp_reg.py
+
+---
+
+## WF-207 「常量零消费者」是假绿的常见形态（2026-12-10）
+
+### 症状
+断言 XXX === 30 通过，但该常量**没有任何消费方**。
+
+### 判据
+`powershell
+Select-String -Path gallery_src\*.js,gallery_src\*.html -Pattern 'CONST_NAME'
+# 若只命中 1 行（赋值点本身）=> 零消费者 => 该断言恒绿无意义
+`
+
+### 本例
+`
+L2DGameConst 全库只命中 l2d_game_constants.js:20（赋值）
+真实判定硬编码在 index.html 的 < 30（L17762/17971/18092/19218）
+=> 「CLICK_RADIUS === 30」恒绿：判定逻辑怎么写都不影响
+`
+
+### 处置
+`
+删掉该断言，并在 docstring 写明「常量零消费者，无法用出口验证，只能代码审查」
+不要保留「读一个没人读的常量」当刚性断言。
+`
+
+---
+
+## WF-208 判据失效的三种「看不见实现」形态（2026-12-10）
+
+### 形态 1：读 DOM 看不到外部 js
+`js
+document.documentElement.innerHTML.indexOf('moveCheckStep')
+`
+实测 31 个 <script src> 的 textContent 合计 **0 字节**
+=> indexOf 恒 -1 => 断言恒 True
+反证方法：拿只在外部 js 里存在、且运行时已知为真的标识符做对照（本例 MELLOW_FALLBACK_SHIFT_X）
+
+### 形态 2：调用不传参 ⇒ 恒返回默认值
+`js
+__l2ApplyDownTarget()   // 实现是 (row)=>_applyDownTarget(row)
+`
+=> 恒 false => 「无目标时返回 false」是永真命题
+=> 必须成对：传真实行断「有目标时的行为」
+
+### 形态 3：实现本身恒返回常量
+`js
+window.__l2RefitNow = () => { refit(true); return true; }
+`
+=> 「refit 返回 true」零区分力
+=> 必须改为读载荷（refit 前后的 scale/position）
+
+### 通用判据
+`
+每条断言都要回答：**如果被测逻辑坏了，这条会不会红？**
+若答案是"No"，就不是断言，是装饰。
+`

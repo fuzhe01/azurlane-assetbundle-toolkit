@@ -145,12 +145,17 @@ try:
         changed_et = (a.get('et') != b.get('et'))
         changed_wl = (a.get('wl') != b.get('wl'))
         print()
-        chk('★ 阴性: enable 类型发生变化（或 group 变化）',
-            changed_et or a.get('grp') != b.get('grp'),
-            'before=%s after=%s grp %s→%s'
+        # 🔴 2026-12-10 审核修：原来写成
+        #     `changed_et or a.get('grp') != b.get('grp')`
+        #   => enable 一点没变、只要 group 变了就判 PASS
+        #   => 实测日志 before=null after=null 却打 ok（两种原因互相掩盖）
+        #   现在去掉 group 逃生门：enable 没变就是没变。
+        chk('★ 阴性: enable 类型必须变化（不再接受 group 变化代偿）',
+            changed_et,
+            'before=%s after=%s（grp %s→%s 仅供参考）'
             % (a.get('et'), b.get('et'), a.get('grp'), b.get('grp')))
-        chk('★ 阴性: whitelist 变化（或 group 变化）',
-            changed_wl or a.get('grp') != b.get('grp'),
+        chk('★ 阴性: whitelist 必须变化',
+            changed_wl,
             'before=%r after=%r' % (a.get('wl'), b.get('wl')))
         # 关键：如果两者都没变、group 也没变 ⇒ 判据无区分力
         if not (changed_et or changed_wl or a.get('grp') != b.get('grp')):

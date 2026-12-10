@@ -27,7 +27,7 @@ sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 import websocket  # noqa: E402
 import urllib.request  # noqa: E402
 
-MODEL = 'aersasi_3'   # 有 listener_data（实测 type=1 的 change）
+MODEL = 'aersasi_3'   # 有 listener_data（实测 change[0][0] = 2，即 DRAG_CLICK 通道）
 PAGE = 'http://127.0.0.1:8777/gallery_v2/index.html?ship=' + MODEL
 
 pass_ = 0
@@ -188,7 +188,7 @@ try:
 
     # ═══ D27 listener 通道 ═══
     print()
-    print('=== D27 listener 通道（真源 live2ddrag.lua:215-233 getChangeCheckName）===')
+    print('=== D27 listener 通道【仅数据侧】（真源 live2ddrag.lua:215-233 getChangeCheckName）===')
     # ═══ 2026-12-10：__l2ChangeIn 不存在（实测 undefined）
     #     真实出口是 __l2ListenerApply（最外层）+ __l2HasAbsChangeFor
     #     而 getChangeCheckName 的实现 _listenerApplyFor 是闭包内函数，未暴露

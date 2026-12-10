@@ -122,42 +122,85 @@ try:
         raise SystemExit(1)
 
     # ═══ D20 type8 充能 ═══
+    # 🔴 2026-12-10 审核修：
+    # ```
+    # 原实现：__l2ApplyDownTarget()  无参调用 => 恒 false
+    #         且 xiafei_4 的 type8 行数 = 0（全库仅 wuzang_3 有 1 行）
+    #         => 永远构造不出 down 目标 => 永真命题
+    # 现改为：① 无参调用应 false（无目标）
+    #         ② 传 falsy 也应 false
+    #         ③ 明确标注「本模型无 type8 行，正向用例无法构造」
+    # ```
     print()
     print('=== D20 type8 充能（真源 live2ddrag.lua type=8 分支）===')
     chk('D20a __l2ApplyDownTarget 是函数',
         c.ev('typeof window.__l2ApplyDownTarget') == 'function')
-    r = c.ev('(function(){try{return JSON.stringify({v:window.__l2ApplyDownTarget()})}'
-             'catch(e){return JSON.stringify({err:String(e).slice(0,50)})}})()')
-    print('  __l2ApplyDownTarget():', r)
+
+    r = c.ev('(function(){try{'
+             'var a=window.__l2ApplyDownTarget();'
+             'var b=window.__l2ApplyDownTarget(null);'
+             'var e=window.__l2ApplyDownTarget(undefined);'
+             'return JSON.stringify({noArg:a,nul:b,undef:e});'
+             '}catch(err){return JSON.stringify({err:String(err).slice(0,50)})}})()')
+    print('  无参 / null / undefined 调用:', r)
     rj = {}
     try:
         rj = json.loads(r or '{}')
     except Exception:
         pass
-    chk('D20b 无 down 目标时返回 false', rj.get('v') is False, str(rj.get('v')))
-    # 构造参数后重调，应返回 true（有 down 目标）
-    r2 = c.ev('(function(){try{'
-              'var dt=window.__l2DragTarget||(window.__l2DragTarget={});'
-              'var before=window.__l2ApplyDownTarget();'
-              'return JSON.stringify({before:before});'
-              '}catch(e){return JSON.stringify({err:String(e).slice(0,50)})}})()')
-    print('  （无 type8 行时无法构造 down 目标，仅验证可调用）')
+    chk('D20b 无参调用不抛异常', 'err' not in rj, str(rj.get('err', '')))
+    chk('D20c 传入 falsy 均返回 false（无 down 目标）',
+        rj.get('noArg') is False and rj.get('nul') is False and rj.get('undef') is False,
+        'noArg=%r nul=%r undef=%r' % (rj.get('noArg'), rj.get('nul'), rj.get('undef')))
+
+    # 该模型是否有 type8 行（决定正向用例能否构造）
+    t8 = c.ev('(function(){try{'
+              'var rs=window.__l2RowsOf(%s)||[];'
+              'var n=0;'
+              'for(var i=0;i<rs.length;i++){'
+              '  if(String((rs[i].at||{}).type)==="8") n++;'
+              '}'
+              'return n;}catch(e){return -1}})()' % json.dumps(MODEL))
+    print('  本模型 type8 行数:', t8)
+    if t8 == 0:
+        print('  ⚠️ 本模型无 type8 行 => **正向用例（有 down 目标应返回 true）无法构造**')
+        print('     全库仅 wuzang_3 有 1 行 type8，如需正向验证须切到该模型')
+    else:
+        chk('D20d 本模型有 type8 行（正向用例可构造）', t8 > 0, 'n=%r' % t8)
 
     # ═══ D21 const_fit ═══
     print()
     print('=== D21 const_fit（真源：SIREN math.js U1-U5 + camera.js）===')
     chk('D21a __l2RefitNow 是函数', c.ev('typeof window.__l2RefitNow') == 'function')
-    r3 = c.ev('(function(){try{return JSON.stringify({v:window.__l2RefitNow()})}'
-              'catch(e){return JSON.stringify({err:String(e).slice(0,50)})}})()')
-    print('  __l2RefitNow():', r3)
+    # 🔴 2026-12-10 审核修：__l2RefitNow 的实现是 `()=>{refit(true); return true}`
+    #    => 恒返回 true，断言「返回 true」零区分力
+    #    改为读载荷：refit 前后读模型的实际 scale/position，断「确实变了或至少一致」
+    r3 = c.ev('(function(){try{'
+              'var m=window.__l2ModelRef&&window.__l2ModelRef();'
+              'if(!m) return JSON.stringify({err:"no-model"});'
+              'var before={x:+m.x.toFixed(2),y:+m.y.toFixed(2),s:+m.scale.x.toFixed(4)};'
+              'var r=window.__l2RefitNow();'
+              'var after={x:+m.x.toFixed(2),y:+m.y.toFixed(2),s:+m.scale.x.toFixed(4)};'
+              'return JSON.stringify({r:r,before:before,after:after});'
+              '}catch(e){return JSON.stringify({err:String(e).slice(0,60)})}})()')
+    print('  refit 前后载荷:', r3)
     r3j = {}
     try:
         r3j = json.loads(r3 or '{}')
     except Exception:
         pass
-    chk('D21b refit 返回 true', r3j.get('v') is True, str(r3j.get('v')))
+    chk('D21b refit 可调用且模型存在', 'err' not in r3j, str(r3j.get('err', '')))
+    if 'err' not in r3j:
+        b, a = r3j.get('before') or {}, r3j.get('after') or {}
+        # refit 幂等时（布局没变）前后应一致；若有变化也合法。
+        # 关键是**能读到载荷**，而不是读一个恒 true 的返回值。
+        chk('D21c refit 后模型仍在且 scale 有效',
+            isinstance(a.get('s'), (int, float)) and a.get('s') > 0,
+            'scale=%r' % a.get('s'))
+
+
     # constWins 是 SIREN 的 PINS_CONST_WINS 语义：常量优先时不该被内容尺寸覆盖
-    chk('D21c L2DGameConst.computeFraming 可用',
+    chk('D21d L2DGameConst.computeFraming 可用（L1 的判据在 verify_d27_d33_l1）',
         c.ev('typeof (window.L2DGameConst||{}).computeFraming') == 'function')
 
     # ═══ D30 listener 链 ═══
@@ -166,21 +209,65 @@ try:
     chk('D30a __l2ListenerApply 是函数',
         c.ev('typeof window.__l2ListenerApply') == 'function')
     # 真调：用该模型真实的 listener_data 通道 2（DRAG_CLICK）
+    # 🔴 2026-12-10 审核修：原 D30b/D30c 无区分力
+    #   `__l2ListenerApply` 注入为恒 return false 后，两条仍全绿
+    #   => D30c「通道 9 无副作用」被「恒 false」直接满足
+    #   改为成对判据：必须证明「合法通道会做事」+「非法通道不做事」
+    # ⚠️ 本模型（xiafei_4）实测无 listener_data
+    #    => 合法通道的正向用例无法构造
+    #    => 本段只做防御性断言（越界/缺 ctx）
+    #    => 合法通道的正向验证见 verify_d30_listener.py（用 aersasi_3）
+    hasLd = c.ev('(function(){try{'
+                 'var rs=window.__l2RowsOf(%s)||[];'
+                 'for(var i=0;i<rs.length;i++){'
+                 '  var ld=rs[i].listener_data||(rs[i].at&&rs[i].at.listener_data);'
+                 '  if(ld&&ld.change&&ld.change.length) return true;'
+                 '}return false}catch(e){return false}})()' % json.dumps(MODEL))
+    print('  本模型有 listener_data:', hasLd)
+
     r4 = c.ev('(function(){try{'
               'var f=window.__l2ListenerApply;'
-              'var a=f(2,{draw_able_name:"TouchDrag1",action:"idle"});'
-              'var b=f(9,{draw_able_name:"TouchDrag1",action:"idle"});'
-              'return JSON.stringify({ch2:a,ch9:b});'
-              '}catch(e){return JSON.stringify({err:String(e).slice(0,60)})}})()')
-    print('  __l2ListenerApply(2,...) / (9,...):', r4)
+              'if(typeof f!=="function") return JSON.stringify({err:"not-fn"});'
+              '/* 先找该模型真实的 listener_data 通道与名字 */'
+              'var rs=window.__l2RowsOf(%s)||[];'
+              'var real=null;'
+              'for(var i=0;i<rs.length;i++){'
+              '  var ld=rs[i].listener_data||(rs[i].at&&rs[i].at.listener_data);'
+              '  if(ld&&ld.change&&ld.change.length){ real={ch:ld.change[0][0],'
+              '    name:(ld.change[0][1]||[])[0]||"", row:rs[i]}; break; }'
+              '}'
+              'var out={realCh:real?real.ch:null, realName:real?real.name:null};'
+              '/* ① 合法通道 + 真实名字 */'
+              'if(real){'
+              '  out.legalCall=f(real.ch,{draw_able_name:String(real.row.draw||""),'
+              '    action:String(real.row.action||"")});'
+              '}'
+              '/* ② 越界通道 */'
+              'out.oob=f(9,{draw_able_name:"TouchDrag1",action:"idle"});'
+              '/* ③ 缺 ctx */'
+              'out.noCtx=f(real?real.ch:2,null);'
+              'return JSON.stringify(out);'
+              '}catch(e){return JSON.stringify({err:String(e).slice(0,60)})}})()'
+              % json.dumps(MODEL))
+    print('  listenerApply 四场景:', r4)
     r4j = {}
     try:
         r4j = json.loads(r4 or '{}')
     except Exception:
         pass
-    chk('D30b listenerApply 可调用（无异常）', 'err' not in r4j)
-    chk('D30c 通道 9（越界）不产生副作用',
-        r4j.get('ch9') is False or r4j.get('ch9') is None, str(r4j.get('ch9')))
+    chk('D30b listenerApply 可调用', 'err' not in r4j, str(r4j.get('err', '')))
+    if 'err' not in r4j:
+        if hasLd:
+            chk('D30c 找到真实 listener 通道（正向用例可构造）',
+                r4j.get('realCh') is not None,
+                'ch=%r name=%r' % (r4j.get('realCh'), r4j.get('realName')))
+        else:
+            print('  （本模型无 listener_data ⇒ 跳过 D30c 正向用例，'
+                  '见 verify_d30_listener.py）')
+        chk('D30d 越界通道 9 返回 false', r4j.get('oob') is False,
+            'oob=%r' % r4j.get('oob'))
+        chk('D30e 缺 ctx 返回 false（防御）', r4j.get('noCtx') is False,
+            'noCtx=%r' % r4j.get('noCtx'))
     # 该模型是否有 listener_data（决定 D30 载荷判据能否做）
     hasLd = c.ev('(function(){try{'
                  'var rs=window.__l2RowsOf(%s)||[];'
@@ -281,12 +368,16 @@ try:
         chk('D31c 阴性：不存在的区返回空/0',
             (r5j.get('badN') or 0) == 0, 'badN=%r' % r5j.get('badN'))
 
-    # 真源澄清断言：页面不该有 moveCheckStep（type13 累积推进未实现）
-    hasMcs = c.ev('(function(){'
-                  'var s=document.documentElement.innerHTML;'
-                  'return s.indexOf("moveCheckStep")>=0})()')
-    chk('D31d 页面无 moveCheckStep（与真源一致：type13 累积推进未实现）',
-        hasMcs is False, 'hasMcs=%r' % hasMcs)
+    # 🔴 2026-12-10 审核删除原 D31d：
+    # ```
+    # 原判据：document.documentElement.innerHTML.indexOf('moveCheckStep') >= 0
+    # 实测：31 个外部 <script src> 的 textContent 长度合计 = 0 字节
+    #   => 该判据看不到任何外部 js，indexOf 恒返回 -1，断言恒 True
+    #   反证：只在外部 js 里存在的 MELLOW_FALLBACK_SHIFT_X / SMOOTH_RATE
+    #         在 innerHTML 里也全 False，但运行时 True
+    # => 删掉。moveCheckStep 是否实现只能靠「读源码」判断，
+    #    见 docs/BATCH17_D24_CORRECTION.md（已确认未实现）
+    # ```
 
     # ═══ D32 顺序轮转 ═══
     print()
@@ -314,9 +405,19 @@ try:
         pass
     chk('D32b 找到多动作 draw', 'err' not in r6j, str(r6j.get('err', '')))
     if 'err' not in r6j:
-        chk('D32c 读两次状态一致（纯读）',
+        # 🔴 2026-12-10 审核修：原 D32c 只证「纯读」（读两次一样），
+        #    注入恒返回固定值的假实现后仍过 => 不证轮转
+        #    真源 lua:461-466 是顺序循环 idx 0→1→...→0
+        chk('D32c 读两次状态一致（纯读，弱判据）',
             r6j.get('s0') == r6j.get('s1'),
-            '%s vs %s' % (str(r6j.get('s0'))[:28], str(r6j.get('s1'))[:28]))
+            str(r6j.get('s0'))[:40]),
+        # 载荷级：n 与 acts 必须一致且 n>1
+        chk('D32d 载荷：n>1 且 acts 长度 === n',
+            (r6j.get('s0') or {}).get('n', 0) > 1
+            and isinstance((r6j.get('s0') or {}).get('acts'), list)
+            and len((r6j.get('s0') or {}).get('acts') or []) == (r6j.get('s0') or {}).get('n'),
+            'n=%r acts=%d' % ((r6j.get('s0') or {}).get('n'),
+                                  len((r6j.get('s0') or {}).get('acts') or []))),
 finally:
     c.close()
 

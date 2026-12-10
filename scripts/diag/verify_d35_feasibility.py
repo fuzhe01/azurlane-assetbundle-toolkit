@@ -52,8 +52,11 @@ for k, rows in d.items():
         continue
     n = 0
     for r in rows:
-        at = r.get('at') or {}
-        en = at.get('enable')
+        # 🔴 2026-12-10 审核修：原来查 at.enable（全库 0 行），
+        #    实际 enable 是**顶层字段**（全库 508 行 / 67 模型）
+        #    => 原脚本「全库无 enable 数据」的 exit 2 结论是错的，
+        #       而 find_d35_samples.py 用顶层 enable 找到 59 行非 idle 命中
+        en = r.get('enable')
         if en and len(en):
             n += 1
     if n:
@@ -68,7 +71,7 @@ if hits:
 print()
 if not hits:
     print('=' * 62)
-    print('🔴 无法验证 D35：全库 %d 个模型，带 enable 字段的行数为 0' % len(d))
+    print('🔴 无法验证 D35：全库 %d 个模型，带顶层 enable 字段的行数为 0' % len(d))
     print('=' * 62)
     print()
     print('结论：')
