@@ -1,0 +1,136 @@
+"""只读验证批17根因假设：_crApi / _tjApi 为 null 导致后续出口全跳过。
+
+## 假设链
+```
+L12381  const _clickCdUntil = _crApi._clickCdUntil;
+        ⇒ 若 _crApi === null ⇒ TypeError: Cannot read properties of null
+        ⇒ 被外层 try{...}catch(e){} 吞 ⇒ boot error=null
+        ⇒ L12381 之后所有出口（__l2ClickCdState / __l2ApplyDownTarget /
+          __l2TJBridge / __l2Type3HoldTest ...）全部 undefined
+        ⇒ 与实测完全吻合
+```
+
+## 只读判据
+检查这些 ApiMissing 标志：
+  __l2ClickRespApiMissing / __l2TypeJudgeApiMissing / __l2AmbientApiMissing / __l2SplitApiMissing
+若 ClickResp 为 true ⇒ 假设成立（模块没加载）
+若为 undefined ⇒ 说明连 missing 标记都没执行 ⇒ 断点更早
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+import urllib.request
+
+sys.path.insert(0, r'D:\azurlane-assetbundle-toolkit\scripts\diag')
+sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+import websocket
+import chrome_tree
+
+EDGE = r'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe'
+BASE = 'http://127.0.0.1:8777/gallery_v2/index.html'
+port = 23100
+prof = os.path.join(os.environ.get('TEMP', '.'), 'edge_api_%d' % port)
+os.makedirs(prof, exist_ok=True)
+url = '%s?ship=aerbien_3&_t=%d' % (BASE, int(time.time()))
+
+proc = chrome_tree.launch(
+    [EDGE, '--headless=new', '--remote-debugging-port=%d' % port,
+     '--remote-allow-origins=*', '--user-data-dir=' + prof,
+     '--no-first-run', '--no-default-browser-check',
+     '--noerrdialogs', '--do-not-de-elevate',
+     '--disable-background-timer-throttling',
+     '--enable-unsafe-swiftshader', '--use-angle=swiftshader',
+     '--window-size=1600,1000', url],
+    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+try:
+    for _ in range(40):
+        time.sleep(1)
+        try:
+            with urllib.request.urlopen('http://127.0.0.1:%d/json/list' % port, timeout=3) as r:
+                lst = json.loads(r.read().decode('utf-8'))
+            if [x for x in lst if 'gallery_v2' in str(x.get('url', ''))]:
+                break
+        except Exception:
+            pass
+    with urllib.request.urlopen('http://127.0.0.1:%d/json/list' % port, timeout=3) as r:
+        lst = json.loads(r.read().decode('utf-8'))
+    gp = [x for x in lst if 'gallery_v2' in str(x.get('url', ''))
+          and x.get('webSocketDebuggerUrl')]
+    ws = websocket.create_connection(gp[0]['webSocketDebuggerUrl'], timeout=25, max_size=None)
+    mid = [10]
+
+    def ev(expr):
+        mid[0] += 1
+        ws.send(json.dumps({'id': mid[0], 'method': 'Runtime.evaluate',
+                            'params': {'expression': expr, 'returnByValue': True}}))
+        while True:
+            m = json.loads(ws.recv())
+            if m.get('id') == mid[0]:
+                r = m.get('result', {})
+                if r.get('exceptionDetails'):
+                    return 'EXC:' + str(r['exceptionDetails'].get('exception', {}).get('description', ''))[:120]
+                return r.get('result', {}).get('value')
+
+    try:
+        for _ in range(60):
+            if ev('typeof window.GALLERY') in ('object', 'function'):
+                break
+            time.sleep(1)
+        CUT = ("(function(){var t=document.getElementById('mTabs');"
+               "for(var i=0;i<t.children.length;i++){var c=t.children[i];"
+               "if(c.dataset&&c.dataset.k==='live2d'){c.click();return 1}}return 0})()")
+        for _ in range(60):
+            if ev('String(!!window.__l2ApplyModel)') == 'true':
+                break
+            ev(CUT)
+            time.sleep(2)
+
+        print('=== 模块加载标志（ApiMissing）===')
+        for k in ['L2DClickResp', 'L2DTypeJudge', 'L2DAmbient', 'L2DSplit',
+                  'L2DHud', 'L2DUtil', 'L2DMotion']:
+            print('  %-22s typeof=%s' % (k, str(ev('typeof window.' + k))[:24]))
+        print()
+        for k in ['__l2ClickRespApiMissing', '__l2TypeJudgeApiMissing',
+                  '__l2AmbientApiMissing', '__l2SplitApiMissing',
+                  '__l2HudApiMissing', '__l2UtilApiMissing']:
+            print('  %-28s %s' % (k, str(ev('String(window.' + k + ')'))[:60]))
+
+        print()
+        print('=== 关键中间出口（二分断点）===')
+        for k in ['__l2Rows', '__l2ParamExecPut', '__l2RevertIdxDbg',
+                  '__l2TfDbg', '__l2ClickChainIndexRef', '__l2PendingChain']:
+            print('  %-28s %s' % (k, str(ev('typeof window.' + k))[:24]))
+
+        print()
+        print('=== boot error 全文 ===')
+        print('  ', str(ev('JSON.stringify(window.__l2BootErr||null)'))[:300])
+    finally:
+        try:
+            ws.close()
+        except Exception:
+            pass
+finally:
+    try:
+        subprocess.run(['cmd', '/c', 'taskkill', '/F', '/T', '/PID', str(proc.pid)],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
+    except Exception:
+        pass
+    try:
+        if proc.poll() is None:
+            proc.kill()
+    except Exception:
+        pass
+    try:
+        ps = ("Get-CimInstance Win32_Process -Filter \"Name='msedge.exe'\" | "
+              "Where-Object { $_.CommandLine -like '*%s*' } | "
+              "ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"
+              % prof.replace('\\', '\\\\'))
+        subprocess.run(['powershell.exe', '-NoProfile', '-Command', ps],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=25)
+    except Exception:
+        pass
+    shutil.rmtree(prof, ignore_errors=True)
