@@ -27,6 +27,24 @@ live2dextend.lua    XiaQi 系列
 ③ 更可靠：直接验 __l2RowsOf 里 type15 行的结构
 ④ 若 ③ 通过 + 代码路径已确认，则 D26 可用"数据侧 + 代码审查"作为判据
 ```
+
+## 🔴 2026-12-10 审核后明确本脚本范围
+
+```
+本脚本**只验数据侧**（type15 格数 / type16 结算数 / 事件出口初始为 undefined）。
+
+**不覆盖**：落子、AI 应手、终局判定、九格状态推进。
+
+原因：
+  · 下棋走 fireTrigger 的 t===15 分支，fireTrigger 未挂 window
+  · __l2play 播动作不触发点击链路（下棋是点击驱动）
+  · __l2XiaqiMoves/Result/Limit/AI 均为事件驱动，只在真点击棋盘时赋值
+
+若要行为验证，需其一：
+  ① 给 fireTrigger 加只读触发出口（改产品代码）
+  ② 用 CDP 模拟真实鼠标点击棋盘坐标
+  ③ 游戏内实测
+```
 """
 import json
 import sys
@@ -166,32 +184,30 @@ try:
         print('  %-22s %s' % (n, c.ev('typeof window.%s' % n)))
     print('  ⇒ 这些是"点击后才赋值"的事件型出口，启动时 undefined 属正常')
 
+    # 🔴 2026-12-10 审核后删除「尝试触发下棋」段：
+    # ```
+    # 原代码：
+    #   var rs=...; 找 at.type===15 && at.index===1 的行 → 取 rs[i].action
+    #   if(aj.get('act')){ __l2play(act,0); ... }
+    # 实测 type15 行的顶层 action = None：
+    #   draw='TouchDrag14' action=None param='a1' at={'index':1,'type':15}
+    # => aj.get('act') 恒假 => 整段静默跳过
+    # => 日志「⚠️ 未找到 index=1 的 type15 行」是**误报**（行存在，只是没 action）
+    # => 落子/AI/终局三项行为零覆盖
+    #
+    # 为什么无法做行为验证：
+    #   · 下棋走 fireTrigger 的 t===15 分支，而 fireTrigger 未挂 window
+    #   · __l2play 播动作不触发点击链路
+    #   · __l2XiaqiMoves/Result/Limit/AI 都是事件驱动出口（只在真点击棋盘时赋值）
+    # => 本脚本**只验数据侧**，行为侧需真实点击或给 fireTrigger 加出口
+    # ```
     print()
-    print('=== ③ 尝试触发一次下棋（播 a1 格 touch_drag14）===')
-    act = c.ev('(function(){try{'
-               'var rs=window.__l2RowsOf(%s)||[];'
-               'for(var i=0;i<rs.length;i++){'
-               '  var a=rs[i].at||{};'
-               '  if(Number(a.type)===15 && Number(a.index)===1){'
-               '    return JSON.stringify({draw:rs[i].draw,act:rs[i].action});'
-               '  }}return "{}"}catch(e){return "{}"}})()' % json.dumps(MODEL))
-    print('  a1 格:', act)
-    aj = {}
-    try:
-        aj = json.loads(act or '{}')
-    except Exception:
-        pass
+    print('=== ③ 行为侧：无法验证（如实记录）===')
+    print('  下棋走 fireTrigger 的 t===15 分支，而 fireTrigger 未挂 window')
+    print('  __l2play 播动作不触发点击链路')
+    print('  __l2Xiaqi* 出口均为事件驱动（只在真点击棋盘时赋值）')
+    print('  => 本脚本只验数据侧；行为侧需真实点击或给 fireTrigger 加只读出口')
 
-    if aj.get('act'):
-        print('  播:', aj['act'])
-        c.ev('(function(){try{window.__l2play(%s,0);return "ok"}'
-             'catch(e){return "EXC"}})()' % json.dumps(aj['act']))
-        time.sleep(2.5)
-        print('  播后出口:')
-        for n in ['__l2XiaqiMoves', '__l2XiaqiLimit', '__l2XiaqiResult', '__l2XiaqiAI']:
-            print('    %-22s %s' % (n, c.ev('String(window.%s)' % n)))
-    else:
-        print('  ⚠️ 未找到 index=1 的 type15 行')
 finally:
     c.close()
 

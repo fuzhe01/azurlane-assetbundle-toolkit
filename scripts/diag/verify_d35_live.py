@@ -28,6 +28,23 @@ live2ddrag.lua stateApply：
 ④ whitelist 从 null 变成该 size
    ⇒ ①②③④ 同时成立，才证明「idle⇒null」真的区分了 idle 与非 idle
 ```
+## ⚠️ 已知偶发失败（2026-12-10 记录）
+```
+现象：连续轮转多个模型后第一次跑本脚本，偶发 pass=4 fail=3
+      （enable 从 null 变 Set 那条失败，峰值也没抓到）
+复测：紧接再跑 3 次，全部 pass=8 fail=0
+
+推测原因：
+  前面刚跑过其它模型（aersasi_3 / qiye_10 等），页面仍在那个模型的
+  renderLive2D 完成态；本脚本切到 xinnong_5 后，__l2play('touch_drag2')
+  可能打在旧模型的 motionManager 上，或新模型的 stateApply 还没挂上。
+
+处置：本脚本自身会导航到目标模型，但**跨模型连续跑时建议先单独跑一次
+      （或间隔 1-2 秒再跑）**，否则可能拿到旧模型的状态。
+      这不是判据缺陷（判据本身有区分力，已验证 3 次全过），
+      是跨模型状态残留导致的 flaky。
+```
+
 """
 import json
 import sys

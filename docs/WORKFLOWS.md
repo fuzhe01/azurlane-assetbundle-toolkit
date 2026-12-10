@@ -15909,3 +15909,81 @@ window.__l2RefitNow = () => { refit(true); return true; }
 每条断言都要回答：**如果被测逻辑坏了，这条会不会红？**
 若答案是"No"，就不是断言，是装饰。
 `
+
+---
+
+## WF-209 页面出口的「参数签名」必须从实现读，不能猜（2026-12-10）
+
+### 病症
+三轮连续猜错同一个出口的参数：
+
+`
+第 1 次：ctx = {draw_able_name, action}   ← 猜的
+   __l2ListenerApply(2, ctx) 恒 false ⇒ 误判「实现坏了」
+
+第 2 次：读实现发现按通道取字段
+   ch===1 → ctx.actionName
+   ch===2 → ctx.draw
+   ch===3 → ctx.idle
+   ch===4..7 → 直接 return false
+
+第 3 次：以为通道号来自 change[0][0]
+   实际那是 **mode**，通道号是 listener_data.type
+`
+
+### 判据
+`
+调用任何页面出口前，必须先读它的**实现**确认：
+  ① 参数个数与位置
+  ② 每个参数接受什么字段名（不是"看起来像"的名字）
+  ③ 返回值的语义（true/false 分别代表什么）
+  ④ 有没有前置门槛（本例：Number(ld.type) === ch）
+
+grep 方法：
+  Select-String -Path gallery_src\index.html -Pattern 'window\.__l2Xxx\s*='
+  然后读它指向的实现函数（本例 _listenerApplyFor，index.html:5484）
+`
+
+### 为什么这次代价大
+`
+用错字段名 → 恒返回 false → 误判「实现坏了」→ 差点写下错误结论
+而且第一次的错误结论（"合法通道也返回 false"）已经写进文档里
+`
+
+### 一条通用规则
+`
+出口返回 false 时，先问：是「实现判定为否」还是「我参数传错了」？
+区分方法：传一个**已知必然为真**的输入（本例：把 listener_data.change 里的
+真实名字原样传进去），若仍 false 才是实现问题。
+`
+
+---
+
+## WF-210 数据字段的角色要逐个确认：type / mode / change 三者不同（2026-12-10）
+
+### listener_data 的结构
+`json
+{
+  "type": 1,                                    // ← 通道号（1/2/3）
+  "change": [[2, ["touch_idle30"], 0], ...]      // ← [mode, [目标名], 值]
+}
+`
+
+| 字段 | 角色 | 用在哪 |
+|---|---|---|
+| listener_data.type | 通道号 | Number(ld.type) === ch 匹配 |
+| change[i][0] | **mode**（不是通道）| 决定怎么写参数 |
+| change[i][1] | 目标名数组 | 与 matchName 比对 |
+| change[i][2] | 写入值 | xecL.put(tgt, val) |
+
+### 易错点
+`
+把 change[i][0] 当通道 ⇒ 通道判定恒不匹配 ⇒ 整条 listener 链静默失效
+`
+
+### 判据
+`
+要在页面上断言「某字段是 X 角色」，必须先找到**只有该角色才成立的**场景：
+  本例：listener_data.type=1 而 change[0][0]=2
+       两者不同 ⇒ 一定不能混用
+`
