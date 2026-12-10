@@ -16053,3 +16053,64 @@ Select-String -Path gallery_src\index.html -Pattern 'window\.__l2PaletteState\s*
 必须在文档里写明用哪种口径，否则「12」是个无法验证的数字。
 当前实际：10 组可用 + 4 组占位未实现。
 `
+
+---
+
+## WF-213 HUD「12 组」的权威定义在 SIREN hud/index.js（2026-12-10 批14）
+
+### 找到了权威来源
+`
+SIREN src/l2d/hud/index.js:182-231  的 ctx.hud.value 对象
+实际 13 个键：
+  zones / carried / rings / dots / machine / scale / motion
+  motionDiff / override / paramList / view / play / palette
+
+数据源细节：src/interaction/hints/index.js:316-328
+  state   = [[pid, +paramValue(pid).toFixed(2)], ...]   ← zones 的来源
+  carried = [[pid, value], ...] 过滤 |node.get(pid)-default| > eps
+  rings   = rings.reads()  上限 12 条
+  dots    = [{name, status, bad, mx, my, op}, ...]
+`
+
+### 「12 组」为什么数不准
+`
+SIREN 写的是 13 个键（代码事实）
+我方注释写「12 组」（估计当时没算 palette 或 scale）
+实际盘点：有载荷 10 + 空占位 4 = 14 个字段（不含 t/skinKey/group 元数据）
+⇒ 「12」这个数字本身就是错的，权威是 13
+`
+
+### 教训
+`
+遇到「N 组 / N 项」这类数字，必须找到**定义它的那一份代码**，
+而不是在自己项目里数。本项目的「12 组」是二手转述，SIREN 原码是 13。
+`
+
+---
+
+## WF-214 加新函数后必须验证「导出的键数」（2026-12-10）
+
+### 病症
+`
+在 l2d_hud_data.js 里加了 readZones/readCarried/readRings/readDots 四个函数，
+collect() 里也调用了，
+但运行时 L2DHudData 的键还是 17 个（没有那 4 个）
+⇒ 因为 return { ... } 的导出列表没加
+⇒ collect 内部的调用能用（闭包内可见），但外部拿不到、单测调不到
+`
+
+### 判据
+`powershell
+# 加函数后，两处都要查：
+Select-String -Path gallery_src/l2d_hud_data.js -Pattern 'function readZones'
+Select-String -Path gallery_src/l2d_hud_data.js -Pattern 'readZones,'
+# 然后运行时节：
+#   Object.keys(window.L2DHudData).length
+`
+
+### 通用规则
+`
+新增页面出口/工具函数时，「定义了」+「collect 里调了」还不够：
+  必须确认它在 **导出对象** 里，且运行时 Object.keys 能数到。
+这是 DoD 6.5「定义存在 ≠ 调用可达」的另一个实例。
+`

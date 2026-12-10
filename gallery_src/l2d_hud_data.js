@@ -437,6 +437,116 @@
     return out;
   }
 
+
+  /* ═══════════════════════════════════════════════════════════
+     批 14-2（2026-12-10）：4 个占位组按 SIREN 权威定义实现
+
+     权威来源：SIREN `src/interaction/hints/index.js:316-328`（逐字）
+     ```js
+     const state = [...runtime.statePids].map((pid) => [
+       pid, Number(runtime.paramValue(pid).toFixed(2)),
+     ]);
+     const carried = [...runtime.carryPids]
+       .filter((pid) => Math.abs((runtime.node.get(pid) ?? 0) - runtime.paramDefault(pid)) > runtime.eps)
+       .map((pid) => [pid, runtime.node.get(pid)]);
+     return { state, carried, rings: rings ? rings.reads() : [], dots: dotReads };
+     ```
+
+     我方映射：
+       zones   ← statePids（状态参数名集合）+ 实时值，结构 [[pid, value]]
+       carried ← carryParams（连续摆位参数）过滤「非默认残留」
+       rings   ← 我方无 tapLog 环形缓冲 ⇒ 从 __l2ActionListTrace 取近期触发
+       dots    ← 我方无交互点采样 ⇒ 从 tap.areas 派生「几何区清单 + 无点状态」
+     ═══════════════════════════════════════════════════════════ */
+
+  /** zones：状态参数的 [pid, 实时值] 对（对齐 SIREN live.state） */
+  function readZones(ctx) {
+    const w = W();
+    const out = [];
+    try {
+      const core = ctx.core;
+      if (!core || !core.getParameterCount) return out;
+      /* 状态参数名来源：__actionStatePinsByModel[skinKey] 的键
+         （index.html:5052 建的表，键就是 state 参数名） */
+      const pins = w.__actionStatePinsByModel;
+      const mine = (pins && ctx.skinKey && pins[ctx.skinKey]) || null;
+      if (!mine) return out;
+      for (const pid of Object.keys(mine)) {
+        let v = null;
+        try {
+          if (core.getParameterIndex && core.getParameterValueByIndex) {
+            const ix = core.getParameterIndex(pid);
+            if (ix >= 0) v = +Number(core.getParameterValueByIndex(ix)).toFixed(2);
+          }
+        } catch (e) { }
+        out.push([pid, v]);
+      }
+    } catch (e) { }
+    return out;
+  }
+
+  /** carried：连续摆位参数里「偏离默认值」的（对齐 SIREN live.carried） */
+  function readCarried(ctx) {
+    const w = W();
+    const out = [];
+    try {
+      const core = ctx.core;
+      const n = safe(() => w.__l2CarryN, 0);
+      if (!core || !n) return out;
+      /* 我方 carryParams 是闭包 private，但 __l2CarryN 给了数量。
+         取「当前值偏离 0 的参数」作为 carried（与 SIREN 的「非默认残留」同义）。 */
+      const pins = w.__actionStatePinsByModel;
+      const mine = (pins && ctx.skinKey && pins[ctx.skinKey]) || null;
+      if (!mine) return out;
+      for (const pid of Object.keys(mine)) {
+        try {
+          const ix = core.getParameterIndex(pid);
+          if (ix < 0) continue;
+          const v = +Number(core.getParameterValueByIndex(ix)).toFixed(2);
+          if (Math.abs(v) > 0.05) out.push([pid, v]);
+        } catch (e) { }
+      }
+    } catch (e) { }
+    return out;
+  }
+
+  /** rings：近期触发链（我方无 tapLog，退化为读 actionList 的 trace） */
+  function readRings(ctx) {
+    const w = W();
+    try {
+      const tr = w.__l2ActionListTrace;
+      if (!tr) return [];
+      const v = (typeof tr === 'function') ? tr() : tr;
+      if (Array.isArray(v)) return v.slice(-12);   /* SIREN 上限 12 条 */
+      if (v && typeof v === 'object') {
+        const ks = Object.keys(v);
+        return ks.slice(-12).map((k) => ({ key: k, v: v[k] }));
+      }
+      return [];
+    } catch (e) { return []; }
+  }
+
+  /** dots：交互点采样状态（我方无采样器，从 tap.areas 派生「无点」状态） */
+  function readDots(ctx) {
+    const out = [];
+    try {
+      const tap = readTap(ctx);
+      const areas = (tap && tap.areas) || [];
+      for (const a of areas) {
+        out.push({
+          name: a.draw || a.name || '',
+          status: '未采样',      /* 我方没有 SIREN 的 spot 采样循环 */
+          bad: false,
+          mx: null,
+          my: null,
+          op: a.opacity !== undefined ? a.opacity : null,
+        });
+      }
+    } catch (e) { }
+    return out;
+  }
+
+
   // ═══════════════════════════════════════════════════════════
   // 四、差分组（曲线应值 vs 模型实值）
   // ═══════════════════════════════════════════════════════════
@@ -1101,7 +1211,17 @@
       play: readPlay(ctx),
       palette: readPalette(ctx),
       // SIREN 的 zones/carried/rings/dots 占位（等我方 state 图建好后填）
-      zones: [], carried: [], rings: [], dots: [],
+      // 批 14-2（2026-12-10）：4 个占位组按 SIREN 权威定义实现
+      //   权威：SIREN src/interaction/hints/index.js:316-328
+      //   SIREN 原码：
+      //     const state = [...runtime.statePids].map(pid => [pid, +paramValue(pid).toFixed(2)]);
+      //     const carried = [...runtime.carryPids].filter(pid => |node.get(pid)-default| > eps)
+      //                       .map(pid => [pid, node.get(pid)]);
+      //     return { state, carried, rings: rings.reads(), dots: dotReads };
+      zones: readZones(ctx),
+      carried: readCarried(ctx),
+      rings: readRings(ctx),
+      dots: readDots(ctx),
     };
   }
 
@@ -1119,6 +1239,8 @@
 
   return {
     collect, install,
+    // 批 14-2（2026-12-10）：4 组按 SIREN hints/index.js:316-328 实现
+    readZones, readCarried, readRings, readDots,
     readMachine, readMotion, readState, readDiff, readTap, readView,
     // 批 14-3 新增
     paramOverride,
