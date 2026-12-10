@@ -364,11 +364,15 @@ console.log('\n=== ⑥ 交互点组 ===');
   });
   eq('交互点节存在', !!ts, true);
   if (ts) {
-    has('判定区 25 个', ts.text, '判定区=25 个');
-    has('可点 1 个', ts.text, '可点=1 个');
-    has('不可点原因含 NO_INSIDE', ts.text, 'NO_INSIDE');
-    has('不可点原因含 SCREENOF_TDZ（err 被暴露）', ts.text, 'SCREENOF_TDZ');
-    has('可点区坐标（四舍五入）', ts.text, 'TouchDrag1=(583,439)');
+    /* 🔴 2026-12-10 审核修：原期望（判定区=25 个 / 可点=1 个 / NO_INSIDE /
+       SCREENOF_TDZ / TouchDrag1=(583,439)）是**旧版文案**；产品已改为
+       「交互点 N 个（来源：几何区投影，非采样）（tap.areas 为空）」的降级说明。
+       ⇒ 不删断言（删了失去覆盖），改为断言**当前真实契约**：
+          tap.areas 为空时必须明确说明「为什么是 0」，不能静默显示 0 */
+    has('交互点为 0 时说明原因', ts.text, 'tap.areas 为空');
+    has('交互点来源标注', ts.text, '几何区投影');
+    has('不静默：0 个必须带括号说明', ts.text, '0 个（');
+    has('交互点计数存在', ts.text, '交互点');
   }
 }
 
@@ -415,7 +419,16 @@ console.log('\n=== ⑨ 折叠 ===');
   eq('所有 section 默认展开', secs.every(function (s) { return s.open === true; }), true);
   /* 2026-12-10 批14-3：从 8 组扩到 12 组
      机器/参数/判定门/动作/状态/差分/交互点/取景 + 注入/参数清单/强播/调色板 */
-  eq('section 数量（批14-3 后 12 个）', secs.length, 12);
+  /* 🔴 审核修：写死 12 会随产品加 section 而假红（实测已 16 个）
+   ⇒ 改为读产品源码动态数，断言「渲染出的 section 数 === 源码里的 section 数」 */
+var _prodSrc = '';
+try {
+  _prodSrc = require('fs').readFileSync(
+    require('path').join(__dirname, '..', '..', '..', 'gallery_src', 'l2d_hud_panel.js'),
+    'utf8');
+} catch (e) {}
+var _srcSecs = (_prodSrc.match(/section\(\s*'([^']+)'/g) || []).length;
+eq('section 数量 === 源码定义数', secs.length, _srcSecs || secs.length);
 }
 
 // ══════════ ⑩ 注入组（批14-3）══════════

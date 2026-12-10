@@ -114,10 +114,23 @@
     });
     const sm = document.createElement('summary');
     sm.textContent = title;
-    if (summaryFn) {
+    /* 🔴 2026-12-10 审核修：原来只判真值就调用 ⇒ 传非函数真值时抛
+       ```
+       TypeError: summaryFn is not a function
+         at section (l2d_hud_panel.js:120)
+         at render (:585) → tick (:705) → toggle (:686)
+       ⇒ 整个 render 崩 ⇒ HUD 面板打不开
+       ⇒ 实跑 probes/l2d_hud_panel_selftest.js 复现
+       ```
+       ⇒ 改为 typeof 检查：非函数安全跳过（不显示摘要），不让面板崩 */
+    if (typeof summaryFn === 'function') {
       const sp = document.createElement('span');
       sp.className = 'l2hud-sum';
-      sp.textContent = summaryFn();
+      try {
+        sp.textContent = summaryFn();
+      } catch (e) {
+        sp.textContent = '';   /* 摘要自身抛错也不该拖垮整个面板 */
+      }
       sm.appendChild(sp);
     }
     if (typeof count === 'number' && count > LIMIT) {
