@@ -16224,3 +16224,40 @@ __l2FireTrigger 的注释（index.html:13881）明写：
   ① 参数传错   ② 前置未满足   ③ 事件驱动尚未触发   ④ 真未实现
 本案例是 ③。区分方法：找产品的**真实入口**触发一次再看。
 `
+
+---
+
+## WF-218 HUD 各组的「精确对齐」判据范例（2026-12-10 批14）
+
+### 为什么「有数据」不够
+`
+paramList 组单纯断「list.length > 0」是弱判据：
+  readParamList 漏掉 300 个参数也照样 > 0
+`
+
+### 精确对齐判据
+`js
+// 拿 core 的权威计数做对照
+const coreN = core.getParameterCount();
+chk('list.length === coreN', list.length === coreN);
+// 实测：759 === 759
+`
+
+### 同理可用的对齐点
+| 组 | 对齐对象 |
+|---|---|
+| paramList | core.getParameterCount() |
+| 	ap | l2d_behavior.zones 的键数 |
+| zones | l2d_behavior.stateParams 的键数 |
+| dots | 	ap.areas.length |
+
+### 注入层的完整状态机判据（override）
+`
+必须成对，缺一条就没区分力：
+  ① 默认：list 空 + count=0
+  ② set(真实id, 值) ⇒ count 变 1
+  ③ 阴性：remove(不存在的 id) ⇒ count 不变
+  ④ clear() ⇒ count 归 0
+
+实测序列：{setOk:true, e1:{n:1,c:1}, rmOk:false, e2:{n:1,c:1}, e3:{n:0,c:0}}
+`
