@@ -178,3 +178,18 @@ py -3 scripts/diag/probe_batch17_real_exits.py
 # 12 项的数据支撑盘点
 py -3 scripts/diag/survey_batch17_rest.py
 ```
+---
+
+## 附：相关脚本清单
+
+| 脚本 | 用途 |
+|---|---|
+| scripts/diag/verify_d35_live.py | D35 完整双向验证（9 断言，抓峰值）|
+| scripts/diag/verify_d35_negative.py | D35 简化阴性对照（前后对比）|
+| scripts/diag/verify_d35_feasibility.py | 记录「什么情况下无法验证」（exit 2）|
+| scripts/diag/verify_batch17_live.py | D4/D18/D35 常量与出口（8 断言）|
+| scripts/diag/find_d35_samples.py | 找可用样本（无样本 exit 2）|
+| scripts/diag/probe_batch17_exits.py | 猜名扫描（验证我猜错多少）|
+| scripts/diag/probe_batch17_real_exits.py | 真名二层验证（typeof + 读载荷）|
+| scripts/diag/survey_batch17_rest.py | 12 项数据支撑盘点 |
+| scripts/diag/survey_batch17.py | 15 项实现位置盘点 |
