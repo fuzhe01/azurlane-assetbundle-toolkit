@@ -12578,7 +12578,7 @@ window.__l2MotionTime = function(){
         let i=(actionListIdx[k]|0); if(!(i>=0&&i<h.list.length)) i=0;
         /* ★ 结束时**松手**：否则 `_t3Hold` 残留，后台 ticker 会在两次调用之间
            继续累积并提前播掉一格 ⇒ 下一次调用读到「正在播放」被正确拦住（假红）。 */
-        _type3DownEnd();
+        ((window.__l2TJBridge&&window.__l2TJBridge.down)||(()=>{}))();
         return {ok:true, idx:i, n:h.list.length,
                 played:(_d3.step==='fired' ? String(_d3.act||'') : null),
                 step:(_d3.step||null),
@@ -13081,7 +13081,7 @@ window.__l2MotionTime = function(){
           if(i<0) return null;
           return +c.getParameterValueByIndex(i);
         }catch(e){ return null; } };
-        const r=_type1Judge(a2, heldMs, _gp2);
+        const r=((window.__l2TJBridge&&window.__l2TJBridge.judge)||(()=>{}))(a2, heldMs, _gp2);
         r.action=a2.action; r.type=a2.type;
         r.time=(typeof a2.time==='number')?a2.time:null;
         return r;
@@ -13557,7 +13557,7 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
              出口只做「喂参数、读结论」，不复制逻辑。
            ``` */
         if(t===1){
-          const _r=_type1Judge(am, _heldMsForFire, _getParam);
+          const _r=((window.__l2TJBridge&&window.__l2TJBridge.judge)||(()=>{}))(am, _heldMsForFire, _getParam);
           if(!_r.ok){
             if(_r.why==='缺参数或 num'){
               say((am.action||'')+'（type=1：缺参数或 num，不播）');
@@ -18030,7 +18030,7 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
         /* S702 `actionFor(sk.key,...)` 在某些作用域 sk.key 取不到 ⇒ 恒 null。
            统一改为「出口优先（内部处理 key）+ 老口径回退」。 */
         try{ const f=window.__l2ActionFor;
-             if(typeof f==='function'){ const r=f(String(areaName)); if(_rowUsable(r)) return r; } }catch(e){}
+             if(typeof f==='function'){ const r=f(String(areaName)); if(((window.__l2TJBridge&&window.__l2TJBridge.usable)||(()=>{}))(r)) return r; } }catch(e){}
         try{ return actionFor(sk.key, areaName); }catch(e){ return null; }
       })();
         if(!am) return {fire:true, deferMs:0};
@@ -18161,7 +18161,7 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
         /* S702 `actionFor(sk.key,...)` 在某些作用域 sk.key 取不到 ⇒ 恒 null。
            统一改为「出口优先（内部处理 key）+ 老口径回退」。 */
         try{ const f=window.__l2ActionFor;
-             if(typeof f==='function'){ const r=f(String(nm)); if(_rowUsable(r)) return r; } }catch(e){}
+             if(typeof f==='function'){ const r=f(String(nm)); if(((window.__l2TJBridge&&window.__l2TJBridge.usable)||(()=>{}))(r)) return r; } }catch(e){}
         try{ return actionFor(sk.key, nm); }catch(e){ return null; }
       })();
           /* ★ 2026-11-05 接真源四态机的 ① 段（`checkClickAction` firstActive）
@@ -19233,7 +19233,7 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
          · 为什么不同时改 6→30：分屏线是**窄带型**互动区，30px 会显著提高它被误判为点击
            的概率（那条线没有任何点击语义），风险高于收益。改动需要单独验收。 */
       const heldMs = downAt ? (performance.now() - downAt) : 0;
-      try{ _type3DownEnd(); }catch(e){ console.warn('[type3] downEnd', e); }
+      try{ ((window.__l2TJBridge&&window.__l2TJBridge.down)||(()=>{}))(); }catch(e){ console.warn('[type3] downEnd', e); }
       _heldMsForFire=heldMs;   /* ★ G2：传给 fireTrigger 的 t===1 分支 */
       /* ★★★ 2026-11-15 L4：**点击判定改为真源口径 30px**
          ## 真源逐字（live2ddrag.lua:1412-1426 checkClickAction 的 firstStop 分支）
@@ -19287,7 +19287,7 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
         /* S702 `actionFor(sk.key,...)` 在某些作用域 sk.key 取不到 ⇒ 恒 null。
            统一改为「出口优先（内部处理 key）+ 老口径回退」。 */
         try{ const f=window.__l2ActionFor;
-             if(typeof f==='function'){ const r=f(String(name)); if(_rowUsable(r)) return r; } }catch(e){}
+             if(typeof f==='function'){ const r=f(String(name)); if(((window.__l2TJBridge&&window.__l2TJBridge.usable)||(()=>{}))(r)) return r; } }catch(e){}
         try{ return actionFor(sk.key, name); }catch(e){ return null; }
       })();
             if(_am2 && _am2.action && clickDeferred(_am2.action, name, _arm2.deferMs)){
