@@ -16502,3 +16502,55 @@ Get-ChildItem scripts\diag -Filter '*.py' |
     if (-not ) { "缺声明: " }
   }
 `
+
+---
+
+## WF-226 「生成器存在 ≠ 数据已生成」—— DoD 6.5 的第三种变体（2026-12-10）
+
+### 已总结的三种形态
+`
+① 定义了函数，没人调用
+② 加了出口，调用方没切
+③ 加了字段，消费层没读
+`
+
+### 本轮遇到的第四种
+`
+④ 生成器存在、页面在读、注释描述了效果，但**数据从未生成**
+`
+
+### 实例：clip_state_carry
+`
+页面 index.html:4976 读 chainModel.clip_state_carry → 填 carryParams
+生成器 build_clip_state_carry.py 存在且能正常工作
+  （实测 feiteliekaer_4 → carry 271 个）
+页面注释描述了预期效果（「feiteliekaer_4 实测 carry 272 个」）
+但数据侧：motion_chain.json 264 个模型，clip_state_carry 全空（0/264）
+
+⇒ 中间缺了「跑生成器 + 接入管线」这一环
+`
+
+### 判据（新增一条到 DoD 6.5）
+`
+检查页面某消费逻辑时，必须同时确认：
+  ① 消费代码存在（grep 到）
+  ② **它读的数据真的存在**（打开数据文件看非空数）
+  ③ 生成器在管线里（update_pipeline.py 里有这个阶段）
+
+只看 ① 会产生「代码看着对，实际跑不起来」的假绿灯。
+`
+
+### 检查命令
+`powershell
+# 对页面里每个 chainModel.xxx / behavior.xxx 的读取，都查一遍数据是否存在
+py -3 -c "import json; o=json.load(open(r'Output\gallery_v2\motion_chain.json',encoding='utf-8')); ms=o.get('models') or {}; [print(k, sum(1 for v in ms.values() if v.get(k))) for k in ('state_params','clip_state_carry','state_set_by_group','state_sets')]"
+`
+
+### 本项目的实际数据（2026-12-10 实测）
+`
+motion_chain.json 264 模型：
+  state_params       72 非空
+  clip_state_carry    0 非空   ← 断链
+  state_set_by_group 35 非空
+  state_sets         （待查）
+`

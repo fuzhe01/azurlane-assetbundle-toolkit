@@ -49,22 +49,48 @@ for label, pats in targets.items():
     print()
     print('--- %s ---' % label)
     found = False
+    # 🔴 2026-12-10 审核修（P1-7）：原来只判行首（startswith // * /*），
+    #   不跟踪块注释状态 ⇒ 块注释正文行被误判为活代码
+    #   实测误报：index.html:4957 在 /* ═══ 2026-12-04… */ 块内
+    #             l2d_hud_data.js:446/449/452 是 JSDoc 里抄的 SIREN 源码
+    def _comment_mask(lines):
+        mask = [False] * len(lines)
+        inb = False
+        for i, l in enumerate(lines):
+            t = l.strip()
+            if inb:
+                mask[i] = True
+                if '*/' in t:
+                    inb = False
+                continue
+            if t.startswith('//'):
+                mask[i] = True
+                continue
+            if '/*' in t:
+                mask[i] = True
+                if '*/' not in t.split('/*', 1)[1]:
+                    inb = True
+                continue
+        return mask
+
     for pat in pats:
         for f in ['gallery_src/index.html', 'gallery_src/l2d_hud_data.js',
                   'gallery_src/l2d_hud_panel.js']:
-            p = ROOT + '\\' + f.replace('/', '\\')
+            fp = ROOT + '\\' + f.replace('/', '\\')
             try:
-                txt = io.open(p, encoding='utf-8', errors='replace').read()
+                txt = io.open(fp, encoding='utf-8', errors='replace').read()
             except OSError:
                 continue
+            _lines = txt.split('\n')
+            _mask = _comment_mask(_lines)
             for m in re.finditer(pat, txt):
                 line = txt[:m.start()].count('\n') + 1
-                ctx_line = txt.split('\n')[line - 1].strip()[:80]
-                # 只报非注释行
-                if not ctx_line.startswith(('//', '*', '/*')):
-                    print('  %s:%d  %s' % (f, line, ctx_line))
-                    found = True
-                    break
+                if line - 1 < len(_mask) and _mask[line - 1]:
+                    continue          # 跳过块注释/行注释内的命中
+                ctx_line = _lines[line - 1].strip()[:80]
+                print('  %s:%d  %s' % (f, line, ctx_line))
+                found = True
+                break
         if found:
             break
     if not found:
