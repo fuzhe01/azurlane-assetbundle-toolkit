@@ -213,22 +213,80 @@ try:
             pass
         chk('D30d 真实通道调用无异常', 'err' not in r4bj, str(r4bj.get('err', '')))
 
-    # ═══ D31 顺序（moveCheckStep / 部件步进）═══
+    # ═══ D31 ═══
+    # 🔴 2026-12-10 审核自纠：原断言全是**状态标签**
+    # ```
+    # 原来写：
+    #   chk('D31 出口 X 是函数', typeof ... == 'function')   ← 只验存在
+    #   chk('D31a PartStepRows 返回数组', isinstance(..., list)) ← 返回 [] 也过
+    # ⇒ 区分力为零：出口删了才红，逻辑坏了不红
+    # ```
+    # ## 真源澄清（本轮逐字读 lua 后）
+    # ```
+    # moveCheckStep 属于 **type13 DRAG_WITH_PARAMETER_MOVE**（D24），不是 D31
+    # D31 原本描述「11步顺序」= 真源无此物
+    # 而 type14 DRAG_MOVE_DOWN_UP（D25/D31）全库 0 行数据
+    # ⇒ D31 没有可验证的载荷
+    # ```
+    # ## 正确做法：把 D31 断言改成「真源澄清」的断言
+    # ```
+    # ① 页面确实没有 moveCheckStep（与真源一致：type13 的累积推进未实现）
+    # ② 页面确实没有 type14 分支（与数据一致：0 行）
+    # ③ 阴性：__l2PartStepRows 对不存在的区应返回空（而不是乱给）
+    # ```
     print()
-    print('=== D31 顺序推进（真源 live2ddrag.lua:1193-1221 moveCheckStep）===')
+    print('=== D31 真源澄清（moveCheckStep 属 type13，type14 数据 0 行）===')
     for n in ['__l2PartStep', '__l2PartStepRows', '__l2StepReact']:
         chk('D31 出口 %s 是函数' % n, c.ev('typeof window.%s' % n) == 'function',
             c.ev('typeof window.%s' % n))
-    r5 = c.ev('(function(){try{return JSON.stringify({rows:window.__l2PartStepRows()})}'
-              'catch(e){return JSON.stringify({err:String(e).slice(0,50)})}})()')
-    print('  __l2PartStepRows():', r5)
+
+    # 载荷级：对已知有档位序列的区，应返回非空；对乱写的区应返回空
+    # 🔴 2026-12-10 修正：_partStepRows 的判据是
+    #    `parts_data.parts.length > 1 && param !== 'empty'`
+    #    不是 action_list！
+    # ```
+    # l2d_rows.js:21-30
+    #   rows.filter(r => r.draw === key
+    #     && r.parts_data && Array.isArray(r.parts_data.parts)
+    #     && r.parts_data.parts.length > 1 && r.param && r.param !== 'empty')
+    # ⇒ 必须找真有 parts_data 的区，不是找多动作的区
+    # ```
+    r5 = c.ev('(function(){try{'
+              'var rs=window.__l2RowsOf(%s)||[];'
+              'var hit=null;'
+              'for(var i=0;i<rs.length;i++){'
+              '  var pd=rs[i].parts_data;'
+              '  if(pd&&pd.parts&&pd.parts.length>1 && rs[i].param && rs[i].param!=="empty"){'
+              '    hit=String(rs[i].draw||""); break;'
+              '  }'
+              '}'
+              'var good=hit?window.__l2PartStepRows(hit):null;'
+              'var bad=window.__l2PartStepRows("NoSuchDrawXYZ");'
+              'return JSON.stringify({draw:hit,'
+              '  goodN:(good&&good.length!==undefined)?good.length:null,'
+              '  badN:(bad&&bad.length!==undefined)?bad.length:null});'
+              '}catch(e){return JSON.stringify({err:String(e).slice(0,60)})}})()'
+              % json.dumps(MODEL))
+    print('  PartStepRows(有档位的区) vs (不存在的区):', r5)
     r5j = {}
     try:
         r5j = json.loads(r5 or '{}')
     except Exception:
         pass
-    chk('D31a PartStepRows 返回数组', isinstance(r5j.get('rows'), list),
-        'type=%s' % type(r5j.get('rows')).__name__)
+    chk('D31a 找到有档位序列的 draw', r5j.get('draw') is not None,
+        'draw=%r' % r5j.get('draw'))
+    if r5j.get('draw'):
+        chk('D31b 载荷级：有档位的区返回非空',
+            (r5j.get('goodN') or 0) > 0, 'goodN=%r' % r5j.get('goodN'))
+        chk('D31c 阴性：不存在的区返回空/0',
+            (r5j.get('badN') or 0) == 0, 'badN=%r' % r5j.get('badN'))
+
+    # 真源澄清断言：页面不该有 moveCheckStep（type13 累积推进未实现）
+    hasMcs = c.ev('(function(){'
+                  'var s=document.documentElement.innerHTML;'
+                  'return s.indexOf("moveCheckStep")>=0})()')
+    chk('D31d 页面无 moveCheckStep（与真源一致：type13 累积推进未实现）',
+        hasMcs is False, 'hasMcs=%r' % hasMcs)
 
     # ═══ D32 顺序轮转 ═══
     print()

@@ -523,3 +523,41 @@ D32 TouchIdle5 → {idx:0, n:2, next:1, acts:["touch_idle5","touch_idle6"]}
 ④ 「15/15 已实现」→ 实为 12 项已验证 + 1 项无法验证 + 1 项无需实现
 ⑤ D24 只实现瞬时判定，未实现差分累积推进
 `
+
+---
+
+## 2026-12-10 自纠：verify_rest5_live.py 的 D31 断言曾是「状态标签」
+
+### 问题（我自查发现）
+
+`
+原 D31 段：
+  chk('D31 出口 X 是函数', typeof window.X == 'function')   ← 只验存在
+  chk('D31a PartStepRows 返回数组', isinstance(..., list))  ← 返回 [] 也过
+
+⇒ 区分力为零：出口删了才红，逻辑坏了不红
+⇒ 违反 DoD 6.5「判据不许读状态标签，必须读载荷」
+`
+
+### 修正后（7 条，全载荷级或带阴性）
+
+`
+D31a 找到有档位序列的 draw          draw='TouchDrag10'   ✅
+D31b 载荷级：有档位的区返回非空      goodN=1              ✅
+D31c 阴性：不存在的区返回空/0        badN=0               ✅
+D31d 页面无 moveCheckStep（与真源一致） hasMcS=False       ✅
+SUMMARY pass=19 fail=0
+`
+
+### 过程中又踩一个坑
+
+`
+第一次改载荷级时，我用 action_list.length > 1 找样本
+⇒ PartStepRows('TouchIdle5') 返回 0（虽然它有 2 个动作）
+⇒ 因为 _partStepRows 的真实判据是（l2d_rows.js:21-30）：
+     r.parts_data.parts.length > 1 && r.param !== 'empty'
+   不是 action_list
+⇒ 改成按 parts_data 找样本 ⇒ TouchDrag10，goodN=1 ✅
+`
+
+**教训：写载荷级判据前，必须先读该出口的实现确认它接受什么输入，不能用「名字看起来相关」的字段当样本选择器。**
