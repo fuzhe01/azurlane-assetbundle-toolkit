@@ -26,7 +26,10 @@ sys.stdout.reconfigure(encoding='utf-8')
 
 ROOT = r'D:\azurlane-assetbundle-toolkit'
 PREF = os.path.join(ROOT, '.diag', 'stopdrag')
-PORT_URL = int(os.environ.get('GALLERY_PORT', '8778'))
+# 🔴 2026-12-10 修：默认端口 8778 是错的 —— gallery 实际跑在 8777
+#   （Get-NetTCPConnection 实测只有 8777 在监听）
+#   连错端口 ⇒ 页面不是最新 ⇒ 出口全 undefined ⇒ total=0 假无数据
+PORT_URL = int(os.environ.get('GALLERY_PORT', '8777'))
 
 
 def main():
@@ -97,12 +100,25 @@ def main():
                 return r.get('result', {}).get('value')
         return None
 
-    for _ in range(70):
-        time.sleep(0.8)
-        if ev("(()=>{const m=window.__l2ModelRef?window.__l2ModelRef():null;"
-              "return !!(m&&m.internalModel&&m.internalModel.coreModel);})()", 20) is True:
+    # 🔴 2026-12-10 修（audit-exit-map 判据）：
+    #   原来只等 __l2ModelRef/coreModel（T0，太早）⇒ __l2Rows 等出口还没注册
+    #   ⇒ total=0 / no drag row 是假无数据（双时点统计证实 T0=0/5, T1=5/5）
+    #   正确判据：等 GALLERY → 反复切 live2d tab → 等 __l2play==='function'
+    for _ in range(60):
+        if ev('typeof window.GALLERY', 20) in ('object', 'function'):
             break
-    time.sleep(3.5)
+        time.sleep(1)
+    CUT = ("(function(){var t=document.getElementById('mTabs');"
+           "if(!t)return 0;for(var i=0;i<t.children.length;i++)"
+           "{var c=t.children[i];if(c.dataset&&c.dataset.k==='live2d')"
+           "{c.click();return 1}}return 0})()")
+    for _ in range(60):
+        if ev('typeof window.__l2play', 20) == 'function':
+            break
+        ev(CUT, 20)
+        time.sleep(2)
+    print('  就绪: __l2play=%s' % ev('typeof window.__l2play', 20))
+    time.sleep(1)
 
     print('=' * 92)
     print(f'验收 isApplyStopDrag（{a.model}）')
