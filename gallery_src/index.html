@@ -2862,11 +2862,22 @@ function mountSkinVoice(barEl, clickEl, keyOf){
     box.querySelectorAll('button[data-vk]').forEach(b=>b.onclick=()=>{
       playTap(keyOf(),b.dataset.vk);
       b.classList.add('on'); setTimeout(()=>b.classList.remove('on'),900); }); };
-  if(clickEl){   // 拖动/缩放手势不算「点击」：位移超 6px 就不触发语音
-    let px=0,py=0;
-    clickEl.addEventListener('pointerdown',e=>{px=e.clientX;py=e.clientY;});
+  if(clickEl){
+    /* 🔴 2026-12-10 D18 修复（audit-d18-fix 定稿）：
+       语音点击此前只用「位移 > 6px 就不触发」，两处偏离真源：
+         ① 阈值 6 ≠ 真源 30（live2ddrag.lua:1413）
+         ② 缺时间条件（真源 :1414 Δt<0.5s）
+       ⇒ 改为双轴开区间 + CLICK_TIME，与主路径 __l2ClickRule 同口径
+       ⚠️ 不动 L19377/19391/19409/19416 的 6px —— 那些是 drag/分屏/平移的手感阈值 */
+    let px=0,py=0,downAt=0;
+    clickEl.addEventListener('pointerdown',e=>{
+      px=e.clientX; py=e.clientY; downAt=performance.now(); });
     clickEl.addEventListener('pointerup',e=>{
-      if(Math.abs(e.clientX-px)>6||Math.abs(e.clientY-py)>6) return;
+      const dx=Math.abs(e.clientX-px), dy=Math.abs(e.clientY-py);
+      const dt=performance.now()-downAt;
+      /* 开区间：>= 才拒（恰好 30px 不算点击，同真源 < 30） */
+      if(dx>=L2DGameConst.CLICK_RADIUS || dy>=L2DGameConst.CLICK_RADIUS) return;
+      if(dt>=L2DGameConst.CLICK_TIME*1000) return;
       playTap(keyOf(),'touch_body'); }); }
   Promise.all([loadVoiceMap(), loadWords()]).then(draw,draw);
 }
@@ -19472,7 +19483,10 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
          ⇒ 改用 `|e.clientX - clickDownX|` 与 `|e.clientY - clickDownY|`，与真源逐字一致。
          ⚠️ `moved` 仍保留给「是否曾拖动」判断（vm.touch 等用途），不再用于点击。 */
       const _cdx=Math.abs(e.clientX-clickDownX), _cdy=Math.abs(e.clientY-clickDownY);
-      const isClick = _cdx < 30 && _cdy < 30 && heldMs < 500;
+      /* 🔴 D18 常量化（audit-d18-fix：主路径语义本就正确，只去硬编码） */
+         const isClick = _cdx < L2DGameConst.CLICK_RADIUS
+                      && _cdy < L2DGameConst.CLICK_RADIUS
+                      && heldMs < L2DGameConst.CLICK_TIME * 1000;
       /* 供探针读取（闭包内变量外部读不到，§187 教训：必须显式挂 window） */
       try{ window.__l2ClickRule = {dx:+_cdx.toFixed(1), dy:+_cdy.toFixed(1), moved:+moved.toFixed(1), heldMs, isClick,
              note:"真源 30px/0.5s；2026-11-15 L4 已对齐"}; }catch(e){}
