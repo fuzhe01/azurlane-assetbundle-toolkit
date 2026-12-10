@@ -4623,16 +4623,37 @@ async function renderLive2D(s, sk){
           let _k;
           try{
             if(!mdl || !mdl.scale || !mdl.scale.set) return;
-            _k=baseK*shS*z;
+            _k=baseK*shS*z*_uvZ;
             mdl.scale.set(_k);
           }catch(e){ return; }   /* TDZ / 未就绪 ⇒ 跳过本次 refit */
           const k=_k;
           if(mdl.scale && mdl.scale.set) mdl.scale.set(k);
           /* shift 换算：子矩形 = 16:9 画布（1920 基准）⇒ shift_px = shift × sr.w/1920 */
+          /* 🔴 2026-12-10 审核修：把 __l2UserView 三轴并进取景
+             ## 审核实测（决定性）
+             `
+             set({zoom:1.5}) → __l2UserView.zoom=1.5，但
+               model.scale.x  0.15721813373266022 → 不变
+               model.x/y      -104.19/-246.57      → 不变
+             ⇒ view.set 只改状态对象，渲染侧从没读过它 ⇒ 假绿
+             `
+             ## 口径（SIREN camera.js:78/87/90/102）
+             `
+             scale = baseK*z*zoom
+             x     = ... + ox + offX*viewW
+             y     = ... + oy + offY*viewH
+             `
+             三轴**只读不写回** z/ox/oy ⇒ 天然幂等（第一版写回导致累乘） */
+          /* 🔴 2026-12-10：把 apply 正在操作的 mdl 暴露出去（只读，供验证判据读渲染侧） */
+          try{ window.__l2ApplyModel=mdl; }catch(e){}
+          const _uv=(typeof window!=='undefined')?window.__l2UserView:null;
+          const _uvZ=(_uv&&typeof _uv.zoom==='number'&&isFinite(_uv.zoom)&&_uv.zoom>0)?_uv.zoom:1;
+          const _uvX=(_uv&&typeof _uv.offX==='number'&&isFinite(_uv.offX))?_uv.offX:0;
+          const _uvY=(_uv&&typeof _uv.offY==='number'&&isFinite(_uv.offY))?_uv.offY:0;
           const _sp = sr.ar? (sr.w/CANVAS_W) : 1;
           /* `__l2ShiftBias`：全局微调（像素，正=右）。默认 0。用于验证基准的绝对对齐。 */
-          mdl.x = sr.ox + sr.w/2 - fx*k + ox + (shDx+shOffX)*_sp + (window.__l2ShiftBias||0);
-          mdl.y = sr.oy + sr.h/2 - fy*k + oy - (shDy+shOffY)*_sp;
+          mdl.x = sr.ox + sr.w/2 - fx*k + ox + _uvX*sr.w + (shDx+shOffX)*_sp + (window.__l2ShiftBias||0);
+          mdl.y = sr.oy + sr.h/2 - fy*k + oy + _uvY*sr.h - (shDy+shOffY)*_sp;
           /* ★★★ 2026-11-15：**`IsLimitYPos` 半身偏移**（真源 mainlive2dpainting.lua:22-28/:161-170）
              真源逐字：
              ```lua
@@ -8063,6 +8084,16 @@ mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }
       const a=l2State&&l2State.app;
       const m=a&&a.stage&&a.stage.children&&a.stage.children[0];
       return (m&&m.internalModel)?m:null; }; }catch(e){}
+    /* 🔴 2026-12-10：**apply 真正操作的那个 mdl**
+       ## 为什么需要另一个出口
+       `
+       __l2ModelRef 取 stage.children[0]，那是**外层包装**
+       而 apply 里的 mdl 是 L2M.from(...) 直接返回的 PIXI 模型
+       实测：__l2ModelRef().scale.x === 1（包装层）
+             apply 用的 mdl.scale.x === 0.157（真模型）
+       ⇒ 判据读 __l2ModelRef 会恒读到 1/0，看起来"渲染没变"（假绿/假红都会发生）
+       `
+       ⇒ 暴露 apply 的 mdl 供验证脚本读**真正被写的那份 transform** */
 
     /* ═══ 🔴 2026-12-09 新增：HUD 数据层需要的补充出口 ═══
        ## 为什么必须补（自查发现 l2d_hud_data.js 引用了 7 个不存在的全局）
@@ -8338,7 +8369,20 @@ window.__l2MotionTime = function(){
         try{
           const P = (typeof L2PALETTE !== 'undefined') ? L2PALETTE : null;
           if(!P || !P.values) return false;
+          /* 🔴 2026-12-10 审核修：原来只 delete P.values[k]，**不落笔 core**
+             SIREN palette.js 的 reset：values[id]=0; core.setParameterValueByIndex(i, 0);
+             ⇒ 不写 core 的话，面板未开（BANZI<=0.5）时 l2PaletteTick 直接 return
+               （l2d_ambient.js:161）⇒ reset 完全不生效 */
+          const _core=(function(){try{
+            const m=window.__l2ModelRef?window.__l2ModelRef():null;
+            return m&&m.internalModel&&m.internalModel.coreModel;
+          }catch(e){return null}})();
+          const _axes=P.axes||[];
           for(const k in P.values) delete P.values[k];
+          for(const _ax of _axes){
+            try{ if(_core&&_core.setParameterValueByIndex&&typeof _ax.idx==='number'){
+              _core.setParameterValueByIndex(_ax.idx, 0); } }catch(e){}
+          }
           return true;
         }catch(e){ return false; }
       };
@@ -15201,8 +15245,12 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
           const m=(window.__l2ModelRef?window.__l2ModelRef():null);
           const core=m&&m.internalModel&&m.internalModel.coreModel;
           if(!core) return;
-          window.__l2PaletteMountedFor=want;
-          l2PaletteMount(core, want);
+          /* 🔴 2026-12-10 审核修：原来先置标记再调用且不查返回值
+             l2PaletteMount 无轴时 return false（l2d_ambient.js:142）
+             ⇒ 换到无调色板皮肤时 MountedFor 谎报已挂载，看门狗不再重试 */
+          let _ok=false;
+          try{ _ok=l2PaletteMount(core,want)!==false; }catch(e){ _ok=false; }
+          window.__l2PaletteMountedFor=_ok?want:null;
         }catch(e){}
       }, 1000);
     }
