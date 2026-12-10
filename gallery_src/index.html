@@ -717,6 +717,7 @@ function loadSpineRuntime(){
 <script src="water_bg.js"></script>   <!-- 水面背景（三页共用，正本 gallery_src/water_bg.js） -->
 <script src="site_bg_live.js"></script>  <!-- 动态网站背景：Spine / Live2D（三页共用，正本 gallery_src/site_bg_live.js） -->
 <script src="./index.js"></script>
+<script src="./l2d_selftest.js"></script>
 <script>
 if(!window.GALLERY){
   const m=document.getElementById('main');
@@ -2250,7 +2251,11 @@ async function l2dLoadMaybeSplit(stem, wholeUrl){
               try{
                 const rr = await fetch('./'+stem+'/'+encodeURIComponent(m)+'.json?v='+ASSET_VER,
                                        {cache:'no-store'});
-                if(!rr.ok){ fileCache[m] = null; return null; }
+                /* 🔴 2026-12-10 审核修：**404 不写永久负缓存**
+                   原实现一次 404 就把 null 写进 fileCache，之后切回也不重试
+                   ⇒ 开发期改分片文件后必须刷新整页
+                   ⇒ 改为只记本次失败，不落缓存 */
+                if(!rr.ok){ return null; }
                 fileCache[m] = await rr.json();
                 return fileCache[m];
               }catch(e){ fileCache[m] = null; return null; }
@@ -4961,8 +4966,37 @@ async function renderLive2D(s, sk){
       ? (await (async()=>{
           if(_mcSplit && _mcSplit.split){
             const one = await _mcSplit.get(sk.key);
-            return one ? { models: { [sk.key]: one } } : null;
+            if(one) return { models: { [sk.key]: one } };
+            /* 🔴 2026-12-10 审核修：**分片取不到必须回退整文件**
+               ## 原实现的静默丢数据
+               ```
+               _mcSplit.get() 在三种情况下返回 null：
+                 · 模型不在 _index.json 的 models 里
+                 · 单分片 404
+                 · JSON 解析失败
+               原代码 `return one ? {...} : null` ⇒ 直接给 null
+               ⇒ 该模型的 clip_state_carry / state_params / chain 全部变空
+               ⇒ 页面不报错，静默降级回修前状态
+               ⇒ 这是「断链」的新变体
+               ```
+               ⇒ 回退整文件，并把降级状态暴露出来 */
+            try{ window.__l2ChainDegraded = String(sk.key); }catch(e){}
+            try{
+              const rr = await fetch("./motion_chain.json?v="+ASSET_VER,{cache:"no-store"});
+              if(rr && rr.ok){
+                const full = await rr.json();
+                return { models: (full && full.models) ? full.models : null };
+              }
+            }catch(e){}
+            return null;
           }
+          /* ⚠️ 2026-12-10 审核：分片路径下 **chainSrc.version / idle_re 不存在**
+             _index.json 里有（split/count/version/idle_re），但这里构造的是
+             { models: { [sk.key]: one } }，只含 models、不含 meta；
+             且 _mcSplit.meta 在前端零消费（gallery_src 下 grep 无命中）
+             ⇒ 当前不构成回归，但这是一条**没兑现的接口约定**
+             ⇒ 若将来要用 chainSrc.version 做版本校验，分片路径会恒 undefined
+             ⇒ 届时改为 Object.assign({}, _mcSplit.meta, {models:{...}}) */
           return _mcSplit ? _mcSplit.raw : null;
         })())
       : await fetch('./motion_chain.json?v='+ASSET_VER,{cache:'no-store'}).then(r=>r.ok?r.json():null).catch(()=>null);
