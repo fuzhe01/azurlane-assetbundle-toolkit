@@ -16114,3 +16114,67 @@ Select-String -Path gallery_src/l2d_hud_data.js -Pattern 'readZones,'
   必须确认它在 **导出对象** 里，且运行时 Object.keys 能数到。
 这是 DoD 6.5「定义存在 ≠ 调用可达」的另一个实例。
 `
+
+---
+
+## WF-215 出口返回 null 时先查签名，别急着换数据源（2026-12-10 批14）
+
+### 三次试错的代价
+`
+目标：拿某模型的 stateParams（状态参数清单）
+
+① __actionStatePinsByModel[skinKey]   → 空对象（该表只在特定条件填）
+② __l2Behavior()                      → null
+③ __l2Behavior(skinKey)               → ✅ 正确
+
+第 ② 步失败时，我差点又换第 4 个数据源。
+实际定义（index.html:3384）：
+  window.__l2Behavior = (m) => BEHAVIOR_CACHE[String(m||'')] || null;
+  ⇒ **必须传模型名**，不传恒 null
+`
+
+### 判据
+`powershell
+# 出口返回 null 时，先看它的定义：
+Select-String -Path gallery_src/index.html -Pattern 'window\.__l2Xxx\s*='
+# 看函数签名有几个参数、参数是什么语义
+`
+
+### 通用规则
+`
+出口返回 null/false/空 时，依次排除：
+  ① 我参数传错了？（个数/类型/字段名）
+  ② 前置条件不满足？（需要先初始化、需要模型就绪）
+  ③ 数据本身为空？（该模型确实没有这类数据）
+  ④ 才是"实现坏了/没实现"
+
+跳过 ①② 直接跳到 ④ 是最常见的误判来源。
+`
+
+---
+
+## WF-216 HUD 四组的数据源对照表（2026-12-10 批14）
+
+| 组 | SIREN 结构 | 我方数据源 | 实测 |
+|---|---|---|---|
+| zones | [[pid, value], ...] | __l2Behavior(sk).stateParams 的键 + core 值 | adaerbote_3: 3 条 / aerbien_3: 0 条 |
+| carried | [[pid, value], ...] 过滤非默认 | 同上，过滤 |v|>0.05 | 同上 |
+| 
+ings | 
+ings.reads() 上限 12 条 | __l2ActionListTrace（运行时 undefined，待查） | 0 |
+| dots | [{name,status,bad,mx,my,op}] | 
+eadTap().areas 派生 | adaerbote_3: 10 / aerbien_3: 25 |
+
+### 数据侧事实
+`
+l2d_behavior 目录：131 个文件，124 个有 stateParams，122 个有 zones
+字段名是 **stateParams**（驼峰），不是 gated_params / clip_state_carry
+（我最初查这两个名字，全空，误判"数据为空"）
+`
+
+### 验证模型选择
+`
+要验 zones/carried，必须选 stateParams 非空的模型：
+  adaerbote_3（3 个）、aerbien_3（0 个，用作阴性对照）
+选择方法：py -3 scripts/diag/find_stateful_models.py
+`

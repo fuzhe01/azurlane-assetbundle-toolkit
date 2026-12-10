@@ -459,25 +459,40 @@
        dots    ← 我方无交互点采样 ⇒ 从 tap.areas 派生「几何区清单 + 无点状态」
      ═══════════════════════════════════════════════════════════ */
 
-  /** zones：状态参数的 [pid, 实时值] 对（对齐 SIREN live.state） */
+  /** zones：状态参数的 [pid, 实时值] 对（对齐 SIREN live.state）
+   *
+   *  🔴 2026-12-10 数据源修正：
+   *   ```
+   *   原来用 __actionStatePinsByModel[skinKey] → 实测是空对象
+   *   正确来源：window.__l2Behavior(skinKey).stateParams
+   *             （index.html:3384 定义，**必须传模型名**，不传恒 null）
+   *   实测 adaerbote_3：stateParams 的键 = [All_Angle, ParamMouthBDisplay, ParamSweat]
+   *   ```
+   *  SIREN 原码（hints/index.js:316-319）：
+   *  ```js
+   *  const state = [...runtime.statePids].map((pid) => [
+   *    pid, Number(runtime.paramValue(pid).toFixed(2)),
+   *  ]);
+   *  ```
+   */
   function readZones(ctx) {
     const w = W();
     const out = [];
     try {
       const core = ctx.core;
-      if (!core || !core.getParameterCount) return out;
-      /* 状态参数名来源：__actionStatePinsByModel[skinKey] 的键
-         （index.html:5052 建的表，键就是 state 参数名） */
-      const pins = w.__actionStatePinsByModel;
-      const mine = (pins && ctx.skinKey && pins[ctx.skinKey]) || null;
-      if (!mine) return out;
-      for (const pid of Object.keys(mine)) {
+      if (!core || !core.getParameterIndex) return out;
+      const sk = ctx.skinKey;
+      if (!sk) return out;
+      /* 必须传模型名；不传 __l2Behavior 恒返回 null */
+      const beh = safe(() => (typeof w.__l2Behavior === 'function'
+        ? w.__l2Behavior(sk) : null), null);
+      const sp = beh && beh.stateParams;
+      if (!sp) return out;
+      for (const pid of Object.keys(sp)) {
         let v = null;
         try {
-          if (core.getParameterIndex && core.getParameterValueByIndex) {
-            const ix = core.getParameterIndex(pid);
-            if (ix >= 0) v = +Number(core.getParameterValueByIndex(ix)).toFixed(2);
-          }
+          const ix = core.getParameterIndex(pid);
+          if (ix >= 0) v = +Number(core.getParameterValueByIndex(ix)).toFixed(2);
         } catch (e) { }
         out.push([pid, v]);
       }
@@ -485,20 +500,31 @@
     return out;
   }
 
-  /** carried：连续摆位参数里「偏离默认值」的（对齐 SIREN live.carried） */
+  /** carried：状态参数里「当前值偏离默认(0)」的（对齐 SIREN live.carried）
+   *
+   *  🔴 2026-12-10：数据源同 readZones（__l2Behavior(sk).stateParams）
+   *  SIREN 原码（hints/index.js:321-327）：
+   *  ```js
+   *  const carried = [...runtime.carryPids]
+   *    .filter(pid => Math.abs((runtime.node.get(pid) ?? 0) - runtime.paramDefault(pid)) > runtime.eps)
+   *    .map(pid => [pid, runtime.node.get(pid)]);
+   *  ```
+   *  我方没有独立的 carryPids，退化为「stateParams 里值非 0 的」
+   *  ⇒ 语义等价：都是「偏离默认值的状态参数」
+   */
   function readCarried(ctx) {
     const w = W();
     const out = [];
     try {
       const core = ctx.core;
-      const n = safe(() => w.__l2CarryN, 0);
-      if (!core || !n) return out;
-      /* 我方 carryParams 是闭包 private，但 __l2CarryN 给了数量。
-         取「当前值偏离 0 的参数」作为 carried（与 SIREN 的「非默认残留」同义）。 */
-      const pins = w.__actionStatePinsByModel;
-      const mine = (pins && ctx.skinKey && pins[ctx.skinKey]) || null;
-      if (!mine) return out;
-      for (const pid of Object.keys(mine)) {
+      if (!core || !core.getParameterIndex) return out;
+      const sk = ctx.skinKey;
+      if (!sk) return out;
+      const beh = safe(() => (typeof w.__l2Behavior === 'function'
+        ? w.__l2Behavior(sk) : null), null);
+      const sp = beh && beh.stateParams;
+      if (!sp) return out;
+      for (const pid of Object.keys(sp)) {
         try {
           const ix = core.getParameterIndex(pid);
           if (ix < 0) continue;
