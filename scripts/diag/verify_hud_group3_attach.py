@@ -190,6 +190,38 @@ if 'err' not in vj:
 # ═══ 调色板 ═══
 print()
 print('=== 调色板 ===')
+
+# 🔴 2026-12-10 自查修正：palette 挂载是**异步**的
+# ```
+# index.html:15195-15208 的 setInterval(1000ms) 看门狗：
+#   want = window.__l2PaletteWant   ← renderLive2D 里赋值（L3901）
+#   if (__l2ModelRef() 就绪) l2PaletteMount(core, want)  ← 这里才填 L2PALETTE.axes
+# ⇒ 模型就绪后最多再等 1s 才挂载
+# ⇒ 原来立刻读 ⇒ axes=null ⇒ 我把它当"诚实值" ⇒ **假绿**
+# ```
+print('等 palette 挂载（看门狗 1s 一次，最多 12s）...')
+mounted = False
+for i in range(12):
+    mv = ev('(function(){try{'
+            'var s=window.__l2HudCollect();var sk=s?s.skinKey:"";'
+            'return JSON.stringify({mountedFor:window.__l2PaletteMountedFor||null,'
+            'want:window.__l2PaletteWant||null,skin:sk});'
+            '}catch(e){return "{}"}})()')
+    try:
+        import json as _j
+        mj = _j.loads(mv) if isinstance(mv, str) else {}
+    except Exception:
+        mj = {}
+    if mj.get('mountedFor') and mj.get('mountedFor') == mj.get('want'):
+        mounted = True
+        print('  已挂载 @%ds (mountedFor=%r)' % (i + 1, mj.get('mountedFor')))
+        break
+    import time as _t
+    _t.sleep(1)
+
+if not mounted:
+    print('  12s 内未挂载（mountedFor 仍为 %r）' % (mj.get('mountedFor') if 'mj' in dir() else None))
+
 pal = ev('(function(){try{'
          'var s=window.__l2HudCollect();var p=s.palette;'
          'if(!p) return JSON.stringify({nullish:true});'
@@ -204,7 +236,35 @@ try:
 except Exception:
     pj = {}
 if pj.get('nullish'):
-    chk('palette 诚实：无调色板返回 null', True, 'null')
+    # 🔴 2026-12-10 自查修正：不能把 null 一律判 PASS
+    #   必须区分两种情形：
+    #     A) 该模型本来就没有色轴参数 ⇒ 诚实 null（PASS）
+    #     B) 该模型有色轴参数但没挂载上 ⇒ 挂载失败（FAIL）
+    #   判据：查该模型的 core 参数里有没有调色板常用的 touch_drag11-14 一族
+    probe = ev('(function(){try{'
+               'var m=window.__l2ModelRef&&window.__l2ModelRef();'
+               'var core=m&&m.internalModel&&m.internalModel.coreModel;'
+               'if(!core||!core.getParameterIndex) return JSON.stringify({err:"no-core"});'
+               'var names=["touch_drag11","touch_drag12","touch_drag13","touch_drag14"];'
+               'var hit=0;'
+               'for(var i=0;i<names.length;i++){'
+               '  if(core.getParameterIndex(names[i])>=0) hit++;'
+               '}'
+               'return JSON.stringify({axisParams:hit,mounted:window.__l2PaletteMountedFor||null});'
+               '}catch(e){return JSON.stringify({err:String(e).slice(0,50)})}})()')
+    print('  null 归因探针:', probe)
+    try:
+        import json as _j2
+        qj = _j2.loads(probe) if isinstance(probe, str) and probe.startswith('{') else {}
+    except Exception:
+        qj = {}
+    axis_n = qj.get('axisParams', 0)
+    if axis_n and axis_n > 0:
+        chk('palette 挂载失败（该模型有 %d 个色轴参数但 palette=null）' % axis_n,
+            False, 'mounted=%r axisParams=%r' % (qj.get('mounted'), axis_n))
+    else:
+        chk('palette 诚实 null（该模型无 touch_drag11-14 类色轴参数）', True,
+            'axisParams=0 mounted=%r' % qj.get('mounted'))
 elif 'err' not in pj:
     chk('palette① axes===axisIds 长度', pj.get('axes') == pj.get('axisIdsN'),
         'axes=%r ids=%r' % (pj.get('axes'), pj.get('axisIdsN')))

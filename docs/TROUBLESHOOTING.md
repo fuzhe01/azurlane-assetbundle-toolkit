@@ -33786,3 +33786,58 @@ scripts/diag/verify_live_cdp.py
   · 8 条断言 + 失败 exit 1（不是只打印）
   · 2026-12-10 实测：8/8 通过
 `
+
+## §653 「异步挂载的状态」被当成「本来就没有」= 假绿（2026-12-10）
+
+### 症状
+```
+HUD 的 palette 组读出 null
+判据写成：if (null) chk('诚实：无调色板返回 null', True)   ← 无条件 PASS
+⇒ 无论挂载成功与否，这条永远绿
+```
+
+### 根因
+```
+gallery_src/index.html:15195-15208 的看门狗：
+  setInterval(1000ms):
+    want = window.__l2PaletteWant       ← renderLive2D 里赋值（L3901）
+    if (__l2ModelRef() 就绪) l2PaletteMount(core, want)   ← 这里才填 L2PALETTE.axes
+
+⇒ palette 挂载比模型就绪**晚最多 1 秒**
+⇒ 在模型就绪后立刻读 ⇒ axes 仍是 null
+⇒ 判据把这个「还没挂载」当成了「该模型本来就没调色板」
+```
+
+### 判据（三条缺一不可）
+```js
+// ① 先等挂载（不是等模型）
+for (i<15) {
+  if (__l2PaletteMountedFor && __l2PaletteMountedFor === __l2PaletteWant) break;
+  sleep(1);
+}
+// ② null 时必须归因，不许直接 PASS
+if (palette === null) {
+  const axisN = ['touch_drag11','touch_drag12','touch_drag13','touch_drag14']
+    .filter(n => core.getParameterIndex(n) >= 0).length;
+  if (axisN > 0)  FAIL('有色轴参数但挂载失败');
+  else            PASS('诚实 null（该模型无色轴）');
+}
+// ③ 挂载成功时验内容
+else { assert(axes === axisIds.length && count === Object.keys(values).length); }
+```
+
+### 通用形态（这是「状态标签 vs 载荷」之外的另一类）
+```
+「异步计算的值」读成空 ⇒ 必须区分：
+  A) 真的没有（该对象本就不适用）
+  B) 还没算完（时序问题）
+判据是三段式：等就绪 → 归因 → 再断言内容。
+直接把 null → PASS 是最省事也是最容易骗过人的写法。
+```
+
+### 自查方法
+```
+对每个 `if (x === null) chk(..., True)` 或 `if (!x) return` 型的判据问一句：
+  「x 为 null 有多少种原因？我把它们都判成通过了吗？」
+能列出两种以上原因的 ⇒ 必须加归因判据。
+```
