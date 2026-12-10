@@ -32,6 +32,31 @@
   if(window.__l2SelftestStarted) return;
   window.__l2SelftestStarted = true;
 
+  /* 🔴 2026-12-10：全程错误捕获 —— 任何异常都写进 title，不再静默
+     实测教训：__l2SelftestStarted=true 但 <pre> 不出现、title 无前缀
+     ⇒ 脚本启动了但中途静默失败，runner 只能等到超时 */
+  function fatal(where, e){
+    try{
+      window.__l2SelftestErr = where + ': ' + String(e && e.message || e);
+      var pre = document.getElementById('__selftest_out');
+      if(!pre){
+        pre = document.createElement('pre');
+        pre.id = '__selftest_out';
+        pre.style.cssText = 'position:fixed;left:-99999px;';
+        (document.body || document.documentElement).appendChild(pre);
+      }
+      pre.textContent = JSON.stringify({
+        fatal: where,
+        err: String(e && e.stack || e).slice(0, 400),
+        stage: 'error'
+      }, null, 1);
+      document.title = '[SELFTEST] FATAL@' + where + ' | ' + document.title;
+    }catch(e2){}
+  }
+  window.addEventListener('error', function(ev){
+    fatal('window.onerror', ev.error || ev.message);
+  });
+
   var R = { t0: Date.now(), pass: [], fail: [], info: {}, done: false };
 
   function ok(n, c, ev){
@@ -49,19 +74,37 @@
     }
     pre.textContent = txt;
     try{
-      var names = R.fail.map(function(x){ return String(x.n).replace(/[\s①②③④⑤⑥⑦⑧⑨⑩]/g,'').slice(0,12); }).join(',');
-      var dg = 'R' + (R.info.hasRefitNow?1:0)
-             + ' G' + (R.info.applyGrew?1:0)
-             + ' A' + (R.info.applyCallsBeforeRefit||0) + '>' + (R.info.applyCallsAfterRefit||0)
-             + (R.info.applyBail ? ' BAIL' : '')
-             + (R.info.applyThrow ? ' THR:' + String(R.info.applyThrow).replace(/\s+/g,' ').slice(0,70) : '')
-             + (R.info.applyDbg ? ' k=' + Number(R.info.applyDbg.k).toFixed(4) : ' noDbg');
-      var bl = R.info.applyBail ? 'BAIL' : '';
-      document.title = '[SELFTEST] p' + R.pass.length + ' f' + R.fail.length
-                     + ' a' + (R.info.applyCalls||0) + ' r' + (R.info.refitCalls||0)
-                     + ' ' + dg + (bl ? ' ' + bl : '')
-                     + (names ? ' <' + names + '>' : '')
-                     + ' | ' + document.title.replace(/^\[SELFTEST\][^|]*\|\s*/, '');
+      var names = R.fail.map(function(x){
+        return String(x.n).replace(/[\s①②③④⑤⑥⑦⑧⑨⑩]/g,'').slice(0,10);
+      });
+      /* 🔴 2026-12-10 自查：标题可能被截断 ⇒ 分层降级，核心结论永在最前
+         ```
+         ① [SELFTEST] p10 f0        核心，永不丢
+         ② a5 r3 k=0.1731            诊断，尽量保留
+         ③ <fail名>                  总长超 120 字符就只留前 3 个
+         ④ 原标题                     可被截
+         ``` */
+      var _d = R.info.applyDbg;
+      var dg = 'a' + (R.info.applyCalls||0) + ' r' + (R.info.refitCalls||0);
+      if(_d && _d.k != null) dg += ' k=' + Number(_d.k).toFixed(4);
+      else dg += ' noDbg';
+      if(R.info.applyThrow) dg += ' THR';
+      if(R.info.applyBail) dg += ' BAIL';
+
+      var nm = '';
+      if(names.length){
+        var joined = names.join(',');
+        if(joined.length > 120){
+          nm = ' <' + names.slice(0,3).join(',') + ',+' + (names.length-3) + '>';
+        }else{
+          nm = ' <' + joined + '>';
+        }
+      }
+      var head = '[SELFTEST] p' + R.pass.length + ' f' + R.fail.length
+               + (R.info.paletteWaited === false && R.info.preAxisN > 0 ? ' pWait-TO' : '')
+               + ' ' + dg + nm;
+      document.title = head + ' | '
+                     + document.title.replace(/^\[SELFTEST\][^|]*\|\s*/, '');
     }catch(e){}
   }
 
@@ -88,6 +131,7 @@
   function waitReady(cb){
     var n = 0, cut = false, cutAt = 0;
     var iv = setInterval(function(){
+      try{
       n++;
       var hasHud = false, hasRef = false, mounted = false;
       try{
@@ -152,6 +196,7 @@
                         + ' mounted=' + mounted + ' cutAt=' + cutAt});
         publish();
       }
+    }catch(e){ fatal('waitReady', e); clearInterval(iv); }
     }, 1000);
   }
 
@@ -268,6 +313,10 @@
     publish();
   }
 
-  if(document.readyState === 'complete') waitReady(run);
-  else window.addEventListener('load', function(){ waitReady(run); });
+  function safeRun(){
+    try{ run(); }
+    catch(e){ fatal('run', e); }
+  }
+  if(document.readyState === 'complete') waitReady(safeRun);
+  else window.addEventListener('load', function(){ waitReady(safeRun); });
 })();

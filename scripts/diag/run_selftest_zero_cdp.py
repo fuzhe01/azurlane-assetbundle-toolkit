@@ -45,7 +45,7 @@ os.makedirs(prof, exist_ok=True)
 url = '%s?ship=%s&selftest=1&_t=%d' % (BASE, a.model, int(time.time()))
 
 print('启动 1 个 headless Edge（端口 %d）...' % a.port)
-proc = subprocess.Popen(
+proc = chrome_tree.launch(
     [EDGE, '--headless=new',
      '--remote-debugging-port=%d' % a.port,
      '--remote-allow-origins=*',
@@ -76,7 +76,17 @@ for i in range(60):
 
 if not target_ok:
     print('✗ target 未出现')
-    proc.kill()
+    # 🔴 审核修：这里原来只 proc.kill() 就退出 ⇒ 子进程全泄漏
+    try:
+        subprocess.run(['cmd', '/c', 'taskkill', '/F', '/T', '/PID', str(proc.pid)],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
+    except Exception:
+        pass
+    try:
+        if proc.poll() is None:
+            proc.kill()
+    except Exception:
+        pass
     sys.exit(2)
 
 # ── 取回结果：唯一需要一次 CDP 的地方，但只用**一次** ──
@@ -86,6 +96,8 @@ if not target_ok:
 print()
 print('轮询页面自检产物（每次读都新建短连接，读完即关）...')
 import websocket
+sys.path.insert(0, r"D:\azurlane-assetbundle-toolkit\scripts\diag")
+import chrome_tree
 
 result = None
 deadline = time.time() + a.timeout
@@ -113,7 +125,8 @@ while time.time() < deadline:
                 m = json.loads(ws.recv())
                 if m.get('id') == 1:
                     v = m.get('result', {}).get('result', {}).get('value') or ''
-                    if v:
+                    # 🔴 审核修：要求内容非空且是合法 JSON 起始
+                    if v and v.strip() and v.strip()[0] in '{[':
                         result = v
                     break
         finally:
