@@ -12347,7 +12347,24 @@ window.__l2MotionTime = function(){
           getReactTw: ()=>_reactTw,
           getReactHold: ()=>_reactHold,
           getCore: ()=>core,
-          getModelRef: ()=>window.__l2ModelRef,
+          /* 🔴 2026-12-10 决定性修复：这里原来返回的是**函数对象**，不是模型实例
+             ```
+             getModelRef: ()=>window.__l2ModelRef,          ← 少了 ()
+             ```
+             l2d_ambient.js:41  const getModelRef = D.getModelRef || (() => null);
+             l2d_ambient 的 l2PaletteCycle：
+               const core = (getModelRef() || {}).internalModel.coreModel;
+                             ↑ getModelRef() = window.__l2ModelRef（函数）
+                             ⇒ (函数 || {}).internalModel === undefined
+                             ⇒ core === undefined ⇒ **从不写 core**
+
+             实测（wuzang_3）：
+               cycle 返回 null
+               P.values: touch_drag11 0 → -1   （HUD 侧变了）
+               core 里该参数: 0 → 0            （**core 侧没变**）
+
+             同一 bug 也影响 l2RingTick（誓约戒指写 Paramring）与任何用 getModelRef 的地方。 */
+          getModelRef: ()=> (window.__l2ModelRef ? window.__l2ModelRef() : null),
           setTfDbg: (v)=>{ try{ window.__l2TfDbg=v; }catch(e){} },
           play: (g)=>play(g),
           getSel: ()=>sel,
@@ -15203,7 +15220,13 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
           sampleCurve: (c,t)=>_l2SampleCurve(c,t),
           putParam: (pid,v,prio)=>{ try{ paramExec.put(pid,v,prio); }catch(e){} },
           getMM: ()=>mm,
-          getModelRef: ()=>window.__l2ModelRef,
+          /* 🔴 2026-12-10 决定性修复：原来返回**函数对象**而非模型实例
+             原：getModelRef: ()=>window.__l2ModelRef,   ← 少了 ()
+             l2d_ambient.js:41  getModelRef = D.getModelRef || (()=>null);
+             l2PaletteCycle:  const core=(getModelRef()||{}).internalModel.coreModel;
+               ↑ 拿到的是函数 ⇒ .internalModel undefined ⇒ core undefined ⇒ 从不写 core
+             实测 wuzang_3：cycle 返回 1/-1（HUD values 变了）但 core 里 0→0（没写）*/
+          getModelRef: ()=> (window.__l2ModelRef ? window.__l2ModelRef() : null),
         })
       : null;
     if(!_ambientApi){

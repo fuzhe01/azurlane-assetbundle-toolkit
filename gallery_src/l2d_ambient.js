@@ -107,11 +107,53 @@
       } catch (e) { getAmbient().failed = true; }
     }
 
+    /* 🔴 2026-12-10 审核修（audit-b14-sign 的决定性发现）：
+       ## Cubism core.getParameterIndex 对**不存在的名字返回越界索引**，不是 -1
+       ```
+       实测：
+         wuzang_3        count=417  BANZI→5     REAL   touch_drag11→11   REAL
+         aerbien_3       count=759  BANZI→759   OOB    touch_drag11→15   REAL
+         feiteliekaer_4  count=478  BANZI→479   OOB    touch_drag11→480  OOB
+         touch_drag99 → count+n，__NOPE__ → count+n+1（单调递增）
+       越界读返回 0、越界写 no-throw 且能读回 ⇒ **静默无效、假成功**
+       ```
+       ## 后果（这是功能 bug，不只是判据 bug）
+       ```
+       l2PaletteMount 的旁路条件 `panelIdx < 0` 对 OOB 恒为 false
+       ⇒ 无调色板的模型被"成功挂载"，axes 存越界 idx
+       ⇒ 后续 setParameterValueByIndex(越界) 静默无效
+       ```
+       ## 正确判据
+       ```js
+       var i = core.getParameterIndex(name);
+       var exists = (i >= 0 && i < core.getParameterCount());
+       ``` */
+    function _paramExists(core, name) {
+      try {
+        if (!core || typeof core.getParameterIndex !== 'function') return false;
+        var i = core.getParameterIndex(String(name));
+        var n = (typeof core.getParameterCount === 'function')
+                ? core.getParameterCount() : Infinity;
+        return (i >= 0 && i < n);
+      } catch (e) { return false; }
+    }
+    function _paramIdx(core, name) {
+      /* 返回**可信**索引，不存在时返回 -1 */
+      try {
+        if (!core || typeof core.getParameterIndex !== 'function') return -1;
+        var i = core.getParameterIndex(String(name));
+        var n = (typeof core.getParameterCount === 'function')
+                ? core.getParameterCount() : Infinity;
+        return (i >= 0 && i < n) ? i : -1;
+      } catch (e) { return -1; }
+    }
+    try { global.__l2ParamExists = _paramExists; global.__l2ParamIdx = _paramIdx; } catch (e) {}
+
     /* 誓约戒指：afterMotionUpdate 位置逐帧写 Paramring（与游戏覆盖层同位） */
     function l2RingTick(core) {
       try {
         if (global.__l2RingOn === undefined) return;      /* 未启用不介入 */
-        const idx = core.getParameterIndex('Paramring');
+        const idx = _paramIdx(core, 'Paramring');   /* 🔴 审核修：OOB→-1 */
         if (idx < 0) return;
         core.setParameterValueByIndex(idx, global.__l2RingOn ? 1 : 0);
       } catch (e) {}
@@ -128,7 +170,7 @@
         const axes = [];
         for (const id of ids) {
           try {
-            const i = core.getParameterIndex(id);
+            const i = _paramIdx(core, id);   /* 🔴 审核修：OOB→-1 */
             if (i >= 0) {
               axes.push({ id, idx:i,
                 max:core.getParameterMaximumValue(i), min:core.getParameterMinimumValue(i) });
@@ -136,7 +178,7 @@
             }
           } catch (e) {}
         }
-        const panelIdx = core.getParameterIndex('BANZI');
+        const panelIdx = _paramIdx(core, 'BANZI');   /* 🔴 审核修：OOB→-1 */
         if (!axes.length || panelIdx < 0) {   /* 无面板/无色轴 ⇒ 旁路 */
           try { global.__l2PaletteDbg = {model:modelKey, mounted:false}; } catch (e) {}
           return false;
@@ -177,17 +219,61 @@
 
     /* 外部调用：循环一档 0 → max → min → 0，并立即落笔 */
     function l2PaletteCycle(axisId) {
+      /* 🔴 2026-12-10 全出口诊断：每条 return 都记一笔，定位到底从哪退出 */
+      function _bail(why, extra) {
+        try {
+          global.__l2PaletteCycleErr = Object.assign({ why: why, axisId: String(axisId) }, extra || {});
+        } catch (e) {}
+        return null;
+      }
       try {
         const P = getPalette();
+        if (!P) return _bail('no-P');
         const axes = P.axes;
-        if (!axes) return null;
+        if (!axes) return _bail('no-axes', { PKeys: Object.keys(P || {}) });
         const a = axes.find(x => x.id === axisId);
-        if (!a) return null;
+        if (!a) {
+          return _bail('axis-not-found', {
+            axesType: Object.prototype.toString.call(axes),
+            axesLen: axes && axes.length,
+            firstKeys: (axes && axes[0]) ? Object.keys(axes[0]) : null,
+            firstId: (axes && axes[0]) ? axes[0].id : null,
+            allIds: axes && axes.map ? axes.map(x => (x && (x.id || x.param)) || String(x)) : null
+          });
+        }
         const cur = P.values[axisId] || 0;
         const next = cur === 0 ? a.max : (cur === a.max ? a.min : 0);
         P.values[axisId] = next;
-        const core = (getModelRef() || {}).internalModel.coreModel;
-        if (core) core.setParameterValueByIndex(a.idx, next);
+        const _mr = getModelRef();
+        const core = _mr ? (_mr.internalModel && _mr.internalModel.coreModel) : null;
+        if (!core) {
+          try {
+            global.__l2PaletteCycleErr = {
+              why: 'no-core', axisId: String(axisId),
+              mrType: typeof _mr,
+              mrIsFn: typeof _mr === 'function',
+              mrKeys: _mr ? Object.keys(_mr).slice(0, 10) : null,
+              hasInternal: !!(_mr && _mr.internalModel)
+            };
+          } catch (e) {}
+        }
+        if (core) {
+          try {
+            const _before = core.getParameterValueByIndex(a.idx);
+            core.setParameterValueByIndex(a.idx, next);
+            const _after = core.getParameterValueByIndex(a.idx);
+            try {
+              global.__l2PaletteCycleErr = null;
+              global.__l2PaletteCycleOk = {
+                axisId: String(axisId), idx: a.idx, next: next,
+                before: _before, after: _after, changed: Math.abs(_after - _before) > 1e-9,
+                corePresentAtWrite: true
+              };
+            } catch (e) {}
+          } catch (e) {
+            try { global.__l2PaletteCycleErr = { why: 'set-throw', msg: String(e).slice(0, 150) }; } catch (e2) {}
+          }
+        }
         try { global.__l2PaletteCycleCount = (global.__l2PaletteCycleCount || 0) + 1; } catch (e) {}
         return next;
       } catch (e) { return null; }

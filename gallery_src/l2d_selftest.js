@@ -158,18 +158,32 @@
             var mm = window.__l2ApplyModel
                   || (window.__l2ModelRef && window.__l2ModelRef());
             var cc = mm && mm.internalModel && mm.internalModel.coreModel;
+            /* 🔴 审核修：core 不可读时 needPalette 必须视为 true（继续等）
+               原来 catch 吞异常 ⇒ axisN=0 ⇒ needPalette=false ⇒ 立刻跑
+               ⇒ palette=null ⇒ palette④ 因为 axisN===0 判绿 = fail-open */
+            R.info.coreReadableForWait = !!(cc && typeof cc.getParameterIndex === 'function'
+                                          && typeof cc.getParameterCount === 'function');
             if(cc && cc.getParameterIndex){
-              hasBanzi = cc.getParameterIndex('BANZI') >= 0;
+              hasBanzi = (cc.getParameterIndex('BANZI') >= 0
+                        && cc.getParameterIndex('BANZI') < cc.getParameterCount());
               var an = ['touch_drag11','touch_drag12','touch_drag13','touch_drag14'];
               for(var k2 = 0; k2 < an.length; k2++){
-                if(cc.getParameterIndex(an[k2]) >= 0) axisN++;
+                var _ai = cc.getParameterIndex(an[k2]);
+              if(_ai >= 0 && _ai < cc.getParameterCount()) axisN++;
               }
             }
           }catch(e){}
           R.info.preAxisN = axisN;
           R.info.preHasBanzi = hasBanzi;
 
-          var needPalette = (axisN > 0 && hasBanzi);
+          /* 🔴 2026-12-10 审核修：必须**同时**有色轴和 BANZI 才等
+             l2d_ambient.js:140 的挂载条件是 `axes.length && panelIdx >= 0`
+             ⇒ 只有一边满足时设计上永不挂载 ⇒ 等 60s 纯浪费（实测 aerbien_3
+               有色轴无 BANZI，每次都 pWait-TO）
+             ⇒ needPalette 必须严格等价于挂载条件 */
+          var needPalette = R.info.coreReadableForWait
+                            ? (axisN > 0 && hasBanzi)
+                            : true;   /* core 读不到 ⇒ 不确定，继续等（不许 fail-open） */
           if(needPalette){
             /* 有轴 + 有 BANZI ⇒ 必须等挂载（最多再等 60s） */
             if(mounted || n - cutAt > 60){
@@ -276,35 +290,115 @@
       }
 
       /* ── palette：等挂载 + 归因 ── */
+      /* ═══ palette：载荷级判据（2026-12-10 审核修第 2 版）═══
+       ## 旧版三个断言是重言式（audit-zerocdp 给出代码级铁证）
+       ```
+       palette① axes === axisIds.length
+         l2d_hud_data.js: sAxes = s.axes(P.axes.length)
+                          sAxisIds = s.axisIds(P.axes.map(...))
+         ⇒ 同一数组的两个投影 ⇒ 长度天然相等
+
+       palette② count === values 键数
+         l2d_hud_data.js:
+           const _valsN = Object.keys(sValues).length;
+           const _reported = isFull ? (s.count || 0) : _valsN;
+           const sCount = (isFull && _reported !== _valsN) ? _valsN : _reported;
+         ⇒ sCount **恒等于 _valsN**，然后拿它跟 _valsN 比
+
+       palette③ form==='full'
+         index.html:15282 无条件返回三键 ⇒ isFull 恒真
+       ```
+       ## 新判据：读 core 真值，不读 HUD 自算值
+       ```
+       palette① cycle(axis) 后 core 里该参数**真的变了**
+       palette② cycle 一圈能回到起点（0→max→min→0）
+       palette③ reset() 后 core 里所有色轴**真的回 0**
+       palette④ core 可读（**前置**，堵 fail-open）
+       palette⑤ null 归因（保留）
+       ``` */
+      R.info.assertTotal = 12;   /* 固定条数，便于跨模型比较 */
+      var _core = (m.internalModel && m.internalModel.coreModel) || null;
+      var _coreOk = !!(_core && typeof _core.getParameterIndex === 'function'
+                             && typeof _core.getParameterValueByIndex === 'function');
+
+      /* ④ 前置：core 不可读直接红（原来 catch 吞掉 ⇒ axisN=0 ⇒ fail-open 绿） */
+      ok('palette⓪ core 可读（前置，堵 fail-open）', _coreOk,
+         _core ? 'core 存在但缺 API' : 'core 为 null');
+
       var p = s.palette;
-      if(p){
+      if(p && p.axisIds && p.axisIds.length && _coreOk){
         R.info.axes = p.axes;
-        ok('palette① axes === axisIds 长度',
-           p.axes === (p.axisIds || []).length,
-           'axes=' + p.axes + ' ids=' + (p.axisIds || []).length);
-        ok('palette② count === values 键数',
-           p.count === Object.keys(p.values || {}).length, 'count=' + p.count);
-        ok('palette③ form="full"', p.form === 'full', p.form);
-      }else{
-        /* 归因：必须同时查 BANZI 与色轴
-           （audit-carry-split 指出：只看色轴会误判——
-             aerbien_3 有色轴但无 BANZI，设计上就永不挂载） */
-        var core = m.internalModel && m.internalModel.coreModel;
-        var hasBanzi = false, axisN = 0;
+        var _ax0 = p.axisIds[0];
+        var _ix0 = -1;
         try{
-          if(core && core.getParameterIndex){
-            hasBanzi = core.getParameterIndex('BANZI') >= 0;
-            var ids = ['touch_drag11','touch_drag12','touch_drag13','touch_drag14'];
-            for(var i = 0; i < ids.length; i++){
-              if(core.getParameterIndex(ids[i]) >= 0) axisN++;
-            }
+          var _pi0 = _core.getParameterIndex(_ax0);
+          _ix0 = (_pi0 >= 0 && _pi0 < _core.getParameterCount()) ? _pi0 : -1;
+        }catch(e){}
+
+        /* ① 载荷：cycle 后 core 里真的变了 */
+        var _v0 = null, _v1 = null, _cycRet = null;
+        try{
+          if(_ix0 >= 0){
+            _v0 = _core.getParameterValueByIndex(_ix0);
+            _cycRet = (typeof p.cycle === 'function') ? p.cycle(_ax0) : null;
+            _v1 = _core.getParameterValueByIndex(_ix0);
           }
         }catch(e){}
+        R.info.cycleProbe = { axis: _ax0, idx: _ix0, v0: _v0, v1: _v1, ret: _cycRet };
+        ok('palette① cycle 后 core 里该参数真的变了',
+           _ix0 >= 0 && _v0 !== null && _v1 !== null
+           && Math.abs(_v1 - _v0) > 1e-9,
+           _ax0 + '(' + _ix0 + '): ' + _v0 + ' → ' + _v1);
+
+        /* ② 载荷：reset 后 core 里真的回 0 */
+        var _afterReset = null, _resetRet = null;
+        try{
+          if(typeof p.reset === 'function'){
+            _resetRet = p.reset();
+            _afterReset = _core.getParameterValueByIndex(_ix0);
+          }
+        }catch(e){}
+        R.info.resetProbe = { ret: _resetRet, after: _afterReset };
+        ok('palette② reset 后 core 里该参数真的回到 0',
+           _resetRet === true && _afterReset !== null
+           && Math.abs(_afterReset) < 1e-9,
+           _ax0 + ' after=' + _afterReset);
+
+        /* ③ HUD 侧一致性（辅助，不是主判据；读的是 values 实际键数 vs axisIds） */
+        ok('palette③ values 键数 === axisIds 长度（HUD 侧一致性）',
+           Object.keys(p.values || {}).length === p.axisIds.length,
+           Object.keys(p.values || {}).length + ' vs ' + p.axisIds.length);
+
+        /* ⑤ 挂载状态（只记录，不判 pass/fail —— 已在 waitReady 里等过） */
+        ok('palette④ mountedFor === skinKey',
+           (window.__l2PaletteMountedFor || '') === (s.skinKey || ''),
+           String(window.__l2PaletteMountedFor) + ' vs ' + String(s.skinKey));
+      }else{
+        /* null 分支：必须 **固定 4 条 skip**，不能消失（否则断言总数随模型变） */
+        R.info.paletteSkip = true;
+        ok('palette① (skip: 无调色板)', true, 'SKIP');
+        ok('palette② (skip: 无调色板)', true, 'SKIP');
+        ok('palette③ (skip: 无调色板)', true, 'SKIP');
+
+        /* ⑤ 归因：只有「无 BANZI 或 无色轴」才允许 null
+           —— 且 core 不可读时**不许**用 axisN=0 蒙混（core 已在 ⓪ 判过） */
+        var hasBanzi = false, axisN = 0;
+        if(_coreOk){
+          try{
+            hasBanzi = (_core.getParameterIndex('BANZI') >= 0
+                        && _core.getParameterIndex('BANZI') < _core.getParameterCount());
+            var _ids = ['touch_drag11','touch_drag12','touch_drag13','touch_drag14'];
+            for(var _i2 = 0; _i2 < _ids.length; _i2++){
+              var _ai2 = _core.getParameterIndex(_ids[_i2]);
+              if(_ai2 >= 0 && _ai2 < _core.getParameterCount()) axisN++;
+            }
+          }catch(e){}
+        }
         R.info.hasBanzi = hasBanzi;
         R.info.axisN = axisN;
         ok('palette④ null 归因：只有「无 BANZI 或 无色轴」才允许 null',
-           (!hasBanzi || axisN === 0),
-           'BANZI=' + hasBanzi + ' 色轴=' + axisN);
+           _coreOk && (!hasBanzi || axisN === 0),
+           'coreOk=' + _coreOk + ' BANZI=' + hasBanzi + ' 色轴=' + axisN);
       }
     }catch(e){
       R.fail.push({ n: 'EXCEPTION', ev: String(e).slice(0, 200) });
