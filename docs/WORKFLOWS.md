@@ -16178,3 +16178,49 @@ l2d_behavior 目录：131 个文件，124 个有 stateParams，122 个有 zones
   adaerbote_3（3 个）、aerbien_3（0 个，用作阴性对照）
 选择方法：py -3 scripts/diag/find_stateful_models.py
 `
+
+---
+
+## WF-217 「事件驱动出口」的验证必须用真实入口（2026-12-10 批14 rings）
+
+### 病症
+`
+__l2ActionListTrace 运行时 undefined ⇒ 误以为"实现坏了 / 没实现"
+实际：它只在三处**条件分支**内赋值（index.html L3175/3215/12872）
+      启动时 undefined 是正常的
+`
+
+### 关键区别
+| 出口 | 是否走 fireTrigger 分派 | 能否产生 trace |
+|---|---|---|
+| __l2play(name) | ❌ 直接播动作，绕过 type 分派 | **不能** |
+| __l2FireTrigger(name, heldMs) | ✅ 走完整门控链 | **能** |
+
+__l2FireTrigger 的注释（index.html:13881）明写：
+「这个出口仍走完整门控链（冷却/ignore/react/gate），结果反映真实行为」。
+
+### 判据
+`
+验证事件驱动型出口，必须：
+  ① 触发前断言"未产生"（证明它确实是事件驱动）
+  ② 用**产品自己的真实入口**触发（不是 __l2play 这类捷径）
+  ③ 触发后断言"已产生"且内容合理
+  ④ 阴性：触发一个不该产生的输入，断言仍为"未产生"
+`
+
+### 实测（xiafei_4，4 个多动作区）
+`
+① 触发前 typeof __l2ActionListTrace === 'undefined'          ✅
+② __l2FireTrigger('TouchIdle5'/'TouchIdle10'/'TouchIdle15')  ✅
+③ 触发后 n=3，last = ["touchidle15", 0, 2, "touch_idle17", "read_al"]
+   HUD rings 组 n=3，内容一致                                 ✅
+④ 阴性：__l2FireTrigger("NoSuchDrawXYZ")
+   → {"noAm":true,"listenerBroadcast":true}，trace 仍 undefined  ✅
+`
+
+### 教训
+`
+"某出口 undefined" 有四种可能：
+  ① 参数传错   ② 前置未满足   ③ 事件驱动尚未触发   ④ 真未实现
+本案例是 ③。区分方法：找产品的**真实入口**触发一次再看。
+`
