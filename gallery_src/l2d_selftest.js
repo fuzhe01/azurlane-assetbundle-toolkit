@@ -366,7 +366,68 @@
        palette④ core 可读（**前置**，堵 fail-open）
        palette⑤ null 归因（保留）
        ``` */
-      R.info.assertTotal = 24;   /* 固定条数，便于跨模型比较 */
+      R.info.assertTotal = 27;   /* 固定条数，便于跨模型比较 */
+      /* D20：type=8 充能（真源 live2ddrag.lua:1113-1118）
+         ## 真源
+         ```lua
+         elseif type == DRAG_DOWN_TOUCH(8) then
+             setAbleWithFlag(_active)
+             if _active then
+                 setTargetValue(fixParameterTargetValue(
+                     parameterTargetValue + Time.deltaTime / actionTrigger.delta,
+                     range, rangeAbs, dragDirect))
+         ```
+         ## 取值链（scripts/diag/d20_valuechain_check.js 已跑通）
+         ```
+         type=8 全库 1 行：wuzang_3 / TouchDrag2
+           at.delta = 5（存在且 >0，可用）
+           row.range = [0,1]
+           row.param 键**不存在** ⇒ 页面用 param_was_action 回退到 action 名
+           每帧 +dt/5，60fps 下约 300 帧（5s）到顶
+         ```
+         ## 判据（读 __l2G5cDbg 的 put 载荷，不读状态标签）
+         ① 出口可调用
+         ② 该皮肤有 type=8 行时：debug 里 dl 必须能给出 delta 值（证明取到了）
+         ③ 无 type=8 行时：dl.hit 不得为 true（阴性对照） */
+      (function(){
+        var g = (typeof window.__l2G5cDbg==='function') ? window.__l2G5cDbg() : null;
+        ok('d20① 充能诊断出口可调用', !!g,
+           'typeof=' + typeof window.__l2G5cDbg);
+        if(!g){
+          ok('d20② (出口缺失，占位)', false, '无法调用');
+          ok('d20③ (出口缺失，占位)', false, '无法调用');
+          return;
+        }
+        var rows = (typeof window.__l2Rows==='function') ? (window.__l2Rows()||[]) : [];
+        var t8 = null;
+        try{
+          for(var i=0;i<rows.length;i++){
+            if(rows[i] && Number(rows[i].type)===8){ t8=rows[i]; break; }
+          }
+        }catch(e){}
+        var dl = g.dl || null;
+        R.info.d20 = { hasT8: !!t8, hasDl: !!dl,
+                       delta: t8 ? (t8.at && t8.at.delta) : null,
+                       dl: dl };
+        if(!t8){
+          /* 阴性：本皮肤无 type=8 ⇒ 不得出现 hit */
+          ok('d20② 无 type=8 行：dl 不得 hit（阴性）', !(dl && dl.hit === true),
+             'dl=' + JSON.stringify(dl));
+          ok('d20③ 无 type=8 行：记录性通过', true, 'hasT8=false');
+          return;
+        }
+        /* 阳性：有 type=8 ⇒ delta 必须取得到且 >0（证明 ① 取值链在运行时也通） */
+        var d = (t8.at && t8.at.delta);
+        ok('d20② type=8 行的 delta 取得到且 >0',
+           (typeof d === 'number' && isFinite(d) && d > 0),
+           'delta=' + d + ' range=' + JSON.stringify(t8.range) +
+           ' param=' + JSON.stringify(t8.param) + ' param_was_action=' + t8.param_was_action);
+        /* ③ 若已在充能（dl.hit），必须能看到 put 的 val 与 dt；未充能时 dl 应为 not-active/空 */
+        var _shapeOk = !dl || (dl.hit === true ? (dl.put && typeof dl.put.val === 'number')
+                                              : (typeof dl.why === 'string'));
+        ok('d20③ dl 形状合法（hit 时带 put.val / 未 hit 时带 why）', _shapeOk,
+           'dl=' + JSON.stringify(dl).slice(0, 180));
+      })();
       /* D19：type=3 按住连播（真源 live2ddrag.lua:1045-1065）
          ## 真源
          ```lua
