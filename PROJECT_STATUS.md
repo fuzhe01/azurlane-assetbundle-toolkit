@@ -1,6 +1,6 @@
 # 碧蓝航线 AssetBundles 解包项目 — 进度总结
 
-**生成时间**: 2026-12-11（+ §2.19 D20 二次修复 + D30 判据重修，均通过消融验证）
+**生成时间**: 2026-12-11（+ §2.20 可达性普查：15 type / 3522 行，真问题 0）
 
 > **📦 历史流水已外迁**（2026-11-29 ~ 12-04 的已完成记录，原第 5-211 行）
 > → [docs/archive/PROJECT_STATUS_历史流水_20261129-1204_外迁_20261211.md](docs/archive/PROJECT_STATUS_历史流水_20261129-1204_外迁_20261211.md)
@@ -101,6 +101,44 @@
 - 本轮全景与踩坑：[docs/HANDOVER_20261206.md](docs/HANDOVER_20261206.md)
 
 **DragMachine 三处要点**：撤回 moc3 钳制（§647 加反了）/ 落笔改直写 `_parameterValues`（Cubism setter 会钳，游戏不会）/ 累加基准读持久目标值 `parameterTargetValue`。实测 `tgt` 1→2→3→4→5 而 `core` 停 3。**对账表硬约束**：没有真源行号的禁止标 ✅ ⇒ 已取代 `docs/audit_siren_vs_ours_20261130.md`（该表只写 SIREN 行号、无我们的实现行号）。
+
+## 2.20 真实用户可达性普查（2026-12-11）✅
+
+起因：D20 暴露「数据完美、公式正确，但真实用户按不到」（`kind='action'` 进不了 `DRAG_MAP`）。
+用户要求普查所有已实现的交互项。
+
+工具：`scripts/diag/audit_reachability.js`（DoD 6.6 第⑤步的落地）
+
+### 结果：有 draw 但无任何通道的类型 = **0**
+
+15 个 type / 3522 条交互行 / 142 皮肤，全部有路可走：
+
+```
+· 11 个 type 有按下通道（DRAG_MAP / relDown / dt8Down / circle）
+· type=13/15 仅点击通道，已确认分支实现（index.html:14000 / :14037）
+· type=5/12 无 draw ⇒ 被动规则（const_fit 每帧钉 target / 扩展门加 ignore 规则）
+```
+
+### 自查补的两项盲区验证
+
+```
+① draw 名是否真存在于模型：抽查 3687 个 draw，**0 个不在模型里**
+   ⇒ 不存在「名字对不上导致 localHit 命中不到」
+② ignore_action=1 占 3423/3522 行，但按真源只在「播非待机动作」时挡起拖
+   （live2ddrag.lua:236 `if ignoreAction and l2dIsPlaying then return`）
+   页面 L18706/18720/18750 三处都是 `&& _inActionNow`，与真源一致 ⇒ 不是永久挡
+```
+
+### 工具局限（已写入文档）
+
+```
+· 只判「入口能不能点到」，不判「点到后行为对不对」
+· click 列只说明能被 localHit 命中，不代表该 type 有处理（故 13/15 人工确认）
+· 静态判据，看不出运行时开关（如 __l2MultiDragOff）
+· relDown 收录条件是代码近似
+```
+
+详见 `docs/REACHABILITY_AUDIT_20261211.md`
 
 ## 2.19 D20 二次修复 + D30 判据重修（2026-12-11）✅
 
