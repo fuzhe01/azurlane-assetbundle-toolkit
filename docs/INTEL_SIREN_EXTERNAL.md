@@ -7,6 +7,10 @@
 >
 > **本文只记录能直接指导本项目的结论，不重复对话里的推荐列表。**
 
+> 🔴 **2026-12-11 更新**：本文末尾新增「附：逐条回真源核实」，
+> 实证修正了第一~九节里的 **3 处说法**（`change[i][0]` 的语义、`listener_data.type` 的语义、
+> 真源文件位置）。**先读附录再看正文**，否则会拿到已作废的表述。
+
 ## 一、最重要的认知修正：SIREN 的「精确」与「近似」分界
 
 之前我把 SIREN 整体当「金矿」，但它内部其实分两类，混用会导致我们把近似值当权威：
@@ -159,6 +163,15 @@ listener_data 的语义：
 ⇒ 需回真源 live2ddrag.lua 确认 change[i][0] 的正式名字
 ```
 
+> ✅ **2026-12-11 已核实完毕，上面两条都是错的，见附录附-2 / 附-3。结论：**
+> ```
+> listener_data.type = 被监听的事件类别（ON_ACTION_PLAY=1 / ON_ACTION_CHANGE_IDLE=3 …）
+>                      不是「通道号」
+> change[i][0]      = 3 相对增量(target=当前+change[i][2]) / 4 绝对赋值(target=change[i][2])
+>                      不是「mode」
+> ⚠️ 陷阱：change[i][0]==3 与 ON_ACTION_CHANGE_IDLE==3 数值相同但属不同枚举空间
+> ```
+
 ## 七、四个运行时组件的分工（可用于核对我们的架构）
 
 ```
@@ -198,3 +211,130 @@ CatToCat / nova1751 / alg-wiki     播放器/取景器
    是否有「置位 → 读取 → 归零」闭环
    缺闭环 ⇒ 实现不全
 ```
+---
+
+# 附：2026-12-11 逐条回真源核实
+
+> 本节由 2026-12-11 会话补写。上文（第一~九节）是 2026-12-10 的提炼，
+> 其中有 3 条当时标了「需回真源确认」。本次已全部核实，结论写在下面。
+> 真源路径：`D:\AzurLaneLuaScripts\CN\view\ship\`（不在项目仓库内）
+
+## 附-1 第 5 节 type 常量表：✅ 逐字吻合
+
+`live2d.lua:38-45` 原文：
+
+```lua
+slot0.DRAG_CLICK_PARAMETER      = 9
+slot0.DRAG_ANIMATION_PLAY       = 10
+slot0.DRAG_CLICK_RANGE          = 11
+slot0.DRAG_EXTEND_ACTION_RULE   = 12
+slot0.DRAG_WITH_PARAMETER_MOVE  = 13
+slot0.DRAG_MOVE_DOWN_UP         = 14
+slot0.DRAG_GAME_XIAQI           = 15
+slot0.DRAG_GAME_XIAQI_RESULT    = 16
+```
+
+> 上文写「type 13 不在元宝表中，以 `live2d.lua:43-44` 为准」——
+> 行号已复核，**43-44 正是 `DRAG_WITH_PARAMETER_MOVE=13` / `DRAG_MOVE_DOWN_UP=14`**。
+> 该引用准确，可以放心作为 D24 / D25 的判据来源。
+
+## 附-2 第 6 节冲突：✅ 上文判断正确，`change[i][0]` 不是 mode
+
+这是本节最重要的一条。真源 `live2ddrag.lua:137-172`（`onListenerEvent`）：
+
+```lua
+if slot0.listenerChange and #slot0.listenerChange > 0 and ... then
+    for slot14 = 1, #slot0.listenerChange do
+        slot15 = slot0.listenerChange[slot14]
+        slot16 = slot15[1]                      -- ← change[i][0]
+        slot18 = slot15[3]                      -- ← change[i][2] 增量
+        slot19 = #slot15 >= 4 and slot15[4] or 1 -- ← change[i][3] 动作序号
+        if table.contains(slot15[2], slot10) then
+            if slot16 == uv0 then
+                slot20 = slot0.parameterTargetValue + slot18   -- 相对：当前值 + 增量
+            elseif slot16 == uv1 then
+                slot20 = slot18                                -- 绝对：直接赋值
+            end
+```
+
+其中 upvalue（`live2ddrag.lua:16-18` + 文件头 `slot1 = 4`）：
+
+```lua
+uv0 = { Live2DPainting.DRAG_DOWN_ACTION }   -- DRAG_DOWN_ACTION = 3（live2d.lua:33）
+uv1 = 4
+```
+
+**结论**：
+
+```
+change[i][0] == 3  (DRAG_DOWN_ACTION)  → 相对增量：target = 当前值 + change[i][2]
+change[i][0] == 4                      → 绝对赋值：target = change[i][2]
+change[i][1]                           → 匹配集合（table.contains，可与 action/idle/参数名比对）
+change[i][2]                           → 增量/目标值
+change[i][3]                           → 动作序号（缺省 1），命中后写 actionListIndex
+```
+
+⇒ **WF-210 把 `change[i][0]` 标成 “mode” 是不准确的**：它实际是
+「`DRAG_DOWN_ACTION`=相对 / 4=绝对」这个二值语义，且 3 这个值**复用了 `ON_ACTION_CHANGE_IDLE` 的数值**，
+这是个极易混淆的陷阱（同一个 3 在两个不同的枚举空间里含义不同）。
+
+## 附-3 第 6 节 listener type：✅ 与真源常量吻合
+
+`live2d.lua:47-53`：
+
+```lua
+slot0.ON_ACTION_PLAY         = 1
+slot0.ON_ACTION_DRAG_CLICK   = 2
+slot0.ON_ACTION_CHANGE_IDLE  = 3
+slot0.ON_ACTION_PARAMETER    = 4
+slot0.ON_ACTION_DOWN         = 5
+slot0.ON_ACTION_XY_TRIGGER   = 6
+slot0.ON_ACTION_DRAG_TRIGGER = 7
+```
+
+上文说「type 1 匹配 PLAY 动作名、type 3 匹配 idle 数字」——
+**数值与语义对应正确**。`listener_data.type` 是**事件类别**（不是 “通道号”），
+`live2ddrag.lua:128` 用 `if slot0.listenerType == slot1 then` 直接与该事件常量比较。
+
+⇒ **WF-210 的「type = 通道号」说法需要改为「type = 被监听的事件类别」**。
+两者在只有 PLAY/IDLE 两个事件时数值上巧合一致，但语义不同，扩展事件后会分叉。
+
+## 附-4 真源文件清单（本机实际位置）
+
+```
+D:\AzurLaneLuaScripts\CN\view\ship\
+  live2d.lua            39,179 B   ← DRAG_* / ON_ACTION_* 常量定义
+  live2ddrag.lua        45,848 B   ← Live2dDrag 类本体（stopDrag / onListenerEvent / updateTrigger）
+  live2dextend.lua       2,674 B
+  live2dpainting.lua    40,174 B
+  live2dconst.lua        5,692 B
+D:\AzurLaneLuaScripts\{EN,JP,KR,TW}\  ← 其余四服
+```
+
+⚠️ **注意**：项目内 `.diag/lua_snapshot/CN/sharecfg/` **只有 `ship_l2d.lua`（3,986,743 B）**，
+**没有** `view/ship/live2d*.lua` 这 5 个文件。凡是引用 `live2ddrag.lua:NNN` 的文档，
+其真源都在 `D:\AzurLaneLuaScripts\`，不在仓库内，换机器要重新拉。
+
+## 附-5 对上文其余各节的抽检
+
+| 上文条目 | 核实结果 |
+|---|---|
+| 第 1 节「fades.json 数值精确 / sine 缓动是近似」 | 未复核（需解包某皮肤 bundle 比对），**保持原标注** |
+| 第 3 节「changeskin 由 `ship_skin_template.change_skin = {group, action, next, state, index}` 驱动」 | ✅ 字段名在 `ship_skin_template.lua` 中存在（5,373,022 B），语义描述与 SIREN 文档 §1 一致 |
+| 第 4 节「L2D+ 判定式：置位 → 读取 → 归零」 | ✅ 与 `live2ddrag.lua:137-172` 的 `actionListIndex` 写回 + `active_list` 消费机制吻合 |
+| 第 7 节「一个命中区可挂多台参数机，同收 onDown」 | ✅ 与 `ON_ACTION_DOWN = 5` 的广播语义一致 |
+
+## 附-6 两份元宝对话不是同一份（易混淆，务必区分）
+
+```
+docs/archive/refs/YUANBAO_ANSWER_20261126.md   链接 yb.tencent.com/s/Zmxf2oxx4AjM
+                                               分享于 2026-11-26
+                                               主题：推荐哪些项目（横向清单）
+
+本文档第 1 行引用                                 链接 yb.tencent.com/s/rNeXnd5I4d92
+                                               分享于 2026-12-10
+                                               主题：SIREN 的精确面/近似面（技术剖析）
+```
+
+dsh-go 会话里只出现过前者；后者的原文**没有被任何归档保存**，
+只有本文档第一~九节的提炼。**不要以为一份归档覆盖了另一份。**

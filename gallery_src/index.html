@@ -5501,11 +5501,21 @@ try{
        ```
        ## 数据（`listener_data`，本轮刚补导出，全库 60 行）
        ```json
-       {"type": 1,                                  ← listenerType
-        "change": [[1, ["touch_drag1"], 0.35],      ← [mode, [哪些名字], 值]
-                   [2, ["touch_idle24"], 0]],         ← mode1 = 相对 +delta / mode2 = 绝对
+       {"type": 1,                                  ← listenerType = 被监听的事件类别
+                                                    ON_ACTION_PLAY=1 / ON_ACTION_DRAG_CLICK=2
+                                                    ON_ACTION_CHANGE_IDLE=3 / ON_ACTION_PARAMETER=4
+                                                    （live2d.lua:47-53，不是"通道号"）
+        "change": [[3, ["touch_drag1"], 0.35],      ← [tag, [哪些名字], 值]
+                                                    tag==3(DRAG_DOWN_ACTION) ⇒ 相对 target=当前+值
+                                                    tag==4                    ⇒ 绝对 target=值
+                                                    （live2ddrag.lua:147-151）
+                   [4, ["touch_idle24"], 0]],       ← ⚠️ 2026-12-11 更正：原写 [mode,...]「mode1=相对」是错的
         "apply": [1, [[-1,0,8], [0,1,0], [1,2,9]]]} ← listenerApply（待机号映射）
        ```
+       ⚠️ **2026-12-11 更正**：`change[i][0]` 比较的是 `DRAG_DOWN_ACTION`(=3) 与 `4`，
+       不是从 1 开始的 mode。**陷阱**：`3` 同时是 `ON_ACTION_CHANGE_IDLE` 的值，
+       两个枚举空间撞值，读代码时极易混淆。
+       本页代码（L5489-5492）实现原本就是对的（`t==uv0` 相对 / `t==uv1` 绝对），只有这段注释错。
        ## 为什么这条链是「唇印/心形不出现」的候选根因
        ```
        `ougen_8` 的 `KissShow`(1800ms) / `ButtHeart1`(3000ms)：`draw=""`、`kind="type7"`
@@ -5514,8 +5524,9 @@ try{
        ```
        ## 本页等价映射
        ```
-       真源 listenerType          ↔ listener_data.type
-       真源 listenerChange[i]     ↔ listener_data.change[i] = [mode, names, value]
+      真源 listenerType          ↔ listener_data.type = 被监听的事件类别（ON_ACTION_*，非"通道"）
+      真源 listenerChange[i]     ↔ listener_data.change[i] = [tag, names, value]
+                                    tag=3(DRAG_DOWN_ACTION) 相对 / tag=4 绝对（2026-12-11 订正，原写 mode）
        真源 getChangeCheckName()  ↔ 名字匹配：把「动作名 / idle 号 / 区名」三者都试一遍
                                     （本页 `_truthStateFor` 已用这个口径，§265）
        真源 setTargetValue(v)     ↔ paramExec.put(pid, v, P_STATE)

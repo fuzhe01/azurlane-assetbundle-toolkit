@@ -12,7 +12,23 @@
 | [SIREN_unpack.md](refs/SIREN_unpack.md) | 同上 `docs/unpack.md`（13,140 B） | 资源提取与文件重组流程 |
 | [SIREN_test.md](refs/SIREN_test.md) | 同上 `docs/test.md`（20,963 B） | 测试体系说明 |
 | [DSHGO_CONVERSATION_20261210.md](refs/DSHGO_CONVERSATION_20261210.md) | `.diag/dshgo_payload.json`（dsh-go 1.4.0 导出，139 entries） | 2026-11-23 起的完整会话：逆向可行性 → 互动画廊横向调研（8 个项目）→ SIREN 遗漏复盘 → 元宝回答核实 → Azure-Gravure vs SIREN → 「有没有比 SIREN 更还原的」 |
-| [YUANBAO_ANSWER_20261126.md](refs/YUANBAO_ANSWER_20261126.md) | 元宝分享页 `yb.tencent.com/s/Zmxf2oxx4AjM`（原链接已不可访问） | 元宝对「有完善互动的画廊项目」的回答原文。**本文件是唯一副本** |
+| [YUANBAO_ANSWER_20261126.md](refs/YUANBAO_ANSWER_20261126.md) | 元宝分享页 `yb.tencent.com/s/Zmxf2oxx4AjM`（2026-11-26，原链接已不可访问） | 元宝对「有完善互动的画廊项目」的回答原文。**本文件是这一份的唯一副本** |
+
+> ⚠️ **两份元宝对话，别当成一份**（2026-12-11 核实）：
+> - `Zmxf2oxx4AjM`（2026-11-26）：横向清单「推荐哪些项目」→ 已归档
+> - `rNeXnd5I4d92`（2026-12-10）：技术剖析「SIREN 的精确面与近似面」→ **原文未归档**，
+>   只有 [INTEL_SIREN_EXTERNAL.md](../INTEL_SIREN_EXTERNAL.md) 的提炼，且该文已补 2026-12-11 真源核实附录
+
+### 另见：[INTEL_SIREN_EXTERNAL.md](../INTEL_SIREN_EXTERNAL.md)
+
+2026-12-10 已经做过的**合并提炼**（元宝 12-10 剖析 + dsh-go 会话），比本目录的逐字原文更接近结论。
+2026-12-11 在其末尾补了「逐条回真源核实」附录，修正了三处说法：
+
+```
+① change[i][0] 不是 "mode"，是 {3:相对增量 / 4:绝对赋值}（live2ddrag.lua:147-151）
+② listener_data.type 不是 "通道号"，是"被监听的事件类别"（ON_ACTION_* 常量）
+③ live2ddrag.lua:43-44 的引用逐字准确（DRAG_WITH_PARAMETER_MOVE=13 / DRAG_MOVE_DOWN_UP=14）
+```
 
 ### 关于 SIREN 定位（多轮调研的一致结论，2026-12-11 归档时复核）
 
