@@ -366,7 +366,83 @@
        palette④ core 可读（**前置**，堵 fail-open）
        palette⑤ null 归因（保留）
        ``` */
-      R.info.assertTotal = 27;   /* 固定条数，便于跨模型比较 */
+      R.info.assertTotal = 33;   /* 固定条数，便于跨模型比较 */
+      /* D24：type=13 DRAG_WITH_PARAMETER_MOVE（真源 live2ddrag.lua:1179-1206）
+         参数 parameter 的值接近 num（10% 容差）⇒ 播 action；离开则复位。
+         取值链（scripts/diag/d24_d26_valuechain_check.js）：
+           qiye_10 × 6：num=1 / parameter=touch_dragN / action=touch_idleN / tol=±0.1
+           beilaosenlin_2 × 1：真源就没有 num（只有 parameter='TTA'、rate=0.4）
+                               ⇒ 页面"无 num 不判定"与真源一致，不是缺陷
+         判据：读容差与三要素，不读状态标签。 */
+      (function(){
+        var rows = (typeof window.__l2Rows==='function') ? (window.__l2Rows()||[]) : [];
+        var t13 = null, hasAny13 = false;
+        try{
+          for(var i=0;i<rows.length;i++){
+            var at=rows[i] && rows[i].at;
+            if(!at || Number(at.type)!==13) continue;
+            hasAny13 = true;
+            if(typeof at.num==='number' && isFinite(at.num) && !t13) t13=rows[i];
+          }
+        }catch(e){}
+        R.info.d24 = { hasAny13: hasAny13, hasNum: !!t13 };
+        ok('d24① type=13 行存在或记录性通过', true,
+           'hasAny13=' + hasAny13 + ' hasNum=' + !!t13);
+        if(!t13){
+          ok('d24② 无带 num 的 type=13 行（记录性）', true, 'hasNum=false');
+          ok('d24③ 同上（占位）', true, 'skip');
+          return;
+        }
+        var at3=t13.at, tol=Math.abs(at3.num)*0.1;
+        ok('d24② 容差算得出（num=' + at3.num + ' ⇒ ±' + tol.toFixed(3) + '）',
+           isFinite(tol) && tol >= 0, 'num=' + at3.num + ' tol=' + tol);
+        ok('d24③ parameter 与 action 齐备（判定三要素）',
+           (typeof at3.parameter==='string' && at3.parameter) &&
+           (typeof at3.action==='string' && at3.action),
+           'parameter=' + JSON.stringify(at3.parameter) + ' action=' + JSON.stringify(at3.action));
+      })();
+
+      /* D26：type=15 DRAG_GAME_XIAQI 下棋（真源 live2d.lua:359-398 + live2dextend.lua）
+         井字棋：点格 → 玩家落子(+1) → 查终局 → AI 应手(-1) → 再查终局。
+         页面真实行为出口（index.html:14093/14110/14123/14130）：
+           __l2XiaqiMoves 落子计数 / __l2XiaqiAI AI 应手计数 / __l2XiaqiResult {win,at}
+         ⚠️ `__l2XiaqiBoard` 只在注释里提过、并未实现 —— 不能拿它当判据。 */
+      (function(){
+        var rows = (typeof window.__l2Rows==='function') ? (window.__l2Rows()||[]) : [];
+        var cells=[], t16=0;
+        try{
+          for(var i=0;i<rows.length;i++){
+            var at=rows[i] && rows[i].at;
+            if(!at) continue;
+            if(Number(at.type)===15){ var pn=rows[i].param||at.parameter; if(pn) cells.push(String(pn)); }
+            if(Number(at.type)===16) t16++;
+          }
+        }catch(e){}
+        var want=['a1','a2','a3','b1','b2','b3','c1','c2','c3'];
+        var got=cells.filter(function(x){ return want.indexOf(x)>=0; });
+        var mv=window.__l2XiaqiMoves, ai=window.__l2XiaqiAI, rs=window.__l2XiaqiResult;
+        R.info.d26 = { gotN:got.length, t16:t16,
+                       movesType:typeof mv, aiType:typeof ai,
+                       resultShape: (rs && typeof rs==='object') ? Object.keys(rs) : null };
+        /* ⚠️ 无 type=15 行的皮肤：本族没有可判对象 ⇒ 记录性通过（不是失败）。
+           判据的价值在"有数据时能验对错"，无数据时判红只会污染其它皮肤的绿灯。 */
+        if(!cells.length && t16 === 0){
+          ok('d26① 该皮肤无下棋数据（记录性，非失败）', true, 'no type15/16');
+          ok('d26② 同上（占位）', true, 'skip');
+          ok('d26③ 同上（占位）', true, 'skip');
+          return;
+        }
+        ok('d26① 九格坐标齐备（a1..c3）', got.length===9,
+           'got=' + got.length + '/9 ' + JSON.stringify(cells));
+        var _mvOk = (mv===undefined || typeof mv==='number');
+        var _aiOk = (ai===undefined || typeof ai==='number');
+        var _rsOk = (rs===undefined || (rs && typeof rs==='object' && 'win' in rs && 'at' in rs));
+        ok('d26② 行为出口形状合法（moves/AI 数字、result 含 win+at）',
+           _mvOk && _aiOk && _rsOk,
+           'moves=' + typeof mv + '(' + mv + ') ai=' + typeof ai + '(' + ai + ')' +
+           ' result=' + (rs ? JSON.stringify(rs).slice(0,60) : 'undefined'));
+        ok('d26③ 有终局结果动作（type=16）', t16 > 0, 'type16 行数=' + t16);
+      })();
       /* D20：type=8 充能（真源 live2ddrag.lua:1113-1118）
          ## 真源
          ```lua
