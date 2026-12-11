@@ -126,7 +126,8 @@
             + '/pt' + (_d36.nProdTotal == null ? '?' : _d36.nProdTotal)
             + '/mm' + (typeof _d36.mismatch==='string'
                        ? (_d36.mismatch ? _d36.mismatch.split(' ').length : 0) : '?')
-            + '/ex' + (_d36.scanExc || '-');
+            + '/ex' + (_d36.scanExc || '-')
+            + '/st' + (_d36.scanStack || '-');
             + '/ae' + (_d36.applyErr2 || '-')
             + '/ad' + (_d36.applyDbg || '-')
             + '/as' + (_d36.apiSrc || '-');
@@ -145,7 +146,8 @@
           nm = ' <' + joined + '>';
         }
       }
-      var head = '[SELFTEST] p' + R.pass.length + ' f' + R.fail.length
+      var head = '[SELFTEST]' + (R.info.buildTag ? (' ' + R.info.buildTag) : '')
+        + ' p' + R.pass.length + ' f' + R.fail.length
                + (R.info.paletteWaited === false && R.info.preAxisN > 0 ? ' pWait-TO' : '')
                + (R.info.d20 && R.info.d20.timingMiss ? ' D20-TIMING-MISS' : '')
         + (R.info.d36 && R.info.d36.na ? ' D36-GEO-NA' : '')
@@ -430,7 +432,7 @@
        palette④ core 可读（**前置**，堵 fail-open）
        palette⑤ null 归因（保留）
        ``` */
-      R.info.assertTotal = 36;   /* 固定条数，便于跨模型比较 */
+      R.info.assertTotal = 36; R.info.buildTag='B7';   /* 固定条数，便于跨模型比较 */
       /* D24：type=13 DRAG_WITH_PARAMETER_MOVE（真源 live2ddrag.lua:1179-1206）
          ## 真源
          参数 `parameter` 的值接近 `num`（10% 容差）⇒ 播 `action`；离开则复位。
@@ -825,7 +827,8 @@
             _mismatch.push(_rk.draw+'(期望'+( _expect?'纳入':'排除')+'实得'+(_got?'纳入':'排除')+')');
           }
         }
-        }catch(e){ R.info.d36.scanExc=String(e&&e.message||e).slice(0,140); }
+        }catch(e){ R.info.d36.scanExc=String(e).slice(0,140);
+                    try{ R.info.d36.scanStack=String(e&&e.stack||'').slice(0,180); }catch(e2){} }
         R.info.d36.nChecked=_nChecked; R.info.d36.nProdTotal=_nProdTotal;
         R.info.d36.mismatch=_mismatch.join(' ');
         var prodOk = (prodRows && prodRows.length === 1
