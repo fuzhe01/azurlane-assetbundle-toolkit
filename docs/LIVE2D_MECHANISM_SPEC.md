@@ -1908,34 +1908,69 @@ ignore 内容如 ['main_1','main_2',...,'login','home','mail','touch_body','touc
 at.num = 参数区间（如 [0.01, 10]）
 ```
 
-### 19.3 实现
+### 19.3 实现 —— ⚠️ **本节于 2026-12-11 作废，实现已删除**
 
-`_gateSets(g)` 已是「动作名 → enable/ignore 并集」的**唯一入口**；
-type=12 的语义恰好是「额外的黑名单来源」⇒ **并进去**，不建第二条通道
-（与本项目反复强调的「单一写入源」一致）。
+> 🔴 **上面那段「并进去，不建第二条通道」的写法是错的，已删除（commit `2c92f56`）。**
+> 保留原文仅供追溯，**不要照它改代码**。
 
-```js
-// _gateSets() 内，按 action===g 收集完 enable/ignore 之后
-for(const _e12 of rows){
-  if(Number((_e12.at||{}).type)!==12) continue;
-  const _ig=_e12.ignore;
-  if(Array.isArray(_ig)&&_ig.length){ ig=ig||new Set(); for(const _x of _ig) ig.add(_x); }
-}
+## 为什么错（真源 `live2ddrag.lua:1281-1314 checkActionInExtendFlag`）
+
+```
+type=12 的 ignore 必须**先在区间内**才生效：
+    if uv0[1] < 参数值 and 参数值 <= uv0[2] then uv1 = true end
+    if not slot6 then return false, false end      -- 区间不满足 ⇒ 整行规则不适用
+    ...然后才 table.contains(ignore, 动作名)...
+
+⇒ 「全局并进 ig」= 把「区间内才拦」变成「无条件拦」，语义错。
 ```
 
-**出口**：`window.__l2ExtendN`（合并次数，用于判据）。
+## 那段代码实际造成了什么（实测，非推断）
+
+```
+判据：传一个绝不可能是真实动作名的字符串 '___NOT_AN_ACTION___'
+      只有「不看动作名」的代码才会注入
+
+BEFORE（删除前）  污染 16 / 142 个皮肤    注入 18 个名字
+                  main_1..5 / mission / complete / login / home / mail /
+                  touch_body / touch_head / ... 
+                  真实误拦 6 对 / 4 皮肤
+
+AFTER （删除后）  污染 0 / 142            注入 0
+                  真实误拦 3 对 / 3 皮肤（均为数据本身，非 type=12 注入）
+                  净消除 3 对 / 2 皮肤：ankeleiqi_4/touch_idle1、
+                                        jinshi_2/touch_idle1、jinshi_2/touch_idle11
+```
+
+⚠️ **注意一个曾经写错的地方**：这段循环是**独立的第二个 `for`**，
+只判 `at.type`，**不看 `action`** —— 所以 23 行 `at.type==12` 全部进入循环体。
+曾误把它与上面那个「按动作名匹配」的循环混为一谈，得出了「从未执行」的错误结论。
+
+## 正确实现
+
+type=12 **全部**在 `_gateBlocked` ③ 里逐行判（要求 core 参数落在 `at.num` 区间内才看 ignore），
+`_gateSets` 里不再有任何 type=12 逻辑。
+
+**出口**：`window.__l2ExtendBlockedN`（区间命中并拦下时自增，是唯一仍有效的运行时计数）。
+`window.__l2ExtendN` 已随该段删除而失效，**不要再引用它**。
 
 ### 19.4 判据（`scripts/diag/verify_l4_extend.py`）—— 4/4
+
+> ⚠️ **2026-12-11：下表是删除前测的，E2 的前提已变，必须重跑才有意义。**
+> 删除前 type=12 是**无条件**并入 ig ⇒ `probe=main_1` 必拦。
+> 删除后必须**区间满足**才拦（`at.num=[0.01,1]`，参数 `touchdrag6`）⇒
+> `main_1` 拦不拦取决于 `touchdrag6` 播到动作时的实际值。
+> ⇒ 若要复现 E2，需先确保该参数落在 (0.01, 1] 内，否则会得到 `blocked=False`（不是回归）。
+> **不要把"E2 变红"当成删除引入的 bug** —— 先查参数值。
 
 样本 `anninvwang_2`（全模型无 enable，门控完全由 ignore 决定）：
 
 ```
-E1  type=12 合并分支执行        __l2ExtendN=2                        ✅
+E1  区间命中并拦下              __l2ExtendBlockedN>0                 ✅（2026-12-11 改）
 E2  ignore 里的动作被拦         probe=main_1  blocked=True
                                 **why=in-ignore**                    ✅ ★
 E4  阴性（不在 ignore 的不拦）  probe=__definitely_not_in_ignore__
                                 blocked=False  why=allowed           ✅ ★
-E3  阴性（无 type=12 的模型）   __l2ExtendN=0                        ✅ ★
+E3  阴性（无 type=12 的模型）   __l2ExtendBlockedN=0                 ✅ ★（2026-12-11 改）
 ```
 
 **E2 的 `why=in-ignore` 是决定性证据**：它证明命中的是 ignore 通道，
@@ -3324,7 +3359,8 @@ git checkout -- gallery_src/index.html   ← 恢复了源码
 **收尾必跑 `deploy_gallery.py --check`（同 inode 判据）不是形式主义。**
 ```
 
-#### ② 行尾叠加：`` + autocrlf 的 `
+#### ② 行尾叠加：`
+` + autocrlf 的 `
 `
 
 ```
@@ -3332,11 +3368,14 @@ git checkout -- gallery_src/index.html   ← 恢复了源码
 ⇒ checkout 时 
  → 
 
-⇒ 我的脚本又加  ⇒ 可能变成 
+⇒ 我的脚本又加 
+ ⇒ 可能变成 
+
 
 ⇒ JS 字符串里的换行符被破坏
 ```
-**本次实测 CRCRLF = 0**（脚本按 `NL = '' if s.count('
+**本次实测 CRCRLF = 0**（脚本按 `NL = '
+' if s.count('
 ')>0 else ''` 自适应，避开了）。
 但这条风险要记住。
 
