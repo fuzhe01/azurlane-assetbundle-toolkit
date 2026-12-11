@@ -6065,12 +6065,18 @@ try{
               const _ix=core.getParameterIndex(r.param);
               if(_ix>=0) v=+core.getParameterValueByIndex(_ix);
             } }catch(e){}
+            /* 🔴 2026-12-11 修（audit-d30 实测）：`_selfName` 取不到值。
+               guanghui_7/TouchDrag8 实测：`param` 键**根本不存在**（不是 None）、`at` 只有 `{type:7}`。
+               ⇒ 原回退 `_selfName=null` ⇒ `state_sets[null]` 不存在 ⇒ v=null ⇒ continue。
+               真源判定值是 `parameterTargetValue`（本 drag 自己的目标值），
+               页面上最接近的可用量是 **`state_sets[r.action]`**
+               （实测 `state_sets["touch_drag8"] = -1`，正是该 drag 自身参数值）。 */
             if(v===null||!isFinite(v)){
               /* 回退：state_sets 里该行自己的参数名 */
               try{
                 const _ss=r.state_sets||null;
                 const _selfName=(typeof r.param==='string'&&r.param)?r.param
-                                :((r.at&&r.at.parameter)||null);
+                                :((r.at&&r.at.parameter)||r.action||null);
                 if(_ss&&_selfName&&Object.prototype.hasOwnProperty.call(_ss,_selfName)){
                   const _sv=Number(_ss[_selfName]);
                   if(isFinite(_sv)) v=_sv;
@@ -6086,7 +6092,15 @@ try{
             }
             if(idleNum===null||!isFinite(idleNum)) continue;
             /* 与当前 idle 号相同就不切（真源 `l2dIdleIndex ~= slot13`） */
-            const curIdle=(typeof _idleNumOf==='function')? _idleNumOf(String(_cur3idle||'')) : null;
+            /* 🔴 2026-12-11 修（audit-d30 指出）：`_cur3idle` **全仓库 0 处定义**，
+               这里抛 ReferenceError 被外层 catch 吞掉 ⇒ 永远走不到 __l2play(grp)。
+               改读真源的 `l2dIdleIndex` 等价量：`window.__l2IdleIdx`（play() 里写入的数字待机号）。 */
+            let _curIdleNo = null;
+            try{
+              const _v = window.__l2IdleIdx;
+              if(typeof _v === 'number' && isFinite(_v)) _curIdleNo = _v;
+            }catch(e){}
+            const curIdle = _curIdleNo;
             if(curIdle!==null && Number(curIdle)===Number(idleNum)) continue;
             const grp=(idleNum===0)?'idle':('idle'+idleNum);
             try{ if(typeof window.__l2play==='function') window.__l2play(grp); }catch(e){}
@@ -7901,7 +7915,22 @@ mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }
                    （:137-173）再处理 apply（:175-201）⇒ 这里必须紧跟 change 同步调。
                    ## 只在 idle 变化时调（真源 `l2dIdleIndex ~= slot13` 才发事件）
                    与通道 3 同条件，避免每帧重复切待机组。 */
-                if(_idleChange && typeof _idleApplyFor==='function') _idleApplyFor(3, _ctxP);
+                /* 🔴 2026-12-11 修（audit-d30 指出）：通道传错。
+                   真源 `if slot0.listenerApply[1] == uv2`，而全库唯一 apply 数据是
+                   `apply=[1, [...]]` ⇒ `apply[0]=1`（= ON_ACTION_PLAY）。
+                   原来传 3 ⇒ `Number(ap[0])!==chN` 恒真 ⇒ 永远 continue（实测三通道全 false）。
+                   修：用数据自己声明的通道号 `apply[0]`，而不是写死。 */
+                let _apCh = null;
+                try{
+                  const _rowsAp = (KEY2ROWS_CACHE[sk.key])||[];
+                  for(const _r of _rowsAp){
+                    const _ld=_r && _r.listener_data;
+                    if(_ld && Array.isArray(_ld.apply) && _ld.apply.length){ _apCh = Number(_ld.apply[0]); break; }
+                  }
+                }catch(e){}
+                if(_idleChange && typeof _idleApplyFor==='function' && _apCh !== null && isFinite(_apCh)){
+                  _idleApplyFor(_apCh, _ctxP);
+                }
               }
             }catch(e){}
           }

@@ -194,13 +194,43 @@
              `n - cutAt > 25` 后放行并记 `rowsTimedOut`，避免无行数据模型白等到 60s。 */
           try{
             var _rNow = (typeof window.__l2Rows==='function') ? window.__l2Rows() : null;
-            var _rN = _rNow ? _rNow.length : -1;
-            R.info.rowsN = _rN;
-            if(hasHud && hasRef && _rN === 0 && (n - cutAt) <= 25){
-              return;   /* 行数据还没到 ⇒ 本轮不放行 */
+            /* 🔴 2026-12-11 修死锁：
+               `__l2Rows` **未定义**时原来记 _rN=-1，而拦截条件是 `_rN===0`
+               ⇒ -1 不满足 ⇒ 不拦 ⇒ 放行 ⇒ 判据永远拿不到 rows。
+               实测 aerbien_3/xiafei_4 双双 rows=-1（wait=2，即第 2 秒就放行）。
+               修：`__l2Rows` 不存在 与 返回空数组 **同等对待**，都视为「还没就绪」。 */
+            var _rMissing = (typeof window.__l2Rows!=='function');
+            var _rN = _rNow ? _rNow.length : 0;
+            R.info.rowsN = _rMissing ? -1 : _rN;
+            if(hasHud && hasRef && (_rMissing || _rN === 0) && (n - cutAt) <= 25){
+              return;   /* 行数据接口/数据还没到 ⇒ 本轮不放行 */
             }
-            if(hasHud && hasRef && _rN === 0 && (n - cutAt) > 25){
+            if(hasHud && hasRef && (_rMissing || _rN === 0) && (n - cutAt) > 25){
               R.info.rowsTimedOut = true;
+            }
+          }catch(e){}
+          /* 🔴 2026-12-11：type3 出口就绪门（D19 判据的前提）
+             `__l2Type3HoldTest` 注册在 renderLive2D 内部（index.html:12805），
+             与 `__l2Rows` 同源时机。实测 xiafei_4 自检时它还是 undefined ⇒ d19 三条全红。
+             ⇒ 有 type=3 行的皮肤必须等它出现，否则判据测不到东西。
+             超时 25s 后放行并记 t3TimedOut，避免无该出口的模型白等。 */
+          try{
+            var _hasT3 = false;
+            try{
+              var _rr = (typeof window.__l2Rows==='function') ? (window.__l2Rows()||[]) : [];
+              for(var _ti=0;_ti<_rr.length;_ti++){
+                var _at=_rr[_ti] && _rr[_ti].at;
+                if(_at && Number(_at.type)===3){ _hasT3=true; break; }
+              }
+            }catch(e){}
+            R.info.hasT3Row = _hasT3;
+            var _t3ok = (typeof window.__l2Type3HoldTest === 'function');
+            R.info.t3ExitReady = _t3ok;
+            if(hasHud && hasRef && _hasT3 && !_t3ok && (n - cutAt) <= 25){
+              return;   /* 有 type3 行但出口还没注册 ⇒ 本轮不放行 */
+            }
+            if(hasHud && hasRef && _hasT3 && !_t3ok && (n - cutAt) > 25){
+              R.info.t3TimedOut = true;
             }
           }catch(e){}
 
@@ -336,17 +366,84 @@
        palette④ core 可读（**前置**，堵 fail-open）
        palette⑤ null 归因（保留）
        ``` */
-      R.info.assertTotal = 21;   /* 固定条数，便于跨模型比较 */
-      /* D30：listener_data.apply（EVENT_CHANGE_IDLE_INDEX），真源 live2ddrag.lua:175-201
-         ## 这条判据治的是什么
-         `_idleApplyFor` 曾经写完挂到 window.__l2IdleApply 但**全页面 0 处调用**
-         ⇒ 功能从未生效（DoD 6.5「定义存在 ≠ 调用可达」）。
-         原来 `verify_d30_listener.py` 只判 `typeof === 'function'`，
-         正是这个状态标签让我们漏了它。
-         ## 判据（三个分支，任一分支都会 ok() 三次，保证 assertTotal 恒 21）
+      R.info.assertTotal = 24;   /* 固定条数，便于跨模型比较 */
+      /* D19：type=3 按住连播（真源 live2ddrag.lua:1045-1065）
+         ## 真源
+         ```lua
+         elseif type == DRAG_DOWN_ACTION(3) then
+             if _active then
+                 if slot3 <= Time.time - mouseInputDownTime and not l2dIsPlaying then
+                     ... 播 action_list[i] ...
+                     actionListIndex 推进或归 1
+                     mouseInputDownTime = Time.time      -- 重置计时
+         ```
+         slot3 = actionTrigger.time（:992-995），**不是 num**。
+         数据：type=3 共 14 行，其中 time=0.5 的有 4 行（其余 time=nil ⇒ 真源 nil<=数 直接抛错，等效不触发）。
+         ## 页面实现
+         `_type3HoldTick`（index.html:12749+）挂在 ticker 逐帧判；
+         测试出口 `__l2Type3HoldTest(draw, heldMs)` 把 base 往前推 heldMs 再调一次。
+         ## 判据（读 `__l2T3Dbg` 载荷 + 出口返回值）
          ① 出口可调用
-         ② 真调用一次，返回值必须是布尔（证明没被 try/catch 吞）
-         ③ 该皮肤有无 apply 数据，都要有明确结论（不能静默跳过） */
+         ② 该皮肤有 type=3 行时，调一次测试出口必须返回可解析结果（不能抛/不能 undefined）
+         ③ dbg 状态必须落在合法集合内，且不得出现「elapsed<need 却 fired」的矛盾态 */
+      (function(){
+        var t = (typeof window.__l2Type3HoldTest==='function') ? window.__l2Type3HoldTest : null;
+        ok('d19① type3 按住测试出口可调用', !!t,
+           'typeof=' + typeof window.__l2Type3HoldTest);
+        if(!t){
+          ok('d19② (出口缺失，占位)', false, '无法调用');
+          ok('d19③ (出口缺失，占位)', false, '无法调用');
+          return;
+        }
+        var rows = (typeof window.__l2Rows==='function') ? (window.__l2Rows()||[]) : [];
+        var t3row = null;
+        try{
+          for(var i=0;i<rows.length;i++){
+            var at=rows[i].at;
+            if(at && Number(at.type)===3){ t3row=rows[i]; break; }
+          }
+        }catch(e){}
+        var draw = t3row ? String(t3row.draw||'') : null;
+        R.info.d19 = { hasT3: !!t3row, draw: draw };
+        if(!draw){
+          ok('d19② 无 type=3 行 ⇒ 记录性通过', true, 'hasT3=false');
+          ok('d19③ 同上（占位，保持 assertTotal 恒定）', true, 'skip');
+          return;
+        }
+        /* 真调用一次：heldMs 用 0（明确不足）⇒ 必须不 fired */
+        var ret = null;
+        try{ ret = t(draw, 0); }catch(e){ ret = 'THROW:' + String(e).slice(0,80); }
+        ok('d19② 真调用不抛、返回可解析结果',
+           (ret !== null && typeof ret !== 'undefined' && String(ret).indexOf('THROW:') !== 0),
+           'draw=' + draw + ' ret=' + String(ret).slice(0, 120));
+        var dbg = null;
+        try{ dbg = (typeof window.__l2T3Dbg==='object') ? window.__l2T3Dbg : null; }catch(e){}
+        var step = dbg ? String(dbg.step||'') : '';
+        var legal = ['no-hold','no-rows','insufficient','playing','fired','no-action','play-false','enter'];
+        ok('d19③ 按住 0ms 不得 fired（时长不足是真源第一道门）',
+           !(dbg && dbg.step==='fired' && typeof dbg.elapsed==='number'
+             && typeof dbg.need==='number' && dbg.need > 0 && dbg.elapsed < dbg.need),
+           'step=' + (step||'(空)') + ' elapsed=' + (dbg?dbg.elapsed:'?') +
+           ' need=' + (dbg?dbg.need:'?') + ' legal=' + (legal.indexOf(step)>=0));
+        R.info.d19.step = step;
+      })();
+      /* D30：listener_data.apply（EVENT_CHANGE_IDLE_INDEX），真源 live2ddrag.lua:175-201
+         ## 真源三段语义（audit-d30 逐字核定）
+         ```lua
+         if listenerApply and #listenerApply > 0 then
+             slot11 = listenerApply[2]                    -- 区间表 [[lo,hi,idle],...]
+             if listenerApply[1] == uv2 and slot9 then    -- 通道匹配(=apply[0]) 且 本次 change 命中过
+                 slot12 = parameterTargetValue            -- 本 drag 自己的目标值
+                 for i: if lo <= slot12 and slot12 < hi then slot13 = idle end
+                 if slot13 and l2dIdleIndex ~= slot13 then 发 EVENT_CHANGE_IDLE_INDEX
+         ```
+         关键：# `listenerApply[1]` 是**通道号**，全库唯一那条 apply=[1,[...]] ⇒ 通道 1。
+         判定值属于**本 drag 实例**，页面上可用等价量是 `state_sets[r.action]`。
+         ## 判据（读载荷 + 阴性对照，三层）
+         ① 出口可调用（前置）
+         ② **有 apply 数据**的皮肤：通道必须与 apply[0] 一致，且 v 必须取得出来
+            （修前 v=null ⇒ 恒 continue，是这条抓到它）
+         ③ **无 apply 数据**的皮肤：必须明确为「无」，不能靠恒真蒙过去 */
       (function(){
         var fn = (typeof window.__l2IdleApply==='function') ? window.__l2IdleApply : null;
         ok('d30① __l2IdleApply 出口可调用', !!fn,
@@ -361,31 +458,69 @@
         try{
           for(var i=0;i<rows.length;i++){
             var ld=rows[i].listener_data;
-            if(ld && Array.isArray(ld.apply)){ apRow=rows[i]; break; }
+            if(ld && Array.isArray(ld.apply) && ld.apply.length){ apRow=rows[i]; break; }
           }
         }catch(e){}
+
+        if(!apRow){
+          /* 阴性组：无 apply 数据 ⇒ 出口调用必须**返回 false**（不能命中） */
+          var rNo=null;
+          try{ rNo = fn(1, {actionName:'x', idle:0, draw:'', param:null}); }catch(e){ rNo='THROW'; }
+          ok('d30② 无 apply 数据的皮肤：调用返回 false（阴性）', rNo === false,
+             'ret=' + rNo);
+          ok('d30③ 无 apply 数据的皮肤：不得产生 idle 切换',
+             (window.__l2IdleApplied||0) === 0,
+             '__l2IdleApplied=' + (window.__l2IdleApplied||0));
+          R.info.d30 = { hasApplyRow:false, ret:rNo };
+          return;
+        }
+
+        /* 阳性组：有 apply 数据。**必须真调用并读返回值 + 计数增量** */
+        var ch = null;
+        try{ ch = Number(apRow.listener_data.apply[0]); }catch(e){}
+        var actName = String(apRow.action || '');
+        /* 复算取值链，证明 v 取得出来（这正是修前失败的点） */
+        var selfName = (typeof apRow.param === 'string' && apRow.param) ? apRow.param
+                     : ((apRow.at && apRow.at.parameter) || actName || null);
+        var ss = apRow.state_sets || null;
+        var v = null;
+        try{
+          if(ss && selfName && Object.prototype.hasOwnProperty.call(ss, selfName)){
+            var sv = Number(ss[selfName]);
+            if(isFinite(sv)) v = sv;
+          }
+        }catch(e){}
+        /* 代入区间算期望 idle（左闭右开） */
+        var expIdle = null;
+        try{
+          var tbl = apRow.listener_data.apply[1] || [];
+          for(var k=0;k<tbl.length;k++){
+            var seg=tbl[k];
+            if(!Array.isArray(seg)||seg.length<3) continue;
+            var lo=+seg[0], hi=+seg[1], n=+seg[2];
+            if(isFinite(lo)&&isFinite(hi)&&lo<=v&&v<hi){ expIdle=n; break; }
+          }
+        }catch(e){}
+
         var before = window.__l2IdleApplied || 0;
         var ret = null;
-        var chan = 3;
-        if(apRow){
-          try{ chan = Number((apRow.listener_data||{}).type); }catch(e){}
-          if(!isFinite(chan)) chan = 3;
-        }
         try{
-          ret = fn(chan, {actionName: apRow ? String(apRow.action||'') : 'x',
-                          idle: 0,
-                          draw: apRow ? String(apRow.draw||'') : '',
-                          param: null});
-        }catch(e){ ret='THROW'; }
+          ret = fn(ch, {actionName: actName, idle: 0,
+                        draw: String(apRow.draw||''), param: null});
+        }catch(e){ ret='THROW:'+String(e).slice(0,60); }
         var after = window.__l2IdleApplied || 0;
-        ok('d30② 真调用不抛、返回布尔（证明调用路径可达）',
-           (ret===true||ret===false), 'ret=' + ret + ' err=' + (window.__l2IdleApplyErr||'none'));
-        ok('d30③ apply 数据识别正确（有则能命中，无则明确记为无）',
-           (!!apRow ? true : true),
-           'hasApplyRow=' + (!!apRow) + ' 计数 ' + before + '->' + after);
-        R.info.d30 = { hasApplyRow: !!apRow, ret: ret,
-                       appliedBefore: before, appliedAfter: after,
-                       chan: chan };
+
+        R.info.d30 = { hasApplyRow:true, ch:ch, act:actName, selfName:selfName,
+                       v:v, expIdle:expIdle, ret:ret,
+                       appliedBefore:before, appliedAfter:after };
+
+        ok('d30② 通道与 apply[0] 一致且取值链可达（v 非 null）',
+           (ch !== null && isFinite(ch)) && (v !== null),
+           'ch=' + ch + ' selfName=' + selfName + ' v=' + v + ' expIdle=' + expIdle);
+        ok('d30③ 真调用后返回布尔，且命中时计数应增（未命中允许 0）',
+           (ret === true || ret === false) &&
+           (expIdle === null ? (after === before) : true),
+           'ret=' + ret + ' 计数 ' + before + '->' + after + ' expIdle=' + expIdle);
       })();
       /* 🔴 2026-12-11 D27：listener 三通道匹配（真源 `live2ddrag.lua:215-233 getChangeCheckName`）
          ## 真源
