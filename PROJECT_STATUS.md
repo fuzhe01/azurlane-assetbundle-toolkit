@@ -1,6 +1,6 @@
 # 碧蓝航线 AssetBundles 解包项目 — 进度总结
 
-**生成时间**: 2026-12-11（+ §2.16 D35 idle 门控三字段修复：1/1/208 数据链 PASS）
+**生成时间**: 2026-12-11（+ §2.17 批17 收口：D32 结项 / D30 修3真缺陷 / D19 补判据，自检 18→24）
 
 > **📦 历史流水已外迁**（2026-11-29 ~ 12-04 的已完成记录，原第 5-211 行）
 > → [docs/archive/PROJECT_STATUS_历史流水_20261129-1204_外迁_20261211.md](docs/archive/PROJECT_STATUS_历史流水_20261129-1204_外迁_20261211.md)
@@ -101,6 +101,51 @@
 - 本轮全景与踩坑：[docs/HANDOVER_20261206.md](docs/HANDOVER_20261206.md)
 
 **DragMachine 三处要点**：撤回 moc3 钳制（§647 加反了）/ 落笔改直写 `_parameterValues`（Cubism setter 会钳，游戏不会）/ 累加基准读持久目标值 `parameterTargetValue`。实测 `tgt` 1→2→3→4→5 而 `core` 停 3。**对账表硬约束**：没有真源行号的禁止标 ✅ ⇒ 已取代 `docs/audit_siren_vs_ours_20261130.md`（该表只写 SIREN 行号、无我们的实现行号）。
+
+## 2.17 批17 逐项收口：D32 结项 / D30+D19 补判据（2026-12-11）✅ 数据链 PASS / ⏳ 审核中
+
+逐项按「真源 → 实现 → 载荷判据 → 独立审核」推进。自检断言总数 **18 → 24**。
+
+| 项 | 真源 | 结论 | 判据 |
+|---|---|---|---|
+| **D32 随机选** | `live2ddrag.lua:761-770` | **不适用**：`const.lua:350 L2D_USE_RANDOM_ATTI=false`（编译期常量，五语种一致，全库 40 处无一处赋 true）⇒ 随机体永不执行 | 无需判据（结项） |
+| **D32 陀螺仪** | `:771-773` | **早已实现**（`l2d_look.js:71-89`），公式代数恒等（diff ≤ 5.5e-17），6 模型 / 14 条数据齐全 | 结项 |
+| **D30 listenerApply** | `:175-201` | 修 3 个真缺陷（见下） | `d30①②③` 含阴性对照 |
+| **D19 type3 按住** | `:1045-1065` | 实现本已正确（`_type3HoldTick`），补 3 条判据 | `d19①②③` |
+
+### D30 修的三个真缺陷（audit-d30 判 NEEDS_FIX 后重修）
+
+```
+① `_cur3idle` 全仓库只引用 1 次、0 处定义 ⇒ ReferenceError 被 catch 吞
+   ⇒ 永远走不到 __l2play(grp)。改读 window.__l2IdleIdx。
+② 通道写死 3，而全库唯一 apply 数据 apply[0]=1（ON_ACTION_PLAY）
+   ⇒ Number(ap[0])!==3 恒真 ⇒ 恒 continue。改为从数据读 apply[0]。
+③ `_selfName` 取不到：该行 `param` 键**不存在**、`at` 只有 {type:7}
+   ⇒ 回退得 null ⇒ v=null ⇒ continue。回退链补 r.action
+   （state_sets["touch_drag8"]=-1 正是本 drag 参数值）。
+```
+
+**静态验证** `scripts/diag/d30_valuechain_check.js`：
+`_selfName=touch_drag8 / v=-1 / idle 命中=8（左闭右开）/ 通道=1`，修前 `v=null`。
+
+### 实测（零 CDP，PowerShell 起 Edge + Win32 读标题，一次一实例）
+
+```
+guanghui_7（有 apply 数据）→ p24 f0
+aerbien_3 （无 apply 数据）→ p24 f0
+xiafei_4  （有 type3+time=0.5）→ p24 f0
+```
+
+### 本轮修的判据/工具问题
+
+```
+· d30③ 原是 `(!!apRow ? true : true)` 恒真 ⇒ 重做为三层（含无数据时的阴性对照）
+· selftest_static_audit.js 原来只数 ok() 调用点比 assertTotal ⇒ 27≠21 恒红。
+  但自检有互斥分支（4 个调用点只产生 2 条）⇒ 调用点数≠运行时条数。
+  重做：按族核定一次运行条数求和 = 23..24，并要求 other 族为 0。实测 24 ✅
+· waitReady 死锁（自查）：新 gate 写 `_rN===0` 拦截，而 __l2Rows 未定义时 _rN=-1
+  ⇒ 不拦 ⇒ 放行 ⇒ 判据拿不到 rows ⇒ 死锁。修：_rMissing 与空数组同等视为未就绪。
+```
 
 ## 2.16 D35 idle 门控三字段修复（2026-12-11）✅ 数据链 PASS / ⏳ 运行时待验
 真源 `live2d.lua:883-905` 是 **if/elseif/else 三分支互斥**（`idle_enable` 非空→按待机号选行 / `active_list`→按 `actionListIndex` / `else`→`enable` 兜底）。本项目此前**三处全缺**：导出器、产物、`createGate` 都只认 `enable`/`ignore`。
