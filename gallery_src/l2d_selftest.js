@@ -316,7 +316,39 @@
        palette④ core 可读（**前置**，堵 fail-open）
        palette⑤ null 归因（保留）
        ``` */
-      R.info.assertTotal = 15;   /* 固定条数，便于跨模型比较 */
+      R.info.assertTotal = 18;   /* 固定条数，便于跨模型比较 */
+      /* 🔴 2026-12-11 D27：listener 三通道匹配（真源 `live2ddrag.lua:215-233 getChangeCheckName`）
+         ## 真源
+         ```lua
+         getChangeCheckName(ch, ev):
+             ch==ON_ACTION_PLAY(1)        -> ev.action          -- 动作名
+             ch==ON_ACTION_DRAG_CLICK(2)  -> ev.draw_able_name  -- 区名
+             ch==ON_ACTION_CHANGE_IDLE(3) -> ev.idle            -- idle **号**
+             else                          -> nil              -- 4/5/6/7 恒 nil
+         ```
+         ## 判据（读载荷：`__l2ListenerApply` 的返回值 true/false）
+         ① 通道 4/5/6/7 必须恒 false（真源 return nil ⇒ 不进循环 ⇒ 无任何写入）
+         ② 通道 3 传数字 idle 时，对 type=3 的行必须能命中（有该通道数据才判，否则跳过）
+         ③ 缺 ctx（undefined）必须 false（防御，不能抛） */
+      (function(){
+        var ap = (typeof window.__l2ListenerApply==='function') ? window.__l2ListenerApply : null;
+        ok('d27① listener 出口可调用', !!ap,
+           'typeof=' + typeof window.__l2ListenerApply);
+        if(!ap){ return; }
+        var r4=null,r5=null,r6=null,r7=null;
+        try{ r4=ap(4,{action:'x',draw:'y',idle:1}); }catch(e){ r4='THROW'; }
+        try{ r5=ap(5,{action:'x',draw:'y',idle:1}); }catch(e){ r5='THROW'; }
+        try{ r6=ap(6,{action:'x',draw:'y',idle:1}); }catch(e){ r6='THROW'; }
+        try{ r7=ap(7,{action:'x',draw:'y',idle:1}); }catch(e){ r7='THROW'; }
+        ok('d27② 通道 4/5/6/7 恒 false（真源 getChangeCheckName 返回 nil）',
+           (r4===false && r5===false && r6===false && r7===false),
+           'ch4=' + r4 + ' ch5=' + r5 + ' ch6=' + r6 + ' ch7=' + r7);
+        var rU=null;
+        try{ rU=ap(1, undefined); }catch(e){ rU='THROW'; }
+        ok('d27③ 缺 ctx 不抛且返回 false（防御）',
+           (rU===false), 'ch1+undefined -> ' + rU);
+        R.info.d27 = { ch4:r4, ch5:r5, ch6:r6, ch7:r7, noCtx:rU };
+      })();
       /* 🔴 2026-12-11 D35：idle_enable / idle_ignore 数据链（真源 live2d.lua:883-905）
          ## 判据（读载荷，不读状态标签）
          ① 门控诊断出口存在且能返回对象（出口必须是函数，不能是 IIFE 快照）
