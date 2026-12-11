@@ -1,27 +1,32 @@
 #!/usr/bin/env python3
-"""D35 idle_enable / idle_ignore / idle_focus 的数据链判据（不启浏览器）。
+"""D35 idle_enable / idle_ignore / idle_focus 判据（不启浏览器）。
 
-## 为什么不用浏览器
-用户明确要求验证网页走 wincu，不要起 CDP 端口（曾撞 EAC 启动器端口）。
-但这一项的判定点是**数据链**——导出器是否把字段写进产物、结构是否与真源一致，
-用纯 Python 读文件即可，无需浏览器。
+## 两层判据
 
-真正的「按待机号选行」运行时行为，由页面自检 `l2d_selftest.js` 覆盖（见下）。
+**层 1 数据链**（纯 Python 读文件）
+  ① 真源有：`inputs/azdata/ship_l2d.json` 的 `active_trigger_active.{idle_enable,idle_ignore,idle_focus}`
+  ② 产物有：`Output/gallery_v2/ship_l2d_map.json` 同名行带同值字段
+  ③ 结构对：必须是 `[[待机号, 列表], ...]`
+  ④ 数量对：行数与真源一致（208 / 1 / 1）
+  ⑤ 阴性：多数行不含该字段（不是"全都写"）
 
-## 判据（都读载荷，不读状态标签）
+**层 2 选行载荷**（node 真跑 `gallery_src/l2d_trigger.js` 的 createGate）
+  ⑥ 阳性：真数据 `guanghui_7/touch_drag8` 在 idle=8 时选出 9 项白名单 + 1 项黑名单
+  ⑦ 阴性：同一行在 idle=5 时**未命中** ⇒ enable/ignore 都必须为 null（真源"什么都不设"）
+  ⑧ 两侧独立（audit-d35-chain P1）：只给 idle_enable 的行，ignore 侧必须走兜底；
+     只给 idle_ignore 的行，enable 侧必须走兜底
+  ⑨ 空表 = 不拦（真源 `#enableActions > 0`）：idle=0 命中空表 ⇒ enable.size==0 且
+     `_gateBlocked('任意动作')` 必须返回 false
 
-① 真源有：`inputs/azdata/ship_l2d.json` 里 `active_trigger_active.{idle_enable,idle_ignore,idle_focus}`
-② 产物有：`Output/gallery_v2/ship_l2d_map.json` 同名行带同值字段
-③ 结构对：`idle_enable`/`idle_ignore` 必须是 `[[待机号, 列表], ...]`
-④ 数量对：三者的行数与真源一致（208 / 1 / 1）
-⑤ 阴性对照：随便挑一条**没有** idle_enable 的行，产物里也必须没有该字段
-   （否则说明是「全都写了」而不是「按数据写」）
+⚠️ 层 2 才是能证伪门控实现的判据。层 1 只证明导出器写对了文件
+（审核员指出：把 l2d_trigger.js 整段删掉，层 1 照样 PASS）。
 
 退出码 = 结论。0 = PASS。
 """
 import io
 import json
 import os
+import subprocess
 import sys
 
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
@@ -29,7 +34,10 @@ sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TRUE_SRC = os.path.join(ROOT, 'inputs', 'azdata', 'ship_l2d.json')
 ARTIFACT = os.path.join(ROOT, 'Output', 'gallery_v2', 'ship_l2d_map.json')
+TRIGGER = os.path.join(ROOT, 'gallery_src', 'l2d_trigger.js')
 
+
+# ───────────────────────── 层 1：数据链 ─────────────────────────
 
 def load_rows(p):
     d = json.load(io.open(p, encoding='utf-8'))
@@ -75,14 +83,81 @@ def count_artifact():
     return n, bad_struct, total_rows
 
 
+# ───────────────────────── 层 2：选行载荷（node 跑真模块） ─────────────────────────
+
+NODE_HARNESS = r"""
+const fs = require('fs'), vm = require('vm');
+const src = fs.readFileSync(process.argv[1], 'utf8');
+const g = {}; g.window = g; g.globalThis = g;
+g.performance = { now: () => 0 };
+vm.createContext(g);
+vm.runInContext(src, g);
+
+function mkGate(rows, idle) {
+  return g.L2DTrigger.createGate({
+    getSkinKey: () => 'k', getRows: () => rows, getCore12: () => null,
+    getGateEnable: () => null, getGateIgnore: () => null, getIdleIdx: () => idle,
+  });
+}
+function sets(gate, act) {
+  const r = gate._gateSets(act);
+  return { enable: r.enable ? [...r.enable] : null,
+           ignore: r.ignore ? [...r.ignore] : null };
+}
+
+const out = {};
+
+// ⑥⑦ 真数据：guanghui_7 / touch_drag8
+try {
+  const d = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+  const row = (d['guanghui_7'] || []).find(r => r.draw === 'TouchDrag8');
+  if (!row) { out.err = 'guanghui_7/TouchDrag8 不在产物里'; }
+  else {
+    const act = row.action || 'touch_drag8';
+    out.real_idle8 = sets(mkGate([row], 8), act);
+    out.real_idle5 = sets(mkGate([row], 5), act);
+    out.real_idle0 = sets(mkGate([row], 0), act);
+    // ⑨ 空表 = 不拦
+    const g0 = mkGate([row], 0);
+    g0._gateSets(act);
+    out.real_idle0_blocked = g0._gateBlocked('任意动作');
+  }
+} catch (e) { out.err = String(e && e.message || e); }
+
+// ⑧ 两侧独立
+try {
+  const onlyE = [{ action: 'A', enable: ['e1','e2'], ignore: ['i1','i2'],
+                   idle_enable: [[8, ['x']]] }];
+  out.onlyE = sets(mkGate(onlyE, 8), 'A');
+  const onlyI = [{ action: 'A', enable: ['e1','e2'], ignore: ['i1','i2'],
+                   idle_ignore: [[8, ['y']]] }];
+  out.onlyI = sets(mkGate(onlyI, 8), 'A');
+} catch (e) { out.err2 = String(e && e.message || e); }
+
+process.stdout.write(JSON.stringify(out));
+"""
+
+
+def run_node_harness():
+    if not os.path.exists(TRIGGER):
+        return None, 'l2d_trigger.js 不存在'
+    r = subprocess.run(
+        ['node', '-e', NODE_HARNESS, '--', TRIGGER, ARTIFACT],
+        capture_output=True, text=True, encoding='utf-8', timeout=90)
+    if r.returncode != 0:
+        return None, (r.stderr or '')[:400]
+    try:
+        return json.loads(r.stdout), None
+    except Exception as e:
+        return None, 'JSON parse: %s / %s' % (e, (r.stdout or '')[:200])
+
+
 def main():
-    print('=== D35 idle_* 数据链判据 ===')
-    if not os.path.exists(TRUE_SRC):
-        print('[FAIL] 缺真源', TRUE_SRC)
-        return 1
-    if not os.path.exists(ARTIFACT):
-        print('[FAIL] 缺产物', ARTIFACT, '—— 先跑 py -3 scripts/build_ship_l2d_map.py')
-        return 1
+    print('=== D35 idle_* 判据（层1 数据链 + 层2 选行载荷）===')
+    for p in (TRUE_SRC, ARTIFACT):
+        if not os.path.exists(p):
+            print('[FAIL] 缺文件', p)
+            return 1
 
     ts = count_true_src()
     art, bad_struct, total = count_artifact()
@@ -91,19 +166,50 @@ def main():
     print()
 
     checks = []
-    # ①②④ 三个字段的行数与真源一致
     for k in ('idle_enable', 'idle_ignore', 'idle_focus'):
-        ok = (ts[k] == art[k]) and ts[k] > 0
-        checks.append(('%s 行数一致且非空 (%d)' % (k, ts[k]), ok))
-    # ③ 结构
-    checks.append(('idle_enable/idle_ignore 结构 = [[待机号, 列表],...]',
-                   len(bad_struct) == 0))
+        checks.append(('L1 %s 行数一致且非空 (%d)' % (k, ts[k]),
+                       (ts[k] == art[k]) and ts[k] > 0))
+    checks.append(('L1 结构 = [[待机号, 列表],...]', len(bad_struct) == 0))
     if bad_struct:
         for b in bad_struct[:5]:
             print('  结构异常:', b)
-    # ⑤ 阴性对照：绝大多数行不该有该字段
-    checks.append(('阴性：多数行不含 idle_enable（不是"全都写"）',
+    checks.append(('L1 阴性：多数行不含 idle_enable（不是"全都写"）',
                    art['idle_enable'] < total // 100))
+
+    # ── 层 2 ──
+    res, err = run_node_harness()
+    if err:
+        print('  ⚠️ 层2 无法执行:', err)
+        checks.append(('L2 选行载荷可执行（node 跑真模块）', False))
+    else:
+        r8 = res.get('real_idle8') or {}
+        r5 = res.get('real_idle5') or {}
+        r0 = res.get('real_idle0') or {}
+        print('  真数据 guanghui_7/touch_drag8:')
+        print('    idle=8 →', json.dumps(r8, ensure_ascii=False)[:200])
+        print('    idle=5 →', json.dumps(r5, ensure_ascii=False)[:120])
+        print('    idle=0 →', json.dumps(r0, ensure_ascii=False)[:120])
+        print('    idle=0 _gateBlocked →', res.get('real_idle0_blocked'))
+        print('  两侧独立:')
+        print('    only idle_enable →', json.dumps(res.get('onlyE'), ensure_ascii=False))
+        print('    only idle_ignore →', json.dumps(res.get('onlyI'), ensure_ascii=False))
+
+        checks.append(('L2⑥ 阳性：idle=8 选出 9 白 + 1 黑',
+                       (len(r8.get('enable') or []) == 9
+                        and (r8.get('ignore') or []) == ['touch_idle1'])))
+        checks.append(('L2⑦ 阴性：idle=5 未命中 ⇒ enable/ignore 均 null',
+                       (r5.get('enable') is None and r5.get('ignore') is None)))
+        oe = res.get('onlyE') or {}
+        oi = res.get('onlyI') or {}
+        checks.append(('L2⑧a 只给 idle_enable ⇒ ignore 走兜底 [i1,i2]',
+                       (oe.get('enable') == ['x']
+                        and (oe.get('ignore') or []) == ['i1', 'i2'])))
+        checks.append(('L2⑧b 只给 idle_ignore ⇒ enable 走兜底 [e1,e2]',
+                       ((oi.get('enable') or []) == ['e1', 'e2']
+                        and oi.get('ignore') == ['y'])))
+        checks.append(('L2⑨ 命中空表 ⇒ 不拦（size==0 且 _gateBlocked=false）',
+                       ((r0.get('enable') == [] or r0.get('enable') is None)
+                        and res.get('real_idle0_blocked') is False)))
 
     print()
     print('── 判据 ──')

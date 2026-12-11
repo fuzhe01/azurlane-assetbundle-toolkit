@@ -7342,6 +7342,29 @@ mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }
              : ((_gateEnable&&_gateEnable.size>0&&!_gateEnable.has(target))?'not-in-enable'
                : ((_gateIgnore&&_gateIgnore.has(target))?'in-ignore':'allowed')),
       });
+      /* 🔴 2026-12-11：主动触发一次 `_gateSets(actionName)` 并返回选行结果。
+         ## 为什么需要这个出口
+         自检在**待机组**跑，而 `_gateSets` 只在**动作播放**时才被调用
+         ⇒ `__l2GateDbg.last` 恒 null ⇒ 只看诊断出口的判据必然恒红（假红）。
+         ## 判据用法（DoD 6.5：真调用一次读返回值）
+         `__l2GateSets('touch_drag8')` → `{enable:[...], ignore:[...], idleHasE, idleHitE, ...}`
+         由调用方给动作名，不依赖"当前是否在播"。 */
+      try{
+        window.__l2GateSets=(act)=>{
+          try{
+            const _r=_gateSets(act);
+            const _d=(typeof window.__l2GateDbg==='function')?window.__l2GateDbg():null;
+            return { action:String(act),
+                     enable: _r.enable?Array.from(_r.enable):null,
+                     ignore: _r.ignore?Array.from(_r.ignore):null,
+                     idleHasE: _d?_d.idleHasE:null,
+                     idleHasI: _d?_d.idleHasI:null,
+                     idleHitE: _d?_d.idleHitE:null,
+                     idleHitI: _d?_d.idleHitI:null,
+                     idleIdx:  _d?_d.idleIdx:null };
+          }catch(e){ return { action:String(act), err:String(e).slice(0,120) }; }
+        };
+      }catch(e){}
       /* 推进段的异常记录（见 stateApply 里那段的 `catch` 注释）。
          为什么单独开出口：`catch(e){}` 曾吞掉 `_relLastT is not defined` 整整一轮，
          现象是「按下成功、状态机 active、值永远不动」—— 看着像逻辑错，其实是异常。 */
@@ -7453,7 +7476,10 @@ mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }
           const _tgt=String(pickAction(g)||'');
           const _isForce=(typeof pr==='number' && typeof MP!=='undefined' && pr===MP.FORCE);
           if(_pg && isPlayingNonIdle(_pg) && !_isForce && _pg!==_tgt){
-            try{ window.__l2GateDbg={step:'play', blocked:'playing', from:_pg, to:_tgt, pr:pr}; }catch(e){}
+            /* 2026-12-11 修：原来直接给 __l2GateDbg 赋对象 ⇒ 覆盖掉 L7329 建的可调用函数，
+   之后 `__l2GateDbg()` 变 TypeError ⇒ 自检 d35①②③ 三条恒红（出口被自己的写入毁掉）。
+   改成写 .last，保持「可调用函数 + 最近快照」这个契约。 */
+            try{ if(typeof window.__l2GateDbg==='function') window.__l2GateDbg.last={step:'play', blocked:'playing', from:_pg, to:_tgt, pr:pr}; }catch(e){}
             try{
               const _pl=document.getElementById('l2Hit');
               if(_pl) _pl.textContent='（'+_pg+' 播放中 → 不响应，真源 :240）';
@@ -13293,7 +13319,7 @@ window.__l2MotionTime = function(){
          const _cg=String((mm.state&&mm.state.currentGroup)||'');
          const _inAct=!!_cg && isPlayingNonIdle(_cg);
          if(_inAct){
-           try{ window.__l2GateDbg={name:name, blocked:'ignore_action', cg:_cg}; }catch(e){}
+           try{ if(typeof window.__l2GateDbg==='function') window.__l2GateDbg.last={name:name, blocked:'ignore_action', cg:_cg}; }catch(e){}
            return false;
          }
        }

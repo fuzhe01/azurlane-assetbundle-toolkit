@@ -237,3 +237,77 @@ VERDICT: FAIL — 3/5   exit=1
   ⇒ 这一项留给下一轮用 wincu 解决 browser lane 后补做。
 - `idle_focus` 的 `live2dActionChange(false)` 副作用（L297-301）未单独实现
   （`fallback_idle` 已覆盖"切待机号"的主体行为）。
+
+---
+
+## 七、审核复盘与二次修复（audit-d35-chain，NEEDS_FIX）
+
+### 7.1 审核提出的 4 个问题
+
+| 级别 | 问题 | 我的处理 |
+|---|---|---|
+| **P1** | 两侧分支耦合：用单一 `_idleHasTbl` 把 enable/ignore **一起**清空，与真源「两个独立 if 块」不符。当前数据两表俱全所以不触发，但单侧表时会静默丢掉另一侧 | ✅ 已拆成 `_idleHasE` / `_idleHasI` |
+| **P2** | 注释写「空 Set ⇒ 全拦」与实现（`size>0` ⇒ 不拦）相反，会误导后续会话 | ✅ 已订正 |
+| **P3** | 判据缺口：`verify_d35_idle_chain.py` 只读 JSON，**把 `l2d_trigger.js` 整段删掉照样 PASS**；selftest 三条也不读选行结果 | ✅ 已加「层 2」用 node 真跑门控 |
+| **P4** | selftest 有未提交的临时诊断；`deploy --check` 36/37 断链 | ✅ 已回退并补链 |
+
+### 7.2 P1 的复现与修复证据（审核员给的命令）
+
+```powershell
+node -e "...getRows:()=>[{action:'A',enable:['e1','e2'],ignore:['i1','i2'],idle_enable:[[8,['x']]]}],getIdleIdx:()=>8..."
+```
+
+```
+修复前: enable=['x']      ignore=null        ❌（ignore 被一起清了，真源应为 ['i1','i2']）
+修复后: enable=['x']      ignore=['i1','i2'] ✅
+对称:   enable=['e1','e2'] ignore=['y']      ✅（只给 idle_ignore 时 enable 走兜底）
+```
+
+### 7.3 判据两层化（P3）
+
+`scripts/diag/verify_d35_idle_chain.py` 现有 **10 条判据**：
+
+```
+层1 数据链（读 JSON）        5 条：三字段行数/结构/阴性
+层2 选行载荷（node 真跑）    5 条：
+  ⑥ 阳性 idle=8 → 9 白 + 1 黑
+  ⑦ 阴性 idle=5 → enable/ignore 均 null
+  ⑧a 只给 idle_enable → ignore 走兜底
+  ⑧b 只给 idle_ignore → enable 走兜底
+  ⑨ 命中空表 → size==0 且 _gateBlocked=false
+```
+
+**区分力（新旧对照）**：
+
+```
+用修复前的 l2d_trigger.js（git show 55ea60a:...）→ FAIL 3/10，exit 1
+                                   失败项正是 ⑥ ⑧a ⑧b
+恢复修复版                                    → PASS 10/10，exit 0
+```
+
+### 7.4 浏览器内验证（零 CDP，中文 Windows 用 wincu 读标题）
+
+按用户要求**不起 CDP 端口**，改用：PowerShell `Start-Process` 起 Edge（独立 `--user-data-dir`）
++ Win32 `EnumWindows/GetWindowTextW` 读窗口标题（自检把结果写进 `document.title`）。
+工具脚本：`scripts/diag/read_selftest_title.ps1`。
+
+```
+guanghui_7（有 idle_enable/idle_ignore 表）→ [SELFTEST] p15 f0
+aerbien_3 （无 idle 表）                    → [SELFTEST] p15 f0
+```
+
+**中途的三次假红与真因**（每一条都是"判据自身坏了"而非功能坏了）：
+
+```
+① p12 f3  ← __l2GateDbg 被 L7456/L13296 赋成对象，覆盖了 L7329 建的可调用函数
+             ⇒ __l2GateDbg() TypeError ⇒ 出口被自己的写入毁掉
+           修：两处改为写 .last，保持「可调用函数 + 最近快照」契约
+② p12 f3  ← 自检跑在**待机组**，而 _gateSets 只在动作播放时被调用
+             ⇒ __l2GateDbg.last 恒 null，只看它的判据必然恒红
+           修：新增 __l2GateSets(动作名) 出口，自检主动触发一次并读返回值（DoD 6.5）
+③ p12 f3  ← aerbien_3 无 idle 表 ⇒ actName 为 null ⇒ 出口没被调过
+            ⇒ 三条断言一起红（无表皮肤被误判）
+           修：actName 退回第一个动作名；②③ 改为 skin-aware（无表即通过）
+```
+
+⇒ 这三次都不是产品缺陷，是**判据/出口设计**的问题。与项目记忆里「定义存在 ≠ 调用可达」同源。

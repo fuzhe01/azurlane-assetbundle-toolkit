@@ -151,22 +151,32 @@
           if (Array.isArray(i1) && i1.length) { ig = ig || new Set(); for (const x of i1) ig.add(x); }
         }
         /* 🔴 2026-12-11 补 `idle_enable` / `idle_ignore` 的「按待机号选行」。
-           ## 真源 `live2d.lua:883-905`（**if / elseif / else 三分支，互斥**）
+           ## 真源 `live2d.lua:883-905`（**两个独立 if 块**，不是同一块里的两侧）
            ```lua
+           -- 块① enable 侧
            if slot1 and slot4.idle_enable and #slot4.idle_enable > 0 then
                for _, e in ipairs(slot4.idle_enable) do
-                   if e[1] == slot1 then slot0:setEnableActions(e[2]) end
+                   if e[1] == slot1 then setEnableActions(e[2]) end
                end
-           elseif slot3 and slot3 >= 1 and slot4.active_list then ...
-           else slot0:setEnableActions(slot4.enable and slot4.enable or {}) end
+           elseif ... active_list ... else setEnableActions(enable) end
+
+           -- 块② ignore 侧（独立判断，与块①无关）
+           if slot1 and slot4.idle_ignore and #slot4.idle_ignore > 0 then
+               for _, e in ipairs(slot4.idle_ignore) do
+                   if e[1] == slot1 then setIgnoreActions(e[2]) end
+               end
+           elseif ... active_list ... else setIgnoreActions(ignore) end
            ```
-           ⚠️ **关键边界**：只要 `idle_enable` 非空，就走第 1 个分支；
-              循环里**没匹配上当前待机号时什么都不设**（保持上一次的集合），
-              **绝不退回 `enable` 兜底** —— 那是对真源的误读，会造成白名单被意外放宽。
-           数据结构 `[[待机号, 动作列表], ...]`；ignore 侧完全对称。
-           本动作任一行带 `idle_enable` 才进入该分支；否则保持原并集（等价 else 分支）。 */
-        let _idleHasTbl = false;
-        let _idleSel = null, _idleSelI = null, _idleHitE = false, _idleHitI = false;
+           ⚠️ **必须两侧各判各的**（audit-d35-chain P1 指出的缺陷）：
+              只给 `idle_enable` 不给 `idle_ignore` 的行 —— enable 侧走 idle 分支，
+              ignore 侧应走 else 用 `ignore` 兜底。若用一个共享标志把两侧一起清，
+              ignore 会被静默清空 ⇒ 黑名单丢失。
+           ⚠️ **未匹配当前待机号时什么都不设**（保持上一次）——
+              真源两个调用点前都 `setEnableActions({})` 清空过，
+              所以"保持"的是空表 ⇒ 消费侧 `size>0` 判据 ⇒ **不拦**。
+              ⇒ 这里给 `null`（不是 `enable`）正确。 */
+        let _idleHasE = false, _idleHasI = false;
+        let _idleSelE = null, _idleSelI = null, _idleHitE = false, _idleHitI = false;
         try {
           const _ix = getIdleIdx();
           const _ixn = (typeof _ix === 'number' && isFinite(_ix)) ? _ix : null;
@@ -176,13 +186,14 @@
             const te = e.idle_enable, ti = e.idle_ignore;
             const hasE = Array.isArray(te) && te.length > 0;
             const hasI = Array.isArray(ti) && ti.length > 0;
-            if (hasE || hasI) _idleHasTbl = true;
+            if (hasE) _idleHasE = true;
+            if (hasI) _idleHasI = true;
             if (_ixn === null) continue;
             if (hasE) {
               for (const pair of te) {
                 if (!Array.isArray(pair) || pair.length < 2) continue;
                 if (Number(pair[0]) !== _ixn) continue;
-                _idleSel = new Set(Array.isArray(pair[1]) ? pair[1] : []);
+                _idleSelE = new Set(Array.isArray(pair[1]) ? pair[1] : []);
                 _idleHitE = true;
               }
             }
@@ -196,13 +207,12 @@
             }
           }
         } catch (e) {}
-        /* 命中分支：命中就用它（可能是空 Set ⇒ 全拦，必须保留）；
-           未命中但表存在：真源「什么都不设」⇒ 我们保持 null，
-           由 _gateBlocked 的 `size>0` 判据自然变成「不拦」，与真源语义一致。 */
-        if (_idleHasTbl) {
-          en = _idleHitE ? _idleSel : null;
-          ig = _idleHitI ? _idleSelI : null;
-        }
+        /* 两侧**各自**决定是否覆盖：
+           - 有表且命中 ⇒ 用命中值（可能是空 Set）
+           - 有表但未命中 ⇒ null（消费侧 size>0 ⇒ 不拦，等价真源"保持空表"）
+           - 无表 ⇒ 保留上面按 g 算出的并集（等价真源 elseif/else 分支） */
+        if (_idleHasE) en = _idleHitE ? _idleSelE : null;
+        if (_idleHasI) ig = _idleHitI ? _idleSelI : null;
         /* type=12 的 ignore 并入黑名单（它是常驻规则，「哪些动作不该被这个区响应」）。
            ⚠️ 真正的区间判定在 _gateBlocked ③ 里逐行做，这里只是诊断计数。 */
         try {
@@ -231,7 +241,11 @@
             d.cacheHasSk = !!getRows();
             d.enable = en ? Array.from(en) : null;
             d.ignore = ig ? Array.from(ig) : null;
-            d.idleHasTbl = _idleHasTbl;
+            /* 2026-12-11 审核 P2 订正：原注释写「可能是空 Set ⇒ 全拦，必须保留」是**错的**。
+   消费侧 _gateBlocked 是 `size > 0 && !has` ⇒ 空 Set = **不拦**；
+   真源 live2d.lua:190 同为 `#enablePlayActions > 0`。实现是对的，原注释会误导。 */
+            d.idleHasE = _idleHasE;
+            d.idleHasI = _idleHasI;
             d.idleHitE = _idleHitE;
             d.idleHitI = _idleHitI;
             d.idleIdx = getIdleIdx();

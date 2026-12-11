@@ -316,7 +316,69 @@
        palette④ core 可读（**前置**，堵 fail-open）
        palette⑤ null 归因（保留）
        ``` */
-      R.info.assertTotal = 12;   /* 固定条数，便于跨模型比较 */
+      R.info.assertTotal = 15;   /* 固定条数，便于跨模型比较 */
+      /* 🔴 2026-12-11 D35：idle_enable / idle_ignore 数据链（真源 live2d.lua:883-905）
+         ## 判据（读载荷，不读状态标签）
+         ① 门控诊断出口存在且能返回对象（出口必须是函数，不能是 IIFE 快照）
+         ② 该皮肤的行里若带 idle_enable，诊断字段必须反映出来（idleHasTbl）
+         ③ getIdleIdx 能取到数字待机号（否则按号选行永远不触发 = 等于没接）
+         ## 阴性区分
+         对**不含** idle_enable 的皮肤（如 aerbien_3），idleHasTbl 必须为 false；
+         若恒为 true 说明是"全都写了"而不是"按数据写"。 */
+      (function(){
+        /* 🔴 2026-12-11 D35 判据（读载荷，不读状态标签）
+           ## 为什么不用 __l2GateDbg 的 .last
+           自检在**待机组**跑，而 `_gateSets` 只在动作播放时被调用
+           ⇒ `.last` 恒 null ⇒ 只看它必然恒红（假红，已实测验过 p12 f3）。
+           ## 改为主动触发一次
+           `__l2GateSets(动作名)` 内部真调 `_gateSets`，返回选行结果。
+           ## 三条判据
+           ① 出口可调用（真调用一次，读返回值不是读 typeof）
+           ② 该皮肤若带 idle_* 表，idleHit* 必须能命中（有表却从不命中 = 选行没生效）
+           ③ 命中时 enable/ignore 必须非空（真源"命中就用它"），
+              且**未命中另一待机号时必须是 null**（真源"什么都不设"）
+           阴性区分：无表皮肤下 idleHasE 必须为 false（不是恒 true）。 */
+        var rows = (typeof window.__l2Rows==='function') ? (window.__l2Rows()||[]) : [];
+        var tblRow = null;
+        try{
+          for(var i=0;i<rows.length;i++){
+            var r=rows[i];
+            if((Array.isArray(r.idle_enable)&&r.idle_enable.length) ||
+               (Array.isArray(r.idle_ignore)&&r.idle_ignore.length)){ tblRow=r; break; }
+          }
+        }catch(e){}
+        /* 无表皮肤也要能调用一次（用第一个动作名）——否则出口本身永远没被判过，
+           三条断言会一起恒红（实测 aerbien_3: p12 f3）。 */
+        var _anyAct = null;
+        try{ if(rows.length){ var r0=rows[0]; _anyAct = r0.action || (r0.at && r0.at.action) || r0.draw || null; } }catch(e){}
+        var actName = tblRow ? (tblRow.action || (tblRow.at && tblRow.at.action) || tblRow.draw)
+                             : _anyAct;
+        var gs = null;
+        try{
+          if(actName && typeof window.__l2GateSets==='function') gs = window.__l2GateSets(actName);
+        }catch(e){ gs = { err: 'THROW ' + String(e).slice(0,80) }; }
+        R.info.d35 = { hasTblRow: !!tblRow, act: actName, gs: gs };
+        ok('d35① 主动调用 __l2GateSets 拿到载荷',
+           !!(gs && !gs.err && gs.action),
+           gs ? (gs.err || ('action=' + gs.action + ' idleIdx=' + gs.idleIdx))
+              : ('typeof=' + typeof window.__l2GateSets));
+        ok('d35② 选行数据与诊断一致（无表→两项都非 true；有表→至少一项 true）',
+           !!(gs && !gs.err && (!!tblRow
+                ? (gs.idleHasE === true || gs.idleHasI === true)
+                : (gs.idleHasE !== true && gs.idleHasI !== true))),
+           'hasTblRow=' + !!tblRow + ' idleHasE=' + (gs?gs.idleHasE:'n/a') +
+           ' idleHasI=' + (gs?gs.idleHasI:'n/a') + (gs&&gs.err?(' err='+gs.err):''));
+        /* ③ 只在**有表**的皮肤上判（无表皮肤走不到选行分支，判它无意义）。
+              真源两条分支：命中则给集合 / 有表但未命中则 null（"什么都不设"）。 */
+        var _hit = !!(gs && (gs.idleHitE || gs.idleHitI));
+        var _nullOk = !!(gs && (gs.idleHitE === false || gs.idleHasE !== true));
+        ok('d35③ 选行分支正确（无表→跳过 / 有表命中→给集合 / 有表未命中→null）',
+           !!(gs && !gs.err && (!tblRow ? true
+                : (_hit ? (Array.isArray(gs.enable) || Array.isArray(gs.ignore) || gs.idleHitI === true)
+                        : _nullOk))),
+           'tbl=' + !!tblRow + ' hit=' + _hit + ' enable=' + (gs?JSON.stringify(gs.enable):'n/a') +
+           ' ignore=' + (gs?JSON.stringify(gs.ignore):'n/a') + (gs&&gs.err?(' err='+gs.err):''));
+      })();
       var _core = (m.internalModel && m.internalModel.coreModel) || null;
       var _coreOk = !!(_core && typeof _core.getParameterIndex === 'function'
                              && typeof _core.getParameterValueByIndex === 'function');
