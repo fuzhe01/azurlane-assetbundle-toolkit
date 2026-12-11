@@ -120,11 +120,15 @@ onUp 调用它们，并注册两个出口 `__l2ClickTargetRows` / `__l2ClickTarg
 ### 6.1 d36 三条（`l2d_selftest.js`）
 | 断言 | 判据 | 性质 |
 |---|---|---|
-| ① | `__l2ClickTargetRows` 返回的行集合与**独立实现**一致（draw/param/target 三字段） | 载荷 |
+| ① | **全库逐 draw 比对**：每个 draw 都过产品出口，与**独立实现**（与产品实现分开写）判定的「是否应纳入」逐个比，mismatch 必须为 0 | 载荷 |
 | ② | 执行后 `core.getParameterValueById(pn)` **前后差** == `at.target` | 载荷 |
 | ③ | 出口链路通（`applyRet===true` 且 after==wantV） | 载荷 |
 
 **行数据未就绪 ⇒ 三条全判红**（`D36-ROWS-NA`），不再 fail-open。
+
+实测 `pizibao_2`：`ck25`（检查 25 个 draw）、`pt4`（产品出口命中 4 个）、`mm0`（无 mismatch）。
+⚠️ 原判据只比「产品出口恰好返回 1 行且字段一致」—— 若产品出口**多筛/少筛**其他 draw
+仍会「看起来对」⇒ 同义反复风险 ⇒ 已加严为集合全等。
 
 ### 6.2 静态接线脚本 `scripts/diag/verify_click_target_wiring.js`
 读源码逐条核对 **9 项**（onUp 分支存在、调用两个出口、出口**带 fromClick=true**、
@@ -149,6 +153,23 @@ onUp 分支有**独立**接线计数器 `__l2OnUpClickTargetN`、且该计数器
 
 ### 6.4 回归（全部 `p36 f0`）
 `wuzang_3` / `qiye_10` / `suweiaitongmeng_3` / `guanghui_7` / `pizibao_2` / `beilaosenlin_2`
+
+## 6.5 第五个真 bug：被 catch 吞掉的拼写错误
+
+新加严循环里写成 `!!(pr && pr.length)`，但变量名是 `_pr` ⇒ `ReferenceError`。
+被外层 catch 吞掉 ⇒ **断言数从 36 掉到 16** 才被发现（异常一路冒到 IIFE 顶部）。
+
+⇒ 该循环加 try/catch + 异常留痕（`scanExc` 进标题），
+   下一次同类错误不会再被静默吞掉。
+⇒ 与 §7 四个 bug 一起 ⇒ **本项目「静默失败」高发点全在「值被读/被调」那一层**。
+
+### 6.6 静态自检审计 `scripts/diag/selftest_static_audit.js` 的 EXPECT 表
+
+它按「族」核定 `assertTotal`，d36 族没进表 ⇒ 报 FAIL（合计 32..33 vs assertTotal=36）。
+⇒ EXPECT 加 `d36: 3`、归类循环加 `else if (l.includes("'d36")) k = 'd36';`、
+区间口径 32..33 → **35..36** ⇒ 现在 PASS（合计 35..36、assertTotal=36、无未归类断言）。
+
+⚠️ 这条脚本是**自检自身的元审计** —— 加新族时必须同步它，否则它会一直红。
 
 ## 7. 本轮抓到的四个真 bug（都是「定义存在 ≠ 调用可达」）
 

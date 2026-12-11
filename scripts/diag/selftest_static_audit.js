@@ -17,9 +17,10 @@
 //   · d30     : 3 条（有 apply / 无 apply 两个互斥分支，各 3 条）
 //   · d19     : 3 条（有 type3 / 无 type3 互斥，各 3 条）
 //   · palette : 4 或 5 条（needPalette 分支二选一）
-// 期望总数 = 7+3+3+3+3+4+2+3+4 = 32 或 33（palette 4/5）
+//   · d36    : 3 条（2026-12-12 新增）
+// 期望总数 = 7+3+3+3+3+4+2+3+4+3 = 35 或 36（palette 4/5）
 //
-// 判据：assertTotal 必须落在 [32, 33] 且与「各族一次执行数之和」相等。
+// 判据：assertTotal 必须落在 [35, 36] 且与「各族一次执行数之和」相等。
 // 只报调用点数而不换算，等于没校验。
 const fs = require('fs'), path = require('path');
 const p = path.resolve(__dirname, '../../gallery_src/l2d_selftest.js');
@@ -35,7 +36,8 @@ const EXPECT = {
   d20: 4,
   d24: 2,
   d26: 3,
-  palette: 4,   // 4 或 5，取小值做下界
+  d36: 3,     // 2026-12-12：d36 族 3 条（有点形态走实质判定；无形态走 3 条占位，都是 3）
+palette: 4,   // 4 或 5，取小值做下界
 };
 const PALETTE_MAX = 5;
 
@@ -52,6 +54,7 @@ lines.forEach((l, i) => {
   else if (l.includes("'d20")) k = 'd20';
   else if (l.includes("'d24")) k = 'd24';
   else if (l.includes("'d26")) k = 'd26';
+else if (l.includes("'d36")) k = 'd36';
   else if (l.includes("'palette")) k = 'palette';
   sites[k] = (sites[k] || 0) + 1;
 });

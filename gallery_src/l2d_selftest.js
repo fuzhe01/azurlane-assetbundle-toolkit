@@ -122,6 +122,11 @@
             + '/RA' + (_d36.hasRowsApi ? 'R' : '-') + (_d36.hasApplyApi ? 'A' : '-')
             + '/rs' + (_d36.rowsNA ? 'NA' : '-')
             + '/ch' + (_d36.chain || '-')
+            + '/ck' + (_d36.nChecked == null ? '?' : _d36.nChecked)
+            + '/pt' + (_d36.nProdTotal == null ? '?' : _d36.nProdTotal)
+            + '/mm' + (typeof _d36.mismatch==='string'
+                       ? (_d36.mismatch ? _d36.mismatch.split(' ').length : 0) : '?')
+            + '/ex' + (_d36.scanExc || '-');
             + '/ae' + (_d36.applyErr2 || '-')
             + '/ad' + (_d36.applyDbg || '-')
             + '/as' + (_d36.apiSrc || '-');
@@ -794,14 +799,46 @@
         try{ R.info.d36.apiSrc=String(window.__l2ClickTargetApply).slice(0,120); }catch(e){}
         R.info.d36.hasApplyApi = (typeof window.__l2ClickTargetApply==='function');
         R.info.d36.hasRowsApi = (typeof window.__l2ClickTargetRows==='function');
-        var prodOk = !!(prodRows && prodRows.length === 1
+        /* ① 行筛选：**全库集合全等**，不是「恰好命中 1 行」的巧合。
+           ⚠️ 只比 1 行不够：产品出口若**多筛/少筛**其他 draw，仍会「看起来对」。
+           ⇒ 把 rows 里**每个** draw 都过一遍产品出口，与独立实现逐个比对。
+           独立实现（上方找 tgtRow 的那段）刻意与产品实现分开写，避免同义反复。 */
+        var _seenDraw={}, _mismatch=[], _nChecked=0, _nProdTotal=0;
+        try{
+        for(var _k=0;_k<rows.length;_k++){
+          var _rk=rows[_k], _atk=_rk&&_rk.at;
+          if(!_rk||!_rk.draw||!_atk) continue;
+          var _dn=String(_rk.draw).toLowerCase();
+          if(_seenDraw[_dn]) continue;
+          _seenDraw[_dn]=1;
+          /* 独立实现：该 draw 是否**应该**被纳入这条通道 */
+          var _expect = (typeof _atk.target==='number' && !_atk.down && !_atk.circle
+                         && !_rk.action && !_rk.action_list
+                         && _rk.kind!=='drag' && _rk.dragable!==true);
+          var _pr=null;
+          try{ _pr=(typeof window.__l2ClickTargetRows==='function')
+                    ? window.__l2ClickTargetRows(_rk.draw) : null; }catch(e){ _pr=null; }
+          var _got = !!(_pr && _pr.length);
+          _nChecked++;
+          if(_got) _nProdTotal += _pr.length;
+          if(_got !== _expect){
+            _mismatch.push(_rk.draw+'(期望'+( _expect?'纳入':'排除')+'实得'+(_got?'纳入':'排除')+')');
+          }
+        }
+        }catch(e){ R.info.d36.scanExc=String(e&&e.message||e).slice(0,140); }
+        R.info.d36.nChecked=_nChecked; R.info.d36.nProdTotal=_nProdTotal;
+        R.info.d36.mismatch=_mismatch.join(' ');
+        var prodOk = (prodRows && prodRows.length === 1
                     && String(prodRows[0].draw||'')===String(tgtRow.draw||'')
                     && Number(prodRows[0].target)===Number(tgtRow.at.target)
-                    && String(prodRows[0].param||'')===String(tgtRow.param||''));
-        ok('d36① 行筛选正确：产品出口 __l2ClickTargetRows 命中目标行且字段一致',
+                    && String(prodRows[0].param||'')===String(tgtRow.param||''))
+                    && (_mismatch.length === 0);
+        ok('d36① 行筛选正确：全库逐 draw 比对，产品出口与独立实现集合全等',
            prodOk,
            'draw=' + tgtRow.draw + ' param=' + tgtRow.param + ' target=' + tgtRow.at.target +
            ' prodRows=' + (prodRows ? prodRows.length : 'null') +
+           ' checked=' + _nChecked + ' prodTotal=' + _nProdTotal +
+           ' mismatch=' + (_mismatch.length ? _mismatch.join(' ') : '无') +
            ' hasRowsApi=' + R.info.d36.hasRowsApi + ' hasApplyApi=' + R.info.d36.hasApplyApi +
            (R.info.d36.apiErr ? (' apiErr=' + R.info.d36.apiErr) : '') +
            ' prod=' + JSON.stringify(prodRows) + (prodErr ? (' err=' + prodErr) : ''));
