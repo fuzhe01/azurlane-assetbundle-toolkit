@@ -425,7 +425,16 @@ for (const _e12 of rows) {
 ## 实测（`scripts/diag/t12_pollution_check.js`）
 
 判据：传一个**绝不可能是真实动作名**的字符串 `'___NOT_AN_ACTION___'`，
-只有「不看动作名」的代码才会注入。
+只有「不看动作名」的代码才会注入。（已核：该串在 `ship_l2d_map.json` 出现 0 次。）
+
+> ⚠️ **复现命令要用对版本**：删除发生在 `2c92f56`，**不是** `4532494`。
+> `git show 4532494^:gallery_src/l2d_trigger.js` 取到的是**删除后**版本，
+> 跑出来两组都是 0（假阴性）。正确命令：
+> ```
+> git show 2c92f56^:gallery_src/l2d_trigger.js > %TEMP%\before.js
+> node scripts/diag/t12_pollution_check.js %TEMP%\before.js BEFORE
+> ```
+> （这一点由 audit-t12-r2 指出——我自己跑的是对的版本，但转述给审核员的命令写错了。）
 
 ```
 BEFORE (2c92f56^)   被污染皮肤数 = 16 / 142    注入名字数 = 18
@@ -446,6 +455,10 @@ BEFORE: 6 对 / 4 皮肤（扣除真源 idle 豁免 `live2d.lua:172 if slot1=="i
 AFTER : 3 对 / 3 皮肤（均为数据本身，非 type=12 注入）
 净消除 = 3 对 / 2 皮肤：ankeleiqi_4/touch_idle1、jinshi_2/touch_idle1、jinshi_2/touch_idle11
 ```
+
+**⚠️ 口径**：以上「6 对/4 皮肤」「3 对/3 皮肤」均限**含 type=12 的 16 个皮肤**内统计。
+若按全库 142 皮肤口径则是 BEFORE 38 对/24 皮肤 → AFTER 35 对/23 皮肤
+（audit-t12-r2 核算）。两种口径都对，但复现时数字会不同，别当成矛盾。
 
 数字与初次声称的「3 条」吻合，但**机制是「真的在拦」，不是「从未执行」**。
 
