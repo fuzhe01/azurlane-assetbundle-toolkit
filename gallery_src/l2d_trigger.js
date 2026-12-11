@@ -213,20 +213,41 @@
            - 无表 ⇒ 保留上面按 g 算出的并集（等价真源 elseif/else 分支） */
         if (_idleHasE) en = _idleHitE ? _idleSelE : null;
         if (_idleHasI) ig = _idleHitI ? _idleSelI : null;
-        /* type=12 的 ignore 并入黑名单（它是常驻规则，「哪些动作不该被这个区响应」）。
-           ⚠️ 真正的区间判定在 _gateBlocked ③ 里逐行做，这里只是诊断计数。 */
-        try {
-          for (const _e12 of rows) {
-            const _at = _e12.at || {};
-            if (Number(_at.type) !== 12) continue;
-            const _ig = _e12.ignore;
-            if (Array.isArray(_ig) && _ig.length) {
-              ig = ig || new Set();
-              for (const _x of _ig) ig.add(_x);
-              global.__l2ExtendN = (global.__l2ExtendN || 0) + 1;
-            }
-          }
-        } catch (e) {}
+        /* 🔴 2026-12-11 删除「type=12 的 ignore 并入 ig」那一段（audit-d35-round2 新发现 #3）
+
+           ## 原来写的是什么
+           ```js
+           for (const _e12 of rows) {
+             if (Number(_e12.at.type) !== 12) continue;
+             ig = ig || new Set();
+             for (const _x of _e12.ignore) ig.add(_x);
+           }
+           ```
+
+           ## 为什么必须删（两个独立的理由）
+
+           ① **抵消了上面 P1 的 null 语义**
+              本段排在第 214-215 行两侧判定**之后**，
+              `ig = ig || new Set()` 会把 P1 刚置的 `null` 重新建成 Set。
+              实测：`idle_ignore` 未命中（idle=5，表里只有 3）本应 `ignore=null`（不拦），
+              却被拼出 `['UI_X','UI_Y']` ⇒ **真的会拦**。
+
+           ② **它与紧邻的注释自相矛盾**
+              下一段（`_gateBlocked` ③）写着：
+              「区间不满足 ≠ 拦 —— 那是『这一行规则不适用』，必须逐行判，
+                只有区间满足的行其 ignore 才计入。（所以不能全局合并该 ignore。）」
+              而这一段做的正是**全局合并**。
+
+           ## type=12 的正确归属
+           全部在 `_gateBlocked` ③ 里逐行判（要求 core 参数落在 `num` 区间内才看 ignore）。
+           那里已经完整实现，本段纯属多余。
+
+           ## 实测规模（删除前）
+           type=12 行 23 条 / 16 皮肤。其中 3 条含本皮肤真实 action 名
+           （`ankeleiqi_4/touch_idle1`、`jinshi_2/idle|touch_idle1|touch_idle11`、`meikelunbao_2/idle`）
+           ⇒ 真实误拦 3 条；其余 20 条是 UI 动作名，不产生实际拦截、只污染诊断计数。
+           ⚠️ 核心区分：加了这段，这 23 条的 ignore **无条件**生效（不看区间）；
+              删了这段，只有区间满足时才拦 —— 后者才是真源语义。 */
         /* 只读诊断出口：区分「缓存为空」vs「g 不匹配」vs「数据本身没 enable」。
            必须是**可调用函数 + 内部保存最近快照**，不能是 IIFE 快照（外部调用会 TypeError）。 */
         try {

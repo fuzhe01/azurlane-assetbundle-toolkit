@@ -124,6 +124,28 @@ try {
   }
 } catch (e) { out.err = String(e && e.message || e); }
 
+// ⑩ type=12 不得全局并入 ig（audit-d35-round2 新发现 #3）
+try {
+  const rows12 = [
+    { action: 'A', ignore: ['i1'], idle_ignore: [[3, ['z']]] },
+    { at: { type: 12, num: [0,1], parameter: 'P12' }, ignore: ['UI_X','UI_Y'] },
+  ];
+  // idle=5 未命中 idle_ignore 表 ⇒ ignore 必须是 null（不能被 type=12 拼出来）
+  out.t12_unhit = sets(mkGate(rows12, 5), 'A');
+  // 区间内 ⇒ 该拦；区间外 ⇒ 不该拦
+  const mkCore = (v) => ({ getParameterIndex: (n) => (n === 'P12' ? 0 : -1),
+                           getParameterValueByIndex: () => v });
+  const rowsOnly12 = [{ at: { type: 12, num: [0,1], parameter: 'P12' }, ignore: ['UI_X'] }];
+  const gIn = g.L2DTrigger.createGate({ getSkinKey: () => 'k', getRows: () => rowsOnly12,
+    getCore12: () => mkCore(0.5), getGateEnable: () => null, getGateIgnore: () => null,
+    getIdleIdx: () => 5 });
+  out.t12_in = gIn._gateBlocked('UI_X');
+  const gOut = g.L2DTrigger.createGate({ getSkinKey: () => 'k', getRows: () => rowsOnly12,
+    getCore12: () => mkCore(5), getGateEnable: () => null, getGateIgnore: () => null,
+    getIdleIdx: () => 5 });
+  out.t12_out = gOut._gateBlocked('UI_X');
+} catch (e) { out.err3 = String(e && e.message || e); }
+
 // ⑧ 两侧独立
 try {
   const onlyE = [{ action: 'A', enable: ['e1','e2'], ignore: ['i1','i2'],
@@ -210,6 +232,17 @@ def main():
         checks.append(('L2⑨ 命中空表 ⇒ 不拦（size==0 且 _gateBlocked=false）',
                        ((r0.get('enable') == [] or r0.get('enable') is None)
                         and res.get('real_idle0_blocked') is False)))
+        # ⑩ type=12 三条（audit-d35-round2 新发现 #3）
+        t12u = res.get('t12_unhit') or {}
+        print('  type=12:')
+        print('    未命中+有12行 →', json.dumps(t12u, ensure_ascii=False))
+        print('    区间内 blocked =', res.get('t12_in'), '| 区间外 blocked =', res.get('t12_out'))
+        checks.append(('L2⑩a type=12 的 ignore 不得全局并入（未命中时 ignore 必须 null）',
+                       (t12u.get('ignore') is None and t12u.get('enable') is None)))
+        checks.append(('L2⑩b type=12 区间内仍应拦（没把功能一起删掉）',
+                       res.get('t12_in') is True))
+        checks.append(('L2⑩c type=12 区间外不拦（区间不满足≠拦）',
+                       res.get('t12_out') is False))
 
     print()
     print('── 判据 ──')

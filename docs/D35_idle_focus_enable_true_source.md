@@ -311,3 +311,84 @@ aerbien_3 （无 idle 表）                    → [SELFTEST] p15 f0
 ```
 
 ⇒ 这三次都不是产品缺陷，是**判据/出口设计**的问题。与项目记忆里「定义存在 ≠ 调用可达」同源。
+
+---
+
+## 八、审核 PASS 后处理 3 项既有遗留（audit-d35-round2）
+
+审核给 **PASS**，同时指出 3 项 **`55ea60a` 即已存在**（非本轮引入）的 P2 级问题，建议先修 `type=12`。
+
+### 8.1 type=12 全局并入 ignore —— 已修（最值得先修那条）
+
+**问题**：`l2d_trigger.js` 在 P1 的两侧判定**之后**有这一段：
+
+```js
+for (const _e12 of rows) {
+  if (Number(_e12.at.type) !== 12) continue;
+  ig = ig || new Set();                       // ← 把 P1 刚置的 null 又建成 Set
+  for (const _x of _e12.ignore) ig.add(_x);
+}
+```
+
+**两个独立的问题**：
+
+```
+① 抵消 P1：idle_ignore 未命中时本应 ignore=null（不拦），却被拼出 Set ⇒ 真拦
+② 与紧邻注释矛盾：下一段 _gateBlocked ③ 明写「区间不满足 ≠ 拦……不能全局合并该 ignore」
+   而这一段做的正是全局合并
+```
+
+**正确归属**：type=12 全部在 `_gateBlocked` ③ 里逐行判（要求 core 参数落在 `at.num` 区间内才看 ignore），那里已完整实现，本段纯属多余。
+
+**已删除**，并留下长注释说明为什么不能加回来。
+
+**双向验证**（缺一不可）：
+
+```
+① 不再污染：idle=5 未命中 + 有 type=12 行 → ignore = null      ✅（修前会拼出 ['UI_X','UI_Y']）
+② 功能未删：P12=0.5（区间内）→ _gateBlocked('UI_X') = true     ✅
+            P12=5  （区间外）→ _gateBlocked('UI_X') = false     ✅
+```
+
+**判据**：`verify_d35_idle_chain.py` 从 10 条扩到 **13 条**，新增 ⑩a/⑩b/⑩c。
+
+**区分力**：把那段代码加回去模拟修复前 → `FAIL 1/13`（只有 ⑩a 红），恢复 → `PASS 13/13`。
+⇒ ⑩a 是**真判据**，⑩b/⑩c 保证没把功能一起删掉。
+
+**浏览器回归**：`guanghui_7` → `p18 f0`（18 条全过，未引入回归）。
+
+### 8.2 另两项：记为已知缺口，本轮不动
+
+**① `active_list` 分支未实现**
+
+真源 `live2d.lua:889-890 / 901-902` 每侧是三段：`idle_* 命中` → `elseif active_list` → `else`。
+前端只实现第 1、3 段。**但数据侧零下发**：`inputs/azdata/ship_l2d.json` 里
+`action_trigger_active` 的字段全集是
+`enable, idle, ignore, repeat_flag, idle_focus, idle_enable, idle_ignore, action_list, type`
+—— **没有 `active_list`**（只有 `action_list` 1 行，是另一个字段）。
+
+⇒ 当前零影响。若将来出现带 `active_list` 的皮肤，会静默退化为 `else` 分支。**记为已知缺口，不加实现**（无数据可验，加了也无法证明正确）。
+
+**② 同动作名多行取并集 vs 真源各行独立**
+
+真源 `live2ddrag.lua:52-55` 是每行一个 drag 实例各持自己的 `actionTriggerActive`，**不合并**；
+前端把同 `action` 的所有行合并取并集。
+
+- 规模：同皮肤同 action 多行 **190 组**，其中 `enable/ignore` 不一致 **32 组**
+- 量化后果：**5 组**被并成非空白名单 ⇒ 本应放行的动作被拦
+  （`benningdun_2/idle` enableN=57、`nabulesi_2/idle` 48、`wuzang_3/touch_drag1` 49 等）
+- 该设计自 `55ea60a` 前即存在，属**既有设计选择**
+
+⇒ 这是结构性改动（要把 `_gateSets` 从"按动作名合并"改成"按行独立"），影响面 190 组，
+需要独立一轮 + 完整回归，**不在本轮顺手改**。
+
+### 8.3 本轮可复用经验
+
+```
+「注释与实现自相矛盾」是比「实现错了」更危险的信号：
+它说明写代码的人知道正确语义，但没照着做，而且下一个人会照着注释改。
+本例中 _gateBlocked ③ 的注释比 _gateSets 末尾的实现更接近真源。
+⇒ 读到一个文件里两段对同一件事的表述不一致时，先查真源，再决定删哪一段。
+```
+
+技能: 无新增（本条属"读代码时的信号"，待第二次复现再上升）
