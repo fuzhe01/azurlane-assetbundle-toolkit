@@ -122,6 +122,9 @@
     const getCore12 = (deps && deps.getCore12) || (() => null);
     const getGateEnable = (deps && deps.getGateEnable) || (() => null);
     const getGateIgnore = (deps && deps.getGateIgnore) || (() => null);
+    /* 当前待机号（数字）。真源 `l2dIdleIndex`。
+       用于 `idle_enable`/`idle_ignore` 的按待机号选行（live2d.lua:883-900）。 */
+    const getIdleIdx = (deps && deps.getIdleIdx) || (() => null);
 
     /* 动作名 → {enable, ignore} 并集。
        同一动作可能有多行（实测 48 组 draw 重复）⇒ 收集全部匹配行取并集，不取首条即停。 */
@@ -146,6 +149,59 @@
           const e1 = e.enable, i1 = e.ignore;
           if (Array.isArray(e1) && e1.length) { en = en || new Set(); for (const x of e1) en.add(x); }
           if (Array.isArray(i1) && i1.length) { ig = ig || new Set(); for (const x of i1) ig.add(x); }
+        }
+        /* 🔴 2026-12-11 补 `idle_enable` / `idle_ignore` 的「按待机号选行」。
+           ## 真源 `live2d.lua:883-905`（**if / elseif / else 三分支，互斥**）
+           ```lua
+           if slot1 and slot4.idle_enable and #slot4.idle_enable > 0 then
+               for _, e in ipairs(slot4.idle_enable) do
+                   if e[1] == slot1 then slot0:setEnableActions(e[2]) end
+               end
+           elseif slot3 and slot3 >= 1 and slot4.active_list then ...
+           else slot0:setEnableActions(slot4.enable and slot4.enable or {}) end
+           ```
+           ⚠️ **关键边界**：只要 `idle_enable` 非空，就走第 1 个分支；
+              循环里**没匹配上当前待机号时什么都不设**（保持上一次的集合），
+              **绝不退回 `enable` 兜底** —— 那是对真源的误读，会造成白名单被意外放宽。
+           数据结构 `[[待机号, 动作列表], ...]`；ignore 侧完全对称。
+           本动作任一行带 `idle_enable` 才进入该分支；否则保持原并集（等价 else 分支）。 */
+        let _idleHasTbl = false;
+        let _idleSel = null, _idleSelI = null, _idleHitE = false, _idleHitI = false;
+        try {
+          const _ix = getIdleIdx();
+          const _ixn = (typeof _ix === 'number' && isFinite(_ix)) ? _ix : null;
+          for (const e of rows) {
+            const act = e.action || (e.at && e.at.action);
+            if (act !== g) continue;
+            const te = e.idle_enable, ti = e.idle_ignore;
+            const hasE = Array.isArray(te) && te.length > 0;
+            const hasI = Array.isArray(ti) && ti.length > 0;
+            if (hasE || hasI) _idleHasTbl = true;
+            if (_ixn === null) continue;
+            if (hasE) {
+              for (const pair of te) {
+                if (!Array.isArray(pair) || pair.length < 2) continue;
+                if (Number(pair[0]) !== _ixn) continue;
+                _idleSel = new Set(Array.isArray(pair[1]) ? pair[1] : []);
+                _idleHitE = true;
+              }
+            }
+            if (hasI) {
+              for (const pair of ti) {
+                if (!Array.isArray(pair) || pair.length < 2) continue;
+                if (Number(pair[0]) !== _ixn) continue;
+                _idleSelI = new Set(Array.isArray(pair[1]) ? pair[1] : []);
+                _idleHitI = true;
+              }
+            }
+          }
+        } catch (e) {}
+        /* 命中分支：命中就用它（可能是空 Set ⇒ 全拦，必须保留）；
+           未命中但表存在：真源「什么都不设」⇒ 我们保持 null，
+           由 _gateBlocked 的 `size>0` 判据自然变成「不拦」，与真源语义一致。 */
+        if (_idleHasTbl) {
+          en = _idleHitE ? _idleSel : null;
+          ig = _idleHitI ? _idleSelI : null;
         }
         /* type=12 的 ignore 并入黑名单（它是常驻规则，「哪些动作不该被这个区响应」）。
            ⚠️ 真正的区间判定在 _gateBlocked ③ 里逐行做，这里只是诊断计数。 */
@@ -175,6 +231,10 @@
             d.cacheHasSk = !!getRows();
             d.enable = en ? Array.from(en) : null;
             d.ignore = ig ? Array.from(ig) : null;
+            d.idleHasTbl = _idleHasTbl;
+            d.idleHitE = _idleHitE;
+            d.idleHitI = _idleHitI;
+            d.idleIdx = getIdleIdx();
             return d;
           })();
           if (typeof global.__l2GateDbg !== 'function') {

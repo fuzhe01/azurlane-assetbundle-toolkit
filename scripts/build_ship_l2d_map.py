@@ -188,6 +188,46 @@ def classify(row):
             v = ata.get(k)
             if isinstance(v, list) and v:
                 extra[k] = v
+        # 🔴 2026-12-11 补：`idle_enable` / `idle_ignore` / `idle_focus` 此前整段丢弃。
+        #
+        # ## 真源（`live2d.lua:879-905` 的 `loadLive2dData`）
+        # ```lua
+        # if 待机号有效 且 idle_enable 非空 then
+        #     for _, e in ipairs(idle_enable) do
+        #         if e[1] == 待机号 then setEnableActions(e[2]) end   -- ★ 按待机号选行
+        #     end
+        # elseif active_list[slot3] then ...
+        # else setEnableActions(enable) end                            -- ← 我们现在只做了这个兜底
+        # ```
+        # ⇒ `idle_enable` 是 **`[[待机号, 动作列表], ...]`**，优先级**高于** `enable`。
+        #    丢弃它 = 待机号变化后仍用 `enable` ⇒ 白名单错。
+        #
+        # 实测（`inputs/azdata/ship_l2d.json`，3900 行 / 142 皮肤）：
+        #   idle_enable   1 条（skin 207037）
+        #     [[0,{}], [8,['touch_idle12','touch_drag1'..'touch_drag8']], [9,{}]]
+        #   idle_ignore   1 条（同 skin）
+        #     [[0,{}], [8,['touch_idle1']], [9,{}]]
+        #   idle_focus    208 条 / 36 皮肤（值恒为 1）
+        #
+        # ## `idle_focus` 的语义（`live2d.lua:280-284`，已由 audit-idlefocus2 核定）
+        # ```lua
+        # if slot10 and slot10 == 1 and (not slot4 or slot4 == "") then
+        #     slot4 = "idle"
+        #     slot0:changeIdleIndex(slot7.idle and slot7.idle or 0)
+        # end
+        # ```
+        # `slot4` 是 **chunk 级变量**（`live2d.lua:27` = nil），进入该 if 前从未赋值
+        # ⇒ 条件恒真 ⇒ **只要 idle_focus==1 就一定生效**：强制动作设为 "idle"
+        #   并把待机号切到本行的 `idle`。
+        # 实测 208 条的 `action_trigger.action` 全是 `'idle'`，与真源行为一致（结果相同），
+        # 但**因果不同**：不是"因为 action 是 idle 才不触发"，而是本就会触发。
+        for k in ('idle_enable', 'idle_ignore'):
+            v = ata.get(k)
+            if isinstance(v, list) and v:
+                extra[k] = v
+        iff = ata.get('idle_focus')
+        if isinstance(iff, (int, float)) and not isinstance(iff, bool) and int(iff) == 1:
+            extra['idle_focus'] = 1
 
     # 🔴 2026-11-02：`react_condition` —— **第二层门控**（按待机变体号），此前整段丢弃。
     #

@@ -7312,6 +7312,9 @@ mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }
           getCore12: ()=>{ try{ return (mdl&&mdl.internalModel&&mdl.internalModel.coreModel)||null; }catch(e){ return null; } },
           getGateEnable: ()=>_gateEnable,
           getGateIgnore: ()=>_gateIgnore,
+          /* 当前待机号（真源 `l2dIdleIndex`），供 `idle_enable`/`idle_ignore` 按号选行。
+             `__l2IdleIdx` 在 play() 里由 `_idleVariantNo(g)` 写入（L7786 区域）。 */
+          getIdleIdx: ()=>{ try{ const v=window.__l2IdleIdx; return (typeof v==='number'&&isFinite(v))?v:null; }catch(e){ return null; } },
         })
       : null;
     if(!_gateApi){
