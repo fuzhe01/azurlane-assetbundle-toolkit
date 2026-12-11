@@ -125,6 +125,10 @@ try {
 } catch (e) { out.err = String(e && e.message || e); }
 
 // ⑩ type=12 不得全局并入 ig（audit-d35-round2 新发现 #3）
+// ⚠️ 2026-12-11 更正：真实数据里 at.type==12 的 23 行 action/draw **全为空**，
+//    _gateSets 按动作名匹配时全部 continue 跳过 ⇒ 旧代码从未执行，删的是**死代码**。
+//    本组用例是用**合成行**（同时带 action 和 at.type=12）证明「若出现这种行，旧实现会错」
+//    ⇒ 属**防御性判据**，不能当作「线上有 bug」的证据。
 try {
   const rows12 = [
     { action: 'A', ignore: ['i1'], idle_ignore: [[3, ['z']]] },
@@ -237,7 +241,7 @@ def main():
         print('  type=12:')
         print('    未命中+有12行 →', json.dumps(t12u, ensure_ascii=False))
         print('    区间内 blocked =', res.get('t12_in'), '| 区间外 blocked =', res.get('t12_out'))
-        checks.append(('L2⑩a type=12 的 ignore 不得全局并入（未命中时 ignore 必须 null）',
+        checks.append(('L2⑩a [防御] 若 type=12 行带 action，其 ignore 不得全局并入',
                        (t12u.get('ignore') is None and t12u.get('enable') is None)))
         checks.append(('L2⑩b type=12 区间内仍应拦（没把功能一起删掉）',
                        res.get('t12_in') is True))
