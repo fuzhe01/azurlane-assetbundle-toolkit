@@ -2,6 +2,11 @@
 
 > 真源：`D:\AzurLaneLuaScripts\CN\view\ship\live2ddrag.lua:750-776`
 > 数据：`inputs/azdata/ship_l2d.json`
+>
+> 🔴 **2026-12-11 审核后更正：本文正文有两处实质错误，先读文末「审核更正」再看正文。**
+> - 最强证据是 `const.lua:350 L2D_USE_RANDOM_ATTI = false`（编译期常量），不是 `IsUnityEditor`
+> - **陀螺仪分支早已实现**（`l2d_look.js:71-89`），正文第三节「是真缺口」整段作废
+> - 最终结论不变：D32 两项都不需要新增代码，但理由与正文所写不同
 
 ## 一、真源全文（L750-776）
 
@@ -57,7 +62,7 @@ slot1 = Input.gyro and Input.gyro.attitude or Vector3.zero
    **D32 判定为「不适用」，不是「未实现」。**
 ```
 
-## 三、但 else（陀螺仪）分支是真缺口 —— 这是本轮的实际发现
+## 三、❌【已作废，见文末更正二】else（陀螺仪）分支是真缺口 —— 这是本轮的实际发现
 
 页面里 `gyro_x` / `gyro_y` / `gyro_z` 只在**注释**中出现（`index.html:9099`），
 **活代码零实现**。
@@ -138,3 +143,116 @@ start_value 也恒为 0 ⇒ 逐行相等。**
 ```
 
 技能: 无新增（写入本文档）
+
+---
+
+# 🔴 审核更正（audit-d32，VERDICT: PASS）—— 本文档原有两处实质错误
+
+> 审核给了 PASS（结论成立），但指出**依据链不是最强的一条**，且
+> **「陀螺仪分支是真缺口」这个判断完全错误**。以下为更正，原文保留供追溯。
+
+## 更正一：最强证据是 `L2D_USE_RANDOM_ATTI = false`，不是 `IsUnityEditor`
+
+原文只用 `IsUnityEditor` 立论，这要求先证明「正式包 `Application.isEditor == false`」——
+该命题在纯 lua 静态层面**无法被证伪**，是逻辑薄弱环节。
+
+审核找到更硬的证据（`D:\AzurLaneLuaScripts\CN\const.lua:350-351`）：
+
+```lua
+L2D_USE_RANDOM_ATTI = false
+L2D_RANDOM_PARAM = 60
+```
+
+```
+① 这是**编译期常量**，不依赖运行时/构建期判断
+② 五语种（CN/EN/JP/KR 在 L350-351，TW 在 L403-404）**全部 false**
+③ 全库 40 处命中，**无任何一处把它赋为 true**
+⇒ 即使 IsUnityEditor 为 true、即使在编辑器里跑，
+   `if L2D_USE_RANDOM_ATTI then` 仍是 false ⇒ **随机体（L762-770）永不执行**
+   连 L87 的 `randomAttitudeIndex = L2D_RANDOM_PARAM` 也是死写入。
+```
+
+**⇒ 结论不依赖 `IsUnityEditor` 的取值，依据链由此闭合。**
+
+补充：`IsUnityEditor` 的真实来源是 `main.lua:13`：
+```lua
+IsUnityEditor = UnityEngine.Application.isEditor
+```
+全库 870 处用法语义全部是「编辑器调试通道」（跳过权限申请 / 键盘快捷键 / 跳过 GC 线程），
+可作为**辅助**证据，但不再是主证据。
+
+## 更正二：陀螺仪分支**早已实现**，不是缺口（原文第三节整段错误）
+
+原文写「页面里 `gyro_x`/`gyro_y`/`gyro_z` 只在注释中出现，活代码零实现」——**这是误判**。
+
+**误判原因**：我 grep 的关键词是蛇形 `gyro_x` / `gyro_y` / `gyro_z` / `sensitive`，
+而页面用**驼峰 + 别的命名**，一次没命中就断定"零实现"。
+
+**实际实现（审核给出，已复核）**：
+
+```
+gallery_src/l2d_look.js:71-89        _gyroValsNow()
+gallery_src/l2d_look.js:84-85        const mid=(rg[0]+rg[1])/2, half=(rg[1]-rg[0])/2;
+                                     out[it.param] = mid + n * half;
+gallery_src/index.html:9296-9315     LOW 优先级 ticker（伪造源）
+gallery_src/index.html:15937-15939   paramExec.put(k, gv[k], 14)   // P_GYRO=14
+```
+
+**公式等价性**（审核实测，`n = slot2 × 2`）：
+
+```
+真源  (slot2 + 0.5) * (r1 - r0) + r0
+页面  mid + n * half  =  (r0+r1)/2 + 2*slot2*(r1-r0)/2  =  (r0+r1)/2 + slot2*(r1-r0)
+两者代数恒等；实测差 ≤ 5.5e-17（浮点噪声）
+```
+
+四个参数逐一核对（BGX / ParamBGMoveX / touchX / beijingY）diff 分别为 0 / 5.5e-17 / 0 / 0。
+
+**数据面**（审核核对 `Output/gallery_v2/l2d_runtime_meta.json`）：
+6 个模型 / 14 条，range 与真源逐条一致。
+
+⚠️ 审核还提醒一个**工具陷阱**：用 PowerShell `ConvertFrom-Json` 读该 meta 会因
+大小写重复键（`ParamZZY` / `Paramzzy`）报错并返回 **"0 个模型"的假结果**，
+必须改用 `JSON.parse`（node）才得到 6。**这类假结果会直接导致"无数据可跑"的错误结论。**
+
+## 更正三：`gyro_z` 恒 0，`elseif` 链在本数据集上与页面等价
+
+```
+gyro_x 非零：6 行    gyro_y 非零：6 行    gyro_z 非零：0 行
+同行双真（gyro_x 与 gyro_y 同时为 1）：0 行
+⇒ 真源的 elseif 链与页面的「每条独立判定」在本数据上行为完全一致
+```
+
+## 更正后的 D32 最终结论
+
+```
+① 「随机选」：**不适用**。依据 = L2D_USE_RANDOM_ATTI=false（编译期常量，五语种一致，全库无赋值）
+② 「陀螺仪」：**早已实现**（l2d_look.js:71-89），公式代数恒等，6 模型/14 条数据齐全
+⇒ D32 两项都不需要新增代码，但**理由完全不同**：
+   ① 是"游戏里没有这个行为"
+   ② 是"已经有了，我之前没搜到"
+```
+
+## 附：两处审核指出的非阻塞偏差（不属 D32，另行记录）
+
+```
+1. BGX / BGY 被过度驱动
+   真源 id=104/105（skin 205015）的 gyro 三轴全 0 ⇒ slot2 恒 0
+   ⇒ 目标值是静止的 0.5。而页面 meta 标为 axis='XY' 随指针动 ⇒ "多动"，非缺失。
+2. Input.gyro.enabled 早退未模拟
+   真源 L742-748：无陀螺仪时 setTargetValue(0) 并 return（写绝对值 0，**不是**中点）。
+   页面无此门，始终写伪造值。
+   两条都是 9098-9109 行注释里**已声明的有意偏离**，属设计选择。
+```
+
+## 本轮最重要的一条教训
+
+```
+「grep 不到」≠「没有实现」。
+必须同时搜：命名风格的变体（蛇形/驼峰/Kebab）、语义近义词、
+以及「实现是否存在但用了别的抽象层次」。
+本次就是只搜了 snake_case 字段名，漏掉了 camelCase 的 _gyroValsNow。
+正确做法：断定"零实现"前，至少再搜一次核心概念词（gyro）而不是只有数据字段名。
+```
+
+技能: 无新增（该教训写入本文档；若第三次复现再上升为技能）
