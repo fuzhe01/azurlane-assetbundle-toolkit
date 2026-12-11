@@ -3180,7 +3180,22 @@ function actionFor(key, areaName){
      本函数只**读** `_M[_ck]` 并返回该条，**不写回**；
      推进交给 `__l2ActionAdvance(key, area)`，由 fireTrigger 在真正 play 成功后调用。
      ``` */
-  const _uncond=hit.filter(r=>r.type!==11 && r.type!==9 && r.type!==1);
+  /* 🔴 2026-12-11 D24/D26 修（真点击判据抓到的真缺陷）：
+     ## 现象
+     `qiye_10/TouchDrag4` 有 2 行：`{kind:'drag', type:None}` 与 `{kind:'action', type:13}`。
+     两者都落进 `_uncond`（type!==11/9/1）⇒ 轮转时**有一半概率返回无 type 的 drag 行**
+     ⇒ 走不到 type=13 判定分支 ⇒ `__l2T13Last` 永远不被写。
+     `suweiaitongmeng_3` 的 type=15 格同理。
+     ## 真源
+     真源每个 Live2dDrag 对象各持自己的 `actionTrigger`（live2ddrag.lua:52-55），
+     **没有"轮转"这个概念** —— 轮转是本页为 action_list 引入的近似。
+     ## 修法
+     有**明确 type** 的行优先于 `type===undefined` 的兜底行：
+     先把 uncond 分成 typed / untyped 两组，typed 非空时只用 typed。
+     ⇒ 有 type 的行永远优先，不会被无 type 的同名行稀释。 */
+  const _uncondAll=hit.filter(r=>r.type!==11 && r.type!==9 && r.type!==1);
+  const _typed=_uncondAll.filter(r=>r.type!==undefined && r.type!==null);
+  const _uncond=(_typed.length ? _typed : _uncondAll);
   if(_uncond.length>1){
     try{
       const _ck=String(key)+'|'+String(areaName).toLowerCase();
@@ -3194,6 +3209,11 @@ function actionFor(key, areaName){
     }catch(e){}
   }
   /* pass 2：没有任何条件条目命中 ⇒ 退回「非条件条目」（保持旧行为，不静默禁用） */
+  /* pass 2 同样：typed 优先（与上面 _uncond 的分组保持一致） */
+  for(const rec of hit){
+    const t=rec.type;
+    if(t!==11 && t!==9 && t!==1 && t!==undefined && t!==null) return rec;
+  }
   for(const rec of hit){
     const t=rec.type;
     if(t!==11 && t!==9 && t!==1) return rec;
@@ -14014,11 +14034,26 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
             if(_ix<0) return false;
             const cur=+_cm.getParameterValueByIndex(_ix);
             const tol=Math.abs(want)*0.1;
+            /* 🔴 2026-12-11 D24：记录**每次真实判定**的输入与结果。
+               ## 为什么需要
+               原判据只能验"容差算得出、三要素齐备"（数据面），
+               验不了"点了之后到底播没播"。
+               这个出口只在真正走完判定链时被写 ⇒ 外部无法伪造。
+               ## 字段
+               pid/want/cur/tol : 本次判定的输入
+               hit              : |cur-want| <= tol
+               played           : 是否真的 play() 成功
+               ret              : 函数最终返回值 */
+            try{ window.__l2T13Last={pid:String(pn), want:+want, cur:+cur.toFixed(4),
+                                    tol:+tol.toFixed(4), hit:(Math.abs(cur-want)<=tol),
+                                    played:false, ret:null, at:performance.now()}; }catch(e){}
             if(Math.abs(cur-want)<=tol && am.action && play(am.action)){
               sel.value=am.action;
+              try{ window.__l2T13Last.played=true; window.__l2T13Last.ret=true; }catch(e){}
               say(am.action+'（type=13 参数 '+pn+'='+cur.toFixed(2)+' 接近 '+want+'）');
               return true;
             }
+            try{ window.__l2T13Last.ret=false; }catch(e){}
             say((am.action||'')+'（type=13 参数 '+pn+'='+cur.toFixed(2)+' 偏离 '+want+' 超过 ±'+tol.toFixed(2)+'）');
             return false;
           }
@@ -14088,10 +14123,32 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
           /* 玩家回合：p<=a 且所点格为空 */
           const _cellIdx=idxOf[String(name||'').toLowerCase()];
           const _myIdx=(typeof _cellAm.index==='number')?_cellAm.index:_cellIdx;
+          /* 🔴 2026-12-11 D26：记录**每次真实点击**的完整结果。
+             ## 为什么需要
+             原判据只能验"九格齐、出口形状、有终局动作"（数据面），
+             验不了"点一格之后真的落子了吗"。
+             这个出口只在走完点击处理链时被写 ⇒ 外部无法伪造。
+             ## 字段
+             cell    : 被点的格坐标（a1..c3）
+             idx     : 落子下标（1..9）
+             placed  : 本次是否真的落子
+             why     : 未落子的原因（not-empty / not-player-turn / bad-index）
+             p/a     : 落子后的玩家/角色计数
+             moves   : __l2XiaqiMoves 的累计值（快照） */
+          let _placed=false, _why='';
           if(_myIdx>=1 && _myIdx<=9 && p<=a && Math.abs(getV(_myIdx-1))<0.5){
             setV(_myIdx-1, 1);
+            _placed=true;
             try{ window.__l2XiaqiMoves=(window.__l2XiaqiMoves||0)+1; }catch(e){}
+          }else{
+            if(!(_myIdx>=1 && _myIdx<=9)) _why='bad-index';
+            else if(!(p<=a)) _why='not-player-turn';
+            else _why='not-empty';
           }
+          try{ window.__l2XiaqiLast={cell:String(name||''), idx:_myIdx,
+                                    placed:_placed, why:_why, p:p, a:a,
+                                    moves:(window.__l2XiaqiMoves||0),
+                                    at:performance.now()}; }catch(e){}
           /* 终局判定（8 连线 + 满盘） */
           const LINES=[[1,2,3],[4,5,6],[7,8,9],[1,4,7],[2,5,8],[3,6,9],[1,5,9],[3,5,7]];
           const check=()=>{
@@ -14177,6 +14234,28 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
            没 action 时**不要直接 return**，先广播 listener 通道再返回。
            ⚠️ 只广播 channel 2（DRAG_CLICK，真源点击语义），不碰 1/3
               （那两条由 play()/idle 变体各自的触发点负责，重复调用会重复累加）。 */
+        /* 🔴 2026-12-11 D26：`TouchDrag14` 同 draw 有 type=15（格）与 type=16（结果）两行，
+           `actionFor` 优先返回了 **type=16**（action='touch_idle6'）⇒ am 非空
+           ⇒ 走不到下面的 `if(!am)` 分支 ⇒ type=15 格点击永远进不了下棋逻辑。
+           修：**am.type===16 时也按 type=15 直通**（同 draw 的格点击优先于结果动作）。 */
+        if(am && Number(am.type)===16){
+          try{
+            const _nm15b=String(name||'').toLowerCase();
+            const _rows15b=((window.__l2Rows&&window.__l2Rows())||[]).filter(
+              r=>r && String(r.draw||'').toLowerCase()===_nm15b && r.at && Number(r.at.type)===15);
+            if(_rows15b.length){
+              const _r15b=_rows15b[0];
+              const _am15b={ action:null, action_list:null, type:15,
+                             index:_r15b.at.index, parameter:_r15b.param||_r15b.at.parameter,
+                             draw:_r15b.draw, param:_r15b.param };
+              try{ window.__l2T15Entry={draw:_r15b.draw, index:_am15b.index,
+                                        parameter:_am15b.parameter, at:performance.now()}; }catch(e){}
+              const _ok15b=fireTrigger(_am15b, name, false);
+              try{ window.__l2T15Entry.ok=_ok15b; }catch(e){}
+              return JSON.stringify({t15:true, fromT16:true, ok:_ok15b, draw:_r15b.draw});
+            }
+          }catch(e){ try{ window.__l2T15Err=String(e).slice(0,120); }catch(e2){} }
+        }
         if(!am){
           try{
             if(typeof _listenerApplyFor==='function'){
@@ -14185,6 +14264,31 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
                                      param:null });
             }
           }catch(e){}
+          /* 🔴 2026-12-11 D26：**type=15 下棋格必须在这里直通**。
+             ## 为什么
+             `suweiaitongmeng_3` 的 TouchDrag14~22 全是 `kind='typed'`、`action=None`
+             ⇒ ACTION_MAP 建表条件（kind==='action' && action/action_list/relation.map）
+               一行都不满足 ⇒ `am=null` ⇒ 本出口原来直接 return
+             ⇒ 页面 :14037 的 `if(t===15)` 分支**永远执行不到**。
+             ## 修法
+             无 am 时先查行表有没有 type=15 行；有就构造最小 am 交给 fireTrigger。
+             与 D20 的 dt8Down 同族（kind 不是 action ⇒ 进不了唯一通道）。 */
+          try{
+            const _nm15=String(name||'').toLowerCase();
+            const _rows15=((window.__l2Rows&&window.__l2Rows())||[]).filter(
+              r=>r && String(r.draw||'').toLowerCase()===_nm15 && r.at && Number(r.at.type)===15);
+            if(_rows15.length){
+              const _r15=_rows15[0];
+              const _am15={ action:null, action_list:null, type:15,
+                            index:_r15.at.index, parameter:_r15.param||_r15.at.parameter,
+                            draw:_r15.draw, param:_r15.param };
+              try{ window.__l2T15Entry={draw:_r15.draw, index:_am15.index,
+                                        parameter:_am15.parameter, at:performance.now()}; }catch(e){}
+              const _ok15=fireTrigger(_am15, name, false);
+              try{ window.__l2T15Entry.ok=_ok15; }catch(e){}
+              return JSON.stringify({t15:true, ok:_ok15, draw:_r15.draw});
+            }
+          }catch(e){ try{ window.__l2T15Err=String(e).slice(0,120); }catch(e2){} }
           return JSON.stringify({noAm:true, listenerBroadcast:true});
         }
         /* ★ 诊断：暴露 fireTrigger 看到的 t 与 am 关键字段（2026-11-04）*/
@@ -19356,6 +19460,20 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
          downFired / dragDown / splitDown / slider / toggleState / !dragging / wasPan
          （L10884 给 relRelease 写过同样判据，我这次漏了） */
       try{ window.__l2ArmIdleAuto&&window.__l2ArmIdleAuto(); }catch(e){}
+      /* 🔴 2026-12-11 D20 修（audit-d20-r2 抓到的**新 high 级缺陷**）：
+         ## 问题
+         `dt8Down` 只在 `__l2ApplyStopDrag`（播动作时）和自检出口里清，
+         **`onUp` / `onCancel` 两条真实松手路径都没清**。
+         实测：注入按下后松手，再推 30 帧 ⇒ dlN 仍增长 30/30 ⇒ **充能永不停止**。
+         原缺陷是"一次都不执行"，修完变成"按一次之后永不停止"，同样不符合真源。
+         ## 真源
+         `live2ddrag.lua:256 stopDrag()` 把 `_active` 置 false ⇒ 充能循环立即停。
+         ## 为什么必须放在所有提前 return 之前
+         `onUp` 有 6 条提前 return（downFired / dragDown / splitDown / slider /
+         toggleState / wasPan）。漏在任一条里 ⇒ 按住 type=8 区再滑动
+         （moved>=6 走 drag 分支 return）仍会漏清 ⇒ 充能继续跑。
+         与上面 relRelease / __l2ArmIdleAuto 同一位置、同一理由。 */
+      dt8Down=null;
        /* ★★ 2026-11-14 第七轮补：**松手时清掉该参数的拖动目标值**
           让 `_initOvHold` / 独立遍历都停止重申，参数交回给 `l2dRevertStart`（revert>0 的行）
           或直接停在当前值（revert<=0 的行）。
@@ -20141,6 +20259,19 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
          走 `__l2FireTrigger` 修前恒 0、修后 1→2→3→4。⇒ 差异就在「有没有广播」。
          ⚠️ 只在 `!am || !am.action` 时广播：有 action 的区由 `fireTrigger` 内部
             `for(const _ch of [2,1,3])` 统一广播，这里再调会**重复累加**。 */
+      /* 🔴 2026-12-11 D26 修（audit-reachability 的 REJECT 抓到的真缺陷）：
+         ## 现象：type=15 的 9 个下棋格对真实用户**全部不可达**
+         `suweiaitongmeng_3` 的 TouchDrag14~22 全是 `kind='typed'`、`action=None`。
+         ACTION_MAP 建表条件是 `kind==='action' && (action||action_list||relation.map)`
+         ⇒ 9 行**一行都进不去** ⇒ `am=null` ⇒ 下面 `if(am && am.action) return fireTrigger(...)`
+           永不成立 ⇒ 走到兜底 `dragGroupOf` 归一化后组名不存在 ⇒ **点了什么都不发生**。
+         （页面 `:14037` 的 `if(t===15)` 分支确实存在，但被入口门槛挡在外面。）
+         ## 真源
+         `live2d.lua:359-398 EVENT_GAME_XIAQI`：点击格直接进下棋逻辑，不看 action 字段。
+         ## 修法
+         在 `!(am && am.action)` 这个"无 action 区"分支里，**补一条 type=15 直通**：
+         按 draw 名从行表找 type=15 行，构造最小 am 交给 fireTrigger。
+         与 D20 的 dt8Down 同族 —— 都是"kind 不是 action ⇒ 进不了唯一通道"。 */
       if(!(am && am.action)){
         try{
           if(typeof _listenerApplyFor==='function'){
@@ -20149,6 +20280,21 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
                                    param:(am&&am.param)?String(am.param):null });
           }
         }catch(e){}
+        /* type=15 直通：从行表按 draw 名找 type=15 行 */
+        try{
+          const _nm15=String(name||'').toLowerCase();
+          const _rows15=((window.__l2Rows&&window.__l2Rows())||[]).filter(
+            r=>r && String(r.draw||'').toLowerCase()===_nm15 && r.at && Number(r.at.type)===15);
+          if(_rows15.length){
+            const _r15=_rows15[0];
+            const _am15={ action:null, action_list:null, type:15,
+                          index:_r15.at.index, parameter:_r15.param||_r15.at.parameter,
+                          draw:_r15.draw, param:_r15.param };
+            try{ window.__l2T15Entry={draw:_r15.draw, index:_am15.index,
+                                      parameter:_am15.parameter, at:performance.now()}; }catch(e){}
+            return fireTrigger(_am15, name, isDrag);
+          }
+        }catch(e){ try{ window.__l2T15Err=String(e).slice(0,100); }catch(e2){} }
       }
       if(am && am.action) return fireTrigger(am, name, isDrag);
       /* 🔴 2026-11-04 新增：`TouchHead / TouchBody / TouchSpecial` 按 **Cubism 命名约定**直连。
@@ -20354,7 +20500,7 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
          让用户知道这次是拖出来的还是点出来的（两者都算"触发成功"）。 */
       if(play(g)){ sel.value=g; const pill=document.getElementById('l2Hit');
         if(pill) pill.textContent=(name?'部位 '+name+' → ':'')+g+(isDrag?'（拖动）':''); } };
-    const onCancel=()=>{ dragging=false; cosDown=null; panMode=false; splitDown=null; downFired=null; dragDown=null;
+    const onCancel=()=>{ dragging=false; dt8Down=null; cosDown=null; panMode=false; splitDown=null; downFired=null; dragDown=null;
     /* 🔴 2026-11-06（§335）**拖拽/缩放结束后重排 30s** —— 真源 `mainbasepainting.lua:506 EnableOrDisableMove(false)`
        行为差异：不补 ⇒ 玩家拖动模型后 30s 计数不重置 ⇒ 拖完可能立刻自动播 */
     try{ window.__l2ArmIdleAuto&&window.__l2ArmIdleAuto(); }catch(e){}

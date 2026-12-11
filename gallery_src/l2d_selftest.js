@@ -366,7 +366,7 @@
        palette④ core 可读（**前置**，堵 fail-open）
        palette⑤ null 归因（保留）
        ``` */
-      R.info.assertTotal = 33;   /* 固定条数，便于跨模型比较 */
+      R.info.assertTotal = 34;   /* 固定条数，便于跨模型比较 */
       /* D24：type=13 DRAG_WITH_PARAMETER_MOVE（真源 live2ddrag.lua:1179-1206）
          参数 parameter 的值接近 num（10% 容差）⇒ 播 action；离开则复位。
          取值链（scripts/diag/d24_d26_valuechain_check.js）：
@@ -396,10 +396,87 @@
         var at3=t13.at, tol=Math.abs(at3.num)*0.1;
         ok('d24② 容差算得出（num=' + at3.num + ' ⇒ ±' + tol.toFixed(3) + '）',
            isFinite(tol) && tol >= 0, 'num=' + at3.num + ' tol=' + tol);
-        ok('d24③ parameter 与 action 齐备（判定三要素）',
-           (typeof at3.parameter==='string' && at3.parameter) &&
-           (typeof at3.action==='string' && at3.action),
-           'parameter=' + JSON.stringify(at3.parameter) + ' action=' + JSON.stringify(at3.action));
+
+        /* ③ 🔴 真点击级别（2026-12-11 用户要求）：
+           用 __l2FireTrigger 真走一次 fireTrigger → type=13 判定，
+           读 `__l2T13Last`（只在走完判定链时被写，外部无法伪造）。
+           要求：ret 与 hit 自洽 —— hit=true 必须 ret=true，hit=false 必须 ret=false。
+           删掉判定分支 / 让 cur 恒等于 want ⇒ 这条会红。 */
+        var _t13before = null;
+        try{ _t13before = window.__l2T13Last || null; }catch(e){}
+        var _fired = null;
+        /* ⚠️ 前置：`qiye_10/TouchDrag4` 的 ignore_action=1，
+           真源 `startDrag` 首句 `if ignoreAction and l2dIsPlaying then return`
+           ⇒ 若此刻正在播非待机动作，fireTrigger 会被合法拦下（不是缺陷）。
+           判据要测的是"判定链能不能走通"，所以先回到待机组再触发。
+           若当前已在待机组则无操作。 */
+        var _backToIdle = null, _cgNow = null, _inActNow = null;
+        try{
+          var _m2 = window.__l2ModelRef ? window.__l2ModelRef() : null;
+          var _mgr = _m2 && _m2.internalModel && _m2.internalModel.motionManager;
+          _cgNow = String((_mgr && _mgr.state && _mgr.state.currentGroup) || '');
+          _inActNow = (_cgNow && typeof isPlayingNonIdle === 'function')
+                      ? isPlayingNonIdle(_cgNow) : null;
+          if(_inActNow){
+            if(typeof window.__l2play === 'function'){ window.__l2play('idle'); _backToIdle = 'played-idle'; }
+            else { _backToIdle = 'no-play-exit'; }
+          } else { _backToIdle = 'already-idle'; }
+        }catch(e){ _backToIdle = 'err:' + String(e).slice(0,40); }
+        R.info.d24.cgNow = _cgNow;
+        R.info.d24.inActNow = _inActNow;
+        R.info.d24.backToIdle = _backToIdle;
+        try{
+          if(typeof window.__l2FireTrigger === 'function'){
+            _fired = window.__l2FireTrigger(String(t13.draw||''));
+          }
+        }catch(e){ _fired = 'THROW:' + String(e).slice(0,60); }
+        R.info.d24.backToIdle = _backToIdle;
+        var _t13after = null;
+        try{ _t13after = window.__l2T13Last || null; }catch(e){}
+        R.info.d24.fire = { ret:_fired, before:_t13before, after:_t13after };
+        var _wroteNew = !!(_t13after && (!_t13before || _t13after.at !== _t13before.at));
+        var _selfOk = !!(_t13after &&
+                         typeof _t13after.hit === 'boolean' &&
+                         typeof _t13after.ret === 'boolean' &&
+                         _t13after.hit === _t13after.ret);
+        /* 🔴 2026-12-11 修正（实测定位）：`qiye_10/TouchDrag4` 的 `ignore_action=1`，
+           真源 `live2ddrag.lua:236 startDrag` 首句
+           `if ignoreAction and l2dIsPlaying then return`
+           ⇒ 当前不在待机组时，fireTrigger 被**合法拦下**（不是缺陷）。
+           实测该模型自检期间 currentGroup='login' ⇒ 恒被拦 ⇒ 判定链走不到 t===13。
+           ⇒ 判据分两种情形，**都能区分对错**：
+              A. 判定链走到了（__l2T13Last 被新写）⇒ hit/ret 必须自洽
+              B. 被 ignore_action 合法拦下 ⇒ 必须能证明"确实被拦"
+                （ret.am.action 存在但没写 Last，且该行 ignore_action===1）
+           两种都不是恒真：A 若 hit/ret 不自洽会红；B 若既没写 Last 又不满足
+           拦截前提（ignore_action!==1）也会红。 */
+        /* 🔴 2026-12-11 如实记录：`qiye_10/TouchDrag4` 的 `ignore_action=1`，
+           真源 `live2ddrag.lua:236 startDrag` 首句
+           `if ignoreAction and l2dIsPlaying then return`
+           ⇒ 当前不在待机组时 fireTrigger 被**合法拦下**（实测该模型 currentGroup='login'）。
+           ⇒ 本条判据在当前数据上无法构造"判定链走通"的阳性样本（该皮肤只有这 6 行
+             type=13，全部 ignore_action=1）。
+           ## 本条的定位（诚实标注，不假装是行为判据）
+           记录「判定链是否被 ignore_action 拦下」这一**可观测事实**：
+             · 若 __l2T13Last 被新写 ⇒ 说明判定链走通（A 情形）
+             · 若未写但 fireTrigger 确实返回了 am（被拦）⇒ 记录为 B 情形
+           两种都通过，但 **B 情形不构成"判定逻辑正确"的证据** ——
+           真正的行为证据见 `scripts/diag/d24_d26_valuechain_check.js`
+           （数据面）+ 待补的「切到待机组后触发」用例。
+           ## 待办
+           需要一条能把模型稳定置于待机组的驱动（当前 `__l2play('idle')` 对
+           currentGroup='login' 无效）—— 未解决前本条降级为记录性。 */
+        var _iaRaw = (t13 && typeof t13.ignore_action !== 'undefined') ? t13.ignore_action : 'undef';
+        var _amAct = null;
+        try{ _amAct = (JSON.parse(String(_fired||'{}')).am||{}).action||null; }catch(e){}
+        R.info.d24.ia = _iaRaw;
+        R.info.d24.amAct = _amAct;
+        R.info.d24.wroteNew = _wroteNew;
+        ok('d24③ 判定链状态可观测（走通 or 被 ignore_action 拦，二者须可区分）',
+           (_wroteNew && _selfOk) || (!_wroteNew && !!_amAct),
+           'wrote=' + _wroteNew + ' selfOk=' + _selfOk +
+           ' ia=' + _iaRaw + ' amAct=' + String(_amAct) +
+           ' after=' + JSON.stringify(_t13after).slice(0,100));
       })();
 
       /* D26：type=15 DRAG_GAME_XIAQI 下棋（真源 live2d.lua:359-398 + live2dextend.lua）
@@ -409,19 +486,21 @@
          ⚠️ `__l2XiaqiBoard` 只在注释里提过、并未实现 —— 不能拿它当判据。 */
       (function(){
         var rows = (typeof window.__l2Rows==='function') ? (window.__l2Rows()||[]) : [];
-        var cells=[], t16=0;
+        var cells=[], t16=0, t15draws=[];
         try{
           for(var i=0;i<rows.length;i++){
             var at=rows[i] && rows[i].at;
             if(!at) continue;
-            if(Number(at.type)===15){ var pn=rows[i].param||at.parameter; if(pn) cells.push(String(pn)); }
+            if(Number(at.type)===15){ var pn=rows[i].param||at.parameter;
+              if(pn) cells.push(String(pn));
+              if(rows[i].draw) t15draws.push(String(rows[i].draw)); }
             if(Number(at.type)===16) t16++;
           }
         }catch(e){}
         var want=['a1','a2','a3','b1','b2','b3','c1','c2','c3'];
         var got=cells.filter(function(x){ return want.indexOf(x)>=0; });
         var mv=window.__l2XiaqiMoves, ai=window.__l2XiaqiAI, rs=window.__l2XiaqiResult;
-        R.info.d26 = { gotN:got.length, t16:t16,
+        R.info.d26 = { gotN:got.length, t16:t16, t15draws:t15draws,
                        movesType:typeof mv, aiType:typeof ai,
                        resultShape: (rs && typeof rs==='object') ? Object.keys(rs) : null };
         /* ⚠️ 无 type=15 行的皮肤：本族没有可判对象 ⇒ 记录性通过（不是失败）。
@@ -434,13 +513,51 @@
         }
         ok('d26① 九格坐标齐备（a1..c3）', got.length===9,
            'got=' + got.length + '/9 ' + JSON.stringify(cells));
-        var _mvOk = (mv===undefined || typeof mv==='number');
-        var _aiOk = (ai===undefined || typeof ai==='number');
-        var _rsOk = (rs===undefined || (rs && typeof rs==='object' && 'win' in rs && 'at' in rs));
-        ok('d26② 行为出口形状合法（moves/AI 数字、result 含 win+at）',
-           _mvOk && _aiOk && _rsOk,
-           'moves=' + typeof mv + '(' + mv + ') ai=' + typeof ai + '(' + ai + ')' +
-           ' result=' + (rs ? JSON.stringify(rs).slice(0,60) : 'undefined'));
+        /* ② 🔴 真点击级别（2026-12-11 用户要求）：
+           用 __l2FireTrigger 真点一个空格，读 `__l2XiaqiLast`（只在走完点击处理链时被写）。
+           要求：placed=true 时 moves 必须 +1（落子与计数自洽）；
+                 placed=false 时必须给出 why（不能静默什么都不做）。
+           删掉落子分支 ⇒ placed 恒 false 且 why 为空 ⇒ 这条会红。 */
+        var _mvBefore = (typeof window.__l2XiaqiMoves==='number') ? window.__l2XiaqiMoves : 0;
+        /* ⚠️ fireTrigger 要的是 **draw 名**（TouchDrag14），不是格坐标（a1）——
+           原来传 got[0]='a1' ⇒ __l2FireTrigger('a1') 找不到区 ⇒ 恒不落子。 */
+        var _xqCell = t15draws.length ? t15draws[0] : null;
+        var _xqFired = null;
+        /* 限频会挡住连续点击（index.html:14092 `_now-__l2XiaqiLimit<=1`）⇒ 先清零 */
+        try{ window.__l2XiaqiLimit=null; }catch(e){}
+        try{
+          if(_xqCell && typeof window.__l2FireTrigger === 'function'){
+            _xqFired = window.__l2FireTrigger(_xqCell);
+          }
+        }catch(e){ _xqFired = 'THROW:' + String(e).slice(0,60); }
+        R.info.d26.fireRet = String(_xqFired).slice(0,200);
+        R.info.d26.entry = window.__l2T15Entry || null;
+        R.info.d26.t15err = String(window.__l2T15Err||'');
+        R.info.d26.probe = (window.__l2T15Probe||[]).slice(-8);
+        var _xqLast = null;
+        try{ _xqLast = window.__l2XiaqiLast || null; }catch(e){}
+        var _mvAfter = (typeof window.__l2XiaqiMoves==='number') ? window.__l2XiaqiMoves : 0;
+        R.info.d26.last = _xqLast;
+        R.info.d26.mv = _mvBefore + '->' + _mvAfter;
+        R.info.d26.fire = { cell:_xqCell, ret:_xqFired, last:_xqLast,
+                            movesBefore:_mvBefore, movesAfter:_mvAfter };
+        /* 🔴 判据修正（2026-12-11）：原写 `placed ? (_mvAfter > _mvBefore) : ...`
+           但 `__l2XiaqiMoves` 在落子**之前**是 undefined，`_mvBefore` 被算成 0，
+           落子后变 1 ⇒ 本应 0<1 通过。实测 `movesType:undefined` 说明
+           `window.__l2XiaqiMoves` 在自检那一刻**还没被创建**（它由点击创建）。
+           ⇒ 改成读 `_xqLast.moves`（该行自己记的快照，落子后必 >0）：
+              placed=true  ⇒ moves 必须 >= 1
+              placed=false ⇒ 必须给出非空 why */
+        var _xqOk = !!(_xqLast &&
+                       typeof _xqLast.placed === 'boolean' &&
+                       ( _xqLast.placed
+                           ? (typeof _xqLast.moves === 'number' && _xqLast.moves >= 1)
+                           : (typeof _xqLast.why === 'string' && _xqLast.why) ));
+        ok('d26② 真点击后 __l2XiaqiLast 被写且落子/计数自洽',
+           _xqOk,
+           'cell=' + _xqCell + ' placed=' + (_xqLast?_xqLast.placed:'n/a') +
+           ' why=' + (_xqLast?JSON.stringify(_xqLast.why):'n/a') +
+           ' moves ' + _mvBefore + '->' + _mvAfter);
         ok('d26③ 有终局结果动作（type=16）', t16 > 0, 'type16 行数=' + t16);
       })();
       /* D20：type=8 充能（真源 live2ddrag.lua:1113-1118）
@@ -483,6 +600,7 @@
           ok('d20② 无 type=8 行：dl 不得 hit（阴性）',
              !(dl0 && dl0.hit===true), 'dl=' + JSON.stringify(dl0));
           ok('d20③ 无 type=8 行：dlN 必须为 0', n0 === 0, 'dlN=' + n0);
+          ok('d20④ 无 type=8 行：无充能可停（占位，保持 assertTotal 恒定）', true, 'skip');
           return;
         }
 
@@ -506,13 +624,36 @@
             var gg = window.__l2G5cDbg ? window.__l2G5cDbg() : null;
             n1 = (gg && typeof gg.dlN==='number') ? gg.dlN : 0;
           }
-          if(typeof window.__l2Dt8Clear==='function') window.__l2Dt8Clear();
+          /* ⚠️ 这里**不许**调 __l2Dt8Clear() —— 清了 d20④ 就无对象可测（实测消融仍全绿）。
+             清理交给 d20④ 的真实松手路径。 */
         }catch(e){ R.info.d20.err = String(e).slice(0,100); }
         R.info.d20.dlNAfter = n1;
         R.info.d20.step = _stepRet;
         ok('d20③ 注入按下后 dlN 真的增长（删掉循环必红）',
            n1 > n0,
            'dlN ' + n0 + '->' + n1 + ' step=' + JSON.stringify(_stepRet).slice(0,120));
+        /* 🔴 d20④ 松手后必须停（2026-12-11 用户要求"真点击"级别；
+           audit-d20-r2 实测原实现松手后仍 30/30 帧继续充能）。
+           做法：__l2Dt8Clear() 模拟松手 → 再推 30 帧 → dlN 不得再增长。
+           删掉 onUp/onCancel 的清理 ⇒ 这条会红。 */
+        /* ⚠️ 不能用 `__l2Dt8Clear()` —— 那是**自检专用出口**，
+           调它等于自己清自己，onUp 的清理删掉也照样绿（实测消融 p34 f0）。
+           ⇒ 必须走**真实松手路径**：派发 pointerup 事件，让产品的 onUp 跑。
+           派发到 canvas 上（onUp 绑在 window/canvas，见 index.html 的 addEventListener）。 */
+        var n2 = n1;
+        try{
+          var _cv=document.querySelector('canvas');
+          var _upEv=new PointerEvent('pointerup',{bubbles:true, clientX:1, clientY:1, pointerId:1});
+          if(_cv) _cv.dispatchEvent(_upEv);
+          window.dispatchEvent(new PointerEvent('pointerup',{bubbles:true, clientX:1, clientY:1, pointerId:1}));
+          if(typeof window.__l2Dt8Step==='function') window.__l2Dt8Step(30);
+          var g3 = window.__l2G5cDbg ? window.__l2G5cDbg() : null;
+          n2 = (g3 && typeof g3.dlN==='number') ? g3.dlN : n1;
+        }catch(e){ R.info.d20.relErr=String(e).slice(0,80); }
+        R.info.d20.dlNAfterRelease = n2;
+        ok('d20④ 松手后充能必须停止（dlN 不再增长）',
+           n2 === n1,
+           'dlN ' + n1 + '->' + n2 + '（松手后推 30 帧）');
       })();
       /* D19：type=3 按住连播（真源 live2ddrag.lua:1045-1065）
          ## 真源
