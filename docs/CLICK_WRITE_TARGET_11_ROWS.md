@@ -127,9 +127,16 @@ onUp 调用它们，并注册两个出口 `__l2ClickTargetRows` / `__l2ClickTarg
 **行数据未就绪 ⇒ 三条全判红**（`D36-ROWS-NA`），不再 fail-open。
 
 ### 6.2 静态接线脚本 `scripts/diag/verify_click_target_wiring.js`
-读源码逐条核对 7 项（onUp 分支存在、调用两个出口、出口**带 fromClick=true**、
-导出转发第二参、早退条件含 fromClick、过滤器排除 drag）。
+读源码逐条核对 **9 项**（onUp 分支存在、调用两个出口、出口**带 fromClick=true**、
+导出转发第二参、早退条件含 fromClick、过滤器排除 drag、
+onUp 分支有**独立**接线计数器 `__l2OnUpClickTargetN`、且该计数器**不**出现在
+`_clickTargetApply` 里）。
 **自带阴性对照**：去掉 `true` ⇒ ❌ ④ ⇒ EXIT=1；还原 ⇒ PASS。
+
+⚠️ 为什么接线要有**独立计数器**：`__l2ClickTargetN` 在 `_clickTargetApply` 里也自增
+⇒ 自检自己调出口时它也会增 ⇒ 不能用它证明「onUp 走通了」。
+`__l2OnUpClickTargetN` 只在 onUp 分支自增 ⇒ 才是接线证据（但运行时不可观测，
+本项只证明**代码路径存在**）。
 
 ### 6.3 阴性对照实测（`pizibao_2`）
 | 状态 | 标题关键 | 结果 |

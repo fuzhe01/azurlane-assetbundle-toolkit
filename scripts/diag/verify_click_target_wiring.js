@@ -90,6 +90,20 @@ chk('⑦ 过滤器排除 kind=drag / dragable',
     /r\.kind!=='drag' && r\.dragable!==true/.test(s),
     (s.match(/r\.kind!=='drag'[^\n]*/g) || []).join(' | '));
 
+/* ⑧ onUp 分支里有**独立**的接线计数器（只有 onUp 能写）
+   ⚠️ `__l2ClickTargetN` 在 `_clickTargetApply` 里也自增 ⇒ 自检自己调出口时它也增
+   ⇒ 不能用它证明「onUp 走通了」。`__l2OnUpClickTargetN` 只在 onUp 分支里自增。
+   本项只证明**代码路径存在**（运行时不可观测 ⇒ 无法做行为断言，见文档 §5.2）。 */
+chk('⑧ onUp 分支有独立接线计数器 __l2OnUpClickTargetN',
+    /__l2OnUpClickTargetN/.test(onUp.text),
+    (onUp.text.match(/__l2OnUpClickTargetN[^\n]*/g) || []).join(' | '));
+
+/* ⑨ 接线计数器**只**出现在 onUp 里（不能被出口调用时顺带自增） */
+const ctaN = s.match(/const _clickTargetApply=\(row\)=>\{[\s\S]*?\n {4}\};/);
+chk('⑨ 接线计数器不在 _clickTargetApply 里（否则自检自调也会增）',
+    !!(ctaN && !/__l2OnUpClickTargetN/.test(ctaN[0])),
+    ctaN ? (ctaN[0].match(/__l2OnUpClickTargetN/g) || []).join(' ') : '未找到');
+
 console.log('=== 点击写目标：静态接线核对 ===');
 let bad = 0;
 for (const c of checks) {
