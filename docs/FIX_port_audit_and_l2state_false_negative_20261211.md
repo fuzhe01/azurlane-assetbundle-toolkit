@@ -187,3 +187,59 @@ H3 该参数驱动 drawable  n_changed != 0
    ⇒ 任何 `typeof X` 就绪判定，先去页面里 grep 这个 X 到底是不是 `window.X`。
 
 技能: 无新增（上面 5 条属于「先观察是否复现」，暂不上升）
+
+## 六、2026-12-11 追加：探针就绪已修好，但仪器仍有像素 bug（未解决，如实记录）
+
+### 6.1 就绪梯子补全后的实测
+
+`l2d_canvas_hash_diag.py --ship aerbien_3 --param ParamAngleX`：
+
+```
+模型 aerbien_3 / 参数 ParamAngleX
+  view = {"w":965.86,"h":0}
+  模型 = {"x":-80,"y":-134.3,"s":0.1207}
+  H0 连续两次   : 1062645621_2300_nz0   1062645621_2300_nz0   稳定
+  H1 模型右移40 : 1062645621_2300_nz0   取不到画面(假阴性)
+  H2 写ParamAngleX=3 : 1062645621_2300_nz0   读回=0   无视觉变化
+  H3 drawable   : {"n_changed":0,"sample":[]}
+  VERDICT: FAIL — 3/5
+```
+
+### 6.2 分项定性（哪些已修，哪些是新问题）
+
+| 判据 | 状态 | 说明 |
+|---|---|---|
+| 就绪（切页签梯子） | ✅ 已修 | 补上 CUT 后 `__l2play`/`__l2ModelRef` 均就绪，H0 能跑出真实哈希 |
+| H0 哈希可读 | ✅ 通过 | 拿到了 `1062645621_2300_nz0`，不是 EVALERR |
+| H0 两次一致 | ✅ 通过 | 两次完全相同，仪器自洽 |
+| H1 感知画面变化 | ❌ | **探针仪器 bug**，见 6.3 |
+| H2 参数读回==3 | ❌ | 同上，`getParameterValueById` 读回 0 |
+| H3 drawable 驱动 | ❌ | `n_changed:0` |
+
+### 6.3 根因：WebGL canvas 直接 drawImage 必然取到全透明
+
+```
+HASH_JS L47:  g.drawImage(app.view, 0, 0, ...)
+```
+
+`app.view` 是 PIXI 的 WebGL canvas。浏览器默认 `preserveDrawingBuffer = false`
+⇒ 每次合成帧后后备缓冲被清空 ⇒ `drawImage` 抓到的是全透明画布
+⇒ 哈希恒为 `..._nz0`（nz0 = 非零字节 0 个），三次必然相同。
+
+**这不是产品缺陷，是这条探针的取图方式从一开始就不成立。**
+H0「两次一致」也因此是**假通过** —— 它一致是因为两次都是空的。
+
+同理 H2 读回 0、H3 `n_changed:0`，需要单独确认是同一原因还是参数本身在当前
+`aerbien_3` 上不驱动 drawable（**未验证，不得当成结论**）。
+
+### 6.4 下一步（未做，留给下一轮）
+
+```
+① 取图改用 CDP Page.captureScreenshot，或给页面加 __l2CanvasSample()
+   （renderer.extract.canvas / app.renderer.gl.readPixels，需 GPU 上下文）
+② H0「两次一致」必须配一个「阴性：故意改坐标 hash 必须变」才有区分力
+③ H2/H3 分开查：参数在读回 0 是「参数名不存在」还是「写入被忽略」
+```
+
+**明确声明**：本节之前那句「阳性路径仍就绪超时」已失效（就绪已修好），
+现存障碍是**取图方式**，两者是不同的问题，不要混为一谈。

@@ -114,13 +114,27 @@ def main():
     # 2026-12-11 修：l2State 是模块级 let，不在 window 上（页面 L8152 注释已写明），
     # 用 typeof l2State 判就绪恒 false ⇒ 该探针对所有模型稳定假阴性。
     # 改为页面提供的只读出口：__l2play（渲染管线就绪）+ __l2ModelRef()（取活模型）。
-    for _ in range(120):
+    # 就绪梯子（与 verify_d33_positive.py 一致，实测有感）：
+    #   GALLERY 就绪 → 反复点 live2d 页签 → __l2play 出现 → 再等 1.5s
+    # ⚠️ 缺「切页签」这一步会恒定就绪失败（2026-12-11 实测：裸 URL 下 mTabs 为空，
+    #    带 ?ship= 时 mTabs 有子节点但当前停在 painting 页签）。
+    CUT = ("(function(){var t=document.getElementById('mTabs');if(!t)return -1;"
+           "for(var i=0;i<t.children.length;i++){var c=t.children[i];"
+           "if(c.dataset&&c.dataset.k==='live2d'){c.click();return 1}}return 0})()")
+    for _ in range(60):
+        if ev("typeof window.GALLERY") in ('object', 'function'):
+            break
+        time.sleep(1)
+    for _ in range(60):
         if ev("(typeof window.__l2play==='function' && "
               "typeof window.__l2ModelRef==='function' && "
               "window.__l2ModelRef() ? 1 : 0)") == 1:
             _ready = True
             break
-        time.sleep(0.5)
+        ev(CUT)
+        time.sleep(2)
+    if _ready:
+        time.sleep(1.5)
     if not _ready:
         # 2026-12-11 修：原来就绪超时后仍往下跑，导致全篇 EVALERR 却 exit 0（稳定假阴性）。
         # 就绪失败 = 仪器无效，必须非零退出，绝不产出"通过"。
