@@ -31,7 +31,7 @@ from cdp_helper import open_page  # noqa: E402
 KEY = sys.argv[1] if len(sys.argv) > 1 else 'ougen_8'
 GROUP = sys.argv[2] if len(sys.argv) > 2 else 'touch_idle14'
 IDLE = sys.argv[3] if len(sys.argv) > 3 else 'idle9'
-URL = 'http://127.0.0.1:8778/gallery_v2/index.html'
+URL = 'http://127.0.0.1:8777/gallery_v2/index.html'
 
 # 真断崖参数（末值非零、idle9 无曲线）里幅度最大的 6 个
 CLIFF = ['ParamAngleX', 'Param194', 'Param207', 'Param315', 'Param10', 'Param9']

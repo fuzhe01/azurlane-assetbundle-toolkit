@@ -33,7 +33,7 @@ sys.stdout.reconfigure(encoding='utf-8')
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 PREF = os.path.join(ROOT, '.diag', 'kiss')
-PORT_URL = int(os.environ.get('GALLERY_PORT', '8778'))
+PORT_URL = int(os.environ.get('GALLERY_PORT', '8777'))
 
 # 真源 state_sets 里表态的动作 + 对照
 CASES = ['touch_idle12', 'touch_idle24', 'touch_idle11', 'idle', 'idle9', 'touch_drag1']

@@ -57,7 +57,7 @@ sys.path.insert(0, r'd:\azur\scripts\diag')
 from gallery_ui_shots import Page  # noqa: E402
 
 PID = sys.argv[1] if len(sys.argv) > 1 else 'ShoseOff'
-URL = 'http://127.0.0.1:8778/gallery_v2/index.html#gallery_v2'
+URL = 'http://127.0.0.1:8777/gallery_v2/index.html#gallery_v2'
 
 CLOSE_LOGIN = """(function(){var b=document.querySelector('#gOpt button[data-k=login]');
    if(b&&(b.classList.contains('on')||b.dataset.on==='1')) b.click(); return 1;})()"""

@@ -34,7 +34,7 @@ import chrome_tree    # noqa: E402
 import websocket      # noqa: E402
 
 CHROME = r'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'
-URL = os.environ.get('GALLERY_URL') or 'http://127.0.0.1:8778/gallery_v2/index.html'
+URL = os.environ.get('GALLERY_URL') or 'http://127.0.0.1:8777/gallery_v2/index.html'
 
 
 class Page:

@@ -10,7 +10,7 @@ OUT=os.path.join(ROOT,".diag","e2e_planA"); os.makedirs(OUT,exist_ok=True)
 def main():
     ok=True
     # ① ougen_8：全幅 + 拖动 + 界限
-    pg=poc_cdp.open_poc_page("http://127.0.0.1:8778/gallery_v2/?ship=ougen_8",win=(1400,1000),tag="e1")
+    pg=poc_cdp.open_poc_page("http://127.0.0.1:8777/gallery_v2/?ship=ougen_8",win=(1400,1000),tag="e1")
     try:
         for i in range(60):
             time.sleep(1)
@@ -88,7 +88,7 @@ def main():
 
     # ② 其它模型零回退（应仍是 16:9）
     for ship in ("feiteliekaer_4","aerbien_3"):
-        pg=poc_cdp.open_poc_page("http://127.0.0.1:8778/gallery_v2/?ship="+ship,win=(1200,900),tag="e2"+ship[:3])
+        pg=poc_cdp.open_poc_page("http://127.0.0.1:8777/gallery_v2/?ship="+ship,win=(1200,900),tag="e2"+ship[:3])
         try:
             for i in range(60):
                 time.sleep(1)

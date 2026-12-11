@@ -59,7 +59,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(ROOT, 'scripts'))
 
 DEFAULT_SPEC = os.path.join(ROOT, 'docs', 'spec', 'behavior_spec.json')
-DEFAULT_URL = 'http://127.0.0.1:8778/gallery_v2/index.html?ship=ougen_8'
+DEFAULT_URL = 'http://127.0.0.1:8777/gallery_v2/index.html?ship=ougen_8'
 OUT_JSON = os.path.join(ROOT, 'docs', 'spec', 'behavior_eval.json')
 
 TOL = 0.02

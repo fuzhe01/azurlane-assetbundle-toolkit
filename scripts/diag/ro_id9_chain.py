@@ -27,7 +27,7 @@ sys.stdout.reconfigure(encoding='utf-8')
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 PREF = os.path.join(ROOT, '.diag', 'id9c')
-PORT_URL = int(os.environ.get('GALLERY_PORT', '8778'))
+PORT_URL = int(os.environ.get('GALLERY_PORT', '8777'))
 
 
 def main():

@@ -30,7 +30,7 @@ import ensure_servers  # noqa: E402
 from gallery_ui_shots import Page  # noqa: E402
 
 KEY = 'ougen_8'
-URL = 'http://127.0.0.1:8778/gallery_v2/index.html#gallery_v2'
+URL = 'http://127.0.0.1:8777/gallery_v2/index.html#gallery_v2'
 
 # 模型活引用：只认页面自己的 `__l2ModelRef()`。
 # ⚠️ 旧版用 HOOK 抓 `PIXI.Container.prototype.addChild` 存 `window.__l2model`（2026-10-28 弃用）：

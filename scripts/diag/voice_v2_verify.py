@@ -26,7 +26,7 @@ import paths as P  # 仓库根与外部工具位置：见 scripts/paths.py（AL_
 CHROME = P.chrome_or_die()
 PORT = 9345
 DEBUG_DIR = os.path.join(ROOT, '.diag', 'chrome_voice_v2')
-BASE = os.environ.get('GALLERY_URL') or 'http://127.0.0.1:8778/gallery_v2/index.html'
+BASE = os.environ.get('GALLERY_URL') or 'http://127.0.0.1:8777/gallery_v2/index.html'
 
 HOOK = r"""
 window.__AUD = [];

@@ -23,7 +23,7 @@ sys.path.insert(0, os.path.join(ROOT, 'scripts', 'diag'))
 sys.path.insert(0, os.path.join(ROOT, 'scripts'))
 from cdp_helper import open_page  # noqa: E402
 
-BASE = 'http://127.0.0.1:8778/gallery_v2/index.html'
+BASE = 'http://127.0.0.1:8777/gallery_v2/index.html'
 KEY = sys.argv[1] if len(sys.argv) > 1 else 'ougen_8'
 PID = sys.argv[2] if len(sys.argv) > 2 else 'ShoseOff'
 OUT = os.path.join(ROOT, '.diag', 'shoseoff_paths')

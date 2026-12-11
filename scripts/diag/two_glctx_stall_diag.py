@@ -70,7 +70,7 @@ def case(label, query, rounds=10):
 def case_lose_context():
     """在产品页上验证 loseContext：若帧率恢复到 60 ⇒ 病灶确实是"第二个 WebGL 上下文在跑"。"""
     print('\n===== D4 产品页 + 对第 2 块画布 loseContext =====')
-    URL = 'http://127.0.0.1:8778/gallery_v2/index.html'
+    URL = 'http://127.0.0.1:8777/gallery_v2/index.html'
     pg = open_page(URL, win=(1400, 1000), tag='d4')
     try:
         time.sleep(3.5)

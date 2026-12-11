@@ -30,7 +30,7 @@ from assertkit import Assert
 
 ROOT = r'D:\azurlane-assetbundle-toolkit'
 PREF = os.path.join(ROOT, '.diag', 'post311')
-PORT_URL = int(os.environ.get('GALLERY_PORT', '8778'))
+PORT_URL = int(os.environ.get('GALLERY_PORT', '8777'))
 
 WATCH = ['ArtMesh255', 'ArtMesh256', 'ArtMesh257', 'ArtMesh676',
          'ArtMesh843', 'ArtMesh315', 'ArtMesh258']

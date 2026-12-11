@@ -26,7 +26,7 @@ from assertkit import Assert
 
 ROOT = r'D:\azurlane-assetbundle-toolkit'
 PREF = os.path.join(ROOT, '.diag', 'lookch')
-PORT_URL = int(os.environ.get('GALLERY_PORT', '8778'))
+PORT_URL = int(os.environ.get('GALLERY_PORT', '8777'))
 
 
 def session(url_suffix, port, tag, a_, do_checks):

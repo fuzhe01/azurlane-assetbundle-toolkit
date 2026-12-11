@@ -18,7 +18,7 @@ sys.stdout.reconfigure(encoding="utf-8")
 
 import poc_cdp
 
-BASE = "http://127.0.0.1:8778/gallery_v2"
+BASE = "http://127.0.0.1:8777/gallery_v2"
 OUT = os.path.join(ROOT, ".diag", "ougen8_dragtarget")
 os.makedirs(OUT, exist_ok=True)
 

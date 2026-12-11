@@ -35,7 +35,7 @@ from assertkit import Assert
 
 ROOT = r'D:\azurlane-assetbundle-toolkit'
 PREF = os.path.join(ROOT, '.diag', 'unify')
-PORT_URL = int(os.environ.get('GALLERY_PORT', '8778'))
+PORT_URL = int(os.environ.get('GALLERY_PORT', '8777'))
 
 
 def session(suffix, port, tag):

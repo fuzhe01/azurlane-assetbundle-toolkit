@@ -29,7 +29,7 @@ from assertkit import Assert
 
 ROOT = r'D:\azurlane-assetbundle-toolkit'
 PREF = os.path.join(ROOT, '.diag', 'idleauto')
-PORT_URL = int(os.environ.get('GALLERY_PORT', '8778'))
+PORT_URL = int(os.environ.get('GALLERY_PORT', '8777'))
 
 
 def main():

@@ -56,7 +56,7 @@ ALLOW_ANY = '--any' in _args
 PORT = 9412
 # 2026-11-05 修：改用**直接带 `?ship=` 进模型**（原 `#gallery_v2` 走卡片列表，
 # 那条路径在直进模型时不存在 ⇒ 一路 `EXC Cannot read properties of undefined`）。
-PORT_URL = int(os.environ.get('GALLERY_PORT', '8778'))
+PORT_URL = int(os.environ.get('GALLERY_PORT', '8777'))
 BASE = 'http://127.0.0.1:%d/gallery_v2/index.html?ship=%s' % (PORT_URL, KEY)
 OUT = os.path.join(ROOT, '.diag', 'param_drawables')
 os.makedirs(OUT, exist_ok=True)

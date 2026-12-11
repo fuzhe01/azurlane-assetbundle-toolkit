@@ -44,7 +44,7 @@ import cdp_helper
 # parameter never reaches core (census stayed 0). v3 pulls the value away and requires
 # the relation channel to pull it back, which needs no instrumentation - so we drop
 # ?census=1 and load the page normally (census also slowed first frame by ~1s).
-BASE = os.environ.get("GALLERY_BASE", "http://127.0.0.1:8778/gallery_v2")
+BASE = os.environ.get("GALLERY_BASE", "http://127.0.0.1:8777/gallery_v2")
 SHIP = os.environ.get("SHIP", "baifeng_2")
 ROWS = []
 def rec(name, ok, detail):

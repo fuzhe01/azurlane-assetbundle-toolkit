@@ -20,7 +20,7 @@ CANDS=[("Param149",-30,0,30),("Param346",-20,0,20),("Param347",-10,0,10),
        ("Param147",-30,0,30),("Param373",0,10,20)]
 
 def main():
-    pg=poc_cdp.open_poc_page("http://127.0.0.1:8778/gallery_v2/?ship=ougen_8",win=(1400,1000),tag="cand")
+    pg=poc_cdp.open_poc_page("http://127.0.0.1:8777/gallery_v2/?ship=ougen_8",win=(1400,1000),tag="cand")
     try:
         for i in range(60):
             time.sleep(1)

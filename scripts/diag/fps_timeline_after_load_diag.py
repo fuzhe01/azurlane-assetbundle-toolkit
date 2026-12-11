@@ -22,7 +22,7 @@ sys.path.insert(0, r'd:\azur\scripts\diag')
 
 from cdp_helper import open_page  # noqa: E402
 
-URL = 'http://127.0.0.1:8778/gallery_v2/index.html'
+URL = 'http://127.0.0.1:8777/gallery_v2/index.html'
 CTR = r"""
 (function(){
   if(window.__ctrInstalled) return 'ALREADY';

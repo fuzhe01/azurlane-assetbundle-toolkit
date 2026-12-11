@@ -46,7 +46,7 @@ KEY = sys.argv[1] if len(sys.argv) > 1 else 'ougen_8'
 PID = sys.argv[2] if len(sys.argv) > 2 else 'ShoseOff'
 V0 = float(sys.argv[3]) if len(sys.argv) > 3 else 0.0
 V1 = float(sys.argv[4]) if len(sys.argv) > 4 else 1.0
-BASE = 'http://127.0.0.1:8778/gallery_v2/index.html'
+BASE = 'http://127.0.0.1:8777/gallery_v2/index.html'
 SAMPLE_SECS = 3.5
 MIN_FRAMES = 5
 

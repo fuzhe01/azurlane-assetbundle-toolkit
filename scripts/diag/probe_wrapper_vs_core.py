@@ -65,6 +65,6 @@ def prep_poc(pg):
         if d and "ougen_8" in d and "\"state\":\"loaded\"" in d: break
 
 if __name__=="__main__":
-    run("http://127.0.0.1:8778/gallery_v2/?ship=ougen_8","window.__l2CoreRef()","PAGE",prep_page)
+    run("http://127.0.0.1:8777/gallery_v2/?ship=ougen_8","window.__l2CoreRef()","PAGE",prep_page)
     print()
     run("http://127.0.0.1:5199/","window.__pocCore()","POC",prep_poc)

@@ -35,7 +35,7 @@ from gallery_ui_shots import Page  # noqa: E402
 
 KEY = sys.argv[1] if len(sys.argv) > 1 else 'ougen_8'
 PID = sys.argv[2] if len(sys.argv) > 2 else 'ShoseOff'
-BASE = 'http://127.0.0.1:8778/gallery_v2/index.html#gallery_v2'
+BASE = 'http://127.0.0.1:8777/gallery_v2/index.html#gallery_v2'
 
 # 采样器：**挂在 coreModel.update 入口**（渲染真正读到的值），记录 参数值 + 驱动部件
 # opacity/包围盒 + 时间 + currentGroup。见文件头「为什么不用 rAF」。

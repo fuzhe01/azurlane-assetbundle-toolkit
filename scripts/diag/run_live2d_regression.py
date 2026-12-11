@@ -51,7 +51,7 @@ ROOT = r'D:\azurlane-assetbundle-toolkit'
 DIAG = os.path.join(ROOT, 'scripts', 'diag')
 sys.stdout.reconfigure(encoding='utf-8')
 
-BASE = os.environ.get('GALLERY_BASE', 'http://127.0.0.1:8778/gallery_v2')
+BASE = os.environ.get('GALLERY_BASE', 'http://127.0.0.1:8777/gallery_v2')
 
 # (层名, 脚本, 附加环境变量, 是否属于 --quick 跳过)
 # ===== fast tier (2026-11-16) =====

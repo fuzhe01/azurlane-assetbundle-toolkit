@@ -41,7 +41,7 @@ from gallery_ui_shots import Page  # noqa: E402
 KEY = sys.argv[1] if len(sys.argv) > 1 else 'ougen_8'
 TARGETS = [int(x) for x in (sys.argv[2] if len(sys.argv) > 2 else '411,413').split(',')]
 CONTROL = [int(x) for x in (sys.argv[3] if len(sys.argv) > 3 else '184,461').split(',')]
-BASE = 'http://127.0.0.1:8778/gallery_v2/index.html#gallery_v2'
+BASE = 'http://127.0.0.1:8777/gallery_v2/index.html#gallery_v2'
 PORT = int(os.environ.get('AL_PORT', '9411'))
 PROFILE = os.path.join(ROOT, '.diag', 'czh_prof')
 

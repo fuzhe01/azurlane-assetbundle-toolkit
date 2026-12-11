@@ -108,7 +108,7 @@ def main():
     print('样本: %s / %s  param=%s  reset_acts=%s  relMap档数=%d'
           % (S['model'], S['draw'], S['param'], S['acts'], S['n_vals']))
 
-    base = 'http://127.0.0.1:8778/gallery_v2/index.html?ship=' + S['model']
+    base = 'http://127.0.0.1:8777/gallery_v2/index.html?ship=' + S['model']
     pg = cdp_helper.open_page(base, win=(1400, 1000), tag='g4j')
     try:
         for _ in range(20):

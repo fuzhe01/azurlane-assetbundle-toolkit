@@ -55,7 +55,7 @@ sys.path.insert(0, os.path.join(ROOT, 'scripts', 'diag'))
 
 from gallery_ui_shots import Page          # noqa: E402
 
-BASE = 'http://127.0.0.1:8778/gallery_v2/index.html#gallery_v2'
+BASE = 'http://127.0.0.1:8777/gallery_v2/index.html#gallery_v2'
 PORT = int(os.environ.get('AL_PORT', '9431'))
 PROFILE = os.path.join(ROOT, '.diag', 'binding_prof')
 DST = os.path.join(ROOT, '.diag', 'costume_params_binding.json')

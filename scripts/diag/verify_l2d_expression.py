@@ -48,7 +48,7 @@ ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(ROOT, 'scripts'))
 
-DEFAULT_URL = 'http://127.0.0.1:8778/gallery_v2/index.html'
+DEFAULT_URL = 'http://127.0.0.1:8777/gallery_v2/index.html'
 
 JS_KEYS = ("(()=>{try{return JSON.stringify(window.__l2ExprKeys?window.__l2ExprKeys():null)}"
            "catch(e){return 'EXC'}})()")

@@ -23,7 +23,7 @@ sys.path.insert(0, os.path.join(ROOT, 'scripts'))
 import cdp_helper  # noqa: E402
 from cdp_helper import open_page  # noqa: E402
 
-URL = 'http://127.0.0.1:8778/gallery_v2/index.html'
+URL = 'http://127.0.0.1:8777/gallery_v2/index.html'
 
 
 def main_block_text(s):

@@ -15,7 +15,7 @@ import poc_cdp
 OUT=os.path.join(ROOT,".diag","pad_strict"); os.makedirs(OUT,exist_ok=True)
 
 def run(pad):
-    url="http://127.0.0.1:8778/gallery_v2/?ship=ougen_8"
+    url="http://127.0.0.1:8777/gallery_v2/?ship=ougen_8"
     pg=poc_cdp.open_poc_page(url,win=(1400,1000),tag="p"+str(pad).replace('.',''))
     try:
         # 在页面脚本执行前注入 pad（CDP 先 navigate 后无法插队，改为加载后立即设再强制重建）

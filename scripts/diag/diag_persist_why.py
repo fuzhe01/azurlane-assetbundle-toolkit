@@ -25,7 +25,7 @@ import cdp_helper  # noqa: E402
 from cdp_helper import open_page  # noqa: E402
 
 KEY = sys.argv[1] if len(sys.argv) > 1 else 'ougen_8'
-URL = 'http://127.0.0.1:8778/gallery_v2/index.html'
+URL = 'http://127.0.0.1:8777/gallery_v2/index.html'
 
 HOOK = r"""
 (function(){

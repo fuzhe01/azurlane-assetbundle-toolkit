@@ -52,7 +52,7 @@ KA = (sys.argv[1] if len(sys.argv) > 1 else '1') != '0'
 FRONT = (sys.argv[2] if len(sys.argv) > 2 else '1') != '0'
 KEY = 'ougen_8'
 PID = 'ShoseOff'
-BASE = 'http://127.0.0.1:8778/gallery_v2/index.html#gallery_v2'
+BASE = 'http://127.0.0.1:8777/gallery_v2/index.html#gallery_v2'
 PORT = 9414
 PROF = r'D:\azur\.diag\cmdlat_prof'
 

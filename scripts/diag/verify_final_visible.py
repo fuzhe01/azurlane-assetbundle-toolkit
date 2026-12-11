@@ -29,7 +29,7 @@ sys.stdout.reconfigure(encoding='utf-8')
 
 ROOT = r'D:\azurlane-assetbundle-toolkit'
 PREF = os.path.join(ROOT, '.diag', 'finalvis')
-PORT_URL = int(os.environ.get('GALLERY_PORT', '8778'))
+PORT_URL = int(os.environ.get('GALLERY_PORT', '8777'))
 
 # 上一步实测出的、被 ButtHeart1 驱动的 drawable 索引
 DRIVEN = [639, 640, 641, 642, 652, 653, 820, 821]

@@ -11,7 +11,7 @@ ROOT=r"D:\azurlane-assetbundle-toolkit"
 sys.path.insert(0,os.path.join(ROOT,"scripts","diag")); sys.path.insert(0,os.path.join(ROOT,"scripts"))
 sys.stdout.reconfigure(encoding="utf-8")
 import poc_cdp
-URL="http://127.0.0.1:8778/gallery_v2/?ship=ougen_8"
+URL="http://127.0.0.1:8777/gallery_v2/?ship=ougen_8"
 OUT=os.path.join(ROOT,".diag","revert_verify"); os.makedirs(OUT,exist_ok=True)
 
 def shot(pg,name):

@@ -24,7 +24,7 @@ talk_verify.py L454-458:
 import json, os, subprocess, sys, time, urllib.request
 
 ROOT = r'D:\azurlane-assetbundle-toolkit'
-PORT = int(os.environ.get('GALLERY_PORT', '8778'))
+PORT = int(os.environ.get('GALLERY_PORT', '8777'))
 CDP = 10771
 
 sys.path.insert(0, os.path.join(ROOT, 'scripts', 'diag'))

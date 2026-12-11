@@ -31,7 +31,7 @@ import paths as P  # 仓库根与外部工具位置：见 scripts/paths.py（AL_
 CHROME = P.chrome_or_die()
 # ⚠️ BASE 不许再写死 8777：本项目当前服务在 8778（8777 上是另一份画廊，如旧机拷贝的全库）。
 # 在错误的服务上截出的"改前/改后"样板看起来正常，实际两个页面都不是本项目产物。
-BASE = os.environ.get('SHOTS_BASE', 'http://127.0.0.1:8778/gallery_v2')
+BASE = os.environ.get('SHOTS_BASE', 'http://127.0.0.1:8777/gallery_v2')
 WAIT = {'painting': 4.0, 'live2d': 11.0, 'spine': 11.0, 'voice': 4.0}
 
 # 界面状态清单：(文件名, tab, 皮肤 key)。覆盖「列表 + 三种查看器 + 语音页」

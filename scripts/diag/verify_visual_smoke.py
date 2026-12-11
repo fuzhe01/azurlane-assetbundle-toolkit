@@ -36,7 +36,7 @@ sys.path.insert(0, os.path.join(ROOT, "scripts"))
 sys.stdout.reconfigure(encoding="utf-8")
 import cdp_helper
 from PIL import Image
-BASE = os.environ.get("GALLERY_BASE", "http://127.0.0.1:8778/gallery_v2")
+BASE = os.environ.get("GALLERY_BASE", "http://127.0.0.1:8777/gallery_v2")
 OUT = os.path.join(ROOT, ".diag", "visual_smoke")
 ROWS = []
 def rec(name, ok, detail):

@@ -51,7 +51,7 @@ def main():
     import cdp_wait
 
     # 服务器预检（审核教训：所有 __l2* 全 undefined 时先查服务器）
-    url_page = 'http://127.0.0.1:8778/gallery_v2/index.html'
+    url_page = 'http://127.0.0.1:8777/gallery_v2/index.html'
     try:
         r = urllib.request.urlopen(url_page, timeout=6)
         if r.status != 200:

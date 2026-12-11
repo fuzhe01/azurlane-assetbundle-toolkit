@@ -49,7 +49,7 @@ KEY = sys.argv[1] if len(sys.argv) > 1 else 'ougen_8'
 PID = sys.argv[2] if len(sys.argv) > 2 else 'ShoseOff'
 V0 = float(sys.argv[3]) if len(sys.argv) > 3 else 0.0
 V1 = float(sys.argv[4]) if len(sys.argv) > 4 else 1.0
-BASE = 'http://127.0.0.1:8778/gallery_v2/index.html'
+BASE = 'http://127.0.0.1:8777/gallery_v2/index.html'
 
 HOOK = r"""
 (function(){var t=0;function p(){if(!(window.PIXI&&window.PIXI.Container)){if(t++<900)setTimeout(p,20);return;}

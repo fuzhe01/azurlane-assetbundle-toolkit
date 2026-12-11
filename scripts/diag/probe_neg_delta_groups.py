@@ -39,7 +39,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'
 sys.stdout.reconfigure(encoding='utf-8')
 
 ROOT = r'D:\azurlane-assetbundle-toolkit'
-URL = 'http://127.0.0.1:8778/gallery_v2/index.html'
+URL = 'http://127.0.0.1:8777/gallery_v2/index.html'
 
 CASES = [
     ('anninvwang_2', 'touch_drag8', [('touch_idle1', 3), ('touch_idle8', 3),

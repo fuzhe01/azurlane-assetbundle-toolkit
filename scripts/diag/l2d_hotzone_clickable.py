@@ -44,7 +44,7 @@ import cdp_slot      # noqa: E402
 import chrome_tree   # noqa: E402  ⚠️ 必须在 launch() 之前导入
 
 CHROME = os.environ.get('CHROME_PATH') or r'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'
-URL = os.environ.get('GALLERY_URL') or 'http://127.0.0.1:8778/gallery_v2/index.html'
+URL = os.environ.get('GALLERY_URL') or 'http://127.0.0.1:8777/gallery_v2/index.html'
 KEY = next((a for a in sys.argv[1:] if not a.startswith('--')), 'ougen_8')
 OUT = sys.argv[sys.argv.index('--json') + 1] if '--json' in sys.argv else None
 

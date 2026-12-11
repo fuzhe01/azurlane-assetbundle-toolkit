@@ -58,7 +58,7 @@ NEUTRALIZE = """(function(){var m=(window.__l2ModelRef&&window.__l2ModelRef())||
 KEY = sys.argv[1] if len(sys.argv) > 1 else 'ougen_8'
 PID = sys.argv[2] if len(sys.argv) > 2 else 'ShoseOff'
 # ⚠️ URL 必须带 `#gallery_v2`：`Page` 类靠标签页 URL 匹配（要求含 gallery_v2），给裸路径会 no CDP tab。
-BASE = 'http://127.0.0.1:8778/gallery_v2/index.html#gallery_v2'
+BASE = 'http://127.0.0.1:8777/gallery_v2/index.html#gallery_v2'
 OUT = os.path.join(ROOT, '.diag', 'costume_hotzone')
 os.makedirs(OUT, exist_ok=True)
 

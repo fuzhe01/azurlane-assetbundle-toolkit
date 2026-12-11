@@ -31,7 +31,7 @@ sys.stdout.reconfigure(encoding="utf-8")
 import cdp_helper
 from PIL import Image
 ROOT = r"D:\azurlane-assetbundle-toolkit"
-BASE = os.environ.get("GALLERY_BASE", "http://127.0.0.1:8778/gallery_v2")
+BASE = os.environ.get("GALLERY_BASE", "http://127.0.0.1:8777/gallery_v2")
 TARGETS = os.environ.get("SHIPS", "mojiaduoer_4,jinshi_2,gezi_2,siwanshi_3,kebensi_2,feiteliedadi_4").split(",")
 ROWS = []
 def rec(name, ok, detail):

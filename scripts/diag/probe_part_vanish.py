@@ -34,7 +34,7 @@ from gallery_ui_shots import Page  # noqa: E402
 KEY = sys.argv[1] if len(sys.argv) > 1 else 'ougen_8'
 CLIPS = sys.argv[2:] or ['idle', 'idle9', 'mail']
 PORT = 9300
-URL = 'http://127.0.0.1:8778/gallery_v2/index.html'
+URL = 'http://127.0.0.1:8777/gallery_v2/index.html'
 OUT = os.path.join(ROOT, '.diag', 'part_vanish')
 os.makedirs(OUT, exist_ok=True)
 

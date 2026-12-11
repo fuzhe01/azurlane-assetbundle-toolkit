@@ -130,7 +130,7 @@ HOLD = r"""(()=>{try{
 
 
 def open_page(model, tag):
-    pg = cdp_helper.open_page('http://127.0.0.1:8778/gallery_v2/index.html?ship=' + model,
+    pg = cdp_helper.open_page('http://127.0.0.1:8777/gallery_v2/index.html?ship=' + model,
                               win=(1400, 1000), tag=tag)
     for _ in range(20):
         time.sleep(2)

@@ -53,7 +53,7 @@ STEP = 10
 for _i, _a in enumerate(sys.argv):
     if _a == '--step' and _i + 1 < len(sys.argv):
         STEP = int(sys.argv[_i + 1])
-BASE = 'http://127.0.0.1:8778/gallery_v2/index.html#gallery_v2'
+BASE = 'http://127.0.0.1:8777/gallery_v2/index.html#gallery_v2'
 OUT = os.path.join(ROOT, '.diag', 'costume_hotzone')
 os.makedirs(OUT, exist_ok=True)
 

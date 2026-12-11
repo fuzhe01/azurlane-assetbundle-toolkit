@@ -20,7 +20,7 @@ except Exception:
   py -3 scripts/diag/l2d_const_pose_verify.py
 或用环境变量免改文件批量跑（EXPECT 为 JSON 串）：
   POSE_SKIN=aersasi_2 POSE_GROUP=idle5 POSE_EXPECT='{"Param71":-0.5}' \
-  POSE_URL=http://127.0.0.1:8778/gallery_v2/index.html py -3 scripts/diag/l2d_const_pose_verify.py
+  POSE_URL=http://127.0.0.1:8777/gallery_v2/index.html py -3 scripts/diag/l2d_const_pose_verify.py
 定值从哪来：源 bundle 的 m_ConstantClip.data 与 genericBindings 对位
   （见 docs/TROUBLESHOOTING.md §134 的探针方法），挑与默认 idle 不同的非零条目。
 前置：8777 画廊服务器在跑（POSE_URL 可指向其它端口，如本项目画廊 8778）；

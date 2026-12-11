@@ -34,7 +34,7 @@ sys.path.insert(0, os.path.join(ROOT, 'scripts'))
 sys.stdout.reconfigure(encoding='utf-8')
 import cdp_helper  # noqa: E402
 
-BASE = os.environ.get('GALLERY_BASE', 'http://127.0.0.1:8778/gallery_v2')
+BASE = os.environ.get('GALLERY_BASE', 'http://127.0.0.1:8777/gallery_v2')
 ROWS = []
 T_REPEAT = {2, 5, 7, 8, 10, 13, 14, 15}
 

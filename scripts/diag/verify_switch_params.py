@@ -151,12 +151,12 @@ def main():
     # 期望值目录可与被测目录不同（A/B 对照用）
     mdir_exp = EXPECT_FROM or mdir
     pg = Page(9237, os.path.join(ROOT, '.diag', 'chrome_params'),
-              'http://127.0.0.1:8778/gallery_v2/index.html', (1400, 1000))
+              'http://127.0.0.1:8777/gallery_v2/index.html', (1400, 1000))
     try:
         # 关键：在页面脚本前注入钩子
         try:
             pg.cmd('Page.addScriptToEvaluateOnNewDocument', {'source': HOOK})
-            pg.cmd('Page.navigate', {'url': 'http://127.0.0.1:8778/gallery_v2/index.html'})
+            pg.cmd('Page.navigate', {'url': 'http://127.0.0.1:8777/gallery_v2/index.html'})
             time.sleep(3)
             print('钩子已注入（页面已重载）')
         except Exception as e:  # noqa: BLE001

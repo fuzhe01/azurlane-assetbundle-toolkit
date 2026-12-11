@@ -24,7 +24,7 @@
 
 用法
     from cdp_wait import wait_ready
-    wait_ready(ev, 'http://127.0.0.1:8778/gallery_v2/index.html', budget=120)
+    wait_ready(ev, 'http://127.0.0.1:8777/gallery_v2/index.html', budget=120)
 """
 import time
 

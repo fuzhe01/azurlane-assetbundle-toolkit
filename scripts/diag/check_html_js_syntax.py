@@ -20,7 +20,7 @@ S1092：注释里写 Markdown 强调 `Stand=**0**/Default=**1**`
 ## 用法
 ```
 py -3 scripts/diag/check_html_js_syntax.py [--url URL] [--out json]
-默认 URL = http://127.0.0.1:8778/gallery_v2/index.html
+默认 URL = http://127.0.0.1:8777/gallery_v2/index.html
 ```
 ## 与 patch 流程的配合（硬性）
 ```
@@ -37,7 +37,7 @@ HERE = os.path.dirname(os.path.abspath(__file__)) if (os := __import__('os')) el
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, '..', '..'))
 
-DEFAULT_URL = 'http://127.0.0.1:8778/gallery_v2/index.html'
+DEFAULT_URL = 'http://127.0.0.1:8777/gallery_v2/index.html'
 # 页面正本实有 6 个内联块；少于这个数说明没读到真页面
 EXPECTED_MIN_INLINE = 5
 

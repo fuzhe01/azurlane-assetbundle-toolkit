@@ -35,7 +35,7 @@ import websocket  # noqa: E402
 import chrome_tree  # noqa: E402
 import paths as P  # noqa: E402
 
-URL = 'http://127.0.0.1:8778/gallery_v2/index.html'
+URL = 'http://127.0.0.1:8777/gallery_v2/index.html'
 
 COUNTER = r"""
 (function(){

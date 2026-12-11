@@ -25,7 +25,7 @@ sys.path.insert(0, r'd:\azur\scripts\diag')
 from gallery_ui_shots import Page  # noqa: E402
 
 URL_MIN = 'file:///D:/azur/scripts/diag/glmin_size.html?w=800&h=600#gallery_v2'
-URL_PROD = 'http://127.0.0.1:8778/gallery_v2/index.html#gallery_v2'
+URL_PROD = 'http://127.0.0.1:8777/gallery_v2/index.html#gallery_v2'
 WATCH = 70
 
 RAF = r"""

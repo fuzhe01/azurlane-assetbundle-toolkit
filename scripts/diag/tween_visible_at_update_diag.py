@@ -25,7 +25,7 @@ from cdp_helper import open_page  # noqa: E402
 
 PID = 'ShoseOff'
 KEY = 'ougen_8'
-URL = 'http://127.0.0.1:8778/gallery_v2/index.html'
+URL = 'http://127.0.0.1:8777/gallery_v2/index.html'
 
 CLOSE_LOGIN = """(function(){var b=document.querySelector('#gOpt button[data-k=login]');
    if(b&&(b.classList.contains('on')||b.dataset.on==='1')) b.click(); return 1;})()"""

@@ -35,7 +35,7 @@ from cdp_helper import open_page  # noqa: E402
 
 KEY = 'ougen_8'
 GROUP = 'touch_idle1'
-URL = 'http://127.0.0.1:8778/gallery_v2/index.html'
+URL = 'http://127.0.0.1:8777/gallery_v2/index.html'
 
 HOOK = r"""
 (function(){

@@ -44,7 +44,7 @@ def measure(pg, tag):
     return round(m.sum()/m.size*100,2), box
 
 def main():
-    pg=poc_cdp.open_poc_page("http://127.0.0.1:8778/gallery_v2/?ship=ougen_8",win=(1400,1000),tag="ab")
+    pg=poc_cdp.open_poc_page("http://127.0.0.1:8777/gallery_v2/?ship=ougen_8",win=(1400,1000),tag="ab")
     try:
         for i in range(60):
             time.sleep(1)

@@ -25,7 +25,7 @@ import cdp_helper
 ROOT = r"D:\azurlane-assetbundle-toolkit"
 # 2026-11-17: __l2WriteCensus is only installed with ?census=1 (index.html:6797).
 # Without it the census is an empty dict => X3 would pass vacuously (empty-vs-empty).
-BASE = os.environ.get("GALLERY_BASE", "http://127.0.0.1:8778/gallery_v2?census=1")
+BASE = os.environ.get("GALLERY_BASE", "http://127.0.0.1:8777/gallery_v2?census=1")
 ROWS = []
 def rec(name, ok, detail):
     ROWS.append({"name": name, "ok": ok, "detail": detail})

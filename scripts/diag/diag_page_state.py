@@ -31,7 +31,7 @@ import time
 import urllib.request
 
 ROOT = r'D:\azurlane-assetbundle-toolkit'
-PORT = int(os.environ.get('GALLERY_PORT', '8778'))
+PORT = int(os.environ.get('GALLERY_PORT', '8777'))
 CDP = 10792
 
 sys.path.insert(0, os.path.join(ROOT, 'scripts', 'diag'))

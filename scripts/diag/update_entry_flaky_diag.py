@@ -30,7 +30,7 @@ sys.path.insert(0, r'd:\azur\scripts\diag')
 from cdp_helper import open_page  # noqa: E402
 
 PID, KEY = 'ShoseOff', 'ougen_8'
-URL = 'http://127.0.0.1:8778/gallery_v2/index.html'
+URL = 'http://127.0.0.1:8777/gallery_v2/index.html'
 
 STEPS = {
     'login': """(function(){var b=document.querySelector('#gOpt button[data-k=login]');

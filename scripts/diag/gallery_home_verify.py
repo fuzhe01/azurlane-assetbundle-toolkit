@@ -21,7 +21,7 @@
   （找 `skins` 长度为 0 的第一条）——索引变了探针不会假红。
 
 env:
-  GHV_URL     画廊首页 URL（默认 http://127.0.0.1:8778/gallery_v2/index.html）
+  GHV_URL     画廊首页 URL（默认 http://127.0.0.1:8777/gallery_v2/index.html）
   GHV_SHIP    非空 `?ship` 样本 id（默认取第一个 live2d 皮肤非空的船）
   GHV_EMPTY   空 skins 样本 id（默认自动挑）
 退出码：0 全通过 / 1 有 FAIL
@@ -41,7 +41,7 @@ import cdp_wait          # noqa: E402
 import chrome_tree       # noqa: E402
 
 CHROME = r'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'
-BASE = os.environ.get('GHV_URL', 'http://127.0.0.1:8778/gallery_v2/index.html')
+BASE = os.environ.get('GHV_URL', 'http://127.0.0.1:8777/gallery_v2/index.html')
 BUDGET = 150
 
 

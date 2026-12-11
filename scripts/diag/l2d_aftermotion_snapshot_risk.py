@@ -63,7 +63,7 @@ sys.path.insert(0, os.path.join(ROOT, 'scripts'))
 from gallery_ui_shots import Page  # noqa: E402
 
 KEY = next((a for a in sys.argv[1:] if not a.startswith('--')), 'ougen_8')
-BASE = os.environ.get('GALLERY_URL') or 'http://127.0.0.1:8778/gallery_v2/index.html'
+BASE = os.environ.get('GALLERY_URL') or 'http://127.0.0.1:8777/gallery_v2/index.html'
 
 # 同时跟踪的参数（各问各用一条）+ 每个参数要看的 drawable（从产品表动态补）
 TRACK = ['ShoseOff', 'KissShow', 'ButtHeart1', 'Stock1', 'Stock2']

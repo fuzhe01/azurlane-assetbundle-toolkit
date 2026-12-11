@@ -154,7 +154,7 @@ def main():
     print('样本: %s / %s  param=%s num=%s time=%s action=%s'
           % (S['model'], S['draw'], S['param'], S['num'], S['time'], S['action']))
 
-    base = 'http://127.0.0.1:8778/gallery_v2/index.html?ship=' + S['model']
+    base = 'http://127.0.0.1:8777/gallery_v2/index.html?ship=' + S['model']
     pg = cdp_helper.open_page(base, win=(1400, 1000), tag='g2j')
     try:
         for _ in range(20):

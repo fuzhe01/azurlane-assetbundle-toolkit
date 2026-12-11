@@ -28,7 +28,7 @@ sys.stdout.reconfigure(encoding="utf-8")
 import cdp_helper
 from PIL import Image
 ROOT = r"D:\azurlane-assetbundle-toolkit"
-BASE = os.environ.get("GALLERY_BASE", "http://127.0.0.1:8778/gallery_v2")
+BASE = os.environ.get("GALLERY_BASE", "http://127.0.0.1:8777/gallery_v2")
 ROWS = []
 def rec(name, ok, detail):
     ROWS.append({"name": name, "ok": ok, "detail": detail})

@@ -25,7 +25,7 @@ sys.path.insert(0, r'd:\azur\scripts\diag')
 
 from cdp_helper import open_page  # noqa: E402
 
-URL = 'http://127.0.0.1:8778/gallery_v2/index.html'
+URL = 'http://127.0.0.1:8777/gallery_v2/index.html'
 
 STEP_L2D_ON = [
     ("""var b=document.querySelector('#gOpt button[data-k=login]');
@@ -74,7 +74,7 @@ def top_self(profile, limit=28):
         cf = n['callFrame']
         name = cf.get('functionName') or '(anonymous)'
         url = cf.get('url') or ''
-        url = url.replace('http://127.0.0.1:8778/gallery_v2/', '').replace('file:///D:/azur/', '')
+        url = url.replace('http://127.0.0.1:8777/gallery_v2/', '').replace('file:///D:/azur/', '')
         rows.append((h, name, url, cf.get('lineNumber', -1) + 1))
     rows.sort(reverse=True)
     total = sum(r[0] for r in rows) or 1

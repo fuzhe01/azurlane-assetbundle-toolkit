@@ -35,7 +35,7 @@ GU.CHROME = P.CHROME
 from gallery_ui_shots import Page  # noqa: E402
 
 PORT = 9450
-URL = 'http://127.0.0.1:8778/gallery_v2/index.html'
+URL = 'http://127.0.0.1:8777/gallery_v2/index.html'
 OUT = os.path.join(ROOT, '.diag', 'costume_scan')
 os.makedirs(OUT, exist_ok=True)
 

@@ -44,7 +44,7 @@ sys.stdout.reconfigure(encoding='utf-8')
 from assertkit import Assert
 
 ROOT = r'D:\azurlane-assetbundle-toolkit'
-PORT_URL = int(os.environ.get('GALLERY_PORT', '8778'))
+PORT_URL = int(os.environ.get('GALLERY_PORT', '8777'))
 MODEL = 'suweiaitongmeng_3'
 
 CASES = [

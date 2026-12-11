@@ -21,7 +21,7 @@ import poc_cdp
 OUT=os.path.join(ROOT,".diag","iso_test"); os.makedirs(OUT,exist_ok=True)
 
 def run(tag, setup_js=None):
-    pg=poc_cdp.open_poc_page("http://127.0.0.1:8778/gallery_v2/?ship=ougen_8",win=(1400,1000),tag=tag)
+    pg=poc_cdp.open_poc_page("http://127.0.0.1:8777/gallery_v2/?ship=ougen_8",win=(1400,1000),tag=tag)
     try:
         for i in range(60):
             time.sleep(1)

@@ -32,7 +32,7 @@ BASE = arg('base', '../_ab/official')
 SHIP = arg('ship', 'benningdun_2'); GRP = arg('grp', 'idle')
 DIDX = arg('didx', '292'); FPS = arg('fps', '30')
 
-url = ('http://127.0.0.1:8778/gallery_v2/_paramdump.html?base=%s&ship=%s&grp=%s&fps=%s'
+url = ('http://127.0.0.1:8777/gallery_v2/_paramdump.html?base=%s&ship=%s&grp=%s&fps=%s'
        % (BASE, SHIP, GRP, FPS))
 prof = os.path.join(ROOT, '.diag', 'chrome_sn%d' % int(time.time() * 1000 % 1000000))
 pg = Page(9700 + int(time.time()) % 90, prof, url, (520, 520), gpu=True)

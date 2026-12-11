@@ -52,7 +52,7 @@ from gallery_ui_shots import Page  # noqa: E402
 KEY = sys.argv[1] if len(sys.argv) > 1 else 'ougen_8'
 ONLY = [a for a in sys.argv[2:] if not a.startswith('--')] or None
 PORT = 9420
-BASE = 'http://127.0.0.1:8778/gallery_v2/index.html#key=%s&tab=live2d' % KEY
+BASE = 'http://127.0.0.1:8777/gallery_v2/index.html#key=%s&tab=live2d' % KEY
 OUT = os.path.join(ROOT, '.diag', 'param_pixel')
 os.makedirs(OUT, exist_ok=True)
 

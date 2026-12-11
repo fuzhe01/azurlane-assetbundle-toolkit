@@ -35,7 +35,7 @@ sys.stdout.reconfigure(encoding='utf-8')
 
 ROOT = r'D:\azurlane-assetbundle-toolkit'
 PREF = os.path.join(ROOT, '.diag', 'rellink')
-GALLERY_PORT = int(os.environ.get('GALLERY_PORT', '8778'))
+GALLERY_PORT = int(os.environ.get('GALLERY_PORT', '8777'))
 
 
 def main():

@@ -118,17 +118,25 @@ try:
             })()""")
 
         def voice_case(label, dx, dy, held_ms):
-            # 清字幕
-            ev("(function(){ if(window.__l2HideSub) window.__l2HideSub(); })()")
-            time.sleep(0.08)
+            # 彻底清字幕 + 停音频（避免跨 case 竞态，审核建议）
+            ev("(function(){ try{ if(window.__l2HideSub) window.__l2HideSub(); " 
+
+               " if(window.__l2StopVoice) window.__l2StopVoice(); }catch(e){} })()")
+            time.sleep(0.15)
             cmd('Input.dispatchMouseEvent', {'type': 'mousePressed',
                 'x': x0, 'y': y0, 'button': 'left', 'clickCount': 1})
             if held_ms > 0:
                 time.sleep(held_ms / 1000.0)
             cmd('Input.dispatchMouseEvent', {'type': 'mouseReleased',
                 'x': x0 + dx, 'y': y0 + dy, 'button': 'left', 'clickCount': 1})
-            time.sleep(0.3)
-            sub = read_sub()
+            # 🔴 审核要求：字幕走 audio 异步（loadedmetadata 或 1200ms 兜底），
+            #   固定等 300ms 会假阴性（连阳性都翻车）⇒ 轮询最多 1500ms
+            sub = ''
+            for _w in range(30):
+                time.sleep(0.05)
+                sub = read_sub()
+                if sub and str(sub).strip():
+                    break
             got = bool(sub and str(sub).strip())
             want = label in ('阳性', '边界29')
             ok = (got == want)

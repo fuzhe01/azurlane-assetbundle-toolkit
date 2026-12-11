@@ -17,7 +17,7 @@ sys.path.insert(0, os.path.join(ROOT, 'scripts', 'diag'))
 sys.path.insert(0, os.path.join(ROOT, 'scripts'))
 import cdp_helper  # noqa: E402
 
-BASE = os.environ.get('GALLERY_BASE', 'http://127.0.0.1:8778/gallery_v2')
+BASE = os.environ.get('GALLERY_BASE', 'http://127.0.0.1:8777/gallery_v2')
 
 JS = r"""(()=>{
   const bad=['分段导航','那比没有导航更坏','本块修改长度时必须同步改上表'];

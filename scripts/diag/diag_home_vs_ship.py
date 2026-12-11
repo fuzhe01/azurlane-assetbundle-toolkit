@@ -124,7 +124,7 @@ def main():
     if probe_guard and not probe_guard.acquire('diag_home_vs_ship'):
         print('[SKIP] 已有探针在跑 ⇒ 本探针退出（避免 Chrome 叠加）')
         return 2
-    base = 'http://127.0.0.1:8778/gallery_v2/index.html'
+    base = 'http://127.0.0.1:8777/gallery_v2/index.html'
     try:
         urllib.request.urlopen(base, timeout=6)
     except Exception as e:

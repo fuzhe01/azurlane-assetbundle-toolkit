@@ -44,7 +44,7 @@ sys.path.insert(0, _HERE)
 sys.path.insert(0, os.path.join(_ROOT, 'scripts'))
 sys.stdout.reconfigure(encoding='utf-8')
 
-BASE = 'http://127.0.0.1:8778/gallery_v2/index.html'
+BASE = 'http://127.0.0.1:8777/gallery_v2/index.html'
 
 JS_STATE = ("(()=>{try{const s=window.__l2StateData&&window.__l2StateData();"
             "return JSON.stringify({group:String((s&&s.actionName)||'')});}catch(e){return '{}'}})()")

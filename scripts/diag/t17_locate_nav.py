@@ -20,7 +20,7 @@ sys.path.insert(0, os.path.join(ROOT, 'scripts'))
 
 import cdp_helper  # noqa: E402
 
-BASE = os.environ.get('GALLERY_BASE', 'http://127.0.0.1:8778/gallery_v2')
+BASE = os.environ.get('GALLERY_BASE', 'http://127.0.0.1:8777/gallery_v2')
 SHOT = os.path.join(ROOT, '.diag', 't17_home.png')
 
 JS_SCAN = r"""(()=>{

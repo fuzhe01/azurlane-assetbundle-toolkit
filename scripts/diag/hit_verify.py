@@ -22,7 +22,7 @@ except Exception:
    候选集合取自产品暴露的 window.__L2_HITALL，探针不复算几何（复算版实测与真实派发 4/38 条不一致）。
 用法: py -3 scripts/diag/hit_verify.py [--limit N] [--only k1,k2] [--page index_a0.html]
 #   都不给 --limit/--only 即全量；--page 指向 A/B 对照页（判 WIRING 是不是本轮引入）
-前置: 画廊服务器在跑（默认 8777；用 GALLERY_BASE 覆盖，本项目在 8778 ⇒ 设 GALLERY_BASE=http://127.0.0.1:8778/gallery_v2）
+前置: 画廊服务器在跑（默认 8777；用 GALLERY_BASE 覆盖，本项目在 8778 ⇒ 设 GALLERY_BASE=http://127.0.0.1:8777/gallery_v2）
       否则 Chrome 换成导航失败页，会假报 nAreas=0，见 WF-16 踩坑段
 """
 import sys, os, json, time, subprocess, urllib.request

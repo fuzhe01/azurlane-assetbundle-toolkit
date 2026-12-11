@@ -28,7 +28,7 @@ from cdp_helper import open_page  # noqa: E402
 KEY = sys.argv[1] if len(sys.argv) > 1 else 'ougen_8'
 PID = sys.argv[2] if len(sys.argv) > 2 else 'ShoseOff'
 VALS = [float(x) for x in (sys.argv[3].split(',') if len(sys.argv) > 3 else ['-1', '0', '1'])]
-BASE = 'http://127.0.0.1:8778/gallery_v2/index.html'
+BASE = 'http://127.0.0.1:8777/gallery_v2/index.html'
 
 HOOK = r"""
 (function(){var t=0;function p(){if(!(window.PIXI&&window.PIXI.Container)){if(t++<900)setTimeout(p,20);return;}

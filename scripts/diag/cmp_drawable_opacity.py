@@ -48,7 +48,7 @@ for a in sys.argv[1:]:
     elif a.startswith('--peek='):
         PEEK = float(a.split('=', 1)[1])
 
-OLD_URL = ('http://127.0.0.1:8778/gallery_v2/_old_l2d_visual.html'
+OLD_URL = ('http://127.0.0.1:8777/gallery_v2/_old_l2d_visual.html'
            '?m=../Live2D/%s/%s.model3.json&clip=%s&idx=0') % (KEY, KEY, CLIP)
 NEW_URL = 'http://127.0.0.1:8777/gallery_v2/index.html'
 

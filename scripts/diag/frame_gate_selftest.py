@@ -35,7 +35,7 @@ sys.path.insert(0, HERE)
 
 from gallery_ui_shots import Page  # noqa: E402
 
-BASE = 'http://127.0.0.1:8778/gallery_v2/index.html#gallery_v2'
+BASE = 'http://127.0.0.1:8777/gallery_v2/index.html#gallery_v2'
 PORT = 9417
 PROF = r'D:\azur\.diag\framegate_prof'
 

@@ -43,7 +43,7 @@ CLIPS = [c for c in ARGS.get('clips', 'mail').split(',') if c]
 SECS = float(ARGS.get('secs', 14))
 STEP = float(ARGS.get('step', 0.08))
 PORT = int(ARGS.get('port', 9474))
-URL = 'http://127.0.0.1:8778/gallery_v2/index.html'
+URL = 'http://127.0.0.1:8777/gallery_v2/index.html'
 
 HOOK = r"""
 (function(){

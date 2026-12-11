@@ -32,7 +32,7 @@ import chrome_tree     # noqa: E402
 
 CHROME = os.environ.get(
     'CDP_CHROME', r'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe')
-URL = sys.argv[1] if len(sys.argv) > 1 else 'http://127.0.0.1:8778/gallery_v2/index.html'
+URL = sys.argv[1] if len(sys.argv) > 1 else 'http://127.0.0.1:8777/gallery_v2/index.html'
 
 
 class Session:

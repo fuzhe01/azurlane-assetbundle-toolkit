@@ -29,7 +29,7 @@ from gallery_ui_shots import Page  # noqa: E402
 from PIL import Image, ImageChops, ImageStat, ImageFilter  # noqa: E402
 
 KEY = sys.argv[1] if len(sys.argv) > 1 else 'ougen_8'
-URL = 'http://127.0.0.1:8778/gallery_v2/index.html'
+URL = 'http://127.0.0.1:8777/gallery_v2/index.html'
 OUT = os.path.join(ROOT, '.diag', 'login_return2')
 os.makedirs(OUT, exist_ok=True)
 MIN_EDGE = 8.0

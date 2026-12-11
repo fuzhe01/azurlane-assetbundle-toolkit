@@ -41,7 +41,7 @@ JS = r"""
 """
 
 def main():
-    pg=poc_cdp.open_poc_page("http://127.0.0.1:8778/gallery_v2/?ship=ougen_8",win=(1200,900),tag="hook")
+    pg=poc_cdp.open_poc_page("http://127.0.0.1:8777/gallery_v2/?ship=ougen_8",win=(1200,900),tag="hook")
     try:
         for i in range(60):
             time.sleep(1)

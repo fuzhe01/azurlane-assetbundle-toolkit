@@ -33,7 +33,7 @@ sys.path.insert(0, _HERE)
 sys.path.insert(0, os.path.join(_ROOT, 'scripts'))
 sys.stdout.reconfigure(encoding='utf-8')
 
-BASE = 'http://127.0.0.1:8778/gallery_v2/index.html'
+BASE = 'http://127.0.0.1:8777/gallery_v2/index.html'
 MAP = os.path.join(_ROOT, 'Output', 'gallery_v2', 'ship_l2d_map.json')
 
 # (模型, 触发组, 参数, 期望值, 类别)

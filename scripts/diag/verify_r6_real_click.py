@@ -32,7 +32,7 @@ from cdp_helper import open_page  # noqa: E402
 
 PID = sys.argv[1] if len(sys.argv) > 1 else 'ShoseOff'
 KEY = sys.argv[2] if len(sys.argv) > 2 else 'ougen_8'
-URL = 'http://127.0.0.1:8778/gallery_v2/index.html'
+URL = 'http://127.0.0.1:8777/gallery_v2/index.html'
 
 HOOK = r"""
 (function(){

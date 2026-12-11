@@ -7,7 +7,7 @@
 不直接调库函数，保证比的是用户真实看到的画面。
 
 旧画廊: http://127.0.0.1:8777/gallery_v2/index.html
-新画廊: http://127.0.0.1:8778/gallery_v2/index.html
+新画廊: http://127.0.0.1:8777/gallery_v2/index.html
 
 用法: py -3 .diag/compare_galleries.py [key]
 输出: .diag/gallery_compare/<tag>_old.png / _new.png / _side_by_side.png
