@@ -1,6 +1,6 @@
 # 碧蓝航线 AssetBundles 解包项目 — 进度总结
 
-**生成时间**: 2026-12-11（+ §2.20 可达性普查：15 type / 3522 行，真问题 0）
+**生成时间**: 2026-12-11（+ §2.21 type13/15 真点击 + 两个 D20 同族缺陷，自检 34）
 
 > **📦 历史流水已外迁**（2026-11-29 ~ 12-04 的已完成记录，原第 5-211 行）
 > → [docs/archive/PROJECT_STATUS_历史流水_20261129-1204_外迁_20261211.md](docs/archive/PROJECT_STATUS_历史流水_20261129-1204_外迁_20261211.md)
@@ -101,6 +101,54 @@
 - 本轮全景与踩坑：[docs/HANDOVER_20261206.md](docs/HANDOVER_20261206.md)
 
 **DragMachine 三处要点**：撤回 moc3 钳制（§647 加反了）/ 落笔改直写 `_parameterValues`（Cubism setter 会钳，游戏不会）/ 累加基准读持久目标值 `parameterTargetValue`。实测 `tgt` 1→2→3→4→5 而 `core` 停 3。**对账表硬约束**：没有真源行号的禁止标 ✅ ⇒ 已取代 `docs/audit_siren_vs_ours_20261130.md`（该表只写 SIREN 行号、无我们的实现行号）。
+
+## 2.21 type=13/15 真点击判据 + 两个 D20 同族缺陷（2026-12-11）✅
+
+### 修的两个真缺陷
+
+```
+A. type=15 下棋 9 格全部不可达（D20 同族，audit-reachability 的 REJECT 发现）
+   TouchDrag14~22 全是 kind='typed'、action=None ⇒ 进不了 ACTION_MAP ⇒ am=null
+   ⇒ __l2FireTrigger 的 if(!am) return ⇒ fireTrigger 永不执行
+   ⇒ 页面 :14037 的 if(t===15) 永远走不到
+   修：① if(!am) 分支构造最小 am 交 fireTrigger
+       ② am.type===16 时也转（TouchDrag14 同 draw 有 type15+type16，actionFor 优先给 16）
+   实测：fireRet={t15:true,fromT16:true,ok:true} / last={placed:true,moves:1} ⇒ 真落子
+
+B. dt8Down 松手不清理（上一轮引入的新缺陷）
+   原缺陷"一次都不执行"→ 修完变"按一次之后永不停止"
+   实测松手后再推 30 帧 ⇒ dlN 仍增长 30/30
+   修：onUp **所有提前 return 之前** + onCancel 加 dt8Down=null
+```
+
+### 新增 d20④（33 → 34）
+
+```
+派发真实 pointerup → __l2Dt8Step(30) → dlN 不得再增长
+消融实证：修复 p34 f0 / 消融 p33 f1 <d20松手后充能必须> / 恢复 p34 f0
+⚠️ 第一版用 __l2Dt8Clear()（自检出口）当松手 = 自证，消融照样绿
+```
+
+### d24③ 降级为"可观测状态"（诚实标注）
+
+`qiye_10/TouchDrag4` 的 `ignore_action=1`，真源 `:236` 在非待机组时合法拦下；
+实测自检期间 `currentGroup='login'` ⇒ 判定链走不到 `t===13`。
+本条现在只验"状态可区分"，**B 情形不构成"判定逻辑正确"的证据**。
+
+### 实测（每模型等 50s，38s 时可能还没加载完 ⇒ 假失败）
+
+```
+wuzang_3 / suweiaitongmeng_3 / qiye_10 / guanghui_7 → 全部 p34 f0
+```
+
+### 遗留（明确记录）
+
+```
+① 23 行 draw 名不在 moc3（localHit 永不命中）—— 审核发现，未处理
+② 可达性普查脚本仍是无效判据（同义反复），本轮只修了产品缺陷，没重写脚本
+③ d24③ 需"切到待机组"的驱动才能升级为真行为判据
+④ type=13 beilaosenlin_2/TouchDrag11 无 num（真源亦无）⇒ 永远不判定
+```
 
 ## 2.20 真实用户可达性普查（2026-12-11）✅
 
