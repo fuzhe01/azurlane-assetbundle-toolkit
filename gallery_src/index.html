@@ -17308,11 +17308,21 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
       /* ★ 验收专用总开关（默认 off）：把两个机制整段关掉，用于消融对照。
          ⚠️ 探针不许自己改产品数据对象（§237）；这是产品自己提供的可控门，
          判据落在「关掉后真的不再 put」，不是「字段被删了」这种状态标签。 */
+      /* 🔴 2026-12-11 D20：把这段每帧逻辑抽成**可重入函数** `_g5cRun`。
+         ## 为什么必须抽出来
+         audit-d20 消融实证：把 type=8 循环删掉，判据仍 p27 全绿 ——
+         因为自检在静止态跑，用户没按下，dlN 恒 0，判据无从区分。
+         ⇒ 判据必须能**主动驱动**这段逻辑。抽成命名函数后，
+            ticker 与测试出口（`__l2Dt8Step`）调的是**同一份代码**，
+            不存在"自检自己复刻一遍"的自证问题。
+         ⚠️ 闭包变量（_rowsG5c 等）仍在外层，函数只包住执行体。 */
+      const _g5cRun=()=>{
       if(window.__l2G5cDisable){
         _g5cDbg.disabled=true;
         _g5cDbg.cf={hit:false,put:null,why:''};
         _g5cDbg.dl={hit:false,put:null,why:''};
-      } else try{
+        return;
+      } try{
         const _rowsG5c=(KEY2ROWS_CACHE[sk.key])||[];
         const _cgG5c=String((mm.state&&mm.state.currentGroup)||'');
         const _vnoG5c=_idleVariantNo(_cgG5c);
@@ -17351,22 +17361,59 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
           if(!(typeof _d==='number' && _d>0)) continue;
           const _pn=_r.param||(_r.param_was_action&&_r.action)||null;
           if(!_pn||_pn==='empty') continue;
-          if(!(dragging && dragDown)){ _g5cDbg.dl.why='not-active'; continue; }   /* _active */
-          if(String(dragDown.cfg&&dragDown.cfg.draw||'')!==String(_r.draw||'')) continue;
+          /* 🔴 2026-12-11 修：_active 判据从「只认 dragDown」放宽到「dragDown 或 dt8Down」。
+             真源 startDrag 不分 kind，任何 Live2dDrag 按下即 _active=true；
+             而本行 kind='action' 进不了 DRAG_MAP ⇒ dragDown 恒 null
+             ⇒ 原来这条恒走 not-active，功能对真实用户一次都不执行（audit-d20 实测）。
+             `dt8Down` 是照 relDown 先例单独建的按下通道（见 onDown 内注释）。 */
+          const _act8 = (dragging && dragDown) ? String(dragDown.cfg&&dragDown.cfg.draw||'')
+                                              : (dt8Down ? String(dt8Down.draw||'') : null);
+          if(_act8 === null){ _g5cDbg.dl.why='not-active'; continue; }   /* _active */
+          if(_act8 !== String(_r.draw||'')) continue;
+          /* 🔴 2026-12-11 修（audit-d20 指出的 medium 级问题）：
+             真源累加基准是 `parameterTargetValue` —— 一个**持久字段**（`live2ddrag.lua:573-577`
+             `setTargetValue` 就写它），不是 core 当前值。
+             原来从 `core.getParameterValueByIndex` 读 ⇒ 与真源不同源。
+             实测本模型（moc3 range 与 config range 都是 [0,1]）未发散，
+             但 `index.html:5846-5856` 已记录过同款坑：读 core 当基准会被 Cubism 钳到
+             moc3 上界 ⇒ **累加饱和**。换一条 moc3 上界更窄的行就会重演。
+             修：优先取持久层 `__l2DragTarget[_pn]`（= 本页的 parameterTargetValue），
+                 没有才回退 core 现值。 */
           let _cur=0;
-          try{ const _ci=core.getParameterIndex(_pn);
-               if(_ci>=0) _cur=+core.getParameterValueByIndex(_ci); }catch(e){}
+          try{
+            const _pt=(window.__l2DragTarget&&window.__l2DragTarget[_pn]);
+            if(typeof _pt==='number' && isFinite(_pt)) _cur=_pt;
+            else{
+              const _ci=core.getParameterIndex(_pn);
+              if(_ci>=0) _cur=+core.getParameterValueByIndex(_ci);
+            }
+          }catch(e){}
           const _prevT=window.__l2G5cPrevT||_nowG5c;
           let _dt=(_nowG5c-_prevT)/1000;
           if(!isFinite(_dt)||_dt<0) _dt=0;
           if(_dt>0.25) _dt=0.25;                       /* 防切后台后跳变 */
           const _next=_relFix(_cur+_dt/_d, _r);        /* 真源 fixParameterTargetValue */
           try{ paramExec.put(_pn, _next, P_STATE);
-               _g5cDbg.dl={hit:true,put:{pid:_pn,val:+_next.toFixed(5),dt:+_dt.toFixed(4),delta:_d},why:''}; }
+               /* 同步写持久层（真源 setTargetValue 就写 parameterTargetValue 字段） */
+               try{ if(window.__l2DragTarget) window.__l2DragTarget[_pn]=_next; }catch(e2){}
+               _g5cDbg.dl={hit:true,put:{pid:_pn,val:+_next.toFixed(5),dt:+_dt.toFixed(4),delta:_d},why:''};
+               _g5cDbg.dlN=(_g5cDbg.dlN||0)+1;      /* 累计命中帧数：判据读它 */
+               window.__l2G5cLastPut={pid:_pn, val:_next, t:performance.now()}; }
           catch(e){ _g5cDbg.dl.why=String(e).slice(0,80); }
         }
         window.__l2G5cPrevT=_nowG5c;
       }catch(e){ _g5cDbg.err=String(e).slice(0,120); }
+      };
+      /* 每帧调用一次（原内联体现在在 _g5cRun 里） */
+      try{ _g5cRun(); }catch(e){}
+      /* D20 测试出口：同步推进 n 次，供自检驱动（与 ticker 同一份代码） */
+      try{
+        window.__l2Dt8Step=(n)=>{
+          const cnt=(typeof n==='number'&&n>0)?Math.min(n,120):30;
+          for(let i=0;i<cnt;i++){ try{ _g5cRun(); }catch(e){} }
+          try{ return (typeof window.__l2G5cDbg==='function')?window.__l2G5cDbg():null; }catch(e){ return null; }
+        };
+      }catch(e){}
       /* 只读出口（DoD 6.5）：无条件定义，读「这一帧真的 put 了什么」而不是状态标签。
          ⚠️ `disabled` 由总开关分支写进 `_g5cDbg` 本身（不是另设一个出口），
          否则这行无条件赋值会覆盖掉 disable 分支的出口（实测踩到）。 */
@@ -17942,6 +17989,8 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
     /* `panMode`：本次拖动是「平移画面」还是「拖动互动」，在 pointerdown 那一刻由修饰键定死。
        裸左键拖 = 拖动互动；Ctrl/⌘+左键拖 = 平移画面（与「裸滚轮滚页面 / Ctrl+滚轮缩放」对称）。 */
     let dragging=false,px=0,py=0,moved=0,stateDown=null,cosDown=null,panMode=false,splitDown=null,downFired=null,dragDown=null;
+    /* D20：type=8 充能区的按下状态（独立于 dragDown，真源 startDrag 不分 kind） */
+    let dt8Down=null;
     /* ★ 2026-11-05：`downFired` 只存**动作名**，而真源 `checkResetTriggerTime`
        （`live2ddrag.lua:293-307`）要用**区名**去查 `actionTrigger.type` / `at.last`
        ⇒ 必须同时记住区名，否则 onUp 里拿不到那一行。 */
@@ -18001,6 +18050,31 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
         }catch(e){ return false; }
       };
       window.__l2DragClear=()=>{ try{ dragDown=null; dragging=false; return true; }catch(e){ return false; } };
+      /* 🔴 2026-12-11 D20 受控注入（audit-d20：判据必须能区分"实现对不对"）
+         ## 为什么需要
+         自检在**静止状态**跑 ⇒ 用户没按下 ⇒ dt8Down 为 null ⇒ 充能循环走 not-active
+         ⇒ 无论实现对不对 dlN 都是 0 ⇒ 判据恒绿（实测：删掉整段实现仍 p27 全绿）。
+         ## 做什么
+         等价于「用户按在 type=8 区上」：按 onDown 同一口径收集行、置起 dt8Down。
+         **不自己算充能** —— 交给产品自己的每帧循环（那才是被测对象）。
+         判据随后等若干帧再读 `__l2G5cDbg().dlN`。
+         ⚠️ 用 `__l2Dt8Clear()` 复位；`__l2G5cDisable=1` 可整段消融。 */
+      window.__l2Dt8Press=(drawName)=>{
+        try{
+          const nm=String(drawName||'');
+          const rows=(KEY2ROWS_CACHE[sk.key])||[];
+          const hit=rows.filter(r=>{
+            try{
+              if(!r || !r.at || Number(r.at.type)!==8) return false;
+              return String(r.draw||'')===nm;
+            }catch(e2){ return false; }
+          });
+          if(!hit.length) return { ok:false, why:'no-type8-row', draw:nm };
+          dt8Down={rows:hit, draw:nm};
+          return { ok:true, draw:nm, rows:hit.length };
+        }catch(e){ return { ok:false, err:String(e).slice(0,100) }; }
+      };
+      window.__l2Dt8Clear=()=>{ try{ dt8Down=null; return true; }catch(e){ return false; } };
       /* ③-1 只读出口：暴露当前 dragScale 计算值（与 onMove 内同一公式），供判据读载荷。
          不依赖拖动，纯公式验证：1920/app.screen.width；__l2DragScaleOff=1 时恒 1。 */
       window.__l2DragScaleNow=()=>{
@@ -18056,7 +18130,7 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
           if(type14) return false;                       /* 真源 return false ⇒ 不收尾 */
           const had=dragDown||dragging;
           if(!had) return false;                         /* 本来没拖 ⇒ 什么都不做 */
-          dragDown=null; dragging=false;
+          dragDown=null; dragging=false; dt8Down=null;
           try{ window.__l2StopDragApplied=(window.__l2StopDragApplied||0)+1; }catch(e){}
           return true;
         }catch(e){ return false; }
@@ -18705,6 +18779,37 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
             if(_ok.length){ relStart(_ok, e.clientX, e.clientY); relDown={rows:_ok}; }
           }
         }catch(err){ relDown=null; }
+      }
+      /* 🔴 2026-12-11 D20 修（audit-d20 指出的 high 级缺陷）：
+         ## 问题：type=8 充能对真实用户**完全不可达**
+         真源 `startDrag`(:235-253) **不分 kind**：任何 Live2dDrag 对象按下即 `_active=true`。
+         页面 `dragDown` 只由 `DRAG_MAP` 构造，而 DRAG_MAP 收录条件是
+         `kind==='drag' && draw && param`（:3317）。
+         全库唯一 type=8 行是 `wuzang_3/TouchDrag2`，它的 kind 是 **'action'**、
+         `param` 为 None ⇒ 永远进不了 DRAG_MAP ⇒ 按上去 `dragDown=null`
+         ⇒ 充能循环的 `not-active` 恒成立 ⇒ **一次都不会执行**。
+         ## 修法：照 `relDown` 的既有先例单独建按下通道
+         relation 联动区（:18686-18708）早就因为同一个原因（kind='action' 进不了 dragForAll）
+         单独建了 `relDown`。这里照同样模式建 `dt8Down`：
+         按下时收集「本区名匹配、且行带 at.type===8」的行，供充能循环消费。
+         ⚠️ 与 `dragDown` **互相独立**（真源里同一对象同时做两件事）。 */
+      dt8Down=null;
+      if(!panMode){
+        try{
+          const _nm8=localHit(e.clientX,e.clientY);
+          const _rows8=(KEY2ROWS_CACHE[sk.key])||[];
+          const _hit8=_rows8.filter(r=>{
+            try{
+              if(!r || !r.at || Number(r.at.type)!==8) return false;
+              if(String(r.draw||'')!==String(_nm8||'')) return false;
+              /* 真源 startDrag 第一句：ignore_action 且在播动作 ⇒ 不启动 */
+              const cg=mm.state&&mm.state.currentGroup;
+              if((r.ignore_action===1) && cg && isPlayingNonIdle(cg)) return false;
+              return true;
+            }catch(e2){ return false; }
+          });
+          if(_hit8.length) dt8Down={rows:_hit8, draw:String(_nm8||'')};
+        }catch(err){ dt8Down=null; }
       }
     };
     const onMove=e=>{ if(stateDown && stateIsSlider(stateDown)){

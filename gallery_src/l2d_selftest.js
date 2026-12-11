@@ -371,62 +371,72 @@
          ## 真源
          ```lua
          elseif type == DRAG_DOWN_TOUCH(8) then
-             setAbleWithFlag(_active)
              if _active then
                  setTargetValue(fixParameterTargetValue(
                      parameterTargetValue + Time.deltaTime / actionTrigger.delta,
                      range, rangeAbs, dragDirect))
          ```
-         ## 取值链（scripts/diag/d20_valuechain_check.js 已跑通）
-         ```
-         type=8 全库 1 行：wuzang_3 / TouchDrag2
-           at.delta = 5（存在且 >0，可用）
-           row.range = [0,1]
-           row.param 键**不存在** ⇒ 页面用 param_was_action 回退到 action 名
-           每帧 +dt/5，60fps 下约 300 帧（5s）到顶
-         ```
-         ## 判据（读 __l2G5cDbg 的 put 载荷，不读状态标签）
+         ## 取值链（scripts/diag/d20_valuechain_check.js）
+         type=8 全库 1 行：wuzang_3 / TouchDrag2，kind='action'、param 键不存在
+         at.delta=5；回退落点 = row.action = "touch_drag1"；每帧 +dt/5，5s 到顶
+         ## 判据（audit-d20 消融实证：原版删掉整段实现仍 p27 全绿）
+         本版：注入按下（`__l2Dt8Press`）→ **同步推进产品自己的每帧循环**
+              → 读只有走通循环才自增的 `dlN`。
+              删掉循环 ⇒ dlN 恒 0 ⇒ 本条必红。
+         ## 三条（数量恒定，无提前 return）
          ① 出口可调用
-         ② 该皮肤有 type=8 行时：debug 里 dl 必须能给出 delta 值（证明取到了）
-         ③ 无 type=8 行时：dl.hit 不得为 true（阴性对照） */
+         ② 有 type=8 ⇒ delta 取得到且 >0；无则 dl 不得 hit
+         ③ 注入按下后 dlN 必须增长（有 type=8 时）/ 无 type=8 时 dlN 必须为 0 */
       (function(){
         var g = (typeof window.__l2G5cDbg==='function') ? window.__l2G5cDbg() : null;
         ok('d20① 充能诊断出口可调用', !!g,
            'typeof=' + typeof window.__l2G5cDbg);
-        if(!g){
-          ok('d20② (出口缺失，占位)', false, '无法调用');
-          ok('d20③ (出口缺失，占位)', false, '无法调用');
-          return;
-        }
         var rows = (typeof window.__l2Rows==='function') ? (window.__l2Rows()||[]) : [];
         var t8 = null;
         try{
           for(var i=0;i<rows.length;i++){
-            if(rows[i] && Number(rows[i].type)===8){ t8=rows[i]; break; }
+            if(rows[i] && rows[i].at && Number(rows[i].at.type)===8){ t8=rows[i]; break; }
           }
         }catch(e){}
-        var dl = g.dl || null;
-        R.info.d20 = { hasT8: !!t8, hasDl: !!dl,
-                       delta: t8 ? (t8.at && t8.at.delta) : null,
-                       dl: dl };
+        var dl0 = g ? (g.dl||null) : null;
+        var n0 = (g && typeof g.dlN==='number') ? g.dlN : 0;
+        R.info.d20 = { hasT8: !!t8, kind: t8?t8.kind:null, draw: t8?t8.draw:null,
+                       delta: t8?(t8.at&&t8.at.delta):null, dlNBefore:n0 };
+
         if(!t8){
-          /* 阴性：本皮肤无 type=8 ⇒ 不得出现 hit */
-          ok('d20② 无 type=8 行：dl 不得 hit（阴性）', !(dl && dl.hit === true),
-             'dl=' + JSON.stringify(dl));
-          ok('d20③ 无 type=8 行：记录性通过', true, 'hasT8=false');
+          ok('d20② 无 type=8 行：dl 不得 hit（阴性）',
+             !(dl0 && dl0.hit===true), 'dl=' + JSON.stringify(dl0));
+          ok('d20③ 无 type=8 行：dlN 必须为 0', n0 === 0, 'dlN=' + n0);
           return;
         }
-        /* 阳性：有 type=8 ⇒ delta 必须取得到且 >0（证明 ① 取值链在运行时也通） */
+
         var d = (t8.at && t8.at.delta);
         ok('d20② type=8 行的 delta 取得到且 >0',
            (typeof d === 'number' && isFinite(d) && d > 0),
-           'delta=' + d + ' range=' + JSON.stringify(t8.range) +
-           ' param=' + JSON.stringify(t8.param) + ' param_was_action=' + t8.param_was_action);
-        /* ③ 若已在充能（dl.hit），必须能看到 put 的 val 与 dt；未充能时 dl 应为 not-active/空 */
-        var _shapeOk = !dl || (dl.hit === true ? (dl.put && typeof dl.put.val === 'number')
-                                              : (typeof dl.why === 'string'));
-        ok('d20③ dl 形状合法（hit 时带 put.val / 未 hit 时带 why）', _shapeOk,
-           'dl=' + JSON.stringify(dl).slice(0, 180));
+           'delta=' + d + ' kind=' + t8.kind + ' draw=' + t8.draw +
+           ' action=' + JSON.stringify(t8.action));
+
+        /* ③ 注入按下 → 推进若干帧 → 读 dlN
+           ⚠️ 同步推进：`__l2Dt8Press` 置状态，然后**手动调用产品的每帧推进函数**
+              若产品没暴露该函数，则用「注入后立刻同步读一次 + 短暂忙等」不可靠，
+              改用 `__l2Dt8Step(n)`（由产品侧提供，见 index.html 注释）。 */
+        var n1 = n0, _stepRet = null;
+        try{
+          if(typeof window.__l2Dt8Press==='function'){
+            window.__l2Dt8Press(String(t8.draw||''));
+            if(typeof window.__l2Dt8Step==='function'){
+              _stepRet = window.__l2Dt8Step(30);
+            }
+            var gg = window.__l2G5cDbg ? window.__l2G5cDbg() : null;
+            n1 = (gg && typeof gg.dlN==='number') ? gg.dlN : 0;
+          }
+          if(typeof window.__l2Dt8Clear==='function') window.__l2Dt8Clear();
+        }catch(e){ R.info.d20.err = String(e).slice(0,100); }
+        R.info.d20.dlNAfter = n1;
+        R.info.d20.step = _stepRet;
+        ok('d20③ 注入按下后 dlN 真的增长（删掉循环必红）',
+           n1 > n0,
+           'dlN ' + n0 + '->' + n1 + ' step=' + JSON.stringify(_stepRet).slice(0,120));
       })();
       /* D19：type=3 按住连播（真源 live2ddrag.lua:1045-1065）
          ## 真源
@@ -583,10 +593,22 @@
                （index.html:6108），是外部无法伪造的载荷。 */
         var _last = null;
         try{ _last = window.__l2IdleLast || null; }catch(e){}
-        ok('d30② 真调用后 __l2IdleLast 反映内部链路（ch/idle 与数据一致）',
-           !!(_last && Number(_last.ch) === ch &&
-                (expIdle === null ? true : Number(_last.idle) === expIdle)),
-           'last=' + JSON.stringify(_last) + ' 期望 ch=' + ch + ' idle=' + expIdle);
+        /* 🔴 2026-12-11 audit-d30-r3 遗留隐患①修：原 `expIdle === null ? true : ...`
+           兜底分支是恒真。若将来出现一条 apply 行其 state_sets 值落在区间外，
+           这条会退化成"只验 ch 一半"。
+           修：算不出期望 idle（expIdle===null）时，要求 **__l2IdleLast 也不得被写**
+               （真源逻辑是"没命中区间就不切组"，所以不该有 Last）。
+           ⇒ 两个分支都有明确判据，无恒真。 */
+        var _expOk;
+        if(expIdle === null){
+          _expOk = (_last === null);                    /* 未命中 ⇒ 不得写 Last */
+        }else{
+          _expOk = !!(_last && Number(_last.ch) === ch && Number(_last.idle) === expIdle);
+        }
+        ok('d30② 真调用后 __l2IdleLast 反映内部链路（命中写/未命中不写）',
+           _expOk,
+           'last=' + JSON.stringify(_last) + ' 期望 ch=' + ch +
+           ' idle=' + expIdle + (expIdle === null ? '（未命中⇒不应有 Last）' : ''));
         /* 🔴 2026-12-11 修（audit-d30-r2）：原写 `(expIdle===null ? (after===before) : true)`，
            命中分支是 **`: true` 恒真** —— 又一个"恒真换了层皮"。
            修：期望命中("expIdle!==null) ⇒ 计数**必须真的涨**（after > before）。
