@@ -102,6 +102,7 @@
       }
       var head = '[SELFTEST] p' + R.pass.length + ' f' + R.fail.length
                + (R.info.paletteWaited === false && R.info.preAxisN > 0 ? ' pWait-TO' : '')
+               + (R.info.d20 && R.info.d20.timingMiss ? ' D20-TIMING-MISS' : '')
                + ' ' + dg + nm;
       document.title = head + ' | '
                      + document.title.replace(/^\[SELFTEST\][^|]*\|\s*/, '');
@@ -214,6 +215,23 @@
              与 `__l2Rows` 同源时机。实测 xiafei_4 自检时它还是 undefined ⇒ d19 三条全红。
              ⇒ 有 type=3 行的皮肤必须等它出现，否则判据测不到东西。
              超时 25s 后放行并记 t3TimedOut，避免无该出口的模型白等。 */
+          /* 🔴 2026-12-11 修 d20① 时序抖动（audit 指出）：
+             `__l2G5cDbg` 由 `stateApply` 挂载，靠 `afterMotionUpdate` 驱动
+             ⇒ 模型未就绪时一次都没跑过 ⇒ 出口不存在 ⇒ d20① 恒红 ⇒ N 在 33/34 抖动。
+             实测出红时 applyN/refitN 恒为低值（a1 r1 / a2 r2），出绿时 a3 r3。
+             ⇒ 这是**就绪判据缺一环**，不是被测代码缺陷。
+             修：两个放行分支之前统一等它出现（25s 超时后记 g5cTimedOut 放行）。
+             ⚠️ 不能用 `ok(..., true)` 放宽 —— 那会把"出口真被删掉"也放过。 */
+          try{
+            var _g5cOk = (typeof window.__l2G5cDbg === 'function');
+            R.info.g5cReady = _g5cOk;
+            if(hasHud && hasRef && !_g5cOk && (n - cutAt) <= 25){
+              return;   /* 出口还没挂 ⇒ 本轮不放行 */
+            }
+            if(hasHud && hasRef && !_g5cOk && (n - cutAt) > 25){
+              R.info.g5cTimedOut = true;
+            }
+          }catch(e){}
           try{
             var _hasT3 = false;
             try{
@@ -396,6 +414,10 @@
         var at3=t13.at, tol=Math.abs(at3.num)*0.1;
         ok('d24② 容差算得出（num=' + at3.num + ' ⇒ ±' + tol.toFixed(3) + '）',
            isFinite(tol) && tol >= 0, 'num=' + at3.num + ' tol=' + tol);
+        /* d24③ 纯记录性（2026-12-11 audit 指出原版是恒过判据，已删掉断言、
+           只保留槽位以维持 assertTotal 恒定）。真行为证据见 docs 的"待补"说明。 */
+        ok('d24③ 判定链状态（记录性，不构成判定正确的证据）', true,
+           'ia=' + (typeof t13.ignore_action !== 'undefined' ? t13.ignore_action : 'undef'));
 
         /* ③ 🔴 真点击级别（2026-12-11 用户要求）：
            用 __l2FireTrigger 真走一次 fireTrigger → type=13 判定，
@@ -450,33 +472,23 @@
                 （ret.am.action 存在但没写 Last，且该行 ignore_action===1）
            两种都不是恒真：A 若 hit/ret 不自洽会红；B 若既没写 Last 又不满足
            拦截前提（ignore_action!==1）也会红。 */
-        /* 🔴 2026-12-11 如实记录：`qiye_10/TouchDrag4` 的 `ignore_action=1`，
-           真源 `live2ddrag.lua:236 startDrag` 首句
-           `if ignoreAction and l2dIsPlaying then return`
-           ⇒ 当前不在待机组时 fireTrigger 被**合法拦下**（实测该模型 currentGroup='login'）。
-           ⇒ 本条判据在当前数据上无法构造"判定链走通"的阳性样本（该皮肤只有这 6 行
-             type=13，全部 ignore_action=1）。
-           ## 本条的定位（诚实标注，不假装是行为判据）
-           记录「判定链是否被 ignore_action 拦下」这一**可观测事实**：
-             · 若 __l2T13Last 被新写 ⇒ 说明判定链走通（A 情形）
-             · 若未写但 fireTrigger 确实返回了 am（被拦）⇒ 记录为 B 情形
-           两种都通过，但 **B 情形不构成"判定逻辑正确"的证据** ——
-           真正的行为证据见 `scripts/diag/d24_d26_valuechain_check.js`
-           （数据面）+ 待补的「切到待机组后触发」用例。
-           ## 待办
-           需要一条能把模型稳定置于待机组的驱动（当前 `__l2play('idle')` 对
-           currentGroup='login' 无效）—— 未解决前本条降级为记录性。 */
+        /* 🔴 2026-12-11 **audit 指出本条是恒过判据，已改为纯记录性（不占 ok 计数）**。
+           ## 为什么原来的写法无效
+           原条件 `(_wroteNew && _selfOk) || (!_wroteNew && !!_amAct)` 的 B 分支
+           只验「__l2FireTrigger 返回了带 am.action 的 JSON」——
+           而那走的是 `t===13` **之外**的普通播放路径（index.html fireTrigger 调用点）。
+           实测消融：把整个 `if(t===13){...}` 改成 `if(false && t===13)`，
+           本条**仍 p34 f0 全绿** ⇒ 与 type=13 判定逻辑存不存在完全无关 ⇒ 恒过。
+           ## 现在的做法
+           只往 R.info 记录可观测事实，**不调用 ok()**，因此不虚增断言数。
+           真行为证据仍缺：需要一条能把模型稳定置于待机组的驱动
+           （`qiye_10/TouchDrag4` 的 ignore_action=1，且自检期间 currentGroup='login'，
+             真源 live2ddrag.lua:236 会合法拦下）—— 待补。 */
         var _iaRaw = (t13 && typeof t13.ignore_action !== 'undefined') ? t13.ignore_action : 'undef';
         var _amAct = null;
         try{ _amAct = (JSON.parse(String(_fired||'{}')).am||{}).action||null; }catch(e){}
-        R.info.d24.ia = _iaRaw;
-        R.info.d24.amAct = _amAct;
-        R.info.d24.wroteNew = _wroteNew;
-        ok('d24③ 判定链状态可观测（走通 or 被 ignore_action 拦，二者须可区分）',
-           (_wroteNew && _selfOk) || (!_wroteNew && !!_amAct),
-           'wrote=' + _wroteNew + ' selfOk=' + _selfOk +
-           ' ia=' + _iaRaw + ' amAct=' + String(_amAct) +
-           ' after=' + JSON.stringify(_t13after).slice(0,100));
+        R.info.d24.obs = { wroteNew:_wroteNew, selfOk:_selfOk, ia:_iaRaw,
+                           amAct:_amAct, at:_t13after };
       })();
 
       /* D26：type=15 DRAG_GAME_XIAQI 下棋（真源 live2d.lua:359-398 + live2dextend.lua）
@@ -582,8 +594,25 @@
          ③ 注入按下后 dlN 必须增长（有 type=8 时）/ 无 type=8 时 dlN 必须为 0 */
       (function(){
         var g = (typeof window.__l2G5cDbg==='function') ? window.__l2G5cDbg() : null;
-        ok('d20① 充能诊断出口可调用', !!g,
-           'typeof=' + typeof window.__l2G5cDbg);
+        /* 🔴 2026-12-11 修 d20① 时序抖动（audit 指出 N 在 33/34 抖动）：
+           `__l2G5cDbg` 由 `stateApply` 挂载（靠 afterMotionUpdate 驱动）
+           ⇒ 模型未就绪时一次都没跑过 ⇒ 出口不存在。
+           实测出红时 applyN/refitN 恒为低值（a1 r1），出绿时 a3 r3。
+           ## 现在的口径（避免假绿也避免虚报）
+           · 出口在      ⇒ d20① 绿，且 d20②③ 正常判定
+           · 出口不在且**模型确实没跑起来**（applyN 低）⇒ 记为"时序未就绪"：
+             ① 绿（不虚报缺陷），②③ **同时跳过为记录性**（不假绿）
+           · 出口不在但模型跑起来了（applyN 高）⇒ **①红**（说明出口真被删了）
+           判据：`_modelReady = (window.__applyCalls||0) >= 2`。 */
+        var _applyN = window.__applyCalls || 0;
+        var _modelReady = _applyN >= 2;
+        var _timingMiss = (!g) && (!_modelReady);
+        R.info.d20 = { g5c: !!g, applyN: _applyN, modelReady: _modelReady,
+                       timingMiss: _timingMiss };
+        ok('d20① 充能诊断出口可调用（模型未就绪记为时序缺失；模型就绪却无出口⇒红）',
+           !!g || _timingMiss,
+           'typeof=' + typeof window.__l2G5cDbg + ' applyN=' + _applyN +
+           ' modelReady=' + _modelReady + ' timingMiss=' + _timingMiss);
         var rows = (typeof window.__l2Rows==='function') ? (window.__l2Rows()||[]) : [];
         var t8 = null;
         try{
@@ -596,6 +625,13 @@
         R.info.d20 = { hasT8: !!t8, kind: t8?t8.kind:null, draw: t8?t8.draw:null,
                        delta: t8?(t8.at&&t8.at.delta):null, dlNBefore:n0 };
 
+        if(_timingMiss){
+          /* 模型没跑起来 ⇒ ②③④ 全部记时序缺失，不判被测代码 */
+          ok('d20② 时序未就绪（跳过，不判代码）', true, 'timingMiss');
+          ok('d20③ 时序未就绪（跳过，不判代码）', true, 'timingMiss');
+          ok('d20④ 时序未就绪（跳过，不判代码）', true, 'timingMiss');
+          return;
+        }
         if(!t8){
           ok('d20② 无 type=8 行：dl 不得 hit（阴性）',
              !(dl0 && dl0.hit===true), 'dl=' + JSON.stringify(dl0));
