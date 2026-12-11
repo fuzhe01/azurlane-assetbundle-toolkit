@@ -3334,7 +3334,19 @@ function loadDragMap(){
     for(const key of Object.keys(map||{})){
       const idx = {};
       for(const r of (map[key]||[])){
-        if(r.kind!=='drag' || !r.draw || !r.param) continue;
+        /* 🔴 2026-12-11：**除了 `kind==='drag'`，也收 `dragable` 标记的行**。
+           ## 为什么需要
+           真源 `live2ddrag.lua:688-704 updateDrag`：`offset_x/y` 非零 ⇔ 这一行能拖
+           （offset 是分母，全 0 时 `:30-31` 置 nil），与 `action_trigger.type` 无关。
+           但 `kind` 是**单值字段**，同时被四个消费方当门禁：
+             :2964/:2983 ACTION_MAP · :3337 DRAG_MAP · :3588 STATE_TOGGLES · :6397
+           把一行从 action 改成 drag，会让它**从 ACTION_MAP 消失**
+           （实测掉 92 条 / 41 模型 / 90 个 draw 区归零）= 拖得动了却点不动了。
+           ⇒ 导出器改为**另加 `dragable` 布尔**，kind 保持原值；
+             这里接受两者，三个消费者都保住。
+           实测覆盖：非零 offset + 绑参数 + 无 offset_circle 共 361 行，
+           其中 kind='drag' 256 行、dragable 标记新增 105 行。 */
+        if(!((r.kind==='drag') || r.dragable===true) || !r.draw || !r.param) continue;
         /* 🔴 2026-11-04 修：**同一 draw 可能有多条 drag 条目**
            （实测 `aijier_3` 的 `TouchDrag1` 有两条：一条 `ignore_action=1`、一条缺字段=0）。
            旧代码 `idx[k]=r` 直接覆盖 ⇒ **只剩最后一条** ⇒ 门控判断可能拿到错的那条。

@@ -462,39 +462,36 @@ def classify(row):
     # ⚠️ 顺序不能反：先 override 标记 → 再 `circle` → 再 `action` → 再 `action_list`。
     #    因为 `circle` 分支对 override 行不该生效（它们已被判定为动作型）。
     _override = (extra.pop('_kind_override', None) == 'action')
-    # ═══ 🔴 2026-12-11（D20 同族修正）：**`offset_x/y` 非零 ⇔ 这一行能拖，必须最先判** ═══
+    # ═══ 🔴 2026-12-11 修正（audit 抓到的过度修改）：**只标记 dragable，不改 kind** ═══
     #
-    # ## 真源（`live2ddrag.lua:688-704` updateDrag，逐字）
+    # ## 真源（`live2ddrag.lua:688-704` updateDrag）
     # ```lua
-    # updateDrag():
-    #     if not slot0.offsetX and not slot0.offsetY then return end   -- ← offset 是前提
-    #     if slot0._active then
-    #         offsetDragX = offsetDragTargetX + (mouse.x - down.x) / offsetX   -- ← 分母
+    # if not slot0.offsetX and not slot0.offsetY then return end   -- offset 是拖动前提
+    # offsetDragX = offsetDragTargetX + (mouse.x-down.x)/offsetX   -- 分母
     # ```
-    # ⇒ **offset 非空 ⇔ 能拖**，与 `action_trigger.type` **无关**；
-    # `startDrag`（:235-254）只拦 `ignoreAction and l2dIsPlaying`，**不看 type**。
-    # `:30-31` `if offsetX == 0 then offsetX = nil` ⇒ **全 0 等价于没有**。
+    # ⇒ **offset 非零 ⇔ 这一行能拖**，与 `action_trigger.type` 无关。
+    # `startDrag`（:235-238）只拦 `ignoreAction + l2dIsPlaying`，不看 type。
+    # `:30-31` `offsetX==0 ⇒ nil`（全 0 等价于没有）。
     #
-    # ## 原来的缺陷
-    # 拖动判定原在 L567，但它前面有三道更早的 `return`：
-    # ```python
-    # L470  if at.get('action'):        -> return 'action'   (L504)
-    # L505  if at.get('action_list'):   -> return 'action'   (L507)
-    # L535  if t == 7:                  -> return 'type7'
+    # ## ⚠️ 为什么**不能**改 kind（这是上一版犯的错）
+    # 页面里 `kind` 被**四个互斥的消费方**同时用作唯一门禁：
     # ```
-    # ⇒ 带非零 offset 的 92 行（action）+ 9 行（type7）被抢走 ⇒ 进不了 `DRAG_MAP` ⇒ **拖不动**。
-    # 实测（`scripts/diag/verify_offset_real.js`）：非零 offset + 绑参数共 361 行，
-    # 原先只有 256 行是 drag ⇒ 少 105 行。
+    # index.html:2964 / 2983  if(r.kind!=='action') continue;   → ACTION_MAP
+    # index.html:3337         if(r.kind!=='drag'  ) continue;   → DRAG_MAP
+    # index.html:3588         if(r.kind!=='circle') continue;   → STATE_TOGGLES
+    # index.html:6397         r.kind!=='circle'
+    # ```
+    # 把一行从 `action` 改成 `drag`，等于让它**从 ACTION_MAP 消失**（实测掉 92 条 / 41 模型 /
+    # 90 个 draw 区整区归零），是「拖得动了 / 点不动了」的等价交换 —— 不是补齐。
+    # 真源 `:614-615` 里 `updateDrag()` 与 `updateCircleDrag()` 并行、`:988-1011` trigger 段也并行
+    # ⇒ 拖动与动作触发、圆盘切档是**三件并行的事**，不该用单值 kind 二选一。
     #
-    # ## 例外（保持不抢）
-    # · `offset_circle` 非空 ⇒ 圆盘交互（真源 `:714 updateCircleDrag` 前置独立），交给后面分支
-    # · offset 全为 0 ⇒ 真源置 nil，不算拖动
-    # · `parameter` 为空/`empty` ⇒ 没有可驱动的参数
-    #
-    # ## 与「动作触发」不冲突
-    # 真源里 `updateDrag` 与 `triggerAction` 是**两个并行分支**（同一个 Live2dDrag 对象都做）。
-    # 页面 `ACTION_MAP` 建表**不看 kind**（只看 action/action_list/relation.map 或
-    # at.down|circle + target）⇒ 标成 drag 后动作仍能被收录并触发。
+    # ## 正确修法：加独立布尔字段 `dragable`
+    # ```
+    # extra['dragable'] = True   → DRAG_MAP 判定改为 `r.dragable || r.kind==='drag'`
+    # kind 保持原值          → ACTION_MAP / STATE_TOGGLES 完全不受影响
+    # ```
+    # 一处新增字段，三个消费者都保住。
     _ox_e = row.get('offset_x')
     _oy_e = row.get('offset_y')
     _oc_e = row.get('offset_circle')
@@ -502,8 +499,8 @@ def classify(row):
     _has_off = bool((_ox_e and _ox_e != 0) or (_oy_e and _oy_e != 0))
     _has_oc = _oc_e not in (None, '', '0', 0, '{}', '[]')
     if _has_off and (not _has_oc) and _p_e and _p_e != 'empty':
+        extra['dragable'] = True
         extra['dragAxis'] = 'x' if (_ox_e and _ox_e != 0) else 'y'
-        return 'drag', extra
 
     if not _override and at.get('circle'):
         extra['circle'] = True

@@ -179,13 +179,19 @@ function judgeRow(sk, r) {
       )) {
     return { ok: true, why: 'ACTION_MAP→fireTrigger', type, kind, draw };
   }
-  //   d) kind='drag' + 有 param → DRAG_MAP（onDown 起拖）
-  //      ⚠️ 这是全库最大的一类入口（269 行），v2 第一版漏了它，误报成不可达。
-  if (kind === 'drag' && r.param) {
-    return { ok: true, why: 'DRAG_MAP', type, kind, draw };
+  //   d) DRAG_MAP（onDown 起拖）
+  //      ⚠️ 2026-12-11 audit 指出：**`kind==='drag'` 不能当"可达"的证明** ——
+  //         `kind` 正是被修的那个字段，用它证明修好 = 同义反复（AGENTS.md 6.5 禁止的形态）。
+  //         ⇒ 本判据只能回答「**按页面当前的建表条件**，这行进不进得去」，
+  //            它**不是**"用户真能拖"的独立证据。
+  //         独立证据在 `verify_offset_drag_semantics.js`（真源 offset 非零）与
+  //         `verify_three_consumers.js`（三个消费者计数不变）。
+  //      页面建表条件（index.html:3337 改后）：
+  //         `(kind==='drag' || dragable===true) && draw && param`
+  if ((kind === 'drag' || r.dragable === true) && r.param) {
+    return { ok: true, why: 'DRAG_MAP(按页面条件)', type, kind, draw };
   }
-  //   e) kind='drag' 但 param 为空 → 真无入口（拖不了任何参数）
-  if (kind === 'drag' && !r.param) {
+  if ((kind === 'drag' || r.dragable === true) && !r.param) {
     return { ok: false, why: 'drag-without-param', type, kind, draw };
   }
   //   f) kind='circle' → STATE_TOGGLES
