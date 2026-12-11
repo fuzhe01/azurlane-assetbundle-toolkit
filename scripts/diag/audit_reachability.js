@@ -55,6 +55,25 @@ function hitAreasFor(skin) {
   return set;
 }
 
+// ── 模型侧事实：moc3 名字集合（判断 draw 是否真存在于模型）
+const MOC3_CACHE = {};
+function moc3NamesFor(skin) {
+  if (MOC3_CACHE[skin] !== undefined) return MOC3_CACHE[skin];
+  const p = path.join(L2D_DIR, skin, skin + '.moc3');
+  if (!fs.existsSync(p)) { MOC3_CACHE[skin] = null; return null; }
+  const buf = fs.readFileSync(p);
+  const names = new Set();
+  let cur = [];
+  for (let i = 0; i < buf.length; i++) {
+    const c = buf[i];
+    if (c >= 0x20 && c < 0x7f) cur.push(c);
+    else { if (cur.length >= 3) names.add(Buffer.from(cur).toString('latin1')); cur = []; }
+  }
+  if (cur.length >= 3) names.add(Buffer.from(cur).toString('latin1'));
+  MOC3_CACHE[skin] = names;
+  return names;
+}
+
 // ── 逐行判定
 function judgeRow(sk, r) {
   const draw = r.draw ? String(r.draw) : '';
@@ -79,14 +98,31 @@ function judgeRow(sk, r) {
     if (type === 10) {
       return { ok: true, why: 'passive:type10-perframe-auto', type, kind, draw };
     }
-    // c) type=7 且有 state_sets —— listener 状态设置行
-    //    localHit 命中不了它，但它由**别的区点击时广播 listener(通道2)** 消费
-    //    （index.html 里 _listenerApplyFor(2, {draw}) 按 draw 名广播；
-    //      state_sets 就是被广播写入的目标集合）。整库 81/82 行带 state_sets。
-    if (type === 7 && r.state_sets && Object.keys(r.state_sets).length) {
-      return { ok: true, why: 'passive:type7-listener-state', type, kind, draw };
+    // c) 有 state_sets —— 由 `_truthStateFor` 按**动作名/参数名**写入
+    //    （index.html:5257-5310），或由别的区点击时广播 listener 消费。
+    //    ⚠️ 2026-12-11 audit 指出：原判据只认 `type===7 && 有 state_sets`，
+    //       漏了非 type7 但同样带 state_sets 的行（实际 81 行里含多种 type）。
+    if (r.state_sets && Object.keys(r.state_sets).length) {
+      return { ok: true, why: 'passive:state-sets', type, kind, draw };
     }
-    // d) 有 param 且该 param 是模型真实参数名 —— 全局参数驱动行
+    // d) react_pos —— 视线/身体角度**每帧跟随鼠标**（index.html:9168-9218，
+    //    `_reactPosRows` 按 param 收，不看 draw）。audit 实测全库 99 行。
+    //    真源 103 行 react_pos 里 0 行有 action_trigger ⇒ 设计上就不是点击区。
+    if (r.react_pos_x || r.react_pos_y || r.reactX || r.reactY) {
+      return { ok: true, why: 'passive:react-pos', type, kind, draw };
+    }
+    // e) gyro 行 —— 设备倾斜驱动（l2d_runtime_meta.json 的 gyro 表，14 行）
+    if (r.gyro || r.gyro_x || r.gyro_y || r.gyro_z) {
+      return { ok: true, why: 'passive:gyro', type, kind, draw };
+    }
+    // f) **circle 行（无 draw）** —— `at.circle=true` 是「参数切档区」，
+    //    页面在 index.html:3051-3066 用 `at.circle && at.target` 处理，
+    //    不依赖 draw 名（真源 :121-131 的 offset_circle / circle 判定也是按坐标）。
+    //    audit 实测 6 行（sailimiye_2 ×2 / wuqi_3 / wuqi_3_hx / z13_2 / ougen_8）。
+    if (type === 2 && (r.at && r.at.circle === true)) {
+      return { ok: true, why: 'passive:circle-param-switch', type, kind, draw };
+    }
+    // f) 有 param 且该 param 是模型真实参数名 —— 全局参数驱动行
     //    （视线/呼吸/物理每帧写，不靠点击）。由 verify_nodraw_param_is_param.js 核实
     //    ：C 组 121 行里 116 行是该模型真实参数名，其余 5 行 trim 后或本就不存在。
     if (r.param) {
@@ -102,7 +138,22 @@ function judgeRow(sk, r) {
   // 环节 1：draw 是否在 HitAreas
   const ha = hitAreasFor(sk);
   if (!ha.has(draw)) {
-    return { ok: false, why: 'draw-not-in-HitAreas(localHit永不命中)', type, kind, draw };
+    // 拆两类：模型里根本没有这块（数据多余项） vs 模型有但没登记 HitAreas（可能漏配）
+    const mn = moc3NamesFor(sk);
+    const inMoc3 = mn ? mn.has(draw) : null;
+    if (!inMoc3) {
+      // 模型里根本没有这个名字 ⇒ 数据多余项（游戏里也点不到）
+      return { ok: false, why: 'draw-not-in-moc3-at-all', type, kind, draw };
+    }
+    // 在 moc3 里但不在 HitAreas —— 实测 6 行，全部是「draw 字段被填成了**参数名/网格名**」
+    //   dafeng_6/ParamDragX1,ParamDragY1  shuixinghao_2/ParamBox
+    //   yilishabai_6/ArtMesh297,298,299（kind=drag, param=ParamELLegR*Z）
+    // ⇒ 它们不是交互区名，是导出时把 param/artMesh 名写进了 draw。
+    //   若该行有 param ⇒ 属被动参数行（由物理/拖动通道按 param 处理）
+    if (r.param) {
+      return { ok: true, why: 'passive:draw-is-actually-param-name', type, kind, draw };
+    }
+    return { ok: false, why: 'draw-in-moc3-but-not-HitAreas(no-param)', type, kind, draw };
   }
 
   // 环节 3：找入口
@@ -118,8 +169,14 @@ function judgeRow(sk, r) {
   if (type === 15 && kind !== 'action') {
     return { ok: true, why: 't15-direct', type, kind, draw };
   }
-  //   c) action + 有 action/action_list/relation.map → ACTION_MAP → fireTrigger
-  if (kind === 'action' && (r.action || r.action_list || (r.relation && r.relation.map))) {
+  //   c) ACTION_MAP → fireTrigger
+  //      ⚠️ 2026-12-11 audit 指出：页面建表条件比「kind=action 且有 action」**更宽**
+  //         （index.html:3065-3067）：at.down/at.circle + at.target 数字也会被收进去。
+  //         原判据漏了这条 ⇒ mojiaduoer_3 4 行误报为 no-entry。
+  if (kind === 'action' && (
+        r.action || r.action_list || (r.relation && r.relation.map) ||
+        (r.at && (r.at.down || r.at.circle) && typeof r.at.target === 'number')
+      )) {
     return { ok: true, why: 'ACTION_MAP→fireTrigger', type, kind, draw };
   }
   //   d) kind='drag' + 有 param → DRAG_MAP（onDown 起拖）

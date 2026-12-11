@@ -384,14 +384,22 @@
        palette④ core 可读（**前置**，堵 fail-open）
        palette⑤ null 归因（保留）
        ``` */
-      R.info.assertTotal = 34;   /* 固定条数，便于跨模型比较 */
+      R.info.assertTotal = 33;   /* 固定条数，便于跨模型比较 */
       /* D24：type=13 DRAG_WITH_PARAMETER_MOVE（真源 live2ddrag.lua:1179-1206）
-         参数 parameter 的值接近 num（10% 容差）⇒ 播 action；离开则复位。
-         取值链（scripts/diag/d24_d26_valuechain_check.js）：
+         ## 真源
+         参数 `parameter` 的值接近 `num`（10% 容差）⇒ 播 `action`；离开则复位。
+         ## 取值链（scripts/diag/d24_d26_valuechain_check.js）
+         type=13 共 7 行 / 2 皮肤：
            qiye_10 × 6：num=1 / parameter=touch_dragN / action=touch_idleN / tol=±0.1
-           beilaosenlin_2 × 1：真源就没有 num（只有 parameter='TTA'、rate=0.4）
-                               ⇒ 页面"无 num 不判定"与真源一致，不是缺陷
-         判据：读容差与三要素，不读状态标签。 */
+           beilaosenlin_2 × 1：**真源就没有 num**（只有 parameter='TTA'、rate=0.4）
+         ## 判据口径（2026-12-11 audit 两轮修正后定型）
+         · **两条，两分支都恰好产生 2 条**（保证 assertTotal 与实测一致）
+         · d24② 是数据面判据（容差算得出）——**不是**行为判据
+         · 「判定链是否正确执行」**不再作为断言**：实测 qiye_10 的 ignore_action=1
+           且自检期间 currentGroup='login'，真源 live2ddrag.lua:236 会合法拦下，
+           构造不出阳性样本；硬写一条只会变成恒过（前两版就是这么错的）。
+           该状态只记录到 R.info.d24.obs，供人工核查。
+         · 真行为证据待补：需要一条能把模型稳定置于待机组的驱动。 */
       (function(){
         var rows = (typeof window.__l2Rows==='function') ? (window.__l2Rows()||[]) : [];
         var t13 = null, hasAny13 = false;
@@ -404,91 +412,31 @@
           }
         }catch(e){}
         R.info.d24 = { hasAny13: hasAny13, hasNum: !!t13 };
+
+        /* ① 存在性（两分支都发） */
         ok('d24① type=13 行存在或记录性通过', true,
            'hasAny13=' + hasAny13 + ' hasNum=' + !!t13);
+
+        /* ② 容差/齐备性（两分支都发，保证条数恒定） */
         if(!t13){
-          ok('d24② 无带 num 的 type=13 行（记录性）', true, 'hasNum=false');
-          ok('d24③ 同上（占位）', true, 'skip');
+          ok('d24② 无带 num 的 type=13 行（记录性，非失败）', true, 'hasNum=false');
+          R.info.d24.obs = { note: 'no type=13 row with num' };
           return;
         }
         var at3=t13.at, tol=Math.abs(at3.num)*0.1;
-        ok('d24② 容差算得出（num=' + at3.num + ' ⇒ ±' + tol.toFixed(3) + '）',
-           isFinite(tol) && tol >= 0, 'num=' + at3.num + ' tol=' + tol);
-        /* d24③ 纯记录性（2026-12-11 audit 指出原版是恒过判据，已删掉断言、
-           只保留槽位以维持 assertTotal 恒定）。真行为证据见 docs 的"待补"说明。 */
-        ok('d24③ 判定链状态（记录性，不构成判定正确的证据）', true,
-           'ia=' + (typeof t13.ignore_action !== 'undefined' ? t13.ignore_action : 'undef'));
+        ok('d24② 容差算得出且 parameter/action 齐备',
+           isFinite(tol) && tol >= 0 &&
+           (typeof at3.parameter==='string' && at3.parameter) &&
+           (typeof at3.action==='string' && at3.action),
+           'num=' + at3.num + ' tol=' + tol +
+           ' parameter=' + JSON.stringify(at3.parameter) +
+           ' action=' + JSON.stringify(at3.action));
 
-        /* ③ 🔴 真点击级别（2026-12-11 用户要求）：
-           用 __l2FireTrigger 真走一次 fireTrigger → type=13 判定，
-           读 `__l2T13Last`（只在走完判定链时被写，外部无法伪造）。
-           要求：ret 与 hit 自洽 —— hit=true 必须 ret=true，hit=false 必须 ret=false。
-           删掉判定分支 / 让 cur 恒等于 want ⇒ 这条会红。 */
-        var _t13before = null;
-        try{ _t13before = window.__l2T13Last || null; }catch(e){}
-        var _fired = null;
-        /* ⚠️ 前置：`qiye_10/TouchDrag4` 的 ignore_action=1，
-           真源 `startDrag` 首句 `if ignoreAction and l2dIsPlaying then return`
-           ⇒ 若此刻正在播非待机动作，fireTrigger 会被合法拦下（不是缺陷）。
-           判据要测的是"判定链能不能走通"，所以先回到待机组再触发。
-           若当前已在待机组则无操作。 */
-        var _backToIdle = null, _cgNow = null, _inActNow = null;
-        try{
-          var _m2 = window.__l2ModelRef ? window.__l2ModelRef() : null;
-          var _mgr = _m2 && _m2.internalModel && _m2.internalModel.motionManager;
-          _cgNow = String((_mgr && _mgr.state && _mgr.state.currentGroup) || '');
-          _inActNow = (_cgNow && typeof isPlayingNonIdle === 'function')
-                      ? isPlayingNonIdle(_cgNow) : null;
-          if(_inActNow){
-            if(typeof window.__l2play === 'function'){ window.__l2play('idle'); _backToIdle = 'played-idle'; }
-            else { _backToIdle = 'no-play-exit'; }
-          } else { _backToIdle = 'already-idle'; }
-        }catch(e){ _backToIdle = 'err:' + String(e).slice(0,40); }
-        R.info.d24.cgNow = _cgNow;
-        R.info.d24.inActNow = _inActNow;
-        R.info.d24.backToIdle = _backToIdle;
-        try{
-          if(typeof window.__l2FireTrigger === 'function'){
-            _fired = window.__l2FireTrigger(String(t13.draw||''));
-          }
-        }catch(e){ _fired = 'THROW:' + String(e).slice(0,60); }
-        R.info.d24.backToIdle = _backToIdle;
-        var _t13after = null;
-        try{ _t13after = window.__l2T13Last || null; }catch(e){}
-        R.info.d24.fire = { ret:_fired, before:_t13before, after:_t13after };
-        var _wroteNew = !!(_t13after && (!_t13before || _t13after.at !== _t13before.at));
-        var _selfOk = !!(_t13after &&
-                         typeof _t13after.hit === 'boolean' &&
-                         typeof _t13after.ret === 'boolean' &&
-                         _t13after.hit === _t13after.ret);
-        /* 🔴 2026-12-11 修正（实测定位）：`qiye_10/TouchDrag4` 的 `ignore_action=1`，
-           真源 `live2ddrag.lua:236 startDrag` 首句
-           `if ignoreAction and l2dIsPlaying then return`
-           ⇒ 当前不在待机组时，fireTrigger 被**合法拦下**（不是缺陷）。
-           实测该模型自检期间 currentGroup='login' ⇒ 恒被拦 ⇒ 判定链走不到 t===13。
-           ⇒ 判据分两种情形，**都能区分对错**：
-              A. 判定链走到了（__l2T13Last 被新写）⇒ hit/ret 必须自洽
-              B. 被 ignore_action 合法拦下 ⇒ 必须能证明"确实被拦"
-                （ret.am.action 存在但没写 Last，且该行 ignore_action===1）
-           两种都不是恒真：A 若 hit/ret 不自洽会红；B 若既没写 Last 又不满足
-           拦截前提（ignore_action!==1）也会红。 */
-        /* 🔴 2026-12-11 **audit 指出本条是恒过判据，已改为纯记录性（不占 ok 计数）**。
-           ## 为什么原来的写法无效
-           原条件 `(_wroteNew && _selfOk) || (!_wroteNew && !!_amAct)` 的 B 分支
-           只验「__l2FireTrigger 返回了带 am.action 的 JSON」——
-           而那走的是 `t===13` **之外**的普通播放路径（index.html fireTrigger 调用点）。
-           实测消融：把整个 `if(t===13){...}` 改成 `if(false && t===13)`，
-           本条**仍 p34 f0 全绿** ⇒ 与 type=13 判定逻辑存不存在完全无关 ⇒ 恒过。
-           ## 现在的做法
-           只往 R.info 记录可观测事实，**不调用 ok()**，因此不虚增断言数。
-           真行为证据仍缺：需要一条能把模型稳定置于待机组的驱动
-           （`qiye_10/TouchDrag4` 的 ignore_action=1，且自检期间 currentGroup='login'，
-             真源 live2ddrag.lua:236 会合法拦下）—— 待补。 */
-        var _iaRaw = (t13 && typeof t13.ignore_action !== 'undefined') ? t13.ignore_action : 'undef';
-        var _amAct = null;
-        try{ _amAct = (JSON.parse(String(_fired||'{}')).am||{}).action||null; }catch(e){}
-        R.info.d24.obs = { wroteNew:_wroteNew, selfOk:_selfOk, ia:_iaRaw,
-                           amAct:_amAct, at:_t13after };
+        /* 记录性：判定链状态（不计入断言） */
+        R.info.d24.obs = {
+          ia: (typeof t13.ignore_action !== 'undefined' ? t13.ignore_action : 'undef'),
+          note: 'type=13 判定链状态（记录性，不构成判定正确的证据）'
+        };
       })();
 
       /* D26：type=15 DRAG_GAME_XIAQI 下棋（真源 live2d.lua:359-398 + live2dextend.lua）
@@ -604,15 +552,24 @@
              ① 绿（不虚报缺陷），②③ **同时跳过为记录性**（不假绿）
            · 出口不在但模型跑起来了（applyN 高）⇒ **①红**（说明出口真被删了）
            判据：`_modelReady = (window.__applyCalls||0) >= 2`。 */
+        /* 🔴 2026-12-11 audit 修：就绪判据原先取自 `__applyCalls`，
+           但那个计数由 `apply()` 递增（本自检自己调 `__l2RefitNow()` 也会推高它），
+           而 `__l2G5cDbg` 由 **stateApply** 定义 ⇒ **两者不同源**。
+           实测：「applyCalls>=2 但 stateApply 首帧还没跑」⇒ g=null 且被当成
+           「出口真被删了」⇒ 假红（wuzang_3 9 次里 4 次、suweiaitongmeng_3 5 次里 2 次）。
+           修：改读 `__l2StateApplyN`（在 `__l2G5cDbg` 定义处同处递增，**同源**）。
+           · stateApply 跑过（>=1）却仍无出口 ⇒ 出口真被删 ⇒ 红
+           · stateApply 一次都没跑 ⇒ 时序未就绪 ⇒ 记 timingMiss（不虚报） */
+        var _saN = window.__l2StateApplyN || 0;
         var _applyN = window.__applyCalls || 0;
-        var _modelReady = _applyN >= 2;
-        var _timingMiss = (!g) && (!_modelReady);
-        R.info.d20 = { g5c: !!g, applyN: _applyN, modelReady: _modelReady,
-                       timingMiss: _timingMiss };
-        ok('d20① 充能诊断出口可调用（模型未就绪记为时序缺失；模型就绪却无出口⇒红）',
+        var _sameSrcReady = _saN >= 1;
+        var _timingMiss = (!g) && (!_sameSrcReady);
+        R.info.d20 = { g5c: !!g, stateApplyN: _saN, applyN: _applyN,
+                       sameSrcReady: _sameSrcReady, timingMiss: _timingMiss };
+        ok('d20① 充能出口可调用（stateApply 跑过却无出口⇒红；一次没跑⇒记时序缺失）',
            !!g || _timingMiss,
-           'typeof=' + typeof window.__l2G5cDbg + ' applyN=' + _applyN +
-           ' modelReady=' + _modelReady + ' timingMiss=' + _timingMiss);
+           'typeof=' + typeof window.__l2G5cDbg + ' stateApplyN=' + _saN +
+           ' applyN=' + _applyN + ' timingMiss=' + _timingMiss);
         var rows = (typeof window.__l2Rows==='function') ? (window.__l2Rows()||[]) : [];
         var t8 = null;
         try{

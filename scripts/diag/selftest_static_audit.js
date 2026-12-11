@@ -17,9 +17,9 @@
 //   · d30     : 3 条（有 apply / 无 apply 两个互斥分支，各 3 条）
 //   · d19     : 3 条（有 type3 / 无 type3 互斥，各 3 条）
 //   · palette : 4 或 5 条（needPalette 分支二选一）
-// 期望总数 = 7+3+3+3+3+3+3+3+3+4 = 33 或 34（palette 4/5）
+// 期望总数 = 7+3+3+3+3+4+2+3+4 = 32 或 33（palette 4/5）
 //
-// 判据：assertTotal 必须落在 [33, 34] 且与「各族一次执行数之和」相等。
+// 判据：assertTotal 必须落在 [32, 33] 且与「各族一次执行数之和」相等。
 // 只报调用点数而不换算，等于没校验。
 const fs = require('fs'), path = require('path');
 const p = path.resolve(__dirname, '../../gallery_src/l2d_selftest.js');
@@ -33,7 +33,7 @@ const EXPECT = {
   d30: 3,
   d19: 3,
   d20: 4,
-  d24: 3,
+  d24: 2,
   d26: 3,
   palette: 4,   // 4 或 5，取小值做下界
 };
