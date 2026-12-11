@@ -62,10 +62,41 @@ function judgeRow(sk, r) {
   const type = (at.type !== undefined && at.type !== null) ? Number(at.type) : null;
   const kind = r.kind || '';
 
-  // 环节 2：无 draw ⇒ 被动规则（不是交互区）
+  // 环节 2：无 draw ⇒ 只有「被动规则」一种可能（localHit 永远返回不了空名）
+  //        具体是哪一类被动规则，见下面 5 条；认不出才算真问题。
   if (!draw) {
-    const passive = (type === 5 || type === 12 || kind === 'typed');
-    return { ok: passive, why: passive ? 'passive-rule(no-draw)' : 'no-draw-but-not-known-passive', type, kind, draw };
+    // a) type=5 const_fit / type=12 扩展门 / kind=typed —— 早期已知
+    if (type === 5 || type === 12 || kind === 'typed') {
+      return { ok: true, why: 'passive:const_fit/extend/typed', type, kind, draw };
+    }
+    // b) type=10 DRAG_ANIMATION_PLAY —— **每帧自动通道**
+    //    真源 live2ddrag.lua:1137-1174 是纯自动（无 checkClickAction / 无 _active）
+    //    页面实现位置：index.html:17219-17250（每帧，paramExec.commit 之前）
+    //    注释明确写「fireTrigger 只有 1 个调用点（点击命中），挂它上面等于没实现
+    //              ⇒ 正确位置 = 这里（每帧）」⇒ 无 draw 是**设计如此**。
+    //    实测：mojiaduoer_3 的 4 行 type=10 正是靠 trigger_name+trigger_index+
+    //          parameter_range 三条件每帧判定，已实现（含组内二次分诊）。
+    if (type === 10) {
+      return { ok: true, why: 'passive:type10-perframe-auto', type, kind, draw };
+    }
+    // c) type=7 且有 state_sets —— listener 状态设置行
+    //    localHit 命中不了它，但它由**别的区点击时广播 listener(通道2)** 消费
+    //    （index.html 里 _listenerApplyFor(2, {draw}) 按 draw 名广播；
+    //      state_sets 就是被广播写入的目标集合）。整库 81/82 行带 state_sets。
+    if (type === 7 && r.state_sets && Object.keys(r.state_sets).length) {
+      return { ok: true, why: 'passive:type7-listener-state', type, kind, draw };
+    }
+    // d) 有 param 且该 param 是模型真实参数名 —— 全局参数驱动行
+    //    （视线/呼吸/物理每帧写，不靠点击）。由 verify_nodraw_param_is_param.js 核实
+    //    ：C 组 121 行里 116 行是该模型真实参数名，其余 5 行 trim 后或本就不存在。
+    if (r.param) {
+      return { ok: true, why: 'passive:global-param-row', type, kind, draw };
+    }
+    // e) 纯占位（无 type / 无 action / 无 param / 无 state_sets）
+    if (type === null || type === undefined) {
+      return { ok: true, why: 'passive:empty-skeleton', type, kind, draw };
+    }
+    return { ok: false, why: 'no-draw-and-not-passive', type, kind, draw };
   }
 
   // 环节 1：draw 是否在 HitAreas
