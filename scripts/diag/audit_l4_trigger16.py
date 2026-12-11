@@ -60,7 +60,10 @@ CAT = {
     9:("A","t===9 显式分支；verify_l4_type9_11.py 4/4（CLICK_PARAMETER 容差）"),
     10:("A","t===10 显式分支；verify_l4_type10.py 5/0（ANIMATION_PLAY）"),
     11:("A","t===11 显式分支；verify_l4_type9_11.py 4/4（CLICK_RANGE 区间）"),
-    12:("A","__l2ExtendN 出口；verify_l4_extend.py 4/0"),
+    # 2026-12-11 更正（audit-t12）：原证据写 "__l2ExtendN 出口"，
+    # 但该出口的唯一写入点已删除（全局并入那段），恒 undefined ⇒ 证据链断。
+    # 改引 __l2ExtendBlockedN（_gateBlocked ③ 区间命中时自增，仍有效）。
+    12:("A","__l2ExtendBlockedN 出口（_gateBlocked ③ 区间命中自增）；verify_l4_extend.py"),
     13:("A","t===13 显式分支；verify_l4_type13_5.py 4/4"),
     14:("B","flag 分支表 + type===14 收尾逻辑；audit_l2_flag_branches.py"),
     15:("D","2026-11-17 更正：9 行全 action=None（井字棋格位 a1/c3）=> 兜底无 action 可播，需游戏上下文（同 16）"),

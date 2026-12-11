@@ -36,9 +36,9 @@ type=12 的语义恰好是「额外的黑名单来源」⇒ **并进去**，不�
 
 ## 判据
 ```
-E1 有 type=12 的模型：装载门控后 __l2ExtendN > 0（证明合并分支真的跑了）
+E1 有 type=12 的模型：区间命中时 __l2ExtendBlockedN > 0（证明 _gateBlocked ③ 真的拦了）
 E2 type=12 的 ignore 里的动作名 ⇒ _gateBlocked 为 true
-E3 阴性：没有 type=12 的模型 ⇒ __l2ExtendN == 0，且门控行为不受影响
+E3 阴性：没有 type=12 的模型 ⇒ __l2ExtendBlockedN == 0（不拦）
 E4 阴性：type=12 的 ignore 里没有的动作名 ⇒ 不被拦（证明不是一刀切）
 ```
 """
@@ -124,15 +124,21 @@ def main():
         if not wait_ready(pg):
             rec('E1 type=12 合并分支执行', None, 'not ready')
         else:
+            # 🔴 2026-12-11 修（audit-t12 指出的回归）：
+            #   原读 __l2ExtendN —— 它唯一写入点在被删的「全局并入」那段里，
+            #   删除后恒 undefined ⇒ E1 恒红、E3 恒绿（假绿，零区分力）。
+            #   改读 __l2ExtendBlockedN：_gateBlocked ③ 逐行判区间命中时才自增，
+            #   是 type=12 唯一仍有效的运行时计数出口。
+            pg.ev("try{window.__l2ExtendBlockedN=0;}catch(e){}")
             pg.ev("window.__l2play&&window.__l2play('%s')" % act)
             time.sleep(1.5)
-            n = pg.ev("String(window.__l2ExtendN||0)")
+            n = pg.ev("String(window.__l2ExtendBlockedN||0)")
             try:
                 n = int(n)
             except Exception:
                 n = -1
             rec('E1 type=12 合并分支执行', n > 0,
-                '__l2ExtendN=%d（>0 证明 ignore 被并进门控）' % n)
+                '__l2ExtendBlockedN=%d（>0 证明区间命中并拦下）' % n)
 
             # E2：type=12 的 ignore 里的动作名必须被拦
             probe = (ig_list or [None])[0]
@@ -170,15 +176,16 @@ def main():
             if not wait_ready(pg):
                 rec('E3 阴性(无 type=12)', None, 'not ready')
             else:
+                pg.ev("try{window.__l2ExtendBlockedN=0;}catch(e){}")
                 pg.ev("window.__l2play&&window.__l2play('%s')" % act2)
                 time.sleep(1.5)
-                n = pg.ev("String(window.__l2ExtendN||0)")
+                n = pg.ev("String(window.__l2ExtendBlockedN||0)")
                 try:
                     n = int(n)
                 except Exception:
                     n = -1
                 rec('E3 阴性(无 type=12)', n == 0,
-                    '__l2ExtendN=%d（应为 0，证明不误合并）' % n)
+                    '__l2ExtendBlockedN=%d（应为 0，证明无 type=12 时不拦）' % n)
         finally:
             try:
                 pg.close()
