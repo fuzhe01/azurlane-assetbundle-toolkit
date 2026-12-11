@@ -1,6 +1,6 @@
 # 碧蓝航线 AssetBundles 解包项目 — 进度总结
 
-**生成时间**: 2026-12-11（§2.23 初版过度已回滚；§2.24 改用 dragable 字段保住三个消费者）
+**生成时间**: 2026-12-11（§2.23~2.25 三轮修正合并；480→407 行）
 
 > **📦 历史流水已外迁**（2026-11-29 ~ 12-04 的已完成记录，原第 5-211 行）
 > → [docs/archive/PROJECT_STATUS_历史流水_20261129-1204_外迁_20261211.md](docs/archive/PROJECT_STATUS_历史流水_20261129-1204_外迁_20261211.md)
@@ -102,73 +102,63 @@
 
 **DragMachine 三处要点**：撤回 moc3 钳制（§647 加反了）/ 落笔改直写 `_parameterValues`（Cubism setter 会钳，游戏不会）/ 累加基准读持久目标值 `parameterTargetValue`。实测 `tgt` 1→2→3→4→5 而 `core` 停 3。**对账表硬约束**：没有真源行号的禁止标 ✅ ⇒ 已取代 `docs/audit_siren_vs_ours_20261130.md`（该表只写 SIREN 行号、无我们的实现行号）。
 
-## 2.24 改用 dragable 字段（修正 §2.23 的过度修改）2026-12-11 ✅
+## 2.23~2.25 拖动分类三轮修正：kind→dragable→param（2026-12-11）✅
 
-### 审核抓到的三点（全部成立）
-
-```
-① 提交信息「ACTION_MAP 不看 kind」是假的 —— index.html:2983 就是
-   if(r.kind!=='action') continue;
-   kind 被**四个**消费方同时当唯一门禁：
-     :2964/:2983 ACTION_MAP · :3337 DRAG_MAP · :3588 STATE_TOGGLES · :6397
-   直接改 kind ⇒ ACTION_MAP 2969→2877（-92），41 模型受影响
-② circle→drag 4 行使 STATE_TOGGLES 丢 4 条（jianye_4/wuerlixi_3 基础层归零）
-   「at 字段保留 ⇒ 切档仍工作」不成立：at.circle 全库只 1 处真引用且被 kind 门挡死
-③ 真源 :437/:478 circle 是「点击切换（target→startValue）」，不是拖动
-```
-
-### 修法：加独立字段，不动 kind
+### 真源（`live2ddrag.lua`，逐字核过）
 
 ```
-导出器  _has_off and not _has_oc and param → extra['dragable']=True（不 return 'drag'）
-页面    :3337  (r.kind==='drag' || r.dragable===true) && draw && param
+:688-704  updateDrag:  if not offsetX and not offsetY then return end    ← offset 是前提
+                       offsetDragX = offsetDragTargetX + (dx)/offsetX    ← offset 是分母
+:693/706  slot1 = nil → if slot1 then 恒假   ⇒ **updateDrag 从不读 parameter**
+:235-238  startDrag:   只拦 ignoreAction+l2dIsPlaying，**不看 type**
+:30-31    offsetX==0 ⇒ 置 nil（全 0 等价于没有）
+:437/:478 circle: target==parameterTargetValue ⇒ target=startValue（**点击切换**，非拖动）
 ```
 
-### 结果
+### 三轮修正（每一轮都被审核推翻上一轮）
+
+| 轮 | 做法 | 结果 |
+|---|---|---|
+| 1 | 105 行 `kind` 直接改成 `drag` | ❌ 过度：kind 被**四个**消费方当唯一门禁（`:2964/:2983` ACTION_MAP、`:3337` DRAG_MAP、`:3588` STATE_TOGGLES、`:6397`）⇒ ACTION_MAP −92、circle 丢 4 条 |
+| 2 | 加独立字段 `dragable`，kind 不动 | ✅ ACTION_MAP 2969→2969、STATE_TOGGLES 368→368 不变；但覆盖只有 61/105（41 行 param 空） |
+| 3 | `_override` 保留 param（若它也是模型参数） | ✅ 覆盖 61→**101**/105 |
+
+### 最终形态
 
 ```
-ACTION_MAP    2969 → 2969  ✅ 不变
-DRAG_MAP       254 →  315  ✅ +61
-STATE_TOGGLES  368 →  368  ✅ 不变
-dragable=true 361 行（drag 256 / action 92 / type7 9 / circle 4）
-circle 4 行 kind 保持 circle 且 dragable=true ⇒ 切档与拖动并存
+导出器  classify()：offset 非零 + 无 offset_circle + param → extra['dragable']=True
+                    parameter 命中动作组名但在 moc3_param_ranges 里
+                    ⇒ extra['param']=pname0 + extra['param_also_action']=True
+        build()  ：清空 param 的条件 = `param_was_action and not param_also_action`
+页面    :3349   `(r.kind==='drag' || r.dragable===true) && draw && param`
+        :6096   d30 取值 **state_sets 优先 → core 次选**（真源用 parameterTargetValue 目标值）
 ```
 
-### 独立验证（不看 kind）
+### 最终数字
 
 ```
-① 真源 offset 非零：105/105 ✅
-② 105 行 kind!=='drag'，只能靠 dragable 进表 ⇒ 字段确已写入 ✅
-③ 复刻 dragForAll 真取表：61/105 取到
-   剩 41 行 param 为空（_override 把 parameter 与动作组同名时清空了 param）—— 既有缺陷
-   另 3 行 draw 不在 HitAreas（数据问题）
+kind: action 2987 / circle 414 / drag 256 / global 124 / type7 83 / none 36 / typed 34
+dragable=true: 361 行
+ACTION_MAP 2969→2969 不变 · DRAG_MAP 254→355 (+101) · STATE_TOGGLES 368→368 不变
+dragForAll 覆盖 101/105（剩 1 行参数不在模型表 + 3 行 draw 不在 HitAreas）
 ```
 
 ### 页面回归
 
 ```
-wuzang_3 / qiye_10（连续 4 次含 a1r1）/ guanghui_7 → 全部 p33 f0
+wuzang_3 / qiye_10 / suweiaitongmeng_3 / guanghui_7(×2) → 全部 p33 f0
 ```
 
-详见 `docs/DRAGABLE_FIELD_FIX.md`
-
-### 新遗留：`_override` 清空 param 的过度判断（41 行）
+### 本轮教训（三次都被审核抓到）
 
 ```
-baerdimo_6/TouchDrag1  parameter="touch_drag1"  action_trigger.action="touch_drag1"（同名）
-导出器的 _override 判定"它其实是动作名" ⇒ 设 action、清空 param
-⇒ DRAG_MAP 的 `&& r.param` 挡住 ⇒ 这 41 行拖不动
-真源 updateDrag 需要 parameter 作驱动目标，与"能不能播动作"是两件事
+① 单值字段承载多个互斥语义 ⇒ 改一个塌三个。要扩能力，**加字段**比改标签安全。
+② 提交信息里的技术断言必须自己验过再写（我写过「ACTION_MAP 不看 kind」，是假的）。
+③ 「数字变好了」不能当独立验证 —— 用被改字段算出来的差值等于自证。
 ```
 
-## 2.23 105 行拖动被标错类：**初版修法过度，已被 §2.24 取代**（2026-12-11）
+详见 `docs/DRAG_KIND_MISCLASSIFICATION_FIX.md` / `docs/DRAGABLE_FIELD_FIX.md`
 
-真源确认（`live2ddrag.lua:688-704`）：`offset_x/y` 非零 ⇔ 能拖（offset 是分母），
-`startDrag` 只看 `ignoreAction+l2dIsPlaying`，与 `type` 无关 —— 这一结论**成立并保留**。
-
-但初版把 105 行的 `kind` 从 `action/type7/circle` 直接改成 `drag`：
-`kind` 被页面**四个消费方**当唯一门禁（`ACTION_MAP` / `DRAG_MAP` / `STATE_TOGGLES` / `:6397`），
-一改就塌三个 ⇒ ACTION_MAP -92 条、circle 4 行丢切档。**已回滚，改用 §2.24 的 `dragable` 字段。**
 
 ## 2.22 24 行 draw 不在模型定性 + 可达性普查 v2（2026-12-11）✅
 
