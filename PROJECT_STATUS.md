@@ -102,6 +102,29 @@
 
 **DragMachine 三处要点**：撤回 moc3 钳制（§647 加反了）/ 落笔改直写 `_parameterValues`（Cubism setter 会钳，游戏不会）/ 累加基准读持久目标值 `parameterTargetValue`。实测 `tgt` 1→2→3→4→5 而 `core` 停 3。**对账表硬约束**：没有真源行号的禁止标 ✅ ⇒ 已取代 `docs/audit_siren_vs_ours_20261130.md`（该表只写 SIREN 行号、无我们的实现行号）。
 
+## 2.26 剩余 11 行定性 + `type=2 + at.target` 点击写目标（2026-12-11）✅
+
+> 判据、阴性对照与未闭环项全文：[CLICK_WRITE_TARGET_11_ROWS.md](docs/CLICK_WRITE_TARGET_11_ROWS.md)
+
+| 指标 | 数值 |
+|---|---|
+| 普查不可达行 | 35 → **24**（全部为 `draw-not-in-moc3-at-all`，已定性数据多余项） |
+| 其中真缺陷 | **5 行**（`pizibao_2` TouchDrag10/11/13/14、`beilaosenlin_2` TouchDrag9） |
+| 其余 6 行 | 2 行真源惰性（`type=nil` 无 offset）+ 3 行 listener/follower + 1 行只有 `listener_data` |
+| 自检总条数 | 33 → **35**（新增 `d36` 族 2 条） |
+| 回归 | `wuzang_3` / `qiye_10` / `suweiaitongmeng_3` / `guanghui_7` / `pizibao_2` 全 `p35 f0` |
+| 载荷判据 | `d36②` 读 core 参数前后差：`0 → 1`（= `at.target`），阴性对照回退后 `0 → 0` 变红 |
+| 本轮抓到的接线 bug | `__l2ApplyDownTarget=(row)=>_applyDownTarget(row)` **丢第二个参数** ⇒ `fromClick=undefined` ⇒ 恒早退（DoD 6.5「定义存在≠调用可达」） |
+
+真源口径：`live2ddrag.lua:470-509` 的 `elseif not actionTrigger.action` 分支**不要求 `down`**；
+`down` 只决定按下(`:1403`)/松开(`:1413` 位移<30px、`:1414` <0.5s)触发，不决定写不写目标值。
+`:483` 当场 `setTriggerActionFlag(false)`，`:1327` 冷却=`limit_time` 秒。
+`revert<=0` 时永不回弹（`:283` 只在 `revert>0` 设 `parameterToStart`，`:928` 无它则 `checkReset` 不动作）。
+
+⚠️ 未闭环：`d36①` 的可点坐标取样随仪器时序抖动（`allN` 0/19/129 三种都出现过），
+且**阴性对照里不变** ⇒ 零区分力，已降级为记录性断言（标题标记 `D36-GEO-NA`/`D36-GEO-POK`）。
+待查：`localHit` 在自检时刻只覆盖 2-4 个区名（模型有几十个 HitAreas）。
+
 ## 2.23~2.25 拖动分类三轮修正：kind→dragable→param（2026-12-11）✅
 
 ### 真源（`live2ddrag.lua`，逐字核过）

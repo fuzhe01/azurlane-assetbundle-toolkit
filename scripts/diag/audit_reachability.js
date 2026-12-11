@@ -122,8 +122,24 @@ function judgeRow(sk, r) {
     if (type === 2 && (r.at && r.at.circle === true)) {
       return { ok: true, why: 'passive:circle-param-switch', type, kind, draw };
     }
-    // f) 有 param 且该 param 是模型真实参数名 —— 全局参数驱动行
-    //    （视线/呼吸/物理每帧写，不靠点击）。由 verify_nodraw_param_is_param.js 核实
+    // f2) `listener_data`（无 `state_sets` 的 type=7 行）—— 同一机制的另一种导出形态。
+    //    ougen_8 idx24 实测只有 `listener_data.change`、没有 `state_sets`，
+    //    而页面 `_zoneStateFor`（index.html:5594）**直接读 `listener_data.change`**
+    //    ⇒ 它同样被驱动，不是"不可达"。原判据只认 `state_sets`，漏了这 1 行。
+    if (r.listener_data && r.listener_data.change) {
+      return { ok: true, why: 'passive:listener-data', type, kind, draw };
+    }
+    // g) **type==nil 且无 offset** ⇒ 真源三段全部早退，这一行是**惰性行**：
+    //    · live2ddrag.lua:1333  `if actionTrigger.type == nil then return false`（动作不可触发）
+    //    · live2ddrag.lua:689   `if not offsetX and not offsetY then return`（拖动不写）
+    //    · live2ddrag.lua:662-663 `else _parameterUpdateFlag = false`（参数不写）
+    //    ⇒ 游戏里点它/拖它**什么都不发生**，页面没有入口是**与真源一致**，不是缺陷。
+    if ((type === null || type === undefined)
+        && !(r.offset_x) && !(r.offset_y)
+        && !(r.at && typeof r.at.target === 'number')) {
+      return { ok: true, why: 'passive:typeless-inert', type, kind, draw };
+    }
+//    （视线/呼吸/物理每帧写，不靠点击）。由 verify_nodraw_param_is_param.js 核实
     //    ：C 组 121 行里 116 行是该模型真实参数名，其余 5 行 trim 后或本就不存在。
     if (r.param) {
       return { ok: true, why: 'passive:global-param-row', type, kind, draw };
@@ -168,6 +184,60 @@ function judgeRow(sk, r) {
   //   b) type=15 且 kind 非 action → __l2FireTrigger 的 t15 直通
   if (type === 15 && kind !== 'action') {
     return { ok: true, why: 't15-direct', type, kind, draw };
+  }
+  //   b1) **type==nil 且无 offset / 无 target ⇒ 惰性行**（有 draw 也一样）
+  //      真源三段全部早退，点它/拖它都不产生效果：
+  //      · :1333 `if actionTrigger.type == nil then return false`
+  //      · :689  `if not offsetX and not offsetY then return`
+  //      · :662-663 `else _parameterUpdateFlag = false`
+  //      ⇒ 页面没有入口 = **与真源一致**。实测 2 行：guandao_2/TouchDrag1、xiafei_4/TouchDrag9
+  //      （它们的 `param` 是真实 moc3 参数名，但**没有任何通道写它**）。
+  if ((type === null || type === undefined)) {
+    const _ox = (typeof r.offset_x === 'number') ? r.offset_x : 0;
+    const _oy = (typeof r.offset_y === 'number') ? r.offset_y : 0;
+    const _tg = (r.at && typeof r.at.target === 'number');
+    if (_ox === 0 && _oy === 0 && !_tg && !r.action && !r.action_list) {
+      return { ok: true, why: 'passive:typeless-inert', type, kind, draw };
+    }
+  }
+  //   b2) type=7 LISTENER / type=13 WITH_PARAMETER_MOVE —— **不靠自身 draw 的点击入口**
+  //      · type=7：真源 :1109-1112 的判据是 `_listenerTrigger`，**不是 `_active`** ⇒
+  //        它由监听事件（参数/动作/idle 变化）驱动，不依赖"自己被点中"。
+  //        state_sets / listener_data 由页面的 `_truthStateFor`（:5276-5310）与
+  //        `_zoneStateFor`（:5594）按动作名/参数名写入 ⇒ 带 draw 也不说明需要点击入口。
+  //      · type=13：真源 :1179-1206 是「按 `at.parameter` + `rate` 跟随」的从动行，
+  //        自己没有独立入口（同 draw 的 drag/action 兄弟行提供可达性）。
+  //      audit 实测：yuekechengii_3 的 TouchDrag6/7 各 2 行、beilaosenlin_2 的 TouchDrag11。
+  if (type === 13) {
+    // 从动行：只按 `at.parameter` + `rate` 跟随（真源 :1179-1206），不需要 state 表。
+    if (!(r.at && r.at.parameter)) {
+      return { ok: false, why: 'type13-without-at.parameter', type, kind, draw };
+    }
+    return { ok: true, why: 'passive:type13-follower', type, kind, draw };
+  }
+  if (type === 7) {
+    const driven = (r.state_sets && Object.keys(r.state_sets).length)
+      || (r.listener_data && r.listener_data.change);
+    return driven
+      ? { ok: true, why: 'passive:listener', type, kind, draw }
+      : { ok: false, why: 'listener-no-state', type, kind, draw };
+  }
+  //   b3) **`type=2 + at.target`（无 action）⇒ 点击写目标**
+  //      真源（live2ddrag.lua，逐字）：
+  //      ```lua
+  //      :1022 elseif slot1 == DRAG_CLICK_ACTION then
+  //      :1023     if slot0:checkClickAction() then   ← :1413 位移<30 且 :1414 时长<0.5
+  //      :470  elseif not slot0.actionTrigger.action then
+  //      :474      slot7 = slot0.actionTrigger.target or nil
+  //      :499      if slot7 then setTargetValue(slot7) end
+  //      ```
+  //      `down` 只决定**何时**触发（:1403 按下 / :1413 松开），不决定写不写。
+  //      页面实现：onUp 的点击分支按 `at.target 数字 && !down && !circle && !action`
+  //      调 `_applyDownTarget(row, true)`（2026-12-11 新增，index.html onUp 段）。
+  //      audit 实测 5 行：pizibao_2 TouchDrag10/11/13/14、beilaosenlin_2 TouchDrag9。
+  if (typeof (r.at && r.at.target) === 'number' && !r.action && !r.action_list
+      && !(r.at && r.at.down) && !(r.at && r.at.circle)) {
+    return { ok: true, why: 'click-write-target(onUp)', type, kind, draw };
   }
   //   c) ACTION_MAP → fireTrigger
   //      ⚠️ 2026-12-11 audit 指出：页面建表条件比「kind=action 且有 action」**更宽**

@@ -12669,11 +12669,19 @@ window.__l2MotionTime = function(){
        真源 :507 `revertResetFlag = true` ⇒ 回 `start_value`。
        这里按 `revert`(ms) 定时回弹，用 `paramExec` 单一出口写，避免多写者抢参数。 */
     const DOWN_TARGET={};   /* 区名(lower) → {pn, atMs} */
-    const _applyDownTarget=(row)=>{
+    const _applyDownTarget=(row,fromClick)=>{
       try{
         if(!row) return false;
         const at0=row.at||row;
-        if(!at0.down) return false;
+        /* 🔴 2026-12-11：真源 :470-509 的分支**不要求 `down`**
+           ```lua
+           :470  elseif not slot0.actionTrigger.action then
+           :474      slot7 = slot0.actionTrigger.target or nil
+           :499      if slot7 then setTargetValue(slot7) end
+           ```
+           `down` 只决定**何时**触发（:1403 按下即触发 / :1413 松开且位移<30px、<0.5s），
+           不决定「写不写目标值」。`fromClick=true` 是 onUp 的点击（松开）路径。 */
+        if(!at0.down && !fromClick) return false;
         const tv=(typeof at0.target==='number')?at0.target
                  :((typeof row.target==='number')?row.target:null);
         if(tv===null) return false;
@@ -12688,19 +12696,28 @@ window.__l2MotionTime = function(){
         const ix=cm.getParameterIndex(String(pn));
         if(ix<0) return false;
         cm.setParameterValueByIndex(ix, tv);
-        /* 记复位时刻：真源 revert 单位 ms（数据里 revert=150） */
+        /* 🔴 2026-12-11：真源 `setParameterRevert`(:283) 只在 `revert>0` 时设
+           `parameterToStart`，`checkReset`(:928) 没有它则**永不回弹**。
+           修前对 `revert<=0` 的行按 150ms 缺省回弹（与真源不符）。
+           本轮核对：`down + at.target` 且无 action 的行里 `revert<=0` 的 **0 行**
+           （见 scripts/diag/verify_11_rows_valuechain.js 的 C 段）⇒ 既有行为零变化。 */
         const rev=(typeof row.revert==='number'&&row.revert>0)?row.revert
-                 :((typeof at0.revert==='number'&&at0.revert>0)?at0.revert:150);
+                 :((typeof at0.revert==='number'&&at0.revert>0)?at0.revert:0);
         const key=String(row.draw||'').toLowerCase();
-        DOWN_TARGET[key]={pn:String(pn), ix:ix, start:(typeof row.start_value==='number'?row.start_value:0),
-                          revertAt:performance.now()+rev};
+        if(rev>0){
+          DOWN_TARGET[key]={pn:String(pn), ix:ix, start:(typeof row.start_value==='number'?row.start_value:0),
+                            revertAt:performance.now()+rev};
+        }
         try{ window.__l2DownTargetDbg={draw:row.draw, pn:String(pn), wrote:tv, revertIn:rev}; }catch(e){}
         return true;
       }catch(e){ return false; }
     };
     /* 每帧把到期的 down-target 复位（真源 :507 revertResetFlag） */
     /* `_tickDownTarget` 已迁入 l2d_clickresp.js */
-    try{ window.__l2ApplyDownTarget=(row)=>_applyDownTarget(row); }catch(e){}
+    /* ⚠️ 2026-12-11：导出必须**转发 `fromClick`** —— 原来写成 `(row)=>_applyDownTarget(row)`，
+       第二个参数被丢掉 ⇒ 点击行永远走回 `!at0.down` 的早退（实测 `rt=false`、core 0→0）。
+       这正是 AGENTS.md 6.5「定义存在 ≠ 调用可达」的形态：真调用一次才抓到。 */
+    try{ window.__l2ApplyDownTarget=(row,fromClick)=>_applyDownTarget(row,fromClick); }catch(e){}
 
     /* ★ 2026-11-13（G5）：判定「出口返回的行是否可用」。
        ## 为什么不能只判 `r.action`
@@ -19920,6 +19937,60 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
               return;                                 /* 已排入 0.1s 后触发 */
             }
           }
+          /* ═══ 🔴 2026-12-11：`type=2 + at.target` 且无 action/down/circle ⇒ 点击写目标 ═══
+             ## 真源（live2ddrag.lua，逐字）
+             ```lua
+             :1022 elseif slot1 == Live2DPainting.DRAG_CLICK_ACTION then
+             :1023     if slot0:checkClickAction() then
+             :1024         slot0:onEventCallback(Live2DPainting.EVENT_ACTION_APPLY, ...)
+             :1401 checkClickAction: firstStop 分支
+             :1413     slot1 = |up.x-down.x| < 30 and |up.y-down.y| < 30
+             :1414     slot2 = upTime - downTime < 0.5
+             :1416     if not down and slot1 and slot2 then ...
+             :470  elseif not slot0.actionTrigger.action then     -- 没有 action 的行
+             :474      slot7 = slot0.actionTrigger.target or nil
+             :499      if slot7 then
+             :500          slot0:setTargetValue(slot7)            -- ★ 写目标
+             :483      slot0:setTriggerActionFlag(false)          -- ★ 当场解互斥锁
+             ```
+             `down` 只决定**何时**触发（:1403 按下 / :1413 松开），不决定写不写。
+             本支触发点 = onUp 的 `isClick`（已按 30px / 0.5s 判，见 :19887-19889）。
+             ## 数据（全库 10 行 `at.target` 数字且无 action；5 行落本口径）
+             ```
+             pizibao_2       TouchDrag10/11/13/14  at={target:1,type:2} param=touch_drag10..14
+             beilaosenlin_2  TouchDrag9            at={target:1,time:1,type:2} param=dxyfjk3
+             ```
+             （另 5 行有 `kind=drag` 的 offset 兄弟行 ⇒ 已由 DRAG_MAP 覆盖，不在此列）
+             ⇒ 修前这 5 行**一条通道都进不去**：ACTION_MAP 要求 `at.down || at.circle`
+                （:3065-3067），DRAG_MAP 要求 `param` + `drag`/`dragable`，STATE_TOGGLES 要
+                `kind==='circle'` ⇒ 点下去什么都不发生；真源是「点一下把参数推到 target」。
+             ## 冷却与互斥锁
+             :1327 `nextTriggerTime = limitTime` ⇒ 冷却 `limit_time` 秒（这里 1 秒）；
+             :483 立刻 `setTriggerActionFlag(false)` ⇒ 互斥锁**当场释放**
+             （这行没有动作可播，等不到「动作播完」）。
+             ⇒ `_coolMark(name, limit)` 之后立刻 `_coolRelease(name)`。 */
+          try{
+            const _nmT=String(name).toLowerCase();
+            const _rowsT=((KEY2ROWS_CACHE&&KEY2ROWS_CACHE[sk.key])||[]).filter(r=>r
+              && String(r.draw||'').toLowerCase()===_nmT
+              && r.at && typeof r.at.target==='number'
+              && !r.at.down && !r.at.circle
+              && !r.action && !r.action_list);
+            if(_rowsT.length && !_coolBlocked(name)){
+              const _rT=_rowsT[0], _atT=_rT.at||{};
+              if(_applyDownTarget(_rT, true)){
+                const _limT=(typeof _rT.limit_time==='number'&&_rT.limit_time>0)?_rT.limit_time
+                           :((typeof _atT.limit_time==='number'&&_atT.limit_time>0)?_atT.limit_time:0.2);
+                try{ _coolMark(name, _limT); _coolRelease(name); }catch(e){}
+                try{ window.__l2ClickTargetDbg={draw:_rT.draw, target:_atT.target,
+                      param:_rT.param, limitSec:_limT, at:performance.now()}; }catch(e){}
+                const _pillT=document.getElementById('l2Hit');
+                if(_pillT) _pillT.textContent='部位 '+_rT.draw+' → 参数推送（点击写目标）';
+                try{ window.__l2ClickTargetN=(window.__l2ClickTargetN||0)+1; }catch(e){}
+                return;
+              }
+            }
+          }catch(e){ try{ window.__l2ClickTargetErr=String(e).slice(0,120); }catch(e2){} }
         }
       }
     /* ═══ 🔴 2026-12-08：判「这个参数是不是累加型（kind=1）」═══
