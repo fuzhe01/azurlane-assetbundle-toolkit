@@ -1,213 +1,10 @@
 # 碧蓝航线 AssetBundles 解包项目 — 进度总结
 
-**生成时间**: 2026-12-07（+ renderLive2D 十三批拆分收口：10 模块 / 51 函数 / 页面 −959 行）
+**生成时间**: 2026-12-11（+ §2.16 D35 idle 门控三字段修复：1/1/208 数据链 PASS）
 
-> **🆕 2026-12-04 全库冗余清理（§2.14）**
-> - **A 级（零风险，9.88 GB）**：`.diag/cubism_unity/` 下 3 份 `UnitySetup64-2022.3.39f1*.exe`
->   抽样哈希**完全相同**（头/中/尾各 16 MB，`95588C23|1A04BF1E|C9A5EA99`），Unity 已装好在
->   `D:\Unity 2022.3.39f1`（`Unity.exe -version` → `2022.3.39f1`，许可证在
->   `%LOCALAPPDATA%\Unity\licenses\UnityEntitlementLicense.xml`）⇒ 安装包无保留价值。
->   另删 `.tmp` 续传残渣 48 MB、UnityHub 安装包 184 MB、`CubismUnityComponents-5-r.4.zip` 14 MB。
-> - **297 个 Unity batchmode 编译日志**（55.3 MB）→ 打包 `unity_compile_logs_20261204.zip`
->   （3.6 MB，297/297 条目回读校验）后删除；文档/脚本引用数 **0/297**。
-> - **`.diag` 顶层散落代码**：`check_diag_hygiene.py --archive` → `orphans_20261204_5.zip`，复查 `[PASS]`。
-> - **`scripts/diag` 零引用脚本**：⚠️ **判据复核推翻首轮结论**——初版索引（按 basename 全库子串）
->   报 753 个零引用，复核发现有 131 个是**假阴性**（`wf16_regression.py` 等编排器用字符串列表
->   引用脚本名，不是 import）。修正后**严格零引用 622 个 / 1600**，已打包
->   `.diag/cleanup/diag_zero_ref_scripts_20261204.zip`（622/622 md5+长度回读校验）后 `git rm`。
-> - **`check_paths` 基线本就是红的**：`git stash` 对照实测，清理前 **985** 个违规 → 清理后 **418** 个
->   （删除让违规数**减少 567**）。⚠️ 该闸门当前状态为 FAIL 属**既有基线漂移**，不是本轮引入。
->   `check_doc_numbering`（exit=2）同样在基线态复现。
->
-> **第一批未处理项已在第二批结清（§2.15）**：13 个死 profile 2.79 GB 已删、`gv_*` 269 MB 已删、
-> `siren_main.zip` 10.4 MB 已删、15 篇 DIAG 文档已归档。仅 `edge_cdp`（1.18 GB，被孤儿进程占用）
-> 与 `story_review.md`（活跃复核清单）保留。
-
-> **🆕 2026-11-30 晚 A1~C 阶段（§594）**
-> - **A1 电视「只能点一次」根因定案**：无 action 的区**不广播 listener**
->   → `TouchDrag23/24` 点了不写 `state_sets`。已修（`__l2FireTrigger` + 真实点击路径两处广播通道 2）。
->   实测 `touch_drag26` 从恒 0 → 1→2→3→4 累加。
->   第二层未修：电视区 drawable 在 y≈700 画布外、`vis=false`，玩家点不到 ⇒ 归入图标系统（B）。
-> - **去钳位关闭**：修正 `[段数,op,x,y]` 解析后全库 70949 条曲线 **0 例越界**（上版 42423 是解析 bug）。
-> - **专属图标影响面**：`ship_l2d_tips.json` 的 `by_model.icon_of` 覆盖 **62 模型 / 2148 条**，
->   5 种图标（l2dui 1989 / l2dui_5 73 / l2dui_6 54 / l2dui_2 24 / l2dui_3 8）；ougen_8 无专属图标。
-
-> **🆕 2026-11-30 转回网页端 + SIREN 对照（§593 / audit_siren_vs_ours_20261130.md）**
-> - **Unity 画廊放弃**（用户裁定）：连续暴露多类机制遗漏，不再投入。
-> - **SIREN 对照**：拉源码 `.diag/ref_siren`（只读），28 项机制对照，
->   初判 5 缺口 → 复核只剩 1 真缺（type3/apply 已由 state_sets 覆盖、去钳位存疑、click_cd 2行冷门）。
-> - **逐动作转场时长修复**：从 Animator `m_TransitionDuration` 提真值（0.5/0.25/0s），
->   写进 motion3 Meta + 前端 createMotion 主动 setFadeInTime。264 模型 fades 零回退、
->   7720 motion 抽检零回退、headless 验 idle=0.5/touch_idle21=0.25 PASS。脚本 `verify_motion_fades.py`。
-> - **教训**：导出格式的默认值 ≠ 真源；对照清单 ≠ 施工清单（必须验语义等价）。
-
-> **🆕 2026-11-29 listener 机制补齐（§590）**
-> - 补 `listener_data`（反向链：动作播放→改参数，ougen_8 心型口红印记），
->   `AlListenerProbe` 验证：点 touch_idle11 → ButtHeart1 0→12 → 回 idle 后仍 12 → 存档 12，PASS。
-> - 关键坑：JsonUtility 不能把嵌套数组 `[[2,["touch_idle11"],12]]` 反序列化成对象字段，
->   须 `scripts/diag/expand_listener_change.py` 展开成对象数组。
-
-> **🆕 2026-11-29 参数保留三机制修复（§588/§589）**
-> - P1 存档：`AlInteractive` 实现真源 `l2d_drag_<id>_<skin>_<ship>_target` 存档键，
->   revert==-1 时跨动作/重启保留；干净重启读回 1.00 已证。
-> - P2 固定步长：过渡 dt 改 `Time.fixedDeltaTime`（对齐真源 CustomSmoothValue）。
-> - P3 回弹点：ApplyRevert 只在 stopDrag 调（移除 OnClick 多余调用）。
-> - 判据 `scripts/diag/audit_l2d_3fix.py` 三处全过。**一只鞋已由用户目视确认修好**。
-
-> **🆕 2026-11-29 收尾：Unity 标尺交互真源对齐 + IL2CPP 探路**
-> - **回落回归修复**：`_beforeAction` 只记录循环待机态（不再记录上一个动作）；动作结束改用渲染层
->   `CubismMotionController.IsPlayingAnimation()` 而非 `clip.length` 估算；拖拽松手清 `active`。
->   静态审计 `scripts/diag/audit_l2d_logic.py`（秒级、不占 Unity）：28 动作 + 13 参数全通过；
->   运行时审计 `AlFallbackAudit` 严格判据（循环待机态）28/28 PASS。详见 §585/§586。
-> - **"一只鞋"真因 = 执行时机**（同网页端 `afterMotionUpdate`）：`AlInteractive` 执行顺序
->   `30000 → -1000`，让参数在 `SaveParameters` 之前写入快照。`AlShoseStick` 探针读帧末值
->   60 帧稳定 1.000 ⇒ PASS。详见 §586。**Unity 标尺已恢复干净状态（探针全关、交互正常）**。
-> - **IL2CPP 探路**：确认碧蓝原版自带 `Live2dChar`(35 方法) 原生 Live2D 逻辑，项目自带
->   `il2cpp_api.py` 可反汇编取语义。复核发现 `csharp_vs_ours.md` 旧"缺口表"已过期——
->   3 none/6 partial 全部有等价实现，真正未实现的被调用缺口 = 0。详见 §587。
-
-> **🆕 2026-11-18 晚起：渲染标尺基建（WF-69）**
-> 为打破「D2 PASS 98 条全部同源自证」这个结构性缺口，引入**不经过被测映射**的外部实现：
-> Unity + 官方 Cubism SDK 5-r.4。定位是**标尺**（出基准 PNG + 全参数/顶点快照），不是替代画廊。
->
-> | 项 | 状态 (2026-11-19) |
-> |---|---|
-> | Unity Editor 2022.3.39f1 | ✅ 已装 `D:\Unity 2022.3.39f1`（rev `4e1b0f82c39a` 精确匹配）；安装包两次下载 SHA 不同 → 旧的断点续传副本**已证实损坏**（服务器裁决 6 点新 6/6 旧 2/6），换 fresh 副本装成 |
-> | Unity 许可证 | ✅ 免费 Personal 已激活。OAuth 卡"正在登录"根因＝**提权 Hub(High) 与浏览器(Medium) 完整性级别隔离**，用提权进程把 `unityhub://` 回调喂回 Hub 即成功 |
-> | 工程编译 | ✅ batchmode exit 0、全部脚本编译通过（修掉 4 类编译错：UniTask 未装→去 async、using 缺 Framework、命名空间歧义加 `global::`） |
-> | Unity 标尺 viewer（官方 prefab + 状态机） | ✅ **跑通**。走官方 CubismImporter 生成 prefab（不用运行时 ToModel），Play Mode 完整显示立绘；相机须在 -Z 侧朝 +Z（模型正面朝 -Z）。动画按**游戏真源** `anim_state.json`（AnimatorController：default=idle / loops=13 / states=194）实现状态机，点击 drawable→驼峰转下划线→校验 states+clips→播放，实测 4 次正确播放 + 4 次正确拒播（touch_drag11/idle6 状态存在但无动作文件，与游戏一致）。详见 WF-70 / §584 |
-> | 画廊侧同结构快照出口 `__l2DumpAll()` | ✅ 已接并**真调用验证 PASS** |
-> | 对拍脚本 `scripts/diag/compare_with_gallery.py` | ✅ 已入库；**因标尺 PNG 不可用，尚未做真值对拍** |
->
-> **标尺当前可用产物（`ok:true` 但画面不合格）**：antu_2 → 425 参数 / 701 drawable / 109 part /
-> physics=true (425 参数) / 104 动作；2 帧间 94 个参数变化 ⇒ **参数+物理链路正确**。
-> 不可用的只是 PNG：整屏品红底、模型仅占中心约 0.11% 像素。已排除的取景/朝向/双重 ForceUpdate
-> 假设见 TROUBLESHOOTING 新增条目。`-nographics` 会在 `cam.Render()` 原生崩溃，必须用 `-force-d3d11`。
->
-> **已真调用验证（DoD 6.5）**：`__l2DumpAll()` → antu_2 得 425 参数 / 701 带顶点 drawable；
-> feiteliekaer_4 得 478 参数；两者签名不同 ⇒ 有区分力。见 `scripts/diag/verify_dumpall.py`。
->
-> **⚠️ 两条必须连带说（本轮推翻的旧判断，见 TROUBLESHOOTING §579）**：
-> 1. **「网页端没加载 physics3」是错的**。判据不能搜 `"physics3"` 字面量（0 次命中是正常的，
->    文件名来自 `FileReferences.Physics` 字段值）。vendor bundle 里有完整加载路径 +
->    `physics?.evaluate(model, dt)`，且 `verify_l2_physics.py` 早已判过「物理 4/0」。
-> 2. **「换栈到官方 Web Framework 能补物理」也是错的**。pixi-live2d-display 本身就是官方 FW 的移植，
->    两边**同名类 40 个**（`CubismPhysics` 73 次 / `CubismRenderer_WebGL` / `CubismPose` …）
->    ⇒ 换栈零算法收益，而代价是 129 行依赖「FW 没有的机制」（`mm.state.currentGroup` 40 行、
->    ticker 优先级 25 行等）+ 14 处时序重验。**不建议整栈换。**
->
-> **本库两条硬事实（勿再重跑）**：`physics3.json` **264/264 全有**；`pose3.json` **0/264**
-> ⇒ 「不消费 pose3」不是缺陷（没有 pose3 可消费）。
-
-> **🎯 权威方案：`docs/PLAN_gallery_v3_2026-11-06.md`**（建立画廊的完整方案·重定版·已并入外部经验，2026-11-06 原文逐字落库）。**执行以它为准**：目标定义 D1–D5、三阶段顺序、停止条件三条。`docs/PLAN_live2d_v2_2026-11-04.md`（阶段 A–F）作为**补充**：它的阶段 C（判定区 C1/C3/C4）是权威方案的盲区。⚠️ 停止条件三条**当前都是 0**（见权威方案附录 A/C 段），不得据阶段工作项打勾就声称「完善」。
-> **📊 D2 验收现状（2026-11-12 S1060 定稿 —— 剔除 std-convention 自证后重跑）**：
-> **判据已改成真判据（「页面不该为无配置行的区造动作」），全量 816 区重跑完成。**
-> ```
-> 分母（.diag/d2q_all.json）：area_total 816 | excluded 197 | not_judged 27 | pool 72
->                            **JUDGABLE 520**
->
-> 全量 D2（7 批 / 215 模型 / 816 区）：
->   KNOWN_DEVIATION 422 | PASS 98 | PARAM_GROUP_CONFLICT 101
->   UNREACHABLE_POOL 72 | UNREACHABLE_OFFCANVAS 67 | 其余合计
->   **FAIL 0** | 通过率 **18.85%（98/520）**
->   2g 排序单列：可判 117 | **85.2%** | FAIL 17
-> ```
-> ⚠️ **三条必须连带说**：
-> 1. **18.85% 不是「产品坏了」** —— 分母里 422 条是 `KNOWN_DEVIATION`
->    （std-convention 分支：页面为无配置行的区仍造了动作，属已知偏差，单列不计入通过）
-> 2. 98 条 PASS **全部是 `kind=action`**，且其期望值来自 `ship_l2d_map.json`
->    —— 而**页面自己也 fetch 这张表**（`index.html:1884`/`:1658`）
->    ⇒ 这是**同源自证**，不是「与游戏一致」。真正「与真源一致」的计数是 **0**
-> 3. 2g 的 FAIL 17 是真缺口（含 `kebensi_2/TouchBody` 期望 `touch_body` 实得 `touch_special`；
->    `feiteliekaer_4/TouchIdle43` 期望 `touch_idle43` 实得 `touch_drag22`）
->
-> **✅ 停止条件②（规格表全量通过率）：90.33%（2158/2389），覆盖率 100%** —— 见 §2.10
->
-> 全部作废：4491/4499（非可判分母）、**99.8% / 522 / 521**（旧 D2 口径，已被 18.85%/520 取代）、
-> 1649/205/135/375/393/155/404、314/207/428/260、16/20/44/218/227/239/240、
-> 92.2%/565、91.5%/564、96.1%/544、99.62%/520、FAIL 48/44/21/2。
-> 当前唯一可用：**D2 = 816 / 520 / 18.85% / 85.2%(2g) / FAIL 0(PGC 101)**；
-> **停止条件② = 2389 / 2158 / 90.33%**。
->
-> **D1**：1a/1b/1c-a/1c-b/1d 已真判并有阴阳样本；**1f 降为 H 级**（四种取样口径全失效）。
-> **🆕 2026-11-14 全量体检：真缺陷 1 个（已修），其余为误报/不适用/真源无数据**：
-> **机制盘点**（11 真源文件机器抽取）：168 项 html 未提及 → A 已实现(改名) 25 / B 不适用 37 /
-> C 待查 8 / **D 真缺陷 0** / 未判定 98（生命周期类）。
-> **修复的真缺陷**：`ignore_action` **点击路径缺门**（真源 `live2ddrag.lua:235-238` 在 `startDrag`
-> 里拦，被拦则 `_active` 不置位 ⇒ 点击也不该发生）。修复后 `verify_d1_d5 --offline` 由 6/0 升到 **7/0**，
-> 行为验证双阴性对照 PASS。
-> **C 类 8 项全部落实**：`GetL2dCvCalibrate`（`ship_skin_template` 2887 行**全空**）、
-> `GetL2dSoundEffect`（仅 3 行有值）、`ExistVoiceKey`/`ExistExCv`（仅船坞 CV 列表页用）、
-> `GetSpecialTouchEvent`（仅 spine 用）⇒ 均非缺陷。
-> **feiteliekaer_4 五项全部结案**：①点空白播 main_* 已修（3 种 main）②首播残影**未检出**
-> （首播vs二播 opacity/顶点差异均 0，阴性 PASS；此前"16 个顶点差异"查实是 idle 动画相位差）
-> ③分屏线已修（-30→-14.01）④TD26/27/30-35 无载体（真源如此）⑤68 行 B1 同性质。
-> 详见 `docs/REPORT_l2d_fullcheck_20261114.md`。
-
-**🆕 2026-11-14 新能力：IL2CPP 接口语义可查（治「Lua 只有签名、语义只能猜」）**：
-> **发现项目自带完整 IL2CPP 产物**（此前只搜 `inputs/` 漏掉了）：
-> `files/il2cpp/Metadata/global-metadata.dat`（v31）+ `files/il2cpp/libil2cpp.so`（116 MB, x86-64）。
-> **新建 `scripts/diag/il2cpp_api.py`**：`type` / `disasm` / `probe` / `find` / `buildmap` / `selftest`。
-> 结构常量由权威计数反推校验（M_SIZE=36, TD_SIZE=0x58；`方法[13943]=Live2dChar.GetTouchPart` 自检 PASS）。
-> **首批 17 个接口语义特征已产出**：`GetTouchPart` 498B/16 call/13 cmp = 遍历判定；
-> `SetTouchParts` 19B/0 call = 纯 setter。⇒ 印证本轮修的 bug 与真源形态不符。
-> `CubismModel`(14103)/`CubismParameter`(14104) 也在程序集内；
-> `Live2DPainting`/`Live2DExtend`/`Live2dConst`/`AssistantInfo` 是纯 Lua 类，不在 C# 侧。
-> 详见 `docs/WORKFLOW_il2cpp_api_20261114.md`。
->
-> **分屏线（`idle17` 可拖分屏）结论：不是我们漏实现**。`Param75`/`ParamBox`/`ParamBox2`/`l2d_hx`
-> 在 **116 MB binary 全文 + metadata 字符串池（2.27 MB）** 里均不存在，
-> `Live2dChar` 40 个方法也不引用 ⇒ **没有代码驱动源**，只存在于 moc3 内部（478 参数里 462 个未被
-> `ship_l2d` 使用，属 Cubism 运行时自管理族）。详见 `docs/DIAG_A_split_params_20261114.md`。
-
-**🆕 2026-11-14 修复：点空白播 main_* 恒不生效（`GetTouchPart()` 语义错）**：
-> **根因**：`GetTouchPart()` 旧实现只看「TouchSpecial/Head/Body 三个 drawable 是否**可见**」，
-> 完全不看点击坐标 ⇒ `feiteliekaer_4` 上画布任意位置都返回 **1**
-> ⇒ 空白分支 `if(_isTouchPart) return;` 恒拦 ⇒ **点空白永远播不出 main_***
-> （`__l2IdleAutoDiag().pool` 明明是 `["main_2","main_1","main_3"]`）。
-> 真源 `live2d.lua:1027-1029` 是 C# 侧按**鼠标位置**做命中，未命中返回 0。
-> **修复**：新增 `_lastPointer`（onDown/onMove/onUp 更新），`GetTouchPart()` 改用
-> `localHit(x,y)` 判命中名 ∈ 三部位。另加出口 `__l2SetPointer`。
-> **验证**（`verify_touchpart_negctl.py`）：6 个空白点全播 main_1/main_2 且随机有效；
-> GetTouchPart 空白=0 / 正中=1（有区分）；**FAIL 0**。既有回归 6 个非 idle 动作 0 个被误切。
-> 详见 `docs/DIAG_feiteliekaer_4_20261114.md`。
->
-> **TD20/21 的真实身份**（用户澄清）：不是普通判定区，是「点空白播 main_*」那套机制在数据侧的
-> 残留行（`parameter="empty"`、`type=1` 但 `|0-1|>0.25` 不成立，真源自身也不播）。
-> 真机制在 `mainlive2dpainting.lua:214-234` 的 `OnClick` **else 分支**。
-
-**D3/D4/D5 五条补判据的真实状态（2026-11-14 更新：D4d 已修好）**：
-> 🆕 **D4d「不残留」根因已定位并修复**（`docs/PLAN_D3c_D4d_D5b_D5d_20261113.md` §七/§八）：
-> 读档值（`localStorage l2d_drag_*`）成功写入 core，但 **6ms 后被 idle 曲线抹回 0**
-> ⇒ 真源 `live2ddrag.lua:573-577` 的「`parameterTargetValue` 持久」在页面缺失。
-> **修复**：`index.html` 读档时同时写入 `actionStatePins`（每帧重申）。
-> **验证**：`aerbien_3 memory TouchDrag1` 由 **FAIL(0.415→0.000)** 变 **PASS(0.415→0.415)**；
-> memory 1/1 PASS、revert 2/2 PASS、FAIL 0。
-> 另修判据自身两处：`sv is None` 恒绿 ⇒ `NO_DATA`；`_grp_back` 读取时机过早 ⇒ 移到 idle 后。
-> **D3c** 补精确真源行号后标 DEPRECATED；**D5b** 样本 6/6 PASS；**D5d** 删「播满」死分支 + 补起播阴性对照。
-
-**D3/D4/D5 五条补判据的真实状态（2026-11-11 更正）**：
-> - **D4e 无 404**：✅ 补齐（全量 215/215 PASS + 阴性对照 3/3 FAIL）
-> - **D3c 不跳(参数)**：⚠️ **结构性不可判** —— 不排除 motion 则 16/40 全是误报（曲线阶跃是设计），
->   排除 motion 则分母为 0（40/40 NO_DATA）；阈值稀释已修（逐参数 min，有真实规模阴性对照）
-> - **D4d 不残留 / D5b 文本逐字 / D5d 音字同步**：⛔ 定义不成立，需先决策（见 TROUBLESHOOTING S1012）
-> => 停止条件 3 仍不成立（5 条里只有 D4e 真正补齐）
-> **环境安装（换机器复刻先做）**：
->   1. 装 Python **3.15**（2026-10-23 起本机约定；UnityPy 1.25.4 无 cp315 预编译轮子，需源码编译，见 §2 Python 行）。⚠️ 本机同时装着 3.14，`py -3` 指向谁由 `%APPDATA%\py.ini` 决定（现固定 3.15），**跑之前先 `py -3 scripts/diag/check_env.py`** 确认实际解释器与依赖
->   2. 仓库根 `py -3 -m pip install -r requirements-v2.txt`（3.15 上必须走阿里云/腾讯云源，清华源连 sdist 都没有；需 MSVC BuildTools 编译 UnityPy + lz4）
->   3. 校验依赖**真的可用**：`py -3 scripts/diag/check_env.py`（载荷级验证，比 `scan_build_deps.py` 强 —— 后者只做 AST 静态扫描，import 缺失也照样 exit 0）
->   4. 外部工具走 `scripts/paths.py`（adb/vgmstream/ffmpeg/chrome；env 或已知安装位兜底）
->   5. 画廊前端 vendor：`py -3 scripts/fetch_gallery_vendor.py --check`（4 个第三方 JS；spine-all.js 已换官方上游源；缺件用 `py -3 scripts/fetch_gallery_vendor.py` 补齐）
-
-> 历轮会话流水（2026-09-20 ~ 10-17 逐轮记录）已逐字外迁 `docs/archive/PROJECT_STATUS_2026-10-17_逐字外迁.md`（A30 段）；本文只留当前状态。
-> **2026-11-01 合并 fork 97 提交 + 全库路径迁移**：43 个 `.py` + 2 个 `.bat` 收进 `scripts/paths.py`，闸门由软档改默认全判红并补 `.bat`/`.ps1` 盲区（**§178 / WF-62**）；编号让号 `WF-30/31/32 → WF-60/61/62`、`§115/§116 → §177/§178`。五道闸门全 PASS。流水见归档 A2 段，结论在 **WF-63 / §179 / §180**。
-> **用途**: 跨会话对接。**v1 时代历史已外迁 `docs/archive/PROJECT_STATUS_历史归档.md`**，本文只保留当前状态与主线。当前待办见 §6。
->
-> **【其它待办】**（详述已外迁归档 A3 段，这里只留可执行结论）：
-> · **结构隐患已消除**：21 个脚本的硬编码绝对路径 **2026-11-01 全量迁移落地**（`scripts/paths.py` 唯一出口，`AL_ASSETS_ROOT` 可覆盖；闸门 `check_paths.py` 默认全判红）⇒ 换盘符/换用户名/换机器不再炸。
-> · **仍需跟进**：剧情 CG 混进 `Paintings_v2/` 的识别与分离（用户判据「脸黑的基本都是剧情 CG」，与缺脸是两类问题，见 §6.8）。
-> · **控制台执行侧实测**（13 阶段全串行、稳态约 0.7GB、立绘 ≈1.25 秒/张、全量 4488 张 ≈1.5 小时）：结论在 §71 / §74 / §75，流水见归档 A3 段。
-
+> **📦 历史流水已外迁**（2026-11-29 ~ 12-04 的已完成记录，原第 5-211 行）
+> → [docs/archive/PROJECT_STATUS_历史流水_20261129-1204_外迁_20261211.md](docs/archive/PROJECT_STATUS_历史流水_20261129-1204_外迁_20261211.md)
+> 结论均已并入 §2.14 / §2.15，本节只留索引。
 
 ## 1. 项目概览
 
@@ -304,6 +101,18 @@
 - 本轮全景与踩坑：[docs/HANDOVER_20261206.md](docs/HANDOVER_20261206.md)
 
 **DragMachine 三处要点**：撤回 moc3 钳制（§647 加反了）/ 落笔改直写 `_parameterValues`（Cubism setter 会钳，游戏不会）/ 累加基准读持久目标值 `parameterTargetValue`。实测 `tgt` 1→2→3→4→5 而 `core` 停 3。**对账表硬约束**：没有真源行号的禁止标 ✅ ⇒ 已取代 `docs/audit_siren_vs_ours_20261130.md`（该表只写 SIREN 行号、无我们的实现行号）。
+
+## 2.16 D35 idle 门控三字段修复（2026-12-11）✅ 数据链 PASS / ⏳ 运行时待验
+真源 `live2d.lua:883-905` 是 **if/elseif/else 三分支互斥**（`idle_enable` 非空→按待机号选行 / `active_list`→按 `actionListIndex` / `else`→`enable` 兜底）。本项目此前**三处全缺**：导出器、产物、`createGate` 都只认 `enable`/`ignore`。
+| 环节 | 修前 | 修后 |
+|---|---|---|
+| `build_ship_l2d_map.py` | 无 | 导出 `idle_enable`/`idle_ignore`/`idle_focus` |
+| `ship_l2d_map.json` 行数 | 0/0/0 | **1/1/208**（与真源一致，总 3934 行） |
+| `l2d_trigger.js` | 只读 enable/ignore | 新增 `getIdleIdx` + 按待机号选行 |
+| `index.html` | 无 | 注入 `getIdleIdx` 读 `__l2IdleIdx`（L7789，数字待机号） |
+| 判据 | — | `verify_d35_idle_chain.py` 5/5 PASS，阴性 FAIL 3/5（有区分力） |
+**自查修正的 bug**：第一版「命中才覆盖，否则退回 `enable`」是错的——真源三分支互斥，`idle_enable` 非空就走第 1 分支，没匹配上时**什么都不设**（保持上一次），退回 `enable` 会意外放宽白名单。已改 `_idleHasTbl` 分支语义。关键案例 `guanghui_7/TouchDrag8`：只有 `idle_enable`，`enable` 为 null ⇒ 修前**完全无门控**。
+**未做**：运行时行为验证。需 wincu browser lane（当前 `failed`：Edge 启动即退）；用户明确禁止起 CDP（曾撞 EAC 端口）。详见 `docs/D35_idle_focus_enable_true_source.md` §6.5。
 
 ## 2.15 Live2D 真源单一数据流 + 自动回归（2026-12-09）✅ 骨架完成
 `build_l2d_behavior.py`（真源→`l2d_behavior/<model>.json`，127 成功/137 跳过）｜`validate_l2d_behavior.py`（覆盖完整性/语义自洽/旧数据对账三闸）｜**`regress_l2d_behavior.py`**（CDP 真实点击+读 core 参数+比对期望，FAIL>0 非零退出，CI 可用）｜`report_l2d_gaps.py`→`docs/L2D_GAP_REPORT.md`（画廊 136 模型/引用 3588/缺失 884/对齐 113）｜`docs/LIMITATIONS_LIVE2D.md`（6 类静默断链）+ `docs/PLAN_SINGLE_SOURCE_L2D.md`（A→D 迁移路径）｜页面只读接入 `__l2Behavior*`，`__l2UseBehavior!==1` 时行为不变。
