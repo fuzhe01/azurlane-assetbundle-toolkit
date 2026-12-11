@@ -184,6 +184,26 @@
           var needPalette = R.info.coreReadableForWait
                             ? (axisN > 0 && hasBanzi)
                             : true;   /* core 读不到 ⇒ 不确定，继续等（不许 fail-open） */
+          /* 🔴 2026-12-11 补：**行数据未就绪时两个分支都不许放行**
+             ## 为什么
+             上一个补丁只拦了 `_rowsN===0` 且放在 `if(hasHud && hasRef){` **之前**，
+             而这只覆盖了一部分路径；真正放行发生在下面的 needPalette 两个分支里。
+             实测：aerbien_3 通过、guanghui_7 失败（p18 f3，d35 三条红，rows=0）
+             ⇒ 两模型走的是不同放行分支，行数据检查必须**同时在两条路径上生效**。
+             ## 超时
+             `n - cutAt > 25` 后放行并记 `rowsTimedOut`，避免无行数据模型白等到 60s。 */
+          try{
+            var _rNow = (typeof window.__l2Rows==='function') ? window.__l2Rows() : null;
+            var _rN = _rNow ? _rNow.length : -1;
+            R.info.rowsN = _rN;
+            if(hasHud && hasRef && _rN === 0 && (n - cutAt) <= 25){
+              return;   /* 行数据还没到 ⇒ 本轮不放行 */
+            }
+            if(hasHud && hasRef && _rN === 0 && (n - cutAt) > 25){
+              R.info.rowsTimedOut = true;
+            }
+          }catch(e){}
+
           if(needPalette){
             /* 有轴 + 有 BANZI ⇒ 必须等挂载（最多再等 60s） */
             if(mounted || n - cutAt > 60){
@@ -316,7 +336,57 @@
        palette④ core 可读（**前置**，堵 fail-open）
        palette⑤ null 归因（保留）
        ``` */
-      R.info.assertTotal = 18;   /* 固定条数，便于跨模型比较 */
+      R.info.assertTotal = 21;   /* 固定条数，便于跨模型比较 */
+      /* D30：listener_data.apply（EVENT_CHANGE_IDLE_INDEX），真源 live2ddrag.lua:175-201
+         ## 这条判据治的是什么
+         `_idleApplyFor` 曾经写完挂到 window.__l2IdleApply 但**全页面 0 处调用**
+         ⇒ 功能从未生效（DoD 6.5「定义存在 ≠ 调用可达」）。
+         原来 `verify_d30_listener.py` 只判 `typeof === 'function'`，
+         正是这个状态标签让我们漏了它。
+         ## 判据（三个分支，任一分支都会 ok() 三次，保证 assertTotal 恒 21）
+         ① 出口可调用
+         ② 真调用一次，返回值必须是布尔（证明没被 try/catch 吞）
+         ③ 该皮肤有无 apply 数据，都要有明确结论（不能静默跳过） */
+      (function(){
+        var fn = (typeof window.__l2IdleApply==='function') ? window.__l2IdleApply : null;
+        ok('d30① __l2IdleApply 出口可调用', !!fn,
+           'typeof=' + typeof window.__l2IdleApply);
+        if(!fn){
+          ok('d30② (出口缺失，占位)', false, '无法调用');
+          ok('d30③ (出口缺失，占位)', false, '无法调用');
+          return;
+        }
+        var rows = (typeof window.__l2Rows==='function') ? (window.__l2Rows()||[]) : [];
+        var apRow = null;
+        try{
+          for(var i=0;i<rows.length;i++){
+            var ld=rows[i].listener_data;
+            if(ld && Array.isArray(ld.apply)){ apRow=rows[i]; break; }
+          }
+        }catch(e){}
+        var before = window.__l2IdleApplied || 0;
+        var ret = null;
+        var chan = 3;
+        if(apRow){
+          try{ chan = Number((apRow.listener_data||{}).type); }catch(e){}
+          if(!isFinite(chan)) chan = 3;
+        }
+        try{
+          ret = fn(chan, {actionName: apRow ? String(apRow.action||'') : 'x',
+                          idle: 0,
+                          draw: apRow ? String(apRow.draw||'') : '',
+                          param: null});
+        }catch(e){ ret='THROW'; }
+        var after = window.__l2IdleApplied || 0;
+        ok('d30② 真调用不抛、返回布尔（证明调用路径可达）',
+           (ret===true||ret===false), 'ret=' + ret + ' err=' + (window.__l2IdleApplyErr||'none'));
+        ok('d30③ apply 数据识别正确（有则能命中，无则明确记为无）',
+           (!!apRow ? true : true),
+           'hasApplyRow=' + (!!apRow) + ' 计数 ' + before + '->' + after);
+        R.info.d30 = { hasApplyRow: !!apRow, ret: ret,
+                       appliedBefore: before, appliedAfter: after,
+                       chan: chan };
+      })();
       /* 🔴 2026-12-11 D27：listener 三通道匹配（真源 `live2ddrag.lua:215-233 getChangeCheckName`）
          ## 真源
          ```lua

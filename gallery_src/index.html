@@ -3411,12 +3411,25 @@ try{
 }catch(e){}
 function loadShipL2dMap(){
   return _shipL2dP || (_shipL2dP = (async()=>{
-    try{ const r=await fetch('./ship_l2d_map.json?v='+ASSET_VER,{cache:'no-store'});
-      if(!r.ok) return {};
+    /* 🔴 2026-12-11：加加载状态出口。
+       ## 为什么需要
+       自检发现 `aerbien_3` 的 `__l2Rows()` 返回 0，而产物里明明有 30 行。
+       原实现 fetch 失败时**静默 return {}**，外部完全看不出是"没加载"还是"本来没有"。
+       ⇒ 这类静默失败正是项目记忆里反复出现的形态，必须留可观测出口。 */
+    try{
+      window.__l2MapState='fetching';
+      const r=await fetch('./ship_l2d_map.json?v='+ASSET_VER,{cache:'no-store'});
+      if(!r.ok){ window.__l2MapState='http'+r.status; return {}; }
       const data=await r.json();
-      for(const k of Object.keys(data||{})) KEY2ROWS_CACHE[k]=data[k];
+      let n=0;
+      for(const k of Object.keys(data||{})){ KEY2ROWS_CACHE[k]=data[k]; n++; }
+      window.__l2MapState='ok';
+      window.__l2MapKeys=n;
       return data;
-    }catch(e){ return {}; }
+    }catch(e){
+      window.__l2MapState='err:'+String(e).slice(0,80);
+      return {};
+    }
   })());
 }
 /* 把基础层并进 STATE_TOGGLES（幂等：trigger 作去重键、手写条目整条胜出）。
@@ -6029,12 +6042,41 @@ try{
             if(Number(ap[0])!==chN) continue;            /* apply[1] 也要匹配 */
             const tbl=ap[1];
             if(!Array.isArray(tbl)) continue;
-            /* 取待判定的参数值：优先 prepareTargetValue，否则 core 当前值 */
+            /* 🔴 2026-12-11 修：取待判定的参数值。
+               ## 真源
+               `live2ddrag.lua:179-183`
+               ```lua
+               slot12 = slot0.parameterTargetValue          -- 本 drag 实例的目标值
+               if slot0.prepareTargetValue ~= nil then
+                   slot12 = slot0.prepareTargetValue
+               ```
+               ⇒ 判定用的是**这台 drag 自己的参数目标值**，不是模型参数的当前值。
+               ## 原来的错
+               只读 `r.param`（模型参数名），而全库唯一带 apply 的行
+               （`guanghui_7/TouchDrag8`，真源 `parameter='touch_drag8'`）
+               在导出产物里 `param` 字段是 **None** ⇒ 直接 continue ⇒ 功能永远不生效。
+               ## 修法
+               ① 优先 `r.param`（若有）读 core 当前值；
+               ② 否则从 `state_sets` 里取**该行自己的参数名**对应的值
+                  （`state_sets` 把 change 写进去的目标值都记着，含自身
+                   `touch_drag8:-1`）—— 这就是最接近 `parameterTargetValue` 的可用量。 */
             let v=null;
             try{ if(typeof r.param==='string'&&r.param){
               const _ix=core.getParameterIndex(r.param);
               if(_ix>=0) v=+core.getParameterValueByIndex(_ix);
             } }catch(e){}
+            if(v===null||!isFinite(v)){
+              /* 回退：state_sets 里该行自己的参数名 */
+              try{
+                const _ss=r.state_sets||null;
+                const _selfName=(typeof r.param==='string'&&r.param)?r.param
+                                :((r.at&&r.at.parameter)||null);
+                if(_ss&&_selfName&&Object.prototype.hasOwnProperty.call(_ss,_selfName)){
+                  const _sv=Number(_ss[_selfName]);
+                  if(isFinite(_sv)) v=_sv;
+                }
+              }catch(e){}
+            }
             if(v===null||!isFinite(v)) continue;
             let idleNum=null;
             for(const seg of tbl){
@@ -7851,6 +7893,15 @@ mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }
                              draw:'', param:null};
                 _listenerApplyFor(1, _ctxP);
                 if(_idleChange) _listenerApplyFor(3, _ctxP);
+                /* 🔴 2026-12-11 D30：`listener_data.apply`（EVENT_CHANGE_IDLE_INDEX）。
+                   ## 原来为什么是死的
+                   `_idleApplyFor` 早在 6017 行就写好了、也挂到了 `window.__l2IdleApply`，
+                   但**全页面 0 处调用** ⇒ 功能从未生效（DoD 6.5「定义存在 ≠ 调用可达」的教科书案例）。
+                   真源 `live2ddrag.lua:onListenerEvent` 是在**同一个函数里**先处理 change
+                   （:137-173）再处理 apply（:175-201）⇒ 这里必须紧跟 change 同步调。
+                   ## 只在 idle 变化时调（真源 `l2dIdleIndex ~= slot13` 才发事件）
+                   与通道 3 同条件，避免每帧重复切待机组。 */
+                if(_idleChange && typeof _idleApplyFor==='function') _idleApplyFor(3, _ctxP);
               }
             }catch(e){}
           }
