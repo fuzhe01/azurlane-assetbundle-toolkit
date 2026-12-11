@@ -575,12 +575,25 @@
                        v:v, expIdle:expIdle, ret:ret,
                        appliedBefore:before, appliedAfter:after };
 
-        ok('d30② 通道与 apply[0] 一致且取值链可达（v 非 null）',
-           (ch !== null && isFinite(ch)) && (v !== null),
-           'ch=' + ch + ' selfName=' + selfName + ' v=' + v + ' expIdle=' + expIdle);
-        ok('d30③ 真调用后返回布尔，且命中时计数应增（未命中允许 0）',
+        /* 🔴 2026-12-11 修（audit-d30-r2 指出"自证"问题）：
+           原来断言 `(ch!==null && isFinite(ch)) && (v!==null)`，
+           但 ch/v 都是**自检自己重新算的**（复刻了一遍取值链），
+           根本不经过被测的 `_idleApplyFor` 内部 ⇒ 把缺陷回退后 ch=1/v=-1 照样成立 ⇒ 恒过。
+           修：读 `window.__l2IdleLast` —— 它只在**走通内部链路并真的切了组**时才被写
+               （index.html:6108），是外部无法伪造的载荷。 */
+        var _last = null;
+        try{ _last = window.__l2IdleLast || null; }catch(e){}
+        ok('d30② 真调用后 __l2IdleLast 反映内部链路（ch/idle 与数据一致）',
+           !!(_last && Number(_last.ch) === ch &&
+                (expIdle === null ? true : Number(_last.idle) === expIdle)),
+           'last=' + JSON.stringify(_last) + ' 期望 ch=' + ch + ' idle=' + expIdle);
+        /* 🔴 2026-12-11 修（audit-d30-r2）：原写 `(expIdle===null ? (after===before) : true)`，
+           命中分支是 **`: true` 恒真** —— 又一个"恒真换了层皮"。
+           修：期望命中("expIdle!==null) ⇒ 计数**必须真的涨**（after > before）。
+           回退三处缺陷时 after 恒 0 ⇒ 这条立刻红。 */
+        ok('d30③ 命中时 __l2IdleApplied 必须真的增加',
            (ret === true || ret === false) &&
-           (expIdle === null ? (after === before) : true),
+           (expIdle === null ? (after === before) : (after > before)),
            'ret=' + ret + ' 计数 ' + before + '->' + after + ' expIdle=' + expIdle);
       })();
       /* 🔴 2026-12-11 D27：listener 三通道匹配（真源 `live2ddrag.lua:215-233 getChangeCheckName`）
