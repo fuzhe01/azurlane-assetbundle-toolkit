@@ -1,6 +1,6 @@
 # 碧蓝航线 AssetBundles 解包项目 — 进度总结
 
-**生成时间**: 2026-12-11（§2.17~2.21 已归档瘦身 453→302 行；新增 §2.22 可达性 v2）
+**生成时间**: 2026-12-11（+ §2.23 105 行拖动标错类修复，drag 256→361）
 
 > **📦 历史流水已外迁**（2026-11-29 ~ 12-04 的已完成记录，原第 5-211 行）
 > → [docs/archive/PROJECT_STATUS_历史流水_20261129-1204_外迁_20261211.md](docs/archive/PROJECT_STATUS_历史流水_20261129-1204_外迁_20261211.md)
@@ -101,6 +101,54 @@
 - 本轮全景与踩坑：[docs/HANDOVER_20261206.md](docs/HANDOVER_20261206.md)
 
 **DragMachine 三处要点**：撤回 moc3 钳制（§647 加反了）/ 落笔改直写 `_parameterValues`（Cubism setter 会钳，游戏不会）/ 累加基准读持久目标值 `parameterTargetValue`。实测 `tgt` 1→2→3→4→5 而 `core` 停 3。**对账表硬约束**：没有真源行号的禁止标 ✅ ⇒ 已取代 `docs/audit_siren_vs_ours_20261130.md`（该表只写 SIREN 行号、无我们的实现行号）。
+
+## 2.23 105 行拖动被标错类：导出器修复（2026-12-11）✅
+
+### 真源（`live2ddrag.lua`）
+
+```
+:688-704  updateDrag:
+    if not offsetX and not offsetY then return end      ← offset 是拖动前提
+    offsetDragX = offsetDragTargetX + (mouse.x-down.x)/offsetX   ← 分母
+:235-254  startDrag: 只拦 ignoreAction+l2dIsPlaying，**不看 type**
+:30-31    offsetX==0 ⇒ 置 nil（全 0 等价于没有）
+⇒ offset 非零 ⇔ 能拖，与 action_trigger.type 无关
+```
+
+### 缺陷
+
+`build_ship_l2d_map.py` 的 `classify()` 里拖动判定在链**末端**，
+被三道更早的 `return` 抢走：
+
+```
+L470  at.action  → action   （92 行）
+L535  t == 7     → type7    （ 9 行）
+L465  at.circle  → circle   （ 4 行）
+```
+
+⇒ 105 行导出成非 drag ⇒ 进不了 `DRAG_MAP`（`index.html:3337` 只收 `kind==='drag'`）⇒ **拖不动**。
+
+### 修法
+
+把「非零 offset + 绑参数 + 无 offset_circle」提到整条链**最前**。
+例外保持不抢：`offset_circle` 非空（圆盘）/ offset 全 0（真源置 nil）/ `parameter` 空。
+
+**不破坏动作触发**：`ACTION_MAP` 建表不看 kind
+（只看 `action/action_list/relation.map` 或 `at.down|circle + target`），标成 drag 后动作仍能收录。
+
+### 结果
+
+```
+行数 3934→3934 无增减
+kind 变化 105 行（action→drag 92 / type7→drag 9 / circle→drag 4）
+原本 drag 被改走: 无；新 drag 但真源无 offset: 0
+drag 256 → 361
+效果验证：非零 offset + 绑参数 + 无 offset_circle 共 361 行，能进 DRAG_MAP 356/361
+（剩 5 行是数据问题：4 行 draw 不在 HitAreas + 1 行缺 draw）
+页面回归 wuzang_3 / qiye_10 均 p33 f0；普查不可达 41 → 35
+```
+
+详见 `docs/DRAG_KIND_MISCLASSIFICATION_FIX.md`
 
 ## 2.22 24 行 draw 不在模型定性 + 可达性普查 v2（2026-12-11）✅
 
