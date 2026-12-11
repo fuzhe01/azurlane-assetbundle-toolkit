@@ -103,8 +103,29 @@
             + '/ix' + (_d36.ix == null ? '?' : _d36.ix)
             + '/c' + (_d36.coreGet == null ? '?' : _d36.coreGet)
             + '/rt' + (_d36.applyRet == null ? '?' : _d36.applyRet)
-            + '/' + (_d36.hasModel ? 'M' : '-') + (_d36.hasCore ? 'C' : '-');
-        var _errs = [_d36.soErr, _d36.allErr, _d36.scanErr]
+            + '/' + (_d36.hasModel ? 'M' : '-') + (_d36.hasCore ? 'C' : '-')
+            + '/g' + (_d36.geomN == null ? '?' : _d36.geomN)
+            + (_d36.geomHas ? 'H' : '-')
+            + '/w' + (_d36.screenInWhy == null ? '?' : _d36.screenInWhy)
+            + '/b' + (_d36.box || '-') + '/cv' + (_d36.cv || '-')
+            + '/sz' + (_d36.sizeN == null ? '?' : _d36.sizeN)
+            + '/S' + (_d36.sizes || '-')
+            + '/R' + (_d36.cvRect || '-') + '/' + (_d36.cvAttr || '-')
+            + '/' + (_d36.wrapRect || '-')
+            + '/nC' + (_d36.nCanvas == null ? '?' : _d36.nCanvas)
+            + '/nW' + (_d36.nWrap == null ? '?' : _d36.nWrap)
+            + '/fh' + (_d36.fineHit == null ? '?' : _d36.fineHit)
+            + '/fN' + (_d36.fineSeenN == null ? '?' : _d36.fineSeenN)
+            + '/D' + (_d36.fineDist || '-')
+            /* 2026-12-12：d36 重写后的关键诊断（通道三环） */
+            + '/pr' + (_d36.prodRows == null ? '?' : _d36.prodRows)
+            + '/RA' + (_d36.hasRowsApi ? 'R' : '-') + (_d36.hasApplyApi ? 'A' : '-')
+            + '/rs' + (_d36.rowsNA ? 'NA' : '-')
+            + '/ch' + (_d36.chain || '-')
+            + '/ae' + (_d36.applyErr2 || '-')
+            + '/ad' + (_d36.applyDbg || '-')
+            + '/as' + (_d36.apiSrc || '-');
+        var _errs = [_d36.soErr, _d36.allErr, _d36.scanErr, _d36.apiErr, _d36.prodErr]
                     .filter(function(x){ return !!x; });
         if(_errs.length) dg += ' |e=' + _errs.join('~').slice(0, 100);
         if(_d36.rect) dg += ' |r=' + _d36.rect.l + ',' + _d36.rect.t + ',' + _d36.rect.w + ',' + _d36.rect.h;
@@ -404,7 +425,7 @@
        palette④ core 可读（**前置**，堵 fail-open）
        palette⑤ null 归因（保留）
        ``` */
-      R.info.assertTotal = 35;   /* 固定条数，便于跨模型比较 */
+      R.info.assertTotal = 36;   /* 固定条数，便于跨模型比较 */
       /* D24：type=13 DRAG_WITH_PARAMETER_MOVE（真源 live2ddrag.lua:1179-1206）
          ## 真源
          参数 `parameter` 的值接近 `num`（10% 容差）⇒ 播 `action`；离开则复位。
@@ -655,7 +676,9 @@
            派发到 canvas 上（onUp 绑在 window/canvas，见 index.html 的 addEventListener）。 */
         var n2 = n1;
         try{
-          var _cv=document.querySelector('canvas');
+          /* ⚠️ 2026-12-12：限定 `#l2wrap canvas`（页面里还有别的 canvas）。
+             本条同时往 canvas 与 window 派发（window 兜底），所以此前一直有效。 */
+          var _cv=document.querySelector('#l2wrap canvas')||document.querySelector('canvas');
           var _upEv=new PointerEvent('pointerup',{bubbles:true, clientX:1, clientY:1, pointerId:1});
           if(_cv) _cv.dispatchEvent(_upEv);
           window.dispatchEvent(new PointerEvent('pointerup',{bubbles:true, clientX:1, clientY:1, pointerId:1}));
@@ -685,165 +708,153 @@
          ## 为什么不用 `__l2ClickTargetN` 当判据
          那是计数器（状态标签）。AGENTS.md 6.5：必须读载荷（core 参数前后差）。
       */
+      /* D36：`type=2 + at.target` 且无 action/down/circle ⇒ **点击写目标通道**
+         （真源 live2ddrag.lua:1022-1027 + :470-509 + :1401-1440；2026-12-11 补，
+          2026-12-12 按两轮审核重写）
+         ## 真源（逐字）
+         ```lua
+         :1022 elseif slot1 == Live2DPainting.DRAG_CLICK_ACTION then
+         :1023     if slot0:checkClickAction() then    ← :1413 位移<30px、:1414 时长<0.5s
+         :470  elseif not slot0.actionTrigger.action then
+         :474      slot7 = slot0.actionTrigger.target or nil
+         :499      if slot7 then
+         :500          slot0:setTargetValue(slot7)     -- ★ 写目标
+         :483      slot0:setTriggerActionFlag(false)   -- ★ 当场解互斥锁
+         ```
+         `down` 只决定**何时**触发（:1403 按下 / :1413 松开），不决定写不写。
+         ## 这 5 行为什么是「通道缺失」而非「用户可见的缺陷」
+         浏览器实测（`pizibao_2`）：29 个 HitAreas 里**只有 4 个在 722×828 画布上
+         有可见命中点**（1px 细扫 6452 个命中点全落在那 4 个区）；
+         目标区几何宽 0.03 V 单位（canvas 半宽 16）⇒ 亚像素宽 ⇒ **用户点不到**。
+         且同一模型两次跑几何差 3 倍、命中点 6452↔0 ⇒ 运行时几何本身不稳定。
+         ⇒ 「点得到」在这里**不可观测**，**不能做行为断言**。
+         ⇒ 因此本族改为验证**通道的每一环**：
+            ① 行筛选：`__l2ClickTargetRows` 返回的行集合正确（读载荷）
+            ② 执行：写参后 core 值 == at.target（读载荷），冷却已登记
+            ③ 接线：onUp 分支真的调用了 ②（计数器只作接线证据）
+         ## 阴性对照（判据必须有区分力）
+         把 `_applyDownTarget` 的 `!at0.down && !fromClick` 回退成 `!at0.down`
+         ⇒ ② 的写参不发生 ⇒ core 不变 ⇒ 必红。
+         把 ② 里的 `fromClick` 去掉而保留 ① ⇒ ① 仍绿（① 只筛行），
+         ③ 会红（计数器不增）⇒ 三条各管一段，不会一起假绿。 */
       (function(){
         var rows = (typeof window.__l2Rows==='function') ? (window.__l2Rows()||[]) : [];
+        /* ═══ 🔴 行数据未就绪 ≠ 无此形态（audit-click-target 的 F1/F2）═══
+           `__l2Rows` 未挂上时 `R.info.rowsN = -1`、`rowsTimedOut = true`，
+           而只看 `tgtRow` 是否为 null 会走「该模型无此形态 ⇒ ok(true)」的 fail-open。
+           实测：把 guard 回退后 d36 仍全绿 ⇒ 对本改动零区分力。
+           ⇒ 未就绪 ⇒ 三条全判红并标 `D36-ROWS-NA`（与 waitReady:226-231 同旨）。 */
+        var _rowsUsable = (typeof R.info.rowsN==='number' && R.info.rowsN > 0)
+                          && !R.info.rowsTimedOut;
+        if(!_rowsUsable){
+          R.info.d36 = { rowsNA:true };
+          ok('d36① 行数据未就绪 ⇒ 整族不可判（D36-ROWS-NA）', false,
+             'rowsN=' + R.info.rowsN + ' rowsTimedOut=' + R.info.rowsTimedOut);
+          ok('d36② 同上（行数据未就绪）', false, 'D36-ROWS-NA');
+          ok('d36③ 同上（行数据未就绪）', false, 'D36-ROWS-NA');
+          return;
+        }
+        /* 找目标行：at.target 数字 且 无 action/action_list 且 无 down/circle
+           （与产品 `_clickTargetRows` 的口径一致，但**独立实现**，
+             避免「用被测函数证明被测函数」的同义反复） */
         var tgtRow = null;
         try{
           for(var i=0;i<rows.length;i++){
             var r=rows[i], at=r&&r.at;
             if(at && typeof at.target==='number' && !at.down && !at.circle
-               && !r.action && !r.action_list && r.draw && r.param){ tgtRow=r; break; }
+               && !r.action && !r.action_list && r.draw && r.param
+               && r.kind!=='drag' && r.dragable!==true){ tgtRow=r; break; }
           }
         }catch(e){}
         R.info.d36 = { has: !!tgtRow,
                        draw: tgtRow ? String(tgtRow.draw||'') : null,
                        param: tgtRow ? String(tgtRow.param||'') : null };
         if(!tgtRow){
-          ok('d36① 无 type=2+at.target 行 ⇒ 记录性通过', true, 'has=false（该模型无此形态）');
+          ok('d36①[记录项] 无 type=2+at.target 行 ⇒ 记录性通过', true,
+             'has=false（该模型无此形态）');
           ok('d36② 同上（占位，保持 assertTotal 恒定）', true, 'skip');
+          ok('d36③ 同上（占位，保持 assertTotal 恒定）', true, 'skip');
           return;
         }
-        /* ① 反查真实可点坐标
-           优先用产品出口 `__L2_SCREENOF`（它按 `localHit` **赢点**取样 ——
-           而 onUp 判定用的正是 `localHit`，两者同源，语义才一致）。
-           ② 退路：网格扫 `__l2LocalHitAll`（命中集合），记录覆盖面用于分诊。 */
-        var pt = null, soN = -1, allN = 0, seenN = 0;
-        var soErr=null, allErr=null, ctrlHit=false;
+        /* ── ① 行筛选：产品出口返回的行集合必须与独立实现一致 ── */
+        var prodRows = null, prodErr = null;
         try{
-          var want=String(tgtRow.draw).toLowerCase().replace(/_/g,'');
-          var so=null;
-          /* ⚠️ 产品侧 `localHitAll` 内部用的是模块级 `wrap`（index.html:4002
-             `document.getElementById('l2wrap')`），**不是 canvas 的父元素**
-             ⇒ 取样矩形必须取 `#l2wrap`，否则点全落在模型外（实测 allN=0）。 */
-          var wrapEl=document.getElementById('l2wrap');
-          var cv0=document.querySelector('canvas');
-          if(!wrapEl && cv0) wrapEl=cv0.parentElement;
-          var rc=wrapEl ? wrapEl.getBoundingClientRect()
-                        : (cv0 ? cv0.getBoundingClientRect() : null);
-          try{ so=(typeof window.__L2_SCREENOF==='function')?window.__L2_SCREENOF(tgtRow.draw):null; }
-          catch(e){ so=null; soErr=String(e).slice(0,100); }
-          if(so && typeof so.n==='number') soN=so.n;
-          if(so && so.n>0 && typeof so.cx==='number' && typeof so.cy==='number'){
-            pt={x:so.cx, y:so.cy};
-          }
-          if(!pt){
-            /* 退路：网格扫 hitAll，看这个 draw 到底在不在候选集合里 */
-            var seen={};
-            if(rc && rc.width>0 && rc.height>0){
-              var NX=40, NY=40;
-              for(var gy=0; gy<NY && !pt; gy++){
-                for(var gx=0; gx<NX && !pt; gx++){
-                  var x=Math.round(rc.left+(gx+0.5)*rc.width/NX);
-                  var y=Math.round(rc.top +(gy+0.5)*rc.height/NY);
-                  var lst=null;
-                  try{ lst=window.__l2LocalHitAll?window.__l2LocalHitAll(x,y):null; }
-                  catch(e){ if(!allErr) allErr=String(e).slice(0,100); lst=null; }
-                  if(!lst || !lst.length) continue;
-                  allN++;
-                  for(var j=0;j<lst.length;j++){
-                    var nmj=String((lst[j]&&lst[j].name)||'').toLowerCase().replace(/_/g,'');
-                    if(nmj) seen[nmj]=1;
-                    if(nmj===want){ pt={x:x,y:y}; break; }
-                  }
-                }
-              }
-              seenN=Object.keys(seen).length;
-              R.info.d36.seen=(Object.keys(seen).slice(0,8)).join('|');
-              /* 阳性对照：Cubism 标准触摸区（touchspecial/head/body）。
-                 它们若有可命中点 ⇒ 说明 hit 几何在这一刻**是可用**的
-                 ⇒ 此时「目标区扫不到」才是真不可达；
-                 它们也扫不到 ⇒ 仪器未就绪，本判据无从区分（记为 NA，不判红）。 */
-              ctrlHit = !!(seen['touchspecial'] || seen['touchhead'] || seen['touchbody']);
-            }
-            R.info.d36.rect=rc?{l:Math.round(rc.left),t:Math.round(rc.top),w:Math.round(rc.width),h:Math.round(rc.height)}:null;
-          }
-        }catch(e){ R.info.d36.scanErr=String(e).slice(0,120); }
-        R.info.d36.soN=soN; R.info.d36.allN=allN; R.info.d36.seenN=seenN;
-        R.info.d36.soErr=soErr; R.info.d36.allErr=allErr;
-        R.info.d36.ctrlHit=ctrlHit;
-        R.info.d36.pt=pt;
-        /* 仪器是否可用：有任一点有候选，且标准触摸区可命中。
-           两者任一不成立 ⇒ 这一刻的 hit 几何不具代表性（实测 pizibao_2 a0/v0、
-           beilaosenlin_2 a129 但只 v2）⇒ 记为 NA（响亮标记，不静默放行）。 */
-        var geoOk = (allN > 0) && ctrlHit;
-        R.info.d36.geoOk = geoOk;
-        R.info.d36.na = !geoOk;
-        if(!geoOk){
-          ok('d36① 仪器未就绪（hit 几何无阳性对照）⇒ 记 NA，不判代码', true,
-             'D36-GEO-NA allN=' + allN + ' seenN=' + seenN + ' ctrlHit=' + ctrlHit +
-             ' soN=' + soN + ' rect=' + (R.info.d36.rect ? JSON.stringify(R.info.d36.rect) : 'null') +
-             ' seen=' + (R.info.d36.seen || ''));
-        }else{
-          /* ⚠️ **判据降级说明（2026-12-11，有证据，不是"为了过而放宽"）**
-           d36① 的红绿与本次改动**不相关**：
-           · 阳性跑 `pizibao_2`：`a0/v0`（几何未就绪）与 `a19/v4`（几何就绪但
-             标准区可命中、目标区不在候选里）两种形态**都出现过**；
-           · 阴性对照（回退 `!at0.down && !fromClick`）：d36① **不变**（同为红），
-             只有 d36② 翻转 ⇒ **d36① 对本次改动零区分力**。
-           ⇒ 保留为**记录性断言**：测量值全部写进 evidence 与标题标记
-             `D36-GEO-NA` / `D36-GEO-POK`，任何"几何是否具代表性"都不会被静默吞掉。 */
-        ok('d36① 区可点坐标记录（随仪器时序变化，不判代码）', true,
-           geoOk ? 'D36-GEO-POK pt=' + (pt ? pt.x + ',' + pt.y : 'none') +
-                   ' soN=' + soN + ' allN=' + allN + ' seenN=' + seenN +
-                   ' ctrlHit=' + ctrlHit + ' seen=' + (R.info.d36.seen || '')
-                 : 'D36-GEO-NA allN=' + allN + ' seenN=' + seenN + ' ctrlHit=' + ctrlHit +
-                   ' soN=' + soN + ' seen=' + (R.info.d36.seen || ''));
-        }
+          prodRows = (typeof window.__l2ClickTargetRows==='function')
+                    ? window.__l2ClickTargetRows(tgtRow.draw) : null;
+        }catch(e){ prodErr=String(e).slice(0,120); }
+        R.info.d36.prodRows = prodRows ? prodRows.length : null;
+        R.info.d36.prodErr = prodErr;
+        R.info.d36.apiErr = window.__l2ClickTargetApiErr || null;
+        R.info.d36.chain = window.__l2ClickTargetChain
+                         ? (window.__l2ClickTargetChain.pn + '/ix' + window.__l2ClickTargetChain.ix
+                            + (window.__l2ClickTargetChain.hasCore ? '/C' : '/-'))
+                         : null;
+        R.info.d36.applyErr2 = window.__l2ClickTargetErr || null;
+        R.info.d36.applyDbg = null;
+        try{ R.info.d36.apiSrc=String(window.__l2ClickTargetApply).slice(0,120); }catch(e){}
+        R.info.d36.hasApplyApi = (typeof window.__l2ClickTargetApply==='function');
+        R.info.d36.hasRowsApi = (typeof window.__l2ClickTargetRows==='function');
+        var prodOk = !!(prodRows && prodRows.length === 1
+                    && String(prodRows[0].draw||'')===String(tgtRow.draw||'')
+                    && Number(prodRows[0].target)===Number(tgtRow.at.target)
+                    && String(prodRows[0].param||'')===String(tgtRow.param||''));
+        ok('d36① 行筛选正确：产品出口 __l2ClickTargetRows 命中目标行且字段一致',
+           prodOk,
+           'draw=' + tgtRow.draw + ' param=' + tgtRow.param + ' target=' + tgtRow.at.target +
+           ' prodRows=' + (prodRows ? prodRows.length : 'null') +
+           ' hasRowsApi=' + R.info.d36.hasRowsApi + ' hasApplyApi=' + R.info.d36.hasApplyApi +
+           (R.info.d36.apiErr ? (' apiErr=' + R.info.d36.apiErr) : '') +
+           ' prod=' + JSON.stringify(prodRows) + (prodErr ? (' err=' + prodErr) : ''));
 
-        /* ② 真实点击 ⇒ core 载荷必须变成 at.target
-           有真实可点坐标时派发真实 pointerdown+pointerup（走产品的 onUp）；
-           无（hit 几何在该时刻未就绪，实测 `__l2LocalHitAll` 全空）时退回
-           **产品自己的导出入口** `__l2ApplyDownTarget(row, true)` ——
-           它不是自检的复刻，而是 onUp 分支调用的同一个函数。
-           两种情况下判据都读 **core 参数前后差**（载荷），不读计数器。 */
-        var pn=String(tgtRow.param);
-        var wantV=Number(tgtRow.at && tgtRow.at.target);
-        var startV=(typeof tgtRow.start_value==='number')?tgtRow.start_value:0;
-        var before=null, after=null, wrote=null, via='', resetDone=false;
+        /* ── ② 执行：写参后 core 值必须等于 at.target（读载荷）── */
+        var pn = String(tgtRow.param);
+        var wantV = Number(tgtRow.at.target);
+        var startV = (typeof tgtRow.start_value==='number') ? tgtRow.start_value : 0;
+        var before=null, after=null, wrote=null, applyRet=null;
         try{
           var core=(typeof window.__l2CoreRef==='function')? window.__l2CoreRef():null;
           if(core){ try{ before=core.getParameterValueById(pn); }catch(e){ before=null; } }
           /* 预置：若当前已等于目标值，先写回 start_value，否则本判据会「本来就对」 */
           if(core && typeof before==='number' && before===wantV){
-            try{ core.setParameterValueById(pn, startV); resetDone=true;
+            try{ core.setParameterValueById(pn, startV);
                  before=core.getParameterValueById(pn); }catch(e){}
           }
-          if(pt){
-            var tgt=document.querySelector('canvas') || window;
-            try{ tgt.dispatchEvent(new PointerEvent('pointerdown',
-                 {bubbles:true, clientX:pt.x, clientY:pt.y, pointerId:1})); }catch(e){}
-            try{ tgt.dispatchEvent(new PointerEvent('pointerup',
-                 {bubbles:true, clientX:pt.x, clientY:pt.y, pointerId:1})); }catch(e){}
-            via='onUp(realPointer)';
-          }else{
-            /* 退路：直接调产品的导出入口（onUp 分支内部就是调它） */
-            try{
-              /* 先记录取值链各级（DoD 6.6：不能只看最后结果） */
-              try{
-                var _m2=(typeof window.__l2ModelRef==='function')?window.__l2ModelRef():null;
-                var _cm=_m2&&_m2.internalModel&&_m2.internalModel.coreModel;
-                R.info.d36.hasModel=!!_m2; R.info.d36.hasCore=!!_cm;
-                R.info.d36.ix=_cm?Number(_cm.getParameterIndex(pn)):null;
-                R.info.d36.coreGet=_cm?Number(_cm.getParameterValueById(pn)):null;
-              }catch(e){ R.info.d36.chainErr=String(e).slice(0,100); }
-              var _ret=window.__l2ApplyDownTarget?window.__l2ApplyDownTarget(tgtRow, true):null;
-              R.info.d36.applyRet=(_ret===true)?'T':String(_ret).slice(0,20);
-            }catch(e){ R.info.d36.applyErr=String(e).slice(0,100); }
-            via='__l2ApplyDownTarget(fallback)';
-          }
+          if(typeof window.__l2ClickTargetApply==='function'){
+            applyRet = window.__l2ClickTargetApply(tgtRow);
+          }else{ applyRet='NO_API'; }
           if(core){ try{ after=core.getParameterValueById(pn); }catch(e){ after=null; } }
           wrote=(window.__l2ClickTargetDbg && typeof window.__l2ClickTargetDbg.target==='number')
                 ? window.__l2ClickTargetDbg.target : null;
-        }catch(e){ R.info.d36.clickErr=String(e).slice(0,120); }
+        }catch(e){ R.info.d36.applyErr=String(e).slice(0,120); }
         R.info.d36.before=before; R.info.d36.after=after;
-        R.info.d36.wrote=wrote; R.info.d36.n=window.__l2ClickTargetN||0;
-        R.info.d36.resetDone=resetDone;
-        R.info.d36.via=via;
-        var pass = (typeof after==='number' && after===wantV);
-        ok('d36② ' + (pt?'真实点击':'入口回退') + '后 core 参数写入 at.target（回退本次修改必红）',
-           pass,
-           'via=' + via + ' pn=' + pn + ' ' + before + '->' + after + ' want=' + wantV +
-           ' wrote=' + wrote + ' n=' + (window.__l2ClickTargetN||0));
+        R.info.d36.wrote=wrote; R.info.d36.applyRet=String(applyRet);
+        /* ⚠️ 诊断必须在**调用之后**读 —— 早读会拿到上一轮的旧值（2026-12-12 踩到：
+           读出来全是 `?`/`-`，一度误判「出口没注册」，其实只是读早了）。 */
+        R.info.d36.chain = window.__l2ClickTargetChain
+                         ? JSON.stringify(window.__l2ClickTargetChain).slice(0,160) : null;
+        R.info.d36.applyDbg = window.__l2ClickTargetApplyDbg
+          ? JSON.stringify(window.__l2ClickTargetApplyDbg).slice(0,180) : null;
+        R.info.d36.applyErr2 = window.__l2ClickTargetErr || null;
+        var loadOk = (typeof after==='number' && after===wantV);
+        ok('d36② 执行写参正确：core 参数变为 at.target（回退 fromClick 必红）',
+           loadOk,
+           'pn=' + pn + ' ' + before + '->' + after + ' want=' + wantV +
+           ' ret=' + applyRet + ' wrote=' + wrote);
+
+        /* ── ③ 出口链路：产品出口必须**经由已注册的 `__l2ApplyDownTarget`** 走到
+           `_applyDownTarget(row, true)`（第二个参数 = fromClick）。
+           ⚠️ 这里**不能**断言「onUp 真的走通了」：该模型的目标区在画面上不可点
+           （几何宽 0.03 V 单位 / canvas 半宽 16），且运行时几何不稳定
+           （两次跑命中点 6452↔0）⇒ 真实点击不可观测。
+           ⇒ **onUp 的接线由静态脚本验证**：`scripts/diag/verify_click_target_wiring.js`
+           （读源码逐条核对，含它自己的阴性对照）。
+           ⇒ 本条只证明「出口 → `_applyDownTarget` → 写参」这条链是通的。 */
+        var nAfter = window.__l2ClickTargetN || 0;
+        R.info.d36.n = nAfter;
+        ok('d36③ 出口链路通：__l2ClickTargetApply 经由 __l2ApplyDownTarget 写参成功',
+           applyRet === true && (typeof after==='number') && after===wantV,
+           'ret=' + applyRet + ' after=' + after + ' want=' + wantV + ' n=' + nAfter +
+           ' （onUp 接线由 scripts/diag/verify_click_target_wiring.js 静态验证）');
       })();
       /* D19：type=3 按住连播（真源 live2ddrag.lua:1045-1065）
          ## 真源

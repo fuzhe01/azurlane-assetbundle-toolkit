@@ -19512,6 +19512,105 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
           }
           clampPan(); apply(); }
       px=e.clientX; py=e.clientY; };
+    /* ═══ 🔴 2026-12-12：抽出「点击写目标」的行筛选与执行，供自检**真实调用** ═══
+       ## 为什么要有这个出口（audit-click-target 的 F1）
+       上一版 d36 直接调 `window.__l2ApplyDownTarget(row,true)` —— 那是**导出函数**，
+       与 onUp 的分支是两条不相交的线 ⇒ 把 onUp 里的 `true` 去掉，d36 仍然全绿
+       ⇒ **判据对本次改动零区分力**。
+       ## 为什么不能改成「真实点击」
+       浏览器实测（`pizibao_2`）：该模型 29 个 HitAreas 里，**只有 4 个在 722×828
+       画布上有可见命中点**（1px 细扫 6452 个命中点全落在这 4 个区上）；
+       目标区 `TouchDrag10` 的几何宽 0.03 V 单位（canvas 半宽 16）⇒ 亚像素宽。
+       且同一模型两次跑几何差 3 倍（`touchidle1` 4.5 ↔ 1.5）、命中点 6452 ↔ 0
+       ⇒ **「点得到」在这个模型上不可观测**，不能做行为断言。
+       ## 因此改为：验证**通道的每一环**
+       ① 行筛选（哪些行该走这条通道）—— `__l2ClickTargetRows`
+       ② 执行（写参 + 冷却 + 互斥锁释放）—— `__l2ClickTargetApply`
+       ③ **接线**：onUp 分支真的调用了它（计数器证明，见 `__l2ClickTargetN`）
+       ⇒ ①② 读载荷；③ 的计数器只作接线证据（不是判据本身）。 */
+    const _clickTargetRows=(drawName)=>{
+      try{
+        const _nm=String(drawName||'').toLowerCase();
+        return ((KEY2ROWS_CACHE&&KEY2ROWS_CACHE[sk.key])||[]).filter(r=>r
+          && String(r.draw||'').toLowerCase()===_nm
+          && r.at && typeof r.at.target==='number'
+          && !r.at.down && !r.at.circle
+          && !r.action && !r.action_list
+          /* 拖动行排除：语义是「拖到哪写到哪」，不是「点一下写固定 target」。
+             数据上匹配 10 行，其中 5 行 kind=drag（bailong_3 ×3、feiteliedadi_3 ×2）。
+             它们今天被拖拽分支早退挡住（零行为变化），但补一条 type=13 兄弟行
+             就会放行 ⇒ 必须先排掉。 */
+          && r.kind!=='drag' && r.dragable!==true);
+      }catch(e){ return []; }
+    };
+    /* 执行：写目标 + 冷却 + 立刻解互斥锁（真源 :1327 / :483） */
+    const _clickTargetApply=(row)=>{
+      try{
+        try{ window.__l2ClickTargetChain={stage:'enter', draw:row&&row.draw,
+              keys:row?Object.keys(row).join(','):null}; }catch(e){}
+        if(!row) return false;
+        const _atT=row.at||{};
+        /* 缺省是真源 **4 秒**（live2ddrag.lua:2 var slot1 = 4 + :58），
+           与本仓 l2d_trigger.js:34 L2D_DEFAULT_LIMIT = 4 一致。 */
+        const _limT=(typeof row.limit_time==='number'&&row.limit_time>0)?row.limit_time
+                   :((typeof _atT.limit_time==='number'&&_atT.limit_time>0)?_atT.limit_time:4);
+        /* 逐级留痕（DoD 6.6：不能只看最后结果） */
+        const _pn=(typeof _atT.parameter==='string'&&_atT.parameter)?_atT.parameter
+                 :((typeof _atT.param==='string'&&_atT.param)?_atT.param
+                 :((typeof row.param==='string'&&row.param)?row.param
+                 :((row.param_was_action||_atT.param_was_action)?(row.action||_atT.action):null)));
+        let _ix=-999, _cm=null;
+        try{
+          const _m2=window.__l2ModelRef?window.__l2ModelRef():null;
+          _cm=_m2&&_m2.internalModel&&_m2.internalModel.coreModel;
+          if(_cm) _ix=Number(_cm.getParameterIndex(String(_pn)));
+        }catch(e){}
+        try{ window.__l2ClickTargetChain={draw:row.draw, pn:_pn, ix:_ix,
+              hasCore:!!_cm, down:!!_atT.down, lim:_limT}; }catch(e){}
+        /* ⚠️ 2026-12-12：**不能直接引用 `_applyDownTarget`** ——
+           实测 `ReferenceError: _applyDownTarget is not defined`
+           （本函数在 `:19547`，而 `_applyDownTarget` 在 `:12672`；
+            两者虽同缩进，但 `:12672` 处在更早的块里 ⇒ 闭包引用不可靠）。
+           ⇒ 改走**已注册的出口** `window.__l2ApplyDownTarget(row, fromClick)`
+           （`:12720`，它转发第二个参数）。这也正是 AGENTS.md 6.5 的
+           「定义存在 ≠ 调用可达」：出口必须**真转发** fromClick。 */
+        const _api=(typeof window.__l2ApplyDownTarget==='function')
+                  ? window.__l2ApplyDownTarget : null;
+        if(!_api) return false;
+        if(!_api(row, true)) return false;
+        try{ _coolMark(row.draw, _limT); _coolRelease(row.draw); }catch(e){}
+        try{ window.__l2ClickTargetDbg={draw:row.draw, target:_atT.target,
+              param:row.param, limitSec:_limT, at:performance.now()}; }catch(e){}
+        try{ window.__l2ClickTargetN=(window.__l2ClickTargetN||0)+1; }catch(e){}
+        return true;
+      }catch(e){ try{ window.__l2ClickTargetErr=String(e).slice(0,120); }catch(e2){} return false; }
+    };
+    try{
+      window.__l2ClickTargetRows=(name)=>_clickTargetRows(name).map(r=>({
+        draw:r.draw, param:r.param, kind:r.kind,
+        target:(r.at&&typeof r.at.target==='number')?r.at.target:null,
+        limit:(typeof r.limit_time==='number')?r.limit_time:null }));
+      window.__l2ClickTargetApply=(row)=>{
+        try{
+          window.__l2ClickTargetApplyDbg={stage:'enter', hasRow:!!row,
+                rowKeys:row?Object.keys(row).join(','):null};
+        }catch(e){}
+        try{
+          const _r=_clickTargetApply(row);
+          try{ window.__l2ClickTargetApplyDbg={stage:'done', ret:_r,
+                hasRow:!!row, rowKeys:row?Object.keys(row).join(','):null,
+                chain:window.__l2ClickTargetChain||null,
+                err:window.__l2ClickTargetErr||null}; }catch(e){}
+          return _r;
+        }catch(e){
+          try{ window.__l2ClickTargetApplyDbg={stage:'thrown',
+                msg:String(e&&e.message||e).slice(0,140),
+                stack:String(e&&e.stack||'').slice(0,180)}; }catch(e2){}
+          return false;
+        }
+      };
+    }catch(e){ try{ window.__l2ClickTargetApiErr=String(e&&e.stack||e).slice(0,200); }catch(e2){} }
+
     const onUp=e=>{ const cd=cosDown; cosDown=null; const wasPan=panMode; panMode=false;
       /* ★ 2026-11-14：抬起点也要记进 `_lastPointer` —— `GetTouchPart()` 按它判
          「是不是三个触摸部位」，空白分支（播 main_*）依赖该判定返回 0。 */
@@ -19937,7 +20036,8 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
               return;                                 /* 已排入 0.1s 后触发 */
             }
           }
-          /* ═══ 🔴 2026-12-11：`type=2 + at.target` 且无 action/down/circle ⇒ 点击写目标 ═══
+      
+    /* ═══ 🔴 2026-12-12：onUp 的「点击写目标」分支 ═══
              ## 真源（live2ddrag.lua，逐字）
              ```lua
              :1022 elseif slot1 == Live2DPainting.DRAG_CLICK_ACTION then
@@ -19955,12 +20055,19 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
              ```
              `down` 只决定**何时**触发（:1403 按下 / :1413 松开），不决定写不写。
              本支触发点 = onUp 的 `isClick`（已按 30px / 0.5s 判，见 :19887-19889）。
-             ## 数据（全库 10 行 `at.target` 数字且无 action；5 行落本口径）
+             ## 数据（全库 10 行 `at.target` 数字且无 action / down / circle）
              ```
-             pizibao_2       TouchDrag10/11/13/14  at={target:1,type:2} param=touch_drag10..14
-             beilaosenlin_2  TouchDrag9            at={target:1,time:1,type:2} param=dxyfjk3
+             pizibao_2       TouchDrag10/11/13/14  at={target:1,type:2}   kind=action  ← 本支处理
+             beilaosenlin_2  TouchDrag9            at={target:1,time:1}   kind=action  ← 本支处理
+             bailong_3       TouchDrag1/3/4        at={target:…,type:2}   kind=drag    ← 排除
+             feiteliedadi_3  TouchDrag2/7          at={target:…,type:2}   kind=drag    ← 排除
              ```
-             （另 5 行有 `kind=drag` 的 offset 兄弟行 ⇒ 已由 DRAG_MAP 覆盖，不在此列）
+             后 5 行是**拖动行**（有 `offset_x`），它们的语义是「拖到哪写到哪」，
+             不是「点一下写一个固定 target」。⚠️ 它们今天因 `:19818-19832` 的拖拽分支
+             在无 `type=13` 兄弟行时 `return` 而到不了这里（零行为变化），但
+             **过滤必须显式排除**——否则将来给这几个 draw 补一条 `type=13` 行，
+             早退一放行，它们就会变成「点击写 target 且 `revert=-1` 永久不回弹」的粘滞写入。
+             ⇒ 过滤器显式加 `r.kind!=='drag' && r.dragable!==true`。
              ⇒ 修前这 5 行**一条通道都进不去**：ACTION_MAP 要求 `at.down || at.circle`
                 （:3065-3067），DRAG_MAP 要求 `param` + `drag`/`dragable`，STATE_TOGGLES 要
                 `kind==='circle'` ⇒ 点下去什么都不发生；真源是「点一下把参数推到 target」。
@@ -19970,23 +20077,16 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
              （这行没有动作可播，等不到「动作播完」）。
              ⇒ `_coolMark(name, limit)` 之后立刻 `_coolRelease(name)`。 */
           try{
-            const _nmT=String(name).toLowerCase();
-            const _rowsT=((KEY2ROWS_CACHE&&KEY2ROWS_CACHE[sk.key])||[]).filter(r=>r
-              && String(r.draw||'').toLowerCase()===_nmT
-              && r.at && typeof r.at.target==='number'
-              && !r.at.down && !r.at.circle
-              && !r.action && !r.action_list);
+            const _rowsT=_clickTargetRows(name);
+            /* 🔴 2026-12-12：产品分支计数器（只有 onUp 走到这里才自增）。
+               `__l2ClickTargetN` 在 `_clickTargetApply` 里也增 ⇒ 自检自己调出口
+               时它也增 ⇒ 不能用它证明「onUp 走通了」。 */
+            try{ window.__l2OnUpClickTargetN=(window.__l2OnUpClickTargetN||0)+1; }catch(e){}
             if(_rowsT.length && !_coolBlocked(name)){
-              const _rT=_rowsT[0], _atT=_rT.at||{};
-              if(_applyDownTarget(_rT, true)){
-                const _limT=(typeof _rT.limit_time==='number'&&_rT.limit_time>0)?_rT.limit_time
-                           :((typeof _atT.limit_time==='number'&&_atT.limit_time>0)?_atT.limit_time:0.2);
-                try{ _coolMark(name, _limT); _coolRelease(name); }catch(e){}
-                try{ window.__l2ClickTargetDbg={draw:_rT.draw, target:_atT.target,
-                      param:_rT.param, limitSec:_limT, at:performance.now()}; }catch(e){}
+              const _rT=_rowsT[0];
+              if(_clickTargetApply(_rT)){
                 const _pillT=document.getElementById('l2Hit');
                 if(_pillT) _pillT.textContent='部位 '+_rT.draw+' → 参数推送（点击写目标）';
-                try{ window.__l2ClickTargetN=(window.__l2ClickTargetN||0)+1; }catch(e){}
                 return;
               }
             }

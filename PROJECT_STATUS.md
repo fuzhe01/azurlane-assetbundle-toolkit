@@ -109,21 +109,36 @@
 | 指标 | 数值 |
 |---|---|
 | 普查不可达行 | 35 → **24**（全部为 `draw-not-in-moc3-at-all`，已定性数据多余项） |
-| 其中真缺陷 | **5 行**（`pizibao_2` TouchDrag10/11/13/14、`beilaosenlin_2` TouchDrag9） |
+| 通道缺失（已修） | **5 行**（`pizibao_2` TouchDrag10/11/13/14、`beilaosenlin_2` TouchDrag9） |
 | 其余 6 行 | 2 行真源惰性（`type=nil` 无 offset）+ 3 行 listener/follower + 1 行只有 `listener_data` |
-| 自检总条数 | 33 → **35**（新增 `d36` 族 2 条） |
-| 回归 | `wuzang_3` / `qiye_10` / `suweiaitongmeng_3` / `guanghui_7` / `pizibao_2` 全 `p35 f0` |
-| 载荷判据 | `d36②` 读 core 参数前后差：`0 → 1`（= `at.target`），阴性对照回退后 `0 → 0` 变红 |
-| 本轮抓到的接线 bug | `__l2ApplyDownTarget=(row)=>_applyDownTarget(row)` **丢第二个参数** ⇒ `fromClick=undefined` ⇒ 恒早退（DoD 6.5「定义存在≠调用可达」） |
+| ⚠️ **这 5 行在当前模型上实际不可点** | 浏览器实测 `pizibao_2`：29 个 HitAreas 几何全可用，但判定区宽仅 0.02~4.5 V 单位（canvas 半宽 16）⇒ 亚像素宽；1px 细扫全画布 6452 个命中点只落在 **4 个区**上，目标区不在其中 ⇒ **补通道无可见行为差异**（与真源一致，不是修用户可见 bug） |
+| 自检总条数 | 33 → **36**（`d36` 族 3 条；`d36①` 是记录项） |
+| 回归 | `wuzang_3` / `qiye_10` / `suweiaitongmeng_3` / `guanghui_7` / `pizibao_2` / `beilaosenlin_2` 全 `p36 f0` |
+| 载荷判据 | `d36②` 读 core 参数前后差：`0 → 1`（= `at.target`）；阴性对照回退 `!at0.down && !fromClick` ⇒ `0 → 0` 变红（`p34 f2`） |
+| 静态接线 | `scripts/diag/verify_click_target_wiring.js` 7 项逐条核对，**自带阴性对照**（去掉 `fromClick` ⇒ EXIT=1） |
+| 三消费方复核 | 独立子代理实测 **2969 / 355 / 368**（总行数 3934）⇒ 与基线逐个一致，零口径差异 |
+| 本轮抓到的接线 bug | ① `__l2ApplyDownTarget=(row)=>_applyDownTarget(row)` **丢第二参** ⇒ 恒早退；② `_clickTargetApply` 直接引用 `_applyDownTarget` ⇒ `ReferenceError`；③ 自检用裸 `querySelector('canvas')` ⇒ 拿到别的页面画布（矩形 `0,0,1028,956` vs Live2D `297,79,686,787`）⇒ 坐标全错；④ `__L2_SCREENIN` 采样步长 4px 直接跨过 0.02 宽的判定区 |
 
 真源口径：`live2ddrag.lua:470-509` 的 `elseif not actionTrigger.action` 分支**不要求 `down`**；
 `down` 只决定按下(`:1403`)/松开(`:1413` 位移<30px、`:1414` <0.5s)触发，不决定写不写目标值。
 `:483` 当场 `setTriggerActionFlag(false)`，`:1327` 冷却=`limit_time` 秒。
 `revert<=0` 时永不回弹（`:283` 只在 `revert>0` 设 `parameterToStart`，`:928` 无它则 `checkReset` 不动作）。
 
-⚠️ 未闭环：`d36①` 的可点坐标取样随仪器时序抖动（`allN` 0/19/129 三种都出现过），
-且**阴性对照里不变** ⇒ 零区分力，已降级为记录性断言（标题标记 `D36-GEO-NA`/`D36-GEO-POK`）。
-待查：`localHit` 在自检时刻只覆盖 2-4 个区名（模型有几十个 HitAreas）。
+⚠️ 未闭环（三项）：
+① `unknown(:707)` —— 真源 `live2ddrag.lua:706-707` 的 `if slot1 then` 恒假（`:693 slot1=nil`
+后无赋值），但 `CN/view/ship/` 全目录 grep `offsetDrag` 只有该文件，而 `offsetDragX/Y`
+的消费者只有 relation(`:849/:852`)、存档(`:1496`)、type=5 判定(`:1079/:1083`) ——
+**没有一处把拖动偏移写进 `parameterTargetValue`**；数据侧 `offset` 非零 401 行、
+带 `relation.map` 仅 1 行 ⇒ 若真死则 400 行拖动行拖起来参数不动而配置俱全 ⇒ 讲不通。
+**记为开放问题**（不写进任何 anchor 当依据），待活体探针定性。
+② 「点得到」在这两个模型上**不可观测** ⇒ 行为级断言缺位；现有载荷级 + 静态接线级。
+③ `localHit` 在自检时刻只覆盖 2~4 个区名（模型有 29~31 个 HitAreas）—— 待查是几何未收敛还是候选池偏窄。
+
+📌 两轮审核返工（2026-12-12，详见 docs/CLICK_WRITE_TARGET_11_ROWS.md §4）：
+`audit-regress-3c` NEEDS_FIX 四条（F1 判据绕开 onUp / F2 `soN` 二义 / F3 过滤器放进 5 行
+`kind=drag` / F4 记录项计入 assertTotal）+ `audit-click-target` NEEDS_FIX 六条
+（F1 **行数据未就绪 fail-open** / F2 基线不可复现 / F3 脚本自证红 / F4 `limit_time`
+缺省应为真源的 **4** 秒而非 0.2 / F5 部署闸红 / F6 常数与实测矛盾）⇒ 全部已修。
 
 ## 2.23~2.25 拖动分类三轮修正：kind→dragable→param（2026-12-11）✅
 

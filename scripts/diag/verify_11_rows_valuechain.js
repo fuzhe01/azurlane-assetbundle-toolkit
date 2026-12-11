@@ -71,7 +71,19 @@ function judgeTrueSource(r) {
       return { verdict: 'true-source-inert', anchor: 'live2ddrag.lua:1333 + :689 + :663',
                note: 'type==nil ⇒ 动作不可触发；无 offset ⇒ 拖动早退；flag=false ⇒ 不写参' };
     }
-    return { verdict: 'unknown', anchor: 'type==nil 但有 offset', note: '' };
+    // ⚠️ 2026-12-12（audit-click-target 的 F3②）：**这条不是"未归类"，是一个明确的开放问题**。
+    //    type==nil 但**有 offset** ⇒ 拖动通道理论上可写参数，而那正是 `:707` 的争议点：
+    //    `:693 slot1 = nil`、`:706 if slot1 then` 在反编译文本里恒假，但
+    //    `CN/view/ship/` 全目录 grep `offsetDrag` 只有本文件在用，而 offsetDragX/Y
+    //    的消费者只有 relation(:849/:852)、存档(:1496)、type=5 判定(:1079/:1083)，
+    //    **没有一处把拖动偏移写进 parameterTargetValue** —— `:707` 是唯一一条。
+    //    ⇒ "`:707` 真死" 会让 400 行 offset 非零的拖动行措辞讲不通。
+    //    ⇒ 记为独立的 `unknown(:707)`，等活体探针（拖一个 offset 行看 core 是否动）定性。
+    return {
+      verdict: 'unknown(:707)',
+      anchor: 'live2ddrag.lua:706-707（死代码 vs 丢寄存器，未定）',
+      note: 'type==nil 但有 offset_x/offset_y：拖动是否写参数取决于 :707，需活体探针',
+    };
   }
 
   // 2) 无 action 且无 action_list ⇒ :470 分支：有 target 就在 APPLY 时 setTargetValue
@@ -86,6 +98,21 @@ function judgeTrueSource(r) {
     }
     return { verdict: 'real-gap-ish(type-dep)', anchor: 'live2ddrag.lua:470-509',
              note: 'type=' + type + ' 的触发条件需单独核' };
+  }
+
+  // 2b) **type=2 且有 action/action_list** ⇒ 它自己的 action 会被播（:430-444）
+  //     真源 `onEventCallback(EVENT_ACTION_APPLY)` 的 if 链：
+  //       :430 `if actionTrigger.action then` → `:431 fillterAction(...)` → `:443 triggerAction()`
+  //       :445 `elseif actionTrigger.action_list then` → `:446` 取当前 index 的 action
+  //     ⇒ 页面侧由 ACTION_MAP → fireTrigger → `play(am.action)` 承接。
+  //     ⚠️ 2026-12-12（audit-click-target 的 F3）：原脚本缺这条分支，把
+  //        `yuekechengii_3/TouchDrag6|7` 误记为"未归类" ⇒ 脚本自证红（EXIT=1）。
+  if (type === 2 && (hasAction || hasList)) {
+    return {
+      verdict: 'already-implemented',
+      anchor: 'live2ddrag.lua:430-459 + index.html: ACTION_MAP→fireTrigger→play',
+      note: '这一行自己的 ' + (hasAction ? 'action' : 'action_list') + ' 会被播，不需要 at.target',
+    };
   }
 
   // 3) type=7 LISTENER ⇒ 由参数/事件变化驱动，:1109-1112 不看 _active
@@ -110,7 +137,7 @@ function judgeTrueSource(r) {
 
 /* ── A. 11 行逐行 ── */
 console.log('=== A. 剩余 11 行取值链 ===');
-let unknown = 0;
+let unknown = 0, open707 = 0;
 for (const [sk, draw, why] of ELEVEN) {
   const rows = (MAP[sk] || []).filter(r => String(r.draw || '') === draw);
   console.log(`\n${sk} / ${draw || '(空 draw)'}  [audit why=${why}]  recs=${rows.length}`);
@@ -133,8 +160,11 @@ for (const [sk, draw, why] of ELEVEN) {
     };
     console.log('  rec#' + i + ' 链 = ' + JSON.stringify(chain));
     const v = judgeTrueSource(r);
-    console.log('    ⇒ ' + v.verdict + '  [' + v.anchor + ']  ' + v.note);
-    if (v.verdict === 'unknown') unknown++;
+      console.log('    ⇒ ' + v.verdict + '  [' + v.anchor + ']  ' + v.note);
+      /* 只把**真正的未归类**算红；`unknown(:707)` 是已定性的开放问题（有明确锚点与
+         待办探针），单列一格，不与"未归类"混在一个计数里（audit-click-target 的 F3②）。 */
+      if (v.verdict === 'unknown') unknown++;
+      if (v.verdict === 'unknown(:707)') open707++;
     if (!anyVerdict || v.verdict === 'real-gap') anyVerdict = v;
   }
   console.log('  ⇒ 该行最终归类: ' + (anyVerdict ? anyVerdict.verdict : 'already-implemented'));
@@ -184,4 +214,8 @@ console.log('数量 =', C.length);
 for (const x of C) console.log('  ' + JSON.stringify(x));
 
 console.log('\nVERDICT:', unknown === 0 ? 'A 全部归类完成' : `A 仍有 ${unknown} 个 unknown`);
+if (open707 > 0) {
+  console.log(`  （另有 ${open707} 行 open707 —— 已定性为开放问题，锚点 :706-707，
+   待活体探针「拖一个 offset 非零行看 core 是否动」定性；不计入 unknown）`);
+}
 process.exit(unknown === 0 ? 0 : 1);
