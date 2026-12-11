@@ -6093,7 +6093,37 @@ try{
                   （`state_sets` 把 change 写进去的目标值都记着，含自身
                    `touch_drag8:-1`）—— 这就是最接近 `parameterTargetValue` 的可用量。 */
             let v=null;
-            try{ if(typeof r.param==='string'&&r.param){
+            /* 🔴 2026-12-11 修（加 param 后引出的回归）：
+               ## 现象
+               导出器现在会给「parameter 既是动作组名、又是真实参数名」的行补 `param`
+               （如 `guanghui_7/TouchDrag8` 的 `param="touch_drag8"`）⇒
+               这里的 `if(typeof r.param==='string' && r.param)` 变成 true ⇒
+               去读 `core.getParameterValueByIndex` = **正在被渲染的当前值**（多半 0）
+               而 `state_sets` 里记的目标值是 -1 ⇒
+               实测 d30 从 `p33 f0` 变成 `p31 f2`（`d30真调用后__l` / `d30命中时__l2`）。
+               ## 真源
+               `live2ddrag.lua:175-201` 判定用的是 `parameterTargetValue`
+               —— **目标值**，不是 core 当前渲染值。
+               `state_sets` 正是"这一行的 change 会把参数写成什么"的记录，
+               与 parameterTargetValue 同源；core 值在参数还没被驱动到目标时必然不同。
+               ## 修法
+               取值顺序改为：**state_sets 优先 → core 次选**。
+               先把 `_selfName` 算出来（param / at.parameter / action 三级回退），
+               用它查 `state_sets`；查不到再回退 core。 */
+            let _selfName0 = null;
+            try{
+              _selfName0 = (typeof r.param==='string'&&r.param) ? r.param
+                         : ((r.at&&r.at.parameter) || r.action || null);
+            }catch(e){}
+            try{
+              const _ss0 = r.state_sets||null;
+              if(_ss0 && _selfName0 &&
+                 Object.prototype.hasOwnProperty.call(_ss0,_selfName0)){
+                const _sv0 = Number(_ss0[_selfName0]);
+                if(isFinite(_sv0)) v = _sv0;
+              }
+            }catch(e){}
+            if(v===null) try{ if(typeof r.param==='string'&&r.param){
               const _ix=core.getParameterIndex(r.param);
               if(_ix>=0) v=+core.getParameterValueByIndex(_ix);
             } }catch(e){}
@@ -12213,7 +12243,8 @@ window.__l2MotionTime = function(){
            ```js
            const _rows=(DRAG_MAP&&DRAG_MAP[sk.key])||{};   // ← 只有 kind==='drag' 的行！
            ```
-           而 `DRAG_MAP` 的构建（`:1678`）明确写着 `if(r.kind!=='drag' …) continue;`
+           而 `DRAG_MAP` 的构建条件（2026-12-11 起在 `:3349`）为
+              `(kind==='drag' || r.dragable===true) && draw && param`（不再只认 kind）
            ⇒ **只含 161 行 / 50 模型**。
            真源 `loadData` 作用在 `slot0.drags`（**全部** drag 对象），覆盖 **1144 行 / 92 模型**
            ⇒ 本页漏覆盖 **983 行 / 81 模型**。

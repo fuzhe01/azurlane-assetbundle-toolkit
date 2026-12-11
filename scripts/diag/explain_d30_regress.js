@@ -1,0 +1,27 @@
+const fs = require('fs');
+const e = JSON.parse(fs.readFileSync('Output/gallery_v2/ship_l2d_map.json', 'utf8'));
+const r = (e['guanghui_7'] || []).find(x => x.draw === 'TouchDrag8');
+const ss = r.state_sets || {};
+
+console.log('=== d30 取值路径对比 ===');
+console.log('');
+console.log('【改动前】param = undefined');
+console.log('  L6096 `if(typeof r.param==="string" && r.param)` ⇒ false，跳过');
+console.log('  L6110 _selfName = (false) ? ... : ((at.parameter) || action || null)');
+console.log('       at = {"type":7} ⇒ at.parameter undefined');
+console.log('       ⇒ _selfName = action = "touch_drag8"');
+console.log('  L6112 state_sets["touch_drag8"] = ' + ss['touch_drag8'] + '  ⇒ v = ' + ss['touch_drag8']);
+console.log('');
+console.log('【改动后】param = "touch_drag8"');
+console.log('  L6096 `if(typeof r.param==="string" && r.param)` ⇒ **true**');
+console.log('  L6097 core.getParameterIndex("touch_drag8") 有值 ⇒ v = **core 当前值**');
+console.log('       而 core 当前值是运行时状态（多半 0），不是 state_sets 里的 -1');
+console.log('');
+console.log('⇒ v 从 -1 变成 core 值 ⇒ d30② 的 expIdle 从 8 变成 0' );
+console.log('   ⇒ __l2IdleLast.idle(8) !== expIdle(0) ⇒ d30② 红');
+console.log('   ⇒ __l2IdleApplied 没增长 ⇒ d30③ 红');
+console.log('');
+console.log('=== 结论 ===');
+console.log('这是我加 `param` 引起的**真实回归**，不是抖动。');
+console.log('修法：d30 的取值应**优先 state_sets**（真源 parameterTargetValue 的等价量），');
+console.log('      而不是 core 当前值 —— core 是"正在被渲染的值"，不是"目标值"。');

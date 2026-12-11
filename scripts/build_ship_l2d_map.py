@@ -162,9 +162,32 @@ def classify(row):
         grp = (globals().get('_MOTION_GROUPS') or set())
         if pname0 in grp:
             extra['action'] = pname0
-            extra['param_was_action'] = True   # 留痕：原来误当成参数
-            # 该区不驱动参数，改用 action 语义
+            extra['param_was_action'] = True   # 留痕：参数名命中了动作组名
             extra['_kind_override'] = 'action'
+            # 🔴 2026-12-11：**同名不代表互斥 —— 若它同时也是模型真实参数，两者都保留**
+            #
+            # ## 现象
+            # 全库 41 行的 `parameter` 既是动作组名、又是真实参数名
+            #   例 `baerdimo_6/TouchDrag1`  parameter="touch_drag1"
+            #      action_trigger.action="touch_drag1"  offset=(8,0)
+            # 原逻辑一律清空 param ⇒ 页面 `DRAG_MAP` 的 `&& r.param` 挡住 ⇒ 拖不动。
+            #
+            # ## 真源
+            # `live2ddrag.lua:688-712 updateDrag` **全程不读 parameter**
+            # （`:693 slot1 = nil`，`:706 if slot1 then` 恒假）⇒ 真源侧参数名不是拖动前提。
+            # 但页面的拖动通道用参数名作主键
+            # （`dragDown.base = core.getParameterValueById(_pick.param)`，index.html:18876）
+            # ⇒ 这是**页面设计**的要求，不是真源要求；清空它就是让页面这段读 undefined。
+            #
+            # ## 判据
+            # `parameter` 若也在该模型参数表（`moc3_param_ranges/<model>.json`）里
+            # ⇒ 同名成立、两者都该留：`action` 走点击触发，`param` 走拖动通道。
+            # 实测 40/41 属于此类；剩下 1 行（`jinluhao_3/TouchDrag2`）参数表里没有，
+            # 保持只当动作名。
+            _pn_set = (globals().get('_PARAM_NAMES') or set())
+            if pname0 in _pn_set:
+                extra['param'] = pname0          # ← 保留，供页面 DRAG_MAP 用
+                extra['param_also_action'] = True  # 留痕：两者同名
 
     # 🔴 2026-11-02：**游戏真实的回落目标就在 `action_trigger_active.idle`**。
     # 这是全库最关键的遗漏——此前把它整个丢掉了，于是回落只能靠 raw_sse 打分去猜。
@@ -634,6 +657,38 @@ def _motion_groups_for(model_key):
             if fn.endswith('.motion3.json')}
 
 
+def _param_names_for(model_key):
+    """读该模型的**真实参数名**集合（`moc3_param_ranges/<model>.json` 的 keys）。
+
+    ## 为什么需要（2026-12-11）
+    `_override`（:161-167）在「`parameter` 命中动作组名」时判定
+    「它其实是动作名」⇒ 设 `action`、**清空 `param`**。
+    全库有 41 行 `parameter` **同时**是动作组名和真实参数名
+    （例 `baerdimo_6/TouchDrag1`：`parameter="touch_drag1"`、`action_trigger.action="touch_drag1"`）。
+
+    ⚠️ 真源 `live2ddrag.lua:688-712 updateDrag` **全程不读 `parameter`**
+    （`:693 slot1 = nil`，`:706 if slot1 then` 恒假）⇒ 真源侧参数名不是拖动前提。
+    但**页面** `DRAG_MAP` 用参数名当主键（`dragDown.base=core.getParameterValueById(_pick.param)`，
+    index.html:18876）⇒ 清空 `param` 那批行在页面上拖不动。
+
+    ⇒ 判据：`parameter` 若**也在该模型的参数表里**，说明同名不代表互斥（两者都成立），
+      应保留 `param` 同时设 `action`。
+
+    产物目录缺失时返回空集（此时不保留 param，行为退回旧逻辑，不静默改错）。
+    """
+    if not model_key:
+        return set()
+    pth = os.path.join(P.GALLERY_OUT, 'moc3_param_ranges', model_key + '.json')
+    if not os.path.isfile(pth):
+        return set()
+    try:
+        with open(pth, encoding='utf-8') as f:
+            d = json.load(f)
+        return set(d.keys()) if isinstance(d, dict) else set()
+    except Exception:
+        return set()
+
+
 def build():
     l2d = _load('ship_l2d.json')
     skin = _load('ship_skin_template.json')
@@ -838,14 +893,23 @@ def build():
     for key, row in pairs:
         # 注入该模型的动作组清单，供 classify 判断「parameter 是不是动作名」
         globals()['_MOTION_GROUPS'] = _motion_groups_for(key)
+        globals()['_PARAM_NAMES'] = _param_names_for(key)
         kind, extra = classify(row)
         param = row.get('parameter')
         if param == 'empty':
             param = None
         entry = {'draw': row.get('draw_able_name') or '', 'kind': kind}
-        # ⚠️ override 成 action 时，原 parameter（是真动作名）不能再当 param 导出，
-        # 否则前端还会照参数名去找 drawable（就是那个「点了没反应」的成因）。
-        if kind == 'action' and extra.get('param_was_action'):
+        # ⚠️ override 成 action 时，原 `parameter` 通常不能再当 param 导出，
+        # 否则前端会照参数名去找 drawable（那个「点了没反应」的成因）。
+        #
+        # 🔴 2026-12-11 例外：**同名不代表互斥**。
+        # 全库 41 行的 `parameter` 既是动作组名、又是模型真实参数名
+        # （`classify` 里已判定并打了 `param_also_action`）。这类行两者都该留：
+        #   · `action`  走点击触发（ACTION_MAP）
+        #   · `param`   走拖动通道（DRAG_MAP 用参数名作主键，index.html:18876）
+        # 真源 `live2ddrag.lua:688-712 updateDrag` 全程不读 parameter，
+        # 所以 `param` 是**页面设计**的要求；清空它 = 让页面读 undefined ⇒ 拖不动。
+        if kind == 'action' and extra.get('param_was_action') and not extra.get('param_also_action'):
             param = None
         if param:
             entry['param'] = param

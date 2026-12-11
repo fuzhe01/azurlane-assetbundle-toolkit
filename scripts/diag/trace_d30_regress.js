@@ -1,0 +1,24 @@
+const fs = require('fs');
+const e = JSON.parse(fs.readFileSync('Output/gallery_v2/ship_l2d_map.json', 'utf8'));
+const r = (e['guanghui_7'] || []).find(x => x.draw === 'TouchDrag8');
+console.log('TouchDrag8:');
+console.log('  kind       =', r.kind);
+console.log('  param      =', JSON.stringify(r.param));
+console.log('  action     =', JSON.stringify(r.action));
+console.log('  state_sets =', JSON.stringify(r.state_sets));
+console.log();
+const ss = r.state_sets || {};
+console.log('state_sets 里有 touch_drag8 吗:', 'touch_drag8' in ss, ' 值 =', ss['touch_drag8']);
+console.log();
+console.log('=== 自检 d30② 的取值逻辑 ===');
+console.log('_selfName = (typeof r.param==="string" && r.param) ? r.param');
+console.log('          : ((r.at && r.at.parameter) || r.action || null);');
+const selfName = (typeof r.param === 'string' && r.param) ? r.param
+               : ((r.at && r.at.parameter) || r.action || null);
+console.log('  现在 _selfName =', JSON.stringify(selfName));
+console.log('  state_sets[_selfName] =', ss[selfName]);
+console.log();
+console.log('改动前 param 是 undefined，_selfName 回退到 action = "touch_drag8"');
+console.log('改动后 param = "touch_drag8"，_selfName 取 param，结果相同 = "touch_drag8"');
+console.log('⇒ 若两者相同，d30 不该受影响。需要检查 at.parameter 是否存在。');
+console.log('  at =', JSON.stringify(r.at));

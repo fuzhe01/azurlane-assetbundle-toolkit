@@ -147,3 +147,95 @@ guanghui_7  p33 f0 pWait-TO a1 r1
 ```
 
 技能: 无新增（三条教训写入本文档）
+
+---
+
+# 🔴 audit-dragable-r2 复审：PASS + 两处必须更正的表述
+
+> 审核判 **PASS**（四个硬条件全满足：ACTION_MAP 不变、STATE_TOGGLES 不变、
+> DRAG_MAP 增加、页面 6/6 全绿）。但指出两处**表述失真**，本文一并更正。
+
+## 更正一：`DRAG_MAP +61` 掩盖了「净 −43」
+
+原文写「DRAG_MAP 254 → 315（+61）」，读起来像「一行没丢，还多出 61」。
+
+**真实覆盖只有 61/105**：
+
+```
+修复前（c094e47）：105 行 kind='drag' ⇒ 105 行全部进 DRAG_MAP
+修复后（e17fce9）：105 行 kind 复原，靠 dragable 进表
+                  但其中 41 行 param 为空 ⇒ 被 `&& r.param` 挡住
+  ⇒ 拖动可用的行：104 → 61，净 −43
+```
+
+**数字没造假，但表述掩盖了 −43。** 应当写成「61/105 覆盖 + 净 −43」。
+
+## 更正二：41 行的归因错了一层（关键）
+
+原文说「`_override` 的**过度判断**：同名不代表互斥」。
+
+审核逐字核了真源：
+
+```lua
+688: slot0.updateDrag = function(slot0)
+689:     if not slot0.offsetX and not slot0.offsetY then return end
+693:     slot1 = nil                       ← 全程无赋值
+706:     if slot1 then                       ← 恒假
+707:         slot0:setTargetValue(...)
+```
+
+**`updateDrag` 从头到尾不读 `parameter`。** 所以：
+
+```
+「parameter 是该行能拖的前提」在真源里 **不成立**。
+需要 param 的是**页面的 DRAG_MAP 门禁**
+（dragDown.base = core.getParameterValueById(_pick.param)，index.html:18876）
+⇒ 这 41 行是**页面侧设计**的缺口，不是 _override 的判断错误。
+_override 的「同名⇒当动作名」判断本身没错；
+错在页面用参数名当拖动表的主键，而导出器把那个名字清掉了。
+```
+
+**结论（行数、根因位置）对，归因错了一层。**
+
+## 按审核建议的修法（后续已实施）
+
+既然「同名不代表互斥」且 `parameter` 确实是模型真实参数，就该**两者都保留**：
+
+```
+classify()：parameter 命中动作组名时，若它也在 `moc3_param_ranges/<model>.json` 里
+           ⇒ extra['param'] = pname0（保留）+ extra['param_also_action'] = True
+build()  ：`if kind=='action' and param_was_action and not param_also_action: param=None`
+           ⇒ 只有「纯动作名」才清空
+```
+
+实测恢复 **101/105**（原 61/105）：
+
+```
+dragForAll 取到：61 → 101 / 105
+ACTION_MAP  2969 → 2969  ✅ 不变
+DRAG_MAP     254 →  355  ✅ +101
+STATE_TOGGLES 368 → 368  ✅ 不变
+剩 1 行 jinluhao_3/TouchDrag2（参数不在模型里，只当动作名正确）
+剩 3 行 draw 不在 HitAreas（数据问题）
+```
+
+## 由此引出的一个真实回归（已修）
+
+加 `param` 后 `guanghui_7` 从 `p33 f0` 变成 **`p31 f2`**（稳定复现 3/3），
+失败项 `d30真调用后__l` / `d30命中时__l2`。
+
+**机制**：`_idleApplyFor` 的取值原来「param 有值就读 core 当前值」，param 没值才回退
+`state_sets`。加 param 后走进 core 分支，而 core 是**正在渲染的当前值**（多半 0），
+`state_sets` 记的目标值是 -1 ⇒ `v` 从 -1 变 0 ⇒ `expIdle` 从 8 变 0 ⇒ 判据失配。
+
+**真源**：`live2ddrag.lua:175-201` 判定用 `parameterTargetValue`（**目标值**），
+不是 core 渲染值。`state_sets` 与它同源。
+
+**修法**：取值顺序改为 **state_sets 优先 → core 次选**。修后 `guanghui_7` 恢复 `p33 f0`（2/2）。
+
+## 另一处文档注释过期（审核提，未修，记录）
+
+`gallery_src/index.html:12216` 仍写着 DRAG_MAP 构建「`:1678` 明确写着
+`if(r.kind!=='drag' …) continue;`」，与现行 `:3349` 不符（行号也从 1678 漂到 3349）。
+不影响运行，但会误导读者。
+
