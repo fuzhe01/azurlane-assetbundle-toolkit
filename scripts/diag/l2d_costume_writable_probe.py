@@ -28,7 +28,7 @@ CAND = [r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
         r"C:/Program Files/Google/Chrome/Application/chrome.exe"]
 BROWSER = next((c for c in CAND if os.path.isfile(c)), None)
 PORT = int(os.environ.get("CW_PORT", "9375"))
-SRV = "8778"
+SRV = "8777"
 PROFILE = os.path.join(ROOT, ".diag", f"chrome_coswrite_{PORT}")
 COSTUME = os.path.join(ROOT, "Output", "gallery_v2", "costume_params.json")
 OUT = os.path.join(ROOT, ".diag", "costume_writable.json")

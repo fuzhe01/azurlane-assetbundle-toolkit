@@ -35,7 +35,7 @@ def arg(n, d=None):
 
 
 SHIP = arg("--ship", "ougen_8")
-SRV = arg("--port", "8778")
+SRV = arg("--port", "8777"))
 TARGETS = [x for x in (arg("--targets", "ArtMesh255,ArtMesh256,ArtMesh257,ArtMesh258")).split(",") if x]
 PORT = int(arg("--cdp", "9395"))
 PROFILE = os.path.join(ROOT, ".diag", f"chrome_rostab_{PORT}")

@@ -26,7 +26,7 @@ CAND = [r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
         r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"]
 BROWSER = next((c for c in CAND if os.path.isfile(c)), None)
 PORT = int(os.environ.get("CHD_PORT", "9381"))
-SRV = "8778"
+SRV = "8777"
 PROFILE = os.path.join(ROOT, ".diag", f"chrome_hashdiag_{PORT}")
 
 
@@ -38,7 +38,9 @@ SHIP = arg("--ship", "benningdun_2")
 PARAM = arg("--param", "GloveSwitch_R")
 
 HASH_JS = r"""(()=>{ try{
-  const app=l2State.app; const cv=document.createElement('canvas');
+  const app=(window.__l2AppRef&&window.__l2AppRef())||null;
+  if(!app||!app.renderer) return 'ERR:no_app';
+  const cv=document.createElement('canvas');
   cv.width=160; cv.height=Math.round(160*app.renderer.height/app.renderer.width);
   const g=cv.getContext('2d',{willReadFrequently:true});
   g.clearRect(0,0,cv.width,cv.height);
@@ -108,36 +110,50 @@ def main():
 
     cmd("Page.enable")
     cmd("Runtime.enable")
+    _ready = False
+    # 2026-12-11 修：l2State 是模块级 let，不在 window 上（页面 L8152 注释已写明），
+    # 用 typeof l2State 判就绪恒 false ⇒ 该探针对所有模型稳定假阴性。
+    # 改为页面提供的只读出口：__l2play（渲染管线就绪）+ __l2ModelRef()（取活模型）。
     for _ in range(120):
-        if ev("(typeof l2State!=='undefined'&&l2State&&l2State.app&&"
-              "l2State.app.stage.children[0])?1:0") == 1:
+        if ev("(typeof window.__l2play==='function' && "
+              "typeof window.__l2ModelRef==='function' && "
+              "window.__l2ModelRef() ? 1 : 0)") == 1:
+            _ready = True
             break
         time.sleep(0.5)
+    if not _ready:
+        # 2026-12-11 修：原来就绪超时后仍往下跑，导致全篇 EVALERR 却 exit 0（稳定假阴性）。
+        # 就绪失败 = 仪器无效，必须非零退出，绝不产出"通过"。
+        ws.close()
+        proc.terminate()
+        print(f"[FAIL] 就绪超时（120 次 ×0.5s）：页面未就绪（__l2play / __l2ModelRef），端口 {SRV}。"
+              f"先确认 gallery 服务与 ?ship= 参数。仪器无效，不作任何判定。")
+        return 1
     time.sleep(3)
 
     print(f"模型 {SHIP} / 参数 {PARAM}")
-    print("  view =", ev("JSON.stringify({w:l2State.app.view.width,h:l2State.app.view.height})"))
-    print("  模型 =", ev("JSON.stringify({x:+l2State.app.stage.children[0].x.toFixed(1),"
-                      "y:+l2State.app.stage.children[0].y.toFixed(1),"
-                      "s:+l2State.app.stage.children[0].scale.x.toFixed(4)})"))
+    print("  view =", ev("JSON.stringify({w:(window.__l2ModelRef()||{}).parent?window.__l2ModelRef().parent.width:null,h:0})"))
+    print("  模型 =", ev("(()=>{const m=window.__l2ModelRef();"
+                      "return m?JSON.stringify({x:+m.x.toFixed(1),y:+m.y.toFixed(1),"
+                      "s:+m.scale.x.toFixed(4)}):'NO_MODEL'})()"))
 
     h0a = ev(HASH_JS)
     time.sleep(0.4)
     h0b = ev(HASH_JS)
     print(f"  H0 连续两次   : {h0a}   {h0b}   {'稳定' if h0a == h0b else '不稳定(判据不可靠)'}")
 
-    ev("(()=>{ try{ const m=l2State.app.stage.children[0]; m.x+=40; "
-       "l2State.app.renderer.render(l2State.app.stage); return 1;}catch(e){return 0;} })()")
+    ev("(()=>{ try{ const m=window.__l2ModelRef(); m.x+=40; "
+       "m.parent&&m.parent.render&&m.parent.render(); return 1;}catch(e){return 0;} })()")
     time.sleep(0.4)
     h1 = ev(HASH_JS)
     print(f"  H1 模型右移40 : {h1}   {'能感知画面变化' if h1 != h0b else '取不到画面(假阴性)'}")
-    ev("(()=>{ try{ const m=l2State.app.stage.children[0]; m.x-=40; "
-       "l2State.app.renderer.render(l2State.app.stage); return 1;}catch(e){return 0;} })()")
+    ev("(()=>{ try{ const m=window.__l2ModelRef(); m.x-=40; "
+       "m.parent&&m.parent.render&&m.parent.render(); return 1;}catch(e){return 0;} })()")
     time.sleep(0.4)
 
-    core = "l2State.app.stage.children[0].internalModel.coreModel"
+    core = "window.__l2ModelRef().internalModel.coreModel"
     ev(f"(()=>{{ try{{ {core}.setParameterValueById({json.dumps(PARAM)}, 3); {core}.update(); "
-       f"l2State.app.renderer.render(l2State.app.stage); }}catch(e){{}} return 1; }})()")
+       f"m.parent&&m.parent.render&&m.parent.render(); }}catch(e){{}} return 1; }})()")
     time.sleep(0.5)
     h2 = ev(HASH_JS)
     back = ev(f"(()=>{{try{{return +{core}.getParameterValueById({json.dumps(PARAM)});}}catch(e){{return 'ERR';}}}})()")
@@ -146,7 +162,7 @@ def main():
 
     # H3：直接检查该参数控制哪些 drawable 的 opacity（不依赖像素）
     op = ev(f"""(()=>{{ try{{
-      const core={core}, app=l2State.app;
+      const core={core};
       const n=core.getDrawableCount(); const before=[];
       for(let i=0;i<n;i++){{ try{{ before.push(core.getDrawableOpacity(i)); }}catch(e){{ before.push(null); }} }}
       core.setParameterValueById({json.dumps(PARAM)}, 3); core.update();
@@ -160,8 +176,34 @@ def main():
     }}catch(e){{ return 'ERR:'+e.message; }} }})()""")
     print(f"  H3 该参数改动的 drawable(不依赖像素): {op}")
 
+    # ── 判据：从载荷本身算退出码，不再无条件 return 0 ────────────────────
+    # 2026-12-11 修（audit-d33-port 指出）：原实现固定 return 0，
+    # 全篇 EVALERR 也报"成功"，是 DoD 6.5 明令禁止的假绿。
+    checks = []
+
+    def _iserr(v):
+        return isinstance(v, str) and (v.startswith('EVALERR') or v.startswith('ERR:'))
+
+    checks.append(('H0 哈希可读',
+                   (not _iserr(h0a)) and (not _iserr(h0b))))
+    checks.append(('H0 两次一致(仪器稳定)', h0a == h0b))
+    checks.append(('H1 能感知画面变化', (not _iserr(h1)) and h1 != h0b))
+    checks.append(('H2 参数写后读回==3', back == 3))
+    checks.append(('H3 该参数确实驱动 drawable', (not _iserr(op))
+                   and '"n_changed":0' not in str(op)))
+
+    print()
+    print('  ── 判据（读载荷，不读状态标签）──')
+    for name, okv in checks:
+        print('    %s %s' % ('✅' if okv else '❌', name))
+    failed = [n for n, okv in checks if not okv]
     ws.close()
     proc.terminate()
+    if failed:
+        print('  VERDICT: FAIL — %d/%d 项未过: %s'
+              % (len(failed), len(checks), ', '.join(failed)))
+        return 1
+    print('  VERDICT: PASS — %d/%d' % (len(checks), len(checks)))
     return 0
 
 

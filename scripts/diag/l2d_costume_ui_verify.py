@@ -28,7 +28,7 @@ CANDIDATES = [
 ]
 BROWSER = next((c for c in CANDIDATES if os.path.isfile(c)), None)
 PORT = int(os.environ.get("COS_UI_PORT", "9371"))
-SRV = os.environ.get("COS_UI_SRV", "8778")
+SRV = os.environ.get("COS_UI_SRV", "8777")
 PROFILE = os.path.join(ROOT, ".diag", f"chrome_costumeui_{PORT}")
 SHOOT = os.path.join(ROOT, ".diag", "hand_probe")
 

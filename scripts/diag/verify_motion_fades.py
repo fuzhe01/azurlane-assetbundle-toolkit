@@ -20,7 +20,7 @@ sys.path.insert(0, os.path.join(ROOT, 'scripts'))
 sys.stdout.reconfigure(encoding='utf-8')
 import cdp_helper
 
-BASE = os.environ.get('GALLERY_BASE', 'http://127.0.0.1:8791/gallery_v2')
+BASE = os.environ.get('GALLERY_BASE', 'http://127.0.0.1:8777/gallery_v2')
 
 ap = argparse.ArgumentParser()
 ap.add_argument('--model', default='ougen_8')

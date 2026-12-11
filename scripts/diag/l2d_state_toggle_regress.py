@@ -35,7 +35,7 @@ from gallery_ui_shots import Page  # noqa: E402
 KEY = sys.argv[1] if len(sys.argv) > 1 else 'aersasi_2'
 PID = sys.argv[2] if len(sys.argv) > 2 else 'touch_drag1'
 URL = os.environ.get('GALLERY_URL',
-                     'http://127.0.0.1:8778/gallery_v2/index.html#gallery_v2')
+                     '%s/gallery_v2/index.html#gallery_v2' % os.environ.get('GALLERY_BASE', 'http://127.0.0.1:8777'))
 PORT = int(os.environ.get('GALLERY_PORT', '9407'))
 PROFILE = os.environ.get('GALLERY_PROFILE', r'D:\azur\.diag\sttog_prof')
 

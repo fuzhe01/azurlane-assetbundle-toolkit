@@ -100,7 +100,7 @@ GRP = arg('grp', 'mail')
 FPS = arg('fps', '30')
 GPU = bool(arg('gpu', False))
 WAIT = float(arg('wait', 300))
-PORT = arg('port', '8778')
+PORT = arg('port', '8777')
 
 URL = ('http://127.0.0.1:%s/gallery_v2/_vanishcan.html?base=%s&ship=%s&grp=%s&fps=%s'
        % (PORT, BASE, SHIP, GRP, FPS))

@@ -27,7 +27,7 @@ CAND = [r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
         r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"]
 BROWSER = next((c for c in CAND if os.path.isfile(c)), None)
 PORT = int(os.environ.get("COSDIAG_PORT", "9373"))
-SRV = "8778"
+SRV = "8777"
 PROFILE = os.path.join(ROOT, ".diag", f"chrome_cosdiag_{PORT}")
 
 

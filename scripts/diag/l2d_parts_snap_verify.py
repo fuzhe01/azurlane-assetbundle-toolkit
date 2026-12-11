@@ -15,7 +15,7 @@
    探针只**读** core 的值，只**调** 页面自己暴露的 `__L2_SCREENOF` / `__l2PartSnap`。
 
 用法：
-  py -3 scripts/diag/l2d_parts_snap_verify.py --port 8778 --ship aersasi_3
+  py -3 scripts/diag/l2d_parts_snap_verify.py --port 8777 --ship aersasi_3
 """
 import json
 import os
@@ -42,7 +42,7 @@ def arg(n, d=None):
     return sys.argv[sys.argv.index(n) + 1] if n in sys.argv else d
 
 
-SRV = arg('--port', os.environ.get('GALLERY_PORT', '8778'))
+SRV = arg('--port', os.environ.get('GALLERY_PORT', '8777'))
 SHIP = arg('--ship', 'aersasi_3')
 GALLERY_URL = f'http://127.0.0.1:{SRV}/gallery_v2/index.html'
 

@@ -3942,6 +3942,13 @@ async function renderLive2D(s, sk){
     return;
   }
   const my={cancelled:false, app:null, off:null}; l2State=my;
+  /* 🔴 2026-12-11：`l2State` 是模块级 `let`，不在 window 上（见 L8152 注释）。
+     149 个 scripts/diag 探针写 `l2State.app...` 拿到的是 ReferenceError，
+     于是它们恒走 catch 分支 ⇒ 对所有模型**稳定假阴性**（audit-d33-port 实证：
+     l2d_canvas_hash_diag.py 全篇 EVALERR 却 exit 0）。
+     这里补一个只读出口：返回当前活模型所在的 app 对象，供探针读 canvas/renderer。
+     用函数而非属性 —— 换肤会重建 app，属性会被定格在注册那一刻。 */
+  try{ window.__l2AppRef=()=>my.app; }catch(e){}
   const seq=++_l2seq;
   viewEl.innerHTML='<div class="note">'+(window.InkLoad?InkLoad.waitHTML('正在加载 Live2D 运行时…'):'正在加载 Live2D 运行时…')+'</div>';
   try{ await loadLive2DRuntime(); }catch(e){ if(my.cancelled||seq!==_l2seq)return; viewEl.innerHTML=`<div class="note">Live2D 运行时加载失败：${e.message}</div>`; return; }

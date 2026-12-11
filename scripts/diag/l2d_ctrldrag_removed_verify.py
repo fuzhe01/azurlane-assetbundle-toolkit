@@ -31,7 +31,7 @@ def arg(n, d=None):
 
 
 SHIP = arg("--ship", "ougen_8")
-SRV = "8778"
+SRV = "8777"
 PORT = int(arg("--cdp", "9405"))
 PROFILE = os.path.join(ROOT, ".diag", f"chrome_ctrldrag_{PORT}")
 

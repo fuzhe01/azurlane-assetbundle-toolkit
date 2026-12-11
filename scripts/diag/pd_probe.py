@@ -24,7 +24,7 @@ def arg(n, d=None):
 BASES = arg('bases', '../_ab/F,../_ab/official').split(',')
 SHIP = arg('ship','benningdun_2'); GRP = arg('grp','idle')
 DIDX = arg('didx','292'); FRAMES = arg('frames','88,89,90')
-PORT = arg('port','8778')
+PORT = arg('port','8777')
 
 def run(base):
     url = ('http://127.0.0.1:%s/gallery_v2/_paramdump.html?base=%s&ship=%s&grp=%s&fps=30'

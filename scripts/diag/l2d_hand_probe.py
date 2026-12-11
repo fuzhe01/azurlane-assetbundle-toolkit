@@ -40,7 +40,7 @@ CANDIDATES = [
 ]
 BROWSER = next((c for c in CANDIDATES if os.path.isfile(c)), None)
 PORT = int(os.environ.get("HAND_PROBE_PORT", "9361"))
-SRV = os.environ.get("HAND_PROBE_SRV", "8778")
+SRV = os.environ.get("HAND_PROBE_SRV", "8777")
 SHOTS = os.path.join(ROOT, ".diag", "hand_probe")
 # 手部 mesh 清单：ougen_8（§136 同源），可用 --hand 覆盖
 DEFAULT_HAND = ["ArtMesh111", "ArtMesh112", "ArtMesh114", "ArtMesh117",
