@@ -33997,7 +33997,7 @@ stateAtRetrigger: cg='touch_drag8', forceReplay=null   ← 未走重播分支
 `scripts/diag/verify_talisman_retrigger.py` —— 真判据是
 `mm.queueManager._motions[0]._startTimeSeconds` 是否重置（**不是** startMotion 调用计数，
 后者是假判据：被 reserve 拒绝时调用计数照样 +1）。
-### 障碍 ② 已解决（2026-12-12 当日）
+### 障碍 ② 已解决（2026-12-12 当日）—— **用户已目视确认修好**
 真因不是「命中错区」，而是 **`clickArmed` 的 `if(am.down)` 分支不置 forceReplay**：
 ```js
 if(am.down){

@@ -4,6 +4,9 @@
 > 工具：`scripts/diag/disasm_il2cpp.py`（capstone，自动识别 e_machine）
 > 建立：2026-12-12（V17-b P0-b）
 >
+> ✅ **已被用户目视验证的结论**：符纸 6/7/8 递进 + 第三张快速点击重播
+> （GetDragPart 的 raycast→IndexOf 语义据此确认，见 §二）
+>
 > ⚠️ 这是**依据 B**（真源），权威度高于一致性自检（C），低于游戏实测（A）。
 > 每条都带 RVA，可复现：`py -3 scripts/diag/disasm_il2cpp.py <RVA> --limit N`
 
