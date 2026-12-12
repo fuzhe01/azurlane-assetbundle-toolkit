@@ -61,19 +61,26 @@ RUN = r"""(function(){
       fr:window.__l2ForceReplay||null});
   }
   var tries=0;
+  var played=false;
   var wait=setInterval(function(){
     tries++;
     var cg=String((mm.state||{}).currentGroup||'');
     if(tries<4) return;
+    /* 入场动作播完才允许播 idle21 */
     if(!/^idle/i.test(cg) && !/login|home|main/i.test(cg)) return;
-    try{ window.__l2play('idle21'); }catch(e){}
+    /* 🔴 2026-12-12（audit-talisman-replay 观察）：原来每轮都重播 idle21 且立即扫点位
+       ⇒ 首次常报 NO_ZONE（实测 idle 期命中只有 TouchDrag19/20/21/TouchHead/...，
+       idle21 生效后才有 TouchDrag6）。
+       修法：只播一次，**等 group 真的变成 idle21** 再扫；仍无点位则下一轮继续等。 */
+    if(!played){ try{ window.__l2play('idle21'); }catch(e){} played=true; return; }
+    if(!/^idle21$/.test(cg)) return;
     var pt=null;
     for(var iy=0;iy<=160 && !pt;iy++) for(var ix=0;ix<=240;ix++){
       var cx=r.left+r.width*ix/240, cy=r.top+r.height*iy/160;
       var h=null; try{ h=f(cx,cy); }catch(e){ continue; }
       if(h&&h.length&&h.indexOf('TouchDrag6')>=0){ pt={x:cx,y:cy}; break; }
     }
-    if(!pt && tries<40) return;
+    if(!pt && tries<80) return;   /* 80 轮 x 700ms = 56s，覆盖 idle21 播完回落 */
     clearInterval(wait);
     if(!pt){ window.__rt.err='NO_ZONE'; window.__rt.done=1; return; }
     window.__rt.at=[Math.round(pt.x),Math.round(pt.y)];

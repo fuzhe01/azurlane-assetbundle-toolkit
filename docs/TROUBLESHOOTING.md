@@ -34030,3 +34030,22 @@ after1     : 在画布内=TouchDrag7（y=-6.9~7.8）  几何命中=[TouchDrag7]
 after3     : 在画布内=TouchDrag8（y=-6.9~7.7）  几何命中=[TouchDrag8]
 ```
 ⇒ 任何符纸判据都必须**每次点击前重新定位**当前可见的那一张，不能复用首次坐标。
+
+
+### 符纸判据的 flaky 根因与修法（2026-12-12，audit-talisman-replay 观察项）
+`verify_talisman_retrigger.py` 首次运行常报 `NO_ZONE`。
+
+根因：原逻辑每轮 `wait` 都重播 `idle21` 并**立即**扫 `TouchDrag6` 点位，
+但 idle 期的几何命中只有 `TouchDrag19/20/21/TouchHead/TouchIdle43/Idle1/Body/Special`
+——**必须等 `idle21` 真正生效后 `TouchDrag6` 才进入画布**。
+
+修法：
+```
+· 只播一次 idle21（played 标志），不每轮重复播
+· 等 group 真的变成 idle21 才扫点位（/^idle21$/ 严格匹配）
+· 超时 40 → 80 轮（56s，覆盖 idle21 播完回落）
+```
+实测连跑 3 次全 PASS（`st` 17.86→21.36 / 18.05→21.57 / 17.89→21.41，`replayN=1`）。
+
+⚠️ 通用教训（与 §654 同类）：**「播了动作」≠「动作已生效」**。
+判「某区已进入画布」之前必须显式确认目标组已切换，否则探针会在错误的组上扫点位。
