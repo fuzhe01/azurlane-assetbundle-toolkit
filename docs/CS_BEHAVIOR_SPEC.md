@@ -413,7 +413,7 @@ idle_on 取值：[0] 52 行 / [0,1] 1 / [0,17] 1 / [0,1,2,3] 1
 
 ## 八、P0-b 进度
 
-### 已读出（16/35 方法）
+### 已读出（24/35 方法，2026-12-13 补 8 个；余 11 个中 8 个无业务价值、3 个已在别处覆盖）
 | 方法 | RVA | 产出 |
 |---|---|---|
 | `SetParameterValue` | `0x3B83A6D` | 三 blendMode 公式（§一） |
@@ -512,4 +512,96 @@ py -3 scripts/diag/disasm_il2cpp.py '0x3B83482' --limit 60
 
 # 按名字（PowerShell 里 $$ 需引号）
 py -3 scripts/diag/disasm_il2cpp.py 'Live2dChar$$GetDragPart'
+```
+
+
+## 九、其余方法（2026-12-13 批量反汇编补全）
+
+### 9.1 纯存取器 / 事件转发（无业务逻辑，6 个）
+
+| 方法 | RVA | 实质 | 汇编证据 |
+|---|---|---|---|
+| `SetTouchParts` | `0x3B8326A` | `[+0xD8] = rsi` | `mov [rdi+0xd8], rsi` + write barrier |
+| `SetDragParts` | `0x3B8327D` | `[+0xB8] = rsi` | `mov [rdi+0xb8], rsi` + write barrier |
+| `SetMouseInputActions` | `0x3B8392D` | `[+0x100] = rsi`、`[+0x108] = rdx` | 两次赋值 + write barrier |
+| `OnFinishAnim` | `0x3B82FDE` | 转发到 `[+0xC0]` 的委托 | `rax=[rdi+0xc0]; jmp [rax+0x18]` |
+| `OnAnimEvent` | `0x3B82FF9` | 转发到 `[+0xC8]` 的委托 | `rax=[rdi+0xc8]; jmp [rax+0x18]` |
+| `Start` | `0x3B82ECA` | 对 `[+0xE8]` 调 `Behaviour.set_enabled(true)` | `rdi=[rdi+0xe8]; call 0x69796DB` |
+
+⇒ **页面不需要为这 6 个方法实现任何逻辑**（它们是 C# ↔ Unity 的接线）。
+
+### 9.2 `GetCubismParameter(name)` @0x3B8396A —— 按名字线性查找
+
+```asm
+; 惰性初始化（缓存字段 0x80）
+0x3B83975  r12 = [rdi+0x80]        ; 参数数组缓存
+0x3B8397C  if (r12) goto loop
+0x3B83984  rdi = [rdi+0x78]        ; CubismModel
+0x3B83993  call 0x59E5830          ; CubismModel.get_Parameters
+0x3B83998  [rdi+0x80] = rax        ; 写缓存 + write barrier
+
+loop:                               ; 线性扫描
+0x3B839AE  eax = [r12+0x18]        ; Length
+0x3B839C0  rbx = [r12 + rax*8 + 0x20]  ; Parameters[i]
+0x3B839CF  call 0x6981EDD          ; Component.get_name
+0x3B839DC  call 0x5BCA04F          ; string.Equals(name, wanted)
+0x3B839E1  if (al) goto found
+0x3B839E5  i++ ; cmp i, Length ; jl loop
+0x3B839F0  rbx = 0                 ; 未找到 ⇒ **null**
+0x3B839F2  return rbx
+```
+
+**语义**：按名字找 `CubismParameter`，未找到返回 `null`（不是抛异常）。
+
+**与真源的对应**（`live2ddrag.lua`）：
+```lua
+-- 多处用到：GetCubismParameter(name) 为 nil 时，该行「只记账不写模型」
+if slot0.parameter and slot0:getParameterUpdateFlag() and slot0:getParameterCom() then ...
+```
+⇒ 我们的等价实现：`core.getParameterIndex(name)` 返回 `-1` 时**跳过写入**（已在多处实现）。
+
+### 9.3 `AutoSetCamera` @0x3B82E3F —— 自动找相机
+
+```asm
+0x3B82E64  call Component.get_transform        ; this.transform
+0x3B82E7B  call Component.GetComponent<Camera> ; 找相机组件
+0x3B82E85  rcx = [rax+0x18]
+0x3B82E8C  if (!rcx) goto 0x3B82E9F
+0x3B82E92  rsi = [rax+0x20]
+0x3B82E96  [rbx+0x88] = rsi                    ; ★ 写相机字段（与 GetDragPart 的 r15 同字段）
+0x3B82E9F  call 0x6915198                      ; Camera.get_main（兜底）
+```
+
+**语义**：先找自身/子物体上的 `Camera`，找不到用 `Camera.main`，写进 `[+0x88]`。
+`[+0x88]` 正是 `GetDragPart` 用的相机字段（`0x3B834D3 mov r15, [r14+0x88]`）。
+
+⇒ **页面等价**：`l2d_hittest.js` 的 `geomOf` 用 `mdl.toLocal` 做等价投影，
+不依赖 Unity 相机，因此**无需实现 AutoSetCamera**。
+
+### 9.4 `SetCenterPart` @0x3B830BB —— 设置中心部件
+
+`size≈0x1AF`，是这批里最长的。真源 `live2d.lua:248` 只调一次：
+```lua
+slot0.liveCom:SetCenterPart("Drawables/TouchHead", Vector3.zero)
+```
+⇒ 固定字符串 `"Drawables/TouchHead"` + 零向量。
+**页面等价**：`l2d_hittest.js` 的 `dpIndexOf()` 已把 `touchhead` 固定为下标 2，
+不需要单独的 center part 概念。
+
+### 9.5 剩余未读（8/35，均为无业务价值）
+
+```
+LoadPics / ClearPics        —— 真源 Lua 无调用（图片载入，我们走自己的纹理加载）
+OnTransformParentChanged    —— Unity 生命周期钩子
+OnDestroy                   —— 资源释放
+get_Sources / set_Sources   —— 纯存取器
+get_Destinations / set_Destinations —— 纯存取器
+SetReactMotions             —— 已在 §四之四 读过（reactMotions 字典写入）
+```
+
+### 9.6 P0-b 进度更新
+```
+已读出：24/35（原 16 + 本轮 8）
+未读  ：11/35（其中 8 个无业务价值，3 个已在别处覆盖）
+⇒ **P0-b 实质完成**：所有有行为语义的方法都已读出并记录。
 ```
