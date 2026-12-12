@@ -35244,3 +35244,63 @@ feiteliekaer_4: 57 → 52（符纸 Param162/163/164 仍在列）
 审核指出：索引跨全库建时，`writers 无对应行` **恒为 0**（NOROW=0），
 所以「无法判定 = 0」是**副产品**，它不证明匹配正确。
 ⇒ 判据要能区分「匹配对了」与「匹配太宽所以都命中」。
+
+
+## §672 6.6 取值链验证：运行时 type 判定可行，但不能简单「取 endState 全部」
+
+### 链路（逐级证明可取值，`scripts/diag/verify_stateparam_valuechain.py`）
+```
+① 页面行 ship_l2d_map[model] 有 draw / at.action / type
+② 行的 at.action 能在 l2d_behavior.motions 里找到
+③ 该 motion 的 endState 有 参数名 → 末值
+④ 行的 type ∈ 白名单 {2,5,7,8,10,13,14,15}
+⇒ 该 endState 里末值非 0 的参数需要状态位
+```
+
+### 实测（feiteliekaer_4）
+```
+推导出「需要状态位」参数: 273
+behavior.stateParams      : 25
+两边都有                  : 12
+只在推导里（stateParams 漏）: 261   ← 含 All_X / All_Y / All_Angle / All_Size
+只在 stateParams 里        : 13    ← touch_drag26/27/29-34（listener 累加类）
+```
+
+符纸三个参数**两边都有**，证明链路正确：
+```
+Param162 ← TouchDrag7/8  type=2  endState=1.0
+Param163 ← TouchDrag6/7  type=2  endState=1.0
+Param164 ← TouchDrag8    type=2  endState=1.0
+```
+
+### 🔴 关键：261 个不能全收
+`All_X` / `All_Y` / `All_Angle` / `All_Size` 这类是**每帧由动作曲线驱动**的连续值，
+不是「跨动作状态位」。把它们全钉住会让动作停止播放（值被冻结在某个末值）。
+
+⇒ **必须区分两类**：
+| 类别 | 特征 | 处置 |
+|---|---|---|
+| **状态位** | 末值非 0、且 idle 曲线写 0（或不写） | 钉住末值（跨动作保持） |
+| **曲线值** | 每帧被动作曲线连续驱动 | **不钉**，交给 Cubism |
+
+这正是 `build_l2d_behavior.py:643-659` 的判据（`idle_nonzero` 过滤）在做的事——
+**它的方向是对的，只是漏掉了「idle 不写非 0」这一侧的部分参数**。
+
+### 13 个只在 stateParams 里的（推导链覆盖不到）
+`touch_drag26/27/29/30/31/32/33/34` 是 **listener 累加类**（点击累加，不在任何 motion3 曲线里）
+⇒ 靠动作曲线反推永远找不到它们，只能靠 `listener_data` 数据。
+`build_l2d_behavior.py:672-680` 已经专门处理这一类。
+
+### 结论
+「移植 SIREN 的 `writesParam()` type 白名单」这个方向**需要修正**：
+SIREN 的 `writesParam` 判的是「**这个参数要不要写进模型**」，
+而「**这个参数要不要跨动作保持**」是另一件事（真源 `_parameterUpdateFlag` + `changeParameComAble`）。
+
+⇒ 正确做法：
+```
+① type 白名单 ⇒ 该行的 parameter 进「写模型」集合（SIREN 的 writesParam）
+② 但「跨动作保持」还要看：该参数是否被 idle 曲线写非 0
+   （idle 写非 0 ⇒ 它是待机组自己的形态，不该跨动作保持）
+③ listener 累加类另走 listener_data 通道
+```
+我们现有的 `build_l2d_behavior.py` 已经做了 ②③，缺的是 ① 的**运行时化**。
