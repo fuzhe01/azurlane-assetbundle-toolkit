@@ -288,6 +288,8 @@ live2d.lua:952  changeActionIdle:
 | `0x0` | `static DragCheckRate` | **拖动检测率（全局常量）** |
 | `0x30/0x34` | `DragRateX / DragRateY` | 拖动灵敏度 |
 | `0x38` | `ResponseClick` | 是否响应点击 |
+| `0x40` | `reactMotions` | `Dictionary<int,bool>`：**哪些动作会触发 react** |
+| `0x48` | `react` | react 是否激活（`SetAction` 查 `reactMotions` 得出） |
 | `0x4C` | `reactPos` | 响应位置 |
 | `0x58` | `DampingTime` | 阻尼时间 |
 | `0x88` | `tgtCamera` | raycast 用的相机 |
