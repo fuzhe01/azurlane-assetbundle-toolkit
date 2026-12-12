@@ -35020,3 +35020,72 @@ SIREN:  Param163 Segments = [0, 0, 2, 17.9, 0]        ← type = 2（阶梯）
 4. **烘焙值得做的部分**：把 `C# Live2dChar` 的字段（DragRateX/Y、ResponseClick、
    DampingTime、reactPos）和 `animator.states` 的 `subIndex` 也提取出来
    （SIREN 的 `.char.json` / `animator.states` 就是在做这个）。
+
+
+## §670 🔴 导出保真度严重缺陷：所有曲线降成线性 + 未定义变量掩盖（2026-12-13）
+
+### 发现过程
+对比 SIREN 烘焙产物与我们导出的 motion3，统计 `Segments` 的段类型分布：
+```
+SIREN main_2:  {type1(贝塞尔): 2339, type0(线性): 77, type2(阶梯): 396, type3(反阶梯): 2}
+我们  main_2:  {type0(线性): 7421}          ← 全部降成线性
+
+SIREN idle21:  {1: 234, 3: 3, 0: 28, 2: 419}
+我们  idle21:  {0: 1020}                     ← 全部降成线性
+```
+⇒ **我们丢失了所有贝塞尔曲率与阶梯瞬变**。这影响**全部 264 个模型的所有动作**。
+
+### 根因一：`USE_LINEAR` 默认 True
+```python
+# scripts/extract_motions.py:70
+USE_LINEAR = _env_flag("L2D_MOTION_LINEAR", True)    # ← 默认 True
+```
+```python
+# :318
+if USE_LINEAR or by1 is None or clipped:
+    segs.extend([0, t, v])       # 线性
+    continue
+```
+⇒ 默认配置下**所有段都在这里提前 continue**，后面的阶梯判据（`:357`）和贝塞尔（`:373+`）**永远不执行**。
+
+### 根因二：`SEGTYPE` / `SEG_TOL` **从未定义**
+```python
+# :354-358（AST 静态确认：这两个名字 assigned=False，只在 Load 出现）
+const_A = abs(A) * dt ** 3 <= SEG_TOL * scale
+const_B = abs(B) * dt * dt <= SEG_TOL * scale
+const_C = abs(C) <= SEG_TOL * scale
+if SEGTYPE and const_A and const_B and const_C:
+```
+**静态检查（AST）**：
+```
+Load SEGTYPE @ line 357  assigned=False
+Load SEG_TOL @ line 354  assigned=False
+Load SEG_TOL @ line 355  assigned=False
+Load SEG_TOL @ line 356  assigned=False
+Load SEG_TOL @ line 358  assigned=False
+```
+⇒ 一旦 `USE_LINEAR=False`，执行到 `:354` 就 **`NameError: name 'SEG_TOL' is not defined`** 崩溃。
+⇒ 当前 `USE_LINEAR=True` **掩盖了这个崩溃**，代价是丢掉全部保真度。
+
+### 影响面
+```
+① 贝塞尔曲率丢失 ⇒ 动作运动轨迹变成折线（视觉上"不够顺"、"卡顿"）
+② 阶梯丢失 ⇒ 0→1 这类瞬变变成渐变（符纸淡入而非瞬现、状态选择器滑过中间值）
+③ 代码里 :304-312 的「瞬切」判据（STEP_EPS）虽然**在 USE_LINEAR 之前**、逻辑正确，
+   但实测 main_2 输出 0 个 type=2 ⇒ 说明那些段的起点键系数不满足「三字段同时≈0」，
+   或数据路径根本不同 ⇒ 需进一步查
+```
+
+### 待办（本轮未修，需先确认）
+```
+① 补 SEGTYPE / SEG_TOL 的定义（缺这两个变量是明确的代码缺陷）
+② 确认生产配方该用 USE_LINEAR=True 还是 False
+   —— 代码注释 :344-349 说「按官方口径判 Linear 反而引入 354429 段类型噪声，
+      本方案用贝塞尔表达几何偏差中位 1.5e-07」
+   ⇒ 说明**设计意图是输出贝塞尔**，USE_LINEAR=True 是错的默认值
+③ 修完重跑全库 motion3，对比几何偏差与段类型分布
+```
+
+### ⚠️ 为什么这条比符纸更重要
+符纸只是一个参数的显示问题；**曲线降级影响所有模型的每一个动作**。
+这是「导出烘焙时就该解决所有类似问题」这一诉求的**最根本一层**。
