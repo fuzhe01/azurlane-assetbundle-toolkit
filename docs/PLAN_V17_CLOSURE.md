@@ -249,7 +249,11 @@ stateAtRetrigger: cg='touch_drag8', forceReplay=null   ← 未走重播分支
 ⇒ 三张符纸只有当前那张 `vis=true` ⇒ 命中 TouchDrag8 ⇒ `focus=1` 生效。
 
 ⚠️ 影响面：所有 3934 行。必须：
-1. 只读探针：对比「几何命中」vs「几何命中+可见性过滤」在 3-5 个模型上的差异
+1. ~~只读探针：对比「几何命中」vs「几何命中+可见性过滤」在 3-5 个模型上的差异~~
+   ✅ **已否证**（2026-12-13，§674）：反汇编 `GetDragPart` @0x3B83482 →
+   `CubismRaycaster.Raycast` @0x59DFC6E → `RaycastDrawable` @0x59DFFB8，
+   全程只有 `Behaviour.enabled` + 几何射线-三角形相交，**没有可见性/alpha 判断**。
+   现有 `hitAll`（几何四边形）与真源等价，**不需要加过滤**。
 2. 确认不破坏现有可达性普查（3934 行 / 24 不可达）
 3. 阴性对照（关掉过滤 ⇒ 回到 TouchDrag6）
 4. 只对「同位置多 drawable」的场景启用（保守），或全局启用但先证零回归
@@ -274,7 +278,7 @@ stateAtRetrigger: cg='touch_drag8', forceReplay=null   ← 未走重播分支
 |---|---|---|
 | **P0-a** | 移植 `disasm.js` → `scripts/diag/disasm_il2cpp.py`（capstone） | ✅ **已完成** |
 | **P0-b** | 反汇编 `Live2dChar` 全部方法，产出行为规格 | ⏳ 待做（`GetDragPart` 已读） |
-| **P0-c** | 符纸重播障碍②：`LOCALHITALL` 加可见性过滤 | ⏳ **手头任务** |
+| **P0-c** | 符纸重播障碍②：`LOCALHITALL` 加可见性过滤 | ✅ **已否证**（§674：`GetDragPart` 反汇编无可见性判断，现有几何判定与真源等价） |
 | **P1-a** | 移植 `diff.mjs` 的「写入者归属」能力 | ⏳ |
 | **P1-b** | 建「症状清单」：每条 = 游戏现象 + 真源行号 + 判据 | ⏳ |
 | **P2** | 扩 `l2d_sim_selftest.js` 到 SIREN `test_dragmachine.mjs` 覆盖度 | ⏳ |
