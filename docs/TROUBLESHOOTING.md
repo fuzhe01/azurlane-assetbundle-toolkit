@@ -35555,3 +35555,67 @@ SIREN 的 `test_dragmachine.mjs` 有 58 KB，还覆盖：
 
 ⇒ 我们的 41 断言覆盖了**纯函数层**（typejudge/relation/trigger/gate），
 但**没有覆盖状态机层的连点与回卷**（那需要 orchestrator 级别的仿真）。
+
+
+## §676 P3 链式结构测试：真源里**没有环闭合**，SIREN 的环是它自己合成的
+
+### 与 SIREN `test_ladder_loop.mjs` 的关系
+SIREN 用**合成配置**复刻 `shengluyisi_5` 的「梯子两圈环」。
+P3 要求「结构从真源读，不抄 SIREN」⇒ 本测试改为从权威源
+`inputs/azdata/ship_l2d.json` 读真实的 `action_trigger_active.enable` 链。
+
+### 🔴 真源实测：**没有环闭合**
+```
+全库 63 个皮肤有 enable 数组
+2-环 110 个 / 3-环 990 个 —— 但**全是全量放行**
+（skin=101511：每个 touch_idle 都 enable 所有其它 touch_idle）
+「窄链」（enable <= 3）的环数 = **0**
+```
+⇒ **真源里不存在 SIREN 那种「窄链成环」的梯子。**
+   它的 `shengluyisi_5` 环是**它自己合成的测试配置**。
+
+### 真源里唯一的真实窄链：`tiancheng_cv_2`（skin=307151）
+```
+TouchDrag1  touch_drag1  idle=1  enable=[touch_drag3..8, touch_drag15]   ← 起点（宽）
+TouchDrag2  touch_drag3  idle=2  enable=[touch_drag9]                    ← 窄，只放行下一步
+TouchDrag3  touch_drag4  idle=3  enable=[touch_drag10]
+TouchDrag4  touch_drag5  idle=4  enable=[touch_drag11]
+TouchDrag5  touch_drag6  idle=5  enable=[touch_drag12]
+TouchDrag6  touch_drag7  idle=6  enable=[touch_drag13]
+TouchDrag7  touch_drag8  idle=7  enable=[touch_drag14]
+TouchIdle3  touch_drag9..15      enable={}                               ← 7 个终点，不放行
+```
+⇒ **是单向链，不是环。**
+
+### 测试落地：`scripts/diag/probes/l2d_ladder_chain_selftest.js`
+```bash
+node scripts/diag/probes/l2d_ladder_chain_selftest.js                    # pass=9 fail=0
+node scripts/diag/probes/l2d_ladder_chain_selftest.js --mutate=empty_enable  # pass=6 fail=3 exit=1
+```
+**判据（每条读载荷）**：
+```
+① 真源链节点数 >= 5
+② 起点 enable 是非空集合，且前 3 个动作真在集合里（Set.has）
+③ 阴性：不在 enable 里的动作不在集合里
+④ 全部 6 个窄节点的 enable 恰好 1 个且内容正确
+⑤ 全部 7 个终点的 enable 为空（不放行任何动作）
+⑥ 链连通性：从起点沿 enable 走，末端必须是终点
+```
+
+### 🔴 我在这轮犯的三个错（都靠测试变红才发现）
+```
+① 把空 enable（{}）当「跳过」⇒ 终点节点没进 CHAIN ⇒ 链走到它就断了，误判「不连通」
+   修法：空 dict 是**终点节点**，必须收进 CHAIN 并标 isEnd
+② 写死「>=3 步 / >=4 节点」的阈值 —— 那是**编造的**
+   真源实际是 drag1 → drag3 → drag9(终点)，只有 2 步
+   修法：改为「至少 1 步且末端是终点」（这才是链的定义），不写死长度
+③ 变异模式下 s.enable 为 null ⇒ TypeError 崩溃
+   崩溃虽然 exit!=0，但那是**异常不是判据变红**（DoD 6.5 要求判据给 FAIL）
+   修法：先 isSetLike 判空再调用 has
+```
+
+### 与 P2 的分工
+| 测试 | 数据来源 | 测什么 |
+|---|---|---|
+| `l2d_sim_selftest2.js`（P2） | **手写**的合成行 | 纯函数语义（typejudge/relation/cooldown/gate） |
+| `l2d_ladder_chain_selftest.js`（P3） | **真源** `ship_l2d.json` | 真实链结构的门控行为 + 连通性 |
