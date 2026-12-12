@@ -214,6 +214,40 @@ if slot0.live2dData:GetShipSkinConfig().l2d_para_range ~= nil
 
 ---
 
+## 四之三、`FixedReactRange`（RVA `0x3B83D97`）—— 🔴 **发现缺口**
+
+### 逻辑（逐条读出）
+```
+0x3B83E0C: mov rbx, [r15+0xE0]        ; paraRanges
+0x3B83E18: call 0x6981EDD              ; 取参数名（string）
+0x3B83E33: call 0x52CCAFB              ; paraRanges.TryGetValue(name, out range)
+0x3B83E3A: je  skip                    ; 没查到 ⇒ 跳过
+0x3B83E4A: cmp dword [rax+0x18], 2     ; range.Length == 2 ?
+0x3B83E4E: jne skip
+0x3B83E50: cmp byte [r15+0x48], 0      ; this->react 激活？
+0x3B83E55: je   skip
+0x3B83E57: movss xmm1, [r12+0x2C]      ; 参数当前值 cur
+0x3B83E62: movss xmm2, [rax+0x20]      ; range[0] = min
+0x3B83E67: movss xmm0, [rax+0x24]      ; range[1] = max
+0x3B83E6C: ucomiss xmm2, xmm1           ; min vs cur
+0x3B83E6F: setbe al                     ; al = (min <= cur)
+0x3B83E72: minss  xmm0, xmm1           ; xmm0 = min(max, cur)
+```
+
+⇒ **语义：react 激活时，把参数值硬钳进 `[min, max]`**
+- `cur < min` ⇒ 取 `min`
+- 否则 ⇒ 取 `min(max, cur)`
+
+### 与页面的对照
+- 我们**有** react 驱动（`index.html:9336` 每帧 `reactPos.x * reactX`）✅
+- 我们**有**拖动路径的量程钳制（`fixParameterTargetValue` / `_relFix`，`:5596`）✅
+- 但 **react 路径的量程钳制缺失** ⇒ 参数在 react 时可以跑出 `[min,max]`
+
+⚠️ 影响面取决于量程数据是否补齐（见 §四之二：`l2d_para_range` 整条导出链缺失）
+⇒ **两处缺口同源**：先补数据，再补钳制。
+
+---
+
 ## 五、`Live2dChar` 字段表（`dump.cs:58574-58605`，关键项）
 
 | 偏移 | 字段 | 含义 |
@@ -288,7 +322,7 @@ if slot0.live2dData:GetShipSkinConfig().l2d_para_range ~= nil
 
 | 项 | 目标 | RVA |
 |---|---|---|
-| `FixedReactRange` | react 范围固定条件 | `0x3B83D97` |
+| ~~`FixedReactRange`~~ | **已读**（react 激活 ⇒ 参数钳进 `[min,max]`）；🔴 我们**无此钳制**，见 §四之三 | `0x3B83D97` |
 | `IgonreReactPos` | 何时忽略响应位置 | `0x3B83EF1` |
 | ~~`ChangeParameterData`~~ | **已读**（同走 `_CustomParameterDic`） | `0x3B84192` |
 | ~~`removeParameterValue`~~ | **已读**（TryGetValue→Remove） | `0x3B840D8` |
