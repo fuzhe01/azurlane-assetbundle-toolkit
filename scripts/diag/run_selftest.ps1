@@ -1,4 +1,4 @@
-# 跑一轮自检并按 PID 精确读标题（零 CDP）
+﻿# 跑一轮自检并按 PID 精确读标题（零 CDP）
 #
 # 用法: .\scripts\diag\run_selftest.ps1 <skin> [sleepSec]
 #   例: .\scripts\diag\run_selftest.ps1 pizibao_2 78

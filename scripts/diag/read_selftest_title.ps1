@@ -1,4 +1,4 @@
-# 读 SELFTEST 窗口标题（零 CDP）
+﻿# 读 SELFTEST 窗口标题（零 CDP）
 #
 # 用法:
 #   .\scripts\diag\read_selftest_title.ps1              # 输出所有 SELFTEST 窗口（带 PID）

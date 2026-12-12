@@ -34251,3 +34251,27 @@ onUp 清状态前）**本路径一次都没到** ⇒ 全是死代码，已全部
 - 五个 `play(...)` 调用点前的 stopDrag（type 11/9/1/10/3-at.last）—— 保留（无害且覆盖部分路径）。
 - `fireTrigger` 内 `const t=am.type;` 之后的 stopDrag —— 保留（覆盖全部 type，
   但受 :20133 时序影响，只在「按下型」路径有效）。
+
+
+## §660 PowerShell 脚本需 UTF-8 BOM（2026-12-12，audit-d33-final 复核时发现）
+
+### 现象
+`scripts/diag/run_selftest.ps1` / `read_selftest_title.ps1` 原本是 **UTF-8 无 BOM**。
+审核员用 `powershell -File` 方式调用时报 `Unexpected token ')'`，
+原因：PowerShell 5.x 在无 BOM 时按**系统 ANSI** 解码，中文注释把 `param(` 解析坏掉。
+
+### 实测（本机两种调用方式）
+```
+& .\scripts\diag\run_selftest.ps1 wuzang_3 40            → 正常，p36 f0
+powershell -NoProfile -ExecutionPolicy Bypass -File ...    → 正常，p36 f0
+```
+⇒ 本机当前 PowerShell 版本不会复现，但**换机器/换 5.1 就会**。
+
+### 处置
+两个脚本都加上 UTF-8 BOM（内容零改动，只加 3 字节前缀）。加完复跑 `p36 f0` 正常。
+
+### 判据
+```powershell
+$b=[System.IO.File]::ReadAllBytes($f); $b[0] -eq 0xEF -and $b[1] -eq 0xBB -and $b[2] -eq 0xBF
+```
+凡仓库里含中文的 `.ps1` 都该满足这条（`scripts/**/*.ps1`）。
