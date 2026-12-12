@@ -91,7 +91,35 @@
 
 ---
 
-## 项 4：D33 状态迁移验证 ⏳（验证缺口，不是实现缺口）
+## 项 4：D33 状态迁移验证 —— ✅ **已关闭**（2026-12-12，审核更正）
+
+### 我的初判错了（审核 audit-d33-gate 三处更正）
+| 我说的 | 实际 |
+|---|---|
+| `l2d_ignore_drag` 全库 0 例 | **不成立**：`inputs/azdata/ship_skin_template.json` 有 **4 行=1**（205015/307014/404041/702042）；`sharecfgdata/ship_skin_template.lua` **2887 次** |
+| 它是 D33 的前置 | **归属错**：它在 `CheckStopDrag`(`:13459`)，对应真源 `live2d.lua:1268-1273` 的 `TriggerAction`（禁用点击与拖动响应），**不是** D33 |
+| D33 不触发是设计使然 | **D33 本身已通**：`docs/D33_POSITIVE_PASS.md` 记阳性 PASS（真实 pointer、阴性 0/阳性 1、`dragging` 状态迁移） |
+
+### 真源核对（审核给的）
+`live2ddrag.lua:543-549` `isApplyStopDrag` 唯一条件是
+`actionTrigger.type == DRAG_MOVE_DOWN_UP` ⇒ return false，否则 true；调用点 `:425`。
+**全函数不含 `l2d_ignore_drag`**。页面 `__l2ApplyStopDrag`（`:18325-18348`）只判 type14 + had drag，未读该字段 ⇒ 移植正确。
+
+### 结项
+**D33 关闭**（已实现 + 阳性判据 PASS，与 `l2d_ignore_drag` 无关）。
+
+### 另立：`CheckStopDrag` 缺 `__skinCfgOf` 出口（真缺陷，非 D33）
+`window.__skinCfgOf` 在 `gallery_src/` **只有调用(`:13461`)与注释(`:7775`)，零定义**
+⇒ `cfg` 恒 null ⇒ `CheckStopDrag` 恒 false ⇒ AGENTS 6.5 第 ⑥ 类「守卫静默恒 false」。
+页面注释 `:7774-7777` 自己写明这是**有意留的缺口**（「一旦将来补了皮肤配置产物，这条会自动生效」）。
+- 数据现成：`inputs/azdata/ship_skin_template.json` 有 4 行 `l2d_ignore_drag=1`。
+- 修法：补一个导出产物（`ship_skin_cfg.json`：skin_id → `{l2d_ignore_drag}`）并注册
+  `window.__skinCfgOf`，让 `CheckStopDrag` 对这 4 个皮肤生效。
+- 影响面：4 个皮肤（205015/307014/404041/702042）播动作时会强制结束拖动；其余不变。
+
+---
+
+## 项 4 原始分析（保留留痕，勿当现状）
 
 ### 现状
 - `__l2ApplyStopDrag` 出口可达已证（`BATCH17_EXIT_SURVEY.md:23` function、`:358` D33 幂等 ✅）。
