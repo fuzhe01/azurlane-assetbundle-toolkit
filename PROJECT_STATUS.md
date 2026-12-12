@@ -102,63 +102,62 @@
 
 **DragMachine 三处要点**：撤回 moc3 钳制（§647 加反了）/ 落笔改直写 `_parameterValues`（Cubism setter 会钳，游戏不会）/ 累加基准读持久目标值 `parameterTargetValue`。实测 `tgt` 1→2→3→4→5 而 `core` 停 3。**对账表硬约束**：没有真源行号的禁止标 ✅ ⇒ 已取代 `docs/audit_siren_vs_ours_20261130.md`（该表只写 SIREN 行号、无我们的实现行号）。
 
+## 2.30 症状清单（V17-b P1-b）✅
+
+> [docs/SYMPTOM_LIST.md](docs/SYMPTOM_LIST.md)（12 条，生成器 `scripts/diag/gen_symptom_list.py`）
+每条 = **现象 + 真源行号/RVA + 可自动跑的判据 + 状态**（✅已验 6 / ⚠️未验或差异 2 / 🔴缺实现 4）。
+⚠️ **探针纪律**：探针之间必须隔离（前一个 headless Edge 残留会让后一个随机 `ConnectionResetError`）。
+
+
 ## 2.29 V17-b：符纸重播 + C# 真相层（2026-12-12）✅
 
-> 方案：[PLAN_V17_CLOSURE.md](docs/PLAN_V17_CLOSURE.md)｜规格：[CS_BEHAVIOR_SPEC.md](docs/CS_BEHAVIOR_SPEC.md)
+> 规格全文：[CS_BEHAVIOR_SPEC.md](docs/CS_BEHAVIOR_SPEC.md)｜方案：[PLAN_V17_CLOSURE.md](docs/PLAN_V17_CLOSURE.md)
 
-- **符纸重播 ✅**（用户目视确认此前未实现，SIREN 也没还原）：① 库 `MotionState.reserve()` 硬拒同 group 同 index ⇒ `play()` 走 `_startMotion` 直调绕过；② `clickArmed` 的 `if(am.down)` 分支（TouchDrag8 是 down=1+focus=1）不置 forceReplay ⇒ 补上。真判据 `verify_talisman_retrigger.py` 读 `_motions[0]._startTimeSeconds`：17.8821→21.3935 + `replayN=1` PASS；阴性（置位改 `if(false&&)`）st 不变 rp=0 FAIL ⇒ 有区分力。零回归三模型 `p36 f0`。 用户澄清：6/7/8 递进（点6出第一张，7才出现；点7出第二张，8才出现）⇒ 判据须每次点击前重新定位。
-- **C# 反汇编工具 ✅**：`scripts/diag/disasm_il2cpp.py`（capstone，自动识别 e_machine；本项目 so 是 **x86_64** 模拟器版）。⚠️ 待查：`GetDragPart` 的「取 max(idx+1)」我们没实现（几何重叠取第一个）。
-- **C# 行为规格 ✅**：三 blendMode 公式 + `GetDragPart` 语义 + `DragCheckRate=1.0f`全部从汇编读出；**每帧驱动 weight=1.0 的 Override = 纯硬覆盖** ⇒ 我们直接写 core 等价。详见 [CS_BEHAVIOR_SPEC.md](docs/CS_BEHAVIOR_SPEC.md)。
-- **🔴🔴 C# 真相层挖出「鼠标跟随越界」缺口（实测 22 处）**：派发 pointermove 后 `ParamAngleX 24.03`（游戏量程 [-20,20]）、`ParamEyeBallX 0.80`（[-0.1,0.1]，8 倍）。⚠️ **归因经审核更正**：越界来自 **look 跟随通道**（`index.html:9550-9588`，`eyeT×factor` 30/10/1，用默认量程 `[-f,f]` 而非游戏量程），**不是** react_pos（抽样模型 react_pos 行数=0）。真源有**两套钳制**：`fixParameterTargetValue`（行 range）+ C# `FixedReactRange`（皮肤级 paraRanges）。⇒ **修法顺序：补 94 条量程数据 → 同时给 look/react_pos 两通道加钳制 → 再补 reactMotions 门控**。① **数据**：`l2d_para_range` 量程整条导出链缺失（权威源有 96 行，两份社区快照形态还不一致：一份字符串一份字典；真源 `live2dpainting.lua:170` 只认 table）；② **门控**：`reactMotions`（哪些动作触发 react）这层没有，真源 `live2d.lua:664 SetReactMotions(idleActions)` + `:226 SetAction`；③ **钳制**：`FixedReactRange`（RVA 0x3B83D97）—— react 激活时把参数硬钳进 `[min,max]`，我们无此钳制。⇒ 三者同源，先补数据再补钳制；**需 A 级依据定案，不擅改**。
+- **符纸第三张「快速点击重播」✅**（用户目视确认）：两层障碍 —— ① 库 `MotionState.reserve()` 硬拒同 group 同 index ⇒ `play()` 走 `mm._startMotion` 直调绕过；② `clickArmed` 的 `if(am.down)` 分支（TouchDrag8 是 down=1+focus=1）不置 `forceReplay` ⇒ 补上。真判据 `verify_talisman_retrigger.py` 读 `_motions[0]._startTimeSeconds`：17.88→21.39 + `replayN=1` PASS；阴性（改 `if(false&&)`）st 不变、rp=0 FAIL ⇒ 有区分力。零回归三模型 `p36 f0`。 **用户澄清**：6/7/8 递进（点6出第一张，7才出现）⇒ 判据须每次点击前重新定位。
+- **C# 反汇编工具 ✅**：`scripts/diag/disasm_il2cpp.py`（capstone，自动识别 e_machine；本项目 so 是 **x86_64** 模拟器版，非 ARM64）。
+- **C# 行为规格 ✅ 16/35 方法**（`docs/CS_BEHAVIOR_SPEC.md`）：三 blendMode 公式；**每帧驱动 weight=1.0 的 Override = 纯硬覆盖** ⇒ 我们直接写 core 等价；`GetDragPart`=raycast→FindIndex→max(idx+1)；`DragCheckRate=1.0f`。
+- **🔴 挖出 look 跟随越界（实测 22 处）**：派发 pointermove 后 `ParamAngleX 24.03`（游戏量程 [-20,20]）、`ParamEyeBallX 0.80`（[-0.1,0.1]，8 倍）。⚠️ **归因经审核更正**：来自 **look 通道**（`index.html:9550-9588`，`eyeT×factor` 30/10/1，用默认量程 `[-f,f]`），**不是** react_pos（抽样模型 react_pos 行数=0）。真源**两套钳制**并列：`fixParameterTargetValue`（行 range）+ C# `FixedReactRange`（皮肤级 paraRanges）⇒ **修法顺序：补 94 条量程 → 两通道加钳制 → 补 reactMotions 门控**。
+
 
 ## 2.28 V17 收尾：四项未闭环全部处理（2026-12-12）✅
 
 > 方案/逐项审核：[PLAN_V17_CLOSURE.md](docs/PLAN_V17_CLOSURE.md)｜教训：TROUBLESHOOTING §654/§655
 
 - **符纸第三张保留 ✅**：真源 `l2d_behavior.stateParams` 早记着 `Param162/163/164 endValues=1`，但页面「阶段A只读不消费」+写链只读 `motion_chain` ⇒ idle 写0覆盖。修三处（加载前置/stateParams优先behavior/`_truthStateFor`合并endValues）。8s后6次采样全1 PASS；阴性（endValues改0）全0 ⇒ 有区分力。
-- **`:707` → 丢寄存器 ✅**：活体拖动探针 `touch_drag1` 0→0.2594→…→4.3172 线性递增；阴性（offset改0）全程0。`unknown(:707)` 关闭。
-- **A 方案 ✅ 废弃**：文档归档，思想由真源 `stateParams` 承载。
-- **D33 ✅ 关闭**：审核三处更正（`l2d_ignore_drag` 全库**有4例**；它是 `CheckStopDrag` 前置非 D33；D33 本身已 PASS）。
-- **（新）`__skinCfgOf` ✅ 补齐**：`CheckStopDrag` 恒 false（6.5 第⑥类）。`build_skin_cfg.py` 导出4 skin；真调用 `{"hasFn":"function","yilishabai_6":{"l2d_ignore_drag":1},"aerbien_3":null}` PASS。
+- **`:707` → 丢寄存器 ✅**：活体拖动 `touch_drag1` 0→0.2594→…→4.3172 线性递增；阴性（offset改0）全程0。`unknown(:707)` 关闭。
+- **A 方案 ✅ 废弃**：文档归档，思想由真源 `state_params` 承载。**D33 ✅ 关闭**（审核三处更正；D33 本身已 PASS）。
+- **（新）`__skinCfgOf` ✅ 补齐**：`CheckStopDrag` 恒 false（6.5 第⑥类）。`build_skin_cfg.py` 导出4 skin；真调用 `{"hasFn":"function","yilishabai_6":{"l2d_ignore_drag":1}}` PASS。
 
 ⚠️ 教训：①「真源数据就绪」≠「页面在用」；②验证等待必须>动作时长（WF-137 等2.5s vs touch_drag8 4.833s ⇒ 假绿）；③证明线性看**单调性**；④「产物里没有」≠「数据里没有」。
 
+
 ## 2.27 批 1-3 补审签字（2026-12-12）✅
 
-> 逐条审核流水外迁：[BATCH1-3_SIGNOFF_20261212.md](docs/archive/BATCH1-3_SIGNOFF_20261212.md)
+> 逐条流水：[BATCH1-3_SIGNOFF_20261212.md](docs/archive/BATCH1-3_SIGNOFF_20261212.md)
 
-| 批 | 结论 | 关键处置 |
-|---|---|---|
-| 1 `SIREN_ADOPTIONS.md` | ✅（3 轮：NEEDS_FIX×2 → PASS） | S2 依据改为**数据侧交叉校验**（`verify_l1_offset_scale.py` 2715/2662=52/53 非52，实跑 6/6 PASS）——审核员语义分析对：反编译 and 链恒 52 是失真；1334 精确赋值 9/26→**10/27**；:160 引文补正确文件；D 表全面刷新（D18/19/20/21/24/26/30/33 ❌→✅，D4/27 ⚠️，D32 N/A） |
-| 2 `verify_pipeline_sync.py` | ✅ | 21 条豁免每条带理由；exit=1 唯一来源 `.diag` 依赖 59 行 ⇒ 如实记录的已知限制，非漏修 |
-| 3 `GALLERY_CONFIG_CONTRACT.md` | ✅ | 359 行 / 15 个 JSON 契约；自检 ✅ |
+- **批 1** ✅（3 轮：NEEDS_FIX×2 → PASS）：S2 依据改为**数据侧交叉校验**（`verify_l1_offset_scale.py` 2715/2662=52/53 非52，脚本实跑 6/6 PASS）——审核员语义分析对：反编译 and 链恒 52 是失真；1334 精确赋值 9/26→**10/27**；D 表全面刷新。
+- **批 2** ✅：21 条豁免每条带理由（`verify_pipeline_sync.py:322-349`）；exit=1 唯一来源 `.diag` 依赖 59 行 ⇒ 如实记录的已知限制。
+- **批 3** ✅：契约文档 359 行 / 15 个 JSON；自检 ✅。
+- 自检 11/13（批 1/2 的 ❌ = 已知限制如实记录）。
 
-批 1-13 自检（`audit_b1to13_selfcheck.py`）**11/13**；批 1/2 的 ❌ = 已知限制如实记录，其余 11 项 ✅。
-
-📌 批 4-13（`audit-batch4-13`）：批 9 **语法假绿真修**（ast.parse→实跑读载荷：共同3900/我方零漏/社区多133），其余真绿；批 16（`audit-batch16`）PASS + 修 import 副作用；批 17 终案 `docs/BATCH17_SIGNOFF_v3.md`——**v2 作废**：独立实测（wincu 真实窗口，run_selftest.ps1）7 出口 6/7 存在、`__l2BootErr=null`，反证的 undefined 是故障探针假象（headless `rowsN=-1`）；产品代码无需改。
 
 ## 2.26 剩余 11 行定性 + `type=2 + at.target` 点击写目标（2026-12-11）✅
 
-> 判据/阴性对照/未闭环全文：[CLICK_WRITE_TARGET_11_ROWS.md](docs/CLICK_WRITE_TARGET_11_ROWS.md)
+> 判据/阴性对照全文：[CLICK_WRITE_TARGET_11_ROWS.md](docs/CLICK_WRITE_TARGET_11_ROWS.md)
 
 | 指标 | 数值 |
 |---|---|
-| 普查不可达行 | 35 → **24**（全部 `draw-not-in-moc3-at-all`，数据多余项） |
+| 普查不可达行 | 35 → **24**（全部 `draw-not-in-moc3-at-all`） |
 | 通道缺失（已修） | **5 行**（`pizibao_2` TouchDrag10/11/13/14、`beilaosenlin_2` TouchDrag9） |
 | 其余 6 行 | 2 行真源惰性（`type=nil` 无 offset）+ 3 行 listener/follower + 1 行只有 `listener_data` |
-| ⚠️ 这 5 行**当前模型上不可点** | `pizibao_2` 实测：29 HitAreas 几何可用，但判定区宽仅 0.02~4.5 V（画布半宽 16）⇒ 亚像素 |
-| 自检总条数 | 33 → **36**（`d36` 族 3 条） |
-| 载荷判据 | `d36②` 读 core 前后差 `0→1`（= `at.target`）；阴性回退 `!at0.down` ⇒ 变红 |
+| ⚠️ 这 5 行**当前模型上不可点** | `pizibao_2` 实测：判定区宽仅 0.02~4.5 V（画布半宽 16）⇒ 亚像素 |
+| 自检总条数 | 33 → **36** |
+| 载荷判据 | `d36②` 读 core 前后差 `0→1`；阴性回退 `!at0.down` ⇒ 变红 |
 | 三消费方复核 | 独立子代理实测 **2969 / 355 / 368**（总 3934）⇒ 零口径差异 |
 
 真源：`live2ddrag.lua:470-509` 的 `elseif not actionTrigger.action` 分支**不要求 `down`**；
 `down` 只决定按下(`:1403`)/松开(`:1413` 位移<30px、`:1414` <0.5s)触发，不决定写不写目标值。
-`:483` 当场 `setTriggerActionFlag(false)`，`:1327` 冷却=`limit_time` 秒。
-`revert<=0` 时永不回弹（`:283` 只在 `revert>0` 设 `parameterToStart`）。
 
-📌 最终回归（2026-12-12）：6 模型全 `B7 p36 f0`。
-📌 两轮审核返工详见上述文档 §4（`audit-regress-3c` 4 条 + `audit-click-target` 6 条，全部已修）。
-⚠️ 未闭环：① `unknown(:707)` **已定案丢寄存器**（见 §2.28）；②「点得到」在这两个模型不可观测 ⇒ 行为级断言缺位（现有载荷级+静态接线级）；③ `localHit` 自检时刻只覆盖 2~4 个区名（模型有 29~31 HitAreas）待查。
 
 ## 2.23~2.25 拖动分类三轮修正：kind→dragable→param（2026-12-11）✅
 
