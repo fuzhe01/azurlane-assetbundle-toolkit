@@ -33,14 +33,54 @@ BASE = 'http://127.0.0.1:8777/gallery_v2/index.html'
 ROOT = r'D:\azurlane-assetbundle-toolkit'
 EDGE = r'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe'
 
-ap = argparse.ArgumentParser()
-ap.add_argument('--model', default='aerbien_3')
-ap.add_argument('--frames', type=int, default=8)
-ap.add_argument('--port', type=int, default=21400)
-ap.add_argument('--out', default=None)
-ap.add_argument('--compare', default=None)
-ap.add_argument('--negative', action='store_true')
-a = ap.parse_args()
+def main():
+    """CLI 入口。⚠️ 必须放在 `__main__` guard 之后调用 ——
+    2026-12-12（audit-batch16）实测：原实现在模块顶层 parse_args + 直接采集，
+    `import golden_trace` 会起浏览器并写基线（副作用泄漏）。"""
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--model', default='aerbien_3')
+    ap.add_argument('--frames', type=int, default=8)
+    ap.add_argument('--port', type=int, default=21400)
+    ap.add_argument('--out', default=None)
+    ap.add_argument('--compare', default=None)
+    ap.add_argument('--negative', action='store_true')
+    a = ap.parse_args()
+    if a.compare:
+        base = json.load(io.open(a.compare, encoding='utf-8'))
+        new = collect(a.model, a.port, a.frames, a.negative)
+        # 🔴 draw 是采样时刻的动作组，两次运行落在动作的不同阶段是合法的
+        #    （idle 播完自动切组）⇒ 只记录、不判等
+        #    真正锁死的是 model / idleGroup / paramState（结构与参数集）
+        for k in ('model', 'idleGroup', 'paramStateCount'):
+            if base.get(k) != new.get(k):
+                print('INVALID_EVIDENCE: %s base=%r new=%r' % (k, base.get(k), new.get(k)))
+                sys.exit(2)
+        print('  备注: draw base=%r new=%r（采样时刻不同，仅记录不判等）'
+              % (base.get('draw'), new.get('draw')))
+        same, diffs, n = compare(base, new)
+        print('=' * 66)
+        print('基线:', a.compare)
+        print('模型=%s draw=%s idleGroup=%s paramState=%d'
+              % (a.model, new['draw'], new['idleGroup'], new['paramStateCount']))
+        print('比对项=%d 差异=%d' % (n, len(diffs)))
+        for d in diffs[:8]:
+            print('  ', json.dumps(d, ensure_ascii=False))
+        verdict = ('PASS' if not same else 'FAIL') if a.negative else ('PASS' if same else 'FAIL')
+        if a.negative:
+            print('阴性对照:', 'FAIL（判据有区分力）' if not same else 'PASS（判据失效！）')
+        print('VERDICT:', verdict)
+        sys.exit(0 if verdict == 'PASS' else 1)
+    else:
+        meta = collect(a.model, a.port, a.frames, a.negative)
+        out = a.out or os.path.join(ROOT, '.diag',
+                                    'golden_%s_%s.json' % (a.model, time.strftime('%Y%m%d_%H%M%S')))
+        io.open(out, 'w', encoding='utf-8', newline='\n').write(
+            json.dumps(meta, ensure_ascii=False, indent=1))
+        print('基线已写:', out)
+        print('  模型=%s draw=%s idleGroup=%s paramState=%d 帧数=%d'
+              % (meta['model'], meta['draw'], meta['idleGroup'],
+                 meta['paramStateCount'], len(meta['frames'])))
+        print('  首帧 ok=%s' % (meta['frames'][0].get('ok') if meta['frames'] else 'n/a'))
 
 SNAP = r"""
 (function(){
@@ -298,39 +338,7 @@ def compare(a, b, tol=1e-4):
     return (len(diffs) == 0), diffs, n
 
 
-if a.compare:
-    base = json.load(io.open(a.compare, encoding='utf-8'))
-    new = collect(a.model, a.port, a.frames, a.negative)
-    # 🔴 draw 是采样时刻的动作组，两次运行落在动作的不同阶段是合法的
-    #    （idle 播完自动切组）⇒ 只记录、不判等
-    #    真正锁死的是 model / idleGroup / paramState（结构与参数集）
-    for k in ('model', 'idleGroup', 'paramStateCount'):
-        if base.get(k) != new.get(k):
-            print('INVALID_EVIDENCE: %s base=%r new=%r' % (k, base.get(k), new.get(k)))
-            sys.exit(2)
-    print('  备注: draw base=%r new=%r（采样时刻不同，仅记录不判等）'
-          % (base.get('draw'), new.get('draw')))
-    same, diffs, n = compare(base, new)
-    print('=' * 66)
-    print('基线:', a.compare)
-    print('模型=%s draw=%s idleGroup=%s paramState=%d'
-          % (a.model, new['draw'], new['idleGroup'], new['paramStateCount']))
-    print('比对项=%d 差异=%d' % (n, len(diffs)))
-    for d in diffs[:8]:
-        print('  ', json.dumps(d, ensure_ascii=False))
-    verdict = ('PASS' if not same else 'FAIL') if a.negative else ('PASS' if same else 'FAIL')
-    if a.negative:
-        print('阴性对照:', 'FAIL（判据有区分力）' if not same else 'PASS（判据失效！）')
-    print('VERDICT:', verdict)
-    sys.exit(0 if verdict == 'PASS' else 1)
-else:
-    meta = collect(a.model, a.port, a.frames, a.negative)
-    out = a.out or os.path.join(ROOT, '.diag',
-                                'golden_%s_%s.json' % (a.model, time.strftime('%Y%m%d_%H%M%S')))
-    io.open(out, 'w', encoding='utf-8', newline='\n').write(
-        json.dumps(meta, ensure_ascii=False, indent=1))
-    print('基线已写:', out)
-    print('  模型=%s draw=%s idleGroup=%s paramState=%d 帧数=%d'
-          % (meta['model'], meta['draw'], meta['idleGroup'],
-             meta['paramStateCount'], len(meta['frames'])))
-    print('  首帧 ok=%s' % (meta['frames'][0].get('ok') if meta['frames'] else 'n/a'))
+
+
+if __name__ == '__main__':
+    main()

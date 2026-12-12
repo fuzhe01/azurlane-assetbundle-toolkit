@@ -59,3 +59,28 @@ scripts/diag/diag_golden_boot.py / diag_tab_state.py
 
 技能: 无新增（判据写入本文件；「动画逐帧数据不能逐帧比绝对值、
       要取跨运行不变量」这条属通用方法，先在 docs 观察）
+
+
+---
+
+## 2026-12-12 补审（audit-batch16 PASS）+ import 副作用真修
+
+### 审核四项全 PASS
+① 三模式实现（`collect()` L88 / `compare()` L253 / `if a.compare:`）；
+② **draw 只记录不判等**与实现一致（L307 只锁 `model`/`idleGroup`/`paramStateCount`，
+   L311 仅 print 备注；`compare()` 全程无 draw 判等）；
+③ 阴阳对照离线复算复现：阳性 `same=True` / 比对项 56 / 差异 0（56 = 32 键 + 8 帧×3）；
+   阴性注入 `'NaN'` → 6 项 out-of-range → `same=False`（判据报 FAIL，阴性用例判 PASS）；
+④ 判据读载荷（`frames[].params` 有限性、键集合、`mdl.x/y/sx` 几何），非状态标签。
+
+### 观察项 → 真修：import 副作用
+原脚本在模块顶层 `a = ap.parse_args()` + 直接跑主逻辑 ⇒ `import golden_trace` 会起浏览器、
+写基线（审核核验时误触发过一次）。
+⇒ 参数解析与主逻辑都包进 `main()`，末尾 `if __name__ == '__main__': main()`。
+
+中途一次补丁把主逻辑误缩进进 `compare()`（`audit-b16-guard` 判 FAIL），二次修正后
+`audit-b16-guard2` PASS：`if a.compare:` 在 L48，与 `a = ap.parse_args()` 同为 4 空格、
+在 `def main():` 内；import 基线 3→3 / Edge 21400 进程 0；`compare()` 离线复算 True/0/56 未破坏。
+
+⚠️ 仍存在的观察项（不阻塞）：采集用 `chrome_tree`+CDP，与「验证优先 wincu」偏好不符，
+   本轮只核实现真实性，未重构验证方式。
