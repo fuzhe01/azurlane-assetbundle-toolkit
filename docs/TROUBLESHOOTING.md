@@ -34600,3 +34600,56 @@ l2d_para_range 是给 FixedReactRange（react 反应路径）用的。
 ```
 它的新用途：① 记录 look 跟随的实际幅度（对照 CubismLookParameter 增益 30/10/1）
 ② 若将来把 `l2d_para_range` 接到 react 路径，可用它验证 react 通道。
+
+
+## §665 参数态差分 + 写入者归属（P1-a，移植 SIREN `diff.mjs`）
+
+### 为什么需要
+排查「复位不干净 / 参数被谁写坏了」时，只知道「某参数变了」没用，必须知道**是谁写的**。
+SIREN 的 `scripts/tests/probe/diff.mjs` 用四类归属回答：
+```
+① idle 常量曲线末值    → 待机组把参数钉在某个值
+② 机器的 parameterName → 该 drag 行在驱动它
+③ relation             → 参数联动
+④ 都不是               → 物理或引擎层（Cubism 物理、曲线叠加…）
+```
+我们此前没有这个能力，只能靠逐个探针手工比对。
+
+### 落地：`scripts/diag/param_diff.py`
+```bash
+py -3 scripts/diag/param_diff.py snapshot <model> [基线路径]
+py -3 scripts/diag/param_diff.py diff <model> [基线路径] [--thresh 0.01] [--max-print 30]
+```
+
+**判据读载荷**：`core.getParameterIndex(name)` + `core.getParameterValueByIndex(idx)`
+的**真值**，不走任何状态出口。
+
+**归属数据源**（都是本项目已有的）：
+| 类别 | 来源 | 现状 |
+|---|---|---|
+| idle 稳态 | `motion_chain.json` → `models[m].switch_params` | ✅ 264 模型 |
+| 机器 param | `ship_l2d_map.json` → `models[m][*].param` | ✅ |
+| relation | 权威源 `inputs/azdata/ship_l2d.json` 的 `relation_parameter.list[].name` | ⚠️ 权威源 66 行，**产物里没导出** ⇒ 工具直接读权威源 |
+
+### 实测（aerbien_3）
+```
+snapshot: 参数名候选 73，取到 73，缺失 0，待机组=idle
+diff    : 差分 4 个，每个都标出写入者
+  ParamJianbangR  now=-2.197464 base=-6.464293 Δ=4.2668 | 写入者=idle稳态=-4.577
+  ParamJiaoR2     now=-1.543808 base=-1.169131 Δ=-0.3747| 写入者=idle稳态=-0.934
+  ParamShangBiRUD now=-0.124083 base=-0.365015 Δ=0.2409 | 写入者=idle稳态=-2.16
+  ParamXiaBiRUD   now=0.130536  base=0.200788  Δ=-0.0703| 写入者=idle稳态=10.0
+```
+
+### ⚠️ 使用注意（实测踩到的）
+两次 `snapshot` 之间隔了一段时间 ⇒ **idle 动画相位不同** ⇒ 稳态参数自然会有差异
+（上面 4 个都是 `idle稳态` 类，属于相位差，不是缺陷）。
+⇒ 差分结果要结合「写入者」判断：标 `idle稳态` 且 Δ 小的，通常是相位差；
+   标 `机器[...]` 或「物理或引擎层」且 Δ 大的，才是可疑点。
+
+### 未移植的部分（如实记录）
+| SIREN 有 | 我们 | 影响 |
+|---|---|---|
+| `reset` 子命令（复位流程差分 + 残差收敛追踪） | ❌ | 需要「复位」这个动作存在；我们页面没有等价的 resetInteraction |
+| `pose` 子命令（参数姿态几何对比 + 顶点位移排名） | ❌ | 需要 moc3 顶点计算；属另一条能力线 |
+| 四类归属的完整版 | ⚠️ 三类（缺「idle 常量曲线末值」的**曲线**语义，用 `switch_params` 稳态值代替） | 对「谁在写」这个核心问题够用 |
