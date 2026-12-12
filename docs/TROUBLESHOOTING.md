@@ -35495,12 +35495,56 @@ falsy('...', j2.ok === false)   // ← (j2.ok === false) 求值成 true ⇒ 恒 
 ⚠️ 这正是「断言标题与实现不符」的典型 —— 标题说「应 false」，
 实现却把比较结果当断言值。
 
-### 实测
+### 实测（2026-12-13 审核后加强版）
 ```
 node scripts/diag/probes/l2d_sim_selftest.js   → pass=39 fail=0
-node scripts/diag/probes/l2d_sim_selftest2.js  → pass=41 fail=0
-合计 80 断言
+node scripts/diag/probes/l2d_sim_selftest2.js  → pass=46 fail=0
+合计 85 断言
 ```
+
+### 🔴 行为层阴性对照（audit-p2 指出 ⑤ 只有加载层阴性，已补）
+```bash
+node scripts/diag/probes/l2d_sim_selftest2.js --mutate=type1_tol
+node scripts/diag/probes/l2d_sim_selftest2.js --mutate=rel_noclamp
+node scripts/diag/probes/l2d_sim_selftest2.js --mutate=cool_alwaysfalse
+node scripts/diag/probes/l2d_sim_selftest2.js --mutate=gate_empty
+```
+每个变异把**被测实现**改坏一处，**判据必须变红**（exit != 0）。实测：
+```
+正常              → pass=46 fail=0  exit=0
+type1_tol         → pass=44 fail=2  exit=1  ✅
+rel_noclamp       → pass=43 fail=3  exit=1  ✅
+cool_alwaysfalse  → pass=45 fail=1  exit=1  ✅
+gate_empty        → pass=42 fail=4  exit=1  ✅
+```
+⇒ **4 个变异全部有效**，行为断言确有区分力。
+⚠️ 这些变异原本是 audit-p2 在临时副本上**手工**做的（一次性）；
+固化成 `--mutate` 开关后才能长期当回归判据。
+
+### 修掉的 5 条「改坏也不红」的弱断言
+| 原断言 | 改为 |
+|---|---|
+| `truthy('statesRef 存在', ...)` | `eq('statesRef 是函数', typeof ..., 'function')` + 断言返回值的**实际内容**（写入→读回同一容器） |
+| `ok('reset() 可调用')` | `eq('reset() 不清 _relStates（只清行缓存）', after.__probe_key.v, 7)` |
+| `ok('_coolRelease 可调用')` | `truthy('_coolRelease 只删互斥锁，倒计时仍在 ⇒ 仍阻塞', ...)` + `falsy('_coolClear 后不再阻塞', ...)` |
+| `truthy('_gateSets 是函数', ...)` | `eq('_gateSets 是函数', typeof ..., 'function')` + 注入真实行后断言 `Set.has('b1')` |
+| `truthy('含 ignore 字段', ...)` | 断言集合**内容**：`isSetLike(s.ignore) && s.ignore.has('b1')` |
+
+### 🔴 跨 realm 陷阱（实测踩到，很重要）
+```js
+// 模块在 vm sandbox 里执行，用的是 sandbox 的 Set 构造器
+// 测试文件里的 instanceof 用的是宿主 realm 的 Set
+s1.enable instanceof Set   // ⇒ **恒 false**，即使内容正确！
+```
+**实测**：`s1.enable` 内容 = `'a1,a2'` 正确，但 `instanceof Set` = `false`。
+⇒ 判据改为鸭子类型：
+```js
+function isSetLike(v) {
+  return !!(v && typeof v === 'object'
+    && typeof v.has === 'function' && typeof v.size === 'number');
+}
+```
+⚠️ 这条对所有「在 vm sandbox 里跑模块」的测试都适用（本项目 `l2d_sim.js` 就是这种）。
 
 ### 与 SIREN 的差距（如实记录）
 SIREN 的 `test_dragmachine.mjs` 有 58 KB，还覆盖：

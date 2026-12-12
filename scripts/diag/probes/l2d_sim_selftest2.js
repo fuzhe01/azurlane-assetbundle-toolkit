@@ -42,8 +42,86 @@ function near(n, g, w, eps) {
 function truthy(n, v) { if (v) ok(n); else bad(n, 'got=' + JSON.stringify(v)); }
 function falsy(n, v) { if (!v) ok(n); else bad(n, 'got=' + JSON.stringify(v)); }
 
+/* 🔴 2026-12-13 跨 realm 陷阱（实测踩到）：
+   模块在 vm sandbox 里执行，用的是 **sandbox 的 Set 构造器**；
+   测试文件里的 `x instanceof Set` 用的是**宿主 realm 的 Set**
+   ⇒ 跨 realm `instanceof` **恒 false**，即使内容正确。
+   （实测：s1.enable 内容 = 'a1,a2' 正确，但 instanceof Set = false）
+   ⇒ 判据改为鸭子类型：有 size 且 has 是函数。 */
+function isSetLike(v) {
+  return !!(v && typeof v === 'object'
+    && typeof v.has === 'function'
+    && typeof v.size === 'number');
+}
+
+/* ═══ 🔴 行为层阴性对照（audit-p2 指出：⑤ 只有加载层阴性）═══
+## 用法
+```
+node scripts/diag/probes/l2d_sim_selftest2.js --mutate=type1_tol
+node scripts/diag/probes/l2d_sim_selftest2.js --mutate=rel_noclamp
+node scripts/diag/probes/l2d_sim_selftest2.js --mutate=cool_alwaysfalse
+node scripts/diag/probes/l2d_sim_selftest2.js --mutate=gate_empty
+```
+## 语义
+每个变异把**被测实现**改坏一处，**判据必须变红**（exit != 0）。
+若某个变异跑完仍然全绿 ⇒ 说明对应断言没有区分力，是假判据。
+
+## 为什么必须内置
+audit-p2 在临时副本上手工做了 4 组变异，全部有效（2/3/2/3 条变红），
+但那是**一次性**的 —— 下次没人会重做。固化成开关后才能长期当回归判据用。
+*/
+const MUTATIONS = {
+  // ① type1 容差 0.25 → 25（参数偏离再也判不出来）
+  type1_tol: (code) => code.replace(
+    'const tol = Math.abs(want) * 0.25;',
+    'const tol = Math.abs(want) * 25;'),
+  // ② _relFix 去掉 range 钳制
+  rel_noclamp: (code) => code.replace(
+    'if (v < rg[0]) v = rg[0]; else if (rg[1] < v) v = rg[1];',
+    '/* mutated: no clamp */'),
+  // ③ _coolBlocked 恒 false（冷却失效）
+  cool_alwaysfalse: (code) => code.replace(
+    'if (_coolUntil[k]) return true;',
+    'if (false) return true;'),
+  // ④ _gateSets 恒返回空
+  gate_empty: (code) => code.replace(
+    'const rows = getRows() || [];',
+    'const rows = [];'),
+};
+
+const argv = process.argv.slice(2);
+const mutArg = argv.find((a) => a.indexOf('--mutate=') === 0);
+const MUT = mutArg ? mutArg.split('=')[1] : null;
+if (MUT && !MUTATIONS[MUT]) {
+  console.log('未知变异: ' + MUT + '（可选: ' + Object.keys(MUTATIONS).join(',') + '）');
+  process.exit(2);
+}
+if (MUT) console.log('*** 变异模式: ' + MUT + ' —— 判据必须变红 ***');
+
 const sandbox = createSandbox({});
-const load = loadModules(sandbox, MODULES);
+let load;
+if (MUT) {
+  // 变异模式：读源码 → 改坏 → 注入 sandbox（绕过 loadModules 的原样加载）
+  const fs = require('fs');
+  const vm = require('vm');
+  const SRC = path.join(__dirname, '..', '..', '..', 'gallery_src');
+  const loaded = [], failed = {};
+  for (const n of MODULES) {
+    const p = path.join(SRC, n);
+    if (!fs.existsSync(p)) { failed[n] = 'FILE_MISSING'; continue; }
+    let code = fs.readFileSync(p, 'utf8');
+    code = MUTATIONS[MUT](code);
+    try {
+      vm.runInContext(code, sandbox, { filename: n, timeout: 5000 });
+      loaded.push(n);
+    } catch (e) {
+      failed[n] = String(e && e.message || e).slice(0, 200);
+    }
+  }
+  load = { loaded, failed };
+} else {
+  load = loadModules(sandbox, MODULES);
+}
 console.log('模块加载: loaded=' + load.loaded.length + ' failed=' + Object.keys(load.failed).length);
 
 function ns(name) {
@@ -134,10 +212,31 @@ console.log('\n=== ② L2DRelation._relFix（v, 行对象）—— drag_direct +
       bad('L2DRelation._relFix 不可用');
     }
 
-    // statesRef 是函数还是对象？
-    truthy('statesRef 存在', rel.statesRef !== undefined && rel.statesRef !== null);
-    if (typeof rel.reset === 'function') { rel.reset(); ok('reset() 可调用'); }
-    else bad('reset 不可用');
+    // ⚠️ 2026-12-13 审核更正：statesRef 是**函数** `() => _relStates`（l2d_relation.js:124）
+    //    原来只断言「存在」⇒ 改坏也不红。改为断言其返回值的实际形态。
+    eq('statesRef 是函数', typeof rel.statesRef, 'function');
+    if (typeof rel.statesRef === 'function') {
+      const st = rel.statesRef();
+      truthy('statesRef() 返回对象（状态容器）', st && typeof st === 'object');
+      // 真写一次再读回：证明它确实是活容器而不是每次新对象
+      st.__probe_key = { v: 42 };
+      const st2 = rel.statesRef();
+      eq('statesRef() 两次返回同一容器', st2.__probe_key && st2.__probe_key.v, 42);
+      delete st.__probe_key;
+    }
+    // ⚠️ 2026-12-13 第二次更正：reset() **只清 _relRowsCache**（l2d_relation.js:120
+    //    `const reset = () => { _relRowsCache = null; };`），**不清 _relStates**。
+    //    我上一版断言「reset 清掉状态」⇒ 恒红（预期错，不是代码错）。
+    //    正确断言：reset 后 _relStates **保持不变**（这才是实现说的）。
+    if (typeof rel.reset === 'function') {
+      const st = rel.statesRef();
+      st.__probe_key = { v: 7 };
+      rel.reset();
+      const after = rel.statesRef();
+      eq('reset() 不清 _relStates（只清行缓存）', after.__probe_key && after.__probe_key.v, 7);
+      delete st.__probe_key;
+      ok('reset() 可调用且不破坏状态容器');
+    } else bad('reset 不可用');
   }
 }
 
@@ -161,11 +260,20 @@ console.log('\n=== ③ L2DTrigger.createCooldown（冷却 + 动作互斥）===')
     falsy('g2 未标记 ⇒ 不阻塞（独立性）', cd._coolBlocked('g2'));
 
     // _coolRelease 解除动作互斥（真源 setTriggerActionFlag(false)）
+    // ⚠️ 2026-12-13 第二次更正：`_coolRelease` **只删 _trigLock**（l2d_trigger.js:68-71），
+    //    `_coolUntil` 还在 ⇒ `_coolBlocked` 仍为 true。真正解除要 `_coolClear`。
+    //    正确断言：_coolRelease 后**仍阻塞**（倒计时未清），_coolClear 后才解除。
     if (typeof cd._coolRelease === 'function') {
       cd._coolRelease('g1');
-      ok('_coolRelease 可调用');
+      truthy('_coolRelease 只删互斥锁，倒计时仍在 ⇒ 仍阻塞（实现如此）', cd._coolBlocked('g1'));
     } else {
       bad('_coolRelease 不可用');
+    }
+    if (typeof cd._coolClear === 'function') {
+      cd._coolClear('g1');
+      falsy('_coolClear 同时清倒计时 ⇒ 不再阻塞（改坏必红）', cd._coolBlocked('g1'));
+    } else {
+      bad('_coolClear 不可用');
     }
 
     // 未标记的 key 永远不阻塞（阴性对照）
@@ -184,19 +292,35 @@ console.log('\n=== ④ L2DTrigger.createGate（门控集合）===');
   if (!TR || typeof TR.createGate !== 'function') {
     bad('L2DTrigger.createGate 不可用');
   } else {
-    const g = TR.createGate({});
-    // ⚠️ _gateSets 是**函数**（读 l2d_trigger.js:131）
-    truthy('_gateSets 是函数', typeof g._gateSets === 'function');
+    // ⚠️ 2026-12-13 审核更正：原断言只查「返回对象 / 含字段」，
+    //    `_gateSets` 恒返回 `{enable:null,ignore:null}` 也全绿 ⇒ 无区分力。
+    //    改为**注入真实行数据**再断言集合内容（读 l2d_trigger.js:142-151：
+    //    `_gateSets` 从 getRows() 的行里读 `e.enable` / `e.ignore` 数组聚合成 Set）。
+    const GATE_ROWS = [
+      { action: 'idle1', enable: ['a1', 'a2'], ignore: ['b1'] },
+      { action: 'idle2', enable: ['a3'], ignore: [] },
+    ];
+    const g = TR.createGate({ getRows: () => GATE_ROWS });
+
+    eq('_gateSets 是函数', typeof g._gateSets, 'function');
     if (typeof g._gateSets === 'function') {
-      const s = g._gateSets('idle1');
-      truthy('_gateSets(idle1) 返回对象', s && typeof s === 'object');
-      truthy('  含 ignore 字段', s && s.ignore !== undefined);
-      truthy('  含 enable 字段', s && s.enable !== undefined);
+      const s1 = g._gateSets('idle1');
+      truthy('_gateSets(idle1) 返回对象', s1 && typeof s1 === 'object');
+      // ★ 断言集合**内容**（不是「字段存在」）
+      truthy('  ignore 是 Set 且含 b1（改坏必红）',
+        isSetLike(s1 && s1.ignore) && s1.ignore.has('b1'));
+      truthy('  enable 是 Set 且含 a1/a2（改坏必红）',
+        isSetLike(s1 && s1.enable) && s1.enable.has('a1') && s1.enable.has('a2'));
+      // 不同动作的 enable 集合不同（独立性）
+      const s2 = g._gateSets('idle2');
+      truthy('  idle2 的 enable 含 a3 但不含 a1（独立性）',
+        isSetLike(s2 && s2.enable) && s2.enable.has('a3') && !s2.enable.has('a1'));
     }
     // _gateFor(g) → _gateSets(g).ignore
     if (typeof g._gateFor === 'function') {
       const ig = g._gateFor('idle1');
-      truthy('_gateFor(idle1) 返回 ignore 集合', ig !== undefined);
+      truthy('_gateFor(idle1) 返回的 ignore 含 b1（改坏必红）',
+        isSetLike(ig) && ig.has('b1'));
     } else {
       bad('_gateFor 不可用');
     }
