@@ -120,27 +120,38 @@
 
 **预计**：项 1 约 1 天（含 3 轮审核），项 2 约半天，项 4 约半天，项 3 半天。
 
-## 用户决议（2026-12-12）
+## 用户决议（2026-12-12，经项 1.0 审计后更新）
 
-- **项 1：连 A 方案一起做** —— 符纸要**根治**：按 A 方案思路统一状态属主，而非只补 state_sets。
-- **项 3：A 方案正式废弃** —— A 方案文档不再作为独立待办，归档关闭；
-  但其**状态属主统一的思想**并入项 1 执行（不是重启 A 方案的 4 步计划，也不是原样保留）。
+- **项 1：完成阶段 B（真源数据流消费）** —— 用户改选前者。
+  ⚠️ 不再按 A 方案做全局状态属主统一，也不再补 state_sets —— 项 1.0 审计已证明
+  真源数据 `l2d_behavior/<model>.json` 里的 `stateParams` 早就记着符纸属主与末值
+  （`Param162/163/164 writtenBy=touch_drag6/7/8 endValues=1.0 reason=idle 写 0 需跨动作保留`），
+  但页面 `index.html:3396` 明确标注「阶段 A：只读不消费」(`__l2UseBehavior !== 1`)。
+  ⇒ **真正的最小根治 = 完成阶段 B（页面双读，l2d_behavior 优先，旧数据兜底，证零回归）**。
+- **项 3：A 方案正式废弃** —— 文档已标注废弃（`docs/PLAN_A_GLOBAL_FIX.md`）。
+  A 方案的「全局状态属主统一」不再执行；其思想由**真源数据流 stateParams** 以数据形式承载。
 
-⇒ 两项合并执行：项 1 扩成「符纸根治 + 状态属主统一」，项 3 变成「A 方案文档归档关闭」。
+### 项 1' 执行分解（阶段 B，每步审核签字）
 
-### 项 1 扩大后的执行分解（每步审核签字）
+1. **1'.0 审计**（已完成，2026-12-12）：阶段 B **部分已实现**——
+   `index.html:3507-3541` 的 `STATE_TOGGLES` 已支持 `?beh=1` 走 behavior 数据；
+   `l2d_hud_data.js:489/525` 也读了 `beh.stateParams`，但**只用于 HUD 展示**。
+   真正裂口在 `index.html:5113`：实际写入链的 `stateParams` Set 来自 `motion_chain.json`
+   的 `state_params`（不含符纸持久语义），而正确的 `l2d_behavior.stateParams`
+   （`Param162/163/164 endValues=1 reason=idle写0需保留`）只到 HUD，**没到写链**。
+   ⇒ 阶段 B 剩余工作 = 让**写链**消费 behavior stateParams。
+2. **1'.1 页面双读**：在 `index.html:5113` 构造 stateParams 处改为
+   `l2d_behavior.stateParams`（优先）→ `motion_chain.state_params`（兜底）；
+   并让 `actionStatePins` 的 `_truth` 从 behavior 的 `endValues` 取值（待 audit-v17-b-point 确认最小改动点）。
+   ⚠️ 默认开关 `__l2UseBehavior` 阶段 B 应对**符纸参数**启用（或 borne 子集白名单），
+   不一次性全模型切换，以证零回归。
+3. **1'.2 真判据**：8 秒后 core 三值全 1（不是动作中途值）；阴性对照：
+   临时把真源 stateParams 的符纸 endValues 改 0（字节备份还原）⇒ 8 秒后必掉 0。
+4. **1'.3 零回归**：3 个对照模型抽查（无 stateParams 差异的模型行为不变）；
+   批 1-13 自检 11/13 不变；deploy --check 37/37。
+5. **1'.4 文档**：把 `PLAN_SINGLE_SOURCE_L2D.md` 阶段 A 状态改成阶段 B 已完成（带判据）。
 
-1. **1.0 状态属主审计**（只读）：逐字读 A 方案 4 步 + V16 已实现的状态写者
-   （`_writeDefaults` 豁免 / `stateParams-carry` / `__l2DragTarget` / `actionStatePinsByModel`
-   / `state_sets` / `paramExec` 优先级），产出「谁在写符纸参数、谁该写」的属主表。
-2. **1.1 数据链**：补 state_sets 进最终产物（WF-136 的补值是假绿，当前为 None）。
-3. **1.2 页面统一**：让持久状态（`Param162/163/164`）只由**一个**属主写，idle 的 0 写入不得覆盖。
-   ⚠️ 必须先证明「idle 写 0 是清零动作不是持久值」——真源 :94 说 idle18 写 0 ⇒ 回落清掉是 bug。
-4. **1.3 真判据**：8 秒后 core 三值全 1 + 阴性对照（清 state_sets 必掉 0）。
-5. **1.4 回归**：跨模型抽查 3 个有 state_sets 的皮肤，确认状态属主统一不破坏其它状态。
-
-### 项 3 归档动作
-- 在 `docs/PLAN_A_GLOBAL_FIX.md` 头部加「正式废弃：其状态属主统一思想已并入 V17 项 1；
-  其余 3 步由 V16 覆盖」的结项说明，移动到 `docs/archive/` 或就地标注。
+### 项 3 归档动作（已完成）
+`docs/PLAN_A_GLOBAL_FIX.md` 头部已加「正式废弃」标注，不再作为独立待办。
 
 按「每步审核签字」纪律推进，不一次性全改。
