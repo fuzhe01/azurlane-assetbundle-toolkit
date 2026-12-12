@@ -76,9 +76,26 @@ def read_range(so_path, rva, size):
         return f.read(size)
 
 
-def disasm(data, base, limit=400):
-    from capstone import Cs, CS_ARCH_ARM64, CS_MODE_LITTLE_ENDIAN
-    md = Cs(CS_ARCH_ARM64, CS_MODE_LITTLE_ENDIAN)
+def so_machine(so_path):
+    """返回 ELF e_machine（0x3E=x86_64, 0xB7=AArch64, 0x28=ARM）。"""
+    with open(so_path, 'rb') as f:
+        hdr = f.read(20)
+    return struct.unpack_from('<H', hdr, 18)[0]
+
+
+def disasm(data, base, limit=400, machine=0xB7):
+    from capstone import Cs
+    if machine == 0x3E:
+        from capstone import CS_ARCH_X86, CS_MODE_64
+        md = Cs(CS_ARCH_X86, CS_MODE_64)
+    elif machine == 0xB7:
+        from capstone import CS_ARCH_ARM64, CS_MODE_LITTLE_ENDIAN
+        md = Cs(CS_ARCH_ARM64, CS_MODE_LITTLE_ENDIAN)
+    elif machine == 0x28:
+        from capstone import CS_ARCH_ARM, CS_MODE_ARM
+        md = Cs(CS_ARCH_ARM, CS_MODE_ARM)
+    else:
+        raise SystemExit(f'不支持的 e_machine=0x{machine:X}')
     out = []
     for ins in md.disasm(data, base):
         out.append(f'0x{ins.address:X}:\t{ins.mnemonic}\t{ins.op_str}')
@@ -143,8 +160,9 @@ def main():
     if data is None:
         raise SystemExit(f'RVA 0x{rva:X} 不在任何 PT_LOAD 段内')
 
-    print(f'===== {name} @ RVA=0x{rva:X} size≈0x{size:X} =====')
-    for line in disasm(data, rva, a.limit):
+    print(f'===== {name} @ RVA=0x{rva:X} size≈0x{size:X} '
+          f'(e_machine=0x{so_machine(SO):X}) =====')
+    for line in disasm(data, rva, a.limit, so_machine(SO)):
         print(line)
     return 0
 
