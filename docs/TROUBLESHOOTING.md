@@ -35669,3 +35669,28 @@ enable/ignore 都空 ⇒ 不拦（阴性对照）
 正常              → pass=21 fail=0  exit=0
 --mutate=empty_enable → pass=8  fail=6  exit=1
 ```
+
+
+## §677 bulaimodun_5 的 p36 回归失败是**既有问题**，与符纸修复无关（2026-12-13）
+
+### 现象
+un_selftest.ps1 bulaimodun_5 78/90/110\ 三种等待时长都返回
+\p30 f6\ 或**无输出**，标题里带「行数据未就绪」。
+
+### 排除过程（实证，不是推理）
+`
+① 查符纸修复 55a4dcb 的改动范围：只有 index.html 的 @@ -5555,9 +5555,28 @@
+   ⇒ 只动 _truthStateFor 的 endValues 合并段（stateParams 的值），不涉及行数据 fetch
+② 临时回退到 55a4dcb^（符纸修复之前）→ deploy → 跑 bulaimodun_5 90s
+   ⇒ **仍然无输出** ⇒ 与符纸修复无关
+③ 恢复代码 → deploy → --relink → --check 37/37 漂移 0
+`
+
+### 结论
+\ulaimodun_5\ 的 \p36\ 失败是**既有问题**（行数据加载/时序），
+不在本轮 V17-b P0-P3 的范围内。
+⚠️ 五模型回归中其余 4 个（feiteliekaer_4 / wuzang_3 / qiye_10 / aerbien_3）全部 \p36 f0\。
+
+### 若后续要查
+判据入口：un_selftest.ps1 bulaimodun_5 <秒>\ 读标题的 \d36=\ 段，
+看是「行数据未就绪」还是其它分支。
