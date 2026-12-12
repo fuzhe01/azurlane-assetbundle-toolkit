@@ -183,3 +183,112 @@
 `docs/PLAN_A_GLOBAL_FIX.md` 头部已加「正式废弃」标注，不再作为独立待办。
 
 按「每步审核签字」纪律推进，不一次性全改。
+
+---
+
+# V17-b：符纸重播 + 全局检验能力补强（2026-12-12 第二轮）
+
+## 一、符纸「快速点击重播」的完整定位
+
+### 用户结论（2026-12-12 目视）
+> 游戏里贴第三张符纸的动作可以**快速点击该判定区**打断并重播；
+> 我们的画廊未实现；**SIREN 也没还原**这一点。
+
+### 真源依据
+`live2ddrag.lua:1417-1420`（`checkClickAction` 的 `firstStop` 分支）：
+```lua
+if slot0.actionTrigger.focus == 1 and slot0.l2dIsPlaying then
+    if slot0.l2dPlayActionName == slot0.actionTrigger.action then
+        slot0.clickTriggerTime = Time.realtimeSinceStartup + 0.1   -- 允许重播
+```
+数据：`feiteliekaer_4/TouchDrag8` 有 `focus=1, down=1`（6/7 都没有）。
+页面 `:18627-18631` 早已逐字实现这个判断。
+
+### 障碍 ①：库的 `MotionState.reserve` 硬拒同组同 index —— **已修**
+库 `pixi-live2d-display-cubism4-patched.js` 的 `reserve()` 第一句：
+```js
+if (group === this.currentGroup && index === this.currentIndex) {
+    logger.log(this.tag, 'Motion is already playing.');
+    return false;          // ← 播放中重播被硬拒
+}
+```
+修法：`play()` 检测 `window.__l2ForceReplay`（`clickArmed` 置位）走
+`mm._startMotion(motion, cb)` 直调绕过 reserve。
+只读探针证实：`_startTimeSeconds 11.1352 → 12.6616`（真重播）、`_motions` 仍为 1。
+
+### 障碍 ②：点第三张命中的是 TouchDrag6，不是 TouchDrag8 —— **待修（手头任务）**
+实测（`diag_clickarmed`）：
+```
+am6: {action:'touch_drag6', focus:false, down:false}   ← 实际命中的区
+am8: {action:'touch_drag8', focus:true,  down:true}    ← 有 focus 的区
+stateAtRetrigger: cg='touch_drag8', forceReplay=null   ← 未走重播分支
+```
+符纸三张**共用屏幕位置**（真源「逐层出现」：上一张点完把下一张移入画布），
+7/8 的 drawable 在画布外（y=-526/-586）⇒ 只能点到 6 的位置。
+
+### C# 反汇编确认（本轮新增，`scripts/diag/disasm_il2cpp.py`）
+`Live2dChar.GetDragPart()` @ RVA `0x3B83482`（**x86_64** 版 so，模拟器架构）：
+```
+① call Raycast 得命中数 eax；若 <=0 ⇒ 返回 0
+② 循环每个命中：
+   [this+0xD0] = hitResults 数组
+   [hitResults[i]] → 取 drawable 名字
+   [this+0xB8] = DragParts 数组
+   DragParts.IndexOf(name) → index
+   返回 max(index + 1)
+```
+**⇒ 它用射线检测命中的「当前可见 drawable」名字，在 DragParts 里查序号，
+   返回序号最大的那个。不是按几何位置取区名。**
+
+⇒ 游戏侧点第三张时 `GetDragPart()` 返回的是 **TouchDrag8**（可见的那张），
+   ⇒ `focus=1` 生效 ⇒ 允许重播。
+
+### 修法（手头任务）
+`__L2_LOCALHITALL` 当前按几何命中返回所有区名；应改为
+**几何命中后过滤掉不可见的 drawable**（`core.getDrawableDynamicFlagIsVisible(idx)`）。
+⇒ 三张符纸只有当前那张 `vis=true` ⇒ 命中 TouchDrag8 ⇒ `focus=1` 生效。
+
+⚠️ 影响面：所有 3934 行。必须：
+1. 只读探针：对比「几何命中」vs「几何命中+可见性过滤」在 3-5 个模型上的差异
+2. 确认不破坏现有可达性普查（3934 行 / 24 不可达）
+3. 阴性对照（关掉过滤 ⇒ 回到 TouchDrag6）
+4. 只对「同位置多 drawable」的场景启用（保守），或全局启用但先证零回归
+
+---
+
+## 二、全局检验能力补强（修正版补法）
+
+### 三条依据的权威度（排序，不可颠倒）
+| 级别 | 依据 | 能回答 | 状态 |
+|---|---|---|---|
+| **A** | 游戏实测（用户目视 / 录屏） | 「游戏里应该是什么样」 | 需用户参与 |
+| **B** | 真源 Lua + C# dump | 「机制应该怎么实现」 | **本轮开始补** |
+| **C** | 一致性自检（自己和自己比） | 「我改坏了没」 | 已有 |
+
+**之前只做了 C。** V16 的「缺 1 游戏行为基准」做成了自己和自己比（`golden_aerbien_3_*.json`
+是画廊自己跑的），只能答「变没变」，答不了「对不对」。
+
+### 补法（P0 → P3，每步审核签字）
+
+| 优先级 | 做什么 | 状态 |
+|---|---|---|
+| **P0-a** | 移植 `disasm.js` → `scripts/diag/disasm_il2cpp.py`（capstone） | ✅ **已完成** |
+| **P0-b** | 反汇编 `Live2dChar` 全部方法，产出行为规格 | ⏳ 待做（`GetDragPart` 已读） |
+| **P0-c** | 符纸重播障碍②：`LOCALHITALL` 加可见性过滤 | ⏳ **手头任务** |
+| **P1-a** | 移植 `diff.mjs` 的「写入者归属」能力 | ⏳ |
+| **P1-b** | 建「症状清单」：每条 = 游戏现象 + 真源行号 + 判据 | ⏳ |
+| **P2** | 扩 `l2d_sim_selftest.js` 到 SIREN `test_dragmachine.mjs` 覆盖度 | ⏳ |
+| **P3** | 环闭合类结构测试（照 `test_ladder_loop.mjs` 思路，但结构从真源读） | ⏳ |
+
+### 关于 SIREN 的边界（用户澄清，重要）
+- ❌ **SIREN 不是行为权威**：它也没还原符纸重播，且只做 Live2D + 有互动的 Spine
+- ✅ SIREN 是**工具与方法的金矿**：`disasm.js`（反汇编）、`diff.mjs`（参数差分+写入者归属）、
+  `suite.mjs`（断言框架）、`fakes.mjs`（假模型）、`test_dragmachine.mjs`（合成配置驱动的单测形态）
+- ⇒ 复用的是**工具形态**，不是它的**行为结论**
+
+### 执行纪律（不变）
+- 每步独立审核子代理签字（PASS / NEEDS_FIX / REJECT），≤3 并发
+- 判据读载荷（core 真值 / 文件字节 / 前后差），不读状态标签
+- 阴性对照 = 把缺陷改回去，判据必须变红
+- 锁复现条件 `{model, draw, idleGroup, paramState}`
+- 每步 commit + 文档 + 审核签字
