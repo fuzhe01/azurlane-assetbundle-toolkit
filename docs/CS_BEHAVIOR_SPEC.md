@@ -353,19 +353,38 @@ live2d.lua:952  changeActionIdle:
 
 ---
 
-## 八、待办（P0-b 剩余）
+## 八、P0-b 进度
 
-| 项 | 目标 | RVA |
+### 已读出（16/35 方法）
+| 方法 | RVA | 产出 |
 |---|---|---|
-| ~~`FixedReactRange`~~ | **已读**（react 激活 ⇒ 参数钳进 `[min,max]`）；🔴 我们**无此钳制**，见 §四之三 | `0x3B83D97` |
-| `IgonreReactPos` | 何时忽略响应位置 | `0x3B83EF1` |
-| ~~`ChangeParameterData`~~ | **已读**（同走 `_CustomParameterDic`） | `0x3B84192` |
-| ~~`removeParameterValue`~~ | **已读**（TryGetValue→Remove） | `0x3B840D8` |
-| **真源 Lua 侧 Add 调用点** | `live2d.lua:506` 每个拖动行初始化都 Add 一次 ⇒ 这层是**必经路径**，需查我们是否缺 | — |
-| ~~`SetParaRange`~~ | **已读**（`paraRanges[name]=range`）；🔴 发现**量程导出链缺失**，见 §四之二 | `0x3B83658` |
-| `GetDrawablePart` | drawable 反查 | `0x3B83A08` |
-| `SetAction` / `SetReactMotions` | 动作/响应动作设置 | `0x3B83014` / `0x3B82F01` |
-| `OnAnimEvent` / `OnFinishAnim` | 动画事件回调 | `0x3B82FF9` / `0x3B82FDE` |
+| `SetParameterValue` | `0x3B83A6D` | 三 blendMode 公式（§一） |
+| `GetDragPart` | `0x3B83482` | raycast→FindIndex→max(idx+1)（§二） |
+| `GetTouchPart` | `0x3B83290` | 同上，查 `touchParts`（§三） |
+| `AddParameterValue` | `0x3B83F87` | `_CustomParameterDic` 机制（§四） |
+| `removeParameterValue` | `0x3B840D8` | 同上，TryGetValue→Remove |
+| `ChangeParameterData` | `0x3B84192` | 同上 |
+| `SetParaRange` | `0x3B83658` | `paraRanges[name]=range`；🔴 数据链缺失（§四之二） |
+| `FixedReactRange` | `0x3B83D97` | react 激活 ⇒ 钳进 `[min,max]`；🔴 我们缺（§四之三） |
+| `SetAction` | `0x3B83014` | `react = reactMotions[action]`（§四之四） |
+| `Update` | `0x3B836AD` | 纯输入转发（§六） |
+| `LateUpdate` | `0x3B83A81` | 每帧驱动，weight=1.0 Override（§六） |
+| `IgonreReactPos` | `0x3B83EF1` | 单指令：`[this+0x110] = sil`（`ignoreReact` 的 setter） |
+| `GetDrawablePart` | `0x3B83A08` | `GetDrawableIndex(name)` → Transform |
+| `.cctor` | `0x3B8440A` | `DragCheckRate = 1.0f`（§七） |
+
+### 🔴 本轮挖出的三个缺口（都需 A 级依据定案）
+1. **参数量程数据链缺失**（§四之二）：`l2d_para_range` 两份社区快照形态不一致，真源只认 table。
+2. **reactMotions 门控缺失**（§四之四）：无「哪些动作触发 react」这层。
+3. **react 路径量程钳制缺失**（§四之三）：react 时参数可跑出 `[min,max]`。
+
+三者同源 ⇒ 先补数据，再补门控与钳制。
+
+### 未读（19/35）
+`Awake` / `Start` / `AutoSetCamera` / `SetTouchParts` / `SetDragParts` / `SetCenterPart` /
+`SetReactMotions` / `OnFinishAnim` / `OnAnimEvent` / `LoadPics` / `ClearPics` /
+`OnTransformParentChanged` / `SetMouseInputActions` / `GetCubismParameter` /
+`OnDestroy` / `get_Sources` / `set_Sources` / `get_Destinations` / `set_Destinations`
 
 ---
 
