@@ -34436,3 +34436,60 @@ main_2 组： g=main_2, ParamAngleX = -11.997   ← 动作曲线自己的值，�
 
 **教训**：判据的**采样时机**必须与真源机制的**激活条件**一致。
 量程钳制的激活条件是「react 激活 = 在 idle 组」，那判据就必须在 idle 组采样。
+
+
+## §663 reactMotions 的**真实语义**：不是「只在 idle 跟随」，而是「拖动时暂停跟随」
+
+### 我连续两次误判（都已被用户纠正）
+```
+✗ 第一次：把 l2d_para_range 套到 look 的夹紧范围 ⇒ ParamEyeBallX 从 ±1 压到 ±0.1
+✗ 第二次：把 reactMotions={idle} 理解成「look 只在 idle 跟随」⇒ 播动作时完全不跟随
+```
+两次都撤回了（`7b3a8d7` / `ad47913`）。
+
+### 真源的真实链路（逐字，`live2d.lua:434-466`）
+```lua
+for slot9 = 1, #slot0.drags do
+    slot0.drags[slot9]:stepParameter(slot5)              -- 每帧把 reactPos 传给每个 drag 行
+    slot11 = slot0.drags[slot9]:getActive()              -- 该行是否活跃
+    if (getParameToTargetFlag() or slot11) and getIgnoreReact() then
+        slot2 = true                                      -- 有交互 且 该行 ignore_react ⇒ 暂停跟随
+    elseif getReactCondition() then
+        slot2 = true                                      -- 或 reactCondition 为真 ⇒ 暂停跟随
+    end
+end
+if slot2 ~= slot0.ignoreReact then slot0:setReactPos(slot2) end
+```
+⇒ **`react` / `ignoreReact` 控制的是「鼠标跟随时机」，判据是「有没有拖动交互」，
+   **与 idle 无关**。
+
+### 三套机制必须分清（这是两次误判的总根因）
+| 机制 | 驱动者 | 数据源 | 判据 |
+|---|---|---|---|
+| **look 跟随** | `CubismLookController`（**独立 Unity 组件**） | moc3 参数 min/max | 鼠标移动；`LateUpdate` 只读自己的 `enabled`（`[rdi+0x7C]`），**不读 Live2dChar 任何字段** |
+| **react_pos 点击反应** | `Live2dChar.reactPos` + 各 drag 行 | 行的 `react_pos_x/y` | 拖动/点击时 |
+| **FixedReactRange 钳制** | `LateUpdate` → `FixedReactRange` | 皮肤配置 `l2d_para_range` | `react` 字段（`0x48`）为真时 |
+
+**`CubismLookParameter.TickAndEvaluate` 全文只有 8 条指令**：
+```asm
+mov eax,[rdi+0x20]      ; axis
+... 选 x/y/z 分量
+mulss xmm1,[rdi+0x24]   ; × Factor
+ret
+```
+= `归一化坐标 × Factor`，**没有任何 idle 判定**。
+
+### 为什么这套数据下「react 门控」不会产生效果（实测）
+```
+· react_pos 行的 ignore_react = None（101 行全部）⇒ getIgnoreReact() = false
+· idleOn / idleOff 字段在我们的产物里**不存在**（0 行）⇒ reactConditionFlag 恒 false
+⇒ slot2 永远为 false ⇒ react 恒关 ⇒ 跟随始终生效
+```
+⇒ 在**当前数据**下，「补 reactMotions 门控」是**无效果的空改动**。
+   若将来数据里出现 `idle_on`/`idle_off`，才需要实现它。
+
+### 教训
+**「真源有这条链」≠「这条链该接到我要改的地方」。**
+接之前必须回答：① 这条链的**输出**是什么字段？② 那个字段的**消费者**是谁？
+③ 我改的那个地方是不是那个消费者？
+两次误判都是跳过第 ②③ 问，看到「真源这么做」就套上去了。
