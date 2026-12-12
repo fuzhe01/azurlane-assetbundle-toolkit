@@ -35165,13 +35165,18 @@ yunxian_2      214      nabulesi_2    153
 feiteliekaer_4   8      ← 符纸的 Param162/163/164 在其中
 ```
 
-### feiteliekaer_4 的 8 个（含符纸）
+### feiteliekaer_4 的 57 个（含符纸 3 个）
 ```
 Param162  type=[2]  writers=touch_drag7,touch_drag8
 Param163  type=[2]  writers=touch_drag6,touch_drag7,touch_drag8
 Param164  type=[2]  writers=touch_drag8
-... 另 5 个
+（另有 54 个，见 `check_state_param_types.py --model feiteliekaer_4`）
 ```
+⚠️ **2026-12-13 审核更正**：本文档初稿写「8 个」，那是**旧的错误方法**（按 `parameter` 字段
+   匹配）的产物——旧法下 `Param162/163/164` 属于「无法判定」，能匹配上的只有
+   `Param110` / `touch_drag25/28/35/36/37/38/40` 这 8 个。
+   **新方法（按动作名查行）的正确数字是 57。**
+
 ⇒ **符纸只是 7048 个里的 3 个**。修复符纸的那个改动（§667：从动作名匹配改为状态位）
    方向是对的，但只覆盖了 `l2d_behavior.stateParams` 里已收录的参数。
 
@@ -35199,3 +35204,43 @@ py -3 scripts/diag/audit_state_param_persist.py --json .diag/state_persist_audit
 py -3 scripts/diag/check_state_param_types.py                    # 全库汇总
 py -3 scripts/diag/check_state_param_types.py --model <名>       # 单模型明细
 ```
+
+
+### 🔴 2026-12-13 审核更正：必须按皮肤收窄，否则跨皮肤污染
+
+**审核实测（audit-state-quant）**：
+```
+40 个动作名在不同皮肤下 type 不同（16 个同皮肤内冲突、24 个仅跨皮肤）
+131 模型 6277 个可比参数中，832 个「全库判 need、本皮肤判不 need」
+  例：aijier_3 Param115  全库 [1,2] vs 本皮肤 [1]
+      feiteliekaer_4     57 → 52（touch_drag36/37/38/40/46 被误升，
+                          writers=touch_drag11/12/20/21，全库 [1,2,4,9] vs 皮肤 403143 只有 [1]）
+      wuzang_3 最极端     全库 116 vs 本皮肤 2
+```
+
+**修法**：`build_index(model)` 按 `l2d_behavior/<model>.json` 的 `sources.skinIds` 过滤
+`ship_l2d.json` 的行，再建「动作名 → 行」索引。
+
+**收窄后全库数字**：
+```
+真需要状态位: 7048 → 5347
+不适用      : 10729 → 4306
+无法判定    : 0 → 8124   ← 这 8124 来自「没有 l2d_behavior 的 133 个模型」，是诚实结果
+feiteliekaer_4: 57 → 52（符纸 Param162/163/164 仍在列）
+```
+
+**为什么 8124 个无法判定不是缺陷**：
+```
+264 个模型里 133 个没有 Output/gallery_v2/l2d_behavior/<model>.json
+（build_l2d_behavior.py 只覆盖 131 个）
+其中多数在 ship_l2d_map.json 里也是 0 行 ⇒ 本来就没有交互数据
+⇒ 显式落 unknown，不猜、不回退全库（回退就是跨皮肤污染）
+```
+审核点名的 5 个「skinIds 在 ship_l2d 零行」模型：
+`baerdimo_6/103165`、`gangyishawa_3/9600072`、`leigensibao_2/402101`、
+`telafaerjia_2/201381`、`wuzang_3/900458` —— 同样落 unknown。
+
+### 另一个教训：「0 无法判定」不能当匹配正确的证据
+审核指出：索引跨全库建时，`writers 无对应行` **恒为 0**（NOROW=0），
+所以「无法判定 = 0」是**副产品**，它不证明匹配正确。
+⇒ 判据要能区分「匹配对了」与「匹配太宽所以都命中」。

@@ -83,33 +83,62 @@ def main():
         return 1
     models = audit.get('models') or {}
 
-    # 权威源：**动作名 → 行**（不是参数名 → 行）
+    # 权威源：**动作名 → 行**（不是参数名 → 行），**按模型/皮肤收窄**
     # 🔴 2026-12-13 修（第一版匹配方式错）：
     #    ship_l2d.json 的 `parameter` 字段存的是**动作名**（如 'touch_drag6'）或 'empty'，
     #    不是参数名（Param162）。符纸行就是 parameter='empty' + action_trigger.action='touch_drag6'。
     #    ⇒ 正确路径：参数名 → 写它的动作（来自 motion3）→ 该动作的行 → 行的 action_trigger.type
     src = load(os.path.join(R, 'inputs', 'azdata', 'ship_l2d.json'))
     rows = src if isinstance(src, list) else list(src.values())
-    by_action = {}
-    for r in rows:
-        if not isinstance(r, dict):
-            continue
-        at = r.get('action_trigger') or {}
-        act = at.get('action')
-        if not act:
-            continue
-        # action 可能是数组
-        acts = act if isinstance(act, list) else [act]
-        for a in acts:
-            if not isinstance(a, str):
+
+    # 🔴 2026-12-13 审核更正：**必须按皮肤收窄**，否则跨皮肤污染。
+    #    实测 40 个动作名在不同皮肤下 type 不同（16 个同皮肤内冲突、24 个仅跨皮肤）；
+    #    131 模型 6277 个可比参数中，**832 个「全库判 need、本皮肤判不 need」**。
+    #    例：aijier_3 Param115 全库 [1,2] vs 本皮肤 [1]；
+    #        feiteliekaer_4 57→52（touch_drag36/37/38/40/46 被误升）。
+    #    皮肤来源：Output/gallery_v2/l2d_behavior/<model>.json 的 sources.skinIds
+    def skin_ids_of(model):
+        bp = os.path.join(R, 'Output', 'gallery_v2', 'l2d_behavior', model + '.json')
+        d = load(bp)
+        if not isinstance(d, dict):
+            return None
+        src2 = d.get('sources')
+        if isinstance(src2, dict):
+            return src2.get('skinIds')
+        if isinstance(src2, list):
+            for x in src2:
+                if isinstance(x, dict) and x.get('skinIds'):
+                    return x['skinIds']
+        return None
+
+    def build_index(model):
+        """按该模型的 skinIds 建 动作名 → 行 的索引；skinIds 缺失返回 None（调用方落 unknown）。"""
+        ids = skin_ids_of(model)
+        if not ids:
+            return None
+        idset = {str(x) for x in ids}
+        idx = {}
+        for r in rows:
+            if not isinstance(r, dict):
                 continue
-            by_action.setdefault(a, []).append({
-                'id': r.get('id'),
-                'skin': r.get('ship_skin_id'),
-                'draw': r.get('draw_able_name'),
-                'type': at.get('type'),
-                'param': r.get('parameter'),
-            })
+            if str(r.get('ship_skin_id')) not in idset:
+                continue
+            at = r.get('action_trigger') or {}
+            act = at.get('action')
+            if not act:
+                continue
+            acts = act if isinstance(act, list) else [act]
+            for a in acts:
+                if not isinstance(a, str):
+                    continue
+                idx.setdefault(a, []).append({
+                    'id': r.get('id'),
+                    'skin': r.get('ship_skin_id'),
+                    'draw': r.get('draw_able_name'),
+                    'type': at.get('type'),
+                    'param': r.get('parameter'),
+                })
+        return idx
 
     targets = [only] if only else sorted(models)
     tot_need = 0
@@ -122,6 +151,26 @@ def main():
         if not risky:
             continue
         need, internal, unknown = [], [], []
+        by_action = build_index(m)
+        if by_action is None:
+            # 🔴 skinIds 缺失 ⇒ **显式落 unknown**，不静默回退全库（否则跨皮肤污染）
+            #    2026-12-13 审核点名 5 个模型 skinIds 在 ship_l2d 里零行：
+            #      baerdimo_6/103165、gangyishawa_3/9600072、leigensibao_2/402101、
+            #      telafaerjia_2/201381、wuzang_3/900458
+            #    ⇒ 落 unknown 而不是猜。注意 264 个模型里 133 个没有 l2d_behavior，
+            #      其中多数在 ship_l2d_map.json 里也是 0 行（本来就没有交互数据）。
+            for pid in sorted(risky):
+                unknown.append((pid, 'skinIds 缺失（l2d_behavior/%s.json）' % m))
+            detail[m] = {'need': need, 'internal': internal, 'unknown': unknown}
+            tot_unknown += len(unknown)
+            continue
+        if not by_action:
+            # skinIds 有，但该皮肤在 ship_l2d.json 里零行 ⇒ 无交互数据，不是缺陷
+            for pid in sorted(risky):
+                internal.append((pid, ['no-row-for-skin'], []))
+            detail[m] = {'need': need, 'internal': internal, 'unknown': unknown}
+            tot_internal += len(internal)
+            continue
         for pid, rec in sorted(risky.items()):
             # 该参数的 writers 是**动作名** ⇒ 用动作名查行
             rs = []
