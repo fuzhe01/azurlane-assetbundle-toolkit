@@ -114,6 +114,41 @@ onUp 调用它们，并注册两个出口 `__l2ClickTargetRows` / `__l2ClickTarg
 ⚠️ 审核明确说**还差铁证**：原 Lua / 字节码 `:698-704` 是否给 `slot1` 赋值，
 或运行时拖一次前后对比 `parameterTargetValue` ⇒ **维持 `unknown(:707)`**，不改代码。
 
+### ✅ 2026-12-12 活体拖动探针：**定案为「丢寄存器」**（`unknown(:707)` 关闭）
+
+脚本：`scripts/diag/probe_707_drag_writes_param.py`（真拖动 + 逐步采样 + 阴性对照）
+
+**阳性（`aerbien_3/TouchDrag1`，`offset_y=-40`，真实 pointer 拖动 160px）**：
+```
+before     touch_drag1=0
+step1_y20  0
+step2_y40  0.2594
+step3_y60  0.7047
+step4_y80  1.2832
+step5_y100 1.9571
+step6_y120 2.6994
+step7_y140 3.4907
+step8_y160 4.3172   ← 随拖动距离单调递增
+```
+增量序列 0.26 / 0.45 / 0.58 / 0.67 / 0.74 / 0.79 / 0.83 —— 与
+真源 `:699 offsetDragX = offsetDragTargetX + (dx)/offsetX` 的线性关系一致
+（`dx/|offset_y|` 累积）。**`:707` 的 setTargetValue 语义真实存在**。
+
+**阴性（把该行 `offset_x/offset_y` 临时改 0，字节备份还原）**：
+```
+step1..step8  全部 0
+判据 FAIL（total=0.0000）
+```
+⇒ 判据有区分力：没有 offset 时参数纹丝不动，有 offset 时线性递增。
+
+**结论**：`live2ddrag.lua:706-707` 的 `if slot1 then` 是**反编译丢寄存器**
+（`slot1` 原值应是按轴选择的 `offsetDragX`/`offsetDragY`），**不是死代码**。
+`unknown(:707)` 关闭；400 行拖动行的主参数写入语义成立。
+
+**注意**：探针初版判据「变了没」被阴性对照否决（阴性也有 0.2566 基础噪声，
+来自 react_pos/idle 曲线）⇒ 改为「随拖动距离单调递增 且 总变化>0.5」才成立。
+这条记下来：**单点前后差不足以证明线性机制，要看单调性**。
+
 ### 5.2 这 5 行在当前模型上**实际不可点**（2026-12-12 浏览器实测）
 
 `pizibao_2`（722×828 画布）：
