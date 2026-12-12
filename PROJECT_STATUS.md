@@ -1,6 +1,6 @@
 # 碧蓝航线 AssetBundles 解包项目 — 进度总结
 
-**生成时间**: 2026-12-12（V17 收尾：符纸阶段B修好 / :707 定案 / D33 关闭 / __skinCfgOf 补齐）
+**生成时间**: 2026-12-12（V17-b：符纸重播修好 / C# 反汇编工具+行为规格落地）
 
 > **📦 历史流水已外迁**（2026-11-29 ~ 12-04 的已完成记录，原第 5-211 行）
 > → [docs/archive/PROJECT_STATUS_历史流水_20261129-1204_外迁_20261211.md](docs/archive/PROJECT_STATUS_历史流水_20261129-1204_外迁_20261211.md)
@@ -102,18 +102,25 @@
 
 **DragMachine 三处要点**：撤回 moc3 钳制（§647 加反了）/ 落笔改直写 `_parameterValues`（Cubism setter 会钳，游戏不会）/ 累加基准读持久目标值 `parameterTargetValue`。实测 `tgt` 1→2→3→4→5 而 `core` 停 3。**对账表硬约束**：没有真源行号的禁止标 ✅ ⇒ 已取代 `docs/audit_siren_vs_ours_20261130.md`（该表只写 SIREN 行号、无我们的实现行号）。
 
+## 2.29 V17-b：符纸重播 + C# 真相层（2026-12-12）✅
+
+> 方案：[PLAN_V17_CLOSURE.md](docs/PLAN_V17_CLOSURE.md)｜规格：[CS_BEHAVIOR_SPEC.md](docs/CS_BEHAVIOR_SPEC.md)
+
+- **符纸重播 ✅**（用户目视确认此前未实现，SIREN 也没还原）：① 库 `MotionState.reserve()` 硬拒同 group 同 index ⇒ `play()` 走 `_startMotion` 直调绕过；② `clickArmed` 的 `if(am.down)` 分支（TouchDrag8 是 down=1+focus=1）不置 forceReplay ⇒ 补上。真判据 `verify_talisman_retrigger.py` 读 `_motions[0]._startTimeSeconds`：17.8821→21.3935 + `replayN=1` PASS；阴性（置位改 `if(false&&)`）st 不变 rp=0 FAIL ⇒ 有区分力。零回归三模型 `p36 f0`。 用户澄清：6/7/8 递进（点6出第一张，7才出现；点7出第二张，8才出现）⇒ 判据须每次点击前重新定位。
+- **C# 反汇编工具 ✅**：`scripts/diag/disasm_il2cpp.py`（capstone，自动识别 e_machine；本项目 so 是 **x86_64** 模拟器版）。⚠️ 待查：`GetDragPart` 的「取 max(idx+1)」我们没实现（几何重叠取第一个）。
+- **C# 行为规格 ✅**：三 blendMode 公式 + `GetDragPart` 语义 + `DragCheckRate=1.0f`全部从汇编读出；**每帧驱动 weight=1.0 的 Override = 纯硬覆盖** ⇒ 我们直接写 core 等价。详见 [CS_BEHAVIOR_SPEC.md](docs/CS_BEHAVIOR_SPEC.md)。
+
 ## 2.28 V17 收尾：四项未闭环全部处理（2026-12-12）✅
 
 > 方案/逐项审核：[PLAN_V17_CLOSURE.md](docs/PLAN_V17_CLOSURE.md)｜教训：TROUBLESHOOTING §654/§655
 
-- **符纸第三张保留 ✅ 修好**：真源 `l2d_behavior.stateParams` 早记着 `Param162/163/164 endValues=1`，但页面「阶段A只读不消费」+写链只读 `motion_chain`（无符纸）⇒ idle 写0覆盖。修三处（加载前置 / stateParams优先behavior / `_truthStateFor`合并endValues）。`verify_talisman_persist.py`：8s后6次采样全1 PASS；阴性（endValues改0）全0 ⇒ 有区分力。
-- **`:707` 死代码？→ 丢寄存器 ✅ 定案**：`probe_707_drag_writes_param.py` 拖160px，`touch_drag1` 0→0.2594→0.7047→1.2832→…→4.3172 线性递增；阴性（offset改0）全程0。`unknown(:707)` 关闭。
-- **A 方案全局修法 ✅ 废弃**：文档归档；「状态属主统一」由真源 `stateParams` 以数据承载（项1已落地）。
-- **D33 状态迁移 ✅ 关闭**：审核三处更正（`l2d_ignore_drag` 全库**有4例**；它是 `CheckStopDrag` 前置非 D33；D33 本身已 PASS）。
-- **（新）`__skinCfgOf` 零定义 ✅ 补齐**：`CheckStopDrag` 恒 false（6.5 第⑥类）。`build_skin_cfg.py` 导出4 skin；真调用 `{"hasFn":"function","yilishabai_6":{"l2d_ignore_drag":1},"aerbien_3":null}` PASS。
+- **符纸第三张保留 ✅**：真源 `l2d_behavior.stateParams` 早记着 `Param162/163/164 endValues=1`，但页面「阶段A只读不消费」+写链只读 `motion_chain` ⇒ idle 写0覆盖。修三处（加载前置/stateParams优先behavior/`_truthStateFor`合并endValues）。8s后6次采样全1 PASS；阴性（endValues改0）全0 ⇒ 有区分力。
+- **`:707` → 丢寄存器 ✅**：活体拖动探针 `touch_drag1` 0→0.2594→…→4.3172 线性递增；阴性（offset改0）全程0。`unknown(:707)` 关闭。
+- **A 方案 ✅ 废弃**：文档归档，思想由真源 `stateParams` 承载。
+- **D33 ✅ 关闭**：审核三处更正（`l2d_ignore_drag` 全库**有4例**；它是 `CheckStopDrag` 前置非 D33；D33 本身已 PASS）。
+- **（新）`__skinCfgOf` ✅ 补齐**：`CheckStopDrag` 恒 false（6.5 第⑥类）。`build_skin_cfg.py` 导出4 skin；真调用 `{"hasFn":"function","yilishabai_6":{"l2d_ignore_drag":1},"aerbien_3":null}` PASS。
 
-**验证**：符纸阳性PASS+阴性有区分力；`:707` 线性+阴性全0；三模型回归 `p36 f0`；静态判据4/4 EXIT=0；deploy 37/37；卫生 PASS。
-⚠️ 教训：①「真源数据就绪」≠「页面在用」；②验证等待必须>动作时长（WF-137 等2.5s vs touch_drag8 4.833s ⇒ 假绿）；③证明线性看**单调性**（阴性也有0.2566）；④「产物里没有」≠「数据里没有」。
+⚠️ 教训：①「真源数据就绪」≠「页面在用」；②验证等待必须>动作时长（WF-137 等2.5s vs touch_drag8 4.833s ⇒ 假绿）；③证明线性看**单调性**；④「产物里没有」≠「数据里没有」。
 
 ## 2.27 批 1-3 补审签字（2026-12-12）✅
 
@@ -209,7 +216,6 @@ wuzang_3 / qiye_10 / suweiaitongmeng_3 / guanghui_7(×2) → 全部 p33 f0
 
 详见 `docs/DRAG_KIND_MISCLASSIFICATION_FIX.md` / `docs/DRAGABLE_FIELD_FIX.md`
 
-
 ## 2.22 24 行 draw 不在模型定性 + 可达性普查 v2（2026-12-11）✅
 
 ### 一、24 行「draw 名不在模型」= 数据多余项，不需改代码
@@ -290,7 +296,6 @@ WF-232      ：取值链静态预检流程                            —— doc
 **实测基线**：`assertTotal=34`，四模型 `p34 f0`。
 详见 `docs/archive/PROJECT_STATUS_2.17-2.21_20261211.md`（原文 185 行）。
 
-
 ## 2.16 D35 idle 门控三字段修复（2026-12-11）✅ 数据链 PASS / ⏳ 运行时待验
 真源 `live2d.lua:883-905` 是 **if/elseif/else 三分支互斥**（`idle_enable` 非空→按待机号选行 / `active_list`→按 `actionListIndex` / `else`→`enable` 兜底）。本项目此前**三处全缺**：导出器、产物、`createGate` 都只认 `enable`/`ignore`。
 | 环节 | 修前 | 修后 |
@@ -324,7 +329,6 @@ WF-232      ：取值链静态预检流程                            —— doc
 
 （v1 旧产物与历次调试目录已清理；**2026-09-20 磁盘清理 126 项/7.3GB 与硬链接去重 531 文件/~358MB 的完整流水**（含"重复资产被画廊按文件名引用故不能删"的判据）见归档 A3 段与 `windows-hardlink-dedup-verify` 技能。**2026-12-01 实测**：`Output/` 由旧记 48.5 GB 降至 **7.80 GB**，主因是 `Paintings_v2`(16.07 GB)、`Spine_v2`(3.64 GB)、`CG_v2`(0.89 GB)、`Raw`(2.02 GB) 等大产物目录已不在盘上；全仓由 70 GB 降至 **~36 GB**。上述产物均可由源包经对应脚本确定性重建，非承重数据。）
 
-
 ## 4. 工具链
 
 | 工具 | 版本 | 用途 | 状态 |
@@ -341,7 +345,6 @@ WF-232      ：取值链静态预检流程                            —— doc
 | spine-all.js | 3.8 | Spine 运行时（gallery 复用） | ✅（2026-10-18 换官方上游 3.8 构建；`fetch --check` 4/4 + 版本 3.8.75 + 前端符号 9/9 全覆盖，见 WF-36/§122） |
 | **本机 VS Code 侧**（不属本仓库） | oaicopilot 0.4.2 | 会话通道 | ⚠️ 已打两枚补丁（**路径别名重定向** + **SSE 流内错误转真异常**）；别名链**是单点**，加跳前必须 `--probe` 实测终点，改完必须 `sync_session_model.py --list` 核对，见 §175「第三次复发」 |
 
-
 ## 5. 关键文件清单
 
 **核心脚本**：`scan_assets.py`、`export_assets.py`、`export_cue_audio.py`、`reconstruct_live2d.py`/`fix_model3.py`/`extract_motions.py`(★2026-09-21 权威映射重写)/`apply_live2d_motions.py`(★临时目录→备份换入)、`compose_paintings_v2.py`(★v2)、`extract_spine_v2.py`(★v2)、`export_dependency_manifest.py`、`build_gallery_index.py`、`make_thumbs.py`、`deploy_gallery.py`(gallery_src↔Output 硬链/漂移检查)、`fetch_gallery_vendor.py`(★2026-10-18 补 spine-all.js 官方上游源; 按 vendor 台账 sha256 补齐第三方库)、`mumu_sync.py`(★2026-10-18 同步范围放开为整棵 `files/`，`ONLY_TOP=[]`，`il2cpp` 等缺了可 sync 补，见 WF-35)、`ship_name_map.py`、`scrape_wiki_fast.py`、**`run_v2_full.py`**(两阶段全量驱动)、**`update_pipeline.py`**(★2026-09-29 新增：WF-15 那条 runbook 的阶段机，一条命令跑到待确认、第二条命令签字换入，见 **WF-23**)。
@@ -357,7 +360,6 @@ WF-232      ：取值链静态预检流程                            —— doc
 - `docs/archive/` 历史归档（含 `PROJECT_STATUS_历史归档.md`、旧目录审计报告、旧 Spine 交接）
 
 **数据**：`asset_manifest.json` ⛔ **已不在盘上**（2026-12-01 实测，可由 `scan_assets.py` 重建）、`Output/dependency_manifest.json` ⛔ **已不在盘上**（2026-12-01 实测，86,398 条官方依赖表，可由 `export_dependency_manifest.py` 重建）、`Output/WikiData/ship_data.json` ✅ 现存、`Output/gallery_v2/index.json` ✅ 现存、`Output/paintingface_mapping.json` ✅ 现存。
-
 
 ## 6. 接下来的任务
 
