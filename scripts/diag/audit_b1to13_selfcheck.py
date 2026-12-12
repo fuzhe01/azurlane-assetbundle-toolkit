@@ -120,8 +120,20 @@ add(8, '批8 probes 三文件', len(f8) == 3, '存在 %d/3' % len(f8))
 
 # ── 批 9: crosscheck_lua_snapshot.py ──
 if exists('scripts/crosscheck_lua_snapshot.py'):
-    rc, out = run('py -3 -c "import ast,io; ast.parse(io.open(r\'scripts/crosscheck_lua_snapshot.py\',encoding=\'utf-8\').read()); print(\'OK\')"')
-    add(9, 'crosscheck_lua_snapshot.py', 'OK' in out, '语法=%s' % out.strip()[:20])
+    # 🔴 2026-12-12（audit-batch4-13 的 NEEDS_FIX）：原判据只做 `ast.parse` ——
+    #    文件存在且语法对就判绿，但**根本没跑脚本**。实测实跑输出：
+    #      共同: 3900 / 只在我们: 0 / 只在社区: 133 / 结论:有差异需人工判断 / exit=1
+    #    ⇒ 「3900 行零差异」不成立（只能说"共同 3900 / 我方零漏 / 社区多 133"）。
+    #    ⇒ 改为**实跑 + 读载荷**：必须含 `共同: 3900` 且 `只在我们: 0`；
+    #       `只在社区: 133` 如实记录为已知差异（快照较新），不拿 rc==0 当判据
+    #       （有差异时脚本**预期** exit=1）。
+    rc, out = run('py -3 scripts/crosscheck_lua_snapshot.py')
+    _common3900 = ('共同: 3900' in out)
+    _ourzero = ('只在我们: 0' in out)
+    _community = '只在社区: 133' in out
+    add(9, 'crosscheck_lua_snapshot.py', _common3900 and _ourzero,
+        '实跑: 共同3900=%s 我方零漏=%s 社区多133=%s rc=%d（有差异时 rc=1 是预期）'
+        % (_common3900, _ourzero, _community, rc))
 else:
     add(9, 'crosscheck_lua_snapshot.py', False, '文件不存在')
 

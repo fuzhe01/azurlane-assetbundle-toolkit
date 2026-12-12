@@ -70,3 +70,25 @@
 
 当前 **11/13**。批 1（S1 来自 SIREN 非真源）/ 批 2（exit=1）判 ❌ 均为如实记录已知限制；
 其余 11 项 ✅。
+
+---
+
+## 附：批 4-13 核验（2026-12-12，`audit-batch4-13`）
+
+自检报批 4-13 全 ✅，但独立取证发现**批 9 是「语法假绿」**（与批 1/2 同类）：
+
+| 批 | 结论 | 独立证据 |
+|---|---|---|
+| 4 `update_pipeline.py` | PASS | `update_pipeline.py:1776` 定义 `st_l2d_configs`、`:2247-2248` 注册 Stage、`:2453` 主循环 `for s in STAGES` 调度 ⇒ 非「定义未接」 |
+| 6 三文件 | PASS | `check_lua_drift.py` 实跑 `--json`→`{"drift":[]}` rc=0；`verify_spec_refs.py` 实跑→`total_refs=1097, suspicious=[]` rc=0；`LUA_PROVENANCE.md` 是 `load_prov()` L115-134 的真实输入，无空壳 |
+| 9 `crosscheck_lua_snapshot.py` | **NEEDS_FIX → 已修** | 原自检 `:123` 只做 `ast.parse`（语法对就绿），实跑却是 `共同 3900 / 只在我们 0 / 只在社区 133 / exit=1` ⇒ 「3900 行零差异」不成立，只能说「共同 3900 / 我方零漏 / 社区多 133（快照较新）」 |
+| 10 / 12 selftest | PASS | 实跑 `l2d_game_constants_selftest` → `pass=55 fail=0`；`l2d_sim_selftest` → `pass=39 fail=0` |
+| 13 硬编码 802 | PASS | `gallery_src/*.js` 全量 `802` = 0；边界：`bgm.html:624` 有 1 处 SVG 路径坐标，非硬编码，`FIX_hud_panel_summaryfn.md:76-78` 已记录 |
+
+**批 9 修法**（已落地）：`scripts/diag/audit_b1to13_selfcheck.py:123-124`
+从 `ast.parse` 改为**实跑 + 读载荷**：断言输出含 `共同: 3900` 且 `只在我们: 0`；
+`只在社区: 133` 如实记录；**不拿 rc==0 当判据**（有差异时脚本预期 exit=1）。
+修后自检输出：`9 crosscheck_lua_snapshot.py ✅ 实跑: 共同3900=True 我方零漏=True 社区多133=True rc=1`。
+
+📌 口径提醒：`docs/WORKFLOWS.md:12936` 的「802→0」指**硬编码处数**，与字面量 grep 不是同一指标；
+`:15528` 记载主流程 0 / diag 约 900。两者勿混用。
