@@ -248,6 +248,39 @@ if slot0.live2dData:GetShipSkinConfig().l2d_para_range ~= nil
 
 ---
 
+## 四之四、react 的开关链（`SetAction` / `SetReactMotions`）
+
+### C# 侧
+```asm
+; SetReactMotions(RVA 0x3B82F01)
+  this->reactMotions = Dictionary<int, bool>   ← 字段 0x40
+
+; SetAction(RVA 0x3B83014)
+0x3B83050: mov rdi, [rbx + 0x40]        ; reactMotions
+0x3B83057: je  skip                     ; 字典为 null ⇒ 不改 react
+0x3B83065: call 0x521709C               ; reactMotions.TryGetValue(action)
+0x3B8306A: mov byte [rbx + 0x48], al    ; this->react = 该 action 是否在列表里
+```
+⇒ `react`（字段 `0x48`）**由「当前播放的动作是否在 reactMotions 里」决定**，
+     而 `FixedReactRange` 正是读 `[this+0x48]` 来决定要不要钳量程。
+
+### 真源 Lua 侧
+```lua
+live2d.lua:664          slot0.liveCom:SetReactMotions(uv0.idleActions)
+live2d.lua:226          slot0.liveCom:SetAction(slot3)
+live2dpainting.lua:250  slot0.liveCom:SetAction(slot3)
+live2d.lua:952  changeActionIdle:
+    slot1 = uv0.idleActions[math.ceil(math.random(#uv0.idleActions))]
+```
+⇒ `idleActions` = 「会触发 react 的动作 id 列表」，
+   `changeActionIdle` 从中**随机挑一个**（`math.ceil(math.random(#))`）切换待机。
+
+⚠️ 我们页面**没有 `reactMotions` 这层**：react 是我们自己按 `reactX/reactY` 驱动的，
+   没有「动作是否在 react 列表」的门控。
+⇒ 与 §四之二、§四之三 一起，构成 **react 链的三个缺口**（数据 / 门控 / 钳制）。
+
+---
+
 ## 五、`Live2dChar` 字段表（`dump.cs:58574-58605`，关键项）
 
 | 偏移 | 字段 | 含义 |
