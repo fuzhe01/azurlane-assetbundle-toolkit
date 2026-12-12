@@ -34332,3 +34332,53 @@ window.__l2ParaRange=null       // 未加载新表前不误用旧表
 ### ⚠️ 用户会看到的变化
 游戏量程**比 moc3 min/max 窄**（如 ParamEyeBallX 游戏 [-0.1,0.1] vs moc3 可能 ±1）
 ⇒ 眼睛/头部跟随幅度会**变小**。这是**符合真源**的行为，不是退化。
+
+
+## §662 reactMotions 门控（V17-d 最后一块）：react 只在 idle 激活
+
+### 真源（逐字确认，三级引用链）
+```
+live2d.lua:664          slot0.liveCom:SetReactMotions(uv0.idleActions)
+live2d.lua:777          uv1 = pg.AssistantInfo          ← 同闭包作用域，uv0 就是它
+gamecfg/assistantinfo.lua:363-365
+                        slot1.idleActions = { slot1.action2Id.idle }
+gamecfg/assistantinfo.lua:206
+                        idle = 1                        ← action2Id.idle = 1
+C# Live2dChar.SetAction @0x3B83014
+                        react = reactMotions[actionId]  ← 字段 0x40/0x48
+```
+⇒ **`reactMotions = {1}`，只有 action id = 1（即 idle）时 react 才为真。**
+   其它动作（touch_drag* / main_* / touch_idle*）一律不跟随。
+
+### 我们的缺陷
+`stateApply`（`index.html:16322`）与 look ticker（`:9599`）此前只判
+`__l2ReactActive`（点击反应）与 `__l2Paused`，**没有判「当前是不是 idle 组」**
+⇒ 播 touch_drag / main 等动作时视线仍在跟随，与真源不符。
+
+### 修法
+在 `stateApply` 的视线写入前加门控：
+```js
+let _idleGate=true;
+try{
+  const _cg=String((mm.state&&mm.state.currentGroup)||'');
+  if(_cg && typeof isPlayingNonIdle==='function') _idleGate=!isPlayingNonIdle(_cg);
+}catch(e){}
+if(!_reactOn && !window.__l2Paused && _idleGate){ ...写视线... }
+```
+取不到组名时**放行**（保守，避免误伤开场加载）。
+
+### 判据（实测，含阴性对照）
+```
+idle 组：   g=idle,   ParamAngleX = 20        ← 视线写入（±20 量程边界）
+main_2 组： g=main_2, ParamAngleX = -11.997   ← 动作曲线自己的值，视线没写
+阴性（撤掉 _idleGate）：
+            main_2 组 ParamAngleX = 20        ← 视线强行写入 ⇒ 判据有区分力
+```
+
+### ⚠️ 连带修正：量程判据必须只在 idle 采样
+`probe_para_range_effect.py` 原先播 `main_2` 后采样 ⇒ 测到的是**动作曲线**的值
+（实测越界 16~19 条），而动作曲线在游戏里**同样不钳**（Cubism 原生行为）。
+⇒ 改为先 `__l2play('idle')` 再采样：越界 0；阴性（清 `__l2ParaRange`）22。
+
+**教训**：判据的**采样时机**必须与真源机制的**激活条件**一致。
+量程钳制的激活条件是「react 激活 = 在 idle 组」，那判据就必须在 idle 组采样。

@@ -16319,7 +16319,28 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
           let _reactOn=false;
           try{ _reactOn=!!(window.__l2ReactActive&&window.__l2ReactActive().length); }catch(e){}
           /* ★ 视线：**在这里现算**（不能读 ticker 填的表，那会晚一帧） */
-          if(!_reactOn && !window.__l2Paused){
+          /* 🔴 2026-12-12 V17-d：**reactMotions 门控**（真源 SetReactMotions(idleActions)）
+             ## 真源
+             ```
+             live2d.lua:664   slot0.liveCom:SetReactMotions(uv0.idleActions)
+             live2d.lua:777   uv1 = pg.AssistantInfo          ← uv0 就是它
+             assistantinfo.lua:363-365  slot1.idleActions = { slot1.action2Id.idle }
+             assistantinfo.lua:206      action2Id.idle = 1
+             C# SetAction @0x3B83014    react = reactMotions[actionId]（字段 0x40/0x48）
+             ```
+             ⇒ **只有播放 idle（action id = 1）时 react 才为真**，其它动作不跟随。
+             ## 我们的现状
+             此前 look ticker 与 stateApply 都只判 __l2ReactActive（点击反应）与 __l2Paused，
+             **没有判「当前是不是 idle 组」** ⇒ 播 touch_drag / main 等动作时视线仍在跟随。
+             ## 门控写法
+             用 isPlayingNonIdle(curGroup) 取反（该函数在 :8492 定义，判据 /^idle\d*$/ + main/home 豁免）。
+             取不到组名时**放行**（保守，避免误伤开场加载）。 */
+          let _idleGate=true;
+          try{
+            const _cg=String((mm.state&&mm.state.currentGroup)||'');
+            if(_cg && typeof isPlayingNonIdle==='function') _idleGate=!isPlayingNonIdle(_cg);
+          }catch(e){}
+          if(!_reactOn && !window.__l2Paused && _idleGate){
             const lv=_lookValsNow();
             /* §319c 修：P_LOOK 必须 **高于** P_REACT(16)
                原实现靠 ticker 顺序：react(LOW=-25) 先写、视线(UTILITY=-50) 后写 ⇒ 视线赢；

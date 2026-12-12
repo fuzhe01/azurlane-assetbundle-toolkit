@@ -92,7 +92,13 @@ def main():
             # 这些参数（ParamAngleX/ParamEyeBallX…）**没有动作曲线**，
             # 是靠 **react**（鼠标位置）每帧驱动的 ⇒ 必须派发真实 mousemove 才会动。
             # 只播动作 + 静置采样 ⇒ 值恒 0（实测过）。
-            pg.ev("(function(){try{window.__l2play('main_2')}catch(e){}return 1})()")
+            # 🔴 2026-12-13 V17-d 修正：**必须回到 idle 组再采样**。
+            #    理由（真源）：`FixedReactRange` 只在 react 激活时钳，而 react 的激活条件是
+            #    `reactMotions[actionId]`，真源 `idleActions = {action2Id.idle}` ⇒ **只有 idle**。
+            #    ⇒ 非 idle 组的参数由**动作曲线**驱动，游戏里同样不钳（Cubism 原生行为）。
+            #    旧版播 main_2 后采样，测到的是动作曲线值 ⇒ 会误报越界（实测 16~19 条）。
+            pg.ev("(function(){try{window.__l2play('idle');}catch(e){}return 1})()")
+            time.sleep(2.0)
             wrap_js = ("(function(){var w=document.getElementById('l2wrap');"
                        "if(!w)return 'NOWRAP';var r=w.getBoundingClientRect();"
                        "return [Math.round(r.left+r.width*0.9),Math.round(r.top+r.height*0.1)];})()")
