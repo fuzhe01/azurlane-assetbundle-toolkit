@@ -174,6 +174,46 @@ slot9 = { CubismParameterBlendMode.Override, CubismParameterBlendMode.Additive, 
 
 ---
 
+## 四之二、参数量程（`SetParaRange`）—— 🔴 **发现缺口**
+
+### C# 侧（RVA `0x3B83658`，极简）
+```asm
+0x3B83682: mov rdi, [rbx + 0xE0]     ; this->paraRanges (Dictionary<string, float[]>)
+0x3B83689: test rdi, rdi
+0x3B8368C: je  0x3B836A8            ; 为 null ⇒ 抛异常（noreturn 桩）
+0x3B836A3: jmp 0x52CAF86            ; Dictionary<string,float[]>.Add/Set(name, range)
+```
+⇒ **`paraRanges[参数名] = [min, max]`**（字段偏移 `0xE0`）。
+
+### 真源 Lua 侧（`live2dpainting.lua:169-175` / `live2d.lua:157-162`）
+```lua
+slot0.liveCom:SetParaRange(slot6, slot7)
+```
+其前置条件（`:170`）：
+```lua
+if slot0.live2dData:GetShipSkinConfig().l2d_para_range ~= nil
+   and type(slot2) == "table" then
+```
+⇒ **量程来自皮肤配置的 `l2d_para_range`，且必须是 table 形态**。
+
+### 🔴 我们的数据现状
+| 来源 | `l2d_para_range` 形态 | 行数 |
+|---|---|---|
+| `inputs/azdata/ship_skin_template.json` | **字符串**（如 `"ParamEyeBallY"`） | 96 行有该字段 |
+| `inputs/azdata/azdata_ship_skin_template.json` | **字典**（如 `{"ParamAngleX":[-15,15], ...}`） | 94 行 |
+| `inputs/azdata/ship_l2d.json`（3900 行交互区表） | 无此字段 | 0 |
+| **我们的导出产物**（`index.json` / `ship_l2d_map.json`） | **完全没有** | **0** |
+
+⇒ 两份社区快照形态不一致，而真源只认 **table 形态** ⇒ 字符串形态那份**在游戏里会被跳过**。
+⇒ **我们的导出链根本没有 `l2d_para_range` ⇒ 参数量程钳制缺失。**
+
+⚠️ **需要 A 级依据才能定案**：
+- 哪个形态是当前游戏版本真正用的？（两份快照都是 2026-09-13 / 游戏 9.7.381，形态却不同）
+- 量程缺失的影响面（多少皮肤、多少参数受影响）？
+⇒ 列为待查项，**不擅自改**（照搬其中一份可能引入错误钳制）。
+
+---
+
 ## 五、`Live2dChar` 字段表（`dump.cs:58574-58605`，关键项）
 
 | 偏移 | 字段 | 含义 |
@@ -253,7 +293,7 @@ slot9 = { CubismParameterBlendMode.Override, CubismParameterBlendMode.Additive, 
 | ~~`ChangeParameterData`~~ | **已读**（同走 `_CustomParameterDic`） | `0x3B84192` |
 | ~~`removeParameterValue`~~ | **已读**（TryGetValue→Remove） | `0x3B840D8` |
 | **真源 Lua 侧 Add 调用点** | `live2d.lua:506` 每个拖动行初始化都 Add 一次 ⇒ 这层是**必经路径**，需查我们是否缺 | — |
-| `SetParaRange` | 量程来源 | `0x3B83658` |
+| ~~`SetParaRange`~~ | **已读**（`paraRanges[name]=range`）；🔴 发现**量程导出链缺失**，见 §四之二 | `0x3B83658` |
 | `GetDrawablePart` | drawable 反查 | `0x3B83A08` |
 | `SetAction` / `SetReactMotions` | 动作/响应动作设置 | `0x3B83014` / `0x3B82F01` |
 | `OnAnimEvent` / `OnFinishAnim` | 动画事件回调 | `0x3B82FF9` / `0x3B82FDE` |
