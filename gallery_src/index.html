@@ -2623,6 +2623,22 @@ function loadVoiceMap(){ return _voiceP||(_voiceP=(async()=>{
    皮肤行id 是**皮肤表主键**，由生成侧按 painting 查表得到（⚠️ 不是 `cv*10+idx`：那是「语音包号 +
    包内档位」，皮肤序号 ≥10 会进位撞进下一艘船的行，2026-10-02 实测把埃塞克斯皮肤10 派成了约克城II）。
    取不到就是**这一档游戏本来没写台词**（如部分船的摸头），不是链路坏了。 */
+/* ---------- 皮肤级配置（ship_skin_cfg.json，由 scripts/build_skin_cfg.py 产出）----------
+   {皮肤key: {l2d_ignore_drag: 1}}
+   ## 为什么需要（2026-12-12，audit-d33-gate 发现）
+   `:13461` 的 `CheckStopDrag` 调 `window.__skinCfgOf(sk.key)`，但该函数**零定义**
+   ⇒ cfg 恒 null ⇒ 恒 return false ⇒ 真源 `live2d.lua:1268-1273` 的
+   「l2d_ignore_drag==1 的皮肤，播动作前强制结束拖动」永不生效。
+   全库 4 个皮肤有该字段（chicheng_5 / jiluofu_3 / lvzuofu_2 / yilishabai_6）。
+   ⚠️ 默认 0 不写进产物（产物只有 141 B），取不到就是「该皮肤不禁止拖动」。 */
+let _skinCfgP=null, SKIN_CFG={};
+function loadSkinCfg(){ return _skinCfgP||(_skinCfgP=(async()=>{
+  try{ const r=await fetch('./ship_skin_cfg.json?v='+ASSET_VER,{cache:'no-store'}); if(!r.ok) return {};
+  const j=await r.json(); return (j&&typeof j==='object')?j:{}; }catch(e){ return {}; }
+})().then(j=>{ SKIN_CFG=j; return j; })); }
+/* 同步查询出口（`CheckStopDrag` 在同步路径里调，不能 await） */
+try{ window.__skinCfgOf=(key)=>{ try{ return SKIN_CFG[String(key||'')]||null; }
+  catch(e){ return null; } }; }catch(e){}
 let _wordP=null, SW={m:{},w:{},L:{}};
 function loadWords(){ return _wordP||(_wordP=(async()=>{
     try{ const r=await fetch('./skin_words.json?v='+ASSET_VER,{cache:'no-store'}); if(!r.ok) return null;
@@ -7772,9 +7788,10 @@ mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }
            ```
            ⇒ 在 `l2d_ignore_drag == 1` 的皮肤上，播动作前强制结束当前拖动。
            全库只有 **4 个皮肤**有该字段（`205015`/`307014`/`404041`/`702042`），
-           且当前**没有任何产物导出它** ⇒ `__skinCfgOf` 返回 null ⇒ 本调用是 no-op，
-           行为与之前**完全一致**（不引入回归）。
-           ⚠️ 一旦将来补了皮肤配置产物，这条会自动生效（不需要再改代码）。 */
+           ~~且当前没有任何产物导出它 ⇒ `__skinCfgOf` 返回 null ⇒ 本调用是 no-op~~
+           **2026-12-12 已补产物**：`scripts/build_skin_cfg.py` → `Output/gallery_v2/ship_skin_cfg.json`
+           （chicheng_5 / jiluofu_3 / lvzuofu_2 / yilishabai_6）；页面 `loadSkinCfg()` 已 await、
+           `window.__skinCfgOf` 已注册 ⇒ 这 4 个皮肤播动作前强制结束拖动，其余返回 null。 */
         try{ CheckStopDrag(); }catch(e){}
         captureActionState(lastGroup);              /* 直接 A→B：B 覆盖前先抓 A 当前状态 */
         /* ═══ 🔴 2026-11-05 新增：**进入动作时立即应用它自己的 `state_sets`** ═══
@@ -10093,7 +10110,9 @@ window.__l2MotionTime = function(){
     }
     /* 表是异步来的（本地小文件），回填后只刷新下拉标签与语音计数，不阻塞模型加载主流程。
        计数只算「模型里真的有的组」，否则会把表里其它类别（战斗/强化…）算进来说话数虚高。 */
-    Promise.all([loadVoiceMap(), loadWords(), loadCostumeMap(), loadTouchAreaMap()]).then(([m])=>{ const e=m[sk.key]||{}, map=e.l2d||{};
+    /* 2026-12-12：`loadSkinCfg()` 必须一起 await —— `CheckStopDrag` 读 `__skinCfgOf` 是同步调用，
+       不提前加载就恒 null（4 个 l2d_ignore_drag 皮肤的强制结束拖动永不生效）。 */
+    Promise.all([loadVoiceMap(), loadWords(), loadCostumeMap(), loadTouchAreaMap(), loadSkinCfg()]).then(([m])=>{ const e=m[sk.key]||{}, map=e.l2d||{};
       for(const g in map) if(Array.isArray(map[g])&&map[g].length)
         voice[g]=map[g].map(p=>new URL(P+p,location.href).href);
       const vp=document.getElementById('l2Voice');

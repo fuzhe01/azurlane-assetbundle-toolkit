@@ -33890,3 +33890,45 @@ WF-137 曾判「验证通过」，但用户反复报没修好。
 「真源数据已就绪」不等于「页面在用」。阶段 A（只读）→ 阶段 B（消费）之间隔着一次
 **写链改造**，而这一步从未做过；同时验证脚本的**等待时长**必须大于被测动作时长，
 否则读到的是曲线中段值 —— 这是本项目第二次栽在「等太短」（第一次是 d20 的时序）。
+
+
+## §655 `__skinCfgOf` 零定义 ⇒ `CheckStopDrag` 恒 false（2026-12-12）
+
+### 症状
+真源 `live2d.lua:1268-1273` 的 `TriggerAction` 首句 `CheckStopDrag()` 语义是
+「`l2d_ignore_drag==1` 的皮肤，播动作前强制结束当前拖动」。页面有对应实现
+（`index.html:13459-13466` `CheckStopDrag`），但**永不生效**。
+
+### 根因（AGENTS 6.5 第 ⑥ 类：守卫静默恒 false）
+```js
+const cfg=(window.__skinCfgOf? window.__skinCfgOf(sk.key) : null) || null;
+if(!(cfg && cfg.l2d_ignore_drag===1)) return false;   // ← cfg 恒 null ⇒ 恒 false
+```
+`window.__skinCfgOf` 在 `gallery_src/` **只有调用(:13479)与注释，零定义**
+⇒ 可选链守卫把它变成 no-op，无报错、无痕迹。页面注释 `:7791` 自己写明
+「当前没有任何产物导出它 ⇒ 本调用是 no-op」，属**有意留的缺口**（等产物）。
+
+### 数据（现成，一直没导出）
+`inputs/azdata/ship_skin_template.json` 有 **4 行** `l2d_ignore_drag=1`：
+`205015(yilishabai_6) / 307014(chicheng_5) / 404041(jiluofu_3) / 702042(lvzuofu_2)`
+（`prefab`/`painting` 字段就是 skin key）。
+⚠️ 注意：`Output/gallery_v2/*.json` 里该字段 **0 次** —— 只看产物会误判「全库无此配置」，
+必须查 `inputs/azdata`。这是 `audit-d33-gate` 抓到的口径错误。
+
+### 修法
+1. `scripts/build_skin_cfg.py`：`id → prefab → skin key`，导出
+   `Output/gallery_v2/ship_skin_cfg.json`（141 B，4 个 skin）。
+2. 页面 `loadSkinCfg()` + `window.__skinCfgOf` 同步出口；
+   在 `renderLive2D` 的 `Promise.all` 里 await（`CheckStopDrag` 是**同步**调用，不能等）。
+3. 更新 `:7791` 的过时注释。
+
+### 判据（DoD 6.5 真调用）
+`scripts/diag/verify_skincfg_exit.py` 实测返回：
+```json
+{"hasFn":"function","yilishabai_6":{"l2d_ignore_drag":1},"aerbien_3":null,"unknown":null}
+```
+阳性有配置 / 阴性 null ⇒ PASS。影响面：仅这 4 个皮肤行为改变，其余不变。
+
+### 教训
+「产物里没有」≠「数据里没有」。本项目 `inputs/azdata` 是权威源，`Output/` 只是导出产物；
+判「某字段全库是否存在」必须查 `inputs/`，否则会把「未导出」误判成「不存在」。
