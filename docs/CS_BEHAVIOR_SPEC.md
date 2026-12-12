@@ -293,12 +293,49 @@ live2dpainting.lua:250  slot0.liveCom:SetAction(slot3)
 live2d.lua:952  changeActionIdle:
     slot1 = uv0.idleActions[math.ceil(math.random(#uv0.idleActions))]
 ```
-⇒ `idleActions` = 「会触发 react 的动作 id 列表」，
-   `changeActionIdle` 从中**随机挑一个**（`math.ceil(math.random(#))`）切换待机。
+⇒ `idleActions` = **切换待机时用的动作 id 列表**（`changeActionIdle` 从中随机挑一个）。
+   ⚠️ **不是**「哪些动作会触发 react」——`react` 的真正判据见下。
 
-⚠️ 我们页面**没有 `reactMotions` 这层**：react 是我们自己按 `reactX/reactY` 驱动的，
-   没有「动作是否在 react 列表」的门控。
-⇒ 与 §四之二、§四之三 一起，构成 **react 链的三个缺口**（数据 / 门控 / 钳制）。
+### 🔴 2026-12-13 更正：`react` 的真实判据（`live2d.lua:434-466`）
+```lua
+for slot9 = 1, #slot0.drags do
+    slot0.drags[slot9]:stepParameter(slot5)
+    slot11 = slot0.drags[slot9]:getActive()
+    if (getParameToTargetFlag() or slot11) and getIgnoreReact() then
+        slot2 = true          -- 有交互 且 该行 ignore_react==1 ⇒ 暂停跟随
+    elseif getReactCondition() then
+        slot2 = true          -- 或 reactConditionFlag 为真 ⇒ 暂停跟随
+    end
+end
+if slot2 ~= slot0.ignoreReact then slot0:setReactPos(slot2) end
+```
+⇒ **`react` 控制的是「鼠标跟随时机」，判据是「有没有拖动交互」+ `react_condition` 配置，
+   **与 idle 是否在播放无关**。
+
+`reactConditionFlag`（`live2ddrag.lua:1392-1398`）：
+```lua
+idle_on  非空 ⇒ reactConditionFlag = not contains(idle_on, l2dIdleIndex)
+idle_off 非空 ⇒ reactConditionFlag = contains(idle_off, l2dIdleIndex)
+```
+
+### 数据实测（权威源 `inputs/azdata/ship_l2d.json`，3900 行）
+```
+ignore_react 全库：0 → 162 行；1 → 3738 行
+react_pos_x/y 行（119）：ignore_react **全部 = 0** ⇒ 不因拖动暂停
+react_condition（57 行 / 56 皮肤）：这 57 行 ignore_react **全部 = 1**，
+                                  且**没有一行**同时有 react_pos
+idle_on 取值：[0] 52 行 / [0,1] 1 / [0,17] 1 / [0,1,2,3] 1
+```
+⇒ `idle_on=[0]` + `l2dIdleIndex=0`（默认态）⇒ `flag = not contains([0],0) = false`
+   ⇒ **不暂停**。只有切到非 0 待机变体时才暂停。
+
+⚠️ **我们页面没有 `reactMotions` 这层**，但**在当前数据下它不会产生任何效果**：
+   ① `react_pos` 行 `ignore_react` 全 0 ⇒ 第一条分支恒 false
+   ② `react_condition` 那 57 行与 `react_pos` 行**完全不相交**
+   ⇒ 详见 TROUBLESHOOTING §664。
+
+⇒ 原写的「react 链三个缺口（数据/门控/钳制）」中，**门控这一项在当前数据下是空改动**；
+   真正有影响的是 `react_condition`（56 皮肤，仅 `idleIndex != 0` 时）。
 
 ---
 
