@@ -34811,3 +34811,104 @@ if(Math.abs(_v) > 1e-6) out[String(_pn)]=_v;
 ### 教训
 「真源 `endValues` 的键是动作名」≠「只在那个动作播放时才该写」。
 真源 `_parameterUpdateFlag` 是**状态位**（一旦置位就每帧重写），不是**动作匹配器**。
+
+
+## §668 SIREN 为什么能做对：**参数图层** vs 我们的**动作名匹配**（2026-12-13）
+
+### 用户提问
+「siren 是怎么做的？为什么 siren 能做好？siren 是单模型烘焙，是更好的机制吗」
+
+### 先纠正一个前提：**SIREN 的 Live2D 不是烘焙**
+```
+scripts/ 下只有 spineBake.js（Spine 烘焙，20182 B）
+Live2D 侧是**运行时解析**：
+  scripts/moc3.js (1392 B)       moc3 头解析
+  scripts/motion.js (16992 B)    motion3 曲线采样
+  src/dragmachine/*.js (9 个文件, 约 90 KB)   每帧跑状态机
+public/ 下只有 feiteliekaer / ougen 两个模型样本 ⇒ 不是全库
+```
+⇒ 「SIREN 单模型烘焙所以更好」这个前提不成立。它做对靠的是**机制设计**，不是烘焙。
+
+### SIREN 的核心机制（`src/dragmachine/machine.js:135-149`）
+```js
+/** 本机参数是否写模型（游戏 _parameterUpdateFlag）：
+ *  类型白名单（2 点击 / 5 idle 跟随 / 7 监听 / 8 充能 / 10 动作链 /
+ *             13 参数移动 / 14 上下行 / 15 下棋）恒写；
+ *  有拖拽量的机器经 updateDrag 置真。
+ *  type 3/4/6/9/11/12 的参数只是内部记账（type 9 的点参判定读的就是模型实时值），
+ *  写模型反而会把内部值漏到画面上。 */
+writesParam() {
+  if (this.offsetX || this.offsetY) return true;
+  const t = this.actionTrigger?.type;
+  return (t === 2 || t === 5 || t === 7 || t === 8 ||
+          t === 10 || t === 13 || t === 14 || t === 15);
+}
+```
+
+### 然后是一次建层 + 每帧两阶段（`src/dragmachine/layers.js` 全文）
+```js
+// ① 建层：只看「该行 type 是否在白名单」，**与当前播什么动作无关**
+layerEntries(o) {
+  for (const m of o.machines) {
+    if (m.hasParam() && m.writesParam()) {
+      o._layer.push({ idx, m, base:0, additive: m.mode !== 1, inited:false });
+    }
+    for (const r of m.relations) { ... }     // relation 也进层
+  }
+}
+
+// ② 阶段一（beforeMotionUpdate）：撤掉上帧叠加，还原动作求值的底
+restoreLayer(o, core) {
+  for (const e of layerEntries(o)) {
+    if (!e.additive || !e.inited) continue;
+    core.setParameterValueByIndex(e.idx, e.base);
+  }
+}
+
+// ③ 阶段二（afterMotionUpdate）：取干净底重新叠加
+applyLayer(o, core) {
+  for (const e of layerEntries(o)) {
+    const v = e.r ? e.r.value : e.m.parameterValue;
+    const cur = core.getParameterValueByIndex(e.idx);
+    const mode = e.r ? (e.r.mode ?? e.m.mode) : e.m.mode;
+    let out = mode===2 ? cur+v : mode===3 ? cur*v : v;
+    core.setParameterValueByIndex(e.idx, out);
+    if (e.additive) { e.base = cur; e.inited = true; }
+  }
+}
+```
+
+### 为什么 SIREN 天然不会丢符纸
+```
+符纸行的 type = 2 ⇒ writesParam() 恒真 ⇒ 它**永久在图层里**
+⇒ 每帧 applyLayer 都把 Param162/163/164 写回机器值（1.0）
+⇒ 不管当前播 main_3 / idle / complete，都会被覆盖回 1
+⇒ 不可能丢
+```
+
+### 我们的实现（错在哪）
+```js
+// index.html 原实现
+if(!hasOwnProperty(_ev, keyAct)) continue;   // ← 只在「当前动作」是 endValues 的键时才写
+```
+`endValues` 只有 `{touch_drag6/7/8: 1}` 三个键 ⇒ 播 main_3 时 `keyAct='main_3'` 不在里面
+⇒ 不写 ⇒ 被 main_3 曲线的 0 覆盖 ⇒ 丢。
+
+### 关键差异对照
+| 维度 | SIREN | 我们（修复前） | 我们（修复后） |
+|---|---|---|---|
+| 判定依据 | **行 type 白名单** | 动作名 `endValues[keyAct]` | `endValues` 非空即钉住 |
+| 与当前动作的关系 | **完全无关** | 强相关（错） | 无关 |
+| 写入时机 | **每帧两阶段**（before 还原 / after 重叠加） | 靠 `stateParams` 钉值 | 靠 `stateParams` 钉值 |
+| 覆盖范围 | 所有白名单行 | 只在该动作播放时 | 所有 endValues 参数 |
+| additive/multiply | **支持**（mode 2/3 + base 还原） | 不支持 | 不支持 |
+
+### 结论
+1. **SIREN 不是靠烘焙，是靠「参数图层 + type 白名单 + 每帧两阶段」**。
+2. 我们修复后的方向对（去掉动作名匹配），但仍比 SIREN 少两件事：
+   - **type 白名单**（我们靠 `l2d_behavior.stateParams` 的事后归纳，SIREN 直接读行 type）
+   - **additive/multiply 的 base 还原**（SIREN 处理了累积问题，我们只做 Override）
+3. **是否该改用 SIREN 的机制**：值得，但要分两步：
+   - 第一步（本轮已做）：去掉动作名匹配 ⇒ 修掉符纸丢失
+   - 第二步（待做）：把 `writesParam` 的 type 白名单 + 两阶段叠加移植过来
+     ⇒ 顺带修掉「多来源叠加」这个 §四之四 的缺口
