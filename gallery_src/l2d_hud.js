@@ -12,8 +12,6 @@
  *
  * 依赖契约：
  *   getCore()  -> coreModel
- *   getParaRange() -> 可选，返回 {参数名: [min,max]}（游戏皮肤配置的 l2d_para_range）
- *                     缺省/返回空 ⇒ 退回 moc3 参数 min/max（旧行为）
  *   onTween()  -> 可选，补间表变更回调（诊断用）
  * ============================================================ */
 (function (global) {
@@ -22,7 +20,6 @@
   function createHudParams(deps) {
     const D = deps || {};
     const getCore = D.getCore || (() => null);
-    const getParaRange = D.getParaRange || (() => null);
 
     /* 参数名 → {from,to,t0,dur} */
     const _smoothTw = Object.create(null);
@@ -68,39 +65,26 @@
     const prange = (id, factor) => {
       if (_rangeCache[id]) return _rangeCache[id];
       let lo = -factor, hi = factor;
-      /* 🔴 2026-12-12 V17-d：**优先用游戏皮肤配置的量程**（`l2d_para_range`）。
-         ## 真源
+      /* 🔴 2026-12-13 回退（用户指出）：**这里必须用 moc3 参数自己的 min/max**，
+         不能改用皮肤配置的 `l2d_para_range`。
+         ## 为什么（index.html:9039-9041 的原始设计注释）
          ```
-         live2dpainting.lua:169-175  SetParaRange(name, range) ← 皮肤配置 l2d_para_range
-                                     （前置 `type(x)=="table"`，字符串形态会被跳过）
-         C# FixedReactRange @0x3B83D97  react 激活 ⇒ 参数钳进 [min,max]（字段 0xE0 paraRanges）
+         落值方式：Factor 是**增益**不是绝对值，最终值 = 归一化坐标 × Factor，
+         再按**该参数自己的 min/max** 夹紧（不同模型 ParamAngleX 值域不同，不能硬编码 ±30）。
          ```
-         ## 为什么 moc3 min/max 不够
-         moc3 的 min/max 是**模型自身**的取值范围（如 ParamEyeBallX ±1），
-         而游戏用皮肤配置把它**进一步收窄**（如 [-0.1, 0.1]）。
-         实测（未接此层时）越界 22 处：bulaimodun_5 ParamAngleX 24.03 vs 游戏 [-20,20]、
-         ParamEyeBallX 0.80 vs [-0.1,0.1]（8 倍）。
-         ## 回退顺序
-         ① 游戏量程命中 ⇒ 用它
-         ② 否则 moc3 min/max（旧行为，94 个无关模型不受影响）
-         ③ 否则 [-factor, factor]
-         ⚠️ `_rangeCache` 必须随模型切换失效 —— `reset()` 已清，切皮肤处会调 reset。 */
-      let usedGame = false;
+         look 跟随的增益 30/10/1 取自源包 `CubismLookParameter`（每模型 6 条），
+         夹紧范围是 **moc3 的 min/max** —— 这是**已验收过的正确幅度**（画廊「鼠标跟随」开关）。
+         ## 我曾错误地改成 `l2d_para_range`
+         结果 `ParamEyeBallX` 从 ±1 被压到 ±0.1（幅度缩小 10 倍）⇒ 用户立刻察觉幅度不对。
+         而 `l2d_para_range` 的真源用途是 `FixedReactRange`（react 反应路径的钳制），
+         与 look 跟随是**两个不同机制**，不能混用。
+         ## 回退后
+         `getParaRange` 依赖已**整个删除**（不留在代码里误导下一个会话）。 */
       try {
-        const tab = getParaRange();
-        const rg = tab && tab[id];
-        if (Array.isArray(rg) && rg.length === 2) {
-          const g0 = Number(rg[0]), g1 = Number(rg[1]);
-          if (isFinite(g0) && isFinite(g1) && g1 > g0) { lo = g0; hi = g1; usedGame = true; }
-        }
+        const core = getCore();
+        const a = core.getParameterMinimumValueById(id), b = core.getParameterMaximumValueById(id);
+        if (typeof a === 'number' && typeof b === 'number' && isFinite(a) && isFinite(b) && b > a) { lo = a; hi = b; }
       } catch (e) {}
-      if (!usedGame) {
-        try {
-          const core = getCore();
-          const a = core.getParameterMinimumValueById(id), b = core.getParameterMaximumValueById(id);
-          if (typeof a === 'number' && typeof b === 'number' && isFinite(a) && isFinite(b) && b > a) { lo = a; hi = b; }
-        } catch (e) {}
-      }
       _rangeCache[id] = [lo, hi]; return _rangeCache[id];
     };
 

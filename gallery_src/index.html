@@ -13196,13 +13196,13 @@ window.__l2MotionTime = function(){
        `paramExec`（123 处引用）/ `_getParam`（局部）/ `_ensureSaveParamsHook`（状态耦合）
          刻意留在原处，理由见 WF-69。 */
     const _hudApi = (window.L2DHud && window.L2DHud.createHudParams)
-      /* 🔴 2026-12-12 V17-d：把「游戏皮肤量程」注入 hud 的 prange。
-         getParaRange() 返回当前模型的 {参数名:[min,max]}（由 loadParaRange 设置），
-         查不到时 hud 内部回退 moc3 min/max —— 见 l2d_hud.js 的 prange 注释。 */
-      ? window.L2DHud.createHudParams({
-          getCore: ()=>core,
-          getParaRange: ()=>{ try{ return window.__l2ParaRange||null; }catch(e){ return null; } }
-        })
+      /* 🔴 2026-12-13 回退（用户指出跟随幅度不对）：
+         **不要**把游戏皮肤量程注入 hud 的 prange —— look 跟随的夹紧范围是
+         **moc3 参数自己的 min/max**（见 :9039-9041 的原始设计注释：
+         「Factor 是增益不是绝对值…再按该参数自己的 min/max 夹紧」）。
+         `l2d_para_range` 的真源用途是 `FixedReactRange`（react 反应路径），
+         与 look 跟随是两个不同机制，混用会把 ParamEyeBallX 从 ±1 压到 ±0.1。 */
+      ? window.L2DHud.createHudParams({ getCore: ()=>core })
       : null;
     if(!_hudApi){
       try{ window.__l2HudApiMissing=true; }catch(e){}
