@@ -1,3 +1,9 @@
+// ⚠️ 2026-12-12 接管标注：**本脚本的判据口径已被 v2 正解取代，勿用于定案**。
+//   它按 `ship_skin_id` 分组报「13 个真源 skin 被拆到多个导出 skin」，结论「需修导出器」；
+//   但 2026-12-11 已独立定性那 32 行「跨皮肤混入」是**误判**（真源 ship_skin_id 与 lid
+//   编号段不严格对应，且 1.5% 脏数据）⇒ 见 docs/CROSSMIX_FALSE_POSITIVE.md。
+//   正确判据：`scripts/diag/audit_skin_crossmix.js`(v2) + `verify_crossmix_by_moc3.js`（按 moc3 存在性）。
+//   本文件保留仅为留痕，不作为修导出器的依据。
 const fs = require('fs');
 const src = JSON.parse(fs.readFileSync('inputs/azdata/ship_l2d.json', 'utf8'));
 const srows = Array.isArray(src) ? src : Object.values(src);
