@@ -292,3 +292,57 @@ stateAtRetrigger: cg='touch_drag8', forceReplay=null   ← 未走重播分支
 - 阴性对照 = 把缺陷改回去，判据必须变红
 - 锁复现条件 `{model, draw, idleGroup, paramState}`
 - 每步 commit + 文档 + 审核签字
+
+---
+
+## V17-c：D33 stopDrag 顺序缺陷（2026-12-12，已定位，待实施）
+
+### 现象
+`scripts/diag/verify_d33_positive.py` **3/6 FAIL**（flaky）：拖动中播动作时
+`__l2StopDragApplied` 计数不增、`dragging` 不清零。
+
+### 根因（页面真调用诊断 + 真源逐字核对）
+```
+拖动后:  dragging=true  stopApplied=0
+播idle:  played=true
+播后:    dragging=true  stopApplied=0    ← stopDrag 从未执行
+```
+我们的调用顺序：
+```
+index.html:7620  play() 入口
+:7648-7662  playing gate → return false     ← ★ 拖动中播非 idle ⇒ 在此返回
+:7981        __l2ApplyStopDrag(g)             ← 永远到不了
+```
+真源顺序（`live2dpainting.lua:310-315`）：
+```lua
+if uv1(slot0, slot4, slot8 or false) then     -- uv1 = playAction（含 :240 门控）
+    slot0:onListenerHandle(ON_ACTION_PLAY, {action = slot4})
+    slot0:applyActiveData(slot2)               -- ← stopDrag 在这里面
+```
+真源 stopDrag 闭包定义在 `live2ddrag.lua:424-428`（`slot11`），
+调用点 `:444`（action 分支）/`:464`（action_list 末台）/`:484`（无 action 分支）
+—— **都在 `applyActiveData` 内，而 `applyActiveData` 不经 `:240` 播放门控**。
+
+⇒ **差别不在顺序，在「stopDrag 所在的函数是否经过播放门控」**。
+（我第一版推断「真源先 stopDrag 再播」是**错的**，已更正。）
+
+### 修法（审核复核结论 = (C)）
+把 `__l2ApplyStopDrag` 从 `play()` 内部（`:7981`）移到 **drag 侧派发路径**
+（对应真源 `applyActiveData` 位置），使其不受 playing gate 影响。
+
+⚠️ 落点待定（两个候选，实施前必须逐字核对「这个点是不是 drag 触发的播放」）：
+- `:20859` `if(play(g)){...}` —— 注释说「拖动（位移 ≥6px）与点击走同一条播放入口」；
+  但 `g` 也可能来自空白点击路径（那不是 drag 行，真源不会 stopDrag）⇒ **需先确认 `g` 的来源**。
+- `:18924` `play(am.action, _forceDown ? MP.FORCE : undefined)` —— `am.down` 分支，
+  是符纸的「按下即播」路径（已为符纸做过 FORCE 适配）。
+
+### 验收（必须全过）
+1. `verify_d33_positive.py` **连跑 ≥5 次全 PASS**（当前 3/6 FAIL）
+2. 阴性对照：非拖动时播动作 ⇒ `__l2StopDragApplied` 仍为 0（`had` 判据在 `:18419`）
+3. 门控语义不变：「动作播到一半被打断」仍被拦（`__l2PlayingGateOff` 消融对照）
+4. 回归：五模型 `p36 f0` + 符纸重播判据 PASS + `verify_talisman_persist.py` PASS
+5. 审核子代理签字 PASS
+
+### 已知连带（同源，可能一并暴露）
+- `:20813` `window.__l2GetTouchPart` **未注册**（注释自述）⇒ 空白点击分支的
+  「是不是触摸部位」判据失效 ⇒ 退化成「不播 main_N」。属另一处缺口，未修。
