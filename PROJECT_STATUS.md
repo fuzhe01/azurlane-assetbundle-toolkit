@@ -1,6 +1,6 @@
 # 碧蓝航线 AssetBundles 解包项目 — 进度总结
 
-**生成时间**: 2026-12-12（V17-b：符纸重播修好 / C# 反汇编工具+行为规格落地）
+**生成时间**: 2026-12-13（V17-b 收口：P0-c 否证 / P0-b 27-35 方法 / P1-a 参数差分 / P2+P3 共 106 断言）
 
 > **📦 历史流水已外迁**（2026-11-29 ~ 12-04 的已完成记录，原第 5-211 行）
 > → [docs/archive/PROJECT_STATUS_历史流水_20261129-1204_外迁_20261211.md](docs/archive/PROJECT_STATUS_历史流水_20261129-1204_外迁_20261211.md)
@@ -109,7 +109,7 @@
 ⚠️ **探针纪律**：探针之间必须隔离（前一个 headless Edge 残留会让后一个随机 `ConnectionResetError`）。
 
 
-## 2.29 V17-b：符纸重播 + C# 真相层（2026-12-12）✅
+## 2.29 V17-b：符纸重播 + C# 真相层 + P0-P3 补法（2026-12-12 ~ 12-13）✅
 
 > 规格全文：[CS_BEHAVIOR_SPEC.md](docs/CS_BEHAVIOR_SPEC.md)｜方案：[PLAN_V17_CLOSURE.md](docs/PLAN_V17_CLOSURE.md)
 
@@ -117,6 +117,14 @@
 - **C# 反汇编工具 ✅**：`scripts/diag/disasm_il2cpp.py`（capstone，自动识别 e_machine；本项目 so 是 **x86_64** 模拟器版，非 ARM64）。
 - **C# 行为规格 ✅ 16/35 方法**（`docs/CS_BEHAVIOR_SPEC.md`）：三 blendMode 公式；**每帧驱动 weight=1.0 的 Override = 纯硬覆盖** ⇒ 我们直接写 core 等价；`GetDragPart`=raycast→FindIndex→max(idx+1)；`DragCheckRate=1.0f`。
 - **🔴 挖出 look 跟随越界（实测 22 处）**：派发 pointermove 后 `ParamAngleX 24.03`（游戏量程 [-20,20]）、`ParamEyeBallX 0.80`（[-0.1,0.1]，8 倍）。⚠️ **归因经审核更正**：来自 **look 通道**（`index.html:9550-9588`，`eyeT×factor` 30/10/1，用默认量程 `[-f,f]`），**不是** react_pos（抽样模型 react_pos 行数=0）。真源**两套钳制**并列：`fixParameterTargetValue`（行 range）+ C# `FixedReactRange`（皮肤级 paraRanges）⇒ **修法顺序：补 94 条量程 → 两通道加钳制 → 补 reactMotions 门控**。
+
+- **P0-c 已否证 ✅（2026-12-13）**：原假设「`GetDragPart` 按可见性过滤」经反汇编推翻 —— `GetDragPart` → `CubismRaycaster.Raycast` → `RaycastDrawable`，全程只有 `Behaviour.enabled` + 几何射线-三角形相交，**没有 `getDrawableDynamicFlagIsVisible`/alpha 判断** ⇒ 现有 `hitAll`（几何四边形）与真源等价，**不需要改**（TROUBLESHOOTING §674）
+- **P0-b 完成 ✅ 27/35 方法**：补读 `.ctor`（挖到 `DragRateX=5/DragRateY=3`，与 SIREN `.char.json` 交叉验证一致）/ `Awake`（纯初始化）/ `GetCubismParameter`（按名线性查找，未找到返回 null）/ `SetCenterPart`（写 `screenPos@0xA0`，Lua 无消费者）/ 6 个纯存取器；余 8 个全是空方法或存取器（§九 9.5）
+- **P1-a 完成 ✅**：`scripts/diag/param_diff.py`（参数态差分 + 写入者归属，移植 SIREN `diff.mjs`）；含 `--fire <动作>` 同页差分（否则比的是两个会话的漂移，无法归因）；§665
+- **P2 完成 ✅ 46 断言**：`scripts/diag/probes/l2d_sim_selftest2.js` 覆盖 typejudge/relation/cooldown/gate；4 个 `--mutate` 开关（改坏必红）；§675
+- **P3 完成 ✅ 21 断言**：`scripts/diag/probes/l2d_ladder_chain_selftest.js` 从**真源**读链结构。**真源里没有窄链环**（窄子图 th<=1..7 → 0 环），SIREN 的 `shengluyisi_5` 环是它自己合成的；唯一真实窄链 `tiancheng_cv_2`(307151) 是**单向链** drag1→drag3→drag9(终点)；§676
+- **测试总览 ✅**：`selftest.js` 39 + `selftest2.js` 46 + `ladder_chain` 21 = **106 断言全绿**；5 个变异开关（4+1）全部「改坏必红」
+- **符纸参数保留 ✅ 已修**：根因是页面 `endValues[keyAct]` 的**动作名匹配**（播 main_3 时不写 ⇒ 被曲线 0 覆盖）；改为「曾被贴符纸动作写过就钉住末值」⇒ 9/9 保留（原 7/9 丢失），阴性对照成立；§667
 
 
 ## 2.28 V17 收尾：四项未闭环全部处理（2026-12-12）✅
