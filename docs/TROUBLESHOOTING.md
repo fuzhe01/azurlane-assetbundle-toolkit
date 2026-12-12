@@ -35022,7 +35022,21 @@ SIREN:  Param163 Segments = [0, 0, 2, 17.9, 0]        ← type = 2（阶梯）
    （SIREN 的 `.char.json` / `animator.states` 就是在做这个）。
 
 
-## §670 🔴 导出保真度严重缺陷：所有曲线降成线性 + 未定义变量掩盖（2026-12-13）
+## §670 曲线段类型差异（已降级）+ 真缺陷 SEGTYPE/SEG_TOL 未定义（2026-12-13）
+
+> ⚠️ **2026-12-13 更正**：原标题写「🔴 导出保真度严重缺陷」，经进一步核实**降级**：
+> `
+> ① 「全线性」是已验收的既定配方，不是 bug
+>    extract_motions.py:74-80「已验收并换入的是 L2D_MOTION_LINEAR=1（关键帧+线性）」；
+>    ABSOLUTE_CP 的贝塞尔写法「未通过权威基准验收」（安土实测 88/278 条曲线偏差>0.5）
+> ② 段类型差异对**恒值曲线**无视觉影响
+>    实测 Param162：我们 [0,0,0,17.9,0]（线性）vs SIREN [0,0,2,17.9,0]（阶梯）
+>    两边值都是 0 ⇒ 线性与阶梯等价
+> ③ 符纸丢失的真因是页面参数写入逻辑（§667），与曲线类型无关
+> `
+> **保留的结论**：SEGTYPE/SEG_TOL 未定义是真缺陷，已修（见文末）。
+
+### 原始调查记录（保留）
 
 ### 发现过程
 对比 SIREN 烘焙产物与我们导出的 motion3，统计 `Segments` 的段类型分布：
@@ -35089,3 +35103,28 @@ Load SEG_TOL @ line 358  assigned=False
 ### ⚠️ 为什么这条比符纸更重要
 符纸只是一个参数的显示问题；**曲线降级影响所有模型的每一个动作**。
 这是「导出烘焙时就该解决所有类似问题」这一诉求的**最根本一层**。
+
+
+### 真缺陷：`SEGTYPE` / `SEG_TOL` 在合并冲突中被误删（已修 2026-12-13）
+**证据链**：
+```
+git show 5d9ac30^:scripts/extract_motions.py
+  → :228  SEGTYPE = os.environ.get("L2D_MOTION_SEGTYPE", "0") not in ("0","false","False")
+  → :240  SEG_TOL  = float(os.environ.get("L2D_MOTION_SEG_TOL", "1e-6"))
+git show 5d9ac30:scripts/extract_motions.py
+  → （两处都没了）← 5d9ac30「merge 上游 origin/master（277 提交）：冲突 32 个全部解决」
+```
+**AST 静态确认（修前）**：`SEGTYPE`/`SEG_TOL` 共 5 处 Load、**0 处 Store**。
+
+**后果**：一旦 `L2D_MOTION_LINEAR=0`，执行到 `:354` 就
+`NameError: name 'SEG_TOL' is not defined`。
+当前 `USE_LINEAR=True` 让所有段在 `:318` 提前 continue，**恰好掩盖了这个崩溃**。
+
+**修复**：在 `STEP_EPS = 1e-6` 之后补回两个定义（默认值与原始一致）。
+**验证**：`L2D_MOTION_SEGTYPE=1 L2D_MOTION_LINEAR=0` 下 import 成功（修前 NameError）。
+
+### 仍未解：阶梯判据为什么没命中
+`:308` 的判据（段起点键三个浮点字段同时 ≈0）在 `USE_LINEAR` 判断**之前**，
+理论上该命中，实测 main_2 输出 0 个 type=2。
+⚠️ 对**恒值曲线**（Param162 全程 0）阶梯与线性结果相同，所以此处无实际影响。
+对**真跳变曲线**是否有影响，需单独取证（本轮未做）。

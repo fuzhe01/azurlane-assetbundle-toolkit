@@ -93,6 +93,18 @@ EMIT_CONST = _env_flag("L2D_MOTION_EMIT_CONST", True)
 #   clip 插值滑过作者从未写过的中间值（进交叉淡入淡出死区），表现为"手成虚影/手势做错"。
 STEP_EPS = 1e-6
 
+# 🔴 2026-12-13 补回（5d9ac30「merge 上游 277 提交」冲突解决时被误删）：
+#    这两个名字在 :354-358 被读取，但定义消失了 ⇒ 一旦走到那里就 NameError。
+#    当前 USE_LINEAR 默认 True 会让所有段提前 continue，恰好掩盖了崩溃。
+#    原始定义见 5d9ac30^:scripts/extract_motions.py:228/240。
+#
+# 段类型判定开关（A·dt³、B·dt²、C 相对容差为 0 且 dv≠0 ⇒ Stepped）。
+# ⚠️ 默认 0（关）：与既有产物保持一致；开启后需重跑全库并做几何偏差对比。
+SEGTYPE = os.environ.get("L2D_MOTION_SEGTYPE", "0") not in ("0", "false", "False")
+# 段类型判据的相对容差：scale 取该段各系数的量纲归一化最大值，
+# 系数贡献低于 SEG_TOL 即视为「该阶无变化」。1e-6 对应 float32 有效精度下限。
+SEG_TOL = float(os.environ.get("L2D_MOTION_SEG_TOL", "1e-6"))
+
 PARAM_PREFIX = "Parameters/"
 PART_PREFIX = "Parts/"
 
