@@ -7857,7 +7857,64 @@ mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }
           const cg=mm.state&&mm.state.currentGroup;
           return (cg && idleSet.has(cg)) ? cg : null;
         })();
+        /* 🔴 2026-12-12（V17 符纸重播）：**绕过库的「同组同 index 拒绝重播」**
+       ## 真源（`live2ddrag.lua:1417-1420`）
+       ```lua
+       if actionTrigger.focus == 1 and l2dIsPlaying then
+           if l2dPlayActionName == actionTrigger.action then
+               clickTriggerTime = now + 0.1     -- 正在播同一动作 ⇒ 允许重播
+       ```
+       ## 缺陷（用户 2026-12-12 目视确认「画廊未实现符纸重播」）
+       `clickArmed` 已按真源放行（`:18731` 返回 `deferMs:100`），但真正的起播
+       `mm.startMotion` 会走库的 `MotionState.reserve()`，其第一句：
+       ```js
+       if (group === this.currentGroup && index === this.currentIndex) {
+           logger.log('Motion is already playing.');
+           return false;          // ← 同组同 index 硬拒
+       }
+       ```
+       ⇒ 调用发生了但动画不重启 ⇒ 视觉上「没重播」。
+       ## 绕过方式（已用只读探针验证，2026-12-12）
+       直调 `mm._startMotion(motion, onFinished)`（本页 `:7111` 已包装，内部走
+       `queueManager.startMotion`，**不经过 state.reserve**）。实测：
+       ```
+       reserve('touch_drag8',0,3) → false           （确认被拒）
+       _startMotion(grp[0]) 后：
+         _startTimeSeconds 11.1352 → 12.6616        （起点重置 = 真的重播）
+         _endTimeSeconds   15.9682 → 17.4946        （终点顺延）
+         queueManager._motions 数量仍为 1            （替换不堆积）
+         currentGroup/currentIndex 保持正常
+       ```
+       ## 触发条件（只在真源允许重播时才走）
+       `window.__l2ForceReplay` 由 `clickArmed` 在「focus=1 且正在播同一动作」时置位，
+       下一次 `play` 消费后立即清除 ⇒ 其余路径行为完全不变。
+       ⚠️ 组不存在/无 motion 时回退到正常 `startMotion`（不破坏原有错误处理）。 */
+    var _forceReplay=false;
+    try{
+      if(window.__l2ForceReplay && String(window.__l2ForceReplay)===String(g)){
+        _forceReplay=true;
+      }
+      window.__l2ForceReplay=null;   /* 一次性，消费即清 */
+    }catch(e){}
+    if(_forceReplay){
+      try{
+        const _grp=(mdl&&mdl.internalModel&&mdl.internalModel.motionManager
+          &&mdl.internalModel.motionManager.motionGroups
+          &&mdl.internalModel.motionManager.motionGroups[g])||null;
+        if(_grp && _grp.length && typeof mm._startMotion==='function'){
+          mm._startMotion(_grp[0], ()=>{});
+          try{ window.__l2ReplayN=(window.__l2ReplayN||0)+1;
+               window.__l2ReplayLast={group:g, at:performance.now()}; }catch(e){}
+        }else{
+          mm.startMotion(g,0,pr||MP.FORCE);   /* 回退：组不存在时走原路径 */
+        }
+      }catch(e){
+        try{ window.__l2ReplayErr=String(e).slice(0,120); }catch(e2){}
         mm.startMotion(g,0,pr||MP.FORCE);
+      }
+    }else{
+      mm.startMotion(g,0,pr||MP.FORCE);
+    }
         /* ═══ 🔴 2026-11-05 port 真源 `isApplyStopDrag`（`live2ddrag.lua:543-549`）═══
 
            ## 真源
@@ -18727,8 +18784,13 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
         }
         /* 非 down 区：firstStop（松手）才判；playing 时不 armed */
         if(playing){
-          if(am.focus && cur && String(am.action)===String(cur))
+          if(am.focus && cur && String(am.action)===String(cur)){
+            /* 🔴 2026-12-12（V17 符纸重播）：真源允许「focus=1 且正在播同一动作 ⇒ 重播」。
+               这里置一次性标记，由 `play()` 消费后走 `_startMotion` 直调
+               （绕过库 MotionState.reserve 的「同组同 index 拒绝」，详见 :7860 注释）。 */
+            try{ window.__l2ForceReplay=String(am.action||''); }catch(e){}
             return {fire:true, deferMs:FOCUS_DEFER_MS};             /* 重播同一 focus 动作 ⇒ 延迟0.1s */
+          }
           return {fire:false, deferMs:0};                           /* playing 时其它区不触发 */
         }
         return {fire:true, deferMs:0};                              /* 没在播 ⇒ 立即触发 */

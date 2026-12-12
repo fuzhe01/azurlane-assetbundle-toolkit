@@ -33932,3 +33932,69 @@ if(!(cfg && cfg.l2d_ignore_drag===1)) return false;   // ← cfg 恒 null ⇒ �
 ### 教训
 「产物里没有」≠「数据里没有」。本项目 `inputs/azdata` 是权威源，`Output/` 只是导出产物；
 判「某字段全库是否存在」必须查 `inputs/`，否则会把「未导出」误判成「不存在」。
+
+
+## §656 符纸第三张「快速点击重播」：两层障碍，第二层要 C# dump（2026-12-12）
+
+### 用户结论
+> 游戏里贴第三张符纸的动作可以**快速点击该判定区**打断并重播；我们的画廊未实现。
+> SIREN 也没还原这一点。
+
+### 真源依据
+`live2ddrag.lua:1417-1420`（`checkClickAction` 的 `firstStop` 分支）：
+```lua
+if slot0.actionTrigger.focus == 1 and slot0.l2dIsPlaying then
+    if slot0.l2dPlayActionName == slot0.actionTrigger.action then
+        slot0.clickTriggerTime = Time.realtimeSinceStartup + 0.1   -- 允许重播
+```
+数据：`feiteliekaer_4/TouchDrag8` 有 `focus=1, down=1`（6/7 都没有）。
+页面 `:18627-18631` 早已逐字实现这个判断。
+
+### 障碍 ①：库的 MotionState.reserve 硬拒同组同 index（**已修**）
+`gallery_src/vendor/live2d/pixi-live2d-display-cubism4-patched.js` 的 `MotionState.reserve()`：
+```js
+if (group === this.currentGroup && index === this.currentIndex) {
+    logger.log(this.tag, 'Motion is already playing.');
+    return false;          // ← 播放中重播被硬拒
+}
+```
+⇒ `clickArmed` 放行了，`mm.startMotion` 调用也发生了，但动画不重启。
+
+**修法（已落地）**：`play()` 里检测 `window.__l2ForceReplay`（由 `clickArmed` 在
+「focus=1 且正在播同一动作」时置位），走 `mm._startMotion(motion, cb)` 直调，
+绕过 `state.reserve`。只读探针已证：
+```
+reserve('touch_drag8',0,3) → false            （确认被拒）
+_startMotion(grp[0]) 后：
+  _startTimeSeconds 11.1352 → 12.6616         （起点重置 = 真重播）
+  _endTimeSeconds   15.9582 → 17.4946         （终点顺延）
+  queueManager._motions 仍为 1                （替换不堆积）
+  currentGroup/currentIndex 正常
+```
+
+### 障碍 ②：点第三张时命中的是 TouchDrag6，不是 TouchDrag8（**未解决**）
+实测（`diag_clickarmed`）：
+```
+am6: {action:'touch_drag6', focus:false, down:false}   ← 实际命中的区
+am8: {action:'touch_drag8', focus:true,  down:true}    ← 有 focus 的区
+stateAtRetrigger: cg='touch_drag8', forceReplay=null   ← 未走重播分支
+```
+原因：符纸三张**共用同一个屏幕位置**（真源「逐层出现」：上一张点完把下一张移入画布），
+7/8 的 drawable 在画布外（y=-526/-586），**只能点到 6 的位置**。
+⇒ `actionFor('TouchDrag6')` 返回 `focus=false` ⇒ 真源条件 `l2dPlayActionName == actionTrigger.action`
+（`touch_drag8` ≠ `touch_drag6`）也不成立。
+
+**⇒ 游戏侧一定不是用「点到的区名」判的。** 最可能是 C# 的
+`Live2dChar.GetDragPart()` 返回**当前可见的那一张**（8），而不是固定 6。
+
+### 下一步（需要 C# dump 反汇编）
+- 目标：`Live2dChar.GetDragPart()`（RVA `0x3B83482`，见 `script.json`）
+- 工具：SIREN 的 `scripts/disasm.js`（capstone WASM，`node disasm.js live2dchar GetDragPart`）
+- 要回答：它遍历 `DragParts[]` 时，是「按 hitArea 名字匹配」还是「按 drawable 可见性匹配」？
+- 判据：反汇编结果里若出现 `getDrawableDynamicFlagIsVisible` 类调用 ⇒ 是可见性匹配。
+
+### 已入库的验证脚本
+`scripts/diag/verify_talisman_retrigger.py` —— 真判据是
+`mm.queueManager._motions[0]._startTimeSeconds` 是否重置（**不是** startMotion 调用计数，
+后者是假判据：被 reserve 拒绝时调用计数照样 +1）。
+当前状态：`st` 全程不变、`replayN=0` ⇒ **FAIL（障碍②未解决）**。
