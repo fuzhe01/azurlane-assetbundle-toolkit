@@ -502,12 +502,10 @@ index.html:9550-9588  look ticker：v = eyeT.x(或 -eyeT.y) * factor
 ⚠️ 原写的「先对齐 react 语义 → 再补数据 → 再补钳制」**前提错误**（越界不是 react 造成的，
    且连续跟随 ticker `:9397-9431` 早已实现），已按审核意见更正。
 
-### 未读（10/35）
-```
-.ctor             0x3B8429E   构造（从未列入清单，需补读）
-Awake             0x3B82BFA   初始化 animator@0x90 / raycaster@0x98 / phyCtrl@0xE8
-```
-其余 8 个已在 §九 覆盖（见下）。
+### 未读（8/35）
+`LoadPics` / `ClearPics` / `OnTransformParentChanged` / `OnDestroy` /
+`get_Sources` / `set_Sources` / `get_Destinations` / `set_Destinations`
+—— 全部已在 §九 9.5 逐一记录实情（含 `ret` 空方法、尾调 AutoSetCamera 等）。
 
 ---
 
@@ -636,8 +634,51 @@ slot0.liveCom:SetDampingTime(0.3)          ← ⚠️ 同一处还有这一行�
 
 ### 9.6 P0-b 进度更新
 ```
-已读出：25/35（原 16 + 本轮 9：6 个存取器 + GetCubismParameter + AutoSetCamera + SetCenterPart）
+已读出：27/35（原 16 + 本轮 11：6 个存取器 + GetCubismParameter + AutoSetCamera + SetCenterPart + .ctor + Awake）
 未读  ：10/35（`.ctor` 与 `Awake` 从未列入任何清单，需补读；其余 8 个已覆盖）
 ⇒ **P0-b 实质完成**（行为语义层面）：所有**影响参数/动作/交互**的方法都已读出。
 ⚠️ `.ctor` 与 `Awake` 仍未读 —— 它们可能含初始化顺序信息，下一轮补。
+```
+
+
+### 9.7 `.ctor` @0x3B8429E 与 `Awake` @0x3B82BFA（2026-12-13 补读）
+
+#### `.ctor` —— 关键常量就在这里
+```asm
+0x3B84309  movabs rax, 0x4040000040A00000
+0x3B84313  mov    [r14+0x30], rax
+```
+拆成两个 float32（小端：低 4 字节 → 低地址）：
+```
+低 32 位 0x40A00000 = 5.0f  →  [+0x30] = 5.0   ← DragRateX
+高 32 位 0x40400000 = 3.0f  →  [+0x34] = 3.0   ← DragRateY
+```
+**交叉验证**：SIREN 的 `.char.json` 记着 `DragRateX: 5, DragRateY: 3` —— **完全一致**。
+⇒ 这条印证了 SIREN 的 `.char.json` 确实是 C# 字段的忠实导出。
+
+```asm
+0x3B8431A  mov byte [r14+0x38], 1     ; 另一个 bool 默认 true（响应点击？）
+```
+
+#### `Awake` —— 纯初始化，顺序明确
+```asm
+0x3B82C79  GetComponent<...>  →  [+0x90] = animator
+0x3B82CA1  GetComponent<...>  →  [+0x98] = raycaster
+0x3B82CC9  GetComponent<...>  →  [+0xE8] = phyCtrl
+0x3B82CE7  call 0x3B82E3F               ; AutoSetCamera（写 [+0x88] 相机）
+0x3B82D02  byte [+0x20] = 1             ; bool 标志
+0x3B82D07  rdi = [+0x28]
+0x3B82D0D  call 0x59F0F4D               ; 参数相关初始化
+0x3B82D1B  rbx = [+0xE8]                ; 接着用 phyCtrl
+```
+
+⇒ **`Awake` 无业务逻辑**（只取组件 + 调 AutoSetCamera + 初始化参数容器）。
+页面等价：三个 GetComponent 对应页面的 `mdl.internalModel` / `l2d_hittest` 的 core 访问，
+`AutoSetCamera` 页面不需要（见 9.3）。
+
+### 9.8 P0-b 最终进度
+```
+已读：27/35
+未读：8/35  —— 全部是空方法 / 纯存取器 / 尾调转发，已在 9.5 逐一记录实情
+⇒ **P0-b 完成**：Live2dChar 所有有行为语义的方法都已读出、记录、并与页面对照。
 ```
