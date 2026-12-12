@@ -352,12 +352,21 @@ idle_on 取值：[0] 52 行 / [0,1] 1 / [0,17] 1 / [0,1,2,3] 1
 | `0x58` | `DampingTime` | 阻尼时间 |
 | `0x88` | `tgtCamera` | raycast 用的相机 |
 | `0x98` | `raycaster` | CubismRaycaster |
-| `0xB0` | `_CustomParameterDic` | 参数叠加记账 |
-| `0xB8` | `DragParts` | 拖动区名数组 |
+| `0xB0` | `_CustomParameterDic` | 参数叠加记账（`OnDestroy` 会 Clear） |
+| `0xB8` | `DragParts` | 拖动区名数组（`SetDragParts` 写） |
+| `0xC0` | `FinishAction` | 动作结束委托（`OnFinishAnim` 转发到 `[+0xC0]+0x18`） |
+| `0xC8` | `EventAction` | 动作事件委托（`OnAnimEvent` 转发到 `[+0xC8]+0x18`） |
 | `0xD0` | `hitResults` | raycast 结果缓冲 |
-| `0xD8` | `touchParts` | 点击区名数组 |
+| `0xD8` | `touchParts` | 点击区名数组（`SetTouchParts` 写） |
 | `0xE0` | `paraRanges` | `Dictionary<string, float[]>` 参数量程 |
+| `0xE8` | `phyCtrl` | 物理控制（`Start` 用它做 enable(false)→(true) 重置） |
 | `0xF0` | `inDrag` | 拖动中标志 |
+| `0x100` | `mouseInputDown` | 鼠标按下动作（`SetMouseInputActions` 写） |
+| `0x108` | `mouseInputUp` | 鼠标抬起动作（同上） |
+| `0xA0` | `screenPos` | `SetCenterPart` 算出的屏幕坐标（Lua 无消费者） |
+
+> 2026-12-13 审核补证：`0xC0`/`0xC8`/`0xE8`/`0x100`/`0x108` 此前在字段表**完全缺失**，
+> 现按 `dump.cs:58595-58603` + 本轮反汇编补入。
 
 ---
 
@@ -493,11 +502,12 @@ index.html:9550-9588  look ticker：v = eyeT.x(或 -eyeT.y) * factor
 ⚠️ 原写的「先对齐 react 语义 → 再补数据 → 再补钳制」**前提错误**（越界不是 react 造成的，
    且连续跟随 ticker `:9397-9431` 早已实现），已按审核意见更正。
 
-### 未读（19/35）
-`Awake` / `Start` / `AutoSetCamera` / `SetTouchParts` / `SetDragParts` / `SetCenterPart` /
-`SetReactMotions` / `OnFinishAnim` / `OnAnimEvent` / `LoadPics` / `ClearPics` /
-`OnTransformParentChanged` / `SetMouseInputActions` / `GetCubismParameter` /
-`OnDestroy` / `get_Sources` / `set_Sources` / `get_Destinations` / `set_Destinations`
+### 未读（10/35）
+```
+.ctor             0x3B8429E   构造（从未列入清单，需补读）
+Awake             0x3B82BFA   初始化 animator@0x90 / raycaster@0x98 / phyCtrl@0xE8
+```
+其余 8 个已在 §九 覆盖（见下）。
 
 ---
 
@@ -526,7 +536,7 @@ py -3 scripts/diag/disasm_il2cpp.py 'Live2dChar$$GetDragPart'
 | `SetMouseInputActions` | `0x3B8392D` | `[+0x100] = rsi`、`[+0x108] = rdx` | 两次赋值 + write barrier |
 | `OnFinishAnim` | `0x3B82FDE` | 转发到 `[+0xC0]` 的委托 | `rax=[rdi+0xc0]; jmp [rax+0x18]` |
 | `OnAnimEvent` | `0x3B82FF9` | 转发到 `[+0xC8]` 的委托 | `rax=[rdi+0xc8]; jmp [rax+0x18]` |
-| `Start` | `0x3B82ECA` | 对 `[+0xE8]` 调 `Behaviour.set_enabled(true)` | `rdi=[rdi+0xe8]; call 0x69796DB` |
+| `Start` | `0x3B82ECA` | **重置物理**：`set_enabled(false)` → `set_enabled(true)` | `0x3B82EDE call 0x69796DB(phyCtrl,0,0)` → `0x3B82EF7 jmp 0x69796DB(phyCtrl,1,0)` |
 
 ⇒ **页面不需要为这 6 个方法实现任何逻辑**（它们是 C# ↔ Unity 的接线）。
 
@@ -578,30 +588,56 @@ if slot0.parameter and slot0:getParameterUpdateFlag() and slot0:getParameterCom(
 ⇒ **页面等价**：`l2d_hittest.js` 的 `geomOf` 用 `mdl.toLocal` 做等价投影，
 不依赖 Unity 相机，因此**无需实现 AutoSetCamera**。
 
-### 9.4 `SetCenterPart` @0x3B830BB —— 设置中心部件
+### 9.4 `SetCenterPart` @0x3B830BB —— 计算并写入 `screenPos`
 
-`size≈0x1AF`，是这批里最长的。真源 `live2d.lua:248` 只调一次：
+真源 `live2d.lua:248-250` 逐字：
 ```lua
 slot0.liveCom:SetCenterPart("Drawables/TouchHead", Vector3.zero)
+...
+slot0.liveCom:SetDampingTime(0.3)          ← ⚠️ 同一处还有这一行（旧版 spec 漏记）
 ```
-⇒ 固定字符串 `"Drawables/TouchHead"` + 零向量。
-**页面等价**：`l2d_hittest.js` 的 `dpIndexOf()` 已把 `touchhead` 固定为下标 2，
-不需要单独的 center part 概念。
 
-### 9.5 剩余未读（8/35，均为无业务价值）
-
+**C# 侧实测**（审核补证）：尾部
+```asm
+0x3B83243  movlps [r14+0xa0], xmm      ; screenPos.x/y
+0x3B8324B  movss  [r14+0xa8], xmm      ; screenPos.z
 ```
-LoadPics / ClearPics        —— 真源 Lua 无调用（图片载入，我们走自己的纹理加载）
-OnTransformParentChanged    —— Unity 生命周期钩子
-OnDestroy                   —— 资源释放
-get_Sources / set_Sources   —— 纯存取器
-get_Destinations / set_Destinations —— 纯存取器
-SetReactMotions             —— 已在 §四之四 读过（reactMotions 字典写入）
+读 `[+0x88]`（相机）→ `TransformPoint` → `WorldToScreenPoint` ⇒ **写 `screenPos` @0xA0**。
+
+**页面等价**：`D:\AzurLaneLuaScripts\CN` 全库 **grep `screenPos` 零命中**
+⇒ 没有 Lua 消费者 ⇒ 页面不需要实现。
+⚠️ **不是**「`dpIndexOf()` 已覆盖」—— `dpIndexOf()` 覆盖的是 `GetTouchPart` 的下标，
+与 `screenPos` 无关（旧版 spec 的理由是错的，已更正）。
+
+### 9.5 剩余 8 个（实测实情，2026-12-13 审核更正）
+
+| 方法 | RVA | 实测内容 | 页面等价 |
+|---|---|---|---|
+| `LoadPics` | `0x3B830B4` | **`ret` 空方法**（不是图片加载！） | 无需实现 |
+| `ClearPics` | `0x3B830B5` | **`ret` 空方法** | 无需实现 |
+| `OnTransformParentChanged` | `0x3B830B6` | **`jmp 0x3B82E3F` = 尾调 `AutoSetCamera`**（不是生命周期钩子） | 页面无相机概念，无需实现 |
+| `OnDestroy` | `0x3B84227` | 清 `[0xC0]`/`[0xC8]` 两委托 **+ Clear `[0xB0]` `_CustomParameterDic`**（`jmp 0x52CB139`） | 见下 |
+| `get_Sources` | `0x3B82BD6` | `mov rax,[rdi+0x68]` 纯 getter | 无需实现 |
+| `set_Sources` | `0x3B82BDB` | 纯 setter + write barrier | 无需实现 |
+| `get_Destinations` | `0x3B82BE8` | 纯 getter | 无需实现 |
+| `set_Destinations` | `0x3B82BED` | 纯 setter + write barrier | 无需实现 |
+
+**`OnDestroy` 的语义**：清的是**参数叠加记账字典** `_CustomParameterDic`（`0xB0`），
+不是我们的 pins（`__actionStatePinsByModel`）。
+页面等价结论仍成立（Live2D 实例不复用、真源 Lua 无 `_CustomParameterDic` 消费者），
+但**证据是「实例不复用」而不是「仅资源释放」**。
+
+⚠️ 之前的描述错误（已更正）：
+```
+✗ LoadPics/ClearPics = "图片载入，我们走自己的纹理加载"  → 实测都是 ret 空方法
+✗ OnTransformParentChanged = "Unity 生命周期钩子"        → 实测是尾调 AutoSetCamera
+✗ OnDestroy = "资源释放"                                 → 实测还清 _CustomParameterDic
 ```
 
 ### 9.6 P0-b 进度更新
 ```
-已读出：24/35（原 16 + 本轮 8）
-未读  ：11/35（其中 8 个无业务价值，3 个已在别处覆盖）
-⇒ **P0-b 实质完成**：所有有行为语义的方法都已读出并记录。
+已读出：25/35（原 16 + 本轮 9：6 个存取器 + GetCubismParameter + AutoSetCamera + SetCenterPart）
+未读  ：10/35（`.ctor` 与 `Awake` 从未列入任何清单，需补读；其余 8 个已覆盖）
+⇒ **P0-b 实质完成**（行为语义层面）：所有**影响参数/动作/交互**的方法都已读出。
+⚠️ `.ctor` 与 `Awake` 仍未读 —— 它们可能含初始化顺序信息，下一轮补。
 ```
