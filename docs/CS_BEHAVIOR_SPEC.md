@@ -103,22 +103,74 @@ drawable（几何重叠），游戏取序号最大的，我们取第一个。这
 
 ---
 
-## 四、`Live2dChar.AddParameterValue()`（RVA `0x3B83F87`）
+## 四、参数叠加三件套：`_CustomParameterDic` 机制
 
+### 共享的数据结构
+```csharp
+private class Live2dChar.CustomsParameterData {   // dump.cs TypeDefIndex 735
+    public float value;                            // 0x10
+    public CubismParameterBlendMode blendMode;     // 0x14
+    public CustomsParameterData(float value, CubismParameterBlendMode blendMode) { }  // RVA 0x3B840AE
+}
+// this->_CustomParameterDic : Dictionary<CubismParameter, CustomsParameterData>  ← 字段偏移 0xB0
 ```
-0x3B83FE9: mov rdi, [rbp + 0xB0]    ; this->_CustomParameterDic
-0x3B83FF0: test rdi, rdi
-0x3B83FF3: je 0x3b840a9             ; 字典为 null ⇒ 提前返回
-0x3B84000: mov rdx, [rax]           ; 类型句柄
-0x3B84003: mov rsi, r15             ; parameter
-0x3B84006: call 0x52cb18e           ; Dictionary.TryGetValue
+与 `AddParameterValue` 汇编完全对应：`[rdx+0x14]` 取 blendMode、`[rdx+0x10]` 取 value。
+
+### 三个方法都走同一张字典
+| 方法 | RVA | 关键指令 |
+|---|---|---|
+| `AddParameterValue` | `0x3B83F87` | `0x3B83FE9 mov rdi,[rbp+0xB0]` → `0x3B84006 call 0x52CB18E`（`Dictionary.TryGetValue`） |
+| `removeParameterValue` | `0x3B840D8` | `0x3B8413E mov rdi,[r14+0xB0]` → `0x3B84157 call 0x52CB18E` → 命中则 `0x3B84180 jmp 0x52CC47C`（`Dictionary.Remove`） |
+| `ChangeParameterData` | `0x3B84192` | `0x3B841CA mov rdi,[rbx+0xB0]` → `0x3B841E3 call 0x52CB18E` |
+
+⇒ **同一个参数可以带一条「自定义叠加数据」（值 + 混合模式）**，
+   由 `Add`/`Remove`/`Change` 三个操作维护。`Dictionary` 为 null 时全部提前返回。
+
+### 与我们页面的对照
+我们的 `paramExec.put(p, v, prio)` 只有「值 + 优先级」两元，
+**没有 blendMode 维度** ⇒ 对应真源的 `SetParameterValue`（硬覆盖路径），
+**未实现 `_CustomParameterDic` 这层自定义叠加**。
+
+### 真源 Lua 侧的调用链（已逐字核实）
+```lua
+-- live2ddrag.lua:22   每个拖动行的 mode 归一化为 1 或 2（0 → 1）
+slot0.mode = slot1.mode and slot1.mode ~= 0 and slot1.mode or 1
+
+-- live2ddrag.lua:675-684  拖动行的 add/remove 事件
+slot0:onEventCallback(Live2DPainting.EVENT_ADD_PARAMETER_COM,
+    { com = slot0._parameterCom, start = slot0.startValue, mode = slot0.mode })
+slot0:onEventCallback(Live2DPainting.EVENT_REMOVE_PARAMETER_COM,
+    { com = slot0._parameterCom, mode = slot0.mode })
+
+-- live2d.lua:325-328  事件处理方
+elseif slot1 == Live2D.EVENT_ADD_PARAMETER_COM then
+    slot0.liveCom:AddParameterValue(slot2.com, slot2.start, uv2[slot2.mode])
+elseif slot1 == Live2D.EVENT_REMOVE_PARAMETER_COM then
+    slot0.liveCom:removeParameterValue(slot2.com)
+
+-- live2d.lua:85-89  uv2 = blendMode 映射表（**Lua 表 1-based**）
+slot9 = { CubismParameterBlendMode.Override, CubismParameterBlendMode.Additive, CubismParameterBlendMode.Multiply }
 ```
 
-⇒ `AddParameterValue` 先查 `_CustomParameterDic`（`Dictionary<CubismParameter, CustomsParameterData>`），
-命中后走自定义数据，否则退回标准 `SetParameterValue`。
+⇒ **Lua mode → blendMode 的实际取值**：
+| Lua `mode` | `uv2[mode]` | blendMode | 语义 |
+|---|---|---|---|
+| `1` | `uv2[1]` | **Override** | `v*w + cur*(1-w)` |
+| `2` | `uv2[2]` | **Additive** | `v*w + cur` |
+| `3` | `uv2[3]` | Multiply | **永不使用**（mode 归一化后只有 1/2） |
 
-**`CustomsParameterData`**（`dump.cs` TypeDefIndex 735）是我们**尚未实现**的一层——
-它可能是「同一参数多来源叠加」的记账结构（对应 `removeParameterValue`）。
+⚠️ **命名陷阱**：`live2ddrag.lua` 里有两个都叫 `mode` 的东西，**不是同一个**：
+| 位置 | 含义 | 我们页面对应 |
+|---|---|---|
+| `slot0.mode`（`:22`） | **blendMode 来源**（Override/Additive） | ❌ 未实现 |
+| `listener_data.change[i].mode` | 相对/绝对（`setTargetValue` 的 `uv0`/`uv1`） | ✅ 已实现（`state_modes` → `_mode===1` 跳过） |
+
+我们的 `state_modes`（`build_ship_l2d_map.py:386`）取的是**后者**（相对/绝对），
+用法正确；但**前者（blendMode）整层缺失**。
+
+⇒ 影响面：每个可拖区初始化时游戏都会 `AddParameterValue(param, startValue, Override)`，
+   我们没有这一层 ⇒ 「同一参数多来源叠加」（如 relation 与 state 同时写一个参数）时行为可能与游戏不同。
+   **待查**：真源里 `AddParameterValue` 与 `SetParameterValue` 的分工（哪些走 Add、哪些走 Set）。
 
 ---
 
@@ -198,8 +250,9 @@ drawable（几何重叠），游戏取序号最大的，我们取第一个。这
 |---|---|---|
 | `FixedReactRange` | react 范围固定条件 | `0x3B83D97` |
 | `IgonreReactPos` | 何时忽略响应位置 | `0x3B83EF1` |
-| `ChangeParameterData` | 与 Add 的区别 | `0x3B84192` |
-| `removeParameterValue` | 叠加的移除语义 | `0x3B840D8` |
+| ~~`ChangeParameterData`~~ | **已读**（同走 `_CustomParameterDic`） | `0x3B84192` |
+| ~~`removeParameterValue`~~ | **已读**（TryGetValue→Remove） | `0x3B840D8` |
+| **真源 Lua 侧 Add 调用点** | `live2d.lua:506` 每个拖动行初始化都 Add 一次 ⇒ 这层是**必经路径**，需查我们是否缺 | — |
 | `SetParaRange` | 量程来源 | `0x3B83658` |
 | `GetDrawablePart` | drawable 反查 | `0x3B83A08` |
 | `SetAction` / `SetReactMotions` | 动作/响应动作设置 | `0x3B83014` / `0x3B82F01` |
