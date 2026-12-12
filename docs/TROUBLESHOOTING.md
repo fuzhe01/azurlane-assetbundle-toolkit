@@ -34493,3 +34493,96 @@ ret
 接之前必须回答：① 这条链的**输出**是什么字段？② 那个字段的**消费者**是谁？
 ③ 我改的那个地方是不是那个消费者？
 两次误判都是跳过第 ②③ 问，看到「真源这么做」就套上去了。
+
+
+## §664 `ignore_react` 与 `idle_on/idle_off` 的完整数据调查（2026-12-13）
+
+> 用户要求查清「`ignore_react` 在 react_pos 行是 None」与「`idleOn/Off` 数据缺失」这两件事。
+> **结论：两个说法都是我查错了数据源 —— 我查的是产物，不是权威源。**
+
+### 我错在哪（目标纪律第 6 条：产物里没有 ≠ 数据里没有）
+```
+我当时查的是 Output/gallery_v2/ship_l2d_map.json（产物）
+⇒ react_pos 行 101 条、ignore_react = None、idle_on/idle_off 字段 0 处
+⇒ 得出「数据缺失」的错误结论
+
+权威源是 inputs/azdata/ship_l2d.json（3900 行）
+⇒ react_pos 行 119 条、ignore_react 全 = 0、react_condition 57 行有值
+```
+
+### 权威源实测（`inputs/azdata/ship_l2d.json`）
+
+#### ① `ignore_react` 全库分布
+```
+0  →   162 行
+1  →  3738 行
+```
+#### ② `react_pos_x/y` 行（119 行）的 `ignore_react`
+```
+全部 = 0
+```
+⇒ 真源 `live2ddrag.lua:43 slot0.ignoreReact = slot1.ignore_react == 1`
+   ⇒ 这 119 行的 `getIgnoreReact() = false`
+   ⇒ `live2d.lua:439` 的 `(getParameToTargetFlag() or getActive()) and getIgnoreReact()`
+      **恒为 false** ⇒ **react_pos 行不会因「有拖动」而暂停跟随**
+
+#### ③ `react_condition` 字段（57 行，涉及 56 个皮肤）
+```
+形态:  idle_on 单独 54 行 / idle_off+idle_on 1 行 / idle_off 单独 2 行
+
+idle_on 取值:   [0]          52 行
+                [0, 1]        1 行
+                [0, 17]       1 行
+                [0, 1, 2, 3]  1 行
+idle_off 取值:  [1,2,...,9]   1 行
+                [2]           1 行
+                [5, 6]        1 行
+
+这 57 行的 ignore_react **全部 = 1**
+其中**没有一行**同时有 react_pos
+```
+
+### 真源判定逻辑（`live2ddrag.lua:1392-1398`）
+```lua
+if slot0.l2dIdleIndex and slot0.idleOn and #slot0.idleOn > 0 then
+    slot0.reactConditionFlag = not table.contains(slot0.idleOn, slot0.l2dIdleIndex)
+end
+if slot0.l2dIdleIndex and slot0.idleOff and #slot0.idleOff > 0 then
+    slot0.reactConditionFlag = table.contains(slot0.idleOff, slot0.l2dIdleIndex)
+end
+```
+`l2dIdleIndex` 来源链：
+```
+live2d.lua:1206  changeIdleIndex(n)  →  Animator.SetInteger("idle", n)
+live2ddrag.lua:1383  l2dIdleIndex = slot1.idleIndex    ← 每帧同步
+live2ddrag.lua:99    l2dIdleIndex = 0                  ← 初始值
+```
+
+### 实际效果推演
+```
+idle_on = [0]，l2dIdleIndex = 0（默认态）
+⇒ reactConditionFlag = not contains([0], 0) = not true = **false**
+⇒ 不暂停跟随
+
+只有 l2dIdleIndex 变成 1/2/3…（用户切到其它待机变体）时，
+idle_on=[0] 的行才会 reactConditionFlag = true ⇒ 暂停跟随。
+```
+⇒ **52/57 行的配置在默认待机（index=0）下不影响跟随**；
+   它们是「切到非 0 待机变体时暂停跟随」的开关。
+
+### 对我们的意义
+1. **look 跟随不该加任何 react 门控**（`CubismLookController` 独立，不读 `Live2dChar`）——已回退。
+2. **react_pos 通道也不该因「有拖动」而暂停**（那 119 行 `ignore_react` 全 0）。
+3. **`react_condition` 那 57 行确实是真缺口**：我们没实现「切待机变体时暂停 react_pos」。
+   但影响面只有 56 个皮肤，且只在 `idleIndex != 0` 时生效。
+
+### 如果要做这一层（未做，需先确认）
+```
+① 需要拿到「当前 idleIndex」—— 对应页面的 __l2IdleIdx（play() 里由 _idleVariantNo(g) 写入）
+② 需要把 react_condition 导出到产物（当前 ship_l2d_map.json 没有该字段）
+③ 在 react_pos 写入处（index.html:9468-9475）加：
+   reactConditionFlag = idle_on 不含当前 idx（或 idle_off 含）
+   ⇒ 为真则本帧不写 _reactVals
+```
+⚠️ 这 57 行全部 `ignore_react=1`，而 react_pos 行全部 `ignore_react=0` ——
+   **两批行完全不相交** ⇒ 即使实现，也只影响那 56 个皮肤的 react 反应，不影响 look 跟随。
