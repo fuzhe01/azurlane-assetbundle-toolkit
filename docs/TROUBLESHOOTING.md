@@ -34180,3 +34180,46 @@ if uv1(slot0, slot4, slot8 or false) then     -- uv1 = playAction（**含 :240 �
 `dragDown`/`dragging` 是 `:18278` 那个函数作用域的 `let` 变量（`:18333`/`:18335` 赋值）——
 与出口定义同作用域，闭包正常，**不是** TDZ 问题（与 `play()` 里 `typeof dragDown` 恒 undefined
 那个坑不同：那个在 `play()` 的作用域外读不到）。
+
+
+## §659 D33 stopDrag 搬家的三次试错：真源位置拿到了，判据仍卡在「待机组可见性」（2026-12-12）
+
+### 已确认正确的部分（可直接复用）
+1. **真源位置**：stopDrag 闭包 `slot11`（`live2ddrag.lua:424-428`）在
+   `:444`/`:464`/`:484` 三处被调，都在 `onEventCallback`（drag 侧事件派发）里，
+   派发发生在 `live2dpainting.lua:284` 之前 ⇒ **不受 `:240` 播放门控约束**。
+   审核复核结论 = 方案 **(C)**：放在 drag 侧派发路径，不是 `play()` 内部、也不是 `play()` 入口。
+2. **`kind==='drag'` 的 256 行全部无 action**（实测），带 action 的是
+   `kind='action'` 2946 行 + `circle` 6 行 ⇒ 判据应选 `kind='action'` 且有 `at.action` 的行。
+3. **`__l2ApplyStopDrag` 本身工作正常**：注入拖动态后直接调用
+   → `ret=true / applied 0→1 / dragging true→false`（实测）。
+
+### 三次试错与各自的错因
+```
+① 放在 :13978/13996/14049/14067/14131 五个 play(...) 之前
+   ⇒ calls=0（一个都没到）。错因：只覆盖 type 11/9/1/10/3-at.last，
+     而实际触发行的 type 是 2 —— type=2 走的是另一批入口（fireClickMany 等）。
+
+② 放在 fireTrigger 内 `const t=am.type;` 之后（覆盖全部 type）
+   ⇒ calls=2 但 applied=0。错因：onUp 的 `:20133 if(!dragging) return; dragging=false;`
+     在 fireTrigger 之前就把 dragging 清了 ⇒ had=(dragDown||dragging) 为假。
+
+③ 在 :20133 那句之前无条件调 __l2ApplyStopDrag(null,null)
+   ⇒ applied=1（阳性过）但**阴性也变成 1**（本该 0）。错因：无条件调用把
+     「按下但没拖」也算进去（dragDown 被按下置位）⇒ 破坏阴性语义。已撤回。
+```
+
+### 当前判据的阻碍（未解）
+判据选行后要「在该区真实点击」，需要该 drawable **在当前待机组下在画布内**。
+实测：模型加载后停在某个待机组（如 idle21），只有该组的区可见；
+候选行来自全表（`TouchDrag5`/`TouchIdle1..10` 等）⇒ `__L2_LOCALHITALL` 全部定位不到。
+
+⇒ 判据必须先**切到该行的待机组**（或从 `__L2_LOCALHITALL` 的当前命中集合里反选行），
+   再点击。这一步尚未完成。
+
+### 未撤回的改动（已部署，需判据验收后才能签字）
+- `__l2ApplyStopDrag(playingGroup, am)` 支持 `am` 参数（type==14 用该行自身 type，
+  不再按动作名反查），并加了 `__l2StopDragCalls` / `__l2StopDragLast` 两个只读诊断出口。
+- 五个 `play(...)` 调用点前的 stopDrag（type 11/9/1/10/3-at.last）—— 保留（无害且覆盖部分路径）。
+- `fireTrigger` 内 `const t=am.type;` 之后的 stopDrag —— 保留（覆盖全部 type，
+  但受 :20133 时序影响，只在「按下型」路径有效）。

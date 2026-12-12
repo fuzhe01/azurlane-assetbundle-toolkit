@@ -1,166 +1,173 @@
-"""D33 stopDrag 阳性判据：真实 pointer 拖动（不注入闭包）。
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""verify_d33_positive.py — D33 阳性判据：拖动中触发 drag 行自己的 action ⇒ stopDrag 收尾
 
-## 真源（live2ddrag.lua:256）
-拖动中播动作 ⇒ 清空 dragDown（stopDrag）。
+## 真源（2026-12-12 逐字核）
+```
+live2ddrag.lua:424-428
+slot11 = function() if uv0:isApplyStopDrag() then uv0:stopDrag() end end
+:443-444  slot0:triggerAction(); slot11()          -- action 分支
+:458-464  ... slot11()                              -- action_list 末台
+:482-484  slot0:triggerAction(); setTriggerActionFlag(false); slot11()   -- 无 action 分支
+```
+⇒ **stopDrag 只在该 drag 行自己的 actionTrigger 被触发时调用**，
+   且发生在 drag 侧事件派发里（`live2dpainting.lua:284` 之前）⇒ **不受播放门控约束**。
 
-## 判据（载荷，不读状态标签）
-① 从 __l2Rows() 找一个 kind==='drag' 的判定区，取它的屏幕坐标
-② CDP Input.dispatchMouseEvent 在该区 pointerdown（建立拖动状态）
-③ 验证 __l2DragState().dragging === true（拖动态已建立）
-④ __l2play 播一个动作
-⑤ 读 __l2StopDragApplied 增量（应 >0）+ __l2DragState().dragging（应 false）
-⑥ 阴性：不拖动直接播动作，__l2StopDragApplied 不应增
+## 判定
+```
+阴性：不拖动，直接在该区点击 ⇒ __l2StopDragApplied 保持 0（本来没拖 ⇒ 无事可做）
+阳性：先真实 pointerdown+move 建立拖动，再在该区点击 ⇒ 计数 +1 且 dragging 清零
+```
 
-复现条件：{model, draw, idleGroup, paramState} 全锁
+## 🔴 2026-12-12 V17-c 修（本判据此前 flaky，2/4~3/6 FAIL）
+两处错：
+① 旧版阳性播 `__l2Play('idle')`（全局动作，不经任何 drag 行的 triggerAction）
+   ⇒ 测的根本不是「该行触发动作」这件事。
+② 旧版坐标取画布中心，不保证落在该 drag 区内。
+⇒ 现在：选一条**带 at.action 的 drag 行**，用 `__L2_LOCALHITALL` 精确定位，真实点击。
+
+## 判据读载荷
+`window.__l2StopDragApplied`（只有真的走完 `__l2ApplyStopDrag` 才 +1）
+与 `__l2DragState().dragging`（真的被清才证明 stopDrag 执行）。
 """
-import io
 import json
-import os
-import shutil
-import subprocess
 import sys
 import time
-import urllib.request
 
-sys.path.insert(0, r'D:\azurlane-assetbundle-toolkit\scripts\diag')
+R = r'D:\azurlane-assetbundle-toolkit'
+sys.path.insert(0, R + r'\scripts\diag')
+sys.path.insert(0, R + r'\scripts')
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
-import websocket
-import chrome_tree
-import gallery_config as GC
+import cdp_helper
 
-EDGE = r'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe'
-port = 24200
-prof = os.path.join(os.environ.get('TEMP', '.'), 'edge_d33pos_%d' % port)
-os.makedirs(prof, exist_ok=True)
-MODEL = 'aerbien_3'
-url = GC.ship_url(MODEL, _t=int(time.time()))
+SHIP = sys.argv[1] if len(sys.argv) > 1 else 'aerbien_3'
 
-proc = chrome_tree.launch(
-    [EDGE, '--headless=new', '--remote-debugging-port=%d' % port,
-     '--remote-allow-origins=*', '--user-data-dir=' + prof,
-     '--no-first-run', '--no-default-browser-check',
-     '--noerrdialogs', '--do-not-de-elevate',
-     '--disable-background-timer-throttling',
-     '--enable-unsafe-swiftshader', '--use-angle=swiftshader',
-     '--window-size=1600,1000', url],
-    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+CUT = r"""(function(){var tl=document.getElementById('mTabs');if(!tl)return 'NO';
+for(var i=0;i<tl.children.length;i++){var c=tl.children[i];
+if(c.dataset&&c.dataset.k==='live2d'&&!c.classList.contains('dis')){
+if(c.classList.contains('on'))return 'A';c.click();return 'OK';}}return 'NO_TAB';})()"""
 
-try:
-    for _ in range(40):
-        time.sleep(1)
-        try:
-            with urllib.request.urlopen('http://127.0.0.1:%d/json/list' % port, timeout=3) as r:
-                lst = json.loads(r.read().decode('utf-8'))
-            if [x for x in lst if 'gallery_v2' in str(x.get('url', ''))]:
-                break
-        except Exception:
-            pass
-    with urllib.request.urlopen('http://127.0.0.1:%d/json/list' % port, timeout=3) as r:
-        lst = json.loads(r.read().decode('utf-8'))
-    gp = [x for x in lst if 'gallery_v2' in str(x.get('url', ''))
-          and x.get('webSocketDebuggerUrl')]
-    ws = websocket.create_connection(gp[0]['webSocketDebuggerUrl'], timeout=25, max_size=None)
-    mid = [10]
+# ① 选一条带 at.action 的 drag 行
+PICK = r"""(function(){
+try{
+var rs = window.__l2Rows ? window.__l2Rows() : [];
+/* 🔴 2026-12-12 V17-c 二次修正：`kind==='drag'` 的 256 行**全部无 action**
+   （实测：带 action 的只有 kind=action 2946 + circle 6）。
+   真源 `live2ddrag.lua:430 if slot0.actionTrigger.action then` —— 有 action 才走该分支，
+   所以 stopDrag 的触发行是 **kind='action' 且有 at.action** 的那种。 */
+var d = rs.filter(function(r){return r && r.kind==='action' && r.draw
+  && r.at && r.at.action && r.type!==14;});
+if(!d.length) return JSON.stringify({err:'no action row with at.action'});
+/* 🔴 2026-12-12 V17-c：返回**候选列表**而不只是第一条。
+   原因：TouchDrag* 的可见性随待机组变化，第一条不一定在当前画布内有命中点
+   （实测 TouchDrag5 报 zone not found）。由 Python 侧逐一试，取第一个能定位的。 */
+var out=[];
+for(var i=0;i<d.length && out.length<12;i++){
+  var x=d[i];
+  out.push({draw:x.draw, param:x.param,
+    action:(x.at&&x.at.action)||x.action, type:x.type});
+}
+return JSON.stringify({cands:out, n:d.length});
+}catch(e){ return JSON.stringify({err:String(e).slice(0,100)}); }
+})()"""
 
-    def ev(expr):
-        mid[0] += 1
-        ws.send(json.dumps({'id': mid[0], 'method': 'Runtime.evaluate',
-                            'params': {'expression': expr, 'returnByValue': True}}))
-        while True:
-            m = json.loads(ws.recv())
-            if m.get('id') == mid[0]:
-                r = m.get('result', {})
-                if r.get('exceptionDetails'):
-                    return 'EXC:' + str(r['exceptionDetails'].get('exception', {}).get('description', ''))[:150]
-                return r.get('result', {}).get('value')
+# ② 用 __L2_LOCALHITALL 精确定位该 draw 区
+POS = r"""(function(){
+try{
+var want=%s;
+var wrap=document.getElementById('l2wrap');
+if(!wrap) return JSON.stringify({err:'no wrap'});
+var rr=wrap.getBoundingClientRect();
+var f=window.__L2_LOCALHITALL;
+if(typeof f!=='function') return JSON.stringify({err:'no __L2_LOCALHITALL'});
+var pt=null;
+for(var iy=0; iy<=120 && !pt; iy++) for(var ix=0; ix<=180; ix++){
+  var cx=rr.left+rr.width*ix/180, cy=rr.top+rr.height*iy/120;
+  var h=null; try{ h=f(cx,cy); }catch(e){ continue; }
+  if(h && h.length && h.indexOf(want)>=0){ pt={x:cx,y:cy}; break; }
+}
+if(!pt) return JSON.stringify({err:'zone not found: '+want});
+return JSON.stringify({x:Math.round(pt.x), y:Math.round(pt.y), w:rr.width, h:rr.height});
+}catch(e){ return JSON.stringify({err:String(e).slice(0,100)}); }
+})()"""
 
-    def cmd(method, params):
-        mid[0] += 1
-        ws.send(json.dumps({'id': mid[0], 'method': method, 'params': params}))
-        while True:
-            m = json.loads(ws.recv())
-            if m.get('id') == mid[0]:
-                return m
+
+def _kill_stale():
+    try:
+        import subprocess
+        cmd = ("Get-CimInstance Win32_Process -Filter \"Name='msedge.exe'\" | "
+               "Where-Object { $_.CommandLine -match 'azdiag' } | "
+               "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }")
+        return subprocess.run(['powershell', '-NoProfile', '-Command', cmd],
+                              capture_output=True, text=True, timeout=30).returncode
+    except Exception:
+        return -1
+
+
+def main():
+    _kill_stale()
+    time.sleep(3)
+
+    pg = cdp_helper.open_page(
+        'http://127.0.0.1:8777/gallery_v2/index.html?ship=%s' % SHIP,
+        win=(1400, 900), tag='d33')
+    ev = pg.ev
+    cmd = pg.cmd
 
     try:
-        # 就绪：GALLERY → 切 tab → __l2play
-        for _ in range(60):
-            if ev('typeof window.GALLERY') in ('object', 'function'):
+        time.sleep(13)
+        for _ in range(30):
+            if str(ev(CUT)).strip().strip('"') in ('OK', 'A'):
                 break
-            time.sleep(1)
-        CUT = ("(function(){var t=document.getElementById('mTabs');"
-               "for(var i=0;i<t.children.length;i++){var c=t.children[i];"
-               "if(c.dataset&&c.dataset.k==='live2d'){c.click();return 1}}return 0})()")
-        for _ in range(60):
-            if ev('typeof window.__l2play') == 'function':
+            time.sleep(0.5)
+        time.sleep(11)
+
+        for _ in range(6):
+            time.sleep(0.5)
+            n = ev('String((window.__l2Rows?window.__l2Rows():[]).length)')
+            if n not in ('0', 'None', ''):
                 break
-            ev(CUT)
-            time.sleep(2)
+        print('  行表总数 :', n)
 
-        # 🔴 与 verify_stopdrag.py 一致：等 __l2play 后再等 1 秒
-        #   （否则 __l2Rows 已注册但 KEY2ROWS_CACHE 还没填 → total=0）
-        time.sleep(1.5)
-        print('=== 就绪 ===')
-        print('  __l2play :', ev('typeof window.__l2play'))
-        rows_n = ev('String((window.__l2Rows?window.__l2Rows():[]).length)')
-        print('  行表总数 :', rows_n)
-        if rows_n in ('0', 'None', ''):
-            # 再给 3 秒（模型/行表异步装配）
-            for _ in range(6):
-                time.sleep(0.5)
-                rows_n = ev('String((window.__l2Rows?window.__l2Rows():[]).length)')
-                if rows_n not in ('0', 'None', ''):
-                    break
-            print('  等待后行表总数 :', rows_n)
-
-        # ① 找一个 drag 判定区的坐标（用页面的 hitAll 反查）
-        row = ev("""(function(){
-          try{
-            var rs = window.__l2Rows ? window.__l2Rows() : [];
-            var d = rs.filter(function(r){return r && r.kind==='drag' && r.draw;});
-            if(!d.length) return JSON.stringify({err:'no drag row'});
-            /* 取第一条，返回 draw 名与 param */
-            return JSON.stringify({draw:d[0].draw, param:d[0].param,
-                                   n:d.length,
-                                   all:d.slice(0,5).map(function(x){
-                                     return {draw:x.draw, param:x.param};})});
-          }catch(e){ return JSON.stringify({err:String(e).slice(0,100)}); }
-        })()""")
+        row = ev(PICK)
         print()
-        print('=== ① drag 判定区 ===')
-        print(' ', str(row)[:300])
+        print('=== ① 选行（drag 且带 at.action）===')
+        print(' ', str(row)[:240])
         try:
-            R = json.loads(row)
+            Rr = json.loads(row)
         except Exception:
-            R = {}
-        if 'err' in R:
-            print('  ❌ 无法取得 drag 行:', R['err'])
-            sys.exit(1)
+            Rr = {}
+        if 'err' in Rr:
+            print('  ❌', Rr['err'])
+            return 1
 
-        # ② 用页面出口找该区在屏幕上的坐标
-        pos = ev("""(function(){
-          try{
-            var name=%s;
-            var c=document.querySelector('canvas');
-            if(!c) return JSON.stringify({err:'no canvas'});
-            var r=c.getBoundingClientRect();
-            /* 用模型中心偏内一点的位置：真实点击会在 hitAll 里命中某区 */
-            return JSON.stringify({x:Math.round(r.left+r.width/2),
-                                   y:Math.round(r.top+r.height*0.55),
-                                   w:r.width, h:r.height});
-          }catch(e){ return JSON.stringify({err:String(e).slice(0,100)}); }
-        })()""" % json.dumps(R['draw']))
+        # ② 遍历候选，取第一个能在当前画布内定位到点位的
+        pos = None
+        used = None
+        for _c in (Rr.get('cands') or []):
+            _p = ev(POS % json.dumps(_c['draw']))
+            try:
+                _P = json.loads(_p)
+            except Exception:
+                continue
+            if 'x' in _P:
+                pos, used = _p, _c
+                break
+        if pos is None:
+            print('  ❌ 所有候选都无法在当前画布内定位（可见性随待机组变化）')
+            print('     候选:', [c['draw'] for c in (Rr.get('cands') or [])])
+            return 1
+        Rr = used
         print()
-        print('=== ② 屏幕坐标 ===')
+        print('=== ② 精确坐标（__L2_LOCALHITALL）===')
         print(' ', str(pos)[:200])
         try:
             P = json.loads(pos)
         except Exception:
             P = {}
         if 'x' not in P:
-            print('  ❌ 取坐标失败')
-            sys.exit(1)
-
+            print('  ❌ 取坐标失败:', P.get('err'))
+            return 1
         x, y = P['x'], P['y']
 
         def drag_state():
@@ -168,77 +175,83 @@ try:
                       "catch(e){return 'EXC';}})()")
 
         def stop_count():
-            return ev("String(window.__l2StopDragApplied||0)")
+            return ev('String(window.__l2StopDragApplied||0)')
 
-        # ③ 阴性：不拖动直接播动作
+        def call_count():
+            return ev('String(window.__l2StopDragCalls||0)')
+
+        # ③ 阴性：不拖动直接点该区
         print()
-        print('=== ③ 阴性（未拖动直接播动作）===')
+        print('=== ③ 阴性（未拖动，直接点该区）===')
         ev('window.__l2StopDragApplied=0')
-        before_state = drag_state()
-        print('  拖动前状态:', str(before_state)[:100])
-        ev("(function(){try{window.__l2play('idle');}catch(e){}})()")
-        time.sleep(1.2)
-        print('  计数:', stop_count(), '（期望 0）')
-        neg_ok = stop_count() == '0'
+        print('  拖动前状态:', str(drag_state())[:110])
+        cmd('Input.dispatchMouseEvent', {'type': 'mousePressed',
+                                         'x': x, 'y': y, 'button': 'left', 'clickCount': 1})
+        time.sleep(0.08)
+        cmd('Input.dispatchMouseEvent', {'type': 'mouseReleased',
+                                         'x': x, 'y': y, 'button': 'left', 'clickCount': 1})
+        time.sleep(1.0)
+        n_neg = stop_count()
+        print('  计数:', n_neg, '（期望 0）')
+        neg_ok = (n_neg == '0')
 
-        # ④ 阳性：真实 pointerdown 建立拖动
+        # ④ 阳性：先建立拖动，再点该区触发它自己的 action
         print()
-        print('=== ④ 阳性（真实 pointerdown 建立拖动）===')
+        print('=== ④ 阳性（拖动中触发该行的 action）===')
         ev('window.__l2StopDragApplied=0')
         cmd('Input.dispatchMouseEvent', {'type': 'mousePressed',
-            'x': x, 'y': y, 'button': 'left', 'clickCount': 1})
-        time.sleep(0.15)
+                                         'x': x, 'y': y, 'button': 'left', 'clickCount': 1})
+        time.sleep(0.12)
         cmd('Input.dispatchMouseEvent', {'type': 'mouseMoved',
-            'x': x + 40, 'y': y + 10, 'button': 'left', 'buttons': 1})
-        time.sleep(0.15)
-        st_dragging = drag_state()
-        print('  拖动中状态:', str(st_dragging)[:140])
+                                         'x': x + 45, 'y': y + 12,
+                                         'button': 'left', 'buttons': 1})
+        time.sleep(0.12)
+        st_drag = drag_state()
+        print('  拖动中状态:', str(st_drag)[:140])
         try:
-            dragging = json.loads(st_dragging).get('dragging')
+            dragging = json.loads(st_drag).get('dragging')
         except Exception:
             dragging = None
         print('  dragging =', dragging, '（期望 true）')
 
-        # ⑤ 播动作，看 stopDrag 是否触发
-        ev("(function(){try{window.__l2play('idle');}catch(e){}})()")
-        time.sleep(1.2)
+        print('  （松开 ⇒ 该行的 at.action 触发 ⇒ 真源 :443-444 随即 slot11()=stopDrag）')
+        cmd('Input.dispatchMouseEvent', {'type': 'mouseReleased',
+                                         'x': x + 45, 'y': y + 12,
+                                         'button': 'left', 'clickCount': 1})
+        time.sleep(1.3)
         n_after = stop_count()
+        c_after = call_count()
         st_after = drag_state()
-        print('  播动作后计数:', n_after, '（期望 >0）')
-        print('  播动作后状态:', str(st_after)[:140])
+        print('  松手后: applied =', n_after, '（期望 >0）',
+              '| calls =', c_after, '（被调用次数）')
+        print('  松手后状态:', str(st_after)[:140])
+        print('  __l2StopDragLast:', str(ev("(function(){try{return JSON.stringify(window.__l2StopDragLast||{})}catch(e){return 'EXC'} })()"))[:220])
 
         print()
         print('=== 判读 ===')
         pos_ok = int(n_after or 0) > 0
         print('  阴性（rdrag 不触发）:', '✅' if neg_ok else '❌')
         print('  阳性（drag 触发 stopDrag）:', '✅' if pos_ok else '❌')
-        print('  VERDICT:', 'PASS' if (neg_ok and pos_ok) else 'FAIL')
-
-        cmd('Input.dispatchMouseEvent', {'type': 'mouseReleased',
-            'x': x + 40, 'y': y + 10, 'button': 'left', 'clickCount': 1})
+        # 分诊：区分「调用点没到」与「到了但 had=false」
+        if not pos_ok:
+            try:
+                cc = int(c_after or 0)
+            except Exception:
+                cc = 0
+            if cc == 0:
+                print('  ⚠️ 分诊：__l2ApplyStopDrag **一次都没被调用** ⇒ 调用点未达（不是 had=false）')
+            else:
+                print('  ⚠️ 分诊：被调用 %d 次但未生效 ⇒ had=(dragDown||dragging) 为假，'
+                      '或 type==14 提前 return' % cc)
+        ok = neg_ok and pos_ok
+        print('  VERDICT:', 'PASS' if ok else 'FAIL')
+        return 0 if ok else 1
     finally:
         try:
-            ws.close()
+            cdp_helper.release_page(pg)
         except Exception:
             pass
-finally:
-    try:
-        subprocess.run(['cmd', '/c', 'taskkill', '/F', '/T', '/PID', str(proc.pid)],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
-    except Exception:
-        pass
-    try:
-        if proc.poll() is None:
-            proc.kill()
-    except Exception:
-        pass
-    try:
-        ps = ("Get-CimInstance Win32_Process -Filter \"Name='msedge.exe'\" | "
-              "Where-Object { $_.CommandLine -like '*%s*' } | "
-              "ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"
-              % prof.replace('\\', '\\\\'))
-        subprocess.run(['powershell.exe', '-NoProfile', '-Command', ps],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=25)
-    except Exception:
-        pass
-    shutil.rmtree(prof, ignore_errors=True)
+
+
+if __name__ == '__main__':
+    sys.exit(main())

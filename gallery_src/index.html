@@ -7976,12 +7976,17 @@ mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }
              **这与 §290 的 TDZ 是同一族问题：函数体里引用「定义在后面的变量」，
              只要该函数在那些变量初始化前被执行就失效**（这里是 `typeof` 守卫把它变成
              静默空转，比抛异常更隐蔽）。
-             ⇒ 解法同 §290：在**定义处**注册一个延迟出口，`play()` 只调出口。 */
-          try{
-            if(typeof window.__l2ApplyStopDrag==='function'){
-              window.__l2ApplyStopDrag(g);
-            }
-          }catch(e){}
+          /* 🔴 2026-12-12 V17-c：`__l2ApplyStopDrag` 的调用**已从这里移除**。
+             原因（audit-d33-min 复核）：真源 stopDrag 在 **drag 侧事件派发**里
+             （`live2ddrag.lua:444/464/484`，派发在 `live2dpainting.lua:284` 之前）
+             ⇒ 它在**播放尝试之前**执行，不受 `live2dpainting.lua:240` 播放门控约束。
+             而本函数上方 :7648-7662 正是那道门控 —— 拖动中播动作会先 `return false`，
+             放在这里等于**永远到不了**（实测 `__l2StopDragApplied` 恒 0）。
+             ⇒ 调用点已迁到 drag 行触发路径的 `play(...)` 之前：
+               :13978(type=11) / :13996(type=9) / :14049(type=1)
+               / :14067(type=10) / :14131(type=3 at.last)。
+             ⚠️ 不要移回这里，也不要移到本函数入口（会误伤 TouchHead/TouchBody
+                等非 drag 播放路径，真源那些路径不 stopDrag）。 */
           /* ★ 2026-11-13（G4）：`reset_index_action`（真源 live2ddrag.lua:1373-1377）
              「指定动作开始播放 ⇒ 把该行的 actionListIndex 重置为 1」。
              同样走延迟出口（理由见 actionListIdx 定义处那段注释）。 */
@@ -13641,6 +13646,16 @@ window.__l2MotionTime = function(){
         }
       }catch(e){ console.warn('[click_cd mark]', e); }
       const t=am.type;
+      /* 🔴 2026-12-12 V17-c：**真源 stopDrag 的唯一正确位置**
+         `live2ddrag.lua:443-444` —— `slot0:triggerAction()` 之后紧跟 `slot11()`，
+         而整段在 `onEventCallback`（drag 侧事件派发）里，派发发生在
+         `live2dpainting.lua:284` 之前 ⇒ **不受 `:240` 播放门控约束**。
+         ⇒ 放在这里（fireTrigger 的分支判断之前）可以**一次覆盖全部 type**
+           （11/9/1/10/3/6/13/15 各自有独立 play(...) 调用点，逐个补会漏）。
+         ⚠️ 不能放 `play()` 内部：那里上方 :7648-7662 的播放门控会先 return
+            （实测 __l2StopDragCalls 恒 0）。
+         ⚠️ 不能放 `play()` 入口：会误伤 TouchHead/TouchBody 等非 drag 播放路径。 */
+      try{ if(typeof window.__l2ApplyStopDrag==='function') window.__l2ApplyStopDrag(am&&am.action, am); }catch(e){}
       /* ★ 2026-11-05：**数组型 `action` 归一化**（真源 `live2ddrag.lua:551-557` fillterAction）。
          ## 为什么放在最前面（而不是只改 `play()`）
          本函数内部有 **10+ 处**用到 `am.action`，而且不只是 `play(am.action)`：
@@ -13975,6 +13990,11 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
           }
           const lo=+rg[0], hi=+rg[1];
           if(lo<=cur && cur<hi){
+            /* 🔴 2026-12-12 V17-c：真源 stopDrag 在 drag 侧事件派发里（live2ddrag.lua:444/464/484），
+               派发发生在播放尝试之前 ⇒ 必须在 play(...) **之前**调，不能放 play() 内部
+               （那里会被 :7648-7662 的播放门控 return 掉，实测 __l2StopDragApplied 恒 0）。
+               传 am 让 type==14 的排除用「该行自身的 type」（真源 slot0.actionTrigger.type）。 */
+            try{ if(typeof window.__l2ApplyStopDrag==='function') window.__l2ApplyStopDrag(am.action, am); }catch(e){}
             if(am.action && play(am.action)){ sel.value=am.action;
               say(am.action+'（type=11 参数 '+pn+'='+cur.toFixed(2)+' ∈ ['+lo+','+hi+')）');
               return true; }
@@ -13993,6 +14013,11 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
             return false;
           }
           if(Math.abs(cur-want)<=0.05){
+            /* 🔴 2026-12-12 V17-c：真源 stopDrag 在 drag 侧事件派发里（live2ddrag.lua:444/464/484），
+               派发发生在播放尝试之前 ⇒ 必须在 play(...) **之前**调，不能放 play() 内部
+               （那里会被 :7648-7662 的播放门控 return 掉，实测 __l2StopDragApplied 恒 0）。
+               传 am 让 type==14 的排除用「该行自身的 type」（真源 slot0.actionTrigger.type）。 */
+            try{ if(typeof window.__l2ApplyStopDrag==='function') window.__l2ApplyStopDrag(am.action, am); }catch(e){}
             if(am.action && play(am.action)){ sel.value=am.action;
               say(am.action+'（type=9 参数 '+pn+'='+cur.toFixed(2)+' ≈ '+want+'）');
               return true; }
@@ -14046,6 +14071,11 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
             }
             return false;
           }
+          /* 🔴 2026-12-12 V17-c：真源 stopDrag 在 drag 侧事件派发里（live2ddrag.lua:444/464/484），
+             派发发生在播放尝试之前 ⇒ 必须在 play(...) **之前**调，不能放 play() 内部
+             （那里会被 :7648-7662 的播放门控 return 掉，实测 __l2StopDragApplied 恒 0）。
+             传 am 让 type==14 的排除用「该行自身的 type」（真源 slot0.actionTrigger.type）。 */
+          try{ if(typeof window.__l2ApplyStopDrag==='function') window.__l2ApplyStopDrag(am.action, am); }catch(e){}
           if(am.action && play(am.action)){ sel.value=am.action;
             say(am.action+'（type=1 参数 '+_r.pn+'='+Number(_r.cur).toFixed(2)
                 +' 近 '+_r.want+' ±'+Number(_r.tol).toFixed(2)
@@ -14064,6 +14094,11 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
               return false;
             }
             /* 落在区间 ⇒ 继续走下面的常规播放（概率分支已在前面处理，这里直接播） */
+            /* 🔴 2026-12-12 V17-c：真源 stopDrag 在 drag 侧事件派发里（live2ddrag.lua:444/464/484），
+               派发发生在播放尝试之前 ⇒ 必须在 play(...) **之前**调，不能放 play() 内部
+               （那里会被 :7648-7662 的播放门控 return 掉，实测 __l2StopDragApplied 恒 0）。
+               传 am 让 type==14 的排除用「该行自身的 type」（真源 slot0.actionTrigger.type）。 */
+            try{ if(typeof window.__l2ApplyStopDrag==='function') window.__l2ApplyStopDrag(am.action, am); }catch(e){}
             if(play(am.action)){ sel.value=am.action;
               say(am.action+'（type=10 参数 '+pn+'='+cur.toFixed(2)+' ∈ ['+lo+','+hi+')）');
               return true; }
@@ -14128,6 +14163,11 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
           if(_iL!==0){
             const cellL=list[list.length-1]||{};
             actionListIdx[_k3]=list.length-1;
+            /* 🔴 2026-12-12 V17-c：真源 stopDrag 在 drag 侧事件派发里（live2ddrag.lua:444/464/484），
+               派发发生在播放尝试之前 ⇒ 必须在 play(...) **之前**调，不能放 play() 内部
+               （那里会被 :7648-7662 的播放门控 return 掉，实测 __l2StopDragApplied 恒 0）。
+               传 am 让 type==14 的排除用「该行自身的 type」（真源 slot0.actionTrigger.type）。 */
+            try{ if(typeof window.__l2ApplyStopDrag==='function') window.__l2ApplyStopDrag(cellL.action, am); }catch(e){}
             if(cellL.action && play(cellL.action)){
               sel.value=cellL.action;
               say(cellL.action+'（type=3 at.last 跳末格 '+list.length+'/'+list.length+'）');
@@ -18398,29 +18438,44 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
          该动作对应行的 `type===14` ⇒ 不收尾（真源 return false）
          否则 ⇒ 收尾（且**只在确实有拖动时**才动 + 计数，避免假计数）
          ``` */
-      window.__l2ApplyStopDrag=(playingGroup)=>{
+      window.__l2ApplyStopDrag=(playingGroup, am)=>{
+      try{ window.__l2StopDragCalls=(window.__l2StopDragCalls||0)+1; }catch(e){}
+      try{
+      /* 🔴 2026-12-12 V17-c（audit-d33-min 复核 = 方案 (C)）：
+         真源 `live2ddrag.lua:424-428` 的 stopDrag 闭包 `slot11` 在
+         `:444`（action 分支）/`:464`（action_list 末台）/`:484`（无 action 分支）被调，
+         这三个调用点都在 **drag 侧事件派发**（`onEventCallback`）里，且派发发生在
+         `live2dpainting.lua:284` 收到 EVENT_ACTION_APPLY **之前**
+         ⇒ **stopDrag 在播放尝试之前就已执行，不受 `live2dpainting.lua:240` 播放门控约束**。
+         ⇒ 调用点从 `play()` 内部（原 :7981，门控之后 ⇒ 永远到不了）改为
+           **drag 行触发路径的 play(...) 之前**。
+      
+      ## type==14 的排除改用「该行自身的 type」
+      真源判据是 `slot0.actionTrigger.type`（**该 drag 自己的行**）。
+      旧实现按**动作名反查行**（一个动作名可能挂在多行上）
+      ⇒ 反查会把别的行的 type=14 也算进来 ⇒ 该收尾时不收尾（假阴性）。
+      传了 `am` ⇒ 直接用 `am.type`（= 调用点的 `t`，见 :13643）；没传才回退反查（兼容旧调用）。 */
+      let type14=false;
+      if(am && typeof am.type!=='undefined'){ type14=(am.type===14); }
+      else{
         try{
-          /* 找「正在播的这个动作」对应行的 type —— 真源的判据是
-             `slot0.actionTrigger.type`（**该 drag 自己的行**）。
-             ⚠️ 用动作名反查行：`r.action` 可能是数组（fillterAction 前）⇒ 两边都归一化。 */
-          let type14=false;
-          try{
-            const rows=(KEY2ROWS_CACHE[sk.key])||[];
-            for(const r of rows){
-              if(!r || r.type!==14) continue;
-              const act=r.action||(r.at&&r.at.action);
-              if(!act) continue;
-              const acts=Array.isArray(act)?act:[act];
-              if(acts.some(x=>String(x)===String(playingGroup))){ type14=true; break; }
-            }
-          }catch(e){ type14=false; }
-          if(type14) return false;                       /* 真源 return false ⇒ 不收尾 */
-          const had=dragDown||dragging;
-          if(!had) return false;                         /* 本来没拖 ⇒ 什么都不做 */
-          dragDown=null; dragging=false; dt8Down=null;
-          try{ window.__l2StopDragApplied=(window.__l2StopDragApplied||0)+1; }catch(e){}
-          return true;
-        }catch(e){ return false; }
+          const rows=(KEY2ROWS_CACHE[sk.key])||[];
+          for(const r of rows){
+            if(!r || r.type!==14) continue;
+            const act=r.action||(r.at&&r.at.action);
+            if(!act) continue;
+            const acts=Array.isArray(act)?act:[act];
+            if(acts.some(x=>String(x)===String(playingGroup))){ type14=true; break; }
+          }
+        }catch(e){ type14=false; }
+      }
+      if(type14) return false;                       /* 真源 return false ⇒ 不收尾 */
+      const had=dragDown||dragging;
+      if(!had) return false;                         /* 本来没拖 ⇒ 什么都不做 */
+      dragDown=null; dragging=false; dt8Down=null;
+      try{ window.__l2StopDragApplied=(window.__l2StopDragApplied||0)+1; }catch(e){}
+      return true;
+      }catch(e){ return false; }
       };
     }catch(e){}
     /* ═══ 2026-11-05 新增：真源 `checkClickAction` 四态状态机的状态量（§259）═══
@@ -20075,7 +20130,7 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
       if(stateDown){ const st=stateDown; stateDown=null;
         if(stateIsSlider(st)){ sliderEnd(st); return; }
         toggleState(st,true); return; }
-      if(!dragging) return; dragging=false;
+            if(!dragging) return; dragging=false;
       /* Ctrl 拖拽 = 平移画面，抬起时不做互动判定（位移阈值只对平移有意义） */
       if(wasPan){ if(moved>=6) vm.touch(); return; }
       if(e.button!==0) return;
