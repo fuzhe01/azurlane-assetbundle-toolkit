@@ -164,6 +164,28 @@ TouchIdle23：点击前后 group 都是 idle21 → 无效
   不是 listener 通道。这是"区名 vs 动作名"路径分裂的直接证据。
 - TouchIdle23：真实点击无效，与真源 active 条件丢失一致。
 
+**运行时审核员 audit-tv-runtime 独立复核（三审核到齐，2026-12-08）**：
+
+纠正/补充我的实测：
+- 豁免集实测 **271 项**（我报 281，差异来自测试时机；关键结论一致）
+- **7 个目标参数全部不在豁免集**：touch_drag6/7/8（drag_direct=0 被排除）、
+  touch_drag23/24（circle 状态开关）、touch_drag27（`ship_l2d.json` 里 param=null，
+  三个来源全漏）、touch_idle23（条件型切换）
+- 符纸复位硬证据：设 Param163/162/164=1 → 播 idle21 → **t+3s 全清零** → 保持 0
+- d27 点 6 次：target 涨到 8，core 恒钳在 3；**不在豁免集 + moc3 钳位 = 双原因**
+- touch_idle23 连点 3 次全 `noAm`，冷却表始终空 ⇒ **不是冷却挡的，是压根没动作可播**
+
+三审核一致结论：
+```
+三个 bug 共性是「状态量的属主+生命周期在运行时层没有统一，
+                且交互语义在产物层就丢了」。
+真源分三类（动作型/状态开关型/全局累加状态量），
+由单一 parameterTargetValue + preserveIdx 豁免统一管；
+画廊拆成四套互不相通的机制（_writeDefaults 豁免 / stateParams-carry /
+__l2DragTarget / actionStatePinsByModel）。
+⇒ 该持久的没进豁免集（bug1/2）、该按条件播动作的退化成空点击（bug3）
+```
+
 **待运行时审核员独立复核后补充。**
 
 ---
