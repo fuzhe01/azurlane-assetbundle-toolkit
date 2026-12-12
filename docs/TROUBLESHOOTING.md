@@ -34313,6 +34313,22 @@ ParamEyeBallX   = 0.9      ← 增益 1
 `index.html:9028-9046` 那段注释已经写明了「为什么用 moc3 min/max」「不能硬编码 ±30」，
 我当时只看代码没读注释，就把它当成缺陷改了。
 
+### 连带回退：look 跟随的 idle 门控（2026-12-13）
+我还依据真源 `reactMotions = {action2Id.idle}` 在 look 跟随路径加了 `_idleGate`，
+让非 idle 组不跟随 —— **这也撤了**。
+理由同上：那条真源约束的是 **react 反应**（`FixedReactRange` 的钳制时机），
+不是 **look 跟随**。原实现两组都跟随，是用户已验收的行为。
+
+回退后实测（`bulaimodun_5`，鼠标推到画布右上角）：
+```
+idle 组:   ParamAngleX 27.01 / ParamBodyAngleX 9.003 / ParamEyeBallX 0.9
+main_2 组: ParamAngleX 27.01 / ParamBodyAngleX 9.003 / ParamEyeBallX 0.9
+```
+⇒ 两组都跟随，幅度 = `CubismLookParameter` 增益 30/10/1，与原行为一致。
+
+**若将来要接 `reactMotions` 门控**：应加在 **react 反应路径**
+（`_reactVals` 的写入处 / `FixedReactRange` 等价物），而不是 look 跟随路径。
+
 ---
 
 ## 原 §661 内容（保留作记录，但结论已被上面推翻）
