@@ -5555,9 +5555,28 @@ try{
             for(const _pn in _sp){
               const _ev=(_sp[_pn]||{}).endValues;
               if(!_ev || typeof _ev!=='object') continue;
-              if(!Object.prototype.hasOwnProperty.call(_ev,keyAct)) continue;
-              const _v=Number(_ev[keyAct]);
-              if(isFinite(_v)) out[String(_pn)]=_v;
+              /* 🔴 2026-12-13 V17-e 修（用户报告「贴符纸后播某些动作变成没贴」）：
+                 ## 旧实现（错）
+                 `if(!hasOwnProperty(_ev,keyAct)) continue;` —— 只在「当前动作」是 endValues 的键时才写。
+                 `endValues` 只有 {touch_drag6/7/8: 1} 三个键 ⇒ 播 main_3/idle1/complete 时
+                 keyAct 不在里面 ⇒ **不写** ⇒ 被这些动作曲线里的 0 覆盖 ⇒ 符纸消失。
+                 ## 真源（live2ddrag.lua:631-633 + live2d.lua:445-449）
+                 ```lua
+                 updateParameterUpdateFlag:
+                     if actionTrigger.type == DRAG_CLICK_ACTION(2) then
+                         _parameterUpdateFlag = true      -- **无条件为真**（符纸行的 type 就是 2）
+                 live2d.lua:445-449 每帧:
+                     if getParameter() and getParameterUpdateFlag() and getParameterCom() then
+                         liveCom:ChangeParameterData(param, value)   -- 把参数重新写一遍
+                 ```
+                 ⇒ 符纸行一旦被点过，flag 恒真 ⇒ **每帧重写** ⇒ 不管播什么动作都保持末值。
+                 ## 新实现
+                 只要该参数**曾被某个「贴符纸动作」写过**（`_ev` 非空），就**一直钉住**它的末值。
+                 ⚠️ 不用 keyAct 匹配 —— 那正是旧实现的错误前提。 */
+              const _vals=Object.values(_ev).map(Number).filter(v=>isFinite(v));
+              if(!_vals.length) continue;
+              const _v=_vals[_vals.length-1];
+              if(Math.abs(_v) > 1e-6) out[String(_pn)]=_v;
             }
           }
         }catch(e){}

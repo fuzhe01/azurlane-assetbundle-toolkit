@@ -34740,3 +34740,74 @@ Param201     now=-11.769    base=6.768757  Δ=-18.5378 | idle稳态=-11.769| 写
 ### 参数解析坑（实测踩到）
 `diff m --fire main_2` 最初把 `'--fire'` 当成基线路径 ⇒ 位置参数必须跳过
 `--thresh/--max-print/--fire/--base` 及其值。
+
+
+## §667 符纸参数保留的真缺陷与修复（2026-12-13，用户报告）
+
+### 用户报告
+「feiteliekaer_4 的三个符纸在已经通过动作贴上去的情况下，
+  一些动作播放的是没有贴符纸的动画，参数保留出问题了」
+
+### 真源机制（已逐字确认）
+```lua
+live2ddrag.lua:631-633  updateParameterUpdateFlag:
+    if slot0.actionTrigger.type == Live2DPainting.DRAG_CLICK_ACTION then
+        slot0._parameterUpdateFlag = true          -- ★ 无条件为真
+    ...
+live2dpainting.lua:45   DRAG_CLICK_ACTION = 2       -- ★ 符纸行的 type 就是 2
+live2d.lua:445-449      每帧:
+    slot13 = slot0.drags[slot9]:getParameterUpdateFlag()
+    if slot0.drags[slot9]:getParameter() and slot13 and slot0.drags[slot9]:getParameterCom() then
+        slot0.liveCom:ChangeParameterData(slot14, slot12)   -- ★ 把参数重新写一遍
+```
+⇒ **符纸行（type=2）的 `_parameterUpdateFlag` 恒为 true ⇒ 每帧 `ChangeParameterData` 重写
+  ⇒ 不管当前播什么动作，`Param162/163/164` 都保持末值（1）。**
+
+### 我们的缺陷（实测复现）
+```
+贴满三张后逐个播动作：
+  main_2      g=idle21    ✅ 保留
+  main_3      g=main_3    ❌ 丢了  Param162/163/164 = 0
+  main_1      g=main_3    ❌ 丢了
+  idle1       g=main_3    ❌ 丢了
+  idle2       g=main_3    ❌ 丢了
+  touch_idle1 g=main_3    ❌ 丢了
+  home        g=idle21    ✅ 保留
+  complete    g=complete  ❌ 丢了
+  login       g=complete  ❌ 丢了
+⇒ 7/9 丢失
+```
+
+### 根因（`index.html:5558` 原实现）
+```js
+for(const _pn in _sp){
+  const _ev=(_sp[_pn]||{}).endValues;
+  if(!Object.prototype.hasOwnProperty.call(_ev,keyAct)) continue;   // ← 错在这
+  const _v=Number(_ev[keyAct]);
+  if(isFinite(_v)) out[String(_pn)]=_v;
+}
+```
+`endValues` 只有 `{touch_drag6:1, touch_drag7:1, touch_drag8:1}` 三个键。
+**播 `main_3` 时 `keyAct='main_3'` 不在里面 ⇒ 不写 ⇒ 被 main_3 曲线的 0 覆盖。**
+
+### 修法
+```js
+// 只要该参数**曾被某个「贴符纸动作」写过**（_ev 非空），就**一直钉住**它的末值
+const _vals=Object.values(_ev).map(Number).filter(v=>isFinite(v));
+if(!_vals.length) continue;
+const _v=_vals[_vals.length-1];
+if(Math.abs(_v) > 1e-6) out[String(_pn)]=_v;
+```
+⚠️ **不用 `keyAct` 匹配** —— 那正是旧实现的错误前提。
+
+### 判据（实测，含阴性对照）
+```
+修复后：9/9 全部保留
+阴性（换回 keyAct 匹配）：complete → Param162/163/164 = 0  ❌
+恢复后：9/9 保留 ✅
+零回归：feiteliekaer_4 / wuzang_3 / qiye_10 全 p36 f0
+```
+
+### 教训
+「真源 `endValues` 的键是动作名」≠「只在那个动作播放时才该写」。
+真源 `_parameterUpdateFlag` 是**状态位**（一旦置位就每帧重写），不是**动作匹配器**。
