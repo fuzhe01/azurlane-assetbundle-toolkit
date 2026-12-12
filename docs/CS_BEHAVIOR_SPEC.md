@@ -418,32 +418,43 @@ bunao_3      : ParamAngleX    24.03  vs 量程 [-15, 15]   ⚠️ 越界
               ParamEyeBallX   0.80  vs 量程 [-0.1, 0.1]  ⚠️ 越界
 合计越界参数数: 22（4 个模型抽样）
 ```
-⚠️ **探针要点**：这些参数**没有动作曲线**，静置采样恒为 0 ⇒
-   必须派发真实 `pointermove` 才能测出（第一版探针因此得到「全 0」的假结论）。
-
-#### 🔴 更深一层：我们的 react 实现**语义**就与真源不同
-真源 `live2ddrag.lua:9329-9346`（`updateReactValue`）：
-```lua
-slot1 = slot0.reactPos.x * slot0.reactX     -- 每帧：鼠标x × 系数
-slot0:setTargetValue(fixParameterTargetValue(slot1, range, rangeAbs, dragDirect))
+⚠️ **归因（2026-12-12 审核更正：原判「越界来自 react」是错的）**：
+越界值来自 **look（鼠标跟随）通道**，不是 react_pos：
 ```
-而 `reactPos` 是 C# 侧 `Live2dChar.reactPos`（`dump.cs` 字段 `0x4C`，public Vector3），
-**随鼠标位置连续更新**（Unity 每帧写）。
-
-我们的实现（`index.html:7265` / `:9336`）：
+index.html:9550-9588  look ticker：v = eyeT.x(或 -eyeT.y) * factor
+                     factor = 30（头）/ 10（身）/ 1（眼）
+                     默认量程 rg = [-f, f]（即 ±30/±10/±1），**不是**游戏量程 ±15
+实测：eyeT.x = 0.8009 ⇒ ParamAngleX = 0.8009×30 = 24.03 ✓
+     ⇒ ParamBodyAngleX = 0.8009×10 = 8.01 ✓、ParamEyeBallX = 0.8009×1 = 0.80 ✓
+反证：bulaimodun_5 / bunao_3 的 **react_pos 行数 = 0** ⇒ 其越界不可能来自 react_pos
 ```
-· reactPos 是闭包变量，由 fireReactPos / stepReactPos 更新
-· 页面注释 :9352-9359 自述：旧实现只从**命中区**取、做成「点击后 180ms 瞬态 tween」
-  ⇒ 「react_pos 行 103 行 / 25 模型，其中 draw 为空 101 行永远进不了 hits」
-```
-⇒ **真源 = 鼠标在模型上移动 ⇒ 参数连续跟随**；
-   **我们 = 点击后短暂瞬态**。
-⇒ 这不是「缺一层量程钳制」能补的，**是 react 驱动的语义模型不同**。
+⇒ **两条通道都会越界**：
 
-⚠️ 与真源 `FixedReactRange` 的关系：真源之所以要钳量程，正是因为 react 会连续把
-   参数推向 `mousePos × coef`（可能远超量程），钳制是配套的。
-⇒ 正确修法顺序：**先让 react 的驱动语义对齐真源（连续跟随）→ 再补量程数据 → 再补钳制**，
-   否则只补钳制会把「瞬态 tween」冻成「固定在量程边界」，仍是错的。
+| 通道 | 实现位置 | 现状 |
+|---|---|---|
+| **look（鼠标跟随）** | `index.html:9550-9588`（ticker）+ `:9589` 第二写入点 | 用 `[-f, f]` 默认量程，**不是**游戏 `l2d_para_range` |
+| **react_pos（点击反应）** | `index.html:7265` 闭包变量 + `fireReactPos/stepReactPos`（`l2d_clickresp.js:91/115`） | `dur = smooth`（**100ms**，不是 180ms）；只对**有 react_pos 的行**生效（如 `anninvwang_2` 4 行） |
+
+⚠️ **探针要点（保留）**：不派发 `pointermove` 时采样恒为 0 ⇒ 必须派发事件才测得出
+（第一版探针因此得到「全 0」的假结论）。
+⚠️ **但不是「没有动作曲线」**：`Output/Live2D/bulaimodun_5/motion/main_2.motion3.json`
+**有** `ParamAngleX` 曲线（`Segments` 扁平数组里值到 **24.0 / 30.0**，与实测 24.0282 吻合）
+⇒ 静置采样只是**没撞上曲线的时间窗**，不是「参数无曲线」。
+
+#### 🔴 更深一层：真源有两套钳制，我们只有一套且量程来源不同
+```
+真源 ①  live2ddrag.lua:907-925  fixParameterTargetValue(v, row.range, row.rangeAbs, dragDirect)
+          ⇒ 按**该行的 range** 钳（每行自己的量程）
+真源 ②  C# FixedReactRange @0x3B83D97  按**paraRanges** 钳（皮肤级 l2d_para_range）
+          ⇒ 两套并存
+我们    look 通道用 `[-f, f]`（`:9567` 默认值），既不是 ① 的行 range 也不是 ② 的 paraRanges
+```
+⇒ **修法顺序（更正）**：
+1. **补 94 条量程数据**（`build_para_range.py` 已写好，待 --apply）；
+2. **同时给 look 通道（`:9567`）与 react_pos 通道（`:9426`）加钳制**（用同一份 paraRanges）；
+3. **再补 reactMotions 门控**（`react = reactMotions[action]`，C# 字段 0x40/0x48）。
+⚠️ 原写的「先对齐 react 语义 → 再补数据 → 再补钳制」**前提错误**（越界不是 react 造成的，
+   且连续跟随 ticker `:9397-9431` 早已实现），已按审核意见更正。
 
 ### 未读（19/35）
 `Awake` / `Start` / `AutoSetCamera` / `SetTouchParts` / `SetDragParts` / `SetCenterPart` /

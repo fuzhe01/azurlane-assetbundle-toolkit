@@ -61,7 +61,6 @@ RUN = r"""(function(){
       fr:window.__l2ForceReplay||null});
   }
   var tries=0;
-  var played=false;
   var wait=setInterval(function(){
     tries++;
     var cg=String((mm.state||{}).currentGroup||'');
@@ -71,9 +70,11 @@ RUN = r"""(function(){
     /* 🔴 2026-12-12（audit-talisman-replay 观察）：原来每轮都重播 idle21 且立即扫点位
        ⇒ 首次常报 NO_ZONE（实测 idle 期命中只有 TouchDrag19/20/21/TouchHead/...，
        idle21 生效后才有 TouchDrag6）。
-       修法：只播一次，**等 group 真的变成 idle21** 再扫；仍无点位则下一轮继续等。 */
-    if(!played){ try{ window.__l2play('idle21'); }catch(e){} played=true; return; }
-    if(!/^idle21$/.test(cg)) return;
+       ⚠️ 修法二（当日再修）：「只播一次 + 等 group 严格等于 idle21」会**卡死**——
+          idle21 播完会回落，整轮都可能错过（实测超时）。
+       ⇒ 修法三（采用）：**每轮都重播 idle21**（抗回落），扫点位**不要求 group 已是 idle21**
+          —— 扫到 TouchDrag6 即可（它会随「当前可见的那张」移动）。 */
+    try{ window.__l2play('idle21'); }catch(e){}
     var pt=null;
     for(var iy=0;iy<=160 && !pt;iy++) for(var ix=0;ix<=240;ix++){
       var cx=r.left+r.width*ix/240, cy=r.top+r.height*iy/160;
@@ -120,7 +121,29 @@ RUN = r"""(function(){
 READ = r"""(function(){return JSON.stringify(window.__rt||{})})()"""
 
 
+def _kill_stale():
+    """跑之前清掉上一轮遗留的 headless Edge。
+
+    实测（2026-12-12）：残留进程会让本脚本偶发 `ConnectionResetError`（浏览器被抢占 /
+    端口冲突），表现为**随机 exit=1** —— 不是产品缺陷，是**探针之间的环境干扰**。
+    AGENTS.md「收尾固定跑一次残留自检」的要求，这里内建到脚本自身。
+    """
+    try:
+        import subprocess
+        cmd = (
+            "Get-CimInstance Win32_Process -Filter \"Name='msedge.exe'\" | "
+            "Where-Object { $_.CommandLine -match 'azdiag' } | "
+            "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
+        )
+        return subprocess.run(['powershell', '-NoProfile', '-Command', cmd],
+                              capture_output=True, text=True, timeout=30).returncode
+    except Exception:
+        return -1
+
+
 def main():
+    _kill_stale()
+    time.sleep(3)
     pg = cdp_helper.open_page('http://127.0.0.1:8777/gallery_v2/index.html?ship=feiteliekaer_4',
                               win=(1400, 900), tag='rt4')
     try:
