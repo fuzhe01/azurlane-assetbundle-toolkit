@@ -65,3 +65,13 @@
 
 `Output` 内另有 190 组逐字节重复（理论 1.03 GB，主要是 `*_hx` 变体复用贴图），
 占 45 GB 的 2.3% —— 按技能第 0 步判据「去重不是杠杆」，本轮**不做**，留待产物大更新时顺手处理。
+
+## 附：`.agent-teams/` 清理（2026-12-12）
+
+`.agent-teams/l2d-audit/` 是 12-09 的旧 AgentTeams 团队状态（1 成员 idle / 2 任务已终结，
+`team.json` + `inbox/captain.jsonl` + `inbox/reviewer.jsonl`，共 45 KB）。
+清理前核实：匹配 `agent-teams` 的 2 个进程就是本次 grep 命令自身，无活跃团队；
+inbox 里的审核结论（t1 reject→captain 反驳→reviewer 撤回 P0、t2 pass）已固化进 BATCH17 系列文档。
+
+处置：打包到 `.diag/cleanup/agent_teams_l2d-audit_20261209.zip`（21.7 KB，3 文件逐项回读校验通过），
+删除 `.agent-teams/`，并在 `.gitignore` 加规则防止运行时状态再次冒出来。

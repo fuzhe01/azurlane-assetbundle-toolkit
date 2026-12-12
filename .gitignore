@@ -94,6 +94,9 @@ Thumbs.db
 # 其中「可复用」的工具脚本一律放 scripts/diag/（已入库），本目录只留临时产物。
 .diag/
 
+# AgentTeams 运行时状态（会话结束后即孤儿；归档在 .diag/cleanup/ 留痕）
+.agent-teams/
+
 # 权威外部输入：azdata 快照 2026-11-20 起随仓库分发（见下方例外），其余 inputs 数据本体不入库，
 # 只入库 MANIFEST 台账；丢了不可复原，所以一律不得放回 .diag/。
 # ⚠️ 2026-10-24 修：原来是 `inputs/*/*.json` 只匹配**两层**，而 inputs/sharecfg/ 是三层
