@@ -34586,3 +34586,17 @@ idle_on=[0] 的行才会 reactConditionFlag = true ⇒ 暂停跟随。
 ```
 ⚠️ 这 57 行全部 `ignore_react=1`，而 react_pos 行全部 `ignore_react=0` ——
    **两批行完全不相交** ⇒ 即使实现，也只影响那 56 个皮肤的 react 反应，不影响 look 跟随。
+
+
+### 连带：`probe_para_range_effect.py` 不再是判据（2026-12-13）
+audit-idlegate 指出：该脚本在 `7b3a8d7` 回退后**必然报越界 20 上下**，
+因为它拿 look 跟随的值去比 `l2d_para_range`，而两者本是不同机制。
+
+⇒ 已把它的 docstring 改成「**只读诊断，不是 PASS/FAIL 判据**」：
+```
+look 跟随的夹紧范围本来就该是 moc3 min/max（index.html:9039-9041 原始设计），
+l2d_para_range 是给 FixedReactRange（react 反应路径）用的。
+⇒ look 跟随超出 l2d_para_range 是**预期行为，不是缺陷**。
+```
+它的新用途：① 记录 look 跟随的实际幅度（对照 CubismLookParameter 增益 30/10/1）
+② 若将来把 `l2d_para_range` 接到 react 路径，可用它验证 react 通道。

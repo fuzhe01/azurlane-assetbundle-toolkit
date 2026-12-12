@@ -1,6 +1,21 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""probe_para_range_effect.py — 量化量程缺口的影响面（读页面 core 真值）
+"""probe_para_range_effect.py — 量化「look 跟随 vs 游戏量程」的差异（**只读诊断，不是 PASS/FAIL 判据**）
+
+## ⚠️ 2026-12-13 定位变更（audit-idlegate 指出）
+本脚本**不再是一条判据**。原因：
+```
+look 跟随的夹紧范围**本来就该是 moc3 参数 min/max**（index.html:9039-9041 原始设计：
+「Factor 是增益不是绝对值…再按该参数自己的 min/max 夹紧」），
+而 `l2d_para_range`（游戏皮肤量程）是给 **FixedReactRange**（react 反应路径）用的。
+两者是不同机制 ⇒ 「look 跟随超出 l2d_para_range」是**预期行为，不是缺陷**。
+```
+⇒ 本脚本的「合计越界参数数」**常态就是 20 上下**，不要拿它当回归判据。
+   它的用途是：① 记录 look 跟随的实际幅度（对照 CubismLookParameter 增益 30/10/1）
+             ② 若将来真的把 l2d_para_range 接到 react 路径，可用它验证 react 通道
+
+## 原始用途（保留）
+量化量程缺口的影响面（读页面 core 真值）
 
 ## 问题
 真源 `FixedReactRange`（C# RVA 0x3B83D97）在 react 激活时把参数硬钳进 `[min,max]`。
