@@ -16,6 +16,7 @@
 | S09 | 拖动 | 拖动行主参数是否随拖动距离线性变化（松手吸附是否正确） | C# 侧无对应；真源 live2ddrag.lua:309-363 updatePartsParameter<br>:330 slot2==uv0 ⇒ 最近档；:335 ==uv1 ⇒ 向下；:340 ==uv2 ⇒ 向上 | `scripts/diag/l2d_parts_snap_verify.py（当前报「无 TouchDrag10 几何」⇒ 未能验证）` | ⚠️ 已实现未验（页面 :19883 L3 松手吸附，但验证脚本跑不起来） |
 | S10 | 判定区 | 同一位置多个 drawable 时，游戏取序号最大的那个，我们取第一个 | C# GetDragPart @0x3B83482：max(FindIndex(DragParts,name)+1) | —（暂无自动判据） | ⚠️ 差异存在，影响面待评估（几何重叠场景） |
 | S11 | 动作 | 每帧驱动的参数写入语义（是否硬覆盖） | C# LateUpdate @0x3B83A81：SetParameterValue(param,val,Override,weight=1.0f)<br>Override 公式：new = value*weight + current*(1-weight) | —（暂无自动判据） | ✅ 等价（weight=1.0 ⇒ 纯覆盖，与我们直接写 core 一致） |
+| S13 | 诊断能力 | 参数被谁写坏了 / 复位不干净 —— 只能靠逐个探针手工比对，没有归属能力 | SIREN `scripts/tests/probe/diff.mjs` 的四类归属：<br>idle 常量曲线 / 机器 parameterName / relation / 物理引擎层 | `scripts/diag/param_diff.py` | ✅ 已落地（snapshot/diff 两子命令；实测 aerbien_3 取到 73 参数、差分 4 个均标出写入者） |
 | S12 | D33 | 播动作时是否强制结束拖动 | live2ddrag.lua:543-549 isApplyStopDrag（唯一条件：type==DRAG_MOVE_DOWN_UP ⇒ false）<br>:425-426 调用 | `scripts/diag/verify_d33_positive.py` | ✅ 已关闭（阳性 PASS；出口可达 + 幂等已证） |
 
 ## 备注
@@ -31,11 +32,12 @@
 - **S09**（拖动）：parts_data.type 实测全库 110 行 None + 1 行 type=2（该行 param=None ⇒ 影响 0）
 - **S10**（判定区）：符纸三张实测等价（贴第三张后命中 TouchDrag8）
 - **S11**（动作）：常量 1.0f @0x12DCC98 实测
+- **S13**（诊断能力）：未移植 reset/pose 两个子命令（需页面对等机制与 moc3 顶点计算）
 - **S12**（D33）：与 l2d_ignore_drag 无关（后者是 CheckStopDrag 的前置）
 
 ## 统计
 
-- ✅ 已修/已验：6 条
+- ✅ 已修/已验：7 条
 - ⚠️ 已实现未验 / 差异存在：0 条
 - 🔴 缺实现：4 条
 

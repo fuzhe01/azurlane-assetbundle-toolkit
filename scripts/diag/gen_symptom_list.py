@@ -136,6 +136,14 @@ ITEMS = [
          status='✅ 等价（weight=1.0 ⇒ 纯覆盖，与我们直接写 core 一致）',
          note='常量 1.0f @0x12DCC98 实测'),
 
+    dict(id='S13', area='诊断能力',
+         symptom='参数被谁写坏了 / 复位不干净 —— 只能靠逐个探针手工比对，没有归属能力',
+         src='SIREN `scripts/tests/probe/diff.mjs` 的四类归属：\n'
+             'idle 常量曲线 / 机器 parameterName / relation / 物理引擎层',
+         check='scripts/diag/param_diff.py',
+         status='✅ 已落地（snapshot/diff 两子命令；实测 aerbien_3 取到 73 参数、差分 4 个均标出写入者）',
+         note='未移植 reset/pose 两个子命令（需页面对等机制与 moc3 顶点计算）'),
+
     dict(id='S12', area='D33',
          symptom='播动作时是否强制结束拖动',
          src='live2ddrag.lua:543-549 isApplyStopDrag（唯一条件：type==DRAG_MOVE_DOWN_UP ⇒ false）\n'
