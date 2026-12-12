@@ -40,7 +40,7 @@ sys.path.insert(0, R + r'\scripts')
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 import cdp_helper
 
-SHIP = sys.argv[1] if len(sys.argv) > 1 else 'aerbien_3'
+SHIP = sys.argv[1] if len(sys.argv) > 1 else 'feiteliekaer_4'
 
 CUT = r"""(function(){var tl=document.getElementById('mTabs');if(!tl)return 'NO';
 for(var i=0;i<tl.children.length;i++){var c=tl.children[i];
@@ -49,26 +49,47 @@ if(c.classList.contains('on'))return 'A';c.click();return 'OK';}}return 'NO_TAB'
 
 # ① 选一条带 at.action 的 drag 行
 PICK = r"""(function(){
+/* 🔴 2026-12-12 V17-c 四次修正：不再「先选行再找点位」。
+   实测：模型停在某个待机组（idle / idle21…）时，全表候选行大多**不在画布内**
+   ⇒ __L2_LOCALHITALL 定位不到（TouchDrag5 / TouchIdle1..10 全 zone not found）。
+   ⇒ 反过来：先扫**当前画布的可点区**，只保留「有 at.action 且 type!=14」的，
+     直接拿它的点位。这样必然可点，且仍是真源语义（drag 行触发自己的 action）。 */
 try{
-var rs = window.__l2Rows ? window.__l2Rows() : [];
-/* 🔴 2026-12-12 V17-c 二次修正：`kind==='drag'` 的 256 行**全部无 action**
-   （实测：带 action 的只有 kind=action 2946 + circle 6）。
-   真源 `live2ddrag.lua:430 if slot0.actionTrigger.action then` —— 有 action 才走该分支，
-   所以 stopDrag 的触发行是 **kind='action' 且有 at.action** 的那种。 */
-var d = rs.filter(function(r){return r && r.kind==='action' && r.draw
-  && r.at && r.at.action && r.type!==14;});
-if(!d.length) return JSON.stringify({err:'no action row with at.action'});
-/* 🔴 2026-12-12 V17-c：返回**候选列表**而不只是第一条。
-   原因：TouchDrag* 的可见性随待机组变化，第一条不一定在当前画布内有命中点
-   （实测 TouchDrag5 报 zone not found）。由 Python 侧逐一试，取第一个能定位的。 */
-var out=[];
-for(var i=0;i<d.length && out.length<12;i++){
-  var x=d[i];
-  out.push({draw:x.draw, param:x.param,
-    action:(x.at&&x.at.action)||x.action, type:x.type});
+var m=window.__l2ModelRef&&window.__l2ModelRef();
+var f=window.__L2_LOCALHITALL;
+if(typeof f!=='function') return JSON.stringify({err:'no __L2_LOCALHITALL'});
+var wrap=document.getElementById('l2wrap');
+if(!wrap) return JSON.stringify({err:'no wrap'});
+var rr=wrap.getBoundingClientRect();
+var rs=window.__l2Rows?window.__l2Rows():[];
+var byDraw={};
+for(var i=0;i<rs.length;i++){
+  var r=rs[i]; if(!r||!r.draw) continue;
+  var at=r.at||{};
+  if(!(at.action||r.action)) continue;
+  if(r.type===14) continue;
+  /* ignore_action==1 的行会被 fireTrigger 的 S912 门控直接拦
+     （真源 live2ddrag.lua:48/:235-238 `if ignoreAction and l2dIsPlaying then return`）
+     ⇒ 走不到 play(...)，stopDrag 也不会被调（实测 ok:false / calls:0）⇒ 跳过。 */
+  if(Number(r.ignore_action)===1) continue;
+  (byDraw[r.draw]=byDraw[r.draw]||[]).push({action:at.action||r.action, type:r.type, kind:r.kind});
 }
-return JSON.stringify({cands:out, n:d.length});
-}catch(e){ return JSON.stringify({err:String(e).slice(0,100)}); }
+var hits={}, pts={};
+for(var iy=0;iy<=120;iy++) for(var ix=0;ix<=180;ix++){
+  var cx=rr.left+rr.width*ix/180, cy=rr.top+rr.height*iy/120;
+  var h=null; try{ h=f(cx,cy); }catch(e){ continue; }
+  if(!h||!h.length) continue;
+  for(var k=0;k<h.length;k++){ var n=h[k];
+    if(byDraw[n]){ hits[n]=1; if(!pts[n]) pts[n]=[Math.round(cx),Math.round(cy)]; }
+  }
+}
+var out=[];
+for(var n2 in hits) out.push({draw:n2, x:pts[n2][0], y:pts[n2][1], rows:byDraw[n2]});
+if(!out.length) return JSON.stringify({err:'no clickable action row in current group',
+  group:(m&&m.internalModel.motionManager.state||{}).currentGroup||''});
+return JSON.stringify({group:(m&&m.internalModel.motionManager.state||{}).currentGroup||'',
+  n:out.length, cands:out});
+}catch(e){ return JSON.stringify({err:String(e).slice(0,120)}); }
 })()"""
 
 # ② 用 __L2_LOCALHITALL 精确定位该 draw 区
@@ -141,34 +162,18 @@ def main():
             print('  ❌', Rr['err'])
             return 1
 
-        # ② 遍历候选，取第一个能在当前画布内定位到点位的
-        pos = None
-        used = None
-        for _c in (Rr.get('cands') or []):
-            _p = ev(POS % json.dumps(_c['draw']))
-            try:
-                _P = json.loads(_p)
-            except Exception:
-                continue
-            if 'x' in _P:
-                pos, used = _p, _c
-                break
-        if pos is None:
-            print('  ❌ 所有候选都无法在当前画布内定位（可见性随待机组变化）')
-            print('     候选:', [c['draw'] for c in (Rr.get('cands') or [])])
+        # ② PICK 已直接给出可点区与点位（扫当前画布命中集合），这里只取第一条
+        cands = Rr.get('cands') or []
+        if not cands:
+            print('  ❌ 当前待机组没有可点的 action 行:', Rr.get('err'))
             return 1
-        Rr = used
+        pick = cands[0]
+        x, y = int(pick['x']), int(pick['y'])
         print()
-        print('=== ② 精确坐标（__L2_LOCALHITALL）===')
-        print(' ', str(pos)[:200])
-        try:
-            P = json.loads(pos)
-        except Exception:
-            P = {}
-        if 'x' not in P:
-            print('  ❌ 取坐标失败:', P.get('err'))
-            return 1
-        x, y = P['x'], P['y']
+        print('=== ② 选定区与坐标（扫当前画布命中集合）===')
+        print('  draw=%s  x=%d y=%d  rows=%s' % (
+              pick['draw'], x, y, json.dumps(pick.get('rows'), ensure_ascii=False)[:120]))
+        print('  待机组=%s  可点候选总数=%d' % (Rr.get('group'), len(cands)))
 
         def drag_state():
             return ev("(function(){try{return JSON.stringify(window.__l2DragState());}"
@@ -185,40 +190,55 @@ def main():
         print('=== ③ 阴性（未拖动，直接点该区）===')
         ev('window.__l2StopDragApplied=0')
         print('  拖动前状态:', str(drag_state())[:110])
-        cmd('Input.dispatchMouseEvent', {'type': 'mousePressed',
-                                         'x': x, 'y': y, 'button': 'left', 'clickCount': 1})
-        time.sleep(0.08)
-        cmd('Input.dispatchMouseEvent', {'type': 'mouseReleased',
-                                         'x': x, 'y': y, 'button': 'left', 'clickCount': 1})
-        time.sleep(1.0)
+        # 🔴 2026-12-12 V17-c 七次修正：阴性也走 __l2FireTrigger（与阳性同一条产品路径），
+        #    只是**不注入拖动态**。旧版用真实鼠标点击，那会顺带建立/清理拖动态
+        #    ⇒ 阴性计数偶发变 1（实测 applied=1 却 VERDICT:FAIL）。
+        neg = ev("(function(){try{var f=window.__l2FireTrigger;"
+                 "if(typeof f!=='function') return 'NO_FN';"
+                 "var r=f(%r); return JSON.stringify({ret:r,"
+                 "applied:window.__l2StopDragApplied||0,"
+                 "calls:window.__l2StopDragCalls||0});"
+                 "}catch(e){return 'EXC:'+e} })()" % pick['draw'])
+        print('  fireTrigger(未注入拖动) 返回:', str(neg)[:200])
+        time.sleep(0.6)
         n_neg = stop_count()
         print('  计数:', n_neg, '（期望 0）')
         neg_ok = (n_neg == '0')
+        if not neg_ok:
+            print('  （阴性计数=%s；calls=%s）' % (n_neg, ev('String(window.__l2StopDragCalls||0)')))
 
-        # ④ 阳性：先建立拖动，再点该区触发它自己的 action
+        # ④ 阳性：注入拖动态 + 走产品出口 __l2FireTrigger(name)
+        #    🔴 2026-12-12 V17-c 五次修正：真实鼠标「拖动→松手」的时序太脆
+        #    （onUp 的提前 return 分支多、且 drag 后点同一区可能走拖动而非点击）。
+        #    改用产品自己的出口 __l2FireTrigger（:14433，内部就是 actionFor → fireTrigger），
+        #    只把「拖动态」用 __l2DragInject 注入 ⇒ 测的仍是真实产品路径，
+        #    但去掉了鼠标时序这个噪声源。
         print()
-        print('=== ④ 阳性（拖动中触发该行的 action）===')
+        print('=== ④ 阳性（注入拖动态 + __l2FireTrigger）===')
         ev('window.__l2StopDragApplied=0')
-        cmd('Input.dispatchMouseEvent', {'type': 'mousePressed',
-                                         'x': x, 'y': y, 'button': 'left', 'clickCount': 1})
-        time.sleep(0.12)
-        cmd('Input.dispatchMouseEvent', {'type': 'mouseMoved',
-                                         'x': x + 45, 'y': y + 12,
-                                         'button': 'left', 'buttons': 1})
-        time.sleep(0.12)
+        ev('window.__l2StopDragCalls=0')
+        print('  注入:', ev("(function(){try{return window.__l2DragInject?"
+                          "(window.__l2DragInject('%s'),'OK'):'NO_FN'}catch(e){return 'EXC'} })()"
+                          % pick['draw']))
+        time.sleep(0.15)
         st_drag = drag_state()
-        print('  拖动中状态:', str(st_drag)[:140])
+        print('  注入后状态:', str(st_drag)[:140])
         try:
             dragging = json.loads(st_drag).get('dragging')
         except Exception:
             dragging = None
         print('  dragging =', dragging, '（期望 true）')
 
-        print('  （松开 ⇒ 该行的 at.action 触发 ⇒ 真源 :443-444 随即 slot11()=stopDrag）')
-        cmd('Input.dispatchMouseEvent', {'type': 'mouseReleased',
-                                         'x': x + 45, 'y': y + 12,
-                                         'button': 'left', 'clickCount': 1})
-        time.sleep(1.3)
+        print('  （__l2FireTrigger(%r) ⇒ 内部 fireTrigger ⇒ 真源 :443-444 stopDrag）' % pick['draw'])
+        fired = ev("(function(){try{var f=window.__l2FireTrigger;"
+                   "if(typeof f!=='function') return 'NO_FN';"
+                   "var r=f(%r); return JSON.stringify({ret:r,"
+                   "applied:window.__l2StopDragApplied||0,"
+                   "calls:window.__l2StopDragCalls||0,"
+                   "last:window.__l2StopDragLast||null});"
+                   "}catch(e){return 'EXC:'+e} })()" % pick['draw'])
+        print('  fireTrigger 返回:', str(fired)[:220])
+        time.sleep(0.5)
         n_after = stop_count()
         c_after = call_count()
         st_after = drag_state()

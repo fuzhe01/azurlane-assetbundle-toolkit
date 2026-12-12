@@ -34209,7 +34209,35 @@ if uv1(slot0, slot4, slot8 or false) then     -- uv1 = playAction（**含 :240 �
      「按下但没拖」也算进去（dragDown 被按下置位）⇒ 破坏阴性语义。已撤回。
 ```
 
-### 当前判据的阻碍（未解）
+### 四次试错之后的正确解（2026-12-12 当日闭环）
+```
+真源位置 = fireTrigger 内 `const t=am.type;` 之后（对应 :443-444 triggerAction→slot11）
+         —— **只此一处**。
+```
+**关键实测（分点计数 `__l2SdPt`）**：7 个候选调用点里，只有
+`fireTrigger` 内那一个（p0）被命中，其余 6 个（type=11/9/1/10/3-at.last 的 `play(...)` 前、
+onUp 清状态前）**本路径一次都没到** ⇒ 全是死代码，已全部删除。
+
+### 判据的三个必须条件（否则假绿/假红）
+```
+① 选行必须是 kind='action' 且有 at.action（kind='drag' 的 256 行全无 action）
+② 必须跳过 ignore_action==1 的行（fireTrigger 的 S912 门控会直接拦，实测 ok:false / calls:0）
+③ 必须从「当前画布命中集合」里选，不能从全表选
+   （模型停在某个待机组时，全表的行大多不在画布内 ⇒ __L2_LOCALHITALL 定位不到）
+```
+### 阴性对照（实测成立）
+删掉那唯一一处调用 ⇒ `calls=0`、`dragging` 保持 true、**VERDICT: FAIL**；
+恢复 ⇒ PASS（连跑 5 次全 PASS）。
+
+### 已废弃的三个方向（别再试）
+```
+✗ 放 play() 内部（原 :7981）—— 上方 :7648-7662 的播放门控会先 return false，永远到不了
+✗ 放 play() 入口 —— 会误伤 TouchHead/TouchBody 等非 drag 播放路径（真源那些路径不 stopDrag）
+✗ 放 onUp 清 dragging 之前 + 无条件调 —— 「按下但没拖」也计数 ⇒ 破坏阴性
+✗ 放宽 had（am 为真就放行）—— 同上，阴性 applied 变 1
+```
+
+### 原来的阻碍（已解决，保留记录）
 判据选行后要「在该区真实点击」，需要该 drawable **在当前待机组下在画布内**。
 实测：模型加载后停在某个待机组（如 idle21），只有该组的区可见；
 候选行来自全表（`TouchDrag5`/`TouchIdle1..10` 等）⇒ `__L2_LOCALHITALL` 全部定位不到。

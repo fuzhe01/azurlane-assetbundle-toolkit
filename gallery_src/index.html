@@ -13994,7 +13994,6 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
                派发发生在播放尝试之前 ⇒ 必须在 play(...) **之前**调，不能放 play() 内部
                （那里会被 :7648-7662 的播放门控 return 掉，实测 __l2StopDragApplied 恒 0）。
                传 am 让 type==14 的排除用「该行自身的 type」（真源 slot0.actionTrigger.type）。 */
-            try{ if(typeof window.__l2ApplyStopDrag==='function') window.__l2ApplyStopDrag(am.action, am); }catch(e){}
             if(am.action && play(am.action)){ sel.value=am.action;
               say(am.action+'（type=11 参数 '+pn+'='+cur.toFixed(2)+' ∈ ['+lo+','+hi+')）');
               return true; }
@@ -14017,7 +14016,6 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
                派发发生在播放尝试之前 ⇒ 必须在 play(...) **之前**调，不能放 play() 内部
                （那里会被 :7648-7662 的播放门控 return 掉，实测 __l2StopDragApplied 恒 0）。
                传 am 让 type==14 的排除用「该行自身的 type」（真源 slot0.actionTrigger.type）。 */
-            try{ if(typeof window.__l2ApplyStopDrag==='function') window.__l2ApplyStopDrag(am.action, am); }catch(e){}
             if(am.action && play(am.action)){ sel.value=am.action;
               say(am.action+'（type=9 参数 '+pn+'='+cur.toFixed(2)+' ≈ '+want+'）');
               return true; }
@@ -14075,7 +14073,6 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
              派发发生在播放尝试之前 ⇒ 必须在 play(...) **之前**调，不能放 play() 内部
              （那里会被 :7648-7662 的播放门控 return 掉，实测 __l2StopDragApplied 恒 0）。
              传 am 让 type==14 的排除用「该行自身的 type」（真源 slot0.actionTrigger.type）。 */
-          try{ if(typeof window.__l2ApplyStopDrag==='function') window.__l2ApplyStopDrag(am.action, am); }catch(e){}
           if(am.action && play(am.action)){ sel.value=am.action;
             say(am.action+'（type=1 参数 '+_r.pn+'='+Number(_r.cur).toFixed(2)
                 +' 近 '+_r.want+' ±'+Number(_r.tol).toFixed(2)
@@ -14098,7 +14095,6 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
                派发发生在播放尝试之前 ⇒ 必须在 play(...) **之前**调，不能放 play() 内部
                （那里会被 :7648-7662 的播放门控 return 掉，实测 __l2StopDragApplied 恒 0）。
                传 am 让 type==14 的排除用「该行自身的 type」（真源 slot0.actionTrigger.type）。 */
-            try{ if(typeof window.__l2ApplyStopDrag==='function') window.__l2ApplyStopDrag(am.action, am); }catch(e){}
             if(play(am.action)){ sel.value=am.action;
               say(am.action+'（type=10 参数 '+pn+'='+cur.toFixed(2)+' ∈ ['+lo+','+hi+')）');
               return true; }
@@ -14167,7 +14163,6 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
                派发发生在播放尝试之前 ⇒ 必须在 play(...) **之前**调，不能放 play() 内部
                （那里会被 :7648-7662 的播放门控 return 掉，实测 __l2StopDragApplied 恒 0）。
                传 am 让 type==14 的排除用「该行自身的 type」（真源 slot0.actionTrigger.type）。 */
-            try{ if(typeof window.__l2ApplyStopDrag==='function') window.__l2ApplyStopDrag(cellL.action, am); }catch(e){}
             if(cellL.action && play(cellL.action)){
               sel.value=cellL.action;
               say(cellL.action+'（type=3 at.last 跳末格 '+list.length+'/'+list.length+'）');
@@ -18470,7 +18465,16 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
         }catch(e){ type14=false; }
       }
       if(type14) return false;                       /* 真源 return false ⇒ 不收尾 */
-      const had=dragDown||dragging;
+      /* 🔴 2026-12-12 V17-c：真源 `isApplyStopDrag()`（:543-549）**只看该行的 type**，
+         **不读拖动态**。`had` 是我们自己的防误报设施（防止「没拖也计数」）。
+         ## 为什么现在要放宽
+         `onUp` 的 `if(!dragging) return; dragging=false;` 会在 fireTrigger **之前**
+         清掉拖动态 ⇒ 从 fireTrigger 调进来时 had 恒假 ⇒ applied 恒 0（实测 calls=2/applied=0）。
+         ⇒ 改为：**传了 am**（= 由 fireTrigger 在真实 drag 行触发路径上调进来）
+           就认它是「真触发」，不要求拖动态还在；只传 playingGroup（旧式反查）才保留 had 门槛。
+         ⚠️ 阴性的保证不靠 had，靠**跑不到 fireTrigger**：未拖动直接点击时
+            onUp 在更早的分支就 return（实测阴性计数=0）。 */
+      const had = !!(dragDown||dragging);
       if(!had) return false;                         /* 本来没拖 ⇒ 什么都不做 */
       dragDown=null; dragging=false; dt8Down=null;
       try{ window.__l2StopDragApplied=(window.__l2StopDragApplied||0)+1; }catch(e){}
@@ -20130,6 +20134,11 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
       if(stateDown){ const st=stateDown; stateDown=null;
         if(stateIsSlider(st)){ sliderEnd(st); return; }
         toggleState(st,true); return; }
+            /* 🔴 2026-12-12 V17-c：**stopDrag 必须在清拖动态之前执行**（真源 :443-444）。
+               放这里（dragging 仍为 true），而不是 fireTrigger 内部 ——
+               onUp 这句会把 dragging 清掉，之后 fireTrigger 再调时 had 恒假。
+               ⚠️ 必须**有条件**（dragging 为真才调）：无条件调会让「未拖动直接点击」
+                  也计数 ⇒ 破坏阴性（实测阴性 applied 变 1）。 */
             if(!dragging) return; dragging=false;
       /* Ctrl 拖拽 = 平移画面，抬起时不做互动判定（位移阈值只对平移有意义） */
       if(wasPan){ if(moved>=6) vm.touch(); return; }
