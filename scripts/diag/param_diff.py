@@ -17,6 +17,7 @@
 ```
 snapshot <model>                    读当前页面 core 的全部参数值，落一份基线 JSON
 diff <model> --base <基线.json>      与基线差分，逐参标注写入者归属
+diff <model> --fire <动作名>          同页内：采基线 → play(动作) → 再采样（推荐，因果明确）
 ```
 
 ## 归属数据源（都是本项目已有的）
@@ -43,22 +44,7 @@ CUT = ("(function(){var tb=[].slice.call(document.querySelectorAll('#mTabs .tab'
        ".filter(function(x){return x.dataset&&x.dataset.k==='live2d'&&!x.classList.contains('dis');})[0];"
        "if(!tb)return 'NO_TAB';if(tb.classList.contains('on'))return 'A';tb.click();return 'OK';})()")
 
-# 读全部参数（id + value），走 core 真值
-SNAP = r"""(function(){
-  var m=window.__l2ModelRef&&window.__l2ModelRef(); if(!m) return '{}';
-  var core=m.internalModel.coreModel;
-  var n=core.getParameterCount(), o={}, g=String((m.internalModel.motionManager.state||{}).currentGroup||'');
-  for(var i=0;i<n;i++){
-    var id=null; try{ id=core.getParameterId?core.getParameterId(i):null; }catch(e){}
-    if(id===null){
-      /* 该 core 没有 getParameterId（实测），用已知参数名反查 */
-      continue;
-    }
-    var v=null; try{ v=core.getParameterValueByIndex(i); }catch(e){}
-    if(v!=null) o[String(id)]=+v.toFixed(6);
-  }
-  return JSON.stringify({group:g, count:n, vals:o});
-})()"""
+
 
 # 参数名 → 值（用 ship_para_range / switch_params 里的名字反查，比枚举可靠）
 SNAP_BY_NAME = r"""(function(){
@@ -73,7 +59,7 @@ SNAP_BY_NAME = r"""(function(){
     if(idx>=0 && v!=null) o[pn]=+v.toFixed(6); else miss.push(pn);
   }
   var g=String((m.internalModel.motionManager.state||{}).currentGroup||'');
-  return JSON.stringify({group:g, vals:o, miss:miss.slice(0,20), missN:miss.length});
+  return JSON.stringify({group:g, vals:o, miss:miss.slice(0,20), missN:miss.length, paramCount:(function(){try{return core.getParameterCount()}catch(e){return null}})()});
 })()"""
 
 
@@ -81,7 +67,7 @@ def _kill_stale():
     try:
         import subprocess
         cmd = ("Get-CimInstance Win32_Process -Filter \"Name='msedge.exe'\" | "
-               "Where-Object { $_.CommandLine -match 'azdiag' } | "
+               "Where-Object { $_.CommandLine -match 'chrome_(pdiff|tleak|param)' } | "
                "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }")
         return subprocess.run(['powershell', '-NoProfile', '-Command', cmd],
                               capture_output=True, text=True, timeout=30).returncode
@@ -115,16 +101,20 @@ def _writers(model):
         if pn and pn != 'empty':
             w.setdefault(pn, []).append('机器[%s] param' % (row.get('draw') or '?'))
 
-    # ③ relation（权威源 relation_parameter.list[].name）
+    # ③ relation —— 🔴 2026-12-13 修正（audit-paramdiff）：必须**按该模型的行 id 精确取**，
+    #    不能全局扫描 ship_l2d.json 的 3900 行（那会把全库 64 个名字无差别灌进来，
+    #    实测 aerbien_3 自身 relation 为空集却被标了 3 条 relation type103）。
     src = _load(os.path.join(R, 'inputs', 'azdata', 'ship_l2d.json'))
     rows = src if isinstance(src, list) else list(src.values())
-    # 该模型对应的 ship_skin_id 集合
-    skins = set()
+    # 该模型有哪些行 id（来自产物 ship_l2d_map）
+    row_ids = set()
     for row in (lm.get(model) or []):
-        if isinstance(row, dict) and row.get('id'):
-            pass
-    for row in rows:
-        if not isinstance(row, dict):
+        if isinstance(row, dict) and row.get('id') is not None:
+            row_ids.add(str(row.get('id')))
+    by_id = {str(r.get('id')): r for r in rows if isinstance(r, dict) and r.get('id') is not None}
+    for rid in row_ids:
+        row = by_id.get(rid)
+        if not row:
             continue
         rel = row.get('relation_parameter')
         if not rel:
@@ -132,7 +122,7 @@ def _writers(model):
         for it in (rel.get('list') or []):
             pn = it.get('name')
             if pn:
-                w.setdefault(pn, []).append('relation type%s' % it.get('type'))
+                w.setdefault(pn, []).append('relation type%s(行%s)' % (it.get('type'), rid))
     return w
 
 
@@ -180,8 +170,10 @@ def cmd_snapshot(model, out_path):
         with open(out_path, 'w', encoding='utf-8', newline='\n') as f:
             json.dump(d, f, ensure_ascii=False, indent=1)
         print('已落基线: %s' % out_path)
-        print('  待机组=%s  取到 %d 个参数  缺失 %d 个'
-              % (d.get('group'), len(d.get('vals') or {}), d.get('missN', 0)))
+        tot = d.get('paramCount')
+        print('  待机组=%s  候选 %d 个 / core 总数 %s  取到 %d  缺失 %d'
+              % (d.get('group'), len(names), tot if tot else '?',
+                 len(d.get('vals') or {}), d.get('missN', 0)))
         return 0
     finally:
         try:
@@ -191,10 +183,13 @@ def cmd_snapshot(model, out_path):
 
 
 def cmd_diff(model, base_path, thresh=0.01, max_print=30):
-    base = _load(base_path)
-    if not base:
+    fire_mode = '--fire' in sys.argv
+    base = _load(base_path) if base_path and os.path.isfile(str(base_path)) else {}
+    if not base and not fire_mode:
         print('基线读不到:', base_path)
         return 1
+    if not base:
+        base = {'vals': {}, 'group': '(无文件基线，将用同页基线)'}
     _kill_stale()
     time.sleep(3)
     import cdp_helper
@@ -209,6 +204,30 @@ def cmd_diff(model, base_path, thresh=0.01, max_print=30):
             time.sleep(0.5)
         time.sleep(13)
         names = sorted((base.get('vals') or {}).keys())
+        if not names:
+            # --fire 模式没有文件基线时，用模型已知参数名当候选（否则 names 为空 ⇒ 取到 0 个）
+            names = _param_names(model)
+            print('  [--fire] 无文件基线，用模型已知参数名: %d 个' % len(names))
+
+        # 🔴 2026-12-13 新增 --fire（audit-paramdiff 的核心建议）：
+        #    没有它时 diff 比较的是「两个会话的同一时刻」⇒ 差分全来自 idle 相位漂移，
+        #    写入者标签只能解释静态归属、不能解释「本次差异是谁造成的」。
+        #    有它时在**同一页面内**：采基线 → 执行注入 → 再采样 ⇒ 差分的因果锚点明确。
+        fire = None
+        if '--fire' in sys.argv:
+            i = sys.argv.index('--fire')
+            if i + 1 < len(sys.argv):
+                fire = sys.argv[i + 1]
+        if fire:
+            inpage_base = pg.ev(SNAP_BY_NAME.replace('__NAMES__', json.dumps(names)))
+            b = json.loads(inpage_base) if isinstance(inpage_base, str) else inpage_base
+            print('  [--fire] 同页基线：待机组=%s 取到 %d 个'
+                  % (b.get('group'), len(b.get('vals') or {})))
+            print('  [--fire] 执行: __l2play(%r)' % fire)
+            pg.ev("(function(){try{window.__l2play(%s);}catch(e){}return 1})()" % json.dumps(fire))
+            time.sleep(2.5)
+            base = b      # 用同页基线覆盖文件基线
+
         raw = pg.ev(SNAP_BY_NAME.replace('__NAMES__', json.dumps(names)))
         cur = json.loads(raw) if isinstance(raw, str) else raw
         bv = base.get('vals') or {}
@@ -227,9 +246,13 @@ def cmd_diff(model, base_path, thresh=0.01, max_print=30):
         print('=== 与基线差分 %d 个（阈值 %s）===' % (len(diffs), thresh))
         print('  基线待机组=%s  当前待机组=%s' % (base.get('group'), cur.get('group')))
         for pn, v, b in diffs[:max_print]:
-            who = ' / '.join(w.get(pn) or []) or '（无机器/曲线——物理或引擎层）'
-            print('  %-22s now=%-10s base=%-10s  Δ=%-9s | 写入者=%s'
-                  % (pn, v, b, round(v - b, 4), who))
+            tags = w.get(pn) or []
+            idle_t = [t for t in tags if t.startswith('idle稳态')]
+            who_t = [t for t in tags if not t.startswith('idle稳态')]
+            idle_s = idle_t[0] if idle_t else '无'
+            who = ' / '.join(who_t) or '（无机器/relation——物理或引擎层）'
+            print('  %-22s now=%-10s base=%-10s Δ=%-9s | %s | 写入者=%s'
+                  % (pn, v, b, round(v - b, 4), idle_s, who))
         if len(diffs) > max_print:
             print('  ...（还有 %d 个，用 --max-print 调大）' % (len(diffs) - max_print))
         return 0
@@ -251,8 +274,25 @@ def main():
         out = argv[2] if len(argv) > 2 else os.path.join(R, '.diag', 'param_base_%s.json' % model)
         return cmd_snapshot(model, out)
     if sub == 'diff':
-        model = argv[1] if len(argv) > 1 else 'aerbien_3'
-        base = argv[2] if len(argv) > 2 else os.path.join(R, '.diag', 'param_base_%s.json' % model)
+        # 🔴 2026-12-13 修（实测踩到）：位置参数必须跳过 --xxx 与其值，
+        #    否则 `diff m --fire main_2` 会把 '--fire' 当成基线路径。
+        FLAGS_WITH_VALUE = {'--thresh', '--max-print', '--fire', '--base'}
+        pos = []
+        i = 1
+        while i < len(argv):
+            a = argv[i]
+            if a in FLAGS_WITH_VALUE:
+                i += 2
+                continue
+            if a.startswith('--'):
+                i += 1
+                continue
+            pos.append(a)
+            i += 1
+        model = pos[0] if pos else 'aerbien_3'
+        base = pos[1] if len(pos) > 1 else os.path.join(R, '.diag', 'param_base_%s.json' % model)
+        if '--base' in argv:
+            base = argv[argv.index('--base') + 1]
         th = 0.01
         if '--thresh' in argv:
             th = float(argv[argv.index('--thresh') + 1])
