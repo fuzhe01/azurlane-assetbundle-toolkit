@@ -53,7 +53,7 @@ def main():
     # ② 逐行：取 at.action → motions
     print()
     print('② 行 → at.action → motions 命中率')
-    hit = miss = 0
+    hit = miss = no_param = 0
     derived = {}      # 参数名 → 来自哪些 (draw, action, type)
     for r in rows:
         if not isinstance(r, dict):
@@ -70,14 +70,24 @@ def main():
             if m:
                 hit += 1
                 t = at.get('type')
+                # 🔴 2026-12-13 审核更正（audit-valuechain）：
+                #    **一行只绑一个 parameter**（SIREN 的 `m.parameterName` 是单值）。
+                #    旧版把 `motion.endState` 的**全集**（100+ 参数）当成「该行的参数」，
+                #    这是语义错位 —— 107 行里只有 2 行带 param（touch_drag49/50），
+                #    而这两行的 endState[param] 非零数为 0。
+                #    ⇒ 只取行自己的 param，取不到就跳过。
+                pid = r.get('param') or r.get('parameter')
+                if not pid or pid == 'empty':
+                    no_param += 1
+                    continue
                 if t in WHITELIST:
-                    for pid, val in (m.get('endState') or {}).items():
-                        if isinstance(val, (int, float)) and abs(val) > 1e-6:
-                            derived.setdefault(pid, []).append(
-                                (r.get('draw'), a, t, val))
+                    val = (m.get('endState') or {}).get(pid)
+                    if isinstance(val, (int, float)) and abs(val) > 1e-6:
+                        derived.setdefault(pid, []).append(
+                            (r.get('draw'), a, t, val))
             else:
                 miss += 1
-    print('   命中 %d / 未命中 %d' % (hit, miss))
+    print('   命中 %d / 未命中 %d / 行无 param（跳过）%d' % (hit, miss, no_param))
 
     # ③ 推导出的参数集 vs behavior.stateParams
     print()

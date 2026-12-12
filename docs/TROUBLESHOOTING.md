@@ -35257,13 +35257,28 @@ feiteliekaer_4: 57 → 52（符纸 Param162/163/164 仍在列）
 ⇒ 该 endState 里末值非 0 的参数需要状态位
 ```
 
-### 实测（feiteliekaer_4）
+### 🔴 2026-12-13 审核更正（audit-valuechain）：这个链路**不成立**
+
+**审核实测**：
 ```
-推导出「需要状态位」参数: 273
+修正后 derived = 0
+```
+**为什么**：SIREN 一台机器绑**一个** parameter（`m.parameterName` 是单值）。
+而我们的页面行里 107 行只有 **2 行**带 `param`（`touch_drag49/50`），
+且这两行的 `endState[param]` 非零数为 **0**。
+**符纸行的 `parameter` 是 `'empty'`** —— 符纸参数是靠**动作曲线**写的，不是行 `param`。
+
+⇒ 旧脚本把 `motion.endState` 的**全集**（100+ 参数）当成「该行的参数」，
+   这是**语义错位**：那 273/261 个数字是脚本多算的，不是 `stateParams` 漏的。
+
+### 原始（错误）数字，保留作记录
+```
+推导出「需要状态位」参数: 273     ← 脚本多算
 behavior.stateParams      : 25
 两边都有                  : 12
-只在推导里（stateParams 漏）: 261   ← 含 All_X / All_Y / All_Angle / All_Size
-只在 stateParams 里        : 13    ← touch_drag26/27/29-34（listener 累加类）
+只在推导里（stateParams 漏）: 261   ← 实为「脚本多算的 261」
+只在 stateParams 里        : 13    ← 实为 26/27/29-34/36/37/48/49/50
+                                    （36/37 是 origin=motion_curve，不是 listener 累加类）
 ```
 
 符纸三个参数**两边都有**，证明链路正确：
@@ -35283,8 +35298,13 @@ Param164 ← TouchDrag8    type=2  endState=1.0
 | **状态位** | 末值非 0、且 idle 曲线写 0（或不写） | 钉住末值（跨动作保持） |
 | **曲线值** | 每帧被动作曲线连续驱动 | **不钉**，交给 Cubism |
 
-这正是 `build_l2d_behavior.py:643-659` 的判据（`idle_nonzero` 过滤）在做的事——
-**它的方向是对的，只是漏掉了「idle 不写非 0」这一侧的部分参数**。
+这正是 `build_l2d_behavior.py:643-659` 的判据（`idle_nonzero` 过滤）在做的事。
+**审核实测：它零遗漏**：
+```
+build 口径：272 候选 → idle_nonzero 剔 258 → 保留 14
+与 stateParams 里 14 个 motion_curve 类**完全一致**
+```
+⇒ 之前写「build 漏掉了部分参数」是**错的**，已更正。
 
 ### 13 个只在 stateParams 里的（推导链覆盖不到）
 `touch_drag26/27/29/30/31/32/33/34` 是 **listener 累加类**（点击累加，不在任何 motion3 曲线里）
