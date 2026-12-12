@@ -70,7 +70,7 @@ RVA `0x59DDEBB`（`SetParameterValue` 的 `jmp 0x59ddeeb` 目标）。
 ① [this+0x88] = tgtCamera；为 null ⇒ **抛 NullReferenceException**（`0x3B834E4 je 0x3B83647` → `call 0x358a641` noreturn 桩）；raycaster 为 null（`0x3B83520`）走同一桩
 ② `0x3B834FA call 0x6914D2F` = **Camera.ScreenPointToRay**（不是 Raycast）；
    真 Raycast 在 **`0x3B8354D call 0x59DFC6E`**（`CubismRaycaster.Raycast`）
-③ 命中数 eax <= 0 ⇒ **返回 0**（`0x3B83558 jle 0x3B83635` → `mov eax,r13d`，r13d=0）——这是**唯一**返回 0 的路径
+③ 命中数 eax <= 0 ⇒ 提前返回 0（`0x3B83558 jle 0x3B83635` → `mov eax,r13d`，r13d 于 `0x3B834EA xor r13d,r13d` 初值 0）；**此外**命中数 > 0 但所有命中名字都不在 `DragParts[]` 时也返回 0（`FindIndex` 返回 -1 ⇒ `lea ecx,[rax+1]` = 0 ⇒ `cmovns` 不生效 ⇒ r13d 仍 0）⇒ **返回值 = max(0, max(idx+1))**，返回 0 有两条路径，不止一条。
 ④ 循环每个命中 i：
      [this+0xD0] = hitResults 数组
      [hitResults[i]] → 取 drawable 名字（string）
@@ -346,7 +346,7 @@ live2d.lua:952  changeActionIdle:
 
 | 常量 | 值 | 地址/RVA | 含义 |
 |---|---|---|---|
-| `DragCheckRate` | **`1.0f`** | `.cctor` 指令 `0x3B84438`（`mov dword [rax],imm32`），**立即数在 `0x3B8443A`**（读 4 字节 `0000803f`；直读 0x3B84438 得 `0x000000C7` 是指令中间） | 拖动检测率（static） |
+| `DragCheckRate` | **`1.0f`** | `.cctor` 指令 `0x3B84438`（`mov dword [rax],imm32`），**立即数在 `0x3B8443A`**（读 4 字节 `0000803f`；直读 0x3B84438 得 `0x000000C7`（是 opcode+ModRM+imm 高 2 字节，不是数据）） | 拖动检测率（static） |
 | LateUpdate 的 Override weight | **`1.0f`** | `0x12DCC98` | 每帧驱动 = 纯覆盖 |
 | Multiply 的 C1 | **`-1.0f`** | `0x12DCDDC` | `((v-1)*w+1)*cur` |
 | Multiply 的 C2 / Override 的 1.0 | **`1.0f`** | `0x12DCC98` | 同上 |
