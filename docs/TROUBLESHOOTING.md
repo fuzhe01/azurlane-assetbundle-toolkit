@@ -33997,4 +33997,36 @@ stateAtRetrigger: cg='touch_drag8', forceReplay=null   ← 未走重播分支
 `scripts/diag/verify_talisman_retrigger.py` —— 真判据是
 `mm.queueManager._motions[0]._startTimeSeconds` 是否重置（**不是** startMotion 调用计数，
 后者是假判据：被 reserve 拒绝时调用计数照样 +1）。
-当前状态：`st` 全程不变、`replayN=0` ⇒ **FAIL（障碍②未解决）**。
+### 障碍 ② 已解决（2026-12-12 当日）
+真因不是「命中错区」，而是 **`clickArmed` 的 `if(am.down)` 分支不置 forceReplay**：
+```js
+if(am.down){
+    if(am.focus && playing) return {fire:true, deferMs:0};   // ← TouchDrag8 走这里
+```
+TouchDrag8 是 `down=1 + focus=1`，走这条分支 ⇒ 返回 `deferMs:0` ⇒ `play()` 走正常
+`startMotion` ⇒ 被 `MotionState.reserve` 拒 ⇒ 不重播。
+（先前误判为「几何命中 TouchDrag6」——实测贴完第三张后 8 已移入画布，
+`hitAt8:['TouchDrag8']`、`armedAt8:{fire:true,deferMs:0}`，证明命中是对的。）
+
+**修法**：该分支在 `focus && playing && am.action===cur` 时也置 `window.__l2ForceReplay`。
+
+**真判据实测（`verify_talisman_retrigger.py`）**：
+```
+during8:  st=17.8821  end=22.7151  rp=0
+rt1:      st=21.3935  end=26.2265  rp=1   <- 起点重置 + 终点顺延 + 重播计数+1
+=> VERDICT: PASS
+```
+**阴性对照**（把置位改成 `if(false && ...)`）：`st` 全程 30.3132 不变、`rp=0` ⇒ FAIL
+⇒ **判据有区分力**。
+**零回归**：`feiteliekaer_4` / `wuzang_3` / `qiye_10` 全 `p36 f0`。
+
+### 用户澄清（重要，影响后续所有判据）
+> 6/7/8 是**递进关系**：先点 6 出现第一张符纸，7 才出现；点 7 出现第二张，8 才出现。
+
+实测印证（`diag_layer_move`）：
+```
+idle21_init: 在画布内=TouchDrag6（y=-7.2~7.3）  几何命中=[TouchDrag6]
+after1     : 在画布内=TouchDrag7（y=-6.9~7.8）  几何命中=[TouchDrag7]
+after3     : 在画布内=TouchDrag8（y=-6.9~7.7）  几何命中=[TouchDrag8]
+```
+⇒ 任何符纸判据都必须**每次点击前重新定位**当前可见的那一张，不能复用首次坐标。

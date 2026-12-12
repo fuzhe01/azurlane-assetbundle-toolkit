@@ -18778,7 +18778,18 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
         const playing=!!(cur && _playingNow());
         /* firstActive：down=1 的区在「按下那一刻」就决定，不等松手 */
         if(am.down){
-          if(am.focus && playing) return {fire:true, deferMs:0};   /* focus+playing ⇒ 立即打断 */
+          if(am.focus && playing){
+            /* 🔴 2026-12-12（V17 符纸重播，第二处）：`down=1 + focus=1 + playing` 走这里。
+               真源 :1420 `focus==1 and l2dIsPlaying` ⇒ return true（立即触发/可重复）。
+               **但「立即触发」在库里会被 MotionState.reserve 拒绝**（同组同 index 正在播）
+               ⇒ 必须同样置 forceReplay，由 play() 走 _startMotion 直调。
+               实测（2026-12-12）：TouchDrag8 是 down=1+focus=1，此前只走这条分支
+               ⇒ armed={fire:true,deferMs:0}、forceReplay=null ⇒ 不重播。
+               用户目视「游戏里 8 播放中再点 8 ⇒ 立即重触发」。 */
+            try{ if(!window.__l2ArmedProbeMode && cur && String(am.action)===String(cur))
+                   window.__l2ForceReplay=String(am.action||''); }catch(e){}
+            return {fire:true, deferMs:0};   /* focus+playing ⇒ 立即打断/重播 */
+          }
           if(!playing) return {fire:true, deferMs:0};               /* 没在播 ⇒ 立即 */
           return {fire:false, deferMs:0};                           /* down 但非 focus 且 playing ⇒ 真源不触发 */
         }
@@ -18788,7 +18799,7 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
             /* 🔴 2026-12-12（V17 符纸重播）：真源允许「focus=1 且正在播同一动作 ⇒ 重播」。
                这里置一次性标记，由 `play()` 消费后走 `_startMotion` 直调
                （绕过库 MotionState.reserve 的「同组同 index 拒绝」，详见 :7860 注释）。 */
-            try{ window.__l2ForceReplay=String(am.action||''); }catch(e){}
+            try{ if(!window.__l2ArmedProbeMode) window.__l2ForceReplay=String(am.action||''); }catch(e){}
             return {fire:true, deferMs:FOCUS_DEFER_MS};             /* 重播同一 focus 动作 ⇒ 延迟0.1s */
           }
           return {fire:false, deferMs:0};                           /* playing 时其它区不触发 */
@@ -18796,6 +18807,11 @@ carry 是连续量（All_X 等摆位），「起播值=1」对它们没有开关
         return {fire:true, deferMs:0};                              /* 没在播 ⇒ 立即触发 */
       }catch(e){ return {fire:true, deferMs:0}; }
     };
+    /* 只读诊断出口：`__l2ClickArmedProbe(name)` —— 与产品路径共用同一个 clickArmed。
+       ⚠️ 纯只读，不改任何状态（forceReplay 的置位仍只发生在产品调用里）。 */
+    try{ window.__l2ClickArmedProbe=(nm)=>{
+      try{ window.__l2ArmedProbeMode=1; const r=clickArmed(nm); window.__l2ArmedProbeMode=0; return r; }
+      catch(e){ window.__l2ArmedProbeMode=0; return {err:String(e)}; } }; }catch(e){}
     /* 延迟触发器：`deferMs>0` 时把动作排到定时器里，到点再走同一条 `play` */
     /* `clickDeferred` 已迁入 l2d_clickresp.js */
     const onDown=e=>{ if(e.button!==0) return; moved=0; px=e.clientX; py=e.clientY;
