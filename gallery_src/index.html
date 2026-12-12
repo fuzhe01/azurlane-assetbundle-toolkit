@@ -5091,7 +5091,13 @@ async function renderLive2D(s, sk){
           return _mcSplit ? _mcSplit.raw : null;
         })())
       : await fetch('./motion_chain.json?v='+ASSET_VER,{cache:'no-store'}).then(r=>r.ok?r.json():null).catch(()=>null);
-    const chainModel=(chainSrc&&chainSrc.models&&chainSrc.models[sk.key])||null;
+    /* 🔴 2026-12-12（V17 阶段 B 前置）：把 l2d_behavior 加载**提前到 stateParams 构造之前**。
+   原位置在 :12208，而 :5113 的 stateParams Set 在它之前执行 ⇒ 首帧 BEHAVIOR_CACHE 必空
+   ⇒ 写链永远回退 motion_chain，符纸持久语义（Param162/163/164 endValues=1）进不来。
+   本处只加载数据到缓存，不改变任何现有行为（`__l2UseBehavior !== 1` 时旧链照走）。 */
+try{ await loadL2dBehavior(sk.key); }catch(e){
+try{ window.__l2BehaviorLoadErr=String(e).slice(0,120); }catch(_){} }
+const chainModel=(chainSrc&&chainSrc.models&&chainSrc.models[sk.key])||null;
     /* 🔴 2026-11-02：`idleSet`（哪些组属于「待机组」）优先用**引擎标注的 m_Loop**。
        `chainModel.idle_groups` 是按名字挑出来的（挑 `idle*` 前缀）；
        `anim_state.loops` 来自 `m_StateConstant.m_Loop=True` —— 引擎自己说「这条会循环」。
@@ -5110,7 +5116,18 @@ async function renderLive2D(s, sk){
        · stateParams = restTick 豁免全集（装扮 + 明确动作状态）
        · stateSetByGroup = 某动作明确写出的**非零**状态（普通 0 曲线不是“明确关闭”）
        生命周期：直到互动区或另一个动作明确改变；按 skin key 隔离，重进同模型继续保持。 */
-    const stateParams=new Set(Object.keys((chainModel&&chainModel.state_params)||{}));
+    /* 🔴 2026-12-12（V17 阶段 B）：写链的 stateParams 优先取**真源** l2d_behavior.stateParams。
+       旧链只读 motion_chain.state_params（不含符纸 Param162/163/164 持久语义）
+       ⇒ 符纸 endValues=1 进不了 pin 白名单 ⇒ idle 回落写 0 覆盖 ⇒ 第三张消失。
+       ⚠️ 只取键（属主集合），值仍由后续 _truthStateFor/captureActionState 提供；
+       行为数据优先、motion_chain 兜底；缓存为空（加载失败）时与旧行为完全一致。 */
+    const _behState=(function(){
+      try{ var b=(typeof window.__l2Behavior==='function')?window.__l2Behavior(sk.key):null;
+           return (b&&b.stateParams&&typeof b.stateParams==='object')?b.stateParams:null; }
+      catch(e){ return null; }
+    })();
+    const stateParams=new Set(Object.keys(_behState||
+                          (chainModel&&chainModel.state_params)||{}));
 /* ═══ 🔴 2026-12-04：把 carry（连续摆位）并入复位豁免全集 ═══
 ## 为什么需要
 SIREN 的 `preservePids = statePids ∪ carryPids`（runtime.js:36），两者**都**豁免
@@ -5465,6 +5482,30 @@ try{
           if(_mode===1) continue;
           out[_tp]=v;
         }
+        /* 🔴 2026-12-12（V17 阶段 B 第三处）：合并真源 `l2d_behavior.stateParams[*].endValues`。
+           ## 为什么必须有这一支
+           符纸 `Param162/163/164` 在旧链 `state_sets` 里**没有值**（当前 map 为 None），
+           但真源 behavior 明确记着 `Param163.endValues={touch_drag6:1,touch_drag7:1,touch_drag8:1}`，
+           `reason="动作曲线写末值；idle 曲线只写 0 ⇒ 需跨动作保留末值"`。
+           ⇒ 动作 `g` 播完离开时，这些参数应被钉为 endValues（真源 :500 setTargetValue）。
+           ## 键的方向
+           `endValues` 的键是**动作名**，`stateParams` 的键才是参数名 ⇒ 反向遍历。
+           ## 优先级
+           behavior 值覆盖旧链同键（真源优先），**不删**旧链其它键（保守防回归）。
+           缓存空 / 无 behavior ⇒ 与旧行为完全一致。 */
+        try{
+          const _beh=(typeof window.__l2Behavior==='function')?window.__l2Behavior(sk.key):null;
+          const _sp=(_beh&&_beh.stateParams)||null;
+          if(_sp && keyAct){
+            for(const _pn in _sp){
+              const _ev=(_sp[_pn]||{}).endValues;
+              if(!_ev || typeof _ev!=='object') continue;
+              if(!Object.prototype.hasOwnProperty.call(_ev,keyAct)) continue;
+              const _v=Number(_ev[keyAct]);
+              if(isFinite(_v)) out[String(_pn)]=_v;
+            }
+          }
+        }catch(e){}
         return Object.keys(out).length? out : null;
       }catch(e){}
       return null;
@@ -12204,9 +12245,8 @@ window.__l2MotionTime = function(){
        到 `BEHAVIOR_CACHE`，**不改变任何现有行为**（`__l2UseBehavior !== 1` 时）。
        失败（404/网络）不阻断渲染 —— 退化成旧行为，与之前完全一致。
        ## 探针
-       `window.__l2Behavior('feiteliekaer_4')` 应在 1 秒内返回对象。 */
-    try{ await loadL2dBehavior(sk.key); }catch(e){
-      try{ window.__l2BehaviorLoadErr=String(e).slice(0,120); }catch(_){} }
+       `window.__l2Behavior('feiteliekaer_4')` 应在 1 秒内返回对象。
+       ⚠️ 2026-12-12：实际加载已上移到 :5094 前（stateParams 构造之前），此处不再重复。 */
     await loadRaycastOrder();
     const STOGS=STATE_TOGGLES[sk.key]||[];
     /* ═══ 2026-11-04 加：真源 `loadData()` 的等价实现 —— 跨会话读回拖动参数（§230）═══

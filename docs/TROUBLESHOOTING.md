@@ -33841,3 +33841,52 @@ else { assert(axes === axisIds.length && count === Object.keys(values).length); 
   「x 为 null 有多少种原因？我把它们都判成通过了吗？」
 能列出两种以上原因的 ⇒ 必须加归因判据。
 ```
+
+
+## §654 符纸第三张不保留：真源数据早就备好，但写链只读旧派生物（2026-12-12）
+
+### 症状
+`feiteliekaer_4` 的 idle21 三张符纸，第三张在 `touch_drag8` 播完后被自动去掉（游戏里保留）。
+WF-137 曾判「验证通过」，但用户反复报没修好。
+
+### 两层根因
+**① 验证假绿**：`verify_talisman_3clicks.py` 第 3 次点击后只等 **2.5 秒**就 snap final，
+而 `touch_drag8` 时长 **4.833 秒** ⇒ 读数时动作还在播，`p164=1` 只是曲线中段值，
+不是「播完回落 idle21 后是否保留」。项目里其实有 `repro_talisman_after8s.py`（等 8 秒），
+但没有记录显示用它验证过。
+
+**② 数据链断裂**：真源 `Output/gallery_v2/l2d_behavior/feiteliekaer_4.json` 的 `stateParams`
+明确记着：
+```json
+"Param163": {"writtenBy":["touch_drag6","touch_drag7","touch_drag8"],
+             "endValues":{"touch_drag6":1.0,"touch_drag7":1.0,"touch_drag8":1.0},
+             "reason":"动作曲线写末值；idle 曲线只写 0（或不写）⇒ 需跨动作保留末值"}
+```
+但页面 `index.html:3396` 标注「阶段 A：只读不消费」，而写链的 `stateParams` Set
+（`index.html:5119`）只读 `motion_chain.json` 的 `state_params`（不含符纸）
+⇒ 符纸参数进不了 pin 白名单 ⇒ `idle` 回落写 0 覆盖 ⇒ 第三张消失。
+
+### 修法（V17 阶段 B，三处）
+1. `await loadL2dBehavior(sk.key)` 从 `:12208` 上移到 `:5098`（stateParams 构造之前）。
+   否则首帧 `BEHAVIOR_CACHE` 必空 ⇒ 写链永远回退 `motion_chain`。
+2. `:5119` 的 `stateParams` 改为 `__l2Behavior(sk.key).stateParams` 键优先、`motion_chain` 兜底。
+3. `_truthStateFor` 尾部合并 `behavior.stateParams[*].endValues[动作名]`
+   （`endValues` 的键是**动作名**、值才是目标 ⇒ 反向遍历）；
+   behavior 值覆盖旧链同键、**不删**其它键（保守防回归）。
+
+### 判据（`scripts/diag/verify_talisman_persist.py`）
+```
+锁复现条件 {model=feiteliekaer_4, draw=TouchDrag6, idleGroup=idle21,
+            paramState=Param162/163/164}
+流程：等入场播完 → 播 idle21 → 连点 3 次（间隔 2.6s）→ 等 8 秒 → 每 1.5s 采样 6 次
+判据：最后 3 次采样 p162=p163=p164=1（core 真值，不是 HUD）
+```
+- 阳性：`initial 0/0/0 → click1 0/1/0 → click2 1/1/0 → click3 1/1/1 → persist+1..6 全 1` ⇒ PASS
+- **阴性对照**：把 `endValues` 临时改 0（字节备份还原）⇒ persist 全 0 ⇒ 判据 FAIL
+  ⇒ **判据有区分力**，这次不是假绿。
+- 回归：`wuzang_3` / `qiye_10` / `suweiaitongmeng_3` 全 `p36 f0`。
+
+### 教训
+「真源数据已就绪」不等于「页面在用」。阶段 A（只读）→ 阶段 B（消费）之间隔着一次
+**写链改造**，而这一步从未做过；同时验证脚本的**等待时长**必须大于被测动作时长，
+否则读到的是曲线中段值 —— 这是本项目第二次栽在「等太短」（第一次是 d20 的时序）。
