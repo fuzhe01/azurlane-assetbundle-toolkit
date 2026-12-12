@@ -109,6 +109,7 @@
 - **符纸重播 ✅**（用户目视确认此前未实现，SIREN 也没还原）：① 库 `MotionState.reserve()` 硬拒同 group 同 index ⇒ `play()` 走 `_startMotion` 直调绕过；② `clickArmed` 的 `if(am.down)` 分支（TouchDrag8 是 down=1+focus=1）不置 forceReplay ⇒ 补上。真判据 `verify_talisman_retrigger.py` 读 `_motions[0]._startTimeSeconds`：17.8821→21.3935 + `replayN=1` PASS；阴性（置位改 `if(false&&)`）st 不变 rp=0 FAIL ⇒ 有区分力。零回归三模型 `p36 f0`。 用户澄清：6/7/8 递进（点6出第一张，7才出现；点7出第二张，8才出现）⇒ 判据须每次点击前重新定位。
 - **C# 反汇编工具 ✅**：`scripts/diag/disasm_il2cpp.py`（capstone，自动识别 e_machine；本项目 so 是 **x86_64** 模拟器版）。⚠️ 待查：`GetDragPart` 的「取 max(idx+1)」我们没实现（几何重叠取第一个）。
 - **C# 行为规格 ✅**：三 blendMode 公式 + `GetDragPart` 语义 + `DragCheckRate=1.0f`全部从汇编读出；**每帧驱动 weight=1.0 的 Override = 纯硬覆盖** ⇒ 我们直接写 core 等价。详见 [CS_BEHAVIOR_SPEC.md](docs/CS_BEHAVIOR_SPEC.md)。
+- **🔴 C# 真相层挖出 react 链三缺口**（`docs/CS_BEHAVIOR_SPEC.md` §四之二/三/四）：① **数据**：`l2d_para_range` 量程整条导出链缺失（权威源有 96 行，两份社区快照形态还不一致：一份字符串一份字典；真源 `live2dpainting.lua:170` 只认 table）；② **门控**：`reactMotions`（哪些动作触发 react）这层没有，真源 `live2d.lua:664 SetReactMotions(idleActions)` + `:226 SetAction`；③ **钳制**：`FixedReactRange`（RVA 0x3B83D97）—— react 激活时把参数硬钳进 `[min,max]`，我们无此钳制。⇒ 三者同源，先补数据再补钳制；**需 A 级依据定案，不擅改**。
 
 ## 2.28 V17 收尾：四项未闭环全部处理（2026-12-12）✅
 
