@@ -34150,9 +34150,24 @@ if not slot0.isPlaying or slot2 then    -- 只有「没在播」或 force 才切
 - 当前组是 touch_drag* 等非 idle ⇒ 门控拦下 ⇒ stopDrag 不执行 ⇒ FAIL
 ⇒ 拖动建立后当前组是什么，取决于本次点击落在哪个区 ⇒ 随机。
 
-### 修法（方案，待审核）
-把 `__l2ApplyStopDrag` 的调用**从 `play()` 内部移到门控之前**（`play()` 入口先收尾拖动，
-再判 playing gate）—— 与真源 `triggerAction() → slot11() → 播` 的顺序一致。
+### ⚠️ 我第一版的修法推断**错了**（真源逐字核后更正）
+我原以为「真源先 stopDrag 再播」⇒ 把 `__l2ApplyStopDrag` 上移到 `play()` 入口门控之前。
+**逐字核对后不成立**：`live2dpainting.lua:310-315`
+```lua
+if uv1(slot0, slot4, slot8 or false) then     -- uv1 = playAction（**含 :240 门控**）
+    slot0:onListenerHandle(ON_ACTION_PLAY, {action = slot4})
+    slot0:applyActiveData(slot2)               -- ← stopDrag 在这里面（live2ddrag.lua:444/464/484）
+```
+⇒ **真源顺序也是「先播、后 stopDrag」**（stopDrag 在 `applyActiveData` 里）。
+⇒ 真正的差别是：**真源的 `applyActiveData` 不经过 `:240` 门控** ⇒ stopDrag **一定执行**；
+   而我们的 stopDrag 放在 `play()` **内部** ⇒ 门控一 `return false` 它就没机会执行。
+
+### 正确修法
+把 `__l2ApplyStopDrag` 从 `play()` 内部（`:7981`）移到 **`applyActiveData` 等价路径**
+（我们的 `:13978` / `:13996` / `:14049` / `:14067` 等 `play(am.action)` 调用点处，
+即「drag 行触发动作」那条链）—— 与真源 `applyActiveData` 的位置对应。
+⚠️ **不要**上移到 `play()` 入口：那会让 stopDrag 在「动作选择栏播任意动作」等路径也被触发，
+   语义比真源宽。
 
 ⚠️ 风险：动的是**核心播放路径**（所有动作播放都经过 `play()`），
    需验证：① 拖动中播动作 ⇒ stopDrag 执行且 `dragging` 清零；
