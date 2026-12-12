@@ -35371,3 +35371,77 @@ SIREN 的 `writesParam` 判的是「**这个参数要不要写进模型**」，
 - 探针已修两个错误，但「按 clearer 是否驱动」这一层还不够 —— 多数模型找不到干净的 clearer
 - **符纸的修复（§667）不受影响**：它是用户实测确认过的（9/9 保留 + 阴性对照）
 - 全库泛化验证**尚无定论**，需要先解决「怎么定义状态位」这个判据问题
+
+
+## §674 P0-c 结案：`GetDragPart` 没有可见性过滤，任务描述的前提是错的
+
+### 任务原描述（`docs/PLAN_V17_CLOSURE.md` / 目标）
+> 根因（已用 C# 反汇编确认）：`Live2dChar.GetDragPart()` @RVA 0x3B83482 的逻辑是
+> 「射线检测命中的 drawable 名字 → DragParts.IndexOf(name) → 取 max(index+1)」，
+> 即游戏侧拿到的是**当前可见的那一张**（TouchDrag8），不是几何位置上的 TouchDrag6。
+> 修法：几何命中后过滤掉 `core.getDrawableDynamicFlagIsVisible(idx)===false` 的 drawable。
+
+### 🔴 反汇编逐条核实：**没有可见性过滤**
+
+**`Live2dChar.GetDragPart` @0x3B83482 的完整调用链**：
+```asm
+0x3B834DC  call 0x69FD09C   ; UnityEngine.Input.get_mousePosition
+0x3B834FA  call 0x6914D2F   ; UnityEngine.Camera.ScreenPointToRay
+0x3B8354D  call 0x59DFC6E   ; Live2D.Cubism.Framework.Raycasting.CubismRaycaster.Raycast
+...（遍历 hits）
+0x3B83612  call 0x4361401   ; Array.IndexOf(DragParts, hitName)
+0x3B83617  lea  ecx, [rax+1]        ; idx + 1
+0x3B8361A  cmp  r13d, ecx
+0x3B8361D  cmovg ecx, r13d          ; ecx = max(acc, idx+1)
+0x3B83621  test eax, eax
+0x3B83623  cmovns r13d, ecx         ; if (idx >= 0) acc = ecx
+0x3B83627  inc  r15d                ; 下一个 hit
+0x3B83635  mov  eax, r13d           ; return acc
+```
+
+**`CubismRaycaster.Raycast` @0x59DFC6E**：
+```asm
+0x59DFDD4  call 0x69796B2   ; UnityEngine.Behaviour.get_enabled
+0x59DFE95  call 0x59DFFB8   ; CubismRaycaster.RaycastDrawable
+```
+
+**`CubismRaycaster.RaycastDrawable` @0x59DFFB8**：
+```asm
+0x59E0024  call 0x59D8850   ; CubismRenderer.get_Mesh
+0x6950712  call ...         ; Mesh.get_bounds
+0x59E032F  call 0x59E032F   ; LineExtentBoxIntersection   ← 射线 vs 包围盒
+0x69543B0  call ...         ; Mesh.get_triangles
+0x695112E  call ...         ; Mesh.get_vertices
+```
+⇒ **纯几何射线-三角形相交测试。全程没有 `getDrawableDynamicFlagIsVisible`、
+   没有 alpha、没有 opacity 判断。**
+
+### 结论
+| 说法 | 判定 |
+|---|---|
+| 目标描述：「游戏拿到当前可见的那一张」 | ❌ **无依据** |
+| 真源：几何射线相交 + `Array.IndexOf` + `max` | ✅ 反汇编逐条确认 |
+| 现有 `hitAll` 用几何四边形判定 | ✅ **与真源等价，不需要改** |
+
+### 为什么 `:114` 的注释是对的
+`gallery_src/l2d_hittest.js:113-115` 写着：
+```js
+/* ── 含点候选：几何包住该点的可用框 ──
+⚠️ 不判 vis（S1146 铁证：游戏的 OnDynamicDrawableData 从不调
+OnDrawableVisiblityDidChange ⇒ MeshRenderer.enabled 恒 true ⇒ 判定区恒可点）。 */
+```
+**这条注释与本次反汇编完全一致**：
+- Lua 侧全库只有 `OnDynamicDrawableData` 的 getter/setter，**没有 `OnDrawableVisiblityDidChange`**
+- `RaycastDrawable` 确实不判 vis
+⇒ **现有实现是正确的，`P0-c` 不该按原方案改。**
+
+### 那符纸重播的障碍②是什么
+`P0-c` 这个假设**已被否证**。符纸重播的实际修复路径见 §667
+（根因是页面消费侧 `endValues[keyAct]` 的动作名匹配，不是 drawable 可见性）。
+
+### 已排除的假设（不要再重跑）
+```
+✗ 「GetDragPart 按可见性过滤」          —— 反汇编证否
+✗ 「CubismRaycaster 判 alpha/opacity」  —— RaycastDrawable 只有几何三角形测试
+✗ 「MeshRenderer.enabled 会随可见性变」 —— Lua 侧无 OnDrawableVisiblityDidChange 订阅
+```
