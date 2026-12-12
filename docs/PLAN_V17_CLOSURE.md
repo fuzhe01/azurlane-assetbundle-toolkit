@@ -346,3 +346,56 @@ if uv1(slot0, slot4, slot8 or false) then     -- uv1 = playAction（含 :240 门
 ### 已知连带（同源，可能一并暴露）
 - `:20813` `window.__l2GetTouchPart` **未注册**（注释自述）⇒ 空白点击分支的
   「是不是触摸部位」判据失效 ⇒ 退化成「不播 main_N」。属另一处缺口，未修。
+
+
+---
+
+## V17-d：参数量程钳制（2026-12-12，方案待实施）
+
+### 现状（实测）
+```
+look 通道 index.html:9550-9588：v = eyeT.x × factor(30/10/1)
+量程来自 prange(id, factor)  →  l2d_hud.js:65
+  prange 当前用 **moc3 参数自身的 min/max**（core.getParameterMinimum/MaximumValueById）
+  查不到 ⇒ 回退 [-factor, factor]（即 ±30/±10/±1）
+```
+⇒ 与游戏量程无关。实测越界：
+```
+bulaimodun_5  ParamAngleX    24.03  vs 游戏量程 [-20, 20]   ⚠️
+              ParamEyeBallX   0.80  vs [-0.1, 0.1]          ⚠️（8 倍）
+bunao_3       ParamAngleX    24.03  vs [-15, 15]            ⚠️
+```
+
+### 数据已就绪
+`scripts/build_para_range.py` → `Output/gallery_v2/ship_para_range.json`
+（94 模型 / 258 参数条目 / 8482 B，源自 `azdata_ship_skin_template.json` 的
+**字典形态** `l2d_para_range`，真源 `live2dpainting.lua:170` 的 `type(x)=="table"` 只认这个）。
+
+### 接法（最小侵入）
+```
+① index.html 新增 loadParaRange()：读 Output/gallery_v2/ship_para_range.json，
+   按当前模型 key 取子表（{参数名: [min,max]}），挂在 window.__l2ParaRange
+② l2d_hud.js 的 createHudParams 增加可选依赖 getParaRange()
+   prange(id, factor) 查表顺序改为：
+     查 getParaRange()[id]  →  命中 ⇒ 用它（**游戏量程**）
+     否则 → moc3 min/max → 否则 [-factor, factor]（现状回退）
+③ 缓存 _rangeCache 必须按「模型键」失效（切皮肤要重算）
+```
+
+### 真源依据
+```
+C# FixedReactRange @0x3B83D97：react 激活 ⇒ 参数钳进 [min,max]（来自 paraRanges 字段 0xE0）
+live2dpainting.lua:169-175：SetParaRange(name, range) ← 皮肤配置 l2d_para_range
+```
+
+### 验收（必须全过）
+1. **生效证据**：`probe_para_range_effect.py` 在 4 个抽样模型上「越界参数数」从 22 → 0
+2. **阴性对照**：把 `window.__l2ParaRange` 置空 ⇒ 越界数回到 22（判据有区分力）
+3. **不误伤**：没有量程数据的模型（94 之外的 206 个）行为不变（仍走 moc3 min/max）
+4. **画面回归**：五模型 `p36 f0`；`feiteliekaer_4` 符纸重播判据仍 PASS
+5. **审核签字 PASS**
+
+### 风险
+- `prange` 是**每个参数每次查一次**的热路径（有 `_rangeCache`），加一层查表要保证 O(1)。
+- 游戏量程可能比 moc3 min/max **更窄**（如 ParanEyeBallX: 游戏 [-0.1,0.1] vs moc3 可能 [-1,1]）
+  ⇒ 视觉上眼睛转动幅度会**变小**。这是**符合真源**的，但用户会看到变化，需提前说明。
