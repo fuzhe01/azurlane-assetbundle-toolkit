@@ -1,6 +1,6 @@
 # 碧蓝航线 AssetBundles 解包项目 — 进度总结
 
-**生成时间**: 2026-12-11（§2.23~2.25 三轮修正合并；480→407 行）
+**生成时间**: 2026-12-12（§2.26 点击写目标通道返工完成；6 模型 p36 f0，三消费方复核一致）
 
 > **📦 历史流水已外迁**（2026-11-29 ~ 12-04 的已完成记录，原第 5-211 行）
 > → [docs/archive/PROJECT_STATUS_历史流水_20261129-1204_外迁_20261211.md](docs/archive/PROJECT_STATUS_历史流水_20261129-1204_外迁_20261211.md)
@@ -123,6 +123,18 @@
 `down` 只决定按下(`:1403`)/松开(`:1413` 位移<30px、`:1414` <0.5s)触发，不决定写不写目标值。
 `:483` 当场 `setTriggerActionFlag(false)`，`:1327` 冷却=`limit_time` 秒。
 `revert<=0` 时永不回弹（`:283` 只在 `revert>0` 设 `parameterToStart`，`:928` 无它则 `checkReset` 不动作）。
+
+📌 **最终回归（2026-12-12，全部 `B7 p36 f0`）**：
+   `pizibao_2` / `beilaosenlin_2`（含目标形态：b0/A1、rttrue、pr1/RARA、mm0=集合全等）
+   / `guanghui_7` / `wuzang_3` / `qiye_10` / `suweiaitongmeng_3`。
+   六个静态判据全 EXIT=0（click_target_wiring / 11_rows_valuechain /
+   selftest_static_audit / probe_hit_coverage / judge_5_rows / inline_js_syntax）；
+   deploy --check 37/37 漂移 0；.diag 卫生 PASS；无 Edge 残留。
+
+📌 `unknown(:707)` 独立审核（chk-707c，2026-12-12）倾向**丢寄存器**：
+   `offsetDragX/Y` 全 16 处用途中**写进 parameterTargetValue 的是 0 处**；
+   若 `:707` 真死，401 条 offset 非零拖动行主参数全程 0 写入 ⇒ 与配置冲突。
+   仍差铁证（原 Lua `:698-704` / 活体拖动对比）⇒ 维持开放，不改代码。
 
 ⚠️ 未闭环（三项）：
 ① `unknown(:707)` —— 真源 `live2ddrag.lua:706-707` 的 `if slot1 then` 恒假（`:693 slot1=nil`
