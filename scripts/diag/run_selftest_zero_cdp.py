@@ -27,6 +27,8 @@ import sys
 import time
 import urllib.request
 
+import chrome_tree  # 2026-12-12 补：原脚本漏 import，运行即 NameError
+
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 
 ROOT = r'D:\azurlane-assetbundle-toolkit'

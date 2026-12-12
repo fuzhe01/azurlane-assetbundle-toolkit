@@ -114,7 +114,7 @@
 
 批 1-13 自检（`audit_b1to13_selfcheck.py`）**11/13**；批 1/2 的 ❌ = 已知限制如实记录，其余 11 项 ✅。
 
-📌 批 4-13（`audit-batch4-13`）：批 9 **语法假绿真修**（ast.parse→实跑读载荷：共同3900/我方零漏/社区多133），其余真绿；批 16（`audit-batch16`）PASS + 修 import 副作用；批 17 总签字 v2（`docs/BATCH17_SIGNOFF_v2.md`）PASS——旧 PASS 被反证作废，7 出口 undefined 真根因 = try 块吞异常/回调内按条件注册，诊断出口不影响功能。
+📌 批 4-13（`audit-batch4-13`）：批 9 **语法假绿真修**（ast.parse→实跑读载荷：共同3900/我方零漏/社区多133），其余真绿；批 16（`audit-batch16`）PASS + 修 import 副作用；批 17 终案 `docs/BATCH17_SIGNOFF_v3.md`——**v2 作废**：独立实测（wincu 真实窗口，run_selftest.ps1）7 出口 6/7 存在、`__l2BootErr=null`，反证的 undefined 是故障探针假象（headless `rowsN=-1`）；产品代码无需改。
 
 ## 2.26 剩余 11 行定性 + `type=2 + at.target` 点击写目标（2026-12-11）✅
 
