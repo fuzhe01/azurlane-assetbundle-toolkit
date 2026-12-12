@@ -1920,7 +1920,9 @@ def st_l2d_configs(approved):
 #       （另一份 ship_skin_template.json 是字符串形态，真源会全跳过）
 #    消费方：C# FixedReactRange(0x3B83D97) 按 paraRanges 钳 react 期间的参数
 #    ⚠️ 本轮只落**数据**；页面侧的钳制（look/react_pos 两通道）尚未接 ⇒ 先备料
-('build_para_range.py',                  'ship_para_range.json', 10_000, ['--apply']),
+#    ⚠️ 第三项是**产物最小字节数**（不是 mtime 秒数）：实测产物 8482 B ⇒ 阈值须 < 8482，
+#       否则该步每次必判 TOO_SMALL、阶段不可能全绿（audit-para-apply 抓出）
+('build_para_range.py',                  'ship_para_range.json', 1_000,  ['--apply']),
         ('build_cg_slots.py',                   'index.json',        1_000,  ['--apply']),
         #   ⚠️ 审核修：原写 'cg_slots.json' 是错的 —— 该脚本 L165 写的是
         #      **.diag/cg_slots.json**（gitignored 中间件），

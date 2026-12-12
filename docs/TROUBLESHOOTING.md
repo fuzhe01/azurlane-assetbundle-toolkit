@@ -34102,3 +34102,66 @@ bunao_3      ParamAngleX    24.03  vs [-15, 15]            ⚠️
 **探针之间必须隔离**：前一个 headless Edge 残留会让后一个随机 `ConnectionResetError`
 （实测 D33 判据单独跑 PASS、批量跑 FAIL）。已把清残留内建到
 `verify_talisman_retrigger.py`，`gen_symptom_list.py --check` 也改为逐条隔离。
+
+
+## §658 D33 stopDrag **永远不执行**：我们的调用顺序与真源相反（2026-12-12）
+
+### 现象
+`scripts/diag/verify_d33_positive.py`（D33 判据）**3/6 FAIL**（flaky），
+且在 `--check` 批量跑与单独跑之间表现不一致。
+
+### 诊断（页面真调用）
+```
+初始:   dragging=false  hasDragDown=false  stopApplied=0
+拖动后: dragging=true   hasDragDown=false  stopApplied=0
+播idle: before=0, played=true
+播后:   dragging=true   stopApplied=0     ← stopDrag 根本没执行
+```
+⇒ 拖动态建立了（`dragging=true`），但播动作**没有**收尾它。
+
+### 根因：**stopDrag 的调用顺序反了**
+真源 `live2ddrag.lua:443-444`：
+```lua
+slot0:triggerAction()
+slot11()          -- slot11 = function() if uv0:isApplyStopDrag() then uv0:stopDrag() end end
+```
+⇒ **stopDrag 在「请求播动作」之前/同期就执行**，把当前拖动（及 `isPlaying`）收掉，
+   随后的播放门控自然放行。
+
+真源播放门控 `live2dpainting.lua:240`：
+```lua
+if not slot0.isPlaying or slot2 then    -- 只有「没在播」或 force 才切
+```
+
+我们（`gallery_src/index.html`）：
+```
+:7620  const play=(g,pr)=>{
+:7648    if(!(...playinggate...)){        ← 门控在此
+:7653      if(_pg && isPlayingNonIdle(_pg) && !_isForce && _pg!==_tgt){
+:7662        return false;                 ← ★ 拖动中播动作 ⇒ 在此直接返回
+:7981    if(typeof window.__l2ApplyStopDrag==='function'){ window.__l2ApplyStopDrag(g); }   ← stopDrag 在这之后
+```
+⇒ **门控先 return，stopDrag 永远没机会执行** ⇒ `dragging` 一直挂着
+（真源语义：拖动中播动作 ⇒ 拖动被收尾）。
+
+### 为什么 flaky
+`isPlayingNonIdle(_pg)` 取决于**当前组**：
+- 当前组是 idle 类 ⇒ 门控放行 ⇒ stopDrag 执行 ⇒ PASS
+- 当前组是 touch_drag* 等非 idle ⇒ 门控拦下 ⇒ stopDrag 不执行 ⇒ FAIL
+⇒ 拖动建立后当前组是什么，取决于本次点击落在哪个区 ⇒ 随机。
+
+### 修法（方案，待审核）
+把 `__l2ApplyStopDrag` 的调用**从 `play()` 内部移到门控之前**（`play()` 入口先收尾拖动，
+再判 playing gate）—— 与真源 `triggerAction() → slot11() → 播` 的顺序一致。
+
+⚠️ 风险：动的是**核心播放路径**（所有动作播放都经过 `play()`），
+   需验证：① 拖动中播动作 ⇒ stopDrag 执行且 `dragging` 清零；
+   ② 非拖动时播动作 ⇒ stopDrag 不误执行（`had` 判据已在 `:18419`）；
+   ③ 门控语义不变（动作播到一半被打断仍被拦）；
+   ④ 回归：五模型 `p36 f0` + 符纸重播判据仍 PASS + `verify_d33_positive.py` 连跑 ≥5 次全 PASS。
+
+### 连带（同一处顺带发现）
+`__l2ApplyStopDrag` 内部 `:18418` 的 `had = dragDown || dragging` 读的
+`dragDown`/`dragging` 是 `:18278` 那个函数作用域的 `let` 变量（`:18333`/`:18335` 赋值）——
+与出口定义同作用域，闭包正常，**不是** TDZ 问题（与 `play()` 里 `typeof dragDown` 恒 undefined
+那个坑不同：那个在 `play()` 的作用域外读不到）。
