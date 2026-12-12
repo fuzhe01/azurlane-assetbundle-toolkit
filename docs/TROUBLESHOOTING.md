@@ -35128,3 +35128,74 @@ git show 5d9ac30:scripts/extract_motions.py
 理论上该命中，实测 main_2 输出 0 个 type=2。
 ⚠️ 对**恒值曲线**（Param162 全程 0）阶梯与线性结果相同，所以此处无实际影响。
 对**真跳变曲线**是否有影响，需单独取证（本轮未做）。
+
+
+## §671 全库状态位需求定量：7048 个参数确实需要（符纸只是其中 3 个）
+
+### 判据来源（逐字核对真源 `live2ddrag.lua:631-664`）
+```lua
+slot0.updateParameterUpdateFlag = function(slot0)
+  if     type == DRAG_CLICK_ACTION(2)         then flag = true
+  elseif type == DRAG_RELATION_IDLE(5)        then <条件判定>
+  elseif type == DRAG_DOWN_TOUCH(8)           then flag = true
+  elseif type == DRAG_LISTENER_EVENT(7)       then flag = true
+  elseif type == DRAG_ANIMATION_PLAY(10)      then flag = true
+  elseif type == DRAG_WITH_PARAMETER_MOVE(13) then flag = true
+  elseif type == DRAG_MOVE_DOWN_UP(14)        then flag = true
+  elseif type == DRAG_GAME_XIAQI(15)          then flag = true
+  else                                             flag = false     ← 其余全部
+  end
+end
+```
+⇒ **白名单 = {2, 5, 8, 7, 10, 13, 14, 15}**，其余（含 `1=DRAG_TIME_ACTION`）走 `else` ⇒ 不需要。
+
+⚠️ SIREN 的注释只点名了 `3/4/6/9/11/12`，**实际真源 `else` 覆盖更多**（含 `1`）。
+   这条差异让 126 个参数从「无法判定」变成「明确不需要」。
+
+### 全库定量结果（`check_state_param_types.py`）
+```
+真需要状态位（type 在白名单）  : 7048 个
+不适用（SDK 分区 / else 分支） : 10729 个
+无法判定                       : 0 个
+```
+按模型排序（真需要个数）：
+```
+yunxian_2      214      nabulesi_2    153
+...
+feiteliekaer_4   8      ← 符纸的 Param162/163/164 在其中
+```
+
+### feiteliekaer_4 的 8 个（含符纸）
+```
+Param162  type=[2]  writers=touch_drag7,touch_drag8
+Param163  type=[2]  writers=touch_drag6,touch_drag7,touch_drag8
+Param164  type=[2]  writers=touch_drag8
+... 另 5 个
+```
+⇒ **符纸只是 7048 个里的 3 个**。修复符纸的那个改动（§667：从动作名匹配改为状态位）
+   方向是对的，但只覆盖了 `l2d_behavior.stateParams` 里已收录的参数。
+
+### 两个匹配方式的关键教训
+```
+✗ 第一版：参数名 → ship_l2d.json 的 `parameter` 字段
+   ⇒ 17244 个「无法判定」。原因：该字段存的是**动作名**（'touch_drag6'）或 'empty'，
+     不是参数名（'Param162'）。符纸行就是 parameter='empty' + action_trigger.action='touch_drag6'。
+✓ 正确：参数名 → 写它的动作（来自 motion3 writers）→ 该动作的行 → action_trigger.type
+```
+
+### 与 SIREN 的机制差异（结论）
+| 维度 | SIREN | 我们（现状） |
+|---|---|---|
+| 判定 | **运行时读行 type**（`writesParam()`） | 静态扫 `l2d_behavior.stateParams`（事后归纳） |
+| 覆盖 | 所有 type 在白名单的行 | 只有被 `stateParams` 收录的参数 |
+| 写入时机 | 每帧两阶段（before/after） | `stateParams` 钉值 |
+
+⇒ **7048 这个数字说明「事后归纳」覆盖不足**。
+   正确做法是移植 SIREN 的运行时 type 判定（`writesParam`），而不是继续补 `stateParams`。
+
+### 工具
+```bash
+py -3 scripts/diag/audit_state_param_persist.py --json .diag/state_persist_audit.json
+py -3 scripts/diag/check_state_param_types.py                    # 全库汇总
+py -3 scripts/diag/check_state_param_types.py --model <名>       # 单模型明细
+```
