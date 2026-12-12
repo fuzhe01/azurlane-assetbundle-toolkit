@@ -196,21 +196,42 @@ if slot0.live2dData:GetShipSkinConfig().l2d_para_range ~= nil
 ```
 ⇒ **量程来自皮肤配置的 `l2d_para_range`，且必须是 table 形态**。
 
-### 🔴 我们的数据现状
-| 来源 | `l2d_para_range` 形态 | 行数 |
+### 我们的数据现状（2026-12-12 精确分类）
+| 来源 | 形态分布 | **有效量程（字典）** |
 |---|---|---|
-| `inputs/azdata/ship_skin_template.json` | **字符串**（如 `"ParamEyeBallY"`） | 96 行有该字段 |
-| `inputs/azdata/azdata_ship_skin_template.json` | **字典**（如 `{"ParamAngleX":[-15,15], ...}`） | 94 行 |
+| `inputs/azdata/ship_skin_template.json` | 空串 2791 + **非空字符串 95** + list 1 | **0** |
+| `inputs/azdata/azdata_ship_skin_template.json` | 空串 2769 + **字典 94** | **94** |
 | `inputs/azdata/ship_l2d.json`（3900 行交互区表） | 无此字段 | 0 |
 | **我们的导出产物**（`index.json` / `ship_l2d_map.json`） | **完全没有** | **0** |
 
-⇒ 两份社区快照形态不一致，而真源只认 **table 形态** ⇒ 字符串形态那份**在游戏里会被跳过**。
-⇒ **我们的导出链根本没有 `l2d_para_range` ⇒ 参数量程钳制缺失。**
+⚠️ **先前一处口径错误已更正**：「96 行有该字段」被当成了「96 行有效量程」——
+   实际上绝大多数是**空串 `''`**，而 `ship_skin_template.json` 的 95 个非空字符串
+   （如 `"ParamEyeBallY"`）是**另一种语义**（不是 `{参数名: [min,max]}`），
+   真源 `type(x)=="table"` 会把它们**全部跳过**。
+⇒ **唯一有效的量程来源 = `azdata_ship_skin_template.json` 的 94 个字典**。
 
-⚠️ **需要 A 级依据才能定案**：
-- 哪个形态是当前游戏版本真正用的？（两份快照都是 2026-09-13 / 游戏 9.7.381，形态却不同）
-- 量程缺失的影响面（多少皮肤、多少参数受影响）？
-⇒ 列为待查项，**不擅自改**（照搬其中一份可能引入错误钳制）。
+### 影响面（实测）
+- 94 行有效量程，其中 **88 个 prefab 是有 Live2D 的皮肤**（63 个在 `ship_l2d_map.json` 里）
+- 受限参数 **15 个**（去重）：
+  `ParamAngleX/Y/Z`、`ParamAngleYB`、`ParamAngleZ2`、`ParamBodyAngleX/Y`、
+  `ParamEyeBallX/Y`、`ParamNeckZ`、`ParamNeckZ2`、`ShentiX/Y`、`ZhunxingX/Y`
+- 样本：`hailunna_4` → `{ParamAngleX:[-15,15], ParamAngleY:[-15,15],
+  ParamBodyAngleX:[-8,8], ParamBodyAngleY:[-8,8], ParamEyeBallX:[-0.4,0.2], ParamEyeBallY:[-0.4,0.4]}`
+⇒ 全是**姿态/视线/身体角度**类参数 —— 即游戏里「角色朝向被限制在一定角度内」的机制。
+⇒ **我们的实现没有这层钳制 ⇒ 这些皮肤的身体/视线角度可以超出游戏限制。**
+
+### 消费链（已从 C# 侧确认，只有一个消费者）
+```
+皮肤配置 l2d_para_range (字典)
+  → live2dpainting.lua:170-173  SetParaRange(name, range)   ← type=="table" 门控
+  → C# this->paraRanges[name] = [min,max]                  ← 字段 0xE0
+  → FixedReactRange (RVA 0x3B83D97)                        ← **唯一消费者**
+      react 激活 ⇒ 参数钳进 [min,max]
+```
+⚠️ Lua 侧 `live2d.lua:559` / `live2dpainting.lua:590` 只是 `slot0.paraRanges = slot0.liveCom.paraRanges`
+（**只赋值不读**）⇒ 量程的钳制**完全在 C# 侧**。
+⇒ **缺口是两段**：① 数据（94 条量程没导出）② 钳制（react 时不钳）。
+   而 react 本身还缺第三段门控（`reactMotions`，见 §四之四）⇒ **三段同源**。
 
 ---
 
