@@ -34275,3 +34275,55 @@ powershell -NoProfile -ExecutionPolicy Bypass -File ...    → 正常，p36 f0
 $b=[System.IO.File]::ReadAllBytes($f); $b[0] -eq 0xEF -and $b[1] -eq 0xBB -and $b[2] -eq 0xBF
 ```
 凡仓库里含中文的 `.ps1` 都该满足这条（`scripts/**/*.ps1`）。
+
+
+## §661 参数量程钳制（V17-d）：14 → 0 的关键是「先查游戏量程」
+
+### 症状
+look 跟随把参数推出游戏量程（实测 22 处越界）：
+```
+bulaimodun_5  ParamAngleX    24.03  vs 游戏量程 [-20, 20]
+              ParamEyeBallX   0.80  vs [-0.1, 0.1]（8 倍）
+bunao_3       ParamAngleX    24.03  vs [-15, 15]
+```
+
+### 根因
+`l2d_hud.js:65` 的 `prange(id,factor)` 用的是 **moc3 参数自身的 min/max**
+（`core.getParameterMinimumValueById`），查不到才回退 `[-factor, factor]`。
+**moc3 的 min/max 是模型自身取值范围，不是游戏给该皮肤设定的量程。**
+游戏用皮肤配置 `l2d_para_range` 把它进一步收窄。
+
+### 修法（三处）
+```
+① scripts/build_para_range.py → ship_para_range.json
+   （94 模型 / 258 条目，源自 azdata_ship_skin_template.json 的**字典形态**）
+② l2d_hud.js  prange 增加 getParaRange() 依赖，查表顺序：
+      游戏量程命中 ⇒ 用它
+      否则 ⇒ moc3 min/max（94 个无关模型行为不变）
+      否则 ⇒ [-factor, factor]
+③ index.html  loadParaRange() + __l2SetParaRangeOf(key)
+   在统一加载点 Promise.all 里 await，按 sk.key 设子表
+```
+
+### 🔴 必须同时做的（否则切皮肤串值）
+`_rangeCache` 在 `l2d_hud.js` 模块内，只有 `reset()` 会清。
+**全页此前从未调过 `_hudApi.reset()`** ⇒ 切皮肤后沿用上一个模型的量程。
+⇒ 在 `renderLive2D` 入口（`stopLive2D()` 之前）加：
+```
+window.__l2HudApiRef.reset()    // 清 _rangeCache 与补间表
+window.__l2ParaRange=null       // 未加载新表前不误用旧表
+```
+这属于项目「状态属主契约表」里的 **B 类（跨模型共享，换模型必须显式清）**。
+
+### 判据（实测）
+```
+保留量程：合计越界参数数 = 0    （ParamAngleX 20 vs [-20,20] 在范围内）
+阴性（清空 __l2ParaRange）：合计越界参数数 = 22  ⇒ 判据有区分力
+按模型取值：bulaimodun_5 → ParamAngleX[-20,20]；guanghui_9 → ParamAngleX[-15,15]
+零回归：feiteliekaer_4 / wuzang_3 / qiye_10 全 p36 f0；
+       符纸重播判据 PASS、D33 判据 PASS
+```
+
+### ⚠️ 用户会看到的变化
+游戏量程**比 moc3 min/max 窄**（如 ParamEyeBallX 游戏 [-0.1,0.1] vs moc3 可能 ±1）
+⇒ 眼睛/头部跟随幅度会**变小**。这是**符合真源**的行为，不是退化。

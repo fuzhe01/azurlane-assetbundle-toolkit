@@ -2639,6 +2639,33 @@ function loadSkinCfg(){ return _skinCfgP||(_skinCfgP=(async()=>{
 /* 同步查询出口（`CheckStopDrag` 在同步路径里调，不能 await） */
 try{ window.__skinCfgOf=(key)=>{ try{ return SKIN_CFG[String(key||'')]||null; }
   catch(e){ return null; } }; }catch(e){}
+
+  /* 🔴 2026-12-12 V17-d：参数量程表（游戏皮肤配置的 `l2d_para_range`）。
+     ## 为什么需要
+     真源 `live2dpainting.lua:169-175` SetParaRange 把皮肤配置的量程写进
+     C# `paraRanges`(字段 0xE0)，而 `FixedReactRange`(RVA 0x3B83D97) 在 react 激活时
+     把参数**硬钳进 [min,max]**。我们此前完全没有这层 ⇒ 实测 look 跟随把参数推出游戏量程
+     （bulaimodun_5 ParamAngleX 24.03 vs [-20,20]、ParamEyeBallX 0.80 vs [-0.1,0.1]）。
+     ## 数据来源
+     `Output/gallery_v2/ship_para_range.json`（scripts/build_para_range.py 产出）
+     ← `azdata_ship_skin_template.json` 的**字典形态** l2d_para_range
+     （另一份 ship_skin_template.json 是字符串形态，真源 type(x)=="table" 会跳过）。
+     ## 结构
+     { 模型key: { 参数名: [min, max] } }   （94 模型 / 258 参数条目） */
+  let PARA_RANGE = Object.create(null);
+  let _paraRangeP = null;
+  function loadParaRange(){ return _paraRangeP||(_paraRangeP=(async()=>{
+    try{ const r=await fetch('./ship_para_range.json?v='+ASSET_VER,{cache:'no-store'});
+      if(!r.ok) return {};
+      const j=await r.json(); return (j&&typeof j==='object')?j:{}; }catch(e){ return {}; }
+  })().then(j=>{ PARA_RANGE=j; return j; })); }
+  /* 同步出口：按当前模型 key 取子表；切皮肤时必须重新调一次（hud 侧 _rangeCache 也随之 reset） */
+  try{ window.__l2SetParaRangeOf=(key)=>{
+    try{ window.__l2ParaRange = PARA_RANGE[String(key||'')]||null;
+      return window.__l2ParaRange ? Object.keys(window.__l2ParaRange).length : 0; }
+    catch(e){ window.__l2ParaRange=null; return -1; }
+  }; }catch(e){}
+  try{ window.__l2LoadParaRange=loadParaRange; }catch(e){}
 let _wordP=null, SW={m:{},w:{},L:{}};
 function loadWords(){ return _wordP||(_wordP=(async()=>{
     try{ const r=await fetch('./skin_words.json?v='+ASSET_VER,{cache:'no-store'}); if(!r.ok) return null;
@@ -3996,6 +4023,18 @@ async function renderLive2D(s, sk){
   try{ window.__l2WarmCurves&&window.__l2WarmCurves(); }catch(e){}
   const model=s.live2dSkins.includes(sk.key)?sk.live2d:'';
   if(!model){viewEl.innerHTML='<div class="note">该皮肤无 Live2D 模型</div>';return;}
+  /* 🔴 2026-12-12 V17-d：换模型必须清「游戏量程」缓存（B 类跨模型共享状态）。
+     ## 为什么必须在这里
+     `l2d_hud.js` 的 `prange` 有 `_rangeCache`（参数名 → [lo,hi]），
+     而 `_rangeCache` 只有 `reset()` 会清 —— 全页此前**从未调过 `_hudApi.reset()`**
+     ⇒ 切皮肤后沿用上一个模型的量程（串值）。
+     ## 顺序
+     ① reset() → 清 _rangeCache 与补间表
+     ② __l2ParaRange 置空 → 未加载新表前不误用旧表
+     新表的设置在下面 Promise.all(loadParaRange()) 的 then 里（按 sk.key 取子表）。 */
+  try{ if(window.__l2HudApiRef && typeof window.__l2HudApiRef.reset==='function')
+         window.__l2HudApiRef.reset(); }catch(e){}
+  try{ window.__l2ParaRange=null; }catch(e){}
   stopLive2D();
   if(location.protocol==='file:'){
     const tex=P+model+'/texture_00.png';
@@ -10174,7 +10213,11 @@ window.__l2MotionTime = function(){
        计数只算「模型里真的有的组」，否则会把表里其它类别（战斗/强化…）算进来说话数虚高。 */
     /* 2026-12-12：`loadSkinCfg()` 必须一起 await —— `CheckStopDrag` 读 `__skinCfgOf` 是同步调用，
        不提前加载就恒 null（4 个 l2d_ignore_drag 皮肤的强制结束拖动永不生效）。 */
-    Promise.all([loadVoiceMap(), loadWords(), loadCostumeMap(), loadTouchAreaMap(), loadSkinCfg()]).then(([m])=>{ const e=m[sk.key]||{}, map=e.l2d||{};
+    Promise.all([loadVoiceMap(), loadWords(), loadCostumeMap(), loadTouchAreaMap(), loadSkinCfg(), loadParaRange()]).then(([m])=>{
+      /* 🔴 2026-12-12 V17-d：按当前模型 key 设置游戏量程子表（供 hud 的 prange 用）。
+         必须在模型开始渲染前设好，否则 _rangeCache 会先按 moc3 min/max 缓存住。 */
+      try{ if(typeof window.__l2SetParaRangeOf==='function') window.__l2SetParaRangeOf(sk.key); }catch(e){}
+      const e=m[sk.key]||{}, map=e.l2d||{};
       for(const g in map) if(Array.isArray(map[g])&&map[g].length)
         voice[g]=map[g].map(p=>new URL(P+p,location.href).href);
       const vp=document.getElementById('l2Voice');
@@ -13153,7 +13196,13 @@ window.__l2MotionTime = function(){
        `paramExec`（123 处引用）/ `_getParam`（局部）/ `_ensureSaveParamsHook`（状态耦合）
          刻意留在原处，理由见 WF-69。 */
     const _hudApi = (window.L2DHud && window.L2DHud.createHudParams)
-      ? window.L2DHud.createHudParams({ getCore: ()=>core })
+      /* 🔴 2026-12-12 V17-d：把「游戏皮肤量程」注入 hud 的 prange。
+         getParaRange() 返回当前模型的 {参数名:[min,max]}（由 loadParaRange 设置），
+         查不到时 hud 内部回退 moc3 min/max —— 见 l2d_hud.js 的 prange 注释。 */
+      ? window.L2DHud.createHudParams({
+          getCore: ()=>core,
+          getParaRange: ()=>{ try{ return window.__l2ParaRange||null; }catch(e){ return null; } }
+        })
       : null;
     if(!_hudApi){
       try{ window.__l2HudApiMissing=true; }catch(e){}

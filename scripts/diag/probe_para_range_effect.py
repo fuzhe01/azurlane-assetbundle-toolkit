@@ -81,6 +81,12 @@ def main():
                     break
                 time.sleep(0.5)
             time.sleep(9)
+            if '--negative' in sys.argv:
+                # 阴性对照：把游戏量程表置空 ⇒ prange 回退 moc3 min/max ⇒ 应重新越界
+                print('  [NEG] 清空 __l2ParaRange') 
+                pg.ev('window.__l2ParaRange=null')
+                pg.ev("(function(){try{window.__l2HudApiRef&&window.__l2HudApiRef.reset&&window.__l2HudApiRef.reset();}catch(e){}return 1})()")
+                time.sleep(1)
             names_js = json.dumps(sorted(pr.keys()))
             rd = READ.replace('__NAMES__', names_js)
             # 这些参数（ParamAngleX/ParamEyeBallX…）**没有动作曲线**，
