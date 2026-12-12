@@ -394,12 +394,56 @@ live2d.lua:952  changeActionIdle:
 | `GetDrawablePart` | `0x3B83A08` | `GetDrawableIndex(name)` → Transform |
 | `.cctor` | `0x3B8440A` | `DragCheckRate = 1.0f`（§七） |
 
-### 🔴 本轮挖出的三个缺口（都需 A 级依据定案）
-1. **参数量程数据链缺失**（§四之二）：`l2d_para_range` 两份社区快照形态不一致，真源只认 table。
-2. **reactMotions 门控缺失**（§四之四）：无「哪些动作触发 react」这层。
-3. **react 路径量程钳制缺失**（§四之三）：react 时参数可跑出 `[min,max]`。
+### 🔴 本轮挖出的 react 链缺口（**已实测量化**）
 
-三者同源 ⇒ 先补数据，再补门控与钳制。
+#### 缺口 ①：参数量程数据链缺失（§四之二）
+`l2d_para_range` 的**有效量程只在** `azdata_ship_skin_template.json` 的 94 个字典里
+（另一份 `ship_skin_template.json` 是字符串形态，真源 `type()=="table"` 会全跳过）。
+我们导出产物里 **0 条**。
+
+#### 缺口 ②：reactMotions 门控缺失（§四之四）
+无「哪些动作触发 react」这层（真源 `react = reactMotions[action]`）。
+
+#### 缺口 ③：react 路径量程钳制缺失（§四之三）
+`FixedReactRange` 在 react 激活时把参数硬钳进 `[min,max]`，我们无此钳制。
+
+#### 🔴🔴 实测证据（`scripts/diag/probe_para_range_effect.py`，真读 core 值）
+派发真实 `pointermove` 触发 react 后，参数**大幅越界**：
+```
+bulaimodun_5: ParamAngleX    24.03  vs 量程 [-20, 20]   ⚠️ 越界
+              ParamAngleY    24.00  vs 量程 [-15, 15]   ⚠️ 越界
+              ParamBodyAngleX 8.01  vs 量程 [-8, 8]     ⚠️ 越界
+              ParamEyeBallX   0.80  vs 量程 [-0.1, 0.1]  ⚠️ 越界（8 倍）
+bunao_3      : ParamAngleX    24.03  vs 量程 [-15, 15]   ⚠️ 越界
+              ParamEyeBallX   0.80  vs 量程 [-0.1, 0.1]  ⚠️ 越界
+合计越界参数数: 22（4 个模型抽样）
+```
+⚠️ **探针要点**：这些参数**没有动作曲线**，静置采样恒为 0 ⇒
+   必须派发真实 `pointermove` 才能测出（第一版探针因此得到「全 0」的假结论）。
+
+#### 🔴 更深一层：我们的 react 实现**语义**就与真源不同
+真源 `live2ddrag.lua:9329-9346`（`updateReactValue`）：
+```lua
+slot1 = slot0.reactPos.x * slot0.reactX     -- 每帧：鼠标x × 系数
+slot0:setTargetValue(fixParameterTargetValue(slot1, range, rangeAbs, dragDirect))
+```
+而 `reactPos` 是 C# 侧 `Live2dChar.reactPos`（`dump.cs` 字段 `0x4C`，public Vector3），
+**随鼠标位置连续更新**（Unity 每帧写）。
+
+我们的实现（`index.html:7265` / `:9336`）：
+```
+· reactPos 是闭包变量，由 fireReactPos / stepReactPos 更新
+· 页面注释 :9352-9359 自述：旧实现只从**命中区**取、做成「点击后 180ms 瞬态 tween」
+  ⇒ 「react_pos 行 103 行 / 25 模型，其中 draw 为空 101 行永远进不了 hits」
+```
+⇒ **真源 = 鼠标在模型上移动 ⇒ 参数连续跟随**；
+   **我们 = 点击后短暂瞬态**。
+⇒ 这不是「缺一层量程钳制」能补的，**是 react 驱动的语义模型不同**。
+
+⚠️ 与真源 `FixedReactRange` 的关系：真源之所以要钳量程，正是因为 react 会连续把
+   参数推向 `mousePos × coef`（可能远超量程），钳制是配套的。
+⇒ 正确修法顺序：**先让 react 的驱动语义对齐真源（连续跟随）→ 再补量程数据 → 再补钳制**，
+   否则只补钳制会把「瞬态 tween」冻成「固定在量程边界」，仍是错的。
 
 ### 未读（19/35）
 `Awake` / `Start` / `AutoSetCamera` / `SetTouchParts` / `SetDragParts` / `SetCenterPart` /
