@@ -34653,3 +34653,65 @@ diff    : 差分 4 个，每个都标出写入者
 | `reset` 子命令（复位流程差分 + 残差收敛追踪） | ❌ | 需要「复位」这个动作存在；我们页面没有等价的 resetInteraction |
 | `pose` 子命令（参数姿态几何对比 + 顶点位移排名） | ❌ | 需要 moc3 顶点计算；属另一条能力线 |
 | 四类归属的完整版 | ⚠️ 三类（缺「idle 常量曲线末值」的**曲线**语义，用 `switch_params` 稳态值代替） | 对「谁在写」这个核心问题够用 |
+
+
+## §666 符纸参数（Param162/163/164）的**真实数据**：106 个动作写 0，只有 2 个写 1
+
+### 用户报告（2026-12-13）
+「feiteliekaer_4 的三个符纸在已经通过动作贴上去的情况下，
+  一些动作播放的是没有贴符纸的动画，参数保留出问题了」
+并提示：「游戏里可能设置动作能否去清除符纸存在的状态，你要注意」
+
+### 实测（正确解析 motion3 Segments 后）
+```
+符纸 Param162 曲线：
+  有非 0 值（max=1.0）：touch_drag7 / touch_drag8          ← 只有这两个「贴符纸」
+  恒 0（max=0.0）：其余 106 个动作
+                  （idle / idle1..30 / main_* / home / complete / login …）
+```
+
+### motion3 Segments 的正确解析（踩坑）
+`Segments` 是**混合数组** `[t0, v0, type, t1, v1, ...]`，`type` 决定后续长度：
+```
+type=0 线性   → 段就是 (t0,v0) → (t1,v1)
+type=1 贝塞尔 → 之后还有 6 个数
+type=2 阶梯   → 之后还有 1 个数
+type=3 反阶梯 → 之后还有 1 个数
+```
+⚠️ 我第一版按 `[i] for i in range(1,len,2)` 取值，把**时间轴当成了值**
+⇒ 得到「所有动作都有非 0 值」的错误结论（idle max=15.0 其实是时间）。
+正确解析后才是上面的 106/2。
+
+### 与 `l2d_behavior.stateParams` 的矛盾（需要用户裁定）
+`Output/gallery_v2/l2d_behavior/feiteliekaer_4.json` 写着：
+```json
+"Param162": {
+  "writtenBy": ["touch_drag7", "touch_drag8"],
+  "endValues": {"touch_drag7": 1.0, "touch_drag8": 1.0},
+  "reason": "动作曲线写末值；idle 曲线只写 0（或不写）⇒ 需跨动作保留末值"
+}
+```
+`build_l2d_behavior.py:660-667` 只收集**非 0 末值**的动作，所以 `writtenBy` 里没有 idle/main。
+
+**但 motion3 实测：idle 等 106 个动作的曲线确实写 0（不是「不写」）。**
+
+⇒ 两种可能：
+```
+① reason 的假设错了（「idle 只写 0 或不写」—— 实际是「都写 0」）
+   ⇒ 那就不该「跨动作保留」，播 idle 时符纸本就该消失
+② 游戏里确实有保留机制，但我们没找到（Lua 侧 Param162 硬编码 0 处、
+   save_parameter 字段 feiteliekaer_4 也是 0 行）
+```
+
+### 已排除的假设
+```
+· Lua 侧硬编码符纸参数名        → 全 CN 目录 0 处
+· save_parameter 字段            → feiteliekaer_4 (403143) 0 行
+· react_condition / idle_on/off  → 那是 react 反应的条件，与符纸无关
+```
+
+### 当前状态
+页面的「跨动作保留」是按 `l2d_behavior.stateParams` 实现的（V17 阶段 B）。
+若真实游戏行为是「播 idle 就清符纸」，那这个保留**是多余甚至错误的**。
+⇒ **需要用户目视确认**：游戏里贴满三张符纸后，切到一个 idle 待机，
+   符纸是**保留**还是**消失**？
