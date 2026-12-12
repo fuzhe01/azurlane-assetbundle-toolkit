@@ -16,7 +16,7 @@
 
 ---
 
-## S1-S8：构图公式与真源常量（✅ 已确认）
+## S1-S8：构图公式与真源常量（S1 ⚠️ 待实测；S2-S8 见各行状态）
 
 SIREN 的 `src/l2d/camera.js` 与 `src/dragmachine/math.js` 已经解出了
 `LIVE2D_GOAL.md §四` 里 U1/U2/U5 三条「明确不知道的事」。
@@ -36,13 +36,13 @@ SIREN 的 `src/l2d/camera.js` 与 `src/dragmachine/math.js` 已经解出了
 > |---|---|---|---|
 > | raw 子串 `1334` | 112 | 1653 | 含 `11334`/`13340` 等数字噪声，**不能用** |
 > | 词边界精确匹配 | 17 | 81 | **正确口径** |
-> | 精确赋值 `= 1334` | 9 | 26 | 最严格 |
+> | 精确赋值 `= 1334` | 10 | 27 | 最严格（2026-12-12 补审实测；多出的是 `framework/tolua/system/injection/injectionbridgeinfo.lua:6130 LoadBackgroundFolder = 1334,`。排除 framework/tolua 后为 9/26） |
 >
 > **81 行精确命中里有 1 处是 UI 布局尺寸**：
 > ```
 > view\activity\valentineqtegame\valentineqtegameconst.lua:8
 >   slot0.SLIDEWAY_WIDTH = 1334
-> 同文件 :160  slideWay.sizeDelta = Vector2(SLIDEWAY_WIDTH, ...)   -- 证实是 UI 尺寸
+> `view\activity\valentineqtegame\valentineqtegamepage.lua:160`  slideWay.sizeDelta = Vector2(SLIDEWAY_WIDTH, ...)   -- 证实是 UI 尺寸（2026-12-12 补审更正：此句不在 const.lua 里，const.lua 仅 89 行）
 > ```
 > ⇒ 但那是**情人节活动小游戏的滑条宽度**，不是母港 UI 设计宽
 > ⇒ 「推不出母港设计宽 = 1334」这个**结论仍成立**，
@@ -57,7 +57,7 @@ SIREN 的 `src/l2d/camera.js` 与 `src/dragmachine/math.js` 已经解出了
 > **影响**：S1 影响所有取景计算（scale/offset）。若 1334 有误，
 >        取景会整体偏。但当前与 SIREN 一致，至少两边同错或同对。
 
-| **S2** | `LIVE2D_ROOT_SCALE = 52`（`live2d_offset[4]` 缺省时的根缩放） | `camera.js:12` | `live2dpainting.lua` 默认根缩放 | ✅ |
+| **S2** | `LIVE2D_ROOT_SCALE = 52`（`live2d_offset[4]` 缺省时的根缩放） | `camera.js:12` | ⚠️ **真源依据靠数据侧交叉校验，不靠反编译 and 链字面**：`view/ship/live2dpainting.lua:119` 的 `... and Vector3(52, 52, 52)` 按字面 Lua 语义**恒返回 52**（A/B 两括号皆 truthy，非条件分支）；`scripts/diag/verify_l1_offset_scale.py` 已证该反编译链语义失真 —— 数据侧 `ship_l2d_shift.by_model` 2715 条中 **2662=52（缺省）/ 53 非 52（配置生效，如 60.0/82.0/26.8）** ⇒ 真实语义「有配置 `slot2[4]`/`slot3[4]` 用配置，无则 52」（2026-12-12 二次补审更正：我一度把字面 and 链当「不足4元素短路到52」的依据，是误读；上一轮审核员位置判断错——原文确在 `view/ship/`——但「假依据」实质判断对） | ✅ |
 | **S3** | `MELLOW_FALLBACK_SHIFT_X = 145`（`MainPaintingView.MESH_POSITION_X_OFFSET`） | `camera.js:14` | mellow 主题容器位移 | ✅ |
 | **S4** | `HALF_BODY_PAINTINGS`（`MainPaintingShift.IsLimitYPos` 半身像老皮肤名单） | `camera.js:16` | 半身公式覆盖容器 y | ✅ |
 | **S5** | `CLICK_RADIUS = 30`（位移 < 30px 才算点击） | `math.js:4` | `live2ddrag.lua checkClickAction` | ✅ |
@@ -162,21 +162,26 @@ SIREN 的 `scripts/tests/helpers/` 有 11 个基础设施，
 
 | 我们的 D 编号 | SIREN 实现位置 | 我们的状态 |
 |---|---|---|
-| D4 松手吸附 `updatePartsParameter` | `machineStep.js` `updatePartsSnap` + `partsDataType`(1=最近/2=≤当前/3=≥当前) | ❌ 完全未实现 |
-| D18 点击判定 30px/0.5s | `machinePointer.js` `onUp` | ❌ 用 `moved>=6` |
-| D19 type=3 按住 time 秒 | `machineTrigger.js` | ❌ 当"按下即播" |
-| D20 type=8 按住充能 | `machineStep.js` | ❌ 未实现 |
-| D21 type=5 const_fit | `machineTrigger.js` | ❌ 未实现 |
-| D24 type=13 参数从动轮 | `machineStep.js` handler | ❌ 未实现 |
-| D25 type=14 拖入/松手双时机 | — | ❌ CN 零实例 |
-| D26 type=15/16 下棋 | `orchestrator.js xiaqiClick` | ❌ 未实现 |
-| D27 firstActive/firstStop 边沿检测 | `machinePointer.js` | ❌ 用每帧条件 |
-| D30 listenerChange/Apply 链式联动 | `machine.onListenerEvent` | ❌ 未实现 |
-| D31 stepParameter 11 步固定顺序 | `machineStep.js step()` | ❌ 步进散落多处 |
-| D32 fillterAction 随机选 | `orchestrator` | ❌ 未实现 |
-| D33 isApplyStopDrag ⇒ stopDrag | `machineTrigger.js` | ❌ 未实现 |
-| D35 idle 门控 | `machineStep.js` `triggerAble` | ⚠️ 部分实现 |
+| D4 松手吸附 `updatePartsParameter` | `machineStep.js` `updatePartsSnap` + `partsDataType` | ⚠️ 已实现 nearest，显式 type 1/2/3 偏离（`MECHANISM_PARITY.md:55`） |
+| D18 点击判定 30px/0.5s | `machinePointer.js` `onUp` | ✅ `l2d_game_constants.js:88/94` CLICK_RADIUS=30 / CLICK_TIME=0.5（`MECHANISM_PARITY.md:57` verify_l4_click 8/8） |
+| D19 type=3 按住 time 秒 | `machineTrigger.js` | ✅ 实现本已正确，补判据（`PROJECT_STATUS.md:270`） |
+| D20 type=8 按住充能 | `machineStep.js` | ✅ `dt8Down` + onUp/onCancel 停止（`PROJECT_STATUS.md:271`） |
+| D21 type=5 const_fit | `machineTrigger.js` | ✅ `index.html:16977-16983`（`BATCH17_SURVEY.md:64`，真页面验证通过） |
+| D24 type=13 参数从动轮 | `machineStep.js` handler | ✅ qiye_10 6 行可判（`PROJECT_STATUS.md:272`） |
+| D25 type=14 拖入/松手双时机 | — | ❌ CN 零实例（真源无实例，保持 N/A） |
+| D26 type=15/16 下棋 | `orchestrator.js xiaqiClick` | ✅ `if(!am)` 直通 + type16 重定向（`PROJECT_STATUS.md:273`） |
+| D27 firstActive/firstStop 边沿检测 | `machinePointer.js` | ⚠️ 用 `{fire,deferMs}` + `downFired` 等价表达，非逐字 port（`MECHANISM_PARITY.md:57`） |
+| D30 listenerChange/Apply 链式联动 | `machine.onListenerEvent` | ✅ 修 3 真缺陷（`PROJECT_STATUS.md:269`） |
+| D31 stepParameter 11 步固定顺序 | `machineStep.js step()` | ⚠️ 已逐字实现顺序（见 `BATCH17_*` 文档），但步进仍分散 |
+| D32 fillterAction 随机选 | `orchestrator` | N/A 真源 `const.lua:350 L2D_USE_RANDOM_ATTI=false` ⇒ 随机体永不执行（`PROJECT_STATUS.md:267`） |
+| D33 isApplyStopDrag ⇒ stopDrag | `machineTrigger.js` | ✅ `index.html:7541-7560`（`BATCH17_SURVEY.md:72`，真页面验证通过） |
+| D35 idle 门控 | `machineStep.js` `triggerAble` | ⚠️ 数据链 PASS / 运行时待验（`PROJECT_STATUS.md:294`） |
 | offset_circle 圆盘拖拽 | ⚠️ SIREN 也标"未实现但留通路" | ⚠️ 我们有数据但未消费 |
+
+> ⚠️ **2026-12-12 补审更新**：上表状态已按 `PROJECT_STATUS.md §2.17~2.26` 与
+> `docs/BATCH17_SURVEY.md` 全面刷新 —— 此前 D 表停留在 2026-12-09，
+> 把已实现并真页面验证通过的 D18/D19/D20/D21/D24/D26/D30/D33 全标成 ❌，属**过期**。
+> 本表是**采纳清单的历史快照**，状态以 `MECHANISM_PARITY.md` 与 `PROJECT_STATUS.md` 为准。
 
 ### 状态变量契约表（SIREN `machine.js` 头部，最有价值的一张表）
 

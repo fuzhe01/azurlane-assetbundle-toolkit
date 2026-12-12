@@ -1,6 +1,6 @@
 # 碧蓝航线 AssetBundles 解包项目 — 进度总结
 
-**生成时间**: 2026-12-12（§2.26 点击写目标通道返工完成；6 模型 p36 f0，三消费方复核一致）
+**生成时间**: 2026-12-12（§2.26 点击写目标返工完成；批1-3 补审签字 PASS；自检 11/13 如实）
 
 > **📦 历史流水已外迁**（2026-11-29 ~ 12-04 的已完成记录，原第 5-211 行）
 > → [docs/archive/PROJECT_STATUS_历史流水_20261129-1204_外迁_20261211.md](docs/archive/PROJECT_STATUS_历史流水_20261129-1204_外迁_20261211.md)
@@ -102,6 +102,18 @@
 
 **DragMachine 三处要点**：撤回 moc3 钳制（§647 加反了）/ 落笔改直写 `_parameterValues`（Cubism setter 会钳，游戏不会）/ 累加基准读持久目标值 `parameterTargetValue`。实测 `tgt` 1→2→3→4→5 而 `core` 停 3。**对账表硬约束**：没有真源行号的禁止标 ✅ ⇒ 已取代 `docs/audit_siren_vs_ours_20261130.md`（该表只写 SIREN 行号、无我们的实现行号）。
 
+## 2.27 批 1-3 补审签字（2026-12-12）✅
+
+> 逐条审核流水外迁：[BATCH1-3_SIGNOFF_20261212.md](docs/archive/BATCH1-3_SIGNOFF_20261212.md)
+
+| 批 | 结论 | 关键处置 |
+|---|---|---|
+| 1 `SIREN_ADOPTIONS.md` | ✅（3 轮：NEEDS_FIX×2 → PASS） | S2 依据改为**数据侧交叉校验**（`verify_l1_offset_scale.py` 2715/2662=52/53 非52，实跑 6/6 PASS）——审核员语义分析对：反编译 and 链恒 52 是失真；1334 精确赋值 9/26→**10/27**；:160 引文补正确文件；D 表全面刷新（D18/19/20/21/24/26/30/33 ❌→✅，D4/27 ⚠️，D32 N/A） |
+| 2 `verify_pipeline_sync.py` | ✅ | 21 条豁免每条带理由；exit=1 唯一来源 `.diag` 依赖 59 行 ⇒ 如实记录的已知限制，非漏修 |
+| 3 `GALLERY_CONFIG_CONTRACT.md` | ✅ | 359 行 / 15 个 JSON 契约；自检 ✅ |
+
+批 1-13 自检（`audit_b1to13_selfcheck.py`）**11/13**；批 1/2 的 ❌ = 已知限制如实记录，其余 11 项 ✅。
+
 ## 2.26 剩余 11 行定性 + `type=2 + at.target` 点击写目标（2026-12-11）✅
 
 > 判据、阴性对照与未闭环项全文：[CLICK_WRITE_TARGET_11_ROWS.md](docs/CLICK_WRITE_TARGET_11_ROWS.md)
@@ -124,25 +136,9 @@
 `:483` 当场 `setTriggerActionFlag(false)`，`:1327` 冷却=`limit_time` 秒。
 `revert<=0` 时永不回弹（`:283` 只在 `revert>0` 设 `parameterToStart`，`:928` 无它则 `checkReset` 不动作）。
 
-📌 **最终回归（2026-12-12，全部 `B7 p36 f0`）**：
-   `pizibao_2` / `beilaosenlin_2`（含目标形态：b0/A1、rttrue、pr1/RARA、mm0=集合全等）
-   / `guanghui_7` / `wuzang_3` / `qiye_10` / `suweiaitongmeng_3`。
-   六个静态判据全 EXIT=0（click_target_wiring / 11_rows_valuechain /
-   selftest_static_audit / probe_hit_coverage / judge_5_rows / inline_js_syntax）；
-   deploy --check 37/37 漂移 0；.diag 卫生 PASS；无 Edge 残留。
+📌 **最终回归（2026-12-12）**：6 模型全 `B7 p36 f0`（`pizibao_2`/`beilaosenlin_2` 含目标形态 b0/A1、rttrue、pr1/RARA、mm0=集合全等）；6 静态判据 EXIT=0；deploy 37/37；.diag 卫生 PASS。
 
-📌 `unknown(:707)` 独立审核（chk-707c，2026-12-12）倾向**丢寄存器**：
-   `offsetDragX/Y` 全 16 处用途中**写进 parameterTargetValue 的是 0 处**；
-   若 `:707` 真死，401 条 offset 非零拖动行主参数全程 0 写入 ⇒ 与配置冲突。
-   仍差铁证（原 Lua `:698-704` / 活体拖动对比）⇒ 维持开放，不改代码。
-
-⚠️ 未闭环（三项）：
-① `unknown(:707)` —— 真源 `live2ddrag.lua:706-707` 的 `if slot1 then` 恒假（`:693 slot1=nil`
-后无赋值），但 `CN/view/ship/` 全目录 grep `offsetDrag` 只有该文件，而 `offsetDragX/Y`
-的消费者只有 relation(`:849/:852`)、存档(`:1496`)、type=5 判定(`:1079/:1083`) ——
-**没有一处把拖动偏移写进 `parameterTargetValue`**；数据侧 `offset` 非零 401 行、
-带 `relation.map` 仅 1 行 ⇒ 若真死则 400 行拖动行拖起来参数不动而配置俱全 ⇒ 讲不通。
-**记为开放问题**（不写进任何 anchor 当依据），待活体探针定性。
+⚠️ 未闭环（三项）：① `unknown(:707)` —— `live2ddrag.lua:693 slot1=nil` 后无赋值⇒`:706` 恒假，但 `offsetDragX/Y` 全 16 处用途中**写进 parameterTargetValue 的是 0 处**；`offset` 非零 401 行而带 `relation.map` 仅 1 行 ⇒ 若真死则 400 行拖动行主参数全程 0 写入，与配置冲突；独立审核（chk-707c）倾向**丢寄存器**，但差铁证（原 Lua `:698-704`/活体拖动）⇒ 维持开放，不写进 anchor。
 ② 「点得到」在这两个模型上**不可观测** ⇒ 行为级断言缺位；现有载荷级 + 静态接线级。
 ③ `localHit` 在自检时刻只覆盖 2~4 个区名（模型有 29~31 个 HitAreas）—— 待查是几何未收敛还是候选池偏窄。
 
