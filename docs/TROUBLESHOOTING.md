@@ -34912,3 +34912,111 @@ if(!hasOwnProperty(_ev, keyAct)) continue;   // ← 只在「当前动作」是 
    - 第一步（本轮已做）：去掉动作名匹配 ⇒ 修掉符纸丢失
    - 第二步（待做）：把 `writesParam` 的 type 白名单 + 两阶段叠加移植过来
      ⇒ 顺带修掉「多来源叠加」这个 §四之四 的缺口
+
+
+## §668 SIREN 的真实机制：**单模型烘焙 + 参数图层 + 每帧两阶段**（2026-12-13，用户纠正）
+
+### 🔴 我上一版判断错了（必须记录）
+我写过「SIREN 的 Live2D 不是烘焙，是运行时解析」——**错**。
+用户指出：「siren 是选择一个 live2d 模型后拉取相关资源并烘焙」。
+去查 `models/feiteliekaer/feiteliekaer_4/` 确认：**确实是烘焙产物**。
+
+### SIREN 的烘焙产物（`models/<skin>/<skin>_4/`）
+```
+feiteliekaer_4.moc3              13.5 MB   模型本体
+feiteliekaer_4.model3.json       15.8 KB
+feiteliekaer_4.physics3.json     17.8 KB
+feiteliekaer_4.l2d.json         127.8 KB   skin_id/painting/live2d_offset/idle_index/entries
+feiteliekaer_4.interaction.json   2.86 MB   ★ clips + animator（核心）
+feiteliekaer_4.inventory.json     4.9 MB   资源清单
+feiteliekaer_4.defaults.json     32.5 KB   每参数 default/min/max（从 moc3 预解析）
+feiteliekaer_4.fades.json        10.4 KB
+feiteliekaer_4.char.json          307 B    ★ C# Live2dChar 字段值（DragRateX=5/DragRateY=3/ResponseClick/reactPos/DampingTime）
+motions/*.motion3.json            已解包的动作
+textures/
+```
+
+### `interaction.json` 的两个关键结构
+```json
+"clips": {
+  "touch_drag6": {"duration":1.267, "events":[...],
+                  "state": {"Param163":[0,1], "JLF13":[0,0], ...}},   ← 367 个参数
+  "touch_drag7": {"state": {"Param162":[0,1], ...}},
+  "touch_drag8": {"state": {"Param164":[0,1], ...}},
+  "main_2":      {"state": {"Param111":[0,0], "ParamBox":[0,0], ...}}   ← 302 个参数
+}
+"animator": {
+  "states": [{"name":"idle","actionId":1,"subIndex":0,"clip":"idle"}, ...465 条],
+  "paramKinds": {"1957839355":"int", "3587585729":"trigger", ...}
+}
+```
+`state[参数名] = [首值, 末值]` —— **每个动作的每个参数的起止值，全部预烘焙**。
+`animator.states[].subIndex` = `l2dIdleIndex` 的来源。
+
+### 符纸不丢的**真正机制**（`l2dMount.js:200-201` + `layers.js`）
+```js
+// 挂在 Live2D 内部模型的两个事件上，每帧无条件执行
+model.internalModel.on("beforeMotionUpdate", () => orch.restoreLayer(core));
+model.internalModel.on("afterMotionUpdate",  () => orch.applyLayer(core));
+```
+```js
+// layers.js —— 建层只看「行 type 是否在白名单」，与当前动作无关
+layerEntries(o) {
+  for (const m of o.machines) {
+    if (m.hasParam() && m.writesParam()) {     // writesParam: type ∈ {2,5,7,8,10,13,14,15}
+      o._layer.push({ idx, m, base:0, additive: m.mode !== 1, inited:false });
+    }
+  }
+}
+restoreLayer(o, core) {   // 帧首：撤掉上帧叠加
+  for (const e of layerEntries(o)) {
+    if (!e.additive || !e.inited) continue;
+    core.setParameterValueByIndex(e.idx, e.base);
+  }
+}
+applyLayer(o, core) {     // 动作求值后：取干净底重新叠加
+  for (const e of layerEntries(o)) {
+    const v = e.r ? e.r.value : e.m.parameterValue;
+    const cur = core.getParameterValueByIndex(e.idx);
+    let out = mode===2 ? cur+v : mode===3 ? cur*v : v;
+    core.setParameterValueByIndex(e.idx, out);
+    if (e.additive) { e.base = cur; e.inited = true; }
+  }
+}
+```
+⇒ **符纸行 `type=2` ⇒ 永久在图层里 ⇒ 每帧 applyLayer 写回机器值(1.0)
+   ⇒ 不管当前播 main_3 / idle / complete，都被覆盖回 1 ⇒ 不可能丢。**
+
+### 另一个差异：曲线段类型
+```
+SIREN:  Param163 Segments = [0, 0, 2, 17.9, 0]        ← type = 2（阶梯）
+我们:   Param163 Segments = [0.0, 0.0, 0, 17.9, 0.0]  ← type = 0（线性）
+```
+⇒ 我们导出的 motion3 把**阶梯插值降成了线性**。对恒值曲线视觉无差，
+   但对「0→1 瞬时跳变」这类参数，线性会变成**渐变**（视觉上是符纸淡入而不是瞬现）。
+   ⚠️ 这是一条**独立的导出保真度问题**，值得单独查。
+
+### 我们的实现对比
+| 维度 | SIREN（烘焙 + 图层） | 我们（修复后） |
+|---|---|---|
+| 参数表 | 烘焙进 `interaction.json` 的 `clips[].state` | 运行时读 `motion_chain.json` / `l2d_behavior.json` |
+| 判定依据 | **行 type 白名单**（2/5/7/8/10/13/14/15） | `endValues` 非空即钉住 |
+| 写入时机 | **每帧两阶段**（before 还原 / after 重叠加） | `stateParams` 钉值（时机由 paramExec 优先级决定） |
+| additive/multiply | **支持**（mode 2/3 + base 还原） | 不支持，只做 Override |
+| 曲线段类型保真 | 保留（type=2 阶梯） | **降级成 type=0 线性** |
+| 覆盖范围 | 全库？只有 2 个样本 | 全库 264 模型 |
+
+### 结论
+1. **SIREN 确实是单模型烘焙**（我上一版判断错误，已更正）。
+2. **它做对的核心是「参数图层 + type 白名单 + 每帧两阶段」**，烘焙只是把数据提前算好。
+3. **「单模型烘焙」本身不是更好机制**——它解决的是「数据从哪来」，不是「怎么用」。
+   我们同样可以把数据烘焙进产物（已有 `motion_chain` / `l2d_behavior`），
+   真正缺的是**用法**：
+   ```
+   ① 用「行 type 白名单」代替「动作名/endValues 事后归纳」
+   ② 把写入挂在 beforeMotionUpdate / afterMotionUpdate 两个事件上（每帧无条件）
+   ③ 支持 additive/multiply 的 base 还原
+   ```
+4. **烘焙值得做的部分**：把 `C# Live2dChar` 的字段（DragRateX/Y、ResponseClick、
+   DampingTime、reactPos）和 `animator.states` 的 `subIndex` 也提取出来
+   （SIREN 的 `.char.json` / `animator.states` 就是在做这个）。
