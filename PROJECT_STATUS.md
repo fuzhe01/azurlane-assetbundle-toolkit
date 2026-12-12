@@ -1,6 +1,6 @@
 # 碧蓝航线 AssetBundles 解包项目 — 进度总结
 
-**生成时间**: 2026-12-12（批1-17 补审完成：批9 假绿真修、批16/17 签字 PASS；自检 11/13 如实）
+**生成时间**: 2026-12-12（V17 收尾：符纸阶段B修好 / :707 定案 / D33 关闭 / __skinCfgOf 补齐）
 
 > **📦 历史流水已外迁**（2026-11-29 ~ 12-04 的已完成记录，原第 5-211 行）
 > → [docs/archive/PROJECT_STATUS_历史流水_20261129-1204_外迁_20261211.md](docs/archive/PROJECT_STATUS_历史流水_20261129-1204_外迁_20261211.md)
@@ -102,6 +102,19 @@
 
 **DragMachine 三处要点**：撤回 moc3 钳制（§647 加反了）/ 落笔改直写 `_parameterValues`（Cubism setter 会钳，游戏不会）/ 累加基准读持久目标值 `parameterTargetValue`。实测 `tgt` 1→2→3→4→5 而 `core` 停 3。**对账表硬约束**：没有真源行号的禁止标 ✅ ⇒ 已取代 `docs/audit_siren_vs_ours_20261130.md`（该表只写 SIREN 行号、无我们的实现行号）。
 
+## 2.28 V17 收尾：四项未闭环全部处理（2026-12-12）✅
+
+> 方案/逐项审核：[PLAN_V17_CLOSURE.md](docs/PLAN_V17_CLOSURE.md)｜教训：TROUBLESHOOTING §654/§655
+
+- **符纸第三张保留 ✅ 修好**：真源 `l2d_behavior.stateParams` 早记着 `Param162/163/164 endValues=1`，但页面「阶段A只读不消费」+写链只读 `motion_chain`（无符纸）⇒ idle 写0覆盖。修三处（加载前置 / stateParams优先behavior / `_truthStateFor`合并endValues）。`verify_talisman_persist.py`：8s后6次采样全1 PASS；阴性（endValues改0）全0 ⇒ 有区分力。
+- **`:707` 死代码？→ 丢寄存器 ✅ 定案**：`probe_707_drag_writes_param.py` 拖160px，`touch_drag1` 0→0.2594→0.7047→1.2832→…→4.3172 线性递增；阴性（offset改0）全程0。`unknown(:707)` 关闭。
+- **A 方案全局修法 ✅ 废弃**：文档归档；「状态属主统一」由真源 `stateParams` 以数据承载（项1已落地）。
+- **D33 状态迁移 ✅ 关闭**：审核三处更正（`l2d_ignore_drag` 全库**有4例**；它是 `CheckStopDrag` 前置非 D33；D33 本身已 PASS）。
+- **（新）`__skinCfgOf` 零定义 ✅ 补齐**：`CheckStopDrag` 恒 false（6.5 第⑥类）。`build_skin_cfg.py` 导出4 skin；真调用 `{"hasFn":"function","yilishabai_6":{"l2d_ignore_drag":1},"aerbien_3":null}` PASS。
+
+**验证**：符纸阳性PASS+阴性有区分力；`:707` 线性+阴性全0；三模型回归 `p36 f0`；静态判据4/4 EXIT=0；deploy 37/37；卫生 PASS。
+⚠️ 教训：①「真源数据就绪」≠「页面在用」；②验证等待必须>动作时长（WF-137 等2.5s vs touch_drag8 4.833s ⇒ 假绿）；③证明线性看**单调性**（阴性也有0.2566）；④「产物里没有」≠「数据里没有」。
+
 ## 2.27 批 1-3 补审签字（2026-12-12）✅
 
 > 逐条审核流水外迁：[BATCH1-3_SIGNOFF_20261212.md](docs/archive/BATCH1-3_SIGNOFF_20261212.md)
@@ -118,37 +131,26 @@
 
 ## 2.26 剩余 11 行定性 + `type=2 + at.target` 点击写目标（2026-12-11）✅
 
-> 判据、阴性对照与未闭环项全文：[CLICK_WRITE_TARGET_11_ROWS.md](docs/CLICK_WRITE_TARGET_11_ROWS.md)
+> 判据/阴性对照/未闭环全文：[CLICK_WRITE_TARGET_11_ROWS.md](docs/CLICK_WRITE_TARGET_11_ROWS.md)
 
 | 指标 | 数值 |
 |---|---|
-| 普查不可达行 | 35 → **24**（全部为 `draw-not-in-moc3-at-all`，已定性数据多余项） |
+| 普查不可达行 | 35 → **24**（全部 `draw-not-in-moc3-at-all`，数据多余项） |
 | 通道缺失（已修） | **5 行**（`pizibao_2` TouchDrag10/11/13/14、`beilaosenlin_2` TouchDrag9） |
 | 其余 6 行 | 2 行真源惰性（`type=nil` 无 offset）+ 3 行 listener/follower + 1 行只有 `listener_data` |
-| ⚠️ **这 5 行在当前模型上实际不可点** | 浏览器实测 `pizibao_2`：29 个 HitAreas 几何全可用，但判定区宽仅 0.02~4.5 V 单位（canvas 半宽 16）⇒ 亚像素宽；1px 细扫全画布 6452 个命中点只落在 **4 个区**上，目标区不在其中 ⇒ **补通道无可见行为差异**（与真源一致，不是修用户可见 bug） |
-| 自检总条数 | 33 → **36**（`d36` 族 3 条；`d36①` 是记录项） |
-| 回归 | `wuzang_3` / `qiye_10` / `suweiaitongmeng_3` / `guanghui_7` / `pizibao_2` / `beilaosenlin_2` 全 `p36 f0` |
-| 载荷判据 | `d36②` 读 core 参数前后差：`0 → 1`（= `at.target`）；阴性对照回退 `!at0.down && !fromClick` ⇒ `0 → 0` 变红（`p34 f2`） |
-| 静态接线 | `scripts/diag/verify_click_target_wiring.js` 7 项逐条核对，**自带阴性对照**（去掉 `fromClick` ⇒ EXIT=1） |
-| 三消费方复核 | 独立子代理实测 **2969 / 355 / 368**（总行数 3934）⇒ 与基线逐个一致，零口径差异 |
-| 本轮抓到的接线 bug | ① `__l2ApplyDownTarget=(row)=>_applyDownTarget(row)` **丢第二参** ⇒ 恒早退；② `_clickTargetApply` 直接引用 `_applyDownTarget` ⇒ `ReferenceError`；③ 自检用裸 `querySelector('canvas')` ⇒ 拿到别的页面画布（矩形 `0,0,1028,956` vs Live2D `297,79,686,787`）⇒ 坐标全错；④ `__L2_SCREENIN` 采样步长 4px 直接跨过 0.02 宽的判定区 |
+| ⚠️ 这 5 行**当前模型上不可点** | `pizibao_2` 实测：29 HitAreas 几何可用，但判定区宽仅 0.02~4.5 V（画布半宽 16）⇒ 亚像素 |
+| 自检总条数 | 33 → **36**（`d36` 族 3 条） |
+| 载荷判据 | `d36②` 读 core 前后差 `0→1`（= `at.target`）；阴性回退 `!at0.down` ⇒ 变红 |
+| 三消费方复核 | 独立子代理实测 **2969 / 355 / 368**（总 3934）⇒ 零口径差异 |
 
-真源口径：`live2ddrag.lua:470-509` 的 `elseif not actionTrigger.action` 分支**不要求 `down`**；
+真源：`live2ddrag.lua:470-509` 的 `elseif not actionTrigger.action` 分支**不要求 `down`**；
 `down` 只决定按下(`:1403`)/松开(`:1413` 位移<30px、`:1414` <0.5s)触发，不决定写不写目标值。
 `:483` 当场 `setTriggerActionFlag(false)`，`:1327` 冷却=`limit_time` 秒。
-`revert<=0` 时永不回弹（`:283` 只在 `revert>0` 设 `parameterToStart`，`:928` 无它则 `checkReset` 不动作）。
+`revert<=0` 时永不回弹（`:283` 只在 `revert>0` 设 `parameterToStart`）。
 
-📌 **最终回归（2026-12-12）**：6 模型全 `B7 p36 f0`（`pizibao_2`/`beilaosenlin_2` 含目标形态 b0/A1、rttrue、pr1/RARA、mm0=集合全等）；6 静态判据 EXIT=0；deploy 37/37；.diag 卫生 PASS。
-
-⚠️ 未闭环（三项）：① `unknown(:707)` —— `live2ddrag.lua:693 slot1=nil` 后无赋值⇒`:706` 恒假，但 `offsetDragX/Y` 全 16 处用途中**写进 parameterTargetValue 的是 0 处**；`offset` 非零 401 行而带 `relation.map` 仅 1 行 ⇒ 若真死则 400 行拖动行主参数全程 0 写入，与配置冲突；独立审核（chk-707c）倾向**丢寄存器**，但差铁证（原 Lua `:698-704`/活体拖动）⇒ 维持开放，不写进 anchor。
-② 「点得到」在这两个模型上**不可观测** ⇒ 行为级断言缺位；现有载荷级 + 静态接线级。
-③ `localHit` 在自检时刻只覆盖 2~4 个区名（模型有 29~31 个 HitAreas）—— 待查是几何未收敛还是候选池偏窄。
-
-📌 两轮审核返工（2026-12-12，详见 docs/CLICK_WRITE_TARGET_11_ROWS.md §4）：
-`audit-regress-3c` NEEDS_FIX 四条（F1 判据绕开 onUp / F2 `soN` 二义 / F3 过滤器放进 5 行
-`kind=drag` / F4 记录项计入 assertTotal）+ `audit-click-target` NEEDS_FIX 六条
-（F1 **行数据未就绪 fail-open** / F2 基线不可复现 / F3 脚本自证红 / F4 `limit_time`
-缺省应为真源的 **4** 秒而非 0.2 / F5 部署闸红 / F6 常数与实测矛盾）⇒ 全部已修。
+📌 最终回归（2026-12-12）：6 模型全 `B7 p36 f0`。
+📌 两轮审核返工详见上述文档 §4（`audit-regress-3c` 4 条 + `audit-click-target` 6 条，全部已修）。
+⚠️ 未闭环：① `unknown(:707)` **已定案丢寄存器**（见 §2.28）；②「点得到」在这两个模型不可观测 ⇒ 行为级断言缺位（现有载荷级+静态接线级）；③ `localHit` 自检时刻只覆盖 2~4 个区名（模型有 29~31 HitAreas）待查。
 
 ## 2.23~2.25 拖动分类三轮修正：kind→dragable→param（2026-12-11）✅
 
