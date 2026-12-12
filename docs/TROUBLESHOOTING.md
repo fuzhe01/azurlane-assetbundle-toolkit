@@ -35445,3 +35445,69 @@ OnDrawableVisiblityDidChange ⇒ MeshRenderer.enabled 恒 true ⇒ 判定区恒�
 ✗ 「CubismRaycaster 判 alpha/opacity」  —— RaycastDrawable 只有几何三角形测试
 ✗ 「MeshRenderer.enabled 会随可见性变」 —— Lua 侧无 OnDrawableVisiblityDidChange 订阅
 ```
+
+
+## §675 P2：扩 l2d_sim_selftest 到行为级（41 断言，全部真调用）
+
+### 背景（用户诉求）
+> 这类问题该由检查机制发现，不该由我目视
+
+原 `l2d_sim_selftest.js` 只有 39 个断言，且**多数只验证「返回非空」**：
+```js
+if (keys.length) ok('createTargetStore 返回 N 个方法');
+```
+⇒ 不能发现行为错误。
+
+### 新增 `scripts/diag/probes/l2d_sim_selftest2.js`（41 断言）
+覆盖 SIREN `test_dragmachine.mjs` 的四类语义：
+
+| 模块 | 测什么 |
+|---|---|
+| `L2DTypeJudge` | `_rowUsable`（4 种行形态）/ `_type3RowsOf`（返回 `{row,at,list}`，6 个断言）/ `_type1Judge`（参数偏离 + 按住时长，3 个断言） |
+| `L2DRelation._relFix` | range 钳制 / range_abs 取绝对值 / drag_direct 双向闸门 / 缺省 range / NaN，共 8 个断言 |
+| `L2DTrigger.createCooldown` | 未标记不阻塞 / 标记后阻塞 / key 独立 / `_coolRelease` / 缺省 4 秒 |
+| `L2DTrigger.createGate` | `_gateSets` 是函数 / 返回 `{enable,ignore}` / `_gateFor` / 未设置不阻塞 |
+
+**全部读返回值**，例如：
+```js
+near('_relFix(v=2, range[0,1]) === 1', f(2, { range: [0, 1] }), 1);
+near('_relFix(v=-0.5, drag_direct=1) === 0（仅正向）', f(-0.5, { range: [-1,1], drag_direct: 1 }), 0);
+```
+
+### 🔴 第一版 10/29 失败，**全部是我猜错 API**（不是代码 bug）
+| 我猜的 | 真实 |
+|---|---|
+| `_relFix(v, [lo,hi], abs, dd)` | `_relFix(v, r)` —— 第二参是**行对象** |
+| `_type3RowsOf` 返回数组 | 返回 `{row, at, list}` 对象 |
+| `action_list` 在 `at` 里 | **行上**字段 `r.action_list` |
+| `_coolBlocked` 用注入的 `now` | `performance.now()`（不可注入） |
+| `_coolMark` 后只阻塞 sec 秒 | 还设 `_trigLock`（动作互斥），需 `_coolRelease` |
+| `_gateSets` 是对象 | 是**函数** `_gateSets(g)` → `{enable, ignore}` |
+
+**这印证了「逐字读真源」**：先读实现再写断言，不能凭名字猜。
+
+### 另一个坑：断言函数语义写反
+```js
+falsy(n, v)  // 语义：v 必须为假才 PASS
+falsy('...', j2.ok === false)   // ← (j2.ok === false) 求值成 true ⇒ 恒 FAIL
+```
+正确写法：`eq('...', j2.ok, false)`。
+⚠️ 这正是「断言标题与实现不符」的典型 —— 标题说「应 false」，
+实现却把比较结果当断言值。
+
+### 实测
+```
+node scripts/diag/probes/l2d_sim_selftest.js   → pass=39 fail=0
+node scripts/diag/probes/l2d_sim_selftest2.js  → pass=41 fail=0
+合计 80 断言
+```
+
+### 与 SIREN 的差距（如实记录）
+SIREN 的 `test_dragmachine.mjs` 有 58 KB，还覆盖：
+- 状态机 `triggerAction` 后的冷却塌缩（`nextTriggerTime` 4 → 0.2）
+- 连点 `actionListIndex` 推进与回卷
+- `type14` 未实现的 `interactable=null`
+- `type3` 触发瞬间 `ableFlag` 开窗
+
+⇒ 我们的 41 断言覆盖了**纯函数层**（typejudge/relation/trigger/gate），
+但**没有覆盖状态机层的连点与回卷**（那需要 orchestrator 级别的仿真）。
