@@ -54,27 +54,34 @@ ITEMS = [
          status='✅ 已验（8s 后 p162=p163=p164=1；阴性 endValues 改 0 ⇒ 全 0）',
          note='探针要点：每步都要重新定位当前可见的那张，不能复用首次坐标'),
 
-    dict(id='S03', area='react',
-         symptom='鼠标在模型上移动时，身体/视线参数不跟随（游戏里连续跟随）',
-         src='live2ddrag.lua:9329-9346 updateReactValue：reactPos.x * reactX 每帧\n'
-             'C# Live2dChar.reactPos（dump.cs 字段 0x4C，Unity 每帧写）',
-         check='scripts/diag/probe_para_range_effect.py（现为取证探针，非 PASS/FAIL 判据）',
-         status='🔴 缺实现（语义模型不同：我们是「点击后 180ms 瞬态 tween」）',
-         note='index.html:7265/:9336 + 注释 :9352-9359 自述旧实现只从命中区取'),
+    dict(id='S03', area='look 跟随',
+         symptom='鼠标在模型上移动时，身体/视线参数被推出游戏量程'
+                 '（ParamAngleX 24.03 vs [-20,20]、ParamEyeBallX 0.80 vs [-0.1,0.1]）',
+         src='我们：index.html:9550-9588 look ticker，v = eyeT.x * factor（30/10/1），\n'
+             '     量程用默认 [-f,f]（__l2LookRange），**不是**游戏量程\n'
+             '真源：live2ddrag.lua:907-925 fixParameterTargetValue（按**行 range** 钳）\n'
+             '     + C# FixedReactRange @0x3B83D97（按**皮肤级 paraRanges** 钳）——两套并存',
+         check='scripts/diag/probe_para_range_effect.py（取证探针，非 PASS/FAIL 判据）',
+         status='🔴 缺实现（钳制用了默认量程，非游戏量程）',
+         note='归因经审核更正：越界来自 **look 通道**（eyeT.x=0.8009 ⇒ 24.03=0.8009×30），'
+              '**不是** react_pos（抽样模型 react_pos 行数=0）'),
 
-    dict(id='S04', area='react',
-         symptom='react 时身体/视线参数可以远超游戏量程（ParamEyeBallX 0.80 vs [-0.1,0.1]）',
+    dict(id='S04', area='look 跟随 + 量程',
+         symptom='同一根因的第二段：游戏量程数据整条链没有（产物里 l2d_para_range 0 条）',
          src='C# FixedReactRange @0x3B83D97：react 激活 ⇒ 参数钳进 [min,max]\n'
-             '数据源：live2dpainting.lua:170-173 SetParaRange（type=="table" 才生效）',
+             '数据源：live2dpainting.lua:170-173 SetParaRange（**type=="table" 才生效**）\n'
+             '有效量程：inputs/azdata/azdata_ship_skin_template.json 的 94 个字典（258 参数条目）',
          check='scripts/diag/probe_para_range_effect.py',
-         status='🔴 缺实现（钳制缺 + 量程数据缺：产物里 l2d_para_range 0 条）',
-         note='有效量程只在 azdata_ship_skin_template.json 的 94 个字典里；'
-              '另一份 ship_skin_template.json 是字符串形态，真源会全跳过'),
+         status='🔴 缺实现（钳制缺 + 量程数据缺）',
+         note='另一份 ship_skin_template.json 的 95 个非空值是**字符串**形态，真源会全跳过；'
+              '生成器 scripts/build_para_range.py 已写好（待 --apply）'),
 
     dict(id='S05', area='react',
          symptom='「哪些动作会触发 react」没有门控（我们按 reactX/reactY 直接驱动）',
          src='C# SetAction @0x3B83014：react = reactMotions[action]（字段 0x40/0x48）\n'
-             'Lua live2d.lua:664 SetReactMotions(idleActions)',
+             'Lua live2d.lua:664 SetReactMotions(idleActions)\n'
+             '真源 reactPos 每帧来源：live2ddrag.lua:778-800 updateReactValue ← stepParameter(:608)\n'
+             '     → updateStepData(:625) ← live2d.lua:429 liveCom.reactPos',
          check=None,
          status='🔴 缺实现',
          note='reactMotions 是 Dictionary<int,bool>；idleActions 的确切来源待定'),
