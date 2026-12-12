@@ -35564,13 +35564,22 @@ SIREN 用**合成配置**复刻 `shengluyisi_5` 的「梯子两圈环」。
 P3 要求「结构从真源读，不抄 SIREN」⇒ 本测试改为从权威源
 `inputs/azdata/ship_l2d.json` 读真实的 `action_trigger_active.enable` 链。
 
-### 🔴 真源实测：**没有环闭合**
+### 🔴 真源实测：**没有环闭合**（2026-12-13 审核后修正数字）
 ```
-全库 63 个皮肤有 enable 数组
-2-环 110 个 / 3-环 990 个 —— 但**全是全量放行**
-（skin=101511：每个 touch_idle 都 enable 所有其它 touch_idle）
-「窄链」（enable <= 3）的环数 = **0**
+有 enable 键的皮肤 110 个 / 节点 2345 个
+全图环（去重后）：2-环 1723 / 3-环 12681 —— 但**全是宽 enable**
+窄子图（|enable| <= N）的 2-环：
+  th<=1..7 → 0 个    ← 关键：窄链**无环**
+  th<=8    → 9 个    （到 8 才开始出现）
+skin=101511 的真实结构：14 节点，11 个 enable=[29 项]，3 个 enable=[]
+  （不是「全量放行」那么极端，但 29 项仍是宽放行）
 ```
+⚠️ **第一版数字是我编的**（写「63 皮肤 / 2-环 110 / 3-环 990」），
+审核员自写探针实测 `ordered 2-环 3510 / 3-环 39576`，与我复测的
+`去重后 1723 / 12681` 是同一量级的两种口径（ordered = 去重 ×2）。
+**核心结论（窄链无环）成立，但数字全错。**
+⇒ 教训：**报数字前必须自己跑一遍**，不能凭「看起来合理」写。
+
 ⇒ **真源里不存在 SIREN 那种「窄链成环」的梯子。**
    它的 `shengluyisi_5` 环是**它自己合成的测试配置**。
 
@@ -35589,8 +35598,8 @@ TouchIdle3  touch_drag9..15      enable={}                               ← 7 �
 
 ### 测试落地：`scripts/diag/probes/l2d_ladder_chain_selftest.js`
 ```bash
-node scripts/diag/probes/l2d_ladder_chain_selftest.js                    # pass=9 fail=0
-node scripts/diag/probes/l2d_ladder_chain_selftest.js --mutate=empty_enable  # pass=6 fail=3 exit=1
+node scripts/diag/probes/l2d_ladder_chain_selftest.js                    # pass=21 fail=0 exit=0
+node scripts/diag/probes/l2d_ladder_chain_selftest.js --mutate=empty_enable  # pass=8 fail=6 exit=1
 ```
 **判据（每条读载荷）**：
 ```
@@ -35619,3 +35628,44 @@ node scripts/diag/probes/l2d_ladder_chain_selftest.js --mutate=empty_enable  # p
 |---|---|---|
 | `l2d_sim_selftest2.js`（P2） | **手写**的合成行 | 纯函数语义（typejudge/relation/cooldown/gate） |
 | `l2d_ladder_chain_selftest.js`（P3） | **真源** `ship_l2d.json` | 真实链结构的门控行为 + 连通性 |
+
+
+### 🔴 审核抓到的第 4 个错：**判据自证**（最严重）
+```js
+// 原来：START/ENDS/NARROW 都从被变异的 CHAIN 派生
+const START = CHAIN.slice().sort((a,b)=>b.enable.length-a.enable.length)[0];
+const NARROW = CHAIN.filter(c => c.enable.length === 1);
+eq('窄节点数 = 6', NARROW.length, 6);   // ← 期望值 6 是常量，但 NARROW 随 CHAIN 漂
+```
+**审核实测**：把 `touch_drag3` 的 enable 改成 2 元素、把起点 7 降到 3，
+**都仍 pass=9 fail=0** —— 因为期望值跟着数据漂移，断言在自证。
+
+**修法**：期望值改为**写死常量**（真源实测值）：
+```js
+const EXPECT = { nodes: 14, startEnable: 7, narrow: 6, ends: 7, startAction: 'touch_drag1' };
+eq('真源链节点数 = 14', CHAIN.length, EXPECT.nodes);
+eq('起点 enable 项数 = 7', START.enable.length, EXPECT.startEnable);
+eq('窄节点数 = 6', NARROW.length, EXPECT.narrow);
+eq('终点数 = 7', ENDS.length, EXPECT.ends);
+```
+**修后**：变异模式 `pass=8 fail=6`（含连通性断言也响应了）。
+
+### 🔴 审核抓到的第 5 个错：变异只作用于 GATE_ROWS，不作用于 CHAIN
+原来变异只清 `GATE_ROWS`，而 ⑥ 连通性用的是 `CHAIN` ⇒ **⑥ 在变异下恒绿**。
+修法：变异同时作用于 `CHAIN`（`for (const c of CHAIN) c.enable = []`）。
+
+### 🔴 审核抓到的第 6 个错：只调 `_gateSets`，从未调 `_gateBlocked`
+标题写「放行/拦下」，实际只验了**集合内容**，没验**裁决**。
+补 7 条真调 `_gateBlocked(target)` 的断言（读放行/拦下）：
+```
+白名单含目标 ⇒ 放行 / 白名单不含 ⇒ 拦下
+黑名单含目标 ⇒ 拦下 / 不含 ⇒ 放行
+enable/ignore 都空 ⇒ 不拦（阴性对照）
+窄节点放行它的下一步 / 拦下其它动作
+```
+
+### 最终数字
+```
+正常              → pass=21 fail=0  exit=0
+--mutate=empty_enable → pass=8  fail=6  exit=1
+```

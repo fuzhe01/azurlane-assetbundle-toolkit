@@ -7,10 +7,15 @@
  * 本文件**不抄它的结构**，改为从权威源 `inputs/azdata/ship_l2d.json` 读**真实**的
  * `action_trigger_active.enable` 链，再喂给我们的 `l2d_trigger.createGate` 验证门控语义。
  *
- * ## 🔴 真源实测（2026-12-13）：真源里**没有环闭合**的梯子
+ * ## 🔴 真源实测（2026-12-13 审核后修正数字）
  * ```
- * 全库 63 个皮肤有 enable 数组；2-环 110 个 / 3-环 990 个 —— 但**全是全量放行**
- * （skin=101511：每个 touch_idle 都 enable 所有其它 touch_idle）
+ * 有 enable 键的皮肤 110 个 / 节点 2345 个
+ * 全图环（去重后）：2-环 1723 / 3-环 12681  —— 但**全是宽 enable**
+ * 窄子图（|enable| <= N）的 2-环：
+ *   th<=1..7 → 0 个     ← 关键：窄链**无环**
+ *   th<=8    → 9 个     （到 8 才开始出现）
+ * skin=101511 的真实结构：14 节点，11 个 enable=[29 项]，3 个 enable=[]
+ *   （不是「全量放行」那么极端，但 29 项仍是宽放行）
  * 唯一真正的「窄链」是 skin=307151（模型 tiancheng_cv_2）：
  *   TouchDrag1  touch_drag1  idle=1  enable=[drag3..8, drag15]   ← 起点（宽）
  *   TouchDrag2  touch_drag3  idle=2  enable=[touch_drag9]        ← 窄，只放行下一步
@@ -116,23 +121,35 @@ if (!TR || typeof TR.createGate !== 'function') {
   bad('L2DTrigger.createGate 不可用');
 } else {
   // 把真源链转成 createGate 需要的行格式：{ action, enable: [...] }
-  let GATE_ROWS = CHAIN.map((c) => ({ action: c.action, enable: c.enable.slice() }));
-
-  // 变异：把 enable 全清空 ⇒ 所有放行都应失效
-  if (MUT_NAME === 'empty_enable') {
-    GATE_ROWS = GATE_ROWS.map((r) => ({ action: r.action, enable: [] }));
+  /* 🔴 2026-12-13 审核指出：变异只清 GATE_ROWS 不清 CHAIN ⇒ ⑥ 连通性在变异下恒绿。
+     ⇒ 变异必须**同时**作用于 CHAIN，让连通性断言也能响应。 */
+  if (MUT_NAME === "empty_enable") {
+    for (const c of CHAIN) c.enable = [];
+    for (const c of CHAIN) c.isEnd = true;
   }
+  const GATE_ROWS = CHAIN.map((c) => ({ action: c.action, enable: c.enable.slice() }));
 
-  // 找起点（enable 最多）与终点（enable 空）
+  /* 🔴 2026-12-13 审核指出「判据自证」（关键缺陷）：
+     原来 START/ENDS/NARROW 都从被变异的 CHAIN 派生 ⇒ 变异改了 CHAIN，
+     期望值跟着漂移 ⇒ 断言恒绿（实测：把 touch_drag3 的 enable 改成 2 元素、
+     把起点 7 降到 3，都仍 pass=9 fail=0）。
+     ⇒ 期望值改为**写死常量**（真源实测值），变异后必须变红。
+     真源实测（tiancheng_cv_2 / skin=307151，2026-12-13）：
+       节点 14 个；起点 touch_drag1 的 enable = 7 项；
+       窄节点（enable 恰好 1 项）6 个；终点（enable 空）7 个。 */
+  const EXPECT = { nodes: 14, startEnable: 7, narrow: 6, ends: 7, startAction: "touch_drag1" };
+  
   const sorted = CHAIN.slice().sort((a, b) => b.enable.length - a.enable.length);
   const START = sorted[0];
   const ENDS = CHAIN.filter((c) => c.enable.length === 0);
   const NARROW = CHAIN.filter((c) => c.enable.length === 1);
-  console.log('  终点数: ' + ENDS.length + '（enable 空）');
-
-  console.log('  起点: %s (enable %d 个)', START.action, START.enable.length);
-
-  console.log('  窄环: %d 个（enable 恰好 1 个）', NARROW.length);
+  
+  // ★ 结构断言：全部对比**写死常量**（变异后必红）
+  eq('真源链节点数 = ' + EXPECT.nodes, CHAIN.length, EXPECT.nodes);
+  eq('起点是 ' + EXPECT.startAction, START && START.action, EXPECT.startAction);
+  eq('起点 enable 项数 = ' + EXPECT.startEnable, START && START.enable.length, EXPECT.startEnable);
+  eq('窄节点（enable 恰好 1）数 = ' + EXPECT.narrow, NARROW.length, EXPECT.narrow);
+  eq('终点（enable 空）数 = ' + EXPECT.ends, ENDS.length, EXPECT.ends);
 
   const g = TR.createGate({ getRows: () => GATE_ROWS });
 
@@ -182,6 +199,45 @@ if (!TR || typeof TR.createGate !== 'function') {
   }
 
   // ⑥ 链的完整性：从起点沿 enable 走，能到达终点
+
+  /* 🔴 2026-12-13 审核指出：全程只调 _gateSets，**从未调 _gateBlocked**
+     ⇒ 标题写的「放行/拦下」实际只验了集合内容，没验**裁决**。
+     这里补真调 _gateBlocked(target) 的断言（读放行/拦下，不是集合大小）。
+     依赖：getGateEnable/getGateIgnore 注入（l2d_trigger.js:123-124）。 */
+  console.log('\n=== ⑤b _gateBlocked 真实裁决（放行/拦下）===');
+  {
+    let curEnable = null, curIgnore = null;
+    const g2 = TR.createGate({
+      getRows: () => GATE_ROWS,
+      getGateEnable: () => curEnable,
+      getGateIgnore: () => curIgnore,
+    });
+    const gStart = CHAIN.find((c) => c.action === EXPECT.startAction);
+    const startEn = gStart ? gStart.enable : [];
+    const narrowNode = CHAIN.find((c) => c.enable.length === 1);
+
+    // ① 白名单放行：enable 含目标 ⇒ 不拦
+    if (startEn.length) {
+      curEnable = new Set(startEn); curIgnore = null;
+      falsy('白名单含目标 ⇒ 放行（_gateBlocked=false）', g2._gateBlocked(startEn[0]));
+      // ② 白名单外 ⇒ 拦
+      truthy('白名单不含目标 ⇒ 拦下（_gateBlocked=true）', g2._gateBlocked('touch_zzz_not_in'));
+    }
+    // ③ 黑名单：ignore 含目标 ⇒ 拦
+    curEnable = null; curIgnore = new Set(['touch_blocked_x']);
+    truthy('黑名单含目标 ⇒ 拦下（_gateBlocked=true）', g2._gateBlocked('touch_blocked_x'));
+    falsy('黑名单不含目标 ⇒ 放行', g2._gateBlocked('touch_other_y'));
+    // ④ 两个都空 ⇒ 不拦（阴性对照）
+    curEnable = null; curIgnore = null;
+    falsy('enable/ignore 都空 ⇒ 不拦（阴性对照）', g2._gateBlocked('touch_anything'));
+    // ⑤ 窄节点：它的 enable 只放行 1 个，其它都该拦
+    if (narrowNode) {
+      curEnable = new Set(narrowNode.enable); curIgnore = null;
+      falsy('窄节点放行它的下一步', g2._gateBlocked(narrowNode.enable[0]));
+      truthy('窄节点拦下其它动作', g2._gateBlocked('touch_drag999'));
+    }
+  }
+
   console.log('\n=== ⑥ 链连通性：从起点沿 enable 走 ===');
   const edges = {};
   for (const c of CHAIN) edges[c.action] = c.enable;
