@@ -32,6 +32,7 @@ react 激活时把参数硬钳进 `[min,max]`。
 {"hailunna_4": {"ParamAngleX": [-15, 15], ...}, ...}
 ```
 """
+import io
 import json
 import os
 import sys

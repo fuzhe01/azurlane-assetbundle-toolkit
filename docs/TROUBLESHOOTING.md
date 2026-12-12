@@ -34049,3 +34049,56 @@ after3     : 在画布内=TouchDrag8（y=-6.9~7.7）  几何命中=[TouchDrag8]
 
 ⚠️ 通用教训（与 §654 同类）：**「播了动作」≠「动作已生效」**。
 判「某区已进入画布」之前必须显式确认目标组已切换，否则探针会在错误的组上扫点位。
+
+
+## §657 参数量程（`l2d_para_range`）三段同源缺口 + 两份快照形态不一致（2026-12-12）
+
+### 症状
+C# 反汇编 `Live2dChar` 时发现 `FixedReactRange`（RVA `0x3B83D97`）会把参数硬钳进
+`[min,max]`，而我们的实现**完全没有这层**。实测派发 pointermove 后：
+```
+bulaimodun_5  ParamAngleX    24.03  vs 游戏量程 [-20, 20]    ⚠️
+              ParamEyeBallX   0.80  vs [-0.1, 0.1]          ⚠️（8 倍）
+bunao_3      ParamAngleX    24.03  vs [-15, 15]            ⚠️
+合计越界 22（4 模型抽样）
+```
+
+### 三层根因（按挖掘顺序）
+① **数据**：量程整条导出链缺失 —— 产物里 `l2d_para_range` **0 条**。
+② **量程来源**：真源 `live2dpainting.lua:169-175` 要求 `type(x)=="table"`，
+   而**两份社区快照形态不一致**：
+   | 文件 | 形态 | 有效字典量程 |
+   |---|---|---|
+   | `inputs/azdata/ship_skin_template.json` | 空串 2791 + **非空字符串 95** + list 1 | **0** |
+   | `inputs/azdata/azdata_ship_skin_template.json` | 空串 2769 + **字典 94** | **94** |
+   ⇒ 只有 azdata 那份的字典形态会被真源接受；另一份的 95 个字符串语义不同（会被跳过）。
+   ⚠️ **口径坑**：「有该字段的行数」≠「有效量程行数」—— 绝大多数是空串 `''`。
+③ **钳制**：真源**两套并存** ——
+   `fixParameterTargetValue`（`live2ddrag.lua:907-925`，按**行 range** 钳）
+   + C# `FixedReactRange`（按**皮肤级 paraRanges** 钳）。
+   我们 look 通道用默认 `[-f,f]`（`index.html:9567`），两者都不是。
+
+### ⚠️ 归因两次更正（都是审核抓出来的）
+- 第一次我判「越界来自 react_pos」⇒ **错**：抽样模型 `bulaimodun_5`/`bunao_3` 的
+  **react_pos 行数 = 0**；真因是 **look 跟随通道**（`index.html:9550-9588`，
+  `v = eyeT.x × factor`，factor 30/10/1 ⇒ 0.8009×30 = 24.03 ✓ 完全吻合）。
+- 第二次我说「这些参数没有动作曲线」⇒ **错**：`main_2.motion3.json` **有**
+  `ParamAngleX` 曲线（`Segments` 扁平数组里值到 24.0/30.0）；
+  静置采样恒 0 只是**没撞上曲线的时间窗**。
+
+### 探针要点
+这些参数不派发 `pointermove` 时采样恒为 0 ⇒ 第一版探针得到「全 0」的**假结论**。
+必须派发真实 pointermove 才测得出。
+
+### 修法顺序（更正后）
+1. 补 94 条量程数据（`scripts/build_para_range.py` → `ship_para_range.json`）
+2. **同时**给 look 通道（`index.html:9567`）与 react_pos 通道（`:9426`）加钳制（同一份 paraRanges）
+3. 再补 reactMotions 门控（真源 `C# SetAction @0x3B83014`：`react = reactMotions[action]`）
+
+⚠️ 原写的「先对齐 react 语义 → 再补数据 → 再补钳制」**前提错误**（越界不是 react 造成的，
+且连续跟随 ticker `:9397-9431` 早已实现）。
+
+### 连带教训
+**探针之间必须隔离**：前一个 headless Edge 残留会让后一个随机 `ConnectionResetError`
+（实测 D33 判据单独跑 PASS、批量跑 FAIL）。已把清残留内建到
+`verify_talisman_retrigger.py`，`gen_symptom_list.py --check` 也改为逐条隔离。

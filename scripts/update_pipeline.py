@@ -1914,6 +1914,13 @@ def st_l2d_configs(approved):
         ('build_state_set_from_interaction.py', 'motion_chain.json', 10_000, ['--apply']),
         ('build_talisman_state.py',             'motion_chain.json', 10_000, ['--apply']),
         ('build_map_state_sets.py',             'ship_l2d_map.json', 10_000, ['--apply']),
+# 🔴 2026-12-12 补：参数量程表（V17-b 缺口① 数据段）
+#    真源 live2dpainting.lua:169-175 SetParaRange（type=="table" 才生效）
+#    ⇒ 有效量程只在 inputs/azdata/azdata_ship_skin_template.json 的 94 个字典里
+#       （另一份 ship_skin_template.json 是字符串形态，真源会全跳过）
+#    消费方：C# FixedReactRange(0x3B83D97) 按 paraRanges 钳 react 期间的参数
+#    ⚠️ 本轮只落**数据**；页面侧的钳制（look/react_pos 两通道）尚未接 ⇒ 先备料
+('build_para_range.py',                  'ship_para_range.json', 10_000, ['--apply']),
         ('build_cg_slots.py',                   'index.json',        1_000,  ['--apply']),
         #   ⚠️ 审核修：原写 'cg_slots.json' 是错的 —— 该脚本 L165 写的是
         #      **.diag/cg_slots.json**（gitignored 中间件），
