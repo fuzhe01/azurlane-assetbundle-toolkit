@@ -36104,3 +36104,20 @@ T3/T4/T5 都是 shows（画面症状），根都在映射与门控；look 越界
 **修法**：① `.opt button` 加 `white-space:nowrap`；② 文案缩为「SIREN」。
 **判据（几何实测）**：音乐库/背景库/3D 宿舍/SIREN 四按钮 `h=45`、`top=107` 全一致，
 `高度一致: True / 顶边一致: True`。
+
+
+## §684 look 越界根因实证：moc3 量程多是不对称的（2026-12-13）
+`scripts/diag/look_overflow_valuechain.py` 静态预检（exit=0）实测：
+```
+qiye_9      ParamBodyAngleX  factor=10  moc3=[-10, 5]    want=[-10,10]  1.99x
+siwanshi_3  ParamAngleX      factor=30  moc3=[-30,15]    want=[-30,30]  2.00x
+jianye_3    ParamEyeBallX    factor=1   moc3=[-0.6,0.6]  want=[-1,1]    1.67x
+ankeleiqi_2 ParamAngleX      factor=30  moc3=[-30,20]    want=[-30,30]  1.50x
+kebensi_2   ParamAngleX      factor=30  moc3=[-20,20]    ← 这个才对称
+```
+⇒ **根因**：look 代码用默认 `[-f, f]`（30/10/1）夹取，但**真实 moc3 量程多是不对称且更窄的**
+（如 `[-30,15]`、`[-0.6,0.6]`）。用 `±factor` 就会越界。
+⇒ **正确口径**：用 moc3 的 min/max（`prange` 已在 `l2d_hud.js:83-88` 实现并接好），
+  不是 93/94 条 `l2d_para_range`（那是 FixedReactRange / react 路径，见 §682 与用户 §672 回滚）。
+⇒ 三个诊断脚本已入库：`export_l2d_para_range.py` / `look_overflow_valuechain.py` /
+  `probes/l2d_look_para_range_probe.js`。
