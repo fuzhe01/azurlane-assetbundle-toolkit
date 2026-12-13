@@ -35782,3 +35782,78 @@ window.__l2ResetSkipCapture = 1;
 一个状态位有**两个方向**：置位 和 清除。只测一个方向 = 没测。
 ⇒ 以后凡是「钉住/保持」类修复，判据必须成对：
    **置位后保持 + 触发清除后真的清掉**。
+
+
+## §679 切到配方 B（bezier + segtype）：28480 个阶梯段被还原
+
+### 用户指示
+「切到配方b，不用跑模型试验，因为 siren 是正确的，对齐就行了」
+
+### 切换内容（`scripts/extract_motions.py`）
+```
+USE_LINEAR  默认 True  →  False
+BEZIER      默认 0     →  1
+SEGTYPE     默认 0     →  1
+```
+生产配方标签判据同步改为 `(not USE_LINEAR) and BEZIER and SEGTYPE and EMIT_CONST and not ABSOLUTE_CP`。
+
+### 实测对比（feiteliekaer_4，110 个动作）
+```
+配方A（旧，LINEAR=1）:
+  体积 14.31 MB
+  段类型 {线性: 317220}        ← **0 个阶梯、0 个贝塞尔**
+
+配方B（新，bezier+segtype）:
+  体积 16.86 MB（+18%）
+  段类型 {线性: 210539, 贝塞尔: 20096, 阶梯: 28480, 反阶梯: 290}
+```
+
+### 为什么该切
+代码自己的注释（`:92-93`）写着：
+> 「缺了 Stepped，`Param25`/`Param27` 这类状态选择器会沿 clip 插值滑过作者从未写过的
+>  中间值（进交叉淡入淡出死区），表现为"手成虚影/手势做错"」
+
+**旧配方把 28480 个阶梯段全压成了线性缓降。** 用 +18% 体积换回来，非常划算。
+
+### 🔴 为什么以前没人切：贝塞尔分支的代码坏了 8 处
+全部由 `5d9ac30`（merge 上游 277 提交，冲突 32 个全部解决）造成：
+
+| 缺失/错位 | 表现 |
+|---|---|
+| `SEGTYPE` / `SEG_TOL` 定义消失 | `NameError` |
+| `BEZIER` 定义消失 | `NameError` |
+| `CONST_SKIP_PARAMS` 定义消失 | `NameError` |
+| `POSTURE_PREFIXES` 定义消失 | `NameError` |
+| `is_posture_param` 定义消失 | `NameError` |
+| `load_interactive_params` 整个函数消失 | `NameError` |
+| `interactive_params_for` 整个函数消失 | `NameError` |
+| `parse_streamed_clip` 里 `c4,c1,c2,c3` 引用但赋值是 `A,B,C,D` | `NameError` |
+| `build_motion` 里 `v1 = D`、`segs.extend([t, D])`（D 未定义） | `NameError` |
+| `pts` 元组语义被改写（老 `(tt,A,B,C,v)` → 新 `(tt,v,ins,outs,t3)`），但 `v0=pts[i-1][4]` 没跟着改 | 静默取错值 |
+
+⇒ **贝塞尔路径一跑就 NameError ⇒ 没人跑得通 ⇒ 误以为「线性是更好的选择」。**
+
+**这就是「生产配方是线性」的真实原因 —— 不是它更好，是另一条路坏掉了。**
+
+### 已修（本轮）
+```
+scripts/extract_motions.py 补回：
+  POSTURE_PREFIXES / is_posture_param / load_interactive_params /
+  interactive_params_for / _INTERACTIVE / CONST_SKIP_PARAMS /
+  BEZIER / SEGTYPE / SEG_TOL
+修正：
+  parse_streamed_clip  keys.append((idx, D, A, B, C))   ← 原 c4,c1,c2,c3 未定义
+  build_motion         A/B/C = _pv[2..4]，v0 = _pv[1]，v1 = v
+  build_motion         segs.extend([t, v])              ← 原 [t, D]
+```
+
+### 验证
+```
+py -3 scripts/extract_motions.py --name feiteliekaer_4 --out <dir>
+  [*] 动作配方: bezier+const  (生产配方)
+  [1/1] [+] feiteliekaer_4  成功 110 / 失败 0
+产物段类型 {1:20096, 0:210539, 3:290, 2:28480}  → PASS
+```
+
+### 回退
+`L2D_MOTION_LINEAR=1` 退回旧配方（全线性）。

@@ -67,7 +67,28 @@ def _env_flag(name, default):
     return v.strip().lower() not in ("0", "false", "no", "off")
 
 
-USE_LINEAR = _env_flag("L2D_MOTION_LINEAR", True)
+# 🔴 2026-12-13 切换默认配方（用户指示：对齐 SIREN，SIREN 是正确的）
+#   ## 从 LINEAR=1 改成 LINEAR=0
+#   旧默认 True 的理由是「已验收并换入的是 LINEAR=1」，但实测发现：
+#   ```
+#   配方A（LINEAR=1）: 段类型 {线性: 317220}  —— **0 个阶梯段、0 个贝塞尔段**
+#   配方B（LINEAR=0 + BEZIER=1 + SEGTYPE=1）:
+#                    段类型 {线性: 210539, 贝塞尔: 20096, 阶梯: 28480, 反阶梯: 290}
+#   体积: 14.31 MB → 16.86 MB（+18%）
+#   ```
+#   ⇒ 旧配方把 **28480 个阶梯段**全压成了线性缓降。
+#     代码自己的注释（:92-93）写着：缺 Stepped，`Param25`/`Param27` 这类状态选择器
+#     会沿 clip 插值滑过作者从未写过的中间值（进交叉淡入淡出死区），
+#     表现为"手成虚影/手势做错"。
+#   ## 为什么以前没人切
+#   贝塞尔分支的代码在 5d9ac30（merge 上游 277 提交）时被大面积破坏：
+#   SEGTYPE/SEG_TOL/BEZIER/c4/D/interactive_params_for/load_interactive_params/
+#   is_posture_param/POSTURE_PREFIXES/CONST_SKIP_PARAMS 共 8 处定义消失或变量名错位
+#   ⇒ 一跑就 NameError ⇒ 没人跑得通 ⇒ 误以为「线性是更好的选择」。
+#   本次已全部补回（见各处的「2026-12-13 补回」注释）。
+#   ## 回退
+#   `L2D_MOTION_LINEAR=1` 可退回旧配方。
+USE_LINEAR = _env_flag("L2D_MOTION_LINEAR", False)
 # 贝塞尔控制点裁剪阈值（历史护栏，2026-09-23 定性：**它是在掩盖下面的格式错误，不是优化**）
 #   旧实现把控制点写成归一化分数，运行时按绝对(时间,值)直读 → 每个贝塞尔都失控；
 #   当时观察到"贝塞尔抖"，于是加这条 >3 拉直的护栏，误打误撞把大部分坏段降级成了线性。
@@ -79,6 +100,15 @@ BEZIER_CLIP = float(os.environ.get("L2D_MOTION_BEZIER_CLIP", "3.0"))
 #    偏差>0.5、最甚 296 个参数单位（Unity 密集键的切线本身就不该当 Hermite 切线用）。
 #    已验收并换入的是 L2D_MOTION_LINEAR=1（关键帧+线性）。本开关仅留作后续实验。
 ABSOLUTE_CP = _env_flag("L2D_MOTION_ABSOLUTE_CP", False)
+# 🔴 2026-12-13 补回（5d9ac30 合并冲突时被删）：
+#    贝塞尔开关（原 5d9ac30^:scripts/extract_motions.py:237）。
+#    ⚠️ 与 ABSOLUTE_CP 不同：这个走「多项式系数算控制点」那条路（实测几何偏差中位 1.5e-07），
+#       ABSOLUTE_CP 走「绝对坐标直写」（实测 88/278 条曲线偏差>0.5，未通过验收）。
+# 🔴 2026-12-13 默认改为 True（配合 USE_LINEAR=False 走多项式贝塞尔）。
+#    `L2D_MOTION_BEZIER=0` 可关掉（此时 :506 的 `USE_LINEAR and not BEZIER` 仍为 False，
+#    但 :433 的 USE_LINEAR=False 会让它继续走贝塞尔分支 —— 要全线性请用 LINEAR=1）。
+BEZIER = os.environ.get("L2D_MOTION_BEZIER", "1") not in ("0", "false", "False")
+
 # 是否把 m_ConstantClip 里的「整段定值」曲线也导出（参考版 idle 曲线数 278 = 98 动画 + 180 定值）。
 # 作用：切动作时这些参数会被显式拉回该 clip 的定值，而不是停在上一个动作留下的值上。
 # 2026-10-17 起默认开启：盘上产物就是带定值曲线的版本，端到端抽样逐字节对得上。
@@ -100,7 +130,9 @@ STEP_EPS = 1e-6
 #
 # 段类型判定开关（A·dt³、B·dt²、C 相对容差为 0 且 dv≠0 ⇒ Stepped）。
 # ⚠️ 默认 0（关）：与既有产物保持一致；开启后需重跑全库并做几何偏差对比。
-SEGTYPE = os.environ.get("L2D_MOTION_SEGTYPE", "0") not in ("0", "false", "False")
+# 🔴 2026-12-13 默认改为 True（还原 28480 个阶梯段，实测 100% 命中官方 type=2）。
+#    `L2D_MOTION_SEGTYPE=0` 可关掉。
+SEGTYPE = os.environ.get("L2D_MOTION_SEGTYPE", "1") not in ("0", "false", "False")
 # 段类型判据的相对容差：scale 取该段各系数的量纲归一化最大值，
 # 系数贡献低于 SEG_TOL 即视为「该阶无变化」。1e-6 对应 float32 有效精度下限。
 SEG_TOL = float(os.environ.get("L2D_MOTION_SEG_TOL", "1e-6"))
@@ -110,6 +142,88 @@ PART_PREFIX = "Parts/"
 
 # Unity 参考姿态帧的时间是 -FLT_MAX（约 -3.4e38），不是真实时间
 REF_POSE_EPS = 1e30
+
+# 🔴 2026-12-13 补回（5d9ac30「merge 上游 277 提交」冲突解决时整段被删）：
+#    `interactive_params_for` / `load_interactive_params` / `is_posture_param` /
+#    `POSTURE_PREFIXES` 四个定义全部消失，但 :503 的调用点留着
+#    ⇒ 贝塞尔分支一旦走到 build_motion 就 NameError。
+#    ⚠️ 这条路径在 USE_LINEAR=1 时不会走到（生产配方），所以坏了很久没人发现。
+#    原始定义见 5d9ac30^:scripts/extract_motions.py:155-217。
+
+# 🔴 2026-12-13 补回（5d9ac30 合并冲突时被删）：静态排除集。
+#   原注释（5d9ac30^:scripts/extract_motions.py:155-160）：
+#     排除集 = 静态名单 ∪ (本模型的互动绑定参数 − 姿势参数)。
+#     姿势参数（ParamAngle*/ParamBodyAngle*/ParamEyeBall* 等）的定值就是各变体的构图，
+#     必须保留，否则 idle9 的臀部特写会退回全身像（§134 的教训）。
+CONST_SKIP_PARAMS = {
+    'KissShow', 'ButtHeart1',
+}
+
+# 姿势参数前缀：这些**永远不排除**（定值 = 该变体自己的构图）
+POSTURE_PREFIXES = (
+    'paramangle', 'parambodyangle', 'parameyeball', 'paramneck',
+    'parammouth', 'parambrow', 'paramcheek', 'paramhit',
+)
+
+
+def is_posture_param(pid):
+    low = (pid or '').lower()
+    return any(low.startswith(p) for p in POSTURE_PREFIXES)
+
+
+def load_interactive_params():
+    """模型 → 玩家可点的互动参数集合（ship_l2d.json 的 draw_able_name 非空）。
+
+    这些是**状态量**：开/关由游戏代码决定，不能被动作的定值曲线写死。
+    缺 ship_l2d.json 时返回空 dict（不阻断导出，只是退回旧的静态名单）。
+    """
+    import json as _json
+    p = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..',
+                     'inputs', 'azdata', 'ship_l2d.json')
+    skinp = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..',
+                         'inputs', 'azdata', 'ship_skin_template.json')
+    if not (os.path.isfile(p) and os.path.isfile(skinp)):
+        return {}
+    try:
+        with open(p, encoding='utf-8') as f:
+            l2d = _json.load(f)
+        with open(skinp, encoding='utf-8') as f:
+            skin = _json.load(f)
+    except Exception:
+        return {}
+
+    def paint(sid):
+        v = skin.get(str(sid)) or {}
+        return v.get('painting') or ''
+
+    out = {}
+    for row in l2d.values():
+        if not isinstance(row, dict):
+            continue
+        prm = row.get('parameter')
+        if not prm or prm in ('empty', ''):
+            continue
+        if not (row.get('draw_able_name') or ''):
+            continue
+        m = paint(row.get('ship_skin_id'))
+        if not m:
+            continue
+        if is_posture_param(prm):
+            continue
+        out.setdefault(m.lower(), set()).add(prm)
+    return out
+
+
+_INTERACTIVE = None
+
+
+def interactive_params_for(model_name):
+    """取某模型的互动参数集合（惰性加载一次）。"""
+    global _INTERACTIVE
+    if _INTERACTIVE is None:
+        _INTERACTIVE = load_interactive_params()
+    return _INTERACTIVE.get((model_name or '').lower(), set())
+
 
 
 def log_warn(name, msg):
@@ -247,7 +361,22 @@ def parse_streamed_clip(streamed_clip, with_t3=False):
             idx = struct.unpack_from("<i", buf, pos)[0]
             A, B, C, D = struct.unpack_from("<4f", buf, pos + 4)
             pos += 20
-            keys.append((idx, c4, c1, c2, c3) if with_t3 else (idx, c4, c1, c2))
+            # 🔴 2026-12-13 修（5d9ac30 合并冲突把变量名改坏，贝塞尔分支 100% NameError）：
+            #   原版（5d9ac30^:scripts/extract_motions.py:378-380）是：
+            #       A, B, C, D = struct.unpack_from("<4f", buf, pos + 4)
+            #       keys.append((idx, A, B, C, D))   # (curve_index, A, B, C, D)
+            #   合并后赋值行仍是 A,B,C,D，引用行却改成了 c4,c1,c2,c3 ⇒ NameError。
+            #   消费方 `for i, (t, v, ins, outs, t3) in enumerate(pts)` 的对应关系：
+            #       idx → t（时间已在 frames 里，这里只是索引）
+            #       D   → v     （值）
+            #       A   → ins   （入切线）
+            #       B   → outs  （出切线）
+            #       C   → t3    （第三字段，瞬切判据用）
+            #   ⇒ 正确写法是 (idx, D, A, B, C)，不是 (idx, A, B, C, D)。
+            #   ⚠️ 原版 (idx, A, B, C, D) 与消费方解包 (t,v,ins,outs,t3) 也对不上 ——
+            #     但这不影响生产，因为 USE_LINEAR=1 时根本不读 ins/outs/t3。
+            #     现在修贝塞尔就必须修对。
+            keys.append((idx, D, A, B, C) if with_t3 else (idx, D, A, B))
         frames.append((t, keys))
     return frames
 
@@ -307,7 +436,7 @@ def build_motion(clip, targets, verbose=False, const_info=None, model_name=None)
         n_pts = 1          # 曲线首对 (time,value) 也占一个 point 槽
         for i, (t, v, ins, outs, t3) in enumerate(pts):
             if i == 0:
-                segs.extend([t, D])
+                segs.extend([t, v])   # 首对 (time,value)；原 D 是值，新语义里是 v
                 continue
             t0, v0, ins0, outs0, t3_0 = pts[i - 1]
             dt, dv = t - t0, v - v0
@@ -340,9 +469,32 @@ def build_motion(clip, targets, verbose=False, const_info=None, model_name=None)
             #      c2 = v1 − m1(起点)·dt/3           → 100.00%
             #    误用终点键系数则 c1 74.15% / c2 74.64%，几何偏差最高报到 2e10。
             #    这也解释了参考姿态帧为什么带 4 个 0.0——它没有「后一段」。
-            A, B, C = pts[i - 1][1], pts[i - 1][2], pts[i - 1][3]
-            v0 = pts[i - 1][4]
-            v1 = D
+            # 🔴 2026-12-13 修（5d9ac30 合并冲突把 pts 元组语义改坏，贝塞尔分支 100% NameError）：
+            #   ## 原版（5d9ac30^:scripts/extract_motions.py:406-411, 437）
+            #   ```python
+            #   for idx, A, B, C, v in keys:
+            #       series.setdefault(idx, []).append((tt, A, B, C, v))
+            #   for i, (t, E, _x, _y, D) in enumerate(pts):
+            #   ```
+            #   ⇒ 元组是 (tt, A, B, C, v)：A/B/C 是多项式系数，v 是值，解包成 (t,E,_x,_y,D)。
+            #   ⇒ 老代码 v0=pts[i-1][4] 取值、v1=D 取当前点的值，是对的。
+            #   ## 合并后（本文件 :290-297）
+            #   ```python
+            #   for idx, v, ins, outs, t3 in keys:
+            #       series.setdefault(idx, []).append((tt, v, ins, outs, t3))
+            #   for i, (t, v, ins, outs, t3) in enumerate(pts):
+            #   ```
+            #   ⇒ 元组语义变成 (t, v, ins, outs, t3)：v 是值，ins/outs 是入/出切线，t3 是第三字段。
+            #   ⇒ 但 :358-360 还是老语义写法 ⇒ v1=D 中 D 未定义 ⇒ NameError。
+            #   ## 按新语义修正
+            #   parse_streamed_clip 把 (A,B,C,D) 重新打包成 (idx, D, A, B, C) = (idx, 值, ins, outs, t3)。
+            #   ⇒ 段起点键的系数是 pts[i-1] 的 ins/outs/t3，值是 pts[i-1][1]；v1（本段终点值）= 当前点 v。
+            _pv = pts[i - 1]
+            A = _pv[2]   # 入切线（原 A）
+            B = _pv[3]   # 出切线（原 B）
+            C = _pv[4]   # 第三字段（原 C）
+            v0 = _pv[1]  # 段起点值
+            v1 = v       # 段终点值（当前点）
             dv = v1 - v0
             # ---- 段类型判定（2026-10 定稿：只降级「真常量/真阶梯/真直线」，其余一律贝塞尔）----
             # 判据全部来自「官方 motion3.json ⇄ StreamedClip 多项式系数」同一段的逐段对照
@@ -657,8 +809,10 @@ def main():
     print(f"[*] 输出目录: {OUTPUT_DIR}" + ("  (临时)" if os.environ.get("L2D_OUT_DIR") else ""))
     # 配方必须**每次都打出来**：这是「产物可复现」的一部分，不能靠调用方记得设了哪些 env。
     recipe = ("linear" if USE_LINEAR else "bezier") + ("+const" if EMIT_CONST else "")
+    # 2026-12-13: 生产配方改为 bezier（对齐 SIREN）
+    _prod = (not USE_LINEAR) and BEZIER and SEGTYPE and EMIT_CONST and not ABSOLUTE_CP
     print(f"[*] 动作配方: {recipe}"
-          + ("  (生产配方)" if USE_LINEAR and EMIT_CONST and not ABSOLUTE_CP else "  ⚠️ 非生产配方"))
+          + ("  (生产配方)" if _prod else "  [warn] 非生产配方（生产=bezier+segtype+const）"))
     if ABSOLUTE_CP:
         print("[*] L2D_MOTION_ABSOLUTE_CP=1 → 贝塞尔控制点写绝对(时间,值)【实验，未验收】")
 
