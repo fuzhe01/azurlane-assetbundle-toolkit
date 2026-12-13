@@ -36347,3 +36347,39 @@ dev server 新代码启动 OK（5199）
 catalog 里 _hx 条目 = 0（符合"不收录和谐版"）
 取景链 l2dOffset 仍在上游代码里（stageContext.js:17 / l2dMount.js）
 ```
+
+
+## §691 游戏版本 0.0.1701 新增资源盘点（2026-12-13）
+数据源：`third_party/siren/.tmp/hashes-live2d.csv` / `hashes.csv`（从模拟器 adb 拉取索引），
+判据脚本 `scripts/diag/compare_l2d_remote.py`。
+
+### Live2D：远端 273 / 本地 264 → 新增 9 个
+```
+biaoqiang 1.7MB / lafei 2.4MB / lingbo 1.0MB / mingshi 0.9MB /
+moluotuofu_2 24.8MB / nabulesi_3 31.9MB / shengluyisi_2 2.6MB /
+xuefeng 1.6MB / z23 1.1MB
+```
+⚠️ 其中 **`shengluyisi_2` 和 `z23` 正是之前两个 `_hx` 孤本缺的未和谐版**（§686），
+现在游戏更新把它们补上了 ⇒ 下次重导可去掉 `*_hx` 孤本，改用正式版。
+
+本地多出 = 0（没有过期残留）。
+
+### Spine：远端 483 / 本地 463 → 新增 24 个
+主要是新 ani 皮肤及 `_res` 依赖对：
+```
+banerwei_4 / daiduo_3 / daofeng_8 / jumeihuali_2 / keliaopeitela_3 /
+lilisha_2 / xinaoerliang_3 / xinuopu_2 / yingrui_4 / yuekegongjue_5 ...
+```
+本地多出 4 个 `_res`（aimudeng_5_asmr_res / aluomangshi_2_res / bote_res / haerbin_3_res），
+不影响。
+
+### catalog 0.0.1701：464 条，双形态 7 个
+```
+suweiaitongmeng_3 / mojiaduoer_4 / yuekechengii_3 / jinluhao_3 /
+antu_2 / siwanshi_3 / jianwu_2
+```
+_siren 上游 463cdf1a 的 `feat: widen dual-form toggle to ani pairs with curtain fallback` 正是
+为这 7 个双形态准备的 —— 跟进上游后才支持。
+
+### 下一步（用户定）
+新增资源在设备上，要拉哪些由用户拍板。`pull_bundles.js <skin>...` 按名拉。
