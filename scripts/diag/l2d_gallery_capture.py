@@ -30,7 +30,13 @@ import urllib.request
 sys.stdout.reconfigure(encoding="utf-8")
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-CHROME = r"C:/Program Files/Google/Chrome/Application/chrome.exe"
+# 🔴 2026-12-13：本机无 Chrome，只有 Edge。原写死 Chrome 路径导致 FileNotFoundError。
+#   优先用环境变量覆盖，其次自动探测两个浏览器。
+CHROME = os.environ.get("L2D_CAPTURE_BROWSER") or (
+    r"C:/Program Files/Google/Chrome/Application/chrome.exe"
+    if os.path.isfile(r"C:/Program Files/Google/Chrome/Application/chrome.exe")
+    else r"C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"
+)
 PORT = 9344
 SRV_PORT = 8796
 DEBUG_DIR = os.path.join(ROOT, ".diag", "chrome_capture")

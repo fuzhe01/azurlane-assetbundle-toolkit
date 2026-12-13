@@ -36216,3 +36216,14 @@ models = [m for m in models if m not in _hx_skip]
 ⇒ 新配方确实还原了曲线类型（§679）
 目录: motion/ 与 motions/ 都在（回链生效）
 ```
+
+
+## §687 抓帧脚本浏览器路径写死（2026-12-13）
+`scripts/diag/l2d_gallery_capture.py` 原写死 `C:/Program Files/Google/Chrome/Application/chrome.exe`，
+本机只有 Edge ⇒ `FileNotFoundError [WinError 2]`，抓帧完全跑不起来。
+修法：优先环境变量 `L2D_CAPTURE_BROWSER`，其次探测 Chrome，退回 Edge 路径。
+实测：`py -3 scripts/diag/l2d_gallery_capture.py wuqi_3 --fps 4 --secs 8 --clip mail`
+成功抓 32 帧（131 秒）。
+⚠️ 抓到帧里状态栏显示 `mail 播放中 → 不能动，需点击 20-0.00` —— **动作被门控拦住**，
+画面几乎同一姿势；此时这些帧不能用于判定"手掌消失"等动作层症状。
+判据：先看状态栏是否真在播目标动作，再看画面；否则是门控没过，不是渲染问题。
