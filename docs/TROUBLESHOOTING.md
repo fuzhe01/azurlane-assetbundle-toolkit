@@ -36383,3 +36383,16 @@ _siren 上游 463cdf1a 的 `feat: widen dual-form toggle to ani pairs with curta
 
 ### 下一步（用户定）
 新增资源在设备上，要拉哪些由用户拍板。`pull_bundles.js <skin>...` 按名拉。
+
+
+### 2026-12-13 已全部拉取（用户选 A）
+```
+Live2D 9 个全部拉取并落到 files/AssetBundles/live2d：本地 264 → 273
+Spine  28 个文件（24 新条目含 _res 配对 + 4 孤儿 _res）落到 spinepainting：463 → 487
+```
+两个坑：
+1. **pull_bundles 对已带 `_res` 的名字会重复拼成 `_res_res`** ⇒ 4 个孤儿 `_res`
+   （2b_2_res / 611_self_up_skeletondata.asset_res / banrenma_hx_res / yalisangna_alter_res）
+   必须直接用 `adb pull /sdcard/.../spinepainting/<name>` 拉。
+2. PowerShell 传多个名字必须用数组 `@('a','b')`，直接空格字符串会被当一个参数。
+拉完本地与远端 0.0.1701 对齐（live2d 273、spinepainting 483 主名 + 4 孤儿 _res）。
