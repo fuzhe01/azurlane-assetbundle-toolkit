@@ -5576,7 +5576,30 @@ try{
               const _vals=Object.values(_ev).map(Number).filter(v=>isFinite(v));
               if(!_vals.length) continue;
               const _v=_vals[_vals.length-1];
-              if(Math.abs(_v) > 1e-6) out[String(_pn)]=_v;
+              if(Math.abs(_v) <= 1e-6) continue;
+              /* 🔴 2026-12-13 二次修（用户报告「重置无法清除符纸」）：
+                 ## 上一版错在哪
+                 把 endValues 改成**无条件钉住**（_ev 非空就 out[pn]=1）
+                 ⇒ 重置把参数设回 0 后，**下一帧 stateApply 又把它钉回 1** ⇒ 符纸永远清不掉。
+                 ## 真源真实语义（live2ddrag.lua:631-664，逐字）
+                 `_parameterUpdateFlag` 是**每行独立状态位**，不是「永久钉住」：
+                   type==DRAG_CLICK_ACTION(2)      ⇒ flag = true      （符纸行恒真）
+                   type==DRAG_RELATION_IDLE(5) 且 remove_com_list 命中 ⇒ flag=false + changeParameComAble(false)
+                   其余 type                        ⇒ flag = false
+                 ⇒ 关键：`changeParameComAble(false)` 把参数从 AddParameterValue 摘掉，
+                   参数随即被动作曲线/默认值接管。
+                 ## 我们的等价实现（本页无逐行状态位，用「重置代次」当边界）
+                 `__l2StateHoldGen` 每次重置 +1；`__l2StateHoldGenSeen[pn]` 记录该参数
+                 最后一次被钉住时的代次。代次不匹配 ⇒ 不再钉（重置已生效）。
+                 用户重新贴符纸 ⇒ 该动作是 writer ⇒ 刷新代次 ⇒ 重新钉住。
+                 ⚠️ 两个需求都满足：贴了不丢 + 重置能清。 */
+              try{
+                const _gen=(window.__l2StateHoldGen||0);
+                const _seen=(window.__l2StateHoldGenSeen=window.__l2StateHoldGenSeen||Object.create(null));
+                const _isWriter=Object.prototype.hasOwnProperty.call(_ev, keyAct);
+                if(_isWriter){ _seen[String(_pn)]=_gen; out[String(_pn)]=_v; }
+                else if(_seen[String(_pn)]===_gen){ out[String(_pn)]=_v; }
+              }catch(e){ out[String(_pn)]=_v; }
             }
           }
         }catch(e){}
@@ -6316,6 +6339,19 @@ try{
           `touch_idle24→KissShow=0` 的唇印留/擦行为**不受影响**（它们是真源表态过的）。 */
     const captureActionState=(g)=>{
       const truth=_truthStateFor(g);
+      /* 🔴 2026-12-13：重置代次闸门（第二条写 pins 的路径）。
+         用户点重置后 `play(idle21)` 会触发「离开 touch_drag8」⇒ 本函数被调用 ⇒
+         `_truthStateFor("touch_drag8")` 因为 _isWriter 会刷新代次并把 Param162=1 写进 pins
+         ⇒ 符纸复活。
+         ⇒ 重置后**第一次** captureActionState 必须跳过（那是重置触发的离开，不是用户操作）。
+         用 `__l2ResetSkipCapture` 标记：重置时置 1，本函数消费后清零。 */
+      try{
+        if(window.__l2ResetSkipCapture){
+          window.__l2ResetSkipCapture=0;
+          window.__l2ResetSkipCaptureHit=(window.__l2ResetSkipCaptureHit||0)+1;
+          return;
+        }
+      }catch(e){}
       if(truth){
         /* ═══ 🔴 2026-12-03 加固：只允许 `stateParams` 登记的「真状态参数」入 pin ═══
            ## 事故（用户报「刷新后分屏线拖不动」）
@@ -10349,6 +10385,15 @@ window.__l2MotionTime = function(){
           if(as){ for(const k in as){ delete as[k]; _p++; } }
           const cs=(window.__costumePinsByModel||{})[_sk];
           if(cs){ for(const k in cs){ delete cs[k]; _p++; } }
+          /* 🔴 2026-12-13：递增「状态钉住代次」—— 让 _truthStateFor 的 endValues 钉住失效。
+             不这么做的话，重置把参数设回 0 后，下一帧又被钉回 1（符纸永远清不掉）。
+             见 :5576 那段注释。 */
+          try{
+            /* 标记「下一次 captureActionState 是重置触发的，要跳过」 */
+            window.__l2ResetSkipCapture=1;
+            window.__l2StateHoldGen=(window.__l2StateHoldGen||0)+1;
+            window.__l2StateHoldGenSeen=Object.create(null);
+          }catch(e2){}
           saved.push('pin 表清除 '+_p);
         }catch(e){}
         /* ④ 复位 core 参数到 moc 默认

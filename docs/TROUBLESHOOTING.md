@@ -35694,3 +35694,91 @@ un_selftest.ps1 bulaimodun_5 78/90/110\ 三种等待时长都返回
 ### 若后续要查
 判据入口：un_selftest.ps1 bulaimodun_5 <秒>\ 读标题的 \d36=\ 段，
 看是「行数据未就绪」还是其它分支。
+
+
+## §678 「重置无法清除符纸」——我上一轮 §667 引入的回归（2026-12-13）
+
+### 用户报告
+「重置功能无法清除符纸存在的状态，符纸一直存在无法消除」
+
+### 根因：§667 的修法把「钉住」做成了无条件
+```
+§667 我改成：只要 endValues 非空就 out[Param162] = 1（无条件钉住）
+⇒ 重置把 Param162/163/164 设回 0 后，
+  下一帧 stateApply 又把它钉回 1 ⇒ 符纸永远清不掉
+```
+**这是典型的「修好 A 弄坏 B」** —— 上一轮只验证了「贴了不丢」，没验证「能清掉」。
+
+### 真源的真实语义（`live2ddrag.lua:631-664`，逐字）
+```lua
+if     type == DRAG_CLICK_ACTION(2)   then flag = true       -- 符纸行恒真
+elseif type == DRAG_RELATION_IDLE(5)  then
+    elseif flag==true and l2dIsPlaying
+           and table.contains(remove_com_list, l2dPlayActionName) then
+        flag = false; changeParameComAble(false)             -- ★ 能被清
+else                                       flag = false       -- ★ 其余一律 false
+end
+```
+⇒ `_parameterUpdateFlag` 是**每行独立的状态位**，不是「永久钉住」。
+   关键机制是 `changeParameComAble(false)` —— 把参数从 `AddParameterValue` 里**摘掉**。
+
+### 我们数据里 `remove_com_list` 只有 1 行（type=5），符纸行没有
+```
+有 remove_com_list 的行：1（draw 空，type=5，["touch_idle1","touch_idle2"]）
+符纸行 TouchDrag6 的字段：action_trigger{action:touch_drag6,type:2} / revert:-1 /
+                          start_value:0 / range:[0,1] / parameter:"empty"
+```
+⇒ 符纸行**没有** `remove_com_list` ⇒ 真源里它靠的是「重置」（ClearLive2dSave）清掉。
+
+### 修法：两道闸门（缺一都会复活）
+**闸门①：`__l2StateHoldGen` 代次**（`_truthStateFor` 的 endValues 段，`:5576`）
+```js
+const _gen = window.__l2StateHoldGen || 0;
+const _seen = window.__l2StateHoldGenSeen || {};
+const _isWriter = hasOwnProperty(_ev, keyAct);
+if (_isWriter) { _seen[pn] = _gen; out[pn] = _v; }      // 刚贴过 ⇒ 刷新代次
+else if (_seen[pn] === _gen) { out[pn] = _v; }          // 代次匹配才继续钉
+```
+
+**闸门②：`__l2ResetSkipCapture` 跳过标记**（`captureActionState`，`:6341`）
+```js
+if (window.__l2ResetSkipCapture) { window.__l2ResetSkipCapture = 0; return; }
+```
+⚠️ **为什么必须有第二道**：重置后 `play(idle21)` 会触发「离开 touch_drag8」
+⇒ `captureActionState('touch_drag8')` 被调用
+⇒ 那里 `_truthStateFor('touch_drag8')` 因 `_isWriter` 会**刷新代次**并把 `Param162=1` 写进 pins
+⇒ **符纸复活**。第一道闸门单独不够。
+
+**重置侧**（`_resetInter`，`:10375` 附近）：
+```js
+window.__l2StateHoldGen = (window.__l2StateHoldGen || 0) + 1;
+window.__l2StateHoldGenSeen = Object.create(null);
+window.__l2ResetSkipCapture = 1;
+```
+
+### 判据（`scripts/diag/verify_reset_clears_talisman.py`，读 core 真值）
+```
+① 贴满三张 ⇒ Param162/163/164 = 1
+② 点「重置」⇒ 三个参数必须 = 0（+2.5s 与 +4.5s 都要稳定）
+③ 重新贴符纸 ⇒ 回到 1（证明代次机制不影响正常使用）
+```
+**实测**：
+```
+贴满     ✅  162/163/164 = 1
+重置清除 ✅  重置后 = 0（+2.5s / +4.5s 都 0）
+重贴恢复 ✅  重贴后 = 1
+```
+
+### 阴性对照（DoD 6.5）
+```
+把 captureActionState 的闸门改成 if(false && window.__l2ResetSkipCapture)
+⇒ 符纸清除 ❌ 仍存在 ⇒ FAIL
+⇒ 恢复后 PASS
+```
+**这证明闸门②是真起作用的那一环。**
+
+### 教训（比这条 bug 本身重要）
+**§667 我只验证了「贴了不丢」，没验证「能清掉」。**
+一个状态位有**两个方向**：置位 和 清除。只测一个方向 = 没测。
+⇒ 以后凡是「钉住/保持」类修复，判据必须成对：
+   **置位后保持 + 触发清除后真的清掉**。
