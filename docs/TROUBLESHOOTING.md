@@ -36263,3 +36263,44 @@ models = [m for m in models if m not in _hx_skip]
 ### 与阴性对照的关系
 全局修完后的"回头看单模型"是**回归验证**，不是"从单模型入手修问题"。
 区别：前者判据是全局机制 + 单模型抽查；后者是只改单模型让它看起来对。
+
+
+## §689 6 个 clip 解不出的全局根因：两处早退误杀纯常量 clip（2026-12-14）
+### 现象
+全库重导 240 模型，6 个模型各有 1 个 clip 解不出：
+```
+aijier_2:effect / dafeng_3:effect / mojiaduoer_2:effect /
+wuqi_3:idle11 / yingxianzuo_3:idle1 / zhaohe_3:effect
+```
+上一轮我用「零丢失合并」保住旧 clip，**但没查根因**——违反 §688。
+
+### 6.6 取值链实测（先查全局，不碰单模型）
+```
+6 个 clip 的共性：streamed.curveCount=0 / dense.m_CurveCount=0
+分成两类：
+  · 4 个 const 非空：aijier_2=1 / wuqi_3=396 / yingxianzuo_3=223 / zhaohe_3=20
+  · 2 个 const 为 0：dafeng_3 / mojiaduoer_2（真·空 clip）
+```
+⇒ 这是**全局机制**：`build_motion` 只看 streamed，纯常量 clip 走不下去。
+
+### 两处早退（都在 const_info 处理之前）
+```python
+:405  if not frames: return None              # frames 空 ⇒ 早退
+:592  if not curves: return None              # streamed/dense 循环后 curves 仍空 ⇒ 又早退
+:626  if EMIT_CONST and const_info ...        # 真正处理 const 的分支，永远到不了
+```
+修法：两处都改成 `if not X and not (EMIT_CONST and const_info and const_info[1]): return None`
+—— 只有「streamed/dense 无曲线 **且** const 也无」才是真空 clip。
+
+### 验证（改后）
+```
+aijier_2 (const=1)   → 解不出 0，新 effect curves=1 segs=5   ≡ 旧产物
+wuqi_3   (const=396) → 解不出 0，新 idle11 curves=396 segs=1980 ≡ 旧产物
+dafeng_3 (const=0)   → 解不出 1（真空，正确拒绝）
+⇒ 全库应从 6 个解不出降到 2 个（真空）
+```
+
+### 这轮的方法论意义
+上一轮我拿「6 个解不出」当真源空 clip 接受，用合并换入兜底 —— 那是"绕过症状"。
+用户追问「是什么情况」后，按 §688 先查全局，才发现是**两处早退误杀**。
+⇒ 遇到「N 个解不出」先看共性结构，不要逐个当成数据缺失。

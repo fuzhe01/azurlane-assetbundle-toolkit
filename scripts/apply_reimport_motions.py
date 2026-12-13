@@ -27,7 +27,7 @@ import shutil
 import sys
 
 R = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-TMP = os.path.join(R, '.diag', 'reimport_all')
+TMP = os.environ.get('L2D_REIMPORT_DIR') or os.path.join(R, '.diag', 'reimport_all2')
 PROD = os.path.join(R, 'Output', 'Live2D')
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 

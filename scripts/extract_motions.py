@@ -402,7 +402,14 @@ def build_motion(clip, targets, verbose=False, const_info=None, model_name=None)
     streamed = getattr(cdata, "m_StreamedClip", None)
     # with_t3=True：多取第 3 个浮点字段，供「瞬切」判据使用（见 STEP_EPS）
     frames = parse_streamed_clip(streamed, with_t3=True) if streamed else []
-    if not frames:
+    # 🔴 2026-12-14 修（全局机制，非单模型）：纯常量 clip 被早退误杀。
+    #   实测 6 个解不出的 clip：streamed=0 / dense=0，其中 4 个 const 非空
+    #   （aijier_2:effect=1 / wuqi_3:idle11=396 / yingxianzuo_3:idle1=223 /
+    #    zhaohe_3:effect=20）。原 `if not frames: return None` 在 :624 的
+    #    const_info 处理**之前**早退 ⇒ 这些 clip 永远解不出，只能靠旧产物兜底。
+    #   ⚠️ 判据：const 也为空才是真·空 clip（dafeng_3/mojiaduoer_2:effect=0）。
+    #   这与「不写空壳占位」不冲突 —— 有真实定值曲线的不是空壳。
+    if not frames and not (EMIT_CONST and const_info and const_info[1]):
         return None
 
     base = {}     # curve idx -> 参考姿态值（帧 time=-FLT_MAX）
@@ -582,7 +589,12 @@ def build_motion(clip, targets, verbose=False, const_info=None, model_name=None)
         total_pts += n_pts
         curves.append({"Target": target, "Id": pid, "Segments": segs})
 
-    if not curves:
+    # 🔴 2026-12-14 修（第二处早退，与 :412 同因）：
+    #   纯常量 clip 在 streamed/dense 循环后 curves 仍空，
+    #   原 `if not curves: return None` 又提前退出 ⇒ 到不了 :626 的 const 分支。
+    #   只有「streamed/dense 无曲线 且 const 也无」才是真空 clip。
+    #   判据：aijier_2:effect const=1 → 应生成 1 条；dafeng_3:effect const=0 → 仍 None。
+    if not curves and not (EMIT_CONST and const_info and const_info[1]):
         return None
 
     # 结构自检：按运行时的消费方式重放一遍（segments 是按 TotalSegmentCount 预分配的，
