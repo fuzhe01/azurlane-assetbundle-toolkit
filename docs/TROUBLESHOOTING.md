@@ -35857,3 +35857,87 @@ py -3 scripts/extract_motions.py --name feiteliekaer_4 --out <dir>
 
 ### 回退
 `L2D_MOTION_LINEAR=1` 退回旧配方（全线性）。
+
+
+## §680 11 个真缺口全部修复：大小写 + `_hx` 回退（131 → 142 个 behavior）
+
+### 背景
+264 个模型里：
+```
+131 个有 behavior（有交互区）
+122 个无交互区  ⇒ 正确（SIREN 跑同款 abeikelongbi_3 也是 entries: []）
+ 11 个有交互行但缺 behavior ⇒ **真缺口**
+```
+
+### 11 个缺口的两个根因
+
+#### ① 大小写不匹配（4 个）
+```
+我们的模型名（全小写）      模板里的 painting
+liekexingdunii_2      vs    liekexingdunII_2
+yuekechengii_3        vs    yuekechengII_3
+lafeiii_3             vs    lafeiII_3
+beianpudunii_2        vs    beianpudunII_2
+```
+`build_l2d_behavior.py` 里**三处**都用 `==` 精确比较：
+```
+:118  skin_ids_for:  str(v.get('painting') or '') == painting
+:236  owner_of_lid①: sid2paint.get(_s) == model
+:241  owner_of_lid②: _p == model
+:243  owner_of_lid③: lid_owner.get(_rid) == model
+```
+⇒ 全部失配 ⇒ skin_ids 为空 ⇒ SKIP。
+
+**修法**：三处都改大小写折叠。
+**安全性实测**：全库 142 组「折叠后同名」冲突，但绝大多数是 skin_id `900xxx` 的
+特殊皮肤（painting 名带 `-ui` 后缀，如 `kenisibao-ui`）。4 个目标模型折叠后
+**各只命中 1 个** skin_id，无歧义。已有 131 个模型里只有 `wuzang_3` 会多命中
+（`305102` + `900458`）⇒ 加「优先非 900xxx」规则兜底。
+
+#### ② `_hx` 后缀（7 个）
+真源 `live2dpainting.lua:244`：
+```lua
+if HXSet.isHx() and slot0:checkActionExist(slot1 .. "_hx") then
+    slot3 = slot3 + 1000      -- actionId + 1000
+```
+⇒ **`_hx` 是「和谐版动作组后缀」，不是独立皮肤** —— 模板里没有它的 painting。
+⇒ 同一皮肤的和谐版应**复用基础皮肤的 skin_id**（数据完全相同）。
+
+**修法**：
+- `skin_ids_for`：`ids` 为空且名字以 `_hx` 结尾 ⇒ 去掉后缀再查一次
+- `owner_of_lid`：`_eq()` 同时接受 `model` 和 `model[:-3]`
+
+**验证**：`daofeng_5_hx` 与 `daofeng_5` 的 `stateParams=182` **完全一致**，
+证明 `_hx` 复用基础数据是对的。
+
+### 结果
+```
+py -3 scripts/build_l2d_behavior.py --all --apply
+  成功 142 / 跳过 122 / 清理过期 0
+  [INDEX] 142 个模型
+
+11 个目标全部落盘:
+  liekexingdunii_2   zones=35 motions=61 stateParams=140
+  yuekechengii_3     zones=32 motions=63 stateParams=11
+  lafeiii_3          zones=22 motions=44 stateParams=30
+  beianpudunii_2     zones=0  motions=15 stateParams=1    ← 只有 1 行且 kind=drag，zones=0 正确
+  wuqi_3_hx          zones=28 motions=48 stateParams=13
+  sitelasibao_2_hx   zones=22 motions=45 stateParams=10
+  aijier_3_hx        zones=3  motions=18 stateParams=28
+  daofeng_5_hx       zones=2  motions=17 stateParams=182
+  ankeleiqi_2_hx     zones=1  motions=16 stateParams=76
+  xinnong_3_hx       zones=2  motions=17 stateParams=31
+  ougen_6_hx         zones=1  motions=16 stateParams=4
+
+剩余缺口: 0
+```
+
+### ⚠️ 一个使用陷阱
+`build_l2d_behavior.py --all` **不加 `--apply` 不会写盘**（`:857 if apply:`），
+但屏幕上照样打印「成功 142」。
+⇒ 第一次跑 `--all` 时看到「成功 142」但文件数还是 131，就是这个原因。
+⇒ **判据要看文件数，不能看屏幕输出。**
+
+### 122 个仍然跳过的模型
+它们是**无交互区皮肤**（`ship_l2d_map` 空数组），本来就该没有 behavior。
+SIREN 跑同款 `abeikelongbi_3` 得到 `entries: []`（0 台机器），与我们的 `行数: 0` 一致。

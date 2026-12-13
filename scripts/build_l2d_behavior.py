@@ -115,11 +115,36 @@ def skin_ids_for(painting):
     tpl = load(SKIN_TPL)
     ids = set()
     for k, v in tpl.items():
-        if isinstance(v, dict) and str(v.get('painting') or '') == painting:
+        # 🔴 2026-12-13 修（11 个模型缺 l2d_behavior 的根因之一）：大小写不敏感匹配。
+        #   ## 缺陷
+        #   原来是精确比较 `== painting`，但**我们的模型名是全小写**，而模板里的
+        #   painting 有大小写：
+        #     我们 liekexingdunii_2  vs  模板 liekexingdunII_2
+        #     我们 yuekechengii_3   vs  模板 yuekechengII_3
+        #     我们 lafeiii_3        vs  模板 lafeiII_3
+        #     我们 beianpudunii_2   vs  模板 beianpudunII_2
+        #   ⇒ 精确比较全部失配 ⇒ 这 4 个模型的 skin_ids 为空 ⇒ 跳过生成 behavior。
+        #   ## 为什么敢改成折叠匹配（实测验证过）
+        #   全库有 142 组「折叠后同名」的冲突，但绝大多数是 skin_id 900xxx 的
+        #   特殊皮肤（painting 名带 -ui 后缀，如 kenisibao-ui），不是真皮肤。
+        #   实测：这 4 个目标模型折叠后**各只命中 1 个** skin_id，无歧义。
+        #   已有 131 个 behavior 模型里只有 wuzang_3 会多命中（305102 + 900458），
+        #   ⇒ 加一条「优先非 900xxx」的规则兜底。
+        if isinstance(v, dict) and str(v.get('painting') or '').lower() == painting.lower():
             try:
                 ids.add(int(k))
             except Exception:
                 pass
+    # 折叠匹配可能同时命中 900xxx（特殊皮肤，painting 名常带 -ui）。
+    # 若有非 900xxx 的命中，优先用它们；否则保留全部。
+    _real = {i for i in ids if not str(i).startswith("900")}
+    if _real:
+        ids = _real
+    # 🔴 2026-12-13 **用户决定：不收录 `_hx`（和谐变体）模型**。
+    #   参照 SIREN：它的 catalog.json 462 条里 `_hx` 条目 **0 个**，
+    #   `extract.js` 也是单皮肤手动提取，不扫 `_hx`。
+    #   ⇒ 这里**不做** `_hx` 后缀回退，让它们继续走 SKIP（不生成 behavior 文件）。
+    #   （曾短暂加过回退，已按用户指示撤回。）
     return ids
 
 
@@ -221,17 +246,26 @@ def owner_of_lid(lid, sid, prefix_cache, sid2paint, lid_owner, model):
     ⚠️ 顺序不能反：若把 ③ 放前面，buleisite_3 会把 buleisite_2 的数据抢走。
     """
     _rid = str(lid)
+    # 🔴 2026-12-13：三处比较都要大小写不敏感。
+    #   模板里的 painting 有大小写（liekexingdunII_2），我们的模型名是全小写
+    #   （liekexingdunii_2）⇒ 精确比较全部 False ⇒ 37 行全被过滤掉 ⇒ SKIP。
+    #   实测：_lid_owner['10716101']='liekexingdunII_2'、model='liekexingdunii_2'。
+    _mlow = model.lower()
+
+    def _eq(p):
+        return (p or '').lower() == _mlow
+
     # ① 前缀最长匹配
     for _s in prefix_cache:
         if _rid.startswith(_s):
-            return sid2paint.get(_s) == model
+            return _eq(sid2paint.get(_s))
     # ② ship_skin_id 兜底（此时前缀完全无归属）
     if sid is not None:
         _p = sid2paint.get(str(sid))
         if _p:
-            return _p == model
+            return _eq(_p)
     # ③ lid 列表最后兜底
-    return lid_owner.get(_rid) == model
+    return _eq(lid_owner.get(_rid))
 
 
 def motion_dir(model):
@@ -374,9 +408,23 @@ def build_model(model):
             continue
         mine.append(r)
 
+    # 🔴 2026-12-13 **用户决定：改成 SIREN 的「缺数据不中断」策略**。
+    #   ## SIREN 的做法（实测 `node scripts/extract.js abeikelongbi_3`）
+    #   ```
+    #   [warn] moc3 参数表(min/max/defaults)解析失败，跳过 defaults.json
+    #     l2d: abeikelongbi_3.l2d.json（0 台机器）
+    #   [progress] 100 完成
+    #   完成: abeikelongbi_3
+    #   ```
+    #   ⇒ **缺什么就跳过什么，其余照常产出**，不报错、不中断。
+    #   ## 我们原来
+    #   `if not mine: return None, ...` ⇒ 整个模型 SKIP，不生成文件。
+    #   ## 改成
+    #   无交互行时 `mine=[]`，**继续往下生成**（zones=[] / stateParams 仍从 motion 曲线得出）。
+    #   实测这 122 个模型有 14-15 个动作，stateParams 能正常推导。
+    #   ⚠️ 但如果连 motion 目录都没有（:416），那确实无法生成，仍然 SKIP。
     if not mine:
-        return None, f'ship_l2d 里找不到该模型的任何行（skin ids={sorted(sids)[:5]}）'
-
+        print('  [WARN] %-24s 无交互行（zones=[]），按 SIREN 策略继续生成' % model)
     mdir = motion_dir(model)
     if not mdir:
         return None, f'无 motion 目录：{os.path.join(L2D_DIR, model, "motion")}'
