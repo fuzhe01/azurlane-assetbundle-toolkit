@@ -16833,3 +16833,95 @@ scripts/diag/selftest_static_audit.js      自检断言数口径校验
 ✗ 先写页面代码 → 起浏览器 → 看到恒失败 → 才发现字段名不对
 ✓ 先写静态脚本 → 打印 apply[0]=1 / v=-1 / 命中 idle 8 → 再改页面
 ```
+
+
+## WF-40 SIREN 接入画廊（同端口静态化 + 一条命令更新）
+
+### 目标
+把 SIREN（`.diag/ref_siren/SIREN-main/`，Vue + Vite 工程）接入画廊，
+**与画廊同端口（8777）**，不需要另开 5199。
+
+### 入口位置
+画廊首页顶部「页面」组，紧跟「3D 宿舍」：
+```
+Output/gallery_v2/index.html  ← <button onclick="window.open('siren/index.html','_blank')">SIREN 画廊</button>
+```
+⚠️ **不进 mTabs**。理由同 3D 宿舍：SIREN 是独立播放器，不属于任何单皮肤视图，
+放进页签栏会让用户以为「这个皮肤有 SIREN 视图」。
+
+### 为什么必须静态化（不能直接托管源码目录）
+SIREN 依赖 vite dev server 的三个自定义中间件，`vite build` 不会打包它们：
+```
+serveModels()   /models/*     模型资产 + manifest.json（实时扫描目录生成）
+catalogApi()    /api/catalog  清单（带 state 字段）
+serveProbes()   /probes/*     探针装载口
+```
+但读源码确认（2026-12-13）：
+```
+· 播放器运行时**只请求** /catalog.json 和 /models/*
+· /api/device /api/job /api/extract 只在 PullDialog.vue（「从设备拉取」弹窗）
+· App.vue:117,123 的 baked 状态从 /models/manifest.json 实时算，不依赖 catalog 的 state
+⇒ 播放器本身不依赖 adb / extract ⇒ 可以静态化
+```
+
+### 静态化改了什么（三处，都在 SIREN 源码里）
+| 文件 | 改动 | 原因 |
+|---|---|---|
+| `src/platform/assets.js` | `manifestUrl/catalogUrl/changeskinUrl` 由 `/xxx` 改成 `./xxx` | 静态站挂在 `/gallery_v2/siren/` 下，绝对路径会 404 |
+| `scripts/build_siren_static.mjs` | vite build 加 `--base ./` | 否则 index.html 里是 `/assets/...` 绝对路径 ⇒ Vue 挂载失败 ⇒ `#app` 为空 |
+| `scripts/build_siren_static.mjs` | 生成 manifest 时把 `url` 的 `/models/...` 改成 `./models/...` | `scanModels()`（models.js:89）产绝对路径 ⇒ 模型加载 Network error |
+
+### 产物
+```
+Output/gallery_v2/siren/          204 个文件 / 223 MB
+├─ index.html                     （相对路径）
+├─ catalog.json                   462 条清单
+├─ assets/                        7 个 js/css
+├─ libs/live2dcubismcore.min.js
+└─ models/
+   ├─ manifest.json               预生成（dev server 是实时扫描，这里落盘）
+   └─ <角色>/<skin_id>/...        2 个模型
+```
+
+### 更新流程（一条命令）
+```bash
+node scripts/siren_update.mjs            # 源码变了才重建，没变 0.08s 退出
+node scripts/siren_update.mjs --force    # 强制重建
+node scripts/siren_update.mjs --status   # 只看状态
+```
+**判据**：源码指纹（`src/ scripts/ public/ package.json vite.config.js` 的
+`相对路径|size|mtime` 排序后 sha256）+ `models/` 下的皮肤目录清单。
+指纹记录在 `.diag/siren_build_stamp.json`。
+
+### 什么时候要跑
+```
+· 改了 .diag/ref_siren/SIREN-main/ 里的源码
+· 上游 SIREN 更新后覆盖了该目录
+· models/ 有增删（新烘焙了皮肤）
+```
+
+### 验收判据（实测值）
+```
+#app 内容长度   122351（失败时是 0）
+canvas 数       1（Live2D 画布已创建）
+含「午夜频道」  True
+含「微醺」      True
+含「加载失败」  False
+```
+
+### 踩坑记录
+```
+① 只改 assets.js 不够 —— manifest.json 里的 url 是 scanModels() 产出的绝对路径，
+   必须在生成时改。判据：页面报「加载失败: Network error.（/models/...）」
+② vite build 默认 base='/'，必须显式 --base ./，否则 index.html 里全是绝对路径，
+   表现为 #app 内容长度 0（Vue 根本没挂载），且 console 不一定有错。
+③ 静态站不能写死 /gallery_v2/siren/ 前缀 —— 换部署路径就废。用 ./ 相对。
+```
+
+### 涉及文件
+```
+scripts/build_siren_static.mjs            构建（4 步）
+scripts/siren_update.mjs                  更新助手（指纹检测）
+gallery_src/index.html                    入口按钮（:625 附近）
+.diag/ref_siren/SIREN-main/src/platform/assets.js   相对路径改造
+```

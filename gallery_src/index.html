@@ -606,7 +606,23 @@ setTimeout(function(){var b=document.getElementById('bootveil');if(b&&!b.classLi
       页签栏（mTabs）属于**单皮肤视图切换**，把整场景入口放在那里会让用户
       误以为"这个皮肤有宿舍"，而实际与皮肤无关。
       ## 实现
-      新开独立页（`room3d.html`），不参与任何 tab 状态机。 --><button onclick="window.open('room3d.html','_blank')" title="3D 宿舍整场景（房间 + 角色，three.js 实时渲染）新开独立页">3D 宿舍</button></div></div>
+      新开独立页（`room3d.html`），不参与任何 tab 状态机。 --><button onclick="window.open('room3d.html','_blank')" title="3D 宿舍整场景（房间 + 角色，three.js 实时渲染）新开独立页">3D 宿舍</button><!-- 🔴 2026-12-13 新增：SIREN Live2D 画廊入口（**同端口**）。
+与 3D 宿舍同类（独立播放器，不属于单皮肤视图）⇒ 放首页「页面」组，不进 mTabs。
+
+## 同端口实现（不再是 5199）
+SIREN 原本依赖 vite dev server 的三个中间件，但读源码确认：
+  · 播放器运行时**只请求** /catalog.json 和 /models/*（不碰 /api/*）
+  · /api/device /api/job /api/extract 只在 PullDialog.vue（「从设备拉取」弹窗）
+  · App.vue:117,123 的 baked 状态从 /models/manifest.json 实时算，不依赖 catalog 的 state
+⇒ 可以静态化：scripts/build_siren_static.mjs 做四件事
+  ① vite build  ② 预生成 manifest.json（dev server 是实时扫描，这里落盘）
+  ③ 复制 models/  ④ 产出到 Output/gallery_v2/siren/
+⇒ 现在与画廊同端口（8777），不需要另开 5199。
+
+## 重建
+  node scripts/build_siren_static.mjs
+-->
+<button onclick="window.open('siren/index.html','_blank')" title="SIREN Live2D 画廊（独立播放器，同端口静态站；更新用 node scripts/siren_update.mjs）">SIREN 画廊</button></div></div>
   <div class="t-more foldable" id="tMore">
     <div class="ctl"><label>阵营</label><select id="fFaction"><option value="">全部</option></select></div>
     <div class="ctl"><label>舰种</label><select id="fType"><option value="">全部</option></select></div>
