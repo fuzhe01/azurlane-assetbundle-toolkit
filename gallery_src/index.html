@@ -585,13 +585,6 @@ setTimeout(function(){var b=document.getElementById('bootveil');if(b&&!b.classLi
     <option value="cn">按名称</option><option value="faction">按阵营</option><option value="type">按舰种</option><option value="rarity">按稀有度</option>
   </select></div>
   <div class="grow"></div>
-  <div class="ctl"><label>全局</label><div class="opt" id="gOpt">
-    <button data-k="voice" title="点击立绘 / Live2D 部位时是否播放语音">点击出声</button>
-    <button data-k="lines" title="播放台词时是否在画面下方显示中文正文">显示台词</button>
-    <button data-k="remember" title="记住每个皮肤上次的缩放与位置，下次打开直接回到那里">记住视角</button>
-    <button data-k="eye" title="鼠标移动时角色跟随：头（ParamAngleX/Y，增益30）+ 身体（ParamBodyAngleX/Y，增益10）+ 眼球（ParamEyeBallX/Y，增益1）三层联动，数值取自源包 CubismLookParameter；关闭后全部回正">鼠标跟随</button>
-    <button data-k="login" title="打开 Live2D 时先播 login 动作（与游戏登录画面一致；播完按回落规则走）">开场 login</button>
-  </div></div>
   <div class="hint" id="count"></div>
   <button class="foldbtn" id="foldBtn" aria-expanded="true" title="展开 / 收起筛选与全局设置（仅本次页面）">筛选<b class="n" id="foldN" hidden>0</b><i class="arw">▾</i></button>
   <div class="ctl"><label>配色</label><div class="opt" id="gTheme" title="昼 / 夜配色（状态会记住）">
@@ -631,6 +624,13 @@ SIREN 原本依赖 vite dev server 的三个中间件，但读源码确认：
     <div class="ctl"><label>内容</label><select id="fHas">
       <option value="">全部</option><option value="spine">含Spine</option><option value="live2d">含Live2D</option><option value="voice">含语音</option><option value="cn">有中文名</option><option value="fav">已收藏</option>
     </select></div>
+    <div class="ctl"><label>全局</label><div class="opt" id="gOpt">
+      <button data-k="voice" title="点击立绘 / Live2D 部位时是否播放语音">点击出声</button>
+      <button data-k="lines" title="播放台词时是否在画面下方显示中文正文">显示台词</button>
+      <button data-k="remember" title="记住每个皮肤上次的缩放与位置，下次打开直接回到那里">记住视角</button>
+      <button data-k="eye" title="鼠标移动时角色跟随：头（ParamAngleX/Y，增益30）+ 身体（ParamBodyAngleX/Y，增益10）+ 眼球（ParamEyeBallX/Y，增益1）三层联动，数值取自源包 CubismLookParameter；关闭后全部回正">鼠标跟随</button>
+      <button data-k="login" title="打开 Live2D 时先播 login 动作（与游戏登录画面一致；播完按回落规则走）">开场 login</button>
+    </div></div>
     <div class="ctl"><label>背景</label><div class="opt"><button id="clearBg" title="取消站用背景图，回到水面背景（等于在背景库里取消选中的那张）">去掉背景图</button></div></div>
   </div>
 </header>

@@ -102,6 +102,8 @@
 
 **DragMachine 三处要点**：撤回 moc3 钳制（§647 加反了）/ 落笔改直写 `_parameterValues`（Cubism setter 会钳，游戏不会）/ 累加基准读持久目标值 `parameterTargetValue`。实测 `tgt` 1→2→3→4→5 而 `core` 停 3。**对账表硬约束**：没有真源行号的禁止标 ✅ ⇒ 已取代 `docs/audit_siren_vs_ours_20261130.md`（该表只写 SIREN 行号、无我们的实现行号）。
 
+- **画廊头部对齐母项目（2026-12-13）✅**：本 fork 此前把「全局」开关组从折叠次区搬到主行（叠加鼠标跟随/开场 login/3D 宿舍/SIREN），主行拥挤、观感劣于母项目。修法**只改摆放不改功能**：「全局」组（5 钮）移回 `t-more` 折叠次区（内容与背景之间），主行恢复 `grow→计数→筛选钮→配色→页面` 顺序；新增钮随组下移，`paintOpt()`/`#gOpt` 引用位置无关、功能不变。diff 净 0 行。判据：`deploy_gallery.py --check` 硬链 + wincu 目视。详见 TROUBLESHOOTING §692。
+
 ## 2.30 症状清单（V17-b P1-b）✅
 
 > [docs/SYMPTOM_LIST.md](docs/SYMPTOM_LIST.md)（12 条，生成器 `scripts/diag/gen_symptom_list.py`）
