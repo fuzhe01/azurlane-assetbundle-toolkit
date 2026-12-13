@@ -36304,3 +36304,46 @@ dafeng_3 (const=0)   → 解不出 1（真空，正确拒绝）
 上一轮我拿「6 个解不出」当真源空 clip 接受，用合并换入兜底 —— 那是"绕过症状"。
 用户追问「是什么情况」后，按 §688 先查全局，才发现是**两处早退误杀**。
 ⇒ 遇到「N 个解不出」先看共性结构，不要逐个当成数据缺失。
+
+
+## §690 跟进 SIREN 上游 + 取景根因（2026-12-13）
+### SIREN 上游地址（终于记下）
+`https://github.com/Takamiya-reborn/SIREN`（用户给的）。
+之前项目里只有「2026-11-28 上游版本」的快照记录，没有地址，导致无法跟进更新。
+
+### 取景"被改坏"的真正根因（用户目视确认已修复）
+不是我改了 SIREN 的 camera.js（我没改），而是**我重新烘焙时没生成 l2d.json**：
+```
+extract.js <bundle> <out>            默认 no-lua=false，但仓库里 .tmp/lua/CN 快照被删过
+⇒ [warn] Lua 快照不存在，跳过 l2d.json
+⇒ ctx.l2dOffset=null ⇒ camera.js:85-89 取景少了 live2d_offset 修正 ⇒ 画面取景错
+```
+`live2d_offset` 实测 `[-61.5,-21.5,0,47.6]`、`mainui_shift` 也齐全，正是取景需要的数据。
+**修法**：把本地真源 `D:\AzurLaneLuaScripts\CN` 的三个文件复制到
+`third_party/siren/.tmp/lua/CN/{sharecfg/ship_l2d.lua, sharecfgdata/ship_skin_template.lua,
+sharecfg/ship_skin_newmainui_shift.lua}`，再 `node scripts/extract.js <bundle> <out> --server CN`
+重烘焙生成 `feiteliekaer_4.l2d.json`（124.8 KB / 107 台机器）。用户目视确认取景正常。
+
+### 跟进上游（备份后整体更新）
+```
+本地快照 = a4430abe（2026-11-28）
+上游最新 = 463cdf1a（2026-12-13），落后 10 个提交：
+  463cdf1a refactor: flatten src into parallel l2d/spine skin chains with shared stage layer
+  03149de0 feat: widen dual-form toggle to ani pairs with curtain fallback
+  7c4a09f6 feat: restore ani skin drag interactions and fix spine conversion
+  dcb20b65 feat: support spine 4.3 ani skins with 4.1 JSON runtime
+  c15e95b7 catalog 0.0.1625 → 0.0.1701
+```
+备份 `.diag/siren_backup_pre_upstream/`（72 文件）后，用 `git clone --depth 20` 拉上游，
+覆盖 `src/` + 顶层配置 + `public/catalog.json`，**不动 models/node_modules/.tmp/tools**。
+⚠️ 上游大重构把 `src/l2d/` 拆成 `l2d/spine/stage/` 并行链；
+但 `src/platform/assets.js` 位置不变且用绝对路径 `/models` `/api/catalog` —— 走 5199 dev server
+同源正好可用，**不需要我之前静态化时的相对路径改动**。
+
+### 验证
+```
+dev server 新代码启动 OK（5199）
+/api/catalog HTTP 200 version=0.0.1701 entries=464
+catalog 里 _hx 条目 = 0（符合"不收录和谐版"）
+取景链 l2dOffset 仍在上游代码里（stageContext.js:17 / l2dMount.js）
+```

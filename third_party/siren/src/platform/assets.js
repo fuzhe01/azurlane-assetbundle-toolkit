@@ -8,31 +8,13 @@
  * 虚拟路径翻译成真实 URL。调用方一律经本模块拼接，禁止手写 url.replace / new URL 变体。
  */
 
-/* 🔴 2026-12-13：全部改成**相对路径**（原为 `/models/*` `/catalog.json` 绝对路径）。
-   ## 为什么
-   静态站挂在 `/gallery_v2/siren/` 下，绝对路径 `/models/manifest.json`
-   会请求到 `http://127.0.0.1:8777/models/manifest.json` ⇒ 404
-   ⇒ 侧栏模型列表为空（实测 `#app` 内容长度 0）。
-   ## 为什么用 `./` 而不是写死前缀
-   写死 `/gallery_v2/siren/` 换个部署路径就废了。`./` 相对当前页面，
-   配合 vite `--base ./` 产出的 index.html，整个站点可移植。
-   ## 相对路径的副作用（已核）
-   `modelDir(url)` = `url.replace(/[^/]*$/, "")` —— 对
-   `./models/char/id/id.model3.json` 得到 `./models/char/id/`，正确。
-   `siblingModelUrl` / `metaSibling` 都基于 modelDir，同样正确。 */
 let impl = {
-  /** 皮肤清单端点（dev server 实时扫描生成；静态站为预生成的 manifest.json） */
-  manifestUrl: () => "./models/manifest.json",
+  /** 皮肤清单端点（dev server 实时扫描生成） */
+  manifestUrl: () => "/models/manifest.json",
   /** 皮肤目录端点（显示名映射 + 资源状态合并） */
-  // 🔴 2026-12-13 改为静态路径（原来指向 dev server 的 /api/catalog）。
-  //   理由：/api/* 只用于「从设备拉取 + 提取」的管理功能（PullDialog.vue），
-  //   播放器本身只需要清单数据。vite build 会把 public/catalog.json 复制到 dist/，
-  //   静态托管时 /catalog.json 就是同一份数据（462 条，结构 {version, entries}）。
-  //   ⚠️ 静态版没有 `state` 字段（baked/cached/remote），但 App.vue:117,123 的
-  //      `baked` 状态是从 /models/manifest.json 实时算的，不依赖它 ⇒ 不受影响。
-  catalogUrl: () => "./catalog.json",
+  catalogUrl: () => "/api/catalog",
   /** changeskin 转场覆盖层目录（跨皮肤共享，不在皮肤清单内）；file 为空时返回带尾斜杠的目录基座 */
-  changeskinUrl: (action, file = "") => `./models/changeskin/${action}/${file}`,
+  changeskinUrl: (action, file = "") => `/models/changeskin/${action}/${file}`,
   /** 模型目录基座（剥掉末段文件名，保留尾斜杠语义与 url.replace(/[^/]*$/, "") 一致） */
   modelDir: (modelUrl) => modelUrl.replace(/[^/]*$/, ""),
   /** 取数前的最终翻译：虚拟路径 -> 可 fetch 的真实 URL（默认恒等） */
