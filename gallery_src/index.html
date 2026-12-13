@@ -380,7 +380,8 @@ main{flex:1;overflow:auto;padding:16px 16px 22px}
   border:1px solid color-mix(in srgb,var(--glass-line) 78%,transparent);border-radius:var(--r-chip);padding:3px;
   box-shadow:var(--sh1)}
 .opt button{background:transparent;color:var(--dim);border:none;padding:5px 12px;font-size:12px;
-  font-weight:700;border-radius:var(--r-chip);cursor:pointer;transition:all .18s var(--spring)}
+  font-weight:700;border-radius:var(--r-chip);cursor:pointer;transition:all .18s var(--spring);
+  white-space:nowrap}  /* 2026-12-13：按钮文字不换行，避免多一个按钮就把整条栏撑高 */
 .opt button:hover{color:var(--txt)}
 .opt button.on{background:var(--on-bg);color:var(--on-txt);box-shadow:inset 0 0 0 1px var(--on-ring)}
 /* 置灰态（「去掉背景图」在没设背景时）：保留占位、明确不可点，不要让它看起来能按 */
@@ -622,7 +623,7 @@ SIREN 原本依赖 vite dev server 的三个中间件，但读源码确认：
 ## 重建
   node scripts/build_siren_static.mjs
 -->
-<button onclick="window.open('http://127.0.0.1:5199/','_blank')" title="SIREN Live2D 画廊（独立播放器；由本服务器自动启动，端口 5199）">SIREN 画廊</button>
+<button onclick="window.open('http://127.0.0.1:5199/','_blank')" title="SIREN Live2D 画廊（独立播放器；由本服务器自动启动，端口 5199）">SIREN</button>
   <div class="t-more foldable" id="tMore">
     <div class="ctl"><label>阵营</label><select id="fFaction"><option value="">全部</option></select></div>
     <div class="ctl"><label>舰种</label><select id="fType"><option value="">全部</option></select></div>
