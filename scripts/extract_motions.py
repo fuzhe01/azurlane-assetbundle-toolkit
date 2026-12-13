@@ -835,6 +835,16 @@ def main():
         models, verbose = [args.name], True
     elif args.all:
         models, verbose = sorted(os.listdir(LIVE2D_DIR)), False
+        # 🔴 2026-12-13 用户决定：去掉和谐版（_hx）live2d 模型。
+        #   · 例外：**孤本**（无对应未和谐版）必须保留 —— 实测 2 个:
+        #     shengluyisi_2_hx / z23_hx：catalog 有该皮肤但本地只有 _hx bundle，
+        #     是「资源没拉全」不是真孤本，丢掉就什么都没了。
+        _hx_all = [m for m in models if m.endswith("_hx")]
+        _hx_skip = [m for m in _hx_all if m[:-3] in models]   # 只跳过有对应的
+        _hx_keep = [m for m in _hx_all if m[:-3] not in models]  # 孤本保留
+        models = [m for m in models if m not in _hx_skip]
+        print(f"[filter] 跳过和谐版 _hx {len(_hx_skip)} 个，保留孤本 {len(_hx_keep)} 个: "
+            + ", ".join(_hx_keep), flush=True)
     else:
         print(__doc__)
         return 2

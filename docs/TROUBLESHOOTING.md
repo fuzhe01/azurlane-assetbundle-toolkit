@@ -36185,3 +36185,34 @@ scripts/reconstruct_live2d.py   上游：贴图 + model3
 scripts/extract_motions.py      上游：动作
 scripts/fix_model3.py           上游：补登引用
 Output/Live2D/<model>/*.bak-diralias   264 个可回滚备份
+
+
+## §686 重导全库动作：去掉 _hx 但保留孤本（2026-12-13）
+### 用户指示
+「重导全库动作，修改导出脚本，去掉和谐的 live2d 模型」
+补充：「有一种可能，就是一个 live2d 模型只有和谐的，没有对应的未和谐的……如果存在，也应该保留该和谐的孤本。实际上，这样的孤本不可能存在，如果存在，也只可能是我们没有从游戏中拉取完整资源」
+
+### 实测孤本（印证用户判断）
+26 个 `_hx` 里 **24 个有对应未和谐版**（可安全跳过），**2 个是孤本**：
+```
+shengluyisi_2_hx  → 期望 shengluyisi_2，catalog 有（skin_id=102131），本地只有 _hx bundle
+z23_hx            → 期望 z23，catalog 有（skin_id=401230），本地只有 z23_hx
+```
+⇒ 这是**资源没拉全**，不是真孤本 ⇒ 保留。
+
+### 过滤规则（`extract_motions.py --all`）
+```python
+_hx_all = [m for m in models if m.endswith("_hx")]
+_hx_skip = [m for m in _hx_all if m[:-3] in models]      # 有对应 → 跳过
+_hx_keep = [m for m in _hx_all if m[:-3] not in models]   # 孤本 → 保留
+models = [m for m in models if m not in _hx_skip]
+```
+实测：264 → 跳过 24 → **重导 240**，保留孤本 2。
+
+### 配方验证（小样本 aerbien_3）
+```
+新配方产物: 贝塞尔 55150 / 阶梯 5705 / 反阶梯 1471 / 线性 41058
+旧正式产物: 线性 195939（全线性）
+⇒ 新配方确实还原了曲线类型（§679）
+目录: motion/ 与 motions/ 都在（回链生效）
+```
