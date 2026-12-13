@@ -16918,10 +16918,56 @@ canvas 数       1（Live2D 画布已创建）
 ③ 静态站不能写死 /gallery_v2/siren/ 前缀 —— 换部署路径就废。用 ./ 相对。
 ```
 
+### 源码位置：`third_party/siren`（2026-12-13 内嵌）
+
+**原位置 `.diag/ref_siren/SIREN-main` 已删除。**
+
+为什么搬：
+```
+.diag/ 是临时产物区（整个目录在 .gitignore 里，换机器就丢）
+但 SIREN 是**长期依赖**（工具与方法的金矿：disasm.js / diff.mjs / suite.mjs / 合成配置单测形态）
+⇒ 放临时区违反「.diag 不留唯一副本代码」
+```
+
+**只入库源码，其余一律不入库**：
+
+| 内容 | 体量 | 入库 | 重建方式 |
+|---|---|---|---|
+| `src/ scripts/ public/` + 顶层配置 | **1.32 MB / 142 文件** | ✅ | — |
+| `node_modules/` | 139 MB | ❌ | `cd third_party/siren && npm install` |
+| `models/` | 221 MB | ❌ | 从 `Output/Live2D` 复制，或跑 SIREN 的 `extract.js` 重新烘焙 |
+| `dist/` | 223 MB | ❌ | `node scripts/build_siren_static.mjs` |
+| `.tmp/`（Lua 快照） | 9 MB | ❌ | `node third_party/siren/scripts/pull_lua.js --server CN` |
+| `tools/` | 22 MB | ❌ | 按需下载 |
+
+⚠️ **构建前必须先 `npm install`**，否则 `siren_update.mjs` 会给出：
+```
+[缺少依赖] third_party/siren/node_modules/vite/bin/vite.js
+  修复: cd third_party/siren && npm install
+```
+
+### 路径常量：`scripts/siren_paths.py`
+
+迁移前全库有 **22 处**硬编码 `.diag/ref_siren/SIREN-main`，已统一改成 `third_party/siren`
+（`scripts/diag/migrate_siren_refs.py` 批量改，31 处引用 / 21 个文件）。
+
+新脚本请用常量，不要再手写路径：
+```python
+from siren_paths import SIREN_SRC, SIREN_MODELS, SIREN_LUA, SIREN_DIST
+```
+
 ### 涉及文件
 ```
-scripts/build_siren_static.mjs            构建（4 步）
+third_party/siren/                        源码（入库，1.32 MB）
+scripts/siren_paths.py                    路径常量（唯一权威）
+scripts/build_siren_static.mjs            构建（4 步 + 依赖检查）
 scripts/siren_update.mjs                  更新助手（指纹检测）
+scripts/diag/migrate_siren_refs.py        旧路径批量迁移工具
 gallery_src/index.html                    入口按钮（:625 附近）
-.diag/ref_siren/SIREN-main/src/platform/assets.js   相对路径改造
+Output/gallery_v2/siren/                  静态站产物（不入库，223 MB）
 ```
+
+### 静态站的独立性
+`Output/gallery_v2/siren/` 是**完整自包含**的（index.html + assets + models + catalog），
+**不依赖 `third_party/siren`**。删掉源码目录，画廊里的 SIREN 照样能打开。
+源码只在「要重建 / 要改 SIREN 行为」时才需要（配合 npm install 补齐依赖）。

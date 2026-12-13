@@ -29,7 +29,7 @@ sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 ROOT = os.environ.get('AL_ROOT') or r'D:\azurlane-assetbundle-toolkit'
 LUA = os.environ.get('AL_LUA') or r'D:\AzurLaneLuaScripts\CN'
 KEY = 'feiteliekaer_4'
-SIR = os.path.join(ROOT, '.diag', 'ref_siren', 'SIREN-main', 'models',
+SIR = os.path.join(ROOT, 'third_party', 'siren', 'models',
                    'feiteliekaer', KEY)
 GV = os.path.join(ROOT, 'Output', 'gallery_v2')
 

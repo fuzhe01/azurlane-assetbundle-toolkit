@@ -32,9 +32,11 @@
  */
 import { execSync } from 'node:child_process';
 import {
+  copyFileSync,
   cpSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -45,7 +47,7 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '..');
-const SIREN = resolve(ROOT, '.diag', 'ref_siren', 'SIREN-main');
+const SIREN = resolve(ROOT, 'third_party', 'siren');
 
 const args = process.argv.slice(2);
 let OUT = join(ROOT, 'Output', 'gallery_v2', 'siren');
@@ -58,6 +60,25 @@ console.log('输出到  :', OUT);
 if (!existsSync(join(SIREN, 'package.json'))) {
   console.error('找不到 SIREN 工程:', SIREN);
   process.exit(1);
+}
+
+/* 🔴 2026-12-13：`third_party/siren` **只存源码**（1.3 MB / 142 文件，入库）。
+   依赖与资产不入库，按需补齐：
+   ```
+   node_modules  ← cd third_party/siren && npm install
+   models        ← 从 Output/Live2D 复制，或跑 SIREN 的 extract.js 重新烘焙
+   ```
+   ⇒ 缺依赖时给明确提示，不要让 vite 抛出难懂的 ENOENT。 */
+const NEED = [
+  ['node_modules/vite/bin/vite.js', 'cd third_party/siren && npm install'],
+];
+for (const [rel, fix] of NEED) {
+  if (!existsSync(join(SIREN, rel))) {
+    console.error('\n[缺少依赖] third_party/siren/' + rel);
+    console.error('  修复: ' + fix);
+    console.error('\n  说明: third_party/siren 只存源码；依赖/资产/构建产物都不入库。');
+    process.exit(1);
+  }
 }
 
 // ── ① vite build ──
@@ -120,9 +141,27 @@ console.log('  已写', join(distModels, 'manifest.json'));
 console.log('\n[3/4] 复制 models/ …');
 const srcModels = join(SIREN, 'models');
 if (existsSync(srcModels)) {
-  cpSync(srcModels, distModels, { recursive: true });
-  const n = execSync(`powershell -NoProfile -Command "(Get-ChildItem -Path '${distModels}' -Recurse -File | Measure-Object).Count"`)
-    .toString().trim();
+  /* 🔴 2026-12-13：自己 walk 目录、逐个 copyFile（不用 cpSync recursive）。
+     ## 为什么
+     `cpSync(..., {recursive:true})` 遇到 junction/符号链接会试图创建链接本身，
+     目标已存在时报 `EEXIST: symlink ...`。
+     ## models 从哪来
+     `third_party/siren/models` **不入库**（221 MB 资产）。
+     首次构建前需补齐，二选一：
+       · 从 Output/Live2D 复制对应皮肤目录
+       · 跑 SIREN 的 extract.js 重新烘焙（node scripts/extract.js <skin_id>）
+     缺 models 时不报错，只是 manifest 为空（侧栏没有模型可选）。 */
+  let n = 0;
+  const copyDir = (from, to) => {
+    mkdirSync(to, { recursive: true });
+    for (const e of readdirSync(from, { withFileTypes: true })) {
+      const fp = join(from, e.name);
+      const tp = join(to, e.name);
+      if (e.isDirectory()) copyDir(fp, tp);
+      else if (e.isFile()) { copyFileSync(fp, tp); n += 1; }
+    }
+  };
+  copyDir(srcModels, distModels);
   console.log('  已复制，文件数:', n);
 } else {
   console.log('  ⚠️ models/ 不存在，跳过（播放器将没有模型）');

@@ -15,7 +15,7 @@ import sys
 
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 ROOT = r'D:\azurlane-assetbundle-toolkit'
-LUA = os.path.join(ROOT, '.diag', 'ref_siren', 'SIREN-main', '.tmp', 'lua', 'CN', 'sharecfg')
+LUA = os.path.join(ROOT, 'third_party', 'siren', '.tmp', 'lua', 'CN', 'sharecfg')
 
 print('=== 含 TouchDrag23/24 的真源表 ===')
 hits = []

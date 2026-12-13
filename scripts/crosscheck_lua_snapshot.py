@@ -16,7 +16,7 @@
 SIREN 的 `pull_lua.js` 就是拉这个仓库。
 
 ⚠️ GitHub 直连在本机不可达（SSL 失败，2026-12-09 实测），
-   但 SIREN 已经拉过一份在 `.diag/ref_siren/SIREN-main/.tmp/lua/CN/`。
+   但 SIREN 已经拉过一份在 `third_party/siren/.tmp/lua/CN/`。
    本脚本优先用本地快照；没有时提示怎么获取。
 
 ## 校验内容
@@ -64,7 +64,7 @@ OURS_LUA = os.path.join(os.environ.get('AL_LUA_ROOT',
 # ═══ 🔴 2026-12-10 审核修复：原来的顺序会导致**默认同源自比** ═══
 # ## 问题
 # ```
-# .diag/ref_siren/SIREN-main/.tmp/lua/CN/sharecfg/ship_l2d.lua
+# third_party/siren/.tmp/lua/CN/sharecfg/ship_l2d.lua
 #    md5 = 9ccf58ec1999dcc560bd115207285229   ← 与我们真源**完全相同**
 # .diag/lua_snapshot/CN/sharecfg/ship_l2d.lua
 #    md5 = a2e3c6cc98aa35f9110dfbf523b38be2   ← 真·独立源
@@ -80,7 +80,7 @@ OURS_LUA = os.path.join(os.environ.get('AL_LUA_ROOT',
 # ```
 SNAPSHOT_CANDIDATES = [
     os.path.join(ROOT, '.diag', 'lua_snapshot', 'CN', 'sharecfg', 'ship_l2d.lua'),
-    os.path.join(ROOT, '.diag', 'ref_siren', 'SIREN-main', '.tmp', 'lua', 'CN',
+    os.path.join(ROOT, 'third_party', 'siren', '.tmp', 'lua', 'CN',
                  'sharecfg', 'ship_l2d.lua'),
 ]
 
@@ -203,7 +203,7 @@ def main():
             print('  %s' % p)
         print()
         print('获取方式（GitHub 直连本机不可达时）：')
-        print('  ① SIREN 已经有：node .diag/ref_siren/SIREN-main/scripts/pull_lua.js --server CN')
+        print('  ① SIREN 已经有：node third_party/siren/scripts/pull_lua.js --server CN')
         print('  ② 或手工下载 AzurLaneTools/AzurLaneLuaScripts 的 CN/sharecfg/ship_l2d.lua')
         print('     放到 %s' % SNAPSHOT_CANDIDATES[1])
         return 2

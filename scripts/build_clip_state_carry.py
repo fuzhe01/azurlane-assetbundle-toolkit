@@ -353,7 +353,7 @@ def main():
               % (m, len(r), n_state, n_carry))
 
         if args.compare_siren:
-            sp = os.path.join('.diag', 'ref_siren', 'SIREN-main', 'models',
+            sp = os.path.join('third_party', 'siren', 'models',
                               m.rsplit('_', 1)[0], m, m + '.interaction.json')
             if os.path.exists(sp):
                 sd = json.load(io.open(sp, encoding='utf-8'))

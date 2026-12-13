@@ -14,7 +14,7 @@ import sys
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 ROOT = r'D:\azurlane-assetbundle-toolkit'
 
-p = ROOT + r'\.diag\ref_siren\SIREN-main\src\components\stage\stageLifecycle.js'
+p = ROOT + r'\third_party/siren\src\components\stage\stageLifecycle.js'
 s = io.open(p, encoding='utf-8', errors='replace').read()
 lines = s.split('\n')
 
@@ -29,7 +29,7 @@ import os
 import glob
 # 🔴 2026-12-10 审核修（P1-6）：glob('**/*hint*') 只中目录，不中其中文件
 #   改为 glob('**/*.js') 后按路径含 hint 过滤
-for f in glob.glob(os.path.join(ROOT, '.diag/ref_siren/SIREN-main/src/**/*.js'),
+for f in glob.glob(os.path.join(ROOT, 'third_party/siren/src/**/*.js'),
                    recursive=True):
     if os.path.isfile(f) and 'hint' in f.lower():
         print('  ', f.replace(ROOT + '\\', ''))
@@ -38,7 +38,7 @@ print()
 print('=== ③ 若找到 hint 模块，看它的 update 返回 ===')
 cands = []
 for pat in ['**/*hint*', '**/*Hint*']:
-    cands += glob.glob(os.path.join(ROOT, '.diag/ref_siren/SIREN-main/src', pat),
+    cands += glob.glob(os.path.join(ROOT, 'third_party/siren/src', pat),
                        recursive=True)
 seen = set()
 for f in cands:

@@ -24,7 +24,7 @@
  * ```
  *
  * ## 什么时候需要跑
- * - 你改了 `.diag/ref_siren/SIREN-main/` 里的任何源码
+ * - 你改了 `third_party/siren/` 里的任何源码
  * - 上游 SIREN 更新后你覆盖了这个目录
  * - 模型目录 `models/` 有增删（如新烘焙了一个皮肤）
  *
@@ -46,7 +46,7 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '..');
-const SIREN = resolve(ROOT, '.diag', 'ref_siren', 'SIREN-main');
+const SIREN = resolve(ROOT, 'third_party', 'siren');
 const STAMP = resolve(ROOT, '.diag', 'siren_build_stamp.json');
 const OUT = resolve(ROOT, 'Output', 'gallery_v2', 'siren');
 

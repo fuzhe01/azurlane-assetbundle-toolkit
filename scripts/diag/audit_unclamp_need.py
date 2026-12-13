@@ -18,7 +18,7 @@ import os
 import sys
 
 ROOT = r'D:\azurlane-assetbundle-toolkit'
-SIREN_MODELS = os.path.join(ROOT, '.diag', 'ref_siren', 'SIREN-main', 'models')
+SIREN_MODELS = os.path.join(ROOT, 'third_party', 'siren', 'models')
 L2D_OUT = os.path.join(ROOT, 'Output', 'Live2D')
 
 

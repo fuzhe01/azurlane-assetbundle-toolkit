@@ -124,3 +124,30 @@ gallery_src/vendor/*.js
 # 资产台账：源包清单可由 `asset_ledger.py build` 20 秒重建（3MB 单行 JSON，进 git 只会天天产生大 diff）
 # 进 git 的是 artifacts.json / pruned.json（不可再生的溯源与归档记录）
 ledger/sources.json
+
+# ═══════════════════════════════════════════════════════════════════════
+# SIREN（内嵌到 third_party/siren，2026-12-13）
+# ═══════════════════════════════════════════════════════════════════════
+# 只入库**源码**（src/ scripts/ public/ 顶层配置，约 1.4 MB / 152 文件）。
+# 依赖、资产、构建产物一律不入库 —— 它们要么可重建，要么体积过大。
+#
+# 为什么 SIREN 要内嵌而不是留在 .diag/：
+#   .diag/ 是临时产物区（整个目录被 ignore），但 SIREN 是**长期依赖**
+#   （工具与方法的金矿：disasm.js / diff.mjs / suite.mjs / 合成配置单测形态）。
+#   放临时区意味着换机器就丢，且违反「.diag 不留唯一副本代码」。
+#
+# 重建方式：
+#   node third_party/siren/scripts/pull_bundles.js ...   # 拉 bundle
+#   node scripts/build_siren_static.mjs                  # 构建静态站
+third_party/siren/node_modules/
+third_party/siren/models/
+third_party/siren/dist/
+third_party/siren/.tmp/
+third_party/siren/tools/
+third_party/siren/.agent/
+
+# SIREN 静态站产物（由 build_siren_static.mjs 生成，223 MB）
+Output/gallery_v2/siren/
+
+# SIREN 构建指纹（本地状态）
+.diag/siren_build_stamp.json

@@ -18,7 +18,7 @@ import sys
 
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 ROOT = r'D:\azurlane-assetbundle-toolkit'
-LUA = os.path.join(ROOT, '.diag', 'ref_siren', 'SIREN-main', '.tmp',
+LUA = os.path.join(ROOT, 'third_party', 'siren', '.tmp',
                    'lua', 'CN', 'sharecfg', 'ship_l2d.lua')
 lines = io.open(LUA, encoding='utf-8', errors='replace').read().split('\n')
 
@@ -80,7 +80,7 @@ print('   6/7 ignore_action=1（忽略动作？或被当作 drag？），'
 print('3. 三者 revert=-1（不自动回退），save_parameter=0')
 
 # 检查 kind=2 在 live2ddrag.lua 的语义
-L2D = os.path.join(ROOT, '.diag', 'ref_siren', 'SIREN-main', '.tmp',
+L2D = os.path.join(ROOT, 'third_party', 'siren', '.tmp',
                    'lua', 'CN', 'sharecfg', 'live2ddrag.lua')
 print()
 print('=== live2ddrag.lua 里 type=2 / ignore_action / focus / down 的处理 ===')

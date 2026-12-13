@@ -1,0 +1,349 @@
+// dev server 的皮肤目录 API：/api/* 仅存在于本机 dev server（vite 默认绑 127.0.0.1）。
+// 执行参数只接受 public/catalog.json 白名单内的 painting 名，杜绝任意参数注入 adb/extract 命令行。
+
+import { spawn } from "node:child_process";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { join, resolve } from "node:path";
+import process from "node:process";
+
+import {
+  queryDevices as queryAdbDevices,
+  scanEmulatorPorts,
+} from "../adb/connect.js";
+import { ROOT, scanModels } from "./models.js";
+
+const BUNDLES_DIR = resolve(ROOT, ".tmp", "bundles");
+const CATALOG_PATH = resolve(ROOT, "public", "catalog.json");
+const MODELS_DIR = resolve(ROOT, "models");
+
+const PAINTING_RE = /^[a-z0-9_]+$/;
+// 下拉菜单回传的设备号白名单形态（防注入；真伪由在线设备表校验）
+const SERIAL_RE = /^[\w.:=-]+$/;
+const ADB_TIMEOUT = 5000;
+const PULL_TIMEOUT = 120_000;
+const EXTRACT_TIMEOUT = 600_000;
+const LOG_LIMIT = 200;
+
+function json(res, code, body) {
+  res.setHeader("Content-Type", "application/json");
+  res.setHeader("Cache-Control", "no-cache");
+  res.statusCode = code;
+  res.end(JSON.stringify(body));
+}
+
+/** 目录条目状态分类：baked=已烘焙可加载 / cached=bundle 已拉未烘焙 / remote=需从设备拉取。 */
+export function classifyState(bakedIds, painting, bundleExists) {
+  if (bakedIds.has(painting)) return "baked";
+  return bundleExists ? "cached" : "remote";
+}
+
+/**
+ * painting 名 -> 目录条目（含形态判定）。双形态皮肤在目录里合并为单条目，
+ * altPaintings 存其余形态的 bundle 名（基底恒为 l2d，alt 恒为 spine 侧），
+ * 因此按 altPaintings 命中的名字也合法且必为 ani。
+ */
+export function resolveCatalogEntry(catalog, painting) {
+  return (
+    catalog?.entries?.find(
+      (e) => e.painting === painting || e.altPaintings?.includes(painting),
+    ) ?? null
+  );
+}
+
+/** painting 名是否走 spinepainting 拉取路径：经 altPaintings 命中（spine 侧）或条目 l2d:false（纯 ani 基底）。双形态基底的 ani:true 只表示该皮肤有 spine 版，基底 bundle 名仍走 live2d。 */
+export function isAniPainting(catalog, painting) {
+  const entry = resolveCatalogEntry(catalog, painting);
+  return entry ? entry.painting !== painting || entry.l2d === false : false;
+}
+
+function readCatalog() {
+  return JSON.parse(readFileSync(CATALOG_PATH, "utf8"));
+}
+
+// 端口扫描节流：无在线设备时最快 30s 扫一轮（connect 挂死端口单次最长 ADB_TIMEOUT，不节流会拖死每次查询）；
+// 逐口 connect 的端口清单与扫描在 Connect 层 scanEmulatorPorts
+let lastScanAt = 0;
+
+// 设备查询走 Connect 连接层（含多端口同设备去重）。软失败：adb 不存在/超时一律空列表
+// （没设备不是服务器错误）。
+function queryDevices() {
+  let devices = queryAdbDevices({ timeout: ADB_TIMEOUT });
+  if (devices.some((d) => d.state === "device")) return devices;
+  if (Date.now() - lastScanAt > 30_000) {
+    lastScanAt = Date.now();
+    scanEmulatorPorts({ timeout: ADB_TIMEOUT });
+    devices = queryAdbDevices({ timeout: ADB_TIMEOUT });
+  }
+  return devices;
+}
+
+// 单任务槽：同一时刻只跑一条"拉取 -> 烘焙"链，前端轮询 /api/job 展示进度。
+let job = null;
+
+/** bundle 索引里该 painting 的远端字节大小（live2d 走 hashes-live2d.csv；Ani 进度盯 _res 依赖对——骨架数据所在的大文件），查不到返回 null（pull 进度条退化为不定态）。 */
+function bundleRemoteSize(painting, ani = false) {
+  for (const [file, prefix] of [
+    ["hashes-live2d.csv", "live2d/"],
+    ["hashes.csv", "spinepainting/"],
+  ]) {
+    try {
+      const name = ani ? `${painting}_res` : painting;
+      for (const line of readFileSync(
+        resolve(ROOT, ".tmp", file),
+        "utf8",
+      ).split("\n")) {
+        if ((line.split(",")[0] ?? "") === prefix + name) {
+          return Number(line.split(",")[1]) || null;
+        }
+      }
+    } catch {}
+  }
+  return null;
+}
+
+/** 跑一条子进程步骤，stdout/stderr 按行进 push（环形截断），onLine 额外解析 stdout 行（进度提取），失败 reject 带 stderr 尾部。 */
+function runStep(args, timeout, push, onLine = null) {
+  return new Promise((resolveStep, reject) => {
+    const child = spawn(process.execPath, args, {
+      cwd: ROOT,
+      windowsHide: true,
+    });
+    const errLines = [];
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill();
+    }, timeout);
+    const wire = (stream, sink) => {
+      stream.setEncoding("utf8");
+      let buf = "";
+      stream.on("data", (chunk) => {
+        buf += chunk;
+        const lines = buf.split("\n");
+        buf = lines.pop();
+        for (const line of lines) if (line.trim()) sink(line);
+      });
+      stream.on("end", () => {
+        if (buf.trim()) sink(buf);
+      });
+    };
+    wire(child.stdout, (line) => {
+      push(line);
+      onLine?.(line);
+    });
+    wire(child.stderr, (line) => {
+      push(line);
+      errLines.push(line);
+    });
+    child.on("error", (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      if (timedOut)
+        return reject(
+          new Error(`${args[1]} 超时（>${timeout / 1000}s），已终止`),
+        );
+      if (code !== 0) {
+        const tail = errLines.slice(-3).join("\n").trim() || "无输出";
+        return reject(
+          new Error(`${args[1]} 失败（退出码 ${code}）：\n${tail}`),
+        );
+      }
+      resolveStep();
+    });
+  });
+}
+
+/** 一次拉取任务的 painting 列表：双形态条目（altPaintings 非空）基底与 alt 一次拉全，去重并跳过已烘焙的侧。 */
+export function pullPaintings(entry, bakedIds) {
+  const names = [entry.painting, ...(entry.altPaintings ?? [])];
+  return names.filter(
+    (name, i) => names.indexOf(name) === i && !bakedIds.has(name),
+  );
+}
+
+function startJob(paintings, catalog, serial = null) {
+  const push = (line) => {
+    job.log.push(line);
+    if (job.log.length > LOG_LIMIT)
+      job.log.splice(0, job.log.length - LOG_LIMIT);
+  };
+  job = {
+    paintings,
+    phase: "pull",
+    status: "running",
+    log: [],
+    error: null,
+    startedAt: Date.now(),
+    progress: { percent: 2, label: "准备拉取" },
+  };
+  // pull 阶段进度：按本地 bundle 文件增长对比索引里的远端大小轮询（多 painting 求和）；
+  // 任一大小查不到则不定态。Ani 皮肤盯 _res 依赖对（骨架数据所在的大文件，主 bundle 只有几 KB 的 UI 预制体）
+  const targets = paintings.map((painting) => {
+    const isAni = isAniPainting(catalog, painting);
+    return {
+      localPath: join(BUNDLES_DIR, isAni ? `${painting}_res` : painting),
+      remoteSize: bundleRemoteSize(painting, isAni),
+    };
+  });
+  const totalSize = targets.reduce((s, t) => s + (t.remoteSize ?? 0), 0);
+  const sizeKnown = targets.every((t) => t.remoteSize);
+  const poll = setInterval(() => {
+    try {
+      let size = 0;
+      for (const t of targets) {
+        try {
+          size += statSync(t.localPath).size;
+        } catch { }
+      }
+      job.progress =
+        sizeKnown && totalSize
+          ? {
+              percent: 2 + Math.min(38, (38 * size) / totalSize),
+              label: `拉取 bundle ${Math.min(100, Math.round((100 * size) / totalSize))}%`,
+            }
+          : { percent: null, label: "拉取 bundle" };
+    } catch {
+      job.progress = { percent: null, label: "拉取 bundle" };
+    }
+  }, 800);
+  const stopPoll = () => clearInterval(poll);
+  // pull_bundles 支持多 skin_id 一趟拉全（本地已存在且大小一致即跳过），烘焙逐条跑；
+  // 指定设备时透传 --serial（多设备下拉菜单的选中项）；
+  // 进度按 painting 均分切片，拉取占各切片前 40%、解包占 40-95%
+  runStep(
+    [
+      "scripts/pull_bundles.js",
+      ...(serial ? ["--serial", serial] : []),
+      ...paintings,
+    ],
+    PULL_TIMEOUT,
+    push,
+  )
+    .then(() => {
+      stopPoll();
+      job.phase = "extract";
+      return paintings.reduce(
+        (chain, painting, i) =>
+          chain.then(() => {
+            job.progress = {
+              percent: 40 + Math.round((55 * i) / paintings.length),
+              label: `解包烘焙 ${painting}`,
+            };
+            return runStep(
+              ["scripts/extract.js", painting],
+              EXTRACT_TIMEOUT,
+              push,
+              (line) => {
+                const m = line.match(/^\[progress\] (\d+) (.+)$/);
+                if (m)
+                  job.progress = {
+                    percent: 40 + Math.round(
+                      (55 * (i + Number(m[1]) / 100)) / paintings.length,
+                    ),
+                    label: m[2],
+                  };
+              },
+            );
+          }),
+        Promise.resolve(),
+      );
+    })
+    .then(() => {
+      stopPoll();
+      job.phase = "done";
+      job.status = "done";
+      job.progress = { percent: 100, label: "完成" };
+    })
+    .catch((err) => {
+      stopPoll();
+      job.status = "error";
+      job.error = err.message;
+    });
+}
+
+export function catalogApi() {
+  let catalog = null; // 白名单是执行参数的唯一合法来源，静态产物只在首次请求时读一次
+  return {
+    name: "catalog-api",
+    configureServer(server) {
+      server.middlewares.use("/api", (req, res, next) => {
+        const route = req.url.split("?")[0];
+        if (route === "/catalog" && req.method === "GET") {
+          if (!catalog) catalog = readCatalog();
+          const bakedIds = new Set(scanModels(MODELS_DIR).map((m) => m.id));
+          const entries = catalog.entries.map((entry) => ({
+            ...entry,
+            state: classifyState(
+              bakedIds,
+              entry.painting,
+              existsSync(join(BUNDLES_DIR, entry.painting)),
+            ),
+          }));
+          return json(res, 200, { version: catalog.version, entries });
+        }
+        if (route === "/device" && req.method === "GET") {
+          return json(res, 200, { devices: queryDevices() });
+        }
+        if (route === "/job" && req.method === "GET") {
+          return json(res, 200, job ?? { status: "idle" });
+        }
+        if (route === "/extract" && req.method === "POST") {
+          let body = "";
+          req.on("data", (chunk) => {
+            body += chunk;
+          });
+          return req.on("end", () => {
+            let painting;
+            let serial;
+            try {
+              const data = JSON.parse(body);
+              painting = data.painting;
+              serial = data.serial;
+            } catch {
+              return json(res, 400, { error: "请求体不是合法 JSON" });
+            }
+            if (typeof painting !== "string" || !PAINTING_RE.test(painting)) {
+              return json(res, 400, { error: `非法皮肤名: ${painting}` });
+            }
+            // 设备号双重白名单：形态校验 + 必须是当前在线设备的代表端口
+            if (serial !== undefined) {
+              if (typeof serial !== "string" || !SERIAL_RE.test(serial)) {
+                return json(res, 400, { error: `非法设备号: ${serial}` });
+              }
+              const online = queryDevices().filter(
+                (d) => d.state === "device",
+              );
+              if (!online.some((d) => d.serial === serial)) {
+                return json(res, 400, { error: `设备不在线: ${serial}` });
+              }
+            }
+            if (!catalog) catalog = readCatalog();
+            // 白名单含双形态条目的 altPaintings（spine 侧 bundle 名，形态开关按需拉取用）
+            const entry = resolveCatalogEntry(catalog, painting);
+            if (!entry) {
+              return json(res, 400, { error: `皮肤不在目录中: ${painting}` });
+            }
+            const bakedIds = new Set(scanModels(MODELS_DIR).map((m) => m.id));
+            // 双形态条目一次拉全（基底 + altPaintings，已烘焙的侧跳过），切形态不再二次提醒
+            const paintings = pullPaintings(entry, bakedIds);
+            if (!paintings.length)
+              return json(res, 409, {
+                error: "该皮肤已烘焙，直接点击加载即可",
+              });
+            if (job && job.status === "running")
+              return json(res, 409, {
+                error: "已有烘焙任务进行中，请稍候",
+                job,
+              });
+            startJob(paintings, catalog, serial ?? null);
+            return json(res, 200, { ok: true, job });
+          });
+        }
+        return next();
+      });
+    },
+  };
+}

@@ -85,9 +85,9 @@ for h in ['HEAD', 'HEAD~3', 'HEAD~6', 'HEAD~9']:
 
 print()
 print('=== ④ SIREN 侧对应概念（判断哪 2 个缺失）===')
-for rel in [r'.diag\ref_siren\SIREN-main\src\l2d\orchestrator.js',
-            r'.diag\ref_siren\SIREN-main\src\l2d\fx\ring.js',
-            r'.diag\ref_siren\SIREN-main\src\l2d\fx\colorPatches.js']:
+for rel in [r'third_party/siren\src\l2d\orchestrator.js',
+            r'third_party/siren\src\l2d\fx\ring.js',
+            r'third_party/siren\src\l2d\fx\colorPatches.js']:
     p = ROOT + '\\' + rel.replace('/', '\\')
     try:
         txt = io.open(p, encoding='utf-8', errors='replace').read()

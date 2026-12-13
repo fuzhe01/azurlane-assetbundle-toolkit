@@ -16,7 +16,7 @@ sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 ROOT = r'D:\azurlane-assetbundle-toolkit'
 
 # 找 ship_l2d 里 feiteliekaer_4 的所有 parameter 行
-p = os.path.join(ROOT, '.diag', 'ref_siren', 'SIREN-main', '.tmp', 'lua',
+p = os.path.join(ROOT, 'third_party', 'siren', '.tmp', 'lua',
                  'CN', 'sharecfg', 'ship_l2d.lua')
 lines = io.open(p, encoding='utf-8', errors='replace').read().split('\n')
 

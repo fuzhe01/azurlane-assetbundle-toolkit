@@ -88,7 +88,7 @@ for name in ['__l2ActionListTrace', '__l2ActionListIdx', '__l2ActionListState',
 
 print()
 print('=== ③ SIREN 的 rings.reads() 结构 ===')
-ringp = os.path.join(ROOT, '.diag/ref_siren/SIREN-main/src/l2d/fx/ring.js')
+ringp = os.path.join(ROOT, 'third_party/siren/src/l2d/fx/ring.js')
 if os.path.isfile(ringp):
     t = io.open(ringp, encoding='utf-8', errors='replace').read()
     lines = t.split('\n')

@@ -10,7 +10,7 @@ import sys
 
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 ROOT = r'D:\azurlane-assetbundle-toolkit'
-SIR = os.path.join(ROOT, '.diag', 'ref_siren', 'SIREN-main', 'models',
+SIR = os.path.join(ROOT, 'third_party', 'siren', 'models',
                    'feiteliekaer', 'feiteliekaer_4')
 GV = os.path.join(ROOT, 'Output', 'gallery_v2')
 HTML = os.path.join(ROOT, 'gallery_src', 'index.html')

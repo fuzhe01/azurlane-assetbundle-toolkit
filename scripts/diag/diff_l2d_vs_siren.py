@@ -17,7 +17,7 @@ import sys
 
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 ROOT = r'D:\azurlane-assetbundle-toolkit'
-SIREN_MODELS = os.path.join(ROOT, '.diag', 'ref_siren', 'SIREN-main', 'models')
+SIREN_MODELS = os.path.join(ROOT, 'third_party', 'siren', 'models')
 OURS = os.path.join(ROOT, 'inputs', 'azdata', 'ship_l2d.json')
 
 
