@@ -36034,3 +36034,64 @@ Output/gallery_v2/_gallery_server.py    自动拉起/关闭 dev server
 third_party/siren/tools/adb/            MuMu adb 三件套（不入库）
 scripts/bake_ani_from_char.mjs          char/ 双形态烘焙（入库）
 scripts/diag/probe_char_bundle.py       char bundle 结构探查（入库）
+
+
+## §682 look 跟随越界 22 处 + T3/T4/T5 待办现状（2026-12-13，用户口述归档）
+
+### 🔴 look 跟随越界（最有价值的一块）
+**现象（实测 22 处）**：派发 pointermove 后：
+```
+ParamAngleX  24.03   游戏量程 [-20,20]    → 越界
+ParamEyeBallX 0.80   游戏量程 [-0.1,0.1]  → 8 倍越界
+```
+**归因（经审核更正，别再走回头路）**：
+```
+来自 look 通道（index.html:9550-9588，eyeT×factor 30/10/1，用默认量程 [-f,f]）
+不是 react_pos —— 抽样模型 react_pos 行数 = 0
+```
+⚠️ 之前怀疑过 idle 门控（look 路径加 `isPlayingNonIdle`），已撤回 —— `reactMotions`
+约束的是 react 路径，不是 look。`CubismLookController.LateUpdate` @`0x59E982E`
+只读自己的 `enabled`（`[rdi+0x7C]`），从不读任何 Live2dChar 字段。
+
+**真源有两套并列钳制（都已定位到行）**：
+```
+① fixParameterTargetValue（live2ddrag.lua，行 range + range_abs + drag_direct）
+② C# FixedReactRange（皮肤级 paraRanges）
+```
+
+**修法顺序已定死（用户拍板，不要跳步）**：
+```
+① 补 94 条量程 → ② 两通道加钳制 → ③ 补 reactMotions 门控
+```
+⚠️ 量程来源必须是 moc3 min/max（已验收口径），不要套 `l2d_para_range`
+（曾误改导致 `ParamEyeBallX` ±1→±0.1 缩 10 倍，用户当场抓出，已回滚；见 §672）。
+
+### ⏳ D35 idle 门控
+- 状态：**数据链 PASS / 运行时待验**
+- 三字段修复已落（`idle_enable`/`idle_ignore`/`idle_focus`，`ship_l2d_map.json`
+  1/1/208 与真源一致，总 3934 行）
+- 判据 `verify_d35_idle_chain.py` 5/5 PASS，阴性 FAIL 3/5（有区分力）
+- **没跑活体**：需 wincu browser lane（当时 `failed`：Edge 启动即退）；
+  用户明确禁止起 CDP（曾撞 EAC 调试端口）
+- 详见 `docs/D35_idle_focus_enable_true_source.md`
+
+### ⏳ T3 播非 idle8/9 待机时被「臀部特写件」遮挡
+- 疑为 §191 副作用（§264 钉 Param 导致「臀部特写粘住」的呼吸层事故同源）
+- TROUBLESHOOTING 旧条目 §203「T3 修复：_writeDefaults 判据修正 + 曲线集改为离线数据」
+  已归档（archive/troubleshooting-2026-10.md#203），别照旧结论直接改，先复核
+
+### ⏳ T4 系统性映射审计
+- `_partIds[0] = 'Part406'` ≠ `Part0` ⇒ **部件名已连错两轮**
+- 真源 moc3 原始字节的 part 归属见本文件「③ moc3 原始字节的 part 归属
+  （offset 0x1db74 的 842 个 uint32）」一节
+
+### ⏳ T5 ougen_8 部分动作手掌消失（mail 最明显）
+- 旧条目 §202「T5 手掌消失：根因定位到 2 个参数」已归档
+  （archive/troubleshooting-2026-10.md#202）
+- 与 T3 同源嫌疑：手部/部件门控；新配方切贝塞尔后（§679）已还原 28480 个阶梯段，
+  hand 消失类症状需重新取证，不能沿用旧结论
+
+### 这几项的共同教训
+本轮一次审核（用户按结论验收）指出：**「修好一个症状」不等于「还原真源」**。
+T3/T4/T5 都是 shows（画面症状），根都在映射与门控；look 越界则是**跨层钳制缺失**。
+⇒ 判据必须落在载荷（参数值 / 部件归属 / 量程），不是「画面看起来对了」。

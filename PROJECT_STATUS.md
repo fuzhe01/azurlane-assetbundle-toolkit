@@ -1,6 +1,6 @@
 # 碧蓝航线 AssetBundles 解包项目 — 进度总结
 
-**生成时间**: 2026-12-13（V17-b 收口：P0-c 否证 / P0-b 27-35 方法 / P1-a 参数差分 / P2+P3 共 106 断言）
+**生成时间**: 2026-12-13（按用户口述归档 look 越界 22 处 / D35 待验 / T3-T5；SIREN 内嵌 + dev server 自动拉起）
 
 > **📦 历史流水已外迁**（2026-11-29 ~ 12-04 的已完成记录，原第 5-211 行）
 > → [docs/archive/PROJECT_STATUS_历史流水_20261129-1204_外迁_20261211.md](docs/archive/PROJECT_STATUS_历史流水_20261129-1204_外迁_20261211.md)
@@ -108,7 +108,6 @@
 每条 = **现象 + 真源行号/RVA + 可自动跑的判据 + 状态**（✅已验 6 / ⚠️未验或差异 2 / 🔴缺实现 4）。
 ⚠️ **探针纪律**：探针之间必须隔离（前一个 headless Edge 残留会让后一个随机 `ConnectionResetError`）。
 
-
 ## 2.29 V17-b：符纸重播 + C# 真相层 + P0-P3 补法（2026-12-12 ~ 12-13）✅
 
 > 规格全文：[CS_BEHAVIOR_SPEC.md](docs/CS_BEHAVIOR_SPEC.md)｜方案：[PLAN_V17_CLOSURE.md](docs/PLAN_V17_CLOSURE.md)
@@ -116,7 +115,7 @@
 - **符纸第三张「快速点击重播」✅**（用户目视确认）：两层障碍 —— ① 库 `MotionState.reserve()` 硬拒同 group 同 index ⇒ `play()` 走 `mm._startMotion` 直调绕过；② `clickArmed` 的 `if(am.down)` 分支（TouchDrag8 是 down=1+focus=1）不置 `forceReplay` ⇒ 补上。真判据 `verify_talisman_retrigger.py` 读 `_motions[0]._startTimeSeconds`：17.88→21.39 + `replayN=1` PASS；阴性（改 `if(false&&)`）st 不变、rp=0 FAIL ⇒ 有区分力。零回归三模型 `p36 f0`。 **用户澄清**：6/7/8 递进（点6出第一张，7才出现）⇒ 判据须每次点击前重新定位。
 - **C# 反汇编工具 ✅**：`scripts/diag/disasm_il2cpp.py`（capstone，自动识别 e_machine；本项目 so 是 **x86_64** 模拟器版，非 ARM64）。
 - **C# 行为规格 ✅ 16/35 方法**（`docs/CS_BEHAVIOR_SPEC.md`）：三 blendMode 公式；**每帧驱动 weight=1.0 的 Override = 纯硬覆盖** ⇒ 我们直接写 core 等价；`GetDragPart`=raycast→FindIndex→max(idx+1)；`DragCheckRate=1.0f`。
-- **🔴 挖出 look 跟随越界（实测 22 处）**：派发 pointermove 后 `ParamAngleX 24.03`（游戏量程 [-20,20]）、`ParamEyeBallX 0.80`（[-0.1,0.1]，8 倍）。⚠️ **归因经审核更正**：来自 **look 通道**（`index.html:9550-9588`，`eyeT×factor` 30/10/1，用默认量程 `[-f,f]`），**不是** react_pos（抽样模型 react_pos 行数=0）。真源**两套钳制**并列：`fixParameterTargetValue`（行 range）+ C# `FixedReactRange`（皮肤级 paraRanges）⇒ **修法顺序：补 94 条量程 → 两通道加钳制 → 补 reactMotions 门控**。
+- **🔴 look 跟随越界 22 处**（最有价值的一块）：`ParamAngleX 24.03`（量程 [-20,20]）、`ParamEyeBallX 0.80`（[-0.1,0.1]，8 倍）。**归因 look 通道非 react_pos**（经审核更正）；真源两套钳制 `fixParameterTargetValue`(行 range) + C# `FixedReactRange`(皮肤 paraRanges) 已定位到行。**修法顺序定死**：补 94 条量程 → 两通道加钳制 → 补 reactMotions 门控。⚠️ 量程必须用 moc3 min/max（§672 反例），详见 TROUBLESHOOTING §682。
 
 - **P0-c 已否证 ✅（2026-12-13）**：原假设「`GetDragPart` 按可见性过滤」经反汇编推翻 —— `GetDragPart` → `CubismRaycaster.Raycast` → `RaycastDrawable`，全程只有 `Behaviour.enabled` + 几何射线-三角形相交，**没有 `getDrawableDynamicFlagIsVisible`/alpha 判断** ⇒ 现有 `hitAll`（几何四边形）与真源等价，**不需要改**（TROUBLESHOOTING §674）
 - **P0-b 完成 ✅ 27/35 方法**：补读 `.ctor`（挖到 `DragRateX=5/DragRateY=3`，与 SIREN `.char.json` 交叉验证一致）/ `Awake`（纯初始化）/ `GetCubismParameter`（按名线性查找，未找到返回 null）/ `SetCenterPart`（写 `screenPos@0xA0`，Lua 无消费者）/ 6 个纯存取器；余 8 个全是空方法或存取器（§九 9.5）
@@ -125,7 +124,6 @@
 - **P3 完成 ✅ 21 断言**：`scripts/diag/probes/l2d_ladder_chain_selftest.js` 从**真源**读链结构。**真源里没有窄链环**（窄子图 th<=1..7 → 0 环），SIREN 的 `shengluyisi_5` 环是它自己合成的；唯一真实窄链 `tiancheng_cv_2`(307151) 是**单向链** drag1→drag3→drag9(终点)；§676
 - **测试总览 ✅**：`selftest.js` 39 + `selftest2.js` 46 + `ladder_chain` 21 = **106 断言全绿**；5 个变异开关（4+1）全部「改坏必红」
 - **符纸参数保留 ✅ 已修**：根因是页面 `endValues[keyAct]` 的**动作名匹配**（播 main_3 时不写 ⇒ 被曲线 0 覆盖）；改为「曾被贴符纸动作写过就钉住末值」⇒ 9/9 保留（原 7/9 丢失），阴性对照成立；§667
-
 
 ## 2.28 V17 收尾：四项未闭环全部处理（2026-12-12）✅
 
@@ -138,7 +136,6 @@
 
 ⚠️ 教训：①「真源数据就绪」≠「页面在用」；②验证等待必须>动作时长（WF-137 等2.5s vs touch_drag8 4.833s ⇒ 假绿）；③证明线性看**单调性**；④「产物里没有」≠「数据里没有」。
 
-
 ## 2.27 批 1-3 补审签字（2026-12-12）✅
 
 > 逐条流水：[BATCH1-3_SIGNOFF_20261212.md](docs/archive/BATCH1-3_SIGNOFF_20261212.md)
@@ -147,7 +144,6 @@
 - **批 2** ✅：21 条豁免每条带理由（`verify_pipeline_sync.py:322-349`）；exit=1 唯一来源 `.diag` 依赖 59 行 ⇒ 如实记录的已知限制。
 - **批 3** ✅：契约文档 359 行 / 15 个 JSON；自检 ✅。
 - 自检 11/13（批 1/2 的 ❌ = 已知限制如实记录）。
-
 
 ## 2.26 剩余 11 行定性 + `type=2 + at.target` 点击写目标（2026-12-11）✅
 
@@ -165,7 +161,6 @@
 
 真源：`live2ddrag.lua:470-509` 的 `elseif not actionTrigger.action` 分支**不要求 `down`**；
 `down` 只决定按下(`:1403`)/松开(`:1413` 位移<30px、`:1414` <0.5s)触发，不决定写不写目标值。
-
 
 ## 2.23~2.25 拖动分类三轮修正：kind→dragable→param（2026-12-11）✅
 
@@ -304,7 +299,7 @@ WF-232      ：取值链静态预检流程                            —— doc
 **实测基线**：`assertTotal=34`，四模型 `p34 f0`。
 详见 `docs/archive/PROJECT_STATUS_2.17-2.21_20261211.md`（原文 185 行）。
 
-## 2.16 D35 idle 门控三字段修复（2026-12-11）✅ 数据链 PASS / ⏳ 运行时待验
+## 2.16 D35 idle 门控三字段修复（2026-12-11）✅ 数据链 PASS / ⏳ 运行时待验　— 2026-12-13 复核：三字段已落（1/1/208，总 3934 行），`verify_d35_idle_chain.py` 5/5 PASS、阴性 3/5；**运行时仍未跑活体**（wincu failed / 用户禁 CDP）。详见 TROUBLESHOOTING §682。
 真源 `live2d.lua:883-905` 是 **if/elseif/else 三分支互斥**（`idle_enable` 非空→按待机号选行 / `active_list`→按 `actionListIndex` / `else`→`enable` 兜底）。本项目此前**三处全缺**：导出器、产物、`createGate` 都只认 `enable`/`ignore`。
 | 环节 | 修前 | 修后 |
 |---|---|---|
@@ -372,16 +367,15 @@ WF-232      ：取值链静态预检流程                            —— doc
 ## 6. 接下来的任务
 
 ### 🔴 2026-11-03 五条 Live2D 待办（**2026-11-06 更新：T1/T2 已解决**）
+
+### 🔴 Live2D 待办现状（2026-12-13 用户复核）⏳ T3 臀部特写件遮挡（非 idle8/9 待机，疑 §191）/ T4 `_partIds[0]='Part406'`≠`Part0` 部件名连错两轮 / T5 ougen_8 手掌消失（mail 最明显；新配方 §679 后需重取证）—— 五项详见 TROUBLESHOOTING §682
 **✅ T1 已解决（2026-11-06，§316）**：真因**不是** motion3 数据层的定值曲线（§308 当时的定性错了），而是**主裁决点落错** —— `stateApply` 写在 `beforeModelUpdate`，值不进快照、帧末被 `loadParameters` 覆回。挪到 `afterMotionUpdate`（§311）后，`touch_drag3` 播放中 `Stock1/Stock2` 均保住 1，判据 `verify_t1_silk2.py` **10/10**。｜**✅ T2 已解决（§311/§320）**：`ShoseOff` 一个参数就控制两只鞋（不需要联动 `Param352`，旧结论已推翻，见 §306/§316）；§320 又修掉 `_wdvSkipIdx.add` 导致的「快照永久冻住、读回值 stale」（连点往返 7/7 → **0/8**）。｜🔴 仍待办：T3 播非 `idle8/9` 待机时被「臀部特写件」遮挡（疑似 §191 副作用）｜T4 系统性映射审计（`_partIds[0]='Part406'` ≠ `Part0`，部件名已连错两轮）｜T5 `ougen_8` 部分动作手掌消失（`mail` 最明显，**先读 `.diag/find_hand_*.py` 交叉核对**）。
 
 ### ✅ 2026-11-13 T17 已解决：首页「分段导航」碍眼 = 注释泄漏
 **根因**：`gallery_src/index.html` L9-L50 的 42 行 `/* */` 注释写在 `<head>` 里、`<style>` 之外
 ⇒ 浏览器当**纯文本**渲染 ⇒ 顶部被占 352px（`header.top` 360px）。
 **修法**：改成 **HTML 注释 `<!-- -->`**（不改位置、行数不变）。
-⚠️ **第一次试的"搬进 `<style>`"炸了** —— 注释正文第 4 行自带 `*/`
-（``` `/* ---------- 标题 ---------- */` ```）会提前终止 CSS 注释
-⇒ 后面 38 行变非法 CSS ⇒ **整个样式表失效、页面全白**。CSS 不支持嵌套注释。
-⇒ 判据必须**三条一起验**：内容不变 + 不渲染 + **CSS 仍生效**（变量/规则数/gradient）。
+⚠️ 第一次试「搬进 `<style>`」炸了：注释正文自带 `*/` 提前终止 CSS ⇒ 38 行非法、页面全白（CSS 不支持嵌套注释）。判据三条一起验：内容不变 + 不渲染 + CSS 仍生效。
 **判据**：`verify_t17_header_comment.py` ALL PASS —— 泄漏文本 1→0、`header.top` 360→8、
 阴性对照（未修复备份）抓到 leakHits=1 ⇒ 有区分力。详见 TROUBLESHOOTING §577。
 
@@ -390,15 +384,10 @@ WF-232      ：取值链静态预检流程                            —— doc
 
 ### 既有待办 → 详见 [docs/archive/PROJECT_STATUS_既有待办_20261108.md](docs/archive/PROJECT_STATUS_既有待办_20261108.md)
 
-## 6.5 换工作目录 / 换机器 → **先读 [docs/HANDOVER_换目录交接_20261113.md](docs/HANDOVER_换目录交接_20261113.md)**
-
-> 换目录/换机器要做的四件事、以及 `check_paths.py` 报 720 个写死绝对路径的处置，
-> 详见 [docs/HANDOVER_换目录交接_20261113.md](docs/HANDOVER_换目录交接_20261113.md)。
+## 6.5 换工作目录 / 换机器 → **先读 [docs/HANDOVER_换目录交接_20261113.md](docs/HANDOVER_换目录交接_20261113.md)**（含 `check_paths.py` 报 720 个写死绝对路径的处置）
 
 36. ✅ **Live2D「花瓣不下落 / 动作后半段冻住」第六~九轮已闭环**（2026-10-08→10-09，§123 追加-I…XIII / WF-36）：花瓣＝相位参数越界只硬钳不回绕（运行时补丁 ⑤ 按 ModF 取模，`gezi_2` 白名单 22 个）；「切动作瞬间部件闪一下」根因＝`Param25` 是两套互斥手部美术的开关。
-     ⚠️ 两条本修法**没有回答**的遗留：`ArtMesh325-330` 在 `home` 实态仍全暗；snapswitch 表只有 `gezi_2` 一份且在 gitignore 的 `Output/` 里（全库 260 皮肤无表，需拍板）。
-     ⚠️ 已作废别重走：环境层这条线已被 **§117 第四轮整体撤销**（见 §6.35）；「家族级整族全灭就退上一好值」第二层实测撤销。
-     ↳ **逐字流水已外迁**：[PROJECT_STATUS_6.36-6.37_取证流水_20261206.md](docs/archive/PROJECT_STATUS_6.36-6.37_取证流水_20261206.md)
+     ⚠️ 两条本修法**没有回答**的遗留：`ArtMesh325-330` 在 `home` 实态仍全暗；snapswitch 表只有 `gezi_2` 一份且在 gitignore 的 `Output/` 里（全库 260 皮肤无表，需拍板）。 已作废别重走：环境层 §117 第四轮整体撤销；「家族级整族全灭退上一好值」第二层实测撤销。 ↳ 逐字流水已外迁 docs/archive/PROJECT_STATUS_6.36-6.37_取证流水_20261206.md
 
 37. ⚠️ **手部虚影：v2 定点修复 + A/B 已过（2026-10-14）**；取证边界与独立待办保留，逐字流水已外迁（同上归档）。关键结论：
      - ✅ 游戏录屏钉死一条「别修」：`home` 第 1~3 秒贴脸特写、15~16 秒人整个不在画面 ⇒ 源动作本来的镜头，不是我方取景 bug。
