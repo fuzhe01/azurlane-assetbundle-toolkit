@@ -28,6 +28,16 @@ reconstruct_live2d.py - 从 Unity AssetBundle 还原可播放的 Live2D 模型
 """
 
 import os
+# 🔴 2026-12-13：目录布局统一走 l2d_dir_layout（SIREN 对齐：motions/ + textures/）
+try:
+    from l2d_dir_layout import (DIR_MOTIONS, DIR_TEXTURES,
+                                model3_texture_ref, model3_motion_ref,
+                                ensure_texture_mirror)
+except ImportError:
+    DIR_MOTIONS, DIR_TEXTURES = 'motions', 'textures'
+    def model3_texture_ref(f): return 'textures/' + os.path.basename(f)
+    def model3_motion_ref(f): return 'motions/' + os.path.basename(f)
+    def ensure_texture_mirror(d): return 0
 import sys
 import json
 import argparse
@@ -201,7 +211,7 @@ def generate_model3_json(name, texture_files, motion_names):
         "Version": 3,
         "FileReferences": {
             "Moc": f"{name}.moc3",
-            "Textures": [f"{f}" for f in texture_files],
+            "Textures": [model3_texture_ref(f) for f in texture_files],  # 2026-12-13: textures/
             "DisplayInfo": {
                 "Size": {"Width": 2000, "Height": 2000}
             }
@@ -275,7 +285,16 @@ def reconstruct_model(bundle_path, output_dir):
     for tex_name, img in textures:
         filename = f"{tex_name}.png"
         texture_files.append(filename)
-        img.save(os.path.join(model_dir, filename), "PNG")
+        # 🔴 2026-12-13：贴图落到 textures/，再回链根目录（兼容老脚本）
+    _txdir = os.path.join(model_dir, DIR_TEXTURES)
+    os.makedirs(_txdir, exist_ok=True)
+    img.save(os.path.join(_txdir, filename), "PNG")
+    try:
+        _dst = os.path.join(model_dir, filename)
+        if not os.path.exists(_dst):
+            os.link(os.path.join(_txdir, filename), _dst)
+    except OSError:
+        pass
 
     # 3. 提取物理数据
     physics_data = extract_physics(env)

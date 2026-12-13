@@ -36121,3 +36121,67 @@ kebensi_2   ParamAngleX      factor=30  moc3=[-20,20]    ← 这个才对称
   不是 93/94 条 `l2d_para_range`（那是 FixedReactRange / react 路径，见 §682 与用户 §672 回滚）。
 ⇒ 三个诊断脚本已入库：`export_l2d_para_range.py` / `look_overflow_valuechain.py` /
   `probes/l2d_look_para_range_probe.js`。
+
+
+## §685 Live2D 产物目录对齐 SIREN（烘焙 → 目录 → 上游，三步走完 2026-12-13）
+
+### 用户定的顺序（原话）
+```
+目录对齐应该从上游解决，上游导出 live2d 并生成目录的脚本最应该修改。
+先烘焙（数据自包含），再改目录（纯搬运 + 改路径），
+改 motion/ → motions/，烘焙产物文件照 SIREN 分多个文件，最后修改生成目录的脚本。
+```
+
+### ① 烘焙（数据自包含）✅
+`scripts/build_l2d_baked.py --all`：264/264 模型，121.7 MB，
+每模型 3 个文件 `<model>.{defaults,l2d,interaction}.json`，10.1 秒。
+数据源：`moc3_param_ranges.json` + `ship_l2d_map.json` + `motion_chain.json` + `l2d_behavior/*.json`。
+⚠️ 122 个无交互区模型 `rows=[]` 是合法的（SIREN 跑同款也是 `entries: []`）。
+
+### ② 目录对齐 ✅
+`scripts/align_l2d_dirs.py`：264 模型全部完成，1.4 秒：
+```
+motions/   8160 个 motion3.json 硬链接（镜像旧 motion/）
+textures/   369 个 png 硬链接（镜像旧根目录 png）
+model3.json 263 个改引用 + 1 个之前已改 → 264/264 对齐
+```
+验证：264/264 含 motions/ + textures/，model3 引用全对齐，inode 抽样 5/5 一致，0 异常。
+**264 个 `.bak-diralias` 备份**留在 model3 旁，可回滚。
+
+### ③ 上游脚本 ✅
+新增 `scripts/l2d_dir_layout.py`（唯一权威常量 + 回链函数）：
+```
+DIR_MOTIONS='motions' / DIR_TEXTURES='textures'
+model3_texture_ref() / model3_motion_ref()
+ensure_motion_mirror() / ensure_texture_mirror()
+```
+改了三个上游脚本：
+```
+reconstruct_live2d.py  Textures 落 textures/ + 回链根 png + model3 引用前缀
+extract_motions.py     motion_dir→motions/ + 写盘后回链 motion/
+fix_model3.py          读/写 motions/
+```
+
+### 为什么不直接改名（关键决策）
+`scripts/` 下有 **196 处**硬编码 `motion/`（139 文件，主流程约 15 个）。
+直接改名会全断。硬链接镜像让「新结构对齐 SIREN」与「老脚本照常跑」同时成立，
+**零额外磁盘**（同一 inode）。页面不写死路径（从 model3.json 读），改引用即走新目录。
+
+### 验证
+```
+· 布局函数单元测试     PASS（textures/texture_00.png / motions/idle.motion3.json）
+· 对齐覆盖             264/264，inode 5/5 一致，0 异常
+· 页面加载 feiteliekaer_4 / aerbien_3   canvas 986x579 有内容、无加载失败
+· 全脚本语法检查       ALL PY OK
+· deploy --check       37/37 漂移 0
+```
+
+### 涉及文件
+```
+scripts/build_l2d_baked.py      烘焙
+scripts/align_l2d_dirs.py       目录对齐（一次性迁移）
+scripts/l2d_dir_layout.py       布局常量（唯一权威）
+scripts/reconstruct_live2d.py   上游：贴图 + model3
+scripts/extract_motions.py      上游：动作
+scripts/fix_model3.py           上游：补登引用
+Output/Live2D/<model>/*.bak-diralias   264 个可回滚备份

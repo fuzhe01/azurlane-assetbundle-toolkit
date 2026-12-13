@@ -37,6 +37,12 @@ import json
 import struct
 import binascii
 import argparse
+# 🔴 2026-12-13：目录布局统一走 l2d_dir_layout（SIREN 对齐）
+try:
+    from l2d_dir_layout import DIR_MOTIONS, ensure_motion_mirror
+except ImportError:
+    DIR_MOTIONS = 'motions'
+    def ensure_motion_mirror(d): return 0
 from datetime import datetime
 import sys as _p_sys, os as _p_os
 _p_sys.path.insert(0, _p_os.path.dirname(_p_os.path.abspath(__file__)))
@@ -705,7 +711,8 @@ def process_model(model_name, verbose=False):
         return False, "Bundle 文件不存在", []
 
     model_dir = os.path.join(OUTPUT_DIR, model_name)
-    motion_dir = os.path.join(model_dir, "motion")
+    # 🔴 2026-12-13：主目录改为 motions/（SIREN 对齐），落盘后回链 motion/ 供老脚本
+    motion_dir = os.path.join(model_dir, DIR_MOTIONS)
 
     try:
         env = UnityPy.load(bundle_path)
@@ -766,6 +773,12 @@ def process_model(model_name, verbose=False):
         n_part += sum(1 for c in motion["Curves"] if c["Target"] == "PartOpacity")
         with open(os.path.join(motion_dir, f"{name}.motion3.json"), "w", encoding="utf-8") as f:
             json.dump(motion, f, ensure_ascii=False)
+
+            # 🔴 2026-12-13：回链 motion/ 供 196 处老脚本继续读（硬链接，零额外磁盘）
+            try:
+                ensure_motion_mirror(model_dir)
+            except Exception:
+                pass
         ok += 1
         if verbose:
             m = motion["Meta"]

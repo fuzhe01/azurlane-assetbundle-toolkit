@@ -5,6 +5,11 @@
 """
 
 import os
+# 🔴 2026-12-13：目录布局统一走 l2d_dir_layout（SIREN 对齐）
+try:
+    from l2d_dir_layout import DIR_MOTIONS
+except ImportError:
+    DIR_MOTIONS = 'motions'
 import re
 import json
 import sys as _p_sys, os as _p_os
@@ -251,14 +256,14 @@ for model_name in sorted(os.listdir(OUTPUT_DIR)):
 
     # 补登记：磁盘上存在但 model3.json 没引用的动作文件
     # （权威提取能解出的 clip 比旧占位清单多——实测多 852 条，不补就永远选不到）
-    mdir = os.path.join(model_dir, 'motion')
+    mdir = os.path.join(model_dir, DIR_MOTIONS)  # 2026-12-13: motions/
     referenced = {os.path.normpath(m.get('File', '')) for ms in refs['Motions'].values() for m in (ms or [])}
     added = 0
     if os.path.isdir(mdir):
         for fn in sorted(os.listdir(mdir)):
             if not fn.endswith('.motion3.json'):
                 continue
-            rel = os.path.join('motion', fn)
+            rel = os.path.join(DIR_MOTIONS, fn)  # 2026-12-13: motions/
             if os.path.normpath(rel) in referenced:
                 continue
             group = fn[:-len('.motion3.json')]
