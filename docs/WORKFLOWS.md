@@ -16843,13 +16843,17 @@ scripts/diag/selftest_static_audit.js      自检断言数口径校验
 
 ### 入口位置
 画廊首页顶部「页面」组，紧跟「3D 宿舍」：
+```html
+<button onclick="window.open('http://127.0.0.1:5199/','_blank')">SIREN 画廊</button>
 ```
-Output/gallery_v2/index.html  ← <button onclick="window.open('siren/index.html','_blank')">SIREN 画廊</button>
-```
+⚠️ **2026-12-13 更正**：原来指向静态站 `siren/index.html`，但静态站没有 `/api/*`
+后端，页面内「拉取皮肤」报「未检测到 adb 设备」。反向代理 Vite 又因 HMR WebSocket
+跨端口失败（`#app` 恒空）。**最终改为按钮直开 5199，dev server 由画廊服务器
+启动时自动拉起**（`_start_siren_dev()`），用户不用手动管理。详见 TROUBLESHOOTING §681。
 ⚠️ **不进 mTabs**。理由同 3D 宿舍：SIREN 是独立播放器，不属于任何单皮肤视图，
 放进页签栏会让用户以为「这个皮肤有 SIREN 视图」。
 
-### 为什么必须静态化（不能直接托管源码目录）
+### 为什么用 dev server 而非静态站（2026-12-13 更正，原静态化方案已废弃）
 SIREN 依赖 vite dev server 的三个自定义中间件，`vite build` 不会打包它们：
 ```
 serveModels()   /models/*     模型资产 + manifest.json（实时扫描目录生成）
@@ -16971,3 +16975,13 @@ Output/gallery_v2/siren/                  静态站产物（不入库，223 MB�
 `Output/gallery_v2/siren/` 是**完整自包含**的（index.html + assets + models + catalog），
 **不依赖 `third_party/siren`**。删掉源码目录，画廊里的 SIREN 照样能打开。
 源码只在「要重建 / 要改 SIREN 行为」时才需要（配合 npm install 补齐依赖）。
+
+### 当前 SIREN 运行形态（2026-12-13 最终）
+```
+· 画廊 8777：启动/关闭时自动管理 5199 dev server
+· SIREN 页面：http://127.0.0.1:5199/（按钮直开，同源，HMR 正常，/api/* 可用）
+· adb：third_party/siren/tools/adb/adb.exe（从 MuMu 复制，不入库）
+· 已烘焙模型：third_party/siren/models/feiteliekaer/feiteliekaer_4 + ougen/ougen_8
+  （dev server 实时扫描；用 `node scripts/extract.js <bundle> <out>` 重新烘焙）
+· 静态站 Output/gallery_v2/siren/ 已删除
+· 双形态 char/ 手工烘焙：scripts/bake_ani_from_char.mjs（见 TROUBLESHOOTING §681）

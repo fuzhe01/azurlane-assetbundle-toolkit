@@ -24,9 +24,18 @@ import sys
 import threading
 import time
 import webbrowser
+import subprocess
+import atexit
 from urllib.parse import urlparse, parse_qs
+import urllib.request
+import urllib.error
 
 PORT = 8777
+
+# SIREN dev server（画廊启动时自动拉起，供「SIREN 画廊」按钮使用）
+SIREN_PROXY_PORT = 5199
+SIREN_PROXY_ENABLED = False
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -57,6 +66,97 @@ EXPORT = "--export" in sys.argv
 NO_BROWSER = "--no-browser" in sys.argv
 URL = (f"http://127.0.0.1:{PORT}/gallery_v2/cg_export.html" if EXPORT
        else f"http://127.0.0.1:{PORT}/gallery_v2/index.html")
+
+
+# ═══════════════════════════════════════════════════════════════════════
+# SIREN dev server 生命周期管理（反向代理用）
+# ═══════════════════════════════════════════════════════════════════════
+_SIREN_PROC = None
+
+
+def _siren_paths():
+    """返回 (SIREN 源码根, vite 路径)。服务器根是 Output/ ⇒ 项目根在上一级。"""
+    project = os.path.dirname(ROOT)
+    siren = os.path.join(project, "third_party", "siren")
+    vite = os.path.join(siren, "node_modules", "vite", "bin", "vite.js")
+    return siren, vite
+
+
+def _port_alive(port):
+    """探测端口是否有服务（比 pid 探活可靠，Windows 上 os.kill(pid,0) 会真杀进程）。"""
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=2):
+            return True
+    except urllib.error.HTTPError:
+        return True       # 有服务只是返回错误码，也算活着
+    except Exception:
+        return False
+
+
+def _start_siren_dev():
+    """启动 SIREN 的 vite dev server（若已在跑则复用）。返回是否可用。
+    
+    ## 为什么必须自动拉起
+    静态站的 /api/* 是 404，页面里的「拉取皮肤」弹窗要 /api/device、/api/job、
+    /api/extract —— 这些只有 vite dev server 的 Node 中间件提供。
+    """
+    global SIREN_PROXY_ENABLED, _SIREN_PROC
+    siren, vite = _siren_paths()
+    if not os.path.isfile(vite):
+        print("  [SIREN] 跳过代理：找不到 vite（%s）" % vite)
+        print("           修复: cd third_party/siren && npm install")
+        return False
+    if _port_alive(SIREN_PROXY_PORT):
+        print("  [SIREN] 复用已运行的 dev server（端口 %d）" % SIREN_PROXY_PORT)
+        SIREN_PROXY_ENABLED = True
+        return True
+    try:
+        log = os.path.join(project_dir(), ".diag", "_siren_proxy_server.log")
+        os.makedirs(os.path.dirname(log), exist_ok=True)
+        _SIREN_PROC = subprocess.Popen(
+            ["node", vite, "--port", str(SIREN_PROXY_PORT),
+             "--host", "127.0.0.1", "--strictPort"],
+            cwd=siren,
+            stdout=open(log, "wb"),
+            stderr=subprocess.STDOUT,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        atexit.register(_stop_siren_dev)
+        # 等它起来（最多 15 秒）
+        for _ in range(30):
+            if _port_alive(SIREN_PROXY_PORT):
+                print("  [SIREN] dev server 已启动（端口 %d）" % SIREN_PROXY_PORT)
+                SIREN_PROXY_ENABLED = True
+                return True
+            time.sleep(0.5)
+        print("  [SIREN] dev server 启动超时，查看日志:", log)
+        return False
+    except Exception as e:
+        print("  [SIREN] 启动失败:", e)
+        return False
+
+
+def _stop_siren_dev():
+    """本服务器退出时关掉自己拉起的 dev server（不碰别处已运行的实例）。"""
+    global _SIREN_PROC
+    if _SIREN_PROC is None:
+        return
+    try:
+        if _SIREN_PROC.poll() is None:
+            _SIREN_PROC.terminate()
+            try:
+                _SIREN_PROC.wait(timeout=5)
+            except Exception:
+                _SIREN_PROC.kill()
+        print("\n  [SIREN] dev server 已关闭")
+    except Exception:
+        pass
+    _SIREN_PROC = None
+
+
+def project_dir():
+    """项目根（服务器根 Output/ 的上一级）。"""
+    return os.path.dirname(ROOT)
 
 
 def port_in_use():
@@ -145,6 +245,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if self._serve_range():
             return
         super().do_GET()
+
 
     def _reply(self, body, ctype, extra=None):
         self.send_response(200)
@@ -362,6 +463,10 @@ def main():
         open_browser()
         input("\n按回车关闭本提示窗口（后台服务器继续运行）。")
         return
+
+    # 启动 SIREN dev server 并打开反向代理（失败不影响画廊主体）
+    print("\n正在准备 SIREN 代理…")
+    _start_siren_dev()
 
     try:
         httpd = make_server()

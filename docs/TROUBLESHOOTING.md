@@ -35941,3 +35941,96 @@ py -3 scripts/build_l2d_behavior.py --all --apply
 ### 122 个仍然跳过的模型
 它们是**无交互区皮肤**（`ship_l2d_map` 空数组），本来就该没有 behavior。
 SIREN 跑同款 `abeikelongbi_3` 得到 `entries: []`（0 台机器），与我们的 `行数: 0` 一致。
+
+
+## §681 SIREN 接入：静态站 API 死路 → dev server 自动拉起
+
+### 用户诉求
+「画廊只开一个端口，但要能在 SIREN 页面里拉取皮肤」
+
+### 静态站为什么做不到（架构死路）
+```
+静态站 = 纯文件（HTML/JS/PNG），没有 Node 进程
+PullDialog.vue 用 fetch('/api/device') /api/job /api/extract
+⇒ 静态站 /api/* 全部 404
+⇒ 弹窗报「未检测到 adb 设备」（实测）
+```
+`settle`：报错跟 adb 装没装无关 —— 静态站根本没有后端。
+
+### 反向代理也走不通（Vite HMR 同源限制）
+试过在 8777 的 Python 服务器里加代理，把 `/api/*` `/src/*` `/@vite/*` 转发到 5199。
+HTTP 全部 200，但**页面 `#app` 内容长度恒为 0**：
+```
+Vite dev server 的 /@vite/client 会开 WebSocket 到 ws://127.0.0.1:5199
+页面在 8777 ⇒ 跨端口 ⇒ HMR WebSocket 连不上 ⇒ ES 模块加载链卡住 ⇒ Vue 不挂载
+```
+**判据**：`#app` 内容长度（成功 12 万 / 失败 0），不是 HTTP 状态码。
+
+### 最终方案（用户拍板）
+**按钮直接开 `http://127.0.0.1:5199/`，dev server 由画廊服务器启动时自动拉起。**
+```
+gallery_src/index.html:625  <button window.open('http://127.0.0.1:5199/')>
+Output/gallery_v2/_gallery_server.py
+  · _start_siren_dev()  启动/复用 5199（main() 里调用）
+  · _stop_siren_dev()   atexit 关闭自己拉起的实例（不碰别处已运行的）
+  · _port_alive()       urllib 探测，不用 os.kill(pid,0)（Windows 上会真杀）
+```
+用户只需像往常一样开画廊，SIREN 端口自动就绪。
+
+### SIREN 的 adb 路径是硬编码（另一个坑）
+`third_party/siren/scripts/adb/connect.js:15-22`：
+```js
+export const ADB_PATH = resolve(MODULE_DIR, "..", "..", "tools", "adb", "adb.exe");
+```
+不读环境变量、不看 PATH ⇒ MuMu 的 adb 找不到 ⇒ 页面报未检测到设备。
+**修法**：把 MuMu 的 `adb.exe` + `AdbWinApi.dll` + `AdbWinUsbApi.dll`
+复制到 `third_party/siren/tools/adb/`（该目录不入库）。
+
+### 双形态（char/ 目录）的手工提取路线（走通了，但用户放弃）
+SIREN 的 `pull_bundles.js:272-284` 只认 `spinepainting/`，不认 `char/`：
+```js
+if (spineNames.has(name)) {
+  if (!byName.has(name)) jobs.push([REMOTE_SPINE_DIR, name, name, rsize]);
+  else console.warn('两栖皮肤：spine 主 bundle 跳过（_res 照拉）');
+  jobs.push([REMOTE_SPINE_DIR, `${name}_res`, ...]);
+}
+```
+本地双形态骨架在 `char/<skin>`（`.skel` + `.atlas` + Texture2D 引用），
+贴图在 `painting/<skin>_tex`（ASTC fmt=48）。
+
+**手工路线（可复用，见 `scripts/bake_ani_from_char.mjs`）**：
+```js
+main = res = char bundle
+bakeSpine(skin, main, main, skin, {
+  sink,
+  emitImage: 照抄 api.js:54-80 的 makeEmitImage —— ASTC 必须走
+             decodeAstcRgba(tex, manager)，直接读 obj.data 得到 0
+})
+```
+实测 `suweiaitongmeng_3` 烘焙成功：
+```
+骨架 spine 3.8.99 / 101 bones / 78 slots / 21 animations
+贴图 2048x1246 RGBA（ASTC 解码）
+产物 5 文件：.json(1.5MB) + .skel + .atlas + .png + .spine.json
+```
+
+### 踩坑：UnityPy 取 .skel 会毁字节
+`d.m_Script` 是 UTF-8 解码后的 str，含 surrogate ⇒ 不可还原。
+SIREN 的 `spineBake.js:8-9` 明确警告：必须取 `info.object.data` 原始字节。
+⇒ 走 SIREN 的 unityfs-js（`npm install` 7 秒），别用 UnityPy 硬啃。
+
+### 当前状态
+```
+8777 画廊        HTTP 200 ✅
+5199 SIREN dev   HTTP 200 ✅（8777 启动时自动拉起）
+/api/device      返回设备列表 ✅（模拟器开着时）
+模拟器           ❌ 当前已关闭（用户自己的操作，与代码无关）
+```
+
+### 涉及文件
+```
+gallery_src/index.html                  按钮指向 5199
+Output/gallery_v2/_gallery_server.py    自动拉起/关闭 dev server
+third_party/siren/tools/adb/            MuMu adb 三件套（不入库）
+scripts/bake_ani_from_char.mjs          char/ 双形态烘焙（入库）
+scripts/diag/probe_char_bundle.py       char bundle 结构探查（入库）
