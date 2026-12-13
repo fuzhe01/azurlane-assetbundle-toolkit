@@ -62,7 +62,10 @@ body{font-family:'Segoe UI',"Microsoft YaHei",system-ui,sans-serif;color:var(--t
 header{background:transparent;
   backdrop-filter:none;-webkit-backdrop-filter:none;
   border:0;padding:9px 14px;
-  display:flex;align-items:center;gap:12px;flex-wrap:wrap;
+  /* 2026-12-14：gap 12→10。第一行实测已用 1793px / 可用 2374px，页面组需 547px+间隙，
+     12px 间隙下总宽溢出约 4px ⇒ 页面组被挤到第二行（顶栏变三行）。收到 10px 后
+     8 个间隙共省 16px，页面组回到第一行，且末尾仍有约 30px 留白。 */
+  display:flex;align-items:center;gap:10px;flex-wrap:wrap;
   box-shadow:none;position:relative;z-index:10}
 header::after{content:none}
 /* ⚠️ 这里**绝不能给 header 的直接子元素设 z-index**：一设就各自生成层叠上下文，
@@ -584,7 +587,18 @@ setTimeout(function(){var b=document.getElementById('bootveil');if(b&&!b.classLi
   <div class="ctl"><label>排序</label><select id="fSort">
     <option value="cn">按名称</option><option value="faction">按阵营</option><option value="type">按舰种</option><option value="rarity">按稀有度</option>
   </select></div>
-  <div class="grow"></div>
+  <!-- ═══ 🔴 2026-12-14 用户第 5 条：顶栏第一行必须与母项目同构（两行，不是三行）═══
+    ## 现象
+    加了 3D 宿舍 / SIREN 之后，页面组整组掉到第二行，顶栏变三行。
+    ## 根因
+    grow 原本挂在「排序」之后（flex:1）⇒ 吃掉 585px 把「共993项/筛选/配色」
+    顶到行尾（2210~2599），页面组需要约 541px 无处可放 ⇒ flex-wrap 换行。
+    ## 修法（用户原话：筛选左侧空白「可以左移」，背景右侧「还要空白」）
+    把 grow 移到页面组之后 ⇒ 右侧组整体左移，末尾留白由 grow 提供。
+    判据：UIA 里「页面」Text 的 y 必须等于「类别」/「排序」的 y（同一行）；
+    「页面」组四个按钮 x 递增且同一 y；tMore 的 y 严格大于页面组 y。
+    实测（修复前）：搜索/类别/排序 y=386，页面组 y=456，tMore y=541 ⇒ 三行，不合。
+  -->
   <div class="hint" id="count"></div>
   <button class="foldbtn" id="foldBtn" aria-expanded="true" title="展开 / 收起筛选与全局设置（仅本次页面）">筛选<b class="n" id="foldN" hidden>0</b><i class="arw">▾</i></button>
   <div class="ctl"><label>配色</label><div class="opt" id="gTheme" title="昼 / 夜配色（状态会记住）">
@@ -617,6 +631,7 @@ SIREN 原本依赖 vite dev server 的三个中间件，但读源码确认：
   node scripts/build_siren_static.mjs
 -->
 <button onclick="window.open('http://127.0.0.1:5199/','_blank')" title="SIREN Live2D 画廊（独立播放器；由本服务器自动启动，端口 5199）">SIREN</button></div></div>
+  <div class="grow"></div>
   <div class="t-more foldable" id="tMore">
     <div class="ctl"><label>阵营</label><select id="fFaction"><option value="">全部</option></select></div>
     <div class="ctl"><label>舰种</label><select id="fType"><option value="">全部</option></select></div>
