@@ -17079,17 +17079,15 @@ Output/gallery_v2/_gallery_server.py              画廊服务器（默认绑 12
 gallery_src/index.html:633                        SIREN 按钮写死 127.0.0.1（手机需直连）
 ```
 
-### WF-235 硬链复用前的「目标设备体验」闸门 + 一键回退（2026-12-16）
+### WF-235 硬链复用/回退/再恢复的完整闭环 + 卡顿归因教训（2026-12-16）
 
-**触发**：试点皮肤 PC 实播通过后，用户同 WiFi 手机实机反馈——画廊页**移动端适配差、卡顿明显**，SIREN 页**适配好**。结论：数据等价 + PC 实播通过 ≠ 目标设备体验达标。不要把体验差的产物复用到体验好的消费方。
+**触发**：试点皮肤 PC 实播通过后，用户同 WiFi 手机反馈「画廊卡、SIREN 不卡」。一度误读成「SIREN 用了画廊资源才卡」，做了 `--restore` 回退；用户澄清「卡的是画廊页面本身，与 SIREN 用谁的资源无关」，于是重新 `--apply` 恢复硬链。最终状态：**试点保持硬链复用**（114/114 verify 全绿、moc3 同 inode nlink=2）。
 
-**闸门（复用方向决策前必做）**：先在**真实目标设备**上对比两边的适配与流畅度，再定谁复用谁。数据等价只证明"字节能用"，不证明"体验更好"。
+**卡顿归因教训（先定位卡在哪一层，再动手）**：用户说「A 卡 B 不卡」时，先确认卡的是**哪个页面 / 哪一层**（前端渲染？资源加载？网络？）。画廊页卡顿是画廊前端自身（适配/渲染）的问题，与被复用的 Live2D 文件无关。不要直接归因到「资源来源」就撤销复用。
 
-**一键回退**（`scripts/diag/siren_reuse_gallery_l2d.py <id> --restore`）：从 `.diag/siren_reuse_backup/<id>/` 用 `copy2` 还原成独立 inode（断硬链）。
+**三个模式的判据（读载荷 + 阴性对照，缺一不算验过）**：
+- `--apply`（重建硬链）：从 `.diag/siren_reuse_backup/<id>/` 备份存在时复用；校验 moc3 strict_equal；`os.remove`+`os.link` 后 `--verify` 必须 exit=0（114/114 ino 同 + nlink>=2 + sha256 一致）。实测恢复后画廊/SIREN moc3 同 inode、nlink=2。
+- `--restore`（回退本体）：`copy2` 还原成独立 inode；回退后 `--verify` 必须 **exit=1**（报 `FAIL 硬链未生效 s_nlink=1`）⇒ 阴性对照有区分力；122 文件逐字节==备份、nlink>1 文件=0。
+- 两模式互为正反对照：apply 前 verify=1 / apply 后 verify=0 / restore 后 verify=1，证明判据真的在读 inode+内容，不是状态标签假绿。
 
-**回退验收三条判据（缺一不算验过）**：
-1. **阴性对照**：回退前 `--verify` exit=0（硬链生效）；回退后 **exit=1**（`FAIL 硬链未生效 ... s_nlink=1`）⇒ 判据有区分力，证明硬链真断了。
-2. **内容完整**：备份目录每个文件与还原后的 SIREN 路径 `sha256` 全一致（本轮 122/122）；仍为硬链 `st_nlink>1` 的文件数=0；画廊侧源文件 `nlink` 回到 1。
-3. **消费方健康**：回退后浏览器实播（activeId 正确、`loadFail=false`、`state.currentGroup` 跟随动作切换）⇒ 本体版本能正常用，可直接交用户实机验。
-
-**涉及文件**：`scripts/diag/siren_reuse_gallery_l2d.py`（restore 模式）、`.diag/siren_reuse_backup/<id>/`（唯一回滚点，`--restore` 前勿清 `.diag/`）。
+**涉及文件**：`scripts/diag/siren_reuse_gallery_l2d.py`（dry-run/apply/verify/restore 四模式）、`.diag/siren_reuse_backup/<id>/`（唯一回滚点，勿清 `.diag/`）。
