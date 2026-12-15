@@ -162,13 +162,18 @@ def do_verify(model_id: str, items: list[dict]) -> bool:
             ok = False
         checked += 1
     # 保留元数据未改动：与备份比对
+    # 注意：extract 会正常降级跳过部分元数据（如 moc3 参数表解析失败时跳过 defaults.json，
+    # 见 extract/api.js 的 warn「moc3 参数表(min/max/defaults)解析失败，跳过 defaults.json」）；
+    # do_apply 也只在 sp 存在时才备份。故「sp 和 bp 都不存在」= 本来就没有，不算失败；
+    # 只有「sp 没有但 bp 有」= 文件被删，才是真失败。前端运行时不读 defaults.json。
     g, s, b = paths(model_id)
     for tpl in KEEP_META:
         name = tpl.format(id=model_id)
         sp, bp = s / name, b / name
         if not sp.exists():
-            print(f"  FAIL 保留文件缺失 {sp}")
-            ok = False
+            if bp.exists():
+                print(f"  FAIL 保留文件缺失但备份仍在（疑似被删） {sp}")
+                ok = False
             continue
         if bp.exists() and sha256(sp) != sha256(bp):
             print(f"  FAIL 保留元数据被改动 {sp}")

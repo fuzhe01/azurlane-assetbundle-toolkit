@@ -1,6 +1,6 @@
 # 碧蓝航线 AssetBundles 解包项目 — 进度总结
 
-**生成时间**: 2026-12-16（新对话入口见 [docs/HANDOVER_20261215_新对话交接.md](docs/HANDOVER_20261215_新对话交接.md)；顶部结构定案：grow 移至页面组后 + gap 12→10）
+**生成时间**: 2026-12-16（新对话入口见 [docs/HANDOVER_20261215_新对话交接.md](docs/HANDOVER_20261215_新对话交接.md)；顶部结构定案：grow 移至页面组后 + gap 12→10；SIREN 硬链 4 样本运行时实播全绿、全量 266 待批）
 
 > **📦 历史流水已外迁**（2026-11-29 ~ 12-04 的已完成记录，原第 5-211 行）
 > → [docs/archive/PROJECT_STATUS_历史流水_20261129-1204_外迁_20261211.md](docs/archive/PROJECT_STATUS_历史流水_20261129-1204_外迁_20261211.md)
@@ -104,7 +104,7 @@
 
 - **画廊头部对齐母项目（2026-12-14 定案）✅**：本 fork 此前把「全局」开关组从折叠次区搬到主行（叠加鼠标跟随/开场 login/3D 宿舍/SIREN），主行拥挤、观感劣于母项目。修法**只改摆放不改功能**。最终两行结构：第一行 `h1/搜索/类别/排序/共N项/筛选/配色/页面(音乐库 背景库 3D宿舍 SIREN)` + 末尾留白；第二行（`t-more`）`阵营/舰种/稀有度/内容/全局(点击出声 显示台词 记住视角 鼠标跟随 开场login)/背景`。两处根因：①「页面」组 `.opt` 缺两个闭合 `</div>`（§692补）；② `grow` 挂在「排序」后吃满 585px 把右侧组顶到行尾、且 `gap:12px` 溢出约 4px（§692补2，改为 grow 移到页面组之后 + `gap:10px`）。判据为 **UIA 坐标**：第一行 类别 x=716 与 页面 x=1916 同 y=432、3D宿舍 x=2212 / SIREN x=2342 同 y=423；第二行 记住视角 x=1423 → 鼠标跟随 x=1561 → 开场login x=1698 递增；`t-more` 起于 y≈514。详见 TROUBLESHOOTING §692 / §692补 / §692补2。
 
-### 2.31 SIREN 复用画廊已烘焙 Live2D（试点 1 皮肤）⚠️ `feiteliekaer_4`：114 文件硬链（moc3×1/motion3×110/textures×3），SIREN 独占 **72.2→7.6 MB**（64.6 MB 与画廊同一份）；114/114 硬链 ino 同 + sha256 与画廊一致、8 份 SIREN 元数据未改。脚本 `scripts/diag/siren_reuse_gallery_l2d.py`(dry-run/apply/verify/restore)、`motion3_eval.py`、`siren_motion3_vs_gallery_check.py`。保留 SIREN 侧不复用：model3(17组 vs 画廊110组,HitAreas 蛇形 vs 驼峰)/physics3/defaults/l2d/interaction/fades/char/inventory（运行时强依赖、形态不同）。**已验** motion3 数据等价(重序列化差异)、`patches.js` 按 Target 秩排序曲线、贴图分辨率同最大像素差 1/255；**已验** 浏览器实播(外置Edge CDP: feiteliekaer_4 加载成功/角色完整渲染贴图正常/5动作 currentGroup 逐一切换 login→touch_head→main_1→mail→touch_body 且 loadFail=false)、同WiFi手机(服务绑0.0.0.0+防火墙放行8777/5199, LAN 192.168.1.63:8777画廊/:5199 SIREN 资源全200;画廊SIREN按钮写死127.0.0.1手机需直连);**★用户手机实测** 画廊页面卡顿+适配差、SIREN不卡(经澄清:卡的是画廊页自身,与SIREN用谁的资源无关)⇒试点已重新--apply恢复硬链(114/114 verify全绿exit=0,moc3同inode nlink=2);**未定** 全量 269 皮肤需逐皮肤核对文件名集合+moc3 逐字节、Spine(Ani) `.skel`+`parts.json` 需 `.spine.json`+转换 json 非直接硬链暂不动。WF-233 / §693。
+### 2.31 SIREN 复用画廊已烘焙 Live2D（试点 4 皮肤运行时实播全绿）✅ → 全量待批 `feiteliekaer_4`114/`ougen_8`58/`abeikelongbi_3`16/`z23`20 文件硬链（moc3/motion3/texture 与画廊同 inode、nlink≥2、sha256 一致；SIREN 侧 model3/physics3/defaults/l2d/interaction/fades/char/inventory 形态不同保留）。**口径钉死=266**（live2d bundle 273−7 个 ani/l2d 全空标记 SIREN；产物目录 266；motion_pool 264；旧记 269 是 §2.5 旧数）；bundle↔产物映射 + 26 个 `_hx` 变体需单独建角色目录。**运行时实播全过**：`scripts/diag/siren_hardlink_runtime_verify.py` 走真实 UI 点皮肤卡→读 `motionManager.definitions`→点动作卡→读 `state.currentGroup` 跟随（ougen 17 组/abe 14/z23 14 均 login 跟随）；阴性 id 判据红；DOM 组名 vs 产品 `triggerItems` 16/16 一致（`siren_trigger_dom_check.py`，§6.6）。verify 修 bug：extract 跳过 `defaults.json` 时 sp/bp 皆无不算失败（`siren_reuse_gallery_l2d.py`）。服务 5199/8777 在跑（手机 192.168.1.63:5199）。**全量 266 待用户确认后执行**；Spine `.skel`+转换 json 非直链暂不动。WF-233~236 / §693~695。
 
 ## 2.30 症状清单（V17-b P1-b）✅
 

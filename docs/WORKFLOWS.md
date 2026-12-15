@@ -17091,3 +17091,28 @@ gallery_src/index.html:633                        SIREN 按钮写死 127.0.0.1�
 - 两模式互为正反对照：apply 前 verify=1 / apply 后 verify=0 / restore 后 verify=1，证明判据真的在读 inode+内容，不是状态标签假绿。
 
 **涉及文件**：`scripts/diag/siren_reuse_gallery_l2d.py`（dry-run/apply/verify/restore 四模式）、`.diag/siren_reuse_backup/<id>/`（唯一回滚点，勿清 `.diag/`）。
+
+### WF-236 SIREN 硬链皮肤「运行时实播」验收：真实 UI 点选 + 读 currentGroup（2026-12-16）
+
+**触发**：硬链只在静态层证明 ino+sha256 一致；要证明运行时消费链没断（模型真加载、动作真播放），必须按产品入口走一遍，不能靠"文件在/HTTP 200/截图"这类状态标签。
+
+**判据（读载荷，三项缺一不可）**：
+1. 加载：真实点左侧皮肤卡的 `button.card`（title 含 skin id）→ 读 `model.internalModel.motionManager.definitions` 组名非空 + canvas 存在 + status 不含「加载失败」。**不直接写 `activeId.value`**（那是 pilot 加载验证，不是产品入口）。
+2. 动作：真实点右侧状态栏 `button.card`（走 `App.playTrigger`→`Stage.play`→`actions.playMotion`）→ 轮询 `motionManager.state.currentGroup === 目标组`。**不能调 `mm.startMotion(group,null,false)`**：它走内部路径会静默失败，绕过被测入口。
+3. 阴性对照：喂不存在的皮肤 id → 判据必须红（CARD_NOT_FOUND），证明点选链有区分力。
+
+**踩坑记录**：
+- 动作卡 `.id` 的 `textContent` 混进 lucide `<Play>` 的 SVG 文本，归一化必须 `replace(/\s+/g,'')` 才能拿到纯组名；否则点到 login 却读到别的值，currentGroup 恒停 idle 假失败。
+- `FIND_CTX` 遍历 `__vueParentComponent` 链找 `ctx.model.internalModel.coreModel`（最多 20 层），别只取第一层。
+- 页验 DOM 组名与产品真值要对照：`siren_trigger_dom_check.py` 逐项比 DOM `.id` 文本 vs Vue `setupState.triggerItems`，ougen_8 实测 16/16 一致（AGENTS §6.6 取值链预检）。
+- verify 的保留元数据判据：`sp`/`bp` 皆不存在 = extract 本就跳过（moc3 参数表解析失败跳 defaults.json），不算失败；只有 `sp` 无而 `bp` 有才算被删。
+
+**涉及文件**：`scripts/diag/siren_hardlink_runtime_verify.py`（三样本 + 阴性一键跑）、`scripts/diag/siren_trigger_dom_check.py`（取值链对照）、`scripts/diag/siren_reuse_gallery_l2d.py`（verify bug 修复）。
+
+### WF-237 全量 266 皮肤推广的前置口径（2026-12-16）
+
+**触发**：用户批准「按 266 全量铺」后，先核对数量口径，避免用文档旧数 269 导致映射错位。
+
+**口径**：live2d bundle=273，产物目录=266，motion_pool=264 键；273−266=7 个 bundle 在 catalog 里 ani/l2d 标记全空（biaoqiang/lafei/lingbo/mingshi/moluotuofu_2/nabulesi_3/xuefeng），不可复用目标。charName 解析 `modelId.replace(/_\d+$/,'')` 不处理 `_hx`，26 个 `_hx` 变体要单独建角色目录映射。
+
+**判据**：每个皮肤 extract（传完整 bundle 路径）→ `siren_reuse_gallery_l2d.py <skin> --apply` → 全量 `--verify` exit=0 → 5199 manifest 条数增长与 266 一致（dev server 实时扫 models/，无需重启）。

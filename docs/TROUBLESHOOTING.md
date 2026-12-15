@@ -36544,3 +36544,14 @@ gallery_src/index.html
 3. **`reconstruct_live2d.py` 贴图保存缩进 bug**：283-297 行贴图保存循环缩进在 for 外，只存最后一张。shengluyisi_2 只存 texture_00（model3 引用 00/01）、z23 只存 texture_02（引用 5 张）。⇒ 换入前用 UnityPy 从 bundle 重导全部 Texture2D 补齐，并逐张校验 model3.FileReferences.Textures 存在（判据落文件存在，非空壳）。
 
 **通用教训**：凡「整文件 + 分片索引」双轨配置，改数据必须同时登记索引；凡展示型 counts，增量改动优先基线+增量而非全量重算（统计域可能不同）。
+
+## §695 SIREN 硬链皮肤运行时实播：动作组恒停 idle 的假失败 + DOM 取值链陷阱（2026-12-16）
+
+**问题**：`siren_hardlink_runtime_verify.py` 首跑，皮肤加载/组数都正常，但点动作卡后 `motionManager.state.currentGroup` 一直是 idle，判据假失败。
+
+**根因与修法**：
+1. **DOM 文本混 SVG**：`button.card .id` 里有 `<Play>` 图标，`textContent` 带 SVG 字符，直接当组名会点错目标。修法 `textContent.replace(/\s+/g,'')` 归一化；并用 `siren_trigger_dom_check.py` 逐项比产品 `setupState.triggerItems`，实测 16/16 一致才确认抽取值可信。
+2. **verify 保留元数据假失败**：extract 在 moc3 参数表解析失败时主动跳过 `<id>.defaults.json`，备份里也没有；旧 verify 见 `sp` 不存在就报 FAIL。修法：`sp`/`bp` 皆无=本就没有继续；`sp` 无但 `bp` 有才 FAIL。
+
+**通用教训**：读 DOM 文本当数据前，先跟产品真值出口逐项对照（§6.6）；判定"文件缺失"前先分清"本就不生成"与"生成后被删"。
+
