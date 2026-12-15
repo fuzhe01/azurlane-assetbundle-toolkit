@@ -17060,3 +17060,18 @@ Output/gallery_v2/_gallery_server.py              画廊服务器（默认绑 12
 .diag/siren_feiteliekaer4_live.crop.small.png    实播截图（压到预算内，仅验证用）
 gallery_src/index.html:633                        SIREN 按钮写死 127.0.0.1（手机需直连）
 ```
+
+### WF-235 硬链复用前的「目标设备体验」闸门 + 一键回退（2026-12-16）
+
+**触发**：试点皮肤 PC 实播通过后，用户同 WiFi 手机实机反馈——画廊页**移动端适配差、卡顿明显**，SIREN 页**适配好**。结论：数据等价 + PC 实播通过 ≠ 目标设备体验达标。不要把体验差的产物复用到体验好的消费方。
+
+**闸门（复用方向决策前必做）**：先在**真实目标设备**上对比两边的适配与流畅度，再定谁复用谁。数据等价只证明"字节能用"，不证明"体验更好"。
+
+**一键回退**（`scripts/diag/siren_reuse_gallery_l2d.py <id> --restore`）：从 `.diag/siren_reuse_backup/<id>/` 用 `copy2` 还原成独立 inode（断硬链）。
+
+**回退验收三条判据（缺一不算验过）**：
+1. **阴性对照**：回退前 `--verify` exit=0（硬链生效）；回退后 **exit=1**（`FAIL 硬链未生效 ... s_nlink=1`）⇒ 判据有区分力，证明硬链真断了。
+2. **内容完整**：备份目录每个文件与还原后的 SIREN 路径 `sha256` 全一致（本轮 122/122）；仍为硬链 `st_nlink>1` 的文件数=0；画廊侧源文件 `nlink` 回到 1。
+3. **消费方健康**：回退后浏览器实播（activeId 正确、`loadFail=false`、`state.currentGroup` 跟随动作切换）⇒ 本体版本能正常用，可直接交用户实机验。
+
+**涉及文件**：`scripts/diag/siren_reuse_gallery_l2d.py`（restore 模式）、`.diag/siren_reuse_backup/<id>/`（唯一回滚点，`--restore` 前勿清 `.diag/`）。

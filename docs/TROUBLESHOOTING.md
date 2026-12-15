@@ -36517,3 +36517,18 @@ gallery_src/index.html
 **踩坑：vite dev server 对不存在的路径也返回 200（SPA fallback）**：`.../NOPE.motion3.json` 回 200。⇒ **HTTP 200 不能当「资源存在」判据**。本轮做阴性对照时两个对比 URL 都得到 200，判据失去区分力；正确判据是页面 `loadFail` 与 `currentGroup` 切换（载荷层），不是状态码。
 
 **踩坑：临时启动器被过早删除**：`_lan_gallery_server.py` 在 python 进程读到它之前删掉 → `can't open file ... [Errno 2]`、端口拒连。⇒ 启动后必须等端口探测 200 再删。
+
+### §693 再追加：回退决策（2026-12-16，用户手机实机反馈）
+
+**用户同 WiFi 手机目视对比**：画廊页**移动端适配差、卡顿明显**；SIREN 页**适配较好**。这是决策级发现——PC 外置 Edge 的实播验收通过 ≠ 移动端体验达标。"数据等价 + PC 实播通过"都成立，但在**产品体验维度**上画廊渲染是劣势方，把体验差的产物复用到体验好的消费方是倒退。
+
+**决策**：应要求把试点 feiteliekaer_4（腓特烈卡尔「午夜频道」）从硬链回退为 SIREN 本体渲染。执行 `py -3 scripts/diag/siren_reuse_gallery_l2d.py feiteliekaer_4 --restore`（114 文件从备份 `copy2` 回独立 inode）。
+
+**回退验证（判据读载荷 + 阴性对照）**：
+- 回退前 `--verify` exit=0（114/114 硬链生效）；回退后 **exit=1**（报 `FAIL 硬链未生效 ... s_nlink=1` + `FAIL 内容漂移`）⇒ 判据有区分力，证明硬链确实断开（不是假绿）。
+- 122 文件逐字节 sha256 与备份全一致（内容 0 差异）。
+- 仍为硬链 `st_nlink>1` 的文件数 = **0**；画廊侧 moc3 `nlink` 回 1（独占性恢复）。
+- 回退后 SIREN 本体实播：activeId=feiteliekaer_4、`loadFail=false`、`currentGroup=main_1` 正常播放、canvas=1 ⇒ 本体版本健康，手机可直接验。
+
+**通用教训**：跨产物复用前，先在**真实目标设备**上对比两边的体验（适配 / 流畅度），再决定复用方向。数据等价只证明"字节能用"，不证明"体验更好"；PC 实播通过不能代替目标设备验收。
+
