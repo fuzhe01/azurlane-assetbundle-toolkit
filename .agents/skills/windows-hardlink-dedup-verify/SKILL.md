@@ -1,7 +1,7 @@
 ---
 name: windows-hardlink-dedup-verify
 description: Windows/NTFS 批量资产的硬链接去重安全流程——把逐字节相同的重复文件转成硬链接省磁盘，同时证明「按文件名引用的消费方（画廊/静态站/gallery index/图片墙）零破坏」。当用户想去重/省空间/清理重复文件但担心删了断链、磁盘被大量同内容资产占满、或明确说「硬链接去重」时使用。也覆盖第二种用法：把「手写正本 ↔ 构建/运行目录里的同名副本」硬链成同一份数据，从而彻底消掉"改完忘部署"这类静默失败（含漂移探测器与并发会话闸门）。触发词：硬链接去重、hardlink、重复文件省空间、删重复怕断链、按文件名引用不能删、去重后校验画廊能打开、逐字节重复、两份重复副本/点不开、改了忘部署、drift/漂移检查。
-version: 1.4.5
+version: 1.4.6
 ---
 
 # Windows 硬链接去重 + 三重校验安全流程
@@ -223,3 +223,10 @@ DEDUP_ROOT="Output" PYTHONIOENCODING=utf-8 py -3 scripts/diag/dedup_plan.py
 **备份复用**：apply 时若 `.diag/siren_reuse_backup/<id>/` 已存在则复用，不会覆盖原备份（do_apply 里 `if not 备份.exists()` 才 copy）——所以 restore→apply 往返不会丢回滚点。
 
 **运行时实播才是消费链终验（2026-12-16）**：硬链 ino+sha256 只证静态等价，要证运行时没断必须走产品入口：①真实点 UI 皮肤卡（不写 `activeId.value`）→读 `motionManager.definitions` 组名非空；②真实点状态栏动作卡（经 `playTrigger`→`Stage.play`→`actions.playMotion`，不直呼 `mm.startMotion`，后者静默失败）→轮询 `state.currentGroup===目标组`；③阴性 id 判据必须红。DOM `.id` 文本混 lucide `<Play>` 的 SVG 字符，`textContent` 必须 `replace(/\s+/g,'')` 才能当组名，且要跟产品 `triggerItems` 逐项对照（§6.6）避免假绿。脚本正本 `scripts/diag/siren_hardlink_runtime_verify.py` + `siren_trigger_dom_check.py`。
+
+**从试点扩到全量（266 皮肤，2026-12-16）**：批量驱动 `scripts/diag/siren_bulk_reuse.py`（--map-only / --limit N / 默认全量 / --verify-only），按 `node extract.js <bundle> <out_dir>` → `siren_reuse_gallery_l2d.py <skin> --apply` → `--verify` 逐条推进，固定汇总行 `BULK_REUSE_SUMMARY total=266 done=N fail=N verify_ok=N` + 真实退出码判完成（脱离宿主跑，日志/err/pid/code 分文件落盘）。踩坑：
+1. **`_hx` 变体的角色目录解析顺序**：`char_name` 必须**先去 `_hx` 再去尾数字**（`abeikelongbi_3_hx`→`abeikelongbi`）。写成先去数字会推成 `abeikelongbi_3_hx` 错目录，`plan()` 读到 `siren motions=0`，apply 假失败。`extract.js` 的 `charName()` 只去尾数字、不认 `_hx`，所以外层映射必须自己补这段；两边 char_name 要对齐。
+2. **bundle 直传完整路径**：extract 的 `BUNDLE_DIR` 默认 `.tmp/bundles` 只接裸 id；传 `files/AssetBundles/live2d/<skin>` 完整路径时它按 path 读、`basename` 取 id，产物平铺到显式 out_dir。`.diag` 里 0 个 `_res` 配套，无须处理。
+3. **manifest 与 catalog 是两套数据源**：dev server 的 `/models/manifest.json` 实时扫 `models/` 目录（有 `<id>.model3.json` 就收录，266 条含全部 `_hx`），但侧栏 tabs 来自 `public/catalog.json`（App.vue:136），catalog 里 26 个 `_hx` 条目本来就缺 ⇒ UI 选不到 `_hx` 卡（CARD_NOT_FOUND），与硬链无关。验 `_hx` 改用资源级判据：verify 全过 + manifest 有条目 + model3/moc3 HTTP 200。别拿"UI 点不到"当成硬链失败。
+4. **续跑跳过已验证项**：全量前先对每条跑只读 `--verify`，exit=0 的跳过 extract+apply（避免重复 apply 污染备份判断）；4 个试点 + 小样本已验项都靠这一步跳过。
+5. **大皮肤耗时**：单皮肤 extract+apply+verify 约 2–4s，142 文件大皮肤更久；259 条主循环 + 266 条全量 verify 共约 35 分钟，走 detach + 每条目 flush 进度行，按日志汇总行判完成，不看 exit=0 或日志行数（汇总里的 `fail=0` 字样会被泛化 grep 误计为失败行，判据要匹配 `  FAIL ` 而非 `fail=`）。

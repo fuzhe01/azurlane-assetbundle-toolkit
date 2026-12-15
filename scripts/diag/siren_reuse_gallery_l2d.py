@@ -46,7 +46,11 @@ KEEP_META = [
 
 def char_name(model_id: str) -> str:
     import re
-    return re.sub(r"_\d+$", "", model_id)
+    # 与 extract.js 的归档路径对齐：先去 _hx，再去尾数字。
+    # 否则 abeikelongbi_3_hx 会被错推成 abeikelongbi_3_hx（去不掉），
+    # 而 extract 产物在 models/abeikelongbi/abeikelongbi_3_hx，导致 plan() 读空目录。
+    s = re.sub(r"_hx$", "", model_id)
+    return re.sub(r"_\d+$", "", s)
 
 
 def sha256(p: Path) -> str:

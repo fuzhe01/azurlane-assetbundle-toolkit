@@ -17116,3 +17116,17 @@ gallery_src/index.html:633                        SIREN 按钮写死 127.0.0.1�
 **口径**：live2d bundle=273，产物目录=266，motion_pool=264 键；273−266=7 个 bundle 在 catalog 里 ani/l2d 标记全空（biaoqiang/lafei/lingbo/mingshi/moluotuofu_2/nabulesi_3/xuefeng），不可复用目标。charName 解析 `modelId.replace(/_\d+$/,'')` 不处理 `_hx`，26 个 `_hx` 变体要单独建角色目录映射。
 
 **判据**：每个皮肤 extract（传完整 bundle 路径）→ `siren_reuse_gallery_l2d.py <skin> --apply` → 全量 `--verify` exit=0 → 5199 manifest 条数增长与 266 一致（dev server 实时扫 models/，无需重启）。
+
+### WF-238 全量 266 硬链推广：批量驱动 + 续跑 + `_hx` 路径陷阱（2026-12-16）
+
+**触发**：WF-237 口径确认后按 266 全量铺，262 待处理皮肤（4 试点跳过），脚本 `scripts/diag/siren_bulk_reuse.py`。
+
+**四模式**：`--map-only`（只读生成 `.diag/siren_bulk_map.json`，含每皮肤 char/bundle/out_dir/pilot）、`--limit N`（小样本）、默认全量、`--verify-only`。逐条 `node extract.js <bundle完整路径> <out_dir>` → `siren_reuse_gallery_l2d.py <skin> --apply` → `--verify`，每步 exit 码判定，固定汇总行 `BULK_REUSE_SUMMARY total=266 done=N fail=N verify_ok=N`。全量后自动再跑一遍 266 条 `--verify`。
+
+**踩坑**：
+1. `_hx` 角色目录：`char_name` 必须**先去 `_hx` 再去尾数字**。`siren_reuse_gallery_l2d.py` 原先只去尾数字，`abeikelongbi_3_hx` 读错目录→`plan()` 报 `siren motions=0`→apply 假失败。extract 的 `charName()` 不认 `_hx`，外层映射与 verify 脚本两边都要按这个顺序。
+2. 续跑：全量前对每条跑只读 `--verify`，exit=0 的跳过 extract+apply，避免重复 apply 覆盖备份判断（试点 + 小样本已验项靠这一步跳过）。
+3. manifest（实时扫 models/，266 条含全部 `_hx`）≠ catalog（侧栏 tabs 数据源，26 个 `_hx` 条目本来就缺）⇒ UI 选不到 `_hx` 卡与硬链无关，验 `_hx` 用资源级判据（verify + manifest + model3/moc3 HTTP 200）。
+4. 判完成只看汇总行 + 真失败行（匹配 `  FAIL `，别把汇总里的 `fail=0` 当失败），不看泛化 grep 计数 / exit=0 / 日志行数；长跑走 detach，日志/err/pid/code 分文件落盘。
+
+**判据（本次实测）**：汇总 `total=266 done=259 fail=0 verify_ok=259`；真失败 0；266/266 verify PASS；models 266 目录、manifest 266 条；verify 阴性对照（os.replace 断硬链）绿→红→绿有区分力；运行时实播 `sailimiye_2`(142 文件)/`adaerbote_2` login 跟随 PASS；浏览器无残留。**涉及文件**：`scripts/diag/siren_bulk_reuse.py`（新增）、`scripts/diag/siren_reuse_gallery_l2d.py`（char_name 修复）、`.diag/siren_bulk_map.json` + `.diag/siren_bulk_reuse.log`（不入库）。
