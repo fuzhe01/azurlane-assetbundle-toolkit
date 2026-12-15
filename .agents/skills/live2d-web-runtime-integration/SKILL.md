@@ -1,7 +1,7 @@
 ---
 name: live2d-web-runtime-integration
 description: 在网页里集成 Live2D Cubism Web 运行时做模型渲染与动作播放（pixi 6.5.2 + live2dcubismcore 5.1.0 + pixi-live2d-display 0.4.0 组合），覆盖 model3.json 加载、动作触发（startMotion 传参陷阱）、按部位点击触发（HitAreas 命中判定）、模型尺寸与 fit 基准、交互层反模式、内存销毁与无头 CDP 验证判据，**以及"点模型说话 + 台词字幕"层（§9：语音被下一条动作 dispose、首播竞态、按皮肤序号取词、正文与音频同源、字幕要在全屏目标内、开关验收要反向证据、"这一格没声"要先分清是没接上还是上游没下发）**，**以及逐帧探针的仪器体检前置（§25：十三条仪器 bug，含「手动 `im.update` 步进不能代替自然播放」与「冻结后首帧 extract 仍会推进一次，必须先丢弃一帧」、出帧源解耦、采样点挂 `coreModel.update` 入口、保活必须周期重发、坐标只许用页面出口、`stringify` 丢 undefined 键、pins 对比须先让渡）**，**以及「模型少了一个部件」的定性流程（§27：不透明度绑定反查必须带阳性对照、几何镜像配对区分「有件但关着」与「真的缺件」、真实播放态不冻结审计回答观感、像素差分不能当缺件证据、canvas rect 只许问页面、`getParameterId` 不存在、`getParameterIndex` 越界返回 count）**。当需要让 .moc3/.model3 模型在浏览器里"真的动起来"、或反馈"模型不动/乱抖/点不出动作/显示不全/少一只鞋少一条腿/某个部位消失"、或要在国内网络下载 Live2D 运行时库时使用。触发词：Live2D 网页播放、Cubism 运行时、pixi-live2d-display、Live2DModel 动作、模型点不动、idle 不播、HitAreas 点击、播完动作就卡死、判定区全丢、参数残留复位、模型画面是碎片堆、部件乱叠在一起、贴图错绑、Textures 顺序、加载成功但画面错乱、话没说完就被掐、一点声音都没有、台词字幕、点立绘出声、全屏没字幕、有声没字幕、audio 播放器看不见、逐帧探针、出帧源、1Hz 节流、fps 假绿、探针仪器坏了、部位消失、少一只鞋、少一条腿、部件是不是丢了、参数反查、不透明度绑定、镜像配对、参数效果测量、冻眨眼、相对阈值、整模重建。不适用于 Live2D 模型文件的 AssetBundle 逆向还原（那是 unity-assetbundle-painting-restore）与纯截图导出（headless-chrome-cdp-batch-export）。
-version: 1.10.139
+version: 1.10.140
 ---
 
 # Live2D 网页运行时集成
@@ -7070,3 +7070,19 @@ type:7 空壳  依赖 _listenerTrigger（live2ddrag.lua:1109-1112），全库 0 
 1. 这个机制在别的模型上是否同样存在？（是 ⇒ 停手，转全局）
 2. 我准备改的是"机制"还是"这一个模型"？（后者 ⇒ 停手）
 3. 这个症状在文档里标的是 ✅ 还是 ⏳？（✅ ⇒ 别重开，它是回归项不是待修项）
+
+
+## §28 复用产物「实播验收」判据 + 手机同 WiFi 验证（2026-12-16）
+
+换任务也用得上的做法：把一批 Live2D 文件改成硬链/复用后，光验数据等价不够，要在真实浏览器里**按真实用户路径**播一遍。
+
+### 实播验收四步（判据落在运行时载荷，不落在状态标签）
+1. **按真实 UI 点选皮肤**：找含皮肤显示名的叶子节点 `.click()`，不要直接写 `activeId.value`——后者绕过框架的加载链（如 `onBaked`），是假绿灯。等加载完成后验 activeId 正确、canvas 存在、页面无「加载失败」字样。
+2. **模型加载判据**：读 `internalModel.motionManager.definitions` 的组名/组数，配合截屏（压到 ≤200KB 再看）确认角色完整、贴图正常。
+3. **动作播放判据**：对每个组调页面自己的播放入口（如 `app.playTrigger(g)`），随后读 `motionManager.state.currentGroup===g`。**必须真的跟随切换**才算播了；"函数存在""列表非空"都是状态标签，不算。
+4. **阴性对照**：确认判据能区分好坏——把一个坏输入喂进去判据要变红。注意下面 vite 的坑。
+
+### 踩坑
+- **vite/SPA dev server 对不存在的路径也返回 200**（fallback 到 index.html）。⇒ **HTTP 200 不能当「资源存在」判据**。验资源存在要读 body 内容（真 motion3 是含 `Meta`/`Curves` 的 JSON），或直接用播放时的 `loadFail`/`currentGroup` 载荷判据。
+- **本地服务默认绑 `127.0.0.1`，手机连不上**。要给同 WiFi 设备访问必须绑 `0.0.0.0` + 防火墙放行入站端口。页面内写死的 `http://127.0.0.1:<port>` 链接在手机上指向手机自己，需改成基于 `location.host` 的相对 URL 或让手机直连该端口的局域网 URL。
+- **临时启动器要等端口探测通过再删**：进程读到脚本文件之前删掉会导致 `can't open file [Errno 2]`、端口拒连。先起进程 → `Start-Sleep` → 探测 200 → 再删。

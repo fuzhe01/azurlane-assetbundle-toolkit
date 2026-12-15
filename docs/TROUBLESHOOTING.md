@@ -36504,8 +36504,16 @@ gallery_src/index.html
   - **阴性对照手法踩坑（本轮实测）**：`shutil.copy2(备份, 目标)` 覆盖写的是**同一个 inode**（nlink 仍 3），硬链根本没断，判据照常全绿——假阴性对照，毫无区分力。正确手法是 `tmp=目标+'.tmp'; copy2(画廊那份,tmp); os.replace(tmp,目标)`，让目标拿到**新 inode**。且源用画廊那份（内容相同），这样 sha256 那条仍绿、只有 inode 条红，正好隔离证明"双验里的 ino 条件在起作用"。
 
 **否证/未验（别当结论）**：
-- 本轮**未启动 dev server**，没在浏览器里实际播放替换后的动作——「数据等价 + 运行时补丁支持四段型」是静态证据，不等于「播放无差异」。
+- ~~本轮未启动 dev server，没在浏览器里实际播放~~ → **2026-12-16 补验：浏览器实播已通过**（见文末追加）：外置 Edge + CDP，feiteliekaer_4 加载成功、角色完整、贴图正常，5 个动作 `motionManager.state.currentGroup` 逐一切换正确、无加载失败。保留原句以留痕（原「未验」已被实播证据推翻，非一直如此）。
 - **Spine（Ani）不能直接硬链**：画廊 `Output/Spine_v2/<目录>` 是 `.skel` + `.atlas` + `parts.json`，SIREN 要 `<id>.spine.json` 元数据 + 转换后 spine3.8 json；形态不同，需另写转换层，本轮未动。
 - 「未找到某文件」不等于「SIREN 不需要」——画廊根文件缺 `char/fades/inventory`，SIREN 侧都有，属 SIREN 专属元数据。
 
 **通用教训**：跨产物复用前先列「文件名集合 + 字节 + 数据/像素 + 结构形态」四张表，再决定哪些能硬链、哪些必须保留各自副本；验证脚本必须带阴性对照（把缺陷改回去判据要变红）。
+
+### §693 追加：浏览器实播 + 同 WiFi 手机（2026-12-16）
+
+**实播判据（有效，读运行时载荷）**：按真实 UI 点选 `午夜频道` → 等 8s → 验 `activeId==='feiteliekaer_4'`、canvas 存在、无「加载失败」、`motionManager.definitions` 17 组；对每个动作调 `window.__app.playTrigger(g)` 后 `mm.state.currentGroup===g`。实测 login/touch_head/main_1/mail/touch_body 全通过，截图角色完整、贴图正常。
+
+**踩坑：vite dev server 对不存在的路径也返回 200（SPA fallback）**：`.../NOPE.motion3.json` 回 200。⇒ **HTTP 200 不能当「资源存在」判据**。本轮做阴性对照时两个对比 URL 都得到 200，判据失去区分力；正确判据是页面 `loadFail` 与 `currentGroup` 切换（载荷层），不是状态码。
+
+**踩坑：临时启动器被过早删除**：`_lan_gallery_server.py` 在 python 进程读到它之前删掉 → `can't open file ... [Errno 2]`、端口拒连。⇒ 启动后必须等端口探测 200 再删。

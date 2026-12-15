@@ -17028,4 +17028,35 @@ third_party/siren/src/l2d/motion/patches.js      曲线排序补丁（证明画�
 third_party/siren/src/l2d/interaction/runtime.js  loadMotionBoundary 取末值语义
 ```
 
-**试点实测**：114 文件硬链（moc3×1 + motion×110 + texture×3），SIREN 目录逻辑 72.2 MB → 独占 7.6 MB（64.6 MB 共享）；`--verify` 114/114 全过；阴性对照有效。**未做**：浏览器实际播放（未启动 dev server）、全量 269 皮肤推广。
+**试点实测**：114 文件硬链（moc3×1 + motion×110 + texture×3），SIREN 目录逻辑 72.2 MB → 独占 7.6 MB（64.6 MB 共享）；`--verify` 114/114 全过；阴性对照有效。浏览器实播已补验（见下 WF-234）。**未做**：全量 269 皮肤推广。
+
+### WF-234 浏览器实播验收硬链皮肤 + 同 WiFi 手机查看（2026-12-16）
+
+**目标**：用户选 A「浏览器实播验收」并要求「同一个 wifi 的手机上查看画廊进行验证」。两件事：① 在真实浏览器里播放硬链后的试点皮肤，证明不只是静态数据等价；② 让手机能打开画廊和 SIREN。
+
+**实播验收判据（外置 Edge + CDP 9223）**：
+1. 起 `node third_party/siren/node_modules/vite/bin/vite.js --port 5199 --host 0.0.0.0 --strictPort`（cwd=third_party/siren），外置 Edge 带 `--remote-debugging-port=9223 --user-data-dir=.diag/edge_cdp_5199` 打开 `http://127.0.0.1:5199/`。
+2. 通过 `document.querySelectorAll('*')` 找 `.__vueParentComponent.setupState` 里含 `activeModel` 的组件 → `window.__app`；含 `ctx.model.internalModel` 的 → `window.__ctx`。
+3. **按真实 UI 点选**：找 `textContent==='午夜频道'` 的叶子 `<span class=label>` `.click()`（不要直接改 `activeId.value`，那会绕过 `onBaked` 加载链，是假绿灯）。等 8s 后验 `activeId==='feiteliekaer_4'`、canvas 存在、`body.innerText` 无「加载失败」。
+4. **模型加载判据**：`window.__ctx.model.internalModel.motionManager.definitions` 组名 17 个、贴图正常；截屏走 `Page.captureScreenshot` + `shot_budget.py` 压到 ≤200KB 再看。
+5. **动作播放判据（读运行时载荷，不读状态标签）**：对每个组调 `window.__app.playTrigger(g)`，`mm.state.currentGroup` 必须跟随变成 g。实测 `login / touch_head / main_1 / mail / touch_body` 五个动作逐一 `playing=true` 且 group 正确切换，模型完整、贴图正常、无加载失败 ⇒ **A 通过**。
+
+**同 WiFi 手机访问**：
+- 服务必须绑 `0.0.0.0` 而非默认 `127.0.0.1`：`Output/gallery_v2/_gallery_server.py` 的 `make_server()`、`_start_siren_dev()` 默认绑 loopback。本轮**不改入库源码**，用临时启动器 `.diag/_lan_gallery_server.py` 里 `s.Server(("0.0.0.0",8777), functools.partial(s.Handler, directory=.../Output)).serve_forever()`，进程起来后再删启动器。
+- 防火墙入站放行：`AZGallery-LAN-8777`、`AZGallery-LAN-5199`（TCP/Allow/Private,Domain）。
+- 实测 `192.168.1.63:8777/gallery_v2/index.html` 200、`192.168.1.63:5199/` 200、manifest/model3/motion3/core-js 经 LAN IP 全 200。手机 URL：画廊 `http://192.168.1.63:8777/gallery_v2/index.html`，SIREN `http://192.168.1.63:5199/`。
+
+### 踩坑记录
+- **画廊 8777 首启失败**：临时启动器 `.diag/_lan_gallery_server.py` 在进程读到它之前就被删掉 → `can't open file ... [Errno 2]`、pid 死、端口拒连。**修法**：启动后 `Start-Sleep 4` + 探测端口 200 确认，再删启动器。
+- **vite dev server 对不存在的路径返回 200（SPA fallback）**：`http://127.0.0.1:5199/.../NOPE.motion3.json` 也回 200。⇒ **200 不能当「资源存在」判据**；资源可达性要读 body 内容（真 motion3 是合法 JSON、有 `Meta`/`Curves`），或直接对比已知好/坏文件的 body 差异。本轮用它做阴性对照时踩到（坏 URL 也 200），改用页面 `loadFail=false` + 动作 `currentGroup` 切换作为有效判据。
+- **画廊页 SIREN 按钮写死 `http://127.0.0.1:5199/`**（`gallery_src/index.html:633`）：手机上 `127.0.0.1` 指向手机自己，按钮无效。⇒ 手机验收必须**直连** `http://192.168.1.63:5199/`；要修按钮得改成基于 `location.host` 的相对 URL（本轮未改入库源码）。
+- **实播判据不能读「函数存在/字段有值」**：`playTrigger` 存在、`MODELS` 非空都是状态标签；只有 `mm.state.currentGroup` 真的跟随切换才是载荷判据。
+
+### 涉及文件
+```
+third_party/siren/node_modules/vite/bin/vite.js   SIREN dev server（0.0.0.0:5199）
+Output/gallery_v2/_gallery_server.py              画廊服务器（默认绑 127.0.0.1，本轮未改）
+.diag/_lan_gallery_server.py                      临时 LAN 启动器（已删，进程仍监听 0.0.0.0:8777）
+.diag/siren_feiteliekaer4_live.crop.small.png    实播截图（压到预算内，仅验证用）
+gallery_src/index.html:633                        SIREN 按钮写死 127.0.0.1（手机需直连）
+```
