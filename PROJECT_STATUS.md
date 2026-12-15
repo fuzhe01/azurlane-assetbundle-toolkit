@@ -39,9 +39,9 @@
 
 **只读对账**：逐项路径、大小、时长、FLAC MD5 对齐；热更清单571包的大小/MD5全匹配，加8份安装包历史留存恰为579。12张配置表403个不同引用中399匹配，**4个名称待查**，不能称最新游戏全部齐；缺当期清单版号与完整安装包音乐枚举。`rebuild_bgm_library.py --check` 只核本地源包/FLAC，产出须单独 `--approve bgm`（不是 `audio`）。本轮未下载/补导/改音乐或台账，未重新整条解码；旧569首全解码与7份PCM回环、净回收12.81GB是历史结果（§113/§158），不外推到新增曲目。首轮全部音频4,370 WAV/~14GB也是历史口径。详见 **§216 / WF-50**。
 
-### 2.5 Live2D 模型还原 ✅（2026-09-21 动作层重建；2026-09-22 补齐 9 个 bundle → 269 模型；2026-09-26 修 5 个贴图索引错绑）
+### 2.5 Live2D 模型还原 ✅（2026-09-21 动作层重建；2026-09-22 补齐 9 个 bundle → 269 模型；2026-09-26 修 5 个贴图索引错绑；2026-12-16 两个 hx 孤本换未和谐版挂回画廊）
 
-> 详细里程碑与逐项判据已外迁：[PROJECT_STATUS_2026-12_清理与Live2D修复_20261205.md](docs/archive/PROJECT_STATUS_2026-12_清理与Live2D修复_20261205.md)
+> 详细里程碑与逐项判据已外迁：[PROJECT_STATUS_2026-12_清理与Live2D修复_20261205.md](docs/archive/PROJECT_STATUS_2026-12_清理与Live2D修复_20261205.md) ｜ **2026-12-16 hx 孤本替换**：`shengluyisi_2_hx`/`z23_hx` 换成未和谐版（`shengluyisi_2`/`z23`），`extract_motions.py` 全库重导会跳过有未和谐版的 hx 故必须手动换入；落地 4 分片+`anim_state.json`+ambient `interaction/*.interaction.json`(clips 版)+baked 三件套+`index.json/js`，counts 基线+增量 skins 2600/live2d 240；页验 `scripts/diag/verify_hx_replacement_page.py`，踩坑见 §694 / WF-233。
 
 ### 2.6 Spine 动态立绘 ✅（v2 提取 + 全屏 CG 导出 + viewer 修复，2026-09-19）
 > ✅ **2026-09-29 分层改认权威清单**：每个 `Output/Spine_v2/<目录>/parts.json` 由 prefab 的
@@ -104,7 +104,7 @@
 
 - **画廊头部对齐母项目（2026-12-14 定案）✅**：本 fork 此前把「全局」开关组从折叠次区搬到主行（叠加鼠标跟随/开场 login/3D 宿舍/SIREN），主行拥挤、观感劣于母项目。修法**只改摆放不改功能**。最终两行结构：第一行 `h1/搜索/类别/排序/共N项/筛选/配色/页面(音乐库 背景库 3D宿舍 SIREN)` + 末尾留白；第二行（`t-more`）`阵营/舰种/稀有度/内容/全局(点击出声 显示台词 记住视角 鼠标跟随 开场login)/背景`。两处根因：①「页面」组 `.opt` 缺两个闭合 `</div>`（§692补）；② `grow` 挂在「排序」后吃满 585px 把右侧组顶到行尾、且 `gap:12px` 溢出约 4px（§692补2，改为 grow 移到页面组之后 + `gap:10px`）。判据为 **UIA 坐标**：第一行 类别 x=716 与 页面 x=1916 同 y=432、3D宿舍 x=2212 / SIREN x=2342 同 y=423；第二行 记住视角 x=1423 → 鼠标跟随 x=1561 → 开场login x=1698 递增；`t-more` 起于 y≈514。详见 TROUBLESHOOTING §692 / §692补 / §692补2。
 
-### 2.31 SIREN 复用画廊已烘焙 Live2D（试点 1 皮肤）⚠️ `feiteliekaer_4`：114 文件硬链（moc3×1/motion3×110/textures×3），SIREN 独占 **72.2→7.6 MB**（64.6 MB 与画廊同一份）；114/114 硬链 ino 同 + sha256 与画廊一致、8 份 SIREN 元数据未改。脚本 `scripts/diag/siren_reuse_gallery_l2d.py`(dry-run/apply/verify/restore)、`motion3_eval.py`、`siren_motion3_vs_gallery_check.py`。保留 SIREN 侧不复用：model3(17组 vs 画廊110组,HitAreas 蛇形 vs 驼峰)/physics3/defaults/l2d/interaction/fades/char/inventory（运行时强依赖、形态不同）。**已验** motion3 数据等价(重序列化差异)、`patches.js` 按 Target 秩排序曲线、贴图分辨率同最大像素差 1/255；**已验** 浏览器实播(外置Edge CDP: feiteliekaer_4 加载成功/角色完整渲染贴图正常/5动作 currentGroup 逐一切换 login→touch_head→main_1→mail→touch_body 且 loadFail=false)、同WiFi手机(服务绑0.0.0.0+防火墙放行8777/5199, LAN 192.168.1.63:8777画廊/:5199 SIREN 资源全200;画廊SIREN按钮写死127.0.0.1手机需直连);**★用户手机实测** 画廊移动端适配差+卡顿明显、SIREN适配好⇒试点已--restore回退本体(114文件从备份还原独立inode,verify变红exit=1,122文件逐字节==备份,画廊moc3 nlink回1;回退后本体实播main_1正常无loadFail);**未定** 全量 269 皮肤需逐皮肤核对文件名集合+moc3 逐字节、Spine(Ani) `.skel`+`parts.json` 需 `.spine.json`+转换 json 非直接硬链暂不动。WF-233 / §693。
+### 2.31 SIREN 复用画廊已烘焙 Live2D（试点 1 皮肤）⚠️ `feiteliekaer_4`：114 文件硬链（moc3×1/motion3×110/textures×3），SIREN 独占 **72.2→7.6 MB**（64.6 MB 与画廊同一份）；114/114 硬链 ino 同 + sha256 与画廊一致、8 份 SIREN 元数据未改。脚本 `scripts/diag/siren_reuse_gallery_l2d.py`(dry-run/apply/verify/restore)、`motion3_eval.py`、`siren_motion3_vs_gallery_check.py`。保留 SIREN 侧不复用：model3(17组 vs 画廊110组,HitAreas 蛇形 vs 驼峰)/physics3/defaults/l2d/interaction/fades/char/inventory（运行时强依赖、形态不同）。**已验** motion3 数据等价(重序列化差异)、`patches.js` 按 Target 秩排序曲线、贴图分辨率同最大像素差 1/255；**已验** 浏览器实播(外置Edge CDP: feiteliekaer_4 加载成功/角色完整渲染贴图正常/5动作 currentGroup 逐一切换 login→touch_head→main_1→mail→touch_body 且 loadFail=false)、同WiFi手机(服务绑0.0.0.0+防火墙放行8777/5199, LAN 192.168.1.63:8777画廊/:5199 SIREN 资源全200;画廊SIREN按钮写死127.0.0.1手机需直连);**★用户手机实测** 画廊页面卡顿+适配差、SIREN不卡(经澄清:卡的是画廊页自身,与SIREN用谁的资源无关)⇒试点已重新--apply恢复硬链(114/114 verify全绿exit=0,moc3同inode nlink=2);**未定** 全量 269 皮肤需逐皮肤核对文件名集合+moc3 逐字节、Spine(Ani) `.skel`+`parts.json` 需 `.spine.json`+转换 json 非直接硬链暂不动。WF-233 / §693。
 
 ## 2.30 症状清单（V17-b P1-b）✅
 

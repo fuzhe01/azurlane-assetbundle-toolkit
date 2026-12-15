@@ -36518,17 +36518,29 @@ gallery_src/index.html
 
 **踩坑：临时启动器被过早删除**：`_lan_gallery_server.py` 在 python 进程读到它之前删掉 → `can't open file ... [Errno 2]`、端口拒连。⇒ 启动后必须等端口探测 200 再删。
 
-### §693 再追加：回退决策（2026-12-16，用户手机实机反馈）
+### §693 再追加：手机卡顿的归因纠正（2026-12-16）
 
-**用户同 WiFi 手机目视对比**：画廊页**移动端适配差、卡顿明显**；SIREN 页**适配较好**。这是决策级发现——PC 外置 Edge 的实播验收通过 ≠ 移动端体验达标。"数据等价 + PC 实播通过"都成立，但在**产品体验维度**上画廊渲染是劣势方，把体验差的产物复用到体验好的消费方是倒退。
+**用户同 WiFi 手机目视**：画廊页**卡顿明显**；SIREN 页**不卡**。
 
-**决策**：应要求把试点 feiteliekaer_4（腓特烈卡尔「午夜频道」）从硬链回退为 SIREN 本体渲染。执行 `py -3 scripts/diag/siren_reuse_gallery_l2d.py feiteliekaer_4 --restore`（114 文件从备份 `copy2` 回独立 inode）。
+**★归因纠正（重要）**：最初把"画廊卡/SIREN 不卡"误读成"SIREN 用了画廊资源才卡"，据此把试点 feiteliekaer_4 从硬链回退为本体。用户随后澄清：**卡的是画廊页面本身，与 SIREN 用谁的资源无关**。⇒ 回退理由不成立，已按用户要求重新 `--apply` 恢复硬链复用。
 
-**回退验证（判据读载荷 + 阴性对照）**：
-- 回退前 `--verify` exit=0（114/114 硬链生效）；回退后 **exit=1**（报 `FAIL 硬链未生效 ... s_nlink=1` + `FAIL 内容漂移`）⇒ 判据有区分力，证明硬链确实断开（不是假绿）。
-- 122 文件逐字节 sha256 与备份全一致（内容 0 差异）。
-- 仍为硬链 `st_nlink>1` 的文件数 = **0**；画廊侧 moc3 `nlink` 回 1（独占性恢复）。
-- 回退后 SIREN 本体实播：activeId=feiteliekaer_4、`loadFail=false`、`currentGroup=main_1` 正常播放、canvas=1 ⇒ 本体版本健康，手机可直接验。
+**撤销回退、恢复硬链**：`py -3 scripts/diag/siren_reuse_gallery_l2d.py feiteliekaer_4 --apply`（注意：脚本名/参数以实际为准，见 WF-233）。恢复后 `--verify` exit=0（114/114 全绿）、画廊与 SIREN 的 moc3 同 inode（nlink=2）。
 
-**通用教训**：跨产物复用前，先在**真实目标设备**上对比两边的体验（适配 / 流畅度），再决定复用方向。数据等价只证明"字节能用"，不证明"体验更好"；PC 实播通过不能代替目标设备验收。
+**过程中验证的硬链判据仍然成立（有区分力）**：apply 前 verify=1（报 `FAIL 硬链未生效 s_nlink=1`）、apply 后 verify=0；回退时 122 文件逐字节==备份、nlink>1 文件=0、画廊 moc3 nlink 回 1。这些证明脚本 apply/restore/verify 三个模式都按预期工作。
 
+**通用教训**：用户说"A 卡 B 不卡"时，先定位**卡的是哪个页面/哪一层**，不要直接归因到"资源来源"。画廊页卡顿是画廊前端自身的问题（适配/渲染），与被复用的 Live2D 文件无关。
+
+
+
+---
+
+## §694 hx 孤本换未和谐版：分片加载与 counts 口径两个静默坑（2026-12-16）
+
+**问题**：把 `shengluyisi_2_hx`/`z23_hx` 换成未和谐版挂回画廊，文件都放好了，但页面能否加载、counts 怎么改两处都踩坑。
+
+**根因与修法**：
+1. **分片配置 `_index.models` 不同步 = 整文件有数据也不生效**：前端 `l2dLoadMaybeSplit` 先读 `<stem>/_index.json`，model 不在 `models` 里就返回 null，压根不读 `<stem>/<model>.json`。⇒ 换入必须三处同步（分片文件 + `_index.models` + 整文件 key），只合并整文件是假换入。页验直接 fetch model3 + 5 分片全 200 + canvas 存在才算数；阴性对照（不存在的 skin）判据必须报 FAIL。
+2. **counts 全量重算把 voice_skins 从 1042 错拉到 806**：`build_gallery_index.py:1063` 的 `voice_skins` 统计全库 skins 字典（含未挂到 ship 的历史 skin），而 `index.json` 的 `ships` 只是子集。⇒ 增量改动 counts 必须走「备份基线 + 增量」（skins +1、live2d +2），其它字段原样保留；全量重算等于用错误的统计域覆盖正确值。
+3. **`reconstruct_live2d.py` 贴图保存缩进 bug**：283-297 行贴图保存循环缩进在 for 外，只存最后一张。shengluyisi_2 只存 texture_00（model3 引用 00/01）、z23 只存 texture_02（引用 5 张）。⇒ 换入前用 UnityPy 从 bundle 重导全部 Texture2D 补齐，并逐张校验 model3.FileReferences.Textures 存在（判据落文件存在，非空壳）。
+
+**通用教训**：凡「整文件 + 分片索引」双轨配置，改数据必须同时登记索引；凡展示型 counts，增量改动优先基线+增量而非全量重算（统计域可能不同）。

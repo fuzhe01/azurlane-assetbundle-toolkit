@@ -16837,6 +16837,24 @@ scripts/diag/selftest_static_audit.js      自检断言数口径校验
 
 ## WF-40 SIREN 接入画廊（同端口静态化 + 一条命令更新）
 
+### WF-233 hx 孤本换未和谐版挂回画廊：分片/整表/索引三处同步（2026-12-16）
+
+**目标**：历史 hx 孤本（如 `shengluyisi_2_hx`/`z23_hx`）替换为对应未和谐版并挂回 gallery_v2，其它模型零触碰。
+
+**判据（载荷层，不读状态标签）**：
+1. 前端分片加载路径 `index.html` 的 `l2dLoadMaybeSplit(stem, wholeUrl)` 先读 `<stem>/_index.json`，**只有 model 在 `models` 里才读 `<stem>/<model>.json`**；整文件有 key 但分片没注册 = 白搭。故必须同时：①写 `<stem>/<model>.json` ②加 `<stem>/_index.json` 的 `models` ③合并整文件 `<stem>.json` 对应 key。四个 stem：`curve_nature`/`motion_curve_sets`/`moc3_param_ranges`/`motion_chain`。
+2. `interaction/<model>.interaction.json` 是 **Ambient clips 版**（顶层 `{"clips":{...}}`），由 `build_interaction_json.py` 从 motion3 首末值生成，≠ baked interaction；两处都要写。
+3. `index.json`：`ships` 是 list，遍历改 skin 的 `live2d`/`live2dBase`/`voiceCount`/`voiceTap` + 加入 `live2dSkins`；`index.js` 是 `window.GALLERY=` 前缀的同对象，用同一 obj 分别序列化保证一致。
+4. counts 用**基线+增量**，禁止全量重算：`voice_skins` 在生成器里统计全库 skins 字典（含未挂船的历史 skin），而 index.ships 是子集，全量重算会把 1042 错拉到 806。
+5. 页验 `verify_hx_replacement_page.py`：真开浏览器 fetch model3 + 5 分片全 200 + canvas 存在 + 阴性对照（不存在的 skin）判据必须报 FAIL。
+
+**涉及文件**：`scripts/diag/verify_hx_replacement_page.py`；换入/派生一次性脚本在 `.diag/hx_replace_20261216/`（归档清理）；`Output/gallery_v2/` 下 4 分片目录 + 整表 + `interaction/` + `index.json/js`；`Output/Live2D/` 下两模型目录。
+
+**踩坑记录**：
+- `reconstruct_live2d.py:283-297` 贴图保存缩进在 for 循环外 → 只存最后一张；换入前必须补齐全部贴图并校验 model3 引用（本轮 shengluyisi_2 缺 texture_01、z23 缺 4 张）。
+- hx 与未和谐版载荷**必须重算不能复用**：shengluyisi_2 的 MOC3/14 clip/14/14 动作曲线结构都不同；z23 虽 MOC3 相同但贴图/14 clip 字节都不同。仅 `motion_chain`/baked 行为表可换 key 复用。
+- `apply_motion_fades.py --all` 会扫全库 8270 个 motion3（幂等但耗时 ~300s），误跑后用全库载荷体检确认无空 Curves/解析失败即可，无需回滚。
+
 ### 目标
 把 SIREN（`.diag/ref_siren/SIREN-main/`，Vue + Vite 工程）接入画廊，
 **与画廊同端口（8777）**，不需要另开 5199。
