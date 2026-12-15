@@ -1,6 +1,6 @@
 # 碧蓝航线 AssetBundles 解包项目 — 进度总结
 
-**生成时间**: 2026-12-15（新对话入口见 [docs/HANDOVER_20261215_新对话交接.md](docs/HANDOVER_20261215_新对话交接.md)；顶部结构定案：grow 移至页面组后 + gap 12→10）
+**生成时间**: 2026-12-16（新对话入口见 [docs/HANDOVER_20261215_新对话交接.md](docs/HANDOVER_20261215_新对话交接.md)；顶部结构定案：grow 移至页面组后 + gap 12→10）
 
 > **📦 历史流水已外迁**（2026-11-29 ~ 12-04 的已完成记录，原第 5-211 行）
 > → [docs/archive/PROJECT_STATUS_历史流水_20261129-1204_外迁_20261211.md](docs/archive/PROJECT_STATUS_历史流水_20261129-1204_外迁_20261211.md)
@@ -103,6 +103,8 @@
 **DragMachine 三处要点**：撤回 moc3 钳制（§647 加反了）/ 落笔改直写 `_parameterValues`（Cubism setter 会钳，游戏不会）/ 累加基准读持久目标值 `parameterTargetValue`。实测 `tgt` 1→2→3→4→5 而 `core` 停 3。**对账表硬约束**：没有真源行号的禁止标 ✅ ⇒ 已取代 `docs/audit_siren_vs_ours_20261130.md`（该表只写 SIREN 行号、无我们的实现行号）。
 
 - **画廊头部对齐母项目（2026-12-14 定案）✅**：本 fork 此前把「全局」开关组从折叠次区搬到主行（叠加鼠标跟随/开场 login/3D 宿舍/SIREN），主行拥挤、观感劣于母项目。修法**只改摆放不改功能**。最终两行结构：第一行 `h1/搜索/类别/排序/共N项/筛选/配色/页面(音乐库 背景库 3D宿舍 SIREN)` + 末尾留白；第二行（`t-more`）`阵营/舰种/稀有度/内容/全局(点击出声 显示台词 记住视角 鼠标跟随 开场login)/背景`。两处根因：①「页面」组 `.opt` 缺两个闭合 `</div>`（§692补）；② `grow` 挂在「排序」后吃满 585px 把右侧组顶到行尾、且 `gap:12px` 溢出约 4px（§692补2，改为 grow 移到页面组之后 + `gap:10px`）。判据为 **UIA 坐标**：第一行 类别 x=716 与 页面 x=1916 同 y=432、3D宿舍 x=2212 / SIREN x=2342 同 y=423；第二行 记住视角 x=1423 → 鼠标跟随 x=1561 → 开场login x=1698 递增；`t-more` 起于 y≈514。详见 TROUBLESHOOTING §692 / §692补 / §692补2。
+
+### 2.31 SIREN 复用画廊已烘焙 Live2D（试点 1 皮肤）⚠️ `feiteliekaer_4`：114 文件硬链（moc3×1/motion3×110/textures×3），SIREN 独占 **72.2→7.6 MB**（64.6 MB 与画廊同一份）；114/114 硬链 ino 同 + sha256 与画廊一致、8 份 SIREN 元数据未改。脚本 `scripts/diag/siren_reuse_gallery_l2d.py`(dry-run/apply/verify/restore)、`motion3_eval.py`、`siren_motion3_vs_gallery_check.py`。保留 SIREN 侧不复用：model3(17组 vs 画廊110组,HitAreas 蛇形 vs 驼峰)/physics3/defaults/l2d/interaction/fades/char/inventory（运行时强依赖、形态不同）。**已验** motion3 数据等价(重序列化差异)、`patches.js` 按 Target 秩排序曲线、贴图分辨率同最大像素差 1/255；**待验** 浏览器实播(未启 dev server)；**未定** 全量 269 皮肤需逐皮肤核对文件名集合+moc3 逐字节、Spine(Ani) `.skel`+`parts.json` 需 `.spine.json`+转换 json 非直接硬链暂不动。WF-233 / §693。
 
 ## 2.30 症状清单（V17-b P1-b）✅
 

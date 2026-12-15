@@ -16985,3 +16985,47 @@ Output/gallery_v2/siren/                  静态站产物（不入库，223 MB�
   （dev server 实时扫描；用 `node scripts/extract.js <bundle> <out>` 重新烘焙）
 · 静态站 Output/gallery_v2/siren/ 已删除
 · 双形态 char/ 手工烘焙：scripts/bake_ani_from_char.mjs（见 TROUBLESHOOTING §681）
+
+---
+
+### WF-233 让 SIREN 复用画廊已烘焙的 Live2D（硬链，不重烘）（2026-12-16）
+
+**目标**：用户原话「画廊的 live2d 应该都已经烘焙过了，能不能让 siren 使用我们烘焙过的，而不是 siren 重新烘焙出重复 live2d 文件」。核心不是删文件（画廊 index / SIREN model3 都按文件名引用），而是把两边**同一份数据**改成 NTFS 硬链，路径都保留、字节都一致，磁盘只存一份。
+
+**为什么不能直接镜像整个目录**：两边 `model3.json` 形态不同——SIREN 17 组 Motions（组内多文件）/ HitAreas 蛇形名，画廊 110 组（每组一文件）/ 驼峰名。照搬画廊 model3 会破坏 SIREN 的 `l2dMount.js` idle 回落和 `runtime.js` 组语义。
+
+**分流判据**（逐文件分类，实测 feiteliekaer_4）：
+| 类别 | 处理 | 依据 |
+|---|---|---|
+| `<id>.moc3` | 硬链 | 两边逐字节相同（12.8 MB），`--apply` 前再校验一次 sha256，不同就拒绝 |
+| `motions/*.motion3.json` | 硬链 | 文件名集合 110=110 完全相同；数据等价（曲线重序列化差异），SIREN `patches.js:21` 会按 Target 秩自动排序曲线，`loadMotionBoundary` 取末值与画廊一致 |
+| `textures/*.png` | 硬链 | 文件名集合一致、分辨率相同、最大像素差 1/255（肉眼与运行时等价） |
+| `model3.json`/`physics3.json`/`defaults`/`l2d`/`interaction`/`fades`/`char`/`inventory` | **保留 SIREN 侧** | SIREN 运行时强依赖且形态不同，画廊无对应物或形态不兼容 |
+
+### 判据（`scripts/diag/siren_reuse_gallery_l2d.py`，四模式）
+- `--dry-run`：打印计划、文件名集合比对、moc3 strict_equal。
+- `--apply`：先备份 SIREN 被替换文件 + 8 份保留元数据到 `.diag/siren_reuse_backup/<id>/`（`copy2` 保留独立 inode），再 `os.remove`+`os.link(画廊文件)`。
+- `--verify`（退出码即结论，四条全过）：① 每个替换文件在 SIREN 路径 `st_ino ==` 画廊对应文件且 `st_nlink>=2`；② sha256 逐字节相同；③ 8 份保留元数据与备份 sha256 一致；④ moc3 替换前 strict_equal。
+- `--restore`：从备份 `copy2` 回独立副本（断硬链）。
+
+**阴性对照（必做，证明判据有区分力）**：把任一替换文件用备份副本覆盖（断开 ino 共享），`--verify` 必须红（实测报 `FAIL 硬链未生效 ... s_nlink=1` + `FAIL 内容漂移`）；重新 `--apply` 恢复后必须绿。只跑阳性不算验过。
+
+### 踩坑记录
+- 画廊 motion3 的 Bezier 段布局是 `[type, t, cp1x, cp1y, cp2x, cp2y, v]`（type 后 **6** 个参数），早期求值器误用 stride=4 导致采样全错；正确 `{0:2,1:6,2:2,3:2}`，见 `scripts/diag/motion3_eval.py --selftest`（17 项 ALL PASS）。
+- 自检脚本用 `json.load(...)` 读曲线时若从 `Segments[0]` 当 type 起算会刷屏（真实布局首元素是曲线起点时间值，type 在第 3 个元素）——判据一律复用 `motion3_eval.py`，不要就地重写。
+- 备份必须连保留元数据一起存，否则 `--verify` 第③条无法证明「未被本次改动」。
+- `.diag/siren_reuse_backup/` 是唯一回滚点（产物目录不入库），`--restore` 前不要清 `.diag/`。
+
+### 涉及文件
+```
+scripts/diag/siren_reuse_gallery_l2d.py   替换/校验主脚本（新增，入库）
+scripts/diag/motion3_eval.py              motion3 段求值器（新增，入库，17 自检）
+scripts/diag/siren_motion3_vs_gallery_check.py  两边 motion3 等价性判据（新增，入库）
+third_party/siren/models/<角色>/<皮肤>/   被替换的 SIREN 产物（试点 feiteliekaer_4）
+Output/Live2D/<皮肤>/                     硬链源（画廊，不入库）
+.diag/siren_reuse_backup/<皮肤>/          唯一回滚备份（不入库）
+third_party/siren/src/l2d/motion/patches.js      曲线排序补丁（证明画廊曲线能跑）
+third_party/siren/src/l2d/interaction/runtime.js  loadMotionBoundary 取末值语义
+```
+
+**试点实测**：114 文件硬链（moc3×1 + motion×110 + texture×3），SIREN 目录逻辑 72.2 MB → 独占 7.6 MB（64.6 MB 共享）；`--verify` 114/114 全过；阴性对照有效。**未做**：浏览器实际播放（未启动 dev server）、全量 269 皮肤推广。
