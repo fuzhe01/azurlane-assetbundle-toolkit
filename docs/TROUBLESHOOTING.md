@@ -36555,3 +36555,21 @@ gallery_src/index.html
 
 **通用教训**：读 DOM 文本当数据前，先跟产品真值出口逐项对照（§6.6）；判定"文件缺失"前先分清"本就不生成"与"生成后被删"。
 
+## §696 SIREN 26 个 `_hx` 的归属：三处「收录」混淆 + 数量口径矛盾（2026-12-16）
+
+**问题**：全量硬链后运行时抽样里 `abeikelongbi_3_hx` 报 `CARD_NOT_FOUND`；用户质疑「画廊和 siren 都没收录 hx，这 26 个 `_hx` 是不是从 bundle 新提取出来的」，并指出 §2.31 的 266 口径需要说清。
+
+**根因（三层「收录」不是一回事，逐一实测）**：
+
+1. **数据本体是游戏自带，非本次新造**：`files/AssetBundles/live2d/*_hx` 的 bundle 早在本轮之前（2026-10-08 20:42）就在盘上；画廊烘焙产物 `Output/Live2D/*_hx/` 2026-11-04 建立（moc3 同日，元数据 2026-12-13 17:16 由 WF-233 孤本换未和谐版重烘）；本次全量只 `extract.js` 解包既有 bundle + 硬链。权威白名单 `inputs/gamecfg/l2dhx.json`（26 键，源自 `l2dhx.lua:9-34`）与盘上 26 个 `_hx` bundle **1:1 零差**（缺失 0、多余 0），审计台账 `docs/audit/hx_filter_ledger_20261206.md` 独立佐证。
+2. **画廊前端索引确实摘除了这 26 个 Live2D 和谐版**：2026-12-06 按白名单精确过滤（`hx_filter_ledger_20261206.md`）。当前 `Output/gallery_v2/index.json` 里仍出现的 60 处 `_hx` 是 Spine/CG 线的另一批 id（如 `bawu_2_hx`、`xili_g_hx`），不能拿来证明 Live2D `_hx` 还在画廊。判定"收录"必须先看清是哪条产品线、哪一层（产物文件 / 前端索引）。
+3. **SIREN 侧本次首次纳入模型目录**：`third_party/siren/models/<char>/*_hx/` 的 `CreationTime` 全是 2026-12-16 03:55–03:59（全量跑出来的），但 `public/catalog.json`（464 条，侧栏 tabs 数据源）里 `_hx` 为 0，`App.vue` 的 `tabs` 只读 catalog ⇒ 侧栏点不到；`/models/manifest.json` 由 `scripts/dev/models.js` 的 `scanModels()` 实时扫盘，266 条含全部 `_hx` ⇒ HTTP 资源层可用。manifest 与 catalog 是两套数据源，`scanModels()` 只看目录不看 catalog。
+
+**数量口径**：266 = 273 bundle − 7 个 catalog 标记全空（`biaoqiang/lafei/lingbo/mingshi/moluotuofu_2/nabulesi_3/xuefeng`，均非 `_hx`），**其中含 26 个 `_hx`**；这 26 个在画廊前端与 SIREN 侧栏都已下架，本轮只是补齐了模型目录/manifest 层。旧数 269 作废。
+
+**验证/修法**：
+- `_hx` 不能走侧栏判据，改用资源级：`--verify` PASS + manifest 有条目 + HTTP 取 `<skin>.model3.json`/`.moc3` 为 200（本轮全部通过）。
+- UI 若要真正可选这 26 个，属另一个独立任务（改 catalog / 侧栏）；不在硬链省空间范围，未做即如实标注，不当成已完成。
+
+**通用教训**：用户说「没收录」时先拆层——原始数据、烘焙产物、前端索引、运行时清单，各自的"有/无"可能相反；白名单与产物的 1:1 对齐是最省事的来源证明。"新增目录 ≠ 新增数据"，要用时间戳区分 create 与 extract。经验已同步回写 `third_party/siren/.agent/`（INDEX + models-and-catalog.md + gallery-l2d-reuse.md）。
+

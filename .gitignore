@@ -144,7 +144,11 @@ third_party/siren/models/
 third_party/siren/dist/
 third_party/siren/.tmp/
 third_party/siren/tools/
-third_party/siren/.agent/
+# .agent/ 是本子项目的 AI 协作笔记（长期事实，非上游同步内容），开例外纳入版本控制。
+third_party/siren/.agent/*
+!third_party/siren/.agent/INDEX.md
+!third_party/siren/.agent/models-and-catalog.md
+!third_party/siren/.agent/gallery-l2d-reuse.md
 
 # SIREN 静态站产物（由 build_siren_static.mjs 生成，223 MB）
 Output/gallery_v2/siren/

@@ -17130,3 +17130,5 @@ gallery_src/index.html:633                        SIREN 按钮写死 127.0.0.1�
 4. 判完成只看汇总行 + 真失败行（匹配 `  FAIL `，别把汇总里的 `fail=0` 当失败），不看泛化 grep 计数 / exit=0 / 日志行数；长跑走 detach，日志/err/pid/code 分文件落盘。
 
 **判据（本次实测）**：汇总 `total=266 done=259 fail=0 verify_ok=259`；真失败 0；266/266 verify PASS；models 266 目录、manifest 266 条；verify 阴性对照（os.replace 断硬链）绿→红→绿有区分力；运行时实播 `sailimiye_2`(142 文件)/`adaerbote_2` login 跟随 PASS；浏览器无残留。**涉及文件**：`scripts/diag/siren_bulk_reuse.py`（新增）、`scripts/diag/siren_reuse_gallery_l2d.py`（char_name 修复）、`.diag/siren_bulk_map.json` + `.diag/siren_bulk_reuse.log`（不入库）。
+
+**`_hx` 归属补充（用户质疑后的实测结论，详见 TROUBLESHOOTING §696 与 `third_party/siren/.agent/models-and-catalog.md`）**：26 个 `_hx` 是游戏自带和谐版（`files/AssetBundles/live2d/*_hx` 2026-10-08 就在盘上，与 `inputs/gamecfg/l2dhx.json` 26 键 1:1），画廊烘焙产物 2026-11-04 建立、12-13 重烘元数据；**本次没有新提取任何原始数据**，只是 SIREN 模型目录（本次新建 26 个 `_hx` 目录）首次纳入 + 硬链复用。三处「收录」不同：画廊前端索引 2026-12-06 已摘除这 26 条（index.json 里残留的 60 处 `_hx` 是 Spine/CG 另一批 id）；SIREN `public/catalog.json` 464 条里 `_hx`=0 ⇒ 侧栏点不到（`CARD_NOT_FOUND` 与硬链无关）；manifest 实时扫盘 266 条含全部 `_hx` ⇒ 资源级可用。266 口径 = 273−7（7 均非 hx）**含这 26 个**；UI 纳入 `_hx` 是独立任务，不在本工作流范围。
