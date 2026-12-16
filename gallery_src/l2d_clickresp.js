@@ -21,6 +21,7 @@
  *   setTfDbg(v)   -> 写 window.__l2TfDbg（诊断）
  *   play(g)       -> play()（clickDeferred 用）
  *   getSel()      -> sel（写 value）
+ *   reactRangeClamp(param, v) -> 皮肤 l2d_para_range 钳制（FixedReactRange 等价物，2026-12-16）
  * ============================================================ */
 (function (global) {
   'use strict';
@@ -36,6 +37,7 @@
     const setTfDbg = D.setTfDbg || (() => {});
     const play = D.play || (() => false);
     const getSel = D.getSel || (() => null);
+    const reactRangeClamp = D.reactRangeClamp || ((p, v) => v);
 
     /* 该区的点击冷却毫秒（缺省 0） */
     const _clickCdUntil = (drawName) => {
@@ -101,6 +103,9 @@
           if (typeof r.react_pos_x === 'number') to = r.react_pos_x;
           else if (typeof r.react_pos_y === 'number') to = r.react_pos_y;
           if (to === null || !isFinite(to)) continue;
+          /* 🔴 2026-12-16：点击反应目标值按皮肤量程钳制（FixedReactRange）。
+             未命中量程表的参数直通，保持原行为。 */
+          to = reactRangeClamp(r.param, to);
           let from = to;
           try { const i = core.getParameterIndex(r.param); if (i >= 0) from = core.getParameterValueByIndex(i); } catch (e) {}
           const ms = (typeof r.smooth === 'number' && r.smooth > 0) ? r.smooth : 100;
@@ -129,7 +134,9 @@
           const k = (el - tw.dur - tw.hold) / tw.dur;
           v = tw.to + (tw.back - tw.to) * (k < .5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2);
         } else { delete TW[p]; continue; }
-        try { core.setParameterValueById(p, v); } catch (e) {}
+        /* 🔴 2026-12-16：每帧写值再钳一次 —— tween 的 from（点击前实际值）可能本身越界，
+           补间中途会越过 [min,max]；真源 FixedReactRange 每帧钳当前值，这里等价。 */
+        try { core.setParameterValueById(p, reactRangeClamp(p, v)); } catch (e) {}
         active = true;
       }
       return active;

@@ -2697,7 +2697,40 @@ try{ window.__skinCfgOf=(key)=>{ try{ return SKIN_CFG[String(key||'')]||null; }
       return window.__l2ParaRange ? Object.keys(window.__l2ParaRange).length : 0; }
     catch(e){ window.__l2ParaRange=null; return -1; }
   }; }catch(e){}
-  try{ window.__l2LoadParaRange=loadParaRange; }catch(e){}
+   try{ window.__l2LoadParaRange=loadParaRange; }catch(e){}
+  /* 🔴 2026-12-16：react 反应路径的量程钳制（真源 C# FixedReactRange @0x3B83D97）。
+     ## 两条通道口径不同，禁止混用
+       · look 鼠标跟随：用 moc3 参数自身 min/max（prange / __l2LookRange），幅度用户已验收，**不改**；
+       · react 反应（react_pos 连续跟随 + 点击补间）：用皮肤 l2d_para_range（window.__l2ParaRange）。
+     真源语义：`FixedReactRange` 在 react 激活时把参数硬钳进 [min,max]；
+     量程来源 live2dpainting.lua:169-175 的 SetParaRange → paraRanges(0xE0)。
+     ## 未命中量程表时直通（保持原行为），与真源 `TryGetValue` 失败 skip 等价。 */
+  function reactRangeClamp(param, v){
+    try{
+      /* 阴性对照开关：置 1 时模拟「缺陷态=量程钳制未接线」，判据必须变红（收尾保持 0） */
+      if(window.__l2ReactRangeBypass===1) return v;
+      if(typeof v!=='number'||!isFinite(v)) return v;
+      const rg=window.__l2ParaRange && window.__l2ParaRange[String(param)];
+      if(!rg || rg.length<2) return v;               /* 未命中 ⇒ 直通（真源 TryGetValue 失败 skip） */
+      const lo=Number(rg[0]), hi=Number(rg[1]);
+      if(!isFinite(lo)||!isFinite(hi)) return v;
+      const out = v<lo ? lo : (v>hi ? hi : v);
+      /* 载荷出口：只有命中量程表（真正走了钳制路径）才写 ⇒ DoD 6.5 判据可读载荷 */
+      try{
+        const L=window.__l2ReactRangeLog||(window.__l2ReactRangeLog=[]);
+        L.push({p:String(param),raw:v,lo:lo,hi:hi,out:out,hit:true,clamped:(out!==v)});
+        if(L.length>64) L.shift();
+      }catch(e){}
+      return out;
+    }catch(e){ return v; }
+  }
+  try{
+    window.__l2ReactRangeClamp=reactRangeClamp;
+    window.__l2ReactRangeDiag=()=>{
+      const L=window.__l2ReactRangeLog||[];
+      return {n:L.length,last:L[L.length-1]||null,all:L.slice()};
+    };
+  }catch(e){}
 let _wordP=null, SW={m:{},w:{},L:{}};
 function loadWords(){ return _wordP||(_wordP=(async()=>{
     try{ const r=await fetch('./skin_words.json?v='+ASSET_VER,{cache:'no-store'}); if(!r.ok) return null;
@@ -9557,6 +9590,9 @@ window.__l2MotionTime = function(){
           if(it.x!==null) v=it.x*nx;
           else if(it.y!==null) v=it.y*(-ny);
           if(v===null||!isFinite(v)) continue;
+          /* 🔴 2026-12-16：react 反应路径按皮肤 l2d_para_range 钳制（FixedReactRange 等价物）。
+             只在命中量程表时改变值；look 跟随走另一条 moc3 口径通道，不受影响。 */
+          try{ v=reactRangeClamp(it.param, v); }catch(e){}
           if(_unify){ _reactVals[it.param]=v; }
           else{ try{ core2.setParameterValueById(it.param, v); }catch(e){} }
         }
@@ -12812,6 +12848,9 @@ window.__l2MotionTime = function(){
           getReactTw: ()=>_reactTw,
           getReactHold: ()=>_reactHold,
           getCore: ()=>core,
+           /* 🔴 2026-12-16：react 点击补间走同一量程钳制（FixedReactRange 等价物），
+              与连续跟随共用 window.__l2ParaRange；look 通道不经过这里。 */
+          reactRangeClamp: (param, v)=>reactRangeClamp(param, v),
           /* 🔴 2026-12-10 决定性修复：这里原来返回的是**函数对象**，不是模型实例
              ```
              getModelRef: ()=>window.__l2ModelRef,          ← 少了 ()

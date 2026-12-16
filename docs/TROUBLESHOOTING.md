@@ -36593,3 +36593,27 @@ gallery_src/index.html
 - ⚠️ 这套越界按用户 2026-12-13 裁定是**已知且预期**的：`look` 跟随夹紧用 moc3 自身 min/max（已验收幅度），`l2d_para_range` 只给 `FixedReactRange` / react 反应路径用。常态探针测到的越界是 look 通道，**不是回归判据**。react 路径那半段（`FixedReactRange`/`fixParameterTargetValue`/`reactMotions` 消费 `ship_para_range.json`）仍未接。详见 §682 / PROJECT_STATUS §2.15、§2.16。
 
 **涉及文件**：`scripts/diag/verify_d35_live_cdp.py`（新增）、`scripts/diag/probe_para_range_effect.py`（既有）、`gallery_src/index.html`（play() 门控源码，未改）。
+
+## §698 react 反应路径量程钳制：同参数两套量程 + 三层判据 + bypass 阴性对照（2026-12-16）
+
+**问题**：`ship_para_range.json`（94 条皮肤 `l2d_para_range`）已加载但 react 消费端未接。真源 C# `FixedReactRange`@0x3B83D97 按皮肤量程钳 react 反应写入，但网页侧 react_pos 三处写值（连续跟随 ticker / tween to / step 每帧）直接写 raw amp。静态预检：react_pos 101 行/30 模型，命中量程表 8 行，超量程 4 行全 `luyijiushi_4`（EyeBallX/Y amp=10→±0.5、BodyAngleX/Y amp=10→±5）。
+
+**根因**：look 跟随通道与 react 反应通道对**同一参数**用两套合法量程。look 用 moc3 自身 min/max（用户 2026-12-13 已验收，越界是常态）；react 用皮肤 `l2d_para_range`。曾试图统一 ⇒ 把 `ParamEyeBallX` 从 ±1 压到 ±0.1（缩 10 倍），已回退。把 look 的常态越界当回归判据会永远红。
+
+**修法**（`gallery_src/index.html` + `gallery_src/l2d_clickresp.js`）：
+- 单一 helper `reactRangeClamp(param,v)`：先判 `window.__l2ReactRangeBypass===1` 直通（阴性对照开关，生产恒 0）；非 number/非有限直通；查 `window.__l2ParaRange[param]`，无 `rg`/`length<2`/非有限端点直通（对齐 TryGetValue 失败 skip）；否则 `out=clamp(v,lo,hi)`，命中写 `__l2ReactRangeLog`（最近 64 条 `{p,raw,lo,hi,out,clamped}`）。出口 `__l2ReactRangeClamp` / `__l2ReactRangeDiag()`。
+- react 三处写值全钳：ticker 在 `_reactVals`/`setParameterValueById` 前钳；clickresp 工厂 deps 注入 `reactRangeClamp`，`fireReactPos` 算完 `to` 先钳再写 tween target、`stepReactPos` 每帧 `setParameterValueById` 再钳（防 tween from 越界中途超标）。look 两处写入（index.html:9681-9702 / 9732-9746）一行未动。
+
+**三层判据（缺一层就是「装好了没接线」）**：
+1. 静态取值链 `react_range_valuechain_check.py`：阳性 101 行/命中 8/被钳 4 + 4 条样本断言；`--negate` 阴性量程表 0/命中 0/被钳 0（有区分力）。
+2. CDP 出口阴阳 `probe_react_range_clamp.py`：真调出口，阳性 4 项（超界钳到 lo/hi）+ 未列参数直通；阴性清空 `__l2ParaRange` 全直通。
+3. 写入路径落钳：驱动真实 ticker 读 `__l2ReactRangeDiag()` 载荷，`clamped=true` 64 条、参数集 4 个全中。**外加 bypass 阴性对照**：设 `__l2ReactRangeBypass=1` 后同一驱动 `clamped` 归 0（证明判据会变红，不是恒绿自证）。
+
+**踩坑**：
+- CDP `pg.ev()` 返回 JSON 字符串：`left,top,w,h=rect` 前先 `json.loads`，否则 `too many values to unpack (expected 4)`。
+- rect 返回 `NOWRAP` = 没切 live2d tab；先点 `dataset.k==='live2d'` 的项。
+- 切 tab 后 `__l2ModelRef()` 仍 null：模型加载慢，轮询最多 60×0.5s 等就绪。
+- bypass 是判据专用阴性开关，收尾务必确认保持 0。
+- look 反误伤：修后 `probe_para_range_effect.py` 越界仍 22（历史常态），证明 react 钳制没误伤 look。
+
+**涉及文件**：`gallery_src/index.html`（helper + ticker + clickresp deps 注入）、`gallery_src/l2d_clickresp.js`（fireReactPos / stepReactPos）、`scripts/diag/react_range_valuechain_check.py`（新增）、`scripts/diag/probe_react_range_clamp.py`（新增）。详见 WF-240 / 技能 live2d-web-runtime-integration §30 / §697。

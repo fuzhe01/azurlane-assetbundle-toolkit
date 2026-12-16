@@ -17148,3 +17148,22 @@ gallery_src/index.html:633                        SIREN 按钮写死 127.0.0.1�
 **判据（本次实测）**：D35 `verify_d35_live_cdp.py` **8/8 PASS**（idle 基线 null → touch_drag2 峰值 Set57/whitelist 57 → idle1 清空）；react `probe_para_range_effect.py` 4 模型 × 6 参数 **24 条越界**（look 通道，预期）。
 
 **踩坑记录**：见 TROUBLESHOOTING §697（wincu 能力边界、9333 归属、login 播放中门控假红、切 tab 时机）。**涉及文件**：`scripts/diag/verify_d35_live_cdp.py`（新增）、`scripts/diag/probe_para_range_effect.py`、`scripts/diag/cdp_helper.py`。
+
+### WF-240 react 反应路径按皮肤量程钳制：三层判据 + bypass 阴性对照（2026-12-16）
+
+**目标**：只给 react 反应路径补 `l2d_para_range` 钳制（真源 C# `FixedReactRange`），look 鼠标跟随继续用 moc3 自身 min/max、保持用户已验收幅度不动。同参数两套量程，禁止统一。
+
+**步骤**：
+1. **动手前·静态取值链（6.6）**：`py -3 scripts/diag/react_range_valuechain_check.py` —— 逐行打印 模型/参数/轴/raw/[lo,hi]/钳后值 + 命中/被钳计数 + 4 条样本断言；`--negate`（模拟量程表未加载=缺陷态）被钳必须归零。本轮：阳性 101 行/8 命中/4 被钳，阴性全零。先跑通这条再写页面代码。
+2. **实现**：页面单一 helper `reactRangeClamp`（出口 `__l2ReactRangeClamp` + 诊断 `__l2ReactRangeDiag()`）；react 三处写值全钳（连续 ticker / tween to / step 每帧）；clickresp 工厂 deps 注入；look 一行不动。
+3. **部署**：改了 `gallery_src/` 正本必断硬链 ⇒ `py -3 scripts/deploy_gallery.py` 刷平（提交后还要 `--relink` + `--check`，见 DoD）。
+4. **收尾·出口阴阳（6.5）**：`py -3 scripts/diag/probe_react_range_clamp.py` —— 真调出口，阳性 4 项（EyeBallX 10→0.5 / EyeBallY -10→-0.5 / BodyAngleX 10→5 / BodyAngleY -10→-5）+ 未列参数直通；阴性清空 `__l2ParaRange` 全直通。
+5. **收尾·写入路径落钳**：同脚本驱动真实 ticker 读诊断载荷，`clamped=true` 条目 >0 且参数集正确（本轮 64 条、4 参数全中）。出口对 ≠ 调用可达，这层不能省。
+6. **收尾·写入路径阴性对照**：设 `window.__l2ReactRangeBypass=1`（把缺陷改回去）后同一驱动 `clamped` 必须归 0；恢复 0 后复绿。这层证明判据会变红、不是恒绿自证（AGENTS.md 6.5 硬要求）。
+7. **look 反误伤**：`py -3 scripts/diag/probe_para_range_effect.py` 只读诊断，越界数应维持历史常态（本轮 22），证明 react 钳制没误伤 look 通道。
+
+**判据（本次实测全 PASS）**：静态阳性 4 被钳 / 阴性 0；CDP 出口阴阳 5+4 PASS；写入路径落钳 64 条；bypass 阴性 clamped=0；look 越界 22（预期）。
+
+**踩坑记录**：见 TROUBLESHOOTING §698（CDP `pg.ev()` 返回 JSON 字符串需 `json.loads`；rect=`NOWRAP`=没切 tab；模型加载慢需轮询 `__l2ModelRef()`；bypass 收尾保持 0；两套量程不可混）。
+
+**涉及文件**：`scripts/diag/react_range_valuechain_check.py`（新增）、`scripts/diag/probe_react_range_clamp.py`（新增）、`gallery_src/index.html`、`gallery_src/l2d_clickresp.js`、`scripts/diag/cdp_helper.py`（既有）。技能沉淀：live2d-web-runtime-integration §30 / version 1.10.142。
