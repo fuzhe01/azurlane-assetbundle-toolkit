@@ -5658,19 +5658,50 @@ try{
                  最后一次被钉住时的代次。代次不匹配 ⇒ 不再钉（重置已生效）。
                  用户重新贴符纸 ⇒ 该动作是 writer ⇒ 刷新代次 ⇒ 重新钉住。
                  ⚠️ 两个需求都满足：贴了不丢 + 重置能清。 */
+              /* 🔴 2026-12-16 代次 → owner 门（治「重置后播任意动作符纸复活」）：
+                 旧实现看 `keyAct ∈ endValues`（_isWriter）。但 play() 开头的
+                 `captureActionState(lastGroup)` 用的是**上一个**动作名，重置后它仍是
+                 touch_drag8 ⇒ _isWriter 恒真 ⇒ 刷新代次并钉回 1。
+                 ## owner 语义
+                 `__l2StateOwners[sk.key][pn] = 值`，只在**真正的 writer 动作开播**时由
+                 `_grantStateOwnersFor(g)` 授予（g 是 endValues 的键）；`_truthStateFor`
+                 只读 owner、不看 keyAct ⇒ 离开动作的残留调用不再能授予资格。
+                 重置清空 owner ⇒ 非 writer 动作播多少遍都不复活；再点符纸区（播 writer）重新授予。 */
               try{
-                const _gen=(window.__l2StateHoldGen||0);
-                const _seen=(window.__l2StateHoldGenSeen=window.__l2StateHoldGenSeen||Object.create(null));
-                const _isWriter=Object.prototype.hasOwnProperty.call(_ev, keyAct);
-                if(_isWriter){ _seen[String(_pn)]=_gen; out[String(_pn)]=_v; }
-                else if(_seen[String(_pn)]===_gen){ out[String(_pn)]=_v; }
-              }catch(e){ out[String(_pn)]=_v; }
+                const _own=(((window.__l2StateOwners||{})[sk.key])||null);
+                if(_own && Object.prototype.hasOwnProperty.call(_own, String(_pn))){
+                  const _ov=Number(_own[String(_pn)]);
+                  if(isFinite(_ov)) out[String(_pn)]=_ov;
+                }
+              }catch(e){}
             }
           }
         }catch(e){}
         return Object.keys(out).length? out : null;
       }catch(e){}
       return null;
+    };
+    /* owner 授予（唯一授予点：play(g) 进动作时调用）。
+       只对「g 本身是 endValues 的键」的参数授予，值取该动作自己的 endValues[g]。 */
+    const _grantStateOwnersFor=(g)=>{
+      try{
+        if(!g) return 0;
+        const _beh=(typeof window.__l2Behavior==='function')?window.__l2Behavior(sk.key):null;
+        const _sp=(_beh&&_beh.stateParams)||null;
+        if(!_sp) return 0;
+        const _all=(window.__l2StateOwners=window.__l2StateOwners||Object.create(null));
+        let _own=_all[sk.key]; if(!_own) _own=_all[sk.key]=Object.create(null);
+        let n=0;
+        for(const _pn in _sp){
+          const _ev=(_sp[_pn]||{}).endValues;
+          if(!_ev || typeof _ev!='object') continue;
+          if(!Object.prototype.hasOwnProperty.call(_ev, g)) continue;
+          const _v=Number(_ev[g]);
+          if(!isFinite(_v) || Math.abs(_v)<=1e-6) continue;
+          _own[String(_pn)]=_v; n++;
+        }
+        return n;
+      }catch(e){ return 0; }
     };
     /* 只读出口：`__l2TruthFor(g)` —— `_truthStateFor` 的验收入口（§290）。
        ⚠️ 纯只读，与产品路径共用同一个函数。 */
@@ -7978,6 +8009,7 @@ mm._startMotion=(m,onFinished)=>{ try{ m.setFinishedMotionHandler(onFinished); }
            而 `stateApply` 每帧从 pins 重申，写在前面就能覆盖动作自己的曲线残留。
            ⚠️ **只写「本动作真源表态过的」**（`_truthStateFor(g)`），不碰其它参数 ——
               与 `captureActionState` 的判据完全一致，不会把形态开关粘住。 */
+        try{ _grantStateOwnersFor(g); }catch(e){}
         try{
           const _ownTruth=_truthStateFor(g);
           if(_ownTruth){ for(const k in _ownTruth){ if(stateParams.size && !stateParams.has(String(k))) continue; actionStatePins[k]=_ownTruth[k]; } }
@@ -10457,10 +10489,10 @@ window.__l2MotionTime = function(){
              不这么做的话，重置把参数设回 0 后，下一帧又被钉回 1（符纸永远清不掉）。
              见 :5576 那段注释。 */
           try{
-            /* 标记「下一次 captureActionState 是重置触发的，要跳过」 */
+            /* 🔴 2026-12-16：清空 owner（取代代次计数）；跳过重置触发的第一次 captureActionState */
+            window.__l2StateOwners=window.__l2StateOwners||Object.create(null);
+            window.__l2StateOwners[_sk]=Object.create(null);
             window.__l2ResetSkipCapture=1;
-            window.__l2StateHoldGen=(window.__l2StateHoldGen||0)+1;
-            window.__l2StateHoldGenSeen=Object.create(null);
           }catch(e2){}
           saved.push('pin 表清除 '+_p);
         }catch(e){}

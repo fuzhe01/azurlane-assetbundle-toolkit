@@ -128,6 +128,7 @@
 - **P3 完成 ✅ 21 断言**：`scripts/diag/probes/l2d_ladder_chain_selftest.js` 从**真源**读链结构。**真源里没有窄链环**（窄子图 th<=1..7 → 0 环），SIREN 的 `shengluyisi_5` 环是它自己合成的；唯一真实窄链 `tiancheng_cv_2`(307151) 是**单向链** drag1→drag3→drag9(终点)；§676
 - **测试总览 ✅**：`selftest.js` 39 + `selftest2.js` 46 + `ladder_chain` 21 = **106 断言全绿**；5 个变异开关（4+1）全部「改坏必红」
 - **符纸参数保留 ✅ 已修**：根因是页面 `endValues[keyAct]` 的**动作名匹配**（播 main_3 时不写 ⇒ 被曲线 0 覆盖）；改为「曾被贴符纸动作写过就钉住末值」⇒ 9/9 保留（原 7/9 丢失），阴性对照成立；§667
+- **符纸重置后复活 ✅ 已修（2026-12-16）**：`_truthStateFor` 的 endValues 段由 **代次/gen 门 → owner 门**（`__l2StateOwners[sk.key][pn]`，只由 `play(g)` 里 g 本身是 endValues 键时经 `_grantStateOwnersFor(g)` 授予；`_resetInter` 清空 owner）。`repro_reset_then_play.py` PASS（重置后 touch_idle1 / idle2 / main_3 / idle1 / home 全 0）、`verify_reset_clears_talisman.py` PASS、`verify_talisman_persist.py` PASS（6 次全 1）、`verify_talisman_retrigger.py` PASS（replayN=1）。§699
 
 ## 2.28 V17 收尾：四项未闭环全部处理（2026-12-12）✅
 

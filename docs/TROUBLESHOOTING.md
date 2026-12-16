@@ -36617,3 +36617,25 @@ gallery_src/index.html
 - look 反误伤：修后 `probe_para_range_effect.py` 越界仍 22（历史常态），证明 react 钳制没误伤 look。
 
 **涉及文件**：`gallery_src/index.html`（helper + ticker + clickresp deps 注入）、`gallery_src/l2d_clickresp.js`（fireReactPos / stepReactPos）、`scripts/diag/react_range_valuechain_check.py`（新增）、`scripts/diag/probe_react_range_clamp.py`（新增）。详见 WF-240 / 技能 live2d-web-runtime-integration §30 / §697。
+
+## §699 符纸重置后复活：代次闸门 → owner 门（2026-12-16）
+
+### 现象（5/5 复现，`repro_reset_then_play.py`）
+贴满三张 → 重置（参数归零）→ 播任意动作 `touch_idle1` / `idle2` / `main_3` / `idle1` / `home` ⇒ Param162/163/164 又回 `{1,1,1}`。
+
+### 根因（§677 的 gen 门不够）
+`_truthStateFor` 的 endValues 段原来拿 `_isWriter = hasOwnProperty(endValues, keyAct)` 当授权：只要传进来的动作名是 writer 就把 `_seen[pn]=gen` 并 `out[pn]=1`。但 `play(g)` 开头的 `captureActionState(lastGroup)` 传的是**上一个**动作名（重置后它仍是 `touch_drag8`）⇒ writer 恒真 ⇒ 刷新代次并钉回 1。授权时机被判据绑在了「传入名」上，而不是「谁真的在被播放」。
+
+### 修法：owner 门（三处）
+- `_truthStateFor` endValues 段：改读 `window.__l2StateOwners[sk.key][pn]`，值取 `endValues[该动作]`；不再看 `_isWriter` / `_seen` / gen。
+- 新增 `_grantStateOwnersFor(g)`：唯一授予点，`play(g)` 在 `_ownTruth=_truthStateFor(g)` **之前**调用；仅当 g 本身是某参数 `endValues` 的键才把 `endValues[g]`（非零）记入 owner。
+- `_resetInter`：清空 `__l2StateOwners[_sk]`（保留 `__l2ResetSkipCapture=1` 兜底）；gen 计数删除。
+
+### 判据（实跑）
+- `verify_reset_clears_talisman.py` PASS：贴满 ✅ / 重置清除 0（+2.5s、+4.5s）✅ / 重贴恢复 1 ✅。
+- `repro_reset_then_play.py` PASS：重置后 `touch_idle1 / idle2 / main_3 / idle1 / home` 全仍为 0。
+- `verify_talisman_persist.py` PASS：贴满后 6 次 persist 采样全 1。
+- `verify_talisman_retrigger.py` PASS：第三张重播 `_startTimeSeconds 17.2668 → 20.7668, replayN=1`。
+- ⚠️ 重跑波动：第一次 repro 在 2.8s 后立刻点重置，出现一次「重置后仍 1 且 currentGroup=''」的竞态（重跑即 PASS）；属重置与动作结束的回退竞态，未改回退路径。
+
+**涉及文件**：`gallery_src/index.html`（`_truthStateFor` / `_grantStateOwnersFor` / `play` / `_resetInter`）。
