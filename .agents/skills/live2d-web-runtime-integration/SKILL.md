@@ -1,7 +1,7 @@
 ---
 name: live2d-web-runtime-integration
 description: 在网页里集成 Live2D Cubism Web 运行时做模型渲染与动作播放（pixi 6.5.2 + live2dcubismcore 5.1.0 + pixi-live2d-display 0.4.0 组合），覆盖 model3.json 加载、动作触发（startMotion 传参陷阱）、按部位点击触发（HitAreas 命中判定）、模型尺寸与 fit 基准、交互层反模式、内存销毁与无头 CDP 验证判据，**以及"点模型说话 + 台词字幕"层（§9：语音被下一条动作 dispose、首播竞态、按皮肤序号取词、正文与音频同源、字幕要在全屏目标内、开关验收要反向证据、"这一格没声"要先分清是没接上还是上游没下发）**，**以及逐帧探针的仪器体检前置（§25：十三条仪器 bug，含「手动 `im.update` 步进不能代替自然播放」与「冻结后首帧 extract 仍会推进一次，必须先丢弃一帧」、出帧源解耦、采样点挂 `coreModel.update` 入口、保活必须周期重发、坐标只许用页面出口、`stringify` 丢 undefined 键、pins 对比须先让渡）**，**以及「模型少了一个部件」的定性流程（§27：不透明度绑定反查必须带阳性对照、几何镜像配对区分「有件但关着」与「真的缺件」、真实播放态不冻结审计回答观感、像素差分不能当缺件证据、canvas rect 只许问页面、`getParameterId` 不存在、`getParameterIndex` 越界返回 count）**。当需要让 .moc3/.model3 模型在浏览器里"真的动起来"、或反馈"模型不动/乱抖/点不出动作/显示不全/少一只鞋少一条腿/某个部位消失"、或要在国内网络下载 Live2D 运行时库时使用。触发词：Live2D 网页播放、Cubism 运行时、pixi-live2d-display、Live2DModel 动作、模型点不动、idle 不播、HitAreas 点击、播完动作就卡死、判定区全丢、参数残留复位、模型画面是碎片堆、部件乱叠在一起、贴图错绑、Textures 顺序、加载成功但画面错乱、话没说完就被掐、一点声音都没有、台词字幕、点立绘出声、全屏没字幕、有声没字幕、audio 播放器看不见、逐帧探针、出帧源、1Hz 节流、fps 假绿、探针仪器坏了、部位消失、少一只鞋、少一条腿、部件是不是丢了、参数反查、不透明度绑定、镜像配对、参数效果测量、冻眨眼、相对阈值、整模重建。不适用于 Live2D 模型文件的 AssetBundle 逆向还原（那是 unity-assetbundle-painting-restore）与纯截图导出（headless-chrome-cdp-batch-export）。
-version: 1.10.143
+version: 1.10.144
 ---
 
 # Live2D 网页运行时集成
@@ -7143,3 +7143,21 @@ type:7 空壳  依赖 _listenerTrigger（live2ddrag.lua:1109-1112），全库 0 
 - 复现脚本 `scripts/diag/repro_reset_then_play.py`：贴满 → 重置 → 逐个播 `touch_idle1 / idle2 / main_3 / idle1 / home`，五个都仍 0 才 PASS。
 - 回退不丢：`verify_talisman_persist.py`（6 次采样全 1）；重置清空：`verify_reset_clears_talisman.py`；再贴能回到 1：`verify_talisman_retrigger.py`（replayN=1）。
 - 重置与动作结束回退有竞态（点重置时动作还没结束，可能读到 currentGroup=''），探针里不要以单次读数定性，重跑复验。
+
+## §47 跨动作状态从「补丁闸门」升级为「有主人的容器」三件套（2026-12-16，version 1.10.144）
+
+### 适用判断
+- §46 的 owner 门 + `__l2ResetSkipCapture` 只堵住授予点的一种误判，仍是**散落在计数器/一次性标记里的补丁**：同类「重置后复活」「动作结束回退」会换个入口重犯。
+- 要**系统性**消除整类参数状态 bug（值 / 主人 / 归位语义统一），用本节三件套，不要再叠闸门。
+
+### 三件套（各自独立、可单测）
+1. **纯函数判 writer**（`l2d_param_flag.js`）：把 `updateParameterUpdateFlag` 按真源 `live2dpainting.lua` 抽成 8 分支纯函数；`writesParam(row)` = type 白名单 + 数据回退（`origin==='motion_curve'` / 非空 `endValues` / 非空 `writtenBy`）；`isWriterAction(endValues, action)` 判 owner 授予。
+   ⚠️ **`writesParam` 只能接在 grant 阶段，不能接写回层按参数名过滤** —— zone toggle 参数（Stock1/Stock2/ShoseOff/Cloth*）不在 `stateParams`，按名查会被误杀（§216 已否证）。
+2. **有主人的状态容器**（`l2d_state_store.js`）：每条 = `{value, startValue, owner, src}`；`grant` 写值+主人并同步 `window.__l2StateOwners` 镜像；`reset = value归位 + owner清空`；**没有 owner 的值不参与写回**。`reset` 后只 `set()` 不复活，必须重新 `grant()`。
+3. **页面六处接线**：script 标签 → store 实例 → owner 读值改走 `getOwned` → grant 用真 writer + `writesParam` → 删掉 `__l2ResetSkipCapture`/`__l2StateHoldGen` 两道闸门 → 写回保持单一 `paramExec.put`（靠 pins 无主人不进写回，新增 put 会造成双写、破坏 census「distinct callers=1」）。
+
+### 判据（比 §46 更严：必须带负面对照）
+- 单测：`test_param_flag.py` 11/11、`test_state_store.py` 6/6；取值链 `writes_param_valuechain_check.js <skin>` 打印每级实际值（AGENTS 6.6「先跑取值链再写页面」）。
+- 活体：`verify_state_store_talisman.py` 五步 —— 贴满→重置→播 idle21 **不复活**→重贴恢复→**负面对照**（reset 后手动 grant owner，播 idle21 应复活=1）。阴性必须复活才证明前四步的绿不是恒绿（AGENTS 6.5）。
+- **可见外置 Edge**：判据脚本设 `AL_HEADED=1`，`gallery_ui_shots.Page` 据此去掉 `--headless=new`（chrome_tree 的 Job Object 强杀兜底照旧生效）；既符合用户「真实浏览器验证」长期要求，又保持 CDP 读 core 内部值的能力。屏幕坐标命中（`__L2_LOCALHITALL`）在无头固定分辨率才准，可见窗口下改用**页面出口 `__l2play(group)`** 直接播 writer 动作，绕开坐标且仍走产品真实 play 链。
+- 残留自检：`Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" | Where-Object { $_.CommandLine -match 'azur\\.diag' }` 必须为空。

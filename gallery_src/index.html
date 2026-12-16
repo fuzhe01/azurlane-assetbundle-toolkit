@@ -735,6 +735,8 @@ function loadSpineRuntime(){
 <script src="./l2d_util.js"></script>
 <script src="./l2d_rows.js"></script>
 <script src="./l2d_target.js"></script>
+<script src="./l2d_param_flag.js"></script>  <!-- 参数写回判定纯函数（真源8分支，方案①） -->
+<script src="./l2d_state_store.js"></script>  <!-- 状态参数容器 value/startValue/owner（方案②） -->
 <script src="./l2d_relation.js"></script>
 <script src="./l2d_look.js"></script>
 <script src="./l2d_uictrl.js"></script>
@@ -5399,6 +5401,22 @@ try{
        ```
        ⚠️ 键统一用 `String(...)`：导出侧把 int 键写成字符串（`{'1': 0}`）。
        ⚠️ 只收 `typeof v==='number'`，与旧行为一致（不把非数值塞进 pins）。 */
+    /* ═══ 2026-12-16 方案②：状态参数容器（有主人的值，对齐 SIREN machine.parameterValue）═══
+       ## 作用
+       符纸类状态参数（Param162/163/164）的当前值存进容器 {value,startValue,owner}：
+         · 只有真 writer 动作开播才 grant(owner) ⇒ 有主人才能进写回层
+         · 重置 = reset()（value 归位 + owner 清空）⇒ 残留 capture/play(lastGroup) 读不到旧值
+       ⇒ 结构性消掉 `__l2StateHoldGen` / `__l2ResetSkipCapture` 两道补丁闸门。
+       ## 兼容性
+       容器 grant() 会自动同步 `window.__l2StateOwners` 镜像（旧四条判据按该名读）。
+       ## startValue
+       符纸类默认关（0）；无 moc 默认值依赖，避免引入 TDZ / API 不确定性。 */
+    const _l2StateStore=(window.L2DStateStore&&window.L2DStateStore.createStateStore)
+      ? window.L2DStateStore.createStateStore({
+          startValueFor: (model, pid) => 0,
+        })
+      : null;
+    try{ window.__l2StateStoreRef=()=>_l2StateStore; }catch(e){}
     /* `_idleNumOf` 已迁入 l2d_util.js（纯正则，零依赖；用 window 直取，无 TDZ） */
     const _idleNumOf=(window.L2DUtil&&window.L2DUtil._idleNumOf)||((g)=>{
       const m=/^idle(\d*)$/.exec(String(g||'')); if(!m) return null;
@@ -5668,11 +5686,18 @@ try{
                  只读 owner、不看 keyAct ⇒ 离开动作的残留调用不再能授予资格。
                  重置清空 owner ⇒ 非 writer 动作播多少遍都不复活；再点符纸区（播 writer）重新授予。 */
               try{
-                const _own=(((window.__l2StateOwners||{})[sk.key])||null);
-                if(_own && Object.prototype.hasOwnProperty.call(_own, String(_pn))){
-                  const _ov=Number(_own[String(_pn)]);
-                  if(isFinite(_ov)) out[String(_pn)]=_ov;
+                let _ov=null;
+                if(_l2StateStore){
+                  /* 方案②：容器为权威 —— getOwned 只在有主人时给值，重置清空 owner 后恒读不到 */
+                  _ov=_l2StateStore.getOwned(sk.key, String(_pn), null);
+                }else{
+                  /* 回退（模块未加载）：旧裸镜像读法 */
+                  const _own=(((window.__l2StateOwners||{})[sk.key])||null);
+                  if(_own && Object.prototype.hasOwnProperty.call(_own, String(_pn))){
+                    _ov=Number(_own[String(_pn)]);
+                  }
                 }
+                if(_ov!==null && isFinite(_ov)) out[String(_pn)]=_ov;
               }catch(e){}
             }
           }
@@ -5689,16 +5714,35 @@ try{
         const _beh=(typeof window.__l2Behavior==='function')?window.__l2Behavior(sk.key):null;
         const _sp=(_beh&&_beh.stateParams)||null;
         if(!_sp) return 0;
-        const _all=(window.__l2StateOwners=window.__l2StateOwners||Object.create(null));
-        let _own=_all[sk.key]; if(!_own) _own=_all[sk.key]=Object.create(null);
+        /* 未用容器时的裸镜像回退（模块未加载） */
+        let _mirrorOwn=null;
+        if(!_l2StateStore){
+          const _all=(window.__l2StateOwners=window.__l2StateOwners||Object.create(null));
+          _mirrorOwn=_all[sk.key]; if(!_mirrorOwn) _mirrorOwn=_all[sk.key]=Object.create(null);
+        }
+        /* 方案①纯函数：owner 资格 = g 是 endValues 的键（真 writer 动作） */
+        const _isWriter=(window.L2DParamFlag&&window.L2DParamFlag.isWriterAction)
+          || ((ev,a)=>!!(ev&&typeof ev==='object'&&a!=null&&Object.prototype.hasOwnProperty.call(ev,String(a))));
+        /* 方案③ type 白名单：纯记账参数(type 3/4/6/9/11/12/16)不配获得 owner ⇒ 不进写回层。
+           本页行为行没有 type 字段 ⇒ writesParam 按数据证据(origin/endValues/writtenBy)回退。
+           ⚠️ 必须接在 grant 阶段(这里遍历的是行为行 stateParams)，不能接在写回层按参数名过滤：
+              zone toggle(Stock1/ShoseOff/Cloth1)不在 stateParams 里，按名查会被误杀(§216 陷阱)。
+           模块未加载时回退恒 true，保持旧行为。 */
+        const _writes=(window.L2DParamFlag&&window.L2DParamFlag.writesParam)||(()=>true);
         let n=0;
         for(const _pn in _sp){
-          const _ev=(_sp[_pn]||{}).endValues;
-          if(!_ev || typeof _ev!='object') continue;
-          if(!Object.prototype.hasOwnProperty.call(_ev, g)) continue;
+          const _row=_sp[_pn]||{};
+          if(!_writes(_row)) continue;
+          const _ev=_row.endValues;
+          if(!_isWriter(_ev, g)) continue;
           const _v=Number(_ev[g]);
           if(!isFinite(_v) || Math.abs(_v)<=1e-6) continue;
-          _own[String(_pn)]=_v; n++;
+          if(_l2StateStore){
+            _l2StateStore.grant(sk.key, String(_pn), _v, String(g), 'grant');
+          }else{
+            _mirrorOwn[String(_pn)]=_v;
+          }
+          n++;
         }
         return n;
       }catch(e){ return 0; }
@@ -6435,19 +6479,15 @@ try{
           `touch_idle24→KissShow=0` 的唇印留/擦行为**不受影响**（它们是真源表态过的）。 */
     const captureActionState=(g)=>{
       const truth=_truthStateFor(g);
-      /* 🔴 2026-12-13：重置代次闸门（第二条写 pins 的路径）。
-         用户点重置后 `play(idle21)` 会触发「离开 touch_drag8」⇒ 本函数被调用 ⇒
-         `_truthStateFor("touch_drag8")` 因为 _isWriter 会刷新代次并把 Param162=1 写进 pins
-         ⇒ 符纸复活。
-         ⇒ 重置后**第一次** captureActionState 必须跳过（那是重置触发的离开，不是用户操作）。
-         用 `__l2ResetSkipCapture` 标记：重置时置 1，本函数消费后清零。 */
-      try{
-        if(window.__l2ResetSkipCapture){
-          window.__l2ResetSkipCapture=0;
-          window.__l2ResetSkipCaptureHit=(window.__l2ResetSkipCaptureHit||0)+1;
-          return;
-        }
-      }catch(e){}
+      /* ═══ 2026-12-16 方案②③：删除 `__l2ResetSkipCapture` 闸门 ═══
+         ## 旧实现（补丁）
+         点重置 → play(idle21) 触发「离开 touch_drag8」→ 本函数被调 →
+         `_truthStateFor("touch_drag8")` 因 _isWriter 把 Param162=1 写进 pins → 符纸复活。
+         ⇒ 用标记跳过重置后第一次 capture（粗暴跳过整个 capture，连心形也误伤）。
+         ## 新实现（建模）
+         `_truthStateFor` 已改走容器 `getOwned()`：重置 = 容器清空 owner + 值归位 ⇒
+         本函数即使被重置触发，对符纸参数也**读不到值** ⇒ 什么都不写 ⇒ 不复活。
+         ⇒ 闸门由"数据本身没有主人"这一事实取代，无需跳过标记。 */
       if(truth){
         /* ═══ 🔴 2026-12-03 加固：只允许 `stateParams` 登记的「真状态参数」入 pin ═══
            ## 事故（用户报「刷新后分屏线拖不动」）
@@ -10485,14 +10525,18 @@ window.__l2MotionTime = function(){
           if(as){ for(const k in as){ delete as[k]; _p++; } }
           const cs=(window.__costumePinsByModel||{})[_sk];
           if(cs){ for(const k in cs){ delete cs[k]; _p++; } }
-          /* 🔴 2026-12-13：递增「状态钉住代次」—— 让 _truthStateFor 的 endValues 钉住失效。
-             不这么做的话，重置把参数设回 0 后，下一帧又被钉回 1（符纸永远清不掉）。
-             见 :5576 那段注释。 */
+          /* ═══ 2026-12-16 方案②③：重置 = 容器归位（value=startValue + owner 清空）═══
+             旧实现用代次计数 + `__l2ResetSkipCapture` 两道补丁闸门。
+             容器 reset() 同时完成「值归位」+「owner 清空」：之后 _truthStateFor 的
+             getOwned 恒读不到符纸值 ⇒ 残留 capture/play 不再能复活，闸门可删。 */
           try{
-            /* 🔴 2026-12-16：清空 owner（取代代次计数）；跳过重置触发的第一次 captureActionState */
-            window.__l2StateOwners=window.__l2StateOwners||Object.create(null);
-            window.__l2StateOwners[_sk]=Object.create(null);
-            window.__l2ResetSkipCapture=1;
+            if(_l2StateStore){
+              _l2StateStore.reset(_sk);
+            }else{
+              /* 回退（模块未加载）：裸镜像清空 */
+              window.__l2StateOwners=window.__l2StateOwners||Object.create(null);
+              window.__l2StateOwners[_sk]=Object.create(null);
+            }
           }catch(e2){}
           saved.push('pin 表清除 '+_p);
         }catch(e){}

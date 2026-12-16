@@ -23190,7 +23190,7 @@ AlInteractive 原来是 [DefaultExecutionOrder(30000)] —— 在整条链**之�
 - iles/il2cpp/libil2cpp.so(116MB) + global-metadata.dat(v31,17MB)，**项目自带**
 - py -3 scripts/diag/il2cpp_api.py type Live2dChar → index 738，35 方法：
   - LateUpdate @0x3b83a81 **790B**：遍历参数数组逐个写值(反汇编见 [rax+0x18] 循环 +
-     x59ddeeb 写入调用) —— 这正是我们花几十轮才搞清的"参数应用"核心
+    0x59ddeeb 写入调用) —— 这正是我们花几十轮才搞清的"参数应用"核心
   - SetParameterValue @0x3b83a6d(20B)、AddParameterValue(2个重载)、ChangeParameterData(149B)
   - SetParaRange @0x3b83658(85B)、GetTouchPart @0x3b83290(498B)、GetDragPart @0x3b83482(470B)
   - SetCenterPart @0x3b830bb(431B)、FixedReactRange @0x3b83d97(346B)
@@ -34576,16 +34576,23 @@ idle_on=[0] 的行才会 reactConditionFlag = true ⇒ 暂停跟随。
 3. **`react_condition` 那 57 行确实是真缺口**：我们没实现「切待机变体时暂停 react_pos」。
    但影响面只有 56 个皮肤，且只在 `idleIndex != 0` 时生效。
 
-### 如果要做这一层（未做，需先确认）
+### 如果要做这一层（2026-12-16 复核：② 早已完成，本条作废）
 ```
 ① 需要拿到「当前 idleIndex」—— 对应页面的 __l2IdleIdx（play() 里由 _idleVariantNo(g) 写入）
-② 需要把 react_condition 导出到产物（当前 ship_l2d_map.json 没有该字段）
+② ~~需要把 react_condition 导出到产物（当前 ship_l2d_map.json 没有该字段）~~
+   ✅ 已完成：导出 scripts/build_ship_l2d_map.py:255-284（只取 idle_on/idle_off 写 extra['react']），
+     消费 gallery_src/index.html:7395-7409（_reactBlockedRaw / _reactBlocked）
+     + :7525（模型级聚合 _l2dIgnoreReact 的第 ③ 条）
+   ⚠️ 原判断「没有该字段」是**单行 JSON 按行 grep 的误判** —— ship_l2d_map.json 只有 1 个换行，
+      Select-String 永远只算 1 行。必须 json.load 逐行统计。详见 §700。
 ③ 在 react_pos 写入处（index.html:9468-9475）加：
    reactConditionFlag = idle_on 不含当前 idx（或 idle_off 含）
    ⇒ 为真则本帧不写 _reactVals
 ```
 ⚠️ 这 57 行全部 `ignore_react=1`，而 react_pos 行全部 `ignore_react=0` ——
    **两批行完全不相交** ⇒ 即使实现，也只影响那 56 个皮肤的 react 反应，不影响 look 跟随。
+   （2026-12-16 用 `json.load` 全量复核成立：57 行全部 ignore_react=1；101 行 react_pos 里
+   ignore_react=1 的 0 行、带 react 的 0 行。）
 
 
 ### 连带：`probe_para_range_effect.py` 不再是判据（2026-12-13）
@@ -35123,11 +35130,16 @@ git show 5d9ac30:scripts/extract_motions.py
 **修复**：在 `STEP_EPS = 1e-6` 之后补回两个定义（默认值与原始一致）。
 **验证**：`L2D_MOTION_SEGTYPE=1 L2D_MOTION_LINEAR=0` 下 import 成功（修前 NameError）。
 
-### 仍未解：阶梯判据为什么没命中
+### 仍未解：阶梯判据为什么没命中 → ✅ 2026-12-16 已定论（取证见 §700）
 `:308` 的判据（段起点键三个浮点字段同时 ≈0）在 `USE_LINEAR` 判断**之前**，
 理论上该命中，实测 main_2 输出 0 个 type=2。
 ⚠️ 对**恒值曲线**（Param162 全程 0）阶梯与线性结果相同，所以此处无实际影响。
-对**真跳变曲线**是否有影响，需单独取证（本轮未做）。
+
+**定论（2026-12-16）**：真正「没命中」的是**第二处**判据 `extract_motions.py:534`
+（多项式 A·dt³ / B·dt² / C 三者皆 0），不是 `:462`。`:472 if USE_LINEAR or by1 is None or clipped:`
+在它**之前**提前 `continue`，当年 `USE_LINEAR=True` 时所有段根本走不到 `:534` ⇒
+「没命中」是早退造成的假象，不是判据本身失效。配方 B（`USE_LINEAR=False`，2026-12-13
+`6008ed0`）已绕开。全库实测：type=2 阶梯段 3,734,421（19.67%）、覆盖 242/266 模型、漏判 0。
 
 
 ## §671 全库状态位需求定量：7048 个参数确实需要（符纸只是其中 3 个）
@@ -36639,3 +36651,137 @@ gallery_src/index.html
 - ⚠️ 重跑波动：第一次 repro 在 2.8s 后立刻点重置，出现一次「重置后仍 1 且 currentGroup=''」的竞态（重跑即 PASS）；属重置与动作结束的回退竞态，未改回退路径。
 
 **涉及文件**：`gallery_src/index.html`（`_truthStateFor` / `_grantStateOwnersFor` / `play` / `_resetInter`）。
+
+## §700 react_condition 导出复核 + 阶梯段判据全库取证（两条“未做”结案）
+
+### 一、结论先说
+两条都不是缺陷：**react_condition 的导出与消费端早已到位**；**阶梯判据对真跳变曲线 0 漏判**。
+本节取代 §670 里的“仍未解”与旧待办“② 把 react_condition 导出到产物”。
+
+### 二、react_condition：导出 ✅ 消费 ✅，只是与“跟随”零交集
+**教训（上一轮判错一次）**：`Output/gallery_v2/ship_l2d_map.json` 是**单行 JSON**
+（1,761,582 字节、全文只有 1 个换行），`Select-String` / 按行 grep **永远只算 1 行**
+⇒ 必然误判“字段没导出”。**必须 `py -3` + `json.load` 统计。**
+
+实测（json.load 全库）：
+```
+模型 142、总行 3934
+带 react 字段：57 行 / 57 模型，**全部 ignore_react=1**
+  kind 分布：action 43 / circle 10 / drag 3 / type7 1
+react_pos 行：101 行 / 30 模型
+  · 其中 ignore_react=1 的：0 行
+  · 其中带 react 的：0 行
+ignore_react=1：3789 行 / 141 模型（其中带 react 的 57 行）
+```
+⇒ §670 旧文里“57 行全部 ignore_react=1、react_pos 行全部 ignore_react=0、两批完全不相交”**实测成立**。
+
+- **导出端**：`scripts/build_ship_l2d_map.py:255-284` —— 读 `row.get('react_condition')`，
+  只取 `idle_on` / `idle_off` 两个 list 写进 `extra['react']`。
+- **消费端**：`gallery_src/index.html:3561` fetch `./ship_l2d_map.json?v=ASSET_VER`
+  → `:3565` 整体灌入 `KEY2ROWS_CACHE`（行对象原样保留，`react` 随之进入）；
+  `:7395-7409` `_reactBlockedRaw` / `_reactBlocked`；`:7476-7529` `_l2dIgnoreReact` 聚合，
+  第 ③ 条 `:7525 if(r && r.react && _reactBlockedRaw(r)) return true;`；
+  出口 `:7530 window.__l2IgnoreReactAgg`；另有消费点 `:7627`、`:14113`。
+- **真正的定位**：`react_condition` 只作用于 `ignore_react=1` 的行，与 101 行 `react_pos`
+  （鼠标跟随）**零交集** ⇒ 它对“跟随”零影响，只在 `_l2dIgnoreReact` 的模型级聚合里起作用
+  （该帧有 ignore_react 行被按/在追目标/react_condition 命中 ⇒ 全模型 react_pos 暂停跟随）。
+
+### 三、阶梯段判据：全库 19.67% 是阶梯，漏判 0
+两处写 `type=2` 的判据（都在 `scripts/extract_motions.py`）：
+
+| 位置 | 判据 | 优先级 |
+|---|---|---|
+| `:462` | 段起点键三个浮点字段 `(ins0, outs0, t3_0)` 同时 ≈0（`STEP_EPS=1e-6`） | **最优先**，命中即 continue |
+| `:534` | 多项式 `A·dt³` / `B·dt²` / `C` 三者皆 0（相对容差 `SEG_TOL=1e-6`）；内层 `abs(dv) > SEG_TOL*scale*dt` 才是阶梯 | 只有 `:462` 未命中才走 |
+
+**§670「没命中」的真相**：`:472 if USE_LINEAR or by1 is None or clipped: continue` 在 `:534`
+之前早退 —— 当年 `USE_LINEAR=True`，所有段都走不到 `:534`。配方 B（`USE_LINEAR=False`，
+2026-12-13 `6008ed0`）已绕开。
+
+全库实测（判据读**产物载荷**，不看状态标签）：
+```
+motion3 文件 8298，模型 266，解析失败 0，总段数 18,986,119
+  type=0 线性   10,648,801  (56.09%)
+  type=1 贝塞尔  4,602,897  (24.24%)
+  type=2 阶梯    3,734,421  (19.67%)
+含阶梯段的模型 242（前五 jinjiang_2 261781 / banerwei_3 134607 / qianjian_2 100065 /
+                  maliluosi_3_doa 93682 / sailimiye_2 88597）
+=== :534 漏判检查 ===
+贝塞尔实为阶梯（漏判候选）: 0
+贝塞尔实为整段定值: 0
+```
+漏判判据：type=1 段若 `|c1x-t0|<1e-5 && |c2x-t1|<1e-5 && |v1-v0|>1e-4`
+⇒ 本该 type=2 却写成 type=1。4,602,897 个贝塞尔段 **0 命中**。
+
+### 四、判据的区分力：阴性对照（照 §675 范式）
+⚠️ **只查「控制点退化成阶梯」抓不到“丢失”形态**：把 `:462` 改成 `if False:` 后，
+那批瞬切段退化成 `type=0` 线性“滑过”，控制点根本不存在 ⇒ 形态判据一律查不到。
+实测单模型 `feiteliekaer_4`：type=2 从 **50081 掉到 5800**，而形态判据照样 PASS。
+⇒ 已在 `scripts/diag/audit_motion_segtype.py` 补第二条判据 `--min-step-ratio`（阶梯段占比下限）。
+
+| 侧 | 输入 | 阶梯占比 | 结果 |
+|---|---|---|---|
+| 阳性 | `Output/Live2D`（生产配方） | 15.79%（单模型）/ 19.67%（全库） | `[PASS]`，exit 0 |
+| 阴性 | `.diag/segtype_mutant/out`（`:462` 改 `if False:`） | 1.83% | `[FAIL]`，exit 1 |
+
+阴性侧做法：复制脚本 → 正则替换判据 → 跑 `--name feiteliekaer_4 --out .diag/segtype_mutant/out`
+（**不写正式目录**）→ 跑探针 → 删除变体（`scripts/_mut_extract_motions.py` 已清，残留 0）。
+
+### 五、脚本
+`scripts/diag/audit_motion_segtype.py`（新增，入库）：
+```
+py -3 scripts/diag/audit_motion_segtype.py                            # 全库，exit 0 = PASS
+py -3 scripts/diag/audit_motion_segtype.py --model feiteliekaer_4     # 单模型
+py -3 scripts/diag/audit_motion_segtype.py --min-step-ratio 0.19      # 带占比下限（回归用）
+```
+退出码：0 = PASS / 1 = FAIL / 2 = 找不到文件。
+
+**motion3 `Segments` 格式（别再踩）**：扁平数组 `[t0, v0, type, t1, v1, type, ...]`，
+首两元素为首点，之后每段**先一个 type 再跟数据**；**type 决定段长：0/2/3 各 3 元素，1（贝塞尔）7 元素**。
+⚠️ 2026-12-16 第一版探针按“每 3 元素一段”解析，把时间值当成了 type，输出一堆 `type=178.83` 的垃圾。
+
+**涉及文件**：`scripts/diag/audit_motion_segtype.py`（新增）、`docs/TROUBLESHOOTING.md`。
+
+## §701 符纸「重置后复活」结构性重构：三方案全做 + 负面对照（2026-12-16）
+
+### 问题
+用户报告「重置功能无法清除符纸状态，符纸一直存在无法消除」；§699 用 owner 门取代代次门后，
+仍然是**补丁式**修法——授权语义散在 `__l2StateHoldGen`（计数器）与 `__l2ResetSkipCapture`
+（一次性跳过标记）里，同类「状态复活」换个入口就会重犯。
+
+### 根因
+1. 旧实现把状态值当成散落的裸数字（`endValues` / `actionStatePins` / `__l2StateOwners`），
+   「谁写的 / 重置后归哪」没有落在数据上，只能靠闸门在事件层打补丁。
+2. `writesParam` 判定若接在写回层**按参数名过滤**，会误杀 zone toggle 参数
+   （Stock1/Stock2/ShoseOff/Cloth1~3 不在 `stateParams` 里）——§216 已否证此路。
+
+### 修法（三方案）
+- **方案①** 纯函数 `gallery_src/l2d_param_flag.js`：`updateParameterUpdateFlag` 按真源
+  `live2dpainting.lua` 抽成 8 分支；`writesParam(row)` = type 白名单 ∪ 数据回退
+  （`origin==='motion_curve'` 或非空 `endValues` / `writtenBy`）；`isWriterAction` 判授予。
+- **方案②** 状态容器 `gallery_src/l2d_state_store.js`：每条 = `{value,startValue,owner,src}`，
+  `grant` 写值+主人并同步 `window.__l2StateOwners` 镜像（只读投影，产品逻辑一律读容器）；
+  `reset = value 归位 + owner 清空`；**没有 owner 的值不参与写回**。
+- **方案③** `gallery_src/index.html` 六处接线：script 标签 / store 实例 / owner 读值走
+  `getOwned()` / grant 用真 writer + `writesParam` / 删两道旧闸门 / 写回仍走单一 `paramExec.put`。
+  ⚠️ `writesParam` 只在 grant 阶段过滤，**不在写回层按名过滤**（否证见根因 2）；
+  写回层不再新增 put，否则双写、破坏 census「distinct callers=1」。
+
+### 判据（含阴性对照，AGENTS 6.5）
+- 单测：`test_param_flag.py` 11/11、`test_state_store.py` 6/6。
+- 取值链：`writes_param_valuechain_check.js ougen_8` → 21 项 `stateParams` 全 `writesParam=true`
+  （含心形/唇印 BoobHeart/ButtHeart1/ButtHeart2/KissShow），证明接在 grant 阶段不误杀。
+- 活体 `verify_state_store_talisman.py`（**可见外置 Edge**，`AL_HEADED=1`）：
+  贴满 touch_drag8 → 重置 → 播 idle21 **不复活** → 重贴 touch_drag8 恢复 →
+  **阴性对照** reset 后手动 `grant(owner)` 再播 idle21 **应复活**。实测 5/5 PASS，Edge 0 残留。
+  阴性必须复活才证明前四步的绿不是恒绿（owner 清空确实是因果，不是旁观的投影）。
+- 浏览器模式：旧 `verify_reset_clears_talisman.py` 靠屏幕坐标点 zone，可见窗口下
+  `__L2_LOCALHITALL` 恒 `NO_ZONE`（无头固定分辨率才命中）；改用页面出口 `__l2play(group)`
+  直接播 writer 动作，既走真实 play 链又不依赖屏幕坐标。`gallery_ui_shots.Page` 加
+  `AL_HEADED=1` 去掉 `--headless=new`，走 chrome_tree Job Object 兜底，符合「外置浏览器验证」长期要求。
+
+### 涉及文件
+`gallery_src/l2d_param_flag.js`、`gallery_src/l2d_state_store.js`、`gallery_src/index.html`、
+`scripts/diag/test_param_flag.py`、`scripts/diag/test_state_store.py`、
+`scripts/diag/writes_param_valuechain_check.js`、`scripts/diag/verify_state_store_talisman.py`、
+`scripts/diag/gallery_ui_shots.py`、`scripts/deploy_gallery.py`。详见 SKILL §47。

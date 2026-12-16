@@ -24,6 +24,7 @@
 py -3 scripts/diag/verify_reset_clears_talisman.py
 """
 import json
+import os
 import sys
 import time
 
@@ -103,6 +104,8 @@ def show(tag, d):
 
 
 def main():
+    # 2026-12-16：默认走可见外置 Edge（AL_HEADED=1），符合用户"外置浏览器验证"长期要求。
+    os.environ.setdefault('AL_HEADED', '1')
     _kill()
     time.sleep(3)
     import cdp_helper

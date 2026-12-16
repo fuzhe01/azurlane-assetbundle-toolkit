@@ -87,8 +87,14 @@ class Page:
            ⚠️ 连带后果（本轮十四次排除法里有一半要重做）：所有「极简页/对照页稳定 60fps」
            的阴性结论都只观测了 10–12 秒，正好卡在潜伏期内 ⇒ 不能拿来做排除法依据。
         """
-        flags = [CHROME, '--headless=new',
-                 f'--remote-debugging-port={port}', '--remote-allow-origins=*',
+        # 2026-12-16：AL_HEADED=1 走**可见外置 Edge**（用户长期要求：验证用真实浏览器，
+        # 不用内置无头）。headless 与否不影响参数值判据（读 core 数值，非像素可见性），
+        # 但可见模式才是用户真实环境；chrome_tree.launch 的 Job Object 兜底照旧生效。
+        headless = os.environ.get('AL_HEADED', '0') not in ('1', 'true', 'True')
+        flags = [CHROME]
+        if headless:
+            flags.append('--headless=new')
+        flags += [f'--remote-debugging-port={port}', '--remote-allow-origins=*',
                  f'--user-data-dir={profile}', '--no-first-run', '--no-default-browser-check',
                  '--disable-background-timer-throttling']
         if not gpu:
