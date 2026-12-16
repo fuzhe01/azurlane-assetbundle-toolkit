@@ -5,7 +5,7 @@ name_zh: Live2D 动作提取完整性与保真审计
 description: Integrity and fidelity audit for re-exporting Live2D motions from Unity AssetBundles (AnimationClip to motion3.json). Covers enumerating all three clip containers (m_StreamedClip / m_DenseClip / m_ConstantClip) with a binding-count assertion, constant-curve emission checks against moc3 defaults with audio-driven exemptions, unfalsifiable-anchor tests for key field layout, diffing against an external authoritative motion3.json baseline with ceiling-calibrated thresholds, and an env-switch plus byte-identical control-group protocol for removing legacy guardrails. Use when extracting or re-exporting Live2D motion data, when curves go missing, or when users report parts moving independently, unnatural transitions, jittering limbs, wrong easing. Trigger words include motion3.json audit, ConstantClip, genericBindings, bezier control point, tangent field layout, guardrail removal. Not for browser runtime playback (live2d-web-runtime-integration) or static painting restoration (unity-assetbundle-painting-restore).
 description_en: Integrity and fidelity audit for re-exporting Live2D motions from Unity AssetBundles (AnimationClip to motion3.json), covering three-container curve enumeration, constant-curve decisions, field-layout anchor tests, authoritative baseline diffing, and byte-identical control-group guardrail removal.
 description_zh: 从 Unity AssetBundle 重导 Live2D 动作（AnimationClip → motion3.json）时的完整性与保真审计流程。覆盖三容器曲线枚举（m_StreamedClip / m_DenseClip / m_ConstantClip，只读 streamed 会丢 60%+ 绑定）+ 绑定数求和断言、定值曲线可否补入（逐条比 moc3 默认值，音频驱动参数一律豁免）、键记录字段布局的不可钻空子锚点自证（附两个已被推翻的无效判据）、外部权威 motion3.json 基准比对与天花板校准阈值、以及拆历史护栏的 env 开关 + 逐字节对照组协议。当需要重导/校验 Live2D 动作数据、或用户反馈"部件各动各的/过渡像刚学建模的/小臂乱摆/动作太快/曲线少了/像抽一帧"时使用。触发词：Live2D 动作重导、motion3.json 审计、AnimationClip 丢曲线、ConstantClip、DenseClip、genericBindings、贝塞尔控制点、切线字段、参考版比对、拆护栏、A/B 逐字节、空壳动作。不适用：网页侧运行时播放集成（live2d-web-runtime-integration）、静态立绘/Spine 还原（unity-assetbundle-painting-restore）、通用管线安全落地方法论（safe-pipeline-fix-targeted-rerun，本技能第 5 步是它在动作数据场景的特化）。
-version: 1.3.5
+version: 1.3.6
 argument-hint: Point at the model/motion output directory and the clips to audit
 argument-hint-en: Point at the model/motion output directory and the clips to audit
 argument-hint-zh: 给出模型/动作产物目录与要审计的 clip 名
@@ -87,6 +87,24 @@ StreamedClip 的每条键记录是 `index(int32) + 4×float`。**谁是值、谁
 
 等价性实测（与第 4 步的外部参照**逐段**对齐，不是抽样）：4 个 clip / **618 条曲线 0 误差**，且**漏判 0 次**
 （只有少量"贝塞尔被误判成步进"，方向上安全）。
+
+### 补充（2026-12-16 实测）：写 `type=2` 有两处判据，早退会让第二处「看起来没命中」
+
+`extract_motions.py` 里有**两处**可能写 `type=2` 阶梯段，优先级不同：
+
+| 位置 | 判据 | 何时生效 |
+|---|---|---|
+| `:462` | 段起点键 `(ins0, outs0, t3_0)` 三个浮点字段同时 ≈0（`STEP_EPS=1e-6`） | **最优先**，命中即 `continue` |
+| `:534` | 多项式 `A·dt³` / `B·dt²` / `C` 三者皆 0（相对容差 `SEG_TOL`），内层 `abs(dv) > SEG_TOL*scale*dt` 才判阶梯 | **仅当 `:462` 未命中**才走 |
+
+⚠️ **「第二处判据没命中」多半是早退造成的假象，不是判据失效**。`:472 if USE_LINEAR or by1 is None or clipped:`
+写在 `:534` **之前**——`USE_LINEAR=True` 时所有段都到不了 `:534`。本项目 §670 记过一条
+「阶梯判据为什么没命中」，真相就是这条早退（配方 B `USE_LINEAR=False` 后绕开）。
+**排查顺序：先确认执行流真的走到了判据，再怀疑判据本身。**
+
+全库基线（生产配方，判据读**产物载荷**不看状态标签）：18,986,119 段 /
+线性 56.09% / 贝塞尔 24.24% / **阶梯 19.67%（3,734,421 段，242/266 模型）**；
+「贝塞尔控制点退化成阶梯」的漏判候选 **0**。工具 `scripts/diag/audit_motion_segtype.py`。
 
 **为什么必须查这条**：缺了 Stepped，状态选择器参数（多状态值如 `{0,0.3,0.4,0.5,0.7}`）会被线性插值
 滑过作者从没写过的中间值，落进变体的交叉淡入淡出带 ⇒ 部件"虚影/半透明/手势做错"。这类故障的
@@ -255,6 +273,9 @@ A/B 必须等 `currentGroup==clip` 后才计时，否则“参考版尚未起播
 
 ## Pitfalls
 
+- **只查「控制点退化成阶梯」抓不到「丢失」形态（2026-12-16 阴性对照逼出）**：把 `:462` 判据改成 `if False:` 后，那批瞬切段退化成 `type=0` 线性"滑过"——**控制点根本不存在**，形态判据一律查不到，探针照样 PASS。实测单模型 `feiteliekaer_4`：type=2 从 **50081 掉到 5800**，形态判据仍绿。⇒ 段类型审计**必须双判据**：① 形态（贝塞尔实为阶梯）＋ ② **占比下限**（`--min-step-ratio`，从实测基线反推，丢了判据会让占比骤降从而变红）。判据 ① 只能证明「没有误分类」，不能证明「没有丢失」。
+- **单行 JSON 禁用按行 grep（2026-12-16 实锤）**：`Output/gallery_v2/ship_l2d_map.json` 1.76 MB 但**全文只有 1 个换行**，`Select-String` / `grep -c` 永远只算 1 行 ⇒ 必误判「字段没导出」。跨 JSON 产物的字段统计一律 `json.load` + 遍历，禁用行工具。
+- **`docs/TROUBLESHOOTING.md` 里混进 1 个 NUL 字节会让编辑工具把整份当二进制拒绝改**：症状是 `edit`/`apply_patch` 报 `binary file`，而 `Get-Content`/读取一切正常。定位 `[Array]::IndexOf(bytes, 0)` 后把该字节改回 `0x30`（`'0'`）即可，别重写整份文件。
 - **只读 `m_StreamedClip`**：本技能针对的头号系统性错误，一次丢掉 60%+ 绑定，且症状（部件不复位）极易被误判成"插值不对"。
 - **把定值曲线当惰性噪声丢掉**：它是切动作时的复位指令。
 - **给音频/外部驱动参数补常量**：口型补成 1 = 嘴永久张开。豁免清单必须来自 MonoBehaviour 组件清单。

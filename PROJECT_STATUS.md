@@ -1,6 +1,6 @@
 # 碧蓝航线 AssetBundles 解包项目 — 进度总结
 
-**生成时间**: 2026-12-16（新对话入口见 [docs/HANDOVER_20261215_新对话交接.md](docs/HANDOVER_20261215_新对话交接.md)；顶部结构定案：grow 移至页面组后 + gap 12→10；SIREN 硬链全量 266 完成；D35 门控活体 CDP 8/8 PASS；新增 Spine(Ani) 转换层待办；react 反应路径量程钳制已接且三层判据全 PASS，look 通道未动；符纸「重置复活」三方案全重构完成、活体 5/5 PASS）
+**生成时间**: 2026-12-16（新对话入口见 [docs/HANDOVER_20261215_新对话交接.md](docs/HANDOVER_20261215_新对话交接.md)；顶部结构定案：grow 移至页面组后 + gap 12→10；SIREN 硬链全量 266 完成；D35 门控活体 CDP 8/8 PASS；新增 Spine(Ani) 转换层待办；react 反应路径量程钳制已接且三层判据全 PASS，look 通道未动；符纸「重置复活」三方案全重构完成、活体 5/5 PASS；react_condition 导出复核+阶梯判据全库取证结案 §700）
 
 > **📦 历史流水已外迁**（2026-11-29 ~ 12-04 的已完成记录，原第 5-211 行）
 > → [docs/archive/PROJECT_STATUS_历史流水_20261129-1204_外迁_20261211.md](docs/archive/PROJECT_STATUS_历史流水_20261129-1204_外迁_20261211.md)
@@ -371,11 +371,14 @@ WF-232      ：取值链静态预检流程                            —— doc
 
 ## 6. 接下来的任务
 
+### ✅ 2026-12-16 两条「未做」结案：react_condition 导出复核 + 阶梯段判据全库取证（详见 §700）
+**react_condition 不是没导出**：`ship_l2d_map.json` 是**单行 JSON**（只有 1 个换行），按行 grep 必然误判。`json.load` 全库：带 `react` 字段 **57 行 / 57 模型（全部 `ignore_react=1`）**；`react_pos` **101 行 / 30 模型**，其中带 `react` 的 **0 行** ⇒ 两批零交集 ⇒ 对「跟随」零影响。导出 `build_ship_l2d_map.py:255-284`、消费 `index.html:7395-7409` + `:7525`，链路早已通。
+**阶梯判据 0 漏判**：`:534` 当年「没命中」是 `:472 if USE_LINEAR` 早退造成的假象，配方 B 已绕开。全库 18,986,119 段：线性 56.09% / 贝塞尔 24.24% / **阶梯 19.67%（3,734,421 段，242/266 模型）**，贝塞尔实为阶梯 **0**。新增 `scripts/diag/audit_motion_segtype.py`（`--min-step-ratio` 卡占比下限）；阴性对照（`:462` 改 `if False:`）单模型阶梯 50081→5800，探针 **FAIL/exit 1**，有区分力。
+
 ### 🔴 Live2D 待办现状（2026-12-14 用户更正）⏳ T3 臀部特写件遮挡 / T4 `_partIds[0]='Part406'`≠`Part0` 部件名连错两轮。**✅ T5 ougen_8 手掌消失（mail）已解决**（当时未标注，用户确认）；wuqi_3:idle11 同类也已解决。⇒ 不拿已解决项做目视验证。详见 §682/§688
 **✅ T1 已解决（2026-11-06，§316）**：真因**不是** motion3 数据层的定值曲线（§308 当时的定性错了），而是**主裁决点落错** —— `stateApply` 写在 `beforeModelUpdate`，值不进快照、帧末被 `loadParameters` 覆回。挪到 `afterMotionUpdate`（§311）后，`touch_drag3` 播放中 `Stock1/Stock2` 均保住 1，判据 `verify_t1_silk2.py` **10/10**。｜**✅ T2 已解决（§311/§320）**：`ShoseOff` 一个参数就控制两只鞋（不需要联动 `Param352`，旧结论已推翻，见 §306/§316）；§320 又修掉 `_wdvSkipIdx.add` 导致的「快照永久冻住、读回值 stale」（连点往返 7/7 → **0/8**）。｜🔴 仍待办：T3 播非 `idle8/9` 待机时被「臀部特写件」遮挡（疑似 §191 副作用）｜T4 系统性映射审计（`_partIds[0]='Part406'` ≠ `Part0`，部件名已连错两轮）｜T5 `ougen_8` 部分动作手掌消失（`mail` 最明显，**先读 `.diag/find_hand_*.py` 交叉核对**）。
 
 **✅ 2026-12-16 符纸「重置后复活」结构性修复：三方案全做（①纯函数 / ②状态容器 / ③六处接线）**：**根因**=旧靠 `__l2StateHoldGen` 代次 + `__l2ResetSkipCapture` 跳过两道补丁闸门、授权绑 lastGroup ⇒ 重置后播任意动作把符纸值钉回；**修法**=① `gallery_src/l2d_param_flag.js` 抽 live2dpainting.lua `updateParameterUpdateFlag` 8 分支纯函数 + `writesParam`/`isWriterAction`，② `gallery_src/l2d_state_store.js` 有主人容器 `{value,startValue,owner,src}`（reset=值归位+owner清空），③ `gallery_src/index.html` 六处接线（script标签/store实例/owner读值/grant用真writer/删闸门/单一写回点）；**裁决**=`writesParam` 接 grant 阶段非写回层（zone toggle 不在 stateParams，按名过滤误杀，§216）；**判据**=`test_param_flag.py` 11/11 + `test_state_store.py` 6/6 + 取值链 `writes_param_valuechain_check.js ougen_8` 全 true + 活体 `verify_state_store_talisman.py`（外置 Edge）贴满→重置→播 idle21 不复活→重贴恢复→负面对照 owner 未清会复活 **5/5 PASS 有区分力**、Edge 0 残留。详见 SKILL §47 / TROUBLESHOOTING §701。
-
 ### ✅ 2026-11-13 T17 已解决：首页「分段导航」碍眼 = 注释泄漏
 **根因**：`gallery_src/index.html` L9-L50 的 42 行 `/* */` 注释写在 `<head>` 里、`<style>` 之外
 ⇒ 浏览器当**纯文本**渲染 ⇒ 顶部被占 352px（`header.top` 360px）。
@@ -383,10 +386,8 @@ WF-232      ：取值链静态预检流程                            —— doc
 ⚠️ 第一次试「搬进 `<style>`」炸了：注释正文自带 `*/` 提前终止 CSS ⇒ 38 行非法、页面全白（CSS 不支持嵌套注释）。判据三条一起验：内容不变 + 不渲染 + CSS 仍生效。
 **判据**：`verify_t17_header_comment.py` ALL PASS —— 泄漏文本 1→0、`header.top` 360→8、
 阴性对照（未修复备份）抓到 leakHits=1 ⇒ 有区分力。详见 TROUBLESHOOTING §577。
-
 ### ★ 2026-09-29 画廊视觉（Q 轮）已定稿并刷进正本 → 详见 [docs/archive/PROJECT_STATUS_q-round-visual_20261112.md](docs/archive/PROJECT_STATUS_q-round-visual_20261112.md)（2026-11-12 逐字外迁）
 > 诊断产物/缓存均在 `.diag/`（不入库，本机可继续用）。画廊前端**直接改 `gallery_src/` 里的正本即生效**（与 `Output/gallery_v2/` 已硬链，2026-09-26 起 4/4）；`py -3 scripts/deploy_gallery.py --check` 查有没有静默断链，`--relink` 补链，默认模式是断链后的 copy 回退。换机器/清过 `Output/` 后先 `py -3 scripts/fetch_gallery_vendor.py` 补运行时库（只双击 `Output\gallery_v2\` 里的 bat）。
-
 ### 既有待办 → 详见 [docs/archive/PROJECT_STATUS_既有待办_20261108.md](docs/archive/PROJECT_STATUS_既有待办_20261108.md)
 
 ## 6.5 换工作目录 / 换机器 → **先读 [docs/HANDOVER_换目录交接_20261113.md](docs/HANDOVER_换目录交接_20261113.md)**（含 `check_paths.py` 报 720 个写死绝对路径的处置）
@@ -406,9 +407,7 @@ WF-232      ：取值链静态预检流程                            —— doc
 
 ---
 ## 7. 新会话对接指南
-
 > **🆕 最新一手现场：[docs/HANDOVER_20261206.md](docs/HANDOVER_20261206.md)**（对账表 67/67 + 三处实证修复 + 轮播池恢复 + 本轮踩的 8 类坑）
-
 新会话发送：
 ```
 我在做碧蓝航线 AssetBundles 解包项目。
