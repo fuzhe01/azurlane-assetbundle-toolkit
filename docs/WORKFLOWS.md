@@ -17132,3 +17132,19 @@ gallery_src/index.html:633                        SIREN 按钮写死 127.0.0.1�
 **判据（本次实测）**：汇总 `total=266 done=259 fail=0 verify_ok=259`；真失败 0；266/266 verify PASS；models 266 目录、manifest 266 条；verify 阴性对照（os.replace 断硬链）绿→红→绿有区分力；运行时实播 `sailimiye_2`(142 文件)/`adaerbote_2` login 跟随 PASS；浏览器无残留。**涉及文件**：`scripts/diag/siren_bulk_reuse.py`（新增）、`scripts/diag/siren_reuse_gallery_l2d.py`（char_name 修复）、`.diag/siren_bulk_map.json` + `.diag/siren_bulk_reuse.log`（不入库）。
 
 **`_hx` 归属补充（用户质疑后的实测结论，详见 TROUBLESHOOTING §696 与 `third_party/siren/.agent/models-and-catalog.md`）**：26 个 `_hx` 是游戏自带和谐版（`files/AssetBundles/live2d/*_hx` 2026-10-08 就在盘上，与 `inputs/gamecfg/l2dhx.json` 26 键 1:1），画廊烘焙产物 2026-11-04 建立、12-13 重烘元数据；**本次没有新提取任何原始数据**，只是 SIREN 模型目录（本次新建 26 个 `_hx` 目录）首次纳入 + 硬链复用。三处「收录」不同：画廊前端索引 2026-12-06 已摘除这 26 条（index.json 里残留的 60 处 `_hx` 是 Spine/CG 另一批 id）；SIREN `public/catalog.json` 464 条里 `_hx`=0 ⇒ 侧栏点不到（`CARD_NOT_FOUND` 与硬链无关）；manifest 实时扫盘 266 条含全部 `_hx` ⇒ 资源级可用。266 口径 = 273−7（7 均非 hx）**含这 26 个**；UI 纳入 `_hx` 是独立任务，不在本工作流范围。
+
+### WF-239 用 CDP 验证 D35 待机门控活体 + 查 react 参数越界（不依赖 wincu）（2026-12-16）
+
+**适用**：要读页面 JS 内部出口（`window.__l2GetGate` / core 参数实例）做活体验证，电脑控制插件读不到内部数值时。
+
+**步骤**：
+1. **判据先分清通道**：D35 门控读 `__l2GetGate().enable`（null→Set）+ `__l2HudCollect().machine.whitelist`（null→数字）；react 越界读 core 参数实际值 vs `l2d_para_range`。look 通道的越界是**已知预期**，不是回归判据（用户 2026-12-13 裁定）。
+2. **连 CDP 用 `cdp_helper.open_page()`**，不要连固定端口——9333 可能是 Nemesis WebView 等非画廊服务。open_page 走 `chrome_tree.launch` 内核级兜底，强杀不泄漏。
+3. **切 tab 要等可用项**：轮询 `mTabs` 里 `data-k='live2d'` 且非 `.dis`，返回 OK/A 再往下（打开即切会返回 NO/NF，停在 login stub）。
+4. **避开两个前置假红**：① 开 `window.__l2PlayingGateOff=1`（否则开场 login 被判「播放中」，把非 FORCE 的被测动作拦掉，动作从未播、门控恒 null）；② 显式 `__l2play("idle")` 重置基线（否则上轮残留 Set57 污染）。
+5. **抓峰值不读稳态**：短动作（touch_drag2）播完自动回落 idle，固定睡 2.5s 读到的是 null；播放后 0.15s 高频轮询抓 `enable=Set` 峰值。
+6. **双向**：再播 idle1，确认 enable 清空（null）。
+
+**判据（本次实测）**：D35 `verify_d35_live_cdp.py` **8/8 PASS**（idle 基线 null → touch_drag2 峰值 Set57/whitelist 57 → idle1 清空）；react `probe_para_range_effect.py` 4 模型 × 6 参数 **24 条越界**（look 通道，预期）。
+
+**踩坑记录**：见 TROUBLESHOOTING §697（wincu 能力边界、9333 归属、login 播放中门控假红、切 tab 时机）。**涉及文件**：`scripts/diag/verify_d35_live_cdp.py`（新增）、`scripts/diag/probe_para_range_effect.py`、`scripts/diag/cdp_helper.py`。

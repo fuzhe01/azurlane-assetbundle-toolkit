@@ -36573,3 +36573,23 @@ gallery_src/index.html
 
 **通用教训**：用户说「没收录」时先拆层——原始数据、烘焙产物、前端索引、运行时清单，各自的"有/无"可能相反；白名单与产物的 1:1 对齐是最省事的来源证明。"新增目录 ≠ 新增数据"，要用时间戳区分 create 与 extract。经验已同步回写 `third_party/siren/.agent/`（INDEX + models-and-catalog.md + gallery-l2d-reuse.md）。
 
+
+## §697 D35 门控 / react 越界 CDP 活体验证：wincu 读不到内部数值 + login 播放中门控假红（2026-12-16）
+
+**背景**：用户问「能否用电脑控制插件（wincu）验证 D35 待机门控活体、查点击反应越界」。结论：**wincu 只能操控可见界面/截图/OCR，没有「执行 JS 读返回值」工具**，而这两项判据全是 JS 内部出口（`window.__l2GetGate` / `__l2GateSets` / `__l2HudCollect` / core 参数实例），不在界面可见文本里 ⇒ 只能走 CDP。用户随后明确授权本次用 CDP。
+
+**环境坑：9333 不是画廊的 CDP**。
+- `verify_d35_live.py` 固定扫 9785/9222/9333。实测 9333 在监听，但进程是 `msedgewebview2.exe --webview-exe-name=nemesis.exe --remote-debugging-port=9333`（Nemesis 自带 WebView），连上去是错页面。
+- 解法：D35 验证薄驱动改用 `cdp_helper.open_page()`（随机端口 + `chrome_tree.launch` 内核级兜底），不碰 9333。见 `scripts/diag/verify_d35_live_cdp.py`。
+
+**假红根因：login 播放中门控把被测动作拦了**。
+- 现象：切 tab 成功后 `__l2play('touch_drag2',0)` 返回 `false`，`motionManager.state.currentGroup` 恒 `login`，group 序列只有 `['login']` ⇒ enable 恒 null ⇒ 3 条判据 FAIL（4 pass/3 fail）。
+- 根因（`index.html:7746-7789` 的 `play()`）：「播放中必须等」门控判 `isPlayingNonIdle(currentGroup)`，`login` 不在 idle/main/home 豁免里 ⇒ 被判 non-idle，非 FORCE 优先级一律 `return false`。开场 login 还没播完 ⇒ touch_drag2 从未真正播放 ⇒ `stateApply` 不写 `_gateEnable`。**这是测试前置拦截，不是 D35 缺陷**。
+- 修法：前置设 `window.__l2PlayingGateOff=1`（页面自带消融开关，只关 play() 入口的「播放中拦截」，不动 D35 的 enable 白名单判据）。加后 login 被 idle 重置覆盖，`touch_drag2` 峰值 `enable=Set57 whitelist=57 @t+0.15s`，D35 **8/8 PASS**。
+- ⚠️ 另两个必须先做的前置：① 等 `mTabs` 渲染出**可用**（非 `.dis`）live2d tab 再切（打开页面立刻切返回 NO/NF，模型停在 login stub）；② 显式 `__l2play("idle")` 重置到 idle 基线再测，否则第二次跑基线是上次残留的 Set57。
+
+**react 越界真实现状（本轮实测，判据=core 参数实际值 vs 游戏 l2d_para_range）**：
+- `probe_para_range_effect.py` 走 cdp_helper，4 个有量程模型（benningdun_2/bulaimodun_5/bunao_3/guanghui_9）× 6 参数，**24 条越界**：`ParamAngleX 24.03` vs `[-15,20]`、`ParamBodyAngleX 8.01` vs `[-8,8]`、`ParamEyeBallX 0.80` vs `[-0.1,0.1]` 等。
+- ⚠️ 这套越界按用户 2026-12-13 裁定是**已知且预期**的：`look` 跟随夹紧用 moc3 自身 min/max（已验收幅度），`l2d_para_range` 只给 `FixedReactRange` / react 反应路径用。常态探针测到的越界是 look 通道，**不是回归判据**。react 路径那半段（`FixedReactRange`/`fixParameterTargetValue`/`reactMotions` 消费 `ship_para_range.json`）仍未接。详见 §682 / PROJECT_STATUS §2.15、§2.16。
+
+**涉及文件**：`scripts/diag/verify_d35_live_cdp.py`（新增）、`scripts/diag/probe_para_range_effect.py`（既有）、`gallery_src/index.html`（play() 门控源码，未改）。

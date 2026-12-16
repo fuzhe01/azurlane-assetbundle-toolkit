@@ -1,6 +1,6 @@
 # 碧蓝航线 AssetBundles 解包项目 — 进度总结
 
-**生成时间**: 2026-12-16（新对话入口见 [docs/HANDOVER_20261215_新对话交接.md](docs/HANDOVER_20261215_新对话交接.md)；顶部结构定案：grow 移至页面组后 + gap 12→10；SIREN 硬链全量 266 完成；新增 Spine(Ani) 转换层待办、澄清 look 越界仅 react 半段未做）
+**生成时间**: 2026-12-16（新对话入口见 [docs/HANDOVER_20261215_新对话交接.md](docs/HANDOVER_20261215_新对话交接.md)；顶部结构定案：grow 移至页面组后 + gap 12→10；SIREN 硬链全量 266 完成；D35 门控活体 CDP 8/8 PASS；新增 Spine(Ani) 转换层待办、澄清 look 越界仅 react 半段未做）
 
 > **📦 历史流水已外迁**（2026-11-29 ~ 12-04 的已完成记录，原第 5-211 行）
 > → [docs/archive/PROJECT_STATUS_历史流水_20261129-1204_外迁_20261211.md](docs/archive/PROJECT_STATUS_历史流水_20261129-1204_外迁_20261211.md)
@@ -119,7 +119,7 @@
 - **符纸第三张「快速点击重播」✅**（用户目视确认）：两层障碍 —— ① 库 `MotionState.reserve()` 硬拒同 group 同 index ⇒ `play()` 走 `mm._startMotion` 直调绕过；② `clickArmed` 的 `if(am.down)` 分支（TouchDrag8 是 down=1+focus=1）不置 `forceReplay` ⇒ 补上。真判据 `verify_talisman_retrigger.py` 读 `_motions[0]._startTimeSeconds`：17.88→21.39 + `replayN=1` PASS；阴性（改 `if(false&&)`）st 不变、rp=0 FAIL ⇒ 有区分力。零回归三模型 `p36 f0`。 **用户澄清**：6/7/8 递进（点6出第一张，7才出现）⇒ 判据须每次点击前重新定位。
 - **C# 反汇编工具 ✅**：`scripts/diag/disasm_il2cpp.py`（capstone，自动识别 e_machine；本项目 so 是 **x86_64** 模拟器版，非 ARM64）。
 - **C# 行为规格 ✅ 16/35 方法**（`docs/CS_BEHAVIOR_SPEC.md`）：三 blendMode 公式；**每帧驱动 weight=1.0 的 Override = 纯硬覆盖** ⇒ 我们直接写 core 等价；`GetDragPart`=raycast→FindIndex→max(idx+1)；`DragCheckRate=1.0f`。
-- **look 跟随越界 22 处**：`ParamAngleX 24.03`（量程 [-20,20]）、`ParamEyeBallX 0.80`（[-0.1,0.1]，8 倍）。**✅ look 跟随本半段已修（2026-12-13 用户目视验收，画廊「鼠标跟随」开关）**：`prange` 用 moc3 参数自身 min/max 夹紧、增益 30/10/1，误套 `l2d_para_range` 会把 `ParamEyeBallX` 从 ±1 压到 ±0.1（缩 10 倍）已回退（`l2d_hud.js` prange / index.html:13295 回退注释）。**⏳ 尚未做=react 反应路径那半段**：真源 `FixedReactRange`(皮肤 paraRanges) 与 `fixParameterTargetValue`(行 range) 这套钳制/`reactMotions` 门控还没接（94 条 `l2d_para_range` 产物已在 `ship_para_range.json`，PARA_RANGE 已加载但消费端未接）。⚠️ 量程两套机制别混（look=moc3 min/max；react=皮肤量程，§672 反例）。详见 TROUBLESHOOTING §682 / HANDOVER_20261215 未决项。
+- **look 跟随越界 22 处**：`ParamAngleX 24.03`（量程 [-20,20]）、`ParamEyeBallX 0.80`（[-0.1,0.1]，8 倍）。**✅ look 跟随本半段已修（2026-12-13 用户目视验收，画廊「鼠标跟随」开关）**：`prange` 用 moc3 参数自身 min/max 夹紧、增益 30/10/1，误套 `l2d_para_range` 会把 `ParamEyeBallX` 从 ±1 压到 ±0.1（缩 10 倍）已回退（`l2d_hud.js` prange / index.html:13295 回退注释）。**⏳ 尚未做=react 反应路径那半段**：真源 `FixedReactRange`(皮肤 paraRanges) 与 `fixParameterTargetValue`(行 range) 这套钳制/`reactMotions` 门控还没接（94 条 `l2d_para_range` 产物已在 `ship_para_range.json`，PARA_RANGE 已加载但消费端未接）。2026-12-16 CDP 实测 `probe_para_range_effect.py` 4 模型×6 参数共 24 条越界（look 通道，预期；react 半段未接才没被这套量程钳）。⚠️ 量程两套机制别混（look=moc3 min/max；react=皮肤量程，§672 反例）。详见 TROUBLESHOOTING §682/§697、WF-239 / HANDOVER_20261215 未决项。
 
 - **P0-c 已否证 ✅（2026-12-13）**：原假设「`GetDragPart` 按可见性过滤」经反汇编推翻 —— `GetDragPart` → `CubismRaycaster.Raycast` → `RaycastDrawable`，全程只有 `Behaviour.enabled` + 几何射线-三角形相交，**没有 `getDrawableDynamicFlagIsVisible`/alpha 判断** ⇒ 现有 `hitAll`（几何四边形）与真源等价，**不需要改**（TROUBLESHOOTING §674）
 - **P0-b 完成 ✅ 27/35 方法**：补读 `.ctor`（挖到 `DragRateX=5/DragRateY=3`，与 SIREN `.char.json` 交叉验证一致）/ `Awake`（纯初始化）/ `GetCubismParameter`（按名线性查找，未找到返回 null）/ `SetCenterPart`（写 `screenPos@0xA0`，Lua 无消费者）/ 6 个纯存取器；余 8 个全是空方法或存取器（§九 9.5）
@@ -303,7 +303,7 @@ WF-232      ：取值链静态预检流程                            —— doc
 **实测基线**：`assertTotal=34`，四模型 `p34 f0`。
 详见 `docs/archive/PROJECT_STATUS_2.17-2.21_20261211.md`（原文 185 行）。
 
-## 2.16 D35 idle 门控三字段修复（2026-12-11）✅ 数据链 PASS / ⏳ 运行时待验　— 2026-12-13 复核：三字段已落（1/1/208，总 3934 行），`verify_d35_idle_chain.py` 5/5 PASS、阴性 3/5；**运行时仍未跑活体**（wincu failed / 用户禁 CDP）。详见 TROUBLESHOOTING §682。
+## 2.16 D35 idle 门控三字段修复（2026-12-11）✅ 数据链 PASS / ✅ 运行时活体 PASS（2026-12-16）— 三字段已落（1/1/208，总 3934 行），`verify_d35_idle_chain.py` 5/5 PASS、阴性 3/5；本轮用户授权 CDP 后 `verify_d35_live_cdp.py` **8/8 PASS**（idle null → touch_drag2 峰值 Set57/whitelist 57 → idle1 清空）。wincu 读不到内部数值、9333 是 Nemesis WebView、login 播放中门控假红三个坑见 §697。详见 TROUBLESHOOTING §682/§697、WF-239。
 真源 `live2d.lua:883-905` 是 **if/elseif/else 三分支互斥**（`idle_enable` 非空→按待机号选行 / `active_list`→按 `actionListIndex` / `else`→`enable` 兜底）。本项目此前**三处全缺**：导出器、产物、`createGate` 都只认 `enable`/`ignore`。
 | 环节 | 修前 | 修后 |
 |---|---|---|
@@ -313,7 +313,7 @@ WF-232      ：取值链静态预检流程                            —— doc
 | `index.html` | 无 | 注入 `getIdleIdx` 读 `__l2IdleIdx`（L7789，数字待机号） |
 | 判据 | — | `verify_d35_idle_chain.py` 5/5 PASS，阴性 FAIL 3/5（有区分力） |
 **自查修正的 bug**：第一版「命中才覆盖，否则退回 `enable`」是错的——真源三分支互斥，`idle_enable` 非空就走第 1 分支，没匹配上时**什么都不设**（保持上一次），退回 `enable` 会意外放宽白名单。已改 `_idleHasTbl` 分支语义。关键案例 `guanghui_7/TouchDrag8`：只有 `idle_enable`，`enable` 为 null ⇒ 修前**完全无门控**。
-**未做**：运行时行为验证。需 wincu browser lane（当前 `failed`：Edge 启动即退）；用户明确禁止起 CDP（曾撞 EAC 端口）。详见 `docs/D35_idle_focus_enable_true_source.md` §6.5。
+**运行时行为验证（2026-12-16 完成）**：`scripts/diag/verify_d35_live_cdp.py` 走 `cdp_helper` 动态端口（不碰 Nemesis 的 9333）8/8 PASS。wincu/browser lane 读不到 JS 内部出口，已由用户授权 CDP 替代。详见 §697 / `docs/D35_idle_focus_enable_true_source.md` §6.5。
 
 ## 2.15 Live2D 真源单一数据流 + 自动回归（2026-12-09）✅ 骨架完成
 `build_l2d_behavior.py`（真源→`l2d_behavior/<model>.json`，127 成功/137 跳过）｜`validate_l2d_behavior.py`（覆盖完整性/语义自洽/旧数据对账三闸）｜**`regress_l2d_behavior.py`**（CDP 真实点击+读 core 参数+比对期望，FAIL>0 非零退出，CI 可用）｜`report_l2d_gaps.py`→`docs/L2D_GAP_REPORT.md`（画廊 136 模型/引用 3588/缺失 884/对齐 113）｜`docs/LIMITATIONS_LIVE2D.md`（6 类静默断链）+ `docs/PLAN_SINGLE_SOURCE_L2D.md`（A→D 迁移路径）｜页面只读接入 `__l2Behavior*`，`__l2UseBehavior!==1` 时行为不变。
