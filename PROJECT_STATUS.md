@@ -1,6 +1,6 @@
 # 碧蓝航线 AssetBundles 解包项目 — 进度总结
 
-**生成时间**: 2026-12-26（2026-12-26 清理 Output/Audio、Paintings_v2、Spine_v2、CG_v2 共 37.45 GiB + Output/Live2D 与 third_party/siren/models 5.73 GiB（可重建，见 WF-241）；新对话入口见 [docs/HANDOVER_20261215_新对话交接.md](docs/HANDOVER_20261215_新对话交接.md)；顶部结构定案：grow 移至页面组后 + gap 12→10；SIREN 硬链全量 266 完成；D35 门控活体 CDP 8/8 PASS；新增 Spine(Ani) 转换层待办；react 反应路径量程钳制；阶梯判据官方对拍 0 漏判 §702已接且三层判据全 PASS，look 通道未动；符纸「重置复活」三方案全重构完成、活体 5/5 PASS；react_condition 导出复核+阶梯判据全库取证结案 §700）
+**生成时间**: 2026-12-26（2026-12-26 清理 Output/Audio、Paintings_v2、Spine_v2、CG_v2 共 37.45 GiB + Output/Live2D 与 third_party/siren/models 5.73 GiB（可重建，见 WF-241）；.diag 遗留已清到 2.09 GiB（保留清单见 WF-242）；新对话入口见 [docs/HANDOVER_20261215_新对话交接.md](docs/HANDOVER_20261215_新对话交接.md)；顶部结构定案：grow 移至页面组后 + gap 12→10；SIREN 硬链全量 266 完成；D35 门控活体 CDP 8/8 PASS；新增 Spine(Ani) 转换层待办；react 反应路径量程钳制；阶梯判据官方对拍 0 漏判 §702已接且三层判据全 PASS，look 通道未动；符纸「重置复活」三方案全重构完成、活体 5/5 PASS；react_condition 导出复核+阶梯判据全库取证结案 §700）
 
 > **📦 历史流水已外迁**（2026-11-29 ~ 12-04 的已完成记录，原第 5-211 行）
 > → [docs/archive/PROJECT_STATUS_历史流水_20261129-1204_外迁_20261211.md](docs/archive/PROJECT_STATUS_历史流水_20261129-1204_外迁_20261211.md)
@@ -9,7 +9,7 @@
 ## 1. 项目概览
 
 - 对碧蓝航线 Unity AssetBundle 解包、分类、导出、还原。
-- 源路径 `files/AssetBundles`，**196 类目 / 71,393 文件 / 21.89 GB**（2026-10-06 按类目清理：删 dorm3d/island/char/ui 共 **21,286 个源包 / 7.53 GB**，删除与登记同时落 `ledger/pruned.json` ⇒ `mumu_sync` 不再把它们报成"新增"；清理前 240 类 / 92,679 文件 / 29.42 GB。判据与过程 **§111 / WF-28**）；**2026-12-26 清理后实测**：产物侧 `Output/` **2.60 GiB**（23,213 文件）、`.diag/` 21.22 GiB、`third_party/` 0.40 GiB；`files/` 源包已被用户删除（可从模拟器重拉）；D 盘余 62.99 GiB（同期用户另有归档写入，仅供参考；口径 = `scripts/diag/check_disk_footprint.py`，GiB；旧记 48.5/70 GB 作废，见 §3 产物清单现状）。
+- 源路径 `files/AssetBundles`，**196 类目 / 71,393 文件 / 21.89 GB**（2026-10-06 按类目清理：删 dorm3d/island/char/ui 共 **21,286 个源包 / 7.53 GB**，删除与登记同时落 `ledger/pruned.json` ⇒ `mumu_sync` 不再把它们报成"新增"；清理前 240 类 / 92,679 文件 / 29.42 GB。判据与过程 **§111 / WF-28**）；**2026-12-26 清理后实测**：产物侧 `Output/` **2.60 GiB**（23,213 文件）、`.diag/` **2.09 GiB**（2026-12-26 清）、`third_party/` 0.40 GiB；`files/` 源包已被用户删除（可从模拟器重拉）；⚠️ `inputs/sharecfg/` 只剩 MANIFEST（台账声称 1594 文件，实际不在盘上；`.diag/sharecfg_re` 现为唯一副本 1597 文件，勿删；`check_inputs` 报 PASS 是盲区）；D 盘余 53.23 GiB（同期用户另有归档写入，仅供参考；口径 = `scripts/diag/check_disk_footprint.py`，GiB；旧记 48.5/70 GB 作废，见 §3 产物清单现状）。
 - **当前主线 = v2 数据驱动管线**（见 §9）：零猜测、零手调，已全量收官。
 
 ### 仓库治理 ✅

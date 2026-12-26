@@ -17186,3 +17186,17 @@ gallery_src/index.html:633                        SIREN 按钮写死 127.0.0.1�
 **踩坑记录**：① 最贵的不是「大目录」而是「硬链共享」——共享 inode 的目录单删不释放（Spine/Raw/Live2D 都中招）；② `.diag/pipeline/Spine_v2` 是 Output/Spine_v2 的另一条硬链路径，删前先 `fsutil hardlink list` 抽查；③ CG 无头重导出非逐字节一致，判「可重建」只能看尺寸/加载，不能看哈希；④ 本轮 `files/` 源包被用户同步删掉——重建前先重拉源包。
 
 **涉及文件**：`scripts/export_cue_audio.py`、`scripts/extract_cv_voice.py`、`scripts/extract_spine_v2.py`、`scripts/compose_paintings_v2.py`、`scripts/diag/run_cg_export.py`、`gallery_src/cg_export.html`；清单 `.diag/cleanup_manifest_20261226.json`（临时）；`PROJECT_STATUS.md` §3；`windows-hardlink-dedup-verify` 技能。
+
+### WF-242 `.diag` 遗留清理：保留清单 + 唯一副本陷阱（2026-12-26）
+
+**目标**：删掉 `.diag` 里的旧试验产物（21.22 → 2.09 GiB），保留唯一副本与仍在用的目录。
+
+**保留清单**：`sharecfg_re`（0.32 GiB，**`inputs/sharecfg` 现在只剩 MANIFEST，这份是唯一副本**）、`pipeline`（1.69 GiB，编排器 WORK；其中 Raw 与 Output/Raw 同 inode，删了也不释放）、`verify_rebuild`（本轮样本）、`cleanup`（旧探针归档）、`siren_upstream_repo`、`lua_snapshot`、`refcache`、`siren_backup_pre_upstream`；以及当天 5 个顶层散文件（基线、sha256 清单）。
+
+**删除**：125 个目录 / 84,270 文件（路径合计 18.84 GiB：`siren_reuse_backup` 8.55、`reimport_all*` 4.38、`unity_l2d` 1.02、`cubism_fw` 0.87、`chrome_*` 1.36、`fade_all_out` 0.63、`il2cpp` 0.43…）+ 1,427 个 7 天前的散文件（299.5 MB）。
+
+**判据**：`.diag` 2.09 GiB / 3,753 文件；`check_diag_hygiene.py` PASS；保留项仍在盘。
+
+**踩坑**：① `check_inputs.py` 对 `inputs/sharecfg` 报 `[PASS]` 是因为它只比 MANIFEST 里列出的项，而这个 MANIFEST 没有 files 清单（只有 counts）——**PASS ≠ 数据在**；删 `.diag` 前必须先核对 `inputs/` 是否真有对应内容。② `siren_reuse_backup` 是 WF-233 的回滚点，但它的两端（Output/Live2D 与 third_party/siren/models）已被删，回滚对象没了，所以可删。③ `.diag` 顶层散文件里有 1432 个旧诊断 json/png/log，只留当天 5 个；删前按 mtime 筛。
+
+**涉及文件**：`.diag/`（临时区）、`inputs/sharecfg/MANIFEST.json`、`scripts/diag/check_inputs.py`、`scripts/diag/check_diag_hygiene.py`。
