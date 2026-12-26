@@ -1,7 +1,7 @@
 ---
 name: windows-hardlink-dedup-verify
 description: Windows/NTFS 批量资产的硬链接去重安全流程——把逐字节相同的重复文件转成硬链接省磁盘，同时证明「按文件名引用的消费方（画廊/静态站/gallery index/图片墙）零破坏」。当用户想去重/省空间/清理重复文件但担心删了断链、磁盘被大量同内容资产占满、或明确说「硬链接去重」时使用。也覆盖第二种用法：把「手写正本 ↔ 构建/运行目录里的同名副本」硬链成同一份数据，从而彻底消掉"改完忘部署"这类静默失败（含漂移探测器与并发会话闸门）。触发词：硬链接去重、hardlink、重复文件省空间、删重复怕断链、按文件名引用不能删、去重后校验画廊能打开、逐字节重复、两份重复副本/点不开、改了忘部署、drift/漂移检查。
-version: 1.4.6
+version: 1.4.7
 ---
 
 # Windows 硬链接去重 + 三重校验安全流程
@@ -230,3 +230,21 @@ DEDUP_ROOT="Output" PYTHONIOENCODING=utf-8 py -3 scripts/diag/dedup_plan.py
 3. **manifest 与 catalog 是两套数据源**：dev server 的 `/models/manifest.json` 实时扫 `models/` 目录（有 `<id>.model3.json` 就收录，266 条含全部 `_hx`），但侧栏 tabs 来自 `public/catalog.json`（App.vue:136），catalog 里 26 个 `_hx` 条目本来就缺 ⇒ UI 选不到 `_hx` 卡（CARD_NOT_FOUND），与硬链无关。验 `_hx` 改用资源级判据：verify 全过 + manifest 有条目 + model3/moc3 HTTP 200。别拿"UI 点不到"当成硬链失败。
 4. **续跑跳过已验证项**：全量前先对每条跑只读 `--verify`，exit=0 的跳过 extract+apply（避免重复 apply 污染备份判断）；4 个试点 + 小样本已验项都靠这一步跳过。
 5. **大皮肤耗时**：单皮肤 extract+apply+verify 约 2–4s，142 文件大皮肤更久；259 条主循环 + 266 条全量 verify 共约 35 分钟，走 detach + 每条目 flush 进度行，按日志汇总行判完成，不看 exit=0 或日志行数（汇总里的 `fail=0` 字样会被泛化 grep 误计为失败行，判据要匹配 `  FAIL ` 而非 `fail=`）。
+
+## 删整目录前先算「实际释放量」——nlink 引用计数（2026-12-26）
+
+删一个目录**不按目录大小释放**：硬链共享的 inode 只要还有其他路径引用，删本目录只减 `nlink`、不回收字节。做法：
+
+```python
+# 目录树内每个 inode：st_nlink 与「树内路径数」比
+# 只有 paths_in_dir >= st_nlink 的 inode 才会在删除该目录后归零释放
+e = stats.setdefault((st.st_dev, st.st_ino), [st.st_size, st.st_nlink, 0]); e[2] += 1
+freed = sum(v[0] for v in stats.values() if v[2] >= v[1])
+```
+
+实测（2026-12-26，Output 四个产物目录，GiB）：Audio 14.67 全释放；Paintings_v2 18.15 全释放；CG_v2 0.92 全释放；
+**Spine_v2 3.72 单独删释放 0**（1,531 个文件全部与 `.diag/pipeline/Spine_v2` 同 inode，两份同删才释放）；
+**Live2D 9.29 单独删只释放 0.13**（5.05 与 `third_party/siren/models` 同 inode，见本技能末尾 SIREN 硬链）。
+⇒ 删前先 `fsutil hardlink list <样本>` 抽查另一条路径是谁；要删就两份一起删，否则把「删了目录」当成「腾了空间」。
+⇒ 删前用样本重建到临时目录、sha256 与正式区比，证「可重建」；**CG 无头重导出非逐字节确定**
+（两次 `--redo` 的 sha256 与旧图都不同，图能出且尺寸正确）——这类产物不能拿哈希当重建判据。

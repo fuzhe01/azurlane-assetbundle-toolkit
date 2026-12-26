@@ -1,6 +1,6 @@
 # 碧蓝航线 AssetBundles 解包项目 — 进度总结
 
-**生成时间**: 2026-12-16（新对话入口见 [docs/HANDOVER_20261215_新对话交接.md](docs/HANDOVER_20261215_新对话交接.md)；顶部结构定案：grow 移至页面组后 + gap 12→10；SIREN 硬链全量 266 完成；D35 门控活体 CDP 8/8 PASS；新增 Spine(Ani) 转换层待办；react 反应路径量程钳制；阶梯判据官方对拍 0 漏判 §702已接且三层判据全 PASS，look 通道未动；符纸「重置复活」三方案全重构完成、活体 5/5 PASS；react_condition 导出复核+阶梯判据全库取证结案 §700）
+**生成时间**: 2026-12-26（2026-12-26 清理 Output/Audio、Paintings_v2、Spine_v2、CG_v2 共 37.45 GiB（可重建，判据 WF-241）；新对话入口见 [docs/HANDOVER_20261215_新对话交接.md](docs/HANDOVER_20261215_新对话交接.md)；顶部结构定案：grow 移至页面组后 + gap 12→10；SIREN 硬链全量 266 完成；D35 门控活体 CDP 8/8 PASS；新增 Spine(Ani) 转换层待办；react 反应路径量程钳制；阶梯判据官方对拍 0 漏判 §702已接且三层判据全 PASS，look 通道未动；符纸「重置复活」三方案全重构完成、活体 5/5 PASS；react_condition 导出复核+阶梯判据全库取证结案 §700）
 
 > **📦 历史流水已外迁**（2026-11-29 ~ 12-04 的已完成记录，原第 5-211 行）
 > → [docs/archive/PROJECT_STATUS_历史流水_20261129-1204_外迁_20261211.md](docs/archive/PROJECT_STATUS_历史流水_20261129-1204_外迁_20261211.md)
@@ -9,7 +9,7 @@
 ## 1. 项目概览
 
 - 对碧蓝航线 Unity AssetBundle 解包、分类、导出、还原。
-- 源路径 `D:\Azur Lane Assets\files\AssetBundles`，**196 类目 / 71,393 文件 / 21.89 GB**（2026-10-06 按类目清理：删 dorm3d/island/char/ui 共 **21,286 个源包 / 7.53 GB**，删除与登记同时落 `ledger/pruned.json` ⇒ `mumu_sync` 不再把它们报成"新增"；清理前 240 类 / 92,679 文件 / 29.42 GB。判据与过程 **§111 / WF-28**）；产物侧 `Output/` **7.80 GB**（44,907 文件），全仓约 **36 GB**（`files/` 27.99 GB + `Output/` 7.80 GB + `tools/` ~0；口径统一 = `scripts/diag/check_disk_footprint.py`，GiB。**2026-12-01 实测**，旧记 48.5 GB / 70 GB 已作废，见 §3 产物清单现状）。
+- 源路径 `files/AssetBundles`，**196 类目 / 71,393 文件 / 21.89 GB**（2026-10-06 按类目清理：删 dorm3d/island/char/ui 共 **21,286 个源包 / 7.53 GB**，删除与登记同时落 `ledger/pruned.json` ⇒ `mumu_sync` 不再把它们报成"新增"；清理前 240 类 / 92,679 文件 / 29.42 GB。判据与过程 **§111 / WF-28**）；**2026-12-26 清理后实测**：产物侧 `Output/` **11.90 GiB**（42,428 文件）、`.diag/` 21.22 GiB、`third_party/` 6.00 GiB；`files/` 源包已被用户删除（可从模拟器重拉）；D 盘剩 124.63 GiB（口径 = `scripts/diag/check_disk_footprint.py`，GiB；旧记 48.5/70 GB 作废，见 §3 产物清单现状）。
 - **当前主线 = v2 数据驱动管线**（见 §9）：零猜测、零手调，已全量收官。
 
 ### 仓库治理 ✅
@@ -325,17 +325,17 @@ WF-232      ：取值链静态预检流程                            —— doc
 
 | 类别 | 文件数 | 大小 | 说明 |
 |---|---|---|---|
-| Paintings_v2 | 4,452 | 16.07 GB | ⛔ **已不在盘上**（2026-12-01 实测 `Output/Paintings_v2` 不存在）。v2 静态立绘，可由 `compose_paintings_v2.py` 从源包重建 |
-| Spine_v2 | 235 目录 | 3.64 GB | ⛔ **已不在盘上**（2026-12-01 实测 `Output/Spine_v2` 不存在）。v2 Spine 提取，可由 `extract_spine_v2.py` 重建 |
+| Paintings_v2 | 18,367 | 18.15 GB | ⛔ **已不在盘上**（2026-12-26 清理前实测并删除；sha256 清单 `.diag/cleanup_manifest_20261226.json`、样本 `fulami` 从源包重建逐字节一致）。v2 静态立绘，可由 `compose_paintings_v2.py` 重建（源包需重拉） |
+| Spine_v2 | 1,531 文件 | 3.72 GB | ⛔ **已不在盘上**（2026-12-26 清理；`.diag/pipeline/Spine_v2` 与它同 inode 已同删；样本 `banerwei_2` 4/4 一致）。v2 Spine 提取，可由 `extract_spine_v2.py` 重建 |
 | Live2D | 9,691 | **4.68 GB** | ✅ 现存。Live2D 模型（文档旧记 262 模型 / 5.31 GB，实测文件数 9,691 / 4.68 GB） |
-| Audio | 20,914 | **1.27 GB** | ⚠️ 仅 CV2 20,914；**BGM_flac 561 首已缺失**（见 §2.4，可从源包重建） |
-| CG_v2 | 235 | 0.89 GB | ⛔ **已不在盘上**（2026-12-01 实测 `Output/CG_v2` 不存在）。Spine setup pose 全屏 CG，可由 `cg_export.html` 重建 |
+| Audio | 23,536 | 14.67 GB | ⛔ **已不在盘上**（2026-12-26 清理：BGM 567 wav + CV 2,055 wav + CV2 20,914 ogg；样本 `bgm-airraidalarm` 重建一致）。可由 `export_cue_audio.py` + `extract_cv_voice.py --all` 重建 |
+| CG_v2 | 239 | 0.92 GB | ⛔ **已不在盘上**（2026-12-26 清理；样本 `2b_2`/`a2_2` 无头重导出 hash 均不同 ⇒ **非逐字节确定**，可重建）。可由 `cg_export.html`（8777 服务；`scripts/diag/run_cg_export.py --only … --redo`）重建 |
 | gallery_v2 | 340 | ~0.19 GB | ✅ 现存（文档旧记 4,705 文件，实测 340 文件——缩略图等结构已变；硬链 5 个文件与 `gallery_src/` 正本共享） |
 | gv_HEAD / gv_c47cf59 | — | — | ⛔ **2026-12-04 已删除**（§2.15）。原为 SIREN 差分用画廊快照副本，269 MB；删除前验证 `ship_l2d_tips.json` 可确定性重建（脚本实跑产物 MD5 与快照相同）且已写回 `gallery_v2/` |
 | Paintingface | 13,910 | **1.40 GB** | ✅ 现存（文档旧未单列） |
-| files/AssetBundles | 57,067 | **27.99 GB** | 源数据（只读）。文档旧记 56,520 / 27.67 GB，实测略增（源包增量同步） |
+| files/AssetBundles | — | — | ⚠️ **2026-12-26 用户已删源包**（可从模拟器重拉；删前 57,100 文件 / 28.20 GiB） |
 
-（v1 旧产物与历次调试目录已清理；**2026-09-20 磁盘清理 126 项/7.3GB 与硬链接去重 531 文件/~358MB 的完整流水**（含"重复资产被画廊按文件名引用故不能删"的判据）见归档 A3 段与 `windows-hardlink-dedup-verify` 技能。**2026-12-01 实测**：`Output/` 由旧记 48.5 GB 降至 **7.80 GB**，主因是 `Paintings_v2`(16.07 GB)、`Spine_v2`(3.64 GB)、`CG_v2`(0.89 GB)、`Raw`(2.02 GB) 等大产物目录已不在盘上；全仓由 70 GB 降至 **~36 GB**。上述产物均可由源包经对应脚本确定性重建，非承重数据。）
+（v1 旧产物与历次调试目录已清理；**2026-09-20 磁盘清理 126 项/7.3GB 与硬链接去重 531 文件/~358MB 的完整流水**（含"重复资产被画廊按文件名引用故不能删"的判据）见归档 A3 段与 `windows-hardlink-dedup-verify` 技能。**2026-12-26 清理后实测**：`Output/` 42,428 文件 / **11.90 GiB**；本轮删 Audio / Paintings_v2 / Spine_v2 / CG_v2 共 37.45 GiB（判据见 WF-241），D 盘剩 124.63 GiB。上述产物可由源包经对应脚本重建（CG 无头重导出非逐字节一致），非承重数据。）
 
 ## 4. 工具链
 

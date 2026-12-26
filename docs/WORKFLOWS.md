@@ -17167,3 +17167,21 @@ gallery_src/index.html:633                        SIREN 按钮写死 127.0.0.1�
 **踩坑记录**：见 TROUBLESHOOTING §698（CDP `pg.ev()` 返回 JSON 字符串需 `json.loads`；rect=`NOWRAP`=没切 tab；模型加载慢需轮询 `__l2ModelRef()`；bypass 收尾保持 0；两套量程不可混）。
 
 **涉及文件**：`scripts/diag/react_range_valuechain_check.py`（新增）、`scripts/diag/probe_react_range_clamp.py`（新增）、`gallery_src/index.html`、`gallery_src/l2d_clickresp.js`、`scripts/diag/cdp_helper.py`（既有）。技能沉淀：live2d-web-runtime-integration §30 / version 1.10.142。
+
+### WF-241 删可再生资源前：先算 inode 实际释放量 → 样本重建 → 删 → 复测（2026-12-26）
+
+**目标**：按用户选的 B 方案清掉 `Output/Audio`、`Output/Paintings_v2`、`Output/Spine_v2`、`Output/CG_v2`（37.45 GiB），同时验证这四类都能从源包重建，并留下清点。
+
+**步骤**：
+1. **先算「删了能释放多少」——按 inode 引用计数，不按目录大小**：`os.stat(p).st_nlink` 与「目录树内指向同一个 inode 的路径数」相比，只有 `paths_in_dir >= st_nlink` 的 inode 才会随删除释放。实测（GiB）：Audio 14.67 全释放；Paintings_v2 18.15 全释放；CG_v2 0.92 全释放；**Spine_v2 3.72 单独删释放 0**（1,531 个文件全部与 `.diag/pipeline/Spine_v2` 硬链，两份同删才释放）；**Live2D 9.29 单独删只释放 0.13**（5.05 与 `third_party/siren/models` 同 inode，WF-233/238）。
+2. **样本重建比对（删前）**：Spine `banerwei_2 --out .diag/verify_rebuild/Spine_v2` 4/4 哈希一致；立绘 `fulami --out …` 一致；音频 `bgm-airraidalarm.b` 经 vgmstream 解码后与 `Output/Audio/BGM/bgm-airraidalarm.wav` 一致；CG `run_cg_export.py --only 2b_2,a2_2 --redo` 两次哈希**都与旧图不同**（图能出、2400×1412，非逐字节确定）。
+3. **落删前清单**：43,673 文件 / 37.45 GiB 的 `path,size,sha256` → `.diag/cleanup_manifest_20261226.json`（重建后对账用）。
+4. **删除**：`Remove-Item -LiteralPath` 四个 Output 目录 + `.diag/pipeline/Spine_v2`（同 inode，不删不释放 3.72 GiB）；D 盘 86.8 → 124.63 GiB（+37.8 GiB）；`check_disk_footprint.py` 复核 Output 自 ~49.3 → 11.90 GiB（42,428 文件）；浏览器残留 0。
+5. **重建入口**：Audio = `export_cue_audio.py`（WAV 层，无参数、跳过已存在）+ `extract_cv_voice.py --all`（CV2 ogg）；Spine = `extract_spine_v2.py` + `--parts-only`；Paintings = `compose_paintings_v2.py <stem> --out <dir>`；CG = 起 8777 服务后 `scripts/diag/run_cg_export.py --only X --redo`。⚠️ **不要用 `rebuild_bgm_library.py` 重建现有 BGM**——它按 FLAC 判「已导 0 / 缺 567」，与盘上 WAV 口径不一致。
+6. **前提**：源包 `files/AssetBundles`（2026-12-26 用户已删，需要时从模拟器重拉）或 `AL_ASSETS_ROOT`；vgmstream / ffmpeg 本机在；`inputs/` 不可复原，未动。
+
+**判据**：删前样本重建逐字节一致 3/3 类（CG 例外）；删除后磁盘释放与清单一致；`check_disk_footprint.py` Output 49.3 → 11.90 GiB；`.diag/verify_rebuild/` 保留样本产物。
+
+**踩坑记录**：① 最贵的不是「大目录」而是「硬链共享」——共享 inode 的目录单删不释放（Spine/Raw/Live2D 都中招）；② `.diag/pipeline/Spine_v2` 是 Output/Spine_v2 的另一条硬链路径，删前先 `fsutil hardlink list` 抽查；③ CG 无头重导出非逐字节一致，判「可重建」只能看尺寸/加载，不能看哈希；④ 本轮 `files/` 源包被用户同步删掉——重建前先重拉源包。
+
+**涉及文件**：`scripts/export_cue_audio.py`、`scripts/extract_cv_voice.py`、`scripts/extract_spine_v2.py`、`scripts/compose_paintings_v2.py`、`scripts/diag/run_cg_export.py`、`gallery_src/cg_export.html`；清单 `.diag/cleanup_manifest_20261226.json`（临时）；`PROJECT_STATUS.md` §3；`windows-hardlink-dedup-verify` 技能。
