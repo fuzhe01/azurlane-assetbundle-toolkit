@@ -36886,3 +36886,15 @@ while i < len(s):
 **判据**：`py -3 -m py_compile` 三个脚本、`py -3 scripts/paths.py`、`py -3 scripts/diag/check_paths.py` 全过；Windows 侧行为不变（本机实测）。
 
 **来源**：上游 `a8dae84d`（上游 §281）；上游还改了 README 的外部工具安装指引（已同步）。
+
+---
+
+## §704 临时区陈年残留倒车覆盖正式区立绘（移植上游 §280，2026-12-26）
+
+**问题**：`st_review` 无脑扫 `WORK/Paintings_v2` 全部 png 做对照，旧批次残留（上游实例：12-15/16 共 4,571 张）会把已修好的正式区立绘倒车覆盖。
+
+**修法**：`st_review(full=False)` —— 增量模式先按 `scope_state` 过滤成本轮 stem，并记录「已忽略临时区非本轮残留 N 张」；`st_review` 与 `st_swapin` 都对 `mtime(sp) < mtime(live) - 1.0` 的残留拦截（`older_blocked` / `older_refused`），`--full` 也不放旧；`Stage('review')` 改成 `st_review(f)`；测试新增 [21] 三条断言（增量只收 scope 内 `new_skin`、`--full` 拦 2 张旧图但放行 `fresh_edit`、`swap-in` 拒绝且不调子脚本）。
+
+**判据**：`test_pipeline_gating.py` 的 [21] 三条断言全 PASS（单独跑 `t_review_and_swapin_block_stale_paintings()`）。（整套在 [14] 处崩是因为原环境 `files/AssetBundles/spinepainting` 已删，非本改动引入。）
+
+**来源**：上游 `4367e63a`（§280 / 技能 v1.44.60）。
