@@ -36931,3 +36931,14 @@ while i < len(s):
 **判据**：`py_compile` 5 文件过；`test_ship_meta_proofs.py` → **25/25 PASS**（含正向/反向/无出处/变体按 base_painting 跟随）。
 
 **注意**：我们数据里还没有上游那两条（kebu_alter/kelaimengsuo_alter），数据更新后再用；机制本身已就位。**来源**：上游 `36610d69`、`40046fd3`。
+
+---
+
+## §707 meta 权威闸门：独立 CG 无源放行 + 二次运行不自咬（移植上游 65bc58ab / 554ae58a，2026-12-27）
+
+**问题**：新版本配置源漏同步时，`ship_meta_authority_diff.py` 的 `unresolved` 数量判据把新增的独立剧情 CG（`cg_*`，本来就没有 ship_skin_template 行）也判成无源；放行后旧无源集合变大，下一轮又因「旧无源集合变化」自咬，闸门过不去。
+
+**修法**：新增 `unresolved_audit(old, new, expect_unresolved)` —— 旧表无源必须原样保留（`kept = new_un & old_un`）、新增 `cg_*` 且 `category=='story'` 的无源放行、其余新增无源判红；`ok = len(kept) >= expect_unresolved and not bad`（旧集 3→4 后下一轮不能自咬）。`main` 改用它并打印保留/新增/异常明细。`test_meta_gate_proofs.py` 扩到 **60/60**。
+
+**判据**：`py_compile` 2 文件过；`test_meta_gate_proofs.py` **60/60 PASS**、`test_ship_meta_proofs.py` 25/25 PASS。
+**没拿**：65bc58ab 的 `inputs/gamecfg/MANIFEST.json`、`ledger/artifacts.json`（数据线相关）。**来源**：`65bc58ab`、`554ae58a`。

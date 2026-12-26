@@ -1,6 +1,6 @@
 # 碧蓝航线 AssetBundles 解包项目 — 进度总结
 
-**生成时间**: 2026-12-26（2026-12-26 清理 Output/Audio、Paintings_v2、Spine_v2、CG_v2 共 37.45 GiB + Output/Live2D 与 third_party/siren/models 5.73 GiB（可重建，见 WF-241）；.diag 遗留已清到 2.09 GiB（保留清单见 WF-242）；已移植上游 8 提交（§280 防倒车护栏 / §281 跨平台 / §277 立绘脸洞 / §231 人工裁定台等，见 §703-§706）；新对话入口见 [docs/HANDOVER_20261215_新对话交接.md](docs/HANDOVER_20261215_新对话交接.md)；顶部结构定案：grow 移至页面组后 + gap 12→10；SIREN 硬链全量 266 完成；D35 门控活体 CDP 8/8 PASS；新增 Spine(Ani) 转换层待办；react 反应路径量程钳制；阶梯判据官方对拍 0 漏判 §702已接且三层判据全 PASS，look 通道未动；符纸「重置复活」三方案全重构完成、活体 5/5 PASS；react_condition 导出复核+阶梯判据全库取证结案 §700）
+**生成时间**: 2026-12-26（2026-12-26 清理 Output/Audio、Paintings_v2、Spine_v2、CG_v2 共 37.45 GiB + Output/Live2D 与 third_party/siren/models 5.73 GiB（可重建，见 WF-241）；.diag 遗留已清到 2.09 GiB（保留清单见 WF-242）；已移植上游 10 提交（§280 防倒车护栏 / §281 跨平台 / §277 立绘脸洞 / §231 人工裁定台等，见 §703-§707）；新对话入口见 [docs/HANDOVER_20261215_新对话交接.md](docs/HANDOVER_20261215_新对话交接.md)；顶部结构定案：grow 移至页面组后 + gap 12→10；SIREN 硬链全量 266 完成；D35 门控活体 CDP 8/8 PASS；新增 Spine(Ani) 转换层待办；react 反应路径量程钳制；阶梯判据官方对拍 0 漏判 §702已接且三层判据全 PASS，look 通道未动；符纸「重置复活」三方案全重构完成、活体 5/5 PASS；react_condition 导出复核+阶梯判据全库取证结案 §700）
 
 > **📦 历史流水已外迁**（2026-11-29 ~ 12-04 的已完成记录，原第 5-211 行）
 > → [docs/archive/PROJECT_STATUS_历史流水_20261129-1204_外迁_20261211.md](docs/archive/PROJECT_STATUS_历史流水_20261129-1204_外迁_20261211.md)

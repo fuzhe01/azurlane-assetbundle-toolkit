@@ -320,6 +320,28 @@ def manual_fix(t, new_entry, old_entry, manual):
     return b == ov['fields'][f] and a != b
 
 
+def unresolved_audit(old, new, expect_unresolved):
+    """对照旧/新表的无源集合。
+
+    旧表本来就无源的条目必须原样留下（防止老条目退化成无源，或被偷偷换掉）；
+    唯一允许的新增无源是 `cg_*` 独立剧情 CG：它们本来就没有 ship_skin_template 行，
+    只作为故事图进画廊，不能按舰船皮肤口径要求有源。其余新增无源（例如新船立绘
+    撞上没更新的配置表）仍然判红，不能拿这条放宽当挡箭牌。
+    """
+    old_un = {k for k, v in old.items() if v.get('source') == 'unresolved'}
+    new_un = {k for k, v in new.items() if v.get('source') == 'unresolved'}
+    kept = new_un & old_un
+    added_cg = {k for k in new_un if k not in old
+                and str(k).lower().startswith('cg_')
+                and (new.get(k) or {}).get('category') == 'story'}
+    bad = new_un - kept - added_cg
+    # 容忍旧表已吸收以往放行的独立 CG 无源（旧集 3→4 后下一轮不能反咬自己）；
+    # 但旧无源至少要保留 expect_unresolved 条（默认 3 条历史基线），旧有源条目
+    # 退化成无源仍落在 bad 里。
+    ok = len(kept) >= expect_unresolved and not bad
+    return ok, kept, added_cg, bad, old_un, new_un
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--expect-unresolved', type=int, default=3)
@@ -500,9 +522,16 @@ def main():
     if illegal:
         fails.append('出现白名单外的新档')
 
-    un = [k for k, v in new.items() if v['source'] == 'unresolved']
-    print('4) 仍无源 %d 个（期望 %d）: %s' % (len(un), a.expect_unresolved, un))
-    if len(un) != a.expect_unresolved:
+    ok4, kept_un, cg_un, bad_un, old_un, new_un = unresolved_audit(old, new, a.expect_unresolved)
+    un = sorted(new_un)
+    print('4) 仍无源 %d 个（旧无源保留 %d/%d，新独立 CG %d，异常新增 %d）: %s'
+          % (len(un), len(kept_un), len(old_un), len(cg_un), len(bad_un), un))
+    if not ok4:
+        if len(kept_un) < a.expect_unresolved:
+            print('   ! 旧无源保留不足：至少 %d 条，实际保留 %d 条（旧表无源 %d）'
+                  % (a.expect_unresolved, len(kept_un), len(old_un)))
+        if bad_un:
+            print('   ! 非独立 CG 的新增无源：%s' % ', '.join(sorted(bad_un)))
         fails.append('无源数量不符')
 
     # 第三方裁判：维基名表投票（只打印，不作闸门）
