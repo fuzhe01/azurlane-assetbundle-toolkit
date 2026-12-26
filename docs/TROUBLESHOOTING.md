@@ -36868,3 +36868,21 @@ while i < len(s):
 ### 涉及文件
 `third_party/siren/models/`（官方基线，8298 motion3）、`Output/Live2D/`（我方 266 模型）、
 `scripts/diag/audit_motion_segtype.py`（探针，见 §700）。
+
+---
+
+## §703 跨平台轻量兼容守卫（移植上游 §281，2026-12-26）
+
+**背景**：非 Windows 下三处会直接抛错或漏检 ——
+`pipeline_panel.py` 的 `_tree_mem_mb` 调 `ctypes.windll.kernel32`（`AttributeError`）；
+两处 Popen 在 POSIX 侧没有 `start_new_session`；`run_detached.py` 给 POSIX 传非零
+`creationflags` 会抛 `ValueError`；`paths.py` 的 `tool()` 只认单个名字、CHROME 只找 Windows 路径。
+
+**修法**：`pipeline_panel.py` 的 `_tree_mem_mb` 非 nt 直接 `return 0.0, 1`；两处 Popen 补
+`start_new_session=(os.name != 'nt')`；`run_detached.py` 非 nt 用 `start_new_session=True` 替代
+`creationflags=DETACHED`；`paths.py` 的 `tool()` 支持名字元组，CHROME 增补
+`google-chrome`/`chromium`/`chromium-browser` 与 macOS/Linux 路径。
+
+**判据**：`py -3 -m py_compile` 三个脚本、`py -3 scripts/paths.py`、`py -3 scripts/diag/check_paths.py` 全过；Windows 侧行为不变（本机实测）。
+
+**来源**：上游 `a8dae84d`（上游 §281）；上游还改了 README 的外部工具安装指引（已同步）。
