@@ -17174,6 +17174,7 @@ gallery_src/index.html:633                        SIREN 按钮写死 127.0.0.1�
 
 **步骤**：
 1. **先算「删了能释放多少」——按 inode 引用计数，不按目录大小**：`os.stat(p).st_nlink` 与「目录树内指向同一个 inode 的路径数」相比，只有 `paths_in_dir >= st_nlink` 的 inode 才会随删除释放。实测（GiB）：Audio 14.67 全释放；Paintings_v2 18.15 全释放；CG_v2 0.92 全释放；**Spine_v2 3.72 单独删释放 0**（1,531 个文件全部与 `.diag/pipeline/Spine_v2` 硬链，两份同删才释放）；**Live2D 9.29 单独删只释放 0.13**（5.05 与 `third_party/siren/models` 同 inode，WF-233/238）。
+   - **2026-12-26 续**：用户要求 Live2D 也删且空间要释放 ⇒ 把 `third_party/siren/models` 一起删。union 12,505 inode / surface 5.73 GiB / stuck-elsewhere 0，两份同删实测释放 5.73 GiB；清单 `.diag/cleanup_manifest_20261226_live2d.json`（30,090 文件）。SIREN 侧 models 待重烘（源包需先重拉）。删前 Load 笔记：当时 D 盘余量在 84→60 GiB 之间剧烈波动（用户另有归档写入），所以 free 差值只能看「删后 − 删前 ≈ 4.56 GiB（应 5.73，差额为外部占用）」，不能当精确判据。
 2. **样本重建比对（删前）**：Spine `banerwei_2 --out .diag/verify_rebuild/Spine_v2` 4/4 哈希一致；立绘 `fulami --out …` 一致；音频 `bgm-airraidalarm.b` 经 vgmstream 解码后与 `Output/Audio/BGM/bgm-airraidalarm.wav` 一致；CG `run_cg_export.py --only 2b_2,a2_2 --redo` 两次哈希**都与旧图不同**（图能出、2400×1412，非逐字节确定）。
 3. **落删前清单**：43,673 文件 / 37.45 GiB 的 `path,size,sha256` → `.diag/cleanup_manifest_20261226.json`（重建后对账用）。
 4. **删除**：`Remove-Item -LiteralPath` 四个 Output 目录 + `.diag/pipeline/Spine_v2`（同 inode，不删不释放 3.72 GiB）；D 盘 86.8 → 124.63 GiB（+37.8 GiB）；`check_disk_footprint.py` 复核 Output 自 ~49.3 → 11.90 GiB（42,428 文件）；浏览器残留 0。

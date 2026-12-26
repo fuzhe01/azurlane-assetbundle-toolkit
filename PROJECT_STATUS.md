@@ -1,6 +1,6 @@
 # 碧蓝航线 AssetBundles 解包项目 — 进度总结
 
-**生成时间**: 2026-12-26（2026-12-26 清理 Output/Audio、Paintings_v2、Spine_v2、CG_v2 共 37.45 GiB（可重建，判据 WF-241）；新对话入口见 [docs/HANDOVER_20261215_新对话交接.md](docs/HANDOVER_20261215_新对话交接.md)；顶部结构定案：grow 移至页面组后 + gap 12→10；SIREN 硬链全量 266 完成；D35 门控活体 CDP 8/8 PASS；新增 Spine(Ani) 转换层待办；react 反应路径量程钳制；阶梯判据官方对拍 0 漏判 §702已接且三层判据全 PASS，look 通道未动；符纸「重置复活」三方案全重构完成、活体 5/5 PASS；react_condition 导出复核+阶梯判据全库取证结案 §700）
+**生成时间**: 2026-12-26（2026-12-26 清理 Output/Audio、Paintings_v2、Spine_v2、CG_v2 共 37.45 GiB + Output/Live2D 与 third_party/siren/models 5.73 GiB（可重建，见 WF-241）；新对话入口见 [docs/HANDOVER_20261215_新对话交接.md](docs/HANDOVER_20261215_新对话交接.md)；顶部结构定案：grow 移至页面组后 + gap 12→10；SIREN 硬链全量 266 完成；D35 门控活体 CDP 8/8 PASS；新增 Spine(Ani) 转换层待办；react 反应路径量程钳制；阶梯判据官方对拍 0 漏判 §702已接且三层判据全 PASS，look 通道未动；符纸「重置复活」三方案全重构完成、活体 5/5 PASS；react_condition 导出复核+阶梯判据全库取证结案 §700）
 
 > **📦 历史流水已外迁**（2026-11-29 ~ 12-04 的已完成记录，原第 5-211 行）
 > → [docs/archive/PROJECT_STATUS_历史流水_20261129-1204_外迁_20261211.md](docs/archive/PROJECT_STATUS_历史流水_20261129-1204_外迁_20261211.md)
@@ -9,7 +9,7 @@
 ## 1. 项目概览
 
 - 对碧蓝航线 Unity AssetBundle 解包、分类、导出、还原。
-- 源路径 `files/AssetBundles`，**196 类目 / 71,393 文件 / 21.89 GB**（2026-10-06 按类目清理：删 dorm3d/island/char/ui 共 **21,286 个源包 / 7.53 GB**，删除与登记同时落 `ledger/pruned.json` ⇒ `mumu_sync` 不再把它们报成"新增"；清理前 240 类 / 92,679 文件 / 29.42 GB。判据与过程 **§111 / WF-28**）；**2026-12-26 清理后实测**：产物侧 `Output/` **11.90 GiB**（42,428 文件）、`.diag/` 21.22 GiB、`third_party/` 6.00 GiB；`files/` 源包已被用户删除（可从模拟器重拉）；D 盘剩 124.63 GiB（口径 = `scripts/diag/check_disk_footprint.py`，GiB；旧记 48.5/70 GB 作废，见 §3 产物清单现状）。
+- 源路径 `files/AssetBundles`，**196 类目 / 71,393 文件 / 21.89 GB**（2026-10-06 按类目清理：删 dorm3d/island/char/ui 共 **21,286 个源包 / 7.53 GB**，删除与登记同时落 `ledger/pruned.json` ⇒ `mumu_sync` 不再把它们报成"新增"；清理前 240 类 / 92,679 文件 / 29.42 GB。判据与过程 **§111 / WF-28**）；**2026-12-26 清理后实测**：产物侧 `Output/` **2.60 GiB**（23,213 文件）、`.diag/` 21.22 GiB、`third_party/` 0.40 GiB；`files/` 源包已被用户删除（可从模拟器重拉）；D 盘余 62.99 GiB（同期用户另有归档写入，仅供参考；口径 = `scripts/diag/check_disk_footprint.py`，GiB；旧记 48.5/70 GB 作废，见 §3 产物清单现状）。
 - **当前主线 = v2 数据驱动管线**（见 §9）：零猜测、零手调，已全量收官。
 
 ### 仓库治理 ✅
@@ -104,7 +104,7 @@
 
 - **画廊头部对齐母项目（2026-12-14 定案）✅**：本 fork 此前把「全局」开关组从折叠次区搬到主行（叠加鼠标跟随/开场 login/3D 宿舍/SIREN），主行拥挤、观感劣于母项目。修法**只改摆放不改功能**。最终两行结构：第一行 `h1/搜索/类别/排序/共N项/筛选/配色/页面(音乐库 背景库 3D宿舍 SIREN)` + 末尾留白；第二行（`t-more`）`阵营/舰种/稀有度/内容/全局(点击出声 显示台词 记住视角 鼠标跟随 开场login)/背景`。两处根因：①「页面」组 `.opt` 缺两个闭合 `</div>`（§692补）；② `grow` 挂在「排序」后吃满 585px 把右侧组顶到行尾、且 `gap:12px` 溢出约 4px（§692补2，改为 grow 移到页面组之后 + `gap:10px`）。判据为 **UIA 坐标**：第一行 类别 x=716 与 页面 x=1916 同 y=432、3D宿舍 x=2212 / SIREN x=2342 同 y=423；第二行 记住视角 x=1423 → 鼠标跟随 x=1561 → 开场login x=1698 递增；`t-more` 起于 y≈514。详见 TROUBLESHOOTING §692 / §692补 / §692补2。
 
-### 2.31 SIREN 复用画廊已烘焙 Live2D（全量 266 完成）✅ moc3/motion3/texture 与画廊同 inode、nlink≥2、sha256 一致；SIREN 侧 model3/physics3/defaults/l2d/interaction/fades/char/inventory 形态不同保留。**口径=266**（bundle 273−7 个 ani/l2d 全空，7 均非 hx；含 26 个 `_hx`；旧 269 作废）。**全量 2026-12-16 跑完**：`scripts/diag/siren_bulk_reuse.py`（--map-only/--limit/全量/--verify-only）逐条 extract→apply→verify，汇总 `BULK_REUSE_SUMMARY total=266 done=259 fail=0 verify_ok=259`（4 试点+小样本只读 verify 续跑跳过）；266/266 verify PASS、models 266 目录、manifest 实时扫 266 条。**26 个 `_hx` 来源=游戏自带**（`files/.../live2d/*_hx` 10-08 在盘、与 `inputs/gamecfg/l2dhx.json` 26 键 1:1；画廊产物 11-04 建/12-13 重烘），本次仅新建 SIREN 目录+硬链，未新提取原始数据；画廊前端 12-06 已摘这 26 条、SIREN catalog 0 条⇒侧栏点不到（`CARD_NOT_FOUND` 与硬链无关），改用资源级判据（verify+manifest+model3/moc3 HTTP 200 全过）。`char_name` 须先去 `_hx` 再去尾数字。**运行时实播**：`sailimiye_2`(142 文件)/`adaerbote_2` 真 UI 点卡→读 `motionManager.definitions`→点动作卡→`state.currentGroup` login 跟随 PASS；阴性 id 红；verify 阴性对照（os.replace 断硬链）绿→红→绿有区分力。extract 跳过 `defaults.json` 时 sp/bp 皆无不算失败。服务 5199/8777 在跑。**⏳ 待办（2026-12-16 用户指定）**：实现 SIREN 的 Spine(Ani) 转换层——`.skel/.atlas` 目前非直链，需对照 `third_party/siren/scripts/extract/spineBake.js`（`parseSkel`/`toSpine38Json`）把画廊侧 Spine 产物接入 SIREN，尚未开工。经验回写 `third_party/siren/.agent/`（INDEX+2 专题）。WF-233~238 / §693~696。
+### 2.31 SIREN 复用画廊已烘焙 Live2D（全量 266 完成）✅ moc3/motion3/texture 与画廊同 inode、nlink≥2、sha256 一致；SIREN 侧 model3/physics3/defaults/l2d/interaction/fades/char/inventory 形态不同保留。**口径=266**（bundle 273−7 个 ani/l2d 全空，7 均非 hx；含 26 个 `_hx`；旧 269 作废）。**全量 2026-12-16 跑完**：`scripts/diag/siren_bulk_reuse.py`（--map-only/--limit/全量/--verify-only）逐条 extract→apply→verify，汇总 `BULK_REUSE_SUMMARY total=266 done=259 fail=0 verify_ok=259`（4 试点+小样本只读 verify 续跑跳过）；266/266 verify PASS、models 266 目录、manifest 实时扫 266 条。**26 个 `_hx` 来源=游戏自带**（`files/.../live2d/*_hx` 10-08 在盘、与 `inputs/gamecfg/l2dhx.json` 26 键 1:1；画廊产物 11-04 建/12-13 重烘），本次仅新建 SIREN 目录+硬链，未新提取原始数据；画廊前端 12-06 已摘这 26 条、SIREN catalog 0 条⇒侧栏点不到（`CARD_NOT_FOUND` 与硬链无关），改用资源级判据（verify+manifest+model3/moc3 HTTP 200 全过）。`char_name` 须先去 `_hx` 再去尾数字。**运行时实播**：`sailimiye_2`(142 文件)/`adaerbote_2` 真 UI 点卡→读 `motionManager.definitions`→点动作卡→`state.currentGroup` login 跟随 PASS；阴性 id 红；verify 阴性对照（os.replace 断硬链）绿→红→绿有区分力。extract 跳过 `defaults.json` 时 sp/bp 皆无不算失败。服务 5199/8777 在跑。**⏳ 待办（2026-12-16 用户指定）**：实现 SIREN 的 Spine(Ani) 转换层——`.skel/.atlas` 目前非直链，需对照 `third_party/siren/scripts/extract/spineBake.js`（`parseSkel`/`toSpine38Json`）把画廊侧 Spine 产物接入 SIREN，尚未开工。经验回写 `third_party/siren/.agent/`（INDEX+2 专题）。WF-233~238 / §693~696。**⛔ 2026-12-26：`Output/Live2D` 与 `third_party/siren/models` 已按用户要求同删（合计释放 5.73 GiB），SIREN 模型需重烘才能恢复（源包需先重拉）。**
 
 ## 2.30 症状清单（V17-b P1-b）✅
 
@@ -327,7 +327,7 @@ WF-232      ：取值链静态预检流程                            —— doc
 |---|---|---|---|
 | Paintings_v2 | 18,367 | 18.15 GB | ⛔ **已不在盘上**（2026-12-26 清理前实测并删除；sha256 清单 `.diag/cleanup_manifest_20261226.json`、样本 `fulami` 从源包重建逐字节一致）。v2 静态立绘，可由 `compose_paintings_v2.py` 重建（源包需重拉） |
 | Spine_v2 | 1,531 文件 | 3.72 GB | ⛔ **已不在盘上**（2026-12-26 清理；`.diag/pipeline/Spine_v2` 与它同 inode 已同删；样本 `banerwei_2` 4/4 一致）。v2 Spine 提取，可由 `extract_spine_v2.py` 重建 |
-| Live2D | 9,691 | **4.68 GB** | ✅ 现存。Live2D 模型（文档旧记 262 模型 / 5.31 GB，实测文件数 9,691 / 4.68 GB） |
+| Live2D | 19,215 路径 | 9.29 GB | ⛔ **已不在盘上**（2026-12-26 清理；与 `third_party/siren/models` 同 inode，两份同删共释放 5.73 GiB；sha256 清单 `.diag/cleanup_manifest_20261226_live2d.json`）。可由 `rebuild_live2d_full.py --all --yes` 重建（源包需重拉） |
 | Audio | 23,536 | 14.67 GB | ⛔ **已不在盘上**（2026-12-26 清理：BGM 567 wav + CV 2,055 wav + CV2 20,914 ogg；样本 `bgm-airraidalarm` 重建一致）。可由 `export_cue_audio.py` + `extract_cv_voice.py --all` 重建 |
 | CG_v2 | 239 | 0.92 GB | ⛔ **已不在盘上**（2026-12-26 清理；样本 `2b_2`/`a2_2` 无头重导出 hash 均不同 ⇒ **非逐字节确定**，可重建）。可由 `cg_export.html`（8777 服务；`scripts/diag/run_cg_export.py --only … --redo`）重建 |
 | gallery_v2 | 340 | ~0.19 GB | ✅ 现存（文档旧记 4,705 文件，实测 340 文件——缩略图等结构已变；硬链 5 个文件与 `gallery_src/` 正本共享） |
@@ -335,7 +335,7 @@ WF-232      ：取值链静态预检流程                            —— doc
 | Paintingface | 13,910 | **1.40 GB** | ✅ 现存（文档旧未单列） |
 | files/AssetBundles | — | — | ⚠️ **2026-12-26 用户已删源包**（可从模拟器重拉；删前 57,100 文件 / 28.20 GiB） |
 
-（v1 旧产物与历次调试目录已清理；**2026-09-20 磁盘清理 126 项/7.3GB 与硬链接去重 531 文件/~358MB 的完整流水**（含"重复资产被画廊按文件名引用故不能删"的判据）见归档 A3 段与 `windows-hardlink-dedup-verify` 技能。**2026-12-26 清理后实测**：`Output/` 42,428 文件 / **11.90 GiB**；本轮删 Audio / Paintings_v2 / Spine_v2 / CG_v2 共 37.45 GiB（判据见 WF-241），D 盘剩 124.63 GiB。上述产物可由源包经对应脚本重建（CG 无头重导出非逐字节一致），非承重数据。）
+（v1 旧产物与历次调试目录已清理；**2026-09-20 磁盘清理 126 项/7.3GB 与硬链接去重 531 文件/~358MB 的完整流水**（含"重复资产被画廊按文件名引用故不能删"的判据）见归档 A3 段与 `windows-hardlink-dedup-verify` 技能。**2026-12-26 清理后实测**：`Output/` 23,213 文件 / **2.60 GiB**；本轮删 Audio / Paintings_v2 / Spine_v2 / CG_v2 共 37.45 GiB，续删 Output/Live2D + third_party/siren/models 5.73 GiB（判据见 WF-241）。上述产物可由源包经对应脚本重建（CG 无头重导出非逐字节一致），非承重数据。）
 
 ## 4. 工具链
 
