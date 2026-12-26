@@ -36942,3 +36942,14 @@ while i < len(s):
 
 **判据**：`py_compile` 2 文件过；`test_meta_gate_proofs.py` **60/60 PASS**、`test_ship_meta_proofs.py` 25/25 PASS。
 **没拿**：65bc58ab 的 `inputs/gamecfg/MANIFEST.json`、`ledger/artifacts.json`（数据线相关）。**来源**：`65bc58ab`、`554ae58a`。
+
+---
+
+## §708 meta 闸门死锁：历史补记（移植上游 1b98f753）+ a79d285c 的 manual_overrides 两条（2026-12-27）
+
+**问题**：`st_meta` 的 `expect_added = max(delta, new_stems)` —— 上一轮立绘已换入正式区、但 meta 因闸门红没换入时，本轮 `delta=0` 且 `new_stems=0`，可重建出的 meta 仍比旧 meta 多一批条目 → 闸门永远红、追不上。
+
+**修法**：新增 `catchup` —— 新 meta 里的新条目其 `base_painting` 能在正式区/临时区找到立绘的，按「历史补记」放行（`expect_added = max(delta, new_stems, len(catchup))`，verdict 打印条数）；找不到立绘的新条目不抬上限。另取 `a79d285c` 的 `annotations/manual_overrides.json` 两条（kebu_alter 精锐 / kelaimengsuo_alter 超稀有）。
+
+**判据**：py_compile update_pipeline；test_ship_meta_proofs 25/25、test_meta_gate_proofs 60/60。
+**未拿**：a79d285c 的 inputs/gamecfg/MANIFEST.json 与 ledger/artifacts.json（数据线相关）。**来源**：1b98f753、a79d285c（仅 json）。
