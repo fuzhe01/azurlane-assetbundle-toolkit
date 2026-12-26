@@ -1,7 +1,7 @@
 ---
 name: unity-assetbundle-painting-restore
 description: Unity AssetBundle 立绘数据驱动还原流程（以碧蓝航线项目为蓝本）。当需要从 Unity 游戏的 AssetBundle 中还原静态立绘（多层 UI 合成）、提取 Spine 动态立绘、解析 PPtr 依赖关系定位 Mesh/Sprite，或排查还原结果"颠倒/比例错/层错位/黑洞/脸部白块/头部发黑/贴遮挡条"类系统性坐标、画框与图层问题时使用。触发词：立绘还原、立绘合成、AssetBundle 立绘、Spine 提取、PPtr、externals、CAB、图层错位、比例不对、颠倒、黑洞、画框、脸部白块、白脸洞、face 槽、paintingface、mRawSpriteSize、m_IsActive、关闭图层、激活位、头部发黑、遮挡条、NOT ABLE TO DISPLAY、覆盖率扫描、重跑、影响面扫描。
-version: 1.11.0
+version: 1.11.1
 ---
 
 # Unity AssetBundle 立绘数据驱动还原
@@ -477,3 +477,13 @@ MAD 分不开"该替换/不该替换"，两者数值重叠。这条写进了常�
 
 - `reference.md`：Y 翻转坐标系总表、PPtr/externals 完整解析规则、批量运维细则。
 - 项目内权威文档：`PROJECT_STATUS.md` §9.1-9.5（管线设计 + 五个系统性根因复盘）、`docs/DEV_LOG.md`（操作手册）。
+
+## 无背景版(`_n`)/和谐版(`_hx`) 的 paintingface 本体回落（2026-12-25，移植上游 §277）
+
+游戏里 `_n`（无背景版）和 `_hx`（和谐版）通常不单独复制 `paintingface/<带后缀名>` 包，而是共用本体包。
+查表须原名优先，缺失时依次剥 `_n` / `_n(_hx)` / `_hx` / `(_n|_hx)+` 回落（`_paintingface_candidates`）。
+**关键护栏**：命中为剥 `_n` 回落时（`fallback_no_bg`），无背景版背后没有背景层，真缺脸必为透明洞
+→ 只按 `frac_opaque < FACE_OPAQUE_MIN` 门控（不走高 MAD 分支），否则 `bisimaiz_n` / `lingyangzhe3_2_n`
+这类不透明区域会被误叠脸。`FACE_GATE` 记 `pf_src` 与 `fallback_no_bg` 便于复核。
+配套：`build_gallery_index.py` 的 `skin_sort_key(ship_id, s)`（同皮肤原版→`_n`→`_hx`→`_n_hx` 紧邻、
+数字皮肤号按整数升序）、`scripts/diag/scan_faces.py --variants-only/--workers`。

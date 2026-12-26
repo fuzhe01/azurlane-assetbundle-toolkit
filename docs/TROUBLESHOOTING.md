@@ -36898,3 +36898,18 @@ while i < len(s):
 **判据**：`test_pipeline_gating.py` 的 [21] 三条断言全 PASS（单独跑 `t_review_and_swapin_block_stale_paintings()`）。（整套在 [14] 处崩是因为原环境 `files/AssetBundles/spinepainting` 已删，非本改动引入。）
 
 **来源**：上游 `4367e63a`（§280 / 技能 v1.44.60）。
+
+---
+
+## §705 无背景版立绘缺脸（`_n`/`_hx` paintingface 回落）+ 皮肤排序（移植上游 §277 / 3f48f54d，2026-12-27）
+
+**问题**：`paintingface_face()` 只查同名 `paintingface/<bundle_name>`；`_n`/`_hx` 变体通常不单独复制表情包（共用本体）→ 变体直接返回 None 跳过叠脸门控 ⇒ 透明脸洞。另 `build_gallery_index.py` 的 `skin_sort` 纯字符串排序会把同皮肤的原版/`_n`/`_hx` 打散、`_10` 排在 `_2` 前面；`scan_faces.py` 缺 `--variants-only` / `--workers`。
+
+**修法**（按我们 fork 的文件结构手工适配上游 3f48f54d）：
+1. `compose_paintings_v2.py`：新增 `_paintingface_candidates()`（原名优先，依次剥 `_n`/`_n(_hx)`/`_hx`/`(_n|_hx)+` 回落本体）+ `paintingface_face_info()`（返回 matched cand）；调用点加 `fallback_no_bg`（命中 `_n` 回落时只按 `frac_opaque < FACE_OPAQUE_MIN` 门控，不做高 MAD 分支）；`FACE_GATE` 增 `pf_src`/`fallback_no_bg`。`paintingface_face()` 保留兼容返回。
+2. `build_gallery_index.py`：换成 `skin_sort_key(ship_id, s)`（同皮肤紧邻：原版→`_n`→`_hx`→`_n_hx`→其他；数字皮肤号按整数升序）；`sec_cards` 排序同步。
+3. `scripts/diag/scan_faces.py`：支持 `--variants-only` 与 `--workers` 并发（直接 apply 上游补丁）。
+
+**判据**：`py_compile` 三文件通过；`_paintingface_candidates` 自测（`moermansike_2_n→[…, moermansike_2]`、`x_n_hx→[x_n_hx,x_hx,x_n,x]`）。
+
+**没拿的部分**：`pipeline_panel.py` 的标题去重针对 `_gallery_bg_catalog()`（我们的 fork 没有该函数）；14 张立绘/缩略图重导（源包已删）。**来源**：上游 `3f48f54d`。
