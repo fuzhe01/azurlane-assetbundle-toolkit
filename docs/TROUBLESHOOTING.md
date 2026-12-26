@@ -36913,3 +36913,21 @@ while i < len(s):
 **判据**：`py_compile` 三文件通过；`_paintingface_candidates` 自测（`moermansike_2_n→[…, moermansike_2]`、`x_n_hx→[x_n_hx,x_hx,x_n,x]`）。
 
 **没拿的部分**：`pipeline_panel.py` 的标题去重针对 `_gallery_bg_catalog()`（我们的 fork 没有该函数）；14 张立绘/缩略图重导（源包已删）。**来源**：上游 `3f48f54d`。
+
+---
+
+## §706 META 舰级 / 118 阵营 + 人工裁定台（移植上游 36610d69 + 40046fd3，2026-12-27）
+
+**问题**：游戏给新增 META 实体补皮肤行（9701130/9701140…），但 `ship_data_statistics` 按 §108 跳过 970xxx 组 ⇒ 舰级字段全空；118 阵营未映射落「其他」；权威表缺失字段（如稀有度）没有带出处的补录通道，`ship_meta_authority_diff` 会把任何改动都判回退。
+
+**修法**（原样移植两提交的代码，3 + 7 文件）：
+1. `build_ship_meta.py`：`NATIONALITY[118]='联动-2.5次元的诱惑'`；新增 `load_ship_groups()/SHIP_GROUPS/_meta_group()`（设备侧 `ship_data_group` + `fleet_tech_ship_class`，META 组 nat=97 时用组表补 faction/type/category，记 `group_via`）；`OVERRIDES=manual_overrides.load()`，`build_meta` 最后落 `manual_overrides` 的白名单字段 + `manual_via`。
+2. `scripts/manual_overrides.py`（新，92 行）：`annotations/manual_overrides.json` 正本 + 白名单 FIELDS。
+3. `ship_meta_authority_diff.py`：新增 `manual_fix` 方向性判据（仅认带 via/at 的裁定、值逐字相等），PROOFS 排第一。
+4. `test_ship_meta_proofs.py`（新）：25 条正反对照。
+5. `panel_page.html` + `pipeline_panel.py`：第 4 步人工裁定台 UI（原样）。
+6. `annotations/manual_overrides.json`（新）：上游 4 条 META 裁定。
+
+**判据**：`py_compile` 5 文件过；`test_ship_meta_proofs.py` → **25/25 PASS**（含正向/反向/无出处/变体按 base_painting 跟随）。
+
+**注意**：我们数据里还没有上游那两条（kebu_alter/kelaimengsuo_alter），数据更新后再用；机制本身已就位。**来源**：上游 `36610d69`、`40046fd3`。
