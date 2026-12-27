@@ -37007,3 +37007,13 @@ while i < len(s):
 **没拿**：`ledger/bgm_transcode_flac.json`（上游新 BGM 转码记录，与我们数据线无关，3way 冲突后放弃）；`docs/archive/HANDOFF_20261218…` 等文档未取。
 
 **判据**：28 个相关测试全 exit 0；py_compile 通过。**来源**：上游 f5961c03、5447a934、db72e8e6、342297e4、7bf3c18f。
+
+---
+
+## §713 收尾小修：adb 弹窗 / ADB 被关 + 面板热重载（移植上游 f0d06390、b4c3eb61、a85b3675，2026-12-28）
+
+**移植**：`mumu_adb.py` 的 creationflags 改 `getattr(subprocess, "CREATE_NO_WINDOW", 0)`（跨平台）；`mumu_live.py`、`mumu_strict_adb.py` 按 f0d06390 原样；`pipeline_panel.py` 的 panel_page.html 按 mtime 热重载（b4c3eb61）；`panel_page.html` 的去浮层/内框圆角收口（a85b3675）。
+
+**放弃**：`c4a4c8e7`（普通新增核心配置与依赖）与 `8a1116d8` —— 3way 冲突会把中间跳过的 12-20 UI 大改（星辰大海整段 CSS）带进来，风险高，还原；`9c0747cd`（bg 角色标注）为数据线，未取；`7dc1a3fd` 等纯文档未取。
+
+**判据**：py_compile；test_mumu_live 9/9、test_mumu_publish、test_mumu_safety_guard、test_update_safety_guard 全 OK。**来源**：f0d06390、b4c3eb61、a85b3675。

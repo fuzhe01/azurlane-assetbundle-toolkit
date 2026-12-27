@@ -43,7 +43,7 @@ def run(args, timeout=120):
             encoding="utf-8",
             errors="replace",
             timeout=timeout,
-         creationflags=0x08000000)
+         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         return proc.returncode, proc.stdout, proc.stderr
     except subprocess.TimeoutExpired:
         return -1, "", f"命令超时（>{timeout}s）"
