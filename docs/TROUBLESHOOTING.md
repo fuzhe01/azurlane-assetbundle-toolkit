@@ -36993,3 +36993,17 @@ while i < len(s):
 **未接上的**：`f5961c03`/`5447a934`/`db72e8e6`/`342297e4` 等因中间跳过的 UI 提交（`2ee55c7c` 等）改了 `panel_page.html`/`pipeline_panel.py` 而撞上下文；`e92dab19` 的 `panel_live_probe.py` 一处未取。上游 docs/skill 原文未拿。
 
 **判据**：26 个相关测试全 exit 0。**来源**：上游 380a3450 → e92dab19。
+
+---
+
+## §712 补完更新台剩余提交（移植上游 f5961c03 / 5447a934 / db72e8e6 / 342297e4 / 7bf3c18f，2026-12-27）
+
+**接上的**：把上一轮撞上下文的 5 个提交收掉（代码/测试部分）：
+- `panel_page.html` / `pipeline_panel.py`：拆闸后首屏不叠层（`#mainNow` / `#liveLanding` 互斥）、盘面管理、暂存恢复、运行中文案等（3way 合入，各 1 处冲突取上游）。
+- `scripts/diag/panel_live_probe.py`：采用 e92dab19 的整份版本（含 f5961c03 判据）。
+- `scripts/mumu_live.py`：采用上游新 `LiveUpdate.__init__(..., allow_config_baseline=False, stage_base=None)`。
+- `ledger/degradation.json`：加 `cg_kongxiang_1` 基线；`AGENTS.md` 随 5447a934 更新。
+
+**没拿**：`ledger/bgm_transcode_flac.json`（上游新 BGM 转码记录，与我们数据线无关，3way 冲突后放弃）；`docs/archive/HANDOFF_20261218…` 等文档未取。
+
+**判据**：28 个相关测试全 exit 0；py_compile 通过。**来源**：上游 f5961c03、5447a934、db72e8e6、342297e4、7bf3c18f。

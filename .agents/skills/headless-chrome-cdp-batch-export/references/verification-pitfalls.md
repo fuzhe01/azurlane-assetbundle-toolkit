@@ -531,6 +531,31 @@
       把"自动弹出"本身变成判据），再用真实关闭按钮关掉；诊断这类红先量 `anyModalOpen()`，
       别急着改产品 CSS。自动弹层一般只弹一次（sessionStorage sig），后续 reload 不再弹。
 
+    - **"隐藏某元素"的规则被同类的 `!important` 压过，表现为两套布局叠在一起**（2026-12-17 拆闸后首屏）。
+      `#liveLanding{display:none}` 写在后面，但 `.now{display:flex!important}` 带 `!important` ⇒
+      同 author origin 下 `!important` 压过普通声明，**与选择器特异性无关，ID 也救不了**。
+      症状特征：两套主屏同时显示、大标题互相压字；而**静态排查全部显示"没问题"**——
+      CSS 括号平衡、注释配对、`/*` vs `*/` 计数、磁盘与线上逐字 diff、样式表里能查到那条 `display:none`，
+      每一项都正常，因为它们查不出优先级。
+      ⇒ 定位唯一可靠手法是 CDP 规则链：`CSS.enable` → `DOM.getDocument` → `DOM.querySelector` →
+      `CSS.getMatchedStylesForNode`，打印**命中 `display` 的全部规则及其 priority**：
+      ```
+      article, aside, …, main, nav, …  :: block             (origin=user-agent)
+      .now                              :: flex              (origin=regular)
+      .now                              :: flex!important    (origin=regular)  ← 压死下面那条
+      #liveLanding                      :: none              (origin=regular)
+      ```
+      指纹：`getComputedStyle(el).display` 是 `flex`，而样式表里明明写着 `none`。
+      ⇒ 修法：隐藏规则也带 `!important`（`display:none!important`），切换分支同步改成同值
+      （`display:flex!important`，别用 `block`，否则布局模型变了）。
+      ⇒ **纪律两条**：① 写"隐藏/显示某元素"的规则前，先确认该元素所在类有没有带 `!important`
+      的 `display` 声明；② 凡靠一个布尔开关切换两套布局的页面，**必须有一条断言"两套布局不得同时可见"**
+      ——否则开关一侧的失效会一直藏着（本例闸关着时 `oldflow-off` 把另一层藏掉，恰好正常，
+      拆闸后才暴露）。断言写成"两者不同时 visible"，比分别断言"该显示的显示"更能防这类事故。
+      ⚠️ 改完只刷浏览器不够：面板静态 HTML 按请求读盘，但进程内 `importlib.reload(update_pipeline)`
+      不影响 HTML；`Start-Process` 起服务后**别只信返回的 pid**，
+      要 `Get-NetTCPConnection -LocalPort <p> -State Listen` 确认真的监听了。
+
 ### 画廊 UI / CSS 改动轮的验证探针清单（2026-10-13 玻璃化一轮攒下的）
 
 改 `gallery_src/` 的**视觉层**（配色 / 材质 / 排版 / 控件）不动数据与交互逻辑时，按这张表选探针，别现造：
@@ -829,3 +854,25 @@
 - **判据**：新增控件前用 `document.querySelectorAll("[id]")` 或正则统计重复；探针报错时不要只 grep 源码，先取 `getElementById(id).outerHTML` 与 `Array.from(document.querySelectorAll("select")).map(s=>s.id)`。`el()` 短 ID 助手尤其容易撞既有元素（`Range`、`All` 都已有主）。
 - **排查顺序**：确认元素在 DOM → 看 `outerHTML` 是否被别的代码覆盖 → 再查请求参数/后端；本次先怀疑时序、最后才发现 ID 冲突，多花一轮。
 - **回归脚本**：把新交互（范围选择、跳过开关、判定标签、批次历史切换、批次码闸门）做成离线 mock 后端 + 无头 Chrome 的真实点击链；断言请求体字段与 DOM 标签同时成立，避免只验“按钮在”。
+
+### 控件收进下拉菜单 + 慢接口冷缓存：探针分两层断言、等待上限按实测（2026-12-18）
+
+- **`.click()` 不等于「可见可点」**：把低频按钮（如 `bSelf/bPreview/bBgLabel`）用 `hidden` 收进「更多」下拉后，
+  `document.getElementById(id).click()` 仍会派发 click 事件（旧脚本级探针照旧能过），但 `offsetParent===null`、
+  `getBoundingClientRect()` 全 0；真实鼠标 `Input.dispatchMouseEvent`/`click_at` 需要先点开 `#bMore`。
+  验收要分两层：① 默认收起时 `vis(这些id)===false`、主栏按钮（如 `#bClean/#bLive`）可见；
+  ② 点 `#bMore` 后 `vis(这三个)===true`，再点外部/Esc 收回。别只测 `.click()` 就宣称布局没坏。
+- **同屏同义入口去重**：控件从抽屉搬到顶栏后，抽屉里的旧按钮要删掉（或只留不同职责的 `bDisk/bScan`），
+  否则弹层/抽屉打开时同屏两个入口——用户的原始诉求就是「不该收起来」，不是「两处都有」。
+- **慢接口冷缓存会把探针等待上限耗光**：`GET /api/cleanup` 冷缓存实测 ~77 s（74k 文件，磁盘 walk 占大头），
+  旧探针 30×1.5 s=45 s 轮询直接判「0 行」假红。加/改这类重型接口后先单独计时，把探针等待上限按实测×1.5 以上设；
+  真要确认清理成功，走真实 `POST /api/cleanup/run` 后查目标目录是否存在 + 返回 `last.errors`，别只信 UI 文案。
+- **清理白名单与承重保护分开**：可删 target 才进白名单（前端才有按钮）；承重事务目录（回滚备份/发布基线）作为
+  **只读 protected 行** 展示占用并写「不可清理」，且要有单测断言它不在白名单、`_clean_paths` 返回 None。
+
+### 运行态文案：内部 key 不上屏 + 轮询早退时的局部同步（2026-12-18）
+
+- **禁止把 argv/阶段 key 当兜底文案**：`S.running.label` 里的 `deps,meta,paintings,...` 直接上屏会糊成多行大字；运行态显示必须过中文映射（`VOYAGE_HINT → stage_title → stages[].title`），空阶段统一「准备中」，徽标运行中优先「运行中」（别只看 allpass）。
+- **内容签名漏字段导致刷新失效**：`apiState()` 在 `sigOf(j)` 不变时跳过 `render()`，若 `sigOf` 不含 `gauge`，阶段切换（只有 gauge 变、running 记录不变）时主屏 `#ask/#why/#eyebrow` 永不更新；把依赖 gauge 的局部文案同步挂到 `gaugeSet()/gaugeTick()`（本次 `syncRunningCopy()`），不能只挂在 render()。
+- **合成状态探针要覆盖两段**：空 stage（阶段间隙/首阶段前）与有 stage 两段都断言；显式检查 raw key 不出现在 DOM、准备中不叠字（`准备中`+`中`）、徽标不是「待办」。真实 runs.json 有任务会改变首屏 CTA，合成断言应与前置状态无关。
+- **改页面正本后重启服务**：`PAGE` 若在服务 import 时读盘，热刷新不会拿到新 HTML；重启后检查 served HTML 含新函数且 `build` 哈希变化。
