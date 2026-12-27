@@ -427,20 +427,20 @@ def cmd_diff(args):
         print(f"  {top:<20} {n}")
 
     if size_diff:
-        print(f"\n== 大小不一致（同名同路径但本地旧版本）: {len(size_diff)} 个 ==")
+        print(f"\n== 路径相同但大小不一致（内容是否变化需哈希核对）: {len(size_diff)} 个 ==")
         for top, n in sorted(by_top_diff.items(), key=lambda x: -x[1]):
             print(f"  {top:<20} {n}")
         # 列出大小差异最大的前 10 个（最值得关注）
         size_diff_with_delta = sorted(
             size_diff, key=lambda x: -abs(r_files[x] - l_files[x])
         )[:10]
-        print("\n差异最大的 10 个（建议优先同步）:")
+        print("\n大小差异最大的 10 个（仅供核查，不代表建议覆盖）:")
         for f in size_diff_with_delta:
             print(f"  本地 {l_files[f]:>12,} B  →  模拟器 {r_files[f]:>12,} B  "
                   f"  Δ {r_files[f] - l_files[f]:>+,} B  {f}")
 
     if missing:
-        print(f"\n== 本地独有（模拟器已删除）: {len(missing)} 个 ==")
+        print(f"\n== 本地有但本次设备未枚举: {len(missing)} 个（不代表模拟器已删除）==")
         for f in missing[:10]:
             print(f"  {f}")
         if len(missing) > 10:
@@ -448,10 +448,8 @@ def cmd_diff(args):
     else:
         print("\n== 本地独有: 0 个 ==")
 
-    if added or size_diff:
-        all_flag = " --all" if not ONLY_TOP else ""
-        print('\n[警告] 本报告只按路径和大小比较，会漏掉同大小变化；'
-              '旧版 sync --apply 因缺少备份已暂停。')
+    print('\n[警告] 本报告只按路径和大小比较，会漏掉同大小变化；'
+          '不能证明设备与本地内容相同。旧版 sync --apply 因缺少备份已暂停。')
     return 0
 
 
@@ -519,7 +517,7 @@ def cmd_sync(args):
 
 
     if not targets:
-        print("✓ 本地已是最新（路径+大小全部一致）")
+        print('旧口径未发现新增或大小差异；同大小文件未验内容，不代表本地已是最新。')
         return 0
 
     if args.limit > 0:
@@ -533,7 +531,7 @@ def cmd_sync(args):
         largest = sorted(targets, key=lambda x: -r_files[x])[:10]
         for f in largest:
             print(f"  {human(r_files[f]):>10}  {f}")
-        print("[dry-run] 加 --apply 才会真正下载")
+        print('[警告] 旧直接覆盖入口已暂停；本报告不是经过签字的哈希同步计划。')
         return 0
 
     scope = "整个 files/" if not ONLY_TOP else ", ".join(ONLY_TOP)
@@ -611,9 +609,7 @@ def main():
     # 带类型过滤的 diff 是**部分**比对，拿它当范围清单会让流水线以为"别处都没变"
     # ⇒ 直接拒绝，而不是加个警告让人忽略（这条判据在 gating 里也有对应断言）。
     if args.func is cmd_diff and getattr(args, "only", "") and getattr(args, "list_out", ""):
-        print("✗ --only 与 --list-out 不能同时用：范围清单必须来自一次**完整**比对。")
-        print("  要按类型只拉一部分：去掉 --list-out（清单交给 update_pipeline 的 pull 阶段写）；")
-        print("  要生成范围清单：去掉 --only 做一次全量比对。")
+        print("E_UNSAFE_DETECT: --only 与旧 --list-out 组合也拒绝；旧口径不能生成可靠更新范围。")
         sys.exit(2)
 
     sys.exit(args.func(args) or 0)

@@ -1,10 +1,9 @@
 # -*- coding: utf-8 -*-
-"""Pure-data plan for a future, separately implemented safe sync.
+"""Sample-only difference model; not a scanner, approval or sync facility.
 
-No filesystem, device, process, backup or write operations are performed here.
-See ``build_plan`` and ``verify_plan``. A plan ID is an unkeyed content digest,
-not a signature: the approved ID must be supplied independently to verify_plan.
-The caller must independently establish the truth and completeness of evidence.
+The caller supplies observations for display/testing; this cannot prove full
+coverage. The digest is unkeyed and is not a signature. Every plan remains
+non-executable, and this module performs no device, filesystem or write actions.
 """
 from __future__ import annotations
 
@@ -104,6 +103,48 @@ def _identity(serial: Any, remote_root: Any, local_root: Any) -> tuple[str, str,
     return serial, remote_root, local_root
 
 
+def validate_identity(serial: Any, remote_root: Any, local_root: Any) -> tuple[str, str, str]:
+    """Public wrapper around the exact serial and canonical root checks."""
+    return _identity(serial, remote_root, local_root)
+
+
+def rebuild_and_compare(plan: Any, *, serial: str, remote_root: str, local_root: str,
+                        pruned_json: str | bytes) -> dict[str, Any]:
+    """Recompute a sample report from its own items and require an exact match.
+
+    This is a self-consistency check only: it shows the report is unaltered and
+    still matches its own items, the supplied context and the ledger. It is NOT an
+    approval check -- no independently approved ID is involved -- so it must never
+    be reported as verification against a user decision.
+    """
+    if not isinstance(plan, dict) or set(plan) != {
+            'version', 'scope', 'serial', 'remote_root', 'local_root', 'pruned_sha256',
+            'policy', 'scan_complete', 'items', 'summary', 'eligible_action_count',
+            'structurally_actionable', 'executable', 'plan_id'}:
+        raise PlanError('invalid plan shape')
+    if not isinstance(plan['plan_id'], str) or not _ID.fullmatch(plan['plan_id']):
+        raise PlanError('invalid embedded plan ID')
+    body = {key: value for key, value in plan.items() if key != 'plan_id'}
+    if not hmac.compare_digest(_digest(body), plan['plan_id']):
+        raise PlanError('plan content hash does not match its embedded ID')
+    if not isinstance(plan['items'], list):
+        raise PlanError('plan items must be a list')
+    obs = []
+    for item in plan['items']:
+        if not isinstance(item, dict) or set(item) != {'path', 'device', 'local',
+                                                       'classification', 'exclusion_reasons'}:
+            raise PlanError('invalid plan item shape')
+        obs.append({'path': item['path'], 'device': item['device'], 'local': item['local']})
+    if plan.get('scope') != 'sample' or plan.get('scan_complete') is not False:
+        raise PlanError('rebuild accepts sample reports only')
+    rebuilt = build_plan(scope=plan['scope'], serial=serial, remote_root=remote_root,
+                         local_root=local_root, pruned_json=pruned_json,
+                         observations=obs, scan_complete=plan['scan_complete'])
+    if _canonical(rebuilt) != _canonical(plan):
+        raise PlanError('plan does not match its own items, context, ledger or policy')
+    return rebuilt
+
+
 def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     result = {}
     for key, value in pairs:
@@ -175,23 +216,17 @@ def _evidence(value: Any, side: str) -> dict[str, Any]:
 def build_plan(*, scope: str, serial: str, remote_root: str, local_root: str,
                pruned_json: str | bytes, observations: list[dict[str, Any]],
                scan_complete: bool) -> dict[str, Any]:
-    """Construct a sorted, digest-bound data plan; never perform synchronization.
+    """Construct a digest-bound sample report; never create a full plan or sync.
 
-    ``observations`` is a list of {path, device, local}. Each side has explicit
-    state: {state:'present', size:int, sha256:hex}, {state:'absent'}, or
-    {state:'unknown', reason:str}. 'absent' is the caller's observed claim,
-    not an inference from missing enumeration. Device absence is unknown and
-    never treated as a deletion. A structurally actionable full plan requires
-    the caller's scan_complete=True assertion, actions, and no unknowns.
-    All present sides, including excluded files, require full SHA-256 evidence.
-    scan_complete is only an external assertion, not proof of enumeration.
-    Every plan in this prototype is non-executable, irrespective of scope;
-    structurally_actionable expresses data shape only, never authorization.
+    Each observation is caller-supplied evidence and is not authenticated by
+    this function. The scope is forcibly sample and scan_complete must be false;
+    a full-scope request is rejected. Device absence is unknown, never a delete.
+    The resulting plan is always non-executable; its digest is not approval.
     """
-    if scope not in ('sample', 'full'):
-        raise PlanError('scope must be sample or full')
-    if type(scan_complete) is not bool or (scope == 'sample' and scan_complete):
-        raise PlanError('sample cannot claim full scan completeness')
+    if scope != 'sample':
+        raise PlanError('this prototype accepts sample reports only; no full plan can be built')
+    if type(scan_complete) is not bool or scan_complete:
+        raise PlanError('sample reports cannot claim full scan completeness')
     serial, remote_root, local_root = _identity(serial, remote_root, local_root)
     ledger, ledger_hash = _pruned(pruned_json)
     if not isinstance(observations, list):
@@ -249,9 +284,9 @@ def build_plan(*, scope: str, serial: str, remote_root: str, local_root: str,
     counts = Counter(item['classification'] for item in items)
     summary = {kind: counts[kind] for kind in _CLASSES}
     eligible_action_count = sum(counts[kind] for kind in ('new', 'size_changed', 'same_size_hash_changed'))
-    # This checks data shape only; it does not attest enumeration, approval or backups.
-    structurally_actionable = bool(scope == 'full' and scan_complete and eligible_action_count > 0
-                                   and not counts['unknown'])
+    # A bounded sample never establishes a full-scan actionable range.
+    structurally_actionable = False
+    sample_data_shape_checked = bool(items and not counts['unknown'])
     body = {'version': 1, 'scope': scope, 'serial': serial, 'remote_root': remote_root,
             'local_root': local_root, 'pruned_sha256': ledger_hash,
             'policy': {'always_excluded_asset_categories': list(_ALWAYS_EXCLUDED_CATEGORIES),
@@ -299,6 +334,8 @@ def verify_plan(plan: Any, *, expected_plan_id: str, serial: str, remote_root: s
         if not isinstance(item, dict) or set(item) != {'path', 'device', 'local', 'classification', 'exclusion_reasons'}:
             raise PlanError('invalid plan item shape')
         obs.append({'path': item['path'], 'device': item['device'], 'local': item['local']})
+    if plan.get('scope') != 'sample' or plan.get('scan_complete') is not False:
+        raise PlanError('verification accepts sample reports only; full scans need a trusted scanner')
     rebuilt = build_plan(scope=plan['scope'], serial=serial, remote_root=remote_root,
                          local_root=local_root, pruned_json=pruned_json,
                          observations=obs, scan_complete=plan['scan_complete'])

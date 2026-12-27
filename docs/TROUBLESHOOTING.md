@@ -36968,3 +36968,14 @@ while i < len(s):
 
 **判据**：py_compile；test_mumu_safe_plan / safe_plan_sample / safety_guard / hash_sample 全 OK；test_mumu_safe_store 22/22 PASS。
 **来源**：上游 5bab7261、3cdb4c64。
+
+---
+
+## §710 安全更新系列第二批：严格清单 / 信任策略 / 审批凭据 / 哈希比对（移植上游 baf85dca → 863f3613，2026-12-27）
+
+**移植的代码**：`mumu_safe_store`（journal）、`mumu_strict_inventory`、`mumu_strict_adb`、`mumu_strict_hashscan`、`mumu_approval`、`mumu_trust_policy`、`verify_mumu_inventory_sizes`、`build_review_hash_plan`、`run_authorized_hash_sample`、`verify_hash_report_against_checkpoint`、`run_full_hash_comparison` 及配套探针/测试；`update_pipeline.py`/`mumu_safe_plan.py`/`mumu_safe_plan_report.py`/`panel_page.html`/`pipeline_panel.py` 等同步更新。
+
+**手工适配**：① `baf85dca` 的 `mumu_safe_store.py` 采用该版本后重新贴回 Windows 的 ctime 适配（`_signature` 在 Windows 不比较 st_ctime_ns）；② `85485a84` 的公文案（mumu_sync 的“不代表本地已是最新/不能证明内容相同”等）手工改到我们分叉版上；③ `scripts/git-hooks/{pre-commit,commit-msg}` 转 LF（`.gitattributes` 已要求 eol=lf，但工作树还是 CRLF）；④ 技能 `shared-worktree-takeover-commit` 1.3.0、`windows-long-running-batch-detach` 1.1.2（手工插入 §3 两条警告）。
+
+**判据**：17 个测试全 exit 0（hash_sample / safe_plan / safe_plan_sample / safe_plan_report / safe_store / safe_journal / safety_guard / update_safety_guard / strict_inventory / strict_adb / inventory_sizes / approval / trust_policy / build_review_hash_plan / strict_hashscan / hashscan_report_verify / git_hook_lf）。
+**未拿**：`1f50e604`/`6ac55240` 纯文档提交（已写入本 §）；各提交的 `PROJECT_STATUS`/`WORKFLOWS`/`TROUBLESHOOTING` 上游文案。
