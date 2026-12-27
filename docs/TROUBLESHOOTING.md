@@ -36953,3 +36953,18 @@ while i < len(s):
 
 **判据**：py_compile update_pipeline；test_ship_meta_proofs 25/25、test_meta_gate_proofs 60/60。
 **未拿**：a79d285c 的 inputs/gamecfg/MANIFEST.json 与 ledger/artifacts.json（数据线相关）。**来源**：1b98f753、a79d285c（仅 json）。
+
+---
+
+## §709 更新安全总闸 + 单文件安全存储（移植上游 5bab7261、3cdb4c64，2026-12-27）
+
+**背景**：旧 `mumu_sync.py` 直接覆盖无备份；旧 diff 的 `--list-out` 只看大小（漏同尺寸变化）。移植上游的安全闸与计划/存储原型：
+- `scripts/mumu_safe_plan.py`、`scripts/mumu_safe_store.py`（新）：签字计划 + 单文件原子安装（校验 sha、备份、临时文件）
+- `scripts/mumu_sync.py`：`diff --list-out` 与 `sync --apply` 一律被安全闸拒绝（return 2，`E_UNSAFE_DETECT` / `E_UNSAFE_SYNC`）；dry-run 文案改为「旧口径」
+- `scripts/update_pipeline.py`：接入安全闸（按上游原样）
+- 新探针/测试：`mumu_hash_sample.py` / `mumu_safe_plan_sample.py` + 5 个测试
+
+**Windows 适配**：`mumu_safe_store._signature` 在 Windows 上不比较 `st_ctime_ns`（本机 Python 3.15 的 lstat 与 fstat 的 ctime 差约 1ms → 7 个误报 `file_changed`；去掉后 22/22 PASS）。
+
+**判据**：py_compile；test_mumu_safe_plan / safe_plan_sample / safety_guard / hash_sample 全 OK；test_mumu_safe_store 22/22 PASS。
+**来源**：上游 5bab7261、3cdb4c64。
