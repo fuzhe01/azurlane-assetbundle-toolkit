@@ -36979,3 +36979,17 @@ while i < len(s):
 
 **判据**：17 个测试全 exit 0（hash_sample / safe_plan / safe_plan_sample / safe_plan_report / safe_store / safe_journal / safety_guard / update_safety_guard / strict_inventory / strict_adb / inventory_sizes / approval / trust_policy / build_review_hash_plan / strict_hashscan / hashscan_report_verify / git_hook_lf）。
 **未拿**：`1f50e604`/`6ac55240` 纯文档提交（已写入本 §）；各提交的 `PROJECT_STATUS`/`WORKFLOWS`/`TROUBLESHOOTING` 上游文案。
+
+---
+
+## §711 实时更新/更新台系列（移植上游 380a3450 → e92dab19，2026-12-27）
+
+**移植范围**：`380a3450` 离线差异预览 → `63c65fc3` 临时清单+双重核对 → `36c411ee` 隔离增量包 → `ee106c26` MuMu 实时更新 → `5f1a688f` 实时更新工作台 → `0879ffd8` 审计 → `9fc2d6a4` 真实更新按类目复核 → `4d960a41` safe_store 安装 → `660a9577` 控制台首屏实时更新 → `39d84bf8` 拆闸 → `e92dab19` 删旧拉包路径（部分）。
+
+**新增**：`manifest_delta.py`、`isolated_update.py`、`mumu_live.py`、`mumu_publish.py`、`mumu_catalog.py`、`mumu_compare.py`、`mumu_updates_page.py`、`audit_local_only.py`、`audit_size_diff_content.py`、`archive_local_only.py` + 对应测试。
+
+**Windows 适配**：`mumu_publish._check` 的路径比较新增 `_same_path`（`realpath` 规范化）——Windows 8.3 短路径（`C:\\Users\\LIUYAN~1\\...`）与 journal 里的长路径不相等 → 回滚报 `安装日志与清单冲突`（3 个 `test_mumu_live` 失败）；修后 `test_mumu_live` 9/9 通过。已保持 `mumu_safe_store._signature` 的 Windows ctime 适配与 `4d960a41` 的 os.rename 修复。
+
+**未接上的**：`f5961c03`/`5447a934`/`db72e8e6`/`342297e4` 等因中间跳过的 UI 提交（`2ee55c7c` 等）改了 `panel_page.html`/`pipeline_panel.py` 而撞上下文；`e92dab19` 的 `panel_live_probe.py` 一处未取。上游 docs/skill 原文未拿。
+
+**判据**：26 个相关测试全 exit 0。**来源**：上游 380a3450 → e92dab19。

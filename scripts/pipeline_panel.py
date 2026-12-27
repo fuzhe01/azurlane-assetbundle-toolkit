@@ -450,6 +450,34 @@ def _writes_blocked():
     return {'error': '安全更新范围与备份尚未接入；当前面板只允许只读查看和预检，写入/发布入口已停用。'}
 
 
+def _scope_from_batch(plan_id):
+    """把刚确认换入的批次落成 update_pipeline 的范围清单（只写清单，不碰产物）。
+
+    2026-12-17 拆闸后新增：实时更新换入后本地已有这些包，第 1 步 diff 看不到差异，
+    导出阶段会因 `missing` 判红。这里从**已提交批次自己的 plan.json** 取源包路径
+    （权威来源，不重新 diff 设备），交给 `update_pipeline.scope_from_live_batch`。
+    """
+    from pathlib import Path
+    if not re.fullmatch('[0-9a-f]{64}', str(plan_id)):
+        return {'ok': False, 'error': '计划编号无效'}
+    try:
+        if HERE not in sys.path:
+            sys.path.insert(0, HERE)
+        import update_pipeline as up
+        import mumu_publish
+        folder = Path(ROOT) / '.diag' / 'live-updates' / plan_id
+        state = json.loads((folder / 'state.json').read_text(encoding='utf-8'))
+        items = mumu_publish._verified_plan(folder, state)
+        src = [x for x in items if str(x.get('path', '')).startswith('AssetBundles/')]
+        paths = [x['path'] for x in src]
+        n = up.scope_from_live_batch(paths,
+                                     new=sum(1 for x in src if x.get('old') is None),
+                                     changed=sum(1 for x in src if x.get('old') is not None))
+        return {'ok': True, 'paths': len(paths), 'stems': n}
+    except Exception as exc:
+        return {'ok': False, 'error': f'{type(exc).__name__}: {exc}'}
+
+
 def ensure_gallery(timeout=10.0):
     """CG 前置：8777 不在就**自己起**运行目录那份服务器，不再把双击 bat 甩给用户。
 
@@ -563,7 +591,7 @@ def refresh_states():
             # 进程没了就是结束了。`--plan` 这类不打印「汇总」的正常结束也算 done，
             # 只是用 clean 记下有没有看到收尾行 —— 别把它误标成失败，那会让人以为跑挂了。
             r['state'] = 'done'
-            r['clean'] = bool(finished or '要签字的 live 档' in tail or '[PASS]' in tail)
+            r['clean'] = bool(finished or '要签字的 live 档' in tail or '[PASS]' in tail or '全绿' in tail)
             r['ended'] = time.strftime('%Y-%m-%d %H:%M:%S')
             changed = True
     if changed:
@@ -928,6 +956,10 @@ def gauge_safe(run, stages, fp=None):
 
 
 # ------------------------------------------------------------------ HTTP
+_preview_lock = threading.Lock()
+_live_update = None
+
+
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -950,6 +982,10 @@ class H(BaseHTTPRequestHandler):
             # 长驻旧标签页，验证它会自己刷到最新版（真实路径，不必手改内存变量）。
             asb = q.get('asbuild')
             return self._send(200, page_html(asb), 'text/html; charset=utf-8')
+        if u.path.startswith('/live-gallery/'):
+            return self._live_gallery(u.path)
+        if u.path == '/api/asset-preview':
+            return self._asset_preview(u)
         if u.path == '/api/state':
             refresh_states()
             err = ''
@@ -1109,8 +1145,197 @@ class H(BaseHTTPRequestHandler):
                                   'image/png' if p.endswith('.png') else 'application/octet-stream')
         return self._send(404, {'error': 'not found'})
 
+    def _asset_preview(self, url, *, posted=False):
+        # 与流水线、设备连接管理和写入审批完全隔离。GET 永远离线。
+        if self.headers.get('X-Asset-Preview') != '1' or url.query:
+            return self._send(400, {'error': '请从面板启动差异预览'})
+        if HERE not in sys.path:
+            sys.path.insert(0, HERE)
+        from diag.manifest_delta import preview
+        from mumu_strict_inventory import _unique_object
+        options = {}
+        if posted:
+            try:
+                size = int(self.headers.get('Content-Length', '0'))
+                if not 0 < size <= 16 * 1024 * 1024 or self.headers.get('Transfer-Encoding'):
+                    return self._send(413, {'error': '清单请求为空或过大'})
+                raw = self.rfile.read(size)
+                options = json.loads(raw.decode('utf-8'), object_pairs_hook=_unique_object)
+                if (len(raw) != size or not isinstance(options, dict) or not options
+                        or set(options) - {'upload', 'serial'} or None in options.values()):
+                    raise ValueError
+            except (ValueError, RecursionError):
+                return self._send(400, {'error': '清单请求不完整、重复或包含无效选项'})
+        if not _preview_lock.acquire(blocking=False):
+            return self._send(409, {'error': '已有预览正在运行，请稍后再试'})
+        try:
+            report = preview(ROOT, **options)
+        except (OSError, ValueError) as exc:
+            return self._send(422, {'error': '预览中止：' + str(exc)})
+        finally:
+            _preview_lock.release()
+        return self._send(200, report)
+
+    def _live_gallery(self, route):
+        from pathlib import Path
+        if HERE not in sys.path:
+            sys.path.insert(0, HERE)
+        import mumu_safe_store as store
+        import mumu_publish
+        import mumu_updates_page
+        if route in ('/live-gallery/', '/live-gallery/index.html'):
+            try:
+                raw = mumu_updates_page.render(mumu_publish.batches(Path(ROOT))).encode('utf-8')
+            except ValueError as exc:
+                return self._send(409, {'error': '读取批次历史失败：' + str(exc)})
+            return self._send(200, raw, 'text/html; charset=utf-8')
+        match = re.fullmatch(r'/live-gallery/([a-f0-9]{64})/(index[.]html|report[.]json|assets/[0-9]+-[0-9]+[.](?:png|txt|wav))', route)
+        if not match:
+            return self._send(404, {'error': '未找到该增量画廊'})
+        pid, name = match.groups()
+        try:
+            ids = {b['id'] for b in mumu_publish.batches(Path(ROOT))}
+        except ValueError as exc:
+            return self._send(409, {'error': '正在更新，请稍后再看批次画廊：' + str(exc)})
+        if pid not in ids:
+            return self._send(409, {'error': '该批次未提交或已撤销'})
+        try:
+            target = Path(ROOT) / 'Output/gallery_v2/asset_updates' / pid / name
+            store._check_dirs(target.parent)
+            stream, _ = store._opened_file(target)
+            with stream:
+                raw = stream.read()
+        except (OSError, ValueError, store.StoreError):
+            return self._send(404, {'error': '画廊未发布或已撤销'})
+        self.send_response(200)
+        self.send_header('Content-Type', {'.png': 'image/png', '.txt': 'text/plain', '.wav': 'audio/wav',
+                         '.json': 'application/json', '.html': 'text/html; charset=utf-8'}[target.suffix])
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        self.send_header('Content-Security-Policy', "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'")
+        self.send_header('Content-Length', str(len(raw)))
+        self.send_header('Cache-Control', 'no-store')
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def _live_action(self):
+        global _live_update
+        from pathlib import Path
+        # No cross-site calls or arbitrary paths. Only the panel's loopback origin.
+        host = '127.0.0.1:' + str(self.server.server_port)
+        if (self.headers.get('Host') != host or self.headers.get('Origin') != 'http://' + host
+                or self.headers.get('X-Live-Update') != 'v1' or self.headers.get('Transfer-Encoding')
+                or self.path != '/api/live-update'):
+            return self._send(403, {'error': '请从控制台本机地址操作'})
+        if HERE not in sys.path:
+            sys.path.insert(0, HERE)
+        from mumu_strict_inventory import _unique_object
+        from mumu_live import LiveUpdate
+        import mumu_publish
+        try:
+            n = int(self.headers.get('Content-Length', '0'))
+            if not 0 < n <= 32768:
+                raise ValueError
+            body = json.loads(self.rfile.read(n).decode(), object_pairs_hook=_unique_object)
+            action = body.pop('action')
+            allowed = {'check': {'serial', 'prefix', 'changed', 'scope'}, 'stage': {'scan_id', 'selected', 'skip_pixels'},
+                       'apply': {'plan_id', 'token', 'confirm'}, 'rollback': {'plan_id', 'confirm'},
+                       'status': set(), 'cancel': set()}
+            if not set(body) <= allowed[action]:
+                raise ValueError
+            if action == 'check':
+                body.setdefault('scope', 'all')
+            if action == 'stage':
+                body.setdefault('skip_pixels', False)
+        except (TypeError, AttributeError, KeyError, ValueError, RecursionError):
+            return self._send(400, {'error': '更新请求无效'})
+        # A status request issued on opening the dialog must not race the first click.
+        if action == 'status':
+            if _preview_lock.locked():
+                return self._send(200, {'busy': True, 'progress': getattr(_live_update, 'progress', ''),
+                                        'meter': getattr(_live_update, 'meter', {})})
+            try:
+                return self._send(200, {'busy': False, 'latest': mumu_publish.latest(Path(ROOT)),
+                                        'committed': mumu_publish.committed(Path(ROOT)),
+                                        'batches': mumu_publish.batches(Path(ROOT))})
+            except ValueError as exc:
+                return self._send(409, {'error': str(exc)})
+        if not _preview_lock.acquire(blocking=False):
+            return self._send(409, {'error': '已有更新或预览正在运行'})
+        try:
+            if _live_update is None:
+                _live_update = LiveUpdate(ROOT)
+            _live_update.meter = {}
+            if action == 'cancel':
+                _live_update.clear()
+                result = {'cancelled': True}
+            elif action == 'rollback':
+                pid = body['plan_id']
+                if (not isinstance(pid, str) or not re.fullmatch('[0-9a-f]{64}', pid)
+                        or body['confirm'] != pid[:8] or pid != mumu_publish.latest(Path(ROOT))):
+                    raise ValueError('仅可撤销最后一个批次，确认码必须匹配')
+                _live_update.clear()
+                result = _live_update.rollback(pid)
+            else:
+                result = getattr(_live_update, action)(**body)
+                if action == 'check':
+                    from mumu_catalog import describe_rows
+                    # Display metadata must never enter the authoritative selection list.
+                    result['rows'] = [dict(row) for row in result['rows']]
+                    describe_rows(Path(ROOT), result['rows'])
+                elif action == 'apply':
+                    # 2026-12-17 拆闸后：换入的源包此刻已在本地，第 1 步 diff 看不差异，
+                    # 不落清单的话导出阶段会判 missing。这里只写范围清单（不拉包、不碰产物）。
+                    result['scope'] = _scope_from_batch(body['plan_id'])
+        except Exception as exc:
+            return self._send(422, {'error': str(exc) or type(exc).__name__})
+        finally:
+            if _live_update is not None:
+                _live_update.progress = ''
+                _live_update.meter = {}
+            _preview_lock.release()
+        return self._send(200, result)
+
+    def _isolated_package(self):
+        # No request-supplied paths, upload or writes to the application data tree.
+        import shutil
+        import tempfile
+        mode = self.headers.get('X-Asset-Mode', 'batch')
+        if (mode not in ('new', 'batch') or self.headers.get('X-Asset-Package') != 'isolated-v1'
+                or self.headers.get('Content-Length', '0') != '0'
+                or self.headers.get('Transfer-Encoding') or urlparse(self.path).query):
+            return self._send(400, {'error': '隔离更新只接受面板发起的无参数请求'})
+        if not _preview_lock.acquire(blocking=False):
+            return self._send(409, {'error': '另一次扫描或隔离更新正在运行'})
+        try:
+            if HERE not in sys.path:
+                sys.path.insert(0, HERE)
+            from isolated_update import build
+            with tempfile.TemporaryFile() as stream:
+                try:
+                    result = build(ROOT, stream, serial=self.headers.get('X-Asset-Serial'),
+                                   only_new=mode == 'new')
+                except ValueError as exc:
+                    return self._send(422, {'error': str(exc)})
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/zip')
+                self.send_header('Content-Length', str(os.fstat(stream.fileno()).st_size))
+                self.send_header('Content-Disposition', 'attachment; filename="asset-update.zip"')
+                self.send_header('Cache-Control', 'no-store')
+                self.send_header('X-Asset-Exported', str(result['exported']))
+                self.send_header('X-Asset-Supplied', str(result['supplied']))
+                self.end_headers()
+                shutil.copyfileobj(stream, self.wfile, length=1 << 20)
+        finally:
+            _preview_lock.release()
+
     def do_POST(self):
         u = urlparse(self.path)
+        if u.path == '/api/live-update':
+            return self._live_action()
+        if u.path == '/api/isolated-package':
+            return self._isolated_package()
+        if u.path == '/api/asset-preview':
+            return self._asset_preview(u, posted=True)
         n = int(self.headers.get('Content-Length', 0))
         try:
             body = json.loads(self.rfile.read(n).decode('utf-8')) if n else {}
